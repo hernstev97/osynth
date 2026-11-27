@@ -111,8 +111,13 @@ pub fn zustand_text(z: &PluginZustand) -> String {
         PluginZustand::Laedt => "Lädt …".into(),
         PluginZustand::Laeuft => "Läuft".into(),
         PluginZustand::Neustart => "Abgestürzt, startet neu. Die Spur spielt ohne das Plugin weiter.".into(),
-        PluginZustand::Fehler(t) => format!("Fehler: {t}"),
+        PluginZustand::Fehler(t) => format!("Fehler: {t}. Rechtsklick: Neu starten"),
     }
+}
+
+/// Plugin nach wiederholten Abstürzen (Zustand `Fehler`) neu starten (Stevens Entscheidung 18).
+pub fn neu_starten(engine: &Engine, plugin_id: &str) {
+    engine.befehl(Befehl::PluginNeuStarten { plugin_id: plugin_id.to_string() });
 }
 
 /// Plugin-Fenster öffnen (Skalierung des Monitors, auf dem OSYNTH gerade ist).
@@ -584,7 +589,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     if let Some(z) = zustand {
         let (t, f) = match z {
             PluginZustand::Laeuft => ("", theme::T_3),
-            PluginZustand::Laedt => ("lädt", theme::T_3),
+            PluginZustand::Laedt => ("lädt …", theme::T_3),
             PluginZustand::Neustart => ("Neustart", theme::AMBER),
             PluginZustand::Fehler(_) => ("Fehler", theme::RED),
         };
@@ -599,6 +604,13 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
         p.text(pos2(x, cy), Align2::LEFT_CENTER, format_text(pl.format), theme::schrift(11.0), theme::T_3);
     }
     kopf_resp.context_menu(|ui| {
+        if matches!(zustand, Some(PluginZustand::Fehler(_))) {
+            if ui.button("Neu starten").clicked() {
+                neu_starten(engine, &pl.id);
+                ui.close();
+            }
+            ui.separator();
+        }
         if ui.button("Fenster öffnen").clicked() {
             fenster_oeffnen(engine, ui.ctx(), &pl.id);
             ui.close();
@@ -625,7 +637,21 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
                 PluginZustand::Fehler(t) => t.clone(),
                 _ => String::new(),
             };
-            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 30.0..=r.right() - 8.0, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(12.0), theme::T);
+            let mut text_r = r.right() - 8.0;
+            if matches!(z, PluginZustand::Fehler(_)) {
+                // „Neu starten“ rechts in der Zeile (Entscheidung 18)
+                let t = "Neu starten";
+                let tb = widgets::textbreite(ui, t, theme::schrift_medium(12.0));
+                let knopf = Rect::from_x_y_ranges((r.right() - 3.0 - tb - 20.0)..=(r.right() - 3.0), (r.top() + 3.0)..=(r.bottom() - 3.0));
+                let k = ui.interact(knopf, id.with("neu-starten"), Sense::click()).on_hover_text("Plugin mit dem letzten Zustand neu starten");
+                p.rect_filled(knopf, 3.0, if k.hovered() { theme::CTL_HI } else { theme::CTL });
+                p.text(knopf.center(), Align2::CENTER_CENTER, t, theme::schrift_medium(12.0), theme::T_HI);
+                if k.clicked() {
+                    neu_starten(engine, &pl.id);
+                }
+                text_r = knopf.left() - 8.0;
+            }
+            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 30.0..=text_r, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(12.0), theme::T);
             y += 26.0 + 10.0;
         }
         _ if pl.instrument => {

@@ -87,3 +87,81 @@ Branch `feat/ui-mixer`. Stand 27.11.2026.
 10. **Kopfhörer-Modus:** F zeigt ihn im Schutz-Feld. Was soll er tun? Vorschlag: eine niedrigere Grenze (z. B. 0 dBFS) und ein Lautstärkedeckel am Ausgang. Das bräuchte einen Engine-Befehl.
 11. **Lautheitsverlauf:** 30 s, Skala 0 bis −24 LUFS, die gestrichelte Linie ist der integrierte Wert. Lieber ein festes Ziel (z. B. −14 LUFS für Streaming)?
 12. **Mehr als vier Inserts im Mixer:** Der vierte Slot zeigt „+N weitere“ mit Liste. Logic lässt die Slots wachsen. Vorschlag: so lassen, die ganze Kette steht im Reiter Geräte.
+
+---
+
+# Runde 2 (27.11.2026, nach Merge von main bis 76d4145)
+
+## Fertig
+
+- **Sends je Return-Bus (Entscheidung 5):**
+  - Busse mit `Bus.ist_return` bekommen auf jeder Spur und jedem Gruppen-Bus automatisch einen Send-Regler mit dem ersten Wort des Busnamens („Hall Return“ → „Hall“).
+  - Einen `Send` im Modell gibt es erst, wenn der Regler bewegt wird; bis dahin steht er auf −∞. Doppelklick/Strg-Klick setzt auf −∞ zurück (wie Ableton).
+  - Rechtsklick am Regler: Vor dem Fader, Aus, Zurücksetzen (−∞). Ein Eintrag entsteht nur, wenn wirklich etwas umgestellt wird.
+  - Zielwahl gibt es nicht mehr. Returns selbst und der Master zeigen keine Sends (wie F).
+  - Würde ein Gruppen-Bus mit seinem Send eine Schleife bilden, ist der Regler gedimmt und zeigt den Grund beim Überfahren.
+  - Raster: bis 2 Returns zwei Regler je Reihe (wie F), ab 3 Returns drei je Reihe, höchstens zwei Reihen. Weitere Returns liegen hinter „+N“ in einem kleinen Menü mit denselben Reglern. Alle Kanalzüge reservieren dieselbe Höhe, damit die Fader fluchten.
+  - Bus als Return: Rechtsklick auf den Busnamen öffnet „Return-Bus“ zum Anhaken. Wird die Markierung aufgehoben, verschwinden die Sends aller Kanäle auf diesen Bus.
+  - „+ Bus“ in der Kopfzeile und Rechtsklick auf die freie Mixer-Fläche fragen „Return-Bus“ (heißt „Return 1“ …) oder „Gruppen-Bus“ („Bus 1“ …).
+  - Neue Helfer: `mixer::{returns, BusArt, bus_anlegen_als, return_setzen, send_raster}`.
+- **Taste „I“ (Mithören, Entscheidung 9):**
+  - Nur auf Audiospuren. Im Spurkopf als vierte Taste rechts von R (M S R I wie Logic); bei MIDI-Spuren bleibt der Platz frei, damit M/S/R untereinander fluchten.
+  - Im Kanalzug: M S I, drei schmalere Tasten.
+  - Aktiv in Blau `#4a87d3` (Spurpalette, `widgets::MITHOEREN_AN`) mit weißer Schrift: Bernstein ist schon M aktiv, Gelb S, Rot R. Logics Orange wäre neben dem Bernstein von M kaum zu unterscheiden.
+- **Lautheit:**
+  - Klick auf den großen Wert sendet `Befehl::LautheitZuruecksetzen`. Beim Überfahren erscheinen eine Hand und der Hinweis „Klicken: integrierte Lautheit neu beginnen“.
+  - LRA kommt aus `Status.lra`, solange der Wert > 0 ist, sonst aus dem eigenen Verlauf.
+  - `lautheit::lautheit` hat dafür `engine` als vierten Parameter bekommen; nur der Mixer ruft die Funktion auf.
+- **Kopfhörer-Modus (Entscheidung 6):**
+  - Zeile „Kopfhörer-Modus an/aus“ (Klick auf den Wert) und „Lautstärkedeckel −12,0 dB“: Ziehen ändert ihn, Umschalt fein, Mausrad ±0,5 dB, Doppelklick −12 dB, Bereich −40 … 0 dB. Bei „aus“ ist der Deckel gedimmt.
+  - Jede Änderung geht als `Befehl::KopfhoererModus`, beim ersten Bild einmal der Standard (an, −12 dB).
+  - Der Zustand liegt als Programmeinstellung in `lautheit::Kopfhoerer`, gelesen und gesetzt mit `lautheit::kopfhoerer(ctx)` / `lautheit::kopfhoerer_setzen(ctx, engine, k)`, vorerst im egui-Speicher. Die App-Einstellungen sollen ihn beim Start setzen und beim Beenden sichern.
+  - Grenze kommt aus `Status.schutz_grenze_db`, der Zähler aus `Status.schutz_ausloesungen`; der eigene Zähler ist entfallen.
+- **CPU je Gerät:**
+  - Aus `Status.plugin_cpu`, im Gerätekopf vor dem Fenster-Knopf („4,1 %“).
+  - Die Summe gibt es über `geraete::kopf_info_mit_cpu(projekt, auswahl, status)` („Bass · 4 Geräte · CPU 6,0 %“). `kopf_info` bleibt unverändert für C1.
+- **Makros aus `Engine::plugin_parameter`:**
+  - Anzeigetext des Plugins („1,8 kHz“; ein Bindestrich vor Ziffern wird zum Minuszeichen). Beim Ziehen und solange der Text noch nicht zum Wert passt, stehen Prozent da.
+  - Doppelklick/Strg-Klick setzt auf `ParamInfo.standard`.
+  - Die Parameterliste beim Zuordnen kommt aus dem Plugin, sonst aus dem Modell.
+  - Abgefragt wird zwischengespeichert: alle 0,5 s, nach einer Makroänderung nach 0,1 s, nur für Geräte mit Makros und nur im Reiter Geräte.
+  - Fehlt der Parameter im Modell, legt das erste Bewegen ihn in `Plugin.parameter` an.
+- **Neu starten (Entscheidung 18):**
+  - Bei `PluginZustand::Fehler` zeigt das Gerät in der Warnzeile einen Knopf „Neu starten“ (`Befehl::PluginNeuStarten`), ebenso der Rechtsklick auf den Gerätekopf und auf den Insert im Mixer.
+  - Der Tooltip am Insert nennt „Rechtsklick: Neu starten“.
+  - `PluginZustand::Laedt` zeigt ruhig „lädt …“ in Grau im Gerätekopf und einen grauen Punkt im Insert.
+
+## Tests und Belege
+
+- `cargo test -p osynth`: 34 Tests in der Bibliothek (davon 25 aus C2, neu: Return-Busse, Send-Raster, Kopfhörer-Deckel, Makrotexte und CPU-Text) und 3 Bedien-Tests, alle grün.
+  - Seit dem Merge braucht `osynth` die Fremdquellen von `osynth-stretch`. Im Worktree fehlen sie; mit `OSYNTH_THIRD_PARTY=/home/stevenh/projects/daw/third_party` baut alles.
+- `cargo clippy -p osynth --lib --examples --tests`: keine Hinweise in `crates/osynth`. Die übrigen Hinweise liegen in Engine, Stretch, Plugin-Host und Projektstand.
+- Screenshots in `docs/bilder/m1-ui/` neu aufgenommen:
+  - `c2-mixer-*`, `c2-kette-*`, `c2-vergleich-*`
+  - `c2-zustaende-mixer-DP-2.png`: I aktiv bei Vocal Chop, Neustart/Fehler-Punkte, Schutz ausgelöst mit 1 ×, Grenze 0,0 dBFS im Kopfhörer-Modus
+  - `c2-zustaende-kette-DP-2.png`: „lädt …“, „Fehler“ mit „Neu starten“, CPU je Gerät
+  - Beim Fotografieren: 0 X11-Verbindungen.
+- Die Vorschau zeigt die Makrotexte weiter in Prozent: Die Engine ohne Audio hat keine laufenden Plugins und liefert keine Parameter. Der Weg über `plugin_parameter` ist mit einem Unit-Test für die Textaufbereitung belegt.
+
+## Offen
+
+- `Befehl::PluginNeuStarten`, `KopfhoererModus` und `LautheitZuruecksetzen` sind laut Engine-Vertrag „noch ohne Wirkung“. Die Oberfläche sendet sie; die Wirkung kommt mit Paket A.
+- Beim Wechsel der ausgewählten Spur `Befehl::SpurAusgewaehlt` zu senden, überlasse ich C1 (App/Auswahl). Der Mixer ändert nur `Auswahl`.
+- Preset-Name und Preset-Wechsel stehen weiter aus (Preset-Zeile zeigt „—“).
+
+## Bedienentscheidungen dieser Runde (nach Logic, Steven schläft, bitte bestätigen)
+
+1. Neuer Bus: Auswahl „Return-Bus“ (Name „Return N“) oder „Gruppen-Bus“ („Bus N“). Logic nennt beides „Aux“; die Wörter folgen Logics Sprachgebrauch für Send-Ziele und Summen.
+2. Send-Regler zurücksetzen per Doppelklick auf −∞ (Ableton) statt auf 0 dB (Logic: Wahl-Klick 0 dB). So wird nie aus Versehen voll auf den Hall geschickt.
+3. Hebt man die Return-Markierung auf, löscht das die Sends auf diesen Bus, damit nichts unsichtbar weiterklingt.
+4. Mehr als 6 Returns: „+N“ öffnet ein kleines Menü mit den übrigen Send-Reglern.
+5. I aktiv in Blau statt Logic-Orange (Abgrenzung zu M in Bernstein). I steht rechts von R, bei MIDI-Spuren bleibt der Platz frei.
+6. Kopfhörer-Deckel: Ziehen/Mausrad in 0,5-dB-Schritten, Bereich −40 … 0 dB.
+7. „Neu starten“ als Knopf in der Warnzeile des Geräts und im Rechtsklick-Menü von Gerätekopf und Insert. Logic hat dafür keinen eigenen Ort; die Warnzeile ist der sichtbarste ruhige Platz.
+8. Makro-Doppelklick setzt auf den Standardwert des Plugins (Logic: Wahl-Klick).
+
+## Hinweise für C1 / Hauptagent
+
+- Kopfzeile Geräte: besser `geraete::kopf_info_mit_cpu(projekt, auswahl, &status)` statt `kopf_info` (zeigt CPU wie F).
+- Kopfzeile Mixer: `mixer::kopf_rechts` öffnet jetzt das Menü Return/Gruppe und gibt die ID des neuen Busses zurück, wenn einer angelegt wurde. Die Signatur ist gleich geblieben.
+- Programmeinstellungen: `lautheit::kopfhoerer` / `kopfhoerer_setzen` beim Start und Beenden benutzen.

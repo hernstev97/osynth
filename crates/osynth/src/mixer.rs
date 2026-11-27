@@ -726,7 +726,15 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
             }
         }
         let mut entfernen = false;
+        let fehler = matches!(zustand, Some(osynth_engine::PluginZustand::Fehler(_)));
         resp.context_menu(|ui| {
+            if fehler {
+                if ui.button("Neu starten").clicked() {
+                    geraete::neu_starten(u.engine, &kanal.geraete[i].id);
+                    ui.close();
+                }
+                ui.separator();
+            }
             if ui.button("Fenster öffnen").clicked() {
                 geraete::fenster_oeffnen(u.engine, ui.ctx(), &kanal.geraete[i].id);
                 ui.close();

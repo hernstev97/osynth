@@ -89,7 +89,11 @@ impl Vorschau {
         }
         let mut plugins = Vec::new();
         if self.zustaende {
-            for (name, z) in [("Vital", PluginZustand::Neustart), ("Hall", PluginZustand::Fehler("Plugin-Datei fehlt".into()))] {
+            for (name, z) in [
+                ("Vital", PluginZustand::Neustart),
+                ("Hall", PluginZustand::Fehler("3 Abstürze in 30 s".into())),
+                ("Kompressor", PluginZustand::Laedt),
+            ] {
                 for (_, k) in self.projekt.kanaele() {
                     for p in k.geraete.iter().filter(|p| p.name == name) {
                         plugins.push((p.id.clone(), z.clone()));
