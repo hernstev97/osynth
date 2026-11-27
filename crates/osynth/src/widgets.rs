@@ -1,0 +1,1077 @@
+//! Bedienelemente nach Version F (design/ui-vorschlaege/f-flach.html, common.js):
+//! Drehregler wie `DAW.knob`, vertikaler Fader mit Skala +6 … −40, Mini-Fader im Spurkopf,
+//! Pegelanzeigen mit harten Farbgrenzen und Spitzenhaltung, M/S/R-Knöpfe, Knopfgruppen
+//! (`.grp`), Auswahlfelder (`.out`), kleine Linien-Icons.
+//!
+//! Alles wird direkt gezeichnet (Painter) und über `Ui::interact` bedient, damit Maße und
+//! Farben exakt denen in F entsprechen. Maße sind logische Punkte (= CSS-Pixel in F).
+use crate::theme;
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Id, Painter, Pos2, Rect, Response, Sense, Stroke,
+    Ui, Vec2, pos2, vec2,
+};
+use std::collections::HashMap;
+
+const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+// ---------------------------------------------------------------------------
+// Flächen, die nur Mixer, Spurkopf und Geräte-Kette brauchen (aus F)
+// ---------------------------------------------------------------------------
+
+/// `.th.act`: ausgewählter Spurkopf
+pub const KOPF_AKTIV: Color32 = rgb(0x2d2d30);
+/// `.strip.selc`: ausgewählter Kanalzug
+pub const ZUG_AKTIV: Color32 = rgb(0x2b2b2e);
+/// `.strip.bus`
+pub const ZUG_BUS: Color32 = rgb(0x1f1f21);
+/// `.strip.mst`
+pub const ZUG_MASTER: Color32 = rgb(0x2a2a2c);
+/// Namensfeld des Masters
+pub const NAME_MASTER: Color32 = rgb(0x55555a);
+/// `.dev .dh`: Kopf eines Geräts
+pub const GERAET_KOPF: Color32 = rgb(0x2f2f32);
+/// Spitzenmarke in den Pegeln
+pub const PEGEL_SPITZE: Color32 = rgb(0xffffff);
+/// Namen in Spurfarbe (`.sname`)
+pub const NAME_TEXT: Color32 = rgb(0xffffff);
+
+/// Farbe heller (f > 0) oder dunkler (f < 0) machen, wie `shade()` in F.
+pub fn schattieren(c: Color32, f: f32) -> Color32 {
+    let k = |v: u8| -> u8 {
+        let v = v as f32;
+        let r = if f < 0.0 { v * (1.0 + f) } else { v + (255.0 - v) * f };
+        r.round().clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(k(c.r()), k(c.g()), k(c.b()))
+}
+
+// ---------------------------------------------------------------------------
+// Umrechnungen
+// ---------------------------------------------------------------------------
+
+/// Wert für „−∞“ im Modell (`osynth_modell::db_zu_faktor` macht daraus 0).
+pub const STILLE_DB: f64 = -144.0;
+/// Oberes Ende des Faders
+pub const FADER_MAX_DB: f64 = 6.0;
+/// Unteres Ende des Faders; darunter ist −∞
+pub const FADER_BODEN_DB: f64 = -60.0;
+const FADER_KURVE: f64 = 1.8;
+/// Teilstriche der Faderskala in F
+pub const SKALA: [f64; 6] = [6.0, 0.0, -6.0, -12.0, -24.0, -40.0];
+
+/// dB → Faderweg 0…1 (wie `dbPos` in F: ((dB + 60) / 66)^1,8).
+pub fn db_zu_weg(db: f64) -> f32 {
+    if !(db > FADER_BODEN_DB) {
+        return 0.0;
+    }
+    ((db - FADER_BODEN_DB) / (FADER_MAX_DB - FADER_BODEN_DB)).min(1.0).powf(FADER_KURVE) as f32
+}
+
+/// Faderweg 0…1 → dB. Weg 0 ist −∞ ([`STILLE_DB`]).
+pub fn weg_zu_db(w: f32) -> f64 {
+    if !(w > 0.0) {
+        return STILLE_DB;
+    }
+    let x = (w.min(1.0) as f64).powf(1.0 / FADER_KURVE);
+    FADER_BODEN_DB + x * (FADER_MAX_DB - FADER_BODEN_DB)
+}
+
+/// Auf 0,1 dB runden; ganz unten wird −∞ daraus.
+pub fn db_runden(db: f64) -> f64 {
+    if db <= FADER_BODEN_DB + 0.05 { STILLE_DB } else { ((db * 10.0).round() / 10.0).min(FADER_MAX_DB) }
+}
+
+/// Zahl ohne Einheit wie in F: „−3,2“, „+1,5“, „0,0“, „−∞“.
+pub fn db_zahl(db: f64) -> String {
+    if !db.is_finite() || db <= STILLE_DB {
+        return "−∞".into();
+    }
+    let s = theme::zahl(db, 1);
+    if db >= 0.05 { format!("+{s}") } else { s }
+}
+
+/// dB mit Einheit: „−3,2 dB“, „+1,5 dB“, „−∞ dB“.
+pub fn db_text(db: f64) -> String {
+    format!("{} dB", db_zahl(db))
+}
+
+/// Pan-Anzeige („C“, „L18“, „R5“), siehe `theme::pan`.
+pub fn pan_text(p: f64) -> String {
+    theme::pan(p)
+}
+
+/// Pan −1…+1 → Reglerwert 0…1
+pub fn pan_zu_regler(p: f64) -> f64 {
+    (0.5 + p.clamp(-1.0, 1.0) / 2.0).clamp(0.0, 1.0)
+}
+
+/// Reglerwert 0…1 → Pan −1…+1 (auf 1 % gerundet, damit die Mitte erreichbar bleibt)
+pub fn regler_zu_pan(v: f64) -> f64 {
+    ((v.clamp(0.0, 1.0) * 2.0 - 1.0) * 100.0).round() / 100.0
+}
+
+/// Winkel eines Drehreglers in Grad, 0 = oben, im Uhrzeigersinn; Bereich −135 … +135.
+pub fn regler_winkel(v: f32) -> f32 {
+    -135.0 + 270.0 * v.clamp(0.0, 1.0)
+}
+
+const PEGEL_BODEN_DB: f32 = -60.0;
+/// Kurve so gewählt, dass −6 dBFS bei 74 % (gelb ab hier) und 0 dBFS bei 90 % (rot ab hier)
+/// liegen – die harten Farbgrenzen aus F. Oben endet die Anzeige bei etwa +3,5 dBFS.
+const PEGEL_KURVE: f32 = 1.857_8;
+
+/// Pegel in dBFS → Anteil der Anzeigehöhe 0…1.
+pub fn pegel_anteil(db: f32) -> f32 {
+    if db.is_nan() {
+        return 1.0;
+    }
+    if !(db > PEGEL_BODEN_DB) {
+        return 0.0;
+    }
+    (0.9 * ((db - PEGEL_BODEN_DB) / -PEGEL_BODEN_DB).powf(PEGEL_KURVE)).min(1.0)
+}
+
+/// Linearer Pegel → dBFS (Stille = −144, NaN/Inf = +144 damit es rot leuchtet).
+pub fn lin_zu_db(x: f32) -> f32 {
+    if !x.is_finite() {
+        return 144.0;
+    }
+    if x <= 1e-7 { -144.0 } else { 20.0 * x.log10() }
+}
+
+/// Spitzenhaltung: hält den höchsten Wert [`HALTEZEIT_S`], dann fällt er mit [`ABFALL_DB_S`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spitzenhaltung {
+    pub db: f32,
+    alter: f32,
+}
+
+pub const HALTEZEIT_S: f32 = 1.5;
+pub const ABFALL_DB_S: f32 = 20.0;
+/// Rücklauf der Pegelanzeige selbst (dB pro Sekunde)
+pub const RUECKLAUF_DB_S: f32 = 26.0;
+
+impl Default for Spitzenhaltung {
+    fn default() -> Self {
+        Spitzenhaltung { db: -144.0, alter: 0.0 }
+    }
+}
+
+impl Spitzenhaltung {
+    pub fn schritt(&mut self, neu_db: f32, dt: f32) {
+        if neu_db >= self.db {
+            self.db = neu_db;
+            self.alter = 0.0;
+        } else {
+            self.alter += dt;
+            if self.alter > HALTEZEIT_S {
+                self.db = (self.db - ABFALL_DB_S * dt).max(neu_db);
+            }
+        }
+    }
+}
+
+/// Anzeige mit Rücklauf: steigt sofort, fällt mit [`RUECKLAUF_DB_S`].
+pub fn ruecklauf(anzeige_db: f32, neu_db: f32, dt: f32) -> f32 {
+    if neu_db >= anzeige_db { neu_db } else { (anzeige_db - RUECKLAUF_DB_S * dt).max(neu_db).max(-144.0) }
+}
+
+// ---------------------------------------------------------------------------
+// Pegel je Kanal über die Bilder hinweg (Rücklauf, Spitzenhaltung, Maximalwert)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+struct KanalPegel {
+    anzeige: [f32; 2],
+    halt: [Spitzenhaltung; 2],
+    max_db: f32,
+    bild: u64,
+}
+
+impl Default for KanalPegel {
+    fn default() -> Self {
+        KanalPegel { anzeige: [-144.0; 2], halt: [Spitzenhaltung::default(); 2], max_db: -144.0, bild: u64::MAX }
+    }
+}
+
+#[derive(Clone, Default)]
+struct PegelSpeicher(HashMap<String, KanalPegel>);
+
+/// Was eine Pegelanzeige für ein Bild braucht.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PegelWerte {
+    /// Höhe der Anzeige links/rechts, 0…1
+    pub anteil: [f32; 2],
+    /// Höhe der Spitzenmarke links/rechts, 0…1
+    pub halt: [f32; 2],
+    /// höchste Spitze seit dem letzten Zurücksetzen, dBFS
+    pub max_db: f32,
+}
+
+impl PegelWerte {
+    /// Für einkanalige Anzeigen (Spurkopf): der lautere Kanal.
+    pub fn mono(&self) -> f32 {
+        self.anteil[0].max(self.anteil[1])
+    }
+}
+
+fn pegel_id() -> Id {
+    Id::unique("osynth-c2-pegel")
+}
+
+/// Pegel eines Kanals (`kanal_id` wie in `Status.pegel`, Master = "master") für dieses Bild.
+/// Rücklauf und Spitzenhaltung laufen je Bild genau einmal, auch wenn derselbe Kanal an
+/// mehreren Stellen angezeigt wird (Spurkopf und Mixer).
+pub fn pegel_lesen(ctx: &egui::Context, status: &osynth_engine::Status, kanal_id: &str) -> PegelWerte {
+    let bild = ctx.cumulative_frame_nr();
+    let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
+    let roh = status.pegel.iter().find(|(id, _)| id == kanal_id).map(|(_, p)| p.spitze);
+    let werte = ctx.data_mut(|d| {
+        let speicher = d.get_temp_mut_or_default::<PegelSpeicher>(pegel_id());
+        let k = speicher.0.entry(kanal_id.to_string()).or_default();
+        if k.bild != bild {
+            k.bild = bild;
+            for i in 0..2 {
+                let neu = roh.map(|s| lin_zu_db(s[i])).unwrap_or(-144.0);
+                k.anzeige[i] = ruecklauf(k.anzeige[i], neu, dt);
+                k.halt[i].schritt(neu, dt);
+                k.max_db = k.max_db.max(neu);
+            }
+        }
+        PegelWerte {
+            anteil: [pegel_anteil(k.anzeige[0]), pegel_anteil(k.anzeige[1])],
+            halt: [pegel_anteil(k.halt[0].db), pegel_anteil(k.halt[1].db)],
+            max_db: k.max_db,
+        }
+    });
+    if werte.anteil[0] > 0.0 || werte.anteil[1] > 0.0 || werte.halt[0] > 0.0 || werte.halt[1] > 0.0 {
+        ctx.request_repaint();
+    }
+    werte
+}
+
+/// Maximalwert eines Kanals zurücksetzen (Klick auf die Spitzenanzeige, wie in Logic).
+pub fn pegel_max_zuruecksetzen(ctx: &egui::Context, kanal_id: &str) {
+    ctx.data_mut(|d| {
+        let speicher = d.get_temp_mut_or_default::<PegelSpeicher>(pegel_id());
+        if let Some(k) = speicher.0.get_mut(kanal_id) {
+            k.max_db = -144.0;
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Pixelgenaue Linien und Text
+// ---------------------------------------------------------------------------
+
+/// Breite einer 1-px-Linie aus F in Punkten: ganze physische Pixel (1,0 → 1 px, 1,7 → 2 px).
+pub fn linienbreite(ppp: f32) -> f32 {
+    ppp.round().max(1.0) / ppp
+}
+
+/// Lage einer Linie aufs Pixelraster legen: bei ungerader Pixelbreite auf die Pixelmitte
+/// (`theme::snap`), bei gerader auf die Pixelkante.
+pub fn linie_lage(v: f32, ppp: f32) -> f32 {
+    let px = ppp.round().max(1.0) as i32;
+    if px % 2 == 1 { theme::snap(v, ppp) } else { (v * ppp).round() / ppp }
+}
+
+/// Waagerechte 1-px-Linie.
+pub fn linie_h(p: &Painter, x0: f32, x1: f32, y: f32, farbe: Color32) {
+    let ppp = p.pixels_per_point();
+    let y = linie_lage(y, ppp);
+    p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(linienbreite(ppp), farbe));
+}
+
+/// Senkrechte 1-px-Linie.
+pub fn linie_v(p: &Painter, x: f32, y0: f32, y1: f32, farbe: Color32) {
+    let ppp = p.pixels_per_point();
+    let x = linie_lage(x, ppp);
+    p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new(linienbreite(ppp), farbe));
+}
+
+/// Text in einer Zeile, bei Überlänge mit „…“ gekürzt. Gibt die Breite zurück.
+pub fn text_gekuerzt(p: &Painter, rect: Rect, align: Align2, s: &str, font: FontId, farbe: Color32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), font, farbe);
+    job.wrap = egui::text::TextWrapping {
+        max_width: rect.width().max(1.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let galley = p.layout_job(job);
+    let groesse = galley.size();
+    let pos = align.anchor_size(align_pos(rect, align), groesse).min;
+    let b = groesse.x;
+    p.galley(pos, galley, farbe);
+    b
+}
+
+fn align_pos(rect: Rect, align: Align2) -> Pos2 {
+    let x = match align.x() {
+        egui::Align::Min => rect.left(),
+        egui::Align::Center => rect.center().x,
+        egui::Align::Max => rect.right(),
+    };
+    let y = match align.y() {
+        egui::Align::Min => rect.top(),
+        egui::Align::Center => rect.center().y,
+        egui::Align::Max => rect.bottom(),
+    };
+    pos2(x, y)
+}
+
+/// Breite eines Textes.
+pub fn textbreite(ui: &Ui, s: &str, font: FontId) -> f32 {
+    ui.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, Color32::WHITE).size().x)
+}
+
+fn r(v: f32) -> CornerRadius {
+    CornerRadius::same(v.round() as u8)
+}
+
+// ---------------------------------------------------------------------------
+// Mausrad: Werte ändern, ohne dass der Mixer dabei scrollt
+// ---------------------------------------------------------------------------
+
+/// Mausrad über `resp` lesen (in „Rasten“, + = nach oben) und für Scrollbereiche verbrauchen.
+pub fn mausrad(ui: &Ui, resp: &Response) -> f32 {
+    if !resp.hovered() {
+        return 0.0;
+    }
+    let rasten: f32 = ui.input(|i| {
+        i.events
+            .iter()
+            .map(|e| match e {
+                egui::Event::MouseWheel { unit, delta, .. } => match unit {
+                    egui::MouseWheelUnit::Line => delta.y,
+                    egui::MouseWheelUnit::Page => delta.y * 10.0,
+                    // Touchpad/Punkte: 1 Raste ≈ 50 Punkte
+                    egui::MouseWheelUnit::Point => delta.y / 50.0,
+                },
+                _ => 0.0,
+            })
+            .sum()
+    });
+    // geglättetes Delta verbrauchen, sonst scrollt der Bereich darunter mit
+    if ui.input(|i| i.smooth_scroll_delta) != Vec2::ZERO {
+        ui.ctx().input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+    }
+    rasten
+}
+
+fn fein(ui: &Ui) -> bool {
+    ui.input(|i| i.modifiers.shift)
+}
+
+/// Doppelklick oder Strg-Klick: auf Standardwert zurück.
+fn zuruecksetzen_gewuenscht(ui: &Ui, resp: &Response) -> bool {
+    resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.command))
+}
+
+// ---------------------------------------------------------------------------
+// Drehregler (DAW.knob)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReglerStil {
+    /// Kantenlänge (F: 18 Spurkopf, 28 Mixer, 42 Makro)
+    pub groesse: f32,
+    /// Strichstärke der Bögen
+    pub breite: f32,
+    pub wert_farbe: Color32,
+    pub kappe: bool,
+    pub zweipolig: bool,
+    /// Bogen gedimmt (z. B. Send aus)
+    pub gedimmt: bool,
+}
+
+impl ReglerStil {
+    /// Pan-Regler im Spurkopf (18 px, ohne Kappe)
+    pub fn spurkopf() -> Self {
+        ReglerStil { groesse: 18.0, breite: 2.2, wert_farbe: theme::KNOB_VALUE, kappe: false, zweipolig: true, gedimmt: false }
+    }
+    /// Sends und Pan im Mixer (28 px mit Kappe)
+    pub fn mixer(zweipolig: bool) -> Self {
+        ReglerStil { groesse: 28.0, breite: 2.5, wert_farbe: theme::KNOB_VALUE, kappe: true, zweipolig, gedimmt: false }
+    }
+    /// Makroregler (42 px, Farbe des Makros)
+    pub fn makro(farbe: Color32) -> Self {
+        ReglerStil { groesse: 42.0, breite: 3.5, wert_farbe: farbe, kappe: true, zweipolig: false, gedimmt: false }
+    }
+}
+
+fn polar(c: Pos2, r: f32, grad: f32) -> Pos2 {
+    let a = (grad - 90.0).to_radians();
+    pos2(c.x + r * a.cos(), c.y + r * a.sin())
+}
+
+/// Bogen mit runden Enden (wie `stroke-linecap: round`).
+pub fn bogen(p: &Painter, c: Pos2, radius: f32, von: f32, bis: f32, breite: f32, farbe: Color32) {
+    let (a0, a1) = if von <= bis { (von, bis) } else { (bis, von) };
+    let n = (((a1 - a0) / 3.0).ceil() as usize).max(2);
+    let punkte: Vec<Pos2> = (0..=n).map(|i| polar(c, radius, a0 + (a1 - a0) * i as f32 / n as f32)).collect();
+    p.add(egui::Shape::line(punkte, Stroke::new(breite, farbe)));
+    p.circle_filled(polar(c, radius, a0), breite * 0.5, farbe);
+    p.circle_filled(polar(c, radius, a1), breite * 0.5, farbe);
+}
+
+/// Drehregler zeichnen, `v` 0…1, `mitte` = Mittelpunkt.
+pub fn regler_zeichnen(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil) {
+    let s = stil.groesse;
+    let w = stil.breite;
+    let radius = s / 2.0 - w - 1.0;
+    let av = regler_winkel(v);
+    let von = if stil.zweipolig { 0.0 } else { -135.0 };
+    bogen(p, mitte, radius, -135.0, 135.0, w, theme::KNOB_TRACK);
+    if (av - von).abs() >= 0.5 {
+        let farbe = if stil.gedimmt { theme::T_3 } else { stil.wert_farbe };
+        bogen(p, mitte, radius, von, av, w, farbe);
+    }
+    if stil.kappe {
+        p.circle_filled(mitte, radius * 0.7, theme::KNOB_CAP);
+    }
+    let a = polar(mitte, radius * 0.12, av);
+    let b = polar(mitte, radius * 0.62, av);
+    let zw = (w * 0.6).max(1.5);
+    let zeiger = if stil.gedimmt { theme::T_3 } else { theme::KNOB_POINTER };
+    p.line_segment([a, b], Stroke::new(zw, zeiger));
+    p.circle_filled(a, zw * 0.5, zeiger);
+    p.circle_filled(b, zw * 0.5, zeiger);
+}
+
+/// Drehregler bedienen: senkrecht ziehen (Umschalt = fein), Mausrad, Doppelklick oder
+/// Strg-Klick auf `standard`. `wert` 0…1. `rect` ist die Klickfläche, gezeichnet wird mittig.
+pub fn regler(ui: &mut Ui, rect: Rect, id: Id, wert: &mut f64, standard: f64, stil: &ReglerStil) -> Response {
+    let mut resp = ui.interact(rect, id, Sense::click_and_drag());
+    let alt = *wert;
+    if resp.dragged() {
+        let dy = resp.drag_delta().y as f64;
+        let teiler = if fein(ui) { 2000.0 } else { 200.0 };
+        *wert -= dy / teiler;
+    }
+    let rad = mausrad(ui, &resp) as f64;
+    if rad != 0.0 {
+        *wert += rad * if fein(ui) { 0.005 } else { 0.02 };
+    }
+    if zuruecksetzen_gewuenscht(ui, &resp) {
+        *wert = standard;
+    }
+    *wert = wert.clamp(0.0, 1.0);
+    if *wert != alt {
+        resp.mark_changed();
+    }
+    let mitte = rect.center();
+    regler_zeichnen(ui.painter(), mitte, *wert as f32, stil);
+    resp
+}
+
+// ---------------------------------------------------------------------------
+// Pegelanzeigen
+// ---------------------------------------------------------------------------
+
+/// Senkrechte Pegelanzeige mit harten Farbgrenzen (grün/gelb/rot) und Spitzenmarke.
+pub fn pegel_senkrecht(p: &Painter, rect: Rect, anteil: f32, halt: f32) {
+    p.rect_filled(rect, 0.0, theme::WELL);
+    let h = rect.height();
+    let a = anteil.clamp(0.0, 1.0);
+    let stufen = [(0.0, 0.74, theme::GREEN), (0.74, 0.90, theme::YELLOW), (0.90, 1.0, theme::RED)];
+    for (von, bis, farbe) in stufen {
+        if a > von {
+            let oben = rect.bottom() - h * a.min(bis);
+            let unten = rect.bottom() - h * von;
+            p.rect_filled(Rect::from_x_y_ranges(rect.x_range(), oben..=unten), 0.0, farbe);
+        }
+    }
+    if halt > 0.0 {
+        let ppp = p.pixels_per_point();
+        let y = rect.bottom() - h * halt.min(1.0);
+        let lb = 1.0 / ppp * ppp.round().max(1.0);
+        let y = (y * ppp).round() / ppp;
+        p.rect_filled(Rect::from_x_y_ranges(rect.x_range(), y..=(y + lb).min(rect.bottom())), 0.0, PEGEL_SPITZE);
+    }
+}
+
+/// Waagerechte Pegelanzeige (Spurkopf, `.hf .met`).
+pub fn pegel_waagerecht(p: &Painter, rect: Rect, anteil: f32) {
+    p.rect_filled(rect, 0.0, theme::WELL);
+    let w = rect.width();
+    let a = anteil.clamp(0.0, 1.0);
+    let stufen = [(0.0, 0.74, theme::GREEN), (0.74, 0.90, theme::YELLOW), (0.90, 1.0, theme::RED)];
+    for (von, bis, farbe) in stufen {
+        if a > von {
+            let links = rect.left() + w * von;
+            let rechts = rect.left() + w * a.min(bis);
+            p.rect_filled(Rect::from_x_y_ranges(links..=rechts, rect.y_range()), 0.0, farbe);
+        }
+    }
+}
+
+/// Zwei Pegel nebeneinander (je `breite`, Abstand `abstand`), wie `.meter` in F.
+pub fn pegel_stereo(p: &Painter, rect: Rect, werte: &PegelWerte, breite: f32, abstand: f32) {
+    for i in 0..2 {
+        let x = rect.left() + i as f32 * (breite + abstand);
+        let r = Rect::from_x_y_ranges(x..=x + breite, rect.y_range());
+        // rechter Kanal minimal tiefer wie in F (96 %) ergibt sich aus den Daten selbst
+        pegel_senkrecht(p, r, werte.anteil[i], werte.halt[i]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fader
+// ---------------------------------------------------------------------------
+
+/// Kappenmaße: Mixer 26 × 38, Geräte-Kette 24 × 12.
+#[derive(Clone, Copy, Debug)]
+pub struct FaderStil {
+    pub kappe: Vec2,
+    /// Höhe des Strichs in der Kappe
+    pub strich: f32,
+    /// Abstand des Strichs zum Kappenrand links/rechts
+    pub strich_rand: f32,
+}
+
+impl FaderStil {
+    pub fn mixer() -> Self {
+        FaderStil { kappe: vec2(26.0, 38.0), strich: 2.0, strich_rand: 4.0 }
+    }
+    pub fn kette() -> Self {
+        FaderStil { kappe: vec2(24.0, 12.0), strich: 2.0, strich_rand: 4.0 }
+    }
+}
+
+/// Fader-Bedienung auf einer senkrechten Bahn `bahn` (Höhe = Weg). Ziehen relativ (keine
+/// Sprünge), Umschalt = fein, Mausrad, Doppelklick/Strg-Klick = 0 dB.
+pub fn fader_bedienen(ui: &Ui, resp: &mut Response, weglaenge: f32, db: &mut f64) {
+    let alt = *db;
+    let mut w = db_zu_weg(*db);
+    let mut bewegt = false;
+    if resp.dragged() {
+        let dy = resp.drag_delta().y;
+        if dy != 0.0 {
+            let teiler = if fein(ui) { 10.0 } else { 1.0 };
+            // mit genauem Zwischenwert ziehen, sonst bleibt Feinziehen an der Rundung hängen
+            let id = resp.id.with("roh");
+            let mut roh: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(w);
+            if resp.drag_started() {
+                roh = w;
+            }
+            roh = (roh - dy / weglaenge.max(1.0) / teiler).clamp(0.0, 1.0);
+            ui.ctx().data_mut(|d| d.insert_temp(id, roh));
+            w = roh;
+            bewegt = true;
+        }
+    }
+    let rad = mausrad(ui, resp);
+    if rad != 0.0 {
+        // eine Raste = 0,5 dB (fein 0,1 dB), unterhalb −40 dB in größeren Schritten über den Weg
+        let schritt = if fein(ui) { 0.1 } else { 0.5 };
+        let ziel = if *db <= FADER_BODEN_DB { FADER_BODEN_DB + 0.1 } else { *db + rad as f64 * schritt };
+        *db = db_runden(ziel.min(FADER_MAX_DB));
+    }
+    if bewegt {
+        *db = db_runden(weg_zu_db(w));
+    }
+    if zuruecksetzen_gewuenscht(ui, resp) {
+        *db = 0.0;
+    }
+    if *db != alt {
+        resp.mark_changed();
+    }
+}
+
+/// Fader-Kappe zeichnen; `y` = Mitte der Kappe.
+pub fn fader_kappe(p: &Painter, x: f32, y: f32, stil: &FaderStil, strichfarbe: Color32) {
+    let k = Rect::from_center_size(pos2(x, y), stil.kappe);
+    p.rect_filled(k, r(3.0), theme::FADER_CAP);
+    let ppp = p.pixels_per_point();
+    let ym = (y * ppp).round() / ppp;
+    let s = Rect::from_x_y_ranges(
+        (k.left() + stil.strich_rand)..=(k.right() - stil.strich_rand),
+        (ym - stil.strich / 2.0)..=(ym + stil.strich / 2.0),
+    );
+    p.rect_filled(s, 0.0, strichfarbe);
+}
+
+/// Fader-Zone eines Kanalzugs (`.fz` in F): Skala | Bahn mit Kappe | Pegel L/R.
+/// `zone` ist die ganze Zone; Abstände und Breiten wie in F (18 | 17 | 3 | 17 | 5+2+5).
+pub fn fader_zone(ui: &mut Ui, zone: Rect, id: Id, db: &mut f64, ausgewaehlt: bool, pegel: &PegelWerte) -> Response {
+    let innen = Rect::from_x_y_ranges(zone.x_range(), (zone.top() + 2.0)..=(zone.bottom() - 4.0));
+    let gesamt = 18.0 + 17.0 + 3.0 + 17.0 + 12.0;
+    let x0 = (zone.center().x - gesamt / 2.0).round();
+    let skala = Rect::from_x_y_ranges(x0..=x0 + 18.0, innen.y_range());
+    let bahn = Rect::from_x_y_ranges((x0 + 35.0)..=(x0 + 38.0), innen.y_range());
+    let pegel_r = Rect::from_x_y_ranges((x0 + 55.0)..=(x0 + 67.0), innen.y_range());
+    let h = innen.height();
+
+    // Bedienfläche: Bahn plus Kappenbreite, ganze Höhe
+    let flaeche = Rect::from_center_size(bahn.center(), vec2(30.0, h + 38.0)).intersect(zone.expand2(vec2(0.0, 19.0)));
+    let mut resp = ui.interact(flaeche, id, Sense::click_and_drag());
+    fader_bedienen(ui, &mut resp, h, db);
+
+    let p = ui.painter();
+    let schrift = theme::schrift(9.0);
+    for m in SKALA {
+        let y = innen.bottom() - h * db_zu_weg(m);
+        let t = if m > 0.0 { format!("+{}", m as i32) } else if m < 0.0 { format!("−{}", (-m) as i32) } else { "0".into() };
+        p.text(pos2(skala.right(), y), Align2::RIGHT_CENTER, t, schrift.clone(), theme::T_3);
+    }
+    p.rect_filled(bahn, r(2.0), theme::WELL);
+    pegel_stereo(p, pegel_r, pegel, 5.0, 2.0);
+    let y = innen.bottom() - h * db_zu_weg(*db);
+    let strich = if ausgewaehlt { theme::AMBER } else { theme::KNOB_POINTER };
+    fader_kappe(p, bahn.center().x, y, &FaderStil::mixer(), strich);
+    resp
+}
+
+/// Waagerechter Mini-Fader im Spurkopf (`.hf`, 12 px hoch) mit Pegel darunter.
+pub fn fader_waagerecht(ui: &mut Ui, rect: Rect, id: Id, db: &mut f64, pegel: f32) -> Response {
+    let flaeche = rect.expand2(vec2(6.0, 4.0));
+    let mut resp = ui.interact(flaeche, id, Sense::click_and_drag());
+    // Ziehen waagerecht: in senkrechtes Delta umdeuten (nach rechts = lauter)
+    let alt = *db;
+    if resp.dragged() {
+        let dx = resp.drag_delta().x;
+        if dx != 0.0 {
+            let teiler = if fein(ui) { 10.0 } else { 1.0 };
+            let rid = id.with("roh");
+            let mut roh: f32 = ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(db_zu_weg(*db));
+            if resp.drag_started() {
+                roh = db_zu_weg(*db);
+            }
+            roh = (roh + dx / rect.width().max(1.0) / teiler).clamp(0.0, 1.0);
+            ui.ctx().data_mut(|d| d.insert_temp(rid, roh));
+            *db = db_runden(weg_zu_db(roh));
+        }
+    }
+    let rad = mausrad(ui, &resp);
+    if rad != 0.0 {
+        let schritt = if fein(ui) { 0.1 } else { 0.5 };
+        let ziel = if *db <= FADER_BODEN_DB { FADER_BODEN_DB + 0.1 } else { *db + rad as f64 * schritt };
+        *db = db_runden(ziel.min(FADER_MAX_DB));
+    }
+    if zuruecksetzen_gewuenscht(ui, &resp) {
+        *db = 0.0;
+    }
+    if *db != alt {
+        resp.mark_changed();
+    }
+
+    let p = ui.painter();
+    let w = rect.width();
+    let x = |weg: f32| rect.left() + w * weg;
+    let spur = Rect::from_x_y_ranges(rect.x_range(), (rect.top() + 3.0)..=(rect.top() + 6.0));
+    p.rect_filled(spur, r(2.0), theme::CTL);
+    let pos = db_zu_weg(*db);
+    if pos > 0.0 {
+        p.rect_filled(Rect::from_x_y_ranges(rect.left()..=x(pos), spur.y_range()), r(2.0), theme::T_2);
+    }
+    let null = x(db_zu_weg(0.0));
+    let ppp = p.pixels_per_point();
+    let nx = (null * ppp).round() / ppp;
+    p.rect_filled(Rect::from_x_y_ranges(nx..=nx + linienbreite(ppp), rect.top()..=(rect.top() + 9.0)), 0.0, theme::CTL_HI);
+    p.circle_filled(pos2(x(pos), rect.top() + 4.5), 5.5, theme::T_HI);
+    pegel_waagerecht(p, Rect::from_x_y_ranges(rect.x_range(), (rect.top() + 10.0)..=(rect.top() + 12.0)), pegel);
+    resp
+}
+
+// ---------------------------------------------------------------------------
+// Knöpfe
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Schalter {
+    Stumm,
+    Solo,
+    Aufnahme,
+}
+
+/// M/S/R-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
+pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    let (text, bg, fg) = match (art, an) {
+        (Schalter::Stumm, true) => ("M", theme::AMBER, theme::AMBER_TEXT),
+        (Schalter::Solo, true) => ("S", theme::YELLOW, theme::YELLOW_TEXT),
+        (Schalter::Aufnahme, true) => ("R", theme::RED, theme::T_HI),
+        (Schalter::Stumm, false) => ("M", theme::CTL, theme::T_2),
+        (Schalter::Solo, false) => ("S", theme::CTL, theme::T_2),
+        (Schalter::Aufnahme, false) => ("R", theme::CTL, theme::RED),
+    };
+    let bg = if !an && resp.hovered() { theme::CTL_HI } else { bg };
+    let p = ui.painter();
+    p.rect_filled(rect, r(3.0), bg);
+    p.text(rect.center(), Align2::CENTER_CENTER, text, theme::schrift_semibold(10.5), fg);
+    resp
+}
+
+/// Auswahlfeld wie „Music Bus“ (`.out`): Fläche CTL, Text mittig. Öffnet nichts selbst –
+/// der Aufrufer hängt ein Menü an (`egui::Popup::menu(&resp)`).
+pub fn auswahlfeld(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    let bg = if resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
+        theme::CTL_HI
+    } else {
+        theme::CTL
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, r(3.0), bg);
+    text_gekuerzt(p, rect.shrink2(vec2(5.0, 0.0)), Align2::CENTER_CENTER, text, theme::schrift(11.0), theme::T_2);
+    resp
+}
+
+// ---------------------------------------------------------------------------
+// Knopfgruppen (.grp)
+// ---------------------------------------------------------------------------
+
+/// Ein Teil einer Knopfgruppe.
+#[derive(Clone, Copy, Debug)]
+pub struct GrpTeil<'a> {
+    pub text: &'a str,
+    pub icon: Option<Icon>,
+    pub an: bool,
+}
+
+impl<'a> GrpTeil<'a> {
+    pub fn text(text: &'a str, an: bool) -> Self {
+        GrpTeil { text, icon: None, an }
+    }
+    pub fn icon(icon: Icon, text: &'a str) -> Self {
+        GrpTeil { text, icon: Some(icon), an: false }
+    }
+}
+
+/// Knopfgruppe im Fluss des `ui` (Höhe 32 bzw. 26 klein). Gibt den geklickten Teil zurück.
+pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<usize>, Response) {
+    let (h, pad, minb, font, icon_g) = if klein {
+        (theme::GRP_SM_H, 9.0, 30.0, theme::schrift_medium(12.0), 14.0)
+    } else {
+        (theme::GRP_H, 10.0, 36.0, theme::schrift_medium(13.0), 15.0)
+    };
+    let breiten: Vec<f32> = teile
+        .iter()
+        .map(|t| {
+            let tb = if t.text.is_empty() { 0.0 } else { textbreite(ui, t.text, font.clone()) };
+            let ib = if t.icon.is_some() { icon_g } else { 0.0 };
+            let gap = if t.icon.is_some() && !t.text.is_empty() { 7.0 } else { 0.0 };
+            (tb + ib + gap + 2.0 * pad).max(minb).round()
+        })
+        .collect();
+    let gesamt: f32 = breiten.iter().sum();
+    let (rect, resp) = ui.allocate_exact_size(vec2(gesamt, h), Sense::hover());
+    let p = ui.painter().clone();
+    p.rect_filled(rect, r(theme::CTL_RADIUS), theme::CTL);
+    let mut x = rect.left();
+    let mut geklickt = None;
+    for (i, (t, b)) in teile.iter().zip(&breiten).enumerate() {
+        let tr = Rect::from_x_y_ranges(x..=x + b, rect.y_range());
+        let tresp = ui.interact(tr, id.with(i), Sense::click());
+        if tresp.clicked() {
+            geklickt = Some(i);
+        }
+        let bg = if t.an {
+            Some(theme::CTL_HI)
+        } else if tresp.hovered() {
+            Some(schattieren(theme::CTL, 0.04))
+        } else {
+            None
+        };
+        if let Some(bg) = bg {
+            let cr = CornerRadius {
+                nw: if i == 0 { theme::CTL_RADIUS as u8 } else { 0 },
+                sw: if i == 0 { theme::CTL_RADIUS as u8 } else { 0 },
+                ne: if i + 1 == teile.len() { theme::CTL_RADIUS as u8 } else { 0 },
+                se: if i + 1 == teile.len() { theme::CTL_RADIUS as u8 } else { 0 },
+            };
+            p.rect_filled(tr, cr, bg);
+        }
+        if i > 0 {
+            linie_v(&p, x, rect.top(), rect.bottom(), theme::DIV);
+        }
+        let farbe = if t.an { theme::T_HI } else { theme::T };
+        let tb = if t.text.is_empty() { 0.0 } else { textbreite(ui, t.text, font.clone()) };
+        let ib = if t.icon.is_some() { icon_g } else { 0.0 };
+        let gap = if t.icon.is_some() && !t.text.is_empty() { 7.0 } else { 0.0 };
+        let mut cx = tr.center().x - (tb + ib + gap) / 2.0;
+        if let Some(ic) = t.icon {
+            icon(&p, Rect::from_min_size(pos2(cx, tr.center().y - icon_g / 2.0), Vec2::splat(icon_g)), ic, farbe);
+            cx += ib + gap;
+        }
+        if !t.text.is_empty() {
+            p.text(pos2(cx, tr.center().y), Align2::LEFT_CENTER, t.text, font.clone(), farbe);
+        }
+        x += b;
+    }
+    (geklickt, resp)
+}
+
+// ---------------------------------------------------------------------------
+// Icons (icons.js, 24er Raster)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Plus,
+    Power,
+    Fenster,
+    Pfeil,
+    Schild,
+    Warnung,
+}
+
+/// Icon in `rect` zeichnen (quadratisch, Linien in `farbe`).
+pub fn icon(p: &Painter, rect: Rect, ic: Icon, farbe: Color32) {
+    let s = rect.width() / 24.0;
+    let pt = |x: f32, y: f32| pos2(rect.left() + x * s, rect.top() + y * s);
+    let st = |w: f32| Stroke::new(w * s, farbe);
+    let linie = |pts: Vec<Pos2>, w: f32| {
+        p.add(egui::Shape::line(pts, st(w)));
+    };
+    match ic {
+        Icon::Plus => {
+            p.line_segment([pt(12.0, 5.0), pt(12.0, 19.0)], st(2.2));
+            p.line_segment([pt(5.0, 12.0), pt(19.0, 12.0)], st(2.2));
+        }
+        Icon::Power => {
+            p.line_segment([pt(12.0, 3.0), pt(12.0, 11.0)], st(2.2));
+            // Bogen von 6.5,6.5 um (12,12) mit r 7.5, offen oben
+            let c = pt(12.0, 12.0);
+            let rr = 7.5 * s;
+            let pts: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let g = 42.0 + (360.0 - 84.0) * i as f32 / 24.0;
+                    polar(c, rr, g)
+                })
+                .collect();
+            linie(pts, 2.2);
+        }
+        Icon::Fenster => {
+            let rr = Rect::from_min_max(pt(3.5, 5.0), pt(20.5, 19.0));
+            p.rect_stroke(rr, CornerRadius::same((2.0 * s).round() as u8), st(2.0), egui::StrokeKind::Middle);
+            p.line_segment([pt(3.5, 9.0), pt(20.5, 9.0)], st(2.0));
+        }
+        Icon::Pfeil => linie(vec![pt(7.0, 10.0), pt(12.0, 15.0), pt(17.0, 10.0)], 2.2),
+        Icon::Schild => {
+            linie(
+                vec![pt(12.0, 3.0), pt(20.0, 6.0), pt(20.0, 12.0), pt(17.5, 17.5), pt(12.0, 21.0), pt(6.5, 17.5), pt(4.0, 12.0), pt(4.0, 6.0), pt(12.0, 3.0)],
+                2.0,
+            );
+            linie(vec![pt(8.5, 12.0), pt(11.0, 14.5), pt(15.5, 9.5)], 2.0);
+        }
+        Icon::Warnung => {
+            linie(vec![pt(12.0, 3.5), pt(21.5, 20.0), pt(2.5, 20.0), pt(12.0, 3.5)], 2.0);
+            p.line_segment([pt(12.0, 9.5), pt(12.0, 14.0)], st(2.2));
+            p.circle_filled(pt(12.0, 17.0), 1.3 * s, farbe);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Umbenennen an Ort und Stelle
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct Umbenennen {
+    feld: Option<Id>,
+    text: String,
+    neu: bool,
+}
+
+fn umbenennen_id() -> Id {
+    Id::unique("osynth-c2-umbenennen")
+}
+
+/// Bearbeitung eines Namensfelds starten (Doppelklick, Kontextmenü).
+pub fn umbenennen_starten(ctx: &egui::Context, feld: Id, name: &str) {
+    ctx.data_mut(|d| d.insert_temp(umbenennen_id(), Umbenennen { feld: Some(feld), text: name.to_string(), neu: true }));
+}
+
+/// Wird `feld` gerade umbenannt? Dann Textfeld in `rect` zeigen und bei Enter/Fokusverlust
+/// den Namen übernehmen (Esc bricht ab). Gibt `true` zurück, solange das Feld aktiv ist.
+pub fn umbenennen_feld(ui: &mut Ui, rect: Rect, feld: Id, name: &mut String, font: FontId) -> bool {
+    let mut z: Umbenennen = ui.ctx().data(|d| d.get_temp(umbenennen_id())).unwrap_or_default();
+    if z.feld != Some(feld) {
+        return false;
+    }
+    let te = egui::TextEdit::singleline(&mut z.text)
+        .font(font)
+        .align(Align2::CENTER_CENTER)
+        .margin(vec2(4.0, 2.0))
+        .background_color(theme::WELL)
+        .text_color(theme::T_HI);
+    let resp = ui.put(rect, te);
+    if z.neu {
+        resp.request_focus();
+        z.neu = false;
+    }
+    let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let fertig = resp.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if esc {
+        z.feld = None;
+    } else if fertig {
+        let t = z.text.trim();
+        if !t.is_empty() {
+            *name = t.to_string();
+        }
+        z.feld = None;
+    }
+    let aktiv = z.feld.is_some();
+    ui.ctx().data_mut(|d| d.insert_temp(umbenennen_id(), z));
+    aktiv
+}
+
+/// Kleines Farbfeld-Raster (11 Spurfarben) für Kontextmenüs. Gibt die gewählte Farbe zurück.
+pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
+    let mut wahl = None;
+    let g = 18.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(6.0 * (g + 4.0), 2.0 * (g + 4.0)), Sense::hover());
+    for i in 0..theme::SPURFARBEN.len() {
+        let x = rect.left() + (i % 6) as f32 * (g + 4.0);
+        let y = rect.top() + (i / 6) as f32 * (g + 4.0);
+        let fr = Rect::from_min_size(pos2(x, y), Vec2::splat(g));
+        let resp = ui.interact(fr, Id::unique(("farbwahl", i)), Sense::click());
+        ui.painter().rect_filled(fr, r(3.0), theme::SPURFARBEN[i]);
+        if i as u8 == aktuell || resp.hovered() {
+            ui.painter().rect_stroke(fr.expand(1.0), r(4.0), Stroke::new(1.5, theme::T_HI), egui::StrokeKind::Middle);
+        }
+        if resp.clicked() {
+            wahl = Some(i as u8);
+        }
+    }
+    wahl
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn faderweg_wie_f() {
+        // F: dbPos(db) = ((db + 60) / 66)^1,8
+        assert_eq!(db_zu_weg(6.0), 1.0);
+        assert!((db_zu_weg(0.0) - (60.0f32 / 66.0).powf(1.8)).abs() < 1e-6);
+        assert_eq!(db_zu_weg(-60.0), 0.0);
+        assert_eq!(db_zu_weg(STILLE_DB), 0.0);
+        assert_eq!(db_zu_weg(f64::NEG_INFINITY), 0.0);
+        assert_eq!(db_zu_weg(f64::NAN), 0.0);
+        assert_eq!(db_zu_weg(20.0), 1.0);
+        // −12 dB liegt bei rund 56 % des Wegs
+        assert!((db_zu_weg(-12.0) - 0.5637).abs() < 0.001);
+    }
+
+    #[test]
+    fn faderweg_rundlauf() {
+        for db in [-59.0, -40.0, -24.0, -12.0, -6.0, -3.2, 0.0, 1.5, 6.0] {
+            let zurueck = weg_zu_db(db_zu_weg(db));
+            assert!((zurueck - db).abs() < 1e-4, "{db} → {zurueck}");
+        }
+        assert_eq!(weg_zu_db(0.0), STILLE_DB);
+        assert_eq!(weg_zu_db(-1.0), STILLE_DB);
+        assert_eq!(weg_zu_db(2.0), 6.0);
+    }
+
+    #[test]
+    fn runden_und_text() {
+        assert_eq!(db_runden(-3.24), -3.2);
+        assert_eq!(db_runden(-59.97), STILLE_DB);
+        assert_eq!(db_runden(7.0), 6.0);
+        assert_eq!(db_zahl(-3.2), "−3,2");
+        assert_eq!(db_zahl(1.5), "+1,5");
+        assert_eq!(db_zahl(0.0), "0,0");
+        assert_eq!(db_zahl(-0.04), "0,0");
+        assert_eq!(db_zahl(STILLE_DB), "−∞");
+        assert_eq!(db_text(-12.0), "−12,0 dB");
+        assert_eq!(db_text(f64::NEG_INFINITY), "−∞ dB");
+    }
+
+    #[test]
+    fn pan() {
+        assert_eq!(pan_text(0.0), "C");
+        assert_eq!(pan_text(-0.36), "L18");
+        assert_eq!(pan_text(0.1), "R5");
+        assert_eq!(pan_zu_regler(0.0), 0.5);
+        assert_eq!(pan_zu_regler(-1.0), 0.0);
+        assert_eq!(pan_zu_regler(3.0), 1.0);
+        assert_eq!(regler_zu_pan(0.5), 0.0);
+        assert_eq!(regler_zu_pan(0.5004), 0.0);
+        assert_eq!(regler_zu_pan(1.0), 1.0);
+        for p in [-1.0, -0.36, 0.0, 0.1, 1.0] {
+            assert!((regler_zu_pan(pan_zu_regler(p)) - p).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn regler_winkel_wie_f() {
+        assert_eq!(regler_winkel(0.0), -135.0);
+        assert_eq!(regler_winkel(0.5), 0.0);
+        assert_eq!(regler_winkel(1.0), 135.0);
+        assert_eq!(regler_winkel(2.0), 135.0);
+        // Zeigerspitze bei 0,5 zeigt nach oben
+        let s = polar(pos2(0.0, 0.0), 10.0, regler_winkel(0.5));
+        assert!(s.x.abs() < 1e-4 && (s.y + 10.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn pegel_farbgrenzen() {
+        assert_eq!(theme::pegelfarbe(pegel_anteil(-6.1)), theme::GREEN);
+        assert_eq!(theme::pegelfarbe(pegel_anteil(-5.9)), theme::YELLOW);
+        assert_eq!(theme::pegelfarbe(pegel_anteil(-0.1)), theme::YELLOW);
+        assert_eq!(theme::pegelfarbe(pegel_anteil(0.1)), theme::RED);
+        assert_eq!(pegel_anteil(-60.0), 0.0);
+        assert_eq!(pegel_anteil(-144.0), 0.0);
+        assert_eq!(pegel_anteil(20.0), 1.0);
+        assert_eq!(pegel_anteil(f32::NAN), 1.0);
+        assert!((pegel_anteil(0.0) - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn spitzenhaltung() {
+        let mut s = Spitzenhaltung::default();
+        s.schritt(-6.0, 0.016);
+        assert_eq!(s.db, -6.0);
+        // hält die Spitze innerhalb der Haltezeit
+        for _ in 0..80 {
+            s.schritt(-30.0, 0.016);
+        }
+        assert_eq!(s.db, -6.0);
+        // danach fällt sie mit 20 dB/s
+        s.schritt(-30.0, 0.5);
+        assert!((s.db - -16.0).abs() < 1e-4, "{}", s.db);
+        // nie unter den aktuellen Pegel
+        s.schritt(-30.0, 5.0);
+        assert_eq!(s.db, -30.0);
+        // neue Spitze setzt die Haltezeit zurück
+        s.schritt(-3.0, 0.016);
+        s.schritt(-40.0, 1.0);
+        assert_eq!(s.db, -3.0);
+    }
+
+    #[test]
+    fn ruecklauf_anzeige() {
+        assert_eq!(ruecklauf(-20.0, -10.0, 0.1), -10.0);
+        assert!((ruecklauf(-10.0, -60.0, 0.1) - -12.6).abs() < 1e-4);
+        assert_eq!(ruecklauf(-10.0, -11.0, 1.0), -11.0);
+        assert_eq!(lin_zu_db(1.0), 0.0);
+        assert_eq!(lin_zu_db(0.0), -144.0);
+        assert_eq!(lin_zu_db(f32::NAN), 144.0);
+    }
+
+    #[test]
+    fn schattierung() {
+        let c = Color32::from_rgb(200, 100, 0);
+        assert_eq!(schattieren(c, -0.5), Color32::from_rgb(100, 50, 0));
+        assert_eq!(schattieren(c, 0.5), Color32::from_rgb(228, 178, 128));
+    }
+
+    #[test]
+    fn linien_aufs_raster() {
+        assert_eq!(linienbreite(1.0), 1.0);
+        assert!((linienbreite(1.7) - 2.0 / 1.7).abs() < 1e-6);
+        // 1,0: Pixelmitte
+        assert_eq!(linie_lage(10.2, 1.0), 10.5);
+        // 1,7: 2 px breit → Pixelkante
+        let y = linie_lage(10.2, 1.7);
+        assert!(((y * 1.7) - (y * 1.7).round()).abs() < 1e-4);
+    }
+}
