@@ -207,3 +207,96 @@ impl PluginPlatz {
         self.freigeben();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_ipc::{futex_wait, futex_wake};
+    use std::sync::atomic::AtomicU32;
+
+    struct ShmPtr(*const Shm);
+    unsafe impl Send for ShmPtr {}
+
+    /// Ein „Plugin-Prozess“ als Thread: Ausgang = Eingang × Generation.
+    /// Hält nur einen rohen Zeiger, damit der Block wirklich frei wird, wenn der Platz ihn loslässt.
+    fn falscher_worker(shm: &Arc<Shm>, generation: f32) -> std::thread::JoinHandle<()> {
+        let p = ShmPtr(Arc::as_ptr(shm));
+        std::thread::spawn(move || {
+            let p = p;
+            let h = unsafe { (*p.0).header_mut() };
+            let mut last = h.req.load(Ordering::Acquire);
+            loop {
+                while h.req.load(Ordering::Acquire) == last {
+                    if h.shutdown.load(Ordering::Acquire) != 0 {
+                        return;
+                    }
+                    futex_wait(&h.req, last, Some(Duration::from_millis(5)));
+                }
+                let cur = h.req.load(Ordering::Acquire);
+                let n = h.nframes.load(Ordering::Relaxed) as usize;
+                for c in 0..2 {
+                    for i in 0..n {
+                        h.output[c][i] = h.input[c][i] * generation;
+                    }
+                }
+                last = cur;
+                h.done.store(cur, Ordering::Release);
+                futex_wake(&h.done);
+            }
+        })
+    }
+
+    /// Viele Neustarts, während ein Audio-Thread ohne Pause anstößt und abholt.
+    /// Würde der Audio-Thread einen freigegebenen Block anfassen, gäbe es einen Speicherzugriffsfehler.
+    #[test]
+    fn tausch_unter_last() {
+        let platz = Arc::new(PluginPlatz::neu(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let gen_gesehen = Arc::new(AtomicU32::new(0));
+        let mut shm = Arc::new(Shm::create("test", 48000).unwrap());
+        let mut w = falscher_worker(&shm, 1.0);
+        platz.einhaengen(shm.clone());
+        let audio = {
+            let (platz, stop, gen_gesehen) = (platz.clone(), stop.clone(), gen_gesehen.clone());
+            std::thread::spawn(move || {
+                let ein = [1.0f32; 64];
+                let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
+                let mut ok = 0u64;
+                while !stop.load(Ordering::Acquire) {
+                    if let Some(a) = platz.anstossen([&ein, &ein], &[], &Transport::default(), 64) {
+                        if platz.abholen(a, [&mut l, &mut r], 2_000_000) {
+                            ok += 1;
+                            gen_gesehen.fetch_max(l[0] as u32, Ordering::Relaxed);
+                        }
+                    }
+                }
+                ok
+            })
+        };
+        let runden = 300u32;
+        for g in 2..=runden {
+            // Prozess „stirbt“: Thread beenden, Platz tot markieren
+            shm.header().shutdown.store(1, Ordering::Release);
+            futex_wake(&shm.header().req);
+            platz.als_tot_markieren();
+            w.join().unwrap();
+            // Neustart: neuer Block, neuer Worker, einhängen (alter Block wird hier frei)
+            let neu = Arc::new(Shm::create("test", 48000).unwrap());
+            w = falscher_worker(&neu, g as f32);
+            drop(std::mem::replace(&mut shm, neu));
+            platz.einhaengen(shm.clone());
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        stop.store(true, Ordering::Release);
+        let ok = audio.join().unwrap();
+        shm.header().shutdown.store(1, Ordering::Release);
+        futex_wake(&shm.header().req);
+        w.join().unwrap();
+        assert!(ok > 1000, "zu wenige Blöcke: {ok}");
+        assert_eq!(gen_gesehen.load(Ordering::Relaxed), runden, "letzter Block kam nicht vom neuesten Worker");
+        assert_eq!(platz.einhaengungen.load(Ordering::Relaxed), runden);
+        // nur noch der Platz und unser `shm` halten den aktuellen Block
+        assert_eq!(Arc::strong_count(&shm), 2);
+    }
+}
