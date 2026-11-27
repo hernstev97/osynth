@@ -93,3 +93,12 @@ Nativ: `~/.vst3/Serum2.vst3`, Dragonfly-Reverbs (`~/.vst3`, `~/.clap`), Spectral
 ## Abschlussbericht jedes Pakets
 
 Am Ende: Branch-Name und letzter Commit, was fertig ist, wie getestet (Befehle und Ergebnis), was offen ist und warum, Vertragsänderungen, Fragen an Steven (mit Logic-Vorschlag).
+
+## Entscheidungen von Steven (27.11.2026)
+
+Zu Punkten, die Version F nicht zeigt:
+
+1. **Stretch-Modus, Halbtöne, Originaltempo eines Audioclips:** im unteren Reiter „Editor“ wie Logics Audio-Spur-Editor. Doppelklick auf einen Audioclip öffnet den Editor mit Wellenform und einer Leiste: Modus (Rhythmisch/Tonal), Halbtöne, Originaltempo, „folgt Tempo“ an/aus.
+2. **Neu, Öffnen, Zuletzt, WAV-Export:** im Projektmenü, das sich per Klick auf den Projektnamen oben links („Nachtfahrt ⌄“) öffnet. Export auch mit Strg+B (wie Logics Bounce). Export-Dialog mit Bereich, Bittiefe, Abtastrate und Fortschritt.
+3. **Tastenkürzel:** Logic-Standard mit Strg statt Cmd, später in einer Einstellung änderbar. Leertaste Play/Stop, R Aufnahme, C Cycle, K Metronom, Strg+S Sichern, Strg+Z / Strg+Umschalt+Z, Strg+B Export, X Mixer, P Pianoroll, Entf Löschen, Strg+T Teilen am Playhead, Eingabe = an den Anfang.
+4. **Plugin einfügen:** beides. Klick auf einen leeren Insert oder das „+“ am Ende der Kette öffnet ein kleines Suchmenü nach Hersteller und Art (Logic). Zusätzlich öffnet „Plugins“ in der Leiste links eine Liste mit Suche, aus der man Plugins auf Spuren zieht (Ableton).
