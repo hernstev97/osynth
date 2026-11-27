@@ -65,13 +65,17 @@ pub fn worker_binary() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("OSYNTH_PLUGIN_WORKER") {
         return p.into();
     }
+    // Neben dem Programm, sonst in einem übergeordneten Ordner: Testprogramme liegen seit
+    // Cargo 1.9x unter `target/<profil>/build/<paket>/<hash>/out/` bzw. `target/<profil>/deps/`,
+    // der Worker unter `target/<profil>/`.
     let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap();
-    let a = dir.join("osynth-plugin-worker");
-    if a.exists() {
-        return a;
-    }
-    dir.parent().map(|d| d.join("osynth-plugin-worker")).filter(|p| p.exists()).unwrap_or(a)
+    let neben = exe.parent().unwrap().join("osynth-plugin-worker");
+    exe.ancestors()
+        .skip(1)
+        .take(6)
+        .map(|d| d.join("osynth-plugin-worker"))
+        .find(|p| p.is_file())
+        .unwrap_or(neben)
 }
 
 impl Worker {
