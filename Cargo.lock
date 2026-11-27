@@ -3621,10 +3621,16 @@ dependencies = [
 name = "osynth"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "eframe",
  "osynth-engine",
  "osynth-modell",
  "osynth-plugin-host",
+ "osynth-stretch",
+ "projektstand",
+ "serde_json",
+ "symphonia",
+ "tempfile",
 ]
 
 [[package]]
@@ -3711,7 +3717,11 @@ dependencies = [
 name = "osynth-stretch"
 version = "0.1.0"
 dependencies = [
+ "cc",
+ "hound",
  "osynth-modell",
+ "pkg-config",
+ "rustfft",
 ]
 
 [[package]]
@@ -4070,6 +4080,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "chrono",
+ "osynth-modell",
  "serde",
  "serde_json",
  "tempfile",

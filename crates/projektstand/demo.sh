@@ -17,10 +17,10 @@ zeige() {
 }
 
 echo
-echo "━━━ 9. Dasselbe Projekt über die Kommandozeile ━━━"
+echo "━━━ 10. Dasselbe Projekt über die Kommandozeile ━━━"
 zeige status "$demo/Nachtfahrt"
 zeige verlauf "$demo/Nachtfahrt"
-zeige vergleichen "$demo/Nachtfahrt" 1 3
+zeige vergleichen "$demo/Nachtfahrt" 1 4
 zeige spur-suchen "$demo/Nachtfahrt" Pad
 zeige pruefen "$demo/Nachtfahrt"
 zeige sichern "$demo/Nachtfahrt" "$demo/Sicherungsplatte"
