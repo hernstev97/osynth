@@ -393,7 +393,7 @@ impl App {
         while let Ok(d) = self.dialog_rx.try_recv() {
             match d {
                 Dialog::Audio { pfade, spur, position } => self.dateien_einfuegen(pfade, spur, position, true),
-                Dialog::Oeffnen(p) => self.projekt_wechseln(Sitzung::oeffnen(&p), Some(p)),
+                Dialog::Oeffnen(p) => self.projekt_oeffnen(p),
                 Dialog::Neu(p) => {
                     let titel = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Unbenannt".into());
                     self.projekt_wechseln(Sitzung::neu(&p, &titel), Some(p))
@@ -435,6 +435,17 @@ impl App {
     // -------------------------------------------------------------------------------------
     // Projekt- und Dateiaktionen
     // -------------------------------------------------------------------------------------
+
+    /// Projekt öffnen. Ist es schon das offene Projekt, nichts tun (sonst meldete die
+    /// eigene Sperre „gerade in OSYNTH geöffnet“, weil die neue Sitzung vor dem Loslassen
+    /// der alten öffnet).
+    fn projekt_oeffnen(&mut self, p: PathBuf) {
+        if !self.demo && gleicher_ordner(&p, self.sitzung.ordner()) {
+            self.melden(format!("„{}“ ist schon geöffnet", self.sitzung.projekt.titel), false);
+            return;
+        }
+        self.projekt_wechseln(Sitzung::oeffnen(&p), Some(p));
+    }
 
     fn projekt_wechseln(&mut self, s: Result<Sitzung, String>, ordner: Option<PathBuf>) {
         let neu = match s {
@@ -663,7 +674,7 @@ impl App {
                 );
             }
             Aktion::ProjektOeffnen => self.dialog_starten(|| rfd::FileDialog::new().set_title("Projekt öffnen").pick_folder().map(Dialog::Oeffnen), ctx),
-            Aktion::ZuletztOeffnen(p) => self.projekt_wechseln(Sitzung::oeffnen(&p), Some(p)),
+            Aktion::ZuletztOeffnen(p) => self.projekt_oeffnen(p),
             Aktion::ExportDialog => self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner()),
             Aktion::AudioImportieren { spur, position } => {
                 let spur = spur.or_else(|| self.auswahl.spur.as_deref().and_then(|id| self.sitzung.projekt.spuren.iter().position(|s| s.id == id)));
@@ -1195,5 +1206,28 @@ impl eframe::App for App {
             }
             ctx.request_repaint();
         }
+    }
+}
+
+/// Zeigen zwei Pfade auf denselben Ordner (auch über Verweise)?
+fn gleicher_ordner(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests_ordner {
+    #[test]
+    fn gleicher_ordner_erkennt_verweise() {
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("Projekt");
+        std::fs::create_dir(&a).unwrap();
+        let b = t.path().join("Verweis");
+        std::os::unix::fs::symlink(&a, &b).unwrap();
+        assert!(super::gleicher_ordner(&a, &b));
+        assert!(super::gleicher_ordner(&a, &a.join(".")));
+        assert!(!super::gleicher_ordner(&a, t.path()));
     }
 }
