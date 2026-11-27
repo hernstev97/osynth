@@ -187,10 +187,30 @@ pub struct ClapMain {
     ports: (Vec<u32>, Vec<u32>),
     latency: u32,
     table: ParamTable,
+    neu: NeuMain,
+    sr: f64,
+}
+
+/// Neuaktivierung (CLAP `request_restart`): der Prozessor wandert über zwei vorab angelegte
+/// Ringe vom Audio-Thread zum Hauptthread (deactivate/activate) und zurück. Ohne Sperre und
+/// ohne Reservierung im Audio-Thread.
+struct NeuMain {
+    abgeben: Arc<AtomicBool>,
+    von_audio: rtrb::Consumer<StoppedPluginAudioProcessor<OsHost>>,
+    zum_audio: rtrb::Producer<StoppedPluginAudioProcessor<OsHost>>,
+    laeuft: bool,
+    t0: u64,
+}
+struct NeuAudio {
+    abgeben: Arc<AtomicBool>,
+    zum_main: rtrb::Producer<StoppedPluginAudioProcessor<OsHost>>,
+    von_main: rtrb::Consumer<StoppedPluginAudioProcessor<OsHost>>,
 }
 
 pub struct ClapAudio {
-    proc_: PluginAudioProcessor<OsHost>,
+    /// `None` während einer Neuaktivierung
+    proc_: Option<PluginAudioProcessor<OsHost>>,
+    neu: NeuAudio,
     params: Option<PluginParams>,
     table: ParamTable,
     ev_in: EventBuffer,
@@ -298,8 +318,12 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
     }
     let tin: usize = ports.0.iter().map(|c| *c as usize).sum();
     let tout: usize = ports.1.iter().map(|c| *c as usize).sum();
+    let abgeben = Arc::new(AtomicBool::new(false));
+    let (zum_main, von_audio) = rtrb::RingBuffer::new(1);
+    let (zum_audio, von_main) = rtrb::RingBuffer::new(1);
     let audio = ClapAudio {
-        proc_: stopped.into(),
+        proc_: Some(stopped.into()),
+        neu: NeuAudio { abgeben: abgeben.clone(), zum_main, von_main },
         params: params_ext,
         table: table.clone(),
         ev_in: EventBuffer::with_capacity(1024),
@@ -330,6 +354,8 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
         ports,
         latency,
         table,
+        neu: NeuMain { abgeben, von_audio, zum_audio, laeuft: false, t0: 0 },
+        sr,
     };
     Ok((Box::new(main), Box::new(audio)))
 }
@@ -487,11 +513,39 @@ impl MainSide for ClapMain {
         if cb {
             self.instance.borrow_mut().call_on_main_thread_callback();
         }
-        if restart {
-            // Neu aktivieren hieße: Prozessor aus dem Audio-Thread holen. Stattdessen nur Latenz neu lesen.
-            crate::log("Plugin verlangt request_restart; Latenz wird neu gelesen");
-            let inst = self.instance.borrow();
-            inst.access_handler(|m: &MainThread| m.latency_changed.set(true));
+        if restart && !self.neu.laeuft {
+            // Prozessor vom Audio-Thread anfordern; der Platz spielt solange ohne Plugin
+            self.neu.laeuft = true;
+            self.neu.t0 = osynth_ipc::now_ns();
+            self.neu.abgeben.store(true, Ordering::Release);
+            if let Some(h) = crate::header() {
+                osynth_ipc::futex_wake(&h.req);
+            }
+        }
+        if let Ok(stopped) = self.neu.von_audio.pop() {
+            let cfg = PluginAudioConfiguration { sample_rate: self.sr, min_frames_count: 1, max_frames_count: osynth_ipc::MAX_FRAMES as u32 };
+            let mut inst = self.instance.borrow_mut();
+            inst.deactivate(stopped);
+            match inst.activate(|_, _| (), cfg) {
+                Ok(neu) => {
+                    let _ = self.neu.zum_audio.push(neu);
+                    // Audio-Thread wecken: während der Pause kommen keine Blöcke, die ihn wecken würden
+                    if let Some(h) = crate::header() {
+                        osynth_ipc::futex_wake(&h.req);
+                    }
+                    let ms = (osynth_ipc::now_ns() - self.neu.t0) as f64 / 1e6;
+                    crate::log(&format!("neu aktiviert in {ms:.1} ms"));
+                }
+                Err(e) => {
+                    // ohne Prozessor bliebe der Platz pausiert; Prozess beenden, die Aufsicht startet neu
+                    crate::log(&format!("Neuaktivierung fehlgeschlagen: {e:?}, beende Prozess"));
+                    std::process::exit(3);
+                }
+            }
+            drop(inst);
+            self.neu.laeuft = false;
+            // Latenz darf sich nur jetzt ändern
+            self.instance.borrow().access_handler(|m: &MainThread| m.latency_changed.set(true));
         }
         let lat_changed = self.instance.borrow().access_handler(|m: &MainThread| m.latency_changed.replace(false));
         if lat_changed {
@@ -540,6 +594,11 @@ impl MainSide for ClapMain {
                 }
             }
         }
+    }
+    fn reactivate(&mut self) -> Result<(), String> {
+        let inst = self.instance.borrow();
+        inst.access_shared_handler(|s: &Shared| s.restart_req.store(true, Ordering::Release));
+        Ok(())
     }
     fn x11_event(&mut self) {
         let (closed, size) = match self.win.as_mut() {
@@ -640,15 +699,43 @@ impl ClapAudio {
 
 impl AudioProc for ClapAudio {
     fn start(&mut self) {
-        let _ = self.proc_.start_processing();
+        if let Some(p) = &mut self.proc_ {
+            let _ = p.start_processing();
+        }
     }
     fn schlafen(&mut self) {
-        if self.proc_.is_started() {
-            let _ = self.proc_.stop_processing();
+        if let Some(p) = &mut self.proc_
+            && p.is_started()
+        {
+            let _ = p.stop_processing();
         }
     }
     fn wecken(&mut self) {
-        let _ = self.proc_.ensure_processing_started();
+        if let Some(p) = &mut self.proc_ {
+            let _ = p.ensure_processing_started();
+        }
+    }
+    fn pflege(&mut self, h: &mut Header) {
+        let hh: &Header = unsafe { &*(h as *const Header) };
+        if self.neu.abgeben.swap(false, Ordering::AcqRel)
+            && let Some(p) = self.proc_.take()
+        {
+            h.pausiert.store(1, Ordering::Release);
+            // stop_processing gehört in den Audio-Thread
+            let stopped = crate::count_plugin_allocs(hh, || p.into_stopped());
+            if let Err(e) = self.neu.zum_main.push(stopped) {
+                // kann nicht passieren (Ring hat Platz für genau diesen einen); zurücknehmen
+                let rtrb::PushError::Full(p) = e;
+                self.proc_ = Some(p.into());
+                h.pausiert.store(0, Ordering::Release);
+            }
+        }
+        if self.proc_.is_none()
+            && let Ok(p) = self.neu.von_main.pop()
+        {
+            self.proc_ = Some(p.into());
+            h.pausiert.store(0, Ordering::Release);
+        }
     }
     fn flush(&mut self, h: &mut Header) {
         let Some(params) = self.params else { return };
@@ -658,8 +745,8 @@ impl AudioProc for ClapAudio {
         let hh: &Header = unsafe { &*(h as *const Header) };
         // aktiv (gestartet oder angehalten): flush gehört in den Audio-Thread
         let mut handle = match &mut self.proc_ {
-            PluginAudioProcessor::Started(s) => s.plugin_handle(),
-            PluginAudioProcessor::Stopped(s) => s.plugin_handle(),
+            Some(PluginAudioProcessor::Started(s)) => s.plugin_handle(),
+            Some(PluginAudioProcessor::Stopped(s)) => s.plugin_handle(),
             #[allow(unreachable_patterns)]
             _ => return,
         };
@@ -767,7 +854,15 @@ impl AudioProc for ClapAudio {
                 channels: AudioPortBufferType::f32_output_only((0..*ch as usize).map(move |c| unsafe { std::slice::from_raw_parts_mut(out_ptr[(b + c).min(31)], n) })),
             }
         }));
-        if let Ok(started) = self.proc_.as_started_mut() {
+        if self.proc_.is_none() {
+            // Neuaktivierung läuft (Block kam noch vor `pausiert`): Effekt reicht durch
+            for c in 0..2 {
+                let (i, o) = (&h.input[c][..n], &mut h.output[c][..n]);
+                o.copy_from_slice(i);
+            }
+            return;
+        }
+        if let Some(Ok(started)) = self.proc_.as_mut().map(|p| p.ensure_processing_started()) {
             let (ev_in, ev_out, steady) = (&self.ev_in, &mut self.ev_out, self.steady);
             crate::count_plugin_allocs(hh, || {
                 let _ = started.process(&in_bufs, &mut out_bufs, &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out), Some(steady), Some(&transport));

@@ -24,12 +24,14 @@
 //! Stürzt ein Prozess ab, merkt der Host das (pidfd), startet ihn neu, setzt den zuletzt
 //! gesicherten Zustand und hängt den neuen Speicherblock in **denselben** Platz. Der
 //! Audio-Thread merkt davon nur, dass `abholen` ein paar Blöcke lang `false` liefert.
+pub mod fenster_ebene;
 pub mod host;
 pub mod rt;
 pub mod suche;
 pub mod worker;
 
 pub use host::{Host, HostEreignis, InstanzZustand, ParamInfo, PluginInfo, fenstertitel, suchen};
+pub use fenster_ebene::FensterEbene;
 pub use suche::{SuchBericht, SuchOptionen, suchen_mit};
 pub use rt::{Anfrage, PluginPlatz};
 pub use worker::{PluginSpec, Worker, cpu_seconds};

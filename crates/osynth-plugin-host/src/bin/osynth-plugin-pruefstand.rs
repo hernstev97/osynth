@@ -747,6 +747,128 @@ fn grosszustand() {
     println!("zustand_holen danach: {:?} in {} ms", r.map(|z| z.len()), t.elapsed().as_millis());
 }
 
+// ------------------------------------------------------------------ Szenario: Neu starten nach Fehler, Laedt
+
+fn neustarten() {
+    let mut log = Log::neu();
+    let host = Arc::new(Host::neu(48000));
+    let pl = host.laden(&dragonfly_room_vst3(), None).unwrap();
+    let mut takt = Takt::starten(vec![pl.clone()], 48000, 128, true);
+    let mut alle = Vec::new();
+    let (id, alt) = param_id(&host, "room", "Size").unwrap();
+    takt.param(0, id, 0.37);
+    std::thread::sleep(Duration::from_millis(1500));
+    log.z(format!("Dragonfly Room: 'Size' {alt:.3} -> 0.37, im Plugin {:?}", param_wert(&host, "room", id)));
+    for k in 1..=3 {
+        let t = Instant::now();
+        while host.zustand("room") != Some(InstanzZustand::Laeuft) && t.elapsed() < Duration::from_secs(10) {
+            let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_millis(20), |_| false);
+        }
+        let pid = host.pid("room").unwrap();
+        log.z(format!(">> kill -9 {pid} ({k}. Mal)"));
+        kill9(pid);
+        let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(5), |e| matches!(e, HostEreignis::NeuGestartet { .. } | HostEreignis::Fehler { .. }));
+    }
+    let z_fehler = host.zustand("room");
+    log.z(format!("Zustand: {z_fehler:?}, Platz lebt: {}", pl.lebt()));
+    let t = Instant::now();
+    let r = host.neu_starten("room");
+    let ms = t.elapsed().as_millis();
+    let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_millis(300), |_| false);
+    let wert = param_wert(&host, "room", id);
+    let ok_vor = pl.bloecke_ok.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(500));
+    let ok_nach = pl.bloecke_ok.load(Ordering::Relaxed) - ok_vor;
+    log.z(format!("neu_starten: {r:?} in {ms} ms, Zustand {:?}, 'Size' {wert:?}, Blöcke in 0,5 s danach {ok_nach}, derselbe Platz: lebt {}", host.zustand("room"), pl.lebt()));
+    // Zähler zurückgesetzt: der nächste Absturz startet sofort neu
+    let pid = host.pid("room").unwrap();
+    log.z(format!(">> kill -9 {pid} (nach neu_starten)"));
+    kill9(pid);
+    let e = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(5), |e| matches!(e, HostEreignis::NeuGestartet { .. } | HostEreignis::Fehler { .. }));
+    log.z(format!("danach: {e:?}, Zustand {:?}", host.zustand("room")));
+    // neu_starten bei laufendem Prozess: zählt nicht als Absturz
+    let r2 = host.neu_starten("room");
+    std::thread::sleep(Duration::from_millis(300));
+    let n_abst = host.ereignisse().iter().filter(|e| matches!(e, HostEreignis::Abgestuerzt { .. })).count();
+    log.z(format!("neu_starten bei laufendem Prozess: {r2:?}, Abgestuerzt-Meldungen dabei: {n_abst}, Zustand {:?}", host.zustand("room")));
+    takt.stoppen();
+
+    // Laedt: yabridge-Plugin in einem Hintergrund-Thread laden und den Zustand beobachten
+    let h2 = host.clone();
+    let t = Instant::now();
+    let lader = std::thread::spawn(move || h2.laden(&proq4(), None).map(|_| ()));
+    let mut gesehen = Vec::new();
+    while !lader.is_finished() {
+        let z = host.zustand("proq4");
+        if gesehen.last() != Some(&z) {
+            log.z(format!("   zustand(proq4) = {z:?}"));
+            gesehen.push(z);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let r = lader.join().unwrap();
+    log.z(format!("Pro-Q 4 geladen: {r:?} in {} ms, danach {:?}", t.elapsed().as_millis(), host.zustand("proq4")));
+    let o = aus_ordner();
+    std::fs::write(o.join("neustarten.txt"), log.zeilen.join("\n") + "\n").unwrap();
+}
+
+// ------------------------------------------------------------------ Szenario: CLAP neu aktivieren
+
+fn neuaktivieren() {
+    let mut log = Log::neu();
+    let host = Host::neu(48000);
+    let plugins = [dragonfly_hall(), spectral_clap(), serum()];
+    let plaetze: Vec<_> = plugins.iter().map(|p| host.laden(p, None).unwrap()).collect();
+    let mut takt = Takt::starten(plaetze.clone(), 48000, 128, true);
+    let (id, _) = param_id(&host, "hall", "Size").unwrap();
+    takt.param(0, id, 0.44);
+    std::thread::sleep(Duration::from_millis(1000));
+    let mut runden = Vec::new();
+    for r in 0..5 {
+        for (i, p) in plugins.iter().enumerate().take(2) {
+            let pl = &plaetze[i];
+            let (ok0, ohne0) = (pl.bloecke_ok.load(Ordering::Relaxed), ohne(pl));
+            let andere0: Vec<u64> = plaetze.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, q)| ohne(q)).collect();
+            let t = Instant::now();
+            host.neu_aktivieren(&p.id).unwrap();
+            // warten, bis wieder Blöcke durchkommen
+            let mut bis_ok = None;
+            while t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(1));
+                if ohne(pl) > ohne0 && pl.bloecke_ok.load(Ordering::Relaxed) > ok0 + (t.elapsed().as_millis() as u64 * 48 / 128) / 2 && bis_ok.is_none() {
+                    bis_ok = Some(t.elapsed().as_millis());
+                }
+                if bis_ok.is_some() && t.elapsed() > Duration::from_millis(300) {
+                    break;
+                }
+            }
+            let ohne_d = ohne(pl) - ohne0;
+            let andere: Vec<u64> = plaetze.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, q)| ohne(q)).zip(&andere0).map(|(a, b)| a - b).collect();
+            log.z(format!("Runde {r}: {} neu aktiviert, Blöcke ohne Plugin {ohne_d} (~{:.1} ms), andere verpasst {andere:?}, Latenz {}", p.name, ohne_d as f64 * 128.0 / 48.0, pl.latenz.load(Ordering::Relaxed)));
+            runden.push(serde_json::json!({"plugin": p.name, "bloecke_ohne": ohne_d, "andere_verpasst": andere, "latenz": pl.latenz.load(Ordering::Relaxed)}));
+        }
+    }
+    let wert = param_wert(&host, "hall", id);
+    takt.stoppen();
+    let allocs: Vec<u32> = plaetze.iter().map(|p| p.worker_host_allocs()).collect();
+    let z: Vec<_> = plugins.iter().map(|p| format!("{:?}", host.zustand(&p.id))).collect();
+    log.z(format!("'Size' danach {wert:?} (soll 0.44), Zustände {z:?}, Reservierungen Takt {}, Worker-Host-Code {allocs:?}, max Wartezeit µs {:?}", takt.g.allocs.load(Ordering::Relaxed), (0..3).map(|i| takt.g.stats[i].max_warte_ns.load(Ordering::Relaxed) / 1000).collect::<Vec<_>>()));
+    let o = aus_ordner();
+    std::fs::write(o.join("neuaktivieren.json"), serde_json::to_string_pretty(&serde_json::json!({"runden": runden, "size": wert, "allocs_takt": takt.g.allocs.load(Ordering::Relaxed), "worker_host_allocs": allocs})).unwrap()).unwrap();
+    std::fs::write(o.join("neuaktivieren.txt"), log.zeilen.join("\n") + "\n").unwrap();
+}
+
+// ------------------------------------------------------------------ Szenario: Ladezeit (Wine kalt/warm)
+
+fn ladezeit() {
+    let host = Host::neu(48000);
+    let t = Instant::now();
+    let r = host.laden(&proq4(), None).map(|_| ());
+    let ms = t.elapsed().as_millis();
+    let p = host.parameter("proq4").map(|l| l.len());
+    println!("Pro-Q 4 laden: {r:?} in {ms} ms, Parameter {p:?}");
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("absturz") => absturz(),
@@ -758,6 +880,9 @@ fn main() {
         Some("zustand") => zustand(),
         Some("schleife") => schleife(),
         Some("grosszustand") => grosszustand(),
+        Some("neustarten") => neustarten(),
+        Some("neuaktivieren") => neuaktivieren(),
+        Some("ladezeit") => ladezeit(),
         Some("liste") => {
             let p = match arg("--plugin").as_deref() {
                 Some("hall") => dragonfly_hall(),

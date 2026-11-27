@@ -153,8 +153,9 @@ impl PluginPlatz {
             return None;
         }
         let h = unsafe { (*p).header_mut() };
-        // Erst prüfen, ob der Prozess den vorigen Block fertig hat; sonst nichts überschreiben
-        if h.done.load(Ordering::Acquire) != h.req.load(Ordering::Acquire) {
+        // Erst prüfen, ob der Prozess den vorigen Block fertig hat; sonst nichts überschreiben.
+        // Während einer Neuaktivierung (CLAP request_restart) gar nicht anstoßen.
+        if h.done.load(Ordering::Acquire) != h.req.load(Ordering::Acquire) || h.pausiert.load(Ordering::Acquire) != 0 {
             self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
             self.freigeben();
             return None;
