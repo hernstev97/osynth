@@ -187,3 +187,64 @@ Verhalten:
 5. **Kantenblende nicht an Loop-Wiederholungen** innerhalb eines Clips.
 6. **Ersatzfassung bei Tonhöhenwechsel:** Bis die neue Fassung fertig ist, spielt die alte Tonhöhe. Ein Loch wäre störender als die kurze falsche Tonhöhe.
 7. **Position bei Latenz:** Die Anzeige läuft um die Latenz verzögert an; Stop hält an der gehörten Stelle.
+
+---
+
+# Runde 3
+
+Branch `feat/engine-kern`, main dreimal hereingeholt (Runde 2 der Engine, Plugin-Hosting Runde 2, C1 mit `aufnahme_ordner_setzen`). 66 Engine-Tests grün, `cargo test -p osynth` 74 grün, keine X11-Crates.
+
+## Stand
+
+| Punkt | Umsetzung |
+|---|---|
+| 1 Aufnahme-Latenzausgleich | Automatisch wie Logics „Recording Delay“. Der Pflege-Thread liest jede Sekunde die Latenzen aus JACK (`get_latency_range`: `in_1` Capture, `out_L` Playback, `midi_in` Capture). Audio-Aufnahmen werden um Eingang + Ausgang + Plugin-Latenz (PDC) + `Konfig.aufnahme_korrektur_samples` früher gelegt, MIDI-Aufnahmen um MIDI-Eingang + Ausgang + PDC. MIDI-Zeitstempel kommen sample-genau aus dem Frame-Offset von JACK. Würde der Anfang dadurch vor Schlag 0 rutschen, schneidet die Schreib-Seite die überzähligen Frames ab und legt die Aufnahme auf 0; MIDI-Noten ebenso. |
+| 2 Aufnahme-Ordner | `Engine::aufnahme_ordner_setzen(&self, PathBuf)`, Signatur wie bei C1, eine Fassung. Gilt ab der nächsten Aufnahme und bleibt beim Neu-Verbinden erhalten. |
+| 3 Auto-Input-Monitoring | `Konfig.auto_mithoeren` (an) und `Befehl::AutoMithoeren(bool)`. An: Eine Spur mit R und ohne I hört ihren Eingang nur während der Aufnahme (ab dem Einzähler). Aus: Spuren mit R hören immer mit. I hört immer mit. |
+| 4 Robustheit | `Engine::neu_verbinden()` baut Steuerung und Kern für die Rate von JACK neu und übernimmt Projekt, Transport (Position, spielt), Kopfhörer-Modus, Auswahl, Auto-Mithören, Aufnahme-Ordner und Korrektur. Plugins laden neu (in eigenen Prozessen, mit ihrem Zustand), Samples rendern für die neue Rate. Ohne Erfolg läuft die Engine im Leerlauf weiter. `Konfig.neu_verbinden_s` (Standard 3 s): Ohne JACK oder nach Verlust (JACK-`shutdown`) oder bei neuer Abtastrate (JACK-`sample_rate`) verbindet der Pflege-Thread selbst neu. Puffergröße: `buffer_size` von JACK wird nur gemeldet; der Kern rechnet jede Blockgröße, größer als 4096 in Stücken. |
+| 5 `Host::neu_starten` | Ist auf main und ersetzt die Markierung. `PluginNeuStarten` ruft es in einem der dauerhaften Lade-Threads auf, denn der Prozess stirbt mit seinem startenden Thread. Derselbe Platz bleibt im Graphen. War das erste Laden misslungen (keine Instanz beim Host), lädt die Engine neu wie bisher. `InstanzZustand::Laedt` wird zu `PluginZustand::Laedt`. `Host::neu_aktivieren` braucht die Engine nicht; B ruft es selbst, wenn ein Plugin `request_restart` meldet, und die neue Latenz kommt über `PluginPlatz.latenz` in den Ausgleich. |
+
+## Tests
+
+```
+cargo build -p osynth-plugin-worker        # nach jedem Merge, der osynth-ipc ändert (siehe unten)
+cargo test -p osynth-engine                # 66 Tests
+cargo test -p osynth                       # 74 Tests
+OSYNTH_JACK_TEST=1 cargo test -p osynth-engine --test engine jack -- --nocapture --test-threads=1
+```
+
+Neu:
+
+| Datei | Prüft |
+|---|---|
+| `tests/transport.rs` | **Loopback:** Ausgang über eine künstliche Gerätelatenz von 500 Samples zurück in den Eingang, aufnehmen. Ohne Angabe liegt der Klick 500 Samples zu spät (25500). Mit gemeldeter Latenz (300 + 200) liegt er genau auf 25000, der Beginn vor Schlag 0 wird abgeschnitten. Mit zu wenig gemeldeter Latenz (wirklich 564) und Korrektur 64 ebenfalls auf 25000. MIDI-Note um die Ausgangslatenz früher, Länge exakt. **Auto-Input-Monitoring:** gestoppt still, Aufnahme hörbar, Abspielen still; aus: immer hörbar; ohne R still. |
+| `tests/raten.rs` | 44,1 und 96 kHz durchgängig im Prüfstand: Metronom auf den Schlägen, Clip mit Stretch ab der richtigen Stelle, Frequenz bleibt 300 Hz, Position stimmt. Wechselnde Blockgrößen (32, 2048, 77, 1024, 5, 256, 4096, 333) ergeben dasselbe Signal wie feste 128er-Blöcke (Abweichung < 1e-6). Export bei 48, 44,1 und 96 kHz mit Serum 2 und Dragonfly Hall: richtige Länge, Serum klingt, Hall-Fahne da. |
+| `tests/engine.rs` | `aufnahme_ordner_setzen` zur Laufzeit (Datei landet im neuen Ordner). Mit JACK: ohne Audio starten und abspielen, dann `neu_verbinden`: verbunden, Transport läuft weiter (Position 0,80 → 1,82), Kopfhörer-Deckel −20 dB erhalten, Dragonfly läuft. Noch einmal `neu_verbinden`, während verbunden: läuft weiter, 0 Aussetzer, alle Plugins `Laeuft`. Unverbunden, −30 dB. |
+| `tests/echtzeit.rs` | Runde 3 im Nachweis unter `assert_no_alloc`: Aufnahme mit Gerätelatenz und Korrektur, Auto-Mithören an/aus, dazu alles aus Runde 2: **0 Reservierungen**. |
+
+**Wichtig beim Testen:** Nach dem Merge von Plugin-Hosting Runde 2 war die Worker-Binärdatei veraltet (neues Speicherlayout in `osynth-ipc`). Serum blieb dann im Export einfach still, ohne Fehlermeldung. Nach `cargo build -p osynth-plugin-worker` spielte es wieder. Vorschlag an B: eine Versionsnummer im `Header`, die `Shm::from_fd` prüft, damit ein alter Worker laut scheitert.
+
+## Offen
+
+- Abtastraten 44,1/96 kHz live über JACK habe ich nicht gefahren: Das hieße, die PipeWire-Rate des Systems umzustellen. Der Prüfstand, der Export und der Weg über `sample_rate` → Neu-Verbinden sind abgedeckt.
+- Eine Änderung der Puffergröße habe ich nur im Prüfstand mit wechselnden Blockgrößen belegt, nicht durch Umschalten des PipeWire-Quantums.
+- Beim Neu-Verbinden ist der Ton kurz weg, bis die Plugins neu geladen sind (Dragonfly einige ms, yabridge bis Sekunden). Plugin-Fenster sind danach zu.
+- Die Gerätelatenz aus JACK gilt für den ersten Eingang. Hat ein anderer Eingang eine andere Latenz, hilft die Korrektur.
+
+## Vertragsänderungen Runde 3
+
+Additiv:
+
+- `Konfig.aufnahme_korrektur_samples`, `Konfig.auto_mithoeren`, `Konfig.neu_verbinden_s`.
+- `Befehl::AutoMithoeren(bool)`, `Engine::neu_verbinden()`, `Engine::aufnahme_ordner_setzen(PathBuf)` (Signatur von C1).
+- `PruefOptionen.auto_mithoeren`, `geraet_latenz`, `aufnahme_korrektur`.
+
+Intern: `Engine` hält ihren Zustand jetzt in einer geteilten Struktur, damit Pflege-Thread und Neu-Verbinden darauf zugreifen. `Engine` bleibt `Send + Sync`.
+
+## Bedienfragen, nach Logic entschieden
+
+1. **Auto-Input-Monitoring an** (Logic-Standard): R ohne I hört nur während der Aufnahme mit, schon ab dem Einzähler. Ist es aus, hört R immer mit (Logic).
+2. **MIDI-Aufnahme** wird um die Ausgangslatenz früher gelegt (man spielt zu dem, was man hört), nicht um die Audio-Eingangslatenz. Die manuelle Korrektur gilt nur für Audio, wie Logics „Recording Delay“.
+3. **Korrektur positiv = Aufnahme früher legen.**
+4. **Aufnahme, die durch den Ausgleich vor Schlag 0 läge,** beginnt bei 0; der Rest davor wird verworfen (Logic verhält sich am Projektanfang genauso).
+5. **Automatisch neu verbinden** alle 3 s, solange JACK fehlt. Beim Neu-Verbinden läuft der Transport an derselben Stelle weiter.
