@@ -21,16 +21,58 @@
 //! Der Audio-Thread reserviert keinen Speicher, nimmt keine Sperre und macht kein I/O.
 //! Er spricht mit dem Rest nur über Atomics und lock-freie Ringpuffer.
 //!
-//! **Erste Fassung (Gerüst):** Die Typen hier sind der Vertrag. Die Umsetzung dahinter ist
-//! ein Platzhalter ohne Ton, damit die Oberfläche schon dagegen gebaut werden kann.
-use osynth_modell::{Projekt, SampleVerweis};
+//! ## Aufbau
+//!
+//! * `kern`: der Audio-Kern, ein Block pro `prozess`-Aufruf. Ihn benutzen der
+//!   JACK-Callback, der Leerlauf ohne Audio-Gerät, der Export und der [`Pruefstand`].
+//! * `steuerung`: Abgleich mit dem Modell, Plugin-Lader, Meldungen; läuft außerhalb des
+//!   Audio-Threads (Aufrufe der Oberfläche und ein Pflege-Thread alle 10 ms).
+//! * `graph`: Kanäle, Ketten, Sends, Busse (topologisch), Solo-Regeln.
+//! * `clips`, `samples`, `metronom`, `messung`, `aufnahme`, `export`.
+//!
+//! Signalfluss je Kanal: Quelle → Geräte-Kette → Sends vor dem Fader → Fader und Pan →
+//! Sends nach dem Fader (vor dem Pan) → Ausgang (Master oder Bus). Am Ende: Master-Kette,
+//! Master-Fader, Metronom, **Ausgangsschutz**, Ausgangspegel der Konfig mit Einblendung.
+//! Pan-Gesetz: siehe `zeit.rs` (Mono −3 dB in der Mitte, Stereo als Balance).
+// `!(x > 0.0)` ist hier Absicht: fängt auch NaN ab.
+#![allow(clippy::neg_cmp_op_on_partial_ord, clippy::type_complexity)]
+use osynth_modell::{Inhalt, Projekt, SampleVerweis};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+mod aufnahme;
+mod clips;
+mod export;
+mod gemeinsam;
+mod graph;
+mod kern;
+mod messung;
+mod metronom;
+mod pruefstand;
+mod samples;
+mod steuerung;
+mod treiber;
+mod zeit;
+
+#[cfg(test)]
+mod tests_intern;
+
+pub use gemeinsam::MidiEin;
+pub use graph::routing_pruefen;
+pub use pruefstand::{PruefOptionen, Pruefstand};
 
 /// Löst einen Sample-Verweis zu einer lesbaren Datei auf (im Projektordner).
 pub trait SampleQuelle: Send + Sync {
     fn pfad(&self, sample: &SampleVerweis) -> PathBuf;
+
+    /// Abgelegten Plugin-Zustand laden (für `Plugin::zustand`). Ohne Umsetzung starten Plugins
+    /// mit ihrem Standardzustand.
+    fn zustand(&self, inhalt: &Inhalt) -> Option<Vec<u8>> {
+        let _ = inhalt;
+        None
+    }
 }
 
 impl<F: Fn(&SampleVerweis) -> PathBuf + Send + Sync> SampleQuelle for F {
@@ -45,13 +87,36 @@ pub struct Konfig {
     pub client_name: String,
     /// Ausgänge automatisch mit den System-Ausgängen verbinden
     pub verbinden: bool,
-    /// Startlautstärke des Ausgangs, dB (Ohrenschutz bei Tests: z. B. −30)
+    /// Startlautstärke des Ausgangs, dB (Ohrenschutz bei Tests: z. B. −30). Höchstens 0 dB.
     pub ausgang_db: f64,
+    /// Anzahl Audio-Eingänge für die Aufnahme (JACK-Ports `in_1` …), höchstens 8
+    pub eingaenge: u16,
+    /// System-Eingänge (Audio und MIDI) automatisch mit OSYNTH verbinden
+    pub eingaenge_verbinden: bool,
+    /// Hierhin schreibt die Aufnahme ihre WAV-Dateien
+    pub aufnahme_ordner: PathBuf,
+    /// Solange abgespielt wird: CPU-Tiefschlaf auf diese Aufwachzeit begrenzen
+    /// (`/dev/cpu_dma_latency`, Durchstich Abschnitt 2). `None` = aus.
+    pub pm_qos_us: Option<i32>,
+    /// Wie lange der Audio-Thread auf Plugins wartet, Anteil der Blockdauer
+    pub frist_anteil: f64,
 }
 
 impl Default for Konfig {
     fn default() -> Self {
-        Konfig { client_name: "OSYNTH".into(), verbinden: true, ausgang_db: 0.0 }
+        let daten = std::env::var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| heim_aufloesen("~/.local/share"));
+        Konfig {
+            client_name: "OSYNTH".into(),
+            verbinden: true,
+            ausgang_db: 0.0,
+            eingaenge: 2,
+            eingaenge_verbinden: true,
+            aufnahme_ordner: daten.join("osynth").join("aufnahmen"),
+            pm_qos_us: Some(20),
+            frist_anteil: 0.6,
+        }
     }
 }
 
@@ -74,6 +139,9 @@ pub enum Befehl {
     PluginParameter { plugin_id: String, param_id: u32, wert: f64 },
     /// Eine Note vorhören (Pianoroll, Tastatur), auf der Spur mit dieser ID
     NoteVorhoeren { spur_id: String, tonhoehe: u8, anschlag: u8, an: bool },
+    /// Zustände aller laufenden Plugins holen (vor dem Speichern). Antwort kommt als
+    /// `Ereignis::PluginZustand` je Plugin.
+    PluginZustaendeHolen,
 }
 
 /// Zustand des Ausgangsschutzes.
@@ -129,6 +197,8 @@ pub struct Status {
     pub true_peak_db: f32,
     /// Zustand je Plugin-ID
     pub plugins: Vec<(String, PluginZustand)>,
+    /// Rechenzeit je Plugin-Instanz (`Plugin.id`) in Prozent der Blockdauer, geglättet
+    pub plugin_cpu: Vec<(String, f32)>,
 }
 
 /// Seltene Ereignisse aus der Engine.
@@ -145,6 +215,8 @@ pub enum Ereignis {
     MidiAufgenommen { spur_id: String, noten: Vec<osynth_modell::Note>, position: f64 },
     SchutzAusgeloest { grund: String },
     Fehler(String),
+    /// Plugin-Fenster wurde vom Nutzer geschlossen
+    PluginFensterGeschlossen { plugin_id: String },
 }
 
 /// Einstellungen für den Export.
@@ -170,111 +242,165 @@ pub enum ExportStand {
 
 /// Die Engine. Eine pro Programm.
 pub struct Engine {
-    inner: Mutex<Platzhalter>,
+    innen: Arc<Mutex<steuerung::Steuerung>>,
+    quelle: Box<dyn SampleQuelle>,
+    jack: Mutex<Option<treiber::JackClient>>,
+    leerlauf: Option<std::thread::JoinHandle<()>>,
+    pflege: Option<std::thread::JoinHandle<()>>,
+    halt: Arc<AtomicBool>,
+    parameter_cache: Mutex<std::collections::HashMap<String, Vec<osynth_plugin_host::ParamInfo>>>,
 }
 
-struct Platzhalter {
-    projekt: Option<Projekt>,
-    status: Status,
-    start: Option<(Instant, f64)>,
+fn optionen(konfig: &Konfig) -> steuerung::SteuerOptionen {
+    steuerung::SteuerOptionen {
+        kern: kern::KernOptionen {
+            frist: kern::Frist::Anteil(konfig.frist_anteil.clamp(0.05, 0.9)),
+            eingaenge: konfig.eingaenge as usize,
+            ausgang_db: konfig.ausgang_db,
+            einblenden: true,
+            klick: true,
+        },
+        aufnahme_ordner: Some(konfig.aufnahme_ordner.clone()),
+        lautheit: true,
+    }
 }
 
 impl Engine {
     /// Engine starten: JACK-Client über PipeWire, Plugin-Aufsicht, Hintergrund-Threads.
-    pub fn starten(_konfig: Konfig, _samples: Box<dyn SampleQuelle>) -> Result<Engine, String> {
-        Ok(Engine {
-            inner: Mutex::new(Platzhalter {
-                projekt: None,
-                status: Status { abtastrate: 48000, puffer: 128, ..Default::default() },
-                start: None,
-            }),
-        })
+    /// Ohne JACK-Server: `Err` mit einer Meldung für die Oberfläche. Dann kann das Programm
+    /// mit [`Engine::ohne_audio`] ohne Ton weiterlaufen.
+    pub fn starten(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Result<Engine, String> {
+        let opt = optionen(&konfig);
+        let (client, st) = treiber::jack_starten(&konfig, |sr| steuerung::paar(sr, opt))?;
+        let halt = Arc::new(AtomicBool::new(false));
+        Ok(Engine::zusammensetzen(st, samples, Some(client), None, halt, &konfig))
+    }
+
+    /// Engine ohne Audio-Gerät (48 kHz): Transport, Pegel und Plugins laufen in Echtzeit weiter,
+    /// der Ton geht nirgends hin. `Status::verbunden` ist `false`.
+    pub fn ohne_audio(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Engine {
+        let (st, kern) = steuerung::paar(48000, optionen(&konfig));
+        let halt = Arc::new(AtomicBool::new(false));
+        let t = treiber::leerlauf(kern, 48000, halt.clone());
+        Engine::zusammensetzen(st, samples, None, Some(t), halt, &Konfig { pm_qos_us: None, ..konfig })
+    }
+
+    fn zusammensetzen(
+        st: steuerung::Steuerung,
+        quelle: Box<dyn SampleQuelle>,
+        jack: Option<treiber::JackClient>,
+        leerlauf: Option<std::thread::JoinHandle<()>>,
+        halt: Arc<AtomicBool>,
+        konfig: &Konfig,
+    ) -> Engine {
+        let innen = Arc::new(Mutex::new(st));
+        let pflege = {
+            let innen = innen.clone();
+            let halt = halt.clone();
+            let qos = konfig.pm_qos_us;
+            std::thread::Builder::new()
+                .name("osynth-pflege".into())
+                .spawn(move || {
+                    let mut pm_qos: Option<std::fs::File> = None;
+                    while !halt.load(Ordering::Relaxed) {
+                        let spielt = {
+                            let mut s = innen.lock().unwrap();
+                            s.pflegen();
+                            s.anzeige.spielt.load(Ordering::Relaxed)
+                        };
+                        match (qos, spielt, pm_qos.is_some()) {
+                            (Some(us), true, false) => {
+                                use std::io::Write;
+                                if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/cpu_dma_latency")
+                                    && f.write_all(&us.to_ne_bytes()).is_ok() {
+                                        pm_qos = Some(f);
+                                    }
+                            }
+                            (_, false, true) => pm_qos = None,
+                            _ => {}
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                })
+                .expect("Thread")
+        };
+        Engine {
+            innen,
+            quelle,
+            jack: Mutex::new(jack),
+            leerlauf,
+            pflege: Some(pflege),
+            halt,
+            parameter_cache: Mutex::new(Default::default()),
+        }
     }
 
     /// Projekt abgleichen. Billig, wenn sich nichts geändert hat.
     pub fn projekt(&self, p: &Projekt) {
-        let mut i = self.inner.lock().unwrap();
-        if i.projekt.as_ref() != Some(p) {
-            i.projekt = Some(p.clone());
-        }
+        self.innen.lock().unwrap().projekt(p, &*self.quelle);
     }
 
     pub fn befehl(&self, b: Befehl) {
-        let mut i = self.inner.lock().unwrap();
-        let pos = i.aktuelle_position();
-        match b {
-            Befehl::Abspielen | Befehl::Aufnahme => {
-                i.status.spielt = true;
-                i.status.nimmt_auf = b == Befehl::Aufnahme;
-                i.start = Some((Instant::now(), pos));
-            }
-            Befehl::Stop => {
-                if !i.status.spielt {
-                    i.status.position = 0.0;
-                } else {
-                    i.status.position = pos;
-                }
-                i.status.spielt = false;
-                i.status.nimmt_auf = false;
-                i.start = None;
-            }
-            Befehl::Springen(s) => {
-                i.status.position = s.max(0.0);
-                if i.status.spielt {
-                    i.start = Some((Instant::now(), s.max(0.0)));
-                }
-            }
-            Befehl::SchutzZuruecksetzen => i.status.schutz = Schutz::Bereit,
-            _ => {}
-        }
+        self.innen.lock().unwrap().befehl(b);
     }
 
     pub fn status(&self) -> Status {
-        let mut i = self.inner.lock().unwrap();
-        let pos = i.aktuelle_position();
-        i.status.position = pos;
-        i.status.clone()
+        self.innen.lock().unwrap().status()
     }
 
     pub fn ereignisse(&self) -> Vec<Ereignis> {
-        Vec::new()
+        self.innen.lock().unwrap().ereignisse()
+    }
+
+    /// Parameter eines Plugins (`Plugin.id`), wie das Plugin sie meldet (Name, Anzeigetext,
+    /// Standardwert). Fragt die Plugin-Aufsicht, nicht den Audio-Thread; das letzte Ergebnis
+    /// wird zwischengespeichert und bei einem Fehler erneut geliefert.
+    pub fn plugin_parameter(&self, plugin_id: &str) -> Vec<osynth_plugin_host::ParamInfo> {
+        let host = self.innen.lock().unwrap().host.clone();
+        match host.parameter(plugin_id) {
+            Ok(v) => {
+                self.parameter_cache.lock().unwrap().insert(plugin_id.to_string(), v.clone());
+                v
+            }
+            Err(_) => self.parameter_cache.lock().unwrap().get(plugin_id).cloned().unwrap_or_default(),
+        }
     }
 
     /// Projekt offline als WAV rendern (ohne Audio-Gerät, schneller als Echtzeit).
-    /// Läuft im aufrufenden Thread; `fortschritt` wird regelmäßig aufgerufen.
+    /// Läuft im aufrufenden Thread; `fortschritt` wird regelmäßig aufgerufen (0…1).
+    /// Plugins laufen dabei in eigenen Prozessen. Löst der Ausgangsschutz aus, gibt es
+    /// keine Datei, sondern `Err` mit dem Grund.
     pub fn exportieren(
-        _projekt: &Projekt,
-        _samples: &dyn SampleQuelle,
-        _export: &Export,
-        _fortschritt: &mut dyn FnMut(f32),
+        projekt: &Projekt,
+        samples: &dyn SampleQuelle,
+        export: &Export,
+        fortschritt: &mut dyn FnMut(f32),
     ) -> Result<PathBuf, String> {
-        Err("Export ist noch nicht gebaut".into())
+        export::exportieren(projekt, samples, export, fortschritt)
     }
 }
 
-impl Platzhalter {
-    fn aktuelle_position(&self) -> f64 {
-        match (self.start, &self.projekt) {
-            (Some((t, p0)), Some(p)) => {
-                let mut pos = p0 + t.elapsed().as_secs_f64() * p.tempo / 60.0;
-                let l = p.loop_bereich;
-                if l.an && l.ende > l.start && pos >= l.ende {
-                    pos = l.start + (pos - l.start) % (l.ende - l.start);
-                }
-                pos
-            }
-            (Some((t, p0)), None) => p0 + t.elapsed().as_secs_f64() * 2.0,
-            _ => self.status.position,
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.halt.store(true, Ordering::Relaxed);
+        if let Some(t) = self.pflege.take() {
+            let _ = t.join();
+        }
+        if let Some(c) = self.jack.lock().unwrap().take() {
+            // Kern wird hier (außerhalb des Audio-Threads) freigegeben
+            let _ = c.deactivate();
+        }
+        if let Some(t) = self.leerlauf.take() {
+            let _ = t.join();
         }
     }
 }
 
 /// Hilfsfunktion: Pfad mit `~` am Anfang auflösen.
 pub fn heim_aufloesen(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Ok(h) = std::env::var("HOME") {
+    if let Some(rest) = p.strip_prefix("~/")
+        && let Ok(h) = std::env::var("HOME") {
             return Path::new(&h).join(rest);
         }
-    }
     PathBuf::from(p)
 }

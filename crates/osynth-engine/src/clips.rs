@@ -1,0 +1,314 @@
+//! Clips im Audio-Thread: Audio sample-genau abspielen, Noten als Note-On/Off-Ereignisse.
+//!
+//! Die Steuerung übersetzt die Clips einer Spur in eine [`ClipListe`] (absolute Schläge,
+//! fertig gerenderte Samples) und tauscht sie als Ganzes aus. Der Audio-Thread liest nur.
+use crate::gemeinsam::{MAX_NOTEN_AKTIV, schieben};
+use crate::zeit::Zeitachse;
+use osynth_ipc::{Ev, MAX_EVENTS};
+use osynth_modell::{ClipInhalt, Spur};
+use std::sync::Arc;
+
+/// Fertig gerendertes Sample auf der Abtastrate der Engine, schon gedehnt und verschoben.
+#[derive(Debug, Default)]
+pub(crate) struct Gerendert {
+    pub l: Vec<f32>,
+    pub r: Vec<f32>,
+    /// Original war mono (für das Pan-Gesetz)
+    pub mono: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct RtAudioClip {
+    /// Schläge, absolut
+    pub start: f64,
+    pub ende: f64,
+    /// `None` = noch nicht gerendert, der Clip ist so lange still
+    pub daten: Option<Arc<Gerendert>>,
+    /// Anfang im gerenderten Sample
+    pub versatz: usize,
+    pub wiederholen: bool,
+    pub pegel: f32,
+    /// Ein-/Ausblenden in Schlägen
+    pub ein: f64,
+    pub aus: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RtNote {
+    pub start: f64,
+    pub ende: f64,
+    pub tonhoehe: u8,
+    pub anschlag: u8,
+    pub kanal: u8,
+}
+
+/// Alle Clips einer Spur, fertig für den Audio-Thread.
+#[derive(Debug, Default)]
+pub(crate) struct ClipListe {
+    pub audio: Vec<RtAudioClip>,
+    /// nach `start` sortiert
+    pub noten: Vec<RtNote>,
+}
+
+impl ClipListe {
+    /// Clips einer Spur übersetzen. `holen` liefert das gerenderte Sample eines Audioclips
+    /// (oder `None`, solange es noch rendert).
+    pub fn aus_spur(
+        spur: &Spur,
+        tempo: f64,
+        abtastrate: u32,
+        holen: &mut dyn FnMut(&osynth_modell::AudioClip) -> Option<Arc<Gerendert>>,
+    ) -> ClipListe {
+        let mut liste = ClipListe::default();
+        for c in &spur.clips {
+            if c.stumm || !(c.laenge > 0.0) || !c.position.is_finite() {
+                continue;
+            }
+            let ende = c.position + c.laenge;
+            match &c.inhalt {
+                ClipInhalt::Audio(a) => {
+                    let daten = holen(a);
+                    let zf = a.zeitfaktor(tempo);
+                    let versatz = (a.versatz_s.max(0.0) * zf * abtastrate as f64).round() as usize;
+                    liste.audio.push(RtAudioClip {
+                        start: c.position,
+                        ende,
+                        daten,
+                        versatz,
+                        wiederholen: a.wiederholen,
+                        pegel: osynth_modell::db_zu_faktor(a.pegel_db) as f32,
+                        ein: a.einblenden.max(0.0),
+                        aus: a.ausblenden.max(0.0),
+                    });
+                }
+                ClipInhalt::Midi(m) => {
+                    for n in &m.noten {
+                        if !(n.start >= 0.0) || n.start >= c.laenge || !(n.laenge > 0.0) || n.tonhoehe > 127 {
+                            continue;
+                        }
+                        let e = (n.start + n.laenge).min(c.laenge);
+                        liste.noten.push(RtNote {
+                            start: c.position + n.start,
+                            ende: c.position + e,
+                            tonhoehe: n.tonhoehe,
+                            anschlag: n.anschlag.clamp(1, 127),
+                            kanal: n.kanal & 0x0F,
+                        });
+                    }
+                }
+            }
+        }
+        liste.noten.sort_by(|a, b| a.start.total_cmp(&b.start));
+        liste
+    }
+
+    /// Audioclips im Stück `[s0, s0+len)` der Zeitachse in `l`/`r` (Länge `len`) mischen.
+    pub fn audio_rendern(&self, zeit: &Zeitachse, s0: i64, l: &mut [f32], r: &mut [f32]) {
+        let len = l.len().min(r.len());
+        let s1 = s0 + len as i64;
+        for c in &self.audio {
+            let Some(d) = c.daten.as_deref() else { continue };
+            let n_d = d.l.len().min(d.r.len());
+            if n_d == 0 {
+                continue;
+            }
+            let cs = zeit.sample(c.start);
+            let ce = zeit.sample(c.ende);
+            let a = cs.max(s0);
+            let b = ce.min(s1);
+            if a >= b {
+                continue;
+            }
+            let ein = (c.ein * zeit.spb).max(0.0);
+            let aus = (c.aus * zeit.spb).max(0.0);
+            for s in a..b {
+                let t = (s - cs) as usize;
+                let mut idx = c.versatz + t;
+                if idx >= n_d {
+                    if c.wiederholen {
+                        idx %= n_d;
+                    } else {
+                        break;
+                    }
+                }
+                let mut g = c.pegel;
+                if ein > 0.0 && (t as f64) < ein {
+                    g *= (t as f64 / ein) as f32;
+                }
+                if aus > 0.0 {
+                    let rest = (ce - 1 - s) as f64;
+                    if rest < aus {
+                        g *= (rest / aus) as f32;
+                    }
+                }
+                let o = (s - s0) as usize;
+                l[o] += d.l[idx] * g;
+                r[o] += d.r[idx] * g;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AktiveNote {
+    pub kanal: u8,
+    pub tonhoehe: u8,
+    pub ende: f64,
+    pub an_sample: i64,
+}
+
+/// Noten-Zustand einer Spur im Audio-Thread. Überlebt den Neuaufbau des Graphen.
+pub(crate) struct MidiZustand {
+    pub aktiv: Vec<AktiveNote>,
+    /// Ereignisse des laufenden Blocks für das Instrument
+    pub ev: Vec<Ev>,
+}
+
+#[inline]
+pub(crate) fn midi_ev(offset: u32, status: u8, d1: u8, d2: u8) -> Ev {
+    Ev { offset, kind: 0, status, d1, d2, _pad: 0, param_id: 0, value: 0.0 }
+}
+
+impl MidiZustand {
+    pub fn neu() -> Self {
+        MidiZustand { aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV), ev: Vec::with_capacity(MAX_EVENTS) }
+    }
+
+    /// Noten im Stück `[s0, s0+len)` der Zeitachse; `off` = Lage des Stücks im Block.
+    pub fn noten(&mut self, liste: &ClipListe, zeit: &Zeitachse, s0: i64, len: usize, off: usize) {
+        let s1 = s0 + len as i64;
+        let rand = 2.0 / zeit.spb;
+        let b0 = zeit.schlag(s0) - rand;
+        let b1 = zeit.schlag(s1) + rand;
+        let erste = liste.noten.partition_point(|n| n.start < b0);
+        for n in &liste.noten[erste..] {
+            if n.start > b1 {
+                break;
+            }
+            let s = zeit.sample(n.start);
+            if s < s0 || s >= s1 {
+                continue;
+            }
+            let o = (off as i64 + (s - s0)) as u32;
+            if let Some(i) = self.aktiv.iter().position(|a| a.kanal == n.kanal && a.tonhoehe == n.tonhoehe) {
+                if schieben(&mut self.ev, midi_ev(o, 0x80 | n.kanal, n.tonhoehe, 0)) {
+                    self.aktiv.swap_remove(i);
+                } else {
+                    continue;
+                }
+            }
+            // Platz für An und Aus lassen, sonst bliebe die Note hängen
+            if self.aktiv.len() < self.aktiv.capacity() && self.ev.len() + 2 <= self.ev.capacity() {
+                self.ev.push(midi_ev(o, 0x90 | n.kanal, n.tonhoehe, n.anschlag));
+                self.aktiv.push(AktiveNote { kanal: n.kanal, tonhoehe: n.tonhoehe, ende: n.ende, an_sample: s });
+            }
+        }
+        let mut i = 0;
+        while i < self.aktiv.len() {
+            let a = self.aktiv[i];
+            let e = zeit.sample(a.ende).max(a.an_sample + 1);
+            if e < s1 {
+                let o = (off as i64 + (e - s0).max(0)) as u32;
+                if !schieben(&mut self.ev, midi_ev(o, 0x80 | a.kanal, a.tonhoehe, 0)) {
+                    break;
+                }
+                self.aktiv.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// Alle klingenden Noten beenden (Stop, Springen, Loop-Sprung).
+    pub fn alle_aus(&mut self, off: u32) {
+        while let Some(a) = self.aktiv.pop() {
+            let _ = schieben(&mut self.ev, midi_ev(off, 0x80 | a.kanal, a.tonhoehe, 0));
+        }
+    }
+
+    /// Ereignisse nach Zeit ordnen; bei gleicher Zeit Parameter, dann Note-Off, dann der Rest.
+    pub fn sortieren(&mut self) {
+        sortieren(&mut self.ev);
+    }
+}
+
+#[inline]
+fn rang(e: &Ev) -> (u32, u8) {
+    let p = if e.kind == 1 {
+        0
+    } else if e.status & 0xF0 == 0x80 || (e.status & 0xF0 == 0x90 && e.d2 == 0) {
+        1
+    } else if e.status & 0xF0 == 0x90 {
+        3
+    } else {
+        2
+    };
+    (e.offset, p)
+}
+
+/// Einfügesortierung, stabil und ohne Reservierung (höchstens 256 Einträge).
+pub(crate) fn sortieren(ev: &mut [Ev]) {
+    for i in 1..ev.len() {
+        let x = ev[i];
+        let k = rang(&x);
+        let mut j = i;
+        while j > 0 && rang(&ev[j - 1]) > k {
+            ev[j] = ev[j - 1];
+            j -= 1;
+        }
+        ev[j] = x;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn liste(noten: &[(f64, f64, u8)]) -> ClipListe {
+        let mut l = ClipListe::default();
+        for &(s, e, t) in noten {
+            l.noten.push(RtNote { start: s, ende: e, tonhoehe: t, anschlag: 100, kanal: 0 });
+        }
+        l.noten.sort_by(|a, b| a.start.total_cmp(&b.start));
+        l
+    }
+
+    /// Alle Ereignisse eines Laufs über `bloecke` Blöcke der Größe `n` sammeln (absolute Samples).
+    fn lauf(l: &ClipListe, n: usize, bloecke: usize) -> Vec<(i64, u8, u8)> {
+        let z = Zeitachse::neu(48000.0, 120.0);
+        let mut m = MidiZustand::neu();
+        let mut aus = Vec::new();
+        for b in 0..bloecke {
+            m.ev.clear();
+            let s0 = (b * n) as i64;
+            m.noten(l, &z, s0, n, 0);
+            m.sortieren();
+            for e in &m.ev {
+                aus.push((s0 + e.offset as i64, e.status, e.d1));
+            }
+        }
+        aus
+    }
+
+    #[test]
+    fn noten_ueber_blockgrenzen_gleich() {
+        // 24000 Samples pro Schlag
+        let l = liste(&[(0.0, 0.5, 60), (0.5, 1.0, 62), (1.0 / 3.0, 0.4, 64)]);
+        let a = lauf(&l, 64, 1000);
+        let b = lauf(&l, 1000, 64);
+        let c = lauf(&l, 37, 1800);
+        assert_eq!(a, b);
+        assert_eq!(&a[..], &c[..a.len()]);
+        assert_eq!(
+            a,
+            vec![(0, 0x90, 60), (8000, 0x90, 64), (9600, 0x80, 64), (12000, 0x80, 60), (12000, 0x90, 62), (24000, 0x80, 62)]
+        );
+    }
+
+    #[test]
+    fn gleiche_note_neu_anschlagen() {
+        let l = liste(&[(0.0, 1.0, 60), (0.5, 1.0, 60)]);
+        let a = lauf(&l, 128, 400);
+        assert_eq!(a, vec![(0, 0x90, 60), (12000, 0x80, 60), (12000, 0x90, 60), (24000, 0x80, 60)]);
+    }
+}
