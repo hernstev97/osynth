@@ -133,6 +133,7 @@ fn anheben(p: Projekt1) -> Projekt {
                 ..Kanal::default()
             },
             aufnahme: false,
+            mithoeren: false,
             eingang: m::Eingang::Standard,
             clips,
         });
