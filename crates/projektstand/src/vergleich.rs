@@ -370,14 +370,17 @@ impl Sammler<'_> {
                 None => self.neu(format!("Clip ‚{}‘ auf ‚{name}‘ neu", c.name)),
             }
         }
+        let mut weggezogen = false;
         for c in &alt.clips {
             let noch_hier = neu.clips.iter().any(|x| x.id == c.id);
             let woanders = self.neu_p.spuren.iter().any(|s| s.clips.iter().any(|x| x.id == c.id));
             if !noch_hier && !woanders {
                 self.geloescht(format!("Clip ‚{}‘ auf ‚{name}‘ gelöscht", c.name));
             }
+            // steht bei der Zielspur
+            weggezogen |= !noch_hier && woanders;
         }
-        if alt != neu && self.liste.len() == anfang {
+        if alt != neu && self.liste.len() == anfang && !weggezogen {
             self.geaendert(format!("Spur ‚{name}‘: Einstellungen geändert"));
         }
     }
