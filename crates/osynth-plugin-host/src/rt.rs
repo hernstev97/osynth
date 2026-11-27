@@ -23,7 +23,7 @@
 //! eine Blockdauer). Hält der Audio-Thread länger als 2 s eine Anfrage fest (die Engine hat
 //! `abholen` nie aufgerufen), wird der alte Block absichtlich nicht freigegeben (kleines Leck statt
 //! Zugriff auf freigegebenen Speicher).
-use osynth_ipc::{Ev, MAX_EVENTS, MAX_FRAMES, Outcome, Shm, Transport, engine_send, engine_wait};
+use osynth_ipc::{Ev, MAX_EVENTS, MAX_FRAMES, Outcome, Shm, Transport, engine_send};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -123,6 +123,12 @@ impl PluginPlatz {
     /// Hauptthread: Prozess ist tot. Der Audio-Thread spielt ab jetzt ohne Plugin.
     pub fn als_tot_markieren(&self) {
         self.lebt.store(false, Ordering::Release);
+        // Ein `abholen`, das gerade auf diesen Block wartet, sofort wecken (es prüft `lebt`).
+        // Der Block gehört weiter `halter`, ist also noch gültig.
+        let halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(shm) = halter.as_ref() {
+            osynth_ipc::futex_wake(&shm.header().done);
+        }
     }
 
     pub fn lebt(&self) -> bool {
@@ -180,7 +186,7 @@ impl PluginPlatz {
     /// `true` = `ausgang` enthält das Plugin-Ergebnis. `false` = nichts geschrieben.
     pub fn abholen(&self, a: Anfrage, ausgang: [&mut [f32]; 2], frist_ns: u64) -> bool {
         let h = unsafe { (*a.shm).header() };
-        let (o, _) = engine_wait(h, a.seq, a.t0, frist_ns);
+        let (o, _) = osynth_ipc::engine_wait_solange(h, a.seq, a.t0, frist_ns, &self.lebt);
         let ok = o == Outcome::Ok;
         if ok {
             let n = a.n as usize;

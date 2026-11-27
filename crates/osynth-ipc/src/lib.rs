@@ -320,6 +320,31 @@ pub fn engine_wait(h: &Header, seq: u32, t0: u64, deadline_ns: u64) -> (Outcome,
     }
 }
 
+/// Wie [`engine_wait`], endet aber sofort mit `Late`, sobald `lebt` falsch wird
+/// (Plugin-Prozess tot). Die Aufsicht setzt `lebt` und weckt `done` per `futex_wake`,
+/// damit ein Export mit langer Frist nicht bis zum Fristende hängt.
+pub fn engine_wait_solange(h: &Header, seq: u32, t0: u64, deadline_ns: u64, lebt: &std::sync::atomic::AtomicBool) -> (Outcome, u64) {
+    let spin_until = now_ns() + 15_000;
+    loop {
+        let d = h.done.load(Ordering::Acquire);
+        if d == seq {
+            return (Outcome::Ok, now_ns() - t0);
+        }
+        let now = now_ns();
+        if now >= t0 + deadline_ns || !lebt.load(Ordering::Acquire) {
+            return (Outcome::Late, now - t0);
+        }
+        if now < spin_until {
+            std::hint::spin_loop();
+            continue;
+        }
+        // höchstens 50 ms am Stück schlafen: falls das Wecken verloren geht, merkt die
+        // Schleife den Tod trotzdem bald
+        let rest = (t0 + deadline_ns - now).min(50_000_000);
+        futex_wait(&h.done, d, Some(Duration::from_nanos(rest)));
+    }
+}
+
 /// Engine-Seite: einen Block anfragen und mit Frist auf das Ergebnis warten.
 /// `deadline_ns` ist die maximale Wartezeit. Gibt die Wartezeit (Rundlauf) in ns zurück.
 pub fn engine_roundtrip(h: &Header, nframes: u32, deadline_ns: u64) -> (Outcome, u64) {

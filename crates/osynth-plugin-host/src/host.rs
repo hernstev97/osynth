@@ -153,10 +153,12 @@ impl Host {
     /// (Wine beim ersten Mal bis ~8 s); nie im Audio-Thread aufrufen.
     /// Schlüssel ist `plugin.id` (die Instanz-ID im Projekt).
     /// Der Zustand ist gesetzt, bevor der Platz zurückkommt, also vor dem ersten Block.
+    ///
+    /// Gleichzeitige Aufträge für dieselbe ID: Der neueste gewinnt. Eine ältere Instanz unter
+    /// derselben ID (z. B. noch im Laden) wird beendet; ein Auftrag, der während des Startens
+    /// überholt oder entfernt wurde, beendet seinen eigenen Prozess und meldet einen Fehler.
+    /// So bleibt nie ein Prozess ohne Eintrag zurück.
     pub fn laden(&self, plugin: &Plugin, zustand: Option<&[u8]>) -> Result<Arc<PluginPlatz>, String> {
-        if self.instanzen.lock().unwrap().contains_key(&plugin.id) {
-            return Err(format!("Instanz {} ist schon geladen", plugin.id));
-        }
         let spec = spec_fuer(plugin);
         let platz = Arc::new(PluginPlatz::neu(plugin.instrument));
         let inst = Arc::new(Instanz {
@@ -177,10 +179,25 @@ impl Host {
         });
         platz.umgangen.store(plugin.umgangen, Ordering::Relaxed);
         // schon während des Starts sichtbar: `zustand()` liefert `Laedt`
-        self.instanzen.lock().unwrap().insert(plugin.id.clone(), inst.clone());
-        if let Err(e) = inst.starten() {
-            self.instanzen.lock().unwrap().remove(&plugin.id);
-            return Err(e);
+        let alt = self.instanzen.lock().unwrap().insert(plugin.id.clone(), inst.clone());
+        if let Some(alt) = alt {
+            beenden(&alt);
+        }
+        let start = inst.starten();
+        {
+            let mut m = self.instanzen.lock().unwrap();
+            let noch_aktuell = m.get(&plugin.id).is_some_and(|i| Arc::ptr_eq(i, &inst));
+            if !noch_aktuell {
+                drop(m);
+                beenden(&inst);
+                return Err(format!("Laden von {} wurde überholt oder abgebrochen", plugin.name));
+            }
+            if let Err(e) = start {
+                m.remove(&plugin.id);
+                drop(m);
+                beenden(&inst);
+                return Err(e);
+            }
         }
         // Nach dem Laden einmal sichern: so gibt es auch ohne Projektzustand einen Stand für den Neustart
         if zustand.is_none() {
@@ -237,12 +254,7 @@ impl Host {
     pub fn entfernen(&self, plugin_id: &str) {
         let inst = self.instanzen.lock().unwrap().remove(plugin_id);
         if let Some(i) = inst {
-            i.ende.store(true, Ordering::Release);
-            i.platz.als_tot_markieren();
-            *i.kanal.lock().unwrap() = None;
-            if let Some(mut w) = i.worker.lock().unwrap().take() {
-                w.kill();
-            }
+            beenden(&i);
         }
     }
 
@@ -591,3 +603,13 @@ fn heim(p: &str) -> String {
 }
 
 pub use crate::suche::suchen;
+
+/// Instanz endgültig beenden: Aufsicht stoppen, Platz tot, Prozess beenden und einsammeln.
+fn beenden(i: &Instanz) {
+    i.ende.store(true, Ordering::Release);
+    i.platz.als_tot_markieren();
+    *i.kanal.lock().unwrap() = None;
+    if let Some(mut w) = i.worker.lock().unwrap().take() {
+        w.kill();
+    }
+}

@@ -107,13 +107,26 @@ impl Worker {
         }
         let child = cmd.spawn().map_err(|e| format!("Start {}: {e}", worker_binary().display()))?;
         drop(theirs);
+        let mut child = child;
+        // Ab hier läuft ein Prozess: jeder Fehler muss ihn beenden und einsammeln.
         let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0) } as i32;
         if pidfd < 0 {
-            return Err("pidfd_open".into());
+            let e = std::io::Error::last_os_error();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("pidfd_open: {e}"));
         }
         let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
         ours.set_read_timeout(Some(Duration::from_secs(10))).ok();
-        let mut w = Self { spec: spec.clone(), shm, child, pidfd, reader: BufReader::new(ours.try_clone().unwrap()), writer: ours };
+        let reader = match ours.try_clone() {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Steuerkanal: {e}"));
+            }
+        };
+        let mut w = Self { spec: spec.clone(), shm, child, pidfd, reader: BufReader::new(reader), writer: ours };
         // warten, bis der Audio-Thread im Worker läuft (Wine braucht beim ersten Mal ~8 s)
         let t0 = Instant::now();
         while w.shm.header().ready.load(Ordering::Acquire) == 0 {
@@ -178,6 +191,14 @@ impl Worker {
     pub fn kill(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// Ein `Worker`, der verworfen wird, nimmt seinen Prozess mit (kein verwaister Prozess,
+/// kein Zombie). Ein schon beendeter Prozess wird nur eingesammelt.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.kill();
     }
 }
 
