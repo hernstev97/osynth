@@ -561,6 +561,19 @@ pub fn menue_rahmen() -> egui::Frame {
         .inner_margin(egui::Margin::same(6))
 }
 
+/// Platzhalter für „gewählt“ in [`menue_eintrag`] (wird als Haken gezeichnet).
+pub const HAKEN: &str = "\u{2713}";
+
+/// Pfeil nach rechts (Inter hat kein „→“), z. B. für Routing „→ Drums“. Liefert die Breite.
+pub fn pfeil(p: &Painter, links: Pos2, groesse: f32, farbe: Color32) -> f32 {
+    let w = groesse * 0.75;
+    let s = Stroke::new((groesse / 11.0).max(1.0), farbe);
+    let y = links.y;
+    p.line_segment([pos2(links.x, y), pos2(links.x + w, y)], s);
+    p.add(Shape::line(vec![pos2(links.x + w - groesse * 0.3, y - groesse * 0.3), pos2(links.x + w, y), pos2(links.x + w - groesse * 0.3, y + groesse * 0.3)], s));
+    w
+}
+
 /// Eintrag in einem Menü: ganze Zeile klickbar, links Text, rechts optional Kürzel.
 pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Response {
     let b = ui.available_width().max(220.0);
@@ -571,7 +584,11 @@ pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Res
     }
     let farbe = if aktiv { theme::T } else { theme::T_3 };
     p.text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(13.0), farbe);
-    if !kuerzel.is_empty() {
+    if kuerzel == HAKEN {
+        // Inter hat kein „✓“: als Vektor zeichnen
+        let c = pos2(rect.max.x - 14.0, rect.center().y);
+        p.add(Shape::line(vec![c + vec2(-5.0, 0.0), c + vec2(-1.5, 3.5), c + vec2(5.0, -4.0)], Stroke::new(1.8, theme::T_HI)));
+    } else if !kuerzel.is_empty() {
         p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift(12.0), theme::T_3);
     }
     resp

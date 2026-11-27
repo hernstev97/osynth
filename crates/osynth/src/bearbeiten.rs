@@ -213,7 +213,8 @@ pub fn anschlag(v: f64) -> u8 {
 
 /// Notenname in Logic-Zählung: 60 = C3.
 pub fn notenname(t: u8) -> String {
-    const N: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "H"];
+    // Inter hat kein ♯, darum „#“ wie in Logic
+    const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "H"];
     let oktave = t as i32 / 12 - 2;
     let o = if oktave < 0 { format!("−{}", -oktave) } else { oktave.to_string() };
     format!("{}{}", N[t as usize % 12], o)
@@ -332,7 +333,7 @@ mod tests {
         assert_eq!(n[0].tonhoehe, 62);
         assert_eq!(notenname(60), "C3");
         assert_eq!(notenname(0), "C−2");
-        assert_eq!(notenname(70), "A♯3");
+        assert_eq!(notenname(70), "A#3");
         assert!(ist_schwarz(61) && !ist_schwarz(64));
         assert_eq!(anschlag(300.0), 127);
         assert_eq!(anschlag(-3.0), 1);

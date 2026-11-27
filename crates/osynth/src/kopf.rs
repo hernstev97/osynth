@@ -22,6 +22,8 @@ enum Feld {
 /// Zustand der Kopfzeile zwischen den Bildern.
 #[derive(Default)]
 pub struct Kopf {
+    /// Menü einmal öffnen (Vorschau-Ansichten für Screenshots): "projekt" oder "versionen"
+    pub oeffnen: Option<&'static str>,
     bearbeiten: Option<(Feld, String, bool)>,
     zieh_rest: f32,
     versionsname: String,
@@ -196,6 +198,10 @@ impl Kopf {
     }
 
     fn projektmenue(&mut self, resp: &egui::Response, titel: &mut String, zuletzt: &[PathBuf], aktionen: &mut Vec<Aktion>) {
+        if self.oeffnen == Some("projekt") {
+            self.oeffnen = None;
+            egui::Popup::open_id(&resp.ctx, egui::Popup::default_response_id(resp));
+        }
         egui::Popup::menu(resp)
             .frame(malen::menue_rahmen())
             .gap(6.0)
@@ -247,6 +253,10 @@ impl Kopf {
     }
 
     fn versionsmenue(&mut self, resp: &egui::Response, s: &mut Sitzung, aktionen: &mut Vec<Aktion>) {
+        if self.oeffnen == Some("versionen") {
+            self.oeffnen = None;
+            egui::Popup::open_id(&resp.ctx, egui::Popup::default_response_id(resp));
+        }
         egui::Popup::menu(resp)
             .frame(malen::menue_rahmen())
             .gap(6.0)
@@ -344,7 +354,7 @@ impl Kopf {
         }
         let ly = links.y + 8.5;
         p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(11.0), theme::T_3);
-        let lufs = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
+        let lufs = if st.verbunden && st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
         p.text(pos2(links.x + 140.0, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(11.0), theme::T_2);
     }
 

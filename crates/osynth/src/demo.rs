@@ -305,18 +305,32 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
     Ok(s)
 }
 
-/// Projekt ohne Sitzung (für Tests und Leistungsmessung): `spuren` Spuren mit je
-/// `clips` MIDI-Clips.
-pub fn gross(spuren: usize, clips: usize) -> Projekt {
-    let mut p = Projekt::neu("Groß", 128.0);
-    let mut z = Zufall(3);
+/// Leistungsprobe: Spuren des Projekts reihum kopieren, bis es `spuren` Spuren sind, und
+/// die Clips jeder Spur wiederholen, bis es `clips` je Spur sind.
+pub fn vervielfachen(p: &Projekt, spuren: usize, clips: usize) -> Projekt {
+    let mut q = p.clone();
+    q.spuren.clear();
     for i in 0..spuren {
-        let s = p.spur_hinzufuegen(&format!("Spur {}", i + 1), SpurArt::Midi);
-        for k in 0..clips {
-            s.clip_hinzufuegen(&format!("Clip {k}"), k as f64 * 8.0, 8.0, ClipInhalt::Midi(MidiClip { noten: noten_lead(8.0, &mut z) }));
+        let mut s = p.spuren[i % p.spuren.len()].clone();
+        s.id = neue_id("spur");
+        s.name = format!("{} {}", s.name, i / p.spuren.len() + 1);
+        let vorlage = s.clips.clone();
+        s.clips.clear();
+        let mut runde = 0.0;
+        while s.clips.len() < clips && !vorlage.is_empty() {
+            for c in &vorlage {
+                if s.clips.len() < clips {
+                    let mut c = c.clone();
+                    c.id = neue_id("clip");
+                    c.position += runde;
+                    s.clips.push(c);
+                }
+            }
+            runde += 128.0;
         }
+        q.spuren.push(s);
     }
-    p
+    q
 }
 
 #[cfg(test)]
@@ -331,9 +345,12 @@ mod tests {
         assert_eq!(p.spuren.len(), 8);
         assert_eq!(p.busse.len(), 4);
         assert_eq!(p.marker.len(), 5);
-        assert_eq!(p.spuren.iter().map(|s| s.clips.len()).sum::<usize>(), 22);
+        assert_eq!(p.spuren.iter().map(|s| s.clips.len()).sum::<usize>(), 21);
         assert_eq!(s.aktuelle_version().unwrap().name.as_deref(), Some("Drop überarbeitet"));
         assert_eq!(s.aktuelle_version().unwrap().nummer, 14);
+        let g = vervielfachen(p, 30, 10);
+        assert_eq!(g.spuren.len(), 30);
+        assert_eq!(g.spuren.iter().map(|s| s.clips.len()).sum::<usize>(), 300);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

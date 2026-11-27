@@ -34,7 +34,8 @@ pub fn spurkopf(ui: &mut egui::Ui, rect: egui::Rect, spur: &mut Spur, busse: &[B
         Ausgang::Master => "Master".to_string(),
         Ausgang::Bus(b) => busse.iter().find(|x| &x.id == b).map(|b| b.name.trim_end_matches(" Bus").to_string()).unwrap_or_default(),
     };
-    p.text(pos2(x, y1), Align2::LEFT_CENTER, format!("→ {ziel}"), theme::schrift(12.0), theme::T_3);
+    let w = malen::pfeil(&p, pos2(x, y1), 11.0, theme::T_3);
+    p.text(pos2(x + w + 5.0, y1), Align2::LEFT_CENTER, ziel, theme::schrift(12.0), theme::T_3);
     // M S R
     let mut bx = x1 - 22.0;
     for (i, t) in ["R", "S", "M"].iter().enumerate() {

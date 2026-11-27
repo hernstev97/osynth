@@ -92,7 +92,7 @@ impl Sitzung {
         let p = &self.projekt;
         let mut a = Vec::new();
         if alt.tempo != p.tempo {
-            a.push(format!("Tempo {} → {}", alt.tempo, p.tempo));
+            a.push(format!("Tempo {} statt {}", p.tempo, alt.tempo));
         }
         if alt.spuren.len() != p.spuren.len() {
             a.push(format!("{} Spuren statt {}", p.spuren.len(), alt.spuren.len()));

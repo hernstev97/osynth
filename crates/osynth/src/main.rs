@@ -1,14 +1,15 @@
 //! OSYNTH – die DAW. Startet die Oberfläche (egui/wgpu, nur Wayland) und die Engine.
 //!
-//! Aufruf: `osynth` (letzte Sitzung oder neues Projekt), `osynth --demo` (Demo wie
-//! Version F), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10).
+//! Aufruf: `osynth` (letzte Sitzung oder neues Projekt), `osynth --demo [ANSICHT]` (Demo wie
+//! Version F; ANSICHT für Screenshots: editor, audio, geraete, export, schutz, versionen,
+//! projekt, samples), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10).
 use eframe::egui;
 use osynth::app::{App, Start};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let start = if args.iter().any(|a| a == "--demo") {
-        Start::Demo
+    let start = if let Some(i) = args.iter().position(|a| a == "--demo") {
+        Start::Demo(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned())
     } else if let Some(i) = args.iter().position(|a| a == "--gross") {
         let n = |k: usize, d: usize| args.get(i + k).and_then(|x| x.parse().ok()).unwrap_or(d);
         Start::Gross(n(1, 30), n(2, 10))

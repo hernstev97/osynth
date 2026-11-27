@@ -88,22 +88,25 @@ pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, clip:
         pa.rect_filled(cr.intersect(r), 0.0, schattieren(farbe, -0.18));
     }
     let mut schritt = 1.0;
-    while schritt * takt * achse.px_pro_schlag < 26.0 {
+    let breit = malen::textbreite(pa, &((achse.schlag(r.width()) / takt).ceil() as i64 + 1).to_string(), theme::schrift(11.0)) as f64 + 14.0;
+    while schritt * takt * achse.px_pro_schlag < breit {
         schritt *= 2.0;
     }
     let a = ((achse.links / takt).floor() as i64).max(0);
     let e = (achse.schlag(r.width()) / takt).ceil() as i64;
+    if achse.px_pro_schlag >= 10.0 {
+        let sl = 4.0 / t.nenner as f64;
+        for n in a..=e {
+            for q in 1..t.zaehler {
+                malen::vstrich(pa, r.min.x + achse.x(n as f64 * takt + q as f64 * sl), r.max.y - 7.0, r.max.y - 1.0, theme::HAIR);
+            }
+        }
+    }
     for n in a..=e {
         let x = r.min.x + achse.x(n as f64 * takt);
         if n as f64 % schritt == 0.0 {
             malen::vstrich(pa, x, r.min.y + 4.0, r.max.y - 1.0, theme::CTL_HI);
             pa.text(pos2(x + 5.0, r.min.y + 10.0), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
-        }
-        if achse.px_pro_schlag >= 10.0 {
-            let sl = 4.0 / t.nenner as f64;
-            for q in 1..t.zaehler {
-                malen::vstrich(pa, r.min.x + achse.x(n as f64 * takt + q as f64 * sl), r.max.y - 7.0, r.max.y - 1.0, theme::HAIR);
-            }
         }
     }
     malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
@@ -400,15 +403,13 @@ impl Pianoroll {
             Rect::from_min_size(pos2(x, y_von(n.tonhoehe as f32) + 1.0), vec2(w, zh - 2.0))
         };
         let maus = ui.ctx().pointer_hover_pos().filter(|m| gitter_r.contains(*m));
-        let mut ueber: Option<(usize, Rect)> = None;
+        let mut treffer: Vec<(usize, Rect)> = Vec::new();
         for (i, n) in noten.iter().enumerate() {
             let nr = malen::px_rect(note_rect(n), ppp);
             if nr.max.x < gitter_r.min.x || nr.min.x > gitter_r.max.x || nr.max.y < gitter_r.min.y || nr.min.y > gitter_r.max.y {
                 continue;
             }
-            if maus.is_some_and(|m| nr.contains(m)) {
-                ueber = Some((i, nr));
-            }
+            treffer.push((i, nr));
             let gewaehlt = self.auswahl.contains(&i);
             let anteil = n.anschlag as f32 / 127.0;
             let f = if gewaehlt { schattieren(farbe, 0.45) } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
@@ -483,6 +484,8 @@ impl Pianoroll {
         }
 
         // ---------- Bedienung im Gitter ----------
+        let note_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).copied();
+        let ueber = maus.and_then(note_bei);
         let resp = ui.interact(gitter_r, Id::unique("roll-gitter"), Sense::click_and_drag());
         let mods = ui.input(|i| i.modifiers);
         let schlag_bei = |x: f32| achse.schlag(x - x0) - clip_pos;
@@ -514,12 +517,13 @@ impl Pianoroll {
             midi.noten.len() - 1
         };
 
+        let druckpunkt = ui.input(|i| i.pointer.press_origin());
         if resp.drag_started_by(PointerButton::Primary)
-            && let Some(m) = resp.interact_pointer_pos()
+            && let Some(m) = druckpunkt.or(resp.interact_pointer_pos())
         {
             let s = schlag_bei(m.x);
             let ton = ton_bei(m.y);
-            match (ueber, self.werkzeug) {
+            match (note_bei(m), self.werkzeug) {
                 (Some((i, nr)), w) => {
                     if !self.auswahl.contains(&i) {
                         if !mods.shift {

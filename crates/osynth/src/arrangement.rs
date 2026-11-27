@@ -49,7 +49,10 @@ pub struct Arrangement {
     pub werkzeug: Werkzeug,
     pub raster: Raster,
     ziehen: Option<Ziehen>,
+    /// true, sobald der Nutzer selbst zoomt oder scrollt; bis dahin passt sich die
+    /// Ansicht der Fensterbreite an (32 Takte wie F)
     angepasst: bool,
+    angepasst_b: f32,
     ablage: Vec<(usize, Clip)>,
     umbenennen: Option<(String, String)>,
     abschnitt_umbenennen: Option<(String, String)>,
@@ -67,6 +70,7 @@ impl Default for Arrangement {
             raster: Raster::Sechzehntel,
             ziehen: None,
             angepasst: false,
+            angepasst_b: 0.0,
             ablage: Vec::new(),
             umbenennen: None,
             abschnitt_umbenennen: None,
@@ -123,12 +127,12 @@ impl Arrangement {
         let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), flaeche_r.max);
         self.spuren_rect = spuren_r;
 
-        if !self.angepasst && spuren_r.width() > 100.0 {
+        if !self.angepasst && spuren_r.width() > 100.0 && (spuren_r.width() - self.angepasst_b).abs() > 0.5 {
+            self.angepasst_b = spuren_r.width();
             // Anfangs 32 Takte zeigen (wie F), bei längeren Projekten das ganze Projekt
             let takte = (d.projekt.ende() / d.projekt.taktart.schlaege_pro_takt()).ceil().max(32.0);
             self.achse.px_pro_schlag = spuren_r.width() as f64 / (takte * d.projekt.taktart.schlaege_pro_takt());
             self.achse.links = 0.0;
-            self.angepasst = true;
         }
 
         self.tasten(&d, spuren_r);
@@ -227,6 +231,7 @@ impl Arrangement {
                 auswahl.clips = neu;
             }
             Taste::ZoomRein | Taste::ZoomRaus => {
+                self.angepasst = true;
                 let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width());
                 self.achse.zoomen(if t == Taste::ZoomRein { 1.25 } else { 0.8 }, x);
             }
@@ -283,6 +288,7 @@ impl Arrangement {
         let resp = ui.interact(zr, Id::unique("arr-zoom"), Sense::click_and_drag());
         if resp.drag_started() {
             self.ziehen = Some(Ziehen::Zoom);
+            self.angepasst = true;
         }
         if (resp.dragged() || resp.clicked()) && let Some(pp) = resp.interact_pointer_pos() {
             let anker = self.achse.x(0.0).max(0.0);
@@ -300,6 +306,9 @@ impl Arrangement {
         }
         let (scroll, zoom, mods) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers));
         let anker = (maus.x - spuren_r.min.x).max(0.0);
+        if zoom != 1.0 || scroll != egui::Vec2::ZERO {
+            self.angepasst = true;
+        }
         if zoom != 1.0 {
             self.achse.zoomen(zoom as f64, anker);
         } else if mods.ctrl || mods.command {
@@ -351,7 +360,9 @@ impl Arrangement {
         }
 
         // Taktzahlen und Schlagstriche
-        let min_abstand = 22.0;
+        // Abstand nach der breitesten sichtbaren Taktzahl, damit nichts überlappt
+        let letzte_zahl = ((sichtbar_e / takt).ceil() as i64 + 1).to_string();
+        let min_abstand = (malen::textbreite(&pa, &letzte_zahl, theme::schrift(11.0)) + 14.0) as f64;
         let mut takt_schritt = 1.0;
         while takt_schritt * takt * self.achse.px_pro_schlag < min_abstand {
             takt_schritt *= 2.0;
@@ -361,16 +372,19 @@ impl Arrangement {
         let letzter = (sichtbar_e / takt).ceil() as i64 + 1;
         for n in erster..=letzter {
             let s = n as f64 * takt;
-            let x = bx(s);
-            if n as f64 % takt_schritt == 0.0 {
-                malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::CTL_HI);
-                pa.text(pos2(x + 5.0, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
-            }
             if zeige_schlaege {
                 let schlag_len = 4.0 / t.nenner as f64;
                 for q in 1..t.zaehler {
                     malen::vstrich(&pa, bx(s + q as f64 * schlag_len), r.min.y + 28.0, r.min.y + 33.0, theme::HAIR);
                 }
+            }
+        }
+        for n in erster..=letzter {
+            let s = n as f64 * takt;
+            let x = bx(s);
+            if n as f64 % takt_schritt == 0.0 {
+                malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::CTL_HI);
+                pa.text(pos2(x + 5.0, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
             }
         }
         // Loop-Bereich (nur wenn Cycle an, wie Logic)
@@ -394,7 +408,8 @@ impl Arrangement {
                 }
             }
         }
-        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = maus {
+        let druckpunkt = ui.input(|i| i.pointer.press_origin());
+        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = druckpunkt.or(maus) {
             let s = schlag_bei(m);
             if unten(m) {
                 let nahe = |x: f64| (bx(x) - m.x).abs() < 5.0;
@@ -663,7 +678,7 @@ impl Arrangement {
 
         // Clips
         let maus = ui.ctx().pointer_hover_pos().filter(|m| r.contains(*m));
-        let mut ueber_clip: Option<(String, Rect, usize)> = None;
+        let mut treffer: Vec<(String, Rect, usize)> = Vec::new();
         let px = self.achse.px_pro_schlag;
         for (si, spur) in p.spuren.iter().enumerate() {
             let y = r.min.y + si as f32 * zh - self.scroll_y;
@@ -680,9 +695,7 @@ impl Arrangement {
                 if cr.width() < 1.0 {
                     continue;
                 }
-                if maus.is_some_and(|m| cr.contains(m)) {
-                    ueber_clip = Some((c.id.clone(), cr, si));
-                }
+                treffer.push((c.id.clone(), cr, si));
                 let gewaehlt = auswahl.clips.contains(&c.id);
                 let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
                 clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, p.tempo, wellen, sample_pfad, ui.ctx());
@@ -690,6 +703,8 @@ impl Arrangement {
         }
 
         // Bedienung
+        let clip_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).cloned();
+        let ueber_clip = maus.and_then(clip_bei);
         let resp = ui.interact(r, Id::unique("arr-spuren"), Sense::click_and_drag());
         let mods = ui.input(|i| i.modifiers);
         let achse = self.achse;
@@ -727,10 +742,13 @@ impl Arrangement {
             }
         }
 
-        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = resp.interact_pointer_pos() {
+        // Ziehen beginnt dort, wo gedrückt wurde (nicht erst nach der Ziehschwelle)
+        let druckpunkt = ui.input(|i| i.pointer.press_origin());
+        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = druckpunkt.or(resp.interact_pointer_pos()) {
             let s = schlag_bei(m);
             let si = spur_bei(m);
-            match (&ueber_clip, self.werkzeug) {
+            let start_clip = clip_bei(m);
+            match (&start_clip, self.werkzeug) {
                 (Some(_), Werkzeug::Schere) => {}
                 (Some((id, cr, _)), _) => {
                     if !auswahl.clips.contains(id) {
@@ -1035,7 +1053,7 @@ pub fn raster_menue(resp: &egui::Response, aktuell: Raster) -> Raster {
         ui.set_min_width(160.0);
         for r in Raster::ALLE {
             let name = if r == Raster::Aus { "Aus".to_string() } else { r.name().to_string() };
-            let haken = if r == aktuell { "✓" } else { "" };
+            let haken = if r == aktuell { malen::HAKEN } else { "" };
             if malen::menue_eintrag(ui, &name, haken, true).clicked() {
                 neu = r;
                 ui.close();
@@ -1146,7 +1164,7 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
     let umfang = (hi - lo) as f32;
     let pad = 3.0;
     let h = koerper.height();
-    let nh = ((h - 2.0 * pad) / (umfang + 1.0)).clamp(3.0, 6.0);
+    let nh = (h * 0.13).clamp(3.0, 6.0);
     for n in noten {
         if n.start + n.laenge < 0.0 || n.start > c.laenge {
             continue;

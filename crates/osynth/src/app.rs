@@ -27,8 +27,9 @@ use std::time::{Duration, Instant};
 pub enum Start {
     /// letzte Sitzung oder neues Projekt
     Normal,
-    /// Demo wie Version F
-    Demo,
+    /// Demo wie Version F, optional mit einer Vorschau-Ansicht für Screenshots
+    /// ("editor", "audio", "geraete", "export", "schutz", "versionen", "projekt", "samples")
+    Demo(Option<String>),
     /// Leistungsprobe: so viele Spuren und Clips je Spur
     Gross(usize, usize),
 }
@@ -81,6 +82,8 @@ pub struct App {
     titel: String,
     demo: bool,
     messen: Option<(Instant, u32, f32)>,
+    /// Vorschau-Ansicht (nur Demo): Ausgangsschutz ausgelöst zeigen
+    vorschau_schutz: bool,
 }
 
 fn konfig_ordner() -> PathBuf {
@@ -122,18 +125,28 @@ impl App {
         let zuletzt = zuletzt_laden();
         let mut meldungen = Vec::new();
         let mut demo = false;
+        let start_art = match &start {
+            Start::Normal => 0,
+            Start::Demo(_) => 1,
+            Start::Gross(..) => 2,
+        };
+        let vorschau = match &start {
+            Start::Demo(v) => v.clone(),
+            _ => None,
+        };
         let sitzung = match start {
-            Start::Demo => {
+            Start::Demo(_) => {
                 demo = true;
                 crate::demo::sitzung(&demo_ordner()).unwrap_or_else(|e| {
                     meldungen.push(Meldung { text: format!("Demo: {e}"), fehler: true, seit: Instant::now() });
                     Sitzung::neu(&demo_ordner(), "Demo").expect("Sitzung")
                 })
             }
-            Start::Gross(s, c) => {
+            Start::Gross(n, c) => {
+                // Demo vervielfacht: n Spuren mit je c Clips (Audio und MIDI gemischt)
                 demo = true;
-                let mut si = Sitzung::neu(&demo_ordner(), "Leistungsprobe").expect("Sitzung");
-                si.projekt = crate::demo::gross(s, c);
+                let mut si = crate::demo::sitzung(&demo_ordner()).expect("Demo");
+                si.projekt = crate::demo::vervielfachen(&si.projekt, n, c);
                 si
             }
             Start::Normal => zuletzt
@@ -207,13 +220,51 @@ impl App {
             titel: String::new(),
             demo,
             messen: std::env::var_os("OSYNTH_FPS").map(|_| (Instant::now(), 0, 0.0)),
+            vorschau_schutz: false,
         };
+        let mut app = app;
+        app.vorschau(vorschau.as_deref());
+        if matches!(start_art, 2) && let Some(e) = &app.engine {
+            e.projekt(&app.sitzung.projekt);
+            e.befehl(Befehl::Abspielen);
+        }
         if demo && let Some(e) = &app.engine {
             let pos = crate::raster::aus_takt_position(crate::raster::TaktPosition { takt: 17, schlag: 3, teil: 2, tick: 120 }, app.sitzung.projekt.taktart);
             e.projekt(&app.sitzung.projekt);
             e.befehl(Befehl::Springen(pos));
         }
         app
+    }
+
+    /// Vorschau-Ansichten für Screenshots (`osynth --demo editor` …).
+    fn vorschau(&mut self, v: Option<&str>) {
+        let p = &self.sitzung.projekt;
+        let clip = |spur: &str, i: usize| p.spuren.iter().find(|s| s.name == spur).and_then(|s| s.clips.get(i)).map(|c| c.id.clone());
+        match v {
+            Some("editor") => {
+                if let Some(id) = clip("Bass", 1) {
+                    self.aktion(Aktion::EditorOeffnen(id), &egui::Context::default());
+                    self.roll.auswahl = vec![2, 3, 4];
+                }
+            }
+            Some("audio") => {
+                if let Some(id) = clip("Vocal Chop", 0) {
+                    let s = self.sitzung.projekt.spuren.iter().find(|s| s.name == "Vocal Chop").map(|s| s.id.clone());
+                    self.aktion(Aktion::EditorOeffnen(id), &egui::Context::default());
+                    self.auswahl.spur = s;
+                }
+            }
+            Some("geraete") => self.reiter = UntenReiter::Geraete,
+            Some("export") => self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner()),
+            Some("schutz") => self.vorschau_schutz = true,
+            Some("versionen") => {
+                self.sitzung.projekt.tempo = 130.0;
+                self.kopf.oeffnen = Some("versionen");
+            }
+            Some("projekt") => self.kopf.oeffnen = Some("projekt"),
+            Some("samples") => self.leiste.offen = Some(crate::leiste::Liste::Samples),
+            _ => {}
+        }
     }
 
     fn melden(&mut self, text: impl Into<String>, fehler: bool) {
@@ -769,6 +820,9 @@ impl eframe::App for App {
         }
         if let Some(e) = &self.engine {
             self.status = e.status();
+        }
+        if self.vorschau_schutz {
+            self.status.schutz = Schutz::Ausgeloest { grund: "NaN von Serum 2 auf Bass".into() };
         }
         let schutz_aus = matches!(self.status.schutz, Schutz::Ausgeloest { .. });
         self.tasten(&ctx, &mut aktionen);

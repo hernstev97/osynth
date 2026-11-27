@@ -91,12 +91,9 @@ impl Leiste {
         };
         p.text(pos2(rect.min.x + 12.0, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(13.0), theme::T_HI);
         if l == Liste::Samples {
-            let br = Rect::from_min_size(pos2(rect.max.x - 10.0 - 96.0, kopf.center().y - 13.0), vec2(96.0, 26.0));
-            let (rs, _) = malen::grp(ui, Id::unique("samples-import"), pos2(br.min.x, br.center().y), malen::GrpArt::Klein, &[malen::Segment {
-                icon: Some(Icon::Plus),
-                text: Some("Importieren".into()),
-                ..Default::default()
-            }]);
+            let seg = malen::Segment { icon: Some(Icon::Plus), text: Some("Importieren".into()), ..Default::default() };
+            let b = malen::grp_breite(&p, malen::GrpArt::Klein, std::slice::from_ref(&seg));
+            let (rs, _) = malen::grp(ui, Id::unique("samples-import"), pos2(rect.max.x - 10.0 - b, kopf.center().y), malen::GrpArt::Klein, &[seg]);
             if rs[0].clicked() {
                 aktionen.push(Aktion::AudioImportieren { spur: None, position: 0.0 });
             }
@@ -108,7 +105,9 @@ impl Leiste {
             .hint_text("Suchen")
             .font(theme::schrift(13.0))
             .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(10, 6))
+            .margin(egui::Margin::symmetric(10, 0))
+            .align(egui::Align2::LEFT_CENTER)
+            .min_size(sr.size())
             .desired_width(sr.width());
         ui.put(sr, te);
         let suche = self.suche.to_lowercase();
