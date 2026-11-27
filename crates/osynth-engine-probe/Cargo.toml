@@ -1,0 +1,17 @@
+[package]
+name = "osynth-engine-probe"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "OSYNTH Durchstich: Engine mit JACK/PipeWire, Plugins in eigenen Prozessen, Absturztest, Messungen"
+
+[dependencies]
+osynth-ipc = { path = "../osynth-ipc" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jack = "0.14"
+rtrb = "0.3"
+hound = "3.5"
+assert_no_alloc = { version = "1.1", default-features = false, features = ["warn_release", "warn_debug"] }

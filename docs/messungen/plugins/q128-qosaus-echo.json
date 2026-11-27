@@ -1,0 +1,71 @@
+{
+  "callback_dauer_us": {
+    "max": 191.201,
+    "p50": 16.978,
+    "p99": 120.089
+  },
+  "callbacks": 4494,
+  "cpu": [
+    {
+      "cpu_prozent_eines_kerns": 1.1,
+      "pid": 594781,
+      "prozess": "Engine (osynth-probe)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 0.3,
+      "pid": 594785,
+      "prozess": "Echo ohne Plugin (Last 0 µs)"
+    }
+  ],
+  "dauer_s": 11.001827556,
+  "ereignisse": [],
+  "frist_anteil": 0.6,
+  "jack_dsp_last_prozent": {
+    "max": 5.405578136444092,
+    "mittel": 2.0484108924865723
+  },
+  "neustarts": [],
+  "parallel": true,
+  "periode_us": 2666.6666666666665,
+  "plugins": [
+    {
+      "bloecke": 4124,
+      "mehraufwand_trennung_us": {
+        "max": 179.397,
+        "p50": 5.569,
+        "p99": 109.203
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4124,
+      "plugin": "Echo ohne Plugin (Last 0 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 12.556,
+        "p50": 0.374,
+        "p99": 2.464
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 181.763,
+        "p50": 6.111,
+        "p99": 111.637,
+        "p999": 136.739
+      },
+      "zu_spaet": 0
+    }
+  ],
+  "pm_qos_us": null,
+  "projektdatei": "target/osynth-probe/projekt.json",
+  "puffer_samples": 128,
+  "reservierungen_engine_audio_thread": 0,
+  "reservierungen_worker": [
+    {
+      "bloecke": 4494,
+      "plugin": "Echo ohne Plugin (Last 0 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    }
+  ],
+  "samplerate": 48000,
+  "xruns": 0
+}

@@ -1,0 +1,155 @@
+{
+  "callback_dauer_us": {
+    "max": 1643.01,
+    "p50": 139.968,
+    "p99": 270.646
+  },
+  "callbacks": 5196,
+  "cpu": [
+    {
+      "cpu_prozent_eines_kerns": 3.2,
+      "pid": 597774,
+      "prozess": "Engine (osynth-probe)"
+    },
+    {
+      "cpu_prozent_eines_kerns": -1.0,
+      "pid": 597779,
+      "prozess": "Serum 2 (VST3)"
+    },
+    {
+      "cpu_prozent_eines_kerns": -0.2,
+      "pid": 597782,
+      "prozess": "Dragonfly Hall Reverb (CLAP)"
+    }
+  ],
+  "dauer_s": 13.003060602,
+  "ereignisse": [
+    {
+      "event": "kill",
+      "plugin": "Serum 2 (VST3)",
+      "t": 5.008812833
+    },
+    {
+      "event": "absturz_erkannt",
+      "plugin": "Serum 2 (VST3)",
+      "t": 5.028988388
+    },
+    {
+      "event": "kill",
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "t": 9.005613857
+    },
+    {
+      "event": "absturz_erkannt",
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "t": 9.015705936
+    }
+  ],
+  "frist_anteil": 0.6,
+  "jack_dsp_last_prozent": {
+    "max": 14.584077835083008,
+    "mittel": 6.1714887619018555
+  },
+  "neustarts": [
+    {
+      "bytegleich": true,
+      "neustart_ms": 146,
+      "parameter": {
+        "id": 0,
+        "ist": 0.42,
+        "param": "Main Vol",
+        "soll": 0.42
+      },
+      "plugin": "Serum 2 (VST3)",
+      "t": 6.035760089,
+      "zustand_gesetzt": true
+    },
+    {
+      "bytegleich": true,
+      "neustart_ms": 6,
+      "parameter": {
+        "id": 3,
+        "ist": 46.5,
+        "param": "Size",
+        "soll": 46.5
+      },
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "t": 10.023871228,
+      "zustand_gesetzt": true
+    }
+  ],
+  "parallel": true,
+  "periode_us": 2666.6666666666665,
+  "plugins": [
+    {
+      "bloecke": 4873,
+      "mehraufwand_trennung_us": {
+        "max": 58.892,
+        "p50": 12.801,
+        "p99": 24.355
+      },
+      "noch_beschaeftigt": 6,
+      "ok": 4434,
+      "plugin": "Serum 2 (VST3)",
+      "plugin_latenz_samples": 0,
+      "plugin_rechenzeit_us": {
+        "max": 509.995,
+        "p50": 55.646,
+        "p99": 194.128
+      },
+      "prozess_tot": 432,
+      "rundlauf_us": {
+        "max": 524.847,
+        "p50": 69.337,
+        "p99": 225.657,
+        "p999": 491.51
+      },
+      "zu_spaet": 1
+    },
+    {
+      "bloecke": 4873,
+      "mehraufwand_trennung_us": {
+        "max": 1442.726,
+        "p50": 12.518,
+        "p99": 97.55
+      },
+      "noch_beschaeftigt": 3,
+      "ok": 4488,
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "plugin_latenz_samples": 0,
+      "plugin_rechenzeit_us": {
+        "max": 598.781,
+        "p50": 98.771,
+        "p99": 167.846
+      },
+      "prozess_tot": 381,
+      "rundlauf_us": {
+        "max": 1606.407,
+        "p50": 111.804,
+        "p99": 228.858,
+        "p999": 503.27
+      },
+      "zu_spaet": 1
+    }
+  ],
+  "pm_qos_us": "20",
+  "projektdatei": "target/osynth-probe/projekt.json",
+  "puffer_samples": 128,
+  "reservierungen_engine_audio_thread": 0,
+  "reservierungen_worker": [
+    {
+      "bloecke": 2933,
+      "plugin": "Serum 2 (VST3)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 1489,
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    }
+  ],
+  "samplerate": 48000,
+  "xruns": 0
+}

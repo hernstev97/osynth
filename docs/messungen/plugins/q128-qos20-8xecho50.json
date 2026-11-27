@@ -1,0 +1,323 @@
+{
+  "callback_dauer_us": {
+    "max": 256.36,
+    "p50": 108.522,
+    "p99": 155.135
+  },
+  "callbacks": 4476,
+  "cpu": [
+    {
+      "cpu_prozent_eines_kerns": 3.5,
+      "pid": 596091,
+      "prozess": "Engine (osynth-probe)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.4,
+      "pid": 596095,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.3,
+      "pid": 596097,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 596099,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 596101,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 596103,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 596105,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 596107,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 596109,
+      "prozess": "Echo ohne Plugin (Last 50 µs)"
+    }
+  ],
+  "dauer_s": 11.006513157,
+  "ereignisse": [],
+  "frist_anteil": 0.6,
+  "jack_dsp_last_prozent": {
+    "max": 7.799676895141602,
+    "mittel": 5.023677825927734
+  },
+  "neustarts": [],
+  "parallel": true,
+  "periode_us": 2666.6666666666665,
+  "plugins": [
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 87.082,
+        "p50": 16.405,
+        "p99": 31.921
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 74.432,
+        "p50": 50.416,
+        "p99": 51.126
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 137.515,
+        "p50": 66.867,
+        "p99": 84.079,
+        "p999": 103.545
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 93.187,
+        "p50": 14.666,
+        "p99": 33.036
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 115.304,
+        "p50": 50.423,
+        "p99": 51.089
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 143.49,
+        "p50": 65.119,
+        "p99": 86.202,
+        "p999": 133.242
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 91.172,
+        "p50": 13.298,
+        "p99": 42.29
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 115.443,
+        "p50": 50.42,
+        "p99": 51.081
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 141.517,
+        "p50": 63.761,
+        "p99": 93.736,
+        "p999": 134.871
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 89.596,
+        "p50": 11.946,
+        "p99": 41.733
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 71.876,
+        "p50": 50.349,
+        "p99": 50.87
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 139.955,
+        "p50": 62.34,
+        "p99": 92.394,
+        "p999": 133.283
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 87.733,
+        "p50": 10.969,
+        "p99": 41.968
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 76.173,
+        "p50": 50.356,
+        "p99": 51.259
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 138.045,
+        "p50": 61.409,
+        "p99": 93.402,
+        "p999": 132.21
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 85.687,
+        "p50": 10.26,
+        "p99": 41.531
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 74.073,
+        "p50": 50.345,
+        "p99": 51.222
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 135.942,
+        "p50": 60.662,
+        "p99": 93.362,
+        "p999": 130.852
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 83.62,
+        "p50": 9.886,
+        "p99": 41.171
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 90.722,
+        "p50": 50.353,
+        "p99": 55.002
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 134.059,
+        "p50": 60.316,
+        "p99": 93.259,
+        "p999": 129.614
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 96.827,
+        "p50": 9.756,
+        "p99": 42.097
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "plugin_latenz_samples": null,
+      "plugin_rechenzeit_us": {
+        "max": 84.554,
+        "p50": 50.36,
+        "p99": 51.564
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 155.445,
+        "p50": 60.204,
+        "p99": 95.149,
+        "p999": 131.462
+      },
+      "zu_spaet": 0
+    }
+  ],
+  "pm_qos_us": "20",
+  "projektdatei": "target/osynth-probe/projekt.json",
+  "puffer_samples": 128,
+  "reservierungen_engine_audio_thread": 0,
+  "reservierungen_worker": [
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4476,
+      "plugin": "Echo ohne Plugin (Last 50 µs)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    }
+  ],
+  "samplerate": 48000,
+  "xruns": 0
+}

@@ -1,0 +1,161 @@
+//! Engine-Seite der Plugin-Trennung: Plugin-Prozesse starten, steuern, überwachen, neu starten.
+use osynth_ipc::{Reply, Request, Shm};
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PluginSpec {
+    /// clap | vst3 | echo
+    pub format: String,
+    pub path: String,
+    pub id: Option<String>,
+    pub label: String,
+}
+
+impl PluginSpec {
+    pub fn serum() -> Self {
+        let home = std::env::var("HOME").unwrap();
+        Self { format: "vst3".into(), path: format!("{home}/.vst3/Serum2.vst3"), id: None, label: "Serum 2 (VST3)".into() }
+    }
+    pub fn dragonfly_hall() -> Self {
+        let home = std::env::var("HOME").unwrap();
+        Self { format: "clap".into(), path: format!("{home}/.clap/DragonflyHallReverb.clap"), id: None, label: "Dragonfly Hall Reverb (CLAP)".into() }
+    }
+    pub fn spectral_shift() -> Self {
+        let home = std::env::var("HOME").unwrap();
+        Self { format: "clap".into(), path: format!("{home}/.clap/Spectral Shift.clap"), id: None, label: "Spectral Shift (CLAP)".into() }
+    }
+    pub fn echo(load_ns: u64) -> Self {
+        Self { format: "echo".into(), path: String::new(), id: Some(load_ns.to_string()), label: format!("Echo ohne Plugin (Last {} µs)", load_ns / 1000) }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "serum" => Self::serum(),
+            "dragonfly" => Self::dragonfly_hall(),
+            "spectral" => Self::spectral_shift(),
+            x if x.starts_with("echo") => Self::echo(x.trim_start_matches("echo").trim_start_matches(':').parse::<u64>().unwrap_or(0) * 1000),
+            other => panic!("unbekanntes Plugin {other}"),
+        }
+    }
+}
+
+/// Ein laufender Plugin-Prozess.
+pub struct Worker {
+    pub spec: PluginSpec,
+    pub shm: Arc<Shm>,
+    pub child: Child,
+    pub pidfd: OwnedFd,
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+}
+
+fn worker_binary() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.parent().unwrap().join("osynth-plugin-worker")
+}
+
+impl Worker {
+    pub fn spawn(spec: &PluginSpec, sample_rate: u32) -> Result<Self, String> {
+        let shm = Arc::new(Shm::create(&format!("osynth-{}", spec.label), sample_rate).map_err(|e| e.to_string())?);
+        let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
+        let shm_fd = shm.raw_fd();
+        let sock_fd = theirs.as_raw_fd();
+        let mut cmd = Command::new(worker_binary());
+        cmd.arg(&spec.format).arg(&spec.path);
+        if let Some(id) = &spec.id {
+            cmd.arg(id);
+        }
+        unsafe {
+            cmd.pre_exec(move || {
+                // geerbte Deskriptoren an feste Nummern legen (dup2 löscht CLOEXEC)
+                // erst auf hohe Nummern kopieren, damit sich 3/4 nicht überschneiden
+                let a = libc::fcntl(shm_fd, libc::F_DUPFD, 100);
+                let b = libc::fcntl(sock_fd, libc::F_DUPFD, 100);
+                if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::close(a);
+                libc::close(b);
+                // Plugin-Prozess stirbt mit, falls die Engine stirbt
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+        let child = cmd.spawn().map_err(|e| format!("Start: {e}"))?;
+        drop(theirs);
+        let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0) } as i32;
+        if pidfd < 0 {
+            return Err("pidfd_open".into());
+        }
+        let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
+        ours.set_read_timeout(Some(Duration::from_secs(30))).ok();
+        let mut w = Self { spec: spec.clone(), shm, child, pidfd, reader: BufReader::new(ours.try_clone().unwrap()), writer: ours };
+        // warten, bis der Audio-Thread im Worker läuft
+        let t0 = Instant::now();
+        while w.shm.header().ready.load(Ordering::Acquire) == 0 {
+            if !w.is_alive() {
+                return Err(format!("{} beim Laden beendet", spec.label));
+            }
+            if t0.elapsed() > Duration::from_secs(30) {
+                return Err("Zeitüberschreitung beim Laden".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(w)
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    pub fn request(&mut self, r: &Request) -> Result<Reply, String> {
+        writeln!(self.writer, "{}", serde_json::to_string(r).unwrap()).map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        self.reader.read_line(&mut line).map_err(|e| e.to_string())?;
+        if line.is_empty() {
+            return Err("Plugin-Prozess antwortet nicht mehr".into());
+        }
+        serde_json::from_str(&line).map_err(|e| e.to_string())
+    }
+
+    pub fn get_state(&mut self) -> Result<String, String> {
+        let r = self.request(&Request::GetState)?;
+        r.state_b64.ok_or(r.error.unwrap_or_default())
+    }
+
+    pub fn set_state(&mut self, s: &str) -> Result<(), String> {
+        let r = self.request(&Request::SetState { state_b64: s.to_string() })?;
+        if r.ok { Ok(()) } else { Err(r.error.unwrap_or_default()) }
+    }
+
+    pub fn info(&mut self) -> Result<serde_json::Value, String> {
+        let r = self.request(&Request::Info)?;
+        r.info.ok_or(r.error.unwrap_or_default())
+    }
+
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// /proc/<pid>/stat: verbrauchte CPU-Zeit (utime+stime) in Sekunden
+pub fn cpu_seconds(pid: u32) -> Option<f64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &s[s.rfind(')')? + 2..];
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let ut: f64 = f.get(11)?.parse().ok()?;
+    let st: f64 = f.get(12)?.parse().ok()?;
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    Some((ut + st) / hz)
+}
