@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use projektstand::sicherung::{alle_sichern, ziel_einrichten};
 use projektstand::text::groesse;
 use projektstand::vergleich::als_text;
-use projektstand::{Fehler, Projekt, Projektspeicher, SpurArt};
+use projektstand::{Fehler, Projekt, ProjektBearbeiten, Projektspeicher, SpurArt, SpurBearbeiten};
 
 const HILFE: &str = "\
 projektstand – Versionen, Varianten und Sicherung für Musikprojekte
@@ -19,6 +19,7 @@ Projekt
   status <ordner>                            Überblick: Variante, letzte Version, Sicherung
   sample-uebernehmen <ordner> <datei> --spur <name> [--takt 1] [--laenge 4]
                                              Sample ins Projekt holen und als Clip einfügen
+                                             (Takt ab 1, Länge in Takten)
   speichern <ordner> [--name \"Mixdown 1\"]    aktuellen Stand (projekt.json) als Version speichern
 
 Versionen
@@ -186,12 +187,13 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
             };
             let (verweis, neu) = s.sample_uebernehmen_mit_info(&datei)?;
             let mut p = s.arbeitsstand()?;
-            if p.spur(spurname).is_none() {
+            if p.spur_nach_name(spurname).is_none() {
                 p.spur_hinzufuegen(spurname, SpurArt::Audio);
             }
-            p.spur_mut(spurname)
+            let spt = p.taktart.schlaege_pro_takt();
+            p.spur_nach_name_mut(spurname)
                 .expect("gerade angelegt")
-                .clip_hinzufuegen(verweis.clone(), takt, laenge);
+                .audioclip_hinzufuegen(verweis.clone(), (takt - 1.0) * spt, laenge * spt);
             s.arbeitsstand_schreiben(&p)?;
             println!("{}", sample_text(&verweis.datei, verweis.bytes, neu));
             println!("Clip auf ‚{spurname}‘ eingefügt (noch nicht gespeichert)");
@@ -455,6 +457,14 @@ pub(crate) fn status(s: &Projektspeicher) -> Result<String, Abbruch> {
     let p = s.arbeitsstand()?;
     let v = s.aktive_variante()?;
     let mut t = format!("Projekt „{}“ – Variante „{}“\n", p.titel, v.name);
+    if let Some(i) = s.gesperrt_von() {
+        t.push_str(&format!(
+            "  Gerade geöffnet in „{}“ (Prozess {}, seit {}) – speichern geht nur dort\n",
+            i.programm,
+            i.prozess,
+            projektstand::text::zeit(&i.seit)
+        ));
+    }
     match s.letzte_version()? {
         Some(l) => t.push_str(&format!("  Letzte Version: {}\n", l.zeile())),
         None => t.push_str("  Noch keine Version gespeichert\n"),

@@ -15,6 +15,7 @@ osynth-ipc = { path = "../osynth-ipc" }
 libc = "0.2"
 serde_json = "1"
 base64 = "0.22"
+rtrb = "0.3"
 vst3 = "0.3"
 clack-host = "0.2"
 clack-extensions = { version = "0.2", features = ["clack-host", "audio-ports", "gui", "latency", "log", "note-ports", "params", "state", "timer", "posix-fd"] }

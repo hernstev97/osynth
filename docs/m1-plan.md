@@ -110,3 +110,8 @@ Zu Punkten, die Version F nicht zeigt:
 10. **Integrierte Lautheit** zählt über mehrere Abspielvorgänge weiter; Klick auf den Wert setzt zurück.
 11. **Clipkanten** bekommen standardmäßig 2 ms Blende, eigene Blenden gehen vor, abschaltbar je Clip (`AudioClip.ohne_kantenblende`).
 12. Weitere Engine-Vorschläge gelten wie gebaut: Cycle-Aufnahme legt je Durchgang eine Audiodatei an und führt MIDI zusammen; Solo auf einem Bus lässt nur dessen Anteil hören; Stumm schaltet auch Vor-Fader-Sends; einfacher eigener Klick fürs Metronom.
+13. **Taktstreifen** im Spurbereich wie in F behalten (abwechselnde Taktbänder).
+14. **Spurhöhe:** eine feste Höhe für alle Spuren, änderbar per vertikalem Zoom und je Spur durch Ziehen am unteren Rand (Logic). Sie wechselt nicht mit dem unteren Reiter.
+15. **Projektwechsel mit ungesicherten Änderungen:** still eine Version „Automatisch vor Projektwechsel“ anlegen, kein Dialog.
+16. **Tempo beim ersten Import:** nachfragen wie Logic („Projekttempo auf 128 BPM setzen?“ Ja/Nein), danach folgt der Loop dem Projekttempo.
+17. **Duplizieren/Wiederholen** auf Strg+R wie Logic (folgt aus Punkt 3).

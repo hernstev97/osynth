@@ -13,3 +13,4 @@ pub mod spurkopf;
 pub mod mixer;
 pub mod geraete;
 pub mod lautheit;
+pub mod sitzung;

@@ -1,0 +1,25 @@
+[   0.54 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[   0.68 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 134 }
+[   0.69 s] Runde 0: neu gestartet true, Main Vol soll 0.20 ist Some(0.2) ok
+[  16.60 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[  17.74 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1144 }
+[  17.75 s] Runde 1: neu gestartet true, Main Vol soll 0.25 ist Some(0.25) ok
+[  33.67 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[  34.84 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1167 }
+[  34.85 s] Runde 2: neu gestartet true, Main Vol soll 0.30 ist Some(0.30000000000000004) ok
+[  50.77 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[  51.93 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1150 }
+[  51.94 s] Runde 3: neu gestartet true, Main Vol soll 0.35 ist Some(0.35000000000000003) ok
+[  67.86 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[  69.01 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1152 }
+[  69.02 s] Runde 4: neu gestartet true, Main Vol soll 0.40 ist Some(0.4) ok
+[  84.94 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[  86.10 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1157 }
+[  86.11 s] Runde 5: neu gestartet true, Main Vol soll 0.45 ist Some(0.45) ok
+[ 102.02 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[ 103.18 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1153 }
+[ 103.19 s] Runde 6: neu gestartet true, Main Vol soll 0.50 ist Some(0.5) ok
+[ 119.11 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[ 120.25 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 1147 }
+[ 120.26 s] Runde 7: neu gestartet true, Main Vol soll 0.55 ist Some(0.55) ok
+[ 135.77 s] 8 Runden, 0 Fehler, Reservierungen Takt 0, Worker 0

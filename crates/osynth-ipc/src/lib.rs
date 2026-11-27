@@ -82,9 +82,83 @@ pub struct Header {
     pub blocks: AtomicU64,
     /// Transport für das Plugin (Tempo-Sync, LFOs, Arpeggiatoren), pro Block von der Engine gesetzt
     pub transport: Transport,
+    /// Zählt jede Parameteränderung im Plugin (von der Engine oder aus dem Fenster) und jedes
+    /// „Zustand geändert“ des Plugins. Der Host sichert den Zustand, wenn sich das ändert.
+    pub param_seq: AtomicU32,
+    /// 1 = Plugin möchte einen Parameter-Abgleich (CLAP `request_flush`); der Audio-Thread des
+    /// Workers ruft dann `params.flush` auf, falls gerade kein Block kommt.
+    pub flush_req: AtomicU32,
+    /// Rückmeldungen des Workers an den Host aus seinem Audio-Thread (Ausgabe-Ereignisse in `process`).
+    pub ring_rt: EvRing,
+    /// Rückmeldungen aus dem Hauptthread des Workers (Fenster, `performEdit`, `params.flush`, Latenz).
+    pub ring_main: EvRing,
     pub events: [Ev; MAX_EVENTS],
     pub input: [[f32; MAX_FRAMES]; CHANNELS],
     pub output: [[f32; MAX_FRAMES]; CHANNELS],
+}
+
+/// Rückmeldung vom Plugin an den Host.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct OutEv {
+    /// eine der `OUT_*`-Konstanten
+    pub art: u32,
+    pub id: u32,
+    pub wert: f64,
+}
+
+/// Parameter `id` hat jetzt den normierten Wert `wert` (0…1)
+pub const OUT_PARAM: u32 = 1;
+/// Nutzer fasst Parameter `id` an (Geste beginnt)
+pub const OUT_GESTE_BEGINN: u32 = 2;
+/// Nutzer lässt Parameter `id` los
+pub const OUT_GESTE_ENDE: u32 = 3;
+/// Plugin-Fenster wurde geschlossen (vom Nutzer oder vom Plugin)
+pub const OUT_FENSTER_ZU: u32 = 4;
+/// neue Latenz, `wert` = Samples
+pub const OUT_LATENZ: u32 = 5;
+/// Plugin meldet geänderten Zustand (Preset gewechselt o. ä.)
+pub const OUT_ZUSTAND: u32 = 6;
+/// Plugin meldet neue Parameterliste (Namen, Bereiche)
+pub const OUT_PARAMS_NEU: u32 = 7;
+
+pub const RING_SLOTS: usize = 1024;
+
+/// Ring mit genau einem Schreiber und einem Leser, über Prozessgrenzen hinweg, ohne Sperre.
+/// Ist er voll, geht die Meldung verloren und `verloren` zählt hoch (der Host liest alle 10 ms).
+#[repr(C)]
+pub struct EvRing {
+    schreib: AtomicU32,
+    lies: AtomicU32,
+    pub verloren: AtomicU32,
+    _pad: u32,
+    slots: std::cell::UnsafeCell<[OutEv; RING_SLOTS]>,
+}
+
+impl EvRing {
+    /// Nur vom einen Schreiber aufrufen. Echtzeitfest.
+    pub fn push(&self, e: OutEv) -> bool {
+        let w = self.schreib.load(Ordering::Relaxed);
+        let r = self.lies.load(Ordering::Acquire);
+        if w.wrapping_sub(r) as usize >= RING_SLOTS {
+            self.verloren.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        unsafe { (*self.slots.get())[w as usize % RING_SLOTS] = e };
+        self.schreib.store(w.wrapping_add(1), Ordering::Release);
+        true
+    }
+    /// Nur vom einen Leser aufrufen.
+    pub fn pop(&self) -> Option<OutEv> {
+        let r = self.lies.load(Ordering::Relaxed);
+        let w = self.schreib.load(Ordering::Acquire);
+        if r == w {
+            return None;
+        }
+        let e = unsafe { (*self.slots.get())[r as usize % RING_SLOTS] };
+        self.lies.store(r.wrapping_add(1), Ordering::Release);
+        Some(e)
+    }
 }
 
 pub struct Shm {
@@ -267,6 +341,10 @@ pub enum Request {
     OpenGui,
     CloseGui,
     Quit,
+    /// Fenster schwebend öffnen, mit Skalierungsfaktor des Monitors und Fenstertitel
+    OpenWindow { scale: f64, title: String },
+    /// Parameterliste mit Name, Wert, Standard, Text, Stufen (in `info.params`)
+    Params,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]

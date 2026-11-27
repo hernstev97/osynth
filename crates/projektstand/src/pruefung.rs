@@ -347,11 +347,11 @@ impl Projektspeicher {
             for (_, s) in p.samples() {
                 eintragen(&s.inhalt, Objektart::Sample, s.datei.clone());
             }
-            for (spur, plugin, z) in p.zustaende() {
+            for (kanal, plugin, z) in p.zustaende() {
                 eintragen(
                     z,
                     Objektart::PluginZustand,
-                    format!("{} auf ‚{}‘", plugin.name, spur.name),
+                    format!("{} auf ‚{}‘", plugin.name, kanal),
                 );
             }
         }

@@ -5,46 +5,17 @@
 //! Beim Lesen lässt sich jederzeit nachrechnen, ob der Inhalt noch stimmt.
 //! Objekte werden nie verändert, nur neu angelegt (und schreibgeschützt abgelegt).
 
-use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use crate::datei;
 use crate::fehler::{Ergebnis, Fehler, MitPfad};
 
-/// Prüfsumme (BLAKE3, 64 Hex-Zeichen) – gleichzeitig der Name des Objekts.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Inhalt(String);
+pub use osynth_modell::Inhalt;
 
-impl Inhalt {
-    pub fn von_bytes(bytes: &[u8]) -> Self {
-        Inhalt(blake3::hash(bytes).to_hex().to_string())
-    }
-
-    pub fn aus_hex(hex: &str) -> Option<Self> {
-        let gueltig =
-            hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        gueltig.then(|| Inhalt(hex.to_string()))
-    }
-
-    pub fn hex(&self) -> &str {
-        &self.0
-    }
-
-    /// Kurzform für Anzeigen.
-    pub fn kurz(&self) -> &str {
-        &self.0[..12.min(self.0.len())]
-    }
-}
-
-impl fmt::Display for Inhalt {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.kurz())
-    }
+fn aus_hash(h: blake3::Hash) -> Inhalt {
+    Inhalt::aus_hex(h.to_hex().as_str()).expect("BLAKE3 liefert 64 Hex-Zeichen")
 }
 
 /// Zustand eines Objekts bei der Prüfung.
@@ -136,7 +107,7 @@ impl Objektlager {
                 aus.write_all(&puffer[..n])?;
                 gesamt += n as u64;
             }
-            Ok((Inhalt(hasher.finalize().to_hex().to_string()), gesamt))
+            Ok((aus_hash(hasher.finalize()), gesamt))
         })();
         let (inhalt, bytes) = match ergebnis {
             Ok(x) => x,
