@@ -155,10 +155,11 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
     log(&format!("Audio-Thread gestartet, SCHED_FIFO 80: {}", if rt { "ja" } else { "nein" }));
     proc_.start();
     let h = shm.header_mut();
-    h.ready.store(1, Ordering::Release);
     let mut last = h.req.load(Ordering::Acquire);
-    // erledigte Blöcke vor unserem Start gelten als erledigt
+    // erledigte Blöcke vor unserem Start gelten als erledigt; erst danach „bereit“ melden,
+    // damit kein Block zwischen beiden Schritten verloren geht
     h.done.store(last, Ordering::Release);
+    h.ready.store(1, Ordering::Release);
     let mut letzter_block = now_ns();
     let mut letzter_flush = 0u64;
     let mut schlaeft = false;

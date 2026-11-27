@@ -221,10 +221,11 @@ mod tests {
     /// Hält nur einen rohen Zeiger, damit der Block wirklich frei wird, wenn der Platz ihn loslässt.
     fn falscher_worker(shm: &Arc<Shm>, generation: f32) -> std::thread::JoinHandle<()> {
         let p = ShmPtr(Arc::as_ptr(shm));
+        // Startwert vor dem Einhängen lesen (wie der echte Worker, der erst danach `ready` meldet)
+        let mut last = shm.header().req.load(Ordering::Acquire);
         std::thread::spawn(move || {
             let p = p;
             let h = unsafe { (*p.0).header_mut() };
-            let mut last = h.req.load(Ordering::Acquire);
             loop {
                 while h.req.load(Ordering::Acquire) == last {
                     if h.shutdown.load(Ordering::Acquire) != 0 {
