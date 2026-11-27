@@ -100,7 +100,36 @@ pub struct App {
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
-const AUFNAHMEN: &str = "Aufnahmen";
+pub const AUFNAHMEN: &str = "Aufnahmen";
+
+/// Aufgenommene Datei ins Projekt übernehmen (die Sitzung kopiert sie nach Inhalt), Clip
+/// „<Spur> #n“ an `position`; ältere Durchgänge derselben Aufnahme (`lauf`) darunter
+/// werden stumm. Liegt die Rohdatei im Aufnahmeordner des Projekts, wird sie danach
+/// gelöscht (der Inhalt steht im Projektspeicher).
+pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, position: f64, lauf: &mut Vec<String>) -> Result<(), String> {
+    let info = s.sample_importieren(datei)?;
+    let tempo = s.projekt.tempo;
+    let spur = s.projekt.spur_mut(spur_id).ok_or("Spur gibt es nicht mehr")?;
+    // aufgenommen im Projekttempo: folgt späteren Tempoänderungen
+    let mut a = AudioClip::neu(info.sample.clone());
+    a.quell_tempo = Some(tempo);
+    a.folgt_tempo = true;
+    let clip = osynth_modell::Clip {
+        id: osynth_modell::neue_id("clip"),
+        name: b::aufnahme_name(spur),
+        position,
+        laenge: (info.dauer_s * tempo / 60.0).max(b::MIN_CLIP),
+        farbe: None,
+        stumm: false,
+        inhalt: ClipInhalt::Audio(a),
+    };
+    let id = b::aufnahme_einhaengen(spur, clip, lauf);
+    lauf.push(id);
+    if datei.starts_with(s.ordner().join(AUFNAHMEN)) {
+        let _ = std::fs::remove_file(datei);
+    }
+    Ok(())
+}
 
 fn demo_ordner() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("osynth-demo")
@@ -275,6 +304,18 @@ impl App {
             }
             Some("projekt") => self.kopf.oeffnen = Some("projekt"),
             Some("samples") => self.leiste.offen = Some(crate::leiste::Liste::Samples),
+            Some("aufnahme") => {
+                // Engine ohne Audio-Gerät: nimmt Stille auf, kein Mikrofon
+                for s in self.sitzung.projekt.spuren.iter_mut().filter(|s| s.name == "Vocal Chop" || s.name == "Lead") {
+                    s.aufnahme = true;
+                }
+                self.sitzung.projekt.metronom.einzaehler_takte = 0;
+                if let Some(e) = &self.engine {
+                    e.projekt(&self.sitzung.projekt);
+                    e.befehl(Befehl::Springen(64.0));
+                    e.befehl(Befehl::Aufnahme);
+                }
+            }
             _ => {}
         }
     }
@@ -525,33 +566,9 @@ impl App {
         }
     }
 
-    /// Aufgenommene Datei ins Projekt übernehmen (Sitzung kopiert sie nach Inhalt), Clip
-    /// „<Spur> #n“ an `position`. Liegt die Rohdatei im Aufnahmeordner des Projekts, wird
-    /// sie danach gelöscht (der Inhalt steht im Projektspeicher).
     fn audio_aufnahme_uebernehmen(&mut self, spur_id: &str, datei: &Path, position: f64) {
-        let info = match self.sitzung.sample_importieren(datei) {
-            Ok(i) => i,
-            Err(e) => return self.melden(format!("Aufnahme übernehmen: {e}"), true),
-        };
-        let tempo = self.sitzung.projekt.tempo;
-        let Some(s) = self.sitzung.projekt.spur_mut(spur_id) else { return };
-        // aufgenommen im Projekttempo: folgt späteren Tempoänderungen
-        let mut a = AudioClip::neu(info.sample.clone());
-        a.quell_tempo = Some(tempo);
-        a.folgt_tempo = true;
-        let clip = osynth_modell::Clip {
-            id: osynth_modell::neue_id("clip"),
-            name: b::aufnahme_name(s),
-            position,
-            laenge: (info.dauer_s * tempo / 60.0).max(b::MIN_CLIP),
-            farbe: None,
-            stumm: false,
-            inhalt: ClipInhalt::Audio(a),
-        };
-        let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);
-        self.aufnahme_lauf.push(id);
-        if datei.starts_with(self.sitzung.ordner().join(AUFNAHMEN)) {
-            let _ = std::fs::remove_file(datei);
+        if let Err(e) = aufnahme_uebernehmen(&mut self.sitzung, spur_id, datei, position, &mut self.aufnahme_lauf) {
+            self.melden(format!("Aufnahme übernehmen: {e}"), true);
         }
     }
 
