@@ -7,7 +7,8 @@ use std::path::Path;
 use projektstand::sicherung::{alle_sichern, ziel_einrichten};
 use projektstand::vergleich::als_text;
 use projektstand::{
-    Fehler, PluginFormat, Projekt, Projektspeicher, Speicherergebnis, SpurArt, vergleiche,
+    ClipInhalt, Fehler, KanalBearbeiten, PluginBearbeiten, PluginFormat, Projekt, ProjektBearbeiten,
+    Projektspeicher, Speicherergebnis, SpurArt, SpurBearbeiten, vergleiche,
 };
 
 fn sample(ordner: &Path, name: &str, inhalt: &[u8]) -> std::path::PathBuf {
@@ -44,11 +45,11 @@ fn ganzes_szenario() {
     assert_eq!(kick.datei, "kick.wav");
 
     let drums = p.spur_hinzufuegen("Drums", SpurArt::Audio);
-    drums.lautstaerke_db = -6.0;
-    drums.clip_hinzufuegen(kick.clone(), 1.0, 4.0);
+    drums.kanal.lautstaerke_db = -6.0;
+    drums.audioclip_hinzufuegen(kick.clone(), 0.0, 16.0);
     let z = s.zustand_ablegen(b"serum-preset-A").unwrap();
     let synth = p.spur_hinzufuegen("Synth", SpurArt::Midi);
-    let serum = synth.plugin_hinzufuegen(PluginFormat::Vst3, "serum2-vst3-id", "Serum 2");
+    let serum = synth.kanal.plugin_hinzufuegen(PluginFormat::Vst3, "~/.vst3/Serum2.vst3", "serum2-vst3-id", "Serum 2");
     serum.parameter_setzen("Cutoff", 0.40);
     serum.zustand = Some(z.clone());
     p.spur_hinzufuegen("Pad", SpurArt::Midi);
@@ -71,14 +72,16 @@ fn ganzes_szenario() {
 
     // ── Parameter ändern, Spur hinzufügen, speichern ──
     p.tempo = 128.0;
-    p.spur_mut("Drums").unwrap().lautstaerke_db = -3.5;
-    let lead = p.spur_mut("Synth").unwrap();
+    p.spur_nach_name_mut("Drums").unwrap().kanal.lautstaerke_db = -3.5;
+    let lead = p.spur_nach_name_mut("Synth").unwrap();
     lead.name = "Lead".into();
-    lead.plugin_mut("Serum 2")
+    lead.kanal
+        .plugin_nach_name_mut("Serum 2")
         .unwrap()
         .parameter_setzen("Cutoff", 0.62);
-    p.spur_mut("Vocals").unwrap().plugin_hinzufuegen(
+    p.spur_nach_name_mut("Vocals").unwrap().kanal.plugin_hinzufuegen(
         PluginFormat::Clap,
+        "",
         "com.fabfilter.pro-q.4",
         "Pro-Q 4",
     );
@@ -109,7 +112,10 @@ fn ganzes_szenario() {
             b"RIFF....kick-version-2....",
         ))
         .unwrap();
-    p.spur_mut("Drums").unwrap().clips[0].sample = kick2;
+    match &mut p.spur_nach_name_mut("Drums").unwrap().clips[0].inhalt {
+        ClipInhalt::Audio(a) => a.sample = kick2,
+        ClipInhalt::Midi(_) => unreachable!(),
+    }
     p.spur_entfernen("Pad");
     assert_eq!(
         s.speichern(&p, Some("Mixdown 1")).unwrap(),
@@ -153,7 +159,7 @@ fn ganzes_szenario() {
     assert_eq!(remix, s.version_laden(2).unwrap());
     assert_eq!(s.aktive_variante().unwrap().name, "Remix-Idee");
     remix.tempo = 140.0;
-    remix.spur_mut("Drums").unwrap().stumm = true;
+    remix.spur_nach_name_mut("Drums").unwrap().kanal.stumm = true;
     assert_eq!(
         s.speichern(&remix, None).unwrap(),
         Speicherergebnis::NeueVersion(5)
@@ -321,21 +327,21 @@ fn vergleich_kennt_alle_aenderungsarten() {
     let st = projektstand::Inhalt::von_bytes(b"x");
     let probe = SampleVerweisFabrik::neu("snare.wav");
     let spur = a.spur_hinzufuegen("Drums", SpurArt::Audio);
-    spur.clip_hinzufuegen(probe, 1.0, 4.0);
-    let eq = spur.plugin_hinzufuegen(PluginFormat::Clap, "eq", "Pro-Q 4");
+    spur.audioclip_hinzufuegen(probe, 0.0, 16.0);
+    let eq = spur.kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "eq", "Pro-Q 4");
     eq.parameter_setzen("Gain", 0.5);
-    spur.plugin_hinzufuegen(PluginFormat::Clap, "comp", "Pro-C 3");
+    spur.kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "comp", "Pro-C 3");
     a.spur_hinzufuegen("Pad", SpurArt::Midi);
 
     let mut b = a.clone();
     b.titel = "Song (neu)".into();
-    let d = b.spur_mut("Drums").unwrap();
-    d.pan = 0.3;
-    d.stumm = true;
-    d.clips[0].position_takt = 5.0;
-    d.clips[0].laenge_takte = 8.0;
-    d.geraete.swap(0, 1);
-    let eq = d.plugin_mut("Pro-Q 4").unwrap();
+    let d = b.spur_nach_name_mut("Drums").unwrap();
+    d.kanal.pan = 0.3;
+    d.kanal.stumm = true;
+    d.clips[0].position = 16.0;
+    d.clips[0].laenge = 32.0;
+    d.kanal.geraete.swap(0, 1);
+    let eq = d.kanal.plugin_nach_name_mut("Pro-Q 4").unwrap();
     eq.umgangen = true;
     eq.zustand = Some(st);
     eq.parameter_setzen("Q", 0.7);
@@ -353,8 +359,8 @@ fn vergleich_kennt_alle_aenderungsarten() {
             "Pro-Q 4 auf ‚Drums‘: Parameter ‚Gain‘ entfällt",
             "Pro-Q 4 auf ‚Drums‘: interner Zustand geändert (Preset, Wavetable o. Ä.)",
             "Reihenfolge der Plugins auf ‚Drums‘ geändert",
-            "Clip ‚snare.wav‘ auf ‚Drums‘ verschoben: Takt 1 → 5",
-            "Clip ‚snare.wav‘ auf ‚Drums‘: Länge 4 → 8 Takte",
+            "Clip ‚snare‘ auf ‚Drums‘ verschoben: Takt 1 → 5",
+            "Clip ‚snare‘ auf ‚Drums‘ verlängert: 4 → 8 Takte",
             "Reihenfolge der Spuren geändert",
         ]
     );
@@ -378,7 +384,7 @@ fn speichern_verweigert_fremde_samples() {
     let s = Projektspeicher::anlegen(&tmp.path().join("P"), &Projekt::neu("P", 120.0)).unwrap();
     let mut p = s.arbeitsstand().unwrap();
     p.spur_hinzufuegen("Drums", SpurArt::Audio)
-        .clip_hinzufuegen(SampleVerweisFabrik::neu("fremd.wav"), 1.0, 1.0);
+        .audioclip_hinzufuegen(SampleVerweisFabrik::neu("fremd.wav"), 0.0, 4.0);
     assert!(
         matches!(s.speichern(&p, None), Err(Fehler::SampleNichtAbgelegt(n)) if n == "fremd.wav")
     );
@@ -466,7 +472,7 @@ fn fehlende_teile_und_alle_sichern() {
         .sample_uebernehmen(&sample(tmp.path(), "loop.wav", b"loop"))
         .unwrap();
     p.spur_hinzufuegen("Loop", SpurArt::Audio)
-        .clip_hinzufuegen(v.clone(), 1.0, 1.0);
+        .audioclip_hinzufuegen(v.clone(), 0.0, 4.0);
     a.speichern(&p, None).unwrap();
     let b = Projektspeicher::anlegen(&projekte.join("B"), &Projekt::neu("B", 90.0)).unwrap();
     b.speichern(&b.arbeitsstand().unwrap(), None).unwrap();
@@ -515,7 +521,7 @@ fn beschaedigtes_wird_nicht_gesichert() {
         .sample_uebernehmen(&sample(tmp.path(), "hat.wav", &vec![3u8; 5000]))
         .unwrap();
     p.spur_hinzufuegen("Hats", SpurArt::Audio)
-        .clip_hinzufuegen(v.clone(), 1.0, 1.0);
+        .audioclip_hinzufuegen(v.clone(), 0.0, 4.0);
     s.speichern(&p, None).unwrap();
     beschaedigen(&s.sample_pfad(&v));
 

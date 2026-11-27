@@ -7,7 +7,11 @@ use std::path::Path;
 
 use projektstand::sicherung::ziel_einrichten;
 use projektstand::vergleich::als_text;
-use projektstand::{Fehler, PluginFormat, Projekt, Projektspeicher, SpurArt};
+use projektstand::modell::{Makro, Note, Send, StretchModus, neue_id};
+use projektstand::{
+    ClipInhalt, Fehler, KanalBearbeiten, MidiClip, PluginBearbeiten, PluginFormat, Projekt, ProjektBearbeiten,
+    Projektspeicher, SpurArt, SpurBearbeiten,
+};
 
 use crate::{
     Abbruch, sample_text, spur_suchen_text, status, varianten_text, wiederherstellen_text,
@@ -49,6 +53,15 @@ fn wav(pfad: &Path, sekunden: f64, mut signal: impl FnMut(f64) -> f64) -> std::i
         daten.extend_from_slice(&s.to_le_bytes());
     }
     fs::write(pfad, daten)
+}
+
+/// Acht Achtel, A-Moll-Arpeggio
+fn hook() -> Vec<Note> {
+    [57u8, 60, 64, 69, 64, 60, 57, 52]
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| Note { tonhoehe: t, start: i as f64 * 0.5, laenge: 0.5, anschlag: 100, kanal: 0 })
+        .collect()
 }
 
 fn kick(tiefe: f64) -> impl FnMut(f64) -> f64 {
@@ -111,35 +124,40 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     println!("{}", sample_text("kick-kopie.wav", 0, neu));
 
     let drums = p.spur_hinzufuegen("Drums", SpurArt::Audio);
-    drums.lautstaerke_db = -6.0;
-    drums.clip_hinzufuegen(kick_s.clone(), 1.0, 4.0);
+    drums.kanal.lautstaerke_db = -6.0;
+    drums.audioclip_hinzufuegen(kick_s.clone(), 0.0, 16.0);
 
     let serum_zustand = s.zustand_ablegen(b"SERUM2\0preset=Night Lead;wavetable=Basic Shapes")?;
     let synth = p.spur_hinzufuegen("Synth", SpurArt::Midi);
-    let serum = synth.plugin_hinzufuegen(
+    let serum = synth.kanal.plugin_hinzufuegen(
         PluginFormat::Vst3,
+        "~/.vst3/Serum2.vst3",
         "56535458667350736572756d20320000",
         "Serum 2",
     );
+    serum.instrument = true;
     serum
         .parameter_setzen("Cutoff", 0.40)
         .parameter_setzen("Resonance", 0.20);
     serum.zustand = Some(serum_zustand);
+    synth.clip_hinzufuegen("Hook", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten: hook() }));
 
     let surge_zustand = s.zustand_ablegen(b"<surge patch='Warm Pad' />")?;
     let pad = p.spur_hinzufuegen("Pad", SpurArt::Midi);
-    pad.lautstaerke_db = -9.0;
-    pad.pan = -0.3;
-    let surge = pad.plugin_hinzufuegen(
+    pad.kanal.lautstaerke_db = -9.0;
+    pad.kanal.pan = -0.3;
+    let surge = pad.kanal.plugin_hinzufuegen(
         PluginFormat::Clap,
+        "~/.clap/Surge XT.clap",
         "org.surge-synth-team.surge-xt",
         "Surge XT",
     );
+    surge.instrument = true;
     surge.parameter_setzen("Filter 1 Cutoff", 0.55);
     surge.zustand = Some(surge_zustand);
 
     let vocals = p.spur_hinzufuegen("Vocals", SpurArt::Audio);
-    vocals.clip_hinzufuegen(vocal_s.clone(), 5.0, 8.0);
+    vocals.audioclip_hinzufuegen(vocal_s.clone(), 16.0, 32.0);
 
     println!("Speichern → {}", s.speichern(&p, None)?.text());
     println!(
@@ -150,15 +168,17 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     // ── 2 ──────────────────────────────────────────────────────────────
     titel("2. Weiterarbeiten und speichern");
     p.tempo = 128.0;
-    p.spur_mut("Drums").expect("Drums").lautstaerke_db = -3.5;
-    let lead = p.spur_mut("Synth").expect("Synth");
+    p.spur_nach_name_mut("Drums").expect("Drums").kanal.lautstaerke_db = -3.5;
+    let lead = p.spur_nach_name_mut("Synth").expect("Synth");
     lead.name = "Lead".into();
-    lead.plugin_mut("Serum 2")
+    lead.kanal
+        .plugin_nach_name_mut("Serum 2")
         .expect("Serum")
         .parameter_setzen("Cutoff", 0.62);
-    let vocals = p.spur_mut("Vocals").expect("Vocals");
+    let vocals = p.spur_nach_name_mut("Vocals").expect("Vocals");
     vocals
-        .plugin_hinzufuegen(PluginFormat::Clap, "com.fabfilter.pro-q.4", "Pro-Q 4")
+        .kanal
+        .plugin_hinzufuegen(PluginFormat::Vst3, "~/.vst3/yabridge/FabFilter Pro-Q 4.vst3", "pro-q-4", "Pro-Q 4")
         .parameter_setzen("Band 1 Gain", 0.45);
     p.spur_hinzufuegen("Bass", SpurArt::Midi);
     println!("Speichern → {}", s.speichern(&p, None)?.text());
@@ -166,19 +186,47 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     eingerueckt(&als_text(&s.vergleichen(1, 2)?));
 
     // ── 3 ──────────────────────────────────────────────────────────────
-    titel("3. Kick austauschen, Pad löschen, als „Mixdown 1“ speichern");
+    titel("3. Mixen und arrangieren: Bus, Send, Noten, Stretch, Makro, Loop");
+    let hall = p.bus_hinzufuegen("Hall").id.clone();
+    let vocals = p.spur_nach_name_mut("Vocals").expect("Vocals");
+    vocals.kanal.sends.push(Send { id: neue_id("send"), ziel: hall, pegel_db: -12.0, vor_fader: false, aus: false });
+    if let ClipInhalt::Audio(a) = &mut vocals.clips[0].inhalt {
+        a.modus = StretchModus::Tonal;
+        a.halbtoene = 2.0;
+        a.quell_tempo = Some(120.0);
+    }
+    let lead = p.spur_nach_name_mut("Lead").expect("Lead");
+    if let ClipInhalt::Midi(m) = &mut lead.clips[0].inhalt {
+        for n in m.noten.iter_mut().skip(3) {
+            n.tonhoehe += 2;
+        }
+    }
+    lead.clips[0].laenge = 32.0;
+    let serum = lead.kanal.plugin_nach_name_mut("Serum 2").expect("Serum");
+    serum.makros.push(Makro { name: "Filter".into(), param_id: 0 });
+    p.loop_bereich.an = true;
+    p.loop_bereich.ende = 16.0;
+    p.master.lautstaerke_db = -1.0;
+    println!("Speichern → {}", s.speichern(&p, None)?.text());
+    println!("Was hat sich geändert? (Version 2 → Version 3)");
+    eingerueckt(&als_text(&s.vergleichen(2, 3)?));
+
+    // ── 4 ──────────────────────────────────────────────────────────────
+    titel("4. Kick austauschen, Pad löschen, als „Mixdown 1“ speichern");
     let (kick_neu, _) = s.sample_uebernehmen_mit_info(&neue_samples.join("kick.wav"))?;
-    p.spur_mut("Drums").expect("Drums").clips[0].sample = kick_neu;
+    if let ClipInhalt::Audio(a) = &mut p.spur_nach_name_mut("Drums").expect("Drums").clips[0].inhalt {
+        a.sample = kick_neu;
+    }
     p.spur_entfernen("Pad");
     println!(
         "Speichern als „Mixdown 1“ → {}",
         s.speichern(&p, Some("Mixdown 1"))?.text()
     );
-    println!("Was hat sich geändert? (Version 2 → Version 3)");
-    eingerueckt(&als_text(&s.vergleichen(2, 3)?));
+    println!("Was hat sich geändert? (Version 3 → Version 4)");
+    eingerueckt(&als_text(&s.vergleichen(3, 4)?));
 
-    // ── 4 ──────────────────────────────────────────────────────────────
-    titel("4. Original-Samples löschen – ist trotzdem alles da?");
+    // ── 5 ──────────────────────────────────────────────────────────────
+    titel("5. Original-Samples löschen – ist trotzdem alles da?");
     fs::remove_dir_all(&downloads).map_err(io)?;
     fs::remove_dir_all(&neue_samples).map_err(io)?;
     fs::remove_file(arbeitsordner.join("kick-kopie.wav")).map_err(io)?;
@@ -186,29 +234,29 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     println!("Ist alles gesichert?");
     eingerueckt(&s.pruefen(true)?.to_string());
 
-    // ── 5 ──────────────────────────────────────────────────────────────
-    titel("5. „Wo ist meine Pad-Spur?“ – eine Spur zurückholen");
-    println!("{}", spur_suchen_text(&s, "Pad")?);
-    let r = s.spur_zurueckholen(2, "Pad")?;
-    println!("Spur ‚Pad‘ aus Version 2 zurückholen → {}", r.text());
-    println!("Was hat sich geändert? (Version 3 → Version 4)");
-    eingerueckt(&als_text(&s.vergleichen(3, 4)?));
-
     // ── 6 ──────────────────────────────────────────────────────────────
-    titel("6. Variante „Remix-Idee“ von Version 2");
-    let mut remix = s.variante_anlegen("Remix-Idee", Some(2))?;
-    println!("Variante „Remix-Idee“ von Version 2 angelegt – jetzt aktiv.");
+    titel("6. „Wo ist meine Pad-Spur?“ – eine Spur zurückholen");
+    println!("{}", spur_suchen_text(&s, "Pad")?);
+    let r = s.spur_zurueckholen(3, "Pad")?;
+    println!("Spur ‚Pad‘ aus Version 3 zurückholen → {}", r.text());
+    println!("Was hat sich geändert? (Version 4 → Version 5)");
+    eingerueckt(&als_text(&s.vergleichen(4, 5)?));
+
+    // ── 7 ──────────────────────────────────────────────────────────────
+    titel("7. Variante „Remix-Idee“ von Version 3");
+    let mut remix = s.variante_anlegen("Remix-Idee", Some(3))?;
+    println!("Variante „Remix-Idee“ von Version 3 angelegt – jetzt aktiv.");
     remix.tempo = 140.0;
-    remix.spur_mut("Drums").expect("Drums").stumm = true;
+    remix.spur_nach_name_mut("Drums").expect("Drums").kanal.stumm = true;
     println!("Speichern → {}", s.speichern(&remix, None)?.text());
-    println!("Was ist in der Remix-Idee anders als in Version 2?");
-    eingerueckt(&als_text(&s.vergleichen(2, 5)?));
+    println!("Was ist in der Remix-Idee anders als in Version 3?");
+    eingerueckt(&als_text(&s.vergleichen(3, 6)?));
     print!("{}", zeitleiste(&s, "Remix-Idee")?);
 
     println!();
     let original = s.variante_wechseln("Original")?;
     println!(
-        "Zurück zur Variante „Original“ → Stand von Version 4 (Tempo {}, Spuren: {})",
+        "Zurück zur Variante „Original“ → Stand von Version 5 (Tempo {}, Spuren: {})",
         original.tempo,
         original
             .spuren
@@ -225,8 +273,8 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     print!("{}", zeitleiste(&s, "Original")?);
     print!("{}", varianten_text(&s)?);
 
-    // ── 7 ──────────────────────────────────────────────────────────────
-    titel("7. Sicherung auf die zweite Platte");
+    // ── 8 ──────────────────────────────────────────────────────────────
+    titel("8. Sicherung auf die zweite Platte");
     let platte = arbeitsordner.join("Sicherungsplatte");
     fs::create_dir_all(&platte).map_err(io)?;
     ziel_einrichten(&platte)?;
@@ -242,8 +290,8 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     }
     print!("{}", status(&s)?);
 
-    // ── 8 ──────────────────────────────────────────────────────────────
-    titel("8. Ein Sample wird auf der Platte beschädigt");
+    // ── 9 ──────────────────────────────────────────────────────────────
+    titel("9. Ein Sample wird auf der Platte beschädigt");
     let kaputt = s.lager().pfad(&kick_s.inhalt);
     fs::set_permissions(&kaputt, fs::Permissions::from_mode(0o644)).map_err(io)?;
     let mut bytes = fs::read(&kaputt).map_err(io)?;

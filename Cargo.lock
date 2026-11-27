@@ -4025,6 +4025,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "chrono",
+ "osynth-modell",
  "serde",
  "serde_json",
  "tempfile",
