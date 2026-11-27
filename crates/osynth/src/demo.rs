@@ -252,8 +252,11 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
         sp.kanal.solo = d.name == "Vocal Chop";
         sp.kanal.sends.push(Send { id: neue_id("send"), ziel: hall.clone(), pegel_db: -18.0, vor_fader: false, aus: false });
         sp.kanal.sends.push(Send { id: neue_id("send"), ziel: delay.clone(), pegel_db: -24.0, vor_fader: false, aus: false });
-        if let Some(name) = d.plugin {
-            let (pfad, id) = if name == "Serum 2" { ("~/.vst3/Serum2.vst3", "") } else { ("", "") };
+        // Plugins nur, wenn sie auf dem Rechner liegen (sonst meldet die Engine zu Recht
+        // einen Ladefehler); Vital ist hier nicht installiert
+        let vorhanden = |pfad: &str| !pfad.is_empty() && osynth_engine::heim_aufloesen(pfad).exists();
+        if let Some(name) = d.plugin.filter(|n| vorhanden(if *n == "Serum 2" { "~/.vst3/Serum2.vst3" } else { "" })) {
+            let (pfad, id) = ("~/.vst3/Serum2.vst3", "");
             let g = sp.kanal.plugin_hinzufuegen(PluginFormat::Vst3, pfad, id, name);
             g.instrument = true;
             g.hersteller = if name == "Serum 2" { "Xfer Records".into() } else { "Matt Tytel".into() };
