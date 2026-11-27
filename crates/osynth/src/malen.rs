@@ -1,0 +1,601 @@
+//! Zeichenhelfer für C1: Icons aus `design/ui-vorschlaege/icons.js` als Vektoren,
+//! Knopfgruppen („grp“ in F), Text mit Laufweite, Pixelraster.
+use crate::theme;
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
+    Ui, Vec2, pos2, vec2,
+};
+use std::f32::consts::PI;
+
+/// Farbe aufhellen (f > 0) oder abdunkeln (f < 0), wie `shade()` in F.
+pub fn schattieren(c: Color32, f: f32) -> Color32 {
+    let k = |v: u8| -> u8 {
+        let v = v as f32;
+        (if f < 0.0 { v * (1.0 + f) } else { v + (255.0 - v) * f }).round().clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(k(c.r()), k(c.g()), k(c.b()))
+}
+
+/// Auf ganze physische Pixel runden (für Flächenkanten).
+pub fn px(v: f32, ppp: f32) -> f32 {
+    (v * ppp).round() / ppp
+}
+
+pub fn px_rect(r: Rect, ppp: f32) -> Rect {
+    Rect::from_min_max(pos2(px(r.min.x, ppp), px(r.min.y, ppp)), pos2(px(r.max.x, ppp), px(r.max.y, ppp)))
+}
+
+/// Senkrechte 1-px-Linie (physisch) bei x, scharf.
+pub fn vlinie(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
+    let ppp = p.pixels_per_point();
+    let x = theme::snap(x, ppp);
+    p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new(1.0 / ppp, c));
+}
+
+/// Waagrechte 1-px-Linie (physisch) bei y, scharf.
+pub fn hlinie(p: &Painter, x0: f32, x1: f32, y: f32, c: Color32) {
+    let ppp = p.pixels_per_point();
+    let y = theme::snap(y, ppp);
+    p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(1.0 / ppp, c));
+}
+
+/// Senkrechte Linie von 1 logischem Punkt Breite (wie CSS `width:1px`), pixelgenau.
+pub fn vstrich(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
+    let ppp = p.pixels_per_point();
+    let x0 = px(x, ppp);
+    let b = (ppp.round().max(1.0)) / ppp;
+    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + b, y1)), 0.0, c);
+}
+
+/// Waagrechte Linie von 1 logischem Punkt Höhe (CSS `border-bottom:1px`), pixelgenau.
+pub fn hstrich(p: &Painter, x0: f32, x1: f32, y: f32, c: Color32) {
+    let ppp = p.pixels_per_point();
+    let y0 = px(y, ppp);
+    let b = (ppp.round().max(1.0)) / ppp;
+    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x1, y0 + b)), 0.0, c);
+}
+
+/// Text mit zusätzlicher Laufweite (letter-spacing in F).
+pub fn text_gesperrt(p: &Painter, pos: Pos2, anker: Align2, text: &str, font: FontId, farbe: Color32, sperrung: f32) -> Rect {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text, 0.0, egui::TextFormat { font_id: font, color: farbe, extra_letter_spacing: sperrung, ..Default::default() });
+    let g = p.layout_job(job);
+    // Laufweite hängt auch hinter dem letzten Zeichen; für die Ausrichtung abziehen
+    let size = g.size() - vec2(sperrung, 0.0);
+    let r = anker.anchor_size(pos, size);
+    p.galley(r.min, g, farbe);
+    r
+}
+
+pub fn textbreite(p: &Painter, text: &str, font: FontId) -> f32 {
+    p.layout_no_wrap(text.to_string(), font, Color32::WHITE).size().x
+}
+
+/// Text links in `rect`, senkrecht mittig, am Rand abgeschnitten.
+pub fn text_in(p: &Painter, rect: Rect, text: &str, font: FontId, farbe: Color32) {
+    let g = p.layout_no_wrap(text.to_string(), font, farbe);
+    let y = rect.center().y - g.size().y / 2.0;
+    p.with_clip_rect(rect.intersect(p.clip_rect())).galley(pos2(rect.min.x, y), g, farbe);
+}
+
+// ---------------------------------------------------------------------------
+// Icons (24er Raster aus icons.js)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Play,
+    Stop,
+    Rec,
+    Back,
+    Rew,
+    Fwd,
+    Loop,
+    Metro,
+    Shield,
+    History,
+    Plus,
+    Pointer,
+    Pencil,
+    Scissors,
+    Magnet,
+    Grid,
+    Drum,
+    Score,
+    Bars,
+    Chevron,
+    Dots,
+    Wave,
+    Keys,
+    Save,
+    Anschlag,
+    Warnung,
+    Ordner,
+}
+
+struct Ic<'a> {
+    p: &'a Painter,
+    o: Pos2,
+    s: f32,
+    c: Color32,
+}
+
+impl Ic<'_> {
+    fn pt(&self, x: f32, y: f32) -> Pos2 {
+        self.o + vec2(x, y) * self.s
+    }
+    fn w(&self, w: f32) -> f32 {
+        w * self.s
+    }
+    fn linie(&self, pts: &[(f32, f32)], w: f32, rund: bool) {
+        let v: Vec<Pos2> = pts.iter().map(|&(x, y)| self.pt(x, y)).collect();
+        self.p.add(Shape::line(v.clone(), Stroke::new(self.w(w), self.c)));
+        if rund {
+            for q in [v[0], v[v.len() - 1]] {
+                self.p.circle_filled(q, self.w(w) / 2.0, self.c);
+            }
+            for q in &v[1..v.len() - 1] {
+                self.p.circle_filled(*q, self.w(w) / 2.0, self.c);
+            }
+        }
+    }
+    fn geschlossen(&self, pts: &[(f32, f32)], w: f32) {
+        let v: Vec<Pos2> = pts.iter().map(|&(x, y)| self.pt(x, y)).collect();
+        self.p.add(Shape::closed_line(v, Stroke::new(self.w(w), self.c)));
+    }
+    fn flaeche(&self, pts: &[(f32, f32)]) {
+        let v: Vec<Pos2> = pts.iter().map(|&(x, y)| self.pt(x, y)).collect();
+        flaeche_fuellen(self.p, &v, self.c);
+    }
+    fn kreis(&self, x: f32, y: f32, r: f32, fuellen: bool, w: f32) {
+        if fuellen {
+            self.p.circle_filled(self.pt(x, y), self.w(r), self.c);
+        } else {
+            self.p.circle_stroke(self.pt(x, y), self.w(r), Stroke::new(self.w(w), self.c));
+        }
+    }
+    fn rechteck(&self, x: f32, y: f32, b: f32, h: f32, r: f32, farbe: Color32) {
+        let rect = Rect::from_min_size(self.pt(x, y), vec2(b, h) * self.s);
+        self.p.rect_filled(rect, CornerRadius::same((r * self.s).round() as u8), farbe);
+    }
+    /// Bogen um (cx, cy) mit Radius rx/ry von Winkel a0 nach a1 (Grad, Bildschirm-Koordinaten).
+    fn bogen(&self, cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32) -> Vec<(f32, f32)> {
+        let n = ((a1 - a0).abs() / 8.0).ceil().max(2.0) as usize;
+        (0..=n)
+            .map(|i| {
+                let a = (a0 + (a1 - a0) * i as f32 / n as f32) * PI / 180.0;
+                (cx + rx * a.cos(), cy + ry * a.sin())
+            })
+            .collect()
+    }
+}
+
+fn kubisch(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), out: &mut Vec<(f32, f32)>) {
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        let u = 1.0 - t;
+        let x = u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0;
+        let y = u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1;
+        out.push((x, y));
+    }
+}
+
+/// Icon mittig in `mitte` mit Kantenlänge `groesse` (logische Punkte) zeichnen.
+pub fn icon(p: &Painter, icon: Icon, mitte: Pos2, groesse: f32, farbe: Color32) {
+    let s = groesse / 24.0;
+    let o = mitte - vec2(12.0, 12.0) * s;
+    let c = Ic { p, o, s, c: farbe };
+    match icon {
+        Icon::Play => c.flaeche(&[(7.0, 4.5), (19.5, 12.0), (7.0, 19.5)]),
+        Icon::Stop => c.rechteck(6.0, 6.0, 12.0, 12.0, 1.5, farbe),
+        Icon::Rec => c.kreis(12.0, 12.0, 6.5, true, 0.0),
+        Icon::Back => {
+            c.linie(&[(5.0, 5.0), (5.0, 19.0)], 2.0, false);
+            c.flaeche(&[(19.0, 5.5), (19.0, 18.5), (8.0, 12.0)]);
+            c.geschlossen(&[(19.0, 5.5), (19.0, 18.5), (8.0, 12.0)], 2.0);
+        }
+        Icon::Rew => {
+            c.flaeche(&[(12.0, 6.0), (12.0, 18.0), (3.5, 12.0)]);
+            c.flaeche(&[(21.0, 6.0), (21.0, 18.0), (12.5, 12.0)]);
+        }
+        Icon::Fwd => {
+            c.flaeche(&[(12.0, 6.0), (20.5, 12.0), (12.0, 18.0)]);
+            c.flaeche(&[(3.0, 6.0), (11.5, 12.0), (3.0, 18.0)]);
+        }
+        Icon::Loop => {
+            let mut a = vec![(4.0, 11.0), (4.0, 9.0)];
+            a.extend(c.bogen(7.0, 9.0, 3.0, 3.0, 180.0, 270.0));
+            a.extend([(19.0, 6.0), (16.0, 3.0)]);
+            c.linie(&a, 2.0, true);
+            let mut b = vec![(20.0, 13.0), (20.0, 15.0)];
+            b.extend(c.bogen(17.0, 15.0, 3.0, 3.0, 0.0, 90.0));
+            b.extend([(5.0, 18.0), (8.0, 21.0)]);
+            c.linie(&b, 2.0, true);
+        }
+        Icon::Metro => {
+            c.geschlossen(&[(9.0, 3.0), (15.0, 3.0), (19.0, 21.0), (5.0, 21.0)], 2.0);
+            c.linie(&[(12.0, 15.0), (17.0, 7.0)], 2.0, true);
+        }
+        Icon::Shield | Icon::Warnung => {
+            let mut a = vec![(12.0, 3.0), (20.0, 6.0), (20.0, 12.0)];
+            kubisch((20.0, 12.0), (20.0, 16.5), (16.6, 20.0), (12.0, 21.0), &mut a);
+            kubisch((12.0, 21.0), (7.4, 20.0), (4.0, 16.5), (4.0, 12.0), &mut a);
+            a.push((4.0, 6.0));
+            c.geschlossen(&a, 2.0);
+            if icon == Icon::Shield {
+                c.linie(&[(8.5, 12.0), (11.0, 14.5), (15.5, 9.5)], 2.0, true);
+            } else {
+                c.linie(&[(12.0, 7.5), (12.0, 13.0)], 2.2, true);
+                c.kreis(12.0, 16.6, 1.3, true, 0.0);
+            }
+        }
+        Icon::History => {
+            let mut a = c.bogen(12.0, 12.0, 8.5, 8.5, 180.0, -134.0);
+            a.push((3.5, 8.5));
+            c.linie(&a, 2.0, true);
+            c.linie(&[(3.5, 3.5), (3.5, 8.5), (8.5, 8.5)], 2.0, true);
+            c.linie(&[(12.0, 7.5), (12.0, 12.0), (15.0, 14.0)], 2.0, true);
+        }
+        Icon::Plus => {
+            c.linie(&[(12.0, 5.0), (12.0, 19.0)], 2.2, true);
+            c.linie(&[(5.0, 12.0), (19.0, 12.0)], 2.2, true);
+        }
+        Icon::Pointer => c.flaeche(&[(6.0, 3.0), (18.0, 12.0), (12.5, 13.2), (15.0, 19.0), (12.6, 20.2), (10.0, 14.4), (6.0, 18.0)]),
+        Icon::Pencil => c.geschlossen(&[(4.0, 20.0), (5.0, 15.0), (16.0, 4.0), (20.0, 8.0), (9.0, 19.0)], 2.0),
+        Icon::Scissors => {
+            c.kreis(6.0, 7.0, 2.6, false, 2.0);
+            c.kreis(6.0, 17.0, 2.6, false, 2.0);
+            c.linie(&[(8.2, 8.5), (20.0, 17.0)], 2.0, true);
+            c.linie(&[(8.2, 15.5), (20.0, 7.0)], 2.0, true);
+        }
+        Icon::Magnet => {
+            let mut a = vec![(6.0, 4.0), (6.0, 12.0)];
+            a.extend(c.bogen(12.0, 12.0, 6.0, 6.0, 180.0, 0.0));
+            a.push((18.0, 4.0));
+            c.linie(&a, 2.0, true);
+            c.linie(&[(6.0, 8.0), (9.0, 8.0)], 2.0, true);
+            c.linie(&[(15.0, 8.0), (18.0, 8.0)], 2.0, true);
+        }
+        Icon::Grid => {
+            for (i, (x, y)) in [3.0, 9.5, 16.0].iter().flat_map(|y| [3.0, 9.5, 16.0].map(|x| (x, *y))).enumerate() {
+                let f = if i % 2 == 1 { farbe.gamma_multiply(0.45) } else { farbe };
+                c.rechteck(x, y, 5.0, 5.0, 1.0, f);
+            }
+        }
+        Icon::Drum => {
+            let mut e = c.bogen(12.0, 8.0, 8.0, 3.0, 0.0, 360.0);
+            e.pop();
+            c.geschlossen(&e, 2.0);
+            let mut a = vec![(4.0, 8.0), (4.0, 16.0)];
+            a.extend(c.bogen(12.0, 16.0, 8.0, 3.0, 180.0, 0.0));
+            a.push((20.0, 8.0));
+            c.linie(&a, 2.0, false);
+            c.linie(&[(15.0, 3.0), (19.0, 2.0)], 2.0, true);
+            c.linie(&[(9.0, 3.0), (5.0, 2.0)], 2.0, true);
+        }
+        Icon::Score => {
+            c.linie(&[(9.0, 18.0), (9.0, 5.0), (19.0, 3.0), (19.0, 16.0)], 2.0, true);
+            c.kreis(6.5, 18.0, 2.5, true, 0.0);
+            c.kreis(16.5, 16.0, 2.5, true, 0.0);
+            c.kreis(6.5, 18.0, 2.5, false, 2.0);
+            c.kreis(16.5, 16.0, 2.5, false, 2.0);
+        }
+        Icon::Bars => {
+            c.rechteck(3.0, 5.0, 12.0, 3.0, 1.0, farbe);
+            c.rechteck(7.0, 10.5, 14.0, 3.0, 1.0, farbe);
+            c.rechteck(3.0, 16.0, 9.0, 3.0, 1.0, farbe);
+        }
+        Icon::Chevron => c.linie(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)], 2.2, true),
+        Icon::Dots => {
+            for x in [6.0, 12.0, 18.0] {
+                c.kreis(x, 12.0, 1.8, true, 0.0);
+            }
+        }
+        Icon::Wave => {
+            c.linie(&[(3.0, 12.0), (5.0, 12.0)], 2.0, true);
+            c.linie(&[(7.0, 8.0), (7.0, 16.0)], 2.0, true);
+            c.linie(&[(11.0, 4.0), (11.0, 20.0)], 2.0, true);
+            c.linie(&[(15.0, 7.0), (15.0, 17.0)], 2.0, true);
+            c.linie(&[(19.0, 10.0), (19.0, 14.0)], 2.0, true);
+        }
+        Icon::Keys => {
+            let r = Rect::from_min_size(c.pt(3.0, 5.0), vec2(18.0, 14.0) * s);
+            p.rect_stroke(r, CornerRadius::same((1.5 * s).round() as u8), Stroke::new(c.w(2.0), farbe), StrokeKind::Middle);
+            c.linie(&[(9.0, 5.0), (9.0, 19.0)], 2.0, false);
+            c.linie(&[(15.0, 5.0), (15.0, 19.0)], 2.0, false);
+            for x in [7.0, 11.0, 13.0, 17.0] {
+                c.linie(&[(x, 5.0), (x, 13.0)], 2.6, false);
+            }
+        }
+        Icon::Save => {
+            c.geschlossen(&[(5.0, 4.0), (16.0, 4.0), (19.0, 7.0), (19.0, 20.0), (5.0, 20.0)], 2.0);
+            c.linie(&[(8.0, 4.0), (8.0, 9.0), (15.0, 9.0), (15.0, 4.0)], 2.0, false);
+            c.linie(&[(8.0, 20.0), (8.0, 14.0), (16.0, 14.0), (16.0, 20.0)], 2.0, false);
+        }
+        Icon::Anschlag => {
+            c.linie(&[(7.0, 20.0), (7.0, 10.0)], 2.0, true);
+            c.kreis(7.0, 8.0, 2.4, true, 0.0);
+            c.linie(&[(16.0, 20.0), (16.0, 6.0)], 2.0, true);
+            c.kreis(16.0, 4.5, 2.4, true, 0.0);
+        }
+        Icon::Ordner => {
+            c.geschlossen(&[(3.5, 6.0), (9.5, 6.0), (11.5, 8.0), (20.5, 8.0), (20.5, 19.0), (3.5, 19.0)], 2.0);
+        }
+    }
+}
+
+/// Beliebiges einfaches Polygon füllen (Ohrenschnitt), auch nicht konvex.
+pub fn flaeche_fuellen(p: &Painter, pts: &[Pos2], farbe: Color32) {
+    if pts.len() < 3 {
+        return;
+    }
+    let flaeche2: f32 = (0..pts.len()).map(|i| {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        a.x * b.y - b.x * a.y
+    }).sum();
+    let mut idx: Vec<usize> = (0..pts.len()).collect();
+    if flaeche2 < 0.0 {
+        idx.reverse();
+    }
+    let mut mesh = Mesh::default();
+    for q in pts {
+        mesh.colored_vertex(*q, farbe);
+    }
+    let kreuz = |a: Pos2, b: Pos2, c: Pos2| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let mut sicherung = 0;
+    while idx.len() > 3 && sicherung < 1000 {
+        sicherung += 1;
+        let n = idx.len();
+        let mut gefunden = false;
+        for i in 0..n {
+            let (ia, ib, ic) = (idx[(i + n - 1) % n], idx[i], idx[(i + 1) % n]);
+            let (a, b, c) = (pts[ia], pts[ib], pts[ic]);
+            if kreuz(a, b, c) <= 0.0 {
+                continue;
+            }
+            let drin = idx.iter().any(|&j| {
+                if j == ia || j == ib || j == ic {
+                    return false;
+                }
+                let q = pts[j];
+                kreuz(a, b, q) >= 0.0 && kreuz(b, c, q) >= 0.0 && kreuz(c, a, q) >= 0.0
+            });
+            if drin {
+                continue;
+            }
+            mesh.add_triangle(ia as u32, ib as u32, ic as u32);
+            idx.remove(i);
+            gefunden = true;
+            break;
+        }
+        if !gefunden {
+            break;
+        }
+    }
+    if idx.len() == 3 {
+        mesh.add_triangle(idx[0] as u32, idx[1] as u32, idx[2] as u32);
+    }
+    p.add(Shape::mesh(mesh));
+    // Kanten glätten: dünne Kontur in derselben Farbe
+    p.add(Shape::closed_line(pts.to_vec(), Stroke::new(0.6 / p.pixels_per_point(), farbe)));
+}
+
+// ---------------------------------------------------------------------------
+// Knopfgruppe („grp“ in F)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct Segment {
+    pub icon: Option<Icon>,
+    pub icon_groesse: Option<f32>,
+    pub text: Option<String>,
+    pub klein: Option<String>,
+    pub chevron: bool,
+    pub an: bool,
+    /// eigene Farbe für Icon/Text (Play grün, Aufnahme rot)
+    pub farbe: Option<Color32>,
+    /// Hintergrund im Zustand „an“ (Cycle: Amber)
+    pub an_flaeche: Option<(Color32, Color32)>,
+    pub min_b: Option<f32>,
+    pub aus: bool,
+    pub tipp: Option<String>,
+}
+
+impl Segment {
+    pub fn icon(i: Icon) -> Self {
+        Segment { icon: Some(i), ..Default::default() }
+    }
+    pub fn text(t: impl Into<String>) -> Self {
+        Segment { text: Some(t.into()), ..Default::default() }
+    }
+    pub fn an(mut self, an: bool) -> Self {
+        self.an = an;
+        self
+    }
+    pub fn farbe(mut self, c: Color32) -> Self {
+        self.farbe = Some(c);
+        self
+    }
+    pub fn min_b(mut self, b: f32) -> Self {
+        self.min_b = Some(b);
+        self
+    }
+    pub fn tipp(mut self, t: impl Into<String>) -> Self {
+        self.tipp = Some(t.into());
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GrpArt {
+    /// 32 hoch, Schrift 13 (Kopfzeile)
+    Normal,
+    /// 36 hoch, Segmente 42 breit ohne Innenabstand (Transport)
+    Transport,
+    /// 26 hoch, Schrift 12 (Werkzeugleisten)
+    Klein,
+}
+
+/// Breite einer Gruppe ohne zu zeichnen.
+pub fn grp_breite(p: &Painter, art: GrpArt, segmente: &[Segment]) -> f32 {
+    segmente.iter().map(|s| seg_breite(p, art, s)).sum::<f32>()
+}
+
+fn grp_mass(art: GrpArt) -> (f32, f32, f32, f32, f32) {
+    // Höhe, min. Breite, Innenabstand, Schrift, Icon
+    match art {
+        GrpArt::Normal => (theme::GRP_H, 36.0, 10.0, 13.0, 15.0),
+        GrpArt::Transport => (36.0, 42.0, 0.0, 13.0, 15.0),
+        GrpArt::Klein => (theme::GRP_SM_H, 30.0, 9.0, 12.0, 14.0),
+    }
+}
+
+fn seg_breite(p: &Painter, art: GrpArt, s: &Segment) -> f32 {
+    let (_, min_b, pad, schrift, ic) = grp_mass(art);
+    let mut teile: Vec<f32> = Vec::new();
+    if s.icon.is_some() {
+        teile.push(s.icon_groesse.unwrap_or(ic));
+    }
+    if let Some(t) = &s.text {
+        teile.push(textbreite(p, t, theme::schrift_medium(schrift)));
+    }
+    if let Some(k) = &s.klein {
+        teile.push(textbreite(p, k, theme::schrift(schrift * 0.833)));
+    }
+    if s.chevron {
+        teile.push(ic);
+    }
+    let inhalt = teile.iter().sum::<f32>() + 7.0 * (teile.len().saturating_sub(1)) as f32;
+    (inhalt + 2.0 * pad).max(s.min_b.unwrap_or(min_b))
+}
+
+/// Gruppe ab `links` (senkrecht mittig auf `mitte_y`) zeichnen; liefert die Antworten je
+/// Segment und das Rechteck der Gruppe.
+pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segment]) -> (Vec<Response>, Rect) {
+    let (h, _, _, schrift, ic) = grp_mass(art);
+    let p = ui.painter().clone();
+    let ppp = p.pixels_per_point();
+    let breiten: Vec<f32> = segmente.iter().map(|s| seg_breite(&p, art, s)).collect();
+    let gesamt: f32 = breiten.iter().sum();
+    let rect = px_rect(Rect::from_min_size(pos2(links.x, links.y - h / 2.0), vec2(gesamt, h)), ppp);
+    let r = theme::CTL_RADIUS as u8;
+    p.rect_filled(rect, CornerRadius::same(r), theme::CTL);
+    let mut x = rect.min.x;
+    let mut antworten = Vec::new();
+    for (i, (s, b)) in segmente.iter().zip(&breiten).enumerate() {
+        let sr = px_rect(Rect::from_min_size(pos2(x, rect.min.y), vec2(*b, h)), ppp);
+        let mut resp = ui.interact(sr, id.with(i), if s.aus { Sense::hover() } else { Sense::click() });
+        let ecken = CornerRadius {
+            nw: if i == 0 { r } else { 0 },
+            sw: if i == 0 { r } else { 0 },
+            ne: if i + 1 == segmente.len() { r } else { 0 },
+            se: if i + 1 == segmente.len() { r } else { 0 },
+        };
+        let (flaeche, vorder) = if s.an {
+            s.an_flaeche.unwrap_or((theme::CTL_HI, theme::T_HI))
+        } else {
+            (Color32::TRANSPARENT, s.farbe.unwrap_or(theme::T))
+        };
+        let vorder = if s.an && s.an_flaeche.is_none() { s.farbe.unwrap_or(theme::T_HI) } else { vorder };
+        if flaeche != Color32::TRANSPARENT {
+            p.rect_filled(sr, ecken, flaeche);
+        } else if resp.hovered() && !s.aus {
+            p.rect_filled(sr, ecken, schattieren(theme::CTL, 0.06));
+        }
+        if resp.is_pointer_button_down_on() && !s.aus {
+            p.rect_filled(sr, ecken, Color32::from_white_alpha(10));
+        }
+        if i > 0 {
+            vstrich(&p, sr.min.x, sr.min.y, sr.max.y, theme::DIV);
+        }
+        // Inhalt mittig
+        let ig = s.icon_groesse.unwrap_or(ic);
+        let mut teile: Vec<(f32, u8)> = Vec::new();
+        if s.icon.is_some() {
+            teile.push((ig, 0));
+        }
+        let tf = theme::schrift_medium(schrift);
+        let kf = theme::schrift(schrift * 0.833);
+        if let Some(t) = &s.text {
+            teile.push((textbreite(&p, t, tf.clone()), 1));
+        }
+        if let Some(k) = &s.klein {
+            teile.push((textbreite(&p, k, kf.clone()), 2));
+        }
+        if s.chevron {
+            teile.push((ic, 3));
+        }
+        let inhalt = teile.iter().map(|t| t.0).sum::<f32>() + 7.0 * teile.len().saturating_sub(1) as f32;
+        let mut cx = sr.center().x - inhalt / 2.0;
+        let cy = sr.center().y;
+        let vorder = if s.aus { theme::T_3 } else { vorder };
+        for (b, art) in teile {
+            match art {
+                0 => icon(&p, s.icon.unwrap(), pos2(cx + b / 2.0, cy), b, vorder),
+                1 => {
+                    p.text(pos2(cx, cy), Align2::LEFT_CENTER, s.text.as_deref().unwrap(), tf.clone(), vorder);
+                }
+                2 => {
+                    p.text(pos2(cx, cy + 0.5), Align2::LEFT_CENTER, s.klein.as_deref().unwrap(), kf.clone(), if s.an { vorder } else { theme::T_2 });
+                }
+                _ => icon(&p, Icon::Chevron, pos2(cx + b / 2.0, cy), b, vorder),
+            }
+            cx += b + 7.0;
+        }
+        if let Some(t) = &s.tipp {
+            resp = resp.on_hover_text(t.as_str());
+        }
+        antworten.push(resp);
+        x += b;
+    }
+    (antworten, rect)
+}
+
+/// Flaches Menü-Fenster (Popup-Rahmen) im Stil von F.
+pub fn menue_rahmen() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::HEAD)
+        .stroke(Stroke::new(1.0, theme::LINE))
+        .corner_radius(CornerRadius::same(theme::PANEL_RADIUS as u8))
+        .inner_margin(egui::Margin::same(6))
+}
+
+/// Eintrag in einem Menü: ganze Zeile klickbar, links Text, rechts optional Kürzel.
+pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Response {
+    let b = ui.available_width().max(220.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(b, 26.0), if aktiv { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    if resp.hovered() && aktiv {
+        p.rect_filled(rect, CornerRadius::same(4), theme::CTL_HI);
+    }
+    let farbe = if aktiv { theme::T } else { theme::T_3 };
+    p.text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(13.0), farbe);
+    if !kuerzel.is_empty() {
+        p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift(12.0), theme::T_3);
+    }
+    resp
+}
+
+pub fn menue_trenner(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    hlinie(ui.painter(), rect.min.x + 4.0, rect.max.x - 4.0, rect.center().y, theme::HAIR);
+}
+
+pub fn menue_titel(ui: &mut Ui, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    text_gesperrt(ui.painter(), pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, &text.to_uppercase(), theme::schrift_semibold(9.5), theme::T_3, 0.8);
+}
+
+/// Kleiner flacher Knopf (Text), z. B. in Dialogen.
+pub fn knopf(ui: &mut Ui, text: &str, hervorgehoben: bool) -> Response {
+    let font = theme::schrift_medium(13.0);
+    let b = textbreite(ui.painter(), text, font.clone()) + 24.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(b, 28.0), Sense::click());
+    let (bg, fg) = if hervorgehoben { (theme::AMBER, theme::AMBER_TEXT) } else { (theme::CTL, theme::T) };
+    let bg = if resp.hovered() { schattieren(bg, 0.08) } else { bg };
+    ui.painter().rect_filled(rect, CornerRadius::same(theme::CTL_RADIUS as u8), bg);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, fg);
+    resp
+}
+

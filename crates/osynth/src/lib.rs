@@ -8,3 +8,14 @@
 //! * `sitzung`: Paket D
 pub mod theme;
 pub mod zustand;
+// Paket C1
+pub mod bearbeiten;
+pub mod malen;
+pub mod raster;
+pub mod verlauf;
+pub mod wellenform;
+// Platzhalter (C1) für Paket C2 und D; beim Zusammenführen gilt deren Fassung
+pub mod geraete;
+pub mod mixer;
+pub mod sitzung;
+pub mod spurkopf;

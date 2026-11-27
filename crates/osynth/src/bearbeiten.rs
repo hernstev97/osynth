@@ -1,0 +1,340 @@
+//! Clip- und Notenoperationen ohne Bild (Teilen, Kopieren, Löschen, Ränder, Quantisieren).
+//! Arrangement und Pianoroll rufen nur diese Funktionen auf, damit alles testbar bleibt.
+use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, SpurArt, neue_id};
+
+/// Kürzeste Cliplänge in Schlägen.
+pub const MIN_CLIP: f64 = 1.0 / 16.0;
+/// Kürzeste Notenlänge in Schlägen.
+pub const MIN_NOTE: f64 = 1.0 / 64.0;
+
+/// (Spurindex, Clipindex) eines Clips.
+pub fn clip_finden(p: &Projekt, id: &str) -> Option<(usize, usize)> {
+    p.spuren
+        .iter()
+        .enumerate()
+        .find_map(|(si, s)| s.clips.iter().position(|c| c.id == id).map(|ci| (si, ci)))
+}
+
+pub fn clip<'a>(p: &'a Projekt, id: &str) -> Option<&'a Clip> {
+    clip_finden(p, id).map(|(s, c)| &p.spuren[s].clips[c])
+}
+
+pub fn clip_mut<'a>(p: &'a mut Projekt, id: &str) -> Option<&'a mut Clip> {
+    clip_finden(p, id).map(|(s, c)| &mut p.spuren[s].clips[c])
+}
+
+/// Passt die Clip-Art zur Spur-Art?
+pub fn passt(art: SpurArt, inhalt: &ClipInhalt) -> bool {
+    matches!((art, inhalt), (SpurArt::Audio, ClipInhalt::Audio(_)) | (SpurArt::Midi, ClipInhalt::Midi(_)))
+}
+
+pub fn clips_loeschen(p: &mut Projekt, ids: &[String]) -> usize {
+    let mut n = 0;
+    for s in &mut p.spuren {
+        let vorher = s.clips.len();
+        s.clips.retain(|c| !ids.contains(&c.id));
+        n += vorher - s.clips.len();
+    }
+    n
+}
+
+/// Kopien der Clips an gleicher Stelle anlegen; liefert die neuen IDs in gleicher Reihenfolge.
+pub fn clips_kopieren(p: &mut Projekt, ids: &[String]) -> Vec<String> {
+    let mut neu = Vec::new();
+    for id in ids {
+        if let Some((si, ci)) = clip_finden(p, id) {
+            let mut c = p.spuren[si].clips[ci].clone();
+            c.id = neue_id("clip");
+            neu.push(c.id.clone());
+            p.spuren[si].clips.push(c);
+        }
+    }
+    neu
+}
+
+/// Sekunden im Original-Sample pro Schlag im Arrangement.
+pub fn sample_sekunden_pro_schlag(a: &AudioClip, tempo: f64) -> f64 {
+    60.0 / tempo / a.zeitfaktor(tempo)
+}
+
+/// Länge eines Audioclips in Schlägen für ein Sample von `dauer_s` Sekunden.
+pub fn audio_laenge(a: &AudioClip, dauer_s: f64, tempo: f64) -> f64 {
+    (dauer_s - a.versatz_s).max(0.0) / sample_sekunden_pro_schlag(a, tempo)
+}
+
+/// Rechten Rand setzen (Länge), mindestens [`MIN_CLIP`].
+pub fn laenge_setzen(c: &mut Clip, laenge: f64) {
+    c.laenge = laenge.max(MIN_CLIP);
+}
+
+/// Linken Rand auf `anfang` setzen; der Inhalt bleibt an seiner Stelle im Song
+/// (Audio: Versatz ins Sample, MIDI: Noten wandern relativ zum Clip).
+pub fn anfang_setzen(c: &mut Clip, anfang: f64, tempo: f64) {
+    let ende = c.position + c.laenge;
+    let anfang = anfang.min(ende - MIN_CLIP).max(0.0);
+    let d = anfang - c.position;
+    match &mut c.inhalt {
+        ClipInhalt::Audio(a) => {
+            let s = sample_sekunden_pro_schlag(a, tempo);
+            let v = a.versatz_s + d * s;
+            if v < 0.0 {
+                // nicht vor den Sample-Anfang
+                let d2 = -a.versatz_s / s;
+                a.versatz_s = 0.0;
+                c.position += d2;
+                c.laenge = ende - c.position;
+                return;
+            }
+            a.versatz_s = v;
+        }
+        ClipInhalt::Midi(m) => {
+            for n in &mut m.noten {
+                n.start -= d;
+            }
+        }
+    }
+    c.position = anfang;
+    c.laenge = ende - anfang;
+}
+
+/// Clip bei `schlag` (absolut) teilen. Liefert die ID des rechten Teils.
+/// MIDI: Noten vor dem Schnitt bleiben links (gekürzt auf den Schnitt), die übrigen gehen
+/// nach rechts.
+pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
+    let tempo = p.tempo;
+    let (si, ci) = clip_finden(p, id)?;
+    let c = &mut p.spuren[si].clips[ci];
+    if schlag <= c.position + MIN_CLIP / 2.0 || schlag >= c.position + c.laenge - MIN_CLIP / 2.0 {
+        return None;
+    }
+    let mut rechts = c.clone();
+    rechts.id = neue_id("clip");
+    let d = schlag - c.position;
+    rechts.position = schlag;
+    rechts.laenge = c.laenge - d;
+    c.laenge = d;
+    match (&mut c.inhalt, &mut rechts.inhalt) {
+        (ClipInhalt::Audio(_), ClipInhalt::Audio(ra)) => {
+            ra.versatz_s += d * sample_sekunden_pro_schlag(ra, tempo);
+            ra.einblenden = 0.0;
+        }
+        (ClipInhalt::Midi(lm), ClipInhalt::Midi(rm)) => {
+            let alle = std::mem::take(&mut lm.noten);
+            rm.noten.clear();
+            for mut n in alle {
+                if n.start < d {
+                    n.laenge = n.laenge.min(d - n.start);
+                    lm.noten.push(n);
+                } else {
+                    n.start -= d;
+                    rm.noten.push(n);
+                }
+            }
+        }
+        _ => {}
+    }
+    if let ClipInhalt::Audio(la) = &mut c.inhalt {
+        la.ausblenden = 0.0;
+    }
+    let rid = rechts.id.clone();
+    p.spuren[si].clips.insert(ci + 1, rechts);
+    Some(rid)
+}
+
+/// Neuen, leeren MIDI-Clip auf einer Spur anlegen. Liefert die ID.
+pub fn midi_clip_anlegen(p: &mut Projekt, spur: usize, position: f64, laenge: f64) -> Option<String> {
+    let s = p.spuren.get_mut(spur)?;
+    if s.art != SpurArt::Midi {
+        return None;
+    }
+    let n = s.clips.len() + 1;
+    let name = format!("{} {n}", s.name);
+    let c = s.clip_hinzufuegen(&name, position.max(0.0), laenge.max(MIN_CLIP), ClipInhalt::Midi(MidiClip::default()));
+    Some(c.id.clone())
+}
+
+/// Clip an eine andere Spur hängen (nur gleiche Art). Liefert false, wenn es nicht passt.
+pub fn clip_umhaengen(p: &mut Projekt, id: &str, ziel: usize) -> bool {
+    let Some((si, ci)) = clip_finden(p, id) else { return false };
+    if si == ziel {
+        return true;
+    }
+    let Some(zs) = p.spuren.get(ziel) else { return false };
+    if !passt(zs.art, &p.spuren[si].clips[ci].inhalt) {
+        return false;
+    }
+    let c = p.spuren[si].clips.remove(ci);
+    p.spuren[ziel].clips.push(c);
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Noten
+// ---------------------------------------------------------------------------
+
+/// Notenanfänge auf `schritt` quantisieren (Logic: Q). Längen bleiben.
+pub fn noten_quantisieren(noten: &mut [Note], auswahl: &[usize], schritt: f64) {
+    if schritt <= 0.0 {
+        return;
+    }
+    for &i in auswahl {
+        if let Some(n) = noten.get_mut(i) {
+            n.start = ((n.start / schritt).round() * schritt).max(0.0);
+        }
+    }
+}
+
+/// Noten löschen; liefert die übrigen in alter Reihenfolge.
+pub fn noten_loeschen(noten: &mut Vec<Note>, auswahl: &[usize]) {
+    let mut i = 0;
+    noten.retain(|_| {
+        let weg = auswahl.contains(&i);
+        i += 1;
+        !weg
+    });
+}
+
+/// Ausgewählte Noten kopieren (hinten anhängen); liefert die Indizes der Kopien.
+pub fn noten_kopieren(noten: &mut Vec<Note>, auswahl: &[usize]) -> Vec<usize> {
+    let mut neu = Vec::new();
+    for &i in auswahl {
+        if let Some(n) = noten.get(i).copied() {
+            noten.push(n);
+            neu.push(noten.len() - 1);
+        }
+    }
+    neu
+}
+
+/// Anschlag in 1…127 begrenzen.
+pub fn anschlag(v: f64) -> u8 {
+    v.round().clamp(1.0, 127.0) as u8
+}
+
+/// Notenname in Logic-Zählung: 60 = C3.
+pub fn notenname(t: u8) -> String {
+    const N: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "H"];
+    let oktave = t as i32 / 12 - 2;
+    let o = if oktave < 0 { format!("−{}", -oktave) } else { oktave.to_string() };
+    format!("{}{}", N[t as usize % 12], o)
+}
+
+pub fn ist_schwarz(t: u8) -> bool {
+    matches!(t % 12, 1 | 3 | 6 | 8 | 10)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{Inhalt, SampleVerweis};
+
+    fn projekt() -> (Projekt, String, String) {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("Bass", SpurArt::Midi);
+        let noten = vec![
+            Note { tonhoehe: 40, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 43, start: 1.5, laenge: 1.0, anschlag: 90, kanal: 0 },
+            Note { tonhoehe: 45, start: 3.0, laenge: 0.5, anschlag: 80, kanal: 0 },
+        ];
+        let m = s.clip_hinzufuegen("A", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten })).id.clone();
+        let a = p.spur_hinzufuegen("Loop", SpurArt::Audio);
+        let mut ac = AudioClip::neu(SampleVerweis { datei: "l.wav".into(), inhalt: Inhalt::von_bytes(b"l"), bytes: 1 });
+        ac.quell_tempo = Some(60.0);
+        let au = a.clip_hinzufuegen("Loop", 0.0, 8.0, ClipInhalt::Audio(ac)).id.clone();
+        (p, m, au)
+    }
+
+    #[test]
+    fn teilen_midi() {
+        let (mut p, m, _) = projekt();
+        let r = clip_teilen(&mut p, &m, 5.75).unwrap();
+        let l = clip(&p, &m).unwrap();
+        assert_eq!((l.position, l.laenge), (4.0, 1.75));
+        let ClipInhalt::Midi(lm) = &l.inhalt else { panic!() };
+        assert_eq!(lm.noten.len(), 2);
+        assert_eq!(lm.noten[1].laenge, 0.25); // gekürzt auf den Schnitt
+        let rc = clip(&p, &r).unwrap();
+        assert_eq!((rc.position, rc.laenge), (5.75, 2.25));
+        let ClipInhalt::Midi(rm) = &rc.inhalt else { panic!() };
+        assert_eq!(rm.noten.len(), 1);
+        assert_eq!(rm.noten[0].start, 1.25);
+        // Schnitt am Rand: nichts
+        assert!(clip_teilen(&mut p, &m, 4.0).is_none());
+    }
+
+    #[test]
+    fn teilen_audio_versatz() {
+        let (mut p, _, au) = projekt();
+        // Quelle 60 BPM, Projekt 120 BPM: ein Schlag im Song = 0,5 s Projektzeit, Zeitfaktor
+        // 0,5 → 1 s im Original
+        let r = clip_teilen(&mut p, &au, 2.0).unwrap();
+        let ClipInhalt::Audio(a) = &clip(&p, &r).unwrap().inhalt else { panic!() };
+        assert!((a.versatz_s - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn linker_rand() {
+        let (mut p, m, au) = projekt();
+        let c = clip_mut(&mut p, &m).unwrap();
+        anfang_setzen(c, 5.0, 120.0);
+        assert_eq!((c.position, c.laenge), (5.0, 3.0));
+        let ClipInhalt::Midi(mm) = &c.inhalt else { panic!() };
+        assert_eq!(mm.noten[0].start, -1.0); // Note bleibt an ihrer Stelle im Song
+        // Audio: nicht vor den Sample-Anfang
+        let c = clip_mut(&mut p, &au).unwrap();
+        anfang_setzen(c, 2.0, 120.0);
+        anfang_setzen(c, 0.0, 120.0);
+        let ClipInhalt::Audio(a) = &c.inhalt else { panic!() };
+        assert_eq!(a.versatz_s, 0.0);
+        assert_eq!((c.position, c.laenge), (0.0, 8.0));
+        // Mindestlänge
+        anfang_setzen(c, 100.0, 120.0);
+        assert!((c.laenge - MIN_CLIP).abs() < 1e-12);
+    }
+
+    #[test]
+    fn kopieren_loeschen_umhaengen() {
+        let (mut p, m, au) = projekt();
+        let neu = clips_kopieren(&mut p, std::slice::from_ref(&m));
+        assert_eq!(neu.len(), 1);
+        assert_ne!(neu[0], m);
+        assert_eq!(p.spuren[0].clips.len(), 2);
+        assert!(!clip_umhaengen(&mut p, &m, 1)); // MIDI nicht auf Audio
+        assert_eq!(clips_loeschen(&mut p, &[m.clone(), au.clone()]), 2);
+        assert!(clip(&p, &m).is_none());
+        let id = midi_clip_anlegen(&mut p, 0, 8.0, 4.0).unwrap();
+        assert!(clip(&p, &id).is_some());
+        assert!(midi_clip_anlegen(&mut p, 1, 0.0, 4.0).is_none());
+    }
+
+    #[test]
+    fn audio_laenge_folgt_tempo() {
+        let mut a = AudioClip::neu(SampleVerweis { datei: "l.wav".into(), inhalt: Inhalt::von_bytes(b"l"), bytes: 1 });
+        // 4 s Loop bei 120 BPM = 8 Schläge; Projekt 128 BPM: bleibt 8 Schläge (folgt Tempo)
+        a.quell_tempo = Some(120.0);
+        assert!((audio_laenge(&a, 4.0, 128.0) - 8.0).abs() < 1e-9);
+        a.folgt_tempo = false;
+        assert!((audio_laenge(&a, 4.0, 128.0) - 4.0 * 128.0 / 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn noten() {
+        let mut n = vec![
+            Note { tonhoehe: 60, start: 0.13, laenge: 0.2, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 62, start: 0.9, laenge: 0.2, anschlag: 100, kanal: 0 },
+        ];
+        noten_quantisieren(&mut n, &[0, 1], 0.25);
+        assert_eq!((n[0].start, n[1].start), (0.25, 1.0));
+        let k = noten_kopieren(&mut n, &[1]);
+        assert_eq!(k, vec![2]);
+        noten_loeschen(&mut n, &[0]);
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0].tonhoehe, 62);
+        assert_eq!(notenname(60), "C3");
+        assert_eq!(notenname(0), "C−2");
+        assert_eq!(notenname(70), "A♯3");
+        assert!(ist_schwarz(61) && !ist_schwarz(64));
+        assert_eq!(anschlag(300.0), 127);
+        assert_eq!(anschlag(-3.0), 1);
+    }
+}

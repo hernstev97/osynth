@@ -16,6 +16,12 @@ osynth-engine = { path = "../osynth-engine" }
 # Bewusst ohne Default-Features: kein x11, kein glow, kein AccessKit. Nur Wayland + wgpu (Vulkan).
 eframe = { version = "0.37", default-features = false, features = ["wayland", "wgpu", "default_fonts"] }
 osynth-plugin-host = { path = "../osynth-plugin-host" }
+# Dateidialoge nur über xdg-desktop-portal (keine GTK-/X11-Abhängigkeit)
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+# WAV lesen (Wellenform-Übersicht, Platzhalter-Sitzung) und Kopf prüfen
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [lib]
 name = "osynth"
