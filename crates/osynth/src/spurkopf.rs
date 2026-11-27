@@ -11,7 +11,7 @@ fn db_pos(db: f64) -> f32 {
 }
 
 pub fn spurkopf(ui: &mut egui::Ui, rect: egui::Rect, spur: &mut Spur, busse: &[Bus], status: &osynth_engine::Status, ausgewaehlt: bool) -> egui::Response {
-    let id = ui.id().with(("spurkopf", &spur.id));
+    let id = ui.scope_id().with(("spurkopf", &spur.id));
     let resp = ui.interact(rect, id, Sense::click());
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     if ausgewaehlt {

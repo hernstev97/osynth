@@ -3598,12 +3598,16 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "hound",
+ "libc",
  "osynth-engine",
  "osynth-modell",
  "osynth-plugin-host",
+ "raw-window-handle",
  "rfd",
  "serde",
  "serde_json",
+ "wayland-backend",
+ "wayland-client",
 ]
 
 [[package]]

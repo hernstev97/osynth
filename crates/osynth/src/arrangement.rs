@@ -1,0 +1,1166 @@
+//! Arrangement nach Version F: Werkzeugleiste (Zeiger, Stift, Schere, Raster, Zoom),
+//! Spurköpfe (C2) mit Kopfzeile „8 Spuren +“, Lineal (Abschnitte, Taktzahlen, Loop),
+//! Spuren mit Clips (Audio-Wellenform, MIDI-Vorschau), Playhead.
+//!
+//! Gezeichnet wird nur, was sichtbar ist. Alle Änderungen am Projekt laufen über
+//! `bearbeiten.rs`; Undo fasst ein Ziehen zu einem Schritt zusammen (`verlauf.rs`).
+use crate::aktion::{Aktion, Ziehgut};
+use crate::bearbeiten as b;
+use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
+use crate::raster::{Raster, Zeitachse};
+use crate::tasten::Taste;
+use crate::theme;
+use crate::wellenform::Wellenformen;
+use crate::zustand::Auswahl;
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, CursorIcon, Id, Mesh, Painter, PointerButton, Pos2, Rect, Sense, Stroke,
+    StrokeKind, pos2, vec2,
+};
+use osynth_engine::{Befehl, Status};
+use osynth_modell::{Clip, ClipInhalt, Marker, Projekt, SampleVerweis, SpurArt, neue_id};
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Werkzeug {
+    #[default]
+    Zeiger,
+    Stift,
+    Schere,
+}
+
+#[derive(Clone, Debug)]
+enum Ziehen {
+    Clips { start_schlag: f64, start_spur: i32, urspruenge: Vec<(String, usize, f64)>, bewegt: bool },
+    Rand { id: String, rechts: bool, ursprung: Clip },
+    Gummiband { start: Pos2, vorher: Vec<String> },
+    Neu { id: String, anfang: f64 },
+    LoopNeu { anker: f64 },
+    LoopStart,
+    LoopEnde,
+    LoopVerschieben { versatz: f64, laenge: f64 },
+    Position,
+    Zoom,
+}
+
+/// Zustand des Arrangements zwischen den Bildern.
+pub struct Arrangement {
+    pub achse: Zeitachse,
+    pub scroll_y: f32,
+    pub werkzeug: Werkzeug,
+    pub raster: Raster,
+    ziehen: Option<Ziehen>,
+    angepasst: bool,
+    ablage: Vec<(usize, Clip)>,
+    umbenennen: Option<(String, String)>,
+    abschnitt_umbenennen: Option<(String, String)>,
+    /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
+    spuren_rect: Rect,
+    zeile_h: f32,
+}
+
+impl Default for Arrangement {
+    fn default() -> Self {
+        Arrangement {
+            achse: Zeitachse::default(),
+            scroll_y: 0.0,
+            werkzeug: Werkzeug::Zeiger,
+            raster: Raster::Sechzehntel,
+            ziehen: None,
+            angepasst: false,
+            ablage: Vec::new(),
+            umbenennen: None,
+            abschnitt_umbenennen: None,
+            spuren_rect: Rect::NOTHING,
+            zeile_h: theme::SPUR_H,
+        }
+    }
+}
+
+pub struct ArrDaten<'a> {
+    pub projekt: &'a mut Projekt,
+    pub status: &'a Status,
+    pub auswahl: &'a mut Auswahl,
+    pub aktionen: &'a mut Vec<Aktion>,
+    pub wellen: &'a mut Wellenformen,
+    pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
+    /// Tastenkürzel dieses Bildes, wenn das Arrangement den Fokus hat
+    pub tasten: &'a [Taste],
+    pub zeile_h: f32,
+    /// Position einer Datei, die gerade von außen über das Fenster gezogen wird
+    pub extern_ziehen: Option<Pos2>,
+}
+
+/// Farben eines Clips wie in F (Kopf, Körper, Inhalt).
+pub fn clip_farben(c: Color32, stumm: bool) -> (Color32, Color32, Color32) {
+    let c = if stumm { Color32::from_rgb(0x6b, 0x6b, 0x71) } else { c };
+    (schattieren(c, -0.18), schattieren(c, -0.45), schattieren(c, 0.6))
+}
+
+impl Arrangement {
+    /// Wohin fällt etwas, das an `pos` losgelassen wird? (Spurindex oder None = unter den
+    /// Spuren, Position in Schlägen.)
+    pub fn ziel_bei(&self, pos: Pos2, projekt: &Projekt) -> Option<(Option<usize>, f64)> {
+        if !self.spuren_rect.contains(pos) {
+            return None;
+        }
+        let x = pos.x - self.spuren_rect.min.x;
+        let schlag = self.raster.einrasten(self.achse.schlag(x).max(0.0), projekt.taktart);
+        let i = ((pos.y - self.spuren_rect.min.y + self.scroll_y) / self.zeile_h).floor();
+        let spur = (i >= 0.0 && (i as usize) < projekt.spuren.len()).then_some(i as usize);
+        Some((spur, schlag))
+    }
+
+    pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: ArrDaten) {
+        self.zeile_h = d.zeile_h;
+        let ppp = ui.ctx().pixels_per_point();
+        let p = ui.painter().with_clip_rect(rect);
+        p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
+        let innen = rect.shrink(1.0);
+        let werkzeug_r = Rect::from_min_size(innen.min, vec2(innen.width(), theme::WERKZEUG_H));
+        let koepfe_r = Rect::from_min_max(pos2(innen.min.x, werkzeug_r.max.y), pos2(innen.min.x + theme::SPURKOPF_B, innen.max.y));
+        let flaeche_r = Rect::from_min_max(pos2(koepfe_r.max.x, werkzeug_r.max.y), innen.max);
+        let lineal_r = Rect::from_min_size(flaeche_r.min, vec2(flaeche_r.width(), theme::LINEAL_H));
+        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), flaeche_r.max);
+        self.spuren_rect = spuren_r;
+
+        if !self.angepasst && spuren_r.width() > 100.0 {
+            // Anfangs 32 Takte zeigen (wie F), bei längeren Projekten das ganze Projekt
+            let takte = (d.projekt.ende() / d.projekt.taktart.schlaege_pro_takt()).ceil().max(32.0);
+            self.achse.px_pro_schlag = spuren_r.width() as f64 / (takte * d.projekt.taktart.schlaege_pro_takt());
+            self.achse.links = 0.0;
+            self.angepasst = true;
+        }
+
+        self.tasten(&d, spuren_r);
+        let d = d;
+        self.werkzeugleiste(ui, werkzeug_r, ppp);
+        self.eingabe_scrollen(ui, flaeche_r.union(koepfe_r), spuren_r, d.projekt);
+        self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
+        self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
+        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl);
+        self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
+
+        // Trennlinien und Rand
+        malen::hstrich(&p, innen.min.x, innen.max.x, werkzeug_r.max.y - 1.0, theme::LINE);
+        malen::vstrich(&p, koepfe_r.max.x - 1.0, koepfe_r.min.y, koepfe_r.max.y, theme::LINE);
+        malen::panel_rand(&p, rect);
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Tastatur
+    // ---------------------------------------------------------------------------------
+
+    fn tasten(&mut self, d: &ArrDaten, spuren_r: Rect) {
+        let _ = (d, spuren_r);
+    }
+
+    /// Tastenkürzel, die das Arrangement betreffen (aufgerufen von app.rs, wenn das
+    /// Arrangement den Fokus hat).
+    pub fn taste(&mut self, t: Taste, p: &mut Projekt, auswahl: &mut Auswahl, position: f64) {
+        match t {
+            Taste::Loeschen => {
+                b::clips_loeschen(p, &auswahl.clips);
+                auswahl.clips.clear();
+            }
+            Taste::TeilenAmPlayhead => {
+                let ids: Vec<String> = if auswahl.clips.is_empty() {
+                    // ohne Auswahl: Clips der gewählten Spur unter dem Playhead
+                    auswahl
+                        .spur
+                        .as_deref()
+                        .and_then(|s| p.spur(s))
+                        .map(|s| s.clips.iter().filter(|c| c.position < position && c.position + c.laenge > position).map(|c| c.id.clone()).collect())
+                        .unwrap_or_default()
+                } else {
+                    auswahl.clips.clone()
+                };
+                for id in ids {
+                    if let Some(r) = b::clip_teilen(p, &id, position) {
+                        auswahl.clips.push(r);
+                    }
+                }
+            }
+            Taste::AllesAuswaehlen => {
+                auswahl.clips = p.spuren.iter().flat_map(|s| s.clips.iter().map(|c| c.id.clone())).collect();
+            }
+            Taste::Kopieren => {
+                self.ablage = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(s, c)| (s, p.spuren[s].clips[c].clone()))).collect();
+            }
+            Taste::Einfuegen => {
+                let anfang = self.ablage.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min);
+                if anfang == f64::MAX {
+                    return;
+                }
+                // auf die gewählte Spur (wenn die Art passt), sonst auf die Ursprungsspur
+                let ziel = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
+                let erste = self.ablage.first().map(|(s, _)| *s).unwrap_or(0);
+                auswahl.clips.clear();
+                for (s, c) in self.ablage.clone() {
+                    let mut c = c;
+                    c.id = neue_id("clip");
+                    c.position = position + (c.position - anfang);
+                    let mut si = s;
+                    if let Some(z) = ziel {
+                        let versuch = (z as i64 + s as i64 - erste as i64).max(0) as usize;
+                        if p.spuren.get(versuch).is_some_and(|sp| b::passt(sp.art, &c.inhalt)) {
+                            si = versuch;
+                        }
+                    }
+                    if let Some(sp) = p.spuren.get_mut(si) {
+                        auswahl.clips.push(c.id.clone());
+                        sp.clips.push(c);
+                    }
+                }
+            }
+            Taste::Duplizieren => {
+                // wie Logics „Wiederholen“: Kopie direkt hinter die Auswahl
+                let (a, e) = auswahl.clips.iter().filter_map(|id| b::clip(p, id)).fold((f64::MAX, f64::MIN), |(a, e), c| (a.min(c.position), e.max(c.position + c.laenge)));
+                if a == f64::MAX {
+                    return;
+                }
+                let neu = b::clips_kopieren(p, &auswahl.clips);
+                for id in &neu {
+                    if let Some(c) = b::clip_mut(p, id) {
+                        c.position += e - a;
+                    }
+                }
+                auswahl.clips = neu;
+            }
+            Taste::ZoomRein | Taste::ZoomRaus => {
+                let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width());
+                self.achse.zoomen(if t == Taste::ZoomRein { 1.25 } else { 0.8 }, x);
+            }
+            Taste::Hoch | Taste::Runter => {
+                let i = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
+                let n = p.spuren.len();
+                if n > 0 {
+                    let j = match (i, t) {
+                        (Some(i), Taste::Hoch) => i.saturating_sub(1),
+                        (Some(i), _) => (i + 1).min(n - 1),
+                        (None, _) => 0,
+                    };
+                    auswahl.spur = Some(p.spuren[j].id.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Werkzeugleiste
+    // ---------------------------------------------------------------------------------
+
+    fn werkzeugleiste(&mut self, ui: &mut egui::Ui, r: Rect, ppp: f32) {
+        let p = ui.painter().with_clip_rect(r);
+        p.rect_filled(r, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, theme::HEAD);
+        let cy = r.center().y;
+        let mut x = r.min.x + 10.0;
+        let t = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(13.0), theme::T_HI);
+        x = t.max.x + 6.0 + 10.0;
+        let segs = [
+            Segment::icon(Icon::Pointer).an(self.werkzeug == Werkzeug::Zeiger).tipp("Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren"),
+            Segment::icon(Icon::Pencil).an(self.werkzeug == Werkzeug::Stift).tipp("Stift: neuen MIDI-Clip zeichnen"),
+            Segment::icon(Icon::Scissors).an(self.werkzeug == Werkzeug::Schere).tipp("Schere: Clip teilen"),
+        ];
+        let (rs, gr) = malen::grp(ui, Id::unique("arr-werkzeug"), pos2(x, cy), GrpArt::Klein, &segs);
+        for (i, w) in [Werkzeug::Zeiger, Werkzeug::Stift, Werkzeug::Schere].into_iter().enumerate() {
+            if rs[i].clicked() {
+                self.werkzeug = w;
+            }
+        }
+        x = gr.max.x + 10.0;
+        let seg = Segment { icon: Some(Icon::Magnet), text: Some(format!("Raster {}", self.raster.name())), chevron: true, ..Default::default() };
+        let (rs, _) = malen::grp(ui, Id::unique("arr-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        self.raster = raster_menue(&rs[0], self.raster);
+
+        // Zoom rechts
+        let tr = malen::px_rect(Rect::from_min_size(pos2(r.max.x - 10.0 - 110.0, cy - 1.5), vec2(110.0, 3.0)), ppp);
+        p.rect_filled(tr, CornerRadius::same(2), theme::CTL_HI);
+        p.text(pos2(tr.min.x - 8.0, cy), Align2::RIGHT_CENTER, "Zoom", theme::schrift(12.0), theme::T_3);
+        let kx = tr.min.x + 110.0 * self.achse.regler();
+        p.circle_filled(pos2(kx, cy), 5.5, theme::T);
+        let zr = tr.expand2(vec2(6.0, 8.0));
+        let resp = ui.interact(zr, Id::unique("arr-zoom"), Sense::click_and_drag());
+        if resp.drag_started() {
+            self.ziehen = Some(Ziehen::Zoom);
+        }
+        if (resp.dragged() || resp.clicked()) && let Some(pp) = resp.interact_pointer_pos() {
+            let anker = self.achse.x(0.0).max(0.0);
+            self.achse.regler_setzen((pp.x - tr.min.x) / 110.0, anker.min(0.0));
+        }
+        if resp.drag_stopped() {
+            self.ziehen = None;
+        }
+    }
+
+    fn eingabe_scrollen(&mut self, ui: &mut egui::Ui, r: Rect, spuren_r: Rect, p: &Projekt) {
+        let Some(maus) = ui.ctx().pointer_hover_pos() else { return };
+        if !r.contains(maus) || !ui.ui_contains_pointer() {
+            return;
+        }
+        let (scroll, zoom, mods) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers));
+        let anker = (maus.x - spuren_r.min.x).max(0.0);
+        if zoom != 1.0 {
+            self.achse.zoomen(zoom as f64, anker);
+        } else if mods.ctrl || mods.command {
+            if scroll.y != 0.0 {
+                self.achse.zoomen((scroll.y as f64 / 200.0).exp(), anker);
+            }
+        } else {
+            let (dx, dy) = if mods.shift { (scroll.y + scroll.x, 0.0) } else { (scroll.x, scroll.y) };
+            if dx != 0.0 {
+                self.achse.links = (self.achse.links - dx as f64 / self.achse.px_pro_schlag).max(0.0);
+            }
+            if dy != 0.0 {
+                let inhalt = p.spuren.len() as f32 * self.zeile_h + 120.0;
+                self.scroll_y = (self.scroll_y - dy).clamp(0.0, (inhalt - spuren_r.height()).max(0.0));
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Lineal
+    // ---------------------------------------------------------------------------------
+
+    fn lineal(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, aktionen: &mut Vec<Aktion>) {
+        let pa = ui.painter().with_clip_rect(r);
+        pa.rect_filled(r, 0.0, theme::HEAD);
+        let t = p.taktart;
+        let takt = t.schlaege_pro_takt();
+        let x0 = r.min.x;
+        let bx = |s: f64| x0 + self.achse.x(s);
+        let sichtbar_a = self.achse.links;
+        let sichtbar_e = self.achse.schlag(r.width());
+
+        // Abschnitte
+        let mut marker: Vec<&Marker> = p.marker.iter().collect();
+        marker.sort_by(|a, b| a.position.total_cmp(&b.position));
+        let ende_projekt = (p.ende() / takt).ceil() * takt;
+        for (i, m) in marker.iter().enumerate() {
+            let e = marker.get(i + 1).map(|n| n.position).unwrap_or(ende_projekt.max(m.position + 4.0 * takt));
+            if e < sichtbar_a || m.position > sichtbar_e {
+                continue;
+            }
+            let sr = Rect::from_min_max(pos2(bx(m.position), r.min.y), pos2(bx(e), r.min.y + 18.0));
+            pa.rect_filled(sr, 0.0, theme::SECTION);
+            malen::vstrich(&pa, sr.max.x - 1.0, sr.min.y, sr.max.y, theme::HEAD);
+            if self.abschnitt_umbenennen.as_ref().is_some_and(|(id, _)| id == &m.id) {
+                continue;
+            }
+            malen::text_in(&pa, Rect::from_min_max(pos2(sr.min.x + 7.0, sr.min.y), pos2(sr.max.x - 7.0, sr.max.y)), &m.name, theme::schrift_semibold(11.0), theme::T);
+        }
+
+        // Taktzahlen und Schlagstriche
+        let min_abstand = 22.0;
+        let mut takt_schritt = 1.0;
+        while takt_schritt * takt * self.achse.px_pro_schlag < min_abstand {
+            takt_schritt *= 2.0;
+        }
+        let zeige_schlaege = self.achse.px_pro_schlag >= 8.0;
+        let erster = ((sichtbar_a / takt).floor() as i64).max(0);
+        let letzter = (sichtbar_e / takt).ceil() as i64 + 1;
+        for n in erster..=letzter {
+            let s = n as f64 * takt;
+            let x = bx(s);
+            if n as f64 % takt_schritt == 0.0 {
+                malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::CTL_HI);
+                pa.text(pos2(x + 5.0, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
+            }
+            if zeige_schlaege {
+                let schlag_len = 4.0 / t.nenner as f64;
+                for q in 1..t.zaehler {
+                    malen::vstrich(&pa, bx(s + q as f64 * schlag_len), r.min.y + 28.0, r.min.y + 33.0, theme::HAIR);
+                }
+            }
+        }
+        // Loop-Bereich (nur wenn Cycle an, wie Logic)
+        let l = p.loop_bereich;
+        if l.an {
+            let lr = Rect::from_min_max(pos2(bx(l.start), r.min.y + 33.0), pos2(bx(l.ende), r.max.y));
+            pa.rect_filled(malen::px_rect(lr, pa.pixels_per_point()), 0.0, theme::AMBER);
+        }
+        malen::hstrich(&pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
+
+        // Bedienung
+        let resp = ui.interact(r, Id::unique("arr-lineal"), Sense::click_and_drag());
+        let maus = resp.interact_pointer_pos().or(resp.hover_pos());
+        let schlag_bei = |pos: Pos2| self.achse.schlag(pos.x - x0).max(0.0);
+        let unten = |pos: Pos2| pos.y >= r.min.y + 28.0;
+        if let Some(m) = resp.hover_pos() {
+            if unten(m) && l.an {
+                let nahe = |s: f64| (bx(s) - m.x).abs() < 5.0;
+                if nahe(l.start) || nahe(l.ende) {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                }
+            }
+        }
+        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = maus {
+            let s = schlag_bei(m);
+            if unten(m) {
+                let nahe = |x: f64| (bx(x) - m.x).abs() < 5.0;
+                self.ziehen = Some(if l.an && nahe(l.start) {
+                    Ziehen::LoopStart
+                } else if l.an && nahe(l.ende) {
+                    Ziehen::LoopEnde
+                } else if l.an && s > l.start && s < l.ende {
+                    Ziehen::LoopVerschieben { versatz: s - l.start, laenge: l.ende - l.start }
+                } else {
+                    Ziehen::LoopNeu { anker: self.raster.einrasten(s, t) }
+                });
+            } else {
+                self.ziehen = Some(Ziehen::Position);
+            }
+        }
+        if resp.dragged() && let Some(m) = maus {
+            let s = self.raster.einrasten(schlag_bei(m), t);
+            let schritt = self.raster.schritt(t).unwrap_or(0.25);
+            match self.ziehen.clone() {
+                Some(Ziehen::LoopNeu { anker }) => {
+                    if (s - anker).abs() >= schritt {
+                        p.loop_bereich.start = anker.min(s);
+                        p.loop_bereich.ende = anker.max(s);
+                        p.loop_bereich.an = true;
+                    }
+                }
+                Some(Ziehen::LoopStart) => p.loop_bereich.start = s.min(p.loop_bereich.ende - schritt),
+                Some(Ziehen::LoopEnde) => p.loop_bereich.ende = s.max(p.loop_bereich.start + schritt),
+                Some(Ziehen::LoopVerschieben { versatz, laenge }) => {
+                    let a = self.raster.einrasten(schlag_bei(m) - versatz, t).max(0.0);
+                    p.loop_bereich.start = a;
+                    p.loop_bereich.ende = a + laenge;
+                }
+                Some(Ziehen::Position) => aktionen.push(Aktion::Engine(Befehl::Springen(s))),
+                _ => {}
+            }
+        }
+        if resp.drag_stopped() {
+            self.ziehen = None;
+        }
+        if resp.clicked() && let Some(m) = maus {
+            if unten(m) {
+                // Klick in den Loop-Streifen schaltet Cycle (Logic)
+                p.loop_bereich.an = !p.loop_bereich.an;
+            } else {
+                aktionen.push(Aktion::Engine(Befehl::Springen(self.raster.einrasten(schlag_bei(m), t))));
+            }
+        }
+        // Abschnitte: Doppelklick benennt um, Rechtsklick-Menü legt an/löscht
+        let ueber_abschnitt = |pos: Pos2| -> Option<String> {
+            if pos.y > r.min.y + 18.0 {
+                return None;
+            }
+            let s = schlag_bei(pos);
+            marker.iter().rev().find(|m| m.position <= s).map(|m| m.id.clone())
+        };
+        if resp.double_clicked() && let Some(m) = maus && let Some(id) = ueber_abschnitt(m) {
+            let name = p.marker.iter().find(|x| x.id == id).map(|x| x.name.clone()).unwrap_or_default();
+            self.abschnitt_umbenennen = Some((id, name));
+        }
+        let rechtsklick_schlag = resp.interact_pointer_pos().map(|m| (self.raster.abrunden(schlag_bei(m), t), ueber_abschnitt(m)));
+        if resp.secondary_clicked() {
+            ui.memory_mut(|mem| mem.data.insert_temp(Id::unique("arr-lineal-menue"), rechtsklick_schlag.clone()));
+        }
+        let gemerkt: Option<(f64, Option<String>)> = ui.memory(|mem| mem.data.get_temp(Id::unique("arr-lineal-menue"))).flatten();
+        egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
+            let Some((s, abschnitt)) = gemerkt.clone() else { return };
+            let s = (s / takt).floor() * takt;
+            if malen::menue_eintrag(ui, "Abschnitt hier anlegen", "", true).clicked() {
+                let n = p.marker.len() + 1;
+                p.marker.push(Marker { id: neue_id("marker"), name: format!("Abschnitt {n}"), position: s });
+                ui.close();
+            }
+            if let Some(id) = abschnitt {
+                if malen::menue_eintrag(ui, "Abschnitt umbenennen", "", true).clicked() {
+                    let name = p.marker.iter().find(|x| x.id == id).map(|x| x.name.clone()).unwrap_or_default();
+                    self.abschnitt_umbenennen = Some((id.clone(), name));
+                    ui.close();
+                }
+                if malen::menue_eintrag(ui, "Abschnitt löschen", "", true).clicked() {
+                    p.marker.retain(|m| m.id != id);
+                    ui.close();
+                }
+            }
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Cycle hier (1 Takt)", "", true).clicked() {
+                p.loop_bereich = osynth_modell::LoopBereich { an: true, start: s, ende: s + takt };
+                ui.close();
+            }
+        });
+        // Umbenennen eines Abschnitts
+        if let Some((id, puffer)) = &mut self.abschnitt_umbenennen {
+            let Some(m) = p.marker.iter_mut().find(|m| &m.id == id) else {
+                self.abschnitt_umbenennen = None;
+                return;
+            };
+            let er = Rect::from_min_size(pos2(bx(m.position) + 2.0, r.min.y + 1.0), vec2(160.0, 16.0));
+            let te = egui::TextEdit::singleline(puffer).font(theme::schrift_semibold(11.0)).frame(egui::Frame::NONE).margin(egui::Margin::symmetric(5, 1)).text_color(theme::T_HI);
+            pa.rect_filled(er, 2.0, theme::CTL_HI);
+            let r2 = ui.put(er, te);
+            r2.request_focus();
+            if r2.lost_focus() {
+                if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && !puffer.trim().is_empty() {
+                    m.name = puffer.trim().to_string();
+                }
+                self.abschnitt_umbenennen = None;
+            }
+        }
+        let _ = st;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Spurköpfe
+    // ---------------------------------------------------------------------------------
+
+    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl) {
+        let pa = ui.painter().with_clip_rect(r);
+        pa.rect_filled(r, 0.0, theme::PANEL);
+        let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
+        let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y), pos2(r.max.x - 1.0, r.max.y));
+        // Spuren
+        let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(zeilen).id_salt("arr-koepfe"));
+        kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));
+        let busse = p.busse.clone();
+        let mut loeschen = None;
+        let anzahl = p.spuren.len();
+        for (i, spur) in p.spuren.iter_mut().enumerate() {
+            let y = zeilen.min.y + i as f32 * self.zeile_h - self.scroll_y;
+            if y > zeilen.max.y || y + self.zeile_h < zeilen.min.y {
+                continue;
+            }
+            let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), self.zeile_h - 1.0));
+            let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
+            let resp = crate::spurkopf::spurkopf(&mut kind, zr, spur, &busse, st, gewaehlt);
+            malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+            if resp.clicked() || resp.secondary_clicked() {
+                auswahl.spur = Some(spur.id.clone());
+            }
+            resp.context_menu(|ui| {
+                ui.set_min_width(200.0);
+                malen::menue_titel(ui, "Spur");
+                let mut name = spur.name.clone();
+                let te = ui.add(egui::TextEdit::singleline(&mut name).font(theme::schrift(13.0)).margin(egui::Margin::symmetric(8, 5)));
+                if te.changed() && !name.trim().is_empty() {
+                    spur.name = name;
+                }
+                malen::menue_titel(ui, "Farbe");
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                    ui.set_max_width(200.0);
+                    for f in 0..theme::SPURFARBEN.len() as u8 {
+                        let (fr, fresp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+                        ui.painter().rect_filled(fr, 3.0, theme::spurfarbe(f));
+                        if spur.farbe == f {
+                            ui.painter().rect_stroke(fr, 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+                        }
+                        if fresp.clicked() {
+                            spur.farbe = f;
+                        }
+                    }
+                });
+                malen::menue_trenner(ui);
+                if malen::menue_eintrag(ui, "Spur löschen", "", true).clicked() {
+                    loeschen = Some(i);
+                    ui.close();
+                }
+            });
+        }
+        if let Some(i) = loeschen {
+            let s = p.spuren.remove(i);
+            if auswahl.spur.as_deref() == Some(s.id.as_str()) {
+                auswahl.spur = p.spuren.get(i.min(p.spuren.len().saturating_sub(1))).map(|s| s.id.clone());
+            }
+            auswahl.clips.retain(|c| !s.clips.iter().any(|x| &x.id == c));
+        }
+        // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
+        pa.rect_filled(kopf, 0.0, theme::HEAD);
+        malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::LINE);
+        let text = if anzahl == 1 { "1 Spur".to_string() } else { format!("{anzahl} Spuren") };
+        pa.text(pos2(kopf.min.x + 14.0, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(12.0), theme::T_3);
+        let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - 10.0 - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
+        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+            ui.set_min_width(200.0);
+            for (art, name) in [(SpurArt::Audio, "Audiospur"), (SpurArt::Midi, "MIDI-Spur")] {
+                if malen::menue_eintrag(ui, name, "", true).clicked() {
+                    let nach = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
+                    let n = p.spuren.iter().filter(|s| s.art == art).count() + 1;
+                    let titel = match art {
+                        SpurArt::Audio => format!("Audio {n}"),
+                        SpurArt::Midi => format!("MIDI {n}"),
+                    };
+                    p.spur_hinzufuegen(&titel, art);
+                    let neu = p.spuren.pop().unwrap();
+                    auswahl.spur = Some(neu.id.clone());
+                    let pos = nach.map(|i| i + 1).unwrap_or(p.spuren.len());
+                    p.spuren.insert(pos, neu);
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Spuren und Clips
+    // ---------------------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn spuren(
+        &mut self,
+        ui: &mut egui::Ui,
+        r: Rect,
+        ppp: f32,
+        p: &mut Projekt,
+        st: &Status,
+        auswahl: &mut Auswahl,
+        aktionen: &mut Vec<Aktion>,
+        wellen: &mut Wellenformen,
+        sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
+        extern_ziehen: Option<Pos2>,
+    ) {
+        let pa = ui.painter().with_clip_rect(r);
+        let t = p.taktart;
+        let takt = t.schlaege_pro_takt();
+        let x0 = r.min.x;
+        let zh = self.zeile_h;
+        let sichtbar_a = self.achse.links;
+        let sichtbar_e = self.achse.schlag(r.width());
+
+        // gewählte Spur hinterlegen
+        for (i, s) in p.spuren.iter().enumerate() {
+            if auswahl.spur.as_deref() == Some(s.id.as_str()) {
+                let y = r.min.y + i as f32 * zh - self.scroll_y;
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
+            }
+        }
+        // Raster: Takt-Streifen (20 breit, wie F) und Schlaglinien
+        let streifen = (20.0f64).min(takt * self.achse.px_pro_schlag * 0.35) as f32;
+        let schritt = self.achse.linien_schritt(t, 9.0);
+        let erster = ((sichtbar_a / takt).floor() as i64).max(0);
+        let letzter = (sichtbar_e / takt).ceil() as i64;
+        for n in erster..=letzter {
+            let x = x0 + self.achse.x(n as f64 * takt);
+            if streifen >= 2.0 {
+                pa.rect_filled(malen::px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, Color32::from_rgb(0x2f, 0x2f, 0x32));
+            }
+        }
+        if schritt < takt {
+            let a = (sichtbar_a / schritt).floor() as i64;
+            let e = (sichtbar_e / schritt).ceil() as i64;
+            for k in a..=e {
+                let s = k as f64 * schritt;
+                if (s / takt).fract().abs() < 1e-9 {
+                    continue;
+                }
+                malen::vstrich(&pa, x0 + self.achse.x(s), r.min.y, r.max.y, theme::GRID);
+            }
+        }
+        // Zeilenlinien
+        for i in 0..p.spuren.len() {
+            let y = r.min.y + (i + 1) as f32 * zh - self.scroll_y - 1.0;
+            if y >= r.min.y - 1.0 && y <= r.max.y {
+                malen::hstrich(&pa, r.min.x, r.max.x, y, theme::LINE);
+            }
+        }
+
+        // Clips
+        let maus = ui.ctx().pointer_hover_pos().filter(|m| r.contains(*m));
+        let mut ueber_clip: Option<(String, Rect, usize)> = None;
+        let px = self.achse.px_pro_schlag;
+        for (si, spur) in p.spuren.iter().enumerate() {
+            let y = r.min.y + si as f32 * zh - self.scroll_y;
+            if y > r.max.y || y + zh < r.min.y {
+                continue;
+            }
+            let spur_farbe = spur.farbe;
+            for c in &spur.clips {
+                if c.position + c.laenge < sichtbar_a || c.position > sichtbar_e {
+                    continue;
+                }
+                let cr = Rect::from_min_max(pos2(x0 + self.achse.x(c.position) + 1.0, y + 4.0), pos2(x0 + self.achse.x(c.position + c.laenge) - 1.0, y + zh - 1.0 - 4.0));
+                let cr = malen::px_rect(cr, ppp);
+                if cr.width() < 1.0 {
+                    continue;
+                }
+                if maus.is_some_and(|m| cr.contains(m)) {
+                    ueber_clip = Some((c.id.clone(), cr, si));
+                }
+                let gewaehlt = auswahl.clips.contains(&c.id);
+                let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
+                clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, p.tempo, wellen, sample_pfad, ui.ctx());
+            }
+        }
+
+        // Bedienung
+        let resp = ui.interact(r, Id::unique("arr-spuren"), Sense::click_and_drag());
+        let mods = ui.input(|i| i.modifiers);
+        let achse = self.achse;
+        let scroll_y = self.scroll_y;
+        let anzahl = p.spuren.len();
+        let schlag_bei = |pos: Pos2| achse.schlag(pos.x - x0).max(0.0);
+        let spur_bei = |pos: Pos2| -> Option<usize> {
+            let i = ((pos.y - r.min.y + scroll_y) / zh).floor();
+            (i >= 0.0 && (i as usize) < anzahl).then_some(i as usize)
+        };
+        // Rand eines Clips unter der Maus?
+        let rand = |m: Pos2, cr: Rect| -> Option<bool> {
+            let g = (cr.width() / 4.0).min(6.0);
+            if m.x >= cr.max.x - g {
+                Some(true)
+            } else if m.x <= cr.min.x + g {
+                Some(false)
+            } else {
+                None
+            }
+        };
+        if let (Some(m), Some((_, cr, _))) = (maus, &ueber_clip)
+            && self.werkzeug != Werkzeug::Schere
+            && self.ziehen.is_none()
+            && rand(m, *cr).is_some()
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        // Schere: Schnittlinie zeigen
+        if self.werkzeug == Werkzeug::Schere && let (Some(m), Some((_, cr, _))) = (maus, &ueber_clip) {
+            let s = self.raster.einrasten(schlag_bei(m), t);
+            let x = x0 + self.achse.x(s);
+            if x > cr.min.x && x < cr.max.x {
+                malen::vlinie(&pa, x, cr.min.y, cr.max.y, Color32::WHITE);
+            }
+        }
+
+        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = resp.interact_pointer_pos() {
+            let s = schlag_bei(m);
+            let si = spur_bei(m);
+            match (&ueber_clip, self.werkzeug) {
+                (Some(_), Werkzeug::Schere) => {}
+                (Some((id, cr, _)), _) => {
+                    if !auswahl.clips.contains(id) {
+                        if !mods.shift {
+                            auswahl.clips.clear();
+                        }
+                        auswahl.clips.push(id.clone());
+                    }
+                    if let Some(re) = rand(m, *cr) {
+                        if let Some(c) = b::clip(p, id) {
+                            self.ziehen = Some(Ziehen::Rand { id: id.clone(), rechts: re, ursprung: c.clone() });
+                        }
+                    } else {
+                        if mods.alt {
+                            // Alt-Ziehen kopiert: Kopien werden gezogen, Originale bleiben
+                            auswahl.clips = b::clips_kopieren(p, &auswahl.clips);
+                        }
+                        let urspruenge = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(sp, ci)| (id.clone(), sp, p.spuren[sp].clips[ci].position))).collect();
+                        self.ziehen = Some(Ziehen::Clips { start_schlag: s, start_spur: si.map(|x| x as i32).unwrap_or(0), urspruenge, bewegt: false });
+                    }
+                }
+                (None, Werkzeug::Stift) => {
+                    if let Some(si) = si
+                        && p.spuren[si].art == SpurArt::Midi
+                    {
+                        let a = self.raster.abrunden(s, t);
+                        let laenge = self.raster.schritt(t).unwrap_or(takt).max(takt);
+                        if let Some(id) = b::midi_clip_anlegen(p, si, a, laenge) {
+                            auswahl.clips = vec![id.clone()];
+                            auswahl.spur = Some(p.spuren[si].id.clone());
+                            self.ziehen = Some(Ziehen::Neu { id, anfang: a });
+                        }
+                    }
+                }
+                (None, _) => {
+                    let vorher = if mods.shift { auswahl.clips.clone() } else { Vec::new() };
+                    self.ziehen = Some(Ziehen::Gummiband { start: m, vorher });
+                }
+            }
+        }
+        if resp.dragged() && let Some(m) = resp.interact_pointer_pos() {
+            let s = schlag_bei(m);
+            match self.ziehen.clone() {
+                Some(Ziehen::Clips { start_schlag, start_spur, urspruenge, .. }) => {
+                    let d = s - start_schlag;
+                    let ds = spur_bei(m).map(|x| x as i32).unwrap_or(start_spur) - start_spur;
+                    // Spurwechsel nur, wenn alle Clips auf eine passende Spur kommen
+                    let ds_ok = urspruenge.iter().all(|(id, sp, _)| {
+                        let z = *sp as i32 + ds;
+                        z >= 0 && (z as usize) < p.spuren.len() && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
+                    });
+                    let ds = if ds_ok { ds } else { 0 };
+                    // Raster: der erste Clip rastet ein, die anderen behalten ihren Abstand
+                    let erst = urspruenge.iter().map(|u| u.2).fold(f64::MAX, f64::min);
+                    let ziel = self.raster.einrasten(erst + d, t).max(0.0);
+                    let d = ziel - erst;
+                    for (id, sp, pos) in &urspruenge {
+                        let z = (*sp as i32 + ds) as usize;
+                        b::clip_umhaengen(p, id, z);
+                        if let Some(c) = b::clip_mut(p, id) {
+                            c.position = (pos + d).max(0.0);
+                        }
+                    }
+                    if let Some(Ziehen::Clips { bewegt, .. }) = &mut self.ziehen {
+                        *bewegt = true;
+                    }
+                }
+                Some(Ziehen::Rand { id, rechts, ursprung }) => {
+                    let s = if mods.ctrl { s } else { self.raster.einrasten(s, t) };
+                    let tempo = p.tempo;
+                    if let Some(c) = b::clip_mut(p, &id) {
+                        *c = ursprung.clone();
+                        if rechts {
+                            b::laenge_setzen(c, s - c.position);
+                        } else {
+                            b::anfang_setzen(c, s, tempo);
+                        }
+                    }
+                }
+                Some(Ziehen::Neu { id, anfang }) => {
+                    let e = self.raster.einrasten(s, t);
+                    let schritt = self.raster.schritt(t).unwrap_or(takt);
+                    if let Some(c) = b::clip_mut(p, &id) {
+                        c.laenge = (e - anfang).max(schritt);
+                    }
+                }
+                Some(Ziehen::Gummiband { start, vorher }) => {
+                    let g = Rect::from_two_pos(start, m);
+                    pa.rect_filled(g, 0.0, Color32::from_white_alpha(14));
+                    pa.rect_stroke(g, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+                    let a = schlag_bei(g.left_top());
+                    let e = schlag_bei(g.right_bottom());
+                    let mut neu = vorher.clone();
+                    for (si, spur) in p.spuren.iter().enumerate() {
+                        let y = r.min.y + si as f32 * zh - self.scroll_y;
+                        if y + zh - 5.0 < g.min.y || y + 4.0 > g.max.y {
+                            continue;
+                        }
+                        for c in &spur.clips {
+                            if c.position < e && c.position + c.laenge > a && !neu.contains(&c.id) {
+                                neu.push(c.id.clone());
+                            }
+                        }
+                    }
+                    auswahl.clips = neu;
+                }
+                _ => {}
+            }
+            // am Rand automatisch scrollen
+            if m.x > r.max.x - 20.0 {
+                self.achse.links += 8.0 / px;
+            } else if m.x < r.min.x + 20.0 && self.achse.links > 0.0 {
+                self.achse.links = (self.achse.links - 8.0 / px).max(0.0);
+            }
+        }
+        if resp.drag_stopped() {
+            self.ziehen = None;
+        }
+        if resp.clicked() && let Some(m) = resp.interact_pointer_pos() {
+            let s = schlag_bei(m);
+            if let Some(si) = spur_bei(m) {
+                auswahl.spur = Some(p.spuren[si].id.clone());
+            }
+            match (&ueber_clip, self.werkzeug) {
+                (Some((id, _, _)), Werkzeug::Schere) => {
+                    if let Some(rid) = b::clip_teilen(p, id, self.raster.einrasten(s, t)) {
+                        auswahl.clips = vec![rid];
+                    }
+                }
+                (Some((id, _, _)), _) => {
+                    if mods.shift {
+                        if let Some(i) = auswahl.clips.iter().position(|x| x == id) {
+                            auswahl.clips.remove(i);
+                        } else {
+                            auswahl.clips.push(id.clone());
+                        }
+                    } else {
+                        auswahl.clips = vec![id.clone()];
+                    }
+                }
+                (None, Werkzeug::Stift) => {
+                    if let Some(si) = spur_bei(m)
+                        && p.spuren[si].art == SpurArt::Midi
+                    {
+                        let a = self.raster.abrunden(s, t);
+                        // Logic: neuer Clip ist einen Takt lang
+                        let a = (a / takt).floor() * takt;
+                        if let Some(id) = b::midi_clip_anlegen(p, si, a, takt) {
+                            auswahl.clips = vec![id];
+                        }
+                    }
+                }
+                (None, _) => {
+                    if !mods.shift {
+                        auswahl.clips.clear();
+                    }
+                }
+            }
+        }
+        if resp.double_clicked() && let Some((id, _, _)) = &ueber_clip {
+            aktionen.push(Aktion::EditorOeffnen(id.clone()));
+        }
+        // Kontextmenü eines Clips
+        if resp.secondary_clicked() {
+            if let Some((id, _, si)) = &ueber_clip {
+                if !auswahl.clips.contains(id) {
+                    auswahl.clips = vec![id.clone()];
+                }
+                auswahl.spur = Some(p.spuren[*si].id.clone());
+            }
+            ui.memory_mut(|mem| mem.data.insert_temp(Id::unique("arr-clip-menue"), ueber_clip.as_ref().map(|u| u.0.clone())));
+        }
+        let menue_clip: Option<String> = ui.memory(|mem| mem.data.get_temp(Id::unique("arr-clip-menue"))).flatten();
+        egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
+            ui.set_min_width(220.0);
+            let Some(id) = menue_clip.clone() else {
+                if malen::menue_eintrag(ui, "Audiodatei importieren …", "", true).clicked() {
+                    let ziel = ui.ctx().pointer_interact_pos().and_then(|m| spur_bei(m));
+                    aktionen.push(Aktion::AudioImportieren { spur: ziel, position: st.position });
+                    ui.close();
+                }
+                return;
+            };
+            let Some(c) = b::clip_mut(p, &id) else { return };
+            malen::menue_titel(ui, "Clip");
+            let puffer = &mut self.umbenennen;
+            if puffer.as_ref().is_none_or(|(i, _)| i != &id) {
+                *puffer = Some((id.clone(), c.name.clone()));
+            }
+            if let Some((_, name)) = puffer {
+                let te = ui.add(egui::TextEdit::singleline(name).font(theme::schrift(13.0)).margin(egui::Margin::symmetric(8, 5)));
+                if te.changed() && !name.trim().is_empty() {
+                    c.name = name.trim().to_string();
+                }
+            }
+            if malen::menue_eintrag(ui, "Im Editor öffnen", "", true).clicked() {
+                aktionen.push(Aktion::EditorOeffnen(id.clone()));
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, if c.stumm { "Stummschaltung aufheben" } else { "Stummschalten" }, "", true).clicked() {
+                let an = !c.stumm;
+                for cid in auswahl.clips.clone() {
+                    if let Some(c) = b::clip_mut(p, &cid) {
+                        c.stumm = an;
+                    }
+                }
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Am Playhead teilen", &crate::tasten::text(Taste::TeilenAmPlayhead), true).clicked() {
+                self.taste(Taste::TeilenAmPlayhead, p, auswahl, st.position);
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Duplizieren", &crate::tasten::text(Taste::Duplizieren), true).clicked() {
+                self.taste(Taste::Duplizieren, p, auswahl, st.position);
+                ui.close();
+            }
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Löschen", "Entf", true).clicked() {
+                self.taste(Taste::Loeschen, p, auswahl, st.position);
+                ui.close();
+            }
+        });
+
+        // Drag & Drop aus der Leiste (Samples, Plugins)
+        if let Some(gut) = resp.dnd_hover_payload::<Ziehgut>()
+            && let Some(m) = ui.ctx().pointer_hover_pos()
+        {
+            self.ablage_zeigen(&pa, r, m, p, matches!(*gut, Ziehgut::Plugin(_)));
+        }
+        if let Some(gut) = resp.dnd_release_payload::<Ziehgut>()
+            && let Some(m) = ui.ctx().pointer_interact_pos().or(ui.ctx().pointer_hover_pos())
+        {
+            let (spur, s) = (spur_bei(m), self.raster.einrasten(schlag_bei(m), t));
+            match (*gut).clone() {
+                Ziehgut::Sample(sample) => match spur {
+                    Some(si) if p.spuren[si].art == SpurArt::Audio => aktionen.push(Aktion::SampleEinfuegen { sample, spur: si, position: s }),
+                    Some(_) => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                    None => {
+                        let n = p.spuren.iter().filter(|s| s.art == SpurArt::Audio).count() + 1;
+                        p.spur_hinzufuegen(&format!("Audio {n}"), SpurArt::Audio);
+                        aktionen.push(Aktion::SampleEinfuegen { sample, spur: p.spuren.len() - 1, position: s });
+                    }
+                },
+                Ziehgut::Plugin(plugin) => {
+                    if let Some(si) = spur {
+                        aktionen.push(Aktion::PluginEinfuegen { spur: si, plugin });
+                    }
+                }
+            }
+        }
+        // Datei von außen (Wayland-DnD)
+        if let Some(m) = extern_ziehen {
+            self.ablage_zeigen(&pa, r, m, p, false);
+        }
+    }
+
+    /// Ziel einer Ablage hervorheben (Spur oder „neue Spur“ unter den Spuren).
+    fn ablage_zeigen(&self, pa: &Painter, r: Rect, m: Pos2, p: &Projekt, nur_spur: bool) {
+        if !r.contains(m) {
+            return;
+        }
+        let zh = self.zeile_h;
+        let i = ((m.y - r.min.y + self.scroll_y) / zh).floor().max(0.0) as usize;
+        let y = r.min.y + i as f32 * zh - self.scroll_y;
+        let zr = Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0));
+        if i < p.spuren.len() {
+            pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+            if !nur_spur {
+                let x = r.min.x + self.achse.x(self.raster.einrasten(self.achse.schlag(m.x - r.min.x).max(0.0), p.taktart));
+                malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::AMBER);
+            }
+        } else if !nur_spur {
+            pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+            pa.text(zr.center(), Align2::CENTER_CENTER, "Neue Audiospur", theme::schrift_medium(12.0), theme::AMBER);
+        }
+    }
+
+    fn playhead(&mut self, pa: &Painter, lineal: Rect, spuren: Rect, position: f64, spielt: bool) {
+        // Beim Abspielen mitblättern (Logic „Catch“)
+        let x = self.achse.x(position);
+        let breite = spuren.width();
+        if spielt && self.ziehen.is_none() && (x > breite - 10.0 || x < 0.0) {
+            self.achse.links = (position - 0.05 * breite as f64 / self.achse.px_pro_schlag).max(0.0);
+        }
+        let x = lineal.min.x + self.achse.x(position);
+        if x < lineal.min.x - 6.0 || x > lineal.max.x + 6.0 {
+            return;
+        }
+        let clip = lineal.union(spuren);
+        let pa = pa.with_clip_rect(clip);
+        malen::vstrich(&pa, x, lineal.min.y, spuren.max.y, theme::T_HI);
+        let ppp = pa.pixels_per_point();
+        let mitte = malen::px(x, ppp) + 0.5 / ppp * ppp.round().max(1.0);
+        malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.5, lineal.min.y + 20.0), pos2(mitte + 5.5, lineal.min.y + 20.0), pos2(mitte, lineal.min.y + 27.0)], theme::T_HI);
+    }
+}
+
+/// Menü zur Rasterwahl an einer Knopfgruppe.
+pub fn raster_menue(resp: &egui::Response, aktuell: Raster) -> Raster {
+    let mut neu = aktuell;
+    egui::Popup::menu(resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+        ui.set_min_width(160.0);
+        for r in Raster::ALLE {
+            let name = if r == Raster::Aus { "Aus".to_string() } else { r.name().to_string() };
+            let haken = if r == aktuell { "✓" } else { "" };
+            if malen::menue_eintrag(ui, &name, haken, true).clicked() {
+                neu = r;
+                ui.close();
+            }
+        }
+    });
+    neu
+}
+
+/// Einen Clip zeichnen: Kopf mit Name, Körper mit Wellenform bzw. Noten, Auswahlrahmen.
+#[allow(clippy::too_many_arguments)]
+pub fn clip_zeichnen(
+    pa: &Painter,
+    cr: Rect,
+    c: &Clip,
+    farbe: Color32,
+    gewaehlt: bool,
+    px_pro_schlag: f64,
+    tempo: f64,
+    wellen: &mut Wellenformen,
+    sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
+    ctx: &egui::Context,
+) {
+    let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
+    let pa = pa.with_clip_rect(cr.intersect(pa.clip_rect()));
+    pa.rect_filled(cr, CornerRadius::same(3), koerper_f);
+    let kopf = Rect::from_min_size(cr.min, vec2(cr.width(), 17.0f32.min(cr.height())));
+    pa.rect_filled(kopf, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, kopf_f);
+    if cr.width() > 12.0 {
+        let tr = Rect::from_min_max(pos2(cr.min.x.max(pa.clip_rect().min.x) + 6.0, kopf.min.y), pos2(cr.max.x - 4.0, kopf.max.y));
+        malen::text_in(&pa, tr, &c.name, theme::schrift_semibold(11.0), Color32::WHITE);
+    }
+    let koerper = Rect::from_min_max(pos2(cr.min.x, kopf.max.y), cr.max);
+    if koerper.height() > 3.0 {
+        let sichtbar = koerper.intersect(pa.clip_rect());
+        match &c.inhalt {
+            ClipInhalt::Audio(a) => {
+                let pfad = || sample_pfad(&a.sample);
+                if let Some(u) = wellen.holen(&a.sample.inhalt, pfad, ctx) {
+                    wellenform_zeichnen(&pa, koerper, sichtbar, c, a, &u, px_pro_schlag, tempo, inhalt_f);
+                } else {
+                    malen::hlinie(&pa, sichtbar.min.x, sichtbar.max.x, koerper.center().y, inhalt_f.gamma_multiply(0.5));
+                }
+            }
+            ClipInhalt::Midi(m) => noten_vorschau(&pa, koerper, sichtbar, c, &m.noten, px_pro_schlag, inhalt_f),
+        }
+    }
+    if gewaehlt {
+        pa.rect_stroke(cr, CornerRadius::same(3), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn wellenform_zeichnen(
+    pa: &Painter,
+    koerper: Rect,
+    sichtbar: Rect,
+    c: &Clip,
+    a: &osynth_modell::AudioClip,
+    u: &crate::wellenform::Uebersicht,
+    px_pro_schlag: f64,
+    tempo: f64,
+    farbe: Color32,
+) {
+    let ppp = pa.pixels_per_point();
+    let mitte = koerper.center().y;
+    let halb = koerper.height() / 2.0 * 0.94;
+    let gain = osynth_modell::db_zu_faktor(a.pegel_db) as f32;
+    let sek_pro_schlag = b::sample_sekunden_pro_schlag(a, tempo);
+    let sr = u.abtastrate as f64;
+    let laenge_frames = u.frames as f64;
+    let schritt = 1.0 / ppp; // eine Spalte je physischem Pixel
+    let mut mesh = Mesh::default();
+    let mut x = malen::px(sichtbar.min.x, ppp);
+    while x < sichtbar.max.x {
+        let s0 = (x - koerper.min.x) as f64 / px_pro_schlag;
+        let s1 = (x + schritt - koerper.min.x) as f64 / px_pro_schlag;
+        let mut f0 = (a.versatz_s + s0 * sek_pro_schlag) * sr;
+        let mut f1 = (a.versatz_s + s1 * sek_pro_schlag) * sr;
+        if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
+            let k = (f0 / laenge_frames).floor() * laenge_frames;
+            f0 -= k;
+            f1 -= k;
+        }
+        if let Some((lo, hi)) = u.min_max(f0, f1.max(f0 + 1.0)) {
+            let y0 = mitte - (hi * gain).clamp(-1.0, 1.0) * halb;
+            let y1 = mitte - (lo * gain).clamp(-1.0, 1.0) * halb;
+            let y1 = y1.max(y0 + 1.0 / ppp);
+            let i = mesh.vertices.len() as u32;
+            mesh.colored_vertex(pos2(x, y0), farbe);
+            mesh.colored_vertex(pos2(x + schritt, y0), farbe);
+            mesh.colored_vertex(pos2(x + schritt, y1), farbe);
+            mesh.colored_vertex(pos2(x, y1), farbe);
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
+        }
+        x += schritt;
+    }
+    let _ = c;
+    pa.add(egui::Shape::mesh(mesh));
+}
+
+pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, noten: &[osynth_modell::Note], px_pro_schlag: f64, farbe: Color32) {
+    if noten.is_empty() {
+        return;
+    }
+    let (lo, hi) = noten.iter().fold((u8::MAX, 0u8), |(a, b), n| (a.min(n.tonhoehe), b.max(n.tonhoehe)));
+    let umfang = (hi - lo) as f32;
+    let pad = 3.0;
+    let h = koerper.height();
+    let nh = ((h - 2.0 * pad) / (umfang + 1.0)).clamp(3.0, 6.0);
+    for n in noten {
+        if n.start + n.laenge < 0.0 || n.start > c.laenge {
+            continue;
+        }
+        let x = koerper.min.x + (n.start * px_pro_schlag) as f32;
+        if x > sichtbar.max.x {
+            continue;
+        }
+        let w = ((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0);
+        if x + w < sichtbar.min.x {
+            continue;
+        }
+        let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
+        let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
+        pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), farbe);
+    }
+}

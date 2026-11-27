@@ -34,7 +34,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, _status: &osynth_engine::
         let cy = fy1 - (fy1 - fy0) * pos;
         p.rect_filled(egui::Rect::from_center_size(pos2(tx, cy), vec2(26.0, 38.0)), CornerRadius::same(3), theme::FADER_CAP);
         p.text(pos2(tx, r.min.y + 30.0), Align2::CENTER_CENTER, theme::db(db), theme::schrift(11.0), theme::T_2);
-        if ui.interact(r, ui.id().with(("kanal", &id)), Sense::click()).clicked() && projekt.spur(&id).is_some() {
+        if ui.interact(r, ui.scope_id().with(("kanal", &id)), Sense::click()).clicked() && projekt.spur(&id).is_some() {
             auswahl.spur = Some(id.clone());
         }
         x += theme::KANAL_B;

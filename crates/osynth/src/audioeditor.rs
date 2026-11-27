@@ -1,0 +1,205 @@
+//! Audio-Editor im unteren Reiter „Editor“ (Stevens Entscheidung vom 27.11., wie Logics
+//! Audio-Spur-Editor): Wellenform des Clips auf der Zeitachse und eine Leiste mit
+//! Stretch-Modus (Rhythmisch/Tonal), Halbtönen, Originaltempo und „folgt Tempo“.
+use crate::aktion::Aktion;
+use crate::arrangement::{clip_farben, wellenform_zeichnen};
+use crate::bearbeiten as b;
+use crate::malen::{self, GrpArt, Segment};
+use crate::pianoroll::{LINEAL_H, editor_lineal, editor_raster};
+use crate::raster::Zeitachse;
+use crate::theme;
+use crate::wellenform::Wellenformen;
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, pos2, vec2};
+use osynth_engine::{Befehl, Status};
+use osynth_modell::{ClipInhalt, Projekt, SampleVerweis, StretchModus};
+use std::path::PathBuf;
+
+pub struct AudioEditor {
+    pub achse: Zeitachse,
+    angepasst_fuer: Option<String>,
+    zieh_rest: f32,
+}
+
+impl Default for AudioEditor {
+    fn default() -> Self {
+        AudioEditor { achse: Zeitachse { px_pro_schlag: 40.0, links: 0.0 }, angepasst_fuer: None, zieh_rest: 0.0 }
+    }
+}
+
+/// Ziehbarer Zahlenwert in einer Knopfgruppe („Halbtöne −2“). Liefert die Änderung in
+/// Schritten seit dem letzten Bild.
+fn ziehwert(ui: &mut egui::Ui, id: Id, links: egui::Pos2, etikett: &str, wert: &str, rest: &mut f32, px_pro_schritt: f32) -> (i32, egui::Response, Rect) {
+    let seg = Segment { text: Some(wert.to_string()), klein: Some(etikett.to_string()), ..Default::default() };
+    let (rs, r) = malen::grp(ui, id, links, GrpArt::Klein, &[seg]);
+    let resp = rs[0].clone().interact(Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+    let mut schritte = 0;
+    if resp.drag_started() {
+        *rest = 0.0;
+    }
+    if resp.dragged() {
+        *rest -= resp.drag_delta().y;
+        while rest.abs() >= px_pro_schritt {
+            let s = rest.signum();
+            *rest -= s * px_pro_schritt;
+            schritte += s as i32;
+        }
+    }
+    (schritte, resp, r)
+}
+
+impl AudioEditor {
+    pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, clip_id: &str) {
+        let tempo = p.tempo;
+        let Some((si, ci)) = b::clip_finden(p, clip_id) else { return };
+        let spur_name = p.spuren[si].name.clone();
+        let c = &mut p.spuren[si].clips[ci];
+        let pa = ui.painter().with_clip_rect(r);
+        let cy = r.center().y;
+        let nb = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
+        pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
+        let ClipInhalt::Audio(a) = &mut c.inhalt else { return };
+        pa.text(pos2(r.min.x + nb, cy), Align2::LEFT_CENTER, format!(" · {spur_name} · {}", a.sample.datei), theme::schrift(13.0), theme::T_2);
+
+        // Leiste rechts: Modus, Halbtöne, Originaltempo, folgt Tempo (von rechts nach links)
+        let folgt = Segment::text("folgt Tempo").an(a.folgt_tempo && a.quell_tempo.is_some()).tipp("Clip folgt dem Projekttempo (braucht das Originaltempo)");
+        let mut x = r.max.x - malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&folgt));
+        let (rs, _) = malen::grp(ui, Id::unique("ae-folgt"), pos2(x, cy), GrpArt::Klein, &[folgt]);
+        if rs[0].clicked() {
+            a.folgt_tempo = !a.folgt_tempo;
+            if a.folgt_tempo && a.quell_tempo.is_none() {
+                a.quell_tempo = Some(tempo);
+            }
+        }
+        // Originaltempo
+        let qt = match a.quell_tempo {
+            Some(q) => theme::zahl(q, if q.fract() == 0.0 { 0 } else { 2 }),
+            None => "–".into(),
+        };
+        let probe = Segment { text: Some(qt.clone()), klein: Some("Originaltempo".into()), ..Default::default() };
+        x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&probe));
+        let (d, resp, _) = ziehwert(ui, Id::unique("ae-tempo"), pos2(x, cy), "Originaltempo", &qt, &mut self.zieh_rest, 3.0);
+        if d != 0 {
+            let fein = ui.input(|i| i.modifiers.shift);
+            let q = a.quell_tempo.unwrap_or(tempo) + d as f64 * if fein { 0.1 } else { 1.0 };
+            a.quell_tempo = Some((q * 100.0).round().clamp(2000.0, 40000.0) / 100.0);
+        }
+        resp.on_hover_text("Ziehen: ändern (Umschalt fein), Doppelklick: auf Projekttempo setzen").double_clicked().then(|| a.quell_tempo = Some(tempo));
+        // Halbtöne
+        let ht = if a.halbtoene == 0.0 { "0".to_string() } else if a.halbtoene > 0.0 { format!("+{}", theme::zahl(a.halbtoene, 0)) } else { theme::zahl(a.halbtoene, 0) };
+        let probe = Segment { text: Some(ht.clone()), klein: Some("Halbtöne".into()), ..Default::default() };
+        x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&probe));
+        let (d, resp, _) = ziehwert(ui, Id::unique("ae-ht"), pos2(x, cy), "Halbtöne", &ht, &mut self.zieh_rest, 6.0);
+        if d != 0 {
+            a.halbtoene = (a.halbtoene + d as f64).clamp(-24.0, 24.0);
+            // Tonhöhe ändern geht nur mit Rubber Band („Tonal“)
+            if a.halbtoene != 0.0 {
+                a.modus = StretchModus::Tonal;
+            }
+        }
+        if resp.on_hover_text("Ziehen: Halbtöne, Doppelklick: 0").double_clicked() {
+            a.halbtoene = 0.0;
+        }
+        // Modus
+        let segs = [
+            Segment::text("Rhythmisch").an(a.modus == StretchModus::Rhythmisch).tipp("Signalsmith Stretch: Drums und Perkussives"),
+            Segment::text("Tonal").an(a.modus == StretchModus::Tonal).tipp("Rubber Band R3: Melodisches und jede Tonhöhenänderung"),
+        ];
+        x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, &segs);
+        let (rs, _) = malen::grp(ui, Id::unique("ae-modus"), pos2(x, cy), GrpArt::Klein, &segs);
+        if rs[0].clicked() {
+            a.modus = StretchModus::Rhythmisch;
+        }
+        if rs[1].clicked() {
+            a.modus = StretchModus::Tonal;
+        }
+        x -= 8.0;
+        pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(12.0), theme::T_3);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn zeichnen(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        p: &mut Projekt,
+        st: &Status,
+        clip_id: &str,
+        wellen: &mut Wellenformen,
+        sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
+        aktionen: &mut Vec<Aktion>,
+    ) {
+        let Some((si, ci)) = b::clip_finden(p, clip_id) else { return };
+        let t = p.taktart;
+        let tempo = p.tempo;
+        let pa = ui.painter().with_clip_rect(rect);
+        let lineal_r = Rect::from_min_size(rect.min, vec2(rect.width(), LINEAL_H));
+        let flaeche = Rect::from_min_max(pos2(rect.min.x, lineal_r.max.y), rect.max);
+        let c = p.spuren[si].clips[ci].clone();
+        let farbe = theme::spurfarbe(c.farbe.unwrap_or(p.spuren[si].farbe));
+        if self.angepasst_fuer.as_deref() != Some(clip_id) && flaeche.width() > 50.0 {
+            self.achse.px_pro_schlag = ((flaeche.width() - 40.0) as f64 / c.laenge.max(1.0)).clamp(2.0, 400.0);
+            self.achse.links = (c.position - 0.02 * c.laenge).max(0.0);
+            self.angepasst_fuer = Some(clip_id.to_string());
+        }
+        if let Some(m) = ui.ctx().pointer_hover_pos()
+            && rect.contains(m)
+            && ui.ui_contains_pointer()
+        {
+            let (scroll, zoom, mods) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers));
+            let anker = m.x - flaeche.min.x;
+            if zoom != 1.0 {
+                self.achse.zoomen(zoom as f64, anker);
+            } else if mods.ctrl || mods.command {
+                if scroll.y != 0.0 {
+                    self.achse.zoomen((scroll.y as f64 / 200.0).exp(), anker);
+                }
+            } else {
+                let dx = scroll.x + scroll.y;
+                self.achse.links = (self.achse.links - dx as f64 / self.achse.px_pro_schlag).max(0.0);
+            }
+        }
+        pa.rect_filled(flaeche, 0.0, theme::PANEL);
+        editor_raster(&pa.with_clip_rect(flaeche), flaeche, &self.achse, t);
+        let cr = Rect::from_min_max(
+            pos2(flaeche.min.x + self.achse.x(c.position), flaeche.min.y + 10.0),
+            pos2(flaeche.min.x + self.achse.x(c.position + c.laenge), flaeche.max.y - 10.0),
+        );
+        let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
+        let cp = pa.with_clip_rect(flaeche);
+        cp.rect_filled(cr, CornerRadius::same(3), koerper_f.gamma_multiply(0.75));
+        cp.rect_filled(Rect::from_min_size(cr.min, vec2(cr.width(), 2.0)), 0.0, kopf_f);
+        if let ClipInhalt::Audio(a) = &c.inhalt {
+            let pfad = || sample_pfad(&a.sample);
+            match wellen.holen(&a.sample.inhalt, pfad, ui.ctx()) {
+                Some(u) => {
+                    wellenform_zeichnen(&cp, cr, cr.intersect(flaeche), &c, a, &u, self.achse.px_pro_schlag, tempo, inhalt_f);
+                    // Sample-Länge und Dehnung als Text
+                    let faktor = a.zeitfaktor(tempo);
+                    let info = format!(
+                        "{} s · {} kHz · Dehnung {} %",
+                        theme::zahl(u.dauer_s(), 2),
+                        theme::zahl(u.abtastrate as f64 / 1000.0, 1),
+                        theme::zahl(faktor * 100.0, 1)
+                    );
+                    cp.text(pos2(flaeche.max.x - 12.0, flaeche.max.y - 4.0), Align2::RIGHT_BOTTOM, info, theme::schrift(11.0), theme::T_3);
+                }
+                None => {
+                    let text = wellen.fehler(&a.sample.inhalt).map(|e| format!("Wellenform fehlt: {e}")).unwrap_or_else(|| "Wellenform wird berechnet …".into());
+                    cp.text(cr.center(), Align2::CENTER_CENTER, text, theme::schrift(12.0), theme::T_2);
+                }
+            }
+        }
+        malen::hlinie(&cp, flaeche.min.x, flaeche.max.x, cr.center().y, Color32::from_white_alpha(18));
+        editor_lineal(&pa, lineal_r, &self.achse, t, Some((c.position, c.position + c.laenge, farbe)));
+        let px_ph = flaeche.min.x + self.achse.x(st.position);
+        if px_ph >= rect.min.x && px_ph <= rect.max.x {
+            malen::vstrich(&pa, px_ph, rect.min.y, rect.max.y, theme::T_HI);
+        }
+        let resp = ui.interact(rect, Id::unique("ae-flaeche"), Sense::click_and_drag());
+        if (resp.clicked() || resp.dragged())
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            aktionen.push(Aktion::Engine(Befehl::Springen(self.achse.schlag(m.x - flaeche.min.x).max(0.0))));
+        }
+    }
+}

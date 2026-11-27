@@ -1,0 +1,618 @@
+//! Kopfzeile nach Version F: Wortmarke, Projekt (Projektmenü), Abtastrate, Versionen und
+//! Sichern, Transport, LCD-Anzeige (Takt/Schlag/Teil/Tick, Zeit, Tempo, Taktart, Tonart),
+//! Cycle, Metronom, Ausgangsschutz, Master-Pegel mit LUFS, CPU.
+use crate::aktion::Aktion;
+use crate::malen::{self, GrpArt, Icon, Segment};
+use crate::raster;
+use crate::sitzung::Sitzung;
+use crate::tasten::{self, Taste};
+use crate::theme;
+use eframe::egui::{self, Align2, Color32, CornerRadius, Id, PopupCloseBehavior, Pos2, Rect, Sense, pos2, vec2};
+use osynth_engine::{Befehl, Schutz, Status};
+use osynth_modell::Taktart;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Feld {
+    Tempo,
+    Taktart,
+    Position,
+}
+
+/// Zustand der Kopfzeile zwischen den Bildern.
+#[derive(Default)]
+pub struct Kopf {
+    bearbeiten: Option<(Feld, String, bool)>,
+    zieh_rest: f32,
+    versionsname: String,
+    titel: Option<String>,
+}
+
+pub struct KopfDaten<'a> {
+    pub sitzung: &'a mut Sitzung,
+    pub status: &'a Status,
+    /// Engine nicht gestartet: Grund
+    pub engine_fehler: Option<&'a str>,
+    pub zuletzt: &'a [PathBuf],
+    pub aktionen: &'a mut Vec<Aktion>,
+    /// wie oft der Schutz in dieser Sitzung ausgelöst hat
+    pub schutz_zaehler: u32,
+}
+
+/// Tonarten für das Menü (Anzeige, keine Wirkung auf den Klang).
+const DUR: [&str; 12] = ["C", "Des", "D", "Es", "E", "F", "Fis", "G", "As", "A", "B", "H"];
+const MOLL: [&str; 12] = ["C", "Cis", "D", "Es", "E", "F", "Fis", "G", "Gis", "A", "B", "H"];
+
+fn tempo_text(t: f64) -> String {
+    if (t - t.round()).abs() < 1e-6 { format!("{}", t.round() as i64) } else { theme::zahl(t, 2).trim_end_matches('0').to_string() }
+}
+
+/// Zahl wie „128“ oder „128,5“ lesen.
+pub fn zahl_lesen(s: &str) -> Option<f64> {
+    s.trim().replace(',', ".").replace('−', "-").parse().ok()
+}
+
+/// „4/4“, „6/8“ lesen.
+pub fn taktart_lesen(s: &str) -> Option<Taktart> {
+    let (a, b) = s.trim().split_once('/')?;
+    let zaehler: u8 = a.trim().parse().ok()?;
+    let nenner: u8 = b.trim().parse().ok()?;
+    ((1..=32).contains(&zaehler) && matches!(nenner, 1 | 2 | 4 | 8 | 16 | 32)).then_some(Taktart { zaehler, nenner })
+}
+
+/// „17 3 2 120“ (oder mit Punkten) lesen; fehlende Teile = 1.
+pub fn position_lesen(s: &str, t: Taktart) -> Option<f64> {
+    let z: Vec<i64> = s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).filter_map(|x| x.parse().ok()).collect();
+    if z.is_empty() {
+        return None;
+    }
+    let g = |i: usize| z.get(i).copied().unwrap_or(1).max(1);
+    Some(raster::aus_takt_position(raster::TaktPosition { takt: g(0), schlag: g(1), teil: g(2), tick: g(3) }, t))
+}
+
+impl Kopf {
+    pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: KopfDaten) {
+        let p = ui.painter().with_clip_rect(rect);
+        let ppp = ui.ctx().pixels_per_point();
+        let cy = rect.center().y;
+        let id = Id::unique("kopf");
+
+        // ---------- links ----------
+        let mut x = rect.min.x + 20.0;
+        let r = malen::text_gesperrt(&p, pos2(x, cy), Align2::LEFT_CENTER, "OSYNTH", theme::schrift_bold(17.0), theme::T_HI, 2.5);
+        x = r.max.x + 6.0 + 12.0;
+
+        // Projekt (Projektmenü)
+        let titel = d.sitzung.projekt.titel.clone();
+        let tb = malen::textbreite(&p, &titel, theme::schrift_semibold(13.0));
+        let pr = Rect::from_min_size(pos2(x, cy - 12.0), vec2(tb + 5.0 + 13.0, 24.0));
+        let presp = ui.interact(pr, id.with("projekt"), Sense::click());
+        p.text(pos2(x, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(13.0), if presp.hovered() { Color32::WHITE } else { theme::T_HI });
+        malen::icon(&p, Icon::Chevron, pos2(x + tb + 5.0 + 6.5, cy), 13.0, theme::T_3);
+        self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen);
+        x = pr.max.x + 12.0;
+
+        let meta = if d.engine_fehler.is_some() {
+            "ohne Audio".to_string()
+        } else {
+            format!("{} kHz · Puffer {}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate % 1000 == 0 { 0 } else { 1 }), d.status.puffer)
+        };
+        let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &meta, theme::schrift(12.0), theme::T_3);
+        x = r.max.x + 6.0 + 12.0;
+
+        // Versionen und Sichern
+        let akt = d.sitzung.aktuelle_version();
+        let ungesichert = d.sitzung.ungespeichert();
+        let (vt, vk) = match &akt {
+            Some(v) => (format!("v{}", v.nummer), v.name.clone().unwrap_or_else(|| v.zusammenfassung.clone())),
+            None => ("Neu".to_string(), "noch nicht gesichert".to_string()),
+        };
+        let vk: String = if vk.chars().count() > 28 { vk.chars().take(27).chain(std::iter::once('…')).collect() } else { vk };
+        let segs = [
+            Segment { icon: Some(Icon::History), text: Some(vt), klein: Some(vk), chevron: true, ..Default::default() },
+            Segment { icon: Some(Icon::Save), text: Some("Sichern".into()), tipp: Some(format!("Version anlegen ({})", tasten::text(Taste::Sichern))), ..Default::default() },
+        ];
+        let (rs, grect) = malen::grp(ui, id.with("version"), pos2(x, cy), GrpArt::Normal, &segs);
+        if ungesichert {
+            // kleiner Punkt: es gibt Änderungen seit der letzten Version
+            p.circle_filled(pos2(rs[1].rect.max.x - 7.0, rs[1].rect.min.y + 7.0), 3.0, theme::AMBER);
+        }
+        if rs[1].clicked() {
+            d.aktionen.push(Aktion::Sichern(None));
+        }
+        self.versionsmenue(&rs[0], d.sitzung, d.aktionen);
+        let links_ende = grect.max.x + 12.0;
+
+        // ---------- rechts ----------
+        let rechts_ende = rect.max.x - 14.0;
+        let cpu = format!("CPU {} %", d.status.cpu.round() as i32);
+        let cpu_b = malen::textbreite(&p, &cpu, theme::schrift(12.0));
+        let mut rx = rechts_ende - cpu_b;
+        p.text(pos2(rx, cy), Align2::LEFT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
+        rx -= 16.0 + 140.0;
+        self.master_pegel(&p, pos2(rx, cy), d.status, ppp);
+        rx -= 16.0;
+        let rechts_anfang = self.schutz(ui, &p, rx, cy, d.status, d.engine_fehler, d.schutz_zaehler, d.aktionen) - 12.0;
+
+        // ---------- Mitte: Transport, LCD, Cycle/Metronom ----------
+        let projekt = &mut d.sitzung.projekt;
+        let st = d.status;
+        let tp1 = [
+            Segment::icon(Icon::Back).tipp(format!("Zum Anfang ({})", tasten::text(Taste::ZumAnfang))),
+            Segment::icon(Icon::Rew).tipp(format!("Einen Takt zurück ({})", tasten::text(Taste::TaktZurueck))),
+            Segment::icon(Icon::Fwd).tipp(format!("Einen Takt vor ({})", tasten::text(Taste::TaktVor))),
+        ];
+        let mut play = Segment::icon(Icon::Play).farbe(theme::GREEN).min_b(50.0).an(st.spielt && !st.nimmt_auf).tipp(format!("Abspielen ({})", tasten::text(Taste::PlayStop)));
+        play.icon_groesse = Some(17.0);
+        play.an_flaeche = Some((theme::CTL_HI, theme::GREEN));
+        let mut rec = Segment::icon(Icon::Rec).farbe(theme::RED).an(st.nimmt_auf).tipp(format!("Aufnahme ({})", tasten::text(Taste::Aufnahme)));
+        rec.an_flaeche = Some((theme::RED, theme::T_HI));
+        let tp2 = [Segment::icon(Icon::Stop).tipp("Stop".to_string()), play, rec];
+        let amber = Some((theme::AMBER, theme::AMBER_TEXT));
+        let tp3 = [
+            Segment { icon: Some(Icon::Loop), an: projekt.loop_bereich.an, an_flaeche: amber, tipp: Some(format!("Cycle ({})", tasten::text(Taste::Cycle))), ..Default::default() },
+            Segment { icon: Some(Icon::Metro), an: projekt.metronom.an, an_flaeche: amber, tipp: Some(format!("Metronom ({})", tasten::text(Taste::Metronom))), ..Default::default() },
+        ];
+        let b1 = malen::grp_breite(&p, GrpArt::Transport, &tp1);
+        let b2 = malen::grp_breite(&p, GrpArt::Transport, &tp2);
+        let b3 = malen::grp_breite(&p, GrpArt::Transport, &tp3);
+        let lcd = Lcd::messen(&p, projekt, st);
+        let gesamt = b1 + b2 + lcd.breite + b3 + 30.0;
+        let mut mx = ((links_ende + rechts_anfang) / 2.0 - gesamt / 2.0).max(links_ende);
+        let (r1, _) = malen::grp(ui, id.with("tp1"), pos2(mx, cy), GrpArt::Transport, &tp1);
+        mx += b1 + 10.0;
+        let (r2, _) = malen::grp(ui, id.with("tp2"), pos2(mx, cy), GrpArt::Transport, &tp2);
+        mx += b2 + 10.0;
+        self.lcd(ui, &p, &lcd, pos2(mx, cy), projekt, st, d.aktionen);
+        mx += lcd.breite + 10.0;
+        let (r3, _) = malen::grp(ui, id.with("tp3"), pos2(mx, cy), GrpArt::Transport, &tp3);
+
+        let takt = projekt.taktart.schlaege_pro_takt();
+        if r1[0].clicked() {
+            d.aktionen.push(Aktion::Engine(Befehl::Springen(0.0)));
+        }
+        if r1[1].clicked() {
+            d.aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).ceil() - 1.0).max(0.0) * takt)));
+        }
+        if r1[2].clicked() {
+            d.aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).floor() + 1.0) * takt)));
+        }
+        if r2[0].clicked() {
+            d.aktionen.push(Aktion::Engine(Befehl::Stop));
+        }
+        if r2[1].clicked() && !st.spielt {
+            d.aktionen.push(Aktion::Engine(Befehl::Abspielen));
+        }
+        if r2[2].clicked() {
+            d.aktionen.push(Aktion::Engine(if st.nimmt_auf { Befehl::Stop } else { Befehl::Aufnahme }));
+        }
+        if r3[0].clicked() {
+            projekt.loop_bereich.an = !projekt.loop_bereich.an;
+        }
+        if r3[1].clicked() {
+            projekt.metronom.an = !projekt.metronom.an;
+        }
+        let _ = ppp;
+    }
+
+    fn projektmenue(&mut self, resp: &egui::Response, titel: &mut String, zuletzt: &[PathBuf], aktionen: &mut Vec<Aktion>) {
+        egui::Popup::menu(resp)
+            .frame(malen::menue_rahmen())
+            .gap(6.0)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_min_width(280.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if malen::menue_eintrag(ui, "Neues Projekt …", &tasten::text(Taste::Neu), true).clicked() {
+                    aktionen.push(Aktion::NeuesProjekt);
+                    ui.close();
+                }
+                if malen::menue_eintrag(ui, "Öffnen …", &tasten::text(Taste::Oeffnen), true).clicked() {
+                    aktionen.push(Aktion::ProjektOeffnen);
+                    ui.close();
+                }
+                if !zuletzt.is_empty() {
+                    malen::menue_titel(ui, "Zuletzt");
+                    for z in zuletzt.iter().take(8) {
+                        let name = z.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        if malen::menue_eintrag(ui, &name, "", true).on_hover_text(z.display().to_string()).clicked() {
+                            aktionen.push(Aktion::ZuletztOeffnen(z.clone()));
+                            ui.close();
+                        }
+                    }
+                }
+                malen::menue_trenner(ui);
+                if malen::menue_eintrag(ui, "Audiodatei importieren …", &tasten::text(Taste::AudioImportieren), true).clicked() {
+                    aktionen.push(Aktion::AudioImportieren { spur: None, position: 0.0 });
+                    ui.close();
+                }
+                if malen::menue_eintrag(ui, "Als WAV exportieren …", &tasten::text(Taste::Export), true).clicked() {
+                    aktionen.push(Aktion::ExportDialog);
+                    ui.close();
+                }
+                malen::menue_trenner(ui);
+                malen::menue_titel(ui, "Projektname");
+                let t = self.titel.get_or_insert_with(|| titel.clone());
+                let r = ui.add(egui::TextEdit::singleline(t).font(theme::schrift(13.0)).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 5)));
+                if r.lost_focus() || r.changed() {
+                    let neu = t.trim();
+                    if !neu.is_empty() && neu != titel {
+                        *titel = neu.to_string();
+                    }
+                }
+                if r.lost_focus() {
+                    self.titel = None;
+                }
+            });
+    }
+
+    fn versionsmenue(&mut self, resp: &egui::Response, s: &mut Sitzung, aktionen: &mut Vec<Aktion>) {
+        egui::Popup::menu(resp)
+            .frame(malen::menue_rahmen())
+            .gap(6.0)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(380.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let aenderungen = if s.ungespeichert() { s.aenderungen() } else { Vec::new() };
+                if s.ungespeichert() {
+                    malen::menue_titel(ui, "Ungesichert");
+                    let liste = if aenderungen.is_empty() { vec!["Änderungen seit der letzten Version".to_string()] } else { aenderungen };
+                    for a in liste.iter().take(8) {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new(a).font(theme::schrift(12.0)).color(theme::T_2));
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.versionsname)
+                                .hint_text("Name der Version (optional)")
+                                .font(theme::schrift(13.0))
+                                .desired_width(250.0)
+                                .margin(egui::Margin::symmetric(8, 5)),
+                        );
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if malen::knopf(ui, "Sichern", true).clicked() || enter {
+                            let n = self.versionsname.trim().to_string();
+                            aktionen.push(Aktion::Sichern((!n.is_empty()).then_some(n)));
+                            self.versionsname.clear();
+                            ui.close();
+                        }
+                    });
+                    ui.add_space(4.0);
+                    malen::menue_trenner(ui);
+                }
+                malen::menue_titel(ui, "Versionen");
+                let versionen = s.versionen();
+                if versionen.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Noch keine Version. „Sichern“ legt die erste an.").font(theme::schrift(12.0)).color(theme::T_3));
+                    });
+                    ui.add_space(6.0);
+                }
+                let aktuell = s.aktuelle_version().map(|v| v.nummer);
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for v in versionen {
+                        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+                        let p = ui.painter();
+                        if r.hovered() {
+                            p.rect_filled(rect, CornerRadius::same(4), theme::CTL);
+                        }
+                        let titel = v.name.clone().unwrap_or_else(|| v.zusammenfassung.clone());
+                        p.text(pos2(rect.min.x + 8.0, rect.min.y + 14.0), Align2::LEFT_CENTER, format!("v{}", v.nummer), theme::schrift_semibold(13.0), theme::T_HI);
+                        malen::text_in(p, Rect::from_min_max(pos2(rect.min.x + 48.0, rect.min.y + 4.0), pos2(rect.max.x - 120.0, rect.min.y + 24.0)), &titel, theme::schrift_medium(13.0), theme::T);
+                        let unter = if v.name.is_some() { format!("{} · {}", v.zeit, v.zusammenfassung) } else { v.zeit.clone() };
+                        malen::text_in(p, Rect::from_min_max(pos2(rect.min.x + 48.0, rect.min.y + 24.0), pos2(rect.max.x - 8.0, rect.min.y + 40.0)), &unter, theme::schrift(11.5), theme::T_3);
+                        if Some(v.nummer) == aktuell {
+                            p.text(pos2(rect.max.x - 8.0, rect.min.y + 14.0), Align2::RIGHT_CENTER, "aktuell", theme::schrift(11.5), theme::T_3);
+                        } else if r.hovered() {
+                            let br = Rect::from_min_size(pos2(rect.max.x - 116.0, rect.min.y + 4.0), vec2(108.0, 22.0));
+                            p.rect_filled(br, CornerRadius::same(4), theme::CTL_HI);
+                            p.text(br.center(), Align2::CENTER_CENTER, "Wiederherstellen", theme::schrift_medium(12.0), theme::T_HI);
+                        }
+                        if r.clicked() && Some(v.nummer) != aktuell {
+                            aktionen.push(Aktion::VersionWiederherstellen(v.nummer));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+    }
+
+    fn master_pegel(&self, p: &egui::Painter, links: Pos2, st: &Status, ppp: f32) {
+        // zwei 4-px-Balken, harte Farbgrenzen bezogen auf die ganze Breite (wie F)
+        let spitze = st.pegel.iter().find(|(i, _)| i == "master").map(|(_, l)| l.spitze).unwrap_or([0.0; 2]);
+        let y0 = links.y - 12.0;
+        for (k, s) in spitze.iter().enumerate() {
+            let r = malen::px_rect(Rect::from_min_size(pos2(links.x, y0 + k as f32 * 7.0), vec2(140.0, 4.0)), ppp);
+            p.rect_filled(r, CornerRadius::same(1), theme::WELL);
+            let db = if *s > 0.0 { 20.0 * s.log10() } else { -100.0 };
+            let anteil = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+            let teile = [(0.0, 0.74, theme::GREEN), (0.74, 0.90, theme::YELLOW), (0.90, 1.0, theme::RED)];
+            for (a, b, c) in teile {
+                if anteil > a {
+                    let e = anteil.min(b);
+                    let fr = malen::px_rect(Rect::from_min_max(pos2(r.min.x + 140.0 * a, r.min.y), pos2(r.min.x + 140.0 * e, r.max.y)), ppp);
+                    p.rect_filled(fr, 0.0, c);
+                }
+            }
+        }
+        let ly = links.y + 8.5;
+        p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(11.0), theme::T_3);
+        let lufs = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
+        p.text(pos2(links.x + 140.0, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(11.0), theme::T_2);
+    }
+
+    /// Ausgangsschutz rechts oben. Liefert die linke Kante. Ausgelöst: rote Fläche mit Grund
+    /// und Knopf „Freigeben“ (unübersehbar).
+    #[allow(clippy::too_many_arguments)]
+    fn schutz(&self, ui: &mut egui::Ui, p: &egui::Painter, rechts: f32, cy: f32, st: &Status, engine_fehler: Option<&str>, zaehler: u32, aktionen: &mut Vec<Aktion>) -> f32 {
+        let id = Id::unique("kopf-schutz");
+        if let Schutz::Ausgeloest { grund } = &st.schutz {
+            let titel = "Ausgang stumm";
+            let knopf = "Freigeben";
+            let fb = malen::textbreite(p, knopf, theme::schrift_semibold(12.0)) + 20.0;
+            let gb = malen::textbreite(p, grund, theme::schrift(12.0)).min(260.0);
+            let tb = malen::textbreite(p, titel, theme::schrift_semibold(13.0));
+            let b = 10.0 + 16.0 + 8.0 + tb + 8.0 + gb + 12.0 + fb + 4.0;
+            let r = Rect::from_min_size(pos2(rechts - b, cy - 17.0), vec2(b, 34.0));
+            p.rect_filled(r, CornerRadius::same(theme::CTL_RADIUS as u8), theme::RED);
+            let mut x = r.min.x + 10.0;
+            malen::icon(p, Icon::Warnung, pos2(x + 8.0, cy), 16.0, Color32::WHITE);
+            x += 24.0;
+            p.text(pos2(x, cy), Align2::LEFT_CENTER, titel, theme::schrift_semibold(13.0), Color32::WHITE);
+            x += tb + 8.0;
+            malen::text_in(p, Rect::from_min_max(pos2(x, cy - 9.0), pos2(x + gb, cy + 9.0)), grund, theme::schrift(12.0), Color32::from_rgb(0xff, 0xe4, 0xe1));
+            let br = Rect::from_min_size(pos2(r.max.x - 4.0 - fb, cy - 13.0), vec2(fb, 26.0));
+            let resp = ui.interact(br, id.with("frei"), Sense::click()).on_hover_text("Ausgang wieder freigeben");
+            let bg = if resp.hovered() { Color32::from_rgb(0x8e, 0x22, 0x1b) } else { Color32::from_rgb(0xa8, 0x2c, 0x24) };
+            p.rect_filled(br, CornerRadius::same(4), bg);
+            p.text(br.center(), Align2::CENTER_CENTER, knopf, theme::schrift_semibold(12.0), Color32::WHITE);
+            if resp.clicked() {
+                aktionen.push(Aktion::Engine(Befehl::SchutzZuruecksetzen));
+            }
+            return r.min.x;
+        }
+        if let Some(f) = engine_fehler {
+            let t = "Kein Audio";
+            let tb = malen::textbreite(p, t, theme::schrift(13.0));
+            let x = rechts - tb - 24.0;
+            malen::icon(p, Icon::Warnung, pos2(x + 8.0, cy), 16.0, theme::AMBER);
+            p.text(pos2(x + 24.0, cy), Align2::LEFT_CENTER, t, theme::schrift(13.0), theme::T);
+            let r = Rect::from_min_max(pos2(x, cy - 12.0), pos2(rechts, cy + 12.0));
+            if ui.interact(r, id.with("fehler"), Sense::click()).on_hover_text(format!("{f}\nKlicken: erneut verbinden")).clicked() {
+                aktionen.push(Aktion::EngineNeuStarten);
+            }
+            return x;
+        }
+        let klein = "+6 dBFS";
+        let kb = malen::textbreite(p, klein, theme::schrift(12.0));
+        let tb = malen::textbreite(p, "Ausgangsschutz", theme::schrift(13.0));
+        let mut x = rechts - kb;
+        p.text(pos2(x, cy), Align2::LEFT_CENTER, klein, theme::schrift(12.0), theme::T_3);
+        x -= 8.0 + tb;
+        p.text(pos2(x, cy), Align2::LEFT_CENTER, "Ausgangsschutz", theme::schrift(13.0), theme::T);
+        x -= 8.0 + 16.0;
+        malen::icon(p, Icon::Shield, pos2(x + 8.0, cy), 16.0, theme::GREEN);
+        let r = Rect::from_min_max(pos2(x, cy - 12.0), pos2(rechts, cy + 12.0));
+        ui.interact(r, id.with("bereit"), Sense::hover())
+            .on_hover_text(format!("Schaltet bei Pegeln über +6 dBFS, NaN oder Inf sofort stumm.\nIn dieser Sitzung ausgelöst: {zaehler} ×"));
+        x
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn lcd(&mut self, ui: &mut egui::Ui, p: &egui::Painter, l: &Lcd, links: Pos2, projekt: &mut osynth_modell::Projekt, st: &Status, aktionen: &mut Vec<Aktion>) {
+        let ppp = p.pixels_per_point();
+        let r = malen::px_rect(Rect::from_min_size(pos2(links.x, links.y - 22.0), vec2(l.breite, 44.0)), ppp);
+        p.rect_filled(r, CornerRadius::same(theme::CTL_RADIUS as u8), theme::WELL);
+        let mut x = r.min.x;
+        for (bi, block) in l.bloecke.iter().enumerate() {
+            if bi > 0 {
+                malen::vstrich(p, x, r.min.y, r.max.y, theme::HAIR);
+            }
+            let mut cx = x + 16.0;
+            for (zi, z) in block.zellen.iter().enumerate() {
+                let mitte = cx + z.breite / 2.0;
+                let (nh, gr) = (z.groesse, z.groesse);
+                let hoehe = nh + 4.0 + 11.0;
+                let top = r.center().y - hoehe / 2.0;
+                let feld = match (bi, zi) {
+                    (0, _) => Some(Feld::Position),
+                    (2, 0) => Some(Feld::Tempo),
+                    (2, 1) => Some(Feld::Taktart),
+                    _ => None,
+                };
+                let zr = Rect::from_min_max(pos2(cx - 4.0, r.min.y), pos2(cx + z.breite + 4.0, r.max.y));
+                let bearbeitet = matches!(&self.bearbeiten, Some((f, _, _)) if Some(*f) == feld && (feld != Some(Feld::Position) || zi == 0));
+                if bearbeitet {
+                    let (f, puffer, neu) = self.bearbeiten.as_mut().unwrap();
+                    let f = *f;
+                    let breite = if f == Feld::Position { block.breite - 24.0 } else { z.breite + 24.0 };
+                    let er = Rect::from_min_size(pos2(if f == Feld::Position { x + 12.0 } else { mitte - breite / 2.0 }, top - 3.0), vec2(breite, nh + 6.0));
+                    p.rect_filled(er, CornerRadius::same(3), theme::CTL);
+                    let te = egui::TextEdit::singleline(puffer)
+                        .font(theme::schrift_medium(gr))
+                        .align(egui::Align2::CENTER_CENTER)
+                        .frame(egui::Frame::NONE)
+                        .text_color(theme::T_HI)
+                        .desired_width(breite);
+                    let resp = ui.put(er, te);
+                    if *neu {
+                        resp.request_focus();
+                        *neu = false;
+                    }
+                    let fertig = resp.lost_focus();
+                    let abbrechen = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if fertig {
+                        let text = puffer.clone();
+                        self.bearbeiten = None;
+                        if !abbrechen {
+                            match f {
+                                Feld::Tempo => {
+                                    if let Some(t) = zahl_lesen(&text) {
+                                        projekt.tempo = t.clamp(20.0, 400.0);
+                                    }
+                                }
+                                Feld::Taktart => {
+                                    if let Some(t) = taktart_lesen(&text) {
+                                        projekt.taktart = t;
+                                    }
+                                }
+                                Feld::Position => {
+                                    if let Some(b) = position_lesen(&text, projekt.taktart) {
+                                        aktionen.push(Aktion::Engine(Befehl::Springen(b)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if !(feld == Some(Feld::Position) && self.bearbeiten.as_ref().is_some_and(|b| b.0 == Feld::Position)) {
+                    p.text(pos2(mitte, top + nh / 2.0), Align2::CENTER_CENTER, &z.wert, theme::schrift_medium(gr), z.farbe);
+                }
+                malen::text_gesperrt(p, pos2(mitte, top + nh + 4.0 + 5.5), Align2::CENTER_CENTER, &z.etikett, theme::schrift_semibold(8.5), theme::T_3, 0.8);
+                // Bedienung
+                let zid = Id::unique(("lcd", bi, zi));
+                match (bi, zi) {
+                    (0, _) => {
+                        let resp = ui.interact(zr, zid, Sense::click()).on_hover_text("Doppelklick: Position eingeben");
+                        if resp.double_clicked() {
+                            let tp = raster::takt_position(st.position, projekt.taktart);
+                            self.bearbeiten = Some((Feld::Position, format!("{} {} {} {}", tp.takt, tp.schlag, tp.teil, tp.tick), true));
+                        }
+                    }
+                    (2, 0) | (2, 1) => {
+                        let resp = ui.interact(zr, zid, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+                        if resp.drag_started() {
+                            self.zieh_rest = 0.0;
+                        }
+                        if resp.dragged() {
+                            let fein = ui.input(|i| i.modifiers.shift);
+                            self.zieh_rest -= resp.drag_delta().y;
+                            let schritt = if zi == 0 { if fein { 10.0 } else { 3.0 } } else { 8.0 };
+                            while self.zieh_rest.abs() >= schritt {
+                                let s = self.zieh_rest.signum();
+                                self.zieh_rest -= s * schritt;
+                                if zi == 0 {
+                                    let d = if fein { 0.1 } else { 1.0 };
+                                    projekt.tempo = ((projekt.tempo + s as f64 * d) * 100.0).round().clamp(2000.0, 40000.0) / 100.0;
+                                } else {
+                                    projekt.taktart.zaehler = (projekt.taktart.zaehler as i32 + s as i32).clamp(1, 32) as u8;
+                                }
+                            }
+                        }
+                        if resp.double_clicked() {
+                            let t = if zi == 0 { tempo_text(projekt.tempo) } else { format!("{}/{}", projekt.taktart.zaehler, projekt.taktart.nenner) };
+                            self.bearbeiten = Some((if zi == 0 { Feld::Tempo } else { Feld::Taktart }, t, true));
+                        }
+                    }
+                    (2, 2) => {
+                        let resp = ui.interact(zr, zid, Sense::click());
+                        egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(6.0).show(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                            for moll in [false, true] {
+                                malen::menue_titel(ui, if moll { "Moll" } else { "Dur" });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.set_max_width(6.0 * 50.0);
+                                    for t in if moll { MOLL } else { DUR } {
+                                        let anzeige = format!("{t}-{}", if moll { "Moll" } else { "Dur" });
+                                        let (rr, rs) = ui.allocate_exact_size(vec2(48.0, 24.0), Sense::click());
+                                        let an = projekt.tonart.as_deref() == Some(anzeige.as_str());
+                                        if an || rs.hovered() {
+                                            ui.painter().rect_filled(rr, CornerRadius::same(3), if an { theme::CTL_HI } else { theme::CTL });
+                                        }
+                                        ui.painter().text(rr.center(), Align2::CENTER_CENTER, t, theme::schrift_medium(12.0), theme::T);
+                                        if rs.clicked() {
+                                            projekt.tonart = Some(anzeige);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            malen::menue_trenner(ui);
+                            if malen::menue_eintrag(ui, "Keine Tonart", "", true).clicked() {
+                                projekt.tonart = None;
+                                ui.close();
+                            }
+                        });
+                    }
+                    _ => {}
+                }
+                cx += z.breite + block.abstand;
+            }
+            x += block.breite;
+        }
+    }
+}
+
+
+struct Zelle {
+    wert: String,
+    etikett: String,
+    groesse: f32,
+    breite: f32,
+    farbe: Color32,
+}
+
+struct Block {
+    zellen: Vec<Zelle>,
+    abstand: f32,
+    breite: f32,
+}
+
+struct Lcd {
+    bloecke: Vec<Block>,
+    breite: f32,
+}
+
+impl Lcd {
+    fn messen(p: &egui::Painter, projekt: &osynth_modell::Projekt, st: &Status) -> Lcd {
+        let tp = raster::takt_position(st.position, projekt.taktart);
+        let zelle = |wert: String, etikett: &str, groesse: f32, min: f32, farbe: Color32| {
+            let wb = malen::textbreite(p, &wert, theme::schrift_medium(groesse));
+            let eb = malen::textbreite(p, &etikett.to_uppercase(), theme::schrift_semibold(8.5)) + 0.8 * etikett.len() as f32;
+            Zelle { wert, etikett: etikett.to_uppercase(), groesse, breite: wb.max(eb).max(min), farbe }
+        };
+        // feste Mindestbreiten, damit die Anzeige beim Abspielen nicht springt
+        let pos = vec![
+            zelle(tp.takt.to_string(), "Takt", 23.0, 28.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(23.0))), theme::T_HI),
+            zelle(tp.schlag.to_string(), "Schlag", 23.0, 28.0, theme::T_HI),
+            zelle(tp.teil.to_string(), "Teil", 23.0, 28.0, theme::T_HI),
+            zelle(tp.tick.to_string(), "Tick", 23.0, 42.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(23.0))), theme::T_HI),
+        ];
+        let zeit = vec![zelle(raster::zeit_text(projekt.sekunden(st.position)), "Zeit", 16.0, malen::textbreite(p, "0:00:00,000", theme::schrift_medium(16.0)), theme::T)];
+        let ton = vec![
+            zelle(tempo_text(projekt.tempo), "Tempo", 18.0, 0.0, theme::T_HI),
+            zelle(format!("{}/{}", projekt.taktart.zaehler, projekt.taktart.nenner), "Taktart", 18.0, 0.0, theme::T_HI),
+            zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", 18.0, 0.0, theme::T_HI),
+        ];
+        let mut bloecke = Vec::new();
+        for (zellen, abstand) in [(pos, 10.0), (zeit, 14.0), (ton, 20.0)] {
+            let inhalt: f32 = zellen.iter().map(|z| z.breite).sum::<f32>() + abstand * (zellen.len() - 1) as f32;
+            bloecke.push(Block { breite: inhalt + 32.0, zellen, abstand });
+        }
+        let breite = bloecke.iter().map(|b| b.breite).sum();
+        Lcd { bloecke, breite }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eingaben_lesen() {
+        assert_eq!(zahl_lesen("128,5"), Some(128.5));
+        assert_eq!(taktart_lesen(" 6/8 "), Some(Taktart { zaehler: 6, nenner: 8 }));
+        assert_eq!(taktart_lesen("5/3"), None);
+        let t = Taktart::default();
+        assert_eq!(position_lesen("17 3 2 120", t), Some(raster::aus_takt_position(raster::TaktPosition { takt: 17, schlag: 3, teil: 2, tick: 120 }, t)));
+        assert_eq!(position_lesen("5", t), Some(16.0));
+        assert_eq!(tempo_text(128.0), "128");
+        assert_eq!(tempo_text(127.5), "127,5");
+    }
+}

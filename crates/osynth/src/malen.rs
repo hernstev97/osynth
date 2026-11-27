@@ -3,7 +3,7 @@
 use crate::theme;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
-    Ui, Vec2, pos2, vec2,
+    Ui, pos2, vec2,
 };
 use std::f32::consts::PI;
 
@@ -599,3 +599,29 @@ pub fn knopf(ui: &mut Ui, text: &str, hervorgehoben: bool) -> Response {
     resp
 }
 
+
+/// Ecken eines Panels außen mit der Hintergrundfarbe abdecken (CSS `border-radius` mit
+/// `overflow:hidden`): egui schneidet nur rechteckig.
+pub fn ecken_runden(p: &Painter, rect: Rect, radius: f32, farbe: Color32) {
+    let n = 8;
+    for (ecke, mitte, a0) in [
+        (rect.left_top(), rect.left_top() + vec2(radius, radius), 180.0f32),
+        (rect.right_top(), rect.right_top() + vec2(-radius, radius), 270.0),
+        (rect.right_bottom(), rect.right_bottom() + vec2(-radius, -radius), 0.0),
+        (rect.left_bottom(), rect.left_bottom() + vec2(radius, -radius), 90.0),
+    ] {
+        let mut pts = vec![ecke];
+        for i in 0..=n {
+            let a = (a0 + 90.0 * i as f32 / n as f32).to_radians();
+            pts.push(mitte + vec2(a.cos(), a.sin()) * radius);
+        }
+        flaeche_fuellen(p, &pts, farbe);
+    }
+}
+
+/// Panel nach F zeichnen: Fläche, Inhalt (Closure, auf das Innere beschnitten), dann
+/// abgerundete Ecken und 1-px-Rand.
+pub fn panel_rand(p: &Painter, rect: Rect) {
+    ecken_runden(p, rect, theme::PANEL_RADIUS, theme::APP);
+    p.rect_stroke(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+}

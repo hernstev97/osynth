@@ -1,0 +1,898 @@
+//! Das Programm: Sitzung, Engine, Aufbau des Fensters nach Version F, Tastenkürzel,
+//! Aktionen, Dateidialoge, Drag & Drop, Undo, Meldungen.
+use crate::aktion::Aktion;
+use crate::arrangement::{ArrDaten, Arrangement};
+use crate::audioeditor::AudioEditor;
+use crate::bearbeiten as b;
+use crate::dnd::DndEreignis;
+use crate::export::ExportDialog;
+use crate::kopf::{Kopf, KopfDaten};
+use crate::leiste::{LISTE_B, Leiste};
+use crate::malen::{self, GrpArt, Icon, Segment};
+use crate::pianoroll::{Pianoroll, RollDaten};
+use crate::sitzung::Sitzung;
+use crate::tasten::{self, Taste};
+use crate::theme;
+use crate::verlauf::Verlauf;
+use crate::wellenform::Wellenformen;
+use crate::zustand::{Auswahl, UntenReiter};
+use eframe::egui::{self, Align2, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use osynth_engine::{Befehl, Engine, Ereignis, Konfig, Schutz, Status};
+use osynth_modell::{AudioClip, ClipInhalt, MidiClip, Projekt, SpurArt};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+/// Womit das Programm startet.
+pub enum Start {
+    /// letzte Sitzung oder neues Projekt
+    Normal,
+    /// Demo wie Version F
+    Demo,
+    /// Leistungsprobe: so viele Spuren und Clips je Spur
+    Gross(usize, usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Bereich {
+    Arrangement,
+    Unten,
+}
+
+enum Dialog {
+    Audio { pfade: Vec<PathBuf>, spur: Option<usize>, position: f64 },
+    Oeffnen(PathBuf),
+    Neu(PathBuf),
+}
+
+struct Meldung {
+    text: String,
+    fehler: bool,
+    seit: Instant,
+}
+
+pub struct App {
+    sitzung: Sitzung,
+    engine: Option<Engine>,
+    engine_fehler: Option<String>,
+    konfig: Konfig,
+    status: Status,
+    verlauf: Verlauf,
+    auswahl: Auswahl,
+    reiter: UntenReiter,
+    /// Höhe des unteren Bereichs je Reiter (Mixer, Geräte, Editor)
+    unten_h: [f32; 3],
+    unten_zu: bool,
+    fokus: Bereich,
+    kopf: Kopf,
+    leiste: Leiste,
+    arr: Arrangement,
+    roll: Pianoroll,
+    audio: AudioEditor,
+    wellen: Wellenformen,
+    export: ExportDialog,
+    meldungen: Vec<Meldung>,
+    dialog_tx: Sender<Dialog>,
+    dialog_rx: Receiver<Dialog>,
+    dnd_rx: Option<Receiver<DndEreignis>>,
+    dnd_pos: Option<Pos2>,
+    zuletzt: Vec<PathBuf>,
+    schutz_zaehler: u32,
+    titel: String,
+    demo: bool,
+    messen: Option<(Instant, u32, f32)>,
+}
+
+fn konfig_ordner() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config")).join("osynth")
+}
+
+fn zuletzt_laden() -> Vec<PathBuf> {
+    std::fs::read_to_string(konfig_ordner().join("zuletzt.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<PathBuf>>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn zuletzt_sichern(z: &[PathBuf]) {
+    let o = konfig_ordner();
+    if std::fs::create_dir_all(&o).is_ok() {
+        let _ = std::fs::write(o.join("zuletzt.json"), serde_json::to_string_pretty(z).unwrap_or_default());
+    }
+}
+
+/// Ordner für neue Projekte: ~/Musik/OSYNTH (bzw. ~/Music), „Unbenannt“, „Unbenannt 2“ …
+fn neuer_projektordner() -> PathBuf {
+    let heim = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()));
+    let musik = ["Musik", "Music"].iter().map(|m| heim.join(m)).find(|p| p.is_dir()).unwrap_or(heim);
+    let basis = musik.join("OSYNTH");
+    (1..)
+        .map(|n| if n == 1 { basis.join("Unbenannt") } else { basis.join(format!("Unbenannt {n}")) })
+        .find(|p| !p.exists())
+        .unwrap()
+}
+
+fn demo_ordner() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("osynth-demo")
+}
+
+impl App {
+    pub fn neu(cc: &eframe::CreationContext, start: Start) -> App {
+        theme::einrichten(&cc.egui_ctx);
+        let zuletzt = zuletzt_laden();
+        let mut meldungen = Vec::new();
+        let mut demo = false;
+        let sitzung = match start {
+            Start::Demo => {
+                demo = true;
+                crate::demo::sitzung(&demo_ordner()).unwrap_or_else(|e| {
+                    meldungen.push(Meldung { text: format!("Demo: {e}"), fehler: true, seit: Instant::now() });
+                    Sitzung::neu(&demo_ordner(), "Demo").expect("Sitzung")
+                })
+            }
+            Start::Gross(s, c) => {
+                demo = true;
+                let mut si = Sitzung::neu(&demo_ordner(), "Leistungsprobe").expect("Sitzung");
+                si.projekt = crate::demo::gross(s, c);
+                si
+            }
+            Start::Normal => zuletzt
+                .iter()
+                .find_map(|z| Sitzung::oeffnen(z).ok())
+                .unwrap_or_else(|| {
+                    let o = neuer_projektordner();
+                    Sitzung::neu(&o, "Unbenannt").unwrap_or_else(|e| {
+                        meldungen.push(Meldung { text: e, fehler: true, seit: Instant::now() });
+                        Sitzung::neu(&std::env::temp_dir().join("osynth-unbenannt"), "Unbenannt").expect("Sitzung")
+                    })
+                }),
+        };
+        // Demo: Ohren schützen – nicht verbinden, leise
+        let konfig = if demo { Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() } } else { Konfig::default() };
+        let (engine, engine_fehler) = match Engine::starten(konfig.clone(), sitzung.sample_quelle()) {
+            Ok(e) => (Some(e), None),
+            Err(e) => (None, Some(e)),
+        };
+        // Drag & Drop unter Wayland
+        use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
+        let dnd_rx = match cc.display_handle().map(|h| h.as_raw()) {
+            // SAFETY: der wl_display gehört eframe/winit und lebt so lange wie das Fenster
+            Ok(RawDisplayHandle::Wayland(w)) => match unsafe { crate::dnd::starten(w.display.as_ptr(), cc.egui_ctx.clone()) } {
+                Ok(rx) => Some(rx),
+                Err(e) => {
+                    eprintln!("osynth: Drag & Drop nicht verfügbar: {e}");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let (dialog_tx, dialog_rx) = channel();
+        let verlauf = Verlauf::neu(&sitzung.projekt);
+        let mut auswahl = Auswahl::default();
+        if demo {
+            // wie in F: Bass gewählt, „Bass Drop“ ausgewählt, Playhead bei 17 3 2 120
+            if let Some(s) = sitzung.projekt.spuren.iter().find(|s| s.name == "Bass") {
+                auswahl.spur = Some(s.id.clone());
+                if let Some(c) = s.clips.get(1) {
+                    auswahl.clips.push(c.id.clone());
+                }
+            }
+        }
+        let app = App {
+            sitzung,
+            engine,
+            engine_fehler,
+            konfig,
+            status: Status::default(),
+            verlauf,
+            auswahl,
+            reiter: UntenReiter::Mixer,
+            unten_h: [theme::UNTEN_H, theme::UNTEN_KETTE_H, theme::UNTEN_KETTE_H + 40.0],
+            unten_zu: false,
+            fokus: Bereich::Arrangement,
+            kopf: Kopf::default(),
+            leiste: Leiste::default(),
+            arr: Arrangement::default(),
+            roll: Pianoroll::default(),
+            audio: AudioEditor::default(),
+            wellen: Wellenformen::default(),
+            export: ExportDialog::default(),
+            meldungen,
+            dialog_tx,
+            dialog_rx,
+            dnd_rx,
+            dnd_pos: None,
+            zuletzt,
+            schutz_zaehler: 0,
+            titel: String::new(),
+            demo,
+            messen: std::env::var_os("OSYNTH_FPS").map(|_| (Instant::now(), 0, 0.0)),
+        };
+        if demo && let Some(e) = &app.engine {
+            let pos = crate::raster::aus_takt_position(crate::raster::TaktPosition { takt: 17, schlag: 3, teil: 2, tick: 120 }, app.sitzung.projekt.taktart);
+            e.projekt(&app.sitzung.projekt);
+            e.befehl(Befehl::Springen(pos));
+        }
+        app
+    }
+
+    fn melden(&mut self, text: impl Into<String>, fehler: bool) {
+        self.meldungen.push(Meldung { text: text.into(), fehler, seit: Instant::now() });
+    }
+
+    fn befehl(&self, b: Befehl) {
+        if let Some(e) = &self.engine {
+            e.befehl(b);
+        }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Eingänge: Engine-Ereignisse, Dialoge, Drag & Drop
+    // -------------------------------------------------------------------------------------
+
+    fn ereignisse(&mut self) {
+        let Some(e) = &self.engine else { return };
+        for ev in e.ereignisse() {
+            match ev {
+                Ereignis::AudioAufgenommen { spur_id, datei, position } => {
+                    if let Some(i) = self.sitzung.projekt.spuren.iter().position(|s| s.id == spur_id) {
+                        self.dateien_einfuegen(vec![datei], Some(i), position, false);
+                    }
+                }
+                Ereignis::MidiAufgenommen { spur_id, noten, position } => {
+                    let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
+                    if let Some(s) = self.sitzung.projekt.spur_mut(&spur_id) {
+                        let ende = noten.iter().map(|n| n.start + n.laenge).fold(takt, f64::max);
+                        let name = format!("{} Aufnahme", s.name);
+                        s.clip_hinzufuegen(&name, position, (ende / takt).ceil() * takt, ClipInhalt::Midi(MidiClip { noten }));
+                    }
+                }
+                Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
+                    let p = &mut self.sitzung.projekt;
+                    let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
+                    for k in kanaele {
+                        for g in k.geraete.iter_mut().filter(|g| g.id == plugin_id) {
+                            match g.parameter.iter_mut().find(|x| x.id == param_id) {
+                                Some(x) => x.wert = wert,
+                                None => g.parameter.push(osynth_modell::Parameter { id: param_id, name: String::new(), wert }),
+                            }
+                        }
+                    }
+                }
+                Ereignis::PluginZustand { plugin_id, zustand } => {
+                    if let Err(e) = self.sitzung.zustand_ablegen(&plugin_id, &zustand) {
+                        self.melden(format!("Plugin-Zustand: {e}"), true);
+                    }
+                }
+                Ereignis::SchutzAusgeloest { grund } => {
+                    self.schutz_zaehler += 1;
+                    self.melden(format!("Ausgangsschutz: {grund}"), true);
+                }
+                Ereignis::PluginAbgestuerzt { name, .. } => self.melden(format!("{name} ist abgestürzt und startet neu. Die Spur spielt ohne das Plugin weiter."), true),
+                Ereignis::PluginNeuGestartet { name, ms, .. } => self.melden(format!("{name} läuft wieder ({ms} ms)"), false),
+                Ereignis::Fehler(e) => self.melden(e, true),
+            }
+        }
+    }
+
+    fn dialoge(&mut self) {
+        while let Ok(d) = self.dialog_rx.try_recv() {
+            match d {
+                Dialog::Audio { pfade, spur, position } => self.dateien_einfuegen(pfade, spur, position, true),
+                Dialog::Oeffnen(p) => self.projekt_wechseln(Sitzung::oeffnen(&p), Some(p)),
+                Dialog::Neu(p) => {
+                    let titel = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Unbenannt".into());
+                    self.projekt_wechseln(Sitzung::neu(&p, &titel), Some(p))
+                }
+            }
+        }
+    }
+
+    fn dnd(&mut self) {
+        let Some(rx) = &self.dnd_rx else { return };
+        let ereignisse: Vec<DndEreignis> = rx.try_iter().collect();
+        for e in ereignisse {
+            match e {
+                DndEreignis::Ueber(p) => self.dnd_pos = Some(p),
+                DndEreignis::Weg => self.dnd_pos = None,
+                DndEreignis::Abgelegt(pfade, pos) => {
+                    self.dnd_pos = None;
+                    match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
+                        Some((spur, schlag)) => self.dateien_einfuegen(pfade, spur, schlag, true),
+                        None => self.dateien_einfuegen(pfade, None, self.status.position, true),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Dateidialog in einem eigenen Thread (xdg-desktop-portal), Ergebnis über den Kanal.
+    fn dialog_starten(&self, f: impl FnOnce() -> Option<Dialog> + Send + 'static, ctx: &egui::Context) {
+        let tx = self.dialog_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if let Some(d) = f() {
+                let _ = tx.send(d);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Projekt- und Dateiaktionen
+    // -------------------------------------------------------------------------------------
+
+    fn projekt_wechseln(&mut self, s: Result<Sitzung, String>, ordner: Option<PathBuf>) {
+        let neu = match s {
+            Ok(s) => s,
+            Err(e) => return self.melden(e, true),
+        };
+        // ungesicherte Änderungen als Version behalten, nichts geht verloren
+        if !self.demo && self.sitzung.ungespeichert() {
+            match self.sitzung.speichern(None) {
+                Ok(Some(n)) => self.melden(format!("Änderungen in „{}“ als v{n} gesichert", self.sitzung.projekt.titel), false),
+                Ok(None) => {}
+                Err(e) => return self.melden(format!("Nicht gewechselt, Sichern fehlgeschlagen: {e}"), true),
+            }
+        }
+        self.befehl(Befehl::Stop);
+        self.sitzung = neu;
+        self.verlauf.zuruecksetzen(&self.sitzung.projekt);
+        self.auswahl = Auswahl::default();
+        self.arr = Arrangement::default();
+        self.roll = Pianoroll::default();
+        self.audio = AudioEditor::default();
+        self.demo = false;
+        // Engine mit der Sample-Quelle des neuen Projekts
+        self.engine = None;
+        self.engine_starten();
+        if let Some(o) = ordner {
+            self.zuletzt.retain(|z| z != &o);
+            self.zuletzt.insert(0, o);
+            self.zuletzt.truncate(10);
+            zuletzt_sichern(&self.zuletzt);
+        }
+    }
+
+    fn engine_starten(&mut self) {
+        match Engine::starten(self.konfig.clone(), self.sitzung.sample_quelle()) {
+            Ok(e) => {
+                self.engine = Some(e);
+                self.engine_fehler = None;
+            }
+            Err(e) => {
+                self.engine_fehler = Some(e.clone());
+                self.melden(format!("Audio-Engine startet nicht, weiter ohne Ton: {e}"), true);
+            }
+        }
+    }
+
+    /// Audiodateien als Clips einfügen. `spur` = Ziel (Audiospur), sonst neue Spur.
+    /// Tempo- und Modus-Vorschlag des Imports werden übernommen.
+    fn dateien_einfuegen(&mut self, pfade: Vec<PathBuf>, spur: Option<usize>, position: f64, vorschlag: bool) {
+        let mut pos = position;
+        let mut ziel = spur.filter(|&i| self.sitzung.projekt.spuren.get(i).is_some_and(|s| s.art == SpurArt::Audio));
+        let leer = self.sitzung.projekt.spuren.iter().all(|s| s.clips.is_empty());
+        for pfad in pfade {
+            let info = match self.sitzung.sample_importieren(&pfad) {
+                Ok(i) => i,
+                Err(e) => {
+                    self.melden(format!("Import: {e}"), true);
+                    continue;
+                }
+            };
+            let name = pfad.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| info.sample.datei.clone());
+            let p = &mut self.sitzung.projekt;
+            if vorschlag && leer && let Some(t) = info.tempo_vorschlag {
+                // Logic fragt beim ersten Import, ob das Projekt das Tempo übernimmt
+                p.tempo = t;
+                self.meldungen.push(Meldung { text: format!("Projekttempo aus „{name}“ übernommen: {}", theme::zahl(t, 0)), fehler: false, seit: Instant::now() });
+            }
+            let p = &mut self.sitzung.projekt;
+            let si = match ziel {
+                Some(i) => i,
+                None => {
+                    p.spur_hinzufuegen(&name, SpurArt::Audio);
+                    p.spuren.len() - 1
+                }
+            };
+            ziel = Some(si);
+            let mut a = AudioClip::neu(info.sample.clone());
+            if vorschlag {
+                a.quell_tempo = info.tempo_vorschlag;
+                a.modus = info.modus_vorschlag;
+            }
+            a.folgt_tempo = a.quell_tempo.is_some();
+            let laenge = b::audio_laenge(&a, info.dauer_s, p.tempo);
+            let id = p.spuren[si].clip_hinzufuegen(&name, pos, laenge, ClipInhalt::Audio(a)).id.clone();
+            self.auswahl.clips = vec![id];
+            self.auswahl.spur = Some(p.spuren[si].id.clone());
+            pos += laenge;
+        }
+    }
+
+    fn sample_einfuegen(&mut self, sample: osynth_modell::SampleVerweis, spur: usize, position: f64) {
+        let p = &mut self.sitzung.projekt;
+        // Einstellungen eines vorhandenen Clips mit demselben Sample übernehmen
+        let vorbild = p.spuren.iter().flat_map(|s| s.clips.iter()).find_map(|c| match &c.inhalt {
+            ClipInhalt::Audio(a) if a.sample.inhalt == sample.inhalt => Some(a.clone()),
+            _ => None,
+        });
+        let mut a = AudioClip::neu(sample.clone());
+        if let Some(v) = vorbild {
+            a.quell_tempo = v.quell_tempo;
+            a.folgt_tempo = v.folgt_tempo;
+            a.modus = v.modus;
+        }
+        let dauer = hound::WavReader::open(self.sitzung.sample_pfad(&sample)).map(|r| r.duration() as f64 / r.spec().sample_rate as f64).unwrap_or(4.0);
+        let p = &mut self.sitzung.projekt;
+        let laenge = b::audio_laenge(&a, dauer, p.tempo);
+        let name = Path::new(&sample.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if let Some(s) = p.spuren.get_mut(spur) {
+            let id = s.clip_hinzufuegen(&name, position, laenge, ClipInhalt::Audio(a)).id.clone();
+            self.auswahl.clips = vec![id];
+            self.auswahl.spur = Some(s.id.clone());
+        }
+    }
+
+    fn plugin_einfuegen(&mut self, spur: usize, info: osynth_plugin_host::PluginInfo) {
+        let Some(s) = self.sitzung.projekt.spuren.get_mut(spur) else { return };
+        if info.instrument && s.art == SpurArt::Audio {
+            return self.melden(format!("{} ist ein Instrument und passt nur auf eine MIDI-Spur", info.name), true);
+        }
+        let k = &mut s.kanal;
+        let mut g = {
+            let g = k.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
+            g.instrument = info.instrument;
+            g.hersteller = info.hersteller.clone();
+            g.clone()
+        };
+        k.geraete.pop();
+        if info.instrument {
+            // ein Instrument pro Spur, vorne in der Kette (wie Logic)
+            k.geraete.retain(|x| !x.instrument);
+            g.instrument = true;
+            k.geraete.insert(0, g);
+        } else {
+            k.geraete.push(g);
+        }
+        let name = s.name.clone();
+        self.auswahl.spur = Some(s.id.clone());
+        self.melden(format!("{} auf „{name}“", info.name), false);
+    }
+
+    fn aktion(&mut self, a: Aktion, ctx: &egui::Context) {
+        match a {
+            Aktion::Engine(b) => self.befehl(b),
+            Aktion::Sichern(name) => match self.sitzung.speichern(name.as_deref()) {
+                Ok(Some(n)) => self.melden(format!("v{n} gesichert"), false),
+                Ok(None) => self.melden("Nichts geändert seit der letzten Version", false),
+                Err(e) => self.melden(format!("Sichern fehlgeschlagen: {e}"), true),
+            },
+            Aktion::VersionWiederherstellen(n) => {
+                if self.sitzung.ungespeichert()
+                    && let Err(e) = self.sitzung.speichern(None)
+                {
+                    return self.melden(format!("Sichern vor dem Wiederherstellen fehlgeschlagen: {e}"), true);
+                }
+                match self.sitzung.wiederherstellen(n) {
+                    Ok(()) => {
+                        self.verlauf.zuruecksetzen(&self.sitzung.projekt);
+                        self.auswahl_bereinigen();
+                        self.melden(format!("v{n} wiederhergestellt"), false);
+                    }
+                    Err(e) => self.melden(e, true),
+                }
+            }
+            Aktion::NeuesProjekt => {
+                let start = neuer_projektordner();
+                self.dialog_starten(
+                    move || {
+                        let mut d = rfd::FileDialog::new().set_title("Neues Projekt").set_file_name(start.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                        if let Some(p) = start.parent().filter(|p| p.exists()) {
+                            d = d.set_directory(p);
+                        }
+                        d.save_file().map(Dialog::Neu)
+                    },
+                    ctx,
+                );
+            }
+            Aktion::ProjektOeffnen => self.dialog_starten(|| rfd::FileDialog::new().set_title("Projekt öffnen").pick_folder().map(Dialog::Oeffnen), ctx),
+            Aktion::ZuletztOeffnen(p) => self.projekt_wechseln(Sitzung::oeffnen(&p), Some(p)),
+            Aktion::ExportDialog => self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner()),
+            Aktion::AudioImportieren { spur, position } => {
+                let spur = spur.or_else(|| self.auswahl.spur.as_deref().and_then(|id| self.sitzung.projekt.spuren.iter().position(|s| s.id == id)));
+                self.dialog_starten(
+                    move || {
+                        rfd::FileDialog::new()
+                            .set_title("Audiodatei importieren")
+                            .add_filter("Audio", &["wav", "wave", "aif", "aiff", "flac", "mp3", "ogg"])
+                            .pick_files()
+                            .map(|pfade| Dialog::Audio { pfade, spur, position })
+                    },
+                    ctx,
+                );
+            }
+            Aktion::DateienEinfuegen { pfade, spur, position } => self.dateien_einfuegen(pfade, spur, position, true),
+            Aktion::SampleEinfuegen { sample, spur, position } => self.sample_einfuegen(sample, spur, position),
+            Aktion::PluginEinfuegen { spur, plugin } => self.plugin_einfuegen(spur, plugin),
+            Aktion::EditorOeffnen(id) => {
+                if let Some((si, _)) = b::clip_finden(&self.sitzung.projekt, &id) {
+                    self.auswahl.spur = Some(self.sitzung.projekt.spuren[si].id.clone());
+                }
+                self.auswahl.clips = vec![id.clone()];
+                self.roll.oeffnen(&id);
+                self.reiter = UntenReiter::Editor;
+                self.unten_zu = false;
+                self.fokus = Bereich::Unten;
+            }
+            Aktion::Reiter(r) => self.reiter = r,
+            Aktion::Meldung(t) => self.melden(t, false),
+            Aktion::Fehler(t) => self.melden(t, true),
+            Aktion::Rueckgaengig => {
+                if self.verlauf.zurueck(&mut self.sitzung.projekt) {
+                    self.auswahl_bereinigen();
+                }
+            }
+            Aktion::Wiederholen => {
+                if self.verlauf.vor(&mut self.sitzung.projekt) {
+                    self.auswahl_bereinigen();
+                }
+            }
+            Aktion::EngineNeuStarten => self.engine_starten(),
+        }
+    }
+
+    fn auswahl_bereinigen(&mut self) {
+        let p = &self.sitzung.projekt;
+        self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
+        if self.auswahl.spur.as_deref().is_some_and(|id| p.spur(id).is_none()) {
+            self.auswahl.spur = None;
+        }
+        if self.roll.clip.as_deref().is_some_and(|id| b::clip(p, id).is_none()) {
+            self.roll.clip = None;
+        }
+        if let Some(id) = &self.roll.clip
+            && let Some(ClipInhalt::Midi(m)) = b::clip(p, id).map(|c| &c.inhalt)
+        {
+            self.roll.auswahl.retain(|&i| i < m.noten.len());
+        }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Tastenkürzel
+    // -------------------------------------------------------------------------------------
+
+    fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
+        for t in tasten::abholen(ctx) {
+            let st = &self.status;
+            let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
+            match t {
+                Taste::PlayStop => aktionen.push(Aktion::Engine(if st.spielt { Befehl::Stop } else { Befehl::Abspielen })),
+                Taste::Aufnahme => aktionen.push(Aktion::Engine(if st.nimmt_auf { Befehl::Stop } else { Befehl::Aufnahme })),
+                Taste::Cycle => self.sitzung.projekt.loop_bereich.an = !self.sitzung.projekt.loop_bereich.an,
+                Taste::Metronom => self.sitzung.projekt.metronom.an = !self.sitzung.projekt.metronom.an,
+                Taste::ZumAnfang => aktionen.push(Aktion::Engine(Befehl::Springen(0.0))),
+                Taste::TaktZurueck => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).ceil() - 1.0).max(0.0) * takt))),
+                Taste::TaktVor => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).floor() + 1.0) * takt))),
+                Taste::Sichern => aktionen.push(Aktion::Sichern(None)),
+                Taste::Rueckgaengig => aktionen.push(Aktion::Rueckgaengig),
+                Taste::Wiederholen => aktionen.push(Aktion::Wiederholen),
+                Taste::Export => aktionen.push(Aktion::ExportDialog),
+                Taste::AudioImportieren => aktionen.push(Aktion::AudioImportieren { spur: None, position: st.position }),
+                Taste::Oeffnen => aktionen.push(Aktion::ProjektOeffnen),
+                Taste::Neu => aktionen.push(Aktion::NeuesProjekt),
+                Taste::Mixer | Taste::Pianoroll => {
+                    let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
+                    // wie Logic: X bzw. P blendet ein und aus
+                    if self.reiter == r && !self.unten_zu {
+                        self.unten_zu = true;
+                    } else {
+                        self.reiter = r;
+                        self.unten_zu = false;
+                        if r == UntenReiter::Editor && self.roll.clip.is_none()
+                            && let Some(id) = self.auswahl.clips.first().cloned()
+                        {
+                            self.roll.oeffnen(&id);
+                        }
+                    }
+                }
+                andere => {
+                    let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
+                    let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
+                    if editor && midi {
+                        self.roll.taste(andere, &mut self.sitzung.projekt, st.position);
+                    } else if andere == Taste::Abbrechen {
+                        self.auswahl.clips.clear();
+                    } else {
+                        let pos = st.position;
+                        self.arr.taste(andere, &mut self.sitzung.projekt, &mut self.auswahl, pos);
+                    }
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Unterer Bereich: Reiter Mixer · Geräte · Editor
+    // -------------------------------------------------------------------------------------
+
+    fn unten(&mut self, ui: &mut egui::Ui, rect: Rect, aktionen: &mut Vec<Aktion>) {
+        let p = ui.painter().with_clip_rect(rect);
+        p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
+        let innen = rect.shrink(1.0);
+        let kopf = Rect::from_min_size(innen.min, vec2(innen.width(), 40.0));
+        p.rect_filled(kopf, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, theme::HEAD);
+        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::LINE);
+        let cy = kopf.center().y;
+        let reiter = [UntenReiter::Mixer, UntenReiter::Geraete, UntenReiter::Editor];
+        let segs: Vec<Segment> = ["Mixer", "Geräte", "Editor"]
+            .iter()
+            .zip(reiter)
+            .map(|(n, r)| {
+                let k = match r {
+                    UntenReiter::Mixer => format!("Mixer ({})", tasten::text(Taste::Mixer)),
+                    UntenReiter::Editor => format!("Editor ({})", tasten::text(Taste::Pianoroll)),
+                    UntenReiter::Geraete => "Geräte-Kette der gewählten Spur".into(),
+                };
+                Segment::text(*n).an(self.reiter == r && !self.unten_zu).tipp(k)
+            })
+            .collect();
+        let (rs, gr) = malen::grp(ui, Id::unique("unten-reiter"), pos2(kopf.min.x + 10.0, cy), GrpArt::Klein, &segs);
+        for (i, r) in reiter.into_iter().enumerate() {
+            if rs[i].clicked() {
+                if self.reiter == r && !self.unten_zu {
+                    self.unten_zu = true;
+                } else {
+                    self.reiter = r;
+                    self.unten_zu = false;
+                    if r == UntenReiter::Editor && self.roll.clip.is_none()
+                        && let Some(id) = self.auswahl.clips.first().cloned()
+                    {
+                        self.roll.oeffnen(&id);
+                    }
+                }
+            }
+        }
+        let info_x = gr.max.x + 12.0;
+        let info_r = Rect::from_min_max(pos2(info_x, kopf.min.y), pos2(kopf.max.x - 10.0, kopf.max.y));
+        let projekt = &mut self.sitzung.projekt;
+        match self.reiter {
+            UntenReiter::Mixer => {
+                let n = projekt.spuren.len();
+                let busse = projekt.busse.len();
+                let t = format!("{n} {} · {busse} {} · Master", if n == 1 { "Kanal" } else { "Kanäle" }, if busse == 1 { "Bus" } else { "Busse" });
+                p.text(pos2(info_x, cy), Align2::LEFT_CENTER, t, theme::schrift(13.0), theme::T_2);
+                let seg = Segment { icon: Some(Icon::Plus), text: Some("Bus".into()), tipp: Some("Bus hinzufügen".into()), ..Default::default() };
+                let b_ = malen::grp_breite(&p, GrpArt::Klein, std::slice::from_ref(&seg));
+                let (rs, _) = malen::grp(ui, Id::unique("unten-bus"), pos2(kopf.max.x - 10.0 - b_, cy), GrpArt::Klein, &[seg]);
+                if rs[0].clicked() {
+                    let n = projekt.busse.len() + 1;
+                    projekt.bus_hinzufuegen(&format!("Bus {n}"));
+                }
+            }
+            UntenReiter::Geraete => {
+                if let Some(s) = self.auswahl.spur.as_deref().and_then(|id| projekt.spur(id)) {
+                    let nb = malen::textbreite(&p, &s.name, theme::schrift_semibold(13.0));
+                    p.text(pos2(info_x, cy), Align2::LEFT_CENTER, &s.name, theme::schrift_semibold(13.0), theme::T_HI);
+                    let n = s.kanal.geraete.len();
+                    p.text(pos2(info_x + nb, cy), Align2::LEFT_CENTER, format!(" · {n} {}", if n == 1 { "Gerät" } else { "Geräte" }), theme::schrift(13.0), theme::T_2);
+                }
+            }
+            UntenReiter::Editor => {
+                let audio = self.roll.clip.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
+                if audio {
+                    let id = self.roll.clip.clone().unwrap();
+                    self.audio.kopfleiste(ui, info_r, projekt, &id);
+                } else {
+                    self.roll.kopfleiste(ui, info_r, projekt);
+                }
+            }
+        }
+
+        let inhalt = Rect::from_min_max(pos2(innen.min.x, kopf.max.y), innen.max);
+        if !self.unten_zu && inhalt.height() > 4.0 {
+            let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).id_salt(("unten", self.reiter as u8)));
+            kind.set_clip_rect(inhalt.intersect(ui.clip_rect()));
+            let projekt = &mut self.sitzung.projekt;
+            match (self.reiter, &self.engine) {
+                (UntenReiter::Editor, _) => {
+                    let id = self.roll.clip.clone();
+                    let audio = id.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
+                    if audio {
+                        let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
+                        let sitzung = &self.sitzung;
+                        let pfad = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
+                        self.audio.zeichnen(&mut kind, inhalt, &mut projekt, &self.status, id.as_deref().unwrap(), &mut self.wellen, &pfad, aktionen);
+                        self.sitzung.projekt = projekt;
+                    } else {
+                        self.roll.zeichnen(&mut kind, inhalt, RollDaten { projekt, status: &self.status, aktionen });
+                    }
+                }
+                (UntenReiter::Mixer, Some(e)) => crate::mixer::mixer(&mut kind, projekt, &self.status, e, &mut self.auswahl),
+                (UntenReiter::Geraete, Some(e)) => crate::geraete::geraete(&mut kind, projekt, &self.status, e, &mut self.auswahl),
+                (_, None) => {
+                    p.text(inhalt.center(), Align2::CENTER_CENTER, "Ohne Audio-Engine nicht verfügbar", theme::schrift(13.0), theme::T_3);
+                }
+            }
+        }
+        malen::panel_rand(&p, rect);
+    }
+
+    fn meldungen_zeichnen(&mut self, ui: &egui::Ui, unten_rechts: Pos2) {
+        self.meldungen.retain(|m| m.seit.elapsed() < Duration::from_secs(if m.fehler { 10 } else { 4 }));
+        let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("meldungen")));
+        let mut y = unten_rechts.y;
+        let mut weg = None;
+        for (i, m) in self.meldungen.iter().enumerate().rev().take(4) {
+            let font = theme::schrift(12.5);
+            let g = p.layout(m.text.clone(), font, theme::T, 420.0);
+            let r = Rect::from_min_size(pos2(unten_rechts.x - g.size().x - 28.0, y - g.size().y - 18.0), g.size() + vec2(28.0, 18.0));
+            p.rect_filled(r, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::HEAD);
+            p.rect_stroke(r, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+            p.rect_filled(Rect::from_min_size(r.min + vec2(1.0, 1.0), vec2(3.0, r.height() - 2.0)), CornerRadius { nw: 5, sw: 5, ne: 0, se: 0 }, if m.fehler { theme::RED } else { theme::GREEN });
+            p.galley(r.min + vec2(16.0, 9.0), g, theme::T);
+            if ui.ctx().input(|inp| inp.pointer.primary_clicked() && inp.pointer.interact_pos().is_some_and(|q| r.contains(q))) {
+                weg = Some(i);
+            }
+            y = r.min.y - 8.0;
+        }
+        if let Some(i) = weg {
+            self.meldungen.remove(i);
+        }
+        if !self.meldungen.is_empty() {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    fn fenstertitel(&mut self, ctx: &egui::Context) {
+        let t = format!("{}{} – OSYNTH", self.sitzung.projekt.titel, if self.sitzung.ungespeichert() { " •" } else { "" });
+        if t != self.titel {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
+            self.titel = t;
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let t0 = Instant::now();
+        let ctx = ui.ctx().clone();
+        let mut aktionen = Vec::new();
+
+        // Eingänge
+        self.dialoge();
+        self.dnd();
+        self.ereignisse();
+        if self.wellen.abholen() {
+            ctx.request_repaint();
+        }
+        if let Some(e) = &self.engine {
+            self.status = e.status();
+        }
+        let schutz_aus = matches!(self.status.schutz, Schutz::Ausgeloest { .. });
+        self.tasten(&ctx, &mut aktionen);
+
+        // Aufbau nach F: Kopf 56, Leiste 60, rechts/unten 6 Rand, 6 Abstand
+        let voll = ui.max_rect();
+        let p = ui.painter().clone();
+        p.rect_filled(voll, 0.0, theme::APP);
+        let kopf_r = Rect::from_min_size(voll.min, vec2(voll.width(), theme::KOPF_H));
+        let leiste_r = Rect::from_min_max(pos2(voll.min.x, kopf_r.max.y), pos2(voll.min.x + theme::LEISTE_B, voll.max.y));
+        let mut links = leiste_r.max.x;
+        let liste_r = self.leiste.offen.map(|_| {
+            let r = Rect::from_min_max(pos2(links, kopf_r.max.y), pos2(links + LISTE_B, voll.max.y - 6.0));
+            links = r.max.x + 6.0;
+            r
+        });
+        let haupt = Rect::from_min_max(pos2(links, kopf_r.max.y), pos2(voll.max.x - 6.0, voll.max.y - 6.0));
+        let unten_h = if self.unten_zu { 40.0 + 2.0 } else { self.unten_h[self.reiter as usize].clamp(140.0, (haupt.height() - 220.0).max(140.0)) };
+        let unten_r = Rect::from_min_max(pos2(haupt.min.x, haupt.max.y - unten_h), haupt.max);
+        let arr_r = Rect::from_min_max(haupt.min, pos2(haupt.max.x, unten_r.min.y - 6.0));
+
+        // Fokus: wohin zuletzt geklickt wurde
+        if let Some(m) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
+            if arr_r.contains(m) {
+                self.fokus = Bereich::Arrangement;
+            } else if unten_r.contains(m) {
+                self.fokus = Bereich::Unten;
+            }
+        }
+
+        let zuletzt = self.zuletzt.clone();
+        self.kopf.zeichnen(
+            ui,
+            kopf_r,
+            KopfDaten {
+                sitzung: &mut self.sitzung,
+                status: &self.status,
+                engine_fehler: self.engine_fehler.as_deref(),
+                zuletzt: &zuletzt,
+                aktionen: &mut aktionen,
+                schutz_zaehler: self.schutz_zaehler,
+            },
+        );
+        self.leiste.zeichnen(ui, leiste_r);
+        if let Some(r) = liste_r {
+            self.leiste.liste(ui, r, &self.sitzung.projekt, &mut aktionen);
+        }
+
+        // Arrangement
+        let zeile_h = if self.reiter == UntenReiter::Mixer && !self.unten_zu { theme::SPUR_H } else { 80.0 };
+        {
+            // Projekt kurz herausnehmen, damit die Sitzung für Sample-Pfade lesbar bleibt
+            let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
+            let sitzung = &self.sitzung;
+            let pfad2 = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
+            self.arr.zeichnen(
+                ui,
+                arr_r,
+                ArrDaten {
+                    projekt: &mut projekt,
+                    status: &self.status,
+                    auswahl: &mut self.auswahl,
+                    aktionen: &mut aktionen,
+                    wellen: &mut self.wellen,
+                    sample_pfad: &pfad2,
+                    tasten: &[],
+                    zeile_h,
+                    extern_ziehen: self.dnd_pos,
+                },
+            );
+            self.sitzung.projekt = projekt;
+        }
+
+        // Trenner zum unteren Bereich: ziehen ändert die Höhe
+        let trenner = Rect::from_min_max(pos2(haupt.min.x, arr_r.max.y), pos2(haupt.max.x, unten_r.min.y));
+        let tr = ui.interact(trenner, Id::unique("unten-trenner"), Sense::drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+        if tr.dragged() && !self.unten_zu {
+            let i = self.reiter as usize;
+            self.unten_h[i] = (unten_h - tr.drag_delta().y).clamp(140.0, (haupt.height() - 220.0).max(140.0));
+        }
+        self.unten(ui, unten_r, &mut aktionen);
+
+        // Dialoge und Meldungen
+        let sitzung = &self.sitzung;
+        self.export.zeichnen(&ctx, &sitzung.projekt, || sitzung.sample_quelle());
+        self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
+        if schutz_aus {
+            // zusätzlich ein roter Rahmen ums Fenster: unübersehbar
+            p.rect_stroke(voll, 0.0, Stroke::new(3.0, theme::RED), StrokeKind::Inside);
+        }
+
+        for a in aktionen {
+            self.aktion(a, &ctx);
+        }
+
+        // Engine abgleichen, Undo festhalten
+        if let Some(e) = &self.engine {
+            e.projekt(&self.sitzung.projekt);
+        }
+        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused();
+        self.verlauf.bild_ende(&self.sitzung.projekt, haelt);
+        self.fenstertitel(&ctx);
+
+        if self.status.spielt {
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        if let Some((seit, bilder, summe)) = &mut self.messen {
+            *bilder += 1;
+            *summe += t0.elapsed().as_secs_f32();
+            if seit.elapsed() > Duration::from_secs(2) {
+                eprintln!(
+                    "osynth: {} Bilder in {:.1} s, Oberfläche im Mittel {:.2} ms/Bild (eframe: {:.2} ms)",
+                    bilder,
+                    seit.elapsed().as_secs_f32(),
+                    *summe / *bilder as f32 * 1000.0,
+                    frame.info().cpu_usage.unwrap_or(0.0) * 1000.0
+                );
+                *seit = Instant::now();
+                *bilder = 0;
+                *summe = 0.0;
+            }
+            ctx.request_repaint();
+        }
+    }
+}

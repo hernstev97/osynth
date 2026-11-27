@@ -22,6 +22,12 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "w
 hound = "3.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Drag & Drop unter Wayland (winit 0.30 kann es dort nicht): eigene Warteschlange auf der
+# Verbindung des Fensters
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+raw-window-handle = "0.6"
+libc = "0.2"
 
 [lib]
 name = "osynth"
