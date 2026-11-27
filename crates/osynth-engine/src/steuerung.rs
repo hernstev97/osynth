@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct SteuerOptionen {
     pub kern: KernOptionen,
+    /// manuelle Korrektur der Aufnahme in Samples (Logic „Recording Delay“), zusätzlich zum
+    /// automatischen Ausgleich der Gerätelatenz
+    pub aufnahme_korrektur: i64,
     pub aufnahme_ordner: Option<PathBuf>,
     pub lautheit: bool,
 }
@@ -88,6 +91,8 @@ struct LadeAuftrag {
     zustand: Option<Vec<u8>>,
     version: u64,
     host: Arc<Host>,
+    /// statt laden: `Host::neu_starten` (gleicher Platz, letzter gesicherter Zustand)
+    neu_starten: bool,
 }
 
 struct LadeErgebnis {
@@ -117,6 +122,11 @@ impl Lader {
                         Ok(a) => a,
                         Err(_) => break,
                     };
+                    if a.neu_starten {
+                        // Ergebnis meldet die Aufsicht selbst (NeuGestartet bzw. Fehler)
+                        let _ = a.host.neu_starten(&a.plugin.id);
+                        continue;
+                    }
                     let ergebnis = a.host.laden(&a.plugin, a.zustand.as_deref());
                     if etx.send(LadeErgebnis { id: a.plugin.id.clone(), version: a.version, ergebnis }).is_err() {
                         break;
@@ -179,6 +189,10 @@ pub(crate) struct Steuerung {
     latenz_gebaut: HashMap<String, usize>,
     /// vorgegebene Latenz je Plugin (Tests, Diagnose); geht vor der gemeldeten
     latenz_vorgabe: HashMap<String, usize>,
+    /// Latenz des Audio-Geräts: Audio-Eingang, Ausgang, MIDI-Eingang (Samples, von JACK)
+    geraet_latenz: (u32, u32, u32),
+    aufnahme_korrektur: i64,
+    auto_mithoeren: bool,
 }
 
 fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
@@ -253,7 +267,12 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         ausgewaehlt: None,
         latenz_gebaut: HashMap::new(),
         latenz_vorgabe: HashMap::new(),
+        geraet_latenz: (0, 0, 0),
+        aufnahme_korrektur: opt.aufnahme_korrektur,
+        auto_mithoeren: opt.kern.auto_mithoeren,
     };
+    let mut st = st;
+    st.aufnahme_latenz_senden();
     (st, kern)
 }
 
@@ -372,6 +391,7 @@ impl Steuerung {
                     zustand,
                     version: self.plugin_version,
                     host: self.host.clone(),
+                    neu_starten: false,
                 });
             }
         }
@@ -510,6 +530,10 @@ impl Steuerung {
                     self.letztes = Some(p);
                 }
             }
+            Befehl::AutoMithoeren(an) => {
+                self.auto_mithoeren = an;
+                self.senden(ZuKern::AutoMithoeren(an));
+            }
             Befehl::LautheitZuruecksetzen => {
                 if let Some((_, m)) = self.lautheit.as_mut() {
                     m.zuruecksetzen();
@@ -599,6 +623,20 @@ impl Steuerung {
     /// AUSTAUSCHEN gegen `Host::neu_starten(plugin_id)`, sobald Paket B es liefert.
     fn plugin_neu_starten(&mut self, plugin_id: &str) {
         let Some(e) = self.plugins.get_mut(plugin_id) else { return };
+        // Läuft die Instanz beim Host (auch nach wiederholten Abstürzen): `Host::neu_starten`
+        // im dauerhaften Lade-Thread (der Prozess lebt so lange wie sein startender Thread).
+        // Derselbe Platz bleibt im Graphen, kein Umbau nötig.
+        if e.platz.is_some() && self.host.zustand(plugin_id).is_some() {
+            let _ = self.lader.tx.send(LadeAuftrag {
+                plugin: e.def.clone(),
+                zustand: None,
+                version: e.version,
+                host: self.host.clone(),
+                neu_starten: true,
+            });
+            return;
+        }
+        // Erstes Laden war misslungen: neu laden, mit dem letzten bekannten Zustand
         // aktueller Zustand, wenn der Prozess noch antwortet, sonst der zuletzt bekannte
         if let Ok(z) = self.host.zustand_holen(plugin_id) {
             e.zustand_bytes = Some(z);
@@ -613,6 +651,7 @@ impl Steuerung {
             zustand: e.zustand_bytes.clone(),
             version: self.plugin_version,
             host: self.host.clone(),
+            neu_starten: false,
         });
         // bis zum Laden spielt die Spur ohne das Plugin
         self.neu_bauen = true;
@@ -676,13 +715,18 @@ impl Steuerung {
         if t.noten.is_empty() {
             return;
         }
-        let position = t.noten.iter().map(|(_, n)| n.start).fold(t.start, f64::min);
+        // nicht vor Schlag 0 (der Latenzausgleich kann die ersten Noten knapp davor legen)
+        let position = t.noten.iter().map(|(_, n)| n.start).fold(t.start, f64::min).max(0.0);
         for (id, filter) in &t.spuren {
             let mut noten: Vec<Note> = t
                 .noten
                 .iter()
                 .filter(|(k, _)| *filter == 0 || *k + 1 == *filter)
-                .map(|(_, n)| Note { start: n.start - position, ..*n })
+                .map(|(_, n)| {
+                    let start = (n.start - position).max(0.0);
+                    let laenge = (n.start + n.laenge - position - start).max(1.0 / 64.0);
+                    Note { start, laenge, ..*n }
+                })
                 .collect();
             noten.sort_by(|a, b| a.start.total_cmp(&b.start));
             if !noten.is_empty() {
@@ -755,7 +799,14 @@ impl Steuerung {
                 }
                 VonKern::AufnahmeStart { schlag, frame } => {
                     if let Some(w) = &self.schreiber {
-                        w.senden(SchreibBefehl::Start { frame, schlag });
+                        // Ausgleich der Latenz könnte den Anfang vor Schlag 0 legen: dort abschneiden
+                        let (schlag, ueberspringen) = if schlag < 0.0 {
+                            let spb = self.sr as f64 * 60.0 / self.tw.map(|t| t.tempo).unwrap_or(120.0);
+                            (0.0, (-schlag * spb).round() as u64)
+                        } else {
+                            (schlag, 0)
+                        };
+                        w.senden(SchreibBefehl::Start { frame, schlag, ueberspringen });
                     }
                     if self.midi_take.is_none() && !self.midi_spuren.is_empty() {
                         self.midi_take = Some(MidiTake {
@@ -928,6 +979,7 @@ impl Steuerung {
                     Ladezustand::Fehler(f) => PluginZustand::Fehler(f.clone()),
                     Ladezustand::Laeuft => match self.host.zustand(id) {
                         Some(InstanzZustand::Neustart) => PluginZustand::Neustart,
+                        Some(InstanzZustand::Laedt) => PluginZustand::Laedt,
                         Some(InstanzZustand::Fehler(f)) => PluginZustand::Fehler(f),
                         _ => PluginZustand::Laeuft,
                     },
@@ -1015,6 +1067,44 @@ impl Steuerung {
                 return Err("Zeitüberschreitung beim Laden von Plugins oder Samples".into());
             }
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn aufnahme_latenz_senden(&mut self) {
+        let (ein, aus, midi) = self.geraet_latenz;
+        let audio = ein as i64 + aus as i64 + self.aufnahme_korrektur;
+        let midi = midi as i64 + aus as i64;
+        self.senden(ZuKern::AufnahmeLatenz { audio, midi });
+    }
+
+    /// Latenz des Audio-Geräts (von JACK: Eingang, Ausgang, MIDI-Eingang in Samples).
+    /// Die Aufnahme wird um Eingang + Ausgang (+ Korrektur) früher gelegt, damit sie auf dem
+    /// Raster liegt; MIDI um MIDI-Eingang + Ausgang.
+    pub fn geraet_latenz_setzen(&mut self, ein: u32, aus: u32, midi: u32) {
+        if self.geraet_latenz != (ein, aus, midi) {
+            self.geraet_latenz = (ein, aus, midi);
+            self.aufnahme_latenz_senden();
+        }
+    }
+
+    /// Zustand einer alten Steuerung übernehmen (Neu-Verbinden, andere Abtastrate): Projekt,
+    /// Einstellungen, Auswahl, Transport. Plugins laden neu, Samples rendern neu.
+    pub fn uebernehmen(&mut self, alt: &mut Steuerung, quelle: &dyn SampleQuelle) {
+        self.aufnahme_ordner = alt.aufnahme_ordner.clone();
+        self.aufnahme_korrektur = alt.aufnahme_korrektur;
+        self.latenz_vorgabe = alt.latenz_vorgabe.clone();
+        let (an, deckel_db) = alt.kopfhoerer;
+        self.befehl(Befehl::KopfhoererModus { an, deckel_db });
+        self.befehl(Befehl::AutoMithoeren(alt.auto_mithoeren));
+        self.ausgewaehlt = alt.ausgewaehlt.clone();
+        self.aufnahme_latenz_senden();
+        if let Some(p) = alt.letztes.clone() {
+            self.projekt(&p, quelle);
+        }
+        let pos = alt.anzeige.position.lesen();
+        self.befehl(Befehl::Springen(pos.max(0.0)));
+        if alt.anzeige.spielt.load(Ordering::Relaxed) {
+            self.befehl(Befehl::Abspielen);
         }
     }
 

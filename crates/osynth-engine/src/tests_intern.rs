@@ -15,9 +15,10 @@ fn quelle() -> impl crate::SampleQuelle {
 
 fn aufbauen(p: &Projekt, einblenden: bool) -> (Steuerung, Kern) {
     let opt = SteuerOptionen {
-        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false, kopfhoerer: false, deckel_db: 0.0 },
+        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false, kopfhoerer: false, deckel_db: 0.0, auto_mithoeren: true },
         aufnahme_ordner: None,
         lautheit: false,
+        aufnahme_korrektur: 0,
     };
     let (mut st, kern) = paar(48000, opt);
     st.projekt(p, &quelle());
@@ -353,9 +354,11 @@ fn kopfhoerer_modus() {
             klick: false,
             kopfhoerer: true,
             deckel_db: -12.0,
+            auto_mithoeren: true,
         },
         aufnahme_ordner: None,
         lautheit: false,
+        aufnahme_korrektur: 0,
     };
     let (mut st, mut kern) = paar(48000, opt);
     st.projekt(&p, &quelle());

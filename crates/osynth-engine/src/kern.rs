@@ -41,6 +41,8 @@ pub(crate) struct KernOptionen {
     /// Kopfhörer-Modus: Schutz ab 0 dBFS, dahinter der Deckel
     pub kopfhoerer: bool,
     pub deckel_db: f64,
+    /// Auto-Input-Monitoring (Logic): R ohne I hört den Eingang nur während der Aufnahme
+    pub auto_mithoeren: bool,
 }
 
 pub(crate) struct Kern {
@@ -86,6 +88,9 @@ pub(crate) struct Kern {
     blende: i8,
     /// nach einem Latenz-Tausch still, bis die neuen Verzögerungen gefüllt sind (Samples)
     stumm_rest: usize,
+    /// Aufnahme-Latenzausgleich des Audio-Geräts (Audio, MIDI), Samples
+    aufnahme_versatz: (i64, i64),
+    auto_mithoeren: bool,
     vorhoeren: [(usize, u8, u8, u8); MAX_VORHOEREN],
     n_vorhoeren: usize,
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
@@ -141,6 +146,7 @@ impl Kern {
         let srf = sr as f64;
         let tw = TransportWerte::default();
         let einblend_schritt = (1.0 / (srf * EINBLENDEN_S)) as f32;
+        let auto = opt.auto_mithoeren;
         Kern {
             sr: srf,
             ausgang_faktor: ausgang_ziel(&opt),
@@ -176,6 +182,8 @@ impl Kern {
             wartend: None,
             blende: 0,
             stumm_rest: 0,
+            aufnahme_versatz: (0, 0),
+            auto_mithoeren: auto,
             vorhoeren: [(0, 0, 0, 0); MAX_VORHOEREN],
             n_vorhoeren: 0,
             stuecke: [(0, 0, 0); MAX_STUECKE],
@@ -334,6 +342,8 @@ impl Kern {
                     self.tw = tw;
                 }
                 ZuKern::Befehl(b) => self.befehl(b),
+                ZuKern::AufnahmeLatenz { audio, midi } => self.aufnahme_versatz = (audio, midi),
+                ZuKern::AutoMithoeren(an) => self.auto_mithoeren = an,
                 ZuKern::Kopfhoerer { an, deckel } => {
                     self.kopfhoerer = an;
                     self.ausgang_ziel = self.ausgang_basis * if an { deckel.clamp(0.0, 1.0) } else { 1.0 };
@@ -544,7 +554,8 @@ impl Kern {
                     self.aufnahme_laeuft = true;
                     self.einzaehlen_bis = None;
                     // was man jetzt hört, liegt um die Plugin-Latenz zurück: dorthin gehört die Aufnahme
-                    let schlag = self.zeit.schlag(a - self.latenz as i64);
+                    // dazu Ein- und Ausgangslatenz des Audio-Geräts (Logic „Recording Delay“, automatisch)
+                    let schlag = self.zeit.schlag(a - self.latenz as i64 - self.aufnahme_versatz.0);
                     melden(&mut self.aus, VonKern::AufnahmeStart { schlag, frame: self.rec_frames });
                 }
                 if let Some(rd) = self.rec_daten.as_mut() {
@@ -625,7 +636,7 @@ impl Kern {
                     if off >= o && off < o + len as u32 {
                         let s = s0 + (off - o) as i64;
                         if s >= self.aufnahme_ab {
-                            let schlag = self.zeit.schlag(s - self.latenz as i64);
+                            let schlag = self.zeit.schlag(s - self.latenz as i64 - self.aufnahme_versatz.1);
                             melden(&mut self.aus, VonKern::MidiEin { schlag, daten: e.daten });
                         }
                         break;
@@ -665,7 +676,11 @@ impl Kern {
     /// (keine Latenz außer der von JACK und den Plugins), unabhängig vom Transport.
     fn mithoeren(&mut self, g: &mut Graph, n: usize, eingang: &[&[f32]]) {
         for k in g.kanaele[..g.n_spuren].iter_mut() {
-            if k.art != KanalArt::Audio || !k.steuer.mithoeren.load(Ordering::Relaxed) {
+            // „I“ hört immer mit; R ohne I mit Auto-Input-Monitoring nur während der Aufnahme
+            // (samt Einzähler), ohne Auto-Input-Monitoring immer (wie Logic)
+            let i = k.steuer.mithoeren.load(Ordering::Relaxed);
+            let r = k.steuer.scharf.load(Ordering::Relaxed) && (!self.auto_mithoeren || self.aufnahme_an);
+            if k.art != KanalArt::Audio || !(i || r) {
                 continue;
             }
             let e = k.steuer.ein_erster.load(Ordering::Relaxed) as usize;

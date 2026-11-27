@@ -16,6 +16,12 @@ pub(crate) struct JackProzess {
 }
 
 impl jack::ProcessHandler for JackProzess {
+    /// Puffergröße geändert (PipeWire-Quantum): der Kern rechnet jede Größe, nichts zu tun.
+    fn buffer_size(&mut self, _: &jack::Client, n: jack::Frames) -> jack::Control {
+        self.kern.anzeige.puffer.store(n, Ordering::Relaxed);
+        jack::Control::Continue
+    }
+
     fn process(&mut self, _: &jack::Client, ps: &jack::ProcessScope) -> jack::Control {
         rtsan_standalone::realtime_enter();
         assert_no_alloc(|| {
@@ -59,6 +65,8 @@ impl jack::ProcessHandler for JackProzess {
 
 pub(crate) struct JackMeldung {
     pub anzeige: Arc<crate::gemeinsam::Anzeige>,
+    /// Abtastrate, mit der die Engine gebaut ist
+    pub sr: u32,
 }
 
 impl jack::NotificationHandler for JackMeldung {
@@ -69,6 +77,15 @@ impl jack::NotificationHandler for JackMeldung {
 
     unsafe fn shutdown(&mut self, _status: jack::ClientStatus, _reason: &str) {
         self.anzeige.verbunden.store(false, Ordering::Relaxed);
+    }
+
+    /// Neue Abtastrate (PipeWire hat umgeschaltet): die Engine muss mit der neuen Rate neu
+    /// gebaut werden. Wir melden „nicht verbunden“, der Pflege-Thread verbindet neu.
+    fn sample_rate(&mut self, _: &jack::Client, sr: jack::Frames) -> jack::Control {
+        if sr != self.sr {
+            self.anzeige.verbunden.store(false, Ordering::Relaxed);
+        }
+        jack::Control::Continue
     }
 }
 
@@ -96,7 +113,7 @@ pub(crate) fn jack_starten(
     anzeige.verbunden.store(true, Ordering::Relaxed);
     anzeige.puffer.store(client.buffer_size(), Ordering::Relaxed);
     let prozess = JackProzess { kern, aus_l, aus_r, ein, midi, midi_puf: Vec::with_capacity(MAX_MIDI_EIN) };
-    let aktiv = client.activate_async(JackMeldung { anzeige }, prozess).map_err(name)?;
+    let aktiv = client.activate_async(JackMeldung { anzeige, sr }, prozess).map_err(name)?;
     {
         let c = aktiv.as_client();
         let eigen = c.name().to_string();
@@ -123,7 +140,7 @@ pub(crate) fn jack_starten(
 
 /// Ohne Audio-Gerät: der Kern läuft in Echtzeit-Tempo weiter, der Ton geht verloren.
 /// So laufen Transport, Pegel und Plugins auch ohne JACK.
-pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>) -> std::thread::JoinHandle<()> {
+pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>) -> std::thread::JoinHandle<Kern> {
     std::thread::Builder::new()
         .name("osynth-leerlauf".into())
         .spawn(move || {
@@ -142,6 +159,21 @@ pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>) -> std::t
                     naechst = jetzt;
                 }
             }
+            kern
         })
         .expect("Thread")
+}
+
+/// Latenz des Audio-Geräts aus JACK: (Audio-Eingang, Ausgang, MIDI-Eingang), Samples.
+/// Nicht im Audio-Thread aufrufen.
+pub(crate) fn geraet_latenz(c: &JackClient) -> (u32, u32, u32) {
+    let c = c.as_client();
+    let eigen = c.name().to_string();
+    let lat = |port: &str, art: jack::LatencyType| {
+        c.port_by_name(&format!("{eigen}:{port}"))
+            .and_then(|p| p.get_latency_range(art).ok())
+            .map(|(_, max)| max)
+            .unwrap_or(0)
+    };
+    (lat("in_1", jack::LatencyType::Capture), lat("out_L", jack::LatencyType::Playback), lat("midi_in", jack::LatencyType::Capture))
 }

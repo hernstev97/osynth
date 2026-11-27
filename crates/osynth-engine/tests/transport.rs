@@ -92,7 +92,8 @@ fn einzaehler_vor_der_aufnahme() {
     ps.warten(Duration::from_secs(5)).unwrap();
     ps.befehl(Befehl::Springen(4.0));
     ps.befehl(Befehl::Aufnahme);
-    let ein = vec![0.25f32; 256];
+    // stiller Eingang: mit Auto-Mithören hört die Spur mit R ihn während Einzähler und Aufnahme
+    let ein = vec![0.0f32; 256];
     let mut l = vec![0f32; 256];
     let mut r = vec![0f32; 256];
     let mut aus = Vec::new();
@@ -220,4 +221,124 @@ fn mithoeren_durch_die_spur() {
     for i in [0usize, 17, 255] {
         assert!((l[i] - e2[i] * g).abs() < 1e-4 && (r[i] - e2[i] * g).abs() < 1e-4, "{i}: {} statt {}", l[i], e2[i] * g);
     }
+}
+
+/// Loopback: Ausgang über eine künstliche Gerätelatenz zurück in den Eingang, aufnehmen.
+/// Mit Ausgleich (Ein- + Ausgangslatenz, ggf. Korrektur) liegt der aufgenommene Klick
+/// sample-genau dort, wo er im Arrangement steht.
+fn loopback(meldung: (u32, u32), wirklich: usize, korrektur: i64) -> (i64, Vec<(f64, f64)>) {
+    let d = ordner("loopback");
+    let mut v = vec![0f32; SR as usize];
+    v[1000] = 0.5;
+    let s = wav(&d, "klick.wav", &[v.clone(), v], SR);
+    let mut p = Projekt::neu("Loopback", 120.0);
+    p.metronom.einzaehler_takte = 0;
+    let k = p.spur_hinzufuegen("Klick", SpurArt::Audio);
+    let mut c = AudioClip::neu(s);
+    c.ohne_kantenblende = true;
+    k.clip_hinzufuegen("Klick", 1.0, 1.0, ClipInhalt::Audio(c));
+    let r = p.spur_hinzufuegen("Aufnahme", SpurArt::Audio);
+    r.aufnahme = true;
+    r.eingang = Eingang::Audio { erster: 0, stereo: false };
+    r.kanal.lautstaerke_db = -200.0; // Mithören stumm, sonst Rückkopplung
+    let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
+    m.aufnahme = true;
+    let mut ps = Pruefstand::mit(
+        SR,
+        Box::new(Quelle(d.clone())),
+        PruefOptionen { aufnahme_ordner: Some(d.clone()), metronom: false, geraet_latenz: meldung, aufnahme_korrektur: korrektur, ..Default::default() },
+    );
+    ps.projekt(&p);
+    ps.warten(Duration::from_secs(5)).unwrap();
+    ps.befehl(Befehl::Springen(0.0));
+    ps.befehl(Befehl::Aufnahme);
+    ps.pflegen();
+    let mut weg: std::collections::VecDeque<f32> = std::iter::repeat_n(0.0, wirklich).collect();
+    let mut l = vec![0f32; 128];
+    let mut rr = vec![0f32; 128];
+    let still = vec![0f32; 128];
+    let mut ende = None;
+    let t0 = std::time::Instant::now();
+    let (mut datei, mut noten) = (None, Vec::new());
+    for b in 0.. {
+        let ein: Vec<f32> = (0..128).map(|_| weg.pop_front().unwrap()).collect();
+        // Taste bei Sample 30000 (Block 234, Offset 48), losgelassen 6000 Samples später
+        let midi: Vec<MidiEin> = match b {
+            234 => vec![MidiEin { offset: 48, daten: [0x90, 64, 100] }],
+            281 => vec![MidiEin { offset: 32, daten: [0x80, 64, 0] }],
+            _ => vec![],
+        };
+        ps.block_mit(&[&ein, &still], &midi, &mut l, &mut rr);
+        weg.extend(l.iter().copied());
+        if b == 400 {
+            ps.befehl(Befehl::Stop);
+            ende = Some(b);
+        }
+        for e in ps.ereignisse() {
+            match e {
+                Ereignis::AudioAufgenommen { datei: f, position, .. } => datei = Some((f, position)),
+                Ereignis::MidiAufgenommen { noten: n, position, .. } => noten = n.iter().map(|x| (x.start + position, x.laenge)).collect(),
+                _ => {}
+            }
+        }
+        if ende.is_some() && datei.is_some() && !noten.is_empty() || t0.elapsed() > Duration::from_secs(5) {
+            break;
+        }
+    }
+    let (datei, position) = datei.expect("Aufnahme");
+    let x: Vec<f32> = hound::WavReader::open(datei).unwrap().samples::<f32>().map(|s| s.unwrap()).collect();
+    let i = x.iter().position(|v| v.abs() > 0.1).expect("Klick in der Aufnahme") as i64;
+    ((position * 24000.0).round() as i64 + i, noten)
+}
+
+#[test]
+fn aufnahme_latenzausgleich_loopback() {
+    // ohne Angabe der Gerätelatenz liegt der Klick um die Rundlaufzeit zu spät
+    assert_eq!(loopback((0, 0), 500, 0).0, 25500);
+    // mit gemeldeter Latenz (300 Eingang + 200 Ausgang) genau auf 25000; Beginn vor Schlag 0
+    // wird abgeschnitten, die Aufnahme beginnt bei 0
+    let (klick, noten) = loopback((300, 200), 500, 0);
+    assert_eq!(klick, 25000);
+    // MIDI: um die Ausgangslatenz früher (man spielt zu dem, was man hört)
+    assert_eq!(noten.len(), 1);
+    assert!((noten[0].0 - 29800.0 / 24000.0).abs() < 1e-9, "{:?}", noten);
+    assert!((noten[0].1 - 0.25).abs() < 1e-9);
+    // Gerät meldet zu wenig (wirklich 564): manuelle Korrektur 64
+    assert_eq!(loopback((300, 200), 564, 64).0, 25000);
+}
+
+#[test]
+fn auto_input_monitoring() {
+    let d = ordner("auto-mithoeren");
+    let mut p = Projekt::neu("Auto", 120.0);
+    p.metronom.einzaehler_takte = 0;
+    let s = p.spur_hinzufuegen("Gitarre", SpurArt::Audio);
+    s.aufnahme = true;
+    let mut ps = Pruefstand::mit(SR, Box::new(Quelle(d.clone())), PruefOptionen { metronom: false, aufnahme_ordner: Some(d.clone()), ..Default::default() });
+    ps.projekt(&p);
+    ps.warten(Duration::from_secs(5)).unwrap();
+    let ein = vec![0.2f32; 256];
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    let mut hoeren = |ps: &mut Pruefstand| {
+        ps.block_mit(&[&ein, &ein], &[], &mut l, &mut r);
+        ps.block_mit(&[&ein, &ein], &[], &mut l, &mut r);
+        l[255]
+    };
+    // R ohne I, Auto an: gestoppt still, während der Aufnahme hörbar, beim bloßen Abspielen still
+    assert_eq!(hoeren(&mut ps), 0.0);
+    ps.befehl(Befehl::Aufnahme);
+    assert!((hoeren(&mut ps) - 0.2).abs() < 1e-6);
+    ps.befehl(Befehl::Stop);
+    ps.befehl(Befehl::Abspielen);
+    assert_eq!(hoeren(&mut ps), 0.0);
+    // Auto aus: R hört immer mit
+    ps.befehl(Befehl::AutoMithoeren(false));
+    assert!((hoeren(&mut ps) - 0.2).abs() < 1e-6);
+    ps.befehl(Befehl::Stop);
+    assert!((hoeren(&mut ps) - 0.2).abs() < 1e-6);
+    // ohne R: nichts
+    p.spuren[0].aufnahme = false;
+    ps.projekt(&p);
+    assert_eq!(hoeren(&mut ps), 0.0);
 }

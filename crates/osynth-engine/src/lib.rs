@@ -105,6 +105,14 @@ pub struct Konfig {
     pub kopfhoerer: bool,
     /// Deckel im Kopfhörer-Modus, dB (Standard −12)
     pub kopfhoerer_deckel_db: f64,
+    /// Manuelle Korrektur der Aufnahme in Samples (Logic „Recording Delay“), zusätzlich zum
+    /// automatischen Ausgleich der Ein- und Ausgangslatenz von JACK. Positiv = früher legen.
+    pub aufnahme_korrektur_samples: i64,
+    /// Auto-Input-Monitoring beim Start (Logic-Standard: an)
+    pub auto_mithoeren: bool,
+    /// Ohne JACK (oder nach Verlust): alle so viele Sekunden neu verbinden. `None` = nur von Hand
+    /// über [`Engine::neu_verbinden`].
+    pub neu_verbinden_s: Option<f64>,
 }
 
 impl Default for Konfig {
@@ -123,6 +131,9 @@ impl Default for Konfig {
             frist_anteil: 0.6,
             kopfhoerer: true,
             kopfhoerer_deckel_db: -12.0,
+            aufnahme_korrektur_samples: 0,
+            auto_mithoeren: true,
+            neu_verbinden_s: Some(3.0),
         }
     }
 }
@@ -156,6 +167,9 @@ pub enum Befehl {
     SpurAusgewaehlt { spur_id: Option<String> },
     /// Integrierte Lautheit neu beginnen (Klick auf die Anzeige)
     LautheitZuruecksetzen,
+    /// Auto-Input-Monitoring (Logic): eine Spur mit R und ohne I hört ihren Eingang nur während
+    /// der Aufnahme. Aus: Spuren mit R hören immer mit.
+    AutoMithoeren(bool),
     /// Plugin nach wiederholten Abstürzen (Zustand `Fehler`) erneut starten, mit letztem Zustand
     PluginNeuStarten { plugin_id: String },
 }
@@ -268,13 +282,83 @@ pub enum ExportStand {
 
 /// Die Engine. Eine pro Programm.
 pub struct Engine {
-    innen: Arc<Mutex<steuerung::Steuerung>>,
-    quelle: Mutex<Box<dyn SampleQuelle>>,
-    jack: Mutex<Option<treiber::JackClient>>,
-    leerlauf: Option<std::thread::JoinHandle<()>>,
+    g: Arc<Geteilt>,
     pflege: Option<std::thread::JoinHandle<()>>,
     halt: Arc<AtomicBool>,
     parameter_cache: Mutex<std::collections::HashMap<String, Vec<osynth_plugin_host::ParamInfo>>>,
+}
+
+/// Leerlauf-Treiber (ohne Audio-Gerät): Thread gibt den Kern beim Anhalten zurück.
+struct Leerlauf {
+    thread: std::thread::JoinHandle<kern::Kern>,
+    halt: Arc<AtomicBool>,
+}
+
+impl Leerlauf {
+    fn starten(kern: kern::Kern, sr: u32) -> Leerlauf {
+        let halt = Arc::new(AtomicBool::new(false));
+        Leerlauf { thread: treiber::leerlauf(kern, sr, halt.clone()), halt }
+    }
+
+    fn anhalten(self) {
+        self.halt.store(true, Ordering::Relaxed);
+        // Kern hier freigeben (außerhalb jedes Audio-Threads)
+        let _ = self.thread.join();
+    }
+}
+
+/// Was Engine, Pflege-Thread und Neu-Verbinden teilen.
+/// Sperr-Reihenfolge überall: `jack` → `leerlauf` → `quelle` → `innen`.
+struct Geteilt {
+    innen: Mutex<steuerung::Steuerung>,
+    quelle: Mutex<Box<dyn SampleQuelle>>,
+    jack: Mutex<Option<treiber::JackClient>>,
+    leerlauf: Mutex<Option<Leerlauf>>,
+    konfig: Konfig,
+}
+
+impl Geteilt {
+    /// JACK (neu) verbinden. Ein alter Client wird vorher beendet. Gelingt es nicht, läuft die
+    /// Engine ohne Audio-Gerät weiter (Leerlauf), mit allem Zustand.
+    fn verbinden(&self) -> Result<(), String> {
+        let mut jack = self.jack.lock().unwrap();
+        if let Some(c) = jack.take() {
+            // Kern des alten Clients wird hier freigegeben
+            let _ = c.deactivate();
+        }
+        let ergebnis = treiber::jack_starten(&self.konfig, |sr| steuerung::paar(sr, optionen(&self.konfig)));
+        let mut leer = self.leerlauf.lock().unwrap();
+        match ergebnis {
+            Ok((client, neu)) => {
+                if let Some(l) = leer.take() {
+                    l.anhalten();
+                }
+                self.ersetzen(neu);
+                *jack = Some(client);
+                Ok(())
+            }
+            Err(e) => {
+                if leer.is_none() {
+                    let (neu, kern) = steuerung::paar(48000, optionen(&self.konfig));
+                    self.ersetzen(neu);
+                    *leer = Some(Leerlauf::starten(kern, 48000));
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Neue Steuerung einsetzen und den Zustand der alten übernehmen.
+    fn ersetzen(&self, mut neu: steuerung::Steuerung) {
+        let quelle = self.quelle.lock().unwrap();
+        let mut innen = self.innen.lock().unwrap();
+        neu.uebernehmen(&mut innen, &**quelle);
+        std::mem::swap(&mut *innen, &mut neu);
+        drop(innen);
+        drop(quelle);
+        // alte Steuerung beendet ihre Plugin-Prozesse
+        drop(neu);
+    }
 }
 
 fn optionen(konfig: &Konfig) -> steuerung::SteuerOptionen {
@@ -287,9 +371,11 @@ fn optionen(konfig: &Konfig) -> steuerung::SteuerOptionen {
             klick: true,
             kopfhoerer: konfig.kopfhoerer,
             deckel_db: konfig.kopfhoerer_deckel_db,
+            auto_mithoeren: konfig.auto_mithoeren,
         },
         aufnahme_ordner: Some(konfig.aufnahme_ordner.clone()),
         lautheit: true,
+        aufnahme_korrektur: konfig.aufnahme_korrektur_samples,
     }
 }
 
@@ -300,103 +386,86 @@ impl Engine {
     pub fn starten(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Result<Engine, String> {
         let opt = optionen(&konfig);
         let (client, st) = treiber::jack_starten(&konfig, |sr| steuerung::paar(sr, opt))?;
-        let halt = Arc::new(AtomicBool::new(false));
-        Ok(Engine::zusammensetzen(st, samples, Some(client), None, halt, &konfig))
+        Ok(Engine::zusammensetzen(st, samples, Some(client), None, konfig))
     }
 
     /// Engine ohne Audio-Gerät (48 kHz): Transport, Pegel und Plugins laufen in Echtzeit weiter,
-    /// der Ton geht nirgends hin. `Status::verbunden` ist `false`.
+    /// der Ton geht nirgends hin. `Status::verbunden` ist `false`. Mit `Konfig::neu_verbinden_s`
+    /// versucht sie regelmäßig, JACK zu erreichen; sonst [`Engine::neu_verbinden`].
     pub fn ohne_audio(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Engine {
         let (st, kern) = steuerung::paar(48000, optionen(&konfig));
-        let halt = Arc::new(AtomicBool::new(false));
-        let t = treiber::leerlauf(kern, 48000, halt.clone());
-        Engine::zusammensetzen(st, samples, None, Some(t), halt, &Konfig { pm_qos_us: None, ..konfig })
+        Engine::zusammensetzen(st, samples, None, Some(Leerlauf::starten(kern, 48000)), konfig)
+    }
+
+    /// Mit JACK (neu) verbinden, z. B. wenn der Server später kommt, weg war oder die
+    /// Abtastrate gewechselt hat. Projekt, Transport, Auswahl und Einstellungen bleiben;
+    /// Plugins starten mit ihrem Zustand neu, Samples werden für die neue Rate gerendert.
+    /// Ohne Erfolg läuft die Engine ohne Audio-Gerät weiter.
+    pub fn neu_verbinden(&self) -> Result<(), String> {
+        self.g.verbinden()
+    }
+
+    /// Ordner für Aufnahmen setzen (z. B. `<Projekt>/Aufnahmen` nach Projektwechsel).
+    /// Gilt ab der nächsten Aufnahme; bleibt beim Neu-Verbinden erhalten.
+    pub fn aufnahme_ordner_setzen(&self, ordner: PathBuf) {
+        self.g.innen.lock().unwrap().aufnahme_ordner_setzen(ordner);
     }
 
     fn zusammensetzen(
         st: steuerung::Steuerung,
         quelle: Box<dyn SampleQuelle>,
         jack: Option<treiber::JackClient>,
-        leerlauf: Option<std::thread::JoinHandle<()>>,
-        halt: Arc<AtomicBool>,
-        konfig: &Konfig,
+        leerlauf: Option<Leerlauf>,
+        konfig: Konfig,
     ) -> Engine {
-        let innen = Arc::new(Mutex::new(st));
-        let pflege = {
-            let innen = innen.clone();
-            let halt = halt.clone();
-            let qos = konfig.pm_qos_us;
-            std::thread::Builder::new()
-                .name("osynth-pflege".into())
-                .spawn(move || {
-                    let mut pm_qos: Option<std::fs::File> = None;
-                    while !halt.load(Ordering::Relaxed) {
-                        let spielt = {
-                            let mut s = innen.lock().unwrap();
-                            s.pflegen();
-                            s.anzeige.spielt.load(Ordering::Relaxed)
-                        };
-                        match (qos, spielt, pm_qos.is_some()) {
-                            (Some(us), true, false) => {
-                                use std::io::Write;
-                                if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/cpu_dma_latency")
-                                    && f.write_all(&us.to_ne_bytes()).is_ok() {
-                                        pm_qos = Some(f);
-                                    }
-                            }
-                            (_, false, true) => pm_qos = None,
-                            _ => {}
-                        }
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                })
-                .expect("Thread")
-        };
-        Engine {
-            innen,
+        let halt = Arc::new(AtomicBool::new(false));
+        let g = Arc::new(Geteilt {
+            innen: Mutex::new(st),
             quelle: Mutex::new(quelle),
             jack: Mutex::new(jack),
-            leerlauf,
-            pflege: Some(pflege),
-            halt,
-            parameter_cache: Mutex::new(Default::default()),
-        }
+            leerlauf: Mutex::new(leerlauf),
+            konfig,
+        });
+        let pflege = {
+            let g = g.clone();
+            let halt = halt.clone();
+            std::thread::Builder::new()
+                .name("osynth-pflege".into())
+                .spawn(move || pflege_schleife(&g, &halt))
+                .expect("Thread")
+        };
+        Engine { g, pflege: Some(pflege), halt, parameter_cache: Mutex::new(Default::default()) }
     }
 
     /// Projekt abgleichen. Billig, wenn sich nichts geändert hat.
     pub fn projekt(&self, p: &Projekt) {
-        let q = self.quelle.lock().unwrap();
-        self.innen.lock().unwrap().projekt(p, &**q);
-    }
-
-    /// Aufnahmeordner setzen (`<Projekt>/Aufnahmen`), wirkt ab der nächsten Aufnahme.
-    pub fn aufnahme_ordner_setzen(&self, ordner: PathBuf) {
-        self.innen.lock().unwrap().aufnahme_ordner_setzen(ordner);
+        let q = self.g.quelle.lock().unwrap();
+        self.g.innen.lock().unwrap().projekt(p, &**q);
     }
 
     /// Sample-Quelle austauschen (anderes Projekt geöffnet), ohne die Engine neu zu starten.
     /// Wirkt beim nächsten [`Engine::projekt`].
     pub fn samples_setzen(&self, quelle: Box<dyn SampleQuelle>) {
-        *self.quelle.lock().unwrap() = quelle;
+        *self.g.quelle.lock().unwrap() = quelle;
     }
 
     pub fn befehl(&self, b: Befehl) {
-        self.innen.lock().unwrap().befehl(b);
+        self.g.innen.lock().unwrap().befehl(b);
     }
 
     pub fn status(&self) -> Status {
-        self.innen.lock().unwrap().status()
+        self.g.innen.lock().unwrap().status()
     }
 
     pub fn ereignisse(&self) -> Vec<Ereignis> {
-        self.innen.lock().unwrap().ereignisse()
+        self.g.innen.lock().unwrap().ereignisse()
     }
 
     /// Parameter eines Plugins (`Plugin.id`), wie das Plugin sie meldet (Name, Anzeigetext,
     /// Standardwert). Fragt die Plugin-Aufsicht, nicht den Audio-Thread; das letzte Ergebnis
     /// wird zwischengespeichert und bei einem Fehler erneut geliefert.
     pub fn plugin_parameter(&self, plugin_id: &str) -> Vec<osynth_plugin_host::ParamInfo> {
-        let host = self.innen.lock().unwrap().host.clone();
+        let host = self.g.innen.lock().unwrap().host.clone();
         match host.parameter(plugin_id) {
             Ok(v) => {
                 self.parameter_cache.lock().unwrap().insert(plugin_id.to_string(), v.clone());
@@ -420,18 +489,60 @@ impl Engine {
     }
 }
 
+/// Pflege-Thread: alle 10 ms Hintergrundarbeit, jede Sekunde Gerätelatenz lesen und, wenn
+/// gewünscht, neu verbinden. PM-QoS solange abgespielt wird.
+fn pflege_schleife(g: &Geteilt, halt: &AtomicBool) {
+    let mut pm_qos: Option<std::fs::File> = None;
+    let mut letzte_sekunde = std::time::Instant::now();
+    let mut letzter_versuch = std::time::Instant::now();
+    while !halt.load(Ordering::Relaxed) {
+        let (spielt, verbunden) = {
+            let mut s = g.innen.lock().unwrap();
+            s.pflegen();
+            (s.anzeige.spielt.load(Ordering::Relaxed), s.anzeige.verbunden.load(Ordering::Relaxed))
+        };
+        if letzte_sekunde.elapsed() >= Duration::from_secs(1) {
+            letzte_sekunde = std::time::Instant::now();
+            let lat = g.jack.lock().unwrap().as_ref().map(treiber::geraet_latenz);
+            if let Some((ein, aus, midi)) = lat {
+                g.innen.lock().unwrap().geraet_latenz_setzen(ein, aus, midi);
+            }
+            if let Some(s) = g.konfig.neu_verbinden_s {
+                if !verbunden && letzter_versuch.elapsed().as_secs_f64() >= s {
+                    letzter_versuch = std::time::Instant::now();
+                    let _ = g.verbinden();
+                }
+            }
+        }
+        let qos = if g.jack.lock().unwrap().is_some() { g.konfig.pm_qos_us } else { None };
+        match (qos, spielt, pm_qos.is_some()) {
+            (Some(us), true, false) => {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/cpu_dma_latency")
+                    && f.write_all(&us.to_ne_bytes()).is_ok()
+                {
+                    pm_qos = Some(f);
+                }
+            }
+            (_, false, true) => pm_qos = None,
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 impl Drop for Engine {
     fn drop(&mut self) {
         self.halt.store(true, Ordering::Relaxed);
         if let Some(t) = self.pflege.take() {
             let _ = t.join();
         }
-        if let Some(c) = self.jack.lock().unwrap().take() {
+        if let Some(c) = self.g.jack.lock().unwrap().take() {
             // Kern wird hier (außerhalb des Audio-Threads) freigegeben
             let _ = c.deactivate();
         }
-        if let Some(t) = self.leerlauf.take() {
-            let _ = t.join();
+        if let Some(l) = self.g.leerlauf.lock().unwrap().take() {
+            l.anhalten();
         }
     }
 }

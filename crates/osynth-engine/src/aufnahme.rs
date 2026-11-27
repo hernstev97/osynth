@@ -19,7 +19,8 @@ pub(crate) struct AufnahmeSpur {
 
 pub(crate) enum SchreibBefehl {
     Sitzung { spuren: Vec<AufnahmeSpur>, ordner: PathBuf },
-    Start { frame: u64, schlag: f64 },
+    /// `ueberspringen`: so viele Frames am Anfang weglassen (Aufnahme läge sonst vor Schlag 0)
+    Start { frame: u64, schlag: f64, ueberspringen: u64 },
     Stop { frame: u64 },
 }
 
@@ -38,6 +39,7 @@ pub(crate) struct Schreiber {
 
 struct Take {
     stop: Option<u64>,
+    ueberspringen: u64,
     schlag: f64,
     dateien: Vec<(String, PathBuf, hound::WavWriter<BufWriter<std::fs::File>>, Vec<usize>)>,
 }
@@ -90,9 +92,13 @@ impl Schreiber {
                             for x in frame.iter_mut() {
                                 *x = daten.pop().unwrap_or(0.0);
                             }
-                            for (_, _, w, k) in t.dateien.iter_mut() {
-                                for &c in k.iter() {
-                                    let _ = w.write_sample(frame.get(c).copied().unwrap_or(0.0));
+                            if t.ueberspringen > 0 {
+                                t.ueberspringen -= 1;
+                            } else {
+                                for (_, _, w, k) in t.dateien.iter_mut() {
+                                    for &c in k.iter() {
+                                        let _ = w.write_sample(frame.get(c).copied().unwrap_or(0.0));
+                                    }
                                 }
                             }
                             verbraucht += 1;
@@ -113,7 +119,7 @@ impl Schreiber {
                                 spuren = s;
                                 ordner = o;
                             }
-                            SchreibBefehl::Start { frame: f, schlag } => {
+                            SchreibBefehl::Start { frame: f, schlag, ueberspringen } => {
                                 if let Some(t) = take.take() {
                                     schliessen(t, &ftx);
                                 }
@@ -140,7 +146,7 @@ impl Schreiber {
                                         }
                                     }
                                 }
-                                take = Some(Take { stop: None, schlag, dateien });
+                                take = Some(Take { stop: None, ueberspringen, schlag, dateien });
                             }
                             SchreibBefehl::Stop { frame: f } => {
                                 if let Some(t) = take.as_mut() {
