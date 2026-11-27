@@ -289,11 +289,17 @@ fn aus_ordner() -> std::path::PathBuf {
     p
 }
 
-/// Ereignisse sammeln, bis `pred` passt oder die Frist abläuft.
+/// Ereignisse sammeln, bis `pred` passt oder die Frist abläuft. Ereignisse nach dem passenden
+/// bleiben für den nächsten Aufruf liegen.
 fn warte_auf(host: &Host, log: &mut Log, alle: &mut Vec<HostEreignis>, frist: Duration, pred: impl Fn(&HostEreignis) -> bool) -> Option<HostEreignis> {
+    thread_local! {
+        static LIEGEN: std::cell::RefCell<std::collections::VecDeque<HostEreignis>> = Default::default();
+    }
     let t0 = Instant::now();
-    while t0.elapsed() < frist {
-        for e in host.ereignisse() {
+    loop {
+        let neu = host.ereignisse();
+        LIEGEN.with(|l| l.borrow_mut().extend(neu));
+        while let Some(e) = LIEGEN.with(|l| l.borrow_mut().pop_front()) {
             if !matches!(e, HostEreignis::ParameterGeaendert { .. }) {
                 log.z(format!("Ereignis: {e:?}"));
             }
@@ -302,16 +308,24 @@ fn warte_auf(host: &Host, log: &mut Log, alle: &mut Vec<HostEreignis>, frist: Du
                 return Some(e);
             }
         }
+        if t0.elapsed() >= frist {
+            return None;
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
-    None
 }
 
 fn param_id(host: &Host, inst: &str, name: &str) -> Option<(u32, f64)> {
     host.parameter(inst).ok()?.into_iter().find(|p| p.name == name).map(|p| (p.id, p.wert))
 }
 fn param_wert(host: &Host, inst: &str, id: u32) -> Option<f64> {
-    host.parameter(inst).ok()?.into_iter().find(|p| p.id == id).map(|p| p.wert)
+    match host.parameter(inst) {
+        Ok(l) => l.into_iter().find(|p| p.id == id).map(|p| p.wert),
+        Err(e) => {
+            eprintln!("parameter({inst}): {e}");
+            None
+        }
+    }
 }
 
 fn ohne(pl: &PluginPlatz) -> u64 {
@@ -678,6 +692,54 @@ fn zustand() {
     std::fs::write(o.join("zustand.txt"), log.zeilen.join("\n") + "\n").unwrap();
 }
 
+// ------------------------------------------------------------------ Szenario: viele Neustarts hintereinander
+
+fn schleife() {
+    let mut log = Log::neu();
+    let runden: usize = arg("--runden").and_then(|s| s.parse().ok()).unwrap_or(10);
+    let host = Host::neu(48000);
+    let pl = host.laden(&serum(), None).unwrap();
+    let mut takt = Takt::starten(vec![pl.clone()], 48000, 128, true);
+    let mut alle = Vec::new();
+    let mut fehler = 0;
+    for r in 0..runden {
+        let soll = 0.2 + 0.05 * (r % 10) as f64;
+        takt.param(0, 0, soll);
+        std::thread::sleep(Duration::from_millis(400));
+        let pid = host.pid("serum").unwrap();
+        kill9(pid);
+        let e = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(10), |e| matches!(e, HostEreignis::NeuGestartet { .. }));
+        let ist = param_wert(&host, "serum", 0);
+        let ok = e.is_some() && ist.map(|v| (v - soll).abs() < 1e-3).unwrap_or(false);
+        if !ok {
+            fehler += 1;
+        }
+        log.z(format!("Runde {r}: neu gestartet {}, Main Vol soll {soll:.2} ist {ist:?} {}", e.is_some(), if ok { "ok" } else { "FEHLER" }));
+        // Abstand, damit die Absturzgrenze (3 in 30 s) nicht greift
+        std::thread::sleep(Duration::from_millis(15_500));
+    }
+    takt.stoppen();
+    log.z(format!("{runden} Runden, {fehler} Fehler, Reservierungen Takt {}, Worker {}", takt.g.allocs.load(Ordering::Relaxed), pl.worker_host_allocs()));
+}
+
+// ------------------------------------------------------------------ Szenario: großer Zustand
+
+/// Ein großer Zustand (mehrere MB, wie bei Kontakt) muss vollständig über den Steuerkanal kommen.
+/// Dragonfly lehnt den Unsinn ab; wichtig ist, dass die Ablehnung vom Plugin kommt und nicht
+/// eine Zeitüberschreitung ist.
+fn grosszustand() {
+    let host = Host::neu(48000);
+    let z = vec![b'x'; 4_000_000];
+    let t = Instant::now();
+    let r = host.laden(&dragonfly_hall(), Some(&z));
+    let ev = host.ereignisse();
+    println!("laden mit 4 MB Zustand: {:?} in {} ms, Ereignisse {:?}", r.as_ref().map(|_| "ok"), t.elapsed().as_millis(), ev);
+    // echter großer Zustand: Serum-Zustand holen und mehrfach setzen klappt nur bei vollständiger Übertragung
+    let t = Instant::now();
+    let r = host.zustand_holen("hall");
+    println!("zustand_holen danach: {:?} in {} ms", r.map(|z| z.len()), t.elapsed().as_millis());
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("absturz") => absturz(),
@@ -687,6 +749,8 @@ fn main() {
         Some("suche") => suche(),
         Some("proq4") => proq4_lauf(),
         Some("zustand") => zustand(),
+        Some("schleife") => schleife(),
+        Some("grosszustand") => grosszustand(),
         Some("liste") => {
             let p = match arg("--plugin").as_deref() {
                 Some("hall") => dragonfly_hall(),

@@ -265,7 +265,9 @@ fn main() {
     sock.set_nonblocking(true).unwrap();
     let mut reader = BufReader::new(sock.try_clone().unwrap());
     let mut writer = sock;
-    let mut line = String::new();
+    // Anfragen kommen zeilenweise; eine große Anfrage (SetState mit vielen MB) kann in mehreren
+    // Stücken ankommen. Was schon da ist, bleibt im Puffer, bis die Zeile vollständig ist.
+    let mut line: Vec<u8> = Vec::new();
     loop {
         // Ereignisschleife: Steuer-Socket + Dateideskriptoren/Timer des Plugins
         let ctrl_ready = rl.poll_once(writer.as_raw_fd(), 10);
@@ -276,8 +278,7 @@ fn main() {
             continue;
         }
         loop {
-            line.clear();
-            match reader.read_line(&mut line) {
+            match reader.read_until(b'\n', &mut line) {
                 Ok(0) => {
                     log("Engine weg, beende");
                     shm.header().shutdown.store(1, Ordering::Release);
@@ -285,14 +286,19 @@ fn main() {
                     let _ = audio_join.join();
                     std::process::exit(0);
                 }
+                Ok(_) if line.last() != Some(&b'\n') => continue,
                 Ok(_) => {}
+                // Rest der Zeile kommt später; Puffer behalten
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => {
                     log(&format!("Steuerkanal: {e}"));
                     std::process::exit(1);
                 }
             }
-            let reply = match serde_json::from_str::<Request>(line.trim()) {
+            let anfrage = serde_json::from_slice::<Request>(line.trim_ascii());
+            line.clear();
+            let reply = match anfrage {
                 Err(e) => Reply::err(format!("ungültige Anfrage: {e}")),
                 Ok(Request::Info) => {
                     let mut r = Reply::ok();

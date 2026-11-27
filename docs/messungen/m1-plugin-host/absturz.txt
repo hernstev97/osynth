@@ -1,24 +1,25 @@
-[   0.12 s] geladen: Serum 2 (Vst3) in 122 ms, pid Some(855288), Latenz 0
-[   0.13 s] geladen: Dragonfly Hall Reverb (Clap) in 2 ms, pid Some(855291), Latenz 0
-[   0.13 s] geladen: Dragonfly Room Reverb (Vst3) in 4 ms, pid Some(855294), Latenz 0
-[   1.64 s] Parameter gesetzt über Ev: Serum 'Main Vol' (id 0) 0.500 -> 0.42, Dragonfly 'Size' (id 3) 0.280 -> 0.3
-[   3.16 s] im Plugin angekommen: Main Vol = 0.4200, Size = 0.3000
-[   4.36 s] >> kill -9 855288 (Serum 2) – Absturz simulieren; Zustand vorher 2229 Bytes (GetState 1.2 ms)
-[   4.39 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
-[   4.52 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 134 }
-[   5.02 s]    Serum 2 neu gestartet (pid Some(855494)): erkannt nach 20 ms, wieder da nach 156 ms, Zustand bytegleich: true (2229 Bytes), Parameter soll 0.42 ist -1.0000, andere Plätze verpasst: [0, 0]
-[   7.72 s] >> kill -9 855291 (Dragonfly Hall Reverb) – Absturz simulieren; Zustand vorher 353 Bytes (GetState 0.1 ms)
-[   7.73 s] Ereignis: Abgestuerzt { plugin_id: "hall", name: "Dragonfly Hall Reverb" }
-[  38.23 s]    Dragonfly Hall Reverb neu gestartet (pid Some(855579)): erkannt nach 5 ms, wieder da nach 30008 ms, Zustand bytegleich: true (353 Bytes), Parameter soll 0.3 ist 0.3000, andere Plätze verpasst: [0, 0]
-[  39.73 s] Wiederholte Abstürze: Dragonfly Room (VST3) dreimal hintereinander
-[  39.73 s] >> kill -9 855294 (Dragonfly Room, 1. Mal)
-[  39.74 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
-[  39.74 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 7 }
-[  39.74 s] >> kill -9 857207 (Dragonfly Room, 2. Mal)
-[  39.75 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
-[  40.76 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 1015 }
-[  40.76 s] >> kill -9 857222 (Dragonfly Room, 3. Mal)
-[  40.76 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
-[  40.76 s] Ereignis: Fehler { plugin_id: "room", text: "Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr" }
-[  40.76 s] Zustand Dragonfly Room danach: Some(Fehler("Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr"))
-[  41.87 s] Blöcke 15613, Reservierungen Takt-Thread 0, Worker-Host-Code [0, 0, 0]
+[   0.13 s] geladen: Serum 2 (Vst3) in 129 ms, pid Some(861494), Latenz 0
+[   0.13 s] geladen: Dragonfly Hall Reverb (Clap) in 4 ms, pid Some(861497), Latenz 0
+[   0.14 s] geladen: Dragonfly Room Reverb (Vst3) in 2 ms, pid Some(861500), Latenz 0
+[   1.66 s] Parameter gesetzt über Ev: Serum 'Main Vol' (id 0) 0.500 -> 0.42, Dragonfly 'Size' (id 3) 0.280 -> 0.3
+[   3.18 s] im Plugin angekommen: Main Vol = 0.4200, Size = 0.3000
+[   4.38 s] >> kill -9 861494 (Serum 2) – Absturz simulieren; Zustand vorher 2229 Bytes (GetState 1.7 ms)
+[   4.40 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[   4.54 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 144 }
+[   5.07 s]    Serum 2 neu gestartet (pid Some(861556)): erkannt nach 20 ms, wieder da nach 161 ms, Zustand bytegleich: true (2229 Bytes), Parameter soll 0.42 ist 0.4200, andere Plätze verpasst: [0, 0]
+[   7.77 s] >> kill -9 861497 (Dragonfly Hall Reverb) – Absturz simulieren; Zustand vorher 353 Bytes (GetState 0.1 ms)
+[   7.77 s] Ereignis: Abgestuerzt { plugin_id: "hall", name: "Dragonfly Hall Reverb" }
+[   7.78 s] Ereignis: NeuGestartet { plugin_id: "hall", name: "Dragonfly Hall Reverb", ms: 7 }
+[   8.28 s]    Dragonfly Hall Reverb neu gestartet (pid Some(861586)): erkannt nach 5 ms, wieder da nach 10 ms, Zustand bytegleich: true (353 Bytes), Parameter soll 0.3 ist 0.3000, andere Plätze verpasst: [0, 0]
+[   9.78 s] Wiederholte Abstürze: Dragonfly Room (VST3) dreimal hintereinander
+[   9.78 s] >> kill -9 861500 (Dragonfly Room, 1. Mal)
+[   9.78 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[   9.79 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 7 }
+[   9.79 s] >> kill -9 861602 (Dragonfly Room, 2. Mal)
+[   9.79 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[  10.81 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 1014 }
+[  10.81 s] >> kill -9 861605 (Dragonfly Room, 3. Mal)
+[  10.81 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[  10.81 s] Ereignis: Fehler { plugin_id: "room", text: "Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr" }
+[  10.81 s] Zustand Dragonfly Room danach: Some(Fehler("Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr"))
+[  11.92 s] Blöcke 4379, Reservierungen Takt-Thread 0, Worker-Host-Code [0, 0, 0]
