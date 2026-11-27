@@ -1,0 +1,21 @@
+[   1.52 s] Dragonfly Room: 'Size' 0.167 -> 0.37, im Plugin Some(0.3699999650319417)
+[   1.52 s] >> kill -9 976252 (1. Mal)
+[   1.52 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[   1.53 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 4 }
+[   1.53 s] >> kill -9 976290 (2. Mal)
+[   1.53 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[   2.54 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 1010 }
+[   2.54 s] >> kill -9 976512 (3. Mal)
+[   2.54 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[   2.54 s] Ereignis: Fehler { plugin_id: "room", text: "Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr" }
+[   2.54 s] Zustand: Some(Fehler("Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr")), Platz lebt: false
+[   3.05 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 4 }
+[   3.85 s] neu_starten: Ok(()) in 4 ms, Zustand Some(Laeuft), 'Size' Some(0.3699999650319417), Blöcke in 0,5 s danach 188, derselbe Platz: lebt true
+[   3.85 s] >> kill -9 976515 (nach neu_starten)
+[   3.86 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[   3.86 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 6 }
+[   3.86 s] danach: Some(NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 6 }), Zustand Some(Laeuft)
+[   4.16 s] neu_starten bei laufendem Prozess: Ok(()), Abgestuerzt-Meldungen dabei: 0, Zustand Some(Laeuft)
+[   4.16 s]    zustand(proq4) = None
+[   4.17 s]    zustand(proq4) = Some(Laedt)
+[   5.68 s] Pro-Q 4 geladen: Ok(()) in 1511 ms, danach Some(Laeuft)

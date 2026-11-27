@@ -747,6 +747,71 @@ fn grosszustand() {
     println!("zustand_holen danach: {:?} in {} ms", r.map(|z| z.len()), t.elapsed().as_millis());
 }
 
+// ------------------------------------------------------------------ Szenario: Neu starten nach Fehler, Laedt
+
+fn neustarten() {
+    let mut log = Log::neu();
+    let host = Arc::new(Host::neu(48000));
+    let pl = host.laden(&dragonfly_room_vst3(), None).unwrap();
+    let mut takt = Takt::starten(vec![pl.clone()], 48000, 128, true);
+    let mut alle = Vec::new();
+    let (id, alt) = param_id(&host, "room", "Size").unwrap();
+    takt.param(0, id, 0.37);
+    std::thread::sleep(Duration::from_millis(1500));
+    log.z(format!("Dragonfly Room: 'Size' {alt:.3} -> 0.37, im Plugin {:?}", param_wert(&host, "room", id)));
+    for k in 1..=3 {
+        let t = Instant::now();
+        while host.zustand("room") != Some(InstanzZustand::Laeuft) && t.elapsed() < Duration::from_secs(10) {
+            let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_millis(20), |_| false);
+        }
+        let pid = host.pid("room").unwrap();
+        log.z(format!(">> kill -9 {pid} ({k}. Mal)"));
+        kill9(pid);
+        let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(5), |e| matches!(e, HostEreignis::NeuGestartet { .. } | HostEreignis::Fehler { .. }));
+    }
+    let z_fehler = host.zustand("room");
+    log.z(format!("Zustand: {z_fehler:?}, Platz lebt: {}", pl.lebt()));
+    let t = Instant::now();
+    let r = host.neu_starten("room");
+    let ms = t.elapsed().as_millis();
+    let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_millis(300), |_| false);
+    let wert = param_wert(&host, "room", id);
+    let ok_vor = pl.bloecke_ok.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(500));
+    let ok_nach = pl.bloecke_ok.load(Ordering::Relaxed) - ok_vor;
+    log.z(format!("neu_starten: {r:?} in {ms} ms, Zustand {:?}, 'Size' {wert:?}, Blöcke in 0,5 s danach {ok_nach}, derselbe Platz: lebt {}", host.zustand("room"), pl.lebt()));
+    // Zähler zurückgesetzt: der nächste Absturz startet sofort neu
+    let pid = host.pid("room").unwrap();
+    log.z(format!(">> kill -9 {pid} (nach neu_starten)"));
+    kill9(pid);
+    let e = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(5), |e| matches!(e, HostEreignis::NeuGestartet { .. } | HostEreignis::Fehler { .. }));
+    log.z(format!("danach: {e:?}, Zustand {:?}", host.zustand("room")));
+    // neu_starten bei laufendem Prozess: zählt nicht als Absturz
+    let r2 = host.neu_starten("room");
+    std::thread::sleep(Duration::from_millis(300));
+    let n_abst = host.ereignisse().iter().filter(|e| matches!(e, HostEreignis::Abgestuerzt { .. })).count();
+    log.z(format!("neu_starten bei laufendem Prozess: {r2:?}, Abgestuerzt-Meldungen dabei: {n_abst}, Zustand {:?}", host.zustand("room")));
+    takt.stoppen();
+
+    // Laedt: yabridge-Plugin in einem Hintergrund-Thread laden und den Zustand beobachten
+    let h2 = host.clone();
+    let t = Instant::now();
+    let lader = std::thread::spawn(move || h2.laden(&proq4(), None).map(|_| ()));
+    let mut gesehen = Vec::new();
+    while !lader.is_finished() {
+        let z = host.zustand("proq4");
+        if gesehen.last() != Some(&z) {
+            log.z(format!("   zustand(proq4) = {z:?}"));
+            gesehen.push(z);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let r = lader.join().unwrap();
+    log.z(format!("Pro-Q 4 geladen: {r:?} in {} ms, danach {:?}", t.elapsed().as_millis(), host.zustand("proq4")));
+    let o = aus_ordner();
+    std::fs::write(o.join("neustarten.txt"), log.zeilen.join("\n") + "\n").unwrap();
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("absturz") => absturz(),
@@ -758,6 +823,7 @@ fn main() {
         Some("zustand") => zustand(),
         Some("schleife") => schleife(),
         Some("grosszustand") => grosszustand(),
+        Some("neustarten") => neustarten(),
         Some("liste") => {
             let p = match arg("--plugin").as_deref() {
                 Some("hall") => dragonfly_hall(),
