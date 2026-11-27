@@ -100,6 +100,11 @@ pub struct Konfig {
     pub pm_qos_us: Option<i32>,
     /// Wie lange der Audio-Thread auf Plugins wartet, Anteil der Blockdauer
     pub frist_anteil: f64,
+    /// Kopfhörer-Modus beim Start (Stevens Entscheidung: an). Schutz ab 0 dBFS statt +6,
+    /// dahinter ein fester Lautstärkedeckel.
+    pub kopfhoerer: bool,
+    /// Deckel im Kopfhörer-Modus, dB (Standard −12)
+    pub kopfhoerer_deckel_db: f64,
 }
 
 impl Default for Konfig {
@@ -116,6 +121,8 @@ impl Default for Konfig {
             aufnahme_ordner: daten.join("osynth").join("aufnahmen"),
             pm_qos_us: Some(20),
             frist_anteil: 0.6,
+            kopfhoerer: true,
+            kopfhoerer_deckel_db: -12.0,
         }
     }
 }
@@ -276,6 +283,8 @@ fn optionen(konfig: &Konfig) -> steuerung::SteuerOptionen {
             ausgang_db: konfig.ausgang_db,
             einblenden: true,
             klick: true,
+            kopfhoerer: konfig.kopfhoerer,
+            deckel_db: konfig.kopfhoerer_deckel_db,
         },
         aufnahme_ordner: Some(konfig.aufnahme_ordner.clone()),
         lautheit: true,

@@ -21,6 +21,8 @@ pub(crate) const MAX_MIDI_EIN: usize = 512;
 
 /// Ausgangsschutz: alles über +6 dBFS am Master schaltet stumm.
 pub(crate) const SCHUTZ_GRENZE: f32 = 1.995_262_3; // 10^(6/20)
+/// Im Kopfhörer-Modus: schon ab 0 dBFS
+pub(crate) const SCHUTZ_GRENZE_KOPFHOERER: f32 = 1.0;
 /// Ein Gerät, das mehr als +60 dBFS liefert, ist kaputt; sein Kanal wird stumm geschaltet.
 pub(crate) const KANAL_GRENZE: f32 = 1000.0;
 /// Einblendung beim Start und nach dem Zurücksetzen des Schutzes
@@ -83,6 +85,13 @@ pub(crate) struct KanalSteuerung {
     pub scharf: AtomicBool,
     /// MIDI-Kanal-Filter für live gespielte Noten: 0 = alle, 1…16
     pub midi_kanal: AtomicU32,
+    /// ausgewählte Spur: bekommt das Live-MIDI vom Keyboard
+    pub ausgewaehlt: AtomicBool,
+    /// Eingang mithören (Audiospur, „I“)
+    pub mithoeren: AtomicBool,
+    /// Eingang der Spur: erster Kanal und Anzahl (0 = keiner, 1 = mono, 2 = stereo)
+    pub ein_erster: AtomicU32,
+    pub ein_anzahl: AtomicU32,
     spitze: [AtomicF32; 2],
     summe: [AtomicF64; 2],
     anzahl: AtomicU64,
@@ -97,6 +106,10 @@ impl KanalSteuerung {
             mono: AtomicBool::new(false),
             scharf: AtomicBool::new(false),
             midi_kanal: AtomicU32::new(0),
+            ausgewaehlt: AtomicBool::new(false),
+            mithoeren: AtomicBool::new(false),
+            ein_erster: AtomicU32::new(0),
+            ein_anzahl: AtomicU32::new(0),
             spitze: [AtomicF32::neu(0.0), AtomicF32::neu(0.0)],
             summe: [AtomicF64::neu(0.0), AtomicF64::neu(0.0)],
             anzahl: AtomicU64::new(0),
@@ -167,8 +180,12 @@ pub(crate) struct Anzeige {
     pub verbunden: AtomicBool,
     /// Aufnahme-Samples, die nicht in den Ringpuffer passten
     pub aufnahme_verloren: AtomicU64,
-    /// zählt hoch bei jedem Start aus dem Stillstand (Lautheit integriert zurücksetzen)
+    /// zählt hoch bei jedem Start aus dem Stillstand
     pub starts: AtomicU32,
+    /// Auslösungen des Ausgangsschutzes seit Start
+    pub ausloesungen: AtomicU32,
+    /// Latenz der Plugins bis zum Master (Latenzausgleich), Samples
+    pub latenz: AtomicU32,
 }
 
 /// Transport-Werte aus dem Modell, die sich ohne Neuaufbau ändern.
@@ -230,6 +247,8 @@ pub(crate) enum ZuKern {
     Befehl(KernBefehl),
     Parameter { generation: u64, kanal: usize, geraet: usize, param_id: u32, wert: f64 },
     Note { generation: u64, kanal: usize, status: u8, d1: u8, d2: u8 },
+    /// Kopfhörer-Modus: Schutzgrenze 0 dBFS und Deckel (linear)
+    Kopfhoerer { an: bool, deckel: f32 },
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.

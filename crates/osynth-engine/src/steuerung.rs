@@ -166,12 +166,13 @@ pub(crate) struct Steuerung {
     midi_take: Option<MidiTake>,
     midi_spuren: Vec<(String, u8)>,
     lautheit: Option<(Consumer<f32>, Lautheit)>,
-    lufs: (f32, f32, f32),
-    starts_gesehen: u32,
+    lufs: (f32, f32, f32, f32),
     verloren_gemeldet: u64,
     asynchron: (mpsc::Sender<Ereignis>, mpsc::Receiver<Ereignis>),
     render_fehler_gemeldet: HashSet<RenderSchluessel>,
     plugin_cpu: HashMap<String, f32>,
+    kopfhoerer: (bool, f64),
+    ausgewaehlt: Option<String>,
 }
 
 /// Steuerung und Kern als Paar anlegen (verbunden über die Ringe).
@@ -226,12 +227,13 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         midi_take: None,
         midi_spuren: Vec::new(),
         lautheit,
-        lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
-        starts_gesehen: 0,
+        lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0),
         verloren_gemeldet: 0,
         asynchron: mpsc::channel(),
         render_fehler_gemeldet: HashSet::new(),
         plugin_cpu: HashMap::new(),
+        kopfhoerer: (opt.kern.kopfhoerer, opt.kern.deckel_db.min(0.0)),
+        ausgewaehlt: None,
     };
     (st, kern)
 }
@@ -386,6 +388,16 @@ impl Steuerung {
         for s in &p.spuren {
             let Some(st) = self.kanal_steuer.get(&s.id) else { continue };
             st.scharf.store(s.aufnahme, Ordering::Relaxed);
+            st.ausgewaehlt.store(self.ausgewaehlt.as_deref() == Some(s.id.as_str()), Ordering::Relaxed);
+            st.mithoeren.store(s.mithoeren && s.art == SpurArt::Audio, Ordering::Relaxed);
+            let (erster, anzahl) = match &s.eingang {
+                Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
+                _ if self.n_ein >= 2 => (0, 2),
+                _ => (0, self.n_ein.min(1)),
+            };
+            let anzahl = if erster + anzahl <= self.n_ein { anzahl } else { 0 };
+            st.ein_erster.store(erster as u32, Ordering::Relaxed);
+            st.ein_anzahl.store(anzahl as u32, Ordering::Relaxed);
             let filter = match &s.eingang {
                 Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16) as u32,
                 _ => 0,
@@ -455,8 +467,24 @@ impl Steuerung {
 
     pub fn befehl(&mut self, b: Befehl) {
         match b {
-            // Platzhalter bis Paket A Runde 2
-            Befehl::KopfhoererModus { .. } | Befehl::SpurAusgewaehlt { .. } | Befehl::LautheitZuruecksetzen => {}
+            Befehl::KopfhoererModus { an, deckel_db } => {
+                let d = if deckel_db.is_finite() { deckel_db.clamp(-60.0, 0.0) } else { -12.0 };
+                self.kopfhoerer = (an, d);
+                let deckel = osynth_modell::db_zu_faktor(d) as f32;
+                self.senden(ZuKern::Kopfhoerer { an, deckel });
+            }
+            Befehl::SpurAusgewaehlt { spur_id } => {
+                self.ausgewaehlt = spur_id;
+                if let Some(p) = self.letztes.take() {
+                    self.werte_setzen(&p);
+                    self.letztes = Some(p);
+                }
+            }
+            Befehl::LautheitZuruecksetzen => {
+                if let Some((_, m)) = self.lautheit.as_mut() {
+                    m.zuruecksetzen();
+                }
+            }
             Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
             Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
             Befehl::Aufnahme => {
@@ -765,18 +793,15 @@ impl Steuerung {
         }
         // Lautheit
         if let Some((c, m)) = self.lautheit.as_mut() {
-            let starts = self.anzeige.starts.load(Ordering::Relaxed);
-            if starts != self.starts_gesehen {
-                self.starts_gesehen = starts;
-                m.zuruecksetzen();
-            }
+            // integriert zählt über mehrere Abspielvorgänge weiter (Stevens Entscheidung);
+            // neu beginnt sie nur mit `Befehl::LautheitZuruecksetzen`
             let n = c.slots() & !1;
             if n > 0
                 && let Ok(chunk) = c.read_chunk(n) {
                     let v: Vec<f32> = chunk.into_iter().collect();
                     m.verarbeiten(&v);
                 }
-            self.lufs = (m.kurz(), m.integriert(), m.true_peak_db());
+            self.lufs = (m.kurz(), m.integriert(), m.true_peak_db(), m.lra());
         }
         // fertige Aufnahmen
         if let Some(w) = &self.schreiber {
@@ -853,12 +878,11 @@ impl Steuerung {
             true_peak_db: self.lufs.2,
             plugins,
             plugin_cpu,
-            // Platzhalter bis Paket A Runde 2 (Kopfhörer-Modus, LRA)
-            kopfhoerer: false,
-            kopfhoerer_deckel_db: 0.0,
-            schutz_grenze_db: 6.0,
-            schutz_ausloesungen: 0,
-            lra: 0.0,
+            kopfhoerer: self.kopfhoerer.0,
+            kopfhoerer_deckel_db: self.kopfhoerer.1,
+            schutz_grenze_db: if self.kopfhoerer.0 { 0.0 } else { 6.0 },
+            schutz_ausloesungen: a.ausloesungen.load(Ordering::Relaxed),
+            lra: self.lufs.3,
         }
     }
 

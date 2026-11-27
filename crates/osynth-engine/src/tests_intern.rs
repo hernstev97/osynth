@@ -15,7 +15,7 @@ fn quelle() -> impl crate::SampleQuelle {
 
 fn aufbauen(p: &Projekt, einblenden: bool) -> (Steuerung, Kern) {
     let opt = SteuerOptionen {
-        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false },
+        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false, kopfhoerer: false, deckel_db: 0.0 },
         aufnahme_ordner: None,
         lautheit: false,
     };

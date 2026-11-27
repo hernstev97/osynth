@@ -38,6 +38,9 @@ pub(crate) struct KernOptionen {
     pub ausgang_db: f64,
     pub einblenden: bool,
     pub klick: bool,
+    /// Kopfhörer-Modus: Schutz ab 0 dBFS, dahinter der Deckel
+    pub kopfhoerer: bool,
+    pub deckel_db: f64,
 }
 
 pub(crate) struct Kern {
@@ -63,7 +66,15 @@ pub(crate) struct Kern {
     schutz: bool,
     einblend: f32,
     einblend_schritt: f32,
+    /// aktueller Ausgangsfaktor (Konfig-Pegel × Deckel), läuft weich auf `ausgang_ziel`
     ausgang_faktor: f32,
+    ausgang_ziel: f32,
+    ausgang_basis: f32,
+    kopfhoerer: bool,
+    /// Spur (Index), die gerade das Live-MIDI bekommt, und die dort gehaltenen Noten
+    live_kanal: Option<usize>,
+    live_noten: [u128; 16],
+    live_pedal: u16,
     noten_aus: Option<u32>,
     vorhoeren: [(usize, u8, u8, u8); MAX_VORHOEREN],
     n_vorhoeren: usize,
@@ -71,6 +82,14 @@ pub(crate) struct Kern {
     stuecke: [(usize, i64, usize); MAX_STUECKE],
     n_stuecke: usize,
 }
+
+fn ausgang_ziel(o: &KernOptionen) -> f32 {
+    let basis = osynth_modell::db_zu_faktor(o.ausgang_db).min(1.0) as f32;
+    if o.kopfhoerer { basis * osynth_modell::db_zu_faktor(o.deckel_db).min(1.0) as f32 } else { basis }
+}
+
+/// Weiche Änderung des Ausgangsfaktors: ganz auf/zu in 50 ms
+const AUSGANG_RAMPE_S: f64 = 0.05;
 
 fn melden(aus: &mut Producer<VonKern>, m: VonKern) {
     if let Err(rtrb::PushError::Full(m)) = aus.push(m) {
@@ -114,7 +133,13 @@ impl Kern {
         let einblend_schritt = (1.0 / (srf * EINBLENDEN_S)) as f32;
         Kern {
             sr: srf,
-            ausgang_faktor: osynth_modell::db_zu_faktor(opt.ausgang_db).min(1.0) as f32,
+            ausgang_faktor: ausgang_ziel(&opt),
+            ausgang_ziel: ausgang_ziel(&opt),
+            ausgang_basis: osynth_modell::db_zu_faktor(opt.ausgang_db).min(1.0) as f32,
+            kopfhoerer: opt.kopfhoerer,
+            live_kanal: None,
+            live_noten: [0; 16],
+            live_pedal: 0,
             einblend: if opt.einblenden { 0.0 } else { 1.0 },
             opt,
             graph: None,
@@ -199,6 +224,7 @@ impl Kern {
             }
             melden(&mut self.aus, VonKern::Muell(Muell::Clips(alt)));
         }
+        self.mithoeren(&mut g, n, eingang);
         self.midi_eingang(&mut g, n, midi);
         for k in g.kanaele[..g.n_spuren].iter_mut() {
             k.midi.sortieren();
@@ -244,6 +270,11 @@ impl Kern {
                     } else {
                         neu.ohne_rampe = true;
                     }
+                    self.live_kanal = self.live_kanal.and_then(|j| neu.kanaele.iter().position(|k| k.alt == Some(j)));
+                    if self.live_kanal.is_none() {
+                        self.live_noten = [0; 16];
+                        self.live_pedal = 0;
+                    }
                     self.anzeige.generation.store(neu.generation, Ordering::Release);
                     self.graph = Some(neu);
                 }
@@ -266,6 +297,10 @@ impl Kern {
                     self.tw = tw;
                 }
                 ZuKern::Befehl(b) => self.befehl(b),
+                ZuKern::Kopfhoerer { an, deckel } => {
+                    self.kopfhoerer = an;
+                    self.ausgang_ziel = self.ausgang_basis * if an { deckel.clamp(0.0, 1.0) } else { 1.0 };
+                }
                 ZuKern::Parameter { generation, kanal, geraet, param_id, wert } => {
                     if let Some(g) = self.graph.as_deref_mut()
                         && g.generation == generation
@@ -486,7 +521,31 @@ impl Kern {
         }
     }
 
+    /// Live-MIDI: spielt auf der ausgewählten MIDI-Spur (wie Logic, auch ohne R). Wechselt die
+    /// Auswahl, enden die dort gehaltenen Noten (und das Haltepedal).
     fn midi_eingang(&mut self, g: &mut Graph, n: usize, midi: &[MidiEin]) {
+        let ns = g.n_spuren;
+        let wahl = g.kanaele[..ns]
+            .iter()
+            .position(|k| k.art == KanalArt::Midi && k.steuer.ausgewaehlt.load(Ordering::Relaxed));
+        if wahl != self.live_kanal {
+            if let Some(alt) = self.live_kanal.and_then(|j| g.kanaele.get_mut(j)) {
+                for (kanal, noten) in self.live_noten.iter().enumerate() {
+                    let mut b = *noten;
+                    while b != 0 {
+                        let t = b.trailing_zeros() as u8;
+                        b &= b - 1;
+                        let _ = schieben(&mut alt.midi.ev, midi_ev(0, 0x80 | kanal as u8, t, 0));
+                    }
+                    if self.live_pedal & (1 << kanal) != 0 {
+                        let _ = schieben(&mut alt.midi.ev, midi_ev(0, 0xB0 | kanal as u8, 64, 0));
+                    }
+                }
+            }
+            self.live_noten = [0; 16];
+            self.live_pedal = 0;
+            self.live_kanal = wahl;
+        }
         for e in midi {
             let st = e.daten[0];
             if !(0x80..0xF0).contains(&st) {
@@ -494,11 +553,22 @@ impl Kern {
             }
             let kanal = (st & 0x0F) as u32;
             let off = (e.offset as usize).min(n.saturating_sub(1)) as u32;
-            for k in g.kanaele[..g.n_spuren].iter_mut() {
-                if k.art == KanalArt::Midi && k.steuer.scharf.load(Ordering::Relaxed) {
-                    let f = k.steuer.midi_kanal.load(Ordering::Relaxed);
-                    if f == 0 || f == kanal + 1 {
-                        let _ = schieben(&mut k.midi.ev, midi_ev(off, st, e.daten[1], e.daten[2]));
+            if let Some(k) = wahl.map(|j| &mut g.kanaele[j]) {
+                let f = k.steuer.midi_kanal.load(Ordering::Relaxed);
+                if (f == 0 || f == kanal + 1) && schieben(&mut k.midi.ev, midi_ev(off, st, e.daten[1], e.daten[2])) {
+                    let c = kanal as usize;
+                    let t = e.daten[1] & 0x7F;
+                    match st & 0xF0 {
+                        0x90 if e.daten[2] > 0 => self.live_noten[c] |= 1u128 << t,
+                        0x80 | 0x90 => self.live_noten[c] &= !(1u128 << t),
+                        0xB0 if t == 64 => {
+                            if e.daten[2] >= 64 {
+                                self.live_pedal |= 1 << c;
+                            } else {
+                                self.live_pedal &= !(1 << c);
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -544,7 +614,35 @@ impl Kern {
         self.graph.as_deref_mut()
     }
 
+    /// Mithören: der Eingang einer Audiospur läuft im selben Block durch ihre Kette
+    /// (keine Latenz außer der von JACK und den Plugins), unabhängig vom Transport.
+    fn mithoeren(&mut self, g: &mut Graph, n: usize, eingang: &[&[f32]]) {
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            if k.art != KanalArt::Audio || !k.steuer.mithoeren.load(Ordering::Relaxed) {
+                continue;
+            }
+            let e = k.steuer.ein_erster.load(Ordering::Relaxed) as usize;
+            let a = k.steuer.ein_anzahl.load(Ordering::Relaxed) as usize;
+            let quelle = |c: usize| eingang.get(c).map(|x| &x[..n.min(x.len())]);
+            let (l, r) = match a {
+                1 => (quelle(e), quelle(e)),
+                2 => (quelle(e), quelle(e + 1)),
+                _ => (None, None),
+            };
+            for (c, q) in [l, r].into_iter().enumerate() {
+                if let Some(q) = q {
+                    for (z, x) in k.buf[c][..q.len()].iter_mut().zip(q) {
+                        *z += *x;
+                    }
+                }
+            }
+        }
+    }
+
     fn schutz_ausloesen(&mut self) {
+        if !self.schutz {
+            self.anzeige.ausloesungen.fetch_add(1, Ordering::Relaxed);
+        }
         self.schutz = true;
         self.anzeige.schutz.store(true, Ordering::Release);
         self.einblend = 0.0;
@@ -635,7 +733,8 @@ impl Kern {
         if self.opt.klick {
             self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
         }
-        if let Some((art, wert)) = pruefen(&aus_l[..n], &aus_r[..n], SCHUTZ_GRENZE) {
+        let grenze = if self.kopfhoerer { SCHUTZ_GRENZE_KOPFHOERER } else { SCHUTZ_GRENZE };
+        if let Some((art, wert)) = pruefen(&aus_l[..n], &aus_r[..n], grenze) {
             if !self.schutz {
                 let m = SchutzMeldung { generation: g.generation, kanal: g.master, geraet: None, art, wert };
                 melden(&mut self.aus, VonKern::Schutz(m));
@@ -647,10 +746,15 @@ impl Kern {
             aus_r[..n].fill(0.0);
             return;
         }
-        if self.einblend >= 1.0 && self.ausgang_faktor == 1.0 {
+        if self.einblend >= 1.0 && self.ausgang_faktor == 1.0 && self.ausgang_ziel == 1.0 {
             return;
         }
+        let schritt = (1.0 / (self.sr * AUSGANG_RAMPE_S)) as f32;
         for i in 0..n {
+            if self.ausgang_faktor != self.ausgang_ziel {
+                let d = self.ausgang_ziel - self.ausgang_faktor;
+                self.ausgang_faktor += d.clamp(-schritt, schritt);
+            }
             let f = self.ausgang_faktor * self.einblend;
             aus_l[i] *= f;
             aus_r[i] *= f;

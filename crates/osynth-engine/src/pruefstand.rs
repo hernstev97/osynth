@@ -20,6 +20,9 @@ pub struct PruefOptionen {
     pub echtzeit_frist: Option<f64>,
     pub aufnahme_ordner: Option<PathBuf>,
     pub ausgang_db: f64,
+    /// Kopfhörer-Modus (Schutz ab 0 dBFS, Deckel `deckel_db`)
+    pub kopfhoerer: bool,
+    pub deckel_db: f64,
 }
 
 impl Default for PruefOptionen {
@@ -31,6 +34,8 @@ impl Default for PruefOptionen {
             echtzeit_frist: None,
             aufnahme_ordner: None,
             ausgang_db: 0.0,
+            kopfhoerer: false,
+            deckel_db: -12.0,
         }
     }
 }
@@ -57,6 +62,8 @@ impl Pruefstand {
                 ausgang_db: o.ausgang_db,
                 einblenden: o.einblenden,
                 klick: o.metronom,
+                kopfhoerer: o.kopfhoerer,
+                deckel_db: o.deckel_db,
             },
             aufnahme_ordner: o.aufnahme_ordner,
             lautheit: true,

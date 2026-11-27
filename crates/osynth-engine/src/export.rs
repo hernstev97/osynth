@@ -45,6 +45,8 @@ pub(crate) fn exportieren(
             ausgang_db: 0.0,
             einblenden: false,
             klick: false,
+            kopfhoerer: false,
+            deckel_db: 0.0,
         },
         aufnahme_ordner: None,
         lautheit: false,
