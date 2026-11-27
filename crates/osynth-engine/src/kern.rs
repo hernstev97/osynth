@@ -476,7 +476,9 @@ impl Kern {
             let mut len = n - off;
             let s0 = self.pos;
             let mut sprung = None;
-            if self.tw.loop_an && self.n_stuecke + 1 < MAX_STUECKE {
+            // Auch nach MAX_STUECKE Stücken weiter springen (sonst läuft die Wiedergabe aus einem
+            // sehr kurzen Loop heraus); `stueck` merkt sich nur die ersten MAX_STUECKE.
+            if self.tw.loop_an {
                 let ls = self.zeit.sample(self.tw.loop_start);
                 let le = self.zeit.sample(self.tw.loop_ende);
                 if le > ls && s0 < le && s0 + len as i64 >= le {
