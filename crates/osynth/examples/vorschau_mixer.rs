@@ -33,7 +33,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             theme::einrichten(&cc.egui_ctx);
             geraete::plugin_liste_setzen(&cc.egui_ctx, beispiel_plugins());
-            Ok(Box::new(Vorschau::neu()))
+            Ok(Box::new(Vorschau::neu(cc.egui_ctx.clone())))
         }),
     )
 }
@@ -49,10 +49,11 @@ struct Vorschau {
     pegel_f: Vec<(String, f32, f32)>,
     messen: bool,
     zeiten: Vec<f32>,
+    ctx: egui::Context,
 }
 
 impl Vorschau {
-    fn neu() -> Self {
+    fn neu(ctx: egui::Context) -> Self {
         let (projekt, pegel_f) = demo_projekt();
         let bass = projekt.spur_nach_name("Bass").map(|s| s.id.clone());
         // Vorschau ohne Audio-Gerät
@@ -72,6 +73,7 @@ impl Vorschau {
             pegel_f,
             messen: std::env::var("VORSCHAU_SPUREN").is_ok(),
             zeiten: Vec::new(),
+            ctx,
         }
     }
 
@@ -95,7 +97,21 @@ impl Vorschau {
                 }
             }
         }
+        let kh = osynth::lautheit::kopfhoerer(&self.ctx);
+        // CPU der Bass-Kette wie in F (4,1 / 0,3 / 0,4 / 1,2 %), sonst ausgedacht
+        let mut plugin_cpu = Vec::new();
+        for (_, k) in self.projekt.kanaele() {
+            for (i, p) in k.geraete.iter().enumerate() {
+                plugin_cpu.push((p.id.clone(), [4.1, 0.3, 0.4, 1.2][i % 4]));
+            }
+        }
         Status {
+            plugin_cpu,
+            kopfhoerer: kh.an,
+            kopfhoerer_deckel_db: kh.deckel_db,
+            schutz_grenze_db: if kh.an { 0.0 } else { 6.0 },
+            schutz_ausloesungen: if self.zustaende { 1 } else { 0 },
+            lra: 5.2,
             verbunden: true,
             abtastrate: 48000,
             puffer: 128,
@@ -251,7 +267,7 @@ impl eframe::App for Vorschau {
                     });
                 }
                 UntenReiter::Geraete => {
-                    if let Some((name, rest)) = geraete::kopf_info(&self.projekt, &self.auswahl) {
+                    if let Some((name, rest)) = geraete::kopf_info_mit_cpu(&self.projekt, &self.auswahl, &status) {
                         let mut job = egui::text::LayoutJob::default();
                         job.append(&name, 0.0, egui::TextFormat::simple(theme::schrift_semibold(13.0), theme::T_HI));
                         job.append(&format!(" · {rest}"), 0.0, egui::TextFormat::simple(theme::schrift(13.0), theme::T_2));
@@ -337,6 +353,7 @@ fn demo_projekt() -> (Projekt, Vec<(String, f32, f32)>) {
         let b = p.bus_hinzufuegen(name);
         b.farbe = farbe;
         b.kanal.lautstaerke_db = vol;
+        b.ist_return = name.ends_with("Return");
         for i in ins {
             b.kanal.geraete.push(plugin(i, PluginFormat::Clap, false));
         }
@@ -361,6 +378,7 @@ fn demo_projekt() -> (Projekt, Vec<(String, f32, f32)>) {
         s.kanal.lautstaerke_db = vol;
         s.kanal.pan = pan;
         s.kanal.solo = name == "Vocal Chop";
+        s.mithoeren = name == "Vocal Chop" && std::env::var("VORSCHAU_ZUSTAND").is_ok();
         s.kanal.ausgang = Ausgang::Bus(bus.clone());
         for (i, n) in ins.iter().enumerate() {
             let instr = art == SpurArt::Midi && i == 0;

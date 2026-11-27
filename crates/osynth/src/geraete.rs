@@ -19,8 +19,8 @@ use crate::zustand::Auswahl;
 use eframe::egui::{self, Align2, Color32, Id, Rect, Sense, Ui, pos2, vec2};
 use osynth_engine::{Befehl, Engine, PluginZustand, Status};
 use osynth_modell::{Ausgang, Eingang, Kanal, Makro, Plugin, PluginFormat, Projekt, SpurArt};
-use osynth_plugin_host::PluginInfo;
-use std::collections::BTreeMap;
+use osynth_plugin_host::{ParamInfo, PluginInfo};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 /// Höchstzahl Makros je Gerät
@@ -228,6 +228,84 @@ pub fn kopf_info(projekt: &Projekt, auswahl: &Auswahl) -> Option<(String, String
     };
     let n = mixer::kanal(projekt, &k)?.geraete.len();
     Some((name, format!("{n} {}", if n == 1 { "Gerät" } else { "Geräte" })))
+}
+
+/// Wie [`kopf_info`], dazu die Rechenzeit der Kette aus `Status.plugin_cpu`
+/// (F: „**Bass** · 4 Geräte · CPU 6,0 %“).
+pub fn kopf_info_mit_cpu(projekt: &Projekt, auswahl: &Auswahl, status: &Status) -> Option<(String, String)> {
+    let (name, rest) = kopf_info(projekt, auswahl)?;
+    let k = KanalId::aus_auswahl(auswahl)?;
+    let summe: f32 = mixer::kanal(projekt, &k)?.geraete.iter().filter_map(|p| plugin_cpu(status, &p.id)).sum();
+    let bekannt = mixer::kanal(projekt, &k)?.geraete.iter().any(|p| plugin_cpu(status, &p.id).is_some());
+    Some((name, if bekannt { format!("{rest} · CPU {}", cpu_text(summe)) } else { rest }))
+}
+
+/// Rechenzeit eines Plugins in Prozent der Blockdauer, falls die Engine sie meldet.
+pub fn plugin_cpu(status: &Status, plugin_id: &str) -> Option<f32> {
+    status.plugin_cpu.iter().find(|(id, _)| id == plugin_id).map(|(_, c)| *c)
+}
+
+/// „4,1 %“
+pub fn cpu_text(prozent: f32) -> String {
+    format!("{} %", theme::zahl(prozent as f64, 1))
+}
+
+// ---------------------------------------------------------------------------
+// Parameter, wie das Plugin sie meldet (Anzeigetext, Standardwert)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct ParamCache(HashMap<String, (Arc<Vec<ParamInfo>>, f64, bool)>);
+
+fn param_cache_id() -> Id {
+    Id::unique("osynth-c2-param-cache")
+}
+
+/// Parameter eines Plugins aus `Engine::plugin_parameter`, zwischengespeichert: neu gefragt
+/// alle 0,5 s, nach einer Änderung am Makro schon nach 0,1 s (damit der Text nachzieht).
+fn param_infos(ctx: &egui::Context, engine: &Engine, plugin_id: &str) -> Arc<Vec<ParamInfo>> {
+    let jetzt = ctx.input(|i| i.time);
+    let alt = ctx.data(|d| d.get_temp::<ParamCache>(param_cache_id()).and_then(|c| c.0.get(plugin_id).cloned()));
+    if let Some((v, zeit, dringend)) = &alt {
+        let alter = jetzt - zeit;
+        if alter < if *dringend { 0.1 } else { 0.5 } {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            return v.clone();
+        }
+    }
+    let neu = Arc::new(engine.plugin_parameter(plugin_id));
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<ParamCache>(param_cache_id()).0.insert(plugin_id.to_string(), (neu.clone(), jetzt, false));
+    });
+    neu
+}
+
+fn param_dringend(ctx: &egui::Context, plugin_id: &str) {
+    ctx.data_mut(|d| {
+        if let Some(e) = d.get_temp_mut_or_default::<ParamCache>(param_cache_id()).0.get_mut(plugin_id) {
+            e.2 = true;
+        }
+    });
+}
+
+/// Anzeigetext eines Makrowerts: Text des Plugins („1,8 kHz“), sonst Prozent.
+pub fn makro_text(info: Option<&ParamInfo>, wert: f64) -> String {
+    match info {
+        Some(i) if !i.text.trim().is_empty() => theme_minus(i.text.trim()),
+        _ => format!("{} %", (wert * 100.0).round() as i32),
+    }
+}
+
+/// Bindestrich vor Ziffern durch echtes Minuszeichen ersetzen („-2.0 dB“ bleibt sonst roh).
+fn theme_minus(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let zeichen: Vec<char> = t.chars().collect();
+    for (i, c) in zeichen.iter().enumerate() {
+        let vor_ziffer = zeichen.get(i + 1).is_some_and(|n| n.is_ascii_digit());
+        let anfang = i == 0 || zeichen[i - 1].is_whitespace() || zeichen[i - 1] == '(';
+        if *c == '-' && vor_ziffer && anfang { out.push('−') } else { out.push(*c) }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -499,6 +577,10 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
 
     let zustand = plugin_zustand(status, &pl.id);
     let mut rechts = fenster_r.left() - 8.0;
+    if let Some(c) = plugin_cpu(status, &pl.id) {
+        let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, cpu_text(c), theme::schrift(11.0), theme::T_3);
+        rechts = r.left() - 8.0;
+    }
     if let Some(z) = zustand {
         let (t, f) = match z {
             PluginZustand::Laeuft => ("", theme::T_3),
@@ -573,6 +655,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             ui.data_mut(|d| d.remove::<Lernen>(lernen_id()));
         }
     }
+    let infos = if pl.makros.is_empty() { Arc::new(Vec::new()) } else { param_infos(ui.ctx(), engine, &pl.id) };
     let mut entfernen: Option<usize> = None;
     for f in 0..felder {
         let sx = koerper.left() + (f % spalten) as f32 * (84.0 + abstand_x);
@@ -610,22 +693,28 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
                     ui.close();
                 }
             });
-            let param = pl.parameter.iter_mut().find(|q| q.id == pid);
-            let bekannt = param.is_some();
-            let mut v = param.as_ref().map(|q| q.wert).unwrap_or(0.0);
+            let info = infos.iter().find(|q| q.id == pid);
+            let modell = pl.parameter.iter().position(|q| q.id == pid);
+            let bekannt = modell.is_some() || info.is_some();
+            let mut v = modell.map(|i| pl.parameter[i].wert).or(info.map(|q| q.wert)).unwrap_or(0.0);
             let mut stil = ReglerStil::makro(farbe);
             stil.gedimmt = pl.umgangen || !bekannt;
             let flaeche = Rect::from_center_size(knopf_m, vec2(84.0, 48.0));
-            // Standardwert des Parameters kennt das Modell nicht: Doppelklick ändert nichts
-            let alt = v;
-            let resp = widgets::regler(ui, flaeche, knopf_m, mid, &mut v, alt, &stil);
-            if resp.changed() {
-                if let Some(q) = param {
-                    q.wert = v;
+            // Doppelklick/Strg-Klick: Standardwert des Plugins (unbekannt: keine Änderung)
+            let standard = info.map(|q| q.standard).unwrap_or(v);
+            let resp = widgets::regler(ui, flaeche, knopf_m, mid, &mut v, standard, &stil);
+            let geaendert = resp.changed();
+            if geaendert {
+                match modell {
+                    Some(i) => pl.parameter[i].wert = v,
+                    None => pl.parameter.push(osynth_modell::Parameter { id: pid, name: info.map(|q| q.name.clone()).unwrap_or_else(|| pl.makros[f].name.clone()), wert: v }),
                 }
                 engine.befehl(Befehl::PluginParameter { plugin_id: pl.id.clone(), param_id: pid, wert: v });
+                param_dringend(ui.ctx(), &pl.id);
             }
-            let text = if bekannt { format!("{} %", (v * 100.0).round() as i32) } else { "—".into() };
+            // Text des Plugins nur, solange er zum Wert passt (beim Ziehen: Prozent)
+            let passt = info.is_some_and(|q| (q.wert - v).abs() < 1e-3);
+            let text = if !bekannt { "—".into() } else { makro_text(if passt && !geaendert && !resp.dragged() { info } else { None }, v) };
             p.text(wert_pos, Align2::CENTER_CENTER, text, theme::schrift(11.0), theme::T_2);
         } else {
             // leeres Feld: zuordnen
@@ -639,7 +728,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             widgets::regler_zeichnen(&p, knopf_m, 0.0, &stil);
             if lernt_hier && resp.clicked() {
                 ui.data_mut(|d| d.remove::<Lernen>(lernen_id()));
-            } else if let Some(wahl) = makro_zuordnen(&resp, pl) {
+            } else if let Some(wahl) = makro_zuordnen(&resp, pl, ui.ctx(), engine) {
                 match wahl {
                     Zuordnung::Parameter(param_id, name) => pl.makros.push(Makro { name, param_id }),
                     Zuordnung::Lernen => {
@@ -659,13 +748,18 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     aktion
 }
 
+struct ParamZeile<'a> {
+    id: u32,
+    name: &'a str,
+}
+
 enum Zuordnung {
     Parameter(u32, String),
     Lernen,
 }
 
 /// Menü zum Zuordnen eines Makros: „Lernen“ oder Parameter aus der Liste (mit Suche).
-fn makro_zuordnen(anker: &egui::Response, pl: &Plugin) -> Option<Zuordnung> {
+fn makro_zuordnen(anker: &egui::Response, pl: &Plugin, ctx: &egui::Context, engine: &Engine) -> Option<Zuordnung> {
     let mut wahl = None;
     let sid = anker.id.with("param-suche");
     let offen = egui::Popup::menu(anker)
@@ -678,15 +772,22 @@ fn makro_zuordnen(anker: &egui::Response, pl: &Plugin) -> Option<Zuordnung> {
             ui.separator();
             let mut such: String = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
             ui.add(egui::TextEdit::singleline(&mut such).hint_text("Parameter suchen").desired_width(f32::INFINITY));
-            if pl.parameter.is_empty() {
+            // Liste vom Plugin (mit allen Parametern), sonst der Stand im Modell
+            let infos = param_infos(ctx, engine, &pl.id);
+            let liste: Vec<(u32, &str)> = if infos.is_empty() {
+                pl.parameter.iter().map(|q| (q.id, q.name.as_str())).collect()
+            } else {
+                infos.iter().map(|q| (q.id, q.name.as_str())).collect()
+            };
+            if liste.is_empty() {
                 ui.label(egui::RichText::new("Das Plugin hat noch keine Parameter gemeldet.").color(theme::T_3));
             }
             let s = such.to_lowercase();
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                for q in pl.parameter.iter().filter(|q| s.is_empty() || q.name.to_lowercase().contains(&s)).take(400) {
+                for q in liste.iter().map(|(id, name)| ParamZeile { id: *id, name }).filter(|q| s.is_empty() || q.name.to_lowercase().contains(&s)).take(400) {
                     let belegt = pl.makros.iter().any(|m| m.param_id == q.id);
-                    if ui.add_enabled(!belegt, egui::Button::new(&q.name).frame_when_inactive(false)).clicked() {
-                        wahl = Some(Zuordnung::Parameter(q.id, q.name.clone()));
+                    if ui.add_enabled(!belegt, egui::Button::new(q.name).frame_when_inactive(false)).clicked() {
+                        wahl = Some(Zuordnung::Parameter(q.id, q.name.to_string()));
                     }
                 }
             });
@@ -737,6 +838,17 @@ mod tests {
         verschieben(&mut k.geraete, 1, 1);
         verschieben(&mut k.geraete, 1, 2);
         assert_eq!(namen(&k), ["Delay", "Serum 2", "EQ", "Hall"]);
+    }
+
+    #[test]
+    fn makrotexte() {
+        let info = |text: &str| ParamInfo { id: 1, name: "Filter".into(), wert: 0.55, standard: 0.5, text: text.into(), stufen: 0, automatisierbar: true };
+        assert_eq!(makro_text(Some(&info("1,8 kHz")), 0.55), "1,8 kHz");
+        assert_eq!(makro_text(Some(&info("-2.0 dB")), 0.55), "−2.0 dB");
+        assert_eq!(makro_text(Some(&info("Mix-1")), 0.55), "Mix-1");
+        assert_eq!(makro_text(Some(&info("  ")), 0.55), "55 %");
+        assert_eq!(makro_text(None, 0.624), "62 %");
+        assert_eq!(cpu_text(4.08), "4,1 %");
     }
 
     #[test]

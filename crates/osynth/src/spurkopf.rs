@@ -2,6 +2,7 @@
 //! M/S/R, Pan-Regler, Mini-Fader mit Pegel und dB-Wert.
 //!
 //! Bedienung:
+//! * M S R I: I (Mithören) nur auf Audiospuren.
 //! * Klick auf freie Fläche: die zurückgegebene `Response` meldet `clicked()` (Auswahl macht
 //!   der Aufrufer).
 //! * Doppelklick auf den Namen: umbenennen. Rechtsklick auf den Farbbalken: Farbe.
@@ -12,7 +13,7 @@ use crate::mixer;
 use crate::theme;
 use crate::widgets::{self, ReglerStil, Schalter};
 use eframe::egui::{self, Align2, Id, Rect, Sense, pos2, vec2};
-use osynth_modell::{Ausgang, Bus, Spur};
+use osynth_modell::{Ausgang, Bus, Spur, SpurArt};
 
 /// Kurzname eines Busses für den Spurkopf: „Drums Bus“ → „Drums“ (wie in F).
 pub fn bus_kurzname(name: &str) -> &str {
@@ -53,8 +54,10 @@ pub fn spurkopf(
     let z2 = oben + 19.0 + 9.0 + 9.0;
 
     // --- Zeile 1: M S R rechts
+    // M S R I wie in Logic; der Platz von I bleibt bei MIDI-Spuren frei, damit M/S/R fluchten
     let knopf = vec2(22.0, 19.0);
-    let r_x = innen_r - knopf.x;
+    let i_x = innen_r - knopf.x;
+    let r_x = i_x - 8.0 - knopf.x;
     let s_x = r_x - 8.0 - knopf.x;
     let m_x = s_x - 8.0 - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
@@ -66,6 +69,13 @@ pub fn spurkopf(
     }
     if widgets::schalter(ui, kr(r_x), id.with("r"), Schalter::Aufnahme, spur.aufnahme).clicked() {
         spur.aufnahme = !spur.aufnahme;
+    }
+    if spur.art == SpurArt::Audio
+        && widgets::schalter(ui, kr(i_x), id.with("i"), Schalter::Mithoeren, spur.mithoeren)
+            .on_hover_text("Eingang mithören")
+            .clicked()
+    {
+        spur.mithoeren = !spur.mithoeren;
     }
 
     // --- Zeile 1: Name, Instrument, Ausgang
