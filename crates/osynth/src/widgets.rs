@@ -817,6 +817,8 @@ pub enum Icon {
     Pfeil,
     Schild,
     Warnung,
+    /// „→“ (fehlt in den Inter-Schnitten)
+    NachRechts,
 }
 
 /// Icon in `rect` zeichnen (quadratisch, Linien in `farbe`).
@@ -857,6 +859,10 @@ pub fn icon(p: &Painter, rect: Rect, ic: Icon, farbe: Color32) {
                 2.0,
             );
             linie(vec![pt(8.5, 12.0), pt(11.0, 14.5), pt(15.5, 9.5)], 2.0);
+        }
+        Icon::NachRechts => {
+            p.line_segment([pt(4.0, 12.0), pt(19.0, 12.0)], st(1.8));
+            linie(vec![pt(13.5, 6.5), pt(19.0, 12.0), pt(13.5, 17.5)], 1.8);
         }
         Icon::Warnung => {
             linie(vec![pt(12.0, 3.5), pt(21.5, 20.0), pt(2.5, 20.0), pt(12.0, 3.5)], 2.0);

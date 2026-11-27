@@ -366,9 +366,15 @@ fn eingang_text(art: SpurArt, e: &Eingang) -> String {
     }
 }
 
-/// Breite eines Geräts: 4 Makrospalten 410 (F: Serum 2), sonst 3 Spalten 294 (F: Hall).
+/// Spalten der Makrofelder: 4 ab 7 zugeordneten Makros (F: Serum 2), sonst 3 (F: Hall).
+/// Das leere Feld „+ Makro“ zählt nicht mit, es rückt notfalls in die nächste Reihe.
+fn makro_spalten(p: &Plugin) -> usize {
+    if p.makros.len() > 6 { 4 } else { 3 }
+}
+
+/// Breite eines Geräts: 4 Spalten 410, 3 Spalten 294 (wie in F).
 fn geraet_breite(p: &Plugin) -> f32 {
-    if makro_felder(p) > 6 { 410.0 } else { 294.0 }
+    if makro_spalten(p) == 4 { 410.0 } else { 294.0 }
 }
 
 /// Anzahl Makrofelder: zugeordnete plus ein leeres, solange Platz ist.
@@ -536,8 +542,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
             p.rect_filled(r, 3.0, theme::WELL);
             p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(12.0), theme::T_3);
-            let hersteller = if pl.hersteller.is_empty() { "—" } else { pl.hersteller.as_str() };
-            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 62.0..=r.right() - 10.0, r.y_range()), Align2::LEFT_CENTER, hersteller, theme::schrift(12.0), theme::T_2);
+            p.text(r.left_center() + vec2(62.0, 0.0), Align2::LEFT_CENTER, "—", theme::schrift(12.0), theme::T_3);
             y += 26.0 + 10.0;
         }
         _ => {}
@@ -545,7 +550,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
 
     // --- Makros
     let felder = makro_felder(pl);
-    let spalten = if felder > 6 { 4 } else { 3 };
+    let spalten = makro_spalten(pl);
     let abstand_x = if spalten > 1 { (koerper.width() - spalten as f32 * 84.0) / (spalten - 1) as f32 } else { 0.0 };
     let lernen: Option<Lernen> = ui.data(|d| d.get_temp(lernen_id()));
     let lernt_hier = lernen.as_ref().is_some_and(|l| l.plugin == pl.id);
@@ -746,5 +751,9 @@ mod tests {
         }
         assert_eq!(makro_felder(p), 8);
         assert_eq!(geraet_breite(p), 410.0);
+        p.makros.truncate(6);
+        // 6 Makros + leeres Feld: weiter 3 Spalten wie in F (Kompressor, Hall)
+        assert_eq!(makro_felder(p), 7);
+        assert_eq!(geraet_breite(p), 294.0);
     }
 }

@@ -108,15 +108,17 @@ pub fn spurkopf(
         if let Ausgang::Bus(bus_id) = &spur.kanal.ausgang {
             let ziel = busse.iter().find(|b| &b.id == bus_id).map(|b| bus_kurzname(&b.name)).unwrap_or("?");
             if x + 30.0 < text_ende {
-                let text = format!("→ {ziel}");
-                let w = widgets::text_gekuerzt(
-                    &painter,
-                    Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
-                    Align2::LEFT_CENTER,
-                    &text,
-                    theme::schrift(12.0),
-                    theme::T_3,
-                );
+                // Pfeil gezeichnet: „→“ fehlt in den Inter-Schnitten
+                widgets::icon(&painter, Rect::from_min_size(pos2(x, z1 - 6.5), vec2(13.0, 13.0)), widgets::Icon::NachRechts, theme::T_3);
+                let w = 17.0
+                    + widgets::text_gekuerzt(
+                        &painter,
+                        Rect::from_x_y_ranges(x + 17.0..=text_ende, z1 - 10.0..=z1 + 10.0),
+                        Align2::LEFT_CENTER,
+                        ziel,
+                        theme::schrift(12.0),
+                        theme::T_3,
+                    );
                 let rr = Rect::from_x_y_ranges(x..=x + w, z1 - 10.0..=z1 + 10.0);
                 let route = ui.interact(rr, id.with("ausgang"), Sense::click());
                 if route.hovered() {
