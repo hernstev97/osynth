@@ -43,6 +43,8 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 9. **Export:** Strg+B, Bereich und Bittiefe wählen. Die Datei landet in `<Projekt>/Bounces/`.
 10. **Beide Monitore:** Das Fenster von DP-2 nach HDMI-A-1 schieben. Es muss auf beiden scharf sein.
 
+**Wichtig nach jedem `git pull`/Update:** immer beide bauen (`-p osynth -p osynth-plugin-worker`). Ein veralteter Plugin-Prozess meldet sich jetzt laut („osynth-plugin-worker neu bauen“) statt still zu bleiben.
+
 ## Belege
 
 - `osynth --selbsttest`: alle 18 Stufen ok, 0,5 s.
@@ -84,6 +86,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 | Plugin-Absturz kostet nichts | gebaut und belegt. Nach drei Abstürzen in 30 s erscheint am Gerät „Neu starten“: Das Plugin kommt in 4 ms mit dem letzten Zustand zurück |
 | Latenzausgleich für Plugins | gebaut, über Spuren, Sends und Busse. Spectral Shift (7200 Samples) liegt im Export sample-genau |
 | Live-MIDI, Mithören (I), Lautheit fortlaufend, 2-ms-Kantenblende, Tempowechsel ohne Loch | gebaut (Engine Runde 2) |
+| Aufnahme-Latenzausgleich, Mithören nur während der Aufnahme (Logic-Standard), Neu-Verbinden bei JACK-Verlust, 44,1/96 kHz | gebaut (Engine Runde 3). 44,1/96 kHz nur offline und im Export geprüft, nicht über JACK |
 
 ## Offene Fragen an Steven
 
