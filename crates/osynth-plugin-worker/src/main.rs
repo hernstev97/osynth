@@ -2,16 +2,22 @@
 //!
 //! Aufruf (von der Engine): `osynth-plugin-worker <clap|vst3|echo> <pfad> [plugin-id]`
 //! Geerbte Dateideskriptoren: 3 = gemeinsamer Speicher (memfd), 4 = Steuer-Socket.
+//! `plugin-id` ist bei CLAP die Plugin-ID, bei VST3 die Klassen-ID (32 Hex-Zeichen).
+//!
+//! Suche: `osynth-plugin-worker scan <clap|vst3> <pfad>` lädt das Bundle, liest die
+//! enthaltenen Plugins aus und schreibt eine Zeile `OSYNTH-SCAN {json}` auf stdout.
+//! Ein eigener Prozess, damit ein abstürzendes Plugin die Suche nicht mitreißt.
 //!
 //! Hauptthread: Steuerbefehle (Zustand holen/setzen, Fenster öffnen) und die Ereignisschleife
 //! für Plugin-Fenster (X11 über XWayland, Timer und Dateideskriptoren des Plugins).
 //! Audio-Thread: wartet per Futex auf einen Block, rechnet das Plugin, meldet fertig.
 mod clap_host;
 mod runloop;
+mod scan;
 mod vst3_host;
 mod x11win;
 
-use osynth_ipc::{Ev, Header, Reply, Request, Shm, futex_wait, futex_wake, now_ns};
+use osynth_ipc::{Ev, Header, OutEv, Reply, Request, Shm, futex_wait, futex_wake, now_ns};
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
@@ -37,6 +43,36 @@ pub trait AudioProc: Send {
     /// Wird einmal im Audio-Thread vor dem ersten Block aufgerufen.
     fn start(&mut self) {}
     fn process(&mut self, h: &mut Header, nframes: usize);
+    /// Parameter-Abgleich ohne Audio (CLAP `params.flush`), im Audio-Thread zwischen zwei Blöcken
+    fn flush(&mut self, _h: &mut Header) {}
+}
+
+static SHM: std::sync::OnceLock<&'static Shm> = std::sync::OnceLock::new();
+static MELDE_SPERRE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Der gemeinsame Speicherblock (im Scan-Modus `None`).
+pub fn header() -> Option<&'static Header> {
+    SHM.get().map(|s| s.header())
+}
+
+/// Rückmeldung aus dem Hauptthread (oder einem anderen Nicht-Audio-Thread) an den Host.
+/// Mehrere Schreiber sind möglich (manche Plugins melden aus eigenen Threads), daher die Sperre.
+pub fn melde(art: u32, id: u32, wert: f64) {
+    if let Some(h) = header() {
+        let _g = MELDE_SPERRE.lock().unwrap_or_else(|e| e.into_inner());
+        h.ring_main.push(OutEv { art, id, wert });
+        if matches!(art, osynth_ipc::OUT_PARAM | osynth_ipc::OUT_ZUSTAND | osynth_ipc::OUT_GESTE_ENDE) {
+            h.param_seq.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Rückmeldung aus dem Audio-Thread (einziger Schreiber von `ring_rt`). Echtzeitfest.
+pub fn melde_rt(h: &Header, art: u32, id: u32, wert: f64) {
+    h.ring_rt.push(OutEv { art, id, wert });
+    if art == osynth_ipc::OUT_PARAM {
+        h.param_seq.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// Teil des Plugins, der im Hauptthread lebt.
@@ -44,15 +80,26 @@ pub trait MainSide {
     fn info(&mut self) -> serde_json::Value;
     fn get_state(&mut self) -> Result<Vec<u8>, String>;
     fn set_state(&mut self, data: &[u8]) -> Result<(), String>;
-    fn open_gui(&mut self, rl: &runloop::RunLoopRef) -> Result<serde_json::Value, String>;
+    /// Fenster schwebend öffnen. `scale` = Skalierungsfaktor des Monitors (0 = keiner),
+    /// `title` = Fenstertitel. Ist es schon offen, nach vorn holen.
+    fn open_window(&mut self, rl: &runloop::RunLoopRef, scale: f64, title: &str) -> Result<serde_json::Value, String>;
+    fn open_gui(&mut self, rl: &runloop::RunLoopRef) -> Result<serde_json::Value, String> {
+        let scale: f64 = std::env::var("OSYNTH_PLUGIN_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let title = format!("OSYNTH · {} · eigener Plugin-Prozess {} (X11 über XWayland)", self.info()["name"].as_str().unwrap_or("Plugin"), std::process::id());
+        self.open_window(rl, scale, &title)
+    }
     fn close_gui(&mut self) {}
+    /// Parameterliste: id, name, value (normiert), default, text, steps, automatable
+    fn params(&mut self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
     /// regelmäßig im Hauptthread (z. B. CLAP on_main_thread)
     fn idle(&mut self) {}
     /// X11-Ereignis des eigenen Fensters
     fn x11_event(&mut self) {}
 }
 
-fn log(msg: &str) {
+pub fn log(msg: &str) {
     eprintln!("[worker {}] {}", std::process::id(), msg);
 }
 
@@ -88,7 +135,7 @@ impl MainSide for EchoMain {
     fn set_state(&mut self, _: &[u8]) -> Result<(), String> {
         Ok(())
     }
-    fn open_gui(&mut self, _: &runloop::RunLoopRef) -> Result<serde_json::Value, String> {
+    fn open_window(&mut self, _: &runloop::RunLoopRef, _: f64, _: &str) -> Result<serde_json::Value, String> {
         Err("kein Fenster".into())
     }
 }
@@ -108,9 +155,21 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
             if h.shutdown.load(Ordering::Acquire) != 0 {
                 return;
             }
+            if h.flush_req.swap(0, Ordering::AcqRel) != 0 {
+                let before = assert_no_alloc::violation_count();
+                let plugin_before = h.plugin_allocs.load(Ordering::Relaxed);
+                assert_no_alloc::assert_no_alloc(|| proc_.flush(h));
+                let total = assert_no_alloc::violation_count() - before;
+                let in_plugin = h.plugin_allocs.load(Ordering::Relaxed) - plugin_before;
+                if total > in_plugin {
+                    h.host_allocs.fetch_add(total - in_plugin, Ordering::Relaxed);
+                }
+            }
             futex_wait(&h.req, last, Some(std::time::Duration::from_millis(200)));
             cur = h.req.load(Ordering::Acquire);
         }
+        // ein Block ersetzt den Abgleich (CLAP: process gleicht Parameter in beide Richtungen ab)
+        h.flush_req.store(0, Ordering::Relaxed);
         let n = (h.nframes.load(Ordering::Relaxed) as usize).min(osynth_ipc::MAX_FRAMES);
         let t0 = now_ns();
         let before = assert_no_alloc::violation_count();
@@ -131,11 +190,15 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(|s| s.as_str()) == Some("scan") {
+        scan::main(args.get(2).map(|s| s.as_str()).unwrap_or(""), args.get(3).map(|s| s.as_str()).unwrap_or(""));
+    }
     let format = args.get(1).cloned().unwrap_or_default();
     let path = args.get(2).cloned().unwrap_or_default();
     let plugin_id = args.get(3).cloned();
 
     let shm: &'static Shm = Box::leak(Box::new(Shm::from_fd(3).expect("Speicherblock fd 3")));
+    let _ = SHM.set(shm);
     let sock = unsafe { UnixStream::from_raw_fd(4) };
     let sr = shm.header().sample_rate as f64;
     log(&format!("lade {format} {path} bei {sr} Hz"));
@@ -149,7 +212,7 @@ fn main() {
                 std::process::exit(2)
             }
         },
-        "vst3" => match vst3_host::load(&path, sr, rl.clone()) {
+        "vst3" => match vst3_host::load(&path, plugin_id.as_deref(), sr, rl.clone()) {
             Ok(x) => x,
             Err(e) => {
                 log(&format!("Fehler: {e}"));
@@ -232,6 +295,15 @@ fn main() {
                     Ok(v) => Reply { ok: true, info: Some(v), ..Default::default() },
                     Err(e) => Reply::err(e),
                 },
+                Ok(Request::OpenWindow { scale, title }) => match main_side.open_window(&rl, scale, &title) {
+                    Ok(v) => Reply { ok: true, info: Some(v), ..Default::default() },
+                    Err(e) => Reply::err(e),
+                },
+                Ok(Request::Params) => {
+                    let mut r = Reply::ok();
+                    r.info = Some(serde_json::json!({ "params": main_side.params() }));
+                    r
+                }
                 Ok(Request::CloseGui) => {
                     main_side.close_gui();
                     Reply::ok()
@@ -249,8 +321,28 @@ fn main() {
     }
 }
 
-/// Hilfsfunktion für beide Formate: Ereignisse aus dem Speicherblock lesen.
-pub fn events(h: &Header) -> &[Ev] {
-    let n = (h.n_events.load(Ordering::Acquire) as usize).min(osynth_ipc::MAX_EVENTS);
-    &h.events[..n]
+/// Hilfsfunktion für beide Formate: Ereignisse aus dem Speicherblock lesen, stabil nach
+/// Sample-Offset sortiert und auf den Block begrenzt (Plugins verlangen aufsteigende Zeiten).
+/// Ohne Reservierung: sortiert in den vom Aufrufer gehaltenen Puffer.
+pub fn events_sorted<'a>(h: &Header, n: usize, buf: &'a mut [Ev; osynth_ipc::MAX_EVENTS]) -> &'a [Ev] {
+    let k = (h.n_events.load(Ordering::Acquire) as usize).min(osynth_ipc::MAX_EVENTS);
+    let last = n.saturating_sub(1) as u32;
+    for i in 0..k {
+        let mut e = h.events[i];
+        e.offset = e.offset.min(last);
+        // Einfügen (stabil): bei wenigen Ereignissen pro Block schneller als alles andere
+        let mut j = i;
+        while j > 0 && buf[j - 1].offset > e.offset {
+            buf[j] = buf[j - 1];
+            j -= 1;
+        }
+        buf[j] = e;
+    }
+    &buf[..k]
+}
+
+/// Speicherblock mit Ausgabe nullen und Kanalzahl angleichen. Für beide Formate.
+pub fn clear_output(h: &mut Header, n: usize) {
+    h.output[0][..n].fill(0.0);
+    h.output[1][..n].fill(0.0);
 }

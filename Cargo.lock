@@ -3652,6 +3652,7 @@ dependencies = [
  "clack-host",
  "libc",
  "osynth-ipc",
+ "rtrb",
  "serde_json",
  "vst3",
  "x11rb",

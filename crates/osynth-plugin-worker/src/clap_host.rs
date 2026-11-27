@@ -1,32 +1,45 @@
 //! CLAP-Hosting über clack-host (sichere Rust-Hülle um die CLAP-C-Schnittstelle).
+//!
+//! Parameter: Die Engine spricht normiert (0…1), CLAP in „plain“-Werten zwischen `min` und `max`.
+//! Die Umrechnung steht in [`ParamTable`] (vorab angelegt, im Audio-Thread nur Nachschlagen).
 use crate::runloop::{ClapFired, RunLoopRef, Target};
 use crate::x11win::X11Window;
 use crate::{AudioProc, MainSide};
-use clack_extensions::audio_ports::{AudioPortInfoBuffer, HostAudioPorts, HostAudioPortsImpl, PluginAudioPorts, AudioPortRescanFlags};
+use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfoBuffer, AudioPortRescanFlags, HostAudioPorts, HostAudioPortsImpl, PluginAudioPorts};
 use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, HostGui, HostGuiImpl, PluginGui, Window as ClapWindow};
 use clack_extensions::latency::{HostLatency, HostLatencyImpl, PluginLatency};
 use clack_extensions::log::{HostLog, HostLogImpl, LogSeverity};
-use clack_extensions::note_ports::{HostNotePorts, HostNotePortsImpl, NoteDialects, NotePortRescanFlags};
-use clack_extensions::params::{HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamInfoBuffer, ParamRescanFlags, PluginParams};
+use clack_extensions::note_ports::{HostNotePorts, HostNotePortsImpl, NoteDialect, NoteDialects, NotePortInfoBuffer, NotePortRescanFlags, PluginNotePorts};
+use clack_extensions::params::{HostParams, HostParamsImplMainThread, HostParamsImplShared, ParamClearFlags, ParamInfoBuffer, ParamInfoFlags, ParamRescanFlags, PluginParams};
 use clack_extensions::posix_fd::{FdFlags, HostPosixFd, HostPosixFdImpl, PluginPosixFd};
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
-use clack_host::events::event_types::{MidiEvent, ParamValueEvent};
+use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags};
+use clack_host::events::{EventFlags, EventHeader, Match};
 use clack_host::prelude::*;
+use clack_host::utils::{BeatTime, SecondsTime};
 use osynth_ipc::Header;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CString;
 use std::os::fd::RawFd;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub struct OsHost;
 
 pub struct Shared {
     callback: AtomicBool,
+    /// Plugin möchte neue Fenstergröße (Breite << 32 | Höhe), 0 = nichts
+    resize_req: AtomicU64,
+    /// schwebendes Plugin-Fenster wurde geschlossen
+    gui_closed: AtomicBool,
+    restart_req: AtomicBool,
 }
 impl<'a> SharedHandler<'a> for Shared {
-    fn request_restart(&self) {}
+    fn request_restart(&self) {
+        self.restart_req.store(true, Ordering::Release);
+    }
     fn request_process(&self) {}
     fn request_callback(&self) {
         self.callback.store(true, Ordering::Release);
@@ -38,11 +51,20 @@ impl HostLogImpl for Shared {
     }
 }
 impl HostParamsImplShared for Shared {
-    fn request_flush(&self) {}
+    /// Plugin hat Parameter geändert (meist im Fenster) und will sie loswerden. Ist das Plugin
+    /// aktiv, gehört `flush` in den Audio-Thread: wir wecken ihn. Kommen ohnehin Blöcke, erledigt
+    /// `process` den Abgleich.
+    fn request_flush(&self) {
+        if let Some(h) = crate::header() {
+            h.flush_req.store(1, Ordering::Release);
+            osynth_ipc::futex_wake(&h.req);
+        }
+    }
 }
 impl HostGuiImpl for Shared {
     fn resize_hints_changed(&self) {}
-    fn request_resize(&self, _s: GuiSize) -> Result<(), HostError> {
+    fn request_resize(&self, s: GuiSize) -> Result<(), HostError> {
+        self.resize_req.store(((s.width as u64) << 32) | s.height as u64, Ordering::Release);
         Ok(())
     }
     fn request_show(&self) -> Result<(), HostError> {
@@ -51,11 +73,14 @@ impl HostGuiImpl for Shared {
     fn request_hide(&self) -> Result<(), HostError> {
         Ok(())
     }
-    fn closed(&self, _d: bool) {}
+    fn closed(&self, _was_destroyed: bool) {
+        self.gui_closed.store(true, Ordering::Release);
+    }
 }
 
 pub struct MainThread {
     rl: RunLoopRef,
+    latency_changed: Cell<bool>,
 }
 impl<'a> MainThreadHandler<'a> for MainThread {}
 impl HostTimerImpl for MainThread {
@@ -83,13 +108,19 @@ impl HostPosixFdImpl for MainThread {
     }
 }
 impl HostStateImpl for MainThread {
-    fn mark_dirty(&self) {}
+    fn mark_dirty(&self) {
+        crate::melde(osynth_ipc::OUT_ZUSTAND, 0, 0.0);
+    }
 }
 impl HostLatencyImpl for MainThread {
-    fn changed(&self) {}
+    fn changed(&self) {
+        self.latency_changed.set(true);
+    }
 }
 impl HostParamsImplMainThread for MainThread {
-    fn rescan(&self, _f: ParamRescanFlags) {}
+    fn rescan(&self, _f: ParamRescanFlags) {
+        crate::melde(osynth_ipc::OUT_PARAMS_NEU, 0, 0.0);
+    }
     fn clear(&self, _id: ClapId, _f: ParamClearFlags) {}
 }
 impl HostAudioPortsImpl for MainThread {
@@ -123,6 +154,27 @@ impl HostHandlers for OsHost {
     }
 }
 
+/// Wertebereiche aller Parameter, nach ID sortiert (Nachschlagen ohne Reservierung).
+#[derive(Clone, Default)]
+pub struct ParamTable(Arc<Vec<(u32, f64, f64)>>);
+impl ParamTable {
+    fn range(&self, id: u32) -> Option<(f64, f64)> {
+        self.0.binary_search_by_key(&id, |p| p.0).ok().map(|i| (self.0[i].1, self.0[i].2))
+    }
+    fn to_plain(&self, id: u32, norm: f64) -> f64 {
+        match self.range(id) {
+            Some((lo, hi)) => lo + norm.clamp(0.0, 1.0) * (hi - lo),
+            None => norm,
+        }
+    }
+    fn to_norm(&self, id: u32, plain: f64) -> f64 {
+        match self.range(id) {
+            Some((lo, hi)) if hi > lo => ((plain - lo) / (hi - lo)).clamp(0.0, 1.0),
+            _ => plain,
+        }
+    }
+}
+
 pub struct ClapMain {
     instance: Rc<RefCell<PluginInstance<OsHost>>>,
     _entry: PluginEntry,
@@ -131,20 +183,47 @@ pub struct ClapMain {
     rl: RunLoopRef,
     win: Option<X11Window>,
     gui_open: bool,
+    gui_floating: bool,
     ports: (Vec<u32>, Vec<u32>),
     latency: u32,
+    table: ParamTable,
 }
 
 pub struct ClapAudio {
     proc_: PluginAudioProcessor<OsHost>,
+    params: Option<PluginParams>,
+    table: ParamTable,
     ev_in: EventBuffer,
     ev_out: EventBuffer,
     in_ports: AudioPorts,
     out_ports: AudioPorts,
     ports: (Vec<u32>, Vec<u32>),
+    main_in: Option<usize>,
+    main_out: Option<usize>,
+    /// Noten im CLAP-Dialekt senden (sonst als MIDI)
+    clap_notes: bool,
+    has_note_port: bool,
     scratch_in: Vec<Vec<f32>>,
     scratch_out: Vec<Vec<f32>>,
     steady: u64,
+    sort_buf: Box<[osynth_ipc::Ev; osynth_ipc::MAX_EVENTS]>,
+    sr: f64,
+    own_pos: i64,
+}
+
+fn param_table(inst: &mut PluginInstance<OsHost>) -> ParamTable {
+    let h = inst.plugin_handle();
+    let mut v = Vec::new();
+    if let Some(p) = h.get_extension::<PluginParams>() {
+        let mut buf = ParamInfoBuffer::new();
+        for i in 0..p.count(&h) {
+            if let Some(info) = p.get_info(&h, i, &mut buf) {
+                v.push((info.id.get(), info.min_value, info.max_value));
+            }
+        }
+    }
+    v.sort_by_key(|p| p.0);
+    ParamTable(Arc::new(v))
 }
 
 pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Box<dyn MainSide>, Box<dyn AudioProc>), String> {
@@ -163,46 +242,81 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
     let host_info = HostInfo::new("OSYNTH", "Steven", "https://localhost", "0.1").map_err(|e| format!("{e:?}"))?;
     let rl2 = rl.clone();
     let mut instance = PluginInstance::<OsHost>::new(
-        |_| Shared { callback: AtomicBool::new(false) },
-        move |_| MainThread { rl: rl2 },
+        |_| Shared { callback: AtomicBool::new(false), resize_req: AtomicU64::new(0), gui_closed: AtomicBool::new(false), restart_req: AtomicBool::new(false) },
+        move |_| MainThread { rl: rl2, latency_changed: Cell::new(false) },
         &entry,
         &pid,
         &host_info,
     )
     .map_err(|e| format!("Instanz: {e:?}"))?;
 
-    // Audio-Ports abfragen
+    // Audio-Ports abfragen; je Richtung den Haupt-Port (IS_MAIN, sonst den ersten) nutzen
     let mut ports = (Vec::new(), Vec::new());
+    let (mut main_in, mut main_out) = (None, None);
+    let (mut clap_notes, mut has_note_port) = (false, false);
     {
         let h = instance.plugin_handle();
         if let Some(ap) = h.get_extension::<PluginAudioPorts>() {
             let mut buf = AudioPortInfoBuffer::new();
             for is_in in [true, false] {
                 for i in 0..ap.count(&h, is_in) {
-                    let ch = ap.get(&h, i, is_in, &mut buf).map(|p| p.channel_count).unwrap_or(2);
-                    if is_in { ports.0.push(ch) } else { ports.1.push(ch) }
+                    let (ch, main) = ap.get(&h, i, is_in, &mut buf).map(|p| (p.channel_count, p.flags.contains(AudioPortFlags::IS_MAIN))).unwrap_or((2, i == 0));
+                    let (list, m) = if is_in { (&mut ports.0, &mut main_in) } else { (&mut ports.1, &mut main_out) };
+                    if main && m.is_none() {
+                        *m = Some(list.len());
+                    }
+                    list.push(ch);
+                }
+            }
+        }
+        if main_in.is_none() && !ports.0.is_empty() {
+            main_in = Some(0);
+        }
+        if main_out.is_none() && !ports.1.is_empty() {
+            main_out = Some(0);
+        }
+        if let Some(np) = h.get_extension::<PluginNotePorts>() {
+            let mut buf = NotePortInfoBuffer::new();
+            if np.count(&h, true) > 0 {
+                has_note_port = true;
+                if let Some(info) = np.get(&h, 0, true, &mut buf) {
+                    clap_notes = info.supported_dialects.supports(NoteDialect::Clap) && (info.preferred_dialect != Some(NoteDialect::Midi) || !info.supported_dialects.supports(NoteDialect::Midi));
                 }
             }
         }
     }
+    let table = param_table(&mut instance);
+    let params_ext = instance.plugin_handle().get_extension::<PluginParams>();
     let cfg = PluginAudioConfiguration { sample_rate: sr, min_frames_count: 1, max_frames_count: osynth_ipc::MAX_FRAMES as u32 };
     let stopped = instance.activate(|_, _| (), cfg).map_err(|e| format!("Aktivieren: {e:?}"))?;
     let latency = {
         let h = instance.plugin_handle();
         h.get_extension::<PluginLatency>().map(|l| l.get(&h)).unwrap_or(0)
     };
+    if let Some(h) = crate::header() {
+        h.plugin_latency.store(latency, Ordering::Release);
+    }
     let tin: usize = ports.0.iter().map(|c| *c as usize).sum();
     let tout: usize = ports.1.iter().map(|c| *c as usize).sum();
     let audio = ClapAudio {
         proc_: stopped.into(),
-        ev_in: EventBuffer::with_capacity(512),
-        ev_out: EventBuffer::with_capacity(512),
+        params: params_ext,
+        table: table.clone(),
+        ev_in: EventBuffer::with_capacity(1024),
+        ev_out: EventBuffer::with_capacity(1024),
         in_ports: AudioPorts::with_capacity(tin.max(2), ports.0.len().max(1)),
         out_ports: AudioPorts::with_capacity(tout.max(2), ports.1.len().max(1)),
         scratch_in: (0..tin.max(2)).map(|_| vec![0.0; osynth_ipc::MAX_FRAMES]).collect(),
         scratch_out: (0..tout.max(2)).map(|_| vec![0.0; osynth_ipc::MAX_FRAMES]).collect(),
         ports: ports.clone(),
+        main_in,
+        main_out,
+        clap_notes,
+        has_note_port,
         steady: 0,
+        sort_buf: Box::new([osynth_ipc::Ev::default(); osynth_ipc::MAX_EVENTS]),
+        sr,
+        own_pos: 0,
     };
     let main = ClapMain {
         instance: Rc::new(RefCell::new(instance)),
@@ -212,20 +326,40 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
         rl,
         win: None,
         gui_open: false,
+        gui_floating: false,
         ports,
         latency,
+        table,
     };
     Ok((Box::new(main), Box::new(audio)))
 }
 
+impl ClapMain {
+    fn gui_supported(&mut self) -> Option<serde_json::Value> {
+        let mut inst = self.instance.borrow_mut();
+        let h = inst.plugin_handle();
+        h.get_extension::<PluginGui>().map(|g| {
+            let mut m = serde_json::Map::new();
+            for (api, n) in [(GuiApiType::X11, "x11"), (GuiApiType::WAYLAND, "wayland")] {
+                for floating in [false, true] {
+                    let k = format!("{n}_{}", if floating { "schwebend" } else { "eingebettet" });
+                    m.insert(k, serde_json::json!(g.is_api_supported(&h, GuiConfiguration { api_type: api, is_floating: floating })));
+                }
+            }
+            serde_json::Value::Object(m)
+        })
+    }
+}
+
 impl MainSide for ClapMain {
     fn info(&mut self) -> serde_json::Value {
+        let gui = self.gui_supported();
         let mut inst = self.instance.borrow_mut();
         let h = inst.plugin_handle();
         let mut params = Vec::new();
         if let Some(p) = h.get_extension::<PluginParams>() {
             let mut buf = ParamInfoBuffer::new();
-            for i in 0..p.count(&h) {
+            for i in 0..p.count(&h).min(200) {
                 if let Some(info) = p.get_info(&h, i, &mut buf) {
                     let id = info.id;
                     let name = String::from_utf8_lossy(info.name).trim_end_matches('\0').to_string();
@@ -235,21 +369,38 @@ impl MainSide for ClapMain {
                 }
             }
         }
-        let gui = h.get_extension::<PluginGui>().map(|g| {
-            let mut m = serde_json::Map::new();
-            for (api, n) in [(GuiApiType::X11, "x11"), (GuiApiType::WAYLAND, "wayland")] {
-                for floating in [false, true] {
-                    let k = format!("{n}_{}", if floating { "schwebend" } else { "eingebettet" });
-                    m.insert(k, serde_json::json!(g.is_api_supported(&h, GuiConfiguration { api_type: api, is_floating: floating })));
-                }
-            }
-            serde_json::Value::Object(m)
-        });
         serde_json::json!({
             "format": "clap", "name": self.name, "id": self.id, "latency_samples": self.latency,
             "audio_ports_in": self.ports.0, "audio_ports_out": self.ports.1,
             "params": params, "gui_api": gui,
         })
+    }
+    fn params(&mut self) -> Vec<serde_json::Value> {
+        let mut inst = self.instance.borrow_mut();
+        let h = inst.plugin_handle();
+        let mut out = Vec::new();
+        let Some(p) = h.get_extension::<PluginParams>() else { return out };
+        let mut buf = ParamInfoBuffer::new();
+        let mut tbuf = [0u8; 256];
+        for i in 0..p.count(&h) {
+            let Some(info) = p.get_info(&h, i, &mut buf) else { continue };
+            if info.flags.contains(ParamInfoFlags::IS_HIDDEN) {
+                continue;
+            }
+            let id = info.id;
+            let name = String::from_utf8_lossy(info.name).trim_end_matches('\0').to_string();
+            let (lo, hi) = (info.min_value, info.max_value);
+            let norm = |x: f64| if hi > lo { ((x - lo) / (hi - lo)).clamp(0.0, 1.0) } else { x };
+            let plain = p.get_value(&h, id).unwrap_or(info.default_value);
+            let text = p.value_to_text(&h, id, plain, &mut tbuf).map(|b| String::from_utf8_lossy(b).trim_end_matches('\0').to_string()).unwrap_or_default();
+            let steps = if info.flags.contains(ParamInfoFlags::IS_STEPPED) { (hi - lo).round().max(0.0) as u32 } else { 0 };
+            out.push(serde_json::json!({
+                "id": id.get(), "name": name, "value": norm(plain), "default": norm(info.default_value),
+                "text": text, "steps": steps, "automatable": info.flags.contains(ParamInfoFlags::IS_AUTOMATABLE),
+                "min": lo, "max": hi,
+            }));
+        }
+        out
     }
     fn get_state(&mut self) -> Result<Vec<u8>, String> {
         let mut inst = self.instance.borrow_mut();
@@ -266,37 +417,53 @@ impl MainSide for ClapMain {
         let mut r: &[u8] = d;
         st.load(&h, &mut r).map_err(|e| format!("{e:?}"))
     }
-    fn open_gui(&mut self, rl: &RunLoopRef) -> Result<serde_json::Value, String> {
+    fn open_window(&mut self, rl: &RunLoopRef, scale: f64, title: &str) -> Result<serde_json::Value, String> {
+        if self.gui_open {
+            if let Some(w) = &self.win {
+                w.raise();
+            } else {
+                let mut inst = self.instance.borrow_mut();
+                let h = inst.plugin_handle();
+                if let Some(g) = h.get_extension::<PluginGui>() {
+                    let _ = g.show(&h);
+                }
+            }
+            return Ok(serde_json::json!({"schon_offen": true}));
+        }
         let mut inst = self.instance.borrow_mut();
         let h = inst.plugin_handle();
         let g = h.get_extension::<PluginGui>().ok_or("Plugin hat kein Fenster")?;
+        let ctitle = CString::new(title.replace('\0', "")).unwrap();
         // Wayland ist nur schwebend vorgesehen; wenn das Plugin es kann, nehmen wir es.
         let wl = GuiConfiguration { api_type: GuiApiType::WAYLAND, is_floating: true };
         if g.is_api_supported(&h, wl) {
             g.create(&h, wl).map_err(|e| format!("{e:?}"))?;
-            let title = CString::new(format!("OSYNTH · {} (Wayland, schwebend)", self.name)).unwrap();
-            g.suggest_title(&h, &title);
+            if scale > 0.0 {
+                let _ = g.set_scale(&h, scale);
+            }
+            g.suggest_title(&h, &ctitle);
             g.show(&h).map_err(|e| format!("{e:?}"))?;
             self.gui_open = true;
-            return Ok(serde_json::json!({"api": "wayland", "floating": true}));
+            self.gui_floating = true;
+            return Ok(serde_json::json!({"api": "wayland", "floating": true, "title": title}));
         }
         let x11 = GuiConfiguration { api_type: GuiApiType::X11, is_floating: false };
         if !g.is_api_supported(&h, x11) {
             return Err("weder Wayland (schwebend) noch X11 (eingebettet)".into());
         }
         g.create(&h, x11).map_err(|e| format!("create: {e:?}"))?;
-        let scale: f64 = std::env::var("OSYNTH_PLUGIN_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
         let scale_ok = if scale > 0.0 { Some(g.set_scale(&h, scale).is_ok()) } else { None };
         let size = g.get_size(&h).unwrap_or(GuiSize { width: 600, height: 400 });
-        let title = format!("OSYNTH · {} · eigener Plugin-Prozess {} (X11 über XWayland)", self.name, std::process::id());
-        let win = X11Window::new(&title, size.width as u16, size.height as u16)?;
+        let resizable = g.can_resize(&h);
+        let win = X11Window::new(title, size.width as u16, size.height as u16, resizable)?;
         rl.add_extra_fd(win.fd());
         unsafe { g.set_parent(&h, ClapWindow::from_x11_handle(win.window as _)) }.map_err(|e| format!("set_parent: {e:?}"))?;
         g.show(&h).ok();
         let wid = win.window;
         self.win = Some(win);
         self.gui_open = true;
-        Ok(serde_json::json!({"api": "x11", "floating": false, "x11_window": wid, "size": [size.width, size.height], "scale": scale, "scale_accepted": scale_ok, "title": title}))
+        self.gui_floating = false;
+        Ok(serde_json::json!({"api": "x11", "floating": false, "x11_window": wid, "size": [size.width, size.height], "scale": scale, "scale_accepted": scale_ok, "resizable": resizable, "title": title}))
     }
     fn close_gui(&mut self) {
         if self.gui_open {
@@ -311,14 +478,54 @@ impl MainSide for ClapMain {
     }
     fn idle(&mut self) {
         let fired = self.rl.take_clap_fired();
-        let mut inst = self.instance.borrow_mut();
-        let cb = inst.access_shared_handler(|s: &Shared| s.callback.swap(false, Ordering::AcqRel));
+        let (cb, resize, closed, restart) = {
+            let inst = self.instance.borrow();
+            inst.access_shared_handler(|s: &Shared| {
+                (s.callback.swap(false, Ordering::AcqRel), s.resize_req.swap(0, Ordering::AcqRel), s.gui_closed.swap(false, Ordering::AcqRel), s.restart_req.swap(false, Ordering::AcqRel))
+            })
+        };
         if cb {
-            inst.call_on_main_thread_callback();
+            self.instance.borrow_mut().call_on_main_thread_callback();
+        }
+        if restart {
+            // Neu aktivieren hieße: Prozessor aus dem Audio-Thread holen. Stattdessen nur Latenz neu lesen.
+            crate::log("Plugin verlangt request_restart; Latenz wird neu gelesen");
+            let inst = self.instance.borrow();
+            inst.access_handler(|m: &MainThread| m.latency_changed.set(true));
+        }
+        let lat_changed = self.instance.borrow().access_handler(|m: &MainThread| m.latency_changed.replace(false));
+        if lat_changed {
+            let mut inst = self.instance.borrow_mut();
+            let h = inst.plugin_handle();
+            if let Some(l) = h.get_extension::<PluginLatency>().map(|l| l.get(&h)) {
+                if l != self.latency {
+                    self.latency = l;
+                    if let Some(hd) = crate::header() {
+                        hd.plugin_latency.store(l, Ordering::Release);
+                    }
+                    crate::melde(osynth_ipc::OUT_LATENZ, 0, l as f64);
+                }
+            }
+        }
+        if resize != 0 && self.gui_open {
+            let size = GuiSize { width: (resize >> 32) as u32, height: (resize & 0xFFFF_FFFF) as u32 };
+            if let Some(w) = &self.win {
+                w.resize(size.width, size.height);
+            }
+            let mut inst = self.instance.borrow_mut();
+            let h = inst.plugin_handle();
+            if let Some(g) = h.get_extension::<PluginGui>() {
+                let _ = g.set_size(&h, size);
+            }
+        }
+        if closed && self.gui_open {
+            self.close_gui();
+            crate::melde(osynth_ipc::OUT_FENSTER_ZU, 0, 0.0);
         }
         if fired.is_empty() {
             return;
         }
+        let mut inst = self.instance.borrow_mut();
         let mut h = inst.plugin_handle();
         for f in fired {
             match f {
@@ -336,17 +543,100 @@ impl MainSide for ClapMain {
         }
     }
     fn x11_event(&mut self) {
-        let closed = match self.win.as_mut() {
+        let (closed, size) = match self.win.as_mut() {
             Some(w) => {
-                w.pump();
-                w.closed
+                let s = w.pump();
+                (w.closed, s)
             }
-            None => false,
+            None => (false, None),
         };
         if closed {
             self.close_gui();
+            crate::melde(osynth_ipc::OUT_FENSTER_ZU, 0, 0.0);
+        } else if let Some((w, hgt)) = size {
+            // Nutzer zieht das Fenster (nur bei Plugins, die das können)
+            let mut inst = self.instance.borrow_mut();
+            let h = inst.plugin_handle();
+            if let Some(g) = h.get_extension::<PluginGui>() {
+                if g.can_resize(&h) {
+                    let want = GuiSize { width: w, height: hgt };
+                    let s = g.adjust_size(&h, want).unwrap_or(want);
+                    let _ = g.set_size(&h, s);
+                }
+            }
         }
         let _ = self.rl.take_extra_ready();
+        let _ = &self.table;
+    }
+}
+
+impl ClapAudio {
+    /// Ausgabe-Ereignisse des Plugins (Parameter aus dem Fenster, Gesten) an den Host
+    fn report_out(&mut self, h: &Header) {
+        for e in self.ev_out.iter() {
+            match e.as_core_event() {
+                Some(clack_host::events::spaces::CoreEventSpace::ParamValue(p)) => {
+                    if let Some(id) = p.param_id() {
+                        crate::melde_rt(h, osynth_ipc::OUT_PARAM, id.get(), self.table.to_norm(id.get(), p.value()));
+                    }
+                }
+                Some(clack_host::events::spaces::CoreEventSpace::ParamGestureBegin(p)) => {
+                    if let Some(id) = p.param_id() {
+                        crate::melde_rt(h, osynth_ipc::OUT_GESTE_BEGINN, id.get(), 0.0);
+                    }
+                }
+                Some(clack_host::events::spaces::CoreEventSpace::ParamGestureEnd(p)) => {
+                    if let Some(id) = p.param_id() {
+                        crate::melde_rt(h, osynth_ipc::OUT_GESTE_ENDE, id.get(), 0.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.ev_out.clear();
+    }
+
+    fn transport(&mut self, h: &Header, n: usize) -> TransportEvent {
+        let t = h.transport;
+        let mut flags = TransportFlags::HAS_TEMPO | TransportFlags::HAS_BEATS_TIMELINE | TransportFlags::HAS_SECONDS_TIMELINE | TransportFlags::HAS_TIME_SIGNATURE;
+        let (tempo, beats, bar, samples, num, den) = if t.tempo > 0.0 {
+            if t.playing != 0 {
+                flags |= TransportFlags::IS_PLAYING;
+            }
+            if t.recording != 0 {
+                flags |= TransportFlags::IS_RECORDING;
+            }
+            if t.looping != 0 {
+                flags |= TransportFlags::IS_LOOP_ACTIVE;
+            }
+            let (num, den) = if t.ts_num > 0 && t.ts_den > 0 { (t.ts_num, t.ts_den) } else { (4, 4) };
+            (t.tempo, t.song_pos_beats, t.bar_start_beats, t.song_pos_samples, num, den)
+        } else {
+            // Ohne Transport der Engine: eigene Uhr, 120 BPM, gestoppt
+            let beats = self.own_pos as f64 / self.sr * 2.0;
+            ((120.0), beats, (beats / 4.0).floor() * 4.0, self.own_pos, 4, 4)
+        };
+        if t.tempo <= 0.0 {
+            self.own_pos += n as i64;
+        }
+        let spb = 60.0 / tempo;
+        let bar_len = num as f64 * 4.0 / den as f64;
+        TransportEvent {
+            header: EventHeader::new_core(0, EventFlags::empty()),
+            flags,
+            song_pos_beats: BeatTime::from_float(beats),
+            song_pos_seconds: SecondsTime::from_float(samples as f64 / self.sr),
+            tempo,
+            tempo_inc: 0.0,
+            loop_start_beats: BeatTime::from_float(t.loop_start_beats),
+            loop_end_beats: BeatTime::from_float(t.loop_end_beats),
+            loop_start_seconds: SecondsTime::from_float(t.loop_start_beats * spb),
+            loop_end_seconds: SecondsTime::from_float(t.loop_end_beats * spb),
+            bar_start: BeatTime::from_float(bar),
+            bar_number: (bar / bar_len).round() as i32,
+            time_signature_numerator: num as u16,
+            time_signature_denominator: den as u16,
+        }
     }
 }
 
@@ -354,33 +644,94 @@ impl AudioProc for ClapAudio {
     fn start(&mut self) {
         let _ = self.proc_.start_processing();
     }
+    fn flush(&mut self, h: &mut Header) {
+        let Some(params) = self.params else { return };
+        self.ev_in.clear();
+        self.ev_out.clear();
+        if let Ok(started) = self.proc_.as_started_mut() {
+            let (ev_in, ev_out) = (&self.ev_in, &mut self.ev_out);
+            let hh: &Header = unsafe { &*(h as *const Header) };
+            crate::count_plugin_allocs(hh, || {
+                params.flush_active(&mut started.plugin_handle(), &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out));
+            });
+        }
+        self.report_out(h);
+    }
     fn process(&mut self, h: &mut Header, n: usize) {
         self.ev_in.clear();
         self.ev_out.clear();
-        for e in crate::events(h) {
+        let hh: &Header = unsafe { &*(h as *const Header) };
+        for e in crate::events_sorted(hh, n, &mut self.sort_buf) {
             match e.kind {
-                0 => self.ev_in.push(&MidiEvent::new(e.offset, 0, [e.status, e.d1, e.d2])),
-                1 => self.ev_in.push(&ParamValueEvent::new(e.offset, ClapId::new(e.param_id), Pckn::match_all(), e.value)),
+                0 => {
+                    let st = e.status & 0xF0;
+                    let ch = (e.status & 0x0F) as u16;
+                    let is_note = st == 0x90 || st == 0x80;
+                    if !self.has_note_port {
+                        continue;
+                    }
+                    if is_note && self.clap_notes {
+                        let pckn = Pckn::new(0u16, ch, e.d1 as u16, Match::All);
+                        if st == 0x90 && e.d2 > 0 {
+                            self.ev_in.push(&NoteOnEvent::new(e.offset, pckn, e.d2 as f64 / 127.0));
+                        } else {
+                            let vel = if st == 0x80 { e.d2 as f64 / 127.0 } else { 0.0 };
+                            self.ev_in.push(&NoteOffEvent::new(e.offset, pckn, vel));
+                        }
+                    } else {
+                        // CC, Pitchbend, Druck (und Noten, falls das Plugin nur MIDI kann)
+                        self.ev_in.push(&MidiEvent::new(e.offset, 0, [e.status, e.d1, e.d2]));
+                    }
+                }
+                1 => {
+                    let v = self.table.to_plain(e.param_id, e.value);
+                    self.ev_in.push(&ParamValueEvent::new(e.offset, ClapId::new(e.param_id), Pckn::match_all(), v));
+                    h.param_seq.fetch_add(1, Ordering::Relaxed);
+                }
                 _ => {}
             }
         }
-        // Port 0 = unser Stereo-Kanal, weitere Ports = Ablage. Zeiger vorab sammeln (keine Reservierung).
+        crate::clear_output(h, n);
+        let transport = self.transport(hh, n);
+        // Haupt-Port = unser Stereo-Kanal, weitere Ports = Ablage. Zeiger vorab sammeln (keine Reservierung).
         let mut in_ptr: [*mut f32; 32] = [std::ptr::null_mut(); 32];
         let mut out_ptr: [*mut f32; 32] = [std::ptr::null_mut(); 32];
         let (mut k, mut si) = (0usize, 0usize);
         for (p, ch) in self.ports.0.iter().enumerate() {
+            let main = Some(p) == self.main_in;
             for c in 0..*ch as usize {
                 if k < 32 {
-                    in_ptr[k] = if p == 0 && c < 2 { h.input[c].as_mut_ptr() } else { let q = self.scratch_in[si].as_mut_ptr(); si += 1; q };
+                    in_ptr[k] = if main && *ch == 1 {
+                        let q = &mut self.scratch_in[si];
+                        for i in 0..n {
+                            q[i] = 0.5 * (h.input[0][i] + h.input[1][i]);
+                        }
+                        si += 1;
+                        q.as_mut_ptr()
+                    } else if main && c < 2 {
+                        h.input[c].as_mut_ptr()
+                    } else {
+                        let q = &mut self.scratch_in[si];
+                        q[..n].fill(0.0);
+                        si += 1;
+                        q.as_mut_ptr()
+                    };
                     k += 1;
                 }
             }
         }
         let (mut k2, mut so) = (0usize, 0usize);
         for (p, ch) in self.ports.1.iter().enumerate() {
+            let main = Some(p) == self.main_out;
             for c in 0..*ch as usize {
                 if k2 < 32 {
-                    out_ptr[k2] = if p == 0 && c < 2 { h.output[c].as_mut_ptr() } else { let q = self.scratch_out[so].as_mut_ptr(); so += 1; q };
+                    out_ptr[k2] = if main && c < 2 {
+                        h.output[c].as_mut_ptr()
+                    } else {
+                        let q = self.scratch_out[so].as_mut_ptr();
+                        so += 1;
+                        q
+                    };
                     k2 += 1;
                 }
             }
@@ -405,13 +756,22 @@ impl AudioProc for ClapAudio {
                 channels: AudioPortBufferType::f32_output_only((0..*ch as usize).map(move |c| unsafe { std::slice::from_raw_parts_mut(out_ptr[(b + c).min(31)], n) })),
             }
         }));
-        let hh: &Header = unsafe { &*(h as *const Header) };
         if let Ok(started) = self.proc_.as_started_mut() {
             let (ev_in, ev_out, steady) = (&self.ev_in, &mut self.ev_out, self.steady);
             crate::count_plugin_allocs(hh, || {
-                let _ = started.process(&in_bufs, &mut out_bufs, &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out), Some(steady), None);
+                let _ = started.process(&in_bufs, &mut out_bufs, &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out), Some(steady), Some(&transport));
             });
         }
+        // Mono-Ausgang auf beide Seiten; ohne Ausgang Stille
+        match self.main_out {
+            Some(p) if self.ports.1[p] == 1 => {
+                let (l, r) = h.output.split_at_mut(1);
+                r[0][..n].copy_from_slice(&l[0][..n]);
+            }
+            None => crate::clear_output(h, n),
+            _ => {}
+        }
+        self.report_out(hh);
         self.steady += n as u64;
     }
 }

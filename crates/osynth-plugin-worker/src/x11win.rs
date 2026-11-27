@@ -13,10 +13,12 @@ pub struct X11Window {
     pub window: u32,
     wm_delete: u32,
     pub closed: bool,
+    resizable: bool,
 }
 
 impl X11Window {
-    pub fn new(title: &str, w: u16, h: u16) -> Result<Self, String> {
+    /// `resizable = false`: feste Größe melden (das Plugin bestimmt sie, z. B. über `resizeView`).
+    pub fn new(title: &str, w: u16, h: u16, resizable: bool) -> Result<Self, String> {
         let (conn, screen_num) = x11rb::connect(None).map_err(|e| format!("X11-Verbindung (XWayland): {e}"))?;
         let screen = &conn.setup().roots[screen_num];
         let window = conn.generate_id().map_err(|e| e.to_string())?;
@@ -43,18 +45,36 @@ impl X11Window {
         conn.change_property8(PropMode::REPLACE, window, AtomEnum::WM_NAME, AtomEnum::STRING, title.as_bytes()).ok();
         conn.change_property8(PropMode::REPLACE, window, net_wm_name, utf8, title.as_bytes()).ok();
         conn.change_property8(PropMode::REPLACE, window, AtomEnum::WM_CLASS, AtomEnum::STRING, b"osynth-plugin\0OSYNTH Plugin\0").ok();
-        set_fixed_size(&conn, window, w as u32, h as u32);
+        if !resizable {
+            set_fixed_size(&conn, window, w as u32, h as u32);
+        }
+        // Dialog-Typ: KWin lässt es schweben (kein Kacheln), wie ein Werkzeugfenster neben OSYNTH
+        let wtype = atom("_NET_WM_WINDOW_TYPE");
+        let dialog = atom("_NET_WM_WINDOW_TYPE_DIALOG");
+        let normal = atom("_NET_WM_WINDOW_TYPE_NORMAL");
+        if wtype != 0 && dialog != 0 {
+            conn.change_property32(PropMode::REPLACE, window, wtype, AtomEnum::ATOM, &[dialog, normal]).ok();
+        }
         conn.map_window(window).map_err(|e| e.to_string())?;
         conn.flush().map_err(|e| e.to_string())?;
-        Ok(Self { conn, window, wm_delete, closed: false })
+        Ok(Self { conn, window, wm_delete, closed: false, resizable })
     }
 
     pub fn fd(&self) -> i32 {
         self.conn.stream().as_raw_fd()
     }
 
+    /// Nach vorn holen (Fenster ist schon offen und der Nutzer öffnet es noch einmal).
+    pub fn raise(&self) {
+        let _ = self.conn.map_window(self.window);
+        let _ = self.conn.configure_window(self.window, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+        let _ = self.conn.flush();
+    }
+
     pub fn resize(&self, w: u32, h: u32) {
-        set_fixed_size(&self.conn, self.window, w, h);
+        if !self.resizable {
+            set_fixed_size(&self.conn, self.window, w, h);
+        }
         let _ = self.conn.configure_window(self.window, &ConfigureWindowAux::new().width(w).height(h));
         let _ = self.conn.flush();
     }
