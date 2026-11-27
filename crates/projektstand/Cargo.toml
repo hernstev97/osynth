@@ -1,0 +1,24 @@
+[package]
+name = "projektstand"
+version = "0.1.0"
+description = "Versionen, Varianten und Sicherung für DAW-Projekte (Skizze, Teil 4 des Durchstichs)"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "projektstand"
+path = "src/main.rs"
+
+[dependencies]
+blake3 = "1.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
