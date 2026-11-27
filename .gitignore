@@ -6,3 +6,8 @@
 /blindtest/private/
 /third_party/*/build/
 /scratch/
+# Fremdquellen, geholt mit tools/fetch-third-party.sh
+/third_party/signalsmith-stretch/
+/third_party/signalsmith-linear/
+/third_party/bungee/
+/third_party/vcsl/
