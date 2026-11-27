@@ -17,6 +17,12 @@ cargo build --release -p osynth -p osynth-plugin-worker
 ./target/release/osynth --demo     # das Projekt „Nachtfahrt“ aus Version F, ohne Ton
 ```
 
+Schneller Rauchtest ohne Fenster und ohne Ton (legt ein Projekt an, importiert einen Loop, legt Serum 2 mit Akkord auf eine Spur, sichert zwei Versionen, öffnet wieder, exportiert; jede Stufe „ok“ oder „FEHLER“, Exit 0/1):
+
+```sh
+./target/release/osynth --selbsttest /tmp/osynth-selbsttest
+```
+
 Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nicht, läuft es ohne Ton weiter, oben steht dann „Kein Audio“, und ein Klick versucht es erneut.
 
 ## Testliste (etwa 15 Minuten)
@@ -25,7 +31,12 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 2. **Audio-Loop:** `material/drums_120bpm.wav` aus Dolphin auf das Arrangement ziehen, oder über das Projektmenü (Klick auf den Projektnamen oben links) importieren. Die Frage „Projekttempo auf 120 BPM setzen?“ mit Nein beantworten und das Tempo auf 100 stellen. Leertaste: Der Loop spielt langsamer, ohne tiefer zu klingen. Das Ziehen aus Dolphin konnte ich nicht testen, bitte einmal ausprobieren.
 3. **Serum 2:** Mit „+“ über den Spurköpfen eine MIDI-Spur anlegen. In der Leiste links auf „Plugins“ klicken und Serum 2 auf die Spur ziehen. Alternativ unten im Reiter „Geräte“ auf „+“ klicken.
 4. **Noten:** Mit dem Stift einen Clip in die MIDI-Spur zeichnen, dann doppelklicken. Die Pianoroll öffnet sich unten im Reiter „Editor“. Doppelklick ins Raster setzt Noten, ein Klick auf die Klaviatur spielt sie vor.
-5. **Plugin-Fenster:** Im Reiter „Geräte“ auf das Fenstersymbol bei Serum klicken. Das Fenster soll auf DP-2 scharf und richtig groß sein. Ein Preset wählen, dann Leertaste.
+5. **Aufnahme:**
+
+21. Cycle-Aufnahme ohne Take-Ordner: Jeder Durchgang wird ein eigener Clip, der neueste liegt oben und klingt, ältere liegen stumm darunter. Logics Take-Ordner wäre ein späterer Schritt.
+22. Aufnahme-Clips heißen „<Spur> #n“ und folgen dem Projekttempo (Originaltempo = Tempo bei der Aufnahme).
+
+**Plugin-Fenster:** Im Reiter „Geräte“ auf das Fenstersymbol bei Serum klicken. Das Fenster soll auf DP-2 scharf und richtig groß sein. Ein Preset wählen, dann Leertaste.
 6. **Mixer:** X oder der Reiter „Mixer“. Fader ziehen (Doppelklick = 0 dB), Pan, Stumm/Solo, mit „+ Bus“ einen Return-Bus mit Dragonfly Hall anlegen und auf der Serum-Spur am Regler „Hall“ drehen.
 7. **Absturz:** In einem Terminal `pkill -9 -f "osynth-plugin-worker vst3.*Serum"`. Der Loop spielt weiter, Serum ist nach rund 0,2 s wieder da, mit deinem Preset.
 8. **Speichern mit Versionen:** Mit Strg+S sichern, etwas ändern und noch einmal sichern. Das Versions-Menü (v1 ▾) zeigt die Änderungen in Klartext. Eine alte Version wiederherstellen.
@@ -34,6 +45,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 
 ## Belege
 
+- `osynth --selbsttest`: alle 18 Stufen ok, 0,5 s.
 - `cargo test` für alle M1-Crates ist grün: Engine, Plugin-Host, Stretch, projektstand, Oberfläche, Modell.
 - `crates/osynth/tests/etappe1.rs` läuft von Ende zu Ende, ohne Ton:
   - Drum-Loop importieren: Tempo 120 und Modus Rhythmisch werden erkannt.
@@ -61,7 +73,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 
 | Paket | Stand |
 |---|---|
-| Transport (Play, Stop, Aufnahme, Tempo, Loop, Metronom) | gebaut, Aufnahme und Metronom nur offline getestet |
+| Transport (Play, Stop, Aufnahme, Tempo, Loop, Metronom) | gebaut. Aufnahmen landen als Clips im Projekt („Spur #n“), Cycle-Aufnahme legt je Durchgang einen Clip an (der neueste klingt). Einzähler und Klick-Lautstärke per Rechtsklick auf den Metronom-Knopf. Aufnahme und Metronom nur offline getestet |
 | Arrangement mit Audio- und MIDI-Spuren, Pianoroll | gebaut |
 | Plugins CLAP/VST3 in eigenen Prozessen, Suche, Fenster | gebaut. Serum 2, Dragonfly, Spectral Shift und Pro-Q 4 (yabridge) laufen |
 | Geräte-Kette mit Makros, schwebende Fenster | gebaut. Plugin-Fenster bleiben über OSYNTH: Unter Plasma lädt OSYNTH dafür ein kleines KWin-Skript, das beim Beenden wieder entladen wird |
@@ -100,6 +112,11 @@ Ich habe nach Logic-Vorbild entschieden. Sag Bescheid, wo du es anders willst.
 14. Ist keine MIDI-Spur ausgewählt, klingt das Keyboard nirgends.
 15. Mithören wirkt auch bei gestopptem Transport (Logic: einstellbar). Mithören nur während der Aufnahme gibt es noch nicht.
 16. Ändert sich der Latenzausgleich (z. B. Spectral Shift eingefügt), ist der Ausgang etwa 150 ms still, statt zu knacken.
+
+**Aufnahme:**
+
+21. Cycle-Aufnahme ohne Take-Ordner: Jeder Durchgang wird ein eigener Clip, der neueste liegt oben und klingt, ältere liegen stumm darunter. Logics Take-Ordner wäre ein späterer Schritt.
+22. Aufnahme-Clips heißen „<Spur> #n“ und folgen dem Projekttempo (Originaltempo = Tempo bei der Aufnahme).
 
 **Plugin-Fenster:**
 

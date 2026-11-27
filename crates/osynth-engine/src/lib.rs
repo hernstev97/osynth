@@ -443,6 +443,11 @@ impl Engine {
         self.g.innen.lock().unwrap().projekt(p, &**q);
     }
 
+    /// Aufnahmeordner setzen (`<Projekt>/Aufnahmen`), wirkt ab der nächsten Aufnahme.
+    pub fn aufnahme_ordner_setzen(&self, ordner: PathBuf) {
+        self.innen.lock().unwrap().aufnahme_ordner_setzen(ordner);
+    }
+
     /// Sample-Quelle austauschen (anderes Projekt geöffnet), ohne die Engine neu zu starten.
     /// Wirkt beim nächsten [`Engine::projekt`].
     pub fn samples_setzen(&self, quelle: Box<dyn SampleQuelle>) {

@@ -90,9 +90,45 @@ pub struct App {
     gemeldete_spur: Option<Option<String>>,
     /// Nachfrage nach dem ersten Import: (Tempo, Dateiname)
     tempo_frage: Option<(f64, String)>,
+    /// Laufende Aufnahme: Anfang in Schlägen (für den wachsenden roter Clip)
+    aufnahme_start: Option<f64>,
+    /// Clips, die die letzte Aufnahme angelegt hat (Cycle: ältere Durchgänge stumm)
+    aufnahme_lauf: Vec<String>,
     /// Projekt ließ sich nicht öffnen (z. B. gesperrt): Ordner, Grund
     oeffnen_fehler: Option<(PathBuf, String)>,
     autosicherung_fehler: bool,
+}
+
+/// Unterordner im Projekt, in den die Engine aufnimmt.
+pub const AUFNAHMEN: &str = "Aufnahmen";
+
+/// Aufgenommene Datei ins Projekt übernehmen (die Sitzung kopiert sie nach Inhalt), Clip
+/// „<Spur> #n“ an `position`; ältere Durchgänge derselben Aufnahme (`lauf`) darunter
+/// werden stumm. Liegt die Rohdatei im Aufnahmeordner des Projekts, wird sie danach
+/// gelöscht (der Inhalt steht im Projektspeicher).
+pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, position: f64, lauf: &mut Vec<String>) -> Result<(), String> {
+    let info = s.sample_importieren(datei)?;
+    let tempo = s.projekt.tempo;
+    let spur = s.projekt.spur_mut(spur_id).ok_or("Spur gibt es nicht mehr")?;
+    // aufgenommen im Projekttempo: folgt späteren Tempoänderungen
+    let mut a = AudioClip::neu(info.sample.clone());
+    a.quell_tempo = Some(tempo);
+    a.folgt_tempo = true;
+    let clip = osynth_modell::Clip {
+        id: osynth_modell::neue_id("clip"),
+        name: b::aufnahme_name(spur),
+        position,
+        laenge: (info.dauer_s * tempo / 60.0).max(b::MIN_CLIP),
+        farbe: None,
+        stumm: false,
+        inhalt: ClipInhalt::Audio(a),
+    };
+    let id = b::aufnahme_einhaengen(spur, clip, lauf);
+    lauf.push(id);
+    if datei.starts_with(s.ordner().join(AUFNAHMEN)) {
+        let _ = std::fs::remove_file(datei);
+    }
+    Ok(())
 }
 
 fn demo_ordner() -> PathBuf {
@@ -220,10 +256,13 @@ impl App {
             sichern_wartet: None,
             gemeldete_spur: None,
             tempo_frage: None,
+            aufnahme_start: None,
+            aufnahme_lauf: Vec::new(),
             oeffnen_fehler,
             autosicherung_fehler: false,
         };
         let mut app = app;
+        app.engine_einstellen();
         app.zuletzt = crate::sitzung::zuletzt();
         app.vorschau(vorschau.as_deref());
         if matches!(start_art, 2) && let Some(e) = &app.engine {
@@ -265,6 +304,18 @@ impl App {
             }
             Some("projekt") => self.kopf.oeffnen = Some("projekt"),
             Some("samples") => self.leiste.offen = Some(crate::leiste::Liste::Samples),
+            Some("aufnahme") => {
+                // Engine ohne Audio-Gerät: nimmt Stille auf, kein Mikrofon
+                for s in self.sitzung.projekt.spuren.iter_mut().filter(|s| s.name == "Vocal Chop" || s.name == "Lead") {
+                    s.aufnahme = true;
+                }
+                self.sitzung.projekt.metronom.einzaehler_takte = 0;
+                if let Some(e) = &self.engine {
+                    e.projekt(&self.sitzung.projekt);
+                    e.befehl(Befehl::Springen(64.0));
+                    e.befehl(Befehl::Aufnahme);
+                }
+            }
             _ => {}
         }
     }
@@ -287,17 +338,23 @@ impl App {
         let Some(e) = &self.engine else { return };
         for ev in e.ereignisse() {
             match ev {
-                Ereignis::AudioAufgenommen { spur_id, datei, position } => {
-                    if let Some(i) = self.sitzung.projekt.spuren.iter().position(|s| s.id == spur_id) {
-                        self.dateien_einfuegen(vec![datei], Some(i), position, false);
-                    }
-                }
+                Ereignis::AudioAufgenommen { spur_id, datei, position } => self.audio_aufnahme_uebernehmen(&spur_id, &datei, position),
                 Ereignis::MidiAufgenommen { spur_id, noten, position } => {
                     let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
                     if let Some(s) = self.sitzung.projekt.spur_mut(&spur_id) {
-                        let ende = noten.iter().map(|n| n.start + n.laenge).fold(takt, f64::max);
-                        let name = format!("{} Aufnahme", s.name);
-                        s.clip_hinzufuegen(&name, position, (ende / takt).ceil() * takt, ClipInhalt::Midi(MidiClip { noten }));
+                        // Länge auf ganze Takte ab dem Taktanfang der ersten Note (Logic)
+                        let ende = noten.iter().map(|n| n.start + n.laenge).fold(0.0, f64::max);
+                        let clip = osynth_modell::Clip {
+                            id: osynth_modell::neue_id("clip"),
+                            name: b::aufnahme_name(s),
+                            position,
+                            laenge: ((position + ende) / takt).ceil().max((position / takt).floor() + 1.0) * takt - position,
+                            farbe: None,
+                            stumm: false,
+                            inhalt: ClipInhalt::Midi(MidiClip { noten }),
+                        };
+                        let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);
+                        self.aufnahme_lauf.push(id);
                     }
                 }
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
@@ -406,7 +463,7 @@ impl App {
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
-            Some(e) => e.samples_setzen(self.sitzung.sample_quelle()),
+            Some(_) => self.engine_einstellen(),
             None => self.engine_starten(),
         }
         let _ = ordner;
@@ -424,6 +481,7 @@ impl App {
             Ok(e) => {
                 // alte (stumme) Engine erst freigeben, wenn die neue läuft
                 self.engine = Some(e);
+                self.engine_einstellen();
                 self.engine_fehler = None;
                 self.melden("Audio verbunden", false);
             }
@@ -505,6 +563,20 @@ impl App {
             self.auswahl.clips = vec![id];
             self.auswahl.spur = Some(p.spuren[si].id.clone());
             pos += laenge;
+        }
+    }
+
+    fn audio_aufnahme_uebernehmen(&mut self, spur_id: &str, datei: &Path, position: f64) {
+        if let Err(e) = aufnahme_uebernehmen(&mut self.sitzung, spur_id, datei, position, &mut self.aufnahme_lauf) {
+            self.melden(format!("Aufnahme übernehmen: {e}"), true);
+        }
+    }
+
+    /// Engine auf das aktuelle Projekt einstellen: Sample-Quelle und Aufnahmeordner.
+    fn engine_einstellen(&self) {
+        if let Some(e) = &self.engine {
+            e.samples_setzen(self.sitzung.sample_quelle());
+            e.aufnahme_ordner_setzen(self.sitzung.ordner().join(AUFNAHMEN));
         }
     }
 
@@ -970,6 +1042,15 @@ impl eframe::App for App {
         if let Some(e) = &self.engine {
             self.status = e.status();
         }
+        // Aufnahme beginnt/endet: Anfang merken, Liste der Durchgänge neu
+        match (self.status.nimmt_auf, self.aufnahme_start) {
+            (true, None) => {
+                self.aufnahme_start = Some(self.status.position.max(0.0));
+                self.aufnahme_lauf.clear();
+            }
+            (false, Some(_)) => self.aufnahme_start = None,
+            _ => {}
+        }
         if self.vorschau_schutz {
             self.status.schutz = Schutz::Ausgeloest { grund: "NaN von Serum 2 auf Bass".into() };
         }
@@ -1037,6 +1118,7 @@ impl eframe::App for App {
                     wellen: &mut self.wellen,
                     sample_pfad: &pfad2,
                     extern_ziehen: self.dnd_pos,
+                    aufnahme: self.aufnahme_start.map(|a| (a, self.status.position)),
                 },
             );
             self.sitzung.projekt = projekt;

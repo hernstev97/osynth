@@ -250,6 +250,10 @@ pub struct Spur {
     /// Eingang mithören („I“ im Spurkopf, nur Audiospuren, wie in Logic)
     #[serde(default)]
     pub mithoeren: bool,
+    /// Eigene Höhe der Spur im Arrangement in Punkten (bei senkrechtem Zoom 1).
+    /// `None` = Standardhöhe. Nur Anzeige.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hoehe: Option<f32>,
     #[serde(default)]
     pub eingang: Eingang,
     #[serde(default)]
@@ -471,6 +475,7 @@ impl Projekt {
             kanal: Kanal::default(),
             aufnahme: false,
             mithoeren: false,
+            hoehe: None,
             eingang: Eingang::Standard,
             clips: Vec::new(),
         });

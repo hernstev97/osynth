@@ -28,6 +28,7 @@ pub mod leiste;
 pub mod malen;
 pub mod pianoroll;
 pub mod raster;
+pub mod selbsttest;
 pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;

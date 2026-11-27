@@ -134,6 +134,7 @@ fn anheben(p: Projekt1) -> Projekt {
             },
             aufnahme: false,
             mithoeren: false,
+            hoehe: None,
             eingang: m::Eingang::Standard,
             clips,
         });
