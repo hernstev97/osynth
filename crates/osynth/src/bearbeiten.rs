@@ -1,6 +1,6 @@
 //! Clip- und Notenoperationen ohne Bild (Teilen, Kopieren, Löschen, Ränder, Quantisieren).
 //! Arrangement und Pianoroll rufen nur diese Funktionen auf, damit alles testbar bleibt.
-use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, SpurArt, neue_id};
+use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, Spur, SpurArt, neue_id};
 
 /// Kürzeste Cliplänge in Schlägen.
 pub const MIN_CLIP: f64 = 1.0 / 16.0;
@@ -169,6 +169,32 @@ pub fn clip_umhaengen(p: &mut Projekt, id: &str, ziel: usize) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Aufnahme
+// ---------------------------------------------------------------------------
+
+/// Name für den nächsten aufgenommenen Clip einer Spur: „Bass #3“ (Logic).
+pub fn aufnahme_name(spur: &Spur) -> String {
+    let praefix = format!("{} #", spur.name);
+    let n = spur.clips.iter().filter_map(|c| c.name.strip_prefix(&praefix)).filter_map(|r| r.trim().parse::<u32>().ok()).max().unwrap_or(0);
+    format!("{praefix}{}", n + 1)
+}
+
+/// Aufgenommenen Clip einhängen. Cycle-Aufnahme ohne Take-Ordner (M1): der neueste
+/// Durchgang liegt oben und klingt, ältere Durchgänge derselben Aufnahme (`lauf`), die er
+/// überdeckt, werden stummgeschaltet und bleiben darunter liegen.
+pub fn aufnahme_einhaengen(spur: &mut Spur, clip: Clip, lauf: &[String]) -> String {
+    let (a, e) = (clip.position, clip.position + clip.laenge);
+    for c in spur.clips.iter_mut().filter(|c| lauf.contains(&c.id)) {
+        if c.position < e && c.position + c.laenge > a {
+            c.stumm = true;
+        }
+    }
+    let id = clip.id.clone();
+    spur.clips.push(clip);
+    id
+}
+
+// ---------------------------------------------------------------------------
 // Noten
 // ---------------------------------------------------------------------------
 
@@ -316,6 +342,26 @@ mod tests {
         assert!((audio_laenge(&a, 4.0, 128.0) - 8.0).abs() < 1e-9);
         a.folgt_tempo = false;
         assert!((audio_laenge(&a, 4.0, 128.0) - 4.0 * 128.0 / 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn aufnahme_takes() {
+        let (mut p, m, _) = projekt();
+        let s = &mut p.spuren[0];
+        assert_eq!(aufnahme_name(s), "Bass #1");
+        let neu = |name: &str, pos: f64| Clip { id: neue_id("clip"), name: name.into(), position: pos, laenge: 8.0, farbe: None, stumm: false, inhalt: ClipInhalt::Midi(MidiClip::default()) };
+        let mut lauf = Vec::new();
+        let n = aufnahme_name(s);
+        lauf.push(aufnahme_einhaengen(s, neu(&n, 16.0), &lauf));
+        let n = aufnahme_name(s);
+        assert_eq!(n, "Bass #2");
+        let zweiter = aufnahme_einhaengen(s, neu(&n, 16.0), &lauf);
+        lauf.push(zweiter.clone());
+        // erster Durchgang stumm, zweiter klingt, alter Clip „A“ (nicht aus dieser Aufnahme) bleibt
+        assert!(s.clips.iter().find(|c| c.id == lauf[0]).unwrap().stumm);
+        assert!(!s.clips.iter().find(|c| c.id == zweiter).unwrap().stumm);
+        assert!(!s.clips.iter().find(|c| c.id == m).unwrap().stumm);
+        assert_eq!(s.clips.last().unwrap().id, zweiter, "neuester liegt oben");
     }
 
     #[test]

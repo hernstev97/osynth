@@ -74,6 +74,7 @@ fn harness(rolle: bool) -> (Harness<'static, Bild>, String) {
                         wellen: &mut b.wellen,
                         sample_pfad: &pfad,
                         extern_ziehen: None,
+                        aufnahme: None,
                     },
                 );
             }

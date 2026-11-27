@@ -661,6 +661,11 @@ impl Steuerung {
         }
     }
 
+    /// Neue Aufnahmen landen ab der nächsten Aufnahme in `ordner`.
+    pub fn aufnahme_ordner_setzen(&mut self, ordner: PathBuf) {
+        self.aufnahme_ordner = ordner;
+    }
+
     fn midi_take_beenden(&mut self, schlag: f64) {
         let Some(mut t) = self.midi_take.take() else { return };
         let offen: Vec<_> = t.offen.drain().collect();

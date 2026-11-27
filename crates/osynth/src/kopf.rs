@@ -153,7 +153,7 @@ impl Kopf {
         let amber = Some((theme::AMBER, theme::AMBER_TEXT));
         let tp3 = [
             Segment { icon: Some(Icon::Loop), an: projekt.loop_bereich.an, an_flaeche: amber, tipp: Some(format!("Cycle ({})", tasten::text(Taste::Cycle))), ..Default::default() },
-            Segment { icon: Some(Icon::Metro), an: projekt.metronom.an, an_flaeche: amber, tipp: Some(format!("Metronom ({})", tasten::text(Taste::Metronom))), ..Default::default() },
+            Segment { icon: Some(Icon::Metro), an: projekt.metronom.an, an_flaeche: amber, tipp: Some(format!("Metronom ({}), Rechtsklick: Einzähler und Lautstärke", tasten::text(Taste::Metronom))), ..Default::default() },
         ];
         let b1 = malen::grp_breite(&p, GrpArt::Transport, &tp1);
         let b2 = malen::grp_breite(&p, GrpArt::Transport, &tp2);
@@ -194,6 +194,27 @@ impl Kopf {
         if r3[1].clicked() {
             projekt.metronom.an = !projekt.metronom.an;
         }
+        // Rechtsklick aufs Metronom: Einzähler und Lautstärke (Logic: Metronom-Einstellungen)
+        r3[1].context_menu(|ui| {
+            ui.set_min_width(220.0);
+            malen::menue_titel(ui, "Einzähler vor der Aufnahme");
+            for (n, text) in [(0u8, "Aus"), (1, "1 Takt"), (2, "2 Takte")] {
+                let haken = if projekt.metronom.einzaehler_takte == n { malen::HAKEN } else { "" };
+                if malen::menue_eintrag(ui, text, haken, true).clicked() {
+                    projekt.metronom.einzaehler_takte = n;
+                    ui.close();
+                }
+            }
+            malen::menue_trenner(ui);
+            malen::menue_titel(ui, "Klick-Lautstärke");
+            for db in [-24.0, -18.0, -12.0, -6.0] {
+                let haken = if (projekt.metronom.pegel_db - db).abs() < 0.01 { malen::HAKEN } else { "" };
+                if malen::menue_eintrag(ui, &theme::db(db), haken, true).clicked() {
+                    projekt.metronom.pegel_db = db;
+                    ui.close();
+                }
+            }
+        });
         let _ = ppp;
     }
 
