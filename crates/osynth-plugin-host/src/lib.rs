@@ -6,7 +6,7 @@
 //! * [`worker`]: einen Prozess starten, über den Steuerkanal sprechen (Zustand, Info, Fenster).
 //! * [`rt`]: der [`rt::PluginPlatz`], den der Audio-Thread benutzt. Nur Atomics, keine
 //!   Reservierung, keine Sperre, Warten nur per Futex mit Frist.
-//! * [`Host`] (Vertrag, siehe unten): Aufsicht über alle Plugin-Prozesse eines Projekts.
+//! * [`Host`]: Aufsicht über alle Plugin-Prozesse eines Projekts.
 //!
 //! ## Vertrag zwischen Engine und Plugin-Host
 //!
@@ -24,8 +24,10 @@
 //! Stürzt ein Prozess ab, merkt der Host das (pidfd), startet ihn neu, setzt den zuletzt
 //! gesicherten Zustand und hängt den neuen Speicherblock in **denselben** Platz. Der
 //! Audio-Thread merkt davon nur, dass `abholen` ein paar Blöcke lang `false` liefert.
+pub mod host;
 pub mod rt;
 pub mod worker;
 
+pub use host::{Host, HostEreignis, InstanzZustand, ParamInfo, PluginInfo, suchen};
 pub use rt::{Anfrage, PluginPlatz};
 pub use worker::{PluginSpec, Worker, cpu_seconds};

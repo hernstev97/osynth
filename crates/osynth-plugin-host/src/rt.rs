@@ -4,7 +4,7 @@
 //! Erste Fassung (Gerüst): ein Platz hält genau einen Speicherblock. Das Umhängen auf
 //! einen neuen Block nach einem Neustart (ohne dass der Audio-Thread einen freigegebenen
 //! Block anfasst) gehört zum Paket Plugin-Hosting.
-use osynth_ipc::{Ev, MAX_EVENTS, MAX_FRAMES, Outcome, Shm, engine_send, engine_wait};
+use osynth_ipc::{Ev, MAX_EVENTS, MAX_FRAMES, Outcome, Shm, Transport, engine_send, engine_wait};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
@@ -71,7 +71,7 @@ impl PluginPlatz {
 
     /// Audio-Thread: Block anstoßen. `None` = Plugin fehlt in diesem Block
     /// (tot, umgangen oder noch am vorigen Block).
-    pub fn anstossen(&self, eingang: [&[f32]; 2], ereignisse: &[Ev], n: usize) -> Option<Anfrage> {
+    pub fn anstossen(&self, eingang: [&[f32]; 2], ereignisse: &[Ev], transport: &Transport, n: usize) -> Option<Anfrage> {
         if !self.lebt.load(Ordering::Acquire) || self.umgangen.load(Ordering::Relaxed) {
             return None;
         }
@@ -85,6 +85,7 @@ impl PluginPlatz {
         let ne = ereignisse.len().min(MAX_EVENTS);
         h.events[..ne].copy_from_slice(&ereignisse[..ne]);
         h.n_events.store(ne as u32, Ordering::Release);
+        h.transport = *transport;
         let (seq, t0) = engine_send(h, n as u32)?;
         Some(Anfrage { seq, t0, n: n as u32, shm: p })
     }

@@ -31,6 +31,30 @@ pub struct Ev {
     pub value: f64,
 }
 
+/// Transportzustand am Anfang des Blocks.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Transport {
+    /// 1 = spielt
+    pub playing: u32,
+    /// 1 = nimmt auf
+    pub recording: u32,
+    /// 1 = Loop aktiv
+    pub looping: u32,
+    pub ts_num: u32,
+    pub ts_den: u32,
+    pub _pad: u32,
+    pub tempo: f64,
+    /// Position in Schlägen (Viertelnoten) ab Songanfang
+    pub song_pos_beats: f64,
+    /// Anfang des aktuellen Takts in Schlägen
+    pub bar_start_beats: f64,
+    pub loop_start_beats: f64,
+    pub loop_end_beats: f64,
+    /// Position in Samples ab Songanfang
+    pub song_pos_samples: i64,
+}
+
 #[repr(C)]
 pub struct Header {
     pub magic: u32,
@@ -56,6 +80,8 @@ pub struct Header {
     pub plugin_allocs: AtomicU32,
     /// Anzahl gerechneter Blöcke
     pub blocks: AtomicU64,
+    /// Transport für das Plugin (Tempo-Sync, LFOs, Arpeggiatoren), pro Block von der Engine gesetzt
+    pub transport: Transport,
     pub events: [Ev; MAX_EVENTS],
     pub input: [[f32; MAX_FRAMES]; CHANNELS],
     pub output: [[f32; MAX_FRAMES]; CHANNELS],
