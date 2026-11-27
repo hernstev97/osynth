@@ -35,8 +35,12 @@ pub fn ziel_einrichten(ordner: &Path) -> Ergebnis<()> {
     }
     let text = "Hier legt die DAW Sicherungen von Projekten ab. Diese Datei bitte nicht löschen –\n\
                 an ihr erkennt die DAW, dass die Sicherungsplatte angeschlossen ist.\n";
-    datei::atomar_schreiben(&ordner.join(".tmp-sicherung"), &ordner.join(ZIEL_MARKE), text.as_bytes())
-        .mit_pfad(ordner)?;
+    datei::atomar_schreiben(
+        &ordner.join(".tmp-sicherung"),
+        &ordner.join(ZIEL_MARKE),
+        text.as_bytes(),
+    )
+    .mit_pfad(ordner)?;
     let _ = fs::remove_dir(ordner.join(".tmp-sicherung"));
     Ok(())
 }
@@ -83,7 +87,11 @@ impl fmt::Display for Sicherungsbericht {
             anzahl(self.neue_objekte, "Teil", "Teile"),
             groesse(self.neue_bytes),
             self.schon_da,
-            anzahl(self.neue_versionseintraege, "neuer Versionseintrag", "neue Versionseinträge"),
+            anzahl(
+                self.neue_versionseintraege,
+                "neuer Versionseintrag",
+                "neue Versionseinträge"
+            ),
         )?;
         for p in &self.probleme {
             writeln!(f, "  ✗ {p}")?;
@@ -114,7 +122,11 @@ impl Projektspeicher {
     pub fn sicherungsstatus(&self) -> String {
         match self.letzte_sicherung() {
             Some(s) if s.alles_gesichert => {
-                format!("Gesichert ✓ (zuletzt {} auf {})", zeit(&s.zeit), s.ziel.display())
+                format!(
+                    "Gesichert ✓ (zuletzt {} auf {})",
+                    zeit(&s.zeit),
+                    s.ziel.display()
+                )
             }
             Some(s) => format!("Letzte Sicherung am {} war unvollständig ✗", zeit(&s.zeit)),
             None => "Noch nie auf eine zweite Platte gesichert".into(),
@@ -190,7 +202,8 @@ impl Projektspeicher {
             }
         }
         // 3. Zeiger zuletzt
-        datei::schreiben_falls_anders(&ziel.tmp(), &ziel.projektdatei(), &projekt).mit_pfad(ziel.projektdatei())?;
+        datei::schreiben_falls_anders(&ziel.tmp(), &ziel.projektdatei(), &projekt)
+            .mit_pfad(ziel.projektdatei())?;
         datei::schreiben_falls_anders(&ziel.tmp(), &ziel.variantendatei(), &varianten)
             .mit_pfad(ziel.variantendatei())?;
 
@@ -211,7 +224,10 @@ impl Projektspeicher {
 }
 
 /// Sichert alle Projekte unterhalb von `projekte` (für den Timer).
-pub fn alle_sichern(projekte: &Path, ziel: &Path) -> Ergebnis<Vec<(PathBuf, Ergebnis<Sicherungsbericht>)>> {
+pub fn alle_sichern(
+    projekte: &Path,
+    ziel: &Path,
+) -> Ergebnis<Vec<(PathBuf, Ergebnis<Sicherungsbericht>)>> {
     if !ist_sicherungsziel(ziel) {
         return Err(Fehler::KeinSicherungsziel(ziel.to_path_buf()));
     }

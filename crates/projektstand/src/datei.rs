@@ -38,13 +38,23 @@ pub(crate) fn tmp_datei(tmp_ordner: &Path) -> io::Result<(PathBuf, File)> {
     }
 }
 
+/// Bei relativen Pfaden ist der „Eltern-Ordner“ leer – gemeint ist dann der aktuelle Ordner.
+fn oder_punkt(ordner: &Path) -> &Path {
+    if ordner.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        ordner
+    }
+}
+
 /// Zwingt einen Ordner-Eintrag (neue/umbenannte Datei) auf die Platte.
 pub(crate) fn ordner_sync(ordner: &Path) -> io::Result<()> {
-    File::open(ordner)?.sync_all()
+    File::open(oder_punkt(ordner))?.sync_all()
 }
 
 /// Legt einen Ordner an (samt Eltern) und macht den neuen Eintrag dauerhaft.
 pub(crate) fn ordner_anlegen(ordner: &Path) -> io::Result<()> {
+    let ordner = oder_punkt(ordner);
     if ordner.is_dir() {
         return Ok(());
     }
@@ -64,7 +74,12 @@ pub(crate) fn ordner_anlegen(ordner: &Path) -> io::Result<()> {
 
 /// Schließt eine Zwischendatei ab: fsync, ggf. schreibgeschützt, an den Zielort umbenennen,
 /// Ordner fsync. Ein vorhandenes Ziel wird dabei atomar ersetzt.
-pub(crate) fn abschliessen(tmp: &Path, datei: File, ziel: &Path, nur_lesen: bool) -> io::Result<()> {
+pub(crate) fn abschliessen(
+    tmp: &Path,
+    datei: File,
+    ziel: &Path,
+    nur_lesen: bool,
+) -> io::Result<()> {
     datei.sync_all()?;
     drop(datei);
     if nur_lesen {
@@ -79,7 +94,9 @@ pub(crate) fn abschliessen(tmp: &Path, datei: File, ziel: &Path, nur_lesen: bool
 /// Schreibt `inhalt` absturzsicher nach `ziel`.
 pub(crate) fn atomar_schreiben(tmp_ordner: &Path, ziel: &Path, inhalt: &[u8]) -> io::Result<()> {
     let (tmp, mut f) = tmp_datei(tmp_ordner)?;
-    let ergebnis = f.write_all(inhalt).and_then(|_| abschliessen(&tmp, f, ziel, false));
+    let ergebnis = f
+        .write_all(inhalt)
+        .and_then(|_| abschliessen(&tmp, f, ziel, false));
     if ergebnis.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -87,7 +104,11 @@ pub(crate) fn atomar_schreiben(tmp_ordner: &Path, ziel: &Path, inhalt: &[u8]) ->
 }
 
 /// Schreibt nur, wenn sich der Inhalt unterscheidet. Gibt zurück, ob geschrieben wurde.
-pub(crate) fn schreiben_falls_anders(tmp_ordner: &Path, ziel: &Path, inhalt: &[u8]) -> io::Result<bool> {
+pub(crate) fn schreiben_falls_anders(
+    tmp_ordner: &Path,
+    ziel: &Path,
+    inhalt: &[u8],
+) -> io::Result<bool> {
     match fs::read(ziel) {
         Ok(alt) if alt == inhalt => Ok(false),
         _ => atomar_schreiben(tmp_ordner, ziel, inhalt).map(|_| true),

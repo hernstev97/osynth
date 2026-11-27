@@ -132,7 +132,9 @@ fn main() -> ExitCode {
         }
         Err(Abbruch::Fehler(f @ Fehler::KeinSicherungsziel(_))) => {
             eprintln!("⚠ {f}");
-            eprintln!("  Bitte die Sicherungsplatte anschließen. Beim nächsten Mal wird nachgeholt, was fehlt.");
+            eprintln!(
+                "  Bitte die Sicherungsplatte anschließen. Beim nächsten Mal wird nachgeholt, was fehlt."
+            );
             ExitCode::from(2)
         }
         Err(Abbruch::Fehler(f)) => {
@@ -144,7 +146,9 @@ fn main() -> ExitCode {
 }
 
 fn oeffnen(a: &Argumente) -> Result<Projektspeicher, Abbruch> {
-    Ok(Projektspeicher::oeffnen(Path::new(a.frei(0, "der Projektordner")?))?)
+    Ok(Projektspeicher::oeffnen(Path::new(
+        a.frei(0, "der Projektordner")?,
+    ))?)
 }
 
 fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
@@ -169,7 +173,9 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
         "sample-uebernehmen" => {
             let s = oeffnen(&a)?;
             let datei = PathBuf::from(a.frei(1, "die Sample-Datei")?);
-            let spurname = a.option("--spur").ok_or("Es fehlt: --spur <name>".to_string())?;
+            let spurname = a
+                .option("--spur")
+                .ok_or("Es fehlt: --spur <name>".to_string())?;
             let takt = match a.option("--takt") {
                 Some(t) => a.zahl(t, "den Takt")?,
                 None => 1.0,
@@ -215,7 +221,10 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
                 None => {
                     println!("Von Version {alt} zum aktuellen Stand:");
                     let jetzt = s.arbeitsstand()?;
-                    println!("{}", als_text(&projektstand::vergleiche(&s.version_laden(alt)?, &jetzt)));
+                    println!(
+                        "{}",
+                        als_text(&projektstand::vergleiche(&s.version_laden(alt)?, &jetzt))
+                    );
                 }
             }
         }
@@ -278,13 +287,17 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
             let b = s.pruefen(!a.schalter("--schnell"))?;
             print!("{b}");
             if !b.alles_gesichert() {
-                println!("  Tipp: ‚projektstand reparieren <projekt> <sicherung>‘ holt beschädigte Teile aus der Sicherung zurück.");
+                println!(
+                    "  Tipp: ‚projektstand reparieren <projekt> <sicherung>‘ holt beschädigte Teile aus der Sicherung zurück."
+                );
                 return Err(Abbruch::PruefungFehlgeschlagen);
             }
         }
         "reparieren" => {
             let s = oeffnen(&a)?;
-            let quelle = Projektspeicher::oeffnen(Path::new(a.frei(1, "die Sicherungskopie des Projekts")?))?;
+            let quelle = Projektspeicher::oeffnen(Path::new(
+                a.frei(1, "die Sicherungskopie des Projekts")?,
+            ))?;
             print!("{}", s.reparieren(&quelle)?);
             let b = s.pruefen(true)?;
             print!("{b}");
@@ -333,10 +346,18 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
             }
         }
         "demo" => {
-            let ordner = a.frei.first().map(PathBuf::from).unwrap_or_else(|| "target/projektstand-demo".into());
+            let ordner = a
+                .frei
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| "target/projektstand-demo".into());
             demo::vorfuehren(&ordner)?;
         }
-        andere => return Err(Abbruch::Text(format!("Unbekannter Befehl ‚{andere}‘ – ‚projektstand hilfe‘ zeigt alle Befehle"))),
+        andere => {
+            return Err(Abbruch::Text(format!(
+                "Unbekannter Befehl ‚{andere}‘ – ‚projektstand hilfe‘ zeigt alle Befehle"
+            )));
+        }
     }
     Ok(())
 }
@@ -345,9 +366,14 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
 
 pub(crate) fn sample_text(datei: &str, bytes: u64, neu: bool) -> String {
     if neu {
-        format!("Sample ‚{datei}‘ ins Projekt übernommen ({})", groesse(bytes))
+        format!(
+            "Sample ‚{datei}‘ ins Projekt übernommen ({})",
+            groesse(bytes)
+        )
     } else {
-        format!("Sample ‚{datei}‘: gleicher Inhalt liegt schon im Projekt – kein zusätzlicher Platz")
+        format!(
+            "Sample ‚{datei}‘: gleicher Inhalt liegt schon im Projekt – kein zusätzlicher Platz"
+        )
     }
 }
 
@@ -406,14 +432,22 @@ pub(crate) fn spur_suchen_text(s: &Projektspeicher, spur: &str) -> Result<String
     }
     let nummern = projektstand::text::nummernliste(treffer.iter().map(|v| v.nummer));
     let jetzt = s.arbeitsstand()?;
-    let da = if jetzt.spuren.iter().any(|x| x.name.eq_ignore_ascii_case(spur)) {
+    let da = if jetzt
+        .spuren
+        .iter()
+        .any(|x| x.name.eq_ignore_ascii_case(spur))
+    {
         "Im aktuellen Stand ist sie da."
     } else {
         "Im aktuellen Stand fehlt sie – mit ‚spur-zurueckholen‘ holst du sie zurück."
     };
     Ok(format!(
         "Spur ‚{spur}‘ gibt es in {} {nummern}. {da}",
-        if treffer.len() == 1 { "Version" } else { "den Versionen" }
+        if treffer.len() == 1 {
+            "Version"
+        } else {
+            "den Versionen"
+        }
     ))
 }
 
@@ -429,7 +463,14 @@ pub(crate) fn status(s: &Projektspeicher) -> Result<String, Abbruch> {
     if offen.is_empty() {
         t.push_str("  Keine ungespeicherten Änderungen\n");
     } else {
-        t.push_str(&format!("  {} ungespeicherte Änderung(en):\n", offen.len()));
+        t.push_str(&format!(
+            "  {}:\n",
+            projektstand::text::anzahl(
+                offen.len(),
+                "ungespeicherte Änderung",
+                "ungespeicherte Änderungen"
+            )
+        ));
         for a in offen {
             t.push_str(&format!("    • {a}\n"));
         }

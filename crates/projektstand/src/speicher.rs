@@ -117,7 +117,9 @@ impl Speicherergebnis {
                 format!("Keine Änderungen seit Version {n} – keine neue Version angelegt")
             }
             Speicherergebnis::Unveraendert(None) => "Keine Änderungen".into(),
-            Speicherergebnis::Benannt(n) => format!("Keine Änderungen – Version {n} hat jetzt einen Namen"),
+            Speicherergebnis::Benannt(n) => {
+                format!("Keine Änderungen – Version {n} hat jetzt einen Namen")
+            }
         }
     }
 
@@ -186,8 +188,12 @@ impl Projektspeicher {
         for o in [s.verlauf().join("objekte"), s.versionen_ordner(), s.tmp()] {
             datei::ordner_anlegen(&o).mit_pfad(&o)?;
         }
-        datei::schreiben_falls_anders(&s.tmp(), &s.verlauf().join("LIESMICH.txt"), LIESMICH.as_bytes())
-            .mit_pfad(s.verlauf())?;
+        datei::schreiben_falls_anders(
+            &s.tmp(),
+            &s.verlauf().join("LIESMICH.txt"),
+            LIESMICH.as_bytes(),
+        )
+        .mit_pfad(s.verlauf())?;
         Ok(s)
     }
 
@@ -304,7 +310,11 @@ impl Projektspeicher {
         let ordner = self.versionen_ordner();
         let mut v = Vec::new();
         for e in fs::read_dir(&ordner).mit_pfad(&ordner)? {
-            let name = e.mit_pfad(&ordner)?.file_name().to_string_lossy().to_string();
+            let name = e
+                .mit_pfad(&ordner)?
+                .file_name()
+                .to_string_lossy()
+                .to_string();
             if let Some(n) = name.strip_suffix(".json").and_then(|n| n.parse().ok()) {
                 v.push(n);
             }
@@ -315,7 +325,10 @@ impl Projektspeicher {
 
     /// Alle Versionen aller Varianten, aufsteigend.
     pub fn alle_versionen(&self) -> Ergebnis<Vec<Version>> {
-        self.versionsnummern()?.into_iter().map(|n| self.version(n)).collect()
+        self.versionsnummern()?
+            .into_iter()
+            .map(|n| self.version(n))
+            .collect()
     }
 
     /// Zeitleiste einer Variante, neueste zuerst. Enthält auch die Versionen vor der
@@ -346,8 +359,12 @@ impl Projektspeicher {
     /// Schreibt den aktuellen Stand (`projekt.json`), **ohne** eine Version anzulegen –
     /// z. B. für ein automatisches Zwischenspeichern der DAW.
     pub fn arbeitsstand_schreiben(&self, projekt: &Projekt) -> Ergebnis<()> {
-        datei::schreiben_falls_anders(&self.tmp(), &self.projektdatei(), projekt.als_json().as_bytes())
-            .mit_pfad(self.projektdatei())?;
+        datei::schreiben_falls_anders(
+            &self.tmp(),
+            &self.projektdatei(),
+            projekt.als_json().as_bytes(),
+        )
+        .mit_pfad(self.projektdatei())?;
         Ok(())
     }
 
@@ -370,7 +387,10 @@ impl Projektspeicher {
 
     /// Vergleich zweier Versionen in Klartext.
     pub fn vergleichen(&self, alt: u32, neu: u32) -> Ergebnis<Vec<Aenderung>> {
-        Ok(vergleiche(&self.version_laden(alt)?, &self.version_laden(neu)?))
+        Ok(vergleiche(
+            &self.version_laden(alt)?,
+            &self.version_laden(neu)?,
+        ))
     }
 
     /// In welchen Versionen gibt es eine Spur dieses Namens? (Groß-/Kleinschreibung egal)
@@ -397,7 +417,10 @@ impl Projektspeicher {
         }
         for (spur, plugin, z) in projekt.zustaende() {
             if !self.lager.hat(z) {
-                return Err(Fehler::ZustandNichtAbgelegt(format!("{} auf {}", plugin.name, spur.name)));
+                return Err(Fehler::ZustandNichtAbgelegt(format!(
+                    "{} auf {}",
+                    plugin.name, spur.name
+                )));
             }
         }
         Ok(())
@@ -428,8 +451,12 @@ impl Projektspeicher {
                 self.arbeitsstand_schreiben(projekt)?;
                 if let (Some(n), None) = (name, &letzte.name) {
                     letzte.name = Some(n.to_string());
-                    datei::atomar_schreiben(&self.tmp(), &self.versionsdatei(spitze), &json_bytes(&letzte))
-                        .mit_pfad(self.versionsdatei(spitze))?;
+                    datei::atomar_schreiben(
+                        &self.tmp(),
+                        &self.versionsdatei(spitze),
+                        &json_bytes(&letzte),
+                    )
+                    .mit_pfad(self.versionsdatei(spitze))?;
                     return Ok(Speicherergebnis::Benannt(spitze));
                 }
                 return Ok(Speicherergebnis::Unveraendert(Some(spitze)));
@@ -449,8 +476,12 @@ impl Projektspeicher {
             notiz,
             projekt: inhalt,
         };
-        datei::atomar_schreiben(&self.tmp(), &self.versionsdatei(nummer), &json_bytes(&version))
-            .mit_pfad(self.versionsdatei(nummer))?;
+        datei::atomar_schreiben(
+            &self.tmp(),
+            &self.versionsdatei(nummer),
+            &json_bytes(&version),
+        )
+        .mit_pfad(self.versionsdatei(nummer))?;
         // 4. aktueller Stand
         self.arbeitsstand_schreiben(projekt)?;
         // 5. ab jetzt gilt die Version
@@ -473,7 +504,11 @@ impl Projektspeicher {
         if !offen {
             return Ok(None);
         }
-        match self.speichern_mit_notiz(&stand, None, Some(format!("automatisch gesichert vor: {anlass}")))? {
+        match self.speichern_mit_notiz(
+            &stand,
+            None,
+            Some(format!("automatisch gesichert vor: {anlass}")),
+        )? {
             Speicherergebnis::NeueVersion(n) => Ok(Some(n)),
             _ => Ok(None),
         }
@@ -484,7 +519,11 @@ impl Projektspeicher {
     pub fn wiederherstellen(&self, nummer: u32) -> Ergebnis<Speicherergebnis> {
         let alt = self.version_laden(nummer)?;
         self.offenes_sichern(&format!("Wiederherstellen von Version {nummer}"))?;
-        self.speichern_mit_notiz(&alt, None, Some(format!("wiederhergestellt aus Version {nummer}")))
+        self.speichern_mit_notiz(
+            &alt,
+            None,
+            Some(format!("wiederhergestellt aus Version {nummer}")),
+        )
     }
 
     /// **Spur zurückholen.** Holt eine einzelne Spur (mit Clips, Plugins, Einstellungen)
@@ -511,7 +550,9 @@ impl Projektspeicher {
         self.speichern_mit_notiz(
             &jetzt,
             None,
-            Some(format!("Spur ‚{spurname}‘ aus Version {nummer} zurückgeholt")),
+            Some(format!(
+                "Spur ‚{spurname}‘ aus Version {nummer} zurückgeholt"
+            )),
         )
     }
 
@@ -522,7 +563,12 @@ impl Projektspeicher {
         if name.is_empty() || name.contains(['/', '\n']) {
             return Err(Fehler::VariantenameUngueltig(name.into()));
         }
-        if self.varianten_laden()?.varianten.iter().any(|v| v.name == name) {
+        if self
+            .varianten_laden()?
+            .varianten
+            .iter()
+            .any(|v| v.name == name)
+        {
             return Err(Fehler::VarianteExistiert(name.into()));
         }
         self.offenes_sichern(&format!("Anlegen der Variante „{name}“"))?;
@@ -566,5 +612,4 @@ impl Projektspeicher {
         self.varianten_schreiben(&liste)?;
         Ok(projekt)
     }
-
 }

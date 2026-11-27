@@ -10,7 +10,8 @@ use projektstand::vergleich::als_text;
 use projektstand::{Fehler, PluginFormat, Projekt, Projektspeicher, SpurArt};
 
 use crate::{
-    Abbruch, sample_text, spur_suchen_text, status, varianten_text, wiederherstellen_text, zeitleiste,
+    Abbruch, sample_text, spur_suchen_text, status, varianten_text, wiederherstellen_text,
+    zeitleiste,
 };
 
 const MARKE: &str = ".projektstand-demo";
@@ -51,7 +52,9 @@ fn wav(pfad: &Path, sekunden: f64, mut signal: impl FnMut(f64) -> f64) -> std::i
 }
 
 fn kick(tiefe: f64) -> impl FnMut(f64) -> f64 {
-    move |t| (std::f64::consts::TAU * (tiefe + 120.0 * (-t * 30.0).exp()) * t).sin() * (-t * 8.0).exp()
+    move |t| {
+        (std::f64::consts::TAU * (tiefe + 120.0 * (-t * 30.0).exp()) * t).sin() * (-t * 8.0).exp()
+    }
 }
 
 pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
@@ -66,7 +69,11 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
         fs::remove_dir_all(arbeitsordner).map_err(io)?;
     }
     fs::create_dir_all(arbeitsordner).map_err(io)?;
-    fs::write(arbeitsordner.join(MARKE), "Von ‚projektstand demo‘ angelegt, darf gelöscht werden.\n").map_err(io)?;
+    fs::write(
+        arbeitsordner.join(MARKE),
+        "Von ‚projektstand demo‘ angelegt, darf gelöscht werden.\n",
+    )
+    .map_err(io)?;
 
     // „Downloads“-Ordner mit Samples, die später verschwinden
     let downloads = arbeitsordner.join("Downloads");
@@ -81,7 +88,11 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
         0.4 * (std::f64::consts::TAU * 220.0 * t).sin() + 0.05 * rauschen
     })
     .map_err(io)?;
-    fs::copy(downloads.join("kick.wav"), arbeitsordner.join("kick-kopie.wav")).map_err(io)?;
+    fs::copy(
+        downloads.join("kick.wav"),
+        arbeitsordner.join("kick-kopie.wav"),
+    )
+    .map_err(io)?;
     wav(&neue_samples.join("kick.wav"), 0.5, kick(45.0)).map_err(io)?;
 
     let ordner = arbeitsordner.join("Nachtfahrt");
@@ -105,15 +116,25 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
 
     let serum_zustand = s.zustand_ablegen(b"SERUM2\0preset=Night Lead;wavetable=Basic Shapes")?;
     let synth = p.spur_hinzufuegen("Synth", SpurArt::Midi);
-    let serum = synth.plugin_hinzufuegen(PluginFormat::Vst3, "56535458667350736572756d20320000", "Serum 2");
-    serum.parameter_setzen("Cutoff", 0.40).parameter_setzen("Resonance", 0.20);
+    let serum = synth.plugin_hinzufuegen(
+        PluginFormat::Vst3,
+        "56535458667350736572756d20320000",
+        "Serum 2",
+    );
+    serum
+        .parameter_setzen("Cutoff", 0.40)
+        .parameter_setzen("Resonance", 0.20);
     serum.zustand = Some(serum_zustand);
 
     let surge_zustand = s.zustand_ablegen(b"<surge patch='Warm Pad' />")?;
     let pad = p.spur_hinzufuegen("Pad", SpurArt::Midi);
     pad.lautstaerke_db = -9.0;
     pad.pan = -0.3;
-    let surge = pad.plugin_hinzufuegen(PluginFormat::Clap, "org.surge-synth-team.surge-xt", "Surge XT");
+    let surge = pad.plugin_hinzufuegen(
+        PluginFormat::Clap,
+        "org.surge-synth-team.surge-xt",
+        "Surge XT",
+    );
     surge.parameter_setzen("Filter 1 Cutoff", 0.55);
     surge.zustand = Some(surge_zustand);
 
@@ -121,7 +142,10 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     vocals.clip_hinzufuegen(vocal_s.clone(), 5.0, 8.0);
 
     println!("Speichern → {}", s.speichern(&p, None)?.text());
-    println!("Nochmal speichern ohne Änderung → {}", s.speichern(&p, None)?.text());
+    println!(
+        "Nochmal speichern ohne Änderung → {}",
+        s.speichern(&p, None)?.text()
+    );
 
     // ── 2 ──────────────────────────────────────────────────────────────
     titel("2. Weiterarbeiten und speichern");
@@ -129,7 +153,9 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     p.spur_mut("Drums").expect("Drums").lautstaerke_db = -3.5;
     let lead = p.spur_mut("Synth").expect("Synth");
     lead.name = "Lead".into();
-    lead.plugin_mut("Serum 2").expect("Serum").parameter_setzen("Cutoff", 0.62);
+    lead.plugin_mut("Serum 2")
+        .expect("Serum")
+        .parameter_setzen("Cutoff", 0.62);
     let vocals = p.spur_mut("Vocals").expect("Vocals");
     vocals
         .plugin_hinzufuegen(PluginFormat::Clap, "com.fabfilter.pro-q.4", "Pro-Q 4")
@@ -144,7 +170,10 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     let (kick_neu, _) = s.sample_uebernehmen_mit_info(&neue_samples.join("kick.wav"))?;
     p.spur_mut("Drums").expect("Drums").clips[0].sample = kick_neu;
     p.spur_entfernen("Pad");
-    println!("Speichern als „Mixdown 1“ → {}", s.speichern(&p, Some("Mixdown 1"))?.text());
+    println!(
+        "Speichern als „Mixdown 1“ → {}",
+        s.speichern(&p, Some("Mixdown 1"))?.text()
+    );
     println!("Was hat sich geändert? (Version 2 → Version 3)");
     eingerueckt(&als_text(&s.vergleichen(2, 3)?));
 
@@ -181,10 +210,18 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
     println!(
         "Zurück zur Variante „Original“ → Stand von Version 4 (Tempo {}, Spuren: {})",
         original.tempo,
-        original.spuren.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")
+        original
+            .spuren
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     let r = s.wiederherstellen(1)?;
-    println!("Version 1 wiederherstellen → {}", wiederherstellen_text(1, &r));
+    println!(
+        "Version 1 wiederherstellen → {}",
+        wiederherstellen_text(1, &r)
+    );
     print!("{}", zeitleiste(&s, "Original")?);
     print!("{}", varianten_text(&s)?);
 

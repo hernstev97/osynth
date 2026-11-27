@@ -26,7 +26,8 @@ impl Inhalt {
     }
 
     pub fn aus_hex(hex: &str) -> Option<Self> {
-        let gueltig = hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let gueltig =
+            hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         gueltig.then(|| Inhalt(hex.to_string()))
     }
 
@@ -97,12 +98,18 @@ impl Objektlager {
     /// Legt Bytes ab. Gibt die Prüfsumme zurück und ob das Objekt neu war.
     pub fn ablegen_bytes(&self, bytes: &[u8]) -> Ergebnis<(Inhalt, bool)> {
         let inhalt = Inhalt::von_bytes(bytes);
-        if self.pruefen(&inhalt) == (Objektzustand::InOrdnung { bytes: bytes.len() as u64 }) {
+        if self.pruefen(&inhalt)
+            == (Objektzustand::InOrdnung {
+                bytes: bytes.len() as u64,
+            })
+        {
             return Ok((inhalt, false));
         }
         let (tmp, mut f) = datei::tmp_datei(&self.tmp()).mit_pfad(self.tmp())?;
         let ziel = self.pfad(&inhalt);
-        let r = f.write_all(bytes).and_then(|_| datei::abschliessen(&tmp, f, &ziel, true));
+        let r = f
+            .write_all(bytes)
+            .and_then(|_| datei::abschliessen(&tmp, f, &ziel, true));
         if r.is_err() {
             let _ = fs::remove_file(&tmp);
         }
@@ -150,7 +157,10 @@ impl Objektlager {
         let ziel = self.pfad(&inhalt);
         if let Err(e) = datei::abschliessen(&tmp, aus, &ziel, true) {
             let _ = fs::remove_file(&tmp);
-            return Err(Fehler::Datei { pfad: ziel, quelle: e });
+            return Err(Fehler::Datei {
+                pfad: ziel,
+                quelle: e,
+            });
         }
         Ok((inhalt, bytes, true))
     }
@@ -226,7 +236,12 @@ impl Objektlager {
     /// Kopiert ein Objekt in ein anderes Lager. Die Quelle wird beim Kopieren nachgerechnet:
     /// Ein beschädigtes Objekt wird nie weitergegeben (und überschreibt nie eine gute Kopie).
     /// `ersetzen`: auch kopieren, wenn das Ziel schon (z. B. beschädigt) vorhanden ist.
-    pub fn kopieren_nach(&self, inhalt: &Inhalt, ziel: &Objektlager, ersetzen: bool) -> Ergebnis<Kopie> {
+    pub fn kopieren_nach(
+        &self,
+        inhalt: &Inhalt,
+        ziel: &Objektlager,
+        ersetzen: bool,
+    ) -> Ergebnis<Kopie> {
         if !ersetzen && ziel.hat(inhalt) {
             return Ok(Kopie::SchonDa);
         }
@@ -254,7 +269,10 @@ impl Objektlager {
             Ok(x) => x,
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
-                return Err(Fehler::Datei { pfad: quelle, quelle: e });
+                return Err(Fehler::Datei {
+                    pfad: quelle,
+                    quelle: e,
+                });
             }
         };
         if hash.to_hex().as_str() != inhalt.hex() {

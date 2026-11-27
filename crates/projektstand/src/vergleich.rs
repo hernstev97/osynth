@@ -12,28 +12,102 @@ use crate::text::{db, pan, zahl, zahl_kurz};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Aenderung {
-    Titel { alt: String, neu: String },
-    Tempo { alt: f64, neu: f64 },
-    SpurNeu { spur: String },
-    SpurGeloescht { spur: String },
-    SpurUmbenannt { alt: String, neu: String },
+    Titel {
+        alt: String,
+        neu: String,
+    },
+    Tempo {
+        alt: f64,
+        neu: f64,
+    },
+    SpurNeu {
+        spur: String,
+    },
+    SpurGeloescht {
+        spur: String,
+    },
+    SpurUmbenannt {
+        alt: String,
+        neu: String,
+    },
     SpurReihenfolge,
-    Lautstaerke { spur: String, alt: f64, neu: f64 },
-    Pan { spur: String, alt: f64, neu: f64 },
-    Stumm { spur: String, stumm: bool },
-    PluginHinzugefuegt { spur: String, plugin: String },
-    PluginEntfernt { spur: String, plugin: String },
-    PluginUmgangen { spur: String, plugin: String, umgangen: bool },
-    PluginReihenfolge { spur: String },
-    Parameter { spur: String, plugin: String, parameter: String, alt: f64, neu: f64 },
-    ParameterNeu { spur: String, plugin: String, parameter: String, wert: f64 },
-    ParameterEntfaellt { spur: String, plugin: String, parameter: String },
-    PluginZustand { spur: String, plugin: String },
-    ClipNeu { spur: String, datei: String },
-    ClipEntfernt { spur: String, datei: String },
-    ClipVerschoben { spur: String, datei: String, alt: f64, neu: f64 },
-    ClipLaenge { spur: String, datei: String, alt: f64, neu: f64 },
-    SampleErsetzt { spur: String, alt: String, neu: String },
+    Lautstaerke {
+        spur: String,
+        alt: f64,
+        neu: f64,
+    },
+    Pan {
+        spur: String,
+        alt: f64,
+        neu: f64,
+    },
+    Stumm {
+        spur: String,
+        stumm: bool,
+    },
+    PluginHinzugefuegt {
+        spur: String,
+        plugin: String,
+    },
+    PluginEntfernt {
+        spur: String,
+        plugin: String,
+    },
+    PluginUmgangen {
+        spur: String,
+        plugin: String,
+        umgangen: bool,
+    },
+    PluginReihenfolge {
+        spur: String,
+    },
+    Parameter {
+        spur: String,
+        plugin: String,
+        parameter: String,
+        alt: f64,
+        neu: f64,
+    },
+    ParameterNeu {
+        spur: String,
+        plugin: String,
+        parameter: String,
+        wert: f64,
+    },
+    ParameterEntfaellt {
+        spur: String,
+        plugin: String,
+        parameter: String,
+    },
+    PluginZustand {
+        spur: String,
+        plugin: String,
+    },
+    ClipNeu {
+        spur: String,
+        datei: String,
+    },
+    ClipEntfernt {
+        spur: String,
+        datei: String,
+    },
+    ClipVerschoben {
+        spur: String,
+        datei: String,
+        alt: f64,
+        neu: f64,
+    },
+    ClipLaenge {
+        spur: String,
+        datei: String,
+        alt: f64,
+        neu: f64,
+    },
+    SampleErsetzt {
+        spur: String,
+        alt: String,
+        neu: String,
+    },
 }
 
 impl fmt::Display for Aenderung {
@@ -46,50 +120,100 @@ impl fmt::Display for Aenderung {
             SpurGeloescht { spur } => write!(f, "Spur ‚{spur}‘ gelöscht"),
             SpurUmbenannt { alt, neu } => write!(f, "Spur ‚{alt}‘ umbenannt in ‚{neu}‘"),
             SpurReihenfolge => write!(f, "Reihenfolge der Spuren geändert"),
-            Lautstaerke { spur, alt, neu } => write!(f, "Lautstärke ‚{spur}‘ {} → {}", db(*alt), db(*neu)),
+            Lautstaerke { spur, alt, neu } => {
+                write!(f, "Lautstärke ‚{spur}‘ {} → {}", db(*alt), db(*neu))
+            }
             Pan { spur, alt, neu } => write!(f, "Pan ‚{spur}‘ {} → {}", pan(*alt), pan(*neu)),
             Stumm { spur, stumm: true } => write!(f, "Spur ‚{spur}‘ stummgeschaltet"),
             Stumm { spur, stumm: false } => write!(f, "Spur ‚{spur}‘ wieder hörbar"),
-            PluginHinzugefuegt { spur, plugin } => write!(f, "Plugin ‚{plugin}‘ auf ‚{spur}‘ hinzugefügt"),
+            PluginHinzugefuegt { spur, plugin } => {
+                write!(f, "Plugin ‚{plugin}‘ auf ‚{spur}‘ hinzugefügt")
+            }
             PluginEntfernt { spur, plugin } => write!(f, "Plugin ‚{plugin}‘ auf ‚{spur}‘ entfernt"),
-            PluginUmgangen { spur, plugin, umgangen: true } => {
+            PluginUmgangen {
+                spur,
+                plugin,
+                umgangen: true,
+            } => {
                 write!(f, "Plugin ‚{plugin}‘ auf ‚{spur}‘ umgangen (Bypass)")
             }
-            PluginUmgangen { spur, plugin, umgangen: false } => {
+            PluginUmgangen {
+                spur,
+                plugin,
+                umgangen: false,
+            } => {
                 write!(f, "Plugin ‚{plugin}‘ auf ‚{spur}‘ wieder eingeschaltet")
             }
-            PluginReihenfolge { spur } => write!(f, "Reihenfolge der Plugins auf ‚{spur}‘ geändert"),
-            Parameter { spur, plugin, parameter, alt, neu } => write!(
+            PluginReihenfolge { spur } => {
+                write!(f, "Reihenfolge der Plugins auf ‚{spur}‘ geändert")
+            }
+            Parameter {
+                spur,
+                plugin,
+                parameter,
+                alt,
+                neu,
+            } => write!(
                 f,
                 "{plugin} auf ‚{spur}‘: Parameter ‚{parameter}‘ {} → {}",
                 zahl(*alt, 2),
                 zahl(*neu, 2)
             ),
-            ParameterNeu { spur, plugin, parameter, wert } => {
-                write!(f, "{plugin} auf ‚{spur}‘: Parameter ‚{parameter}‘ neu ({})", zahl(*wert, 2))
+            ParameterNeu {
+                spur,
+                plugin,
+                parameter,
+                wert,
+            } => {
+                write!(
+                    f,
+                    "{plugin} auf ‚{spur}‘: Parameter ‚{parameter}‘ neu ({})",
+                    zahl(*wert, 2)
+                )
             }
-            ParameterEntfaellt { spur, plugin, parameter } => {
+            ParameterEntfaellt {
+                spur,
+                plugin,
+                parameter,
+            } => {
                 write!(f, "{plugin} auf ‚{spur}‘: Parameter ‚{parameter}‘ entfällt")
             }
             PluginZustand { spur, plugin } => {
-                write!(f, "{plugin} auf ‚{spur}‘: interner Zustand geändert (Preset, Wavetable o. Ä.)")
+                write!(
+                    f,
+                    "{plugin} auf ‚{spur}‘: interner Zustand geändert (Preset, Wavetable o. Ä.)"
+                )
             }
             ClipNeu { spur, datei } => write!(f, "Clip ‚{datei}‘ auf ‚{spur}‘ hinzugefügt"),
             ClipEntfernt { spur, datei } => write!(f, "Clip ‚{datei}‘ auf ‚{spur}‘ entfernt"),
-            ClipVerschoben { spur, datei, alt, neu } => write!(
+            ClipVerschoben {
+                spur,
+                datei,
+                alt,
+                neu,
+            } => write!(
                 f,
                 "Clip ‚{datei}‘ auf ‚{spur}‘ verschoben: Takt {} → {}",
                 zahl_kurz(*alt),
                 zahl_kurz(*neu)
             ),
-            ClipLaenge { spur, datei, alt, neu } => write!(
+            ClipLaenge {
+                spur,
+                datei,
+                alt,
+                neu,
+            } => write!(
                 f,
                 "Clip ‚{datei}‘ auf ‚{spur}‘: Länge {} → {} Takte",
                 zahl_kurz(*alt),
                 zahl_kurz(*neu)
             ),
-            SampleErsetzt { spur, alt, neu } if alt == neu => write!(f, "Sample ‚{alt}‘ auf ‚{spur}‘ ersetzt"),
-            SampleErsetzt { spur, alt, neu } => write!(f, "Sample ‚{alt}‘ auf ‚{spur}‘ ersetzt durch ‚{neu}‘"),
+            SampleErsetzt { spur, alt, neu } if alt == neu => {
+                write!(f, "Sample ‚{alt}‘ auf ‚{spur}‘ ersetzt")
+            }
+            SampleErsetzt { spur, alt, neu } => {
+                write!(f, "Sample ‚{alt}‘ auf ‚{spur}‘ ersetzt durch ‚{neu}‘")
+            }
         }
     }
 }
@@ -195,7 +319,10 @@ fn spur_vergleichen(alt: &Spur, neu: &Spur, a: &mut Vec<Aenderung>) {
             });
         }
     }
-    if reihenfolge_anders(alt.geraete.iter().map(|p| &p.id), neu.geraete.iter().map(|p| &p.id)) {
+    if reihenfolge_anders(
+        alt.geraete.iter().map(|p| &p.id),
+        neu.geraete.iter().map(|p| &p.id),
+    ) {
         a.push(Aenderung::PluginReihenfolge { spur: name.clone() });
     }
 

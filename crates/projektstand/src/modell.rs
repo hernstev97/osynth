@@ -178,7 +178,12 @@ impl Projekt {
 }
 
 impl Spur {
-    pub fn clip_hinzufuegen(&mut self, sample: SampleVerweis, position_takt: f64, laenge_takte: f64) -> &mut Clip {
+    pub fn clip_hinzufuegen(
+        &mut self,
+        sample: SampleVerweis,
+        position_takt: f64,
+        laenge_takte: f64,
+    ) -> &mut Clip {
         self.clips.push(Clip {
             id: neue_id("clip"),
             position_takt,
@@ -188,7 +193,12 @@ impl Spur {
         self.clips.last_mut().expect("gerade angelegt")
     }
 
-    pub fn plugin_hinzufuegen(&mut self, format: PluginFormat, plugin_id: &str, name: &str) -> &mut Plugin {
+    pub fn plugin_hinzufuegen(
+        &mut self,
+        format: PluginFormat,
+        plugin_id: &str,
+        name: &str,
+    ) -> &mut Plugin {
         self.geraete.push(Plugin {
             id: neue_id("plugin"),
             format,
@@ -223,6 +233,9 @@ impl Plugin {
     }
 
     pub fn parameter(&self, name: &str) -> Option<f64> {
-        self.parameter.iter().find(|p| p.name == name).map(|p| p.wert)
+        self.parameter
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| p.wert)
     }
 }

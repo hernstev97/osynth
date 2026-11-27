@@ -55,8 +55,15 @@ pub enum Problem {
 fn betrifft(versionen: &[u32], aktuell: bool) -> String {
     let mut teile = Vec::new();
     if !versionen.is_empty() {
-        let wort = if versionen.len() == 1 { "Version" } else { "Versionen" };
-        teile.push(format!("{wort} {}", nummernliste(versionen.iter().copied())));
+        let wort = if versionen.len() == 1 {
+            "Version"
+        } else {
+            "Versionen"
+        };
+        teile.push(format!(
+            "{wort} {}",
+            nummernliste(versionen.iter().copied())
+        ));
     }
     if aktuell {
         teile.push("den aktuellen Stand".into());
@@ -75,13 +82,25 @@ fn art_wort(art: Objektart, anzeige: &str) -> String {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Problem::Fehlt { art, anzeige, versionen, aktueller_stand, .. } => write!(
+            Problem::Fehlt {
+                art,
+                anzeige,
+                versionen,
+                aktueller_stand,
+                ..
+            } => write!(
                 f,
                 "{} fehlt – {}",
                 art_wort(*art, anzeige),
                 betrifft(versionen, *aktueller_stand)
             ),
-            Problem::Beschaedigt { art, anzeige, versionen, aktueller_stand, .. } => write!(
+            Problem::Beschaedigt {
+                art,
+                anzeige,
+                versionen,
+                aktueller_stand,
+                ..
+            } => write!(
                 f,
                 "{} ist beschädigt – {}",
                 art_wort(*art, anzeige),
@@ -90,9 +109,14 @@ impl fmt::Display for Problem {
             Problem::VersionUnlesbar { nummer, grund } => {
                 write!(f, "Eintrag von Version {nummer} ist unlesbar ({grund})")
             }
-            Problem::VariantenUnlesbar(g) => write!(f, "Die Liste der Varianten ist unlesbar ({g})"),
+            Problem::VariantenUnlesbar(g) => {
+                write!(f, "Die Liste der Varianten ist unlesbar ({g})")
+            }
             Problem::VarianteOhneVersion { variante, nummer } => {
-                write!(f, "Variante „{variante}“ zeigt auf Version {nummer}, die es nicht gibt")
+                write!(
+                    f,
+                    "Variante „{variante}“ zeigt auf Version {nummer}, die es nicht gibt"
+                )
             }
             Problem::ArbeitsstandUnlesbar(g) => write!(f, "projekt.json ist unlesbar ({g})"),
         }
@@ -122,7 +146,9 @@ impl Pruefbericht {
         self.probleme
             .iter()
             .filter_map(|p| match p {
-                Problem::Fehlt { inhalt, .. } | Problem::Beschaedigt { inhalt, .. } => Some(inhalt.clone()),
+                Problem::Fehlt { inhalt, .. } | Problem::Beschaedigt { inhalt, .. } => {
+                    Some(inhalt.clone())
+                }
                 _ => None,
             })
             .collect()
@@ -134,7 +160,11 @@ impl fmt::Display for Pruefbericht {
         if self.alles_gesichert() {
             writeln!(f, "Alles gesichert ✓")?;
         } else {
-            writeln!(f, "Achtung: {} ✗", anzahl(self.probleme.len(), "Problem gefunden", "Probleme gefunden"))?;
+            writeln!(
+                f,
+                "Achtung: {} ✗",
+                anzahl(self.probleme.len(), "Problem gefunden", "Probleme gefunden")
+            )?;
             for p in &self.probleme {
                 writeln!(f, "  ✗ {p}")?;
             }
@@ -161,7 +191,11 @@ impl fmt::Display for Pruefbericht {
             groesse(self.sample_bytes),
             anzahl(self.zustaende, "Plugin-Zustand", "Plugin-Zustände"),
         )?;
-        writeln!(f, "  Belegter Platz insgesamt: {}", groesse(self.lager_bytes))?;
+        writeln!(
+            f,
+            "  Belegter Platz insgesamt: {}",
+            groesse(self.lager_bytes)
+        )?;
         if !self.gruendlich {
             writeln!(f, "  (Schnellprüfung: Inhalte nicht nachgerechnet)")?;
         }
@@ -258,7 +292,11 @@ impl Projektspeicher {
                 n = lesbare.get(&x).and_then(|v| v.vorgaenger);
             }
         }
-        let unfertig: Vec<u32> = lesbare.keys().filter(|n| !erreichbar.contains(n)).copied().collect();
+        let unfertig: Vec<u32> = lesbare
+            .keys()
+            .filter(|n| !erreichbar.contains(n))
+            .copied()
+            .collect();
         if !unfertig.is_empty() {
             let (wort, wurde) = if unfertig.len() == 1 {
                 ("Version", "wurde")
@@ -310,7 +348,11 @@ impl Projektspeicher {
                 eintragen(&s.inhalt, Objektart::Sample, s.datei.clone());
             }
             for (spur, plugin, z) in p.zustaende() {
-                eintragen(z, Objektart::PluginZustand, format!("{} auf ‚{}‘", plugin.name, spur.name));
+                eintragen(
+                    z,
+                    Objektart::PluginZustand,
+                    format!("{} auf ‚{}‘", plugin.name, spur.name),
+                );
             }
         }
 
@@ -379,13 +421,25 @@ impl Projektspeicher {
         let mut r = Reparaturbericht::default();
         for p in &bericht.probleme {
             let (inhalt, art, anzeige) = match p {
-                Problem::Fehlt { inhalt, art, anzeige, .. } | Problem::Beschaedigt { inhalt, art, anzeige, .. } => {
-                    (inhalt, *art, anzeige)
+                Problem::Fehlt {
+                    inhalt,
+                    art,
+                    anzeige,
+                    ..
                 }
+                | Problem::Beschaedigt {
+                    inhalt,
+                    art,
+                    anzeige,
+                    ..
+                } => (inhalt, *art, anzeige),
                 _ => continue,
             };
             let text = art_wort(art, anzeige);
-            match sicherung.lager().kopieren_nach(inhalt, self.lager(), true)? {
+            match sicherung
+                .lager()
+                .kopieren_nach(inhalt, self.lager(), true)?
+            {
                 Kopie::Neu { .. } => r.repariert.push(text),
                 _ => r.nicht_reparierbar.push(text),
             }
