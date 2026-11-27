@@ -1,0 +1,243 @@
+{
+  "allocs_takt_thread": 0,
+  "engine_setzt": {
+    "Dragonfly Hall Reverb": {
+      "anzahl": 18,
+      "beispiele": [
+        {
+          "id": 0,
+          "name": "Dry Level",
+          "standard": 0.8,
+          "stufen": 0,
+          "text": "80.000000",
+          "wert": 0.8
+        },
+        {
+          "id": 1,
+          "name": "Early Level",
+          "standard": 0.1,
+          "stufen": 0,
+          "text": "10.000000",
+          "wert": 0.1
+        },
+        {
+          "id": 2,
+          "name": "Late Level",
+          "standard": 0.2,
+          "stufen": 0,
+          "text": "20.000000",
+          "wert": 0.2
+        },
+        {
+          "id": 3,
+          "name": "Size",
+          "standard": 0.28,
+          "stufen": 0,
+          "text": "24.000000",
+          "wert": 0.28
+        },
+        {
+          "id": 4,
+          "name": "Width",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": "100.000000",
+          "wert": 0.5
+        },
+        {
+          "id": 5,
+          "name": "Predelay",
+          "standard": 0.04,
+          "stufen": 0,
+          "text": "4.000000",
+          "wert": 0.04
+        },
+        {
+          "id": 6,
+          "name": "Diffuse",
+          "standard": 0.9,
+          "stufen": 0,
+          "text": "90.000000",
+          "wert": 0.9
+        },
+        {
+          "id": 7,
+          "name": "Low Cut",
+          "standard": 0.02,
+          "stufen": 0,
+          "text": "4.000000",
+          "wert": 0.02
+        }
+      ],
+      "id": 0,
+      "ist": 0.25,
+      "param": "Dry Level",
+      "soll": 0.25,
+      "text": "25.000000",
+      "vorher": 0.8
+    },
+    "Dragonfly Room Reverb": {
+      "anzahl": 17,
+      "beispiele": [
+        {
+          "id": 2,
+          "name": "Dry Level",
+          "standard": 0.800000011920929,
+          "stufen": 0,
+          "text": "80.000000 %",
+          "wert": 0.8
+        },
+        {
+          "id": 3,
+          "name": "Early Level",
+          "standard": 0.10000000149011612,
+          "stufen": 0,
+          "text": "10.000000 %",
+          "wert": 0.1
+        },
+        {
+          "id": 4,
+          "name": "Early Send",
+          "standard": 0.20000000298023224,
+          "stufen": 0,
+          "text": "20.000000 %",
+          "wert": 0.2
+        },
+        {
+          "id": 5,
+          "name": "Late Level",
+          "standard": 0.20000000298023224,
+          "stufen": 0,
+          "text": "20.000000 %",
+          "wert": 0.2
+        },
+        {
+          "id": 6,
+          "name": "Size",
+          "standard": 0.1666666716337204,
+          "stufen": 0,
+          "text": "12.000000 m",
+          "wert": 0.16666666666666666
+        },
+        {
+          "id": 7,
+          "name": "Width",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": "100.000000 %",
+          "wert": 0.5
+        },
+        {
+          "id": 8,
+          "name": "Predelay",
+          "standard": 0.07999999821186066,
+          "stufen": 0,
+          "text": "8.000000 ms",
+          "wert": 0.08
+        },
+        {
+          "id": 9,
+          "name": "Decay",
+          "standard": 0.03030303306877613,
+          "stufen": 0,
+          "text": "0.400000 s",
+          "wert": 0.030303031922226022
+        }
+      ],
+      "id": 2,
+      "ist": 0.25,
+      "param": "Dry Level",
+      "soll": 0.25,
+      "text": "25.000000 %",
+      "vorher": 0.8
+    },
+    "Serum 2": {
+      "anzahl": 2623,
+      "beispiele": [
+        {
+          "id": 0,
+          "name": "Main Vol",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": " 50% [-9.0 dB]",
+          "wert": 0.5
+        },
+        {
+          "id": 1,
+          "name": "Main Tuning",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": "0.5000",
+          "wert": 0.5
+        },
+        {
+          "id": 2,
+          "name": "Amp",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": "0.5000",
+          "wert": 0.5
+        },
+        {
+          "id": 3,
+          "name": "Porta Time",
+          "standard": 0.0,
+          "stufen": 0,
+          "text": "0.0 ms",
+          "wert": 0.0
+        },
+        {
+          "id": 4,
+          "name": "Porta Curve",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": " 0 %",
+          "wert": 0.5
+        },
+        {
+          "id": 5,
+          "name": "Bend Up",
+          "standard": 0.5416666666666666,
+          "stufen": 48,
+          "text": " 2 semitones",
+          "wert": 0.5416666666666666
+        },
+        {
+          "id": 6,
+          "name": "Bend Down",
+          "standard": 0.4583333333333333,
+          "stufen": 48,
+          "text": "-2 semitones",
+          "wert": 0.4583333333333333
+        },
+        {
+          "id": 7,
+          "name": "Pitch Bend",
+          "standard": 0.5,
+          "stufen": 0,
+          "text": "0.00",
+          "wert": 0.5
+        }
+      ],
+      "id": 0,
+      "ist": 0.25,
+      "param": "Main Vol",
+      "soll": 0.25,
+      "text": " 25% [-21.1 dB]",
+      "vorher": 0.5
+    }
+  },
+  "rueckweg_fenster": {
+    "ereignisse": 10,
+    "erstes_ereignis": "ParameterGeaendert { plugin_id: \"hall\", param_id: 3, wert: 0.31 }",
+    "letztes_ereignis": "ParameterGeaendert { plugin_id: \"hall\", param_id: 3, wert: 0.58 }",
+    "ohne_bloecke_flush": null,
+    "size_im_plugin_nach_zweitem_zug": 0.58,
+    "x11_regler_ziehen": "gezogen: Fenster 0x2600002 (920x345) bei 230,172 um 60 px nach oben"
+  },
+  "worker_host_allocs": [
+    0,
+    0,
+    0
+  ]
+}

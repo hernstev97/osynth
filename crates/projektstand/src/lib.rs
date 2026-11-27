@@ -1,6 +1,8 @@
 //! # projektstand – Versionen für Musikprojekte
 //!
-//! Skizze für Teil 4 des DAW-Durchstichs: „im Grunde Git, aber für Musikproduktion“.
+//! „Im Grunde Git, aber für Musikproduktion“. Versioniert das Projektmodell von OSYNTH
+//! (`osynth-modell`, Format 2). Projekte im Format 1 (Skizze aus dem Durchstich) werden beim
+//! Lesen angehoben ([`format`]).
 //!
 //! Ein Projekt ist ein Ordner:
 //!
@@ -13,6 +15,7 @@
 //!                           abgelegt nach Inhalt (BLAKE3), schreibgeschützt
 //!     versionen/000001.json ein kleiner Eintrag pro Version
 //!     varianten.json        welche Varianten es gibt und welche gerade aktiv ist
+//!     sperre                wer das Projekt gerade zum Schreiben offen hat
 //!     tmp/                  halbfertige Dateien (werden erst umbenannt, wenn fertig)
 //! ```
 //!
@@ -22,20 +25,29 @@
 //! * **Wiederherstellen** – alter Stand wird als *neue* Version übernommen, nichts geht verloren.
 //! * **Gesichert ✓** – alle Samples und Zustände aller Versionen sind da und unbeschädigt.
 
+pub mod bearbeiten;
 mod datei;
 mod fehler;
+pub mod format;
 pub mod inhalt;
-pub mod modell;
 pub mod pruefung;
 pub mod sicherung;
+pub mod sperre;
 pub mod speicher;
 pub mod text;
 pub mod vergleich;
 
+/// Das Projektmodell (re-exportiert, damit Nutzer nur einen Crate brauchen).
+pub use osynth_modell as modell;
+pub use osynth_modell::{
+    AudioClip, Ausgang, Bus, Clip, ClipInhalt, Inhalt, Kanal, Makro, MidiClip, Note, Parameter, Plugin,
+    PluginFormat, Projekt, SampleVerweis, Send, Spur, SpurArt, StretchModus,
+};
+
+pub use bearbeiten::{KanalBearbeiten, PluginBearbeiten, ProjektBearbeiten, SpurBearbeiten};
 pub use fehler::{Ergebnis, Fehler};
-pub use inhalt::Inhalt;
-pub use modell::{Clip, Parameter, Plugin, PluginFormat, Projekt, SampleVerweis, Spur, SpurArt};
 pub use pruefung::{Pruefbericht, Reparaturbericht};
 pub use sicherung::{Sicherungsbericht, ziel_einrichten};
+pub use sperre::Sperrinfo;
 pub use speicher::{ORIGINAL, Projektspeicher, Speicherergebnis, Variante, Version};
-pub use vergleich::{Aenderung, vergleiche};
+pub use vergleich::{Aenderung, Bereich, vergleiche};

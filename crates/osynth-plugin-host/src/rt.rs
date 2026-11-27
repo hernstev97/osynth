@@ -1,14 +1,35 @@
 //! Echtzeit-Seite eines Plugin-Platzes. Alles hier darf im Audio-Thread laufen:
 //! keine Speicherreservierung, keine Sperre, kein I/O, Warten nur mit Frist.
 //!
-//! Erste Fassung (Gerüst): ein Platz hält genau einen Speicherblock. Das Umhängen auf
-//! einen neuen Block nach einem Neustart (ohne dass der Audio-Thread einen freigegebenen
-//! Block anfasst) gehört zum Paket Plugin-Hosting.
+//! ## Tausch des Speicherblocks nach einem Neustart
+//!
+//! Ein Platz zeigt auf den Speicherblock des laufenden Plugin-Prozesses. Startet die Aufsicht
+//! den Prozess neu, hängt sie den neuen Block mit [`PluginPlatz::einhaengen`] ein. Der alte Block
+//! darf erst freigegeben (munmap) werden, wenn der Audio-Thread ihn sicher nicht mehr benutzt.
+//!
+//! Dafür zählt `benutzung`: Der Audio-Thread erhöht den Zähler in `anstossen` **bevor** er den
+//! Zeiger liest (Zähler wird ungerade) und erhöht ihn noch einmal, wenn er fertig ist (Ende von
+//! `abholen`, oder sofort, wenn `anstossen` nichts anstößt). Der Hauptthread tauscht erst den
+//! Zeiger und liest dann den Zähler, alles `SeqCst`:
+//!
+//! * Zähler gerade: Es läuft gerade keine Benutzung. Jede spätere beginnt mit ihrer Erhöhung, die
+//!   in der SeqCst-Gesamtordnung nach unserem Lesen liegt, also nach unserem Tausch; ihr Lesen
+//!   des Zeigers sieht den neuen Block. Der alte ist frei.
+//! * Zähler ungerade (Wert `c`): Eine Benutzung läuft und hat vielleicht noch den alten Zeiger.
+//!   Wir warten, bis der Zähler nicht mehr `c` ist (ihre Abschluss-Erhöhung). Jede danach
+//!   beginnende Benutzung sieht wie oben den neuen Zeiger.
+//!
+//! Der Audio-Thread wartet dabei nie und nimmt keine Sperre; nur der Hauptthread wartet (höchstens
+//! eine Blockdauer). Hält der Audio-Thread länger als 2 s eine Anfrage fest (die Engine hat
+//! `abholen` nie aufgerufen), wird der alte Block absichtlich nicht freigegeben (kleines Leck statt
+//! Zugriff auf freigegebenen Speicher).
 use osynth_ipc::{Ev, MAX_EVENTS, MAX_FRAMES, Outcome, Shm, Transport, engine_send, engine_wait};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 /// Ein angestoßener Block, den der Audio-Thread später mit [`PluginPlatz::abholen`] einsammelt.
+/// Zu jedem `Some(Anfrage)` aus `anstossen` gehört genau ein `abholen` (oder `loslassen`).
 #[derive(Clone, Copy, Debug)]
 pub struct Anfrage {
     seq: u32,
@@ -21,16 +42,23 @@ pub struct Anfrage {
 pub struct PluginPlatz {
     shm: AtomicPtr<Shm>,
     /// Besitz des aktuellen Blocks (nur der Hauptthread fasst das an)
-    _halter: std::sync::Mutex<Option<Arc<Shm>>>,
+    halter: std::sync::Mutex<Option<Arc<Shm>>>,
+    /// ungerade = der Audio-Thread benutzt gerade einen Block (siehe Moduldoku)
+    benutzung: AtomicU64,
     lebt: AtomicBool,
     pub umgangen: AtomicBool,
     pub instrument: bool,
-    /// gemeldete Latenz in Samples
+    /// gemeldete Latenz in Samples (wird bei Änderung durch das Plugin aktualisiert)
     pub latenz: AtomicU32,
     pub bloecke_ok: AtomicU64,
     pub bloecke_ohne: AtomicU64,
     /// Rechenzeit des Plugins im letzten Block, ns
     pub rechenzeit_ns: AtomicU64,
+    /// Speicherreservierungen im Host-Code des Plugin-Prozesses (assert_no_alloc), über Neustarts summiert
+    worker_allocs_basis: AtomicU32,
+    worker_allocs_aktuell: AtomicU32,
+    /// wie oft ein neuer Block eingehängt wurde (1 = erster Start)
+    pub einhaengungen: AtomicU32,
 }
 
 unsafe impl Send for PluginPlatz {}
@@ -40,7 +68,8 @@ impl PluginPlatz {
     pub fn neu(instrument: bool) -> Self {
         PluginPlatz {
             shm: AtomicPtr::new(std::ptr::null_mut()),
-            _halter: std::sync::Mutex::new(None),
+            halter: std::sync::Mutex::new(None),
+            benutzung: AtomicU64::new(0),
             lebt: AtomicBool::new(false),
             umgangen: AtomicBool::new(false),
             instrument,
@@ -48,16 +77,47 @@ impl PluginPlatz {
             bloecke_ok: AtomicU64::new(0),
             bloecke_ohne: AtomicU64::new(0),
             rechenzeit_ns: AtomicU64::new(0),
+            worker_allocs_basis: AtomicU32::new(0),
+            worker_allocs_aktuell: AtomicU32::new(0),
+            einhaengungen: AtomicU32::new(0),
         }
     }
 
-    /// Hauptthread: Speicherblock eines (neu) gestarteten Prozesses einhängen.
+    /// Hauptthread: Speicherblock eines (neu) gestarteten Prozesses einhängen. Gibt den alten
+    /// Block erst frei, wenn der Audio-Thread ihn nicht mehr benutzt (siehe Moduldoku).
     pub fn einhaengen(&self, shm: Arc<Shm>) {
         let p = Arc::as_ptr(&shm) as *mut Shm;
-        self.latenz.store(shm.header().plugin_latency.load(Ordering::Relaxed), Ordering::Relaxed);
-        *self._halter.lock().unwrap() = Some(shm);
-        self.shm.store(p, Ordering::Release);
+        self.latenz.store(shm.header().plugin_latency.load(Ordering::Acquire), Ordering::Relaxed);
+        let mut halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
+        self.shm.swap(p, Ordering::SeqCst);
+        let alt = halter.replace(shm);
+        drop(halter);
+        // `alt` wird am Ende dieses `if` freigegeben (munmap), außer der Audio-Thread hält eine
+        // Anfrage seit über 2 s: dann lieber nie freigeben
+        if let Some(alt) = alt
+            && !self.warten_bis_frei()
+        {
+            std::mem::forget(alt);
+        }
+        let a = self.worker_allocs_aktuell.swap(0, Ordering::Relaxed);
+        self.worker_allocs_basis.fetch_add(a, Ordering::Relaxed);
+        self.einhaengungen.fetch_add(1, Ordering::Relaxed);
         self.lebt.store(true, Ordering::Release);
+    }
+
+    fn warten_bis_frei(&self) -> bool {
+        let c = self.benutzung.load(Ordering::SeqCst);
+        if c.is_multiple_of(2) {
+            return true;
+        }
+        let t0 = Instant::now();
+        while self.benutzung.load(Ordering::SeqCst) == c {
+            if t0.elapsed() > Duration::from_secs(2) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        true
     }
 
     /// Hauptthread: Prozess ist tot. Der Audio-Thread spielt ab jetzt ohne Plugin.
@@ -69,25 +129,50 @@ impl PluginPlatz {
         self.lebt.load(Ordering::Acquire)
     }
 
+    /// Speicherreservierungen im Host-Code der Plugin-Prozesse dieses Platzes (sollte 0 sein).
+    pub fn worker_host_allocs(&self) -> u32 {
+        self.worker_allocs_basis.load(Ordering::Relaxed) + self.worker_allocs_aktuell.load(Ordering::Relaxed)
+    }
+
+    #[inline]
+    fn freigeben(&self) {
+        self.benutzung.fetch_add(1, Ordering::SeqCst);
+    }
+
     /// Audio-Thread: Block anstoßen. `None` = Plugin fehlt in diesem Block
     /// (tot, umgangen oder noch am vorigen Block).
     pub fn anstossen(&self, eingang: [&[f32]; 2], ereignisse: &[Ev], transport: &Transport, n: usize) -> Option<Anfrage> {
-        if !self.lebt.load(Ordering::Acquire) || self.umgangen.load(Ordering::Relaxed) {
+        if !self.lebt.load(Ordering::Acquire) || self.umgangen.load(Ordering::Relaxed) || n > MAX_FRAMES {
             return None;
         }
-        let p = self.shm.load(Ordering::Acquire);
-        if p.is_null() || n > MAX_FRAMES {
+        // Benutzung beginnt (ungerade), erst danach den Zeiger lesen
+        self.benutzung.fetch_add(1, Ordering::SeqCst);
+        let p = self.shm.load(Ordering::SeqCst);
+        if p.is_null() {
+            self.freigeben();
             return None;
         }
         let h = unsafe { (*p).header_mut() };
+        // Erst prüfen, ob der Prozess den vorigen Block fertig hat; sonst nichts überschreiben
+        if h.done.load(Ordering::Acquire) != h.req.load(Ordering::Acquire) {
+            self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
+            self.freigeben();
+            return None;
+        }
         h.input[0][..n].copy_from_slice(&eingang[0][..n]);
         h.input[1][..n].copy_from_slice(&eingang[1][..n]);
         let ne = ereignisse.len().min(MAX_EVENTS);
         h.events[..ne].copy_from_slice(&ereignisse[..ne]);
         h.n_events.store(ne as u32, Ordering::Release);
         h.transport = *transport;
-        let (seq, t0) = engine_send(h, n as u32)?;
-        Some(Anfrage { seq, t0, n: n as u32, shm: p })
+        match engine_send(h, n as u32) {
+            Some((seq, t0)) => Some(Anfrage { seq, t0, n: n as u32, shm: p }),
+            None => {
+                self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
+                self.freigeben();
+                None
+            }
+        }
     }
 
     /// Audio-Thread: Ergebnis abholen, höchstens bis `t0 + frist_ns`.
@@ -95,16 +180,125 @@ impl PluginPlatz {
     pub fn abholen(&self, a: Anfrage, ausgang: [&mut [f32]; 2], frist_ns: u64) -> bool {
         let h = unsafe { (*a.shm).header() };
         let (o, _) = engine_wait(h, a.seq, a.t0, frist_ns);
-        if o != Outcome::Ok {
+        let ok = o == Outcome::Ok;
+        if ok {
+            let n = a.n as usize;
+            let [l, r] = ausgang;
+            l[..n].copy_from_slice(&h.output[0][..n]);
+            r[..n].copy_from_slice(&h.output[1][..n]);
+            self.rechenzeit_ns.store(h.plugin_ns.load(Ordering::Relaxed), Ordering::Relaxed);
+            self.bloecke_ok.fetch_add(1, Ordering::Relaxed);
+        } else {
             self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
-            return false;
         }
-        let n = a.n as usize;
-        let [l, r] = ausgang;
-        l[..n].copy_from_slice(&h.output[0][..n]);
-        r[..n].copy_from_slice(&h.output[1][..n]);
-        self.rechenzeit_ns.store(h.plugin_ns.load(Ordering::Relaxed), Ordering::Relaxed);
-        self.bloecke_ok.fetch_add(1, Ordering::Relaxed);
-        true
+        self.worker_allocs_aktuell.store(h.host_allocs.load(Ordering::Relaxed), Ordering::Relaxed);
+        let lat = h.plugin_latency.load(Ordering::Relaxed);
+        if lat != self.latenz.load(Ordering::Relaxed) {
+            self.latenz.store(lat, Ordering::Relaxed);
+        }
+        // Benutzung zu Ende: ab hier darf der Hauptthread den Block freigeben
+        self.freigeben();
+        ok
+    }
+
+    /// Audio-Thread: eine Anfrage aufgeben, ohne auf das Ergebnis zu warten.
+    pub fn loslassen(&self, a: Anfrage) {
+        let _ = a;
+        self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);
+        self.freigeben();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_ipc::{futex_wait, futex_wake};
+    use std::sync::atomic::AtomicU32;
+
+    struct ShmPtr(*const Shm);
+    unsafe impl Send for ShmPtr {}
+
+    /// Ein „Plugin-Prozess“ als Thread: Ausgang = Eingang × Generation.
+    /// Hält nur einen rohen Zeiger, damit der Block wirklich frei wird, wenn der Platz ihn loslässt.
+    fn falscher_worker(shm: &Arc<Shm>, generation: f32) -> std::thread::JoinHandle<()> {
+        let p = ShmPtr(Arc::as_ptr(shm));
+        // Startwert vor dem Einhängen lesen (wie der echte Worker, der erst danach `ready` meldet)
+        let mut last = shm.header().req.load(Ordering::Acquire);
+        std::thread::spawn(move || {
+            let p = p;
+            let h = unsafe { (*p.0).header_mut() };
+            loop {
+                while h.req.load(Ordering::Acquire) == last {
+                    if h.shutdown.load(Ordering::Acquire) != 0 {
+                        return;
+                    }
+                    futex_wait(&h.req, last, Some(Duration::from_millis(5)));
+                }
+                let cur = h.req.load(Ordering::Acquire);
+                let n = h.nframes.load(Ordering::Relaxed) as usize;
+                for c in 0..2 {
+                    for i in 0..n {
+                        h.output[c][i] = h.input[c][i] * generation;
+                    }
+                }
+                last = cur;
+                h.done.store(cur, Ordering::Release);
+                futex_wake(&h.done);
+            }
+        })
+    }
+
+    /// Viele Neustarts, während ein Audio-Thread ohne Pause anstößt und abholt.
+    /// Würde der Audio-Thread einen freigegebenen Block anfassen, gäbe es einen Speicherzugriffsfehler.
+    #[test]
+    fn tausch_unter_last() {
+        let platz = Arc::new(PluginPlatz::neu(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let gen_gesehen = Arc::new(AtomicU32::new(0));
+        let mut shm = Arc::new(Shm::create("test", 48000).unwrap());
+        let mut w = falscher_worker(&shm, 1.0);
+        platz.einhaengen(shm.clone());
+        let audio = {
+            let (platz, stop, gen_gesehen) = (platz.clone(), stop.clone(), gen_gesehen.clone());
+            std::thread::spawn(move || {
+                let ein = [1.0f32; 64];
+                let (mut l, mut r) = ([0.0f32; 64], [0.0f32; 64]);
+                let mut ok = 0u64;
+                while !stop.load(Ordering::Acquire) {
+                    if let Some(a) = platz.anstossen([&ein, &ein], &[], &Transport::default(), 64) {
+                        if platz.abholen(a, [&mut l, &mut r], 2_000_000) {
+                            ok += 1;
+                            gen_gesehen.fetch_max(l[0] as u32, Ordering::Relaxed);
+                        }
+                    }
+                }
+                ok
+            })
+        };
+        let runden = 300u32;
+        for g in 2..=runden {
+            // Prozess „stirbt“: Thread beenden, Platz tot markieren
+            shm.header().shutdown.store(1, Ordering::Release);
+            futex_wake(&shm.header().req);
+            platz.als_tot_markieren();
+            w.join().unwrap();
+            // Neustart: neuer Block, neuer Worker, einhängen (alter Block wird hier frei)
+            let neu = Arc::new(Shm::create("test", 48000).unwrap());
+            w = falscher_worker(&neu, g as f32);
+            drop(std::mem::replace(&mut shm, neu));
+            platz.einhaengen(shm.clone());
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        stop.store(true, Ordering::Release);
+        let ok = audio.join().unwrap();
+        shm.header().shutdown.store(1, Ordering::Release);
+        futex_wake(&shm.header().req);
+        w.join().unwrap();
+        assert!(ok > 1000, "zu wenige Blöcke: {ok}");
+        assert_eq!(gen_gesehen.load(Ordering::Relaxed), runden, "letzter Block kam nicht vom neuesten Worker");
+        assert_eq!(platz.einhaengungen.load(Ordering::Relaxed), runden);
+        // nur noch der Platz und unser `shm` halten den aktuellen Block
+        assert_eq!(Arc::strong_count(&shm), 2);
     }
 }
