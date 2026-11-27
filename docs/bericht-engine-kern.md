@@ -1,6 +1,6 @@
 # Paket A „Engine“: Abschlussbericht
 
-Stand 27.11.2026. Branch `feat/engine-kern`, Crate `crates/osynth-engine`. In `osynth-modell` habe ich nichts geändert.
+Runde 1: Stand 27.11.2026. Runde 2 steht am Ende. Branch `feat/engine-kern`, Crate `crates/osynth-engine`. In `osynth-modell` habe ich nichts geändert.
 
 ## Stand
 
@@ -90,3 +90,100 @@ Jede Stelle ist im Code einzeln und leicht zu ändern.
 6. **Stumm und Pre-Fader-Sends:** Stumm schaltet jetzt auch die Sends vor dem Fader. Das ist die sichere Wahl. Logic lässt Pre-Fader-Sends je nach Einstellung weiterlaufen. Vorschlag: so lassen.
 7. **Klick-Klang:** Eigener kurzer Sinus-Klick (hoch auf der Eins). Logic nutzt „Klopfgeist“. Reicht dir der einfache Klick für M1?
 8. **Kanten von Audioclips:** Ohne eingestellte Blende werden Clips hart geschnitten. Logic setzt optional eine kurze Standard-Blende. Vorschlag: 2 ms Standard-Blende an geschnittenen Kanten, abschaltbar.
+
+---
+
+# Runde 2
+
+Branch `feat/engine-kern`, main zweimal hereingeholt (zuletzt mit den Paketen B und D). Alle acht Punkte sind gebaut, 59 Tests grün.
+
+## Stand
+
+| Punkt | Umsetzung |
+|---|---|
+| 1 Kopfhörer-Modus | `Konfig.kopfhoerer` (an) und `kopfhoerer_deckel_db` (−12). An: Der Schutz löst ab 0 dBFS aus (sonst +6). Dahinter liegt der Deckel als fester Ausgangsfaktor, also kommt höchstens −12 dBFS heraus. Änderungen laufen in 50 ms weich. `Status.kopfhoerer`, `kopfhoerer_deckel_db`, `schutz_grenze_db` und `schutz_ausloesungen` (zählt der Kern) sind gefüllt. Der Export ist nicht betroffen (gilt fürs Programm). |
+| 2 Live-MIDI | Spielt auf der Spur aus `SpurAusgewaehlt`, auch ohne R, nur auf MIDI-Spuren. Der MIDI-Kanal-Filter der Spur (`Eingang::Midi { kanal }`) gilt weiter. Aufgenommen wird auf allen Spuren mit R. Wechselt die Auswahl, bekommt die alte Spur Note-Off für alle gehaltenen Tasten und Pedal-Aus. Die Auswahl übersteht den Neuaufbau des Graphen. |
+| 3 Mithören | Audiospur mit `mithoeren`: Der Eingang (laut `Eingang`, mono oder stereo) läuft im selben Block durch ihre Kette, Fader, Sends. Unabhängig von Transport und Aufnahme. Zusätzliche Latenz: keine außer JACK und der der Plugins. |
+| 4 Lautheit | Integriert und True Peak zählen über Stop und Start weiter, nur `LautheitZuruecksetzen` beginnt neu. LRA nach EBU Tech 3342 (Kurzzeitwerte alle 100 ms, Gates −70 LUFS und −20 LU, 10. bis 95. Perzentil) in `Status.lra`. Test mit dem Signal aus Tech 3342 (20 s −20, 20 s −30): 10 LU. |
+| 5 Kantenblende | 2 ms an Anfang und Ende jedes Audioclips, auch wenn der Anfang durch Versatz mitten im Sample liegt. Eigene Blenden gehen vor, `ohne_kantenblende` schaltet ab. Der Sprung an der Loop-Grenze eines wiederholten Samples bekommt keine Blende (Loops sollen nahtlos sein). |
+| 6 Tempo ohne Stille | Rendert ein Clip nach Tempo- oder Tonhöhenwechsel neu, spielt bis dahin die zuletzt fertige Fassung desselben Samples weiter (bevorzugt mit gleicher Tonhöhe und gleichem Modus), danach Überblendung über einen Block. Gegenprobe im Test: ohne Ersatzfassung ist ab dem ersten Block Stille. |
+| 7 Latenzausgleich | Latenz je Gerät aus `PluginPlatz.latenz`, beim Bau gelesen und alle 10 ms auf Änderungen geprüft. Je Kanal: späteste Ankunft seiner Eingänge plus Kette. Jeder Weg (Hauptausgang, jeder Send) wird auf die späteste Ankunft im Ziel verzögert, bis zum Master. Fehlt ein Effekt mit Latenz in einem Block (umgangen, zu spät, Neustart), läuft das trockene Signal über einen Umweg mit derselben Latenz, die Zeit verschiebt sich also nicht. Ändert sich der Ausgleich, blendet der Kern einen Block aus, tauscht, bleibt still, bis die neuen Verzögerungen gefüllt sind, und blendet dann ein. Die Anzeige zeigt die Position, die gerade zu hören ist; Stop hält dort. Die Aufnahme wird um die Latenz zurückversetzt. Der Export wirft den Vorlauf weg und ist damit sample-genau. |
+| 8 RTSan | Lauf des JACK-Pfads, 6 s, Projekt mit Loop, Noten, Mithören, Send und Dragonfly Hall auf dem Bus, Ausgang unverbunden, −30 dB, Kopfhörer-Modus an. Ergebnis unten. |
+
+Dazu aus den Nachträgen:
+
+- **Vertrag Plugin-Host (B):** Zu jeder Anfrage aus `anstossen` gehört `abholen`. Wird ein Kanal zwischen Anstoßen und Abholen stumm geschaltet, gibt der Kern die Anfrage mit `loslassen` frei. Plugin-Fenster öffnen mit `fenster_oeffnen_titel` und dem Titel „<Plugin> – <Spur>“. Alle `HostEreignis`-Varianten werden übersetzt. Die Engine reicht `Plugin.plugin_id` unverändert an den Host; für VST3 muss die Oberfläche die Klassen-ID aus der Suche eintragen.
+- **`Befehl::PluginNeuStarten`:** vorläufig über `entfernen` und `laden` mit dem letzten Zustand. Das ist entweder der aktuelle, falls der Prozess noch antwortet, oder der zuletzt geladene bzw. per `PluginZustaendeHolen` geholte. Bis das Laden fertig ist, steht das Plugin auf `Laedt`, und die Spur spielt ohne es. Die Stelle ist im Code markiert (`AUSTAUSCHEN gegen Host::neu_starten`).
+- **AIFF (Hinweis von D):** Die Länge kommt jetzt aus dem COMM-Block. Bei den mit ffmpeg erzeugten Testdateien lieferte symphonia schon die richtige Länge; der Abgleich greift für D's Fall, ein Test prüft die Länge.
+
+## Tests
+
+```
+cargo build -p osynth-plugin-worker
+cargo test -p osynth-engine                         # 59 Tests, alle grün
+OSYNTH_JACK_TEST=1 cargo test -p osynth-engine --test engine jack -- --nocapture
+# RTSan (ohne die C++-Stretch-Bibliotheken, siehe unten):
+RTSAN_ENABLE=1 RTSAN_LIB_PATH=/usr/lib/clang/23/lib/linux/libclang_rt.rtsan-x86_64.a CARGO_TARGET_DIR=target/rtsan \
+  cargo test --release -p osynth-engine --no-default-features --test engine --no-run
+OSYNTH_JACK_TEST=1 OSYNTH_JACK_SEK=6 RTSAN_OPTIONS=halt_on_error=false target/rtsan/release/…/engine-… jack --nocapture
+```
+
+Neu in Runde 2:
+
+| Datei | Prüft |
+|---|---|
+| `src/tests_intern.rs` | Live-MIDI nur auf der ausgewählten Spur (nicht auf der mit R), Note-Off beim Wechsel, Auswahl übersteht Neuaufbau. Kopfhörer-Modus: Deckel −12 dB, Deckeländerung ohne Sprung, Auslösung ab 0 dBFS mit Zählung, ohne Kopfhörer-Modus wieder +6 dBFS |
+| `src/messung.rs` | LRA mit dem Tech-3342-Signal (10 ± 1 LU), gleichmäßiges Signal ≈ 0 |
+| `src/samples.rs` | AIFF-Länge |
+| `tests/transport.rs` | Mithören: Eingang 2 mono, ohne Transport, im selben Block, Fader und −3 dB Mono-Pan |
+| `tests/mixer.rs` | integrierte Lautheit bleibt über Stop, zweimal Stop und Start gleich; Zurücksetzen |
+| `tests/clips.rs` | Kantenblende an Anfang (mit Versatz) und Ende, eigene Blende geht vor; Tempowechsel mit Rubber Band R3 ohne Loch (drei Wechsel, jeder Block hörbar); FLAC/AIFF genau so lang wie das Original |
+| `tests/latenz.rs` | Ausgleich über Spur, Send und Bus sample-genau (Impulse liegen alle auf demselben Sample), Anzeige-Position, Bus wird zum spätesten Weg; vier Latenzwechsel bei laufendem Signal ohne Sprung (größter Schritt < 0,01); **Spectral Shift (7200 Samples) im Export: Spitze genau auf Sample 25000 wie die trockene Spur** |
+| `tests/echtzeit.rs` | Runde 2 unter `assert_no_alloc`: 4000 Blöcke mit Latenzwechseln (Graph-Tausch mit Ausblenden), Kopfhörer-Deckel, Auswahlwechsel, Mithören, Live-MIDI, Tempowechsel mit Ersatzfassung: **0 Reservierungen** |
+| `tests/engine.rs` | JACK-Test jetzt mit echtem Projekt und Wertänderungen während des Laufs: 48 kHz, Puffer 512, 0 Aussetzer |
+
+### RTSan-Ergebnis
+
+Protokoll: `docs/messungen/engine/rtsan-jack.txt`. Drei Meldungen in 6 s, keine aus dem Code der Engine:
+
+```
+2 × syscall   osynth_ipc::futex_wake ← engine_send ← PluginPlatz::anstossen ← Kern::ketten
+              osynth_ipc::futex_wait ← engine_wait ← PluginPlatz::abholen  ← Kern::ketten
+1 × malloc    glibc allocate_dtv_entry ← __tls_get_addr ← libjack.so (jack_port_get_buffer für den MIDI-Port)
+```
+
+Die beiden Futexe sind die beabsichtigte Übergabe an den Plugin-Prozess mit Frist, wie im Durchstich. Das `malloc` macht glibc einmal je Thread beim ersten Zugriff auf das Thread-lokale von PipeWires `libjack` (dynamische TLS), im allerersten Block, wenn noch nichts klingt. `assert_no_alloc` sieht es nicht, weil es nicht über den Rust-Allokator geht. Keine Meldung zu Mutex, Datei oder Ausgabe.
+
+**Wichtig für den Lauf:** Seit D's Stretch (Signalsmith, Rubber Band) mit libstdc++ gelinkt ist, stürzt ein RTSan-Build schon beim Laden ab: libstdc++ ruft beim Start `pthread_once`, bevor RTSan seine Abfangfunktionen eingerichtet hat (Speicherauszug in `pthread_once` aus `std::locale`). Deshalb ist `osynth-stretch` in der Engine jetzt das Standard-Feature `stretch`. Ohne das Feature (`--no-default-features`) wird linear umgerechnet, nur für solche Diagnose-Builds. Das Programm baut wie bisher mit Stretch.
+
+## Offen
+
+- Verzögerungen für den Latenzausgleich gehen bis 2 s je Gerät (`MAX_LATENZ`). Der Ausgleich gilt für Plugin-Latenz, nicht für die Ein- und Ausgangslatenz von JACK bei der Aufnahme (das wäre ein eigener Versatz in den Einstellungen, wie Logics „Recording Delay“).
+- Beim Wechsel des Latenzausgleichs ist der Ausgang kurz still (Ausblenden, bis die längste neue Verzögerung gefüllt ist, Einblenden). Bei Spectral Shift sind das etwa 150 ms. Logic macht das ähnlich.
+- Mithören wirkt sofort und auch bei laufender Aufnahme; „Auto-Input-Monitoring“ (nur während der Aufnahme mithören) gibt es nicht.
+- `PluginNeuStarten` wartet auf `Host::neu_starten` von Paket B.
+- `Ereignis::PluginZustand` kommt weiterhin nur auf `PluginZustaendeHolen`; B's Aufsicht sichert selbst jede Sekunde.
+
+## Vertragsänderungen Runde 2
+
+Additiv:
+
+- `Konfig.kopfhoerer`, `Konfig.kopfhoerer_deckel_db`.
+- `PruefOptionen.kopfhoerer`, `deckel_db`, `Pruefstand::latenz_vorgeben`.
+- Cargo-Feature `stretch` (Standard an).
+- Die vom Hauptagenten angelegten Befehle und Status-Felder sind gefüllt; Befehle und Felder selbst sind unverändert.
+
+Verhalten:
+
+- Die Position in `Status` ist bei Latenz die gehörte Position. Stop hält dort.
+- Integrierte Lautheit und True Peak setzen sich beim Start nicht mehr zurück.
+
+## Bedienfragen, nach Logic entschieden (zum Gegenlesen)
+
+1. **Deckel im Kopfhörer-Modus** als fester Ausgangsfaktor hinter dem Schutz (−12 dB leiser), nicht als Limiter. Zusammen mit der Grenze 0 dBFS kommt nie mehr als −12 dBFS heraus.
+2. **Live-MIDI ohne ausgewählte MIDI-Spur** (oder Audiospur ausgewählt): Es klingt nichts, wie in Logic bei einer Audiospur.
+3. **MIDI-Kanal-Filter** der Spur gilt auch beim Live-Spielen.
+4. **Mithören** auch bei gestopptem Transport und unabhängig von R, wie Logics „I“-Taste.
+5. **Kantenblende nicht an Loop-Wiederholungen** innerhalb eines Clips.
+6. **Ersatzfassung bei Tonhöhenwechsel:** Bis die neue Fassung fertig ist, spielt die alte Tonhöhe. Ein Loch wäre störender als die kurze falsche Tonhöhe.
+7. **Position bei Latenz:** Die Anzeige läuft um die Latenz verzögert an; Stop hält an der gehörten Stelle.
