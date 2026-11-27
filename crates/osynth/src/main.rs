@@ -1,5 +1,5 @@
 //! OSYNTH – die DAW. Startet die Oberfläche (egui/wgpu, nur Wayland) und die Engine.
-mod theme;
+use osynth::theme;
 
 use eframe::egui;
 

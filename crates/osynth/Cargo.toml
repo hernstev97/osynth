@@ -15,3 +15,8 @@ osynth-modell = { path = "../osynth-modell" }
 osynth-engine = { path = "../osynth-engine" }
 # Bewusst ohne Default-Features: kein x11, kein glow, kein AccessKit. Nur Wayland + wgpu (Vulkan).
 eframe = { version = "0.37", default-features = false, features = ["wayland", "wgpu", "default_fonts"] }
+osynth-plugin-host = { path = "../osynth-plugin-host" }
+
+[lib]
+name = "osynth"
+path = "src/lib.rs"

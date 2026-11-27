@@ -3586,6 +3586,7 @@ dependencies = [
  "eframe",
  "osynth-engine",
  "osynth-modell",
+ "osynth-plugin-host",
 ]
 
 [[package]]
