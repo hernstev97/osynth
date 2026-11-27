@@ -192,3 +192,26 @@ fn clip_verschieben_ohne_neuaufbau() {
     assert!(l[..12000].iter().all(|&x| x == 0.0));
     assert!(l[12000..].iter().all(|&x| x == 0.5));
 }
+
+#[test]
+fn clip_aenderung_blendet_ueber() {
+    let d = ordner("ueberblenden");
+    let s = wav(&d, "s.wav", &gleich(0.5, 0.5, 4.0), SR);
+    let mut p = Projekt::neu("X", 120.0);
+    let t = p.spur_hinzufuegen("T", SpurArt::Audio);
+    audio_clip(t, s, 0.0, 8.0);
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    ps.rendern(1024, 256);
+    // Clip-Pegel ändern: neue Clip-Liste, Übergang über einen Block statt Sprung
+    if let ClipInhalt::Audio(a) = &mut p.spuren[0].clips[0].inhalt {
+        a.pegel_db = -6.0;
+    }
+    ps.projekt(&p);
+    let [l, _] = ps.rendern(512, 256);
+    let ziel = 0.5 * db(-6.0);
+    assert!((l[0] - (0.5 + (ziel - 0.5) / 256.0)).abs() < 1e-5, "{}", l[0]);
+    let max_schritt = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    assert!(max_schritt < 0.002, "Sprung {max_schritt}");
+    assert!((l[300] - ziel).abs() < 1e-6);
+}

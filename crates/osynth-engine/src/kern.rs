@@ -176,7 +176,29 @@ impl Kern {
         }
         self.n_vorhoeren = 0;
         let transport = self.transport_info();
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            if k.alt_clips.is_some() {
+                k.xbuf[0][..n].fill(0.0);
+                k.xbuf[1][..n].fill(0.0);
+            }
+        }
         self.quellen(&mut g, n, eingang);
+        // getauschte Clip-Listen über diesen Block überblenden (kein Knacken), alte freigeben
+        let ohne_rampe = g.ohne_rampe;
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            let Some(alt) = k.alt_clips.take() else { continue };
+            // vor dem ersten gerechneten Block gibt es nichts, wovon überzublenden wäre
+            if !ohne_rampe && (!alt.audio.is_empty() || k.clips.as_ref().is_some_and(|c| !c.audio.is_empty())) {
+                let d = 1.0 / n as f32;
+                for c in 0..2 {
+                    for i in 0..n {
+                        let w = (i + 1) as f32 * d;
+                        k.buf[c][i] = k.xbuf[c][i] * (1.0 - w) + k.buf[c][i] * w;
+                    }
+                }
+            }
+            melden(&mut self.aus, VonKern::Muell(Muell::Clips(alt)));
+        }
         self.midi_eingang(&mut g, n, midi);
         for k in g.kanaele[..g.n_spuren].iter_mut() {
             k.midi.sortieren();
@@ -227,8 +249,12 @@ impl Kern {
                 }
                 ZuKern::Clips { generation, kanal, liste } => match self.graph.as_deref_mut() {
                     Some(g) if g.generation == generation && kanal < g.kanaele.len() => {
-                        if let Some(alt) = g.kanaele[kanal].clips.replace(liste) {
-                            melden(&mut self.aus, VonKern::Muell(Muell::Clips(alt)));
+                        let k = &mut g.kanaele[kanal];
+                        if let Some(alt) = k.clips.replace(liste) {
+                            // Überblenden statt hart umschalten; eine ältere wartende Liste geht weg
+                            if let Some(aelter) = k.alt_clips.replace(alt) {
+                                melden(&mut self.aus, VonKern::Muell(Muell::Clips(aelter)));
+                            }
                         }
                     }
                     _ => melden(&mut self.aus, VonKern::Muell(Muell::Clips(liste))),
@@ -408,6 +434,12 @@ impl Kern {
             self.n_stuecke += 1;
         }
         for k in g.kanaele[..g.n_spuren].iter_mut() {
+            if let Some(c) = k.alt_clips.as_deref() {
+                if !c.audio.is_empty() {
+                    let [l, r] = &mut k.xbuf;
+                    c.audio_rendern(&self.zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                }
+            }
             if let Some(c) = k.clips.as_deref() {
                 if !c.audio.is_empty() {
                     let [l, r] = &mut k.buf;

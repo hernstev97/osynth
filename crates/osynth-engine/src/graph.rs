@@ -63,6 +63,10 @@ pub(crate) struct RtKanal {
     /// aktuelle Faktoren des Hauptausgangs (für die Rampe)
     pub glatt: [f32; 2],
     pub clips: Option<Box<ClipListe>>,
+    /// vorige Clip-Liste: wird im nächsten Block in die neue übergeblendet, dann freigegeben
+    pub alt_clips: Option<Box<ClipListe>>,
+    /// Arbeitsspeicher für die Überblendung (nur Spuren)
+    pub xbuf: [Box<[f32]>; 2],
     pub midi: MidiZustand,
     /// hat NaN/Inf oder Unsinn geliefert: stumm bis `SchutzZuruecksetzen`
     pub defekt: bool,
@@ -442,7 +446,9 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             ziel,
             buf: puffer(),
             glatt: [0.0; 2],
+            xbuf: if e.spur.is_some() { puffer() } else { [Box::default(), Box::default()] },
             clips,
+            alt_clips: None,
             midi: MidiZustand::neu(),
             defekt: false,
             alt: alt_idx,
