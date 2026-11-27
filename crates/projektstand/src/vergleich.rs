@@ -109,6 +109,30 @@ fn reihenfolge_anders<'a>(alt: impl Iterator<Item = &'a String>, neu: impl Itera
     alt_gemeinsam != neu_gemeinsam
 }
 
+/// Indizes einer längsten streng steigenden Teilfolge (O(n²), n = Spuren).
+fn laengste_steigende_folge(v: &[usize]) -> Vec<usize> {
+    let n = v.len();
+    let mut laenge = vec![1usize; n];
+    let mut vor = vec![usize::MAX; n];
+    for i in 0..n {
+        for j in 0..i {
+            if v[j] < v[i] && laenge[j] + 1 > laenge[i] {
+                laenge[i] = laenge[j] + 1;
+                vor[i] = j;
+            }
+        }
+    }
+    let Some(mut i) = (0..n).max_by_key(|&i| (laenge[i], std::cmp::Reverse(i))) else {
+        return Vec::new();
+    };
+    let mut folge = vec![i];
+    while vor[i] != usize::MAX {
+        i = vor[i];
+        folge.push(i);
+    }
+    folge
+}
+
 fn schlaege(x: f64) -> String {
     if (x - 1.0).abs() < 1e-9 { "1 Schlag".into() } else { format!("{} Schläge", zahl_kurz(x)) }
 }
@@ -242,10 +266,7 @@ impl Sammler<'_> {
                 self.geloescht(format!("Spur ‚{}‘ gelöscht", spur.name));
             }
         }
-        self.bereich = Bereich::Projekt;
-        if reihenfolge_anders(alt.spuren.iter().map(|s| &s.id), neu.spuren.iter().map(|s| &s.id)) {
-            self.geaendert("Reihenfolge der Spuren geändert".into());
-        }
+        self.spur_reihenfolge();
 
         for bus in &neu.busse {
             self.bereich = Bereich::Bus { id: bus.id.clone(), name: bus.name.clone() };
@@ -289,6 +310,36 @@ impl Sammler<'_> {
                 self.geaendert("Projekt: Einstellungen geändert".into());
             }
         }
+    }
+
+    /// Welche Spuren sind gewandert? Die längste Folge, deren Reihenfolge gleich blieb,
+    /// gilt als „stehen geblieben“, der Rest als verschoben. Bis zu drei verschobene
+    /// Spuren werden einzeln genannt („Spur ‚Pad‘ nach oben verschoben“).
+    fn spur_reihenfolge(&mut self) {
+        let (alt, neu) = (self.alt_p, self.neu_p);
+        let gemeinsam: Vec<&Spur> = neu.spuren.iter().filter(|s| alt.spuren.iter().any(|a| a.id == s.id)).collect();
+        let alt_gemeinsam: Vec<&String> =
+            alt.spuren.iter().filter(|a| neu.spuren.iter().any(|s| s.id == a.id)).map(|a| &a.id).collect();
+        // Rang im alten Stand, in neuer Reihenfolge
+        let rang: Vec<usize> =
+            gemeinsam.iter().map(|s| alt_gemeinsam.iter().position(|id| **id == s.id).unwrap_or(0)).collect();
+        let bleibt = laengste_steigende_folge(&rang);
+        let verschoben: Vec<usize> = (0..rang.len()).filter(|i| !bleibt.contains(i)).collect();
+        if verschoben.is_empty() {
+            return;
+        }
+        if verschoben.len() > 3 {
+            self.bereich = Bereich::Projekt;
+            self.geaendert("Reihenfolge der Spuren geändert".into());
+            return;
+        }
+        for i in verschoben {
+            let spur = gemeinsam[i];
+            self.bereich = Bereich::Spur { id: spur.id.clone(), name: spur.name.clone() };
+            let richtung = if i < rang[i] { "nach oben" } else { "nach unten" };
+            self.geaendert(format!("Spur ‚{}‘ {richtung} verschoben", spur.name));
+        }
+        self.bereich = Bereich::Projekt;
     }
 
     fn marker(&mut self, alt: &[Marker], neu: &[Marker]) {

@@ -308,6 +308,30 @@ fn vergleich_ist_vollstaendig() {
     assert!(vergleiche(&a, &d).is_empty() || texte(&vergleiche(&a, &d)) == ["Projekt: Einstellungen geändert"]);
 }
 
+#[test]
+fn spuren_verschoben() {
+    let mut a = Projekt::neu("P", 120.0);
+    for n in ["A", "B", "C", "D", "E", "F"] {
+        a.spur_hinzufuegen(n, SpurArt::Audio);
+    }
+    let reihe = |p: &Projekt, namen: &[&str]| -> Projekt {
+        let mut q = p.clone();
+        q.spuren = namen.iter().map(|n| p.spur_nach_name(n).unwrap().clone()).collect();
+        q
+    };
+    assert_eq!(texte(&vergleiche(&a, &reihe(&a, &["E", "A", "B", "C", "D", "F"]))), ["Spur ‚E‘ nach oben verschoben"]);
+    assert_eq!(texte(&vergleiche(&a, &reihe(&a, &["B", "C", "A", "D", "E", "F"]))), ["Spur ‚A‘ nach unten verschoben"]);
+    assert_eq!(
+        texte(&vergleiche(&a, &reihe(&a, &["F", "A", "B", "C", "E", "D"]))),
+        ["Spur ‚F‘ nach oben verschoben", "Spur ‚D‘ nach unten verschoben"]
+    );
+    assert_eq!(texte(&vergleiche(&a, &reihe(&a, &["F", "E", "D", "C", "B", "A"]))), ["Reihenfolge der Spuren geändert"]);
+    // gelöscht + neu ist keine Verschiebung
+    let mut b = reihe(&a, &["A", "C", "D", "E", "F"]);
+    b.spur_hinzufuegen("G", SpurArt::Midi);
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Spur ‚G‘ neu", "Spur ‚B‘ gelöscht"]);
+}
+
 // ---------------------------------------------------------------------------
 // Format 1 → 2
 // ---------------------------------------------------------------------------

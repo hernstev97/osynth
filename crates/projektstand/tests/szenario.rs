@@ -361,7 +361,7 @@ fn vergleich_kennt_alle_aenderungsarten() {
             "Reihenfolge der Plugins auf ‚Drums‘ geändert",
             "Clip ‚snare‘ auf ‚Drums‘ verschoben: Takt 1 → 5",
             "Clip ‚snare‘ auf ‚Drums‘ verlängert: 4 → 8 Takte",
-            "Reihenfolge der Spuren geändert",
+            "Spur ‚Drums‘ nach unten verschoben",
         ]
     );
     assert_eq!(als_text(&vergleiche(&a, &a)), "Keine Unterschiede");
