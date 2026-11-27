@@ -170,9 +170,9 @@ pub fn db(v: f64) -> String {
     if !v.is_finite() || v <= -144.0 { "−∞".into() } else { format!("{} dB", zahl(v, 1)) }
 }
 
-/// Panorama-Anzeige wie in F: „C“, „L18“, „R5“.
+/// Panorama-Anzeige wie in F (`fmtPan`: Prozent, ±100): „C“, „L18“, „R5“.
 pub fn pan(p: f64) -> String {
-    let x = (p * 50.0).round() as i32;
+    let x = (p * 100.0).round() as i32;
     match x {
         0 => "C".into(),
         x if x < 0 => format!("L{}", -x),

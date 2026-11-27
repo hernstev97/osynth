@@ -8,3 +8,8 @@
 //! * `sitzung`: Paket D
 pub mod theme;
 pub mod zustand;
+pub mod widgets;
+pub mod spurkopf;
+pub mod mixer;
+pub mod geraete;
+pub mod lautheit;
