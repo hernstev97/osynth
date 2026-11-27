@@ -71,6 +71,24 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
   - `docs/m1-c1-bericht.md`
   - Projektformat und Stretch: Commits auf main.
 
+## Unabhängige Prüfung (Echtzeit, Plugin-Neustart, Ausgangsschutz, Speichern)
+
+Ein eigener Prüf-Agent hat den Code gegengelesen und gezielt Tests dagegen geschrieben. Ergebnis: **Kein Weg, auf dem NaN, Inf oder ein zu lauter Pegel den Ausgang erreicht.** Keine Reservierung, Freigabe oder Sperre im Audio-Thread, Speichern ist absturzfest (tmp → fsync → rename).
+
+Gefunden und behoben, jeweils mit Test, der vorher scheiterte:
+
+| # | Befund | Folge vorher | jetzt |
+|---|---|---|---|
+| 1 | Plugin stürzt mitten im Export ab | Export meldete „fertig“, WAV hatte Lücken | Export bricht mit Klartext ab, keine halbe Datei |
+| 2 | Loop kürzer als 1/32 Block | Wiedergabe lief aus dem Loop heraus | Loop hält |
+| 3 | Plugin stirbt während eines Blocks | Export hing 20 s | Warten endet sofort (0,2 s) |
+| 4 | Plugin wird entfernt, während es noch lädt | Plugin-Prozess blieb ohne Aufsicht übrig | kein verwaister Prozess |
+| 5 | Fehler direkt nach dem Start eines Plugin-Prozesses | Prozess lief weiter | Prozess wird beendet und eingesammelt |
+| 6 | Das offene Projekt erneut über „Zuletzt“ öffnen | Meldung „gerade in OSYNTH geöffnet“ (eigene Sperre) | Hinweis „schon geöffnet“ |
+| 7 | Stop bei sehr vielen gleichzeitigen MIDI-Ereignissen | Noten konnten hängen bleiben | Notfalls „All Notes Off“ je Kanal |
+
+Offen und unkritisch: Die Pegelanzeige kann bei gleichzeitigem Lesen einen Wert verschlucken (nur Anzeige). Denormal-Schutz (FTZ/DAZ) im Audio-Thread kommt mit den eigenen Geräten (Channel-EQ), vorher rechnet nichts rekursiv.
+
 ## Stand je Paket von M1
 
 | Paket | Stand |
