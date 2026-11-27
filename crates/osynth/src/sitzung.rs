@@ -129,6 +129,16 @@ struct Ausstehend {
     info: Wiederherstellbar,
 }
 
+/// „Tempo 120 → 128 · Spur ‚Bass‘ neu · 3 weitere“
+fn zusammenfassen(vorher: &Projekt, jetzt: &Projekt) -> String {
+    let a: Vec<String> = vergleiche(vorher, jetzt).iter().map(|x| x.to_string()).collect();
+    match a.len() {
+        0 => "Keine Änderungen".into(),
+        1 | 2 => a.join(" · "),
+        n => format!("{} · {} · {} weitere", a[0], a[1], n - 2),
+    }
+}
+
 fn fehler(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -252,7 +262,7 @@ impl Sitzung {
         self.basis = self.projekt.clone();
         self.auf_platte = self.projekt.clone();
         self.letzte_autosicherung = Instant::now();
-        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.verlauf_auffrischen();
     }
 
     fn mit_verlauf<T>(&self, f: impl FnOnce(&[VersionInfoRoh]) -> T) -> T {
@@ -266,35 +276,31 @@ impl Sitzung {
     fn verlauf_laden(&self) -> Vec<VersionInfoRoh> {
         let Ok(variante) = self.speicher.aktive_variante() else { return Vec::new() };
         let Ok(zeitleiste) = self.speicher.zeitleiste(&variante.name) else { return Vec::new() };
+        // Jeden Projektstand nur einmal laden (Version n und ihr Vorgänger teilen sich einen).
+        let mut geladen: std::collections::HashMap<u32, Option<Projekt>> = Default::default();
+        let mut laden = |n: u32| -> Option<Projekt> {
+            geladen.entry(n).or_insert_with(|| self.speicher.version_laden(n).ok()).clone()
+        };
         zeitleiste
             .into_iter()
             .map(|version| {
-                let zusammenfassung = self.zusammenfassung(&version);
+                let zusammenfassung = match (&version.notiz, version.vorgaenger) {
+                    (Some(n), _) => n.clone(),
+                    (None, None) => "Erste Version".into(),
+                    (None, Some(v)) => match (laden(v), laden(version.nummer)) {
+                        (Some(vorher), Some(jetzt)) => zusammenfassen(&vorher, &jetzt),
+                        _ => "nicht lesbar".into(),
+                    },
+                };
                 VersionInfoRoh { version, zusammenfassung }
             })
             .collect()
     }
 
-    fn zusammenfassung(&self, v: &Version) -> String {
-        if let Some(n) = &v.notiz {
-            return n.clone();
-        }
-        let Ok(jetzt) = self.speicher.version_laden(v.nummer) else {
-            return "nicht lesbar".into();
-        };
-        let vorher = match v.vorgaenger {
-            Some(n) => match self.speicher.version_laden(n) {
-                Ok(p) => p,
-                Err(_) => return "nicht lesbar".into(),
-            },
-            None => return "Erste Version".into(),
-        };
-        let a: Vec<String> = vergleiche(&vorher, &jetzt).iter().map(|x| x.to_string()).collect();
-        match a.len() {
-            0 => "Keine Änderungen".into(),
-            1 | 2 => a.join(" · "),
-            n => format!("{} · {} · {} weitere", a[0], a[1], n - 2),
-        }
+    /// Verlauf neu einlesen, z. B. nachdem ein Werkzeug über [`speicher`](Self::speicher)
+    /// Varianten gewechselt hat. Speichern und Wiederherstellen tun das selbst.
+    pub fn verlauf_auffrischen(&self) {
+        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     // ------------------------------------------------------------ Autosicherung
