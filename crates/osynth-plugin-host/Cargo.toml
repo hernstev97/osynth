@@ -13,3 +13,15 @@ libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+
+# nur für den Prüfstand (cargo build -p osynth-plugin-host --features pruefstand)
+assert_no_alloc = { version = "1.1", default-features = false, features = ["warn_release", "warn_debug"], optional = true }
+rtrb = { version = "0.3", optional = true }
+
+[features]
+pruefstand = ["dep:assert_no_alloc", "dep:rtrb"]
+
+[[bin]]
+name = "osynth-plugin-pruefstand"
+path = "src/bin/osynth-plugin-pruefstand.rs"
+required-features = ["pruefstand"]

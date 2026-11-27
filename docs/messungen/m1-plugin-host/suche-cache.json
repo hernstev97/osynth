@@ -1,0 +1,171 @@
+{
+  "plugins": [
+    {
+      "name": "Dragonfly Early Reflections",
+      "hersteller": "Michael Willis",
+      "format": "CLAP",
+      "pfad": "~/.clap/DragonflyEarlyReflections.clap",
+      "plugin_id": "michaelwillis.dragonfly.early",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Hall Reverb",
+      "hersteller": "Michael Willis and Rob vd Berg",
+      "format": "CLAP",
+      "pfad": "~/.clap/DragonflyHallReverb.clap",
+      "plugin_id": "michaelwillis.dragonfly.hall",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Plate Reverb",
+      "hersteller": "Michael Willis",
+      "format": "CLAP",
+      "pfad": "~/.clap/DragonflyPlateReverb.clap",
+      "plugin_id": "michaelwillis.dragonfly.plate",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Room Reverb",
+      "hersteller": "Michael Willis",
+      "format": "CLAP",
+      "pfad": "~/.clap/DragonflyRoomReverb.clap",
+      "plugin_id": "michaelwillis.dragonfly.room",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Spectral Shift",
+      "hersteller": "trencrumb",
+      "format": "CLAP",
+      "pfad": "~/.clap/Spectral Shift.clap",
+      "plugin_id": "com.trencrumb.SpectralShift",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Early Reflections",
+      "hersteller": "Michael Willis",
+      "format": "VST3",
+      "pfad": "~/.vst3/DragonflyEarlyReflections.vst3",
+      "plugin_id": "2046504473616C637265666400000000",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Hall Reverb",
+      "hersteller": "Michael Willis and Rob vd Berg",
+      "format": "VST3",
+      "pfad": "~/.vst3/DragonflyHallReverb.vst3",
+      "plugin_id": "2046504473616C633172666400000000",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Plate Reverb",
+      "hersteller": "Michael Willis",
+      "format": "VST3",
+      "pfad": "~/.vst3/DragonflyPlateReverb.vst3",
+      "plugin_id": "2046504473616C633370666400000000",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Dragonfly Room Reverb",
+      "hersteller": "Michael Willis",
+      "format": "VST3",
+      "pfad": "~/.vst3/DragonflyRoomReverb.vst3",
+      "plugin_id": "2046504473616C633272666400000000",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Serum 2",
+      "hersteller": "Xfer Records",
+      "format": "VST3",
+      "pfad": "~/.vst3/Serum2.vst3",
+      "plugin_id": "56534558667350736572756D20320000",
+      "instrument": true,
+      "yabridge": false
+    },
+    {
+      "name": "Serum 2 FX",
+      "hersteller": "Xfer Records",
+      "format": "VST3",
+      "pfad": "~/.vst3/Serum2.vst3",
+      "plugin_id": "56534558667351736572756D20322066",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Spectral Shift",
+      "hersteller": "trencrumb",
+      "format": "VST3",
+      "pfad": "~/.vst3/Spectral Shift.vst3",
+      "plugin_id": "ABCDEF019182FAEB5472654353707330",
+      "instrument": false,
+      "yabridge": false
+    },
+    {
+      "name": "Chroma",
+      "hersteller": "Xynth Audio",
+      "format": "VST3",
+      "pfad": "~/.vst3/yabridge/Chroma.vst3",
+      "plugin_id": "ABCDEF019182FAEB586E746843726D61",
+      "instrument": false,
+      "yabridge": true
+    },
+    {
+      "name": "Pro-C 3",
+      "hersteller": "FabFilter",
+      "format": "VST3",
+      "pfad": "~/.vst3/yabridge/FabFilter Pro-C 3.vst3",
+      "plugin_id": "B0A765D64EFE42FA8C7EFA87BF5DA0A9",
+      "instrument": false,
+      "yabridge": true
+    },
+    {
+      "name": "Pro-L 2",
+      "hersteller": "FabFilter",
+      "format": "VST3",
+      "pfad": "~/.vst3/yabridge/FabFilter Pro-L 2.vst3",
+      "plugin_id": "AFD92F729A0447B7B5E8D1D568DEA985",
+      "instrument": false,
+      "yabridge": true
+    },
+    {
+      "name": "Pro-MB",
+      "hersteller": "FabFilter",
+      "format": "VST3",
+      "pfad": "~/.vst3/yabridge/FabFilter Pro-MB.vst3",
+      "plugin_id": "C3B68142C79846F282B73CABDF139076",
+      "instrument": false,
+      "yabridge": true
+    },
+    {
+      "name": "Pro-Q 4",
+      "hersteller": "FabFilter",
+      "format": "VST3",
+      "pfad": "~/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+      "plugin_id": "ED57BD725C60467EA64DD2F400758B6F",
+      "instrument": false,
+      "yabridge": true
+    },
+    {
+      "name": "Kontakt 8",
+      "hersteller": "Native Instruments",
+      "format": "VST3",
+      "pfad": "~/.vst3/yabridge/Kontakt 8.vst3",
+      "plugin_id": "5653544E694B386B6F6E74616B742038",
+      "instrument": true,
+      "yabridge": true
+    }
+  ],
+  "fehler": [],
+  "bundles": 17,
+  "aus_cache": 17,
+  "neu_geprueft": 0,
+  "ms": 0
+}

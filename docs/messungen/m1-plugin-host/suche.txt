@@ -1,0 +1,19 @@
+17 Bundles, 17 aus dem Zwischenspeicher, 0 neu geprüft, 0 ms
+  Dragonfly Early Reflections  Michael Willis                   Clap  Effekt      michaelwillis.dragonfly.early
+  Dragonfly Hall Reverb        Michael Willis and Rob vd Berg   Clap  Effekt      michaelwillis.dragonfly.hall
+  Dragonfly Plate Reverb       Michael Willis                   Clap  Effekt      michaelwillis.dragonfly.plate
+  Dragonfly Room Reverb        Michael Willis                   Clap  Effekt      michaelwillis.dragonfly.room
+  Spectral Shift               trencrumb                        Clap  Effekt      com.trencrumb.SpectralShift
+  Dragonfly Early Reflections  Michael Willis                   Vst3  Effekt      2046504473616C637265666400000000
+  Dragonfly Hall Reverb        Michael Willis and Rob vd Berg   Vst3  Effekt      2046504473616C633172666400000000
+  Dragonfly Plate Reverb       Michael Willis                   Vst3  Effekt      2046504473616C633370666400000000
+  Dragonfly Room Reverb        Michael Willis                   Vst3  Effekt      2046504473616C633272666400000000
+  Serum 2                      Xfer Records                     Vst3  Instrument  56534558667350736572756D20320000
+  Serum 2 FX                   Xfer Records                     Vst3  Effekt      56534558667351736572756D20322066
+  Spectral Shift               trencrumb                        Vst3  Effekt      ABCDEF019182FAEB5472654353707330
+  Chroma                       Xynth Audio                      Vst3  Effekt      ABCDEF019182FAEB586E746843726D61  [yabridge]
+  Pro-C 3                      FabFilter                        Vst3  Effekt      B0A765D64EFE42FA8C7EFA87BF5DA0A9  [yabridge]
+  Pro-L 2                      FabFilter                        Vst3  Effekt      AFD92F729A0447B7B5E8D1D568DEA985  [yabridge]
+  Pro-MB                       FabFilter                        Vst3  Effekt      C3B68142C79846F282B73CABDF139076  [yabridge]
+  Pro-Q 4                      FabFilter                        Vst3  Effekt      ED57BD725C60467EA64DD2F400758B6F  [yabridge]
+  Kontakt 8                    Native Instruments               Vst3  Instrument  5653544E694B386B6F6E74616B742038  [yabridge]

@@ -309,16 +309,25 @@ fn main() {
                     Reply::ok()
                 }
                 Ok(Request::Quit) => {
-                    let _ = writeln!(writer, "{}", serde_json::to_string(&Reply::ok()).unwrap());
+                    antworten(&mut writer, &Reply::ok());
                     shm.header().shutdown.store(1, Ordering::Release);
                     futex_wake(&shm.header().req);
                     let _ = audio_join.join();
                     std::process::exit(0);
                 }
             };
-            let _ = writeln!(writer, "{}", serde_json::to_string(&reply).unwrap());
+            antworten(&mut writer, &reply);
         }
     }
+}
+
+/// Antwort vollständig schreiben. Der Socket ist zum Lesen nicht blockierend; große Antworten
+/// (Serum: tausende Parameter, Zustände) passen nicht in den Socket-Puffer, daher blockierend schreiben.
+fn antworten(w: &mut UnixStream, r: &Reply) {
+    let _ = w.set_nonblocking(false);
+    let _ = writeln!(w, "{}", serde_json::to_string(r).unwrap());
+    let _ = w.flush();
+    let _ = w.set_nonblocking(true);
 }
 
 /// Hilfsfunktion für beide Formate: Ereignisse aus dem Speicherblock lesen, stabil nach
