@@ -34,6 +34,8 @@ pub const NAME_MASTER: Color32 = rgb(0x55555a);
 pub const GERAET_KOPF: Color32 = rgb(0x2f2f32);
 /// Spitzenmarke in den Pegeln
 pub const PEGEL_SPITZE: Color32 = rgb(0xffffff);
+/// „I“ (Mithören) aktiv: Blau aus der Spurpalette. Bernstein ist schon M, Gelb S, Rot R.
+pub const MITHOEREN_AN: Color32 = rgb(0x4a87d3);
 /// Namen in Spurfarbe (`.sname`)
 pub const NAME_TEXT: Color32 = rgb(0xffffff);
 
@@ -688,9 +690,11 @@ pub enum Schalter {
     Stumm,
     Solo,
     Aufnahme,
+    /// „I“: Eingang mithören (nur Audiospuren)
+    Mithoeren,
 }
 
-/// M/S/R-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
+/// M/S/R/I-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
 pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     let (text, bg, fg) = match (art, an) {
@@ -700,6 +704,8 @@ pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Res
         (Schalter::Stumm, false) => ("M", theme::CTL, theme::T_2),
         (Schalter::Solo, false) => ("S", theme::CTL, theme::T_2),
         (Schalter::Aufnahme, false) => ("R", theme::CTL, theme::RED),
+        (Schalter::Mithoeren, true) => ("I", MITHOEREN_AN, theme::T_HI),
+        (Schalter::Mithoeren, false) => ("I", theme::CTL, theme::T_2),
     };
     let bg = if !an && resp.hovered() { theme::CTL_HI } else { bg };
     let p = ui.painter();

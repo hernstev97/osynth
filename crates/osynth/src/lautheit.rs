@@ -1,12 +1,21 @@
 //! Felder rechts im Mixer (Version F, `.outp .og`): „Lautheit“ und „Ausgangsschutz“.
 //!
-//! Den Verlauf (Kurzzeit-Lautheit über die letzten 30 s) und die Dynamik (LRA) sammelt die
-//! Oberfläche selbst aus `Status.lufs_kurz`, solange abgespielt wird. Die Engine liefert nur
-//! Momentwerte. Die gestrichelte Linie im Verlauf zeigt den integrierten Wert.
+//! Den Verlauf (Kurzzeit-Lautheit über die letzten 30 s) sammelt die Oberfläche selbst aus
+//! `Status.lufs_kurz`, solange abgespielt wird. Die gestrichelte Linie im Verlauf zeigt den
+//! integrierten Wert. Die Dynamik (LRA) kommt aus `Status.lra`; solange die Engine dort 0
+//! meldet, rechnet die Oberfläche sie aus dem gesammelten Verlauf.
+//!
+//! Klick auf den großen Wert setzt die integrierte Lautheit zurück (`Befehl::LautheitZuruecksetzen`).
+//!
+//! Der Kopfhörer-Modus (Zeile im Schutz-Feld) ist eine Programmeinstellung, nicht Teil des
+//! Projekts: [`Kopfhoerer`] liegt vorerst im egui-Speicher und geht als
+//! `Befehl::KopfhoererModus` an die Engine. Die Einstellungen der App übernehmen ihn später
+//! über [`kopfhoerer`] / [`kopfhoerer_setzen`].
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osynth_engine::{Befehl, Engine, Schutz, Status};
+use eframe::egui::CursorIcon;
 use std::collections::VecDeque;
 
 /// Abstand der Verlaufspunkte (s) und Länge des Verlaufs (Punkte) → 30 s
@@ -15,8 +24,51 @@ const VERLAUF_PUNKTE: usize = 120;
 /// Wertebereich der Verlaufskurve (LUFS), oben … unten
 const KURVE_OBEN: f32 = 0.0;
 const KURVE_UNTEN: f32 = -24.0;
-/// Grenze des Ausgangsschutzes (siehe Engine)
-pub const SCHUTZ_GRENZE_DBFS: f64 = 6.0;
+/// Kopfhörer-Modus (Stevens Entscheidung 6): Schutz schon ab 0 dBFS und ein fester
+/// Lautstärkedeckel am Ausgang. Programmeinstellung, Standard an, Deckel −12 dB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kopfhoerer {
+    pub an: bool,
+    pub deckel_db: f64,
+}
+
+impl Default for Kopfhoerer {
+    fn default() -> Self {
+        Kopfhoerer { an: true, deckel_db: KOPFHOERER_DECKEL_STANDARD_DB }
+    }
+}
+
+pub const KOPFHOERER_DECKEL_STANDARD_DB: f64 = -12.0;
+pub const KOPFHOERER_DECKEL_MIN_DB: f64 = -40.0;
+pub const KOPFHOERER_DECKEL_MAX_DB: f64 = 0.0;
+
+#[derive(Clone, Copy, Default)]
+struct KopfhoererSpeicher {
+    wert: Kopfhoerer,
+    /// schon an die Engine geschickt
+    gesendet: bool,
+}
+
+fn kopfhoerer_id() -> Id {
+    Id::unique("osynth-c2-kopfhoerer")
+}
+
+/// Aktuelle Einstellung (Standard, solange nichts gesetzt ist).
+pub fn kopfhoerer(ctx: &egui::Context) -> Kopfhoerer {
+    ctx.data(|d| d.get_temp::<KopfhoererSpeicher>(kopfhoerer_id())).map(|k| k.wert).unwrap_or_default()
+}
+
+/// Einstellung setzen (z. B. beim Laden der Programmeinstellungen) und an die Engine schicken.
+pub fn kopfhoerer_setzen(ctx: &egui::Context, engine: &Engine, k: Kopfhoerer) {
+    let k = Kopfhoerer { an: k.an, deckel_db: deckel_begrenzen(k.deckel_db) };
+    ctx.data_mut(|d| d.insert_temp(kopfhoerer_id(), KopfhoererSpeicher { wert: k, gesendet: true }));
+    engine.befehl(Befehl::KopfhoererModus { an: k.an, deckel_db: k.deckel_db });
+}
+
+/// Deckel auf den erlaubten Bereich und 0,5 dB runden.
+pub fn deckel_begrenzen(db: f64) -> f64 {
+    ((db * 2.0).round() / 2.0).clamp(KOPFHOERER_DECKEL_MIN_DB, KOPFHOERER_DECKEL_MAX_DB)
+}
 
 #[derive(Clone, Default)]
 struct Verlauf {
@@ -26,11 +78,6 @@ struct Verlauf {
     letzte: f64,
 }
 
-#[derive(Clone, Copy, Default)]
-struct SchutzZaehler {
-    war_ausgeloest: bool,
-    anzahl: u32,
-}
 
 /// Lautheit in LUFS als Text; unter −70 („Stille“) „−∞“.
 pub fn lufs_text(v: f32) -> String {
@@ -72,8 +119,9 @@ fn feld(ui: &Ui, rect: Rect, titel: &str) -> (egui::Painter, Rect) {
     (p, innen)
 }
 
-/// Feld „Lautheit“: großer integrierter Wert, Verlauf, Kurzzeit, True Peak, Dynamik.
-pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status) {
+/// Feld „Lautheit“: großer integrierter Wert (Klick setzt zurück), Verlauf, Kurzzeit,
+/// True Peak, Dynamik.
+pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
     let vid = Id::unique("osynth-c2-lautheit-verlauf");
     let jetzt = ui.input(|i| i.time);
     let v = ui.ctx().data_mut(|d| {
@@ -98,7 +146,17 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status) {
     let mut y = innen.top() + 15.0 + 10.0;
     // großer Wert mit Einheit dahinter
     let gross = p.text(pos2(innen.left(), y + 15.0), Align2::LEFT_CENTER, lufs_text(status.lufs_integriert), theme::schrift_medium(30.0), theme::T_HI);
-    p.text(pos2(gross.right() + 6.0, gross.bottom() - 6.0), Align2::LEFT_BOTTOM, "LUFS integriert", theme::schrift(12.0), theme::T_3);
+    let einheit = p.text(pos2(gross.right() + 6.0, gross.bottom() - 6.0), Align2::LEFT_BOTTOM, "LUFS integriert", theme::schrift(12.0), theme::T_3);
+    let klick = ui
+        .interact(gross.union(einheit).expand(3.0), vid.with("zuruecksetzen"), Sense::click())
+        .on_hover_text("Klicken: integrierte Lautheit neu beginnen");
+    if klick.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if klick.clicked() {
+        engine.befehl(Befehl::LautheitZuruecksetzen);
+        ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Verlauf>(vid).alle.clear());
+    }
     y += 30.0 + 10.0;
 
     // Verlauf
@@ -136,22 +194,22 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status) {
     let tp = if status.true_peak_db.is_finite() && status.true_peak_db > -144.0 { widgets::db_zahl(status.true_peak_db as f64) } else { "−∞".into() };
     kv(&p, zeile(y), "True Peak", &format!("{tp} dBTP"));
     y += 16.0 + 10.0;
-    let lra_text = lra(&v.alle).map(|l| format!("{} LU", theme::zahl(l as f64, 1))).unwrap_or_else(|| "—".into());
+    let lra_wert = if status.lra > 0.0 { Some(status.lra) } else { lra(&v.alle) };
+    let lra_text = lra_wert.map(|l| format!("{} LU", theme::zahl(l as f64, 1))).unwrap_or_else(|| "—".into());
     kv(&p, zeile(y), "Dynamik (LRA)", &lra_text);
 }
 
-/// Feld „Ausgangsschutz“: Bereit/Ausgelöst mit Grund, Grenze, Reaktion, Zähler, Freigeben.
+/// Feld „Ausgangsschutz“: Bereit/Ausgelöst mit Grund und Freigeben, Grenze, Reaktion,
+/// Zähler, Kopfhörer-Modus mit Deckel.
 pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
-    let zid = Id::unique("osynth-c2-schutz-zaehler");
+    let zid = Id::unique("osynth-c2-schutz");
+    // Kopfhörer-Einstellung beim ersten Bild an die Engine schicken
+    let kh: KopfhoererSpeicher = ui.ctx().data(|d| d.get_temp(kopfhoerer_id())).unwrap_or_default();
+    if !kh.gesendet {
+        kopfhoerer_setzen(ui.ctx(), engine, kh.wert);
+    }
+    let mut kh = kh.wert;
     let ausgeloest = matches!(status.schutz, Schutz::Ausgeloest { .. });
-    let z = ui.ctx().data_mut(|d| {
-        let z = d.get_temp_mut_or_default::<SchutzZaehler>(zid);
-        if ausgeloest && !z.war_ausgeloest {
-            z.anzahl += 1;
-        }
-        z.war_ausgeloest = ausgeloest;
-        *z
-    });
 
     let (p, innen) = feld(ui, rect, "Ausgangsschutz");
     let mut y = innen.top() + 15.0 + 10.0;
@@ -176,11 +234,72 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
     }
 
     let zeile = |y: f32| Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 16.0));
-    kv(&p, zeile(y), "Grenze", &format!("+{} dBFS", theme::zahl(SCHUTZ_GRENZE_DBFS, 1)));
+    kv(&p, zeile(y), "Grenze", &format!("{} dBFS", widgets::db_zahl(status.schutz_grenze_db)));
     y += 16.0 + 10.0;
     kv(&p, zeile(y), "Reaktion", "< 1 ms");
     y += 16.0 + 10.0;
-    kv(&p, zeile(y), "Ausgelöst", &format!("{} ×", z.anzahl));
+    kv(&p, zeile(y), "Ausgelöst", &format!("{} ×", status.schutz_ausloesungen));
+    y += 16.0 + 10.0;
+
+    // Kopfhörer-Modus: Wert „an“/„aus“ zum Anklicken
+    let z = zeile(y);
+    p.text(z.left_center(), Align2::LEFT_CENTER, "Kopfhörer-Modus", theme::schrift(12.0), theme::T_2);
+    let wert = if kh.an { "an" } else { "aus" };
+    let wb = widgets::textbreite(ui, wert, theme::schrift_medium(12.0));
+    let schalter = Rect::from_x_y_ranges((z.right() - wb - 16.0)..=(z.right() + 8.0), (z.center().y - 11.0)..=(z.center().y + 11.0));
+    let r = ui
+        .interact(schalter, zid.with("kh"), Sense::click())
+        .on_hover_text("Schutz schon ab 0 dBFS und fester Lautstärkedeckel am Ausgang");
+    if r.hovered() {
+        p.rect_filled(schalter, 3.0, theme::CTL);
+    }
+    p.text(pos2(z.right(), z.center().y), Align2::RIGHT_CENTER, wert, theme::schrift_medium(12.0), if kh.an { theme::T } else { theme::T_3 });
+    let mut neu = kh;
+    if r.clicked() {
+        neu.an = !kh.an;
+    }
+    y += 16.0 + 10.0;
+
+    // Deckel: ziehen (Umschalt fein), Mausrad, Doppelklick = −12 dB
+    let z = zeile(y);
+    let gedimmt = !kh.an;
+    p.text(z.left_center(), Align2::LEFT_CENTER, "Lautstärkedeckel", theme::schrift(12.0), if gedimmt { theme::T_3 } else { theme::T_2 });
+    let dtext = format!("{} dB", widgets::db_zahl(kh.deckel_db));
+    let db_b = widgets::textbreite(ui, &dtext, theme::schrift_medium(12.0));
+    let feld_r = Rect::from_x_y_ranges((z.right() - db_b - 16.0)..=(z.right() + 8.0), (z.center().y - 11.0)..=(z.center().y + 11.0));
+    let r = ui
+        .interact(feld_r, zid.with("deckel"), Sense::click_and_drag())
+        .on_hover_text("Ziehen oder Mausrad ändert den Deckel, Doppelklick: −12 dB");
+    if r.hovered() || r.dragged() {
+        p.rect_filled(feld_r, 3.0, theme::CTL);
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+    }
+    p.text(pos2(z.right(), z.center().y), Align2::RIGHT_CENTER, dtext, theme::schrift_medium(12.0), if gedimmt { theme::T_3 } else { theme::T });
+    let fein = ui.input(|i| i.modifiers.shift);
+    if r.dragged() {
+        // 0,5 dB je 4 px, fein je 20 px; Zwischenwert merken, damit kleine Bewegungen zählen
+        let rid = zid.with("deckel-roh");
+        let mut roh: f64 = ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(kh.deckel_db);
+        if r.drag_started() {
+            roh = kh.deckel_db;
+        }
+        let d = r.drag_delta();
+        roh += ((d.x - d.y) as f64) * if fein { 0.025 } else { 0.125 };
+        roh = roh.clamp(KOPFHOERER_DECKEL_MIN_DB, KOPFHOERER_DECKEL_MAX_DB);
+        ui.ctx().data_mut(|dd| dd.insert_temp(rid, roh));
+        neu.deckel_db = deckel_begrenzen(roh);
+    }
+    let rad = widgets::mausrad(ui, &r);
+    if rad != 0.0 {
+        neu.deckel_db = deckel_begrenzen(kh.deckel_db + rad.signum() as f64 * 0.5);
+    }
+    if r.double_clicked() {
+        neu.deckel_db = KOPFHOERER_DECKEL_STANDARD_DB;
+    }
+    if neu != kh {
+        kh = neu;
+        kopfhoerer_setzen(ui.ctx(), engine, kh);
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +311,14 @@ mod tests {
         assert_eq!(lufs_text(-8.44), "−8,4");
         assert_eq!(lufs_text(-80.0), "−∞");
         assert_eq!(lufs_text(f32::NEG_INFINITY), "−∞");
+    }
+
+    #[test]
+    fn kopfhoerer_deckel() {
+        assert_eq!(Kopfhoerer::default(), Kopfhoerer { an: true, deckel_db: -12.0 });
+        assert_eq!(deckel_begrenzen(-12.3), -12.5);
+        assert_eq!(deckel_begrenzen(3.0), 0.0);
+        assert_eq!(deckel_begrenzen(-80.0), -40.0);
     }
 
     #[test]

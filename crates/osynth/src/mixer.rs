@@ -8,8 +8,14 @@
 //! * Insert: Klick öffnet das Plugin-Fenster; beim Überfahren erscheint links der
 //!   Umgehen-Knopf; Rechtsklick: Fenster, Umgehen, Entfernen. Leerer Slot: Klick öffnet das
 //!   Plugin-Suchmenü. Plugins (`PluginInfo`) lassen sich auf Slots ziehen.
-//! * Send: Regler = Pegel; leerer Send: Klick wählt den Ziel-Bus; Rechtsklick: Ziel,
-//!   vor/nach Fader, Aus, Entfernen. Vor-Fader-Sends haben einen bernsteinfarbenen Bogen.
+//! * Sends wie in Ableton (Stevens Entscheidung): je Return-Bus (`Bus.ist_return`) ein Regler
+//!   auf jeder Spur und jedem Gruppen-Bus, beschriftet mit dem Busnamen. Ein `Send` im Modell
+//!   entsteht erst, wenn der Regler bewegt wird (vorher −∞). Rechtsklick: vor/nach Fader, Aus,
+//!   Zurücksetzen. Vor-Fader-Sends haben einen bernsteinfarbenen Bogen. Bis 2 Returns zwei
+//!   Regler je Reihe wie in F, ab 3 Returns drei je Reihe, höchstens zwei Reihen; was nicht
+//!   passt, liegt hinter „+N“.
+//! * Bus als Return markieren: Rechtsklick auf den Busnamen; „+ Bus“ fragt Return- oder
+//!   Gruppen-Bus.
 //! * Ausgang: Klick öffnet die Auswahl (Master, Busse, neuer Bus). Schleifen sind gesperrt.
 //! * Name: Klick wählt aus, Doppelklick benennt um, Rechtsklick: Farbe, Umbenennen.
 //! * Spitzenwert (rechts neben dem Faderwert): Klick setzt ihn zurück.
@@ -139,18 +145,62 @@ pub fn ziel_erlaubt(kanten: &HashMap<String, Vec<String>>, k: &KanalId, ziel: &s
     }
 }
 
-/// Busse, die Ziel eines Sends sind („Returns“). Sie zeigen wie in F keine eigenen Sends.
-pub fn returns(p: &Projekt) -> HashSet<String> {
-    p.kanaele().flat_map(|(_, k)| k.sends.iter().map(|s| s.ziel.clone())).collect()
+/// Return-Busse in Mixer-Reihenfolge: (ID, Name). Jeder Kanal hat dafür einen Send-Regler;
+/// Returns selbst zeigen wie in F keine Sends.
+pub fn returns(p: &Projekt) -> Vec<(String, String)> {
+    p.busse.iter().filter(|b| b.ist_return).map(|b| (b.id.clone(), b.name.clone())).collect()
 }
 
-/// Neuen Bus anlegen („Bus 1“, „Bus 2“ …). Gibt die ID zurück.
+/// Art eines neuen Busses (Wortwahl nach Logic: Return für Hall/Delay, Gruppe zum Summieren).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BusArt {
+    Gruppe,
+    Return,
+}
+
+/// Neuen Gruppen-Bus anlegen („Bus 1“, „Bus 2“ …). Gibt die ID zurück.
 pub fn bus_anlegen(p: &mut Projekt) -> String {
-    let mut n = p.busse.len() + 1;
-    while p.busse.iter().any(|b| b.name == format!("Bus {n}")) {
+    bus_anlegen_als(p, BusArt::Gruppe)
+}
+
+/// Neuen Bus der Art `art` anlegen („Bus 1“ bzw. „Return 1“ …). Gibt die ID zurück.
+pub fn bus_anlegen_als(p: &mut Projekt, art: BusArt) -> String {
+    let wort = match art {
+        BusArt::Gruppe => "Bus",
+        BusArt::Return => "Return",
+    };
+    let mut n = p.busse.iter().filter(|b| b.ist_return == (art == BusArt::Return)).count() + 1;
+    while p.busse.iter().any(|b| b.name == format!("{wort} {n}")) {
         n += 1;
     }
-    p.bus_hinzufuegen(&format!("Bus {n}")).id.clone()
+    let b = p.bus_hinzufuegen(&format!("{wort} {n}"));
+    b.ist_return = art == BusArt::Return;
+    b.id.clone()
+}
+
+/// Bus als Return markieren oder die Markierung aufheben. Beim Aufheben verschwinden die
+/// Sends aller Kanäle auf diesen Bus (sie wären sonst unsichtbar, aber hörbar).
+pub fn return_setzen(p: &mut Projekt, bus_id: &str, an: bool) {
+    if let Some(b) = p.busse.iter_mut().find(|b| b.id == bus_id) {
+        b.ist_return = an;
+    }
+    if !an {
+        for s in p.spuren.iter_mut() {
+            s.kanal.sends.retain(|x| x.ziel != bus_id);
+        }
+        for b in p.busse.iter_mut() {
+            b.kanal.sends.retain(|x| x.ziel != bus_id);
+        }
+        p.master.sends.retain(|x| x.ziel != bus_id);
+    }
+}
+
+/// Send-Reihen im Mixer: (Spalten, Reihen, sichtbare Regler) bei `n` Returns.
+pub fn send_raster(n: usize) -> (usize, usize, usize) {
+    let spalten = if n <= 2 { 2 } else { 3 };
+    let sichtbar = n.min(2 * spalten);
+    let reihen = sichtbar.div_ceil(spalten).max(1);
+    (spalten, reihen, sichtbar)
 }
 
 /// Inhalt des Ausgang-Menüs: Master und alle erlaubten Busse. Gibt `true` bei Änderung.
@@ -196,11 +246,38 @@ pub fn kopf_info(p: &Projekt) -> String {
 }
 
 /// Rechter Teil der Kopfzeile im Reiter Mixer (F: „+ Bus“). Für die Kopfzeile von C1.
-/// Gibt die ID des neuen Busses zurück, wenn einer angelegt wurde.
+/// Klick fragt „Return-Bus“ oder „Gruppen-Bus“. Gibt die ID des neuen Busses zurück.
 pub fn kopf_rechts(ui: &mut Ui, projekt: &mut Projekt) -> Option<String> {
     let teile = [widgets::GrpTeil::icon(widgets::Icon::Plus, "Bus")];
-    let (k, _) = widgets::gruppe(ui, Id::unique("mixer-bus-neu"), &teile, true);
-    k.map(|_| bus_anlegen(projekt))
+    let (k, resp) = widgets::gruppe(ui, Id::unique("mixer-bus-neu"), &teile, true);
+    let mut neu = None;
+    if k.is_some() {
+        egui::Popup::toggle_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+    }
+    egui::Popup::from_response(&resp)
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .open_memory(None)
+        .align(egui::RectAlign::BOTTOM_END)
+        .show(|ui| {
+            if let Some(art) = bus_art_menue(ui) {
+                neu = Some(bus_anlegen_als(projekt, art));
+                ui.close();
+            }
+        });
+    neu
+}
+
+/// Menüeinträge „Return-Bus“ / „Gruppen-Bus“.
+fn bus_art_menue(ui: &mut Ui) -> Option<BusArt> {
+    let mut art = None;
+    if ui.button("Return-Bus").on_hover_text("Für Hall, Delay …: jeder Kanal bekommt einen Send-Regler").clicked() {
+        art = Some(BusArt::Return);
+    }
+    if ui.button("Gruppen-Bus").on_hover_text("Kanäle zusammenfassen: über den Ausgang eines Kanals wählen").clicked() {
+        art = Some(BusArt::Gruppe);
+    }
+    art
 }
 
 // ---------------------------------------------------------------------------
@@ -218,14 +295,17 @@ const FELD_MIN_B: f32 = 250.0;
 enum Aktion {
     Auswahl(KanalId),
     NeuerBusAlsAusgang(KanalId),
-    NeuerBusAlsSend(KanalId),
+    ReturnSetzen(String, bool),
 }
 
 /// Was alle Kanalzüge eines Bildes teilen.
 struct Umfeld<'a> {
     busse: &'a [(String, String)],
     kanten: &'a HashMap<String, Vec<String>>,
-    returns: &'a HashSet<String>,
+    /// Return-Busse (ID, Name)
+    returns: &'a [(String, String)],
+    /// Höhe des Send-Bereichs (für alle Kanalzüge gleich, damit die Fader fluchten)
+    sends_h: f32,
     status: &'a Status,
     engine: &'a Engine,
 }
@@ -241,12 +321,16 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
     let gesamt = ui.available_rect_before_wrap();
     let hinter = ui.allocate_rect(gesamt, Sense::click());
     ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
+    let mut neue_art = None;
     hinter.context_menu(|ui| {
-        if ui.button("Bus hinzufügen").clicked() {
-            bus_anlegen(projekt);
+        if let Some(art) = bus_art_menue(ui) {
+            neue_art = Some(art);
             ui.close();
         }
     });
+    if let Some(art) = neue_art {
+        bus_anlegen_als(projekt, art);
+    }
 
     let n = projekt.spuren.len() + projekt.busse.len();
     let zuege_b = n as f32 * ZUG_B;
@@ -260,7 +344,9 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
     let busse: Vec<(String, String)> = projekt.busse.iter().map(|b| (b.id.clone(), b.name.clone())).collect();
     let kanten = bus_kanten(projekt);
     let rets = returns(projekt);
-    let umfeld = Umfeld { busse: &busse, kanten: &kanten, returns: &rets, status, engine };
+    let (_, reihen, _) = send_raster(rets.len());
+    let sends_h = reihen as f32 * 42.0 + (reihen - 1) as f32 * 5.0;
+    let umfeld = Umfeld { busse: &busse, kanten: &kanten, returns: &rets, sends_h, status, engine };
     let mut aktionen: Vec<Aktion> = Vec::new();
 
     // Mausrad senkrecht über den Kanalzügen scrollt waagerecht (wie in Logic)
@@ -289,7 +375,8 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 }
                 let k = KanalId::Spur(spur.id.clone());
                 let sel = k.ist_ausgewaehlt(auswahl);
-                kanalzug(ui, r, ZugArt::Spur, k, &mut spur.kanal, &mut spur.name, &mut spur.farbe, sel, &umfeld, &mut aktionen);
+                let mithoeren = (spur.art == osynth_modell::SpurArt::Audio).then_some(&mut spur.mithoeren);
+                kanalzug(ui, r, ZugArt::Spur, k, &mut spur.kanal, &mut spur.name, &mut spur.farbe, mithoeren, sel, &umfeld, &mut aktionen);
             }
             for bus in projekt.busse.iter_mut() {
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
@@ -299,7 +386,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 }
                 let k = KanalId::Bus(bus.id.clone());
                 let sel = k.ist_ausgewaehlt(auswahl);
-                kanalzug(ui, r, ZugArt::Bus, k, &mut bus.kanal, &mut bus.name, &mut bus.farbe, sel, &umfeld, &mut aktionen);
+                kanalzug(ui, r, ZugArt::Bus, k, &mut bus.kanal, &mut bus.name, &mut bus.farbe, None, sel, &umfeld, &mut aktionen);
             }
         });
 
@@ -314,6 +401,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         &mut projekt.master,
         &mut master_name,
         &mut master_farbe,
+        None,
         sel,
         &umfeld,
         &mut aktionen,
@@ -325,7 +413,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         let b = ((innen.width() - 6.0) / 2.0).min(FELD_MAX_B);
         let l = Rect::from_min_size(innen.min, vec2(b, innen.height()));
         let s = Rect::from_min_size(pos2(l.right() + 6.0, innen.top()), vec2(b, innen.height()));
-        lautheit::lautheit(ui, l, status);
+        lautheit::lautheit(ui, l, status, engine);
         lautheit::ausgangsschutz(ui, s, status, engine);
     }
 
@@ -338,21 +426,13 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     kanal.ausgang = Ausgang::Bus(id);
                 }
             }
-            Aktion::NeuerBusAlsSend(k) => {
-                let id = bus_anlegen(projekt);
-                if let Some(kanal) = kanal_mut(projekt, &k) {
-                    kanal.sends.push(neuer_send(id));
-                }
-            }
+            Aktion::ReturnSetzen(id, an) => return_setzen(projekt, &id, an),
         }
     }
 }
 
-/// Pegel eines neuen Sends (Logic-Vorgabe wäre 0 dB; hier vorsichtiger −12 dB).
-pub const SEND_START_DB: f64 = -12.0;
-
-fn neuer_send(ziel: String) -> Send {
-    Send { id: osynth_modell::neue_id("send"), ziel, pegel_db: SEND_START_DB, vor_fader: false, aus: false }
+fn neuer_send(ziel: String, pegel_db: f64) -> Send {
+    Send { id: osynth_modell::neue_id("send"), ziel, pegel_db, vor_fader: false, aus: false }
 }
 
 /// Kurzname für Send-Regler: erstes Wort des Busnamens („Hall Return“ → „Hall“).
@@ -369,6 +449,7 @@ fn kanalzug(
     kanal: &mut Kanal,
     name: &mut String,
     farbe: &mut u8,
+    mithoeren: Option<&mut bool>,
     ausgewaehlt: bool,
     u: &Umfeld,
     aktionen: &mut Vec<Aktion>,
@@ -402,15 +483,46 @@ fn kanalzug(
         y += 19.0 + 5.0;
     }
 
-    // --- Sends (Master und Returns ohne, wie in F)
-    let sends_zeigen = art != ZugArt::Master && !(art == ZugArt::Bus && u.returns.contains(k.pegel_id()));
-    if sends_zeigen {
-        for j in 0..2 {
-            let cx = if j == 0 { l + 3.0 + 14.0 } else { rr - 3.0 - 14.0 };
-            send_regler(ui, pos2(cx, y + 1.0 + 14.0), id.with(("send", j)), j, &k, kanal, u, aktionen);
+    // --- Sends: je Return ein Regler (Master und Returns selbst ohne, wie in F)
+    let ist_return = art == ZugArt::Bus && u.returns.iter().any(|(r, _)| r == k.pegel_id());
+    if art != ZugArt::Master && !ist_return && !u.returns.is_empty() {
+        let (spalten, _, sichtbar) = send_raster(u.returns.len());
+        let mehr = u.returns.len() > sichtbar;
+        for j in 0..sichtbar {
+            let cx = match (spalten, j % spalten) {
+                (2, 0) => l + 3.0 + 14.0,
+                (2, _) => rr - 3.0 - 14.0,
+                (_, 0) => l + 14.0,
+                (_, 1) => (l + rr) / 2.0,
+                _ => rr - 14.0,
+            };
+            let cy = y + 1.0 + 14.0 + (j / spalten) as f32 * 47.0;
+            let mitte = pos2(cx, cy);
+            if mehr && j + 1 == sichtbar {
+                // letzter Platz: die übrigen Returns im Menü
+                let rest = &u.returns[sichtbar - 1..];
+                let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
+                let farbe = if resp.hovered() { theme::T_HI } else { theme::T_2 };
+                p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), 3.0, theme::CTL);
+                p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(11.0), farbe);
+                p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(10.0), theme::T_3);
+                egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(4.0 * 44.0);
+                        for (n, r) in rest.iter().enumerate() {
+                            let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
+                            let m = pos2(zelle.center().x, zelle.top() + 15.0);
+                            send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
+                        }
+                    });
+                });
+            } else {
+                let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
+                send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+            }
         }
     }
-    y += 42.0 + 5.0;
+    y += u.sends_h + 5.0;
 
     // --- Ausgang
     let aus_rect = zeile(y, 19.0);
@@ -474,15 +586,21 @@ fn kanalzug(
         widgets::fader_zone(ui, fz, id.with("fader"), &mut kanal.lautstaerke_db, ausgewaehlt, &pegel);
     }
 
-    // --- M / S
+    // --- M / S (Audiospuren: M / S / I)
     let ms_y = rect.bottom() - name_h - 5.0 - ms_h;
-    let m_r = Rect::from_min_size(pos2(l, ms_y), vec2(hb, ms_h));
-    let s_r = Rect::from_min_size(pos2(l + hb + 3.0, ms_y), vec2(hb, ms_h));
-    if widgets::schalter(ui, m_r, id.with("m"), Schalter::Stumm, kanal.stumm).clicked() {
+    let n_knoepfe = if mithoeren.is_some() { 3.0 } else { 2.0 };
+    let kb = (breite - 3.0 * (n_knoepfe - 1.0)) / n_knoepfe;
+    let kr = |i: f32| Rect::from_min_size(pos2(l + i * (kb + 3.0), ms_y), vec2(kb, ms_h));
+    if widgets::schalter(ui, kr(0.0), id.with("m"), Schalter::Stumm, kanal.stumm).clicked() {
         kanal.stumm = !kanal.stumm;
     }
-    if widgets::schalter(ui, s_r, id.with("s"), Schalter::Solo, kanal.solo).clicked() {
+    if widgets::schalter(ui, kr(1.0), id.with("s"), Schalter::Solo, kanal.solo).clicked() {
         kanal.solo = !kanal.solo;
+    }
+    if let Some(i) = mithoeren
+        && widgets::schalter(ui, kr(2.0), id.with("i"), Schalter::Mithoeren, *i).on_hover_text("Eingang mithören").clicked()
+    {
+        *i = !*i;
     }
 
     // --- Name in Spurfarbe
@@ -515,6 +633,18 @@ fn kanalzug(
             if ui.button("Umbenennen").clicked() {
                 widgets::umbenennen_starten(ui.ctx(), name_id, name);
                 ui.close();
+            }
+            if art == ZugArt::Bus {
+                ui.separator();
+                let mut r = ist_return;
+                if ui
+                    .checkbox(&mut r, "Return-Bus")
+                    .on_hover_text("Jeder Kanal bekommt einen Send-Regler für diesen Bus")
+                    .changed()
+                {
+                    aktionen.push(Aktion::ReturnSetzen(k.pegel_id().to_string(), r));
+                    ui.close();
+                }
             }
         });
     } else if ui.interact(name_r, name_id.with("klick"), Sense::click()).clicked() {
@@ -596,7 +726,15 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
             }
         }
         let mut entfernen = false;
+        let fehler = matches!(zustand, Some(osynth_engine::PluginZustand::Fehler(_)));
         resp.context_menu(|ui| {
+            if fehler {
+                if ui.button("Neu starten").clicked() {
+                    geraete::neu_starten(u.engine, &kanal.geraete[i].id);
+                    ui.close();
+                }
+                ui.separator();
+            }
             if ui.button("Fenster öffnen").clicked() {
                 geraete::fenster_oeffnen(u.engine, ui.ctx(), &kanal.geraete[i].id);
                 ui.close();
@@ -633,71 +771,70 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
     }
 }
 
+/// Send-Regler für einen Return-Bus. Ohne `Send` im Modell steht er auf −∞; beim ersten
+/// Bewegen entsteht der Eintrag.
 #[allow(clippy::too_many_arguments)]
-fn send_regler(ui: &mut Ui, mitte: egui::Pos2, id: Id, j: usize, k: &KanalId, kanal: &mut Kanal, u: &Umfeld, aktionen: &mut Vec<Aktion>) {
+fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(String, String), k: &KanalId, kanal: &mut Kanal, u: &Umfeld) {
     let p = ui.painter().clone();
-    let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(40.0, 42.0));
+    let (ret_id, ret_name) = (ret.0.as_str(), ret.1.as_str());
     let label_pos = pos2(mitte.x, mitte.y + 14.0 + 7.0);
     let mut stil = ReglerStil::mixer(false);
-    if j < kanal.sends.len() {
-        let send = &mut kanal.sends[j];
-        stil.gedimmt = send.aus;
-        if send.vor_fader {
-            stil.wert_farbe = theme::AMBER;
-        }
-        let mut v = widgets::db_zu_weg(send.pegel_db) as f64;
-        let standard = widgets::db_zu_weg(0.0) as f64;
-        let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, standard, &stil);
-        if resp.changed() {
-            send.pegel_db = widgets::db_runden(widgets::weg_zu_db(v as f32));
-        }
-        let ziel_name = u.busse.iter().find(|(i, _)| *i == send.ziel).map(|(_, n)| n.as_str()).unwrap_or("?");
-        p.text(label_pos, Align2::CENTER_CENTER, send_name(ziel_name), theme::schrift(10.0), theme::T_3);
-        let resp = resp.on_hover_text(format!("{} → {}{}", widgets::db_text(send.pegel_db), ziel_name, if send.vor_fader { " (vor Fader)" } else { "" }));
-        let mut entfernen = false;
-        resp.context_menu(|ui| {
-            ui.label(egui::RichText::new("Ziel").font(theme::schrift_semibold(12.0)).color(theme::T_2));
-            for (bid, bname) in u.busse {
-                let ok = ziel_erlaubt(u.kanten, k, bid);
-                if ui.add_enabled(ok, egui::Button::selectable(send.ziel == *bid, bname)).clicked() {
-                    send.ziel = bid.clone();
-                    ui.close();
-                }
-            }
-            ui.separator();
-            ui.checkbox(&mut send.vor_fader, "Vor dem Fader");
-            ui.checkbox(&mut send.aus, "Aus");
-            ui.separator();
-            if ui.button("Send entfernen").clicked() {
-                entfernen = true;
-                ui.close();
-            }
-        });
-        if entfernen {
-            kanal.sends.remove(j);
-        }
-    } else {
-        // leerer Send: gedimmter Regler, Klick wählt das Ziel
-        let resp = ui.interact(flaeche, id, Sense::click());
+    let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
+    let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
+    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(10.0), theme::T_3);
+    if !erlaubt {
         stil.gedimmt = true;
         widgets::regler_zeichnen(&p, mitte, 0.0, &stil);
-        let farbe = if resp.hovered() { theme::T_2 } else { theme::T_3 };
-        p.text(label_pos, Align2::CENTER_CENTER, "Send", theme::schrift(10.0), farbe);
-        egui::Popup::menu(&resp).show(|ui| {
-            ui.label(egui::RichText::new("Send auf").font(theme::schrift_semibold(12.0)).color(theme::T_2));
-            for (bid, bname) in u.busse {
-                let ok = ziel_erlaubt(u.kanten, k, bid) && !kanal.sends.iter().any(|s| &s.ziel == bid);
-                if ui.add_enabled(ok, egui::Button::new(bname)).clicked() {
-                    kanal.sends.push(neuer_send(bid.clone()));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button("Neuer Bus").clicked() {
-                aktionen.push(Aktion::NeuerBusAlsSend(k.clone()));
-                ui.close();
-            }
-        });
+        ui.interact(flaeche, id, Sense::hover()).on_hover_text(format!("{ret_name}: würde eine Schleife bilden"));
+        return;
+    }
+    if let Some(s) = idx.map(|i| &kanal.sends[i]) {
+        stil.gedimmt = s.aus;
+        if s.vor_fader {
+            stil.wert_farbe = theme::AMBER;
+        }
+    }
+    let alt_db = idx.map(|i| kanal.sends[i].pegel_db).unwrap_or(widgets::STILLE_DB);
+    let mut v = widgets::db_zu_weg(alt_db) as f64;
+    // Doppelklick/Strg-Klick: zurück auf −∞ (wie Ableton)
+    let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, 0.0, &stil);
+    if resp.changed() {
+        let db = widgets::db_runden(widgets::weg_zu_db(v as f32));
+        match idx {
+            Some(i) => kanal.sends[i].pegel_db = db,
+            None => kanal.sends.push(neuer_send(ret_id.to_string(), db)),
+        }
+    }
+    let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
+    let jetzt = idx.map(|i| &kanal.sends[i]);
+    let text = match jetzt {
+        Some(s) => format!("{ret_name}: {}{}{}", widgets::db_text(s.pegel_db), if s.vor_fader { ", vor dem Fader" } else { "" }, if s.aus { ", aus" } else { "" }),
+        None => format!("{ret_name}: −∞ dB"),
+    };
+    let resp = resp.on_hover_text(text);
+    let mut entfernen = false;
+    resp.context_menu(|ui| {
+        ui.label(egui::RichText::new(ret_name).font(theme::schrift_semibold(12.0)).color(theme::T_2));
+        // Eintrag erst anlegen, wenn wirklich etwas umgestellt wird
+        let (mut vor, mut aus) = idx.map(|i| (kanal.sends[i].vor_fader, kanal.sends[i].aus)).unwrap_or((false, false));
+        let a = ui.checkbox(&mut vor, "Vor dem Fader").changed();
+        let b = ui.checkbox(&mut aus, "Aus").changed();
+        if a || b {
+            let i = idx.unwrap_or_else(|| {
+                kanal.sends.push(neuer_send(ret_id.to_string(), widgets::STILLE_DB));
+                kanal.sends.len() - 1
+            });
+            kanal.sends[i].vor_fader = vor;
+            kanal.sends[i].aus = aus;
+        }
+        ui.separator();
+        if ui.button("Zurücksetzen (−∞)").clicked() {
+            entfernen = true;
+            ui.close();
+        }
+    });
+    if entfernen {
+        kanal.sends.retain(|s| s.ziel != ret_id);
     }
 }
 
@@ -714,7 +851,7 @@ mod tests {
         let c = p.bus_hinzufuegen("C").id.clone();
         // A → B → C
         p.busse[0].kanal.ausgang = Ausgang::Bus(b.clone());
-        p.busse[1].kanal.sends.push(neuer_send(c.clone()));
+        p.busse[1].kanal.sends.push(neuer_send(c.clone(), -12.0));
         let kanten = bus_kanten(&p);
         assert!(erreicht(&kanten, &a, &c));
         assert!(!erreicht(&kanten, &c, &a));
@@ -746,6 +883,39 @@ mod tests {
         kanal_mut(&mut p, &KanalId::Spur(s.clone())).unwrap().lautstaerke_db = -3.0;
         assert_eq!(kanal(&p, &KanalId::Spur(s)).unwrap().lautstaerke_db, -3.0);
         assert_eq!(KanalId::Master.pegel_id(), "master");
+    }
+
+    #[test]
+    fn return_busse() {
+        let mut p = Projekt::neu("T", 120.0);
+        let g = bus_anlegen_als(&mut p, BusArt::Gruppe);
+        let h = bus_anlegen_als(&mut p, BusArt::Return);
+        let d = bus_anlegen_als(&mut p, BusArt::Return);
+        assert_eq!(p.bus(&g).unwrap().name, "Bus 1");
+        assert_eq!(p.bus(&h).unwrap().name, "Return 1");
+        assert_eq!(p.bus(&d).unwrap().name, "Return 2");
+        assert_eq!(returns(&p).iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(), [h.clone(), d.clone()]);
+        let s = p.spur_hinzufuegen("Pad", SpurArt::Midi);
+        s.kanal.sends.push(neuer_send(h.clone(), -6.0));
+        s.kanal.sends.push(neuer_send(d.clone(), -9.0));
+        // Markierung aufheben: Sends auf den Bus verschwinden, andere bleiben
+        return_setzen(&mut p, &h, false);
+        assert!(!p.bus(&h).unwrap().ist_return);
+        assert_eq!(p.spuren[0].kanal.sends.len(), 1);
+        assert_eq!(p.spuren[0].kanal.sends[0].ziel, d);
+        return_setzen(&mut p, &g, true);
+        assert_eq!(returns(&p).len(), 2);
+    }
+
+    #[test]
+    fn send_raster_wie_f() {
+        // (Spalten, Reihen, sichtbare Regler)
+        assert_eq!(send_raster(0), (2, 1, 0));
+        assert_eq!(send_raster(2), (2, 1, 2));
+        assert_eq!(send_raster(3), (3, 1, 3));
+        assert_eq!(send_raster(5), (3, 2, 5));
+        assert_eq!(send_raster(6), (3, 2, 6));
+        assert_eq!(send_raster(9), (3, 2, 6));
     }
 
     #[test]
