@@ -15,6 +15,8 @@ pub(crate) struct Gerendert {
     pub r: Vec<f32>,
     /// Original war mono (für das Pan-Gesetz)
     pub mono: bool,
+    /// Zeitfaktor, mit dem gerendert wurde (für den Versatz)
+    pub zeitfaktor: f64,
 }
 
 #[derive(Debug)]
@@ -73,7 +75,8 @@ impl ClipListe {
             match &c.inhalt {
                 ClipInhalt::Audio(a) => {
                     let daten = holen(a);
-                    let zf = a.zeitfaktor(tempo);
+                    // Versatz passend zur Fassung, die wirklich spielt (bei Tempowechsel vorerst die alte)
+                    let zf = daten.as_ref().map(|d| d.zeitfaktor).unwrap_or_else(|| a.zeitfaktor(tempo));
                     let versatz = (a.versatz_s.max(0.0) * zf * abtastrate as f64).round() as usize;
                     liste.audio.push(RtAudioClip {
                         start: c.position,

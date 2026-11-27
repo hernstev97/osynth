@@ -323,7 +323,7 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
                 let mono = roh.kanaele.len() == 1;
                 let l = umrechnen(&roh.kanaele[0], roh.rate, k.rate);
                 let r = if mono { l.clone() } else { umrechnen(&roh.kanaele[1], roh.rate, k.rate) };
-                let b = Arc::new(Gerendert { l, r, mono });
+                let b = Arc::new(Gerendert { l, r, mono, zeitfaktor: 1.0 });
                 let mut d = dek.lock().unwrap();
                 // nur wenige dekodierte Originale behalten
                 if d.len() > 16 {
@@ -343,7 +343,7 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
         abbrechen.load(Ordering::Relaxed)
     })?;
     let [l, r] = aus;
-    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono })))
+    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono, zeitfaktor: k.zeitfaktor() })))
 }
 
 /// Cache der gerenderten Samples (Steuerungs-Seite).
@@ -354,6 +354,9 @@ pub(crate) struct Samples {
     pub fehler: HashMap<RenderSchluessel, String>,
     pfade: HashMap<Inhalt, PathBuf>,
     mono: HashMap<Inhalt, bool>,
+    /// zuletzt fertig gerenderte Fassungen je Sample (neueste zuerst): spielen weiter,
+    /// solange eine neue Fassung (anderes Tempo, andere Tonhöhe) noch rendert
+    letzte: HashMap<Inhalt, Vec<RenderSchluessel>>,
     werkstatt: Werkstatt,
 }
 
@@ -367,6 +370,7 @@ impl Samples {
             fehler: HashMap::new(),
             pfade: HashMap::new(),
             mono: HashMap::new(),
+            letzte: HashMap::new(),
             werkstatt: Werkstatt::neu(n.max(1)),
         }
     }
@@ -381,14 +385,24 @@ impl Samples {
         if let Some(g) = self.gerendert.get(&k) {
             return Some(g.clone());
         }
-        if self.laufend.contains_key(&k) || self.fehler.contains_key(&k) {
-            return None;
+        if !self.laufend.contains_key(&k) && !self.fehler.contains_key(&k) {
+            if let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() {
+                let abbrechen = Arc::new(AtomicBool::new(false));
+                self.laufend.insert(k.clone(), abbrechen.clone());
+                self.werkstatt.auftrag(Auftrag { schluessel: k.clone(), pfad, abbrechen });
+            }
         }
-        let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() else { return None };
-        let abbrechen = Arc::new(AtomicBool::new(false));
-        self.laufend.insert(k.clone(), abbrechen.clone());
-        self.werkstatt.auftrag(Auftrag { schluessel: k, pfad, abbrechen });
-        None
+        self.ersatz(&k)
+    }
+
+    /// Vorige Fassung desselben Samples, bevorzugt mit gleicher Tonhöhe und gleichem Modus.
+    fn ersatz(&self, k: &RenderSchluessel) -> Option<Arc<Gerendert>> {
+        let v = self.letzte.get(&k.inhalt)?;
+        let passend = v.iter().find(|x| x.halbtoene == k.halbtoene && x.modus == k.modus && x.rate == k.rate);
+        passend
+            .or_else(|| v.iter().find(|x| x.rate == k.rate))
+            .and_then(|x| self.gerendert.get(x))
+            .cloned()
     }
 
     pub fn mono(&self, inhalt: &Inhalt) -> Option<bool> {
@@ -406,6 +420,10 @@ impl Samples {
                 Ok(d) => {
                     self.mono.insert(e.schluessel.inhalt.clone(), d.mono);
                     self.gerendert.insert(e.schluessel.clone(), d);
+                    let v = self.letzte.entry(e.schluessel.inhalt.clone()).or_default();
+                    v.retain(|x| x != &e.schluessel);
+                    v.insert(0, e.schluessel.clone());
+                    v.truncate(4);
                     neu.push((e.schluessel, None));
                 }
                 Err(f) => {
@@ -426,8 +444,12 @@ impl Samples {
             }
             behalten
         });
+        // Ersatzfassungen der gebrauchten Samples bleiben, bis die neue fertig ist
+        let inhalte: HashSet<&Inhalt> = gebraucht.iter().map(|k| &k.inhalt).collect();
+        self.letzte.retain(|i, _| inhalte.contains(i));
+        let ersatz: HashSet<RenderSchluessel> = self.letzte.values().flat_map(|v| v.iter().cloned()).collect();
         if self.gerendert.len() > gebraucht.len() + 8 {
-            self.gerendert.retain(|k, _| gebraucht.contains(k));
+            self.gerendert.retain(|k, _| gebraucht.contains(k) || ersatz.contains(k));
         }
         self.fehler.retain(|k, _| gebraucht.contains(k));
     }

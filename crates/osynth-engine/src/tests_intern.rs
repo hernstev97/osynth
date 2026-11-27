@@ -162,7 +162,7 @@ fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
         audio: vec![RtAudioClip {
             start: 0.0,
             ende: 1000.0,
-            daten: Some(Arc::new(Gerendert { l, r, mono: false })),
+            daten: Some(Arc::new(Gerendert { l, r, mono: false, zeitfaktor: 1.0 })),
             versatz: 0,
             wiederholen: false,
             pegel: 1.0,

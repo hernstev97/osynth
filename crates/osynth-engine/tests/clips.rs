@@ -254,3 +254,33 @@ fn kantenblende_2ms() {
     );
     assert!((l[24000 + 3000] - roh[0][3000] * 0.5).abs() < 1e-6, "{} {}", l[24000 + 3000], roh[0][3000] * 0.5);
 }
+
+#[test]
+fn tempowechsel_ohne_loch() {
+    let d = ordner("tempo-loch");
+    let n = SR as usize * 4;
+    let sinus: Vec<f32> = (0..n).map(|i| (std::f64::consts::TAU * 330.0 * i as f64 / SR as f64).sin() as f32 * 0.3).collect();
+    let s = wav(&d, "ton.wav", &[sinus.clone(), sinus], SR);
+    let mut p = Projekt::neu("Tempo", 120.0);
+    let t = p.spur_hinzufuegen("T", SpurArt::Audio);
+    let mut a = AudioClip::neu(s);
+    a.quell_tempo = Some(120.0);
+    a.modus = StretchModus::Tonal;
+    a.wiederholen = true;
+    t.clip_hinzufuegen("Loop", 0.0, 64.0, ClipInhalt::Audio(a));
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    ps.rendern(4800, 256);
+    // Tempo ändern: neue Fassung rendert im Hintergrund, die alte spielt ohne Loch weiter
+    for tempo in [100.0, 90.0, 130.0] {
+        p.tempo = tempo;
+        ps.projekt(&p);
+        for b in 0..40 {
+            let [l, _] = ps.rendern(256, 256);
+            let rms = (l.iter().map(|x| x * x).sum::<f32>() / 256.0).sqrt();
+            assert!(rms > 0.1, "Tempo {tempo}, Block {b}: RMS {rms}");
+            ps.pflegen();
+        }
+        ps.warten(std::time::Duration::from_secs(30)).unwrap();
+    }
+}
