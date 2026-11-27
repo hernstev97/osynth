@@ -90,35 +90,9 @@ pub struct App {
     gemeldete_spur: Option<Option<String>>,
     /// Nachfrage nach dem ersten Import: (Tempo, Dateiname)
     tempo_frage: Option<(f64, String)>,
-}
-
-fn konfig_ordner() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config")).join("osynth")
-}
-
-fn zuletzt_laden() -> Vec<PathBuf> {
-    std::fs::read_to_string(konfig_ordner().join("zuletzt.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<PathBuf>>(&t).ok())
-        .unwrap_or_default()
-}
-
-fn zuletzt_sichern(z: &[PathBuf]) {
-    let o = konfig_ordner();
-    if std::fs::create_dir_all(&o).is_ok() {
-        let _ = std::fs::write(o.join("zuletzt.json"), serde_json::to_string_pretty(z).unwrap_or_default());
-    }
-}
-
-/// Ordner für neue Projekte: ~/Musik/OSYNTH (bzw. ~/Music), „Unbenannt“, „Unbenannt 2“ …
-fn neuer_projektordner() -> PathBuf {
-    let heim = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()));
-    let musik = ["Musik", "Music"].iter().map(|m| heim.join(m)).find(|p| p.is_dir()).unwrap_or(heim);
-    let basis = musik.join("OSYNTH");
-    (1..)
-        .map(|n| if n == 1 { basis.join("Unbenannt") } else { basis.join(format!("Unbenannt {n}")) })
-        .find(|p| !p.exists())
-        .unwrap()
+    /// Projekt ließ sich nicht öffnen (z. B. gesperrt): Ordner, Grund
+    oeffnen_fehler: Option<(PathBuf, String)>,
+    autosicherung_fehler: bool,
 }
 
 fn demo_ordner() -> PathBuf {
@@ -128,9 +102,10 @@ fn demo_ordner() -> PathBuf {
 impl App {
     pub fn neu(cc: &eframe::CreationContext, start: Start) -> App {
         theme::einrichten(&cc.egui_ctx);
-        let zuletzt = zuletzt_laden();
+        let zuletzt = crate::sitzung::zuletzt();
         let mut meldungen = Vec::new();
         let mut demo = false;
+        let mut oeffnen_fehler: Option<(PathBuf, String)> = None;
         let start_art = match &start {
             Start::Normal => 0,
             Start::Demo(_) => 1,
@@ -155,16 +130,25 @@ impl App {
                 si.projekt = crate::demo::vervielfachen(&si.projekt, n, c);
                 si
             }
-            Start::Normal => zuletzt
-                .iter()
-                .find_map(|z| Sitzung::oeffnen(z).ok())
-                .unwrap_or_else(|| {
-                    let o = neuer_projektordner();
-                    Sitzung::neu(&o, "Unbenannt").unwrap_or_else(|e| {
-                        meldungen.push(Meldung { text: e, fehler: true, seit: Instant::now() });
-                        Sitzung::neu(&std::env::temp_dir().join("osynth-unbenannt"), "Unbenannt").expect("Sitzung")
-                    })
-                }),
+            Start::Normal => {
+                // letzte Sitzung; ist sie gesperrt oder kaputt, sagen wir es und legen neu an
+                let letzte = zuletzt.first().map(|z| (z.clone(), Sitzung::oeffnen(z)));
+                match letzte {
+                    Some((_, Ok(s))) => s,
+                    andere => {
+                        if let Some((z, Err(e))) = andere {
+                            oeffnen_fehler = Some((z, e));
+                        }
+                        let o = crate::sitzung::neuer_projektordner("Unbenannt");
+                        let s = Sitzung::neu(&o, "Unbenannt").unwrap_or_else(|e| {
+                            meldungen.push(Meldung { text: e, fehler: true, seit: Instant::now() });
+                            Sitzung::neu(&crate::sitzung::neuer_projektordner_in(&std::env::temp_dir(), "OSYNTH Unbenannt"), "Unbenannt").expect("Sitzung")
+                        });
+                        let _ = crate::sitzung::zuletzt_merken(s.ordner());
+                        s
+                    }
+                }
+            }
         };
         // Demo: Ohren schützen – nicht verbinden, leise
         let konfig = if demo { Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() } } else { Konfig::default() };
@@ -236,8 +220,11 @@ impl App {
             sichern_wartet: None,
             gemeldete_spur: None,
             tempo_frage: None,
+            oeffnen_fehler,
+            autosicherung_fehler: false,
         };
         let mut app = app;
+        app.zuletzt = crate::sitzung::zuletzt();
         app.vorschau(vorschau.as_deref());
         if matches!(start_art, 2) && let Some(e) = &app.engine {
             e.projekt(&app.sitzung.projekt);
@@ -395,7 +382,11 @@ impl App {
     fn projekt_wechseln(&mut self, s: Result<Sitzung, String>, ordner: Option<PathBuf>) {
         let neu = match s {
             Ok(s) => s,
-            Err(e) => return self.melden(e, true),
+            Err(e) => {
+                // klar sagen, warum (gesperrt, beschädigt, neueres Format)
+                self.oeffnen_fehler = Some((ordner.unwrap_or_default(), e));
+                return;
+            }
         };
         // ungesicherte Änderungen als Version behalten, nichts geht verloren
         if !self.demo && self.sitzung.ungespeichert() {
@@ -418,12 +409,11 @@ impl App {
             Some(e) => e.samples_setzen(self.sitzung.sample_quelle()),
             None => self.engine_starten(),
         }
-        if let Some(o) = ordner {
-            self.zuletzt.retain(|z| z != &o);
-            self.zuletzt.insert(0, o);
-            self.zuletzt.truncate(10);
-            zuletzt_sichern(&self.zuletzt);
+        let _ = ordner;
+        if let Err(e) = crate::sitzung::zuletzt_merken(self.sitzung.ordner()) {
+            self.melden(format!("„Zuletzt“: {e}"), true);
         }
+        self.zuletzt = crate::sitzung::zuletzt();
     }
 
     fn engine_starten(&mut self) {
@@ -506,13 +496,11 @@ impl App {
                 }
             };
             ziel = Some(si);
-            let mut a = AudioClip::neu(info.sample.clone());
-            if vorschlag {
-                a.quell_tempo = info.tempo_vorschlag;
-                a.modus = info.modus_vorschlag;
-            }
+            // Entscheidung 22: mit Tempo-Vorschlag folgt der Clip dem Projekttempo im
+            // vorgeschlagenen Modus; das Projekttempo ändert sich nur nach der Nachfrage
+            let mut a = if vorschlag { info.audioclip() } else { AudioClip::neu(info.sample.clone()) };
             a.folgt_tempo = a.quell_tempo.is_some();
-            let laenge = b::audio_laenge(&a, info.dauer_s, p.tempo);
+            let laenge = if vorschlag { info.laenge_schlaege(p.tempo) } else { b::audio_laenge(&a, info.dauer_s, p.tempo) };
             let id = p.spuren[si].clip_hinzufuegen(&name, pos, laenge, ClipInhalt::Audio(a)).id.clone();
             self.auswahl.clips = vec![id];
             self.auswahl.spur = Some(p.spuren[si].id.clone());
@@ -590,7 +578,7 @@ impl App {
                 }
             }
             Aktion::NeuesProjekt => {
-                let start = neuer_projektordner();
+                let start = crate::sitzung::neuer_projektordner("Unbenannt");
                 self.dialog_starten(
                     move || {
                         let mut d = rfd::FileDialog::new().set_title("Neues Projekt").set_file_name(start.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
@@ -669,6 +657,10 @@ impl App {
     // -------------------------------------------------------------------------------------
 
     fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
+        // offener Dialog: keine Kürzel (Leertaste soll dort nicht abspielen)
+        if self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
+            return;
+        }
         for t in tasten::abholen(ctx) {
             let st = &self.status;
             let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
@@ -883,6 +875,76 @@ impl App {
         }
     }
 
+    /// Stevens Entscheidung 20: „Ungesicherte Änderungen von heute 21:14 wiederherstellen?“
+    fn wiederherstellen_frage(&mut self, ctx: &egui::Context) {
+        let Some(w) = self.sitzung.wiederherstellbar() else { return };
+        let mut antwort = None;
+        egui::Modal::new(Id::unique("wiederherstellen-frage"))
+            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18)))
+            .backdrop_color(egui::Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                ui.label(egui::RichText::new(format!("Ungesicherte Änderungen von {} wiederherstellen?", w.zeit)).font(theme::schrift_semibold(15.0)).color(theme::T_HI));
+                ui.label(egui::RichText::new("OSYNTH wurde beendet, ohne diese Änderungen als Version zu sichern.").font(theme::schrift(12.5)).color(theme::T_2));
+                for a in w.aenderungen.iter().take(6) {
+                    ui.label(egui::RichText::new(format!("· {a}")).font(theme::schrift(12.5)).color(theme::T));
+                }
+                if w.aenderungen.len() > 6 {
+                    ui.label(egui::RichText::new(format!("… und {} weitere", w.aenderungen.len() - 6)).font(theme::schrift(12.5)).color(theme::T_3));
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 250.0).max(0.0));
+                    if malen::knopf(ui, "Letzte Version", false).clicked() {
+                        antwort = Some(false);
+                    }
+                    if malen::knopf(ui, "Wiederherstellen", true).clicked() {
+                        antwort = Some(true);
+                    }
+                });
+            });
+        match antwort {
+            Some(true) => {
+                self.sitzung.autosicherung_uebernehmen();
+                self.verlauf.zuruecksetzen(&self.sitzung.projekt);
+            }
+            Some(false) => {
+                if let Err(e) = self.sitzung.autosicherung_verwerfen() {
+                    self.melden(e, true);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Projekt ließ sich nicht öffnen (gesperrt, beschädigt …): klar sagen, mit Ordner.
+    fn oeffnen_fehler_zeigen(&mut self, ctx: &egui::Context) {
+        let Some((ordner, grund)) = self.oeffnen_fehler.clone() else { return };
+        let mut zu = false;
+        egui::Modal::new(Id::unique("oeffnen-fehler"))
+            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18)))
+            .backdrop_color(egui::Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                let name = ordner.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let titel = if grund.contains("geöffnet") { format!("„{name}“ ist gesperrt") } else { format!("„{name}“ lässt sich nicht öffnen") };
+                ui.label(egui::RichText::new(titel).font(theme::schrift_semibold(15.0)).color(theme::T_HI));
+                ui.label(egui::RichText::new(&grund).font(theme::schrift(12.5)).color(theme::T));
+                ui.label(egui::RichText::new(ordner.display().to_string()).font(theme::schrift(11.5)).color(theme::T_3));
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 60.0).max(0.0));
+                    if malen::knopf(ui, "OK", true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
+                        zu = true;
+                    }
+                });
+            });
+        if zu {
+            self.oeffnen_fehler = None;
+        }
+    }
+
     fn fenstertitel(&mut self, ctx: &egui::Context) {
         let t = format!("{}{} – OSYNTH", self.sitzung.projekt.titel, if self.sitzung.ungespeichert() { " •" } else { "" });
         if t != self.titel {
@@ -993,6 +1055,8 @@ impl eframe::App for App {
         let sitzung = &self.sitzung;
         self.export.zeichnen(&ctx, &sitzung.projekt, || sitzung.sample_quelle());
         self.tempo_frage_zeigen(&ctx);
+        self.wiederherstellen_frage(&ctx);
+        self.oeffnen_fehler_zeigen(&ctx);
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar
@@ -1004,6 +1068,16 @@ impl eframe::App for App {
         }
 
         self.sichern_pruefen();
+        if !self.demo {
+            match self.sitzung.autosichern_wenn_faellig() {
+                Ok(_) => self.autosicherung_fehler = false,
+                Err(e) if !self.autosicherung_fehler => {
+                    self.autosicherung_fehler = true;
+                    self.melden(format!("Automatisch sichern fehlgeschlagen: {e}"), true);
+                }
+                Err(_) => {}
+            }
+        }
         // Live-MIDI spielt auf der ausgewählten Spur (Stevens Entscheidung 8)
         if self.gemeldete_spur.as_ref() != Some(&self.auswahl.spur) {
             self.gemeldete_spur = Some(self.auswahl.spur.clone());

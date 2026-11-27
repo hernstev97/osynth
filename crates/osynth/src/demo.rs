@@ -196,7 +196,8 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
     let _ = std::fs::remove_dir_all(ordner);
     std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
     let quellen = samples(&ordner.join("quellen"))?;
-    let mut s = Sitzung::neu(ordner, "Nachtfahrt")?;
+    // Projekt in einem Unterordner, die erzeugten Quelldateien daneben
+    let mut s = Sitzung::neu(&ordner.join("Nachtfahrt"), "Nachtfahrt")?;
     let mut infos = std::collections::HashMap::new();
     for (name, pfad) in &quellen {
         let i = s.sample_importieren(pfad)?;
