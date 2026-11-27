@@ -88,6 +88,8 @@ pub struct App {
     sichern_wartet: Option<(Option<String>, Vec<String>, Instant)>,
     /// zuletzt an die Engine gemeldete ausgewählte Spur
     gemeldete_spur: Option<Option<String>>,
+    /// Nachfrage nach dem ersten Import: (Tempo, Dateiname)
+    tempo_frage: Option<(f64, String)>,
 }
 
 fn konfig_ordner() -> PathBuf {
@@ -233,6 +235,7 @@ impl App {
             vorschau_schutz: false,
             sichern_wartet: None,
             gemeldete_spur: None,
+            tempo_frage: None,
         };
         let mut app = app;
         app.vorschau(vorschau.as_deref());
@@ -488,11 +491,11 @@ impl App {
                 }
             };
             let name = pfad.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| info.sample.datei.clone());
-            let p = &mut self.sitzung.projekt;
-            if vorschlag && leer && let Some(t) = info.tempo_vorschlag {
-                // Logic fragt beim ersten Import, ob das Projekt das Tempo übernimmt
-                p.tempo = t;
-                self.meldungen.push(Meldung { text: format!("Projekttempo aus „{name}“ übernommen: {}", theme::zahl(t, 0)), fehler: false, seit: Instant::now() });
+            if vorschlag && leer && self.tempo_frage.is_none() && let Some(t) = info.tempo_vorschlag
+                && (t - self.sitzung.projekt.tempo).abs() > 1e-6
+            {
+                // wie Logic: beim ersten Import fragen, ob das Projekt das Tempo übernimmt
+                self.tempo_frage = Some((t, name.clone()));
             }
             let p = &mut self.sitzung.projekt;
             let si = match ziel {
@@ -842,6 +845,44 @@ impl App {
         }
     }
 
+    /// „Projekttempo auf 128 BPM setzen?“ (Steven: nachfragen wie Logic)
+    fn tempo_frage_zeigen(&mut self, ctx: &egui::Context) {
+        let Some((t, name)) = self.tempo_frage.clone() else { return };
+        let mut antwort = None;
+        egui::Modal::new(Id::unique("tempo-frage"))
+            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18)))
+            .backdrop_color(egui::Color32::from_black_alpha(110))
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+                let tt = theme::zahl(t, if t.fract() == 0.0 { 0 } else { 2 });
+                ui.label(egui::RichText::new(format!("Projekttempo auf {tt} BPM setzen?")).font(theme::schrift_semibold(15.0)).color(theme::T_HI));
+                ui.label(
+                    egui::RichText::new(format!("„{name}“ ist in {tt} BPM. Das Projekt steht auf {} BPM; der Clip folgt dem Projekttempo so oder so.", theme::zahl(self.sitzung.projekt.tempo, 0)))
+                        .font(theme::schrift(12.5))
+                        .color(theme::T_2),
+                );
+                ui.horizontal(|ui| {
+                    ui.add_space(ui.available_width() - 140.0);
+                    if malen::knopf(ui, "Nein", false).clicked() {
+                        antwort = Some(false);
+                    }
+                    if malen::knopf(ui, "Ja", true).clicked() {
+                        antwort = Some(true);
+                    }
+                });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    antwort = Some(false);
+                }
+            });
+        if let Some(ja) = antwort {
+            if ja {
+                self.sitzung.projekt.tempo = t;
+            }
+            self.tempo_frage = None;
+        }
+    }
+
     fn fenstertitel(&mut self, ctx: &egui::Context) {
         let t = format!("{}{} – OSYNTH", self.sitzung.projekt.titel, if self.sitzung.ungespeichert() { " •" } else { "" });
         if t != self.titel {
@@ -918,7 +959,6 @@ impl eframe::App for App {
         }
 
         // Arrangement
-        let zeile_h = if self.reiter == UntenReiter::Mixer && !self.unten_zu { theme::SPUR_H } else { 80.0 };
         {
             // Projekt kurz herausnehmen, damit die Sitzung für Sample-Pfade lesbar bleibt
             let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
@@ -934,7 +974,6 @@ impl eframe::App for App {
                     aktionen: &mut aktionen,
                     wellen: &mut self.wellen,
                     sample_pfad: &pfad2,
-                    zeile_h,
                     extern_ziehen: self.dnd_pos,
                 },
             );
@@ -953,6 +992,7 @@ impl eframe::App for App {
         // Dialoge und Meldungen
         let sitzung = &self.sitzung;
         self.export.zeichnen(&ctx, &sitzung.projekt, || sitzung.sample_quelle());
+        self.tempo_frage_zeigen(&ctx);
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar

@@ -42,6 +42,45 @@ enum Ziehen {
     Zoom,
 }
 
+/// Senkrechte Aufteilung der Spuren (Höhe je Spur, Logic): oben = Anfang jeder Zeile
+/// relativ zur ersten Spur, ohne Scrollen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Zeilen {
+    oben: Vec<f32>,
+}
+
+/// Kleinste Spurhöhe
+pub const SPUR_H_MIN: f32 = 34.0;
+
+impl Zeilen {
+    pub fn neu(hoehen: impl IntoIterator<Item = f32>) -> Self {
+        let mut oben = vec![0.0];
+        for h in hoehen {
+            oben.push(oben.last().unwrap() + h);
+        }
+        Zeilen { oben }
+    }
+    pub fn anzahl(&self) -> usize {
+        self.oben.len() - 1
+    }
+    pub fn y(&self, i: usize) -> f32 {
+        self.oben[i.min(self.anzahl())]
+    }
+    pub fn h(&self, i: usize) -> f32 {
+        if i < self.anzahl() { self.oben[i + 1] - self.oben[i] } else { theme::SPUR_H }
+    }
+    pub fn ende(&self) -> f32 {
+        *self.oben.last().unwrap()
+    }
+    /// Spur unter y (relativ, ohne Scrollen); `None` unter der letzten Spur.
+    pub fn bei(&self, y: f32) -> Option<usize> {
+        if y < 0.0 || y >= self.ende() {
+            return None;
+        }
+        Some(self.oben.partition_point(|&o| o <= y) - 1)
+    }
+}
+
 /// Zustand des Arrangements zwischen den Bildern.
 pub struct Arrangement {
     pub achse: Zeitachse,
@@ -58,7 +97,12 @@ pub struct Arrangement {
     abschnitt_umbenennen: Option<(String, String)>,
     /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
     spuren_rect: Rect,
-    zeile_h: f32,
+    /// Senkrechter Zoom (Strg+Umschalt+Mausrad), wirkt auf alle Spuren
+    pub v_zoom: f32,
+    /// eigene Höhe einzelner Spuren (Ziehen am unteren Rand des Spurkopfs), bei Zoom 1
+    pub hoehen: std::collections::HashMap<String, f32>,
+    zeilen: Zeilen,
+    hoehe_ziehen: Option<(String, f32)>,
 }
 
 impl Default for Arrangement {
@@ -75,7 +119,10 @@ impl Default for Arrangement {
             umbenennen: None,
             abschnitt_umbenennen: None,
             spuren_rect: Rect::NOTHING,
-            zeile_h: theme::SPUR_H,
+            v_zoom: 1.0,
+            hoehen: Default::default(),
+            zeilen: Zeilen::default(),
+            hoehe_ziehen: None,
         }
     }
 }
@@ -87,7 +134,6 @@ pub struct ArrDaten<'a> {
     pub aktionen: &'a mut Vec<Aktion>,
     pub wellen: &'a mut Wellenformen,
     pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
-    pub zeile_h: f32,
     /// Position einer Datei, die gerade von außen über das Fenster gezogen wird
     pub extern_ziehen: Option<Pos2>,
 }
@@ -107,13 +153,13 @@ impl Arrangement {
         }
         let x = pos.x - self.spuren_rect.min.x;
         let schlag = self.raster.einrasten(self.achse.schlag(x).max(0.0), projekt.taktart);
-        let i = ((pos.y - self.spuren_rect.min.y + self.scroll_y) / self.zeile_h).floor();
-        let spur = (i >= 0.0 && (i as usize) < projekt.spuren.len()).then_some(i as usize);
+        let spur = self.zeilen.bei(pos.y - self.spuren_rect.min.y + self.scroll_y).filter(|&i| i < projekt.spuren.len());
         Some((spur, schlag))
     }
 
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: ArrDaten) {
-        self.zeile_h = d.zeile_h;
+        let grund = theme::SPUR_H * self.v_zoom;
+        self.zeilen = Zeilen::neu(d.projekt.spuren.iter().map(|s| self.hoehen.get(&s.id).map(|h| h * self.v_zoom).unwrap_or(grund).max(SPUR_H_MIN)));
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
@@ -303,6 +349,15 @@ impl Arrangement {
         }
         if zoom != 1.0 {
             self.achse.zoomen(zoom as f64, anker);
+        } else if (mods.ctrl || mods.command) && mods.shift {
+            // senkrechter Zoom, der Punkt unter der Maus bleibt stehen
+            let d = scroll.y + scroll.x;
+            if d != 0.0 {
+                let alt = self.v_zoom;
+                self.v_zoom = (self.v_zoom * (d / 300.0).exp()).clamp(0.5, 3.0);
+                let my = maus.y - spuren_r.min.y;
+                self.scroll_y = ((self.scroll_y + my) * self.v_zoom / alt - my).max(0.0);
+            }
         } else if mods.ctrl || mods.command {
             if scroll.y != 0.0 {
                 self.achse.zoomen((scroll.y as f64 / 200.0).exp(), anker);
@@ -313,10 +368,11 @@ impl Arrangement {
                 self.achse.links = (self.achse.links - dx as f64 / self.achse.px_pro_schlag).max(0.0);
             }
             if dy != 0.0 {
-                let inhalt = p.spuren.len() as f32 * self.zeile_h + 120.0;
+                let inhalt = self.zeilen.ende() + 120.0;
                 self.scroll_y = (self.scroll_y - dy).clamp(0.0, (inhalt - spuren_r.height()).max(0.0));
             }
         }
+        let _ = p;
     }
 
     // ---------------------------------------------------------------------------------
@@ -528,41 +584,46 @@ impl Arrangement {
         let busse = p.busse.clone();
         let mut loeschen = None;
         let anzahl = p.spuren.len();
+        let zl = self.zeilen.clone();
         for (i, spur) in p.spuren.iter_mut().enumerate() {
-            let y = zeilen.min.y + i as f32 * self.zeile_h - self.scroll_y;
-            if y > zeilen.max.y || y + self.zeile_h < zeilen.min.y {
+            let y = zeilen.min.y + zl.y(i) - self.scroll_y;
+            let h = zl.h(i);
+            if y > zeilen.max.y || y + h < zeilen.min.y {
                 continue;
             }
-            let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), self.zeile_h - 1.0));
+            let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
             let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
             let resp = crate::spurkopf::spurkopf(&mut kind, zr, spur, &busse, st, gewaehlt);
             malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+            // Höhe der Spur: am unteren Rand ziehen (Logic); Doppelklick setzt zurück
+            let rand = Rect::from_min_max(pos2(zr.min.x, zr.max.y - 3.0), pos2(zr.max.x, zr.max.y + 3.0));
+            let rr = kind.interact(rand, Id::unique(("arr-spurhoehe", spur.id.as_str())), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+            if rr.drag_started() {
+                self.hoehe_ziehen = Some((spur.id.clone(), h / self.v_zoom));
+            }
+            if rr.dragged()
+                && let Some((id, basis)) = &mut self.hoehe_ziehen
+                && id == &spur.id
+            {
+                *basis += rr.drag_delta().y / self.v_zoom;
+                self.hoehen.insert(spur.id.clone(), basis.clamp(SPUR_H_MIN, 400.0));
+            }
+            if rr.drag_stopped() {
+                self.hoehe_ziehen = None;
+            }
+            if rr.double_clicked() {
+                self.hoehen.remove(&spur.id);
+            }
             if resp.clicked() || resp.secondary_clicked() {
                 auswahl.spur = Some(spur.id.clone());
             }
             resp.context_menu(|ui| {
                 ui.set_min_width(200.0);
                 malen::menue_titel(ui, "Spur");
-                let mut name = spur.name.clone();
-                let te = ui.add(egui::TextEdit::singleline(&mut name).font(theme::schrift(13.0)).margin(egui::Margin::symmetric(8, 5)));
-                if te.changed() && !name.trim().is_empty() {
-                    spur.name = name;
+                if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", self.hoehen.contains_key(&spur.id)).clicked() {
+                    self.hoehen.remove(&spur.id);
+                    ui.close();
                 }
-                malen::menue_titel(ui, "Farbe");
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                    ui.set_max_width(200.0);
-                    for f in 0..theme::SPURFARBEN.len() as u8 {
-                        let (fr, fresp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
-                        ui.painter().rect_filled(fr, 3.0, theme::spurfarbe(f));
-                        if spur.farbe == f {
-                            ui.painter().rect_stroke(fr, 3.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
-                        }
-                        if fresp.clicked() {
-                            spur.farbe = f;
-                        }
-                    }
-                });
                 malen::menue_trenner(ui);
                 if malen::menue_eintrag(ui, "Spur löschen", "", true).clicked() {
                     loeschen = Some(i);
@@ -626,15 +687,15 @@ impl Arrangement {
         let t = p.taktart;
         let takt = t.schlaege_pro_takt();
         let x0 = r.min.x;
-        let zh = self.zeile_h;
+        let zl = self.zeilen.clone();
         let sichtbar_a = self.achse.links;
         let sichtbar_e = self.achse.schlag(r.width());
 
         // gewählte Spur hinterlegen
         for (i, s) in p.spuren.iter().enumerate() {
             if auswahl.spur.as_deref() == Some(s.id.as_str()) {
-                let y = r.min.y + i as f32 * zh - self.scroll_y;
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
+                let y = r.min.y + zl.y(i) - self.scroll_y;
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zl.h(i) - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
             }
         }
         // Raster: Takt-Streifen (20 breit, wie F) und Schlaglinien
@@ -661,7 +722,7 @@ impl Arrangement {
         }
         // Zeilenlinien
         for i in 0..p.spuren.len() {
-            let y = r.min.y + (i + 1) as f32 * zh - self.scroll_y - 1.0;
+            let y = r.min.y + zl.y(i + 1) - self.scroll_y - 1.0;
             if y >= r.min.y - 1.0 && y <= r.max.y {
                 malen::hstrich(&pa, r.min.x, r.max.x, y, theme::LINE);
             }
@@ -672,7 +733,8 @@ impl Arrangement {
         let mut treffer: Vec<(String, Rect, usize)> = Vec::new();
         let px = self.achse.px_pro_schlag;
         for (si, spur) in p.spuren.iter().enumerate() {
-            let y = r.min.y + si as f32 * zh - self.scroll_y;
+            let y = r.min.y + zl.y(si) - self.scroll_y;
+            let zh = zl.h(si);
             if y > r.max.y || y + zh < r.min.y {
                 continue;
             }
@@ -702,10 +764,7 @@ impl Arrangement {
         let scroll_y = self.scroll_y;
         let anzahl = p.spuren.len();
         let schlag_bei = |pos: Pos2| achse.schlag(pos.x - x0).max(0.0);
-        let spur_bei = |pos: Pos2| -> Option<usize> {
-            let i = ((pos.y - r.min.y + scroll_y) / zh).floor();
-            (i >= 0.0 && (i as usize) < anzahl).then_some(i as usize)
-        };
+        let spur_bei = |pos: Pos2| -> Option<usize> { zl.bei(pos.y - r.min.y + scroll_y).filter(|&i| i < anzahl) };
         // Rand eines Clips unter der Maus?
         let rand = |m: Pos2, cr: Rect| -> Option<bool> {
             let g = (cr.width() / 4.0).min(6.0);
@@ -834,8 +893,8 @@ impl Arrangement {
                     let e = schlag_bei(g.right_bottom());
                     let mut neu = vorher.clone();
                     for (si, spur) in p.spuren.iter().enumerate() {
-                        let y = r.min.y + si as f32 * zh - self.scroll_y;
-                        if y + zh - 5.0 < g.min.y || y + 4.0 > g.max.y {
+                        let y = r.min.y + zl.y(si) - self.scroll_y;
+                        if y + zl.h(si) - 5.0 < g.min.y || y + 4.0 > g.max.y {
                             continue;
                         }
                         for c in &spur.clips {
@@ -1001,10 +1060,11 @@ impl Arrangement {
         if !r.contains(m) {
             return;
         }
-        let zh = self.zeile_h;
-        let i = ((m.y - r.min.y + self.scroll_y) / zh).floor().max(0.0) as usize;
-        let y = r.min.y + i as f32 * zh - self.scroll_y;
-        let zr = Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0));
+        let zl = &self.zeilen;
+        let ry = m.y - r.min.y + self.scroll_y;
+        let i = zl.bei(ry).unwrap_or(zl.anzahl());
+        let y = r.min.y + zl.y(i) - self.scroll_y;
+        let zr = Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zl.h(i) - 1.0));
         if i < p.spuren.len() {
             pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
             if !nur_spur {
@@ -1094,6 +1154,24 @@ pub fn clip_zeichnen(
     }
     if gewaehlt {
         pa.rect_stroke(cr, CornerRadius::same(3), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeilen() {
+        let z = Zeilen::neu([68.0, 100.0, 40.0]);
+        assert_eq!(z.anzahl(), 3);
+        assert_eq!((z.y(1), z.h(1), z.ende()), (68.0, 100.0, 208.0));
+        assert_eq!(z.bei(0.0), Some(0));
+        assert_eq!(z.bei(67.9), Some(0));
+        assert_eq!(z.bei(68.0), Some(1));
+        assert_eq!(z.bei(207.0), Some(2));
+        assert_eq!(z.bei(208.0), None);
+        assert_eq!(z.bei(-1.0), None);
     }
 }
 

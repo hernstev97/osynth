@@ -73,7 +73,6 @@ fn harness(rolle: bool) -> (Harness<'static, Bild>, String) {
                         aktionen: &mut b.aktionen,
                         wellen: &mut b.wellen,
                         sample_pfad: &pfad,
-                            zeile_h: theme::SPUR_H,
                         extern_ziehen: None,
                     },
                 );
