@@ -91,6 +91,8 @@ impl jack::ProcessHandler for Engine {
         let deadline = (period_ns as f64 * self.deadline_frac) as u64;
         let sh = self.shared.clone();
         let mut l = std::mem::take(&mut self.drums); // Platzhalter, wird unten zurückgelegt
+        // Ab hier gilt Echtzeit: RealtimeSanitizer meldet jede blockierende oder reservierende Funktion
+        rtsan_standalone::realtime_enter();
         assert_no_alloc(|| {
             if sh.alloc_test.load(Ordering::Relaxed) {
                 // Gegenprobe: absichtlich reservieren, muss gezählt werden
@@ -261,6 +263,7 @@ impl jack::ProcessHandler for Engine {
             self.pos += n as u64;
             sh.cb_count.fetch_add(1, Ordering::Relaxed);
         });
+        rtsan_standalone::realtime_exit();
         self.drums = l;
         let v = assert_no_alloc::violation_count();
         sh.alloc_violations.store(v, Ordering::Relaxed);
@@ -360,7 +363,15 @@ fn run(args: &[String]) {
         infos.push(info);
         workers.push(w);
     }
-    let roles: Vec<Role> = specs.iter().map(|s| if s.format == "vst3" { Role::Instrument } else { Role::Effect }).collect();
+    // Instrument = Plugin ohne Audio-Eingang (Serum 2), sonst Effekt
+    let roles: Vec<Role> = infos
+        .iter()
+        .map(|i| {
+            let no_in = i["audio_in_buses"].as_array().map(|a| a.is_empty()).unwrap_or(false)
+                || i["audio_ports_in"].as_array().map(|a| a.is_empty()).unwrap_or(false);
+            if no_in { Role::Instrument } else { Role::Effect }
+        })
+        .collect();
     let shared = Arc::new(Shared {
         slots: workers
             .iter()
@@ -482,7 +493,7 @@ fn run(args: &[String]) {
     let mut last_autosave = Instant::now();
     let mut crash_plan: Vec<(f64, &str, usize)> = Vec::new();
     // Für den Absturztest: Parameter ändern, sichern, Prozess abschießen, neu starten, prüfen
-    let serum_idx = specs.iter().position(|s| s.format == "vst3");
+    let serum_idx = specs.iter().position(|s| s.label.starts_with("Serum"));
     let fx_idx = specs.iter().position(|s| s.format == "clap");
     if crash {
         if let Some(i) = fx_idx {

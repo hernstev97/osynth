@@ -1,0 +1,107 @@
+{
+  "callback_dauer_us": {
+    "max": 572.289,
+    "p50": 107.478,
+    "p99": 302.993
+  },
+  "callbacks": 4370,
+  "cpu": [
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 608742,
+      "prozess": "Engine (osynth-probe)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 3.3,
+      "pid": 608746,
+      "prozess": "Serum 2 (VST3)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.5,
+      "pid": 608748,
+      "prozess": "FabFilter Pro-Q 4 (VST3 über yabridge/Wine)"
+    }
+  ],
+  "dauer_s": 11.006477534,
+  "ereignisse": [],
+  "frist_anteil": 0.6,
+  "jack_dsp_last_prozent": {
+    "max": 13.213345527648926,
+    "mittel": 4.999269485473633
+  },
+  "neustarts": [],
+  "parallel": true,
+  "periode_us": 2666.6666666666665,
+  "plugins": [
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 77.837,
+        "p50": 13.123,
+        "p99": 27.192
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "Serum 2 (VST3)",
+      "plugin_latenz_samples": 0,
+      "plugin_rechenzeit_us": {
+        "max": 538.858,
+        "p50": 70.183,
+        "p99": 229.602
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 556.094,
+        "p50": 83.671,
+        "p99": 235.271,
+        "p999": 508.006
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 4126,
+      "mehraufwand_trennung_us": {
+        "max": 464.227,
+        "p50": 25.095,
+        "p99": 212.861
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 4126,
+      "plugin": "FabFilter Pro-Q 4 (VST3 über yabridge/Wine)",
+      "plugin_latenz_samples": 0,
+      "plugin_rechenzeit_us": {
+        "max": 228.836,
+        "p50": 56.976,
+        "p99": 103.974
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 554.262,
+        "p50": 83.982,
+        "p99": 255.62,
+        "p999": 505.486
+      },
+      "zu_spaet": 0
+    }
+  ],
+  "pm_qos_us": "20",
+  "projektdatei": "target/osynth-probe/projekt.json",
+  "puffer_samples": 128,
+  "reservierungen_engine_audio_thread": 0,
+  "reservierungen_worker": [
+    {
+      "bloecke": 4370,
+      "plugin": "Serum 2 (VST3)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 4370,
+      "plugin": "FabFilter Pro-Q 4 (VST3 über yabridge/Wine)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    }
+  ],
+  "samplerate": 48000,
+  "xruns": 0
+}

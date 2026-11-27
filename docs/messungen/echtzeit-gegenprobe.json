@@ -1,0 +1,107 @@
+{
+  "callback_dauer_us": {
+    "max": 316.056,
+    "p50": 63.693,
+    "p99": 159.068
+  },
+  "callbacks": 2196,
+  "cpu": [
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 605277,
+      "prozess": "Engine (osynth-probe)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 1.4,
+      "pid": 605281,
+      "prozess": "Serum 2 (VST3)"
+    },
+    {
+      "cpu_prozent_eines_kerns": 2.2,
+      "pid": 605283,
+      "prozess": "Dragonfly Hall Reverb (CLAP)"
+    }
+  ],
+  "dauer_s": 5.006992713,
+  "ereignisse": [],
+  "frist_anteil": 0.6,
+  "jack_dsp_last_prozent": {
+    "max": 8.114767074584961,
+    "mittel": 3.506004810333252
+  },
+  "neustarts": [],
+  "parallel": true,
+  "periode_us": 2666.6666666666665,
+  "plugins": [
+    {
+      "bloecke": 1875,
+      "mehraufwand_trennung_us": {
+        "max": 44.842,
+        "p50": 5.563,
+        "p99": 17.667
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 1875,
+      "plugin": "Serum 2 (VST3)",
+      "plugin_latenz_samples": 0,
+      "plugin_rechenzeit_us": {
+        "max": 270.257,
+        "p50": 27.181,
+        "p99": 141.749
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 276.701,
+        "p50": 34.057,
+        "p99": 149.324,
+        "p999": 264.547
+      },
+      "zu_spaet": 0
+    },
+    {
+      "bloecke": 1875,
+      "mehraufwand_trennung_us": {
+        "max": 230.05,
+        "p50": 4.881,
+        "p99": 65.401
+      },
+      "noch_beschaeftigt": 0,
+      "ok": 1875,
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "plugin_latenz_samples": 0,
+      "plugin_rechenzeit_us": {
+        "max": 108.149,
+        "p50": 46.583,
+        "p99": 99.453
+      },
+      "prozess_tot": 0,
+      "rundlauf_us": {
+        "max": 276.132,
+        "p50": 51.872,
+        "p99": 149.221,
+        "p999": 263.427
+      },
+      "zu_spaet": 0
+    }
+  ],
+  "pm_qos_us": null,
+  "projektdatei": "target/osynth-probe/projekt.json",
+  "puffer_samples": 128,
+  "reservierungen_engine_audio_thread": 2,
+  "reservierungen_worker": [
+    {
+      "bloecke": 2196,
+      "plugin": "Serum 2 (VST3)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    },
+    {
+      "bloecke": 2196,
+      "plugin": "Dragonfly Hall Reverb (CLAP)",
+      "reservierungen_host_code": 0,
+      "reservierungen_im_plugin": 0
+    }
+  ],
+  "samplerate": 48000,
+  "xruns": 0
+}

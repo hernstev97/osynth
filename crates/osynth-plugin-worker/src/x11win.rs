@@ -43,6 +43,7 @@ impl X11Window {
         conn.change_property8(PropMode::REPLACE, window, AtomEnum::WM_NAME, AtomEnum::STRING, title.as_bytes()).ok();
         conn.change_property8(PropMode::REPLACE, window, net_wm_name, utf8, title.as_bytes()).ok();
         conn.change_property8(PropMode::REPLACE, window, AtomEnum::WM_CLASS, AtomEnum::STRING, b"osynth-plugin\0OSYNTH Plugin\0").ok();
+        set_fixed_size(&conn, window, w as u32, h as u32);
         conn.map_window(window).map_err(|e| e.to_string())?;
         conn.flush().map_err(|e| e.to_string())?;
         Ok(Self { conn, window, wm_delete, closed: false })
@@ -53,6 +54,7 @@ impl X11Window {
     }
 
     pub fn resize(&self, w: u32, h: u32) {
+        set_fixed_size(&self.conn, self.window, w, h);
         let _ = self.conn.configure_window(self.window, &ConfigureWindowAux::new().width(w).height(h));
         let _ = self.conn.flush();
     }
@@ -76,4 +78,13 @@ impl Drop for X11Window {
         let _ = self.conn.destroy_window(self.window);
         let _ = self.conn.flush();
     }
+}
+
+/// Feste Größe melden (WM_NORMAL_HINTS min = max). So lassen Fenstermanager und Tiling-Skripte
+/// das Plugin-Fenster in seiner Größe, statt es aufzuziehen.
+fn set_fixed_size(conn: &RustConnection, window: u32, w: u32, h: u32) {
+    // Felder: flags, pad×4, min_w, min_h, max_w, max_h, inc×2, aspect×4, base×2, gravity
+    let flags: u32 = (1 << 4) | (1 << 5); // PMinSize | PMaxSize
+    let data: [u32; 18] = [flags, 0, 0, 0, 0, w, h, w, h, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let _ = conn.change_property32(PropMode::REPLACE, window, AtomEnum::WM_NORMAL_HINTS, AtomEnum::WM_SIZE_HINTS, &data);
 }

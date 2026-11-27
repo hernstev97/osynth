@@ -39,6 +39,10 @@ impl PluginSpec {
             "serum" => Self::serum(),
             "dragonfly" => Self::dragonfly_hall(),
             "spectral" => Self::spectral_shift(),
+            "proq4" => {
+                let home = std::env::var("HOME").unwrap();
+                Self { format: "vst3".into(), path: format!("{home}/.vst3/yabridge/FabFilter Pro-Q 4.vst3"), id: None, label: "FabFilter Pro-Q 4 (VST3 über yabridge/Wine)".into() }
+            }
             x if x.starts_with("echo") => Self::echo(x.trim_start_matches("echo").trim_start_matches(':').parse::<u64>().unwrap_or(0) * 1000),
             other => panic!("unbekanntes Plugin {other}"),
         }
