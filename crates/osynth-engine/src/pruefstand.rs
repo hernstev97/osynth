@@ -119,6 +119,12 @@ impl Pruefstand {
         [l, r]
     }
 
+    /// Latenz eines Plugins (`Plugin.id`) vorgeben, statt der gemeldeten (Tests des
+    /// Latenzausgleichs). Ein Gerät, das nicht geladen ist, wirkt dann wie eine reine Verzögerung.
+    pub fn latenz_vorgeben(&mut self, plugin_id: &str, samples: Option<usize>) {
+        self.st.latenz_vorgeben(plugin_id, samples);
+    }
+
     pub fn status(&mut self) -> Status {
         self.st.status()
     }

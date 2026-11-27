@@ -42,6 +42,11 @@ pub(crate) struct RtGeraet {
     pub gesendet: u64,
     /// Index desselben Geräts im vorigen Graphen
     pub alt: Option<usize>,
+    /// gemeldete Latenz, Samples (beim Bau gelesen)
+    pub latenz: usize,
+    /// Effekt mit Latenz: Umweg für das trockene Signal, wenn das Plugin in einem Block fehlt
+    /// (umgangen, zu spät, Neustart). So verschiebt sich die Zeit nicht.
+    pub umweg: Option<Verzoegerung>,
 }
 
 pub(crate) struct RtSend {
@@ -50,6 +55,51 @@ pub(crate) struct RtSend {
     pub vor_fader: bool,
     /// aktueller Faktor (für die Rampe)
     pub glatt: f32,
+    /// Latenzausgleich auf diesem Weg
+    pub verz: Option<Verzoegerung>,
+}
+
+/// Feste Verzögerung um `d` Samples (Ringpuffer, beim Bau reserviert).
+pub(crate) struct Verzoegerung {
+    buf: [Box<[f32]>; 2],
+    pos: usize,
+    pub d: usize,
+}
+
+impl Verzoegerung {
+    pub fn neu(d: usize) -> Verzoegerung {
+        Verzoegerung { buf: [vec![0.0; d.max(1)].into_boxed_slice(), vec![0.0; d.max(1)].into_boxed_slice()], pos: 0, d }
+    }
+
+    /// `l`/`r` an Ort und Stelle um `d` Samples verzögern.
+    #[inline]
+    pub fn durch(&mut self, l: &mut [f32], r: &mut [f32]) {
+        let n = l.len().min(r.len());
+        for i in 0..n {
+            let a = self.buf[0][self.pos];
+            let b = self.buf[1][self.pos];
+            self.buf[0][self.pos] = l[i];
+            self.buf[1][self.pos] = r[i];
+            l[i] = a;
+            r[i] = b;
+            self.pos += 1;
+            if self.pos == self.d {
+                self.pos = 0;
+            }
+        }
+    }
+}
+
+fn verz_tauschen(neu: &mut Option<Verzoegerung>, alt: &mut Option<Verzoegerung>) {
+    if let (Some(n), Some(a)) = (neu.as_ref(), alt.as_ref()) {
+        if n.d == a.d {
+            std::mem::swap(neu, alt);
+        }
+    }
+}
+
+fn verz_d(v: &Option<Verzoegerung>) -> usize {
+    v.as_ref().map(|v| v.d).unwrap_or(0)
 }
 
 pub(crate) struct RtKanal {
@@ -60,6 +110,8 @@ pub(crate) struct RtKanal {
     /// Ziel des Hauptausgangs (Bus oder Master). `None` beim Master oder verworfenem Routing.
     pub ziel: Option<usize>,
     pub buf: [Box<[f32]>; 2],
+    /// Latenzausgleich auf dem Hauptausgang
+    pub aus_verz: Option<Verzoegerung>,
     /// aktuelle Faktoren des Hauptausgangs (für die Rampe)
     pub glatt: [f32; 2],
     pub clips: Option<Box<ClipListe>>,
@@ -86,6 +138,10 @@ pub(crate) struct Graph {
     /// erster Graph überhaupt: Fader und Sends starten ohne Rampe auf ihrem Wert
     /// (spätere neue Kanäle blenden über einen Block ein)
     pub ohne_rampe: bool,
+    /// Latenz der Plugins bis zum Ausgang (Latenzausgleich), Samples
+    pub latenz: usize,
+    /// Arbeitsspeicher für verzögerte Sends
+    pub tmp: [Box<[f32]>; 2],
 }
 
 // `Anfrage` enthält einen Zeiger auf den gemeinsamen Speicher. Sie lebt nur innerhalb eines
@@ -102,17 +158,52 @@ impl Graph {
             std::mem::swap(&mut k.midi, &mut a.midi);
             k.glatt = a.glatt;
             k.defekt = a.defekt;
+            verz_tauschen(&mut k.aus_verz, &mut a.aus_verz);
             for s in k.sends.iter_mut() {
-                if let Some(x) = a.sends.iter().find(|x| Arc::ptr_eq(&x.steuer, &s.steuer)) {
+                if let Some(x) = a.sends.iter_mut().find(|x| Arc::ptr_eq(&x.steuer, &s.steuer)) {
                     s.glatt = x.glatt;
+                    verz_tauschen(&mut s.verz, &mut x.verz);
                 }
             }
             for g in k.geraete.iter_mut() {
                 if let Some(x) = g.alt.and_then(|i| a.geraete.get_mut(i)) {
                     std::mem::swap(&mut g.parameter, &mut x.parameter);
+                    verz_tauschen(&mut g.umweg, &mut x.umweg);
                 }
             }
         }
+    }
+
+    /// Hat sich der Latenzausgleich gegenüber `alt` geändert? Dann blendet der Kern den Tausch
+    /// aus und wieder ein, weil sich die Zeit auf manchen Wegen verschiebt.
+    pub fn latenz_anders(&self, alt: &Graph) -> bool {
+        if self.latenz != alt.latenz {
+            return true;
+        }
+        for k in &self.kanaele {
+            let Some(a) = k.alt.and_then(|j| alt.kanaele.get(j)) else {
+                if verz_d(&k.aus_verz) > 0 || k.sends.iter().any(|s| verz_d(&s.verz) > 0) {
+                    return true;
+                }
+                continue;
+            };
+            if verz_d(&k.aus_verz) != verz_d(&a.aus_verz) {
+                return true;
+            }
+            for s in &k.sends {
+                let alt_d = a.sends.iter().find(|x| Arc::ptr_eq(&x.steuer, &s.steuer)).map(|x| verz_d(&x.verz));
+                if alt_d.unwrap_or(0) != verz_d(&s.verz) {
+                    return true;
+                }
+            }
+            for g in &k.geraete {
+                let alt_l = g.alt.and_then(|i| a.geraete.get(i)).map(|x| x.latenz).unwrap_or(0);
+                if alt_l != g.latenz {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -129,6 +220,8 @@ pub(crate) struct Layout {
 }
 
 pub(crate) const MASTER_ID: &str = "master";
+/// Höchste Latenz eines Geräts, die ausgeglichen wird (2 s bei 48 kHz)
+pub(crate) const MAX_LATENZ: usize = 96_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kante {
@@ -343,6 +436,8 @@ pub(crate) struct BauUmgebung<'a> {
     pub send_steuer: &'a mut HashMap<String, Arc<SendSteuerung>>,
     /// Plugin-Instanz-ID → geladener Platz
     pub plaetze: &'a dyn Fn(&str) -> Option<Arc<PluginPlatz>>,
+    /// Plugin-Instanz-ID → gemeldete Latenz in Samples
+    pub latenz: &'a dyn Fn(&str) -> usize,
     /// Clips einer Spur übersetzen
     pub clips: &'a mut dyn FnMut(&osynth_modell::Spur) -> ClipListe,
     pub alt: Option<&'a Layout>,
@@ -402,6 +497,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 None => GeraetArt::Fehlt,
             };
             let alt = alt_geraete.and_then(|v| v.iter().position(|(id, _)| id == &g.id));
+            let latenz = (u.latenz)(&g.id).min(MAX_LATENZ);
             geraete.push(RtGeraet {
                 art,
                 instrument: g.instrument,
@@ -409,6 +505,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 anfrage: None,
                 gesendet: 0,
                 alt,
+                latenz,
+                umweg: (latenz > 0 && !g.instrument).then(|| Verzoegerung::neu(latenz)),
             });
             layout.plugin_ort.insert(g.id.clone(), (i, gi));
             namen.push((g.id.clone(), g.name.clone()));
@@ -434,7 +532,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                     .entry(send_schluessel(e.id, &s.id))
                     .or_insert_with(|| Arc::new(SendSteuerung::neu()))
                     .clone();
-                sends.push(RtSend { ziel: z, steuer: st, vor_fader: s.vor_fader, glatt: 0.0 });
+                sends.push(RtSend { ziel: z, steuer: st, vor_fader: s.vor_fader, glatt: 0.0, verz: None });
             }
         }
         let clips = e.spur.map(|s| Box::new((u.clips)(s)));
@@ -445,6 +543,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             sends,
             ziel,
             buf: puffer(),
+            aus_verz: None,
             glatt: [0.0; 2],
             xbuf: if e.spur.is_some() { puffer() } else { [Box::default(), Box::default()] },
             clips,
@@ -469,6 +568,31 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         }
         ebenen.push(a..i);
     }
+    // Latenzausgleich: Ankunft je Kanal = späteste Ankunft seiner Eingänge + Latenz seiner Kette.
+    // Jeder Weg in einen Kanal wird auf dessen späteste Ankunft verzögert. Kanäle speisen nur
+    // Kanäle mit größerem Index, also reicht ein Durchgang.
+    let mut ankunft = vec![0usize; kanaele.len()];
+    let mut ab = vec![0usize; kanaele.len()];
+    for (i, k) in kanaele.iter().enumerate() {
+        ab[i] = ankunft[i] + k.geraete.iter().map(|g| g.latenz).sum::<usize>();
+        if let Some(z) = k.ziel {
+            ankunft[z] = ankunft[z].max(ab[i]);
+        }
+        for s in &k.sends {
+            ankunft[s.ziel] = ankunft[s.ziel].max(ab[i]);
+        }
+    }
+    for (i, k) in kanaele.iter_mut().enumerate() {
+        if let Some(z) = k.ziel {
+            let d = ankunft[z] - ab[i];
+            k.aus_verz = (d > 0).then(|| Verzoegerung::neu(d));
+        }
+        for s in k.sends.iter_mut() {
+            let d = ankunft[s.ziel] - ab[i];
+            s.verz = (d > 0).then(|| Verzoegerung::neu(d));
+        }
+    }
+    let latenz = ab[master];
     let g = Graph {
         generation: u.generation,
         kanaele,
@@ -477,6 +601,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         master,
         ev: Vec::with_capacity(MAX_EVENTS),
         ohne_rampe: false,
+        latenz,
+        tmp: puffer(),
     };
     (Box::new(g), layout, routing.meldungen)
 }

@@ -175,6 +175,21 @@ pub(crate) struct Steuerung {
     plugin_cpu: HashMap<String, f32>,
     kopfhoerer: (bool, f64),
     ausgewaehlt: Option<String>,
+    /// Latenz je Plugin, mit der der aktuelle Graph gebaut ist
+    latenz_gebaut: HashMap<String, usize>,
+    /// vorgegebene Latenz je Plugin (Tests, Diagnose); geht vor der gemeldeten
+    latenz_vorgabe: HashMap<String, usize>,
+}
+
+fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
+    if let Some(&l) = vorgabe.get(id) {
+        return l;
+    }
+    plugins
+        .get(id)
+        .and_then(|e| e.platz.as_ref())
+        .map(|p| p.latenz.load(Ordering::Relaxed) as usize)
+        .unwrap_or(0)
 }
 
 /// Steuerung und Kern als Paar anlegen (verbunden über die Ringe).
@@ -236,6 +251,8 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         plugin_cpu: HashMap::new(),
         kopfhoerer: (opt.kern.kopfhoerer, opt.kern.deckel_db.min(0.0)),
         ausgewaehlt: None,
+        latenz_gebaut: HashMap::new(),
+        latenz_vorgabe: HashMap::new(),
     };
     (st, kern)
 }
@@ -441,6 +458,9 @@ impl Steuerung {
         let tempo = TransportWerte::aus(&p).tempo;
         let plugins = &self.plugins;
         let plaetze = |id: &str| plugins.get(id).and_then(|e| e.platz.clone());
+        let vorgabe = &self.latenz_vorgabe;
+        let latenz_von = |id: &str| plugin_latenz(plugins, vorgabe, id);
+        let latenz_gebaut: HashMap<String, usize> = plugins.keys().map(|id| (id.clone(), latenz_von(id))).collect();
         let samples = &mut self.samples;
         let sr = self.sr;
         let mut clips = |s: &osynth_modell::Spur| ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
@@ -450,10 +470,12 @@ impl Steuerung {
             kanal_steuer: &mut self.kanal_steuer,
             send_steuer: &mut self.send_steuer,
             plaetze: &plaetze,
+            latenz: &latenz_von,
             clips: &mut clips,
             alt: Some(&alt),
         };
         let (g, layout, meldungen) = graph::bauen(&p, &mut u);
+        self.latenz_gebaut = latenz_gebaut;
         self.spur_clips = p.spuren.iter().map(|s| (s.id.clone(), s.clips.clone())).collect();
         self.senden(ZuKern::Graph(g));
         self.alte_layouts.push_back(std::mem::replace(&mut self.layout, Arc::new(layout)));
@@ -840,6 +862,14 @@ impl Steuerung {
                 true
             }
         });
+        // Latenz eines Plugins geändert (z. B. Einstellung im Plugin): Ausgleich neu bauen
+        if !self.neu_bauen
+            && self.plugins.keys().any(|id| {
+                plugin_latenz(&self.plugins, &self.latenz_vorgabe, id) != self.latenz_gebaut.get(id).copied().unwrap_or(0)
+            })
+        {
+            self.neu_bauen = true;
+        }
         if self.neu_bauen && self.letztes.is_some() {
             self.bauen();
         }
@@ -982,6 +1012,15 @@ impl Steuerung {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Latenz eines Plugins vorgeben (Tests, Diagnose). `None` = wieder die gemeldete.
+    pub fn latenz_vorgeben(&mut self, plugin_id: &str, samples: Option<usize>) {
+        match samples {
+            Some(s) => self.latenz_vorgabe.insert(plugin_id.to_string(), s),
+            None => self.latenz_vorgabe.remove(plugin_id),
+        };
+        self.pflegen();
     }
 
     /// Plugin-Platz einer Instanz (für Tests und Diagnose).

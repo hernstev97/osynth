@@ -91,9 +91,15 @@ pub(crate) fn exportieren(
         Err(grund)
     };
     let mut bloecke = 0usize;
+    // Latenzausgleich: die ersten `latenz` Samples sind Vorlauf der Plugins und fallen weg
+    let mut vorlauf: Option<usize> = None;
     while fertig < gesamt {
-        let m = (gesamt - fertig).min(BLOCK);
+        let m = (gesamt - fertig + vorlauf.unwrap_or(0)).min(BLOCK);
         kern.prozess(m, &[], &[], &mut l[..m], &mut r[..m]);
+        let rest = vorlauf.get_or_insert_with(|| kern.anzeige.latenz.load(Ordering::Relaxed) as usize);
+        let ab = (*rest).min(m);
+        *rest -= ab;
+        let bis = m.min(ab + gesamt - fertig);
         if kern.anzeige.schutz.load(Ordering::Acquire) {
             st.pflegen();
             let grund = match st.schutz() {
@@ -103,7 +109,7 @@ pub(crate) fn exportieren(
             return abbruch(w, format!("Ausgangsschutz: {grund}. Export abgebrochen, keine Datei geschrieben."));
         }
         let ergebnis: Result<(), hound::Error> = (|| {
-            for i in 0..m {
+            for i in ab..bis {
                 for x in [l[i], r[i]] {
                     match export.bits {
                         32 => w.write_sample(x)?,
@@ -122,7 +128,7 @@ pub(crate) fn exportieren(
         if let Err(e) = ergebnis {
             return abbruch(w, format!("Export: {e}"));
         }
-        fertig += m;
+        fertig += bis - ab;
         bloecke += 1;
         if bloecke.is_multiple_of(32) {
             st.pflegen();

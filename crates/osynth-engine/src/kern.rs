@@ -76,6 +76,14 @@ pub(crate) struct Kern {
     live_noten: [u128; 16],
     live_pedal: u16,
     noten_aus: Option<u32>,
+    /// Latenz der Plugins bis zum Master (aus dem Graphen), Samples
+    latenz: usize,
+    /// wo die Quellen zuletzt angefangen haben (Start, Sprung, Loop): früher kann das Gehörte nicht liegen
+    spiel_start: i64,
+    /// Graph, der nach dem Ausblenden kommt
+    wartend: Option<Box<Graph>>,
+    /// −1 = diesen Block ausblenden, +1 = einblenden
+    blende: i8,
     vorhoeren: [(usize, u8, u8, u8); MAX_VORHOEREN],
     n_vorhoeren: usize,
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
@@ -161,6 +169,10 @@ impl Kern {
             schutz: false,
             einblend_schritt,
             noten_aus: None,
+            latenz: 0,
+            spiel_start: 0,
+            wartend: None,
+            blende: 0,
             vorhoeren: [(0, 0, 0, 0); MAX_VORHOEREN],
             n_vorhoeren: 0,
             stuecke: [(0, 0, 0); MAX_STUECKE],
@@ -258,11 +270,8 @@ impl Kern {
         self.anzeige_setzen(n, t0);
     }
 
-    fn nachrichten(&mut self) {
-        while let Ok(m) = self.ein.pop() {
-            match m {
-                ZuKern::Graph(mut neu) => {
-                    if let Some(mut alt) = self.graph.take() {
+    fn graph_tauschen(&mut self, mut neu: Box<Graph>) {
+        if let Some(mut alt) = self.graph.take() {
                         neu.uebernehmen(&mut alt);
                         // voriger Graph nie gerechnet: auch dieser startet ohne Rampe
                         neu.ohne_rampe = alt.ohne_rampe;
@@ -275,8 +284,31 @@ impl Kern {
                         self.live_noten = [0; 16];
                         self.live_pedal = 0;
                     }
-                    self.anzeige.generation.store(neu.generation, Ordering::Release);
-                    self.graph = Some(neu);
+        self.latenz = neu.latenz;
+        self.anzeige.latenz.store(neu.latenz as u32, Ordering::Relaxed);
+        self.anzeige.generation.store(neu.generation, Ordering::Release);
+        self.graph = Some(neu);
+    }
+
+    fn nachrichten(&mut self) {
+        // ein wartender Graph (Latenz geändert) kommt nach dem Ausblend-Block, dann einblenden
+        if let Some(neu) = self.wartend.take() {
+            self.graph_tauschen(neu);
+            self.blende = 1;
+        }
+        while let Ok(m) = self.ein.pop() {
+            match m {
+                ZuKern::Graph(neu) => {
+                    let blenden = self.graph.as_deref().is_some_and(|alt| !alt.ohne_rampe && neu.latenz_anders(alt));
+                    if blenden {
+                        // Wege verschieben sich in der Zeit: diesen Block mit dem alten Graphen
+                        // ausblenden, nächsten Block mit dem neuen einblenden (kein Knacken).
+                        // Weitere Nachrichten erst danach, sie gehören zum neuen Graphen.
+                        self.wartend = Some(neu);
+                        self.blende = -1;
+                        break;
+                    }
+                    self.graph_tauschen(neu);
                 }
                 ZuKern::Clips { generation, kanal, liste } => match self.graph.as_deref_mut() {
                     Some(g) if g.generation == generation && kanal < g.kanaele.len() => {
@@ -340,11 +372,13 @@ impl Kern {
             KernBefehl::Abspielen => {
                 if !self.spielt {
                     self.spielt = true;
+                    self.spiel_start = self.pos;
                     self.anzeige.starts.fetch_add(1, Ordering::Relaxed);
                 }
             }
             KernBefehl::Stop => {
                 if self.spielt {
+                    self.pos = self.gehoert();
                     self.spielt = false;
                     self.noten_aus = Some(0);
                     self.aufnahme_stoppen(true);
@@ -372,12 +406,14 @@ impl Kern {
                         self.einzaehlen_bis = Some(self.aufnahme_ab);
                     }
                     self.spielt = true;
+                    self.spiel_start = self.pos;
                     self.anzeige.starts.fetch_add(1, Ordering::Relaxed);
                 }
             }
             KernBefehl::Springen(b) => {
                 let b = if b.is_finite() { b.max(0.0) } else { 0.0 };
                 self.pos = self.zeit.sample(b);
+                self.spiel_start = self.pos;
                 if self.spielt {
                     self.noten_aus = Some(0);
                     if self.aufnahme_laeuft {
@@ -398,6 +434,11 @@ impl Kern {
                 }
             }
         }
+    }
+
+    /// Position, die gerade zu hören ist (Quellen laufen um die Latenz voraus).
+    fn gehoert(&self) -> i64 {
+        (self.pos - self.latenz as i64).max(self.spiel_start)
     }
 
     fn transport_info(&self) -> Transport {
@@ -445,6 +486,7 @@ impl Kern {
             self.pos += len as i64;
             if let Some(ls) = sprung {
                 self.pos = ls;
+                self.spiel_start = ls;
                 if off < n {
                     for k in g.kanaele[..g.n_spuren].iter_mut() {
                         k.midi.alle_aus(off as u32);
@@ -497,7 +539,8 @@ impl Kern {
                 if !self.aufnahme_laeuft {
                     self.aufnahme_laeuft = true;
                     self.einzaehlen_bis = None;
-                    let schlag = self.zeit.schlag(a);
+                    // was man jetzt hört, liegt um die Plugin-Latenz zurück: dorthin gehört die Aufnahme
+                    let schlag = self.zeit.schlag(a - self.latenz as i64);
                     melden(&mut self.aus, VonKern::AufnahmeStart { schlag, frame: self.rec_frames });
                 }
                 if let Some(rd) = self.rec_daten.as_mut() {
@@ -578,7 +621,7 @@ impl Kern {
                     if off >= o && off < o + len as u32 {
                         let s = s0 + (off - o) as i64;
                         if s >= self.aufnahme_ab {
-                            let schlag = self.zeit.schlag(s);
+                            let schlag = self.zeit.schlag(s - self.latenz as i64);
                             melden(&mut self.aus, VonKern::MidiEin { schlag, daten: e.daten });
                         }
                         break;
@@ -660,9 +703,19 @@ impl Kern {
                 }
                 let d = &mut k.geraete[stufe];
                 d.anfrage = None;
-                let GeraetArt::Extern(pl) = &d.art else { continue };
                 let t = jetzt_ns();
+                let GeraetArt::Extern(pl) = &d.art else {
+                    if let Some(u) = d.umweg.as_mut() {
+                        let [l, r] = &mut k.buf;
+                        u.durch(&mut l[..n], &mut r[..n]);
+                    }
+                    continue;
+                };
                 if frist_ende.map(|f| t >= f).unwrap_or(false) {
+                    if let Some(u) = d.umweg.as_mut() {
+                        let [l, r] = &mut k.buf;
+                        u.durch(&mut l[..n], &mut r[..n]);
+                    }
                     continue;
                 }
                 g.ev.clear();
@@ -678,6 +731,12 @@ impl Kern {
                 if d.anfrage.is_some() {
                     d.parameter.clear();
                     d.gesendet = t;
+                }
+                // Umweg immer mitführen (das Plugin hat den Eingang schon kopiert): fehlt das Plugin in
+                // diesem Block, steht im Puffer das um seine Latenz verzögerte trockene Signal
+                if let Some(u) = d.umweg.as_mut() {
+                    let [l, r] = &mut k.buf;
+                    u.durch(&mut l[..n], &mut r[..n]);
                 }
             }
             for i in bereich.clone() {
@@ -752,7 +811,18 @@ impl Kern {
         if self.schutz {
             aus_l[..n].fill(0.0);
             aus_r[..n].fill(0.0);
+            self.blende = 0;
             return;
+        }
+        if self.blende != 0 {
+            let d = 1.0 / n as f32;
+            for i in 0..n {
+                let w = (i + 1) as f32 * d;
+                let f = if self.blende < 0 { 1.0 - w } else { w };
+                aus_l[i] *= f;
+                aus_r[i] *= f;
+            }
+            self.blende = 0;
         }
         if self.einblend >= 1.0 && self.ausgang_faktor == 1.0 && self.ausgang_ziel == 1.0 {
             return;
@@ -774,7 +844,9 @@ impl Kern {
 
     fn anzeige_setzen(&mut self, n: usize, t0: u64) {
         let a = &self.anzeige;
-        a.position.setzen(self.zeit.schlag(self.pos));
+        // Anzeige: was gerade zu hören ist (Quellen laufen um die Latenz voraus)
+        let hoeren = if self.spielt { self.gehoert() } else { self.pos };
+        a.position.setzen(self.zeit.schlag(hoeren));
         a.spielt.store(self.spielt, Ordering::Relaxed);
         a.nimmt_auf.store(self.aufnahme_an, Ordering::Relaxed);
         a.puffer.store(n as u32, Ordering::Relaxed);
@@ -791,14 +863,29 @@ impl Kern {
 
 /// Fader, Pan, Sends und Hauptausgang eines Kanals; schreibt in Busse/Master mit größerem Index.
 fn mischen(g: &mut Graph, i: usize, n: usize) {
-    let (links, rechts) = g.kanaele.split_at_mut(i + 1);
+    let ohne_rampe = g.ohne_rampe;
+    let Graph { kanaele, tmp, .. } = g;
+    let (links, rechts) = kanaele.split_at_mut(i + 1);
     let k = &mut links[i];
     if k.defekt {
         k.buf[0][..n].fill(0.0);
         k.buf[1][..n].fill(0.0);
         k.glatt = [0.0; 2];
+        // Verzögerungen mit Stille füllen, damit nach dem Zurücksetzen nichts Altes nachkommt
+        if let Some(v) = k.aus_verz.as_mut() {
+            let [l, r] = &mut k.buf;
+            v.durch(&mut l[..n], &mut r[..n]);
+            l[..n].fill(0.0);
+            r[..n].fill(0.0);
+        }
         for s in k.sends.iter_mut() {
             s.glatt = 0.0;
+            if let Some(v) = s.verz.as_mut() {
+                let [l, r] = tmp;
+                l[..n].fill(0.0);
+                r[..n].fill(0.0);
+                v.durch(&mut l[..n], &mut r[..n]);
+            }
         }
         return;
     }
@@ -806,7 +893,6 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
     let fader = st.faktor.lesen();
     let (pl, pr) = pan_faktoren(st.pan.lesen(), st.mono.load(Ordering::Relaxed));
     let stumm = st.stumm_haupt.load(Ordering::Relaxed);
-    let ohne_rampe = g.ohne_rampe;
     for s in k.sends.iter_mut() {
         let ziel = if s.steuer.stumm.load(Ordering::Relaxed) {
             0.0
@@ -817,8 +903,24 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
             s.glatt = ziel;
         }
         let z = &mut rechts[s.ziel - i - 1];
-        rampe_addieren(&k.buf[0][..n], &mut z.buf[0][..n], s.glatt, ziel);
-        rampe_addieren(&k.buf[1][..n], &mut z.buf[1][..n], s.glatt, ziel);
+        if let Some(v) = s.verz.as_mut() {
+            // Latenzausgleich: Send-Anteil verzögert in den Bus
+            let [tl, tr] = tmp;
+            tl[..n].fill(0.0);
+            tr[..n].fill(0.0);
+            rampe_addieren(&k.buf[0][..n], &mut tl[..n], s.glatt, ziel);
+            rampe_addieren(&k.buf[1][..n], &mut tr[..n], s.glatt, ziel);
+            v.durch(&mut tl[..n], &mut tr[..n]);
+            for c in 0..2 {
+                let t = if c == 0 { &tl[..n] } else { &tr[..n] };
+                for (a, b) in z.buf[c][..n].iter_mut().zip(t) {
+                    *a += *b;
+                }
+            }
+        } else {
+            rampe_addieren(&k.buf[0][..n], &mut z.buf[0][..n], s.glatt, ziel);
+            rampe_addieren(&k.buf[1][..n], &mut z.buf[1][..n], s.glatt, ziel);
+        }
         s.glatt = ziel;
     }
     let ziel = if stumm { [0.0, 0.0] } else { [fader * pl, fader * pr] };
@@ -829,6 +931,10 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
     rampe_anwenden(&mut k.buf[1][..n], k.glatt[1], ziel[1]);
     k.glatt = ziel;
     k.steuer.messen(&k.buf[0][..n], &k.buf[1][..n]);
+    if let Some(v) = k.aus_verz.as_mut() {
+        let [l, r] = &mut k.buf;
+        v.durch(&mut l[..n], &mut r[..n]);
+    }
     if let Some(z) = k.ziel {
         let z = &mut rechts[z - i - 1];
         for c in 0..2 {
