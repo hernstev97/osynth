@@ -3678,6 +3678,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "symphonia",
  "wayland-backend",
  "wayland-client",
 ]

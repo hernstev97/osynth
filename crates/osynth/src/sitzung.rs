@@ -117,9 +117,14 @@ impl Sitzung {
     pub fn sample_importieren(&mut self, datei: &Path) -> Result<ImportInfo, String> {
         let bytes = std::fs::read(datei).map_err(|e| format!("{}: {e}", datei.display()))?;
         let inhalt = Inhalt::von_bytes(&bytes);
-        let r = hound::WavReader::new(std::io::Cursor::new(&bytes)).map_err(|e| format!("{}: {e}", datei.display()))?;
-        let spec = r.spec();
-        let dauer_s = r.duration() as f64 / spec.sample_rate as f64;
+        // WAV direkt, andere Formate über die Wellenform-Übersicht (symphonia)
+        let (dauer_s, abtastrate, kanaele) = match hound::WavReader::new(std::io::Cursor::new(&bytes)) {
+            Ok(r) => (r.duration() as f64 / r.spec().sample_rate as f64, r.spec().sample_rate, r.spec().channels),
+            Err(_) => {
+                let u = crate::wellenform::berechnen(datei)?;
+                (u.dauer_s(), u.abtastrate, 2)
+            }
+        };
         let name = datei.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.samples.lock().unwrap().insert(inhalt.clone(), datei.to_path_buf());
         let klein = name.to_lowercase();
@@ -131,8 +136,8 @@ impl Sitzung {
         Ok(ImportInfo {
             sample: SampleVerweis { datei: name, inhalt, bytes: bytes.len() as u64 },
             dauer_s,
-            abtastrate: spec.sample_rate,
-            kanaele: spec.channels,
+            abtastrate,
+            kanaele,
             tempo_vorschlag,
             modus_vorschlag: if rhythmisch { StretchModus::Rhythmisch } else { StretchModus::Tonal },
         })

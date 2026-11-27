@@ -24,19 +24,41 @@ pub struct Uebersicht {
     pub stufen: Vec<Stufe>,
 }
 
-impl Uebersicht {
-    /// Übersicht aus Frames (Kanäle bereits zu Min/Max je Frame zusammengefasst).
-    pub fn aus_frames(abtastrate: u32, lo: &[f32], hi: &[f32]) -> Uebersicht {
-        let frames = lo.len() as u64;
-        let mut stufen = Vec::new();
-        let n = lo.len().div_ceil(FEINSTE as usize);
-        let mut min = Vec::with_capacity(n);
-        let mut max = Vec::with_capacity(n);
-        for (a, b) in lo.chunks(FEINSTE as usize).zip(hi.chunks(FEINSTE as usize)) {
-            min.push(a.iter().copied().fold(f32::MAX, f32::min));
-            max.push(b.iter().copied().fold(f32::MIN, f32::max));
+/// Baut die feinste Stufe Frame für Frame auf (ohne alle Frames zu halten).
+struct Sammler {
+    min: Vec<f32>,
+    max: Vec<f32>,
+    lo: f32,
+    hi: f32,
+    im_wert: u32,
+    frames: u64,
+}
+
+impl Sammler {
+    fn neu() -> Self {
+        Sammler { min: Vec::new(), max: Vec::new(), lo: f32::MAX, hi: f32::MIN, im_wert: 0, frames: 0 }
+    }
+    fn frame(&mut self, lo: f32, hi: f32) {
+        self.lo = self.lo.min(lo);
+        self.hi = self.hi.max(hi);
+        self.im_wert += 1;
+        self.frames += 1;
+        if self.im_wert == FEINSTE {
+            self.abschliessen();
         }
-        stufen.push(Stufe { frames_pro_wert: FEINSTE, min, max });
+    }
+    fn abschliessen(&mut self) {
+        if self.im_wert > 0 {
+            self.min.push(self.lo);
+            self.max.push(self.hi);
+            self.lo = f32::MAX;
+            self.hi = f32::MIN;
+            self.im_wert = 0;
+        }
+    }
+    fn fertig(mut self, abtastrate: u32) -> Uebersicht {
+        self.abschliessen();
+        let mut stufen = vec![Stufe { frames_pro_wert: FEINSTE, min: self.min, max: self.max }];
         for _ in 1..STUFEN {
             let l = stufen.last().unwrap();
             let min: Vec<f32> = l.min.chunks(4).map(|c| c.iter().copied().fold(f32::MAX, f32::min)).collect();
@@ -44,7 +66,18 @@ impl Uebersicht {
             let f = l.frames_pro_wert * 4;
             stufen.push(Stufe { frames_pro_wert: f, min, max });
         }
-        Uebersicht { abtastrate, frames, stufen }
+        Uebersicht { abtastrate, frames: self.frames, stufen }
+    }
+}
+
+impl Uebersicht {
+    /// Übersicht aus Frames (Kanäle bereits zu Min/Max je Frame zusammengefasst).
+    pub fn aus_frames(abtastrate: u32, lo: &[f32], hi: &[f32]) -> Uebersicht {
+        let mut s = Sammler::neu();
+        for (a, b) in lo.iter().zip(hi) {
+            s.frame(*a, *b);
+        }
+        s.fertig(abtastrate)
     }
 
     pub fn dauer_s(&self) -> f64 {
@@ -76,35 +109,107 @@ impl Uebersicht {
     }
 }
 
-/// WAV lesen und Übersicht bauen.
+/// Datei lesen und Übersicht bauen: WAV über `hound`, alles andere (FLAC, MP3, OGG,
+/// AIFF) über `symphonia`, beides gestreamt.
 pub fn berechnen(pfad: &Path) -> Result<Uebersicht, String> {
+    let wav = pfad.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("wav") || e.eq_ignore_ascii_case("wave"));
+    if wav && let Ok(u) = wav_lesen(pfad) {
+        return Ok(u);
+    }
+    symphonia_lesen(pfad)
+}
+
+fn wav_lesen(pfad: &Path) -> Result<Uebersicht, String> {
     let mut r = hound::WavReader::open(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
     let spec = r.spec();
     let k = spec.channels.max(1) as usize;
-    let n = r.duration() as usize;
-    let mut lo = vec![f32::MAX; n];
-    let mut hi = vec![f32::MIN; n];
-    let mut ablegen = |i: usize, v: f32| {
-        let f = i / k;
-        if f < n {
-            lo[f] = lo[f].min(v);
-            hi[f] = hi[f].max(v);
+    let mut s = Sammler::neu();
+    let (mut lo, mut hi, mut i) = (f32::MAX, f32::MIN, 0usize);
+    let mut ablegen = |v: f32| {
+        lo = lo.min(v);
+        hi = hi.max(v);
+        i += 1;
+        if i == k {
+            s.frame(lo, hi);
+            lo = f32::MAX;
+            hi = f32::MIN;
+            i = 0;
         }
     };
     match spec.sample_format {
         hound::SampleFormat::Float => {
-            for (i, s) in r.samples::<f32>().enumerate() {
-                ablegen(i, s.map_err(|e| e.to_string())?);
+            for v in r.samples::<f32>() {
+                ablegen(v.map_err(|e| e.to_string())?);
             }
         }
         hound::SampleFormat::Int => {
             let skala = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
-            for (i, s) in r.samples::<i32>().enumerate() {
-                ablegen(i, s.map_err(|e| e.to_string())? as f32 * skala);
+            for v in r.samples::<i32>() {
+                ablegen(v.map_err(|e| e.to_string())? as f32 * skala);
             }
         }
     }
-    Ok(Uebersicht::aus_frames(spec.sample_rate, &lo, &hi))
+    Ok(s.fertig(spec.sample_rate))
+}
+
+fn symphonia_lesen(pfad: &Path) -> Result<Uebersicht, String> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let datei = std::fs::File::open(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
+    let mss = MediaSourceStream::new(Box::new(datei), Default::default());
+    let mut hint = Hint::new();
+    if let Some(e) = pfad.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(e);
+    }
+    let probe = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .map_err(|e| format!("{}: Format nicht erkannt ({e})", pfad.display()))?;
+    let mut format = probe.format;
+    let spur = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(|| format!("{}: keine Audiospur", pfad.display()))?;
+    let spur_id = spur.id;
+    let mut rate = spur.codec_params.sample_rate.unwrap_or(48000);
+    let mut dec = symphonia::default::get_codecs().make(&spur.codec_params, &DecoderOptions::default()).map_err(|e| format!("{}: Codec ({e})", pfad.display()))?;
+    let mut s = Sammler::neu();
+    let mut puf: Option<SampleBuffer<f32>> = None;
+    loop {
+        let paket = match format.next_packet() {
+            Ok(p) => p,
+            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(Error::ResetRequired) => break,
+            Err(e) => return Err(format!("{}: {e}", pfad.display())),
+        };
+        if paket.track_id() != spur_id {
+            continue;
+        }
+        match dec.decode(&paket) {
+            Ok(b) => {
+                let spec = *b.spec();
+                rate = spec.rate;
+                let k = spec.channels.count().max(1);
+                let sb = match &mut puf {
+                    Some(sb) if sb.capacity() >= b.capacity() => sb,
+                    _ => puf.insert(SampleBuffer::<f32>::new(b.capacity() as u64, spec)),
+                };
+                sb.copy_interleaved_ref(b);
+                for frame in sb.samples().chunks(k) {
+                    let (lo, hi) = frame.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                    s.frame(lo, hi);
+                }
+            }
+            Err(Error::DecodeError(_)) => continue,
+            Err(e) => return Err(format!("{}: {e}", pfad.display())),
+        }
+    }
+    if s.frames == 0 {
+        return Err(format!("{}: keine Samples", pfad.display()));
+    }
+    Ok(s.fertig(rate))
 }
 
 enum Eintrag {
@@ -216,6 +321,10 @@ mod tests {
         w.finalize().unwrap();
         let u = berechnen(&pfad).unwrap();
         assert_eq!(u.frames, 4410);
+        // derselbe Inhalt über symphonia
+        let v = symphonia_lesen(&pfad).unwrap();
+        assert_eq!(v.frames, 4410);
+        assert!(v.min_max(0.0, 4410.0).unwrap().1 > 0.99);
         let (_, hi) = u.min_max(0.0, 4410.0).unwrap();
         assert!(hi > 0.99);
         std::fs::remove_dir_all(&dir).ok();
