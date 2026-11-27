@@ -67,6 +67,24 @@ fn rauschen(buf: &mut [f32], bei: f32, dauer_s: f32, abfall: f32, laut: f32, z: 
     }
 }
 
+/// Zwei Takte Drums bei 128 BPM (Kick, Clap, Hats) für den Selbsttest.
+pub fn drum_loop(pfad: &Path) -> Result<(), String> {
+    let mut z = Zufall(5);
+    let mut b = leer(8.0);
+    for s in 0..8 {
+        // leise genug, dass Loop und Instrument zusammen deutlich unter 0 dBFS bleiben
+        kick(&mut b, s as f32, 0.4);
+        if s % 2 == 1 {
+            rauschen(&mut b, s as f32, 0.25, 14.0, 0.25, &mut z, false);
+        }
+        rauschen(&mut b, s as f32 + 0.5, 0.1, 30.0, 0.15, &mut z, true);
+    }
+    if let Some(d) = pfad.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    wav(pfad, &b)
+}
+
 fn samples(ordner: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
     std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
     let mut z = Zufall(7);

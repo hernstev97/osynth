@@ -2,12 +2,16 @@
 //!
 //! Aufruf: `osynth` (letzte Sitzung oder neues Projekt), `osynth --demo [ANSICHT]` (Demo wie
 //! Version F; ANSICHT für Screenshots: editor, audio, geraete, export, schutz, versionen,
-//! projekt, samples), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10).
+//! projekt, samples), `osynth --selbsttest [ORDNER]` (Rauchtest ohne Fenster und Ton), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10).
 use eframe::egui;
 use osynth::app::{App, Start};
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(i) = args.iter().position(|a| a == "--selbsttest") {
+        let ordner = args.get(i + 1).map(std::path::PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("osynth-selbsttest-{}", std::process::id())));
+        std::process::exit(osynth::selbsttest::ausfuehren(&ordner));
+    }
     let start = if let Some(i) = args.iter().position(|a| a == "--demo") {
         Start::Demo(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned())
     } else if let Some(i) = args.iter().position(|a| a == "--gross") {
