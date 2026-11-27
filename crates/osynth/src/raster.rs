@@ -22,7 +22,9 @@ pub struct TaktPosition {
 /// Schläge (Viertel ab Songanfang) → Takt/Schlag/Teil/Tick. „Schlag“ zählt in der Einheit
 /// des Nenners (6/8 → Achtel).
 pub fn takt_position(schlaege: f64, taktart: Taktart) -> TaktPosition {
-    let ticks = (schlaege.max(0.0) * TICKS_PRO_SCHLAG as f64 + 1e-6).floor() as i64;
+    // Die Engine rechnet in Samples; ein Sample ist bei 128 BPM/48 kHz rund 0,04 Ticks.
+    // Eine Toleranz von 0,05 Tick verhindert, dass „120“ als „119“ erscheint.
+    let ticks = (schlaege.max(0.0) * TICKS_PRO_SCHLAG as f64 + 0.05).floor() as i64;
     let pro_schlag = 4 * TICKS_PRO_SCHLAG / taktart.nenner.max(1) as i64;
     let pro_takt = pro_schlag * taktart.zaehler.max(1) as i64;
     let takt = ticks / pro_takt;
@@ -208,6 +210,9 @@ mod tests {
         assert_eq!(takt_position(0.0, VIER), TaktPosition { takt: 1, schlag: 1, teil: 1, tick: 1 });
         assert_eq!(takt_position(4.0, VIER).takt, 2);
         assert_eq!(takt_position(4.25, VIER), TaktPosition { takt: 2, schlag: 1, teil: 2, tick: 1 });
+        // ein Sample zu früh (48 kHz, 128 BPM) zeigt trotzdem denselben Tick
+        let b = aus_takt_position(TaktPosition { takt: 17, schlag: 3, teil: 2, tick: 120 }, VIER);
+        assert_eq!(takt_position(b - 128.0 / 60.0 / 48000.0, VIER).tick, 120);
     }
 
     #[test]

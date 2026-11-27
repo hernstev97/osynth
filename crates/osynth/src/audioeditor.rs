@@ -90,11 +90,8 @@ impl AudioEditor {
         x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&probe));
         let (d, resp, _) = ziehwert(ui, Id::unique("ae-ht"), pos2(x, cy), "Halbtöne", &ht, &mut self.zieh_rest, 6.0);
         if d != 0 {
+            // beide Modi können transponieren (Entscheidung 21), der Modus bleibt
             a.halbtoene = (a.halbtoene + d as f64).clamp(-24.0, 24.0);
-            // Tonhöhe ändern geht nur mit Rubber Band („Tonal“)
-            if a.halbtoene != 0.0 {
-                a.modus = StretchModus::Tonal;
-            }
         }
         if resp.on_hover_text("Ziehen: Halbtöne, Doppelklick: 0").double_clicked() {
             a.halbtoene = 0.0;

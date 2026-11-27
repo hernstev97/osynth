@@ -1157,24 +1157,6 @@ pub fn clip_zeichnen(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zeilen() {
-        let z = Zeilen::neu([68.0, 100.0, 40.0]);
-        assert_eq!(z.anzahl(), 3);
-        assert_eq!((z.y(1), z.h(1), z.ende()), (68.0, 100.0, 208.0));
-        assert_eq!(z.bei(0.0), Some(0));
-        assert_eq!(z.bei(67.9), Some(0));
-        assert_eq!(z.bei(68.0), Some(1));
-        assert_eq!(z.bei(207.0), Some(2));
-        assert_eq!(z.bei(208.0), None);
-        assert_eq!(z.bei(-1.0), None);
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn wellenform_zeichnen(
     pa: &Painter,
@@ -1249,5 +1231,23 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
         let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
         let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
         pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), farbe);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeilen() {
+        let z = Zeilen::neu([68.0, 100.0, 40.0]);
+        assert_eq!(z.anzahl(), 3);
+        assert_eq!((z.y(1), z.h(1), z.ende()), (68.0, 100.0, 208.0));
+        assert_eq!(z.bei(0.0), Some(0));
+        assert_eq!(z.bei(67.9), Some(0));
+        assert_eq!(z.bei(68.0), Some(1));
+        assert_eq!(z.bei(207.0), Some(2));
+        assert_eq!(z.bei(208.0), None);
+        assert_eq!(z.bei(-1.0), None);
     }
 }

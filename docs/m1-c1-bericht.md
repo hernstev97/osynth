@@ -1,6 +1,6 @@
 # M1, Paket C1: Oberfläche – Rahmen, Transport, Arrangement, Pianoroll
 
-Stand 27.11.2026. Branch `feat/ui-arrangement` (auf main `f22372f`).
+Stand 27.11.2026, Runde 2. Branch `feat/ui-arrangement`, main bis `76d4145` (Pakete A, C2, D) eingemischt.
 
 ## Fertig
 
@@ -51,19 +51,75 @@ Keine an den Verträgen. Additiv:
 - `src/lib.rs`: `pub mod` für `aktion`, `app`, `arrangement`, `audioeditor`, `bearbeiten`, `demo`, `dnd`, `export`, `kopf`, `leiste`, `malen`, `pianoroll`, `raster`, `tasten`, `verlauf`, `wellenform` sowie die Platzhalter `geraete`, `mixer`, `sitzung`, `spurkopf`.
 - **Vorschlag an Paket A:** Die Engine bekommt die `SampleQuelle` nur bei `starten`. Bei einem Projektwechsel starte ich die Engine darum neu. Ein `Engine::samples(Box<dyn SampleQuelle>)` würde das sparen.
 
-## Fragen an Steven (jeweils als Logic-Lösung gebaut, leicht änderbar)
+## Runde 2: mit Engine (A), Mixer/Spurkopf/Geräte (C2) und Sitzung (D)
 
-1. **Taktstreifen im Arrangement:** F zeigt an jedem Takt einen 20 px breiten helleren Streifen. Er entsteht in F durch einen CSS-Zufall: die Klasse `.bar` ist doppelt belegt. Ich habe ihn übernommen. Behalten, oder nur 1-px-Taktlinien wie Logic?
-2. **Spurhöhe:** In F sind die Spuren beim Mixer 68 hoch und bei der Geräte-Kette 80. Gebaut wie F (Mixer 68, sonst 80). Oder eine feste Höhe mit senkrechtem Zoom wie Logic?
-3. **Ausgangsschutz:** rote Fläche oben rechts mit Grund und „Freigeben“, roter Fensterrahmen, Meldung. Reicht das, oder zusätzlich ein Dialog?
-4. **Kürzel über deine Liste hinaus:** `,`/`.` Takt zurück/vor, Strg+D Duplizieren (Logic: Cmd+R „Wiederholen“; lieber Strg+R?), Q Quantisieren, Strg+Umschalt+I Import, Strg+O/N, Strg+←/→ Zoom, Pfeile = Spur wählen bzw. Noten bewegen, Esc = Auswahl aufheben. X und P blenden den unteren Bereich aus und ein (Logic), der Reiterkopf bleibt stehen.
-5. **Pianoroll-Werkzeuge:** Zeiger, Stift, Anschlag. Doppelklick ins Leere legt eine Note an, Doppelklick auf eine Note löscht sie (wie Ableton; Logic nimmt dafür den Radiergummi). Rechtsklick = Menü. Noten in Spurfarbe, Anschlag als Helligkeit und Strich (Logic färbt nach Anschlag rot bis blau).
-6. **Neue Projekte:** Start ohne letzte Sitzung legt `~/Musik/OSYNTH/Unbenannt` an. „Neues Projekt …“ fragt per Speichern-Dialog nach Ort und Namen (Logic).
-7. **Projektwechsel mit ungesicherten Änderungen:** wird automatisch als Version gesichert statt nachzufragen (mit Versionen geht so nichts verloren).
-8. **Import:** Das Tempo aus dem Dateinamen übernimmt das Projekt beim ersten Import automatisch (Logic fragt). Mehrere Dateien landen hintereinander auf einer Spur (Logic fragt: nacheinander oder neue Spuren). Ablage unter den Spuren legt eine neue Audiospur an.
-9. **Samples- und Plugins-Liste:** klappt 280 px breit zwischen Leiste und Arrangement aus (Ableton-Browser). Samples = Samples des Projekts plus „Importieren“. Oder lieber rechts wie Logics Browser?
-10. **Export:** Ziel vorgeschlagen als `<Projektordner>/Bounces/<Titel>.wav` (Logic), Bereich „Cycle“ ist vorgewählt, wenn Cycle an ist; Ausklang 0/2/5 s.
-11. **Rechtsklick-Menüs:** Clip (Name, Im Editor öffnen, Stumm, Am Playhead teilen, Duplizieren, Löschen), Spur (Name, Farbe, Löschen), Lineal (Abschnitt anlegen/umbenennen/löschen, Cycle 1 Takt). Abschnitte umbenennen auch per Doppelklick.
-12. **Loop bei Cycle aus:** ausgeblendet wie Logic. Klick in den Loop-Streifen schaltet Cycle, Ziehen legt einen neuen Bereich an.
-13. **Meldungen** (Import, Sichern, Plugin-Absturz): unten rechts im Arrangement, 4 s, Fehler 10 s, Klick schließt.
-14. **Halbtöne ≠ 0** stellt den Modus auf „Tonal“, weil nur Rubber Band die Tonhöhe ändert. Einverstanden?
+**Zusammengeführt:** `git merge main` zweimal (A + C2, dann D). In `spurkopf.rs`, `mixer.rs`, `geraete.rs`, `sitzung.rs` und `Cargo.lock` gilt die Fassung von main; meine Platzhalter sind weg. Bauen braucht jetzt `OSYNTH_THIRD_PARTY=/home/stevenh/projects/daw/third_party` (Rubber Band, Signalsmith).
+
+**Engine:**
+- Das Programm startet die Engine mit `Engine::starten` (JACK). Klappt das nicht, läuft es mit `Engine::ohne_audio` weiter, die Kopfzeile zeigt „Kein Audio“, ein Klick versucht es erneut. Demo, `--gross` und alle Tests nehmen immer `ohne_audio`, sind also nie hörbar.
+- Additiv in `crates/osynth-engine/src/lib.rs`: `Engine::samples_setzen(&self, Box<dyn SampleQuelle>)`. Das Feld `quelle` liegt jetzt in einem `Mutex`. Das ist die einzige Änderung dort; beim Projektwechsel wird die Engine nicht mehr neu gestartet.
+- Behandelt werden alle `Ereignis`-Arme, auch `PluginFensterGeschlossen`.
+- Sichern sendet erst `PluginZustaendeHolen`, legt die `PluginZustand`-Antworten über `sitzung.zustand_ablegen` ab und legt die Version an, sobald alle laufenden Plugins geantwortet haben (höchstens 2 s Wartezeit).
+- Wechselt die ausgewählte Spur, geht `Befehl::SpurAusgewaehlt` an die Engine (Entscheidung 8).
+- Die Ausgangsschutz-Anzeige nimmt Grenze und Zähler aus dem Status (`schutz_grenze_db`, `schutz_ausloesungen`), zeigt also im Kopfhörer-Modus 0 dBFS.
+
+**C2:** Die Kopfzeile des unteren Bereichs ruft `mixer::kopf_info`, `mixer::kopf_rechts` („+ Bus“, setzt `auswahl.bus`) und `geraete::kopf_info` auf. Inter hat jetzt „→“ und „✓“; mein gezeichneter Pfeil ist entfernt, der Haken ist wieder Text.
+
+**D (Sitzung):**
+- „Zuletzt“ läuft über `sitzung::zuletzt()` und `zuletzt_merken()` nach Neu und Öffnen, neue Projekte bekommen ihren Ordner über `sitzung::neuer_projektordner`.
+- `autosichern_wenn_faellig()` läuft in jedem Bild (nicht in der Demo).
+- Steht beim Öffnen eine Autosicherung aus, fragt ein Dialog nach Entscheidung 20: „Ungesicherte Änderungen von heute 23:42 wiederherstellen?“ mit Liste der Änderungen, [Letzte Version] [Wiederherstellen]. Das ruft `autosicherung_verwerfen` bzw. `autosicherung_uebernehmen` auf. Bild: `osynth-wiederherstellen-DP-2.png`.
+- Lässt sich ein Projekt nicht öffnen, erscheint ein Dialog mit Grund und Ordner, bei gesperrten Projekten „„Nachtfahrt“ ist gesperrt“ samt Prozess und Uhrzeit aus `Fehler::Gesperrt`. Bild: `osynth-gesperrt-DP-2.png` (zweite Instanz auf dasselbe Projekt).
+- Import nimmt `ImportInfo::audioclip()` und `laenge_schlaege()` (Entscheidung 22). Mit Tempo-Vorschlag folgt der Clip dem Projekttempo im vorgeschlagenen Modus.
+
+**Stevens Entscheidungen 13–17 und 21 umgesetzt:**
+- 13: Taktstreifen bleiben.
+- 14: eine feste Spurhöhe (68) für alle Spuren. Strg+Umschalt+Mausrad zoomt senkrecht, am unteren Rand des Spurkopfs zieht man die Höhe einer einzelnen Spur (Doppelklick oder Rechtsklick → „Höhe zurücksetzen“). Kein Wechsel mehr mit dem Reiter. Unit-Test `arrangement::tests::zeilen`.
+- 15: Vor einem Projektwechsel wird still die Version „Automatisch vor Projektwechsel“ angelegt.
+- 16: Beim ersten Import fragt ein Dialog „Projekttempo auf 128 BPM setzen?“ [Nein] [Ja].
+- 17: Strg+R wiederholt, Strg+D ist frei.
+- 21: Halbtöne stellen den Modus nicht mehr auf „Tonal“, beide Modi transponieren.
+
+**Wellenform** über `symphonia` (WAV, FLAC, MP3, OGG, AIFF), gestreamt: Min/Max entsteht beim Lesen, die Datei liegt nie ganz im Speicher. WAV geht weiter über `hound`. Test liest dieselbe Datei über beide Wege.
+
+**Kleinkram:**
+- Die LCD zeigt „Tick 120“ statt „119“, wenn die Engine ein Sample früher steht (0,05 Tick Toleranz, getestet).
+- Solange ein Dialog offen ist, wirken keine Tastenkürzel.
+- Die Demo legt Plugins nur an, wenn sie installiert sind (Serum 2 ja, Vital nein). So meldet die echte Engine keine falschen Ladefehler. `osynth-plugin-worker` muss neben `osynth` gebaut sein.
+
+**Getestet (Runde 2):**
+
+| Befehl | Ergebnis |
+|---|---|
+| `cargo test -p osynth` (mit `OSYNTH_THIRD_PARTY`) | 52 Unit-Tests, 12 Bedienungstests C1, 3 von C2: alle grün |
+| `cargo tree -p osynth -e normal \| grep -iE "x11\|xcb\|xlib\|gtk"` | leer |
+| `tools/ui_shots.sh … "Nachtfahrt – OSYNTH"` für haupt, editor, geraete, audio, versionen, projekt, export, schutz, samples | je „X11-Verbindungen des Prozesses: 0“ |
+| `OSYNTH_FPS=1 osynth --gross 30 10`, Vollbild DP-2, Engine spielt (ohne Audio) | 120 Bilder in 2 s (60 fps), Oberfläche 1,8 bis 2,9 ms, eframe 2,8 bis 6,1 ms |
+| `osynth` normal mit eigenem `XDG_CONFIG_HOME` gegen JACK | Engine verbunden (48 kHz, Puffer 512), Wiederherstellen-Dialog, zweite Instanz zeigt die Sperre |
+
+**Screenshots** (`docs/bilder/m1-ui/`, neu mit dem ganzen Programm): `vergleich-f-osynth.png` (Mixer) und `vergleich-f-osynth-kette.png` (Geräte), jeweils F oben und OSYNTH unten; `osynth-haupt`, `-editor`, `-geraete` auf DP-2 und HDMI-A-1; auf DP-2 zusätzlich `-audio`, `-versionen`, `-projekt`, `-export`, `-schutz`, `-samples`, `-wiederherstellen`, `-gesperrt`. Gegen F geprüft: Kopfzeile, Leiste, Werkzeugleiste, Lineal, Clips und der untere Bereich stimmen. Gewollte Abweichungen: feste Spurhöhe (Entscheidung 14), keine Automationsspur (später), in der Demo nur installierte Plugins.
+
+**Vorfall beim Testen:** Ein anderer Worktree (`t3-c27b4e25…`) hatte zur selben Zeit ein `osynth`-Fenster offen. Mein Titelmuster „OSYNTH“ hat zuerst dessen Fenster fotografiert, das habe ich bemerkt und alle Bilder mit „Nachtfahrt – OSYNTH“ neu gemacht. Vorher hatte ich einmal `pkill -x osynth` benutzt. Das kann eine `osynth`-Instanz dieses anderen Worktrees beendet haben (es lief dort um 23:43 neu an). Danach beende ich nur noch eigene PIDs. Bitte beim anderen Paket nachfragen, ob ein Lauf abgebrochen ist.
+
+## Offen
+
+- Drag & Drop aus Dolphin: weiter nicht von Hand getestet (keine Eingabesimulation vorhanden). Bitte einmal eine Datei auf eine Spur ziehen.
+- Spurhöhen je Spur sind Oberflächenzustand und werden noch nicht im Projekt gespeichert. Vorschlag: additives Feld `Spur.hoehe: Option<f32>` im Modell (Paket D/Modell).
+- `Konfig::aufnahme_ordner` bleibt der Standard (`~/.local/share/…`). Vorschlag: Aufnahmen in den Projektordner, dafür bräuchte die Engine einen Setter wie `samples_setzen`.
+- `suchen()` (Paket B) liefert noch nichts; die Plugins-Liste zeigt dann „Keine Plugins gefunden“.
+
+## Fragen an Steven (als Logic-Lösung gebaut, bis er anders entscheidet)
+
+Entschieden und umgesetzt: Taktstreifen (13), Spurhöhe (14), Projektwechsel (15), Tempo-Nachfrage (16), Strg+R (17). Nach Logic-Vorbild gebaut, bitte bestätigen:
+
+1. **Ausgangsschutz:** rote Fläche oben rechts mit Grund und „Freigeben“, roter Fensterrahmen, Meldung. Kein zusätzlicher Dialog.
+2. **Kürzel** über Punkt 3 hinaus: `,`/`.` Takt zurück/vor, Q Quantisieren, Strg+Umschalt+I Import, Strg+O/N, Strg+←/→ Zoom waagrecht, Strg+Umschalt+Mausrad Zoom senkrecht, Pfeile = Spur wählen bzw. Noten bewegen, Esc = Auswahl aufheben. X und P blenden den unteren Bereich ein und aus, der Reiterkopf bleibt.
+3. **Pianoroll-Werkzeuge:** Zeiger, Stift, Anschlag. Doppelklick ins Leere legt eine Note an, Doppelklick auf eine Note löscht sie (Logic: Radiergummi). Noten in Spurfarbe, Anschlag als Helligkeit und Strich (Logic: Farbe nach Anschlag).
+4. **Neue Projekte:** ohne letzte Sitzung `~/Musik/OSYNTH/Unbenannt`; „Neues Projekt …“ fragt per Speichern-Dialog (Logic).
+5. **Mehrere Dateien beim Import:** hintereinander auf eine Spur, unter den Spuren abgelegt = neue Audiospur (Logic fragt nach).
+6. **Samples- und Plugins-Liste:** 280 px zwischen Leiste und Arrangement (Ableton). Oder rechts wie Logics Browser?
+7. **Export:** Ziel `<Projekt>/Bounces/<Titel>.wav`, „Cycle“ vorgewählt, wenn Cycle an ist, Ausklang 0/2/5 s.
+8. **Rechtsklick-Menüs:** Clip (Name, Editor, Stumm, Teilen, Duplizieren, Löschen), Spur (Höhe zurücksetzen, Löschen; Name und Farbe macht der Spurkopf von C2), Lineal (Abschnitt anlegen/umbenennen/löschen, Cycle 1 Takt).
+9. **Loop bei Cycle aus:** ausgeblendet; Klick in den Loop-Streifen schaltet Cycle.
+10. **Meldungen:** unten rechts im Arrangement, 4 s, Fehler 10 s.
+11. **Wiederherstellen-Dialog** zeigt die Liste der Änderungen (höchstens 6, „… und n weitere“).

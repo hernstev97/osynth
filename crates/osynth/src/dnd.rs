@@ -156,12 +156,8 @@ impl Dispatch<WlDataDevice, ()> for Zustand {
                 o.destroy();
                 st.senden(if pfade.is_empty() { DndEreignis::Weg } else { DndEreignis::Abgelegt(pfade, st.pos) });
             }
-            wl_data_device::Event::Selection { id } => {
-                // Zwischenablage gehört nicht hierher
-                if let Some(o) = id {
-                    o.destroy();
-                }
-            }
+            // Zwischenablage gehört nicht hierher
+            wl_data_device::Event::Selection { id: Some(o) } => o.destroy(),
             _ => {}
         }
     }
