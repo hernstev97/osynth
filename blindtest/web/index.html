@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stretch-Blindtest</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Stretch-Blindtest</div>
+  <div id="progress" class="progress" aria-label="Fortschritt"></div>
+  <label class="vol">Lautstärke <input id="volume" type="range" min="0" max="100" value="80"></label>
+</header>
+
+<main id="app">
+  <section id="intro" class="card">
+    <h1>Worum geht’s?</h1>
+    <p>Jede Aufgabe zeigt einen Loop, der schneller, langsamer, höher oder tiefer gemacht wurde. Oben steht das <strong>Original</strong> als Bezug, darunter mehrere Kandidaten in zufälliger Reihenfolge. Welches Verfahren hinter welchem Buchstaben steckt, erfährst du erst nach dem Abschicken.</p>
+    <p>Bewerte jeden Kandidaten von 0 bis 100: Wie gut klingt das Ergebnis, gemessen daran, wie ein sauber neu eingespielter Loop im neuen Tempo bzw. in der neuen Tonhöhe klingen würde? Alle Kandidaten sind auf gleiche Lautheit gebracht. Beim Umschalten läuft die Wiedergabe an derselben musikalischen Stelle weiter.</p>
+    <p class="muted">Tipp: Kopfhörer, ruhig mehrmals hin und her schalten. Es ist okay, wenn zwei Kandidaten gleich gut sind.</p>
+    <button id="start" class="primary">Los geht’s</button>
+    <p id="loaderr" class="error" hidden></p>
+  </section>
+
+  <section id="task" class="card" hidden>
+    <div class="taskhead">
+      <div>
+        <div class="kicker" id="taskno"></div>
+        <h1 id="tasktitle"></h1>
+      </div>
+      <div class="transport">
+        <button id="play" class="primary big" title="Abspielen/Pause (Leertaste)">▶ Abspielen</button>
+      </div>
+    </div>
+
+    <div class="timeline" id="timeline" title="Klicken zum Springen">
+      <div class="playhead" id="playhead"></div>
+      <div class="beats" id="beats"></div>
+    </div>
+
+    <div id="rows" class="rows"></div>
+
+    <label class="comment">Kommentar zu dieser Aufgabe (optional)
+      <textarea id="comment" rows="2" placeholder="z. B. „C flattert in den Becken, E klingt hohl“"></textarea>
+    </label>
+
+    <div class="nav">
+      <button id="prev">← Zurück</button>
+      <span id="navinfo" class="muted"></span>
+      <button id="next" class="primary">Weiter →</button>
+    </div>
+  </section>
+
+  <section id="finish" class="card" hidden>
+    <h1>Fertig zum Abschicken</h1>
+    <p id="finishinfo"></p>
+    <label class="comment">Allgemeiner Kommentar (optional)
+      <textarea id="general" rows="3"></textarea>
+    </label>
+    <div class="nav">
+      <button id="back">← Zurück zu den Aufgaben</button>
+      <button id="submit" class="primary">Bewertung abschicken und Auflösung zeigen</button>
+    </div>
+    <p id="submiterr" class="error" hidden></p>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <h1>Auflösung</h1>
+    <p id="savedinfo" class="muted"></p>
+    <h2>Durchschnitt je Verfahren</h2>
+    <div id="summary"></div>
+    <h2>Je Aufgabe</h2>
+    <div id="pertask"></div>
+  </section>
+</main>
+
+<footer class="keys" id="keys">
+  <span><kbd>Leertaste</kbd> Play/Pause</span>
+  <span><kbd>R</kbd> Original</span>
+  <span><kbd>A</kbd>–<kbd>F</kbd> oder <kbd>1</kbd>–<kbd>6</kbd> Kandidat</span>
+  <span><kbd>↑</kbd>/<kbd>↓</kbd> Bewertung ±5 (mit <kbd>⇧</kbd> ±1)</span>
+  <span><kbd>←</kbd>/<kbd>→</kbd> Aufgabe zurück/weiter</span>
+  <span><kbd>Pos1</kbd> an den Anfang</span>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>

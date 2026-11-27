@@ -284,8 +284,8 @@ struct BenchRow {
     cpu_ms_per_s: Vec<(String, f64)>,
     /// längste Einzelblock-Rechenzeit (512 Frames) in ms über alle Läufe/Varianten
     max_block_ms: f64,
-    /// Zeit zum Anlegen (inkl. Beats-Analyse) in ms, Maximum über Varianten
-    setup_ms: f64,
+    /// Zeit zum Anlegen (inkl. Beats-Analyse) in ms für einen Clip der Bench-Länge, je Variante (Maximum der Läufe)
+    setup_ms: Vec<(String, f64)>,
 }
 
 fn pin_to_core(core: usize) {
@@ -306,9 +306,10 @@ fn bench(material: &Path, json: Option<&Path>, core: usize, secs: f64) {
     for k in Kind::ALL {
         let mut cpu = Vec::new();
         let mut max_block: f64 = 0.0;
-        let mut setup: f64 = 0.0;
+        let mut setups = Vec::new();
         let mut latency = None;
         for v in &VARIANTS {
+            let mut setup: f64 = 0.0;
             let mut per_loop = Vec::new();
             for lp in &loops {
                 let reps = (secs * SR as f64 / lp.len() as f64).ceil() as usize + 1;
@@ -344,6 +345,7 @@ fn bench(material: &Path, json: Option<&Path>, core: usize, secs: f64) {
             let mean = per_loop.iter().sum::<f64>() / per_loop.len() as f64;
             eprintln!("{:<14} {:<9} {:7.2} ms/s  (Loops: {:?})", k.id(), v.id, mean, per_loop);
             cpu.push((v.id.to_string(), mean));
+            setups.push((v.id.to_string(), setup));
         }
         let lat = latency.unwrap();
         rows.push(BenchRow {
@@ -353,27 +355,29 @@ fn bench(material: &Path, json: Option<&Path>, core: usize, secs: f64) {
             latency_source: lat.source,
             cpu_ms_per_s: cpu,
             max_block_ms: max_block,
-            setup_ms: setup,
+            setup_ms: setups,
         });
     }
     // Markdown-Tabelle
     let budget = BLOCK as f64 * 1000.0 / SR as f64;
     println!(
-        "| Verfahren | Latenz (ms) | CPU Tempo +20 % | CPU Tempo −20 % | CPU Pitch +5 | CPU Pitch −5 | Echtzeitfaktor (schlechtester Fall) | längster Block (ms, Budget {:.1}) | Anlegen (ms) |",
-        budget
+        "| Verfahren | Latenz (ms) | CPU Tempo +20 % | CPU Tempo −20 % | CPU Pitch +5 | CPU Pitch −5 | Echtzeitfaktor (schlechtester Fall) | längster Block (ms, Budget {:.1}) | Anlegen {:.0}-s-Clip, Tempo / Pitch (ms) |",
+        budget, secs
     );
     println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|");
     for r in &rows {
         let worst = r.cpu_ms_per_s.iter().map(|x| x.1).fold(0.0, f64::max);
         let cells: Vec<String> = r.cpu_ms_per_s.iter().map(|x| format!("{:.1} ms", x.1)).collect();
+        let st = |ids: [&str; 2]| r.setup_ms.iter().filter(|x| ids.contains(&x.0.as_str())).map(|x| x.1).fold(0.0, f64::max);
         println!(
-            "| {} | {:.1} | {} | {:.0}× | {:.2} | {:.1} |",
+            "| {} | {:.1} | {} | {:.0}× | {:.2} | {:.1} / {:.1} |",
             r.label,
             r.latency_ms,
             cells.join(" | "),
             1000.0 / worst,
             r.max_block_ms,
-            r.setup_ms
+            st(["tempo+20", "tempo-20"]),
+            st(["pitch+5", "pitch-5"])
         );
     }
     println!();
