@@ -444,7 +444,9 @@ impl Projektspeicher {
         self.speichern_mit_notiz(projekt, name, None)
     }
 
-    fn speichern_mit_notiz(
+    /// Wie [`speichern`](Self::speichern), mit einer automatischen Notiz an der neuen
+    /// Version („automatisch gesichert …“).
+    pub fn speichern_mit_notiz(
         &self,
         projekt: &Projekt,
         name: Option<&str>,

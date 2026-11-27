@@ -8,3 +8,4 @@
 //! * `sitzung`: Paket D
 pub mod theme;
 pub mod zustand;
+pub mod sitzung;

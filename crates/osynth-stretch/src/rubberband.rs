@@ -52,7 +52,7 @@ pub(crate) fn rendern(
     let mut runden = 0usize;
     while aus[0].len() < n_out {
         runden += 1;
-        if runden % 8 == 0 && abbrechen() {
+        if runden.is_multiple_of(8) && abbrechen() {
             return None;
         }
         let verfuegbar = unsafe { rubberband_available(st.0) };

@@ -21,7 +21,9 @@ use std::sync::Mutex;
 
 use crate::{Verfahren, rubberband, signalsmith};
 
-static GEMESSEN: Mutex<Option<HashMap<(u32, i64, i64), i64>>> = Mutex::new(None);
+/// (Abtastrate, Faktor × 10⁴, Halbtöne × 100) → Restversatz in Frames
+type Messungen = HashMap<(u32, i64, i64), i64>;
+static GEMESSEN: Mutex<Option<Messungen>> = Mutex::new(None);
 
 /// Restversatz in Frames, der nach dem Latenzausgleich laut API übrig bleibt
 /// (positiv = Ergebnis kommt zu spät, so viele Frames werden zusätzlich verworfen).
