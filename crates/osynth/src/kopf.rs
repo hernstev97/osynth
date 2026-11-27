@@ -97,7 +97,7 @@ impl Kopf {
         let meta = if d.engine_fehler.is_some() {
             "ohne Audio".to_string()
         } else {
-            format!("{} kHz · Puffer {}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate % 1000 == 0 { 0 } else { 1 }), d.status.puffer)
+            format!("{} kHz · Puffer {}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate.is_multiple_of(1000) { 0 } else { 1 }), d.status.puffer)
         };
         let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &meta, theme::schrift(12.0), theme::T_3);
         x = r.max.x + 6.0 + 12.0;

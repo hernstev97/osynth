@@ -143,12 +143,11 @@ impl Leiste {
                     });
                     self.plugins_rx = Some(rx);
                 }
-                if let Some(rx) = &self.plugins_rx {
-                    if let Ok(v) = rx.try_recv() {
+                if let Some(rx) = &self.plugins_rx
+                    && let Ok(v) = rx.try_recv() {
                         self.plugins = Some(v);
                         self.plugins_rx = None;
                     }
-                }
                 match &self.plugins {
                     None => hinweis(&mut kind, "Plugins werden gesucht …"),
                     Some(v) if v.is_empty() => hinweis(&mut kind, "Keine Plugins gefunden (~/.vst3, ~/.clap)."),
@@ -157,7 +156,7 @@ impl Leiste {
                             .iter()
                             .filter(|i| suche.is_empty() || i.name.to_lowercase().contains(&suche) || i.hersteller.to_lowercase().contains(&suche))
                             .collect();
-                        liste.sort_by(|a, b| (!a.instrument, a.name.to_lowercase()).cmp(&(!b.instrument, b.name.to_lowercase())));
+                        liste.sort_by_key(|a| (!a.instrument, a.name.to_lowercase()));
                         egui::ScrollArea::vertical().id_salt("plugins").show(&mut kind, |ui| {
                             let mut instr = None;
                             for i in liste {

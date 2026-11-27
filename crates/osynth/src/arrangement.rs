@@ -87,8 +87,6 @@ pub struct ArrDaten<'a> {
     pub aktionen: &'a mut Vec<Aktion>,
     pub wellen: &'a mut Wellenformen,
     pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
-    /// Tastenkürzel dieses Bildes, wenn das Arrangement den Fokus hat
-    pub tasten: &'a [Taste],
     pub zeile_h: f32,
     /// Position einer Datei, die gerade von außen über das Fenster gezogen wird
     pub extern_ziehen: Option<Pos2>,
@@ -135,8 +133,6 @@ impl Arrangement {
             self.achse.links = 0.0;
         }
 
-        self.tasten(&d, spuren_r);
-        let d = d;
         self.werkzeugleiste(ui, werkzeug_r, ppp);
         self.eingabe_scrollen(ui, flaeche_r.union(koepfe_r), spuren_r, d.projekt);
         self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
@@ -153,10 +149,6 @@ impl Arrangement {
     // ---------------------------------------------------------------------------------
     // Tastatur
     // ---------------------------------------------------------------------------------
-
-    fn tasten(&mut self, d: &ArrDaten, spuren_r: Rect) {
-        let _ = (d, spuren_r);
-    }
 
     /// Tastenkürzel, die das Arrangement betreffen (aufgerufen von app.rs, wenn das
     /// Arrangement den Fokus hat).
@@ -400,14 +392,13 @@ impl Arrangement {
         let maus = resp.interact_pointer_pos().or(resp.hover_pos());
         let schlag_bei = |pos: Pos2| self.achse.schlag(pos.x - x0).max(0.0);
         let unten = |pos: Pos2| pos.y >= r.min.y + 28.0;
-        if let Some(m) = resp.hover_pos() {
-            if unten(m) && l.an {
+        if let Some(m) = resp.hover_pos()
+            && unten(m) && l.an {
                 let nahe = |s: f64| (bx(s) - m.x).abs() < 5.0;
                 if nahe(l.start) || nahe(l.ende) {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
                 }
             }
-        }
         let druckpunkt = ui.input(|i| i.pointer.press_origin());
         if resp.drag_started_by(PointerButton::Primary) && let Some(m) = druckpunkt.or(maus) {
             let s = schlag_bei(m);
@@ -926,7 +917,7 @@ impl Arrangement {
             ui.set_min_width(220.0);
             let Some(id) = menue_clip.clone() else {
                 if malen::menue_eintrag(ui, "Audiodatei importieren …", "", true).clicked() {
-                    let ziel = ui.ctx().pointer_interact_pos().and_then(|m| spur_bei(m));
+                    let ziel = ui.ctx().pointer_interact_pos().and_then(&spur_bei);
                     aktionen.push(Aktion::AudioImportieren { spur: ziel, position: st.position });
                     ui.close();
                 }
@@ -1041,7 +1032,7 @@ impl Arrangement {
         let pa = pa.with_clip_rect(clip);
         malen::vstrich(&pa, x, lineal.min.y, spuren.max.y, theme::T_HI);
         let ppp = pa.pixels_per_point();
-        let mitte = malen::px(x, ppp) + 0.5 / ppp * ppp.round().max(1.0);
+        let mitte = malen::px(x, ppp) + 0.5 / ppp * ppp.floor().max(1.0);
         malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.5, lineal.min.y + 20.0), pos2(mitte + 5.5, lineal.min.y + 20.0), pos2(mitte, lineal.min.y + 27.0)], theme::T_HI);
     }
 }

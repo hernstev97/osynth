@@ -88,12 +88,11 @@ pub fn spurkopf(ui: &mut egui::Ui, rect: egui::Rect, spur: &mut Spur, busse: &[B
     p.circle_filled(pos2(fx0 + fb * pos, y2 - 1.5), 5.5, theme::T_HI);
     let fr = egui::Rect::from_min_max(pos2(fx0 - 6.0, y2 - 8.0), pos2(fx1 + 6.0, y2 + 6.0));
     let f = ui.interact(fr, id.with("fader"), Sense::drag());
-    if f.dragged() {
-        if let Some(pp) = f.interact_pointer_pos() {
+    if f.dragged()
+        && let Some(pp) = f.interact_pointer_pos() {
             let v = ((pp.x - fx0) / fb).clamp(0.0, 1.0) as f64;
             spur.kanal.lautstaerke_db = (v.powf(1.0 / 1.8) * 66.0 - 60.0).min(6.0);
         }
-    }
     p.text(pos2(x1, y2), Align2::RIGHT_CENTER, theme::db(spur.kanal.lautstaerke_db), theme::schrift(11.5), theme::T_2);
     resp
 }

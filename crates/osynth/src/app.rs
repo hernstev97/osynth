@@ -888,7 +888,6 @@ impl eframe::App for App {
                     aktionen: &mut aktionen,
                     wellen: &mut self.wellen,
                     sample_pfad: &pfad2,
-                    tasten: &[],
                     zeile_h,
                     extern_ziehen: self.dnd_pos,
                 },

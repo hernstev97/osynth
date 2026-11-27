@@ -43,7 +43,7 @@ pub fn hlinie(p: &Painter, x0: f32, x1: f32, y: f32, c: Color32) {
 pub fn vstrich(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let x0 = px(x, ppp);
-    let b = (ppp.round().max(1.0)) / ppp;
+    let b = ppp.floor().max(1.0) / ppp; // wie Chrome: 1 CSS-px = floor(Skalierung) Pixel
     p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + b, y1)), 0.0, c);
 }
 
@@ -51,7 +51,7 @@ pub fn vstrich(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
 pub fn hstrich(p: &Painter, x0: f32, x1: f32, y: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let y0 = px(y, ppp);
-    let b = (ppp.round().max(1.0)) / ppp;
+    let b = ppp.floor().max(1.0) / ppp; // wie Chrome: 1 CSS-px = floor(Skalierung) Pixel
     p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x1, y0 + b)), 0.0, c);
 }
 

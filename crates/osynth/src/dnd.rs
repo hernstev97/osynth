@@ -41,13 +41,12 @@ pub fn uri_liste(text: &str) -> Vec<PathBuf> {
             let b = pfad.as_bytes();
             let mut i = 0;
             while i < b.len() {
-                if b[i] == b'%' && i + 2 < b.len() {
-                    if let Ok(v) = u8::from_str_radix(&pfad[i + 1..i + 3], 16) {
+                if b[i] == b'%' && i + 2 < b.len()
+                    && let Ok(v) = u8::from_str_radix(&pfad[i + 1..i + 3], 16) {
                         bytes.push(v);
                         i += 3;
                         continue;
                     }
-                }
                 bytes.push(b[i]);
                 i += 1;
             }
