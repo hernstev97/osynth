@@ -12,6 +12,8 @@
 //! target/release/osynth-plugin-pruefstand robust
 //! target/release/osynth-plugin-pruefstand suche [--neu]
 //! target/release/osynth-plugin-pruefstand proq4
+//! target/release/osynth-plugin-pruefstand zustand
+//! target/release/osynth-plugin-pruefstand liste [--plugin serum|hall|room|spectral|proq4]
 //! ```
 use osynth_ipc::{Ev, Transport};
 use osynth_modell::{Plugin, PluginFormat};
@@ -645,6 +647,37 @@ fn proq4_lauf() {
     std::fs::write(o.join("proq4.txt"), log.zeilen.join("\n") + "\n").unwrap();
 }
 
+// ------------------------------------------------------------------ Szenario: Laden mit Zustand
+
+fn zustand() {
+    let mut log = Log::neu();
+    let host = Host::neu(48000);
+    let mut ergebnis = Vec::new();
+    for (a, pname) in [(serum(), "Main Vol"), (dragonfly_hall(), "Size")] {
+        let pl = host.laden(&a, None).unwrap();
+        let (id, alt) = param_id(&host, &a.id, pname).unwrap();
+        let mut takt = Takt::starten(vec![pl.clone()], 48000, 128, true);
+        takt.param(0, id, 0.42);
+        std::thread::sleep(Duration::from_millis(300));
+        takt.stoppen();
+        let z = host.zustand_holen(&a.id).unwrap();
+        // zweite Instanz mit diesem Zustand; noch kein Block gerechnet
+        let mut b = a.clone();
+        b.id = format!("{}-kopie", a.id);
+        let t = Instant::now();
+        let plb = host.laden(&b, Some(&z)).unwrap();
+        let ms = t.elapsed().as_millis();
+        let bloecke = plb.bloecke_ok.load(Ordering::Relaxed);
+        let wert = param_wert(&host, &b.id, id).unwrap_or(-1.0);
+        let zb = host.zustand_holen(&b.id).unwrap();
+        log.z(format!("{}: '{pname}' {alt:.3} -> 0.42, Zustand {} Bytes; Kopie geladen in {ms} ms mit Zustand, Blöcke bisher {bloecke}, '{pname}' = {wert:.4}, Zustand bytegleich: {}", a.name, z.len(), z == zb));
+        ergebnis.push(serde_json::json!({"plugin": a.name, "param": pname, "soll": 0.42, "ist_vor_erstem_block": wert, "bloecke_bei_pruefung": bloecke, "zustand_bytes": z.len(), "bytegleich": z == zb, "laden_ms": ms}));
+    }
+    let o = aus_ordner();
+    std::fs::write(o.join("zustand.json"), serde_json::to_string_pretty(&ergebnis).unwrap()).unwrap();
+    std::fs::write(o.join("zustand.txt"), log.zeilen.join("\n") + "\n").unwrap();
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("absturz") => absturz(),
@@ -653,6 +686,7 @@ fn main() {
         Some("robust") => robust(),
         Some("suche") => suche(),
         Some("proq4") => proq4_lauf(),
+        Some("zustand") => zustand(),
         Some("liste") => {
             let p = match arg("--plugin").as_deref() {
                 Some("hall") => dragonfly_hall(),
