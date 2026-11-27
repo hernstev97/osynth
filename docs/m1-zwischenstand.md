@@ -64,12 +64,12 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 | Transport (Play, Stop, Aufnahme, Tempo, Loop, Metronom) | gebaut, Aufnahme und Metronom nur offline getestet |
 | Arrangement mit Audio- und MIDI-Spuren, Pianoroll | gebaut |
 | Plugins CLAP/VST3 in eigenen Prozessen, Suche, Fenster | gebaut. Serum 2, Dragonfly, Spectral Shift und Pro-Q 4 (yabridge) laufen |
-| Geräte-Kette mit Makros, schwebende Fenster | gebaut. „Fenster immer oben“ ist in Arbeit |
+| Geräte-Kette mit Makros, schwebende Fenster | gebaut. Plugin-Fenster bleiben über OSYNTH: Unter Plasma lädt OSYNTH dafür ein kleines KWin-Skript, das beim Beenden wieder entladen wird |
 | Mixer: Fader, Pan, Sends je Return-Bus, Busse | gebaut |
 | Stretch: Rhythmisch (Signalsmith) und Tonal (Rubber Band R3), Pitch je Clip | gebaut, Latenz auf ±0,6 ms ausgeglichen |
 | Speichern und Laden mit Versionen, Sperre, Autosicherung, WAV-Export | gebaut |
 | Ausgangsschutz mit Warnung | gebaut, mit Kopfhörer-Modus (Standard an, Deckel −12 dB) |
-| Plugin-Absturz kostet nichts | gebaut und belegt. „Neu starten“ nach drei Abstürzen ist in Arbeit |
+| Plugin-Absturz kostet nichts | gebaut und belegt. Nach drei Abstürzen in 30 s erscheint am Gerät „Neu starten“: Das Plugin kommt in 4 ms mit dem letzten Zustand zurück |
 | Latenzausgleich für Plugins | gebaut, über Spuren, Sends und Busse. Spectral Shift (7200 Samples) liegt im Export sample-genau |
 | Live-MIDI, Mithören (I), Lautheit fortlaufend, 2-ms-Kantenblende, Tempowechsel ohne Loch | gebaut (Engine Runde 2) |
 
@@ -101,9 +101,14 @@ Ich habe nach Logic-Vorbild entschieden. Sag Bescheid, wo du es anders willst.
 15. Mithören wirkt auch bei gestopptem Transport (Logic: einstellbar). Mithören nur während der Aufnahme gibt es noch nicht.
 16. Ändert sich der Latenzausgleich (z. B. Spectral Shift eingefügt), ist der Ausgang etwa 150 ms still, statt zu knacken.
 
+**Plugin-Fenster:**
+
+18. Ist OSYNTH nicht vorn, liegen die Plugin-Fenster hinter dem anderen Programm, wie bei Logic auf dem Mac. Oder sollen sie dann ausgeblendet werden?
+19. Außerhalb von Plasma bleiben Plugin-Fenster „über allem“. Reicht das?
+
 **Projekt:**
 
-17. Ein Projekt, das schon in einem anderen OSYNTH offen ist, wird mit Hinweis abgelehnt. Schreibgeschütztes Öffnen gibt es noch nicht.
+20. Ein Projekt, das schon in einem anderen OSYNTH offen ist, wird mit Hinweis abgelehnt. Schreibgeschütztes Öffnen gibt es noch nicht.
 
 ## Vorfall
 
