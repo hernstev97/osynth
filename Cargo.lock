@@ -3662,7 +3662,11 @@ dependencies = [
 name = "osynth-stretch"
 version = "0.1.0"
 dependencies = [
+ "cc",
+ "hound",
  "osynth-modell",
+ "pkg-config",
+ "rustfft",
 ]
 
 [[package]]
