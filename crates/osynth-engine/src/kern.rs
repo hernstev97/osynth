@@ -682,7 +682,15 @@ impl Kern {
             }
             for i in bereich.clone() {
                 let k = &mut g.kanaele[i];
-                if k.defekt || stufe >= k.geraete.len() {
+                if stufe >= k.geraete.len() {
+                    continue;
+                }
+                if k.defekt {
+                    // Vertrag Plugin-Host: jede Anfrage wird abgeholt oder losgelassen
+                    let d = &mut k.geraete[stufe];
+                    if let (Some(a), GeraetArt::Extern(pl)) = (d.anfrage.take(), &d.art) {
+                        pl.loslassen(a);
+                    }
                     continue;
                 }
                 let d = &mut k.geraete[stufe];

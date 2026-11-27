@@ -500,8 +500,22 @@ impl Steuerung {
             Befehl::PluginFensterOeffnen { plugin_id, skalierung } => {
                 let host = self.host.clone();
                 let tx = self.asynchron.0.clone();
+                // Titel „<Plugin> – <Spur>“
+                let titel = self
+                    .letztes
+                    .as_ref()
+                    .and_then(|p| {
+                        p.spuren
+                            .iter()
+                            .map(|s| (s.name.as_str(), &s.kanal))
+                            .chain(p.busse.iter().map(|b| (b.name.as_str(), &b.kanal)))
+                            .chain(std::iter::once(("Master", &p.master)))
+                            .find_map(|(n, k)| k.geraete.iter().find(|g| g.id == plugin_id).map(|g| (g.name.clone(), n.to_string())))
+                    })
+                    .map(|(g, s)| osynth_plugin_host::host::fenstertitel(&g, &s))
+                    .unwrap_or_default();
                 std::thread::spawn(move || {
-                    if let Err(e) = host.fenster_oeffnen(&plugin_id, skalierung) {
+                    if let Err(e) = host.fenster_oeffnen_titel(&plugin_id, skalierung, &titel) {
                         let _ = tx.send(Ereignis::Fehler(format!("Plugin-Fenster: {e}")));
                     }
                 });
