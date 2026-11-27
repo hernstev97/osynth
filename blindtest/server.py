@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Kleiner lokaler Server für den Stretch-Blindtest. Nur Python-Standardbibliothek.
 
-    python3 blindtest/server.py [--port 8765]
+    python3 blindtest/server.py [--port 8777]
 
 Bindet ausschließlich an 127.0.0.1. Ausgeliefert werden nur:
   /                 die Seite (web/index.html, web/app.js, web/style.css)
@@ -223,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Stretch-Blindtest-Server (nur 127.0.0.1)")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8777)
     args = ap.parse_args()
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"Blindtest läuft auf http://127.0.0.1:{args.port}  (Beenden mit Strg+C)")

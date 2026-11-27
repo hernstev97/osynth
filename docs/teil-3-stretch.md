@@ -145,7 +145,7 @@ Erzeugen und starten (aus dem Repo-Verzeichnis):
 
 ```sh
 python3 blindtest/generate.py        # rendert alles neu, Seed 20261127, dauert ca. 20 s
-python3 blindtest/server.py          # dann http://127.0.0.1:8765 öffnen
+python3 blindtest/server.py          # dann http://127.0.0.1:8777 öffnen
 python3 blindtest/server.py --port 9000   # anderer Port
 ```
 

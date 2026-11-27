@@ -112,7 +112,7 @@ def main() -> None:
     (PRIVATE / "key.json").write_text(json.dumps(key, indent=2, ensure_ascii=False))
     n = len(list(AUDIO.glob("*.wav")))
     print(f"{len(tasks)} Aufgaben, {n} Audiodateien in {AUDIO}, Zuordnung in {PRIVATE / 'key.json'}")
-    print("Start: python3 blindtest/server.py   (dann http://127.0.0.1:8765 öffnen)")
+    print("Start: python3 blindtest/server.py   (dann http://127.0.0.1:8777 öffnen)")
 
 
 if __name__ == "__main__":
