@@ -1,0 +1,95 @@
+# OSYNTH Meilenstein 1: Pakete und Regeln
+
+Stand 27.11.2026. Steven hat den Plan freigegeben. Dieses Dokument ist die gemeinsame Grundlage für alle, die an M1 bauen (auch Subagents). Lies es ganz, bevor du anfängst.
+
+## Ziel
+
+**Etappe 1, erste spielbare Fassung:** `osynth` startet mit der Oberfläche. Serum 2 auf einer MIDI-Spur mit Noten aus der Pianoroll, ein Audio-Loop auf einer Audiospur, Transport, Mixer mit Fadern, Speichern mit Versionen, WAV-Export.
+
+**M1 vollständig:**
+- Transport: Play, Stop, Aufnahme, Tempo, Loop, Metronom.
+- Lineares Arrangement mit Audio- und MIDI-Spuren (keine Clip-/Session-Ansicht), Pianoroll.
+- Plugins: CLAP und VST3, jedes fremde Plugin in einem eigenen Prozess. Serum 2 ist der erste Test. yabridge-Plugins sollen ungefähr laufen.
+- Geräte-Kette unten wie in Ableton (Makroregler), Plugin-Fenster schweben (XWayland).
+- Mixer mit Fadern, Pan, Sends und Bussen.
+- Audioclips folgen dem Projekttempo, zwei Stretch-Modi: „Rhythmisch“ (Signalsmith Stretch), „Tonal“ (Rubber Band R3). Pitch je Clip in Halbtönen.
+- Speichern und Laden mit Versionierung (`projektstand`), WAV-Export.
+- **Ausgangsschutz:** schaltet bei extremen Pegeln (über +6 dBFS), NaN oder Inf sofort stumm und zeigt eine Warnung. Hintergrund: Steven hatte in Logic Ausreißer mit „700+ dB“.
+- Plugin-Absturz kostet nichts: Spur spielt ohne Plugin weiter, Plugin startet mit seinem Zustand neu, Projekt bleibt unberührt.
+
+Spätere Meilensteine, **nicht bauen, aber nicht verbauen:** Automation wie in Logic, Step-Sequencer wie in FL plus Drummer, Notenansicht, Varispeed, eigene native Plugins tief im Mixer (Channel-EQ).
+
+## Technische Basis (freigegeben, nicht ändern)
+
+- Rust für alles. Edition 2024, Workspace unter `crates/`.
+- Oberfläche: egui 0.37 + wgpu, **nur Wayland, ohne AccessKit, null X11-Crates** im Programm `osynth`. Prüfen: `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"` muss leer sein (`xkbcommon-dl` ist Wayland-Tastatur und erlaubt).
+- Audio: PipeWire über die JACK-Schnittstelle (`jack`-Crate 0.14).
+- Plugins: CLAP über `clack-host`, VST3 über die `vst3`-Bindings, je ein `osynth-plugin-worker`-Prozess, gemeinsamer Speicher mit Futex und Frist (`osynth-ipc`).
+- Der Durchstich-Bericht `docs/durchstich-bericht.md` beschreibt, was belegt ist. `osynth-engine-probe` bleibt als Messwerkzeug unverändert stehen.
+
+## Crates
+
+| Crate | Inhalt | Paket |
+|---|---|---|
+| `osynth-modell` | Projektmodell, reine Daten. **Vertrag für alle.** | gemeinsam (Änderungen nur additiv, mit `#[serde(default)]`) |
+| `osynth-engine` | Audio-Engine: Graph, Transport, Clips, MIDI, Mixer, Busse, Sends, Metronom, Ausgangsschutz, Aufnahme, Export | A Engine |
+| `osynth-plugin-host` | Engine-Seite der Plugin-Prozesse: `Host` (Aufsicht), `PluginPlatz` (Echtzeit), Suche | B Plugins |
+| `osynth-plugin-worker`, `osynth-ipc` | Plugin-Prozess, gemeinsamer Speicher | B Plugins |
+| `osynth-stretch` | Time-Stretch und Pitch (Signalsmith, Rubber Band R3) | D Projekt |
+| `projektstand` | Versionierung, auf `osynth-modell` umgestellt | D Projekt |
+| `osynth` (Programm) | Oberfläche | C1 und C2, `sitzung.rs` von D |
+
+Die öffentlichen Verträge stehen als Doc-Kommentare in `crates/osynth-engine/src/lib.rs`, `crates/osynth-plugin-host/src/{lib,host,rt}.rs`, `crates/osynth-stretch/src/lib.rs` und `crates/osynth-modell/src/lib.rs`. **Erweitern ist erlaubt, brechen nicht.** Musst du eine Signatur ändern, schreib es in deinen Abschlussbericht unter „Vertragsänderungen“.
+
+### Vertrag `crates/osynth/src/sitzung.rs` (gebaut von D, benutzt von C1)
+
+```rust
+pub struct Sitzung { pub projekt: Projekt, /* … */ }
+pub struct VersionInfo { pub nummer: u32, pub name: Option<String>, pub zeit: String /* „heute 21:14“ */, pub zusammenfassung: String, pub variante: String }
+impl Sitzung {
+    pub fn neu(ordner: &Path, titel: &str) -> Result<Sitzung, String>;
+    pub fn oeffnen(ordner: &Path) -> Result<Sitzung, String>;
+    pub fn ordner(&self) -> &Path;
+    /// Version anlegen. Ok(None) = nichts geändert, keine Version.
+    pub fn speichern(&mut self, name: Option<&str>) -> Result<Option<u32>, String>;
+    pub fn ungespeichert(&self) -> bool;
+    pub fn aktuelle_version(&self) -> Option<VersionInfo>;
+    pub fn versionen(&self) -> Vec<VersionInfo>;            // neueste zuerst
+    pub fn aenderungen(&self) -> Vec<String>;               // Klartext seit letzter Version
+    pub fn wiederherstellen(&mut self, nummer: u32) -> Result<(), String>;
+    pub fn sample_importieren(&mut self, datei: &Path) -> Result<ImportInfo, String>;
+    pub fn sample_pfad(&self, s: &SampleVerweis) -> PathBuf;
+    pub fn sample_quelle(&self) -> Box<dyn osynth_engine::SampleQuelle>;
+    pub fn zustand_ablegen(&mut self, plugin_id: &str, bytes: &[u8]) -> Result<(), String>;
+    pub fn zustand_laden(&self, inhalt: &Inhalt) -> Result<Vec<u8>, String>;
+}
+pub struct ImportInfo { pub sample: SampleVerweis, pub dauer_s: f64, pub abtastrate: u32, pub kanaele: u16, pub tempo_vorschlag: Option<f64>, pub modus_vorschlag: StretchModus }
+```
+
+## Gestaltung
+
+Version F ist die Vorlage: `design/ui-vorschlaege/f-flach.html` (mit `common.js`, `icons.js`), Screenshots `design/ui-vorschlaege/screenshots/f-flach-haupt.png` und `f-flach-kette.png`. Flach wie Logic, keine Verläufe, keine Schatten, keine 3D-Effekte. Steven: „wirklich aussehen wie mit Intention gestaltet und professionell … keine vibe-coded Smells“. Farben, Maße und Schrift kommen aus `crates/osynth/src/theme.rs` (Inter liegt als feste Schnitte mit gleich breiten Ziffern bei). Zahlen mit echtem Minuszeichen und deutschem Komma (`theme::zahl`, `theme::db`).
+
+Zwei Monitore: DP-2 mit Skalierung 1,7 (4K) und HDMI-A-1 mit 1,0. Auf beiden scharf: 1-px-Linien mit `theme::snap` aufs Pixelraster legen.
+
+**Bedienung:** Wo eine Funktion sitzt und wie sie sich bedient, gibt Version F vor. Was F nicht zeigt, entscheidet **Steven**, nicht du. Bau in dem Fall die naheliegende Logic-Lösung als klar getrennte, leicht änderbare Stelle, und schreib die Frage mit deinem Vorschlag in den Abschlussbericht unter „Fragen an Steven“. Technische Wege ohne sichtbare Folgen wählst du selbst.
+
+## Regeln
+
+- **Ohren schützen.** Tests rendern offline. Kein hörbares Abspielen. Falls doch nötig: leise (Ausgang −30 dB) und mit aktivem Ausgangsschutz. Steven trägt oft Kopfhörer.
+- **Echtzeit.** Im Audio-Thread keine Speicherreservierung, keine Locks, kein I/O. Belegen mit Tests (`assert_no_alloc` wie im Durchstich).
+- **Git.** Kleine Commits mit deutschen Nachrichten auf deinem Branch `<typ>/<slug>` (z. B. `feat/engine-kern`). Commit-Nachrichten enden mit `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Kein Remote, nichts pushen. Nicht nach main mergen, das macht der Hauptagent.
+- **Systempakete** nicht installieren. Fehlt etwas, schreib es in den Bericht. Rust-Crates aus crates.io sind in Ordnung.
+- **Fremde Plugins:** keine Plugin-Dateien ins Repo, nichts dekompilieren.
+- **Nichts löschen**, was außerhalb deines Pakets liegt.
+- **Nur deine Dateien anfassen** (siehe Paket). Brauchst du etwas in einem fremden Crate, schreib es in den Bericht, statt es dort zu ändern. Ausnahme: additive Felder in `osynth-modell` mit `#[serde(default)]`.
+- **Build-Verzeichnis:** Jeder Worktree hat sein eigenes `target/`. Nutze `cargo build -p <dein-crate>`, nicht den ganzen Workspace (die `ui-probe-*`- und `stretch-lab`-Crates brauchen Fremdquellen).
+- Sprache im Code: deutsche Bezeichner wie im Bestand, wo es natürlich ist; Fachbegriffe dürfen englisch bleiben.
+
+## Plugins auf dem Rechner
+
+Nativ: `~/.vst3/Serum2.vst3`, Dragonfly-Reverbs (`~/.vst3`, `~/.clap`), Spectral Shift (VST3, CLAP). Über yabridge (`~/.vst3/yabridge/`, Prefix `~/.wine-audio`): Pro-Q 4, Pro-C 3, Pro-L 2, Pro-MB, Kontakt 8, Chroma.
+
+## Abschlussbericht jedes Pakets
+
+Am Ende: Branch-Name und letzter Commit, was fertig ist, wie getestet (Befehle und Ergebnis), was offen ist und warum, Vertragsänderungen, Fragen an Steven (mit Logic-Vorschlag).

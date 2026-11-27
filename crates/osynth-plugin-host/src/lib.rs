@@ -11,7 +11,7 @@
 //! ## Vertrag zwischen Engine und Plugin-Host
 //!
 //! Die Engine legt pro Gerät in einer Geräte-Kette einen Platz an
-//! (`Host::platz_anlegen(&Plugin) -> Arc<PluginPlatz>`) und reicht das `Arc` an den
+//! (`Host::laden(&Plugin, zustand) -> Arc<PluginPlatz>`) und reicht das `Arc` an den
 //! Audio-Thread weiter. Im Audio-Thread:
 //!
 //! ```text
