@@ -29,6 +29,12 @@ pub(crate) fn dekodieren(pfad: &Path) -> Result<Roh, String> {
     } else {
         symphonia_lesen(pfad)?
     };
+    // symphonia 0.5.5 liefert bei AIFF zwei Frames zu viel: Länge aus dem COMM-Block nehmen
+    if let Some(n) = aiff_frames(pfad) {
+        for k in roh.kanaele.iter_mut() {
+            k.truncate(n);
+        }
+    }
     for k in roh.kanaele.iter_mut() {
         for x in k.iter_mut() {
             if !x.is_finite() {
@@ -40,6 +46,31 @@ pub(crate) fn dekodieren(pfad: &Path) -> Result<Roh, String> {
         return Err(format!("{}: keine Audiodaten", pfad.display()));
     }
     Ok(roh)
+}
+
+/// Anzahl der Sample-Frames aus dem COMM-Block einer AIFF/AIFC-Datei.
+fn aiff_frames(pfad: &Path) -> Option<usize> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(pfad).ok()?;
+    let mut kopf = [0u8; 12];
+    f.read_exact(&mut kopf).ok()?;
+    if &kopf[0..4] != b"FORM" || !(&kopf[8..12] == b"AIFF" || &kopf[8..12] == b"AIFC") {
+        return None;
+    }
+    // COMM steht praktisch immer vorn; höchstens 64 KiB durchsuchen
+    let mut rest = Vec::new();
+    f.take(65536).read_to_end(&mut rest).ok()?;
+    let mut i = 0;
+    while i + 8 <= rest.len() {
+        let id = &rest[i..i + 4];
+        let groesse = u32::from_be_bytes(rest[i + 4..i + 8].try_into().ok()?) as usize;
+        if id == b"COMM" {
+            let d = rest.get(i + 8..i + 14)?;
+            return Some(u32::from_be_bytes(d[2..6].try_into().ok()?) as usize);
+        }
+        i += 8 + groesse + (groesse & 1);
+    }
+    None
 }
 
 fn wav_lesen(pfad: &Path) -> Result<Roh, String> {
@@ -211,10 +242,12 @@ impl RenderSchluessel {
         self.zeitfaktor as f64 / 1e9
     }
 
+    #[cfg_attr(not(feature = "stretch"), allow(dead_code))]
     fn halbtoene(&self) -> f64 {
         self.halbtoene as f64 / 1e6
     }
 
+    #[cfg_attr(not(feature = "stretch"), allow(dead_code))]
     fn modus(&self) -> StretchModus {
         if self.modus == 1 { StretchModus::Tonal } else { StretchModus::Rhythmisch }
     }
@@ -323,7 +356,7 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
                 let mono = roh.kanaele.len() == 1;
                 let l = umrechnen(&roh.kanaele[0], roh.rate, k.rate);
                 let r = if mono { l.clone() } else { umrechnen(&roh.kanaele[1], roh.rate, k.rate) };
-                let b = Arc::new(Gerendert { l, r, mono });
+                let b = Arc::new(Gerendert { l, r, mono, zeitfaktor: 1.0 });
                 let mut d = dek.lock().unwrap();
                 // nur wenige dekodierte Originale behalten
                 if d.len() > 16 {
@@ -339,11 +372,35 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
     }
     let eingang = [basis.l.clone(), basis.r.clone()];
     let abbrechen = a.abbrechen.clone();
+    #[cfg(feature = "stretch")]
     let aus = osynth_stretch::rendern(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &move || {
         abbrechen.load(Ordering::Relaxed)
     })?;
+    #[cfg(not(feature = "stretch"))]
+    let aus = ohne_stretch(&eingang, k.zeitfaktor(), &abbrechen)?;
     let [l, r] = aus;
-    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono })))
+    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono, zeitfaktor: k.zeitfaktor() })))
+}
+
+/// Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung (Tempo und Tonhöhe gekoppelt).
+#[cfg(not(feature = "stretch"))]
+fn ohne_stretch(e: &[Vec<f32>; 2], zf: f64, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
+    let n = (e[0].len() as f64 * zf).round() as usize;
+    let mut aus = [vec![0f32; n], vec![0f32; n]];
+    for (k, a) in aus.iter_mut().enumerate() {
+        for (i, s) in a.iter_mut().enumerate() {
+            if i % 65536 == 0 && abbrechen.load(Ordering::Relaxed) {
+                return None;
+            }
+            let x = i as f64 / zf;
+            let j = x.floor() as usize;
+            let f = (x - j as f64) as f32;
+            let p = e[k].get(j).copied().unwrap_or(0.0);
+            let q = e[k].get(j + 1).copied().unwrap_or(0.0);
+            *s = p + (q - p) * f;
+        }
+    }
+    Some(aus)
 }
 
 /// Cache der gerenderten Samples (Steuerungs-Seite).
@@ -354,6 +411,9 @@ pub(crate) struct Samples {
     pub fehler: HashMap<RenderSchluessel, String>,
     pfade: HashMap<Inhalt, PathBuf>,
     mono: HashMap<Inhalt, bool>,
+    /// zuletzt fertig gerenderte Fassungen je Sample (neueste zuerst): spielen weiter,
+    /// solange eine neue Fassung (anderes Tempo, andere Tonhöhe) noch rendert
+    letzte: HashMap<Inhalt, Vec<RenderSchluessel>>,
     werkstatt: Werkstatt,
 }
 
@@ -367,6 +427,7 @@ impl Samples {
             fehler: HashMap::new(),
             pfade: HashMap::new(),
             mono: HashMap::new(),
+            letzte: HashMap::new(),
             werkstatt: Werkstatt::neu(n.max(1)),
         }
     }
@@ -381,14 +442,23 @@ impl Samples {
         if let Some(g) = self.gerendert.get(&k) {
             return Some(g.clone());
         }
-        if self.laufend.contains_key(&k) || self.fehler.contains_key(&k) {
-            return None;
-        }
-        let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() else { return None };
-        let abbrechen = Arc::new(AtomicBool::new(false));
-        self.laufend.insert(k.clone(), abbrechen.clone());
-        self.werkstatt.auftrag(Auftrag { schluessel: k, pfad, abbrechen });
-        None
+        if !self.laufend.contains_key(&k) && !self.fehler.contains_key(&k)
+            && let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() {
+                let abbrechen = Arc::new(AtomicBool::new(false));
+                self.laufend.insert(k.clone(), abbrechen.clone());
+                self.werkstatt.auftrag(Auftrag { schluessel: k.clone(), pfad, abbrechen });
+            }
+        self.ersatz(&k)
+    }
+
+    /// Vorige Fassung desselben Samples, bevorzugt mit gleicher Tonhöhe und gleichem Modus.
+    fn ersatz(&self, k: &RenderSchluessel) -> Option<Arc<Gerendert>> {
+        let v = self.letzte.get(&k.inhalt)?;
+        let passend = v.iter().find(|x| x.halbtoene == k.halbtoene && x.modus == k.modus && x.rate == k.rate);
+        passend
+            .or_else(|| v.iter().find(|x| x.rate == k.rate))
+            .and_then(|x| self.gerendert.get(x))
+            .cloned()
     }
 
     pub fn mono(&self, inhalt: &Inhalt) -> Option<bool> {
@@ -406,6 +476,10 @@ impl Samples {
                 Ok(d) => {
                     self.mono.insert(e.schluessel.inhalt.clone(), d.mono);
                     self.gerendert.insert(e.schluessel.clone(), d);
+                    let v = self.letzte.entry(e.schluessel.inhalt.clone()).or_default();
+                    v.retain(|x| x != &e.schluessel);
+                    v.insert(0, e.schluessel.clone());
+                    v.truncate(4);
                     neu.push((e.schluessel, None));
                 }
                 Err(f) => {
@@ -426,8 +500,12 @@ impl Samples {
             }
             behalten
         });
+        // Ersatzfassungen der gebrauchten Samples bleiben, bis die neue fertig ist
+        let inhalte: HashSet<&Inhalt> = gebraucht.iter().map(|k| &k.inhalt).collect();
+        self.letzte.retain(|i, _| inhalte.contains(i));
+        let ersatz: HashSet<RenderSchluessel> = self.letzte.values().flat_map(|v| v.iter().cloned()).collect();
         if self.gerendert.len() > gebraucht.len() + 8 {
-            self.gerendert.retain(|k, _| gebraucht.contains(k));
+            self.gerendert.retain(|k, _| gebraucht.contains(k) || ersatz.contains(k));
         }
         self.fehler.retain(|k, _| gebraucht.contains(k));
     }
@@ -473,5 +551,40 @@ mod tests {
         assert!((r.kanaele[0][10] - 10000.0 / 8388608.0).abs() < 1e-7);
         assert!((r.kanaele[1][10] + 10000.0 / 8388608.0).abs() < 1e-7);
         let _ = std::fs::remove_file(d);
+    }
+}
+
+#[cfg(test)]
+mod aiff_tests {
+    use super::*;
+
+    #[test]
+    fn aiff_genaue_laenge() {
+        let d = std::env::temp_dir().join(format!("osynth-aiff-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let wav = d.join("q.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for i in 0..12345 {
+            w.write_sample(((i % 100) * 100) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let aiff = d.join("q.aiff");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-i"])
+            .arg(&wav)
+            .arg(&aiff)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            eprintln!("ffmpeg fehlt, übersprungen");
+            return;
+        }
+        let roh = symphonia_lesen(&aiff).unwrap();
+        eprintln!("symphonia allein: {} Frames", roh.kanaele[0].len());
+        assert_eq!(aiff_frames(&aiff), Some(12345));
+        assert_eq!(dekodieren(&aiff).unwrap().kanaele[0].len(), 12345);
+        let _ = std::fs::remove_dir_all(d);
     }
 }

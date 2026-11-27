@@ -149,3 +149,54 @@ fn kern_mit_plugin_reserviert_nichts() {
     eprintln!("Dragonfly: CPU {cpu:.1} % der Blockdauer");
     assert!(cpu > 0.0);
 }
+
+/// Runde 2: Latenzausgleich mit Latenzwechseln, Kopfhörer-Modus, Auswahl, Mithören, Kantenblende,
+/// Tempowechsel mit Ersatzfassung – alles unter `assert_no_alloc`.
+#[test]
+fn runde2_reserviert_nichts() {
+    let d = ordner("echtzeit-r2");
+    let s = wav(&d, "loop.wav", &gleich(0.1, 0.1, 1.0), SR);
+    let mut p = Projekt::neu("R2", 120.0);
+    let hall = p.bus_hinzufuegen("Hall").id.clone();
+    let a = p.spur_hinzufuegen("A", SpurArt::Audio);
+    let mut c = AudioClip::neu(s);
+    c.quell_tempo = Some(120.0);
+    c.wiederholen = true;
+    a.clip_hinzufuegen("A", 0.0, 64.0, ClipInhalt::Audio(c));
+    a.mithoeren = true;
+    let fake = a.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/gibt/es/nicht.clap", "", "Verzögerer").id.clone();
+    a.kanal.sends.push(osynth_modell::Send { id: neue_id("send"), ziel: hall, pegel_db: -6.0, vor_fader: false, aus: false });
+    let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
+    let keys = m.id.clone();
+    let mut ps = osynth_engine::Pruefstand::mit(
+        SR,
+        Box::new(Quelle(d.clone())),
+        osynth_engine::PruefOptionen { kopfhoerer: true, ..Default::default() },
+    );
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    ps.befehl(Befehl::Abspielen);
+    ps.befehl(Befehl::SpurAusgewaehlt { spur_id: Some(keys.clone()) });
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let ein = vec![0.01f32; 128];
+    let midi = [MidiEin { offset: 3, daten: [0x90, 64, 80] }];
+    let vorher = violation_count();
+    for b in 0..4000usize {
+        if b % 400 == 0 {
+            ps.latenz_vorgeben(&fake, Some((b / 400) * 700 % 3000));
+        }
+        if b % 300 == 150 {
+            ps.befehl(Befehl::KopfhoererModus { an: true, deckel_db: -(((b / 300) % 20) as f64) });
+            ps.befehl(Befehl::SpurAusgewaehlt { spur_id: if b % 600 == 150 { None } else { Some(keys.clone()) } });
+        }
+        if b % 1000 == 500 {
+            p.tempo = if p.tempo == 120.0 { 97.0 } else { 120.0 };
+            ps.projekt(&p);
+        }
+        ps.pflegen();
+        let mj: &[MidiEin] = if b % 50 == 0 { &midi } else { &[] };
+        assert_no_alloc(|| ps.block_mit(&[&ein, &ein], mj, &mut l, &mut r));
+    }
+    assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern (Runde 2)");
+}

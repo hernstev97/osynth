@@ -1,0 +1,84 @@
+
+running 1 test
+[worker 1013819] lade clap ~/.clap/DragonflyHallReverb.clap bei 48000 Hz
+[worker 1013819] Audio-Thread gestartet, SCHED_FIFO 80: ja
+==1013806==ERROR: RealtimeSanitizer: unsafe-library-call
+Intercepted call to real-time unsafe function `malloc` in real-time context!
+    #0 0x55a559c887ee in malloc (~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/target/rtsan/release/build/osynth-engine/c3dd1a4b8b7c0944/out/engine-c3dd1a4b8b7c0944+0x1937ee) (BuildId: 6a0da871372d767b2a9a32ba40fa21bd1b27659d)
+    #1 0x7f1c2d5119cd in malloc /usr/src/debug/glibc/glibc/elf/../include/rtld-malloc.h:56:10
+    #2 0x7f1c2d5119cd in allocate_dtv_entry /usr/src/debug/glibc/glibc/elf/../elf/dl-tls.c:785:19
+    #3 0x7f1c2d5119cd in allocate_and_init /usr/src/debug/glibc/glibc/elf/../elf/dl-tls.c:814:31
+    #4 0x7f1c2d5119cd in tls_get_addr_tail /usr/src/debug/glibc/glibc/elf/../elf/dl-tls.c:1054:31
+    #5 0x7f1c2d519cdb in __tls_get_addr /usr/src/debug/glibc/glibc/elf/../sysdeps/x86_64/tls_get_addr.S:55
+    #6 0x7f1c2d341bdd  (/usr/lib/libjack.so.0+0x21bdd) (BuildId: 3947223497acfb53a01ebe009e5c789a3d592c51)
+    #7 0x55a559ca74bf in jack_sys::functions::dynamic_loading::jack_port_get_buffer ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-sys-0.7.0/src/functions/dynamic_loading.rs:3340:9
+    #8 0x55a559c9df3e in <jack::port::port_impl::Port<jack::port::midi::MidiIn>>::buffer::{closure#0} ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/port/port_impl.rs:346:36
+    #9 0x55a559c9df3e in <jack::port::port_impl::Port<jack::port::midi::MidiIn>>::with_ptr::<*mut core::ffi::c_void, <jack::port::port_impl::Port<jack::port::midi::MidiIn>>::buffer::{closure#0}> ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/port/port_impl.rs:127:16
+    #10 0x55a559c9df3e in <jack::port::port_impl::Port<jack::port::midi::MidiIn>>::buffer ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/port/port_impl.rs:346:14
+    #11 0x55a559c9df3e in <jack::port::port_impl::Port<jack::port::midi::MidiIn>>::iter ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/port/midi.rs:55:49
+    #12 0x55a559c086c9 in <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process::{closure#0} ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/treiber.rs:24:32
+    #13 0x55a559c086c9 in assert_no_alloc::assert_no_alloc::<(), <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process::{closure#0}> ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/assert_no_alloc-1.1.2/src/lib.rs:82:12
+    #14 0x55a559c086c9 in <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/treiber.rs:21:9
+    #15 0x55a559c0a3ce in jack::client::callbacks::process::<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0} ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/client/callbacks.rs:201:33
+    #16 0x55a559c0a3ce in std::panicking::catch_unwind::do_call::<jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}, jack::jack_enums::Control> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panicking.rs:573:43
+    #17 0x55a559c0a3ce in std::panicking::catch_unwind::<jack::jack_enums::Control, jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panicking.rs:541:19
+    #18 0x55a559c0a3ce in std::panic::catch_unwind::<jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}, jack::jack_enums::Control> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panic.rs:359:14
+    #19 0x55a559c0a3ce in jack::client::callbacks::process::<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess> (.llvm.6941187817592567815) ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/client/callbacks.rs:196:19
+    #20 0x7f1c2d33ffbb  (/usr/lib/libjack.so.0+0x1ffbb) (BuildId: 3947223497acfb53a01ebe009e5c789a3d592c51)
+    #21 0x7f1c2d2f77f5 in loop_iterate_cancel /usr/src/debug/pipewire/build/../pipewire/spa/plugins/support/loop.c:782:4
+    #22 0x7f1c2cf55470  (/usr/lib/libpipewire-0.3.so.0+0x25470) (BuildId: 4a2824faf4afa83a040bde413adcfaebd7ae8be8)
+    #23 0x7f1c2d0ac8fe in start_thread /usr/src/debug/glibc/glibc/nptl/pthread_create.c:454:8
+    #24 0x7f1c2d14f02b in __GI___clone3 /usr/src/debug/glibc/glibc/misc/../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+SUMMARY: RealtimeSanitizer: unsafe-library-call (~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/target/rtsan/release/build/osynth-engine/c3dd1a4b8b7c0944/out/engine-c3dd1a4b8b7c0944+0x1937ee) (BuildId: 6a0da871372d767b2a9a32ba40fa21bd1b27659d) in malloc
+==1013806==ERROR: RealtimeSanitizer: unsafe-library-call
+Intercepted call to real-time unsafe function `syscall` in real-time context!
+    #0 0x55a559c89aba in syscall (~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/target/rtsan/release/build/osynth-engine/c3dd1a4b8b7c0944/out/engine-c3dd1a4b8b7c0944+0x194aba) (BuildId: 6a0da871372d767b2a9a32ba40fa21bd1b27659d)
+    #1 0x55a559d3ae58 in osynth_ipc::futex_wake ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-ipc/src/lib.rs:236:9
+    #2 0x55a559d3ae58 in osynth_ipc::engine_send ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-ipc/src/lib.rs:278:5
+    #3 0x55a559d32e87 in <osynth_plugin_host::rt::PluginPlatz>::anstossen ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-plugin-host/src/rt.rs:168:15
+    #4 0x55a559c5be37 in <osynth_engine::kern::Kern>::ketten ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/kern.rs:735:32
+    #5 0x55a559c5f4c6 in <osynth_engine::kern::Kern>::prozess ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/kern.rs:260:18
+    #6 0x55a559c08db0 in <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process::{closure#0} ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/treiber.rs:51:27
+    #7 0x55a559c08db0 in assert_no_alloc::assert_no_alloc::<(), <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process::{closure#0}> ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/assert_no_alloc-1.1.2/src/lib.rs:82:12
+    #8 0x55a559c08db0 in <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/treiber.rs:21:9
+    #9 0x55a559c0a3ce in jack::client::callbacks::process::<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0} ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/client/callbacks.rs:201:33
+    #10 0x55a559c0a3ce in std::panicking::catch_unwind::do_call::<jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}, jack::jack_enums::Control> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panicking.rs:573:43
+    #11 0x55a559c0a3ce in std::panicking::catch_unwind::<jack::jack_enums::Control, jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panicking.rs:541:19
+    #12 0x55a559c0a3ce in std::panic::catch_unwind::<jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}, jack::jack_enums::Control> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panic.rs:359:14
+    #13 0x55a559c0a3ce in jack::client::callbacks::process::<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess> (.llvm.6941187817592567815) ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/client/callbacks.rs:196:19
+    #14 0x7f1c2d33ffbb  (/usr/lib/libjack.so.0+0x1ffbb) (BuildId: 3947223497acfb53a01ebe009e5c789a3d592c51)
+    #15 0x7f1c2d2f77f5 in loop_iterate_cancel /usr/src/debug/pipewire/build/../pipewire/spa/plugins/support/loop.c:782:4
+    #16 0x7f1c2cf55470  (/usr/lib/libpipewire-0.3.so.0+0x25470) (BuildId: 4a2824faf4afa83a040bde413adcfaebd7ae8be8)
+    #17 0x7f1c2d0ac8fe in start_thread /usr/src/debug/glibc/glibc/nptl/pthread_create.c:454:8
+    #18 0x7f1c2d14f02b in __GI___clone3 /usr/src/debug/glibc/glibc/misc/../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+SUMMARY: RealtimeSanitizer: unsafe-library-call (~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/target/rtsan/release/build/osynth-engine/c3dd1a4b8b7c0944/out/engine-c3dd1a4b8b7c0944+0x194aba) (BuildId: 6a0da871372d767b2a9a32ba40fa21bd1b27659d) in syscall
+==1013806==ERROR: RealtimeSanitizer: unsafe-library-call
+Intercepted call to real-time unsafe function `syscall` in real-time context!
+    #0 0x55a559c89aba in syscall (~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/target/rtsan/release/build/osynth-engine/c3dd1a4b8b7c0944/out/engine-c3dd1a4b8b7c0944+0x194aba) (BuildId: 6a0da871372d767b2a9a32ba40fa21bd1b27659d)
+    #1 0x55a559d3af78 in osynth_ipc::futex_wait ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-ipc/src/lib.rs:245:9
+    #2 0x55a559d3af78 in osynth_ipc::engine_wait ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-ipc/src/lib.rs:298:9
+    #3 0x55a559d32c59 in <osynth_plugin_host::rt::PluginPlatz>::abholen ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-plugin-host/src/rt.rs:182:22
+    #4 0x55a559c5c15d in <osynth_engine::kern::Kern>::ketten ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/kern.rs:769:28
+    #5 0x55a559c5f4c6 in <osynth_engine::kern::Kern>::prozess ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/kern.rs:260:18
+    #6 0x55a559c08db0 in <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process::{closure#0} ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/treiber.rs:51:27
+    #7 0x55a559c08db0 in assert_no_alloc::assert_no_alloc::<(), <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process::{closure#0}> ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/assert_no_alloc-1.1.2/src/lib.rs:82:12
+    #8 0x55a559c08db0 in <osynth_engine::treiber::JackProzess as jack::client::callbacks::ProcessHandler>::process ~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/crates/osynth-engine/src/treiber.rs:21:9
+    #9 0x55a559c0a3ce in jack::client::callbacks::process::<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0} ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/client/callbacks.rs:201:33
+    #10 0x55a559c0a3ce in std::panicking::catch_unwind::do_call::<jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}, jack::jack_enums::Control> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panicking.rs:573:43
+    #11 0x55a559c0a3ce in std::panicking::catch_unwind::<jack::jack_enums::Control, jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panicking.rs:541:19
+    #12 0x55a559c0a3ce in std::panic::catch_unwind::<jack::client::callbacks::process<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess>::{closure#0}, jack::jack_enums::Control> /usr/src/debug/rust/rustc-1.100.0-src/library/std/src/panic.rs:359:14
+    #13 0x55a559c0a3ce in jack::client::callbacks::process::<osynth_engine::treiber::JackMeldung, osynth_engine::treiber::JackProzess> (.llvm.6941187817592567815) ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/jack-0.14.0/src/client/callbacks.rs:196:19
+    #14 0x7f1c2d33ffbb  (/usr/lib/libjack.so.0+0x1ffbb) (BuildId: 3947223497acfb53a01ebe009e5c789a3d592c51)
+    #15 0x7f1c2d2f77f5 in loop_iterate_cancel /usr/src/debug/pipewire/build/../pipewire/spa/plugins/support/loop.c:782:4
+    #16 0x7f1c2cf55470  (/usr/lib/libpipewire-0.3.so.0+0x25470) (BuildId: 4a2824faf4afa83a040bde413adcfaebd7ae8be8)
+    #17 0x7f1c2d0ac8fe in start_thread /usr/src/debug/glibc/glibc/nptl/pthread_create.c:454:8
+    #18 0x7f1c2d14f02b in __GI___clone3 /usr/src/debug/glibc/glibc/misc/../sysdeps/unix/sysv/linux/x86_64/clone3.S:78
+
+SUMMARY: RealtimeSanitizer: unsafe-library-call (~/.t3/worktrees/daw/t3-b9c8d6e6-ba09efa5af58c927/target/rtsan/release/build/osynth-engine/c3dd1a4b8b7c0944/out/engine-c3dd1a4b8b7c0944+0x194aba) (BuildId: 6a0da871372d767b2a9a32ba40fa21bd1b27659d) in syscall
+JACK: 48000 Hz, Puffer 512, Position 2.548, CPU 49.45 %, Aussetzer 0
+test jack_ueber_pipewire ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 6.32s
+

@@ -24,6 +24,8 @@ fn spielen(f: impl Fn(&mut Clip, &mut AudioClip), tempo: f64, samples: usize, bl
         ClipInhalt::Audio(a) => a.clone(),
         _ => unreachable!(),
     };
+    // die genauen Vergleiche unten ohne Kantenblende; die prüft `kantenblende_2ms`
+    a.ohne_kantenblende = true;
     f(c, &mut a);
     c.inhalt = ClipInhalt::Audio(a);
     let mut ps = pruefstand(&d);
@@ -168,7 +170,12 @@ fn formate_flac_mp3_ogg_aiff() {
         let mut ps = pruefstand(&d);
         starten(&mut ps, &p);
         assert!(ps.ereignisse().iter().all(|e| !matches!(e, osynth_engine::Ereignis::Fehler(_))), "{endung}");
-        let [l, _] = ps.rendern(n, 512);
+        let [l, _] = ps.rendern(n + 2000, 512);
+        if endung == "aiff" || endung == "flac" {
+            // verlustfrei: genau so lang wie das Original (symphonia zählt bei AIFF sonst 2 Frames mehr)
+            let ende = (0..l.len()).rev().find(|&i| l[i].abs() > 1e-6).unwrap();
+            assert!(ende < n && ende > n - 20, "{endung}: Ende {ende}");
+        }
         let spitze = l[5000..40000].iter().fold(0f32, |a, x| a.max(x.abs()));
         assert!((spitze - 0.5).abs() < 0.03, "{endung}: Spitze {spitze}");
     }
@@ -190,7 +197,8 @@ fn clip_verschieben_ohne_neuaufbau() {
     ps.projekt(&p);
     let [l, _] = ps.rendern(24000, 512);
     assert!(l[..12000].iter().all(|&x| x == 0.0));
-    assert!(l[12000..].iter().all(|&x| x == 0.5));
+    // nach der 2-ms-Kantenblende
+    assert!(l[12000 + 96..].iter().all(|&x| x == 0.5));
 }
 
 #[test]
@@ -214,4 +222,70 @@ fn clip_aenderung_blendet_ueber() {
     let max_schritt = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
     assert!(max_schritt < 0.002, "Sprung {max_schritt}");
     assert!((l[300] - ziel).abs() < 1e-6);
+}
+
+#[test]
+fn kantenblende_2ms() {
+    let roh = rampe();
+    // Clip ab Schlag 1, 0,25 Schläge (6000 Samples), mit Versatz: Kanten an Anfang und Ende
+    let [l, _] = spielen(
+        |c, a| {
+            a.ohne_kantenblende = false;
+            a.versatz_s = 0.01;
+            c.laenge = 0.25;
+        },
+        120.0,
+        40000,
+        128,
+    );
+    let k = 96; // 2 ms bei 48 kHz
+    let v = 480; // Versatz 10 ms
+    assert_eq!(l[24000], 0.0);
+    assert!((l[24000 + k / 2] - roh[0][v + k / 2] * 0.5).abs() < 1e-6);
+    assert_eq!(l[24000 + k], roh[0][v + k]);
+    assert_eq!(l[24000 + 3000], roh[0][v + 3000]);
+    assert!(l[29999].abs() < 1e-6, "Ende ausgeblendet: {}", l[29999]);
+    assert!((l[30000 - 1 - k / 2] - roh[0][v + 6000 - 1 - k / 2] * 0.5).abs() < 1e-6);
+    // eigene Blende geht vor
+    let [l, _] = spielen(
+        |c, a| {
+            a.ohne_kantenblende = false;
+            a.einblenden = 0.25;
+            c.laenge = 1.0;
+        },
+        120.0,
+        40000,
+        128,
+    );
+    assert!((l[24000 + 3000] - roh[0][3000] * 0.5).abs() < 1e-6, "{} {}", l[24000 + 3000], roh[0][3000] * 0.5);
+}
+
+#[test]
+fn tempowechsel_ohne_loch() {
+    let d = ordner("tempo-loch");
+    let n = SR as usize * 4;
+    let sinus: Vec<f32> = (0..n).map(|i| (std::f64::consts::TAU * 330.0 * i as f64 / SR as f64).sin() as f32 * 0.3).collect();
+    let s = wav(&d, "ton.wav", &[sinus.clone(), sinus], SR);
+    let mut p = Projekt::neu("Tempo", 120.0);
+    let t = p.spur_hinzufuegen("T", SpurArt::Audio);
+    let mut a = AudioClip::neu(s);
+    a.quell_tempo = Some(120.0);
+    a.modus = StretchModus::Tonal;
+    a.wiederholen = true;
+    t.clip_hinzufuegen("Loop", 0.0, 64.0, ClipInhalt::Audio(a));
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    ps.rendern(4800, 256);
+    // Tempo ändern: neue Fassung rendert im Hintergrund, die alte spielt ohne Loch weiter
+    for tempo in [100.0, 90.0, 130.0] {
+        p.tempo = tempo;
+        ps.projekt(&p);
+        for b in 0..40 {
+            let [l, _] = ps.rendern(256, 256);
+            let rms = (l.iter().map(|x| x * x).sum::<f32>() / 256.0).sqrt();
+            assert!(rms > 0.1, "Tempo {tempo}, Block {b}: RMS {rms}");
+            ps.pflegen();
+        }
+        ps.warten(std::time::Duration::from_secs(30)).unwrap();
+    }
 }

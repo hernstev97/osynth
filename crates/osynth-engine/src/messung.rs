@@ -125,6 +125,9 @@ pub(crate) struct Lautheit {
     /// Energie aller 400-ms-Blöcke über −70 LUFS (für integriert)
     bloecke: Vec<f64>,
     integriert_cache: Option<f32>,
+    /// Kurzzeit-Energien (3-s-Fenster, alle 100 ms) über −70 LUFS, für den Lautheitsumfang
+    kurzwerte: Vec<f64>,
+    lra_cache: Option<f32>,
     pub tp: TruePeak,
 }
 
@@ -143,6 +146,8 @@ impl Lautheit {
             abschnitte: VecDeque::with_capacity(31),
             bloecke: Vec::new(),
             integriert_cache: None,
+            kurzwerte: Vec::new(),
+            lra_cache: None,
             tp: TruePeak::neu(),
         }
     }
@@ -153,6 +158,8 @@ impl Lautheit {
         self.summe = 0.0;
         self.zaehler = 0;
         self.integriert_cache = None;
+        self.kurzwerte.clear();
+        self.lra_cache = None;
         self.tp.spitze = 0.0;
     }
 
@@ -186,6 +193,13 @@ impl Lautheit {
                     if lufs(blk) > -70.0 {
                         self.bloecke.push(blk);
                         self.integriert_cache = None;
+                    }
+                }
+                if self.abschnitte.len() == 30 {
+                    let kurz = self.abschnitte.iter().sum::<f64>() / 30.0;
+                    if lufs(kurz) > -70.0 {
+                        self.kurzwerte.push(kurz);
+                        self.lra_cache = None;
                     }
                 }
             }
@@ -229,6 +243,30 @@ impl Lautheit {
         v
     }
 
+    /// Lautheitsumfang (LRA) nach EBU Tech 3342: Kurzzeitwerte (3 s, alle 100 ms) über −70 LUFS,
+    /// relatives Gate −20 LU unter ihrem Mittel, dann Abstand zwischen 10. und 95. Perzentil. LU
+    pub fn lra(&mut self) -> f32 {
+        if let Some(v) = self.lra_cache {
+            return v;
+        }
+        let v = if self.kurzwerte.is_empty() {
+            0.0
+        } else {
+            let mittel = self.kurzwerte.iter().sum::<f64>() / self.kurzwerte.len() as f64;
+            let schwelle = lufs(mittel) - 20.0;
+            let mut l: Vec<f64> = self.kurzwerte.iter().map(|&z| lufs(z)).filter(|&x| x > schwelle).collect();
+            if l.len() < 2 {
+                0.0
+            } else {
+                l.sort_by(f64::total_cmp);
+                let p = |q: f64| l[((l.len() - 1) as f64 * q).round() as usize];
+                (p(0.95) - p(0.10)) as f32
+            }
+        };
+        self.lra_cache = Some(v);
+        v
+    }
+
     pub fn true_peak_db(&self) -> f32 {
         if self.tp.spitze <= 0.0 { f32::NEG_INFINITY } else { (20.0 * self.tp.spitze.log10()) as f32 }
     }
@@ -267,6 +305,19 @@ mod tests {
         m.verarbeiten(&vec![0.0; 48000 * 2 * 10]);
         // die drei Blöcke am Übergang zur Stille liegen über dem relativen Gate und ziehen leicht runter
         assert!((m.integriert() + 20.0).abs() < 0.4, "{}", m.integriert());
+    }
+
+    #[test]
+    fn lra_nach_tech_3342() {
+        // Testsignal aus EBU Tech 3342: 20 s bei −20 LUFS, dann 20 s bei −30 LUFS → LRA 10 ± 1
+        let mut m = Lautheit::neu(48000);
+        m.verarbeiten(&sinus(48000, 1000.0, 0.1, 0.0, 20.0));
+        m.verarbeiten(&sinus(48000, 1000.0, 0.1 / 10f64.powf(0.5), 0.0, 20.0));
+        assert!((m.lra() - 10.0).abs() < 1.0, "LRA {}", m.lra());
+        // gleichmäßiges Signal: LRA ≈ 0
+        let mut m = Lautheit::neu(48000);
+        m.verarbeiten(&sinus(48000, 1000.0, 0.1, 0.0, 10.0));
+        assert!(m.lra() < 0.2, "{}", m.lra());
     }
 
     #[test]

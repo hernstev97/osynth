@@ -15,6 +15,8 @@ pub(crate) struct Gerendert {
     pub r: Vec<f32>,
     /// Original war mono (für das Pan-Gesetz)
     pub mono: bool,
+    /// Zeitfaktor, mit dem gerendert wurde (für den Versatz)
+    pub zeitfaktor: f64,
 }
 
 #[derive(Debug)]
@@ -31,7 +33,12 @@ pub(crate) struct RtAudioClip {
     /// Ein-/Ausblenden in Schlägen
     pub ein: f64,
     pub aus: f64,
+    /// Kantenblende in Samples (2 ms), wo keine eigene Blende eingestellt ist; 0 = aus
+    pub kante: f64,
 }
+
+/// Standard-Blende an Clipkanten (Stevens Entscheidung: 2 ms)
+pub(crate) const KANTENBLENDE_S: f64 = 0.002;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RtNote {
@@ -68,7 +75,8 @@ impl ClipListe {
             match &c.inhalt {
                 ClipInhalt::Audio(a) => {
                     let daten = holen(a);
-                    let zf = a.zeitfaktor(tempo);
+                    // Versatz passend zur Fassung, die wirklich spielt (bei Tempowechsel vorerst die alte)
+                    let zf = daten.as_ref().map(|d| d.zeitfaktor).unwrap_or_else(|| a.zeitfaktor(tempo));
                     let versatz = (a.versatz_s.max(0.0) * zf * abtastrate as f64).round() as usize;
                     liste.audio.push(RtAudioClip {
                         start: c.position,
@@ -79,6 +87,7 @@ impl ClipListe {
                         pegel: osynth_modell::db_zu_faktor(a.pegel_db) as f32,
                         ein: a.einblenden.max(0.0),
                         aus: a.ausblenden.max(0.0),
+                        kante: if a.ohne_kantenblende { 0.0 } else { KANTENBLENDE_S * abtastrate as f64 },
                     });
                 }
                 ClipInhalt::Midi(m) => {
@@ -132,13 +141,16 @@ impl ClipListe {
                     }
                 }
                 let mut g = c.pegel;
-                if ein > 0.0 && (t as f64) < ein {
-                    g *= (t as f64 / ein) as f32;
+                // eigene Blenden gehen vor, sonst die kurze Kantenblende (Anfang auch bei Versatz)
+                let ein_s = if ein > 0.0 { ein } else { c.kante };
+                if ein_s > 0.0 && (t as f64) < ein_s {
+                    g *= (t as f64 / ein_s) as f32;
                 }
-                if aus > 0.0 {
+                let aus_s = if aus > 0.0 { aus } else { c.kante };
+                if aus_s > 0.0 {
                     let rest = (ce - 1 - s) as f64;
-                    if rest < aus {
-                        g *= (rest / aus) as f32;
+                    if rest < aus_s {
+                        g *= (rest / aus_s) as f32;
                     }
                 }
                 let o = (s - s0) as usize;

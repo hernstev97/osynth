@@ -15,7 +15,7 @@ fn quelle() -> impl crate::SampleQuelle {
 
 fn aufbauen(p: &Projekt, einblenden: bool) -> (Steuerung, Kern) {
     let opt = SteuerOptionen {
-        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false },
+        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false, kopfhoerer: false, deckel_db: 0.0 },
         aufnahme_ordner: None,
         lautheit: false,
     };
@@ -162,12 +162,13 @@ fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
         audio: vec![RtAudioClip {
             start: 0.0,
             ende: 1000.0,
-            daten: Some(Arc::new(Gerendert { l, r, mono: false })),
+            daten: Some(Arc::new(Gerendert { l, r, mono: false, zeitfaktor: 1.0 })),
             versatz: 0,
             wiederholen: false,
             pegel: 1.0,
             ein: 0.0,
             aus: 0.0,
+            kante: 0.0,
         }],
         noten: Vec::new(),
     }));
@@ -303,4 +304,102 @@ fn graph_tausch_behaelt_noten_und_werte() {
         offs += kern.graph_mut().unwrap().kanaele[0].midi.ev.iter().filter(|e| e.status == 0x80 && e.d1 == 60).count();
     }
     assert_eq!(offs, 1);
+}
+
+#[test]
+fn live_midi_auf_ausgewaehlter_spur() {
+    let mut p = Projekt::neu("Live", 120.0);
+    let a = p.spur_hinzufuegen("A", SpurArt::Midi).id.clone();
+    let b = p.spur_hinzufuegen("B", SpurArt::Midi).id.clone();
+    p.spur_mut(&b).unwrap().aufnahme = true; // R auf B, ausgewählt ist A
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let mut l = vec![0f32; 64];
+    let mut r = vec![0f32; 64];
+    let mut lauf = |kern: &mut Kern, midi: &[crate::MidiEin]| -> [Vec<(u8, u8)>; 2] {
+        kern.prozess(64, &[], midi, &mut l, &mut r);
+        let g = kern.graph_mut().unwrap();
+        [0, 1].map(|i| g.kanaele[i].midi.ev.iter().map(|e| (e.status, e.d1)).collect())
+    };
+    let an = crate::MidiEin { offset: 5, daten: [0x90, 60, 100] };
+    let aus = crate::MidiEin { offset: 5, daten: [0x80, 60, 0] };
+    // nichts ausgewählt: keine Spur spielt (auch nicht die mit R)
+    assert_eq!(lauf(&mut kern, &[an]), [vec![], vec![]]);
+    lauf(&mut kern, &[aus]);
+    st.befehl(Befehl::SpurAusgewaehlt { spur_id: Some(a.clone()) });
+    st.pflegen();
+    assert_eq!(lauf(&mut kern, &[an]), [vec![(0x90, 60)], vec![]]);
+    // Wechsel auf B, während 60 gehalten wird: A bekommt Note-Off
+    st.befehl(Befehl::SpurAusgewaehlt { spur_id: Some(b.clone()) });
+    st.pflegen();
+    assert_eq!(lauf(&mut kern, &[]), [vec![(0x80, 60)], vec![]]);
+    assert_eq!(lauf(&mut kern, &[an]), [vec![], vec![(0x90, 60)]]);
+    // Neuaufbau (Spur dazu) behält die Auswahl und die gehaltene Note
+    p.spur_hinzufuegen("C", SpurArt::Midi);
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    assert_eq!(lauf(&mut kern, &[aus]), [vec![], vec![(0x80, 60)]]);
+}
+
+#[test]
+fn kopfhoerer_modus() {
+    let mut p = audio_projekt();
+    p.spuren[0].kanal.sends.clear();
+    let opt = SteuerOptionen {
+        kern: KernOptionen {
+            frist: Frist::Fest(1_000_000_000),
+            eingaenge: 0,
+            ausgang_db: 0.0,
+            einblenden: false,
+            klick: false,
+            kopfhoerer: true,
+            deckel_db: -12.0,
+        },
+        aufnahme_ordner: None,
+        lautheit: false,
+    };
+    let (mut st, mut kern) = paar(48000, opt);
+    st.projekt(&p, &quelle());
+    st.warten(Duration::from_secs(5)).unwrap();
+    let mut l = vec![0f32; 4096];
+    let mut r = vec![0f32; 4096];
+    kern.prozess(1, &[], &[], &mut l[..1], &mut r[..1]);
+    kaputt_einlegen(&mut kern, 0, (0, 0.25));
+    kaputt_einlegen(&mut kern, 1, (0, 0.25));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    let s = st.status();
+    assert!(s.kopfhoerer && s.kopfhoerer_deckel_db == -12.0 && s.schutz_grenze_db == 0.0);
+    // 0,25 + 0,25 = 0,5 am Master, hinter dem Deckel −12 dB
+    kern.prozess(4096, &[], &[], &mut l, &mut r);
+    let deckel = osynth_modell::db_zu_faktor(-12.0) as f32;
+    assert!((l[100] - 0.5 * deckel).abs() < 1e-6, "{}", l[100]);
+    // Deckel ändern: weich in 50 ms, kein Sprung
+    st.befehl(Befehl::KopfhoererModus { an: true, deckel_db: -6.0 });
+    st.pflegen();
+    kern.prozess(4096, &[], &[], &mut l, &mut r);
+    let schritt = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+    let wo = l.windows(2).position(|w| (w[1] - w[0]).abs() == schritt);
+    // Rampe: 0,5 × (1/2400) je Sample
+    assert!(schritt < 5e-4, "Sprung {schritt} bei {wo:?}: {:?}", &l[..4]);
+    assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(-6.0) as f32).abs() < 1e-6);
+    // Master +6 dB: 1,0 → im Kopfhörer-Modus schon zu laut (Grenze 0 dBFS), ohne nicht
+    p.master.lautstaerke_db = 6.5;
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
+    kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
+    assert!(l[..256].iter().all(|&x| x == 0.0));
+    let s = st.status();
+    assert!(matches!(&s.schutz, Schutz::Ausgeloest { grund } if grund.ends_with("am Master")), "{:?}", s.schutz);
+    assert_eq!(s.schutz_ausloesungen, 1);
+    st.befehl(Befehl::KopfhoererModus { an: false, deckel_db: -12.0 });
+    st.befehl(Befehl::SchutzZuruecksetzen);
+    st.pflegen();
+    kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
+    kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
+    assert_eq!(st.status().schutz, Schutz::Bereit);
+    // Deckel geht weich auf (50 ms), danach voller Pegel 0,5 · +6,5 dB
+    kern.prozess(4096, &[], &[], &mut l, &mut r);
+    assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(6.5) as f32).abs() < 1e-5, "{}", l[4095]);
+    assert_eq!(st.status().schutz_grenze_db, 6.0);
 }
