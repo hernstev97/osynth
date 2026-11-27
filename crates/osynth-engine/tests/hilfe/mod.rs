@@ -63,3 +63,31 @@ pub fn starten(ps: &mut Pruefstand, p: &Projekt) {
 pub fn db(x: f64) -> f32 {
     db_zu_faktor(x) as f32
 }
+
+/// Der Plugin-Host sucht `osynth-plugin-worker` neben der laufenden Binärdatei. Für Tests liegt
+/// er in `target/debug`; dann legen wir einen Verweis daneben.
+pub fn worker_bereit() -> bool {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().to_path_buf();
+    if dir.join("osynth-plugin-worker").exists() {
+        return true;
+    }
+    let kandidaten = [
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/osynth-plugin-worker"),
+        dir.join("../osynth-plugin-worker"),
+        dir.join("../../../../osynth-plugin-worker"),
+    ];
+    for k in kandidaten {
+        if k.exists() {
+            return std::os::unix::fs::symlink(k.canonicalize().unwrap(), dir.join("osynth-plugin-worker")).is_ok()
+                || dir.join("osynth-plugin-worker").exists();
+        }
+    }
+    false
+}
+
+pub fn plugin(pfad: &str) -> Option<String> {
+    let p = osynth_engine::heim_aufloesen(pfad);
+    p.exists().then(|| pfad.to_string())
+}
+

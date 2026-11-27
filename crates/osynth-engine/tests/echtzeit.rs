@@ -92,3 +92,60 @@ fn kern_reserviert_nichts() {
     });
     assert!(violation_count() - vorher >= 1, "Gegenprobe nicht gezählt");
 }
+
+/// Dasselbe mit einem echten Plugin-Prozess (Dragonfly Hall) und Frist wie in Echtzeit.
+#[test]
+fn kern_mit_plugin_reserviert_nichts() {
+    let Some(pfad) = plugin("~/.clap/DragonflyHallReverb.clap") else {
+        eprintln!("Dragonfly Hall fehlt, Test übersprungen");
+        return;
+    };
+    if !worker_bereit() {
+        eprintln!("osynth-plugin-worker nicht gebaut, Test übersprungen");
+        return;
+    }
+    let d = ordner("echtzeit-plugin");
+    let s = wav(&d, "loop.wav", &gleich(0.1, 0.1, 1.0), SR);
+    let mut p = Projekt::neu("Echtzeit", 120.0);
+    let hall = p.bus_hinzufuegen("Hall").id.clone();
+    let pl = p.busse[0].kanal.plugin_hinzufuegen(PluginFormat::Clap, &pfad, "", "Dragonfly Hall Reverb");
+    let pl_id = pl.id.clone();
+    let t = p.spur_hinzufuegen("Loop", SpurArt::Audio);
+    let mut a = AudioClip::neu(s);
+    a.wiederholen = true;
+    t.clip_hinzufuegen("Loop", 0.0, 64.0, ClipInhalt::Audio(a));
+    t.kanal.sends.push(osynth_modell::Send { id: neue_id("send"), ziel: hall, pegel_db: -6.0, vor_fader: false, aus: false });
+    let mut ps = osynth_engine::Pruefstand::mit(
+        SR,
+        Box::new(Quelle(d.clone())),
+        osynth_engine::PruefOptionen { echtzeit_frist: Some(0.6), ..Default::default() },
+    );
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    ps.befehl(Befehl::Abspielen);
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let vorher = violation_count();
+    let dauer = std::time::Duration::from_secs_f64(128.0 / SR as f64);
+    let mut naechst = std::time::Instant::now();
+    for b in 0..1500usize {
+        if b % 100 == 0 {
+            p.busse[0].kanal.lautstaerke_db = -((b / 100) as f64);
+            ps.projekt(&p);
+            ps.befehl(Befehl::PluginParameter { plugin_id: pl_id.clone(), param_id: 0, wert: (b % 7) as f64 / 7.0 });
+        }
+        ps.pflegen();
+        assert_no_alloc(|| ps.block(&mut l, &mut r));
+        // im Takt der Blockdauer, wie ein Audio-Gerät
+        naechst += dauer;
+        if let Some(w) = naechst.checked_duration_since(std::time::Instant::now()) {
+            std::thread::sleep(w);
+        }
+    }
+    assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Plugin");
+    let st = ps.status();
+    assert!(st.plugins.iter().any(|(id, z)| *id == pl_id && *z == osynth_engine::PluginZustand::Laeuft), "{:?}", st.plugins);
+    let cpu = st.plugin_cpu.iter().find(|(id, _)| *id == pl_id).map(|x| x.1).unwrap_or(0.0);
+    eprintln!("Dragonfly: CPU {cpu:.1} % der Blockdauer");
+    assert!(cpu > 0.0);
+}
