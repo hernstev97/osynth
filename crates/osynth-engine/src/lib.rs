@@ -54,6 +54,9 @@ mod steuerung;
 mod treiber;
 mod zeit;
 
+#[cfg(test)]
+mod tests_intern;
+
 pub use gemeinsam::MidiEin;
 pub use graph::routing_pruefen;
 pub use pruefstand::{PruefOptionen, Pruefstand};

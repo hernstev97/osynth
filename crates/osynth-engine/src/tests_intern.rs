@@ -1,0 +1,306 @@
+//! Tests mit Blick in den Kern: Noten-Timing über Block- und Loop-Grenzen, Ausgangsschutz mit
+//! absichtlich kaputten Daten (NaN, Inf, +700 dB), Einblendung.
+use crate::clips::{ClipListe, Gerendert, RtAudioClip};
+use crate::kern::{Frist, Kern, KernOptionen};
+use crate::steuerung::{SteuerOptionen, Steuerung, paar};
+use crate::{Befehl, Ereignis, Schutz};
+use osynth_modell::*;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn quelle() -> impl crate::SampleQuelle {
+    |_: &SampleVerweis| PathBuf::from("/nicht/da.wav")
+}
+
+fn aufbauen(p: &Projekt, einblenden: bool) -> (Steuerung, Kern) {
+    let opt = SteuerOptionen {
+        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false },
+        aufnahme_ordner: None,
+        lautheit: false,
+    };
+    let (mut st, kern) = paar(48000, opt);
+    st.projekt(p, &quelle());
+    st.warten(Duration::from_secs(5)).unwrap();
+    (st, kern)
+}
+
+fn midi_projekt() -> Projekt {
+    let mut p = Projekt::neu("Noten", 120.0);
+    p.loop_bereich = LoopBereich { an: true, start: 0.0, ende: 2.0 };
+    let s = p.spur_hinzufuegen("Lead", SpurArt::Midi);
+    let n = |t, s, l| Note { tonhoehe: t, start: s, laenge: l, anschlag: 100, kanal: 0 };
+    s.clip_hinzufuegen("Hook", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 1.0), n(64, 1.0, 0.25)] }));
+    p
+}
+
+/// Ereignisse der ersten Spur über `gesamt` Samples in Blöcken der Größe `block`.
+fn noten_lauf(block: usize, gesamt: usize) -> Vec<(usize, u8, u8)> {
+    let p = midi_projekt();
+    let (mut st, mut kern) = aufbauen(&p, false);
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    let mut l = vec![0f32; block];
+    let mut r = vec![0f32; block];
+    let mut aus = Vec::new();
+    let mut s = 0;
+    while s < gesamt {
+        let m = block.min(gesamt - s);
+        kern.prozess(m, &[], &[], &mut l[..m], &mut r[..m]);
+        let g = kern.graph_mut().unwrap();
+        for e in &g.kanaele[0].midi.ev {
+            aus.push((s + e.offset as usize, e.status, e.d1));
+        }
+        s += m;
+    }
+    aus
+}
+
+#[test]
+fn noten_ueber_loop_und_bloecke() {
+    // 120 BPM, 48 kHz: 24000 Samples pro Schlag, Loop 0…2 Schläge = 48000 Samples
+    let soll_runde = |a: usize| {
+        vec![
+            (a, 0x90, 60),
+            (a + 12000, 0x80, 60),
+            (a + 24000, 0x90, 64),
+            (a + 30000, 0x80, 64),
+            (a + 36000, 0x90, 62),
+        ]
+    };
+    let mut soll = Vec::new();
+    for runde in 0..3 {
+        let a = runde * 48000;
+        if runde > 0 {
+            // Loop-Sprung: hängende Note 62 endet genau an der Loop-Grenze, dann neu von vorn
+            soll.push((a, 0x80, 62));
+        }
+        soll.extend(soll_runde(a));
+    }
+    for block in [64, 100, 37, 4096, 3001] {
+        let ist = noten_lauf(block, 3 * 48000);
+        assert_eq!(ist, soll, "Blockgröße {block}");
+    }
+}
+
+#[test]
+fn stop_und_springen_beenden_noten() {
+    let mut p = midi_projekt();
+    p.loop_bereich.an = false;
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let mut lauf = |kern: &mut Kern| -> Vec<(u32, u8, u8)> {
+        kern.prozess(128, &[], &[], &mut l, &mut r);
+        kern.graph_mut().unwrap().kanaele[0].midi.ev.iter().map(|e| (e.offset, e.status, e.d1)).collect()
+    };
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    assert_eq!(lauf(&mut kern), vec![(0, 0x90, 60)]);
+    st.befehl(Befehl::Stop);
+    st.pflegen();
+    assert_eq!(lauf(&mut kern), vec![(0, 0x80, 60)]);
+    assert!(lauf(&mut kern).is_empty());
+    // mitten in Note 62 springen und weiter
+    st.befehl(Befehl::Springen(1.6));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    assert!(lauf(&mut kern).is_empty());
+    st.befehl(Befehl::Springen(1.5));
+    st.pflegen();
+    assert_eq!(lauf(&mut kern), vec![(0, 0x90, 62)]);
+    st.befehl(Befehl::Springen(0.0));
+    st.pflegen();
+    // erst Note 62 aus, dann Note 60 an (gleicher Zeitpunkt, Aus vor An)
+    assert_eq!(lauf(&mut kern), vec![(0, 0x80, 62), (0, 0x90, 60)]);
+    // zweimal Stop: an den Anfang
+    st.befehl(Befehl::Springen(3.0));
+    st.befehl(Befehl::Stop);
+    st.befehl(Befehl::Stop);
+    st.pflegen();
+    lauf(&mut kern);
+    assert!((st.status().position - 0.0).abs() < 1e-9);
+}
+
+#[test]
+fn vorhoeren() {
+    let p = midi_projekt();
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let id = p.spuren[0].id.clone();
+    st.befehl(Befehl::NoteVorhoeren { spur_id: id.clone(), tonhoehe: 67, anschlag: 90, an: true });
+    st.pflegen();
+    let mut l = vec![0f32; 64];
+    let mut r = vec![0f32; 64];
+    kern.prozess(64, &[], &[], &mut l, &mut r);
+    let ev: Vec<_> = kern.graph_mut().unwrap().kanaele[0].midi.ev.iter().map(|e| (e.status, e.d1, e.d2)).collect();
+    assert_eq!(ev, vec![(0x90, 67, 90)]);
+    st.befehl(Befehl::NoteVorhoeren { spur_id: id, tonhoehe: 67, anschlag: 0, an: false });
+    st.pflegen();
+    kern.prozess(64, &[], &[], &mut l, &mut r);
+    let ev: Vec<_> = kern.graph_mut().unwrap().kanaele[0].midi.ev.iter().map(|e| (e.status, e.d1)).collect();
+    assert_eq!(ev, vec![(0x80, 67)]);
+}
+
+fn audio_projekt() -> Projekt {
+    let mut p = Projekt::neu("Schutz", 120.0);
+    p.spur_hinzufuegen("Lead", SpurArt::Audio);
+    let hall = p.bus_hinzufuegen("Hall").id.clone();
+    p.spuren[0].kanal.sends.push(Send { id: neue_id("send"), ziel: hall, pegel_db: 0.0, vor_fader: false, aus: false });
+    p.spur_hinzufuegen("Bass", SpurArt::Audio);
+    p
+}
+
+/// Kaputte Daten direkt als Clip in Spur `kanal` legen (unter Umgehung des Dekodierens,
+/// das NaN sonst schon beim Laden entfernt).
+fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
+    let n = 48000;
+    let mut l = vec![0.25f32; n];
+    let r = vec![0.25f32; n];
+    l[wert_bei.0] = wert_bei.1;
+    let g = kern.graph_mut().unwrap();
+    g.kanaele[kanal].clips = Some(Box::new(ClipListe {
+        audio: vec![RtAudioClip {
+            start: 0.0,
+            ende: 1000.0,
+            daten: Some(Arc::new(Gerendert { l, r, mono: false })),
+            versatz: 0,
+            wiederholen: false,
+            pegel: 1.0,
+            ein: 0.0,
+            aus: 0.0,
+        }],
+        noten: Vec::new(),
+    }));
+}
+
+fn schutz_fall(wert: f32, grund_soll: &str) {
+    let p = audio_projekt();
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    kern.prozess(256, &[], &[], &mut l, &mut r); // Graph übernehmen
+    kaputt_einlegen(&mut kern, 0, (1000, wert));
+    // gesunde zweite Spur
+    kaputt_einlegen(&mut kern, 1, (0, 0.25));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    // Block 0..256 und 256..512: sauber, 0,25 + 0,25 (Send auf Hall) + 0,25 (Bass)
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    assert!((l[255] - 0.75).abs() < 1e-6, "{}", l[255]);
+    // Block 768..1024 enthält den kaputten Wert bei 1000: ganzer Block still
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    assert!(l.iter().chain(r.iter()).all(|&x| x == 0.0), "Block mit {wert} nicht still");
+    assert!(kern.graph_mut().unwrap().kanaele[0].defekt, "Lead nicht stumm geschaltet");
+    assert!(!kern.graph_mut().unwrap().kanaele[1].defekt);
+    let ev = st.ereignisse();
+    assert!(ev.contains(&Ereignis::SchutzAusgeloest { grund: grund_soll.into() }), "{ev:?}");
+    assert_eq!(st.status().schutz, Schutz::Ausgeloest { grund: grund_soll.into() });
+    // bleibt still
+    for _ in 0..20 {
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+        assert!(l.iter().chain(r.iter()).all(|&x| x == 0.0));
+    }
+    // Zurücksetzen: Lead ist wieder frei (Clip bei 1000 ist vorbei), Einblendung ohne Sprung
+    st.befehl(Befehl::SchutzZuruecksetzen);
+    st.pflegen();
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    assert_eq!(st.status().schutz, Schutz::Bereit);
+    assert!(!kern.graph_mut().unwrap().kanaele[0].defekt);
+    assert!((l[255] - 0.75).abs() < 1e-6, "nach Zurücksetzen {}", l[255]);
+}
+
+#[test]
+fn schutz_nan() {
+    schutz_fall(f32::NAN, "NaN auf Lead");
+}
+
+#[test]
+fn schutz_inf() {
+    schutz_fall(f32::INFINITY, "Inf auf Lead");
+}
+
+#[test]
+fn schutz_700_db() {
+    // +700 dB = 10^35
+    schutz_fall(1e35, "Pegel +700,0 dBFS auf Lead");
+}
+
+#[test]
+fn schutz_pegel_am_master() {
+    let mut p = audio_projekt();
+    p.master.lautstaerke_db = 12.0; // 0,75 · 4 = 3,0 ≈ +9,5 dBFS
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kaputt_einlegen(&mut kern, 0, (0, 0.25));
+    kaputt_einlegen(&mut kern, 1, (0, 0.25));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    for _ in 0..4 {
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+    }
+    assert!(l.iter().all(|&x| x == 0.0));
+    let ev = st.ereignisse();
+    let grund = ev
+        .iter()
+        .find_map(|e| match e {
+            Ereignis::SchutzAusgeloest { grund } => Some(grund.clone()),
+            _ => None,
+        })
+        .expect("Schutz");
+    assert!(grund.starts_with("Pegel +") && grund.ends_with("dBFS am Master"), "{grund}");
+    // kein Kanal stumm geschaltet: die Kanäle sind gesund, nur der Master ist zu laut
+    assert!(!kern.graph_mut().unwrap().kanaele[0].defekt);
+}
+
+#[test]
+fn einblendung_beim_start() {
+    let p = audio_projekt();
+    let (mut st, mut kern) = aufbauen(&p, true);
+    let mut l = vec![0f32; 4096];
+    let mut r = vec![0f32; 4096];
+    kern.prozess(1, &[], &[], &mut l[..1], &mut r[..1]);
+    kaputt_einlegen(&mut kern, 0, (0, 0.25));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    kern.prozess(4096, &[], &[], &mut l, &mut r);
+    // steigt gleichmäßig über 50 ms (2400 Samples) an, kein Sprung
+    let mut max_schritt = 0f32;
+    for i in 1..4096 {
+        max_schritt = max_schritt.max((l[i] - l[i - 1]).abs());
+    }
+    assert!(l[0] < 0.01, "{}", l[0]);
+    assert!(max_schritt < 0.002, "Sprung {max_schritt}");
+    assert!((l[4095] - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn graph_tausch_behaelt_noten_und_werte() {
+    let mut p = midi_projekt();
+    p.loop_bereich.an = false;
+    let (mut st, mut kern) = aufbauen(&p, false);
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    kern.prozess(128, &[], &[], &mut l, &mut r);
+    assert_eq!(kern.graph_mut().unwrap().kanaele[0].midi.aktiv.len(), 1);
+    // Aufbau ändern (neuer Bus) → neuer Graph; Note 60 klingt weiter und endet richtig
+    p.bus_hinzufuegen("Neu");
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    let g0 = kern.graph_mut().unwrap().generation;
+    kern.prozess(128, &[], &[], &mut l, &mut r);
+    let g = kern.graph_mut().unwrap();
+    assert!(g.generation > g0);
+    assert_eq!(g.kanaele[0].midi.aktiv.len(), 1);
+    let mut offs = 0;
+    for _ in 0..200 {
+        kern.prozess(128, &[], &[], &mut l, &mut r);
+        offs += kern.graph_mut().unwrap().kanaele[0].midi.ev.iter().filter(|e| e.status == 0x80 && e.d1 == 60).count();
+    }
+    assert_eq!(offs, 1);
+}

@@ -189,17 +189,20 @@ impl Kern {
         let ns = g.n_spuren;
         self.ketten(&mut g, 0..ns, n, &transport, frist_ende);
         for i in 0..ns {
+            self.kanal_pruefen(&mut g, i, n);
             mischen(&mut g, i, n);
         }
         for e in 0..g.ebenen.len() {
             let b = g.ebenen[e].clone();
             self.ketten(&mut g, b.clone(), n, &transport, frist_ende);
             for i in b {
+                self.kanal_pruefen(&mut g, i, n);
                 mischen(&mut g, i, n);
             }
         }
         let m = g.master;
         self.ketten(&mut g, m..m + 1, n, &transport, frist_ende);
+        self.kanal_pruefen(&mut g, m, n);
         mischen(&mut g, m, n);
         self.ausgang(&mut g, n, aus_l, aus_r);
         self.graph = Some(g);
@@ -478,6 +481,32 @@ impl Kern {
                 }
             }
         }
+    }
+
+    /// Kanal nach seiner Kette prüfen: NaN, Inf oder Unsinn (über +60 dBFS) schaltet ihn stumm,
+    /// damit nichts in Busse und Hall-Fahnen läuft, und löst den Ausgangsschutz aus.
+    fn kanal_pruefen(&mut self, g: &mut Graph, i: usize, n: usize) {
+        let generation = g.generation;
+        let k = &mut g.kanaele[i];
+        if k.defekt {
+            return;
+        }
+        if let Some((art, wert)) = pruefen(&k.buf[0][..n], &k.buf[1][..n], KANAL_GRENZE) {
+            k.defekt = true;
+            k.buf[0][..n].fill(0.0);
+            k.buf[1][..n].fill(0.0);
+            if !self.schutz {
+                let m = SchutzMeldung { generation, kanal: i, geraet: None, art, wert };
+                melden(&mut self.aus, VonKern::Schutz(m));
+            }
+            self.schutz_ausloesen();
+        }
+    }
+
+    /// Nur für Tests: Graph des Kerns.
+    #[cfg(test)]
+    pub(crate) fn graph_mut(&mut self) -> Option<&mut Graph> {
+        self.graph.as_deref_mut()
     }
 
     fn schutz_ausloesen(&mut self) {
