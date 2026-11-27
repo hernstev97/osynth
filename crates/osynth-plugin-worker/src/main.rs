@@ -328,7 +328,10 @@ fn main() {
                     Ok(v) => Reply { ok: true, info: Some(v), ..Default::default() },
                     Err(e) => Reply::err(e),
                 },
-                Ok(Request::OpenWindow { scale, title }) => match main_side.open_window(&rl, scale, &title) {
+                Ok(Request::OpenWindow { scale, title, above }) => match {
+                    x11win::UEBER_ALLEM.store(above, Ordering::Relaxed);
+                    main_side.open_window(&rl, scale, &title)
+                } {
                     Ok(v) => Reply { ok: true, info: Some(v), ..Default::default() },
                     Err(e) => Reply::err(e),
                 },

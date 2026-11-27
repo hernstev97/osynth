@@ -342,7 +342,13 @@ pub enum Request {
     CloseGui,
     Quit,
     /// Fenster schwebend öffnen, mit Skalierungsfaktor des Monitors und Fenstertitel
-    OpenWindow { scale: f64, title: String },
+    /// `above`: Fenster über allen anderen halten (`_NET_WM_STATE_ABOVE`); nur ohne KWin-Skript
+    OpenWindow {
+        scale: f64,
+        title: String,
+        #[serde(default)]
+        above: bool,
+    },
     /// Parameterliste mit Name, Wert, Standard, Text, Stufen (in `info.params`)
     Params,
 }

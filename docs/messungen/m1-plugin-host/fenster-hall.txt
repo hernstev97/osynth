@@ -1,4 +1,3 @@
-[   0.10 s] fenster_oeffnen('Dragonfly Hall Reverb – Bass', 1): Ok(()) in 88 ms
-[   2.54 s] Ereignis: FensterGeschlossen { plugin_id: "hall" }
-[   2.54 s] ParameterGeaendert: 0 (erste: [])
-[   2.54 s] Ende: Some(FensterGeschlossen { plugin_id: "hall" })
+[   0.06 s] fenster_oeffnen('Dragonfly Hall Reverb – Bass', 1.7): Ok(()) in 56 ms
+[   5.06 s] ParameterGeaendert: 0 (erste: [])
+[   5.07 s] Ende: None

@@ -141,6 +141,7 @@ pub struct Host {
 
 impl Host {
     pub fn neu(abtastrate: u32) -> Host {
+        crate::fenster_ebene::anmelden();
         Host { abtastrate, instanzen: Mutex::new(HashMap::new()), geteilt: Arc::new(Geteilt::default()) }
     }
 
@@ -284,13 +285,21 @@ impl Host {
     /// (`fenstertitel(plugin, spur)`).
     pub fn fenster_oeffnen_titel(&self, plugin_id: &str, skalierung: f64, titel: &str) -> Result<(), String> {
         let i = self.instanz(plugin_id)?;
-        let r = i.anfrage(&Request::OpenWindow { scale: skalierung, title: titel.to_string() }, Duration::from_secs(20))?;
+        let ebene = crate::fenster_ebene::einrichten();
+        let above = ebene == crate::fenster_ebene::FensterEbene::UeberAllem;
+        let r = i.anfrage(&Request::OpenWindow { scale: skalierung, title: titel.to_string(), above }, Duration::from_secs(20))?;
         if r.ok {
             i.fenster_offen.store(true, Ordering::Release);
             Ok(())
         } else {
             Err(r.error.unwrap_or_default())
         }
+    }
+
+    /// Wie Plugin-Fenster über OSYNTH bleiben (KWin-Skript oder „über allem“). Lädt beim ersten
+    /// Aufruf das KWin-Skript.
+    pub fn fenster_ebene(&self) -> crate::fenster_ebene::FensterEbene {
+        crate::fenster_ebene::einrichten()
     }
 
     pub fn fenster_schliessen(&self, plugin_id: &str) {
@@ -334,6 +343,7 @@ impl Drop for Host {
         for id in ids {
             self.entfernen(&id);
         }
+        crate::fenster_ebene::abmelden();
     }
 }
 
