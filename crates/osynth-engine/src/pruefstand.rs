@@ -1,0 +1,122 @@
+//! Prüfstand: derselbe Audio-Kern wie im Echtbetrieb, ohne Audio-Gerät, Block für Block.
+//!
+//! Für Tests und Messungen. `block` reserviert keinen Speicher (wie der JACK-Callback);
+//! `projekt`, `befehl`, `pflegen` laufen auf der Steuerungs-Seite.
+use crate::gemeinsam::MidiEin;
+use crate::kern::{Frist, Kern, KernOptionen};
+use crate::steuerung::{SteuerOptionen, Steuerung, paar};
+use crate::{Befehl, Ereignis, SampleQuelle, Status};
+use osynth_modell::Projekt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Clone, Debug)]
+pub struct PruefOptionen {
+    pub eingaenge: usize,
+    /// Einblendung beim Start wie im Echtbetrieb
+    pub einblenden: bool,
+    pub metronom: bool,
+    /// `Some(a)`: Frist wie in Echtzeit (Anteil der Blockdauer); `None`: großzügig (5 s)
+    pub echtzeit_frist: Option<f64>,
+    pub aufnahme_ordner: Option<PathBuf>,
+    pub ausgang_db: f64,
+}
+
+impl Default for PruefOptionen {
+    fn default() -> Self {
+        PruefOptionen {
+            eingaenge: 2,
+            einblenden: false,
+            metronom: true,
+            echtzeit_frist: None,
+            aufnahme_ordner: None,
+            ausgang_db: 0.0,
+        }
+    }
+}
+
+pub struct Pruefstand {
+    st: Steuerung,
+    kern: Kern,
+    quelle: Box<dyn SampleQuelle>,
+}
+
+impl Pruefstand {
+    pub fn neu(abtastrate: u32, samples: Box<dyn SampleQuelle>) -> Pruefstand {
+        Pruefstand::mit(abtastrate, samples, PruefOptionen::default())
+    }
+
+    pub fn mit(abtastrate: u32, samples: Box<dyn SampleQuelle>, o: PruefOptionen) -> Pruefstand {
+        let opt = SteuerOptionen {
+            kern: KernOptionen {
+                frist: match o.echtzeit_frist {
+                    Some(a) => Frist::Anteil(a),
+                    None => Frist::Fest(5_000_000_000),
+                },
+                eingaenge: o.eingaenge,
+                ausgang_db: o.ausgang_db,
+                einblenden: o.einblenden,
+                klick: o.metronom,
+            },
+            aufnahme_ordner: o.aufnahme_ordner,
+            lautheit: true,
+        };
+        let (st, kern) = paar(abtastrate, opt);
+        Pruefstand { st, kern, quelle: samples }
+    }
+
+    pub fn abtastrate(&self) -> u32 {
+        self.st.sr
+    }
+
+    pub fn projekt(&mut self, p: &Projekt) {
+        self.st.projekt(p, &*self.quelle);
+    }
+
+    pub fn befehl(&mut self, b: Befehl) {
+        self.st.befehl(b);
+    }
+
+    /// Hintergrundarbeit der Steuerung (Müll, Meldungen, Plugins, Samples).
+    pub fn pflegen(&mut self) {
+        self.st.pflegen();
+    }
+
+    /// Warten, bis Plugins geladen und Samples gerendert sind.
+    pub fn warten(&mut self, max: Duration) -> Result<(), String> {
+        self.st.warten(max)
+    }
+
+    /// Einen Block rechnen (Länge = `aus_l.len()`, höchstens 4096). Reserviert nichts.
+    pub fn block(&mut self, aus_l: &mut [f32], aus_r: &mut [f32]) {
+        let n = aus_l.len().min(aus_r.len());
+        self.kern.prozess(n, &[], &[], aus_l, aus_r);
+    }
+
+    /// Einen Block mit Eingängen und MIDI rechnen.
+    pub fn block_mit(&mut self, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
+        let n = aus_l.len().min(aus_r.len());
+        self.kern.prozess(n, eingang, midi, aus_l, aus_r);
+    }
+
+    /// `n` Samples in Blöcken der Größe `block` rendern (bequem für Tests).
+    pub fn rendern(&mut self, n: usize, block: usize) -> [Vec<f32>; 2] {
+        let mut l = vec![0f32; n];
+        let mut r = vec![0f32; n];
+        let mut i = 0;
+        while i < n {
+            let m = (n - i).min(block).min(crate::gemeinsam::MAX_BLOCK);
+            self.kern.prozess(m, &[], &[], &mut l[i..i + m], &mut r[i..i + m]);
+            i += m;
+        }
+        [l, r]
+    }
+
+    pub fn status(&mut self) -> Status {
+        self.st.status()
+    }
+
+    pub fn ereignisse(&mut self) -> Vec<Ereignis> {
+        self.st.ereignisse()
+    }
+}

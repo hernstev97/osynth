@@ -1,0 +1,477 @@
+//! Samples: dekodieren, auf die Engine-Rate umrechnen, dehnen/verschieben, zwischenspeichern.
+//!
+//! Alles hier läuft in Hintergrund-Threads ([`Werkstatt`]). Ergebnis ist ein
+//! [`Gerendert`] je (Inhalt, Zeitfaktor, Halbtöne, Modus, Rate). Bis es fertig ist, spielt
+//! der Clip still; danach tauscht die Steuerung die Clip-Liste der Spur atomar aus.
+use crate::clips::Gerendert;
+use osynth_modell::{Inhalt, StretchModus};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
+
+/// Dekodiertes Sample in Originalrate, nicht verschränkt.
+pub(crate) struct Roh {
+    pub kanaele: Vec<Vec<f32>>,
+    pub rate: u32,
+}
+
+/// Datei dekodieren. WAV über `hound` (sicher, alle PCM- und Float-Formate), sonst `symphonia`
+/// (FLAC, MP3, OGG/Vorbis, AIFF und WAV als Rückfall). NaN/Inf im Inhalt werden zu 0.
+pub(crate) fn dekodieren(pfad: &Path) -> Result<Roh, String> {
+    let ist_wav = pfad.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("wav")).unwrap_or(false);
+    let mut roh = if ist_wav {
+        match wav_lesen(pfad) {
+            Ok(r) => r,
+            Err(_) => symphonia_lesen(pfad)?,
+        }
+    } else {
+        symphonia_lesen(pfad)?
+    };
+    for k in roh.kanaele.iter_mut() {
+        for x in k.iter_mut() {
+            if !x.is_finite() {
+                *x = 0.0;
+            }
+        }
+    }
+    if roh.kanaele.is_empty() || roh.rate == 0 {
+        return Err(format!("{}: keine Audiodaten", pfad.display()));
+    }
+    Ok(roh)
+}
+
+fn wav_lesen(pfad: &Path) -> Result<Roh, String> {
+    let mut r = hound::WavReader::open(pfad).map_err(|e| e.to_string())?;
+    let spec = r.spec();
+    let k = spec.channels.max(1) as usize;
+    let werte: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => r.samples::<f32>().collect::<Result<_, _>>().map_err(|e| e.to_string())?,
+        hound::SampleFormat::Int => {
+            let skala = 1.0 / (1u64 << (spec.bits_per_sample.clamp(1, 32) - 1)) as f32;
+            r.samples::<i32>().map(|s| s.map(|v| v as f32 * skala)).collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        }
+    };
+    let mut kanaele = vec![Vec::with_capacity(werte.len() / k); k];
+    for (i, v) in werte.into_iter().enumerate() {
+        kanaele[i % k].push(v);
+    }
+    Ok(Roh { kanaele, rate: spec.sample_rate })
+}
+
+fn symphonia_lesen(pfad: &Path) -> Result<Roh, String> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let datei = std::fs::File::open(pfad).map_err(|e| format!("{}: {e}", pfad.display()))?;
+    let mss = MediaSourceStream::new(Box::new(datei), Default::default());
+    let mut hint = Hint::new();
+    if let Some(e) = pfad.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(e);
+    }
+    let probe = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .map_err(|e| format!("{}: Format nicht erkannt ({e})", pfad.display()))?;
+    let mut format = probe.format;
+    let spur = format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or_else(|| format!("{}: keine Audiospur", pfad.display()))?;
+    let spur_id = spur.id;
+    let mut rate = spur.codec_params.sample_rate.unwrap_or(0);
+    let mut dec = symphonia::default::get_codecs()
+        .make(&spur.codec_params, &DecoderOptions::default())
+        .map_err(|e| format!("{}: Codec ({e})", pfad.display()))?;
+    let mut kanaele: Vec<Vec<f32>> = Vec::new();
+    let mut puf: Option<SampleBuffer<f32>> = None;
+    loop {
+        let paket = match format.next_packet() {
+            Ok(p) => p,
+            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(Error::ResetRequired) => break,
+            Err(e) => return Err(format!("{}: {e}", pfad.display())),
+        };
+        if paket.track_id() != spur_id {
+            continue;
+        }
+        match dec.decode(&paket) {
+            Ok(b) => {
+                let spec = *b.spec();
+                rate = spec.rate;
+                let k = spec.channels.count().max(1);
+                if kanaele.len() != k {
+                    kanaele = vec![Vec::new(); k];
+                }
+                let sb = match &mut puf {
+                    Some(sb) if sb.capacity() >= b.capacity() => sb,
+                    _ => puf.insert(SampleBuffer::<f32>::new(b.capacity() as u64, spec)),
+                };
+                sb.copy_interleaved_ref(b);
+                for (i, v) in sb.samples().iter().enumerate() {
+                    kanaele[i % k].push(*v);
+                }
+            }
+            Err(Error::DecodeError(_)) => continue,
+            Err(e) => return Err(format!("{}: {e}", pfad.display())),
+        }
+    }
+    Ok(Roh { kanaele, rate })
+}
+
+/// Bandbegrenzte Abtastratenwandlung (Kaiser-gefensterter Sinc, 32 Nullstellen je Seite,
+/// tabelliert). Für die Vorbereitung im Hintergrund, nicht für den Audio-Thread.
+pub(crate) fn umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
+    if von == nach || x.is_empty() || von == 0 || nach == 0 {
+        return x.to_vec();
+    }
+    const Z: usize = 32;
+    const O: usize = 512;
+    let beta = 9.0;
+    let i0b = bessel_i0(beta);
+    let tab: Vec<f64> = (0..=Z * O + 1)
+        .map(|i| {
+            let t = i as f64 / O as f64;
+            let sinc = if t == 0.0 { 1.0 } else { (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t) };
+            let u = t / Z as f64;
+            let w = if u >= 1.0 { 0.0 } else { bessel_i0(beta * (1.0 - u * u).sqrt()) / i0b };
+            sinc * w
+        })
+        .collect();
+    let r = nach as f64 / von as f64;
+    let fc = r.min(1.0) * 0.97;
+    let breite = Z as f64 / fc;
+    let n_aus = (x.len() as f64 * r).round() as usize;
+    let mut aus = Vec::with_capacity(n_aus);
+    let last = x.len() as i64 - 1;
+    for j in 0..n_aus {
+        let t = j as f64 / r;
+        let k0 = ((t - breite).ceil() as i64).max(0);
+        let k1 = ((t + breite).floor() as i64).min(last);
+        let mut s = 0.0;
+        for k in k0..=k1 {
+            let p = (t - k as f64).abs() * fc * O as f64;
+            let i = p as usize;
+            if i >= Z * O {
+                continue;
+            }
+            let f = p - i as f64;
+            s += x[k as usize] as f64 * (tab[i] + (tab[i + 1] - tab[i]) * f);
+        }
+        aus.push((s * fc) as f32);
+    }
+    aus
+}
+
+fn bessel_i0(x: f64) -> f64 {
+    let mut s = 1.0;
+    let mut t = 1.0;
+    for k in 1..60 {
+        t *= (x / 2.0) / k as f64;
+        s += t * t;
+    }
+    s
+}
+
+/// Schlüssel des Render-Caches.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct RenderSchluessel {
+    pub inhalt: Inhalt,
+    /// Zeitfaktor × 10⁹
+    pub zeitfaktor: i64,
+    /// Halbtöne × 10⁶
+    pub halbtoene: i64,
+    /// 0 = Rhythmisch, 1 = Tonal; bei Faktor 1 und 0 Halbtönen immer 0 (keine Dehnung)
+    pub modus: u8,
+    pub rate: u32,
+}
+
+impl RenderSchluessel {
+    pub fn neu(a: &osynth_modell::AudioClip, tempo: f64, rate: u32) -> Self {
+        let zf = (a.zeitfaktor(tempo) * 1e9).round() as i64;
+        let ht = if a.halbtoene.is_finite() { (a.halbtoene * 1e6).round() as i64 } else { 0 };
+        let modus = if zf == 1_000_000_000 && ht == 0 {
+            0
+        } else {
+            match a.modus {
+                StretchModus::Rhythmisch => 0,
+                StretchModus::Tonal => 1,
+            }
+        };
+        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate }
+    }
+
+    fn zeitfaktor(&self) -> f64 {
+        self.zeitfaktor as f64 / 1e9
+    }
+
+    fn halbtoene(&self) -> f64 {
+        self.halbtoene as f64 / 1e6
+    }
+
+    fn modus(&self) -> StretchModus {
+        if self.modus == 1 { StretchModus::Tonal } else { StretchModus::Rhythmisch }
+    }
+
+    fn gedehnt(&self) -> bool {
+        self.zeitfaktor != 1_000_000_000 || self.halbtoene != 0
+    }
+}
+
+struct Auftrag {
+    schluessel: RenderSchluessel,
+    pfad: PathBuf,
+    abbrechen: Arc<AtomicBool>,
+}
+
+pub(crate) struct Ergebnis {
+    pub schluessel: RenderSchluessel,
+    pub daten: Result<Arc<Gerendert>, String>,
+}
+
+type Dekodiert = Arc<Mutex<HashMap<(Inhalt, u32), Arc<Gerendert>>>>;
+
+/// Hintergrund-Threads für Dekodieren und Rendern.
+pub(crate) struct Werkstatt {
+    schlange: Arc<(Mutex<(VecDeque<Auftrag>, bool)>, Condvar)>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+    pub ergebnisse: mpsc::Receiver<Ergebnis>,
+}
+
+impl Werkstatt {
+    pub fn neu(anzahl: usize) -> Werkstatt {
+        let schlange: Arc<(Mutex<(VecDeque<Auftrag>, bool)>, Condvar)> = Arc::new((Mutex::new((VecDeque::new(), false)), Condvar::new()));
+        let dekodiert: Dekodiert = Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = mpsc::channel();
+        let threads = (0..anzahl.max(1))
+            .map(|i| {
+                let s = schlange.clone();
+                let tx = tx.clone();
+                let dek = dekodiert.clone();
+                std::thread::Builder::new()
+                    .name(format!("osynth-samples-{i}"))
+                    .spawn(move || {
+                        loop {
+                            let a = {
+                                let (m, cv) = &*s;
+                                let mut q = m.lock().unwrap();
+                                loop {
+                                    if q.1 {
+                                        return;
+                                    }
+                                    if let Some(a) = q.0.pop_front() {
+                                        break a;
+                                    }
+                                    q = cv.wait(q).unwrap();
+                                }
+                            };
+                            if a.abbrechen.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            if let Some(daten) = rendern(&a, &dek) {
+                                let _ = tx.send(Ergebnis { schluessel: a.schluessel, daten });
+                            }
+                        }
+                    })
+                    .expect("Thread")
+            })
+            .collect();
+        Werkstatt { schlange, threads, ergebnisse: rx }
+    }
+
+    fn auftrag(&self, a: Auftrag) {
+        let (m, cv) = &*self.schlange;
+        m.lock().unwrap().0.push_back(a);
+        cv.notify_one();
+    }
+}
+
+impl Drop for Werkstatt {
+    fn drop(&mut self) {
+        {
+            let (m, cv) = &*self.schlange;
+            m.lock().unwrap().1 = true;
+            cv.notify_all();
+        }
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+/// `None` = abgebrochen.
+fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String>> {
+    let k = &a.schluessel;
+    let basis = {
+        let vorhanden = dek.lock().unwrap().get(&(k.inhalt.clone(), k.rate)).cloned();
+        match vorhanden {
+            Some(b) => b,
+            None => {
+                let roh = match dekodieren(&a.pfad) {
+                    Ok(r) => r,
+                    Err(e) => return Some(Err(e)),
+                };
+                if a.abbrechen.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let mono = roh.kanaele.len() == 1;
+                let l = umrechnen(&roh.kanaele[0], roh.rate, k.rate);
+                let r = if mono { l.clone() } else { umrechnen(&roh.kanaele[1], roh.rate, k.rate) };
+                let b = Arc::new(Gerendert { l, r, mono });
+                let mut d = dek.lock().unwrap();
+                // nur wenige dekodierte Originale behalten
+                if d.len() > 16 {
+                    d.clear();
+                }
+                d.insert((k.inhalt.clone(), k.rate), b.clone());
+                b
+            }
+        }
+    };
+    if !k.gedehnt() {
+        return Some(Ok(basis));
+    }
+    let eingang = [basis.l.clone(), basis.r.clone()];
+    let abbrechen = a.abbrechen.clone();
+    let aus = osynth_stretch::rendern(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &move || {
+        abbrechen.load(Ordering::Relaxed)
+    })?;
+    let [l, r] = aus;
+    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono })))
+}
+
+/// Cache der gerenderten Samples (Steuerungs-Seite).
+pub(crate) struct Samples {
+    pub rate: u32,
+    gerendert: HashMap<RenderSchluessel, Arc<Gerendert>>,
+    laufend: HashMap<RenderSchluessel, Arc<AtomicBool>>,
+    pub fehler: HashMap<RenderSchluessel, String>,
+    pfade: HashMap<Inhalt, PathBuf>,
+    mono: HashMap<Inhalt, bool>,
+    werkstatt: Werkstatt,
+}
+
+impl Samples {
+    pub fn neu(rate: u32) -> Samples {
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 4) / 2;
+        Samples {
+            rate,
+            gerendert: HashMap::new(),
+            laufend: HashMap::new(),
+            fehler: HashMap::new(),
+            pfade: HashMap::new(),
+            mono: HashMap::new(),
+            werkstatt: Werkstatt::neu(n.max(1)),
+        }
+    }
+
+    pub fn pfad_merken(&mut self, inhalt: &Inhalt, pfad: PathBuf) {
+        self.pfade.insert(inhalt.clone(), pfad);
+    }
+
+    /// Fertiges Sample holen oder das Rendern anstoßen.
+    pub fn holen(&mut self, a: &osynth_modell::AudioClip, tempo: f64) -> Option<Arc<Gerendert>> {
+        let k = RenderSchluessel::neu(a, tempo, self.rate);
+        if let Some(g) = self.gerendert.get(&k) {
+            return Some(g.clone());
+        }
+        if self.laufend.contains_key(&k) || self.fehler.contains_key(&k) {
+            return None;
+        }
+        let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() else { return None };
+        let abbrechen = Arc::new(AtomicBool::new(false));
+        self.laufend.insert(k.clone(), abbrechen.clone());
+        self.werkstatt.auftrag(Auftrag { schluessel: k, pfad, abbrechen });
+        None
+    }
+
+    pub fn mono(&self, inhalt: &Inhalt) -> Option<bool> {
+        self.mono.get(inhalt).copied()
+    }
+
+    /// Fertige Ergebnisse einsammeln. Liefert die Schlüssel, die neu fertig (oder fehlerhaft) sind.
+    pub fn einsammeln(&mut self) -> Vec<(RenderSchluessel, Option<String>)> {
+        let mut neu = Vec::new();
+        while let Ok(e) = self.werkstatt.ergebnisse.try_recv() {
+            if self.laufend.remove(&e.schluessel).is_none() {
+                continue; // abgebrochen und nicht mehr gebraucht
+            }
+            match e.daten {
+                Ok(d) => {
+                    self.mono.insert(e.schluessel.inhalt.clone(), d.mono);
+                    self.gerendert.insert(e.schluessel.clone(), d);
+                    neu.push((e.schluessel, None));
+                }
+                Err(f) => {
+                    self.fehler.insert(e.schluessel.clone(), f.clone());
+                    neu.push((e.schluessel, Some(f)));
+                }
+            }
+        }
+        neu
+    }
+
+    /// Nicht mehr gebrauchte Aufträge abbrechen und alte Ergebnisse vergessen.
+    pub fn aufraeumen(&mut self, gebraucht: &HashSet<RenderSchluessel>) {
+        self.laufend.retain(|k, ab| {
+            let behalten = gebraucht.contains(k);
+            if !behalten {
+                ab.store(true, Ordering::Relaxed);
+            }
+            behalten
+        });
+        if self.gerendert.len() > gebraucht.len() + 8 {
+            self.gerendert.retain(|k, _| gebraucht.contains(k));
+        }
+        self.fehler.retain(|k, _| gebraucht.contains(k));
+    }
+
+    pub fn beschaeftigt(&self) -> bool {
+        !self.laufend.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn umrechnen_erhaelt_sinus() {
+        let von = 44100;
+        let nach = 48000;
+        let f = 1000.0;
+        let x: Vec<f32> = (0..44100).map(|i| (std::f64::consts::TAU * f * i as f64 / von as f64).sin() as f32 * 0.5).collect();
+        let y = umrechnen(&x, von, nach);
+        assert_eq!(y.len(), 48000);
+        let mut fehler = 0f64;
+        for (j, v) in y.iter().enumerate().skip(200).take(47000) {
+            let soll = (std::f64::consts::TAU * f * j as f64 / nach as f64).sin() * 0.5;
+            fehler = fehler.max((*v as f64 - soll).abs());
+        }
+        assert!(fehler < 1e-3, "max. Fehler {fehler}");
+    }
+
+    #[test]
+    fn wav_dekodieren() {
+        let d = std::env::temp_dir().join(format!("osynth-dek-{}.wav", std::process::id()));
+        let spec = hound::WavSpec { channels: 2, sample_rate: 44100, bits_per_sample: 24, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&d, spec).unwrap();
+        for i in 0..100 {
+            w.write_sample(i * 1000).unwrap();
+            w.write_sample(-i * 1000).unwrap();
+        }
+        w.finalize().unwrap();
+        let r = dekodieren(&d).unwrap();
+        assert_eq!(r.rate, 44100);
+        assert_eq!(r.kanaele.len(), 2);
+        assert!((r.kanaele[0][10] - 10000.0 / 8388608.0).abs() < 1e-7);
+        assert!((r.kanaele[1][10] + 10000.0 / 8388608.0).abs() < 1e-7);
+        let _ = std::fs::remove_file(d);
+    }
+}
