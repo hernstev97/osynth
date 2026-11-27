@@ -812,6 +812,52 @@ fn neustarten() {
     std::fs::write(o.join("neustarten.txt"), log.zeilen.join("\n") + "\n").unwrap();
 }
 
+// ------------------------------------------------------------------ Szenario: CLAP neu aktivieren
+
+fn neuaktivieren() {
+    let mut log = Log::neu();
+    let host = Host::neu(48000);
+    let plugins = [dragonfly_hall(), spectral_clap(), serum()];
+    let plaetze: Vec<_> = plugins.iter().map(|p| host.laden(p, None).unwrap()).collect();
+    let mut takt = Takt::starten(plaetze.clone(), 48000, 128, true);
+    let (id, _) = param_id(&host, "hall", "Size").unwrap();
+    takt.param(0, id, 0.44);
+    std::thread::sleep(Duration::from_millis(1000));
+    let mut runden = Vec::new();
+    for r in 0..5 {
+        for (i, p) in plugins.iter().enumerate().take(2) {
+            let pl = &plaetze[i];
+            let (ok0, ohne0) = (pl.bloecke_ok.load(Ordering::Relaxed), ohne(pl));
+            let andere0: Vec<u64> = plaetze.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, q)| ohne(q)).collect();
+            let t = Instant::now();
+            host.neu_aktivieren(&p.id).unwrap();
+            // warten, bis wieder Blöcke durchkommen
+            let mut bis_ok = None;
+            while t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(1));
+                if ohne(pl) > ohne0 && pl.bloecke_ok.load(Ordering::Relaxed) > ok0 + (t.elapsed().as_millis() as u64 * 48 / 128) / 2 && bis_ok.is_none() {
+                    bis_ok = Some(t.elapsed().as_millis());
+                }
+                if bis_ok.is_some() && t.elapsed() > Duration::from_millis(300) {
+                    break;
+                }
+            }
+            let ohne_d = ohne(pl) - ohne0;
+            let andere: Vec<u64> = plaetze.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, q)| ohne(q)).zip(&andere0).map(|(a, b)| a - b).collect();
+            log.z(format!("Runde {r}: {} neu aktiviert, Blöcke ohne Plugin {ohne_d} (~{:.1} ms), andere verpasst {andere:?}, Latenz {}", p.name, ohne_d as f64 * 128.0 / 48.0, pl.latenz.load(Ordering::Relaxed)));
+            runden.push(serde_json::json!({"plugin": p.name, "bloecke_ohne": ohne_d, "andere_verpasst": andere, "latenz": pl.latenz.load(Ordering::Relaxed)}));
+        }
+    }
+    let wert = param_wert(&host, "hall", id);
+    takt.stoppen();
+    let allocs: Vec<u32> = plaetze.iter().map(|p| p.worker_host_allocs()).collect();
+    let z: Vec<_> = plugins.iter().map(|p| format!("{:?}", host.zustand(&p.id))).collect();
+    log.z(format!("'Size' danach {wert:?} (soll 0.44), Zustände {z:?}, Reservierungen Takt {}, Worker-Host-Code {allocs:?}, max Wartezeit µs {:?}", takt.g.allocs.load(Ordering::Relaxed), (0..3).map(|i| takt.g.stats[i].max_warte_ns.load(Ordering::Relaxed) / 1000).collect::<Vec<_>>()));
+    let o = aus_ordner();
+    std::fs::write(o.join("neuaktivieren.json"), serde_json::to_string_pretty(&serde_json::json!({"runden": runden, "size": wert, "allocs_takt": takt.g.allocs.load(Ordering::Relaxed), "worker_host_allocs": allocs})).unwrap()).unwrap();
+    std::fs::write(o.join("neuaktivieren.txt"), log.zeilen.join("\n") + "\n").unwrap();
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("absturz") => absturz(),
@@ -824,6 +870,7 @@ fn main() {
         Some("schleife") => schleife(),
         Some("grosszustand") => grosszustand(),
         Some("neustarten") => neustarten(),
+        Some("neuaktivieren") => neuaktivieren(),
         Some("liste") => {
             let p = match arg("--plugin").as_deref() {
                 Some("hall") => dragonfly_hall(),

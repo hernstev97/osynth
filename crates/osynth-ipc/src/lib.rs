@@ -88,6 +88,9 @@ pub struct Header {
     /// 1 = Plugin möchte einen Parameter-Abgleich (CLAP `request_flush`); der Audio-Thread des
     /// Workers ruft dann `params.flush` auf, falls gerade kein Block kommt.
     pub flush_req: AtomicU32,
+    /// 1 = Plugin wird gerade neu aktiviert (CLAP `request_restart`); die Engine stößt nicht an,
+    /// die Spur spielt diese Blöcke ohne Plugin
+    pub pausiert: AtomicU32,
     /// Rückmeldungen des Workers an den Host aus seinem Audio-Thread (Ausgabe-Ereignisse in `process`).
     pub ring_rt: EvRing,
     /// Rückmeldungen aus dem Hauptthread des Workers (Fenster, `performEdit`, `params.flush`, Latenz).
@@ -351,6 +354,8 @@ pub enum Request {
     },
     /// Parameterliste mit Name, Wert, Standard, Text, Stufen (in `info.params`)
     Params,
+    /// Plugin neu aktivieren wie bei CLAP `request_restart` (deactivate/activate); für Tests
+    Reactivate,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]

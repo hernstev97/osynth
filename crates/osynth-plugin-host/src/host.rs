@@ -325,6 +325,15 @@ impl Host {
         i.kanal.lock().unwrap().as_ref().map(|k| k.pid)
     }
 
+    /// Plugin im laufenden Prozess neu aktivieren, wie es ein CLAP-Plugin mit `request_restart`
+    /// verlangt (deactivate/activate). Für Tests und Diagnose; die Spur spielt währenddessen
+    /// ohne Plugin. Nur CLAP.
+    pub fn neu_aktivieren(&self, plugin_id: &str) -> Result<(), String> {
+        let i = self.instanz(plugin_id)?;
+        let r = i.anfrage(&Request::Reactivate, Duration::from_secs(5))?;
+        if r.ok { Ok(()) } else { Err(r.error.unwrap_or_default()) }
+    }
+
     /// Info-Antwort des Prozesses (Name, Busse, Latenz, Fenster-Arten) als JSON, für Diagnose.
     pub fn info(&self, plugin_id: &str) -> Result<serde_json::Value, String> {
         let i = self.instanz(plugin_id)?;

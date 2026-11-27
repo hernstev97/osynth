@@ -50,6 +50,9 @@ pub trait AudioProc: Send {
     fn schlafen(&mut self) {}
     /// Erster Block nach dem Schlafen (CLAP: `start_processing`)
     fn wecken(&mut self) {}
+    /// Zwischen den Blöcken und vor jedem Block: Übergaben mit dem Hauptthread
+    /// (CLAP-Neuaktivierung). Echtzeitfest.
+    fn pflege(&mut self, _h: &mut Header) {}
 }
 
 /// so lange ohne Block, dann schläft der Plugin-Audio-Thread
@@ -103,6 +106,10 @@ pub trait MainSide {
     fn params(&mut self) -> Vec<serde_json::Value> {
         Vec::new()
     }
+    /// Neu aktivieren anstoßen (wie CLAP `request_restart`); erledigt sich in `idle`
+    fn reactivate(&mut self) -> Result<(), String> {
+        Err("nur für CLAP".into())
+    }
     /// regelmäßig im Hauptthread (z. B. CLAP on_main_thread)
     fn idle(&mut self) {}
     /// X11-Ereignis des eigenen Fensters
@@ -150,6 +157,19 @@ impl MainSide for EchoMain {
     }
 }
 
+/// Echtzeit-Abschnitt unter assert_no_alloc: Reservierungen außerhalb der Plugin-Aufrufe
+/// (`count_plugin_allocs`) zählen als Fehler im Host-Code.
+fn rt_abschnitt(h: &mut Header, f: impl FnOnce(&mut Header)) {
+    let before = assert_no_alloc::violation_count();
+    let plugin_before = h.plugin_allocs.load(Ordering::Relaxed);
+    assert_no_alloc::assert_no_alloc(|| f(h));
+    let total = assert_no_alloc::violation_count() - before;
+    let in_plugin = h.plugin_allocs.load(Ordering::Relaxed) - plugin_before;
+    if total > in_plugin {
+        h.host_allocs.fetch_add(total - in_plugin, Ordering::Relaxed);
+    }
+}
+
 fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
     let rt = set_realtime(80);
     log(&format!("Audio-Thread gestartet, SCHED_FIFO 80: {}", if rt { "ja" } else { "nein" }));
@@ -169,43 +189,31 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
             if h.shutdown.load(Ordering::Acquire) != 0 {
                 return;
             }
+            rt_abschnitt(h, |h| proc_.pflege(h));
             if !schlaeft && now_ns() - letzter_block > SCHLAF_NACH_NS {
                 schlaeft = true;
-                proc_.schlafen();
+                rt_abschnitt(h, |_| proc_.schlafen());
             }
             // Schläft das Plugin, gleichen wir regelmäßig selbst ab: manche Plugins (DPF) melden
             // Fenster-Änderungen nicht per request_flush, sondern warten auf process/flush.
             let flush_faellig = schlaeft && now_ns() - letzter_flush > FLUSH_ALLE_NS;
             if h.flush_req.swap(0, Ordering::AcqRel) != 0 || flush_faellig {
                 letzter_flush = now_ns();
-                let before = assert_no_alloc::violation_count();
-                let plugin_before = h.plugin_allocs.load(Ordering::Relaxed);
-                assert_no_alloc::assert_no_alloc(|| proc_.flush(h));
-                let total = assert_no_alloc::violation_count() - before;
-                let in_plugin = h.plugin_allocs.load(Ordering::Relaxed) - plugin_before;
-                if total > in_plugin {
-                    h.host_allocs.fetch_add(total - in_plugin, Ordering::Relaxed);
-                }
+                rt_abschnitt(h, |h| proc_.flush(h));
             }
             futex_wait(&h.req, last, Some(std::time::Duration::from_millis(if schlaeft { 50 } else { 200 })));
             cur = h.req.load(Ordering::Acquire);
         }
         // ein Block ersetzt den Abgleich (CLAP: process gleicht Parameter in beide Richtungen ab)
         h.flush_req.store(0, Ordering::Relaxed);
+        rt_abschnitt(h, |h| proc_.pflege(h));
         if schlaeft {
             schlaeft = false;
-            proc_.wecken();
+            rt_abschnitt(h, |_| proc_.wecken());
         }
         let n = (h.nframes.load(Ordering::Relaxed) as usize).min(osynth_ipc::MAX_FRAMES);
         let t0 = now_ns();
-        let before = assert_no_alloc::violation_count();
-        let plugin_before = h.plugin_allocs.load(Ordering::Relaxed);
-        assert_no_alloc::assert_no_alloc(|| proc_.process(h, n));
-        let total = assert_no_alloc::violation_count() - before;
-        let in_plugin = h.plugin_allocs.load(Ordering::Relaxed) - plugin_before;
-        if total > in_plugin {
-            h.host_allocs.fetch_add(total - in_plugin, Ordering::Relaxed);
-        }
+        rt_abschnitt(h, |h| proc_.process(h, n));
         letzter_block = now_ns();
         h.plugin_ns.store(letzter_block - t0, Ordering::Relaxed);
         h.blocks.fetch_add(1, Ordering::Relaxed);
@@ -340,6 +348,10 @@ fn main() {
                     r.info = Some(serde_json::json!({ "params": main_side.params() }));
                     r
                 }
+                Ok(Request::Reactivate) => match main_side.reactivate() {
+                    Ok(()) => Reply::ok(),
+                    Err(e) => Reply::err(e),
+                },
                 Ok(Request::CloseGui) => {
                     main_side.close_gui();
                     Reply::ok()
