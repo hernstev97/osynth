@@ -174,6 +174,19 @@ impl Graph {
         }
     }
 
+    /// Längste Verzögerung im Graphen (Ausgleich und Umwege), Samples.
+    pub fn max_verz(&self) -> usize {
+        self.kanaele
+            .iter()
+            .flat_map(|k| {
+                std::iter::once(verz_d(&k.aus_verz))
+                    .chain(k.sends.iter().map(|s| verz_d(&s.verz)))
+                    .chain(k.geraete.iter().map(|g| verz_d(&g.umweg)))
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Hat sich der Latenzausgleich gegenüber `alt` geändert? Dann blendet der Kern den Tausch
     /// aus und wieder ein, weil sich die Zeit auf manchen Wegen verschiebt.
     pub fn latenz_anders(&self, alt: &Graph) -> bool {

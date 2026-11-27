@@ -84,6 +84,8 @@ pub(crate) struct Kern {
     wartend: Option<Box<Graph>>,
     /// −1 = diesen Block ausblenden, +1 = einblenden
     blende: i8,
+    /// nach einem Latenz-Tausch still, bis die neuen Verzögerungen gefüllt sind (Samples)
+    stumm_rest: usize,
     vorhoeren: [(usize, u8, u8, u8); MAX_VORHOEREN],
     n_vorhoeren: usize,
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
@@ -173,6 +175,7 @@ impl Kern {
             spiel_start: 0,
             wartend: None,
             blende: 0,
+            stumm_rest: 0,
             vorhoeren: [(0, 0, 0, 0); MAX_VORHOEREN],
             n_vorhoeren: 0,
             stuecke: [(0, 0, 0); MAX_STUECKE],
@@ -293,8 +296,10 @@ impl Kern {
     fn nachrichten(&mut self) {
         // ein wartender Graph (Latenz geändert) kommt nach dem Ausblend-Block, dann einblenden
         if let Some(neu) = self.wartend.take() {
+            // neue Verzögerungen sind leer: so lange still, dann einblenden
+            self.stumm_rest = neu.max_verz();
             self.graph_tauschen(neu);
-            self.blende = 1;
+            self.blende = if self.stumm_rest == 0 { 1 } else { 0 };
         }
         while let Ok(m) = self.ein.pop() {
             match m {
@@ -812,6 +817,15 @@ impl Kern {
             aus_l[..n].fill(0.0);
             aus_r[..n].fill(0.0);
             self.blende = 0;
+            return;
+        }
+        if self.stumm_rest > 0 {
+            aus_l[..n].fill(0.0);
+            aus_r[..n].fill(0.0);
+            self.stumm_rest = self.stumm_rest.saturating_sub(n);
+            if self.stumm_rest == 0 {
+                self.blende = 1;
+            }
             return;
         }
         if self.blende != 0 {
