@@ -455,6 +455,8 @@ impl Steuerung {
 
     pub fn befehl(&mut self, b: Befehl) {
         match b {
+            // Platzhalter bis Paket A Runde 2
+            Befehl::KopfhoererModus { .. } | Befehl::SpurAusgewaehlt { .. } | Befehl::LautheitZuruecksetzen => {}
             Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
             Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
             Befehl::Aufnahme => {
@@ -851,6 +853,12 @@ impl Steuerung {
             true_peak_db: self.lufs.2,
             plugins,
             plugin_cpu,
+            // Platzhalter bis Paket A Runde 2 (Kopfhörer-Modus, LRA)
+            kopfhoerer: false,
+            kopfhoerer_deckel_db: 0.0,
+            schutz_grenze_db: 6.0,
+            schutz_ausloesungen: 0,
+            lra: 0.0,
         }
     }
 

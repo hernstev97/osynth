@@ -142,6 +142,13 @@ pub enum Befehl {
     /// Zustände aller laufenden Plugins holen (vor dem Speichern). Antwort kommt als
     /// `Ereignis::PluginZustand` je Plugin.
     PluginZustaendeHolen,
+    /// Kopfhörer-Modus (Stevens Entscheidung): Schutz löst schon ab 0 dBFS aus, und hinter
+    /// allem liegt ein fester Lautstärkedeckel `deckel_db`. Gilt fürs Programm.
+    KopfhoererModus { an: bool, deckel_db: f64 },
+    /// Spur ausgewählt: Live-MIDI vom Keyboard spielt auf dieser Spur (wie Logic)
+    SpurAusgewaehlt { spur_id: Option<String> },
+    /// Integrierte Lautheit neu beginnen (Klick auf die Anzeige)
+    LautheitZuruecksetzen,
 }
 
 /// Zustand des Ausgangsschutzes.
@@ -199,6 +206,16 @@ pub struct Status {
     pub plugins: Vec<(String, PluginZustand)>,
     /// Rechenzeit je Plugin-Instanz (`Plugin.id`) in Prozent der Blockdauer, geglättet
     pub plugin_cpu: Vec<(String, f32)>,
+    /// Kopfhörer-Modus an
+    pub kopfhoerer: bool,
+    /// Lautstärkedeckel im Kopfhörer-Modus, dB
+    pub kopfhoerer_deckel_db: f64,
+    /// aktuelle Grenze des Ausgangsschutzes in dBFS (+6 bzw. 0 im Kopfhörer-Modus)
+    pub schutz_grenze_db: f64,
+    /// wie oft der Schutz seit Programmstart ausgelöst hat
+    pub schutz_ausloesungen: u32,
+    /// Lautheitsumfang (LRA) am Master, LU
+    pub lra: f32,
 }
 
 /// Seltene Ereignisse aus der Engine.
