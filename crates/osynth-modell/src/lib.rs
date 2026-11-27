@@ -1,0 +1,662 @@
+//! # osynth-modell – das Projektmodell von OSYNTH
+//!
+//! Reine Daten, kein I/O, keine Engine. Die Oberfläche ändert das Modell, die Engine
+//! gleicht sich daran ab, `projektstand` speichert und versioniert es.
+//!
+//! ## Zeit
+//! Alle Positionen und Längen im Arrangement sind **Schläge** (Viertelnoten) ab Songanfang,
+//! als `f64`. Schlag 0.0 ist der Anfang von Takt 1. Takte ergeben sich aus der Taktart.
+//! Noten in einem MIDI-Clip zählen in Schlägen **ab Clip-Anfang**.
+//!
+//! ## IDs
+//! Spuren, Busse, Clips, Noten-Clips und Plugins haben eine **stabile ID** (`neue_id`).
+//! Namen sind nur Anzeige. Der Versionsvergleich erkennt Umbenennungen dadurch als solche.
+//!
+//! ## Signalfluss
+//! Spur → Geräte-Kette → Fader/Pan → Ausgang (Master oder Bus). Sends greifen vor oder
+//! nach dem Fader ab und gehen auf einen Bus. Busse haben dieselbe Kanalstruktur und
+//! gehen auf den Master oder einen anderen Bus (ohne Schleifen). Der Master hat eine
+//! Geräte-Kette, Fader und dahinter fest den Ausgangsschutz.
+
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+/// Version des Dateiformats von `projekt.json`.
+/// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
+pub const FORMAT: u32 = 2;
+
+/// Prüfsumme (BLAKE3, 64 Hex-Zeichen). Name eines Objekts im Projektspeicher
+/// (Sample, Plugin-Zustand). Gleicher Inhalt ⇒ gleiche Prüfsumme.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Inhalt(String);
+
+impl Inhalt {
+    pub fn von_bytes(bytes: &[u8]) -> Self {
+        Inhalt(blake3::hash(bytes).to_hex().to_string())
+    }
+
+    pub fn aus_hex(hex: &str) -> Option<Self> {
+        let gueltig =
+            hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        gueltig.then(|| Inhalt(hex.to_string()))
+    }
+
+    pub fn hex(&self) -> &str {
+        &self.0
+    }
+
+    /// Kurzform für Anzeigen.
+    pub fn kurz(&self) -> &str {
+        &self.0[..12.min(self.0.len())]
+    }
+}
+
+impl fmt::Display for Inhalt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.kurz())
+    }
+}
+
+static ID_ZAEHLER: AtomicU64 = AtomicU64::new(0);
+
+/// Neue, praktisch eindeutige ID (z. B. „spur-3f9a1c2e7b“).
+/// Zufällig statt fortlaufend, damit zwei Varianten nie dieselbe ID vergeben.
+pub fn neue_id(praefix: &str) -> String {
+    let n = ID_ZAEHLER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let h = blake3::hash(format!("{nanos}-{}-{n}", std::process::id()).as_bytes());
+    format!("{praefix}-{}", &h.to_hex()[..10])
+}
+
+// ---------------------------------------------------------------------------
+// Projekt
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Projekt {
+    pub format: u32,
+    pub titel: String,
+    /// Schläge pro Minute
+    pub tempo: f64,
+    #[serde(default)]
+    pub taktart: Taktart,
+    /// Anzeige in der Transportleiste, z. B. „F-Moll“. Keine Wirkung auf den Klang.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tonart: Option<String>,
+    #[serde(default)]
+    pub loop_bereich: LoopBereich,
+    #[serde(default)]
+    pub metronom: Metronom,
+    /// Abschnitte im Lineal („Intro“, „Drop“ …)
+    #[serde(default)]
+    pub marker: Vec<Marker>,
+    pub spuren: Vec<Spur>,
+    #[serde(default)]
+    pub busse: Vec<Bus>,
+    #[serde(default = "Kanal::master")]
+    pub master: Kanal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Taktart {
+    pub zaehler: u8,
+    pub nenner: u8,
+}
+
+impl Default for Taktart {
+    fn default() -> Self {
+        Taktart { zaehler: 4, nenner: 4 }
+    }
+}
+
+impl Taktart {
+    /// Länge eines Takts in Schlägen (Viertelnoten). 4/4 → 4, 6/8 → 3, 7/8 → 3,5.
+    pub fn schlaege_pro_takt(&self) -> f64 {
+        self.zaehler as f64 * 4.0 / self.nenner as f64
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoopBereich {
+    pub an: bool,
+    /// Schläge
+    pub start: f64,
+    /// Schläge, > start
+    pub ende: f64,
+}
+
+impl Default for LoopBereich {
+    fn default() -> Self {
+        LoopBereich { an: false, start: 0.0, ende: 16.0 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Metronom {
+    pub an: bool,
+    /// Lautstärke des Klicks in dB
+    pub pegel_db: f64,
+    /// Einzähler vor der Aufnahme in Takten (0 = aus)
+    pub einzaehler_takte: u8,
+}
+
+impl Default for Metronom {
+    fn default() -> Self {
+        Metronom { an: false, pegel_db: -12.0, einzaehler_takte: 1 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Marker {
+    pub id: String,
+    pub name: String,
+    /// Schläge
+    pub position: f64,
+}
+
+// ---------------------------------------------------------------------------
+// Kanäle: Spur, Bus, Master
+// ---------------------------------------------------------------------------
+
+/// Mixer-Teil, den Spuren, Busse und der Master gemeinsam haben.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Kanal {
+    pub lautstaerke_db: f64,
+    /// −1 = ganz links, 0 = Mitte, +1 = ganz rechts
+    pub pan: f64,
+    pub stumm: bool,
+    #[serde(default)]
+    pub solo: bool,
+    /// Geräte-Kette, in Signalreihenfolge
+    #[serde(default)]
+    pub geraete: Vec<Plugin>,
+    #[serde(default)]
+    pub sends: Vec<Send>,
+    /// Wohin der Kanal nach dem Fader geht. Beim Master ignoriert (geht immer auf den Ausgang).
+    #[serde(default)]
+    pub ausgang: Ausgang,
+}
+
+impl Default for Kanal {
+    fn default() -> Self {
+        Kanal {
+            lautstaerke_db: 0.0,
+            pan: 0.0,
+            stumm: false,
+            solo: false,
+            geraete: Vec::new(),
+            sends: Vec::new(),
+            ausgang: Ausgang::Master,
+        }
+    }
+}
+
+impl Kanal {
+    pub fn master() -> Self {
+        Kanal::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "art", content = "bus", rename_all = "snake_case")]
+pub enum Ausgang {
+    #[default]
+    Master,
+    /// ID eines Busses
+    Bus(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Send {
+    pub id: String,
+    /// ID des Ziel-Busses
+    pub ziel: String,
+    pub pegel_db: f64,
+    /// true = vor dem Fader abgreifen
+    #[serde(default)]
+    pub vor_fader: bool,
+    #[serde(default)]
+    pub aus: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpurArt {
+    Audio,
+    Midi,
+}
+
+/// Index in die Spurfarben der Oberfläche (Version F: 11 Farben, rot … grau).
+pub type Farbe = u8;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spur {
+    pub id: String,
+    pub name: String,
+    pub art: SpurArt,
+    #[serde(default)]
+    pub farbe: Farbe,
+    #[serde(default)]
+    pub kanal: Kanal,
+    /// Aufnahmebereit („R“ im Spurkopf)
+    #[serde(default)]
+    pub aufnahme: bool,
+    #[serde(default)]
+    pub eingang: Eingang,
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+/// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum Eingang {
+    /// MIDI-Spur: alle MIDI-Eingänge; Audiospur: Eingang 1–2
+    #[default]
+    Standard,
+    /// Audio: Eingangspaar ab Kanal `erster` (0-basiert), mono oder stereo
+    Audio { erster: u16, stereo: bool },
+    /// MIDI: nur ein bestimmter Port (Name), optional ein Kanal 1–16
+    Midi { port: String, kanal: Option<u8> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bus {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub farbe: Farbe,
+    #[serde(default)]
+    pub kanal: Kanal,
+}
+
+// ---------------------------------------------------------------------------
+// Clips
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub id: String,
+    pub name: String,
+    /// Start im Arrangement, Schläge
+    pub position: f64,
+    /// Länge im Arrangement, Schläge
+    pub laenge: f64,
+    /// eigene Farbe, sonst die der Spur
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub farbe: Option<Farbe>,
+    #[serde(default)]
+    pub stumm: bool,
+    pub inhalt: ClipInhalt,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum ClipInhalt {
+    Audio(AudioClip),
+    Midi(MidiClip),
+}
+
+/// Verweis auf ein Sample im Projekt – über den Inhalt, nicht über den Pfad.
+/// Der ursprüngliche Dateiname bleibt nur zur Anzeige erhalten.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SampleVerweis {
+    pub datei: String,
+    pub inhalt: Inhalt,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StretchModus {
+    /// Signalsmith Stretch: Drums und alles Perkussive
+    #[default]
+    Rhythmisch,
+    /// Rubber Band R3: Melodisches, und jede Tonhöhenänderung
+    Tonal,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioClip {
+    pub sample: SampleVerweis,
+    /// Ab welcher Stelle im Sample der Clip beginnt, in Sekunden des Originals
+    #[serde(default)]
+    pub versatz_s: f64,
+    /// Tempo, in dem das Sample aufgenommen ist. `None` = unbekannt, dann spielt der
+    /// Clip in Originalgeschwindigkeit und folgt dem Projekttempo nicht.
+    #[serde(default)]
+    pub quell_tempo: Option<f64>,
+    /// Clip folgt dem Projekttempo (nur mit `quell_tempo`)
+    #[serde(default = "wahr")]
+    pub folgt_tempo: bool,
+    #[serde(default)]
+    pub modus: StretchModus,
+    /// Tonhöhe in Halbtönen, unabhängig vom Tempo
+    #[serde(default)]
+    pub halbtoene: f64,
+    #[serde(default)]
+    pub pegel_db: f64,
+    /// Ein- und Ausblenden in Schlägen
+    #[serde(default)]
+    pub einblenden: f64,
+    #[serde(default)]
+    pub ausblenden: f64,
+    /// Loopen, wenn der Clip länger ist als das Sample
+    #[serde(default)]
+    pub wiederholen: bool,
+}
+
+fn wahr() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct MidiClip {
+    pub noten: Vec<Note>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    /// MIDI-Notennummer, 60 = C3 (Logic-Zählung)
+    pub tonhoehe: u8,
+    /// Schläge ab Clip-Anfang
+    pub start: f64,
+    /// Schläge
+    pub laenge: f64,
+    /// 1…127
+    pub anschlag: u8,
+    #[serde(default)]
+    pub kanal: u8,
+}
+
+// ---------------------------------------------------------------------------
+// Plugins
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PluginFormat {
+    #[serde(rename = "CLAP")]
+    Clap,
+    #[serde(rename = "VST3")]
+    Vst3,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plugin {
+    /// Stabile ID dieser Plugin-Instanz auf dem Kanal
+    pub id: String,
+    pub format: PluginFormat,
+    /// Pfad zum Bundle (`~/.vst3/Serum2.vst3`, `~/.clap/…clap`). `~` wird beim Laden ersetzt.
+    #[serde(default)]
+    pub pfad: String,
+    /// CLAP-ID bzw. VST3-Klassen-ID (hex)
+    pub plugin_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub hersteller: String,
+    /// true = Instrument (bekommt Noten), false = Effekt
+    #[serde(default)]
+    pub instrument: bool,
+    #[serde(default)]
+    pub umgangen: bool,
+    /// Letzter bekannter Stand der Parameter (für Vergleich und Makros, Werte normiert 0…1)
+    #[serde(default)]
+    pub parameter: Vec<Parameter>,
+    /// Makroregler in der Geräte-Kette (bis zu 8), je auf einen Plugin-Parameter
+    #[serde(default)]
+    pub makros: Vec<Makro>,
+    /// Opaker Zustand, den das Plugin selbst speichert, als Objekt im Projektspeicher
+    #[serde(default)]
+    pub zustand: Option<Inhalt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Parameter {
+    /// Parameter-ID des Plugins (CLAP `clap_id`, VST3 `ParamID`)
+    pub id: u32,
+    pub name: String,
+    /// normiert 0…1
+    pub wert: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Makro {
+    pub name: String,
+    pub param_id: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Helfer
+// ---------------------------------------------------------------------------
+
+impl Projekt {
+    pub fn neu(titel: &str, tempo: f64) -> Self {
+        Projekt {
+            format: FORMAT,
+            titel: titel.into(),
+            tempo,
+            taktart: Taktart::default(),
+            tonart: None,
+            loop_bereich: LoopBereich::default(),
+            metronom: Metronom::default(),
+            marker: Vec::new(),
+            spuren: Vec::new(),
+            busse: Vec::new(),
+            master: Kanal::master(),
+        }
+    }
+
+    pub fn spur_hinzufuegen(&mut self, name: &str, art: SpurArt) -> &mut Spur {
+        let farbe = (self.spuren.len() % 11) as Farbe;
+        self.spuren.push(Spur {
+            id: neue_id("spur"),
+            name: name.into(),
+            art,
+            farbe,
+            kanal: Kanal::default(),
+            aufnahme: false,
+            eingang: Eingang::Standard,
+            clips: Vec::new(),
+        });
+        self.spuren.last_mut().expect("gerade angelegt")
+    }
+
+    pub fn bus_hinzufuegen(&mut self, name: &str) -> &mut Bus {
+        self.busse.push(Bus {
+            id: neue_id("bus"),
+            name: name.into(),
+            farbe: 9,
+            kanal: Kanal::default(),
+        });
+        self.busse.last_mut().expect("gerade angelegt")
+    }
+
+    pub fn spur(&self, id: &str) -> Option<&Spur> {
+        self.spuren.iter().find(|s| s.id == id)
+    }
+
+    pub fn spur_mut(&mut self, id: &str) -> Option<&mut Spur> {
+        self.spuren.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn spur_nach_name(&self, name: &str) -> Option<&Spur> {
+        self.spuren.iter().find(|s| s.name == name)
+    }
+
+    pub fn bus(&self, id: &str) -> Option<&Bus> {
+        self.busse.iter().find(|b| b.id == id)
+    }
+
+    /// Sekunden → Schläge beim Projekttempo (feste Tempo-Spur in M1).
+    pub fn schlaege(&self, sekunden: f64) -> f64 {
+        sekunden * self.tempo / 60.0
+    }
+
+    /// Schläge → Sekunden beim Projekttempo.
+    pub fn sekunden(&self, schlaege: f64) -> f64 {
+        schlaege * 60.0 / self.tempo
+    }
+
+    /// Ende des letzten Clips in Schlägen (0 bei leerem Projekt).
+    pub fn ende(&self) -> f64 {
+        self.spuren
+            .iter()
+            .flat_map(|s| s.clips.iter())
+            .map(|c| c.position + c.laenge)
+            .fold(0.0, f64::max)
+    }
+
+    /// Alle Sample-Verweise des Projekts.
+    pub fn samples(&self) -> impl Iterator<Item = (&Spur, &SampleVerweis)> {
+        self.spuren.iter().flat_map(|s| {
+            s.clips.iter().filter_map(move |c| match &c.inhalt {
+                ClipInhalt::Audio(a) => Some((s, &a.sample)),
+                ClipInhalt::Midi(_) => None,
+            })
+        })
+    }
+
+    /// Alle Kanäle mit Anzeigenamen: Spuren, Busse, Master.
+    pub fn kanaele(&self) -> impl Iterator<Item = (&str, &Kanal)> {
+        self.spuren
+            .iter()
+            .map(|s| (s.name.as_str(), &s.kanal))
+            .chain(self.busse.iter().map(|b| (b.name.as_str(), &b.kanal)))
+            .chain(std::iter::once(("Master", &self.master)))
+    }
+
+    /// Alle abgelegten Plugin-Zustände des Projekts (Kanalname, Plugin, Inhalt).
+    pub fn zustaende(&self) -> impl Iterator<Item = (&str, &Plugin, &Inhalt)> {
+        self.kanaele().flat_map(|(name, k)| {
+            k.geraete
+                .iter()
+                .filter_map(move |p| p.zustand.as_ref().map(|z| (name, p, z)))
+        })
+    }
+
+    /// Gut lesbares JSON. Gleiche Projekte ergeben byte-gleiches JSON.
+    pub fn als_json(&self) -> String {
+        let mut s = serde_json::to_string_pretty(self).expect("Projekt ist immer serialisierbar");
+        s.push('\n');
+        s
+    }
+
+    pub fn aus_json(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
+    }
+}
+
+impl Spur {
+    pub fn clip_hinzufuegen(&mut self, name: &str, position: f64, laenge: f64, inhalt: ClipInhalt) -> &mut Clip {
+        self.clips.push(Clip {
+            id: neue_id("clip"),
+            name: name.into(),
+            position,
+            laenge,
+            farbe: None,
+            stumm: false,
+            inhalt,
+        });
+        self.clips.last_mut().expect("gerade angelegt")
+    }
+}
+
+impl Kanal {
+    pub fn plugin_hinzufuegen(&mut self, format: PluginFormat, pfad: &str, plugin_id: &str, name: &str) -> &mut Plugin {
+        self.geraete.push(Plugin {
+            id: neue_id("plugin"),
+            format,
+            pfad: pfad.into(),
+            plugin_id: plugin_id.into(),
+            name: name.into(),
+            hersteller: String::new(),
+            instrument: false,
+            umgangen: false,
+            parameter: Vec::new(),
+            makros: Vec::new(),
+            zustand: None,
+        });
+        self.geraete.last_mut().expect("gerade angelegt")
+    }
+}
+
+impl AudioClip {
+    pub fn neu(sample: SampleVerweis) -> Self {
+        AudioClip {
+            sample,
+            versatz_s: 0.0,
+            quell_tempo: None,
+            folgt_tempo: true,
+            modus: StretchModus::Rhythmisch,
+            halbtoene: 0.0,
+            pegel_db: 0.0,
+            einblenden: 0.0,
+            ausblenden: 0.0,
+            wiederholen: false,
+        }
+    }
+
+    /// Zeitfaktor, mit dem das Sample gedehnt wird: Ausgabelänge / Eingabelänge.
+    /// 1.0 = Originalgeschwindigkeit.
+    pub fn zeitfaktor(&self, projekt_tempo: f64) -> f64 {
+        match (self.folgt_tempo, self.quell_tempo) {
+            (true, Some(q)) if q > 0.0 && projekt_tempo > 0.0 => q / projekt_tempo,
+            _ => 1.0,
+        }
+    }
+}
+
+/// Dezibel → linearer Faktor. −∞ unterhalb von −144 dB.
+pub fn db_zu_faktor(db: f64) -> f64 {
+    if db <= -144.0 { 0.0 } else { 10f64.powf(db / 20.0) }
+}
+
+/// Linearer Faktor → Dezibel.
+pub fn faktor_zu_db(f: f64) -> f64 {
+    if f <= 0.0 { f64::NEG_INFINITY } else { 20.0 * f.log10() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_rundlauf() {
+        let mut p = Projekt::neu("Test", 120.0);
+        let bus = p.bus_hinzufuegen("Drums").id.clone();
+        let s = p.spur_hinzufuegen("Lead", SpurArt::Midi);
+        s.kanal.ausgang = Ausgang::Bus(bus.clone());
+        s.kanal.sends.push(Send { id: neue_id("send"), ziel: bus, pegel_db: -6.0, vor_fader: false, aus: false });
+        s.clip_hinzufuegen(
+            "Hook",
+            0.0,
+            4.0,
+            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }] }),
+        );
+        let j = p.als_json();
+        let q = Projekt::aus_json(&j).unwrap();
+        assert_eq!(p, q);
+        assert_eq!(j, q.als_json());
+    }
+
+    #[test]
+    fn taktart() {
+        assert_eq!(Taktart { zaehler: 6, nenner: 8 }.schlaege_pro_takt(), 3.0);
+        assert_eq!(Taktart::default().schlaege_pro_takt(), 4.0);
+    }
+
+    #[test]
+    fn zeitfaktor() {
+        let mut a = AudioClip::neu(SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 });
+        assert_eq!(a.zeitfaktor(128.0), 1.0);
+        a.quell_tempo = Some(120.0);
+        assert!((a.zeitfaktor(96.0) - 1.25).abs() < 1e-12);
+        a.folgt_tempo = false;
+        assert_eq!(a.zeitfaktor(96.0), 1.0);
+    }
+}

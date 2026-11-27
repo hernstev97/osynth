@@ -3580,6 +3580,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "osynth"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "osynth-engine",
+ "osynth-modell",
+]
+
+[[package]]
+name = "osynth-engine"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "osynth-ipc",
+ "osynth-modell",
+ "osynth-plugin-host",
+]
+
+[[package]]
 name = "osynth-engine-probe"
 version = "0.1.0"
 dependencies = [
@@ -3604,6 +3623,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "osynth-modell"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "osynth-plugin-host"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "osynth-ipc",
+ "osynth-modell",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "osynth-plugin-worker"
 version = "0.1.0"
 dependencies = [
@@ -3616,6 +3655,13 @@ dependencies = [
  "serde_json",
  "vst3",
  "x11rb",
+]
+
+[[package]]
+name = "osynth-stretch"
+version = "0.1.0"
+dependencies = [
+ "osynth-modell",
 ]
 
 [[package]]

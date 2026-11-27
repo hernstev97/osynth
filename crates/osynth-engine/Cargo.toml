@@ -1,0 +1,13 @@
+[package]
+name = "osynth-engine"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "OSYNTH: Audio-Engine. Transport, Spuren, Clips, MIDI, Mixer mit Bussen und Sends, Metronom, Ausgangsschutz, Plugins in eigenen Prozessen, Export."
+
+[dependencies]
+osynth-modell = { path = "../osynth-modell" }
+osynth-ipc = { path = "../osynth-ipc" }
+osynth-plugin-host = { path = "../osynth-plugin-host" }
+libc = "0.2"
