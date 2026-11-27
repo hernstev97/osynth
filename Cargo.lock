@@ -3681,9 +3681,12 @@ dependencies = [
 name = "osynth-plugin-host"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
+ "base64 0.22.1",
  "libc",
  "osynth-ipc",
  "osynth-modell",
+ "rtrb",
  "serde",
  "serde_json",
 ]
@@ -3698,6 +3701,7 @@ dependencies = [
  "clack-host",
  "libc",
  "osynth-ipc",
+ "rtrb",
  "serde_json",
  "vst3",
  "x11rb",

@@ -26,8 +26,10 @@
 //! Audio-Thread merkt davon nur, dass `abholen` ein paar Blöcke lang `false` liefert.
 pub mod host;
 pub mod rt;
+pub mod suche;
 pub mod worker;
 
-pub use host::{Host, HostEreignis, InstanzZustand, ParamInfo, PluginInfo, suchen};
+pub use host::{Host, HostEreignis, InstanzZustand, ParamInfo, PluginInfo, fenstertitel, suchen};
+pub use suche::{SuchBericht, SuchOptionen, suchen_mit};
 pub use rt::{Anfrage, PluginPlatz};
 pub use worker::{PluginSpec, Worker, cpu_seconds};
