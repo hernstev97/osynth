@@ -1,0 +1,12 @@
+kalt 1 (Audio-Server läuft: ''):
+Pro-Q 4 laden: Ok(()) in 1514 ms, Parameter Ok(736)
+warm 1:
+Pro-Q 4 laden: Ok(()) in 142 ms, Parameter Ok(736)
+kalt 2 (Audio-Server läuft: ''):
+Pro-Q 4 laden: Ok(()) in 1129 ms, Parameter Ok(736)
+warm 2:
+Pro-Q 4 laden: Ok(()) in 142 ms, Parameter Ok(736)
+kalt 3 (Audio-Server läuft: ''):
+Pro-Q 4 laden: Ok(()) in 1131 ms, Parameter Ok(736)
+warm 3:
+Pro-Q 4 laden: Ok(()) in 150 ms, Parameter Ok(736)

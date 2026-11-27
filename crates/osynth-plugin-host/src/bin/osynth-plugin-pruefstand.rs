@@ -858,6 +858,17 @@ fn neuaktivieren() {
     std::fs::write(o.join("neuaktivieren.txt"), log.zeilen.join("\n") + "\n").unwrap();
 }
 
+// ------------------------------------------------------------------ Szenario: Ladezeit (Wine kalt/warm)
+
+fn ladezeit() {
+    let host = Host::neu(48000);
+    let t = Instant::now();
+    let r = host.laden(&proq4(), None).map(|_| ());
+    let ms = t.elapsed().as_millis();
+    let p = host.parameter("proq4").map(|l| l.len());
+    println!("Pro-Q 4 laden: {r:?} in {ms} ms, Parameter {p:?}");
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("absturz") => absturz(),
@@ -871,6 +882,7 @@ fn main() {
         Some("grosszustand") => grosszustand(),
         Some("neustarten") => neustarten(),
         Some("neuaktivieren") => neuaktivieren(),
+        Some("ladezeit") => ladezeit(),
         Some("liste") => {
             let p = match arg("--plugin").as_deref() {
                 Some("hall") => dragonfly_hall(),
