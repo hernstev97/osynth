@@ -1,2 +1,2 @@
-[   0.77 s] Serum 2: 'Main Vol' 0.500 -> 0.42, Zustand 2229 Bytes; Kopie geladen in 207 ms mit Zustand, Blöcke bisher 0, 'Main Vol' = 0.4200, Zustand bytegleich: true
-[   1.09 s] Dragonfly Hall Reverb: 'Size' 0.280 -> 0.42, Zustand 353 Bytes; Kopie geladen in 7 ms mit Zustand, Blöcke bisher 0, 'Size' = 0.4200, Zustand bytegleich: true
+[   0.60 s] Serum 2: 'Main Vol' 0.500 -> 0.42, Zustand 2229 Bytes; Kopie geladen in 150 ms mit Zustand, Blöcke bisher 0, 'Main Vol' = 0.4200, Zustand bytegleich: true
+[   0.91 s] Dragonfly Hall Reverb: 'Size' 0.280 -> 0.42, Zustand 353 Bytes; Kopie geladen in 4 ms mit Zustand, Blöcke bisher 0, 'Size' = 0.4200, Zustand bytegleich: true

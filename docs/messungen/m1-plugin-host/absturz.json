@@ -7,7 +7,7 @@
         0
       ],
       "erkannt_ms": 20,
-      "getstate_ms": 1.739941,
+      "getstate_ms": 1.194618,
       "neu_gestartet_gemeldet": "NeuGestartet { plugin_id: \"serum\", name: \"Serum 2\", ms: 144 }",
       "parameter": {
         "erhalten": true,
@@ -15,12 +15,12 @@
         "ist": 0.42,
         "soll": 0.42
       },
-      "pid_alt": 861494,
-      "pid_neu": 861556,
+      "pid_alt": 866238,
+      "pid_neu": 866313,
       "plugin": "Serum 2",
       "rms_nachher": 0.05730955950742641,
       "rms_vorher": 0.05733107949482966,
-      "wieder_da_ms": 161,
+      "wieder_da_ms": 166,
       "zustand_bytegleich": true,
       "zustand_bytes": 2229
     },
@@ -31,19 +31,19 @@
         0
       ],
       "erkannt_ms": 5,
-      "getstate_ms": 0.117617,
-      "neu_gestartet_gemeldet": "NeuGestartet { plugin_id: \"hall\", name: \"Dragonfly Hall Reverb\", ms: 7 }",
+      "getstate_ms": 0.106066,
+      "neu_gestartet_gemeldet": "NeuGestartet { plugin_id: \"hall\", name: \"Dragonfly Hall Reverb\", ms: 5 }",
       "parameter": {
         "erhalten": true,
         "id": 3,
         "ist": 0.3,
         "soll": 0.3
       },
-      "pid_alt": 861497,
-      "pid_neu": 861586,
+      "pid_alt": 866245,
+      "pid_neu": 866364,
       "plugin": "Dragonfly Hall Reverb",
-      "rms_nachher": 0.01430133246413711,
-      "rms_vorher": 0.014343696164019128,
+      "rms_nachher": 0.014302764855001518,
+      "rms_vorher": 0.014343695337686202,
       "wieder_da_ms": 10,
       "zustand_bytegleich": true,
       "zustand_bytes": 353
@@ -52,16 +52,16 @@
   "abtastrate": 48000,
   "allocs_takt_thread": 0,
   "block": 128,
-  "bloecke": 4379,
+  "bloecke": 4376,
   "ereignisse": [
     "Abgestuerzt { plugin_id: \"serum\", name: \"Serum 2\" }",
     "NeuGestartet { plugin_id: \"serum\", name: \"Serum 2\", ms: 144 }",
     "Abgestuerzt { plugin_id: \"hall\", name: \"Dragonfly Hall Reverb\" }",
-    "NeuGestartet { plugin_id: \"hall\", name: \"Dragonfly Hall Reverb\", ms: 7 }",
+    "NeuGestartet { plugin_id: \"hall\", name: \"Dragonfly Hall Reverb\", ms: 5 }",
     "Abgestuerzt { plugin_id: \"room\", name: \"Dragonfly Room Reverb\" }",
     "NeuGestartet { plugin_id: \"room\", name: \"Dragonfly Room Reverb\", ms: 7 }",
     "Abgestuerzt { plugin_id: \"room\", name: \"Dragonfly Room Reverb\" }",
-    "NeuGestartet { plugin_id: \"room\", name: \"Dragonfly Room Reverb\", ms: 1014 }",
+    "NeuGestartet { plugin_id: \"room\", name: \"Dragonfly Room Reverb\", ms: 1013 }",
     "Abgestuerzt { plugin_id: \"room\", name: \"Dragonfly Room Reverb\" }",
     "Fehler { plugin_id: \"room\", text: \"Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr\" }"
   ],
@@ -78,17 +78,17 @@
   "plaetze": [
     {
       "bloecke_ohne": 7,
-      "bloecke_ok": 4318,
+      "bloecke_ok": 4315,
       "einhaengungen": 2,
-      "max_warte_us": 1604.208,
+      "max_warte_us": 1600.814,
       "nicht_endliche_samples": 0,
       "plugin": "Serum 2",
       "rms_je_sekunde": [
         0.08130018046194117,
-        0.07444037904132562,
+        0.0744704763753205,
         0.05768477382706108,
         0.05733107949482966,
-        0.0513651273178312,
+        0.05122381732392795,
         0.05730955950742641,
         0.05772572754688012,
         0.057350773519614956,
@@ -99,32 +99,32 @@
       "worker_host_allocs": 0
     },
     {
-      "bloecke_ohne": 1,
-      "bloecke_ok": 4375,
+      "bloecke_ohne": 0,
+      "bloecke_ok": 4374,
       "einhaengungen": 2,
-      "max_warte_us": 1534.681,
+      "max_warte_us": 398.62,
       "nicht_endliche_samples": 0,
       "plugin": "Dragonfly Hall Reverb",
       "rms_je_sekunde": [
         0.01435128087611643,
-        0.01378098751187691,
-        0.014228802042922057,
-        0.014289999408183577,
-        0.014260594669656438,
-        0.014303710767253286,
-        0.014343696164019128,
-        0.014131538460231028,
-        0.01430133246413711,
-        0.014273074577144615,
-        0.014296044089812915
+        0.013765670456080655,
+        0.014227791515527432,
+        0.014289990207014902,
+        0.014260595235631257,
+        0.014303710310292846,
+        0.014343695337686202,
+        0.014120584988795645,
+        0.014302764855001518,
+        0.014272820269960223,
+        0.01429652257109925
       ],
       "worker_host_allocs": 0
     },
     {
-      "bloecke_ohne": 3,
-      "bloecke_ok": 3616,
+      "bloecke_ohne": 2,
+      "bloecke_ok": 3614,
       "einhaengungen": 3,
-      "max_warte_us": 1439.734,
+      "max_warte_us": 1478.849,
       "nicht_endliche_samples": 0,
       "plugin": "Dragonfly Room Reverb",
       "rms_je_sekunde": [
@@ -137,7 +137,7 @@
         0.013216235417089777,
         0.013193776279763595,
         0.013184307391360596,
-        0.013328176246975944,
+        0.013330102138279561,
         0.016151276616982624
       ],
       "worker_host_allocs": 0
@@ -152,8 +152,8 @@
       "zustand": "Some(Laeuft)"
     },
     {
-      "ereignis": "NeuGestartet { plugin_id: \"room\", name: \"Dragonfly Room Reverb\", ms: 1014 }",
-      "ms": 1017,
+      "ereignis": "NeuGestartet { plugin_id: \"room\", name: \"Dragonfly Room Reverb\", ms: 1013 }",
+      "ms": 1016,
       "nr": 2,
       "zustand": "Some(Laeuft)"
     },

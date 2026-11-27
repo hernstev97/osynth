@@ -1,25 +1,25 @@
-[   0.13 s] geladen: Serum 2 (Vst3) in 129 ms, pid Some(861494), Latenz 0
-[   0.13 s] geladen: Dragonfly Hall Reverb (Clap) in 4 ms, pid Some(861497), Latenz 0
-[   0.14 s] geladen: Dragonfly Room Reverb (Vst3) in 2 ms, pid Some(861500), Latenz 0
-[   1.66 s] Parameter gesetzt über Ev: Serum 'Main Vol' (id 0) 0.500 -> 0.42, Dragonfly 'Size' (id 3) 0.280 -> 0.3
+[   0.14 s] geladen: Serum 2 (Vst3) in 138 ms, pid Some(866238), Latenz 0
+[   0.14 s] geladen: Dragonfly Hall Reverb (Clap) in 4 ms, pid Some(866245), Latenz 0
+[   0.15 s] geladen: Dragonfly Room Reverb (Vst3) in 2 ms, pid Some(866248), Latenz 0
+[   1.67 s] Parameter gesetzt über Ev: Serum 'Main Vol' (id 0) 0.500 -> 0.42, Dragonfly 'Size' (id 3) 0.280 -> 0.3
 [   3.18 s] im Plugin angekommen: Main Vol = 0.4200, Size = 0.3000
-[   4.38 s] >> kill -9 861494 (Serum 2) – Absturz simulieren; Zustand vorher 2229 Bytes (GetState 1.7 ms)
+[   4.38 s] >> kill -9 866238 (Serum 2) – Absturz simulieren; Zustand vorher 2229 Bytes (GetState 1.2 ms)
 [   4.40 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
-[   4.54 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 144 }
-[   5.07 s]    Serum 2 neu gestartet (pid Some(861556)): erkannt nach 20 ms, wieder da nach 161 ms, Zustand bytegleich: true (2229 Bytes), Parameter soll 0.42 ist 0.4200, andere Plätze verpasst: [0, 0]
-[   7.77 s] >> kill -9 861497 (Dragonfly Hall Reverb) – Absturz simulieren; Zustand vorher 353 Bytes (GetState 0.1 ms)
-[   7.77 s] Ereignis: Abgestuerzt { plugin_id: "hall", name: "Dragonfly Hall Reverb" }
-[   7.78 s] Ereignis: NeuGestartet { plugin_id: "hall", name: "Dragonfly Hall Reverb", ms: 7 }
-[   8.28 s]    Dragonfly Hall Reverb neu gestartet (pid Some(861586)): erkannt nach 5 ms, wieder da nach 10 ms, Zustand bytegleich: true (353 Bytes), Parameter soll 0.3 ist 0.3000, andere Plätze verpasst: [0, 0]
+[   4.55 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 144 }
+[   5.07 s]    Serum 2 neu gestartet (pid Some(866313)): erkannt nach 20 ms, wieder da nach 166 ms, Zustand bytegleich: true (2229 Bytes), Parameter soll 0.42 ist 0.4200, andere Plätze verpasst: [0, 0]
+[   7.77 s] >> kill -9 866245 (Dragonfly Hall Reverb) – Absturz simulieren; Zustand vorher 353 Bytes (GetState 0.1 ms)
+[   7.78 s] Ereignis: Abgestuerzt { plugin_id: "hall", name: "Dragonfly Hall Reverb" }
+[   7.78 s] Ereignis: NeuGestartet { plugin_id: "hall", name: "Dragonfly Hall Reverb", ms: 5 }
+[   8.28 s]    Dragonfly Hall Reverb neu gestartet (pid Some(866364)): erkannt nach 5 ms, wieder da nach 10 ms, Zustand bytegleich: true (353 Bytes), Parameter soll 0.3 ist 0.3000, andere Plätze verpasst: [0, 0]
 [   9.78 s] Wiederholte Abstürze: Dragonfly Room (VST3) dreimal hintereinander
-[   9.78 s] >> kill -9 861500 (Dragonfly Room, 1. Mal)
-[   9.78 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
-[   9.79 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 7 }
-[   9.79 s] >> kill -9 861602 (Dragonfly Room, 2. Mal)
+[   9.78 s] >> kill -9 866248 (Dragonfly Room, 1. Mal)
 [   9.79 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
-[  10.81 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 1014 }
-[  10.81 s] >> kill -9 861605 (Dragonfly Room, 3. Mal)
+[   9.79 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 7 }
+[   9.79 s] >> kill -9 866395 (Dragonfly Room, 2. Mal)
+[   9.80 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
+[  10.81 s] Ereignis: NeuGestartet { plugin_id: "room", name: "Dragonfly Room Reverb", ms: 1013 }
+[  10.81 s] >> kill -9 866409 (Dragonfly Room, 3. Mal)
 [  10.81 s] Ereignis: Abgestuerzt { plugin_id: "room", name: "Dragonfly Room Reverb" }
 [  10.81 s] Ereignis: Fehler { plugin_id: "room", text: "Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr" }
 [  10.81 s] Zustand Dragonfly Room danach: Some(Fehler("Dragonfly Room Reverb ist 3 Mal in 30 s abgestürzt, kein Neustart mehr"))
-[  11.92 s] Blöcke 4379, Reservierungen Takt-Thread 0, Worker-Host-Code [0, 0, 0]
+[  11.92 s] Blöcke 4376, Reservierungen Takt-Thread 0, Worker-Host-Code [0, 0, 0]

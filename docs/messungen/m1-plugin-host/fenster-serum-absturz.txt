@@ -1,8 +1,8 @@
-[   0.32 s] fenster_oeffnen('Serum 2 – Bass', 1.7): Ok(()) in 187 ms
-[   1.82 s] >> kill -9 824218 bei offenem Fenster
-[   1.85 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
-[   1.85 s] Ereignis: FensterGeschlossen { plugin_id: "serum" }
-[   1.98 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 136 }
-[   2.49 s] nach Neustart (true): X11-Fenster mit 'Serum 2': [] (leer = nicht wieder geöffnet)
-[   4.49 s] ParameterGeaendert: 0 (erste: [])
-[   4.49 s] Ende: None
+[   0.35 s] fenster_oeffnen('Serum 2 – Bass', 1.7): Ok(()) in 196 ms
+[   1.85 s] >> kill -9 867692 bei offenem Fenster
+[   1.87 s] Ereignis: Abgestuerzt { plugin_id: "serum", name: "Serum 2" }
+[   1.87 s] Ereignis: FensterGeschlossen { plugin_id: "serum" }
+[   2.00 s] Ereignis: NeuGestartet { plugin_id: "serum", name: "Serum 2", ms: 134 }
+[   2.51 s] nach Neustart (true): X11-Fenster mit 'Serum 2': [] (leer = nicht wieder geöffnet)
+[   4.51 s] ParameterGeaendert: 0 (erste: [])
+[   4.51 s] Ende: None

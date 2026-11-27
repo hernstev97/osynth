@@ -501,9 +501,16 @@ fn parameter() {
                 let n_ev = alle.iter().filter(|e| matches!(e, HostEreignis::ParameterGeaendert { plugin_id, .. } if plugin_id == "hall")).count();
                 log.z(format!("aus dem Fenster zurück: {:?} ({} Ereignisse)", e, n_ev));
                 fenster = serde_json::json!({"x11_regler_ziehen": out.trim(), "erstes_ereignis": e.map(|e| format!("{e:?}")), "ereignisse": n_ev});
+                // restliche Ereignisse des ersten Zugs einsammeln
+                let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_millis(1500), |_| false);
+                let n_ev = alle.iter().filter(|e| matches!(e, HostEreignis::ParameterGeaendert { plugin_id, .. } if plugin_id == "hall")).count();
+                let letzter = alle.iter().rev().find(|e| matches!(e, HostEreignis::ParameterGeaendert { plugin_id, .. } if plugin_id == "hall")).map(|e| format!("{e:?}"));
+                log.z(format!("erster Zug insgesamt: {n_ev} Ereignisse, letztes {letzter:?}; im Plugin {:?}", param_wert(&host, "hall", 3)));
+                fenster["ereignisse"] = serde_json::json!(n_ev);
+                fenster["letztes_ereignis"] = serde_json::json!(letzter);
                 // Rückweg ohne Blöcke: Takt anhalten, noch einmal ziehen → CLAP params.flush
                 takt.stoppen();
-                std::thread::sleep(Duration::from_millis(300));
+                let _ = warte_auf(&host, &mut log, &mut alle, Duration::from_millis(500), |_| false);
                 let vorher = alle.len();
                 let st = std::process::Command::new("python3").args(["tools/x11_regler_ziehen.py", "Dragonfly Hall Reverb", "25", "50", "40"]).output();
                 let _ = st;

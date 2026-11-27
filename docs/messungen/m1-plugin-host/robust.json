@@ -40,28 +40,28 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2072,
+      "ok": 2070,
       "rms_erste_sekunde": 0.017608045613721573
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2072,
+      "ok": 2070,
       "rms_erste_sekunde": 0.01594309371484736
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2072,
+      "ok": 2070,
       "rms_erste_sekunde": 0.13954077678097657
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2072,
+      "ok": 2070,
       "rms_erste_sekunde": 0.020100644495679876
     }
   },
@@ -73,29 +73,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1042,
-      "rms_erste_sekunde": 0.017960997022512717
+      "ok": 1059,
+      "rms_erste_sekunde": 0.017992291182291256
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1042,
-      "rms_erste_sekunde": 0.01645521771025671
+      "ok": 1059,
+      "rms_erste_sekunde": 0.016401271992563037
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1042,
-      "rms_erste_sekunde": 0.22554802977905403
+      "ok": 1059,
+      "rms_erste_sekunde": 0.22943221134332784
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1042,
-      "rms_erste_sekunde": 0.020093772149748394
+      "ok": 1059,
+      "rms_erste_sekunde": 0.020093775952032072
     }
   },
   {
@@ -106,29 +106,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 520,
-      "rms_erste_sekunde": 0.018095336135794043
+      "ok": 529,
+      "rms_erste_sekunde": 0.017998345467307122
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 520,
-      "rms_erste_sekunde": 0.016403858307229457
+      "ok": 529,
+      "rms_erste_sekunde": 0.016374963476978834
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 520,
-      "rms_erste_sekunde": 0.252268245080313
+      "ok": 529,
+      "rms_erste_sekunde": 0.24031705014280189
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 520,
-      "rms_erste_sekunde": 0.020094154224848275
+      "ok": 529,
+      "rms_erste_sekunde": 0.020093939257285014
     }
   },
   {
@@ -139,29 +139,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 264,
-      "rms_erste_sekunde": 0.018038476889522228
+      "ok": 261,
+      "rms_erste_sekunde": 0.01772203365649439
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 264,
-      "rms_erste_sekunde": 0.01638497930422173
+      "ok": 261,
+      "rms_erste_sekunde": 0.016344997645432683
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 264,
-      "rms_erste_sekunde": 0.3283136282365877
+      "ok": 261,
+      "rms_erste_sekunde": 0.29325933781762537
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 264,
-      "rms_erste_sekunde": 0.020067588235841476
+      "ok": 261,
+      "rms_erste_sekunde": 0.02006754870981495
     }
   },
   {
@@ -172,29 +172,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 134,
-      "rms_erste_sekunde": 0.017837475566221492
+      "ok": 132,
+      "rms_erste_sekunde": 0.01789094792500947
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 134,
-      "rms_erste_sekunde": 0.01633874104269168
+      "ok": 132,
+      "rms_erste_sekunde": 0.016347597766915082
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 134,
-      "rms_erste_sekunde": 0.4268247815117544
+      "ok": 132,
+      "rms_erste_sekunde": 0.2507916237830471
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 134,
-      "rms_erste_sekunde": 0.020015129253618136
+      "ok": 132,
+      "rms_erste_sekunde": 0.02001533660479822
     }
   },
   {
@@ -205,29 +205,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 66,
-      "rms_erste_sekunde": 0.01769158940799191
+      "ok": 68,
+      "rms_erste_sekunde": 0.017806487332182385
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 66,
-      "rms_erste_sekunde": 0.01624963559195343
+      "ok": 68,
+      "rms_erste_sekunde": 0.016256903150497437
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 66,
-      "rms_erste_sekunde": 0.3771094605074435
+      "ok": 68,
+      "rms_erste_sekunde": 0.3422478880400608
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 66,
-      "rms_erste_sekunde": 0.0199119118448748
+      "ok": 68,
+      "rms_erste_sekunde": 0.019911218072795635
     }
   },
   {
@@ -239,28 +239,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 34,
-      "rms_erste_sekunde": 0.017823375586682916
+      "rms_erste_sekunde": 0.01760971124881122
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 34,
-      "rms_erste_sekunde": 0.01625497551653732
+      "rms_erste_sekunde": 0.016168490406535674
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 34,
-      "rms_erste_sekunde": 0.3589454915876012
+      "rms_erste_sekunde": 0.4468681348565348
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 34,
-      "rms_erste_sekunde": 0.019911218548518
+      "rms_erste_sekunde": 0.019911981291753297
     }
   },
   {
@@ -272,28 +272,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 18,
-      "rms_erste_sekunde": 0.01759448945660451
+      "rms_erste_sekunde": 0.017602678250557658
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 18,
-      "rms_erste_sekunde": 0.01617674200551791
+      "rms_erste_sekunde": 0.016174494445578468
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 18,
-      "rms_erste_sekunde": 0.24578450910188646
+      "rms_erste_sekunde": 0.40364973383289116
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 18,
-      "rms_erste_sekunde": 0.019911980987154
+      "rms_erste_sekunde": 0.01991198103719104
     }
   },
   {
@@ -304,28 +304,28 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4519,
+      "ok": 4578,
       "rms_erste_sekunde": 0.01435128087611643
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4519,
+      "ok": 4578,
       "rms_erste_sekunde": 0.013149704390821883
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4519,
+      "ok": 4578,
       "rms_erste_sekunde": 0.08130018046194114
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4519,
+      "ok": 4578,
       "rms_erste_sekunde": 0.015969166690283827
     }
   },
@@ -337,29 +337,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2265,
-      "rms_erste_sekunde": 0.015052640744670467
+      "ok": 2335,
+      "rms_erste_sekunde": 0.014851022957064215
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2265,
-      "rms_erste_sekunde": 0.01327289158692291
+      "ok": 2335,
+      "rms_erste_sekunde": 0.013322409724089242
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2265,
-      "rms_erste_sekunde": 0.13570983754865604
+      "ok": 2335,
+      "rms_erste_sekunde": 0.14239522660377602
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2265,
-      "rms_erste_sekunde": 0.019328096813004077
+      "ok": 2335,
+      "rms_erste_sekunde": 0.019328494807559275
     }
   },
   {
@@ -370,29 +370,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1127,
-      "rms_erste_sekunde": 0.01501478733908607
+      "ok": 1128,
+      "rms_erste_sekunde": 0.014865595681188504
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1127,
-      "rms_erste_sekunde": 0.013252430798132545
+      "ok": 1128,
+      "rms_erste_sekunde": 0.013210228667426065
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1127,
-      "rms_erste_sekunde": 0.22946070782607833
+      "ok": 1128,
+      "rms_erste_sekunde": 0.15871771058442152
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1127,
-      "rms_erste_sekunde": 0.01932858781798979
+      "ok": 1128,
+      "rms_erste_sekunde": 0.019330253752731362
     }
   },
   {
@@ -403,29 +403,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 569,
-      "rms_erste_sekunde": 0.014971658170870627
+      "ok": 585,
+      "rms_erste_sekunde": 0.015027925007302725
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 569,
-      "rms_erste_sekunde": 0.013290605351917357
+      "ok": 585,
+      "rms_erste_sekunde": 0.01330801662814026
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 569,
-      "rms_erste_sekunde": 0.19699912443813658
+      "ok": 585,
+      "rms_erste_sekunde": 0.18236578376267434
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 569,
-      "rms_erste_sekunde": 0.019328325568940354
+      "ok": 585,
+      "rms_erste_sekunde": 0.019328602929502604
     }
   },
   {
@@ -436,29 +436,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 289,
-      "rms_erste_sekunde": 0.017231394031649888
+      "ok": 299,
+      "rms_erste_sekunde": 0.016987942035636017
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 289,
-      "rms_erste_sekunde": 0.015762686275952478
+      "ok": 299,
+      "rms_erste_sekunde": 0.015697581532366084
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 289,
-      "rms_erste_sekunde": 0.22592061735031058
+      "ok": 299,
+      "rms_erste_sekunde": 0.221999625864714
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 289,
-      "rms_erste_sekunde": 0.019305493441365052
+      "ok": 299,
+      "rms_erste_sekunde": 0.01930674583580147
     }
   },
   {
@@ -469,29 +469,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 144,
-      "rms_erste_sekunde": 0.017181085874750795
+      "ok": 142,
+      "rms_erste_sekunde": 0.01713968549081813
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 144,
-      "rms_erste_sekunde": 0.015739606759567197
+      "ok": 142,
+      "rms_erste_sekunde": 0.015702935838602727
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 144,
-      "rms_erste_sekunde": 0.22504117154100522
+      "ok": 142,
+      "rms_erste_sekunde": 0.2656272492347794
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 144,
-      "rms_erste_sekunde": 0.019305719019264592
+      "ok": 142,
+      "rms_erste_sekunde": 0.019305725929616508
     }
   },
   {
@@ -503,28 +503,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.01715140782085961
+      "rms_erste_sekunde": 0.017302140523938893
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.01572106748579885
+      "rms_erste_sekunde": 0.015768326724963522
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.19329498878359827
+      "rms_erste_sekunde": 0.23290872434695983
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.019306006778270265
+      "rms_erste_sekunde": 0.01930558023396268
     }
   },
   {
@@ -536,28 +536,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.01700925705304893
+      "rms_erste_sekunde": 0.017019959942891887
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.01557532402522867
+      "rms_erste_sekunde": 0.015572727804270057
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.25762365844322194
+      "rms_erste_sekunde": 0.2651057549155235
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.019122673852791778
+      "rms_erste_sekunde": 0.01912267335545376
     }
   },
   {
@@ -569,28 +569,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 19,
-      "rms_erste_sekunde": 0.01685516513995192
+      "rms_erste_sekunde": 0.016890281907038274
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 19,
-      "rms_erste_sekunde": 0.015538935988860803
+      "rms_erste_sekunde": 0.015533394980086383
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 19,
-      "rms_erste_sekunde": 0.24330663769417102
+      "rms_erste_sekunde": 0.2531889565426997
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 19,
-      "rms_erste_sekunde": 0.0191228126803824
+      "rms_erste_sekunde": 0.019122812659143347
     }
   },
   {
@@ -601,28 +601,28 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 9023,
+      "ok": 9120,
       "rms_erste_sekunde": 0.010609355684190509
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 9023,
+      "ok": 9120,
       "rms_erste_sekunde": 0.009871418415251266
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 9023,
+      "ok": 9120,
       "rms_erste_sekunde": 0.08142873184012883
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 9023,
+      "ok": 9120,
       "rms_erste_sekunde": 0.011940919378234395
     }
   },
@@ -634,29 +634,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4506,
-      "rms_erste_sekunde": 0.01103993264781116
+      "ok": 4561,
+      "rms_erste_sekunde": 0.011000169524312948
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4506,
-      "rms_erste_sekunde": 0.009955141550423442
+      "ok": 4561,
+      "rms_erste_sekunde": 0.009940220438558207
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4506,
-      "rms_erste_sekunde": 0.13832919818117465
+      "ok": 4561,
+      "rms_erste_sekunde": 0.14560155535976355
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 4506,
-      "rms_erste_sekunde": 0.014301324546038732
+      "ok": 4561,
+      "rms_erste_sekunde": 0.014300860239836635
     }
   },
   {
@@ -667,29 +667,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2272,
-      "rms_erste_sekunde": 0.010998435846803491
+      "ok": 2279,
+      "rms_erste_sekunde": 0.010990326827305105
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2272,
-      "rms_erste_sekunde": 0.009935528109803308
+      "ok": 2279,
+      "rms_erste_sekunde": 0.009942382532901889
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2272,
-      "rms_erste_sekunde": 0.217097473413721
+      "ok": 2279,
+      "rms_erste_sekunde": 0.1961409796257885
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 2272,
-      "rms_erste_sekunde": 0.014301319319103275
+      "ok": 2279,
+      "rms_erste_sekunde": 0.014300856521911562
     }
   },
   {
@@ -700,29 +700,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1132,
-      "rms_erste_sekunde": 0.010993758574547959
+      "ok": 1144,
+      "rms_erste_sekunde": 0.01105289631967244
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1132,
-      "rms_erste_sekunde": 0.009941268296687877
+      "ok": 1144,
+      "rms_erste_sekunde": 0.009942015189712397
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1132,
-      "rms_erste_sekunde": 0.2172304365966317
+      "ok": 1144,
+      "rms_erste_sekunde": 0.29533518331536696
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 1132,
-      "rms_erste_sekunde": 0.014300853412607875
+      "ok": 1144,
+      "rms_erste_sekunde": 0.014300844273550918
     }
   },
   {
@@ -733,29 +733,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 568,
-      "rms_erste_sekunde": 0.011068504064855138
+      "ok": 576,
+      "rms_erste_sekunde": 0.010959885829503014
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 568,
-      "rms_erste_sekunde": 0.009940535478855761
+      "ok": 576,
+      "rms_erste_sekunde": 0.009821863064497349
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 568,
-      "rms_erste_sekunde": 0.2615339528273513
+      "ok": 576,
+      "rms_erste_sekunde": 0.2499609673692305
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 568,
-      "rms_erste_sekunde": 0.014301075618385119
+      "ok": 576,
+      "rms_erste_sekunde": 0.014300886929602056
     }
   },
   {
@@ -766,29 +766,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 283,
-      "rms_erste_sekunde": 0.012512638511468391
+      "ok": 284,
+      "rms_erste_sekunde": 0.01243660735531776
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 283,
-      "rms_erste_sekunde": 0.011593983165295642
+      "ok": 284,
+      "rms_erste_sekunde": 0.011567562911392144
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 283,
-      "rms_erste_sekunde": 0.2772718860391399
+      "ok": 284,
+      "rms_erste_sekunde": 0.31634743538780524
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 283,
-      "rms_erste_sekunde": 0.014284924663919915
+      "ok": 284,
+      "rms_erste_sekunde": 0.014284775076001052
     }
   },
   {
@@ -799,29 +799,29 @@
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 142,
-      "rms_erste_sekunde": 0.012535825354487556
+      "ok": 143,
+      "rms_erste_sekunde": 0.012528654470206632
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 142,
-      "rms_erste_sekunde": 0.011590811806487014
+      "ok": 143,
+      "rms_erste_sekunde": 0.011591752280156636
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 142,
-      "rms_erste_sekunde": 0.221412492390992
+      "ok": 143,
+      "rms_erste_sekunde": 0.31506887267253597
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
-      "ok": 142,
-      "rms_erste_sekunde": 0.014285147000442092
+      "ok": 143,
+      "rms_erste_sekunde": 0.014284924807491646
     }
   },
   {
@@ -833,28 +833,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.012513416769126115
+      "rms_erste_sekunde": 0.012448190497570295
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.011591348005088533
+      "rms_erste_sekunde": 0.011490864924140469
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.246737163483877
+      "rms_erste_sekunde": 0.3933179913076127
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 72,
-      "rms_erste_sekunde": 0.014284924772128454
+      "rms_erste_sekunde": 0.014284958492153383
     }
   },
   {
@@ -866,28 +866,28 @@
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.0123353956780217
+      "rms_erste_sekunde": 0.012345002407942614
     },
     "room": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.01146790973036944
+      "rms_erste_sekunde": 0.011469025449257628
     },
     "serum": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.27237975829850675
+      "rms_erste_sekunde": 0.28317050601580224
     },
     "spectral": {
       "allocs": 0,
       "nicht_endlich": 0,
       "ohne": 0,
       "ok": 37,
-      "rms_erste_sekunde": 0.014159657412629378
+      "rms_erste_sekunde": 0.014159657897381618
     }
   }
 ]

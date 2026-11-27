@@ -228,8 +228,9 @@
     }
   },
   "rueckweg_fenster": {
-    "ereignisse": 1,
+    "ereignisse": 10,
     "erstes_ereignis": "ParameterGeaendert { plugin_id: \"hall\", param_id: 3, wert: 0.31 }",
+    "letztes_ereignis": "ParameterGeaendert { plugin_id: \"hall\", param_id: 3, wert: 0.58 }",
     "ohne_bloecke_flush": null,
     "size_im_plugin_nach_zweitem_zug": 0.58,
     "x11_regler_ziehen": "gezogen: Fenster 0x2600002 (920x345) bei 230,172 um 60 px nach oben"
