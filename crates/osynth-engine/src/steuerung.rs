@@ -76,6 +76,8 @@ enum Ladezustand {
 
 struct PluginEintrag {
     def: Plugin,
+    /// Zustand, mit dem zuletzt geladen wurde (für den Neustart von Hand)
+    zustand_bytes: Option<Vec<u8>>,
     platz: Option<Arc<PluginPlatz>>,
     zustand: Ladezustand,
     version: u64,
@@ -340,7 +342,13 @@ impl Steuerung {
                 let zustand = g.zustand.as_ref().and_then(|z| quelle.zustand(z));
                 self.plugins.insert(
                     g.id.clone(),
-                    PluginEintrag { def: g.clone(), platz: None, zustand: Ladezustand::Laedt, version: self.plugin_version },
+                    PluginEintrag {
+                        def: g.clone(),
+                        zustand_bytes: zustand.clone(),
+                        platz: None,
+                        zustand: Ladezustand::Laedt,
+                        version: self.plugin_version,
+                    },
                 );
                 let _ = self.lader.tx.send(LadeAuftrag {
                     plugin: g.clone(),
@@ -485,6 +493,7 @@ impl Steuerung {
                     m.zuruecksetzen();
                 }
             }
+            Befehl::PluginNeuStarten { plugin_id } => self.plugin_neu_starten(&plugin_id),
             Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
             Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
             Befehl::Aufnahme => {
@@ -562,6 +571,30 @@ impl Steuerung {
                 });
             }
         }
+    }
+
+    /// Plugin von Hand neu starten (nach wiederholten Abstürzen), mit dem letzten Zustand.
+    /// AUSTAUSCHEN gegen `Host::neu_starten(plugin_id)`, sobald Paket B es liefert.
+    fn plugin_neu_starten(&mut self, plugin_id: &str) {
+        let Some(e) = self.plugins.get_mut(plugin_id) else { return };
+        // aktueller Zustand, wenn der Prozess noch antwortet, sonst der zuletzt bekannte
+        if let Ok(z) = self.host.zustand_holen(plugin_id) {
+            e.zustand_bytes = Some(z);
+        }
+        self.host.entfernen(plugin_id);
+        self.plugin_version += 1;
+        e.version = self.plugin_version;
+        e.platz = None;
+        e.zustand = Ladezustand::Laedt;
+        let _ = self.lader.tx.send(LadeAuftrag {
+            plugin: e.def.clone(),
+            zustand: e.zustand_bytes.clone(),
+            version: self.plugin_version,
+            host: self.host.clone(),
+        });
+        // bis zum Laden spielt die Spur ohne das Plugin
+        self.neu_bauen = true;
+        self.pflegen();
     }
 
     fn aufnahme_vorbereiten(&mut self) {
@@ -786,6 +819,11 @@ impl Steuerung {
             });
         }
         while let Ok(e) = self.asynchron.1.try_recv() {
+            if let Ereignis::PluginZustand { plugin_id, zustand } = &e {
+                if let Some(p) = self.plugins.get_mut(plugin_id) {
+                    p.zustand_bytes = Some(zustand.clone());
+                }
+            }
             self.ereignisse.push(e);
         }
         // entfernte Plugins beenden, sobald der Audio-Thread sie nicht mehr hat

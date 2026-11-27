@@ -54,16 +54,16 @@ impl Verfahren {
     }
 }
 
-/// Welche Bibliothek für diesen Clip rechnet. Regel aus dem Blindtest:
-/// jede Tonhöhenänderung → Rubber Band R3; sonst „Rhythmisch“ → Signalsmith,
-/// „Tonal“ → Rubber Band R3.
+/// Welche Bibliothek für diesen Clip rechnet. Regel aus Stevens Blindtest (Entscheidung
+/// vom 27.11.2026, docs/m1-plan.md Punkt 21):
+/// * „Tonal“ → immer Rubber Band R3.
+/// * „Rhythmisch“ → Signalsmith für Tempo und Tieferstimmen (Drums −5 HT: 89 zu 71),
+///   Rubber Band R3 für Höherstimmen (Drums +5 HT: 72 zu 32).
 pub fn verfahren(modus: StretchModus, halbtoene: f64) -> Verfahren {
-    if halbtoene != 0.0 && halbtoene.is_finite() {
-        return Verfahren::RubberBand;
-    }
     match modus {
-        StretchModus::Rhythmisch => Verfahren::Signalsmith,
         StretchModus::Tonal => Verfahren::RubberBand,
+        StretchModus::Rhythmisch if halbtoene > 0.0 && halbtoene.is_finite() => Verfahren::RubberBand,
+        StretchModus::Rhythmisch => Verfahren::Signalsmith,
     }
 }
 

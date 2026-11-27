@@ -45,9 +45,10 @@ fn frequenz(x: &[f32]) -> f64 {
 fn regel_fuer_das_verfahren() {
     assert_eq!(verfahren(StretchModus::Rhythmisch, 0.0), Verfahren::Signalsmith);
     assert_eq!(verfahren(StretchModus::Tonal, 0.0), Verfahren::RubberBand);
-    // jede Tonhöhenänderung über Rubber Band, auch bei „Rhythmisch“
+    // Rhythmisch: höher über Rubber Band, tiefer über Signalsmith (Blindtest)
     assert_eq!(verfahren(StretchModus::Rhythmisch, 3.0), Verfahren::RubberBand);
-    assert_eq!(verfahren(StretchModus::Rhythmisch, -0.5), Verfahren::RubberBand);
+    assert_eq!(verfahren(StretchModus::Rhythmisch, -0.5), Verfahren::Signalsmith);
+    assert_eq!(verfahren(StretchModus::Tonal, -5.0), Verfahren::RubberBand);
 }
 
 #[test]
@@ -127,6 +128,7 @@ fn oktave_hoeher_verdoppelt_die_grundfrequenz() {
         (StretchModus::Tonal, 12.0, 440.0),
         (StretchModus::Rhythmisch, 12.0, 440.0),
         (StretchModus::Tonal, -12.0, 110.0),
+        (StretchModus::Rhythmisch, -12.0, 110.0),
         (StretchModus::Tonal, 7.0, 220.0 * 2f64.powf(7.0 / 12.0)),
     ] {
         let aus = rendern(&ein, SR, modus, 1.0, ht, &|| false).unwrap();

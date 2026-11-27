@@ -156,6 +156,8 @@ pub enum Befehl {
     SpurAusgewaehlt { spur_id: Option<String> },
     /// Integrierte Lautheit neu beginnen (Klick auf die Anzeige)
     LautheitZuruecksetzen,
+    /// Plugin nach wiederholten Abstürzen (Zustand `Fehler`) erneut starten, mit letztem Zustand
+    PluginNeuStarten { plugin_id: String },
 }
 
 /// Zustand des Ausgangsschutzes.
