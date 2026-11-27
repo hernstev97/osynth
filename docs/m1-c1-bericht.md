@@ -101,11 +101,43 @@ Keine an den Verträgen. Additiv:
 
 **Vorfall beim Testen:** Ein anderer Worktree (`t3-c27b4e25…`) hatte zur selben Zeit ein `osynth`-Fenster offen. Mein Titelmuster „OSYNTH“ hat zuerst dessen Fenster fotografiert, das habe ich bemerkt und alle Bilder mit „Nachtfahrt – OSYNTH“ neu gemacht. Vorher hatte ich einmal `pkill -x osynth` benutzt. Das kann eine `osynth`-Instanz dieses anderen Worktrees beendet haben (es lief dort um 23:43 neu an). Danach beende ich nur noch eigene PIDs. Bitte beim anderen Paket nachfragen, ob ein Lauf abgebrochen ist.
 
+## Runde 3: Aufnahme, Spurhöhe im Modell, Selbsttest
+
+main `39a3bdd` eingemischt (Fast-Forward).
+
+**Aufnahmen ins Projekt:**
+- `Engine::aufnahme_ordner_setzen(PathBuf)` habe ich selbst ergänzt, klein an zwei Stellen: `osynth-engine/src/lib.rs` und ein Setter in `steuerung.rs`. Die Oberfläche setzt den Ordner beim Start, beim Projektwechsel und beim Neuverbinden auf `<Projekt>/Aufnahmen` (`app::engine_einstellen`).
+- `Ereignis::AudioAufgenommen` → `app::aufnahme_uebernehmen`: Die Sitzung importiert die Datei (Kopie nach Inhalt), der Clip heißt „<Spur> #n“ wie in Logic und steht an `position`. Er bekommt das Projekttempo als Originaltempo und folgt späteren Tempoänderungen. Liegt die Rohdatei in `<Projekt>/Aufnahmen`, wird sie danach gelöscht.
+- MIDI-Aufnahme legt einen neuen Clip „<Spur> #n“ an, gerundet auf ganze Takte (Logic legt bei Aufnahme immer eine neue Region an).
+- **Cycle-Aufnahme** (ohne Take-Ordner in M1): Jeder Durchgang wird ein eigener Clip an derselben Stelle. Der neueste liegt oben und klingt, ältere Durchgänge derselben Aufnahme, die er überdeckt, werden stumm und bleiben darunter. Wiederherstellen per Rechtsklick → „Stummschaltung aufheben“. Clips, die vorher schon auf der Spur lagen, bleiben unberührt. Funktion `bearbeiten::aufnahme_einhaengen`, Unit-Test `aufnahme_takes`.
+- Integrationstest `tests/aufnahme.rs`: Engine ohne Audio-Gerät (kein Mikrofon), Spur mit R, Aufnahme ab Schlag 8, Stop. Die Datei liegt im Projekt-Aufnahmeordner, der Clip „Gesang #1“ steht an Schlag 8, das Sample ist im Projektspeicher, die Rohdatei ist weg.
+
+**Aufnahme-Bedienung:**
+- R im Spurkopf (C2), Taste R startet und stoppt die Aufnahme, K schaltet das Metronom.
+- Neu: Rechtsklick auf den Metronom-Knopf setzt Einzähler (aus/1/2 Takte, `Metronom.einzaehler_takte`) und Klick-Lautstärke (Logic: Metronom-Einstellungen).
+- Während der Aufnahme wächst auf jeder Spur mit R ein roter Clip „<Spur> (Aufnahme)“ vom Startpunkt bis zum Playhead, im Cycle bis zum Loop-Ende. Bild: `docs/bilder/m1-ui/osynth-aufnahme-DP-2.png` (`osynth --demo aufnahme`, Engine ohne Audio).
+
+**Spurhöhe im Projekt:** neues Feld `Spur.hoehe: Option<f32>` in `osynth-modell` (`#[serde(default, skip_serializing_if = "Option::is_none")]`), bei senkrechtem Zoom 1. Das Arrangement liest und schreibt es (Ziehen am unteren Rand, Doppelklick oder Rechtsklick setzt zurück). Weil `projektstand/src/format.rs` (Migration aus Format 1) eine `Spur` wörtlich baut, musste ich dort `hoehe: None` ergänzen. Das ist die einzige Zeile in Paket D.
+
+**Selbsttest** `osynth --selbsttest [ORDNER]`, ohne Fenster und ohne Ton (`src/selbsttest.rs`). Ablauf:
+1. Projekt in `<ORDNER>/Selbsttest` anlegen
+2. Drum-Loop erzeugen und importieren (Tempo aus dem Dateinamen, Loop folgt dem Projekttempo)
+3. Serum 2 aus `suchen()` auf eine MIDI-Spur (sonst das erste gefundene Instrument), Akkord setzen
+4. Engine ohne Audio, Plugin laden, Zustand holen und ablegen
+5. zwei Versionen sichern, Projekt wieder öffnen (Tempo und Plugin-Zustand prüfen)
+6. WAV-Export (Länge und Spitze prüfen)
+
+Jede Stufe druckt „ok“ oder „FEHLER“. Exit-Code 0 oder 1. Gemessen: bestanden in 0,5 s (18 Plugins gefunden, Serum geladen in 0,3 s, Export 4,86 s lang, Spitze 0,82). Ein Ordner, der schon ein Projekt enthält, ergibt Exit 1 mit Grund.
+
+**Getestet (Runde 3):** `cargo test -p osynth -p osynth-modell -p projektstand -p osynth-engine`: alles grün (osynth: 57 Unit-Tests, 12 Bedienung, 3 C2, 1 Aufnahme, 1 Etappe 1). Clippy in meinen Dateien ohne Hinweis. `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib|gtk"` ist leer.
+
+**Gegen F:** In meinen Flächen habe ich keine neuen Abweichungen gefunden. Gewollt bleiben: feste Spurhöhe (14), keine Automationsspur (später), in der Demo nur installierte Plugins.
+
+**Prozesse:** Seit Runde 2 beende ich nur eigene PIDs (`kill $PID`), Fenster suche ich über „Nachtfahrt – OSYNTH“.
+
 ## Offen
 
 - Drag & Drop aus Dolphin: weiter nicht von Hand getestet (keine Eingabesimulation vorhanden). Bitte einmal eine Datei auf eine Spur ziehen.
-- Spurhöhen je Spur sind Oberflächenzustand und werden noch nicht im Projekt gespeichert. Vorschlag: additives Feld `Spur.hoehe: Option<f32>` im Modell (Paket D/Modell).
-- `Konfig::aufnahme_ordner` bleibt der Standard (`~/.local/share/…`). Vorschlag: Aufnahmen in den Projektordner, dafür bräuchte die Engine einen Setter wie `samples_setzen`.
 - `suchen()` (Paket B) liefert noch nichts; die Plugins-Liste zeigt dann „Keine Plugins gefunden“.
 
 ## Fragen an Steven (als Logic-Lösung gebaut, bis er anders entscheidet)
@@ -123,3 +155,6 @@ Entschieden und umgesetzt: Taktstreifen (13), Spurhöhe (14), Projektwechsel (15
 9. **Loop bei Cycle aus:** ausgeblendet; Klick in den Loop-Streifen schaltet Cycle.
 10. **Meldungen:** unten rechts im Arrangement, 4 s, Fehler 10 s.
 11. **Wiederherstellen-Dialog** zeigt die Liste der Änderungen (höchstens 6, „… und n weitere“).
+12. **Cycle-Aufnahme ohne Take-Ordner:** je Durchgang ein Clip, der neueste klingt, ältere liegen stumm darunter. Take-Ordner wie in Logic später?
+13. **Aufnahme-Clips** heißen „<Spur> #n“, folgen dem Projekttempo (Originaltempo = Tempo bei der Aufnahme).
+14. **Metronom-Einstellungen** per Rechtsklick auf den Metronom-Knopf: Einzähler aus/1/2 Takte, Klick −24 bis −6 dB.

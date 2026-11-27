@@ -99,9 +99,8 @@ pub struct Arrangement {
     spuren_rect: Rect,
     /// Senkrechter Zoom (Strg+Umschalt+Mausrad), wirkt auf alle Spuren
     pub v_zoom: f32,
-    /// eigene Höhe einzelner Spuren (Ziehen am unteren Rand des Spurkopfs), bei Zoom 1
-    pub hoehen: std::collections::HashMap<String, f32>,
     zeilen: Zeilen,
+    aufnahme: Option<(f64, f64)>,
     hoehe_ziehen: Option<(String, f32)>,
 }
 
@@ -120,8 +119,8 @@ impl Default for Arrangement {
             abschnitt_umbenennen: None,
             spuren_rect: Rect::NOTHING,
             v_zoom: 1.0,
-            hoehen: Default::default(),
             zeilen: Zeilen::default(),
+            aufnahme: None,
             hoehe_ziehen: None,
         }
     }
@@ -136,6 +135,9 @@ pub struct ArrDaten<'a> {
     pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
     /// Position einer Datei, die gerade von außen über das Fenster gezogen wird
     pub extern_ziehen: Option<Pos2>,
+    /// Laufende Aufnahme: (Anfang, aktuelle Position) in Schlägen. Auf allen Spuren mit R
+    /// wächst ein roter Clip mit (Logic).
+    pub aufnahme: Option<(f64, f64)>,
 }
 
 /// Farben eines Clips wie in F (Kopf, Körper, Inhalt).
@@ -159,7 +161,8 @@ impl Arrangement {
 
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: ArrDaten) {
         let grund = theme::SPUR_H * self.v_zoom;
-        self.zeilen = Zeilen::neu(d.projekt.spuren.iter().map(|s| self.hoehen.get(&s.id).map(|h| h * self.v_zoom).unwrap_or(grund).max(SPUR_H_MIN)));
+        // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)
+        self.zeilen = Zeilen::neu(d.projekt.spuren.iter().map(|s| s.hoehe.map(|h| h * self.v_zoom).unwrap_or(grund).max(SPUR_H_MIN)));
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
@@ -182,6 +185,7 @@ impl Arrangement {
         self.werkzeugleiste(ui, werkzeug_r, ppp);
         self.eingabe_scrollen(ui, flaeche_r.union(koepfe_r), spuren_r, d.projekt);
         self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
+        self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
@@ -606,13 +610,13 @@ impl Arrangement {
                 && id == &spur.id
             {
                 *basis += rr.drag_delta().y / self.v_zoom;
-                self.hoehen.insert(spur.id.clone(), basis.clamp(SPUR_H_MIN, 400.0));
+                spur.hoehe = Some(basis.clamp(SPUR_H_MIN, 400.0).round());
             }
             if rr.drag_stopped() {
                 self.hoehe_ziehen = None;
             }
             if rr.double_clicked() {
-                self.hoehen.remove(&spur.id);
+                spur.hoehe = None;
             }
             if resp.clicked() || resp.secondary_clicked() {
                 auswahl.spur = Some(spur.id.clone());
@@ -620,8 +624,8 @@ impl Arrangement {
             resp.context_menu(|ui| {
                 ui.set_min_width(200.0);
                 malen::menue_titel(ui, "Spur");
-                if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", self.hoehen.contains_key(&spur.id)).clicked() {
-                    self.hoehen.remove(&spur.id);
+                if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
+                    spur.hoehe = None;
                     ui.close();
                 }
                 malen::menue_trenner(ui);
@@ -752,6 +756,24 @@ impl Arrangement {
                 let gewaehlt = auswahl.clips.contains(&c.id);
                 let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
                 clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, p.tempo, wellen, sample_pfad, ui.ctx());
+            }
+        }
+        // laufende Aufnahme: roter Clip wächst auf jeder Spur mit R mit
+        if let Some((start, jetzt)) = self.aufnahme {
+            let l = p.loop_bereich;
+            // im Cycle springt die Position zurück: dann bis zum Loop-Ende zeichnen
+            let ende = if jetzt < start && l.an { l.ende } else { jetzt };
+            for (si, spur) in p.spuren.iter().enumerate().filter(|(_, s)| s.aufnahme) {
+                let y = r.min.y + zl.y(si) - self.scroll_y;
+                let cr = Rect::from_min_max(pos2(x0 + self.achse.x(start) + 1.0, y + 4.0), pos2(x0 + self.achse.x(ende.max(start)), y + zl.h(si) - 5.0));
+                if cr.width() <= 1.0 {
+                    continue;
+                }
+                let cr = malen::px_rect(cr, ppp);
+                pa.rect_filled(cr, CornerRadius::same(3), schattieren(theme::RED, -0.45));
+                let kopf = Rect::from_min_size(cr.min, vec2(cr.width(), 17.0f32.min(cr.height())));
+                pa.rect_filled(kopf, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, theme::RED);
+                malen::text_in(&pa.with_clip_rect(cr.intersect(pa.clip_rect())), Rect::from_min_max(pos2(kopf.min.x + 6.0, kopf.min.y), kopf.max), &format!("{} (Aufnahme)", spur.name), theme::schrift_semibold(11.0), Color32::WHITE);
             }
         }
 
