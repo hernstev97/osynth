@@ -36,6 +36,13 @@ pub enum Fehler {
     ZustandNichtAbgelegt(String),
     #[error("Gespeicherter Inhalt {0} ist beschädigt (Prüfsumme stimmt nicht)")]
     Beschaedigt(String),
+    #[error("{}", gesperrt_text(.0))]
+    Gesperrt(Option<crate::sperre::Sperrinfo>),
+    #[error(
+        "Das Projekt stammt aus einer neueren OSYNTH-Version (Format {0}, dieses Programm kennt bis Format {max}) – bitte OSYNTH aktualisieren",
+        max = osynth_modell::FORMAT
+    )]
+    FormatZuNeu(u32),
     #[error(
         "Sicherungsplatte nicht erreichbar: ‚{0}‘ ist nicht angeschlossen oder nicht als Sicherungsziel eingerichtet"
     )]
@@ -43,6 +50,25 @@ pub enum Fehler {
 }
 
 pub type Ergebnis<T> = Result<T, Fehler>;
+
+fn gesperrt_text(info: &Option<crate::sperre::Sperrinfo>) -> String {
+    match info {
+        Some(i) => {
+            let wo = if i.prozess_lebt().is_none() && !i.rechner.is_empty() {
+                format!(" auf ‚{}‘", i.rechner)
+            } else {
+                String::new()
+            };
+            format!(
+                "Das Projekt ist gerade in „{}“ geöffnet{wo} (Prozess {}, seit {}) – dort speichern oder das Programm schließen",
+                i.programm,
+                i.prozess,
+                crate::text::zeit(&i.seit)
+            )
+        }
+        None => "Das Projekt ist gerade in einem anderen Programm geöffnet – dort speichern oder das Programm schließen".into(),
+    }
+}
 
 /// Hängt einen Pfad an einen I/O-Fehler.
 pub(crate) trait MitPfad<T> {

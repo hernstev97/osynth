@@ -110,3 +110,15 @@ Zu Punkten, die Version F nicht zeigt:
 10. **Integrierte Lautheit** zählt über mehrere Abspielvorgänge weiter; Klick auf den Wert setzt zurück.
 11. **Clipkanten** bekommen standardmäßig 2 ms Blende, eigene Blenden gehen vor, abschaltbar je Clip (`AudioClip.ohne_kantenblende`).
 12. Weitere Engine-Vorschläge gelten wie gebaut: Cycle-Aufnahme legt je Durchgang eine Audiodatei an und führt MIDI zusammen; Solo auf einem Bus lässt nur dessen Anteil hören; Stumm schaltet auch Vor-Fader-Sends; einfacher eigener Klick fürs Metronom.
+13. **Taktstreifen** im Spurbereich wie in F behalten (abwechselnde Taktbänder).
+14. **Spurhöhe:** eine feste Höhe für alle Spuren, änderbar per vertikalem Zoom und je Spur durch Ziehen am unteren Rand (Logic). Sie wechselt nicht mit dem unteren Reiter.
+15. **Projektwechsel mit ungesicherten Änderungen:** still eine Version „Automatisch vor Projektwechsel“ anlegen, kein Dialog.
+16. **Tempo beim ersten Import:** nachfragen wie Logic („Projekttempo auf 128 BPM setzen?“ Ja/Nein), danach folgt der Loop dem Projekttempo.
+17. **Duplizieren/Wiederholen** auf Strg+R wie Logic (folgt aus Punkt 3).
+18. **Wiederholte Plugin-Abstürze:** nach 3 Abstürzen in 30 s Pause, die Spur spielt ohne Plugin weiter; am Gerät erscheint der Knopf „Neu starten“ (versucht es mit dem letzten Zustand).
+19. **Plugin-Fenster** bleiben immer über dem OSYNTH-Fenster (Logic).
+20. **Nach einem Absturz von OSYNTH:** beim Öffnen nachfragen: „Ungesicherte Änderungen von heute 21:14 wiederherstellen?“ [Wiederherstellen] [Letzte Version]. Autosicherung alle 30 s.
+21. **Tonhöhe im Modus Rhythmisch** nach Blindtest: tiefer mit Signalsmith, höher mit Rubber Band R3. Tonal: immer Rubber Band R3.
+22. Paket D, Import (Vorschlag gilt): Gibt es einen Tempo-Vorschlag, folgt der Clip dem Projekttempo mit dem vorgeschlagenen Modus; ändern im Reiter „Editor“. Das Projekttempo selbst ändert sich nur nach Nachfrage (Punkt 16).
+
+**Ab 27.11. spät: Steven schläft.** Bis er wieder da ist, entscheidet der Hauptagent Bedienfragen nach Logic-Vorbild und sammelt sie unter „Offene Fragen an Steven“ in `docs/m1-zwischenstand.md`.

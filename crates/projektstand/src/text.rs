@@ -1,6 +1,7 @@
 //! Deutsche Zahlen- und Zeitformate für die Klartext-Ausgabe.
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate};
+use osynth_modell::Taktart;
 
 const MINUS: char = '\u{2212}';
 
@@ -66,6 +67,107 @@ pub fn zeit(t: &DateTime<FixedOffset>) -> String {
     t.format("%d.%m.%Y %H:%M").to_string()
 }
 
+/// Zeit für Verlaufslisten, bezogen auf `heute`: „heute 21:14“, „gestern 18:02“,
+/// „23.11. 10:00“ (dieses Jahr), sonst „23.11.2025 10:00“.
+pub fn zeit_relativ(t: &DateTime<FixedOffset>, heute: NaiveDate) -> String {
+    let lokal = t.with_timezone(&Local);
+    let tag = lokal.date_naive();
+    let uhr = lokal.format("%H:%M");
+    if tag == heute {
+        format!("heute {uhr}")
+    } else if heute.pred_opt() == Some(tag) {
+        format!("gestern {uhr}")
+    } else if tag.year() == heute.year() {
+        format!("{} {uhr}", lokal.format("%d.%m."))
+    } else {
+        format!("{} {uhr}", lokal.format("%d.%m.%Y"))
+    }
+}
+
+/// Mit Vorzeichen: „+3“, „−2,5“, „0“.
+pub fn vorzeichen(wert: f64) -> String {
+    let s = zahl_kurz(wert);
+    if wert > 0.0 && s != "0" { format!("+{s}") } else { s }
+}
+
+/// Halbtöne: „+3 Halbtöne“, „−1 Halbton“, „0 Halbtöne“.
+pub fn halbtoene(wert: f64) -> String {
+    let einheit = if (wert.abs() - 1.0).abs() < 1e-9 { "Halbton" } else { "Halbtöne" };
+    format!("{} {einheit}", vorzeichen(wert))
+}
+
+fn nahe_ganz(x: f64) -> bool {
+    (x - x.round()).abs() < 1e-6
+}
+
+/// Position im Arrangement (Schläge ab Songanfang) als „Takt 5“ oder „Takt 5, Schlag 3“.
+/// Schläge zählen in Einheiten des Nenners (6/8: Achtel).
+pub fn takt(schlaege: f64, taktart: Taktart) -> String {
+    let spt = taktart.schlaege_pro_takt();
+    let einheit = 4.0 / taktart.nenner.max(1) as f64;
+    let mut t = (schlaege / spt + 1e-9).floor();
+    let mut rest = schlaege - t * spt;
+    if rest < 0.0 {
+        rest = 0.0;
+    }
+    let schlag = rest / einheit;
+    if schlag > taktart.zaehler as f64 - 1e-6 {
+        t += 1.0;
+        return format!("Takt {}", zahl_kurz(t + 1.0));
+    }
+    if schlag.abs() < 1e-6 {
+        format!("Takt {}", zahl_kurz(t + 1.0))
+    } else {
+        format!("Takt {}, Schlag {}", zahl_kurz(t + 1.0), zahl_kurz(schlag + 1.0))
+    }
+}
+
+/// Zwei Positionen, z. B. „Takt 1 → 5“ (beide auf vollen Takten) oder
+/// „Takt 4, Schlag 3 → Takt 5“. `zwischen` ist „ → “ oder „ bis “.
+pub fn takte(alt: f64, neu: f64, taktart: Taktart, zwischen: &str) -> String {
+    let a = takt(alt, taktart);
+    let b = takt(neu, taktart);
+    if !a.contains(',') && !b.contains(',') {
+        format!("{a}{zwischen}{}", b.trim_start_matches("Takt "))
+    } else {
+        format!("{a}{zwischen}{b}")
+    }
+}
+
+/// Länge in Takten, kürzer als ein Takt in Schlägen: „4 Takte“, „1 Takt“, „2,5 Takte“, „3 Schläge“.
+pub fn laenge(schlaege: f64, taktart: Taktart) -> String {
+    let spt = taktart.schlaege_pro_takt();
+    let einheit = 4.0 / taktart.nenner.max(1) as f64;
+    let takte = schlaege / spt;
+    if takte >= 1.0 - 1e-9 || nahe_ganz(takte) {
+        let einheit = if (takte - 1.0).abs() < 1e-9 { "Takt" } else { "Takte" };
+        format!("{} {einheit}", zahl_kurz(takte))
+    } else {
+        let n = schlaege / einheit;
+        let einheit = if (n - 1.0).abs() < 1e-9 { "Schlag" } else { "Schläge" };
+        format!("{} {einheit}", zahl_kurz(n))
+    }
+}
+
+/// Zwei Längen: „4 → 8 Takte“ bei gleicher Einheit, sonst „3 Schläge → 2 Takte“.
+pub fn laengen(alt: f64, neu: f64, taktart: Taktart) -> String {
+    let a = laenge(alt, taktart);
+    let b = laenge(neu, taktart);
+    let einheit_a = a.split_once(' ').map(|x| x.1).unwrap_or("");
+    let einheit_b = b.split_once(' ').map(|x| x.1).unwrap_or("");
+    let plural = |e: &str| match e {
+        "Takt" => "Takte",
+        "Schlag" => "Schläge",
+        x => x,
+    }
+    .to_string();
+    if plural(einheit_a) == plural(einheit_b) {
+        format!("{} → {b}", a.split_once(' ').map(|x| x.0).unwrap_or(&a))
+    } else {
+        format!("{a} → {b}")
+    }
+}
+
 /// „1–4, 7, 9–10“
 pub fn nummernliste(nummern: impl IntoIterator<Item = u32>) -> String {
     let mut v: Vec<u32> = nummern.into_iter().collect();
@@ -117,5 +219,44 @@ mod tests {
         assert_eq!(pan(0.25), "25 % rechts");
         assert_eq!(groesse(1_234_567), "1,2 MB");
         assert_eq!(nummernliste([7, 1, 2, 3, 4, 9, 10]), "1–4, 7, 9–10");
+        assert_eq!(vorzeichen(3.0), "+3");
+        assert_eq!(vorzeichen(-2.5), "−2,5");
+        assert_eq!(halbtoene(-1.0), "−1 Halbton");
+        assert_eq!(halbtoene(12.0), "+12 Halbtöne");
+    }
+
+    #[test]
+    fn takt_texte() {
+        let vier = Taktart::default();
+        let sechs_acht = Taktart { zaehler: 6, nenner: 8 };
+        assert_eq!(takt(0.0, vier), "Takt 1");
+        assert_eq!(takt(16.0, vier), "Takt 5");
+        assert_eq!(takt(18.0, vier), "Takt 5, Schlag 3");
+        assert_eq!(takt(17.5, vier), "Takt 5, Schlag 2,5");
+        assert_eq!(takt(3.0, sechs_acht), "Takt 2");
+        assert_eq!(takt(4.0, sechs_acht), "Takt 2, Schlag 3");
+        assert_eq!(takte(0.0, 16.0, vier, " → "), "Takt 1 → 5");
+        assert_eq!(takte(14.0, 16.0, vier, " → "), "Takt 4, Schlag 3 → Takt 5");
+        assert_eq!(laenge(16.0, vier), "4 Takte");
+        assert_eq!(laenge(4.0, vier), "1 Takt");
+        assert_eq!(laenge(10.0, vier), "2,5 Takte");
+        assert_eq!(laenge(3.0, vier), "3 Schläge");
+        assert_eq!(laenge(1.0, vier), "1 Schlag");
+        assert_eq!(laengen(16.0, 32.0, vier), "4 → 8 Takte");
+        assert_eq!(laengen(4.0, 8.0, vier), "1 → 2 Takte");
+        assert_eq!(laengen(3.0, 8.0, vier), "3 Schläge → 2 Takte");
+    }
+
+    #[test]
+    fn relative_zeit() {
+        use chrono::TimeZone;
+        let heute = NaiveDate::from_ymd_opt(2026, 11, 27).unwrap();
+        let t = |d: u32, m: u32, y: i32| {
+            Local.with_ymd_and_hms(y, m, d, 21, 14, 0).unwrap().fixed_offset()
+        };
+        assert_eq!(zeit_relativ(&t(27, 11, 2026), heute), "heute 21:14");
+        assert_eq!(zeit_relativ(&t(26, 11, 2026), heute), "gestern 21:14");
+        assert_eq!(zeit_relativ(&t(3, 2, 2026), heute), "03.02. 21:14");
+        assert_eq!(zeit_relativ(&t(3, 2, 2025), heute), "03.02.2025 21:14");
     }
 }

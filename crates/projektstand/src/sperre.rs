@@ -1,0 +1,192 @@
+//! Sperre gegen gleichzeitiges Schreiben aus zwei Programmen.
+//!
+//! `verlauf/sperre` wird mit `flock` (exklusiv, nicht blockierend) gesperrt, solange ein
+//! Programm schreibt. Die Datei enthält, wer sie hält (Programm, Prozess, Rechner, seit wann),
+//! damit die Meldung sagen kann, *wo* das Projekt offen ist.
+//!
+//! * **OSYNTH** hält die Sperre die ganze Sitzung lang ([`Projektspeicher::sperren`]).
+//!   Ein zweites OSYNTH oder `projektstand speichern` bekommt dann [`Fehler::Gesperrt`].
+//! * **Jede schreibende Funktion** (Speichern, Wiederherstellen, Variante …) nimmt sich die
+//!   Sperre für ihre Dauer selbst, falls der Prozess sie nicht schon hält. Die
+//!   Kommandozeile ist damit ohne Zutun geschützt.
+//! * **Verwaiste Sperren** gibt es mit `flock` nicht: Stürzt ein Programm ab, gibt der
+//!   Kernel die Sperre frei. Der Inhalt der Datei bleibt dann zwar stehen, zählt aber nicht.
+//!   Kann das Dateisystem kein `flock` (manche Netzlaufwerke), gilt der Inhalt: Eine Sperre
+//!   von diesem Rechner, deren Prozess nicht mehr läuft, wird als verwaist übernommen.
+//!
+//! Lesen (Status, Vergleich, Prüfung, Sicherung auf die zweite Platte) braucht keine Sperre.
+
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use chrono::{DateTime, FixedOffset, Local};
+use serde::{Deserialize, Serialize};
+
+use crate::fehler::{Ergebnis, Fehler, MitPfad};
+use crate::speicher::Projektspeicher;
+
+/// Wer das Projekt gerade zum Schreiben offen hat.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sperrinfo {
+    pub programm: String,
+    pub prozess: u32,
+    pub rechner: String,
+    pub seit: DateTime<FixedOffset>,
+}
+
+impl Sperrinfo {
+    fn jetzt(programm: &str) -> Self {
+        Sperrinfo {
+            programm: programm.into(),
+            prozess: std::process::id(),
+            rechner: rechner(),
+            seit: Local::now().fixed_offset(),
+        }
+    }
+
+    /// Läuft der haltende Prozess noch? Nur auf demselben Rechner prüfbar.
+    pub fn prozess_lebt(&self) -> Option<bool> {
+        (self.rechner == rechner()).then(|| Path::new("/proc").join(self.prozess.to_string()).exists())
+    }
+}
+
+fn rechner() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Zustand {
+    datei: Option<File>,
+    /// verschachtelte Schreibvorgänge dieses Prozesses
+    tiefe: usize,
+    /// bis `freigeben` gehalten (Sitzung), statt nur für einen Schreibvorgang
+    dauerhaft: bool,
+}
+
+pub(crate) type Geteilt = Arc<Mutex<Zustand>>;
+
+/// Hält die Sperre bis zum Ende eines Schreibvorgangs.
+pub(crate) struct Schreibrecht {
+    zustand: Geteilt,
+}
+
+impl Drop for Schreibrecht {
+    fn drop(&mut self) {
+        let mut z = self.zustand.lock().unwrap_or_else(|e| e.into_inner());
+        z.tiefe = z.tiefe.saturating_sub(1);
+        if z.tiefe == 0 && !z.dauerhaft {
+            loesen(&mut z);
+        }
+    }
+}
+
+fn loesen(z: &mut Zustand) {
+    if let Some(f) = z.datei.take() {
+        // leer = frei; erst leeren, dann (durch Schließen) entsperren
+        let _ = f.set_len(0);
+        let _ = f.unlock();
+    }
+}
+
+fn sperrdatei(s: &Projektspeicher) -> PathBuf {
+    s.ordner().join("verlauf").join("sperre")
+}
+
+fn info_lesen(f: &mut File) -> Option<Sperrinfo> {
+    let mut text = String::new();
+    f.seek(SeekFrom::Start(0)).ok()?;
+    f.read_to_string(&mut text).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Nimmt die Sperre (ohne zu warten) und schreibt, wer sie hält.
+fn nehmen(s: &Projektspeicher, programm: &str) -> Ergebnis<File> {
+    let pfad = sperrdatei(s);
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&pfad)
+        .mit_pfad(&pfad)?;
+    match f.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(Fehler::Gesperrt(info_lesen(&mut f))),
+        Err(TryLockError::Error(_)) => {
+            // Kein flock auf diesem Dateisystem: nach dem Inhalt gehen.
+            if let Some(info) = info_lesen(&mut f)
+                && info.prozess != std::process::id()
+                && info.prozess_lebt() != Some(false)
+            {
+                return Err(Fehler::Gesperrt(Some(info)));
+            }
+        }
+    }
+    let info = serde_json::to_vec_pretty(&Sperrinfo::jetzt(programm)).expect("serialisierbar");
+    f.set_len(0).mit_pfad(&pfad)?;
+    f.seek(SeekFrom::Start(0)).mit_pfad(&pfad)?;
+    f.write_all(&info).mit_pfad(&pfad)?;
+    Ok(f)
+}
+
+impl Projektspeicher {
+    /// Hält die Sperre bis [`freigeben`](Self::freigeben) oder bis der letzte Klon dieses
+    /// Speichers verschwindet (bzw. das Programm endet). Für die Sitzung der DAW.
+    pub fn sperren(&self, programm: &str) -> Ergebnis<()> {
+        let mut z = self.sperrzustand().lock().unwrap_or_else(|e| e.into_inner());
+        if z.datei.is_none() {
+            z.datei = Some(nehmen(self, programm)?);
+        }
+        z.dauerhaft = true;
+        Ok(())
+    }
+
+    /// Gibt eine mit [`sperren`](Self::sperren) gehaltene Sperre frei.
+    pub fn freigeben(&self) {
+        let mut z = self.sperrzustand().lock().unwrap_or_else(|e| e.into_inner());
+        z.dauerhaft = false;
+        if z.tiefe == 0 {
+            loesen(&mut z);
+        }
+    }
+
+    /// Hält gerade ein *anderes* Programm die Sperre? (Dieser Prozess zählt nicht.)
+    pub fn gesperrt_von(&self) -> Option<Sperrinfo> {
+        if self.sperrzustand().lock().map(|z| z.datei.is_some()).unwrap_or(false) {
+            return None;
+        }
+        let mut f = File::options().read(true).write(true).open(sperrdatei(self)).ok()?;
+        match f.try_lock() {
+            Ok(()) => {
+                let _ = f.unlock();
+                None
+            }
+            Err(TryLockError::WouldBlock) => Some(info_lesen(&mut f).unwrap_or(Sperrinfo {
+                programm: "unbekanntes Programm".into(),
+                prozess: 0,
+                rechner: String::new(),
+                seit: Local::now().fixed_offset(),
+            })),
+            Err(TryLockError::Error(_)) => {
+                info_lesen(&mut f).filter(|i| i.prozess != std::process::id() && i.prozess_lebt() != Some(false))
+            }
+        }
+    }
+
+    /// Schreibrecht für einen Schreibvorgang (verschachtelbar).
+    pub(crate) fn schreibrecht(&self) -> Ergebnis<Schreibrecht> {
+        let zustand = self.sperrzustand().clone();
+        {
+            let mut z = zustand.lock().unwrap_or_else(|e| e.into_inner());
+            if z.datei.is_none() {
+                z.datei = Some(nehmen(self, "projektstand")?);
+            }
+            z.tiefe += 1;
+        }
+        Ok(Schreibrecht { zustand })
+    }
+}

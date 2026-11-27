@@ -31,5 +31,4 @@ pub mod raster;
 pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
-// Platzhalter (C1) für Paket D; beim Zusammenführen gilt dessen Fassung
 pub mod sitzung;

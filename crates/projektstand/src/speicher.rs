@@ -16,10 +16,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, FixedOffset, Local};
 use serde::{Deserialize, Serialize};
 
+use osynth_modell::{Projekt, SampleVerweis};
+
 use crate::datei;
 use crate::fehler::{Ergebnis, Fehler, MitPfad};
+use crate::format::projekt_lesen;
 use crate::inhalt::{Inhalt, Objektlager};
-use crate::modell::{Projekt, SampleVerweis};
+use crate::sperre;
 use crate::text;
 use crate::vergleich::{Aenderung, vergleiche};
 
@@ -135,6 +138,8 @@ impl Speicherergebnis {
 pub struct Projektspeicher {
     ordner: PathBuf,
     lager: Objektlager,
+    /// geteilt zwischen Klonen: ein Prozess, eine Sperre
+    sperre: sperre::Geteilt,
 }
 
 fn jetzt() -> DateTime<FixedOffset> {
@@ -179,7 +184,12 @@ impl Projektspeicher {
         Projektspeicher {
             ordner: ordner.to_path_buf(),
             lager: Objektlager::neu(&ordner.join("verlauf")),
+            sperre: Default::default(),
         }
+    }
+
+    pub(crate) fn sperrzustand(&self) -> &sperre::Geteilt {
+        &self.sperre
     }
 
     /// Ordnerstruktur anlegen (auch für Sicherungsziele).
@@ -302,7 +312,7 @@ impl Projektspeicher {
 
     pub(crate) fn projekt_laden(&self, inhalt: &Inhalt) -> Ergebnis<Projekt> {
         let bytes = self.lager.lesen(inhalt)?;
-        Ok(serde_json::from_slice(&bytes)?)
+        projekt_lesen(&bytes)
     }
 
     /// Nummern aller vorhandenen Versionseinträge (aufsteigend).
@@ -350,15 +360,16 @@ impl Projektspeicher {
         Ok(ergebnis)
     }
 
-    /// Der aktuelle Stand (`projekt.json`).
+    /// Der aktuelle Stand (`projekt.json`), ältere Formate angehoben.
     pub fn arbeitsstand(&self) -> Ergebnis<Projekt> {
         let p = self.projektdatei();
-        Ok(Projekt::aus_json(&fs::read_to_string(&p).mit_pfad(&p)?)?)
+        projekt_lesen(&fs::read(&p).mit_pfad(&p)?)
     }
 
     /// Schreibt den aktuellen Stand (`projekt.json`), **ohne** eine Version anzulegen –
     /// z. B. für ein automatisches Zwischenspeichern der DAW.
     pub fn arbeitsstand_schreiben(&self, projekt: &Projekt) -> Ergebnis<()> {
+        let _recht = self.schreibrecht()?;
         datei::schreiben_falls_anders(
             &self.tmp(),
             &self.projektdatei(),
@@ -415,11 +426,11 @@ impl Projektspeicher {
                 return Err(Fehler::SampleNichtAbgelegt(s.datei.clone()));
             }
         }
-        for (spur, plugin, z) in projekt.zustaende() {
+        for (kanal, plugin, z) in projekt.zustaende() {
             if !self.lager.hat(z) {
                 return Err(Fehler::ZustandNichtAbgelegt(format!(
                     "{} auf {}",
-                    plugin.name, spur.name
+                    plugin.name, kanal
                 )));
             }
         }
@@ -433,12 +444,15 @@ impl Projektspeicher {
         self.speichern_mit_notiz(projekt, name, None)
     }
 
-    fn speichern_mit_notiz(
+    /// Wie [`speichern`](Self::speichern), mit einer automatischen Notiz an der neuen
+    /// Version („automatisch gesichert …“).
+    pub fn speichern_mit_notiz(
         &self,
         projekt: &Projekt,
         name: Option<&str>,
         notiz: Option<String>,
     ) -> Ergebnis<Speicherergebnis> {
+        let _recht = self.schreibrecht()?;
         self.verweise_pruefen(projekt)?;
         let json = projekt.als_json();
         let inhalt = Inhalt::von_bytes(json.as_bytes());
@@ -447,7 +461,10 @@ impl Projektspeicher {
 
         if let Some(spitze) = liste.aktive().spitze {
             let mut letzte = self.version(spitze)?;
-            if letzte.projekt == inhalt {
+            // Gleich ist auch ein älteres Format mit demselben Inhalt (nach dem Anheben).
+            let gleich = letzte.projekt == inhalt
+                || self.projekt_laden(&letzte.projekt).is_ok_and(|p| p == *projekt);
+            if gleich {
                 self.arbeitsstand_schreiben(projekt)?;
                 if let (Some(n), None) = (name, &letzte.name) {
                     letzte.name = Some(n.to_string());
@@ -499,7 +516,7 @@ impl Projektspeicher {
         let liste = self.varianten_laden()?;
         let offen = match liste.aktive().spitze {
             Some(n) => self.version(n)?.projekt != Inhalt::von_bytes(stand.als_json().as_bytes()),
-            None => !stand.spuren.is_empty(),
+            None => stand != Projekt::neu(&stand.titel, stand.tempo),
         };
         if !offen {
             return Ok(None);
@@ -559,6 +576,7 @@ impl Projektspeicher {
     /// **Neue Variante** ab Version `von` (Standard: neueste Version der aktiven Variante).
     /// Die neue Variante wird gleich aktiv.
     pub fn variante_anlegen(&self, name: &str, von: Option<u32>) -> Ergebnis<Projekt> {
+        let _recht = self.schreibrecht()?;
         let name = name.trim();
         if name.is_empty() || name.contains(['/', '\n']) {
             return Err(Fehler::VariantenameUngueltig(name.into()));
@@ -592,6 +610,7 @@ impl Projektspeicher {
 
     /// **Zur Variante wechseln.** Der aktuelle Stand wird zum neuesten Stand dieser Variante.
     pub fn variante_wechseln(&self, name: &str) -> Ergebnis<Projekt> {
+        let _recht = self.schreibrecht()?;
         let mut liste = self.varianten_laden()?;
         let ziel = liste
             .varianten

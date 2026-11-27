@@ -1,27 +1,88 @@
-//! PLATZHALTER (C1) – wird durch Paket C2/D ersetzt
+//! Sitzung: das geöffnete Projekt für die Oberfläche (Paket D, benutzt von C1).
 //!
-//! Sitzung nach dem Vertrag in docs/m1-plan.md, nur im Speicher: „Speichern“ zählt
-//! Versionen hoch und hält Schnappschüsse, Samples bleiben an ihrem Ort auf der Platte.
-use osynth_modell::{Inhalt, Projekt, SampleVerweis, StretchModus};
-use std::collections::HashMap;
+//! Die Oberfläche ändert [`Sitzung::projekt`] direkt. Die Sitzung kümmert sich um alles, was
+//! auf die Platte geht: Versionen (`projektstand`), Samples und Plugin-Zustände im Projekt,
+//! Autosicherung gegen Abstürze und die Sperre gegen ein zweites Programm.
+//!
+//! ## Autosicherung
+//! [`Sitzung::autosichern_wenn_faellig`] (aus der Hauptschleife aufrufen) schreibt den
+//! Arbeitsstand alle [`AUTOSICHERUNG_ABSTAND`] nach `projekt.json`, **ohne** eine Version
+//! anzulegen. Beim nächsten Öffnen ist der Unterschied zur letzten Version dann ein Hinweis
+//! auf einen Absturz (oder Bearbeiten von Hand): [`Sitzung::wiederherstellbar`] bietet ihn
+//! an, [`Sitzung::autosicherung_uebernehmen`] holt ihn, [`Sitzung::autosicherung_verwerfen`]
+//! wirft ihn weg. Entscheidet die Oberfläche nicht und speichert einfach, wird der
+//! automatisch gesicherte Stand vorher als eigene Version abgelegt – verloren geht nichts.
+//!
+//! Beim Schließen ohne Speichern („Nicht sichern“) ruft die Oberfläche
+//! [`Sitzung::aenderungen_verwerfen`] auf, sonst gilt der letzte Arbeitsstand beim nächsten
+//! Öffnen als wiederherstellbar.
+//!
+//! ## Sperre
+//! Die Sitzung hält die Sperre des Projekts (`verlauf/sperre`) vom Öffnen bis zum Ende.
+//! Ein zweites OSYNTH oder `projektstand speichern` bekommt solange eine klare Meldung.
+
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Local};
+use osynth_modell::{AudioClip, Inhalt, Projekt, SampleVerweis, StretchModus};
+use projektstand::text::zeit_relativ;
+use projektstand::{Projektspeicher, Speicherergebnis, Version, vergleiche};
+
+/// Wie oft [`Sitzung::autosichern_wenn_faellig`] den Arbeitsstand schreibt.
+pub const AUTOSICHERUNG_ABSTAND: Duration = Duration::from_secs(30);
+
+/// Programmname in der Sperre (erscheint in „Das Projekt ist gerade in „OSYNTH“ geöffnet“).
+const PROGRAMM: &str = "OSYNTH";
+
+/// Standardtempo neuer Projekte.
+const TEMPO_NEU: f64 = 120.0;
 
 pub struct Sitzung {
     pub projekt: Projekt,
-    ordner: PathBuf,
-    versionen: Vec<(VersionInfo, Projekt)>,
-    samples: Arc<Mutex<HashMap<Inhalt, PathBuf>>>,
-    zustaende: Arc<Mutex<HashMap<Inhalt, Vec<u8>>>>,
+    speicher: Projektspeicher,
+    /// Stand der letzten Version der aktiven Variante (bzw. der Anfangsstand, solange es
+    /// keine Version gibt). Vergleichsbasis für `ungespeichert` und `aenderungen`.
+    basis: Projekt,
+    /// Was gerade in `projekt.json` steht (spart Schreiben ohne Änderung).
+    auf_platte: Projekt,
+    letzte_autosicherung: Instant,
+    /// Unterschied zwischen `projekt.json` und der letzten Version beim Öffnen
+    ausstehend: Option<Ausstehend>,
+    /// Zeitleiste der aktiven Variante (ohne Datei-Zugriff bei jedem Bild)
+    verlauf: Mutex<Option<Vec<VersionInfoRoh>>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct VersionInfo {
     pub nummer: u32,
     pub name: Option<String>,
+    /// „heute 21:14“, „gestern 18:02“, „23.11. 10:00“, „23.11.2025 10:00“
     pub zeit: String,
+    /// „Tempo 120 → 128 · Spur ‚Bass‘ neu · 3 weitere“ bzw. die Notiz
+    /// („wiederhergestellt aus Version 3“)
     pub zusammenfassung: String,
     pub variante: String,
+}
+
+#[derive(Clone, Debug)]
+struct VersionInfoRoh {
+    version: Version,
+    zusammenfassung: String,
+}
+
+impl VersionInfoRoh {
+    fn info(&self) -> VersionInfo {
+        VersionInfo {
+            nummer: self.version.nummer,
+            name: self.version.name.clone(),
+            zeit: zeit_relativ(&self.version.zeit, Local::now().date_naive()),
+            zusammenfassung: self.zusammenfassung.clone(),
+            variante: self.version.variante.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,156 +91,1052 @@ pub struct ImportInfo {
     pub dauer_s: f64,
     pub abtastrate: u32,
     pub kanaele: u16,
+    /// Originaltempo, aus dem Dateinamen („Drums_128bpm.wav“) oder aus der Länge bei ganzen
+    /// Takten (4/4, 70–180 BPM)
     pub tempo_vorschlag: Option<f64>,
+    /// Rhythmisch für perkussives Material, sonst Tonal (`osynth_stretch::modus_vorschlag`)
     pub modus_vorschlag: StretchModus,
 }
 
-fn jetzt() -> String {
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    format!("heute {:02}:{:02}", (t / 3600) % 24, (t / 60) % 60)
-}
-
-impl Sitzung {
-    pub fn neu(ordner: &Path, titel: &str) -> Result<Sitzung, String> {
-        Ok(Sitzung {
-            projekt: Projekt::neu(titel, 120.0),
-            ordner: ordner.to_path_buf(),
-            versionen: Vec::new(),
-            samples: Arc::new(Mutex::new(HashMap::new())),
-            zustaende: Arc::new(Mutex::new(HashMap::new())),
-        })
-    }
-
-    pub fn oeffnen(ordner: &Path) -> Result<Sitzung, String> {
-        Err(format!("{}: Öffnen kann der Platzhalter nicht", ordner.display()))
-    }
-
-    pub fn ordner(&self) -> &Path {
-        &self.ordner
-    }
-
-    pub fn speichern(&mut self, name: Option<&str>) -> Result<Option<u32>, String> {
-        if !self.ungespeichert() && name.is_none() {
-            return Ok(None);
-        }
-        let nummer = self.versionen.last().map(|v| v.0.nummer + 1).unwrap_or(1);
-        let aenderungen = self.aenderungen();
-        let info = VersionInfo {
-            nummer,
-            name: name.map(str::to_string),
-            zeit: jetzt(),
-            zusammenfassung: if aenderungen.is_empty() { "Erste Version".into() } else { aenderungen.join(", ") },
-            variante: "Original".into(),
-        };
-        self.versionen.push((info, self.projekt.clone()));
-        Ok(Some(nummer))
-    }
-
-    pub fn ungespeichert(&self) -> bool {
-        self.versionen.last().map(|v| v.1 != self.projekt).unwrap_or(true)
-    }
-
-    pub fn aktuelle_version(&self) -> Option<VersionInfo> {
-        self.versionen.last().map(|v| v.0.clone())
-    }
-
-    pub fn versionen(&self) -> Vec<VersionInfo> {
-        self.versionen.iter().rev().map(|v| v.0.clone()).collect()
-    }
-
-    pub fn aenderungen(&self) -> Vec<String> {
-        let Some((_, alt)) = self.versionen.last() else { return Vec::new() };
-        let p = &self.projekt;
-        let mut a = Vec::new();
-        if alt.tempo != p.tempo {
-            a.push(format!("Tempo {} statt {}", p.tempo, alt.tempo));
-        }
-        if alt.spuren.len() != p.spuren.len() {
-            a.push(format!("{} Spuren statt {}", p.spuren.len(), alt.spuren.len()));
-        }
-        let clips = |q: &Projekt| q.spuren.iter().map(|s| s.clips.len()).sum::<usize>();
-        if clips(alt) != clips(p) {
-            a.push(format!("{} Clips statt {}", clips(p), clips(alt)));
-        }
-        if a.is_empty() && alt != p {
-            a.push("Arrangement geändert".into());
-        }
+impl ImportInfo {
+    /// Audioclip mit den Vorschlägen (Originaltempo, Stretch-Modus).
+    pub fn audioclip(&self) -> AudioClip {
+        let mut a = AudioClip::neu(self.sample.clone());
+        a.quell_tempo = self.tempo_vorschlag;
+        a.modus = self.modus_vorschlag;
         a
     }
 
+    /// Länge im Arrangement in Schlägen beim Projekttempo (folgt der Clip dem Tempo, gilt
+    /// das Originaltempo).
+    pub fn laenge_schlaege(&self, projekt_tempo: f64) -> f64 {
+        self.dauer_s * self.tempo_vorschlag.unwrap_or(projekt_tempo) / 60.0
+    }
+}
+
+/// Ein automatisch gesicherter Stand, der neuer ist als die letzte Version.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wiederherstellbar {
+    /// Wann zuletzt automatisch gesichert wurde („heute 21:14“)
+    pub zeit: String,
+    /// Was er gegenüber der letzten Version enthält
+    pub aenderungen: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct Ausstehend {
+    projekt: Projekt,
+    info: Wiederherstellbar,
+}
+
+/// „Tempo 120 → 128 · Spur ‚Bass‘ neu · 3 weitere“
+fn zusammenfassen(vorher: &Projekt, jetzt: &Projekt) -> String {
+    let a: Vec<String> = vergleiche(vorher, jetzt).iter().map(|x| x.to_string()).collect();
+    match a.len() {
+        0 => "Keine Änderungen".into(),
+        1 | 2 => a.join(" · "),
+        n => format!("{} · {} · {} weitere", a[0], a[1], n - 2),
+    }
+}
+
+fn fehler(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+impl Sitzung {
+    /// Neues Projekt im (neuen oder leeren) Ordner `ordner`. Noch keine Version.
+    pub fn neu(ordner: &Path, titel: &str) -> Result<Sitzung, String> {
+        let titel = titel.trim();
+        let titel = if titel.is_empty() { "Neues Projekt" } else { titel };
+        let projekt = Projekt::neu(titel, TEMPO_NEU);
+        let speicher = Projektspeicher::anlegen(ordner, &projekt).map_err(fehler)?;
+        speicher.sperren(PROGRAMM).map_err(fehler)?;
+        Ok(Sitzung::mit(speicher, projekt.clone(), projekt, None))
+    }
+
+    /// Öffnet ein Projekt (auch im alten Format 1). Der Stand ist die letzte Version der
+    /// aktiven Variante; ein neuerer, automatisch gesicherter Stand steht in
+    /// [`wiederherstellbar`](Self::wiederherstellbar).
+    pub fn oeffnen(ordner: &Path) -> Result<Sitzung, String> {
+        let speicher = Projektspeicher::oeffnen(ordner).map_err(fehler)?;
+        speicher.sperren(PROGRAMM).map_err(fehler)?;
+        let arbeitsstand = speicher.arbeitsstand().map_err(fehler)?;
+        let letzte = speicher.letzte_version().map_err(fehler)?;
+        let basis = match &letzte {
+            Some(v) => speicher.version_laden(v.nummer).map_err(fehler)?,
+            None => arbeitsstand.clone(),
+        };
+        let ausstehend = (letzte.is_some() && arbeitsstand != basis).then(|| {
+            let zeit = std::fs::metadata(speicher.projektdatei())
+                .and_then(|m| m.modified())
+                .map(|t| zeit_relativ(&DateTime::<Local>::from(t).fixed_offset(), Local::now().date_naive()))
+                .unwrap_or_default();
+            let aenderungen = vergleiche(&basis, &arbeitsstand).iter().map(|a| a.to_string()).collect();
+            Ausstehend { projekt: arbeitsstand.clone(), info: Wiederherstellbar { zeit, aenderungen } }
+        });
+        let mut s = Sitzung::mit(speicher, basis.clone(), basis, ausstehend);
+        s.auf_platte = arbeitsstand;
+        Ok(s)
+    }
+
+    fn mit(speicher: Projektspeicher, projekt: Projekt, basis: Projekt, ausstehend: Option<Ausstehend>) -> Sitzung {
+        Sitzung {
+            auf_platte: projekt.clone(),
+            projekt,
+            speicher,
+            basis,
+            letzte_autosicherung: Instant::now(),
+            ausstehend,
+            verlauf: Mutex::new(None),
+        }
+    }
+
+    pub fn ordner(&self) -> &Path {
+        self.speicher.ordner()
+    }
+
+    /// Für Werkzeuge, die mehr brauchen (Varianten, Prüfung, Sicherung).
+    pub fn speicher(&self) -> &Projektspeicher {
+        &self.speicher
+    }
+
+    // ------------------------------------------------------------ Versionen
+
+    /// Version anlegen. `Ok(None)` = nichts geändert, keine Version. Mit `name` und ohne
+    /// Änderung bekommt die letzte Version den Namen (`Ok(Some(n))` mit ihrer Nummer).
+    pub fn speichern(&mut self, name: Option<&str>) -> Result<Option<u32>, String> {
+        self.ausstehendes_sichern()?;
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        if name.is_none() && !self.ungespeichert() {
+            return Ok(None);
+        }
+        let ergebnis = self.speicher.speichern(&self.projekt, name).map_err(fehler)?;
+        self.nach_schreiben();
+        Ok(match ergebnis {
+            Speicherergebnis::NeueVersion(n) | Speicherergebnis::Benannt(n) => Some(n),
+            Speicherergebnis::Unveraendert(_) => None,
+        })
+    }
+
+    pub fn ungespeichert(&self) -> bool {
+        self.projekt != self.basis
+    }
+
+    pub fn aktuelle_version(&self) -> Option<VersionInfo> {
+        self.mit_verlauf(|v| v.first().map(VersionInfoRoh::info))
+    }
+
+    /// Zeitleiste der aktiven Variante, neueste zuerst.
+    pub fn versionen(&self) -> Vec<VersionInfo> {
+        self.mit_verlauf(|v| v.iter().map(VersionInfoRoh::info).collect())
+    }
+
+    /// Klartext seit der letzten Version („Tempo 120 → 128“ …).
+    pub fn aenderungen(&self) -> Vec<String> {
+        vergleiche(&self.basis, &self.projekt).iter().map(|a| a.to_string()).collect()
+    }
+
+    /// Stand von Version `nummer` wird zur neuesten Version. Ungespeicherte Änderungen
+    /// werden vorher automatisch als eigene Version gesichert.
     pub fn wiederherstellen(&mut self, nummer: u32) -> Result<(), String> {
-        let p = self.versionen.iter().find(|v| v.0.nummer == nummer).map(|v| v.1.clone()).ok_or("Version fehlt")?;
-        self.projekt = p;
-        self.speichern(Some(&format!("v{nummer} wiederhergestellt")))?;
+        self.ausstehendes_sichern()?;
+        self.speicher.version(nummer).map_err(fehler)?;
+        // projekt.json = aktueller Stand, damit projektstand ihn vorher sichert
+        self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
+        self.speicher.wiederherstellen(nummer).map_err(fehler)?;
+        self.projekt = self.speicher.arbeitsstand().map_err(fehler)?;
+        self.nach_schreiben();
         Ok(())
     }
 
-    pub fn sample_importieren(&mut self, datei: &Path) -> Result<ImportInfo, String> {
-        let bytes = std::fs::read(datei).map_err(|e| format!("{}: {e}", datei.display()))?;
-        let inhalt = Inhalt::von_bytes(&bytes);
-        // WAV direkt, andere Formate über die Wellenform-Übersicht (symphonia)
-        let (dauer_s, abtastrate, kanaele) = match hound::WavReader::new(std::io::Cursor::new(&bytes)) {
-            Ok(r) => (r.duration() as f64 / r.spec().sample_rate as f64, r.spec().sample_rate, r.spec().channels),
-            Err(_) => {
-                let u = crate::wellenform::berechnen(datei)?;
-                (u.dauer_s(), u.abtastrate, 2)
-            }
+    /// Verwirft alles seit der letzten Version (Schließen mit „Nicht sichern“).
+    pub fn aenderungen_verwerfen(&mut self) -> Result<(), String> {
+        self.projekt = self.basis.clone();
+        self.ausstehend = None;
+        self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
+        self.auf_platte = self.projekt.clone();
+        Ok(())
+    }
+
+    fn nach_schreiben(&mut self) {
+        self.basis = self.projekt.clone();
+        self.auf_platte = self.projekt.clone();
+        self.letzte_autosicherung = Instant::now();
+        self.verlauf_auffrischen();
+    }
+
+    fn mit_verlauf<T>(&self, f: impl FnOnce(&[VersionInfoRoh]) -> T) -> T {
+        let mut cache = self.verlauf.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.is_none() {
+            *cache = Some(self.verlauf_laden());
+        }
+        f(cache.as_deref().unwrap_or(&[]))
+    }
+
+    fn verlauf_laden(&self) -> Vec<VersionInfoRoh> {
+        let Ok(variante) = self.speicher.aktive_variante() else { return Vec::new() };
+        let Ok(zeitleiste) = self.speicher.zeitleiste(&variante.name) else { return Vec::new() };
+        // Jeden Projektstand nur einmal laden (Version n und ihr Vorgänger teilen sich einen).
+        let mut geladen: std::collections::HashMap<u32, Option<Projekt>> = Default::default();
+        let mut laden = |n: u32| -> Option<Projekt> {
+            geladen.entry(n).or_insert_with(|| self.speicher.version_laden(n).ok()).clone()
         };
-        let name = datei.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        self.samples.lock().unwrap().insert(inhalt.clone(), datei.to_path_buf());
-        let klein = name.to_lowercase();
-        let rhythmisch = ["kick", "clap", "snare", "hat", "drum", "perc", "loop", "beat"].iter().any(|w| klein.contains(w));
-        let tempo_vorschlag = klein
-            .split(|c: char| !c.is_ascii_digit())
-            .filter_map(|t| t.parse::<f64>().ok())
-            .find(|t| (60.0..=200.0).contains(t));
+        zeitleiste
+            .into_iter()
+            .map(|version| {
+                let zusammenfassung = match (&version.notiz, version.vorgaenger) {
+                    (Some(n), _) => n.clone(),
+                    (None, None) => "Erste Version".into(),
+                    (None, Some(v)) => match (laden(v), laden(version.nummer)) {
+                        (Some(vorher), Some(jetzt)) => zusammenfassen(&vorher, &jetzt),
+                        _ => "nicht lesbar".into(),
+                    },
+                };
+                VersionInfoRoh { version, zusammenfassung }
+            })
+            .collect()
+    }
+
+    /// Verlauf neu einlesen, z. B. nachdem ein Werkzeug über [`speicher`](Self::speicher)
+    /// Varianten gewechselt hat. Speichern und Wiederherstellen tun das selbst.
+    pub fn verlauf_auffrischen(&self) {
+        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    // ------------------------------------------------------------ Autosicherung
+
+    /// Schreibt den Arbeitsstand, falls er sich seit dem letzten Schreiben geändert hat.
+    /// Legt keine Version an. Solange ein wiederherstellbarer Stand aussteht, wird er nicht
+    /// überschrieben (`Ok(false)`).
+    pub fn autosichern(&mut self) -> Result<bool, String> {
+        self.letzte_autosicherung = Instant::now();
+        if self.ausstehend.is_some() || self.projekt == self.auf_platte {
+            return Ok(false);
+        }
+        self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
+        self.auf_platte = self.projekt.clone();
+        Ok(true)
+    }
+
+    /// [`autosichern`](Self::autosichern), höchstens alle [`AUTOSICHERUNG_ABSTAND`].
+    /// Billig genug für jedes Bild.
+    pub fn autosichern_wenn_faellig(&mut self) -> Result<bool, String> {
+        if self.letzte_autosicherung.elapsed() < AUTOSICHERUNG_ABSTAND {
+            return Ok(false);
+        }
+        self.autosichern()
+    }
+
+    /// Ein automatisch gesicherter Stand, der neuer ist als die letzte Version (meist nach
+    /// einem Absturz). Die Oberfläche fragt: „Ungesicherte Änderungen von heute 21:14
+    /// wiederherstellen?“
+    pub fn wiederherstellbar(&self) -> Option<Wiederherstellbar> {
+        self.ausstehend.as_ref().map(|a| a.info.clone())
+    }
+
+    /// Holt den automatisch gesicherten Stand in die Sitzung (danach: ungespeichert).
+    pub fn autosicherung_uebernehmen(&mut self) {
+        if let Some(a) = self.ausstehend.take() {
+            self.projekt = a.projekt;
+            self.auf_platte = self.projekt.clone();
+        }
+    }
+
+    /// Wirft den automatisch gesicherten Stand weg.
+    pub fn autosicherung_verwerfen(&mut self) -> Result<(), String> {
+        if self.ausstehend.take().is_some() {
+            self.speicher.arbeitsstand_schreiben(&self.projekt).map_err(fehler)?;
+            self.auf_platte = self.projekt.clone();
+        }
+        Ok(())
+    }
+
+    /// Nicht entschiedener automatisch gesicherter Stand → als eigene Version ablegen,
+    /// bevor etwas Neues gespeichert wird.
+    fn ausstehendes_sichern(&mut self) -> Result<(), String> {
+        let Some(a) = self.ausstehend.take() else { return Ok(()) };
+        self.speicher
+            .speichern_mit_notiz(&a.projekt, None, Some(format!("automatisch gesichert ({})", a.info.zeit)))
+            .map_err(fehler)?;
+        *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ Samples
+
+    /// Kopiert ein Sample ins Projekt (nach Inhalt, gleiche Datei belegt einmal Platz) und
+    /// liest Dauer, Abtastrate und Kanäle (WAV, FLAC, AIFF, MP3, OGG Vorbis). Fügt keinen
+    /// Clip ein; dafür gibt es [`ImportInfo::audioclip`].
+    pub fn sample_importieren(&mut self, datei: &Path) -> Result<ImportInfo, String> {
+        let gelesen = audio::lesen(datei)?;
+        let sample = self.speicher.sample_uebernehmen(datei).map_err(fehler)?;
+        let dateiname = datei.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let tempo_vorschlag = tempo::vorschlag(&dateiname, gelesen.dauer_s());
+        let modus_vorschlag = osynth_stretch::modus_vorschlag(&gelesen.anfang, gelesen.abtastrate);
         Ok(ImportInfo {
-            sample: SampleVerweis { datei: name, inhalt, bytes: bytes.len() as u64 },
-            dauer_s,
-            abtastrate,
-            kanaele,
+            sample,
+            dauer_s: gelesen.dauer_s(),
+            abtastrate: gelesen.abtastrate,
+            kanaele: gelesen.kanaele,
             tempo_vorschlag,
-            modus_vorschlag: if rhythmisch { StretchModus::Rhythmisch } else { StretchModus::Tonal },
+            modus_vorschlag,
         })
     }
 
     pub fn sample_pfad(&self, s: &SampleVerweis) -> PathBuf {
-        self.samples.lock().unwrap().get(&s.inhalt).cloned().unwrap_or_else(|| self.ordner.join(&s.datei))
+        self.speicher.sample_pfad(s)
     }
 
+    /// Für die Engine: löst Sample-Verweise zu Dateien im Projekt auf.
     pub fn sample_quelle(&self) -> Box<dyn osynth_engine::SampleQuelle> {
-        Box::new(Quelle { samples: self.samples.clone(), zustaende: self.zustaende.clone(), ordner: self.ordner.clone() })
+        let lager = self.speicher.lager().clone();
+        Box::new(move |s: &SampleVerweis| lager.pfad(&s.inhalt))
     }
 
+    // ------------------------------------------------------------ Plugin-Zustände
+
+    /// Legt den Zustand eines Plugins im Projekt ab und trägt ihn beim Plugin ein.
+    /// `plugin_id` ist die ID der Instanz (`Plugin::id`, „plugin-3f9a…“), nicht die CLAP-
+    /// oder VST3-Klassen-ID.
     pub fn zustand_ablegen(&mut self, plugin_id: &str, bytes: &[u8]) -> Result<(), String> {
-        let inhalt = Inhalt::von_bytes(bytes);
-        self.zustaende.lock().unwrap().insert(inhalt.clone(), bytes.to_vec());
-        for k in self.projekt.spuren.iter_mut().map(|s| &mut s.kanal).chain(self.projekt.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut self.projekt.master)) {
-            for g in &mut k.geraete {
-                if g.id == plugin_id {
-                    g.zustand = Some(inhalt.clone());
-                }
-            }
-        }
+        let p = &mut self.projekt;
+        let plugin = p
+            .spuren
+            .iter_mut()
+            .map(|s| &mut s.kanal)
+            .chain(p.busse.iter_mut().map(|b| &mut b.kanal))
+            .chain(std::iter::once(&mut p.master))
+            .flat_map(|k| k.geraete.iter_mut())
+            .find(|g| g.id == plugin_id)
+            .ok_or_else(|| format!("Ein Plugin ‚{plugin_id}‘ gibt es in diesem Projekt nicht"))?;
+        let inhalt = self.speicher.zustand_ablegen(bytes).map_err(fehler)?;
+        plugin.zustand = Some(inhalt);
         Ok(())
     }
 
     pub fn zustand_laden(&self, inhalt: &Inhalt) -> Result<Vec<u8>, String> {
-        self.zustaende.lock().unwrap().get(inhalt).cloned().ok_or_else(|| "Zustand fehlt".into())
+        self.speicher.zustand_laden(inhalt).map_err(fehler)
     }
 }
 
-struct Quelle {
-    samples: Arc<Mutex<HashMap<Inhalt, PathBuf>>>,
-    zustaende: Arc<Mutex<HashMap<Inhalt, Vec<u8>>>>,
-    ordner: PathBuf,
+impl Drop for Sitzung {
+    fn drop(&mut self) {
+        self.speicher.freigeben();
+    }
 }
 
-impl osynth_engine::SampleQuelle for Quelle {
-    fn pfad(&self, s: &SampleVerweis) -> PathBuf {
-        self.samples.lock().unwrap().get(&s.inhalt).cloned().unwrap_or_else(|| self.ordner.join(&s.datei))
+// ---------------------------------------------------------------------------
+// Ordner
+// ---------------------------------------------------------------------------
+
+/// Wo neue Projekte hinkommen: `~/Musik/OSYNTH`, oder `~/Music/OSYNTH`, wenn es nur `~/Music`
+/// gibt (sonst der XDG-Musikordner, sonst `~/Musik`).
+pub fn standard_ordner() -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let xdg = std::fs::read_to_string(home.join(".config/user-dirs.dirs")).ok();
+    standard_ordner_in(&home, xdg.as_deref())
+}
+
+/// [`standard_ordner`] für ein bestimmtes Home und den Inhalt von `user-dirs.dirs`.
+pub fn standard_ordner_in(home: &Path, user_dirs: Option<&str>) -> PathBuf {
+    for name in ["Musik", "Music"] {
+        if home.join(name).is_dir() {
+            return home.join(name).join("OSYNTH");
+        }
     }
-    fn zustand(&self, inhalt: &Inhalt) -> Option<Vec<u8>> {
-        self.zustaende.lock().unwrap().get(inhalt).cloned()
+    let xdg = user_dirs.and_then(|t| {
+        t.lines().find_map(|z| {
+            let wert = z.trim().strip_prefix("XDG_MUSIC_DIR=")?.trim_matches('"');
+            let pfad = wert.replace("$HOME", &home.to_string_lossy());
+            (pfad != home.to_string_lossy()).then(|| PathBuf::from(pfad))
+        })
+    });
+    xdg.unwrap_or_else(|| home.join("Musik")).join("OSYNTH")
+}
+
+/// Freier Ordner für ein neues Projekt: `<standard_ordner>/<Titel>`, bei Bedarf
+/// „Titel 2“, „Titel 3“ … Zeichen, die in Dateinamen stören, werden ersetzt.
+pub fn neuer_projektordner(titel: &str) -> PathBuf {
+    neuer_projektordner_in(&standard_ordner(), titel)
+}
+
+pub fn neuer_projektordner_in(wurzel: &Path, titel: &str) -> PathBuf {
+    let sauber: String = titel
+        .trim()
+        .chars()
+        .map(|c| if c == '/' || c == '\0' || c.is_control() { '-' } else { c })
+        .collect();
+    let sauber = sauber.trim_start_matches('.').trim();
+    let name = if sauber.is_empty() { "Neues Projekt" } else { sauber };
+    let frei = |p: &Path| !p.exists() || std::fs::read_dir(p).map(|mut d| d.next().is_none()).unwrap_or(false);
+    let erster = wurzel.join(name);
+    if frei(&erster) {
+        return erster;
+    }
+    (2..)
+        .map(|n| wurzel.join(format!("{name} {n}")))
+        .find(|p| frei(p))
+        .expect("irgendwann ist ein Name frei")
+}
+
+// ---------------------------------------------------------------------------
+// Zuletzt geöffnet (Projektmenü)
+// ---------------------------------------------------------------------------
+
+const ZULETZT_MAX: usize = 12;
+
+fn zuletzt_datei() -> PathBuf {
+    let basis = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    basis.join("osynth").join("zuletzt.json")
+}
+
+/// Zuletzt geöffnete Projekte, neuestes zuerst, nur solche, die es noch gibt.
+pub fn zuletzt() -> Vec<PathBuf> {
+    zuletzt_in(&zuletzt_datei())
+}
+
+/// Merkt sich ein Projekt für „Zuletzt“ (nach Neu/Öffnen aufrufen).
+pub fn zuletzt_merken(ordner: &Path) -> Result<(), String> {
+    zuletzt_merken_in(&zuletzt_datei(), ordner)
+}
+
+pub fn zuletzt_in(datei: &Path) -> Vec<PathBuf> {
+    let liste: Vec<PathBuf> = std::fs::read(datei)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    liste.into_iter().filter(|p| p.join("verlauf").is_dir()).collect()
+}
+
+pub fn zuletzt_merken_in(datei: &Path, ordner: &Path) -> Result<(), String> {
+    let ordner = std::fs::canonicalize(ordner).unwrap_or_else(|_| ordner.to_path_buf());
+    let mut liste = zuletzt_in(datei);
+    liste.retain(|p| *p != ordner);
+    liste.insert(0, ordner);
+    liste.truncate(ZULETZT_MAX);
+    if let Some(o) = datei.parent() {
+        std::fs::create_dir_all(o).map_err(fehler)?;
+    }
+    let tmp = datei.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&liste).map_err(fehler)?).map_err(fehler)?;
+    std::fs::rename(&tmp, datei).map_err(fehler)
+}
+
+// ---------------------------------------------------------------------------
+// Tempo-Vorschlag
+// ---------------------------------------------------------------------------
+
+/// Tempo-Vorschlag beim Import.
+///
+/// 1. **„bpm“ im Namen**: Zahl direkt davor oder danach („Drums_128bpm“, „loop 120 BPM“,
+///    „BPM-92“, „87,5bpm“), 40–300 BPM. Gilt immer.
+/// 2. **Freistehende Zahl** („Loop_90_Am“, „Beat 124“): genau eine Zahl 60–200 zwischen
+///    Trennzeichen. Gilt nur, wenn das Sample mindestens einen Takt (4/4) lang ist und
+///    ungefähr auf ganze Schläge aufgeht (±5 %) – sonst ist die Zahl eher eine Nummer.
+/// 3. **Aus der Länge**: ganze Takte (1, 2, 4, 8, 16, 32 in 4/4) bei einem ganzzahligen
+///    Tempo von 70–180 BPM (±0,005 BPM – exportierte Loops treffen das auf ein Frame
+///    genau, zufällige Längen fast nie). Mehrere Treffer: das Tempo, das 120 am nächsten
+///    liegt, bei Gleichstand das langsamere.
+pub mod tempo {
+    pub fn vorschlag(dateiname: &str, dauer_s: f64) -> Option<f64> {
+        if let Some(t) = aus_bpm(dateiname) {
+            return Some(t);
+        }
+        if let Some(t) = freistehend(dateiname)
+            && passt_zur_laenge(t, dauer_s)
+        {
+            return Some(t);
+        }
+        aus_laenge(dauer_s)
+    }
+
+    fn zahl_vor(text: &[char], ende: usize) -> Option<f64> {
+        let mut i = ende;
+        while i > 0 && matches!(text[i - 1], ' ' | '_' | '-' | '.') {
+            i -= 1;
+        }
+        let bis = i;
+        while i > 0 && (text[i - 1].is_ascii_digit() || matches!(text[i - 1], ',' | '.')) {
+            i -= 1;
+        }
+        while i < bis && !text[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == bis || (i > 0 && text[i - 1].is_alphabetic()) {
+            return None;
+        }
+        text[i..bis].iter().collect::<String>().replace(',', ".").trim_matches('.').parse().ok()
+    }
+
+    fn zahl_nach(text: &[char], start: usize) -> Option<f64> {
+        let mut i = start;
+        while i < text.len() && matches!(text[i], ' ' | '_' | '-' | '.' | ':' | '=') {
+            i += 1;
+        }
+        let von = i;
+        while i < text.len() && (text[i].is_ascii_digit() || matches!(text[i], ',' | '.')) {
+            i += 1;
+        }
+        if i == von || (i < text.len() && text[i].is_alphabetic()) {
+            return None;
+        }
+        text[von..i].iter().collect::<String>().replace(',', ".").trim_matches('.').parse().ok()
+    }
+
+    pub fn aus_bpm(name: &str) -> Option<f64> {
+        let klein: Vec<char> = name.to_lowercase().chars().collect();
+        let mut i = 0;
+        while i + 3 <= klein.len() {
+            if klein[i..i + 3] == ['b', 'p', 'm'] {
+                let t = zahl_vor(&klein, i).or_else(|| zahl_nach(&klein, i + 3));
+                if let Some(t) = t.filter(|t| (40.0..=300.0).contains(t)) {
+                    return Some(t);
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    pub fn freistehend(name: &str) -> Option<f64> {
+        let kandidaten: Vec<f64> = name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))
+            .filter_map(|t| t.parse::<f64>().ok())
+            .filter(|t| (60.0..=200.0).contains(t))
+            .collect();
+        (kandidaten.len() == 1).then(|| kandidaten[0])
+    }
+
+    fn passt_zur_laenge(tempo: f64, dauer_s: f64) -> bool {
+        let schlaege = dauer_s * tempo / 60.0;
+        schlaege >= 4.0 - 0.2 && (schlaege - schlaege.round()).abs() <= 0.05
+    }
+
+    pub fn aus_laenge(dauer_s: f64) -> Option<f64> {
+        if !(dauer_s.is_finite() && dauer_s > 0.0) {
+            return None;
+        }
+        let mut treffer: Vec<f64> = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0]
+            .iter()
+            .map(|takte| takte * 4.0 * 60.0 / dauer_s)
+            .filter(|t| (70.0..=180.0).contains(t) && (t - t.round()).abs() <= 0.005)
+            .map(f64::round)
+            .collect();
+        treffer.sort_by(|a, b| (a - 120.0).abs().total_cmp(&(b - 120.0).abs()).then(a.total_cmp(b)));
+        treffer.first().copied()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Audio lesen (symphonia)
+// ---------------------------------------------------------------------------
+
+mod audio {
+    use super::*;
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    /// Für den Modus-Vorschlag reichen die ersten Sekunden.
+    const ANALYSE_S: f64 = 30.0;
+
+    pub struct Gelesen {
+        pub abtastrate: u32,
+        pub kanaele: u16,
+        pub frames: u64,
+        /// höchstens die ersten 30 s, Stereo (Mono verdoppelt)
+        pub anfang: osynth_stretch::Stereo,
+    }
+
+    impl Gelesen {
+        pub fn dauer_s(&self) -> f64 {
+            self.frames as f64 / self.abtastrate.max(1) as f64
+        }
+    }
+
+    /// `numSampleFrames` aus dem COMM-Block einer AIFF/AIFC-Datei.
+    pub fn aiff_frames(datei: &Path) -> Option<u64> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = File::open(datei).ok()?;
+        let mut kopf = [0u8; 12];
+        f.read_exact(&mut kopf).ok()?;
+        if &kopf[0..4] != b"FORM" || !(&kopf[8..12] == b"AIFF" || &kopf[8..12] == b"AIFC") {
+            return None;
+        }
+        for _ in 0..64 {
+            let mut c = [0u8; 8];
+            f.read_exact(&mut c).ok()?;
+            let laenge = u32::from_be_bytes([c[4], c[5], c[6], c[7]]) as i64;
+            if &c[0..4] == b"COMM" {
+                let mut comm = [0u8; 6];
+                f.read_exact(&mut comm).ok()?;
+                return Some(u32::from_be_bytes([comm[2], comm[3], comm[4], comm[5]]) as u64);
+            }
+            f.seek(SeekFrom::Current(laenge + (laenge & 1))).ok()?;
+        }
+        None
+    }
+
+    pub fn lesen(datei: &Path) -> Result<Gelesen, String> {
+        let name = datei.display();
+        let f = File::open(datei).map_err(|e| format!("‚{name}‘ lässt sich nicht öffnen: {e}"))?;
+        let mss = MediaSourceStream::new(Box::new(f), Default::default());
+        let mut hint = Hint::new();
+        if let Some(e) = datei.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(e);
+        }
+        let opts = FormatOptions { enable_gapless: true, ..Default::default() };
+        let mut format = symphonia::default::get_probe()
+            .format(&hint, mss, &opts, &MetadataOptions::default())
+            .map_err(|_| format!("‚{name}‘ ist keine lesbare Audiodatei (WAV, FLAC, AIFF, MP3 oder OGG)"))?
+            .format;
+        let spur = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .ok_or_else(|| format!("‚{name}‘ enthält keine Audiospur"))?;
+        let spur_id = spur.id;
+        let params = spur.codec_params.clone();
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&params, &DecoderOptions::default())
+            .map_err(|_| format!("‚{name}‘: dieses Audioformat wird nicht unterstützt"))?;
+
+        let mut abtastrate = params.sample_rate.unwrap_or(0);
+        let mut kanaele = params.channels.map(|c| c.count() as u16).unwrap_or(0);
+        let analyse_frames = |rate: u32| (ANALYSE_S * rate as f64) as usize;
+        let mut anfang: osynth_stretch::Stereo = [Vec::new(), Vec::new()];
+        let mut frames = 0u64;
+        let mut puffer: Option<SampleBuffer<f32>> = None;
+        loop {
+            let paket = match format.next_packet() {
+                Ok(p) => p,
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(Error::ResetRequired) => break,
+                Err(e) => return Err(format!("‚{name}‘ ist beschädigt: {e}")),
+            };
+            if paket.track_id() != spur_id {
+                continue;
+            }
+            let block = match decoder.decode(&paket) {
+                Ok(b) => b,
+                Err(Error::DecodeError(_)) => continue,
+                Err(e) => return Err(format!("‚{name}‘ ist beschädigt: {e}")),
+            };
+            let spec = *block.spec();
+            abtastrate = spec.rate;
+            kanaele = spec.channels.count() as u16;
+            let n = block.frames();
+            let pb = puffer.get_or_insert_with(|| SampleBuffer::new(block.capacity() as u64, spec));
+            if pb.capacity() < block.capacity() * spec.channels.count() {
+                *pb = SampleBuffer::new(block.capacity() as u64, spec);
+            }
+            frames += n as u64;
+            if anfang[0].len() < analyse_frames(abtastrate) {
+                pb.copy_interleaved_ref(block);
+                let c = kanaele.max(1) as usize;
+                for frame in pb.samples().chunks(c) {
+                    anfang[0].push(frame[0]);
+                    anfang[1].push(*frame.get(1).unwrap_or(&frame[0]));
+                }
+            } else if params.n_frames.is_some() {
+                break; // Länge steht im Kopf, Rest muss nicht gelesen werden
+            }
+        }
+        // Steht die Länge im Kopf, gilt sie (dann wurde nach 30 s nicht weitergelesen).
+        if let Some(n) = params.n_frames {
+            frames = n;
+        }
+        // symphonia 0.5.5 rechnet bei AIFF die 8 Kopfbytes des SSND-Blocks als Audio mit
+        // (2 Frames zu viel bei 16 Bit Stereo). Die Wahrheit steht im COMM-Block.
+        if let Some(n) = aiff_frames(datei) {
+            frames = n;
+        }
+        if abtastrate == 0 || kanaele == 0 {
+            return Err(format!("‚{name}‘: Abtastrate oder Kanäle unbekannt"));
+        }
+        Ok(Gelesen { abtastrate, kanaele, frames, anfang })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{ClipInhalt, PluginFormat, SpurArt};
+    use std::process::Command;
+
+    fn material(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../material").join(name)
+    }
+
+    /// 16-Bit-WAV schreiben (Stereo).
+    fn wav(pfad: &Path, rate: u32, frames: usize, f: impl Fn(usize) -> (f32, f32)) {
+        let mut d = Vec::new();
+        let n = frames as u32;
+        d.extend_from_slice(b"RIFF");
+        d.extend_from_slice(&(36 + n * 4).to_le_bytes());
+        d.extend_from_slice(b"WAVEfmt ");
+        d.extend_from_slice(&16u32.to_le_bytes());
+        d.extend_from_slice(&1u16.to_le_bytes());
+        d.extend_from_slice(&2u16.to_le_bytes());
+        d.extend_from_slice(&rate.to_le_bytes());
+        d.extend_from_slice(&(rate * 4).to_le_bytes());
+        d.extend_from_slice(&4u16.to_le_bytes());
+        d.extend_from_slice(&16u16.to_le_bytes());
+        d.extend_from_slice(b"data");
+        d.extend_from_slice(&(n * 4).to_le_bytes());
+        for i in 0..frames {
+            let (l, r) = f(i);
+            d.extend_from_slice(&((l.clamp(-1.0, 1.0) * 32000.0) as i16).to_le_bytes());
+            d.extend_from_slice(&((r.clamp(-1.0, 1.0) * 32000.0) as i16).to_le_bytes());
+        }
+        std::fs::write(pfad, d).unwrap();
+    }
+
+    #[test]
+    fn neu_speichern_und_versionen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("Nachtfahrt");
+        let mut s = Sitzung::neu(&ordner, "Nachtfahrt").unwrap();
+        assert_eq!(s.ordner(), ordner);
+        assert_eq!(s.projekt.titel, "Nachtfahrt");
+        assert!(!s.ungespeichert());
+        assert_eq!(s.speichern(None).unwrap(), None, "keine leere Version");
+        assert!(s.versionen().is_empty());
+        assert!(s.aktuelle_version().is_none());
+
+        s.projekt.tempo = 128.0;
+        s.projekt.spur_hinzufuegen("Drums", SpurArt::Audio);
+        assert!(s.ungespeichert());
+        assert_eq!(s.aenderungen(), ["Tempo 120 → 128", "Spur ‚Drums‘ neu"]);
+        assert_eq!(s.speichern(None).unwrap(), Some(1));
+        assert!(!s.ungespeichert());
+        assert!(s.aenderungen().is_empty());
+        assert_eq!(s.speichern(None).unwrap(), None);
+
+        s.projekt.spuren[0].kanal.lautstaerke_db = -6.0;
+        s.projekt.spur_hinzufuegen("Bass", SpurArt::Midi);
+        s.projekt.spur_hinzufuegen("Pad", SpurArt::Midi);
+        assert_eq!(s.speichern(Some("Mixdown 1")).unwrap(), Some(2));
+        let v = s.versionen();
+        assert_eq!(v.iter().map(|v| v.nummer).collect::<Vec<_>>(), [2, 1], "neueste zuerst");
+        assert_eq!(v[0].name.as_deref(), Some("Mixdown 1"));
+        assert!(v[0].zeit.starts_with("heute "), "{}", v[0].zeit);
+        assert_eq!(v[0].zeit.len(), "heute 21:14".len());
+        assert_eq!(v[0].zusammenfassung, "Lautstärke ‚Drums‘ 0,0 dB → −6,0 dB · Spur ‚Bass‘ neu · 1 weitere");
+        assert_eq!(v[1].zusammenfassung, "Erste Version");
+        assert_eq!(v[0].variante, "Original");
+        assert_eq!(s.aktuelle_version().unwrap(), v[0]);
+        // Name ohne Änderung: benennt die letzte Version (wenn sie noch keinen hat)
+        assert_eq!(s.speichern(Some("   ")).unwrap(), None);
+        assert_eq!(s.speichern(Some("Final")).unwrap(), None, "Version 2 hat schon einen Namen");
+
+        // Öffnen liefert den gespeicherten Stand
+        let stand = s.projekt.clone();
+        drop(s);
+        let s = Sitzung::oeffnen(&ordner).unwrap();
+        assert_eq!(s.projekt, stand);
+        assert!(s.wiederherstellbar().is_none());
+        assert!(!s.ungespeichert());
+        assert_eq!(s.versionen().len(), 2);
+    }
+
+    #[test]
+    fn wiederherstellen_sichert_vorher() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Sitzung::neu(&tmp.path().join("P"), "P").unwrap();
+        s.projekt.tempo = 100.0;
+        s.speichern(None).unwrap();
+        s.projekt.tempo = 110.0;
+        s.speichern(None).unwrap();
+        s.projekt.tempo = 115.0; // ungespeichert
+        s.wiederherstellen(1).unwrap();
+        assert_eq!(s.projekt.tempo, 100.0);
+        assert!(!s.ungespeichert());
+        let v = s.versionen();
+        assert_eq!(v.iter().map(|v| v.nummer).collect::<Vec<_>>(), [4, 3, 2, 1]);
+        assert_eq!(v[0].zusammenfassung, "wiederhergestellt aus Version 1");
+        assert!(v[1].zusammenfassung.starts_with("automatisch gesichert vor: Wiederherstellen"));
+        assert_eq!(s.speicher().version_laden(3).unwrap().tempo, 115.0, "nichts geht verloren");
+        assert!(s.wiederherstellen(99).is_err());
+    }
+
+    #[test]
+    fn autosicherung_nach_absturz() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("P");
+        let mut s = Sitzung::neu(&ordner, "P").unwrap();
+        s.projekt.spur_hinzufuegen("Drums", SpurArt::Audio);
+        s.speichern(None).unwrap();
+        assert!(!s.autosichern().unwrap(), "nichts zu tun");
+        s.projekt.tempo = 97.5;
+        assert!(!s.autosichern_wenn_faellig().unwrap(), "noch nicht fällig");
+        assert!(s.autosichern().unwrap());
+        assert_eq!(s.versionen().len(), 1, "Autosicherung legt keine Version an");
+        drop(s); // „Absturz“: nichts gespeichert
+
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        assert_eq!(s.projekt.tempo, 120.0, "geöffnet wird die letzte Version");
+        let w = s.wiederherstellbar().expect("Autosicherung wird angeboten");
+        assert_eq!(w.aenderungen, ["Tempo 120 → 97,5"]);
+        assert!(w.zeit.starts_with("heute "));
+        // solange nicht entschieden, wird die Autosicherung nicht überschrieben
+        s.projekt.titel = "anders".into();
+        assert!(!s.autosichern().unwrap());
+        s.projekt.titel = "P".into();
+        s.autosicherung_uebernehmen();
+        assert!(s.wiederherstellbar().is_none());
+        assert_eq!(s.projekt.tempo, 97.5);
+        assert!(s.ungespeichert());
+        assert_eq!(s.speichern(None).unwrap(), Some(2));
+
+        // verwerfen
+        s.projekt.tempo = 80.0;
+        s.autosichern().unwrap();
+        drop(s);
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        assert!(s.wiederherstellbar().is_some());
+        s.autosicherung_verwerfen().unwrap();
+        drop(s);
+        let s = Sitzung::oeffnen(&ordner).unwrap();
+        assert!(s.wiederherstellbar().is_none());
+        assert_eq!(s.projekt.tempo, 97.5);
+
+        // nicht entschieden und einfach weitergespeichert: Autosicherung wird eigene Version
+        let mut s = s;
+        s.projekt.tempo = 70.0;
+        s.autosichern().unwrap();
+        drop(s);
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        s.projekt.tempo = 140.0;
+        assert_eq!(s.speichern(None).unwrap(), Some(4));
+        let v = s.versionen();
+        assert!(v[1].zusammenfassung.starts_with("automatisch gesichert (heute "), "{}", v[1].zusammenfassung);
+        assert_eq!(s.speicher().version_laden(3).unwrap().tempo, 70.0);
+        assert_eq!(s.speicher().version_laden(4).unwrap().tempo, 140.0);
+    }
+
+    #[test]
+    fn schliessen_ohne_sichern() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("P");
+        let mut s = Sitzung::neu(&ordner, "P").unwrap();
+        s.speichern(Some("leer")).unwrap();
+        s.projekt.tempo = 90.0;
+        s.autosichern().unwrap();
+        s.aenderungen_verwerfen().unwrap();
+        assert_eq!(s.projekt.tempo, 120.0);
+        drop(s);
+        assert!(Sitzung::oeffnen(&ordner).unwrap().wiederherstellbar().is_none());
+    }
+
+    #[test]
+    fn zweites_programm_wird_abgewiesen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("P");
+        let s = Sitzung::neu(&ordner, "P").unwrap();
+        let f = Sitzung::oeffnen(&ordner).err().expect("gesperrt");
+        assert!(f.starts_with("Das Projekt ist gerade in „OSYNTH“ geöffnet"), "{f}");
+        drop(s);
+        assert!(Sitzung::oeffnen(&ordner).is_ok());
+        assert!(Sitzung::oeffnen(&tmp.path().join("gibt-es-nicht")).is_err());
+        assert!(Sitzung::neu(&ordner, "P").is_err(), "Ordner belegt");
+    }
+
+    #[test]
+    fn sample_import_wav_und_material() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Sitzung::neu(&tmp.path().join("P"), "P").unwrap();
+        // 2 Takte bei 128 BPM, Name sagt es auch
+        let datei = tmp.path().join("Drums_128bpm.wav");
+        let frames = (2.0 * 4.0 * 60.0 / 128.0 * 44_100.0_f64).round() as usize;
+        wav(&datei, 44_100, frames, |i| {
+            let t = (i % 10_336) as f32 / 44_100.0;
+            let x = (t * 2000.0).sin() * (-t * 40.0).exp();
+            (x, x)
+        });
+        let info = s.sample_importieren(&datei).unwrap();
+        assert_eq!(info.abtastrate, 44_100);
+        assert_eq!(info.kanaele, 2);
+        assert!((info.dauer_s - 3.75).abs() < 1e-4, "{}", info.dauer_s);
+        assert_eq!(info.tempo_vorschlag, Some(128.0));
+        assert_eq!(info.sample.datei, "Drums_128bpm.wav");
+        let kopie = s.sample_pfad(&info.sample);
+        assert!(kopie.starts_with(s.ordner()));
+        assert_eq!(std::fs::read(&kopie).unwrap(), std::fs::read(&datei).unwrap());
+        assert_eq!(s.sample_quelle().pfad(&info.sample), kopie);
+        // Clip daraus: Länge 8 Schläge, Originaltempo gesetzt, Original darf weg
+        let clip = info.audioclip();
+        assert_eq!(clip.quell_tempo, Some(128.0));
+        assert!((info.laenge_schlaege(100.0) - 8.0).abs() < 1e-3);
+        s.projekt
+            .spur_hinzufuegen("Drums", SpurArt::Audio)
+            .clip_hinzufuegen("Drums", 0.0, 8.0, ClipInhalt::Audio(clip));
+        std::fs::remove_file(&datei).unwrap();
+        assert_eq!(s.speichern(None).unwrap(), Some(1));
+
+        // echtes Material: Drums → Rhythmisch, Keys → Tonal, Tempo aus Name bzw. Länge
+        let d = s.sample_importieren(&material("drums_120bpm.wav")).unwrap();
+        assert_eq!((d.modus_vorschlag, d.tempo_vorschlag), (StretchModus::Rhythmisch, Some(120.0)));
+        let k_datei = tmp.path().join("keys.wav");
+        std::fs::copy(material("keys_120bpm.wav"), &k_datei).unwrap();
+        let k = s.sample_importieren(&k_datei).unwrap();
+        assert_eq!(k.modus_vorschlag, StretchModus::Tonal);
+        assert_eq!(k.tempo_vorschlag, Some(120.0), "aus der Länge: 4 s = 2 Takte bei 120");
+        assert_eq!((k.abtastrate, k.kanaele), (48_000, 2));
+        // gleicher Inhalt: gleiches Objekt
+        let k2 = s.sample_importieren(&material("keys_120bpm.wav")).unwrap();
+        assert_eq!(k.sample.inhalt, k2.sample.inhalt);
+
+        // keine Audiodatei → Fehler, nichts übernommen
+        let text = tmp.path().join("notiz.wav");
+        std::fs::write(&text, "kein Audio").unwrap();
+        let vorher = s.speicher().lager().alle().unwrap().len();
+        let f = s.sample_importieren(&text).unwrap_err();
+        assert!(f.contains("keine lesbare Audiodatei"), "{f}");
+        assert_eq!(s.speicher().lager().alle().unwrap().len(), vorher);
+        assert!(s.sample_importieren(&tmp.path().join("fehlt.wav")).is_err());
+    }
+
+    /// FLAC, AIFF, MP3, OGG über ffmpeg aus dem Keys-Loop (übersprungen ohne ffmpeg).
+    #[test]
+    fn sample_import_andere_formate() {
+        if Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg fehlt – Test übersprungen");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Sitzung::neu(&tmp.path().join("P"), "P").unwrap();
+        for (endung, codec, verlustfrei) in [
+            ("flac", "flac", true),
+            ("aiff", "pcm_s16be", true),
+            ("mp3", "libmp3lame", false),
+            ("ogg", "libvorbis", false),
+        ] {
+            let ziel = tmp.path().join(format!("keys.{endung}"));
+            let ok = Command::new("ffmpeg")
+                .args(["-loglevel", "error", "-y", "-i"])
+                .arg(material("keys_120bpm.wav"))
+                .args(["-c:a", codec])
+                .arg(&ziel)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "ffmpeg {endung}");
+            let i = s.sample_importieren(&ziel).unwrap_or_else(|e| panic!("{endung}: {e}"));
+            assert_eq!((i.abtastrate, i.kanaele), (48_000, 2), "{endung}");
+            assert!((i.dauer_s - 4.0).abs() < 0.06, "{endung}: {} s", i.dauer_s);
+            assert_eq!(i.modus_vorschlag, StretchModus::Tonal, "{endung}");
+            if verlustfrei {
+                assert_eq!(i.tempo_vorschlag, Some(120.0), "{endung}");
+                assert!((i.dauer_s - 4.0).abs() < 1e-6, "{endung}: {} s", i.dauer_s);
+            }
+        }
+    }
+
+    #[test]
+    fn plugin_zustaende() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Sitzung::neu(&tmp.path().join("P"), "P").unwrap();
+        let spur = s.projekt.spur_hinzufuegen("Lead", SpurArt::Midi);
+        let serum = spur.kanal.plugin_hinzufuegen(PluginFormat::Vst3, "~/.vst3/Serum2.vst3", "serum", "Serum 2").id.clone();
+        let limiter = s.projekt.master.plugin_hinzufuegen(PluginFormat::Vst3, "", "pro-l", "Pro-L 2").id.clone();
+        s.zustand_ablegen(&serum, b"preset A").unwrap();
+        s.zustand_ablegen(&limiter, &vec![7u8; 100_000]).unwrap();
+        assert!(s.zustand_ablegen("plugin-gibtsnicht", b"x").is_err());
+        let z = s.projekt.spuren[0].kanal.geraete[0].zustand.clone().unwrap();
+        assert_eq!(s.zustand_laden(&z).unwrap(), b"preset A");
+        assert_eq!(s.speichern(None).unwrap(), Some(1));
+        s.zustand_ablegen(&serum, b"preset B").unwrap();
+        assert_eq!(s.aenderungen(), ["Serum 2 auf ‚Lead‘: interner Zustand geändert (Preset, Wavetable o. Ä.)"]);
+        assert_eq!(s.speichern(None).unwrap(), Some(2));
+        assert_eq!(s.zustand_laden(&z).unwrap(), b"preset A", "alter Zustand bleibt für Version 1");
+        assert!(s.speicher().pruefen(true).unwrap().alles_gesichert());
+    }
+
+    #[test]
+    fn tempo_vorschlaege() {
+        use tempo::*;
+        for (name, soll) in [
+            ("Drums_128bpm", Some(128.0)),
+            ("loop 120 BPM", Some(120.0)),
+            ("BPM-92 Groove", Some(92.0)),
+            ("Vocal_87,5bpm_Am", Some(87.5)),
+            ("Kick 808", None),
+            ("snare_01", None),
+            ("bpm", None),
+        ] {
+            assert_eq!(aus_bpm(name), soll, "{name}");
+        }
+        assert_eq!(freistehend("Loop_90_Am"), Some(90.0));
+        assert_eq!(freistehend("Beat 124"), Some(124.0));
+        assert_eq!(freistehend("Kick_01"), None);
+        assert_eq!(freistehend("Drums 120 140"), None, "mehrdeutig");
+        assert_eq!(freistehend("Pad808"), None);
+        // freistehende Zahl nur, wenn die Länge passt: 2 Takte bei 90 BPM = 5,333 s
+        assert_eq!(vorschlag("Loop_90_", 2.0 * 4.0 * 60.0 / 90.0), Some(90.0));
+        assert_eq!(vorschlag("Snare_100", 0.4), None, "One-Shot: Zahl ist eine Nummer");
+        // aus der Länge
+        assert_eq!(aus_laenge(4.0), Some(120.0));
+        assert_eq!(aus_laenge(2.0 * 4.0 * 60.0 / 93.0), Some(93.0));
+        assert_eq!(aus_laenge(227_613.0 / 44_100.0), Some(93.0), "auf ein Frame gerundet");
+        assert_eq!(aus_laenge(3.0), Some(80.0), "80 oder 160: gleich weit von 120, das langsamere");
+        assert_eq!(aus_laenge(3.7), None);
+        assert_eq!(aus_laenge(0.25), None, "One-Shot");
+        assert_eq!(aus_laenge(16.0 * 4.0 * 60.0 / 175.0), Some(175.0));
+        assert_eq!(vorschlag("irgendwas", 3.7), None);
+    }
+
+    #[test]
+    fn ordner_fuer_neue_projekte() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        assert_eq!(standard_ordner_in(home, None), home.join("Musik/OSYNTH"));
+        let xdg = "# Kommentar\nXDG_MUSIC_DIR=\"$HOME/Klänge\"\n";
+        assert_eq!(standard_ordner_in(home, Some(xdg)), home.join("Klänge/OSYNTH"));
+        std::fs::create_dir(home.join("Music")).unwrap();
+        assert_eq!(standard_ordner_in(home, Some(xdg)), home.join("Music/OSYNTH"));
+        std::fs::create_dir(home.join("Musik")).unwrap();
+        assert_eq!(standard_ordner_in(home, None), home.join("Musik/OSYNTH"));
+        assert!(standard_ordner().ends_with("OSYNTH"));
+
+        let wurzel = home.join("Musik/OSYNTH");
+        assert_eq!(neuer_projektordner_in(&wurzel, "Nachtfahrt"), wurzel.join("Nachtfahrt"));
+        let s = Sitzung::neu(&wurzel.join("Nachtfahrt"), "Nachtfahrt").unwrap();
+        assert_eq!(neuer_projektordner_in(&wurzel, "Nachtfahrt"), wurzel.join("Nachtfahrt 2"));
+        assert_eq!(neuer_projektordner_in(&wurzel, "AC/DC"), wurzel.join("AC-DC"));
+        assert_eq!(neuer_projektordner_in(&wurzel, "  "), wurzel.join("Neues Projekt"));
+        assert_eq!(neuer_projektordner_in(&wurzel, "../oben"), wurzel.join("-oben"));
+        drop(s);
+    }
+
+    #[test]
+    fn zuletzt_geoeffnet() {
+        let tmp = tempfile::tempdir().unwrap();
+        let liste = tmp.path().join("conf/osynth/zuletzt.json");
+        assert!(zuletzt_in(&liste).is_empty());
+        let a = tmp.path().join("A");
+        let b = tmp.path().join("B");
+        drop(Sitzung::neu(&a, "A").unwrap());
+        drop(Sitzung::neu(&b, "B").unwrap());
+        zuletzt_merken_in(&liste, &a).unwrap();
+        zuletzt_merken_in(&liste, &b).unwrap();
+        zuletzt_merken_in(&liste, &a).unwrap();
+        let ka = std::fs::canonicalize(&a).unwrap();
+        let kb = std::fs::canonicalize(&b).unwrap();
+        assert_eq!(zuletzt_in(&liste), [ka.clone(), kb]);
+        std::fs::remove_dir_all(&b).unwrap();
+        assert_eq!(zuletzt_in(&liste), [ka], "gelöschte Projekte fallen raus");
     }
 }

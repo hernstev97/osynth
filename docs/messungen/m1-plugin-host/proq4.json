@@ -1,0 +1,16 @@
+{
+  "allocs_takt": 0,
+  "bloecke_ohne": 0,
+  "bloecke_ok": 2251,
+  "laden_ms": 6247,
+  "parameter": 736,
+  "rms_je_sekunde": [
+    0.01612665979510307,
+    0.01617254056720863,
+    0.01610549027655106,
+    0.01614081715134471,
+    0.016139314093919353
+  ],
+  "worker_host_allocs": 0,
+  "zustand_bytes": 2766
+}

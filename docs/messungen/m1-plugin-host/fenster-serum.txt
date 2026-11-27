@@ -1,0 +1,4 @@
+[   0.38 s] fenster_oeffnen('Serum 2 – Bass', 1.7): Ok(()) in 234 ms
+[   2.34 s] ziehen: gezogen: Fenster 0x2c00001 (2023x1258) bei 1905,56 um 40 px nach oben
+[   6.34 s] ParameterGeaendert: 9 (erste: [ParameterGeaendert { plugin_id: "serum", param_id: 0, wert: 0.5103198885917664 }, ParameterGeaendert { plugin_id: "serum", param_id: 0, wert: 0.5206398367881775 }, ParameterGeaendert { plugin_id: "serum", param_id: 0, wert: 0.5309597253799438 }, ParameterGeaendert { plugin_id: "serum", param_id: 0, wert: 0.541279673576355 }, ParameterGeaendert { plugin_id: "serum", param_id: 0, wert: 0.5515995621681213 }])
+[   6.34 s] Ende: None

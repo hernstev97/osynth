@@ -8,3 +8,11 @@ description = "OSYNTH: Time-Stretch und Pitch für Audioclips. Rhythmisch = Sign
 
 [dependencies]
 osynth-modell = { path = "../osynth-modell" }
+rustfft = "6"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"
+
+[dev-dependencies]
+hound = "3.5"

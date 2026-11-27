@@ -456,7 +456,7 @@ impl Steuerung {
     pub fn befehl(&mut self, b: Befehl) {
         match b {
             // Platzhalter bis Paket A Runde 2
-            Befehl::KopfhoererModus { .. } | Befehl::SpurAusgewaehlt { .. } | Befehl::LautheitZuruecksetzen => {}
+            Befehl::KopfhoererModus { .. } | Befehl::SpurAusgewaehlt { .. } | Befehl::LautheitZuruecksetzen | Befehl::PluginNeuStarten { .. } => {}
             Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
             Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
             Befehl::Aufnahme => {
