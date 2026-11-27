@@ -1,0 +1,4 @@
+[   0.21 s] Pro-Q 4 (yabridge) geladen in 210 ms, Latenz 0
+[   0.22 s] 736 Parameter, z. B. [("Band 1 Used", "Unused"), ("Band 1 Enabled", "Enabled"), ("Band 1 Frequency", "1000.0 Hz"), ("Band 1 Gain", "0.00 dB")]
+[   0.23 s] Zustand: Ok(2766) Bytes
+[   6.23 s] 6 s bei 128 Samples: 2251 Blöcke gerechnet, 0 ohne Plugin, Rechenzeit letzter Block 51 µs, max Wartezeit 227 µs, RMS je Sekunde [0.01612665979510307, 0.01617254056720863, 0.01610549027655106, 0.01614081715134471, 0.016139314093919353]

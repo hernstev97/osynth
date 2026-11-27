@@ -111,6 +111,8 @@ struct Instanz {
     /// Zeit der letzten Sicherung
     gesichert_um: Mutex<Instant>,
     ende: AtomicBool,
+    /// Plugin-Fenster ist offen (für `FensterGeschlossen` nach einem Absturz)
+    fenster_offen: AtomicBool,
     geteilt: Arc<Geteilt>,
 }
 
@@ -161,8 +163,10 @@ impl Host {
             gesichert: Mutex::new(zustand.map(|z| z.to_vec())),
             gesichert_um: Mutex::new(Instant::now()),
             ende: AtomicBool::new(false),
+            fenster_offen: AtomicBool::new(false),
             geteilt: self.geteilt.clone(),
         });
+        platz.umgangen.store(plugin.umgangen, Ordering::Relaxed);
         inst.starten()?;
         // Nach dem Laden einmal sichern: so gibt es auch ohne Projektzustand einen Stand für den Neustart
         if zustand.is_none() {
@@ -231,11 +235,17 @@ impl Host {
     pub fn fenster_oeffnen_titel(&self, plugin_id: &str, skalierung: f64, titel: &str) -> Result<(), String> {
         let i = self.instanz(plugin_id)?;
         let r = i.anfrage(&Request::OpenWindow { scale: skalierung, title: titel.to_string() }, Duration::from_secs(20))?;
-        if r.ok { Ok(()) } else { Err(r.error.unwrap_or_default()) }
+        if r.ok {
+            i.fenster_offen.store(true, Ordering::Release);
+            Ok(())
+        } else {
+            Err(r.error.unwrap_or_default())
+        }
     }
 
     pub fn fenster_schliessen(&self, plugin_id: &str) {
         if let Ok(i) = self.instanz(plugin_id) {
+            i.fenster_offen.store(false, Ordering::Release);
             let _ = i.anfrage(&Request::CloseGui, Duration::from_secs(5));
         }
     }
@@ -387,7 +397,10 @@ impl Instanz {
                             Some(p) => p.1 = e.wert,
                             None => params.push((e.id, e.wert)),
                         },
-                        OUT_FENSTER_ZU => self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() }),
+                        OUT_FENSTER_ZU => {
+                            self.fenster_offen.store(false, Ordering::Release);
+                            self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() })
+                        }
                         OUT_LATENZ => self.platz.latenz.store(e.wert as u32, Ordering::Relaxed),
                         OUT_ZUSTAND | OUT_GESTE_ENDE => sichern_bald = true,
                         _ => {}
@@ -444,6 +457,10 @@ impl Instanz {
             return;
         }
         self.geteilt.melden(HostEreignis::Abgestuerzt { plugin_id: self.id.clone(), name: self.plugin.name.clone() });
+        // Das Fenster ist mit dem Prozess weg und wird nach dem Neustart nicht wieder geöffnet
+        if self.fenster_offen.swap(false, Ordering::AcqRel) {
+            self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() });
+        }
         let mut t_absturz = Instant::now();
         loop {
             abstuerze.push(Instant::now());

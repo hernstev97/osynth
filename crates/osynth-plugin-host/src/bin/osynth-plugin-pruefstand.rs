@@ -529,12 +529,34 @@ fn fenster() {
     let r = host.fenster_oeffnen_titel(&p.id, skalierung, &titel);
     log.z(format!("fenster_oeffnen('{titel}', {skalierung}): {:?} in {} ms", r, t.elapsed().as_millis()));
     let mut alle = Vec::new();
+    // optional: einen Regler ziehen (x%, y%), z. B. --ziehen 94.2,4
+    if let Some(z) = arg("--ziehen") {
+        std::thread::sleep(Duration::from_millis(1500));
+        let (x, y) = z.split_once(',').unwrap_or(("50", "50"));
+        let anfang = titel.split(" – ").next().unwrap_or(&titel).to_string();
+        let o = std::process::Command::new("python3").args(["tools/x11_regler_ziehen.py", &anfang, x, y, "40"]).output();
+        log.z(format!("ziehen: {}", o.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()));
+    }
+    if flag("--absturz") {
+        std::thread::sleep(Duration::from_millis(1500));
+        let pid = host.pid(&p.id).unwrap();
+        log.z(format!(">> kill -9 {pid} bei offenem Fenster"));
+        kill9(pid);
+        let n = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(30), |e| matches!(e, HostEreignis::NeuGestartet { .. }));
+        std::thread::sleep(Duration::from_millis(500));
+        let anfang = titel.split(" – ").next().unwrap_or(&titel).to_string();
+        let fenster = std::process::Command::new("xdotool").args(["search", "--name", &anfang]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        log.z(format!("nach Neustart ({:?}): X11-Fenster mit '{anfang}': [{fenster}] (leer = nicht wieder geöffnet)", n.is_some()));
+    }
     let e = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(sekunden), |e| matches!(e, HostEreignis::FensterGeschlossen { .. }));
+    let params: Vec<_> = alle.iter().filter(|e| matches!(e, HostEreignis::ParameterGeaendert { .. })).collect();
+    log.z(format!("ParameterGeaendert: {} (erste: {:?})", params.len(), params.iter().take(5).collect::<Vec<_>>()));
     log.z(format!("Ende: {:?}", e));
     takt.stoppen();
     host.fenster_schliessen(&p.id);
     let o = aus_ordner();
-    std::fs::write(o.join(format!("fenster-{welches}.txt")), log.zeilen.join("\n") + "\n").unwrap();
+    let name = if flag("--absturz") { format!("fenster-{welches}-absturz.txt") } else { format!("fenster-{welches}.txt") };
+    std::fs::write(o.join(name), log.zeilen.join("\n") + "\n").unwrap();
 }
 
 // ------------------------------------------------------------------ Szenario: Robustheit
