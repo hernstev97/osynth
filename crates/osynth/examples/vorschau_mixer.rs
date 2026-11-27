@@ -55,11 +55,11 @@ impl Vorschau {
     fn neu() -> Self {
         let (projekt, pegel_f) = demo_projekt();
         let bass = projekt.spur_nach_name("Bass").map(|s| s.id.clone());
-        let engine = Engine::starten(
-            Konfig { client_name: "OSYNTH Vorschau".into(), verbinden: false, ausgang_db: -30.0 },
+        // Vorschau ohne Audio-Gerät
+        let engine = Engine::ohne_audio(
+            Konfig { client_name: "OSYNTH Vorschau".into(), verbinden: false, ausgang_db: -30.0, ..Default::default() },
             Box::new(|_s: &osynth_modell::SampleVerweis| std::path::PathBuf::new()),
-        )
-        .expect("Platzhalter-Engine");
+        );
         let reiter = if std::env::var("VORSCHAU").as_deref() == Ok("kette") { UntenReiter::Geraete } else { UntenReiter::Mixer };
         Vorschau {
             projekt,

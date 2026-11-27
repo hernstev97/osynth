@@ -7,11 +7,11 @@ use osynth_engine::{Engine, Konfig, Status};
 use osynth_modell::{Projekt, SpurArt};
 
 fn engine() -> Engine {
-    Engine::starten(
-        Konfig { client_name: "test".into(), verbinden: false, ausgang_db: -30.0 },
+    // ohne Audio-Gerät: Tests spielen nie hörbar
+    Engine::ohne_audio(
+        Konfig { client_name: "test".into(), verbinden: false, ausgang_db: -30.0, ..Default::default() },
         Box::new(|_s: &osynth_modell::SampleVerweis| std::path::PathBuf::new()),
     )
-    .unwrap()
 }
 
 fn eingabe(events: Vec<Event>, t: f64) -> RawInput {
