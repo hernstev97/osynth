@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Richtung C – Nacht</title>
+<style>
+:root{
+  --bg:#07080d; --card:#10131c; --card2:#161a26; --line:#222739; --line2:#2c3247;
+  --tx:#e7eaf6; --tx2:#8a91a9; --tx3:#545b72; --cy:#3de0ff; --mg:#ff4fd8; --ok:#3dffa8;
+  --chain:0px;
+}
+html.chain{ --chain:372px; }
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:2259px;height:1271px;overflow:hidden;background:radial-gradient(1200px 600px at 30% -10%,#141a33 0,transparent 60%),var(--bg);color:var(--tx);font:13px/1.25 "IBM Plex Sans Condensed","IBM Plex Sans",sans-serif;-webkit-font-smoothing:antialiased}
+.ic{display:inline-flex;width:16px;height:16px;flex:none}
+.ic svg{width:100%;height:100%}
+.mono{font-family:"JetBrains Mono",monospace}
+.app{display:grid;width:100%;height:100%;padding:12px;gap:12px;grid-template-rows:62px 1fr var(--chain);grid-template-columns:1fr 776px}
+html:not(.chain) .app{grid-template-rows:62px 1fr 0px;row-gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;position:relative}
+
+/* Kopf */
+.top{grid-column:1/-1;display:flex;align-items:center;gap:16px;padding:0 10px 0 22px;background:rgba(16,19,28,.85)}
+.word{font:700 19px/1 "JetBrains Mono",monospace;letter-spacing:6px;color:#f1f3ff}
+.proj{display:flex;flex-direction:column;padding-left:16px;border-left:1px solid var(--line2)}
+.proj b{font-weight:600;font-size:14px}
+.proj span{font-size:11.5px;color:var(--tx3)}
+.snap{display:flex;align-items:center;gap:12px;padding:7px 14px;border-radius:12px;background:var(--card2);border:1px solid var(--line2);margin-left:10px}
+.snap .ic{color:var(--mg)}
+.snapline{position:relative;width:230px;height:26px}
+.snapline::before{content:"";position:absolute;left:0;right:0;top:9px;height:2px;background:linear-gradient(90deg,#2c3247,#ff4fd8)}
+.snapline i{position:absolute;top:5px;width:10px;height:10px;border-radius:50%;background:#2c3247;border:2px solid #10131c}
+.snapline i.cur{background:var(--mg);box-shadow:0 0 10px var(--mg)}
+.snapline span{position:absolute;top:16px;font:500 9.5px "JetBrains Mono",monospace;color:var(--tx3);transform:translateX(-30%)}
+.snap b{font-weight:600}
+.snap small{color:var(--tx2)}
+.center{flex:1;display:flex;justify-content:center;align-items:center;gap:10px}
+.tp{display:flex;gap:6px;align-items:center}
+.tb{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--card2);border:1px solid var(--line2);color:#c5cae0}
+.tb.play{width:54px;background:linear-gradient(135deg,#1fd0ff,#3dffa8);color:#04121a;border:0;box-shadow:0 0 18px rgba(61,224,255,.45)}
+.tb.play .ic{width:20px;height:20px}
+.tb.rec{color:#ff4d6d}
+.tb.on{color:var(--cy);border-color:#1d5f72;background:#0f2530}
+.disp{display:flex;align-items:center;gap:20px;padding:0 20px;height:46px;border-radius:12px;background:#05060a;border:1px solid var(--line2);margin:0 8px}
+.disp .pos{font:600 26px/1 "JetBrains Mono",monospace;color:var(--cy);text-shadow:0 0 12px rgba(61,224,255,.5);letter-spacing:1px}
+.disp .f{display:flex;flex-direction:column}
+.disp .f b{font:600 15px "JetBrains Mono",monospace;color:#dfe4f7}
+.disp .f small{font-size:9.5px;letter-spacing:1.2px;text-transform:uppercase;color:var(--tx3)}
+.right{display:flex;align-items:center;gap:10px}
+.guard{display:flex;align-items:center;gap:10px;padding:7px 14px 7px 10px;border-radius:12px;background:rgba(61,255,168,.07);border:1px solid rgba(61,255,168,.35)}
+.guard .ic{color:var(--ok);width:20px;height:20px;filter:drop-shadow(0 0 6px rgba(61,255,168,.6))}
+.guard b{font-weight:600;color:#c8ffe6}
+.guard small{display:block;color:#5fae8b;font-size:11px}
+.stat{display:flex;flex-direction:column;align-items:flex-end;padding:0 10px;font-size:11px;color:var(--tx3)}
+.stat b{font:600 14px "JetBrains Mono",monospace;color:var(--tx)}
+
+/* Arrangement-Karte */
+.arrc{grid-column:1;grid-row:2;display:grid;grid-template-columns:226px 1fr;grid-template-rows:48px 1fr}
+.atool{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line)}
+.vt{display:flex;gap:4px}
+.vt span{display:flex;align-items:center;gap:7px;padding:6px 12px;border-radius:9px;color:var(--tx3);font-weight:500}
+.vt span.on{background:var(--card2);color:var(--tx);border:1px solid var(--line2)}
+.vt span em{font-style:normal;font-size:9.5px;color:#454b60;border:1px solid #2a2f42;border-radius:5px;padding:0 4px}
+.chip{display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:9px;background:var(--card2);border:1px solid var(--line2);color:var(--tx2)}
+.chip b{color:var(--tx);font-weight:500}
+.grow{flex:1}
+.heads{border-right:1px solid var(--line);position:relative;overflow:hidden}
+.hspacer{height:40px;border-bottom:1px solid var(--line)}
+.th{display:flex;align-items:center;gap:10px;padding:0 12px 0 0;border-bottom:1px solid #151927;position:relative}
+.th .cb{width:3px;align-self:stretch;margin:10px 0;border-radius:2px}
+.th .nm{flex:1;min-width:0}
+.th .nm b{display:block;font-weight:600;font-size:14px;letter-spacing:.2px}
+.th .nm small{font-size:11px;color:var(--tx3)}
+.th .bt{display:flex;gap:4px}
+.th .bt span{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:10.5px;font-weight:700;color:var(--tx3);background:var(--card2);border:1px solid var(--line2)}
+.th .bt span.son{color:#151000;background:#ffd23f;border-color:#ffd23f;box-shadow:0 0 10px rgba(255,210,63,.5)}
+.th .act{width:4px;height:36px;border-radius:2px;background:#1b1f2e;position:relative;overflow:hidden}
+.th .act i{position:absolute;left:0;right:0;bottom:0;border-radius:2px}
+.th.sel{background:linear-gradient(90deg,rgba(61,224,255,.09),transparent)}
+.arr{position:relative;overflow:hidden}
+.ruler{position:absolute;left:0;right:0;top:0;height:40px;border-bottom:1px solid var(--line)}
+.ruler .n{position:absolute;top:21px;font:500 10.5px "JetBrains Mono",monospace;color:var(--tx3);padding-left:4px;border-left:1px solid #2a3044;height:19px}
+.ruler .sec{position:absolute;top:4px;height:15px;border-radius:8px;padding:0 8px;font-size:10.5px;font-weight:600;line-height:15px;color:var(--tx2);background:#181c2a}
+.ruler .sec.hot{color:#ffd1f3;background:rgba(255,79,216,.18)}
+.loopr{position:absolute;top:36px;height:4px;border-radius:2px;background:var(--cy);box-shadow:0 0 8px var(--cy)}
+.lanes{position:absolute;left:0;right:0;top:40px;bottom:0}
+.lane{position:absolute;left:0;right:0;border-bottom:1px solid #151927}
+.lane.sel{background:rgba(61,224,255,.035)}
+.gl{position:absolute;top:0;bottom:0;width:1px;background:#141826}
+.gl.bar{background:#1b2032}
+.region{position:absolute;top:5px;bottom:5px;border-radius:9px;overflow:hidden}
+.region .rh{position:absolute;left:8px;top:4px;font-size:10.5px;font-weight:600;letter-spacing:.3px;z-index:2}
+.region .rb{position:absolute;left:0;right:0;top:18px;bottom:2px}
+.region.selr{box-shadow:0 0 0 1.5px var(--cy),0 0 16px rgba(61,224,255,.45)}
+.playhead{position:absolute;top:-40px;bottom:0;width:2px;background:#fff;box-shadow:0 0 10px #fff,0 0 2px #fff;z-index:6}
+
+/* Mixer-Karte */
+.mix{grid-column:2;grid-row:2/4;display:flex;flex-direction:column}
+.mh{height:48px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.mh b{font-weight:600;font-size:14px}
+.mh small{color:var(--tx3)}
+.strips{flex:1;display:flex;padding:10px 8px 10px;gap:4px;min-height:0}
+.st{width:54px;flex:none;display:flex;flex-direction:column;align-items:center;gap:7px;padding:8px 0 8px;border-radius:12px;background:var(--card2);border:1px solid transparent}
+.st.sel{border-color:rgba(61,224,255,.5);box-shadow:inset 0 0 20px rgba(61,224,255,.08)}
+.st.mst{width:78px;background:#1a1626;border-color:#3a2f55}
+.st .cap{width:38px;height:4px;border-radius:2px}
+.st .nm{font-size:10.5px;font-weight:600;text-align:center;line-height:1.1;height:24px;display:flex;align-items:center;padding:0 2px}
+.st .ins{display:flex;flex-direction:column;gap:3px;width:44px}
+.st .ins i{height:5px;border-radius:3px;background:#2a3046}
+.st .ins i.on{background:#7a84a8}
+.st .snd{width:40px;height:4px;border-radius:2px;background:#22273a;position:relative}
+.st .snd i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:#6d7aa6}
+.st .lbl{font-size:8.5px;color:var(--tx3);letter-spacing:.8px;text-transform:uppercase;margin-bottom:-4px}
+.st .fz{flex:1;display:flex;gap:6px;min-height:0;position:relative;padding:4px 0}
+.st .ft{width:4px;border-radius:2px;background:#22273a;position:relative}
+.st .ft b{position:absolute;left:50%;width:26px;height:14px;border-radius:7px;transform:translate(-50%,50%);background:#e7eaf6;box-shadow:0 0 0 3px rgba(255,255,255,.06),0 2px 6px #000}
+.led{display:flex;flex-direction:column-reverse;gap:2px;width:6px}
+.led i{flex:1;border-radius:1px;background:#1a1e2c}
+.st .dbv{font:600 10.5px "JetBrains Mono",monospace;color:var(--tx)}
+.st .ms{display:flex;gap:3px}
+.st .ms span{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:9.5px;font-weight:700;color:var(--tx3);border:1px solid var(--line2)}
+.st .ms span.son{color:#151000;background:#ffd23f;border-color:#ffd23f}
+.st .pan{width:40px;height:4px;border-radius:2px;background:#22273a;position:relative}
+.st .pan b{position:absolute;top:-3px;width:3px;height:10px;border-radius:2px;background:#e7eaf6}
+.mfoot{flex:none;height:92px;margin:0 10px 10px;border-radius:12px;background:#0b0d14;border:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 16px}
+.mfoot .big{font:600 26px "JetBrains Mono",monospace;color:#f1f3ff}
+.mfoot .big small{font-size:12px;color:var(--tx3);margin-left:4px}
+.mfoot .k{display:flex;flex-direction:column;font-size:10.5px;color:var(--tx3);gap:2px}
+.mfoot .k b{font:600 13px "JetBrains Mono",monospace;color:var(--tx)}
+
+/* Geräte-Kette */
+.chainc{grid-column:1;grid-row:3;display:none;flex-direction:column}
+html.chain .chainc{display:flex}
+.ch{height:46px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line)}
+.ch .dot{width:10px;height:10px;border-radius:50%;box-shadow:0 0 10px currentColor}
+.ch b{font-weight:600;font-size:14px}
+.ch small{color:var(--tx3)}
+.rack{flex:1;display:flex;gap:10px;padding:12px;min-height:0;align-items:stretch}
+.dev{flex:none;display:flex;flex-direction:column;border-radius:12px;background:var(--card2);border:1px solid var(--line2);overflow:hidden}
+.dev .dh{height:34px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px}
+.dev .dh .pw{color:var(--ok);filter:drop-shadow(0 0 4px rgba(61,255,168,.7))}
+.dev .dh b{font-weight:600;font-size:13.5px}
+.dev .dh .tag{font:500 9.5px "JetBrains Mono",monospace;color:var(--tx2);padding:1px 6px;border-radius:5px;border:1px solid var(--line2)}
+.dev .dh .cp{margin-left:auto;font:500 10.5px "JetBrains Mono",monospace;color:var(--tx3)}
+.dev .bd{flex:1;display:flex;gap:10px;padding:2px 12px 12px;min-height:0}
+.macros{display:grid;gap:6px 6px;align-content:start}
+.mac{display:flex;flex-direction:column;align-items:center;gap:3px;width:78px;padding:7px 0 6px;border-radius:10px;background:#0f121b}
+.mac .lb{font-size:11.5px;font-weight:600;padding-bottom:3px;border-bottom:2px solid;margin-bottom:1px}
+.mac .vv{font:500 10.5px "JetBrains Mono",monospace;color:var(--tx2)}
+.eqd{border-radius:10px;background:#0a0c12;border:1px solid var(--line);position:relative;overflow:hidden}
+.grm{width:18px;border-radius:9px;background:#0a0c12;border:1px solid var(--line);position:relative;overflow:hidden}
+.grm i{position:absolute;top:0;left:3px;right:3px;border-radius:6px;background:linear-gradient(#ff4fd8,#9d7bff);box-shadow:0 0 10px #ff4fd8}
+.addslot{flex:1;min-width:90px;border-radius:12px;border:1.5px dashed var(--line2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--tx3)}
+.flow{flex:none;align-self:center;color:#3a4160;font:600 14px "JetBrains Mono",monospace;margin:0 -4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="card top" id="top"></header>
+  <section class="card arrc">
+    <div class="atool" id="atool"></div>
+    <div class="heads" id="heads"></div>
+    <div class="arr" id="arr"><div class="ruler" id="ruler"></div><div class="lanes" id="lanes"></div></div>
+  </section>
+  <aside class="card mix" id="mix"></aside>
+  <section class="card chainc" id="chain"></section>
+</div>
+<script src="icons.js"></script>
+<script src="common.js"></script>
+<script>
+const CHAIN = document.documentElement.classList.contains("chain");
+const $ = id => document.getElementById(id);
+const PAL = ["#ff4d6d","#ff8a3d","#ffd23f","#3de0ff","#9d7bff","#ff4fd8","#3dffa8","#b8ff3d","#ff7d9c","#7aa2ff","#7d86a8"];
+const MAC = ["#ffd23f","#b8ff3d","#9d7bff","#ff4fd8","#3de0ff","#ff8a3d","#3dffa8"];
+const rgba = (h,a) => { const n=parseInt(h.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; };
+
+$("top").innerHTML = `
+  <div class="word">OSYNTH</div>
+  <div class="proj"><b>Nachtfahrt</b><span>48 kHz · Puffer 128 · 5,3 ms</span></div>
+  <div class="snap">${ic("branch")}<div class="snapline">${[0,18,36,54,72,90].map((x,i)=>`<i class="${i===5?"cur":""}" style="left:${x}%"></i>`).join("")}<span style="left:54%">v12</span><span style="left:72%">v13</span><span style="left:90%;color:#ff9be9">v14</span></div><div><b>v14</b> <small>Drop überarbeitet</small></div></div>
+  <div class="center">
+    <div class="tp"><span class="tb">${ic("back")}</span><span class="tb">${ic("stop")}</span><span class="tb play">${ic("play")}</span><span class="tb rec">${ic("rec")}</span></div>
+    <div class="disp"><span class="pos">017.3.2</span>
+      <div class="f"><b>00:31.4</b><small>Zeit</small></div><div class="f"><b>128.00</b><small>BPM</small></div><div class="f"><b>4/4</b><small>Takt</small></div><div class="f"><b>F min</b><small>Tonart</small></div></div>
+    <div class="tp"><span class="tb on">${ic("loop")}</span><span class="tb">${ic("metro")}</span></div>
+  </div>
+  <div class="right">
+    <div class="guard">${ic("shield")}<div><b>Ausgang geschützt</b><small>stumm bei &gt; +6 dBFS</small></div></div>
+    <div class="stat"><b>16 %</b>CPU</div>
+    <div class="stat"><b>-8.4</b>LUFS</div>
+  </div>`;
+
+$("atool").innerHTML = `
+  <div class="vt"><span class="on">${ic("bars")}Arrangement</span><span>${ic("grid")}Steps <em>bald</em></span><span>${ic("drum")}Drummer <em>bald</em></span><span>${ic("score")}Noten <em>bald</em></span></div>
+  <div class="grow"></div>
+  <div class="chip">${ic("magnet")}Raster <b>1/16</b></div>
+  <div class="chip">${ic("pointer")}</div><div class="chip">${ic("pencil")}</div><div class="chip">${ic("scissors")}</div>
+  <div class="chip" style="color:#ff9be9;border-color:#4a2a52">${ic("save")}Snapshot</div>`;
+
+const ROW = CHAIN ? 81 : 128;
+let H = `<div class="hspacer"></div>`;
+DAW.tracks.forEach(t=>{
+  const col = PAL[t.c];
+  H += `<div class="th ${t.sel?"sel":""}" style="height:${ROW}px"><div class="cb" style="background:${col};box-shadow:0 0 8px ${col}"></div>
+    <div class="nm"><b>${t.name}</b><small>${t.plugin||"Audio"} · ${t.bus}</small></div>
+    <div class="bt"><span>M</span><span class="${t.id==="vox"?"son":""}">S</span></div>
+    <div class="act"><i style="height:${t.lvl*100}%;background:${col};box-shadow:0 0 6px ${col}"></i></div></div>`;
+});
+$("heads").innerHTML = H;
+
+const arr = $("arr"), W = arr.clientWidth, BW = W/DAW.BARS, bx = b => (b-1)*BW;
+let R = DAW.sections.map(s=>`<div class="sec ${s.name.startsWith("Drop")?"hot":""}" style="left:${bx(s.from)+3}px">${s.name}</div>`).join("");
+for (let b=1;b<=DAW.BARS;b+=1) R += `<span class="n" style="left:${bx(b)}px">${b}</span>`;
+R += `<div class="loopr" style="left:${bx(17)}px;width:${8*BW}px"></div>`;
+$("ruler").innerHTML = R;
+
+let L = "", y = 0;
+for (let b=1;b<=DAW.BARS;b++) for (let q=0;q<4;q++) L += `<div class="gl ${q?"":"bar"}" style="left:${bx(b)+q*BW/4}px"></div>`;
+DAW.tracks.forEach(t=>{
+  const col = PAL[t.c];
+  L += `<div class="lane ${t.sel?"sel":""}" style="top:${y}px;height:${ROW}px">`;
+  t.regions.forEach((g,k)=>{
+    const x = bx(g.from)+2, w = (g.to-g.from)*BW-4, bh = ROW-10-20;
+    const body = DAW.regionBody(t,g,w,bh,{fill:col,noteH:t.kind==="pad"?4:5,noteR:2});
+    L += `<div class="region ${t.sel&&k===1?"selr":""}" style="left:${x}px;width:${w}px;background:linear-gradient(${rgba(col,.20)},${rgba(col,.07)});border:1px solid ${rgba(col,.45)}"><span class="rh" style="color:${col}">${g.label}</span><div class="rb" style="filter:drop-shadow(0 0 3px ${rgba(col,.6)})">${body}</div></div>`;
+  });
+  L += `</div>`; y += ROW;
+});
+L += `<div class="playhead" style="left:${bx(17)+BW*0.6}px"></div>`;
+$("lanes").innerHTML = L;
+
+// Mixer
+function dbPos(db){ return Math.pow(Math.max(0,(db+60)/66),1.8); }
+function led(lvl, n){ let s=""; for(let i=0;i<n;i++){ const f=i/n; const c = f>.9? "#ff4d6d" : f>.75? "#ffd23f" : "#3dffa8"; s += `<i style="${f<lvl?`background:${c};box-shadow:0 0 4px ${rgba(c,.6)}`:""}"></i>`; } return s; }
+function strip(ch,o){
+  const ins = []; for(let i=0;i<4;i++) ins.push(`<i class="${i<ch.inserts.length?"on":""}" style="${i===0&&o.inst?`background:${o.col}`:""}"></i>`);
+  const pan = 50 + (ch.pan||0)*50;
+  return `<div class="st ${o.cls||""}"><div class="cap" style="background:${o.col};box-shadow:0 0 8px ${o.col}"></div>
+    <div class="nm">${ch.name}</div>
+    <span class="lbl">FX</span>
+    <div class="ins">${ins.join("")}</div>
+    <span class="lbl">Sends</span>
+    <div class="snd"><i style="width:${(o.s1??.3)*100}%"></i></div><div class="snd"><i style="width:${(o.s2??.1)*100}%"></i></div>
+    <span class="lbl">Pan</span>
+    <div class="pan"><b style="left:calc(${pan}% - 1.5px)"></b></div>
+    <div class="fz"><div class="ft"><b style="bottom:${dbPos(ch.vol)*100}%"></b></div><div class="led">${led(ch.lvl,28)}</div><div class="led">${led(ch.lvl*.96,28)}</div></div>
+    <span class="dbv">${DAW.fmtDb(ch.vol)}</span>
+    <div class="ms"><span>M</span><span class="${o.solo?"son":""}">S</span></div></div>`;
+}
+let M = "";
+DAW.tracks.forEach(t=> M += strip(t,{col:PAL[t.c],cls:t.sel?"sel":"",inst:!!t.plugin,solo:t.id==="vox",s1:t.id==="vox"?.6:t.id==="pad"?.5:.25,s2:t.id==="lead"?.55:.1}));
+DAW.busses.forEach(b=> M += strip(b,{col:PAL[b.c],s1:0,s2:0}));
+M += strip(DAW.master,{col:"#f1f3ff",cls:"mst",s1:0,s2:0});
+const r = DAW.rng(5); let lp = "M0,40"; for(let i=0;i<=80;i++) lp += `L${i*3},${(i<25?48-i*.7:30+Math.sin(i/4)*4+r()*5).toFixed(1)}`;
+$("mix").innerHTML = `<div class="mh"><b>Mixer</b><small>8 Spuren · 4 Busse · Master</small><span style="margin-left:auto" class="chip">${ic("plus")}Bus</span></div>
+  <div class="strips">${M}</div>
+  <div class="mfoot"><div><div class="big">-8.4<small>LUFS</small></div><div class="k" style="flex-direction:row;gap:12px"><span>TP <b>-1.0</b></span><span>LRA <b>5.2</b></span></div></div>
+    <svg width="240" height="60" style="border-radius:8px;background:#10131c"><line x1="0" x2="240" y1="18" y2="18" stroke="#ff4fd8" stroke-dasharray="3 4" opacity=".6"/><path d="${lp}" fill="none" stroke="#3de0ff" stroke-width="1.6" style="filter:drop-shadow(0 0 4px #3de0ff)"/></svg>
+    <div class="k" style="margin-left:auto;align-items:flex-end"><span style="color:#5fae8b">Schutz bereit</span><b style="color:#3dffa8">0× ausgelöst</b><span>Grenze +6 dBFS</span></div></div>`;
+
+if (CHAIN){
+  const [ser,eq,comp,hall] = DAW.chain;
+  const mk = m => `<div class="mac"><span class="lb" style="border-color:${MAC[m.col]};color:${MAC[m.col]}">${m.n}</span><span style="filter:drop-shadow(0 0 5px ${rgba(MAC[m.col],.55)})">${DAW.knob(m.v,{size:46,width:5,track:"#232839",value:MAC[m.col],pointer:"#f1f3ff"})}</span><span class="vv">${m.d}</span></div>`;
+  const head = d => `<div class="dh"><span class="pw">${ic("power")}</span><b>${d.name}</b><span class="tag">${d.fmt}</span><span class="cp">${d.cpu}</span></div>`;
+  const eqW = 316, eqH = 236;
+  const eqSvg = `<svg width="${eqW}" height="${eqH}" style="position:absolute;inset:0">
+    ${[0.1,0.25,0.4,0.55,0.7,0.85].map(x=>`<line x1="${x*eqW}" x2="${x*eqW}" y1="0" y2="${eqH}" stroke="#141826"/>`).join("")}
+    <line x1="0" x2="${eqW}" y1="${eqH/2}" y2="${eqH/2}" stroke="#1d2233"/>
+    <defs><linearGradient id="eg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3de0ff" stop-opacity=".25"/><stop offset="1" stop-color="#3de0ff" stop-opacity="0"/></linearGradient></defs>
+    <path d="${DAW.eqCurve(eqW,eqH)} L${eqW},${eqH} L0,${eqH}Z" fill="url(#eg)"/>
+    <path d="${DAW.eqCurve(eqW,eqH)}" fill="none" stroke="#3de0ff" stroke-width="2.2" style="filter:drop-shadow(0 0 5px #3de0ff)"/>
+    ${DAW.eqDots.map((d,i)=>`<circle cx="${d[0]*eqW}" cy="${eqH/2-(d[1]/12)*(eqH/2)}" r="7" fill="#0a0c12" stroke="${MAC[eq.bands[i].col]}" stroke-width="2.2"/><text x="${d[0]*eqW}" y="${eqH/2-(d[1]/12)*(eqH/2)+3.5}" text-anchor="middle" font-size="9" font-weight="700" fill="${MAC[eq.bands[i].col]}" font-family="JetBrains Mono">${i+1}</text>`).join("")}
+    ${eq.bands.map((b,i)=>`<text x="${DAW.eqDots[i][0]*eqW+10}" y="${eqH-10}" font-size="10" fill="#8a91a9" font-family="JetBrains Mono">${b.f}</text>`).join("")}
+  </svg>`;
+  $("chain").innerHTML = `<div class="ch"><span class="dot" style="color:${PAL[3]};background:${PAL[3]}"></span><b>Bass</b><small>Serum 2 → EQ → Kompressor → Hall → Music Bus</small>
+    <span style="margin-left:auto" class="chip">${ic("cpu")}jedes Plugin im eigenen Prozess</span></div>
+  <div class="rack">
+    <div class="dev" style="width:350px">${head(ser)}<div class="bd" style="flex-direction:column;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center;height:28px;padding:0 10px;border-radius:8px;background:#0a0c12;border:1px solid var(--line);font-size:12px"><span><span style="color:var(--tx3)">Preset</span>&nbsp; ${ser.preset}</span><span style="color:var(--tx2)">${ic("window")}</span></div>
+      <div class="macros" style="grid-template-columns:repeat(4,78px)">${ser.macros.map(mk).join("")}</div></div></div>
+    <span class="flow">›</span>
+    <div class="dev" style="width:342px">${head(eq)}<div class="bd"><div class="eqd" style="width:${eqW}px;height:${eqH}px">${eqSvg}</div></div></div>
+    <span class="flow">›</span>
+    <div class="dev" style="width:300px">${head(comp)}<div class="bd"><div class="macros" style="grid-template-columns:repeat(3,78px)">${comp.macros.map(mk).join("")}</div><div class="grm"><i style="height:${comp.gr*100}%"></i></div></div></div>
+    <span class="flow">›</span>
+    <div class="dev" style="width:274px">${head(hall)}<div class="bd"><div class="macros" style="grid-template-columns:repeat(3,78px)">${hall.macros.map(mk).join("")}</div></div></div>
+    <div class="addslot">${ic("plus")}<span>Gerät</span></div>
+  </div>`;
+}
+</script>
+</body>
+</html>
