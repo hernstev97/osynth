@@ -72,8 +72,13 @@ pub enum HostEreignis {
 /// Zustand einer Instanz.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InstanzZustand {
+    /// erster Start läuft noch (`laden` blockiert; yabridge/Wine bis ~8 s)
+    Laedt,
     Laeuft,
+    /// abgestürzt oder `neu_starten`: Prozess startet neu, die Spur spielt ohne Plugin
     Neustart,
+    /// zu oft abgestürzt (oder Neustart misslungen): kein automatischer Neustart mehr,
+    /// [`Host::neu_starten`] versucht es noch einmal
     Fehler(String),
 }
 
@@ -113,6 +118,8 @@ struct Instanz {
     ende: AtomicBool,
     /// Plugin-Fenster ist offen (für `FensterGeschlossen` nach einem Absturz)
     fenster_offen: AtomicBool,
+    /// Zeitpunkte der letzten Abstürze (für Backoff und die Grenze 3 in 30 s)
+    abstuerze: Mutex<Vec<Instant>>,
     geteilt: Arc<Geteilt>,
 }
 
@@ -134,6 +141,7 @@ pub struct Host {
 
 impl Host {
     pub fn neu(abtastrate: u32) -> Host {
+        crate::fenster_ebene::anmelden();
         Host { abtastrate, instanzen: Mutex::new(HashMap::new()), geteilt: Arc::new(Geteilt::default()) }
     }
 
@@ -159,15 +167,21 @@ impl Host {
             platz: platz.clone(),
             worker: Mutex::new(None),
             kanal: Mutex::new(None),
-            zustand: Mutex::new(InstanzZustand::Laeuft),
+            zustand: Mutex::new(InstanzZustand::Laedt),
             gesichert: Mutex::new(zustand.map(|z| z.to_vec())),
             gesichert_um: Mutex::new(Instant::now()),
             ende: AtomicBool::new(false),
             fenster_offen: AtomicBool::new(false),
+            abstuerze: Mutex::new(Vec::new()),
             geteilt: self.geteilt.clone(),
         });
         platz.umgangen.store(plugin.umgangen, Ordering::Relaxed);
-        inst.starten()?;
+        // schon während des Starts sichtbar: `zustand()` liefert `Laedt`
+        self.instanzen.lock().unwrap().insert(plugin.id.clone(), inst.clone());
+        if let Err(e) = inst.starten() {
+            self.instanzen.lock().unwrap().remove(&plugin.id);
+            return Err(e);
+        }
         // Nach dem Laden einmal sichern: so gibt es auch ohne Projektzustand einen Stand für den Neustart
         if zustand.is_none() {
             let _ = inst.sichern();
@@ -177,8 +191,45 @@ impl Host {
             .name(format!("osynth-aufsicht-{}", plugin.id))
             .spawn(move || i2.aufsicht())
             .map_err(|e| e.to_string())?;
-        self.instanzen.lock().unwrap().insert(plugin.id.clone(), inst);
         Ok(platz)
+    }
+
+    /// Instanz mit dem zuletzt gesicherten Zustand erneut starten und den Absturzzähler
+    /// zurücksetzen (Knopf „Neu starten“ am Gerät). Gedacht für `InstanzZustand::Fehler`;
+    /// läuft der Prozess noch, wird er erst beendet. Blockiert bis geladen; nie im Audio-Thread.
+    /// Meldet `NeuGestartet { ms }` bzw. `Fehler`. Ein offenes Fenster bleibt zu.
+    pub fn neu_starten(&self, plugin_id: &str) -> Result<(), String> {
+        let i = self.instanz(plugin_id)?;
+        {
+            let mut z = i.zustand.lock().unwrap();
+            if matches!(*z, InstanzZustand::Neustart | InstanzZustand::Laedt) {
+                return Err("Plugin startet gerade".into());
+            }
+            *z = InstanzZustand::Neustart;
+        }
+        i.abstuerze.lock().unwrap().clear();
+        let t0 = Instant::now();
+        // laufenden Prozess beenden, ohne dass die Aufsicht das als Absturz zählt
+        i.platz.als_tot_markieren();
+        *i.kanal.lock().unwrap() = None;
+        if let Some(mut w) = i.worker.lock().unwrap().take() {
+            w.kill();
+        }
+        if i.fenster_offen.swap(false, Ordering::AcqRel) {
+            i.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: i.id.clone() });
+        }
+        match i.starten() {
+            Ok(_) => {
+                i.geteilt.melden(HostEreignis::NeuGestartet { plugin_id: i.id.clone(), name: i.plugin.name.clone(), ms: t0.elapsed().as_millis() as u32 });
+                Ok(())
+            }
+            Err(e) => {
+                let text = format!("Neustart: {e}");
+                *i.zustand.lock().unwrap() = InstanzZustand::Fehler(text.clone());
+                i.geteilt.melden(HostEreignis::Fehler { plugin_id: i.id.clone(), text: text.clone() });
+                Err(text)
+            }
+        }
     }
 
     /// Prozess beenden und Platz freigeben. Der Audio-Thread muss den Platz vorher losgelassen haben
@@ -234,13 +285,21 @@ impl Host {
     /// (`fenstertitel(plugin, spur)`).
     pub fn fenster_oeffnen_titel(&self, plugin_id: &str, skalierung: f64, titel: &str) -> Result<(), String> {
         let i = self.instanz(plugin_id)?;
-        let r = i.anfrage(&Request::OpenWindow { scale: skalierung, title: titel.to_string() }, Duration::from_secs(20))?;
+        let ebene = crate::fenster_ebene::einrichten();
+        let above = ebene == crate::fenster_ebene::FensterEbene::UeberAllem;
+        let r = i.anfrage(&Request::OpenWindow { scale: skalierung, title: titel.to_string(), above }, Duration::from_secs(20))?;
         if r.ok {
             i.fenster_offen.store(true, Ordering::Release);
             Ok(())
         } else {
             Err(r.error.unwrap_or_default())
         }
+    }
+
+    /// Wie Plugin-Fenster über OSYNTH bleiben (KWin-Skript oder „über allem“). Lädt beim ersten
+    /// Aufruf das KWin-Skript.
+    pub fn fenster_ebene(&self) -> crate::fenster_ebene::FensterEbene {
+        crate::fenster_ebene::einrichten()
     }
 
     pub fn fenster_schliessen(&self, plugin_id: &str) {
@@ -266,6 +325,15 @@ impl Host {
         i.kanal.lock().unwrap().as_ref().map(|k| k.pid)
     }
 
+    /// Plugin im laufenden Prozess neu aktivieren, wie es ein CLAP-Plugin mit `request_restart`
+    /// verlangt (deactivate/activate). Für Tests und Diagnose; die Spur spielt währenddessen
+    /// ohne Plugin. Nur CLAP.
+    pub fn neu_aktivieren(&self, plugin_id: &str) -> Result<(), String> {
+        let i = self.instanz(plugin_id)?;
+        let r = i.anfrage(&Request::Reactivate, Duration::from_secs(5))?;
+        if r.ok { Ok(()) } else { Err(r.error.unwrap_or_default()) }
+    }
+
     /// Info-Antwort des Prozesses (Name, Busse, Latenz, Fenster-Arten) als JSON, für Diagnose.
     pub fn info(&self, plugin_id: &str) -> Result<serde_json::Value, String> {
         let i = self.instanz(plugin_id)?;
@@ -284,6 +352,7 @@ impl Drop for Host {
         for id in ids {
             self.entfernen(&id);
         }
+        crate::fenster_ebene::abmelden();
     }
 }
 
@@ -372,7 +441,6 @@ impl Instanz {
     }
 
     fn aufsicht(self: Arc<Self>) {
-        let mut abstuerze: Vec<Instant> = Vec::new();
         let mut letzte_seq = 0u32;
         let mut aenderung_seit: Option<Instant> = None;
         let mut haengt_seit: Option<(u32, Instant)> = None;
@@ -411,7 +479,12 @@ impl Instanz {
                 self.geteilt.melden(HostEreignis::ParameterGeaendert { plugin_id: self.id.clone(), param_id: *id, wert: *wert });
             }
             if tot {
-                self.absturz(&mut abstuerze);
+                // Absichtlich beendet (neu_starten, entfernen)? Dann ist der Kanal schon ein anderer.
+                let aktuell = self.kanal.lock().unwrap().as_ref().map(|c| c.pid) == Some(k.pid);
+                if !aktuell {
+                    continue;
+                }
+                self.absturz();
                 letzte_seq = 0;
                 aenderung_seit = None;
                 haengt_seit = None;
@@ -447,7 +520,7 @@ impl Instanz {
         }
     }
 
-    fn absturz(&self, abstuerze: &mut Vec<Instant>) {
+    fn absturz(&self) {
         self.platz.als_tot_markieren();
         *self.kanal.lock().unwrap() = None;
         if let Some(mut w) = self.worker.lock().unwrap().take() {
@@ -463,17 +536,21 @@ impl Instanz {
         }
         let mut t_absturz = Instant::now();
         loop {
-            abstuerze.push(Instant::now());
-            abstuerze.retain(|t| t.elapsed() < ABSTURZ_FENSTER);
-            if abstuerze.len() >= ABSTURZ_GRENZE {
-                let text = format!("{} ist {} Mal in {} s abgestürzt, kein Neustart mehr", self.plugin.name, abstuerze.len(), ABSTURZ_FENSTER.as_secs());
+            let anzahl = {
+                let mut a = self.abstuerze.lock().unwrap();
+                a.push(Instant::now());
+                a.retain(|t| t.elapsed() < ABSTURZ_FENSTER);
+                a.len()
+            };
+            if anzahl >= ABSTURZ_GRENZE {
+                let text = format!("{} ist {} Mal in {} s abgestürzt, kein Neustart mehr", self.plugin.name, anzahl, ABSTURZ_FENSTER.as_secs());
                 *self.zustand.lock().unwrap() = InstanzZustand::Fehler(text.clone());
                 self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text });
                 return;
             }
             *self.zustand.lock().unwrap() = InstanzZustand::Neustart;
             // Backoff: erster Neustart sofort, danach 1 s Pause
-            if abstuerze.len() > 1 {
+            if anzahl > 1 {
                 let bis = Instant::now() + Duration::from_secs(1);
                 while Instant::now() < bis {
                     if self.ende.load(Ordering::Acquire) {

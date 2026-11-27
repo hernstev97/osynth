@@ -8,6 +8,10 @@ use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+/// Fenster mit `_NET_WM_STATE_ABOVE` anlegen (über allen Fenstern). Nur, wenn der Host kein
+/// KWin-Skript laden konnte, das die Plugin-Fenster gezielt über OSYNTH hält.
+pub static UEBER_ALLEM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct X11Window {
     pub conn: RustConnection,
     pub window: u32,
@@ -54,6 +58,14 @@ impl X11Window {
         let normal = atom("_NET_WM_WINDOW_TYPE_NORMAL");
         if wtype != 0 && dialog != 0 {
             conn.change_property32(PropMode::REPLACE, window, wtype, AtomEnum::ATOM, &[dialog, normal]).ok();
+        }
+        if UEBER_ALLEM.load(std::sync::atomic::Ordering::Relaxed) {
+            // vor dem Abbilden gesetzt, gilt als Anfangszustand (EWMH)
+            let state = atom("_NET_WM_STATE");
+            let above = atom("_NET_WM_STATE_ABOVE");
+            if state != 0 && above != 0 {
+                conn.change_property32(PropMode::REPLACE, window, state, AtomEnum::ATOM, &[above]).ok();
+            }
         }
         conn.map_window(window).map_err(|e| e.to_string())?;
         conn.flush().map_err(|e| e.to_string())?;

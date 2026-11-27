@@ -1,0 +1,11 @@
+[   1.44 s] Runde 0: Dragonfly Hall Reverb neu aktiviert, Blöcke ohne Plugin 4 (~10.7 ms), andere verpasst [0, 0], Latenz 0
+[   1.74 s] Runde 0: Spectral Shift neu aktiviert, Blöcke ohne Plugin 5 (~13.3 ms), andere verpasst [0, 0], Latenz 7200
+[   2.04 s] Runde 1: Dragonfly Hall Reverb neu aktiviert, Blöcke ohne Plugin 4 (~10.7 ms), andere verpasst [0, 0], Latenz 0
+[   2.34 s] Runde 1: Spectral Shift neu aktiviert, Blöcke ohne Plugin 1 (~2.7 ms), andere verpasst [0, 0], Latenz 7200
+[   2.65 s] Runde 2: Dragonfly Hall Reverb neu aktiviert, Blöcke ohne Plugin 4 (~10.7 ms), andere verpasst [0, 0], Latenz 0
+[   2.95 s] Runde 2: Spectral Shift neu aktiviert, Blöcke ohne Plugin 2 (~5.3 ms), andere verpasst [0, 0], Latenz 7200
+[   3.25 s] Runde 3: Dragonfly Hall Reverb neu aktiviert, Blöcke ohne Plugin 4 (~10.7 ms), andere verpasst [0, 0], Latenz 0
+[   3.55 s] Runde 3: Spectral Shift neu aktiviert, Blöcke ohne Plugin 2 (~5.3 ms), andere verpasst [0, 0], Latenz 7200
+[   3.85 s] Runde 4: Dragonfly Hall Reverb neu aktiviert, Blöcke ohne Plugin 4 (~10.7 ms), andere verpasst [0, 0], Latenz 0
+[   4.15 s] Runde 4: Spectral Shift neu aktiviert, Blöcke ohne Plugin 3 (~8.0 ms), andere verpasst [0, 0], Latenz 7200
+[   4.15 s] 'Size' danach Some(0.44) (soll 0.44), Zustände ["Some(Laeuft)", "Some(Laeuft)", "Some(Laeuft)"], Reservierungen Takt 0, Worker-Host-Code [0, 0, 0], max Wartezeit µs [329, 285, 235]

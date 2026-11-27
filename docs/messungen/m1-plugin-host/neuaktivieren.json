@@ -1,0 +1,101 @@
+{
+  "allocs_takt": 0,
+  "runden": [
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 4,
+      "latenz": 0,
+      "plugin": "Dragonfly Hall Reverb"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 5,
+      "latenz": 7200,
+      "plugin": "Spectral Shift"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 4,
+      "latenz": 0,
+      "plugin": "Dragonfly Hall Reverb"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 1,
+      "latenz": 7200,
+      "plugin": "Spectral Shift"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 4,
+      "latenz": 0,
+      "plugin": "Dragonfly Hall Reverb"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 2,
+      "latenz": 7200,
+      "plugin": "Spectral Shift"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 4,
+      "latenz": 0,
+      "plugin": "Dragonfly Hall Reverb"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 2,
+      "latenz": 7200,
+      "plugin": "Spectral Shift"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 4,
+      "latenz": 0,
+      "plugin": "Dragonfly Hall Reverb"
+    },
+    {
+      "andere_verpasst": [
+        0,
+        0
+      ],
+      "bloecke_ohne": 3,
+      "latenz": 7200,
+      "plugin": "Spectral Shift"
+    }
+  ],
+  "size": 0.44,
+  "worker_host_allocs": [
+    0,
+    0,
+    0
+  ]
+}

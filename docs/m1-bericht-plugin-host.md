@@ -108,10 +108,59 @@ Workspace: `cargo build -p osynth-engine -p osynth-engine-probe` baut; `cargo tr
 ## Offen
 
 1. **CLAP `params.flush` ohne Blöcke ist gebaut, aber nicht belegt.** Dragonfly (DPF) übernimmt Fenster-Änderungen erst in `process` (DPF `DistrhoPluginCLAP.cpp`, die UI-Ereignisschlange wird nur dort geleert) und ruft nie `request_flush`. Hält die Engine an, ändert sich der Wert im Plugin erst mit dem nächsten Block; dann kommt auch das Ereignis. Das ist Plugin-Verhalten. Die Engine rechnet ohnehin dauernd, also fällt es im Betrieb nicht auf.
-2. **CLAP `request_restart`** (Plugin will neu aktiviert werden, z. B. bei geänderter Latenz) liest nur die Latenz neu. Neu aktivieren hieße, den Prozessor aus dem Audio-Thread zu holen. Kein installiertes Plugin braucht es. Notfalls ginge der normale Neustart des Prozesses.
+2. ~~CLAP `request_restart` liest nur die Latenz neu.~~ In Runde 2 gebaut (echte Neuaktivierung, siehe unten).
 3. **Mono-Plugins und Plugins mit mehreren Ausgangsbussen** sind im Code berücksichtigt, aber nicht gemessen: Auf dem Rechner ist keines installiert.
 4. Kontakt 8 (yabridge, Instrument) wird gefunden, aber nicht geladen und gerechnet; der Auftrag nannte nur Pro-Q 4.
-5. Der erste Wine-Start (~7 s, Durchstich) war hier nicht zu messen, weil Wine schon lief. `laden` wartet bis 60 s.
+5. ~~Wine-Kaltstart nicht gemessen.~~ In Runde 2 gemessen, siehe unten.
+
+## Runde 2 (28.11.2026)
+
+Stevens Entscheidungen 18 und 19 aus `docs/m1-plan.md`, dazu Offenes aus Runde 1. `main` ist nach `feat/plugin-host` gemergt.
+
+| Punkt | Ergebnis | Beleg |
+|---|---|---|
+| `Host::neu_starten(plugin_id)` | Startet mit dem zuletzt gesicherten Zustand in denselben Platz und setzt den Absturzzähler zurück. Nach `Fehler` in 4 ms wieder da, `Size` 0,37 erhalten, der nächste Absturz startet sofort neu. Bei laufendem Prozess wird er beendet, ohne als Absturz zu zählen | `neustarten.txt` |
+| `InstanzZustand::Laedt` | Die Instanz ist schon während `laden` sichtbar. Pro-Q 4 aus einem Hintergrund-Thread geladen: `zustand()` liefert erst `Laedt`, dann `Laeuft` | `neustarten.txt` |
+| Plugin-Fenster über OSYNTH | KWin-Skript hält sie über OSYNTH, nicht über anderen Programmen (Abschnitt unten) | `plugin-fenster-ebene.png` |
+| CLAP `request_restart` | Echte Neuaktivierung: deactivate/activate im Hauptthread des Workers, der Platz ist solange ohne Plugin. 5 Runden je Dragonfly Hall und Spectral Shift: 1 bis 5 Blöcke ohne Plugin (3 bis 13 ms), Parameter erhalten, andere Plätze 0 verpasst, 0 Reservierungen | `neuaktivieren.txt` |
+| Wine-Kaltstart | Pro-Q 4 mit beendetem Wine-Server des Prefix `~/.wine-audio`: 1,1 bis 1,5 s, warm 0,14 s (je 3 Läufe) | `wine-kaltstart.txt` |
+
+### Neu starten
+
+`Host::neu_starten(plugin_id) -> Result<(), String>` blockiert bis geladen (wie `laden`), also nicht im Audio-Thread aufrufen. Er meldet `NeuGestartet { ms }`, bei Misserfolg `Fehler` und `InstanzZustand::Fehler`. War ein Fenster offen, kommt `FensterGeschlossen`; nach dem Neustart bleibt es zu, wie beim Absturz. Den Absturzzähler hält jetzt die Instanz statt der Aufsichtsschleife. Die Aufsicht erkennt einen absichtlich beendeten Prozess daran, dass sein Kanal nicht mehr der aktuelle ist, und zählt ihn nicht als Absturz.
+
+### Plugin-Fenster über OSYNTH (Entscheidung 19)
+
+Was unter KWin 6.8.3 mit XWayland geht:
+
+- **„transient for“ OSYNTH**, wie Logic es macht, geht nicht. OSYNTH ist ein Wayland-Fenster, das Plugin-Fenster ein X11-Fenster in einem anderen Prozess. X11 kennt nur X11-Eltern, und das Fenster eines fremden Wayland-Clients ist für einen X11-Client unsichtbar.
+- **`_NET_WM_STATE_ABOVE`** geht, hält das Plugin aber über **allen** Fenstern, auch über dem Browser.
+- **Gebaut: ein KWin-Skript** (`crates/osynth-plugin-host/src/fenster_ebene.rs`). Beim ersten Plugin-Fenster lädt der Host per D-Bus (`busctl --user`, `org.kde.kwin.Scripting`) ein kleines Skript. Es setzt `keepAbove` bei Plugin-Fenstern (`WM_CLASS` osynth-plugin) nur, solange ein OSYNTH-Fenster (`app_id` osynth) oder ein Plugin-Fenster aktiv ist. Kommt ein anderes Programm nach vorn, verlieren die Plugin-Fenster `keepAbove` und liegen normal darunter. Der letzte `Host` entlädt das Skript wieder. Stürzt OSYNTH ab, bleibt das Skript geladen; es ist harmlos und wird beim nächsten Start ersetzt.
+- **Ersatz:** Lässt sich das Skript nicht laden (kein KWin), setzt der Worker `_NET_WM_STATE_ABOVE` (über allem). Zum Prüfen erzwingbar mit `OSYNTH_PLUGIN_FENSTER=ueber-allem`.
+
+Belegt durch die KWin-Werte (`keepAbove` an, wenn OSYNTH aktiv ist, aus bei einem anderen Programm, wieder an bei OSYNTH) und durch das Bild `plugin-fenster-ebene.png`. Links ist OSYNTH aktiv, sogar im Vollbild, und Serum liegt darüber. Rechts ist ein anderes Programm aktiv, und Serum ist nicht mehr oben (es liegt hinter dem Vollbild-OSYNTH). Ein sauberes Bild „fremdes Programm deckt Serum zu“ ging auf dem geteilten Desktop nicht: Stevens Kachel-Skript legte die Test-kitty immer wieder klein auf den anderen Monitor, und die Vorschau-Skripte anderer Agenten suchen Fenster über den Titel „OSYNTH“ und verschoben bzw. aktivierten dabei auch mein Testfenster. `workspace.stackingOrder` in KWin-Skripten gibt die Ebenen übrigens nicht wieder (es zeigte OSYNTH über einem sichtbar darüberliegenden Serum) und taugt nicht als Beleg.
+
+Ein Nebenbefund aus Runde 1: Mein xdotool-Versuch hatte einen KWin-Dialog „Fernsteuerung“ (Eingabe-Emulation über libei) geöffnet, der offen blieb. Ich habe ihn geschlossen, das ist abgelehnt.
+
+### CLAP `request_restart`
+
+Der Hauptthread des Workers fordert den Prozessor an. Der Audio-Thread des Workers stoppt ihn (`stop_processing` gehört dorthin), setzt `Header.pausiert` und schiebt ihn über einen vorab angelegten Ring (`rtrb`, Platz für einen) zum Hauptthread. Der Hauptthread ruft `deactivate` und `activate` auf, liest die Latenz neu (`PluginPlatz.latenz`) und schickt den neuen Prozessor über einen zweiten Ring zurück. Dann weckt er den Audio-Thread. Während `pausiert` stößt `PluginPlatz::anstossen` nicht an und zählt `bloecke_ohne`; die Engine spielt den Effekt ohne Plugin bzw. das Instrument still, wie bei einem toten Plugin. Schlägt `activate` fehl, beendet sich der Worker und die Aufsicht startet ihn wie nach einem Absturz neu. Alle Echtzeit-Abschnitte des Worker-Audio-Threads (Block, Flush, Übergabe, Schlafen, Wecken) laufen jetzt unter `assert_no_alloc`. Kein installiertes Plugin ruft `request_restart`, deshalb löst der Test die Neuaktivierung über `Host::neu_aktivieren(id)` aus (Steuerbefehl `Reactivate`); danach läuft derselbe Weg.
+
+### Wine-Kaltstart
+
+Gemessen mit `osynth-plugin-pruefstand ladezeit`. Vor jedem Kaltlauf wurde nur der Wine-Server des Prefix `~/.wine-audio` beendet (`WINEPREFIX=~/.wine-audio wineserver -k`). Dieser Server stammte aus meinen eigenen Tests und hatte keine Clients außer Wine-Diensten; der Server des Prefix `~/.wine` lief unberührt weiter. Ergebnis: kalt 1514/1129/1131 ms, warm 142/142/150 ms. Die 7,4 s aus dem Durchstich kamen vom allerersten Start mit kaltem Plattencache; den Seitencache zu leeren braucht Root, deshalb nicht nachgestellt. Für die Geräte-Kette heißt das: „lädt…“ ist bei yabridge etwa 1 bis 1,5 s zu sehen, nach einem Neustart des Rechners länger.
+
+### Neue Befehle und Werkzeuge
+
+```
+target/release/osynth-plugin-pruefstand neustarten      # Fehler → neu_starten, Laedt
+target/release/osynth-plugin-pruefstand neuaktivieren   # CLAP request_restart
+target/release/osynth-plugin-pruefstand ladezeit        # Pro-Q 4 laden (für kalt/warm)
+tools/kwin_js.sh '<javascript>'                          # KWin-Skript ausführen, Zeilen „OSY: …“ ausgeben
+tools/kwin_aktivieren.sh <titel>                         # Fenster aktivieren wie ein Klick
+```
+
+Regression nach Runde 2: `absturz`, `zustand` und `cargo test --release -p osynth-plugin-host` sind grün; `osynth-engine` und `osynth-engine-probe` bauen (mit `OSYNTH_THIRD_PARTY`).
 
 ## Vertragsänderungen
 
@@ -124,6 +173,13 @@ Nichts gebrochen; Signaturen von `Host`, `PluginPlatz`, `HostEreignis`, `Instanz
 - `osynth-ipc`: `Header` hat neue Felder (`param_seq`, `flush_req`, `ring_rt`, `ring_main`), neu sind `OutEv`, `EvRing`, `OUT_*`-Konstanten und `Request::OpenWindow { scale, title }`, `Request::Params`. Engine und Worker müssen zusammen gebaut werden (war schon so).
 - Worker-Aufruf: das dritte Argument ist jetzt auch bei VST3 die Klassen-ID (32 Hex-Zeichen). Ohne bleibt es bei der ersten Audio-Klasse.
 
+Runde 2, ebenfalls additiv:
+
+- `InstanzZustand::Laedt` (neue Variante; die Engine hat in `steuerung.rs` einen `_`-Zweig, bricht also nicht).
+- `Host::neu_starten(plugin_id)`, `Host::neu_aktivieren(plugin_id)`, `Host::fenster_ebene() -> FensterEbene` (`UeberOsynth` oder `UeberAllem`).
+- `osynth-ipc`: `Header.pausiert`, `Request::Reactivate`, Feld `above` in `Request::OpenWindow` (`serde(default)`).
+- Verhalten: `laden` trägt die Instanz schon vor dem Start ein; `zustand()` liefert dann `Laedt`, `entfernen` während des Ladens ist möglich.
+
 Was die Engine (Paket A) beachten sollte:
 
 - Zu jedem `Some(Anfrage)` aus `anstossen` gehört im selben Block `abholen` oder `loslassen`. Sonst gibt ein späterer Neustart den alten Block nicht frei (Leck statt Absturz).
@@ -131,9 +187,17 @@ Was die Engine (Paket A) beachten sollte:
 - Latenz aus `PluginPlatz.latenz` lesen; sie kann sich zur Laufzeit ändern. Ein eigenes `HostEreignis` dafür gibt es nicht, weil eine neue Variante Matches in der Engine bräche.
 - `Plugin.plugin_id` sollte bei VST3 die Klassen-ID aus der Suche tragen. Bei leerer ID nimmt der Worker die erste Audio-Klasse, bei Serum2.vst3 also „Serum 2“, nicht „Serum 2 FX“.
 - `Plugin.umgangen` wird beim Laden in `PluginPlatz.umgangen` übernommen.
-- Nach `Fehler` neu starten (z. B. Knopf in der Geräte-Kette): `zustand_holen` liefert den letzten Stand, dann `entfernen` und `laden(plugin, Some(zustand))`.
+- Knopf „Neu starten“: `Host::neu_starten(plugin_id)` aus einem Hintergrund-Thread (blockiert bis geladen). Der Platz bleibt derselbe, der Graph muss nicht umgebaut werden.
+- `laden` am besten auch aus einem Hintergrund-Thread aufrufen; die Geräte-Kette kann dann `Laedt` zeigen.
 
 ## Fragen an Steven
+
+Runde 2:
+
+5. **Plugin-Fenster, wenn OSYNTH im Hintergrund ist:** Sie verschwinden nicht, sondern liegen normal im Fensterstapel, also hinter dem Programm, das du gerade nutzt. Logic macht es auf dem Mac genauso. Passt das? Ein „Plugin-Fenster ausblenden, wenn OSYNTH nicht aktiv ist“ ginge mit demselben KWin-Skript.
+6. **Das KWin-Skript** ist der einzige Teil, der Plasma voraussetzt. Auf anderen Desktops sind Plugin-Fenster „über allem“. Reicht dir das, oder soll das Verhalten in die Einstellungen?
+
+Runde 1:
 
 1. **Nach drei Abstürzen in 30 s gibt das Plugin auf.** Vorschlag wie Logic („Plug-in konnte nicht geladen werden“): Das Gerät in der Kette wird rot mit Hinweis „abgestürzt“ und einem Knopf „Neu starten“; die Spur spielt ohne das Plugin. Passt die Grenze (3 in 30 s), und soll der Knopf so heißen?
 2. **Plugin-Fenster schweben frei neben OSYNTH** (X11-Dialogfenster, KWin kachelt es nicht). Logic hält Plugin-Fenster immer über dem Hauptfenster. Das ginge hier nur über einen Umweg, weil OSYNTH ein Wayland-Fenster ist und das Plugin-Fenster ein X11-Fenster in einem anderen Prozess (etwa eine KWin-Regel „immer oben“ für die Fensterklasse `osynth-plugin`). Vorschlag: vorerst so lassen und ansehen, ob es stört.
