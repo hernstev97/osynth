@@ -59,9 +59,19 @@ pub struct Worker {
     writer: UnixStream,
 }
 
-fn worker_binary() -> std::path::PathBuf {
+/// Pfad des Plugin-Prozesses: `OSYNTH_PLUGIN_WORKER`, sonst neben dem laufenden Programm
+/// (bei Tests und Beispielen eine Ebene darüber).
+pub fn worker_binary() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("OSYNTH_PLUGIN_WORKER") {
+        return p.into();
+    }
     let exe = std::env::current_exe().unwrap();
-    exe.parent().unwrap().join("osynth-plugin-worker")
+    let dir = exe.parent().unwrap();
+    let a = dir.join("osynth-plugin-worker");
+    if a.exists() {
+        return a;
+    }
+    dir.parent().map(|d| d.join("osynth-plugin-worker")).filter(|p| p.exists()).unwrap_or(a)
 }
 
 impl Worker {
@@ -91,25 +101,27 @@ impl Worker {
                 Ok(())
             });
         }
-        let child = cmd.spawn().map_err(|e| format!("Start: {e}"))?;
+        let child = cmd.spawn().map_err(|e| format!("Start {}: {e}", worker_binary().display()))?;
         drop(theirs);
         let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id() as libc::pid_t, 0) } as i32;
         if pidfd < 0 {
             return Err("pidfd_open".into());
         }
         let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
-        ours.set_read_timeout(Some(Duration::from_secs(30))).ok();
+        ours.set_read_timeout(Some(Duration::from_secs(10))).ok();
         let mut w = Self { spec: spec.clone(), shm, child, pidfd, reader: BufReader::new(ours.try_clone().unwrap()), writer: ours };
-        // warten, bis der Audio-Thread im Worker läuft
+        // warten, bis der Audio-Thread im Worker läuft (Wine braucht beim ersten Mal ~8 s)
         let t0 = Instant::now();
         while w.shm.header().ready.load(Ordering::Acquire) == 0 {
             if !w.is_alive() {
-                return Err(format!("{} beim Laden beendet", spec.label));
+                let code = w.child.try_wait().ok().flatten().map(|s| s.to_string()).unwrap_or_default();
+                return Err(format!("{} beim Laden beendet ({code})", spec.label));
             }
-            if t0.elapsed() > Duration::from_secs(30) {
-                return Err("Zeitüberschreitung beim Laden".into());
+            if t0.elapsed() > Duration::from_secs(60) {
+                w.kill();
+                return Err("Zeitüberschreitung beim Laden (60 s)".into());
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(2));
         }
         Ok(w)
     }
@@ -120,6 +132,14 @@ impl Worker {
 
     pub fn is_alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Anfrage mit eigener Frist (Antwort muss bis dahin da sein, sonst Fehler).
+    pub fn request_frist(&mut self, r: &Request, frist: Duration) -> Result<Reply, String> {
+        let _ = self.writer.set_read_timeout(Some(frist));
+        let res = self.request(r);
+        let _ = self.writer.set_read_timeout(Some(Duration::from_secs(10)));
+        res
     }
 
     pub fn request(&mut self, r: &Request) -> Result<Reply, String> {

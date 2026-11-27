@@ -605,6 +605,8 @@ pub struct Vst3Audio {
     from_main: rtrb::Consumer<(u32, f64)>,
     to_main: rtrb::Producer<(u32, f64)>,
     sort_buf: Box<[osynth_ipc::Ev; osynth_ipc::MAX_EVENTS]>,
+    /// nur lesbare Parameter (Pegelanzeigen): nicht als Änderung an den Host melden
+    read_only: Vec<u32>,
 }
 unsafe impl Send for Vst3Audio {}
 
@@ -749,13 +751,18 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
             }
         }
         let mut params = Vec::new();
+        let mut read_only = Vec::new();
         if let Some(c) = &controller {
             for i in 0..c.getParameterCount() {
                 let mut pi: ParameterInfo = std::mem::zeroed();
                 c.getParameterInfo(i, &mut pi);
                 params.push((pi.id, str128(&pi.title)));
+                if pi.flags & ParameterInfo_::ParameterFlags_::kIsReadOnly as i32 != 0 {
+                    read_only.push(pi.id);
+                }
             }
         }
+        read_only.sort_unstable();
         // MIDI-CC-Zuordnung vorab abfragen
         let mut midi_map = vec![KEIN_PARAM; 16 * MIDI_CTRLS].into_boxed_slice();
         if let Some(mm) = controller.as_ref().and_then(|c| c.cast::<IMidiMapping>()) {
@@ -794,6 +801,7 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
             from_main: from_main_c,
             to_main: to_main_p,
             sort_buf: Box::new([osynth_ipc::Ev::default(); osynth_ipc::MAX_EVENTS]),
+            read_only,
         };
         let main = Vst3Main {
             _module: module,
@@ -1190,7 +1198,9 @@ impl AudioProc for Vst3Audio {
             let pts = unsafe { &*q.pts.get() };
             if let Some((_, v)) = pts.last() {
                 let _ = self.to_main.push((q.id.get(), *v));
-                crate::melde_rt(h, osynth_ipc::OUT_PARAM, q.id.get(), *v);
+                if self.read_only.binary_search(&q.id.get()).is_err() {
+                    crate::melde_rt(h, osynth_ipc::OUT_PARAM, q.id.get(), *v);
+                }
             }
         }
         if t.tempo <= 0.0 {

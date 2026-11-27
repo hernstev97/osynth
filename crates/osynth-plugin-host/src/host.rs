@@ -1,13 +1,31 @@
 //! Aufsicht über alle Plugin-Prozesse eines Projekts (Vertrag).
 //!
-//! **Gerüst:** Die Signaturen sind der Vertrag zwischen Engine und Plugin-Hosting.
-//! `laden` startet schon einen echten Prozess. Absturzerkennung, Neustart mit Zustand,
-//! Parameter, Fenster und Suche baut das Paket Plugin-Hosting dahinter.
+//! Jede Instanz hat einen eigenen Aufsichts-Thread (`osynth-aufsicht`). Er
+//!
+//! * erkennt den Tod des Prozesses über dessen pidfd (`poll`, 10 ms Takt),
+//! * meldet `Abgestuerzt`, markiert den Platz tot (die Spur spielt ohne Plugin weiter),
+//! * startet neu, setzt den zuletzt gesicherten Zustand und hängt den neuen Speicherblock in
+//!   **denselben** [`PluginPlatz`] (`NeuGestartet { ms }`),
+//! * sichert den Zustand regelmäßig (jede Sekunde und kurz nach Parameteränderungen),
+//! * liest die Rückmeldungen des Prozesses (Parameter aus dem Fenster, Fenster zu, Latenz).
+//!
+//! Wiederholte Abstürze: der zweite Neustart wartet 1 s, der dritte Absturz innerhalb von 30 s
+//! setzt [`InstanzZustand::Fehler`], danach kein Neustart mehr. Ein Prozess, der 3 s lang keinen
+//! Block fertig bekommt oder 10 s nicht auf den Steuerkanal antwortet, gilt als hängend und wird
+//! beendet (dann wie ein Absturz).
+//!
+//! Ein eigener Thread pro Instanz, damit ein langsamer Neustart (Wine bis ~8 s) oder ein
+//! hängendes Plugin die Aufsicht über die anderen nicht aufhält.
 use crate::rt::PluginPlatz;
 use crate::worker::{PluginSpec, Worker};
+use base64::Engine as _;
+use osynth_ipc::{OUT_FENSTER_ZU, OUT_GESTE_ENDE, OUT_LATENZ, OUT_PARAM, OUT_ZUSTAND, Request, Shm};
 use osynth_modell::{Plugin, PluginFormat};
 use std::collections::HashMap;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Ein gefundenes Plugin (Ergebnis der Suche).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -59,82 +77,416 @@ pub enum InstanzZustand {
     Fehler(String),
 }
 
+/// Abstürze in diesem Fenster zählen …
+const ABSTURZ_FENSTER: Duration = Duration::from_secs(30);
+/// … ab so vielen kein Neustart mehr.
+const ABSTURZ_GRENZE: usize = 3;
+/// Zustand spätestens so oft sichern
+const SICHERN_ALLE: Duration = Duration::from_secs(1);
+/// nach einer Parameteränderung so lange warten (weitere Änderungen bündeln)
+const SICHERN_NACH_AENDERUNG: Duration = Duration::from_millis(250);
+/// kein Block fertig seit … = Prozess hängt
+const HAENGT_NACH: Duration = Duration::from_secs(3);
+
+/// Laufzeitdaten des aktuellen Prozesses, die die Aufsicht ohne die Steuer-Sperre braucht.
+#[derive(Clone)]
+struct Kanal {
+    pidfd: Arc<OwnedFd>,
+    shm: Arc<Shm>,
+    pid: u32,
+}
+
+struct Instanz {
+    id: String,
+    plugin: Plugin,
+    spec: PluginSpec,
+    abtastrate: u32,
+    platz: Arc<PluginPlatz>,
+    /// Steuerkanal zum Prozess (Anfragen nacheinander)
+    worker: Mutex<Option<Worker>>,
+    kanal: Mutex<Option<Kanal>>,
+    zustand: Mutex<InstanzZustand>,
+    /// zuletzt gesicherter Zustand (für Neustart und, während des Neustarts, zum Speichern)
+    gesichert: Mutex<Option<Vec<u8>>>,
+    /// Zeit der letzten Sicherung
+    gesichert_um: Mutex<Instant>,
+    ende: AtomicBool,
+    geteilt: Arc<Geteilt>,
+}
+
+#[derive(Default)]
+struct Geteilt {
+    ereignisse: Mutex<Vec<HostEreignis>>,
+}
+impl Geteilt {
+    fn melden(&self, e: HostEreignis) {
+        self.ereignisse.lock().unwrap_or_else(|e| e.into_inner()).push(e);
+    }
+}
+
 pub struct Host {
     abtastrate: u32,
-    instanzen: Mutex<HashMap<String, (Worker, Arc<PluginPlatz>)>>,
+    instanzen: Mutex<HashMap<String, Arc<Instanz>>>,
+    geteilt: Arc<Geteilt>,
 }
 
 impl Host {
     pub fn neu(abtastrate: u32) -> Host {
-        Host { abtastrate, instanzen: Mutex::new(HashMap::new()) }
+        Host { abtastrate, instanzen: Mutex::new(HashMap::new()), geteilt: Arc::new(Geteilt::default()) }
+    }
+
+    pub fn abtastrate(&self) -> u32 {
+        self.abtastrate
     }
 
     /// Prozess für ein Gerät starten und Zustand setzen. Blockiert bis geladen
     /// (Wine beim ersten Mal bis ~8 s); nie im Audio-Thread aufrufen.
     /// Schlüssel ist `plugin.id` (die Instanz-ID im Projekt).
+    /// Der Zustand ist gesetzt, bevor der Platz zurückkommt, also vor dem ersten Block.
     pub fn laden(&self, plugin: &Plugin, zustand: Option<&[u8]>) -> Result<Arc<PluginPlatz>, String> {
-        let spec = PluginSpec {
-            format: match plugin.format {
-                PluginFormat::Clap => "clap".into(),
-                PluginFormat::Vst3 => "vst3".into(),
-            },
-            path: heim(&plugin.pfad),
-            id: (plugin.format == PluginFormat::Clap && !plugin.plugin_id.is_empty()).then(|| plugin.plugin_id.clone()),
-            label: plugin.name.clone(),
-        };
-        let mut w = Worker::spawn(&spec, self.abtastrate)?;
-        // Zustand setzen (Base64 über den Steuerkanal) baut das Paket Plugin-Hosting ein.
-        let _ = zustand;
+        if self.instanzen.lock().unwrap().contains_key(&plugin.id) {
+            return Err(format!("Instanz {} ist schon geladen", plugin.id));
+        }
+        let spec = spec_fuer(plugin);
         let platz = Arc::new(PluginPlatz::neu(plugin.instrument));
-        platz.einhaengen(w.shm.clone());
-        let _ = w.info();
-        self.instanzen.lock().unwrap().insert(plugin.id.clone(), (w, platz.clone()));
+        let inst = Arc::new(Instanz {
+            id: plugin.id.clone(),
+            plugin: plugin.clone(),
+            spec,
+            abtastrate: self.abtastrate,
+            platz: platz.clone(),
+            worker: Mutex::new(None),
+            kanal: Mutex::new(None),
+            zustand: Mutex::new(InstanzZustand::Laeuft),
+            gesichert: Mutex::new(zustand.map(|z| z.to_vec())),
+            gesichert_um: Mutex::new(Instant::now()),
+            ende: AtomicBool::new(false),
+            geteilt: self.geteilt.clone(),
+        });
+        inst.starten()?;
+        // Nach dem Laden einmal sichern: so gibt es auch ohne Projektzustand einen Stand für den Neustart
+        if zustand.is_none() {
+            let _ = inst.sichern();
+        }
+        let i2 = inst.clone();
+        std::thread::Builder::new()
+            .name(format!("osynth-aufsicht-{}", plugin.id))
+            .spawn(move || i2.aufsicht())
+            .map_err(|e| e.to_string())?;
+        self.instanzen.lock().unwrap().insert(plugin.id.clone(), inst);
         Ok(platz)
     }
 
     /// Prozess beenden und Platz freigeben. Der Audio-Thread muss den Platz vorher losgelassen haben
     /// (die Engine tauscht erst den Graphen, dann ruft sie `entfernen`).
     pub fn entfernen(&self, plugin_id: &str) {
-        if let Some((mut w, p)) = self.instanzen.lock().unwrap().remove(plugin_id) {
-            p.als_tot_markieren();
-            w.kill();
+        let inst = self.instanzen.lock().unwrap().remove(plugin_id);
+        if let Some(i) = inst {
+            i.ende.store(true, Ordering::Release);
+            i.platz.als_tot_markieren();
+            *i.kanal.lock().unwrap() = None;
+            if let Some(mut w) = i.worker.lock().unwrap().take() {
+                w.kill();
+            }
         }
     }
 
-    /// Aktuellen Zustand des Plugins holen (für Speichern und Neustart).
+    /// Aktuellen Zustand des Plugins holen (für Speichern und Neustart). Während eines Neustarts
+    /// (oder nach `Fehler`) kommt der zuletzt gesicherte Zustand.
     pub fn zustand_holen(&self, plugin_id: &str) -> Result<Vec<u8>, String> {
-        let _ = plugin_id;
-        Err("noch nicht gebaut".into())
+        let i = self.instanz(plugin_id)?;
+        match i.sichern() {
+            Ok(z) => Ok(z),
+            Err(e) => i.gesichert.lock().unwrap().clone().ok_or(e),
+        }
     }
 
+    /// Alle sichtbaren Parameter mit Name, Wert (normiert), Standard, Text und Stufen.
     pub fn parameter(&self, plugin_id: &str) -> Result<Vec<ParamInfo>, String> {
-        let _ = plugin_id;
-        Err("noch nicht gebaut".into())
+        let i = self.instanz(plugin_id)?;
+        let r = i.anfrage(&Request::Params, Duration::from_secs(10))?;
+        let liste = r.info.as_ref().and_then(|v| v.get("params")).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        Ok(liste
+            .iter()
+            .map(|p| ParamInfo {
+                id: p["id"].as_u64().unwrap_or(0) as u32,
+                name: p["name"].as_str().unwrap_or("").to_string(),
+                wert: p["value"].as_f64().unwrap_or(0.0),
+                standard: p["default"].as_f64().unwrap_or(0.0),
+                text: p["text"].as_str().unwrap_or("").to_string(),
+                stufen: p["steps"].as_u64().unwrap_or(0) as u32,
+                automatisierbar: p["automatable"].as_bool().unwrap_or(false),
+            })
+            .collect())
     }
 
+    /// Plugin-Fenster schwebend öffnen (Titel = Plugin-Name). `skalierung` = Faktor des Monitors.
     pub fn fenster_oeffnen(&self, plugin_id: &str, skalierung: f64) -> Result<(), String> {
-        let _ = (plugin_id, skalierung);
-        Err("noch nicht gebaut".into())
+        let name = self.instanz(plugin_id)?.plugin.name.clone();
+        self.fenster_oeffnen_titel(plugin_id, skalierung, &name)
+    }
+
+    /// Wie [`Host::fenster_oeffnen`], mit eigenem Fenstertitel, z. B. „Serum 2 – Bass“
+    /// (`fenstertitel(plugin, spur)`).
+    pub fn fenster_oeffnen_titel(&self, plugin_id: &str, skalierung: f64, titel: &str) -> Result<(), String> {
+        let i = self.instanz(plugin_id)?;
+        let r = i.anfrage(&Request::OpenWindow { scale: skalierung, title: titel.to_string() }, Duration::from_secs(20))?;
+        if r.ok { Ok(()) } else { Err(r.error.unwrap_or_default()) }
     }
 
     pub fn fenster_schliessen(&self, plugin_id: &str) {
-        let _ = plugin_id;
+        if let Ok(i) = self.instanz(plugin_id) {
+            let _ = i.anfrage(&Request::CloseGui, Duration::from_secs(5));
+        }
     }
 
     pub fn zustand(&self, plugin_id: &str) -> Option<InstanzZustand> {
-        self.instanzen.lock().unwrap().get(plugin_id).map(|_| InstanzZustand::Laeuft)
+        let i = self.instanzen.lock().unwrap().get(plugin_id).cloned()?;
+        Some(i.zustand.lock().unwrap().clone())
     }
 
     /// Ereignisse seit dem letzten Aufruf (Abstürze, Neustarts, Parameter aus dem Fenster).
     pub fn ereignisse(&self) -> Vec<HostEreignis> {
-        Vec::new()
+        std::mem::take(&mut *self.geteilt.ereignisse.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Prozess-ID des laufenden Plugin-Prozesses (für Anzeige und Tests).
+    pub fn pid(&self, plugin_id: &str) -> Option<u32> {
+        let i = self.instanzen.lock().unwrap().get(plugin_id).cloned()?;
+        i.kanal.lock().unwrap().as_ref().map(|k| k.pid)
+    }
+
+    /// Info-Antwort des Prozesses (Name, Busse, Latenz, Fenster-Arten) als JSON, für Diagnose.
+    pub fn info(&self, plugin_id: &str) -> Result<serde_json::Value, String> {
+        let i = self.instanz(plugin_id)?;
+        let r = i.anfrage(&Request::Info, Duration::from_secs(10))?;
+        r.info.ok_or(r.error.unwrap_or_default())
+    }
+
+    fn instanz(&self, plugin_id: &str) -> Result<Arc<Instanz>, String> {
+        self.instanzen.lock().unwrap().get(plugin_id).cloned().ok_or_else(|| format!("keine Instanz {plugin_id}"))
     }
 }
 
-/// Plugins auf dem Rechner suchen (CLAP und VST3, auch yabridge). Darf dauern; Ergebnis wird
-/// zwischengespeichert. Ein Plugin, das beim Untersuchen abstürzt, reißt die Suche nicht mit.
-pub fn suchen() -> Vec<PluginInfo> {
-    Vec::new()
+impl Drop for Host {
+    fn drop(&mut self) {
+        let ids: Vec<String> = self.instanzen.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            self.entfernen(&id);
+        }
+    }
+}
+
+/// Fenstertitel nach Vorgabe: „<Plugin> – <Spur>“.
+pub fn fenstertitel(plugin: &str, spur: &str) -> String {
+    if spur.is_empty() { plugin.to_string() } else { format!("{plugin} – {spur}") }
+}
+
+fn spec_fuer(plugin: &Plugin) -> PluginSpec {
+    let pid = plugin.plugin_id.trim();
+    let vst3_cid = pid.len() == 32 && pid.bytes().all(|b| b.is_ascii_hexdigit());
+    PluginSpec {
+        format: match plugin.format {
+            PluginFormat::Clap => "clap".into(),
+            PluginFormat::Vst3 => "vst3".into(),
+        },
+        path: heim(&plugin.pfad),
+        id: match plugin.format {
+            PluginFormat::Clap if !pid.is_empty() => Some(pid.to_string()),
+            PluginFormat::Vst3 if vst3_cid => Some(pid.to_string()),
+            _ => None,
+        },
+        label: plugin.name.clone(),
+    }
+}
+
+impl Instanz {
+    /// Prozess starten, gesicherten Zustand setzen, Block einhängen. Blockiert.
+    fn starten(&self) -> Result<u32, String> {
+        let t0 = Instant::now();
+        let mut w = Worker::spawn(&self.spec, self.abtastrate)?;
+        if let Some(z) = self.gesichert.lock().unwrap().clone() {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&z);
+            if let Err(e) = w.set_state(&b64) {
+                // Plugin läuft trotzdem, nur ohne den Zustand: melden, nicht abbrechen
+                self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text: format!("Zustand setzen: {e}") });
+            }
+        }
+        let pidfd = Arc::new(w.pidfd.try_clone().map_err(|e| e.to_string())?);
+        let kanal = Kanal { pidfd, shm: w.shm.clone(), pid: w.pid() };
+        self.platz.einhaengen(w.shm.clone());
+        *self.worker.lock().unwrap() = Some(w);
+        *self.kanal.lock().unwrap() = Some(kanal);
+        *self.zustand.lock().unwrap() = InstanzZustand::Laeuft;
+        *self.gesichert_um.lock().unwrap() = Instant::now();
+        Ok(t0.elapsed().as_millis() as u32)
+    }
+
+    /// Anfrage über den Steuerkanal. Antwortet der Prozess nicht in der Frist, gilt er als
+    /// hängend und wird beendet (die Aufsicht startet ihn dann neu).
+    fn anfrage(&self, r: &Request, frist: Duration) -> Result<osynth_ipc::Reply, String> {
+        let mut g = self.worker.lock().unwrap();
+        let w = g.as_mut().ok_or_else(|| match &*self.zustand.lock().unwrap() {
+            InstanzZustand::Fehler(t) => format!("Plugin ausgefallen: {t}"),
+            _ => "Plugin startet gerade neu".to_string(),
+        })?;
+        match w.request_frist(r, frist) {
+            Ok(rep) => Ok(rep),
+            Err(e) => {
+                if w.is_alive() {
+                    // Antwort käme zu spät und brächte das Zeilenprotokoll durcheinander
+                    unsafe { libc::kill(w.pid() as i32, libc::SIGKILL) };
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Zustand holen und als „zuletzt gesichert“ ablegen.
+    fn sichern(&self) -> Result<Vec<u8>, String> {
+        let r = self.anfrage(&Request::GetState, Duration::from_secs(10))?;
+        let b64 = r.state_b64.ok_or(r.error.unwrap_or_else(|| "kein Zustand".into()))?;
+        let z = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|e| e.to_string())?;
+        *self.gesichert.lock().unwrap() = Some(z.clone());
+        *self.gesichert_um.lock().unwrap() = Instant::now();
+        Ok(z)
+    }
+
+    /// Wie `sichern`, aber nur, wenn der Steuerkanal gerade frei ist (sonst nächste Runde).
+    fn sichern_wenn_frei(&self) -> bool {
+        let frei = match self.worker.try_lock() {
+            Ok(g) => g.is_some(),
+            Err(_) => false,
+        };
+        frei && self.sichern().is_ok()
+    }
+
+    fn aufsicht(self: Arc<Self>) {
+        let mut abstuerze: Vec<Instant> = Vec::new();
+        let mut letzte_seq = 0u32;
+        let mut aenderung_seit: Option<Instant> = None;
+        let mut haengt_seit: Option<(u32, Instant)> = None;
+        let mut params: Vec<(u32, f64)> = Vec::new();
+        while !self.ende.load(Ordering::Acquire) {
+            let Some(k) = self.kanal.lock().unwrap().clone() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            // 1. Tod erkennen
+            let mut pfd = libc::pollfd { fd: k.pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            let r = unsafe { libc::poll(&mut pfd, 1, 10) };
+            let tot = r > 0 && pfd.revents != 0;
+            // 2. Rückmeldungen lesen (auch beim Tod: was noch im Ring liegt, gilt)
+            let h = k.shm.header();
+            params.clear();
+            let mut sichern_bald = false;
+            for ring in [&h.ring_rt, &h.ring_main] {
+                while let Some(e) = ring.pop() {
+                    match e.art {
+                        OUT_PARAM => match params.iter_mut().find(|p| p.0 == e.id) {
+                            Some(p) => p.1 = e.wert,
+                            None => params.push((e.id, e.wert)),
+                        },
+                        OUT_FENSTER_ZU => self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() }),
+                        OUT_LATENZ => self.platz.latenz.store(e.wert as u32, Ordering::Relaxed),
+                        OUT_ZUSTAND | OUT_GESTE_ENDE => sichern_bald = true,
+                        _ => {}
+                    }
+                }
+            }
+            for (id, wert) in &params {
+                self.geteilt.melden(HostEreignis::ParameterGeaendert { plugin_id: self.id.clone(), param_id: *id, wert: *wert });
+            }
+            if tot {
+                self.absturz(&mut abstuerze);
+                letzte_seq = 0;
+                aenderung_seit = None;
+                haengt_seit = None;
+                continue;
+            }
+            // 3. Hängt der Prozess? (Block angefordert, aber seit 3 s nicht fertig)
+            let (req, done) = (h.req.load(Ordering::Acquire), h.done.load(Ordering::Acquire));
+            if req != done {
+                match haengt_seit {
+                    Some((r, t)) if r == req => {
+                        if t.elapsed() > HAENGT_NACH {
+                            self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text: format!("{} reagiert nicht, wird beendet", self.plugin.name) });
+                            unsafe { libc::kill(k.pid as i32, libc::SIGKILL) };
+                            haengt_seit = None;
+                        }
+                    }
+                    _ => haengt_seit = Some((req, Instant::now())),
+                }
+            } else {
+                haengt_seit = None;
+            }
+            // 4. Zustand sichern: jede Sekunde, und kurz nach Parameteränderungen
+            let seq = h.param_seq.load(Ordering::Relaxed);
+            if seq != letzte_seq || sichern_bald {
+                letzte_seq = seq;
+                aenderung_seit.get_or_insert_with(Instant::now);
+            }
+            let faellig = self.gesichert_um.lock().unwrap().elapsed() >= SICHERN_ALLE
+                || aenderung_seit.map(|t| t.elapsed() >= SICHERN_NACH_AENDERUNG).unwrap_or(false);
+            if faellig && self.sichern_wenn_frei() {
+                aenderung_seit = None;
+            }
+        }
+    }
+
+    fn absturz(&self, abstuerze: &mut Vec<Instant>) {
+        self.platz.als_tot_markieren();
+        *self.kanal.lock().unwrap() = None;
+        if let Some(mut w) = self.worker.lock().unwrap().take() {
+            w.kill(); // Prozess ist tot; einsammeln
+        }
+        if self.ende.load(Ordering::Acquire) {
+            return;
+        }
+        self.geteilt.melden(HostEreignis::Abgestuerzt { plugin_id: self.id.clone(), name: self.plugin.name.clone() });
+        let mut t_absturz = Instant::now();
+        loop {
+            abstuerze.push(Instant::now());
+            abstuerze.retain(|t| t.elapsed() < ABSTURZ_FENSTER);
+            if abstuerze.len() >= ABSTURZ_GRENZE {
+                let text = format!("{} ist {} Mal in {} s abgestürzt, kein Neustart mehr", self.plugin.name, abstuerze.len(), ABSTURZ_FENSTER.as_secs());
+                *self.zustand.lock().unwrap() = InstanzZustand::Fehler(text.clone());
+                self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text });
+                return;
+            }
+            *self.zustand.lock().unwrap() = InstanzZustand::Neustart;
+            // Backoff: erster Neustart sofort, danach 1 s Pause
+            if abstuerze.len() > 1 {
+                let bis = Instant::now() + Duration::from_secs(1);
+                while Instant::now() < bis {
+                    if self.ende.load(Ordering::Acquire) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            match self.starten() {
+                Ok(_) => {
+                    if self.ende.load(Ordering::Acquire) {
+                        // während des Neustarts entfernt
+                        self.platz.als_tot_markieren();
+                        *self.kanal.lock().unwrap() = None;
+                        if let Some(mut w) = self.worker.lock().unwrap().take() {
+                            w.kill();
+                        }
+                        return;
+                    }
+                    let ms = t_absturz.elapsed().as_millis() as u32;
+                    self.geteilt.melden(HostEreignis::NeuGestartet { plugin_id: self.id.clone(), name: self.plugin.name.clone(), ms });
+                    return;
+                }
+                Err(e) => {
+                    self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text: format!("Neustart: {e}") });
+                    t_absturz = Instant::now();
+                }
+            }
+        }
+    }
 }
 
 fn heim(p: &str) -> String {
@@ -143,3 +495,5 @@ fn heim(p: &str) -> String {
         _ => p.to_string(),
     }
 }
+
+pub use crate::suche::suchen;
