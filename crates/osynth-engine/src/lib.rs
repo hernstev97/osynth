@@ -405,8 +405,8 @@ impl Engine {
         self.g.verbinden()
     }
 
-    /// Ordner für Aufnahmen setzen (z. B. der Projektordner nach Projektwechsel).
-    /// Gilt ab der nächsten Aufnahme.
+    /// Ordner für Aufnahmen setzen (z. B. `<Projekt>/Aufnahmen` nach Projektwechsel).
+    /// Gilt ab der nächsten Aufnahme; bleibt beim Neu-Verbinden erhalten.
     pub fn aufnahme_ordner_setzen(&self, ordner: PathBuf) {
         self.g.innen.lock().unwrap().aufnahme_ordner_setzen(ordner);
     }
@@ -441,11 +441,6 @@ impl Engine {
     pub fn projekt(&self, p: &Projekt) {
         let q = self.g.quelle.lock().unwrap();
         self.g.innen.lock().unwrap().projekt(p, &**q);
-    }
-
-    /// Aufnahmeordner setzen (`<Projekt>/Aufnahmen`), wirkt ab der nächsten Aufnahme.
-    pub fn aufnahme_ordner_setzen(&self, ordner: PathBuf) {
-        self.innen.lock().unwrap().aufnahme_ordner_setzen(ordner);
     }
 
     /// Sample-Quelle austauschen (anderes Projekt geöffnet), ohne die Engine neu zu starten.

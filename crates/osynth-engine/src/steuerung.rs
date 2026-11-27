@@ -1087,10 +1087,6 @@ impl Steuerung {
         }
     }
 
-    pub fn aufnahme_ordner_setzen(&mut self, ordner: PathBuf) {
-        self.aufnahme_ordner = ordner;
-    }
-
     /// Zustand einer alten Steuerung übernehmen (Neu-Verbinden, andere Abtastrate): Projekt,
     /// Einstellungen, Auswahl, Transport. Plugins laden neu, Samples rendern neu.
     pub fn uebernehmen(&mut self, alt: &mut Steuerung, quelle: &dyn SampleQuelle) {

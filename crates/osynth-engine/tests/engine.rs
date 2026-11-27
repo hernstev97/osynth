@@ -90,3 +90,82 @@ fn engine_ist_send_und_sync() {
     fn pruefen<T: std::marker::Send + Sync>() {}
     pruefen::<Engine>();
 }
+
+#[test]
+fn aufnahme_ordner_zur_laufzeit() {
+    let d = ordner("ordner");
+    let ziel = d.join("Projekt B").join("Aufnahmen");
+    let e = Engine::ohne_audio(Konfig { pm_qos_us: None, neu_verbinden_s: None, ..Default::default() }, Box::new(Quelle(d.clone())));
+    let mut p = Projekt::neu("Ordner", 120.0);
+    p.metronom.einzaehler_takte = 0;
+    p.spur_hinzufuegen("Gesang", SpurArt::Audio).aufnahme = true;
+    e.projekt(&p);
+    e.aufnahme_ordner_setzen(ziel.clone());
+    e.befehl(Befehl::Aufnahme);
+    std::thread::sleep(Duration::from_millis(300));
+    e.befehl(Befehl::Stop);
+    let t0 = std::time::Instant::now();
+    let mut datei = None;
+    while datei.is_none() && t0.elapsed() < Duration::from_secs(5) {
+        for ev in e.ereignisse() {
+            if let osynth_engine::Ereignis::AudioAufgenommen { datei: f, .. } = ev {
+                datei = Some(f);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let datei = datei.expect("Aufnahme");
+    assert_eq!(datei.parent().unwrap(), ziel);
+    assert!(hound::WavReader::open(&datei).unwrap().duration() > 48000 / 10);
+}
+
+/// Neu verbinden: aus dem Betrieb ohne Audio und während JACK läuft. Projekt, Transport und
+/// Einstellungen bleiben, Plugins laden neu. Nur mit `OSYNTH_JACK_TEST=1`, unverbunden, −30 dB.
+#[test]
+fn jack_neu_verbinden() {
+    if std::env::var("OSYNTH_JACK_TEST").as_deref() != Ok("1") {
+        eprintln!("JACK-Test übersprungen (OSYNTH_JACK_TEST=1 setzen)");
+        return;
+    }
+    let d = ordner("jack-neu");
+    let konfig = Konfig {
+        client_name: "OSYNTH-Test".into(),
+        verbinden: false,
+        eingaenge_verbinden: false,
+        ausgang_db: -30.0,
+        neu_verbinden_s: None,
+        ..Default::default()
+    };
+    let s = wav(&d, "loop.wav", &gleich(0.05, 0.05, 1.0), SR);
+    let mut p = Projekt::neu("Neu", 120.0);
+    let t = p.spur_hinzufuegen("Loop", SpurArt::Audio);
+    let mut c = AudioClip::neu(s);
+    c.wiederholen = true;
+    c.quell_tempo = Some(120.0);
+    t.clip_hinzufuegen("Loop", 0.0, 64.0, ClipInhalt::Audio(c));
+    if let Some(pfad) = plugin("~/.clap/DragonflyHallReverb.clap").filter(|_| worker_bereit()) {
+        t.kanal.plugin_hinzufuegen(PluginFormat::Clap, &pfad, "", "Dragonfly Hall Reverb");
+    }
+    // ohne Audio starten, dann verbinden
+    let e = Engine::ohne_audio(konfig, Box::new(Quelle(d)));
+    e.projekt(&p);
+    e.befehl(Befehl::KopfhoererModus { an: true, deckel_db: -20.0 });
+    e.befehl(Befehl::Abspielen);
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!e.status().verbunden);
+    let vorher = e.status().position;
+    e.neu_verbinden().expect("JACK");
+    std::thread::sleep(Duration::from_millis(500));
+    let s = e.status();
+    eprintln!("nach dem Verbinden: {} Hz, Puffer {}, Position {:.3} (vorher {vorher:.3}), Plugins {:?}", s.abtastrate, s.puffer, s.position, s.plugins);
+    assert!(s.verbunden && s.spielt);
+    assert!(s.position > vorher, "Transport läuft weiter");
+    assert_eq!((s.kopfhoerer, s.kopfhoerer_deckel_db), (true, -20.0));
+    // noch einmal, während verbunden (z. B. nach Ratenwechsel)
+    e.neu_verbinden().expect("JACK");
+    std::thread::sleep(Duration::from_millis(500));
+    let s2 = e.status();
+    assert!(s2.verbunden && s2.spielt && s2.position > s.position);
+    assert_eq!(s2.aussetzer, 0);
+    assert!(s2.plugins.iter().all(|(_, z)| *z == osynth_engine::PluginZustand::Laeuft), "{:?}", s2.plugins);
+}

@@ -164,6 +164,7 @@ fn runde2_reserviert_nichts() {
     c.wiederholen = true;
     a.clip_hinzufuegen("A", 0.0, 64.0, ClipInhalt::Audio(c));
     a.mithoeren = true;
+    a.aufnahme = true;
     let fake = a.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/gibt/es/nicht.clap", "", "Verzögerer").id.clone();
     a.kanal.sends.push(osynth_modell::Send { id: neue_id("send"), ziel: hall, pegel_db: -6.0, vor_fader: false, aus: false });
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
@@ -171,7 +172,7 @@ fn runde2_reserviert_nichts() {
     let mut ps = osynth_engine::Pruefstand::mit(
         SR,
         Box::new(Quelle(d.clone())),
-        osynth_engine::PruefOptionen { kopfhoerer: true, ..Default::default() },
+        osynth_engine::PruefOptionen { kopfhoerer: true, geraet_latenz: (256, 512), aufnahme_korrektur: 32, aufnahme_ordner: Some(d.clone()), ..Default::default() },
     );
     ps.projekt(&p);
     ps.warten(std::time::Duration::from_secs(20)).unwrap();
@@ -193,6 +194,16 @@ fn runde2_reserviert_nichts() {
         if b % 1000 == 500 {
             p.tempo = if p.tempo == 120.0 { 97.0 } else { 120.0 };
             ps.projekt(&p);
+        }
+        // Runde 3: Aufnahme mit Gerätelatenz-Ausgleich, Auto-Input-Monitoring an/aus
+        if b == 1200 {
+            ps.befehl(Befehl::Aufnahme);
+        }
+        if b % 700 == 350 {
+            ps.befehl(Befehl::AutoMithoeren(b % 1400 == 350));
+        }
+        if b == 3500 {
+            ps.befehl(Befehl::Stop);
         }
         ps.pflegen();
         let mj: &[MidiEin] = if b % 50 == 0 { &midi } else { &[] };
