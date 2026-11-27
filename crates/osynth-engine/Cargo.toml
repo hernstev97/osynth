@@ -6,11 +6,18 @@ license.workspace = true
 publish.workspace = true
 description = "OSYNTH: Audio-Engine. Transport, Spuren, Clips, MIDI, Mixer mit Bussen und Sends, Metronom, Ausgangsschutz, Plugins in eigenen Prozessen, Export."
 
+[features]
+default = ["stretch"]
+# Echte Dehnung (Signalsmith, Rubber Band R3, C++). Ohne: einfache Umrechnung (Tempo und
+# Tonhöhe gekoppelt), nur für Diagnose-Builds wie den RealtimeSanitizer-Lauf, der mit
+# libstdc++ beim Laden abstürzt.
+stretch = ["dep:osynth-stretch"]
+
 [dependencies]
 osynth-modell = { path = "../osynth-modell" }
 osynth-ipc = { path = "../osynth-ipc" }
 osynth-plugin-host = { path = "../osynth-plugin-host" }
-osynth-stretch = { path = "../osynth-stretch" }
+osynth-stretch = { path = "../osynth-stretch", optional = true }
 libc = "0.2"
 jack = "0.14"
 rtrb = "0.3"

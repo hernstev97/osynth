@@ -516,12 +516,11 @@ impl Kern {
             self.n_stuecke += 1;
         }
         for k in g.kanaele[..g.n_spuren].iter_mut() {
-            if let Some(c) = k.alt_clips.as_deref() {
-                if !c.audio.is_empty() {
+            if let Some(c) = k.alt_clips.as_deref()
+                && !c.audio.is_empty() {
                     let [l, r] = &mut k.xbuf;
                     c.audio_rendern(&self.zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
                 }
-            }
             if let Some(c) = k.clips.as_deref() {
                 if !c.audio.is_empty() {
                     let [l, r] = &mut k.buf;

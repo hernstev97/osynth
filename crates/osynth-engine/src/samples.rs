@@ -242,10 +242,12 @@ impl RenderSchluessel {
         self.zeitfaktor as f64 / 1e9
     }
 
+    #[cfg_attr(not(feature = "stretch"), allow(dead_code))]
     fn halbtoene(&self) -> f64 {
         self.halbtoene as f64 / 1e6
     }
 
+    #[cfg_attr(not(feature = "stretch"), allow(dead_code))]
     fn modus(&self) -> StretchModus {
         if self.modus == 1 { StretchModus::Tonal } else { StretchModus::Rhythmisch }
     }
@@ -370,11 +372,35 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
     }
     let eingang = [basis.l.clone(), basis.r.clone()];
     let abbrechen = a.abbrechen.clone();
+    #[cfg(feature = "stretch")]
     let aus = osynth_stretch::rendern(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &move || {
         abbrechen.load(Ordering::Relaxed)
     })?;
+    #[cfg(not(feature = "stretch"))]
+    let aus = ohne_stretch(&eingang, k.zeitfaktor(), &abbrechen)?;
     let [l, r] = aus;
     Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono, zeitfaktor: k.zeitfaktor() })))
+}
+
+/// Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung (Tempo und Tonhöhe gekoppelt).
+#[cfg(not(feature = "stretch"))]
+fn ohne_stretch(e: &[Vec<f32>; 2], zf: f64, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
+    let n = (e[0].len() as f64 * zf).round() as usize;
+    let mut aus = [vec![0f32; n], vec![0f32; n]];
+    for (k, a) in aus.iter_mut().enumerate() {
+        for (i, s) in a.iter_mut().enumerate() {
+            if i % 65536 == 0 && abbrechen.load(Ordering::Relaxed) {
+                return None;
+            }
+            let x = i as f64 / zf;
+            let j = x.floor() as usize;
+            let f = (x - j as f64) as f32;
+            let p = e[k].get(j).copied().unwrap_or(0.0);
+            let q = e[k].get(j + 1).copied().unwrap_or(0.0);
+            *s = p + (q - p) * f;
+        }
+    }
+    Some(aus)
 }
 
 /// Cache der gerenderten Samples (Steuerungs-Seite).
@@ -416,13 +442,12 @@ impl Samples {
         if let Some(g) = self.gerendert.get(&k) {
             return Some(g.clone());
         }
-        if !self.laufend.contains_key(&k) && !self.fehler.contains_key(&k) {
-            if let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() {
+        if !self.laufend.contains_key(&k) && !self.fehler.contains_key(&k)
+            && let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() {
                 let abbrechen = Arc::new(AtomicBool::new(false));
                 self.laufend.insert(k.clone(), abbrechen.clone());
                 self.werkstatt.auftrag(Auftrag { schluessel: k.clone(), pfad, abbrechen });
             }
-        }
         self.ersatz(&k)
     }
 

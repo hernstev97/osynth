@@ -841,11 +841,10 @@ impl Steuerung {
             });
         }
         while let Ok(e) = self.asynchron.1.try_recv() {
-            if let Ereignis::PluginZustand { plugin_id, zustand } = &e {
-                if let Some(p) = self.plugins.get_mut(plugin_id) {
+            if let Ereignis::PluginZustand { plugin_id, zustand } = &e
+                && let Some(p) = self.plugins.get_mut(plugin_id) {
                     p.zustand_bytes = Some(zustand.clone());
                 }
-            }
             self.ereignisse.push(e);
         }
         // entfernte Plugins beenden, sobald der Audio-Thread sie nicht mehr hat

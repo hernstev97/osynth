@@ -91,11 +91,10 @@ impl Verzoegerung {
 }
 
 fn verz_tauschen(neu: &mut Option<Verzoegerung>, alt: &mut Option<Verzoegerung>) {
-    if let (Some(n), Some(a)) = (neu.as_ref(), alt.as_ref()) {
-        if n.d == a.d {
+    if let (Some(n), Some(a)) = (neu.as_ref(), alt.as_ref())
+        && n.d == a.d {
             std::mem::swap(neu, alt);
         }
-    }
 }
 
 fn verz_d(v: &Option<Verzoegerung>) -> usize {
