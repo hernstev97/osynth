@@ -232,9 +232,29 @@ impl MidiZustand {
     }
 
     /// Alle klingenden Noten beenden (Stop, Springen, Loop-Sprung).
+    /// Läuft der Ereignispuffer dabei voll, darf keine Note hängen bleiben: erst fliegen die
+    /// Note-Ons dieses Blocks raus (sie würden sofort wieder beendet), reicht das nicht, ersetzt
+    /// ein kanalweites „All Notes Off“ (CC 123) das letzte Ereignis. Ohne Reservierung.
     pub fn alle_aus(&mut self, off: u32) {
-        while let Some(a) = self.aktiv.pop() {
-            let _ = schieben(&mut self.ev, midi_ev(off, 0x80 | a.kanal, a.tonhoehe, 0));
+        let mut platz_geschaffen = false;
+        while let Some(a) = self.aktiv.last().copied() {
+            if schieben(&mut self.ev, midi_ev(off, 0x80 | a.kanal, a.tonhoehe, 0)) {
+                self.aktiv.pop();
+                continue;
+            }
+            if !platz_geschaffen {
+                self.ev.retain(|e| !(e.kind == 0 && e.status & 0xF0 == 0x90 && e.d2 > 0));
+                platz_geschaffen = true;
+                continue;
+            }
+            // immer noch voll: ganzen Kanal beenden. Ersetzt wird das letzte Ereignis, das
+            // selbst nichts beendet (kein Note-Off, kein CC 123), sonst hinge dessen Note.
+            let beendet = |e: &Ev| e.kind == 0 && (e.status & 0xF0 == 0x80 || (e.status & 0xF0 == 0xB0 && e.d1 == 123));
+            let Some(i) = self.ev.iter().rposition(|e| !beendet(e)) else {
+                break; // nur noch Note-Offs im Puffer: mehr geht in diesem Block nicht
+            };
+            self.ev[i] = midi_ev(off, 0xB0 | a.kanal, 123, 0);
+            self.aktiv.retain(|x| x.kanal != a.kanal);
         }
     }
 
@@ -275,6 +295,37 @@ pub(crate) fn sortieren(ev: &mut [Ev]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Prüfungsbefund 7: voller Ereignispuffer beim Stop lässt keine Note hängen.
+    #[test]
+    fn alle_aus_bei_vollem_puffer() {
+        let mut m = MidiZustand::neu();
+        for t in 0..60u8 {
+            m.aktiv.push(AktiveNote { kanal: 0, tonhoehe: t, ende: 99.0, an_sample: 0 });
+        }
+        m.aktiv.insert(0, AktiveNote { kanal: 3, tonhoehe: 70, ende: 99.0, an_sample: 0 });
+        m.aktiv.push(AktiveNote { kanal: 5, tonhoehe: 71, ende: 99.0, an_sample: 0 });
+        // Puffer fast voll mit Parametern (lassen sich nicht verdrängen) und ein paar Note-Ons
+        while m.ev.len() < m.ev.capacity() - 4 {
+            m.ev.push(Ev { kind: 1, ..Default::default() });
+        }
+        for _ in 0..4 {
+            m.ev.push(midi_ev(0, 0x90, 64, 100));
+        }
+        let vorher = m.ev.capacity();
+        m.alle_aus(0);
+        assert!(m.aktiv.is_empty(), "noch aktiv: {}", m.aktiv.len());
+        assert_eq!(m.ev.capacity(), vorher, "keine Reservierung");
+        // Jede Note ist beendet: einzeln oder über CC 123 ihres Kanals
+        let cc123 = |k: u8| m.ev.iter().any(|e| e.kind == 0 && e.status == 0xB0 | k && e.d1 == 123);
+        for t in 0..60u8 {
+            let einzeln = m.ev.iter().any(|e| e.kind == 0 && e.status == 0x80 && e.d1 == t);
+            assert!(einzeln || cc123(0), "Note {t} hängt");
+        }
+        assert!(m.ev.iter().any(|e| e.status == 0x83 && e.d1 == 70) || cc123(3), "Kanal 4 hängt");
+        assert!(m.ev.iter().any(|e| e.status == 0x85 && e.d1 == 71) || cc123(5), "Kanal 6 hängt");
+        assert!(!m.ev.iter().any(|e| e.status & 0xF0 == 0x90 && e.d2 > 0), "Note-Ons im selben Block müssen weg");
+    }
 
     fn liste(noten: &[(f64, f64, u8)]) -> ClipListe {
         let mut l = ClipListe::default();
