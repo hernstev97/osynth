@@ -2,10 +2,20 @@
 
 Stevens eigene DAW für Linux (Wayland, PipeWire). Der Name kommt von OSINT und Synth. Der Repo-Ordner heißt weiter `daw`.
 
-**Stand:** Phase 0, Durchstich. Er belegt die riskanten Grundlagen, bevor die DAW gebaut wird. Ergebnis und Empfehlung: [docs/durchstich-bericht.md](docs/durchstich-bericht.md).
+**Stand:** Meilenstein 1 in Arbeit, Etappe 1 (erste spielbare Fassung) läuft. Zwischenstand und Testliste: [docs/m1-zwischenstand.md](docs/m1-zwischenstand.md), Plan und Entscheidungen: [docs/m1-plan.md](docs/m1-plan.md). Der Durchstich davor: [docs/durchstich-bericht.md](docs/durchstich-bericht.md).
+
+```sh
+cargo build --release -p osynth -p osynth-plugin-worker
+./target/release/osynth          # oder: --demo
+```
 
 | Ordner | Inhalt |
 |---|---|
+| `crates/osynth` | das Programm: Oberfläche (egui/wgpu, nur Wayland) |
+| `crates/osynth-engine` | Audio-Engine: Transport, Clips, MIDI, Mixer, Ausgangsschutz, Export |
+| `crates/osynth-plugin-host` | Plugin-Prozesse: Aufsicht, Neustart, Parameter, Fenster, Suche |
+| `crates/osynth-modell` | Projektmodell |
+| `crates/osynth-stretch` | Time-Stretch: Signalsmith (Rhythmisch), Rubber Band R3 (Tonal) |
 | `crates/ui-probe-egui`, `-slint`, `-gtk` | Wayland-Testfenster für den Schärfevergleich |
 | `crates/osynth-ipc` | gemeinsamer Speicher und Futexe zwischen Engine und Plugin-Prozess |
 | `crates/osynth-plugin-worker` | Plugin-Prozess: hostet ein CLAP- oder VST3-Plugin |

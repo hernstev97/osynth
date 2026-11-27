@@ -1,0 +1,104 @@
+# OSYNTH M1: Zwischenstand Etappe 1
+
+Stand 28.11.2026, nachts. Für Steven nach dem Aufwachen.
+
+## Kurz
+
+Etappe 1 läuft. `osynth` startet mit der Oberfläche aus Version F. Du kannst Serum 2 auf eine MIDI-Spur legen und Noten in der Pianoroll setzen. Ein Audio-Loop spielt im Projekttempo. Dazu kommen Transport, der Mixer mit Fadern, Pan, Sends und Bussen, Speichern mit Versionen und der WAV-Export. Das Ganze ist an einem Abend entstanden: fünf Pakete parallel, alle Teile auf main zusammengeführt.
+
+Noch nicht von Hand ausprobiert ist das echte Abspielen über die Lautsprecher. Alle Tests rendern offline (Ohrenschutz). Darum ist der erste Punkt unten: leise anfangen.
+
+## Starten
+
+```sh
+cd ~/projects/daw
+cargo build --release -p osynth -p osynth-plugin-worker
+./target/release/osynth            # letzte Sitzung oder neues Projekt in ~/Musik/OSYNTH
+./target/release/osynth --demo     # das Projekt „Nachtfahrt“ aus Version F, ohne Ton
+```
+
+Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nicht, läuft es ohne Ton weiter, oben steht dann „Kein Audio“, und ein Klick versucht es erneut.
+
+## Testliste (etwa 15 Minuten)
+
+1. **Leise anfangen.** Kopfhörer ab oder Systemlautstärke runter, dann `osynth` starten. Prüfe im Mixer-Reiter unten rechts das Feld „Ausgangsschutz“: Es muss „Bereit“ zeigen. Der Kopfhörer-Modus (Grenze 0 dBFS, Deckel −12 dB) wirkt erst, wenn Runde 2 der Engine auf main ist; die Zeile weiter unten sagt, ob das schon so ist.
+2. **Audio-Loop:** `material/drums_120bpm.wav` aus Dolphin auf das Arrangement ziehen, oder über das Projektmenü (Klick auf den Projektnamen oben links) importieren. Die Frage „Projekttempo auf 120 BPM setzen?“ mit Nein beantworten und das Tempo auf 100 stellen. Leertaste: Der Loop spielt langsamer, ohne tiefer zu klingen. Das Ziehen aus Dolphin konnte ich nicht testen, bitte einmal ausprobieren.
+3. **Serum 2:** Mit „+“ über den Spurköpfen eine MIDI-Spur anlegen. In der Leiste links auf „Plugins“ klicken und Serum 2 auf die Spur ziehen. Alternativ unten im Reiter „Geräte“ auf „+“ klicken.
+4. **Noten:** Mit dem Stift einen Clip in die MIDI-Spur zeichnen, dann doppelklicken. Die Pianoroll öffnet sich unten im Reiter „Editor“. Doppelklick ins Raster setzt Noten, ein Klick auf die Klaviatur spielt sie vor.
+5. **Plugin-Fenster:** Im Reiter „Geräte“ auf das Fenstersymbol bei Serum klicken. Das Fenster soll auf DP-2 scharf und richtig groß sein. Ein Preset wählen, dann Leertaste.
+6. **Mixer:** X oder der Reiter „Mixer“. Fader ziehen (Doppelklick = 0 dB), Pan, Stumm/Solo, mit „+ Bus“ einen Return-Bus mit Dragonfly Hall anlegen und auf der Serum-Spur am Regler „Hall“ drehen.
+7. **Absturz:** In einem Terminal `pkill -9 -f "osynth-plugin-worker vst3.*Serum"`. Der Loop spielt weiter, Serum ist nach rund 0,2 s wieder da, mit deinem Preset.
+8. **Speichern mit Versionen:** Mit Strg+S sichern, etwas ändern und noch einmal sichern. Das Versions-Menü (v1 ▾) zeigt die Änderungen in Klartext. Eine alte Version wiederherstellen.
+9. **Export:** Strg+B, Bereich und Bittiefe wählen. Die Datei landet in `<Projekt>/Bounces/`.
+10. **Beide Monitore:** Das Fenster von DP-2 nach HDMI-A-1 schieben. Es muss auf beiden scharf sein.
+
+## Belege
+
+- `cargo test` für alle M1-Crates ist grün: Engine, Plugin-Host, Stretch, projektstand, Oberfläche, Modell.
+- `crates/osynth/tests/etappe1.rs` läuft von Ende zu Ende, ohne Ton:
+  - Drum-Loop importieren: Tempo 120 und Modus Rhythmisch werden erkannt.
+  - Serum 2 aus der Plugin-Suche auf eine MIDI-Spur legen, Noten setzen.
+  - Den Zustand von Serum holen und Version 1 speichern. Ändern und als Version 2 speichern, mit Klartext „Tempo …“ und „Drums …“.
+  - Das Projekt neu öffnen: Der Serum-Zustand ist bytegleich zurück.
+  - WAV-Export (24 Bit): Loop und Akkord sind drin, nirgends NaN.
+- **Engine:** 6000 Blöcke unter `assert_no_alloc`, mit Graph-Tausch, Tempowechseln und Aufnahme: 0 Speicherreservierungen.
+- **Ausgangsschutz:** greift bei absichtlichem NaN, Inf und +700 dB im selben Block und nennt die Quelle („NaN aus Serum 2 auf Lead“).
+- **Plugin-Absturz:** `kill -9` auf Serum 2 und Dragonfly. Die anderen Spuren verpassen 0 Blöcke, der Zustand ist bytegleich, Serum ist nach 146–166 ms wieder da.
+- **Oberfläche:** 30 Spuren mit 300 Clips laufen in 4K mit 60 Bildern/s, 2–3 ms pro Bild. Es gibt keine X11-Crates im Programm, beim Lauf 0 X11-Verbindungen.
+- **Screenshots** in `docs/bilder/m1-ui/`:
+  - `vergleich-f-osynth.png`: oben F, unten OSYNTH.
+  - `osynth-haupt-DP-2.png`, `osynth-editor-DP-2.png`.
+  - Bilder zu Ausgangsschutz, Wiederherstellen, Versionen und Export.
+- **Berichte der Pakete:**
+  - `docs/bericht-engine-kern.md`
+  - `docs/m1-bericht-plugin-host.md`
+  - `docs/bericht-c2-ui-mixer.md`
+  - `docs/m1-c1-bericht.md`
+  - Projektformat und Stretch: Commits auf main.
+
+## Stand je Paket von M1
+
+| Paket | Stand |
+|---|---|
+| Transport (Play, Stop, Aufnahme, Tempo, Loop, Metronom) | gebaut, Aufnahme und Metronom nur offline getestet |
+| Arrangement mit Audio- und MIDI-Spuren, Pianoroll | gebaut |
+| Plugins CLAP/VST3 in eigenen Prozessen, Suche, Fenster | gebaut. Serum 2, Dragonfly, Spectral Shift und Pro-Q 4 (yabridge) laufen |
+| Geräte-Kette mit Makros, schwebende Fenster | gebaut. „Fenster immer oben“ ist in Arbeit |
+| Mixer: Fader, Pan, Sends je Return-Bus, Busse | gebaut |
+| Stretch: Rhythmisch (Signalsmith) und Tonal (Rubber Band R3), Pitch je Clip | gebaut, Latenz auf ±0,6 ms ausgeglichen |
+| Speichern und Laden mit Versionen, Sperre, Autosicherung, WAV-Export | gebaut |
+| Ausgangsschutz mit Warnung | gebaut. Kopfhörer-Modus in Arbeit (Engine Runde 2) |
+| Plugin-Absturz kostet nichts | gebaut und belegt. „Neu starten“ nach drei Abstürzen ist in Arbeit |
+| Latenzausgleich für Plugins | in Arbeit (Engine Runde 2) |
+
+## Offene Fragen an Steven
+
+Ich habe nach Logic-Vorbild entschieden. Sag Bescheid, wo du es anders willst.
+
+**Arrangement und Pianoroll (C1):**
+1. Bei ausgelöstem Ausgangsschutz: rote Fläche oben rechts mit Grund und „Freigeben“ sowie ein roter Fensterrahmen, kein zusätzlicher Dialog.
+2. Weitere Kürzel: `,`/`.` springen einen Takt, Q quantisiert, Strg+Umschalt+I importiert, Strg+←/→ zoomt waagrecht, Strg+Umschalt+Mausrad zoomt senkrecht.
+3. Pianoroll: Doppelklick ins Leere setzt eine Note, Doppelklick auf eine Note löscht sie. Der Anschlag wird als Helligkeit gezeigt (Logic färbt nach Anschlag).
+4. Die Liste für Samples und Plugins steht links neben dem Arrangement wie bei Ableton. Lieber rechts wie Logics Browser?
+5. Export nach `<Projekt>/Bounces/`. Ist Cycle an, ist der Cycle-Bereich vorgewählt.
+6. Mehrere Dateien auf einmal importiert: hintereinander auf eine Spur; abgelegt unter den Spuren ergibt das eine neue Audiospur.
+
+**Mixer und Geräte (C2):**
+
+7. Die Taste „I“ (Mithören) leuchtet blau, weil Bernstein schon für M, Gelb für S und Rot für R vergeben ist.
+8. Doppelklick auf einen Send setzt ihn auf −∞, nicht auf 0 dB.
+9. Ein neuer Send startet bei −12 dB.
+10. M leuchtet aktiv in Bernstein (Logic: blau).
+11. Hebt man die Return-Markierung eines Busses auf, werden seine Sends gelöscht.
+
+**Engine:**
+
+12. Der Metronom-Klick ist ein eigener einfacher Sinus. Reicht das für M1?
+
+**Projekt:**
+
+13. Ein Projekt, das schon in einem anderen OSYNTH offen ist, wird mit Hinweis abgelehnt. Schreibgeschütztes Öffnen gibt es noch nicht.
+
+## Vorfall
+
+Paket C1 hat bei Screenshots einmal `pkill -x osynth` benutzt. Das hat womöglich ein Vorschaufenster von Paket C2 beendet. Es ist nur Testsoftware betroffen, keine Daten.
