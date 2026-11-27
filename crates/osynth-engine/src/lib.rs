@@ -23,7 +23,7 @@
 //!
 //! ## Aufbau
 //!
-//! * [`kern`](crate::kern): der Audio-Kern, ein Block pro `prozess`-Aufruf. Ihn benutzen der
+//! * `kern`: der Audio-Kern, ein Block pro `prozess`-Aufruf. Ihn benutzen der
 //!   JACK-Callback, der Leerlauf ohne Audio-Gerät, der Export und der [`Pruefstand`].
 //! * `steuerung`: Abgleich mit dem Modell, Plugin-Lader, Meldungen; läuft außerhalb des
 //!   Audio-Threads (Aufrufe der Oberfläche und ein Pflege-Thread alle 10 ms).

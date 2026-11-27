@@ -54,3 +54,9 @@ fn jack_ueber_pipewire() {
     assert_eq!(s.schutz, osynth_engine::Schutz::Bereit);
     e.befehl(Befehl::Stop);
 }
+
+#[test]
+fn engine_ist_send_und_sync() {
+    fn pruefen<T: std::marker::Send + Sync>() {}
+    pruefen::<Engine>();
+}
