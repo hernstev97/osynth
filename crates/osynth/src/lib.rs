@@ -8,9 +8,27 @@
 //! * `sitzung`: Paket D
 pub mod theme;
 pub mod zustand;
+// Paket C2
 pub mod widgets;
 pub mod spurkopf;
 pub mod mixer;
 pub mod geraete;
 pub mod lautheit;
+// Paket C1
+pub mod aktion;
+pub mod app;
+pub mod arrangement;
+pub mod audioeditor;
+pub mod bearbeiten;
+pub mod demo;
+pub mod dnd;
+pub mod export;
+pub mod kopf;
+pub mod leiste;
+pub mod malen;
+pub mod pianoroll;
+pub mod raster;
+pub mod tasten;
+pub mod verlauf;
+pub mod wellenform;
 pub mod sitzung;

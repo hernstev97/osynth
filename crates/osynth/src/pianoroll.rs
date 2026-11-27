@@ -1,0 +1,736 @@
+//! Pianoroll im unteren Reiter „Editor“ (wie Logic): Klaviatur links, Lineal, Raster,
+//! Noten zeichnen, verschieben, Länge und Anschlag ändern, Auswahl, Quantisieren,
+//! Vorhören über `Befehl::NoteVorhoeren`.
+//!
+//! Werkzeuge (F zeigt keine; Logic-Lösung, leicht änderbar in [`RollWerkzeug`]):
+//! Zeiger (auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt
+//! eine Note an), Stift (Klick legt Note an, Ziehen bestimmt die Länge), Anschlag
+//! (senkrecht ziehen).
+use crate::aktion::Aktion;
+use crate::arrangement::raster_menue;
+use crate::bearbeiten as b;
+use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
+use crate::raster::{Raster, Zeitachse};
+use crate::tasten::Taste;
+use crate::theme;
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use osynth_engine::{Befehl, Status};
+use osynth_modell::{ClipInhalt, Note, Projekt, Taktart};
+
+pub const KLAVIATUR_B: f32 = 64.0;
+pub const LINEAL_H: f32 = 26.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RollWerkzeug {
+    #[default]
+    Zeiger,
+    Stift,
+    Anschlag,
+}
+
+#[derive(Clone, Debug)]
+enum Ziehen {
+    Verschieben { start_schlag: f64, start_ton: i32, urspruenge: Vec<(usize, Note)>, gegriffen: usize },
+    Laenge { start_schlag: f64, urspruenge: Vec<(usize, Note)>, gegriffen: usize },
+    Anschlag { start_y: f32, urspruenge: Vec<(usize, u8)> },
+    Neu { index: usize, anfang: f64 },
+    Gummiband { start: Pos2, vorher: Vec<usize> },
+    Taste,
+}
+
+pub struct Pianoroll {
+    /// ID des Clips im Editor
+    pub clip: Option<String>,
+    pub achse: Zeitachse,
+    /// Höhe einer Halbtonzeile
+    pub zeile_h: f32,
+    /// Tonhöhe am oberen Rand (darf gebrochen sein)
+    pub oben: f32,
+    pub werkzeug: RollWerkzeug,
+    pub raster: Raster,
+    pub auswahl: Vec<usize>,
+    ziehen: Option<Ziehen>,
+    letzte_laenge: f64,
+    letzter_anschlag: u8,
+    klingt: Option<(String, u8)>,
+    angepasst_fuer: Option<String>,
+    ablage: Vec<Note>,
+    anschlag_rest: f32,
+}
+
+impl Default for Pianoroll {
+    fn default() -> Self {
+        Pianoroll {
+            clip: None,
+            achse: Zeitachse { px_pro_schlag: 60.0, links: 0.0 },
+            zeile_h: 12.0,
+            oben: 84.0,
+            werkzeug: RollWerkzeug::Zeiger,
+            raster: Raster::Sechzehntel,
+            auswahl: Vec::new(),
+            ziehen: None,
+            letzte_laenge: 0.25,
+            letzter_anschlag: 100,
+            klingt: None,
+            angepasst_fuer: None,
+            ablage: Vec::new(),
+            anschlag_rest: 0.0,
+        }
+    }
+}
+
+/// Lineal mit Taktzahlen für die Editoren (Pianoroll, Audio).
+pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, clip: Option<(f64, f64, Color32)>) {
+    pa.rect_filled(r, 0.0, theme::HEAD);
+    let takt = t.schlaege_pro_takt();
+    if let Some((a, e, farbe)) = clip {
+        let cr = Rect::from_min_max(pos2(r.min.x + achse.x(a), r.min.y + 18.0), pos2(r.min.x + achse.x(e), r.max.y - 1.0));
+        pa.rect_filled(cr.intersect(r), 0.0, schattieren(farbe, -0.18));
+    }
+    let mut schritt = 1.0;
+    let breit = malen::textbreite(pa, &((achse.schlag(r.width()) / takt).ceil() as i64 + 1).to_string(), theme::schrift(11.0)) as f64 + 14.0;
+    while schritt * takt * achse.px_pro_schlag < breit {
+        schritt *= 2.0;
+    }
+    let a = ((achse.links / takt).floor() as i64).max(0);
+    let e = (achse.schlag(r.width()) / takt).ceil() as i64;
+    if achse.px_pro_schlag >= 10.0 {
+        let sl = 4.0 / t.nenner as f64;
+        for n in a..=e {
+            for q in 1..t.zaehler {
+                malen::vstrich(pa, r.min.x + achse.x(n as f64 * takt + q as f64 * sl), r.max.y - 7.0, r.max.y - 1.0, theme::HAIR);
+            }
+        }
+    }
+    for n in a..=e {
+        let x = r.min.x + achse.x(n as f64 * takt);
+        if n as f64 % schritt == 0.0 {
+            malen::vstrich(pa, x, r.min.y + 4.0, r.max.y - 1.0, theme::CTL_HI);
+            pa.text(pos2(x + 5.0, r.min.y + 10.0), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
+        }
+    }
+    malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
+}
+
+/// Senkrechte Rasterlinien (Takt, Schlag, feiner) für Editoren.
+pub fn editor_raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart) {
+    let takt = t.schlaege_pro_takt();
+    let fein = achse.linien_schritt(t, 12.0);
+    let a = (achse.links / fein).floor() as i64;
+    let e = (achse.schlag(r.width()) / fein).ceil() as i64;
+    for k in a.max(0)..=e {
+        let s = k as f64 * fein;
+        let farbe = if (s / takt).fract().abs() < 1e-9 {
+            Color32::from_rgb(0x34, 0x34, 0x38)
+        } else if s.fract().abs() < 1e-9 {
+            theme::GRID
+        } else {
+            Color32::from_rgb(0x24, 0x24, 0x26)
+        };
+        malen::vstrich(pa, r.min.x + achse.x(s), r.min.y, r.max.y, farbe);
+    }
+}
+
+pub struct RollDaten<'a> {
+    pub projekt: &'a mut Projekt,
+    pub status: &'a Status,
+    pub aktionen: &'a mut Vec<Aktion>,
+}
+
+impl Pianoroll {
+    pub fn oeffnen(&mut self, clip: &str) {
+        if self.clip.as_deref() != Some(clip) {
+            self.clip = Some(clip.to_string());
+            self.auswahl.clear();
+            self.angepasst_fuer = None;
+        }
+    }
+
+    /// Kopfzeile rechts neben den Reitern: Info, Werkzeuge, Raster, Quantisieren, Anschlag.
+    pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt) {
+        let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(p, id)) else { return };
+        let pa = ui.painter().with_clip_rect(r);
+        let cy = r.center().y;
+        let spur = &p.spuren[si];
+        let c = &spur.clips[ci];
+        let takte = c.laenge / p.taktart.schlaege_pro_takt();
+        let info_b = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
+        pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
+        let neben = format!(" · {} · {} {}", spur.name, theme::zahl(takte, if takte.fract() == 0.0 { 0 } else { 1 }), if takte == 1.0 { "Takt" } else { "Takte" });
+        pa.text(pos2(r.min.x + info_b, cy), Align2::LEFT_CENTER, neben, theme::schrift(13.0), theme::T_2);
+
+        // rechts nach links
+        let mut x = r.max.x;
+        // Anschlag der Auswahl (ziehen)
+        let anschlag = {
+            let ClipInhalt::Midi(m) = &c.inhalt else { return };
+            let v: Vec<u8> = self.auswahl.iter().filter_map(|&i| m.noten.get(i).map(|n| n.anschlag)).collect();
+            if v.is_empty() { None } else { Some((v.iter().map(|&a| a as u32).sum::<u32>() / v.len() as u32) as u8) }
+        };
+        let seg = Segment {
+            text: Some(match anschlag {
+                Some(a) => format!("Anschlag {a}"),
+                None => format!("Anschlag {}", self.letzter_anschlag),
+            }),
+            tipp: Some("Anschlag der ausgewählten Noten (senkrecht ziehen) bzw. für neue Noten".into()),
+            ..Default::default()
+        };
+        let bb = malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        x -= bb;
+        let (rs, _) = malen::grp(ui, Id::unique("roll-anschlag"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let ar = rs[0].clone().interact(Sense::drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+        if ar.dragged() {
+            self.anschlag_rest -= ar.drag_delta().y;
+            let d = (self.anschlag_rest / 2.0).trunc();
+            if d != 0.0 {
+                self.anschlag_rest -= d * 2.0;
+                if let Some(ClipInhalt::Midi(m)) = p.spuren.get_mut(si).and_then(|s| s.clips.get_mut(ci)).map(|c| &mut c.inhalt) {
+                    if self.auswahl.is_empty() {
+                        self.letzter_anschlag = b::anschlag(self.letzter_anschlag as f64 + d as f64);
+                    }
+                    for &i in &self.auswahl {
+                        if let Some(n) = m.noten.get_mut(i) {
+                            n.anschlag = b::anschlag(n.anschlag as f64 + d as f64);
+                        }
+                    }
+                }
+            }
+        }
+        x -= 10.0;
+        let seg = Segment { text: Some("Quantisieren".into()), tipp: Some(format!("Auswahl auf das Raster setzen ({})", crate::tasten::text(Taste::Quantisieren))), ..Default::default() };
+        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let (rs, _) = malen::grp(ui, Id::unique("roll-quant"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        if rs[0].clicked() {
+            self.quantisieren(p);
+        }
+        x -= 10.0;
+        let seg = Segment { icon: Some(Icon::Magnet), text: Some(format!("Raster {}", self.raster.name())), chevron: true, ..Default::default() };
+        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let (rs, _) = malen::grp(ui, Id::unique("roll-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        self.raster = raster_menue(&rs[0], self.raster);
+        x -= 10.0;
+        let segs = [
+            Segment::icon(Icon::Pointer).an(self.werkzeug == RollWerkzeug::Zeiger).tipp("Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an"),
+            Segment::icon(Icon::Pencil).an(self.werkzeug == RollWerkzeug::Stift).tipp("Stift: Noten zeichnen"),
+            Segment::icon(Icon::Anschlag).an(self.werkzeug == RollWerkzeug::Anschlag).tipp("Anschlag: senkrecht ziehen"),
+        ];
+        x -= malen::grp_breite(&pa, GrpArt::Klein, &segs);
+        let (rs, _) = malen::grp(ui, Id::unique("roll-werkzeug"), pos2(x, cy), GrpArt::Klein, &segs);
+        for (i, w) in [RollWerkzeug::Zeiger, RollWerkzeug::Stift, RollWerkzeug::Anschlag].into_iter().enumerate() {
+            if rs[i].clicked() {
+                self.werkzeug = w;
+            }
+        }
+    }
+
+    fn quantisieren(&mut self, p: &mut Projekt) {
+        let schritt = self.raster.schritt(p.taktart).unwrap_or(0.25);
+        if let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id))
+            && let ClipInhalt::Midi(m) = &mut c.inhalt
+        {
+            let alle: Vec<usize> = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
+            b::noten_quantisieren(&mut m.noten, &alle, schritt);
+        }
+    }
+
+    /// Tastenkürzel, wenn der Editor den Fokus hat.
+    pub fn taste(&mut self, t: Taste, p: &mut Projekt, position: f64) {
+        let tk = p.taktart;
+        let schritt = self.raster.schritt(tk).unwrap_or(0.25);
+        if t == Taste::Quantisieren {
+            self.quantisieren(p);
+            return;
+        }
+        let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
+        let clip_pos = c.position;
+        let ClipInhalt::Midi(m) = &mut c.inhalt else { return };
+        let transponieren = |m: &mut osynth_modell::MidiClip, auswahl: &[usize], d: i32| {
+            for &i in auswahl {
+                if let Some(n) = m.noten.get_mut(i) {
+                    n.tonhoehe = (n.tonhoehe as i32 + d).clamp(0, 127) as u8;
+                }
+            }
+        };
+        match t {
+            Taste::Loeschen => {
+                b::noten_loeschen(&mut m.noten, &self.auswahl);
+                self.auswahl.clear();
+            }
+            Taste::AllesAuswaehlen => self.auswahl = (0..m.noten.len()).collect(),
+            Taste::Hoch => transponieren(m, &self.auswahl, 1),
+            Taste::Runter => transponieren(m, &self.auswahl, -1),
+            Taste::OktaveHoch => transponieren(m, &self.auswahl, 12),
+            Taste::OktaveRunter => transponieren(m, &self.auswahl, -12),
+            Taste::Links | Taste::Rechts => {
+                let d = if t == Taste::Links { -schritt } else { schritt };
+                for &i in &self.auswahl {
+                    if let Some(n) = m.noten.get_mut(i) {
+                        n.start = (n.start + d).max(0.0);
+                    }
+                }
+            }
+            Taste::Kopieren => self.ablage = self.auswahl.iter().filter_map(|&i| m.noten.get(i).copied()).collect(),
+            Taste::Einfuegen => {
+                let a = self.ablage.iter().map(|n| n.start).fold(f64::MAX, f64::min);
+                if a < f64::MAX {
+                    self.auswahl.clear();
+                    let ziel = (position - clip_pos).max(0.0);
+                    for n in self.ablage.clone() {
+                        m.noten.push(Note { start: ziel + n.start - a, ..n });
+                        self.auswahl.push(m.noten.len() - 1);
+                    }
+                }
+            }
+            Taste::Duplizieren => {
+                let (a, e) = self.auswahl.iter().filter_map(|&i| m.noten.get(i)).fold((f64::MAX, f64::MIN), |(a, e), n| (a.min(n.start), e.max(n.start + n.laenge)));
+                if a < f64::MAX {
+                    let d = ((e - a) / schritt).ceil() * schritt;
+                    let neu = b::noten_kopieren(&mut m.noten, &self.auswahl);
+                    for &i in &neu {
+                        m.noten[i].start += d;
+                    }
+                    self.auswahl = neu;
+                }
+            }
+            Taste::ZoomRein => self.achse.zoomen(1.25, 0.0),
+            Taste::ZoomRaus => self.achse.zoomen(0.8, 0.0),
+            Taste::Abbrechen => self.auswahl.clear(),
+            _ => {}
+        }
+        // Clip wächst mit, wenn Noten hinten herausragen
+        let ende = m.noten.iter().map(|n| n.start + n.laenge).fold(0.0, f64::max);
+        if ende > c.laenge {
+            let takt = tk.schlaege_pro_takt();
+            c.laenge = (ende / takt).ceil() * takt;
+        }
+    }
+
+    pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: RollDaten) {
+        let ppp = ui.ctx().pixels_per_point();
+        let pa = ui.painter().with_clip_rect(rect);
+        let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(d.projekt, id)) else {
+            pa.text(rect.center(), Align2::CENTER_CENTER, "Doppelklick auf einen Clip öffnet ihn hier", theme::schrift(13.0), theme::T_3);
+            return;
+        };
+        let t = d.projekt.taktart;
+        let takt = t.schlaege_pro_takt();
+        let tempo = d.projekt.tempo;
+        let spur_id = d.projekt.spuren[si].id.clone();
+        let farbe = theme::spurfarbe(d.projekt.spuren[si].clips[ci].farbe.unwrap_or(d.projekt.spuren[si].farbe));
+        let lineal_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y), pos2(rect.max.x, rect.min.y + LINEAL_H));
+        let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, rect.max.y));
+        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), rect.max);
+
+        // beim ersten Öffnen: Clip einpassen, Noten senkrecht mittig
+        if self.angepasst_fuer.as_deref() != Some(&*self.clip.clone().unwrap_or_default()) && gitter_r.width() > 50.0 {
+            let c = &d.projekt.spuren[si].clips[ci];
+            let laenge = c.laenge.max(takt);
+            self.achse.px_pro_schlag = ((gitter_r.width() - 40.0) as f64 / laenge).clamp(4.0, 400.0);
+            self.achse.links = (c.position - 0.02 * laenge).max(0.0);
+            if let ClipInhalt::Midi(m) = &c.inhalt {
+                let mitte = if m.noten.is_empty() { 60.0 } else { m.noten.iter().map(|n| n.tonhoehe as f32).sum::<f32>() / m.noten.len() as f32 };
+                self.oben = mitte + gitter_r.height() / self.zeile_h / 2.0;
+            }
+            self.angepasst_fuer = self.clip.clone();
+        }
+
+        // Scrollen und Zoomen
+        if let Some(m) = ui.ctx().pointer_hover_pos()
+            && rect.contains(m)
+            && ui.ui_contains_pointer()
+        {
+            let (scroll, zoom, mods) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers));
+            let anker = (m.x - gitter_r.min.x).max(0.0);
+            if zoom != 1.0 {
+                self.achse.zoomen(zoom as f64, anker);
+            } else if mods.ctrl || mods.command {
+                if mods.shift {
+                    self.zeile_h = (self.zeile_h * (scroll.y / 300.0).exp()).clamp(6.0, 28.0);
+                } else if scroll.y != 0.0 {
+                    self.achse.zoomen((scroll.y as f64 / 200.0).exp(), anker);
+                }
+            } else {
+                let (dx, dy) = if mods.shift { (scroll.y + scroll.x, 0.0) } else { (scroll.x, scroll.y) };
+                self.achse.links = (self.achse.links - dx as f64 / self.achse.px_pro_schlag).max(0.0);
+                self.oben = (self.oben + dy / self.zeile_h).clamp(gitter_r.height() / self.zeile_h, 128.0);
+            }
+        }
+        self.oben = self.oben.clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
+
+        let zh = self.zeile_h;
+        let achse = self.achse;
+        let oben = self.oben;
+        let y_von = |ton: f32| gitter_r.min.y + (oben - ton - 1.0) * zh;
+        let ton_bei = |y: f32| -> i32 { (oben - (y - gitter_r.min.y) / zh).floor() as i32 };
+        let x0 = gitter_r.min.x;
+        let clip_pos = d.projekt.spuren[si].clips[ci].position;
+        let clip_len = d.projekt.spuren[si].clips[ci].laenge;
+
+        // Gitter: Zeilen
+        let gp = pa.with_clip_rect(gitter_r);
+        gp.rect_filled(gitter_r, 0.0, theme::PANEL);
+        let unten_ton = ton_bei(gitter_r.max.y).max(0);
+        let oben_ton = (oben.ceil() as i32).min(127);
+        for ton in unten_ton..=oben_ton {
+            let y = y_von(ton as f32);
+            let zr = Rect::from_min_size(pos2(gitter_r.min.x, y), vec2(gitter_r.width(), zh));
+            if b::ist_schwarz(ton as u8) {
+                gp.rect_filled(malen::px_rect(zr, ppp), 0.0, Color32::from_rgb(0x1e, 0x1e, 0x20));
+            }
+            let linie = if ton % 12 == 0 { theme::SECTION } else { theme::GRID };
+            malen::hstrich(&gp, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
+        }
+        // außerhalb des Clips abdunkeln
+        let ca = x0 + self.achse.x(clip_pos);
+        let ce = x0 + self.achse.x(clip_pos + clip_len);
+        editor_raster(&gp, gitter_r, &self.achse, t);
+        let dunkel = Color32::from_black_alpha(70);
+        if ca > gitter_r.min.x {
+            gp.rect_filled(Rect::from_min_max(gitter_r.min, pos2(ca, gitter_r.max.y)), 0.0, dunkel);
+        }
+        if ce < gitter_r.max.x {
+            gp.rect_filled(Rect::from_min_max(pos2(ce, gitter_r.min.y), gitter_r.max), 0.0, dunkel);
+        }
+
+        // Noten
+        let noten: Vec<Note> = match &d.projekt.spuren[si].clips[ci].inhalt {
+            ClipInhalt::Midi(m) => m.noten.clone(),
+            ClipInhalt::Audio(_) => Vec::new(),
+        };
+        let note_rect = |n: &Note| -> Rect {
+            let x = x0 + achse.x(clip_pos + n.start);
+            let w = ((n.laenge * achse.px_pro_schlag) as f32).max(3.0);
+            Rect::from_min_size(pos2(x, y_von(n.tonhoehe as f32) + 1.0), vec2(w, zh - 2.0))
+        };
+        let maus = ui.ctx().pointer_hover_pos().filter(|m| gitter_r.contains(*m));
+        let mut treffer: Vec<(usize, Rect)> = Vec::new();
+        for (i, n) in noten.iter().enumerate() {
+            let nr = malen::px_rect(note_rect(n), ppp);
+            if nr.max.x < gitter_r.min.x || nr.min.x > gitter_r.max.x || nr.max.y < gitter_r.min.y || nr.min.y > gitter_r.max.y {
+                continue;
+            }
+            treffer.push((i, nr));
+            let gewaehlt = self.auswahl.contains(&i);
+            let anteil = n.anschlag as f32 / 127.0;
+            let f = if gewaehlt { schattieren(farbe, 0.45) } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
+            let ausserhalb = n.start >= clip_len || n.start + n.laenge <= 0.0;
+            let f = if ausserhalb { f.gamma_multiply(0.4) } else { f };
+            gp.rect_filled(nr, CornerRadius::same(2), f);
+            // Anschlag als Strich in der Note (Logic zeigt ihn als Helligkeit)
+            if nr.width() > 10.0 && zh >= 9.0 {
+                let ar = Rect::from_min_size(pos2(nr.min.x + 3.0, nr.center().y - 0.75), vec2((nr.width() - 6.0) * anteil, 1.5));
+                gp.rect_filled(ar, 0.0, Color32::from_black_alpha(if gewaehlt { 120 } else { 80 }));
+            }
+            if gewaehlt {
+                gp.rect_stroke(nr, CornerRadius::same(2), Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+            }
+        }
+
+        // Klaviatur
+        let kp = pa.with_clip_rect(tasten_r);
+        kp.rect_filled(tasten_r, 0.0, Color32::from_rgb(0xc9, 0xc9, 0xcd));
+        let gedrueckt = self.klingt.as_ref().map(|k| k.1);
+        for ton in unten_ton..=oben_ton {
+            let y = y_von(ton as f32);
+            let zr = Rect::from_min_size(pos2(tasten_r.min.x, y), vec2(KLAVIATUR_B, zh));
+            let schwarz = b::ist_schwarz(ton as u8);
+            if Some(ton as u8) == gedrueckt {
+                kp.rect_filled(malen::px_rect(zr, ppp), 0.0, theme::AMBER);
+            } else if schwarz {
+                kp.rect_filled(malen::px_rect(Rect::from_min_size(zr.min, vec2(KLAVIATUR_B * 0.62, zh)), ppp), CornerRadius { nw: 0, sw: 0, ne: 2, se: 2 }, Color32::from_rgb(0x1a, 0x1a, 0x1c));
+                malen::hstrich(&kp, zr.min.x + KLAVIATUR_B * 0.62, zr.max.x, zr.center().y, Color32::from_rgb(0xa0, 0xa0, 0xa5));
+            } else if matches!(ton % 12, 4 | 11) {
+                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.min.y, Color32::from_rgb(0xa0, 0xa0, 0xa5));
+            }
+            if ton % 12 == 0 {
+                kp.text(pos2(zr.max.x - 5.0, zr.center().y), Align2::RIGHT_CENTER, b::notenname(ton as u8), theme::schrift_medium(9.5f32.min(zh - 1.0).max(7.0)), Color32::from_rgb(0x3a, 0x3a, 0x3e));
+                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.max.y - 1.0, Color32::from_rgb(0x8a, 0x8a, 0x90));
+            }
+        }
+        malen::vstrich(&pa, tasten_r.max.x - 1.0, tasten_r.min.y, tasten_r.max.y, theme::LINE);
+        let kresp = ui.interact(tasten_r, Id::unique("roll-klaviatur"), Sense::click_and_drag());
+        if kresp.is_pointer_button_down_on()
+            && let Some(m) = kresp.interact_pointer_pos()
+        {
+            let ton = ton_bei(m.y).clamp(0, 127) as u8;
+            self.ziehen = Some(Ziehen::Taste);
+            self.vorhoeren(d.aktionen, &spur_id, Some(ton), self.letzter_anschlag);
+        } else if matches!(self.ziehen, Some(Ziehen::Taste)) {
+            self.ziehen = None;
+            self.vorhoeren(d.aktionen, &spur_id, None, 0);
+        }
+
+        // Lineal
+        editor_lineal(&pa, lineal_r, &self.achse, t, Some((clip_pos, clip_pos + clip_len, farbe)));
+        let ecke = Rect::from_min_max(rect.min, pos2(lineal_r.min.x, lineal_r.max.y));
+        pa.rect_filled(ecke, 0.0, theme::HEAD);
+        malen::hstrich(&pa, ecke.min.x, ecke.max.x, ecke.max.y - 1.0, theme::LINE);
+        malen::vstrich(&pa, ecke.max.x - 1.0, ecke.min.y, ecke.max.y, theme::LINE);
+        let lresp = ui.interact(lineal_r, Id::unique("roll-lineal"), Sense::click_and_drag());
+        if (lresp.clicked() || lresp.dragged())
+            && let Some(m) = lresp.interact_pointer_pos()
+        {
+            let s = self.raster.einrasten(self.achse.schlag(m.x - x0).max(0.0), t);
+            d.aktionen.push(Aktion::Engine(Befehl::Springen(s)));
+        }
+
+        // Playhead
+        let px_ph = x0 + self.achse.x(d.status.position);
+        if px_ph >= x0 && px_ph <= rect.max.x {
+            malen::vstrich(&pa.with_clip_rect(Rect::from_min_max(pos2(x0, rect.min.y), rect.max)), px_ph, rect.min.y, rect.max.y, theme::T_HI);
+        }
+        if d.status.spielt && (px_ph > rect.max.x - 10.0 || px_ph < x0) && self.ziehen.is_none() {
+            self.achse.links = (d.status.position - 0.05 * gitter_r.width() as f64 / self.achse.px_pro_schlag).max(0.0);
+        }
+
+        // ---------- Bedienung im Gitter ----------
+        let note_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).copied();
+        let ueber = maus.and_then(note_bei);
+        let resp = ui.interact(gitter_r, Id::unique("roll-gitter"), Sense::click_and_drag());
+        let mods = ui.input(|i| i.modifiers);
+        let schlag_bei = |x: f32| achse.schlag(x - x0) - clip_pos;
+        let rechter_rand = |m: Pos2, nr: Rect| m.x >= nr.max.x - (nr.width() / 3.0).min(6.0);
+        if let (Some(m), Some((_, nr))) = (maus, ueber)
+            && self.ziehen.is_none()
+        {
+            let cursor = match self.werkzeug {
+                RollWerkzeug::Anschlag => CursorIcon::ResizeVertical,
+                _ if rechter_rand(m, nr) => CursorIcon::ResizeHorizontal,
+                _ => CursorIcon::Grab,
+            };
+            ui.ctx().set_cursor_icon(cursor);
+        }
+        let schritt = self.raster.schritt(t);
+        let rast = |s: f64| match schritt {
+            Some(q) => (s / q).round() * q,
+            None => s,
+        };
+        let rast_ab = |s: f64| match schritt {
+            Some(q) => ((s / q) + 1e-9).floor() * q,
+            None => s,
+        };
+
+        let Some(clip) = d.projekt.spuren.get_mut(si).and_then(|s| s.clips.get_mut(ci)) else { return };
+        let ClipInhalt::Midi(midi) = &mut clip.inhalt else { return };
+        let neue_note = |midi: &mut osynth_modell::MidiClip, s: f64, ton: i32, laenge: f64, anschlag: u8| -> usize {
+            midi.noten.push(Note { tonhoehe: ton.clamp(0, 127) as u8, start: s.max(0.0), laenge, anschlag, kanal: 0 });
+            midi.noten.len() - 1
+        };
+
+        let druckpunkt = ui.input(|i| i.pointer.press_origin());
+        if resp.drag_started_by(PointerButton::Primary)
+            && let Some(m) = druckpunkt.or(resp.interact_pointer_pos())
+        {
+            let s = schlag_bei(m.x);
+            let ton = ton_bei(m.y);
+            match (note_bei(m), self.werkzeug) {
+                (Some((i, nr)), w) => {
+                    if !self.auswahl.contains(&i) {
+                        if !mods.shift {
+                            self.auswahl.clear();
+                        }
+                        self.auswahl.push(i);
+                    }
+                    if w == RollWerkzeug::Anschlag {
+                        self.ziehen = Some(Ziehen::Anschlag { start_y: m.y, urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, n.anschlag))).collect() });
+                    } else if rechter_rand(m, nr) {
+                        self.ziehen = Some(Ziehen::Laenge { start_schlag: s, urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, *n))).collect(), gegriffen: i });
+                    } else {
+                        if mods.alt {
+                            self.auswahl = b::noten_kopieren(&mut midi.noten, &self.auswahl);
+                        }
+                        let gegriffen = if mods.alt { *self.auswahl.first().unwrap_or(&i) } else { i };
+                        let n = midi.noten[i];
+                        self.letzte_laenge = n.laenge;
+                        self.letzter_anschlag = n.anschlag;
+                        self.ziehen = Some(Ziehen::Verschieben {
+                            start_schlag: s,
+                            start_ton: ton,
+                            urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, *n))).collect(),
+                            gegriffen,
+                        });
+                        self.vorhoeren(d.aktionen, &spur_id, Some(n.tonhoehe), n.anschlag);
+                    }
+                }
+                (None, RollWerkzeug::Stift) => {
+                    let a = rast_ab(s);
+                    let l = schritt.unwrap_or(0.25);
+                    let i = neue_note(midi, a, ton, l, self.letzter_anschlag);
+                    self.auswahl = vec![i];
+                    self.ziehen = Some(Ziehen::Neu { index: i, anfang: a });
+                    self.vorhoeren(d.aktionen, &spur_id, Some(ton.clamp(0, 127) as u8), self.letzter_anschlag);
+                }
+                (None, _) => {
+                    let vorher = if mods.shift { self.auswahl.clone() } else { Vec::new() };
+                    self.ziehen = Some(Ziehen::Gummiband { start: m, vorher });
+                }
+            }
+        }
+        if resp.dragged()
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            let s = schlag_bei(m.x);
+            match self.ziehen.clone() {
+                Some(Ziehen::Verschieben { start_schlag, start_ton, urspruenge, gegriffen }) => {
+                    let dt = ton_bei(m.y) - start_ton;
+                    let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
+                    let ziel = if mods.ctrl { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    let ds = ziel - g.start;
+                    for (j, n) in &urspruenge {
+                        if let Some(x) = midi.noten.get_mut(*j) {
+                            x.start = (n.start + ds).max(0.0);
+                            x.tonhoehe = (n.tonhoehe as i32 + dt).clamp(0, 127) as u8;
+                        }
+                    }
+                    let neu_ton = (g.tonhoehe as i32 + dt).clamp(0, 127) as u8;
+                    if self.klingt.as_ref().map(|k| k.1) != Some(neu_ton) {
+                        self.vorhoeren(d.aktionen, &spur_id, Some(neu_ton), g.anschlag);
+                    }
+                }
+                Some(Ziehen::Laenge { start_schlag, urspruenge, gegriffen }) => {
+                    let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
+                    let ende = if mods.ctrl { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
+                    let dl = ende - (g.start + g.laenge);
+                    for (j, n) in &urspruenge {
+                        if let Some(x) = midi.noten.get_mut(*j) {
+                            x.laenge = (n.laenge + dl).max(schritt.unwrap_or(b::MIN_NOTE).min(n.laenge).max(b::MIN_NOTE));
+                        }
+                    }
+                    self.letzte_laenge = (g.laenge + dl).max(b::MIN_NOTE);
+                }
+                Some(Ziehen::Anschlag { start_y, urspruenge }) => {
+                    let d_ = ((start_y - m.y) / 2.0) as f64;
+                    for (j, a) in &urspruenge {
+                        if let Some(x) = midi.noten.get_mut(*j) {
+                            x.anschlag = b::anschlag(*a as f64 + d_);
+                            self.letzter_anschlag = x.anschlag;
+                        }
+                    }
+                    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), Id::unique("roll-anschlag-tipp"), egui::PopupAnchor::Pointer).show(|ui| {
+                        ui.label(format!("Anschlag {}", self.letzter_anschlag));
+                    });
+                }
+                Some(Ziehen::Neu { index, anfang }) => {
+                    let e = rast(s);
+                    let l = (e - anfang).max(schritt.unwrap_or(b::MIN_NOTE));
+                    if let Some(x) = midi.noten.get_mut(index) {
+                        x.laenge = l;
+                    }
+                    self.letzte_laenge = l;
+                }
+                Some(Ziehen::Gummiband { start, vorher }) => {
+                    let g = Rect::from_two_pos(start, m);
+                    gp.rect_filled(g, 0.0, Color32::from_white_alpha(14));
+                    gp.rect_stroke(g, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+                    let mut neu = vorher.clone();
+                    for (i, n) in midi.noten.iter().enumerate() {
+                        if note_rect(n).intersects(g) && !neu.contains(&i) {
+                            neu.push(i);
+                        }
+                    }
+                    self.auswahl = neu;
+                }
+                _ => {}
+            }
+            if m.x > gitter_r.max.x - 16.0 {
+                self.achse.links += 6.0 / self.achse.px_pro_schlag;
+            } else if m.x < gitter_r.min.x + 16.0 {
+                self.achse.links = (self.achse.links - 6.0 / self.achse.px_pro_schlag).max(0.0);
+            }
+        }
+        if resp.drag_stopped() {
+            if matches!(self.ziehen, Some(Ziehen::Verschieben { .. } | Ziehen::Neu { .. })) {
+                self.vorhoeren(d.aktionen, &spur_id, None, 0);
+            }
+            self.ziehen = None;
+        }
+        if resp.clicked()
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            let s = schlag_bei(m.x);
+            match (ueber, self.werkzeug) {
+                (Some((i, _)), _) => {
+                    if mods.shift {
+                        if let Some(k) = self.auswahl.iter().position(|&x| x == i) {
+                            self.auswahl.remove(k);
+                        } else {
+                            self.auswahl.push(i);
+                        }
+                    } else {
+                        self.auswahl = vec![i];
+                    }
+                    let n = midi.noten[i];
+                    self.letzter_anschlag = n.anschlag;
+                    self.letzte_laenge = n.laenge;
+                    self.vorhoeren(d.aktionen, &spur_id, Some(n.tonhoehe), n.anschlag);
+                }
+                (None, RollWerkzeug::Stift) => {
+                    let i = neue_note(midi, rast_ab(s), ton_bei(m.y), self.letzte_laenge.max(schritt.unwrap_or(b::MIN_NOTE)), self.letzter_anschlag);
+                    self.auswahl = vec![i];
+                    self.vorhoeren(d.aktionen, &spur_id, Some(midi.noten[i].tonhoehe), self.letzter_anschlag);
+                }
+                (None, _) => {
+                    if !mods.shift {
+                        self.auswahl.clear();
+                    }
+                }
+            }
+        } else if !resp.is_pointer_button_down_on() && self.ziehen.is_none() && self.klingt.is_some() && !kresp.is_pointer_button_down_on() {
+            self.vorhoeren(d.aktionen, &spur_id, None, 0);
+        }
+        if resp.double_clicked()
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            match ueber {
+                Some((i, _)) if self.werkzeug == RollWerkzeug::Zeiger => {
+                    // Doppelklick auf eine Note löscht sie (Ableton); Logic: Radiergummi
+                    b::noten_loeschen(&mut midi.noten, &[i]);
+                    self.auswahl.clear();
+                }
+                None if self.werkzeug == RollWerkzeug::Zeiger => {
+                    let i = neue_note(midi, rast_ab(schlag_bei(m.x)), ton_bei(m.y), self.letzte_laenge.max(schritt.unwrap_or(b::MIN_NOTE)), self.letzter_anschlag);
+                    self.auswahl = vec![i];
+                }
+                _ => {}
+            }
+        }
+        // Kontextmenü
+        if resp.secondary_clicked()
+            && let Some((i, _)) = ueber
+            && !self.auswahl.contains(&i)
+        {
+            self.auswahl = vec![i];
+        }
+        let mut taste = None;
+        egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
+            ui.set_min_width(200.0);
+            for (name, t_) in [("Quantisieren", Taste::Quantisieren), ("Duplizieren", Taste::Duplizieren), ("Alles auswählen", Taste::AllesAuswaehlen), ("Löschen", Taste::Loeschen)] {
+                if malen::menue_eintrag(ui, name, &crate::tasten::text(t_), true).clicked() {
+                    taste = Some(t_);
+                    ui.close();
+                }
+            }
+        });
+        // Clip wächst mit, wenn Noten hinten herausragen (Logic)
+        let ende = midi.noten.iter().map(|n| n.start + n.laenge).fold(0.0, f64::max);
+        if ende > clip.laenge && self.ziehen.is_none() {
+            clip.laenge = (ende / takt).ceil() * takt;
+        }
+        self.auswahl.retain(|&i| i < midi.noten.len());
+        if let Some(t_) = taste {
+            self.taste(t_, d.projekt, d.status.position);
+        }
+        let _ = tempo;
+    }
+
+    /// Vorhören: alte Note aus, neue an (None = nur aus).
+    fn vorhoeren(&mut self, aktionen: &mut Vec<Aktion>, spur: &str, ton: Option<u8>, anschlag: u8) {
+        if let Some((s, t)) = self.klingt.take() {
+            aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: s, tonhoehe: t, anschlag: 0, an: false }));
+        }
+        if let Some(t) = ton {
+            aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: spur.to_string(), tonhoehe: t, anschlag, an: true }));
+            self.klingt = Some((spur.to_string(), t));
+        }
+    }
+}

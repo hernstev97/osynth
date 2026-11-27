@@ -1,0 +1,36 @@
+//! Aktionen, die Teile der Oberfläche (Kopfzeile, Leiste, Arrangement, Editor) an das
+//! Programm melden. `app.rs` führt sie nach dem Zeichnen aus.
+use osynth_modell::SampleVerweis;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug)]
+pub enum Aktion {
+    Engine(osynth_engine::Befehl),
+    Sichern(Option<String>),
+    VersionWiederherstellen(u32),
+    NeuesProjekt,
+    ProjektOeffnen,
+    ZuletztOeffnen(PathBuf),
+    ExportDialog,
+    /// Dateidialog für Audio; Ziel-Spur (Index) und Position in Schlägen
+    AudioImportieren { spur: Option<usize>, position: f64 },
+    /// Dateien einfügen (Drag & Drop, Dateidialog)
+    DateienEinfuegen { pfade: Vec<PathBuf>, spur: Option<usize>, position: f64 },
+    /// Sample aus dem Projekt (Leiste „Samples“) als Clip einfügen
+    SampleEinfuegen { sample: SampleVerweis, spur: usize, position: f64 },
+    PluginEinfuegen { spur: usize, plugin: osynth_plugin_host::PluginInfo },
+    EditorOeffnen(String),
+    Reiter(crate::zustand::UntenReiter),
+    Meldung(String),
+    Fehler(String),
+    Rueckgaengig,
+    Wiederholen,
+    EngineNeuStarten,
+}
+
+/// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).
+#[derive(Clone, Debug)]
+pub enum Ziehgut {
+    Sample(SampleVerweis),
+    Plugin(osynth_plugin_host::PluginInfo),
+}

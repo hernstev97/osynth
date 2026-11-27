@@ -262,7 +262,7 @@ pub enum ExportStand {
 /// Die Engine. Eine pro Programm.
 pub struct Engine {
     innen: Arc<Mutex<steuerung::Steuerung>>,
-    quelle: Box<dyn SampleQuelle>,
+    quelle: Mutex<Box<dyn SampleQuelle>>,
     jack: Mutex<Option<treiber::JackClient>>,
     leerlauf: Option<std::thread::JoinHandle<()>>,
     pflege: Option<std::thread::JoinHandle<()>>,
@@ -345,7 +345,7 @@ impl Engine {
         };
         Engine {
             innen,
-            quelle,
+            quelle: Mutex::new(quelle),
             jack: Mutex::new(jack),
             leerlauf,
             pflege: Some(pflege),
@@ -356,7 +356,14 @@ impl Engine {
 
     /// Projekt abgleichen. Billig, wenn sich nichts geändert hat.
     pub fn projekt(&self, p: &Projekt) {
-        self.innen.lock().unwrap().projekt(p, &*self.quelle);
+        let q = self.quelle.lock().unwrap();
+        self.innen.lock().unwrap().projekt(p, &**q);
+    }
+
+    /// Sample-Quelle austauschen (anderes Projekt geöffnet), ohne die Engine neu zu starten.
+    /// Wirkt beim nächsten [`Engine::projekt`].
+    pub fn samples_setzen(&self, quelle: Box<dyn SampleQuelle>) {
+        *self.quelle.lock().unwrap() = quelle;
     }
 
     pub fn befehl(&self, b: Befehl) {

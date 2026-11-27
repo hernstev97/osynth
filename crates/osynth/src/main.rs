@@ -1,28 +1,28 @@
 //! OSYNTH – die DAW. Startet die Oberfläche (egui/wgpu, nur Wayland) und die Engine.
-use osynth::theme;
-
+//!
+//! Aufruf: `osynth` (letzte Sitzung oder neues Projekt), `osynth --demo [ANSICHT]` (Demo wie
+//! Version F; ANSICHT für Screenshots: editor, audio, geraete, export, schutz, versionen,
+//! projekt, samples), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10).
 use eframe::egui;
+use osynth::app::{App, Start};
 
 fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let start = if let Some(i) = args.iter().position(|a| a == "--demo") {
+        Start::Demo(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned())
+    } else if let Some(i) = args.iter().position(|a| a == "--gross") {
+        let n = |k: usize, d: usize| args.get(i + k).and_then(|x| x.parse().ok()).unwrap_or(d);
+        Start::Gross(n(1, 30), n(2, 10))
+    } else {
+        Start::Normal
+    };
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("OSYNTH")
             .with_app_id("osynth")
-            .with_inner_size([1600.0, 1000.0]),
+            .with_inner_size([1600.0, 1000.0])
+            .with_min_inner_size([1100.0, 700.0]),
         ..Default::default()
     };
-    eframe::run_native("OSYNTH", opts, Box::new(|cc| {
-        theme::einrichten(&cc.egui_ctx);
-        Ok(Box::new(Osynth))
-    }))
-}
-
-struct Osynth;
-
-impl eframe::App for Osynth {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.label(egui::RichText::new("OSYNTH").font(theme::schrift_bold(17.0)).color(theme::T_HI));
-        });
-    }
+    eframe::run_native("OSYNTH", opts, Box::new(move |cc| Ok(Box::new(App::neu(cc, start)))))
 }
