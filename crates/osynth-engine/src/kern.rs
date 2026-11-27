@@ -1,0 +1,728 @@
+//! Der Audio-Kern: ein Block pro Aufruf von [`Kern::prozess`].
+//!
+//! Denselben Kern benutzen der JACK-Callback, der Leerlauf ohne Audio-Gerät, der Export und
+//! die Tests. Er reserviert keinen Speicher, nimmt keine Sperre und macht kein I/O; er spricht
+//! nur über lock-freie Ringe (`rtrb`) und Atomics mit der Steuerung.
+//!
+//! Ablauf eines Blocks:
+//! 1. Nachrichten (neuer Graph, Clips, Transport-Werte, Befehle, Parameter, Vorhören)
+//! 2. Quellen, in Stücken zwischen Loop-Sprüngen: Audioclips, Noten, Metronom, Aufnahme
+//! 3. Live-MIDI an aufnahmebereite Spuren
+//! 4. Geräte-Ketten der Spuren (alle Spuren parallel, Stufe für Stufe), dann Fader, Pan, Sends
+//! 5. Busse Ebene für Ebene genauso, dann der Master
+//! 6. Metronom, Ausgangsschutz, Ausgangspegel mit Einblendung
+use crate::clips::midi_ev;
+use crate::gemeinsam::*;
+use crate::graph::{GeraetArt, Graph, KanalArt};
+use crate::metronom::Metronom;
+use crate::zeit::{Zeitachse, pan_faktoren, rampe_addieren, rampe_anwenden};
+use osynth_ipc::{Ev, Transport};
+use rtrb::{Consumer, Producer};
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+/// Wie lange der Kern auf Plugin-Prozesse wartet.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Frist {
+    /// Echtzeit: Anteil der Blockdauer (alle Stufen zusammen), danach ohne das Plugin
+    Anteil(f64),
+    /// Offline: feste Wartezeit je Gerät in ns
+    Fest(u64),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct KernOptionen {
+    pub frist: Frist,
+    pub eingaenge: usize,
+    pub ausgang_db: f64,
+    pub einblenden: bool,
+    pub klick: bool,
+}
+
+pub(crate) struct Kern {
+    sr: f64,
+    opt: KernOptionen,
+    graph: Option<Box<Graph>>,
+    ein: Consumer<ZuKern>,
+    aus: Producer<VonKern>,
+    pub(crate) anzeige: Arc<Anzeige>,
+    tw: TransportWerte,
+    zeit: Zeitachse,
+    pos: i64,
+    spielt: bool,
+    // Aufnahme
+    aufnahme_an: bool,
+    aufnahme_ab: i64,
+    aufnahme_laeuft: bool,
+    einzaehlen_bis: Option<i64>,
+    rec_frames: u64,
+    rec_daten: Option<Producer<f32>>,
+    lautheit: Option<Producer<f32>>,
+    metronom: Metronom,
+    schutz: bool,
+    einblend: f32,
+    einblend_schritt: f32,
+    ausgang_faktor: f32,
+    noten_aus: Option<u32>,
+    vorhoeren: [(usize, u8, u8, u8); MAX_VORHOEREN],
+    n_vorhoeren: usize,
+    /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
+    stuecke: [(usize, i64, usize); MAX_STUECKE],
+    n_stuecke: usize,
+}
+
+fn melden(aus: &mut Producer<VonKern>, m: VonKern) {
+    if let Err(rtrb::PushError::Full(m)) = aus.push(m) {
+        // Nie im Audio-Thread freigeben. Läuft der Rückweg über, bleibt der Speicher liegen.
+        if let VonKern::Muell(x) = m {
+            std::mem::forget(x);
+        }
+    }
+}
+
+#[inline]
+fn pruefen(l: &[f32], r: &[f32], grenze: f32) -> Option<(SchutzArt, f32)> {
+    let mut sp = 0f32;
+    for &x in l.iter().chain(r.iter()) {
+        if x.is_nan() {
+            return Some((SchutzArt::NaN, 0.0));
+        }
+        if x.is_infinite() {
+            return Some((SchutzArt::Inf, 0.0));
+        }
+        let a = x.abs();
+        if a > sp {
+            sp = a;
+        }
+    }
+    (sp > grenze).then_some((SchutzArt::Pegel, sp))
+}
+
+impl Kern {
+    pub fn neu(
+        sr: u32,
+        opt: KernOptionen,
+        ein: Consumer<ZuKern>,
+        aus: Producer<VonKern>,
+        anzeige: Arc<Anzeige>,
+        rec_daten: Option<Producer<f32>>,
+        lautheit: Option<Producer<f32>>,
+    ) -> Kern {
+        let srf = sr as f64;
+        let tw = TransportWerte::default();
+        let einblend_schritt = (1.0 / (srf * EINBLENDEN_S)) as f32;
+        Kern {
+            sr: srf,
+            ausgang_faktor: osynth_modell::db_zu_faktor(opt.ausgang_db).min(1.0) as f32,
+            einblend: if opt.einblenden { 0.0 } else { 1.0 },
+            opt,
+            graph: None,
+            ein,
+            aus,
+            anzeige,
+            zeit: Zeitachse::neu(srf, tw.tempo),
+            tw,
+            pos: 0,
+            spielt: false,
+            aufnahme_an: false,
+            aufnahme_ab: 0,
+            aufnahme_laeuft: false,
+            einzaehlen_bis: None,
+            rec_frames: 0,
+            rec_daten,
+            lautheit,
+            metronom: Metronom::neu(srf),
+            schutz: false,
+            einblend_schritt,
+            noten_aus: None,
+            vorhoeren: [(0, 0, 0, 0); MAX_VORHOEREN],
+            n_vorhoeren: 0,
+            stuecke: [(0, 0, 0); MAX_STUECKE],
+            n_stuecke: 0,
+        }
+    }
+
+    /// Einen Block rechnen. `eingang` = Audio-Eingänge (für die Aufnahme), `midi` = MIDI-Eingang
+    /// dieses Blocks, `aus_l`/`aus_r` = Ausgang. Höchstens [`MAX_BLOCK`] Samples.
+    pub fn prozess(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
+        let t0 = jetzt_ns();
+        let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
+        self.nachrichten();
+        let Some(mut g) = self.graph.take() else {
+            aus_l[..n].fill(0.0);
+            aus_r[..n].fill(0.0);
+            if self.spielt {
+                self.pos += n as i64;
+            }
+            self.anzeige_setzen(n, t0);
+            return;
+        };
+        for k in g.kanaele.iter_mut() {
+            k.buf[0][..n].fill(0.0);
+            k.buf[1][..n].fill(0.0);
+            k.midi.ev.clear();
+        }
+        if let Some(o) = self.noten_aus.take() {
+            for k in g.kanaele[..g.n_spuren].iter_mut() {
+                k.midi.alle_aus(o);
+            }
+        }
+        for i in 0..self.n_vorhoeren {
+            let (kanal, st, d1, d2) = self.vorhoeren[i];
+            if kanal < g.n_spuren {
+                let _ = schieben(&mut g.kanaele[kanal].midi.ev, midi_ev(0, st, d1, d2));
+            }
+        }
+        self.n_vorhoeren = 0;
+        let transport = self.transport_info();
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            if k.alt_clips.is_some() {
+                k.xbuf[0][..n].fill(0.0);
+                k.xbuf[1][..n].fill(0.0);
+            }
+        }
+        self.quellen(&mut g, n, eingang);
+        // getauschte Clip-Listen über diesen Block überblenden (kein Knacken), alte freigeben
+        let ohne_rampe = g.ohne_rampe;
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            let Some(alt) = k.alt_clips.take() else { continue };
+            // vor dem ersten gerechneten Block gibt es nichts, wovon überzublenden wäre
+            if !ohne_rampe && (!alt.audio.is_empty() || k.clips.as_ref().is_some_and(|c| !c.audio.is_empty())) {
+                let d = 1.0 / n as f32;
+                for c in 0..2 {
+                    for i in 0..n {
+                        let w = (i + 1) as f32 * d;
+                        k.buf[c][i] = k.xbuf[c][i] * (1.0 - w) + k.buf[c][i] * w;
+                    }
+                }
+            }
+            melden(&mut self.aus, VonKern::Muell(Muell::Clips(alt)));
+        }
+        self.midi_eingang(&mut g, n, midi);
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            k.midi.sortieren();
+        }
+        // Frist für alle Plugin-Stufen zusammen
+        let frist_ende = match self.opt.frist {
+            Frist::Anteil(a) => Some(t0 + (n as f64 / self.sr * 1e9 * a) as u64),
+            Frist::Fest(_) => None,
+        };
+        let ns = g.n_spuren;
+        self.ketten(&mut g, 0..ns, n, &transport, frist_ende);
+        for i in 0..ns {
+            self.kanal_pruefen(&mut g, i, n);
+            mischen(&mut g, i, n);
+        }
+        for e in 0..g.ebenen.len() {
+            let b = g.ebenen[e].clone();
+            self.ketten(&mut g, b.clone(), n, &transport, frist_ende);
+            for i in b {
+                self.kanal_pruefen(&mut g, i, n);
+                mischen(&mut g, i, n);
+            }
+        }
+        let m = g.master;
+        self.ketten(&mut g, m..m + 1, n, &transport, frist_ende);
+        self.kanal_pruefen(&mut g, m, n);
+        mischen(&mut g, m, n);
+        self.ausgang(&mut g, n, aus_l, aus_r);
+        g.ohne_rampe = false;
+        self.graph = Some(g);
+        self.anzeige_setzen(n, t0);
+    }
+
+    fn nachrichten(&mut self) {
+        while let Ok(m) = self.ein.pop() {
+            match m {
+                ZuKern::Graph(mut neu) => {
+                    if let Some(mut alt) = self.graph.take() {
+                        neu.uebernehmen(&mut alt);
+                        // voriger Graph nie gerechnet: auch dieser startet ohne Rampe
+                        neu.ohne_rampe = alt.ohne_rampe;
+                        melden(&mut self.aus, VonKern::Muell(Muell::Graph(alt)));
+                    } else {
+                        neu.ohne_rampe = true;
+                    }
+                    self.anzeige.generation.store(neu.generation, Ordering::Release);
+                    self.graph = Some(neu);
+                }
+                ZuKern::Clips { generation, kanal, liste } => match self.graph.as_deref_mut() {
+                    Some(g) if g.generation == generation && kanal < g.kanaele.len() => {
+                        let k = &mut g.kanaele[kanal];
+                        if let Some(alt) = k.clips.replace(liste) {
+                            // Überblenden statt hart umschalten; eine ältere wartende Liste geht weg
+                            if let Some(aelter) = k.alt_clips.replace(alt) {
+                                melden(&mut self.aus, VonKern::Muell(Muell::Clips(aelter)));
+                            }
+                        }
+                    }
+                    _ => melden(&mut self.aus, VonKern::Muell(Muell::Clips(liste))),
+                },
+                ZuKern::Transport(tw) => {
+                    if tw.tempo != self.tw.tempo {
+                        self.zeit.tempo_setzen(self.sr, tw.tempo, self.pos);
+                    }
+                    self.tw = tw;
+                }
+                ZuKern::Befehl(b) => self.befehl(b),
+                ZuKern::Parameter { generation, kanal, geraet, param_id, wert } => {
+                    if let Some(g) = self.graph.as_deref_mut()
+                        && g.generation == generation
+                            && let Some(d) = g.kanaele.get_mut(kanal).and_then(|k| k.geraete.get_mut(geraet)) {
+                                let ev = Ev { offset: 0, kind: 1, param_id, value: wert, ..Default::default() };
+                                if let Some(x) = d.parameter.iter_mut().find(|e| e.param_id == param_id) {
+                                    *x = ev;
+                                } else {
+                                    let _ = schieben(&mut d.parameter, ev);
+                                }
+                            }
+                }
+                ZuKern::Note { generation, kanal, status, d1, d2 } => {
+                    let gen_ok = self.graph.as_ref().map(|g| g.generation == generation).unwrap_or(false);
+                    if gen_ok && self.n_vorhoeren < MAX_VORHOEREN {
+                        self.vorhoeren[self.n_vorhoeren] = (kanal, status, d1, d2);
+                        self.n_vorhoeren += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn aufnahme_stoppen(&mut self, ende: bool) {
+        if self.aufnahme_laeuft {
+            self.aufnahme_laeuft = false;
+            let schlag = self.zeit.schlag(self.pos);
+            melden(&mut self.aus, VonKern::AufnahmeStop { schlag, frame: self.rec_frames, ende });
+        } else if ende && self.aufnahme_an {
+            let schlag = self.zeit.schlag(self.pos);
+            melden(&mut self.aus, VonKern::AufnahmeStop { schlag, frame: self.rec_frames, ende });
+        }
+    }
+
+    fn befehl(&mut self, b: KernBefehl) {
+        match b {
+            KernBefehl::Abspielen => {
+                if !self.spielt {
+                    self.spielt = true;
+                    self.anzeige.starts.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            KernBefehl::Stop => {
+                if self.spielt {
+                    self.spielt = false;
+                    self.noten_aus = Some(0);
+                    self.aufnahme_stoppen(true);
+                    self.aufnahme_an = false;
+                    self.einzaehlen_bis = None;
+                    self.metronom.stumm();
+                } else {
+                    let b = if self.tw.loop_an { self.tw.loop_start } else { 0.0 };
+                    self.pos = self.zeit.sample(b);
+                }
+            }
+            KernBefehl::Aufnahme => {
+                if self.spielt {
+                    if !self.aufnahme_an {
+                        self.aufnahme_an = true;
+                        self.aufnahme_ab = self.pos;
+                    }
+                } else {
+                    self.aufnahme_an = true;
+                    self.aufnahme_ab = self.pos;
+                    let takte = self.tw.einzaehler_takte as f64;
+                    if takte > 0.0 {
+                        let b = self.zeit.schlag(self.pos) - takte * self.tw.schlaege_pro_takt();
+                        self.pos = self.zeit.sample(b);
+                        self.einzaehlen_bis = Some(self.aufnahme_ab);
+                    }
+                    self.spielt = true;
+                    self.anzeige.starts.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            KernBefehl::Springen(b) => {
+                let b = if b.is_finite() { b.max(0.0) } else { 0.0 };
+                self.pos = self.zeit.sample(b);
+                if self.spielt {
+                    self.noten_aus = Some(0);
+                    if self.aufnahme_laeuft {
+                        self.aufnahme_stoppen(false);
+                        self.aufnahme_ab = self.pos;
+                    }
+                    self.einzaehlen_bis = None;
+                }
+            }
+            KernBefehl::SchutzZuruecksetzen => {
+                self.schutz = false;
+                self.anzeige.schutz.store(false, Ordering::Release);
+                self.einblend = if self.opt.einblenden { 0.0 } else { 1.0 };
+                if let Some(g) = self.graph.as_deref_mut() {
+                    for k in g.kanaele.iter_mut() {
+                        k.defekt = false;
+                    }
+                }
+            }
+        }
+    }
+
+    fn transport_info(&self) -> Transport {
+        let b = self.zeit.schlag(self.pos);
+        let spt = self.tw.schlaege_pro_takt();
+        Transport {
+            playing: self.spielt as u32,
+            recording: self.aufnahme_laeuft as u32,
+            looping: self.tw.loop_an as u32,
+            ts_num: self.tw.zaehler as u32,
+            ts_den: self.tw.nenner as u32,
+            _pad: 0,
+            tempo: self.tw.tempo,
+            song_pos_beats: b,
+            bar_start_beats: (b / spt).floor() * spt,
+            loop_start_beats: self.tw.loop_start,
+            loop_end_beats: self.tw.loop_ende,
+            song_pos_samples: self.pos,
+        }
+    }
+
+    /// Quellen des Blocks, in Stücken zwischen Loop-Sprüngen.
+    fn quellen(&mut self, g: &mut Graph, n: usize, eingang: &[&[f32]]) {
+        self.n_stuecke = 0;
+        if !self.spielt {
+            return;
+        }
+        let mut off = 0usize;
+        while off < n {
+            let mut len = n - off;
+            let s0 = self.pos;
+            let mut sprung = None;
+            if self.tw.loop_an && self.n_stuecke + 1 < MAX_STUECKE {
+                let ls = self.zeit.sample(self.tw.loop_start);
+                let le = self.zeit.sample(self.tw.loop_ende);
+                if le > ls && s0 < le && s0 + len as i64 >= le {
+                    len = (le - s0) as usize;
+                    sprung = Some(ls);
+                }
+            }
+            if len > 0 {
+                self.stueck(g, off, s0, len, eingang);
+            }
+            off += len;
+            self.pos += len as i64;
+            if let Some(ls) = sprung {
+                self.pos = ls;
+                if off < n {
+                    for k in g.kanaele[..g.n_spuren].iter_mut() {
+                        k.midi.alle_aus(off as u32);
+                    }
+                } else {
+                    self.noten_aus = Some(0);
+                }
+                if self.aufnahme_laeuft {
+                    self.aufnahme_stoppen(false);
+                }
+                if self.aufnahme_an {
+                    // Cycle-Aufnahme: nächster Durchgang ab Loop-Anfang
+                    self.aufnahme_ab = ls;
+                }
+            }
+        }
+    }
+
+    fn stueck(&mut self, g: &mut Graph, off: usize, s0: i64, len: usize, eingang: &[&[f32]]) {
+        if self.n_stuecke < MAX_STUECKE {
+            self.stuecke[self.n_stuecke] = (off, s0, len);
+            self.n_stuecke += 1;
+        }
+        for k in g.kanaele[..g.n_spuren].iter_mut() {
+            if let Some(c) = k.alt_clips.as_deref() {
+                if !c.audio.is_empty() {
+                    let [l, r] = &mut k.xbuf;
+                    c.audio_rendern(&self.zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                }
+            }
+            if let Some(c) = k.clips.as_deref() {
+                if !c.audio.is_empty() {
+                    let [l, r] = &mut k.buf;
+                    c.audio_rendern(&self.zeit, s0, &mut l[off..off + len], &mut r[off..off + len]);
+                }
+                if !c.noten.is_empty() || !k.midi.aktiv.is_empty() {
+                    k.midi.noten(c, &self.zeit, s0, len, off);
+                }
+            }
+        }
+        let einzaehlen = self.einzaehlen_bis.map(|e| s0 < e).unwrap_or(false);
+        if self.opt.klick && (self.tw.klick_an || einzaehlen) {
+            let zz = 4.0 / self.tw.nenner as f64;
+            self.metronom.stueck(&self.zeit, s0, len, off, zz, self.tw.schlaege_pro_takt());
+        }
+        if self.aufnahme_an {
+            let a = s0.max(self.aufnahme_ab);
+            let e = s0 + len as i64;
+            if a < e {
+                if !self.aufnahme_laeuft {
+                    self.aufnahme_laeuft = true;
+                    self.einzaehlen_bis = None;
+                    let schlag = self.zeit.schlag(a);
+                    melden(&mut self.aus, VonKern::AufnahmeStart { schlag, frame: self.rec_frames });
+                }
+                if let Some(rd) = self.rec_daten.as_mut() {
+                    let k = self.opt.eingaenge;
+                    let von = off + (a - s0) as usize;
+                    let bis = off + len;
+                    let anzahl = (bis - von) * k;
+                    if k > 0 && rd.slots() >= anzahl {
+                        for i in von..bis {
+                            for kanal in 0..k {
+                                let x = eingang.get(kanal).and_then(|e| e.get(i)).copied().unwrap_or(0.0);
+                                let _ = rd.push(x);
+                            }
+                        }
+                        self.rec_frames += (bis - von) as u64;
+                    } else if k > 0 {
+                        self.anzeige.aufnahme_verloren.fetch_add(anzahl as u64, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    }
+
+    fn midi_eingang(&mut self, g: &mut Graph, n: usize, midi: &[MidiEin]) {
+        for e in midi {
+            let st = e.daten[0];
+            if !(0x80..0xF0).contains(&st) {
+                continue;
+            }
+            let kanal = (st & 0x0F) as u32;
+            let off = (e.offset as usize).min(n.saturating_sub(1)) as u32;
+            for k in g.kanaele[..g.n_spuren].iter_mut() {
+                if k.art == KanalArt::Midi && k.steuer.scharf.load(Ordering::Relaxed) {
+                    let f = k.steuer.midi_kanal.load(Ordering::Relaxed);
+                    if f == 0 || f == kanal + 1 {
+                        let _ = schieben(&mut k.midi.ev, midi_ev(off, st, e.daten[1], e.daten[2]));
+                    }
+                }
+            }
+            if self.aufnahme_an {
+                for &(o, s0, len) in &self.stuecke[..self.n_stuecke] {
+                    let o = o as u32;
+                    if off >= o && off < o + len as u32 {
+                        let s = s0 + (off - o) as i64;
+                        if s >= self.aufnahme_ab {
+                            let schlag = self.zeit.schlag(s);
+                            melden(&mut self.aus, VonKern::MidiEin { schlag, daten: e.daten });
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Kanal nach seiner Kette prüfen: NaN, Inf oder Unsinn (über +60 dBFS) schaltet ihn stumm,
+    /// damit nichts in Busse und Hall-Fahnen läuft, und löst den Ausgangsschutz aus.
+    fn kanal_pruefen(&mut self, g: &mut Graph, i: usize, n: usize) {
+        let generation = g.generation;
+        let k = &mut g.kanaele[i];
+        if k.defekt {
+            return;
+        }
+        if let Some((art, wert)) = pruefen(&k.buf[0][..n], &k.buf[1][..n], KANAL_GRENZE) {
+            k.defekt = true;
+            k.buf[0][..n].fill(0.0);
+            k.buf[1][..n].fill(0.0);
+            if !self.schutz {
+                let m = SchutzMeldung { generation, kanal: i, geraet: None, art, wert };
+                melden(&mut self.aus, VonKern::Schutz(m));
+            }
+            self.schutz_ausloesen();
+        }
+    }
+
+    /// Nur für Tests: Graph des Kerns.
+    #[cfg(test)]
+    pub(crate) fn graph_mut(&mut self) -> Option<&mut Graph> {
+        self.graph.as_deref_mut()
+    }
+
+    fn schutz_ausloesen(&mut self) {
+        self.schutz = true;
+        self.anzeige.schutz.store(true, Ordering::Release);
+        self.einblend = 0.0;
+    }
+
+    /// Geräte-Ketten der Kanäle in `bereich`: Stufe für Stufe alle anstoßen, dann einsammeln.
+    fn ketten(&mut self, g: &mut Graph, bereich: Range<usize>, n: usize, tr: &Transport, frist_ende: Option<u64>) {
+        let stufen = g.kanaele[bereich.clone()].iter().map(|k| k.geraete.len()).max().unwrap_or(0);
+        let generation = g.generation;
+        for stufe in 0..stufen {
+            for i in bereich.clone() {
+                let k = &mut g.kanaele[i];
+                if k.defekt || stufe >= k.geraete.len() {
+                    continue;
+                }
+                let d = &mut k.geraete[stufe];
+                d.anfrage = None;
+                let GeraetArt::Extern(pl) = &d.art else { continue };
+                let t = jetzt_ns();
+                if frist_ende.map(|f| t >= f).unwrap_or(false) {
+                    continue;
+                }
+                g.ev.clear();
+                for e in &d.parameter {
+                    let _ = schieben(&mut g.ev, *e);
+                }
+                if d.instrument {
+                    for e in &k.midi.ev {
+                        let _ = schieben(&mut g.ev, *e);
+                    }
+                }
+                d.anfrage = pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], &g.ev, tr, n);
+                if d.anfrage.is_some() {
+                    d.parameter.clear();
+                    d.gesendet = t;
+                }
+            }
+            for i in bereich.clone() {
+                let k = &mut g.kanaele[i];
+                if k.defekt || stufe >= k.geraete.len() {
+                    continue;
+                }
+                let d = &mut k.geraete[stufe];
+                let ok = match (d.anfrage.take(), &d.art) {
+                    (Some(a), GeraetArt::Extern(pl)) => {
+                        let frist = match (self.opt.frist, frist_ende) {
+                            (Frist::Fest(f), _) => f,
+                            (_, Some(fe)) => fe.saturating_sub(d.gesendet),
+                            _ => 0,
+                        };
+                        let [l, r] = &mut k.buf;
+                        pl.abholen(a, [&mut l[..n], &mut r[..n]], frist)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    if d.instrument {
+                        k.buf[0][..n].fill(0.0);
+                        k.buf[1][..n].fill(0.0);
+                    }
+                    continue;
+                }
+                if let Some((art, wert)) = pruefen(&k.buf[0][..n], &k.buf[1][..n], KANAL_GRENZE) {
+                    k.defekt = true;
+                    k.buf[0][..n].fill(0.0);
+                    k.buf[1][..n].fill(0.0);
+                    if !self.schutz {
+                        let m = SchutzMeldung { generation, kanal: i, geraet: Some(stufe), art, wert };
+                        melden(&mut self.aus, VonKern::Schutz(m));
+                    }
+                    self.schutz_ausloesen();
+                }
+            }
+        }
+    }
+
+    fn ausgang(&mut self, g: &mut Graph, n: usize, aus_l: &mut [f32], aus_r: &mut [f32]) {
+        let m = &g.kanaele[g.master];
+        if let Some(p) = self.lautheit.as_mut()
+            && p.slots() >= 2 * n {
+                for i in 0..n {
+                    let _ = p.push(m.buf[0][i]);
+                    let _ = p.push(m.buf[1][i]);
+                }
+            }
+        aus_l[..n].copy_from_slice(&m.buf[0][..n]);
+        aus_r[..n].copy_from_slice(&m.buf[1][..n]);
+        if self.opt.klick {
+            self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
+        }
+        if let Some((art, wert)) = pruefen(&aus_l[..n], &aus_r[..n], SCHUTZ_GRENZE) {
+            if !self.schutz {
+                let m = SchutzMeldung { generation: g.generation, kanal: g.master, geraet: None, art, wert };
+                melden(&mut self.aus, VonKern::Schutz(m));
+            }
+            self.schutz_ausloesen();
+        }
+        if self.schutz {
+            aus_l[..n].fill(0.0);
+            aus_r[..n].fill(0.0);
+            return;
+        }
+        if self.einblend >= 1.0 && self.ausgang_faktor == 1.0 {
+            return;
+        }
+        for i in 0..n {
+            let f = self.ausgang_faktor * self.einblend;
+            aus_l[i] *= f;
+            aus_r[i] *= f;
+            if self.einblend < 1.0 {
+                self.einblend = (self.einblend + self.einblend_schritt).min(1.0);
+            }
+        }
+    }
+
+    fn anzeige_setzen(&mut self, n: usize, t0: u64) {
+        let a = &self.anzeige;
+        a.position.setzen(self.zeit.schlag(self.pos));
+        a.spielt.store(self.spielt, Ordering::Relaxed);
+        a.nimmt_auf.store(self.aufnahme_an, Ordering::Relaxed);
+        a.puffer.store(n as u32, Ordering::Relaxed);
+        a.bloecke.fetch_add(1, Ordering::Relaxed);
+        let dauer = n as f64 / self.sr * 1e9;
+        if dauer > 0.0 {
+            let cpu = ((jetzt_ns() - t0) as f64 / dauer * 100.0) as f32;
+            if cpu > a.cpu.lesen() {
+                a.cpu.setzen(cpu);
+            }
+        }
+    }
+}
+
+/// Fader, Pan, Sends und Hauptausgang eines Kanals; schreibt in Busse/Master mit größerem Index.
+fn mischen(g: &mut Graph, i: usize, n: usize) {
+    let (links, rechts) = g.kanaele.split_at_mut(i + 1);
+    let k = &mut links[i];
+    if k.defekt {
+        k.buf[0][..n].fill(0.0);
+        k.buf[1][..n].fill(0.0);
+        k.glatt = [0.0; 2];
+        for s in k.sends.iter_mut() {
+            s.glatt = 0.0;
+        }
+        return;
+    }
+    let st = &k.steuer;
+    let fader = st.faktor.lesen();
+    let (pl, pr) = pan_faktoren(st.pan.lesen(), st.mono.load(Ordering::Relaxed));
+    let stumm = st.stumm_haupt.load(Ordering::Relaxed);
+    let ohne_rampe = g.ohne_rampe;
+    for s in k.sends.iter_mut() {
+        let ziel = if s.steuer.stumm.load(Ordering::Relaxed) {
+            0.0
+        } else {
+            s.steuer.faktor.lesen() * if s.vor_fader { 1.0 } else { fader }
+        };
+        if ohne_rampe {
+            s.glatt = ziel;
+        }
+        let z = &mut rechts[s.ziel - i - 1];
+        rampe_addieren(&k.buf[0][..n], &mut z.buf[0][..n], s.glatt, ziel);
+        rampe_addieren(&k.buf[1][..n], &mut z.buf[1][..n], s.glatt, ziel);
+        s.glatt = ziel;
+    }
+    let ziel = if stumm { [0.0, 0.0] } else { [fader * pl, fader * pr] };
+    if ohne_rampe {
+        k.glatt = ziel;
+    }
+    rampe_anwenden(&mut k.buf[0][..n], k.glatt[0], ziel[0]);
+    rampe_anwenden(&mut k.buf[1][..n], k.glatt[1], ziel[1]);
+    k.glatt = ziel;
+    k.steuer.messen(&k.buf[0][..n], &k.buf[1][..n]);
+    if let Some(z) = k.ziel {
+        let z = &mut rechts[z - i - 1];
+        for c in 0..2 {
+            for (a, b) in z.buf[c][..n].iter_mut().zip(&k.buf[c][..n]) {
+                *a += *b;
+            }
+        }
+    }
+}

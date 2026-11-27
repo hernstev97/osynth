@@ -247,6 +247,9 @@ pub struct Spur {
     /// Aufnahmebereit („R“ im Spurkopf)
     #[serde(default)]
     pub aufnahme: bool,
+    /// Eingang mithören („I“ im Spurkopf, nur Audiospuren, wie in Logic)
+    #[serde(default)]
+    pub mithoeren: bool,
     #[serde(default)]
     pub eingang: Eingang,
     #[serde(default)]
@@ -274,6 +277,10 @@ pub struct Bus {
     pub farbe: Farbe,
     #[serde(default)]
     pub kanal: Kanal,
+    /// Return-Bus (Hall, Delay …): jeder Kanal bekommt automatisch einen Send-Regler dafür
+    /// (Stevens Entscheidung: Sends wie in Ableton, ein Regler je Return)
+    #[serde(default)]
+    pub ist_return: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -349,6 +356,9 @@ pub struct AudioClip {
     /// Loopen, wenn der Clip länger ist als das Sample
     #[serde(default)]
     pub wiederholen: bool,
+    /// Standard-Blende von 2 ms an den Clipkanten abschalten (eigene Blenden gehen immer vor)
+    #[serde(default)]
+    pub ohne_kantenblende: bool,
 }
 
 fn wahr() -> bool {
@@ -460,6 +470,7 @@ impl Projekt {
             farbe,
             kanal: Kanal::default(),
             aufnahme: false,
+            mithoeren: false,
             eingang: Eingang::Standard,
             clips: Vec::new(),
         });
@@ -472,6 +483,7 @@ impl Projekt {
             name: name.into(),
             farbe: 9,
             kanal: Kanal::default(),
+            ist_return: false,
         });
         self.busse.last_mut().expect("gerade angelegt")
     }
@@ -598,6 +610,7 @@ impl AudioClip {
             einblenden: 0.0,
             ausblenden: 0.0,
             wiederholen: false,
+            ohne_kantenblende: false,
         }
     }
 

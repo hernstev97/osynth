@@ -8,7 +8,7 @@ use crate::dnd::DndEreignis;
 use crate::export::ExportDialog;
 use crate::kopf::{Kopf, KopfDaten};
 use crate::leiste::{LISTE_B, Leiste};
-use crate::malen::{self, GrpArt, Icon, Segment};
+use crate::malen::{self, GrpArt, Segment};
 use crate::pianoroll::{Pianoroll, RollDaten};
 use crate::sitzung::Sitzung;
 use crate::tasten::{self, Taste};
@@ -17,7 +17,7 @@ use crate::verlauf::Verlauf;
 use crate::wellenform::Wellenformen;
 use crate::zustand::{Auswahl, UntenReiter};
 use eframe::egui::{self, Align2, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use osynth_engine::{Befehl, Engine, Ereignis, Konfig, Schutz, Status};
+use osynth_engine::{Befehl, Engine, Ereignis, Konfig, PluginZustand, Schutz, Status};
 use osynth_modell::{AudioClip, ClipInhalt, MidiClip, Projekt, SpurArt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -84,6 +84,10 @@ pub struct App {
     messen: Option<(Instant, u32, f32)>,
     /// Vorschau-Ansicht (nur Demo): Ausgangsschutz ausgelöst zeigen
     vorschau_schutz: bool,
+    /// Sichern wartet auf Plugin-Zustände: (Name, noch offene Plugin-IDs, seit)
+    sichern_wartet: Option<(Option<String>, Vec<String>, Instant)>,
+    /// zuletzt an die Engine gemeldete ausgewählte Spur
+    gemeldete_spur: Option<Option<String>>,
 }
 
 fn konfig_ordner() -> PathBuf {
@@ -162,9 +166,15 @@ impl App {
         };
         // Demo: Ohren schützen – nicht verbinden, leise
         let konfig = if demo { Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() } } else { Konfig::default() };
-        let (engine, engine_fehler) = match Engine::starten(konfig.clone(), sitzung.sample_quelle()) {
-            Ok(e) => (Some(e), None),
-            Err(e) => (None, Some(e)),
+        // Demo und Vorschauen nie hörbar: ohne Audio-Gerät. Sonst JACK; geht das nicht,
+        // läuft das Programm ohne Ton weiter (und meldet es).
+        let (engine, engine_fehler) = if demo {
+            (Some(Engine::ohne_audio(konfig.clone(), sitzung.sample_quelle())), None)
+        } else {
+            match Engine::starten(konfig.clone(), sitzung.sample_quelle()) {
+                Ok(e) => (Some(e), None),
+                Err(e) => (Some(Engine::ohne_audio(konfig.clone(), sitzung.sample_quelle())), Some(e)),
+            }
         };
         // Drag & Drop unter Wayland
         use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -221,6 +231,8 @@ impl App {
             demo,
             messen: std::env::var_os("OSYNTH_FPS").map(|_| (Instant::now(), 0, 0.0)),
             vorschau_schutz: false,
+            sichern_wartet: None,
+            gemeldete_spur: None,
         };
         let mut app = app;
         app.vorschau(vorschau.as_deref());
@@ -314,7 +326,11 @@ impl App {
                     if let Err(e) = self.sitzung.zustand_ablegen(&plugin_id, &zustand) {
                         self.melden(format!("Plugin-Zustand: {e}"), true);
                     }
+                    if let Some((_, offen, _)) = &mut self.sichern_wartet {
+                        offen.retain(|id| id != &plugin_id);
+                    }
                 }
+                Ereignis::PluginFensterGeschlossen { .. } => {}
                 Ereignis::SchutzAusgeloest { grund } => {
                     self.schutz_zaehler += 1;
                     self.melden(format!("Ausgangsschutz: {grund}"), true);
@@ -380,7 +396,7 @@ impl App {
         };
         // ungesicherte Änderungen als Version behalten, nichts geht verloren
         if !self.demo && self.sitzung.ungespeichert() {
-            match self.sitzung.speichern(None) {
+            match self.sitzung.speichern(Some("Automatisch vor Projektwechsel")) {
                 Ok(Some(n)) => self.melden(format!("Änderungen in „{}“ als v{n} gesichert", self.sitzung.projekt.titel), false),
                 Ok(None) => {}
                 Err(e) => return self.melden(format!("Nicht gewechselt, Sichern fehlgeschlagen: {e}"), true),
@@ -394,9 +410,11 @@ impl App {
         self.roll = Pianoroll::default();
         self.audio = AudioEditor::default();
         self.demo = false;
-        // Engine mit der Sample-Quelle des neuen Projekts
-        self.engine = None;
-        self.engine_starten();
+        // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
+        match &self.engine {
+            Some(e) => e.samples_setzen(self.sitzung.sample_quelle()),
+            None => self.engine_starten(),
+        }
         if let Some(o) = ordner {
             self.zuletzt.retain(|z| z != &o);
             self.zuletzt.insert(0, o);
@@ -406,15 +424,52 @@ impl App {
     }
 
     fn engine_starten(&mut self) {
+        if self.demo {
+            return;
+        }
         match Engine::starten(self.konfig.clone(), self.sitzung.sample_quelle()) {
             Ok(e) => {
+                // alte (stumme) Engine erst freigeben, wenn die neue läuft
                 self.engine = Some(e);
                 self.engine_fehler = None;
+                self.melden("Audio verbunden", false);
             }
             Err(e) => {
                 self.engine_fehler = Some(e.clone());
+                if self.engine.is_none() {
+                    self.engine = Some(Engine::ohne_audio(self.konfig.clone(), self.sitzung.sample_quelle()));
+                }
                 self.melden(format!("Audio-Engine startet nicht, weiter ohne Ton: {e}"), true);
             }
+        }
+    }
+
+    /// Sichern: erst die Plugin-Zustände holen (`PluginZustaendeHolen`), dann eine Version
+    /// anlegen, sobald alle laufenden Plugins geantwortet haben (höchstens 2 s warten).
+    fn sichern_anstossen(&mut self, name: Option<String>) {
+        let laufend: Vec<String> = self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect();
+        if laufend.is_empty() || self.engine.is_none() {
+            return self.sichern_jetzt(name);
+        }
+        self.befehl(Befehl::PluginZustaendeHolen);
+        self.sichern_wartet = Some((name, laufend, Instant::now()));
+    }
+
+    fn sichern_pruefen(&mut self) {
+        let fertig = match &self.sichern_wartet {
+            Some((_, offen, seit)) => offen.is_empty() || seit.elapsed() > Duration::from_secs(2),
+            None => false,
+        };
+        if fertig && let Some((name, _, _)) = self.sichern_wartet.take() {
+            self.sichern_jetzt(name);
+        }
+    }
+
+    fn sichern_jetzt(&mut self, name: Option<String>) {
+        match self.sitzung.speichern(name.as_deref()) {
+            Ok(Some(n)) => self.melden(format!("v{n} gesichert"), false),
+            Ok(None) => self.melden("Nichts geändert seit der letzten Version", false),
+            Err(e) => self.melden(format!("Sichern fehlgeschlagen: {e}"), true),
         }
     }
 
@@ -515,11 +570,7 @@ impl App {
     fn aktion(&mut self, a: Aktion, ctx: &egui::Context) {
         match a {
             Aktion::Engine(b) => self.befehl(b),
-            Aktion::Sichern(name) => match self.sitzung.speichern(name.as_deref()) {
-                Ok(Some(n)) => self.melden(format!("v{n} gesichert"), false),
-                Ok(None) => self.melden("Nichts geändert seit der letzten Version", false),
-                Err(e) => self.melden(format!("Sichern fehlgeschlagen: {e}"), true),
-            },
+            Aktion::Sichern(name) => self.sichern_anstossen(name),
             Aktion::VersionWiederherstellen(n) => {
                 if self.sitzung.ungespeichert()
                     && let Err(e) = self.sitzung.speichern(None)
@@ -710,24 +761,19 @@ impl App {
         let projekt = &mut self.sitzung.projekt;
         match self.reiter {
             UntenReiter::Mixer => {
-                let n = projekt.spuren.len();
-                let busse = projekt.busse.len();
-                let t = format!("{n} {} · {busse} {} · Master", if n == 1 { "Kanal" } else { "Kanäle" }, if busse == 1 { "Bus" } else { "Busse" });
-                p.text(pos2(info_x, cy), Align2::LEFT_CENTER, t, theme::schrift(13.0), theme::T_2);
-                let seg = Segment { icon: Some(Icon::Plus), text: Some("Bus".into()), tipp: Some("Bus hinzufügen".into()), ..Default::default() };
-                let b_ = malen::grp_breite(&p, GrpArt::Klein, std::slice::from_ref(&seg));
-                let (rs, _) = malen::grp(ui, Id::unique("unten-bus"), pos2(kopf.max.x - 10.0 - b_, cy), GrpArt::Klein, &[seg]);
-                if rs[0].clicked() {
-                    let n = projekt.busse.len() + 1;
-                    projekt.bus_hinzufuegen(&format!("Bus {n}"));
+                // Inhalt der Kopfzeile kommt von C2
+                p.text(pos2(info_x, cy), Align2::LEFT_CENTER, crate::mixer::kopf_info(projekt), theme::schrift(13.0), theme::T_2);
+                let rechts = Rect::from_min_max(pos2(info_x, kopf.min.y), pos2(kopf.max.x - 10.0, kopf.max.y));
+                let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(rechts).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                if let Some(bus) = crate::mixer::kopf_rechts(&mut kind, projekt) {
+                    self.auswahl.bus = Some(bus);
                 }
             }
             UntenReiter::Geraete => {
-                if let Some(s) = self.auswahl.spur.as_deref().and_then(|id| projekt.spur(id)) {
-                    let nb = malen::textbreite(&p, &s.name, theme::schrift_semibold(13.0));
-                    p.text(pos2(info_x, cy), Align2::LEFT_CENTER, &s.name, theme::schrift_semibold(13.0), theme::T_HI);
-                    let n = s.kanal.geraete.len();
-                    p.text(pos2(info_x + nb, cy), Align2::LEFT_CENTER, format!(" · {n} {}", if n == 1 { "Gerät" } else { "Geräte" }), theme::schrift(13.0), theme::T_2);
+                if let Some((name, rest)) = crate::geraete::kopf_info(projekt, &self.auswahl) {
+                    let nb = malen::textbreite(&p, &name, theme::schrift_semibold(13.0));
+                    p.text(pos2(info_x, cy), Align2::LEFT_CENTER, &name, theme::schrift_semibold(13.0), theme::T_HI);
+                    p.text(pos2(info_x + nb, cy), Align2::LEFT_CENTER, format!(" · {rest}"), theme::schrift(13.0), theme::T_2);
                 }
             }
             UntenReiter::Editor => {
@@ -917,6 +963,12 @@ impl eframe::App for App {
             self.aktion(a, &ctx);
         }
 
+        self.sichern_pruefen();
+        // Live-MIDI spielt auf der ausgewählten Spur (Stevens Entscheidung 8)
+        if self.gemeldete_spur.as_ref() != Some(&self.auswahl.spur) {
+            self.gemeldete_spur = Some(self.auswahl.spur.clone());
+            self.befehl(Befehl::SpurAusgewaehlt { spur_id: self.auswahl.spur.clone() });
+        }
         // Engine abgleichen, Undo festhalten
         if let Some(e) = &self.engine {
             e.projekt(&self.sitzung.projekt);

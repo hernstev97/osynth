@@ -1,43 +1,761 @@
-//! PLATZHALTER (C1) – wird durch Paket C2/D ersetzt
+//! Reiter „Mixer“ (Version F, `.mixer`): Kanalzüge aller Spuren, dann Busse, dann Master;
+//! rechts die Felder „Lautheit“ und „Ausgangsschutz“.
 //!
-//! Inhalt des Reiters „Mixer“: nur Kanalnamen und Fader-Stellung, damit der Rahmen
-//! vollständig aussieht.
-use crate::{malen, theme, zustand::Auswahl};
-use eframe::egui::{self, Align2, CornerRadius, Sense, pos2, vec2};
-use osynth_modell::Projekt;
+//! Kanalzug von oben nach unten (Maße aus F): 4 Insert-Slots, 2 Sends, Ausgang, Pan,
+//! Fader-/Spitzenwert, Fader mit Skala und Pegel, M/S, Name in Spurfarbe.
+//!
+//! Bedienung (was F nicht zeigt, ist Logic nachgebaut und hier gesammelt änderbar):
+//! * Insert: Klick öffnet das Plugin-Fenster; beim Überfahren erscheint links der
+//!   Umgehen-Knopf; Rechtsklick: Fenster, Umgehen, Entfernen. Leerer Slot: Klick öffnet das
+//!   Plugin-Suchmenü. Plugins (`PluginInfo`) lassen sich auf Slots ziehen.
+//! * Send: Regler = Pegel; leerer Send: Klick wählt den Ziel-Bus; Rechtsklick: Ziel,
+//!   vor/nach Fader, Aus, Entfernen. Vor-Fader-Sends haben einen bernsteinfarbenen Bogen.
+//! * Ausgang: Klick öffnet die Auswahl (Master, Busse, neuer Bus). Schleifen sind gesperrt.
+//! * Name: Klick wählt aus, Doppelklick benennt um, Rechtsklick: Farbe, Umbenennen.
+//! * Spitzenwert (rechts neben dem Faderwert): Klick setzt ihn zurück.
+use crate::geraete;
+use crate::lautheit;
+use crate::theme;
+use crate::widgets::{self, ReglerStil, Schalter};
+use crate::zustand::Auswahl;
+use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
+use osynth_engine::{Engine, Status};
+use osynth_modell::{Ausgang, Bus, Kanal, Projekt, Send};
+use std::collections::{HashMap, HashSet};
 
-pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, _status: &osynth_engine::Status, _engine: &osynth_engine::Engine, auswahl: &mut Auswahl) {
-    let rect = ui.max_rect();
-    let p = ui.painter().with_clip_rect(rect);
-    let mut x = rect.min.x;
-    let kanaele: Vec<(String, String, u8, f64, bool)> = projekt
-        .spuren
-        .iter()
-        .map(|s| (s.id.clone(), s.name.clone(), s.farbe, s.kanal.lautstaerke_db, auswahl.spur.as_deref() == Some(s.id.as_str())))
-        .chain(projekt.busse.iter().map(|b| (b.id.clone(), b.name.clone(), b.farbe, b.kanal.lautstaerke_db, false)))
-        .chain(std::iter::once(("master".into(), "Master".into(), 10, projekt.master.lautstaerke_db, false)))
-        .collect();
-    for (id, name, farbe, db, gewaehlt) in kanaele {
-        let r = egui::Rect::from_min_size(pos2(x, rect.min.y), vec2(theme::KANAL_B, rect.height()));
-        if gewaehlt {
-            p.rect_filled(r, 0.0, egui::Color32::from_rgb(0x2b, 0x2b, 0x2e));
+/// Welcher Kanal gemeint ist.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum KanalId {
+    Spur(String),
+    Bus(String),
+    Master,
+}
+
+impl KanalId {
+    /// ID wie in `Status.pegel` („master“ für den Master)
+    pub fn pegel_id(&self) -> &str {
+        match self {
+            KanalId::Spur(id) | KanalId::Bus(id) => id,
+            KanalId::Master => "master",
         }
-        malen::vstrich(&p, r.max.x - 1.0, r.min.y, r.max.y, theme::LINE);
-        let name_r = egui::Rect::from_min_max(pos2(r.min.x, r.max.y - 26.0), pos2(r.max.x - 1.0, r.max.y));
-        p.rect_filled(name_r, 0.0, malen::schattieren(theme::spurfarbe(farbe), -0.3));
-        p.text(name_r.center(), Align2::CENTER_CENTER, &name, theme::schrift_semibold(11.5), egui::Color32::WHITE);
-        let fy0 = r.min.y + 60.0;
-        let fy1 = r.max.y - 40.0;
-        let tx = r.center().x;
-        p.rect_filled(egui::Rect::from_min_max(pos2(tx - 1.5, fy0), pos2(tx + 1.5, fy1)), CornerRadius::same(2), theme::WELL);
-        let pos = (((db + 60.0) / 66.0).max(0.0)).powf(1.8) as f32;
-        let cy = fy1 - (fy1 - fy0) * pos;
-        p.rect_filled(egui::Rect::from_center_size(pos2(tx, cy), vec2(26.0, 38.0)), CornerRadius::same(3), theme::FADER_CAP);
-        p.text(pos2(tx, r.min.y + 30.0), Align2::CENTER_CENTER, theme::db(db), theme::schrift(11.0), theme::T_2);
-        if ui.interact(r, ui.scope_id().with(("kanal", &id)), Sense::click()).clicked() && projekt.spur(&id).is_some() {
-            auswahl.spur = Some(id.clone());
-        }
-        x += theme::KANAL_B;
     }
-    p.text(pos2(x + 20.0, rect.min.y + 24.0), Align2::LEFT_CENTER, "Mixer (Platzhalter, Paket C2)", theme::schrift(12.0), theme::T_3);
+
+    /// Aus der gemeinsamen Auswahl: Spur, sonst Bus (`"master"` = Master).
+    pub fn aus_auswahl(a: &Auswahl) -> Option<KanalId> {
+        if let Some(s) = &a.spur {
+            return Some(KanalId::Spur(s.clone()));
+        }
+        match a.bus.as_deref() {
+            Some("master") => Some(KanalId::Master),
+            Some(b) => Some(KanalId::Bus(b.to_string())),
+            None => None,
+        }
+    }
+
+    /// In die gemeinsame Auswahl schreiben (Spur und Bus schließen sich aus).
+    pub fn auswaehlen(&self, a: &mut Auswahl) {
+        match self {
+            KanalId::Spur(id) => {
+                a.spur = Some(id.clone());
+                a.bus = None;
+            }
+            KanalId::Bus(id) => {
+                a.spur = None;
+                a.bus = Some(id.clone());
+            }
+            KanalId::Master => {
+                a.spur = None;
+                a.bus = Some("master".into());
+            }
+        }
+    }
+
+    pub fn ist_ausgewaehlt(&self, a: &Auswahl) -> bool {
+        match self {
+            KanalId::Spur(id) => a.spur.as_deref() == Some(id.as_str()),
+            KanalId::Bus(id) => a.spur.is_none() && a.bus.as_deref() == Some(id.as_str()),
+            KanalId::Master => a.spur.is_none() && a.bus.as_deref() == Some("master"),
+        }
+    }
+}
+
+pub fn kanal<'a>(p: &'a Projekt, k: &KanalId) -> Option<&'a Kanal> {
+    match k {
+        KanalId::Spur(id) => p.spur(id).map(|s| &s.kanal),
+        KanalId::Bus(id) => p.bus(id).map(|b| &b.kanal),
+        KanalId::Master => Some(&p.master),
+    }
+}
+
+pub fn kanal_mut<'a>(p: &'a mut Projekt, k: &KanalId) -> Option<&'a mut Kanal> {
+    match k {
+        KanalId::Spur(id) => p.spur_mut(id).map(|s| &mut s.kanal),
+        KanalId::Bus(id) => p.busse.iter_mut().find(|b| &b.id == id).map(|b| &mut b.kanal),
+        KanalId::Master => Some(&mut p.master),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routing: Busse, Schleifen
+// ---------------------------------------------------------------------------
+
+/// Kanten zwischen Bussen (Ausgang und Sends): Bus-ID → Ziel-Bus-IDs.
+pub fn bus_kanten(p: &Projekt) -> HashMap<String, Vec<String>> {
+    p.busse
+        .iter()
+        .map(|b| {
+            let mut ziele: Vec<String> = b.kanal.sends.iter().map(|s| s.ziel.clone()).collect();
+            if let Ausgang::Bus(z) = &b.kanal.ausgang {
+                ziele.push(z.clone());
+            }
+            (b.id.clone(), ziele)
+        })
+        .collect()
+}
+
+/// Führt ein Weg von `von` nach `nach`?
+pub fn erreicht(kanten: &HashMap<String, Vec<String>>, von: &str, nach: &str) -> bool {
+    let mut offen = vec![von];
+    let mut gesehen = HashSet::new();
+    while let Some(b) = offen.pop() {
+        if b == nach {
+            return true;
+        }
+        if gesehen.insert(b)
+            && let Some(z) = kanten.get(b)
+        {
+            offen.extend(z.iter().map(String::as_str));
+        }
+    }
+    false
+}
+
+/// Darf Kanal `k` auf Bus `ziel` geleitet werden (Ausgang oder Send), ohne Schleife?
+pub fn ziel_erlaubt(kanten: &HashMap<String, Vec<String>>, k: &KanalId, ziel: &str) -> bool {
+    match k {
+        KanalId::Spur(_) => true,
+        KanalId::Master => false,
+        KanalId::Bus(id) => id != ziel && !erreicht(kanten, ziel, id),
+    }
+}
+
+/// Busse, die Ziel eines Sends sind („Returns“). Sie zeigen wie in F keine eigenen Sends.
+pub fn returns(p: &Projekt) -> HashSet<String> {
+    p.kanaele().flat_map(|(_, k)| k.sends.iter().map(|s| s.ziel.clone())).collect()
+}
+
+/// Neuen Bus anlegen („Bus 1“, „Bus 2“ …). Gibt die ID zurück.
+pub fn bus_anlegen(p: &mut Projekt) -> String {
+    let mut n = p.busse.len() + 1;
+    while p.busse.iter().any(|b| b.name == format!("Bus {n}")) {
+        n += 1;
+    }
+    p.bus_hinzufuegen(&format!("Bus {n}")).id.clone()
+}
+
+/// Inhalt des Ausgang-Menüs: Master und alle erlaubten Busse. Gibt `true` bei Änderung.
+/// `busse` sind (ID, Name).
+pub fn ausgang_menue(ui: &mut Ui, ausgang: &mut Ausgang, busse: &[Bus], erlaubt: &dyn Fn(&str) -> bool) -> bool {
+    let liste: Vec<(&str, &str)> = busse.iter().map(|b| (b.id.as_str(), b.name.as_str())).collect();
+    ausgang_menue_liste(ui, ausgang, &liste, erlaubt)
+}
+
+fn ausgang_menue_liste(ui: &mut Ui, ausgang: &mut Ausgang, busse: &[(&str, &str)], erlaubt: &dyn Fn(&str) -> bool) -> bool {
+    let mut geaendert = false;
+    if ui.selectable_label(*ausgang == Ausgang::Master, "Master").clicked() {
+        *ausgang = Ausgang::Master;
+        geaendert = true;
+        ui.close();
+    }
+    if !busse.is_empty() {
+        ui.separator();
+    }
+    for (id, name) in busse {
+        let an = matches!(ausgang, Ausgang::Bus(b) if b == id);
+        let ok = erlaubt(id);
+        let r = ui.add_enabled(ok, egui::Button::selectable(an, *name));
+        let r = if ok { r } else { r.on_disabled_hover_text("Würde eine Schleife bilden") };
+        if r.clicked() {
+            *ausgang = Ausgang::Bus(id.to_string());
+            geaendert = true;
+            ui.close();
+        }
+    }
+    geaendert
+}
+
+/// Text für die Kopfzeile des unteren Bereichs: „8 Kanäle · 4 Busse · Master“.
+pub fn kopf_info(p: &Projekt) -> String {
+    let k = p.spuren.len();
+    let b = p.busse.len();
+    format!(
+        "{k} {} · {b} {} · Master",
+        if k == 1 { "Kanal" } else { "Kanäle" },
+        if b == 1 { "Bus" } else { "Busse" }
+    )
+}
+
+/// Rechter Teil der Kopfzeile im Reiter Mixer (F: „+ Bus“). Für die Kopfzeile von C1.
+/// Gibt die ID des neuen Busses zurück, wenn einer angelegt wurde.
+pub fn kopf_rechts(ui: &mut Ui, projekt: &mut Projekt) -> Option<String> {
+    let teile = [widgets::GrpTeil::icon(widgets::Icon::Plus, "Bus")];
+    let (k, _) = widgets::gruppe(ui, Id::unique("mixer-bus-neu"), &teile, true);
+    k.map(|_| bus_anlegen(projekt))
+}
+
+// ---------------------------------------------------------------------------
+// Mixer
+// ---------------------------------------------------------------------------
+
+/// Kanalzugbreite (F: 104, Master 118)
+const ZUG_B: f32 = theme::KANAL_B;
+const MASTER_B: f32 = 118.0;
+/// Felder rechts (Lautheit, Ausgangsschutz): je flex 1, höchstens 330
+const FELD_MAX_B: f32 = 330.0;
+const FELD_MIN_B: f32 = 250.0;
+
+/// Was beim Zeichnen eines Kanalzugs passiert ist und das ganze Projekt betrifft.
+enum Aktion {
+    Auswahl(KanalId),
+    NeuerBusAlsAusgang(KanalId),
+    NeuerBusAlsSend(KanalId),
+}
+
+/// Was alle Kanalzüge eines Bildes teilen.
+struct Umfeld<'a> {
+    busse: &'a [(String, String)],
+    kanten: &'a HashMap<String, Vec<String>>,
+    returns: &'a HashSet<String>,
+    status: &'a Status,
+    engine: &'a Engine,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ZugArt {
+    Spur,
+    Bus,
+    Master,
+}
+
+pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: &Engine, auswahl: &mut Auswahl) {
+    let gesamt = ui.available_rect_before_wrap();
+    let hinter = ui.allocate_rect(gesamt, Sense::click());
+    ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
+    hinter.context_menu(|ui| {
+        if ui.button("Bus hinzufügen").clicked() {
+            bus_anlegen(projekt);
+            ui.close();
+        }
+    });
+
+    let n = projekt.spuren.len() + projekt.busse.len();
+    let zuege_b = n as f32 * ZUG_B;
+    // rechts mindestens zwei schmale Felder; reicht der Platz, so breit wie in F
+    let felder_min = 2.0 * FELD_MIN_B + 6.0 + 16.0;
+    let scroll_b = (gesamt.width() - MASTER_B - felder_min).max(ZUG_B).min(zuege_b);
+    let scroll_rect = Rect::from_min_size(gesamt.min, vec2(scroll_b, gesamt.height()));
+    let master_rect = Rect::from_min_size(pos2(scroll_rect.right(), gesamt.top()), vec2(MASTER_B, gesamt.height()));
+    let felder_rect = Rect::from_x_y_ranges(master_rect.right()..=gesamt.right(), gesamt.y_range());
+
+    let busse: Vec<(String, String)> = projekt.busse.iter().map(|b| (b.id.clone(), b.name.clone())).collect();
+    let kanten = bus_kanten(projekt);
+    let rets = returns(projekt);
+    let umfeld = Umfeld { busse: &busse, kanten: &kanten, returns: &rets, status, engine };
+    let mut aktionen: Vec<Aktion> = Vec::new();
+
+    // Mausrad senkrecht über den Kanalzügen scrollt waagerecht (wie in Logic)
+    if ui.rect_contains_pointer(scroll_rect) && zuege_b > scroll_b {
+        ui.ctx().input_mut(|i| {
+            if i.smooth_scroll_delta.x == 0.0 {
+                i.smooth_scroll_delta.x = i.smooth_scroll_delta.y;
+                i.smooth_scroll_delta.y = 0.0;
+            }
+        });
+    }
+
+    let mut zug_ui = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect));
+    egui::ScrollArea::horizontal()
+        .id_salt("osynth-mixer-zuege")
+        .auto_shrink([false, false])
+        .show(&mut zug_ui, |ui| {
+            let (inhalt, _) = ui.allocate_exact_size(vec2(zuege_b, scroll_rect.height()), Sense::hover());
+            let sicht = ui.clip_rect();
+            let mut x = inhalt.left();
+            for spur in projekt.spuren.iter_mut() {
+                let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
+                x += ZUG_B;
+                if !r.intersects(sicht) {
+                    continue;
+                }
+                let k = KanalId::Spur(spur.id.clone());
+                let sel = k.ist_ausgewaehlt(auswahl);
+                kanalzug(ui, r, ZugArt::Spur, k, &mut spur.kanal, &mut spur.name, &mut spur.farbe, sel, &umfeld, &mut aktionen);
+            }
+            for bus in projekt.busse.iter_mut() {
+                let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
+                x += ZUG_B;
+                if !r.intersects(sicht) {
+                    continue;
+                }
+                let k = KanalId::Bus(bus.id.clone());
+                let sel = k.ist_ausgewaehlt(auswahl);
+                kanalzug(ui, r, ZugArt::Bus, k, &mut bus.kanal, &mut bus.name, &mut bus.farbe, sel, &umfeld, &mut aktionen);
+            }
+        });
+
+    let mut master_name = "Master".to_string();
+    let mut master_farbe = 10u8;
+    let sel = KanalId::Master.ist_ausgewaehlt(auswahl);
+    kanalzug(
+        ui,
+        master_rect,
+        ZugArt::Master,
+        KanalId::Master,
+        &mut projekt.master,
+        &mut master_name,
+        &mut master_farbe,
+        sel,
+        &umfeld,
+        &mut aktionen,
+    );
+
+    // Felder rechts (F: .outp, Abstand 8, Lücke 6)
+    if felder_rect.width() > 2.0 * 120.0 {
+        let innen = felder_rect.shrink(8.0);
+        let b = ((innen.width() - 6.0) / 2.0).min(FELD_MAX_B);
+        let l = Rect::from_min_size(innen.min, vec2(b, innen.height()));
+        let s = Rect::from_min_size(pos2(l.right() + 6.0, innen.top()), vec2(b, innen.height()));
+        lautheit::lautheit(ui, l, status);
+        lautheit::ausgangsschutz(ui, s, status, engine);
+    }
+
+    for a in aktionen {
+        match a {
+            Aktion::Auswahl(k) => k.auswaehlen(auswahl),
+            Aktion::NeuerBusAlsAusgang(k) => {
+                let id = bus_anlegen(projekt);
+                if let Some(kanal) = kanal_mut(projekt, &k) {
+                    kanal.ausgang = Ausgang::Bus(id);
+                }
+            }
+            Aktion::NeuerBusAlsSend(k) => {
+                let id = bus_anlegen(projekt);
+                if let Some(kanal) = kanal_mut(projekt, &k) {
+                    kanal.sends.push(neuer_send(id));
+                }
+            }
+        }
+    }
+}
+
+/// Pegel eines neuen Sends (Logic-Vorgabe wäre 0 dB; hier vorsichtiger −12 dB).
+pub const SEND_START_DB: f64 = -12.0;
+
+fn neuer_send(ziel: String) -> Send {
+    Send { id: osynth_modell::neue_id("send"), ziel, pegel_db: SEND_START_DB, vor_fader: false, aus: false }
+}
+
+/// Kurzname für Send-Regler: erstes Wort des Busnamens („Hall Return“ → „Hall“).
+pub fn send_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kanalzug(
+    ui: &mut Ui,
+    rect: Rect,
+    art: ZugArt,
+    k: KanalId,
+    kanal: &mut Kanal,
+    name: &mut String,
+    farbe: &mut u8,
+    ausgewaehlt: bool,
+    u: &Umfeld,
+    aktionen: &mut Vec<Aktion>,
+) {
+    let id = Id::unique(("kanalzug", k.pegel_id()));
+    let ppp = ui.pixels_per_point();
+    let flaeche = ui.interact(rect, id, Sense::click());
+    if flaeche.clicked() {
+        aktionen.push(Aktion::Auswahl(k.clone()));
+    }
+    let p = ui.painter().clone();
+    let bg = match art {
+        _ if ausgewaehlt && art != ZugArt::Master => widgets::ZUG_AKTIV,
+        ZugArt::Spur => theme::PANEL,
+        ZugArt::Bus => widgets::ZUG_BUS,
+        ZugArt::Master => widgets::ZUG_MASTER,
+    };
+    p.rect_filled(rect, 0.0, bg);
+    let lb = widgets::linienbreite(ppp);
+    widgets::linie_v(&p, rect.right() - lb / 2.0, rect.top(), rect.bottom(), theme::LINE);
+
+    let l = rect.left() + 7.0;
+    let rr = rect.right() - lb - 7.0;
+    let breite = rr - l;
+    let zeile = |y: f32, h: f32| Rect::from_x_y_ranges(l..=rr, y..=y + h);
+    let mut y = rect.top() + 8.0;
+
+    // --- Inserts
+    for i in 0..4 {
+        insert_slot(ui, zeile(y, 19.0), id.with(("slot", i)), i, kanal, u, art);
+        y += 19.0 + 5.0;
+    }
+
+    // --- Sends (Master und Returns ohne, wie in F)
+    let sends_zeigen = art != ZugArt::Master && !(art == ZugArt::Bus && u.returns.contains(k.pegel_id()));
+    if sends_zeigen {
+        for j in 0..2 {
+            let cx = if j == 0 { l + 3.0 + 14.0 } else { rr - 3.0 - 14.0 };
+            send_regler(ui, pos2(cx, y + 1.0 + 14.0), id.with(("send", j)), j, &k, kanal, u, aktionen);
+        }
+    }
+    y += 42.0 + 5.0;
+
+    // --- Ausgang
+    let aus_rect = zeile(y, 19.0);
+    if art == ZugArt::Master {
+        p.rect_filled(aus_rect, 3.0, theme::CTL);
+        p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(11.0), theme::T_2);
+    } else {
+        let text = match &kanal.ausgang {
+            Ausgang::Master => "Master".to_string(),
+            Ausgang::Bus(b) => u.busse.iter().find(|(i, _)| i == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
+        };
+        let resp = widgets::auswahlfeld(ui, aus_rect, id.with("ausgang"), &text);
+        egui::Popup::menu(&resp).show(|ui| {
+            let liste: Vec<(&str, &str)> = u.busse.iter().map(|(i, n)| (i.as_str(), n.as_str())).collect();
+            ausgang_menue_liste(ui, &mut kanal.ausgang, &liste, &|z| ziel_erlaubt(u.kanten, &k, z));
+            ui.separator();
+            if ui.button("Neuer Bus").clicked() {
+                aktionen.push(Aktion::NeuerBusAlsAusgang(k.clone()));
+                ui.close();
+            }
+        });
+    }
+    y += 19.0 + 5.0;
+
+    // --- Pan
+    let mut v = widgets::pan_zu_regler(kanal.pan);
+    let pt = widgets::pan_text(kanal.pan);
+    let tb = widgets::textbreite(ui, &pt, theme::schrift(11.0));
+    let gruppe_b = 28.0 + 6.0 + tb;
+    let gx = (rect.center().x - gruppe_b / 2.0).round();
+    let knopf_m = pos2(gx + 14.0, y + 14.0);
+    let pan_flaeche = Rect::from_x_y_ranges(l..=rr, y..=y + 28.0);
+    if widgets::regler(ui, pan_flaeche, knopf_m, id.with("pan"), &mut v, 0.5, &ReglerStil::mixer(true)).changed() {
+        kanal.pan = widgets::regler_zu_pan(v);
+    }
+    p.text(pos2(gx + 34.0, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(11.0), theme::T_2);
+    y += 28.0 + 5.0;
+
+    // --- Faderwert | Spitzenwert
+    let pegel = widgets::pegel_lesen(ui.ctx(), u.status, k.pegel_id());
+    let hb = (breite - 3.0) / 2.0;
+    let wert_r = Rect::from_min_size(pos2(l, y), vec2(hb, 18.0));
+    let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, 18.0));
+    p.rect_filled(wert_r, 3.0, theme::WELL);
+    p.rect_filled(spitze_r, 3.0, theme::WELL);
+    p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(kanal.lautstaerke_db), theme::schrift(11.0), theme::T);
+    let max = pegel.max_db as f64;
+    let spitze_farbe = if max > 0.0 { theme::RED } else { theme::T_3 };
+    p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(11.0), spitze_farbe);
+    if ui.interact(spitze_r, id.with("spitze"), Sense::click()).clicked() {
+        widgets::pegel_max_zuruecksetzen(ui.ctx(), k.pegel_id());
+    }
+    y += 18.0 + 5.0;
+
+    // --- Fader-Zone bis über M/S und Namen
+    let name_h = 26.0;
+    let ms_h = 19.0;
+    let fz_unten = rect.bottom() - name_h - 5.0 - ms_h - 5.0;
+    if fz_unten > y + 40.0 {
+        let fz = Rect::from_x_y_ranges(l..=rr, y..=fz_unten);
+        widgets::fader_zone(ui, fz, id.with("fader"), &mut kanal.lautstaerke_db, ausgewaehlt, &pegel);
+    }
+
+    // --- M / S
+    let ms_y = rect.bottom() - name_h - 5.0 - ms_h;
+    let m_r = Rect::from_min_size(pos2(l, ms_y), vec2(hb, ms_h));
+    let s_r = Rect::from_min_size(pos2(l + hb + 3.0, ms_y), vec2(hb, ms_h));
+    if widgets::schalter(ui, m_r, id.with("m"), Schalter::Stumm, kanal.stumm).clicked() {
+        kanal.stumm = !kanal.stumm;
+    }
+    if widgets::schalter(ui, s_r, id.with("s"), Schalter::Solo, kanal.solo).clicked() {
+        kanal.solo = !kanal.solo;
+    }
+
+    // --- Name in Spurfarbe
+    let name_r = Rect::from_x_y_ranges(rect.left()..=rect.right() - lb, (rect.bottom() - name_h)..=rect.bottom());
+    let name_bg = match art {
+        ZugArt::Spur => widgets::schattieren(theme::spurfarbe(*farbe), -0.3),
+        ZugArt::Bus => widgets::schattieren(theme::spurfarbe(*farbe), -0.35),
+        ZugArt::Master => widgets::NAME_MASTER,
+    };
+    p.rect_filled(name_r, 0.0, name_bg);
+    let name_id = id.with("name");
+    let bearbeitet = art != ZugArt::Master && widgets::umbenennen_feld(ui, name_r, name_id, name, theme::schrift_semibold(11.5));
+    if !bearbeitet {
+        widgets::text_gekuerzt(&p, name_r.shrink2(vec2(5.0, 0.0)), Align2::CENTER_CENTER, name, theme::schrift_semibold(11.5), widgets::NAME_TEXT);
+    }
+    if art != ZugArt::Master {
+        let nr = ui.interact(name_r, name_id.with("klick"), Sense::click());
+        if nr.clicked() {
+            aktionen.push(Aktion::Auswahl(k.clone()));
+        }
+        if nr.double_clicked() {
+            widgets::umbenennen_starten(ui.ctx(), name_id, name);
+        }
+        nr.context_menu(|ui| {
+            ui.label(egui::RichText::new("Farbe").font(theme::schrift_semibold(12.0)).color(theme::T_2));
+            if let Some(f) = widgets::farbwahl(ui, *farbe) {
+                *farbe = f;
+                ui.close();
+            }
+            if ui.button("Umbenennen").clicked() {
+                widgets::umbenennen_starten(ui.ctx(), name_id, name);
+                ui.close();
+            }
+        });
+    } else if ui.interact(name_r, name_id.with("klick"), Sense::click()).clicked() {
+        aktionen.push(Aktion::Auswahl(k.clone()));
+    }
+}
+
+/// Ein Insert-Slot. Bei mehr als vier Geräten zeigt der vierte „+N weitere“.
+fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: &Umfeld, art: ZugArt) {
+    let anzahl = kanal.geraete.len();
+    let ueberlauf = anzahl > 4 && i == 3;
+    let resp = ui.interact(rect, id, Sense::click());
+    let p = ui.painter().clone();
+
+    // Plugin aus der Liste hierher gezogen?
+    let ablage = resp.dnd_hover_payload::<osynth_plugin_host::PluginInfo>().is_some();
+    if let Some(info) = resp.dnd_release_payload::<osynth_plugin_host::PluginInfo>() {
+        let ziel = i.min(anzahl);
+        geraete::plugin_einfuegen(kanal, &info, Some(ziel));
+    }
+
+    if ueberlauf {
+        p.rect_filled(rect, 3.0, if resp.hovered() { theme::CTL_HI } else { theme::CTL });
+        p.text(rect.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, format!("+{} weitere", anzahl - 3), theme::schrift(11.0), theme::T_2);
+        egui::Popup::menu(&resp).show(|ui| {
+            for pl in kanal.geraete.iter().skip(3) {
+                if ui.button(&pl.name).clicked() {
+                    geraete::fenster_oeffnen(u.engine, ui.ctx(), &pl.id);
+                    ui.close();
+                }
+            }
+        });
+        return;
+    }
+
+    if i < anzahl {
+        let pl = &kanal.geraete[i];
+        let zustand = geraete::plugin_zustand(u.status, &pl.id);
+        let inst = pl.instrument && i == 0;
+        let hover = resp.hovered();
+        let bg = match (inst, hover) {
+            (true, false) => theme::CTL_HI,
+            (true, true) => widgets::schattieren(theme::CTL_HI, 0.05),
+            (false, false) => theme::CTL,
+            (false, true) => theme::CTL_HI,
+        };
+        p.rect_filled(rect, 3.0, bg);
+        let text_farbe = if pl.umgangen {
+            theme::T_3
+        } else if inst {
+            theme::T_HI
+        } else {
+            theme::T
+        };
+        // Umgehen-Knopf links beim Überfahren (wie in Logic)
+        let knopf = Rect::from_min_size(rect.min, vec2(17.0, rect.height()));
+        let mut text_l = rect.left() + 7.0;
+        if hover || pl.umgangen {
+            let farbe = if pl.umgangen { theme::T_3 } else { theme::AMBER };
+            widgets::icon(&p, Rect::from_center_size(knopf.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)), widgets::Icon::Power, farbe);
+            text_l = rect.left() + 17.0;
+        }
+        let punkt = geraete::zustand_farbe(zustand);
+        let text_r = if punkt.is_some() { rect.right() - 12.0 } else { rect.right() - 5.0 };
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(text_l..=text_r, rect.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift(11.0), text_farbe);
+        if let Some(f) = punkt {
+            p.circle_filled(pos2(rect.right() - 7.0, rect.center().y), 2.5, f);
+        }
+        let resp = match zustand {
+            Some(z) => resp.on_hover_text(geraete::zustand_text(z)),
+            None => resp,
+        };
+        if resp.clicked() {
+            let ueber_knopf = resp.interact_pointer_pos().is_some_and(|q| knopf.contains(q));
+            if ueber_knopf {
+                kanal.geraete[i].umgangen = !kanal.geraete[i].umgangen;
+            } else {
+                geraete::fenster_oeffnen(u.engine, ui.ctx(), &kanal.geraete[i].id);
+            }
+        }
+        let mut entfernen = false;
+        resp.context_menu(|ui| {
+            if ui.button("Fenster öffnen").clicked() {
+                geraete::fenster_oeffnen(u.engine, ui.ctx(), &kanal.geraete[i].id);
+                ui.close();
+            }
+            let mut umg = kanal.geraete[i].umgangen;
+            if ui.checkbox(&mut umg, "Umgehen").changed() {
+                kanal.geraete[i].umgangen = umg;
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Entfernen").clicked() {
+                entfernen = true;
+                ui.close();
+            }
+        });
+        if entfernen {
+            kanal.geraete.remove(i);
+        }
+    } else {
+        let bg = if resp.hovered() { widgets::schattieren(theme::WELL, 0.03) } else { theme::WELL };
+        p.rect_filled(rect, 3.0, bg);
+        // Nur der erste leere Slot bietet Plugins an; Instrumente nur auf Spuren sinnvoll
+        if i == anzahl {
+            if resp.hovered() {
+                widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_3);
+            }
+            if let Some(info) = geraete::plugin_auswahl(&resp, art == ZugArt::Spur) {
+                geraete::plugin_einfuegen(kanal, &info, None);
+            }
+        }
+    }
+    if ablage {
+        p.rect_stroke(rect, 3.0, egui::Stroke::new(1.0, theme::AMBER), egui::StrokeKind::Inside);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_regler(ui: &mut Ui, mitte: egui::Pos2, id: Id, j: usize, k: &KanalId, kanal: &mut Kanal, u: &Umfeld, aktionen: &mut Vec<Aktion>) {
+    let p = ui.painter().clone();
+    let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(40.0, 42.0));
+    let label_pos = pos2(mitte.x, mitte.y + 14.0 + 7.0);
+    let mut stil = ReglerStil::mixer(false);
+    if j < kanal.sends.len() {
+        let send = &mut kanal.sends[j];
+        stil.gedimmt = send.aus;
+        if send.vor_fader {
+            stil.wert_farbe = theme::AMBER;
+        }
+        let mut v = widgets::db_zu_weg(send.pegel_db) as f64;
+        let standard = widgets::db_zu_weg(0.0) as f64;
+        let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, standard, &stil);
+        if resp.changed() {
+            send.pegel_db = widgets::db_runden(widgets::weg_zu_db(v as f32));
+        }
+        let ziel_name = u.busse.iter().find(|(i, _)| *i == send.ziel).map(|(_, n)| n.as_str()).unwrap_or("?");
+        p.text(label_pos, Align2::CENTER_CENTER, send_name(ziel_name), theme::schrift(10.0), theme::T_3);
+        let resp = resp.on_hover_text(format!("{} → {}{}", widgets::db_text(send.pegel_db), ziel_name, if send.vor_fader { " (vor Fader)" } else { "" }));
+        let mut entfernen = false;
+        resp.context_menu(|ui| {
+            ui.label(egui::RichText::new("Ziel").font(theme::schrift_semibold(12.0)).color(theme::T_2));
+            for (bid, bname) in u.busse {
+                let ok = ziel_erlaubt(u.kanten, k, bid);
+                if ui.add_enabled(ok, egui::Button::selectable(send.ziel == *bid, bname)).clicked() {
+                    send.ziel = bid.clone();
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.checkbox(&mut send.vor_fader, "Vor dem Fader");
+            ui.checkbox(&mut send.aus, "Aus");
+            ui.separator();
+            if ui.button("Send entfernen").clicked() {
+                entfernen = true;
+                ui.close();
+            }
+        });
+        if entfernen {
+            kanal.sends.remove(j);
+        }
+    } else {
+        // leerer Send: gedimmter Regler, Klick wählt das Ziel
+        let resp = ui.interact(flaeche, id, Sense::click());
+        stil.gedimmt = true;
+        widgets::regler_zeichnen(&p, mitte, 0.0, &stil);
+        let farbe = if resp.hovered() { theme::T_2 } else { theme::T_3 };
+        p.text(label_pos, Align2::CENTER_CENTER, "Send", theme::schrift(10.0), farbe);
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.label(egui::RichText::new("Send auf").font(theme::schrift_semibold(12.0)).color(theme::T_2));
+            for (bid, bname) in u.busse {
+                let ok = ziel_erlaubt(u.kanten, k, bid) && !kanal.sends.iter().any(|s| &s.ziel == bid);
+                if ui.add_enabled(ok, egui::Button::new(bname)).clicked() {
+                    kanal.sends.push(neuer_send(bid.clone()));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button("Neuer Bus").clicked() {
+                aktionen.push(Aktion::NeuerBusAlsSend(k.clone()));
+                ui.close();
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::SpurArt;
+
+    #[test]
+    fn schleifen_erkennen() {
+        let mut p = Projekt::neu("T", 120.0);
+        let a = p.bus_hinzufuegen("A").id.clone();
+        let b = p.bus_hinzufuegen("B").id.clone();
+        let c = p.bus_hinzufuegen("C").id.clone();
+        // A → B → C
+        p.busse[0].kanal.ausgang = Ausgang::Bus(b.clone());
+        p.busse[1].kanal.sends.push(neuer_send(c.clone()));
+        let kanten = bus_kanten(&p);
+        assert!(erreicht(&kanten, &a, &c));
+        assert!(!erreicht(&kanten, &c, &a));
+        // C darf nicht auf A oder B, A darf auf C, niemand auf sich selbst
+        assert!(!ziel_erlaubt(&kanten, &KanalId::Bus(c.clone()), &a));
+        assert!(!ziel_erlaubt(&kanten, &KanalId::Bus(c.clone()), &b));
+        assert!(ziel_erlaubt(&kanten, &KanalId::Bus(a.clone()), &c));
+        assert!(!ziel_erlaubt(&kanten, &KanalId::Bus(a.clone()), &a));
+        assert!(ziel_erlaubt(&kanten, &KanalId::Spur("x".into()), &a));
+        assert!(!ziel_erlaubt(&kanten, &KanalId::Master, &a));
+    }
+
+    #[test]
+    fn auswahl_und_kanaele() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("Bass", SpurArt::Midi).id.clone();
+        let b = bus_anlegen(&mut p);
+        assert_eq!(p.bus(&b).unwrap().name, "Bus 1");
+        let b2 = bus_anlegen(&mut p);
+        assert_eq!(p.bus(&b2).unwrap().name, "Bus 2");
+        let mut a = Auswahl::default();
+        KanalId::Bus(b.clone()).auswaehlen(&mut a);
+        assert_eq!(KanalId::aus_auswahl(&a), Some(KanalId::Bus(b.clone())));
+        KanalId::Spur(s.clone()).auswaehlen(&mut a);
+        assert!(a.bus.is_none());
+        assert!(KanalId::Spur(s.clone()).ist_ausgewaehlt(&a));
+        KanalId::Master.auswaehlen(&mut a);
+        assert_eq!(KanalId::aus_auswahl(&a), Some(KanalId::Master));
+        kanal_mut(&mut p, &KanalId::Spur(s.clone())).unwrap().lautstaerke_db = -3.0;
+        assert_eq!(kanal(&p, &KanalId::Spur(s)).unwrap().lautstaerke_db, -3.0);
+        assert_eq!(KanalId::Master.pegel_id(), "master");
+    }
+
+    #[test]
+    fn texte() {
+        let mut p = Projekt::neu("T", 120.0);
+        assert_eq!(kopf_info(&p), "0 Kanäle · 0 Busse · Master");
+        p.spur_hinzufuegen("A", SpurArt::Audio);
+        p.bus_hinzufuegen("Hall Return");
+        assert_eq!(kopf_info(&p), "1 Kanal · 1 Bus · Master");
+        assert_eq!(send_name("Hall Return"), "Hall");
+        assert_eq!(send_name("Delay"), "Delay");
+    }
 }

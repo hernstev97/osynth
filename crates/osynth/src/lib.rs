@@ -8,6 +8,12 @@
 //! * `sitzung`: Paket D
 pub mod theme;
 pub mod zustand;
+// Paket C2
+pub mod widgets;
+pub mod spurkopf;
+pub mod mixer;
+pub mod geraete;
+pub mod lautheit;
 // Paket C1
 pub mod aktion;
 pub mod app;
@@ -25,8 +31,5 @@ pub mod raster;
 pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
-// Platzhalter (C1) für Paket C2 und D; beim Zusammenführen gilt deren Fassung
-pub mod geraete;
-pub mod mixer;
+// Platzhalter (C1) für Paket D; beim Zusammenführen gilt dessen Fassung
 pub mod sitzung;
-pub mod spurkopf;

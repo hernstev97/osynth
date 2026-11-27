@@ -12,7 +12,7 @@ pub struct Sitzung {
     ordner: PathBuf,
     versionen: Vec<(VersionInfo, Projekt)>,
     samples: Arc<Mutex<HashMap<Inhalt, PathBuf>>>,
-    zustaende: HashMap<Inhalt, Vec<u8>>,
+    zustaende: Arc<Mutex<HashMap<Inhalt, Vec<u8>>>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +46,7 @@ impl Sitzung {
             ordner: ordner.to_path_buf(),
             versionen: Vec::new(),
             samples: Arc::new(Mutex::new(HashMap::new())),
-            zustaende: HashMap::new(),
+            zustaende: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -143,14 +143,12 @@ impl Sitzung {
     }
 
     pub fn sample_quelle(&self) -> Box<dyn osynth_engine::SampleQuelle> {
-        let m = self.samples.clone();
-        let ordner = self.ordner.clone();
-        Box::new(move |s: &SampleVerweis| m.lock().unwrap().get(&s.inhalt).cloned().unwrap_or_else(|| ordner.join(&s.datei)))
+        Box::new(Quelle { samples: self.samples.clone(), zustaende: self.zustaende.clone(), ordner: self.ordner.clone() })
     }
 
     pub fn zustand_ablegen(&mut self, plugin_id: &str, bytes: &[u8]) -> Result<(), String> {
         let inhalt = Inhalt::von_bytes(bytes);
-        self.zustaende.insert(inhalt.clone(), bytes.to_vec());
+        self.zustaende.lock().unwrap().insert(inhalt.clone(), bytes.to_vec());
         for k in self.projekt.spuren.iter_mut().map(|s| &mut s.kanal).chain(self.projekt.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut self.projekt.master)) {
             for g in &mut k.geraete {
                 if g.id == plugin_id {
@@ -162,6 +160,21 @@ impl Sitzung {
     }
 
     pub fn zustand_laden(&self, inhalt: &Inhalt) -> Result<Vec<u8>, String> {
-        self.zustaende.get(inhalt).cloned().ok_or_else(|| "Zustand fehlt".into())
+        self.zustaende.lock().unwrap().get(inhalt).cloned().ok_or_else(|| "Zustand fehlt".into())
+    }
+}
+
+struct Quelle {
+    samples: Arc<Mutex<HashMap<Inhalt, PathBuf>>>,
+    zustaende: Arc<Mutex<HashMap<Inhalt, Vec<u8>>>>,
+    ordner: PathBuf,
+}
+
+impl osynth_engine::SampleQuelle for Quelle {
+    fn pfad(&self, s: &SampleVerweis) -> PathBuf {
+        self.samples.lock().unwrap().get(&s.inhalt).cloned().unwrap_or_else(|| self.ordner.join(&s.datei))
+    }
+    fn zustand(&self, inhalt: &Inhalt) -> Option<Vec<u8>> {
+        self.zustaende.lock().unwrap().get(inhalt).cloned()
     }
 }

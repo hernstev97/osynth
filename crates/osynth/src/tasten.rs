@@ -74,7 +74,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::A, true, false, Taste::AllesAuswaehlen),
     k(Key::C, true, false, Taste::Kopieren),
     k(Key::V, true, false, Taste::Einfuegen),
-    k(Key::D, true, false, Taste::Duplizieren),
+    k(Key::R, true, false, Taste::Duplizieren),
     k(Key::Q, false, false, Taste::Quantisieren),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),

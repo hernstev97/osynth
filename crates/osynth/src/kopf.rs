@@ -354,7 +354,7 @@ impl Kopf {
         }
         let ly = links.y + 8.5;
         p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(11.0), theme::T_3);
-        let lufs = if st.verbunden && st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
+        let lufs = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
         p.text(pos2(links.x + 140.0, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(11.0), theme::T_2);
     }
 
@@ -400,7 +400,10 @@ impl Kopf {
             }
             return x;
         }
-        let klein = "+6 dBFS";
+        // Grenze kommt von der Engine: +6 dBFS, im Kopfhörer-Modus 0 dBFS
+        let grenze = if st.schutz_grenze_db != 0.0 || st.kopfhoerer { st.schutz_grenze_db } else { 6.0 };
+        let klein_s = format!("{}{} dBFS", if grenze > 0.0 { "+" } else { "" }, theme::zahl(grenze, 0));
+        let klein = klein_s.as_str();
         let kb = malen::textbreite(p, klein, theme::schrift(12.0));
         let tb = malen::textbreite(p, "Ausgangsschutz", theme::schrift(13.0));
         let mut x = rechts - kb;
@@ -411,7 +414,7 @@ impl Kopf {
         malen::icon(p, Icon::Shield, pos2(x + 8.0, cy), 16.0, theme::GREEN);
         let r = Rect::from_min_max(pos2(x, cy - 12.0), pos2(rechts, cy + 12.0));
         ui.interact(r, id.with("bereit"), Sense::hover())
-            .on_hover_text(format!("Schaltet bei Pegeln über +6 dBFS, NaN oder Inf sofort stumm.\nIn dieser Sitzung ausgelöst: {zaehler} ×"));
+            .on_hover_text(format!("Schaltet bei Pegeln über {klein}, NaN oder Inf sofort stumm.\nSeit Programmstart ausgelöst: {} ×", zaehler.max(st.schutz_ausloesungen)));
         x
     }
 

@@ -1,0 +1,927 @@
+//! Steuerung: die Seite außerhalb des Audio-Threads.
+//!
+//! Gleicht das Projektmodell ab (Werte → Atomics, Clips → neue Clip-Liste, Aufbau → neuer
+//! Graph), lädt Plugins im Hintergrund, sammelt gerenderte Samples ein, gibt den Müll des
+//! Audio-Threads frei und übersetzt seine Meldungen in [`Ereignis`]se.
+use crate::aufnahme::{AufnahmeSpur, SchreibBefehl, Schreiber};
+use crate::clips::ClipListe;
+use crate::gemeinsam::*;
+use crate::graph::{self, BauUmgebung, Layout, MASTER_ID, Stummschaltung, send_schluessel};
+use crate::kern::{Kern, KernOptionen};
+use crate::messung::Lautheit;
+use crate::samples::{RenderSchluessel, Samples};
+use crate::{Befehl, Ereignis, PluginZustand, SampleQuelle, Schutz, Status};
+use osynth_modell::{Ausgang, ClipInhalt, Eingang, Note, Plugin, PluginFormat, Projekt, SpurArt};
+use osynth_plugin_host::{Host, HostEreignis, InstanzZustand, PluginPlatz};
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+pub(crate) struct SteuerOptionen {
+    pub kern: KernOptionen,
+    pub aufnahme_ordner: Option<PathBuf>,
+    pub lautheit: bool,
+}
+
+type GeraetSchluessel = (String, PluginFormat, String, String, bool);
+type SendSchl = (String, String, bool);
+
+/// Was sich nur mit Neuaufbau ändern lässt.
+#[derive(PartialEq, Debug)]
+struct Struktur {
+    spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
+    busse: Vec<(String, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
+    master: Vec<GeraetSchluessel>,
+}
+
+fn geraete_schl(k: &osynth_modell::Kanal) -> Vec<GeraetSchluessel> {
+    k.geraete.iter().map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument)).collect()
+}
+
+fn sends_schl(k: &osynth_modell::Kanal) -> Vec<SendSchl> {
+    k.sends.iter().map(|s| (s.id.clone(), s.ziel.clone(), s.vor_fader)).collect()
+}
+
+impl Struktur {
+    fn aus(p: &Projekt) -> Struktur {
+        Struktur {
+            spuren: p
+                .spuren
+                .iter()
+                .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal), sends_schl(&s.kanal), s.kanal.ausgang.clone()))
+                .collect(),
+            busse: p
+                .busse
+                .iter()
+                .map(|b| (b.id.clone(), geraete_schl(&b.kanal), sends_schl(&b.kanal), b.kanal.ausgang.clone()))
+                .collect(),
+            master: geraete_schl(&p.master),
+        }
+    }
+}
+
+fn gleiches_plugin(a: &Plugin, b: &Plugin) -> bool {
+    a.format == b.format && a.pfad == b.pfad && a.plugin_id == b.plugin_id && a.instrument == b.instrument
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Ladezustand {
+    Laedt,
+    Laeuft,
+    Fehler(String),
+}
+
+struct PluginEintrag {
+    def: Plugin,
+    platz: Option<Arc<PluginPlatz>>,
+    zustand: Ladezustand,
+    version: u64,
+}
+
+struct LadeAuftrag {
+    plugin: Plugin,
+    zustand: Option<Vec<u8>>,
+    version: u64,
+    host: Arc<Host>,
+}
+
+struct LadeErgebnis {
+    id: String,
+    version: u64,
+    ergebnis: Result<Arc<PluginPlatz>, String>,
+}
+
+/// Lade-Threads für Plugins. Sie leben so lange wie die Engine: Der Plugin-Prozess stirbt mit
+/// dem Thread, der ihn gestartet hat (`PR_SET_PDEATHSIG` gilt pro Thread).
+struct Lader {
+    tx: mpsc::Sender<LadeAuftrag>,
+    rx: mpsc::Receiver<LadeErgebnis>,
+}
+
+impl Lader {
+    fn neu(anzahl: usize) -> Lader {
+        let (tx, arx) = mpsc::channel::<LadeAuftrag>();
+        let (etx, rx) = mpsc::channel();
+        let arx = Arc::new(Mutex::new(arx));
+        for i in 0..anzahl {
+            let arx = arx.clone();
+            let etx = etx.clone();
+            let _ = std::thread::Builder::new().name(format!("osynth-plugin-lader-{i}")).spawn(move || {
+                loop {
+                    let a = match arx.lock().unwrap().recv() {
+                        Ok(a) => a,
+                        Err(_) => break,
+                    };
+                    let ergebnis = a.host.laden(&a.plugin, a.zustand.as_deref());
+                    if etx.send(LadeErgebnis { id: a.plugin.id.clone(), version: a.version, ergebnis }).is_err() {
+                        break;
+                    }
+                }
+                // Prozesse dieses Threads leben weiter, bis der Thread endet. Die Steuerung hat sie
+                // vorher mit `Host::entfernen` beendet.
+            });
+        }
+        Lader { tx, rx }
+    }
+}
+
+struct MidiTake {
+    start: f64,
+    offen: HashMap<(u8, u8), (f64, u8)>,
+    noten: Vec<(u8, Note)>,
+    spuren: Vec<(String, u8)>,
+}
+
+pub(crate) struct Steuerung {
+    pub sr: u32,
+    n_ein: usize,
+    aufnahme_ordner: PathBuf,
+    zu_kern: Producer<ZuKern>,
+    rueckstau: VecDeque<ZuKern>,
+    von_kern: Consumer<VonKern>,
+    pub anzeige: Arc<Anzeige>,
+    generation: u64,
+    letztes: Option<Projekt>,
+    struktur: Option<Struktur>,
+    neu_bauen: bool,
+    layout: Arc<Layout>,
+    alte_layouts: VecDeque<Arc<Layout>>,
+    kanal_steuer: HashMap<String, Arc<KanalSteuerung>>,
+    send_steuer: HashMap<String, Arc<SendSteuerung>>,
+    plugins: HashMap<String, PluginEintrag>,
+    plugin_version: u64,
+    pub host: Arc<Host>,
+    lader: Lader,
+    samples: Samples,
+    spur_clips: HashMap<String, Vec<osynth_modell::Clip>>,
+    tw: Option<TransportWerte>,
+    ereignisse: Vec<Ereignis>,
+    schutz: Schutz,
+    entfernen: Vec<(String, u64)>,
+    routing_meldungen: Vec<String>,
+    schreiber: Option<Schreiber>,
+    midi_take: Option<MidiTake>,
+    midi_spuren: Vec<(String, u8)>,
+    lautheit: Option<(Consumer<f32>, Lautheit)>,
+    lufs: (f32, f32, f32),
+    starts_gesehen: u32,
+    verloren_gemeldet: u64,
+    asynchron: (mpsc::Sender<Ereignis>, mpsc::Receiver<Ereignis>),
+    render_fehler_gemeldet: HashSet<RenderSchluessel>,
+    plugin_cpu: HashMap<String, f32>,
+}
+
+/// Steuerung und Kern als Paar anlegen (verbunden über die Ringe).
+pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
+    let (zu_p, zu_c) = RingBuffer::new(1024);
+    let (von_p, von_c) = RingBuffer::new(8192);
+    let anzeige = Arc::new(Anzeige::default());
+    let n_ein = opt.kern.eingaenge.min(MAX_EINGAENGE);
+    let mut kopt = opt.kern.clone();
+    kopt.eingaenge = n_ein;
+    let (rec_p, schreiber) = if n_ein > 0 {
+        let (p, c) = RingBuffer::new(sr as usize * n_ein * 4);
+        (Some(p), Some(Schreiber::neu(c, n_ein, sr)))
+    } else {
+        (None, None)
+    };
+    let (l_p, lautheit) = if opt.lautheit {
+        let (p, c) = RingBuffer::new(sr as usize * 2);
+        (Some(p), Some((c, Lautheit::neu(sr))))
+    } else {
+        (None, None)
+    };
+    let kern = Kern::neu(sr, kopt, zu_c, von_p, anzeige.clone(), rec_p, l_p);
+    let st = Steuerung {
+        sr,
+        n_ein,
+        aufnahme_ordner: opt.aufnahme_ordner.unwrap_or_else(|| std::env::temp_dir().join("osynth-aufnahmen")),
+        zu_kern: zu_p,
+        rueckstau: VecDeque::new(),
+        von_kern: von_c,
+        anzeige,
+        generation: 0,
+        letztes: None,
+        struktur: None,
+        neu_bauen: false,
+        layout: Arc::new(Layout::default()),
+        alte_layouts: VecDeque::new(),
+        kanal_steuer: HashMap::new(),
+        send_steuer: HashMap::new(),
+        plugins: HashMap::new(),
+        plugin_version: 0,
+        host: Arc::new(Host::neu(sr)),
+        lader: Lader::neu(3),
+        samples: Samples::neu(sr),
+        spur_clips: HashMap::new(),
+        tw: None,
+        ereignisse: Vec::new(),
+        schutz: Schutz::Bereit,
+        entfernen: Vec::new(),
+        routing_meldungen: Vec::new(),
+        schreiber,
+        midi_take: None,
+        midi_spuren: Vec::new(),
+        lautheit,
+        lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
+        starts_gesehen: 0,
+        verloren_gemeldet: 0,
+        asynchron: mpsc::channel(),
+        render_fehler_gemeldet: HashSet::new(),
+        plugin_cpu: HashMap::new(),
+    };
+    (st, kern)
+}
+
+fn db_text(faktor: f32) -> String {
+    let db = osynth_modell::faktor_zu_db(faktor as f64);
+    format!("{db:+.1} dBFS").replace('.', ",").replace('-', "\u{2212}")
+}
+
+impl Steuerung {
+    fn senden(&mut self, m: ZuKern) {
+        if !self.rueckstau.is_empty() {
+            self.rueckstau.push_back(m);
+            return;
+        }
+        if let Err(rtrb::PushError::Full(m)) = self.zu_kern.push(m) {
+            self.rueckstau.push_back(m);
+        }
+    }
+
+    fn rueckstau_leeren(&mut self) {
+        while let Some(m) = self.rueckstau.pop_front() {
+            if let Err(rtrb::PushError::Full(m)) = self.zu_kern.push(m) {
+                self.rueckstau.push_front(m);
+                break;
+            }
+        }
+    }
+
+    /// Projekt abgleichen.
+    pub fn projekt(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
+        if self.letztes.as_ref() == Some(p) {
+            return;
+        }
+        for (_, s) in p.samples() {
+            self.samples.pfad_merken(&s.inhalt, quelle.pfad(s));
+        }
+        self.plugins_abgleichen(p, quelle);
+        let st = Struktur::aus(p);
+        if self.struktur.as_ref() != Some(&st) {
+            self.struktur = Some(st);
+            self.neu_bauen = true;
+        }
+        let tw = TransportWerte::aus(p);
+        let tempo_neu = self.tw.map(|t| t.tempo) != Some(tw.tempo);
+        self.werte_setzen(p);
+        if !self.neu_bauen {
+            for s in &p.spuren {
+                let hat_audio = s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
+                if self.spur_clips.get(&s.id) != Some(&s.clips) || (tempo_neu && hat_audio) {
+                    self.clips_senden(s, tw.tempo);
+                }
+            }
+        }
+        if self.tw != Some(tw) {
+            self.tw = Some(tw);
+            self.senden(ZuKern::Transport(tw));
+        }
+        self.letztes = Some(p.clone());
+        if self.neu_bauen {
+            self.bauen();
+        }
+        self.samples_aufraeumen();
+    }
+
+    fn clips_senden(&mut self, s: &osynth_modell::Spur, tempo: f64) {
+        let Some(&kanal) = self.layout.index.get(&s.id) else { return };
+        let samples = &mut self.samples;
+        let sr = self.sr;
+        let liste = ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
+        self.spur_clips.insert(s.id.clone(), s.clips.clone());
+        let generation = self.generation;
+        self.senden(ZuKern::Clips { generation, kanal, liste: Box::new(liste) });
+    }
+
+    fn samples_aufraeumen(&mut self) {
+        let Some(p) = &self.letztes else { return };
+        let tempo = TransportWerte::aus(p).tempo;
+        let gebraucht: HashSet<RenderSchluessel> = p
+            .spuren
+            .iter()
+            .flat_map(|s| s.clips.iter())
+            .filter_map(|c| match &c.inhalt {
+                ClipInhalt::Audio(a) => Some(RenderSchluessel::neu(a, tempo, self.sr)),
+                _ => None,
+            })
+            .collect();
+        self.samples.aufraeumen(&gebraucht);
+    }
+
+    fn plugins_abgleichen(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
+        let mut im_projekt = HashSet::new();
+        for (_, k) in p.kanaele() {
+            for g in &k.geraete {
+                im_projekt.insert(g.id.clone());
+                let gleich = self.plugins.get(&g.id).map(|e| gleiches_plugin(&e.def, g)).unwrap_or(false);
+                if gleich {
+                    continue;
+                }
+                if self.plugins.contains_key(&g.id) {
+                    self.host.entfernen(&g.id);
+                }
+                self.plugin_version += 1;
+                let zustand = g.zustand.as_ref().and_then(|z| quelle.zustand(z));
+                self.plugins.insert(
+                    g.id.clone(),
+                    PluginEintrag { def: g.clone(), platz: None, zustand: Ladezustand::Laedt, version: self.plugin_version },
+                );
+                let _ = self.lader.tx.send(LadeAuftrag {
+                    plugin: g.clone(),
+                    zustand,
+                    version: self.plugin_version,
+                    host: self.host.clone(),
+                });
+            }
+        }
+        let weg: Vec<String> = self.plugins.keys().filter(|id| !im_projekt.contains(*id)).cloned().collect();
+        for id in weg {
+            self.plugins.remove(&id);
+            self.entfernen.push((id, self.generation + 1));
+        }
+    }
+
+    fn werte_setzen(&mut self, p: &Projekt) {
+        let stumm = Stummschaltung::neu(p);
+        let kanaele = p
+            .spuren
+            .iter()
+            .map(|s| (s.id.as_str(), &s.kanal))
+            .chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
+            .chain(std::iter::once((MASTER_ID, &p.master)));
+        for (id, k) in kanaele {
+            let st = self.kanal_steuer.entry(id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu()));
+            let db = if k.lautstaerke_db.is_finite() { k.lautstaerke_db.min(24.0) } else { -200.0 };
+            st.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
+            st.pan.setzen(if k.pan.is_finite() { k.pan as f32 } else { 0.0 });
+            st.stumm_haupt.store(stumm.haupt.get(id).copied().unwrap_or(k.stumm), Ordering::Relaxed);
+            for s in &k.sends {
+                let key = send_schluessel(id, &s.id);
+                let ss = self.send_steuer.entry(key.clone()).or_insert_with(|| Arc::new(SendSteuerung::neu()));
+                let db = if s.pegel_db.is_finite() { s.pegel_db.min(24.0) } else { -200.0 };
+                ss.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
+                ss.stumm.store(stumm.sends.get(&key).copied().unwrap_or(true), Ordering::Relaxed);
+            }
+            for g in &k.geraete {
+                if let Some(pl) = self.plugins.get(&g.id).and_then(|e| e.platz.as_ref()) {
+                    pl.umgangen.store(g.umgangen, Ordering::Relaxed);
+                }
+            }
+        }
+        let tempo = TransportWerte::aus(p).tempo;
+        for s in &p.spuren {
+            let Some(st) = self.kanal_steuer.get(&s.id) else { continue };
+            st.scharf.store(s.aufnahme, Ordering::Relaxed);
+            let filter = match &s.eingang {
+                Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16) as u32,
+                _ => 0,
+            };
+            st.midi_kanal.store(filter, Ordering::Relaxed);
+            let mono = if s.art != SpurArt::Audio {
+                false
+            } else {
+                let audio: Vec<_> = s
+                    .clips
+                    .iter()
+                    .filter_map(|c| match &c.inhalt {
+                        ClipInhalt::Audio(a) => Some(a),
+                        _ => None,
+                    })
+                    .collect();
+                if audio.is_empty() {
+                    matches!(s.eingang, Eingang::Audio { stereo: false, .. })
+                } else {
+                    audio.iter().all(|a| {
+                        let _ = tempo;
+                        self.samples.mono(&a.sample.inhalt).unwrap_or(false)
+                    })
+                }
+            };
+            st.mono.store(mono, Ordering::Relaxed);
+        }
+    }
+
+    fn bauen(&mut self) {
+        let Some(p) = self.letztes.take() else { return };
+        self.generation += 1;
+        let tempo = TransportWerte::aus(&p).tempo;
+        let plugins = &self.plugins;
+        let plaetze = |id: &str| plugins.get(id).and_then(|e| e.platz.clone());
+        let samples = &mut self.samples;
+        let sr = self.sr;
+        let mut clips = |s: &osynth_modell::Spur| ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
+        let alt = self.layout.clone();
+        let mut u = BauUmgebung {
+            generation: self.generation,
+            kanal_steuer: &mut self.kanal_steuer,
+            send_steuer: &mut self.send_steuer,
+            plaetze: &plaetze,
+            clips: &mut clips,
+            alt: Some(&alt),
+        };
+        let (g, layout, meldungen) = graph::bauen(&p, &mut u);
+        self.spur_clips = p.spuren.iter().map(|s| (s.id.clone(), s.clips.clone())).collect();
+        self.senden(ZuKern::Graph(g));
+        self.alte_layouts.push_back(std::mem::replace(&mut self.layout, Arc::new(layout)));
+        while self.alte_layouts.len() > 8 {
+            self.alte_layouts.pop_front();
+        }
+        for m in &meldungen {
+            if !self.routing_meldungen.contains(m) {
+                self.ereignisse.push(Ereignis::Fehler(m.clone()));
+            }
+        }
+        self.routing_meldungen = meldungen;
+        // Sends/Kanäle, die es nicht mehr gibt, vergessen
+        let ids: HashSet<&String> = self.layout.kanal_ids.iter().collect();
+        self.kanal_steuer.retain(|k, _| ids.contains(k));
+        self.neu_bauen = false;
+        self.letztes = Some(p);
+    }
+
+    pub fn befehl(&mut self, b: Befehl) {
+        match b {
+            // Platzhalter bis Paket A Runde 2
+            Befehl::KopfhoererModus { .. } | Befehl::SpurAusgewaehlt { .. } | Befehl::LautheitZuruecksetzen => {}
+            Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
+            Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
+            Befehl::Aufnahme => {
+                self.aufnahme_vorbereiten();
+                self.senden(ZuKern::Befehl(KernBefehl::Aufnahme));
+            }
+            Befehl::Springen(s) => self.senden(ZuKern::Befehl(KernBefehl::Springen(s))),
+            Befehl::SchutzZuruecksetzen => {
+                self.pflegen();
+                self.schutz = Schutz::Bereit;
+                self.senden(ZuKern::Befehl(KernBefehl::SchutzZuruecksetzen));
+            }
+            Befehl::PluginFensterOeffnen { plugin_id, skalierung } => {
+                let host = self.host.clone();
+                let tx = self.asynchron.0.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = host.fenster_oeffnen(&plugin_id, skalierung) {
+                        let _ = tx.send(Ereignis::Fehler(format!("Plugin-Fenster: {e}")));
+                    }
+                });
+            }
+            Befehl::PluginFensterSchliessen { plugin_id } => {
+                let host = self.host.clone();
+                std::thread::spawn(move || host.fenster_schliessen(&plugin_id));
+            }
+            Befehl::PluginParameter { plugin_id, param_id, wert } => {
+                if let Some(&(kanal, geraet)) = self.layout.plugin_ort.get(&plugin_id) {
+                    let generation = self.generation;
+                    let wert = if wert.is_finite() { wert.clamp(0.0, 1.0) } else { return };
+                    self.senden(ZuKern::Parameter { generation, kanal, geraet, param_id, wert });
+                }
+            }
+            Befehl::NoteVorhoeren { spur_id, tonhoehe, anschlag, an } => {
+                if let Some(&kanal) = self.layout.index.get(&spur_id) {
+                    let generation = self.generation;
+                    let t = tonhoehe.min(127);
+                    let (status, d2) = if an { (0x90, anschlag.clamp(1, 127)) } else { (0x80, 0) };
+                    self.senden(ZuKern::Note { generation, kanal, status, d1: t, d2 });
+                }
+            }
+            Befehl::PluginZustaendeHolen => {
+                let host = self.host.clone();
+                let tx = self.asynchron.0.clone();
+                let ids: Vec<String> = self
+                    .plugins
+                    .iter()
+                    .filter(|(_, e)| e.zustand == Ladezustand::Laeuft)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                std::thread::spawn(move || {
+                    for id in ids {
+                        match host.zustand_holen(&id) {
+                            Ok(z) => {
+                                let _ = tx.send(Ereignis::PluginZustand { plugin_id: id, zustand: z });
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Ereignis::Fehler(format!("Zustand von {id}: {e}")));
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    fn aufnahme_vorbereiten(&mut self) {
+        let Some(p) = &self.letztes else { return };
+        let n = self.n_ein;
+        let audio: Vec<AufnahmeSpur> = p
+            .spuren
+            .iter()
+            .filter(|s| s.art == SpurArt::Audio && s.aufnahme)
+            .filter_map(|s| {
+                let k: Vec<usize> = match &s.eingang {
+                    Eingang::Audio { erster, stereo } => {
+                        let e = *erster as usize;
+                        if *stereo { vec![e, e + 1] } else { vec![e] }
+                    }
+                    _ => {
+                        if n >= 2 {
+                            vec![0, 1]
+                        } else {
+                            vec![0]
+                        }
+                    }
+                };
+                let k: Vec<usize> = k.into_iter().filter(|&c| c < n).collect();
+                (!k.is_empty()).then(|| AufnahmeSpur { id: s.id.clone(), name: s.name.clone(), kanaele: k })
+            })
+            .collect();
+        self.midi_spuren = p
+            .spuren
+            .iter()
+            .filter(|s| s.art == SpurArt::Midi && s.aufnahme)
+            .map(|s| {
+                let f = match &s.eingang {
+                    Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16),
+                    _ => 0,
+                };
+                (s.id.clone(), f)
+            })
+            .collect();
+        if let Some(w) = &self.schreiber {
+            w.senden(SchreibBefehl::Sitzung { spuren: audio, ordner: self.aufnahme_ordner.clone() });
+        }
+    }
+
+    fn midi_take_beenden(&mut self, schlag: f64) {
+        let Some(mut t) = self.midi_take.take() else { return };
+        let offen: Vec<_> = t.offen.drain().collect();
+        for ((k, ton), (s, v)) in offen {
+            let e = if schlag > s { schlag } else { s + 0.25 };
+            t.noten.push((k, Note { tonhoehe: ton, start: s, laenge: e - s, anschlag: v, kanal: k }));
+        }
+        if t.noten.is_empty() {
+            return;
+        }
+        let position = t.noten.iter().map(|(_, n)| n.start).fold(t.start, f64::min);
+        for (id, filter) in &t.spuren {
+            let mut noten: Vec<Note> = t
+                .noten
+                .iter()
+                .filter(|(k, _)| *filter == 0 || *k + 1 == *filter)
+                .map(|(_, n)| Note { start: n.start - position, ..*n })
+                .collect();
+            noten.sort_by(|a, b| a.start.total_cmp(&b.start));
+            if !noten.is_empty() {
+                self.ereignisse.push(Ereignis::MidiAufgenommen { spur_id: id.clone(), noten, position });
+            }
+        }
+    }
+
+    fn midi_ein(&mut self, schlag: f64, d: [u8; 3]) {
+        let loop_ende = self.tw.filter(|t| t.loop_an).map(|t| t.loop_ende);
+        let Some(t) = self.midi_take.as_mut() else { return };
+        let k = d[0] & 0x0F;
+        let art = d[0] & 0xF0;
+        let schliessen = |t: &mut MidiTake, s: f64, v: u8, ende: f64| {
+            let e = if ende > s { ende } else { loop_ende.filter(|&le| le > s).unwrap_or(s + 0.25) };
+            t.noten.push((k, Note { tonhoehe: d[1], start: s, laenge: e - s, anschlag: v.max(1), kanal: k }));
+        };
+        if art == 0x90 && d[2] > 0 {
+            if let Some((s, v)) = t.offen.remove(&(k, d[1])) {
+                schliessen(t, s, v, schlag);
+            }
+            t.offen.insert((k, d[1]), (schlag, d[2]));
+        } else if (art == 0x80 || art == 0x90)
+            && let Some((s, v)) = t.offen.remove(&(k, d[1])) {
+                schliessen(t, s, v, schlag);
+            }
+    }
+
+    fn grund(&self, m: &SchutzMeldung) -> String {
+        let layout = std::iter::once(&self.layout)
+            .chain(self.alte_layouts.iter().rev())
+            .find(|l| l.generation == m.generation);
+        let Some(l) = layout else { return "Ausgangsschutz ausgelöst".into() };
+        let id = l.kanal_ids.get(m.kanal).map(String::as_str).unwrap_or("");
+        let kanal = if id == MASTER_ID {
+            "Master".to_string()
+        } else {
+            self.letztes
+                .as_ref()
+                .and_then(|p| p.spur(id).map(|s| s.name.clone()).or_else(|| p.bus(id).map(|b| b.name.clone())))
+                .or_else(|| l.kanal_namen.get(m.kanal).cloned())
+                .unwrap_or_else(|| id.to_string())
+        };
+        let geraet = m.geraet.and_then(|g| l.geraete.get(m.kanal).and_then(|v| v.get(g))).map(|(_, n)| n.clone());
+        let ort = match geraet {
+            Some(g) => format!("aus {g} auf {kanal}"),
+            None if id == MASTER_ID => "am Master".to_string(),
+            None => format!("auf {kanal}"),
+        };
+        match m.art {
+            SchutzArt::NaN => format!("NaN {ort}"),
+            SchutzArt::Inf => format!("Inf {ort}"),
+            SchutzArt::Pegel => format!("Pegel {} {ort}", db_text(m.wert)),
+        }
+    }
+
+    /// Hintergrundarbeit: Müll freigeben, Meldungen, Plugins, Samples, Neuaufbau.
+    pub fn pflegen(&mut self) {
+        self.rueckstau_leeren();
+        let kern_gen = self.anzeige.generation.load(Ordering::Acquire);
+        while let Ok(m) = self.von_kern.pop() {
+            match m {
+                VonKern::Muell(x) => drop(x),
+                VonKern::Schutz(m) => {
+                    if self.schutz == Schutz::Bereit {
+                        let grund = self.grund(&m);
+                        self.schutz = Schutz::Ausgeloest { grund: grund.clone() };
+                        self.ereignisse.push(Ereignis::SchutzAusgeloest { grund });
+                    }
+                }
+                VonKern::AufnahmeStart { schlag, frame } => {
+                    if let Some(w) = &self.schreiber {
+                        w.senden(SchreibBefehl::Start { frame, schlag });
+                    }
+                    if self.midi_take.is_none() && !self.midi_spuren.is_empty() {
+                        self.midi_take = Some(MidiTake {
+                            start: schlag,
+                            offen: HashMap::new(),
+                            noten: Vec::new(),
+                            spuren: self.midi_spuren.clone(),
+                        });
+                    }
+                }
+                VonKern::AufnahmeStop { schlag, frame, ende } => {
+                    if let Some(w) = &self.schreiber {
+                        w.senden(SchreibBefehl::Stop { frame });
+                    }
+                    if ende {
+                        self.midi_take_beenden(schlag);
+                    }
+                }
+                VonKern::MidiEin { schlag, daten } => self.midi_ein(schlag, daten),
+            }
+        }
+        // geladene Plugins
+        let mut neu_geladen = false;
+        while let Ok(r) = self.lader.rx.try_recv() {
+            match self.plugins.get_mut(&r.id) {
+                Some(e) if e.version == r.version => {
+                    match r.ergebnis {
+                        Ok(pl) => {
+                            pl.umgangen.store(e.def.umgangen, Ordering::Relaxed);
+                            e.platz = Some(pl);
+                            e.zustand = Ladezustand::Laeuft;
+                        }
+                        Err(f) => {
+                            self.ereignisse.push(Ereignis::Fehler(format!("{} konnte nicht geladen werden: {f}", e.def.name)));
+                            e.zustand = Ladezustand::Fehler(f);
+                        }
+                    }
+                    neu_geladen = true;
+                }
+                Some(_) => {}
+                None => {
+                    if r.ergebnis.is_ok() {
+                        self.host.entfernen(&r.id);
+                    }
+                }
+            }
+        }
+        if neu_geladen {
+            self.neu_bauen = true;
+        }
+        // gerenderte Samples
+        let fertig = self.samples.einsammeln();
+        if !fertig.is_empty() {
+            for (k, f) in &fertig {
+                if let Some(f) = f
+                    && self.render_fehler_gemeldet.insert(k.clone()) {
+                        self.ereignisse.push(Ereignis::Fehler(format!("Sample: {f}")));
+                    }
+            }
+            if let Some(p) = self.letztes.take() {
+                let tempo = TransportWerte::aus(&p).tempo;
+                let schl: HashSet<&RenderSchluessel> = fertig.iter().map(|(k, _)| k).collect();
+                if !self.neu_bauen {
+                    for s in &p.spuren {
+                        let betroffen = s.clips.iter().any(|c| match &c.inhalt {
+                            ClipInhalt::Audio(a) => schl.contains(&RenderSchluessel::neu(a, tempo, self.sr)),
+                            _ => false,
+                        });
+                        if betroffen {
+                            self.clips_senden(s, tempo);
+                        }
+                    }
+                }
+                self.werte_setzen(&p);
+                self.letztes = Some(p);
+            }
+        }
+        // Meldungen der Plugin-Aufsicht
+        for e in self.host.ereignisse() {
+            self.ereignisse.push(match e {
+                HostEreignis::Abgestuerzt { plugin_id, name } => Ereignis::PluginAbgestuerzt { plugin_id, name },
+                HostEreignis::NeuGestartet { plugin_id, name, ms } => Ereignis::PluginNeuGestartet { plugin_id, name, ms },
+                HostEreignis::ParameterGeaendert { plugin_id, param_id, wert } => {
+                    Ereignis::ParameterGeaendert { plugin_id, param_id, wert }
+                }
+                HostEreignis::FensterGeschlossen { plugin_id } => Ereignis::PluginFensterGeschlossen { plugin_id },
+                HostEreignis::Fehler { plugin_id, text } => Ereignis::Fehler(format!("Plugin {plugin_id}: {text}")),
+            });
+        }
+        while let Ok(e) = self.asynchron.1.try_recv() {
+            self.ereignisse.push(e);
+        }
+        // entfernte Plugins beenden, sobald der Audio-Thread sie nicht mehr hat
+        let host = self.host.clone();
+        let plugins = &self.plugins;
+        self.entfernen.retain(|(id, g)| {
+            if plugins.contains_key(id) {
+                return false;
+            }
+            if kern_gen >= *g {
+                host.entfernen(id);
+                false
+            } else {
+                true
+            }
+        });
+        if self.neu_bauen && self.letztes.is_some() {
+            self.bauen();
+        }
+        // Lautheit
+        if let Some((c, m)) = self.lautheit.as_mut() {
+            let starts = self.anzeige.starts.load(Ordering::Relaxed);
+            if starts != self.starts_gesehen {
+                self.starts_gesehen = starts;
+                m.zuruecksetzen();
+            }
+            let n = c.slots() & !1;
+            if n > 0
+                && let Ok(chunk) = c.read_chunk(n) {
+                    let v: Vec<f32> = chunk.into_iter().collect();
+                    m.verarbeiten(&v);
+                }
+            self.lufs = (m.kurz(), m.integriert(), m.true_peak_db());
+        }
+        // fertige Aufnahmen
+        if let Some(w) = &self.schreiber {
+            while let Ok(r) = w.fertig.try_recv() {
+                self.ereignisse.push(match r {
+                    Ok(f) => Ereignis::AudioAufgenommen { spur_id: f.spur_id, datei: f.datei, position: f.position },
+                    Err(e) => Ereignis::Fehler(e),
+                });
+            }
+        }
+        let verloren = self.anzeige.aufnahme_verloren.load(Ordering::Relaxed);
+        if verloren > self.verloren_gemeldet {
+            self.verloren_gemeldet = verloren;
+            self.ereignisse.push(Ereignis::Fehler(format!("Aufnahme: {verloren} Samples verloren (Platte zu langsam?)")));
+        }
+    }
+
+    pub fn status(&mut self) -> Status {
+        self.pflegen();
+        let a = &self.anzeige;
+        let mut pegel = Vec::with_capacity(self.layout.kanal_ids.len());
+        for id in &self.layout.kanal_ids {
+            if let Some(s) = self.kanal_steuer.get(id) {
+                pegel.push((id.clone(), s.abholen()));
+            }
+        }
+        let schutz = if a.schutz.load(Ordering::Acquire) && self.schutz == Schutz::Bereit {
+            Schutz::Ausgeloest { grund: "Ausgangsschutz ausgelöst".into() }
+        } else {
+            self.schutz.clone()
+        };
+        let mut plugins: Vec<(String, PluginZustand)> = self
+            .plugins
+            .iter()
+            .map(|(id, e)| {
+                let z = match &e.zustand {
+                    Ladezustand::Laedt => PluginZustand::Laedt,
+                    Ladezustand::Fehler(f) => PluginZustand::Fehler(f.clone()),
+                    Ladezustand::Laeuft => match self.host.zustand(id) {
+                        Some(InstanzZustand::Neustart) => PluginZustand::Neustart,
+                        Some(InstanzZustand::Fehler(f)) => PluginZustand::Fehler(f),
+                        _ => PluginZustand::Laeuft,
+                    },
+                };
+                (id.clone(), z)
+            })
+            .collect();
+        plugins.sort_by(|a, b| a.0.cmp(&b.0));
+        // Rechenzeit je Plugin, geglättet
+        let block_ns = a.puffer.load(Ordering::Relaxed).max(1) as f64 / self.sr as f64 * 1e9;
+        let mut plugin_cpu = Vec::new();
+        for (id, e) in &self.plugins {
+            let Some(pl) = &e.platz else { continue };
+            let jetzt = (pl.rechenzeit_ns.load(Ordering::Relaxed) as f64 / block_ns * 100.0) as f32;
+            let g = self.plugin_cpu.entry(id.clone()).or_insert(jetzt);
+            *g = 0.8 * *g + 0.2 * jetzt;
+            plugin_cpu.push((id.clone(), *g));
+        }
+        self.plugin_cpu.retain(|id, _| self.plugins.contains_key(id));
+        plugin_cpu.sort_by(|a, b| a.0.cmp(&b.0));
+        Status {
+            verbunden: a.verbunden.load(Ordering::Relaxed),
+            abtastrate: self.sr,
+            puffer: a.puffer.load(Ordering::Relaxed),
+            spielt: a.spielt.load(Ordering::Relaxed),
+            nimmt_auf: a.nimmt_auf.load(Ordering::Relaxed),
+            position: a.position.lesen(),
+            cpu: a.cpu.tauschen(0.0),
+            aussetzer: a.aussetzer.load(Ordering::Relaxed),
+            schutz,
+            pegel,
+            lufs_kurz: self.lufs.0,
+            lufs_integriert: self.lufs.1,
+            true_peak_db: self.lufs.2,
+            plugins,
+            plugin_cpu,
+            // Platzhalter bis Paket A Runde 2 (Kopfhörer-Modus, LRA)
+            kopfhoerer: false,
+            kopfhoerer_deckel_db: 0.0,
+            schutz_grenze_db: 6.0,
+            schutz_ausloesungen: 0,
+            lra: 0.0,
+        }
+    }
+
+    pub fn ereignisse(&mut self) -> Vec<Ereignis> {
+        self.pflegen();
+        std::mem::take(&mut self.ereignisse)
+    }
+
+    pub fn schutz(&self) -> &Schutz {
+        &self.schutz
+    }
+
+    /// Alles geladen und gerendert, alle Nachrichten beim Kern?
+    pub fn bereit(&self) -> bool {
+        self.rueckstau.is_empty()
+            && !self.neu_bauen
+            && !self.samples.beschaeftigt()
+            && !self.plugins.values().any(|e| e.zustand == Ladezustand::Laedt)
+    }
+
+    /// Fehler beim Laden (Plugins, Samples), z. B. für den Export.
+    pub fn ladefehler(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .plugins
+            .values()
+            .filter_map(|e| match &e.zustand {
+                Ladezustand::Fehler(f) => Some(format!("{}: {f}", e.def.name)),
+                _ => None,
+            })
+            .collect();
+        v.extend(self.samples.fehler.values().cloned());
+        v
+    }
+
+    /// Warten, bis alles geladen ist (Export, Tests). `pflegen` läuft dabei weiter.
+    pub fn warten(&mut self, max: Duration) -> Result<(), String> {
+        let t0 = Instant::now();
+        loop {
+            self.pflegen();
+            if self.bereit() {
+                return Ok(());
+            }
+            if t0.elapsed() > max {
+                return Err("Zeitüberschreitung beim Laden von Plugins oder Samples".into());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Plugin-Platz einer Instanz (für Tests und Diagnose).
+    #[allow(dead_code)]
+    pub fn platz(&self, plugin_id: &str) -> Option<Arc<PluginPlatz>> {
+        self.plugins.get(plugin_id).and_then(|e| e.platz.clone())
+    }
+}
+
+impl Drop for Steuerung {
+    fn drop(&mut self) {
+        for id in self.plugins.keys() {
+            self.host.entfernen(id);
+        }
+        for (id, _) in &self.entfernen {
+            self.host.entfernen(id);
+        }
+    }
+}
