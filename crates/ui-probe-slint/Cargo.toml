@@ -1,0 +1,10 @@
+[package]
+name = "ui-probe-slint"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Durchstich: Testbild mit Slint (winit nur Wayland, femtovg/OpenGL)"
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-wayland", "renderer-femtovg"] }
