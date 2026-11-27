@@ -118,7 +118,11 @@ impl Worker {
         let t0 = Instant::now();
         while w.shm.header().ready.load(Ordering::Acquire) == 0 {
             if !w.is_alive() {
-                let code = w.child.try_wait().ok().flatten().map(|s| s.to_string()).unwrap_or_default();
+                let status = w.child.try_wait().ok().flatten();
+                if status.and_then(|s| s.code()) == Some(osynth_ipc::EXIT_LAYOUT) {
+                    return Err(format!("{}: {}", spec.label, osynth_ipc::LAYOUT_FEHLER));
+                }
+                let code = status.map(|s| s.to_string()).unwrap_or_default();
                 return Err(format!("{} beim Laden beendet ({code})", spec.label));
             }
             if t0.elapsed() > Duration::from_secs(60) {

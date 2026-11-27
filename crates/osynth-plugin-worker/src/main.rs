@@ -232,7 +232,14 @@ fn main() {
     let path = args.get(2).cloned().unwrap_or_default();
     let plugin_id = args.get(3).cloned();
 
-    let shm: &'static Shm = Box::leak(Box::new(Shm::from_fd(3).expect("Speicherblock fd 3")));
+    let shm = match Shm::from_fd(3) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[worker {}] {e}", std::process::id());
+            std::process::exit(osynth_ipc::EXIT_LAYOUT);
+        }
+    };
+    let shm: &'static Shm = Box::leak(Box::new(shm));
     let _ = SHM.set(shm);
     let sock = unsafe { UnixStream::from_raw_fd(4) };
     let sr = shm.header().sample_rate as f64;

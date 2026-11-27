@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 pub const MAGIC: u32 = 0x4F53_594E; // "OSYN"
+/// Exit-Code des Plugin-Prozesses, wenn sein Layout nicht zur Engine passt.
+pub const EXIT_LAYOUT: i32 = 3;
+/// Text der Meldung bei falschem Layout.
+pub const LAYOUT_FEHLER: &str = "Plugin-Prozess passt nicht zur Engine (osynth-plugin-worker neu bauen)";
 pub const MAX_FRAMES: usize = 4096;
 pub const CHANNELS: usize = 2;
 pub const MAX_EVENTS: usize = 256;
@@ -194,7 +198,21 @@ impl Shm {
 
     /// Öffnet einen geerbten Block (Worker-Seite).
     pub fn from_fd(fd: RawFd) -> std::io::Result<Self> {
-        let shm = Self::map(unsafe { OwnedFd::from_raw_fd(fd) })?;
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        // Engine und Plugin-Prozess müssen dasselbe Layout haben. Ein veralteter Worker
+        // (nach einer Änderung an `Header` nicht neu gebaut) scheitert hier laut statt still.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let erwartet = std::mem::size_of::<Header>();
+        if st.st_size as usize != erwartet {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{LAYOUT_FEHLER}: Speicherblock hat {} Bytes, dieser Plugin-Prozess erwartet {erwartet}", st.st_size),
+            ));
+        }
+        let shm = Self::map(fd)?;
         assert_eq!(shm.header().magic, MAGIC, "falscher Speicherblock");
         Ok(shm)
     }
@@ -375,5 +393,28 @@ impl Reply {
     }
     pub fn err(e: impl ToString) -> Self {
         Self { ok: false, error: Some(e.to_string()), ..Default::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn falsches_layout_scheitert_laut() {
+        let name = std::ffi::CString::new("osynth-test").unwrap();
+        let fd = unsafe { libc::memfd_create(name.as_ptr(), 0) };
+        assert!(fd >= 0);
+        assert_eq!(unsafe { libc::ftruncate(fd, 4096) }, 0);
+        let e = Shm::from_fd(fd).err().expect("muss scheitern");
+        assert!(e.to_string().contains("neu bauen"), "{e}");
+    }
+
+    #[test]
+    fn passendes_layout_geht() {
+        let a = Shm::create("osynth-test", 48000).unwrap();
+        let fd = unsafe { libc::dup(a.raw_fd()) };
+        let b = Shm::from_fd(fd).unwrap();
+        assert_eq!(b.header().sample_rate, 48000);
     }
 }
