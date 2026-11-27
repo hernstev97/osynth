@@ -687,13 +687,18 @@ impl Steuerung {
         if t.noten.is_empty() {
             return;
         }
-        let position = t.noten.iter().map(|(_, n)| n.start).fold(t.start, f64::min);
+        // nicht vor Schlag 0 (der Latenzausgleich kann die ersten Noten knapp davor legen)
+        let position = t.noten.iter().map(|(_, n)| n.start).fold(t.start, f64::min).max(0.0);
         for (id, filter) in &t.spuren {
             let mut noten: Vec<Note> = t
                 .noten
                 .iter()
                 .filter(|(k, _)| *filter == 0 || *k + 1 == *filter)
-                .map(|(_, n)| Note { start: n.start - position, ..*n })
+                .map(|(_, n)| {
+                    let start = (n.start - position).max(0.0);
+                    let laenge = (n.start + n.laenge - position - start).max(1.0 / 64.0);
+                    Note { start, laenge, ..*n }
+                })
                 .collect();
             noten.sort_by(|a, b| a.start.total_cmp(&b.start));
             if !noten.is_empty() {
@@ -766,7 +771,14 @@ impl Steuerung {
                 }
                 VonKern::AufnahmeStart { schlag, frame } => {
                     if let Some(w) = &self.schreiber {
-                        w.senden(SchreibBefehl::Start { frame, schlag });
+                        // Ausgleich der Latenz könnte den Anfang vor Schlag 0 legen: dort abschneiden
+                        let (schlag, ueberspringen) = if schlag < 0.0 {
+                            let spb = self.sr as f64 * 60.0 / self.tw.map(|t| t.tempo).unwrap_or(120.0);
+                            (0.0, (-schlag * spb).round() as u64)
+                        } else {
+                            (schlag, 0)
+                        };
+                        w.senden(SchreibBefehl::Start { frame, schlag, ueberspringen });
                     }
                     if self.midi_take.is_none() && !self.midi_spuren.is_empty() {
                         self.midi_take = Some(MidiTake {
