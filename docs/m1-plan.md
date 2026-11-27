@@ -105,3 +105,8 @@ Zu Punkten, die Version F nicht zeigt:
 5. **Sends:** ein Regler je Return-Bus wie in Ableton. Busse lassen sich als Return markieren (z. B. „Hall Return“, „Delay Return“); jeder Kanal bekommt dann automatisch einen Send-Regler für jeden Return. Keine Zielwahl.
 6. **Kopfhörer-Modus** (Zeile im Feld Ausgangsschutz, standardmäßig an): Der Schutz löst schon ab 0 dBFS statt +6 dBFS aus, und der Ausgang hat einen festen, einstellbaren Lautstärkedeckel (Standard −12 dB). Gilt für das Programm, nicht für das Projekt.
 7. Kleinere Vorschläge aus Paket C2 gelten wie gebaut, bis Steven etwas anderes sagt: neuer Send startet bei −12 dB, Vor-Fader-Send mit bernsteinfarbenem Bogen, M aktiv in Bernstein, Umgehen per Knopf beim Überfahren, Doppelklick benennt um, Rechtsklick öffnet die Farbe, Master bleibt beim Scrollen rechts stehen, Makro zuordnen per Parametersuche oder „Lernen“.
+8. **Live-MIDI** spielt auf der ausgewählten Spur (Logic), auch ohne R. Aufgenommen wird auf allen Spuren mit R.
+9. **Mithören** über eine Taste „I“ im Spurkopf neben M S R, nur auf Audiospuren, Standard aus (`Spur.mithoeren`).
+10. **Integrierte Lautheit** zählt über mehrere Abspielvorgänge weiter; Klick auf den Wert setzt zurück.
+11. **Clipkanten** bekommen standardmäßig 2 ms Blende, eigene Blenden gehen vor, abschaltbar je Clip (`AudioClip.ohne_kantenblende`).
+12. Weitere Engine-Vorschläge gelten wie gebaut: Cycle-Aufnahme legt je Durchgang eine Audiodatei an und führt MIDI zusammen; Solo auf einem Bus lässt nur dessen Anteil hören; Stumm schaltet auch Vor-Fader-Sends; einfacher eigener Klick fürs Metronom.
