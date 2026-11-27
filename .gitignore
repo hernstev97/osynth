@@ -1,0 +1,8 @@
+/target
+**/target
+*.swp
+# erzeugtes Material (reproduzierbar aus Skripten)
+/blindtest/audio/
+/blindtest/private/
+/third_party/*/build/
+/scratch/
