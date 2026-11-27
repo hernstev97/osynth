@@ -24,6 +24,8 @@ fn spielen(f: impl Fn(&mut Clip, &mut AudioClip), tempo: f64, samples: usize, bl
         ClipInhalt::Audio(a) => a.clone(),
         _ => unreachable!(),
     };
+    // die genauen Vergleiche unten ohne Kantenblende; die prüft `kantenblende_2ms`
+    a.ohne_kantenblende = true;
     f(c, &mut a);
     c.inhalt = ClipInhalt::Audio(a);
     let mut ps = pruefstand(&d);
@@ -190,7 +192,8 @@ fn clip_verschieben_ohne_neuaufbau() {
     ps.projekt(&p);
     let [l, _] = ps.rendern(24000, 512);
     assert!(l[..12000].iter().all(|&x| x == 0.0));
-    assert!(l[12000..].iter().all(|&x| x == 0.5));
+    // nach der 2-ms-Kantenblende
+    assert!(l[12000 + 96..].iter().all(|&x| x == 0.5));
 }
 
 #[test]
@@ -214,4 +217,40 @@ fn clip_aenderung_blendet_ueber() {
     let max_schritt = l.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
     assert!(max_schritt < 0.002, "Sprung {max_schritt}");
     assert!((l[300] - ziel).abs() < 1e-6);
+}
+
+#[test]
+fn kantenblende_2ms() {
+    let roh = rampe();
+    // Clip ab Schlag 1, 0,25 Schläge (6000 Samples), mit Versatz: Kanten an Anfang und Ende
+    let [l, _] = spielen(
+        |c, a| {
+            a.ohne_kantenblende = false;
+            a.versatz_s = 0.01;
+            c.laenge = 0.25;
+        },
+        120.0,
+        40000,
+        128,
+    );
+    let k = 96; // 2 ms bei 48 kHz
+    let v = 480; // Versatz 10 ms
+    assert_eq!(l[24000], 0.0);
+    assert!((l[24000 + k / 2] - roh[0][v + k / 2] * 0.5).abs() < 1e-6);
+    assert_eq!(l[24000 + k], roh[0][v + k]);
+    assert_eq!(l[24000 + 3000], roh[0][v + 3000]);
+    assert!(l[29999].abs() < 1e-6, "Ende ausgeblendet: {}", l[29999]);
+    assert!((l[30000 - 1 - k / 2] - roh[0][v + 6000 - 1 - k / 2] * 0.5).abs() < 1e-6);
+    // eigene Blende geht vor
+    let [l, _] = spielen(
+        |c, a| {
+            a.ohne_kantenblende = false;
+            a.einblenden = 0.25;
+            c.laenge = 1.0;
+        },
+        120.0,
+        40000,
+        128,
+    );
+    assert!((l[24000 + 3000] - roh[0][3000] * 0.5).abs() < 1e-6);
 }
