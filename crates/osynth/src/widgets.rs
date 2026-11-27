@@ -443,9 +443,9 @@ pub fn regler_zeichnen(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil) {
 }
 
 /// Drehregler bedienen: senkrecht ziehen (Umschalt = fein), Mausrad, Doppelklick oder
-/// Strg-Klick auf `standard`. `wert` 0…1. `rect` ist die Klickfläche, gezeichnet wird mittig.
-pub fn regler(ui: &mut Ui, rect: Rect, id: Id, wert: &mut f64, standard: f64, stil: &ReglerStil) -> Response {
-    let mut resp = ui.interact(rect, id, Sense::click_and_drag());
+/// Strg-Klick auf `standard`. `wert` 0…1. `flaeche` ist die Klickfläche, gezeichnet wird um `mitte`.
+pub fn regler(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, standard: f64, stil: &ReglerStil) -> Response {
+    let mut resp = ui.interact(flaeche, id, Sense::click_and_drag());
     let alt = *wert;
     if resp.dragged() {
         let dy = resp.drag_delta().y as f64;
@@ -463,7 +463,6 @@ pub fn regler(ui: &mut Ui, rect: Rect, id: Id, wert: &mut f64, standard: f64, st
     if *wert != alt {
         resp.mark_changed();
     }
-    let mitte = rect.center();
     regler_zeichnen(ui.painter(), mitte, *wert as f32, stil);
     resp
 }
@@ -988,8 +987,12 @@ mod tests {
     #[test]
     fn pan() {
         assert_eq!(pan_text(0.0), "C");
-        assert_eq!(pan_text(-0.36), "L18");
-        assert_eq!(pan_text(0.1), "R5");
+        // wie `fmtPan` in F: Hats 0,18 → „R18“, Pad −0,1 → „L10“, Lead 0,05 → „R5“
+        assert_eq!(pan_text(0.18), "R18");
+        assert_eq!(pan_text(-0.1), "L10");
+        assert_eq!(pan_text(0.05), "R5");
+        assert_eq!(pan_text(-1.0), "L100");
+        assert_eq!(pan_text(0.004), "C");
         assert_eq!(pan_zu_regler(0.0), 0.5);
         assert_eq!(pan_zu_regler(-1.0), 0.0);
         assert_eq!(pan_zu_regler(3.0), 1.0);

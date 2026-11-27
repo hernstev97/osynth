@@ -1,0 +1,750 @@
+//! Reiter „Geräte“ (Version F, `.rack`): links die Kurzform des Kanalzugs (Eingang, Ausgang,
+//! Fader), dann die Geräte der Kette nebeneinander, am Ende „+“.
+//!
+//! Gerät: Kopf mit Ein/Aus, Name, Format, Zustand, Fenster-Knopf; bei Instrumenten die
+//! Preset-Zeile; darunter bis zu 8 Makroregler, je einem Plugin-Parameter zugeordnet.
+//!
+//! Bedienung (was F nicht zeigt, nach Ableton/Logic, hier gesammelt änderbar):
+//! * Kopf ziehen: Reihenfolge ändern. Rechtsklick auf den Kopf: Fenster, Umgehen, Entfernen.
+//! * Leeres Makrofeld „+ Makro“: Klick öffnet die Zuordnung: Parameter suchen oder „Lernen“
+//!   (im Plugin-Fenster einen Regler bewegen, der erste geänderte Parameter wird zugeordnet).
+//! * Makro-Beschriftung: Doppelklick benennt um, Rechtsklick: Umbenennen, Zuordnung lösen.
+//! * „+“ am Ende und leere Insert-Slots im Mixer öffnen das Plugin-Suchmenü (Steven,
+//!   27.11.: Suchfeld oben, darunter nach Art und Hersteller gruppiert).
+//! * Plugins (`osynth_plugin_host::PluginInfo`) lassen sich per egui-Drag&Drop in die Kette ziehen.
+use crate::mixer::{self, KanalId};
+use crate::theme;
+use crate::widgets::{self, FaderStil, ReglerStil};
+use crate::zustand::Auswahl;
+use eframe::egui::{self, Align2, Color32, Id, Rect, Sense, Ui, pos2, vec2};
+use osynth_engine::{Befehl, Engine, PluginZustand, Status};
+use osynth_modell::{Ausgang, Eingang, Kanal, Makro, Plugin, PluginFormat, Projekt, SpurArt};
+use osynth_plugin_host::PluginInfo;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Höchstzahl Makros je Gerät
+pub const MAKROS_MAX: usize = 8;
+
+// ---------------------------------------------------------------------------
+// Plugins: Liste, Einfügen, Zustand, Fenster
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct PluginListe {
+    liste: Option<Arc<Vec<PluginInfo>>>,
+    sucht: bool,
+}
+
+fn liste_id() -> Id {
+    Id::unique("osynth-c2-pluginliste")
+}
+
+/// Gefundene Plugins. Beim ersten Aufruf startet die Suche im Hintergrund
+/// (`osynth_plugin_host::suchen`); bis dahin `None`.
+pub fn plugin_liste(ctx: &egui::Context) -> Option<Arc<Vec<PluginInfo>>> {
+    let z: PluginListe = ctx.data(|d| d.get_temp(liste_id())).unwrap_or_default();
+    if z.liste.is_none() && !z.sucht {
+        ctx.data_mut(|d| d.insert_temp(liste_id(), PluginListe { liste: None, sucht: true }));
+        let ctx2 = ctx.clone();
+        std::thread::Builder::new()
+            .name("plugin-suche".into())
+            .spawn(move || {
+                let l = osynth_plugin_host::suchen();
+                ctx2.data_mut(|d| d.insert_temp(liste_id(), PluginListe { liste: Some(Arc::new(l)), sucht: false }));
+                ctx2.request_repaint();
+            })
+            .ok();
+    }
+    z.liste
+}
+
+/// Liste fest vorgeben (Vorschau, Tests) oder nach einer neuen Suche setzen.
+pub fn plugin_liste_setzen(ctx: &egui::Context, liste: Vec<PluginInfo>) {
+    ctx.data_mut(|d| d.insert_temp(liste_id(), PluginListe { liste: Some(Arc::new(liste)), sucht: false }));
+}
+
+/// Plugin aus der Suche in eine Kette einsetzen. `an` = Position; `None` setzt Instrumente
+/// an den Anfang und Effekte ans Ende. Gibt die Instanz-ID zurück.
+pub fn plugin_einfuegen(kanal: &mut Kanal, info: &PluginInfo, an: Option<usize>) -> String {
+    let p = kanal.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
+    p.hersteller = info.hersteller.clone();
+    p.instrument = info.instrument;
+    let id = p.id.clone();
+    let neu = kanal.geraete.pop().expect("gerade angelegt");
+    let ziel = match an {
+        Some(i) => i.min(kanal.geraete.len()),
+        None if info.instrument => 0,
+        None => kanal.geraete.len(),
+    };
+    kanal.geraete.insert(ziel, neu);
+    id
+}
+
+/// Gerät in der Kette verschieben: von `von` vor die Lücke `vor` (0…len).
+pub fn verschieben(geraete: &mut Vec<Plugin>, von: usize, vor: usize) {
+    if von >= geraete.len() || vor > geraete.len() || vor == von || vor == von + 1 {
+        return;
+    }
+    let g = geraete.remove(von);
+    let ziel = if vor > von { vor - 1 } else { vor };
+    geraete.insert(ziel, g);
+}
+
+pub fn plugin_zustand<'a>(status: &'a Status, plugin_id: &str) -> Option<&'a PluginZustand> {
+    status.plugins.iter().find(|(id, _)| id == plugin_id).map(|(_, z)| z)
+}
+
+/// Farbe des Zustandspunkts; `None` = läuft (kein Punkt).
+pub fn zustand_farbe(z: Option<&PluginZustand>) -> Option<Color32> {
+    match z {
+        None | Some(PluginZustand::Laeuft) => None,
+        Some(PluginZustand::Laedt) => Some(theme::T_3),
+        Some(PluginZustand::Neustart) => Some(theme::AMBER),
+        Some(PluginZustand::Fehler(_)) => Some(theme::RED),
+    }
+}
+
+/// Kurzer Klartext zum Zustand.
+pub fn zustand_text(z: &PluginZustand) -> String {
+    match z {
+        PluginZustand::Laedt => "Lädt …".into(),
+        PluginZustand::Laeuft => "Läuft".into(),
+        PluginZustand::Neustart => "Abgestürzt, startet neu. Die Spur spielt ohne das Plugin weiter.".into(),
+        PluginZustand::Fehler(t) => format!("Fehler: {t}"),
+    }
+}
+
+/// Plugin-Fenster öffnen (Skalierung des Monitors, auf dem OSYNTH gerade ist).
+pub fn fenster_oeffnen(engine: &Engine, ctx: &egui::Context, plugin_id: &str) {
+    engine.befehl(Befehl::PluginFensterOeffnen { plugin_id: plugin_id.to_string(), skalierung: ctx.pixels_per_point() as f64 });
+}
+
+fn format_text(f: PluginFormat) -> &'static str {
+    match f {
+        PluginFormat::Clap => "CLAP",
+        PluginFormat::Vst3 => "VST3",
+    }
+}
+
+/// Passt ein Plugin zur Suche? (Name oder Hersteller, Groß/klein egal, alle Wörter)
+pub fn passt(info: &PluginInfo, suche: &str) -> bool {
+    let heu = format!("{} {}", info.name, info.hersteller).to_lowercase();
+    suche.to_lowercase().split_whitespace().all(|w| heu.contains(w))
+}
+
+#[derive(Clone, Default)]
+struct SuchZustand {
+    text: String,
+    fokus_gesetzt: bool,
+}
+
+/// Plugin-Suchmenü an `anker` (öffnet bei Klick). Gibt das gewählte Plugin zurück.
+/// `mit_instrumenten` = false blendet Instrumente aus (Busse, Master).
+pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<PluginInfo> {
+    let mut wahl = None;
+    let sid = anker.id.with("plugin-suche");
+    let offen = egui::Popup::menu(anker)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(300.0)
+        .show(|ui| {
+            let mut z: SuchZustand = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
+            let te = ui.add(egui::TextEdit::singleline(&mut z.text).hint_text("Plugin suchen").desired_width(f32::INFINITY));
+            if !z.fokus_gesetzt {
+                te.request_focus();
+                z.fokus_gesetzt = true;
+            }
+            let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(4.0);
+            match plugin_liste(ui.ctx()) {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(egui::RichText::new("Suche Plugins …").color(theme::T_2));
+                    });
+                }
+                Some(l) => {
+                    let treffer: Vec<&PluginInfo> =
+                        l.iter().filter(|p| (mit_instrumenten || !p.instrument) && passt(p, &z.text)).collect();
+                    if treffer.is_empty() {
+                        ui.label(egui::RichText::new(if l.is_empty() { "Keine Plugins gefunden" } else { "Kein Treffer" }).color(theme::T_3));
+                    }
+                    if enter {
+                        wahl = treffer.first().map(|p| (*p).clone());
+                    }
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        for (titel, instr) in [("Instrumente", true), ("Effekte", false)] {
+                            let gruppe: Vec<&&PluginInfo> = treffer.iter().filter(|p| p.instrument == instr).collect();
+                            if gruppe.is_empty() {
+                                continue;
+                            }
+                            ui.add_space(2.0);
+                            ui.label(egui::RichText::new(titel).font(theme::schrift_semibold(12.0)).color(theme::T_HI));
+                            let mut nach_hersteller: BTreeMap<&str, Vec<&PluginInfo>> = BTreeMap::new();
+                            for p in gruppe {
+                                let h = if p.hersteller.is_empty() { "Unbekannt" } else { p.hersteller.as_str() };
+                                nach_hersteller.entry(h).or_default().push(p);
+                            }
+                            for (h, ps) in nach_hersteller {
+                                ui.label(egui::RichText::new(h).font(theme::schrift(11.0)).color(theme::T_3));
+                                for p in ps {
+                                    let rechts = if p.yabridge { format!("{} · Wine", format_text(p.format)) } else { format_text(p.format).to_string() };
+                                    let b = egui::Button::new(egui::RichText::new(&p.name).color(theme::T))
+                                        .right_text(egui::RichText::new(rechts).font(theme::schrift(11.0)).color(theme::T_3))
+                                        .frame_when_inactive(false);
+                                    if ui.add_sized([ui.available_width(), 22.0], b).clicked() {
+                                        wahl = Some(p.clone());
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+            }
+            if wahl.is_some() {
+                ui.close();
+            }
+            ui.data_mut(|d| d.insert_temp(sid, z));
+        });
+    if offen.is_none() || wahl.is_some() {
+        // beim nächsten Öffnen leer und mit Fokus beginnen
+        anker.ctx.data_mut(|d| d.remove::<SuchZustand>(sid));
+    }
+    wahl
+}
+
+// ---------------------------------------------------------------------------
+// Kopfzeile
+// ---------------------------------------------------------------------------
+
+/// Text für die Kopfzeile im Reiter Geräte (F: „**Bass** · 4 Geräte · CPU 6,0 %“):
+/// (Name fett, Rest). CPU je Gerät liefert die Engine noch nicht, daher ohne.
+pub fn kopf_info(projekt: &Projekt, auswahl: &Auswahl) -> Option<(String, String)> {
+    let k = KanalId::aus_auswahl(auswahl)?;
+    let name = match &k {
+        KanalId::Spur(id) => projekt.spur(id)?.name.clone(),
+        KanalId::Bus(id) => projekt.bus(id)?.name.clone(),
+        KanalId::Master => "Master".into(),
+    };
+    let n = mixer::kanal(projekt, &k)?.geraete.len();
+    Some((name, format!("{n} {}", if n == 1 { "Gerät" } else { "Geräte" })))
+}
+
+// ---------------------------------------------------------------------------
+// Geräte-Kette
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ziehen {
+    von: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Lernen {
+    plugin: String,
+    vorher: Vec<(u32, f64)>,
+}
+
+fn lernen_id() -> Id {
+    Id::unique("osynth-c2-makro-lernen")
+}
+
+pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: &Engine, auswahl: &mut Auswahl) {
+    let gesamt = ui.available_rect_before_wrap();
+    ui.allocate_rect(gesamt, Sense::hover());
+    ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
+
+    let Some(k) = KanalId::aus_auswahl(auswahl).filter(|k| mixer::kanal(projekt, k).is_some()) else {
+        ui.painter().text(gesamt.center(), Align2::CENTER_CENTER, "Keine Spur ausgewählt", theme::schrift(13.0), theme::T_3);
+        return;
+    };
+
+    // Kurzinfos und Routing-Daten, bevor der Kanal veränderlich geliehen wird
+    let (name, unterzeile, eingang) = match &k {
+        KanalId::Spur(id) => {
+            let s = projekt.spur(id).expect("geprüft");
+            let art = match s.art {
+                SpurArt::Midi => "MIDI",
+                SpurArt::Audio => "Audio",
+            };
+            let unter = match crate::spurkopf::instrument_name(s) {
+                Some(i) => format!("{art} · {i}"),
+                None => art.to_string(),
+            };
+            (s.name.clone(), unter, Some(eingang_text(s.art, &s.eingang)))
+        }
+        KanalId::Bus(id) => (projekt.bus(id).expect("geprüft").name.clone(), "Bus".to_string(), None),
+        KanalId::Master => ("Master".to_string(), "Ausgang 1–2".to_string(), None),
+    };
+    let busse: Vec<osynth_modell::Bus> = projekt
+        .busse
+        .iter()
+        .map(|b| osynth_modell::Bus { id: b.id.clone(), name: b.name.clone(), farbe: b.farbe, kanal: Kanal::default() })
+        .collect();
+    let kanten = mixer::bus_kanten(projekt);
+    let mit_instrumenten = matches!(&k, KanalId::Spur(_));
+    let kanal = mixer::kanal_mut(projekt, &k).expect("geprüft");
+
+    let innen = gesamt.shrink(8.0);
+    let kette_b: f32 = 170.0 + 6.0 + kanal.geraete.iter().map(|p| geraet_breite(p) + 6.0).sum::<f32>() + 34.0;
+    let mut kette_ui = ui.new_child(egui::UiBuilder::new().max_rect(innen));
+    egui::ScrollArea::horizontal().id_salt("osynth-geraete-kette").auto_shrink([false, false]).show(&mut kette_ui, |ui| {
+        let (inhalt, _) = ui.allocate_exact_size(vec2(kette_b, innen.height()), Sense::hover());
+        let mut x = inhalt.left();
+        let io = Rect::from_min_size(pos2(x, inhalt.top()), vec2(170.0, inhalt.height()));
+        kanal_kurz(ui, io, &k, kanal, &name, &unterzeile, eingang.as_deref(), &busse, &kanten, status);
+        x += 170.0 + 6.0;
+
+        let zid = Id::unique(("geraete-ziehen", k.pegel_id()));
+        let ziehen: Option<Ziehen> = ui.data(|d| d.get_temp(zid));
+        let mut rects = Vec::with_capacity(kanal.geraete.len());
+        let mut aktion: Option<GeraetAktion> = None;
+        for i in 0..kanal.geraete.len() {
+            let b = geraet_breite(&kanal.geraete[i]);
+            let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(b, inhalt.height()));
+            rects.push(r);
+            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, ziehen.map(|z| z.von) == Some(i)) {
+                aktion = Some(a);
+            }
+            x += b + 6.0;
+        }
+        let plus = Rect::from_min_size(pos2(x, inhalt.top()), vec2(34.0, inhalt.height()));
+        let plus_resp = ui.interact(plus, Id::unique(("geraete-plus", k.pegel_id())), Sense::click());
+        let p = ui.painter();
+        p.rect_filled(plus, 4.0, if plus_resp.hovered() { theme::CTL } else { theme::HEAD });
+        widgets::icon(p, Rect::from_center_size(plus.center(), vec2(16.0, 16.0)), widgets::Icon::Plus, theme::T_2);
+        if let Some(info) = plugin_auswahl(&plus_resp, mit_instrumenten) {
+            plugin_einfuegen(kanal, &info, None);
+        }
+
+        // Lücke unter dem Mauszeiger (für Ziehen und Ablegen)
+        let luecke = |px: f32| rects.iter().filter(|r| r.center().x < px).count();
+        let zeiger = ui.ctx().pointer_latest_pos();
+        let mut markierung = None;
+        let rack = Rect::from_x_y_ranges(inhalt.left() + 176.0..=plus.right(), inhalt.y_range());
+        let rack_resp = ui.interact(rack, Id::unique(("geraete-rack", k.pegel_id())), Sense::hover());
+        if let (Some(z), Some(pos)) = (ziehen, zeiger) {
+            let l = luecke(pos.x);
+            if l != z.von && l != z.von + 1 {
+                markierung = Some(l);
+            }
+            if ui.input(|i| i.pointer.any_released()) {
+                verschieben(&mut kanal.geraete, z.von, l);
+                ui.data_mut(|d| d.remove::<Ziehen>(zid));
+            }
+        } else if let (Some(_), Some(pos)) = (rack_resp.dnd_hover_payload::<PluginInfo>(), zeiger) {
+            markierung = Some(luecke(pos.x));
+        }
+        if let (Some(info), Some(pos)) = (rack_resp.dnd_release_payload::<PluginInfo>(), zeiger) {
+            plugin_einfuegen(kanal, &info, Some(luecke(pos.x)));
+        }
+        if let Some(l) = markierung {
+            let mx = if l == 0 { rects.first().map(|r| r.left() - 3.0).unwrap_or(plus.left() - 3.0) } else { rects[l - 1].right() + 3.0 };
+            ui.painter().rect_filled(Rect::from_center_size(pos2(mx, inhalt.center().y), vec2(2.0, inhalt.height())), 1.0, theme::AMBER);
+        }
+
+        match aktion {
+            Some(GeraetAktion::ZiehenStart(i)) => {
+                ui.data_mut(|d| d.insert_temp(zid, Ziehen { von: i }));
+            }
+            Some(GeraetAktion::Entfernen(i)) => {
+                kanal.geraete.remove(i);
+            }
+            None => {}
+        }
+    });
+}
+
+fn eingang_text(art: SpurArt, e: &Eingang) -> String {
+    match (art, e) {
+        (SpurArt::Midi, Eingang::Standard) => "Alle MIDI".into(),
+        (SpurArt::Audio, Eingang::Standard) => "Eingang 1–2".into(),
+        (_, Eingang::Audio { erster, stereo: true }) => format!("Eingang {}–{}", erster + 1, erster + 2),
+        (_, Eingang::Audio { erster, stereo: false }) => format!("Eingang {}", erster + 1),
+        (_, Eingang::Midi { port, kanal: Some(k) }) => format!("{port} · K{k}"),
+        (_, Eingang::Midi { port, kanal: None }) => port.clone(),
+    }
+}
+
+/// Breite eines Geräts: 4 Makrospalten 410 (F: Serum 2), sonst 3 Spalten 294 (F: Hall).
+fn geraet_breite(p: &Plugin) -> f32 {
+    if makro_felder(p) > 6 { 410.0 } else { 294.0 }
+}
+
+/// Anzahl Makrofelder: zugeordnete plus ein leeres, solange Platz ist.
+fn makro_felder(p: &Plugin) -> usize {
+    (p.makros.len() + 1).min(MAKROS_MAX)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn kanal_kurz(
+    ui: &mut Ui,
+    rect: Rect,
+    k: &KanalId,
+    kanal: &mut Kanal,
+    name: &str,
+    unterzeile: &str,
+    eingang: Option<&str>,
+    busse: &[osynth_modell::Bus],
+    kanten: &std::collections::HashMap<String, Vec<String>>,
+    status: &Status,
+) {
+    let id = Id::unique(("kanal-kurz", k.pegel_id()));
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 4.0, theme::HEAD);
+    let innen = rect.shrink(10.0);
+    let mut y = innen.top();
+    widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 18.0)), Align2::LEFT_CENTER, name, theme::schrift_bold(13.5), theme::T_HI);
+    y += 18.0;
+    widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 15.0)), Align2::LEFT_CENTER, unterzeile, theme::schrift(11.5), theme::T_3);
+    y += 15.0 + 6.0;
+    let zeile = |y: f32| Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 23.0));
+    let reihe = |r: Rect, links: &str, rechts: &str, hover: bool| {
+        p.rect_filled(r, 3.0, if hover { theme::CTL_HI } else { theme::CTL });
+        p.text(r.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, links, theme::schrift(11.5), theme::T_2);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 60.0..=r.right() - 8.0, r.y_range()), Align2::RIGHT_CENTER, rechts, theme::schrift(11.5), theme::T);
+    };
+    if let Some(e) = eingang {
+        reihe(zeile(y), "Eingang", e, false);
+        y += 23.0 + 6.0;
+    }
+    if *k != KanalId::Master {
+        let r = zeile(y);
+        let resp = ui.interact(r, id.with("ausgang"), Sense::click());
+        let ziel = match &kanal.ausgang {
+            Ausgang::Master => "Master".to_string(),
+            Ausgang::Bus(b) => busse.iter().find(|x| &x.id == b).map(|x| x.name.clone()).unwrap_or_else(|| "?".into()),
+        };
+        reihe(r, "Ausgang", &ziel, resp.hovered());
+        egui::Popup::menu(&resp).show(|ui| {
+            mixer::ausgang_menue(ui, &mut kanal.ausgang, busse, &|z| mixer::ziel_erlaubt(kanten, k, z));
+        });
+        y += 23.0 + 6.0;
+    }
+
+    // Fader mit Pegeln (F: .vf), unten der dB-Wert
+    let wert_r = Rect::from_min_size(pos2(innen.left(), innen.bottom() - 23.0), vec2(innen.width(), 23.0));
+    p.rect_filled(wert_r, 3.0, theme::CTL);
+    p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_text(kanal.lautstaerke_db), theme::schrift(11.5), theme::T);
+    let vf = Rect::from_x_y_ranges(innen.x_range(), (y + 6.0)..=(wert_r.top() - 6.0 - 6.0));
+    if vf.height() > 30.0 {
+        let gesamt_b = 3.0 + 7.0 + 5.0 + 7.0 + 5.0;
+        let x0 = (vf.center().x - gesamt_b / 2.0).round();
+        let bahn = Rect::from_x_y_ranges(x0..=x0 + 3.0, vf.y_range());
+        let mut resp = ui.interact(Rect::from_center_size(bahn.center(), vec2(28.0, vf.height() + 12.0)), id.with("fader"), Sense::click_and_drag());
+        widgets::fader_bedienen(ui, &mut resp, vf.height(), &mut kanal.lautstaerke_db);
+        p.rect_filled(bahn, 0.0, theme::WELL);
+        let pegel = widgets::pegel_lesen(ui.ctx(), status, k.pegel_id());
+        widgets::pegel_senkrecht(&p, Rect::from_x_y_ranges(x0 + 10.0..=x0 + 15.0, vf.y_range()), pegel.anteil[0], pegel.halt[0]);
+        widgets::pegel_senkrecht(&p, Rect::from_x_y_ranges(x0 + 22.0..=x0 + 27.0, vf.y_range()), pegel.anteil[1], pegel.halt[1]);
+        let fy = vf.bottom() - vf.height() * widgets::db_zu_weg(kanal.lautstaerke_db);
+        widgets::fader_kappe(&p, bahn.center().x, fy, &FaderStil::kette(), theme::KNOB_POINTER);
+    }
+}
+
+enum GeraetAktion {
+    ZiehenStart(usize),
+    Entfernen(usize),
+}
+
+fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, engine: &Engine, wird_gezogen: bool) -> Option<GeraetAktion> {
+    let id = Id::unique(("geraet", pl.id.as_str()));
+    let mut aktion = None;
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 4.0, theme::HEAD);
+
+    // --- Kopf
+    let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
+    let kopf_resp = ui.interact(kopf, id.with("kopf"), Sense::click_and_drag());
+    p.rect_filled(kopf, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, widgets::GERAET_KOPF);
+    if kopf_resp.drag_started() {
+        aktion = Some(GeraetAktion::ZiehenStart(i));
+    }
+    if kopf_resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    let mut x = kopf.left() + 10.0;
+    let cy = kopf.center().y;
+    let power_r = Rect::from_center_size(pos2(x + 7.0, cy), vec2(18.0, 18.0));
+    let power = ui.interact(power_r, id.with("power"), Sense::click());
+    if power.clicked() {
+        pl.umgangen = !pl.umgangen;
+    }
+    widgets::icon(&p, Rect::from_center_size(power_r.center(), vec2(14.0, 14.0)), widgets::Icon::Power, if pl.umgangen { theme::T_3 } else { theme::AMBER });
+    let power = power.on_hover_text(if pl.umgangen { "Einschalten" } else { "Umgehen" });
+    let _ = power;
+    x += 14.0 + 8.0;
+
+    let fenster_r = Rect::from_center_size(pos2(kopf.right() - 10.0 - 8.0, cy), vec2(20.0, 20.0));
+    let fenster = ui.interact(fenster_r, id.with("fenster"), Sense::click());
+    widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(16.0, 16.0)), widgets::Icon::Fenster, if fenster.hovered() { theme::T_HI } else { theme::T_2 });
+    if fenster.on_hover_text("Plugin-Fenster öffnen").clicked() || kopf_resp.double_clicked() {
+        fenster_oeffnen(engine, ui.ctx(), &pl.id);
+    }
+
+    let zustand = plugin_zustand(status, &pl.id);
+    let mut rechts = fenster_r.left() - 8.0;
+    if let Some(z) = zustand {
+        let (t, f) = match z {
+            PluginZustand::Laeuft => ("", theme::T_3),
+            PluginZustand::Laedt => ("lädt", theme::T_3),
+            PluginZustand::Neustart => ("Neustart", theme::AMBER),
+            PluginZustand::Fehler(_) => ("Fehler", theme::RED),
+        };
+        if !t.is_empty() {
+            let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, t, theme::schrift_medium(11.0), f);
+            rechts = r.left() - 8.0;
+        }
+    }
+    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=(rechts - 40.0).max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift_semibold(12.5), if pl.umgangen { theme::T_2 } else { theme::T_HI });
+    x += nb + 8.0;
+    if x + 24.0 < rechts {
+        p.text(pos2(x, cy), Align2::LEFT_CENTER, format_text(pl.format), theme::schrift(11.0), theme::T_3);
+    }
+    kopf_resp.context_menu(|ui| {
+        if ui.button("Fenster öffnen").clicked() {
+            fenster_oeffnen(engine, ui.ctx(), &pl.id);
+            ui.close();
+        }
+        ui.checkbox(&mut pl.umgangen, "Umgehen");
+        ui.separator();
+        if ui.button("Entfernen").clicked() {
+            aktion = Some(GeraetAktion::Entfernen(i));
+            ui.close();
+        }
+    });
+
+    // --- Körper
+    let koerper = Rect::from_x_y_ranges(rect.left() + 10.0..=rect.right() - 10.0, kopf.bottom() + 10.0..=rect.bottom() - 10.0);
+    let mut y = koerper.top();
+    match zustand {
+        Some(z @ (PluginZustand::Neustart | PluginZustand::Fehler(_))) => {
+            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
+            p.rect_filled(r, 3.0, theme::WELL);
+            let farbe = if matches!(z, PluginZustand::Neustart) { theme::AMBER } else { theme::RED };
+            widgets::icon(&p, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(13.0, 13.0)), widgets::Icon::Warnung, farbe);
+            let text = match z {
+                PluginZustand::Neustart => "Abgestürzt, startet neu. Spur spielt ohne.".to_string(),
+                PluginZustand::Fehler(t) => t.clone(),
+                _ => String::new(),
+            };
+            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 30.0..=r.right() - 8.0, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(12.0), theme::T);
+            y += 26.0 + 10.0;
+        }
+        _ if pl.instrument => {
+            // Preset-Zeile (F). Den Preset-Namen meldet das Plugin-Hosting noch nicht.
+            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
+            p.rect_filled(r, 3.0, theme::WELL);
+            p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(12.0), theme::T_3);
+            let hersteller = if pl.hersteller.is_empty() { "—" } else { pl.hersteller.as_str() };
+            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 62.0..=r.right() - 10.0, r.y_range()), Align2::LEFT_CENTER, hersteller, theme::schrift(12.0), theme::T_2);
+            y += 26.0 + 10.0;
+        }
+        _ => {}
+    }
+
+    // --- Makros
+    let felder = makro_felder(pl);
+    let spalten = if felder > 6 { 4 } else { 3 };
+    let abstand_x = if spalten > 1 { (koerper.width() - spalten as f32 * 84.0) / (spalten - 1) as f32 } else { 0.0 };
+    let lernen: Option<Lernen> = ui.data(|d| d.get_temp(lernen_id()));
+    let lernt_hier = lernen.as_ref().is_some_and(|l| l.plugin == pl.id);
+    if lernt_hier {
+        // erster geänderter Parameter wird zugeordnet
+        let vorher = lernen.as_ref().map(|l| l.vorher.clone()).unwrap_or_default();
+        if let Some(neu) = pl.parameter.iter().find(|q| vorher.iter().any(|(id, w)| *id == q.id && (*w - q.wert).abs() > 1e-6)) {
+            if pl.makros.len() < MAKROS_MAX && !pl.makros.iter().any(|m| m.param_id == neu.id) {
+                pl.makros.push(Makro { name: neu.name.clone(), param_id: neu.id });
+            }
+            ui.data_mut(|d| d.remove::<Lernen>(lernen_id()));
+        }
+    }
+    let mut entfernen: Option<usize> = None;
+    for f in 0..felder {
+        let sx = koerper.left() + (f % spalten) as f32 * (84.0 + abstand_x);
+        let sy = y + (f / spalten) as f32 * (22.0 + 6.0 + 42.0 + 6.0 + 14.0 + 10.0);
+        if sy + 90.0 > rect.bottom() {
+            break;
+        }
+        let farbe = theme::MAKROFARBEN[f % theme::MAKROFARBEN.len()];
+        let label = Rect::from_min_size(pos2(sx, sy), vec2(84.0, 22.0));
+        let knopf_m = pos2(sx + 42.0, sy + 22.0 + 6.0 + 21.0);
+        let wert_pos = pos2(sx + 42.0, sy + 22.0 + 6.0 + 42.0 + 6.0 + 7.0);
+        let mid = id.with(("makro", f));
+        if f < pl.makros.len() {
+            let pid = pl.makros[f].param_id;
+            let label_resp = ui.interact(label, mid.with("label"), Sense::click());
+            let bg = if pl.umgangen { widgets::schattieren(farbe, -0.45) } else { farbe };
+            p.rect_filled(label, 3.0, bg);
+            let name_id = mid.with("name");
+            let mut name = pl.makros[f].name.clone();
+            if widgets::umbenennen_feld(ui, label, name_id, &mut name, theme::schrift_semibold(11.5)) {
+            } else {
+                widgets::text_gekuerzt(&p, label.shrink2(vec2(4.0, 0.0)), Align2::CENTER_CENTER, &name, theme::schrift_semibold(11.5), theme::MAKRO_TEXT);
+            }
+            pl.makros[f].name = name;
+            if label_resp.double_clicked() {
+                widgets::umbenennen_starten(ui.ctx(), name_id, &pl.makros[f].name);
+            }
+            label_resp.context_menu(|ui| {
+                if ui.button("Umbenennen").clicked() {
+                    widgets::umbenennen_starten(ui.ctx(), name_id, &pl.makros[f].name);
+                    ui.close();
+                }
+                if ui.button("Zuordnung lösen").clicked() {
+                    entfernen = Some(f);
+                    ui.close();
+                }
+            });
+            let param = pl.parameter.iter_mut().find(|q| q.id == pid);
+            let bekannt = param.is_some();
+            let mut v = param.as_ref().map(|q| q.wert).unwrap_or(0.0);
+            let mut stil = ReglerStil::makro(farbe);
+            stil.gedimmt = pl.umgangen || !bekannt;
+            let flaeche = Rect::from_center_size(knopf_m, vec2(84.0, 48.0));
+            // Standardwert des Parameters kennt das Modell nicht: Doppelklick ändert nichts
+            let alt = v;
+            let resp = widgets::regler(ui, flaeche, knopf_m, mid, &mut v, alt, &stil);
+            if resp.changed() {
+                if let Some(q) = param {
+                    q.wert = v;
+                }
+                engine.befehl(Befehl::PluginParameter { plugin_id: pl.id.clone(), param_id: pid, wert: v });
+            }
+            let text = if bekannt { format!("{} %", (v * 100.0).round() as i32) } else { "—".into() };
+            p.text(wert_pos, Align2::CENTER_CENTER, text, theme::schrift(11.0), theme::T_2);
+        } else {
+            // leeres Feld: zuordnen
+            let resp = ui.interact(label.union(Rect::from_center_size(knopf_m, vec2(84.0, 48.0))), mid, Sense::click());
+            let bg = if lernt_hier { theme::AMBER } else if resp.hovered() { theme::CTL } else { theme::WELL };
+            p.rect_filled(label, 3.0, bg);
+            let (t, tf) = if lernt_hier { ("Regler bewegen …", theme::AMBER_TEXT) } else { ("+ Makro", theme::T_3) };
+            p.text(label.center(), Align2::CENTER_CENTER, t, theme::schrift_semibold(11.5), tf);
+            let mut stil = ReglerStil::makro(farbe);
+            stil.gedimmt = true;
+            widgets::regler_zeichnen(&p, knopf_m, 0.0, &stil);
+            if lernt_hier && resp.clicked() {
+                ui.data_mut(|d| d.remove::<Lernen>(lernen_id()));
+            } else if let Some(wahl) = makro_zuordnen(&resp, pl) {
+                match wahl {
+                    Zuordnung::Parameter(param_id, name) => pl.makros.push(Makro { name, param_id }),
+                    Zuordnung::Lernen => {
+                        let vorher = pl.parameter.iter().map(|q| (q.id, q.wert)).collect();
+                        ui.data_mut(|d| d.insert_temp(lernen_id(), Lernen { plugin: pl.id.clone(), vorher }));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(f) = entfernen {
+        pl.makros.remove(f);
+    }
+    if wird_gezogen {
+        p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
+    }
+    aktion
+}
+
+enum Zuordnung {
+    Parameter(u32, String),
+    Lernen,
+}
+
+/// Menü zum Zuordnen eines Makros: „Lernen“ oder Parameter aus der Liste (mit Suche).
+fn makro_zuordnen(anker: &egui::Response, pl: &Plugin) -> Option<Zuordnung> {
+    let mut wahl = None;
+    let sid = anker.id.with("param-suche");
+    let offen = egui::Popup::menu(anker)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(280.0)
+        .show(|ui| {
+            if ui.button("Lernen: im Plugin-Fenster einen Regler bewegen").clicked() {
+                wahl = Some(Zuordnung::Lernen);
+            }
+            ui.separator();
+            let mut such: String = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
+            ui.add(egui::TextEdit::singleline(&mut such).hint_text("Parameter suchen").desired_width(f32::INFINITY));
+            if pl.parameter.is_empty() {
+                ui.label(egui::RichText::new("Das Plugin hat noch keine Parameter gemeldet.").color(theme::T_3));
+            }
+            let s = such.to_lowercase();
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for q in pl.parameter.iter().filter(|q| s.is_empty() || q.name.to_lowercase().contains(&s)).take(400) {
+                    let belegt = pl.makros.iter().any(|m| m.param_id == q.id);
+                    if ui.add_enabled(!belegt, egui::Button::new(&q.name).frame_when_inactive(false)).clicked() {
+                        wahl = Some(Zuordnung::Parameter(q.id, q.name.clone()));
+                    }
+                }
+            });
+            if wahl.is_some() {
+                ui.close();
+            }
+            ui.data_mut(|d| d.insert_temp(sid, such));
+        });
+    if offen.is_none() {
+        anker.ctx.data_mut(|d| d.remove::<String>(sid));
+    }
+    wahl
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(name: &str, instrument: bool) -> PluginInfo {
+        PluginInfo {
+            name: name.into(),
+            hersteller: "Xfer Records".into(),
+            format: PluginFormat::Vst3,
+            pfad: format!("~/.vst3/{name}.vst3"),
+            plugin_id: "abc".into(),
+            instrument,
+            yabridge: false,
+        }
+    }
+
+    #[test]
+    fn einfuegen_und_verschieben() {
+        let mut k = Kanal::default();
+        plugin_einfuegen(&mut k, &info("EQ", false), None);
+        plugin_einfuegen(&mut k, &info("Hall", false), None);
+        plugin_einfuegen(&mut k, &info("Serum 2", true), None);
+        let namen = |k: &Kanal| k.geraete.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert_eq!(namen(&k), ["Serum 2", "EQ", "Hall"]);
+        assert!(k.geraete[0].instrument);
+        assert_eq!(k.geraete[0].hersteller, "Xfer Records");
+        plugin_einfuegen(&mut k, &info("Delay", false), Some(1));
+        assert_eq!(namen(&k), ["Serum 2", "Delay", "EQ", "Hall"]);
+        verschieben(&mut k.geraete, 1, 4);
+        assert_eq!(namen(&k), ["Serum 2", "EQ", "Hall", "Delay"]);
+        verschieben(&mut k.geraete, 3, 0);
+        assert_eq!(namen(&k), ["Delay", "Serum 2", "EQ", "Hall"]);
+        // Lücke direkt vor oder hinter sich selbst: keine Änderung
+        verschieben(&mut k.geraete, 1, 1);
+        verschieben(&mut k.geraete, 1, 2);
+        assert_eq!(namen(&k), ["Delay", "Serum 2", "EQ", "Hall"]);
+    }
+
+    #[test]
+    fn suche() {
+        let i = info("Serum 2", true);
+        assert!(passt(&i, ""));
+        assert!(passt(&i, "serum"));
+        assert!(passt(&i, "xfer ser"));
+        assert!(!passt(&i, "vital"));
+    }
+
+    #[test]
+    fn felder_und_breite() {
+        let mut k = Kanal::default();
+        plugin_einfuegen(&mut k, &info("X", true), None);
+        let p = &mut k.geraete[0];
+        assert_eq!(makro_felder(p), 1);
+        assert_eq!(geraet_breite(p), 294.0);
+        for n in 0..8 {
+            p.makros.push(Makro { name: format!("M{n}"), param_id: n });
+        }
+        assert_eq!(makro_felder(p), 8);
+        assert_eq!(geraet_breite(p), 410.0);
+    }
+}

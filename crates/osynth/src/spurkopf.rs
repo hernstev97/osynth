@@ -1,0 +1,193 @@
+//! Spurkopf links neben der Spur (Version F, `.th`): Farbbalken, Name, Instrument, Ausgang,
+//! M/S/R, Pan-Regler, Mini-Fader mit Pegel und dB-Wert.
+//!
+//! Bedienung:
+//! * Klick auf freie Fläche: die zurückgegebene `Response` meldet `clicked()` (Auswahl macht
+//!   der Aufrufer).
+//! * Doppelklick auf den Namen: umbenennen. Rechtsklick auf den Farbbalken: Farbe.
+//! * Klick auf „→ Bus“: Ausgang wählen.
+//! * Pan: senkrecht ziehen, Doppelklick/Strg-Klick = Mitte. Fader: waagerecht ziehen
+//!   (Umschalt fein), Mausrad, Doppelklick/Strg-Klick = 0 dB.
+use crate::mixer;
+use crate::theme;
+use crate::widgets::{self, ReglerStil, Schalter};
+use eframe::egui::{self, Align2, Id, Rect, Sense, pos2, vec2};
+use osynth_modell::{Ausgang, Bus, Spur};
+
+/// Kurzname eines Busses für den Spurkopf: „Drums Bus“ → „Drums“ (wie in F).
+pub fn bus_kurzname(name: &str) -> &str {
+    name.strip_suffix(" Bus").filter(|s| !s.is_empty()).unwrap_or(name)
+}
+
+/// Name des Instruments einer Spur (erstes Instrument der Kette), sonst `None`.
+pub fn instrument_name(spur: &Spur) -> Option<&str> {
+    spur.kanal.geraete.iter().find(|p| p.instrument).map(|p| p.name.as_str())
+}
+
+pub fn spurkopf(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    spur: &mut Spur,
+    busse: &[Bus],
+    status: &osynth_engine::Status,
+    ausgewaehlt: bool,
+) -> egui::Response {
+    let id = Id::unique(("spurkopf", spur.id.as_str()));
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+
+    // Fläche, Farbbalken, untere Linie
+    painter.rect_filled(rect, 0.0, if ausgewaehlt { widgets::KOPF_AKTIV } else { theme::PANEL });
+    let farbe = theme::spurfarbe(spur.farbe);
+    let lb = widgets::linienbreite(ui.pixels_per_point());
+    let unten = widgets::linie_lage(rect.bottom() - lb / 2.0, ui.pixels_per_point());
+    let balken = Rect::from_x_y_ranges(rect.left()..=rect.left() + 4.0, rect.top()..=rect.bottom());
+    painter.rect_filled(balken, 0.0, farbe);
+    widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
+
+    let innen_l = rect.left() + 4.0 + 12.0;
+    let innen_r = rect.right() - 12.0;
+    // zwei Zeilen (19 + 9 + 18) senkrecht mittig
+    let oben = (rect.top() + (rect.height() - lb - 46.0) / 2.0).round();
+    let z1 = oben + 9.5;
+    let z2 = oben + 19.0 + 9.0 + 9.0;
+
+    // --- Zeile 1: M S R rechts
+    let knopf = vec2(22.0, 19.0);
+    let r_x = innen_r - knopf.x;
+    let s_x = r_x - 8.0 - knopf.x;
+    let m_x = s_x - 8.0 - knopf.x;
+    let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
+    if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, spur.kanal.stumm).clicked() {
+        spur.kanal.stumm = !spur.kanal.stumm;
+    }
+    if widgets::schalter(ui, kr(s_x), id.with("s"), Schalter::Solo, spur.kanal.solo).clicked() {
+        spur.kanal.solo = !spur.kanal.solo;
+    }
+    if widgets::schalter(ui, kr(r_x), id.with("r"), Schalter::Aufnahme, spur.aufnahme).clicked() {
+        spur.aufnahme = !spur.aufnahme;
+    }
+
+    // --- Zeile 1: Name, Instrument, Ausgang
+    let text_ende = m_x - 8.0;
+    let mut x = innen_l;
+    let name_id = id.with("name");
+    let name_font = theme::schrift_semibold(13.0);
+    let name_b = widgets::textbreite(ui, &spur.name, name_font.clone()).min((text_ende - x).max(0.0));
+    let name_rect = Rect::from_x_y_ranges(x..=x + name_b.max(40.0), (z1 - 10.0)..=(z1 + 10.0));
+    let bearbeitet = widgets::umbenennen_feld(
+        ui,
+        Rect::from_x_y_ranges(x - 4.0..=(text_ende).max(x + 80.0), (z1 - 11.0)..=(z1 + 11.0)),
+        name_id,
+        &mut spur.name,
+        name_font.clone(),
+    );
+    if !bearbeitet {
+        let w = widgets::text_gekuerzt(
+            &painter,
+            Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
+            Align2::LEFT_CENTER,
+            &spur.name,
+            name_font,
+            theme::T_HI,
+        );
+        x += w + 8.0;
+        if let Some(instr) = instrument_name(spur).map(str::to_owned) {
+            if x + 30.0 < text_ende {
+                let w = widgets::text_gekuerzt(
+                    &painter,
+                    Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
+                    Align2::LEFT_CENTER,
+                    &instr,
+                    theme::schrift(12.0),
+                    theme::T_2,
+                );
+                x += w + 8.0;
+            }
+        }
+        if let Ausgang::Bus(bus_id) = &spur.kanal.ausgang {
+            let ziel = busse.iter().find(|b| &b.id == bus_id).map(|b| bus_kurzname(&b.name)).unwrap_or("?");
+            if x + 30.0 < text_ende {
+                let text = format!("→ {ziel}");
+                let w = widgets::text_gekuerzt(
+                    &painter,
+                    Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
+                    Align2::LEFT_CENTER,
+                    &text,
+                    theme::schrift(12.0),
+                    theme::T_3,
+                );
+                let rr = Rect::from_x_y_ranges(x..=x + w, z1 - 10.0..=z1 + 10.0);
+                let route = ui.interact(rr, id.with("ausgang"), Sense::click());
+                if route.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                egui::Popup::menu(&route).show(|ui| {
+                    mixer::ausgang_menue(ui, &mut spur.kanal.ausgang, busse, &|_| true);
+                });
+            }
+        }
+    }
+    if resp.double_clicked() && resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
+        widgets::umbenennen_starten(ui.ctx(), name_id, &spur.name);
+    }
+
+    // Farbe: Rechtsklick auf den Balken
+    let balken_klick = ui.interact(balken.expand2(vec2(3.0, 0.0)), id.with("farbe"), Sense::click());
+    balken_klick.context_menu(|ui| {
+        ui.label(egui::RichText::new("Farbe").font(theme::schrift_semibold(12.0)).color(theme::T_2));
+        if let Some(f) = widgets::farbwahl(ui, spur.farbe) {
+            spur.farbe = f;
+            ui.close();
+        }
+        if ui.button("Umbenennen").clicked() {
+            widgets::umbenennen_starten(ui.ctx(), name_id, &spur.name);
+            ui.close();
+        }
+    });
+
+    // --- Zeile 2: Pan, Mini-Fader, dB
+    let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
+    let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
+    let mut v = widgets::pan_zu_regler(spur.kanal.pan);
+    let pan_resp =
+        widgets::regler(ui, pan_rect, knopf_rect.center(), id.with("pan"), &mut v, 0.5, &ReglerStil::spurkopf());
+    if pan_resp.changed() {
+        spur.kanal.pan = widgets::regler_zu_pan(v);
+    }
+    painter.text(
+        pos2(knopf_rect.right() + 5.0, z2),
+        Align2::LEFT_CENTER,
+        widgets::pan_text(spur.kanal.pan),
+        theme::schrift(11.0),
+        theme::T_3,
+    );
+
+    let hf_l = innen_l + 52.0 + 10.0;
+    let hf_r = innen_r - 52.0 - 10.0;
+    let pegel = widgets::pegel_lesen(ui.ctx(), status, &spur.id);
+    if hf_r > hf_l + 20.0 {
+        let hf = Rect::from_x_y_ranges(hf_l..=hf_r, (z2 - 6.0)..=(z2 + 6.0));
+        widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut spur.kanal.lautstaerke_db, pegel.mono());
+    }
+    painter.text(
+        pos2(innen_r, z2),
+        Align2::RIGHT_CENTER,
+        widgets::db_text(spur.kanal.lautstaerke_db),
+        theme::schrift(11.5),
+        theme::T_2,
+    );
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kurzname() {
+        assert_eq!(bus_kurzname("Drums Bus"), "Drums");
+        assert_eq!(bus_kurzname("Hall Return"), "Hall Return");
+        assert_eq!(bus_kurzname(" Bus"), " Bus");
+    }
+}
