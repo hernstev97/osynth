@@ -34,6 +34,8 @@
 //! Sends nach dem Fader (vor dem Pan) → Ausgang (Master oder Bus). Am Ende: Master-Kette,
 //! Master-Fader, Metronom, **Ausgangsschutz**, Ausgangspegel der Konfig mit Einblendung.
 //! Pan-Gesetz: siehe `zeit.rs` (Mono −3 dB in der Mitte, Stereo als Balance).
+// `!(x > 0.0)` ist hier Absicht: fängt auch NaN ab.
+#![allow(clippy::neg_cmp_op_on_partial_ord, clippy::type_complexity)]
 use osynth_modell::{Inhalt, Projekt, SampleVerweis};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -309,11 +311,10 @@ impl Engine {
                         match (qos, spielt, pm_qos.is_some()) {
                             (Some(us), true, false) => {
                                 use std::io::Write;
-                                if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/cpu_dma_latency") {
-                                    if f.write_all(&us.to_ne_bytes()).is_ok() {
+                                if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/cpu_dma_latency")
+                                    && f.write_all(&us.to_ne_bytes()).is_ok() {
                                         pm_qos = Some(f);
                                     }
-                                }
                             }
                             (_, false, true) => pm_qos = None,
                             _ => {}
@@ -397,10 +398,9 @@ impl Drop for Engine {
 
 /// Hilfsfunktion: Pfad mit `~` am Anfang auflösen.
 pub fn heim_aufloesen(p: &str) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Ok(h) = std::env::var("HOME") {
+    if let Some(rest) = p.strip_prefix("~/")
+        && let Ok(h) = std::env::var("HOME") {
             return Path::new(&h).join(rest);
         }
-    }
     PathBuf::from(p)
 }

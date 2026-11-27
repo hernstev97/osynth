@@ -601,11 +601,10 @@ impl Steuerung {
                 schliessen(t, s, v, schlag);
             }
             t.offen.insert((k, d[1]), (schlag, d[2]));
-        } else if art == 0x80 || art == 0x90 {
-            if let Some((s, v)) = t.offen.remove(&(k, d[1])) {
+        } else if (art == 0x80 || art == 0x90)
+            && let Some((s, v)) = t.offen.remove(&(k, d[1])) {
                 schliessen(t, s, v, schlag);
             }
-        }
     }
 
     fn grund(&self, m: &SchutzMeldung) -> String {
@@ -707,11 +706,10 @@ impl Steuerung {
         let fertig = self.samples.einsammeln();
         if !fertig.is_empty() {
             for (k, f) in &fertig {
-                if let Some(f) = f {
-                    if self.render_fehler_gemeldet.insert(k.clone()) {
+                if let Some(f) = f
+                    && self.render_fehler_gemeldet.insert(k.clone()) {
                         self.ereignisse.push(Ereignis::Fehler(format!("Sample: {f}")));
                     }
-                }
             }
             if let Some(p) = self.letztes.take() {
                 let tempo = TransportWerte::aus(&p).tempo;
@@ -771,12 +769,11 @@ impl Steuerung {
                 m.zuruecksetzen();
             }
             let n = c.slots() & !1;
-            if n > 0 {
-                if let Ok(chunk) = c.read_chunk(n) {
+            if n > 0
+                && let Ok(chunk) = c.read_chunk(n) {
                     let v: Vec<f32> = chunk.into_iter().collect();
                     m.verarbeiten(&v);
                 }
-            }
             self.lufs = (m.kurz(), m.integriert(), m.true_peak_db());
         }
         // fertige Aufnahmen

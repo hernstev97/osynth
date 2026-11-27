@@ -241,9 +241,9 @@ impl Kern {
                 }
                 ZuKern::Befehl(b) => self.befehl(b),
                 ZuKern::Parameter { generation, kanal, geraet, param_id, wert } => {
-                    if let Some(g) = self.graph.as_deref_mut() {
-                        if g.generation == generation {
-                            if let Some(d) = g.kanaele.get_mut(kanal).and_then(|k| k.geraete.get_mut(geraet)) {
+                    if let Some(g) = self.graph.as_deref_mut()
+                        && g.generation == generation
+                            && let Some(d) = g.kanaele.get_mut(kanal).and_then(|k| k.geraete.get_mut(geraet)) {
                                 let ev = Ev { offset: 0, kind: 1, param_id, value: wert, ..Default::default() };
                                 if let Some(x) = d.parameter.iter_mut().find(|e| e.param_id == param_id) {
                                     *x = ev;
@@ -251,8 +251,6 @@ impl Kern {
                                     let _ = schieben(&mut d.parameter, ev);
                                 }
                             }
-                        }
-                    }
                 }
                 ZuKern::Note { generation, kanal, status, d1, d2 } => {
                     let gen_ok = self.graph.as_ref().map(|g| g.generation == generation).unwrap_or(false);
@@ -593,14 +591,13 @@ impl Kern {
 
     fn ausgang(&mut self, g: &mut Graph, n: usize, aus_l: &mut [f32], aus_r: &mut [f32]) {
         let m = &g.kanaele[g.master];
-        if let Some(p) = self.lautheit.as_mut() {
-            if p.slots() >= 2 * n {
+        if let Some(p) = self.lautheit.as_mut()
+            && p.slots() >= 2 * n {
                 for i in 0..n {
                     let _ = p.push(m.buf[0][i]);
                     let _ = p.push(m.buf[1][i]);
                 }
             }
-        }
         aus_l[..n].copy_from_slice(&m.buf[0][..n]);
         aus_r[..n].copy_from_slice(&m.buf[1][..n]);
         if self.opt.klick {

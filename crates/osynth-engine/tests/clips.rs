@@ -100,7 +100,7 @@ fn folgt_dem_projekttempo() {
     assert!(l[..48000].iter().all(|&x| x == 0.0));
     let laut: Vec<usize> = (0..l.len()).filter(|&i| l[i].abs() > 0.01).collect();
     let (a, e) = (laut[0], *laut.last().unwrap());
-    assert!(a >= 48000 && a < 48000 + 200, "Anfang {a}");
+    assert!((48000..48000 + 200).contains(&a), "Anfang {a}");
     let laenge = e - a + 1;
     assert!((laenge as f64 - 2.0 * N as f64).abs() < 0.02 * N as f64, "Länge {laenge}");
     // ohne Tempo-Angabe: Originalgeschwindigkeit

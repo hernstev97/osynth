@@ -82,7 +82,7 @@ pub(crate) fn jack_starten(
     let (client, _) = jack::Client::new(&konfig.client_name, jack::ClientOptions::NO_START_SERVER).map_err(|e| {
         format!("Kein Audio: Die JACK-Schnittstelle von PipeWire ist nicht erreichbar ({e}). OSYNTH läuft ohne Ton weiter.")
     })?;
-    let sr = client.sample_rate() as u32;
+    let sr = client.sample_rate();
     let (st, kern) = baue(sr);
     let name = |e: jack::Error| format!("JACK: {e}");
     let aus_l = client.register_port("out_L", jack::AudioOut::default()).map_err(name)?;

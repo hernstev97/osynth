@@ -64,11 +64,10 @@ pub(crate) fn exportieren(
     let mut teil = export.ziel.clone().into_os_string();
     teil.push(".teil");
     let teil = PathBuf::from(teil);
-    if let Some(d) = export.ziel.parent() {
-        if !d.as_os_str().is_empty() {
+    if let Some(d) = export.ziel.parent()
+        && !d.as_os_str().is_empty() {
             std::fs::create_dir_all(d).map_err(|e| format!("Export: {}: {e}", d.display()))?;
         }
-    }
     let spec = hound::WavSpec {
         channels: 2,
         sample_rate: sr,
@@ -123,7 +122,7 @@ pub(crate) fn exportieren(
         }
         fertig += m;
         bloecke += 1;
-        if bloecke % 32 == 0 {
+        if bloecke.is_multiple_of(32) {
             st.pflegen();
             fortschritt(fertig as f32 / gesamt as f32);
         }

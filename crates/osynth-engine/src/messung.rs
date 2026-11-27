@@ -158,7 +158,7 @@ impl Lautheit {
 
     /// Verschränkte Stereo-Samples einrechnen.
     pub fn verarbeiten(&mut self, lr: &[f32]) {
-        for p in lr.chunks_exact(2) {
+        for p in lr.as_chunks::<2>().0 {
             let (l, r) = (p[0] as f64, p[1] as f64);
             if !l.is_finite() || !r.is_finite() {
                 continue;
@@ -275,7 +275,7 @@ mod tests {
         let mut m = Lautheit::neu(48000);
         let v = sinus(48000, 12000.0, 1.0, std::f64::consts::FRAC_PI_4, 0.5);
         let sample_spitze = v.iter().fold(0f32, |a, x| a.max(x.abs()));
-        assert!((sample_spitze - 0.7071).abs() < 0.001);
+        assert!((sample_spitze - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.001);
         m.verarbeiten(&v);
         assert!(m.true_peak_db().abs() < 0.3, "TP {}", m.true_peak_db());
     }

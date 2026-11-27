@@ -149,11 +149,10 @@ impl Routing {
         // Kanten zwischen Bussen
         let mut kanten: Vec<Vec<(usize, Kante)>> = vec![Vec::new(); nb];
         for (i, b) in p.busse.iter().enumerate() {
-            if let Ausgang::Bus(z) = &b.kanal.ausgang {
-                if let Some(&j) = idx.get(z.as_str()) {
+            if let Ausgang::Bus(z) = &b.kanal.ausgang
+                && let Some(&j) = idx.get(z.as_str()) {
                     kanten[i].push((j, Kante::Ausgang));
                 }
-            }
             for (k, s) in b.kanal.sends.iter().enumerate() {
                 if let Some(&j) = idx.get(s.ziel.as_str()) {
                     kanten[i].push((j, Kante::Send(k)));
@@ -283,14 +282,13 @@ impl Stummschaltung {
             loop {
                 let mut neu = false;
                 for (id, k, _) in &alle {
-                    if let Ausgang::Bus(z) = &k.ausgang {
-                        if solo_busse.contains(z.as_str()) && hoerbar.insert(id) {
+                    if let Ausgang::Bus(z) = &k.ausgang
+                        && solo_busse.contains(z.as_str()) && hoerbar.insert(id) {
                             if bus_ids.contains(id) {
                                 solo_busse.insert(id);
                             }
                             neu = true;
                         }
-                    }
                 }
                 if !neu {
                     break;
@@ -301,19 +299,16 @@ impl Stummschaltung {
                 let mut neu = false;
                 for (id, k, _) in &alle {
                     let selbst = hoerbar.contains(id);
-                    if selbst {
-                        if let Ausgang::Bus(z) = &k.ausgang {
-                            if let Some(z) = bus_ids.get(z.as_str()) {
+                    if selbst
+                        && let Ausgang::Bus(z) = &k.ausgang
+                            && let Some(z) = bus_ids.get(z.as_str()) {
                                 neu |= hoerbar.insert(z);
                             }
-                        }
-                    }
                     for s in &k.sends {
-                        if selbst || solo_busse.contains(s.ziel.as_str()) {
-                            if let Some(z) = bus_ids.get(s.ziel.as_str()) {
+                        if (selbst || solo_busse.contains(s.ziel.as_str()))
+                            && let Some(z) = bus_ids.get(s.ziel.as_str()) {
                                 neu |= hoerbar.insert(z);
                             }
-                        }
                     }
                 }
                 if !neu {
