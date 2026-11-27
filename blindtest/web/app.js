@@ -121,6 +121,7 @@ function select(id) {
   if (S.view !== "task") return;
   const task = S.tasks[S.idx];
   if (id !== "R" && !task.candidates.some((c) => c.letter === id)) return;
+  if (id !== "R") S.lastCand = id;
   S.active = id;
   if (cur) startAt(id, fraction());
   renderActive();
@@ -137,6 +138,7 @@ function stopAll() {
 }
 function updatePlayButton() {
   $("play").textContent = cur ? "❚❚ Pause" : "▶ Abspielen";
+  $("mPlay").textContent = cur ? "❚❚" : "▶";
 }
 function drawPlayhead() {
   $("playhead").style.left = `calc(${(fraction() * 100).toFixed(3)}% - 1px)`;
@@ -152,6 +154,7 @@ function show(view) {
   S.view = view;
   for (const v of ["intro", "task", "finish", "result"]) $(v).hidden = v !== view;
   $("keys").hidden = view !== "task";
+  document.body.dataset.view = view;
   renderProgress();
 }
 function renderProgress() {
@@ -209,6 +212,11 @@ function renderTask() {
   });
   $("comment").value = S.comments[t.id] || "";
   $("prev").disabled = S.idx === 0;
+  $("mPrev").disabled = S.idx === 0;
+  // ganze Zeile antippen = Kandidat wählen (Handy)
+  for (const row of rows.children) {
+    row.addEventListener("click", (e) => { if (e.target.tagName !== "INPUT" && e.target.tagName !== "BUTTON") select(row.dataset.id); });
+  }
   $("next").textContent = S.idx === S.tasks.length - 1 ? "Zum Abschicken →" : "Weiter →";
   renderNavInfo();
   renderActive();
@@ -221,6 +229,7 @@ function renderNavInfo() {
 }
 function renderActive() {
   for (const row of $("rows").children) row.classList.toggle("active", row.dataset.id === S.active);
+  $("mRef").classList.toggle("on", S.active === "R");
 }
 function setRating(letter, v) {
   const t = S.tasks[S.idx];
@@ -355,6 +364,11 @@ document.addEventListener("keyup", (e) => {
 // ------------------------------------------------------------ Start
 $("volume").addEventListener("input", setVolume);
 $("play").onclick = togglePlay;
+// Daumenleiste für Handys
+$("mPlay").onclick = togglePlay;
+$("mPrev").onclick = () => { if (S.idx > 0) gotoTask(S.idx - 1); };
+$("mNext").onclick = () => $("next").click();
+$("mRef").onclick = () => select(S.active === "R" && S.lastCand ? S.lastCand : "R");
 $("timeline").onclick = (e) => {
   const b = e.currentTarget.getBoundingClientRect();
   seek(Math.max(0, Math.min(0.9999, (e.clientX - b.left) / b.width)));

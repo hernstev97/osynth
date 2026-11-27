@@ -129,3 +129,48 @@ td.num, th.num { text-align: right; }
 .bar.anchor { background: #8a8f99; }
 .taskres { margin-bottom: 1.6rem; }
 .taskres h3 { margin: 0 0 .4rem; font-size: 1rem; }
+
+/* ------------------------------------------------------------ Handy */
+.mobilebar, .mobilehint { display: none; }
+@media (max-width: 820px), (pointer: coarse) {
+  html { font-size: 16px; }
+  .keys { display: none !important; }
+  .mobilehint { display: block; color: var(--accent); }
+  .top { gap: .6rem; padding: .5rem .8rem; padding-top: max(.5rem, env(safe-area-inset-top)); }
+  .brand { font-size: .9rem; white-space: nowrap; }
+  .vol { display: none; }               /* Lautstärke regelt das Handy */
+  .progress { flex-wrap: nowrap; overflow-x: auto; gap: .3rem; scrollbar-width: none; }
+  .progress button { width: 1.9rem; height: 1.9rem; flex: none; }
+  main { margin: .6rem auto 6.5rem; padding: 0 .5rem; }
+  .card { padding: 1rem .9rem; border-radius: 10px; }
+  h1 { font-size: 1.25rem; }
+  p { margin: .4rem 0 .8rem; }
+  .taskhead { margin-bottom: .6rem; }
+  .taskhead .transport { display: none; } /* Abspielen sitzt unten in der Daumenleiste */
+  .timeline { height: 2rem; margin: .2rem 0 .8rem; }
+  .rows { gap: .35rem; }
+  .row { grid-template-columns: 2.9rem 1fr 2.6rem; gap: .6rem; padding: .45rem .55rem; }
+  .row .sel { width: 2.9rem; height: 2.9rem; }
+  .row .reflabel { font-size: .9rem; line-height: 1.25; }
+  .row .val { font-size: 1.1rem; }
+  .scale .ticks { display: none; }
+  input[type=range] { height: 2.4rem; }  /* größere Fläche zum Ziehen */
+  .comment { margin-top: 1rem; }
+  textarea { font-size: 16px; }          /* verhindert Zoom beim Tippen auf iOS */
+  .nav { flex-wrap: wrap; margin-top: 1rem; }
+  .nav #navinfo { order: -1; width: 100%; text-align: center; }
+  .nav button { flex: 1; }
+  table { font-size: .85rem; }
+  th, td { padding: .45rem .35rem; }
+
+  body[data-view="task"] .mobilebar {
+    display: grid; grid-template-columns: 1fr 1fr 2fr 1fr; gap: .5rem;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 3;
+    padding: .55rem .7rem; padding-bottom: max(.55rem, env(safe-area-inset-bottom));
+    background: rgba(17, 19, 23, .96); border-top: 1px solid var(--line); backdrop-filter: blur(6px);
+  }
+  .mobilebar button { height: 3.3rem; font-size: 1.35rem; font-weight: 700; padding: 0; border-radius: 12px; }
+  .mobilebar button:disabled { opacity: .35; }
+  .mobilebar .ref { color: var(--ref); }
+  .mobilebar .ref.on { background: var(--ref); color: #08121f; border-color: var(--ref); }
+}
