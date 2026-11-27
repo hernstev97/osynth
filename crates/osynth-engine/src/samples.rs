@@ -29,6 +29,12 @@ pub(crate) fn dekodieren(pfad: &Path) -> Result<Roh, String> {
     } else {
         symphonia_lesen(pfad)?
     };
+    // symphonia 0.5.5 liefert bei AIFF zwei Frames zu viel: Länge aus dem COMM-Block nehmen
+    if let Some(n) = aiff_frames(pfad) {
+        for k in roh.kanaele.iter_mut() {
+            k.truncate(n);
+        }
+    }
     for k in roh.kanaele.iter_mut() {
         for x in k.iter_mut() {
             if !x.is_finite() {
@@ -40,6 +46,31 @@ pub(crate) fn dekodieren(pfad: &Path) -> Result<Roh, String> {
         return Err(format!("{}: keine Audiodaten", pfad.display()));
     }
     Ok(roh)
+}
+
+/// Anzahl der Sample-Frames aus dem COMM-Block einer AIFF/AIFC-Datei.
+fn aiff_frames(pfad: &Path) -> Option<usize> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(pfad).ok()?;
+    let mut kopf = [0u8; 12];
+    f.read_exact(&mut kopf).ok()?;
+    if &kopf[0..4] != b"FORM" || !(&kopf[8..12] == b"AIFF" || &kopf[8..12] == b"AIFC") {
+        return None;
+    }
+    // COMM steht praktisch immer vorn; höchstens 64 KiB durchsuchen
+    let mut rest = Vec::new();
+    f.take(65536).read_to_end(&mut rest).ok()?;
+    let mut i = 0;
+    while i + 8 <= rest.len() {
+        let id = &rest[i..i + 4];
+        let groesse = u32::from_be_bytes(rest[i + 4..i + 8].try_into().ok()?) as usize;
+        if id == b"COMM" {
+            let d = rest.get(i + 8..i + 14)?;
+            return Some(u32::from_be_bytes(d[2..6].try_into().ok()?) as usize);
+        }
+        i += 8 + groesse + (groesse & 1);
+    }
+    None
 }
 
 fn wav_lesen(pfad: &Path) -> Result<Roh, String> {
@@ -495,5 +526,40 @@ mod tests {
         assert!((r.kanaele[0][10] - 10000.0 / 8388608.0).abs() < 1e-7);
         assert!((r.kanaele[1][10] + 10000.0 / 8388608.0).abs() < 1e-7);
         let _ = std::fs::remove_file(d);
+    }
+}
+
+#[cfg(test)]
+mod aiff_tests {
+    use super::*;
+
+    #[test]
+    fn aiff_genaue_laenge() {
+        let d = std::env::temp_dir().join(format!("osynth-aiff-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let wav = d.join("q.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for i in 0..12345 {
+            w.write_sample(((i % 100) * 100) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let aiff = d.join("q.aiff");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-i"])
+            .arg(&wav)
+            .arg(&aiff)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            eprintln!("ffmpeg fehlt, übersprungen");
+            return;
+        }
+        let roh = symphonia_lesen(&aiff).unwrap();
+        eprintln!("symphonia allein: {} Frames", roh.kanaele[0].len());
+        assert_eq!(aiff_frames(&aiff), Some(12345));
+        assert_eq!(dekodieren(&aiff).unwrap().kanaele[0].len(), 12345);
+        let _ = std::fs::remove_dir_all(d);
     }
 }

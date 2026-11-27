@@ -170,7 +170,12 @@ fn formate_flac_mp3_ogg_aiff() {
         let mut ps = pruefstand(&d);
         starten(&mut ps, &p);
         assert!(ps.ereignisse().iter().all(|e| !matches!(e, osynth_engine::Ereignis::Fehler(_))), "{endung}");
-        let [l, _] = ps.rendern(n, 512);
+        let [l, _] = ps.rendern(n + 2000, 512);
+        if endung == "aiff" || endung == "flac" {
+            // verlustfrei: genau so lang wie das Original (symphonia zählt bei AIFF sonst 2 Frames mehr)
+            let ende = (0..l.len()).rev().find(|&i| l[i].abs() > 1e-6).unwrap();
+            assert!(ende < n && ende > n - 20, "{endung}: Ende {ende}");
+        }
         let spitze = l[5000..40000].iter().fold(0f32, |a, x| a.max(x.abs()));
         assert!((spitze - 0.5).abs() < 0.03, "{endung}: Spitze {spitze}");
     }
