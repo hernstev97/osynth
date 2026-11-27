@@ -193,3 +193,31 @@ fn aufnahme_audio_und_midi() {
     assert!((noten[0].laenge - 0.5).abs() < 1e-9, "{}", noten[0].laenge);
     assert_eq!((noten[0].tonhoehe, noten[0].anschlag), (60, 100));
 }
+
+#[test]
+fn mithoeren_durch_die_spur() {
+    let d = ordner("mithoeren");
+    let mut p = Projekt::neu("Mithören", 120.0);
+    let s = p.spur_hinzufuegen("Gitarre", SpurArt::Audio);
+    s.eingang = Eingang::Audio { erster: 1, stereo: false };
+    s.kanal.lautstaerke_db = -6.0;
+    let mut ps = Pruefstand::mit(SR, Box::new(Quelle(d.clone())), PruefOptionen { metronom: false, ..Default::default() });
+    ps.projekt(&p);
+    ps.warten(Duration::from_secs(5)).unwrap();
+    let e1 = vec![0.9f32; 256];
+    let e2: Vec<f32> = (0..256).map(|i| (i as f32 * 0.05).sin() * 0.4).collect();
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    // aus: nichts zu hören
+    ps.block_mit(&[&e1, &e2], &[], &mut l, &mut r);
+    assert!(l.iter().all(|&x| x == 0.0));
+    // „I“ an, ohne Transport und ohne Aufnahme: Eingang 2 im selben Block, Fader wirkt, Mono −3 dB
+    p.spuren[0].mithoeren = true;
+    ps.projekt(&p);
+    ps.block_mit(&[&e1, &e2], &[], &mut l, &mut r);
+    ps.block_mit(&[&e1, &e2], &[], &mut l, &mut r);
+    let g = db(-6.0) * db(-3.0103);
+    for i in [0usize, 17, 255] {
+        assert!((l[i] - e2[i] * g).abs() < 1e-4 && (r[i] - e2[i] * g).abs() < 1e-4, "{i}: {} statt {}", l[i], e2[i] * g);
+    }
+}

@@ -188,3 +188,31 @@ fn lautheit_und_true_peak_am_master() {
     assert!((st.lufs_integriert + 20.0).abs() < 0.2, "integriert {}", st.lufs_integriert);
     assert!((st.true_peak_db + 20.0).abs() < 0.2, "TP {}", st.true_peak_db);
 }
+
+#[test]
+fn lautheit_zaehlt_ueber_stop_weiter() {
+    let d = ordner("lufs-weiter");
+    let n = SR as usize * 4;
+    let laut: Vec<f32> = (0..n).map(|i| (std::f64::consts::TAU * 997.0 * i as f64 / SR as f64).sin() as f32 * 0.1).collect();
+    let s = wav(&d, "sinus.wav", &[laut.clone(), laut], SR);
+    let mut p = Projekt::neu("LUFS", 120.0);
+    let t = p.spur_hinzufuegen("T", SpurArt::Audio);
+    audio_clip(t, s, 0.0, 8.0);
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    for _ in 0..30 {
+        ps.rendern(SR as usize / 10, 512);
+        ps.pflegen();
+    }
+    let erst = ps.status().lufs_integriert;
+    // Stop, zweimal Stop (Anfang), wieder abspielen: integriert zählt weiter, fängt nicht neu an
+    ps.befehl(osynth_engine::Befehl::Stop);
+    ps.befehl(osynth_engine::Befehl::Stop);
+    ps.befehl(osynth_engine::Befehl::Abspielen);
+    ps.rendern(4800, 512);
+    let st = ps.status();
+    assert!((st.lufs_integriert - erst).abs() < 0.3, "{} vs {erst}", st.lufs_integriert);
+    assert!(st.lra < 1.0);
+    ps.befehl(osynth_engine::Befehl::LautheitZuruecksetzen);
+    assert_eq!(ps.status().lufs_integriert, f32::NEG_INFINITY);
+}
