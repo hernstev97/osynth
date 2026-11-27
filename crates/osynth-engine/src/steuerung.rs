@@ -171,6 +171,7 @@ pub(crate) struct Steuerung {
     verloren_gemeldet: u64,
     asynchron: (mpsc::Sender<Ereignis>, mpsc::Receiver<Ereignis>),
     render_fehler_gemeldet: HashSet<RenderSchluessel>,
+    plugin_cpu: HashMap<String, f32>,
 }
 
 /// Steuerung und Kern als Paar anlegen (verbunden über die Ringe).
@@ -230,6 +231,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         verloren_gemeldet: 0,
         asynchron: mpsc::channel(),
         render_fehler_gemeldet: HashSet::new(),
+        plugin_cpu: HashMap::new(),
     };
     (st, kern)
 }
@@ -824,6 +826,18 @@ impl Steuerung {
             })
             .collect();
         plugins.sort_by(|a, b| a.0.cmp(&b.0));
+        // Rechenzeit je Plugin, geglättet
+        let block_ns = a.puffer.load(Ordering::Relaxed).max(1) as f64 / self.sr as f64 * 1e9;
+        let mut plugin_cpu = Vec::new();
+        for (id, e) in &self.plugins {
+            let Some(pl) = &e.platz else { continue };
+            let jetzt = (pl.rechenzeit_ns.load(Ordering::Relaxed) as f64 / block_ns * 100.0) as f32;
+            let g = self.plugin_cpu.entry(id.clone()).or_insert(jetzt);
+            *g = 0.8 * *g + 0.2 * jetzt;
+            plugin_cpu.push((id.clone(), *g));
+        }
+        self.plugin_cpu.retain(|id, _| self.plugins.contains_key(id));
+        plugin_cpu.sort_by(|a, b| a.0.cmp(&b.0));
         Status {
             verbunden: a.verbunden.load(Ordering::Relaxed),
             abtastrate: self.sr,
@@ -839,6 +853,7 @@ impl Steuerung {
             lufs_integriert: self.lufs.1,
             true_peak_db: self.lufs.2,
             plugins,
+            plugin_cpu,
         }
     }
 

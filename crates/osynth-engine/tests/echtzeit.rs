@@ -1,0 +1,94 @@
+//! Echtzeit-Nachweis: der Audio-Kern reserviert keinen Speicher, auch nicht beim Abgleich
+//! mit dem Projekt und beim Tausch des Graphen. Gegenprobe: eine absichtliche Reservierung
+//! wird gezählt.
+mod hilfe;
+use assert_no_alloc::{assert_no_alloc, violation_count};
+use hilfe::*;
+use osynth_engine::{Befehl, MidiEin};
+use osynth_modell::*;
+
+#[global_allocator]
+static A: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+#[test]
+fn kern_reserviert_nichts() {
+    let d = ordner("echtzeit");
+    let s = wav(&d, "loop.wav", &gleich(0.2, -0.2, 2.0), SR);
+    let mono = wav(&d, "mono.wav", &[vec![0.1; SR as usize]], 44100);
+    let mut p = Projekt::neu("Echtzeit", 128.0);
+    p.loop_bereich = LoopBereich { an: true, start: 0.0, ende: 3.0 };
+    p.metronom.an = true;
+    let bus = p.bus_hinzufuegen("Hall").id.clone();
+    let t = p.spur_hinzufuegen("Loop", SpurArt::Audio);
+    let mut a = AudioClip::neu(s);
+    a.quell_tempo = Some(120.0);
+    a.wiederholen = true;
+    a.einblenden = 0.1;
+    t.clip_hinzufuegen("Loop", 0.0, 8.0, ClipInhalt::Audio(a));
+    t.kanal.sends.push(osynth_modell::Send { id: neue_id("send"), ziel: bus.clone(), pegel_db: -6.0, vor_fader: false, aus: false });
+    let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
+    m.aufnahme = true;
+    let noten: Vec<Note> = (0..32).map(|i| Note { tonhoehe: 48 + (i % 12) as u8, start: i as f64 * 0.25, laenge: 0.3, anschlag: 90, kanal: 0 }).collect();
+    m.clip_hinzufuegen("Noten", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten }));
+    let mut ps = pruefstand(&d);
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    ps.befehl(Befehl::Aufnahme);
+    ps.pflegen();
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let ein = vec![0.05f32; 128];
+    let midi = [MidiEin { offset: 3, daten: [0x90, 64, 80] }, MidiEin { offset: 90, daten: [0x80, 64, 0] }];
+    let vorher = violation_count();
+    let mut graphen = 0;
+    for b in 0..6000usize {
+        // außerhalb des Audio-Threads: Abgleich, Neuaufbau, Pflege (darf reservieren)
+        if b % 40 == 0 {
+            p.spuren[0].kanal.lautstaerke_db = -(((b / 40) % 12) as f64);
+            p.spuren[0].kanal.pan = ((b / 40) % 5) as f64 * 0.2 - 0.4;
+            p.spuren[1].kanal.stumm = b % 80 == 0;
+        }
+        if b % 300 == 0 {
+            p.spuren[1].clips[0].inhalt = ClipInhalt::Midi(MidiClip {
+                noten: (0..(b / 300 + 1)).map(|i| Note { tonhoehe: 60 + i as u8 % 12, start: i as f64 * 0.5, laenge: 0.4, anschlag: 100, kanal: 0 }).collect(),
+            });
+        }
+        if b % 500 == 250 {
+            // Aufbau ändern: Bus dazu oder weg, Spur dazu → neuer Graph
+            if p.busse.len() == 1 {
+                p.bus_hinzufuegen("Extra");
+                let t = p.spur_hinzufuegen("Mono", SpurArt::Audio);
+                audio_clip(t, mono.clone(), 1.0, 2.0);
+            } else {
+                p.busse.pop();
+                p.spuren.pop();
+            }
+            graphen += 1;
+        }
+        if b % 1000 == 999 {
+            p.tempo = if p.tempo == 128.0 { 96.0 } else { 128.0 };
+        }
+        if b == 3000 {
+            ps.befehl(Befehl::Springen(1.0));
+        }
+        ps.projekt(&p);
+        ps.pflegen();
+        let midi_jetzt: &[MidiEin] = if b % 50 == 0 { &midi } else { &[] };
+        // im Audio-Thread: nichts reservieren
+        assert_no_alloc(|| {
+            ps.block_mit(&[&ein, &ein], midi_jetzt, &mut l, &mut r);
+        });
+    }
+    let reservierungen = violation_count() - vorher;
+    let st = ps.status();
+    assert!(st.spielt && st.nimmt_auf);
+    assert!(graphen >= 10);
+    assert_eq!(reservierungen, 0, "Reservierungen im Audio-Kern");
+    // Gegenprobe: die Prüfung schlägt wirklich an
+    let vorher = violation_count();
+    assert_no_alloc(|| {
+        let v: Vec<u8> = Vec::with_capacity(64);
+        std::hint::black_box(&v);
+    });
+    assert!(violation_count() - vorher >= 1, "Gegenprobe nicht gezählt");
+}

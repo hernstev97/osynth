@@ -205,6 +205,7 @@ impl Kern {
         self.kanal_pruefen(&mut g, m, n);
         mischen(&mut g, m, n);
         self.ausgang(&mut g, n, aus_l, aus_r);
+        g.ohne_rampe = false;
         self.graph = Some(g);
         self.anzeige_setzen(n, t0);
     }
@@ -216,6 +217,8 @@ impl Kern {
                     if let Some(mut alt) = self.graph.take() {
                         neu.uebernehmen(&mut alt);
                         melden(&mut self.aus, VonKern::Muell(Muell::Graph(alt)));
+                    } else {
+                        neu.ohne_rampe = true;
                     }
                     self.anzeige.generation.store(neu.generation, Ordering::Release);
                     self.graph = Some(neu);
@@ -660,18 +663,25 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
     let fader = st.faktor.lesen();
     let (pl, pr) = pan_faktoren(st.pan.lesen(), st.mono.load(Ordering::Relaxed));
     let stumm = st.stumm_haupt.load(Ordering::Relaxed);
+    let ohne_rampe = g.ohne_rampe;
     for s in k.sends.iter_mut() {
         let ziel = if s.steuer.stumm.load(Ordering::Relaxed) {
             0.0
         } else {
             s.steuer.faktor.lesen() * if s.vor_fader { 1.0 } else { fader }
         };
+        if ohne_rampe {
+            s.glatt = ziel;
+        }
         let z = &mut rechts[s.ziel - i - 1];
         rampe_addieren(&k.buf[0][..n], &mut z.buf[0][..n], s.glatt, ziel);
         rampe_addieren(&k.buf[1][..n], &mut z.buf[1][..n], s.glatt, ziel);
         s.glatt = ziel;
     }
     let ziel = if stumm { [0.0, 0.0] } else { [fader * pl, fader * pr] };
+    if ohne_rampe {
+        k.glatt = ziel;
+    }
     rampe_anwenden(&mut k.buf[0][..n], k.glatt[0], ziel[0]);
     rampe_anwenden(&mut k.buf[1][..n], k.glatt[1], ziel[1]);
     k.glatt = ziel;

@@ -79,6 +79,9 @@ pub(crate) struct Graph {
     pub master: usize,
     /// Arbeitsspeicher für die Ereignisse eines Geräts
     pub ev: Vec<Ev>,
+    /// erster Graph überhaupt: Fader und Sends starten ohne Rampe auf ihrem Wert
+    /// (spätere neue Kanäle blenden über einen Block ein)
+    pub ohne_rampe: bool,
 }
 
 // `Anfrage` enthält einen Zeiger auf den gemeinsamen Speicher. Sie lebt nur innerhalb eines
@@ -472,6 +475,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         ebenen,
         master,
         ev: Vec::with_capacity(MAX_EVENTS),
+        ohne_rampe: false,
     };
     (Box::new(g), layout, routing.meldungen)
 }

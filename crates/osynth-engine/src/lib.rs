@@ -195,6 +195,8 @@ pub struct Status {
     pub true_peak_db: f32,
     /// Zustand je Plugin-ID
     pub plugins: Vec<(String, PluginZustand)>,
+    /// Rechenzeit je Plugin-Instanz (`Plugin.id`) in Prozent der Blockdauer, geglättet
+    pub plugin_cpu: Vec<(String, f32)>,
 }
 
 /// Seltene Ereignisse aus der Engine.
@@ -244,6 +246,7 @@ pub struct Engine {
     leerlauf: Option<std::thread::JoinHandle<()>>,
     pflege: Option<std::thread::JoinHandle<()>>,
     halt: Arc<AtomicBool>,
+    parameter_cache: Mutex<std::collections::HashMap<String, Vec<osynth_plugin_host::ParamInfo>>>,
 }
 
 fn optionen(konfig: &Konfig) -> steuerung::SteuerOptionen {
@@ -321,7 +324,15 @@ impl Engine {
                 })
                 .expect("Thread")
         };
-        Engine { innen, quelle, jack: Mutex::new(jack), leerlauf, pflege: Some(pflege), halt }
+        Engine {
+            innen,
+            quelle,
+            jack: Mutex::new(jack),
+            leerlauf,
+            pflege: Some(pflege),
+            halt,
+            parameter_cache: Mutex::new(Default::default()),
+        }
     }
 
     /// Projekt abgleichen. Billig, wenn sich nichts geändert hat.
@@ -339,6 +350,20 @@ impl Engine {
 
     pub fn ereignisse(&self) -> Vec<Ereignis> {
         self.innen.lock().unwrap().ereignisse()
+    }
+
+    /// Parameter eines Plugins (`Plugin.id`), wie das Plugin sie meldet (Name, Anzeigetext,
+    /// Standardwert). Fragt die Plugin-Aufsicht, nicht den Audio-Thread; das letzte Ergebnis
+    /// wird zwischengespeichert und bei einem Fehler erneut geliefert.
+    pub fn plugin_parameter(&self, plugin_id: &str) -> Vec<osynth_plugin_host::ParamInfo> {
+        let host = self.innen.lock().unwrap().host.clone();
+        match host.parameter(plugin_id) {
+            Ok(v) => {
+                self.parameter_cache.lock().unwrap().insert(plugin_id.to_string(), v.clone());
+                v
+            }
+            Err(_) => self.parameter_cache.lock().unwrap().get(plugin_id).cloned().unwrap_or_default(),
+        }
     }
 
     /// Projekt offline als WAV rendern (ohne Audio-Gerät, schneller als Echtzeit).
