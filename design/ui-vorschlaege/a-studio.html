@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Richtung A – Studio</title>
+<style>
+:root{
+  --bg:#17181b; --panel:#212226; --panel2:#2a2b30; --raised:#33353b; --line:#0e0f11; --line2:#3a3c42;
+  --tx:#d9dbe0; --tx2:#9a9ea8; --tx3:#686c75; --acc:#f0a23b; --acc2:#ffcf7a; --ok:#5fcf8a; --bad:#ec5b4f;
+  --insp:0px; --bottom:500px;
+}
+html.chain{ --insp:232px; --bottom:392px; }
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:2259px;height:1271px;overflow:hidden;background:var(--bg);color:var(--tx);font:12.5px/1.25 "IBM Plex Sans",sans-serif;-webkit-font-smoothing:antialiased}
+.ic{display:inline-flex;width:16px;height:16px;flex:none}
+.ic svg{width:100%;height:100%}
+.mono{font-family:"IBM Plex Mono",monospace}
+
+.app{display:grid;width:100%;height:100%;
+  grid-template-rows:60px 38px 1fr var(--bottom);
+  grid-template-columns:var(--insp) 268px 1fr}
+
+/* ---------- Kopfzeile / Transport ---------- */
+.top{grid-column:1/-1;display:flex;align-items:center;padding:0 16px;gap:18px;
+  background:linear-gradient(#2c2e33,#232428);border-bottom:1px solid var(--line);box-shadow:inset 0 1px 0 #3b3d43}
+.brand{display:flex;align-items:center;gap:10px;min-width:330px}
+.word{font:600 17px/1 "IBM Plex Sans",sans-serif;letter-spacing:4.5px;color:#ece7dc;padding-right:14px;border-right:1px solid #44464c;margin-right:4px}
+.word i{font-style:normal;color:var(--acc)}
+.proj{display:flex;flex-direction:column}
+.proj b{font-weight:600;font-size:14px}
+.proj span{color:var(--tx3);font-size:11.5px}
+.ver{display:flex;align-items:center;gap:8px;margin-left:8px;padding:5px 10px 5px 8px;border-radius:7px;background:#1a1b1e;border:1px solid #393b41;color:var(--tx2)}
+.ver .ic{color:var(--acc)}
+.ver b{color:var(--tx);font-weight:600}
+.ver .dot{width:6px;height:6px;border-radius:50%;background:var(--acc)}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:6px;background:var(--raised);border:1px solid #44464d;color:var(--tx);box-shadow:inset 0 1px 0 #43454c}
+.center{flex:1;display:flex;justify-content:center;align-items:center;gap:14px}
+.tp{display:flex;gap:4px;padding:4px;border-radius:9px;background:#18191c;border:1px solid #34363c}
+.tp .b{width:40px;height:34px;border-radius:6px;display:grid;place-items:center;color:#c4c7ce;background:linear-gradient(#3a3c42,#2e3035);box-shadow:inset 0 1px 0 #4a4c53}
+.tp .b .ic{width:17px;height:17px}
+.tp .b.play{color:#7ee2a0}
+.tp .b.rec{color:#ef6a5c}
+.tp .b.on{background:linear-gradient(#5a4524,#47361c);color:var(--acc2);box-shadow:inset 0 1px 0 #6d5530}
+.lcd{display:flex;align-items:stretch;height:46px;border-radius:9px;background:linear-gradient(#0f1a1c,#0b1315);border:1px solid #2f3a3c;box-shadow:inset 0 2px 8px #000a;overflow:hidden}
+.lcd .f{display:flex;flex-direction:column;justify-content:center;padding:0 16px;border-right:1px solid #1f2b2d}
+.lcd .f:last-child{border-right:0}
+.lcd .v{font-family:"IBM Plex Mono",monospace;font-size:21px;font-weight:500;color:#cfe8e4;letter-spacing:.5px}
+.lcd .v.s{font-size:17px}
+.lcd .l{font-size:9.5px;text-transform:uppercase;letter-spacing:1.2px;color:#5f7b78}
+.right{display:flex;align-items:center;gap:12px;min-width:330px;justify-content:flex-end}
+.guard{display:flex;align-items:center;gap:9px;padding:5px 12px 5px 9px;border-radius:8px;background:#15241b;border:1px solid #2d5a3e;color:#bfe9cc}
+.guard .ic{color:var(--ok);width:18px;height:18px}
+.guard small{display:block;color:#78a587;font-size:10.5px}
+.guard b{font-weight:600;font-size:12px}
+.cpu{display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:var(--tx3);width:124px;white-space:nowrap}
+.cpu .bar{height:5px;border-radius:3px;background:#111;overflow:hidden}
+.cpu .bar i{display:block;height:100%;background:linear-gradient(90deg,#5fcf8a,#c8d65a)}
+.mm{display:flex;gap:2px;height:36px;padding:3px;background:#0d0e10;border-radius:4px;border:1px solid #2d2f34}
+.mm i{width:6px;background:linear-gradient(to top,#3fbf6a 0,#3fbf6a 62%,#e2c94a 80%,#e55a45 100%);border-radius:1px;align-self:flex-end}
+
+/* ---------- Werkzeugleiste ---------- */
+.tools{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.tabs{display:flex;gap:2px;padding:3px;background:#18191c;border-radius:8px;border:1px solid #303237}
+.tab{display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:6px;color:var(--tx2)}
+.tab.on{background:#3a3c43;color:var(--tx);box-shadow:inset 0 1px 0 #4b4d55}
+.tab.soon{color:var(--tx3)}
+.tab.soon em{font-style:normal;font-size:9.5px;padding:1px 5px;border-radius:4px;background:#2a2b30;color:#7b7f88;border:1px solid #393b41}
+.tool{display:flex;gap:2px}
+.tool span{width:30px;height:26px;display:grid;place-items:center;border-radius:5px;color:var(--tx2)}
+.tool span.on{background:#3a3c43;color:var(--acc2)}
+.sep{width:1px;height:22px;background:#3a3c42}
+.sel{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;background:#18191c;border:1px solid #34363b;color:var(--tx2)}
+.sel b{color:var(--tx);font-weight:500}
+.grow{flex:1}
+
+/* ---------- Spurköpfe ---------- */
+.heads{grid-column:2;grid-row:3;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.rulerpad{height:46px;border-bottom:1px solid var(--line);display:flex;align-items:flex-end;padding:0 10px 6px;gap:8px;color:var(--tx3);font-size:11px;background:#1d1e22}
+.rulerpad .add{margin-left:auto;width:24px;height:24px;border-radius:5px;display:grid;place-items:center;background:var(--raised);color:var(--tx2)}
+.th{position:relative;display:flex;align-items:center;gap:9px;padding:0 10px 0 0;border-bottom:1px solid var(--line);background:var(--panel)}
+.th .cb{width:5px;align-self:stretch}
+.th .num{width:16px;color:var(--tx3);font-size:11px;text-align:right}
+.th .tic{width:30px;height:30px;border-radius:7px;display:grid;place-items:center}
+.th .tic .ic{width:16px;height:16px}
+.th .nm{flex:1;min-width:0}
+.th .nm b{display:block;font-weight:600;font-size:13px}
+.th .nm small{color:var(--tx3);font-size:11px}
+.th .ms{display:flex;gap:3px}
+.th .ms span{width:22px;height:20px;border-radius:4px;display:grid;place-items:center;font-size:10.5px;font-weight:600;background:#303237;color:#9aa0a9;border:1px solid #3d3f45}
+.th .ms span.r{color:#e87b6f}
+.th .ms span.s-on{background:#c9a43a;color:#211a08;border-color:#d9b85a}
+.th .vol{width:58px;height:4px;border-radius:2px;background:#15161a;position:relative;margin-left:4px}
+.th .vol i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:#6c707a}
+.th.sel{background:#2d3037}
+.th.sel .nm b{color:#fff}
+.th.auto{background:#1d1e22;color:var(--tx3);font-size:11px;padding-left:38px}
+.th.auto b{color:var(--tx2);font-weight:500}
+
+/* ---------- Arrangement ---------- */
+.arr{grid-column:3;grid-row:3;position:relative;overflow:hidden;background:#1b1c1f}
+.ruler{position:absolute;left:0;right:0;top:0;height:46px;background:#1d1e22;border-bottom:1px solid var(--line)}
+.secs{position:absolute;left:0;right:0;top:0;height:20px}
+.sec{position:absolute;top:3px;height:15px;border-radius:3px;font-size:10.5px;font-weight:600;padding:0 6px;line-height:15px;color:#1b1c1f;overflow:hidden}
+.bars{position:absolute;left:0;right:0;top:22px;height:24px}
+.bars span{position:absolute;top:2px;font-size:11px;color:var(--tx2);padding-left:4px;border-left:1px solid #4a4d54;height:22px}
+.bars span.min{color:transparent;border-left-color:#33353a;top:14px;height:10px}
+.loop{position:absolute;top:24px;height:6px;border-radius:2px;background:var(--acc);opacity:.85}
+.lanes{position:absolute;left:0;right:0;top:46px;bottom:0}
+.lane{position:absolute;left:0;right:0;border-bottom:1px solid #121315}
+.lane.sel{background:#22252b}
+.gridl{position:absolute;top:0;bottom:0;width:1px;background:#26282c}
+.gridl.bar{background:#2c2e33}
+.region{position:absolute;top:3px;bottom:3px;border-radius:5px;overflow:hidden;border:1px solid rgba(0,0,0,.45)}
+.region .rh{height:16px;font-size:10.5px;font-weight:600;padding:0 6px;line-height:16px;color:rgba(0,0,0,.78);white-space:nowrap;overflow:hidden}
+.region .rb{position:absolute;left:0;right:0;top:16px;bottom:0}
+.region.selr{box-shadow:0 0 0 1.5px #fff inset}
+.auto-lane{position:absolute;left:0;right:0;background:#18191c;border-bottom:1px solid #121315}
+.playhead{position:absolute;top:0;bottom:0;width:1.5px;background:#fff;box-shadow:0 0 6px #fff8;z-index:5}
+.playhead::before{content:"";position:absolute;top:-1px;left:-6px;border:6.5px solid transparent;border-top:9px solid #fff}
+
+/* ---------- Unten: Mixer ---------- */
+.bottom{grid-column:2/-1;grid-row:4;background:#1e1f23;border-top:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+html.chain .bottom{grid-column:2/-1}
+.bhead{height:34px;display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);flex:none}
+.bhead .tabs{padding:2px}
+.bhead .tab{padding:3px 12px}
+.bhead .ttl{color:var(--tx2)}
+.bhead .ttl b{color:var(--tx)}
+.mixer{flex:1;display:flex;gap:0;padding:0;min-height:0;overflow:hidden}
+.strip{width:108px;flex:none;display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:7px 7px 0;border-right:1px solid var(--line);background:linear-gradient(90deg,#26272b,#222327)}
+.strip.selc{background:linear-gradient(90deg,#2e3138,#2a2d33)}
+.strip.bus{background:linear-gradient(90deg,#24262b,#202227)}
+.strip.mst{width:124px;background:linear-gradient(90deg,#2b2a27,#25241f)}
+.eqth{height:26px;border-radius:4px;background:#121316;border:1px solid #33353a}
+.slot{height:19px;border-radius:4px;font-size:10.5px;padding:0 6px;line-height:18px;background:#3a3d45;color:#dfe2e7;border:1px solid #4a4d56;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slot.inst{background:#41506a;border-color:#56688a}
+.slot.empty{background:transparent;border:1px dashed #393b41;color:transparent}
+.sends{display:flex;justify-content:space-between;padding:2px 2px 0}
+.send{display:flex;flex-direction:column;align-items:center;font-size:9.5px;color:var(--tx3)}
+.out{height:19px;border-radius:4px;font-size:10.5px;text-align:center;line-height:18px;background:#1a1b1e;border:1px solid #34363b;color:var(--tx2)}
+.panrow{display:flex;align-items:center;justify-content:center;gap:6px;font-size:10.5px;color:var(--tx2)}
+.dbrow{display:flex;justify-content:space-between;font-family:"IBM Plex Mono",monospace;font-size:10.5px}
+.dbrow span{flex:1;text-align:center;padding:2px 0;border-radius:3px;background:#141518;color:#cfd2d8}
+.dbrow span+span{margin-left:3px;color:#8a8f98}
+.fz{flex:1;display:flex;gap:6px;justify-content:center;position:relative;min-height:0;padding:2px 0 4px}
+.scale{position:relative;width:18px;font-size:8.5px;color:var(--tx3);font-family:"IBM Plex Mono",monospace}
+.scale span{position:absolute;right:0;transform:translateY(-50%)}
+.ftrack{width:6px;border-radius:3px;background:#0f1012;position:relative;box-shadow:inset 0 0 0 1px #2c2e33}
+.fcap{position:absolute;left:50%;width:30px;height:46px;transform:translate(-50%,50%);border-radius:5px;background:linear-gradient(#61646c,#43464d 45%,#2f3136 50%,#43464d 55%,#55585f);box-shadow:0 2px 4px #000a,inset 0 1px 0 #7a7d85}
+.fcap::after{content:"";position:absolute;left:4px;right:4px;top:50%;height:2px;margin-top:-1px;background:#e8e9ec;border-radius:1px}
+.meter{display:flex;gap:2px}
+.meter .m{width:6px;background:#0d0e10;border-radius:2px;position:relative;overflow:hidden}
+.meter .m i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(to top,#3bbd66 0%,#3bbd66 66%,#dcc84a 82%,#e8573f 96%)}
+.meter .m b{position:absolute;left:0;right:0;height:2px;background:#f0f0f0}
+.msr{display:flex;gap:3px;justify-content:center}
+.msr span{flex:1;height:20px;border-radius:4px;display:grid;place-items:center;font-size:10.5px;font-weight:600;background:#303237;color:#9aa0a9;border:1px solid #3d3f45}
+.msr span.ron{background:#7a2a24;color:#ffb3a8;border-color:#a33c33}
+.sname{margin:0 -7px;height:26px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:11.5px;color:#15161a}
+.outp{flex:1;display:flex;gap:14px;padding:14px 18px;background:#1a1b1e;min-width:0}
+.og{display:flex;flex-direction:column;gap:10px;border-radius:8px;background:#212226;border:1px solid #34363b;padding:12px 14px}
+.og h4{font-size:11px;font-weight:600;color:var(--tx2);text-transform:uppercase;letter-spacing:1px}
+.big{font:500 30px/1 "IBM Plex Mono",monospace;color:#e8e9ec}
+.big small{font-size:13px;color:var(--tx3);margin-left:4px}
+.kv{display:flex;justify-content:space-between;font-size:11.5px;color:var(--tx2);gap:18px}
+.kv b{font-family:"IBM Plex Mono",monospace;font-weight:500;color:var(--tx)}
+.mixspacer{flex:1;background:#1a1b1e;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--tx3);gap:8px;font-size:11.5px}
+
+/* ---------- Unten: Geräte-Kette ---------- */
+.chainwrap{flex:1;display:flex;gap:10px;padding:12px;overflow:hidden;align-items:stretch;background:#1a1b1e}
+.dev{flex:none;display:flex;flex-direction:column;border-radius:8px;background:#26282d;border:1px solid #3a3c42;box-shadow:0 2px 0 #0007,inset 0 1px 0 #393b41;overflow:hidden}
+.dev .dh{height:32px;display:flex;align-items:center;gap:8px;padding:0 10px;background:#2f3136;border-bottom:1px solid #1a1b1e}
+.dev .dh .pw{color:var(--acc)}
+.dev .dh b{font-weight:600;font-size:13px}
+.dev .dh .tag{font-size:9.5px;padding:1px 6px;border-radius:4px;background:#1c1d20;color:var(--tx2);border:1px solid #3a3c42;letter-spacing:.4px}
+.dev .dh .cp{margin-left:auto;color:var(--tx3);font-size:10.5px;font-family:"IBM Plex Mono",monospace}
+.dev .dh .w{color:var(--tx2)}
+.dev .db{flex:1;padding:12px;display:flex;gap:14px;min-height:0}
+.preset{display:flex;align-items:center;justify-content:space-between;height:30px;padding:0 10px;border-radius:6px;background:#141518;border:1px solid #34363b;font-size:12px}
+.preset small{color:var(--tx3)}
+.macros{display:grid;gap:10px 10px}
+.mac{display:flex;flex-direction:column;align-items:center;gap:6px;width:84px}
+.mac .lb{width:100%;height:22px;border-radius:5px;font-size:11px;font-weight:600;display:grid;place-items:center;color:#1a1a1a}
+.mac .vv{font-family:"IBM Plex Mono",monospace;font-size:10.5px;color:var(--tx2)}
+.eqd{width:360px;border-radius:6px;background:#121316;border:1px solid #33353a;position:relative;overflow:hidden}
+.grd{position:absolute;inset:0}
+.bands{display:flex;gap:6px}
+.band{flex:1;border-radius:5px;padding:5px 7px;background:#1a1b1e;border:1px solid #34363b;font-size:10.5px}
+.band b{display:block;font-weight:600;font-size:10.5px}
+.band span{color:var(--tx2);font-family:"IBM Plex Mono",monospace}
+.grm{width:28px;border-radius:5px;background:#121316;border:1px solid #33353a;position:relative;display:flex;flex-direction:column;align-items:center;padding:6px 0;gap:4px;font-size:9px;color:var(--tx3)}
+.grm .gb{flex:1;width:8px;border-radius:2px;background:#0b0c0e;position:relative;overflow:hidden}
+.grm .gb i{position:absolute;top:0;left:0;right:0;background:linear-gradient(#f0a23b,#c4731f)}
+.addslot{flex:none;width:120px;border-radius:8px;border:1.5px dashed #3b3d43;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--tx3)}
+.addslot .ic{width:22px;height:22px}
+.chainarrow{flex:none;align-self:center;width:14px;height:2px;background:#45474e;position:relative;margin:0 -4px}
+.chainarrow::after{content:"";position:absolute;right:-2px;top:-4px;border:5px solid transparent;border-left:6px solid #45474e}
+
+/* ---------- Inspector ---------- */
+.insp{grid-column:1;grid-row:3/5;background:#202125;border-right:1px solid var(--line);display:none;flex-direction:column}
+html.chain .insp{display:flex}
+.insp .ih{height:46px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 12px;gap:8px;color:var(--tx2);background:#1d1e22}
+.insp .ih b{color:var(--tx)}
+.insp .strips{flex:1;display:flex;min-height:0}
+.insp .strips .strip{width:116px}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="word">OSYNTH</div>
+      <div class="proj"><b>Nachtfahrt</b><span>128 BPM · F-Moll · 48 kHz</span></div>
+      <div class="ver" id="ver"></div>
+    </div>
+    <div class="center">
+      <div class="tp" id="tp"></div>
+      <div class="lcd">
+        <div class="f"><span class="v">17 . 3 . 2 . 120</span><span class="l">Takt</span></div>
+        <div class="f"><span class="v s">00:31.406</span><span class="l">Zeit</span></div>
+        <div class="f"><span class="v s">128,00</span><span class="l">Tempo</span></div>
+        <div class="f"><span class="v s">4/4</span><span class="l">Taktart</span></div>
+        <div class="f"><span class="v s">F-Moll</span><span class="l">Tonart</span></div>
+      </div>
+      <div class="tp" id="tp2"></div>
+    </div>
+    <div class="right">
+      <div class="guard" id="guard"></div>
+      <div class="cpu"><span>CPU 18 %</span><div class="bar"><i style="width:18%"></i></div><span>Plugins 9 Prozesse</span></div>
+      <div class="mm"><i style="height:78%"></i><i style="height:82%"></i></div>
+    </div>
+  </header>
+
+  <div class="tools" id="tools"></div>
+
+  <aside class="insp">
+    <div class="ih">Kanal <b>Bass</b></div>
+    <div class="strips" id="inspStrips"></div>
+  </aside>
+
+  <div class="heads" id="heads"></div>
+  <div class="arr" id="arr">
+    <div class="ruler"><div class="secs" id="secs"></div><div class="bars" id="bars"></div></div>
+    <div class="lanes" id="lanes"></div>
+  </div>
+
+  <section class="bottom" id="bottom"></section>
+</div>
+
+<script src="icons.js"></script>
+<script src="common.js"></script>
+<script>
+const CHAIN = document.documentElement.classList.contains("chain");
+const PAL = ["#e5705c","#eb9a52","#e6c65a","#5fa6ec","#a48ae6","#e47bb5","#62c992","#55c3c6","#c08a63","#7f97ba","#8e939c"];
+const MAC = ["#e9c46a","#a9cf5e","#b79cf2","#f29bb6","#82bdf6","#f4a861","#68cfae"];
+const TICON = {kick:"drum",clap:"drum",hats:"drum",bass:"keys",pad:"keys",lead:"keys",vox:"wave",fx:"wave"};
+const $ = id => document.getElementById(id);
+const hexA = (h,a) => { const n=parseInt(h.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; };
+const shade = (h,f) => { const n=parseInt(h.slice(1),16); const c=[n>>16,(n>>8)&255,n&255].map(v=>Math.round(f<0? v*(1+f): v+(255-v)*f)); return `rgb(${c})`; };
+
+// Kopfzeile
+$("ver").innerHTML = `${ic("branch")}<span>Version</span><b>v14 · Drop überarbeitet</b><span class="dot"></span>`;
+$("tp").innerHTML = ["back","rew","fwd","stop","play","rec"].map(n=>`<span class="b ${n}">${ic(n)}</span>`).join("");
+$("tp2").innerHTML = `<span class="b on">${ic("loop")}</span><span class="b">${ic("metro")}</span>`;
+$("guard").innerHTML = `${ic("shield")}<div><b>Ausgangsschutz aktiv</b><small>stummt ab +6 dBFS · Spitze −3,2</small></div>`;
+
+$("tools").innerHTML = `
+  <div class="tabs">
+    <span class="tab on">${ic("bars")}Arrangement</span>
+    <span class="tab soon">${ic("grid")}Step-Sequencer <em>bald</em></span>
+    <span class="tab soon">${ic("drum")}Drummer <em>bald</em></span>
+    <span class="tab soon">${ic("score")}Noten <em>bald</em></span>
+  </div>
+  <div class="sep"></div>
+  <div class="tool"><span class="on">${ic("pointer")}</span><span>${ic("pencil")}</span><span>${ic("scissors")}</span></div>
+  <div class="sep"></div>
+  <div class="sel">${ic("magnet")}Raster <b>1/16</b>${ic("chevron")}</div>
+  <div class="grow"></div>
+  <div class="sel">${ic("history")}Versionen <b>14</b></div>
+  <span class="btn">${ic("save")}Version sichern</span>`;
+
+// Spurköpfe
+const ROW = CHAIN ? 80 : 66, AUTO = 44;
+let h = `<div class="rulerpad"><span>Spuren</span><span class="add">${ic("plus")}</span></div>`;
+DAW.tracks.forEach((t,i)=>{
+  const col = PAL[t.c];
+  const volW = Math.round(((t.vol+40)/46)*100);
+  h += `<div class="th ${t.sel?"sel":""}" style="height:${ROW}px">
+    <div class="cb" style="background:${col}"></div>
+    <div class="num">${i+1}</div>
+    <div class="tic" style="background:${hexA(col,.18)};color:${col}">${ic(TICON[t.id])}</div>
+    <div class="nm"><b>${t.name}</b><small>${t.plugin? t.plugin : "Audio"}</small></div>
+    <div class="ms"><span>M</span><span class="${t.id==="vox"?"s-on":""}">S</span><span class="r">R</span></div>
+  </div>`;
+  if (t.id==="bass") h += `<div class="th auto" style="height:${AUTO}px"><span>Automation: <b>Filter (Serum 2)</b></span></div>`;
+});
+$("heads").innerHTML = h;
+
+// Arrangement
+const arr = $("arr");
+const W = arr.clientWidth, BW = W / DAW.BARS;
+const bx = b => (b-1)*BW;
+$("secs").innerHTML = DAW.sections.map((s,i)=>`<div class="sec" style="left:${bx(s.from)+1}px;width:${(s.to-s.from)*BW-3}px;background:${["#8d9099","#c7a35a","#e0855f","#8d9099","#e0855f"][i]}">${s.name}</div>`).join("");
+let bars = "";
+for (let b=1;b<=DAW.BARS;b++){ bars += `<span style="left:${bx(b)}px">${b}</span>`; for (let q=1;q<4;q++) bars += `<span class="min" style="left:${bx(b)+q*BW/4}px"></span>`; }
+bars += `<div class="loop" style="left:${bx(17)}px;width:${8*BW}px"></div>`;
+$("bars").innerHTML = bars;
+
+let L = "", y = 0;
+for (let b=1;b<=DAW.BARS;b++) for (let q=0;q<4;q++) L += `<div class="gridl ${q? "":"bar"}" style="left:${bx(b)+q*BW/4}px"></div>`;
+DAW.tracks.forEach(t=>{
+  const col = PAL[t.c];
+  L += `<div class="lane ${t.sel?"sel":""}" style="top:${y}px;height:${ROW}px">`;
+  t.regions.forEach((r,k)=>{
+    const x = bx(r.from)+1, w = (r.to-r.from)*BW-2, bh = ROW-6-16-2;
+    const body = DAW.regionBody(t, r, w, bh, { fill: t.type==="audio"? shade(col,.55) : shade(col,.7), noteH: t.kind==="pad"? 4 : t.kind==="bass"? 6 : 5 });
+    const selr = t.sel && k===1 ? "selr":"";
+    L += `<div class="region ${selr}" style="left:${x}px;width:${w}px;background:${hexA(col,.30)}"><div class="rh" style="background:${col}">${r.label}</div><div class="rb">${body}</div></div>`;
+  });
+  L += `</div>`;
+  y += ROW;
+  if (t.id==="bass"){
+    const a = DAW.autoPath(W, AUTO-10, 3);
+    const segs = [[9,17],[17,25],[29,33]];
+    L += `<div class="auto-lane" style="top:${y}px;height:${AUTO}px"><svg width="${W}" height="${AUTO}" style="position:absolute;left:0;top:0">
+      <path d="${a.d}" transform="translate(0,5)" fill="none" stroke="${PAL[3]}" stroke-width="1.6"/>
+      ${a.pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]+5}" r="3" fill="#1b1c1f" stroke="${PAL[3]}" stroke-width="1.5"/>`).join("")}
+    </svg></div>`;
+    y += AUTO;
+  }
+});
+L += `<div class="playhead" style="left:${bx(17)+BW*0.6}px;top:-46px"></div>`;
+$("lanes").innerHTML = L;
+
+// Kanalzug
+function dbPos(db){ return Math.pow(Math.max(0,(db+60)/66),1.8); }
+function strip(ch, o={}){
+  const col = o.color;
+  const slots = [...ch.inserts]; while (slots.length<4) slots.push("");
+  const fh = o.fh || 150;
+  const pos = dbPos(ch.vol);
+  const marks = [6,0,-6,-12,-24,-40];
+  const eqp = DAW.eqCurve(o.w||94, 26);
+  return `<div class="strip ${o.cls||""}">
+    <div class="eqth"><svg width="100%" height="24" viewBox="0 0 ${o.w||94} 26" preserveAspectRatio="none"><path d="${eqp}" fill="none" stroke="${ch.vol? "#6fb6e8":"#6fb6e8"}" stroke-width="1.2"/></svg></div>
+    ${slots.slice(0,4).map((s,i)=>`<div class="slot ${s? (i===0 && o.inst? "inst":""):"empty"}">${s||"·"}</div>`).join("")}
+    ${o.sends===false? `<div style="height:44px"></div>` : `<div class="sends">
+      <div class="send">${DAW.knob(o.s1??.35,{size:28,width:2.5,track:"#3a3c42",value:"#7fb6f0",cap:"#2d2f34",pointer:"#e5e7eb"})}Hall</div>
+      <div class="send">${DAW.knob(o.s2??.12,{size:28,width:2.5,track:"#3a3c42",value:"#7fb6f0",cap:"#2d2f34",pointer:"#e5e7eb"})}Delay</div>
+    </div>`}
+    <div class="out">${o.out||"→ Stereo Out"}</div>
+    <div class="panrow">${DAW.knob(0.5+ (ch.pan||0)/2,{size:30,width:2.5,track:"#3a3c42",value:"#f0a23b",cap:"#34363c",pointer:"#fff",bipolar:true})}<span class="mono">${DAW.fmtPan(ch.pan||0)}</span></div>
+    <div class="dbrow"><span>${DAW.fmtDb(ch.vol)}</span><span>${(20*Math.log10(ch.peak)-0.5).toFixed(1).replace(".",",")}</span></div>
+    <div class="fz">
+      <div class="scale">${marks.map(m=>`<span style="top:${(1-dbPos(m))*100}%">${m>0?"+"+m:m}</span>`).join("")}</div>
+      <div class="ftrack"><div class="fcap" style="bottom:${pos*100}%"></div></div>
+      <div class="meter"><div class="m"><i style="height:${ch.lvl*100}%"></i><b style="bottom:${ch.peak*100}%"></b></div><div class="m"><i style="height:${(ch.lvl*0.96)*100}%"></i><b style="bottom:${ch.peak*0.97*100}%"></b></div></div>
+    </div>
+    <div class="msr"><span>M</span><span>S</span>${o.rec===false?"":`<span class="${o.ron?"ron":""}">R</span>`}</div>
+    <div class="sname" style="background:${col}">${ch.name}</div>
+  </div>`;
+}
+
+function outPanel(){
+  const r = DAW.rng(7); let d = "M0,60"; for (let i=0;i<=120;i++){ const v = i<40? 52-i*0.5 : 28+Math.sin(i/5)*4+r()*5; d += `L${i*2.6},${v.toFixed(1)}`; }
+  return `<div class="outp">
+    <div class="og" style="width:260px"><h4>Lautheit Master</h4>
+      <div class="big">-8,4<small>LUFS int.</small></div>
+      <svg width="230" height="70" style="background:#141518;border-radius:5px"><line x1="0" x2="230" y1="22" y2="22" stroke="#f0a23b" stroke-dasharray="3 3" opacity=".6"/><path d="${d}" fill="none" stroke="#8cc2f4" stroke-width="1.5"/></svg>
+      <div class="kv">Kurzzeit <b>-7,1 LUFS</b></div><div class="kv">True Peak <b>-1,0 dBTP</b></div><div class="kv">Dynamik (LRA) <b>5,2 LU</b></div>
+    </div>
+    <div class="og" style="width:270px;border-color:#2d5a3e;background:#18231c"><h4 style="color:#8fcaa3">Ausgangsschutz</h4>
+      <div style="display:flex;align-items:center;gap:10px"><span style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#1f4a2f;color:#7ee2a0">${ic("shield")}</span><div><b style="font-size:15px;color:#d7f3df">Bereit</b><div style="color:#78a587;font-size:11px">schaltet den Ausgang stumm, bevor es laut wird</div></div></div>
+      <div class="kv">Grenze <b>+6,0 dBFS</b></div><div class="kv">Reaktion <b>&lt; 1 ms</b></div><div class="kv">Ausgelöst seit Start <b>0 ×</b></div><div class="kv">Kopfhörer-Modus <b>an</b></div>
+    </div>
+    <div style="flex:1"></div>
+    <div class="mixspacer" style="flex:none;width:120px;border:1.5px dashed #34363b;border-radius:8px">${ic("plus")}<span>Bus hinzufügen</span></div>
+  </div>`;
+}
+const bottom = $("bottom");
+if (!CHAIN){
+  let m = "";
+  DAW.tracks.forEach(t=> m += strip(t,{color:PAL[t.c], cls:t.sel?"selc":"", inst:!!t.plugin, out:"→ "+t.bus+" Bus", s1:t.id==="vox"?.6:t.id==="pad"?.5:.25, s2:t.id==="lead"?.55:.1}));
+  DAW.busses.forEach(b=> m += strip(b,{color:PAL[b.c], cls:"bus", out:"→ Stereo Out", sends:b.id.length>5? false: undefined, rec:false}));
+  m += strip(DAW.master,{color:"#d8d2c4", cls:"mst", out:"Ausgang 1–2", sends:false, rec:false});
+  bottom.innerHTML = `<div class="bhead"><div class="tabs"><span class="tab on">Mixer</span><span class="tab">Geräte</span><span class="tab">Editor</span></div><span class="ttl">13 Kanäle · 4 Busse</span></div>
+    <div class="mixer">${m}${outPanel()}</div>`;
+} else {
+  $("inspStrips").innerHTML = strip(DAW.tracks[3],{color:PAL[3],cls:"selc",inst:true,out:"→ Music Bus"}) + strip(DAW.master,{color:"#d8d2c4",cls:"mst",out:"Ausgang 1–2",sends:false,rec:false});
+  const mk = (m)=>`<div class="mac"><div class="lb" style="background:${MAC[m.col]}">${m.n}</div>${DAW.knob(m.v,{size:46,width:4,track:"#3a3c42",value:MAC[m.col],cap:"#2f3136",pointer:"#f3f4f6",capStroke:"#45474e"})}<span class="vv">${m.d}</span></div>`;
+  const [ser, eq, comp, hall] = DAW.chain;
+  const head = d => `<div class="dh"><span class="pw">${ic("power")}</span><b>${d.name}</b><span class="tag">${d.fmt}</span><span class="cp">${d.cpu}</span>${d.kind==="instrument"?`<span class="w">${ic("window")}</span>`:""}</div>`;
+  const eqW = 360, eqH = 178;
+  const eqSvg = `<svg width="${eqW}" height="${eqH}" style="position:absolute;inset:0">
+    ${[0.1,0.25,0.4,0.55,0.7,0.85].map(x=>`<line x1="${x*eqW}" x2="${x*eqW}" y1="0" y2="${eqH}" stroke="#22242a"/>`).join("")}
+    ${[0.25,0.5,0.75].map(yy=>`<line x1="0" x2="${eqW}" y1="${yy*eqH}" y2="${yy*eqH}" stroke="${yy===.5?"#2f3238":"#22242a"}"/>`).join("")}
+    <path d="${DAW.wavePath("hats",64,eqW,eqH*1.2,9,{step:3})}" fill="#2a3140" opacity=".35" transform="translate(0,${-eqH*0.1})"/>
+    <path d="${DAW.eqCurve(eqW,eqH)} L${eqW},${eqH} L0,${eqH}Z" fill="rgba(127,182,240,.10)"/>
+    <path d="${DAW.eqCurve(eqW,eqH)}" fill="none" stroke="#8cc2f4" stroke-width="2"/>
+    ${DAW.eqDots.map((d,i)=>`<circle cx="${d[0]*eqW}" cy="${eqH/2-(d[1]/12)*(eqH/2)}" r="7" fill="${MAC[eq.bands[i].col]}" stroke="#121316" stroke-width="2"/><text x="${d[0]*eqW}" y="${eqH/2-(d[1]/12)*(eqH/2)+3.5}" text-anchor="middle" font-size="9" font-weight="700" fill="#151515">${i+1}</text>`).join("")}
+  </svg>`;
+  bottom.innerHTML = `<div class="bhead"><div class="tabs"><span class="tab">Mixer</span><span class="tab on">Geräte</span><span class="tab">Editor</span></div><span class="ttl">Geräte-Kette · <b style="color:${PAL[3]}">Bass</b> · 4 Geräte, jedes Plugin im eigenen Prozess</span></div>
+  <div class="chainwrap">
+    <div class="dev" style="width:420px">${head(ser)}
+      <div class="db" style="flex-direction:column;gap:10px">
+        <div class="preset"><span><small>Preset</small>&nbsp; ${ser.preset}</span><small>◂ ▸</small></div>
+        <div class="macros" style="grid-template-columns:repeat(4,84px);justify-content:space-between">${ser.macros.map(mk).join("")}</div>
+      </div></div>
+    <div class="chainarrow"></div>
+    <div class="dev" style="width:390px">${head(eq)}
+      <div class="db" style="flex-direction:column;gap:8px">
+        <div class="eqd" style="height:${eqH}px">${eqSvg}</div>
+        <div class="bands">${eq.bands.map(b=>`<div class="band"><b style="color:${MAC[b.col]}">${b.n}</b><span>${b.f}</span><br><span>${b.g||"&nbsp;"}</span></div>`).join("")}</div>
+      </div></div>
+    <div class="chainarrow"></div>
+    <div class="dev" style="width:340px">${head(comp)}
+      <div class="db"><div class="macros" style="grid-template-columns:repeat(3,84px)">${comp.macros.map(mk).join("")}</div>
+      <div class="grm"><span>GR</span><div class="gb"><i style="height:${comp.gr*100}%"></i></div><span class="mono" style="color:#f0a23b">-4,2</span></div></div></div>
+    <div class="chainarrow"></div>
+    <div class="dev" style="width:318px">${head(hall)}
+      <div class="db"><div class="macros" style="grid-template-columns:repeat(3,84px)">${hall.macros.map(mk).join("")}</div></div></div>
+    <div class="addslot">${ic("plus")}<span>Gerät hinzufügen</span></div>
+  </div>`;
+}
+</script>
+</body>
+</html>
