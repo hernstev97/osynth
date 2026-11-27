@@ -1,0 +1,2 @@
+[   0.31 s] fenster_oeffnen('Serum 2 – Bass', 1.7): Ok(()) in 186 ms
+[  25.31 s] Ende: None

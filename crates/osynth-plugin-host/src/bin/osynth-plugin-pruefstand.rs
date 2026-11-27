@@ -469,7 +469,7 @@ fn parameter() {
     let rueck: Vec<_> = alle.iter().filter(|e| matches!(e, HostEreignis::ParameterGeaendert { .. })).map(|e| format!("{e:?}")).collect();
     log.z(format!("ParameterGeaendert aus dem Plugin (Engine-Änderungen werden nicht zurückgemeldet): {}", rueck.len()));
 
-    // Rückweg aus dem Fenster: Dragonfly-Fenster öffnen, mit xdotool an einem Regler ziehen
+    // Rückweg aus dem Fenster: Dragonfly-Fenster öffnen, per XSendEvent an einem Regler ziehen (tools/x11_regler_ziehen.py)
     let mut fenster = serde_json::Value::Null;
     if !flag("--ohne-maus") {
         match host.fenster_oeffnen_titel("hall", 1.0, "Dragonfly Hall Reverb – Prüfstand") {
@@ -477,21 +477,24 @@ fn parameter() {
                 std::thread::sleep(Duration::from_millis(1500));
                 let info = host.info("hall").unwrap_or_default();
                 log.z(format!("Fenster offen: {}", info["gui_api"]));
-                let st = std::process::Command::new("sh").arg("-c").arg(include_str!("xdotool_ziehen.sh")).arg("Dragonfly Hall Reverb – Prüfstand").output();
+
+                let st = std::process::Command::new("python3").args(["tools/x11_regler_ziehen.py", "Dragonfly Hall Reverb", "25", "50", "60"]).output();
                 let out = st.map(|o| String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)).unwrap_or_default();
-                log.z(format!("xdotool: {}", out.trim()));
+                log.z(format!("x11_regler_ziehen: {}", out.trim()));
                 let e = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(3), |e| matches!(e, HostEreignis::ParameterGeaendert { plugin_id, .. } if plugin_id == "hall"));
                 let n_ev = alle.iter().filter(|e| matches!(e, HostEreignis::ParameterGeaendert { plugin_id, .. } if plugin_id == "hall")).count();
                 log.z(format!("aus dem Fenster zurück: {:?} ({} Ereignisse)", e, n_ev));
-                fenster = serde_json::json!({"xdotool": out.trim(), "erstes_ereignis": e.map(|e| format!("{e:?}")), "ereignisse": n_ev});
+                fenster = serde_json::json!({"x11_regler_ziehen": out.trim(), "erstes_ereignis": e.map(|e| format!("{e:?}")), "ereignisse": n_ev});
                 // Rückweg ohne Blöcke: Takt anhalten, noch einmal ziehen → CLAP params.flush
                 takt.stoppen();
                 std::thread::sleep(Duration::from_millis(300));
                 let vorher = alle.len();
-                let st = std::process::Command::new("sh").arg("-c").arg(include_str!("xdotool_ziehen.sh")).arg("Dragonfly Hall Reverb – Prüfstand").arg("40").output();
+                let st = std::process::Command::new("python3").args(["tools/x11_regler_ziehen.py", "Dragonfly Hall Reverb", "25", "50", "40"]).output();
                 let _ = st;
                 let e2 = warte_auf(&host, &mut log, &mut alle, Duration::from_secs(3), |e| matches!(e, HostEreignis::ParameterGeaendert { plugin_id, .. } if plugin_id == "hall"));
-                log.z(format!("ohne Audio-Blöcke (params.flush): {:?}, {} neue Ereignisse", e2, alle.len() - vorher));
+                let size_jetzt = param_wert(&host, "hall", 3);
+                log.z(format!("ohne Audio-Blöcke (params.flush): {:?}, {} neue Ereignisse; 'Size' im Plugin jetzt {:?}", e2, alle.len() - vorher, size_jetzt));
+                fenster["size_im_plugin_nach_zweitem_zug"] = serde_json::json!(size_jetzt);
                 fenster["ohne_bloecke_flush"] = serde_json::json!(e2.map(|e| format!("{e:?}")));
                 host.fenster_schliessen("hall");
             }

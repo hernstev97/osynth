@@ -644,17 +644,30 @@ impl AudioProc for ClapAudio {
     fn start(&mut self) {
         let _ = self.proc_.start_processing();
     }
+    fn schlafen(&mut self) {
+        if self.proc_.is_started() {
+            let _ = self.proc_.stop_processing();
+        }
+    }
+    fn wecken(&mut self) {
+        let _ = self.proc_.ensure_processing_started();
+    }
     fn flush(&mut self, h: &mut Header) {
         let Some(params) = self.params else { return };
         self.ev_in.clear();
         self.ev_out.clear();
-        if let Ok(started) = self.proc_.as_started_mut() {
-            let (ev_in, ev_out) = (&self.ev_in, &mut self.ev_out);
-            let hh: &Header = unsafe { &*(h as *const Header) };
-            crate::count_plugin_allocs(hh, || {
-                params.flush_active(&mut started.plugin_handle(), &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out));
-            });
-        }
+        let (ev_in, ev_out) = (&self.ev_in, &mut self.ev_out);
+        let hh: &Header = unsafe { &*(h as *const Header) };
+        // aktiv (gestartet oder angehalten): flush gehört in den Audio-Thread
+        let mut handle = match &mut self.proc_ {
+            PluginAudioProcessor::Started(s) => s.plugin_handle(),
+            PluginAudioProcessor::Stopped(s) => s.plugin_handle(),
+            #[allow(unreachable_patterns)]
+            _ => return,
+        };
+        crate::count_plugin_allocs(hh, || {
+            params.flush_active(&mut handle, &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out));
+        });
         self.report_out(h);
     }
     fn process(&mut self, h: &mut Header, n: usize) {

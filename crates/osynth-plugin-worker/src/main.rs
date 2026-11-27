@@ -45,7 +45,17 @@ pub trait AudioProc: Send {
     fn process(&mut self, h: &mut Header, nframes: usize);
     /// Parameter-Abgleich ohne Audio (CLAP `params.flush`), im Audio-Thread zwischen zwei Blöcken
     fn flush(&mut self, _h: &mut Header) {}
+    /// Seit einer Weile kommen keine Blöcke (CLAP: `stop_processing`). Das Plugin meldet
+    /// Änderungen aus dem Fenster dann über `request_flush` statt über `process`.
+    fn schlafen(&mut self) {}
+    /// Erster Block nach dem Schlafen (CLAP: `start_processing`)
+    fn wecken(&mut self) {}
 }
+
+/// so lange ohne Block, dann schläft der Plugin-Audio-Thread
+const SCHLAF_NACH_NS: u64 = 200_000_000;
+/// beim Schlafen so oft `params.flush`
+const FLUSH_ALLE_NS: u64 = 50_000_000;
 
 static SHM: std::sync::OnceLock<&'static Shm> = std::sync::OnceLock::new();
 static MELDE_SPERRE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -149,13 +159,24 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
     let mut last = h.req.load(Ordering::Acquire);
     // erledigte Blöcke vor unserem Start gelten als erledigt
     h.done.store(last, Ordering::Release);
+    let mut letzter_block = now_ns();
+    let mut letzter_flush = 0u64;
+    let mut schlaeft = false;
     loop {
         let mut cur = h.req.load(Ordering::Acquire);
         while cur == last {
             if h.shutdown.load(Ordering::Acquire) != 0 {
                 return;
             }
-            if h.flush_req.swap(0, Ordering::AcqRel) != 0 {
+            if !schlaeft && now_ns() - letzter_block > SCHLAF_NACH_NS {
+                schlaeft = true;
+                proc_.schlafen();
+            }
+            // Schläft das Plugin, gleichen wir regelmäßig selbst ab: manche Plugins (DPF) melden
+            // Fenster-Änderungen nicht per request_flush, sondern warten auf process/flush.
+            let flush_faellig = schlaeft && now_ns() - letzter_flush > FLUSH_ALLE_NS;
+            if h.flush_req.swap(0, Ordering::AcqRel) != 0 || flush_faellig {
+                letzter_flush = now_ns();
                 let before = assert_no_alloc::violation_count();
                 let plugin_before = h.plugin_allocs.load(Ordering::Relaxed);
                 assert_no_alloc::assert_no_alloc(|| proc_.flush(h));
@@ -165,11 +186,15 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
                     h.host_allocs.fetch_add(total - in_plugin, Ordering::Relaxed);
                 }
             }
-            futex_wait(&h.req, last, Some(std::time::Duration::from_millis(200)));
+            futex_wait(&h.req, last, Some(std::time::Duration::from_millis(if schlaeft { 50 } else { 200 })));
             cur = h.req.load(Ordering::Acquire);
         }
         // ein Block ersetzt den Abgleich (CLAP: process gleicht Parameter in beide Richtungen ab)
         h.flush_req.store(0, Ordering::Relaxed);
+        if schlaeft {
+            schlaeft = false;
+            proc_.wecken();
+        }
         let n = (h.nframes.load(Ordering::Relaxed) as usize).min(osynth_ipc::MAX_FRAMES);
         let t0 = now_ns();
         let before = assert_no_alloc::violation_count();
@@ -180,7 +205,8 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
         if total > in_plugin {
             h.host_allocs.fetch_add(total - in_plugin, Ordering::Relaxed);
         }
-        h.plugin_ns.store(now_ns() - t0, Ordering::Relaxed);
+        letzter_block = now_ns();
+        h.plugin_ns.store(letzter_block - t0, Ordering::Relaxed);
         h.blocks.fetch_add(1, Ordering::Relaxed);
         last = cur;
         h.done.store(cur, Ordering::Release);
