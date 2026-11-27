@@ -91,6 +91,8 @@ struct LadeAuftrag {
     zustand: Option<Vec<u8>>,
     version: u64,
     host: Arc<Host>,
+    /// statt laden: `Host::neu_starten` (gleicher Platz, letzter gesicherter Zustand)
+    neu_starten: bool,
 }
 
 struct LadeErgebnis {
@@ -120,6 +122,11 @@ impl Lader {
                         Ok(a) => a,
                         Err(_) => break,
                     };
+                    if a.neu_starten {
+                        // Ergebnis meldet die Aufsicht selbst (NeuGestartet bzw. Fehler)
+                        let _ = a.host.neu_starten(&a.plugin.id);
+                        continue;
+                    }
                     let ergebnis = a.host.laden(&a.plugin, a.zustand.as_deref());
                     if etx.send(LadeErgebnis { id: a.plugin.id.clone(), version: a.version, ergebnis }).is_err() {
                         break;
@@ -384,6 +391,7 @@ impl Steuerung {
                     zustand,
                     version: self.plugin_version,
                     host: self.host.clone(),
+                    neu_starten: false,
                 });
             }
         }
@@ -615,6 +623,20 @@ impl Steuerung {
     /// AUSTAUSCHEN gegen `Host::neu_starten(plugin_id)`, sobald Paket B es liefert.
     fn plugin_neu_starten(&mut self, plugin_id: &str) {
         let Some(e) = self.plugins.get_mut(plugin_id) else { return };
+        // Läuft die Instanz beim Host (auch nach wiederholten Abstürzen): `Host::neu_starten`
+        // im dauerhaften Lade-Thread (der Prozess lebt so lange wie sein startender Thread).
+        // Derselbe Platz bleibt im Graphen, kein Umbau nötig.
+        if e.platz.is_some() && self.host.zustand(plugin_id).is_some() {
+            let _ = self.lader.tx.send(LadeAuftrag {
+                plugin: e.def.clone(),
+                zustand: None,
+                version: e.version,
+                host: self.host.clone(),
+                neu_starten: true,
+            });
+            return;
+        }
+        // Erstes Laden war misslungen: neu laden, mit dem letzten bekannten Zustand
         // aktueller Zustand, wenn der Prozess noch antwortet, sonst der zuletzt bekannte
         if let Ok(z) = self.host.zustand_holen(plugin_id) {
             e.zustand_bytes = Some(z);
@@ -629,6 +651,7 @@ impl Steuerung {
             zustand: e.zustand_bytes.clone(),
             version: self.plugin_version,
             host: self.host.clone(),
+            neu_starten: false,
         });
         // bis zum Laden spielt die Spur ohne das Plugin
         self.neu_bauen = true;
@@ -951,6 +974,7 @@ impl Steuerung {
                     Ladezustand::Fehler(f) => PluginZustand::Fehler(f.clone()),
                     Ladezustand::Laeuft => match self.host.zustand(id) {
                         Some(InstanzZustand::Neustart) => PluginZustand::Neustart,
+                        Some(InstanzZustand::Laedt) => PluginZustand::Laedt,
                         Some(InstanzZustand::Fehler(f)) => PluginZustand::Fehler(f),
                         _ => PluginZustand::Laeuft,
                     },
