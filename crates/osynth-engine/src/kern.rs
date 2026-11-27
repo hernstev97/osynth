@@ -216,6 +216,8 @@ impl Kern {
                 ZuKern::Graph(mut neu) => {
                     if let Some(mut alt) = self.graph.take() {
                         neu.uebernehmen(&mut alt);
+                        // voriger Graph nie gerechnet: auch dieser startet ohne Rampe
+                        neu.ohne_rampe = alt.ohne_rampe;
                         melden(&mut self.aus, VonKern::Muell(Muell::Graph(alt)));
                     } else {
                         neu.ohne_rampe = true;

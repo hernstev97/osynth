@@ -270,7 +270,8 @@ impl Engine {
     pub fn starten(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Result<Engine, String> {
         let opt = optionen(&konfig);
         let (client, st) = treiber::jack_starten(&konfig, |sr| steuerung::paar(sr, opt))?;
-        Ok(Engine::zusammensetzen(st, samples, Some(client), None, &konfig))
+        let halt = Arc::new(AtomicBool::new(false));
+        Ok(Engine::zusammensetzen(st, samples, Some(client), None, halt, &konfig))
     }
 
     /// Engine ohne Audio-Gerät (48 kHz): Transport, Pegel und Plugins laufen in Echtzeit weiter,
@@ -279,9 +280,7 @@ impl Engine {
         let (st, kern) = steuerung::paar(48000, optionen(&konfig));
         let halt = Arc::new(AtomicBool::new(false));
         let t = treiber::leerlauf(kern, 48000, halt.clone());
-        let mut e = Engine::zusammensetzen(st, samples, None, Some(t), &Konfig { pm_qos_us: None, ..konfig });
-        e.halt = halt;
-        e
+        Engine::zusammensetzen(st, samples, None, Some(t), halt, &Konfig { pm_qos_us: None, ..konfig })
     }
 
     fn zusammensetzen(
@@ -289,10 +288,10 @@ impl Engine {
         quelle: Box<dyn SampleQuelle>,
         jack: Option<treiber::JackClient>,
         leerlauf: Option<std::thread::JoinHandle<()>>,
+        halt: Arc<AtomicBool>,
         konfig: &Konfig,
     ) -> Engine {
         let innen = Arc::new(Mutex::new(st));
-        let halt = Arc::new(AtomicBool::new(false));
         let pflege = {
             let innen = innen.clone();
             let halt = halt.clone();
