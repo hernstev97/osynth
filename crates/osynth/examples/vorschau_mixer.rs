@@ -5,7 +5,8 @@
 //! Aufruf: `cargo run -p osynth --example vorschau_mixer`
 //! * `VORSCHAU=kette` startet im Reiter Geräte (wie `f-flach-kette.png`)
 //! * `VORSCHAU_ZUSTAND=1` zeigt Plugin-Neustart, Plugin-Fehler und einen ausgelösten Schutz
-//! * Tasten: F1 Mixer/Geräte, F2 Plugin-Zustände, F3 Ausgangsschutz, F4 40 Spuren
+//! * `VORSCHAU_SPUREN=40` startet mit 40 Spuren und schreibt die CPU-Zeit je Bild nach stderr
+//! * Tasten: F1 Mixer/Geräte, F2/F3 Plugin-Zustände und Ausgangsschutz, F4 40 Spuren
 use eframe::egui::{self, Align2, Rect, Sense, pos2, vec2};
 use osynth::geraete;
 use osynth::mixer;
@@ -46,6 +47,8 @@ struct Vorschau {
     zustaende: bool,
     gross: bool,
     pegel_f: Vec<(String, f32, f32)>,
+    messen: bool,
+    zeiten: Vec<f32>,
 }
 
 impl Vorschau {
@@ -67,6 +70,8 @@ impl Vorschau {
             zustaende: std::env::var("VORSCHAU_ZUSTAND").is_ok(),
             gross: false,
             pegel_f,
+            messen: std::env::var("VORSCHAU_SPUREN").is_ok(),
+            zeiten: Vec::new(),
         }
     }
 
@@ -122,15 +127,32 @@ fn anteil_zu_lin(a: f32) -> f32 {
 }
 
 impl eframe::App for Vorschau {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.messen {
+            if let Some(t) = frame.info().cpu_usage {
+                self.zeiten.push(t * 1000.0);
+            }
+            if self.zeiten.len() >= 120 {
+                let mut z = self.zeiten.clone();
+                z.sort_by(|a, b| a.total_cmp(b));
+                eprintln!(
+                    "{} Spuren: CPU je Bild Median {:.2} ms, 95 % {:.2} ms, max {:.2} ms",
+                    self.projekt.spuren.len(),
+                    z[z.len() / 2],
+                    z[z.len() * 95 / 100],
+                    z[z.len() - 1]
+                );
+                self.zeiten.clear();
+            }
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.reiter = if self.reiter == UntenReiter::Mixer { UntenReiter::Geraete } else { UntenReiter::Mixer };
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F2) || i.key_pressed(egui::Key::F3)) {
             self.zustaende = !self.zustaende;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::F4)) {
+        if ctx.input(|i| i.key_pressed(egui::Key::F4)) || (self.messen && !self.gross) {
             self.gross = !self.gross;
             if self.gross {
                 for n in 0..32 {
@@ -299,6 +321,7 @@ fn plugin(name: &str, format: PluginFormat, instrument: bool) -> osynth_modell::
 
 /// Demo-Projekt mit den Daten aus `common.js` (Version F). Gibt dazu (Kanal-ID, Pegel, Spitze)
 /// als Anteile der Anzeige wie in F zurück.
+#[allow(clippy::type_complexity)]
 fn demo_projekt() -> (Projekt, Vec<(String, f32, f32)>) {
     let mut p = Projekt::neu("Nachtfahrt", 128.0);
     let mut pegel = Vec::new();

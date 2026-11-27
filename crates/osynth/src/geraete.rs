@@ -286,7 +286,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     let kanal = mixer::kanal_mut(projekt, &k).expect("geprüft");
 
     let innen = gesamt.shrink(8.0);
-    let kette_b: f32 = 170.0 + 6.0 + kanal.geraete.iter().map(|p| geraet_breite(p) + 6.0).sum::<f32>() + 34.0;
+    let kette_b: f32 = 170.0 + 6.0 + kanal.geraete.iter().map(|p| geraet_breite(p, innen.height()) + 6.0).sum::<f32>() + 34.0;
     let mut kette_ui = ui.new_child(egui::UiBuilder::new().max_rect(innen));
     egui::ScrollArea::horizontal().id_salt("osynth-geraete-kette").auto_shrink([false, false]).show(&mut kette_ui, |ui| {
         let (inhalt, _) = ui.allocate_exact_size(vec2(kette_b, innen.height()), Sense::hover());
@@ -300,7 +300,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let mut rects = Vec::with_capacity(kanal.geraete.len());
         let mut aktion: Option<GeraetAktion> = None;
         for i in 0..kanal.geraete.len() {
-            let b = geraet_breite(&kanal.geraete[i]);
+            let b = geraet_breite(&kanal.geraete[i], inhalt.height());
             let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(b, inhalt.height()));
             rects.push(r);
             if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, ziehen.map(|z| z.von) == Some(i)) {
@@ -366,15 +366,24 @@ fn eingang_text(art: SpurArt, e: &Eingang) -> String {
     }
 }
 
-/// Spalten der Makrofelder: 4 ab 7 zugeordneten Makros (F: Serum 2), sonst 3 (F: Hall).
-/// Das leere Feld „+ Makro“ zählt nicht mit, es rückt notfalls in die nächste Reihe.
-fn makro_spalten(p: &Plugin) -> usize {
-    if p.makros.len() > 6 { 4 } else { 3 }
+/// Höhe einer Makro-Reihe (Beschriftung 22, Regler 42, Wert 14, Lücken) plus Abstand
+const MAKRO_REIHE: f32 = 22.0 + 6.0 + 42.0 + 6.0 + 14.0 + 10.0;
+
+/// Wie viele Makro-Reihen passen in ein Gerät der Höhe `hoehe`?
+fn makro_reihen(p: &Plugin, hoehe: f32) -> usize {
+    let koerper = hoehe - 30.0 - 20.0 - if p.instrument { 36.0 } else { 0.0 };
+    (((koerper + 10.0) / MAKRO_REIHE).floor() as usize).max(1)
+}
+
+/// Spalten der Makrofelder: 3 wie in F (Hall), 4 wenn die Felder sonst nicht in die Höhe
+/// passen (F: Serum 2 mit 8 Makros). Das leere Feld „+ Makro“ zählt mit.
+fn makro_spalten(p: &Plugin, hoehe: f32) -> usize {
+    if makro_felder(p) > 3 * makro_reihen(p, hoehe) { 4 } else { 3 }
 }
 
 /// Breite eines Geräts: 4 Spalten 410, 3 Spalten 294 (wie in F).
-fn geraet_breite(p: &Plugin) -> f32 {
-    if makro_spalten(p) == 4 { 410.0 } else { 294.0 }
+fn geraet_breite(p: &Plugin, hoehe: f32) -> f32 {
+    if makro_spalten(p, hoehe) == 4 { 410.0 } else { 294.0 }
 }
 
 /// Anzahl Makrofelder: zugeordnete plus ein leeres, solange Platz ist.
@@ -550,7 +559,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
 
     // --- Makros
     let felder = makro_felder(pl);
-    let spalten = makro_spalten(pl);
+    let spalten = makro_spalten(pl, rect.height());
     let abstand_x = if spalten > 1 { (koerper.width() - spalten as f32 * 84.0) / (spalten - 1) as f32 } else { 0.0 };
     let lernen: Option<Lernen> = ui.data(|d| d.get_temp(lernen_id()));
     let lernt_hier = lernen.as_ref().is_some_and(|l| l.plugin == pl.id);
@@ -567,7 +576,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     let mut entfernen: Option<usize> = None;
     for f in 0..felder {
         let sx = koerper.left() + (f % spalten) as f32 * (84.0 + abstand_x);
-        let sy = y + (f / spalten) as f32 * (22.0 + 6.0 + 42.0 + 6.0 + 14.0 + 10.0);
+        let sy = y + (f / spalten) as f32 * MAKRO_REIHE;
         if sy + 90.0 > rect.bottom() {
             break;
         }
@@ -744,16 +753,23 @@ mod tests {
         let mut k = Kanal::default();
         plugin_einfuegen(&mut k, &info("X", true), None);
         let p = &mut k.geraete[0];
+        // Kettenhöhe wie in F (2 Reihen) und Mixerhöhe (3 Reihen)
+        let (kette, hoch) = (326.0, 460.0);
+        assert_eq!(makro_reihen(p, kette), 2);
         assert_eq!(makro_felder(p), 1);
-        assert_eq!(geraet_breite(p), 294.0);
+        assert_eq!(geraet_breite(p, kette), 294.0);
         for n in 0..8 {
             p.makros.push(Makro { name: format!("M{n}"), param_id: n });
         }
         assert_eq!(makro_felder(p), 8);
-        assert_eq!(geraet_breite(p), 410.0);
-        p.makros.truncate(6);
-        // 6 Makros + leeres Feld: weiter 3 Spalten wie in F (Kompressor, Hall)
-        assert_eq!(makro_felder(p), 7);
-        assert_eq!(geraet_breite(p), 294.0);
+        assert_eq!(geraet_breite(p, kette), 410.0);
+        p.makros.truncate(5);
+        // 5 Makros + leeres Feld: 3 Spalten wie in F
+        assert_eq!(geraet_breite(p, kette), 294.0);
+        // 6 Makros + leeres Feld passen nur bei genug Höhe in 3 Spalten
+        p.makros.push(Makro { name: "M5".into(), param_id: 5 });
+        p.instrument = false;
+        assert_eq!(geraet_breite(p, kette), 410.0);
+        assert_eq!(geraet_breite(p, hoch), 294.0);
     }
 }

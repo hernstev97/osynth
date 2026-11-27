@@ -92,8 +92,8 @@ pub fn spurkopf(
             theme::T_HI,
         );
         x += w + 8.0;
-        if let Some(instr) = instrument_name(spur).map(str::to_owned) {
-            if x + 30.0 < text_ende {
+        if let Some(instr) = instrument_name(spur).map(str::to_owned)
+            && x + 30.0 < text_ende {
                 let w = widgets::text_gekuerzt(
                     &painter,
                     Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
@@ -104,7 +104,6 @@ pub fn spurkopf(
                 );
                 x += w + 8.0;
             }
-        }
         if let Ausgang::Bus(bus_id) = &spur.kanal.ausgang {
             let ziel = busse.iter().find(|b| &b.id == bus_id).map(|b| bus_kurzname(&b.name)).unwrap_or("?");
             if x + 30.0 < text_ende {

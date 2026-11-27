@@ -62,6 +62,7 @@ const FADER_KURVE: f64 = 1.8;
 pub const SKALA: [f64; 6] = [6.0, 0.0, -6.0, -12.0, -24.0, -40.0];
 
 /// dB → Faderweg 0…1 (wie `dbPos` in F: ((dB + 60) / 66)^1,8).
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > a)` fängt NaN mit ab
 pub fn db_zu_weg(db: f64) -> f32 {
     if !(db > FADER_BODEN_DB) {
         return 0.0;
@@ -70,6 +71,7 @@ pub fn db_zu_weg(db: f64) -> f32 {
 }
 
 /// Faderweg 0…1 → dB. Weg 0 ist −∞ ([`STILLE_DB`]).
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > a)` fängt NaN mit ab
 pub fn weg_zu_db(w: f32) -> f64 {
     if !(w > 0.0) {
         return STILLE_DB;
@@ -123,6 +125,7 @@ const PEGEL_BODEN_DB: f32 = -60.0;
 const PEGEL_KURVE: f32 = 1.857_8;
 
 /// Pegel in dBFS → Anteil der Anzeigehöhe 0…1.
+#[allow(clippy::neg_cmp_op_on_partial_ord)] // `!(x > a)` fängt NaN mit ab
 pub fn pegel_anteil(db: f32) -> f32 {
     if db.is_nan() {
         return 1.0;

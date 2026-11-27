@@ -121,10 +121,10 @@ pub fn erreicht(kanten: &HashMap<String, Vec<String>>, von: &str, nach: &str) ->
         if b == nach {
             return true;
         }
-        if gesehen.insert(b) {
-            if let Some(z) = kanten.get(b) {
-                offen.extend(z.iter().map(String::as_str));
-            }
+        if gesehen.insert(b)
+            && let Some(z) = kanten.get(b)
+        {
+            offen.extend(z.iter().map(String::as_str));
         }
     }
     false
