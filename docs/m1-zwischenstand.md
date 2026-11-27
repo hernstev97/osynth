@@ -21,7 +21,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 
 ## Testliste (etwa 15 Minuten)
 
-1. **Leise anfangen.** Kopfhörer ab oder Systemlautstärke runter, dann `osynth` starten. Prüfe im Mixer-Reiter unten rechts das Feld „Ausgangsschutz“: Es muss „Bereit“ zeigen. Der Kopfhörer-Modus (Grenze 0 dBFS, Deckel −12 dB) wirkt erst, wenn Runde 2 der Engine auf main ist; die Zeile weiter unten sagt, ob das schon so ist.
+1. **Leise anfangen.** Kopfhörer ab oder Systemlautstärke runter, dann `osynth` starten. Der Kopfhörer-Modus ist von Anfang an an. Der Schutz löst dann schon ab 0 dBFS aus, und der Ausgang liegt fest 12 dB tiefer (höchstens −12 dBFS). Im Mixer-Reiter unten rechts steht im Feld „Ausgangsschutz“: „Bereit“, Grenze 0,0 dBFS, Kopfhörer-Modus an. Den Deckel kannst du dort ziehen.
 2. **Audio-Loop:** `material/drums_120bpm.wav` aus Dolphin auf das Arrangement ziehen, oder über das Projektmenü (Klick auf den Projektnamen oben links) importieren. Die Frage „Projekttempo auf 120 BPM setzen?“ mit Nein beantworten und das Tempo auf 100 stellen. Leertaste: Der Loop spielt langsamer, ohne tiefer zu klingen. Das Ziehen aus Dolphin konnte ich nicht testen, bitte einmal ausprobieren.
 3. **Serum 2:** Mit „+“ über den Spurköpfen eine MIDI-Spur anlegen. In der Leiste links auf „Plugins“ klicken und Serum 2 auf die Spur ziehen. Alternativ unten im Reiter „Geräte“ auf „+“ klicken.
 4. **Noten:** Mit dem Stift einen Clip in die MIDI-Spur zeichnen, dann doppelklicken. Die Pianoroll öffnet sich unten im Reiter „Editor“. Doppelklick ins Raster setzt Noten, ein Klick auf die Klaviatur spielt sie vor.
@@ -42,6 +42,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
   - Das Projekt neu öffnen: Der Serum-Zustand ist bytegleich zurück.
   - WAV-Export (24 Bit): Loop und Akkord sind drin, nirgends NaN.
 - **Engine:** 6000 Blöcke unter `assert_no_alloc`, mit Graph-Tausch, Tempowechseln und Aufnahme: 0 Speicherreservierungen.
+- **Engine Runde 2:** 59 Tests. Neue Pfade 4000 Blöcke unter `assert_no_alloc` mit 0 Reservierungen. RTSan-Lauf über JACK: nur die beabsichtigte Futex-Übergabe plus ein einmaliges `malloc` in PipeWires libjack im ersten Block (`docs/messungen/engine/rtsan-jack.txt`).
 - **Ausgangsschutz:** greift bei absichtlichem NaN, Inf und +700 dB im selben Block und nennt die Quelle („NaN aus Serum 2 auf Lead“).
 - **Plugin-Absturz:** `kill -9` auf Serum 2 und Dragonfly. Die anderen Spuren verpassen 0 Blöcke, der Zustand ist bytegleich, Serum ist nach 146–166 ms wieder da.
 - **Oberfläche:** 30 Spuren mit 300 Clips laufen in 4K mit 60 Bildern/s, 2–3 ms pro Bild. Es gibt keine X11-Crates im Programm, beim Lauf 0 X11-Verbindungen.
@@ -67,9 +68,10 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 | Mixer: Fader, Pan, Sends je Return-Bus, Busse | gebaut |
 | Stretch: Rhythmisch (Signalsmith) und Tonal (Rubber Band R3), Pitch je Clip | gebaut, Latenz auf ±0,6 ms ausgeglichen |
 | Speichern und Laden mit Versionen, Sperre, Autosicherung, WAV-Export | gebaut |
-| Ausgangsschutz mit Warnung | gebaut. Kopfhörer-Modus in Arbeit (Engine Runde 2) |
+| Ausgangsschutz mit Warnung | gebaut, mit Kopfhörer-Modus (Standard an, Deckel −12 dB) |
 | Plugin-Absturz kostet nichts | gebaut und belegt. „Neu starten“ nach drei Abstürzen ist in Arbeit |
-| Latenzausgleich für Plugins | in Arbeit (Engine Runde 2) |
+| Latenzausgleich für Plugins | gebaut, über Spuren, Sends und Busse. Spectral Shift (7200 Samples) liegt im Export sample-genau |
+| Live-MIDI, Mithören (I), Lautheit fortlaufend, 2-ms-Kantenblende, Tempowechsel ohne Loch | gebaut (Engine Runde 2) |
 
 ## Offene Fragen an Steven
 
@@ -94,10 +96,14 @@ Ich habe nach Logic-Vorbild entschieden. Sag Bescheid, wo du es anders willst.
 **Engine:**
 
 12. Der Metronom-Klick ist ein eigener einfacher Sinus. Reicht das für M1?
+13. Der Kopfhörer-Deckel ist ein fester Faktor, kein Limiter.
+14. Ist keine MIDI-Spur ausgewählt, klingt das Keyboard nirgends.
+15. Mithören wirkt auch bei gestopptem Transport (Logic: einstellbar). Mithören nur während der Aufnahme gibt es noch nicht.
+16. Ändert sich der Latenzausgleich (z. B. Spectral Shift eingefügt), ist der Ausgang etwa 150 ms still, statt zu knacken.
 
 **Projekt:**
 
-13. Ein Projekt, das schon in einem anderen OSYNTH offen ist, wird mit Hinweis abgelehnt. Schreibgeschütztes Öffnen gibt es noch nicht.
+17. Ein Projekt, das schon in einem anderen OSYNTH offen ist, wird mit Hinweis abgelehnt. Schreibgeschütztes Öffnen gibt es noch nicht.
 
 ## Vorfall
 
