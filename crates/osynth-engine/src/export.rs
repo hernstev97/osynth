@@ -63,6 +63,14 @@ pub(crate) fn exportieren(
     st.befehl(Befehl::Springen(a));
     st.befehl(Befehl::Abspielen);
     st.pflegen();
+    // Plugins, die mitspielen: stürzt eines ab, fehlt es (oder kommt zu spät), wäre die Datei
+    // lückenhaft. Dann lieber abbrechen als eine scheinbar fertige Datei liefern.
+    let wache: Vec<Wache> = p
+        .kanaele()
+        .flat_map(|(_, k)| k.geraete.iter())
+        .filter(|g| !g.umgangen)
+        .filter_map(|g| st.platz(&g.id).map(|pl| Wache::neu(&g.name, pl)))
+        .collect();
 
     let gesamt = ((e - a) * 60.0 / tempo * sr as f64).round() as usize + (export.ausklang_s.max(0.0) * sr as f64).round() as usize;
     let mut teil = export.ziel.clone().into_os_string();
@@ -102,6 +110,12 @@ pub(crate) fn exportieren(
         let ab = (*rest).min(m);
         *rest -= ab;
         let bis = m.min(ab + gesamt - fertig);
+        if let Some(name) = wache.iter().find(|x| x.gestoert()).map(|x| x.name.clone()) {
+            return abbruch(
+                w,
+                format!("Export abgebrochen: „{name}“ ist während des Exports ausgefallen, die Datei hätte Lücken. Bitte erneut exportieren."),
+            );
+        }
         if kern.anzeige.schutz.load(Ordering::Acquire) {
             st.pflegen();
             let grund = match st.schutz() {
@@ -141,4 +155,30 @@ pub(crate) fn exportieren(
     std::fs::rename(&teil, &export.ziel).map_err(|e| format!("Export: {}: {e}", export.ziel.display()))?;
     fortschritt(1.0);
     Ok(export.ziel.clone())
+}
+
+/// Beobachtet einen Plugin-Platz während des Exports: tot, neu eingehängt (Neustart) oder ein
+/// Block ohne Ergebnis heißt, das Plugin fehlt in der Datei.
+struct Wache {
+    name: String,
+    platz: std::sync::Arc<osynth_plugin_host::PluginPlatz>,
+    einhaengungen: u32,
+    ohne: u64,
+}
+
+impl Wache {
+    fn neu(name: &str, platz: std::sync::Arc<osynth_plugin_host::PluginPlatz>) -> Wache {
+        Wache {
+            name: name.to_string(),
+            einhaengungen: platz.einhaengungen.load(Ordering::Relaxed),
+            ohne: platz.bloecke_ohne.load(Ordering::Relaxed),
+            platz,
+        }
+    }
+
+    fn gestoert(&self) -> bool {
+        !self.platz.lebt()
+            || self.platz.einhaengungen.load(Ordering::Relaxed) != self.einhaengungen
+            || self.platz.bloecke_ohne.load(Ordering::Relaxed) != self.ohne
+    }
 }
