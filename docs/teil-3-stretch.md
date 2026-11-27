@@ -2,7 +2,7 @@
 
 Frage dieses Durchstichs: Klingen fertige Stretch-Bibliotheken gut genug für die DAW, und lassen sie sich sauber aus Rust ansprechen? Die Technik-Frage beantwortet dieser Bericht. Die Klang-Frage beantwortest du mit dem Blindtest.
 
-> **Bitte erst den Blindtest machen, dann Abschnitt 4 lesen.** Dort stehen meine Messungen mit Namen der Verfahren. Wer die vorher liest, hört anders hin.
+> **Nachtrag 27.11.2026, 19:15:** Steven hat den Blindtest gemacht. Ergebnis und Urteil stehen in [durchstich-bericht.md, Abschnitt 3](durchstich-bericht.md#3-time-stretch-und-pitch): **geht mit zwei Modi** – Signalsmith für Drum-Tempo, Rubber Band R3 für Melodisches und Pitch. Das vorläufige Urteil in Abschnitt 7 unten ist damit überholt.
 
 ## Kurzfassung
 

@@ -2,9 +2,7 @@
 
 Stand 27.11.2026. Rechner: Intel Core i7-13700F, RTX 4070 Ti, CachyOS mit Kernel 7.3, KDE Plasma 6.8.3 unter Wayland, PipeWire 1.6.11 mit `pipewire-jack`.
 
-Die Frage war, ob deine fünf harten Anforderungen auf einer eigenen Engine in Rust tragen, bevor wir die DAW bauen. Kurz: Ja. Vier Punkte habe ich mit echten Plugins, echten Monitoren und Messwerten belegt. Beim Time-Stretch fehlt noch dein Urteil im Blindtest. Eine Grenze bleibt auf jedem Weg bestehen: Fremde Plugins zeigen ihre Fenster unter Linux über X11 und damit über XWayland. Die OSYNTH-Oberfläche selbst braucht kein X11.
-
-> **Bevor du weiterliest:** Mach zuerst den Blindtest unter **http://127.0.0.1:8777**. Abschnitt 3 nennt die Verfahren beim Namen, das würde dein Hören beeinflussen.
+Die Frage war, ob deine fünf harten Anforderungen auf einer eigenen Engine in Rust tragen, bevor wir die DAW bauen. Kurz: Ja. Vier Punkte habe ich mit echten Plugins, echten Monitoren und Messwerten belegt. Den Time-Stretch hast du blind bewertet. Kein Verfahren gewinnt überall, zwei zusammen erreichen aber das Niveau der neu eingespielten Fassung. Eine Grenze bleibt auf jedem Weg bestehen: Fremde Plugins zeigen ihre Fenster unter Linux über X11 und damit über XWayland. Die OSYNTH-Oberfläche selbst braucht kein X11.
 
 ## Übersicht
 
@@ -12,7 +10,7 @@ Die Frage war, ob deine fünf harten Anforderungen auf einer eigenen Engine in R
 |---|---|---|---|
 | 1 | Kein X11, scharf bei Skalierung 1,7 und 1 | **geht** | egui-Fenster ohne `DISPLAY` gestartet, keine X11-Bibliothek im Programm. 1-Pixel-Streifen bleiben auf DP-2 und HDMI-A-1 zu 100 % reines Schwarz/Weiß |
 | 2 | CLAP und VST3 | **geht** | Serum 2 (VST3), Dragonfly Hall und Spectral Shift (CLAP), Pro-Q 4 (VST3 über yabridge) laufen in OSYNTH-Plugin-Prozessen |
-| 3 | Time-Stretch und Pitch in guter Qualität | **geht mit Einschränkung, vorläufig** | Vier Verfahren laufen aus Rust heraus. Das Klangurteil fällst du im Blindtest |
+| 3 | Time-Stretch und Pitch in guter Qualität | **geht** (mit zwei Modi) | Blindtest: Signalsmith für Drum-Tempo, Rubber Band R3 für Melodisches und Pitch, zusammen Ø 80 von 100, die neu eingespielte Fassung kommt auf Ø 76 |
 | 4 | Plugin-Absturz kostet nichts | **geht** | `kill -9` auf Serum 2 und Dragonfly: Drums laufen durch, kein Aussetzer, Neustart mit bytegleichem Zustand |
 | 5 | Versionierung, einfach wie „Git für Musik“ | **geht** | Skizze mit 9 bestandenen Tests, Vergleich in Klartext, Varianten, Prüfung, Sicherung |
 | + | Echtzeit: Audio-Thread reserviert nichts, blockiert nicht | **geht** | 0 Reservierungen in allen Läufen, Gegenprobe schlägt an. RealtimeSanitizer findet nur die beabsichtigte, befristete Übergabe an den Plugin-Prozess |
@@ -201,7 +199,30 @@ FabFilter Pro-Q 4 läuft über yabridge (dein Prefix `~/.wine-audio`, nur benutz
 
 ## 3. Time-Stretch und Pitch
 
-**Bitte erst den Blindtest machen.** Er läuft unter http://127.0.0.1:8777. Tasten: Leertaste spielt, `R` Original, `A` bis `F` Kandidaten, Pfeil hoch/runter bewertet. Beim Umschalten spielt der neue Kandidat an derselben Stelle weiter. Erst nach dem Abschicken zeigt die Seite, welches Verfahren hinter welchem Buchstaben steckt.
+### Dein Blindtest (27.11.2026, 19:15, AirPods)
+
+Bewertung 0 bis 100, je Zelle ein Durchgang. HT = Halbtöne. Fett ist das beste echte Verfahren pro Spalte. Rohdaten: `blindtest/private/ratings-20261127-191507.json`.
+
+| Verfahren | Drums −20 % | Drums +20 % | Drums −5 HT | Drums +5 HT | Melodie −20 % | Melodie +20 % | Melodie −5 HT | Melodie +5 HT | Drums Ø | Melodie Ø |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ideal (neu eingespielt, versteckt) | 93 | 36 | 70 | 89 | 100 | 81 | 43 | 97 | 72 | 80 |
+| Signalsmith Stretch | **89** | **85** | **89** | 32 | **91** | 68 | 13 | 63 | **74** | 59 |
+| Rubber Band R3 | 8 | 12 | 71 | 72 | 60 | **87** | **90** | **82** | 41 | **80** |
+| Bungee | 81 | 26 | 74 | **77** | 44 | 12 | 42 | 54 | 64 | 38 |
+| Beats (eigen) | 39 | 34 | 14 | 40 | 0 | 0 | 0 | 0 | 32 | 0 |
+| SoundTouch (Anker) | 0 | 9 | 9 | 9 | 7 | 8 | 7 | 0 | 7 | 6 |
+
+Was ich daraus lese:
+
+- **Du hast konsequent gehört.** Die Messlatte SoundTouch landet in jeder Aufgabe bei 0 bis 9. Die Bewertungen sind also kein Zufall.
+- **Kein Verfahren gewinnt überall.** Signalsmith ist bei Tempoänderungen am Drum-Loop klar vorn (89 und 85) und beim Melodie-Loop langsamer auch (91). Beim Tieferstimmen der Melodie fällt es auf 13. Rubber Band R3 ist beim Melodie-Loop und bei Pitch stark (82 bis 90), zerlegt aber Drums im Tempo (8 und 12).
+- **Zwei Modi wie in Logic reichen.** „Rhythmisch“ mit Signalsmith für Drum-Tempo, „Tonal“ mit Rubber Band R3 für Melodisches und jede Pitch-Änderung. Diese Regel kommt in deinem Test auf **Ø 80**. Die neu eingespielte Fassung liegt bei Ø 76, weil sie bei Drums +20 % und Melodie −5 Halbtönen selbst Schwächen hat. Ein eigener Algorithmus ist damit **nicht nötig**.
+- **Bungee** war nie klar vorn und fällt raus. Den **Beats-Modus** in meiner Fassung mochtest du nicht, auch nicht bei Drums (Ø 32). Den würde ich erst später und nur mit Vergleich wieder anfassen.
+- **Rechenzeit:** Rubber Band R3 braucht pro Spur etwa 9 % eines Kerns. Für Clips ist das kein Problem, weil OSYNTH sie im Hintergrund vorab rendern kann. Signalsmith reicht für Echtzeit auf vielen Spuren.
+
+Grenzen: ein Hörer, ein Durchgang, zwei kurze Loops. Rubber Band lief mit Standardeinstellungen. Gegen das Verschmieren bei Drums hilft dort vielleicht die Option für kurze Fenster (`OptionWindowShort`). Das ist nicht getestet. Sinnvoll ist ein zweiter Durchgang in ein paar Tagen mit neuem Seed (`python3 blindtest/generate.py --seed 7`).
+
+### Technik
 
 Den ausführlichen Bericht hat ein Unteragent geschrieben: [teil-3-stretch.md](teil-3-stretch.md). Das Wichtigste:
 
@@ -223,11 +244,11 @@ Latenz und Rechenzeit, ein Kern, Stereo, 48 kHz, Blöcke zu 512 Frames (die Zahl
 
 Die Latenz stört beim Abspielen von Clips nicht, weil die DAW vorausliest. Sie zählt nur beim Stretchen von Live-Eingang.
 
-**Vorläufiges Urteil: geht mit Einschränkung.** Technisch läuft alles. Ob die Qualität „schon gut klingen muss“ erfüllt, entscheidet dein Ohr. Ob ein eigener Algorithmus nötig ist, entscheiden wir nach deiner Bewertung. Die Einschränkungen, die schon feststehen:
+**Urteil: geht, mit zwei Modi** (Signalsmith für Drum-Tempo, Rubber Band R3 für Melodisches und Pitch). Was noch zu tun bleibt:
 
-- Rubber Band R3 braucht fünf- bis fünfzehnmal so viel Rechenzeit wie die anderen.
-- Der Beats-Modus taugt nur für Drums, auf gehaltenen Akkorden zerhackt er.
+- Rubber Band R3 braucht fünf- bis fünfzehnmal so viel Rechenzeit wie Signalsmith. Clips rendert OSYNTH deshalb im Hintergrund vorab.
 - Den Latenzausgleich muss die DAW je Verfahren nachmessen, die Angaben der Bibliotheken lagen bis zu 6 ms daneben.
+- Welcher Modus für einen Clip gilt, kann OSYNTH beim Import vorschlagen (Drums erkennt man an den Transienten). Entscheiden sollst aber du, wie bei Logics Flex-Modi.
 
 ---
 
@@ -298,7 +319,7 @@ Zusätzlich: Die Engine spricht mit dem Hauptthread nur über Atomics und lock-f
 | Audio | **PipeWire über die JACK-Schnittstelle** (`jack`-Crate), PM-QoS beim Abspielen | läuft, 0 Aussetzer bei 64 Samples |
 | Plugin-Hosting | **eigener Plugin-Prozess pro Plugin**, gemeinsamer Speicher, Futex mit Frist, parallel anstoßen. **CLAP über clack-host, VST3 über die `vst3`-Bindings** | Absturztest bestanden, 5 bis 10 µs pro Block. Später als Option: mehrere Plugins einer Spur in einem Prozess, wenn du viele Plugins pro Spur hast |
 | Plugin-Fenster | X11 über XWayland für fremde Plugins, Wayland schwebend, sobald ein CLAP-Plugin es anbietet. Skalierungsfaktor immer mitgeben | anders geht es unter Linux heute nicht, für keine DAW |
-| Time-Stretch | **Nach deinem Blindtest.** Ohne dein Urteil würde ich Bungee oder Signalsmith als Standard nehmen (billig, gleichmäßig, freie Lizenz), Rubber Band R3 als Qualitätsstufe fürs Vorab-Rendern und Beats für Drums | Rechenzeit und Lizenz sprechen dafür, der Klang muss es bestätigen |
+| Time-Stretch | **Zwei Modi:** „Rhythmisch“ mit Signalsmith Stretch (MIT) für Drum-Tempo, „Tonal“ mit Rubber Band R3 (GPL) für Melodisches und jede Pitch-Änderung. Kein Bungee, vorerst kein Beats-Modus | dein Blindtest: zusammen Ø 80, besser als jedes Verfahren allein (Signalsmith 66, Rubber Band 60) |
 | Versionierung | **eigener inhaltsadressierter Speicher** (`projektstand`), Sicherung auf eine zweite Platte | einfach, robust, ohne Git-Begriffe |
 
 **Ehrlich zum Tracktion-Vergleich:** Tracktion hätte viel fertig mitgebracht (Automation, Latenzausgleich, Comping, Rendern). Das bauen wir jetzt selbst. Dafür sind X11, fehlendes CLAP und Plugins im selben Prozess hier nicht nur umgangen, sondern belegt gelöst.
@@ -326,7 +347,7 @@ Die größten Unsicherheiten: wie viel Feinschliff die Oberfläche braucht, bis 
 
 ## 8. Was nicht belegt ist
 
-- **Klangurteil Time-Stretch:** fehlt, bis du den Blindtest gemacht hast.
+- **Time-Stretch:** ein Hörer, ein Durchgang. Ein zweiter Blindtest mit neuem Seed würde das Ergebnis absichern.
 - **Dicke Plugin-Last:** Serum lief mit dem Init-Patch. Presets lassen sich über die VST3-Schnittstelle nicht einfach laden. Der Plugin-Prozess ändert aber nichts an der Rechenzeit des Plugins selbst.
 - **Plugin-Fenster in die OSYNTH-Oberfläche einbetten:** geht unter Wayland nicht und ist nicht versucht. Plugin-Fenster schweben.
 - **Kontakt 8 und Chroma** habe ich nicht geladen, Pro-Q 4 schon.
