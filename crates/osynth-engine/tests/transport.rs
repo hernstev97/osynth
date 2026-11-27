@@ -92,7 +92,8 @@ fn einzaehler_vor_der_aufnahme() {
     ps.warten(Duration::from_secs(5)).unwrap();
     ps.befehl(Befehl::Springen(4.0));
     ps.befehl(Befehl::Aufnahme);
-    let ein = vec![0.25f32; 256];
+    // stiller Eingang: mit Auto-Mithören hört die Spur mit R ihn während Einzähler und Aufnahme
+    let ein = vec![0.0f32; 256];
     let mut l = vec![0f32; 256];
     let mut r = vec![0f32; 256];
     let mut aus = Vec::new();

@@ -249,6 +249,11 @@ pub(crate) enum ZuKern {
     Note { generation: u64, kanal: usize, status: u8, d1: u8, d2: u8 },
     /// Kopfhörer-Modus: Schutzgrenze 0 dBFS und Deckel (linear)
     Kopfhoerer { an: bool, deckel: f32 },
+    /// Aufnahme-Latenzausgleich (ohne Plugin-Latenz), Samples: Audio = Eingang + Ausgang
+    /// des Audio-Geräts + Korrektur, MIDI = MIDI-Eingang + Ausgang
+    AufnahmeLatenz { audio: i64, midi: i64 },
+    /// Auto-Input-Monitoring: Spur mit R hört den Eingang nur während der Aufnahme
+    AutoMithoeren(bool),
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.

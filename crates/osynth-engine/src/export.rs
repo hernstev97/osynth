@@ -47,9 +47,11 @@ pub(crate) fn exportieren(
             klick: false,
             kopfhoerer: false,
             deckel_db: 0.0,
+            auto_mithoeren: true,
         },
         aufnahme_ordner: None,
         lautheit: false,
+        aufnahme_korrektur: 0,
     };
     let (mut st, mut kern) = paar(sr, opt);
     st.projekt(&p, samples);

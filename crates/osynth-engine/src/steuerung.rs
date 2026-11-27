@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct SteuerOptionen {
     pub kern: KernOptionen,
+    /// manuelle Korrektur der Aufnahme in Samples (Logic „Recording Delay“), zusätzlich zum
+    /// automatischen Ausgleich der Gerätelatenz
+    pub aufnahme_korrektur: i64,
     pub aufnahme_ordner: Option<PathBuf>,
     pub lautheit: bool,
 }
@@ -179,6 +182,10 @@ pub(crate) struct Steuerung {
     latenz_gebaut: HashMap<String, usize>,
     /// vorgegebene Latenz je Plugin (Tests, Diagnose); geht vor der gemeldeten
     latenz_vorgabe: HashMap<String, usize>,
+    /// Latenz des Audio-Geräts: Audio-Eingang, Ausgang, MIDI-Eingang (Samples, von JACK)
+    geraet_latenz: (u32, u32, u32),
+    aufnahme_korrektur: i64,
+    auto_mithoeren: bool,
 }
 
 fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
@@ -253,7 +260,12 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         ausgewaehlt: None,
         latenz_gebaut: HashMap::new(),
         latenz_vorgabe: HashMap::new(),
+        geraet_latenz: (0, 0, 0),
+        aufnahme_korrektur: opt.aufnahme_korrektur,
+        auto_mithoeren: opt.kern.auto_mithoeren,
     };
+    let mut st = st;
+    st.aufnahme_latenz_senden();
     (st, kern)
 }
 
@@ -509,6 +521,10 @@ impl Steuerung {
                     self.werte_setzen(&p);
                     self.letztes = Some(p);
                 }
+            }
+            Befehl::AutoMithoeren(an) => {
+                self.auto_mithoeren = an;
+                self.senden(ZuKern::AutoMithoeren(an));
             }
             Befehl::LautheitZuruecksetzen => {
                 if let Some((_, m)) = self.lautheit.as_mut() {
@@ -1010,6 +1026,48 @@ impl Steuerung {
                 return Err("Zeitüberschreitung beim Laden von Plugins oder Samples".into());
             }
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn aufnahme_latenz_senden(&mut self) {
+        let (ein, aus, midi) = self.geraet_latenz;
+        let audio = ein as i64 + aus as i64 + self.aufnahme_korrektur;
+        let midi = midi as i64 + aus as i64;
+        self.senden(ZuKern::AufnahmeLatenz { audio, midi });
+    }
+
+    /// Latenz des Audio-Geräts (von JACK: Eingang, Ausgang, MIDI-Eingang in Samples).
+    /// Die Aufnahme wird um Eingang + Ausgang (+ Korrektur) früher gelegt, damit sie auf dem
+    /// Raster liegt; MIDI um MIDI-Eingang + Ausgang.
+    pub fn geraet_latenz_setzen(&mut self, ein: u32, aus: u32, midi: u32) {
+        if self.geraet_latenz != (ein, aus, midi) {
+            self.geraet_latenz = (ein, aus, midi);
+            self.aufnahme_latenz_senden();
+        }
+    }
+
+    pub fn aufnahme_ordner_setzen(&mut self, ordner: PathBuf) {
+        self.aufnahme_ordner = ordner;
+    }
+
+    /// Zustand einer alten Steuerung übernehmen (Neu-Verbinden, andere Abtastrate): Projekt,
+    /// Einstellungen, Auswahl, Transport. Plugins laden neu, Samples rendern neu.
+    pub fn uebernehmen(&mut self, alt: &mut Steuerung, quelle: &dyn SampleQuelle) {
+        self.aufnahme_ordner = alt.aufnahme_ordner.clone();
+        self.aufnahme_korrektur = alt.aufnahme_korrektur;
+        self.latenz_vorgabe = alt.latenz_vorgabe.clone();
+        let (an, deckel_db) = alt.kopfhoerer;
+        self.befehl(Befehl::KopfhoererModus { an, deckel_db });
+        self.befehl(Befehl::AutoMithoeren(alt.auto_mithoeren));
+        self.ausgewaehlt = alt.ausgewaehlt.clone();
+        self.aufnahme_latenz_senden();
+        if let Some(p) = alt.letztes.clone() {
+            self.projekt(&p, quelle);
+        }
+        let pos = alt.anzeige.position.lesen();
+        self.befehl(Befehl::Springen(pos.max(0.0)));
+        if alt.anzeige.spielt.load(Ordering::Relaxed) {
+            self.befehl(Befehl::Abspielen);
         }
     }
 

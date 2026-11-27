@@ -23,6 +23,12 @@ pub struct PruefOptionen {
     /// Kopfhörer-Modus (Schutz ab 0 dBFS, Deckel `deckel_db`)
     pub kopfhoerer: bool,
     pub deckel_db: f64,
+    /// Auto-Input-Monitoring (Logic-Standard an)
+    pub auto_mithoeren: bool,
+    /// künstliche Latenz des Audio-Geräts (Eingang, Ausgang), Samples – für Loopback-Tests
+    pub geraet_latenz: (u32, u32),
+    /// manuelle Korrektur der Aufnahme, Samples
+    pub aufnahme_korrektur: i64,
 }
 
 impl Default for PruefOptionen {
@@ -36,6 +42,9 @@ impl Default for PruefOptionen {
             ausgang_db: 0.0,
             kopfhoerer: false,
             deckel_db: -12.0,
+            auto_mithoeren: true,
+            geraet_latenz: (0, 0),
+            aufnahme_korrektur: 0,
         }
     }
 }
@@ -64,11 +73,14 @@ impl Pruefstand {
                 klick: o.metronom,
                 kopfhoerer: o.kopfhoerer,
                 deckel_db: o.deckel_db,
+                auto_mithoeren: o.auto_mithoeren,
             },
             aufnahme_ordner: o.aufnahme_ordner,
             lautheit: true,
+            aufnahme_korrektur: o.aufnahme_korrektur,
         };
-        let (st, kern) = paar(abtastrate, opt);
+        let (mut st, kern) = paar(abtastrate, opt);
+        st.geraet_latenz_setzen(o.geraet_latenz.0, o.geraet_latenz.1, 0);
         Pruefstand { st, kern, quelle: samples }
     }
 

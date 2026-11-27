@@ -11,7 +11,7 @@ use std::time::Duration;
 #[test]
 fn ohne_audio_laeuft_der_transport() {
     let d = ordner("ohne-audio");
-    let e = Engine::ohne_audio(Konfig { pm_qos_us: None, ..Default::default() }, Box::new(Quelle(d)));
+    let e = Engine::ohne_audio(Konfig { pm_qos_us: None, neu_verbinden_s: None, ..Default::default() }, Box::new(Quelle(d)));
     let p = Projekt::neu("Leer", 120.0);
     e.projekt(&p);
     e.befehl(Befehl::Abspielen);
