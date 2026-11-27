@@ -497,15 +497,14 @@ impl MainSide for ClapMain {
         if lat_changed {
             let mut inst = self.instance.borrow_mut();
             let h = inst.plugin_handle();
-            if let Some(l) = h.get_extension::<PluginLatency>().map(|l| l.get(&h)) {
-                if l != self.latency {
+            if let Some(l) = h.get_extension::<PluginLatency>().map(|l| l.get(&h))
+                && l != self.latency {
                     self.latency = l;
                     if let Some(hd) = crate::header() {
                         hd.plugin_latency.store(l, Ordering::Release);
                     }
                     crate::melde(osynth_ipc::OUT_LATENZ, 0, l as f64);
                 }
-            }
         }
         if resize != 0 && self.gui_open {
             let size = GuiSize { width: (resize >> 32) as u32, height: (resize & 0xFFFF_FFFF) as u32 };
@@ -526,17 +525,17 @@ impl MainSide for ClapMain {
             return;
         }
         let mut inst = self.instance.borrow_mut();
-        let mut h = inst.plugin_handle();
+        let h = inst.plugin_handle();
         for f in fired {
             match f {
                 ClapFired::Timer(id) => {
                     if let Some(t) = h.get_extension::<PluginTimer>() {
-                        t.on_timer(&mut h, TimerId(id));
+                        t.on_timer(&h, TimerId(id));
                     }
                 }
                 ClapFired::Fd(fd) => {
                     if let Some(p) = h.get_extension::<PluginPosixFd>() {
-                        p.on_fd(&mut h, fd, FdFlags::READ);
+                        p.on_fd(&h, fd, FdFlags::READ);
                     }
                 }
             }
@@ -557,13 +556,12 @@ impl MainSide for ClapMain {
             // Nutzer zieht das Fenster (nur bei Plugins, die das können)
             let mut inst = self.instance.borrow_mut();
             let h = inst.plugin_handle();
-            if let Some(g) = h.get_extension::<PluginGui>() {
-                if g.can_resize(&h) {
+            if let Some(g) = h.get_extension::<PluginGui>()
+                && g.can_resize(&h) {
                     let want = GuiSize { width: w, height: hgt };
                     let s = g.adjust_size(&h, want).unwrap_or(want);
                     let _ = g.set_size(&h, s);
                 }
-            }
         }
         let _ = self.rl.take_extra_ready();
         let _ = &self.table;

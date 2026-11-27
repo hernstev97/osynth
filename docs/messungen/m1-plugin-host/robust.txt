@@ -1,39 +1,39 @@
-[   0.23 s] 44100 Hz, Block   16:  serum ok 4224 ohne 0 rms 0.0813  hall ok 4224 ohne 0 rms 0.0161  room ok 4224 ohne 0 rms 0.0149  spectral ok 4224 ohne 0 rms 0.0166
-[   0.27 s] 44100 Hz, Block   32:  serum ok 2095 ohne 0 rms 0.1378  hall ok 2095 ohne 0 rms 0.0176  room ok 2095 ohne 0 rms 0.0160  spectral ok 2095 ohne 0 rms 0.0201
-[   0.31 s] 44100 Hz, Block   64:  serum ok 1066 ohne 0 rms 0.2144  hall ok 1066 ohne 0 rms 0.0180  room ok 1066 ohne 0 rms 0.0164  spectral ok 1066 ohne 0 rms 0.0201
-[   0.35 s] 44100 Hz, Block  128:  serum ok 529 ohne 0 rms 0.2538  hall ok 529 ohne 0 rms 0.0180  room ok 529 ohne 0 rms 0.0164  spectral ok 529 ohne 0 rms 0.0201
-[   0.39 s] 44100 Hz, Block  256:  serum ok 262 ohne 0 rms 0.3093  hall ok 262 ohne 0 rms 0.0177  room ok 262 ohne 0 rms 0.0163  spectral ok 262 ohne 0 rms 0.0201
-[   0.43 s] 44100 Hz, Block  512:  serum ok 132 ohne 0 rms 0.2689  hall ok 132 ohne 0 rms 0.0179  room ok 132 ohne 0 rms 0.0163  spectral ok 132 ohne 0 rms 0.0200
-[   0.48 s] 44100 Hz, Block 1024:  serum ok 67 ohne 0 rms 0.3560  hall ok 67 ohne 0 rms 0.0178  room ok 67 ohne 0 rms 0.0163  spectral ok 67 ohne 0 rms 0.0199
-[   0.53 s] 44100 Hz, Block 2048:  serum ok 34 ohne 0 rms 0.4474  hall ok 34 ohne 0 rms 0.0177  room ok 34 ohne 0 rms 0.0163  spectral ok 34 ohne 0 rms 0.0199
-[   0.59 s] 44100 Hz, Block 4096:  serum ok 18 ohne 0 rms 0.3699  hall ok 18 ohne 0 rms 0.0176  room ok 18 ohne 0 rms 0.0162  spectral ok 18 ohne 0 rms 0.0199
-[   0.59 s]    Serum 2: Zustand Some(Laeuft), Info Busse Some((Array [], Array [Number(2)], Null, Null, Number(0)))
-[   0.59 s]    Dragonfly Hall Reverb: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(0)))
-[   0.59 s]    Dragonfly Room Reverb: Zustand Some(Laeuft), Info Busse Some((Array [Number(2)], Array [Number(2)], Null, Null, Number(0)))
-[   0.59 s]    Spectral Shift: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(6615)))
-[   0.81 s] 48000 Hz, Block   16:  serum ok 4648 ohne 0 rms 0.0813  hall ok 4648 ohne 0 rms 0.0144  room ok 4648 ohne 0 rms 0.0131  spectral ok 4648 ohne 0 rms 0.0160
-[   0.86 s] 48000 Hz, Block   32:  serum ok 2283 ohne 0 rms 0.1414  hall ok 2283 ohne 0 rms 0.0149  room ok 2283 ohne 0 rms 0.0133  spectral ok 2283 ohne 0 rms 0.0193
-[   0.90 s] 48000 Hz, Block   64:  serum ok 1147 ohne 0 rms 0.2144  hall ok 1147 ohne 0 rms 0.0147  room ok 1147 ohne 0 rms 0.0133  spectral ok 1147 ohne 0 rms 0.0193
-[   0.94 s] 48000 Hz, Block  128:  serum ok 579 ohne 0 rms 0.2058  hall ok 579 ohne 0 rms 0.0148  room ok 579 ohne 0 rms 0.0133  spectral ok 579 ohne 0 rms 0.0193
-[   0.98 s] 48000 Hz, Block  256:  serum ok 285 ohne 0 rms 0.1649  hall ok 285 ohne 0 rms 0.0170  room ok 285 ohne 0 rms 0.0156  spectral ok 285 ohne 0 rms 0.0193
-[   1.02 s] 48000 Hz, Block  512:  serum ok 147 ohne 0 rms 0.1769  hall ok 147 ohne 0 rms 0.0173  room ok 147 ohne 0 rms 0.0158  spectral ok 147 ohne 0 rms 0.0193
-[   1.07 s] 48000 Hz, Block 1024:  serum ok 74 ohne 0 rms 0.2289  hall ok 74 ohne 0 rms 0.0169  room ok 74 ohne 0 rms 0.0157  spectral ok 74 ohne 0 rms 0.0193
-[   1.13 s] 48000 Hz, Block 2048:  serum ok 37 ohne 0 rms 0.2558  hall ok 37 ohne 0 rms 0.0169  room ok 37 ohne 0 rms 0.0155  spectral ok 37 ohne 0 rms 0.0191
-[   1.19 s] 48000 Hz, Block 4096:  serum ok 19 ohne 0 rms 0.2383  hall ok 19 ohne 0 rms 0.0169  room ok 19 ohne 0 rms 0.0155  spectral ok 19 ohne 0 rms 0.0191
-[   1.20 s]    Serum 2: Zustand Some(Laeuft), Info Busse Some((Array [], Array [Number(2)], Null, Null, Number(0)))
-[   1.20 s]    Dragonfly Hall Reverb: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(0)))
-[   1.20 s]    Dragonfly Room Reverb: Zustand Some(Laeuft), Info Busse Some((Array [Number(2)], Array [Number(2)], Null, Null, Number(0)))
-[   1.20 s]    Spectral Shift: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(7200)))
-[   1.56 s] 96000 Hz, Block   16:  serum ok 9033 ohne 0 rms 0.0814  hall ok 9033 ohne 0 rms 0.0106  room ok 9033 ohne 0 rms 0.0099  spectral ok 9033 ohne 0 rms 0.0119
-[   1.67 s] 96000 Hz, Block   32:  serum ok 4501 ohne 0 rms 0.1400  hall ok 4501 ohne 0 rms 0.0110  room ok 4501 ohne 0 rms 0.0099  spectral ok 4501 ohne 0 rms 0.0143
-[   1.76 s] 96000 Hz, Block   64:  serum ok 2259 ohne 0 rms 0.2172  hall ok 2259 ohne 0 rms 0.0110  room ok 2259 ohne 0 rms 0.0100  spectral ok 2259 ohne 0 rms 0.0140
-[   1.83 s] 96000 Hz, Block  128:  serum ok 1132 ohne 0 rms 0.1893  hall ok 1132 ohne 0 rms 0.0110  room ok 1132 ohne 0 rms 0.0099  spectral ok 1132 ohne 0 rms 0.0143
-[   1.91 s] 96000 Hz, Block  256:  serum ok 574 ohne 0 rms 0.2503  hall ok 574 ohne 0 rms 0.0111  room ok 574 ohne 0 rms 0.0099  spectral ok 574 ohne 0 rms 0.0143
-[   2.00 s] 96000 Hz, Block  512:  serum ok 284 ohne 0 rms 0.3429  hall ok 284 ohne 0 rms 0.0124  room ok 284 ohne 0 rms 0.0116  spectral ok 284 ohne 0 rms 0.0143
-[   2.10 s] 96000 Hz, Block 1024:  serum ok 142 ohne 0 rms 0.3012  hall ok 142 ohne 0 rms 0.0125  room ok 142 ohne 0 rms 0.0116  spectral ok 142 ohne 0 rms 0.0143
-[   2.22 s] 96000 Hz, Block 2048:  serum ok 72 ohne 0 rms 0.2807  hall ok 72 ohne 0 rms 0.0125  room ok 72 ohne 0 rms 0.0116  spectral ok 72 ohne 0 rms 0.0143
-[   2.33 s] 96000 Hz, Block 4096:  serum ok 37 ohne 0 rms 0.2103  hall ok 37 ohne 0 rms 0.0123  room ok 37 ohne 0 rms 0.0115  spectral ok 37 ohne 0 rms 0.0142
-[   2.33 s]    Serum 2: Zustand Some(Laeuft), Info Busse Some((Array [], Array [Number(2)], Null, Null, Number(0)))
-[   2.33 s]    Dragonfly Hall Reverb: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(0)))
-[   2.33 s]    Dragonfly Room Reverb: Zustand Some(Laeuft), Info Busse Some((Array [Number(2)], Array [Number(2)], Null, Null, Number(0)))
-[   2.34 s]    Spectral Shift: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(14400)))
+[   0.35 s] 44100 Hz, Block   16:  serum ok 4139 ohne 0 rms 0.0813  hall ok 4139 ohne 0 rms 0.0161  room ok 4139 ohne 0 rms 0.0149  spectral ok 4139 ohne 0 rms 0.0166
+[   0.44 s] 44100 Hz, Block   32:  serum ok 2072 ohne 0 rms 0.1395  hall ok 2072 ohne 0 rms 0.0176  room ok 2072 ohne 0 rms 0.0159  spectral ok 2072 ohne 0 rms 0.0201
+[   0.54 s] 44100 Hz, Block   64:  serum ok 1042 ohne 0 rms 0.2255  hall ok 1042 ohne 0 rms 0.0180  room ok 1042 ohne 0 rms 0.0165  spectral ok 1042 ohne 0 rms 0.0201
+[   0.66 s] 44100 Hz, Block  128:  serum ok 520 ohne 0 rms 0.2523  hall ok 520 ohne 0 rms 0.0181  room ok 520 ohne 0 rms 0.0164  spectral ok 520 ohne 0 rms 0.0201
+[   0.75 s] 44100 Hz, Block  256:  serum ok 264 ohne 0 rms 0.3283  hall ok 264 ohne 0 rms 0.0180  room ok 264 ohne 0 rms 0.0164  spectral ok 264 ohne 0 rms 0.0201
+[   0.84 s] 44100 Hz, Block  512:  serum ok 134 ohne 0 rms 0.4268  hall ok 134 ohne 0 rms 0.0178  room ok 134 ohne 0 rms 0.0163  spectral ok 134 ohne 0 rms 0.0200
+[   0.92 s] 44100 Hz, Block 1024:  serum ok 66 ohne 0 rms 0.3771  hall ok 66 ohne 0 rms 0.0177  room ok 66 ohne 0 rms 0.0162  spectral ok 66 ohne 0 rms 0.0199
+[   1.03 s] 44100 Hz, Block 2048:  serum ok 34 ohne 0 rms 0.3589  hall ok 34 ohne 0 rms 0.0178  room ok 34 ohne 0 rms 0.0163  spectral ok 34 ohne 0 rms 0.0199
+[   1.13 s] 44100 Hz, Block 4096:  serum ok 18 ohne 0 rms 0.2458  hall ok 18 ohne 0 rms 0.0176  room ok 18 ohne 0 rms 0.0162  spectral ok 18 ohne 0 rms 0.0199
+[   1.13 s]    Serum 2: Zustand Some(Laeuft), Info Busse Some((Array [], Array [Number(2)], Null, Null, Number(0)))
+[   1.13 s]    Dragonfly Hall Reverb: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(0)))
+[   1.13 s]    Dragonfly Room Reverb: Zustand Some(Laeuft), Info Busse Some((Array [Number(2)], Array [Number(2)], Null, Null, Number(0)))
+[   1.13 s]    Spectral Shift: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(6615)))
+[   1.63 s] 48000 Hz, Block   16:  serum ok 4519 ohne 0 rms 0.0813  hall ok 4519 ohne 0 rms 0.0144  room ok 4519 ohne 0 rms 0.0131  spectral ok 4519 ohne 0 rms 0.0160
+[   1.79 s] 48000 Hz, Block   32:  serum ok 2265 ohne 0 rms 0.1357  hall ok 2265 ohne 0 rms 0.0151  room ok 2265 ohne 0 rms 0.0133  spectral ok 2265 ohne 0 rms 0.0193
+[   1.92 s] 48000 Hz, Block   64:  serum ok 1127 ohne 0 rms 0.2295  hall ok 1127 ohne 0 rms 0.0150  room ok 1127 ohne 0 rms 0.0133  spectral ok 1127 ohne 0 rms 0.0193
+[   2.02 s] 48000 Hz, Block  128:  serum ok 569 ohne 0 rms 0.1970  hall ok 569 ohne 0 rms 0.0150  room ok 569 ohne 0 rms 0.0133  spectral ok 569 ohne 0 rms 0.0193
+[   2.11 s] 48000 Hz, Block  256:  serum ok 289 ohne 0 rms 0.2259  hall ok 289 ohne 0 rms 0.0172  room ok 289 ohne 0 rms 0.0158  spectral ok 289 ohne 0 rms 0.0193
+[   2.19 s] 48000 Hz, Block  512:  serum ok 144 ohne 0 rms 0.2250  hall ok 144 ohne 0 rms 0.0172  room ok 144 ohne 0 rms 0.0157  spectral ok 144 ohne 0 rms 0.0193
+[   2.32 s] 48000 Hz, Block 1024:  serum ok 72 ohne 0 rms 0.1933  hall ok 72 ohne 0 rms 0.0172  room ok 72 ohne 0 rms 0.0157  spectral ok 72 ohne 0 rms 0.0193
+[   2.41 s] 48000 Hz, Block 2048:  serum ok 37 ohne 0 rms 0.2576  hall ok 37 ohne 0 rms 0.0170  room ok 37 ohne 0 rms 0.0156  spectral ok 37 ohne 0 rms 0.0191
+[   2.51 s] 48000 Hz, Block 4096:  serum ok 19 ohne 0 rms 0.2433  hall ok 19 ohne 0 rms 0.0169  room ok 19 ohne 0 rms 0.0155  spectral ok 19 ohne 0 rms 0.0191
+[   2.51 s]    Serum 2: Zustand Some(Laeuft), Info Busse Some((Array [], Array [Number(2)], Null, Null, Number(0)))
+[   2.51 s]    Dragonfly Hall Reverb: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(0)))
+[   2.51 s]    Dragonfly Room Reverb: Zustand Some(Laeuft), Info Busse Some((Array [Number(2)], Array [Number(2)], Null, Null, Number(0)))
+[   2.51 s]    Spectral Shift: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(7200)))
+[   3.15 s] 96000 Hz, Block   16:  serum ok 9023 ohne 0 rms 0.0814  hall ok 9023 ohne 0 rms 0.0106  room ok 9023 ohne 0 rms 0.0099  spectral ok 9023 ohne 0 rms 0.0119
+[   3.39 s] 96000 Hz, Block   32:  serum ok 4506 ohne 0 rms 0.1383  hall ok 4506 ohne 0 rms 0.0110  room ok 4506 ohne 0 rms 0.0100  spectral ok 4506 ohne 0 rms 0.0143
+[   3.69 s] 96000 Hz, Block   64:  serum ok 2272 ohne 0 rms 0.2171  hall ok 2272 ohne 0 rms 0.0110  room ok 2272 ohne 0 rms 0.0099  spectral ok 2272 ohne 0 rms 0.0143
+[   3.92 s] 96000 Hz, Block  128:  serum ok 1132 ohne 0 rms 0.2172  hall ok 1132 ohne 0 rms 0.0110  room ok 1132 ohne 0 rms 0.0099  spectral ok 1132 ohne 0 rms 0.0143
+[   4.14 s] 96000 Hz, Block  256:  serum ok 568 ohne 0 rms 0.2615  hall ok 568 ohne 0 rms 0.0111  room ok 568 ohne 0 rms 0.0099  spectral ok 568 ohne 0 rms 0.0143
+[   4.30 s] 96000 Hz, Block  512:  serum ok 283 ohne 0 rms 0.2773  hall ok 283 ohne 0 rms 0.0125  room ok 283 ohne 0 rms 0.0116  spectral ok 283 ohne 0 rms 0.0143
+[   4.50 s] 96000 Hz, Block 1024:  serum ok 142 ohne 0 rms 0.2214  hall ok 142 ohne 0 rms 0.0125  room ok 142 ohne 0 rms 0.0116  spectral ok 142 ohne 0 rms 0.0143
+[   4.72 s] 96000 Hz, Block 2048:  serum ok 72 ohne 0 rms 0.2467  hall ok 72 ohne 0 rms 0.0125  room ok 72 ohne 0 rms 0.0116  spectral ok 72 ohne 0 rms 0.0143
+[   4.92 s] 96000 Hz, Block 4096:  serum ok 37 ohne 0 rms 0.2724  hall ok 37 ohne 0 rms 0.0123  room ok 37 ohne 0 rms 0.0115  spectral ok 37 ohne 0 rms 0.0142
+[   4.92 s]    Serum 2: Zustand Some(Laeuft), Info Busse Some((Array [], Array [Number(2)], Null, Null, Number(0)))
+[   4.92 s]    Dragonfly Hall Reverb: Zustand Some(Laeuft), Info Busse None
+[   4.92 s]    Dragonfly Room Reverb: Zustand Some(Laeuft), Info Busse None
+[   4.92 s]    Spectral Shift: Zustand Some(Laeuft), Info Busse Some((Null, Null, Array [Number(2)], Array [Number(2)], Number(14400)))

@@ -92,11 +92,12 @@ impl PluginPlatz {
         self.shm.swap(p, Ordering::SeqCst);
         let alt = halter.replace(shm);
         drop(halter);
-        if let Some(alt) = alt {
-            if !self.warten_bis_frei() {
-                // Audio-Thread hält eine Anfrage seit über 2 s: lieber nie freigeben
-                std::mem::forget(alt);
-            }
+        // `alt` wird am Ende dieses `if` freigegeben (munmap), außer der Audio-Thread hält eine
+        // Anfrage seit über 2 s: dann lieber nie freigeben
+        if let Some(alt) = alt
+            && !self.warten_bis_frei()
+        {
+            std::mem::forget(alt);
         }
         let a = self.worker_allocs_aktuell.swap(0, Ordering::Relaxed);
         self.worker_allocs_basis.fetch_add(a, Ordering::Relaxed);
@@ -106,7 +107,7 @@ impl PluginPlatz {
 
     fn warten_bis_frei(&self) -> bool {
         let c = self.benutzung.load(Ordering::SeqCst);
-        if c % 2 == 0 {
+        if c.is_multiple_of(2) {
             return true;
         }
         let t0 = Instant::now();

@@ -172,14 +172,13 @@ fn fingerabdruck(p: &Path, f: PluginFormat) -> String {
         }
         s += &format!("|{}", stempel(&p.join("Contents/Resources/moduleinfo.json")));
         let win = p.join("Contents/x86_64-win");
-        if win.exists() {
-            if let Ok(rd) = std::fs::read_dir(&win) {
+        if win.exists()
+            && let Ok(rd) = std::fs::read_dir(&win) {
                 for e in rd.flatten() {
                     let ziel = std::fs::canonicalize(e.path()).unwrap_or(e.path());
                     s += &format!("|{}", stempel(&ziel));
                 }
             }
-        }
     }
     s
 }

@@ -179,7 +179,7 @@ impl IAttributeListTrait for AttrList {
         let mut p = s;
         unsafe {
             while *p != 0 {
-                v.push(*p as u16);
+                v.push(*p);
                 p = p.add(1);
             }
         }
@@ -322,8 +322,8 @@ impl IBStreamTrait for Stream {
     unsafe fn seek(&self, pos: int64, mode: int32, result: *mut int64) -> tresult {
         let len = self.data.borrow().len() as i64;
         let base = match mode as u32 {
-            x if x == IBStream_::IStreamSeekMode_::kIBSeekSet as u32 => 0,
-            x if x == IBStream_::IStreamSeekMode_::kIBSeekCur as u32 => self.pos.get() as i64,
+            x if x == IBStream_::IStreamSeekMode_::kIBSeekSet => 0,
+            x if x == IBStream_::IStreamSeekMode_::kIBSeekCur => self.pos.get() as i64,
             _ => len,
         };
         let np = (base + pos).clamp(0, len);
@@ -686,12 +686,11 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
         let handler = ComWrapper::new(Handler { st: hstate.clone() });
         if let Some(c) = &controller {
             c.setComponentHandler(handler.as_com_ref::<IComponentHandler>().unwrap().as_ptr());
-            if separate {
-                if let (Some(a), Some(b)) = (component.cast::<IConnectionPoint>(), c.cast::<IConnectionPoint>()) {
+            if separate
+                && let (Some(a), Some(b)) = (component.cast::<IConnectionPoint>(), c.cast::<IConnectionPoint>()) {
                     a.connect(b.as_ptr());
                     b.connect(a.as_ptr());
                 }
-            }
         }
 
         // Busse: je Richtung den ersten Haupt-Bus (kMain) aktivieren, die übrigen bleiben aus.
@@ -757,7 +756,7 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
                 let mut pi: ParameterInfo = std::mem::zeroed();
                 c.getParameterInfo(i, &mut pi);
                 params.push((pi.id, str128(&pi.title)));
-                if pi.flags & ParameterInfo_::ParameterFlags_::kIsReadOnly as i32 != 0 {
+                if pi.flags & ParameterInfo_::ParameterFlags_::kIsReadOnly != 0 {
                     read_only.push(pi.id);
                 }
             }
@@ -815,7 +814,7 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
             view: None,
             frame: None,
             win: Rc::new(RefCell::new(None)),
-            latency: latency.max(0) as u32,
+            latency: latency as u32,
             in_buses,
             out_buses,
             handler: hstate,
@@ -853,7 +852,7 @@ impl MainSide for Vst3Main {
                 if c.getParameterInfo(i, &mut pi) != kResultOk {
                     continue;
                 }
-                if pi.flags & ParameterInfo_::ParameterFlags_::kIsHidden as i32 != 0 {
+                if pi.flags & ParameterInfo_::ParameterFlags_::kIsHidden != 0 {
                     continue;
                 }
                 let v = c.getParamNormalized(pi.id);
@@ -864,7 +863,7 @@ impl MainSide for Vst3Main {
                 out.push(serde_json::json!({
                     "id": pi.id, "name": str128(&pi.title), "value": v, "default": pi.defaultNormalizedValue,
                     "text": text, "steps": pi.stepCount.max(0),
-                    "automatable": pi.flags & ParameterInfo_::ParameterFlags_::kCanAutomate as i32 != 0,
+                    "automatable": pi.flags & ParameterInfo_::ParameterFlags_::kCanAutomate != 0,
                 }));
             }
         }
@@ -930,11 +929,10 @@ impl MainSide for Vst3Main {
                 return Err("Plugin unterstützt kein X11EmbedWindowID".into());
             }
             let mut scale_ok = None;
-            if scale > 0.0 {
-                if let Some(cs) = view.cast::<IPlugViewContentScaleSupport>() {
+            if scale > 0.0
+                && let Some(cs) = view.cast::<IPlugViewContentScaleSupport>() {
                     scale_ok = Some(cs.setContentScaleFactor(scale as f32) == kResultOk);
                 }
-            }
             let frame = ComWrapper::new(Frame { rl: rl.clone(), win: self.win.clone() });
             view.setFrame(frame.as_com_ref::<IPlugFrame>().unwrap().as_ptr());
             let mut r: ViewRect = std::mem::zeroed();
@@ -978,7 +976,7 @@ impl MainSide for Vst3Main {
             }
         }
         if self.handler.latency_changed.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            let l = unsafe { self.processor_main.getLatencySamples() }.max(0) as u32;
+            let l = unsafe { self.processor_main.getLatencySamples() };
             if l != self.latency {
                 self.latency = l;
                 if let Some(h) = crate::header() {
@@ -1020,7 +1018,7 @@ impl AudioProc for Vst3Audio {
     fn start(&mut self) {
         unsafe { self.processor.setProcessing(1) };
         if let Some(h) = crate::header() {
-            h.plugin_latency.store(unsafe { self.processor.getLatencySamples() }.max(0) as u32, std::sync::atomic::Ordering::Release);
+            h.plugin_latency.store(unsafe { self.processor.getLatencySamples() }, std::sync::atomic::Ordering::Release);
         }
     }
     fn process(&mut self, h: &mut Header, n: usize) {
@@ -1164,7 +1162,7 @@ impl AudioProc for Vst3Audio {
                 let bar = self.ctx.timeSigNumerator as f64 * 4.0 / self.ctx.timeSigDenominator.max(1) as f64;
                 self.ctx.barPositionMusic = (self.ctx.projectTimeMusic / bar).floor() * bar;
             }
-            self.ctx.state = st as u32;
+            self.ctx.state = st;
             self.ctx.systemTime = osynth_ipc::now_ns() as i64;
         }
         let mut data = ProcessData {

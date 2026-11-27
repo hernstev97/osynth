@@ -3,7 +3,7 @@
     "bloecke_bei_pruefung": 0,
     "bytegleich": true,
     "ist_vor_erstem_block": 0.42,
-    "laden_ms": 140,
+    "laden_ms": 207,
     "param": "Main Vol",
     "plugin": "Serum 2",
     "soll": 0.42,
