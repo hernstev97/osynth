@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OSYNTH
+GenericName=Digital Audio Workstation
+Comment=Eigene DAW: Arrangement, Pianoroll, Mixer, Plugins
+Exec=osynth %F
+Icon=osynth
+Terminal=false
+Categories=AudioVideo;Audio;Midi;Sequencer;
+StartupWMClass=osynth
+Keywords=DAW;Audio;MIDI;Musik;

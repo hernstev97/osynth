@@ -1,0 +1,32 @@
+OSYNTH – Meilenstein 1
+======================
+
+Starten
+-------
+Aus dem Anwendungsmenü („OSYNTH“) oder im Terminal:
+
+    osynth                 letzte Sitzung oder neues Projekt in ~/Musik/OSYNTH
+    osynth --demo          Beispielprojekt „Nachtfahrt“ (ohne Ton)
+    osynth --selbsttest    Rauchtest ohne Fenster und ohne Ton (Exit 0 = alles gut)
+
+Voraussetzungen
+---------------
+- Wayland-Sitzung (KDE Plasma), PipeWire mit pipewire-jack.
+- Vulkan-Treiber der Grafikkarte: vulkan-radeon, vulkan-intel oder nvidia-utils.
+- Plugins: VST3 in ~/.vst3, CLAP in ~/.clap. Windows-Plugins über yabridge.
+
+Ohren schützen
+--------------
+Der Kopfhörer-Modus ist von Anfang an an: Der Ausgang liegt fest 12 dB unter
+dem Mix. Der Ausgangsschutz schaltet bei mehr als +6 dBFS, NaN oder Inf sofort
+stumm. Trotzdem beim ersten Start leise anfangen.
+
+Beispiel-Loops (CC0)
+--------------------
+/usr/share/osynth/beispiele/drums_120bpm.wav
+/usr/share/osynth/beispiele/keys_120bpm.wav
+
+Kürzel (wie Logic, mit Strg)
+----------------------------
+Leertaste Play/Stop · R Aufnahme · C Cycle · K Metronom · X Mixer · P Pianoroll
+Strg+S Sichern (Version) · Strg+Z / Strg+Umschalt+Z · Strg+B Export · Strg+R Wiederholen

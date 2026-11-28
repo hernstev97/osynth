@@ -1,0 +1,29 @@
+# OSYNTH – Paket für CachyOS/Arch aus fertig gebauten Programmen.
+# Bauen: tools/paket-arch.sh (baut release, legt die Dateien hierher und ruft makepkg).
+pkgname=osynth
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="OSYNTH – eigene DAW für Linux (Wayland, PipeWire), Meilenstein 1"
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'rubberband' 'fftw' 'libsamplerate' 'pipewire-jack' 'vulkan-icd-loader'
+         'wayland' 'libxkbcommon' 'dbus')
+optdepends=('yabridge: Windows-Plugins (VST3) über Wine'
+            'xorg-xwayland: Fenster fremder Plugins (X11)')
+options=('!debug' 'strip')
+source=('osynth' 'osynth-plugin-worker' 'osynth.desktop' 'osynth.svg' 'LICENSE-Inter.txt'
+        'drums_120bpm.wav' 'keys_120bpm.wav' 'LIESMICH.txt')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+    install -Dm755 osynth "$pkgdir/usr/lib/osynth/osynth"
+    install -Dm755 osynth-plugin-worker "$pkgdir/usr/lib/osynth/osynth-plugin-worker"
+    install -dm755 "$pkgdir/usr/bin"
+    ln -s /usr/lib/osynth/osynth "$pkgdir/usr/bin/osynth"
+    install -Dm644 osynth.desktop "$pkgdir/usr/share/applications/osynth.desktop"
+    install -Dm644 osynth.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/osynth.svg"
+    install -Dm644 LICENSE-Inter.txt "$pkgdir/usr/share/licenses/osynth/LICENSE-Inter.txt"
+    install -Dm644 drums_120bpm.wav "$pkgdir/usr/share/osynth/beispiele/drums_120bpm.wav"
+    install -Dm644 keys_120bpm.wav "$pkgdir/usr/share/osynth/beispiele/keys_120bpm.wav"
+    install -Dm644 LIESMICH.txt "$pkgdir/usr/share/doc/osynth/LIESMICH.txt"
+}
