@@ -371,7 +371,7 @@ fn kopfhoerer_modus() {
     st.befehl(Befehl::Abspielen);
     st.pflegen();
     let s = st.status();
-    assert!(s.kopfhoerer && s.kopfhoerer_deckel_db == -12.0 && s.schutz_grenze_db == 0.0);
+    assert!(s.kopfhoerer && s.kopfhoerer_deckel_db == -12.0 && s.schutz_grenze_db == 6.0);
     // 0,25 + 0,25 = 0,5 am Master, hinter dem Deckel −12 dB
     kern.prozess(4096, &[], &[], &mut l, &mut r);
     let deckel = osynth_modell::db_zu_faktor(-12.0) as f32;
@@ -385,13 +385,26 @@ fn kopfhoerer_modus() {
     // Rampe: 0,5 × (1/2400) je Sample
     assert!(schritt < 5e-4, "Sprung {schritt} bei {wo:?}: {:?}", &l[..4]);
     assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(-6.0) as f32).abs() < 1e-6);
-    // Master +6 dB: 1,0 → im Kopfhörer-Modus schon zu laut (Grenze 0 dBFS), ohne nicht
+    // Master +6,5 dB: 0,5 → +0,5 dBFS im Mix. Auch im Kopfhörer-Modus kein Grund zum Stummschalten
+    // (Grenze +6 dBFS, Stevens Entscheidung 28.11.); der Deckel hält den Ausgang leise.
     p.master.lautstaerke_db = 6.5;
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    kern.prozess(4096, &[], &[], &mut l, &mut r);
+    assert_eq!(st.status().schutz, Schutz::Bereit);
+    assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(6.5 - 6.0) as f32).abs() < 1e-4, "{}", l[4095]);
+    // Master +13 dB: 0,5 → +7 dBFS im Mix: echter Ausreißer, stumm
+    p.master.lautstaerke_db = 13.0;
     st.projekt(&p, &quelle());
     st.pflegen();
     kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
     kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
     assert!(l[..256].iter().all(|&x| x == 0.0));
+    p.master.lautstaerke_db = 6.5;
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    // Fader-Rampe auf +6,5 dB abwarten (Ausgang ist noch stumm)
+    kern.prozess(4096, &[], &[], &mut l, &mut r);
     let s = st.status();
     assert!(matches!(&s.schutz, Schutz::Ausgeloest { grund } if grund.ends_with("am Master")), "{:?}", s.schutz);
     assert_eq!(s.schutz_ausloesungen, 1);

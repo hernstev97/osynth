@@ -21,8 +21,6 @@ pub(crate) const MAX_MIDI_EIN: usize = 512;
 
 /// Ausgangsschutz: alles über +6 dBFS am Master schaltet stumm.
 pub(crate) const SCHUTZ_GRENZE: f32 = 1.995_262_3; // 10^(6/20)
-/// Im Kopfhörer-Modus: schon ab 0 dBFS
-pub(crate) const SCHUTZ_GRENZE_KOPFHOERER: f32 = 1.0;
 /// Ein Gerät, das mehr als +60 dBFS liefert, ist kaputt; sein Kanal wird stumm geschaltet.
 pub(crate) const KANAL_GRENZE: f32 = 1000.0;
 /// Einblendung beim Start und nach dem Zurücksetzen des Schutzes

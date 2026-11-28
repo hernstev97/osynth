@@ -100,8 +100,8 @@ pub struct Konfig {
     pub pm_qos_us: Option<i32>,
     /// Wie lange der Audio-Thread auf Plugins wartet, Anteil der Blockdauer
     pub frist_anteil: f64,
-    /// Kopfhörer-Modus beim Start (Stevens Entscheidung: an). Schutz ab 0 dBFS statt +6,
-    /// dahinter ein fester Lautstärkedeckel.
+    /// Kopfhörer-Modus beim Start (Stevens Entscheidung: an): fester Lautstärkedeckel am
+    /// Ausgang. Die Schutzgrenze bleibt +6 dBFS (Entscheidung 28.11.).
     pub kopfhoerer: bool,
     /// Deckel im Kopfhörer-Modus, dB (Standard −12)
     pub kopfhoerer_deckel_db: f64,
@@ -164,8 +164,8 @@ pub enum Befehl {
     /// Zustände aller laufenden Plugins holen (vor dem Speichern). Antwort kommt als
     /// `Ereignis::PluginZustand` je Plugin.
     PluginZustaendeHolen,
-    /// Kopfhörer-Modus (Stevens Entscheidung): Schutz löst schon ab 0 dBFS aus, und hinter
-    /// allem liegt ein fester Lautstärkedeckel `deckel_db`. Gilt fürs Programm.
+    /// Kopfhörer-Modus (Stevens Entscheidung): hinter allem liegt ein fester Lautstärkedeckel
+    /// `deckel_db`; die Schutzgrenze bleibt +6 dBFS. Gilt fürs Programm.
     KopfhoererModus { an: bool, deckel_db: f64 },
     /// Spur ausgewählt: Live-MIDI vom Keyboard spielt auf dieser Spur (wie Logic)
     SpurAusgewaehlt { spur_id: Option<String> },

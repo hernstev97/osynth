@@ -24,8 +24,8 @@ const VERLAUF_PUNKTE: usize = 120;
 /// Wertebereich der Verlaufskurve (LUFS), oben … unten
 const KURVE_OBEN: f32 = 0.0;
 const KURVE_UNTEN: f32 = -24.0;
-/// Kopfhörer-Modus (Stevens Entscheidung 6): Schutz schon ab 0 dBFS und ein fester
-/// Lautstärkedeckel am Ausgang. Programmeinstellung, Standard an, Deckel −12 dB.
+/// Kopfhörer-Modus (Stevens Entscheidung 6, geändert 28.11.): fester Lautstärkedeckel am
+/// Ausgang; die Schutzgrenze bleibt +6 dBFS. Programmeinstellung, Standard an, Deckel −12 dB.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kopfhoerer {
     pub an: bool,
@@ -249,7 +249,7 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
     let schalter = Rect::from_x_y_ranges((z.right() - wb - 16.0)..=(z.right() + 8.0), (z.center().y - 11.0)..=(z.center().y + 11.0));
     let r = ui
         .interact(schalter, zid.with("kh"), Sense::click())
-        .on_hover_text("Schutz schon ab 0 dBFS und fester Lautstärkedeckel am Ausgang");
+        .on_hover_text("Fester Lautstärkedeckel am Ausgang; der Schutz bleibt bei +6 dBFS");
     if r.hovered() {
         p.rect_filled(schalter, 3.0, theme::CTL);
     }

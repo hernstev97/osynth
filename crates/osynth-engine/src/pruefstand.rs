@@ -20,7 +20,7 @@ pub struct PruefOptionen {
     pub echtzeit_frist: Option<f64>,
     pub aufnahme_ordner: Option<PathBuf>,
     pub ausgang_db: f64,
-    /// Kopfhörer-Modus (Schutz ab 0 dBFS, Deckel `deckel_db`)
+    /// Kopfhörer-Modus (Deckel `deckel_db`; Schutzgrenze bleibt +6 dBFS)
     pub kopfhoerer: bool,
     pub deckel_db: f64,
     /// Auto-Input-Monitoring (Logic-Standard an)

@@ -27,7 +27,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 
 ## Testliste (etwa 15 Minuten)
 
-1. **Leise anfangen.** Kopfhörer ab oder Systemlautstärke runter, dann `osynth` starten. Der Kopfhörer-Modus ist von Anfang an an. Der Schutz löst dann schon ab 0 dBFS aus, und der Ausgang liegt fest 12 dB tiefer (höchstens −12 dBFS). Im Mixer-Reiter unten rechts steht im Feld „Ausgangsschutz“: „Bereit“, Grenze 0,0 dBFS, Kopfhörer-Modus an. Den Deckel kannst du dort ziehen.
+1. **Leise anfangen.** Kopfhörer ab oder Systemlautstärke runter, dann `osynth` starten. Der Kopfhörer-Modus ist von Anfang an an: Der Ausgang liegt fest 12 dB unter dem Mix. Der Schutz schaltet bei mehr als +6 dBFS im Mix, NaN oder Inf sofort stumm; am Ohr kommen also höchstens −6 dBFS an. Im Mixer-Reiter unten rechts steht im Feld „Ausgangsschutz“: „Bereit“, Grenze +6,0 dBFS, Kopfhörer-Modus an. Den Deckel kannst du dort ziehen.
 2. **Audio-Loop:** `material/drums_120bpm.wav` aus Dolphin auf das Arrangement ziehen, oder über das Projektmenü (Klick auf den Projektnamen oben links) importieren. Die Frage „Projekttempo auf 120 BPM setzen?“ mit Nein beantworten und das Tempo auf 100 stellen. Leertaste: Der Loop spielt langsamer, ohne tiefer zu klingen. Das Ziehen aus Dolphin konnte ich nicht testen, bitte einmal ausprobieren.
 3. **Serum 2:** Mit „+“ über den Spurköpfen eine MIDI-Spur anlegen. In der Leiste links auf „Plugins“ klicken und Serum 2 auf die Spur ziehen. Alternativ unten im Reiter „Geräte“ auf „+“ klicken.
 4. **Noten:** Mit dem Stift einen Clip in die MIDI-Spur zeichnen, dann doppelklicken. Die Pianoroll öffnet sich unten im Reiter „Editor“. Doppelklick ins Raster setzt Noten, ein Klick auf die Klaviatur spielt sie vor.
@@ -44,6 +44,10 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 10. **Beide Monitore:** Das Fenster von DP-2 nach HDMI-A-1 schieben. Es muss auf beiden scharf sein.
 
 **Wichtig nach jedem `git pull`/Update:** immer beide bauen (`-p osynth -p osynth-plugin-worker`). Ein veralteter Plugin-Prozess meldet sich jetzt laut („osynth-plugin-worker neu bauen“) statt still zu bleiben.
+
+## Video
+
+Vorführung (knapp 2 Minuten, mit Ton): `docs/video/osynth-m1-vorfuehrung.mp4`. Neu erzeugen: `cargo run --release -p osynth --example vorfuehrung -- <ordner>` (läuft ohne Fenster und ohne Audio-Gerät, Ton aus der Engine mitgeschnitten).
 
 ## Belege
 
@@ -100,7 +104,7 @@ Offen und unkritisch: Die Pegelanzeige kann bei gleichzeitigem Lesen einen Wert 
 | Mixer: Fader, Pan, Sends je Return-Bus, Busse | gebaut |
 | Stretch: Rhythmisch (Signalsmith) und Tonal (Rubber Band R3), Pitch je Clip | gebaut, Latenz auf ±0,6 ms ausgeglichen |
 | Speichern und Laden mit Versionen, Sperre, Autosicherung, WAV-Export | gebaut |
-| Ausgangsschutz mit Warnung | gebaut, mit Kopfhörer-Modus (Standard an, Deckel −12 dB) |
+| Ausgangsschutz mit Warnung | gebaut, mit Kopfhörer-Modus (Standard an, Deckel −12 dB). Grenze +6 dBFS auch im Kopfhörer-Modus (Entscheidung 28.11.) |
 | Plugin-Absturz kostet nichts | gebaut und belegt. Nach drei Abstürzen in 30 s erscheint am Gerät „Neu starten“: Das Plugin kommt in 4 ms mit dem letzten Zustand zurück |
 | Latenzausgleich für Plugins | gebaut, über Spuren, Sends und Busse. Spectral Shift (7200 Samples) liegt im Export sample-genau |
 | Live-MIDI, Mithören (I), Lautheit fortlaufend, 2-ms-Kantenblende, Tempowechsel ohne Loch | gebaut (Engine Runde 2) |

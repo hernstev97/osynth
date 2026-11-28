@@ -430,7 +430,7 @@ impl Kopf {
             }
             return x;
         }
-        // Grenze kommt von der Engine: +6 dBFS, im Kopfhörer-Modus 0 dBFS
+        // Grenze kommt von der Engine (+6 dBFS, auch im Kopfhörer-Modus)
         let grenze = if st.schutz_grenze_db != 0.0 || st.kopfhoerer { st.schutz_grenze_db } else { 6.0 };
         let klein_s = format!("{}{} dBFS", if grenze > 0.0 { "+" } else { "" }, theme::zahl(grenze, 0));
         let klein = klein_s.as_str();

@@ -38,7 +38,7 @@ pub(crate) struct KernOptionen {
     pub ausgang_db: f64,
     pub einblenden: bool,
     pub klick: bool,
-    /// Kopfhörer-Modus: Schutz ab 0 dBFS, dahinter der Deckel
+    /// Kopfhörer-Modus: fester Deckel am Ausgang (Schutzgrenze bleibt +6 dBFS)
     pub kopfhoerer: bool,
     pub deckel_db: f64,
     /// Auto-Input-Monitoring (Logic): R ohne I hört den Eingang nur während der Aufnahme
@@ -821,7 +821,9 @@ impl Kern {
         if self.opt.klick {
             self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
         }
-        let grenze = if self.kopfhoerer { SCHUTZ_GRENZE_KOPFHOERER } else { SCHUTZ_GRENZE };
+        // Grenze +6 dBFS auch im Kopfhörer-Modus (Stevens Entscheidung 28.11.): der Deckel schützt
+        // die Ohren, der Schutz fängt echte Ausreißer, normales Übersteuern im Mix stört nicht.
+        let grenze = SCHUTZ_GRENZE;
         if let Some((art, wert)) = pruefen(&aus_l[..n], &aus_r[..n], grenze) {
             if !self.schutz {
                 let m = SchutzMeldung { generation: g.generation, kanal: g.master, geraet: None, art, wert };

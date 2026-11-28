@@ -1018,7 +1018,7 @@ impl Steuerung {
             plugin_cpu,
             kopfhoerer: self.kopfhoerer.0,
             kopfhoerer_deckel_db: self.kopfhoerer.1,
-            schutz_grenze_db: if self.kopfhoerer.0 { 0.0 } else { 6.0 },
+            schutz_grenze_db: 6.0,
             schutz_ausloesungen: a.ausloesungen.load(Ordering::Relaxed),
             lra: self.lufs.3,
         }
