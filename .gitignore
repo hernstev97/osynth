@@ -11,3 +11,5 @@
 /third_party/signalsmith-linear/
 /third_party/bungee/
 /third_party/vcsl/
+# Vorführvideos (erzeugt mit cargo run --release -p osynth --example vorfuehrung)
+/docs/video/

@@ -125,17 +125,6 @@ impl Kopf {
         self.versionsmenue(&rs[0], d.sitzung, d.aktionen);
         let links_ende = grect.max.x + 12.0;
 
-        // ---------- rechts ----------
-        let rechts_ende = rect.max.x - 14.0;
-        let cpu = format!("CPU {} %", d.status.cpu.round() as i32);
-        let cpu_b = malen::textbreite(&p, &cpu, theme::schrift(12.0));
-        let mut rx = rechts_ende - cpu_b;
-        p.text(pos2(rx, cy), Align2::LEFT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
-        rx -= 16.0 + 140.0;
-        self.master_pegel(&p, pos2(rx, cy), d.status, ppp);
-        rx -= 16.0;
-        let rechts_anfang = self.schutz(ui, &p, rx, cy, d.status, d.engine_fehler, d.schutz_zaehler, d.aktionen) - 12.0;
-
         // ---------- Mitte: Transport, LCD, Cycle/Metronom ----------
         let projekt = &mut d.sitzung.projekt;
         let st = d.status;
@@ -160,6 +149,25 @@ impl Kopf {
         let b3 = malen::grp_breite(&p, GrpArt::Transport, &tp3);
         let lcd = Lcd::messen(&p, projekt, st);
         let gesamt = b1 + b2 + lcd.breite + b3 + 30.0;
+        // ---------- rechts ----------
+        let rechts_ende = rect.max.x - 14.0;
+        let cpu = format!("CPU {} %", d.status.cpu.round() as i32);
+        let cpu_b = malen::textbreite(&p, &cpu, theme::schrift(12.0));
+        let mut rx = rechts_ende - cpu_b;
+        p.text(pos2(rx, cy), Align2::LEFT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
+        // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1): erst das Wort „Ausgangsschutz“
+        // weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den Master-Pegel.
+        let frei = rx - (links_ende + gesamt + 24.0);
+        let schutz_b = 16.0 + 8.0 + malen::textbreite(&p, "Ausgangsschutz", theme::schrift(13.0)) + 8.0 + 70.0;
+        let mit_pegel = frei >= 16.0 + 140.0 + 16.0 + schutz_b - malen::textbreite(&p, "Ausgangsschutz", theme::schrift(13.0)) - 8.0;
+        let kompakt = frei < 16.0 + 140.0 + 16.0 + schutz_b;
+        if mit_pegel {
+            rx -= 16.0 + 140.0;
+            self.master_pegel(&p, pos2(rx, cy), d.status, ppp);
+        }
+        rx -= 16.0;
+        let rechts_anfang = self.schutz(ui, &p, rx, cy, d.status, d.engine_fehler, d.schutz_zaehler, d.aktionen, kompakt) - 12.0;
+
         let mut mx = ((links_ende + rechts_anfang) / 2.0 - gesamt / 2.0).max(links_ende);
         let (r1, _) = malen::grp(ui, id.with("tp1"), pos2(mx, cy), GrpArt::Transport, &tp1);
         mx += b1 + 10.0;
@@ -382,7 +390,8 @@ impl Kopf {
     /// Ausgangsschutz rechts oben. Liefert die linke Kante. Ausgelöst: rote Fläche mit Grund
     /// und Knopf „Freigeben“ (unübersehbar).
     #[allow(clippy::too_many_arguments)]
-    fn schutz(&self, ui: &mut egui::Ui, p: &egui::Painter, rechts: f32, cy: f32, st: &Status, engine_fehler: Option<&str>, zaehler: u32, aktionen: &mut Vec<Aktion>) -> f32 {
+    #[allow(clippy::too_many_arguments)]
+    fn schutz(&self, ui: &mut egui::Ui, p: &egui::Painter, rechts: f32, cy: f32, st: &Status, engine_fehler: Option<&str>, zaehler: u32, aktionen: &mut Vec<Aktion>, kompakt: bool) -> f32 {
         let id = Id::unique("kopf-schutz");
         if let Schutz::Ausgeloest { grund } = &st.schutz {
             let titel = "Ausgang stumm";
@@ -429,13 +438,15 @@ impl Kopf {
         let tb = malen::textbreite(p, "Ausgangsschutz", theme::schrift(13.0));
         let mut x = rechts - kb;
         p.text(pos2(x, cy), Align2::LEFT_CENTER, klein, theme::schrift(12.0), theme::T_3);
-        x -= 8.0 + tb;
-        p.text(pos2(x, cy), Align2::LEFT_CENTER, "Ausgangsschutz", theme::schrift(13.0), theme::T);
+        if !kompakt {
+            x -= 8.0 + tb;
+            p.text(pos2(x, cy), Align2::LEFT_CENTER, "Ausgangsschutz", theme::schrift(13.0), theme::T);
+        }
         x -= 8.0 + 16.0;
         malen::icon(p, Icon::Shield, pos2(x + 8.0, cy), 16.0, theme::GREEN);
         let r = Rect::from_min_max(pos2(x, cy - 12.0), pos2(rechts, cy + 12.0));
         ui.interact(r, id.with("bereit"), Sense::hover())
-            .on_hover_text(format!("Schaltet bei Pegeln über {klein}, NaN oder Inf sofort stumm.\nSeit Programmstart ausgelöst: {} ×", zaehler.max(st.schutz_ausloesungen)));
+            .on_hover_text(format!("Ausgangsschutz bereit: schaltet bei Pegeln über {klein}, NaN oder Inf sofort stumm.\nSeit Programmstart ausgelöst: {} ×", zaehler.max(st.schutz_ausloesungen)));
         x
     }
 

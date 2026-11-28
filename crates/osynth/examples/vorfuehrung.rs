@@ -21,8 +21,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const FPS: f64 = 30.0;
-const LOGISCH: [f32; 2] = [1600.0, 900.0];
-const PPP: f32 = 1.2; // ergibt 1920×1080
+const LOGISCH: [f32; 2] = [1920.0, 1080.0];
+const PPP: f32 = 1.0;
 
 struct Zustand {
     app: App,
@@ -142,6 +142,28 @@ impl Film {
         }
     }
 
+    /// Fader eines Kanals (Spurname) per Ziehen auf etwa `ziel` dB bringen.
+    fn fader_auf(&mut self, spur: &str, ziel: f64, dauer: f64) {
+        let mut px_pro_db = 3.0f64;
+        for _ in 0..4 {
+            let ist = self.db_von(spur);
+            if (ist - ziel).abs() < 0.8 {
+                break;
+            }
+            let p = self.wo(&format!("Fader {spur}"));
+            let dy = ((ist - ziel) * px_pro_db).clamp(-250.0, 250.0) as f32;
+            self.ziehen(p, p + vec2(0.0, dy), dauer);
+            let neu = self.db_von(spur);
+            if (neu - ist).abs() > 0.3 {
+                px_pro_db = (dy as f64 / (ist - neu)).abs().clamp(0.5, 20.0);
+            }
+        }
+    }
+
+    fn db_von(&self, spur: &str) -> f64 {
+        self.app().projekt().spuren.iter().find(|s| s.name == spur).map(|s| s.kanal.lautstaerke_db).unwrap_or(0.0)
+    }
+
     fn klick_auf(&mut self, name: &str) {
         let p = self.wo(name);
         self.klick(p);
@@ -243,10 +265,15 @@ fn main() {
         );
     let groesse = ((LOGISCH[0] * PPP).round() as u32, (LOGISCH[1] * PPP).round() as u32);
     let (tx, schreiber) = ffmpeg_video(&video, groesse.0, groesse.1);
-    let mut f = Film { h, t0, geschrieben: 0, tx: Some(tx), schreiber: Some(schreiber), zeiger: pos2(800.0, 450.0), groesse };
+    let mut f = Film { h, t0, geschrieben: 0, tx: Some(tx), schreiber: Some(schreiber), zeiger: pos2(960.0, 540.0), groesse };
     let _ = f.groesse;
 
     drehbuch(&mut f, &material);
+    let st = f.app().status().clone();
+    println!("Ausgangsschutz: {:?}, Auslösungen {}", st.schutz, st.schutz_ausloesungen);
+    for s in &f.app().projekt().spuren {
+        println!("Spur {}: {:.1} dB, {} Geräte, {} Clips", s.name, s.kanal.lautstaerke_db, s.kanal.geraete.len(), s.clips.len());
+    }
 
     f.beenden();
     // Ton anlegen: Mitschnitt mit Kopfhörer-Deckel (−12 dB) auf −16 LUFS anheben
@@ -301,7 +328,15 @@ fn drehbuch(f: &mut Film, material: &Path) {
     f.text("1 · Audio-Loop", "OSYNTH erkennt 120 BPM im Dateinamen und fragt wie Logic. Nein: Das Projekt bleibt bei 100.");
     f.warten(1.5);
     f.klick_auf("Nein");
-    f.warten(1.0);
+    f.warten(0.6);
+    // waagerecht zoomen (Strg+→), bis etwa 12 Takte sichtbar sind
+    for _ in 0..12 {
+        if f.app().arrangement().achse.px_pro_schlag >= 28.0 {
+            break;
+        }
+        f.taste(Key::ArrowRight, strg);
+    }
+    f.warten(0.6);
     // Loop wiederholen (Strg+R), damit vier Takte gefüllt sind
     if let Some(r) = f.app().arrangement().spur_lage(0) {
         let x = f.app().arrangement().x_von(2.0);
@@ -327,9 +362,9 @@ fn drehbuch(f: &mut Film, material: &Path) {
     f.warten(0.5);
     f.klick_auf("Gerät hinzufügen");
     f.warten(0.6);
-    f.tippen("Serum");
-    f.warten(0.6);
-    f.klick_auf("Serum 2");
+    f.tippen("Serum 2");
+    f.warten(0.8);
+    f.taste(Key::Enter, Modifiers::NONE); // erster Treffer
     f.text("2 · Serum 2", "Serum 2 (VST3) startet in einem eigenen Prozess. Stürzt es ab, läuft der Rest weiter.");
     f.warten(2.5);
 
@@ -364,21 +399,22 @@ fn drehbuch(f: &mut Film, material: &Path) {
         f.klick(pos2(x, r.center().y));
     }
     f.taste(Key::R, strg);
-    f.taste(Key::C, Modifiers::NONE); // Cycle an (Takt 1–5)
-    f.text("3 · Pianoroll", "Abspielen mit Cycle: Drums aus dem Loop, Akkorde aus Serum 2.");
-    f.taste(Key::Space, Modifiers::NONE);
-    f.warten(9.0);
-
-    // 4. Mixer
-    f.text("4 · Mixer", "X öffnet den Mixer. Fader ziehen, während es spielt.");
+    let drums = f.app().projekt().spuren[0].name.clone();
+    let midi = f.app().projekt().spuren[1].name.clone();
+    f.text("4 · Mixer", "X öffnet den Mixer. Erst die Pegel einstellen: Serum auf etwa −12 dB, Drums auf −4 dB.");
     f.taste(Key::X, Modifiers::NONE);
     f.warten(1.0);
-    // Fader der Drum-Spur: Spurname wie nach dem Import (erste Spur)
-    let name = f.app().projekt().spuren[0].name.clone();
-    let fader = f.wo(&format!("Fader {name}"));
-    f.ziehen(fader + vec2(0.0, -20.0), fader + vec2(0.0, 90.0), 1.5);
+    f.fader_auf(&midi, -12.0, 0.7);
+    f.fader_auf(&drums, -4.0, 0.6);
+    f.warten(0.6);
+    f.taste(Key::C, Modifiers::NONE); // Cycle an (Takt 1–5)
+    f.text("4 · Mixer", "Abspielen mit Cycle: Drums aus dem Loop, Akkorde aus Serum 2. Pegel und Lautheit laufen live mit.");
+    f.taste(Key::Space, Modifiers::NONE);
+    f.warten(8.0);
+    f.text("4 · Mixer", "Fader ziehen, während es spielt: Drums runter und wieder hoch.");
+    f.fader_auf(&drums, -30.0, 1.4);
     f.warten(1.5);
-    f.ziehen(fader + vec2(0.0, 90.0), fader + vec2(0.0, -20.0), 1.2);
+    f.fader_auf(&drums, -4.0, 1.2);
     f.warten(1.5);
 
     // 5. Absturz
