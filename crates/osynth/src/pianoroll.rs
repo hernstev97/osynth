@@ -56,6 +56,8 @@ pub struct Pianoroll {
     angepasst_fuer: Option<String>,
     ablage: Vec<Note>,
     anschlag_rest: f32,
+    /// Notenfläche im letzten Bild
+    gitter: Rect,
 }
 
 impl Default for Pianoroll {
@@ -75,7 +77,21 @@ impl Default for Pianoroll {
             angepasst_fuer: None,
             ablage: Vec::new(),
             anschlag_rest: 0.0,
+            gitter: Rect::NOTHING,
         }
+    }
+}
+
+impl Pianoroll {
+    /// Bildschirmpunkt in der Mitte der Zeile `ton` bei `schlag` (absolut, im letzten Bild),
+    /// für Vorführung und Tests.
+    pub fn punkt(&self, ton: u8, schlag: f64) -> Pos2 {
+        let y = self.gitter.min.y + (self.oben - ton as f32 - 1.0) * self.zeile_h + self.zeile_h / 2.0;
+        pos2(self.gitter.min.x + self.achse.x(schlag), y)
+    }
+
+    pub fn gitter(&self) -> Rect {
+        self.gitter
     }
 }
 
@@ -320,6 +336,7 @@ impl Pianoroll {
         let lineal_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y), pos2(rect.max.x, rect.min.y + LINEAL_H));
         let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, rect.max.y));
         let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), rect.max);
+        self.gitter = gitter_r;
 
         // beim ersten Öffnen: Clip einpassen, Noten senkrecht mittig
         if self.angepasst_fuer.as_deref() != Some(&*self.clip.clone().unwrap_or_default()) && gitter_r.width() > 50.0 {

@@ -159,6 +159,21 @@ impl Arrangement {
         Some((spur, schlag))
     }
 
+    /// Lage der Spur `i` im letzten Bild (Bildschirmkoordinaten), für Vorführung und Tests.
+    pub fn spur_lage(&self, i: usize) -> Option<Rect> {
+        (i < self.zeilen.anzahl()).then(|| {
+            Rect::from_min_size(
+                pos2(self.spuren_rect.min.x, self.spuren_rect.min.y + self.zeilen.y(i) - self.scroll_y),
+                vec2(self.spuren_rect.width(), self.zeilen.h(i)),
+            )
+        })
+    }
+
+    /// Bildschirm-x eines Schlags im letzten Bild.
+    pub fn x_von(&self, schlag: f64) -> f32 {
+        self.spuren_rect.min.x + self.achse.x(schlag)
+    }
+
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: ArrDaten) {
         let grund = theme::SPUR_H * self.v_zoom;
         // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)

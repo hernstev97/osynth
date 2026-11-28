@@ -41,4 +41,4 @@ path = "src/lib.rs"
 [dev-dependencies]
 tempfile = "3"
 # Bedienung ohne Bildschirm testen (simulierte Maus und Tastatur)
-egui_kittest = "0.37"
+egui_kittest = { version = "0.37", features = ["wgpu"] }

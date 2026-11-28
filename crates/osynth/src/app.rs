@@ -32,6 +32,9 @@ pub enum Start {
     Demo(Option<String>),
     /// Leistungsprobe: so viele Spuren und Clips je Spur
     Gross(usize, usize),
+    /// Vorführung (Video): neues leeres Projekt in `ordner`, Engine ohne Audio-Gerät,
+    /// Master-Ausgang wird nach `mitschnitt` geschrieben. Nie hörbar.
+    Vorfuehrung { ordner: PathBuf, mitschnitt: PathBuf },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +140,41 @@ fn demo_ordner() -> PathBuf {
 
 impl App {
     pub fn neu(cc: &eframe::CreationContext, start: Start) -> App {
-        theme::einrichten(&cc.egui_ctx);
+        use raw_window_handle::HasDisplayHandle;
+        let display = cc.display_handle().ok().map(|h| h.as_raw());
+        App::aufbauen(&cc.egui_ctx, display, start)
+    }
+
+    /// Für Vorführung und Tests: Teile der Oberfläche und des Zustands lesen.
+    pub fn arrangement(&self) -> &Arrangement {
+        &self.arr
+    }
+    pub fn pianoroll(&self) -> &Pianoroll {
+        &self.roll
+    }
+    pub fn projekt(&self) -> &Projekt {
+        &self.sitzung.projekt
+    }
+    pub fn sitzung(&self) -> &Sitzung {
+        &self.sitzung
+    }
+    pub fn engine(&self) -> Option<&Engine> {
+        self.engine.as_ref()
+    }
+    pub fn status(&self) -> &Status {
+        &self.status
+    }
+    pub fn auswahl(&self) -> &Auswahl {
+        &self.auswahl
+    }
+    /// Audiodateien importieren wie nach dem Dateidialog (ganz am Ende, neue Spur).
+    pub fn importieren(&self, pfade: Vec<PathBuf>) {
+        let _ = self.dialog_tx.send(Dialog::Audio { pfade, spur: None, position: 0.0 });
+    }
+
+    /// Wie [`App::neu`], ohne eframe: `display` nur für Drag & Drop unter Wayland.
+    pub fn aufbauen(ctx: &egui::Context, display: Option<raw_window_handle::RawDisplayHandle>, start: Start) -> App {
+        theme::einrichten(ctx);
         let zuletzt = crate::sitzung::zuletzt();
         let mut meldungen = Vec::new();
         let mut demo = false;
@@ -146,6 +183,11 @@ impl App {
             Start::Normal => 0,
             Start::Demo(_) => 1,
             Start::Gross(..) => 2,
+            Start::Vorfuehrung { .. } => 3,
+        };
+        let mitschnitt = match &start {
+            Start::Vorfuehrung { mitschnitt, .. } => Some(mitschnitt.clone()),
+            _ => None,
         };
         let vorschau = match &start {
             Start::Demo(v) => v.clone(),
@@ -165,6 +207,11 @@ impl App {
                 let mut si = crate::demo::sitzung(&demo_ordner()).expect("Demo");
                 si.projekt = crate::demo::vervielfachen(&si.projekt, n, c);
                 si
+            }
+            Start::Vorfuehrung { ordner, .. } => {
+                let mut s = Sitzung::neu(&ordner, "Vorführung").expect("Vorführung: Projekt anlegen");
+                s.projekt.tempo = 100.0;
+                s
             }
             Start::Normal => {
                 // letzte Sitzung; ist sie gesperrt oder kaputt, sagen wir es und legen neu an
@@ -187,22 +234,28 @@ impl App {
             }
         };
         // Demo: Ohren schützen – nicht verbinden, leise
-        let konfig = if demo { Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() } } else { Konfig::default() };
+        let konfig = if demo {
+            Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() }
+        } else if mitschnitt.is_some() {
+            Konfig { verbinden: false, mitschnitt: mitschnitt.clone(), ..Konfig::default() }
+        } else {
+            Konfig::default()
+        };
         // Demo und Vorschauen nie hörbar: ohne Audio-Gerät. Sonst JACK; geht das nicht,
         // läuft das Programm ohne Ton weiter (und meldet es).
-        let (engine, engine_fehler) = if demo {
+        let (engine, engine_fehler) = if demo || mitschnitt.is_some() {
             (Some(Engine::ohne_audio(konfig.clone(), sitzung.sample_quelle())), None)
         } else {
             match Engine::starten(konfig.clone(), sitzung.sample_quelle()) {
                 Ok(e) => (Some(e), None),
-                Err(e) => (Some(Engine::ohne_audio(konfig.clone(), sitzung.sample_quelle())), Some(e)),
+                Err(e) => (Some(Engine::ohne_audio_bis_jack(konfig.clone(), sitzung.sample_quelle())), Some(e)),
             }
         };
         // Drag & Drop unter Wayland
-        use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
-        let dnd_rx = match cc.display_handle().map(|h| h.as_raw()) {
+        use raw_window_handle::RawDisplayHandle;
+        let dnd_rx = match display {
             // SAFETY: der wl_display gehört eframe/winit und lebt so lange wie das Fenster
-            Ok(RawDisplayHandle::Wayland(w)) => match unsafe { crate::dnd::starten(w.display.as_ptr(), cc.egui_ctx.clone()) } {
+            Some(RawDisplayHandle::Wayland(w)) => match unsafe { crate::dnd::starten(w.display.as_ptr(), ctx.clone()) } {
                 Ok(rx) => Some(rx),
                 Err(e) => {
                     eprintln!("osynth: Drag & Drop nicht verfügbar: {e}");
@@ -499,7 +552,7 @@ impl App {
             Err(e) => {
                 self.engine_fehler = Some(e.clone());
                 if self.engine.is_none() {
-                    self.engine = Some(Engine::ohne_audio(self.konfig.clone(), self.sitzung.sample_quelle()));
+                    self.engine = Some(Engine::ohne_audio_bis_jack(self.konfig.clone(), self.sitzung.sample_quelle()));
                 }
                 self.melden(format!("Audio-Engine startet nicht, weiter ohne Ton: {e}"), true);
             }
@@ -1039,6 +1092,15 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let cpu = frame.info().cpu_usage;
+        self.zeichnen(ui, cpu);
+    }
+}
+
+impl App {
+    /// Ein Bild der ganzen Oberfläche. Ohne `eframe::Frame`, damit es auch ohne Fenster läuft
+    /// (Vorführung, Tests). `eframe_cpu` nur für die Leistungsmessung (`OSYNTH_FPS`).
+    pub fn zeichnen(&mut self, ui: &mut egui::Ui, eframe_cpu: Option<f32>) {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         let mut aktionen = Vec::new();
@@ -1198,7 +1260,7 @@ impl eframe::App for App {
                     bilder,
                     seit.elapsed().as_secs_f32(),
                     *summe / *bilder as f32 * 1000.0,
-                    frame.info().cpu_usage.unwrap_or(0.0) * 1000.0
+                    eframe_cpu.unwrap_or(0.0) * 1000.0
                 );
                 *seit = Instant::now();
                 *bilder = 0;

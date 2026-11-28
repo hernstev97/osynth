@@ -393,6 +393,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         }
         let plus = Rect::from_min_size(pos2(x, inhalt.top()), vec2(34.0, inhalt.height()));
         let plus_resp = ui.interact(plus, Id::unique(("geraete-plus", k.pegel_id())), Sense::click());
+        plus_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Gerät hinzufügen"));
         let p = ui.painter();
         p.rect_filled(plus, 4.0, if plus_resp.hovered() { theme::CTL } else { theme::HEAD });
         widgets::icon(p, Rect::from_center_size(plus.center(), vec2(16.0, 16.0)), widgets::Icon::Plus, theme::T_2);

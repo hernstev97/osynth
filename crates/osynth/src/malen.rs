@@ -486,6 +486,10 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
     for (i, (s, b)) in segmente.iter().zip(&breiten).enumerate() {
         let sr = px_rect(Rect::from_min_size(pos2(x, rect.min.y), vec2(*b, h)), ppp);
         let mut resp = ui.interact(sr, id.with(i), if s.aus { Sense::hover() } else { Sense::click() });
+        // Name für die Bedienungshilfe (und Tests/Vorführung): Text, sonst Tooltip
+        if let Some(name) = s.text.clone().or_else(|| s.tipp.clone()) {
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !s.aus, name.clone()));
+        }
         let ecken = CornerRadius {
             nw: if i == 0 { r } else { 0 },
             sw: if i == 0 { r } else { 0 },
@@ -568,6 +572,7 @@ pub const HAKEN: &str = "\u{2713}";
 pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Response {
     let b = ui.available_width().max(220.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(b, 26.0), if aktiv { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, aktiv, text));
     let p = ui.painter();
     if resp.hovered() && aktiv {
         p.rect_filled(rect, CornerRadius::same(4), theme::CTL_HI);
@@ -597,6 +602,7 @@ pub fn knopf(ui: &mut Ui, text: &str, hervorgehoben: bool) -> Response {
     let font = theme::schrift_medium(13.0);
     let b = textbreite(ui.painter(), text, font.clone()) + 24.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(b, 28.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let (bg, fg) = if hervorgehoben { (theme::AMBER, theme::AMBER_TEXT) } else { (theme::CTL, theme::T) };
     let bg = if resp.hovered() { schattieren(bg, 0.08) } else { bg };
     ui.painter().rect_filled(rect, CornerRadius::same(theme::CTL_RADIUS as u8), bg);

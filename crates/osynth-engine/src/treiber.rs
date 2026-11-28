@@ -140,7 +140,10 @@ pub(crate) fn jack_starten(
 
 /// Ohne Audio-Gerät: der Kern läuft in Echtzeit-Tempo weiter, der Ton geht verloren.
 /// So laufen Transport, Pegel und Plugins auch ohne JACK.
-pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>) -> std::thread::JoinHandle<Kern> {
+/// Ohne Audio-Gerät: Kern im Echtzeittakt rechnen, Ausgang verwerfen oder (`mitschnitt`)
+/// über einen Schreib-Thread als WAV ablegen. Kein Audio-Thread im Sinne von JACK: hier darf
+/// reserviert werden, der Kern selbst bleibt unverändert.
+pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>, mitschnitt: Option<std::path::PathBuf>) -> std::thread::JoinHandle<Kern> {
     std::thread::Builder::new()
         .name("osynth-leerlauf".into())
         .spawn(move || {
@@ -149,8 +152,23 @@ pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>) -> std::t
             let mut r = vec![0f32; n];
             let dauer = Duration::from_secs_f64(n as f64 / sr as f64);
             let mut naechst = Instant::now();
+            let mut schreiber = mitschnitt.and_then(|p| match mitschnitt_starten(&p, sr) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("osynth: Mitschnitt {}: {e}", p.display());
+                    None
+                }
+            });
             while !halt.load(Ordering::Relaxed) {
                 kern.prozess(n, &[], &[], &mut l, &mut r);
+                if let Some((tx, _)) = &schreiber {
+                    let mut v = Vec::with_capacity(2 * n);
+                    for i in 0..n {
+                        v.push(l[i]);
+                        v.push(r[i]);
+                    }
+                    let _ = tx.send(v);
+                }
                 naechst += dauer;
                 let jetzt = Instant::now();
                 if naechst > jetzt {
@@ -159,9 +177,33 @@ pub(crate) fn leerlauf(mut kern: Kern, sr: u32, halt: Arc<AtomicBool>) -> std::t
                     naechst = jetzt;
                 }
             }
+            if let Some((tx, t)) = schreiber.take() {
+                drop(tx);
+                let _ = t.join();
+            }
             kern
         })
         .expect("Thread")
+}
+
+type Mitschnitt = (std::sync::mpsc::Sender<Vec<f32>>, std::thread::JoinHandle<()>);
+
+fn mitschnitt_starten(pfad: &std::path::Path, sr: u32) -> Result<Mitschnitt, String> {
+    let spec = hound::WavSpec { channels: 2, sample_rate: sr, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut w = hound::WavWriter::create(pfad, spec).map_err(|e| e.to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+    let t = std::thread::Builder::new()
+        .name("osynth-mitschnitt".into())
+        .spawn(move || {
+            for block in rx {
+                for x in block {
+                    let _ = w.write_sample(x);
+                }
+            }
+            let _ = w.finalize();
+        })
+        .map_err(|e| e.to_string())?;
+    Ok((tx, t))
 }
 
 /// Latenz des Audio-Geräts aus JACK: (Audio-Eingang, Ausgang, MIDI-Eingang), Samples.

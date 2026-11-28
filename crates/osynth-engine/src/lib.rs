@@ -113,6 +113,9 @@ pub struct Konfig {
     /// Ohne JACK (oder nach Verlust): alle so viele Sekunden neu verbinden. `None` = nur von Hand
     /// über [`Engine::neu_verbinden`].
     pub neu_verbinden_s: Option<f64>,
+    /// Nur ohne Audio-Gerät ([`Engine::ohne_audio`]): den Master-Ausgang in Echtzeit als WAV
+    /// (32 Bit float, Stereo) mitschreiben, z. B. für Vorführvideos. Datei ab Start der Engine.
+    pub mitschnitt: Option<PathBuf>,
 }
 
 impl Default for Konfig {
@@ -134,6 +137,7 @@ impl Default for Konfig {
             aufnahme_korrektur_samples: 0,
             auto_mithoeren: true,
             neu_verbinden_s: Some(3.0),
+            mitschnitt: None,
         }
     }
 }
@@ -295,9 +299,9 @@ struct Leerlauf {
 }
 
 impl Leerlauf {
-    fn starten(kern: kern::Kern, sr: u32) -> Leerlauf {
+    fn starten(kern: kern::Kern, sr: u32, mitschnitt: Option<PathBuf>) -> Leerlauf {
         let halt = Arc::new(AtomicBool::new(false));
-        Leerlauf { thread: treiber::leerlauf(kern, sr, halt.clone()), halt }
+        Leerlauf { thread: treiber::leerlauf(kern, sr, halt.clone(), mitschnitt), halt }
     }
 
     fn anhalten(self) {
@@ -341,7 +345,7 @@ impl Geteilt {
                 if leer.is_none() {
                     let (neu, kern) = steuerung::paar(48000, optionen(&self.konfig));
                     self.ersetzen(neu);
-                    *leer = Some(Leerlauf::starten(kern, 48000));
+                    *leer = Some(Leerlauf::starten(kern, 48000, None));
                 }
                 Err(e)
             }
@@ -390,11 +394,25 @@ impl Engine {
     }
 
     /// Engine ohne Audio-Gerät (48 kHz): Transport, Pegel und Plugins laufen in Echtzeit weiter,
-    /// der Ton geht nirgends hin. `Status::verbunden` ist `false`. Mit `Konfig::neu_verbinden_s`
-    /// versucht sie regelmäßig, JACK zu erreichen; sonst [`Engine::neu_verbinden`].
-    pub fn ohne_audio(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Engine {
+    /// der Ton geht nirgends hin (außer in `Konfig::mitschnitt`). `Status::verbunden` ist `false`.
+    /// Verbindet sich **nie von selbst** mit JACK (Demo, Tests, Vorführung bleiben stumm),
+    /// `Konfig::neu_verbinden_s` wird hier ignoriert. Für „ohne Ton weiter, bis JACK kommt“
+    /// gibt es [`Engine::ohne_audio_bis_jack`].
+    pub fn ohne_audio(mut konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Engine {
+        konfig.neu_verbinden_s = None;
+        Engine::leerlauf_engine(konfig, samples)
+    }
+
+    /// Wie [`Engine::ohne_audio`], versucht aber alle `Konfig::neu_verbinden_s` Sekunden, JACK
+    /// zu erreichen (Fallback des Programms, wenn PipeWire beim Start fehlt).
+    pub fn ohne_audio_bis_jack(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Engine {
+        Engine::leerlauf_engine(konfig, samples)
+    }
+
+    fn leerlauf_engine(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Engine {
         let (st, kern) = steuerung::paar(48000, optionen(&konfig));
-        Engine::zusammensetzen(st, samples, None, Some(Leerlauf::starten(kern, 48000)), konfig)
+        let mitschnitt = konfig.mitschnitt.clone();
+        Engine::zusammensetzen(st, samples, None, Some(Leerlauf::starten(kern, 48000, mitschnitt)), konfig)
     }
 
     /// Mit JACK (neu) verbinden, z. B. wenn der Server später kommt, weg war oder die

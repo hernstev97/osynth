@@ -583,7 +583,9 @@ fn kanalzug(
     let fz_unten = rect.bottom() - name_h - 5.0 - ms_h - 5.0;
     if fz_unten > y + 40.0 {
         let fz = Rect::from_x_y_ranges(l..=rr, y..=fz_unten);
-        widgets::fader_zone(ui, fz, id.with("fader"), &mut kanal.lautstaerke_db, ausgewaehlt, &pegel);
+        let fr = widgets::fader_zone(ui, fz, id.with("fader"), &mut kanal.lautstaerke_db, ausgewaehlt, &pegel);
+        let (db, titel) = (kanal.lautstaerke_db, format!("Fader {name}"));
+        fr.widget_info(|| egui::WidgetInfo::slider(true, db, titel.clone()));
     }
 
     // --- M / S (Audiospuren: M / S / I)
