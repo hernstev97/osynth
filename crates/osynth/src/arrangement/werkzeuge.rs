@@ -662,7 +662,7 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
                     }
                 }
                 noten.sort_by(|x, y| x.start.total_cmp(&y.start).then(x.tonhoehe.cmp(&y.tonhoehe)));
-                Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten, ..Default::default() }), schleife: None }
+                Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten, regler: crate::reglerspur::kleben(&gruppe, a) }), schleife: None }
             }
             ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, p.tempo) {
                 Some(mut c) => {

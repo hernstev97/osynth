@@ -141,6 +141,27 @@ pub struct App {
 /// Unterordner im Projekt, in den die Engine aufnimmt.
 pub const AUFNAHMEN: &str = "Aufnahmen";
 
+/// Aufgenommene Noten und Regler (CC, Pitchbend, Aftertouch; OSY-24) als neuen MIDI-Clip auf
+/// die Spur legen. Länge auf ganze Takte ab dem Taktanfang der ersten Note (Logic); auch eine
+/// Aufnahme nur mit Reglern ergibt einen Clip. `lauf` = Clips derselben Aufnahme (Cycle).
+pub fn midi_aufnahme_uebernehmen(p: &mut Projekt, spur_id: &str, noten: Vec<osynth_modell::Note>, regler: Vec<osynth_modell::ReglerSpur>, position: f64, lauf: &mut Vec<String>) {
+    let takt = p.taktart.schlaege_pro_takt();
+    let Some(s) = p.spur_mut(spur_id) else { return };
+    let ende = noten.iter().map(|n| n.start + n.laenge).chain(regler.iter().flat_map(|r| r.punkte.iter().map(|p| p.zeit))).fold(0.0, f64::max);
+    let clip = osynth_modell::Clip {
+        id: osynth_modell::neue_id("clip"),
+        name: b::aufnahme_name(s),
+        position,
+        laenge: ((position + ende) / takt).ceil().max((position / takt).floor() + 1.0) * takt - position,
+        farbe: None,
+        stumm: false,
+        inhalt: ClipInhalt::Midi(MidiClip { noten, regler }),
+        schleife: None,
+    };
+    let id = b::aufnahme_einhaengen(s, clip, lauf);
+    lauf.push(id);
+}
+
 /// Aufgenommene Datei ins Projekt übernehmen (die Sitzung kopiert sie nach Inhalt), Clip
 /// „<Spur>“, weitere „<Spur> (01)“ … an `position`; ältere Durchgänge derselben Aufnahme (`lauf`) darunter
 /// werden stumm. Liegt die Rohdatei im Aufnahmeordner des Projekts, wird sie danach
@@ -548,23 +569,7 @@ impl App {
             match ev {
                 Ereignis::AudioAufgenommen { spur_id, datei, position } => self.audio_aufnahme_uebernehmen(&spur_id, &datei, position),
                 Ereignis::MidiAufgenommen { spur_id, noten, regler, position } => {
-                    let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
-                    if let Some(s) = self.sitzung.projekt.spur_mut(&spur_id) {
-                        // Länge auf ganze Takte ab dem Taktanfang der ersten Note (Logic)
-                        let ende = noten.iter().map(|n| n.start + n.laenge).chain(regler.iter().flat_map(|r| r.punkte.iter().map(|p| p.zeit))).fold(0.0, f64::max);
-                        let clip = osynth_modell::Clip {
-                            id: osynth_modell::neue_id("clip"),
-                            name: b::aufnahme_name(s),
-                            position,
-                            laenge: ((position + ende) / takt).ceil().max((position / takt).floor() + 1.0) * takt - position,
-                            farbe: None,
-                            stumm: false,
-                            inhalt: ClipInhalt::Midi(MidiClip { noten, regler }),
-                            schleife: None,
-                        };
-                        let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);
-                        self.aufnahme_lauf.push(id);
-                    }
+                    midi_aufnahme_uebernehmen(&mut self.sitzung.projekt, &spur_id, noten, regler, position, &mut self.aufnahme_lauf);
                 }
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
                     let p = &mut self.sitzung.projekt;

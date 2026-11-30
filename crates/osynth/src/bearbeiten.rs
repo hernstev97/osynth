@@ -100,6 +100,7 @@ pub fn anfang_setzen(c: &mut Clip, anfang: f64, tempo: f64) {
             for n in &mut m.noten {
                 n.start -= d;
             }
+            crate::reglerspur::verschieben(m, d);
         }
     }
     c.position = anfang;
@@ -157,6 +158,8 @@ pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
                     rm.noten.push(n);
                 }
             }
+            // Regler (OSY-24): beide Teile klingen wie vorher
+            crate::reglerspur::teilen(lm, rm, d);
         }
         _ => {}
     }
