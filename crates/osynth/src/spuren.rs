@@ -197,8 +197,15 @@ pub fn spur_mit_plugin(p: &mut Projekt, info: &PluginInfo) -> usize {
 pub fn ablageflaeche(pa: &Painter, r: Rect, text: &str) {
     let ppp = pa.pixels_per_point();
     let r = crate::malen::px_rect(r, ppp);
-    pa.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(0xef, 0xb0, 0x3a, 18));
+    pa.rect_filled(r, 0.0, ABLAGE_TOENUNG);
     einfuegelinie(pa, r.min.x, r.max.x, r.min.y);
+    ablage_text(pa, r, text);
+}
+
+/// Getönte Fläche der Ablage (Bernstein, sehr zurückhaltend)
+const ABLAGE_TOENUNG: Color32 = Color32::from_rgba_premultiplied(0x11, 0x0c, 0x04, 18);
+
+fn ablage_text(pa: &Painter, r: Rect, text: &str) {
     if r.height() > 14.0 {
         pa.with_clip_rect(r.intersect(pa.clip_rect())).text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift_medium(12.0), theme::AMBER);
     }
@@ -232,7 +239,13 @@ pub fn mixer_ablage(ui: &egui::Ui, leer: Rect, linie_x: f32, spuren: Rect, p: &m
         return false;
     }
     let pa = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("osynth-mixer-ablage")));
-    ablageflaeche(&pa, leer, &neue_spur_text(&info));
+    // deckend über den Feldern daneben (Lautheit, Ausgangsschutz), Rahmen statt Linie oben:
+    // wo der Kanal erscheint, zeigt die senkrechte Linie
+    let r = crate::malen::px_rect(leer.shrink(6.0), pa.pixels_per_point());
+    pa.rect_filled(leer, 0.0, theme::PANEL);
+    pa.rect_filled(r, 0.0, ABLAGE_TOENUNG);
+    pa.rect_stroke(r, 0.0, egui::Stroke::new(2.0, theme::AMBER), egui::StrokeKind::Inside);
+    ablage_text(&pa, r, &neue_spur_text(&info));
     einfuegelinie_senkrecht(&pa, linie_x, spuren.min.y, spuren.max.y);
     if losgelassen(ctx) {
         egui::DragAndDrop::clear_payload(ctx);

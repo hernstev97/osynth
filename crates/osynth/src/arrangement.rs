@@ -1269,8 +1269,18 @@ impl Arrangement {
             Some(i) => {
                 let zr = self.kopf_lage(i).unwrap_or(Rect::NOTHING);
                 let zr = malen::px_rect(Rect::from_min_max(zr.min, pos2(self.spuren_rect.max.x, zr.max.y - 1.0)), ppp);
-                pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
-                if matches!(gut, Ziehgut::Sample(_)) {
+                // passt es nicht (Instrument auf Audiospur, Sample auf MIDI-Spur): grauer Rahmen
+                let passt = match &gut {
+                    Ziehgut::Plugin(info) => !info.instrument || p.spuren[i].art == SpurArt::Midi,
+                    Ziehgut::Sample(_) => p.spuren[i].art == SpurArt::Audio,
+                };
+                if !passt {
+                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
+                    ctx.set_cursor_icon(CursorIcon::NotAllowed);
+                } else {
+                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+                }
+                if passt && matches!(gut, Ziehgut::Sample(_)) {
                     let x = self.x_von(schlag);
                     if x >= self.spuren_rect.min.x {
                         malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);

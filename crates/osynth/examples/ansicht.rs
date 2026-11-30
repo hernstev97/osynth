@@ -51,7 +51,8 @@ fn main() {
     match szene.as_str() {
         "ablage-spur" => {
             // Serum 2 aus der Leiste über den Kopf der zweiten MIDI-Spur ziehen (nicht loslassen)
-            let r = hh.state().arrangement().kopf_lage(3).unwrap();
+            let i = hh.state().projekt().spuren.iter().enumerate().filter(|(_, s)| s.art == osynth_modell::SpurArt::Midi).nth(1).unwrap().0;
+            let r = hh.state().arrangement().kopf_lage(i).unwrap();
             ziehgut_halten(&mut hh, serum(), egui::pos2(r.min.x + 170.0, r.center().y));
         }
         "ablage-neu" => {
