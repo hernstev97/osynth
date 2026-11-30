@@ -1,14 +1,14 @@
 # OSYNTH Automation und Step-Sequencer: Zwischenstand
 
-Stand 1.12.2026, 2:30. Für Steven.
+Stand 1.12.2026, 3:30. Für Steven.
 
 ## Kurz
 
-Beide Meilensteine sind gestartet. Fünf Pakete bauen parallel auf eigenen Branches. **Auf main sind bisher drei:** der Step-Sequencer (OSY-26, zum Testen), CC, Pitchbend und Sustain (OSY-24, zum Testen) und der Drummer-Kern (Stile, Erzeuger und Werks-Klänge ohne Oberfläche, in der App noch nicht zu sehen oder zu hören). Die Drummer-Oberfläche ist gestartet.
+Beide Meilensteine sind gestartet. Fünf Pakete bauen parallel auf eigenen Branches. **Auf main sind bisher vier:** Automation (OSY-21, zum Testen), der Step-Sequencer (OSY-26, zum Testen), CC, Pitchbend und Sustain (OSY-24, zum Testen) und der Drummer-Kern (Stile, Erzeuger und Werks-Klänge ohne Oberfläche, in der App noch nicht zu sehen oder zu hören). Die Drummer-Oberfläche ist gestartet.
 
 | Paket | Issues | Branch | Stand |
 |---|---|---|---|
-| Automation | OSY-21 | `feat/osy-21-automation` | in Arbeit |
+| Automation | OSY-21 | `feat/osy-21-automation` | **auf main** (`6640760`), zum Testen |
 | Tempo und Varispeed | OSY-23, danach OSY-22 | `feat/osy-23-tempo` | in Arbeit |
 | CC, Pitchbend, Sustain | OSY-24 | `feat/osy-24-midi-cc` | **auf main** (`bdeca12`), zum Testen |
 | Step-Sequencer | OSY-26 | `feat/osy-26-steps` | **auf main** (`8663451`), zum Testen |
@@ -31,6 +31,17 @@ Du hast bei allen vier Fragen den Vorschlag gewählt. Die Entwürfe liegen unter
 ## Für Steven morgen früh
 
 Du hast gesagt: Rückfragen in der Nacht mit dem empfohlenen Weg lösen und dir morgens die Alternative zeigen. Hier sammle ich jede solche Stelle mit der Alternative als Bild oder kurzer Beschreibung. Gebaut ist immer der empfohlene Weg.
+
+### Automation (OSY-21)
+
+Bilder der gebauten Fassung: `docs/bilder/automation-steps/automation/` (`automation`, `automation-parameter`, `automation-modus`, `automation-mixer`, je DP-2 und HDMI-A-1).
+
+1. **Wo „+ Parameter“ steht.** Gebaut wie im Entwurf: unter Spuren, die schon eine Unterspur haben, dazu unter der ausgewählten Spur. Nachteil: Wechselst du die Auswahl, springt das Arrangement um eine Zeile. Alternative mit Bild: „+ Parameter“ unter jeder Spur, `docs/bilder/automation-steps/automation/automation-plus-alternative-DP-2.png` und `-HDMI-A-1.png` gegen `automation-DP-2.png`. Dann springt nichts, aber acht Spuren haben acht Zeilen mehr. Umstellen ist eine Konstante.
+2. **Automation mit Clips bewegen.** Gebaut: „Nie“, verschobene Clips lassen die Kurven stehen. Alternative: „Immer“, die Punkte unter dem Clip wandern mit. Das ist fertig gebaut und getestet, eine Konstante schaltet um. Logic bietet Nie, Immer oder Fragen als Einstellung; welche davon Logics Vorgabe ist, konnte ich nicht nachschlagen. Vorschlag für später: als Einstellung unter Allgemein.
+3. **Parameter einer Unterspur wechseln.** Gebaut: Wählst du im Kopf einer Unterspur mit Punkten einen anderen Parameter, behält sie die Punkte und steuert danach den neuen Parameter. Alternative: Die Wahl ist gesperrt, sobald Punkte da sind; einen weiteren Parameter legst du mit „+ Parameter“ an.
+4. **Touch und die Stumm-Taste.** Gebaut: Ein Klick hat keine Dauer, deshalb schreibt Stumm in Touch bis Stop weiter (wie Latch). Alternative: nur einen Punkt setzen.
+5. **Nach Write.** Gebaut: Der Kanal wechselt nach dem Durchgang auf Touch (Logics Vorgabe). Alternative: Write bleibt stehen, mit der Gefahr, beim nächsten Play alles zu überschreiben.
+6. **Rückkehr nach Touch.** Gebaut: Beim Loslassen springt der Wert sofort auf die Kurve zurück. Alternative: eine feste Rampe von 200 ms (Logic nennt das „Ramp Time“).
 
 ### Step-Sequencer (OSY-26)
 
@@ -67,6 +78,34 @@ Immer beide bauen. Auf main ist bis jetzt der Stand von „Arbeitsfluss“.
 ## Testliste für Steven
 
 **Leise anfangen:** Kopfhörer ab oder Systemlautstärke runter. Der Kopfhörer-Modus ist an.
+
+### Automation (OSY-21)
+
+1. **Unterspur anlegen:** Eine MIDI-Spur mit Serum 2 und einem Clip über vier Takte mit ein paar Noten. A drücken (oder „A Automation“ in der Leiste). Unter der Spur steht „+ Parameter“: anklicken, „Lautstärke“ wählen.
+2. **Punkte:**
+   - In die Unterspur klicken: Ein Punkt sitzt auf dem Raster. Zwei weitere setzen.
+   - Einen Punkt ziehen: Die kleine Marke zeigt den Wert in dB. Mit Alt+Umschalt geht es ohne Raster.
+   - Mit dem Gummiband zwei Punkte wählen und gemeinsam ziehen.
+   - Doppelklick löscht einen Punkt, Entf die Auswahl, Strg+Z holt alles zurück.
+3. **Hören:** Eine Fahrt von 0 dB nach unten zeichnen und leise abspielen. Der Fader im Spurkopf und im Mixer fährt mit, es wird leiser, ohne Stufen oder Knacken.
+4. **Werkzeuge:** Über den Spuren T drücken.
+   - W (Automation-Kurve): eine Strecke nach oben ziehen, sie wölbt sich.
+   - U (Automation-Auswahl): einen Zeitbereich aufziehen und die Punkte darin verschieben.
+   - P (Stift): eine Linie frei zeichnen.
+5. **Plugin-Parameter:** „+ Parameter“, im Suchfeld „vol“ tippen und „Main Vol“ wählen (oder einen Filter-Parameter). Eine Rampe zeichnen und abspielen: Serum wird lauter bzw. leiser, im Fenster von Serum bewegt sich der Regler.
+6. **Touch:**
+   - Im Spurkopf rechts „Read“ anklicken und „Touch“ wählen.
+   - Abspielen, den Fader ziehen, ein paar Sekunden halten, loslassen: Er springt zurück. Stop.
+   - In der Unterspur steht die Fahrt mit wenigen Punkten. Noch einmal abspielen: Der Fader fährt sie nach.
+   - Strg+Z nimmt die ganze Aufzeichnung zurück.
+7. **Regler im Plugin-Fenster (bitte besonders ansehen, mit einem echten Fenster ist das nicht geprüft):** Modus Touch, abspielen, in Serum einen Regler drehen. Unter der Spur erscheint die Unterspur für diesen Parameter.
+8. **Latch und Write:**
+   - Latch: Fader bewegen und loslassen, der Wert bleibt bis Stop geschrieben.
+   - Write: abspielen, ohne etwas anzufassen. Die Kurve hinter dem Start wird flach, nach Stop steht der Modus auf Touch.
+9. **Latenz:** Hinter Serum Spectral Shift einfügen (meldet 7200 Samples Latenz). In einer Unterspur „Stumm“ genau auf einen Taktanfang einen Punkt oben setzen: Der Ton endet auf dem Schlag, nicht früher oder später.
+10. **Neustart und Export:** Strg+S, OSYNTH schließen, neu starten, A drücken: Die Kurven stehen wie vorher. Strg+B und anhören: Es klingt wie die Wiedergabe.
+11. **Versionen:** Im Versionsmenü steht „Automation Lautstärke auf ‚…‘ neu (… Punkte)“.
+12. **Mixer:** X öffnen. Unter „Ausgang“ steht das Modusfeld. Den Master auf Touch stellen, abspielen, den Master-Fader ziehen. Danach im Modusfeld des Masters „1 Kurve löschen“.
 
 ### Step-Sequencer (OSY-26)
 
@@ -130,6 +169,17 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 
 ## Belege
 
+- **Alles zusammen auf main nach OSY-21** (`6640760`): derselbe Befehl wie unten grün, 600 Tests in 78 Testprogrammen, 3 übersprungen. X11-Prüfung leer. Beim Zusammenführen gab es 16 Konflikte in zehn Dateien (Engine-Meldungen, Kern, Test-Plugin); Drum-Kit und Automation liegen jetzt nebeneinander am Kanal. Ein Bild mit beiden zusammen habe ich angesehen: Spurkopf mit „Drum-Kit“ und Modusfeld fluchten.
+- **Automation (OSY-21):**
+  - Pegelverlauf nachgemessen: größte Abweichung von der gezeichneten Kurve unter 1e−4.
+  - Latenzausgleich: Mit 1000 Samples Latenz in der Kette wirkt die Kurve am Fader an der richtigen Stelle; ein Plugin-Parameter hinter einem Plugin mit 64 Samples Latenz trifft auf das Sample genau. Klemmt man den Ausgleich ab, scheitern genau diese beiden Tests.
+  - Echtes VST3 (Dragonfly Hall, „Dry Level“ per Kurve): kein messbarer Unterschied zu den Vergleichsläufen mit festem Wert.
+  - Wiedergabe gegen WAV-Export: Abweichung unter 1e−6. Nach Sichern, Schließen und Neu-Öffnen ist der Export Sample für Sample gleich.
+  - 1200 Blöcke ohne Speicherreservierung im Audio-Thread.
+  - 6 Bedientests durch die echte App (Taste A, Punkt setzen und ziehen, Modus, Werkzeuge, Read am Fader, Touch-Aufzeichnung mit gezogenem Fader bei laufender Wiedergabe), dazu Aufzeichnung aus dem Plugin-Fenster mit dem eigenen Test-Plugin. Dieser Test fand einen echten Fehler (der letzte Wert einer Geste fehlte), der behoben ist.
+  - **Nicht geprüft:** Regler in einem echten Plugin-Fenster (nur das eigene CLAP-Test-Plugin; der VST3-Weg für Gesten ist gebaut, aber ungetestet). Makroregler, Pan, Send-Regler und M haben keinen eigenen Bedientest, Latch und Write nur Unit-Tests. Rechenzeit nicht gemessen.
+  - **Fehlt noch:** Busse und Master haben keine Unterspur (ihre Automation entsteht durch Aufzeichnen im Mixer und lässt sich dort nur löschen). Zeitpunkte aus dem Plugin-Fenster streuen um 10 bis 25 ms. Beim Duplizieren einer Spur fallen Kurven für Sends und Plugin-Parameter in der Kopie weg.
+  - Bilder: `docs/bilder/automation-steps/automation/`. Bericht: `docs/automation-steps-bericht-automation.md`.
 - **Alles zusammen auf main nach OSY-26** (`8663451`): derselbe Befehl wie unten grün, 558 Tests in 74 Testprogrammen, 2 übersprungen. X11-Prüfung leer. Beim Zusammenführen mit OSY-24 gab es vier kleine Konflikte (Modul-Listen, Versionsvergleich); die Pianoroll behandelt Muster-Clips jetzt wie Audioclips (keine Regler).
 - **Step-Sequencer (OSY-26):**
   - Steps liegen auf dem berechneten Sample bei 120, 133 und 87,5 BPM und vier Blockgrößen; Swing 50 % ergibt den berechneten Versatz von 1000 Samples.
@@ -155,6 +205,15 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 ## Offene Fragen an Steven
 
 Gebaut habe ich jeweils den Vorschlag. Die Punkte mit einer echten Alternative stehen oben unter „Für Steven morgen früh“. Sag Bescheid, wo du es anders willst.
+
+**Automation**
+
+1. **Busse und Master im Arrangement:** Sie haben keine Unterspur, weil sie im Arrangement keine Zeile haben. Logic zeigt sie auf Wunsch als Spuren („Spur für Kanalzug erzeugen“). Vorschlag: so wie Logic, als eigenes Issue.
+2. **Fader anfassen bei Read:** Der Fader übernimmt beim Anfassen den Stand der Kurve, nach dem Loslassen gilt wieder die Kurve (Logic). Ableton schaltet die Automation stattdessen ab, bis man sie wieder einschaltet. Vorschlag: so lassen.
+3. **Ausdünnen beim Aufzeichnen:** Toleranz 1,2 % des Reglerwegs (am Fader um 0 dB rund 0,5 dB), bei Plugin-Parametern 3 %. Vorschlag: so lassen, bis es beim Mischen stört.
+4. **Standard-Modus:** Jeder Kanal steht auf Read wie in Logic.
+5. **Unterspuren merken:** Ob A an ist, wird nicht gespeichert; nach einem Neustart sind die Unterspuren ausgeblendet. Vorschlag: zusammen mit Raster und Mitlaufen im Projekt speichern (Frage 16 aus dem Arbeitsfluss).
+6. **Rechte Maustaste in Unterspuren** öffnet immer das Menü der Kurve, auch wenn sie in den Einstellungen als Werkzeug belegt ist. Vorschlag: so lassen.
 
 **Step-Sequencer**
 
