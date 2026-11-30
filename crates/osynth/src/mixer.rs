@@ -359,6 +359,8 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         });
     }
 
+    // OSY-2: hier erscheint ein neuer Kanal (hinter der letzten Spur)
+    let mut neu_x = scroll_rect.min.x;
     let mut zug_ui = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect));
     egui::ScrollArea::horizontal()
         .id_salt("osynth-mixer-zuege")
@@ -378,6 +380,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 let mithoeren = (spur.art == osynth_modell::SpurArt::Audio).then_some(&mut spur.mithoeren);
                 kanalzug(ui, r, ZugArt::Spur, k, &mut spur.kanal, &mut spur.name, &mut spur.farbe, mithoeren, sel, &umfeld, &mut aktionen);
             }
+            neu_x = x.clamp(sicht.min.x, sicht.max.x);
             for bus in projekt.busse.iter_mut() {
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;
@@ -416,6 +419,9 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         lautheit::lautheit(ui, l, status, engine);
         lautheit::ausgangsschutz(ui, s, status, engine);
     }
+
+    // OSY-2: Plugin im leeren Bereich neben den Kanälen ablegen legt eine Spur an
+    crate::spuren::mixer_ablage(ui, felder_rect, neu_x, scroll_rect, projekt, auswahl);
 
     for a in aktionen {
         match a {
@@ -662,8 +668,8 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
     let p = ui.painter().clone();
 
     // Plugin aus der Liste hierher gezogen?
-    let ablage = resp.dnd_hover_payload::<osynth_plugin_host::PluginInfo>().is_some();
-    if let Some(info) = resp.dnd_release_payload::<osynth_plugin_host::PluginInfo>() {
+    let ablage = crate::spuren::plugin_hover(&resp).is_some();
+    if let Some(info) = crate::spuren::plugin_release(&resp) {
         let ziel = i.min(anzahl);
         geraete::plugin_einfuegen(kanal, &info, Some(ziel));
     }

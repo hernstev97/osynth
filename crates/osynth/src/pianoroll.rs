@@ -15,7 +15,7 @@ use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
 use crate::raster::{Raster, Zeitachse};
 use crate::tasten::Taste;
 use crate::theme;
-use eframe::egui::{self, Align2, Key, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
 use osynth_modell::{ClipInhalt, Note, Projekt, Taktart};
 
@@ -99,9 +99,8 @@ impl QuantWerte {
 }
 
 /// Pianoroll-eigene Kürzel (OSY-7, OSY-3; Entscheidung 27), dieselbe Bedeutung wie im
-/// Arrangement. `tasten.rs` gehört Paket S: Dort kommen die Tasten dazu und rufen
-/// [`Pianoroll::kuerzel`] auf, wenn der Editor den Fokus hat. Bis dahin holt
-/// [`kuerzel_abholen`] sie selbst ab.
+/// Arrangement. Die Tasten stehen in `tasten.rs`; hat der Editor den Fokus, leitet die
+/// Weiche sie über [`Pianoroll::taste`] hierher.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RollKuerzel {
     /// Strg+X: gewählte Noten ausschneiden
@@ -112,39 +111,6 @@ pub enum RollKuerzel {
     ZoomSenkrechtRaus,
     /// Z: auf die gewählten Noten zoomen, ohne Auswahl auf den Clip
     ZoomAufAuswahl,
-}
-
-/// Tabelle der Übergangs-Kürzel: Taste, Strg, Aktion.
-pub const ROLL_KUERZEL: &[(Key, bool, RollKuerzel)] = &[
-    (Key::X, true, RollKuerzel::Ausschneiden),
-    (Key::ArrowDown, true, RollKuerzel::ZoomSenkrechtRein),
-    (Key::ArrowUp, true, RollKuerzel::ZoomSenkrechtRaus),
-    (Key::Z, false, RollKuerzel::ZoomAufAuswahl),
-];
-
-/// Kürzel aus [`ROLL_KUERZEL`] dieses Bildes abholen und aus der Eingabe nehmen (nur
-/// aufrufen, wenn der Editor den Fokus hat). Bei Texteingabe: nichts.
-pub fn kuerzel_abholen(ctx: &egui::Context) -> Vec<RollKuerzel> {
-    if ctx.text_edit_focused() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    ctx.input_mut(|i| {
-        i.events.retain(|e| {
-            let egui::Event::Key { key, pressed, modifiers, .. } = e else { return true };
-            let strg = modifiers.ctrl || modifiers.command;
-            match ROLL_KUERZEL.iter().find(|k| k.0 == *key && k.1 == strg && !modifiers.shift && !modifiers.alt) {
-                Some(k) => {
-                    if *pressed {
-                        out.push(k.2);
-                    }
-                    false
-                }
-                None => true,
-            }
-        });
-    });
-    out
 }
 
 pub struct Pianoroll {
@@ -160,7 +126,7 @@ pub struct Pianoroll {
     pub auswahl: Vec<usize>,
     /// Quantisieren (OSY-14)
     pub quant: QuantWerte,
-    /// Playhead folgen (OSY-3). Den Zustand und den Knopf baut Paket S fürs Arrangement;
+    /// Playhead folgen (OSY-3). Die App setzt es vor jedem Bild aus dem Knopf „Mitlaufen“ im Arrangement;
     /// beim Zusammenführen liest die Pianoroll denselben Zustand.
     pub folgen: bool,
     /// Anschlag-Spur unter den Noten sichtbar (Knopf „Anschlag“, Standard an)
@@ -405,6 +371,18 @@ impl Pianoroll {
 
     /// Tastenkürzel, wenn der Editor den Fokus hat.
     pub fn taste(&mut self, t: Taste, p: &mut Projekt, position: f64) {
+        // Kürzel mit derselben Bedeutung wie im Arrangement (Weiche in `tasten.rs`)
+        let roll = match t {
+            Taste::Ausschneiden => Some(RollKuerzel::Ausschneiden),
+            Taste::ZoomSenkrechtRein => Some(RollKuerzel::ZoomSenkrechtRein),
+            Taste::ZoomSenkrechtRaus => Some(RollKuerzel::ZoomSenkrechtRaus),
+            Taste::ZoomAuswahl => Some(RollKuerzel::ZoomAufAuswahl),
+            _ => None,
+        };
+        if let Some(k) = roll {
+            self.kuerzel(k, p);
+            return;
+        }
         let tk = p.taktart;
         let schritt = self.raster.schritt(tk).unwrap_or(0.25);
         if t == Taste::Quantisieren {

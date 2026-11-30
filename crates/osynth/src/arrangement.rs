@@ -97,12 +97,36 @@ pub struct Arrangement {
     abschnitt_umbenennen: Option<(String, String)>,
     /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
     spuren_rect: Rect,
+    /// Bereich der Spurköpfe (ohne Kopf „8 Spuren +“) im letzten Bild
+    koepfe_rect: Rect,
     /// Senkrechter Zoom (Strg+Umschalt+Mausrad), wirkt auf alle Spuren
     pub v_zoom: f32,
     zeilen: Zeilen,
     aufnahme: Option<(f64, f64)>,
     hoehe_ziehen: Option<(String, f32)>,
+    /// Spur wird am Kopf gezogen (OSY-8): ID der Spur
+    spur_ziehen: Option<String>,
+    /// Playhead beim Abspielen folgen (Logic „Mitlaufen“/Catch, OSY-3). Zustand des
+    /// Fensters, nicht des Projekts.
+    pub mitlaufen: bool,
+    /// Z (OSY-3): Ansicht vor dem Zoomen und die gesetzte Ansicht; noch einmal Z bei
+    /// unveränderter Ansicht kehrt zurück (Logic)
+    zoom_vorher: Option<(Ansicht, Ansicht)>,
 }
+
+/// Sichtbarer Ausschnitt des Arrangements (für Z: zurück zur vorigen Ansicht).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ansicht {
+    achse: Zeitachse,
+    v_zoom: f32,
+    scroll_y: f32,
+}
+
+/// Rand beim Zoom auf die Auswahl (Anteil der Breite je Seite)
+const Z_RAND: f64 = 0.02;
+/// Senkrechter Zoom: Grenzen
+pub const V_ZOOM_MIN: f32 = 0.5;
+pub const V_ZOOM_MAX: f32 = 3.0;
 
 impl Default for Arrangement {
     fn default() -> Self {
@@ -118,10 +142,14 @@ impl Default for Arrangement {
             umbenennen: None,
             abschnitt_umbenennen: None,
             spuren_rect: Rect::NOTHING,
+            koepfe_rect: Rect::NOTHING,
             v_zoom: 1.0,
             zeilen: Zeilen::default(),
             aufnahme: None,
             hoehe_ziehen: None,
+            spur_ziehen: None,
+            mitlaufen: true,
+            zoom_vorher: None,
         }
     }
 }
@@ -172,6 +200,16 @@ impl Arrangement {
         })
     }
 
+    /// Lage des Spurkopfs `i` im letzten Bild (Bildschirmkoordinaten), für Tests.
+    pub fn kopf_lage(&self, i: usize) -> Option<Rect> {
+        (i < self.zeilen.anzahl()).then(|| {
+            Rect::from_min_size(
+                pos2(self.koepfe_rect.min.x, self.koepfe_rect.min.y + self.zeilen.y(i) - self.scroll_y),
+                vec2(self.koepfe_rect.width(), self.zeilen.h(i)),
+            )
+        })
+    }
+
     /// Bildschirm-y der Mitte des Lineals (Taktzahlen) im letzten Bild.
     pub fn lineal_y(&self) -> f32 {
         self.spuren_rect.min.y - theme::LINEAL_H / 2.0
@@ -194,7 +232,10 @@ impl Arrangement {
         let koepfe_r = Rect::from_min_max(pos2(innen.min.x, werkzeug_r.max.y), pos2(innen.min.x + theme::SPURKOPF_B, innen.max.y));
         let flaeche_r = Rect::from_min_max(pos2(koepfe_r.max.x, werkzeug_r.max.y), innen.max);
         let lineal_r = Rect::from_min_size(flaeche_r.min, vec2(flaeche_r.width(), theme::LINEAL_H));
-        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), flaeche_r.max);
+        // Bildlaufleisten rechts und unten (OSY-3); Spuren und Köpfe enden darüber
+        let bl = crate::widgets::BILDLAUF_B;
+        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), pos2(flaeche_r.max.x - bl, flaeche_r.max.y - bl));
+        let koepfe_r = Rect::from_min_max(koepfe_r.min, pos2(koepfe_r.max.x, spuren_r.max.y));
         self.spuren_rect = spuren_r;
 
         if !self.angepasst && spuren_r.width() > 100.0 && (spuren_r.width() - self.angepasst_b).abs() > 0.5 {
@@ -209,7 +250,10 @@ impl Arrangement {
         self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
-        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl);
+        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
+        self.spur_ziehen_fuehren(ui, &p, d.projekt);
+        self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
+        self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
 
@@ -281,6 +325,11 @@ impl Arrangement {
                     }
                 }
             }
+            Taste::Ausschneiden => {
+                // Strg+X (OSY-7): in die Ablage, dann löschen; Rückgängig über den Verlauf
+                self.taste(Taste::Kopieren, p, auswahl, position);
+                self.taste(Taste::Loeschen, p, auswahl, position);
+            }
             Taste::Duplizieren => {
                 // wie Logics „Wiederholen“: Kopie direkt hinter die Auswahl
                 let (a, e) = auswahl.clips.iter().filter_map(|id| b::clip(p, id)).fold((f64::MAX, f64::MIN), |(a, e), c| (a.min(c.position), e.max(c.position + c.laenge)));
@@ -300,6 +349,12 @@ impl Arrangement {
                 let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width());
                 self.achse.zoomen(if t == Taste::ZoomRein { 1.25 } else { 0.8 }, x);
             }
+            Taste::ZoomSenkrechtRein | Taste::ZoomSenkrechtRaus => {
+                self.angepasst = true;
+                let f = if t == Taste::ZoomSenkrechtRein { 1.25 } else { 0.8 };
+                self.v_zoom_setzen(self.v_zoom * f, 0.0);
+            }
+            Taste::ZoomAuswahl => self.zoom_auf_auswahl(p, auswahl),
             Taste::Hoch | Taste::Runter => {
                 let i = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
                 let n = p.spuren.len();
@@ -314,6 +369,100 @@ impl Arrangement {
             }
             _ => {}
         }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Zoom und Bildlauf (OSY-3)
+    // ---------------------------------------------------------------------------------
+
+    fn ansicht(&self) -> Ansicht {
+        Ansicht { achse: self.achse, v_zoom: self.v_zoom, scroll_y: self.scroll_y }
+    }
+
+    /// Senkrechten Zoom setzen; der Punkt `anker_y` (relativ zur Oberkante der Spuren)
+    /// bleibt stehen.
+    pub fn v_zoom_setzen(&mut self, neu: f32, anker_y: f32) {
+        let alt = self.v_zoom;
+        self.v_zoom = neu.clamp(V_ZOOM_MIN, V_ZOOM_MAX);
+        self.scroll_y = ((self.scroll_y + anker_y) * self.v_zoom / alt - anker_y).max(0.0);
+    }
+
+    /// Z (Logic): auf die ausgewählten Clips zoomen (waagrecht und senkrecht), ohne Auswahl
+    /// auf das ganze Projekt. Noch einmal Z, ohne dass sich die Ansicht inzwischen geändert
+    /// hat, kehrt zur Ansicht davor zurück.
+    pub fn zoom_auf_auswahl(&mut self, p: &Projekt, auswahl: &Auswahl) {
+        if let Some((vorher, gesetzt)) = self.zoom_vorher.take()
+            && gesetzt == self.ansicht()
+        {
+            self.achse = vorher.achse;
+            self.v_zoom = vorher.v_zoom;
+            self.scroll_y = vorher.scroll_y;
+            return;
+        }
+        let n = p.spuren.len();
+        let (b, h) = (self.spuren_rect.width(), self.spuren_rect.height());
+        if n == 0 || b < 20.0 || h < 20.0 {
+            return;
+        }
+        let takt = p.taktart.schlaege_pro_takt();
+        let gewaehlt: Vec<(usize, &Clip)> = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(s, c)| (s, &p.spuren[s].clips[c]))).collect();
+        let (a, e, s0, s1) = if gewaehlt.is_empty() {
+            let e = ((p.ende() / takt).ceil() * takt).max(4.0 * takt);
+            (0.0, e, 0, n - 1)
+        } else {
+            let a = gewaehlt.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min);
+            let e = gewaehlt.iter().map(|(_, c)| c.position + c.laenge).fold(f64::MIN, f64::max);
+            let s0 = gewaehlt.iter().map(|g| g.0).min().unwrap_or(0);
+            let s1 = gewaehlt.iter().map(|g| g.0).max().unwrap_or(0);
+            (a, e, s0, s1)
+        };
+        let vorher = self.ansicht();
+        // waagrecht: Bereich mit etwas Rand
+        let dauer = (e - a).max(0.25);
+        self.achse.px_pro_schlag = (b as f64 / (dauer * (1.0 + 2.0 * Z_RAND))).clamp(crate::raster::ZOOM_MIN, crate::raster::ZOOM_MAX);
+        self.achse.links = (a - dauer * Z_RAND).max(0.0);
+        // senkrecht: die Spuren s0..=s1 füllen die Höhe
+        let basis = |s: &osynth_modell::Spur| s.hoehe.unwrap_or(theme::SPUR_H);
+        let summe: f32 = p.spuren[s0..=s1].iter().map(basis).sum();
+        self.v_zoom = (h / summe.max(1.0)).clamp(V_ZOOM_MIN, V_ZOOM_MAX);
+        self.scroll_y = p.spuren[..s0].iter().map(|s| (basis(s) * self.v_zoom).max(SPUR_H_MIN)).sum();
+        self.angepasst = true;
+        self.zoom_vorher = Some((vorher, self.ansicht()));
+    }
+
+    /// Bildlaufleisten unten (Zeit) und rechts (Spuren), dazu die Ecke und der Streifen unter
+    /// den Spurköpfen.
+    fn bildlaufleisten(&mut self, ui: &mut egui::Ui, flaeche: Rect, spuren: Rect, koepfe: Rect, p: &Projekt) {
+        use crate::widgets::{Richtung, bildlaufleiste};
+        let waag = Rect::from_min_max(pos2(flaeche.min.x, spuren.max.y), pos2(spuren.max.x, flaeche.max.y));
+        let senk = Rect::from_min_max(pos2(spuren.max.x, spuren.min.y), pos2(flaeche.max.x, spuren.max.y));
+        let pa = ui.painter();
+        pa.rect_filled(Rect::from_min_max(pos2(koepfe.min.x, spuren.max.y), pos2(koepfe.max.x, flaeche.max.y)), 0.0, theme::PANEL);
+        pa.rect_filled(Rect::from_min_max(pos2(spuren.max.x, spuren.max.y), flaeche.max), 0.0, theme::PANEL);
+        malen::hstrich(pa, koepfe.min.x, koepfe.max.x - 1.0, spuren.max.y, theme::LINE);
+        // Zeit: Inhalt = Projekt plus vier Takte, mindestens der Anfangsbereich und das Sichtbare
+        let takt = p.taktart.schlaege_pro_takt();
+        let sichtbar = spuren.width() as f64 / self.achse.px_pro_schlag;
+        let inhalt = ((p.ende() / takt).ceil() * takt + 4.0 * takt).max(ANFANGS_TAKTE_MIN * takt).max(self.achse.links + sichtbar);
+        if let Some(v) = bildlaufleiste(ui, waag, Id::unique("arr-bildlauf-zeit"), Richtung::Waagerecht, inhalt, sichtbar, self.achse.links) {
+            self.achse.links = v.max(0.0);
+            self.angepasst = true;
+        }
+        // Spuren: wie das Mausrad (Inhalt plus 120 Punkte Luft unten)
+        let inhalt = (self.zeilen.ende() + 120.0) as f64;
+        if let Some(v) = bildlaufleiste(ui, senk, Id::unique("arr-bildlauf-spuren"), Richtung::Senkrecht, inhalt, spuren.height() as f64, self.scroll_y as f64) {
+            self.scroll_y = v as f32;
+        }
+    }
+
+    /// Lage der Bildlaufleisten im letzten Bild (waagerecht, senkrecht), für Tests und Bilder.
+    pub fn bildlauf_lage(&self) -> (Rect, Rect) {
+        let r = self.spuren_rect;
+        let bl = crate::widgets::BILDLAUF_B;
+        (
+            Rect::from_min_max(pos2(r.min.x, r.max.y), pos2(r.max.x, r.max.y + bl)),
+            Rect::from_min_max(pos2(r.max.x, r.min.y), pos2(r.max.x + bl, r.max.y)),
+        )
     }
 
     // ---------------------------------------------------------------------------------
@@ -340,8 +489,15 @@ impl Arrangement {
         }
         x = gr.max.x + 10.0;
         let seg = Segment { icon: Some(Icon::Magnet), text: Some(format!("Raster {}", self.raster.name())), chevron: true, ..Default::default() };
-        let (rs, _) = malen::grp(ui, Id::unique("arr-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let (rs, gr) = malen::grp(ui, Id::unique("arr-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
         self.raster = raster_menue(&rs[0], self.raster);
+        x = gr.max.x + 10.0;
+        // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
+        let seg = Segment::text("Mitlaufen").an(self.mitlaufen).tipp("Mitlaufen: Ansicht folgt dem Playhead beim Abspielen");
+        let (rs, _) = malen::grp(ui, Id::unique("arr-mitlaufen"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        if rs[0].clicked() {
+            self.mitlaufen = !self.mitlaufen;
+        }
 
         // Zoom rechts
         let tr = malen::px_rect(Rect::from_min_size(pos2(r.max.x - 10.0 - 110.0, cy - 1.5), vec2(110.0, 3.0)), ppp);
@@ -600,11 +756,12 @@ impl Arrangement {
     // Spurköpfe
     // ---------------------------------------------------------------------------------
 
-    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl) {
+    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
         let pa = ui.painter().with_clip_rect(r);
         pa.rect_filled(r, 0.0, theme::PANEL);
         let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
         let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y), pos2(r.max.x - 1.0, r.max.y));
+        self.koepfe_rect = zeilen;
         // Spuren
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(zeilen).id_salt("arr-koepfe"));
         kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));
@@ -620,7 +777,12 @@ impl Arrangement {
             }
             let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
             let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
-            let resp = crate::spurkopf::spurkopf(&mut kind, zr, spur, &busse, st, gewaehlt);
+            let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_griff(&mut kind, zr, spur, &busse, st, gewaehlt);
+            // OSY-8: Ziehen auf freier Fläche des Kopfs verschiebt die Spur
+            if resp.drag_started_by(PointerButton::Primary) && !auf_bedienung && self.hoehe_ziehen.is_none() {
+                self.spur_ziehen = Some(spur.id.clone());
+                auswahl.spur = Some(spur.id.clone());
+            }
             malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
             // Höhe der Spur: am unteren Rand ziehen (Logic); Doppelklick setzt zurück
             let rand = Rect::from_min_max(pos2(zr.min.x, zr.max.y - 3.0), pos2(zr.max.x, zr.max.y + 3.0));
@@ -649,6 +811,15 @@ impl Arrangement {
                 malen::menue_titel(ui, "Spur");
                 if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
                     spur.hoehe = None;
+                    ui.close();
+                }
+                // OSY-9: wie Logic „Neue Spur mit gleichen Einstellungen“ (Strg+D), auf Wunsch mit Clips
+                if malen::menue_eintrag(ui, "Spur duplizieren", &crate::tasten::text(Taste::SpurDuplizieren), true).clicked() {
+                    aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: false });
+                    ui.close();
+                }
+                if malen::menue_eintrag(ui, "Spur mit Clips duplizieren", "", true).clicked() {
+                    aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: true });
                     ui.close();
                 }
                 malen::menue_trenner(ui);
@@ -1067,36 +1238,141 @@ impl Arrangement {
             }
         });
 
-        // Drag & Drop aus der Leiste (Samples, Plugins)
-        if let Some(gut) = resp.dnd_hover_payload::<Ziehgut>()
-            && let Some(m) = ui.ctx().pointer_hover_pos()
-        {
-            self.ablage_zeigen(&pa, r, m, p, matches!(*gut, Ziehgut::Plugin(_)));
-        }
-        if let Some(gut) = resp.dnd_release_payload::<Ziehgut>()
-            && let Some(m) = ui.ctx().pointer_interact_pos().or(ui.ctx().pointer_hover_pos())
-        {
-            let (spur, s) = (spur_bei(m), self.raster.einrasten(schlag_bei(m), t));
-            match (*gut).clone() {
-                Ziehgut::Sample(sample) => match spur {
-                    Some(si) if p.spuren[si].art == SpurArt::Audio => aktionen.push(Aktion::SampleEinfuegen { sample, spur: si, position: s }),
-                    Some(_) => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
-                    None => {
-                        let n = p.spuren.iter().filter(|s| s.art == SpurArt::Audio).count() + 1;
-                        p.spur_hinzufuegen(&format!("Audio {n}"), SpurArt::Audio);
-                        aktionen.push(Aktion::SampleEinfuegen { sample, spur: p.spuren.len() - 1, position: s });
-                    }
-                },
-                Ziehgut::Plugin(plugin) => {
-                    if let Some(si) = spur {
-                        aktionen.push(Aktion::PluginEinfuegen { spur: si, plugin });
-                    }
-                }
-            }
-        }
+        // Drag & Drop aus der Leiste (Samples, Plugins): `ablage_leiste` nach den Spurköpfen
         // Datei von außen (Wayland-DnD)
         if let Some(m) = extern_ziehen {
             self.ablage_zeigen(&pa, r, m, p, false);
+        }
+    }
+
+    /// Drag & Drop aus der Leiste (OSY-2, wie Ableton): Spurfläche und Spurkopf nehmen Plugins
+    /// und Samples an, der leere Bereich unter den Spuren legt eine neue Spur an (Instrument →
+    /// MIDI-Spur, Effekt → Audiospur, Sample → Audiospur). Beim Ziehen zeigt eine Markierung,
+    /// wo es landet.
+    fn ablage_leiste(&mut self, ui: &mut egui::Ui, pa: &Painter, p: &mut Projekt, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>, startmarker: f64) {
+        let ctx = ui.ctx().clone();
+        let Some(gut) = crate::spuren::gezogen(&ctx) else { return };
+        let Some(m) = ctx.pointer_latest_pos() else { return };
+        let auf_flaeche = self.spuren_rect.contains(m);
+        if !(auf_flaeche || self.koepfe_rect.contains(m)) || ctx.layer_id_at(m).is_some_and(|l| l != ui.layer_id()) {
+            return;
+        }
+        let n = p.spuren.len();
+        let spur = self.zeilen.bei(m.y - self.spuren_rect.min.y + self.scroll_y).filter(|&i| i < n);
+        // Spurfläche: Position unter der Maus; Spurkopf: am Startmarker (dort beginnt Play)
+        let schlag = if auf_flaeche { self.raster.einrasten(self.achse.schlag(m.x - self.spuren_rect.min.x).max(0.0), p.taktart) } else { startmarker };
+
+        let flaeche = self.koepfe_rect.union(self.spuren_rect);
+        let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
+        let ppp = pa.pixels_per_point();
+        match spur {
+            Some(i) => {
+                let zr = self.kopf_lage(i).unwrap_or(Rect::NOTHING);
+                let zr = malen::px_rect(Rect::from_min_max(zr.min, pos2(self.spuren_rect.max.x, zr.max.y - 1.0)), ppp);
+                // passt es nicht (Instrument auf Audiospur, Sample auf MIDI-Spur): grauer Rahmen
+                let passt = match &gut {
+                    Ziehgut::Plugin(info) => !info.instrument || p.spuren[i].art == SpurArt::Midi,
+                    Ziehgut::Sample(_) => p.spuren[i].art == SpurArt::Audio,
+                };
+                if !passt {
+                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
+                    ctx.set_cursor_icon(CursorIcon::NotAllowed);
+                } else {
+                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+                }
+                if passt && matches!(gut, Ziehgut::Sample(_)) {
+                    let x = self.x_von(schlag);
+                    if x >= self.spuren_rect.min.x {
+                        malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);
+                    }
+                }
+            }
+            None => {
+                let y = self.spuren_rect.min.y + self.zeilen.ende() - self.scroll_y;
+                let r = Rect::from_min_max(pos2(flaeche.min.x, y), pos2(flaeche.max.x, (y + theme::SPUR_H * self.v_zoom).min(flaeche.max.y)));
+                let text = match &gut {
+                    Ziehgut::Plugin(info) => crate::spuren::neue_spur_text(info),
+                    Ziehgut::Sample(_) => "Neue Audiospur".to_string(),
+                };
+                crate::spuren::ablageflaeche(&pa, r, &text);
+            }
+        }
+        if !crate::spuren::losgelassen(&ctx) {
+            return;
+        }
+        egui::DragAndDrop::clear_payload(&ctx);
+        match gut {
+            Ziehgut::Plugin(plugin) => {
+                let si = spur.unwrap_or_else(|| {
+                    let art = crate::spuren::spur_art_fuer(&plugin);
+                    let name = crate::spuren::neuer_spurname(p, art);
+                    p.spur_hinzufuegen(&name, art);
+                    p.spuren.len() - 1
+                });
+                auswahl.spur = Some(p.spuren[si].id.clone());
+                aktionen.push(Aktion::PluginEinfuegen { spur: si, plugin });
+            }
+            Ziehgut::Sample(sample) => match spur {
+                Some(si) if p.spuren[si].art == SpurArt::Audio => aktionen.push(Aktion::SampleEinfuegen { sample, spur: si, position: schlag }),
+                Some(_) => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                None => {
+                    let name = crate::spuren::neuer_spurname(p, SpurArt::Audio);
+                    p.spur_hinzufuegen(&name, SpurArt::Audio);
+                    aktionen.push(Aktion::SampleEinfuegen { sample, spur: p.spuren.len() - 1, position: schlag });
+                }
+            },
+        }
+    }
+
+    /// Lücke (0 … Anzahl Spuren), vor die eine Spur käme, wenn sie bei Bildschirm-y `y`
+    /// losgelassen wird: obere Hälfte einer Zeile = davor, untere = danach.
+    fn luecke_bei(&self, y: f32, anzahl: usize) -> usize {
+        let ry = y - self.spuren_rect.min.y + self.scroll_y;
+        if ry < 0.0 {
+            return 0;
+        }
+        match self.zeilen.bei(ry) {
+            Some(i) if i < anzahl => {
+                if ry < self.zeilen.y(i) + self.zeilen.h(i) / 2.0 { i } else { i + 1 }
+            }
+            _ => anzahl,
+        }
+    }
+
+    /// Spur am Kopf ziehen (OSY-8, wie Logic): Einfügelinie zwischen den Spuren, beim
+    /// Loslassen verschieben. Rückgängig über den Verlauf (ein Schritt).
+    fn spur_ziehen_fuehren(&mut self, ui: &mut egui::Ui, pa: &Painter, p: &mut Projekt) {
+        let Some(id) = self.spur_ziehen.clone() else { return };
+        let Some(von) = p.spuren.iter().position(|s| s.id == id) else {
+            self.spur_ziehen = None;
+            return;
+        };
+        let (maus, unten, los) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.any_released()));
+        let Some(m) = maus else { return };
+        let n = p.spuren.len();
+        let l = self.luecke_bei(m.y, n);
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        // Zeile der gezogenen Spur leicht hervorheben, Linie dort, wo sie landet
+        let flaeche = self.koepfe_rect.union(self.spuren_rect);
+        let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
+        if let Some(r) = self.kopf_lage(von) {
+            pa.rect_filled(Rect::from_min_max(r.min, pos2(self.spuren_rect.max.x, r.max.y - 1.0)), 0.0, Color32::from_white_alpha(10));
+        }
+        if l != von && l != von + 1 {
+            let y = self.spuren_rect.min.y + self.zeilen.y(l) - self.scroll_y;
+            crate::spuren::einfuegelinie(&pa, flaeche.min.x, flaeche.max.x, y);
+        }
+        // am oberen/unteren Rand mitscrollen
+        let r = self.spuren_rect;
+        let inhalt = self.zeilen.ende() + 120.0;
+        if m.y > r.max.y - 24.0 {
+            self.scroll_y = (self.scroll_y + 6.0).min((inhalt - r.height()).max(0.0));
+        } else if m.y < r.min.y + 24.0 {
+            self.scroll_y = (self.scroll_y - 6.0).max(0.0);
+        }
+        if los || !unten {
+            crate::spuren::spur_verschieben(p, von, l);
+            self.spur_ziehen = None;
         }
     }
 
@@ -1117,8 +1393,7 @@ impl Arrangement {
                 malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::AMBER);
             }
         } else if !nur_spur {
-            pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
-            pa.text(zr.center(), Align2::CENTER_CENTER, "Neue Audiospur", theme::schrift_medium(12.0), theme::AMBER);
+            crate::spuren::ablageflaeche(pa, zr, "Neue Audiospur");
         }
     }
 
@@ -1141,7 +1416,7 @@ impl Arrangement {
         // Beim Abspielen mitblättern (Logic „Catch“)
         let x = self.achse.x(position);
         let breite = spuren.width();
-        if spielt && self.ziehen.is_none() && (x > breite - 10.0 || x < 0.0) {
+        if spielt && self.mitlaufen && self.ziehen.is_none() && (x > breite - 10.0 || x < 0.0) {
             self.achse.links = (position - 0.05 * breite as f64 / self.achse.px_pro_schlag).max(0.0);
         }
         let x = lineal.min.x + self.achse.x(position);

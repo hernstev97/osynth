@@ -3,7 +3,9 @@
 //! `cargo run --release -p osynth --example ansicht -- <ordner> <breite> <hoehe> <ppp> <szene>`
 //! Szenen: `plugin-menue` (Geräte-Reiter, Plugin-Suche offen), `mixer`, `geraete`,
 //! `pianoroll` (Bassfigur mit Anschlag-Spur), `pianoroll-quantisieren` (dazu das
-//! Aufklappfeld „Quantisieren“ offen).
+//! Aufklappfeld „Quantisieren“ offen),
+//! `startmarker`; Paket S (Arbeitsfluss): `ablage-spur`, `ablage-neu`, `ablage-mixer`,
+//! `umsortieren`, `bildlauf`, `spurmenue`.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -44,7 +46,75 @@ fn main() {
     // eine MIDI-Spur, damit Geräte und Mixer etwas zeigen
     klick(&mut hh, "Spur hinzufügen");
     klick(&mut hh, "MIDI-Spur");
+    // Paket S: ein paar Spuren mit Clips, damit Ziehen, Zoom und Bildlauf etwas zeigen
+    if ["ablage-spur", "ablage-neu", "ablage-mixer", "umsortieren", "bildlauf", "spurmenue"].contains(&szene.as_str()) {
+        spuren_mit_clips(&mut hh, &klick);
+    }
     match szene.as_str() {
+        "ablage-spur" => {
+            // Serum 2 aus der Leiste über den Kopf der zweiten MIDI-Spur ziehen (nicht loslassen)
+            let i = hh.state().projekt().spuren.iter().enumerate().filter(|(_, s)| s.art == osynth_modell::SpurArt::Midi).nth(1).unwrap().0;
+            let r = hh.state().arrangement().kopf_lage(i).unwrap();
+            ziehgut_halten(&mut hh, serum(), egui::pos2(r.min.x + 170.0, r.center().y));
+        }
+        "ablage-neu" => {
+            let a = hh.state().arrangement();
+            let n = hh.state().projekt().spuren.len();
+            let r = a.spur_lage(n - 1).unwrap();
+            let ziel = egui::pos2(a.x_von(14.0), r.max.y + 30.0);
+            ziehgut_halten(&mut hh, serum(), ziel);
+        }
+        "ablage-mixer" => {
+            let tab = hh.query_all_by_label("Mixer").last().unwrap().rect().center();
+            ziehgut_halten(&mut hh, serum(), egui::pos2(b * 0.8, tab.y + 160.0));
+        }
+        "umsortieren" => {
+            let a = hh.state().arrangement();
+            let von = a.kopf_lage(0).unwrap();
+            let nach = a.kopf_lage(3).unwrap();
+            let start = egui::pos2(von.min.x + 170.0, von.min.y + 14.0);
+            hh.event(Event::PointerMoved(start));
+            hh.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            let ziel = egui::pos2(start.x, nach.max.y - 10.0);
+            for i in 1..=8 {
+                hh.event(Event::PointerMoved(start + (ziel - start) * (i as f32 / 8.0)));
+                hh.step();
+            }
+        }
+        "bildlauf" => {
+            // hineinzoomen und etwas nach rechts und unten blättern: Griffe in der Mitte
+            for _ in 0..4 {
+                taste(&mut hh, Key::ArrowRight, ctrl());
+                taste(&mut hh, Key::ArrowDown, ctrl());
+            }
+            let (w, s) = hh.state().arrangement().bildlauf_lage();
+            for (von, nach) in [(egui::pos2(w.min.x + 30.0, w.center().y), egui::pos2(w.min.x + 30.0 + w.width() * 0.3, w.center().y)), (egui::pos2(s.center().x, s.min.y + 20.0), egui::pos2(s.center().x, s.min.y + 20.0 + s.height() * 0.3))] {
+                hh.event(Event::PointerMoved(von));
+                hh.event(Event::PointerButton { pos: von, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                for i in 1..=6 {
+                    hh.event(Event::PointerMoved(von + (nach - von) * (i as f32 / 6.0)));
+                    hh.step();
+                }
+                hh.event(Event::PointerButton { pos: nach, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                hh.step();
+            }
+            // Maus über die waagerechte Leiste: Griff hell
+            hh.event(Event::PointerMoved(egui::pos2(w.center().x, w.center().y)));
+            hh.step();
+        }
+        "spurmenue" => {
+            let r = hh.state().arrangement().kopf_lage(1).unwrap();
+            let p = egui::pos2(r.min.x + 170.0, r.min.y + 14.0);
+            hh.event(Event::PointerMoved(p));
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..4 {
+                hh.step();
+            }
+        }
         "plugin-menue" => {
             klick(&mut hh, "Geräte");
             klick(&mut hh, "Gerät hinzufügen");
@@ -99,6 +169,10 @@ fn main() {
     let ziel = aus.join(format!("{szene}-{b}x{h}@{ppp}.png"));
     img.save(&ziel).unwrap();
     println!("{}", ziel.display());
+}
+
+fn ctrl() -> Modifiers {
+    Modifiers { ctrl: true, command: true, ..Modifiers::NONE }
 }
 
 fn maus(hh: &mut Harness<App>, p: egui::Pos2, an: bool) {
@@ -184,4 +258,64 @@ fn pianoroll_szene(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &str
     for _ in 0..4 {
         hh.step();
     }
+}
+
+fn serum() -> osynth::aktion::Ziehgut {
+    osynth::aktion::Ziehgut::Plugin(osynth_plugin_host::PluginInfo {
+        name: "Serum 2".into(),
+        hersteller: "Xfer Records".into(),
+        format: osynth_modell::PluginFormat::Vst3,
+        pfad: "/nicht/vorhanden/Serum2.vst3".into(),
+        plugin_id: "ansicht.serum".into(),
+        instrument: true,
+        yabridge: false,
+    })
+}
+
+/// Wie aus der Leiste ziehen: drücken, Nutzlast setzen, hinziehen, gedrückt halten.
+fn ziehgut_halten(hh: &mut Harness<App>, gut: osynth::aktion::Ziehgut, ziel: egui::Pos2) {
+    let start = egui::pos2(30.0, ziel.y.min(600.0));
+    hh.event(Event::PointerMoved(start));
+    hh.event(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    hh.step();
+    egui::DragAndDrop::set_payload(&hh.ctx, gut);
+    for i in 1..=8 {
+        hh.event(Event::PointerMoved(start + (ziel - start) * (i as f32 / 8.0)));
+        hh.step();
+    }
+}
+
+/// Vier Spuren (Audio, MIDI, Audio, MIDI) und je ein paar MIDI-Clips mit dem Stift.
+fn spuren_mit_clips(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &str)) {
+    klick(hh, "Spur hinzufügen");
+    klick(hh, "Audiospur");
+    klick(hh, "Spur hinzufügen");
+    klick(hh, "MIDI-Spur");
+    klick(hh, "Spur hinzufügen");
+    klick(hh, "Audiospur");
+    klick(hh, "Spur hinzufügen");
+    klick(hh, "MIDI-Spur");
+    klick(hh, "Stift: neuen MIDI-Clip zeichnen");
+    let n = hh.state().projekt().spuren.len();
+    for i in 0..n {
+        if hh.state().projekt().spuren[i].art != osynth_modell::SpurArt::Midi {
+            continue;
+        }
+        for (k, schlag) in [0.0, 8.0, 16.0, 28.0].into_iter().enumerate() {
+            if (i + k) % 3 == 2 {
+                continue;
+            }
+            let a = hh.state().arrangement();
+            let r = a.spur_lage(i).unwrap();
+            let p = egui::pos2(a.x_von(schlag + 1.0), r.center().y);
+            hh.event(Event::PointerMoved(p));
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            hh.step();
+        }
+    }
+    klick(hh, "Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+    hh.step();
 }

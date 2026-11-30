@@ -329,7 +329,9 @@ fn bildlaufleisten_verschieben_den_ausschnitt() {
     let links0 = pr.app().pianoroll().achse.links;
     let oben0 = pr.app().pianoroll().oben;
 
-    let w = pr.h.query_by_label("Bildlauf waagrecht").expect("waagrechte Leiste").rect();
+    // dieselbe Leiste gibt es auch im Arrangement: die unter dem Notengitter nehmen
+    let gitter = pr.app().pianoroll().gitter();
+    let w = pr.h.query_all_by_label("Bildlauf waagrecht").map(|n| n.rect()).find(|r| r.min.y >= gitter.max.y - 0.5).expect("waagrechte Leiste");
     assert!(w.height() <= osynth::bildlauf::DICKE + 0.5 && w.min.y >= pr.app().pianoroll().gitter().max.y - 0.5);
     // Griff liegt dort, wo der Ausschnitt ist: daran nach rechts ziehen
     let inhalt = (0.0, 8.0 + 2.0 * 4.0);
@@ -341,7 +343,8 @@ fn bildlaufleisten_verschieben_den_ausschnitt() {
     assert!(links1 > links0 + 0.5, "waagrecht nicht verschoben: {links0} → {links1}");
 
     // Klick rechts neben den Griff blättert eine Seite weiter, links zurück
-    let s = pr.h.query_by_label("Bildlauf senkrecht").expect("senkrechte Leiste").rect();
+    let gitter = pr.app().pianoroll().gitter();
+    let s = pr.h.query_all_by_label("Bildlauf senkrecht").map(|n| n.rect()).find(|r| r.min.y >= gitter.min.y - 0.5 && r.min.x >= gitter.max.x - 0.5).expect("senkrechte Leiste");
     assert!(s.width() <= osynth::bildlauf::DICKE + 0.5);
     pr.klick(pos2(s.center().x, s.max.y - 3.0));
     let oben1 = pr.app().pianoroll().oben;
