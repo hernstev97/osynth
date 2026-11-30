@@ -13,7 +13,7 @@ use std::io;
 use std::path::Path;
 
 use osynth_drummer::klang::{self, KitArt, Klang};
-use osynth_drummer::messung;
+use osynth_drummer::{Rolle, messung};
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,17 +58,24 @@ fn main() -> io::Result<()> {
 fn zeile(k: &Klang) -> String {
     let x = &k.samples;
     let sr = k.abtastrate;
-    // Grundton im Ausklang, wenn die Tonhöhe angekommen ist.
-    let grundton = messung::grundton_hz(x, sr, 0.12, 0.4, 30.0, 4000.0);
+    // Grundton nur für Rollen mit Tonhöhe, gemessen im Ausklang, wenn die Tonhöhe
+    // angekommen ist (bei der Snare der Körper kurz nach dem Anschlag).
+    let grundton = match k.rolle {
+        Rolle::Kick | Rolle::TomTief | Rolle::TomHoch | Rolle::Perc => {
+            Some(messung::grundton_hz(x, sr, 0.12, 0.4, 30.0, 1000.0))
+        }
+        Rolle::Snare => Some(messung::grundton_hz(x, sr, 0.02, 0.12, 100.0, 500.0)),
+        _ => None,
+    };
     format!(
-        "{:<10} {:>5.2} s {:>5.1} dB {:>5.1} dB {:>6.0} dB {:>8.0} Hz {:>6.0} Hz {:>7.3} s",
+        "{:<10} {:>5.2} s {:>5.1} dB {:>5.1} dB {:>6.0} dB {:>8.0} Hz {:>9} {:>7.3} s",
         k.rolle.name(),
         k.dauer_s(),
         messung::spitze_dbfs(x),
         messung::rms_dbfs(x),
         messung::db(messung::gleichanteil(x).abs()),
         messung::schwerpunkt_hz(x, sr),
-        grundton,
+        grundton.map_or("–".to_string(), |f| format!("{f:.0} Hz")),
         messung::ausklingzeit_s(x, sr, 40.0),
     )
 }
