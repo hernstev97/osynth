@@ -184,6 +184,8 @@ pub(crate) struct Anzeige {
     pub ausloesungen: AtomicU32,
     /// Latenz der Plugins bis zum Master (Latenzausgleich), Samples
     pub latenz: AtomicU32,
+    /// zuletzt zu Ende gespielter Vorhör-Auftrag (OSY-20)
+    pub vorhoer_fertig: AtomicU64,
 }
 
 /// Transport-Werte aus dem Modell, die sich ohne Neuaufbau ändern.
@@ -252,12 +254,17 @@ pub(crate) enum ZuKern {
     AufnahmeLatenz { audio: i64, midi: i64 },
     /// Auto-Input-Monitoring: Spur mit R hört den Eingang nur während der Aufnahme
     AutoMithoeren(bool),
+    /// Vorhören (OSY-20): fertiger Puffer, `None` = Stopp
+    Vorhoeren(Option<Box<crate::vorhoeren::VorhoerPuffer>>),
+    /// Vorhör-Lautstärke (linear)
+    VorhoerPegel(f32),
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.
 pub(crate) enum Muell {
     Graph(#[allow(dead_code)] Box<crate::graph::Graph>),
     Clips(#[allow(dead_code)] Box<crate::clips::ClipListe>),
+    Vorhoeren(#[allow(dead_code)] Box<crate::vorhoeren::VorhoerPuffer>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

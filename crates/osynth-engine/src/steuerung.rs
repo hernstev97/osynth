@@ -193,6 +193,8 @@ pub(crate) struct Steuerung {
     geraet_latenz: (u32, u32, u32),
     aufnahme_korrektur: i64,
     auto_mithoeren: bool,
+    /// Samples vorhören (OSY-20): Dekodieren im Hintergrund
+    vorhoerer: crate::vorhoeren::Vorhoerer,
 }
 
 fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
@@ -270,6 +272,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         geraet_latenz: (0, 0, 0),
         aufnahme_korrektur: opt.aufnahme_korrektur,
         auto_mithoeren: opt.kern.auto_mithoeren,
+        vorhoerer: crate::vorhoeren::Vorhoerer::neu(sr),
     };
     let mut st = st;
     st.aufnahme_latenz_senden();
@@ -540,6 +543,20 @@ impl Steuerung {
                 }
             }
             Befehl::PluginNeuStarten { plugin_id } => self.plugin_neu_starten(&plugin_id),
+            Befehl::SampleVorhoeren { pfad, quell_tempo } => {
+                // im Projekttempo: Länge = Quelltempo / Projekttempo
+                let tempo = self.tw.map(|t| t.tempo).unwrap_or(120.0);
+                let zf = quell_tempo.filter(|q| q.is_finite() && *q > 0.0 && tempo > 0.0).map(|q| q / tempo).unwrap_or(1.0);
+                self.vorhoerer.starten(&pfad, zf);
+            }
+            Befehl::VorhoerenStopp => {
+                self.vorhoerer.stoppen();
+                self.senden(ZuKern::Vorhoeren(None));
+            }
+            Befehl::VorhoerPegel(db) => {
+                let f = if db.is_finite() { osynth_modell::db_zu_faktor(db.min(6.0)) as f32 } else { 0.0 };
+                self.senden(ZuKern::VorhoerPegel(f));
+            }
             Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
             Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
             Befehl::Aufnahme => {
@@ -786,6 +803,15 @@ impl Steuerung {
     /// Hintergrundarbeit: Müll freigeben, Meldungen, Plugins, Samples, Neuaufbau.
     pub fn pflegen(&mut self) {
         self.rueckstau_leeren();
+        for v in self.vorhoerer.abholen() {
+            match v {
+                Ok(p) => self.senden(ZuKern::Vorhoeren(Some(p))),
+                Err(e) => {
+                    self.senden(ZuKern::Vorhoeren(None));
+                    self.ereignisse.push(Ereignis::Fehler(e));
+                }
+            }
+        }
         let kern_gen = self.anzeige.generation.load(Ordering::Acquire);
         while let Ok(m) = self.von_kern.pop() {
             match m {
@@ -1021,6 +1047,7 @@ impl Steuerung {
             schutz_grenze_db: 6.0,
             schutz_ausloesungen: a.ausloesungen.load(Ordering::Relaxed),
             lra: self.lufs.3,
+            vorhoeren: self.vorhoerer.aktuell(&self.anzeige),
         }
     }
 

@@ -54,6 +54,7 @@ mod pruefstand;
 mod samples;
 mod steuerung;
 mod treiber;
+mod vorhoeren;
 mod zeit;
 
 #[cfg(test)]
@@ -62,6 +63,7 @@ mod tests_intern;
 pub use gemeinsam::MidiEin;
 pub use graph::routing_pruefen;
 pub use pruefstand::{PruefOptionen, Pruefstand};
+pub use vorhoeren::STANDARD_PEGEL_DB as VORHOER_PEGEL_DB;
 
 /// Löst einen Sample-Verweis zu einer lesbaren Datei auf (im Projektordner).
 pub trait SampleQuelle: Send + Sync {
@@ -176,6 +178,14 @@ pub enum Befehl {
     AutoMithoeren(bool),
     /// Plugin nach wiederholten Abstürzen (Zustand `Fehler`) erneut starten, mit letztem Zustand
     PluginNeuStarten { plugin_id: String },
+    /// Sample vorhören (OSY-20). Dekodieren und Dehnen laufen im Hintergrund, dann spielt es
+    /// hinter dem Master durch den Ausgangsschutz. Ersetzt ein laufendes Vorhören.
+    /// `quell_tempo`: Originaltempo des Samples; gesetzt = im Projekttempo vorhören.
+    SampleVorhoeren { pfad: PathBuf, quell_tempo: Option<f64> },
+    /// Vorhören beenden (kurz ausgeblendet)
+    VorhoerenStopp,
+    /// Vorhör-Lautstärke in dB (Standard [`VORHOER_PEGEL_DB`]), höchstens +6
+    VorhoerPegel(f64),
 }
 
 /// Zustand des Ausgangsschutzes.
@@ -243,6 +253,8 @@ pub struct Status {
     pub schutz_ausloesungen: u32,
     /// Lautheitsumfang (LRA) am Master, LU
     pub lra: f32,
+    /// Datei, die gerade vorgehört wird (lädt oder klingt), OSY-20
+    pub vorhoeren: Option<PathBuf>,
 }
 
 /// Seltene Ereignisse aus der Engine.
