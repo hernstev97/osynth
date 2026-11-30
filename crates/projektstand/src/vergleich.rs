@@ -264,6 +264,10 @@ impl Sammler<'_> {
             ));
         }
         self.marker(&alt.marker, &neu.marker);
+        // OSY-26: Muster des Step-Sequencers
+        for (art, text) in crate::vergleich_muster::muster(alt, neu) {
+            self.push(art, text);
+        }
 
         for spur in &neu.spuren {
             self.bereich = Bereich::Spur { id: spur.id.clone(), name: spur.name.clone() };
@@ -412,6 +416,10 @@ impl Sammler<'_> {
             ));
         }
         self.kanal(&Ort::spur(name), &alt.kanal, &neu.kanal, true);
+        // OSY-26: eingebautes Drum-Kit
+        for (art, text) in crate::vergleich_muster::kit(name, alt.drumkit.as_ref(), neu.drumkit.as_ref()) {
+            self.push(art, text);
+        }
 
         // Clips
         for c in &neu.clips {
@@ -443,7 +451,7 @@ impl Sammler<'_> {
             // steht bei der Zielspur
             weggezogen |= !noch_hier && woanders;
         }
-        if alt != neu && self.liste.len() == anfang && !weggezogen {
+        if alt != neu && self.liste.len() == anfang && !weggezogen && !crate::vergleich_muster::spur_gleich_ohne_muster_loop(alt, neu) {
             self.geaendert(format!("Spur ‚{name}‘: Einstellungen geändert"));
         }
     }
@@ -669,7 +677,9 @@ impl Sammler<'_> {
         if alt.farbe != neu.farbe {
             self.geaendert(format!("Farbe von Clip ‚{name}‘ auf ‚{spur}‘ geändert"));
         }
-        if alt.schleife != neu.schleife {
+        // OSY-26: Muster-Clips wiederholen ihr Muster immer; ihr Loop-Feld folgt dem Muster und
+        // ist keine eigene Änderung (Länge und Position stehen oben)
+        if alt.schleife != neu.schleife && !matches!(neu.inhalt, ClipInhalt::Muster(_)) {
             self.geaendert(match (alt.schleife, neu.schleife) {
                 (None, Some(s)) => format!("Clip ‚{name}‘ auf ‚{spur}‘ wird wiederholt (Loop {})", crate::text::laenge(s.laenge, tk)),
                 (Some(_), None) => format!("Clip ‚{name}‘ auf ‚{spur}‘ wird nicht mehr wiederholt"),
@@ -688,9 +698,15 @@ impl Sammler<'_> {
                     self.push(art, text);
                 }
             }
+            (ClipInhalt::Muster(a), ClipInhalt::Muster(b)) => {
+                for (art, text) in crate::vergleich_muster::clip(spur, name, a, b, self.neu_p) {
+                    self.push(art, text);
+                }
+            }
             _ => self.geaendert(format!("Clip ‚{name}‘ auf ‚{spur}‘: Inhalt ersetzt")),
         }
-        if alt != neu && self.liste.len() == anfang {
+        // (bei Muster-Clips kann sich allein das Loop-Feld mit dem Muster ändern: steht beim Muster)
+        if alt != neu && self.liste.len() == anfang && !matches!(neu.inhalt, ClipInhalt::Muster(_)) {
             self.geaendert(format!("Clip ‚{name}‘ auf ‚{spur}‘: Einstellungen geändert"));
         }
     }

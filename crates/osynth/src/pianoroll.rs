@@ -302,7 +302,7 @@ impl Pianoroll {
         }
         let vorhanden = match &c.inhalt {
             ClipInhalt::Midi(m) => m.regler_arten(),
-            ClipInhalt::Audio(_) => Vec::new(),
+            ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => Vec::new(),
         };
         egui::Popup::menu(&rs[1]).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             if reglerspur::menue(ui, &mut self.regler, &vorhanden) {
@@ -649,7 +649,7 @@ impl Pianoroll {
         // Noten
         let noten: Vec<Note> = match &d.projekt.spuren[si].clips[ci].inhalt {
             ClipInhalt::Midi(m) => m.noten.clone(),
-            ClipInhalt::Audio(_) => Vec::new(),
+            ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => Vec::new(),
         };
         let note_rect = |n: &Note| -> Rect {
             let x = x0 + achse.x(clip_pos + n.start);
@@ -763,7 +763,7 @@ impl Pianoroll {
             if let Some(fl) = self.regler_flaeche {
                 let spur = match &d.projekt.spuren[si].clips[ci].inhalt {
                     ClipInhalt::Midi(m) => m.regler_spur(fl.art),
-                    ClipInhalt::Audio(_) => None,
+                    ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => None,
                 };
                 reglerspur::malen(&reglerspur::Bild { pa: &pa, ppp, skala: skala_r, bereich: spur_r, fl, clip_len, farbe }, spur, &self.regler);
             }

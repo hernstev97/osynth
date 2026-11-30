@@ -101,6 +101,8 @@ pub fn griff_bei(m: Pos2, cr: Rect, c: &Clip, px: f64) -> Option<Griff> {
     if let Some(x) = erste_grenze(cr, c, px)
         && (m.x - x).abs() <= 4.0
         && m.y >= cr.center().y
+        // OSY-26: beim Muster-Clip bestimmt das Muster die Länge eines Durchgangs
+        && !matches!(c.inhalt, ClipInhalt::Muster(_))
     {
         return Some(Griff::Durchgang);
     }

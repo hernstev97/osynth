@@ -22,7 +22,8 @@ pub fn bus_kurzname(name: &str) -> &str {
 
 /// Name des Instruments einer Spur (erstes Instrument der Kette), sonst `None`.
 pub fn instrument_name(spur: &Spur) -> Option<&str> {
-    spur.kanal.geraete.iter().find(|p| p.instrument).map(|p| p.name.as_str())
+    // OSY-26: ohne Plugin-Instrument spielt das eingebaute Drum-Kit, wenn die Spur eins hat
+    spur.kanal.geraete.iter().find(|p| p.instrument).map(|p| p.name.as_str()).or(spur.drumkit_aktiv().map(|_| "Drum-Kit"))
 }
 
 pub fn spurkopf(

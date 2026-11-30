@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
 
 mod midi_regler;
 pub use midi_regler::{PITCHBEND_MAX, PITCHBEND_MITTE, ReglerArt, ReglerPunkt, ReglerSpur};
+// OSY-26: Step-Sequencer (Muster, Zeilen, Drum-Kit)
+pub mod muster;
+pub use muster::{DrumKit, Klang, Muster, MusterClip, Schrittweite, Step, Zeile};
 
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
@@ -105,6 +108,10 @@ pub struct Projekt {
     pub busse: Vec<Bus>,
     #[serde(default = "Kanal::master")]
     pub master: Kanal,
+    /// Muster des Step-Sequencers (OSY-26, siehe [`muster`]). Muster-Clips verweisen per ID
+    /// hierher. Ohne Muster wird nichts geschrieben.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muster: Vec<Muster>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +268,10 @@ pub struct Spur {
     pub eingang: Eingang,
     #[serde(default)]
     pub clips: Vec<Clip>,
+    /// Eingebautes Drum-Kit (OSY-26, nur MIDI-Spuren): natives Instrument der Engine, siehe
+    /// [`muster::DrumKit`] und [`Spur::drumkit_aktiv`]. Ohne Kit wird nichts geschrieben.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drumkit: Option<DrumKit>,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -406,6 +417,8 @@ impl Clip {
 pub enum ClipInhalt {
     Audio(AudioClip),
     Midi(MidiClip),
+    /// Muster des Step-Sequencers (OSY-26): Verweis auf `Projekt::muster`, liegt auf MIDI-Spuren
+    Muster(MusterClip),
 }
 
 /// Verweis auf ein Sample im Projekt – über den Inhalt, nicht über den Pfad.
@@ -735,6 +748,7 @@ impl Projekt {
             spuren: Vec::new(),
             busse: Vec::new(),
             master: Kanal::master(),
+            muster: Vec::new(),
         }
     }
 
@@ -751,6 +765,7 @@ impl Projekt {
             hoehe: None,
             eingang: Eingang::Standard,
             clips: Vec::new(),
+            drumkit: None,
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -834,13 +849,15 @@ impl Projekt {
             .fold(0.0, f64::max)
     }
 
-    /// Alle Sample-Verweise des Projekts.
+    /// Alle Sample-Verweise des Projekts: Audioclips und die Klänge der Drum-Kits (OSY-26).
     pub fn samples(&self) -> impl Iterator<Item = (&Spur, &SampleVerweis)> {
         self.spuren.iter().flat_map(|s| {
-            s.clips.iter().filter_map(move |c| match &c.inhalt {
+            let clips = s.clips.iter().filter_map(move |c| match &c.inhalt {
                 ClipInhalt::Audio(a) => Some((s, &a.sample)),
-                ClipInhalt::Midi(_) => None,
-            })
+                ClipInhalt::Midi(_) | ClipInhalt::Muster(_) => None,
+            });
+            let kit = s.drumkit.iter().flat_map(move |k| k.klaenge.iter().map(move |k| (s, &k.sample)));
+            clips.chain(kit)
         })
     }
 

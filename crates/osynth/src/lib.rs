@@ -57,3 +57,6 @@ pub mod eingangswahl;
 pub mod einstellungen;
 pub mod einstellungen_dialog;
 pub mod kuerzel;
+// OSY-26: Step-Sequencer (Editor, Muster anlegen und ablegen) und die Liste „Steps“
+pub mod steps;
+pub mod steps_leiste;

@@ -37,6 +37,8 @@ pub mod speicher;
 pub mod text;
 pub mod vergleich;
 mod vergleich_regler;
+// OSY-26: Klartext für Muster und Drum-Kit
+mod vergleich_muster;
 
 /// Das Projektmodell (re-exportiert, damit Nutzer nur einen Crate brauchen).
 pub use osynth_modell as modell;

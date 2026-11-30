@@ -651,11 +651,12 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
         let e = gruppe.iter().map(|c| c.position + c.laenge).fold(f64::MIN, f64::max);
         let erste = &gruppe[0];
         let neu = match &erste.inhalt {
-            ClipInhalt::Midi(_) => {
+            // OSY-26: Muster-Clips werden beim Kleben zu Noten (wie Logics Pattern-Regionen)
+            ClipInhalt::Midi(_) | ClipInhalt::Muster(_) => {
                 let mut noten = Vec::new();
                 for c in gruppe.iter().filter(|c| !c.stumm) {
-                    if let ClipInhalt::Midi(m) = &c.inhalt {
-                        noten.extend(midi_noten_im_song(c, m).into_iter().map(|mut n| {
+                    if let Some(eigene) = p.clip_noten(c) {
+                        noten.extend(midi_noten_im_song(c, &MidiClip { noten: eigene.into_owned(), ..Default::default() }).into_iter().map(|mut n| {
                             n.start += c.position - a;
                             n
                         }));
