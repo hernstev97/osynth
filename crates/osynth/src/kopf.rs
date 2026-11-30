@@ -103,7 +103,7 @@ impl Kopf {
             egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&resp));
         }
         egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(6.0).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_min_width(300.0);
+            ui.set_width(300.0);
             let v = &mut projekt.varispeed;
             if malen::menue_eintrag(ui, "Varispeed", if v.an { malen::HAKEN } else { "" }, true).clicked() {
                 v.an = !v.an;
@@ -215,7 +215,9 @@ impl Kopf {
         let b1 = malen::grp_breite(&p, GrpArt::Transport, &tp1);
         let b2 = malen::grp_breite(&p, GrpArt::Transport, &tp2);
         let b3 = malen::grp_breite(&p, GrpArt::Transport, &tp3);
-        let lcd = Lcd::messen(&p, projekt, st);
+        // schmale Fenster (1920 Punkte auf HDMI-A-1): die Anzeige rückt enger zusammen, damit
+        // das Varispeed-Feld (OSY-22) Platz hat
+        let lcd = Lcd::messen(&p, projekt, st, rect.width() < 2000.0);
         let gesamt = b1 + b2 + lcd.breite + b3 + 30.0;
         // ---------- rechts ----------
         let rechts_ende = rect.max.x - 14.0;
@@ -538,7 +540,7 @@ impl Kopf {
             if bi > 0 {
                 malen::vstrich(p, x, r.min.y, r.max.y, theme::HAIR);
             }
-            let mut cx = x + 16.0;
+            let mut cx = x + l.rand / 2.0;
             for (zi, z) in block.zellen.iter().enumerate() {
                 let mitte = cx + z.breite / 2.0;
                 let (nh, gr) = (z.groesse, z.groesse);
@@ -710,10 +712,12 @@ struct Block {
 struct Lcd {
     bloecke: Vec<Block>,
     breite: f32,
+    /// Rand eines Blocks links und rechts zusammen
+    rand: f32,
 }
 
 impl Lcd {
-    fn messen(p: &egui::Painter, projekt: &osynth_modell::Projekt, st: &Status) -> Lcd {
+    fn messen(p: &egui::Painter, projekt: &osynth_modell::Projekt, st: &Status, eng: bool) -> Lcd {
         // Position, Zeit, Tempo und Taktart an der Abspielposition (OSY-23)
         let zk = projekt.zeitkarte();
         let tp = raster::takt_position(st.position, &zk);
@@ -742,16 +746,18 @@ impl Lcd {
             {
                 let v = &projekt.varispeed;
                 let (wert, farbe) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), theme::AMBER) } else { ("Aus".to_string(), theme::T_3) };
-                zelle(wert, "Varispeed", 15.0, malen::textbreite(p, "+100,00 %", theme::schrift_medium(15.0)), farbe)
+                let min = if v.an { malen::textbreite(p, "−50,00 %", theme::schrift_medium(15.0)) } else { 0.0 };
+                zelle(wert, "Varispeed", 15.0, min, farbe)
             },
         ];
         let mut bloecke = Vec::new();
-        for (zellen, abstand) in [(pos, 10.0), (zeit, 14.0), (ton, 20.0)] {
+        let (rand, abstaende) = if eng { (24.0, [8.0, 14.0, 14.0]) } else { (32.0, [10.0, 14.0, 20.0]) };
+        for (zellen, abstand) in [pos, zeit, ton].into_iter().zip(abstaende) {
             let inhalt: f32 = zellen.iter().map(|z| z.breite).sum::<f32>() + abstand * (zellen.len() - 1) as f32;
-            bloecke.push(Block { breite: inhalt + 32.0, zellen, abstand });
+            bloecke.push(Block { breite: inhalt + rand, zellen, abstand });
         }
         let breite = bloecke.iter().map(|b| b.breite).sum();
-        Lcd { bloecke, breite }
+        Lcd { bloecke, breite, rand }
     }
 }
 

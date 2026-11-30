@@ -30,6 +30,8 @@
 //! `tempo-taktart` (Feld „Taktart ab Takt …“ offen), `tempo-aus` (dasselbe Projekt ohne die
 //! globale Spur: Lineal und Raster nach den Wechseln), `tempo-editor` (dazu die Pianoroll: ihr
 //! Lineal und Raster über denselben Taktartwechsel).
+//! Varispeed (OSY-22), mit dem Demo-Projekt: `varispeed` (an, +6 %, Menü des Felds offen),
+//! `varispeed-an` (an, Anzeige Verstimmung, Menü zu), `varispeed-aus`.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -50,10 +52,10 @@ fn main() {
         return magnet(&aus, b, h, ppp);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
-    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain") || szene.starts_with("tempo");
+    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain") || szene.starts_with("tempo") || szene.starts_with("varispeed");
     let start = match szene.as_str() {
         "arrangement" | "mixer-demo" => Start::Demo(None),
-        s if s.starts_with("sidechain") || (s.starts_with("tempo") && s != "tempo-editor") => Start::Demo(None),
+        s if s.starts_with("sidechain") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
@@ -372,6 +374,22 @@ fn main() {
         }
         "clips" => clips_szene(&mut hh),
         s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
+        s if s.starts_with("varispeed") => {
+            use osynth_modell::{Varispeed, VarispeedAnzeige, VarispeedModus};
+            hh.state_mut().sitzung_mut().projekt.varispeed = match s {
+                "varispeed-aus" => Varispeed::default(),
+                "varispeed-an" => Varispeed { an: true, modus: VarispeedModus::Band, prozent: -5.6126, anzeige: VarispeedAnzeige::Verstimmung },
+                _ => Varispeed { an: true, modus: VarispeedModus::NurGeschwindigkeit, prozent: 6.0, anzeige: VarispeedAnzeige::Prozent },
+            };
+            hh.step();
+            if s == "varispeed" {
+                klick(&mut hh, "Varispeed");
+            }
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..4 {
+                hh.step();
+            }
+        }
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
