@@ -31,7 +31,7 @@ fn midi_projekt() -> Projekt {
     p.loop_bereich = LoopBereich { an: true, start: 0.0, ende: 2.0 };
     let s = p.spur_hinzufuegen("Lead", SpurArt::Midi);
     let n = |t, s, l| Note { tonhoehe: t, start: s, laenge: l, anschlag: 100, kanal: 0 };
-    s.clip_hinzufuegen("Hook", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 1.0), n(64, 1.0, 0.25)] }));
+    s.clip_hinzufuegen("Hook", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 1.0), n(64, 1.0, 0.25)], ..Default::default() }));
     p
 }
 
@@ -174,6 +174,7 @@ fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
             schleife_anker: 0.0,
         }],
         noten: Vec::new(),
+        ..Default::default()
     }));
 }
 

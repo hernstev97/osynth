@@ -40,7 +40,7 @@ fn grundprojekt() -> Projekt {
     serum.makros.push(Makro { name: "Filter".into(), param_id: 0 });
     serum.makros.push(Makro { name: "Biss".into(), param_id: 1 });
     let noten = (0..8).map(|i| note(60 + i, i as f64 * 0.5)).collect();
-    lead.clip_hinzufuegen("Hook", 16.0, 16.0, ClipInhalt::Midi(MidiClip { noten }));
+    lead.clip_hinzufuegen("Hook", 16.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     p.spur_hinzufuegen("Pad", SpurArt::Midi);
     p
 }
@@ -628,4 +628,43 @@ fn klartext_flex() {
     audio(&mut e).flex_marker.remove(0);
     audio(&mut e).flex = false;
     assert_eq!(texte(&vergleiche(&d, &e)), ["Clip ‚Beat‘ auf ‚Drums‘: Flex aus", "Clip ‚Beat‘ auf ‚Drums‘: 1 Flex-Marker entfernt"]);
+}
+
+/// MIDI-Regler (OSY-24) im Klartext: Regler neu, Punkte neu, geändert, gelöscht, Regler gelöscht.
+#[test]
+fn klartext_midi_regler() {
+    use projektstand::modell::{MidiClip, ReglerArt, ReglerPunkt, ReglerSpur};
+    let mut a = Projekt::neu("Regler", 120.0);
+    a.spur_hinzufuegen("Lead", SpurArt::Midi).clip_hinzufuegen("Hook", 0.0, 8.0, ClipInhalt::Midi(MidiClip::default()));
+    fn midi(p: &mut Projekt) -> &mut MidiClip {
+        match &mut p.spuren[0].clips[0].inhalt {
+            ClipInhalt::Midi(m) => m,
+            _ => unreachable!(),
+        }
+    }
+    let bahn = |art: ReglerArt, kanal: u8, punkte: &[(f64, u16)]| ReglerSpur { art, kanal, punkte: punkte.iter().map(|&(zeit, wert)| ReglerPunkt { zeit, wert }).collect() };
+    let mut b = a.clone();
+    midi(&mut b).regler = vec![bahn(ReglerArt::Pitchbend, 0, &[(0.0, 8192), (1.0, 12000), (2.0, 8192)]), bahn(ReglerArt::SUSTAIN, 0, &[(0.5, 127)])];
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Pitchbend neu in ‚Hook‘ (Lead): 3 Punkte", "Sustain neu in ‚Hook‘ (Lead): 1 Punkt"]);
+    assert_eq!(vergleiche(&a, &b)[0].art, Art::Neu);
+    assert!(vergleiche(&b, &b).is_empty());
+    // ein Punkt verschoben, zwei dazu
+    let mut c = b.clone();
+    midi(&mut c).regler[0].punkte[1].wert = 16383;
+    midi(&mut c).regler[0].punkte.push(ReglerPunkt { zeit: 3.0, wert: 0 });
+    midi(&mut c).regler[0].punkte.push(ReglerPunkt { zeit: 4.0, wert: 8192 });
+    assert_eq!(texte(&vergleiche(&b, &c)), ["Pitchbend: 2 Punkte neu und 1 geändert in ‚Hook‘ (Lead)"]);
+    // Pedal weg, Modulation auf Kanal 2 und CC 20 dazu, ein Pitchbend-Punkt gelöscht
+    let mut d = c.clone();
+    midi(&mut d).regler.remove(1);
+    midi(&mut d).regler[0].punkte.pop();
+    midi(&mut d).regler.push(bahn(ReglerArt::MODULATION, 1, &[(0.0, 64)]));
+    midi(&mut d).regler.push(bahn(ReglerArt::Cc(20), 0, &[(0.0, 1), (1.0, 2)]));
+    assert_eq!(
+        texte(&vergleiche(&c, &d)),
+        ["Pitchbend: 1 Punkt gelöscht in ‚Hook‘ (Lead)", "Modulation (Kanal 2) neu in ‚Hook‘ (Lead): 1 Punkt", "CC 20 neu in ‚Hook‘ (Lead): 2 Punkte", "Sustain gelöscht in ‚Hook‘ (Lead)"]
+    );
+    assert_eq!(vergleiche(&c, &d).last().unwrap().art, Art::Geloescht);
+    // rückwärts gelesen: Regler gelöscht
+    assert_eq!(texte(&vergleiche(&b, &a)), ["Pitchbend gelöscht in ‚Hook‘ (Lead)", "Sustain gelöscht in ‚Hook‘ (Lead)"]);
 }

@@ -172,7 +172,7 @@ fn aufnahme_audio_und_midi() {
                     assert!((position - 8.0).abs() < 1e-9);
                     audio = Some(datei);
                 }
-                Ereignis::MidiAufgenommen { spur_id, noten, position } => {
+                Ereignis::MidiAufgenommen { spur_id, noten, position, .. } => {
                     assert_eq!(spur_id, m_id);
                     midi = Some((noten, position));
                 }

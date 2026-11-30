@@ -42,6 +42,8 @@ pub enum Aktion {
     /// Kleben-Werkzeug (OSY-54): Audioclips einer Spur offline in eine neue Datei rendern und
     /// durch einen Clip ersetzen
     AudioKleben(Vec<String>),
+    /// Step-Sequencer (OSY-26): Sample als neue Zeile ins Drum-Kit (braucht die Sitzung)
+    Steps(crate::steps::StepsAktion),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).
@@ -51,4 +53,6 @@ pub enum Ziehgut {
     Plugin(osynth_plugin_host::PluginInfo),
     /// Datei aus der Bibliothek (OSY-5): auf eine Spur = importieren wie aus dem Dateimanager
     Datei(PathBuf),
+    /// Muster aus der Leiste „Steps“ (OSY-26): ID des Musters, `None` = neues leeres Muster
+    Muster(Option<String>),
 }

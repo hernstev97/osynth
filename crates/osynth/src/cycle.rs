@@ -83,11 +83,11 @@ mod tests {
     fn projekt() -> (Projekt, String, String, String) {
         let mut p = Projekt::neu("Cycle", 120.0);
         let noten = vec![note(1.0, 1.0), note(2.5, 0.5), note(6.0, 1.5)];
-        let m = p.spur_hinzufuegen("Synth", SpurArt::Midi).clip_hinzufuegen("Hook", 4.0, 8.0, ClipInhalt::Midi(MidiClip { noten })).id.clone();
+        let m = p.spur_hinzufuegen("Synth", SpurArt::Midi).clip_hinzufuegen("Hook", 4.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
         let s = SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 };
         let a = p.spur_hinzufuegen("Loop", SpurArt::Audio).clip_hinzufuegen("Loop", 16.0, 8.0, ClipInhalt::Audio(AudioClip::neu(s))).id.clone();
         let l = p.spur_hinzufuegen("Arp", SpurArt::Midi);
-        let c = l.clip_hinzufuegen("Arp", 32.0, 16.0, ClipInhalt::Midi(MidiClip { noten: vec![note(0.0, 1.0), note(2.0, 1.0)] }));
+        let c = l.clip_hinzufuegen("Arp", 32.0, 16.0, ClipInhalt::Midi(MidiClip { noten: vec![note(0.0, 1.0), note(2.0, 1.0)], ..Default::default() }));
         c.schleife = Some(Schleife { laenge: 4.0, versatz: 1.0 });
         let lid = c.id.clone();
         (p, m, a, lid)

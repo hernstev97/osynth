@@ -87,13 +87,17 @@ pub(crate) struct ClipListe {
     pub audio: Vec<RtAudioClip>,
     /// nach `start` sortiert
     pub noten: Vec<RtNote>,
+    /// CC, Pitchbend, Aftertouch der MIDI-Clips (OSY-24)
+    pub regler: crate::regler::ReglerListe,
 }
 
 impl ClipListe {
     /// Clips einer Spur übersetzen. `holen` liefert das gerenderte Sample eines Audioclips
-    /// (oder `None`, solange es noch rendert).
+    /// (oder `None`, solange es noch rendert). `muster` = Muster des Projekts (OSY-26): ein
+    /// Muster-Clip spielt die Noten aus `Muster::noten`, wiederholt über seine Länge.
     pub fn aus_spur(
         spur: &Spur,
+        muster: &[osynth_modell::Muster],
         tempo: f64,
         abtastrate: u32,
         holen: &mut dyn FnMut(&osynth_modell::AudioClip) -> Option<Arc<Gerendert>>,
@@ -132,33 +136,42 @@ impl ClipListe {
                         schleife_anker: c.position - schleife.map(|s| s.versatz).unwrap_or(0.0),
                     });
                 }
-                ClipInhalt::Midi(m) => {
-                    // Loop: die Noten jedes Durchgangs werden hier (nicht im Audio-Thread) zu
-                    // eigenen Noten. Jede endet spätestens am Ende ihres Durchgangs, so bleibt
-                    // an der Loop-Grenze nichts hängen. Ohne Loop gibt es genau einen Abschnitt.
-                    let durchgang = c.durchgang();
-                    for ab in c.abschnitte() {
-                        let bis = ab.inhalt + (ab.ende - ab.anfang);
-                        for n in &m.noten {
-                            if !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) || n.tonhoehe > 127 {
-                                continue;
-                            }
-                            let a = ab.anfang + (n.start - ab.inhalt);
-                            let e = (ab.anfang + (n.start + n.laenge - ab.inhalt)).min(ab.ende);
-                            liste.noten.push(RtNote {
-                                start: c.position + a,
-                                ende: c.position + e,
-                                tonhoehe: n.tonhoehe,
-                                anschlag: n.anschlag.clamp(1, 127),
-                                kanal: n.kanal & 0x0F,
-                            });
-                        }
+                ClipInhalt::Midi(m) => liste.noten_ausrollen(c, &m.noten, c.durchgang(), c.abschnitte()),
+                // OSY-26: Muster-Clip = Noten des Musters, ein Durchgang ist so lang wie das Muster
+                ClipInhalt::Muster(mc) => {
+                    if let Some(m) = muster.iter().find(|m| m.id == mc.muster) {
+                        liste.noten_ausrollen(c, &m.noten(), m.dauer(), osynth_modell::muster::clip_abschnitte(c, m));
                     }
                 }
             }
         }
         liste.noten.sort_by(|a, b| a.start.total_cmp(&b.start));
+        liste.regler = crate::regler::ReglerListe::aus_spur(spur);
         liste
+    }
+
+    /// Noten eines Clips in absolute Noten übersetzen. Loop: die Noten jedes Durchgangs werden
+    /// hier (nicht im Audio-Thread) zu eigenen Noten. Jede endet spätestens am Ende ihres
+    /// Durchgangs, so bleibt an der Loop-Grenze nichts hängen. Ohne Loop gibt es genau einen
+    /// Abschnitt.
+    fn noten_ausrollen(&mut self, c: &osynth_modell::Clip, noten: &[osynth_modell::Note], durchgang: f64, abschnitte: osynth_modell::Abschnitte) {
+        for ab in abschnitte {
+            let bis = ab.inhalt + (ab.ende - ab.anfang);
+            for n in noten {
+                if !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) || n.tonhoehe > 127 {
+                    continue;
+                }
+                let a = ab.anfang + (n.start - ab.inhalt);
+                let e = (ab.anfang + (n.start + n.laenge - ab.inhalt)).min(ab.ende);
+                self.noten.push(RtNote {
+                    start: c.position + a,
+                    ende: c.position + e,
+                    tonhoehe: n.tonhoehe,
+                    anschlag: n.anschlag.clamp(1, 127),
+                    kanal: n.kanal & 0x0F,
+                });
+            }
+        }
     }
 
     /// Audioclips im Stück `[s0, s0+len)` der Zeitachse in `l`/`r` (Länge `len`) mischen.
@@ -244,6 +257,8 @@ pub(crate) struct MidiZustand {
     pub aktiv: Vec<AktiveNote>,
     /// Ereignisse des laufenden Blocks für das Instrument
     pub ev: Vec<Ev>,
+    /// zuletzt gesendete Regler-Werte (OSY-24)
+    pub regler: crate::regler::ReglerZustand,
 }
 
 #[inline]
@@ -253,7 +268,7 @@ pub(crate) fn midi_ev(offset: u32, status: u8, d1: u8, d2: u8) -> Ev {
 
 impl MidiZustand {
     pub fn neu() -> Self {
-        MidiZustand { aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV), ev: Vec::with_capacity(MAX_EVENTS) }
+        MidiZustand { aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV), ev: Vec::with_capacity(MAX_EVENTS), regler: crate::regler::ReglerZustand::neu() }
     }
 
     /// Noten im Stück `[s0, s0+len)` der Zeitachse; `off` = Lage des Stücks im Block.
@@ -326,6 +341,8 @@ impl MidiZustand {
             self.ev[i] = midi_ev(off, 0xB0 | a.kanal, 123, 0);
             self.aktiv.retain(|x| x.kanal != a.kanal);
         }
+        // Haltepedale aus Clips lösen, sonst klängen die beendeten Noten weiter (OSY-24)
+        self.regler.sprung(off, &mut self.ev);
     }
 
     /// Ereignisse nach Zeit ordnen; bei gleicher Zeit Parameter, dann Note-Off, dann der Rest.
@@ -450,13 +467,13 @@ mod tests {
     fn midi_spur(position: f64, laenge: f64, schleife: Option<(f64, f64)>, noten: &[(f64, f64, u8)]) -> Spur {
         let mut p = osynth_modell::Projekt::neu("Loop", 120.0);
         let noten = noten.iter().map(|&(start, laenge, t)| osynth_modell::Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 }).collect();
-        let c = p.spur_hinzufuegen("M", osynth_modell::SpurArt::Midi).clip_hinzufuegen("L", position, laenge, ClipInhalt::Midi(osynth_modell::MidiClip { noten }));
+        let c = p.spur_hinzufuegen("M", osynth_modell::SpurArt::Midi).clip_hinzufuegen("L", position, laenge, ClipInhalt::Midi(osynth_modell::MidiClip { noten, ..Default::default() }));
         c.schleife = schleife.map(|(laenge, versatz)| osynth_modell::Schleife { laenge, versatz });
         p.spuren.remove(0)
     }
 
     fn rt(s: &Spur) -> Vec<(f64, f64, u8)> {
-        ClipListe::aus_spur(s, 120.0, 48000, &mut |_| None).noten.iter().map(|n| (n.start, n.ende, n.tonhoehe)).collect()
+        ClipListe::aus_spur(s, &[], 120.0, 48000, &mut |_| None).noten.iter().map(|n| (n.start, n.ende, n.tonhoehe)).collect()
     }
 
     #[test]
@@ -489,12 +506,73 @@ mod tests {
         assert_eq!(v, vec![(3.5, 4.0, 62), (4.0, 4.5, 60), (5.5, 6.0, 62)]);
     }
 
+    // ----------------------------------------------------------------- Muster (OSY-26)
+
+    /// Ein Muster-Clip spielt wie ein MIDI-Clip mit Loop: jeder Durchgang eigene Noten, an der
+    /// Grenze abgeschnitten, Versatz nach dem Teilen, stumme Zeilen fehlen; auf einer Spur mit
+    /// Plugin-Instrument sind das die Noten für das Plugin.
+    #[test]
+    fn muster_clip_wird_zu_noten() {
+        use osynth_modell::{Muster, Schleife, SpurArt};
+        let mut p = osynth_modell::Projekt::neu("Muster", 120.0);
+        p.spur_hinzufuegen("Bass", SpurArt::Midi);
+        let mut m = Muster::neu("Bass 1");
+        m.laenge = 8; // 2 Schläge
+        let a = m.zeile_hinzufuegen("C1", 36, 0);
+        let b = m.zeile_hinzufuegen("G1", 43, 0);
+        m.zeile_mut(&a).unwrap().setzen(0, Some(100));
+        m.zeile_mut(&a).unwrap().setzen(7, Some(90));
+        m.zeile_mut(&b).unwrap().setzen(4, Some(80));
+        let mid = m.id.clone();
+        p.muster_setzen(m);
+        // Clip ab Schlag 4, 5 Schläge: Durchgänge bei 4, 6 und 8 (halb)
+        p.muster_clip_anlegen(0, &mid, 4.0, 5.0).unwrap();
+        let rt = |p: &osynth_modell::Projekt| {
+            let l = ClipListe::aus_spur(&p.spuren[0], &p.muster, 120.0, 48000, &mut |_| None);
+            l.noten.iter().map(|n| (n.start, n.ende, n.tonhoehe, n.anschlag)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rt(&p),
+            vec![
+                (4.0, 4.25, 36, 100),
+                (5.0, 5.25, 43, 80),
+                (5.75, 6.0, 36, 90),
+                (6.0, 6.25, 36, 100),
+                (7.0, 7.25, 43, 80),
+                (7.75, 8.0, 36, 90),
+                (8.0, 8.25, 36, 100),
+            ]
+        );
+        // dieselben Ereignisse bei jeder Blockgröße, gleich viele An wie Aus
+        let l = ClipListe::aus_spur(&p.spuren[0], &p.muster, 120.0, 48000, &mut |_| None);
+        let e = lauf(&l, 64, 4000);
+        assert_eq!(e, lauf(&l, 1000, 256));
+        assert_eq!(e.iter().filter(|x| x.1 == 0x90).count(), 7);
+        assert_eq!(e.iter().filter(|x| x.1 == 0x80).count(), 7);
+        // Step 7 endet genau an der Grenze, Step 0 beginnt dort: erst Aus, dann An im selben Sample
+        let grenze: Vec<_> = e.iter().filter(|x| x.0 == 6 * 24000).collect();
+        assert_eq!(grenze, vec![&(144000, 0x80, 36), &(144000, 0x90, 36)]);
+        // Versatz (rechter Teil nach dem Teilen): beginnt mitten im Muster; das Feld im Clip darf
+        // dabei eine veraltete Länge tragen, es gilt die Länge des Musters
+        p.spuren[0].clips[0].schleife = Some(Schleife { laenge: 99.0, versatz: 1.0 });
+        p.spuren[0].clips[0].laenge = 2.0;
+        assert_eq!(rt(&p), vec![(4.0, 4.25, 43, 80), (4.75, 5.0, 36, 90), (5.0, 5.25, 36, 100)]);
+        // stumme Zeile, stummer Clip, fehlendes Muster: keine Noten
+        p.muster[0].zeilen[0].stumm = true;
+        assert_eq!(rt(&p), vec![(4.0, 4.25, 43, 80)]);
+        p.spuren[0].clips[0].stumm = true;
+        assert!(rt(&p).is_empty());
+        p.spuren[0].clips[0].stumm = false;
+        p.muster.clear();
+        assert!(rt(&p).is_empty());
+    }
+
     #[test]
     fn midi_loop_grenze_mitten_im_block() {
         // Ganze Note über den Durchgang (2 Schläge = 48000 Samples): an jeder Grenze erst Aus,
         // dann An im selben Sample; am Ende ist alles aus. Unabhängig von der Blockgröße.
         let s = midi_spur(0.0, 7.0, Some((2.0, 0.0)), &[(0.0, 2.0, 60), (1.0, 5.0, 67)]);
-        let l = ClipListe::aus_spur(&s, 120.0, 48000, &mut |_| None);
+        let l = ClipListe::aus_spur(&s, &[], 120.0, 48000, &mut |_| None);
         let a = lauf(&l, 64, 3000);
         for (n, b) in [(77usize, 2500usize), (1000, 192), (4096, 47)] {
             let x = lauf(&l, n, b);

@@ -114,7 +114,7 @@ fn ganzes_szenario() {
         .unwrap();
     match &mut p.spur_nach_name_mut("Drums").unwrap().clips[0].inhalt {
         ClipInhalt::Audio(a) => a.sample = kick2,
-        ClipInhalt::Midi(_) => unreachable!(),
+        ClipInhalt::Midi(_) | ClipInhalt::Muster(_) => unreachable!(),
     }
     p.spur_entfernen("Pad");
     assert_eq!(

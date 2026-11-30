@@ -29,6 +29,8 @@
 //!   Audio-Threads (Aufrufe der Oberfläche und ein Pflege-Thread alle 10 ms).
 //! * `graph`: Kanäle, Ketten, Sends, Busse (topologisch), Solo-Regeln.
 //! * `clips`, `samples`, `metronom`, `messung`, `aufnahme`, `export`.
+//! * `regler`: CC, Pitchbend und Aftertouch aus MIDI-Clips (OSY-24): Sollwert je Stelle im Song,
+//!   dadurch „Chase“ nach jedem Sprung; Einsammeln bei der Aufnahme.
 //!
 //! Signalfluss je Kanal: Quelle → Geräte-Kette → Sends vor dem Fader → Fader und Pan →
 //! Sends nach dem Fader (vor dem Pan) → Ausgang (Master oder Bus). Am Ende: Master-Kette,
@@ -40,6 +42,12 @@
 //! dem Fader. Quellen werden vorher gerechnet (Rechenplan in `graph`), Latenzen ausgeglichen,
 //! Schleifen mit Klartext verworfen. [`sidechain_quellen`] liefert der Oberfläche die wählbaren
 //! Quellen samt Sperrgrund; `Status::neben_eingaenge` meldet, welche Plugins einen Neben-Eingang haben.
+//!
+//! **Step-Sequencer** (OSY-26): Muster-Clips (`ClipInhalt::Muster`) spielen wie MIDI-Clips; ihre
+//! Noten kommen aus `osynth_modell::Muster::noten`, ein Durchgang ist so lang wie das Muster.
+//! Eine MIDI-Spur mit `Spur::drumkit` und ohne Plugin-Instrument klingt über das eingebaute
+//! Drum-Kit (`drumkit`): natives Instrument an der Stelle des Instruments, vor der Geräte-Kette.
+//! Änderungen an Muster und Kit gehen ohne Neuaufbau an den Audio-Thread.
 // `!(x > 0.0)` ist hier Absicht: fängt auch NaN ab.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::type_complexity)]
 use osynth_modell::{Inhalt, Projekt, SampleVerweis};
@@ -50,6 +58,8 @@ use std::time::Duration;
 
 mod aufnahme;
 mod clips;
+// OSY-26: eingebautes Drum-Kit (natives Instrument)
+mod drumkit;
 mod export;
 mod gemeinsam;
 mod graph;
@@ -57,6 +67,7 @@ mod kern;
 mod messung;
 mod metronom;
 mod pruefstand;
+mod regler;
 mod samples;
 mod steuerung;
 mod treiber;
@@ -341,7 +352,9 @@ pub enum Ereignis {
     PluginZustand { plugin_id: String, zustand: Vec<u8> },
     /// Aufnahme beendet: Audio-Datei bzw. Noten für die Spur
     AudioAufgenommen { spur_id: String, datei: PathBuf, position: f64 },
-    MidiAufgenommen { spur_id: String, noten: Vec<osynth_modell::Note>, position: f64 },
+    /// `regler`: mit aufgenommene Controller, Pitchbend und Aftertouch (OSY-24), Zeiten wie
+    /// bei den Noten ab `position`
+    MidiAufgenommen { spur_id: String, noten: Vec<osynth_modell::Note>, regler: Vec<osynth_modell::ReglerSpur>, position: f64 },
     SchutzAusgeloest { grund: String },
     Fehler(String),
     /// Plugin-Fenster wurde vom Nutzer geschlossen

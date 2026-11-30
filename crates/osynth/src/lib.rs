@@ -13,6 +13,8 @@ pub mod widgets;
 pub mod spurkopf;
 pub mod mixer;
 pub mod geraete;
+// Eigene Geräte (OSY-29 Kanal-EQ, OSY-58 Kompressor): Fenster, Kurzfassung, Mixer-Vorschau
+pub mod eigen;
 pub mod lautheit;
 // Paket C1
 pub mod aktion;
@@ -31,6 +33,7 @@ pub mod leiste;
 pub mod malen;
 pub mod pianoroll;
 pub mod raster;
+pub mod reglerspur;
 pub mod selbsttest;
 pub mod tasten;
 pub mod verlauf;
@@ -56,5 +59,6 @@ pub mod eingangswahl;
 pub mod einstellungen;
 pub mod einstellungen_dialog;
 pub mod kuerzel;
-// Eigene Geräte (OSY-29 Kanal-EQ, OSY-58 Kompressor): Fenster, Kurzfassung, Mixer-Vorschau
-pub mod eigen;
+// OSY-26: Step-Sequencer (Editor, Muster anlegen und ablegen) und die Liste „Steps“
+pub mod steps;
+pub mod steps_leiste;

@@ -98,6 +98,8 @@ pub(crate) struct Kern {
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
     stuecke: [(usize, i64, usize); MAX_STUECKE],
     n_stuecke: usize,
+    /// Stop oder Sprung während der Wiedergabe: die Drum-Kits blenden in diesem Block aus (OSY-26)
+    kit_stopp: bool,
 }
 
 fn ausgang_ziel(o: &KernOptionen) -> f32 {
@@ -191,6 +193,7 @@ impl Kern {
             sample_vorhoeren: crate::vorhoeren::KernVorhoeren::neu(),
             stuecke: [(0, 0, 0); MAX_STUECKE],
             n_stuecke: 0,
+            kit_stopp: false,
         }
     }
 
@@ -256,8 +259,15 @@ impl Kern {
         }
         self.mithoeren(&mut g, n, eingang);
         self.midi_eingang(&mut g, n, midi);
+        let kit_stopp = std::mem::take(&mut self.kit_stopp);
         for k in g.kanaele[..g.n_spuren].iter_mut() {
             k.midi.sortieren();
+            // OSY-26: das eingebaute Drum-Kit spielt die Noten der Spur, vor der Geräte-Kette
+            if let Some(kit) = k.kit.as_deref_mut() {
+                let [l, r] = &mut k.buf;
+                let aus = &mut self.aus;
+                kit.rendern(&k.midi.ev, &mut l[..n], &mut r[..n], kit_stopp, &mut |d| melden(aus, VonKern::Muell(Muell::Kit(d))));
+            }
         }
         // Frist für alle Plugin-Stufen zusammen
         let frist_ende = match self.opt.frist {
@@ -357,6 +367,17 @@ impl Kern {
                     self.sample_vorhoeren.setzen(v, &self.anzeige, &mut |m| melden(aus, m));
                 }
                 ZuKern::VorhoerPegel(f) => self.sample_vorhoeren.pegel_setzen(f),
+                ZuKern::Kit { generation, kanal, kit } => {
+                    let ziel = self.graph.as_deref_mut().filter(|g| g.generation == generation).and_then(|g| g.kanaele.get_mut(kanal)).and_then(|k| k.kit.as_deref_mut());
+                    match ziel {
+                        Some(k) => {
+                            for alt in k.setzen(kit).into_iter().flatten() {
+                                melden(&mut self.aus, VonKern::Muell(Muell::Kit(alt)));
+                            }
+                        }
+                        None => melden(&mut self.aus, VonKern::Muell(Muell::Kit(kit))),
+                    }
+                }
                 ZuKern::Kopfhoerer { an, deckel } => {
                     self.kopfhoerer = an;
                     self.ausgang_ziel = self.ausgang_basis * if an { deckel.clamp(0.0, 1.0) } else { 1.0 };
@@ -409,6 +430,7 @@ impl Kern {
                     self.pos = self.gehoert();
                     self.spielt = false;
                     self.noten_aus = Some(0);
+                    self.kit_stopp = true;
                     self.aufnahme_stoppen(true);
                     self.aufnahme_an = false;
                     self.einzaehlen_bis = None;
@@ -444,6 +466,7 @@ impl Kern {
                 self.spiel_start = self.pos;
                 if self.spielt {
                     self.noten_aus = Some(0);
+                    self.kit_stopp = true;
                     if self.aufnahme_laeuft {
                         self.aufnahme_stoppen(false);
                         self.aufnahme_ab = self.pos;
@@ -492,6 +515,10 @@ impl Kern {
     fn quellen(&mut self, g: &mut Graph, n: usize, eingang: &[&[f32]]) {
         self.n_stuecke = 0;
         if !self.spielt {
+            // Stillstand: Pitchbend, Modulation, Pedale aus Clips zurück in Ruhe (OSY-24)
+            for k in g.kanaele[..g.n_spuren].iter_mut() {
+                k.midi.regler.ruhe(&mut k.midi.ev);
+            }
             return;
         }
         let mut off = 0usize;
@@ -554,6 +581,7 @@ impl Kern {
                 if !c.noten.is_empty() || !k.midi.aktiv.is_empty() {
                     k.midi.noten(c, &self.zeit, s0, len, off);
                 }
+                crate::regler::stueck(&mut k.midi, c, &self.zeit, s0, len, off);
             }
         }
         let einzaehlen = self.einzaehlen_bis.map(|e| s0 < e).unwrap_or(false);
