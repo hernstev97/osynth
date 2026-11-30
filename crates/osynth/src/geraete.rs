@@ -423,10 +423,10 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
                 verschieben(&mut kanal.geraete, z.von, l);
                 ui.data_mut(|d| d.remove::<Ziehen>(zid));
             }
-        } else if let (Some(_), Some(pos)) = (rack_resp.dnd_hover_payload::<PluginInfo>(), zeiger) {
+        } else if let (Some(_), Some(pos)) = (crate::spuren::plugin_hover(&rack_resp), zeiger) {
             markierung = Some(luecke(pos.x));
         }
-        if let (Some(info), Some(pos)) = (rack_resp.dnd_release_payload::<PluginInfo>(), zeiger) {
+        if let (Some(info), Some(pos)) = (crate::spuren::plugin_release(&rack_resp), zeiger) {
             plugin_einfuegen(kanal, &info, Some(luecke(pos.x)));
         }
         if let Some(l) = markierung {

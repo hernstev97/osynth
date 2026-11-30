@@ -227,6 +227,7 @@ impl Arrangement {
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
+        self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
 
@@ -1104,36 +1105,79 @@ impl Arrangement {
             }
         });
 
-        // Drag & Drop aus der Leiste (Samples, Plugins)
-        if let Some(gut) = resp.dnd_hover_payload::<Ziehgut>()
-            && let Some(m) = ui.ctx().pointer_hover_pos()
-        {
-            self.ablage_zeigen(&pa, r, m, p, matches!(*gut, Ziehgut::Plugin(_)));
-        }
-        if let Some(gut) = resp.dnd_release_payload::<Ziehgut>()
-            && let Some(m) = ui.ctx().pointer_interact_pos().or(ui.ctx().pointer_hover_pos())
-        {
-            let (spur, s) = (spur_bei(m), self.raster.einrasten(schlag_bei(m), t));
-            match (*gut).clone() {
-                Ziehgut::Sample(sample) => match spur {
-                    Some(si) if p.spuren[si].art == SpurArt::Audio => aktionen.push(Aktion::SampleEinfuegen { sample, spur: si, position: s }),
-                    Some(_) => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
-                    None => {
-                        let n = p.spuren.iter().filter(|s| s.art == SpurArt::Audio).count() + 1;
-                        p.spur_hinzufuegen(&format!("Audio {n}"), SpurArt::Audio);
-                        aktionen.push(Aktion::SampleEinfuegen { sample, spur: p.spuren.len() - 1, position: s });
-                    }
-                },
-                Ziehgut::Plugin(plugin) => {
-                    if let Some(si) = spur {
-                        aktionen.push(Aktion::PluginEinfuegen { spur: si, plugin });
-                    }
-                }
-            }
-        }
+        // Drag & Drop aus der Leiste (Samples, Plugins): `ablage_leiste` nach den Spurköpfen
         // Datei von außen (Wayland-DnD)
         if let Some(m) = extern_ziehen {
             self.ablage_zeigen(&pa, r, m, p, false);
+        }
+    }
+
+    /// Drag & Drop aus der Leiste (OSY-2, wie Ableton): Spurfläche und Spurkopf nehmen Plugins
+    /// und Samples an, der leere Bereich unter den Spuren legt eine neue Spur an (Instrument →
+    /// MIDI-Spur, Effekt → Audiospur, Sample → Audiospur). Beim Ziehen zeigt eine Markierung,
+    /// wo es landet.
+    fn ablage_leiste(&mut self, ui: &mut egui::Ui, pa: &Painter, p: &mut Projekt, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>, startmarker: f64) {
+        let ctx = ui.ctx().clone();
+        let Some(gut) = crate::spuren::gezogen(&ctx) else { return };
+        let Some(m) = ctx.pointer_latest_pos() else { return };
+        let auf_flaeche = self.spuren_rect.contains(m);
+        if !(auf_flaeche || self.koepfe_rect.contains(m)) || ctx.layer_id_at(m).is_some_and(|l| l != ui.layer_id()) {
+            return;
+        }
+        let n = p.spuren.len();
+        let spur = self.zeilen.bei(m.y - self.spuren_rect.min.y + self.scroll_y).filter(|&i| i < n);
+        // Spurfläche: Position unter der Maus; Spurkopf: am Startmarker (dort beginnt Play)
+        let schlag = if auf_flaeche { self.raster.einrasten(self.achse.schlag(m.x - self.spuren_rect.min.x).max(0.0), p.taktart) } else { startmarker };
+
+        let flaeche = self.koepfe_rect.union(self.spuren_rect);
+        let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
+        let ppp = pa.pixels_per_point();
+        match spur {
+            Some(i) => {
+                let zr = self.kopf_lage(i).unwrap_or(Rect::NOTHING);
+                let zr = malen::px_rect(Rect::from_min_max(zr.min, pos2(self.spuren_rect.max.x, zr.max.y - 1.0)), ppp);
+                pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+                if matches!(gut, Ziehgut::Sample(_)) {
+                    let x = self.x_von(schlag);
+                    if x >= self.spuren_rect.min.x {
+                        malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);
+                    }
+                }
+            }
+            None => {
+                let y = self.spuren_rect.min.y + self.zeilen.ende() - self.scroll_y;
+                let r = Rect::from_min_max(pos2(flaeche.min.x, y), pos2(flaeche.max.x, (y + theme::SPUR_H * self.v_zoom).min(flaeche.max.y)));
+                let text = match &gut {
+                    Ziehgut::Plugin(info) => crate::spuren::neue_spur_text(info),
+                    Ziehgut::Sample(_) => "Neue Audiospur".to_string(),
+                };
+                crate::spuren::ablageflaeche(&pa, r, &text);
+            }
+        }
+        if !crate::spuren::losgelassen(&ctx) {
+            return;
+        }
+        egui::DragAndDrop::clear_payload(&ctx);
+        match gut {
+            Ziehgut::Plugin(plugin) => {
+                let si = spur.unwrap_or_else(|| {
+                    let art = crate::spuren::spur_art_fuer(&plugin);
+                    let name = crate::spuren::neuer_spurname(p, art);
+                    p.spur_hinzufuegen(&name, art);
+                    p.spuren.len() - 1
+                });
+                auswahl.spur = Some(p.spuren[si].id.clone());
+                aktionen.push(Aktion::PluginEinfuegen { spur: si, plugin });
+            }
+            Ziehgut::Sample(sample) => match spur {
+                Some(si) if p.spuren[si].art == SpurArt::Audio => aktionen.push(Aktion::SampleEinfuegen { sample, spur: si, position: schlag }),
+                Some(_) => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                None => {
+                    let name = crate::spuren::neuer_spurname(p, SpurArt::Audio);
+                    p.spur_hinzufuegen(&name, SpurArt::Audio);
+                    aktionen.push(Aktion::SampleEinfuegen { sample, spur: p.spuren.len() - 1, position: schlag });
+                }
+            },
         }
     }
 
@@ -1206,8 +1250,7 @@ impl Arrangement {
                 malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::AMBER);
             }
         } else if !nur_spur {
-            pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
-            pa.text(zr.center(), Align2::CENTER_CENTER, "Neue Audiospur", theme::schrift_medium(12.0), theme::AMBER);
+            crate::spuren::ablageflaeche(pa, zr, "Neue Audiospur");
         }
     }
 

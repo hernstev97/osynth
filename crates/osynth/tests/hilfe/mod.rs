@@ -158,3 +158,39 @@ impl Probe {
 }
 
 pub const STRG: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+/// Plugin wie aus der Leiste ziehen: Maus drücken (links in der leeren Leiste), Nutzlast
+/// setzen wie `dnd_set_drag_payload`, in Schritten nach `ziel`, dort loslassen.
+pub fn plugin_info(name: &str, instrument: bool) -> osynth_plugin_host::PluginInfo {
+    osynth_plugin_host::PluginInfo {
+        name: name.into(),
+        hersteller: "Test".into(),
+        format: osynth_modell::PluginFormat::Clap,
+        pfad: format!("/nicht/vorhanden/{name}.clap"),
+        plugin_id: format!("test.{name}"),
+        instrument,
+        yabridge: false,
+    }
+}
+
+impl Probe {
+    pub fn ziehgut_halten(&mut self, gut: osynth::aktion::Ziehgut, ziel: Pos2) {
+        let start = Pos2::new(30.0, 1000.0);
+        self.druecken(start, true, Modifiers::NONE);
+        egui::DragAndDrop::set_payload(&self.h.ctx, gut);
+        for i in 1..=6 {
+            let t = i as f32 / 6.0;
+            self.hin(start + (ziel - start) * t);
+        }
+    }
+
+    pub fn ziehgut_ablegen(&mut self, gut: osynth::aktion::Ziehgut, ziel: Pos2) {
+        self.ziehgut_halten(gut, ziel);
+        self.druecken(ziel, false, Modifiers::NONE);
+        self.schritte(3);
+    }
+
+    pub fn plugins(&self, spur: usize) -> Vec<String> {
+        self.app().projekt().spuren[spur].kanal.geraete.iter().map(|g| g.name.clone()).collect()
+    }
+}
