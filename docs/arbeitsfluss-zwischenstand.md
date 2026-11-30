@@ -1,18 +1,29 @@
 # OSYNTH Arbeitsfluss: Zwischenstand
 
-Stand 30.11.2026, abends. Wird nachgetragen, sobald ein Paket auf main ist.
+Stand 30.11.2026, nachts. Für Steven.
 
 ## Kurz
 
-Der Meilenstein „Arbeitsfluss“ läuft in sieben Paketen parallel: Routing, Spuren und Zoom, Clips, Pianoroll, Bibliothek, Einstellungen, Raster. Plan und Regeln stehen in `docs/arbeitsfluss-plan.md`. Dort stehen auch deine Entscheidungen vom 30.11.:
+Der Meilenstein „Arbeitsfluss“ ist gebaut: alle 21 Issues aus der Liste, in sieben Paketen parallel, alles auf main zusammengeführt. Neu ist:
+
+- **Sidechain** für jedes Plugin mit Sidechain-Eingang, wie in Logic oben im Gerät: mehrere Quellen, je Quelle vor den Effekten, vor dem Fader oder nach dem Fader. Mit echtem Pro-C 3 getestet.
+- **Plugins ziehen** wie in Ableton: auf den Spurkopf, unter die Spuren (neue Spur) und in den Mixer.
+- **Spuren** umsortieren und duplizieren. Ausschneiden mit Strg+X, Zoom mit Strg+↓/↑ und Z, Bildlaufleisten, „Mitlaufen“.
+- **Raster B** im FL-Stil, dazu der Magnet-Knopf mit N.
+- **Clips:** Blenden und Lautstärke direkt am Clip, Loops für Audio- und MIDI-Clips.
+- **Pianoroll:** Anschlag-Spur, Quantisieren mit Stärke, Swing und Notenenden, Kürzen an der linken Kante.
+- **Bibliothek** unter `~/Musik/OSYNTH/Bibliothek/` als Baum, mit Vorhören. FLAC und MP3 bekommen die richtige Länge.
+- **Einstellungen** (Audio, MIDI, Kürzel änderbar), Eingang je Spur, Beenden ohne Datenverlust.
+
+Plan, Regeln und deine Entscheidungen vom 30.11. stehen in `docs/arbeitsfluss-plan.md`:
 - Einstellungen: Dialog nach Ableton
 - Bibliothek: Ordner als Baum
 - Anschlag-Spur: Logic mit Balken
 - Raster: Variante B mit Magnet-Knopf (N)
 
-Die Entwürfe liegen unter `design/arbeitsfluss/`.
+Die Entwürfe liegen unter `design/arbeitsfluss/`. Alle 21 Issues stehen in Selfbound auf „In Review“, „Erledigt“ setzt du.
 
-**Auf main:** Pianoroll, Spuren und Zoom, Raster, Clips, Bibliothek, Einstellungen.
+Alles ist offline getestet, nichts davon habe ich hörbar abgespielt. Darum fängt die Testliste unten leise an. Was ich bei Bediendetails nach Logic entschieden habe, steht unten als Fragen mit Vorschlag.
 
 ## Starten
 
@@ -21,6 +32,8 @@ cd ~/projects/daw
 cargo build --release -p osynth -p osynth-plugin-worker
 ./target/release/osynth
 ```
+
+**Wichtig:** Immer beide bauen. Für die Sidechain hat der gemeinsame Speicher zwischen OSYNTH und den Plugin-Prozessen ein neues Layout; ein alter `osynth-plugin-worker` meldet sich laut.
 
 ## Stand je Paket
 
@@ -32,7 +45,7 @@ cargo build --release -p osynth -p osynth-plugin-worker
 | Clips | OSY-10, OSY-11 | **auf main**, zum Testen |
 | Bibliothek | OSY-5, OSY-19, OSY-20 | **auf main**, zum Testen |
 | Einstellungen und Projekt | OSY-16, OSY-17, OSY-18 | **auf main**, zum Testen |
-| Routing | OSY-1, OSY-12, OSY-50 | in Arbeit |
+| Routing | OSY-1, OSY-12, OSY-50 | **auf main**, zum Testen |
 
 ## Testliste für Steven
 
@@ -143,6 +156,19 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
    - Dasselbe mit Strg+Q.
    - Dasselbe mit `kill $(pgrep -n osynth)` im Terminal. Bitte nur diese eine PID, kein `pkill`.
 
+### Sidechain, Busse löschen, Mixer (OSY-1, OSY-12, OSY-50)
+
+1. Eine Spur „Kick“ mit einem Kick-Loop anlegen und eine Spur „Bass“ mit einem Bass-Loop oder Serum 2.
+2. Auf „Bass“ Pro-C 3 einfügen (Reiter „Geräte“, „+“). Nach dem Laden steht im Gerät die Zeile „Sidechain  Keine“.
+3. Die Zeile anklicken und „Kick“ wählen: Das Feld zeigt „Sidechain  Kick“. Im Fenster von Pro-C „Side Chain Input“ auf External stellen.
+4. **Abspielen:**
+   - Der Bass duckt auf die Kick.
+   - Die Kick stumm schalten: Der Bass duckt weiter, weil die Quelle vor dem Fader abgegriffen wird.
+   - Den Abgriff auf „nach dem Fader“ stellen: Mit stummer Kick duckt nichts mehr.
+   - Eine zweite Quelle dazunehmen: Das Feld zeigt „Kick + 1“.
+5. **Bus löschen:** Einen Bus anlegen und eine Spur darauf leiten. Rechtsklick auf den Busnamen, „Bus löschen“: Die Spur geht auf den Master. Strg+Z holt den Bus zurück. Entf löscht einen ausgewählten Bus im Mixer ebenso.
+6. **Mixer auf HDMI-A-1:** Alle Kanalzüge bis „Delay Return“ sind ganz sichtbar, der Master verdeckt nichts mehr.
+
 ## Belege
 
 - **Pianoroll:** `cargo test -p osynth` auf main nach dem Zusammenführen grün: 74 Unit-Tests und alle Bedientests, davon 8 neue Bedientests für die Pianoroll. Bilder: `docs/bilder/arbeitsfluss/pianoroll/` (DP-2 und HDMI-A-1). Bericht: `docs/arbeitsfluss-bericht-pianoroll.md`.
@@ -151,6 +177,20 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 - **Clips:** Engine-Tests für MIDI- und Audio-Loops (Loop-Grenze mitten im Block, Noten-Aus, `assert_no_alloc` mit 0 Reservierungen), Export mit nachgemessenem Pegel (−6,00 dB, bitgleich mit der Wiedergabe), Bedientests für die Griffe. Bilder: `docs/bilder/arbeitsfluss/clips/`. Bericht: `docs/arbeitsfluss-bericht-clips.md`.
 - **Bibliothek:** 7 Unit-Tests für die Bibliothek, 6 Engine-Tests fürs Vorhören (Pegel, Deckel, Schutz bei NaN und zu lauten Dateien, `assert_no_alloc`), 4 Bedientests. Alles läuft in Temp-Ordnern, deine echte Bibliothek wurde nicht angelegt. Bilder: `docs/bilder/arbeitsfluss/bibliothek/`. Bericht: `docs/arbeitsfluss-bericht-bibliothek.md`.
 - **Einstellungen:** Bedientests für Dialog, Kürzel, Eingangswahl und Beenden (Tastatur, Close-Request, echtes SIGTERM an den Testprozess). Die Gerätereihenfolge ist einmal gegen den echten Audio-Server geprüft, ohne Ton (`osynth-engine/tests/jack_geraete.rs`, nur von Hand). Bilder: `docs/bilder/arbeitsfluss/einstellungen/`. Bericht: `docs/arbeitsfluss-bericht-einstellungen.md`.
+- **Routing:**
+  - Null-Test: Ein Projekt ohne Sidechain klingt bitgleich zum Stand vor dem Umbau.
+  - Offline-Tests mit eigenem CLAP-Test-Plugin (`crates/osynth-testplugin`). Klemmt man den Sidechain-Weg ab, scheitern 4 der 7 Tests.
+  - `assert_no_alloc` ohne Reservierung.
+  - Echtes Pro-C 3 über yabridge offline: Es duckt den Bass auf 0,043 im Kick gegenüber 0,770 dazwischen.
+  - Bedientests für Sidechain-Feld und Bus löschen.
+  - Bilder: `docs/bilder/arbeitsfluss/routing/`. Bericht: `docs/arbeitsfluss-bericht-routing.md`.
+- **Alles zusammen auf main:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand -p osynth-ipc -p osynth-plugin-host -p osynth-plugin-worker -p osynth-testplugin` grün, 312 Tests in 57 Testprogrammen. `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"` leer.
+- **Echte Monitore** (`tools/ui_shots.sh`, `osynth --demo editor`): `docs/bilder/arbeitsfluss/gesamt/arbeitsfluss-editor-DP-2.png` und `-HDMI-A-1.png`. Dabei gab es 0 X11-Verbindungen, fractional-scale 120 und 204.
+- **Audio-Auslastung:** Das Bild auf HDMI-A-1 zeigt oben „CPU 77 %“. Die Anzeige nennt die Spitze seit dem letzten Bild. Gemessen mit dem Demo-Projekt (zwei Serum 2, Stillstand, ohne Audio-Gerät, je 15 s):
+  - Stand M1 (`a9cd9b3`): Median 20,8 %, Spitze 71,5 %.
+  - Jetzt: Median 17,1 %, Spitze 54,4 %.
+
+  Ein Rückschritt ist das also nicht.
 - **Nach dem Zusammenführen von Einstellungen:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand` grün, 286 Tests in 43 Testprogrammen. Die neuen Kürzel aus Spuren und Raster (Strg+X, Strg+D, Z, Strg+↑/↓, N) stehen in der änderbaren Belegung.
 - **Nach dem Zusammenführen von Clips und Bibliothek:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand` grün, 264 Tests in 37 Testprogrammen.
 - **Nach dem Zusammenführen von Pianoroll, Spuren und Raster:** `cargo test -p osynth` grün, 124 Tests in 13 Testprogrammen. Beim Zusammenführen vereint:
@@ -217,3 +257,14 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 33. **Kürzel:** Eine Aktion bekommt beim Umbelegen genau eine Taste, Alt-Kombinationen gehen nicht. Logic erlaubt mehrere Tasten je Aktion. Vorschlag: reicht für jetzt.
 34. **Puffer „Vorgabe von PipeWire“** wirkt erst beim nächsten Start. Alternative: sofort neu verbinden, dann starten die Plugins neu (rund 0,2 s Stille).
 35. **Projektwechsel (behoben):** Vor dem automatischen Sichern beim Projektwechsel holt OSYNTH jetzt wie beim Beenden erst die Plugin-Zustände (höchstens 2 s). Ein Preset-Wechsel ohne Strg+S geht nicht mehr verloren. Keine Frage offen.
+
+**Routing**
+
+36. **Plugins ohne Sidechain-Eingang** zeigen das Feld nicht. Die Alternative wäre ein ausgegrautes Feld „Kein Sidechain-Eingang“, umschaltbar über eine Konstante. Vorschlag: ausblenden.
+37. **Eine neue Quelle greift vor dem Fader ab**, damit eine stumme Geisterspur (z. B. eine Kick nur als Auslöser) funktioniert. Vorschlag: so lassen.
+38. **Lage des Felds:** Es steht als eigene Zeile unter der Kopfleiste des Geräts, weil die Kopfleiste schon voll ist. Passt das?
+39. **Das Menü bleibt nach jedem Klick offen**, damit man mehrere Quellen wählen kann. Logic schließt es. Vorschlag: offen lassen.
+40. **Stumm und Solo** wirken nur auf den Abgriff „nach dem Fader“ (wie Ableton).
+41. **Bus löschen** geht ohne Rückfrage, mit Strg+Z zurückholbar. Entf löscht einen ausgewählten Bus im Mixer ebenfalls. Passt das?
+42. **Mixer rechts:** Die Felder Lautheit und Ausgangsschutz sind etwas schmaler (220 statt 250 Punkte), damit auf HDMI-A-1 alle Kanäle ohne Scrollen passen. Oder lieber scrollen?
+43. **VST3-Plugins** bekommen ihren Sidechain-Eingang jetzt immer aktiviert (ohne Quelle mit Stille). Bei Pro-C 3 ändert das nichts, andere VST3 sind nicht einzeln geprüft. Fällt dir ein Plugin auf, das sich anders verhält, sag Bescheid.
