@@ -379,6 +379,14 @@ impl Clip {
         self.loop_werte().map(|s| s.laenge).unwrap_or(self.laenge)
     }
 
+    /// Inhaltszeit (Schläge ab Anfang des Durchgangs bzw. des Clips) zur Clipzeit `t`.
+    pub fn inhalt_bei(&self, t: f64) -> f64 {
+        match self.loop_werte() {
+            Some(s) => (t + s.versatz).rem_euclid(s.laenge),
+            None => t,
+        }
+    }
+
     /// Stücke des Clips ohne Sprung im Inhalt: ohne Loop genau eins `(0, laenge, 0)`, mit Loop
     /// eins je (angeschnittenem) Durchgang.
     pub fn abschnitte(&self) -> Abschnitte {
