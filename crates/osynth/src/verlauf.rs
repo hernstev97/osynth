@@ -41,6 +41,20 @@ impl Verlauf {
         true
     }
 
+    /// Plugin-Zustand, den die Engine geliefert hat, in den festen Stand übernehmen, ohne
+    /// einen Schritt anzulegen: Er ist keine Bedienung. So bringt Strg+Z nach dem Löschen
+    /// einer Spur ihre Plugins mit dem Zustand von eben zurück (OSY-53). Andere noch offene
+    /// Änderungen bleiben offen.
+    pub fn plugin_zustand_uebernehmen(&mut self, projekt: &Projekt, plugin_id: &str) {
+        let neu = projekt.kanaele().flat_map(|(_, k)| k.geraete.iter()).find(|g| g.id == plugin_id).map(|g| g.zustand.clone());
+        let Some(neu) = neu else { return };
+        let s = &mut self.stand;
+        let kanaele = s.spuren.iter_mut().map(|x| &mut x.kanal).chain(s.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut s.master));
+        for g in kanaele.flat_map(|k| k.geraete.iter_mut()).filter(|g| g.id == plugin_id) {
+            g.zustand = neu.clone();
+        }
+    }
+
     pub fn kann_zurueck(&self) -> bool {
         !self.zurueck.is_empty()
     }
@@ -94,6 +108,24 @@ mod tests {
         assert!(v.vor(&mut p));
         assert_eq!(p.tempo, 125.0);
         assert!(!v.vor(&mut p));
+    }
+
+    #[test]
+    fn plugin_zustand_ohne_schritt() {
+        use osynth_modell::{Inhalt, PluginFormat, SpurArt};
+        let mut p = Projekt::neu("T", 120.0);
+        let id = p.spur_hinzufuegen("Bass", SpurArt::Midi).kanal.plugin_hinzufuegen(PluginFormat::Clap, "/s", "serum", "Serum").id.clone();
+        let mut v = Verlauf::neu(&p);
+        // Engine liefert den Zustand: kein Schritt
+        p.spuren[0].kanal.geraete[0].zustand = Some(Inhalt::von_bytes(b"jetzt"));
+        v.plugin_zustand_uebernehmen(&p, &id);
+        assert!(!v.bild_ende(&p, false), "Plugin-Zustand darf kein Schritt sein");
+        // Spur löschen, Strg+Z: Plugin mit dem Zustand von eben
+        p.spuren.clear();
+        assert!(v.bild_ende(&p, false));
+        assert!(v.zurueck(&mut p));
+        assert_eq!(p.spuren[0].kanal.geraete[0].zustand, Some(Inhalt::von_bytes(b"jetzt")));
+        assert!(!v.kann_zurueck());
     }
 
     #[test]

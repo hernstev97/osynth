@@ -29,6 +29,9 @@ pub enum Aktion {
     /// Spur duplizieren (OSY-9): Plugins mit ihrem aktuellen Zustand, Einstellungen, auf
     /// Wunsch mit Clips; `None` = ausgewählte Spur
     SpurDuplizieren { spur: Option<String>, mit_clips: bool },
+    /// Spur löschen (OSY-53): Plugins vorher mit ihrem aktuellen Zustand sichern, damit
+    /// Strg+Z sie so zurückbringt; `None` = ausgewählte Spur
+    SpurLoeschen { spur: Option<String> },
     /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
     Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
 }

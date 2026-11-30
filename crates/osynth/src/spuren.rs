@@ -95,6 +95,52 @@ impl DuplizierenWartet {
 }
 
 // ---------------------------------------------------------------------------------------
+// Löschen (OSY-53)
+// ---------------------------------------------------------------------------------------
+
+/// Spur `id` löschen. Sidechain-Quellen, die auf sie zeigen, fallen weg (Sends zeigen nur auf
+/// Busse). Danach ist die Nachbarspur ausgewählt (Logic: die darunter, bei der letzten die
+/// darüber), Clips der Spur sind nicht mehr gewählt. Die Engine beendet die Plugin-Prozesse
+/// der Spur beim nächsten Abgleich, weil ihre Plugins nicht mehr im Projekt stehen; Strg+Z
+/// bringt Spur, Plugins (mit dem Zustand im Projekt) und Sidechain-Quellen zurück, weil der
+/// Verlauf ganze Projektstände festhält. Liefert die gelöschte Spur.
+pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option<Spur> {
+    let i = p.spuren.iter().position(|s| s.id == id)?;
+    let s = p.spuren.remove(i);
+    let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
+    for k in kanaele {
+        for g in k.geraete.iter_mut() {
+            g.sidechain.retain(|q| q.kanal != id);
+        }
+    }
+    if auswahl.spur.as_deref() == Some(id) {
+        auswahl.spur = p.spuren.get(i.min(p.spuren.len().saturating_sub(1))).map(|s| s.id.clone());
+    }
+    auswahl.clips.retain(|c| !s.clips.iter().any(|x| &x.id == c));
+    Some(s)
+}
+
+/// Ein Löschen wartet auf die aktuellen Zustände der laufenden Plugins der Spur (wie beim
+/// Duplizieren, höchstens 2 s), damit Strg+Z sie mit dem Zustand von eben zurückbringt.
+#[derive(Clone, Debug)]
+pub struct LoeschenWartet {
+    pub spur: String,
+    /// Plugin-IDs, deren Zustand noch fehlt
+    pub offen: Vec<String>,
+    pub seit: Instant,
+}
+
+impl LoeschenWartet {
+    pub fn zustand_da(&mut self, plugin_id: &str) {
+        self.offen.retain(|x| x != plugin_id);
+    }
+
+    pub fn fertig(&self) -> bool {
+        self.offen.is_empty() || self.seit.elapsed() > DuplizierenWartet::FRIST
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Umsortieren (OSY-8)
 // ---------------------------------------------------------------------------------------
 
@@ -292,6 +338,51 @@ mod tests {
         p.spur_hinzufuegen("Bass (Kopie)", SpurArt::Midi);
         assert_eq!(kopie_name(&p, "Bass"), "Bass (Kopie 2)");
         assert_eq!(kopie_name(&p, "Bass (Kopie)"), "Bass (Kopie 2)");
+    }
+
+    #[test]
+    fn loeschen_mit_sidechain_und_nachbar() {
+        use osynth_modell::{Abgriff, SidechainQuelle};
+        let mut p = Projekt::neu("t", 120.0);
+        let kick = p.spur_hinzufuegen("Kick", SpurArt::Audio).id.clone();
+        let bass = p.spur_hinzufuegen("Bass", SpurArt::Midi).id.clone();
+        let pad = p.spur_hinzufuegen("Pad", SpurArt::Midi).id.clone();
+        let clip = p.spuren[0].clip_hinzufuegen("Kick", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default())).id.clone();
+        let andere = p.spuren[1].clip_hinzufuegen("Bass", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default())).id.clone();
+        // Kick ist Sidechain-Quelle eines Kompressors auf dem Bass und eines auf einem Bus
+        let g = p.spuren[1].kanal.plugin_hinzufuegen(PluginFormat::Vst3, "/c", "comp", "Pro-C 3");
+        g.sidechain.push(SidechainQuelle { kanal: kick.clone(), abgriff: Abgriff::NachFader });
+        g.sidechain.push(SidechainQuelle { kanal: pad.clone(), abgriff: Abgriff::VorFader });
+        let bus = p.bus_hinzufuegen("Bus 1");
+        bus.kanal.plugin_hinzufuegen(PluginFormat::Vst3, "/c", "comp", "Pro-C 3").sidechain.push(SidechainQuelle { kanal: kick.clone(), abgriff: Abgriff::VorFader });
+        let vorher = p.clone();
+        let mut a = Auswahl { spur: Some(kick.clone()), clips: vec![clip.clone(), andere.clone()], bus: None };
+
+        let weg = spur_loeschen(&mut p, &mut a, &kick).unwrap();
+        assert_eq!(weg, vorher.spuren[0]);
+        assert_eq!(p.spuren.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Bass", "Pad"]);
+        // Sidechain-Quellen auf die Spur fallen weg, andere bleiben
+        let sc = &p.spuren[0].kanal.geraete[0].sidechain;
+        assert_eq!(sc.len(), 1);
+        assert_eq!(sc[0].kanal, pad);
+        assert!(p.busse[0].kanal.geraete[0].sidechain.is_empty());
+        // Nachbar darunter ausgewählt, Clips der gelöschten Spur nicht mehr gewählt
+        assert_eq!(a.spur.as_deref(), Some(bass.as_str()));
+        assert_eq!(a.clips, [andere]);
+
+        // letzte Spur: der Nachbar darüber
+        a.spur = Some(pad.clone());
+        spur_loeschen(&mut p, &mut a, &pad).unwrap();
+        assert_eq!(a.spur.as_deref(), Some(bass.as_str()));
+        // eine nicht ausgewählte Spur löschen lässt die Auswahl stehen
+        let neu = p.spur_hinzufuegen("Neu", SpurArt::Audio).id.clone();
+        spur_loeschen(&mut p, &mut a, &neu).unwrap();
+        assert_eq!(a.spur.as_deref(), Some(bass.as_str()));
+        // die einzige Spur: danach ist keine ausgewählt
+        spur_loeschen(&mut p, &mut a, &bass).unwrap();
+        assert!(p.spuren.is_empty());
+        assert_eq!(a.spur, None);
+        assert!(spur_loeschen(&mut p, &mut a, &bass).is_none());
     }
 
     #[test]

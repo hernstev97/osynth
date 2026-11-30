@@ -115,6 +115,9 @@ pub struct Arrangement {
     /// Z (OSY-3): Ansicht vor dem Zoomen und die gesetzte Ansicht; noch einmal Z bei
     /// unveränderter Ansicht kehrt zurück (Logic)
     zoom_vorher: Option<(Ansicht, Ansicht)>,
+    /// Zuletzt wurde in den Kopf dieser Spur geklickt (OSY-53): Dann löscht Entf die Spur,
+    /// solange keine Clips gewählt sind. Jeder neue Mausdruck setzt es zurück.
+    pub kopf_geklickt: Option<String>,
 }
 
 /// Sichtbarer Ausschnitt des Arrangements (für Z: zurück zur vorigen Ansicht).
@@ -124,6 +127,11 @@ struct Ansicht {
     v_zoom: f32,
     scroll_y: f32,
 }
+
+/// Ein Klick (links) in einen Spurkopf hebt die Clip-Auswahl auf (OSY-53), damit Entf danach
+/// die Spur löscht und nicht Clips auf einer anderen Spur. `false`: die Clip-Auswahl bleibt,
+/// Entf löscht dann weiter die Clips.
+pub const KOPF_KLICK_HEBT_CLIPAUSWAHL_AUF: bool = true;
 
 /// Rand beim Zoom auf die Auswahl (Anteil der Breite je Seite)
 const Z_RAND: f64 = 0.02;
@@ -153,6 +161,7 @@ impl Default for Arrangement {
             spur_ziehen: None,
             mitlaufen: true,
             zoom_vorher: None,
+            kopf_geklickt: None,
         }
     }
 }
@@ -224,6 +233,9 @@ impl Arrangement {
     }
 
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: ArrDaten) {
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.kopf_geklickt = None;
+        }
         let grund = theme::SPUR_H * self.v_zoom;
         // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)
         self.zeilen = Zeilen::neu(d.projekt.spuren.iter().map(|s| s.hoehe.map(|h| h * self.v_zoom).unwrap_or(grund).max(SPUR_H_MIN)));
@@ -278,6 +290,8 @@ impl Arrangement {
             Taste::Loeschen => {
                 b::clips_loeschen(p, &auswahl.clips);
                 auswahl.clips.clear();
+                // ein zweites Entf löscht nicht die Spur (OSY-53)
+                self.kopf_geklickt = None;
             }
             Taste::TeilenAmPlayhead => {
                 let ids: Vec<String> = if auswahl.clips.is_empty() {
@@ -768,7 +782,6 @@ impl Arrangement {
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(zeilen).id_salt("arr-koepfe"));
         kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));
         let busse = p.busse.clone();
-        let mut loeschen = None;
         let anzahl = p.spuren.len();
         let zl = self.zeilen.clone();
         for (i, spur) in p.spuren.iter_mut().enumerate() {
@@ -784,6 +797,7 @@ impl Arrangement {
             if resp.drag_started_by(PointerButton::Primary) && !auf_bedienung && self.hoehe_ziehen.is_none() {
                 self.spur_ziehen = Some(spur.id.clone());
                 auswahl.spur = Some(spur.id.clone());
+                self.kopf_geklickt = Some(spur.id.clone());
             }
             malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
             // Höhe der Spur: am unteren Rand ziehen (Logic); Doppelklick setzt zurück
@@ -807,6 +821,12 @@ impl Arrangement {
             }
             if resp.clicked() || resp.secondary_clicked() {
                 auswahl.spur = Some(spur.id.clone());
+                self.kopf_geklickt = Some(spur.id.clone());
+            }
+            // Klick in den Spurkopf wählt die Spur statt der Clips (OSY-53: danach löscht Entf
+            // die Spur). Leicht änderbare Stelle, Frage an Steven im Bericht.
+            if resp.clicked() && KOPF_KLICK_HEBT_CLIPAUSWAHL_AUF {
+                auswahl.clips.clear();
             }
             resp.context_menu(|ui| {
                 ui.set_min_width(200.0);
@@ -825,18 +845,12 @@ impl Arrangement {
                     ui.close();
                 }
                 malen::menue_trenner(ui);
-                if malen::menue_eintrag(ui, "Spur löschen", "", true).clicked() {
-                    loeschen = Some(i);
+                // OSY-53: wie Strg+Rücktaste, Plugins mit ihrem Zustand, Strg+Z holt sie zurück
+                if malen::menue_eintrag(ui, "Spur löschen", &crate::tasten::text(Taste::SpurLoeschen), true).clicked() {
+                    aktionen.push(Aktion::SpurLoeschen { spur: Some(spur.id.clone()) });
                     ui.close();
                 }
             });
-        }
-        if let Some(i) = loeschen {
-            let s = p.spuren.remove(i);
-            if auswahl.spur.as_deref() == Some(s.id.as_str()) {
-                auswahl.spur = p.spuren.get(i.min(p.spuren.len().saturating_sub(1))).map(|s| s.id.clone());
-            }
-            auswahl.clips.retain(|c| !s.clips.iter().any(|x| &x.id == c));
         }
         // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
         pa.rect_filled(kopf, 0.0, theme::HEAD);

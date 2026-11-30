@@ -107,6 +107,8 @@ pub struct App {
     startmarker: f64,
     /// Spur duplizieren wartet auf die aktuellen Plugin-Zustände (OSY-9)
     duplizieren_wartet: Option<crate::spuren::DuplizierenWartet>,
+    /// Spur löschen wartet auf die aktuellen Plugin-Zustände (OSY-53)
+    loeschen_wartet: Option<crate::spuren::LoeschenWartet>,
     /// Projektwechsel wartet auf die aktuellen Plugin-Zustände des alten Projekts, damit ein
     /// Preset-Wechsel ohne Strg+S nicht verloren geht: neue Sitzung, Ordner, offene IDs, seit
     wechsel_wartet: Option<(Sitzung, Option<PathBuf>, Vec<String>, Instant)>,
@@ -364,6 +366,7 @@ impl App {
             autosicherung_fehler: false,
             startmarker: 0.0,
             duplizieren_wartet: None,
+            loeschen_wartet: None,
             wechsel_wartet: None,
             beenden: None,
             beenden_frei: false,
@@ -537,6 +540,11 @@ impl App {
                     }
                     if let Some(w) = &mut self.duplizieren_wartet {
                         w.zustand_da(&plugin_id);
+                    }
+                    // OSY-53: Zustände, die fürs Löschen geholt wurden, sind kein Bedienschritt
+                    if let Some(w) = &mut self.loeschen_wartet {
+                        w.zustand_da(&plugin_id);
+                        self.verlauf.plugin_zustand_uebernehmen(&self.sitzung.projekt, &plugin_id);
                     }
                     if let Some((_, _, offen, _)) = &mut self.wechsel_wartet {
                         offen.retain(|id| id != &plugin_id);
@@ -1034,6 +1042,52 @@ impl App {
         }
     }
 
+    /// Spur löschen (OSY-53): wie beim Duplizieren erst die aktuellen Zustände ihrer laufenden
+    /// Plugins holen, damit Strg+Z sie so zurückbringt; ohne laufende Plugins sofort. Läuft
+    /// schon ein Löschen, zählt der neue Wunsch nicht (doppelter Tastendruck).
+    fn spur_loeschen_anstossen(&mut self, spur: Option<String>) {
+        if self.loeschen_wartet.is_some() {
+            return;
+        }
+        let Some(id) = spur.or_else(|| self.auswahl.spur.clone()) else { return };
+        let Some(s) = self.sitzung.projekt.spur(&id) else { return };
+        let laufend: Vec<String> = s
+            .kanal
+            .geraete
+            .iter()
+            .filter(|g| self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
+            .map(|g| g.id.clone())
+            .collect();
+        let w = crate::spuren::LoeschenWartet { spur: id, offen: laufend, seit: Instant::now() };
+        if !w.offen.is_empty() && self.engine.is_some() {
+            self.befehl(Befehl::PluginZustaendeHolen);
+        }
+        self.loeschen_wartet = Some(w);
+        self.loeschen_pruefen();
+    }
+
+    fn loeschen_pruefen(&mut self) {
+        if !self.loeschen_wartet.as_ref().is_some_and(|w| w.fertig()) {
+            return;
+        }
+        let Some(w) = self.loeschen_wartet.take() else { return };
+        if crate::spuren::spur_loeschen(&mut self.sitzung.projekt, &mut self.auswahl, &w.spur).is_none() {
+            return;
+        }
+        // Entf nach einem Klick in den Spurkopf: die Nachbarspur gilt als angeklickt (Logic)
+        if self.arr.kopf_geklickt.as_deref() == Some(w.spur.as_str()) {
+            self.arr.kopf_geklickt = self.auswahl.spur.clone();
+        }
+        self.auswahl_bereinigen();
+    }
+
+    /// Entf löscht die Spur statt Clips (OSY-53): zuletzt in den Kopf der ausgewählten Spur
+    /// geklickt, keine Clips gewählt, Fokus im Arrangement (im Mixer löscht Entf Busse, im
+    /// Editor Noten).
+    fn entf_loescht_spur(&self) -> bool {
+        self.fokus == Bereich::Arrangement && self.auswahl.clips.is_empty() && self.auswahl.spur.is_some() && self.arr.kopf_geklickt == self.auswahl.spur
+    }
+
     fn aktion(&mut self, a: Aktion, ctx: &egui::Context) {
         match a {
             Aktion::Engine(b) => self.transport(b),
@@ -1110,6 +1164,7 @@ impl App {
             }
             Aktion::EngineNeuStarten => self.engine_starten(),
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
+            Aktion::SpurLoeschen { spur } => self.spur_loeschen_anstossen(spur),
             Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
         }
     }
@@ -1191,6 +1246,9 @@ impl App {
                     }
                 }
                 Taste::SpurDuplizieren => aktionen.push(Aktion::SpurDuplizieren { spur: self.auswahl.spur.clone(), mit_clips: false }),
+                // OSY-53: Strg+Rücktaste löscht die ausgewählte Spur, auch mit gewählten Clips
+                Taste::SpurLoeschen => aktionen.push(Aktion::SpurLoeschen { spur: self.auswahl.spur.clone() }),
+                Taste::Loeschen if self.entf_loescht_spur() => aktionen.push(Aktion::SpurLoeschen { spur: self.auswahl.spur.clone() }),
                 // Entf im Mixer löscht einen ausgewählten Bus (OSY-12)
                 Taste::Loeschen
                     if self.fokus == Bereich::Unten
@@ -1618,6 +1676,7 @@ impl App {
 
         self.sichern_pruefen();
         self.duplizieren_pruefen();
+        self.loeschen_pruefen();
         self.wechsel_pruefen();
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {

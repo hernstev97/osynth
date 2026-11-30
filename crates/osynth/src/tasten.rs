@@ -42,6 +42,9 @@ pub enum Taste {
     ZoomAuswahl,
     /// Strg+D: Spur duplizieren (Logic „Neue Spur mit gleichen Einstellungen“, OSY-9)
     SpurDuplizieren,
+    /// Strg+Rücktaste: ausgewählte Spur löschen (Logic Cmd+Rücktaste, OSY-53); Entf löscht
+    /// sie nur, wenn zuletzt in ihren Spurkopf geklickt wurde und keine Clips gewählt sind
+    SpurLoeschen,
     Hoch,
     Runter,
     Links,
@@ -92,6 +95,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::R, true, false, Taste::Duplizieren),
     k(Key::X, true, false, Taste::Ausschneiden),
     k(Key::D, true, false, Taste::SpurDuplizieren),
+    k(Key::Backspace, true, false, Taste::SpurLoeschen),
     k(Key::Z, false, false, Taste::ZoomAuswahl),
     // Logic: Cmd+↓ zoomt senkrecht hinein, Cmd+↑ heraus
     k(Key::ArrowDown, true, false, Taste::ZoomSenkrechtRein),
@@ -189,6 +193,7 @@ mod tests {
         assert_eq!(text(Taste::ZoomSenkrechtRein), "Strg+↓");
         assert_eq!(text(Taste::Ausschneiden), "Strg+X");
         assert_eq!(text(Taste::SpurDuplizieren), "Strg+D");
+        assert_eq!(text(Taste::SpurLoeschen), "Strg+Rücktaste");
     }
 
     #[test]
