@@ -1,10 +1,10 @@
 # OSYNTH Automation und Step-Sequencer: Zwischenstand
 
-Stand 30.11.2026, 23:00. Für Steven.
+Stand 1.12.2026, 0:45. Für Steven.
 
 ## Kurz
 
-Beide Meilensteine sind gestartet, **noch ist nichts davon auf main.** Fünf Pakete bauen parallel auf eigenen Branches:
+Beide Meilensteine sind gestartet. Fünf Pakete bauen parallel auf eigenen Branches; **auf main ist bisher nur der Drummer-Kern** (Stile, Erzeuger und Werks-Klänge ohne Oberfläche, in der App noch nicht zu sehen oder zu hören).
 
 | Paket | Issues | Branch | Stand |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Beide Meilensteine sind gestartet, **noch ist nichts davon auf main.** Fünf Pak
 | Tempo und Varispeed | OSY-23, danach OSY-22 | `feat/osy-23-tempo` | in Arbeit |
 | CC, Pitchbend, Sustain | OSY-24 | `feat/osy-24-midi-cc` | in Arbeit |
 | Step-Sequencer | OSY-26 | `feat/osy-26-steps` | in Arbeit |
-| Drummer, Kern (Stile, Erzeuger, Werks-Klänge) | OSY-27, Teil 1 | `feat/osy-27-drummer-kern` | in Arbeit |
+| Drummer, Kern (Stile, Erzeuger, Werks-Klänge) | OSY-27, Teil 1 | `feat/osy-27-drummer-kern` | **auf main** (`80ae126`), noch ohne Oberfläche |
 | Drummer, Oberfläche | OSY-27, Teil 2 | `feat/osy-27-drummer` | startet, wenn Step-Sequencer und Drummer-Kern auf main sind |
 
 OSY-25 (Hüllkurve steuert Regler) baue ich nicht, dazu hast du noch nichts gesagt.
@@ -50,7 +50,7 @@ Kommt, sobald das erste Paket auf main ist. Leise anfangen.
 
 ## Belege
 
-Noch keine.
+- **Drummer-Kern (OSY-27, Teil 1):** `cargo test -p osynth-drummer` auf main: 82 Tests grün (Determinismus, Merkmale je Stil, Feld, Gruppen, Fills, Stetigkeit, Klangmessungen). Acht Stile, drei Kits aus eigener Drum-Synthese mit je zwölf Klängen, keine Audiodatei im Repo. **Die Klänge hat noch niemand gehört,** nur gemessen. Bericht: `docs/automation-steps-bericht-drummer-kern.md`.
 
 ## Offene Fragen an Steven
 
