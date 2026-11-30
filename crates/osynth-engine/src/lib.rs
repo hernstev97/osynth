@@ -68,6 +68,7 @@ mod tests_intern;
 
 pub use gemeinsam::MidiEin;
 pub use graph::{SidechainWahl, routing_pruefen, sidechain_quellen};
+pub use steuerung::clip_solo_projekt;
 pub use pruefstand::{PruefOptionen, Pruefstand};
 pub use vorhoeren::STANDARD_PEGEL_DB as VORHOER_PEGEL_DB;
 
@@ -244,6 +245,11 @@ pub enum Befehl {
     VorhoerenStopp,
     /// Vorhör-Lautstärke in dB (Standard [`VORHOER_PEGEL_DB`]), höchstens +6
     VorhoerPegel(f64),
+    /// Solo-Werkzeug (OSY-54, Logic): Solange gesetzt, klingt nur dieser Clip (`Clip.id`), alle
+    /// anderen Clips sind still und seine Spur steht auf Solo. Wirkt beim nächsten
+    /// [`Engine::projekt`]; das Projekt der Oberfläche bleibt unverändert. `None` hebt es auf.
+    /// Der Audio-Thread bekommt dafür nur neue Clip-Listen und Stumm-Schalter (keine Reservierung).
+    ClipSolo { clip_id: Option<String> },
 }
 
 /// Zustand des Ausgangsschutzes.

@@ -454,10 +454,24 @@ pub struct AudioClip {
     /// Standard-Blende von 2 ms an den Clipkanten abschalten (eigene Blenden gehen immer vor)
     #[serde(default)]
     pub ohne_kantenblende: bool,
+    /// Überblendung (OSY-54, Blende-Werkzeug wie Logics Crossfade): So viele Schläge klingt der
+    /// Clip über sein Ende hinaus weiter, ausgeblendet zusammen mit `ausblenden`. Wirkt nur,
+    /// wenn direkt am Ende ein anderer Audioclip derselben Spur beginnt.
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub ueber_ende: f64,
+    /// Gegenstück am Anfang: So viele Schläge vor seinem Anfang setzt der Clip schon ein,
+    /// eingeblendet zusammen mit `einblenden`. Wirkt nur, wenn direkt davor ein anderer
+    /// Audioclip derselben Spur endet, und nur so weit, wie das Sample vor dem Versatz Ton hat.
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub ueber_anfang: f64,
 }
 
 fn wahr() -> bool {
     true
+}
+
+fn ist_null(x: &f64) -> bool {
+    *x == 0.0
 }
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
@@ -785,6 +799,8 @@ impl AudioClip {
             ausblenden: 0.0,
             wiederholen: false,
             ohne_kantenblende: false,
+            ueber_ende: 0.0,
+            ueber_anfang: 0.0,
         }
     }
 

@@ -41,6 +41,34 @@ pub(crate) struct RtAudioClip {
     pub schleife_anker: f64,
 }
 
+/// Wie weit ein Audioclip über seine Grenzen hinaus klingt (Schläge vorne, hinten): Überblendung
+/// aus `AudioClip::ueber_anfang`/`ueber_ende`, nur wo ein anderer, nicht stummer Audioclip
+/// derselben Spur direkt angrenzt (sonst 0, z. B. nachdem einer verschoben wurde). Vorne höchstens
+/// so weit, wie das Sample vor dem Versatz Ton hat (mit Loop: beliebig, der Durchgang davor
+/// klingt), hinten höchstens bis zum Ende der gerenderten Daten.
+fn ueberblendung(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip, versatz: usize, spb: f64, daten: Option<&Gerendert>) -> (f64, f64) {
+    const NAH: f64 = 1e-6;
+    let grenzt = |schlag: f64, ende: bool| {
+        spur.clips.iter().any(|d| {
+            d.id != c.id && !d.stumm && matches!(d.inhalt, ClipInhalt::Audio(_)) && ((if ende { d.position } else { d.position + d.laenge }) - schlag).abs() < NAH
+        })
+    };
+    let ende = c.position + c.laenge;
+    let mut vor = if a.ueber_anfang > 0.0 && a.ueber_anfang.is_finite() && grenzt(c.position, false) { a.ueber_anfang } else { 0.0 };
+    let mut nach = if a.ueber_ende > 0.0 && a.ueber_ende.is_finite() && grenzt(ende, true) { a.ueber_ende } else { 0.0 };
+    if c.schleife.is_none() && spb > 0.0 {
+        vor = vor.min(versatz as f64 / spb);
+        vor = vor.min(c.position.max(0.0));
+        if let Some(d) = daten
+            && !a.wiederholen
+        {
+            let n = d.l.len().min(d.r.len()) as f64;
+            nach = nach.min(((n - versatz as f64) / spb - c.laenge).max(0.0));
+        }
+    }
+    (vor.max(0.0), nach.max(0.0))
+}
+
 /// Standard-Blende an Clipkanten (Stevens Entscheidung: 2 ms)
 pub(crate) const KANTENBLENDE_S: f64 = 0.002;
 
@@ -82,16 +110,23 @@ impl ClipListe {
                     let daten = holen(a);
                     // Versatz passend zur Fassung, die wirklich spielt (bei Tempowechsel vorerst die alte)
                     let zf = daten.as_ref().map(|d| d.zeitfaktor).unwrap_or_else(|| a.zeitfaktor(tempo));
-                    let versatz = (a.versatz_s.max(0.0) * zf * abtastrate as f64).round() as usize;
+                    let mut versatz = (a.versatz_s.max(0.0) * zf * abtastrate as f64).round() as usize;
+                    // Überblendung (OSY-54): über die Clipgrenze hinaus lesen, nur an einem direkt
+                    // angrenzenden Audioclip; vorne nur so weit, wie das Sample Ton hat
+                    let spb = 60.0 / tempo.max(1.0) * abtastrate as f64;
+                    let (vor, nach) = ueberblendung(spur, c, a, versatz, spb, daten.as_deref());
+                    if c.schleife.is_none() {
+                        versatz -= (vor * spb).round() as usize;
+                    }
                     liste.audio.push(RtAudioClip {
-                        start: c.position,
-                        ende,
+                        start: c.position - vor,
+                        ende: ende + nach,
                         daten,
                         versatz,
                         wiederholen: a.wiederholen,
                         pegel: osynth_modell::db_zu_faktor(a.pegel_db) as f32,
-                        ein: a.einblenden.max(0.0),
-                        aus: a.ausblenden.max(0.0),
+                        ein: a.einblenden.max(0.0) + vor,
+                        aus: a.ausblenden.max(0.0) + nach,
                         kante: if a.ohne_kantenblende { 0.0 } else { KANTENBLENDE_S * abtastrate as f64 },
                         schleife: schleife.map(|s| s.laenge).unwrap_or(0.0),
                         schleife_anker: c.position - schleife.map(|s| s.versatz).unwrap_or(0.0),
