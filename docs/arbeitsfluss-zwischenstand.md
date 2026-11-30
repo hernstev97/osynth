@@ -32,7 +32,7 @@ Plan, Regeln und deine Entscheidungen vom 30.11. stehen in `docs/arbeitsfluss-pl
 - Anschlag-Spur: Logic mit Balken
 - Raster: Variante B mit Magnet-Knopf (N)
 
-Die Entwürfe liegen unter `design/arbeitsfluss/`. Alle 27 Issues (OSY-1 bis OSY-20, OSY-50 bis OSY-56, ohne OSY-6) stehen in Selfbound auf „In Review“, „Erledigt“ setzt du. Flex Pitch steht als OSY-57 im Backlog.
+Die Entwürfe liegen unter `design/arbeitsfluss/`. Alle 26 Issues (OSY-1 bis OSY-20 ohne OSY-6, dazu OSY-50 bis OSY-56) stehen in Selfbound auf „In Review“, „Erledigt“ setzt du. Flex Pitch steht als OSY-57 im Backlog.
 
 Alles ist offline getestet, nichts davon habe ich hörbar abgespielt. Darum fängt die Testliste unten leise an. Was ich bei Bediendetails nach Logic entschieden habe, steht unten als Fragen mit Vorschlag.
 
