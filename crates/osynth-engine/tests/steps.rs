@@ -96,7 +96,7 @@ fn swing_schrittweite_und_versatz() {
     let (kick, hat, offen) = (schlag(&d, "kick.wav", 0.8), schlag(&d, "hat.wav", 0.3), schlag(&d, "offen.wav", 0.1));
     let mut p = Projekt::neu("Swing", 120.0);
     drums(&mut p, kick, hat, offen);
-    // Hat auf jedem Step, Swing 50 %: jeder zweite Step rückt um 0,5 · 1/32 = 1500 Samples
+    // Hat auf jedem Step, Swing 50 %: jeder zweite Step rückt um 0,5 · 1/3 Step = 1000 Samples
     let mut m = muster("Swing", &[], &(0..16).collect::<Vec<u16>>(), &[]);
     m.swing = 0.5;
     let mid = m.id.clone();
@@ -107,10 +107,10 @@ fn swing_schrittweite_und_versatz() {
         starten(&mut ps, p);
         anschlaege(&ps.rendern(n, 512)[0]).into_iter().map(|x| x.0).collect::<Vec<_>>()
     };
-    let soll: Vec<usize> = (0..16).map(|nr| nr * 6000 + if nr % 2 == 1 { 1500 } else { 0 }).collect();
+    let soll: Vec<usize> = (0..16).map(|nr| nr * 6000 + if nr % 2 == 1 { 1000 } else { 0 }).collect();
     assert_eq!(hoeren(&p, 96000), soll, "Swing 50 %");
-    // Triolen-Swing (2/3): der zweite Step liegt bei 2/3 des Paars = 8000 Samples nach dem ersten
-    p.muster_mut(&mid).unwrap().swing = 2.0 / 3.0;
+    // 100 % = triolisch: der zweite Step liegt bei 2/3 des Paars = 8000 Samples nach dem ersten
+    p.muster_mut(&mid).unwrap().swing = 1.0;
     let h = hoeren(&p, 96000);
     assert_eq!((h[0], h[1], h[2], h[3]), (0, 8000, 12000, 20000));
     // Achteltriolen: 8000 Samples je Step, kein Swing; 16 Steps sind 5⅓ Schläge

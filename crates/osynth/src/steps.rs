@@ -659,7 +659,7 @@ impl StepEditor {
         let triole = m.schritt.triole();
         let swing = (m.swing_wert() * 100.0).round();
         let text = if triole { "–".to_string() } else { format!("{} %", theme::zahl(swing, 0)) };
-        let seg = Segment { text: Some(text), min_b: Some(56.0), aus: triole, tipp: Some("Swing: 0 % gerade, 67 % Triolen-Swing, 100 % punktiert. Senkrecht ziehen, Doppelklick = 0 %".into()), ..Default::default() };
+        let seg = Segment { text: Some(text), min_b: Some(56.0), aus: triole, tipp: Some("Swing: 0 % gerade, 100 % triolisch (jeder zweite Step bei zwei Dritteln). Senkrecht ziehen, Doppelklick = 0 %".into()), ..Default::default() };
         x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
         let (rs, _) = malen::grp(ui, Id::unique("steps-swing"), pos2(x, cy), GrpArt::Klein, &[seg]);
         if !triole {

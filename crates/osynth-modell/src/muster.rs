@@ -219,9 +219,9 @@ pub struct Muster {
     pub schritt: Schrittweite,
     /// Länge in Steps (1…[`MAX_STEPS`]), auch über einen Takt hinaus
     pub laenge: u16,
-    /// 0 = gerade, 1 = jeder zweite Step liegt bei drei Vierteln des Paars (punktiert);
-    /// 2/3 ist der Triolen-Swing. Entspricht Logics Q-Swing 50 % + 25 % · `swing`.
-    /// Bei Triolen-Schrittweiten ohne Wirkung.
+    /// 0 = gerade, 1 = triolisch: Jeder zweite Step liegt dann bei zwei Dritteln statt bei der
+    /// Hälfte des Paars. Dieselbe Skala wie im Drummer (`osynth-drummer`). Entspricht Logics
+    /// Q-Swing 50 % + 16,7 % · `swing`. Bei Triolen-Schrittweiten ohne Wirkung.
     #[serde(default, skip_serializing_if = "ist_null")]
     pub swing: f64,
     #[serde(default)]
@@ -250,10 +250,10 @@ impl Muster {
     }
 
     /// Anfang des Steps `nr` in Schlägen ab Musteranfang, mit Swing: Jeder zweite Step
-    /// (Nummer 1, 3, 5 …) rückt um `swing` · halbe Schrittweite nach hinten.
+    /// (Nummer 1, 3, 5 …) rückt um `swing` · ein Drittel der Schrittweite nach hinten.
     pub fn step_zeit(&self, nr: u16) -> f64 {
         let s = self.schritt.schlaege();
-        let versatz = if nr % 2 == 1 { self.swing_wert() * s / 2.0 } else { 0.0 };
+        let versatz = if nr % 2 == 1 { self.swing_wert() * s / 3.0 } else { 0.0 };
         nr as f64 * s + versatz
     }
 
@@ -763,11 +763,11 @@ mod tests {
     #[test]
     fn swing_verschiebt_jeden_zweiten_step() {
         let mut m = beat();
-        m.swing = 2.0 / 3.0; // Triolen-Swing: zweiter Step bei 2/3 des Paars
+        m.swing = 1.0; // triolisch: der zweite Step liegt bei 2/3 des Paars
         let n = m.noten();
         let hat: Vec<(f64, f64)> = n.iter().filter(|x| x.tonhoehe == 42).map(|x| (x.start, x.laenge)).collect();
         let s = 0.25;
-        // Steps 2 und 6 (gerade) bleiben, 3 und 15 (ungerade) rücken um swing · s/2
+        // Steps 2 und 6 (gerade) bleiben, 3 und 15 (ungerade) rücken um swing · s/3
         assert_eq!(hat[0].0, 0.5);
         assert!((hat[1].0 - (0.75 + s / 3.0)).abs() < 1e-12);
         assert!((hat[1].0 - (0.5 + 2.0 * s * 2.0 / 3.0)).abs() < 1e-12, "bei 2/3 des Paars");
@@ -776,16 +776,19 @@ mod tests {
         assert!((hat[3].0 - (3.75 + s / 3.0)).abs() < 1e-12);
         // die Kick liegt auf geraden Steps und bleibt
         assert!(n.iter().filter(|x| x.tonhoehe == 36).all(|x| x.start.fract() == 0.0));
-        // 100 %: punktiert
-        m.swing = 1.0;
-        assert_eq!(m.step_zeit(1), 0.375);
+        // 50 %: die halbe Verschiebung
+        m.swing = 0.5;
+        assert!((m.step_zeit(1) - (0.25 + s / 6.0)).abs() < 1e-12);
         // Triolen: kein Swing
+        m.swing = 1.0;
         m.schritt = Schrittweite::AchtelTriole;
         assert!((m.step_zeit(1) - 1.0 / 3.0).abs() < 1e-12);
         // Unsinn wird begrenzt
         m.schritt = Schrittweite::Sechzehntel;
         m.swing = f64::NAN;
         assert_eq!(m.step_zeit(1), 0.25);
+        m.swing = 7.0;
+        assert!((m.step_zeit(1) - (0.25 + s / 3.0)).abs() < 1e-12, "höchstens triolisch");
     }
 
     #[test]
@@ -923,7 +926,7 @@ mod tests {
         roh.schleife = None;
         assert_eq!(clip_schleife(&roh, p.muster(&mid).unwrap()), Schleife { laenge: 4.0, versatz: 0.0 });
         // MIDI-Clips liefern ihre eigenen Noten
-        let mc = p.spuren[0].clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 90, kanal: 0 }] })).clone();
+        let mc = p.spuren[0].clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 90, kanal: 0 }], ..Default::default() })).clone();
         assert_eq!(p.clip_noten(&mc).unwrap()[0].tonhoehe, 60);
     }
 

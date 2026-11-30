@@ -98,7 +98,7 @@ pub fn szene(hh: &mut Harness<App>, szene: &str, aus: &std::path::Path) {
         let bass = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         bass.farbe = 3;
         bass.kanal.lautstaerke_db = -4.8;
-        bass.clip_hinzufuegen("Bass A", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten }));
+        bass.clip_hinzufuegen("Bass A", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
         let _ = (ifi, ib);
     }
     for _ in 0..5 {

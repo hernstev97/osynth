@@ -656,7 +656,7 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
                 let mut noten = Vec::new();
                 for c in gruppe.iter().filter(|c| !c.stumm) {
                     if let Some(eigene) = p.clip_noten(c) {
-                        noten.extend(midi_noten_im_song(c, &MidiClip { noten: eigene.into_owned() }).into_iter().map(|mut n| {
+                        noten.extend(midi_noten_im_song(c, &MidiClip { noten: eigene.into_owned(), ..Default::default() }).into_iter().map(|mut n| {
                             n.start += c.position - a;
                             n
                         }));
