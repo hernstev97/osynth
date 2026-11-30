@@ -176,7 +176,7 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 | OSY-56 Mausrad: Strg+Rad waagrecht, Strg+Alt+Rad senkrecht zoomen | **auf main** |
 | OSY-52 C setzt den Cycle auf die gewählten Clips | **auf main** |
 | OSY-53 Spuren löschen mit Entf oder Strg+Rücktaste | **auf main** |
-| OSY-51 Plugins vergessen ihre Einstellungen (Serum auf Init) | in Arbeit |
+| OSY-51 Plugins vergessen ihre Einstellungen (Serum auf Init) | **auf main**, Ursache gefunden |
 | OSY-54 Werkzeugmenü wie Logic mit Marquee | in Arbeit |
 | OSY-55 Flex Time | in Arbeit (Flex Pitch später: OSY-57) |
 
@@ -188,7 +188,14 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
    - Einen MIDI-Clip wählen und C drücken: Der Cycle liegt genau auf dem Clip. Noch einmal C: aus.
    - Dasselbe mit einem Audioclip und mit zwei Clips.
    - In der Pianoroll mit gewählten Noten: C setzt den Cycle auf die Noten.
-3. **Spuren löschen:**
+3. **Plugin-Einstellungen (OSY-51):**
+   - **Ursache:** Gesicherte Plugin-Zustände kamen beim Öffnen nie im Plugin an, seit M1. Jedes Plugin startete nach jedem Neustart im Init-Zustand, auch nach Strg+S, und der WAV-Export rechnete mit Init-Presets.
+   - **Neustart:** Serum 2 mit einem auffälligen Preset (nicht Init) laden, OSYNTH schließen und neu starten: Das Preset ist da.
+   - **Ohne Strg+S:** Das Preset wechseln, sofort schließen, neu starten: Das neue Preset ist da.
+   - **Absturz:** Das Preset wechseln und mindestens 35 s warten (Autosicherung). Dann `kill -9 $(pgrep -n osynth)`, neu starten und „Wiederherstellen“ wählen: Serum hat das zuletzt gewählte Preset.
+   - **Version wiederherstellen:** Version A sichern, das Preset wechseln, Version B sichern, dann A wiederherstellen: Serum springt auf das Preset von A, ein offenes Fenster bleibt offen.
+   - **Export:** Das Preset wechseln und ohne Sichern Strg+B drücken: Die WAV klingt mit dem neuen Preset.
+4. **Spuren löschen:**
    - Auf einen Spurkopf klicken und Entf drücken: Die Spur ist weg, die Nachbarspur ist gewählt.
    - Strg+Rücktaste löscht die gewählte Spur auch dann, wenn Clips gewählt sind.
    - Strg+Z bringt die Spur mit Plugins und Preset zurück.
@@ -298,3 +305,4 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 44. **C auf demselben Bereich:** Liegt der Cycle schon genau auf den gewählten Clips, schaltet C ihn aus (so bleibt C ein Schalter). Abschaltbar über eine Konstante in `cycle.rs`.
 45. **Klick in den Spurkopf** hebt jetzt die Clip-Auswahl auf, damit Entf danach eindeutig die Spur löscht. Vorschlag: so lassen.
 46. **Mehrmals Entf:** Ein weiteres Entf löscht danach die nächste gewählte Spur, wie mehrmaliges Cmd+Rücktaste in Logic. Vorschlag: so lassen.
+47. **Rückgängig und Plugins:** Strg+Z nimmt nie einen Plugin-Zustand zurück (vorher sah es so aus, das Plugin blieb aber unverändert). Logic kann einzelne Plugin-Parameter rückgängig machen. Vorschlag: so lassen; Plugin-Rückgängig wäre ein eigenes Issue.
