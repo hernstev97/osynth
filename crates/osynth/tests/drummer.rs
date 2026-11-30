@@ -546,3 +546,25 @@ fn stil_auf_plugin_spur() {
     assert_eq!(pr.muster().zeile_fuer_ton(38).unwrap().name, "Snare");
     assert!(pr.lage().feld.is_positive());
 }
+
+/// Der Versionsvergleich nennt die Bewegung am Drummer im Klartext (durch die echte App).
+#[test]
+fn klartext_im_versionsvergleich() {
+    let mut pr = aufbauen();
+    pr.leiste_drummer();
+    let (von, ziel) = (pr.stil(Stil::House), pr.unter_den_spuren(0.0));
+    pr.ziehen(von, ziel);
+    let name = pr.muster().name;
+    pr.h.state_mut().sitzung_mut().speichern(Some("Drummer angelegt")).unwrap();
+    assert!(pr.app().sitzung().aenderungen().is_empty());
+    // Punkt nach rechts ziehen (gleiche Höhe), Hats aus
+    let feld = pr.lage().feld;
+    let punkt = pr.lage().punkt;
+    pr.ziehen(punkt, pos2(feld.max.x - 14.0, punkt.y));
+    pr.klick(pr.lage().schalter[2].center());
+    assert_eq!(pr.app().sitzung().aenderungen(), vec![format!("Drummer ‚{name}‘: komplexer, Hats aus")]);
+    // neue Version, dann „Von Hand weiter“: ein Satz (die Steps klingen wie vorher)
+    pr.h.state_mut().sitzung_mut().speichern(Some("Hats aus")).unwrap();
+    pr.klick_auf("Von Hand weiter");
+    assert_eq!(pr.app().sitzung().aenderungen(), vec![format!("Muster ‚{name}‘: Drummer abgeschaltet, von Hand weiter")]);
+}
