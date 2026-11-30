@@ -12,7 +12,7 @@ Der Meilenstein „Arbeitsfluss“ läuft in sieben Paketen parallel: Routing, S
 
 Die Entwürfe liegen unter `design/arbeitsfluss/`.
 
-**Auf main:** Pianoroll, Spuren und Zoom, Raster, Clips, Bibliothek.
+**Auf main:** Pianoroll, Spuren und Zoom, Raster, Clips, Bibliothek, Einstellungen.
 
 ## Starten
 
@@ -31,8 +31,8 @@ cargo build --release -p osynth -p osynth-plugin-worker
 | Raster | OSY-4 | **auf main** (Variante B, Magnet mit N), zum Testen |
 | Clips | OSY-10, OSY-11 | **auf main**, zum Testen |
 | Bibliothek | OSY-5, OSY-19, OSY-20 | **auf main**, zum Testen |
+| Einstellungen und Projekt | OSY-16, OSY-17, OSY-18 | **auf main**, zum Testen |
 | Routing | OSY-1, OSY-12, OSY-50 | in Arbeit |
-| Einstellungen und Projekt | OSY-16, OSY-17, OSY-18 | in Arbeit |
 
 ## Testliste für Steven
 
@@ -126,6 +126,23 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 8. **Projekt bleibt heil:** Ein Projekt mit einem Sample aus der Bibliothek sichern, die Datei in der Bibliothek verschieben und das Projekt neu öffnen. Der Clip klingt weiter.
 9. Eine FLAC- oder MP3-Datei aus der Liste auf eine Spur ziehen: Der Clip hat die echte Länge, nicht 4 s.
 
+### Einstellungen, Eingang, Beenden (OSY-16, OSY-17, OSY-18)
+
+1. **Einstellungen:**
+   - Oben auf „48 kHz · Puffer …“ klicken: Der Reiter Audio geht auf. Auch Strg+, oder „Einstellungen …“ im Projektmenü öffnen den Dialog.
+   - Ausgang zeigt „Komplete Audio 6 MK2 · 1–2“.
+   - Puffergröße 256 wählen: Die Kopfzeile zeigt danach „Puffer 256“. Solange OSYNTH läuft, gilt der Puffer auch für andere Programme am selben Gerät. Nach dem Beenden ist alles wie vorher.
+2. **Kopfhörer:** Den Schalter im Dialog aus- und wieder einschalten. Die Zeile im Mixer-Feld „Ausgangsschutz“ folgt. Nach Beenden und Neustart ist der Zustand geblieben.
+3. **Eingang Audio:**
+   - Eine Audiospur anlegen, R einschalten, im Reiter „Geräte“ das Feld „Eingang“ öffnen. „Eingang 1–2“ ist Input 1/2 am Komplete; bisher hing er versehentlich am Onboard-Audio.
+   - Leise ein Signal anlegen und I einschalten: Du hörst den Eingang.
+4. **Eingang MIDI:** Auf einer MIDI-Spur im Feld „Eingang“ „Komplete Audio 6 MK2 · MIDI 1“ und einen Kanal wählen. Ein Keyboard an einem anderen Port spielt die Spur dann nicht. Achtung: Gespeicherte qpwgraph-Verbindungen zu `OSYNTH:midi_in` gibt es nicht mehr, die Ports heißen jetzt `midi_in_1` … `midi_in_8`.
+5. **Kürzel:** Strg+, öffnen, Reiter Kürzel. Bei „Metronom“ klicken und Strg+M drücken, Dialog schließen: Strg+M schaltet das Metronom. Danach „Alle zurücksetzen“.
+6. **Beenden:**
+   - Etwas ändern (z. B. das Tempo) und das Fenster mit ✕ schließen. Neu starten: Es kommt keine Frage, im Versionsmenü steht „Automatisch beim Beenden“ mit der Änderung.
+   - Dasselbe mit Strg+Q.
+   - Dasselbe mit `kill $(pgrep -n osynth)` im Terminal. Bitte nur diese eine PID, kein `pkill`.
+
 ## Belege
 
 - **Pianoroll:** `cargo test -p osynth` auf main nach dem Zusammenführen grün: 74 Unit-Tests und alle Bedientests, davon 8 neue Bedientests für die Pianoroll. Bilder: `docs/bilder/arbeitsfluss/pianoroll/` (DP-2 und HDMI-A-1). Bericht: `docs/arbeitsfluss-bericht-pianoroll.md`.
@@ -133,6 +150,8 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 - **Raster:** `tests/einrasten.rs` (vier Bedientests). Bilder: Varianten A/B/C und das fertige B (`raster-final-*`, `magnet-final-*`) in `docs/bilder/arbeitsfluss/raster/`. Bericht: `docs/arbeitsfluss-bericht-raster.md`.
 - **Clips:** Engine-Tests für MIDI- und Audio-Loops (Loop-Grenze mitten im Block, Noten-Aus, `assert_no_alloc` mit 0 Reservierungen), Export mit nachgemessenem Pegel (−6,00 dB, bitgleich mit der Wiedergabe), Bedientests für die Griffe. Bilder: `docs/bilder/arbeitsfluss/clips/`. Bericht: `docs/arbeitsfluss-bericht-clips.md`.
 - **Bibliothek:** 7 Unit-Tests für die Bibliothek, 6 Engine-Tests fürs Vorhören (Pegel, Deckel, Schutz bei NaN und zu lauten Dateien, `assert_no_alloc`), 4 Bedientests. Alles läuft in Temp-Ordnern, deine echte Bibliothek wurde nicht angelegt. Bilder: `docs/bilder/arbeitsfluss/bibliothek/`. Bericht: `docs/arbeitsfluss-bericht-bibliothek.md`.
+- **Einstellungen:** Bedientests für Dialog, Kürzel, Eingangswahl und Beenden (Tastatur, Close-Request, echtes SIGTERM an den Testprozess). Die Gerätereihenfolge ist einmal gegen den echten Audio-Server geprüft, ohne Ton (`osynth-engine/tests/jack_geraete.rs`, nur von Hand). Bilder: `docs/bilder/arbeitsfluss/einstellungen/`. Bericht: `docs/arbeitsfluss-bericht-einstellungen.md`.
+- **Nach dem Zusammenführen von Einstellungen:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand` grün, 286 Tests in 43 Testprogrammen. Die neuen Kürzel aus Spuren und Raster (Strg+X, Strg+D, Z, Strg+↑/↓, N) stehen in der änderbaren Belegung.
 - **Nach dem Zusammenführen von Clips und Bibliothek:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand` grün, 264 Tests in 37 Testprogrammen.
 - **Nach dem Zusammenführen von Pianoroll, Spuren und Raster:** `cargo test -p osynth` grün, 124 Tests in 13 Testprogrammen. Beim Zusammenführen vereint:
   - eine Kürzel-Weiche für Arrangement und Pianoroll
@@ -189,3 +208,12 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 27. **Vorgefertigte Ordner** lassen sich nicht umbenennen, sonst kämen sie beim nächsten Start wieder dazu.
 28. **Löschen aus der Bibliothek** gibt es in der Leiste noch nicht. Vorschlag: Rechtsklick „In den Papierkorb“ (freedesktop-Papierkorb, nie endgültig löschen), wie in Logic.
 29. **Plugin-Ordner** liegen in `Bibliothek/Plugins.json`, damit sie mit der Bibliothek mitwandern. Einverstanden?
+
+**Einstellungen**
+
+30. **„OSYNTH beenden“ als Menüeintrag:** Strg+Q und Fenster schließen gehen, ein Eintrag im Menü fehlt. Vorschlag: „OSYNTH beenden Strg+Q“ ganz unten im Projektmenü.
+31. **Eingänge:** OSYNTH zeigt die Eingänge aller Geräte, zuerst das Komplete (1–6), dann das Onboard-Audio (7–8). Logic zeigt nur das gewählte Gerät. Vorschlag: so lassen, dann nimmst du ohne Umstellen auch vom Onboard-Mikro auf.
+32. **Abgezogenes Keyboard:** Die MIDI-Spur hört dann nichts, das Feld zeigt „(fehlt)“. Alternative: automatisch auf „Alle“ zurückfallen.
+33. **Kürzel:** Eine Aktion bekommt beim Umbelegen genau eine Taste, Alt-Kombinationen gehen nicht. Logic erlaubt mehrere Tasten je Aktion. Vorschlag: reicht für jetzt.
+34. **Puffer „Vorgabe von PipeWire“** wirkt erst beim nächsten Start. Alternative: sofort neu verbinden, dann starten die Plugins neu (rund 0,2 s Stille).
+35. **Projektwechsel:** Dort holt OSYNTH vor dem automatischen Sichern noch keine Plugin-Zustände. Ein Preset-Wechsel ohne Strg+S kann beim Projektwechsel verloren gehen; beim Beenden ist das gelöst. Vorschlag: denselben Weg wie beim Beenden nehmen (kleiner Folgeauftrag).
