@@ -130,6 +130,7 @@ pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, positi
         farbe: None,
         stumm: false,
         inhalt: ClipInhalt::Audio(a),
+        schleife: None,
     };
     let id = b::aufnahme_einhaengen(spur, clip, lauf);
     lauf.push(id);
@@ -455,6 +456,7 @@ impl App {
                             farbe: None,
                             stumm: false,
                             inhalt: ClipInhalt::Midi(MidiClip { noten }),
+                            schleife: None,
                         };
                         let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);
                         self.aufnahme_lauf.push(id);

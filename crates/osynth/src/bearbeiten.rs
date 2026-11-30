@@ -390,7 +390,7 @@ mod tests {
         let (mut p, m, _) = projekt();
         let s = &mut p.spuren[0];
         assert_eq!(aufnahme_name(s), "Bass");
-        let neu = |name: &str, pos: f64| Clip { id: neue_id("clip"), name: name.into(), position: pos, laenge: 8.0, farbe: None, stumm: false, inhalt: ClipInhalt::Midi(MidiClip::default()) };
+        let neu = |name: &str, pos: f64| Clip { id: neue_id("clip"), name: name.into(), position: pos, laenge: 8.0, farbe: None, stumm: false, inhalt: ClipInhalt::Midi(MidiClip::default()), schleife: None };
         let mut lauf = Vec::new();
         let n = aufnahme_name(s);
         lauf.push(aufnahme_einhaengen(s, neu(&n, 16.0), &lauf));
