@@ -7,6 +7,17 @@
 //!    oder ist der Prozess tot, wird der Block ohne dieses Plugin gespielt.
 //!
 //! Alles hier ist frei von Speicherreservierung und Sperren, also im Audio-Thread erlaubt.
+//!
+//! ## Neben-Busse (OSY-1, vorbereitet für Multi-Out OSY-34)
+//! Außer dem Haupt-Ein- und -Ausgang (Stereo, `input`/`output`) kann ein Plugin weitere
+//! Audio-Busse haben: Neben-Eingänge (Sidechain, VST3 Aux-Eingangsbus, CLAP Neben-Eingangsport)
+//! und Neben-Ausgänge (Multi-Out). Ihre Kanäle liegen in einem **Kanal-Vorrat** direkt hinter dem
+//! [`Header`] im selben Speicherblock; seine Größe setzt die Engine beim Anlegen
+//! (`Header::neben_vorrat`, Standard [`NEBEN_VORRAT_STANDARD`]). Der Worker trägt beim Laden in
+//! `neben_ein`/`neben_aus` ein, welche Busse das Plugin hat und welche Vorrats-Kanäle sie belegen
+//! (erst alle Eingänge, dann die Ausgänge), bevor er `ready` setzt. Die Engine füllt je Block die
+//! Neben-Eingänge, die eine Quelle haben, und setzt dafür das Bit in `neben_ein_gefuellt`;
+//! die übrigen bekommt das Plugin als Stille.
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
@@ -19,6 +30,25 @@ pub const LAYOUT_FEHLER: &str = "Plugin-Prozess passt nicht zur Engine (osynth-p
 pub const MAX_FRAMES: usize = 4096;
 pub const CHANNELS: usize = 2;
 pub const MAX_EVENTS: usize = 256;
+/// Höchstzahl Neben-Busse je Richtung, die beschrieben werden
+pub const MAX_NEBEN_BUSSE: usize = 16;
+/// Kanäle im Vorrat für Neben-Busse, wenn die Engine nichts anderes verlangt (z. B. zwei
+/// Stereo-Sidechains und zwei Stereo-Neben-Ausgänge)
+pub const NEBEN_VORRAT_STANDARD: usize = 8;
+
+/// Ein Neben-Bus des Plugins (vom Worker beim Laden beschrieben).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct NebenBus {
+    /// Kanalzahl, wie das Plugin sie meldet
+    pub kanaele: u32,
+    /// erster Kanal im Vorrat
+    pub erster: u32,
+    /// wie viele Kanäle davon im Vorrat liegen (passt der Bus nicht ganz hinein, weniger;
+    /// die übrigen bekommt das Plugin als Stille bzw. sie gehen verloren)
+    pub im_vorrat: u32,
+    pub _pad: u32,
+}
 
 /// Ein Ereignis für das Plugin: MIDI (status/d1/d2) oder Parameteränderung.
 #[repr(C)]
@@ -102,6 +132,40 @@ pub struct Header {
     pub events: [Ev; MAX_EVENTS],
     pub input: [[f32; MAX_FRAMES]; CHANNELS],
     pub output: [[f32; MAX_FRAMES]; CHANNELS],
+    /// Kanäle im Vorrat hinter dem Header (von der Engine beim Anlegen gesetzt)
+    pub neben_vorrat: u32,
+    /// Anzahl beschriebener Neben-Eingänge/-Ausgänge (vom Worker vor `ready` gesetzt)
+    pub n_neben_ein: u32,
+    pub n_neben_aus: u32,
+    /// Bit b = Neben-Eingang b hat in diesem Block Daten von der Engine; sonst Stille
+    pub neben_ein_gefuellt: AtomicU32,
+    pub neben_ein: [NebenBus; MAX_NEBEN_BUSSE],
+    pub neben_aus: [NebenBus; MAX_NEBEN_BUSSE],
+}
+
+/// Größe des Speicherblocks bei `vorrat` Kanälen für Neben-Busse.
+pub fn block_groesse(vorrat: usize) -> usize {
+    std::mem::size_of::<Header>() + vorrat * MAX_FRAMES * std::mem::size_of::<f32>()
+}
+
+/// Neben-Busse aufteilen: je Bus (Kanalzahl) erster Vorrats-Kanal und belegte Kanäle.
+/// Erst die Eingänge, dann die Ausgänge, jeweils der Reihe nach, bis der Vorrat voll ist.
+pub fn neben_aufteilen(ein: &[u32], aus: &[u32], vorrat: usize) -> (Vec<NebenBus>, Vec<NebenBus>) {
+    let mut frei = 0usize;
+    let mut teile = |v: &[u32]| -> Vec<NebenBus> {
+        v.iter()
+            .take(MAX_NEBEN_BUSSE)
+            .map(|&k| {
+                let n = (k as usize).min(vorrat - frei.min(vorrat));
+                let b = NebenBus { kanaele: k, erster: frei as u32, im_vorrat: n as u32, _pad: 0 };
+                frei += n;
+                b
+            })
+            .collect()
+    };
+    let e = teile(ein);
+    let a = teile(aus);
+    (e, a)
 }
 
 /// Rückmeldung vom Plugin an den Host.
@@ -171,28 +235,35 @@ impl EvRing {
 pub struct Shm {
     ptr: *mut Header,
     fd: OwnedFd,
+    groesse: usize,
 }
 unsafe impl Send for Shm {}
 unsafe impl Sync for Shm {}
 
 impl Shm {
-    /// Legt einen neuen Block an (Engine-Seite).
+    /// Legt einen neuen Block an (Engine-Seite), mit dem Standard-Vorrat für Neben-Busse.
     pub fn create(name: &str, sample_rate: u32) -> std::io::Result<Self> {
+        Self::create_mit_vorrat(name, sample_rate, NEBEN_VORRAT_STANDARD)
+    }
+
+    /// Wie [`Shm::create`], mit `vorrat` Kanälen für Neben-Busse (Sidechain, Multi-Out).
+    pub fn create_mit_vorrat(name: &str, sample_rate: u32, vorrat: usize) -> std::io::Result<Self> {
         let cname = std::ffi::CString::new(name).unwrap();
         let fd = unsafe { libc::memfd_create(cname.as_ptr(), libc::MFD_CLOEXEC) };
         if fd < 0 {
             return Err(std::io::Error::last_os_error());
         }
         let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-        let size = std::mem::size_of::<Header>();
+        let size = block_groesse(vorrat);
         if unsafe { libc::ftruncate(fd.as_raw_fd(), size as i64) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        let shm = Self::map(fd)?;
+        let shm = Self::map(fd, size)?;
         let h = shm.header_mut();
         h.magic = MAGIC;
         h.sample_rate = sample_rate;
         h.max_frames = MAX_FRAMES as u32;
+        h.neben_vorrat = vorrat as u32;
         Ok(shm)
     }
 
@@ -205,20 +276,26 @@ impl Shm {
         if unsafe { libc::fstat(fd.as_raw_fd(), &mut st) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        let erwartet = std::mem::size_of::<Header>();
-        if st.st_size as usize != erwartet {
-            return Err(std::io::Error::new(
+        let falsch = |erwartet: usize| {
+            std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("{LAYOUT_FEHLER}: Speicherblock hat {} Bytes, dieser Plugin-Prozess erwartet {erwartet}", st.st_size),
-            ));
+            )
+        };
+        let groesse = st.st_size as usize;
+        if groesse < std::mem::size_of::<Header>() {
+            return Err(falsch(block_groesse(NEBEN_VORRAT_STANDARD)));
         }
-        let shm = Self::map(fd)?;
-        assert_eq!(shm.header().magic, MAGIC, "falscher Speicherblock");
+        let shm = Self::map(fd, groesse)?;
+        let h = shm.header();
+        // Der Vorrat steht im Header; Größe muss genau dazu passen (sonst anderes Layout)
+        if h.magic != MAGIC || block_groesse(h.neben_vorrat as usize) != groesse {
+            return Err(falsch(block_groesse(h.neben_vorrat as usize)));
+        }
         Ok(shm)
     }
 
-    fn map(fd: OwnedFd) -> std::io::Result<Self> {
-        let size = std::mem::size_of::<Header>();
+    fn map(fd: OwnedFd, size: usize) -> std::io::Result<Self> {
         let p = unsafe {
             libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd.as_raw_fd(), 0)
         };
@@ -229,7 +306,42 @@ impl Shm {
         unsafe {
             let _ = libc::mlock(p, size);
         }
-        Ok(Self { ptr: p as *mut Header, fd })
+        Ok(Self { ptr: p as *mut Header, fd, groesse: size })
+    }
+
+    /// Kanal `i` des Vorrats für Neben-Busse (`None` außerhalb). Echtzeitfest.
+    /// Wie bei [`Shm::header_mut`] sorgt das Futex-Protokoll dafür, dass nur eine Seite schreibt.
+    #[allow(clippy::mut_from_ref)]
+    pub fn neben_kanal(&self, i: usize) -> Option<&mut [f32; MAX_FRAMES]> {
+        if i >= self.header().neben_vorrat as usize {
+            return None;
+        }
+        unsafe {
+            let basis = (self.ptr as *mut u8).add(std::mem::size_of::<Header>()) as *mut [f32; MAX_FRAMES];
+            Some(&mut *basis.add(i))
+        }
+    }
+
+    /// Neben-Eingänge des Plugins (beschrieben vom Worker).
+    pub fn neben_eingaenge(&self) -> &[NebenBus] {
+        let h = self.header();
+        &h.neben_ein[..(h.n_neben_ein as usize).min(MAX_NEBEN_BUSSE)]
+    }
+
+    /// Neben-Ausgänge des Plugins (beschrieben vom Worker).
+    pub fn neben_ausgaenge(&self) -> &[NebenBus] {
+        let h = self.header();
+        &h.neben_aus[..(h.n_neben_aus as usize).min(MAX_NEBEN_BUSSE)]
+    }
+
+    /// Worker: Neben-Busse beschreiben (vor `ready`). Kanalzahlen je Bus, wie das Plugin sie meldet.
+    pub fn neben_beschreiben(&self, ein: &[u32], aus: &[u32]) {
+        let h = self.header_mut();
+        let (e, a) = neben_aufteilen(ein, aus, h.neben_vorrat as usize);
+        h.neben_ein[..e.len()].copy_from_slice(&e);
+        h.neben_aus[..a.len()].copy_from_slice(&a);
+        h.n_neben_ein = e.len() as u32;
+        h.n_neben_aus = a.len() as u32;
     }
 
     pub fn raw_fd(&self) -> RawFd {
@@ -246,7 +358,7 @@ impl Shm {
 
 impl Drop for Shm {
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.ptr as *mut _, std::mem::size_of::<Header>()) };
+        unsafe { libc::munmap(self.ptr as *mut _, self.groesse) };
     }
 }
 
@@ -433,6 +545,30 @@ mod tests {
         assert_eq!(unsafe { libc::ftruncate(fd, 4096) }, 0);
         let e = Shm::from_fd(fd).err().expect("muss scheitern");
         assert!(e.to_string().contains("neu bauen"), "{e}");
+    }
+
+    #[test]
+    fn neben_busse_aufteilen() {
+        // Sidechain stereo + mono, dann 3 Stereo-Ausgänge in 8 Kanälen
+        let (e, a) = neben_aufteilen(&[2, 1], &[2, 2, 2], 8);
+        assert_eq!(e.iter().map(|b| (b.erster, b.im_vorrat)).collect::<Vec<_>>(), [(0, 2), (2, 1)]);
+        assert_eq!(a.iter().map(|b| (b.erster, b.im_vorrat)).collect::<Vec<_>>(), [(3, 2), (5, 2), (7, 1)]);
+        assert_eq!(a[2].kanaele, 2);
+        let (_, a) = neben_aufteilen(&[], &[2], 0);
+        assert_eq!(a[0].im_vorrat, 0);
+    }
+
+    #[test]
+    fn vorrat_im_block() {
+        let a = Shm::create_mit_vorrat("osynth-test", 48000, 4).unwrap();
+        a.neben_beschreiben(&[2], &[2]);
+        a.neben_kanal(3).unwrap()[5] = 0.25;
+        assert!(a.neben_kanal(4).is_none());
+        let fd = unsafe { libc::dup(a.raw_fd()) };
+        let b = Shm::from_fd(fd).unwrap();
+        assert_eq!(b.neben_eingaenge().len(), 1);
+        assert_eq!(b.neben_ausgaenge()[0].erster, 2);
+        assert_eq!(b.neben_kanal(3).unwrap()[5], 0.25);
     }
 
     #[test]

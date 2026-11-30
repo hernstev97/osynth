@@ -1,0 +1,15 @@
+[package]
+name = "osynth-testplugin"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "OSYNTH: kleines CLAP-Test-Plugin mit Neben-Eingang (Sidechain) für deterministische Tests"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+clack-plugin = "0.2"
+clack-extensions = { version = "0.2", features = ["clack-plugin", "audio-ports", "latency"] }
+clap-sys = "0.5"

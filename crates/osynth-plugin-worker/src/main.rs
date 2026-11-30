@@ -68,6 +68,48 @@ pub fn header() -> Option<&'static Header> {
     SHM.get().map(|s| s.header())
 }
 
+/// Der gemeinsame Speicherblock selbst (Kanal-Vorrat der Neben-Busse).
+pub fn shm() -> Option<&'static Shm> {
+    SHM.get().copied()
+}
+
+/// Neben-Busse des Plugins in den Speicherblock schreiben (beim Laden, vor `ready`).
+/// `ein`/`aus` = Kanalzahl je Neben-Eingang bzw. -Ausgang in Plugin-Reihenfolge.
+pub fn neben_melden(ein: &[u32], aus: &[u32]) {
+    if let Some(s) = shm() {
+        s.neben_beschreiben(ein, aus);
+        log(&format!("Neben-Eingänge {ein:?}, Neben-Ausgänge {aus:?} (Vorrat {} Kanäle)", s.header().neben_vorrat));
+    }
+}
+
+/// Zeiger auf Kanal `c` des Neben-Eingangs `bus` für diesen Block, falls die Engine ihn gefüllt
+/// hat und er im Vorrat liegt; sonst `None` (das Plugin bekommt Stille). Echtzeitfest.
+pub fn neben_ein_kanal(h: &Header, bus: usize, c: usize) -> Option<*mut f32> {
+    if bus >= (h.n_neben_ein as usize).min(osynth_ipc::MAX_NEBEN_BUSSE) || bus >= 32 {
+        return None;
+    }
+    if h.neben_ein_gefuellt.load(Ordering::Acquire) & (1 << bus) == 0 {
+        return None;
+    }
+    let d = h.neben_ein[bus];
+    if c as u32 >= d.im_vorrat {
+        return None;
+    }
+    shm()?.neben_kanal((d.erster + c as u32) as usize).map(|k| k.as_mut_ptr())
+}
+
+/// Zeiger auf Kanal `c` des Neben-Ausgangs `bus` im Vorrat (Multi-Out, OSY-34); sonst `None`.
+pub fn neben_aus_kanal(h: &Header, bus: usize, c: usize) -> Option<*mut f32> {
+    if bus >= (h.n_neben_aus as usize).min(osynth_ipc::MAX_NEBEN_BUSSE) {
+        return None;
+    }
+    let d = h.neben_aus[bus];
+    if c as u32 >= d.im_vorrat {
+        return None;
+    }
+    shm()?.neben_kanal((d.erster + c as u32) as usize).map(|k| k.as_mut_ptr())
+}
+
 /// Rückmeldung aus dem Hauptthread (oder einem anderen Nicht-Audio-Thread) an den Host.
 /// Mehrere Schreiber sind möglich (manche Plugins melden aus eigenen Threads), daher die Sperre.
 pub fn melde(art: u32, id: u32, wert: f64) {
