@@ -56,3 +56,5 @@ pub mod eingangswahl;
 pub mod einstellungen;
 pub mod einstellungen_dialog;
 pub mod kuerzel;
+// Eigene Geräte (OSY-29 Kanal-EQ, OSY-58 Kompressor): Fenster, Kurzfassung, Mixer-Vorschau
+pub mod eigen;

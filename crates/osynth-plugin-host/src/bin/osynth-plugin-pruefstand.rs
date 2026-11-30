@@ -242,6 +242,7 @@ fn plugin(id: &str, name: &str, format: PluginFormat, pfad: &str, plugin_id: &st
         makros: Vec::new(),
         zustand: None,
         sidechain: Vec::new(),
+        eigen: None,
     }
 }
 fn serum() -> Plugin {

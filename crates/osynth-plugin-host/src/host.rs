@@ -159,6 +159,9 @@ impl Host {
     /// überholt oder entfernt wurde, beendet seinen eigenen Prozess und meldet einen Fehler.
     /// So bleibt nie ein Prozess ohne Eintrag zurück.
     pub fn laden(&self, plugin: &Plugin, zustand: Option<&[u8]>) -> Result<Arc<PluginPlatz>, String> {
+        if plugin.format == PluginFormat::Eigen {
+            return Err("Eigene Geräte laufen in der Engine, nicht in einem Plugin-Prozess".into());
+        }
         let spec = spec_fuer(plugin);
         let platz = Arc::new(PluginPlatz::neu(plugin.instrument));
         let inst = Arc::new(Instanz {
@@ -404,6 +407,8 @@ fn spec_fuer(plugin: &Plugin) -> PluginSpec {
         format: match plugin.format {
             PluginFormat::Clap => "clap".into(),
             PluginFormat::Vst3 => "vst3".into(),
+            // eigene Geräte laufen in der Engine; `laden` weist sie vorher ab
+            PluginFormat::Eigen => "osynth".into(),
         },
         path: heim(&plugin.pfad),
         id: match plugin.format {

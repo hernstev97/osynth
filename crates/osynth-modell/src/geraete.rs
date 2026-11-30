@@ -1,0 +1,1347 @@
+//! Eigene Geräte von OSYNTH (OSY-29 Kanal-EQ, OSY-58 Kompressor): Einstellungen als reine Daten.
+//!
+//! Ein eigenes Gerät steht wie ein fremdes Plugin als [`Plugin`](crate::Plugin) in der
+//! Geräte-Kette, mit `format == PluginFormat::Eigen` und den Einstellungen in `Plugin::eigen`.
+//! Es läuft in der Engine selbst (Crate `osynth-geraete`), nicht in einem eigenen Prozess, und
+//! hat keinen opaken Zustand: **Die Einstellungen im Modell sind die Wahrheit.** Speichern,
+//! Versionen und Undo wirken damit ohne Zutun.
+//!
+//! ## Parameter
+//! Jede automatisierbare Einstellung hat eine feste **Parameter-ID** (`u32`) und einen
+//! [`ParamBereich`] (natürlicher Wertebereich, Skala, Einheit). Darüber sprechen Automation,
+//! Makros und der Audio-Thread mit dem Gerät:
+//!
+//! * [`EigenGeraet::wert`] / [`EigenGeraet::setzen`]: natürlicher Wert (dB, Hz, ms, Stufe …).
+//! * [`ParamBereich::normiert`] / [`ParamBereich::wert`]: Umrechnung auf 0…1 wie bei fremden
+//!   Plugins (`AutomationsZiel::Parameter`, `Befehl::PluginParameter`).
+//! * [`param_bereich`] ist frei von Speicherreservierung (Audio-Thread).
+//!
+//! IDs sind Vertrag und bleiben für immer: neue Parameter bekommen neue Nummern.
+//!
+//! ## Namen
+//! Eigene Namen, keine von Apple oder FabFilter. Alle sichtbaren Namen stehen in diesem Modul
+//! an einer Stelle (`name()`-Funktionen) und sind leicht zu ändern.
+use serde::{Deserialize, Serialize};
+
+/// `Plugin::plugin_id` des Kanal-EQ
+pub const EQ_KENNUNG: &str = "osynth.kanal-eq";
+/// `Plugin::plugin_id` des Kompressors
+pub const KOMP_KENNUNG: &str = "osynth.kompressor";
+/// `Plugin::hersteller` der eigenen Geräte
+pub const EIGEN_HERSTELLER: &str = "OSYNTH";
+
+/// Einstellungen eines eigenen Geräts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum EigenGeraet {
+    KanalEq(EqEinstellung),
+    Kompressor(KompEinstellung),
+}
+
+/// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EigenArt {
+    KanalEq,
+    Kompressor,
+}
+
+impl EigenArt {
+    pub const ALLE: [EigenArt; 2] = [EigenArt::KanalEq, EigenArt::Kompressor];
+
+    pub fn kennung(self) -> &'static str {
+        match self {
+            EigenArt::KanalEq => EQ_KENNUNG,
+            EigenArt::Kompressor => KOMP_KENNUNG,
+        }
+    }
+
+    pub fn aus_kennung(k: &str) -> Option<EigenArt> {
+        EigenArt::ALLE.into_iter().find(|a| a.kennung() == k)
+    }
+
+    /// Anzeigename (Plugin-Menü, Gerätekopf, Insert).
+    pub fn name(self) -> &'static str {
+        match self {
+            EigenArt::KanalEq => "Kanal-EQ",
+            EigenArt::Kompressor => "Kompressor",
+        }
+    }
+
+    /// Gerät mit Werkseinstellungen.
+    pub fn standard(self) -> EigenGeraet {
+        match self {
+            EigenArt::KanalEq => EigenGeraet::KanalEq(EqEinstellung::default()),
+            EigenArt::Kompressor => EigenGeraet::Kompressor(KompEinstellung::default()),
+        }
+    }
+
+    /// Anzahl der Parameter-IDs (IDs sind `0..anzahl`, nicht jede ist belegt: siehe [`param_bereich`]).
+    pub fn param_anzahl(self) -> u32 {
+        match self {
+            EigenArt::KanalEq => eq_param::ANZAHL,
+            EigenArt::Kompressor => komp_param::ANZAHL,
+        }
+    }
+}
+
+impl EigenGeraet {
+    pub fn art(&self) -> EigenArt {
+        match self {
+            EigenGeraet::KanalEq(_) => EigenArt::KanalEq,
+            EigenGeraet::Kompressor(_) => EigenArt::Kompressor,
+        }
+    }
+
+    /// Natürlicher Wert eines Parameters (dB, Hz, ms, Stufe, 0/1). `None` = ID nicht belegt.
+    /// Parameter eines nicht angelegten EQ-Bands liefern die Werkseinstellung des Bands.
+    pub fn wert(&self, id: u32) -> Option<f64> {
+        match self {
+            EigenGeraet::KanalEq(e) => e.wert(id),
+            EigenGeraet::Kompressor(k) => k.wert(id),
+        }
+    }
+
+    /// Parameter setzen (natürlicher Wert, wird auf den Bereich begrenzt, Stufen gerundet).
+    /// Liefert `false`, wenn die ID nicht belegt ist. Beim EQ legt das Setzen eines
+    /// Band-Parameters das Band an, falls es fehlt (außer bei [`eq_param::BENUTZT`] = 0).
+    pub fn setzen(&mut self, id: u32, wert: f64) -> bool {
+        let Some(b) = param_bereich(self.art(), id) else { return false };
+        let w = b.begrenzen(wert);
+        match self {
+            EigenGeraet::KanalEq(e) => e.setzen(id, w),
+            EigenGeraet::Kompressor(k) => k.setzen(id, w),
+        }
+        true
+    }
+
+    /// Normierter Wert 0…1 eines Parameters (wie ein fremdes Plugin ihn meldet).
+    pub fn normiert(&self, id: u32) -> Option<f64> {
+        let b = param_bereich(self.art(), id)?;
+        Some(b.normiert(self.wert(id)?))
+    }
+
+    pub fn setzen_normiert(&mut self, id: u32, n: f64) -> bool {
+        match param_bereich(self.art(), id) {
+            Some(b) => self.setzen(id, b.wert(n)),
+            None => false,
+        }
+    }
+
+    /// Alle belegten Parameter mit Namen, in der Reihenfolge der IDs. Beim EQ nur die globalen
+    /// und die der angelegten Bänder (für die Parameterwahl der Automation).
+    pub fn parameter(&self) -> Vec<ParamBeschreibung> {
+        let art = self.art();
+        (0..art.param_anzahl())
+            .filter(|&id| match self {
+                EigenGeraet::KanalEq(e) => match eq_param::zerlegen(id) {
+                    Some((band, _)) => e.band(band).is_some(),
+                    None => true,
+                },
+                EigenGeraet::Kompressor(_) => true,
+            })
+            .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
+            .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Parameter: Bereich, Skala, Einheit
+// ---------------------------------------------------------------------------
+
+/// Wie der natürliche Wert auf 0…1 liegt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParamSkala {
+    Linear,
+    /// logarithmisch (nur für `min > 0`)
+    Log,
+    /// ganze Stufen `min..=max` (Auswahl, Schalter)
+    Stufen,
+    /// stückweise linear über Stützpunkte `(normiert, wert)`, beide aufsteigend, erster bei 0,
+    /// letzter bei 1. So liegen Reglerwege wie am Gerät (z. B. Ratio 1 … 30).
+    Stuetzen(&'static [(f64, f64)]),
+}
+
+/// Einheit für die Anzeige.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ParamEinheit {
+    Keine,
+    Db,
+    Hz,
+    Ms,
+    Prozent,
+    /// „4:1“
+    Verhaeltnis,
+    /// dB je Oktave
+    DbProOktave,
+    /// Auswahl mit Namen je Stufe
+    Auswahl(&'static [&'static str]),
+    /// Aus / An
+    Schalter,
+}
+
+/// Wertebereich eines Parameters. `Copy`, ohne Speicherreservierung.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParamBereich {
+    pub min: f64,
+    pub max: f64,
+    pub standard: f64,
+    pub skala: ParamSkala,
+    pub einheit: ParamEinheit,
+}
+
+impl ParamBereich {
+    pub const fn linear(min: f64, max: f64, standard: f64, einheit: ParamEinheit) -> ParamBereich {
+        ParamBereich { min, max, standard, skala: ParamSkala::Linear, einheit }
+    }
+
+    pub const fn log(min: f64, max: f64, standard: f64, einheit: ParamEinheit) -> ParamBereich {
+        ParamBereich { min, max, standard, skala: ParamSkala::Log, einheit }
+    }
+
+    pub const fn schalter(standard: bool) -> ParamBereich {
+        ParamBereich { min: 0.0, max: 1.0, standard: if standard { 1.0 } else { 0.0 }, skala: ParamSkala::Stufen, einheit: ParamEinheit::Schalter }
+    }
+
+    pub const fn auswahl(namen: &'static [&'static str], standard: usize) -> ParamBereich {
+        ParamBereich { min: 0.0, max: (namen.len() - 1) as f64, standard: standard as f64, skala: ParamSkala::Stufen, einheit: ParamEinheit::Auswahl(namen) }
+    }
+
+    pub const fn stuetzen(punkte: &'static [(f64, f64)], standard: f64, einheit: ParamEinheit) -> ParamBereich {
+        ParamBereich { min: punkte[0].1, max: punkte[punkte.len() - 1].1, standard, skala: ParamSkala::Stuetzen(punkte), einheit }
+    }
+
+    /// Auf den Bereich begrenzen, Stufen runden, NaN → Standard.
+    pub fn begrenzen(&self, wert: f64) -> f64 {
+        if !wert.is_finite() {
+            return self.standard;
+        }
+        let w = wert.clamp(self.min, self.max);
+        if self.skala == ParamSkala::Stufen { w.round() } else { w }
+    }
+
+    /// Natürlicher Wert → 0…1.
+    pub fn normiert(&self, wert: f64) -> f64 {
+        let w = self.begrenzen(wert);
+        let n = match self.skala {
+            ParamSkala::Linear | ParamSkala::Stufen => {
+                if self.max > self.min { (w - self.min) / (self.max - self.min) } else { 0.0 }
+            }
+            ParamSkala::Log => (w / self.min).ln() / (self.max / self.min).ln(),
+            ParamSkala::Stuetzen(p) => {
+                let mut n = 1.0;
+                for i in 1..p.len() {
+                    if w <= p[i].1 {
+                        let (a, b) = (p[i - 1], p[i]);
+                        n = if b.1 > a.1 { a.0 + (w - a.1) / (b.1 - a.1) * (b.0 - a.0) } else { a.0 };
+                        break;
+                    }
+                }
+                n
+            }
+        };
+        n.clamp(0.0, 1.0)
+    }
+
+    /// 0…1 → natürlicher Wert.
+    pub fn wert(&self, normiert: f64) -> f64 {
+        let n = if normiert.is_finite() { normiert.clamp(0.0, 1.0) } else { return self.standard };
+        let w = match self.skala {
+            ParamSkala::Linear => self.min + n * (self.max - self.min),
+            ParamSkala::Stufen => (self.min + n * (self.max - self.min)).round(),
+            ParamSkala::Log => self.min * (self.max / self.min).powf(n),
+            ParamSkala::Stuetzen(p) => {
+                let mut w = p[p.len() - 1].1;
+                for i in 1..p.len() {
+                    if n <= p[i].0 {
+                        let (a, b) = (p[i - 1], p[i]);
+                        w = if b.0 > a.0 { a.1 + (n - a.0) / (b.0 - a.0) * (b.1 - a.1) } else { a.1 };
+                        break;
+                    }
+                }
+                w
+            }
+        };
+        w.clamp(self.min, self.max)
+    }
+
+    /// Anzahl Stufen (0 = stufenlos), wie `ParamInfo::stufen` fremder Plugins.
+    pub fn stufen(&self) -> u32 {
+        if self.skala == ParamSkala::Stufen { (self.max - self.min).round() as u32 + 1 } else { 0 }
+    }
+
+    /// Wert als Text mit Einheit, deutsches Komma, echtes Minuszeichen („−12,0 dB“, „1,80 kHz“).
+    pub fn text(&self, wert: f64) -> String {
+        let w = self.begrenzen(wert);
+        let zahl = |x: f64, stellen: usize| format!("{x:.stellen$}").replace('.', ",").replace('-', "−");
+        match self.einheit {
+            ParamEinheit::Keine => zahl(w, 2),
+            ParamEinheit::Db => format!("{} dB", zahl(w, 1)),
+            ParamEinheit::Hz => {
+                if w >= 10_000.0 {
+                    format!("{} kHz", zahl(w / 1000.0, 1))
+                } else if w >= 1000.0 {
+                    format!("{} kHz", zahl(w / 1000.0, 2))
+                } else if w >= 100.0 {
+                    format!("{} Hz", zahl(w, 0))
+                } else {
+                    format!("{} Hz", zahl(w, 1))
+                }
+            }
+            ParamEinheit::Ms => {
+                if w >= 1000.0 {
+                    format!("{} s", zahl(w / 1000.0, 2))
+                } else if w >= 100.0 {
+                    format!("{} ms", zahl(w, 0))
+                } else {
+                    format!("{} ms", zahl(w, 1))
+                }
+            }
+            ParamEinheit::Prozent => format!("{} %", zahl(w * 100.0, 0)),
+            ParamEinheit::Verhaeltnis => format!("{}:1", zahl(w, if w < 10.0 { 1 } else { 0 })),
+            ParamEinheit::DbProOktave => format!("{} dB/Okt", zahl(w, 0)),
+            ParamEinheit::Auswahl(namen) => namen.get(w as usize).copied().unwrap_or("?").to_string(),
+            ParamEinheit::Schalter => if w >= 0.5 { "An" } else { "Aus" }.to_string(),
+        }
+    }
+}
+
+/// Ein Parameter mit Namen (für Listen in der Oberfläche).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamBeschreibung {
+    pub id: u32,
+    pub name: String,
+    pub bereich: ParamBereich,
+}
+
+/// Bereich eines Parameters; `None` = ID nicht belegt. Ohne Speicherreservierung.
+pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
+    match art {
+        EigenArt::KanalEq => eq_param::bereich(id),
+        EigenArt::Kompressor => komp_param::bereich(id),
+    }
+}
+
+/// Name eines Parameters („Band 3 Frequenz“, „Schwelle“); `None` = ID nicht belegt.
+pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
+    match art {
+        EigenArt::KanalEq => eq_param::name(id),
+        EigenArt::Kompressor => komp_param::name(id).map(str::to_string),
+    }
+}
+
+fn wahr() -> bool {
+    true
+}
+
+fn ist_wahr(b: &bool) -> bool {
+    *b
+}
+
+fn ist_null(x: &f64) -> bool {
+    *x == 0.0
+}
+
+fn ist_eins(x: &f64) -> bool {
+    *x == 1.0
+}
+
+fn ist_standard<T: Default + PartialEq>(x: &T) -> bool {
+    *x == T::default()
+}
+
+// ---------------------------------------------------------------------------
+// Kanal-EQ
+// ---------------------------------------------------------------------------
+
+/// Höchstzahl der Bänder (Plätze 0…23). Fest, weil jede Parameter-ID einen Platz nennt.
+pub const EQ_BAENDER: usize = 24;
+
+/// Filterart eines Bands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqTyp {
+    /// Glocke (Bell, Peak)
+    #[default]
+    Glocke,
+    /// Tiefen-Kuhschwanz (Low Shelf)
+    TiefenRegal,
+    /// Höhen-Kuhschwanz (High Shelf)
+    HoehenRegal,
+    /// Hochpass (Low Cut): schneidet die Tiefen ab
+    Hochpass,
+    /// Tiefpass (High Cut): schneidet die Höhen ab
+    Tiefpass,
+    /// Kerbe (Notch)
+    Kerbe,
+    /// Bandpass
+    Bandpass,
+    /// Kippe (Tilt): unterhalb −Gain, oberhalb +Gain
+    Kippe,
+}
+
+impl EqTyp {
+    pub const ALLE: [EqTyp; 8] =
+        [EqTyp::Glocke, EqTyp::TiefenRegal, EqTyp::HoehenRegal, EqTyp::Hochpass, EqTyp::Tiefpass, EqTyp::Kerbe, EqTyp::Bandpass, EqTyp::Kippe];
+    pub const NAMEN: [&'static str; 8] = ["Glocke", "Tiefen-Shelf", "Höhen-Shelf", "Hochpass", "Tiefpass", "Kerbe", "Bandpass", "Kippe"];
+
+    pub fn name(self) -> &'static str {
+        EqTyp::NAMEN[self as usize]
+    }
+
+    pub fn aus_index(i: usize) -> EqTyp {
+        EqTyp::ALLE[i.min(EqTyp::ALLE.len() - 1)]
+    }
+
+    /// Hat die Art einen Gain (Glocke, Shelf, Kippe)? Sonst wirkt `gain_db` nicht.
+    pub fn hat_gain(self) -> bool {
+        matches!(self, EqTyp::Glocke | EqTyp::TiefenRegal | EqTyp::HoehenRegal | EqTyp::Kippe)
+    }
+
+    /// Hat die Art eine wählbare Flankensteilheit (Shelf, Hoch- und Tiefpass)?
+    pub fn hat_flanke(self) -> bool {
+        matches!(self, EqTyp::TiefenRegal | EqTyp::HoehenRegal | EqTyp::Hochpass | EqTyp::Tiefpass)
+    }
+
+    /// Kann das Band dynamisch sein (Gain folgt dem Pegel)? Glocke und Shelf, wie bei Pro-Q.
+    pub fn kann_dynamik(self) -> bool {
+        matches!(self, EqTyp::Glocke | EqTyp::TiefenRegal | EqTyp::HoehenRegal)
+    }
+}
+
+/// Flankensteilheiten in dB je Oktave (Stufen des Parameters [`eq_param::FLANKE`]).
+pub const EQ_FLANKEN: [u32; 8] = [6, 12, 18, 24, 36, 48, 72, 96];
+const EQ_FLANKEN_NAMEN: [&str; 8] = ["6 dB/Okt", "12 dB/Okt", "18 dB/Okt", "24 dB/Okt", "36 dB/Okt", "48 dB/Okt", "72 dB/Okt", "96 dB/Okt"];
+
+/// Auf welchen Teil des Stereosignals ein Band wirkt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqKanal {
+    #[default]
+    Stereo,
+    Links,
+    Rechts,
+    Mitte,
+    Seite,
+}
+
+impl EqKanal {
+    pub const ALLE: [EqKanal; 5] = [EqKanal::Stereo, EqKanal::Links, EqKanal::Rechts, EqKanal::Mitte, EqKanal::Seite];
+    pub const NAMEN: [&'static str; 5] = ["Stereo", "Links", "Rechts", "Mitte", "Seite"];
+
+    pub fn name(self) -> &'static str {
+        EqKanal::NAMEN[self as usize]
+    }
+}
+
+/// Worauf ein dynamisches Band hört.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DynQuelle {
+    /// das eigene Signal des Kanals
+    #[default]
+    Eigen,
+    /// die externe Sidechain des Geräts (`Plugin::sidechain`)
+    Sidechain,
+}
+
+impl DynQuelle {
+    pub const NAMEN: [&'static str; 2] = ["Eigenes Signal", "Sidechain"];
+}
+
+/// Ein Band des Kanal-EQ.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EqBand {
+    /// Platz 0…23, eindeutig im Gerät. Bestimmt die Parameter-IDs des Bands und bleibt beim
+    /// Löschen anderer Bänder stehen (Automation zeigt weiter auf dasselbe Band).
+    pub platz: u8,
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub an: bool,
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub typ: EqTyp,
+    /// Hz
+    pub frequenz: f64,
+    /// dB (nur Glocke, Shelf, Kippe)
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub gain_db: f64,
+    /// Güte. Glocke, Kerbe, Bandpass: Bandbreite. Shelf, Hoch- und Tiefpass: Überhöhung an der
+    /// Eckfrequenz, 0,707 = ohne (Butterworth).
+    #[serde(default = "q_standard")]
+    pub q: f64,
+    /// Flankensteilheit in dB je Oktave (einer aus [`EQ_FLANKEN`]); nur Shelf, Hoch- und Tiefpass
+    #[serde(default = "flanke_standard", skip_serializing_if = "ist_flanke_standard")]
+    pub flanke: u32,
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub kanal: EqKanal,
+    /// Dynamik in dB, 0 = statisches Band. Über der Schwelle wandert der Gain des Bands bis zu
+    /// `gain_db + dynamik_db`: negativ = das Band senkt ab, wenn es laut wird (wie ein
+    /// Kompressor nur für dieses Band), positiv = es hebt an (Expander).
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub dynamik_db: f64,
+    /// Schwelle in dBFS, ab der die Dynamik einsetzt (nur ohne `schwelle_auto`)
+    #[serde(default = "schwelle_standard", skip_serializing_if = "ist_schwelle_standard")]
+    pub schwelle_db: f64,
+    /// Schwelle automatisch aus dem Pegel im Band wählen
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub schwelle_auto: bool,
+    /// Ansprechzeit der Dynamik, ms
+    #[serde(default = "dyn_attack_standard", skip_serializing_if = "ist_dyn_attack_standard")]
+    pub attack_ms: f64,
+    /// Rücklaufzeit der Dynamik, ms
+    #[serde(default = "dyn_release_standard", skip_serializing_if = "ist_dyn_release_standard")]
+    pub release_ms: f64,
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub dyn_quelle: DynQuelle,
+}
+
+fn q_standard() -> f64 {
+    1.0
+}
+fn flanke_standard() -> u32 {
+    12
+}
+fn ist_flanke_standard(x: &u32) -> bool {
+    *x == 12
+}
+fn schwelle_standard() -> f64 {
+    -30.0
+}
+fn ist_schwelle_standard(x: &f64) -> bool {
+    *x == -30.0
+}
+fn dyn_attack_standard() -> f64 {
+    20.0
+}
+fn ist_dyn_attack_standard(x: &f64) -> bool {
+    *x == 20.0
+}
+fn dyn_release_standard() -> f64 {
+    150.0
+}
+fn ist_dyn_release_standard(x: &f64) -> bool {
+    *x == 150.0
+}
+
+impl EqBand {
+    /// Neues Band mit Werkseinstellungen (Glocke, 0 dB, Q 1) auf `platz` bei `frequenz`.
+    pub fn neu(platz: u8, frequenz: f64) -> EqBand {
+        EqBand {
+            platz,
+            an: true,
+            typ: EqTyp::Glocke,
+            frequenz,
+            gain_db: 0.0,
+            q: q_standard(),
+            flanke: flanke_standard(),
+            kanal: EqKanal::Stereo,
+            dynamik_db: 0.0,
+            schwelle_db: schwelle_standard(),
+            schwelle_auto: true,
+            attack_ms: dyn_attack_standard(),
+            release_ms: dyn_release_standard(),
+            dyn_quelle: DynQuelle::Eigen,
+        }
+    }
+
+    /// Ordnung des Filters aus der Flankensteilheit (6 dB/Okt je Ordnung), 1…16.
+    pub fn ordnung(&self) -> usize {
+        ((self.flanke as usize + 3) / 6).clamp(1, 16)
+    }
+
+    /// Ist das Band dynamisch (Dynamik gesetzt und die Art kann es)?
+    pub fn dynamisch(&self) -> bool {
+        self.dynamik_db != 0.0 && self.typ.kann_dynamik()
+    }
+}
+
+/// Was der Analyzer des EQ zeigt (Ansicht, kein Klang; wird mit dem Projekt gespeichert).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EqAnalyzer {
+    /// Spektrum vor dem EQ
+    pub vor: bool,
+    /// Spektrum nach dem EQ
+    pub nach: bool,
+    /// Spektrum der externen Sidechain
+    pub sidechain: bool,
+}
+
+impl Default for EqAnalyzer {
+    fn default() -> Self {
+        EqAnalyzer { vor: true, nach: true, sidechain: true }
+    }
+}
+
+/// Einstellungen des Kanal-EQ.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EqEinstellung {
+    /// Angelegte Bänder, nach `platz` aufsteigend, jeder Platz höchstens einmal
+    #[serde(default)]
+    pub baender: Vec<EqBand>,
+    /// Ausgangspegel in dB
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub ausgang_db: f64,
+    /// Skaliert die Gains aller Bänder (0 … 2, 1 = wie eingestellt)
+    #[serde(default = "eins", skip_serializing_if = "ist_eins")]
+    pub skalierung: f64,
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub analyzer: EqAnalyzer,
+    /// Anzeigebereich der Kurve in dB (±3, ±6, ±12, ±30); nur Ansicht
+    #[serde(default = "eq_bereich_standard", skip_serializing_if = "ist_eq_bereich_standard")]
+    pub bereich_db: f64,
+}
+
+fn eins() -> f64 {
+    1.0
+}
+fn eq_bereich_standard() -> f64 {
+    12.0
+}
+fn ist_eq_bereich_standard(x: &f64) -> bool {
+    *x == 12.0
+}
+
+impl Default for EqEinstellung {
+    fn default() -> Self {
+        EqEinstellung { baender: Vec::new(), ausgang_db: 0.0, skalierung: 1.0, analyzer: EqAnalyzer::default(), bereich_db: eq_bereich_standard() }
+    }
+}
+
+impl EqEinstellung {
+    pub fn band(&self, platz: u8) -> Option<&EqBand> {
+        self.baender.iter().find(|b| b.platz == platz)
+    }
+
+    pub fn band_mut(&mut self, platz: u8) -> Option<&mut EqBand> {
+        self.baender.iter_mut().find(|b| b.platz == platz)
+    }
+
+    /// Kleinster freier Platz, `None` wenn alle 24 belegt sind.
+    pub fn freier_platz(&self) -> Option<u8> {
+        (0..EQ_BAENDER as u8).find(|p| self.band(*p).is_none())
+    }
+
+    /// Band auf dem kleinsten freien Platz anlegen. Liefert den Platz.
+    pub fn band_anlegen(&mut self, frequenz: f64) -> Option<u8> {
+        let platz = self.freier_platz()?;
+        self.baender.push(EqBand::neu(platz, frequenz));
+        self.baender.sort_by_key(|b| b.platz);
+        Some(platz)
+    }
+
+    pub fn band_entfernen(&mut self, platz: u8) -> Option<EqBand> {
+        let i = self.baender.iter().position(|b| b.platz == platz)?;
+        Some(self.baender.remove(i))
+    }
+
+    fn band_oder_anlegen(&mut self, platz: u8) -> &mut EqBand {
+        if self.band(platz).is_none() {
+            self.baender.push(EqBand::neu(platz, 1000.0));
+            self.baender.sort_by_key(|b| b.platz);
+        }
+        self.band_mut(platz).expect("gerade angelegt")
+    }
+
+    fn wert(&self, id: u32) -> Option<f64> {
+        use eq_param::*;
+        if let Some((platz, k)) = zerlegen(id) {
+            bereich(id)?;
+            let standard = EqBand::neu(platz, 1000.0);
+            let b = self.band(platz);
+            if k == BENUTZT {
+                return Some(if b.is_some() { 1.0 } else { 0.0 });
+            }
+            let b = b.unwrap_or(&standard);
+            return Some(match k {
+                AN => b.an as u8 as f64,
+                TYP => b.typ as u8 as f64,
+                FREQUENZ => b.frequenz,
+                GAIN => b.gain_db,
+                Q => b.q,
+                FLANKE => EQ_FLANKEN.iter().position(|&f| f == b.flanke).unwrap_or(1) as f64,
+                KANAL => b.kanal as u8 as f64,
+                DYNAMIK => b.dynamik_db,
+                SCHWELLE => b.schwelle_db,
+                SCHWELLE_AUTO => b.schwelle_auto as u8 as f64,
+                ATTACK => b.attack_ms,
+                RELEASE => b.release_ms,
+                DYN_QUELLE => b.dyn_quelle as u8 as f64,
+                _ => return None,
+            });
+        }
+        match id {
+            AUSGANG => Some(self.ausgang_db),
+            SKALIERUNG => Some(self.skalierung),
+            _ => None,
+        }
+    }
+
+    /// `w` ist schon begrenzt und gerundet.
+    fn setzen(&mut self, id: u32, w: f64) {
+        use eq_param::*;
+        if let Some((platz, k)) = zerlegen(id) {
+            if k == BENUTZT {
+                if w >= 0.5 {
+                    self.band_oder_anlegen(platz);
+                } else {
+                    self.band_entfernen(platz);
+                }
+                return;
+            }
+            let b = self.band_oder_anlegen(platz);
+            match k {
+                AN => b.an = w >= 0.5,
+                TYP => b.typ = EqTyp::aus_index(w as usize),
+                FREQUENZ => b.frequenz = w,
+                GAIN => b.gain_db = w,
+                Q => b.q = w,
+                FLANKE => b.flanke = EQ_FLANKEN[(w as usize).min(EQ_FLANKEN.len() - 1)],
+                KANAL => b.kanal = EqKanal::ALLE[(w as usize).min(EqKanal::ALLE.len() - 1)],
+                DYNAMIK => b.dynamik_db = w,
+                SCHWELLE => b.schwelle_db = w,
+                SCHWELLE_AUTO => b.schwelle_auto = w >= 0.5,
+                ATTACK => b.attack_ms = w,
+                RELEASE => b.release_ms = w,
+                DYN_QUELLE => b.dyn_quelle = if w >= 0.5 { DynQuelle::Sidechain } else { DynQuelle::Eigen },
+                _ => {}
+            }
+            return;
+        }
+        match id {
+            AUSGANG => self.ausgang_db = w,
+            SKALIERUNG => self.skalierung = w,
+            _ => {}
+        }
+    }
+}
+
+/// Parameter-IDs des Kanal-EQ. Global: `0..16`. Band auf Platz `p`: `16 + p·16 + k` mit den
+/// Konstanten `k` unten ([`eq_param::band`]).
+pub mod eq_param {
+    use super::*;
+
+    pub const AUSGANG: u32 = 0;
+    pub const SKALIERUNG: u32 = 1;
+    /// erste Band-ID
+    pub const BAND_BASIS: u32 = 16;
+    /// IDs je Band (nicht alle belegt)
+    pub const JE_BAND: u32 = 16;
+    pub const ANZAHL: u32 = BAND_BASIS + JE_BAND * EQ_BAENDER as u32;
+
+    /// 1 = Band angelegt
+    pub const BENUTZT: u32 = 0;
+    pub const AN: u32 = 1;
+    pub const TYP: u32 = 2;
+    pub const FREQUENZ: u32 = 3;
+    pub const GAIN: u32 = 4;
+    pub const Q: u32 = 5;
+    pub const FLANKE: u32 = 6;
+    pub const KANAL: u32 = 7;
+    pub const DYNAMIK: u32 = 8;
+    pub const SCHWELLE: u32 = 9;
+    pub const SCHWELLE_AUTO: u32 = 10;
+    pub const ATTACK: u32 = 11;
+    pub const RELEASE: u32 = 12;
+    pub const DYN_QUELLE: u32 = 13;
+    /// belegte IDs je Band
+    pub const BELEGT: u32 = 14;
+
+    pub const FREQ_MIN: f64 = 10.0;
+    pub const FREQ_MAX: f64 = 30_000.0;
+    pub const GAIN_MAX: f64 = 30.0;
+    pub const Q_MIN: f64 = 0.025;
+    pub const Q_MAX: f64 = 40.0;
+
+    /// Parameter-ID des Parameters `k` von Band `platz`.
+    pub const fn band(platz: u8, k: u32) -> u32 {
+        BAND_BASIS + platz as u32 * JE_BAND + k
+    }
+
+    /// ID → (Platz, Parameter im Band); `None` für globale IDs und außerhalb.
+    pub fn zerlegen(id: u32) -> Option<(u8, u32)> {
+        if (BAND_BASIS..ANZAHL).contains(&id) {
+            let r = id - BAND_BASIS;
+            Some(((r / JE_BAND) as u8, r % JE_BAND))
+        } else {
+            None
+        }
+    }
+
+    pub fn bereich(id: u32) -> Option<ParamBereich> {
+        use ParamEinheit::*;
+        if let Some((_, k)) = zerlegen(id) {
+            return Some(match k {
+                BENUTZT => ParamBereich::schalter(false),
+                AN => ParamBereich::schalter(true),
+                TYP => ParamBereich::auswahl(&EqTyp::NAMEN, 0),
+                FREQUENZ => ParamBereich::log(FREQ_MIN, FREQ_MAX, 1000.0, Hz),
+                GAIN => ParamBereich::linear(-GAIN_MAX, GAIN_MAX, 0.0, Db),
+                Q => ParamBereich::log(Q_MIN, Q_MAX, 1.0, Keine),
+                FLANKE => ParamBereich::auswahl(&EQ_FLANKEN_NAMEN, 1),
+                KANAL => ParamBereich::auswahl(&EqKanal::NAMEN, 0),
+                DYNAMIK => ParamBereich::linear(-GAIN_MAX, GAIN_MAX, 0.0, Db),
+                SCHWELLE => ParamBereich::linear(-80.0, 0.0, -30.0, Db),
+                SCHWELLE_AUTO => ParamBereich::schalter(true),
+                ATTACK => ParamBereich::log(0.1, 500.0, 20.0, Ms),
+                RELEASE => ParamBereich::log(5.0, 5000.0, 150.0, Ms),
+                DYN_QUELLE => ParamBereich::auswahl(&DynQuelle::NAMEN, 0),
+                _ => return None,
+            });
+        }
+        match id {
+            AUSGANG => Some(ParamBereich::linear(-36.0, 36.0, 0.0, Db)),
+            SKALIERUNG => Some(ParamBereich::linear(0.0, 2.0, 1.0, Prozent)),
+            _ => None,
+        }
+    }
+
+    pub fn name(id: u32) -> Option<String> {
+        if let Some((platz, k)) = zerlegen(id) {
+            let n = match k {
+                BENUTZT => "angelegt",
+                AN => "an",
+                TYP => "Art",
+                FREQUENZ => "Frequenz",
+                GAIN => "Gain",
+                Q => "Q",
+                FLANKE => "Flanke",
+                KANAL => "Kanal",
+                DYNAMIK => "Dynamik",
+                SCHWELLE => "Schwelle",
+                SCHWELLE_AUTO => "Schwelle automatisch",
+                ATTACK => "Attack",
+                RELEASE => "Release",
+                DYN_QUELLE => "Dynamik-Quelle",
+                _ => return None,
+            };
+            return Some(format!("Band {} {n}", platz + 1));
+        }
+        match id {
+            AUSGANG => Some("Ausgang".into()),
+            SKALIERUNG => Some("Gain-Skalierung".into()),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Kompressor
+// ---------------------------------------------------------------------------
+
+/// Schaltungstyp des Kompressors. Eigene Namen (keine von Apple); die Reihenfolge ist die der
+/// Knöpfe am Gerät. Die Vorbilder aus der Recherche stehen in `docs/geraete-recherche/`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KompTyp {
+    /// sauber und neutral, ohne Färbung
+    #[default]
+    Digital,
+    /// VCA, klar und schnell
+    StudioVca,
+    /// FET, schnell und druckvoll
+    StudioFet,
+    /// VCA mit hartem Knie und festen, programmabhängigen Zeiten
+    KlassikVca,
+    /// VCA als Bus-Kompressor
+    BusVca,
+    /// FET, älter und dunkler
+    VintageFet,
+    /// Opto mit Röhrenstufe, weich und träge
+    Opto,
+}
+
+impl KompTyp {
+    pub const ALLE: [KompTyp; 7] =
+        [KompTyp::Digital, KompTyp::StudioVca, KompTyp::StudioFet, KompTyp::KlassikVca, KompTyp::BusVca, KompTyp::VintageFet, KompTyp::Opto];
+    /// Namen der Knöpfe am Gerät: erste Zeile, zweite Zeile. **Die eine Stelle für die Namen.**
+    pub const NAMEN_ZEILEN: [(&'static str, &'static str); 7] =
+        [("Klar", "Digital"), ("VCA", "Studio"), ("FET", "Studio"), ("VCA", "Klassik"), ("VCA", "Bus"), ("FET", "Vintage"), ("Opto", "Röhre")];
+    /// Namen in einer Zeile (Parameterlisten, Automation, Versionsvergleich)
+    pub const NAMEN: [&'static str; 7] = ["Klar Digital", "VCA Studio", "FET Studio", "VCA Klassik", "VCA Bus", "FET Vintage", "Opto Röhre"];
+
+    pub fn name(self) -> &'static str {
+        KompTyp::NAMEN[self as usize]
+    }
+
+    pub fn aus_index(i: usize) -> KompTyp {
+        KompTyp::ALLE[i.min(KompTyp::ALLE.len() - 1)]
+    }
+}
+
+/// Auto Gain: Lautheit nach der Kompression automatisch ausgleichen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoGain {
+    #[default]
+    Aus,
+    /// gleicht auf 0 dBFS aus
+    NullDb,
+    /// gleicht auf −12 dBFS aus
+    Minus12Db,
+}
+
+impl AutoGain {
+    pub const ALLE: [AutoGain; 3] = [AutoGain::Aus, AutoGain::NullDb, AutoGain::Minus12Db];
+    pub const NAMEN: [&'static str; 3] = ["Aus", "0 dB", "−12 dB"];
+}
+
+/// Verzerrung hinter der Kompression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verzerrung {
+    #[default]
+    Aus,
+    Weich,
+    Hart,
+    Clip,
+}
+
+impl Verzerrung {
+    pub const ALLE: [Verzerrung; 4] = [Verzerrung::Aus, Verzerrung::Weich, Verzerrung::Hart, Verzerrung::Clip];
+    pub const NAMEN: [&'static str; 4] = ["Aus", "Weich", "Hart", "Clip"];
+}
+
+/// Wie der Detektor Stereo zusammenfasst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Erkennung {
+    /// der lautere Kanal bestimmt
+    #[default]
+    Max,
+    /// die Summe beider Kanäle bestimmt
+    Summe,
+}
+
+impl Erkennung {
+    pub const NAMEN: [&'static str; 2] = ["Max", "Summe"];
+}
+
+/// Peak oder RMS im Detektor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Messart {
+    #[default]
+    Peak,
+    Rms,
+}
+
+impl Messart {
+    pub const NAMEN: [&'static str; 2] = ["Peak", "RMS"];
+}
+
+/// Filter im Sidechain-Weg des Kompressors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScFilterTyp {
+    Tiefpass,
+    Bandpass,
+    #[default]
+    Hochpass,
+    /// parametrische Glocke
+    Glocke,
+    /// Höhen-Shelf
+    HoehenRegal,
+}
+
+impl ScFilterTyp {
+    pub const ALLE: [ScFilterTyp; 5] = [ScFilterTyp::Tiefpass, ScFilterTyp::Bandpass, ScFilterTyp::Hochpass, ScFilterTyp::Glocke, ScFilterTyp::HoehenRegal];
+    pub const NAMEN: [&'static str; 5] = ["Tiefpass", "Bandpass", "Hochpass", "Glocke", "Höhen-Shelf"];
+}
+
+/// Was die große Anzeige des Kompressors zeigt (Ansicht, kein Klang).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KompAnzeige {
+    /// Zeigerinstrument für die Pegelminderung
+    #[default]
+    Zeiger,
+    /// Kennlinie mit Verlauf
+    Kurve,
+}
+
+/// Welche Seite des rechten Bedienfelds offen ist (Ansicht, kein Klang).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KompSeite {
+    Sidechain,
+    #[default]
+    Ausgang,
+}
+
+/// Einstellungen des Kompressors. Wertebereiche: [`komp_param::bereich`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KompEinstellung {
+    pub typ: KompTyp,
+    /// dBFS
+    pub schwelle_db: f64,
+    /// 1 … 30 (:1)
+    pub ratio: f64,
+    /// dB
+    pub makeup_db: f64,
+    /// 0 = hartes Knie … 1 = weichstes
+    pub knee: f64,
+    pub attack_ms: f64,
+    pub release_ms: f64,
+    pub auto_release: bool,
+    pub auto_gain: AutoGain,
+    /// Pegel vor der Kompression, dB
+    pub eingang_db: f64,
+    /// Pegel am Ausgang, dB
+    pub ausgang_db: f64,
+    /// 0 = nur Eingang (trocken), 1 = nur komprimiert
+    pub mix: f64,
+    pub limiter: bool,
+    /// dBFS
+    pub limiter_schwelle_db: f64,
+    pub verzerrung: Verzerrung,
+    pub erkennung: Erkennung,
+    pub messart: Messart,
+    pub sc_filter: bool,
+    pub sc_filter_typ: ScFilterTyp,
+    /// Hz
+    pub sc_frequenz: f64,
+    pub sc_q: f64,
+    /// dB (nur Glocke und Höhen-Shelf)
+    pub sc_gain_db: f64,
+    /// Sidechain abhören: Am Ausgang liegt das Signal, auf das der Detektor hört
+    pub abhoeren: bool,
+    pub anzeige: KompAnzeige,
+    pub seite: KompSeite,
+}
+
+impl Default for KompEinstellung {
+    fn default() -> Self {
+        KompEinstellung {
+            typ: KompTyp::Digital,
+            schwelle_db: -20.0,
+            ratio: 2.0,
+            makeup_db: 0.0,
+            knee: 0.7,
+            attack_ms: 10.0,
+            release_ms: 50.0,
+            auto_release: false,
+            auto_gain: AutoGain::Aus,
+            eingang_db: 0.0,
+            ausgang_db: 0.0,
+            mix: 1.0,
+            limiter: false,
+            limiter_schwelle_db: 0.0,
+            verzerrung: Verzerrung::Aus,
+            erkennung: Erkennung::Max,
+            messart: Messart::Peak,
+            sc_filter: false,
+            sc_filter_typ: ScFilterTyp::Hochpass,
+            sc_frequenz: 100.0,
+            sc_q: 0.71,
+            sc_gain_db: 0.0,
+            abhoeren: false,
+            anzeige: KompAnzeige::Zeiger,
+            seite: KompSeite::Ausgang,
+        }
+    }
+}
+
+impl KompEinstellung {
+    fn wert(&self, id: u32) -> Option<f64> {
+        use komp_param::*;
+        Some(match id {
+            TYP => self.typ as u8 as f64,
+            SCHWELLE => self.schwelle_db,
+            RATIO => self.ratio,
+            MAKEUP => self.makeup_db,
+            KNEE => self.knee,
+            ATTACK => self.attack_ms,
+            RELEASE => self.release_ms,
+            AUTO_RELEASE => self.auto_release as u8 as f64,
+            AUTO_GAIN => self.auto_gain as u8 as f64,
+            EINGANG => self.eingang_db,
+            AUSGANG => self.ausgang_db,
+            MIX => self.mix,
+            LIMITER => self.limiter as u8 as f64,
+            LIMITER_SCHWELLE => self.limiter_schwelle_db,
+            VERZERRUNG => self.verzerrung as u8 as f64,
+            ERKENNUNG => self.erkennung as u8 as f64,
+            MESSART => self.messart as u8 as f64,
+            SC_FILTER => self.sc_filter as u8 as f64,
+            SC_FILTER_TYP => self.sc_filter_typ as u8 as f64,
+            SC_FREQUENZ => self.sc_frequenz,
+            SC_Q => self.sc_q,
+            SC_GAIN => self.sc_gain_db,
+            ABHOEREN => self.abhoeren as u8 as f64,
+            _ => return None,
+        })
+    }
+
+    /// `w` ist schon begrenzt und gerundet.
+    fn setzen(&mut self, id: u32, w: f64) {
+        use komp_param::*;
+        let i = w as usize;
+        match id {
+            TYP => self.typ = KompTyp::aus_index(i),
+            SCHWELLE => self.schwelle_db = w,
+            RATIO => self.ratio = w,
+            MAKEUP => self.makeup_db = w,
+            KNEE => self.knee = w,
+            ATTACK => self.attack_ms = w,
+            RELEASE => self.release_ms = w,
+            AUTO_RELEASE => self.auto_release = w >= 0.5,
+            AUTO_GAIN => self.auto_gain = AutoGain::ALLE[i.min(2)],
+            EINGANG => self.eingang_db = w,
+            AUSGANG => self.ausgang_db = w,
+            MIX => self.mix = w,
+            LIMITER => self.limiter = w >= 0.5,
+            LIMITER_SCHWELLE => self.limiter_schwelle_db = w,
+            VERZERRUNG => self.verzerrung = Verzerrung::ALLE[i.min(3)],
+            ERKENNUNG => self.erkennung = if w >= 0.5 { Erkennung::Summe } else { Erkennung::Max },
+            MESSART => self.messart = if w >= 0.5 { Messart::Rms } else { Messart::Peak },
+            SC_FILTER => self.sc_filter = w >= 0.5,
+            SC_FILTER_TYP => self.sc_filter_typ = ScFilterTyp::ALLE[i.min(4)],
+            SC_FREQUENZ => self.sc_frequenz = w,
+            SC_Q => self.sc_q = w,
+            SC_GAIN => self.sc_gain_db = w,
+            ABHOEREN => self.abhoeren = w >= 0.5,
+            _ => {}
+        }
+    }
+}
+
+/// Parameter-IDs des Kompressors.
+pub mod komp_param {
+    use super::*;
+
+    pub const TYP: u32 = 0;
+    pub const SCHWELLE: u32 = 1;
+    pub const RATIO: u32 = 2;
+    pub const MAKEUP: u32 = 3;
+    pub const KNEE: u32 = 4;
+    pub const ATTACK: u32 = 5;
+    pub const RELEASE: u32 = 6;
+    pub const AUTO_RELEASE: u32 = 7;
+    pub const AUTO_GAIN: u32 = 8;
+    pub const EINGANG: u32 = 9;
+    pub const AUSGANG: u32 = 10;
+    pub const MIX: u32 = 11;
+    pub const LIMITER: u32 = 12;
+    pub const LIMITER_SCHWELLE: u32 = 13;
+    pub const VERZERRUNG: u32 = 14;
+    pub const ERKENNUNG: u32 = 15;
+    pub const MESSART: u32 = 16;
+    pub const SC_FILTER: u32 = 17;
+    pub const SC_FILTER_TYP: u32 = 18;
+    pub const SC_FREQUENZ: u32 = 19;
+    pub const SC_Q: u32 = 20;
+    pub const SC_GAIN: u32 = 21;
+    pub const ABHOEREN: u32 = 22;
+    pub const ANZAHL: u32 = 23;
+
+    /// Reglerweg der Ratio wie am Gerät: 1 · 1,4 · 2 · 3 · 5 · 8 · 12 · 20 · 30 in gleichen Schritten
+    pub const RATIO_WEG: [(f64, f64); 9] =
+        [(0.0, 1.0), (0.125, 1.4), (0.25, 2.0), (0.375, 3.0), (0.5, 5.0), (0.625, 8.0), (0.75, 12.0), (0.875, 20.0), (1.0, 30.0)];
+    /// Make-up: −20 · −15 · −10 · −5 · 0 · 5 · 10 · 15 · 20 · 30 · 40 · 50 dB in gleichen Schritten
+    pub const MAKEUP_WEG: [(f64, f64); 12] = [
+        (0.0, -20.0),
+        (1.0 / 11.0, -15.0),
+        (2.0 / 11.0, -10.0),
+        (3.0 / 11.0, -5.0),
+        (4.0 / 11.0, 0.0),
+        (5.0 / 11.0, 5.0),
+        (6.0 / 11.0, 10.0),
+        (7.0 / 11.0, 15.0),
+        (8.0 / 11.0, 20.0),
+        (9.0 / 11.0, 30.0),
+        (10.0 / 11.0, 40.0),
+        (1.0, 50.0),
+    ];
+    /// Attack: 0 · 5 · 10 · 15 · 20 · 50 · 80 · 120 · 160 · 200 ms in gleichen Schritten
+    pub const ATTACK_WEG: [(f64, f64); 10] = [
+        (0.0, 0.0),
+        (1.0 / 9.0, 5.0),
+        (2.0 / 9.0, 10.0),
+        (3.0 / 9.0, 15.0),
+        (4.0 / 9.0, 20.0),
+        (5.0 / 9.0, 50.0),
+        (6.0 / 9.0, 80.0),
+        (7.0 / 9.0, 120.0),
+        (8.0 / 9.0, 160.0),
+        (1.0, 200.0),
+    ];
+    /// Release: 5 · 10 · 20 · 50 · 100 · 200 · 500 · 1000 · 2000 · 5000 ms in gleichen Schritten
+    pub const RELEASE_WEG: [(f64, f64); 10] = [
+        (0.0, 5.0),
+        (1.0 / 9.0, 10.0),
+        (2.0 / 9.0, 20.0),
+        (3.0 / 9.0, 50.0),
+        (4.0 / 9.0, 100.0),
+        (5.0 / 9.0, 200.0),
+        (6.0 / 9.0, 500.0),
+        (7.0 / 9.0, 1000.0),
+        (8.0 / 9.0, 2000.0),
+        (1.0, 5000.0),
+    ];
+
+    pub fn bereich(id: u32) -> Option<ParamBereich> {
+        use ParamEinheit::*;
+        let d = KompEinstellung::default();
+        Some(match id {
+            TYP => ParamBereich::auswahl(&KompTyp::NAMEN, 0),
+            SCHWELLE => ParamBereich::linear(-50.0, 0.0, d.schwelle_db, Db),
+            RATIO => ParamBereich::stuetzen(&RATIO_WEG, d.ratio, Verhaeltnis),
+            MAKEUP => ParamBereich::stuetzen(&MAKEUP_WEG, d.makeup_db, Db),
+            KNEE => ParamBereich::linear(0.0, 1.0, d.knee, Keine),
+            ATTACK => ParamBereich::stuetzen(&ATTACK_WEG, d.attack_ms, Ms),
+            RELEASE => ParamBereich::stuetzen(&RELEASE_WEG, d.release_ms, Ms),
+            AUTO_RELEASE => ParamBereich::schalter(d.auto_release),
+            AUTO_GAIN => ParamBereich::auswahl(&AutoGain::NAMEN, 0),
+            EINGANG => ParamBereich::linear(-30.0, 30.0, 0.0, Db),
+            AUSGANG => ParamBereich::linear(-30.0, 30.0, 0.0, Db),
+            MIX => ParamBereich::linear(0.0, 1.0, 1.0, Prozent),
+            LIMITER => ParamBereich::schalter(false),
+            LIMITER_SCHWELLE => ParamBereich::linear(-10.0, 0.0, 0.0, Db),
+            VERZERRUNG => ParamBereich::auswahl(&Verzerrung::NAMEN, 0),
+            ERKENNUNG => ParamBereich::auswahl(&Erkennung::NAMEN, 0),
+            MESSART => ParamBereich::auswahl(&Messart::NAMEN, 0),
+            SC_FILTER => ParamBereich::schalter(false),
+            SC_FILTER_TYP => ParamBereich::auswahl(&ScFilterTyp::NAMEN, 2),
+            SC_FREQUENZ => ParamBereich::log(20.0, 20_000.0, d.sc_frequenz, Hz),
+            SC_Q => ParamBereich::log(0.1, 10.0, d.sc_q, Keine),
+            SC_GAIN => ParamBereich::linear(-18.0, 18.0, 0.0, Db),
+            ABHOEREN => ParamBereich::schalter(false),
+            _ => return None,
+        })
+    }
+
+    pub fn name(id: u32) -> Option<&'static str> {
+        Some(match id {
+            TYP => "Schaltung",
+            SCHWELLE => "Schwelle",
+            RATIO => "Ratio",
+            MAKEUP => "Make-up",
+            KNEE => "Knie",
+            ATTACK => "Attack",
+            RELEASE => "Release",
+            AUTO_RELEASE => "Release automatisch",
+            AUTO_GAIN => "Auto Gain",
+            EINGANG => "Eingang",
+            AUSGANG => "Ausgang",
+            MIX => "Mix",
+            LIMITER => "Limiter",
+            LIMITER_SCHWELLE => "Limiter Schwelle",
+            VERZERRUNG => "Verzerrung",
+            ERKENNUNG => "Erkennung",
+            MESSART => "Messart",
+            SC_FILTER => "Sidechain-Filter",
+            SC_FILTER_TYP => "Sidechain-Filter Art",
+            SC_FREQUENZ => "Sidechain-Filter Frequenz",
+            SC_Q => "Sidechain-Filter Q",
+            SC_GAIN => "Sidechain-Filter Gain",
+            ABHOEREN => "Sidechain abhören",
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bereiche_hin_und_zurueck() {
+        for art in EigenArt::ALLE {
+            for id in 0..art.param_anzahl() {
+                let Some(b) = param_bereich(art, id) else { continue };
+                assert!(param_name(art, id).is_some(), "{art:?} {id} ohne Namen");
+                assert!(b.min <= b.standard && b.standard <= b.max, "{art:?} {id}: Standard außerhalb");
+                for i in 0..=20 {
+                    let n = i as f64 / 20.0;
+                    let w = b.wert(n);
+                    assert!(w >= b.min && w <= b.max);
+                    if b.stufen() == 0 {
+                        assert!((b.normiert(w) - n).abs() < 1e-9, "{art:?} {id}: {n} → {w} → {}", b.normiert(w));
+                    }
+                }
+                assert_eq!(b.wert(0.0), b.min);
+                assert_eq!(b.wert(1.0), b.max);
+                assert_eq!(b.begrenzen(f64::NAN), b.standard);
+                assert!(!b.text(b.standard).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn werte_lesen_und_setzen() {
+        for art in EigenArt::ALLE {
+            let mut g = art.standard();
+            for id in 0..art.param_anzahl() {
+                let Some(b) = param_bereich(art, id) else {
+                    assert_eq!(g.wert(id), None);
+                    assert!(!g.setzen(id, 1.0));
+                    continue;
+                };
+                for n in [0.0, 0.3, 1.0] {
+                    assert!(g.setzen_normiert(id, n));
+                    let w = g.wert(id).unwrap();
+                    assert!((w - b.wert(n)).abs() < 1e-9, "{art:?} {id}: gesetzt {} gelesen {w}", b.wert(n));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn eq_baender_und_plaetze() {
+        let mut e = EqEinstellung::default();
+        assert_eq!(e.band_anlegen(100.0), Some(0));
+        assert_eq!(e.band_anlegen(1000.0), Some(1));
+        assert_eq!(e.band_anlegen(5000.0), Some(2));
+        e.band_entfernen(1);
+        // Band 3 bleibt auf Platz 2, das nächste neue nimmt den freien Platz 1
+        assert_eq!(e.baender.iter().map(|b| b.platz).collect::<Vec<_>>(), vec![0, 2]);
+        assert_eq!(e.band_anlegen(300.0), Some(1));
+        assert_eq!(e.baender.iter().map(|b| b.platz).collect::<Vec<_>>(), vec![0, 1, 2]);
+        let mut g = EigenGeraet::KanalEq(e);
+        // Parameter eines Bands setzen legt es an, BENUTZT = 0 löscht es
+        assert!(g.setzen(eq_param::band(7, eq_param::GAIN), 6.0));
+        assert_eq!(g.wert(eq_param::band(7, eq_param::BENUTZT)), Some(1.0));
+        assert_eq!(g.wert(eq_param::band(7, eq_param::GAIN)), Some(6.0));
+        assert!(g.setzen(eq_param::band(7, eq_param::BENUTZT), 0.0));
+        assert_eq!(g.wert(eq_param::band(7, eq_param::BENUTZT)), Some(0.0));
+        let EigenGeraet::KanalEq(e) = &g else { unreachable!() };
+        assert!(e.band(7).is_none());
+        // Parameterliste: nur globale und angelegte Bänder
+        let liste = g.parameter();
+        assert_eq!(liste.len(), 2 + 3 * eq_param::BELEGT as usize);
+        assert_eq!(liste[2].name, "Band 1 angelegt");
+        // voll: kein Platz mehr
+        let mut voll = EqEinstellung::default();
+        for _ in 0..EQ_BAENDER {
+            assert!(voll.band_anlegen(1000.0).is_some());
+        }
+        assert_eq!(voll.band_anlegen(1000.0), None);
+    }
+
+    #[test]
+    fn json_schlank_und_rundlauf() {
+        let mut e = EqEinstellung::default();
+        e.band_anlegen(120.0);
+        let g = EigenGeraet::KanalEq(e);
+        let j = serde_json::to_string(&g).unwrap();
+        assert_eq!(j, r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":1.0}]}"#);
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
+        let k = EigenGeraet::Kompressor(KompEinstellung { typ: KompTyp::Opto, ratio: 4.0, ..Default::default() });
+        let j = serde_json::to_string(&k).unwrap();
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), k);
+        // fehlende Felder: Werkseinstellung
+        let k: EigenGeraet = serde_json::from_str(r#"{"art":"kompressor","ratio":8.0}"#).unwrap();
+        assert_eq!(k, EigenGeraet::Kompressor(KompEinstellung { ratio: 8.0, ..Default::default() }));
+    }
+
+    #[test]
+    fn texte() {
+        let b = komp_param::bereich(komp_param::SCHWELLE).unwrap();
+        assert_eq!(b.text(-12.0), "−12,0 dB");
+        assert_eq!(komp_param::bereich(komp_param::RATIO).unwrap().text(4.0), "4,0:1");
+        assert_eq!(komp_param::bereich(komp_param::RELEASE).unwrap().text(2000.0), "2,00 s");
+        assert_eq!(eq_param::bereich(eq_param::band(0, eq_param::FREQUENZ)).unwrap().text(1800.0), "1,80 kHz");
+        assert_eq!(eq_param::bereich(eq_param::band(0, eq_param::TYP)).unwrap().text(3.0), "Hochpass");
+        // Reglerweg der Ratio: Mitte = 5:1
+        assert!((komp_param::bereich(komp_param::RATIO).unwrap().wert(0.5) - 5.0).abs() < 1e-12);
+    }
+}

@@ -636,6 +636,13 @@ impl Engine {
         }
     }
 
+    /// Geteilter Zustand eines eigenen Geräts (`Plugin::id`, OSY-29): Pegel, Pegelminderung,
+    /// Dynamik je Band und die Abgriffe für den Analyzer (`osynth_geraete::Anzeige`). `None`:
+    /// kein eigenes Gerät mit dieser ID im zuletzt abgeglichenen Projekt.
+    pub fn geraet(&self, plugin_id: &str) -> Option<Arc<osynth_geraete::Geteilt>> {
+        self.g.innen.lock().unwrap().eigenes_geraet(plugin_id)
+    }
+
     /// Projekt offline als WAV rendern (ohne Audio-Gerät, schneller als Echtzeit).
     /// Läuft im aufrufenden Thread; `fortschritt` wird regelmäßig aufgerufen (0…1).
     /// Plugins laufen dabei in eigenen Prozessen. Löst der Ausgangsschutz aus, gibt es

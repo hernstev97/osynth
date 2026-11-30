@@ -21,6 +21,7 @@ fn hall() -> Option<Plugin> {
         makros: Vec::new(),
         zustand: None,
         sidechain: Vec::new(),
+        eigen: None,
     })
 }
 

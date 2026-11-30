@@ -3689,6 +3689,7 @@ dependencies = [
  "hound",
  "libc",
  "osynth-engine",
+ "osynth-geraete",
  "osynth-modell",
  "osynth-plugin-host",
  "osynth-stretch",
@@ -3712,6 +3713,7 @@ dependencies = [
  "hound",
  "jack",
  "libc",
+ "osynth-geraete",
  "osynth-ipc",
  "osynth-modell",
  "osynth-plugin-host",
@@ -3734,6 +3736,15 @@ dependencies = [
  "rtsan-standalone",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "osynth-geraete"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "osynth-modell",
+ "rustfft",
 ]
 
 [[package]]

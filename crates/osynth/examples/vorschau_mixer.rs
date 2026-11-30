@@ -337,6 +337,7 @@ fn plugin(name: &str, format: PluginFormat, instrument: bool) -> osynth_modell::
         makros: Vec::new(),
         zustand: None,
         sidechain: Vec::new(),
+        eigen: None,
     }
 }
 

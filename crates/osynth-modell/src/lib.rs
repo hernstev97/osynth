@@ -24,6 +24,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+pub mod geraete;
+pub use geraete::{
+    AutoGain, DynQuelle, EIGEN_HERSTELLER, EQ_BAENDER, EQ_FLANKEN, EQ_KENNUNG, EigenArt, EigenGeraet, EqAnalyzer, EqBand, EqEinstellung, EqKanal, EqTyp,
+    Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala,
+    ScFilterTyp, Verzerrung, eq_param, komp_param, param_bereich, param_name,
+};
+
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
 pub const FORMAT: u32 = 2;
@@ -621,6 +628,9 @@ pub enum PluginFormat {
     Clap,
     #[serde(rename = "VST3")]
     Vst3,
+    /// Eigenes Gerät von OSYNTH (OSY-29): läuft in der Engine, Einstellungen in `Plugin::eigen`
+    #[serde(rename = "OSYNTH")]
+    Eigen,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -655,6 +665,10 @@ pub struct Plugin {
     /// Leer = kein Sidechain. Hat das Plugin keinen Neben-Eingang, bleibt die Liste wirkungslos.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sidechain: Vec<SidechainQuelle>,
+    /// Einstellungen eines eigenen Geräts (OSY-29, `format == PluginFormat::Eigen`). Bei
+    /// fremden Plugins `None`. `parameter` und `zustand` bleiben bei eigenen Geräten leer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eigen: Option<EigenGeraet>,
 }
 
 /// Eine Sidechain-Quelle eines Plugins.
@@ -898,8 +912,24 @@ impl Kanal {
             makros: Vec::new(),
             zustand: None,
             sidechain: Vec::new(),
+            eigen: None,
         });
         self.geraete.last_mut().expect("gerade angelegt")
+    }
+
+    /// Eigenes Gerät mit Werkseinstellungen ans Ende der Kette setzen (OSY-29).
+    pub fn eigenes_geraet_hinzufuegen(&mut self, art: EigenArt) -> &mut Plugin {
+        let p = self.plugin_hinzufuegen(PluginFormat::Eigen, "", art.kennung(), art.name());
+        p.hersteller = EIGEN_HERSTELLER.to_string();
+        p.eigen = Some(art.standard());
+        p
+    }
+}
+
+impl Plugin {
+    /// Art des eigenen Geräts, `None` bei fremden Plugins.
+    pub fn eigen_art(&self) -> Option<EigenArt> {
+        self.eigen.as_ref().map(EigenGeraet::art)
     }
 }
 

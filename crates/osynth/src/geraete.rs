@@ -134,6 +134,7 @@ fn format_text(f: PluginFormat) -> &'static str {
     match f {
         PluginFormat::Clap => "CLAP",
         PluginFormat::Vst3 => "VST3",
+        PluginFormat::Eigen => "OSYNTH",
     }
 }
 

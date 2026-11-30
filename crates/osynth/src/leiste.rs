@@ -690,6 +690,7 @@ impl Leiste {
                         let fmt = match i.format {
                             osynth_modell::PluginFormat::Clap => "CLAP",
                             osynth_modell::PluginFormat::Vst3 => "VST3",
+                            osynth_modell::PluginFormat::Eigen => "OSYNTH",
                         };
                         let neben = if i.yabridge { format!("{} · {fmt} · Wine", i.hersteller) } else { format!("{} · {fmt}", i.hersteller) };
                         (if i.instrument { Icon::Keys } else { Icon::Dots }, neben)

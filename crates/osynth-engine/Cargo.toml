@@ -16,6 +16,8 @@ stretch = ["dep:osynth-stretch"]
 [dependencies]
 osynth-modell = { path = "../osynth-modell" }
 osynth-ipc = { path = "../osynth-ipc" }
+# Eigene Geräte (Kanal-EQ, Kompressor): rechnen im Audio-Thread der Engine
+osynth-geraete = { path = "../osynth-geraete" }
 osynth-plugin-host = { path = "../osynth-plugin-host" }
 osynth-stretch = { path = "../osynth-stretch", optional = true }
 libc = "0.2"

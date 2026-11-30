@@ -1328,6 +1328,12 @@ impl Steuerung {
 
     /// Plugin-Platz einer Instanz (für Tests und Diagnose).
     #[allow(dead_code)]
+    /// Geteilter Zustand eines eigenen Geräts (OSY-29). PLATZHALTER: Das Paket „Engine“ füllt das.
+    pub fn eigenes_geraet(&self, plugin_id: &str) -> Option<Arc<osynth_geraete::Geteilt>> {
+        let _ = plugin_id;
+        None
+    }
+
     pub fn platz(&self, plugin_id: &str) -> Option<Arc<PluginPlatz>> {
         self.plugins.get(plugin_id).and_then(|e| e.platz.clone())
     }

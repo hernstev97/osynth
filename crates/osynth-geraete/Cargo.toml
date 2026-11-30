@@ -1,0 +1,15 @@
+[package]
+name = "osynth-geraete"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "OSYNTH: eigene Geräte (Kanal-EQ, Kompressor) und ihre DSP-Bausteine. Kein I/O, keine Oberfläche; im Audio-Thread ohne Speicherreservierung."
+
+[dependencies]
+osynth-modell = { path = "../osynth-modell" }
+# Spektrum für den Analyzer (nur auf der Seite der Oberfläche, nie im Audio-Thread)
+rustfft = "6.4"
+
+[dev-dependencies]
+assert_no_alloc = { version = "1.1", default-features = false }
