@@ -71,3 +71,49 @@ fn spur_duplizieren() {
     a.taste(Key::Z, STRG);
     assert_eq!(a.spurnamen(), ["MIDI 1", "MIDI 1 (Kopie)", "Audio 1"]);
 }
+
+#[test]
+fn spuren_umsortieren() {
+    let mut a = app();
+    for _ in 0..3 {
+        a.spur("Audiospur");
+    }
+    a.spur("MIDI-Spur");
+    // „+“ legt hinter der gewählten Spur an: Reihenfolge prüfen
+    let start = a.spurnamen();
+    assert_eq!(start.len(), 4);
+
+    // Spur 0 am Kopf in die untere Hälfte von Spur 2 ziehen → landet hinter Spur 2
+    let von = a.kopf(0);
+    let ziel_r = a.app().arrangement().kopf_lage(2).unwrap();
+    let ziel = eframe::egui::pos2(von.x, ziel_r.max.y - 8.0);
+    a.ziehen(von, ziel, 8);
+    assert_eq!(a.spurnamen(), [start[1].clone(), start[2].clone(), start[0].clone(), start[3].clone()], "Reihenfolge nach dem Ziehen");
+    // Mixer-Reihenfolge = Projektreihenfolge (mixer.rs zeichnet projekt.spuren in Reihenfolge)
+
+    // Rückgängig in einem Schritt
+    a.taste(Key::Z, STRG);
+    assert_eq!(a.spurnamen(), start, "Rückgängig");
+
+    // Ziehen am Fader des Spurkopfs verschiebt keine Spur, sondern ändert die Lautstärke
+    let r = a.app().arrangement().kopf_lage(0).unwrap();
+    let fader = eframe::egui::pos2(r.center().x, r.min.y + 46.0);
+    let db_vorher = a.app().projekt().spuren[0].kanal.lautstaerke_db;
+    a.ziehen(fader, fader + eframe::egui::vec2(-40.0, 140.0), 6);
+    assert_eq!(a.spurnamen(), start, "Fader-Ziehen hat die Spur verschoben");
+    assert_ne!(a.app().projekt().spuren[0].kanal.lautstaerke_db, db_vorher, "Fader hat sich nicht bewegt");
+
+    // Ziehen am unteren Rand ändert die Höhe, nicht die Reihenfolge
+    let r = a.app().arrangement().kopf_lage(1).unwrap();
+    let rand = eframe::egui::pos2(r.min.x + 100.0, r.max.y - 1.0);
+    a.ziehen(rand, rand + eframe::egui::vec2(0.0, 30.0), 6);
+    assert_eq!(a.spurnamen(), start, "Höhe ziehen hat die Spur verschoben");
+    assert!(a.app().projekt().spuren[1].hoehe.is_some_and(|h| h > 80.0), "Höhe: {:?}", a.app().projekt().spuren[1].hoehe);
+
+    // ganz nach oben ziehen
+    let von = a.kopf(3);
+    let oben = a.app().arrangement().kopf_lage(0).unwrap();
+    a.ziehen(von, eframe::egui::pos2(von.x, oben.min.y + 4.0), 8);
+    assert_eq!(a.spurnamen()[0], start[3]);
+    let _ = Modifiers::NONE;
+}

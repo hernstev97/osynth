@@ -33,6 +33,21 @@ pub fn spurkopf(
     status: &osynth_engine::Status,
     ausgewaehlt: bool,
 ) -> egui::Response {
+    spurkopf_mit_griff(ui, rect, spur, busse, status, ausgewaehlt).0
+}
+
+/// Wie [`spurkopf`], dazu: Lag der Druckpunkt der Maus auf einem Bedienelement (M S R I,
+/// Ausgang, Pan, Fader, Namensfeld)? Dann ist ein Ziehen auf dem Kopf kein Verschieben der
+/// Spur (OSY-8).
+pub fn spurkopf_mit_griff(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    spur: &mut Spur,
+    busse: &[Bus],
+    status: &osynth_engine::Status,
+    ausgewaehlt: bool,
+) -> (egui::Response, bool) {
+    let mut bedien: Vec<Rect> = Vec::new();
     let id = Id::unique(("spurkopf", spur.id.as_str()));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -61,6 +76,7 @@ pub fn spurkopf(
     let s_x = r_x - 8.0 - knopf.x;
     let m_x = s_x - 8.0 - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
+    bedien.extend([kr(m_x), kr(s_x), kr(r_x), kr(i_x)]);
     if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, spur.kanal.stumm).clicked() {
         spur.kanal.stumm = !spur.kanal.stumm;
     }
@@ -92,7 +108,9 @@ pub fn spurkopf(
         &mut spur.name,
         name_font.clone(),
     );
-    if !bearbeitet {
+    if bearbeitet {
+        bedien.push(Rect::from_x_y_ranges(x - 4.0..=(text_ende).max(x + 80.0), (z1 - 11.0)..=(z1 + 11.0)));
+    } else {
         let w = widgets::text_gekuerzt(
             &painter,
             Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
@@ -130,6 +148,7 @@ pub fn spurkopf(
                     );
                 let rr = Rect::from_x_y_ranges(x..=x + w, z1 - 10.0..=z1 + 10.0);
                 let route = ui.interact(rr, id.with("ausgang"), Sense::click());
+                bedien.push(rr);
                 if route.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -163,6 +182,7 @@ pub fn spurkopf(
     let mut v = widgets::pan_zu_regler(spur.kanal.pan);
     let pan_resp =
         widgets::regler(ui, pan_rect, knopf_rect.center(), id.with("pan"), &mut v, 0.5, &ReglerStil::spurkopf());
+    bedien.push(pan_resp.interact_rect);
     if pan_resp.changed() {
         spur.kanal.pan = widgets::regler_zu_pan(v);
     }
@@ -179,7 +199,8 @@ pub fn spurkopf(
     let pegel = widgets::pegel_lesen(ui.ctx(), status, &spur.id);
     if hf_r > hf_l + 20.0 {
         let hf = Rect::from_x_y_ranges(hf_l..=hf_r, (z2 - 6.0)..=(z2 + 6.0));
-        widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut spur.kanal.lautstaerke_db, pegel.mono());
+        let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut spur.kanal.lautstaerke_db, pegel.mono());
+        bedien.push(f.interact_rect);
     }
     painter.text(
         pos2(innen_r, z2),
@@ -188,7 +209,9 @@ pub fn spurkopf(
         theme::schrift(11.5),
         theme::T_2,
     );
-    resp
+    let druck = ui.input(|i| i.pointer.press_origin());
+    let auf_bedienung = druck.is_some_and(|d| bedien.iter().any(|r| r.contains(d)));
+    (resp, auf_bedienung)
 }
 
 #[cfg(test)]

@@ -104,6 +104,8 @@ pub struct Arrangement {
     zeilen: Zeilen,
     aufnahme: Option<(f64, f64)>,
     hoehe_ziehen: Option<(String, f32)>,
+    /// Spur wird am Kopf gezogen (OSY-8): ID der Spur
+    spur_ziehen: Option<String>,
 }
 
 impl Default for Arrangement {
@@ -125,6 +127,7 @@ impl Default for Arrangement {
             zeilen: Zeilen::default(),
             aufnahme: None,
             hoehe_ziehen: None,
+            spur_ziehen: None,
         }
     }
 }
@@ -223,6 +226,7 @@ impl Arrangement {
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
+        self.spur_ziehen_fuehren(ui, &p, d.projekt);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
 
@@ -639,7 +643,12 @@ impl Arrangement {
             }
             let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
             let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
-            let resp = crate::spurkopf::spurkopf(&mut kind, zr, spur, &busse, st, gewaehlt);
+            let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_griff(&mut kind, zr, spur, &busse, st, gewaehlt);
+            // OSY-8: Ziehen auf freier Fläche des Kopfs verschiebt die Spur
+            if resp.drag_started_by(PointerButton::Primary) && !auf_bedienung && self.hoehe_ziehen.is_none() {
+                self.spur_ziehen = Some(spur.id.clone());
+                auswahl.spur = Some(spur.id.clone());
+            }
             malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
             // Höhe der Spur: am unteren Rand ziehen (Logic); Doppelklick setzt zurück
             let rand = Rect::from_min_max(pos2(zr.min.x, zr.max.y - 3.0), pos2(zr.max.x, zr.max.y + 3.0));
@@ -1125,6 +1134,58 @@ impl Arrangement {
         // Datei von außen (Wayland-DnD)
         if let Some(m) = extern_ziehen {
             self.ablage_zeigen(&pa, r, m, p, false);
+        }
+    }
+
+    /// Lücke (0 … Anzahl Spuren), vor die eine Spur käme, wenn sie bei Bildschirm-y `y`
+    /// losgelassen wird: obere Hälfte einer Zeile = davor, untere = danach.
+    fn luecke_bei(&self, y: f32, anzahl: usize) -> usize {
+        let ry = y - self.spuren_rect.min.y + self.scroll_y;
+        if ry < 0.0 {
+            return 0;
+        }
+        match self.zeilen.bei(ry) {
+            Some(i) if i < anzahl => {
+                if ry < self.zeilen.y(i) + self.zeilen.h(i) / 2.0 { i } else { i + 1 }
+            }
+            _ => anzahl,
+        }
+    }
+
+    /// Spur am Kopf ziehen (OSY-8, wie Logic): Einfügelinie zwischen den Spuren, beim
+    /// Loslassen verschieben. Rückgängig über den Verlauf (ein Schritt).
+    fn spur_ziehen_fuehren(&mut self, ui: &mut egui::Ui, pa: &Painter, p: &mut Projekt) {
+        let Some(id) = self.spur_ziehen.clone() else { return };
+        let Some(von) = p.spuren.iter().position(|s| s.id == id) else {
+            self.spur_ziehen = None;
+            return;
+        };
+        let (maus, unten, los) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.any_released()));
+        let Some(m) = maus else { return };
+        let n = p.spuren.len();
+        let l = self.luecke_bei(m.y, n);
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        // Zeile der gezogenen Spur leicht hervorheben, Linie dort, wo sie landet
+        let flaeche = self.koepfe_rect.union(self.spuren_rect);
+        let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
+        if let Some(r) = self.kopf_lage(von) {
+            pa.rect_filled(Rect::from_min_max(r.min, pos2(self.spuren_rect.max.x, r.max.y - 1.0)), 0.0, Color32::from_white_alpha(10));
+        }
+        if l != von && l != von + 1 {
+            let y = self.spuren_rect.min.y + self.zeilen.y(l) - self.scroll_y;
+            crate::spuren::einfuegelinie(&pa, flaeche.min.x, flaeche.max.x, y);
+        }
+        // am oberen/unteren Rand mitscrollen
+        let r = self.spuren_rect;
+        let inhalt = self.zeilen.ende() + 120.0;
+        if m.y > r.max.y - 24.0 {
+            self.scroll_y = (self.scroll_y + 6.0).min((inhalt - r.height()).max(0.0));
+        } else if m.y < r.min.y + 24.0 {
+            self.scroll_y = (self.scroll_y - 6.0).max(0.0);
+        }
+        if los || !unten {
+            crate::spuren::spur_verschieben(p, von, l);
+            self.spur_ziehen = None;
         }
     }
 
