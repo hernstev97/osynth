@@ -1,6 +1,6 @@
 # OSYNTH Arbeitsfluss: Zwischenstand
 
-Stand 30.11.2026, nachts. Für Steven.
+Stand 30.11.2026, nachts, mit deinem Nachtrag (OSY-51 bis OSY-56). Für Steven.
 
 ## Kurz
 
@@ -15,13 +15,24 @@ Der Meilenstein „Arbeitsfluss“ ist gebaut: alle 21 Issues aus der Liste, in 
 - **Bibliothek** unter `~/Musik/OSYNTH/Bibliothek/` als Baum, mit Vorhören. FLAC und MP3 bekommen die richtige Länge.
 - **Einstellungen** (Audio, MIDI, Kürzel änderbar), Eingang je Spur, Beenden ohne Datenverlust.
 
+Dazu deine Punkte vom 30.11. nachts, ebenfalls auf main:
+
+- **Plugin-Einstellungen bleiben erhalten (OSY-51):** Gesicherte Zustände kamen seit M1 beim Öffnen und im Export nie im Plugin an. Jetzt behebt das, mit Neustart-Tests mit echtem Serum 2.
+- **Werkzeuge wie Logic (OSY-54):**
+  - Linksklick- und Strg+Klick-Menü, T an der Maus, rechte Maustaste in den Einstellungen.
+  - **Marquee**, Kleben, Solo, Stumm, Zoom, Blende mit echter Überblendung.
+  - Automation steht ausgegraut im Menü.
+  - Einrasten aufheben jetzt mit Alt+Umschalt.
+- **Flex Time (OSY-55)** im Arrangement und im Audio-Editor.
+- **Weitere Punkte:** C setzt den Cycle auf die Auswahl (OSY-52), Spuren löschen mit Entf/Strg+Rücktaste (OSY-53), Mausrad mit Strg/Strg+Alt (OSY-56; über der Spurfläche kam das Rad bisher gar nicht an).
+
 Plan, Regeln und deine Entscheidungen vom 30.11. stehen in `docs/arbeitsfluss-plan.md`:
 - Einstellungen: Dialog nach Ableton
 - Bibliothek: Ordner als Baum
 - Anschlag-Spur: Logic mit Balken
 - Raster: Variante B mit Magnet-Knopf (N)
 
-Die Entwürfe liegen unter `design/arbeitsfluss/`. Alle 21 Issues stehen in Selfbound auf „In Review“, „Erledigt“ setzt du.
+Die Entwürfe liegen unter `design/arbeitsfluss/`. Alle 27 Issues (OSY-1 bis OSY-20, OSY-50 bis OSY-56, ohne OSY-6) stehen in Selfbound auf „In Review“, „Erledigt“ setzt du. Flex Pitch steht als OSY-57 im Backlog.
 
 Alles ist offline getestet, nichts davon habe ich hörbar abgespielt. Darum fängt die Testliste unten leise an. Was ich bei Bediendetails nach Logic entschieden habe, steht unten als Fragen mit Vorschlag.
 
@@ -178,7 +189,7 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 | OSY-53 Spuren löschen mit Entf oder Strg+Rücktaste | **auf main** |
 | OSY-51 Plugins vergessen ihre Einstellungen (Serum auf Init) | **auf main**, Ursache gefunden |
 | OSY-54 Werkzeugmenü wie Logic mit Marquee | **auf main** |
-| OSY-55 Flex Time | in Arbeit (Flex Pitch später: OSY-57) |
+| OSY-55 Flex Time | **auf main** (Flex Pitch später: OSY-57) |
 
 1. **Mausrad:**
    - Über der Spurfläche Strg+Rad: zoomt waagrecht. Strg+Alt+Rad: zoomt senkrecht. Ohne Taste scrollt das Rad.
@@ -234,6 +245,22 @@ Einrasten hebst du beim Ziehen jetzt mit **Alt+Umschalt** auf statt mit Strg, we
    - Wieder auf „Kontextmenü“ stellen.
 10. **Einrasten:** Einen Clip am Rand ziehen: Er rastet ein. Mit Alt+Umschalt geht es frei, auch in der Pianoroll. Strg allein ist jetzt das Marquee.
 
+### Flex Time (OSY-55)
+
+Im Arrangement: Werkzeug „Flex“ wählen (Linksklick-Menü oder T, dann F) und in einen Audioclip klicken. Im Audio-Editor geht es über den Schalter „Flex“:
+
+1. `material/drums_120bpm.wav` importieren, Doppelklick in den Clip: Der Reiter „Editor“ öffnet sich. Oben rechts in der Leiste „Flex“ anklicken: Nach einem Augenblick erscheinen feine graue Linien an jedem Schlag.
+2. Mit der Maus in der oberen Hälfte über die Snare auf Schlag 2 fahren: Drei helle Vorschaulinien zeigen Marker und Anker. Klicken: Drei Marker stehen.
+3. Den mittleren Marker eine Sechzehntel nach rechts ziehen: Er rastet ein, links erscheint ein oranger, rechts ein grüner Streifen, die Wellenform folgt. Leertaste: Die Snare kommt hörbar später, der Rest des Loops bleibt im Takt. Mit Alt+Umschalt lässt sich frei ziehen.
+4. Strg+Z nimmt das Ziehen zurück, noch einmal Strg+Z die Marker.
+5. In der unteren Hälfte klicken und ziehen: ein einzelner Marker, an Clipanfang und -ende erscheinen Anker.
+6. Doppelklick auf einen Marker: Er verschwindet.
+7. „Tonal“ wählen und abspielen: Die Verschiebung bleibt, der Klang wechselt auf Rubber Band. Projekttempo auf 100 stellen: Der Loop folgt, die Snare bleibt verschoben.
+8. Den Clip oben rechts zu einem Loop aufziehen, −6 dB Lautstärke, Einblende: Jeder Durchgang hat die verschobene Snare.
+9. Strg+B exportieren und anhören: Es klingt wie die Wiedergabe.
+10. „Flex“ wieder ausschalten: Der Loop klingt wie vorher, die Marker bleiben gespeichert und kommen mit „Flex“ zurück.
+
+
 ## Belege
 
 - **Pianoroll:** `cargo test -p osynth` auf main nach dem Zusammenführen grün: 74 Unit-Tests und alle Bedientests, davon 8 neue Bedientests für die Pianoroll. Bilder: `docs/bilder/arbeitsfluss/pianoroll/` (DP-2 und HDMI-A-1). Bericht: `docs/arbeitsfluss-bericht-pianoroll.md`.
@@ -249,6 +276,13 @@ Einrasten hebst du beim Ziehen jetzt mit **Alt+Umschalt** auf statt mit Strg, we
   - Echtes Pro-C 3 über yabridge offline: Es duckt den Bass auf 0,043 im Kick gegenüber 0,770 dazwischen.
   - Bedientests für Sidechain-Feld und Bus löschen.
   - Bilder: `docs/bilder/arbeitsfluss/routing/`. Bericht: `docs/arbeitsfluss-bericht-routing.md`.
+- **Nachtrag 30.11. nachts:**
+  - OSY-51: Neustart-Tests mit echtem Serum 2 und Dragonfly. Vor dem Fix scheiterten sie, jetzt kommt der Zustand bytegleich zurück.
+  - OSY-52 und OSY-53: Bedientests.
+  - OSY-54: 16 Bedientests, Engine-Tests mit `assert_no_alloc`, Render-Test fürs Kleben. Bilder: `docs/bilder/arbeitsfluss/werkzeuge/`.
+  - OSY-55: Eine um 30 ms verschobene Snare liegt 1,2 ms (Rhythmisch) bzw. 0,8 ms (Tonal) neben ihrer Zielstelle. Export bitgleich mit der Wiedergabe. Bilder: `docs/bilder/arbeitsfluss/flex/`.
+  - OSY-56: Rad-Test, der vor dem Fix scheiterte.
+  - Danach ist alles zusammen grün: 406 Tests in 75 Testprogrammen (osynth, Engine, Modell, projektstand, Stretch, IPC, Plugin-Host, Worker, Test-Plugin).
 - **Alles zusammen auf main:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand -p osynth-ipc -p osynth-plugin-host -p osynth-plugin-worker -p osynth-testplugin` grün, 312 Tests in 57 Testprogrammen. `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"` leer.
 - **Echte Monitore** (`tools/ui_shots.sh`, `osynth --demo editor`): `docs/bilder/arbeitsfluss/gesamt/arbeitsfluss-editor-DP-2.png` und `-HDMI-A-1.png`. Dabei gab es 0 X11-Verbindungen, fractional-scale 120 und 204.
 - **Audio-Auslastung:** Das Bild auf HDMI-A-1 zeigt oben „CPU 77 %“. Die Anzeige nennt die Spitze seit dem letzten Bild. Gemessen mit dem Demo-Projekt (zwei Serum 2, Stillstand, ohne Audio-Gerät, je 15 s):
@@ -356,3 +390,12 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 58. **Überblendung** liegt so, wie gezogen, auch asymmetrisch. Logic legt sie standardmäßig mittig auf die Grenze.
 59. **Schere mit Alt** teilt in höchstens 256 Stücke, damit ein Fehlklick nicht Tausende Clips anlegt.
 60. **Werkzeuge merken:** Sollen Linksklick- und Strg+Klick-Werkzeug einen Neustart überdauern? Vorschlag: in den Programmeinstellungen.
+
+**Flex** (gebaut ist jeweils die Logic-Lösung, in `flex.rs` und `audioeditor.rs`)
+
+61. **Flex je Clip statt je Spur:** Der Modus Rhythmisch/Tonal sitzt bei uns am Clip, deshalb auch Flex an/aus. Alternative: ein Flex-Knopf im Spurkopf für alle Audioclips der Spur.
+62. **Farben:** Gestauchte Bereiche sind grün, gestreckte orange (schmaler Streifen unten), Transienten grau, Marker hell. Logic färbt auf dieselbe Weise.
+63. **Magnet im Audio-Editor:** Flex-Marker rasten dort fest auf 1/16. Vorschlag: denselben Magnet-Knopf `[Magnet | 1/16 ⌄]` wie in Arrangement und Pianoroll in die Leiste des Audio-Editors setzen.
+64. **Flex-Marker im Arrangement:** Sollen Clips mit Flex ihre Marker auch ohne Flex-Werkzeug zeigen? Vorschlag: ja, Transienten nur mit dem Werkzeug.
+65. **Randanker:** Fehlt beim Ziehen ein Nachbar, setzt OSYNTH sichtbare Anker an Clipanfang bzw. -ende (Logic: unsichtbar). Vorschlag: so lassen.
+66. **Klick mit Flex an** setzt Marker statt der Abspielposition (wie Logic).
