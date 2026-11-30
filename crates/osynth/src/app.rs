@@ -710,7 +710,8 @@ impl App {
             a.folgt_tempo = v.folgt_tempo;
             a.modus = v.modus;
         }
-        let dauer = hound::WavReader::open(self.sitzung.sample_pfad(&sample)).map(|r| r.duration() as f64 / r.spec().sample_rate as f64).unwrap_or(4.0);
+        // OSY-19: Länge für alle Importformate (nicht nur WAV) lesen
+        let dauer = self.sitzung.sample_dauer(&sample).unwrap_or(4.0);
         let p = &mut self.sitzung.projekt;
         let laenge = b::audio_laenge(&a, dauer, p.tempo);
         let name = Path::new(&sample.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();

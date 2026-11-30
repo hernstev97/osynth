@@ -387,6 +387,12 @@ impl Sitzung {
         self.speicher.sample_pfad(s)
     }
 
+    /// Länge eines Samples im Projekt in Sekunden, für alle Formate des Imports (OSY-19:
+    /// vorher nur WAV, alles andere wurde 4 s lang).
+    pub fn sample_dauer(&self, s: &SampleVerweis) -> Result<f64, String> {
+        audio_dauer(&self.sample_pfad(s))
+    }
+
     /// Für die Engine: löst Sample-Verweise zu Dateien im Projekt auf.
     pub fn sample_quelle(&self) -> Box<dyn osynth_engine::SampleQuelle> {
         let lager = self.speicher.lager().clone();
@@ -635,6 +641,12 @@ pub mod tempo {
 // Audio lesen (symphonia)
 // ---------------------------------------------------------------------------
 
+/// Länge einer Audiodatei in Sekunden (WAV, FLAC, AIFF, MP3, OGG). Liest die Länge aus dem
+/// Kopf; fehlt sie dort (MP3 ohne Xing-Kopf), zählt sie die Pakete, ohne zu dekodieren.
+pub fn audio_dauer(datei: &Path) -> Result<f64, String> {
+    audio::dauer(datei)
+}
+
 mod audio {
     use super::*;
     use symphonia::core::audio::SampleBuffer;
@@ -683,6 +695,55 @@ mod audio {
             f.seek(SeekFrom::Current(laenge + (laenge & 1))).ok()?;
         }
         None
+    }
+
+    fn oeffnen(datei: &Path) -> Result<Box<dyn symphonia::core::formats::FormatReader>, String> {
+        let name = datei.display();
+        let f = File::open(datei).map_err(|e| format!("‚{name}‘ lässt sich nicht öffnen: {e}"))?;
+        let mss = MediaSourceStream::new(Box::new(f), Default::default());
+        let mut hint = Hint::new();
+        if let Some(e) = datei.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(e);
+        }
+        let opts = FormatOptions { enable_gapless: true, ..Default::default() };
+        Ok(symphonia::default::get_probe()
+            .format(&hint, mss, &opts, &MetadataOptions::default())
+            .map_err(|_| format!("‚{name}‘ ist keine lesbare Audiodatei (WAV, FLAC, AIFF, MP3 oder OGG)"))?
+            .format)
+    }
+
+    pub fn dauer(datei: &Path) -> Result<f64, String> {
+        let name = datei.display();
+        let mut format = oeffnen(datei)?;
+        let spur = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .ok_or_else(|| format!("‚{name}‘ enthält keine Audiospur"))?;
+        let spur_id = spur.id;
+        let params = spur.codec_params.clone();
+        let rate = params.sample_rate.filter(|&r| r > 0).ok_or_else(|| format!("‚{name}‘: Abtastrate unbekannt"))?;
+        if let Some(n) = aiff_frames(datei).or(params.n_frames) {
+            return Ok(n as f64 / rate as f64);
+        }
+        // Länge nicht im Kopf: Pakete zählen (ohne Dekodieren)
+        let mut summe = 0u64;
+        loop {
+            match format.next_packet() {
+                Ok(p) if p.track_id() == spur_id => summe += p.dur,
+                Ok(_) => {}
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(Error::ResetRequired) => break,
+                Err(e) => return Err(format!("‚{name}‘ ist beschädigt: {e}")),
+            }
+        }
+        Ok(match params.time_base {
+            Some(tb) => {
+                let t = tb.calc_time(summe);
+                t.seconds as f64 + t.frac
+            }
+            None => summe as f64 / rate as f64,
+        })
     }
 
     pub fn lesen(datei: &Path) -> Result<Gelesen, String> {
@@ -1043,6 +1104,30 @@ mod tests {
                 assert!((i.dauer_s - 4.0).abs() < 1e-6, "{endung}: {} s", i.dauer_s);
             }
         }
+    }
+
+    /// OSY-19: Länge für FLAC und MP3 (ohne Längenangabe im Kopf) stimmt, nicht 4 s.
+    #[test]
+    fn dauer_flac_und_mp3() {
+        use crate::testaudio;
+        let tmp = tempfile::tempdir().unwrap();
+        let flac = tmp.path().join("Pad.flac");
+        testaudio::flac(&flac, 44_100, 44_100 * 7 + 123, testaudio::sinus(44_100, 220.0, 0.5));
+        let d = audio_dauer(&flac).unwrap();
+        assert!((d - (7.0 + 123.0 / 44_100.0)).abs() < 1e-9, "FLAC {d}");
+        let mp3 = tmp.path().join("Stille.mp3");
+        testaudio::mp3_still(&mp3, 250); // 250 × 1152 / 48000 = 6 s
+        let d = audio_dauer(&mp3).unwrap();
+        assert!((d - 6.0).abs() < 0.05, "MP3 {d}");
+        // dieselben Dateien über den Import: gleiche Länge, und über das Projekt-Sample auch
+        let mut s = Sitzung::neu(&tmp.path().join("P"), "P").unwrap();
+        for (datei, soll) in [(&flac, 7.0 + 123.0 / 44_100.0), (&mp3, 6.0)] {
+            let i = s.sample_importieren(datei).unwrap();
+            assert!((i.dauer_s - soll).abs() < 0.05, "{}: {}", datei.display(), i.dauer_s);
+            let d = s.sample_dauer(&i.sample).unwrap();
+            assert!((d - soll).abs() < 0.05, "{}: {d}", datei.display());
+        }
+        assert!(audio_dauer(&tmp.path().join("fehlt.flac")).is_err());
     }
 
     #[test]
