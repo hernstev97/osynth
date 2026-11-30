@@ -229,6 +229,22 @@ pub fn noten_quantisieren(noten: &mut [Note], auswahl: &[usize], schritt: f64) {
     }
 }
 
+/// Linke Kante ziehen (OSY-15): Anfänge um `ds` verschieben, die Enden bleiben stehen.
+/// `urspruenge` sind die Noten beim Griff (Index, Note), damit das Ziehen über viele Bilder
+/// nicht aufsummiert. Jede Note behält mindestens `min` (höchstens ihre alte Länge, nie
+/// unter [`MIN_NOTE`]) und rutscht nicht vor den Clipanfang (Noten, die schon davor liegen,
+/// nicht weiter als bis dorthin, wo sie waren).
+pub fn noten_anfang_ziehen(noten: &mut [Note], urspruenge: &[(usize, Note)], ds: f64, min: f64) {
+    for (j, n) in urspruenge {
+        let Some(x) = noten.get_mut(*j) else { continue };
+        let ende = n.start + n.laenge;
+        let min_n = min.min(n.laenge).max(MIN_NOTE);
+        let start = (n.start + ds).min(ende - min_n).max(n.start.min(0.0));
+        x.start = start;
+        x.laenge = ende - start;
+    }
+}
+
 /// Noten löschen; liefert die übrigen in alter Reihenfolge.
 pub fn noten_loeschen(noten: &mut Vec<Note>, auswahl: &[usize]) {
     let mut i = 0;
@@ -403,6 +419,31 @@ mod tests {
         assert!(!s.clips.iter().find(|c| c.id == zweiter).unwrap().stumm);
         assert!(!s.clips.iter().find(|c| c.id == m).unwrap().stumm);
         assert_eq!(s.clips.last().unwrap().id, zweiter, "neuester liegt oben");
+    }
+
+    #[test]
+    fn linke_kante() {
+        let n0 = vec![
+            Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 64, start: 1.5, laenge: 0.5, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 67, start: 0.25, laenge: 0.5, anschlag: 100, kanal: 0 },
+        ];
+        let urspruenge: Vec<(usize, Note)> = n0.iter().copied().enumerate().collect();
+        // nach rechts: Ende bleibt, relativ für alle; zweite Note stößt an die Mindestlänge
+        let mut n = n0.clone();
+        noten_anfang_ziehen(&mut n, &urspruenge, 0.5, 0.25);
+        assert_eq!((n[0].start, n[0].laenge), (1.5, 0.5));
+        assert_eq!((n[1].start, n[1].laenge), (1.75, 0.25));
+        assert_eq!((n[2].start, n[2].laenge), (0.5, 0.25));
+        // nach links: länger, aber nicht vor den Clipanfang
+        let mut n = n0.clone();
+        noten_anfang_ziehen(&mut n, &urspruenge, -0.5, 0.25);
+        assert_eq!((n[0].start, n[0].laenge), (0.5, 1.5));
+        assert_eq!((n[2].start, n[2].laenge), (0.0, 0.75));
+        // kürzere Note als das Raster bleibt so kurz, wie sie war, nicht kürzer
+        let mut n = n0.clone();
+        noten_anfang_ziehen(&mut n, &urspruenge[1..2], 5.0, 1.0);
+        assert_eq!((n[1].start, n[1].laenge), (1.5, 0.5));
     }
 
     #[test]

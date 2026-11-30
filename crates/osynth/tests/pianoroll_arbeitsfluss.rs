@@ -1,0 +1,188 @@
+//! Pianoroll im Meilenstein „Arbeitsfluss“ (Paket P): linke Notenkante (OSY-15),
+//! Quantisieren mit Stärke, Swing und Enden (OSY-14), Strg+X (OSY-7), Zoom und
+//! Bildlaufleisten (OSY-3). Echte App, Engine ohne Audio-Gerät (nie hörbar); Clip und Noten
+//! entstehen über die Oberfläche wie bei Steven.
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use osynth::app::{App, Start};
+use osynth::{bearbeiten as b, theme};
+use osynth_modell::{ClipInhalt, Note};
+
+struct Pr {
+    h: Harness<'static, App>,
+    _tmp: tempfile::TempDir,
+}
+
+impl Pr {
+    fn app(&self) -> &App {
+        self.h.state()
+    }
+
+    fn schritte(&mut self, n: usize) {
+        for _ in 0..n {
+            self.h.step();
+        }
+    }
+
+    fn maus(&mut self, p: Pos2, an: bool, mods: Modifiers) {
+        self.h.event(Event::PointerMoved(p));
+        self.h.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: an, modifiers: mods });
+        self.h.step();
+    }
+
+    fn klick_mit(&mut self, p: Pos2, mods: Modifiers) {
+        self.h.event(Event::ModifiersChanged(mods));
+        self.h.event(Event::PointerMoved(p));
+        self.h.step();
+        self.maus(p, true, mods);
+        self.maus(p, false, mods);
+        self.h.event(Event::ModifiersChanged(Modifiers::NONE));
+        // länger als die Doppelklick-Frist, damit der nächste Klick kein Doppelklick wird
+        self.schritte(12);
+    }
+
+    fn klick(&mut self, p: Pos2) {
+        self.klick_mit(p, Modifiers::NONE);
+    }
+
+    fn doppelklick(&mut self, p: Pos2) {
+        self.h.event(Event::PointerMoved(p));
+        self.schritte(12);
+        for _ in 0..2 {
+            self.maus(p, true, Modifiers::NONE);
+            self.maus(p, false, Modifiers::NONE);
+        }
+        self.schritte(3);
+    }
+
+    fn ziehen_mit(&mut self, von: Pos2, nach: Pos2, mods: Modifiers) {
+        self.h.event(Event::ModifiersChanged(mods));
+        self.h.event(Event::PointerMoved(von));
+        self.h.step();
+        self.maus(von, true, mods);
+        for i in 1..=8 {
+            self.h.event(Event::PointerMoved(von + (nach - von) * (i as f32 / 8.0)));
+            self.h.step();
+        }
+        self.maus(nach, false, mods);
+        self.h.event(Event::ModifiersChanged(Modifiers::NONE));
+        self.schritte(12);
+    }
+
+    fn ziehen(&mut self, von: Pos2, nach: Pos2) {
+        self.ziehen_mit(von, nach, Modifiers::NONE);
+    }
+
+    fn knopf(&mut self, name: &str) -> Pos2 {
+        self.h.step();
+        self.h.query_all_by_label(name).last().map(|n| n.rect().center()).unwrap_or_else(|| panic!("{name} fehlt"))
+    }
+
+    fn klick_auf(&mut self, name: &str) {
+        let p = self.knopf(name);
+        self.klick(p);
+    }
+
+    fn taste(&mut self, key: Key, mods: Modifiers) {
+        for gedrueckt in [true, false] {
+            self.h.event(Event::Key { key, physical_key: None, pressed: gedrueckt, repeat: false, modifiers: mods });
+            self.h.step();
+        }
+        self.schritte(2);
+    }
+
+    fn clip_id(&self) -> String {
+        self.app().pianoroll().clip.clone().expect("Clip im Editor")
+    }
+
+    fn noten(&self) -> Vec<Note> {
+        match &b::clip(self.app().projekt(), &self.clip_id()).unwrap().inhalt {
+            ClipInhalt::Midi(m) => m.noten.clone(),
+            _ => panic!("kein MIDI-Clip"),
+        }
+    }
+
+    /// Bildschirmpunkt in der Pianoroll: `schlag` relativ zum Clip (Clip liegt bei 0).
+    fn punkt(&self, ton: u8, schlag: f64) -> Pos2 {
+        self.app().pianoroll().punkt(ton, schlag)
+    }
+}
+
+/// App mit einer MIDI-Spur, einem Clip über 2 Takte (Schlag 0–8), Editor offen und den
+/// Noten `(ton, anfang, ende)`, mit dem Stift gezeichnet.
+fn mit_noten(noten: &[(u8, f64, f64)]) -> Pr {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = App::aufbauen(
+        &egui::Context::default(),
+        None,
+        Start::Vorfuehrung { ordner: tmp.path().join("Projekt"), mitschnitt: tmp.path().join("ton.wav") },
+    );
+    let h = Harness::builder()
+        .with_size(vec2(1920.0, 1080.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
+    let mut pr = Pr { h, _tmp: tmp };
+    pr.schritte(4);
+    pr.klick_auf("Spur hinzufügen");
+    pr.klick_auf("MIDI-Spur");
+    pr.klick_auf("Stift: neuen MIDI-Clip zeichnen");
+    let r = pr.app().arrangement().spur_lage(0).expect("Spur");
+    let (a, e) = (pr.app().arrangement().x_von(0.05), pr.app().arrangement().x_von(7.95));
+    pr.ziehen(pos2(a, r.center().y), pos2(e, r.center().y));
+    pr.klick_auf("Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    let x = pr.app().arrangement().x_von(3.0);
+    pr.doppelklick(pos2(x, r.center().y));
+    assert!(pr.app().pianoroll().clip.is_some(), "Editor nicht offen");
+    pr.klick_auf("Stift: Noten zeichnen");
+    for &(t, a, e) in noten {
+        let (p0, p1) = (pr.punkt(t, a + 0.02), pr.punkt(t, e - 0.02));
+        pr.ziehen(p0, p1);
+    }
+    pr.klick_auf("Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an");
+    assert_eq!(pr.noten().len(), noten.len(), "Noten nicht gezeichnet: {:?}", pr.noten());
+    pr
+}
+
+fn strg() -> Modifiers {
+    Modifiers::COMMAND
+}
+
+// ---------------------------------------------------------------------------------------
+// OSY-15: linke Kante
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn linke_kante_kuerzt_mit_raster_und_mehrfachauswahl() {
+    let mut pr = mit_noten(&[(60, 1.0, 3.0), (64, 1.0, 2.0)]);
+    let ende0: Vec<f64> = pr.noten().iter().map(|n| n.start + n.laenge).collect();
+    // beide wählen (Strg+A), linke Kante der ersten Note um gut einen Schlag nach rechts
+    pr.taste(Key::A, strg());
+    let mut von = pr.punkt(60, 1.0);
+    von.x += 2.0;
+    let mut nach = pr.punkt(60, 2.08);
+    nach.x += 2.0;
+    pr.ziehen(von, nach);
+    let n = pr.noten();
+    // Raster 1/16: Anfang rastet auf 2,0 ein, Enden bleiben stehen
+    assert!((n[0].start - 2.0).abs() < 1e-9, "Anfang {}", n[0].start);
+    assert!((n[0].start + n[0].laenge - ende0[0]).abs() < 1e-9, "Ende verschoben");
+    // zweite Note relativ mit, bleibt aber mindestens ein Rasterfeld lang
+    assert!((n[1].start + n[1].laenge - ende0[1]).abs() < 1e-9);
+    assert!((n[1].laenge - 0.25).abs() < 1e-9, "Mindestlänge {}", n[1].laenge);
+
+    // nach links verlängern, Strg = ohne Raster
+    let mut von = pr.punkt(60, 2.0);
+    von.x += 2.0;
+    let mut nach = pr.punkt(60, 0.63);
+    nach.x += 2.0;
+    pr.ziehen_mit(von, nach, Modifiers::CTRL);
+    let n = pr.noten();
+    assert!(n[0].start < 0.7 && n[0].start > 0.55, "frei gezogen: {}", n[0].start);
+    assert!((n[0].start + n[0].laenge - ende0[0]).abs() < 1e-9);
+
+    // Rückgängig: wieder 2,0
+    pr.taste(Key::Z, strg());
+    assert!((pr.noten()[0].start - 2.0).abs() < 1e-9, "Rückgängig: {}", pr.noten()[0].start);
+}

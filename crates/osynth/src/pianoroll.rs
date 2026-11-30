@@ -3,8 +3,8 @@
 //! Vorhören über `Befehl::NoteVorhoeren`.
 //!
 //! Werkzeuge (F zeigt keine; Logic-Lösung, leicht änderbar in [`RollWerkzeug`]):
-//! Zeiger (auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt
-//! eine Note an), Stift (Klick legt Note an, Ziehen bestimmt die Länge), Anschlag
+//! Zeiger (auswählen, verschieben, Länge am rechten Rand, Anfang am linken Rand, Alt
+//! kopiert, Doppelklick legt eine Note an), Stift (Klick legt Note an, Ziehen bestimmt die Länge), Anschlag
 //! (senkrecht ziehen).
 use crate::aktion::Aktion;
 use crate::arrangement::raster_menue;
@@ -32,6 +32,8 @@ pub enum RollWerkzeug {
 enum Ziehen {
     Verschieben { start_schlag: f64, start_ton: i32, urspruenge: Vec<(usize, Note)>, gegriffen: usize },
     Laenge { start_schlag: f64, urspruenge: Vec<(usize, Note)>, gegriffen: usize },
+    /// linke Kante (OSY-15): Anfang verschieben, Ende bleibt
+    Anfang { start_schlag: f64, urspruenge: Vec<(usize, Note)>, gegriffen: usize },
     Anschlag { start_y: f32, urspruenge: Vec<(usize, u8)> },
     Neu { index: usize, anfang: f64 },
     Gummiband { start: Pos2, vorher: Vec<usize> },
@@ -507,12 +509,13 @@ impl Pianoroll {
         let mods = ui.input(|i| i.modifiers);
         let schlag_bei = |x: f32| achse.schlag(x - x0) - clip_pos;
         let rechter_rand = |m: Pos2, nr: Rect| m.x >= nr.max.x - (nr.width() / 3.0).min(6.0);
+        let linker_rand = |m: Pos2, nr: Rect| m.x <= nr.min.x + (nr.width() / 3.0).min(6.0);
         if let (Some(m), Some((_, nr))) = (maus, ueber)
             && self.ziehen.is_none()
         {
             let cursor = match self.werkzeug {
                 RollWerkzeug::Anschlag => CursorIcon::ResizeVertical,
-                _ if rechter_rand(m, nr) => CursorIcon::ResizeHorizontal,
+                _ if rechter_rand(m, nr) || linker_rand(m, nr) => CursorIcon::ResizeHorizontal,
                 _ => CursorIcon::Grab,
             };
             ui.ctx().set_cursor_icon(cursor);
@@ -552,6 +555,8 @@ impl Pianoroll {
                         self.ziehen = Some(Ziehen::Anschlag { start_y: m.y, urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, n.anschlag))).collect() });
                     } else if rechter_rand(m, nr) {
                         self.ziehen = Some(Ziehen::Laenge { start_schlag: s, urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, *n))).collect(), gegriffen: i });
+                    } else if linker_rand(m, nr) {
+                        self.ziehen = Some(Ziehen::Anfang { start_schlag: s, urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, *n))).collect(), gegriffen: i });
                     } else {
                         if mods.alt {
                             self.auswahl = b::noten_kopieren(&mut midi.noten, &self.auswahl);
@@ -614,6 +619,14 @@ impl Pianoroll {
                         }
                     }
                     self.letzte_laenge = (g.laenge + dl).max(b::MIN_NOTE);
+                }
+                Some(Ziehen::Anfang { start_schlag, urspruenge, gegriffen }) => {
+                    let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
+                    let ziel = if mods.ctrl { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, schritt.unwrap_or(b::MIN_NOTE));
+                    if let Some(x) = midi.noten.get(gegriffen) {
+                        self.letzte_laenge = x.laenge;
+                    }
                 }
                 Some(Ziehen::Anschlag { start_y, urspruenge }) => {
                     let d_ = ((start_y - m.y) / 2.0) as f64;
