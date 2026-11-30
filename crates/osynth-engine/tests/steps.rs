@@ -536,3 +536,55 @@ fn echtzeit_ohne_reservierung() {
     });
     assert!(violation_count() > v);
 }
+
+/// Auf einer Spur mit Plugin-Instrument sind die Zeilen Noten für das Plugin: echtes Serum 2
+/// (VST3, eigener Prozess), offline exportiert. Ein Drum-Kit, das noch an der Spur hängt,
+/// schweigt, solange das Plugin-Instrument da ist. Ohne Serum 2 oder Worker übersprungen.
+#[test]
+fn muster_spielt_plugin_instrument() {
+    let Some(pfad) = plugin("~/.vst3/Serum2.vst3") else {
+        eprintln!("Serum 2 fehlt, Test übersprungen");
+        return;
+    };
+    if !worker_bereit() {
+        eprintln!("osynth-plugin-worker nicht gebaut, Test übersprungen");
+        return;
+    }
+    let d = ordner("steps-serum");
+    let dc = wav(&d, "dc.wav", &gleich(0.5, 0.5, 0.2), SR);
+    let mut p = Projekt::neu("Bass", 100.0);
+    let s = p.spur_hinzufuegen("Bass", SpurArt::Midi);
+    s.kanal.plugin_hinzufuegen(PluginFormat::Vst3, &pfad, "", "Serum 2").instrument = true;
+    // ein Kit auf demselben Ton: darf neben dem Plugin nicht klingen
+    s.drumkit_mut().unwrap().klang_setzen(Klang::neu("Gleichspannung", 60, dc));
+    let mut m = Muster::neu("Bass 1");
+    let z = m.zeile_hinzufuegen("C3", 60, 3);
+    // Steps 4 und 12: Schlag 1 und 3
+    m.zeile_mut(&z).unwrap().setzen(4, Some(110));
+    m.zeile_mut(&z).unwrap().setzen(12, Some(110));
+    let mid = m.id.clone();
+    p.muster_setzen(m);
+    p.muster_clip_anlegen(0, &mid, 0.0, 8.0).unwrap();
+    let ziel = d.join("serum.wav");
+    let e = Export { ziel: ziel.clone(), bereich: Some((0.0, 8.0)), abtastrate: SR, bits: 32, ausklang_s: 0.0 };
+    Engine::exportieren(&p, &Quelle(d.clone()), &e, &mut |_| {}).unwrap();
+    let v = lesen(&ziel);
+    let links: Vec<f32> = v.iter().step_by(2).copied().collect();
+    let spb = SR as usize * 60 / 100;
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let vor = rms(&links[..spb - 100]);
+    assert!(vor < 1e-4, "vor dem ersten Step nicht still: {vor}");
+    // die Note klingt einen Step lang (1/16 = 7200 Samples) ab Schlag 1, 3, 5 und 7 (zweiter Durchgang)
+    for schlag in [1usize, 3, 5, 7] {
+        let ton = rms(&links[schlag * spb + 1500..schlag * spb + 7000]);
+        assert!(ton > 1e-3, "Serum spielt den Step auf Schlag {schlag} nicht: {ton}");
+    }
+    // das Kit hätte 0,5 Gleichspannung gespielt
+    let mittel = links[spb + 1500..spb + 7000].iter().sum::<f32>() / 5500.0;
+    assert!(mittel.abs() < 0.1, "das Drum-Kit klingt neben dem Plugin-Instrument: Mittel {mittel}");
+    // Gegenprobe: Zeile stumm, und es bleibt still
+    p.muster_mut(&mid).unwrap().zeilen[0].stumm = true;
+    Engine::exportieren(&p, &Quelle(d.clone()), &e, &mut |_| {}).unwrap();
+    let v = lesen(&ziel);
+    assert!(rms(&v) < 1e-4, "stumme Zeile klingt");
+}

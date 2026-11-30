@@ -1614,6 +1614,75 @@ mod tests {
         assert!(klang_als_zeile(&mut p, &mc, "Snare", sample("sn")).is_err());
     }
 
+    /// Muster-Clips verhalten sich wie jeder Clip: kürzen, links kürzen, mit dem Loop-Griff
+    /// aufziehen, teilen, kopieren, kleben. Der Inhalt bleibt dabei an seiner Stelle im Song.
+    #[test]
+    fn muster_clip_wie_jeder_clip() {
+        use osynth_modell::Schleife;
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c = muster_ablegen(&mut p, &mut a, None, 4.0, None).unwrap();
+        let mid = p.muster[0].id.clone();
+        let z = p.muster[0].zeile_hinzufuegen("C1", 36, 0);
+        for nr in [0, 6] {
+            p.muster[0].zeile_mut(&z).unwrap().setzen(nr, Some(100));
+        }
+        // Noten im Song (Schläge ab Songanfang), wie die Engine sie spielt
+        let im_song = |p: &Projekt| -> Vec<f64> {
+            let mut v: Vec<f64> = p.spuren[0]
+                .clips
+                .iter()
+                .flat_map(|c| {
+                    let m = p.muster_von(c).unwrap();
+                    let noten = m.noten();
+                    muster::clip_abschnitte(c, m)
+                        .flat_map(|ab| noten.iter().filter(move |n| n.start >= ab.inhalt && n.start < ab.inhalt + (ab.ende - ab.anfang)).map(move |n| c.position + ab.anfang + n.start - ab.inhalt).collect::<Vec<_>>())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        assert_eq!(im_song(&p), vec![4.0, 5.5]);
+        // rechts verlängern (untere Kante): das Muster wiederholt sich
+        let clip = b::clip_mut(&mut p, &c).unwrap();
+        b::laenge_setzen(clip, 10.0);
+        b::schleife_pruefen(clip, 120.0);
+        p.muster_clips_abgleichen();
+        assert_eq!(b::clip(&p, &c).unwrap().schleife, Some(Schleife { laenge: 4.0, versatz: 0.0 }));
+        assert_eq!(im_song(&p), vec![4.0, 5.5, 8.0, 9.5, 12.0, 13.5]);
+        // Loop-Griff: zurück auf anderthalb Durchgänge
+        let ursprung = b::clip(&p, &c).unwrap().clone();
+        b::schleife_ziehen(b::clip_mut(&mut p, &c).unwrap(), &ursprung, 10.0, 120.0);
+        assert_eq!(b::clip(&p, &c).unwrap().laenge, 6.0);
+        assert_eq!(im_song(&p), vec![4.0, 5.5, 8.0, 9.5]);
+        // linker Rand um einen Schlag nach rechts: der erste Step fällt weg, der Rest bleibt stehen
+        b::anfang_setzen(b::clip_mut(&mut p, &c).unwrap(), 5.0, 120.0);
+        p.muster_clips_abgleichen();
+        assert_eq!(b::clip(&p, &c).unwrap().schleife, Some(Schleife { laenge: 4.0, versatz: 1.0 }));
+        assert_eq!(im_song(&p), vec![5.5, 8.0, 9.5]);
+        // der Griff für die Länge eines Durchgangs ändert bei Muster-Clips nichts
+        let ursprung = b::clip(&p, &c).unwrap().clone();
+        b::durchgang_setzen(b::clip_mut(&mut p, &c).unwrap(), &ursprung, 7.0, 120.0);
+        assert_eq!(b::clip(&p, &c).unwrap(), &ursprung);
+        // teilen bei Schlag 9: beide Teile spielen weiter dasselbe, an derselben Stelle
+        let r = b::clip_teilen(&mut p, &c, 9.0).unwrap();
+        assert_eq!(b::clip(&p, &r).unwrap().schleife, Some(Schleife { laenge: 4.0, versatz: 1.0 }));
+        assert_eq!(im_song(&p), vec![5.5, 8.0, 9.5]);
+        assert_eq!(p.muster_clips(&mid), 2);
+        // kopieren: dasselbe Muster
+        let k = b::clips_kopieren(&mut p, std::slice::from_ref(&r));
+        assert_eq!(p.muster_clips(&mid), 3);
+        b::clips_loeschen(&mut p, &k);
+        // kleben: die beiden Teile werden ein MIDI-Clip mit denselben Noten an derselben Stelle
+        let g = crate::arrangement::werkzeuge::kleben(&mut p, &[c.clone(), r.clone()]);
+        assert_eq!(g.neu.len(), 1);
+        let neu = b::clip(&p, &g.neu[0]).unwrap();
+        let ClipInhalt::Midi(m) = &neu.inhalt else { panic!("Kleben macht aus Muster-Clips Noten") };
+        assert_eq!(m.noten.iter().map(|n| neu.position + n.start).collect::<Vec<_>>(), vec![5.5, 8.0, 9.5]);
+        assert_eq!(p.muster.len(), 1, "das Muster bleibt im Projekt");
+    }
+
     #[test]
     fn umbenennen_nimmt_gleichnamige_clips_mit() {
         let mut p = Projekt::neu("T", 120.0);
