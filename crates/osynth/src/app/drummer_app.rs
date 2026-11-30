@@ -15,6 +15,10 @@ impl App {
         &self.drummer
     }
 
+    pub fn drummer_mut(&mut self) -> &mut drummer::DrummerEditor {
+        &mut self.drummer
+    }
+
     /// Das Drum-Kit einer Spur für den Drummer herrichten: Ohne Kit (oder mit leerem) bekommt
     /// sie das Werks-Kit des Stils; hat sie eigene Klänge, kommen nur die Töne dazu, auf denen
     /// noch nichts liegt ([`drummer::KIT_ERGAENZEN`]). Spuren mit Plugin-Instrument bleiben,

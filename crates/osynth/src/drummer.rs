@@ -479,8 +479,10 @@ impl Default for DrummerLage {
 }
 
 /// Zustand des Drummer-Editors zwischen den Bildern.
-#[derive(Default)]
 pub struct DrummerEditor {
+    /// ein oder zwei Drehregler für die Fills, Vorgabe [`FILL_REGLER`] (hier umstellbar für
+    /// Bilder der Alternative)
+    pub fill_regler: FillRegler,
     /// Muster, das gerade offen ist, und seine Zeilen, die stehen bleiben (siehe [`LEERE_ZEILEN`])
     bleibt: (String, Vec<String>),
     lage: DrummerLage,
@@ -490,6 +492,12 @@ pub struct DrummerEditor {
     start: u16,
     /// Folgt die Ansicht dem laufenden Step, merkt sie sich die Seite
     seite_gefolgt: Option<u16>,
+}
+
+impl Default for DrummerEditor {
+    fn default() -> Self {
+        DrummerEditor { fill_regler: FILL_REGLER, bleibt: Default::default(), lage: Default::default(), hinweis: None, start: 0, seite_gefolgt: None }
+    }
 }
 
 fn woerter(v: f32, w: [&'static str; 4]) -> &'static str {
@@ -689,6 +697,7 @@ impl DrummerEditor {
         let stil = ReglerStil { groesse: 35.0, breite: 3.0, wert_farbe: theme::AMBER, kappe: false, zweipolig: false, gedimmt: false };
         self.lage.knoepfe = [Rect::NOTHING; 4];
         let swing_an = swing_wirkt(neu.stil);
+        let fill_regler = self.fill_regler;
         let mut nr = 0;
         // liefert den neuen Wert (auf Hundertstel), wenn jemand am Regler gedreht hat
         let mut dreh = |kind: &mut egui::Ui, nr: &mut usize, name: &str, wert: f32, standard: f32, text: String, an: bool, tipp: String| -> Option<f32> {
@@ -713,7 +722,7 @@ impl DrummerEditor {
             bewegt.then(|| ((w * 100.0).round() / 100.0) as f32)
         };
         let oft = |v: f32| woerter(v, ["aus", "selten", "mittel", "oft"]).to_string();
-        match FILL_REGLER {
+        match fill_regler {
             FillRegler::Einer => {
                 let v = neu.fills.regler();
                 if let Some(v) = dreh(&mut kind, &mut nr, "Fills", v, 0.5, oft(v), true, "Fills am Ende von 4 und 8 Takten: mehr heißt öfter und größer. Doppelklick: mittel".into()) {

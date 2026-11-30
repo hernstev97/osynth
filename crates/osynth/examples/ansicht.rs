@@ -31,7 +31,8 @@
 //! Step-Sequencer (OSY-26, `ansicht_teile/steps.rs`): `steps`, `steps-anschlag`, `steps-ziehen`,
 //! `steps-menue`, `steps-leer`, `steps-drei-regler`, `steps-lang`.
 //! Drummer (OSY-27, `ansicht_teile/drummer.rs`): `drummer`, `drummer-spielt`, `drummer-trap`,
-//! `drummer-aus`, `drummer-ziehen`, `drummer-kitmenue`, `drummer-zeilenmenue`.
+//! `drummer-aus`, `drummer-ziehen`, `drummer-kitmenue`, `drummer-kopfmenue`, `drummer-zeilenmenue`,
+//! `drummer-zwei-fills`, `drummer-grundmuster`.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;

@@ -23,13 +23,16 @@ pub struct DrummerListe {
     pub gewaehlt: Stil,
     /// Clip, der gerade im Reiter „Editor“ offen ist (setzt die App vor jedem Bild)
     pub offen: Option<String>,
+    /// Grundmuster als eigene Auswahl unter dem Stil zeigen: Vorgabe ist das Gegenteil von
+    /// [`drummer::WUERFELN_WECHSELT_GRUNDMUSTER`] (hier umstellbar für Bilder der Alternative)
+    pub grundmuster_waehlbar: bool,
     /// Zeilen des letzten Bilds (für Tests und Bilder)
     zeilen: Vec<(Stil, Rect)>,
 }
 
 impl Default for DrummerListe {
     fn default() -> Self {
-        DrummerListe { gewaehlt: Stil::House, offen: None, zeilen: Vec::new() }
+        DrummerListe { gewaehlt: Stil::House, offen: None, grundmuster_waehlbar: !drummer::WUERFELN_WECHSELT_GRUNDMUSTER, zeilen: Vec::new() }
     }
 }
 
@@ -92,7 +95,7 @@ impl DrummerListe {
                     wechsel = Some(stil);
                 }
                 // Alternative zur Frage an Steven: das Grundmuster als eigene Auswahl unter dem Stil
-                if !drummer::WUERFELN_WECHSELT_GRUNDMUSTER
+                if self.grundmuster_waehlbar
                     && let Some((_, e)) = offen_e.as_ref().filter(|(_, e)| e.stil == stil)
                 {
                     for (i, name) in stil.grundmuster_namen().into_iter().enumerate() {

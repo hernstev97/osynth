@@ -846,6 +846,8 @@ impl Arrangement {
             }
             resp.context_menu(|ui| {
                 ui.set_min_width(200.0);
+                // feste Breite: ohne Obergrenze wird das Menü so breit wie der Platz daneben
+                ui.set_max_width(260.0);
                 malen::menue_titel(ui, "Spur");
                 if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
                     spur.hoehe = None;
@@ -878,6 +880,7 @@ impl Arrangement {
         let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - 10.0 - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
         egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
             ui.set_min_width(200.0);
+            ui.set_max_width(260.0);
             for (art, name) in [(SpurArt::Audio, "Audiospur"), (SpurArt::Midi, "MIDI-Spur")] {
                 if malen::menue_eintrag(ui, name, "", true).clicked() {
                     let nach = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));

@@ -4,7 +4,10 @@
 //! `drummer-trap` (Stil in 1/32: schmalere Steps, Swing ruht), `drummer-aus` (nach „Von Hand
 //! weiter“: der gewöhnliche Step-Sequencer mit dem Schalter „Drummer“), `drummer-ziehen` (ein
 //! Stil wird auf eine Spur gezogen), `drummer-kitmenue` („+“ über den Spurköpfen mit den
-//! Werks-Kits), `drummer-zeilenmenue` („+ Zeile“ mit den Werks-Klängen).
+//! Werks-Kits), `drummer-zeilenmenue` („+ Zeile“ mit den Werks-Klängen), `drummer-kopfmenue`
+//! (Rechtsklick auf den Spurkopf: Werks-Kit laden). Alternativen zu den Fragen an Steven:
+//! `drummer-zwei-fills` (zwei Drehregler für die Fills), `drummer-grundmuster` (Grundmuster als
+//! eigene Auswahl unter dem Stil).
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use osynth::app::App;
@@ -120,6 +123,21 @@ pub fn szene(hh: &mut Harness<App>, szene: &str) {
                 hh.event(Event::PointerMoved(ziel + egui::vec2(2.0, 1.0)));
                 hh.step();
             }
+        }
+        "drummer-zwei-fills" => {
+            hh.state_mut().drummer_mut().fill_regler = drummer::FillRegler::Zwei;
+            schritte(hh, 3);
+        }
+        "drummer-grundmuster" => {
+            hh.state_mut().leiste_mut().drummer.grundmuster_waehlbar = true;
+            schritte(hh, 3);
+        }
+        "drummer-kopfmenue" => {
+            let p = {
+                let r = hh.state().arrangement().kopf_lage(0).expect("Spurkopf");
+                egui::pos2(r.min.x + 160.0, r.min.y + 14.0)
+            };
+            klick(hh, p, PointerButton::Secondary);
         }
         "drummer-kitmenue" => {
             use egui_kittest::kittest::Queryable;
