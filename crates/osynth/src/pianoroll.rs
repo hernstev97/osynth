@@ -932,7 +932,7 @@ impl Pianoroll {
                 Some(Ziehen::Verschieben { start_schlag, start_ton, urspruenge, gegriffen }) => {
                     let dt = ton_bei(m.y) - start_ton;
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ziel = if mods.ctrl { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    let ziel = if crate::raster::einrasten_aus(&mods) { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
                     let ds = ziel - g.start;
                     for (j, n) in &urspruenge {
                         if let Some(x) = midi.noten.get_mut(*j) {
@@ -947,7 +947,7 @@ impl Pianoroll {
                 }
                 Some(Ziehen::Laenge { start_schlag, urspruenge, gegriffen }) => {
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ende = if mods.ctrl { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
+                    let ende = if crate::raster::einrasten_aus(&mods) { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
                     let dl = ende - (g.start + g.laenge);
                     for (j, n) in &urspruenge {
                         if let Some(x) = midi.noten.get_mut(*j) {
@@ -958,7 +958,7 @@ impl Pianoroll {
                 }
                 Some(Ziehen::Anfang { start_schlag, urspruenge, gegriffen }) => {
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ziel = if mods.ctrl { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    let ziel = if crate::raster::einrasten_aus(&mods) { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
                     b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, schritt.unwrap_or(b::MIN_NOTE));
                     if let Some(x) = midi.noten.get(gegriffen) {
                         self.letzte_laenge = x.laenge;

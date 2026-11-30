@@ -140,12 +140,26 @@ impl Probe {
         Pos2::new(r.min.x + 160.0, r.min.y + 14.0)
     }
 
+    /// Linksklick-Werkzeug über das Menü in der Werkzeugleiste wählen (OSY-54), z. B. „Stift“.
+    pub fn werkzeug(&mut self, name: &str) {
+        self.klick_auf("Linksklick-Werkzeug");
+        self.klick_auf(name);
+        self.schritte(2);
+    }
+
+    /// Strg+Klick-Werkzeug über das zweite Menü wählen.
+    pub fn strg_werkzeug(&mut self, name: &str) {
+        self.klick_auf("Strg+Klick-Werkzeug");
+        self.klick_auf(name);
+        self.schritte(2);
+    }
+
     /// Mit dem Stift einen MIDI-Clip in Spur `i` bei `schlag` zeichnen, danach Zeiger.
     pub fn midi_clip(&mut self, i: usize, schlag: f64) {
-        self.klick_auf("Stift: neuen MIDI-Clip zeichnen");
+        self.werkzeug("Stift");
         let p = self.in_spur(i, schlag);
         self.klick(p);
-        self.klick_auf("Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+        self.werkzeug("Zeiger");
     }
 
     pub fn spurnamen(&self) -> Vec<String> {

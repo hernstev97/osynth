@@ -51,6 +51,8 @@ pub enum Taste {
     Abbrechen,
     Beenden,
     Einstellungen,
+    /// T: Werkzeugmenü an der Maus (Logic, OSY-54)
+    Werkzeugmenue,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -109,6 +111,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::ArrowLeft, false, false, Taste::Links),
     k(Key::ArrowRight, false, false, Taste::Rechts),
     k(Key::Escape, false, false, Taste::Abbrechen),
+    k(Key::T, false, false, Taste::Werkzeugmenue),
 ];
 
 /// Kürzel als Text für Menüs („Strg+B“).

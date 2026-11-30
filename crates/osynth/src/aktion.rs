@@ -31,6 +31,14 @@ pub enum Aktion {
     SpurDuplizieren { spur: Option<String>, mit_clips: bool },
     /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
     Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
+    /// Solo-Werkzeug (OSY-54): `Some` = nur diesen Clip ab `schlag` abspielen, solange die Maus
+    /// gedrückt ist; `None` = loslassen, stoppen, alles wie vorher
+    ClipSolo { clip: Option<String>, schlag: f64 },
+    /// Solo-Werkzeug: beim waagrechten Ziehen mitspringen (Startmarker bleibt)
+    ClipSoloSpringen(f64),
+    /// Kleben-Werkzeug (OSY-54): Audioclips einer Spur offline in eine neue Datei rendern und
+    /// durch einen Clip ersetzen
+    AudioKleben(Vec<String>),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

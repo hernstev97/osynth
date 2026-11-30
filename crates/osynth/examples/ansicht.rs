@@ -415,11 +415,13 @@ fn taste(hh: &mut Harness<App>, key: Key, mods: Modifiers) {
 /// MIDI-Clip über vier Takte mit einer Bassfigur, Anschläge mit dem Stift in der
 /// Anschlag-Spur gezeichnet, drei Noten gewählt.
 fn pianoroll_szene(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &str)) {
-    klick(hh, "Stift: neuen MIDI-Clip zeichnen");
+    klick(hh, "Linksklick-Werkzeug");
+    klick(hh, "Stift");
     let r = hh.state().arrangement().spur_lage(0).expect("Spur");
     let (a, e) = (hh.state().arrangement().x_von(0.05), hh.state().arrangement().x_von(15.95));
     ziehen(hh, egui::pos2(a, r.center().y), egui::pos2(e, r.center().y));
-    klick(hh, "Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    klick(hh, "Linksklick-Werkzeug");
+    klick(hh, "Zeiger");
     taste(hh, Key::P, Modifiers::NONE);
     klick(hh, "Stift: Noten zeichnen");
     // Fokus in den Editor (Klick in die Klaviatur-Ecke), senkrecht herauszoomen, damit die
@@ -507,7 +509,8 @@ fn spuren_mit_clips(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &st
     klick(hh, "Audiospur");
     klick(hh, "Spur hinzufügen");
     klick(hh, "MIDI-Spur");
-    klick(hh, "Stift: neuen MIDI-Clip zeichnen");
+    klick(hh, "Linksklick-Werkzeug");
+    klick(hh, "Stift");
     let n = hh.state().projekt().spuren.len();
     for i in 0..n {
         if hh.state().projekt().spuren[i].art != osynth_modell::SpurArt::Midi {
@@ -527,7 +530,8 @@ fn spuren_mit_clips(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &st
             hh.step();
         }
     }
-    klick(hh, "Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    klick(hh, "Linksklick-Werkzeug");
+    klick(hh, "Zeiger");
     hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
     hh.step();
 }

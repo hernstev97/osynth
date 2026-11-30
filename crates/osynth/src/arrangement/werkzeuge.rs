@@ -1,0 +1,943 @@
+//! Werkzeuge im Arrangement wie in Logic (OSY-54, Stevens Entscheidungen 30–32 vom 30.11.).
+//!
+//! * **Zwei Werkzeugmenüs** in der Werkzeugleiste: links das Linksklick-Werkzeug, daneben das
+//!   **Strg+Klick-Werkzeug** (Logic: Cmd-Klick, Standard Marquee). Jedes zeigt sein Symbol mit ⌄
+//!   und öffnet eine flache Liste mit Symbol, Name und Kürzelbuchstabe.
+//! * **T** öffnet dieselbe Liste an der Maus (Logic), ein Buchstabe wählt das Linksklick-Werkzeug.
+//! * **Rechte Maustaste** als drittes Werkzeug laut Einstellung (`Einstellungen::rechte_maustaste`,
+//!   Standard Kontextmenü). Ist ein Werkzeug belegt, öffnet Strg+Rechtsklick weiter das Kontextmenü.
+//! * Automation-Auswahl und Automation-Kurve stehen ausgegraut („kommt mit Automation“), Flex
+//!   ausgegraut („kommt gleich“, OSY-55 baut `flex.rs`).
+//!
+//! Was die Werkzeuge tun, steht bei [`Werkzeug::tipp`]. Bediendetails, die Version F nicht
+//! zeigt, sind die Logic-Lösung und hier an einer Stelle änderbar: Zuordnung der Tasten in
+//! [`werkzeug_fuer`], Buchstaben in [`Werkzeug::buchstabe`], Gesten in `Arrangement::geste_*`.
+//! Der Marquee-Bereich steht in `marquee.rs`.
+use super::{Arrangement, SPUR_H_MIN};
+use crate::aktion::Aktion;
+use crate::bearbeiten as b;
+use crate::malen::{self, GrpArt, Icon, Segment};
+use crate::theme;
+use crate::zustand::Auswahl;
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Key, Modifiers, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use osynth_engine::Befehl;
+use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, neue_id};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Werkzeug {
+    #[default]
+    Zeiger,
+    Stift,
+    Schere,
+    Kleben,
+    Solo,
+    Stumm,
+    Zoom,
+    Blende,
+    AutomationAuswahl,
+    AutomationKurve,
+    Marquee,
+    Flex,
+}
+
+/// Reihenfolge im Menü (wie Logic, ohne Radiergummi und Text).
+pub const MENUE: [Werkzeug; 12] = [
+    Werkzeug::Zeiger,
+    Werkzeug::Stift,
+    Werkzeug::Schere,
+    Werkzeug::Kleben,
+    Werkzeug::Solo,
+    Werkzeug::Stumm,
+    Werkzeug::Zoom,
+    Werkzeug::Blende,
+    Werkzeug::AutomationAuswahl,
+    Werkzeug::AutomationKurve,
+    Werkzeug::Marquee,
+    Werkzeug::Flex,
+];
+
+/// Standard des Strg+Klick-Werkzeugs (Logic: Marquee).
+pub const STRG_STANDARD: Werkzeug = Werkzeug::Marquee;
+
+impl Werkzeug {
+    pub fn name(self) -> &'static str {
+        match self {
+            Werkzeug::Zeiger => "Zeiger",
+            Werkzeug::Stift => "Stift",
+            Werkzeug::Schere => "Schere",
+            Werkzeug::Kleben => "Kleben",
+            Werkzeug::Solo => "Solo",
+            Werkzeug::Stumm => "Stumm",
+            Werkzeug::Zoom => "Zoom",
+            Werkzeug::Blende => "Blende",
+            Werkzeug::AutomationAuswahl => "Automation-Auswahl",
+            Werkzeug::AutomationKurve => "Automation-Kurve",
+            Werkzeug::Marquee => "Marquee",
+            Werkzeug::Flex => "Flex",
+        }
+    }
+
+    /// Kürzelbuchstabe im Menü und im T-Menü (Logics Buchstaben).
+    pub fn buchstabe(self) -> Key {
+        match self {
+            Werkzeug::Zeiger => Key::T,
+            Werkzeug::Stift => Key::P,
+            Werkzeug::Schere => Key::I,
+            Werkzeug::Kleben => Key::G,
+            Werkzeug::Solo => Key::S,
+            Werkzeug::Stumm => Key::M,
+            Werkzeug::Zoom => Key::Z,
+            Werkzeug::Blende => Key::A,
+            Werkzeug::AutomationAuswahl => Key::U,
+            Werkzeug::AutomationKurve => Key::W,
+            Werkzeug::Marquee => Key::R,
+            Werkzeug::Flex => Key::F,
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Werkzeug::Zeiger => Icon::Pointer,
+            Werkzeug::Stift => Icon::Pencil,
+            Werkzeug::Schere => Icon::Scissors,
+            Werkzeug::Kleben => Icon::Kleben,
+            Werkzeug::Solo => Icon::Solo,
+            Werkzeug::Stumm => Icon::Stumm,
+            Werkzeug::Zoom => Icon::Lupe,
+            Werkzeug::Blende => Icon::Blende,
+            Werkzeug::AutomationAuswahl => Icon::AutomationAuswahl,
+            Werkzeug::AutomationKurve => Icon::AutomationKurve,
+            Werkzeug::Marquee => Icon::Marquee,
+            Werkzeug::Flex => Icon::Flex,
+        }
+    }
+
+    /// Noch nicht wählbar: Hinweis im Menü (Stevens Entscheidung 32; Flex baut OSY-55).
+    pub fn gesperrt(self) -> Option<&'static str> {
+        match self {
+            Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => Some("kommt mit Automation"),
+            // OSY-55 (Branch feat/osy-55-flex) baut `crate::flex`; beim Zusammenführen hier
+            // freigeben und unten in `geste_druecken` `crate::flex::arrangement_bedienen(…)` aufrufen.
+            Werkzeug::Flex => Some("kommt gleich"),
+            _ => None,
+        }
+    }
+
+    /// Werkzeug, das wirklich wirkt (gesperrte wirken wie der Zeiger).
+    pub fn wirksam(self) -> Werkzeug {
+        if self.gesperrt().is_some() { Werkzeug::Zeiger } else { self }
+    }
+
+    pub fn tipp(self) -> &'static str {
+        match self {
+            Werkzeug::Zeiger => "auswählen, verschieben, Länge ändern, mit Alt kopieren",
+            Werkzeug::Stift => "neuen MIDI-Clip zeichnen",
+            Werkzeug::Schere => "Clip teilen, Alt+Klick teilt in gleiche Stücke",
+            Werkzeug::Kleben => "Klick auf gewählte Clips fügt sie je Spur zusammen",
+            Werkzeug::Solo => "gedrückt halten spielt nur diesen Clip ab der Klickstelle",
+            Werkzeug::Stumm => "Clip stumm schalten, Ziehen über mehrere Clips",
+            Werkzeug::Zoom => "Rechteck ziehen zoomt hinein, Klick zoomt zurück",
+            Werkzeug::Blende => "an Anfang oder Ende ziehen setzt die Blende, über die Grenze zweier Clips überblenden, Alt+Klick entfernt",
+            Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => "kommt mit Automation",
+            Werkzeug::Marquee => "Zeitbereich über Spuren wählen, Klick setzt den Playhead",
+            Werkzeug::Flex => "Flex Time: Marker an Transienten ziehen",
+        }
+    }
+
+    /// Die alten Werkzeuge laufen über das Ziehen/Klicken in `arrangement.rs`, die neuen über
+    /// die Gesten hier.
+    pub(super) fn ueber_geste(self) -> bool {
+        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben)
+    }
+}
+
+/// Welches Werkzeug ein Druck auslöst (Logic): links = Linksklick-Werkzeug, Strg+links =
+/// Strg+Klick-Werkzeug, rechts = Werkzeug der rechten Maustaste aus den Einstellungen. `None` =
+/// kein Werkzeug (rechts ohne Belegung oder Strg+rechts: Kontextmenü).
+pub fn werkzeug_fuer(links: Werkzeug, strg: Werkzeug, rechts: Option<Werkzeug>, sekundaer: bool, mods: &Modifiers) -> Option<Werkzeug> {
+    let strg_gedrueckt = mods.ctrl || mods.command;
+    if sekundaer {
+        if strg_gedrueckt { None } else { rechts.map(Werkzeug::wirksam) }
+    } else if strg_gedrueckt {
+        Some(strg.wirksam())
+    } else {
+        Some(links.wirksam())
+    }
+}
+
+// -------------------------------------------------------------------------------------
+// Menüs
+// -------------------------------------------------------------------------------------
+
+/// Breite der Werkzeugliste
+const LISTE_B: f32 = 250.0;
+const ZEILE_H: f32 = 26.0;
+
+/// Flache Liste aller Werkzeuge (Symbol, Name, Buchstabe; gesperrte grau mit Hinweis). Ein
+/// Klick oder der Buchstabe wählt. Liefert das gewählte Werkzeug.
+pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
+    let mut neu = None;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    for w in MENUE {
+        let gesperrt = w.gesperrt();
+        let (rect, resp) = ui.allocate_exact_size(vec2(LISTE_B, ZEILE_H), if gesperrt.is_none() { Sense::click() } else { Sense::hover() });
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, gesperrt.is_none(), w == aktuell, w.name()));
+        let p = ui.painter();
+        let an = w == aktuell;
+        if gesperrt.is_none() && (resp.hovered() || an) {
+            p.rect_filled(rect, CornerRadius::same(4), if resp.hovered() { theme::CTL_HI } else { theme::CTL });
+        }
+        let farbe = if gesperrt.is_some() { theme::T_3 } else if an { theme::T_HI } else { theme::T };
+        malen::icon(p, w.icon(), pos2(rect.min.x + 17.0, rect.center().y), 15.0, farbe);
+        p.text(pos2(rect.min.x + 34.0, rect.center().y), Align2::LEFT_CENTER, w.name(), theme::schrift(13.0), farbe);
+        match gesperrt {
+            Some(h) => {
+                p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, h, theme::schrift(11.0), theme::T_3);
+            }
+            None => {
+                p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, w.buchstabe().name(), theme::schrift_medium(12.0), theme::T_3);
+            }
+        }
+        if resp.clicked() {
+            neu = Some(w);
+        }
+        if let Some(h) = gesperrt {
+            resp.on_hover_text(h);
+        }
+    }
+    // Buchstaben wie in Logic
+    if neu.is_none() {
+        neu = ui.input_mut(|i| MENUE.into_iter().filter(|w| w.gesperrt().is_none()).find(|w| i.consume_key(Modifiers::NONE, w.buchstabe())));
+    }
+    neu
+}
+
+/// Werkzeugknopf `[Symbol ⌄]` mit Menü. `rolle` ist der feste Name („Linksklick-Werkzeug“).
+/// Liefert das Rechteck und ob das Menü offen ist.
+pub fn knopf(ui: &mut Ui, id: &str, links: Pos2, w: &mut Werkzeug, rolle: &str) -> (Rect, bool) {
+    let seg = Segment { icon: Some(w.icon()), chevron: true, tipp: Some(rolle.to_string()), ..Default::default() };
+    let (rs, rect) = malen::grp(ui, Id::unique(id), links, GrpArt::Klein, &[seg]);
+    let resp = rs[0].clone().on_hover_text(format!("{}: {}", w.name(), w.tipp()));
+    let mut offen = false;
+    egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+        offen = true;
+        malen::menue_titel(ui, rolle);
+        if let Some(neu) = liste(ui, *w) {
+            *w = neu;
+            ui.close();
+        }
+    });
+    (rect, offen)
+}
+
+impl Arrangement {
+    /// Ist eines der Werkzeugmenüs offen? Dann gehen Buchstaben an das Menü, nicht an die Kürzel.
+    pub fn werkzeugmenue_offen(&self) -> bool {
+        self.wz.menue_offen || self.wz.t_menue.is_some()
+    }
+
+    /// T-Menü (Logic): Liste an der Maus, wählt das Linksklick-Werkzeug. Esc oder ein Klick
+    /// daneben schließt.
+    pub(super) fn t_menue_zeigen(&mut self, ctx: &egui::Context) {
+        let Some(pos) = self.wz.t_menue else { return };
+        let mut zu = ctx.input(|i| i.key_pressed(Key::Escape));
+        let inner = egui::Area::new(Id::unique("arr-t-menue")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
+            malen::menue_rahmen().show(ui, |ui| {
+                malen::menue_titel(ui, "Linksklick-Werkzeug");
+                liste(ui, self.werkzeug)
+            })
+        });
+        if let Some(w) = inner.inner.inner {
+            self.werkzeug = w;
+            zu = true;
+        }
+        let rect = inner.response.rect;
+        let daneben = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|m| !rect.contains(m)));
+        if zu || daneben {
+            self.wz.t_menue = None;
+        }
+    }
+
+    /// Werkzeugleiste: die beiden Werkzeugmenüs ab `x`; liefert das rechte Ende.
+    pub(super) fn werkzeug_knoepfe(&mut self, ui: &mut Ui, x: f32, cy: f32) -> f32 {
+        let (r1, o1) = knopf(ui, "arr-werkzeug-links", pos2(x, cy), &mut self.werkzeug, "Linksklick-Werkzeug");
+        let (r2, o2) = knopf(ui, "arr-werkzeug-strg", pos2(r1.max.x + 6.0, cy), &mut self.werkzeug_strg, "Strg+Klick-Werkzeug");
+        self.wz.menue_offen = o1 || o2;
+        r2.max.x
+    }
+}
+
+// -------------------------------------------------------------------------------------
+// Gesten der neuen Werkzeuge (Marquee, Zoom, Stumm, Solo, Blende)
+// -------------------------------------------------------------------------------------
+
+/// Zustand der Werkzeuge zwischen den Bildern.
+#[derive(Default)]
+pub struct Zustand {
+    /// Marquee-Bereich (bleibt stehen, bis Esc, ein Klick daneben oder ein neuer Bereich)
+    pub marquee: Option<super::marquee::Marquee>,
+    /// T-Menü offen an dieser Stelle
+    pub t_menue: Option<Pos2>,
+    pub menue_offen: bool,
+    /// Werkzeug der laufenden Geste und ob mit der rechten Maustaste
+    pub(super) druck: Option<(Werkzeug, bool)>,
+    pub(super) geste: Option<Geste>,
+    /// Zoom-Werkzeug: Ansichten vor jedem Hineinzoomen (Klick kehrt zurück)
+    pub(super) zoom_stapel: Vec<super::Ansicht>,
+    /// letzte Mausposition über den Spuren (T-Menü)
+    pub(super) maus: Option<Pos2>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Geste {
+    Marquee { anker: f64, anker_spur: usize, start: Pos2, bewegt: bool },
+    Zoom { start: Pos2 },
+    Stumm { an: bool },
+    Solo { letzte: f64 },
+    Blende { spur: usize, anker: f64, ursprung: Vec<Clip> },
+}
+
+impl Arrangement {
+    pub(super) fn schlag_bei(&self, m: Pos2) -> f64 {
+        self.achse.schlag(m.x - self.spuren_rect.min.x).max(0.0)
+    }
+
+    pub(super) fn spur_bei(&self, m: Pos2, anzahl: usize) -> Option<usize> {
+        self.zeilen.bei(m.y - self.spuren_rect.min.y + self.scroll_y).filter(|&i| i < anzahl)
+    }
+
+    /// Spur unter der Maus, oberhalb/unterhalb auf die erste/letzte begrenzt.
+    fn spur_begrenzt(&self, m: Pos2, anzahl: usize) -> usize {
+        let ry = m.y - self.spuren_rect.min.y + self.scroll_y;
+        if ry < 0.0 {
+            return 0;
+        }
+        self.zeilen.bei(ry).unwrap_or(anzahl.saturating_sub(1)).min(anzahl.saturating_sub(1))
+    }
+
+    fn rasten(&self, s: f64, mods: &Modifiers, p: &Projekt) -> f64 {
+        if crate::raster::einrasten_aus(mods) { s } else { self.raster.einrasten(s, p.taktart) }
+    }
+
+    /// Druck mit einem Gesten-Werkzeug über den Spuren beginnen. `clip` = Clip unter der Maus.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn geste_druecken(&mut self, w: Werkzeug, m: Pos2, mods: &Modifiers, clip: Option<&(String, Rect, usize)>, p: &mut Projekt, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
+        self.wz.geste = self.geste_anfang(w, m, mods, clip, p, aktionen);
+        let _ = auswahl;
+    }
+
+    fn geste_anfang(&mut self, w: Werkzeug, m: Pos2, mods: &Modifiers, clip: Option<&(String, Rect, usize)>, p: &mut Projekt, aktionen: &mut Vec<Aktion>) -> Option<Geste> {
+        let n = p.spuren.len();
+        let s = self.schlag_bei(m);
+        match w {
+            Werkzeug::Marquee => {
+                if n == 0 {
+                    return None;
+                }
+                let si = self.spur_begrenzt(m, n);
+                // Umschalt erweitert den bestehenden Bereich: Anker ist dessen entferntes Ende
+                let (anker, anker_spur) = match (&self.wz.marquee, mods.shift) {
+                    (Some(mq), true) => {
+                        let (a0, a1) = mq.spur_spanne(p).unwrap_or((si, si));
+                        let anker = if (s - mq.a).abs() > (s - mq.e).abs() { mq.a } else { mq.e };
+                        let anker_spur = if si.abs_diff(a0) > si.abs_diff(a1) { a0 } else { a1 };
+                        (anker, anker_spur)
+                    }
+                    _ => (self.rasten(s, mods, p), si),
+                };
+                Some(Geste::Marquee { anker, anker_spur, start: m, bewegt: false })
+            }
+            Werkzeug::Zoom => Some(Geste::Zoom { start: m }),
+            Werkzeug::Stumm => {
+                let (id, _, _) = clip.cloned()?;
+                let an = !b::clip(p, &id).is_some_and(|c| c.stumm);
+                if let Some(c) = b::clip_mut(p, &id) {
+                    c.stumm = an;
+                }
+                Some(Geste::Stumm { an })
+            }
+            Werkzeug::Solo => {
+                let (id, _, _) = clip.cloned()?;
+                aktionen.push(Aktion::ClipSolo { clip: Some(id), schlag: s });
+                Some(Geste::Solo { letzte: s })
+            }
+            Werkzeug::Blende => {
+                let si = self.spur_bei(m, n)?;
+                if mods.alt && !mods.shift {
+                    // Alt+Klick entfernt die Blende (bzw. Überblendung) auf der Seite des Clips
+                    if let Some((id, cr, _)) = clip {
+                        let links = m.x < cr.center().x;
+                        blende_entfernen(p, id, links);
+                    }
+                    return None;
+                }
+                let ursprung = p.spuren[si].clips.clone();
+                Some(Geste::Blende { spur: si, anker: s, ursprung })
+            }
+            // Flex (OSY-55): hier `crate::flex::arrangement_bedienen(…)` für Audioclips aufrufen
+            Werkzeug::Flex => None,
+            _ => None,
+        }
+    }
+
+    /// Laufende Geste führen (jedes Bild, solange gedrückt) und beim Loslassen abschließen.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn geste_fuehren(&mut self, ui: &Ui, pa: &Painter, m: Pos2, mods: &Modifiers, los: bool, treffer: &[(String, Rect, usize)], p: &mut Projekt, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
+        let Some(geste) = self.wz.geste.clone() else { return };
+        let n = p.spuren.len();
+        let s = self.schlag_bei(m);
+        match geste {
+            Geste::Marquee { anker, anker_spur, start, bewegt } => {
+                let bewegt = bewegt || m.distance(start) > 3.0;
+                if bewegt {
+                    let e = self.rasten(s, mods, p);
+                    let si = self.spur_begrenzt(m, n);
+                    let (a, e) = (anker.min(e), anker.max(e));
+                    if e - a > 1e-9 {
+                        self.wz.marquee = super::marquee::Marquee::neu(p, a, e, anker_spur.min(si), anker_spur.max(si));
+                    }
+                    self.wz.geste = Some(Geste::Marquee { anker, anker_spur, start, bewegt });
+                }
+                if los && !bewegt {
+                    if mods.shift && self.wz.marquee.is_some() {
+                        // Umschalt+Klick: bis hierher erweitern
+                        let e = self.rasten(s, mods, p);
+                        let si = self.spur_begrenzt(m, n);
+                        let (a, e) = (anker.min(e), anker.max(e));
+                        if e - a > 1e-9 {
+                            self.wz.marquee = super::marquee::Marquee::neu(p, a, e, anker_spur.min(si), anker_spur.max(si));
+                        }
+                    } else {
+                        // Klick setzt den Playhead/Startmarker (Logic)
+                        self.wz.marquee = None;
+                        aktionen.push(Aktion::Engine(Befehl::Springen(self.rasten(s, mods, p))));
+                    }
+                }
+            }
+            Geste::Zoom { start } => {
+                let g = Rect::from_two_pos(start, m);
+                if m.distance(start) > 6.0 {
+                    let gp = malen::px_rect(g, pa.pixels_per_point());
+                    pa.rect_filled(gp, 0.0, Color32::from_white_alpha(18));
+                    pa.rect_stroke(gp, 0.0, Stroke::new(1.0, Color32::from_white_alpha(160)), StrokeKind::Inside);
+                }
+                if los {
+                    if m.distance(start) > 6.0 && n > 0 {
+                        let a = self.schlag_bei(g.left_top());
+                        let e = self.schlag_bei(g.right_bottom());
+                        let s0 = self.spur_begrenzt(g.left_top(), n);
+                        let s1 = self.spur_begrenzt(g.right_bottom(), n);
+                        self.wz.zoom_stapel.push(self.ansicht());
+                        self.zoom_auf(p, a, e, s0, s1);
+                    } else if let Some(v) = self.wz.zoom_stapel.pop() {
+                        self.ansicht_setzen(v);
+                    } else {
+                        // nichts mehr zurück: ganzes Projekt
+                        self.zoom_vorher = None;
+                        self.zoom_auf_auswahl(p, &Auswahl::default());
+                        self.zoom_vorher = None;
+                    }
+                }
+            }
+            Geste::Stumm { an } => {
+                if let Some((id, _, _)) = treffer.iter().rev().find(|t| t.1.contains(m))
+                    && let Some(c) = b::clip_mut(p, id)
+                {
+                    c.stumm = an;
+                }
+            }
+            Geste::Solo { letzte } => {
+                // waagrecht ziehen springt mit (Logic)
+                if (s - letzte).abs() * self.achse.px_pro_schlag >= 4.0 && !los {
+                    aktionen.push(Aktion::ClipSoloSpringen(s));
+                    self.wz.geste = Some(Geste::Solo { letzte: s });
+                }
+                if los {
+                    aktionen.push(Aktion::ClipSolo { clip: None, schlag: 0.0 });
+                }
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            }
+            Geste::Blende { spur, anker, ursprung } => {
+                if let Some(sp) = p.spuren.get_mut(spur) {
+                    sp.clips = ursprung.clone();
+                    if (s - anker).abs() * self.achse.px_pro_schlag >= 2.0 {
+                        blende_ziehen(&mut sp.clips, anker.min(s), anker.max(s));
+                    }
+                }
+            }
+        }
+        if los {
+            self.wz.geste = None;
+        }
+        let _ = auswahl;
+    }
+
+    /// Mauszeiger des Werkzeugs über den Spuren.
+    pub(super) fn werkzeug_zeiger(&self, ctx: &egui::Context, w: Werkzeug, ueber_clip: bool) {
+        let z = match w {
+            Werkzeug::Marquee => Some(CursorIcon::Crosshair),
+            Werkzeug::Zoom => Some(CursorIcon::ZoomIn),
+            Werkzeug::Blende if ueber_clip => Some(CursorIcon::ResizeHorizontal),
+            Werkzeug::Stumm | Werkzeug::Solo | Werkzeug::Kleben if ueber_clip => Some(CursorIcon::PointingHand),
+            _ => None,
+        };
+        if let Some(z) = z {
+            ctx.set_cursor_icon(z);
+        }
+    }
+
+    /// Ansicht auf den Bereich `a..e` (Schläge) und die Spuren `s0..=s1` setzen (Z, Zoom-Werkzeug).
+    pub(super) fn zoom_auf(&mut self, p: &Projekt, a: f64, e: f64, s0: usize, s1: usize) {
+        let (breite, h) = (self.spuren_rect.width(), self.spuren_rect.height());
+        if p.spuren.is_empty() || breite < 20.0 || h < 20.0 {
+            return;
+        }
+        let s1 = s1.min(p.spuren.len() - 1);
+        let s0 = s0.min(s1);
+        let dauer = (e - a).max(0.25);
+        self.achse.px_pro_schlag = (breite as f64 / (dauer * (1.0 + 2.0 * super::Z_RAND))).clamp(crate::raster::ZOOM_MIN, crate::raster::ZOOM_MAX);
+        self.achse.links = (a - dauer * super::Z_RAND).max(0.0);
+        let basis = |s: &osynth_modell::Spur| s.hoehe.unwrap_or(theme::SPUR_H);
+        let summe: f32 = p.spuren[s0..=s1].iter().map(basis).sum();
+        self.v_zoom = (h / summe.max(1.0)).clamp(super::V_ZOOM_MIN, super::V_ZOOM_MAX);
+        self.scroll_y = p.spuren[..s0].iter().map(|s| (basis(s) * self.v_zoom).max(SPUR_H_MIN)).sum();
+        self.angepasst = true;
+    }
+
+    pub(super) fn ansicht_setzen(&mut self, v: super::Ansicht) {
+        self.achse = v.achse;
+        self.v_zoom = v.v_zoom;
+        self.scroll_y = v.scroll_y;
+        self.angepasst = true;
+    }
+}
+
+// -------------------------------------------------------------------------------------
+// Blende (Logic: Fade-Werkzeug)
+// -------------------------------------------------------------------------------------
+
+/// Abstand, unter dem zwei Clips als angrenzend gelten (Schläge)
+const NAH: f64 = 1e-6;
+
+/// Blende-Werkzeug über `lo..hi` (Schläge) auf den Clips einer Spur: Liegt die Grenze zweier
+/// angrenzender Audioclips im Bereich, entsteht eine Überblendung (der linke klingt bis `hi`
+/// weiter, der rechte setzt ab `lo` ein); sonst am Anfang eines Clips die Einblende bis `hi`,
+/// am Ende die Ausblende ab `lo`.
+pub fn blende_ziehen(clips: &mut [Clip], lo: f64, hi: f64) {
+    let audio = |c: &Clip| matches!(c.inhalt, ClipInhalt::Audio(_));
+    // Überblendung: Grenze im Bereich
+    let paar = (0..clips.len()).flat_map(|i| (0..clips.len()).map(move |j| (i, j))).find(|&(i, j)| {
+        let (a, c) = (&clips[i], &clips[j]);
+        i != j && audio(a) && audio(c) && !a.stumm && !c.stumm && ((a.position + a.laenge) - c.position).abs() < NAH && c.position > lo && c.position < hi
+    });
+    if let Some((i, j)) = paar {
+        let grenze = clips[j].position;
+        let (links, rechts) = (grenze - lo, hi - grenze);
+        b::ausblenden_setzen(&mut clips[i], links);
+        b::einblenden_setzen(&mut clips[j], rechts);
+        if let ClipInhalt::Audio(a) = &mut clips[i].inhalt {
+            a.ueber_ende = rechts;
+        }
+        if let ClipInhalt::Audio(c) = &mut clips[j].inhalt {
+            c.ueber_anfang = links;
+        }
+        return;
+    }
+    // sonst: Clip, in dem der Bereich beginnt bzw. endet
+    let mitte = (lo + hi) / 2.0;
+    if let Some(c) = clips.iter_mut().find(|c| audio(c) && c.position <= mitte && c.position + c.laenge >= mitte) {
+        let ende = c.position + c.laenge;
+        if mitte - c.position <= ende - mitte {
+            b::einblenden_setzen(c, hi.min(ende) - c.position);
+        } else {
+            b::ausblenden_setzen(c, ende - lo.max(c.position));
+        }
+    }
+}
+
+/// Alt+Klick mit der Blende: Blende am Anfang (`links`) bzw. Ende entfernen, eine Überblendung
+/// auf beiden Seiten.
+pub fn blende_entfernen(p: &mut Projekt, id: &str, links: bool) {
+    let Some((si, ci)) = b::clip_finden(p, id) else { return };
+    let clips = &mut p.spuren[si].clips;
+    let (pos, ende) = (clips[ci].position, clips[ci].position + clips[ci].laenge);
+    for (k, c) in clips.iter_mut().enumerate() {
+        let ClipInhalt::Audio(a) = &mut c.inhalt else { continue };
+        let c_ende = c.position + c.laenge;
+        if k == ci {
+            if links {
+                a.einblenden = 0.0;
+                a.ueber_anfang = 0.0;
+            } else {
+                a.ausblenden = 0.0;
+                a.ueber_ende = 0.0;
+            }
+        } else if links && (c_ende - pos).abs() < NAH && a.ueber_ende > 0.0 {
+            a.ausblenden = 0.0;
+            a.ueber_ende = 0.0;
+        } else if !links && (c.position - ende).abs() < NAH && a.ueber_anfang > 0.0 {
+            a.einblenden = 0.0;
+            a.ueber_anfang = 0.0;
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------------
+// Schere: Alt+Klick teilt in gleiche Stücke (Logic)
+// -------------------------------------------------------------------------------------
+
+/// Clip in gleich lange Stücke teilen: Länge = Abstand vom Clipanfang zu `schlag`. Liefert die
+/// IDs aller Stücke.
+pub fn in_stuecke_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Vec<String> {
+    let Some(c) = b::clip(p, id) else { return Vec::new() };
+    let (anfang, ende) = (c.position, c.position + c.laenge);
+    let stueck = schlag - anfang;
+    let mut ids = vec![id.to_string()];
+    if stueck < b::MIN_CLIP || stueck >= c.laenge - b::MIN_CLIP / 2.0 {
+        return ids;
+    }
+    let mut rest = id.to_string();
+    let mut k = 1.0;
+    // höchstens 256 Stücke, damit ein Fehlklick nicht tausende Clips anlegt
+    while anfang + k * stueck < ende - b::MIN_CLIP / 2.0 && k <= 256.0 {
+        match b::clip_teilen(p, &rest, anfang + k * stueck) {
+            Some(r) => {
+                ids.push(r.clone());
+                rest = r;
+            }
+            None => break,
+        }
+        k += 1.0;
+    }
+    ids
+}
+
+// -------------------------------------------------------------------------------------
+// Kleben (Logic: Glue)
+// -------------------------------------------------------------------------------------
+
+/// Ergebnis von [`kleben`].
+#[derive(Debug, Default, PartialEq)]
+pub struct Geklebt {
+    /// IDs der neuen Clips (MIDI und Audio ohne Rendern)
+    pub neu: Vec<String>,
+    /// Audioclips je Spur, die erst offline in eine neue Datei gerendert werden müssen
+    /// ([`audio_kleben_rendern`])
+    pub rendern: Vec<Vec<String>>,
+}
+
+/// Gewählte Clips je Spur zu einem Clip zusammenfügen (mindestens zwei auf einer Spur).
+/// MIDI: Noten aller Durchgänge an ihre Stelle im neuen Clip (stumme Clips tragen nichts bei,
+/// sie klingen ja auch nicht). Audio: Liegen die Clips lückenlos hintereinander im selben Sample
+/// mit gleichen Einstellungen und ohne Blende dazwischen, wird nur der erste verlängert; sonst
+/// kommen sie in `rendern`.
+pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
+    let mut aus = Geklebt::default();
+    for si in 0..p.spuren.len() {
+        let mut gruppe: Vec<Clip> = p.spuren[si].clips.iter().filter(|c| ids.contains(&c.id)).cloned().collect();
+        if gruppe.len() < 2 {
+            continue;
+        }
+        gruppe.sort_by(|a, b| a.position.total_cmp(&b.position));
+        let a = gruppe[0].position;
+        let e = gruppe.iter().map(|c| c.position + c.laenge).fold(f64::MIN, f64::max);
+        let erste = &gruppe[0];
+        let neu = match &erste.inhalt {
+            ClipInhalt::Midi(_) => {
+                let mut noten = Vec::new();
+                for c in gruppe.iter().filter(|c| !c.stumm) {
+                    if let ClipInhalt::Midi(m) = &c.inhalt {
+                        noten.extend(midi_noten_im_song(c, m).into_iter().map(|mut n| {
+                            n.start += c.position - a;
+                            n
+                        }));
+                    }
+                }
+                noten.sort_by(|x, y| x.start.total_cmp(&y.start).then(x.tonhoehe.cmp(&y.tonhoehe)));
+                Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten }), schleife: None }
+            }
+            ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, p.tempo) {
+                Some(mut c) => {
+                    c.id = neue_id("clip");
+                    c
+                }
+                None => {
+                    aus.rendern.push(gruppe.iter().map(|c| c.id.clone()).collect());
+                    continue;
+                }
+            },
+        };
+        let spur = &mut p.spuren[si];
+        let stelle = spur.clips.iter().position(|c| ids.contains(&c.id)).unwrap_or(spur.clips.len());
+        spur.clips.retain(|c| !gruppe.iter().any(|g| g.id == c.id));
+        aus.neu.push(neu.id.clone());
+        spur.clips.insert(stelle.min(spur.clips.len()), neu);
+    }
+    aus
+}
+
+/// Noten eines MIDI-Clips, wie die Engine sie spielt (Schläge ab Clip-Anfang): alle Durchgänge
+/// eines Loops, Noten am Durchgang bzw. Clipende gekürzt, Noten vor dem Anfang weggelassen.
+pub fn midi_noten_im_song(c: &Clip, m: &MidiClip) -> Vec<Note> {
+    let durchgang = c.durchgang();
+    let mut v = Vec::new();
+    for ab in c.abschnitte() {
+        let bis = ab.inhalt + (ab.ende - ab.anfang);
+        for n in &m.noten {
+            if !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) {
+                continue;
+            }
+            let start = ab.anfang + (n.start - ab.inhalt);
+            let ende = (ab.anfang + (n.start + n.laenge - ab.inhalt)).min(ab.ende);
+            v.push(Note { start, laenge: (ende - start).max(b::MIN_NOTE), ..*n });
+        }
+    }
+    v
+}
+
+/// Audioclips, die ohne Rendern zusammenpassen: verlängerter erster Clip, sonst `None`.
+fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
+    let audio = |c: &Clip| match &c.inhalt {
+        ClipInhalt::Audio(a) => Some(a.clone()),
+        _ => None,
+    };
+    let erste = audio(&gruppe[0])?;
+    let gleich = |x: &AudioClip| {
+        x.sample.inhalt == erste.sample.inhalt
+            && x.quell_tempo == erste.quell_tempo
+            && x.folgt_tempo == erste.folgt_tempo
+            && x.modus == erste.modus
+            && x.halbtoene == erste.halbtoene
+            && x.pegel_db == erste.pegel_db
+            && x.wiederholen == erste.wiederholen
+            && x.ohne_kantenblende == erste.ohne_kantenblende
+    };
+    let sps = b::sample_sekunden_pro_schlag(&erste, tempo);
+    for (i, c) in gruppe.iter().enumerate() {
+        let a = audio(c)?;
+        if !gleich(&a) || c.schleife.is_some() || c.stumm {
+            return None;
+        }
+        if i + 1 < gruppe.len() {
+            let n = &gruppe[i + 1];
+            let na = audio(n)?;
+            let lueckenlos = ((c.position + c.laenge) - n.position).abs() < NAH;
+            let im_sample = ((a.versatz_s + c.laenge * sps) - na.versatz_s).abs() < 1e-6;
+            let ohne_blende = a.ausblenden == 0.0 && a.ueber_ende == 0.0 && na.einblenden == 0.0 && na.ueber_anfang == 0.0;
+            if !(lueckenlos && im_sample && ohne_blende) {
+                return None;
+            }
+        }
+    }
+    let letzte = audio(gruppe.last()?)?;
+    let mut c = gruppe[0].clone();
+    c.laenge = gruppe.iter().map(|c| c.position + c.laenge).fold(f64::MIN, f64::max) - c.position;
+    if let ClipInhalt::Audio(a) = &mut c.inhalt {
+        a.ausblenden = letzte.ausblenden;
+        a.ueber_ende = letzte.ueber_ende;
+    }
+    Some(c)
+}
+
+/// Audioclips einer Spur offline in eine neue Audiodatei im Projekt rendern und durch einen
+/// Clip über die Gesamtlänge ersetzen (Logic legt beim Kleben ebenfalls eine neue Datei an).
+/// Gerendert wird mit derselben Engine wie Wiedergabe und Export: Blenden, Clip-Lautstärke,
+/// Stretch, Tonhöhe und Loops klingen also wie vorher; Spur-Fader, Pan und Effekte nicht (die
+/// wirken weiter auf der Spur). Stumme Clips tragen nichts bei. Liefert die ID des neuen Clips.
+pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abtastrate: u32) -> Result<String, String> {
+    let p = &s.projekt;
+    let mut clips: Vec<Clip> = Vec::new();
+    let mut spur_id = None;
+    for id in ids {
+        let (si, ci) = b::clip_finden(p, id).ok_or("Clip gibt es nicht mehr")?;
+        if spur_id.get_or_insert(p.spuren[si].id.clone()) != &p.spuren[si].id {
+            return Err("Kleben geht nur innerhalb einer Spur".into());
+        }
+        clips.push(p.spuren[si].clips[ci].clone());
+    }
+    let spur_id = spur_id.ok_or("Nichts zu kleben")?;
+    clips.sort_by(|a, b| a.position.total_cmp(&b.position));
+    let a = clips[0].position;
+    let e = clips.iter().map(|c| c.position + c.laenge).fold(f64::MIN, f64::max);
+    // Projekt nur mit diesen Clips: eine Spur ohne Effekte, Fader 0 dB, Master 0 dB
+    let mut q = Projekt::neu("Kleben", p.tempo);
+    q.taktart = p.taktart;
+    let t = q.spur_hinzufuegen("Kleben", osynth_modell::SpurArt::Audio);
+    t.clips = clips.iter().filter(|c| !c.stumm).cloned().collect();
+    // eine Überblendung von außen (Nachbar nicht dabei) wirkt hier nicht; innen bleibt sie
+    let ziel = s.ordner().join(format!(".kleben-{}.wav", neue_id("k")));
+    let export = osynth_engine::Export { ziel: ziel.clone(), bereich: Some((a, e)), abtastrate, bits: 32, ausklang_s: 0.0 };
+    let quelle = s.sample_quelle();
+    let datei = osynth_engine::Engine::exportieren(&q, &*quelle, &export, &mut |_| {})?;
+    let info = s.sample_importieren(&datei);
+    let _ = std::fs::remove_file(&datei);
+    let info = info?;
+    let erste = &clips[0];
+    let mut audio = AudioClip::neu(info.sample);
+    audio.quell_tempo = Some(s.projekt.tempo);
+    audio.folgt_tempo = true;
+    if let ClipInhalt::Audio(x) = &erste.inhalt {
+        audio.modus = x.modus;
+    }
+    let neu = Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Audio(audio), schleife: None };
+    let nid = neu.id.clone();
+    let spur = s.projekt.spur_mut(&spur_id).ok_or("Spur gibt es nicht mehr")?;
+    let stelle = spur.clips.iter().position(|c| ids.contains(&c.id)).unwrap_or(spur.clips.len());
+    spur.clips.retain(|c| !ids.contains(&c.id));
+    spur.clips.insert(stelle.min(spur.clips.len()), neu);
+    Ok(nid)
+}
+
+/// Was in `app.rs` zu den Werkzeugen läuft: Wiedergabe eines Marquee-Bereichs und Solo.
+#[derive(Debug, Default)]
+pub struct Lauf {
+    /// Leertaste mit Marquee: am Ende dieses Schlags stoppen
+    pub bereich_ende: Option<f64>,
+    /// die Wiedergabe des Bereichs hat begonnen (danach beendet ein Stop von Hand sie)
+    pub bereich_lief: bool,
+    /// Solo-Werkzeug hält gerade einen Clip
+    pub solo: bool,
+}
+
+impl Lauf {
+    /// `true`, wenn die Wiedergabe des Bereichs jetzt stoppen soll.
+    pub fn bereich_pruefen(&mut self, st: &osynth_engine::Status) -> bool {
+        let Some(e) = self.bereich_ende else { return false };
+        if !st.spielt || st.nimmt_auf {
+            // vor dem ersten Bild mit Wiedergabe abwarten; danach war es ein Stop von Hand
+            if self.bereich_lief || st.nimmt_auf {
+                self.bereich_ende = None;
+            }
+            return false;
+        }
+        self.bereich_lief = true;
+        if st.position >= e - 1e-9 {
+            self.bereich_ende = None;
+            return true;
+        }
+        false
+    }
+}
+
+/// Kleines Hilfsrechteck für Bilder und Tests: Lage des Linksklick-Werkzeugknopfs gibt es über
+/// die Bedienungshilfe („Linksklick-Werkzeug“).
+pub const LINKS_NAME: &str = "Linksklick-Werkzeug";
+pub const STRG_NAME: &str = "Strg+Klick-Werkzeug";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{Inhalt, SampleVerweis, Schleife, SpurArt};
+
+    fn sample() -> SampleVerweis {
+        SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 }
+    }
+
+    #[test]
+    fn werkzeug_nach_taste() {
+        let (l, s) = (Werkzeug::Zeiger, Werkzeug::Marquee);
+        let strg = Modifiers { ctrl: true, command: true, ..Default::default() };
+        assert_eq!(werkzeug_fuer(l, s, None, false, &Modifiers::NONE), Some(Werkzeug::Zeiger));
+        assert_eq!(werkzeug_fuer(l, s, None, false, &strg), Some(Werkzeug::Marquee));
+        assert_eq!(werkzeug_fuer(l, s, None, true, &Modifiers::NONE), None, "rechts ohne Belegung: Kontextmenü");
+        assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &Modifiers::NONE), Some(Werkzeug::Stumm));
+        assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &strg), None, "Strg+Rechtsklick: Kontextmenü");
+        // gesperrte wirken wie der Zeiger
+        assert_eq!(werkzeug_fuer(Werkzeug::Flex, s, None, false, &Modifiers::NONE), Some(Werkzeug::Zeiger));
+        // Buchstaben eindeutig
+        for (i, a) in MENUE.iter().enumerate() {
+            for b in &MENUE[i + 1..] {
+                assert_ne!(a.buchstabe(), b.buchstabe());
+            }
+        }
+    }
+
+    #[test]
+    fn midi_kleben_mit_loop() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("M", SpurArt::Midi);
+        let n = |t: u8, start: f64, laenge: f64| Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 };
+        let a = s.clip_hinzufuegen("A", 0.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 2.0)] })).id.clone();
+        // Loop über 4 Schläge, ein Durchgang 1 Schlag
+        let c = s.clip_hinzufuegen("B", 4.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![n(64, 0.25, 0.25)] }));
+        c.schleife = Some(Schleife { laenge: 1.0, versatz: 0.0 });
+        let bid = c.id.clone();
+        let stumm = s.clip_hinzufuegen("C", 2.0, 1.0, ClipInhalt::Midi(MidiClip { noten: vec![n(70, 0.0, 0.5)] }));
+        stumm.stumm = true;
+        let cid = stumm.id.clone();
+        let g = kleben(&mut p, &[a, bid, cid]);
+        assert_eq!(g.neu.len(), 1);
+        assert!(g.rendern.is_empty());
+        let s = &p.spuren[0];
+        assert_eq!(s.clips.len(), 1);
+        let c = &s.clips[0];
+        assert_eq!((c.position, c.laenge, c.name.as_str()), (0.0, 7.0, "A"));
+        let ClipInhalt::Midi(m) = &c.inhalt else { panic!() };
+        let v: Vec<(u8, f64, f64)> = m.noten.iter().map(|n| (n.tonhoehe, n.start, n.laenge)).collect();
+        // 62 am Clipende (2) gekürzt, 64 in drei Durchgängen, die stumme 70 fehlt
+        assert_eq!(v, vec![(60, 0.0, 0.5), (62, 1.5, 0.5), (64, 4.25, 0.25), (64, 5.25, 0.25), (64, 6.25, 0.25)]);
+    }
+
+    #[test]
+    fn audio_kleben_ohne_rendern_und_mit() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("A", SpurArt::Audio);
+        let mut x = AudioClip::neu(sample());
+        x.quell_tempo = Some(120.0);
+        let a = s.clip_hinzufuegen("A", 0.0, 4.0, ClipInhalt::Audio(x)).id.clone();
+        let bid = b::clip_teilen(&mut p, &a, 2.0).unwrap();
+        // geteilt und wieder geklebt: ein Clip, keine neue Datei
+        let g = kleben(&mut p, &[a.clone(), bid.clone()]);
+        assert_eq!((g.neu.len(), g.rendern.len()), (1, 0));
+        let c = &p.spuren[0].clips[0];
+        assert_eq!((c.position, c.laenge), (0.0, 4.0));
+        // mit Blende in der Mitte: muss gerendert werden, nichts geändert
+        let id = c.id.clone();
+        let r = b::clip_teilen(&mut p, &id, 2.0).unwrap();
+        b::ausblenden_setzen(b::clip_mut(&mut p, &id).unwrap(), 0.5);
+        let vorher = p.clone();
+        let g = kleben(&mut p, &[id.clone(), r.clone()]);
+        assert_eq!(g.rendern, vec![vec![id, r]]);
+        assert_eq!(p, vorher);
+    }
+
+    #[test]
+    fn blende_und_ueberblendung() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("A", SpurArt::Audio);
+        let a = s.clip_hinzufuegen("A", 0.0, 4.0, ClipInhalt::Audio(AudioClip::neu(sample()))).id.clone();
+        let bid = s.clip_hinzufuegen("B", 4.0, 4.0, ClipInhalt::Audio(AudioClip::neu(sample()))).id.clone();
+        let audio = |p: &Projekt, id: &str| match &b::clip(p, id).unwrap().inhalt {
+            ClipInhalt::Audio(a) => a.clone(),
+            _ => panic!(),
+        };
+        // am Anfang des ersten Clips: Einblende bis zum Ende des Bereichs
+        blende_ziehen(&mut p.spuren[0].clips, 0.0, 1.0);
+        assert_eq!(audio(&p, &a).einblenden, 1.0);
+        // über die Grenze: Überblendung 0,5 links, 1 rechts
+        blende_ziehen(&mut p.spuren[0].clips, 3.5, 5.0);
+        let (x, y) = (audio(&p, &a), audio(&p, &bid));
+        assert_eq!((x.ausblenden, x.ueber_ende, y.einblenden, y.ueber_anfang), (0.5, 1.0, 1.0, 0.5));
+        // am Ende des zweiten: Ausblende
+        blende_ziehen(&mut p.spuren[0].clips, 7.0, 8.0);
+        assert_eq!(audio(&p, &bid).ausblenden, 1.0);
+        // Alt+Klick links auf B entfernt die Überblendung auf beiden Seiten
+        blende_entfernen(&mut p, &bid, true);
+        let (x, y) = (audio(&p, &a), audio(&p, &bid));
+        assert_eq!((x.ausblenden, x.ueber_ende, y.einblenden, y.ueber_anfang), (0.0, 0.0, 0.0, 0.0));
+        assert_eq!(audio(&p, &a).einblenden, 1.0, "die Einblende von A bleibt");
+    }
+
+    #[test]
+    fn schere_gleiche_stuecke() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("M", SpurArt::Midi);
+        let id = s.clip_hinzufuegen("A", 2.0, 8.0, ClipInhalt::Midi(MidiClip::default())).id.clone();
+        let ids = in_stuecke_teilen(&mut p, &id, 4.0);
+        assert_eq!(ids.len(), 4);
+        let mut lagen: Vec<(f64, f64)> = p.spuren[0].clips.iter().map(|c| (c.position, c.laenge)).collect();
+        lagen.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(lagen, vec![(2.0, 2.0), (4.0, 2.0), (6.0, 2.0), (8.0, 2.0)]);
+    }
+}

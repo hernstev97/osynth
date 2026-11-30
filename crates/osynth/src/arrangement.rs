@@ -1,4 +1,4 @@
-//! Arrangement nach Version F: Werkzeugleiste (Zeiger, Stift, Schere, Raster, Zoom),
+//! Arrangement nach Version F: Werkzeugleiste (zwei Werkzeugmenüs wie Logic, Raster, Zoom),
 //! Spurköpfe (C2) mit Kopfzeile „8 Spuren +“, Lineal (Abschnitte, Taktzahlen, Loop),
 //! Spuren mit Clips (Audio-Wellenform, MIDI-Vorschau), Playhead.
 //!
@@ -20,13 +20,9 @@ use osynth_engine::{Befehl, Status};
 use osynth_modell::{Clip, ClipInhalt, Marker, Projekt, SampleVerweis, SpurArt, neue_id};
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Werkzeug {
-    #[default]
-    Zeiger,
-    Stift,
-    Schere,
-}
+pub mod marquee;
+pub mod werkzeuge;
+pub use werkzeuge::Werkzeug;
 
 #[derive(Clone, Debug)]
 enum Ziehen {
@@ -87,7 +83,14 @@ impl Zeilen {
 pub struct Arrangement {
     pub achse: Zeitachse,
     pub scroll_y: f32,
+    /// Linksklick-Werkzeug (OSY-54)
     pub werkzeug: Werkzeug,
+    /// Strg+Klick-Werkzeug (Logic: Cmd-Klick), Standard Marquee
+    pub werkzeug_strg: Werkzeug,
+    /// Werkzeug der rechten Maustaste aus den Einstellungen; `None` = Kontextmenü
+    pub werkzeug_rechts: Option<Werkzeug>,
+    /// Marquee, T-Menü, laufende Geste der neuen Werkzeuge (`werkzeuge.rs`)
+    wz: werkzeuge::Zustand,
     /// Rasterwert und Einrasten an/aus (eigenes, getrennt von der Pianoroll)
     pub raster: RasterWahl,
     ziehen: Option<Ziehen>,
@@ -96,6 +99,9 @@ pub struct Arrangement {
     angepasst: bool,
     angepasst_b: f32,
     ablage: Vec<(usize, Clip)>,
+    /// Anfang des Marquee-Bereichs der Ablage: landet beim Einfügen am Playhead (Lücke vorne
+    /// bleibt); `None` = Clips, der erste landet am Playhead
+    ablage_anfang: Option<f64>,
     umbenennen: Option<(String, String)>,
     abschnitt_umbenennen: Option<(String, String)>,
     /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
@@ -137,11 +143,15 @@ impl Default for Arrangement {
             achse: Zeitachse::default(),
             scroll_y: 0.0,
             werkzeug: Werkzeug::Zeiger,
+            werkzeug_strg: werkzeuge::STRG_STANDARD,
+            werkzeug_rechts: None,
+            wz: werkzeuge::Zustand::default(),
             raster: RasterWahl::default(),
             ziehen: None,
             angepasst: false,
             angepasst_b: 0.0,
             ablage: Vec::new(),
+            ablage_anfang: None,
             umbenennen: None,
             abschnitt_umbenennen: None,
             spuren_rect: Rect::NOTHING,
@@ -259,6 +269,7 @@ impl Arrangement {
         self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
+        self.t_menue_zeigen(ui.ctx());
 
         // Trennlinien und Rand
         malen::hstrich(&p, innen.min.x, innen.max.x, werkzeug_r.max.y - 1.0, theme::LINE);
@@ -273,7 +284,15 @@ impl Arrangement {
     /// Tastenkürzel, die das Arrangement betreffen (aufgerufen von app.rs, wenn das
     /// Arrangement den Fokus hat).
     pub fn taste(&mut self, t: Taste, p: &mut Projekt, auswahl: &mut Auswahl, position: f64) {
+        // Marquee-Bereich (OSY-54): Entf, Strg+X/C, Strg+T, Strg+R, Z wirken auf den Bereich
+        if self.marquee_taste(t, p, auswahl) {
+            return;
+        }
         match t {
+            Taste::Werkzeugmenue => {
+                let mitte = self.spuren_rect.center();
+                self.wz.t_menue = Some(self.wz.maus.unwrap_or(mitte));
+            }
             Taste::Einrasten => self.raster.umschalten(),
             Taste::Loeschen => {
                 b::clips_loeschen(p, &auswahl.clips);
@@ -301,10 +320,11 @@ impl Arrangement {
                 auswahl.clips = p.spuren.iter().flat_map(|s| s.clips.iter().map(|c| c.id.clone())).collect();
             }
             Taste::Kopieren => {
+                self.ablage_anfang = None;
                 self.ablage = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(s, c)| (s, p.spuren[s].clips[c].clone()))).collect();
             }
             Taste::Einfuegen => {
-                let anfang = self.ablage.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min);
+                let anfang = self.ablage_anfang.unwrap_or_else(|| self.ablage.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min));
                 if anfang == f64::MAX {
                     return;
                 }
@@ -480,18 +500,8 @@ impl Arrangement {
         let mut x = r.min.x + 10.0;
         let t = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(13.0), theme::T_HI);
         x = t.max.x + 6.0 + 10.0;
-        let segs = [
-            Segment::icon(Icon::Pointer).an(self.werkzeug == Werkzeug::Zeiger).tipp("Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren"),
-            Segment::icon(Icon::Pencil).an(self.werkzeug == Werkzeug::Stift).tipp("Stift: neuen MIDI-Clip zeichnen"),
-            Segment::icon(Icon::Scissors).an(self.werkzeug == Werkzeug::Schere).tipp("Schere: Clip teilen"),
-        ];
-        let (rs, gr) = malen::grp(ui, Id::unique("arr-werkzeug"), pos2(x, cy), GrpArt::Klein, &segs);
-        for (i, w) in [Werkzeug::Zeiger, Werkzeug::Stift, Werkzeug::Schere].into_iter().enumerate() {
-            if rs[i].clicked() {
-                self.werkzeug = w;
-            }
-        }
-        x = gr.max.x + 10.0;
+        // zwei Werkzeugmenüs wie Logic (OSY-54): Linksklick und Strg+Klick
+        x = self.werkzeug_knoepfe(ui, x, cy) + 10.0;
         let gr = malen::raster_knopf(ui, "arr-raster", pos2(x, cy), false, &mut self.raster);
         x = gr.max.x + 10.0;
         // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
@@ -954,11 +964,47 @@ impl Arrangement {
             }
         }
 
+        // Marquee-Bereich über den Clips (OSY-54)
+        self.marquee_zeichnen(&pa, p);
+
         // Bedienung
         let clip_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).cloned();
         let ueber_clip = maus.and_then(clip_bei);
         let resp = ui.interact(r, Id::unique("arr-spuren"), Sense::click_and_drag());
         let mods = ui.input(|i| i.modifiers);
+        if maus.is_some() {
+            self.wz.maus = maus;
+        }
+        // Werkzeug des Drucks (OSY-54): links, Strg+links oder rechts laut Einstellung
+        let (druck_l, druck_r, los, unten) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.any_released(), i.pointer.any_down()));
+        if (druck_l || druck_r) && resp.hovered() && self.wz.druck.is_none() {
+            let rechts = druck_r && !druck_l;
+            self.wz.druck = werkzeuge::werkzeug_fuer(self.werkzeug, self.werkzeug_strg, self.werkzeug_rechts, rechts, &mods).map(|w| (w, rechts));
+            if let (Some((w, _)), Some(m)) = (self.wz.druck, maus) {
+                // ein Druck neben dem Bereich hebt ihn auf (Zeiger und Schere darin teilen ihn)
+                if w != Werkzeug::Marquee && !(matches!(w, Werkzeug::Zeiger | Werkzeug::Schere) && self.ueber_marquee(p, m)) {
+                    self.wz.marquee = None;
+                }
+                if w.ueber_geste() {
+                    self.geste_druecken(w, m, &mods, ueber_clip.as_ref(), p, auswahl, aktionen);
+                }
+            }
+        }
+        let wz = match self.wz.druck {
+            Some((w, _)) => w,
+            None => werkzeuge::werkzeug_fuer(self.werkzeug, self.werkzeug_strg, None, false, &mods).unwrap_or_default(),
+        };
+        let sekundaer = self.wz.druck.is_some_and(|d| d.1);
+        // Zeiger, Stift, Schere und Kleben laufen über Ziehen/Klicken unten, die übrigen als Geste
+        let alt_wz = !wz.ueber_geste();
+        if self.wz.geste.is_some()
+            && let Some(m) = ui.ctx().pointer_latest_pos()
+        {
+            self.geste_fuehren(ui, &pa, m, &mods, los || !unten, &treffer, p, auswahl, aktionen);
+        }
+        if self.ziehen.is_none() && self.wz.geste.is_none() && maus.is_some() {
+            self.werkzeug_zeiger(ui.ctx(), wz, ueber_clip.is_some());
+        }
         let achse = self.achse;
         let scroll_y = self.scroll_y;
         let anzahl = p.spuren.len();
@@ -976,7 +1022,7 @@ impl Arrangement {
             }
         };
         if let (Some(m), Some((_, cr, _))) = (maus, &ueber_clip)
-            && self.werkzeug != Werkzeug::Schere
+            && matches!(wz, Werkzeug::Zeiger | Werkzeug::Stift)
             && self.ziehen.is_none()
             && rand(m, *cr).is_some()
         {
@@ -984,7 +1030,7 @@ impl Arrangement {
         }
         // Griffe am Clip (Blenden, Pegel, Loop): beim Überfahren zeigen, beim Ziehen halten
         let griff_hover = match (&self.ziehen, maus, &ueber_clip) {
-            (None, Some(m), Some((id, cr, _))) if self.werkzeug == Werkzeug::Zeiger => {
+            (None, Some(m), Some((id, cr, _))) if wz == Werkzeug::Zeiger => {
                 b::clip(p, id).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px)).map(|g| (id.clone(), *cr, g))
             }
             _ => None,
@@ -994,7 +1040,7 @@ impl Arrangement {
         }
         let griff_zeigen = match (&self.ziehen, &ueber_clip) {
             (Some(Ziehen::Griff(z)), _) => treffer.iter().find(|t| t.0 == z.id).map(|t| (t.0.clone(), t.1, Some(z.griff))),
-            (None, Some((id, cr, _))) if self.werkzeug == Werkzeug::Zeiger => Some((id.clone(), *cr, griff_hover.as_ref().map(|g| g.2))),
+            (None, Some((id, cr, _))) if wz == Werkzeug::Zeiger => Some((id.clone(), *cr, griff_hover.as_ref().map(|g| g.2))),
             _ => None,
         };
         if let Some((id, cr, aktiv)) = griff_zeigen
@@ -1006,7 +1052,7 @@ impl Arrangement {
             }
         }
         // Schere: Schnittlinie zeigen
-        if self.werkzeug == Werkzeug::Schere && let (Some(m), Some((_, cr, _))) = (maus, &ueber_clip) {
+        if wz == Werkzeug::Schere && let (Some(m), Some((_, cr, _))) = (maus, &ueber_clip) {
             let s = self.raster.einrasten(schlag_bei(m), t);
             let x = x0 + self.achse.x(s);
             if x > cr.min.x && x < cr.max.x {
@@ -1016,12 +1062,13 @@ impl Arrangement {
 
         // Ziehen beginnt dort, wo gedrückt wurde (nicht erst nach der Ziehschwelle)
         let druckpunkt = ui.input(|i| i.pointer.press_origin());
-        if resp.drag_started_by(PointerButton::Primary) && let Some(m) = druckpunkt.or(resp.interact_pointer_pos()) {
+        if resp.drag_started() && self.wz.druck.is_some() && alt_wz && let Some(m) = druckpunkt.or(resp.interact_pointer_pos()) {
             let s = schlag_bei(m);
             let si = spur_bei(m);
             let start_clip = clip_bei(m);
-            match (&start_clip, self.werkzeug) {
-                (Some(_), Werkzeug::Schere) => {}
+            self.wz.marquee = None;
+            match (&start_clip, wz) {
+                (Some(_), Werkzeug::Schere | Werkzeug::Kleben) => {}
                 (Some((id, cr, _)), _) => {
                     if !auswahl.clips.contains(id) {
                         if !mods.shift {
@@ -1029,7 +1076,7 @@ impl Arrangement {
                         }
                         auswahl.clips.push(id.clone());
                     }
-                    let griff = b::clip(p, id).filter(|_| self.werkzeug == Werkzeug::Zeiger).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px));
+                    let griff = b::clip(p, id).filter(|_| wz == Werkzeug::Zeiger).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px));
                     if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m)) {
                         self.ziehen = Some(Ziehen::Griff(z));
                     } else if let Some(re) = rand(m, *cr) {
@@ -1078,7 +1125,7 @@ impl Arrangement {
                     let ds = if ds_ok { ds } else { 0 };
                     // Raster: der erste Clip rastet ein, die anderen behalten ihren Abstand
                     let erst = urspruenge.iter().map(|u| u.2).fold(f64::MAX, f64::min);
-                    let ziel = self.raster.einrasten(erst + d, t).max(0.0);
+                    let ziel = if crate::raster::einrasten_aus(&mods) { erst + d } else { self.raster.einrasten(erst + d, t) }.max(0.0);
                     let d = ziel - erst;
                     for (id, sp, pos) in &urspruenge {
                         let z = (*sp as i32 + ds) as usize;
@@ -1092,7 +1139,7 @@ impl Arrangement {
                     }
                 }
                 Some(Ziehen::Rand { id, rechts, ursprung }) => {
-                    let s = if mods.ctrl { s } else { self.raster.einrasten(s, t) };
+                    let s = if crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
                     let tempo = p.tempo;
                     if let Some(c) = b::clip_mut(p, &id) {
                         *c = ursprung.clone();
@@ -1105,7 +1152,7 @@ impl Arrangement {
                     }
                 }
                 Some(Ziehen::Griff(z)) => {
-                    let s = if mods.ctrl { s } else { self.raster.einrasten(s, t) };
+                    let s = if crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
                     crate::clipgriffe::ziehen(&z, p, m, s, px, mods.shift);
                 }
                 Some(Ziehen::Neu { id, anfang }) => {
@@ -1147,15 +1194,30 @@ impl Arrangement {
         if resp.drag_stopped() {
             self.ziehen = None;
         }
-        if resp.clicked() && let Some(m) = resp.interact_pointer_pos() {
+        let klick = if sekundaer { resp.secondary_clicked() } else { resp.clicked() };
+        if klick && alt_wz && let Some(m) = resp.interact_pointer_pos() {
             let s = schlag_bei(m);
             if let Some(si) = spur_bei(m) {
                 auswahl.spur = Some(p.spuren[si].id.clone());
             }
-            match (&ueber_clip, self.werkzeug) {
+            match (&ueber_clip, wz) {
+                // Klick mit Zeiger oder Schere in den Marquee-Bereich: an den Grenzen teilen (Logic)
+                _ if matches!(wz, Werkzeug::Zeiger | Werkzeug::Schere) && self.marquee_klick(p, auswahl, s, spur_bei(m)) => {}
+                (Some((id, _, _)), Werkzeug::Schere) if mods.alt => {
+                    // Alt+Klick (Logic): in gleich lange Stücke bis zum Clipende
+                    auswahl.clips = werkzeuge::in_stuecke_teilen(p, id, self.raster.einrasten(s, t));
+                }
                 (Some((id, _, _)), Werkzeug::Schere) => {
                     if let Some(rid) = b::clip_teilen(p, id, self.raster.einrasten(s, t)) {
                         auswahl.clips = vec![rid];
+                    }
+                }
+                (Some((id, _, _)), Werkzeug::Kleben) if auswahl.clips.contains(id) => {
+                    // Kleben (Logic): gewählte Clips je Spur zu einem; Audio wenn nötig gerendert
+                    let g = werkzeuge::kleben(p, &auswahl.clips);
+                    auswahl.clips = g.neu;
+                    for ids in g.rendern {
+                        aktionen.push(Aktion::AudioKleben(ids));
                     }
                 }
                 (Some((id, _, _)), _) => {
@@ -1188,14 +1250,15 @@ impl Arrangement {
                 }
             }
         }
-        if resp.double_clicked() && let Some((id, cr, _)) = &ueber_clip {
-            let griff = resp.interact_pointer_pos().filter(|_| self.werkzeug == Werkzeug::Zeiger).and_then(|m| b::clip(p, id).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px)));
+        if resp.double_clicked() && matches!(wz, Werkzeug::Zeiger | Werkzeug::Stift) && let Some((id, cr, _)) = &ueber_clip {
+            let griff = resp.interact_pointer_pos().filter(|_| wz == Werkzeug::Zeiger).and_then(|m| b::clip(p, id).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px)));
             if !griff.is_some_and(|g| crate::clipgriffe::doppelklick(p, &auswahl.clips, id, g)) {
                 aktionen.push(Aktion::EditorOeffnen(id.clone()));
             }
         }
-        // Kontextmenü eines Clips
-        if resp.secondary_clicked() {
+        // Kontextmenü eines Clips (nicht, wenn die rechte Maustaste ein Werkzeug ist)
+        let menue_aus = sekundaer && resp.secondary_clicked();
+        if resp.secondary_clicked() && !menue_aus {
             if let Some((id, _, si)) = &ueber_clip {
                 if !auswahl.clips.contains(id) {
                     auswahl.clips = vec![id.clone()];
@@ -1205,7 +1268,8 @@ impl Arrangement {
             ui.memory_mut(|mem| mem.data.insert_temp(Id::unique("arr-clip-menue"), ueber_clip.as_ref().map(|u| u.0.clone())));
         }
         let menue_clip: Option<String> = ui.memory(|mem| mem.data.get_temp(Id::unique("arr-clip-menue"))).flatten();
-        egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
+        let kontext = if menue_aus { None } else { Some(&resp) };
+        kontext.map(|resp| egui::Popup::context_menu(resp).frame(malen::menue_rahmen()).show(|ui| {
             ui.set_min_width(220.0);
             let Some(id) = menue_clip.clone() else {
                 if malen::menue_eintrag(ui, "Audiodatei importieren …", "", true).clicked() {
@@ -1253,12 +1317,16 @@ impl Arrangement {
                 self.taste(Taste::Loeschen, p, auswahl, st.position);
                 ui.close();
             }
-        });
+        }));
 
         // Drag & Drop aus der Leiste (Samples, Plugins, Bibliotheksdateien): `ablage_leiste` nach den Spurköpfen
         // Datei von außen (Wayland-DnD)
         if let Some(m) = extern_ziehen {
             self.ablage_zeigen(&pa, r, m, p, false);
+        }
+        // Geste zu Ende: das nächste Drücken bestimmt das Werkzeug neu
+        if !ui.input(|i| i.pointer.any_down()) {
+            self.wz.druck = None;
         }
     }
 

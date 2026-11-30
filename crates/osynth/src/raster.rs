@@ -196,6 +196,13 @@ impl Zeitachse {
     }
 }
 
+/// Einrasten beim Ziehen vorübergehend aufheben: **Alt+Umschalt** (Stevens Entscheidung 31 vom
+/// 30.11., vorher Strg; Strg wählt jetzt das zweite Werkzeug). Alt allein kopiert weiter.
+/// Gilt in Arrangement, Clip-Griffen, Pianoroll und Werkzeugen an einer Stelle.
+pub fn einrasten_aus(m: &eframe::egui::Modifiers) -> bool {
+    m.alt && m.shift
+}
+
 /// Raster eines Editors (OSY-4): Rasterwert und Einrasten an/aus (Magnet-Knopf, Kürzel N).
 /// Arrangement und Pianoroll haben je ein eigenes, wie in Logic. Die Methoden heißen wie die
 /// von [`Raster`]; `einrasten` und `abrunden` lassen die Lage ohne Einrasten unverändert.

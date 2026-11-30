@@ -51,6 +51,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Einrasten, "Einrasten an/aus", "Bearbeiten"),
     (Taste::SpurDuplizieren, "Spur duplizieren", "Bearbeiten"),
     (Taste::Abbrechen, "Auswahl aufheben", "Bearbeiten"),
+    (Taste::Werkzeugmenue, "Werkzeugmenü an der Maus", "Bearbeiten"),
     (Taste::Mixer, "Mixer ein/aus", "Ansicht"),
     (Taste::Pianoroll, "Editor ein/aus", "Ansicht"),
     (Taste::ZoomRein, "Waagrecht hineinzoomen", "Ansicht"),

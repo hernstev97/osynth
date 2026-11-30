@@ -114,6 +114,16 @@ pub enum Icon {
     Anschlag,
     Warnung,
     Ordner,
+    // Werkzeuge im Arrangement (OSY-54)
+    Kleben,
+    Solo,
+    Stumm,
+    Lupe,
+    Blende,
+    AutomationAuswahl,
+    AutomationKurve,
+    Marquee,
+    Flex,
 }
 
 struct Ic<'a> {
@@ -323,6 +333,66 @@ pub fn icon(p: &Painter, icon: Icon, mitte: Pos2, groesse: f32, farbe: Color32) 
         }
         Icon::Ordner => {
             c.geschlossen(&[(3.5, 6.0), (9.5, 6.0), (11.5, 8.0), (20.5, 8.0), (20.5, 19.0), (3.5, 19.0)], 2.0);
+        }
+        // zwei Clips, in der Mitte verbunden
+        Icon::Kleben => {
+            c.geschlossen(&[(3.0, 7.0), (10.0, 7.0), (10.0, 17.0), (3.0, 17.0)], 2.0);
+            c.geschlossen(&[(14.0, 7.0), (21.0, 7.0), (21.0, 17.0), (14.0, 17.0)], 2.0);
+            c.rechteck(9.0, 10.5, 6.0, 3.0, 0.0, farbe);
+        }
+        // Kopfhörer: nur diesen Clip abhören
+        Icon::Solo => {
+            let mut a = vec![(4.5, 15.0)];
+            a.extend(c.bogen(12.0, 13.0, 7.5, 8.0, 180.0, 360.0));
+            a.push((19.5, 15.0));
+            c.linie(&a, 2.0, false);
+            c.rechteck(3.0, 13.0, 4.5, 7.5, 1.5, farbe);
+            c.rechteck(16.5, 13.0, 4.5, 7.5, 1.5, farbe);
+        }
+        // Lautsprecher, durchgestrichen
+        Icon::Stumm => {
+            c.flaeche(&[(3.0, 9.0), (7.0, 9.0), (12.0, 4.5), (12.0, 19.5), (7.0, 15.0), (3.0, 15.0)]);
+            c.linie(&[(15.0, 9.0), (21.0, 15.0)], 2.0, true);
+            c.linie(&[(21.0, 9.0), (15.0, 15.0)], 2.0, true);
+        }
+        Icon::Lupe => {
+            c.kreis(10.0, 10.0, 6.0, false, 2.0);
+            c.linie(&[(14.5, 14.5), (20.0, 20.0)], 2.4, true);
+        }
+        // Überblendung: zwei gekreuzte Rampen über einer Grundlinie
+        Icon::Blende => {
+            c.linie(&[(3.0, 18.0), (21.0, 6.0)], 2.0, true);
+            c.linie(&[(3.0, 6.0), (21.0, 18.0)], 2.0, true);
+            c.linie(&[(3.0, 20.5), (21.0, 20.5)], 1.4, false);
+        }
+        // Automationslinie mit Punkten in einem gestrichelten Rahmen
+        Icon::AutomationAuswahl => {
+            for (x0, y0, x1, y1) in [(3.0, 4.0, 7.0, 4.0), (10.0, 4.0, 14.0, 4.0), (17.0, 4.0, 21.0, 4.0), (3.0, 20.0, 7.0, 20.0), (10.0, 20.0, 14.0, 20.0), (17.0, 20.0, 21.0, 20.0)] {
+                c.linie(&[(x0, y0), (x1, y1)], 1.5, false);
+            }
+            c.linie(&[(3.0, 15.0), (9.0, 15.0), (15.0, 9.0), (21.0, 9.0)], 2.0, true);
+            c.kreis(9.0, 15.0, 2.0, true, 0.0);
+            c.kreis(15.0, 9.0, 2.0, true, 0.0);
+        }
+        Icon::AutomationKurve => {
+            let mut a = vec![(4.0, 18.0)];
+            kubisch((4.0, 18.0), (12.0, 18.0), (12.0, 6.0), (20.0, 6.0), &mut a);
+            c.linie(&a, 2.0, false);
+            c.kreis(4.0, 18.0, 2.3, true, 0.0);
+            c.kreis(20.0, 6.0, 2.3, true, 0.0);
+        }
+        // Fadenkreuz wie Logics Marquee-Zeiger
+        Icon::Marquee => {
+            c.linie(&[(12.0, 3.0), (12.0, 9.0)], 2.0, true);
+            c.linie(&[(12.0, 15.0), (12.0, 21.0)], 2.0, true);
+            c.linie(&[(3.0, 12.0), (9.0, 12.0)], 2.0, true);
+            c.linie(&[(15.0, 12.0), (21.0, 12.0)], 2.0, true);
+        }
+        // Flex-Marker: Linie mit Pfeilen nach außen
+        Icon::Flex => {
+            c.linie(&[(12.0, 4.0), (12.0, 20.0)], 2.0, true);
+            c.flaeche(&[(9.0, 8.0), (3.5, 12.0), (9.0, 16.0)]);
+            c.flaeche(&[(15.0, 8.0), (20.5, 12.0), (15.0, 16.0)]);
         }
     }
 }

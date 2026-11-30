@@ -370,12 +370,14 @@ fn drehbuch(f: &mut Film, material: &Path) {
 
     // 3. Clip zeichnen und Noten setzen
     f.text("3 · Pianoroll", "Mit dem Stift einen MIDI-Clip über zwei Takte zeichnen.");
-    f.klick_auf("Stift: neuen MIDI-Clip zeichnen");
+    f.klick_auf("Linksklick-Werkzeug");
+    f.klick_auf("Stift");
     if let Some(r) = f.app().arrangement().spur_lage(1) {
         let (a, b) = (f.app().arrangement().x_von(0.1), f.app().arrangement().x_von(7.9));
         f.ziehen(pos2(a, r.center().y), pos2(b, r.center().y), 0.8);
     }
-    f.klick_auf("Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    f.klick_auf("Linksklick-Werkzeug");
+    f.klick_auf("Zeiger");
     f.text("3 · Pianoroll", "Doppelklick öffnet den Clip unten im Reiter „Editor“.");
     if let Some(r) = f.app().arrangement().spur_lage(1) {
         let x = f.app().arrangement().x_von(3.0);
