@@ -27,7 +27,7 @@ fn main() {
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
-        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .with_context_setup(theme::einrichten)
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
     for _ in 0..5 {

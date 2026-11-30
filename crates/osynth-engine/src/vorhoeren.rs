@@ -160,11 +160,11 @@ impl KernVorhoeren {
 
     /// Nachricht aus der Steuerung (`ZuKern::Vorhoeren`).
     pub fn setzen(&mut self, neu: Option<Box<VorhoerPuffer>>, anzeige: &Anzeige, muell: &mut impl FnMut(VonKern)) {
-        if let Some(alt) = self.laeuft.take() {
-            if let Some(aelter) = self.aus.replace(alt) {
-                anzeige.vorhoer_fertig.store(aelter.id, Ordering::Release);
-                muell(VonKern::Muell(Muell::Vorhoeren(aelter)));
-            }
+        if let Some(alt) = self.laeuft.take()
+            && let Some(aelter) = self.aus.replace(alt)
+        {
+            anzeige.vorhoer_fertig.store(aelter.id, Ordering::Release);
+            muell(VonKern::Muell(Muell::Vorhoeren(aelter)));
         }
         self.laeuft = neu;
     }
