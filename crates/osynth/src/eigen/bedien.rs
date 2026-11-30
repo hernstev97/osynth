@@ -1,0 +1,352 @@
+//! Flache Bedienelemente der eigenen Geräte (Version F): Regler mit Zahlenfeld, Auswahlfeld,
+//! kleine Schalter. Jeder Regler geht durch die Automation-Naht (`eigen::zeigen`,
+//! `eigen::bedient`), der Aufrufer schreibt nur noch den neuen Wert ins Modell.
+use crate::malen;
+use crate::theme;
+use crate::widgets::{self, ReglerStil};
+use eframe::egui::{self, Align2, Color32, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use osynth_modell::{ParamBereich, ParamEinheit};
+
+/// Höhe eines Reglers mit Zahlenfeld
+pub const REGLER_H: f32 = 34.0;
+/// Höhe von Auswahlfeldern und Schaltern
+pub const FELD_H: f32 = 24.0;
+
+// ---------------------------------------------------------------------------
+// Werteingabe
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Default)]
+struct Eingabe {
+    feld: Option<Id>,
+    text: String,
+    neu: bool,
+}
+
+fn eingabe_id() -> Id {
+    Id::unique("osynth-eigen-werteingabe")
+}
+
+/// Werteingabe in einem Zahlenfeld beginnen (Doppelklick aufs Feld, Doppelklick auf einen Punkt).
+pub fn eingabe_starten(ctx: &egui::Context, feld: Id, text: &str) {
+    ctx.data_mut(|d| d.insert_temp(eingabe_id(), Eingabe { feld: Some(feld), text: text.to_string(), neu: true }));
+}
+
+/// Wird in irgendeinem Zahlenfeld gerade getippt?
+pub fn eingabe_laeuft(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<Eingabe>(eingabe_id())).is_some_and(|e| e.feld.is_some())
+}
+
+/// Text → natürlicher Wert. Versteht deutsches Komma, echtes Minus und Einheiten: „1,2k“,
+/// „1200 Hz“, „−3,5 dB“, „120 ms“, „2 s“, „80 %“. `None`, wenn keine Zahl darin steht.
+pub fn wert_lesen(text: &str, b: &ParamBereich) -> Option<f64> {
+    let t = text.trim().to_lowercase().replace('−', "-").replace(',', ".").replace(' ', "");
+    let (zahl, faktor) = match b.einheit {
+        ParamEinheit::Hz => {
+            if let Some(z) = t.strip_suffix("khz").or_else(|| t.strip_suffix('k')) {
+                (z, 1000.0)
+            } else {
+                (t.strip_suffix("hz").unwrap_or(&t), 1.0)
+            }
+        }
+        ParamEinheit::Ms => {
+            if let Some(z) = t.strip_suffix("ms") {
+                (z, 1.0)
+            } else if let Some(z) = t.strip_suffix('s') {
+                (z, 1000.0)
+            } else {
+                (t.as_str(), 1.0)
+            }
+        }
+        ParamEinheit::Db => (t.strip_suffix("db").unwrap_or(&t), 1.0),
+        ParamEinheit::Prozent => (t.strip_suffix('%').unwrap_or(&t), 0.01),
+        ParamEinheit::Verhaeltnis => (t.strip_suffix(":1").unwrap_or(&t), 1.0),
+        _ => (t.as_str(), 1.0),
+    };
+    let v: f64 = zahl.trim_start_matches('+').parse().ok()?;
+    v.is_finite().then(|| b.begrenzen(v * faktor))
+}
+
+/// Text, mit dem die Werteingabe beginnt: der Wert ohne Einheit („1200“, „−3,5“).
+pub fn eingabe_text(wert: f64, b: &ParamBereich) -> String {
+    let stellen = match b.einheit {
+        ParamEinheit::Hz => if wert >= 100.0 { 0 } else { 1 },
+        ParamEinheit::Prozent => return theme::zahl(wert * 100.0, 0),
+        ParamEinheit::Keine => 2,
+        _ => 1,
+    };
+    theme::zahl(wert, stellen)
+}
+
+/// Was ein Zahlenfeld in diesem Bild meldet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FeldAntwort {
+    /// neuer natürlicher Wert (Eingabe bestätigt)
+    pub wert: Option<f64>,
+    /// Eingabe mit Tab beendet: das nächste Feld soll weitermachen
+    pub tab: bool,
+}
+
+/// Zahlenfeld: zeigt `text`; Doppelklick tippt den Wert ein (Enter übernimmt, Esc bricht ab,
+/// Tab übernimmt und meldet `tab`).
+#[allow(clippy::too_many_arguments)]
+pub fn zahlenfeld(ui: &mut Ui, rect: Rect, id: Id, name: &str, text: &str, wert: f64, b: &ParamBereich, farbe: Color32) -> FeldAntwort {
+    let mut aus = FeldAntwort::default();
+    let mut z: Eingabe = ui.ctx().data(|d| d.get_temp(eingabe_id())).unwrap_or_default();
+    if z.feld == Some(id) {
+        let feld = Rect::from_min_max(pos2(rect.left() - 4.0, rect.top() - 1.0), pos2(rect.right(), rect.bottom() + 1.0));
+        let te = egui::TextEdit::singleline(&mut z.text).font(theme::schrift(12.0)).margin(vec2(4.0, 1.0)).background_color(theme::WELL).text_color(theme::T_HI);
+        let resp = ui.put(feld, te);
+        if z.neu {
+            resp.request_focus();
+            z.neu = false;
+        }
+        let (esc, enter, tab) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Tab)));
+        if esc {
+            z.feld = None;
+        } else if enter || tab || resp.lost_focus() {
+            aus.wert = wert_lesen(&z.text, b);
+            aus.tab = tab;
+            z.feld = None;
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(eingabe_id(), z));
+        return aus;
+    }
+    let resp = ui.interact(rect, id, Sense::click());
+    let beschriftung = format!("{name}: {text}");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &beschriftung));
+    widgets::text_gekuerzt(ui.painter(), rect, Align2::LEFT_CENTER, text, theme::schrift(12.0), if resp.hovered() { theme::T_HI } else { farbe });
+    if resp.double_clicked() {
+        eingabe_starten(ui.ctx(), id, &eingabe_text(wert, b));
+    }
+    resp.on_hover_text("Doppelklick: Wert eintippen");
+    aus
+}
+
+// ---------------------------------------------------------------------------
+// Regler mit Beschriftung und Zahlenfeld
+// ---------------------------------------------------------------------------
+
+/// Ein Parameter eines eigenen Geräts, wie ihn ein Regler braucht.
+pub struct ReglerDaten<'a> {
+    /// `Plugin::id` (für die Automation-Naht)
+    pub plugin_id: &'a str,
+    pub param_id: u32,
+    /// Beschriftung über dem Wert („Frequenz“)
+    pub name: &'a str,
+    /// voller Name für Bedienhilfen und Tests („Band 2 Frequenz“)
+    pub hilfe: &'a str,
+    pub bereich: ParamBereich,
+    /// natürlicher Wert im Modell
+    pub modell: f64,
+    /// Farbe des Wertebogens
+    pub farbe: Color32,
+    pub zweipolig: bool,
+    pub gedimmt: bool,
+    /// Text statt des Werts (z. B. „Auto“)
+    pub ersatz: Option<&'a str>,
+}
+
+/// Was ein Regler in diesem Bild meldet.
+pub struct ReglerAntwort {
+    /// neuer natürlicher Wert: Der Aufrufer schreibt ihn ins Modell
+    pub neu: Option<f64>,
+    pub tab: bool,
+    /// ID des Zahlenfelds (für Tab zum nächsten Feld und Doppelklick auf einen Punkt)
+    pub feld: Id,
+    pub resp: Response,
+}
+
+/// Breite, die ein Regler mit Zahlenfeld braucht
+pub const REGLER_B: f32 = 104.0;
+
+/// Drehregler (30 Punkte) links, rechts daneben die Beschriftung über dem Zahlenfeld.
+/// Ziehen senkrecht, Umschalt = fein, Mausrad, Doppelklick oder Strg-Klick auf den Regler =
+/// Standardwert (wie alle Regler in OSYNTH); Doppelklick auf die Zahl = eintippen.
+pub fn regler(ui: &mut Ui, rect: Rect, id: Id, d: &ReglerDaten) -> ReglerAntwort {
+    let ctx = ui.ctx().clone();
+    let b = d.bereich;
+    let gezeigt = super::zeigen(&ctx, d.plugin_id, d.param_id, b.normiert(d.modell));
+    let mut v = gezeigt;
+    let mitte = pos2(rect.left() + 15.0, rect.center().y);
+    let flaeche = Rect::from_center_size(mitte, vec2(30.0, rect.height()));
+    let stil = ReglerStil { groesse: 30.0, breite: 2.6, wert_farbe: d.farbe, kappe: true, zweipolig: d.zweipolig, gedimmt: d.gedimmt };
+    let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, b.normiert(b.standard), &stil);
+    let mut neu = None;
+    if resp.changed() {
+        super::bedient(&ctx, &resp, d.plugin_id, d.param_id, gezeigt, v);
+        neu = Some(b.wert(v));
+    }
+    let wert = b.wert(v);
+    let (hilfe, text) = (d.hilfe.to_string(), b.text(wert));
+    resp.widget_info(|| egui::WidgetInfo::slider(true, wert, &hilfe));
+    let tx = rect.left() + 38.0;
+    let p = ui.painter();
+    p.text(pos2(tx, rect.top() + 9.0), Align2::LEFT_CENTER, d.name, theme::schrift(10.5), theme::T_3);
+    let feld_r = Rect::from_min_max(pos2(tx, rect.top() + 17.0), pos2(rect.right(), rect.bottom()));
+    let feld = id.with("zahl");
+    let anzeige = d.ersatz.map(str::to_string).unwrap_or(text);
+    let fa = zahlenfeld(ui, feld_r, feld, d.hilfe, &anzeige, wert, &b, if d.gedimmt { theme::T_3 } else { theme::T });
+    if let Some(w) = fa.wert {
+        super::bedient(&ctx, &resp, d.plugin_id, d.param_id, gezeigt, b.normiert(w));
+        neu = Some(w);
+    }
+    ReglerAntwort { neu, tab: fa.tab, feld, resp }
+}
+
+// ---------------------------------------------------------------------------
+// Auswahlfeld, Schalter, Knöpfe
+// ---------------------------------------------------------------------------
+
+/// Auswahlfeld mit Menü („Glocke ⌄“). Gibt den gewählten Index zurück.
+pub fn auswahl(ui: &mut Ui, rect: Rect, id: Id, name: &str, namen: &[&str], aktuell: usize) -> Option<usize> {
+    let resp = ui.interact(rect, id, Sense::click());
+    let text = namen.get(aktuell).copied().unwrap_or("?");
+    let beschriftung = format!("{name}: {text}");
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &beschriftung));
+    let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let p = ui.painter();
+    p.rect_filled(rect, 3.0, if resp.hovered() || offen { theme::CTL_HI } else { theme::CTL });
+    let pfeil = Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(12.0, 12.0));
+    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(rect.left() + 8.0..=pfeil.left() - 2.0, rect.y_range()), Align2::LEFT_CENTER, text, theme::schrift(12.0), theme::T);
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
+    let mut wahl = None;
+    egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).width(rect.width().max(150.0)).show(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.set_min_width(rect.width().max(150.0) - 12.0);
+        malen::menue_titel(ui, name);
+        for (i, n) in namen.iter().enumerate() {
+            if eintrag(ui, n, i == aktuell).clicked() {
+                wahl = Some(i);
+                ui.close();
+            }
+        }
+    });
+    wahl
+}
+
+/// Menüeintrag in der Breite des Menüs, mit Haken für die aktuelle Wahl.
+pub fn eintrag(ui: &mut Ui, text: &str, gewaehlt: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, gewaehlt, text));
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, 4.0, theme::CTL_HI);
+    }
+    if gewaehlt {
+        haken(p, pos2(rect.left() + 12.0, rect.center().y), theme::AMBER);
+    }
+    p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(12.5), if gewaehlt { theme::T_HI } else { theme::T });
+    resp
+}
+
+/// Haken (die Inter-Schnitte haben kein „✓“ in passender Stärke).
+pub fn haken(p: &egui::Painter, c: egui::Pos2, farbe: Color32) {
+    p.add(egui::Shape::line(vec![c + vec2(-3.5, 0.0), c + vec2(-1.0, 2.5), c + vec2(4.0, -3.0)], Stroke::new(1.6, farbe)));
+}
+
+/// Kleiner Schalter mit Text („Auto“, „Dynamik“): an = hell hinterlegt.
+pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, text: &str, hilfe: &str, an: bool) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, hilfe));
+    let (bg, fg) = match (an, resp.hovered()) {
+        (true, _) => (theme::CTL_HI, theme::T_HI),
+        (false, true) => (widgets::schattieren(theme::CTL, 0.04), theme::T),
+        (false, false) => (theme::CTL, theme::T_2),
+    };
+    ui.painter().rect_filled(rect, 3.0, bg);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(11.5), fg);
+    resp
+}
+
+/// Zwei- oder mehrteiliger Umschalter („Eigenes Signal | Sidechain“). Gibt den geklickten Teil zurück.
+pub fn umschalter(ui: &mut Ui, rect: Rect, id: Id, name: &str, namen: &[&str], aktuell: usize) -> Option<usize> {
+    let p = ui.painter().clone();
+    p.rect_filled(rect, 3.0, theme::CTL);
+    let font = theme::schrift_medium(11.5);
+    let breiten: Vec<f32> = namen.iter().map(|n| widgets::textbreite(ui, n, font.clone()) + 18.0).collect();
+    let summe: f32 = breiten.iter().sum();
+    let mut x = rect.left();
+    let mut wahl = None;
+    for (i, (n, b)) in namen.iter().zip(&breiten).enumerate() {
+        let b = b * rect.width() / summe;
+        let r = Rect::from_min_size(pos2(x, rect.top()), vec2(b, rect.height()));
+        let resp = ui.interact(r, id.with(i), Sense::click());
+        let beschriftung = format!("{name}: {n}");
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i == aktuell, &beschriftung));
+        if i == aktuell {
+            p.rect_filled(r, 3.0, theme::CTL_HI);
+        }
+        p.text(r.center(), Align2::CENTER_CENTER, *n, font.clone(), if i == aktuell { theme::T_HI } else if resp.hovered() { theme::T } else { theme::T_2 });
+        if resp.clicked() && i != aktuell {
+            wahl = Some(i);
+        }
+        x += b;
+    }
+    wahl
+}
+
+/// Welches Zeichen ein kleiner Knopf trägt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zeichen {
+    Power,
+    /// „×“: Löschen, Schließen
+    Kreuz,
+}
+
+/// Kleiner Knopf nur mit Zeichen (Ein/Aus, Löschen, Schließen).
+pub fn zeichen_knopf(ui: &mut Ui, rect: Rect, id: Id, zeichen: Zeichen, hilfe: &str, farbe: Color32) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hilfe));
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, 3.0, theme::CTL);
+    }
+    let f = if resp.hovered() && zeichen == Zeichen::Kreuz { theme::T_HI } else { farbe };
+    match zeichen {
+        Zeichen::Power => widgets::icon(p, Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), widgets::Icon::Power, f),
+        Zeichen::Kreuz => {
+            let c = rect.center();
+            let s = Stroke::new(1.5, f);
+            p.line_segment([c + vec2(-4.0, -4.0), c + vec2(4.0, 4.0)], s);
+            p.line_segment([c + vec2(-4.0, 4.0), c + vec2(4.0, -4.0)], s);
+        }
+    }
+    resp.on_hover_text(hilfe)
+}
+
+/// Senkrechte Trennlinie in einer Leiste.
+pub fn trenner(ui: &Ui, x: f32, y0: f32, y1: f32) {
+    widgets::linie_v(ui.painter(), x, y0, y1, theme::HAIR);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{EigenArt, eq_param, param_bereich};
+
+    #[test]
+    fn werte_lesen() {
+        let b = |k| param_bereich(EigenArt::KanalEq, eq_param::band(0, k)).unwrap();
+        let f = b(eq_param::FREQUENZ);
+        assert_eq!(wert_lesen("1200", &f), Some(1200.0));
+        assert_eq!(wert_lesen("1,2k", &f), Some(1200.0));
+        assert_eq!(wert_lesen("1.2 kHz", &f), Some(1200.0));
+        assert_eq!(wert_lesen("80 Hz", &f), Some(80.0));
+        assert_eq!(wert_lesen("5", &f), Some(10.0), "auf den Bereich begrenzt");
+        assert_eq!(wert_lesen("abc", &f), None);
+        let g = b(eq_param::GAIN);
+        assert_eq!(wert_lesen("−3,5 dB", &g), Some(-3.5));
+        assert_eq!(wert_lesen("+4", &g), Some(4.0));
+        assert_eq!(wert_lesen("-99", &g), Some(-30.0));
+        let a = b(eq_param::ATTACK);
+        assert_eq!(wert_lesen("120 ms", &a), Some(120.0));
+        assert_eq!(wert_lesen("0,2 s", &a), Some(200.0));
+        let s = param_bereich(EigenArt::KanalEq, eq_param::SKALIERUNG).unwrap();
+        assert_eq!(wert_lesen("150 %", &s), Some(1.5));
+        assert_eq!(eingabe_text(1234.4, &f), "1234");
+        assert_eq!(eingabe_text(-3.5, &g), "−3,5");
+        assert_eq!(eingabe_text(1.5, &s), "150");
+        assert_eq!(wert_lesen(&eingabe_text(0.71, &b(eq_param::Q)), &b(eq_param::Q)), Some(0.71));
+    }
+}

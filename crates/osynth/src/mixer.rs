@@ -533,9 +533,17 @@ fn kanalzug(
     let zeile = |y: f32, h: f32| Rect::from_x_y_ranges(l..=rr, y..=y + h);
     let mut y = rect.top() + 8.0;
 
-    // --- Inserts
-    for i in 0..4 {
-        insert_slot(ui, zeile(y, 19.0), id.with(("slot", i)), i, kanal, u, art);
+    // --- EQ-Vorschau (wie in Logic): Kurve des ersten Kanal-EQ, sonst leeres Feld „EQ“
+    if crate::eigen::eq_feld_sichtbar(kanal) {
+        let h = crate::eigen::eq_feld_hoehe(rect.height());
+        crate::eigen::eq_feld(ui, zeile(y, h), id.with("eq"), kanal);
+        y += h + 5.0;
+    }
+
+    // --- Inserts (auf niedrigen Kanalzügen einer weniger, damit der Fader seinen Weg behält)
+    let plaetze = crate::eigen::insert_plaetze(rect.height());
+    for i in 0..plaetze {
+        insert_slot(ui, zeile(y, 19.0), id.with(("slot", i)), i, plaetze, kanal, u, art);
         y += 19.0 + 5.0;
     }
 
@@ -716,10 +724,10 @@ fn kanalzug(
     }
 }
 
-/// Ein Insert-Slot. Bei mehr als vier Geräten zeigt der vierte „+N weitere“.
-fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: &Umfeld, art: ZugArt) {
+/// Ein Insert-Slot. Bei mehr Geräten als Plätzen zeigt der letzte „+N weitere“.
+fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal: &mut Kanal, u: &Umfeld, art: ZugArt) {
     let anzahl = kanal.geraete.len();
-    let ueberlauf = anzahl > 4 && i == 3;
+    let ueberlauf = anzahl > plaetze && i + 1 == plaetze;
     let resp = ui.interact(rect, id, Sense::click());
     let p = ui.painter().clone();
 
@@ -732,11 +740,11 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
 
     if ueberlauf {
         p.rect_filled(rect, 3.0, if resp.hovered() { theme::CTL_HI } else { theme::CTL });
-        p.text(rect.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, format!("+{} weitere", anzahl - 3), theme::schrift(11.0), theme::T_2);
+        p.text(rect.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, format!("+{} weitere", anzahl + 1 - plaetze), theme::schrift(11.0), theme::T_2);
         egui::Popup::menu(&resp).show(|ui| {
-            for pl in kanal.geraete.iter().skip(3) {
+            for pl in kanal.geraete.iter().skip(plaetze - 1) {
                 if ui.button(&pl.name).clicked() {
-                    geraete::fenster_oeffnen(u.engine, ui.ctx(), &pl.id);
+                    geraete::fenster_oeffnen_von(u.engine, ui.ctx(), pl);
                     ui.close();
                 }
             }
@@ -781,12 +789,15 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
             Some(z) => resp.on_hover_text(geraete::zustand_text(z)),
             None => resp,
         };
+        // eigene Geräte öffnen ihr großes Fenster per Doppelklick (Stevens Entscheidung),
+        // fremde Plugins wie bisher per Klick
+        let eigen = kanal.geraete[i].eigen.is_some();
         if resp.clicked() {
             let ueber_knopf = resp.interact_pointer_pos().is_some_and(|q| knopf.contains(q));
             if ueber_knopf {
                 kanal.geraete[i].umgangen = !kanal.geraete[i].umgangen;
-            } else {
-                geraete::fenster_oeffnen(u.engine, ui.ctx(), &kanal.geraete[i].id);
+            } else if !eigen || crate::eigen::INSERT_EINFACHKLICK_OEFFNET || resp.double_clicked() {
+                geraete::fenster_oeffnen_von(u.engine, ui.ctx(), &kanal.geraete[i]);
             }
         }
         let mut entfernen = false;
@@ -800,7 +811,7 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, kanal: &mut Kanal, u: 
                 ui.separator();
             }
             if ui.button("Fenster öffnen").clicked() {
-                geraete::fenster_oeffnen(u.engine, ui.ctx(), &kanal.geraete[i].id);
+                geraete::fenster_oeffnen_von(u.engine, ui.ctx(), &kanal.geraete[i]);
                 ui.close();
             }
             let mut umg = kanal.geraete[i].umgangen;
