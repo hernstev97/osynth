@@ -193,6 +193,11 @@ pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, positi
 }
 
 fn demo_ordner() -> PathBuf {
+    // Überschreibbar, damit mehrere Testläufe nebeneinander (eigene Worktrees) sich nicht
+    // denselben Ordner und dessen Sperre teilen.
+    if let Some(o) = std::env::var_os("OSYNTH_DEMO_ORDNER") {
+        return PathBuf::from(o);
+    }
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("osynth-demo")
 }
 
