@@ -1,7 +1,7 @@
 //! Deutsche Zahlen- und Zeitformate für die Klartext-Ausgabe.
 
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate};
-use osynth_modell::Taktart;
+use osynth_modell::{Taktart, Takte};
 
 const MINUS: char = '\u{2212}';
 
@@ -102,31 +102,27 @@ fn nahe_ganz(x: f64) -> bool {
 
 /// Position im Arrangement (Schläge ab Songanfang) als „Takt 5“ oder „Takt 5, Schlag 3“.
 /// Schläge zählen in Einheiten des Nenners (6/8: Achtel).
-pub fn takt(schlaege: f64, taktart: Taktart) -> String {
-    let spt = taktart.schlaege_pro_takt();
-    let einheit = 4.0 / taktart.nenner.max(1) as f64;
-    let mut t = (schlaege / spt + 1e-9).floor();
-    let mut rest = schlaege - t * spt;
-    if rest < 0.0 {
-        rest = 0.0;
-    }
-    let schlag = rest / einheit;
-    if schlag > taktart.zaehler as f64 - 1e-6 {
-        t += 1.0;
-        return format!("Takt {}", zahl_kurz(t + 1.0));
+///
+/// `takte` ist die feste Taktart oder die Zeitkarte des Projekts (`projekt.zeitkarte()`); mit
+/// der Zeitkarte stimmt die Taktnummer auch nach einem Taktartwechsel (OSY-23).
+pub fn takt(schlaege: f64, takte: impl Takte) -> String {
+    let t = takte.takt_bei(schlaege);
+    let schlag = (schlaege - t.anfang).max(0.0) / t.zaehlzeit();
+    if schlag > t.taktart.zaehler as f64 - 1e-6 {
+        return format!("Takt {}", t.nummer + 1);
     }
     if schlag.abs() < 1e-6 {
-        format!("Takt {}", zahl_kurz(t + 1.0))
+        format!("Takt {}", t.nummer)
     } else {
-        format!("Takt {}, Schlag {}", zahl_kurz(t + 1.0), zahl_kurz(schlag + 1.0))
+        format!("Takt {}, Schlag {}", t.nummer, zahl_kurz(schlag + 1.0))
     }
 }
 
 /// Zwei Positionen, z. B. „Takt 1 → 5“ (beide auf vollen Takten) oder
 /// „Takt 4, Schlag 3 → Takt 5“. `zwischen` ist „ → “ oder „ bis “.
-pub fn takte(alt: f64, neu: f64, taktart: Taktart, zwischen: &str) -> String {
-    let a = takt(alt, taktart);
-    let b = takt(neu, taktart);
+pub fn takte(alt: f64, neu: f64, taktart: impl Takte, zwischen: &str) -> String {
+    let a = takt(alt, &taktart);
+    let b = takt(neu, &taktart);
     if !a.contains(',') && !b.contains(',') {
         format!("{a}{zwischen}{}", b.trim_start_matches("Takt "))
     } else {

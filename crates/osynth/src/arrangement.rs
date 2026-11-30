@@ -538,7 +538,9 @@ impl Arrangement {
         }
         // globale Spur mit Tempo und Taktart (OSY-23, Logic: G)
         let tipp = format!("Tempo-Spur und Taktart über den Spuren ein- und ausblenden ({})", crate::tasten::text(Taste::GlobaleSpuren));
-        let seg = Segment::text("Tempo").an(self.tempospur.sichtbar).tipp(tipp);
+        // wie der Knopf „A Automation“ (Entscheidung 36): Kürzel und Name, an = Bernstein
+        let mut seg = Segment::text(format!("{}  Tempo", crate::tasten::text(Taste::GlobaleSpuren))).an(self.tempospur.sichtbar).tipp(tipp);
+        seg.an_flaeche = Some((theme::AMBER, theme::AMBER_TEXT));
         let (rs, _) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + 10.0, cy), GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
             self.tempospur.umschalten();

@@ -15,7 +15,7 @@ use std::fmt;
 
 use osynth_modell::{
     AudioClip, Ausgang, Clip, ClipInhalt, Eingang, Kanal, Marker, MidiClip, Note, Plugin, PluginFormat,
-    Projekt, Send, Spur, SpurArt, Taktart,
+    Projekt, Send, Spur, SpurArt,
 };
 
 use crate::text::{db, halbtoene, laengen, pan, takt, takte, vorzeichen, zahl, zahl_kurz};
@@ -175,8 +175,9 @@ impl Sammler<'_> {
     fn geloescht(&mut self, text: String) {
         self.push(Art::Geloescht, text);
     }
-    fn taktart(&self) -> Taktart {
-        self.neu_p.taktart
+    /// Takte des neuen Stands: Positionen stimmen auch nach Taktartwechseln (OSY-23)
+    fn karte(&self) -> osynth_modell::Zeitkarte {
+        self.neu_p.zeitkarte()
     }
 
     /// Name eines Busses (für Ausgänge und Sends); gelöschte Busse aus dem alten Stand.
@@ -208,7 +209,7 @@ impl Sammler<'_> {
     }
 
     fn loop_text(&self, start: f64, ende: f64) -> String {
-        takte(start, ende, self.taktart(), " bis ")
+        takte(start, ende, &self.karte(), " bis ")
     }
 
     // ---------------------------------------------------------------- Projekt
@@ -218,14 +219,21 @@ impl Sammler<'_> {
         if alt.titel != neu.titel {
             self.geaendert(format!("Projekttitel ‚{}‘ → ‚{}‘", alt.titel, neu.titel));
         }
+        // mit Tempo- oder Taktartwechseln im Song heißt der erste Wert „am Songanfang“ (OSY-23)
+        let wo = |wechsel: bool| if wechsel { " am Songanfang" } else { "" };
         if alt.tempo != neu.tempo {
-            self.geaendert(format!("Tempo {} → {}", zahl_kurz(alt.tempo), zahl_kurz(neu.tempo)));
+            let ort = wo(!alt.tempo_punkte.is_empty() || !neu.tempo_punkte.is_empty());
+            self.geaendert(format!("Tempo{ort} {} → {}", zahl_kurz(alt.tempo), zahl_kurz(neu.tempo)));
         }
         if alt.taktart != neu.taktart {
+            let ort = wo(!alt.taktwechsel.is_empty() || !neu.taktwechsel.is_empty());
             self.geaendert(format!(
-                "Taktart {}/{} → {}/{}",
+                "Taktart{ort} {}/{} → {}/{}",
                 alt.taktart.zaehler, alt.taktart.nenner, neu.taktart.zaehler, neu.taktart.nenner
             ));
+        }
+        for (art, text) in crate::tempo_text::vergleichen(alt, neu) {
+            self.push(art, text);
         }
         match (&alt.tonart, &neu.tonart) {
             (Some(a), Some(b)) if a != b => self.geaendert(format!("Tonart {a} → {b}")),
@@ -357,7 +365,7 @@ impl Sammler<'_> {
     fn marker(&mut self, alt: &[Marker], neu: &[Marker]) {
         for m in neu {
             match alt.iter().find(|x| x.id == m.id) {
-                None => self.neu(format!("Marker ‚{}‘ neu ({})", m.name, takt(m.position, self.taktart()))),
+                None => self.neu(format!("Marker ‚{}‘ neu ({})", m.name, takt(m.position, &self.karte()))),
                 Some(v) => {
                     if v.name != m.name {
                         self.geaendert(format!("Marker ‚{}‘ umbenannt in ‚{}‘", v.name, m.name));
@@ -366,7 +374,7 @@ impl Sammler<'_> {
                         self.geaendert(format!(
                             "Marker ‚{}‘ verschoben: {}",
                             m.name,
-                            takte(v.position, m.position, self.taktart(), " → ")
+                            takte(v.position, m.position, &self.karte(), " → ")
                         ));
                     }
                 }
@@ -647,7 +655,9 @@ impl Sammler<'_> {
 
     fn clip(&mut self, spur: &str, alt: &Clip, neu: &Clip) {
         let anfang = self.liste.len();
-        let tk = self.taktart();
+        let karte = self.karte();
+        // Längen in der Taktart an der Stelle des Clips
+        let tk = karte.taktart_bei(neu.position.max(0.0));
         let name = neu.name.as_str();
         if alt.name != neu.name {
             self.geaendert(format!("Clip ‚{}‘ auf ‚{spur}‘ umbenannt in ‚{name}‘", alt.name));
@@ -655,7 +665,7 @@ impl Sammler<'_> {
         if alt.position != neu.position {
             self.geaendert(format!(
                 "Clip ‚{name}‘ auf ‚{spur}‘ verschoben: {}",
-                takte(alt.position, neu.position, tk, " → ")
+                takte(alt.position, neu.position, &karte, " → ")
             ));
         }
         if alt.laenge != neu.laenge {

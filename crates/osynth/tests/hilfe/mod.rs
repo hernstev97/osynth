@@ -14,16 +14,23 @@ pub struct Probe {
 }
 
 pub fn app() -> Probe {
+    app_mit_schritt(None)
+}
+
+/// Wie [`app`], mit eigener Bildlänge in Sekunden. Die Vorgabe der Harness (0,25 s je Bild)
+/// ist länger als die Doppelklick-Zeit von egui; Tests mit Doppelklick nehmen 1/60 s.
+pub fn app_mit_schritt(dt: Option<f32>) -> Probe {
     let tmp = tempfile::tempdir().unwrap();
     let app = App::aufbauen(
         &egui::Context::default(),
         None,
         Start::Vorfuehrung { ordner: tmp.path().join("Projekt"), mitschnitt: tmp.path().join("ton.wav") },
     );
-    let mut h = Harness::builder()
-        .with_size(vec2(1920.0, 1080.0))
-        .with_context_setup(|ctx| theme::einrichten(ctx))
-        .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
+    let mut bau = Harness::builder().with_size(vec2(1920.0, 1080.0)).with_context_setup(|ctx| theme::einrichten(ctx));
+    if let Some(dt) = dt {
+        bau = bau.with_step_dt(dt);
+    }
+    let mut h = bau.build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
     for _ in 0..4 {
         h.step();
     }

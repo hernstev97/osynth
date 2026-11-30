@@ -489,9 +489,9 @@ impl Tempospur {
                 ui.set_width(236.0);
                 ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
                 malen::menue_titel(ui, &if takt <= 1 { "Taktart am Songanfang".to_string() } else { format!("Taktart ab Takt {takt}") });
-                let knopf = |ui: &mut egui::Ui, text: &str, an: bool, breite: f32| -> bool {
+                let knopf = |ui: &mut egui::Ui, text: &str, name: &str, an: bool, breite: f32| -> bool {
                     let (rr, rs) = ui.allocate_exact_size(vec2(breite, 26.0), Sense::click());
-                    rs.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+                    rs.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
                     if an || rs.hovered() {
                         ui.painter().rect_filled(rr, CornerRadius::same(3), if an { theme::CTL_HI } else { theme::CTL });
                     }
@@ -501,7 +501,8 @@ impl Tempospur {
                 for zeile in [[(2u8, 4u8), (3, 4), (4, 4), (5, 4)], [(6, 8), (7, 8), (9, 8), (12, 8)]] {
                     ui.horizontal(|ui| {
                         for (z, n) in zeile {
-                            if knopf(ui, &format!("{z}/{n}"), jetzt == (Taktart { zaehler: z, nenner: n }), 57.0) {
+                            let text = format!("{z}/{n}");
+                            if knopf(ui, &text, &text, jetzt == (Taktart { zaehler: z, nenner: n }), 57.0) {
                                 neu = Some(Taktart { zaehler: z, nenner: n });
                             }
                         }
@@ -513,13 +514,13 @@ impl Tempospur {
                     ui.horizontal(|ui| {
                         let (lr, _) = ui.allocate_exact_size(vec2(84.0, 26.0), Sense::hover());
                         ui.painter().text(pos2(lr.min.x + 8.0, lr.center().y), Align2::LEFT_CENTER, name, theme::schrift(12.0), theme::T_2);
-                        if knopf(ui, "−", false, 34.0) {
+                        if knopf(ui, "−", &format!("{name} −"), false, 34.0) {
                             neu = Some(crate::zeitfeld::taktart_schritt(jetzt, nenner, -1));
                         }
                         let (wr, _) = ui.allocate_exact_size(vec2(44.0, 26.0), Sense::hover());
                         let wert = if nenner { jetzt.nenner } else { jetzt.zaehler };
                         ui.painter().text(wr.center(), Align2::CENTER_CENTER, wert.to_string(), theme::schrift_medium(13.0), theme::T_HI);
-                        if knopf(ui, "+", false, 34.0) {
+                        if knopf(ui, "+", &format!("{name} +"), false, 34.0) {
                             neu = Some(crate::zeitfeld::taktart_schritt(jetzt, nenner, 1));
                         }
                     });
