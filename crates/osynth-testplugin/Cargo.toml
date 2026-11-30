@@ -11,5 +11,5 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 clack-plugin = "0.2"
-clack-extensions = { version = "0.2", features = ["clack-plugin", "audio-ports", "latency", "note-ports"] }
+clack-extensions = { version = "0.2", features = ["clack-plugin", "audio-ports", "latency", "note-ports", "params"] }
 clap-sys = "0.5"

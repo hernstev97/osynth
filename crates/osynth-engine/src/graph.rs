@@ -65,6 +65,9 @@ pub(crate) struct RtGeraet {
     /// Latenzausgleich vor dem Gerät: kommt eine Sidechain-Quelle später an als das eigene
     /// Signal, wird das eigene Signal hier um den Unterschied verzögert
     pub vor_verz: Option<Verzoegerung>,
+    /// Alter des Signals vor diesem Gerät in Samples (alles, was davor verzögert): An dieser
+    /// Stelle der Zeitachse liest die Automation die Parameter des Geräts (OSY-21)
+    pub auto_verz: usize,
 }
 
 /// Sidechain eines Geräts: Summe der Quellen, geht in den ersten Neben-Eingang des Plugins.
@@ -190,6 +193,10 @@ pub(crate) struct RtKanal {
     pub abgriff_nach_fader: Option<usize>,
     /// Eingebautes Drum-Kit der Spur (OSY-26): spielt die Noten der Spur vor der Geräte-Kette
     pub kit: Option<Box<crate::drumkit::RtKit>>,
+    /// Automation des Kanals (OSY-21, `automation.rs`); `None` = keine wirksame Kurve
+    pub auto: Option<Box<crate::automation::AutoKanal>>,
+    /// Alter des Signals am Fader in Samples (Latenz der Kette und der Zuflüsse)
+    pub auto_verz: usize,
 }
 
 pub(crate) struct Graph {
@@ -330,6 +337,8 @@ pub(crate) struct Layout {
     pub geraete: Vec<Vec<(String, String)>>,
     pub index: HashMap<String, usize>,
     pub plugin_ort: HashMap<String, (usize, usize)>,
+    /// je Kanal: IDs der Sends in der Reihenfolge von `RtKanal::sends` (für die Automation)
+    pub sends: Vec<Vec<String>>,
 }
 
 pub(crate) const MASTER_ID: &str = "master";
@@ -542,7 +551,14 @@ pub(crate) fn send_schluessel(kanal: &str, send: &str) -> String {
 }
 
 impl Stummschaltung {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn neu(p: &Projekt) -> Stummschaltung {
+        Stummschaltung::neu_mit(p, &|_, k| k.stumm)
+    }
+
+    /// Wie [`Stummschaltung::neu`], die Stumm-Taste je Kanal kommt aus `stumm` (Kanal-ID, Kanal).
+    /// Die Automation (OSY-21) nimmt damit Kanäle heraus, deren Stumm eine Kurve bestimmt.
+    pub fn neu_mit(p: &Projekt, stumm: &dyn Fn(&str, &Kanal) -> bool) -> Stummschaltung {
         let alle: Vec<(&str, &Kanal, bool)> = p
             .spuren
             .iter()
@@ -554,9 +570,9 @@ impl Stummschaltung {
         let mut sends = HashMap::new();
         if solo.is_empty() {
             for (id, k, _) in &alle {
-                haupt.insert(id.to_string(), k.stumm);
+                haupt.insert(id.to_string(), stumm(id, k));
                 for s in &k.sends {
-                    sends.insert(send_schluessel(id, &s.id), k.stumm || s.aus);
+                    sends.insert(send_schluessel(id, &s.id), stumm(id, k) || s.aus);
                 }
             }
         } else {
@@ -602,14 +618,14 @@ impl Stummschaltung {
             }
             for (id, k, _) in &alle {
                 let selbst = hoerbar.contains(id);
-                haupt.insert(id.to_string(), k.stumm || !selbst);
+                haupt.insert(id.to_string(), stumm(id, k) || !selbst);
                 for s in &k.sends {
                     let aktiv = selbst || solo_busse.contains(s.ziel.as_str());
-                    sends.insert(send_schluessel(id, &s.id), k.stumm || s.aus || !aktiv);
+                    sends.insert(send_schluessel(id, &s.id), stumm(id, k) || s.aus || !aktiv);
                 }
             }
         }
-        haupt.insert(MASTER_ID.to_string(), p.master.stumm);
+        haupt.insert(MASTER_ID.to_string(), stumm(MASTER_ID, &p.master));
         for s in &p.master.sends {
             sends.insert(send_schluessel(MASTER_ID, &s.id), true);
         }
@@ -701,6 +717,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 umweg: (latenz > 0 && !g.instrument).then(|| Verzoegerung::neu(latenz)),
                 sc: None,
                 vor_verz: None,
+                auto_verz: 0,
             });
             layout.plugin_ort.insert(g.id.clone(), (i, gi));
             namen.push((g.id.clone(), g.name.clone()));
@@ -715,6 +732,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             }
         };
         let mut sends = Vec::new();
+        let mut send_ids = Vec::new();
         if e.art != KanalArt::Master {
             for (si, s) in e.kanal.sends.iter().enumerate() {
                 let Some(&z) = bus_pos.get(s.ziel.as_str()) else { continue };
@@ -727,8 +745,10 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                     .or_insert_with(|| Arc::new(SendSteuerung::neu()))
                     .clone();
                 sends.push(RtSend { ziel: z, steuer: st, vor_fader: s.vor_fader, glatt: 0.0, verz: None });
+                send_ids.push(s.id.clone());
             }
         }
+        layout.sends.push(send_ids);
         let clips = e.spur.map(|s| Box::new((u.clips)(s)));
         let kit = e.spur.and_then(|s| (u.kit)(s));
         kanaele.push(RtKanal {
@@ -750,6 +770,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             abgriff_vor_fader: None,
             abgriff_nach_fader: None,
             kit,
+            auto: None,
+            auto_verz: 0,
         });
         layout.kanal_ids.push(e.id.to_string());
         layout.kanal_namen.push(e.name.to_string());
@@ -875,8 +897,10 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                     }
                 }
             }
+            kanaele[i].geraete[gi].auto_verz = t;
             t += kanaele[i].geraete[gi].latenz;
         }
+        kanaele[i].auto_verz = t;
         let k = &kanaele[i];
         if fx_start >= k.geraete.len()
             && let Some(a) = k.abgriff_vor_fx

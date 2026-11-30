@@ -87,12 +87,10 @@ fn werkzeugmenues_waehlen_links_und_strg() {
     a.strg_werkzeug("Stumm");
     assert_eq!(a.app().arrangement().werkzeug_strg, Werkzeug::Stumm);
     assert_eq!(a.app().arrangement().werkzeug, Werkzeug::Schere, "das Linksklick-Werkzeug bleibt");
-    // gesperrte Einträge (Automation) wählen nichts
-    a.klick_auf("Linksklick-Werkzeug");
-    a.klick_auf("Automation-Kurve");
-    assert_eq!(a.app().arrangement().werkzeug, Werkzeug::Schere);
-    // Flex ist seit OSY-55 frei
-    a.klick_auf("Flex");
+    // die Automation-Werkzeuge sind seit OSY-21 frei, Flex seit OSY-55
+    a.werkzeug("Automation-Kurve");
+    assert_eq!(a.app().arrangement().werkzeug, Werkzeug::AutomationKurve);
+    a.werkzeug("Flex");
     assert_eq!(a.app().arrangement().werkzeug, Werkzeug::Flex);
     a.werkzeug("Schere");
     // Buchstabe im offenen Menü (Logic): G = Kleben, ohne dass ein Kürzel auslöst

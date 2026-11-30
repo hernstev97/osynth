@@ -267,6 +267,8 @@ pub(crate) enum ZuKern {
     VorhoerPegel(f32),
     /// Drum-Kit einer Spur (OSY-26): neue Definition (Klänge, Samples, Lautstärke, Pan, Tonhöhe)
     Kit { generation: u64, kanal: usize, kit: Box<crate::drumkit::KitDef> },
+    /// Automation eines Kanals (OSY-21): neue Liste, `None` = keine wirksame Kurve mehr
+    Automation { generation: u64, kanal: usize, liste: Option<Box<crate::automation::AutoKanal>> },
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.
@@ -275,6 +277,7 @@ pub(crate) enum Muell {
     Clips(#[allow(dead_code)] Box<crate::clips::ClipListe>),
     Vorhoeren(#[allow(dead_code)] Box<crate::vorhoeren::VorhoerPuffer>),
     Kit(#[allow(dead_code)] Box<crate::drumkit::KitDef>),
+    Automation(#[allow(dead_code)] Box<crate::automation::AutoKanal>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

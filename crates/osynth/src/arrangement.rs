@@ -20,6 +20,7 @@ use osynth_engine::{Befehl, Status};
 use osynth_modell::{Clip, ClipInhalt, Marker, Projekt, SampleVerweis, SpurArt, neue_id};
 use std::path::PathBuf;
 
+mod automation;
 pub mod marquee;
 pub mod werkzeuge;
 pub use werkzeuge::Werkzeug;
@@ -45,6 +46,8 @@ enum Ziehen {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Zeilen {
     oben: Vec<f32>,
+    /// Höhe der Unterspuren der Automation unter den Clips jeder Zeile (OSY-21); leer = keine
+    unter: Vec<f32>,
 }
 
 /// Kleinste Spurhöhe
@@ -56,7 +59,18 @@ impl Zeilen {
         for h in hoehen {
             oben.push(oben.last().unwrap() + h);
         }
-        Zeilen { oben }
+        Zeilen { oben, unter: Vec::new() }
+    }
+    /// Zeilen aus (Höhe der Spur, Höhe ihrer Unterspuren darunter). [`Zeilen::h`] bleibt die
+    /// Höhe der Spur selbst (Clips, Spurkopf), die Unterspuren liegen bis zur nächsten Zeile.
+    pub fn mit_unterspuren(hoehen: impl IntoIterator<Item = (f32, f32)>) -> Self {
+        let mut oben = vec![0.0];
+        let mut unter = Vec::new();
+        for (h, u) in hoehen {
+            oben.push(oben.last().unwrap() + h + u);
+            unter.push(u);
+        }
+        Zeilen { oben, unter }
     }
     pub fn anzahl(&self) -> usize {
         self.oben.len() - 1
@@ -65,7 +79,7 @@ impl Zeilen {
         self.oben[i.min(self.anzahl())]
     }
     pub fn h(&self, i: usize) -> f32 {
-        if i < self.anzahl() { self.oben[i + 1] - self.oben[i] } else { theme::SPUR_H }
+        if i < self.anzahl() { self.oben[i + 1] - self.oben[i] - self.unter.get(i).copied().unwrap_or(0.0) } else { theme::SPUR_H }
     }
     pub fn ende(&self) -> f32 {
         *self.oben.last().unwrap()
@@ -91,6 +105,8 @@ pub struct Arrangement {
     pub werkzeug_rechts: Option<Werkzeug>,
     /// Marquee, T-Menü, laufende Geste der neuen Werkzeuge (`werkzeuge.rs`)
     wz: werkzeuge::Zustand,
+    /// Unterspuren der Automation (OSY-21): Taste A, Auswahl der Punkte
+    auto: crate::automation::unterspuren::Unterspuren,
     /// Rasterwert und Einrasten an/aus (eigenes, getrennt von der Pianoroll)
     pub raster: RasterWahl,
     ziehen: Option<Ziehen>,
@@ -158,6 +174,7 @@ impl Default for Arrangement {
             werkzeug_strg: werkzeuge::STRG_STANDARD,
             werkzeug_rechts: None,
             wz: werkzeuge::Zustand::default(),
+            auto: Default::default(),
             raster: RasterWahl::default(),
             ziehen: None,
             angepasst: false,
@@ -253,7 +270,9 @@ impl Arrangement {
         }
         let grund = theme::SPUR_H * self.v_zoom;
         // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)
-        self.zeilen = Zeilen::neu(d.projekt.spuren.iter().map(|s| s.hoehe.map(|h| h * self.v_zoom).unwrap_or(grund).max(SPUR_H_MIN)));
+        // Unterspuren der Automation (OSY-21) stehen unter den Clips jeder Spur
+        let (auto, vz, gewaehlt) = (&self.auto, self.v_zoom, d.auswahl.spur.as_deref());
+        self.zeilen = Zeilen::mit_unterspuren(d.projekt.spuren.iter().map(|s| (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())))));
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
@@ -281,6 +300,7 @@ impl Arrangement {
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
+        self.automation_zeichnen(ui, spuren_r, d.projekt, d.status, d.auswahl.spur.as_deref());
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
         self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
         self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);
@@ -303,6 +323,10 @@ impl Arrangement {
     pub fn taste(&mut self, t: Taste, p: &mut Projekt, auswahl: &mut Auswahl, position: f64) {
         // Marquee-Bereich (OSY-54): Entf, Strg+X/C, Strg+T, Strg+R, Z wirken auf den Bereich
         if self.marquee_taste(t, p, auswahl) {
+            return;
+        }
+        // Unterspur der Automation mit Fokus (OSY-21): Entf und Strg+A wirken auf ihre Punkte
+        if self.auto.taste(t, p) {
             return;
         }
         match t {
@@ -521,6 +545,8 @@ impl Arrangement {
         x = t.max.x + 6.0 + 10.0;
         // zwei Werkzeugmenüs wie Logic (OSY-54): Linksklick und Strg+Klick
         x = self.werkzeug_knoepfe(ui, x, cy) + 10.0;
+        // Automation ein- und ausblenden (OSY-21, Entscheidung 36)
+        x = self.auto.knopf(ui, pos2(x, cy)).max.x + 10.0;
         let gr = malen::raster_knopf(ui, "arr-raster", pos2(x, cy), false, &mut self.raster);
         x = gr.max.x + 10.0;
         // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
@@ -1239,6 +1265,10 @@ impl Arrangement {
             }
         }
         if resp.drag_stopped() {
+            // Automation mit Clips bewegen (OSY-21, Logic-Vorgabe in `automation::mitnehmen`)
+            if let Some(Ziehen::Clips { urspruenge, bewegt: true, .. }) = &self.ziehen {
+                crate::automation::mitnehmen::clips_bewegt(p, urspruenge);
+            }
             self.ziehen = None;
         }
         let klick = if sekundaer { resp.secondary_clicked() } else { resp.clicked() };

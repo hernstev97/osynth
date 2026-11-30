@@ -263,7 +263,7 @@ pub(crate) struct MidiZustand {
 
 #[inline]
 pub(crate) fn midi_ev(offset: u32, status: u8, d1: u8, d2: u8) -> Ev {
-    Ev { offset, kind: 0, status, d1, d2, _pad: 0, param_id: 0, value: 0.0 }
+    Ev { offset, kind: 0, status, d1, d2, flags: 0, param_id: 0, value: 0.0 }
 }
 
 impl MidiZustand {

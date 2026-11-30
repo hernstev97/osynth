@@ -603,17 +603,29 @@ fn kanalzug(
     }
     y += 19.0 + 5.0;
 
-    // --- Pan
-    let mut v = widgets::pan_zu_regler(kanal.pan);
-    let pt = widgets::pan_text(kanal.pan);
+    // --- Automationsmodus (OSY-21): Busse und Master haben ihn nur hier
+    let auto_rect = zeile(y, 18.0);
+    crate::automation::modusfeld_kanal(ui, auto_rect, id.with("automation"), &mut kanal.automation);
+    y += 18.0 + 5.0;
+
+    // --- Pan (zeigt bei Read den Wert der Kurve, meldet Bewegungen der Automation)
+    use crate::automation::regler;
+    use osynth_modell::AutomationsZiel;
+    let kid = k.pegel_id().to_string();
+    let pan_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Pan, kanal.pan);
+    let mut pan = pan_gezeigt;
+    let mut v = widgets::pan_zu_regler(pan);
+    let pt = widgets::pan_text(pan);
     let tb = widgets::textbreite(ui, &pt, theme::schrift(11.0));
     let gruppe_b = 28.0 + 6.0 + tb;
     let gx = (rect.center().x - gruppe_b / 2.0).round();
     let knopf_m = pos2(gx + 14.0, y + 14.0);
     let pan_flaeche = Rect::from_x_y_ranges(l..=rr, y..=y + 28.0);
-    if widgets::regler(ui, pan_flaeche, knopf_m, id.with("pan"), &mut v, 0.5, &ReglerStil::mixer(true)).changed() {
-        kanal.pan = widgets::regler_zu_pan(v);
+    let pan_resp = widgets::regler(ui, pan_flaeche, knopf_m, id.with("pan"), &mut v, 0.5, &ReglerStil::mixer(true));
+    if pan_resp.changed() {
+        pan = widgets::regler_zu_pan(v);
     }
+    regler::bedient(ui.ctx(), &pan_resp, &kid, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
     p.text(pos2(gx + 34.0, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(11.0), theme::T_2);
     y += 28.0 + 5.0;
 
@@ -624,7 +636,9 @@ fn kanalzug(
     let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, 18.0));
     p.rect_filled(wert_r, 3.0, theme::WELL);
     p.rect_filled(spitze_r, 3.0, theme::WELL);
-    p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(kanal.lautstaerke_db), theme::schrift(11.0), theme::T);
+    let db_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
+    let mut db = db_gezeigt;
+    p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(11.0), theme::T);
     let max = pegel.max_db as f64;
     let spitze_farbe = if max > 0.0 { theme::RED } else { theme::T_3 };
     p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(11.0), spitze_farbe);
@@ -639,8 +653,9 @@ fn kanalzug(
     let fz_unten = rect.bottom() - name_h - 5.0 - ms_h - 5.0;
     if fz_unten > y + 40.0 {
         let fz = Rect::from_x_y_ranges(l..=rr, y..=fz_unten);
-        let fr = widgets::fader_zone(ui, fz, id.with("fader"), &mut kanal.lautstaerke_db, ausgewaehlt, &pegel);
-        let (db, titel) = (kanal.lautstaerke_db, format!("Fader {name}"));
+        let fr = widgets::fader_zone(ui, fz, id.with("fader"), &mut db, ausgewaehlt, &pegel);
+        regler::bedient(ui.ctx(), &fr, &kid, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut kanal.lautstaerke_db);
+        let titel = format!("Fader {name}");
         fr.widget_info(|| egui::WidgetInfo::slider(true, db, titel.clone()));
     }
 
@@ -649,8 +664,10 @@ fn kanalzug(
     let n_knoepfe = if mithoeren.is_some() { 3.0 } else { 2.0 };
     let kb = (breite - 3.0 * (n_knoepfe - 1.0)) / n_knoepfe;
     let kr = |i: f32| Rect::from_min_size(pos2(l + i * (kb + 3.0), ms_y), vec2(kb, ms_h));
-    if widgets::schalter(ui, kr(0.0), id.with("m"), Schalter::Stumm, kanal.stumm).clicked() {
-        kanal.stumm = !kanal.stumm;
+    let stumm = regler::zeigen_stumm(ui.ctx(), &kid, kanal.stumm);
+    if widgets::schalter(ui, kr(0.0), id.with("m"), Schalter::Stumm, stumm).clicked() {
+        kanal.stumm = !stumm;
+        regler::stumm_geklickt(ui.ctx(), &kid, !stumm);
     }
     if widgets::schalter(ui, kr(1.0), id.with("s"), Schalter::Solo, kanal.solo).clicked() {
         kanal.solo = !kanal.solo;
@@ -859,15 +876,21 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
         }
     }
     let alt_db = idx.map(|i| kanal.sends[i].pegel_db).unwrap_or(widgets::STILLE_DB);
-    let mut v = widgets::db_zu_weg(alt_db) as f64;
+    // Automation (OSY-21): bei Read den Kurvenwert zeigen, Bewegungen melden
+    let send_ziel = idx.map(|i| osynth_modell::AutomationsZiel::Send { send: kanal.sends[i].id.clone() });
+    let gezeigt_db = send_ziel.as_ref().map(|z| crate::automation::regler::zeigen(ui.ctx(), k.pegel_id(), z, alt_db)).unwrap_or(alt_db);
+    let mut v = widgets::db_zu_weg(gezeigt_db) as f64;
     // Doppelklick/Strg-Klick: zurück auf −∞ (wie Ableton)
     let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, 0.0, &stil);
+    let mut neu_db = gezeigt_db;
     if resp.changed() {
-        let db = widgets::db_runden(widgets::weg_zu_db(v as f32));
-        match idx {
-            Some(i) => kanal.sends[i].pegel_db = db,
-            None => kanal.sends.push(neuer_send(ret_id.to_string(), db)),
+        neu_db = widgets::db_runden(widgets::weg_zu_db(v as f32));
+        if idx.is_none() {
+            kanal.sends.push(neuer_send(ret_id.to_string(), neu_db));
         }
+    }
+    if let (Some(i), Some(z)) = (idx, send_ziel.as_ref()) {
+        crate::automation::regler::bedient(ui.ctx(), &resp, k.pegel_id(), z, gezeigt_db, neu_db, &mut kanal.sends[i].pegel_db);
     }
     let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
     let jetzt = idx.map(|i| &kanal.sends[i]);

@@ -715,21 +715,27 @@ fn kanal_kurz(
     // Fader mit Pegeln (F: .vf), unten der dB-Wert
     let wert_r = Rect::from_min_size(pos2(innen.left(), innen.bottom() - 23.0), vec2(innen.width(), 23.0));
     p.rect_filled(wert_r, 3.0, theme::CTL);
-    p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_text(kanal.lautstaerke_db), theme::schrift(11.5), theme::T);
+    // Automation (OSY-21): bei Read den Kurvenwert zeigen, Bewegungen melden
+    let auto_ziel = osynth_modell::AutomationsZiel::Lautstaerke;
+    let db_gezeigt = crate::automation::regler::zeigen(ui.ctx(), k.pegel_id(), &auto_ziel, kanal.lautstaerke_db);
+    let mut db = db_gezeigt;
+    let wert_text_pos = wert_r.center();
     let vf = Rect::from_x_y_ranges(innen.x_range(), (y + 6.0)..=(wert_r.top() - 6.0 - 6.0));
     if vf.height() > 30.0 {
         let gesamt_b = 3.0 + 7.0 + 5.0 + 7.0 + 5.0;
         let x0 = (vf.center().x - gesamt_b / 2.0).round();
         let bahn = Rect::from_x_y_ranges(x0..=x0 + 3.0, vf.y_range());
         let mut resp = ui.interact(Rect::from_center_size(bahn.center(), vec2(28.0, vf.height() + 12.0)), id.with("fader"), Sense::click_and_drag());
-        widgets::fader_bedienen(ui, &mut resp, vf.height(), &mut kanal.lautstaerke_db);
+        widgets::fader_bedienen(ui, &mut resp, vf.height(), &mut db);
+        crate::automation::regler::bedient(ui.ctx(), &resp, k.pegel_id(), &auto_ziel, db_gezeigt, db, &mut kanal.lautstaerke_db);
         p.rect_filled(bahn, 0.0, theme::WELL);
         let pegel = widgets::pegel_lesen(ui.ctx(), status, k.pegel_id());
         widgets::pegel_senkrecht(&p, Rect::from_x_y_ranges(x0 + 10.0..=x0 + 15.0, vf.y_range()), pegel.anteil[0], pegel.halt[0]);
         widgets::pegel_senkrecht(&p, Rect::from_x_y_ranges(x0 + 22.0..=x0 + 27.0, vf.y_range()), pegel.anteil[1], pegel.halt[1]);
-        let fy = vf.bottom() - vf.height() * widgets::db_zu_weg(kanal.lautstaerke_db);
+        let fy = vf.bottom() - vf.height() * widgets::db_zu_weg(db);
         widgets::fader_kappe(&p, bahn.center().x, fy, &FaderStil::kette(), theme::KNOB_POINTER);
     }
+    p.text(wert_text_pos, Align2::CENTER_CENTER, widgets::db_text(db), theme::schrift(11.5), theme::T);
     eingang_resp
 }
 
@@ -929,7 +935,11 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             let flaeche = Rect::from_center_size(knopf_m, vec2(84.0, 48.0));
             // Doppelklick/Strg-Klick: Standardwert des Plugins (unbekannt: keine Änderung)
             let standard = info.map(|q| q.standard).unwrap_or(v);
+            // Automation (OSY-21): bei Read den Kurvenwert zeigen, Bewegungen melden
+            let gezeigt = crate::automation::regler::zeigen_parameter(ui.ctx(), &pl.id, pid, v);
+            v = gezeigt;
             let resp = widgets::regler(ui, flaeche, knopf_m, mid, &mut v, standard, &stil);
+            crate::automation::regler::parameter_bedient(ui.ctx(), &resp, &pl.id, pid, gezeigt, v);
             let geaendert = resp.changed();
             if geaendert {
                 match modell {

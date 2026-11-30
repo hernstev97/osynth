@@ -100,6 +100,8 @@ pub(crate) struct Kern {
     n_stuecke: usize,
     /// Stop oder Sprung während der Wiedergabe: die Drum-Kits blenden in diesem Block aus (OSY-26)
     kit_stopp: bool,
+    /// welche Stelle der Zeitachse wann aus den Quellen kam (Automation mit Latenzausgleich, OSY-21)
+    auto_zeit: crate::automation::Zeitspur,
 }
 
 fn ausgang_ziel(o: &KernOptionen) -> f32 {
@@ -194,6 +196,7 @@ impl Kern {
             stuecke: [(0, 0, 0); MAX_STUECKE],
             n_stuecke: 0,
             kit_stopp: false,
+            auto_zeit: crate::automation::Zeitspur::neu(),
         }
     }
 
@@ -241,6 +244,7 @@ impl Kern {
             }
         }
         self.quellen(&mut g, n, eingang);
+        self.auto_zeit.block(n, &self.stuecke[..self.n_stuecke], self.pos);
         // getauschte Clip-Listen über diesen Block überblenden (kein Knacken), alte freigeben
         let ohne_rampe = g.ohne_rampe;
         for k in g.kanaele[..g.n_spuren].iter_mut() {
@@ -283,7 +287,8 @@ impl Kern {
                 self.kanal_pruefen(&mut g, i, n);
                 let a = g.kanaele[i].abgriff_vor_fader;
                 abgriff_fuellen(&mut g, i, n, a);
-                mischen(&mut g, i, n);
+                // mit Automation (OSY-21) in Stücken, sonst wie bisher in einem
+                crate::automation::kanal_mischen(&mut g, i, n, &self.auto_zeit, &self.zeit);
             }
         }
         self.ausgang(&mut g, n, aus_l, aus_r);
@@ -376,6 +381,15 @@ impl Kern {
                             }
                         }
                         None => melden(&mut self.aus, VonKern::Muell(Muell::Kit(kit))),
+                    }
+                }
+                ZuKern::Automation { generation, kanal, liste } => {
+                    let alt = match self.graph.as_deref_mut() {
+                        Some(g) if g.generation == generation && kanal < g.kanaele.len() => std::mem::replace(&mut g.kanaele[kanal].auto, liste),
+                        _ => liste,
+                    };
+                    if let Some(a) = alt {
+                        melden(&mut self.aus, VonKern::Muell(Muell::Automation(a)));
                     }
                 }
                 ZuKern::Kopfhoerer { an, deckel } => {
@@ -821,6 +835,10 @@ impl Kern {
                         let _ = schieben(ev, *e);
                     }
                 }
+                // Automation (OSY-21): Parameter dieses Geräts, zeitgenau im Block
+                if let Some(a) = k.auto.as_deref_mut() {
+                    a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
+                }
                 d.anfrage = match d.sc.as_ref() {
                     Some(sc) => pl.anstossen_neben([&k.buf[0][..n], &k.buf[1][..n]], &[[&sc.buf[0][..n], &sc.buf[1][..n]]], ev, tr, n),
                     None => pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], ev, tr, n),
@@ -828,6 +846,8 @@ impl Kern {
                 if d.anfrage.is_some() {
                     d.parameter.clear();
                     d.gesendet = t;
+                } else if let Some(a) = k.auto.as_deref_mut() {
+                    a.parameter_verworfen(stufe);
                 }
                 // Umweg immer mitführen (das Plugin hat den Eingang schon kopiert): fehlt das Plugin in
                 // diesem Block, steht im Puffer das um seine Latenz verzögerte trockene Signal
@@ -997,43 +1017,49 @@ fn abgriff_fuellen(g: &mut Graph, i: usize, n: usize, a: Option<usize>) {
     z[1][..n].copy_from_slice(&k.buf[1][..n]);
 }
 
-/// Fader, Pan, Sends und Hauptausgang eines Kanals; schreibt in Busse/Master mit größerem Index.
-fn mischen(g: &mut Graph, i: usize, n: usize) {
+/// Fader, Pan, Sends und Hauptausgang eines Kanals für die Samples `a..b` des Blocks; schreibt in
+/// Busse/Master mit größerem Index. `schlag`: Stelle, an der die Automation des Kanals gelesen
+/// wird (`automation::kanal_mischen`); `None` = ohne Automation, dann ist `a..b` der ganze Block.
+pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Option<f64>) {
     let ohne_rampe = g.ohne_rampe;
     let Graph { kanaele, tmp, abgriffe, .. } = g;
     let (links, rechts) = kanaele.split_at_mut(i + 1);
     let k = &mut links[i];
     if k.defekt {
-        k.buf[0][..n].fill(0.0);
-        k.buf[1][..n].fill(0.0);
+        k.buf[0][a..b].fill(0.0);
+        k.buf[1][a..b].fill(0.0);
         k.glatt = [0.0; 2];
         // Verzögerungen mit Stille füllen, damit nach dem Zurücksetzen nichts Altes nachkommt
         if let Some(v) = k.aus_verz.as_mut() {
             let [l, r] = &mut k.buf;
-            v.durch(&mut l[..n], &mut r[..n]);
-            l[..n].fill(0.0);
-            r[..n].fill(0.0);
+            v.durch(&mut l[a..b], &mut r[a..b]);
+            l[a..b].fill(0.0);
+            r[a..b].fill(0.0);
         }
         for s in k.sends.iter_mut() {
             s.glatt = 0.0;
             if let Some(v) = s.verz.as_mut() {
                 let [l, r] = tmp;
-                l[..n].fill(0.0);
-                r[..n].fill(0.0);
-                v.durch(&mut l[..n], &mut r[..n]);
+                l[a..b].fill(0.0);
+                r[a..b].fill(0.0);
+                v.durch(&mut l[a..b], &mut r[a..b]);
             }
         }
         return;
     }
     let st = &k.steuer;
-    let fader = st.faktor.lesen();
-    let (pl, pr) = pan_faktoren(st.pan.lesen(), st.mono.load(Ordering::Relaxed));
-    let stumm = st.stumm_haupt.load(Ordering::Relaxed);
-    for s in k.sends.iter_mut() {
-        let ziel = if s.steuer.stumm.load(Ordering::Relaxed) {
+    // Automation (OSY-21): Kurvenwert statt des festen Werts, wo eine Kurve wirkt
+    let auto = schlag.and_then(|s| k.auto.as_deref().map(|x| (x, s)));
+    let fader = auto.and_then(|(x, s)| x.fader(s)).unwrap_or_else(|| st.faktor.lesen());
+    let pan = auto.and_then(|(x, s)| x.pan(s)).unwrap_or_else(|| st.pan.lesen());
+    let auto_stumm = auto.is_some_and(|(x, s)| x.stumm(s));
+    let (pl, pr) = pan_faktoren(pan, st.mono.load(Ordering::Relaxed));
+    let stumm = st.stumm_haupt.load(Ordering::Relaxed) || auto_stumm;
+    for (si, s) in k.sends.iter_mut().enumerate() {
+        let ziel = if s.steuer.stumm.load(Ordering::Relaxed) || auto_stumm {
             0.0
         } else {
-            s.steuer.faktor.lesen() * if s.vor_fader { 1.0 } else { fader }
+            auto.and_then(|(x, t)| x.send(si, t)).unwrap_or_else(|| s.steuer.faktor.lesen()) * if s.vor_fader { 1.0 } else { fader }
         };
         if ohne_rampe {
             s.glatt = ziel;
@@ -1042,20 +1068,20 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
         if let Some(v) = s.verz.as_mut() {
             // Latenzausgleich: Send-Anteil verzögert in den Bus
             let [tl, tr] = tmp;
-            tl[..n].fill(0.0);
-            tr[..n].fill(0.0);
-            rampe_addieren(&k.buf[0][..n], &mut tl[..n], s.glatt, ziel);
-            rampe_addieren(&k.buf[1][..n], &mut tr[..n], s.glatt, ziel);
-            v.durch(&mut tl[..n], &mut tr[..n]);
+            tl[a..b].fill(0.0);
+            tr[a..b].fill(0.0);
+            rampe_addieren(&k.buf[0][a..b], &mut tl[a..b], s.glatt, ziel);
+            rampe_addieren(&k.buf[1][a..b], &mut tr[a..b], s.glatt, ziel);
+            v.durch(&mut tl[a..b], &mut tr[a..b]);
             for c in 0..2 {
-                let t = if c == 0 { &tl[..n] } else { &tr[..n] };
-                for (a, b) in z.buf[c][..n].iter_mut().zip(t) {
+                let t = if c == 0 { &tl[a..b] } else { &tr[a..b] };
+                for (a, b) in z.buf[c][a..b].iter_mut().zip(t) {
                     *a += *b;
                 }
             }
         } else {
-            rampe_addieren(&k.buf[0][..n], &mut z.buf[0][..n], s.glatt, ziel);
-            rampe_addieren(&k.buf[1][..n], &mut z.buf[1][..n], s.glatt, ziel);
+            rampe_addieren(&k.buf[0][a..b], &mut z.buf[0][a..b], s.glatt, ziel);
+            rampe_addieren(&k.buf[1][a..b], &mut z.buf[1][a..b], s.glatt, ziel);
         }
         s.glatt = ziel;
     }
@@ -1063,24 +1089,24 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
     if ohne_rampe {
         k.glatt = ziel;
     }
-    rampe_anwenden(&mut k.buf[0][..n], k.glatt[0], ziel[0]);
-    rampe_anwenden(&mut k.buf[1][..n], k.glatt[1], ziel[1]);
+    rampe_anwenden(&mut k.buf[0][a..b], k.glatt[0], ziel[0]);
+    rampe_anwenden(&mut k.buf[1][a..b], k.glatt[1], ziel[1]);
     k.glatt = ziel;
-    k.steuer.messen(&k.buf[0][..n], &k.buf[1][..n]);
+    k.steuer.messen(&k.buf[0][a..b], &k.buf[1][a..b]);
     // Sidechain-Abgriff „nach dem Fader“ (hinter Fader, Pan und Stumm, vor dem Latenzausgleich)
     if let Some(a) = k.abgriff_nach_fader {
         let z = &mut abgriffe[a].buf;
-        z[0][..n].copy_from_slice(&k.buf[0][..n]);
-        z[1][..n].copy_from_slice(&k.buf[1][..n]);
+        z[0][a..b].copy_from_slice(&k.buf[0][a..b]);
+        z[1][a..b].copy_from_slice(&k.buf[1][a..b]);
     }
     if let Some(v) = k.aus_verz.as_mut() {
         let [l, r] = &mut k.buf;
-        v.durch(&mut l[..n], &mut r[..n]);
+        v.durch(&mut l[a..b], &mut r[a..b]);
     }
     if let Some(z) = k.ziel {
         let z = &mut rechts[z - i - 1];
         for c in 0..2 {
-            for (a, b) in z.buf[c][..n].iter_mut().zip(&k.buf[c][..n]) {
+            for (a, b) in z.buf[c][a..b].iter_mut().zip(&k.buf[c][a..b]) {
                 *a += *b;
             }
         }

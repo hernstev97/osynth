@@ -50,17 +50,28 @@ pub struct NebenBus {
     pub _pad: u32,
 }
 
-/// Ein Ereignis für das Plugin: MIDI (status/d1/d2) oder Parameteränderung.
+/// `Ev::kind`: MIDI (status/d1/d2)
+pub const EV_MIDI: u32 = 0;
+/// `Ev::kind`: Parameter (param_id, value normiert 0…1)
+pub const EV_PARAM: u32 = 1;
+/// `Ev::flags`: Das Ereignis kommt aus einer Automationskurve (OSY-21), nicht von einem Regler.
+/// Der Plugin-Prozess zählt es dann nicht als „Zustand geändert“ (`Header::param_seq`), sonst
+/// würde die Aufsicht bei laufender Automation ständig den Zustand des Plugins sichern.
+pub const EV_FLAG_AUTOMATION: u8 = 1;
+
+/// Ein Ereignis für das Plugin: MIDI (status/d1/d2) oder Parameteränderung, mit Sample-Versatz
+/// im Block (`offset`).
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Ev {
     pub offset: u32,
-    /// 0 = MIDI, 1 = Parameter (id, value)
+    /// [`EV_MIDI`] oder [`EV_PARAM`]
     pub kind: u32,
     pub status: u8,
     pub d1: u8,
     pub d2: u8,
-    pub _pad: u8,
+    /// Bits `EV_FLAG_*` (früher ungenutztes Füllbyte, das Layout ist unverändert)
+    pub flags: u8,
     pub param_id: u32,
     pub value: f64,
 }

@@ -20,6 +20,8 @@ use osynth_modell::{
 
 use crate::text::{db, halbtoene, laengen, pan, takt, takte, vorzeichen, zahl, zahl_kurz};
 
+mod automation;
+
 /// Wozu eine Änderung gehört.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bereich {
@@ -486,6 +488,7 @@ impl Sammler<'_> {
         }
         self.sends(ort, &alt.sends, &neu.sends);
         self.geraete(ort, &alt.geraete, &neu.geraete);
+        self.automation(ort, alt, neu);
         // beim Master zählt der Ausgang nicht (geht immer auf den Ausgang)
         let anders = if mit_ausgang { alt != neu } else { Kanal { ausgang: neu.ausgang.clone(), ..alt.clone() } != *neu };
         if anders && self.liste.len() == anfang {
