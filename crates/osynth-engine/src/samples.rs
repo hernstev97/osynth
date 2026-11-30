@@ -1,7 +1,7 @@
 //! Samples: dekodieren, auf die Engine-Rate umrechnen, dehnen/verschieben, zwischenspeichern.
 //!
 //! Alles hier läuft in Hintergrund-Threads ([`Werkstatt`]). Ergebnis ist ein
-//! [`Gerendert`] je (Inhalt, Zeitfaktor, Halbtöne, Modus, Rate). Bis es fertig ist, spielt
+//! [`Gerendert`] je (Inhalt, Zeitfaktor, Halbtöne, Modus, Rate, Flex-Marker). Bis es fertig ist, spielt
 //! der Clip still; danach tauscht die Steuerung die Clip-Liste der Spur atomar aus.
 use crate::clips::Gerendert;
 use osynth_modell::{Inhalt, StretchModus};
@@ -218,16 +218,24 @@ pub(crate) struct RenderSchluessel {
     pub zeitfaktor: i64,
     /// Halbtöne × 10⁶
     pub halbtoene: i64,
-    /// 0 = Rhythmisch, 1 = Tonal; bei Faktor 1 und 0 Halbtönen immer 0 (keine Dehnung)
+    /// 0 = Rhythmisch, 1 = Tonal; bei Faktor 1, 0 Halbtönen und ohne Flex immer 0 (keine Dehnung)
     pub modus: u8,
     pub rate: u32,
+    /// Flex Time (OSY-55): wirksame Marker als (Original, Ziel) in Mikrosekunden; leer = kein Flex
+    pub flex: Vec<(i64, i64)>,
 }
 
 impl RenderSchluessel {
     pub fn neu(a: &osynth_modell::AudioClip, tempo: f64, rate: u32) -> Self {
         let zf = (a.zeitfaktor(tempo) * 1e9).round() as i64;
         let ht = if a.halbtoene.is_finite() { (a.halbtoene * 1e6).round() as i64 } else { 0 };
-        let modus = if zf == 1_000_000_000 && ht == 0 {
+        let abb = a.flex_abbildung();
+        let flex: Vec<(i64, i64)> = if abb.wirksam() {
+            abb.punkte.iter().map(|p| ((p.quelle_s * 1e6).round() as i64, (p.ziel_s * 1e6).round() as i64)).collect()
+        } else {
+            Vec::new()
+        };
+        let modus = if zf == 1_000_000_000 && ht == 0 && flex.is_empty() {
             0
         } else {
             match a.modus {
@@ -235,7 +243,17 @@ impl RenderSchluessel {
                 StretchModus::Tonal => 1,
             }
         };
-        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate }
+        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate, flex }
+    }
+
+    /// Die Flex-Abbildung aus dem Schlüssel (dieselbe, mit der gerendert wird).
+    fn flex_abbildung(&self) -> osynth_modell::FlexAbbildung {
+        let marker: Vec<osynth_modell::FlexMarker> = self
+            .flex
+            .iter()
+            .map(|&(q, z)| osynth_modell::FlexMarker { quelle_s: q as f64 / 1e6, ziel_s: z as f64 / 1e6 })
+            .collect();
+        osynth_modell::FlexAbbildung::aus_markern(&marker)
     }
 
     fn zeitfaktor(&self) -> f64 {
@@ -253,7 +271,7 @@ impl RenderSchluessel {
     }
 
     fn gedehnt(&self) -> bool {
-        self.zeitfaktor != 1_000_000_000 || self.halbtoene != 0
+        self.zeitfaktor != 1_000_000_000 || self.halbtoene != 0 || !self.flex.is_empty()
     }
 }
 
@@ -372,27 +390,30 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
     }
     let eingang = [basis.l.clone(), basis.r.clone()];
     let abbrechen = a.abbrechen.clone();
+    let flex = k.flex_abbildung();
     #[cfg(feature = "stretch")]
-    let aus = osynth_stretch::rendern(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &move || {
+    let aus = osynth_stretch::rendern_flex(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &flex, &move || {
         abbrechen.load(Ordering::Relaxed)
     })?;
     #[cfg(not(feature = "stretch"))]
-    let aus = ohne_stretch(&eingang, k.zeitfaktor(), &abbrechen)?;
+    let aus = ohne_stretch(&eingang, k.rate, k.zeitfaktor(), &flex, &abbrechen)?;
     let [l, r] = aus;
     Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono, zeitfaktor: k.zeitfaktor() })))
 }
 
-/// Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung (Tempo und Tonhöhe gekoppelt).
+/// Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung (Tempo und Tonhöhe gekoppelt),
+/// mit Flex stückweise nach der Abbildung.
 #[cfg(not(feature = "stretch"))]
-fn ohne_stretch(e: &[Vec<f32>; 2], zf: f64, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
-    let n = (e[0].len() as f64 * zf).round() as usize;
+fn ohne_stretch(e: &[Vec<f32>; 2], rate: u32, zf: f64, flex: &osynth_modell::FlexAbbildung, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
+    let sr = rate.max(1) as f64;
+    let n = (flex.ziel(e[0].len() as f64 / sr) * sr * zf).round() as usize;
     let mut aus = [vec![0f32; n], vec![0f32; n]];
     for (k, a) in aus.iter_mut().enumerate() {
         for (i, s) in a.iter_mut().enumerate() {
             if i % 65536 == 0 && abbrechen.load(Ordering::Relaxed) {
                 return None;
             }
-            let x = i as f64 / zf;
+            let x = flex.quelle(i as f64 / zf / sr) * sr;
             let j = x.floor() as usize;
             let f = (x - j as f64) as f32;
             let p = e[k].get(j).copied().unwrap_or(0.0);
