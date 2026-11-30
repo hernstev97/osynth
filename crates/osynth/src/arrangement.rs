@@ -222,7 +222,7 @@ impl Arrangement {
         self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
-        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl);
+        self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
 
@@ -618,7 +618,7 @@ impl Arrangement {
     // Spurköpfe
     // ---------------------------------------------------------------------------------
 
-    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl) {
+    fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
         let pa = ui.painter().with_clip_rect(r);
         pa.rect_filled(r, 0.0, theme::PANEL);
         let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
@@ -668,6 +668,15 @@ impl Arrangement {
                 malen::menue_titel(ui, "Spur");
                 if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
                     spur.hoehe = None;
+                    ui.close();
+                }
+                // OSY-9: wie Logic „Neue Spur mit gleichen Einstellungen“ (Strg+D), auf Wunsch mit Clips
+                if malen::menue_eintrag(ui, "Spur duplizieren", &crate::tasten::text(Taste::SpurDuplizieren), true).clicked() {
+                    aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: false });
+                    ui.close();
+                }
+                if malen::menue_eintrag(ui, "Spur mit Clips duplizieren", "", true).clicked() {
+                    aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: true });
                     ui.close();
                 }
                 malen::menue_trenner(ui);
