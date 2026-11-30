@@ -24,8 +24,9 @@ pub const LINEAL_H: f32 = 26.0;
 /// Grenzen der Zeilenhöhe (senkrechter Zoom)
 pub const ZEILE_MIN: f32 = 6.0;
 pub const ZEILE_MAX: f32 = 28.0;
-/// Anschlag-Spur (OSY-13, Stevens Entscheidung D): Standardhöhe, Grenzen, Trenner
-pub const ANSCHLAG_H: f32 = 100.0;
+/// Anschlag-Spur (OSY-13, Stevens Entscheidung D): höchste Standardhöhe (sonst ein Fünftel
+/// des Editors wie im Entwurf), Grenzen, Trenner
+pub const ANSCHLAG_H: f32 = 120.0;
 pub const ANSCHLAG_MIN: f32 = 48.0;
 pub const TRENNER_H: f32 = 6.0;
 
@@ -164,7 +165,8 @@ pub struct Pianoroll {
     pub folgen: bool,
     /// Anschlag-Spur unter den Noten sichtbar (Knopf „Anschlag“, Standard an)
     pub anschlag_an: bool,
-    /// Höhe der Anschlag-Spur (am Trenner ziehbar)
+    /// Höhe der Anschlag-Spur (am Trenner ziehbar); 0 = beim ersten Zeichnen aus der
+    /// Editorhöhe bestimmen
     pub anschlag_h: f32,
     /// Anschlag-Spur im letzten Bild
     anschlag_spur: Option<anschlagspur::Spur>,
@@ -192,7 +194,7 @@ impl Default for Pianoroll {
             quant: QuantWerte::default(),
             folgen: true,
             anschlag_an: true,
-            anschlag_h: ANSCHLAG_H,
+            anschlag_h: 0.0,
             anschlag_spur: None,
             ziehen: None,
             letzte_laenge: 0.25,
@@ -548,6 +550,9 @@ impl Pianoroll {
         // darunter die Anschlag-Spur mit Trenner (OSY-13), ganz unten die waagrechte Leiste
         let dicke = bildlauf::DICKE;
         let spur_h = if self.anschlag_an {
+            if self.anschlag_h <= 0.0 {
+                self.anschlag_h = (rect.height() * 0.2).round().clamp(ANSCHLAG_MIN, ANSCHLAG_H);
+            }
             let max = ((rect.height() - LINEAL_H - dicke - TRENNER_H) * 0.6).max(ANSCHLAG_MIN);
             self.anschlag_h = self.anschlag_h.clamp(ANSCHLAG_MIN, max);
             self.anschlag_h + TRENNER_H
