@@ -4,22 +4,44 @@
 //! * **Großes Fenster**, frei skalierbar, geöffnet per Doppelklick im Insert oder in der
 //!   Geräte-Kette ([`oeffnen`], [`fenster_zeigen`]).
 //! * **Kurzfassung** unten in der Geräte-Kette ([`kurz`]): EQ-Kurve bzw. Pegelminderung.
-//! * **EQ-Vorschau** im Kanalzug des Mixers ([`eq::vorschau`]).
+//! * **EQ-Vorschau** im Kanalzug des Mixers ([`eq_feld`], [`eq::vorschau`]).
 //!
 //! Aufteilung: Dieses Modul hält die Fenster, den Fensterkopf und die Verbindung zu
 //! Geräte-Kette, Mixer und App. Was im Fenster eines Geräts steht, zeichnet dessen Modul
 //! ([`eq`], [`kompressor`]) aus den Einstellungen im Modell; es ändert sie direkt
 //! (`Plugin::eigen`), die Engine gleicht sich beim nächsten `Engine::projekt` ab.
 //!
+//! **Fenster:** Jedes Gerät bekommt ein echtes eigenes Fenster (egui-Viewport, sofort
+//! gezeichnet: `Context::show_viewport_immediate`). Wo es keine Viewports gibt (egui_kittest,
+//! Bilder), liegt derselbe Inhalt als eingebettetes Fenster über der Oberfläche. Welche Fenster
+//! offen sind, steht im egui-Speicher, nicht im Projekt.
+//!
+//! **Tastatur:** Im Geräte-Fenster gehören Entf, Rücktaste und Esc dem Gerät (Band löschen,
+//! Fenster schließen). Leertaste, Strg+Z, Strg+Umschalt+Z und Strg+S reicht ein echtes Fenster
+//! an das Hauptfenster weiter ([`WEITERGEREICHT`]), damit Abspielen, Rückgängig und Sichern
+//! auch dort gehen.
+//!
 //! **Automation:** Jeder Regler eines eigenen Geräts zeigt seinen Wert über [`zeigen`] und
 //! meldet Bewegungen über [`bedient`]. Heute reichen beide nur durch; sobald die Automation
 //! (OSY-21) auf main ist, hängt hier (und nur hier) die Aufzeichnung und die Anzeige des
 //! Kurvenwerts.
-use eframe::egui;
+use crate::geraete;
+use crate::theme;
+use crate::widgets;
+use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use osynth_engine::{Engine, SidechainWahl, Status};
 use osynth_geraete::Geteilt;
+use osynth_modell::{EIGEN_HERSTELLER, EigenArt, EigenGeraet, Kanal, Plugin, PluginFormat, Projekt};
+use osynth_plugin_host::PluginInfo;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+pub mod bedien;
+mod ebene;
 pub mod eq;
 pub mod kompressor;
+pub mod kurve;
 
 /// Was ein Geräte-Bild neben seinen Einstellungen braucht.
 pub struct Umfeld<'a> {
@@ -44,3 +66,578 @@ pub fn zeigen(_ctx: &egui::Context, _plugin_id: &str, _param_id: u32, modell: f6
 /// `gezeigt` auf `neu` (normiert). Naht für die Automation (OSY-21): Touch, Latch und Write
 /// zeichnen hier später auf. Das Modell ändert der Aufrufer selbst.
 pub fn bedient(_ctx: &egui::Context, _resp: &egui::Response, _plugin_id: &str, _param_id: u32, _gezeigt: f64, _neu: f64) {}
+
+// ---------------------------------------------------------------------------
+// Bedienentscheidungen an einer Stelle (Fragen an Steven im Bericht)
+// ---------------------------------------------------------------------------
+
+/// Öffnet schon ein einfacher Klick auf den Insert eines eigenen Geräts das Fenster (wie bei
+/// fremden Plugins)? Steven: Doppelklick. Mit `false` bleibt der einfache Klick ohne Wirkung.
+pub const INSERT_EINFACHKLICK_OEFFNET: bool = false;
+/// Das EQ-Feld im Kanalzug des Mixers steht immer da (leer: „EQ“, Klick fügt ein), wie in
+/// Logic. Mit `false` erscheint es nur auf Kanälen mit Kanal-EQ.
+pub const EQ_FELD_IMMER: bool = true;
+/// Tasten, die ein echtes Geräte-Fenster an das Hauptfenster weiterreicht: (Taste, Strg).
+pub const WEITERGEREICHT: [(egui::Key, bool); 3] = [(egui::Key::Space, false), (egui::Key::Z, true), (egui::Key::S, true)];
+
+/// Höhe des Fensterkopfs
+pub const KOPF_H: f32 = 44.0;
+/// `app_id` der Geräte-Fenster unter Wayland (für die Fensterregel, siehe `ebene.rs`)
+pub const FENSTER_APP_ID: &str = "osynth-geraet";
+
+// ---------------------------------------------------------------------------
+// Einfügen: eigene Geräte in Plugin-Menü und Leiste
+// ---------------------------------------------------------------------------
+
+/// Die eigenen Geräte als Einträge der Plugin-Listen (Gruppe „OSYNTH“). Es gibt sie immer,
+/// auch ohne Plugin-Suche auf der Platte.
+pub fn plugin_infos() -> Vec<PluginInfo> {
+    EigenArt::ALLE
+        .iter()
+        .map(|a| PluginInfo {
+            name: a.name().to_string(),
+            hersteller: EIGEN_HERSTELLER.to_string(),
+            format: PluginFormat::Eigen,
+            pfad: String::new(),
+            plugin_id: a.kennung().to_string(),
+            instrument: false,
+            yabridge: false,
+        })
+        .collect()
+}
+
+/// Ein gerade angelegtes Gerät vervollständigen: Hat es das Format `Eigen`, aber noch keine
+/// Einstellungen, bekommt es die Werkseinstellungen seiner Art.
+pub fn einrichten(p: &mut Plugin) {
+    if p.format == PluginFormat::Eigen
+        && p.eigen.is_none()
+        && let Some(art) = EigenArt::aus_kennung(&p.plugin_id)
+    {
+        p.eigen = Some(art.standard());
+        p.hersteller = EIGEN_HERSTELLER.to_string();
+        p.instrument = false;
+    }
+}
+
+/// Alle Geräte des Projekts vervollständigen ([`einrichten`]). Die App ruft das am Ende jedes
+/// Bildes vor dem Abgleich mit der Engine auf: So ist es gleich, auf welchem Weg ein eigenes
+/// Gerät in eine Kette kam (Menü, Leiste, Ziehen auf eine Spur, neue Spur).
+pub fn pflegen(projekt: &mut Projekt) {
+    let kanaele = projekt.spuren.iter_mut().map(|s| &mut s.kanal).chain(projekt.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut projekt.master));
+    for p in kanaele.flat_map(|k| k.geraete.iter_mut()) {
+        einrichten(p);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Offene Fenster
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+struct Fenster {
+    plugin_id: String,
+    /// Größe beim Öffnen (der Viewport bekommt sie nur einmal)
+    start: egui::Vec2,
+    /// zuletzt benutzte Anzeige: beim Schließen wird ihr Analyzer abgeschaltet
+    geteilt: Option<Arc<Geteilt>>,
+    /// eingebettet: zuletzt wurde in dieses Fenster geklickt
+    aktiv: bool,
+    nach_vorn: bool,
+}
+
+#[derive(Clone, Default)]
+struct Offen {
+    fenster: Vec<Fenster>,
+    /// gemerkte Größe je Geräteart (für die Sitzung)
+    groessen: HashMap<EigenArt, egui::Vec2>,
+    /// in einem Geräte-Fenster wird gerade gezogen oder getippt (für den Undo-Verlauf)
+    haelt: bool,
+    /// dieses Fenster hat in diesem Bild die Tastatur
+    tastatur: Option<String>,
+    /// Test-Naht: Anzeige je Gerät vorgeben ([`anzeige_vorgeben`])
+    vorgabe: HashMap<String, Arc<Geteilt>>,
+    ebene_eingerichtet: bool,
+}
+
+fn offen_id() -> Id {
+    Id::unique("osynth-eigen-fenster")
+}
+
+fn offen<R>(ctx: &egui::Context, f: impl FnOnce(&mut Offen) -> R) -> R {
+    ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Offen>(offen_id())))
+}
+
+fn grundgroesse(art: EigenArt) -> egui::Vec2 {
+    let g = match art {
+        EigenArt::KanalEq => eq::GRUNDGROESSE,
+        EigenArt::Kompressor => kompressor::GRUNDGROESSE,
+    };
+    g + vec2(0.0, KOPF_H)
+}
+
+fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
+    match art {
+        EigenArt::KanalEq => eq::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Kompressor => vec2(640.0, 420.0 + KOPF_H),
+    }
+}
+
+/// Großes Fenster eines eigenen Geräts öffnen (`Plugin::id`). Ist es schon offen, kommt es
+/// nach vorn. Es erscheint im nächsten Bild; gibt es das Gerät nicht, geschieht nichts.
+pub fn oeffnen(ctx: &egui::Context, plugin_id: &str) {
+    offen(ctx, |o| match o.fenster.iter_mut().find(|f| f.plugin_id == plugin_id) {
+        Some(f) => f.nach_vorn = true,
+        None => {
+            for f in o.fenster.iter_mut() {
+                f.aktiv = false;
+            }
+            o.fenster.push(Fenster { plugin_id: plugin_id.to_string(), start: egui::Vec2::ZERO, geteilt: None, aktiv: true, nach_vorn: true });
+        }
+    });
+    ctx.request_repaint();
+}
+
+pub fn ist_offen(ctx: &egui::Context, plugin_id: &str) -> bool {
+    offen(ctx, |o| o.fenster.iter().any(|f| f.plugin_id == plugin_id))
+}
+
+pub fn schliessen(ctx: &egui::Context, plugin_id: &str) {
+    offen(ctx, |o| {
+        if let Some(i) = o.fenster.iter().position(|f| f.plugin_id == plugin_id) {
+            abmelden(&o.fenster.remove(i));
+        }
+    });
+}
+
+fn abmelden(f: &Fenster) {
+    if let Some(g) = &f.geteilt {
+        g.anzeige.analyzer_an.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Wird in einem Geräte-Fenster gerade gezogen oder getippt? Die App hält damit den
+/// Undo-Verlauf an, bis die Geste fertig ist (ein Ziehen = ein Schritt), auch wenn das Fenster
+/// ein eigener Viewport mit eigener Maus ist.
+pub fn haelt(ctx: &egui::Context) -> bool {
+    offen(ctx, |o| o.haelt)
+}
+
+/// Hat das Fenster dieses Geräts in diesem Bild die Tastatur (Entf löscht dann dort)?
+pub fn tastatur_hier(ctx: &egui::Context, plugin_id: &str) -> bool {
+    offen(ctx, |o| o.tastatur.as_deref() == Some(plugin_id))
+}
+
+/// **Test-Naht** (Bilder, Bedientests): Anzeige-Daten eines Geräts vorgeben, statt sie von der
+/// Engine zu holen. So lassen sich Analyzer und Pegel mit erzeugtem Material zeigen, ohne dass
+/// Ton läuft. Im Programm ruft das niemand auf.
+pub fn anzeige_vorgeben(ctx: &egui::Context, plugin_id: &str, geteilt: Arc<Geteilt>) {
+    offen(ctx, |o| {
+        o.vorgabe.insert(plugin_id.to_string(), geteilt);
+    });
+}
+
+fn anzeige(ctx: &egui::Context, engine: Option<&Engine>, plugin_id: &str) -> Option<Arc<Geteilt>> {
+    offen(ctx, |o| o.vorgabe.get(plugin_id).cloned()).or_else(|| engine.and_then(|e| e.geraet(plugin_id)))
+}
+
+/// Name des Kanals, auf dem das Gerät sitzt, und das Gerät selbst.
+fn finden<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, &'a mut Plugin)> {
+    let kanaele = projekt
+        .spuren
+        .iter_mut()
+        .map(|s| (s.name.clone(), &mut s.kanal))
+        .chain(projekt.busse.iter_mut().map(|b| (b.name.clone(), &mut b.kanal)))
+        .chain(std::iter::once(("Master".to_string(), &mut projekt.master)));
+    for (name, k) in kanaele {
+        if let Some(p) = k.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
+            return Some((name, p));
+        }
+    }
+    None
+}
+
+/// Fenstertitel: „Kanal-EQ – Bass“
+pub fn titel(pl: &Plugin, kanal_name: &str) -> String {
+    format!("{} – {kanal_name}", pl.name)
+}
+
+/// Alle offenen Geräte-Fenster zeigen. Einmal je Bild aufrufen, **vor** den Tastenkürzeln der
+/// App: Ein eingebettetes Fenster nimmt Entf, Rücktaste und Esc aus der Eingabe, ein echtes
+/// Fenster reicht Leertaste, Strg+Z und Strg+S an das Hauptfenster weiter.
+/// Verschwindet ein Gerät aus dem Projekt (Entfernen, Undo, Projektwechsel), schließt sich
+/// sein Fenster.
+pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Status, engine: Option<&Engine>) {
+    let liste: Vec<Fenster> = offen(ctx, |o| {
+        o.haelt = false;
+        o.tastatur = None;
+        o.fenster.clone()
+    });
+    if liste.is_empty() {
+        return;
+    }
+    let eingebettet = ctx.embed_viewports();
+    let mut bleiben = Vec::with_capacity(liste.len());
+    let mut weiter: Vec<egui::Event> = Vec::new();
+    for mut f in liste {
+        let sc_wahl = osynth_engine::sidechain_quellen(projekt, &f.plugin_id);
+        let Some((kanal_name, pl)) = finden(projekt, &f.plugin_id) else {
+            abmelden(&f);
+            continue;
+        };
+        let Some(art) = pl.eigen_art() else { continue };
+        // Anzeige: Analyzer läuft, solange das Fenster offen ist
+        let geteilt = anzeige(ctx, engine, &f.plugin_id);
+        if let (Some(alt), Some(neu)) = (&f.geteilt, &geteilt)
+            && !Arc::ptr_eq(alt, neu)
+        {
+            alt.anzeige.analyzer_an.store(false, Ordering::Relaxed);
+        }
+        if let Some(g) = &geteilt {
+            g.anzeige.analyzer_an.store(true, Ordering::Relaxed);
+        }
+        f.geteilt = geteilt.clone();
+        if f.start == egui::Vec2::ZERO {
+            f.start = offen(ctx, |o| o.groessen.get(&art).copied()).unwrap_or_else(|| grundgroesse(art));
+        }
+        if f.aktiv || !eingebettet {
+            offen(ctx, |o| {
+                if eingebettet {
+                    o.tastatur = Some(f.plugin_id.clone());
+                }
+            });
+        }
+        let titel = titel(pl, &kanal_name);
+        let mut daten = Inhalt { pl, kanal_name: &kanal_name, sc_wahl: &sc_wahl, status, geteilt: geteilt.as_deref(), schliessbar: eingebettet };
+        let zu = if eingebettet { fenster_eingebettet(ctx, &mut f, art, &titel, &mut daten) } else { fenster_viewport(ctx, &mut f, art, &titel, &mut daten, &mut weiter) };
+        f.nach_vorn = false;
+        if zu {
+            abmelden(&f);
+        } else {
+            bleiben.push(f);
+        }
+    }
+    offen(ctx, |o| {
+        // was während des Zeichnens neu geöffnet wurde, bleibt erhalten
+        let neu: Vec<Fenster> = o.fenster.iter().filter(|f| f.start == egui::Vec2::ZERO && !bleiben.iter().any(|b| b.plugin_id == f.plugin_id)).cloned().collect();
+        o.fenster = bleiben;
+        o.fenster.extend(neu);
+    });
+    if !weiter.is_empty() {
+        ctx.input_mut(|i| i.events.extend(weiter));
+    }
+}
+
+/// Eingebettet (ohne Viewports): flaches Fenster über der Oberfläche, frei in der Größe.
+fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: &str, daten: &mut Inhalt) -> bool {
+    let mut zu = false;
+    let rahmen = egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, theme::LINE)).corner_radius(theme::PANEL_RADIUS);
+    let schirm = ctx.content_rect();
+    let groesse = f.start.min(schirm.size() - vec2(40.0, 40.0));
+    let antwort = egui::Window::new(titel)
+        .id(Id::unique(("osynth-eigen-fenster", f.plugin_id.as_str())))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(true)
+        .frame(rahmen)
+        .default_size(groesse)
+        .min_size(mindestgroesse(art).min(groesse))
+        .default_pos(schirm.center() - groesse / 2.0)
+        .show(ctx, |ui| {
+            let r = ui.available_rect_before_wrap();
+            let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            kind.set_clip_rect(r.intersect(ui.clip_rect()));
+            zu = inhalt(&mut kind, daten);
+            ui.allocate_rect(r, Sense::hover());
+        });
+    let Some(antwort) = antwort else { return zu };
+    let rect = antwort.response.rect;
+    if f.nach_vorn {
+        ctx.move_to_top(antwort.response.layer_id);
+    }
+    offen(ctx, |o| {
+        o.groessen.insert(art, rect.size());
+    });
+    // Tastatur: Das Fenster, in das zuletzt geklickt wurde, bekommt Entf und Esc
+    if let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
+        f.aktiv = rect.contains(p) && ctx.layer_id_at(p) == Some(antwort.response.layer_id);
+    }
+    if f.aktiv && !ctx.text_edit_focused() && !bedien::eingabe_laeuft(ctx) {
+        let (esc, _) = ctx.input_mut(|i| {
+            let esc = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            // Entf und Rücktaste gehören dem Gerät, auch wenn gerade nichts zu löschen ist:
+            // Im Hauptfenster würden sie sonst Clips oder Spuren löschen
+            let entf = i.consume_key(egui::Modifiers::NONE, egui::Key::Delete) | i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace);
+            (esc, entf)
+        });
+        zu |= esc && !egui::Popup::is_any_open(ctx);
+    }
+    zu
+}
+
+/// Echtes eigenes Fenster (Viewport). Unter Wayland setzt der Fenstermanager die Lage selbst.
+fn fenster_viewport(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: &str, daten: &mut Inhalt, weiter: &mut Vec<egui::Event>) -> bool {
+    if !offen(ctx, |o| std::mem::replace(&mut o.ebene_eingerichtet, true)) {
+        ebene::einrichten();
+    }
+    let vid = egui::ViewportId::from_hash_of(("osynth-eigen-fenster", f.plugin_id.as_str()));
+    let bauplan = egui::ViewportBuilder::default().with_title(titel).with_app_id(FENSTER_APP_ID).with_inner_size(f.start).with_min_inner_size(mindestgroesse(art));
+    if f.nach_vorn {
+        ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
+    }
+    let plugin_id = f.plugin_id.clone();
+    ctx.show_viewport_immediate(vid, bauplan, |ui, _klasse| {
+        let c = ui.ctx().clone();
+        offen(&c, |o| o.tastatur = Some(plugin_id.clone()));
+        let mut zu = inhalt(ui, daten);
+        let tippt = c.text_edit_focused() || bedien::eingabe_laeuft(&c);
+        let (schliessen, esc, haelt, groesse) = c.input_mut(|i| {
+            let esc = !tippt && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            (i.viewport().close_requested(), esc, i.pointer.any_down(), i.viewport().inner_rect.map(|r| r.size()))
+        });
+        zu |= schliessen || (esc && !egui::Popup::is_any_open(&c));
+        // Kürzel des Hauptfensters weiterreichen (nicht beim Tippen)
+        if !tippt {
+            c.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::Key { key, modifiers, .. } if WEITERGEREICHT.iter().any(|(k, strg)| k == key && *strg == modifiers.command) => {
+                        weiter.push(e.clone());
+                        false
+                    }
+                    _ => true,
+                });
+            });
+        }
+        offen(&c, |o| {
+            o.haelt |= haelt || tippt;
+            o.tastatur = None;
+            if let Some(g) = groesse {
+                o.groessen.insert(art, g);
+            }
+        });
+        zu
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Fenster-Inhalt: Kopf und Gerät
+// ---------------------------------------------------------------------------
+
+/// Was der Inhalt eines Geräte-Fensters braucht.
+pub struct Inhalt<'a> {
+    pub pl: &'a mut Plugin,
+    /// Name der Spur bzw. des Busses, auf dem das Gerät sitzt
+    pub kanal_name: &'a str,
+    /// mögliche Sidechain-Quellen (`osynth_engine::sidechain_quellen`)
+    pub sc_wahl: &'a [SidechainWahl],
+    pub status: &'a Status,
+    pub geteilt: Option<&'a Geteilt>,
+    /// Schließen-Knopf im Kopf (eingebettet; ein echtes Fenster hat ihn im Rahmen)
+    pub schliessbar: bool,
+}
+
+/// Fensterkopf und Gerät in `ui` (füllt die ganze Fläche). Liefert `true`, wenn der
+/// Schließen-Knopf geklickt wurde. Öffentlich, damit Bilder den Inhalt ohne App zeigen können.
+pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
+    let gesamt = ui.available_rect_before_wrap();
+    ui.allocate_rect(gesamt, Sense::hover());
+    ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
+    let kopf = Rect::from_min_size(gesamt.min, vec2(gesamt.width(), KOPF_H));
+    let zu = fensterkopf(ui, kopf, d);
+    let koerper = Rect::from_min_max(pos2(gesamt.left(), kopf.bottom()), gesamt.max);
+    if koerper.height() < 8.0 {
+        return zu;
+    }
+    let Plugin { id, eigen, sidechain, umgangen, .. } = &mut *d.pl;
+    let u = Umfeld { plugin_id: id, geteilt: d.geteilt, sidechain_gewaehlt: !sidechain.is_empty(), umgangen: *umgangen };
+    let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(koerper).id_salt(("eigen-geraet", id.as_str())));
+    kind.set_clip_rect(koerper.intersect(ui.clip_rect()));
+    match eigen {
+        Some(EigenGeraet::KanalEq(e)) => eq::fenster(&mut kind, e, &u),
+        Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
+        None => {}
+    }
+    zu
+}
+
+/// Gemeinsamer Kopf aller eigenen Geräte: Ein/Aus, Name des Geräts und der Spur, rechts das
+/// Sidechain-Feld aus der Geräte-Kette.
+fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
+    let id = Id::unique(("osynth-eigen-kopf", d.pl.id.as_str()));
+    let p = ui.painter().clone();
+    p.rect_filled(kopf, 0.0, theme::HEAD);
+    widgets::linie_h(&p, kopf.left(), kopf.right(), kopf.bottom() - widgets::linienbreite(ui.pixels_per_point()) / 2.0, theme::LINE);
+    let cy = kopf.center().y;
+    let mut x = kopf.left() + 10.0;
+    let pr = Rect::from_center_size(pos2(x + 13.0, cy), vec2(26.0, 26.0));
+    let umgangen = d.pl.umgangen;
+    let power = bedien::zeichen_knopf(ui, pr, id.with("power"), bedien::Zeichen::Power, if umgangen { "Einschalten" } else { "Umgehen" }, if umgangen { theme::T_3 } else { theme::AMBER });
+    if power.clicked() {
+        d.pl.umgangen = !umgangen;
+    }
+    x += 26.0 + 8.0;
+    let mut rechts = kopf.right() - 10.0;
+    let mut zu = false;
+    if d.schliessbar {
+        let zr = Rect::from_center_size(pos2(rechts - 13.0, cy), vec2(26.0, 26.0));
+        zu = bedien::zeichen_knopf(ui, zr, id.with("zu"), bedien::Zeichen::Kreuz, "Fenster schließen", theme::T_2).clicked();
+        rechts = zr.left() - 8.0;
+    }
+    let (sc_sichtbar, sc_bedienbar) = geraete::sidechain_feld(d.pl, d.status);
+    if sc_sichtbar {
+        let b = 236.0f32.min(kopf.width() * 0.4);
+        let r = Rect::from_min_max(pos2(rechts - b, cy - 13.0), pos2(rechts, cy + 13.0));
+        geraete::sidechain_zeile(ui, r, id.with("sidechain"), d.pl, d.sc_wahl, sc_bedienbar);
+        rechts = r.left() - 12.0;
+    }
+    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(14.0), if umgangen { theme::T_2 } else { theme::T_HI });
+    x += nb + 10.0;
+    if x + 30.0 < rechts {
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts, kopf.y_range()), Align2::LEFT_CENTER, d.kanal_name, theme::schrift(13.0), theme::T_2);
+    }
+    zu
+}
+
+// ---------------------------------------------------------------------------
+// Geräte-Kette und Mixer
+// ---------------------------------------------------------------------------
+
+/// Breite eines eigenen Geräts in der Geräte-Kette; `None` bei fremden Plugins.
+pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
+    pl.eigen_art().map(|a| match a {
+        EigenArt::KanalEq => eq::KURZ_BREITE,
+        EigenArt::Kompressor => kompressor::KURZ_BREITE,
+    })
+}
+
+/// Kurzfassung eines eigenen Geräts in der Geräte-Kette (statt der Makroregler), in `rect`.
+pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
+    if rect.height() < 24.0 {
+        return;
+    }
+    let geteilt = anzeige(ui.ctx(), Some(engine), &pl.id);
+    let Plugin { id, eigen, sidechain, umgangen, .. } = pl;
+    let u = Umfeld { plugin_id: id, geteilt: geteilt.as_deref(), sidechain_gewaehlt: !sidechain.is_empty(), umgangen: *umgangen };
+    match eigen {
+        Some(EigenGeraet::KanalEq(e)) => eq::kurz(ui, rect, e, &u),
+        Some(EigenGeraet::Kompressor(k)) => kompressor::kurz(ui, rect, k, &u),
+        None => {}
+    }
+}
+
+/// Höhe des EQ-Felds im Kanalzug: hoch genug für die Kurve, ohne dem Fader den Weg zu nehmen.
+pub fn eq_feld_hoehe(zug_hoehe: f32) -> f32 {
+    if zug_hoehe >= 440.0 { 34.0 } else { 26.0 }
+}
+
+/// Insert-Plätze im Kanalzug: vier wie in F; auf niedrigen Kanalzügen (kleiner Monitor) drei,
+/// weil das EQ-Feld sonst dem Fader den Weg nähme. Mehr Geräte liegen hinter „+N weitere“.
+pub fn insert_plaetze(zug_hoehe: f32) -> usize {
+    if !EQ_FELD_IMMER || zug_hoehe >= 440.0 { 4 } else { 3 }
+}
+
+/// Zeigt dieser Kanalzug das EQ-Feld ([`EQ_FELD_IMMER`])?
+pub fn eq_feld_sichtbar(kanal: &Kanal) -> bool {
+    EQ_FELD_IMMER || erster_eq(kanal).is_some()
+}
+
+fn erster_eq(kanal: &Kanal) -> Option<usize> {
+    kanal.geraete.iter().position(|g| matches!(g.eigen, Some(EigenGeraet::KanalEq(_))))
+}
+
+/// EQ-Feld oben im Kanalzug des Mixers (wie in Logic): die Kurve des ersten Kanal-EQ der Kette.
+/// Ohne Kanal-EQ leer und dezent beschriftet; Klick fügt einen Kanal-EQ ans Ende der Kette ein,
+/// Doppelklick öffnet das Fenster.
+pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
+    let resp = ui.interact(rect, id, Sense::click());
+    let p = ui.painter().clone();
+    // ein Plugin aus der Leiste, hier abgelegt, kommt in die Kette (wie auf einem Insert)
+    let ablage = crate::spuren::plugin_hover(&resp).is_some();
+    if let Some(info) = crate::spuren::plugin_release(&resp) {
+        geraete::plugin_einfuegen(kanal, &info, None);
+    }
+    match erster_eq(kanal) {
+        Some(i) => {
+            let pl = &kanal.geraete[i];
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kanal-EQ öffnen"));
+            if let Some(EigenGeraet::KanalEq(e)) = &pl.eigen {
+                eq::vorschau(&p, rect, e, pl.umgangen);
+            }
+            if resp.hovered() {
+                p.rect_stroke(rect, 3.0, Stroke::new(1.0, theme::CTL_HI), egui::StrokeKind::Inside);
+            }
+            if resp.double_clicked() {
+                oeffnen(ui.ctx(), &pl.id);
+            }
+            resp.on_hover_text("Kanal-EQ. Doppelklick öffnet das Fenster.");
+        }
+        None => {
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kanal-EQ einfügen"));
+            p.rect_filled(rect, 3.0, if resp.hovered() { widgets::schattieren(theme::WELL, 0.03) } else { theme::WELL });
+            p.text(rect.center(), Align2::CENTER_CENTER, "EQ", theme::schrift(10.5), if resp.hovered() { theme::T_2 } else { theme::T_3 });
+            if resp.clicked() {
+                kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+            }
+            resp.on_hover_text("Klick fügt einen Kanal-EQ ein");
+        }
+    }
+    if ablage {
+        p.rect_stroke(rect, 3.0, Stroke::new(1.0, theme::AMBER), egui::StrokeKind::Inside);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::SpurArt;
+
+    #[test]
+    fn eigene_geraete_in_den_listen() {
+        let l = plugin_infos();
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor"]);
+        assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty() && !i.instrument));
+        assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
+    }
+
+    #[test]
+    fn pflegen_fuellt_die_einstellungen() {
+        let mut p = Projekt::neu("T", 120.0);
+        let info = &plugin_infos()[0];
+        let s = p.spur_hinzufuegen("Bass", SpurArt::Audio);
+        // wie ein Weg, der eigene Geräte nicht kennt (Ziehen aus der Leiste auf eine Spur)
+        s.kanal.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
+        s.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/x.clap", "x", "X");
+        assert!(p.spuren[0].kanal.geraete[0].eigen.is_none());
+        pflegen(&mut p);
+        let g = &p.spuren[0].kanal.geraete;
+        assert_eq!(g[0].eigen_art(), Some(EigenArt::KanalEq));
+        assert_eq!(g[0].hersteller, "OSYNTH");
+        assert!(g[1].eigen.is_none(), "fremde Plugins bleiben unberührt");
+        let vorher = p.clone();
+        pflegen(&mut p);
+        assert_eq!(p, vorher, "zweimal pflegen ändert nichts");
+    }
+
+    #[test]
+    fn fenster_merken_und_finden() {
+        let ctx = egui::Context::default();
+        let mut p = Projekt::neu("T", 120.0);
+        let id = p.spur_hinzufuegen("Bass", SpurArt::Audio).kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).id.clone();
+        let m = p.master.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).id.clone();
+        let (name, pl) = finden(&mut p, &id).unwrap();
+        assert_eq!(titel(pl, &name), "Kanal-EQ – Bass");
+        let (name, pl) = finden(&mut p, &m).unwrap();
+        assert_eq!(titel(pl, &name), "Kompressor – Master");
+        assert!(finden(&mut p, "gibt-es-nicht").is_none());
+        assert!(!ist_offen(&ctx, &id));
+        oeffnen(&ctx, &id);
+        oeffnen(&ctx, &id);
+        oeffnen(&ctx, &m);
+        assert!(ist_offen(&ctx, &id) && ist_offen(&ctx, &m));
+        assert_eq!(offen(&ctx, |o| o.fenster.len()), 2, "ein Fenster je Gerät");
+        schliessen(&ctx, &id);
+        assert!(!ist_offen(&ctx, &id) && ist_offen(&ctx, &m));
+        assert_eq!(eq_feld_hoehe(466.0), 34.0);
+        assert_eq!(eq_feld_hoehe(384.0), 26.0);
+        assert_eq!((insert_plaetze(466.0), insert_plaetze(384.0)), (4, 3));
+    }
+}

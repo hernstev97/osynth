@@ -75,6 +75,8 @@ pub fn plugin_einfuegen(kanal: &mut Kanal, info: &PluginInfo, an: Option<usize>)
     let p = kanal.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
     p.hersteller = info.hersteller.clone();
     p.instrument = info.instrument;
+    // eigene Geräte (Gruppe „OSYNTH“) bekommen ihre Werkseinstellungen
+    crate::eigen::einrichten(p);
     let id = p.id.clone();
     let neu = kanal.geraete.pop().expect("gerade angelegt");
     let ziel = match an {
@@ -130,6 +132,16 @@ pub fn fenster_oeffnen(engine: &Engine, ctx: &egui::Context, plugin_id: &str) {
     engine.befehl(Befehl::PluginFensterOeffnen { plugin_id: plugin_id.to_string(), skalierung: ctx.pixels_per_point() as f64 });
 }
 
+/// Fenster eines Geräts öffnen: bei eigenen Geräten das große Fenster von OSYNTH
+/// (`eigen::oeffnen`), sonst das Fenster des Plugins.
+pub fn fenster_oeffnen_von(engine: &Engine, ctx: &egui::Context, pl: &Plugin) {
+    if pl.eigen.is_some() {
+        crate::eigen::oeffnen(ctx, &pl.id);
+    } else {
+        fenster_oeffnen(engine, ctx, &pl.id);
+    }
+}
+
 fn format_text(f: PluginFormat) -> &'static str {
     match f {
         PluginFormat::Clap => "CLAP",
@@ -174,23 +186,40 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
             }
             let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(4.0);
-            match plugin_liste(ui.ctx()) {
-                None => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(egui::RichText::new("Suche Plugins …").color(theme::T_2));
-                    });
+            // eigene Geräte stehen immer oben (Gruppe „OSYNTH“), auch während der Suche auf der Platte
+            let eigene: Vec<PluginInfo> = crate::eigen::plugin_infos().into_iter().filter(|p| passt(p, &z.text)).collect();
+            let liste = plugin_liste(ui.ctx());
+            let treffer: Vec<&PluginInfo> =
+                liste.as_deref().map(|l| l.iter().filter(|p| (mit_instrumenten || !p.instrument) && passt(p, &z.text)).collect()).unwrap_or_default();
+            if enter {
+                wahl = eigene.first().cloned().or_else(|| treffer.first().map(|p| (*p).clone()));
+            }
+            egui::ScrollArea::vertical().max_height(listen_h).min_scrolled_height(listen_h).show(ui, |ui| {
+                if !eigene.is_empty() {
+                    ui.add_space(2.0);
+                    ui.label(egui::RichText::new(osynth_modell::EIGEN_HERSTELLER).font(theme::schrift_semibold(12.0)).color(theme::T_HI));
+                    for p in &eigene {
+                        let b = egui::Button::new(egui::RichText::new(&p.name).color(theme::T)).frame_when_inactive(false);
+                        if ui.add_sized([ui.available_width(), 22.0], b).clicked() {
+                            wahl = Some(p.clone());
+                        }
+                    }
                 }
-                Some(l) => {
-                    let treffer: Vec<&PluginInfo> =
-                        l.iter().filter(|p| (mit_instrumenten || !p.instrument) && passt(p, &z.text)).collect();
-                    if treffer.is_empty() {
-                        ui.label(egui::RichText::new(if l.is_empty() { "Keine Plugins gefunden" } else { "Kein Treffer" }).color(theme::T_3));
+                match &liste {
+                    None => {
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(egui::RichText::new("Suche Plugins …").color(theme::T_2));
+                        });
                     }
-                    if enter {
-                        wahl = treffer.first().map(|p| (*p).clone());
-                    }
-                    egui::ScrollArea::vertical().max_height(listen_h).min_scrolled_height(listen_h).show(ui, |ui| {
+                    Some(l) => {
+                        if l.is_empty() {
+                            ui.add_space(2.0);
+                            ui.label(egui::RichText::new("Keine Plugins gefunden").color(theme::T_3));
+                        } else if treffer.is_empty() && eigene.is_empty() {
+                            ui.label(egui::RichText::new("Kein Treffer").color(theme::T_3));
+                        }
                         for (titel, instr) in [("Instrumente", true), ("Effekte", false)] {
                             let gruppe: Vec<&&PluginInfo> = treffer.iter().filter(|p| p.instrument == instr).collect();
                             if gruppe.is_empty() {
@@ -216,9 +245,9 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
                                 }
                             }
                         }
-                    });
+                    }
                 }
-            }
+            });
             if wahl.is_some() {
                 ui.close();
             }
@@ -350,6 +379,10 @@ pub fn neben_eingaenge<'a>(status: &'a Status, plugin_id: &str) -> Option<&'a [u
 /// Ein Plugin mit eingetragenen Quellen zeigt es immer (auch beim Laden oder nach einem
 /// Ladefehler), damit man die Quellen sieht und entfernen kann.
 pub fn sidechain_feld(pl: &Plugin, status: &Status) -> (bool, bool) {
+    // eigene Geräte haben immer einen Sidechain-Eingang (auch bevor die Engine ihn meldet)
+    if pl.eigen.is_some() {
+        return (true, true);
+    }
     let hat = neben_eingaenge(status, &pl.id).map(|v| !v.is_empty());
     match (hat, OHNE_NEBEN_EINGANG) {
         (Some(true), _) => (true, true),
@@ -389,7 +422,7 @@ pub fn sidechain_umschalten(pl: &mut Plugin, kanal: &str) {
 }
 
 /// Die Zeile „Sidechain  Kick ⌄“ (Aussehen wie die Preset-Zeile in F) mit ihrem Menü.
-fn sidechain_zeile(ui: &mut Ui, r: Rect, id: Id, pl: &mut Plugin, wahl: &[SidechainWahl], bedienbar: bool) {
+pub(crate) fn sidechain_zeile(ui: &mut Ui, r: Rect, id: Id, pl: &mut Plugin, wahl: &[SidechainWahl], bedienbar: bool) {
     let resp = ui.interact(r, id, if bedienbar { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, bedienbar, "Sidechain"));
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
@@ -654,6 +687,9 @@ fn makro_spalten(p: &Plugin, hoehe: f32, sc: bool) -> usize {
 
 /// Breite eines Geräts: 4 Spalten 410, 3 Spalten 294 (wie in F).
 fn geraet_breite(p: &Plugin, hoehe: f32, sc: bool) -> f32 {
+    if let Some(b) = crate::eigen::kurz_breite(p) {
+        return b;
+    }
     if makro_spalten(p, hoehe, sc) == 4 { 410.0 } else { 294.0 }
 }
 
@@ -771,8 +807,8 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     let fenster_r = Rect::from_center_size(pos2(kopf.right() - 10.0 - 8.0, cy), vec2(20.0, 20.0));
     let fenster = ui.interact(fenster_r, id.with("fenster"), Sense::click());
     widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(16.0, 16.0)), widgets::Icon::Fenster, if fenster.hovered() { theme::T_HI } else { theme::T_2 });
-    if fenster.on_hover_text("Plugin-Fenster öffnen").clicked() || kopf_resp.double_clicked() {
-        fenster_oeffnen(engine, ui.ctx(), &pl.id);
+    if fenster.on_hover_text(if pl.eigen.is_some() { "Fenster öffnen" } else { "Plugin-Fenster öffnen" }).clicked() || kopf_resp.double_clicked() {
+        fenster_oeffnen_von(engine, ui.ctx(), pl);
     }
 
     let zustand = plugin_zustand(status, &pl.id);
@@ -807,7 +843,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             ui.separator();
         }
         if ui.button("Fenster öffnen").clicked() {
-            fenster_oeffnen(engine, ui.ctx(), &pl.id);
+            fenster_oeffnen_von(engine, ui.ctx(), pl);
             ui.close();
         }
         ui.checkbox(&mut pl.umgangen, "Umgehen");
@@ -865,6 +901,15 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             y += 26.0 + 10.0;
         }
         _ => {}
+    }
+
+    // --- eigene Geräte: Kurzfassung statt der Makroregler (EQ-Kurve, Pegelminderung)
+    if pl.eigen.is_some() {
+        crate::eigen::kurz(ui, Rect::from_min_max(pos2(koerper.left(), y), koerper.max), pl, engine);
+        if wird_gezogen {
+            p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
+        }
+        return aktion;
     }
 
     // --- Makros
