@@ -57,14 +57,6 @@ impl Bezug {
         }
     }
 
-    /// Faktor, um den die Karte schneller läuft als das Projekt.
-    pub fn faktor(&self) -> f64 {
-        match self.lauf {
-            Tempolauf::Normal => 1.0,
-            Tempolauf::Tempo(v) | Tempolauf::Band(v) => v,
-        }
-    }
-
     fn band(&self) -> Option<f64> {
         match self.lauf {
             Tempolauf::Band(v) => Some(v),
@@ -517,6 +509,5 @@ mod tests {
         assert_eq!(band.tonhoehe(127), 127);
         let aus = Bezug::aus(&p, Tempolauf::Normal);
         assert_eq!(aus.zeitfaktor(a, 96.0), 1.25);
-        assert_eq!(aus.faktor(), 1.0);
     }
 }

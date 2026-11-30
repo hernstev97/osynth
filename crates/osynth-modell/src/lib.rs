@@ -26,6 +26,8 @@ use serde::{Deserialize, Serialize};
 
 pub mod tempo;
 pub use tempo::{Takt, TaktPosition, Takte, Taktwechsel, TempoPunkt, TempoStueck, Zeitkarte};
+pub mod varispeed;
+pub use varispeed::{Varispeed, VarispeedAnzeige, VarispeedModus};
 
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
@@ -111,6 +113,9 @@ pub struct Projekt {
     /// Taktartwechsel (OSY-23) an Taktnummern. Leer = eine Taktart im ganzen Song.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taktwechsel: Vec<Taktwechsel>,
+    /// Varispeed (OSY-22): das ganze Projekt schneller oder langsamer, siehe [`varispeed`].
+    #[serde(default, skip_serializing_if = "Varispeed::ist_standard")]
+    pub varispeed: Varispeed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -739,6 +744,7 @@ impl Projekt {
             master: Kanal::master(),
             tempo_punkte: Vec::new(),
             taktwechsel: Vec::new(),
+            varispeed: Varispeed::default(),
         }
     }
 

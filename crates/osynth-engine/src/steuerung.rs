@@ -231,6 +231,8 @@ pub(crate) struct Steuerung {
     bezug: Option<Bezug>,
     /// Varispeed (OSY-22), soweit es Karte und Clips betrifft
     lauf: Tempolauf,
+    /// Varispeed als Bandmaschine: Geschwindigkeit, die der Kern zuletzt bekam (1 = aus)
+    band: f64,
     ereignisse: Vec<Ereignis>,
     schutz: Schutz,
     entfernen: Vec<(String, u64)>,
@@ -320,6 +322,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         tw: None,
         bezug: None,
         lauf: Tempolauf::Normal,
+        band: 1.0,
         ereignisse: Vec::new(),
         schutz: Schutz::Bereit,
         entfernen: Vec::new(),
@@ -421,6 +424,20 @@ impl Steuerung {
             self.neu_bauen = true;
         }
         let tw = TransportWerte::aus(p);
+        // Varispeed (OSY-22): „Nur Geschwindigkeit“ und „Varispeed und MIDI“ über Karte und
+        // Clips, die Bandmaschine im Kern
+        let v = p.varispeed;
+        let (lauf, band) = match (v.wirksam(), v.modus) {
+            (false, _) => (Tempolauf::Normal, 1.0),
+            (true, osynth_modell::VarispeedModus::NurGeschwindigkeit) => (Tempolauf::Tempo(v.faktor()), 1.0),
+            (true, osynth_modell::VarispeedModus::Band) => (Tempolauf::Normal, v.faktor()),
+            (true, osynth_modell::VarispeedModus::BandUndMidi) => (Tempolauf::Band(v.faktor()), 1.0),
+        };
+        self.lauf = lauf;
+        if self.band != band {
+            self.band = band;
+            self.senden(ZuKern::Band(band));
+        }
         let bezug = Bezug::aus(p, self.lauf);
         let karte_neu = self.bezug.as_ref() != Some(&bezug);
         let lauf_neu = self.bezug.as_ref().map(|b| b.lauf) != Some(bezug.lauf);

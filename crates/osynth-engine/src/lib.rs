@@ -49,6 +49,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod aufnahme;
+mod band;
 mod clips;
 mod export;
 mod gemeinsam;

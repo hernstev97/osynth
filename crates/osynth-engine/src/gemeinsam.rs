@@ -253,6 +253,8 @@ pub(crate) enum ZuKern {
     Transport(TransportWerte),
     /// Neue Tempo-Karte (OSY-23); die alte Achse kommt als Müll zurück
     Zeit(Box<crate::zeit::Zeitachse>),
+    /// Varispeed wie eine Bandmaschine (OSY-22): Geschwindigkeit, 1 = aus
+    Band(f64),
     Befehl(KernBefehl),
     Parameter { generation: u64, kanal: usize, geraet: usize, param_id: u32, wert: f64 },
     Note { generation: u64, kanal: usize, status: u8, d1: u8, d2: u8 },

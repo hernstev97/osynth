@@ -98,6 +98,8 @@ pub(crate) struct Kern {
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
     stuecke: [(usize, i64, usize); MAX_STUECKE],
     n_stuecke: usize,
+    /// Varispeed wie eine Bandmaschine (OSY-22); `None` nur, solange `prozess` es ausgeliehen hat
+    band: Option<Box<crate::band::Bandlauf>>,
 }
 
 fn ausgang_ziel(o: &KernOptionen) -> f32 {
@@ -191,15 +193,60 @@ impl Kern {
             sample_vorhoeren: crate::vorhoeren::KernVorhoeren::neu(),
             stuecke: [(0, 0, 0); MAX_STUECKE],
             n_stuecke: 0,
+            band: Some(Box::new(crate::band::Bandlauf::neu())),
         }
     }
 
     /// Einen Block rechnen. `eingang` = Audio-Eingänge (für die Aufnahme), `midi` = MIDI-Eingang
     /// dieses Blocks, `aus_l`/`aus_r` = Ausgang. Höchstens [`MAX_BLOCK`] Samples.
+    ///
+    /// Mit Varispeed als Bandmaschine (OSY-22) rechnet der Kern intern mehr oder weniger Samples
+    /// und der Ausgang wird umgerechnet (`band.rs`); sonst geht es direkt in den Ausgang.
     pub fn prozess(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
+        let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
+        // Nachrichten zuerst: Eine neue Geschwindigkeit gilt schon für diesen Block
+        self.nachrichten();
+        let Some(mut band) = self.band.take() else { return self.prozess_innen(n, eingang, midi, aus_l, aus_r) };
+        if band.aus() {
+            self.band = Some(band);
+            return self.prozess_innen(n, eingang, midi, aus_l, aus_r);
+        }
+        let bedarf = band.bedarf(n);
+        band.eingang_umrechnen(n, bedarf, eingang, midi);
+        let mut fertig = 0;
+        loop {
+            let m = (bedarf - fertig).min(MAX_BLOCK);
+            let (l, r, eingaenge, alle_noten) = band.teile(m);
+            let mut ein: [&[f32]; MAX_EINGAENGE] = [&[]; MAX_EINGAENGE];
+            let k = eingang.len().min(MAX_EINGAENGE);
+            for (z, q) in ein.iter_mut().zip(eingaenge.iter()).take(k) {
+                *z = &q[fertig..fertig + m];
+            }
+            // MIDI dieses Teils (Offsets ab Teilanfang) ohne Reservierung auf den Stapel
+            let mut noten = [MidiEin::default(); 64];
+            let mut n_noten = 0;
+            for e in alle_noten.iter() {
+                let o = e.offset as usize;
+                if o >= fertig && (o < fertig + m || m == 0) && n_noten < noten.len() {
+                    noten[n_noten] = MidiEin { offset: (o - fertig) as u32, ..*e };
+                    n_noten += 1;
+                }
+            }
+            self.prozess_innen(m, &ein[..k], &noten[..n_noten], l, r);
+            band.angehaengt(m);
+            fertig += m;
+            if fertig >= bedarf {
+                break;
+            }
+        }
+        band.ausgeben(&mut aus_l[..n], &mut aus_r[..n]);
+        self.band = Some(band);
+    }
+
+    /// Ein Block des Kerns, direkt (ohne Bandmaschine).
+    fn prozess_innen(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
         let t0 = jetzt_ns();
         let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
-        self.nachrichten();
         let Some(mut g) = self.graph.take() else {
             aus_l[..n].fill(0.0);
             aus_r[..n].fill(0.0);
@@ -350,6 +397,11 @@ impl Kern {
                     let alt = std::mem::replace(&mut self.zeit, neu);
                     melden(&mut self.aus, VonKern::Muell(Muell::Zeit(alt)));
                 }
+                ZuKern::Band(v) => {
+                    if let Some(b) = self.band.as_mut() {
+                        b.faktor_setzen(v);
+                    }
+                }
                 ZuKern::Befehl(b) => self.befehl(b),
                 ZuKern::AufnahmeLatenz { audio, midi } => self.aufnahme_versatz = (audio, midi),
                 ZuKern::AutoMithoeren(an) => self.auto_mithoeren = an,
@@ -477,7 +529,8 @@ impl Kern {
         // Tempo und Taktart an der Abspielposition (OSY-23); ohne Wechsel wie bisher
         let (tempo, zaehler, nenner, taktanfang) = if self.zeit.fest() {
             let spt = self.tw.schlaege_pro_takt();
-            (self.tw.tempo, self.tw.zaehler, self.tw.nenner, (b / spt).floor() * spt)
+            // das Tempo der Achse: mit Varispeed „Nur Geschwindigkeit“ das schnellere (OSY-22)
+            (self.zeit.tempo_bei(0.0), self.tw.zaehler, self.tw.nenner, (b / spt).floor() * spt)
         } else {
             let t = self.zeit.takt_bei(b);
             (self.zeit.tempo_bei(b), t.taktart.zaehler, t.taktart.nenner, t.anfang)

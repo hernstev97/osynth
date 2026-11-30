@@ -75,6 +75,9 @@ pub(crate) fn exportieren(
     // Länge über die Tempo-Karte (OSY-23); bei festem Tempo dieselbe Rechnung wie bisher
     let karte = p.zeitkarte();
     let dauer_s = if karte.tempo_fest() { (e - a) * 60.0 / tempo } else { karte.dauer(a, e) };
+    // Varispeed (OSY-22) gilt im Export wie bei der Wiedergabe (Logic: Bounce): schneller = kürzer
+    let v = p.varispeed.faktor();
+    let dauer_s = if v == 1.0 { dauer_s } else { dauer_s / v };
     let gesamt = (dauer_s * sr as f64).round() as usize + (export.ausklang_s.max(0.0) * sr as f64).round() as usize;
     let mut teil = export.ziel.clone().into_os_string();
     teil.push(".teil");
@@ -109,7 +112,12 @@ pub(crate) fn exportieren(
     while fertig < gesamt {
         let m = (gesamt - fertig + vorlauf.unwrap_or(0)).min(BLOCK);
         kern.prozess(m, &[], &[], &mut l[..m], &mut r[..m]);
-        let rest = vorlauf.get_or_insert_with(|| kern.anzeige.latenz.load(Ordering::Relaxed) as usize);
+        // (als Bandmaschine zählt die Latenz der Plugins in internen Samples: am Ausgang ÷ Faktor)
+        let band = if p.varispeed.wirksam() && p.varispeed.modus == osynth_modell::VarispeedModus::Band { v } else { 1.0 };
+        let rest = vorlauf.get_or_insert_with(|| {
+            let latenz = kern.anzeige.latenz.load(Ordering::Relaxed) as f64;
+            if band == 1.0 { latenz as usize } else { (latenz / band).round() as usize }
+        });
         let ab = (*rest).min(m);
         *rest -= ab;
         let bis = m.min(ab + gesamt - fertig);
