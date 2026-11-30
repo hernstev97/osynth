@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 pub mod bausteine;
 pub mod eq;
 pub mod kompressor;
+pub mod messung;
 
 pub use bausteine::abgriff::Abgriff;
 

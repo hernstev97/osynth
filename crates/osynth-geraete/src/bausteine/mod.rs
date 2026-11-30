@@ -7,3 +7,5 @@
 pub mod abgriff;
 pub mod denormal;
 pub mod spektrum;
+pub mod filter;
+pub mod glaettung;
