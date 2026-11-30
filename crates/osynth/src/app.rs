@@ -64,8 +64,10 @@ pub struct App {
     verlauf: Verlauf,
     auswahl: Auswahl,
     reiter: UntenReiter,
-    /// Höhe des unteren Bereichs je Reiter (Mixer, Geräte, Editor)
-    unten_h: [f32; 3],
+    /// Höhe des unteren Bereichs je Reiter (Mixer, Geräte, Editor) als Anteil an der
+    /// Höhe unter der Kopfzeile (Stevens Entscheidung 30.11.: richtet sich nach dem Fenster,
+    /// Ziehen ändert den Anteil)
+    unten_anteil: [f32; 3],
     unten_zu: bool,
     fokus: Bereich,
     kopf: Kopf,
@@ -285,7 +287,7 @@ impl App {
             verlauf,
             auswahl,
             reiter: UntenReiter::Mixer,
-            unten_h: [theme::UNTEN_H, theme::UNTEN_KETTE_H, theme::UNTEN_KETTE_H + 40.0],
+            unten_anteil: theme::UNTEN_ANTEIL,
             unten_zu: false,
             fokus: Bereich::Arrangement,
             kopf: Kopf::default(),
@@ -1145,7 +1147,7 @@ impl App {
             r
         });
         let haupt = Rect::from_min_max(pos2(links, kopf_r.max.y), pos2(voll.max.x - 6.0, voll.max.y - 6.0));
-        let unten_h = if self.unten_zu { 40.0 + 2.0 } else { self.unten_h[self.reiter as usize].clamp(140.0, (haupt.height() - 220.0).max(140.0)) };
+        let unten_h = if self.unten_zu { 40.0 + 2.0 } else { theme::unten_hoehe(self.unten_anteil[self.reiter as usize], haupt.height()) };
         let unten_r = Rect::from_min_max(pos2(haupt.min.x, haupt.max.y - unten_h), haupt.max);
         let arr_r = Rect::from_min_max(haupt.min, pos2(haupt.max.x, unten_r.min.y - 6.0));
 
@@ -1204,7 +1206,8 @@ impl App {
         let tr = ui.interact(trenner, Id::unique("unten-trenner"), Sense::drag()).on_hover_cursor(CursorIcon::ResizeVertical);
         if tr.dragged() && !self.unten_zu {
             let i = self.reiter as usize;
-            self.unten_h[i] = (unten_h - tr.drag_delta().y).clamp(140.0, (haupt.height() - 220.0).max(140.0));
+            let neu = theme::unten_hoehe((unten_h - tr.drag_delta().y) / haupt.height().max(1.0), haupt.height());
+            self.unten_anteil[i] = neu / haupt.height().max(1.0);
         }
         self.unten(ui, unten_r, &mut aktionen);
 

@@ -69,6 +69,15 @@ pub const LINEAL_H: f32 = 40.0;
 pub const SPUR_H: f32 = 68.0;
 pub const UNTEN_H: f32 = 506.0;
 pub const UNTEN_KETTE_H: f32 = 384.0;
+/// Höhe des unteren Bereichs als Anteil an der Höhe unter der Kopfzeile, je Reiter
+/// (Mixer, Geräte, Editor). Aus F abgeleitet: 506 bzw. 384 Punkte bei 1271 − 56 − 6 = 1209.
+pub const UNTEN_ANTEIL: [f32; 3] = [UNTEN_H / 1209.0, UNTEN_KETTE_H / 1209.0, (UNTEN_KETTE_H + 40.0) / 1209.0];
+
+/// Höhe des unteren Bereichs aus Anteil und verfügbarer Höhe; das Arrangement behält
+/// mindestens 220 Punkte, der untere Bereich mindestens 140.
+pub fn unten_hoehe(anteil: f32, verfuegbar: f32) -> f32 {
+    (anteil * verfuegbar).round().clamp(140.0, (verfuegbar - 220.0).max(140.0))
+}
 pub const PANEL_RADIUS: f32 = 6.0;
 pub const CTL_RADIUS: f32 = 5.0;
 pub const GRP_H: f32 = 32.0;
@@ -177,5 +186,22 @@ pub fn pan(p: f64) -> String {
         0 => "C".into(),
         x if x < 0 => format!("L{}", -x),
         x => format!("R{x}"),
+    }
+}
+
+#[cfg(test)]
+mod tests_unten {
+    use super::*;
+
+    #[test]
+    fn unten_wie_f_und_nach_fenster() {
+        // F: 2259 × 1271 → genau 506 bzw. 384
+        assert_eq!(unten_hoehe(UNTEN_ANTEIL[0], 1209.0), 506.0);
+        assert_eq!(unten_hoehe(UNTEN_ANTEIL[1], 1209.0), 384.0);
+        // 1920 × 1080 (HDMI-A-1): kleiner, das Arrangement behält mehr
+        let h = 1080.0 - 56.0 - 6.0;
+        assert!((unten_hoehe(UNTEN_ANTEIL[0], h) - 426.0).abs() <= 1.0);
+        // sehr niedriges Fenster: Arrangement mindestens 220
+        assert_eq!(unten_hoehe(0.9, 500.0), 280.0);
     }
 }
