@@ -3,7 +3,8 @@
 //! ## Wie ein Schlag entsteht
 //! Die Stil-Daten ([`crate::stile`]) geben jedem möglichen Schlag eine Stufe 0…9.
 //! Jeder Schlag bekommt daraus eine feste **Schwelle** zwischen 0 und 1; wo genau
-//! sie innerhalb ihrer Stufe liegt, bestimmt die Saat. Der Schlag spielt, sobald
+//! sie um ihre Stufe herum liegt, bestimmt die Saat. Die Schwellen einer Spur
+//! werden dabei gleichmäßig verteilt, damit sie sich nirgends häufen. Der Schlag spielt, sobald
 //! die Dichte seiner Gruppe die Schwelle erreicht. Die Schwelle hängt nicht vom
 //! Feld ab. Daraus folgt:
 //!
@@ -16,8 +17,11 @@
 //! Fills (wie oft, wie groß) und für die kleinen Unterschiede im Anschlag.
 //!
 //! ## Abwechslung über die Takte
-//! Das Gerüst (Stufen bis 5) wiederholt sich alle zwei Takte, Verzierungen
-//! (Stufen 6 und 7) alle vier, die seltensten (ab 8) alle acht Takte.
+//! Das Gerüst (Stufe 0) steht in jedem Takt so, wie die Stil-Daten es schreiben
+//! (ein oder zwei Takte lang). Was das Feld dazuholt, wiederholt sich alle vier
+//! Takte (Stufen 1 bis 7) oder alle acht (ab Stufe 8): Innerhalb von vier Takten
+//! hat jeder Takt eigene Schwellen, die Takte unterscheiden sich also dort leicht,
+//! wo das Feld gerade eine Stufe durchquert.
 
 use std::fmt;
 
@@ -181,32 +185,57 @@ impl<'a> Bau<'a> {
             let stufen_takt = &stufen[takt % stufen.len()];
             let betont_takt = betont.get(takt % betont.len().max(1));
             let aufl = stufen_takt.len();
+            let je_viertel_daten = (aufl / 4).max(1);
+            // Ein Roll kommt als Ganzes: alle Schläge einer Zählzeit teilen eine Schwelle.
+            let platz = |i: usize| match spur.art {
+                SpurArt::Roll => (i / je_viertel_daten) as u64,
+                _ => i as u64,
+            };
+            let plaetze = |stufe: Option<u8>| -> Vec<u64> {
+                stufen_takt
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.is_some() && (stufe.is_none() || **s == stufe))
+                    .map(|(i, _)| platz(i))
+                    .collect()
+            };
+            // Lage jedes Schlags im Bereich seiner Stufe (0…1), gleichmäßig verteilt.
+            let lagen_stufe: Vec<Vec<(u64, f32)>> = (0..=9u8)
+                .map(|stufe| {
+                    gleichmaessig(&plaetze(Some(stufe)), |p| {
+                        let klasse = takt_klasse(takt, stufe);
+                        einheit(saat, &[ZWECK_STUFE, ort[0], ort[1], klasse, u64::from(stufe), p])
+                    })
+                })
+                .collect();
+            let lagen_laut = gleichmaessig(&plaetze(None), |p| {
+                einheit(saat, &[ZWECK_LAUT, ort[0], ort[1], takt as u64 % 4, p])
+            });
+
             for (i, stufe) in stufen_takt.iter().enumerate() {
                 let Some(stufe) = *stufe else { continue };
+                if stufe > 0 {
+                    // Die Schwellen einer Stufe streuen um ± eine Stufe. So kommen ihre
+                    // Schläge nach und nach, und benachbarte Stufen greifen ineinander.
+                    // Bei Dichte 0 spielt nur das Gerüst, bei 1 alles.
+                    let lage = lage_von(&lagen_stufe[stufe as usize], platz(i));
+                    let schwelle = (f32::from(stufe) - 0.95 + 1.9 * lage) / 10.0;
+                    if dichte < schwelle {
+                        continue;
+                    }
+                }
+                if spur.ab_laut > 0.0 {
+                    // Die Schläge der Spur kommen über einen Bereich von 0,3 um
+                    // `ab_laut` nach und nach dazu; ganz laut sind alle da.
+                    let von = (spur.ab_laut - 0.15).max(0.02);
+                    let bis = (spur.ab_laut + 0.15).min(0.98);
+                    let schwelle = von + lage_von(&lagen_laut, platz(i)) * (bis - von);
+                    if self.e.laut < schwelle {
+                        continue;
+                    }
+                }
                 let betonung = betont_takt.and_then(|b| b.get(i).copied().flatten());
                 for step in self.ziele(aufl, i) {
-                    // Ein Roll kommt als Ganzes: alle Schläge der Zählzeit teilen eine Schwelle.
-                    let platz = match spur.art {
-                        SpurArt::Roll => (step / self.je_viertel) as u64,
-                        _ => step as u64,
-                    };
-                    if stufe > 0 {
-                        let u = einheit(
-                            saat,
-                            &[ZWECK_STUFE, ort[0], ort[1], takt_klasse(takt, stufe), platz],
-                        );
-                        let schwelle = (f32::from(stufe) - 0.5 + u) / 10.0;
-                        if dichte < schwelle {
-                            continue;
-                        }
-                    }
-                    if spur.ab_laut > 0.0 {
-                        let u = einheit(saat, &[ZWECK_LAUT, ort[0], ort[1], takt as u64 % 2, platz]);
-                        let schwelle = spur.ab_laut + (u - 0.5) * 0.16;
-                        if self.e.laut < schwelle {
-                            continue;
-                        }
-                    }
                     let akzent = match betonung {
                         Some(b) => (f32::from(b) + 1.0) / 10.0,
                         None => self.akzent_ohne_angabe(spur.art, stufe, step),
@@ -407,11 +436,34 @@ impl<'a> Bau<'a> {
     }
 }
 
+/// Verteilt Plätze gleichmäßig über 0…1: Die Saat bestimmt die Reihenfolge, jeder
+/// Platz bekommt sein eigenes Fach. So häufen sich die Schwellen nirgends, und
+/// eine kleine Bewegung am Feld überschreitet nie viele auf einmal.
+fn gleichmaessig(plaetze: &[u64], wert: impl Fn(u64) -> f32) -> Vec<(u64, f32)> {
+    let mut eindeutig = plaetze.to_vec();
+    eindeutig.sort_unstable();
+    eindeutig.dedup();
+    let mut mit_wert: Vec<(u64, f32)> = eindeutig.into_iter().map(|p| (p, wert(p))).collect();
+    mit_wert.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    let anzahl = mit_wert.len() as f32;
+    mit_wert
+        .into_iter()
+        .enumerate()
+        .map(|(rang, (p, u))| (p, (rang as f32 + u) / anzahl))
+        .collect()
+}
+
+fn lage_von(lagen: &[(u64, f32)], platz: u64) -> f32 {
+    lagen
+        .iter()
+        .find(|(p, _)| *p == platz)
+        .map_or(0.5, |(_, lage)| *lage)
+}
+
 /// Welche Takte sich eine Schwelle teilen (siehe Modulbeschreibung).
 fn takt_klasse(takt: usize, stufe: u8) -> u64 {
     let periode = match stufe {
-        0..=5 => 2,
-        6..=7 => 4,
+        0..=7 => 4,
         _ => 8,
     };
     (takt % periode) as u64

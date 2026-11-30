@@ -172,6 +172,38 @@ fn daten_sind_sauber_geschrieben() {
 }
 
 #[test]
+fn stufen_haeufen_sich_nicht() {
+    // Liegen in einem Grundmuster viele Schläge auf derselben Stufe, kämen sie am
+    // Feld fast gleichzeitig. Je Stufe darum höchstens 8 Schläge je Takt (eine
+    // durchlaufende Achtel-Figur), über alle Spuren zusammen.
+    for stil in Stil::ALLE {
+        for g in stil.daten().grundmuster {
+            let mut je_stufe = [0.0f32; 10];
+            for s in g.spuren.iter().filter(|s| s.art == SpurArt::Haupt) {
+                let takte: Vec<&str> = s.stufen.split('|').collect();
+                for t in &takte {
+                    for c in t.chars().filter_map(|c| c.to_digit(10)) {
+                        je_stufe[c as usize] += 1.0 / takte.len() as f32;
+                    }
+                }
+            }
+            for (stufe, anzahl) in je_stufe.iter().enumerate().skip(1) {
+                assert!(
+                    *anzahl <= 8.0,
+                    "{} · {}: {anzahl} Schläge je Takt auf Stufe {stufe}",
+                    stil.name(),
+                    g.name
+                );
+            }
+            // Das Feld soll überall etwas bewirken: Schläge in der unteren und der
+            // oberen Hälfte der Stufen.
+            assert!(je_stufe[1..=4].iter().sum::<f32>() >= 2.0, "{} · {}", stil.name(), g.name);
+            assert!(je_stufe[5..=9].iter().sum::<f32>() >= 2.0, "{} · {}", stil.name(), g.name);
+        }
+    }
+}
+
+#[test]
 fn acht_stile_mit_namen_tempo_und_kit() {
     assert_eq!(Stil::ALLE.len(), 8);
     let mut namen: Vec<&str> = Stil::ALLE.iter().map(|s| s.name()).collect();
