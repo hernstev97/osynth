@@ -12,7 +12,7 @@ Der Meilenstein „Arbeitsfluss“ läuft in sieben Paketen parallel: Routing, S
 
 Die Entwürfe liegen unter `design/arbeitsfluss/`.
 
-**Auf main:** Pianoroll, Spuren und Zoom, Raster.
+**Auf main:** Pianoroll, Spuren und Zoom, Raster, Clips, Bibliothek.
 
 ## Starten
 
@@ -29,9 +29,9 @@ cargo build --release -p osynth -p osynth-plugin-worker
 | Pianoroll | OSY-13, OSY-14, OSY-15, Pianoroll-Teil von OSY-3 und OSY-7 | **auf main**, zum Testen |
 | Spuren und Zoom | OSY-2, OSY-3, OSY-7, OSY-8, OSY-9 | **auf main**, zum Testen |
 | Raster | OSY-4 | **auf main** (Variante B, Magnet mit N), zum Testen |
+| Clips | OSY-10, OSY-11 | **auf main**, zum Testen |
+| Bibliothek | OSY-5, OSY-19, OSY-20 | **auf main**, zum Testen |
 | Routing | OSY-1, OSY-12, OSY-50 | in Arbeit |
-| Clips | OSY-10, OSY-11 | in Arbeit |
-| Bibliothek | OSY-5, OSY-19, OSY-20 | in Arbeit |
 | Einstellungen und Projekt | OSY-16, OSY-17, OSY-18 | in Arbeit |
 
 ## Testliste für Steven
@@ -84,11 +84,56 @@ cargo build --release -p osynth -p osynth-plugin-worker
 2. Auf den Magnet neben „1/16“ klicken: Er wird gedimmt, und Clips lassen sich frei verschieben. N schaltet ihn wieder an.
 3. In die Pianoroll klicken und N drücken: Nur das Einrasten der Pianoroll schaltet um.
 
+### Clips: Blenden, Lautstärke, Loop (OSY-10, OSY-11)
+
+1. `material/drums_120bpm.wav` importieren und mit der Maus über den Clip fahren. Oben links und rechts erscheinen runde Griffe, oben in der Mitte ein flacher.
+2. **Blende:**
+   - Den rechten runden Griff nach links ziehen: Die Ausblende erscheint, die Wellenform wird zum Ende hin kleiner.
+   - Leertaste: Der Loop blendet aus.
+   - Doppelklick auf den Griff: Die Blende ist weg. Strg+Z bringt sie zurück.
+3. **Lautstärke am Clip:**
+   - Den flachen Griff in der Mitte nach unten ziehen. Daneben steht der Wert („−6,0 dB“), die Wellenform wird kleiner, es wird leiser. Doppelklick setzt 0 dB.
+   - Zwei Clips mit Umschalt wählen und am Griff des einen ziehen: Beide ändern sich um gleich viel.
+4. **Lautstärke im Editor:** Doppelklick in die Clipmitte. Im Reiter „Editor“ steht „Lautstärke“, Ziehen ändert den Wert.
+5. **Loop:**
+   - Die obere Hälfte der rechten Clipkante nach rechts ziehen: Der Clip wiederholt sich, die Durchgänge sind heller und haben eine feine Kante. Abspielen: Es läuft lückenlos.
+   - Die untere Hälfte der Kante ändert die Länge wie bisher.
+6. **MIDI-Loop:**
+   - Einen MIDI-Clip mit Serum zeichnen und ein paar Noten setzen, eine davon lang über das Ende hinaus.
+   - Oben rechts aufziehen und abspielen: Die Noten wiederholen sich, keine Note hängt.
+   - Stop während einer Note: Alles ist aus.
+7. Mit Strg+B exportieren und anhören: Die Datei klingt wie die Wiedergabe.
+
+### Bibliothek und Vorhören (OSY-5, OSY-19, OSY-20)
+
+Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eigene Vorhör-Lautstärke (−12 dB).
+
+1. Nach dem ersten Start gibt es `~/Musik/OSYNTH/Bibliothek/Samples/` mit den zehn Ordnern. Links auf „Samples“ klicken: „Projekt“ und „Bibliothek“ erscheinen als Baum.
+2. **Aus Dolphin auf das Arrangement ziehen:** Eine Audiodatei ziehen. Es entsteht ein Clip, und die Datei liegt zusätzlich in „Ablage“.
+3. **Aus Dolphin auf einen Ordner ziehen:** Eine Datei auf „Kicks“ in der Leiste ziehen. Der Ordner leuchtet bernsteinfarben mit „kopieren“, die Datei landet nur dort, ein Clip entsteht nicht. **Bitte ausprobieren, das echte Wayland-Ziehen aus Dolphin konnte ich nicht testen.**
+4. Dieselbe Datei noch einmal auf „Kicks“ ziehen: Die Meldung lautet „liegt schon in Kicks“, eine zweite Kopie entsteht nicht.
+5. **Kopieren und Verschieben in der Leiste:**
+   - Ein Sample aus dem Projekt auf „Bass“ ziehen (Hinweis „kopieren“).
+   - Dann aus „Bass“ auf „Synths“ ziehen (Hinweis „verschieben“).
+   - In Dolphin prüfen: Die Datei liegt jetzt in „Synths“.
+6. **Vorhören:**
+   - Ein Sample anklicken: Es klingt, die Welle wird grün. Noch einmal klicken: still. Ein anderes Sample ersetzt das erste.
+   - `drums_120bpm.wav` bei Tempo 100 vorhören und „im Projekttempo vorhören“ einschalten: Es spielt langsamer, ohne tiefer zu klingen.
+7. **Ordner:**
+   - „+ Ordner“: Den Namen tippen und Enter drücken.
+   - Rechtsklick, dann „Umbenennen“.
+   - Unter „Plugins“ Serum 2 auf einen eigenen Ordner ziehen. Serum bleibt in `~/.vst3`, nur `Bibliothek/Plugins.json` ändert sich.
+8. **Projekt bleibt heil:** Ein Projekt mit einem Sample aus der Bibliothek sichern, die Datei in der Bibliothek verschieben und das Projekt neu öffnen. Der Clip klingt weiter.
+9. Eine FLAC- oder MP3-Datei aus der Liste auf eine Spur ziehen: Der Clip hat die echte Länge, nicht 4 s.
+
 ## Belege
 
 - **Pianoroll:** `cargo test -p osynth` auf main nach dem Zusammenführen grün: 74 Unit-Tests und alle Bedientests, davon 8 neue Bedientests für die Pianoroll. Bilder: `docs/bilder/arbeitsfluss/pianoroll/` (DP-2 und HDMI-A-1). Bericht: `docs/arbeitsfluss-bericht-pianoroll.md`.
 - **Spuren und Zoom:** neue Bedientests in `tests/` (Ablegen, Umsortieren, Duplizieren mit echtem Dragonfly, Zoom und Bildlauf, Strg+X). Bilder: `docs/bilder/arbeitsfluss/spuren/`. Bericht: `docs/arbeitsfluss-bericht-spuren.md`.
 - **Raster:** `tests/einrasten.rs` (vier Bedientests). Bilder: Varianten A/B/C und das fertige B (`raster-final-*`, `magnet-final-*`) in `docs/bilder/arbeitsfluss/raster/`. Bericht: `docs/arbeitsfluss-bericht-raster.md`.
+- **Clips:** Engine-Tests für MIDI- und Audio-Loops (Loop-Grenze mitten im Block, Noten-Aus, `assert_no_alloc` mit 0 Reservierungen), Export mit nachgemessenem Pegel (−6,00 dB, bitgleich mit der Wiedergabe), Bedientests für die Griffe. Bilder: `docs/bilder/arbeitsfluss/clips/`. Bericht: `docs/arbeitsfluss-bericht-clips.md`.
+- **Bibliothek:** 7 Unit-Tests für die Bibliothek, 6 Engine-Tests fürs Vorhören (Pegel, Deckel, Schutz bei NaN und zu lauten Dateien, `assert_no_alloc`), 4 Bedientests. Alles läuft in Temp-Ordnern, deine echte Bibliothek wurde nicht angelegt. Bilder: `docs/bilder/arbeitsfluss/bibliothek/`. Bericht: `docs/arbeitsfluss-bericht-bibliothek.md`.
+- **Nach dem Zusammenführen von Clips und Bibliothek:** `cargo test -p osynth -p osynth-engine -p osynth-modell -p projektstand` grün, 264 Tests in 37 Testprogrammen.
 - **Nach dem Zusammenführen von Pianoroll, Spuren und Raster:** `cargo test -p osynth` grün, 124 Tests in 13 Testprogrammen. Beim Zusammenführen vereint:
   - eine Kürzel-Weiche für Arrangement und Pianoroll
   - eine Bildlaufleiste
@@ -126,3 +171,21 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 **Raster**
 
 17. Das Lineal der Pianoroll zeigt noch die alten Teilstriche. Vorschlag: an die drei Stufen des Rasters angleichen.
+
+**Clips** (alle Griffe in `clipgriffe.rs`, leicht änderbar)
+
+18. **Blendengriffe** sitzen an den oberen Ecken des Clipkörpers, unter der Namenszeile. Logic 11 setzt sie auf die Namenszeile, dort würden sie den Namen verdecken. Vorschlag: so lassen.
+19. **Lautstärke-Griff** oben in der Mitte (wie Cubase und Studio One; Logic hat dafür nur den Inspector). Strg+Ziehen wäre mit „Strg = Raster aus“ kollidiert. Vorschlag: so lassen.
+20. **Loop-Griff:** Die obere Hälfte der rechten Kante zieht den Loop auf, die untere ändert die Länge, wie in Logic. Die Länge eines Durchgangs ändert man unten an der ersten Loop-Grenze.
+21. **Linker Rand bei einem Loop:** Der Inhalt bleibt im Song stehen, das Fenster gleitet darüber. Logic würde den Durchgang mitkürzen. Vorschlag: so lassen, weil es zum Teilen passt.
+22. **An Loop-Grenzen gibt es keine 2-ms-Blende**, damit nahtlose Loops nahtlos bleiben. Ein hart geschnittener Durchgang kann dadurch knacken (wie in Logic).
+23. **Mauszeiger am Loop-Griff:** egui hat keinen eigenen Loop-Zeiger. Gezeigt werden der „Alias“-Zeiger und ein kleiner Kreispfeil. Reicht das?
+
+**Bibliothek**
+
+24. **Ablage auch beim Import über den Dateidialog?** Heute kommt nur beim Ziehen von außen auf eine Spur eine Kopie in die Ablage (Entscheidung 28). Vorschlag: auch beim Dialog-Import.
+25. **Vorhören während der Wiedergabe** läuft weiter, Play hält es nicht an (Ableton). Passt das?
+26. **Verschieben auf eine inhaltsgleiche Datei:** Liegt im Zielordner schon dieselbe Datei (byteweise gleich), entfernt OSYNTH die Quelle, damit keine zweite Kopie entsteht. Das ist die einzige Stelle, an der OSYNTH in der Bibliothek etwas löscht. Wenn dir das zu riskant ist, bleiben eben beide liegen.
+27. **Vorgefertigte Ordner** lassen sich nicht umbenennen, sonst kämen sie beim nächsten Start wieder dazu.
+28. **Löschen aus der Bibliothek** gibt es in der Leiste noch nicht. Vorschlag: Rechtsklick „In den Papierkorb“ (freedesktop-Papierkorb, nie endgültig löschen), wie in Logic.
+29. **Plugin-Ordner** liegen in `Bibliothek/Plugins.json`, damit sie mit der Bibliothek mitwandern. Einverstanden?
