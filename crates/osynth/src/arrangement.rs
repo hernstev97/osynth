@@ -106,7 +106,27 @@ pub struct Arrangement {
     hoehe_ziehen: Option<(String, f32)>,
     /// Spur wird am Kopf gezogen (OSY-8): ID der Spur
     spur_ziehen: Option<String>,
+    /// Playhead beim Abspielen folgen (Logic „Mitlaufen“/Catch, OSY-3). Zustand des
+    /// Fensters, nicht des Projekts.
+    pub mitlaufen: bool,
+    /// Z (OSY-3): Ansicht vor dem Zoomen und die gesetzte Ansicht; noch einmal Z bei
+    /// unveränderter Ansicht kehrt zurück (Logic)
+    zoom_vorher: Option<(Ansicht, Ansicht)>,
 }
+
+/// Sichtbarer Ausschnitt des Arrangements (für Z: zurück zur vorigen Ansicht).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ansicht {
+    achse: Zeitachse,
+    v_zoom: f32,
+    scroll_y: f32,
+}
+
+/// Rand beim Zoom auf die Auswahl (Anteil der Breite je Seite)
+const Z_RAND: f64 = 0.02;
+/// Senkrechter Zoom: Grenzen
+pub const V_ZOOM_MIN: f32 = 0.5;
+pub const V_ZOOM_MAX: f32 = 3.0;
 
 impl Default for Arrangement {
     fn default() -> Self {
@@ -128,6 +148,8 @@ impl Default for Arrangement {
             aufnahme: None,
             hoehe_ziehen: None,
             spur_ziehen: None,
+            mitlaufen: true,
+            zoom_vorher: None,
         }
     }
 }
@@ -210,7 +232,10 @@ impl Arrangement {
         let koepfe_r = Rect::from_min_max(pos2(innen.min.x, werkzeug_r.max.y), pos2(innen.min.x + theme::SPURKOPF_B, innen.max.y));
         let flaeche_r = Rect::from_min_max(pos2(koepfe_r.max.x, werkzeug_r.max.y), innen.max);
         let lineal_r = Rect::from_min_size(flaeche_r.min, vec2(flaeche_r.width(), theme::LINEAL_H));
-        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), flaeche_r.max);
+        // Bildlaufleisten rechts und unten (OSY-3); Spuren und Köpfe enden darüber
+        let bl = crate::widgets::BILDLAUF_B;
+        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), pos2(flaeche_r.max.x - bl, flaeche_r.max.y - bl));
+        let koepfe_r = Rect::from_min_max(koepfe_r.min, pos2(koepfe_r.max.x, spuren_r.max.y));
         self.spuren_rect = spuren_r;
 
         if !self.angepasst && spuren_r.width() > 100.0 && (spuren_r.width() - self.angepasst_b).abs() > 0.5 {
@@ -228,6 +253,7 @@ impl Arrangement {
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
         self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
+        self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
 
@@ -323,6 +349,12 @@ impl Arrangement {
                 let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width());
                 self.achse.zoomen(if t == Taste::ZoomRein { 1.25 } else { 0.8 }, x);
             }
+            Taste::ZoomSenkrechtRein | Taste::ZoomSenkrechtRaus => {
+                self.angepasst = true;
+                let f = if t == Taste::ZoomSenkrechtRein { 1.25 } else { 0.8 };
+                self.v_zoom_setzen(self.v_zoom * f, 0.0);
+            }
+            Taste::ZoomAuswahl => self.zoom_auf_auswahl(p, auswahl),
             Taste::Hoch | Taste::Runter => {
                 let i = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
                 let n = p.spuren.len();
@@ -337,6 +369,100 @@ impl Arrangement {
             }
             _ => {}
         }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Zoom und Bildlauf (OSY-3)
+    // ---------------------------------------------------------------------------------
+
+    fn ansicht(&self) -> Ansicht {
+        Ansicht { achse: self.achse, v_zoom: self.v_zoom, scroll_y: self.scroll_y }
+    }
+
+    /// Senkrechten Zoom setzen; der Punkt `anker_y` (relativ zur Oberkante der Spuren)
+    /// bleibt stehen.
+    pub fn v_zoom_setzen(&mut self, neu: f32, anker_y: f32) {
+        let alt = self.v_zoom;
+        self.v_zoom = neu.clamp(V_ZOOM_MIN, V_ZOOM_MAX);
+        self.scroll_y = ((self.scroll_y + anker_y) * self.v_zoom / alt - anker_y).max(0.0);
+    }
+
+    /// Z (Logic): auf die ausgewählten Clips zoomen (waagrecht und senkrecht), ohne Auswahl
+    /// auf das ganze Projekt. Noch einmal Z, ohne dass sich die Ansicht inzwischen geändert
+    /// hat, kehrt zur Ansicht davor zurück.
+    pub fn zoom_auf_auswahl(&mut self, p: &Projekt, auswahl: &Auswahl) {
+        if let Some((vorher, gesetzt)) = self.zoom_vorher.take()
+            && gesetzt == self.ansicht()
+        {
+            self.achse = vorher.achse;
+            self.v_zoom = vorher.v_zoom;
+            self.scroll_y = vorher.scroll_y;
+            return;
+        }
+        let n = p.spuren.len();
+        let (b, h) = (self.spuren_rect.width(), self.spuren_rect.height());
+        if n == 0 || b < 20.0 || h < 20.0 {
+            return;
+        }
+        let takt = p.taktart.schlaege_pro_takt();
+        let gewaehlt: Vec<(usize, &Clip)> = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(s, c)| (s, &p.spuren[s].clips[c]))).collect();
+        let (a, e, s0, s1) = if gewaehlt.is_empty() {
+            let e = ((p.ende() / takt).ceil() * takt).max(4.0 * takt);
+            (0.0, e, 0, n - 1)
+        } else {
+            let a = gewaehlt.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min);
+            let e = gewaehlt.iter().map(|(_, c)| c.position + c.laenge).fold(f64::MIN, f64::max);
+            let s0 = gewaehlt.iter().map(|g| g.0).min().unwrap_or(0);
+            let s1 = gewaehlt.iter().map(|g| g.0).max().unwrap_or(0);
+            (a, e, s0, s1)
+        };
+        let vorher = self.ansicht();
+        // waagrecht: Bereich mit etwas Rand
+        let dauer = (e - a).max(0.25);
+        self.achse.px_pro_schlag = (b as f64 / (dauer * (1.0 + 2.0 * Z_RAND))).clamp(crate::raster::ZOOM_MIN, crate::raster::ZOOM_MAX);
+        self.achse.links = (a - dauer * Z_RAND).max(0.0);
+        // senkrecht: die Spuren s0..=s1 füllen die Höhe
+        let basis = |s: &osynth_modell::Spur| s.hoehe.unwrap_or(theme::SPUR_H);
+        let summe: f32 = p.spuren[s0..=s1].iter().map(basis).sum();
+        self.v_zoom = (h / summe.max(1.0)).clamp(V_ZOOM_MIN, V_ZOOM_MAX);
+        self.scroll_y = p.spuren[..s0].iter().map(|s| (basis(s) * self.v_zoom).max(SPUR_H_MIN)).sum();
+        self.angepasst = true;
+        self.zoom_vorher = Some((vorher, self.ansicht()));
+    }
+
+    /// Bildlaufleisten unten (Zeit) und rechts (Spuren), dazu die Ecke und der Streifen unter
+    /// den Spurköpfen.
+    fn bildlaufleisten(&mut self, ui: &mut egui::Ui, flaeche: Rect, spuren: Rect, koepfe: Rect, p: &Projekt) {
+        use crate::widgets::{Richtung, bildlaufleiste};
+        let waag = Rect::from_min_max(pos2(flaeche.min.x, spuren.max.y), pos2(spuren.max.x, flaeche.max.y));
+        let senk = Rect::from_min_max(pos2(spuren.max.x, spuren.min.y), pos2(flaeche.max.x, spuren.max.y));
+        let pa = ui.painter();
+        pa.rect_filled(Rect::from_min_max(pos2(koepfe.min.x, spuren.max.y), pos2(koepfe.max.x, flaeche.max.y)), 0.0, theme::PANEL);
+        pa.rect_filled(Rect::from_min_max(pos2(spuren.max.x, spuren.max.y), flaeche.max), 0.0, theme::PANEL);
+        malen::hstrich(pa, koepfe.min.x, koepfe.max.x - 1.0, spuren.max.y, theme::LINE);
+        // Zeit: Inhalt = Projekt plus vier Takte, mindestens der Anfangsbereich und das Sichtbare
+        let takt = p.taktart.schlaege_pro_takt();
+        let sichtbar = spuren.width() as f64 / self.achse.px_pro_schlag;
+        let inhalt = ((p.ende() / takt).ceil() * takt + 4.0 * takt).max(ANFANGS_TAKTE_MIN * takt).max(self.achse.links + sichtbar);
+        if let Some(v) = bildlaufleiste(ui, waag, Id::unique("arr-bildlauf-zeit"), Richtung::Waagerecht, inhalt, sichtbar, self.achse.links) {
+            self.achse.links = v.max(0.0);
+            self.angepasst = true;
+        }
+        // Spuren: wie das Mausrad (Inhalt plus 120 Punkte Luft unten)
+        let inhalt = (self.zeilen.ende() + 120.0) as f64;
+        if let Some(v) = bildlaufleiste(ui, senk, Id::unique("arr-bildlauf-spuren"), Richtung::Senkrecht, inhalt, spuren.height() as f64, self.scroll_y as f64) {
+            self.scroll_y = v as f32;
+        }
+    }
+
+    /// Lage der Bildlaufleisten im letzten Bild (waagerecht, senkrecht), für Tests und Bilder.
+    pub fn bildlauf_lage(&self) -> (Rect, Rect) {
+        let r = self.spuren_rect;
+        let bl = crate::widgets::BILDLAUF_B;
+        (
+            Rect::from_min_max(pos2(r.min.x, r.max.y), pos2(r.max.x, r.max.y + bl)),
+            Rect::from_min_max(pos2(r.max.x, r.min.y), pos2(r.max.x + bl, r.max.y)),
+        )
     }
 
     // ---------------------------------------------------------------------------------
@@ -363,8 +489,15 @@ impl Arrangement {
         }
         x = gr.max.x + 10.0;
         let seg = Segment { icon: Some(Icon::Magnet), text: Some(format!("Raster {}", self.raster.name())), chevron: true, ..Default::default() };
-        let (rs, _) = malen::grp(ui, Id::unique("arr-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let (rs, gr) = malen::grp(ui, Id::unique("arr-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
         self.raster = raster_menue(&rs[0], self.raster);
+        x = gr.max.x + 10.0;
+        // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
+        let seg = Segment::text("Mitlaufen").an(self.mitlaufen).tipp("Mitlaufen: Ansicht folgt dem Playhead beim Abspielen");
+        let (rs, _) = malen::grp(ui, Id::unique("arr-mitlaufen"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        if rs[0].clicked() {
+            self.mitlaufen = !self.mitlaufen;
+        }
 
         // Zoom rechts
         let tr = malen::px_rect(Rect::from_min_size(pos2(r.max.x - 10.0 - 110.0, cy - 1.5), vec2(110.0, 3.0)), ppp);
@@ -1273,7 +1406,7 @@ impl Arrangement {
         // Beim Abspielen mitblättern (Logic „Catch“)
         let x = self.achse.x(position);
         let breite = spuren.width();
-        if spielt && self.ziehen.is_none() && (x > breite - 10.0 || x < 0.0) {
+        if spielt && self.mitlaufen && self.ziehen.is_none() && (x > breite - 10.0 || x < 0.0) {
             self.achse.links = (position - 0.05 * breite as f64 / self.achse.px_pro_schlag).max(0.0);
         }
         let x = lineal.min.x + self.achse.x(position);

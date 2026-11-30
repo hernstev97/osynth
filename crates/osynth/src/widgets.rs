@@ -956,6 +956,111 @@ pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
     wahl
 }
 
+// ---------------------------------------------------------------------------
+// Bildlaufleiste (OSY-3; Arrangement, später Pianoroll)
+// ---------------------------------------------------------------------------
+
+/// Richtung einer Bildlaufleiste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Richtung {
+    Waagerecht,
+    Senkrecht,
+}
+
+/// Dicke einer Bildlaufleiste in Punkten (Fläche); der Griff ist 6 Punkte stark.
+pub const BILDLAUF_B: f32 = 10.0;
+/// Kürzester Griff in Punkten.
+const GRIFF_MIN: f32 = 24.0;
+/// Farben: Griff ruhend, beim Überfahren/Ziehen.
+pub const GRIFF: Color32 = rgb(0x45454a);
+pub const GRIFF_AKTIV: Color32 = rgb(0x6b6b71);
+
+/// Lage des Griffs entlang der Leiste: (Anfang, Länge) in Punkten ab Leistenanfang.
+/// `inhalt`, `sichtbar`, `versatz` in derselben Einheit (Schläge, Punkte …).
+pub fn griff_lage(laenge: f32, inhalt: f64, sichtbar: f64, versatz: f64) -> (f32, f32) {
+    if inhalt <= sichtbar || inhalt <= 0.0 {
+        return (0.0, laenge);
+    }
+    let g = ((sichtbar / inhalt) as f32 * laenge).clamp(GRIFF_MIN.min(laenge), laenge);
+    let weg = (laenge - g).max(0.0);
+    let anteil = (versatz / (inhalt - sichtbar)).clamp(0.0, 1.0) as f32;
+    (anteil * weg, g)
+}
+
+/// Umkehrung von [`griff_lage`]: Griffanfang (Punkte) → Versatz.
+pub fn griff_zu_versatz(laenge: f32, inhalt: f64, sichtbar: f64, griff_anfang: f32) -> f64 {
+    let (_, g) = griff_lage(laenge, inhalt, sichtbar, 0.0);
+    let weg = (laenge - g).max(0.0);
+    if weg <= 0.0 || inhalt <= sichtbar {
+        return 0.0;
+    }
+    (griff_anfang / weg).clamp(0.0, 1.0) as f64 * (inhalt - sichtbar)
+}
+
+/// Schlanke Bildlaufleiste, flach wie F: Fläche wie das Panel, darin ein runder Griff.
+/// Griff ziehen verschiebt, Klick daneben blättert eine Seite. `inhalt` = Länge des ganzen
+/// Inhalts, `sichtbar` = Länge des sichtbaren Ausschnitts, `versatz` = sein Anfang (gleiche
+/// Einheit). Liefert den neuen Versatz (0 … inhalt − sichtbar), wenn der Nutzer ihn ändert.
+pub fn bildlaufleiste(ui: &mut Ui, rect: Rect, id: Id, richtung: Richtung, inhalt: f64, sichtbar: f64, versatz: f64) -> Option<f64> {
+    let ppp = ui.pixels_per_point();
+    let kante = |v: f32| (v * ppp).round() / ppp;
+    let rect = Rect::from_min_max(pos2(kante(rect.min.x), kante(rect.min.y)), pos2(kante(rect.max.x), kante(rect.max.y)));
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, theme::PANEL);
+    let waag = richtung == Richtung::Waagerecht;
+    // 1-px-Trennlinie zur Fläche
+    if waag {
+        linie_h(&p, rect.min.x, rect.max.x, rect.min.y + linienbreite(ppp) / 2.0, theme::LINE);
+    } else {
+        linie_v(&p, rect.min.x + linienbreite(ppp) / 2.0, rect.min.y, rect.max.y, theme::LINE);
+    }
+    let (anf, len) = if waag { (rect.min.x + 2.0, rect.width() - 4.0) } else { (rect.min.y + 2.0, rect.height() - 4.0) };
+    if len <= 4.0 {
+        return None;
+    }
+    let (g0, gl) = griff_lage(len, inhalt, sichtbar, versatz);
+    let quer = if waag { (rect.center().y - 3.0, rect.center().y + 3.0) } else { (rect.center().x - 3.0, rect.center().x + 3.0) };
+    let griff = if waag {
+        Rect::from_min_max(pos2(kante(anf + g0), kante(quer.0)), pos2(kante(anf + g0 + gl), kante(quer.1)))
+    } else {
+        Rect::from_min_max(pos2(kante(quer.0), kante(anf + g0)), pos2(kante(quer.1), kante(anf + g0 + gl)))
+    };
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    let entlang = |pos: Pos2| if waag { pos.x } else { pos.y };
+    let griff_id = id.with("griff");
+    let mut neu = None;
+    let passt = inhalt > sichtbar;
+    if resp.drag_started() && passt
+        && let Some(d) = ui.input(|i| i.pointer.press_origin())
+    {
+        let an = entlang(d) - anf;
+        // Druck neben den Griff: Griff mittig dorthin, dann weiterziehen (Logic/macOS)
+        let fass = if an >= g0 && an <= g0 + gl { an - g0 } else { gl / 2.0 };
+        ui.data_mut(|m| m.insert_temp(griff_id, fass));
+    }
+    if resp.dragged() && passt
+        && let (Some(m), Some(fass)) = (resp.interact_pointer_pos(), ui.data(|m| m.get_temp::<f32>(griff_id)))
+    {
+        neu = Some(griff_zu_versatz(len, inhalt, sichtbar, entlang(m) - anf - fass));
+    }
+    if resp.drag_stopped() {
+        ui.data_mut(|m| m.remove::<f32>(griff_id));
+    }
+    if resp.clicked() && passt
+        && let Some(m) = resp.interact_pointer_pos()
+    {
+        let an = entlang(m) - anf;
+        if an < g0 {
+            neu = Some((versatz - sichtbar).max(0.0));
+        } else if an > g0 + gl {
+            neu = Some((versatz + sichtbar).min(inhalt - sichtbar));
+        }
+    }
+    let aktiv = resp.hovered() || resp.dragged();
+    p.rect_filled(griff, CornerRadius::same(3), if aktiv && passt { GRIFF_AKTIV } else { GRIFF });
+    neu
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1091,5 +1196,21 @@ mod tests {
         // 1,7: 2 px breit → Pixelkante
         let y = linie_lage(10.2, 1.7);
         assert!(((y * 1.7) - (y * 1.7).round()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bildlaufleiste_griff() {
+        // ganzer Inhalt sichtbar: Griff füllt die Leiste
+        assert_eq!(griff_lage(200.0, 10.0, 20.0, 0.0), (0.0, 200.0));
+        // Hälfte sichtbar, ganz links / ganz rechts
+        assert_eq!(griff_lage(200.0, 100.0, 50.0, 0.0), (0.0, 100.0));
+        assert_eq!(griff_lage(200.0, 100.0, 50.0, 50.0), (100.0, 100.0));
+        // sehr langer Inhalt: Griff mindestens 24
+        assert_eq!(griff_lage(200.0, 10_000.0, 10.0, 0.0).1, 24.0);
+        // hin und zurück
+        let (g0, _) = griff_lage(300.0, 128.0, 32.0, 40.0);
+        assert!((griff_zu_versatz(300.0, 128.0, 32.0, g0) - 40.0).abs() < 1e-3);
+        assert_eq!(griff_zu_versatz(300.0, 128.0, 32.0, -50.0), 0.0);
+        assert_eq!(griff_zu_versatz(300.0, 128.0, 32.0, 1e6), 96.0);
     }
 }
