@@ -1092,6 +1092,11 @@ impl Arrangement {
                         aktionen.push(Aktion::PluginEinfuegen { spur: si, plugin });
                     }
                 }
+                // Bibliothek (OSY-5): wie eine Datei aus dem Dateimanager
+                Ziehgut::Datei(pfad) => match spur {
+                    Some(si) if p.spuren[si].art != SpurArt::Audio => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                    _ => aktionen.push(Aktion::DateienEinfuegen { pfade: vec![pfad], spur, position: s }),
+                },
             }
         }
         // Datei von außen (Wayland-DnD)
