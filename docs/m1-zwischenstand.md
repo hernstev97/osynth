@@ -31,12 +31,7 @@ Das Programm verbindet sich über PipeWire (JACK-Schnittstelle). Klappt das nich
 2. **Audio-Loop:** `material/drums_120bpm.wav` aus Dolphin auf das Arrangement ziehen, oder über das Projektmenü (Klick auf den Projektnamen oben links) importieren. Die Frage „Projekttempo auf 120 BPM setzen?“ mit Nein beantworten und das Tempo auf 100 stellen. Leertaste: Der Loop spielt langsamer, ohne tiefer zu klingen. Das Ziehen aus Dolphin konnte ich nicht testen, bitte einmal ausprobieren.
 3. **Serum 2:** Mit „+“ über den Spurköpfen eine MIDI-Spur anlegen. In der Leiste links auf „Plugins“ klicken und Serum 2 auf die Spur ziehen. Alternativ unten im Reiter „Geräte“ auf „+“ klicken.
 4. **Noten:** Mit dem Stift einen Clip in die MIDI-Spur zeichnen, dann doppelklicken. Die Pianoroll öffnet sich unten im Reiter „Editor“. Doppelklick ins Raster setzt Noten, ein Klick auf die Klaviatur spielt sie vor.
-5. **Aufnahme:**
-
-21. Cycle-Aufnahme ohne Take-Ordner: Jeder Durchgang wird ein eigener Clip, der neueste liegt oben und klingt, ältere liegen stumm darunter. Logics Take-Ordner wäre ein späterer Schritt.
-22. Aufnahme-Clips heißen „<Spur> #n“ und folgen dem Projekttempo (Originaltempo = Tempo bei der Aufnahme).
-
-**Plugin-Fenster:** Im Reiter „Geräte“ auf das Fenstersymbol bei Serum klicken. Das Fenster soll auf DP-2 scharf und richtig groß sein. Ein Preset wählen, dann Leertaste.
+5. **Plugin-Fenster:** Im Reiter „Geräte“ auf das Fenstersymbol bei Serum klicken. Das Fenster soll auf DP-2 scharf und richtig groß sein. Ein Preset wählen, dann Leertaste.
 6. **Mixer:** X oder der Reiter „Mixer“. Fader ziehen (Doppelklick = 0 dB), Pan, Stumm/Solo, mit „+ Bus“ einen Return-Bus mit Dragonfly Hall anlegen und auf der Serum-Spur am Regler „Hall“ drehen.
 7. **Absturz:** In einem Terminal `pkill -9 -f "osynth-plugin-worker vst3.*Serum"`. Der Loop spielt weiter, Serum ist nach rund 0,2 s wieder da, mit deinem Preset.
 8. **Speichern mit Versionen:** Mit Strg+S sichern, etwas ändern und noch einmal sichern. Das Versions-Menü (v1 ▾) zeigt die Änderungen in Klartext. Eine alte Version wiederherstellen.
@@ -97,7 +92,7 @@ Offen und unkritisch: Die Pegelanzeige kann bei gleichzeitigem Lesen einen Wert 
 
 | Paket | Stand |
 |---|---|
-| Transport (Play, Stop, Aufnahme, Tempo, Loop, Metronom) | gebaut. Aufnahmen landen als Clips im Projekt („Spur #n“), Cycle-Aufnahme legt je Durchgang einen Clip an (der neueste klingt). Einzähler und Klick-Lautstärke per Rechtsklick auf den Metronom-Knopf. Aufnahme und Metronom nur offline getestet |
+| Transport (Play, Stop, Aufnahme, Tempo, Loop, Metronom) | gebaut. Aufnahmen landen als Clips im Projekt („Spur“, „Spur (01)“ …), Cycle-Aufnahme legt je Durchgang einen Clip an (der neueste klingt). Einzähler und Klick-Lautstärke per Rechtsklick auf den Metronom-Knopf. Aufnahme und Metronom nur offline getestet |
 | Arrangement mit Audio- und MIDI-Spuren, Pianoroll | gebaut |
 | Plugins CLAP/VST3 in eigenen Prozessen, Suche, Fenster | gebaut. Serum 2, Dragonfly, Spectral Shift und Pro-Q 4 (yabridge) laufen |
 | Geräte-Kette mit Makros, schwebende Fenster | gebaut. Plugin-Fenster bleiben über OSYNTH: Unter Plasma lädt OSYNTH dafür ein kleines KWin-Skript, das beim Beenden wieder entladen wird |
@@ -141,7 +136,7 @@ Ich habe nach Logic-Vorbild entschieden. Sag Bescheid, wo du es anders willst.
 **Aufnahme:**
 
 21. Cycle-Aufnahme ohne Take-Ordner: Jeder Durchgang wird ein eigener Clip, der neueste liegt oben und klingt, ältere liegen stumm darunter. Logics Take-Ordner wäre ein späterer Schritt.
-22. Aufnahme-Clips heißen „<Spur> #n“ und folgen dem Projekttempo (Originaltempo = Tempo bei der Aufnahme).
+22. Aufnahme-Clips folgen dem Projekttempo (Originaltempo = Tempo bei der Aufnahme). **Geändert 30.11. (Steven):** Neue Clips heißen wie die Spur bzw. die Datei; jeder weitere mit demselben Namen bekommt eine zweistellige Nummer in Klammern: „MIDI 1“, „MIDI 1 (01)“, „MIDI 1 (02)“ … Das gilt für gezeichnete MIDI-Clips, Aufnahmen und Importe (statt „<Spur> #n“ bzw. „MIDI 1 1“). Kopien behalten ihren Namen wie in Logic.
 
 **Plugin-Fenster:**
 

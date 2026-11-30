@@ -106,7 +106,7 @@ pub struct App {
 pub const AUFNAHMEN: &str = "Aufnahmen";
 
 /// Aufgenommene Datei ins Projekt übernehmen (die Sitzung kopiert sie nach Inhalt), Clip
-/// „<Spur> #n“ an `position`; ältere Durchgänge derselben Aufnahme (`lauf`) darunter
+/// „<Spur>“, weitere „<Spur> (01)“ … an `position`; ältere Durchgänge derselben Aufnahme (`lauf`) darunter
 /// werden stumm. Liegt die Rohdatei im Aufnahmeordner des Projekts, wird sie danach
 /// gelöscht (der Inhalt steht im Projektspeicher).
 pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, position: f64, lauf: &mut Vec<String>) -> Result<(), String> {
@@ -623,6 +623,7 @@ impl App {
             let mut a = if vorschlag { info.audioclip() } else { AudioClip::neu(info.sample.clone()) };
             a.folgt_tempo = a.quell_tempo.is_some();
             let laenge = if vorschlag { info.laenge_schlaege(p.tempo) } else { b::audio_laenge(&a, info.dauer_s, p.tempo) };
+            let name = b::clip_name(&p.spuren[si], &name);
             let id = p.spuren[si].clip_hinzufuegen(&name, pos, laenge, ClipInhalt::Audio(a)).id.clone();
             self.auswahl.clips = vec![id];
             self.auswahl.spur = Some(p.spuren[si].id.clone());
@@ -662,6 +663,7 @@ impl App {
         let laenge = b::audio_laenge(&a, dauer, p.tempo);
         let name = Path::new(&sample.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if let Some(s) = p.spuren.get_mut(spur) {
+            let name = b::clip_name(s, &name);
             let id = s.clip_hinzufuegen(&name, position, laenge, ClipInhalt::Audio(a)).id.clone();
             self.auswahl.clips = vec![id];
             self.auswahl.spur = Some(s.id.clone());

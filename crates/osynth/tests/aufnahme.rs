@@ -1,5 +1,5 @@
 //! Aufnahme ohne Mikrofon und ohne Ton: Engine ohne Audio-Gerät nimmt auf der Spur mit R
-//! auf, die Oberfläche übernimmt die Datei ins Projekt (Name „<Spur> #n“, Aufnahmeordner im
+//! auf, die Oberfläche übernimmt die Datei ins Projekt (Name „<Spur>“, weitere „<Spur> (01)“, Aufnahmeordner im
 //! Projekt, Rohdatei danach weg).
 use osynth::app::{AUFNAHMEN, aufnahme_uebernehmen};
 use osynth::sitzung::Sitzung;
@@ -49,7 +49,7 @@ fn aufnahme_landet_im_projekt() {
     let spur = s.projekt.spur(&spur_id).unwrap();
     assert_eq!(spur.clips.len(), 1);
     let c = &spur.clips[0];
-    assert_eq!(c.name, "Gesang #1");
+    assert_eq!(c.name, "Gesang");
     assert_eq!(c.position, 8.0);
     assert!(c.laenge > 0.5, "Länge {}", c.laenge);
     let ClipInhalt::Audio(a) = &c.inhalt else { panic!() };

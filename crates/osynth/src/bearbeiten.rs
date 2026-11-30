@@ -147,8 +147,7 @@ pub fn midi_clip_anlegen(p: &mut Projekt, spur: usize, position: f64, laenge: f6
     if s.art != SpurArt::Midi {
         return None;
     }
-    let n = s.clips.len() + 1;
-    let name = format!("{} {n}", s.name);
+    let name = clip_name(s, &s.name);
     let c = s.clip_hinzufuegen(&name, position.max(0.0), laenge.max(MIN_CLIP), ClipInhalt::Midi(MidiClip::default()));
     Some(c.id.clone())
 }
@@ -172,11 +171,31 @@ pub fn clip_umhaengen(p: &mut Projekt, id: &str, ziel: usize) -> bool {
 // Aufnahme
 // ---------------------------------------------------------------------------
 
-/// Name für den nächsten aufgenommenen Clip einer Spur: „Bass #3“ (Logic).
+/// Name für einen neuen Clip auf `spur` (Stevens Entscheidung 30.11.): Der erste heißt wie
+/// die Vorlage („MIDI 1“), jeder weitere mit demselben Namen bekommt eine zweistellige
+/// Nummer in Klammern: „MIDI 1 (01)“, „MIDI 1 (02)“ … Lücken werden nicht aufgefüllt,
+/// gezählt wird ab der höchsten vorhandenen Nummer. Kopien behalten ihren Namen (Logic).
+pub fn clip_name(spur: &Spur, basis: &str) -> String {
+    let basis = basis.trim();
+    let mut belegt = false;
+    let mut hoechste = 0u32;
+    for c in &spur.clips {
+        if c.name == basis {
+            belegt = true;
+        } else if let Some(rest) = c.name.strip_prefix(basis).and_then(|r| r.strip_prefix(" (")).and_then(|r| r.strip_suffix(')'))
+            && rest.len() >= 2
+            && let Ok(n) = rest.parse::<u32>()
+        {
+            belegt = true;
+            hoechste = hoechste.max(n);
+        }
+    }
+    if !belegt { basis.to_string() } else { format!("{basis} ({:02})", hoechste + 1) }
+}
+
+/// Name für den nächsten aufgenommenen Clip einer Spur: wie [`clip_name`] mit dem Spurnamen.
 pub fn aufnahme_name(spur: &Spur) -> String {
-    let praefix = format!("{} #", spur.name);
-    let n = spur.clips.iter().filter_map(|c| c.name.strip_prefix(&praefix)).filter_map(|r| r.trim().parse::<u32>().ok()).max().unwrap_or(0);
-    format!("{praefix}{}", n + 1)
+    clip_name(spur, &spur.name)
 }
 
 /// Aufgenommenen Clip einhängen. Cycle-Aufnahme ohne Take-Ordner (M1): der neueste
@@ -253,6 +272,28 @@ pub fn ist_schwarz(t: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_namen_mit_nummer_in_klammern() {
+        let mut p = Projekt::neu("T", 120.0);
+        p.spur_hinzufuegen("MIDI 1", SpurArt::Midi);
+        let namen: Vec<String> = (0..12)
+            .map(|i| {
+                let id = midi_clip_anlegen(&mut p, 0, i as f64 * 4.0, 4.0).unwrap();
+                p.spuren[0].clips.iter().find(|c| c.id == id).unwrap().name.clone()
+            })
+            .collect();
+        assert_eq!(namen[0], "MIDI 1");
+        assert_eq!(namen[1], "MIDI 1 (01)");
+        assert_eq!(namen[2], "MIDI 1 (02)");
+        assert_eq!(namen[11], "MIDI 1 (11)");
+        // Kopie mit gleichem Namen zählt nicht doppelt, gezählt wird ab der höchsten Nummer
+        let s = &p.spuren[0];
+        assert_eq!(clip_name(s, "MIDI 1"), "MIDI 1 (12)");
+        assert_eq!(clip_name(s, "Neu"), "Neu");
+        // „MIDI 10“ ist ein anderer Name, „MIDI 1 (x)“ keine Nummer
+        assert_eq!(clip_name(s, "MIDI 10"), "MIDI 10");
+    }
     use osynth_modell::{Inhalt, SampleVerweis};
 
     fn projekt() -> (Projekt, String, String) {
@@ -348,13 +389,13 @@ mod tests {
     fn aufnahme_takes() {
         let (mut p, m, _) = projekt();
         let s = &mut p.spuren[0];
-        assert_eq!(aufnahme_name(s), "Bass #1");
+        assert_eq!(aufnahme_name(s), "Bass");
         let neu = |name: &str, pos: f64| Clip { id: neue_id("clip"), name: name.into(), position: pos, laenge: 8.0, farbe: None, stumm: false, inhalt: ClipInhalt::Midi(MidiClip::default()) };
         let mut lauf = Vec::new();
         let n = aufnahme_name(s);
         lauf.push(aufnahme_einhaengen(s, neu(&n, 16.0), &lauf));
         let n = aufnahme_name(s);
-        assert_eq!(n, "Bass #2");
+        assert_eq!(n, "Bass (01)");
         let zweiter = aufnahme_einhaengen(s, neu(&n, 16.0), &lauf);
         lauf.push(zweiter.clone());
         // erster Durchgang stumm, zweiter klingt, alter Clip „A“ (nicht aus dieser Aufnahme) bleibt
