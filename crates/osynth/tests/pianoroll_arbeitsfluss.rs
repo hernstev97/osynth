@@ -132,11 +132,13 @@ fn mit_noten_raster(noten: &[(u8, f64, f64)], frei: bool) -> Pr {
     pr.schritte(4);
     pr.klick_auf("Spur hinzufügen");
     pr.klick_auf("MIDI-Spur");
-    pr.klick_auf("Stift: neuen MIDI-Clip zeichnen");
+    pr.klick_auf("Linksklick-Werkzeug");
+    pr.klick_auf("Stift");
     let r = pr.app().arrangement().spur_lage(0).expect("Spur");
     let (a, e) = (pr.app().arrangement().x_von(0.05), pr.app().arrangement().x_von(7.95));
     pr.ziehen(pos2(a, r.center().y), pos2(e, r.center().y));
-    pr.klick_auf("Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    pr.klick_auf("Linksklick-Werkzeug");
+    pr.klick_auf("Zeiger");
     let x = pr.app().arrangement().x_von(3.0);
     pr.doppelklick(pos2(x, r.center().y));
     assert!(pr.app().pianoroll().clip.is_some(), "Editor nicht offen");
@@ -190,12 +192,13 @@ fn linke_kante_kuerzt_mit_raster_und_mehrfachauswahl() {
     assert!((n[1].start + n[1].laenge - ende0[1]).abs() < 1e-9);
     assert!((n[1].laenge - 0.25).abs() < 1e-9, "Mindestlänge {}", n[1].laenge);
 
-    // nach links verlängern, Strg = ohne Raster
+    // nach links verlängern, Alt+Umschalt = ohne Raster (OSY-54, Stevens Entscheidung 31;
+    // vorher Strg, Strg ist jetzt das zweite Werkzeug)
     let mut von = pr.punkt(60, 2.0);
     von.x += 2.0;
     let mut nach = pr.punkt(60, 0.63);
     nach.x += 2.0;
-    pr.ziehen_mit(von, nach, Modifiers::CTRL);
+    pr.ziehen_mit(von, nach, Modifiers::ALT | Modifiers::SHIFT);
     let n = pr.noten();
     assert!(n[0].start < 0.7 && n[0].start > 0.55, "frei gezogen: {}", n[0].start);
     assert!((n[0].start + n[0].laenge - ende0[0]).abs() < 1e-9);
@@ -203,6 +206,12 @@ fn linke_kante_kuerzt_mit_raster_und_mehrfachauswahl() {
     // Rückgängig: wieder 2,0
     pr.taste(Key::Z, strg());
     assert!((pr.noten()[0].start - 2.0).abs() < 1e-9, "Rückgängig: {}", pr.noten()[0].start);
+
+    // Strg allein hebt das Einrasten nicht mehr auf
+    pr.ziehen_mit(von, nach, Modifiers::CTRL);
+    let a = pr.noten()[0].start;
+    assert!((a * 4.0 - (a * 4.0).round()).abs() < 1e-9 && a < 1.0, "mit Strg eingerastet: {a}");
+    pr.taste(Key::Z, strg());
 }
 
 // ---------------------------------------------------------------------------------------

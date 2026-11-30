@@ -29,6 +29,9 @@ pub struct Einstellungen {
     /// Eigene Tastenkürzel: Aktion (`kuerzel::aktion_id`) → Tasten („Strg+Umschalt+Z“).
     /// Nur geänderte Aktionen; leere Liste = Aktion ohne Kürzel.
     pub kuerzel: BTreeMap<String, Vec<String>>,
+    /// Rechte Maustaste im Arrangement (OSY-54, Logic „Rechte Maustaste“): `None` = Kontextmenü,
+    /// sonst dieses Werkzeug (Strg+Rechtsklick öffnet dann weiter das Kontextmenü)
+    pub rechte_maustaste: Option<crate::arrangement::Werkzeug>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -52,7 +55,7 @@ pub struct MidiEinstellungen {
 impl Default for Einstellungen {
     fn default() -> Self {
         let k = crate::lautheit::Kopfhoerer::default();
-        Einstellungen { kopfhoerer: k.an, kopfhoerer_deckel_db: k.deckel_db, audio: Default::default(), midi: Default::default(), kuerzel: BTreeMap::new() }
+        Einstellungen { kopfhoerer: k.an, kopfhoerer_deckel_db: k.deckel_db, audio: Default::default(), midi: Default::default(), kuerzel: BTreeMap::new(), rechte_maustaste: None }
     }
 }
 
@@ -153,6 +156,7 @@ mod tests {
         e.audio.puffer = Some(256);
         e.midi.aus = vec!["Midi-Bridge:Midi Through: Port-0 (capture)".into()];
         e.kuerzel.insert("Metronom".into(), vec!["Strg+K".into()]);
+        e.rechte_maustaste = Some(crate::arrangement::Werkzeug::Marquee);
         speichern(&d, &e).unwrap();
         assert_eq!(laden(&d), (e.clone(), None));
         // keine Temp-Datei bleibt liegen

@@ -134,6 +134,8 @@ pub struct App {
     /// Kopfhörer und Puffer aus den Einstellungen schon an Oberfläche und Engine gegeben
     einst_angewandt: bool,
     einst_dialog: crate::einstellungen_dialog::Dialog,
+    /// Werkzeuge (OSY-54): Wiedergabe eines Marquee-Bereichs stoppt hier; Solo-Werkzeug läuft
+    werkzeug_lauf: crate::arrangement::werkzeuge::Lauf,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -385,6 +387,7 @@ impl App {
             einst_offen: None,
             einst_angewandt: false,
             einst_dialog: Default::default(),
+            werkzeug_lauf: Default::default(),
         };
         let mut app = app;
         app.engine_einstellen();
@@ -493,6 +496,37 @@ impl App {
             }
             andere => self.befehl(andere),
         }
+    }
+
+    /// Solo-Werkzeug (OSY-54, Logic): solange gedrückt, spielt nur dieser Clip ab `schlag`
+    /// (durch Ausgangsschutz und Kopfhörer-Deckel wie jede Wiedergabe). Loslassen stoppt, der
+    /// Playhead kehrt zum Startmarker zurück, der Startmarker bleibt unberührt.
+    fn clip_solo(&mut self, clip: Option<String>, schlag: f64) {
+        let an = clip.is_some();
+        if an == self.werkzeug_lauf.solo {
+            return;
+        }
+        self.werkzeug_lauf.solo = an;
+        self.werkzeug_lauf.bereich_ende = None;
+        self.befehl(Befehl::ClipSolo { clip_id: clip });
+        // gleich abgleichen, damit nicht ein Stück der ganze Mix erklingt
+        if let Some(e) = &self.engine {
+            e.projekt(&self.sitzung.projekt);
+        }
+        if an {
+            self.befehl(Befehl::Springen(schlag.max(0.0)));
+            self.befehl(Befehl::Abspielen);
+        } else {
+            self.befehl(Befehl::Stop);
+            self.befehl(Befehl::Springen(self.startmarker));
+            self.status.spielt = false;
+            self.status.position = self.startmarker;
+        }
+    }
+
+    /// Läuft gerade das Solo-Werkzeug? (Tests)
+    pub fn clip_solo_laeuft(&self) -> bool {
+        self.werkzeug_lauf.solo
     }
 
     /// Startmarker in Schlägen (für Tests und Vorführung).
@@ -1277,6 +1311,15 @@ impl App {
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
             Aktion::SpurLoeschen { spur } => self.spur_loeschen_anstossen(spur),
             Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
+            Aktion::ClipSolo { clip, schlag } => self.clip_solo(clip, schlag),
+            Aktion::ClipSoloSpringen(s) => self.befehl(Befehl::Springen(s)),
+            Aktion::AudioKleben(ids) => {
+                let sr = if self.status.abtastrate > 0 { self.status.abtastrate } else { 48_000 };
+                match crate::arrangement::werkzeuge::audio_kleben_rendern(&mut self.sitzung, &ids, sr) {
+                    Ok(id) => self.auswahl.clips = vec![id],
+                    Err(e) => self.melden(format!("Kleben: {e}"), true),
+                }
+            }
         }
     }
 
@@ -1317,15 +1360,28 @@ impl App {
         if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
+        // offenes Werkzeugmenü (OSY-54): Buchstaben wählen dort ein Werkzeug
+        if self.arr.werkzeugmenue_offen() {
+            return;
+        }
         for t in tasten::abholen(ctx) {
             let st = &self.status;
             let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
             match t {
+                // Marquee (OSY-54, Logic): spielt den Bereich und stoppt an seinem Ende
+                Taste::PlayStop if !st.spielt && self.arr.marquee_bereich().is_some() => {
+                    let (a, e) = self.arr.marquee_bereich().unwrap_or_default();
+                    aktionen.push(Aktion::Engine(Befehl::Springen(a)));
+                    aktionen.push(Aktion::Engine(Befehl::Abspielen));
+                    self.werkzeug_lauf.bereich_ende = Some(e);
+                    self.werkzeug_lauf.bereich_lief = false;
+                }
                 Taste::PlayStop => aktionen.push(Aktion::Engine(if st.spielt { Befehl::Stop } else { Befehl::Abspielen })),
                 Taste::Aufnahme => aktionen.push(Aktion::Engine(if st.nimmt_auf { Befehl::Stop } else { Befehl::Aufnahme })),
                 Taste::Cycle => {
-                    // OSY-52: mit Auswahl auf die Auswahl, sonst Schalter
-                    let bereich = self.cycle_bereich();
+                    // Marquee-Bereich (OSY-54) vor gewählten Clips/Noten (OSY-52), sonst Schalter;
+                    // liegt der Cycle schon genau dort, schaltet C ihn aus
+                    let bereich = self.arr.marquee_bereich().or_else(|| self.cycle_bereich());
                     crate::cycle::taste_c(&mut self.sitzung.projekt.loop_bereich, bereich);
                 }
                 Taste::Metronom => self.sitzung.projekt.metronom.an = !self.sitzung.projekt.metronom.an,
@@ -1379,9 +1435,13 @@ impl App {
                         self.roll.taste(andere, &mut self.sitzung.projekt, st.position);
                     } else if andere == Taste::Abbrechen {
                         self.auswahl.clips.clear();
+                        self.arr.marquee_aufheben();
                     } else {
                         let pos = st.position;
                         crate::spuren::zwischenablage_melden(ctx, andere, &self.auswahl);
+                        if self.arr.marquee_bereich().is_some() && matches!(andere, Taste::Kopieren | Taste::Ausschneiden) {
+                            ctx.copy_text("OSYNTH: Bereich".into());
+                        }
                         self.arr.taste(andere, &mut self.sitzung.projekt, &mut self.auswahl, pos);
                     }
                 }
@@ -1695,6 +1755,10 @@ impl App {
             self.status.schutz = Schutz::Ausgeloest { grund: "NaN von Serum 2 auf Bass".into() };
         }
         let schutz_aus = matches!(self.status.schutz, Schutz::Ausgeloest { .. });
+        // Marquee-Wiedergabe (OSY-54) stoppt am Ende des Bereichs
+        if self.werkzeug_lauf.bereich_pruefen(&self.status) {
+            aktionen.push(Aktion::Engine(Befehl::Stop));
+        }
         self.tasten(&ctx, &mut aktionen);
 
         // Aufbau nach F: Kopf 56, Leiste 60, rechts/unten 6 Rand, 6 Abstand
@@ -1747,6 +1811,8 @@ impl App {
             let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
             let sitzung = &self.sitzung;
             let pfad2 = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
+            // rechte Maustaste als drittes Werkzeug (OSY-54, Einstellung)
+            self.arr.werkzeug_rechts = self.einst.rechte_maustaste;
             self.arr.zeichnen(
                 ui,
                 arr_r,

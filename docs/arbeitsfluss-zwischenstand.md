@@ -54,7 +54,7 @@ cargo build --release -p osynth -p osynth-plugin-worker
 ### Pianoroll (OSY-13, OSY-14, OSY-15)
 
 1. MIDI-Spur anlegen, mit dem Stift einen Clip über zwei Takte zeichnen, doppelklicken. Unten erscheint die Anschlag-Spur.
-2. Ein paar Noten zeichnen, dann den Zeiger wählen und an der **linken Kante** einer Note ziehen. Der Anfang rastet ein, das Ende bleibt stehen. Mit Strg geht es ohne Raster, Strg+Z nimmt es zurück.
+2. Ein paar Noten zeichnen, dann den Zeiger wählen und an der **linken Kante** einer Note ziehen. Der Anfang rastet ein, das Ende bleibt stehen. Mit Alt+Umschalt geht es ohne Raster (seit OSY-54, vorher Strg), Strg+Z nimmt es zurück.
 3. Zwei Noten wählen (Umschalt) und Strg+X drücken: Beide sind weg. Mit Strg+V kommen sie am Playhead wieder.
 4. **Strg+↓ / Strg+↑** ändern die Zeilenhöhe. Eine Note wählen und **Z** drücken: Sie füllt das Bild. Dann Esc und noch einmal Z: Der ganze Clip ist zu sehen.
 5. Die Bildlaufleisten unten und rechts ziehen. Ein Klick neben den Griff blättert eine Seite weiter.

@@ -76,7 +76,7 @@ impl Dialog {
     }
 
     /// Zeichnen. Gibt `true` zurück, wenn sich eine Einstellung geändert hat (sichern).
-    pub fn zeichnen(&mut self, ctx: &egui::Context, d: Daten) -> bool {
+    pub fn zeichnen(&mut self, ctx: &egui::Context, mut d: Daten) -> bool {
         if !self.offen {
             return false;
         }
@@ -144,7 +144,7 @@ impl Dialog {
                 kind.set_clip_rect(inhalt.expand(4.0));
                 kind.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 geaendert |= match self.reiter {
-                    Reiter::Allgemein => allgemein(&mut kind, &d),
+                    Reiter::Allgemein => allgemein(&mut kind, &mut d),
                     Reiter::Audio => audio(&mut kind, d.einst, d.engine, d.status, d.geraete, d.aktionen),
                     Reiter::Midi => midi(&mut kind, d.einst, d.engine, d.geraete, d.aktionen),
                     Reiter::Kuerzel => self.kuerzel(&mut kind, d.einst),
@@ -294,7 +294,9 @@ impl Dialog {
 // Reiter
 // ---------------------------------------------------------------------------
 
-fn allgemein(ui: &mut Ui, d: &Daten) -> bool {
+fn allgemein(ui: &mut Ui, d: &mut Daten) -> bool {
+    let geaendert = bearbeiten(ui, d.einst);
+    trenner(ui);
     abschnitt(ui, "Projekte");
     zeile_text(ui, "Neue Projekte", &crate::sitzung::standard_ordner().display().to_string(), "");
     zeile_text(ui, "Autosicherung", "alle 30 s", "Arbeitsstand, ohne Version");
@@ -305,7 +307,41 @@ fn allgemein(ui: &mut Ui, d: &Daten) -> bool {
         Some(p) => zeile_text(ui, "Datei", &p.display().to_string(), ""),
         None => zeile_text(ui, "Datei", "nur für diese Sitzung", "Demo"),
     }
-    false
+    geaendert
+}
+
+/// Abschnitt „Bearbeiten“ (OSY-54): rechte Maustaste als Kontextmenü oder drittes Werkzeug
+/// (Logic: Einstellungen › Allgemein › Bearbeiten › „Rechte Maustaste“).
+fn bearbeiten(ui: &mut Ui, einst: &mut Einstellungen) -> bool {
+    use crate::arrangement::werkzeuge::{self, Werkzeug};
+    let mut geaendert = false;
+    abschnitt(ui, "Bearbeiten");
+    let jetzt = match einst.rechte_maustaste {
+        None => "Kontextmenü".to_string(),
+        Some(w) => format!("Werkzeug: {}", w.name()),
+    };
+    let hinweis = if einst.rechte_maustaste.is_some() { "Strg+Rechtsklick: Kontextmenü" } else { "" };
+    let r = zeile_auswahl(ui, "Rechte Maustaste", &jetzt, 200.0, hinweis);
+    egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+        ui.set_width(240.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let haken = |an: bool| if an { malen::HAKEN } else { "" };
+        if malen::menue_eintrag(ui, "Kontextmenü", haken(einst.rechte_maustaste.is_none()), true).clicked() {
+            einst.rechte_maustaste = None;
+            geaendert = true;
+            ui.close();
+        }
+        malen::menue_trenner(ui);
+        malen::menue_titel(ui, "Werkzeug");
+        for w in werkzeuge::MENUE.into_iter().filter(|w: &Werkzeug| w.gesperrt().is_none()) {
+            if malen::menue_eintrag(ui, w.name(), haken(einst.rechte_maustaste == Some(w)), true).clicked() {
+                einst.rechte_maustaste = Some(w);
+                geaendert = true;
+                ui.close();
+            }
+        }
+    });
+    geaendert
 }
 
 fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status: &Status, g: &Geraete, aktionen: &mut Vec<Aktion>) -> bool {

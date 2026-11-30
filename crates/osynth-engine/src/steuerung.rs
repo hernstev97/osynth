@@ -204,6 +204,8 @@ pub(crate) struct Steuerung {
     pub anzeige: Arc<Anzeige>,
     generation: u64,
     letztes: Option<Projekt>,
+    /// Solo-Werkzeug (OSY-54): nur dieser Clip klingt
+    clip_solo: Option<String>,
     struktur: Option<Struktur>,
     neu_bauen: bool,
     layout: Arc<Layout>,
@@ -294,6 +296,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         anzeige,
         generation: 0,
         letztes: None,
+        clip_solo: None,
         struktur: None,
         neu_bauen: false,
         layout: Arc::new(Layout::default()),
@@ -342,6 +345,31 @@ fn db_text(faktor: f32) -> String {
     format!("{db:+.1} dBFS").replace('.', ",").replace('-', "\u{2212}")
 }
 
+/// Solo-Werkzeug (OSY-54, Logic): Projekt, in dem nur der Clip `clip_id` klingt. Alle anderen
+/// Clips sind stumm, die Spur des Clips steht auf Solo (Busse, Sends und Master wie bei einem
+/// normalen Spur-Solo), der Clip selbst und seine Spur sind nicht stumm. Gibt es den Clip nicht,
+/// bleibt das Projekt unverändert.
+pub fn clip_solo_projekt(p: &Projekt, clip_id: &str) -> Projekt {
+    let mut q = p.clone();
+    if !q.spuren.iter().any(|s| s.clips.iter().any(|c| c.id == clip_id)) {
+        return q;
+    }
+    for s in &mut q.spuren {
+        let hat = s.clips.iter().any(|c| c.id == clip_id);
+        s.kanal.solo = hat;
+        if hat {
+            s.kanal.stumm = false;
+        }
+        for c in &mut s.clips {
+            c.stumm = c.id != clip_id;
+        }
+    }
+    for b in &mut q.busse {
+        b.kanal.solo = false;
+    }
+    q
+}
+
 impl Steuerung {
     fn senden(&mut self, m: ZuKern) {
         if !self.rueckstau.is_empty() {
@@ -362,8 +390,16 @@ impl Steuerung {
         }
     }
 
-    /// Projekt abgleichen.
+    /// Projekt abgleichen. Mit Clip-Solo (Solo-Werkzeug) gilt das daraus abgeleitete Projekt
+    /// ([`clip_solo_projekt`]).
     pub fn projekt(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
+        match self.clip_solo.clone() {
+            Some(id) => self.projekt_abgleichen(&clip_solo_projekt(p, &id), quelle),
+            None => self.projekt_abgleichen(p, quelle),
+        }
+    }
+
+    fn projekt_abgleichen(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
         if self.letztes.as_ref() == Some(p) && !self.zustaende_uebernehmen {
             return;
         }
@@ -639,6 +675,7 @@ impl Steuerung {
                     self.letztes = Some(p);
                 }
             }
+            Befehl::ClipSolo { clip_id } => self.clip_solo = clip_id,
             Befehl::AutoMithoeren(an) => {
                 self.auto_mithoeren = an;
                 self.senden(ZuKern::AutoMithoeren(an));

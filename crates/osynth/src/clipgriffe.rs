@@ -181,17 +181,23 @@ pub fn ueberlagerung_mit_kopf(pa: &Painter, cr: Rect, c: &Clip, px: f64, kopf: f
     }
     let schatten = Color32::from_black_alpha(80);
     let linie = Stroke::new(1.25, Color32::from_white_alpha(190));
+    // Überblendung (OSY-54): an der Clipgrenze ist der Pegel noch nicht null, die Linie endet
+    // auf der Höhe `ueber / (blende + ueber)`
+    let h = cr.max.y - oben;
+    let rest = |blende: f64, ueber: f64| if ueber > 0.0 && blende + ueber > 0.0 { (ueber / (blende + ueber)) as f32 } else { 0.0 };
     let ein = (a.einblenden.max(0.0).min(c.laenge) * px) as f32;
     if ein >= 1.0 {
         let xe = cr.min.x + ein;
-        malen::flaeche_fuellen(pa, &[pos2(cr.min.x, oben), pos2(xe, oben), pos2(cr.min.x, cr.max.y)], schatten);
-        pa.line_segment([pos2(cr.min.x, cr.max.y), pos2(xe, oben)], linie);
+        let y0 = cr.max.y - h * rest(a.einblenden, a.ueber_anfang);
+        malen::flaeche_fuellen(pa, &[pos2(cr.min.x, oben), pos2(xe, oben), pos2(cr.min.x, y0)], schatten);
+        pa.line_segment([pos2(cr.min.x, y0), pos2(xe, oben)], linie);
     }
     let aus = (a.ausblenden.max(0.0).min(c.laenge) * px) as f32;
     if aus >= 1.0 {
         let xa = cr.max.x - aus;
-        malen::flaeche_fuellen(pa, &[pos2(xa, oben), pos2(cr.max.x, oben), pos2(cr.max.x, cr.max.y)], schatten);
-        pa.line_segment([pos2(xa, oben), pos2(cr.max.x, cr.max.y)], linie);
+        let y1 = cr.max.y - h * rest(a.ausblenden, a.ueber_ende);
+        malen::flaeche_fuellen(pa, &[pos2(xa, oben), pos2(cr.max.x, oben), pos2(cr.max.x, y1)], schatten);
+        pa.line_segment([pos2(xa, oben), pos2(cr.max.x, y1)], linie);
     }
 }
 
