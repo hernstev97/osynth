@@ -56,6 +56,13 @@ pub fn charakter(art: KitArt) -> &'static str {
     }
 }
 
+/// Aussteuerungsreserve der Werks-Klänge in dB. Der Drummer-Kern normiert die Kick auf
+/// −1 dBFS; spielen Kick, Snare und Hats zusammen mit vollem Anschlag, läge die Summe einer
+/// Spur bei Fader 0 dB sonst über 0 dBFS (gemessen bis +2,6 dBFS, `tests/drummer_pegel.rs`).
+/// Mit der Reserve bleibt ein Drummer-Clip auch im lautesten Eck des Felds darunter, und für
+/// Bass und Synths ist im Mix noch Platz.
+pub const WERKS_PEGEL_DB: f64 = -6.0;
+
 /// Ton, auf dem der Klang einer Rolle im Kit liegt: die Schlagzeug-Belegung nach General MIDI.
 pub fn ton(rolle: Rolle) -> u8 {
     rolle.gm_note()
@@ -101,7 +108,10 @@ impl Sitzung {
         let ordner = std::env::temp_dir().join(format!("osynth-werkskit-{}-{}", std::process::id(), zaehler()));
         std::fs::create_dir_all(&ordner).map_err(|e| format!("Werks-Klang: {e}"))?;
         let datei = ordner.join(dateiname(art, rolle));
-        let ergebnis = std::fs::write(&datei, kit(art).klang(rolle).wav_bytes()).map_err(|e| format!("Werks-Klang: {e}")).and_then(|_| self.sample_importieren(&datei));
+        let faktor = 10f64.powf(WERKS_PEGEL_DB / 20.0) as f32;
+        let k = kit(art).klang(rolle);
+        let samples: Vec<f32> = k.samples.iter().map(|x| x * faktor).collect();
+        let ergebnis = std::fs::write(&datei, klang::wav_bytes(&samples, k.abtastrate)).map_err(|e| format!("Werks-Klang: {e}")).and_then(|_| self.sample_importieren(&datei));
         let _ = std::fs::remove_file(&datei);
         let _ = std::fs::remove_dir(&ordner);
         ergebnis.map(|i| i.sample)
