@@ -1,0 +1,105 @@
+//! Klartext für Änderungen an eigenen Geräten (OSY-29 Kanal-EQ, OSY-58 Kompressor).
+//!
+//! Die Einstellungen eigener Geräte sind lesbare Daten mit Parametertabelle
+//! (`osynth_modell::geraete`), also nennt der Vergleich jeden geänderten Wert beim Namen:
+//! „Kanal-EQ auf ‚Bass‘: Band 2 Frequenz 200 Hz → 250 Hz“.
+use osynth_modell::{EigenGeraet, EqBand, eq_param, param_bereich, param_name};
+
+/// Was sich zwischen zwei Ständen desselben Geräts geändert hat: (neu, geändert, gelöscht),
+/// jeweils ohne Vorspann („Band 3 (Glocke, 1,00 kHz) hinzugefügt“).
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct Texte {
+    pub neu: Vec<String>,
+    pub geaendert: Vec<String>,
+    pub geloescht: Vec<String>,
+}
+
+fn band_text(b: &EqBand) -> String {
+    let wert = |k: u32, w: f64| param_bereich(osynth_modell::EigenArt::KanalEq, eq_param::band(b.platz, k)).map(|p| p.text(w)).unwrap_or_default();
+    let mut t = format!("Band {} ({}, {}", b.platz + 1, b.typ.name(), wert(eq_param::FREQUENZ, b.frequenz));
+    if b.typ.hat_gain() {
+        t.push_str(&format!(", {}", wert(eq_param::GAIN, b.gain_db)));
+    }
+    t.push(')');
+    t
+}
+
+pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
+    let mut t = Texte::default();
+    if alt.art() != neu.art() {
+        t.geaendert.push("durch ein anderes Gerät ersetzt".into());
+        return t;
+    }
+    let art = neu.art();
+    // angelegte und gelöschte Bänder des EQ als Ganzes nennen, nicht Wert für Wert
+    let mut uebersprungen: Vec<u8> = Vec::new();
+    if let (EigenGeraet::KanalEq(a), EigenGeraet::KanalEq(n)) = (alt, neu) {
+        for b in &n.baender {
+            if a.band(b.platz).is_none() {
+                t.neu.push(format!("{} hinzugefügt", band_text(b)));
+                uebersprungen.push(b.platz);
+            }
+        }
+        for b in &a.baender {
+            if n.band(b.platz).is_none() {
+                t.geloescht.push(format!("{} gelöscht", band_text(b)));
+                uebersprungen.push(b.platz);
+            }
+        }
+    }
+    for id in 0..art.param_anzahl() {
+        if let Some((platz, _)) = eq_param::zerlegen(id).filter(|_| matches!(neu, EigenGeraet::KanalEq(_)))
+            && uebersprungen.contains(&platz)
+        {
+            continue;
+        }
+        let (Some(a), Some(n), Some(b), Some(name)) = (alt.wert(id), neu.wert(id), param_bereich(art, id), param_name(art, id)) else { continue };
+        if a != n {
+            t.geaendert.push(format!("{name} {} → {}", b.text(a), b.text(n)));
+        }
+    }
+    // was keine Parameter-ID hat (Ansicht: Analyzer, Anzeigebereich, Zeiger/Kurve)
+    if alt != neu && t == Texte::default() {
+        t.geaendert.push("Ansicht geändert".into());
+    }
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{EigenArt, komp_param};
+
+    #[test]
+    fn eq_baender_und_werte() {
+        let mut alt = EigenArt::KanalEq.standard();
+        alt.setzen(eq_param::band(0, eq_param::FREQUENZ), 200.0);
+        alt.setzen(eq_param::band(1, eq_param::FREQUENZ), 3000.0);
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band(0, eq_param::FREQUENZ), 250.0);
+        neu.setzen(eq_param::band(0, eq_param::GAIN), -3.5);
+        neu.setzen(eq_param::band(1, eq_param::BENUTZT), 0.0);
+        neu.setzen(eq_param::band(2, eq_param::FREQUENZ), 8000.0);
+        neu.setzen(eq_param::band(2, eq_param::TYP), 2.0);
+        let t = vergleiche(&alt, &neu);
+        assert_eq!(t.geaendert, vec!["Band 1 Frequenz 200 Hz → 250 Hz", "Band 1 Gain 0,0 dB → −3,5 dB"]);
+        assert_eq!(t.neu, vec!["Band 3 (Höhen-Shelf, 8,00 kHz, 0,0 dB) hinzugefügt"]);
+        assert_eq!(t.geloescht, vec!["Band 2 (Glocke, 3,00 kHz, 0,0 dB) gelöscht"]);
+        assert_eq!(vergleiche(&alt, &alt), Texte::default());
+    }
+
+    #[test]
+    fn kompressor_und_ansicht() {
+        let alt = EigenArt::Kompressor.standard();
+        let mut neu = alt.clone();
+        neu.setzen(komp_param::RATIO, 4.0);
+        neu.setzen(komp_param::TYP, 6.0);
+        let t = vergleiche(&alt, &neu);
+        assert_eq!(t.geaendert, vec!["Schaltung Klar Digital → Opto Röhre", "Ratio 2,0:1 → 4,0:1"]);
+        let mut ansicht = alt.clone();
+        if let EigenGeraet::Kompressor(k) = &mut ansicht {
+            k.anzeige = osynth_modell::KompAnzeige::Kurve;
+        }
+        assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
+    }
+}

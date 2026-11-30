@@ -20,6 +20,8 @@ use osynth_modell::{
 
 use crate::text::{db, halbtoene, laengen, pan, takt, takte, vorzeichen, zahl, zahl_kurz};
 
+mod eigen;
+
 /// Wozu eine Änderung gehört.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bereich {
@@ -602,6 +604,21 @@ impl Sammler<'_> {
         self.makros(&format!("{plugin} {auf}"), alt, neu);
         if alt.zustand != neu.zustand {
             self.geaendert(format!("{plugin} {auf}: interner Zustand geändert (Preset, Wavetable o. Ä.)"));
+        }
+        // eigene Geräte (OSY-29): jeder Wert beim Namen
+        if let (Some(a), Some(n)) = (&alt.eigen, &neu.eigen)
+            && a != n
+        {
+            let t = eigen::vergleiche(a, n);
+            for x in t.neu {
+                self.neu(format!("{plugin} {auf}: {x}"));
+            }
+            for x in t.geaendert {
+                self.geaendert(format!("{plugin} {auf}: {x}"));
+            }
+            for x in t.geloescht {
+                self.geloescht(format!("{plugin} {auf}: {x}"));
+            }
         }
         if alt != neu && self.liste.len() == anfang {
             self.geaendert(format!("Plugin ‚{plugin}‘ {auf}: Einstellungen geändert"));
