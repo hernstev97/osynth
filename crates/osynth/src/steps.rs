@@ -704,8 +704,9 @@ impl StepEditor {
         if zr.drag_stopped() {
             self.laenge_rest = 0.0;
         }
-        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_min_width(170.0);
+            ui.set_max_width(170.0);
             let g = m.schritt.gruppe() as u16;
             let werte: &[u16] = if g == 3 { &[3, 6, 12, 24, 48, 96] } else { &[4, 8, 12, 16, 24, 32, 48, 64] };
             for &w in werte {
@@ -1088,7 +1089,8 @@ impl StepEditor {
     /// Rechtsklick-Menü einer Zeile.
     fn zeilen_menue(&mut self, resp: &egui::Response, z: &osynth_modell::Zeile, info: &ZeileInfo, steps: u16, plugin: bool, taten: &mut Vec<Tat>) {
         let id = z.id.clone();
-        resp.context_menu(|ui| {
+        // bleibt offen, bis daneben geklickt wird: mehrmals schieben und die Wertfelder ziehen
+        egui::Popup::context_menu(resp).frame(malen::menue_rahmen()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             // feste Breite: ohne Obergrenze wächst das Menü mit jeder Zeile, die die ganze Breite nimmt
             ui.set_min_width(MENUE_B);
             ui.set_max_width(MENUE_B);
