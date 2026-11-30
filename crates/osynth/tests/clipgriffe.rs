@@ -285,3 +285,68 @@ fn doppelklick_mitte_oeffnet_editor() {
     doppelklick(&mut h, pos2(cr.center().x, cr.max.y - 8.0));
     assert!(h.state().aktionen.iter().any(|a| matches!(a, Aktion::EditorOeffnen(id) if *id == a1)));
 }
+
+/// Feld „Lautstärke“ im unteren Reiter „Editor“: senkrecht ziehen ändert alle gewählten
+/// Audioclips relativ, Anzeige mit echtem Minus, Doppelklick 0 dB.
+#[test]
+fn lautstaerke_feld_im_editor() {
+    use egui_kittest::kittest::Queryable;
+    use osynth::audioeditor::AudioEditor;
+    struct Ed {
+        ed: AudioEditor,
+        p: Projekt,
+        id: String,
+        auswahl: Vec<String>,
+        eingerichtet: bool,
+    }
+    let (mut p, a1, a2, _) = projekt();
+    if let ClipInhalt::Audio(a) = &mut b::clip_mut(&mut p, &a2).unwrap().inhalt {
+        a.pegel_db = -4.0;
+    }
+    let ed = Ed { ed: AudioEditor::default(), p, id: a1.clone(), auswahl: vec![a1.clone(), a2.clone()], eingerichtet: false };
+    let mut h = Harness::builder().with_size(vec2(1600.0, 60.0)).with_step_dt(1.0 / 60.0).build_ui_state(
+        |ui, e: &mut Ed| {
+            if !e.eingerichtet {
+                theme::einrichten(ui.ctx());
+                e.eingerichtet = true;
+            }
+            let r = ui.max_rect();
+            e.ed.kopfleiste(ui, r, &mut e.p, &e.id, &e.auswahl);
+        },
+        ed,
+    );
+    h.run_steps(2);
+    let db = |h: &Harness<Ed>, id: &str| match &b::clip(&h.state().p, id).unwrap().inhalt {
+        ClipInhalt::Audio(a) => a.pegel_db,
+        _ => unreachable!(),
+    };
+    let feld = h.query_by_label("0,0 dB").expect("Feld mit 0,0 dB").rect().center();
+    // 12 Punkte nach unten = 6 Schritte à 0,5 dB
+    h.event(Event::PointerMoved(feld));
+    h.step();
+    h.event(Event::PointerButton { pos: feld, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    for i in 1..=6 {
+        h.event(Event::PointerMoved(feld + vec2(0.0, 2.0 * i as f32)));
+        h.step();
+    }
+    let unten = feld + vec2(0.0, 12.0);
+    h.event(Event::PointerButton { pos: unten, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    let (x1, x2) = (db(&h, &a1), db(&h, &a2));
+    assert!(x1 < -1.0 && x1 >= -3.0, "erster Clip {x1}");
+    assert!((x2 - (-4.0 + x1)).abs() < 1e-9, "relativ: {x2} statt {}", -4.0 + x1);
+    let text = osynth::clipgriffe::pegel_text(x1);
+    assert!(text.starts_with('−'), "echtes Minus: {text}");
+    let feld = h.query_by_label(&text).expect("Anzeige folgt").rect().center();
+    // Doppelklick: 0 dB für beide
+    h.run_steps(30);
+    for _ in 0..2 {
+        for an in [true, false] {
+            h.event(Event::PointerButton { pos: feld, button: PointerButton::Primary, pressed: an, modifiers: Modifiers::NONE });
+            h.step();
+        }
+    }
+    h.run_steps(2);
+    assert_eq!((db(&h, &a1), db(&h, &a2)), (0.0, 0.0));
+}
