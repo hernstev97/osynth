@@ -116,7 +116,13 @@ fn einstellungen_lesen_fehlende_felder_mit_vorgaben() {
     assert_eq!(teil.hats.menge, 0.5);
     assert_eq!(teil.fills.groesse, 1.0);
     assert_eq!(teil.fills.phrase, Phrase::Vier);
-    // Die Schreibweise der Stile im Projekt.
+    // Die Schreibweise der Stile im Projekt, gleich der Kennung.
+    for stil in Stil::ALLE {
+        assert_eq!(serde_json::to_string(&stil).unwrap(), format!("\"{}\"", stil.kennung()));
+    }
+    for rolle in Rolle::ALLE {
+        assert_eq!(serde_json::to_string(&rolle).unwrap(), format!("\"{}\"", rolle.kennung()));
+    }
     let namen: Vec<String> = Stil::ALLE
         .iter()
         .map(|s| serde_json::to_string(s).unwrap())
@@ -541,6 +547,23 @@ fn laut_hebt_den_anschlag_deutlich_und_holt_instrumente_dazu() {
         // Laut spielen mehr Rollen mit als leise.
         let belegt = |m: &DrumMuster| m.zeilen.iter().filter(|z| !z.ist_leer()).count();
         assert!(belegt(&mh) >= belegt(&ml) + 2, "{}", beschreibe(&e));
+    }
+}
+
+#[test]
+fn offene_und_geschlossene_hat_nie_auf_demselben_step() {
+    for e in grundlagen() {
+        for (laut, komplex) in [(0.5, 0.5), (1.0, 1.0), (0.7, 0.2)] {
+            let mut e = e.clone();
+            e.laut = laut;
+            e.komplex = komplex;
+            let m = muster(&e, 8);
+            let offen = m.zeile(Rolle::HatOffen).unwrap();
+            assert!(!offen.ist_leer() || laut < 0.6, "{}: keine offene Hat", beschreibe(&e));
+            for (i, _) in offen.schlaege() {
+                assert!(!m.an(Rolle::HatZu, i), "{}: Step {i} offen und zu", beschreibe(&e));
+            }
+        }
     }
 }
 

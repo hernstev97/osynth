@@ -256,7 +256,7 @@ impl<'a> Bau<'a> {
         let viertel = i / je_viertel_daten;
         let rest = i % je_viertel_daten;
         let je_viertel = self.je_viertel;
-        let passt = (rest * je_viertel) % je_viertel_daten == 0;
+        let passt = (rest * je_viertel).is_multiple_of(je_viertel_daten);
         let versatz = rest * je_viertel / je_viertel_daten;
         (0..self.zaehler)
             .filter(move |z| passt && z % 4 == viertel)
@@ -267,7 +267,7 @@ impl<'a> Bau<'a> {
         match art {
             SpurArt::Ghost => 0.5,
             _ => {
-                let auf_zaehlzeit = step % self.je_viertel == 0;
+                let auf_zaehlzeit = step.is_multiple_of(self.je_viertel);
                 let basis = if auf_zaehlzeit { 1.0 } else { 0.85 };
                 basis - 0.04 * f32::from(stufe)
             }
@@ -395,7 +395,7 @@ impl<'a> Bau<'a> {
                 let Some(betonung) = *betonung else { continue };
                 // Die Figur wird am Taktende ausgerichtet.
                 let vom_ende = (aufl - i) * 4 * self.je_viertel;
-                if vom_ende % aufl != 0 {
+                if !vom_ende.is_multiple_of(aufl) {
                     continue;
                 }
                 let vom_ende = vom_ende / aufl;
@@ -404,7 +404,7 @@ impl<'a> Bau<'a> {
                 }
                 let step = self.steps_je_takt - vom_ende;
                 // Schläge zwischen den Achteln kommen erst mit mehr Dichte dazu.
-                if step % achtel != 0 && betonung < 8 {
+                if !step.is_multiple_of(achtel) && betonung < 8 {
                     let u = einheit(
                         self.e.saat,
                         &[ZWECK_FILL_STUFE, takt as u64, spur.rolle as u64, step as u64],

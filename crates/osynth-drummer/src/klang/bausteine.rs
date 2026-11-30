@@ -236,8 +236,8 @@ pub(crate) fn abschluss(mut x: Vec<f64>, ziel_dbfs: f64) -> Vec<f32> {
 /// Blendet Anfang (linear) und Ende (Kosinus) ein und aus.
 fn blenden(x: &mut [f64], ein: usize, aus: usize) {
     let n = x.len();
-    for i in 0..ein.min(n) {
-        x[i] *= i as f64 / ein as f64;
+    for (i, s) in x.iter_mut().take(ein).enumerate() {
+        *s *= i as f64 / ein as f64;
     }
     for i in 0..aus.min(n) {
         // Letztes Sample bekommt genau 0.

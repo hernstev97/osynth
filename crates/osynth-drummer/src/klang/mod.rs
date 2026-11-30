@@ -75,6 +75,41 @@ impl Klang {
     pub fn dauer_s(&self) -> f64 {
         self.samples.len() as f64 / f64::from(self.abtastrate)
     }
+
+    /// Der Klang als WAV-Datei im Speicher (siehe [`wav_bytes`]).
+    pub fn wav_bytes(&self) -> Vec<u8> {
+        wav_bytes(&self.samples, self.abtastrate)
+    }
+}
+
+/// Mono-Samples als WAV-Datei im Speicher: 24 Bit PCM, ein Kanal. Geschrieben wird
+/// nichts; wer die Datei braucht (Bibliothek, Beispielprogramme), legt die Bytes
+/// selbst ab. Werte außerhalb ±1 werden begrenzt.
+pub fn wav_bytes(samples: &[f32], abtastrate: u32) -> Vec<u8> {
+    let daten = (samples.len() * 3) as u32;
+    // RIFF-Blöcke haben eine gerade Länge: bei ungerader Datenlänge folgt ein Füllbyte.
+    let fuellung = daten % 2;
+    let mut b = Vec::with_capacity(44 + (daten + fuellung) as usize);
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + daten + fuellung).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    b.extend_from_slice(&1u16.to_le_bytes()); // ein Kanal
+    b.extend_from_slice(&abtastrate.to_le_bytes());
+    b.extend_from_slice(&(abtastrate * 3).to_le_bytes()); // Bytes je Sekunde
+    b.extend_from_slice(&3u16.to_le_bytes()); // Bytes je Frame
+    b.extend_from_slice(&24u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&daten.to_le_bytes());
+    for s in samples {
+        let wert = (f64::from(s.clamp(-1.0, 1.0)) * 8_388_607.0).round() as i32;
+        b.extend_from_slice(&wert.to_le_bytes()[..3]);
+    }
+    if fuellung == 1 {
+        b.push(0);
+    }
+    b
 }
 
 /// Ein Kit: ein Klang je Rolle, in der Reihenfolge von [`Rolle::ALLE`].

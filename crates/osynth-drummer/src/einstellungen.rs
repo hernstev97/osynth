@@ -59,6 +59,20 @@ impl Stil {
         self.daten().name
     }
 
+    /// Kennung für Dateinamen und Schlüssel (wie in der Serde-Form).
+    pub fn kennung(self) -> &'static str {
+        match self {
+            Stil::House => "house",
+            Stil::TechHouse => "tech_house",
+            Stil::Techno => "techno",
+            Stil::Trap => "trap",
+            Stil::DrumAndBass => "drum_and_bass",
+            Stil::UkGarage => "uk_garage",
+            Stil::HipHop => "hip_hop",
+            Stil::Electro => "electro",
+        }
+    }
+
     /// Ein Satz, der den Stil beschreibt.
     pub fn beschreibung(self) -> &'static str {
         self.daten().beschreibung

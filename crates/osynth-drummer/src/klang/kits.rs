@@ -306,8 +306,8 @@ fn druck(rolle: Rolle, saat: u64) -> Vec<f64> {
             },
             saat,
         ),
-        Rolle::TomTief => trommel(&druck_tom(100.0, 0.15), saat),
-        Rolle::TomHoch => trommel(&druck_tom(200.0, 0.11), saat),
+        Rolle::TomTief => trommel(&druck_tom(100.0, 0.13), saat),
+        Rolle::TomHoch => trommel(&druck_tom(200.0, 0.1), saat),
         Rolle::Shaker => shaker(
             &Shaker {
                 bp_f: 6500.0,
@@ -473,8 +473,8 @@ fn hart(rolle: Rolle, saat: u64) -> Vec<f64> {
             },
             saat,
         ),
-        Rolle::TomTief => trommel(&hart_tom(85.0, 0.14), saat),
-        Rolle::TomHoch => trommel(&hart_tom(165.0, 0.11), saat),
+        Rolle::TomTief => trommel(&hart_tom(82.0, 0.19), saat),
+        Rolle::TomHoch => trommel(&hart_tom(158.0, 0.14), saat),
         Rolle::Shaker => shaker(
             &Shaker {
                 bp_f: 9000.0,
@@ -524,7 +524,7 @@ fn hart_tom(f_ende: f64, t_aus: f64) -> Trommel {
         t_fall: 0.05,
         halten: 0.02,
         t_aus,
-        saettigung: 2.5,
+        saettigung: 3.5,
         klick: 0.15,
         rauschen: 0.08,
         laenge: 1.7,

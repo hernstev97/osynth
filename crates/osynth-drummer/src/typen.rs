@@ -377,7 +377,7 @@ impl DrumMuster {
         for z in &self.zeilen {
             let mut steps = vec![Step::AUS; gesamt];
             for (i, anschlag) in z.schlaege() {
-                if (i * ziel) % alt != 0 {
+                if !(i * ziel).is_multiple_of(alt) {
                     return None;
                 }
                 steps[i * ziel / alt] = Step::an(anschlag);

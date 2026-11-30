@@ -129,12 +129,12 @@ fn daten_sind_sauber_geschrieben() {
                 }
             }
             // Jedes Grundmuster hat ein Gerüst aus Kick und Snare oder Clap.
-            for rolle in [Rolle::Kick] {
-                assert!(
-                    g.spuren.iter().any(|s| s.rolle == rolle && s.stufen.contains('0')),
-                    "{wo}: kein Gerüst für {rolle}"
-                );
-            }
+            assert!(
+                g.spuren
+                    .iter()
+                    .any(|s| s.rolle == Rolle::Kick && s.stufen.contains('0')),
+                "{wo}: kein Gerüst für die Kick"
+            );
             assert!(
                 g.spuren
                     .iter()
