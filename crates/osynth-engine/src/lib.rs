@@ -57,6 +57,7 @@ mod kern;
 mod messung;
 mod metronom;
 mod pruefstand;
+mod regler;
 mod samples;
 mod steuerung;
 mod treiber;
@@ -341,7 +342,9 @@ pub enum Ereignis {
     PluginZustand { plugin_id: String, zustand: Vec<u8> },
     /// Aufnahme beendet: Audio-Datei bzw. Noten für die Spur
     AudioAufgenommen { spur_id: String, datei: PathBuf, position: f64 },
-    MidiAufgenommen { spur_id: String, noten: Vec<osynth_modell::Note>, position: f64 },
+    /// `regler`: mit aufgenommene Controller, Pitchbend und Aftertouch (OSY-24), Zeiten wie
+    /// bei den Noten ab `position`
+    MidiAufgenommen { spur_id: String, noten: Vec<osynth_modell::Note>, regler: Vec<osynth_modell::ReglerSpur>, position: f64 },
     SchutzAusgeloest { grund: String },
     Fehler(String),
     /// Plugin-Fenster wurde vom Nutzer geschlossen

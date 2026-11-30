@@ -87,6 +87,8 @@ pub(crate) struct ClipListe {
     pub audio: Vec<RtAudioClip>,
     /// nach `start` sortiert
     pub noten: Vec<RtNote>,
+    /// CC, Pitchbend, Aftertouch der MIDI-Clips (OSY-24)
+    pub regler: crate::regler::ReglerListe,
 }
 
 impl ClipListe {
@@ -158,6 +160,7 @@ impl ClipListe {
             }
         }
         liste.noten.sort_by(|a, b| a.start.total_cmp(&b.start));
+        liste.regler = crate::regler::ReglerListe::aus_spur(spur);
         liste
     }
 
@@ -244,6 +247,8 @@ pub(crate) struct MidiZustand {
     pub aktiv: Vec<AktiveNote>,
     /// Ereignisse des laufenden Blocks für das Instrument
     pub ev: Vec<Ev>,
+    /// zuletzt gesendete Regler-Werte (OSY-24)
+    pub regler: crate::regler::ReglerZustand,
 }
 
 #[inline]
@@ -253,7 +258,7 @@ pub(crate) fn midi_ev(offset: u32, status: u8, d1: u8, d2: u8) -> Ev {
 
 impl MidiZustand {
     pub fn neu() -> Self {
-        MidiZustand { aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV), ev: Vec::with_capacity(MAX_EVENTS) }
+        MidiZustand { aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV), ev: Vec::with_capacity(MAX_EVENTS), regler: crate::regler::ReglerZustand::neu() }
     }
 
     /// Noten im Stück `[s0, s0+len)` der Zeitachse; `off` = Lage des Stücks im Block.
@@ -326,6 +331,8 @@ impl MidiZustand {
             self.ev[i] = midi_ev(off, 0xB0 | a.kanal, 123, 0);
             self.aktiv.retain(|x| x.kanal != a.kanal);
         }
+        // Haltepedale aus Clips lösen, sonst klängen die beendeten Noten weiter (OSY-24)
+        self.regler.sprung(off, &mut self.ev);
     }
 
     /// Ereignisse nach Zeit ordnen; bei gleicher Zeit Parameter, dann Note-Off, dann der Rest.

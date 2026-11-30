@@ -174,6 +174,7 @@ fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
             schleife_anker: 0.0,
         }],
         noten: Vec::new(),
+        ..Default::default()
     }));
 }
 

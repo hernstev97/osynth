@@ -547,11 +547,11 @@ impl App {
         for ev in e.ereignisse() {
             match ev {
                 Ereignis::AudioAufgenommen { spur_id, datei, position } => self.audio_aufnahme_uebernehmen(&spur_id, &datei, position),
-                Ereignis::MidiAufgenommen { spur_id, noten, position } => {
+                Ereignis::MidiAufgenommen { spur_id, noten, regler, position } => {
                     let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
                     if let Some(s) = self.sitzung.projekt.spur_mut(&spur_id) {
                         // Länge auf ganze Takte ab dem Taktanfang der ersten Note (Logic)
-                        let ende = noten.iter().map(|n| n.start + n.laenge).fold(0.0, f64::max);
+                        let ende = noten.iter().map(|n| n.start + n.laenge).chain(regler.iter().flat_map(|r| r.punkte.iter().map(|p| p.zeit))).fold(0.0, f64::max);
                         let clip = osynth_modell::Clip {
                             id: osynth_modell::neue_id("clip"),
                             name: b::aufnahme_name(s),
@@ -559,7 +559,7 @@ impl App {
                             laenge: ((position + ende) / takt).ceil().max((position / takt).floor() + 1.0) * takt - position,
                             farbe: None,
                             stumm: false,
-                            inhalt: ClipInhalt::Midi(MidiClip { noten, ..Default::default() }),
+                            inhalt: ClipInhalt::Midi(MidiClip { noten, regler }),
                             schleife: None,
                         };
                         let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);
