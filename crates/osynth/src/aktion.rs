@@ -36,4 +36,6 @@ pub enum Aktion {
 pub enum Ziehgut {
     Sample(SampleVerweis),
     Plugin(osynth_plugin_host::PluginInfo),
+    /// Datei aus der Bibliothek (OSY-5): auf eine Spur = importieren wie aus dem Dateimanager
+    Datei(PathBuf),
 }

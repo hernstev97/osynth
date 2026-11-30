@@ -41,3 +41,7 @@ pub mod bildlauf;
 pub mod anschlagspur;
 // Arbeitsfluss, Paket S: Spuren duplizieren, Plugins ablegen
 pub mod spuren;
+// Paket B (Arbeitsfluss): Bibliothek
+pub mod bibliothek;
+#[doc(hidden)]
+pub mod testaudio;

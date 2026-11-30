@@ -1254,7 +1254,7 @@ impl Arrangement {
             }
         });
 
-        // Drag & Drop aus der Leiste (Samples, Plugins): `ablage_leiste` nach den Spurköpfen
+        // Drag & Drop aus der Leiste (Samples, Plugins, Bibliotheksdateien): `ablage_leiste` nach den Spurköpfen
         // Datei von außen (Wayland-DnD)
         if let Some(m) = extern_ziehen {
             self.ablage_zeigen(&pa, r, m, p, false);
@@ -1288,7 +1288,7 @@ impl Arrangement {
                 // passt es nicht (Instrument auf Audiospur, Sample auf MIDI-Spur): grauer Rahmen
                 let passt = match &gut {
                     Ziehgut::Plugin(info) => !info.instrument || p.spuren[i].art == SpurArt::Midi,
-                    Ziehgut::Sample(_) => p.spuren[i].art == SpurArt::Audio,
+                    Ziehgut::Sample(_) | Ziehgut::Datei(_) => p.spuren[i].art == SpurArt::Audio,
                 };
                 if !passt {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
@@ -1296,7 +1296,7 @@ impl Arrangement {
                 } else {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
                 }
-                if passt && matches!(gut, Ziehgut::Sample(_)) {
+                if passt && matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_)) {
                     let x = self.x_von(schlag);
                     if x >= self.spuren_rect.min.x {
                         malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);
@@ -1308,7 +1308,7 @@ impl Arrangement {
                 let r = Rect::from_min_max(pos2(flaeche.min.x, y), pos2(flaeche.max.x, (y + theme::SPUR_H * self.v_zoom).min(flaeche.max.y)));
                 let text = match &gut {
                     Ziehgut::Plugin(info) => crate::spuren::neue_spur_text(info),
-                    Ziehgut::Sample(_) => "Neue Audiospur".to_string(),
+                    Ziehgut::Sample(_) | Ziehgut::Datei(_) => "Neue Audiospur".to_string(),
                 };
                 crate::spuren::ablageflaeche(&pa, r, &text);
             }
@@ -1336,6 +1336,11 @@ impl Arrangement {
                     p.spur_hinzufuegen(&name, SpurArt::Audio);
                     aktionen.push(Aktion::SampleEinfuegen { sample, spur: p.spuren.len() - 1, position: schlag });
                 }
+            },
+            // Bibliothek (OSY-5): wie eine Datei aus dem Dateimanager
+            Ziehgut::Datei(pfad) => match spur {
+                Some(si) if p.spuren[si].art != SpurArt::Audio => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                _ => aktionen.push(Aktion::DateienEinfuegen { pfade: vec![pfad], spur, position: schlag }),
             },
         }
     }

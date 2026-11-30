@@ -93,6 +93,8 @@ pub(crate) struct Kern {
     auto_mithoeren: bool,
     vorhoeren: [(usize, u8, u8, u8); MAX_VORHOEREN],
     n_vorhoeren: usize,
+    /// Samples vorhören (OSY-20), hinter dem Master vor dem Ausgangsschutz
+    sample_vorhoeren: crate::vorhoeren::KernVorhoeren,
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
     stuecke: [(usize, i64, usize); MAX_STUECKE],
     n_stuecke: usize,
@@ -186,6 +188,7 @@ impl Kern {
             auto_mithoeren: auto,
             vorhoeren: [(0, 0, 0, 0); MAX_VORHOEREN],
             n_vorhoeren: 0,
+            sample_vorhoeren: crate::vorhoeren::KernVorhoeren::neu(),
             stuecke: [(0, 0, 0); MAX_STUECKE],
             n_stuecke: 0,
         }
@@ -281,6 +284,13 @@ impl Kern {
         self.anzeige_setzen(n, t0);
     }
 
+    /// Test: Vorhör-Puffer direkt einlegen (an Dekodieren und Steuerung vorbei).
+    #[cfg(test)]
+    pub(crate) fn vorhoeren_einlegen(&mut self, p: Box<crate::vorhoeren::VorhoerPuffer>) {
+        let aus = &mut self.aus;
+        self.sample_vorhoeren.setzen(Some(p), &self.anzeige, &mut |m| melden(aus, m));
+    }
+
     fn graph_tauschen(&mut self, mut neu: Box<Graph>) {
         if let Some(mut alt) = self.graph.take() {
                         neu.uebernehmen(&mut alt);
@@ -344,6 +354,11 @@ impl Kern {
                 ZuKern::Befehl(b) => self.befehl(b),
                 ZuKern::AufnahmeLatenz { audio, midi } => self.aufnahme_versatz = (audio, midi),
                 ZuKern::AutoMithoeren(an) => self.auto_mithoeren = an,
+                ZuKern::Vorhoeren(v) => {
+                    let aus = &mut self.aus;
+                    self.sample_vorhoeren.setzen(v, &self.anzeige, &mut |m| melden(aus, m));
+                }
+                ZuKern::VorhoerPegel(f) => self.sample_vorhoeren.pegel_setzen(f),
                 ZuKern::Kopfhoerer { an, deckel } => {
                     self.kopfhoerer = an;
                     self.ausgang_ziel = self.ausgang_basis * if an { deckel.clamp(0.0, 1.0) } else { 1.0 };
@@ -821,6 +836,9 @@ impl Kern {
         if self.opt.klick {
             self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
         }
+        // Vorhören (OSY-20): nach dem Master, vor dem Schutz – Schutz und Deckel gelten mit
+        let aus = &mut self.aus;
+        self.sample_vorhoeren.mischen(n, aus_l, aus_r, &self.anzeige, &mut |m| melden(aus, m));
         // Grenze +6 dBFS auch im Kopfhörer-Modus (Stevens Entscheidung 28.11.): der Deckel schützt
         // die Ohren, der Schutz fängt echte Ausreißer, normales Übersteuern im Mix stört nicht.
         let grenze = SCHUTZ_GRENZE;

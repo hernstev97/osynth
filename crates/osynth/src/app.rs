@@ -330,6 +330,7 @@ impl App {
         };
         let mut app = app;
         app.engine_einstellen();
+        app.bibliothek_starten(start_art == 0);
         app.zuletzt = crate::sitzung::zuletzt();
         app.vorschau(vorschau.as_deref());
         if matches!(start_art, 2) && let Some(e) = &app.engine {
@@ -526,10 +527,16 @@ impl App {
                 DndEreignis::Weg => self.dnd_pos = None,
                 DndEreignis::Abgelegt(pfade, pos) => {
                     self.dnd_pos = None;
-                    match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
-                        Some((spur, schlag)) => self.dateien_einfuegen(pfade, spur, schlag, true),
-                        None => self.dateien_einfuegen(pfade, None, self.status.position, true),
+                    // auf einen Ordner der Bibliothek (OSY-5): nur dorthin kopieren
+                    if self.bibliothek_ablegen(&pfade, pos) {
+                        continue;
                     }
+                    match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
+                        Some((spur, schlag)) => self.dateien_einfuegen(pfade.clone(), spur, schlag, true),
+                        None => self.dateien_einfuegen(pfade.clone(), None, self.status.position, true),
+                    }
+                    // von außen direkt auf eine Spur: zusätzlich eine Kopie in die Ablage
+                    self.ablage_kopieren(&pfade);
                 }
             }
         }
@@ -722,7 +729,8 @@ impl App {
             a.folgt_tempo = v.folgt_tempo;
             a.modus = v.modus;
         }
-        let dauer = hound::WavReader::open(self.sitzung.sample_pfad(&sample)).map(|r| r.duration() as f64 / r.spec().sample_rate as f64).unwrap_or(4.0);
+        // OSY-19: Länge für alle Importformate (nicht nur WAV) lesen
+        let dauer = self.sitzung.sample_dauer(&sample).unwrap_or(4.0);
         let p = &mut self.sitzung.projekt;
         let laenge = b::audio_laenge(&a, dauer, p.tempo);
         let name = Path::new(&sample.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -1278,7 +1286,7 @@ impl App {
         );
         self.leiste.zeichnen(ui, leiste_r);
         if let Some(r) = liste_r {
-            self.leiste.liste(ui, r, &self.sitzung.projekt, &mut aktionen);
+            self.leiste.liste(ui, r, &self.sitzung, &self.status, self.dnd_pos, &mut aktionen);
         }
 
         // Arrangement
@@ -1378,6 +1386,60 @@ impl App {
             }
             ctx.request_repaint();
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bibliothek (OSY-5)
+// ---------------------------------------------------------------------------
+
+impl App {
+    /// Bibliothek öffnen (beim ersten Mal anlegen). Im normalen Start immer; in Demo,
+    /// Vorführung und Tests nur, wenn `OSYNTH_BIBLIOTHEK` gesetzt ist – so legt kein Test
+    /// und keine Bildvorschau etwas in Stevens echter Bibliothek an.
+    fn bibliothek_starten(&mut self, normaler_start: bool) {
+        if normaler_start || std::env::var_os(crate::bibliothek::UMGEBUNG).is_some_and(|v| !v.is_empty()) {
+            self.leiste.bibliothek_oeffnen(None);
+        }
+    }
+
+    /// Dateien von außen auf einen Ordner der Bibliothek abgelegt? Dann dorthin kopieren.
+    fn bibliothek_ablegen(&mut self, pfade: &[PathBuf], pos: Pos2) -> bool {
+        let Some(ordner) = self.leiste.ordner_bei(pos) else { return false };
+        for m in self.leiste.extern_ablegen(pfade, &ordner) {
+            match m {
+                Ok(t) => self.melden(t, false),
+                Err(e) => self.melden(e, true),
+            }
+        }
+        true
+    }
+
+    /// Von außen direkt auf eine Spur gezogen: Kopie in „Ablage“ (Entscheidung 28).
+    fn ablage_kopieren(&mut self, pfade: &[PathBuf]) {
+        for e in self.leiste.in_ablage(pfade) {
+            self.melden(e, true);
+        }
+    }
+
+    pub fn leiste(&self) -> &Leiste {
+        &self.leiste
+    }
+
+    pub fn leiste_mut(&mut self) -> &mut Leiste {
+        &mut self.leiste
+    }
+
+    /// Wie ein Wayland-Drop von außen (Tests): Dateien an `pos` ablegen.
+    pub fn extern_ablegen(&mut self, pfade: Vec<PathBuf>, pos: Pos2) {
+        if self.bibliothek_ablegen(&pfade, pos) {
+            return;
+        }
+        match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
+            Some((spur, schlag)) => self.dateien_einfuegen(pfade.clone(), spur, schlag, true),
+            None => self.dateien_einfuegen(pfade.clone(), None, self.status.position, true),
+        }
+        self.ablage_kopieren(&pfade);
     }
 }
 
