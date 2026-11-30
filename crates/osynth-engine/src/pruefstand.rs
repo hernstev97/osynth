@@ -156,9 +156,24 @@ impl Pruefstand {
         self.st.latenz_vorgeben(plugin_id, samples);
     }
 
-    /// Parameter eines geladenen Plugins (wie [`crate::Engine::plugin_parameter`]).
+    /// Parameter eines geladenen Plugins oder eigenen Geräts (wie
+    /// [`crate::Engine::plugin_parameter`]).
     pub fn plugin_parameter(&mut self, plugin_id: &str) -> Vec<osynth_plugin_host::ParamInfo> {
+        if let Some(v) = self.st.eigen_parameter(plugin_id) {
+            return v;
+        }
         self.st.host.parameter(plugin_id).unwrap_or_default()
+    }
+
+    /// Geteilter Zustand eines eigenen Geräts (wie [`crate::Engine::geraet`]).
+    pub fn geraet(&self, plugin_id: &str) -> Option<std::sync::Arc<osynth_geraete::Geteilt>> {
+        self.st.eigenes_geraet(plugin_id)
+    }
+
+    /// Generation des Graphen, den der Kern gerade rechnet. Wächst mit jedem Neuaufbau; bleibt
+    /// sie gleich, ist eine Änderung ohne Neuaufbau angekommen.
+    pub fn generation(&self) -> u64 {
+        self.st.kern_generation()
     }
 
     pub fn status(&mut self) -> Status {

@@ -197,6 +197,10 @@ impl Kern {
     /// Einen Block rechnen. `eingang` = Audio-Eingänge (für die Aufnahme), `midi` = MIDI-Eingang
     /// dieses Blocks, `aus_l`/`aus_r` = Ausgang. Höchstens [`MAX_BLOCK`] Samples.
     pub fn prozess(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
+        // Denormal-Schutz (FTZ/DAZ) für den ganzen Block: Filter und Hüllkurven der eigenen
+        // Geräte laufen bei Stille sonst in denormale Zahlen. Gilt für JACK, Leerlauf, Export
+        // und Prüfstand; am Ende des Blocks ist der Thread wieder wie vorher.
+        let _schutz = osynth_geraete::bausteine::denormal::Schutz::an();
         let t0 = jetzt_ns();
         let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
         self.nachrichten();
@@ -459,6 +463,8 @@ impl Kern {
                     for k in g.kanaele.iter_mut() {
                         k.defekt = false;
                     }
+                    // NaN oder Inf kann in Filtern und Hüllkurven eigener Geräte hängen
+                    crate::eigen::alle_zuruecksetzen(g);
                 }
             }
         }
@@ -770,6 +776,15 @@ impl Kern {
                     }
                 }
                 let t = jetzt_ns();
+                // eigenes Gerät (OSY-29): rechnet synchron an Ort und Stelle, auch nach der Frist;
+                // geprüft wird unten wie bei fremden Plugins
+                if let GeraetArt::Eigen(instanz) = &mut d.art {
+                    crate::eigen::stufe_rechnen(instanz, &mut d.parameter, &mut k.buf, d.sc.as_ref(), n);
+                    if let Some(z) = &d.rechenzeit {
+                        z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
+                    }
+                    continue;
+                }
                 let GeraetArt::Extern(pl) = &d.art else {
                     if let Some(u) = d.umweg.as_mut() {
                         let [l, r] = &mut k.buf;
@@ -833,6 +848,8 @@ impl Kern {
                         let [l, r] = &mut k.buf;
                         pl.abholen(a, [&mut l[..n], &mut r[..n]], frist)
                     }
+                    // eigenes Gerät: hat oben schon gerechnet
+                    (_, GeraetArt::Eigen(_)) => true,
                     _ => false,
                 };
                 if !ok {
