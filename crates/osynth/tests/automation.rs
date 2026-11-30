@@ -199,6 +199,14 @@ fn modus_im_spurkopf_und_im_mixer() {
     // gespeichert wird nur, was vom Standard abweicht
     let j = a.app().projekt().als_json();
     assert_eq!(j.matches("\"automation\"").count(), 1, "{j}");
+    // Busse und Master haben keine Unterspur: ihre Kurven löscht das Menü im Mixer
+    a.h.state_mut().einstellen(|p, _, _| p.master.automation.kurve_oder_neu(&L).punkte = vec![Punkt::neu(0.0, 0.5)]);
+    a.schritte(2);
+    let master = a.h.query_all_by_label("Automation: Latch").map(|n| n.rect()).last().expect("Modusfeld des Masters");
+    a.klick(master.center());
+    a.klick_auf("1 Kurve löschen");
+    assert!(a.app().projekt().master.automation.kurven.is_empty());
+    assert_eq!(a.app().projekt().master.automation.modus, AutomationsModus::Latch, "der Modus bleibt");
 }
 
 #[test]

@@ -605,7 +605,7 @@ fn kanalzug(
 
     // --- Automationsmodus (OSY-21): Busse und Master haben ihn nur hier
     let auto_rect = zeile(y, 18.0);
-    crate::automation::modusfeld(ui, auto_rect, id.with("automation"), &mut kanal.automation.modus);
+    crate::automation::modusfeld_kanal(ui, auto_rect, id.with("automation"), &mut kanal.automation);
     y += 18.0 + 5.0;
 
     // --- Pan (zeigt bei Read den Wert der Kurve, meldet Bewegungen der Automation)

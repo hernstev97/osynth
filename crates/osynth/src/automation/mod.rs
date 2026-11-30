@@ -142,6 +142,18 @@ pub const MODUSFELD_B: f32 = 54.0;
 /// Kleines Auswahlfeld für den Automationsmodus (Spurkopf, Mixer): „Read ⌄“. Liefert die
 /// `Response` des Felds (Name für Tests: „Automation: Read“).
 pub fn modusfeld(ui: &mut Ui, rect: Rect, id: Id, modus: &mut AutomationsModus) -> Response {
+    modusfeld_mit(ui, rect, id, modus, None)
+}
+
+/// Wie [`modusfeld`], für den Kanalzug im Mixer: Das Menü nennt zusätzlich, wie viele Kurven
+/// der Kanal hat, und kann sie löschen. Busse und Master haben keine Unterspuren im
+/// Arrangement; ihre aufgezeichnete Automation ließe sich sonst nicht entfernen.
+pub fn modusfeld_kanal(ui: &mut Ui, rect: Rect, id: Id, automation: &mut osynth_modell::Automation) -> Response {
+    let osynth_modell::Automation { modus, kurven } = automation;
+    modusfeld_mit(ui, rect, id, modus, Some(kurven))
+}
+
+fn modusfeld_mit(ui: &mut Ui, rect: Rect, id: Id, modus: &mut AutomationsModus, mut kurven: Option<&mut Vec<osynth_modell::Kurve>>) -> Response {
     let resp = ui.interact(rect, id, egui::Sense::click());
     let m = *modus;
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Automation: {}", m.name())));
@@ -173,6 +185,19 @@ pub fn modusfeld(ui: &mut Ui, rect: Rect, id: Id, modus: &mut AutomationsModus) 
             };
             if crate::malen::menue_eintrag(ui, wahl.name(), haken, true).on_hover_text(hinweis).clicked() {
                 *modus = wahl;
+                ui.close();
+            }
+        }
+        if let Some(kurven) = kurven.as_deref_mut() {
+            crate::malen::menue_trenner(ui);
+            let n = kurven.iter().filter(|k| !k.punkte.is_empty()).count();
+            let text = match n {
+                0 => "Keine Kurven auf diesem Kanal".to_string(),
+                1 => "1 Kurve löschen".to_string(),
+                n => format!("{n} Kurven löschen"),
+            };
+            if crate::malen::menue_eintrag(ui, &text, "", n > 0).clicked() {
+                kurven.clear();
                 ui.close();
             }
         }
