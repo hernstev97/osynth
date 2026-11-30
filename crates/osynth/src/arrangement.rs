@@ -725,28 +725,8 @@ impl Arrangement {
                 pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zl.h(i) - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
             }
         }
-        // Raster: Takt-Streifen (20 breit, wie F) und Schlaglinien
-        let streifen = (20.0f64).min(takt * self.achse.px_pro_schlag * 0.35) as f32;
-        let schritt = self.achse.linien_schritt(t, 9.0);
-        let erster = ((sichtbar_a / takt).floor() as i64).max(0);
-        let letzter = (sichtbar_e / takt).ceil() as i64;
-        for n in erster..=letzter {
-            let x = x0 + self.achse.x(n as f64 * takt);
-            if streifen >= 2.0 {
-                pa.rect_filled(malen::px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, Color32::from_rgb(0x2f, 0x2f, 0x32));
-            }
-        }
-        if schritt < takt {
-            let a = (sichtbar_a / schritt).floor() as i64;
-            let e = (sichtbar_e / schritt).ceil() as i64;
-            for k in a..=e {
-                let s = k as f64 * schritt;
-                if (s / takt).fract().abs() < 1e-9 {
-                    continue;
-                }
-                malen::vstrich(&pa, x0 + self.achse.x(s), r.min.y, r.max.y, theme::GRID);
-            }
-        }
+        // Raster: Takt-Streifen (20 breit, wie F) und Linien (OSY-4)
+        malen::raster(&pa, r, &self.achse, t, self.raster, malen::RasterFlaeche::Arrangement);
         // Zeilenlinien
         for i in 0..p.spuren.len() {
             let y = r.min.y + zl.y(i + 1) - self.scroll_y - 1.0;

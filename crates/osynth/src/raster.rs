@@ -196,6 +196,113 @@ impl Zeitachse {
     }
 }
 
+/// Gestaltung des Rasters (OSY-4, Varianten zur Auswahl). Umschalten ohne Neukompilieren
+/// mit `OSYNTH_RASTER=a|b|c`; ohne Angabe das heutige Raster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RasterStil {
+    #[default]
+    Heute,
+    /// zurückhaltend: dieselbe Anordnung, drei Stufen deutlich getrennt
+    A,
+    /// nah an FL: dazu dunkle Schwarztasten-Zeilen und jeder zweite Takt abgesetzt
+    B,
+    /// kräftig wie FL: hellere Zeilen, starke Taktlinie (auf DP-2 zwei Pixel breit)
+    C,
+}
+
+impl RasterStil {
+    pub fn aus_text(s: &str) -> RasterStil {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "a" => RasterStil::A,
+            "b" => RasterStil::B,
+            "c" => RasterStil::C,
+            _ => RasterStil::Heute,
+        }
+    }
+
+    /// Stil aus `OSYNTH_RASTER`, einmal beim ersten Aufruf gelesen.
+    pub fn aktuell() -> RasterStil {
+        static STIL: std::sync::OnceLock<RasterStil> = std::sync::OnceLock::new();
+        *STIL.get_or_init(|| std::env::var("OSYNTH_RASTER").map(|v| RasterStil::aus_text(&v)).unwrap_or_default())
+    }
+}
+
+/// Stufe einer senkrechten Rasterlinie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stufe {
+    Takt,
+    Schlag,
+    /// Rasterwert (1/16, 1/8 T …), feiner als ein Schlag
+    Fein,
+}
+
+/// Eine senkrechte Rasterlinie: Lage in Schlägen, Stufe und Deckung 0…1 (zu dichte
+/// Stufen blenden aus, statt plötzlich zu verschwinden).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rasterlinie {
+    pub schlag: f64,
+    pub stufe: Stufe,
+    pub deckung: f32,
+}
+
+/// Mindestabstand (Punkte), ab dem eine Stufe erscheint; voll sichtbar ab dem doppelten.
+pub const MIN_ABSTAND_TAKT: f64 = 8.0;
+pub const MIN_ABSTAND_SCHLAG: f64 = 6.0;
+pub const MIN_ABSTAND_FEIN: f64 = 5.0;
+
+fn deckung(abstand: f64, min: f64) -> f32 {
+    ((abstand - min) / min).clamp(0.0, 1.0) as f32
+}
+
+/// Senkrechte Rasterlinien im sichtbaren Bereich (`breite` Punkte ab `achse.links`).
+/// Takt, Schlag (Einheit des Nenners) und Rasterwert; jede Lage nur in der höchsten Stufe.
+/// Ist der Rasterwert zu dicht, zeigt die feine Stufe das nächstgröbere Vielfache, solange
+/// es feiner als ein Schlag bleibt. `Raster::Aus` zeigt Sechzehntel.
+pub fn rasterlinien(achse: &Zeitachse, breite: f32, t: Taktart, raster: Raster) -> Vec<Rasterlinie> {
+    let tps = TICKS_PRO_SCHLAG;
+    let px_pro_tick = achse.px_pro_schlag / tps as f64;
+    let schlag_t = 4 * tps / t.nenner.max(1) as i64;
+    let takt_t = schlag_t * t.zaehler.max(1) as i64;
+    let von = (achse.links * tps as f64).floor() as i64;
+    let bis = (achse.schlag(breite) * tps as f64).ceil() as i64;
+    let mut linien = Vec::new();
+    let mut stufe = |schritt: i64, ueber: Option<i64>, st: Stufe, d: f32| {
+        if d <= 0.0 {
+            return;
+        }
+        let mut k = (von.max(0) + schritt - 1) / schritt;
+        while k * schritt <= bis {
+            let pos = k * schritt;
+            if ueber.is_none_or(|u| pos % u != 0) {
+                linien.push(Rasterlinie { schlag: pos as f64 / tps as f64, stufe: st, deckung: d });
+            }
+            k += 1;
+        }
+    };
+    // Takte; zu dicht → nur jeder 2., 4., … Takt
+    let mut takt_schritt = takt_t;
+    while (takt_schritt as f64) * px_pro_tick < MIN_ABSTAND_TAKT {
+        takt_schritt *= 2;
+    }
+    stufe(takt_schritt, None, Stufe::Takt, 1.0);
+    // Schläge
+    if schlag_t < takt_t {
+        stufe(schlag_t, Some(takt_t), Stufe::Schlag, deckung(schlag_t as f64 * px_pro_tick, MIN_ABSTAND_SCHLAG));
+    }
+    // Rasterwert
+    let fein = match raster {
+        Raster::Aus => Some(TICKS_PRO_TEIL),
+        r => r.schritt(t).map(|s| (s * tps as f64).round() as i64),
+    };
+    if let Some(mut fein) = fein.filter(|&f| f > 0 && f < schlag_t) {
+        while (fein as f64) * px_pro_tick < MIN_ABSTAND_FEIN && fein * 2 < schlag_t && schlag_t % (fein * 2) == 0 {
+            fein *= 2;
+        }
+        stufe(fein, Some(schlag_t), Stufe::Fein, deckung(fein as f64 * px_pro_tick, MIN_ABSTAND_FEIN));
+    }
+    linien
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +375,43 @@ mod tests {
         assert_eq!(z.linien_schritt(VIER, 10.0), 1.0);
         let z = Zeitachse { px_pro_schlag: 2.0, links: 0.0 };
         assert_eq!(z.linien_schritt(VIER, 10.0), 8.0);
+    }
+    #[test]
+    fn rasterstufen() {
+        let stil = |s: &str| RasterStil::aus_text(s);
+        assert_eq!((stil("a"), stil(" B "), stil("c"), stil(""), stil("x")), (RasterStil::A, RasterStil::B, RasterStil::C, RasterStil::Heute, RasterStil::Heute));
+        let zahl = |l: &[Rasterlinie], st: Stufe| l.iter().filter(|x| x.stufe == st).count();
+        // 40 px pro Schlag, 1/16: zwei Takte sichtbar → 2 Taktlinien (+ Rand), 6 Schläge, 24 Sechzehntel
+        let a = Zeitachse { px_pro_schlag: 40.0, links: 0.0 };
+        let l = rasterlinien(&a, 319.0, VIER, Raster::Sechzehntel);
+        assert_eq!(zahl(&l, Stufe::Takt), 2);
+        assert_eq!(zahl(&l, Stufe::Schlag), 6);
+        assert_eq!(zahl(&l, Stufe::Fein), 24);
+        assert!(l.iter().all(|x| x.deckung == 1.0));
+        // keine Lage doppelt
+        let mut lagen: Vec<i64> = l.iter().map(|x| (x.schlag * 960.0).round() as i64).collect();
+        lagen.sort();
+        lagen.dedup();
+        assert_eq!(lagen.len(), l.len());
+        // 1/8 T: zwei Linien je Schlag zwischen den Schlägen
+        let l = rasterlinien(&a, 159.0, VIER, Raster::AchtelTriole);
+        assert_eq!(zahl(&l, Stufe::Fein), 8);
+        // Rasterwert Takt: keine feine Stufe
+        assert_eq!(zahl(&rasterlinien(&a, 319.0, VIER, Raster::Takt), Stufe::Fein), 0);
+        // 14 px pro Schlag: 1/32 zu dicht → Sechzehntel (3,5 px) auch zu dicht → Achtel (7 px), halb deckend
+        let a = Zeitachse { px_pro_schlag: 14.0, links: 0.0 };
+        let l = rasterlinien(&a, 111.0, VIER, Raster::Zweiunddreissigstel);
+        let f: Vec<_> = l.iter().filter(|x| x.stufe == Stufe::Fein).collect();
+        assert!(f.iter().all(|x| (x.schlag * 2.0).fract() == 0.0 && (x.deckung - 0.4).abs() < 1e-6), "{f:?}");
+        // weit herausgezoomt: Schläge weg, nur jeder 2. Takt
+        let a = Zeitachse { px_pro_schlag: 1.5, links: 0.0 };
+        let l = rasterlinien(&a, 100.0, VIER, Raster::Sechzehntel);
+        assert!(l.iter().all(|x| x.stufe == Stufe::Takt && (x.schlag / 8.0).fract() == 0.0));
+        // 6/8: Schlag = Achtel, Takt = 3 Viertel; 2,975 Viertel sichtbar → 1 Takt, 5 Schläge
+        let a = Zeitachse { px_pro_schlag: 40.0, links: 0.0 };
+        let l = rasterlinien(&a, 119.0, Taktart { zaehler: 6, nenner: 8 }, Raster::Sechzehntel);
+        assert_eq!(zahl(&l, Stufe::Takt), 1);
+        assert_eq!(zahl(&l, Stufe::Schlag), 5);
+        assert_eq!(zahl(&l, Stufe::Fein), 6);
     }
 }

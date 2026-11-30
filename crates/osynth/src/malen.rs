@@ -5,6 +5,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
     Ui, pos2, vec2,
 };
+use crate::raster::{Raster, RasterStil, Stufe, Zeitachse, rasterlinien};
+use osynth_modell::Taktart;
 use std::f32::consts::PI;
 
 /// Farbe aufhellen (f > 0) oder abdunkeln (f < 0), wie `shade()` in F.
@@ -635,4 +637,142 @@ pub fn ecken_runden(p: &Painter, rect: Rect, radius: f32, farbe: Color32) {
 pub fn panel_rand(p: &Painter, rect: Rect) {
     ecken_runden(p, rect, theme::PANEL_RADIUS, theme::APP);
     p.rect_stroke(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+}
+
+// ---------------------------------------------------------------------------------
+// Raster (OSY-4): gemeinsame Zeichnung für Arrangement, Pianoroll und Audio-Editor
+// ---------------------------------------------------------------------------------
+
+/// Welche Fläche das Raster bekommt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RasterFlaeche {
+    /// Spurbereich: F-Taktstreifen, Linien darüber
+    Arrangement,
+    /// Pianoroll und Audio-Editor
+    Editor,
+}
+
+/// Senkrechte Linie von `breite` physischen Pixeln, ab der Pixelkante bei x.
+fn vstrich_px(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32, breite: f32) {
+    let ppp = p.pixels_per_point();
+    let x0 = px(x, ppp);
+    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + breite / ppp, y1)), 0.0, c);
+}
+
+/// Senkrechtes Raster in `r` nach dem Stil aus `OSYNTH_RASTER` (siehe [`RasterStil`]).
+/// `raster` ist der eingestellte Rasterwert (bestimmt die feine Stufe).
+///
+/// [`RasterStil`]: crate::raster::RasterStil
+pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, raster: Raster, flaeche: RasterFlaeche) {
+    let stil = RasterStil::aktuell();
+    let Some(f) = theme::raster_farben(stil, flaeche == RasterFlaeche::Editor) else {
+        return raster_heute(pa, r, achse, t, flaeche);
+    };
+    let ppp = pa.pixels_per_point();
+    let takt = t.schlaege_pro_takt();
+    let erster = ((achse.links / takt).floor() as i64).max(0);
+    let letzter = (achse.schlag(r.width()) / takt).ceil() as i64;
+    let bx = |s: f64| r.min.x + achse.x(s);
+    match flaeche {
+        // F-Taktstreifen bleiben (Entscheidung 13)
+        RasterFlaeche::Arrangement => {
+            let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
+            if streifen >= 2.0 {
+                for n in erster..=letzter {
+                    let x = bx(n as f64 * takt);
+                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
+                }
+            }
+        }
+        // jeder zweite Takt leicht abgesetzt (FL)
+        RasterFlaeche::Editor => {
+            if f.band.a() > 0 && takt * achse.px_pro_schlag >= 12.0 {
+                for n in erster..=letzter {
+                    if n % 2 == 1 {
+                        let a = Rect::from_min_max(pos2(bx(n as f64 * takt), r.min.y), pos2(bx((n + 1) as f64 * takt), r.max.y));
+                        pa.rect_filled(px_rect(a, ppp), 0.0, f.band);
+                    }
+                }
+            }
+        }
+    }
+    let takt_px = if ppp >= 1.5 { f.takt_px_hidpi.max(1) as f32 } else { 1.0 };
+    for l in rasterlinien(achse, r.width(), t, raster) {
+        let (c, b) = match l.stufe {
+            Stufe::Takt => (f.takt, takt_px),
+            Stufe::Schlag => (f.schlag, 1.0),
+            Stufe::Fein => (f.fein, 1.0),
+        };
+        vstrich_px(pa, bx(l.schlag), r.min.y, r.max.y, c.gamma_multiply(l.deckung), b);
+    }
+}
+
+/// Hintergrund einer Pianoroll-Zeile (Taste `ton`, Rechteck `zr`) mit Trennlinie unten.
+pub fn roll_zeile(pa: &Painter, zr: Rect, schwarz: bool, ton: i32) {
+    let ppp = pa.pixels_per_point();
+    let Some(f) = theme::raster_farben(RasterStil::aktuell(), true) else {
+        // heute
+        if schwarz {
+            pa.rect_filled(px_rect(zr, ppp), 0.0, Color32::from_rgb(0x1e, 0x1e, 0x20));
+        }
+        let linie = if ton % 12 == 0 { theme::SECTION } else { theme::GRID };
+        return hstrich(pa, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
+    };
+    let flaeche = if schwarz { f.zeile_schwarz } else { f.zeile_weiss };
+    if flaeche != theme::PANEL {
+        pa.rect_filled(px_rect(zr, ppp), 0.0, flaeche);
+    }
+    // C liegt unten in seiner Zeile: Oktavlinie unter jedem C
+    let linie = if ton % 12 == 0 { f.oktav_linie } else { f.zeilen_linie };
+    hstrich(pa, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
+}
+
+/// Das Raster vor OSY-4, unverändert (Vergleich „vorher“).
+fn raster_heute(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, flaeche: RasterFlaeche) {
+    let ppp = pa.pixels_per_point();
+    let takt = t.schlaege_pro_takt();
+    let x0 = r.min.x;
+    let sichtbar_a = achse.links;
+    let sichtbar_e = achse.schlag(r.width());
+    match flaeche {
+        RasterFlaeche::Arrangement => {
+            let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
+            let schritt = achse.linien_schritt(t, 9.0);
+            let erster = ((sichtbar_a / takt).floor() as i64).max(0);
+            let letzter = (sichtbar_e / takt).ceil() as i64;
+            for n in erster..=letzter {
+                let x = x0 + achse.x(n as f64 * takt);
+                if streifen >= 2.0 {
+                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
+                }
+            }
+            if schritt < takt {
+                let a = (sichtbar_a / schritt).floor() as i64;
+                let e = (sichtbar_e / schritt).ceil() as i64;
+                for k in a..=e {
+                    let s = k as f64 * schritt;
+                    if (s / takt).fract().abs() < 1e-9 {
+                        continue;
+                    }
+                    vstrich(pa, x0 + achse.x(s), r.min.y, r.max.y, theme::GRID);
+                }
+            }
+        }
+        RasterFlaeche::Editor => {
+            let fein = achse.linien_schritt(t, 12.0);
+            let a = (sichtbar_a / fein).floor() as i64;
+            let e = (sichtbar_e / fein).ceil() as i64;
+            for k in a.max(0)..=e {
+                let s = k as f64 * fein;
+                let farbe = if (s / takt).fract().abs() < 1e-9 {
+                    Color32::from_rgb(0x34, 0x34, 0x38)
+                } else if s.fract().abs() < 1e-9 {
+                    theme::GRID
+                } else {
+                    Color32::from_rgb(0x24, 0x24, 0x26)
+                };
+                vstrich(pa, x0 + achse.x(s), r.min.y, r.max.y, farbe);
+            }
+        }
+    }
 }

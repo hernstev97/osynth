@@ -128,23 +128,9 @@ pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, clip:
     malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
 }
 
-/// Senkrechte Rasterlinien (Takt, Schlag, feiner) für Editoren.
+/// Senkrechte Rasterlinien (Takt, Schlag, feiner) für Editoren (Audio-Editor: Sechzehntel).
 pub fn editor_raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart) {
-    let takt = t.schlaege_pro_takt();
-    let fein = achse.linien_schritt(t, 12.0);
-    let a = (achse.links / fein).floor() as i64;
-    let e = (achse.schlag(r.width()) / fein).ceil() as i64;
-    for k in a.max(0)..=e {
-        let s = k as f64 * fein;
-        let farbe = if (s / takt).fract().abs() < 1e-9 {
-            Color32::from_rgb(0x34, 0x34, 0x38)
-        } else if s.fract().abs() < 1e-9 {
-            theme::GRID
-        } else {
-            Color32::from_rgb(0x24, 0x24, 0x26)
-        };
-        malen::vstrich(pa, r.min.x + achse.x(s), r.min.y, r.max.y, farbe);
-    }
+    malen::raster(pa, r, achse, t, Raster::Sechzehntel, malen::RasterFlaeche::Editor);
 }
 
 pub struct RollDaten<'a> {
@@ -391,16 +377,12 @@ impl Pianoroll {
         for ton in unten_ton..=oben_ton {
             let y = y_von(ton as f32);
             let zr = Rect::from_min_size(pos2(gitter_r.min.x, y), vec2(gitter_r.width(), zh));
-            if b::ist_schwarz(ton as u8) {
-                gp.rect_filled(malen::px_rect(zr, ppp), 0.0, Color32::from_rgb(0x1e, 0x1e, 0x20));
-            }
-            let linie = if ton % 12 == 0 { theme::SECTION } else { theme::GRID };
-            malen::hstrich(&gp, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
+            malen::roll_zeile(&gp, zr, b::ist_schwarz(ton as u8), ton);
         }
         // außerhalb des Clips abdunkeln
         let ca = x0 + self.achse.x(clip_pos);
         let ce = x0 + self.achse.x(clip_pos + clip_len);
-        editor_raster(&gp, gitter_r, &self.achse, t);
+        malen::raster(&gp, gitter_r, &self.achse, t, self.raster, malen::RasterFlaeche::Editor);
         let dunkel = Color32::from_black_alpha(70);
         if ca > gitter_r.min.x {
             gp.rect_filled(Rect::from_min_max(gitter_r.min, pos2(ca, gitter_r.max.y)), 0.0, dunkel);
