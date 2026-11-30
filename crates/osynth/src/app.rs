@@ -926,6 +926,12 @@ impl App {
                     let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
                     let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
                     if tasten::weiche(editor, midi) == tasten::Weiche::Editor {
+                        // wie im Arrangement: Text in die System-Zwischenablage, sonst liefert
+                        // egui-winit Strg+V nicht als Ereignis
+                        let n = self.roll.auswahl.len();
+                        if matches!(andere, Taste::Kopieren | Taste::Ausschneiden) && n > 0 {
+                            ctx.copy_text(if n == 1 { "OSYNTH: 1 Note".into() } else { format!("OSYNTH: {n} Noten") });
+                        }
                         self.roll.taste(andere, &mut self.sitzung.projekt, st.position);
                     } else if andere == Taste::Abbrechen {
                         self.auswahl.clips.clear();
