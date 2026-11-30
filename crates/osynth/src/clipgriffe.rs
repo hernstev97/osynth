@@ -144,6 +144,11 @@ pub fn inhalt_bereich(c: &Clip) -> (f64, f64) {
 /// Immer sichtbar: Wiederholungen eines Loops (etwas heller, feine Trennkante an jeder Grenze)
 /// und Blenden (Verlauf als Linie, Fläche darüber abgedunkelt). Nach dem Inhalt zeichnen.
 pub fn ueberlagerung(pa: &Painter, cr: Rect, c: &Clip, px: f64) {
+    ueberlagerung_mit_kopf(pa, cr, c, px, kopf_h(cr));
+}
+
+/// Wie [`ueberlagerung`], mit eigener Kopfhöhe (Audio-Editor: schmaler Farbstreifen).
+pub fn ueberlagerung_mit_kopf(pa: &Painter, cr: Rect, c: &Clip, px: f64, kopf: f32) {
     let sicht = pa.clip_rect();
     if let Some(s) = c.loop_werte() {
         let breit = (s.laenge * px) as f32 >= 4.0;
@@ -170,7 +175,7 @@ pub fn ueberlagerung(pa: &Painter, cr: Rect, c: &Clip, px: f64) {
         }
     }
     let ClipInhalt::Audio(a) = &c.inhalt else { return };
-    let oben = cr.min.y + kopf_h(cr);
+    let oben = cr.min.y + kopf;
     if cr.max.y - oben < 3.0 {
         return;
     }

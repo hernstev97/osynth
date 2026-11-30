@@ -197,6 +197,8 @@ impl AudioEditor {
             match wellen.holen(&a.sample.inhalt, pfad, ui.ctx()) {
                 Some(u) => {
                     wellenform_zeichnen(&cp, cr, cr.intersect(flaeche), &c, a, &u, self.achse.px_pro_schlag, tempo, inhalt_f);
+                    // Loop-Grenzen und Blenden wie im Arrangement (OSY-10/11)
+                    crate::clipgriffe::ueberlagerung_mit_kopf(&cp.with_clip_rect(cr.intersect(flaeche)), cr, &c, self.achse.px_pro_schlag, 2.0);
                     // Sample-Länge und Dehnung als Text
                     let faktor = a.zeitfaktor(tempo);
                     let info = format!(

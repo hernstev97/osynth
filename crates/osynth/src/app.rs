@@ -164,6 +164,10 @@ impl App {
     pub fn sitzung(&self) -> &Sitzung {
         &self.sitzung
     }
+    /// Für Vorschauen (Beispiel `ansicht`): Projekt und Samples direkt einrichten.
+    pub fn sitzung_mut(&mut self) -> &mut Sitzung {
+        &mut self.sitzung
+    }
     pub fn engine(&self) -> Option<&Engine> {
         self.engine.as_ref()
     }
