@@ -137,6 +137,11 @@ impl Pruefstand {
         self.st.latenz_vorgeben(plugin_id, samples);
     }
 
+    /// Parameter eines geladenen Plugins (wie [`crate::Engine::plugin_parameter`]).
+    pub fn plugin_parameter(&mut self, plugin_id: &str) -> Vec<osynth_plugin_host::ParamInfo> {
+        self.st.host.parameter(plugin_id).unwrap_or_default()
+    }
+
     pub fn status(&mut self) -> Status {
         self.st.status()
     }
