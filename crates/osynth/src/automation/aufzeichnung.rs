@@ -219,6 +219,10 @@ impl Aufzeichnung {
                     fortsetzen(p, l, position);
                 }
             } else {
+                // losgelassen: der letzte Wert gehört noch dazu (kommt oft im selben Bild)
+                if spielt && modus.schreibt() {
+                    fortsetzen(p, l, position);
+                }
                 schliessen(p, l);
                 l.eingerastet = false;
             }
