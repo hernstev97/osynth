@@ -4,7 +4,7 @@
 //! jedes Bildes vergleicht [`Verlauf::bild_ende`] das Projekt mit dem letzten festen Stand.
 //! Hat es sich geändert und ist keine Maustaste mehr gedrückt, wird der alte Stand zu einem
 //! Schritt. Ein Ziehen über viele Bilder ergibt so genau einen Schritt.
-use osynth_modell::Projekt;
+use osynth_modell::{Inhalt, Projekt};
 
 /// Höchstens so viele Schritte zurück.
 pub const MAX_SCHRITTE: usize = 300;
@@ -39,6 +39,19 @@ impl Verlauf {
         }
         self.vor.clear();
         true
+    }
+
+    /// Neuer Zustand eines Plugins, vom Plugin selbst geholt (OSY-51): gilt in allen Schritten,
+    /// legt keinen eigenen an. Rückgängig nimmt so nie einen Plugin-Zustand zurück (das Plugin
+    /// behält seinen Stand, das Modell soll ihn nicht verlieren), und das regelmäßige Holen
+    /// füllt den Verlauf nicht mit leeren Schritten.
+    pub fn zustand_uebernehmen(&mut self, plugin_id: &str, inhalt: &Inhalt) {
+        for p in std::iter::once(&mut self.stand).chain(self.zurueck.iter_mut()).chain(self.vor.iter_mut()) {
+            let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
+            for g in kanaele.flat_map(|k| k.geraete.iter_mut()).filter(|g| g.id == plugin_id) {
+                g.zustand = Some(inhalt.clone());
+            }
+        }
     }
 
     pub fn kann_zurueck(&self) -> bool {
@@ -94,6 +107,28 @@ mod tests {
         assert!(v.vor(&mut p));
         assert_eq!(p.tempo, 125.0);
         assert!(!v.vor(&mut p));
+    }
+
+    /// OSY-51: Ein geholter Plugin-Zustand ist kein Schritt, und Rückgängig nimmt ihn nicht zurück.
+    #[test]
+    fn plugin_zustand_kein_schritt() {
+        let mut p = Projekt::neu("T", 120.0);
+        let id = p.spur_hinzufuegen("Synth", osynth_modell::SpurArt::Midi).kanal.plugin_hinzufuegen(osynth_modell::PluginFormat::Clap, "x.clap", "x", "X").id.clone();
+        let mut v = Verlauf::neu(&p);
+        p.tempo = 100.0;
+        v.bild_ende(&p, false);
+        // Zustand kommt vom Plugin (wie App bei `Ereignis::PluginZustand`)
+        let z = Inhalt::von_bytes(b"zustand 1");
+        p.spuren[0].kanal.geraete[0].zustand = Some(z.clone());
+        v.zustand_uebernehmen(&id, &z);
+        assert!(!v.bild_ende(&p, false), "kein eigener Schritt");
+        assert_eq!(v.schritte(), (1, 0));
+        // Rückgängig: Tempo zurück, Zustand bleibt
+        v.zurueck(&mut p);
+        assert_eq!(p.tempo, 120.0);
+        assert_eq!(p.spuren[0].kanal.geraete[0].zustand, Some(z.clone()));
+        v.vor(&mut p);
+        assert_eq!(p.spuren[0].kanal.geraete[0].zustand, Some(z));
     }
 
     #[test]

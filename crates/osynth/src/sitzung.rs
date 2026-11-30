@@ -318,6 +318,19 @@ impl Sitzung {
         Ok(true)
     }
 
+    /// Seit der letzten Autosicherung (oder Version) ist [`AUTOSICHERUNG_ABSTAND`] vergangen.
+    /// Die Oberfläche holt dann erst die Plugin-Zustände und ruft danach
+    /// [`autosichern`](Self::autosichern) (OSY-51).
+    pub fn autosicherung_faellig(&self) -> bool {
+        self.letzte_autosicherung.elapsed() >= AUTOSICHERUNG_ABSTAND
+    }
+
+    /// Für Tests: die nächste Autosicherung sofort fällig machen, statt 30 s zu warten.
+    #[doc(hidden)]
+    pub fn autosicherung_faellig_machen(&mut self) {
+        self.letzte_autosicherung = Instant::now().checked_sub(AUTOSICHERUNG_ABSTAND).unwrap_or_else(Instant::now);
+    }
+
     /// [`autosichern`](Self::autosichern), höchstens alle [`AUTOSICHERUNG_ABSTAND`].
     /// Billig genug für jedes Bild.
     pub fn autosichern_wenn_faellig(&mut self) -> Result<bool, String> {

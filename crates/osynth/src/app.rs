@@ -33,7 +33,8 @@ pub enum Start {
     /// Leistungsprobe: so viele Spuren und Clips je Spur
     Gross(usize, usize),
     /// Vorführung (Video): neues leeres Projekt in `ordner`, Engine ohne Audio-Gerät,
-    /// Master-Ausgang wird nach `mitschnitt` geschrieben. Nie hörbar.
+    /// Master-Ausgang wird nach `mitschnitt` geschrieben. Nie hörbar. Gibt es `ordner` schon,
+    /// wird das Projekt dort geöffnet wie beim Programmstart (Tests: beenden, neu starten).
     Vorfuehrung { ordner: PathBuf, mitschnitt: PathBuf },
 }
 
@@ -112,6 +113,11 @@ pub struct App {
     wechsel_wartet: Option<(Sitzung, Option<PathBuf>, Vec<String>, Instant)>,
     /// Beenden läuft (OSY-18): seit wann, noch offene Plugin-IDs
     beenden: Option<(Instant, Vec<String>)>,
+    /// Autosicherung wartet auf die aktuellen Plugin-Zustände (OSY-51)
+    autosichern_wartet: Option<crate::plugin_zustaende::Warten<()>>,
+    /// Wiederherstellen einer Version wartet auf die aktuellen Plugin-Zustände, damit der
+    /// Stand davor vollständig als Version bleibt (OSY-51)
+    wiederherstellen_wartet: Option<crate::plugin_zustaende::Warten<u32>>,
     /// Gesichert, das Fenster darf zu
     beenden_frei: bool,
     /// Sichern beim Beenden schlug fehl: das nächste Schließen beendet ohne Sichern
@@ -245,6 +251,7 @@ impl App {
                 si.projekt = crate::demo::vervielfachen(&si.projekt, n, c);
                 si
             }
+            Start::Vorfuehrung { ordner, .. } if ordner.exists() => Sitzung::oeffnen(&ordner).expect("Vorführung: Projekt öffnen"),
             Start::Vorfuehrung { ordner, .. } => {
                 let mut s = Sitzung::neu(&ordner, "Vorführung").expect("Vorführung: Projekt anlegen");
                 s.projekt.tempo = 100.0;
@@ -366,6 +373,8 @@ impl App {
             duplizieren_wartet: None,
             wechsel_wartet: None,
             beenden: None,
+            autosichern_wartet: None,
+            wiederherstellen_wartet: None,
             beenden_frei: false,
             beenden_fehlgeschlagen: false,
             einst,
@@ -529,8 +538,16 @@ impl App {
                     }
                 }
                 Ereignis::PluginZustand { plugin_id, zustand } => {
-                    if let Err(e) = self.sitzung.zustand_ablegen(&plugin_id, &zustand) {
-                        self.melden(format!("Plugin-Zustand: {e}"), true);
+                    match self.sitzung.zustand_ablegen(&plugin_id, &zustand) {
+                        // kein eigener Rückgängig-Schritt (OSY-51)
+                        Ok(()) => self.verlauf.zustand_uebernehmen(&plugin_id, &osynth_modell::Inhalt::von_bytes(&zustand)),
+                        Err(e) => self.melden(format!("Plugin-Zustand: {e}"), true),
+                    }
+                    if let Some(w) = &mut self.autosichern_wartet {
+                        w.da(&plugin_id);
+                    }
+                    if let Some(w) = &mut self.wiederherstellen_wartet {
+                        w.da(&plugin_id);
                     }
                     if let Some((_, offen, _)) = &mut self.sichern_wartet {
                         offen.retain(|id| id != &plugin_id);
@@ -732,6 +749,92 @@ impl App {
         }
     }
 
+    /// IDs der laufenden Plugins (deren Zustände sich holen lassen).
+    fn laufende_plugins(&self) -> Vec<String> {
+        if self.demo || self.engine.is_none() {
+            return Vec::new();
+        }
+        self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Autosicherung alle 30 s (OSY-51): erst die Plugin-Zustände holen (im Hintergrund,
+    /// höchstens 2 s), dann den Arbeitsstand schreiben. Vorher kamen Plugin-Änderungen nur mit
+    /// Strg+S, Beenden oder Projektwechsel in den Arbeitsstand; nach einem Absturz war beim
+    /// Wiederherstellen ein alter Plugin-Zustand da.
+    fn autosichern_schritt(&mut self) {
+        if self.autosichern_wartet.is_none() && self.sitzung.autosicherung_faellig() {
+            let laufend = self.laufende_plugins();
+            // solange die Wiederherstellen-Frage offen ist, schreibt die Autosicherung nichts
+            if !laufend.is_empty() && self.sitzung.wiederherstellbar().is_none() {
+                self.befehl(Befehl::PluginZustaendeHolen);
+                self.autosichern_wartet = Some(crate::plugin_zustaende::Warten::neu((), laufend));
+                return;
+            }
+            let r = self.sitzung.autosichern();
+            return self.autosicherung_melden(r);
+        }
+        if self.autosichern_wartet.as_ref().is_some_and(|w| w.fertig()) {
+            self.autosichern_wartet = None;
+            let r = self.sitzung.autosichern();
+            self.autosicherung_melden(r);
+        }
+    }
+
+    fn autosicherung_melden(&mut self, r: Result<bool, String>) {
+        match r {
+            Ok(_) => self.autosicherung_fehler = false,
+            Err(e) if !self.autosicherung_fehler => {
+                self.autosicherung_fehler = true;
+                self.melden(format!("Automatisch sichern fehlgeschlagen: {e}"), true);
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn wiederherstellen_pruefen(&mut self) {
+        if self.wiederherstellen_wartet.as_ref().is_some_and(|w| w.fertig())
+            && let Some(w) = self.wiederherstellen_wartet.take()
+        {
+            self.version_wiederherstellen(w.danach);
+        }
+    }
+
+    /// Version `n` wiederherstellen (ungesicherte Änderungen werden vorher eine Version) und
+    /// ihre Plugin-Zustände in die laufenden Plugins setzen (OSY-51).
+    fn version_wiederherstellen(&mut self, n: u32) {
+        if self.sitzung.ungespeichert()
+            && let Err(e) = self.sitzung.speichern(None)
+        {
+            return self.melden(format!("Sichern vor dem Wiederherstellen fehlgeschlagen: {e}"), true);
+        }
+        match self.sitzung.wiederherstellen(n) {
+            Ok(()) => {
+                self.verlauf.zuruecksetzen(&self.sitzung.projekt);
+                self.auswahl_bereinigen();
+                self.befehl(Befehl::PluginZustaendeUebernehmen);
+                self.melden(format!("v{n} wiederhergestellt"), false);
+            }
+            Err(e) => self.melden(e, true),
+        }
+    }
+
+    /// Zuletzt gesicherte Zustände der Plugin-Aufsicht ablegen, ohne die Plugins zu fragen
+    /// (`nur`: nur diese IDs). Für das Beenden, wenn keine Zeit mehr zum Abfragen bleibt.
+    fn gesicherte_zustaende_ablegen(&mut self, nur: Option<&[String]>) {
+        if self.demo {
+            return;
+        }
+        let Some(e) = &self.engine else { return };
+        for (id, z) in e.gesicherte_plugin_zustaende() {
+            if nur.is_some_and(|n| !n.contains(&id)) {
+                continue;
+            }
+            if self.sitzung.zustand_ablegen(&id, &z).is_ok() {
+                self.verlauf.zustand_uebernehmen(&id, &osynth_modell::Inhalt::von_bytes(&z));
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------------------
     // Beenden (OSY-18, siehe `beenden.rs`)
     // -------------------------------------------------------------------------------------
@@ -779,6 +882,11 @@ impl App {
             self.ereignisse();
             ctx.request_repaint_after(Duration::from_millis(16));
             return;
+        }
+        if !offen.is_empty() {
+            // nicht rechtzeitig geantwortet: zuletzt gesicherter Stand der Aufsicht (≤ 1 s alt)
+            let offen = offen.clone();
+            self.gesicherte_zustaende_ablegen(Some(&offen));
         }
         self.beenden = None;
         match self.beim_beenden_sichern() {
@@ -1039,18 +1147,14 @@ impl App {
             Aktion::Engine(b) => self.transport(b),
             Aktion::Sichern(name) => self.sichern_anstossen(name),
             Aktion::VersionWiederherstellen(n) => {
-                if self.sitzung.ungespeichert()
-                    && let Err(e) = self.sitzung.speichern(None)
-                {
-                    return self.melden(format!("Sichern vor dem Wiederherstellen fehlgeschlagen: {e}"), true);
-                }
-                match self.sitzung.wiederherstellen(n) {
-                    Ok(()) => {
-                        self.verlauf.zuruecksetzen(&self.sitzung.projekt);
-                        self.auswahl_bereinigen();
-                        self.melden(format!("v{n} wiederhergestellt"), false);
-                    }
-                    Err(e) => self.melden(e, true),
+                // erst die aktuellen Plugin-Zustände holen, damit der Stand davor vollständig
+                // als Version bleibt (OSY-51), dann wiederherstellen
+                let laufend = self.laufende_plugins();
+                if laufend.is_empty() {
+                    self.version_wiederherstellen(n);
+                } else if self.wiederherstellen_wartet.is_none() {
+                    self.befehl(Befehl::PluginZustaendeHolen);
+                    self.wiederherstellen_wartet = Some(crate::plugin_zustaende::Warten::neu(n, laufend));
                 }
             }
             Aktion::NeuesProjekt => {
@@ -1068,7 +1172,14 @@ impl App {
             }
             Aktion::ProjektOeffnen => self.dialog_starten(|| rfd::FileDialog::new().set_title("Projekt öffnen").pick_folder().map(Dialog::Oeffnen), ctx),
             Aktion::ZuletztOeffnen(p) => self.projekt_oeffnen(p),
-            Aktion::ExportDialog => self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner()),
+            Aktion::ExportDialog => {
+                // Export rechnet mit den Zuständen im Projekt: die aktuellen holen (OSY-51); sie
+                // sind da, lange bevor „Exportieren“ geklickt ist
+                if !self.laufende_plugins().is_empty() {
+                    self.befehl(Befehl::PluginZustaendeHolen);
+                }
+                self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner());
+            }
             Aktion::AudioImportieren { spur, position } => {
                 let spur = spur.or_else(|| self.auswahl.spur.as_deref().and_then(|id| self.sitzung.projekt.spuren.iter().position(|s| s.id == id)));
                 self.dialog_starten(
@@ -1404,6 +1515,8 @@ impl App {
             Some(true) => {
                 self.sitzung.autosicherung_uebernehmen();
                 self.verlauf.zuruecksetzen(&self.sitzung.projekt);
+                // die Plugins laufen schon mit der letzten Version: Zustände der Autosicherung setzen
+                self.befehl(Befehl::PluginZustaendeUebernehmen);
             }
             Some(false) => {
                 if let Err(e) = self.sitzung.autosicherung_verwerfen() {
@@ -1464,6 +1577,11 @@ impl eframe::App for App {
     /// Letztes Netz: schließt eframe das Fenster auf einem anderen Weg, wird hier noch
     /// gesichert (ohne Plugin-Zustände abzuwarten).
     fn on_exit(&mut self) {
+        // nicht über den normalen Weg beendet (der hat die Zustände schon geholt): keine Zeit
+        // zum Abfragen, also die zuletzt gesicherten der Aufsicht (≤ 1 s alt)
+        if !self.beenden_frei {
+            self.gesicherte_zustaende_ablegen(None);
+        }
         if let Err(e) = self.beim_beenden_sichern() {
             eprintln!("osynth: Sichern beim Beenden fehlgeschlagen: {e}");
             let _ = self.sitzung.autosichern();
@@ -1603,16 +1721,10 @@ impl App {
         self.sichern_pruefen();
         self.duplizieren_pruefen();
         self.wechsel_pruefen();
+        self.wiederherstellen_pruefen();
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {
-            match self.sitzung.autosichern_wenn_faellig() {
-                Ok(_) => self.autosicherung_fehler = false,
-                Err(e) if !self.autosicherung_fehler => {
-                    self.autosicherung_fehler = true;
-                    self.melden(format!("Automatisch sichern fehlgeschlagen: {e}"), true);
-                }
-                Err(_) => {}
-            }
+            self.autosichern_schritt();
         }
         // Live-MIDI spielt auf der ausgewählten Spur (Stevens Entscheidung 8)
         if self.gemeldete_spur.as_ref() != Some(&self.auswahl.spur) {

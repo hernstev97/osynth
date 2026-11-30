@@ -143,10 +143,19 @@ impl Lader {
                             continue;
                         }
                         LadeArt::ZustandSetzen(melden) => {
-                            if let Some(z) = &a.zustand
-                                && let Err(e) = a.host.zustand_setzen(&a.plugin.id, z)
-                            {
-                                let _ = melden.send(Ereignis::Fehler(format!("Zustand von {} setzen: {e}", a.plugin.name)));
+                            if let Some(z) = &a.zustand {
+                                match a.host.zustand_setzen(&a.plugin.id, z) {
+                                    // danach den Zustand melden, wie das Plugin ihn jetzt hat: kommt
+                                    // nach einer älteren, noch laufenden Abfrage an und ersetzt sie
+                                    Ok(()) => {
+                                        if let Ok(z) = a.host.zustand_holen(&a.plugin.id) {
+                                            let _ = melden.send(Ereignis::PluginZustand { plugin_id: a.plugin.id.clone(), zustand: z });
+                                        }
+                                    }
+                                    Err(e) => {
+                                        let _ = melden.send(Ereignis::Fehler(format!("Zustand von {} setzen: {e}", a.plugin.name)));
+                                    }
+                                }
                             }
                             continue;
                         }
@@ -1268,6 +1277,16 @@ impl Steuerung {
             None => self.latenz_vorgabe.remove(plugin_id),
         };
         self.pflegen();
+    }
+
+    /// Zuletzt gesicherte Zustände der laufenden Plugins, ohne die Prozesse zu fragen (die
+    /// Aufsicht sichert jede Sekunde). Für das Beenden, wenn keine Zeit zum Abfragen bleibt.
+    pub fn gesicherte_zustaende(&self) -> Vec<(String, Vec<u8>)> {
+        self.plugins
+            .iter()
+            .filter(|(_, e)| e.zustand == Ladezustand::Laeuft)
+            .filter_map(|(id, _)| self.host.gesicherter_zustand(id).map(|z| (id.clone(), z)))
+            .collect()
     }
 
     /// Plugin-Platz einer Instanz (für Tests und Diagnose).

@@ -608,6 +608,14 @@ impl Engine {
         self.g.innen.lock().unwrap().ereignisse()
     }
 
+    /// Zuletzt gesicherte Zustände der laufenden Plugins (Plugin-ID, Bytes), ohne die Prozesse
+    /// zu fragen; die Aufsicht sichert jede Sekunde. Für Stellen ohne Zeit zum Warten (Beenden
+    /// über einen anderen Weg, Plugin antwortet nicht rechtzeitig). Sonst
+    /// [`Befehl::PluginZustaendeHolen`].
+    pub fn gesicherte_plugin_zustaende(&self) -> Vec<(String, Vec<u8>)> {
+        self.g.innen.lock().unwrap().gesicherte_zustaende()
+    }
+
     /// Parameter eines Plugins (`Plugin.id`), wie das Plugin sie meldet (Name, Anzeigetext,
     /// Standardwert). Fragt die Plugin-Aufsicht, nicht den Audio-Thread; das letzte Ergebnis
     /// wird zwischengespeichert und bei einem Fehler erneut geliefert.

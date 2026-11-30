@@ -45,6 +45,8 @@ pub mod spuren;
 pub mod bibliothek;
 #[doc(hidden)]
 pub mod testaudio;
+// OSY-51: auf Plugin-Zustände warten (Autosicherung, Wiederherstellen)
+pub mod plugin_zustaende;
 // Paket E (Arbeitsfluss)
 pub mod beenden;
 pub mod eingangswahl;
