@@ -24,6 +24,8 @@ pub enum Taste {
     Einfuegen,
     Duplizieren,
     Quantisieren,
+    /// Einrasten an/aus im Editor mit Fokus (Magnet-Knopf, OSY-4)
+    Einrasten,
     AudioImportieren,
     Oeffnen,
     Neu,
@@ -76,6 +78,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::V, true, false, Taste::Einfuegen),
     k(Key::R, true, false, Taste::Duplizieren),
     k(Key::Q, false, false, Taste::Quantisieren),
+    k(Key::N, false, false, Taste::Einrasten),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),
     k(Key::ArrowRight, true, false, Taste::ZoomRein),

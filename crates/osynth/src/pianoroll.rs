@@ -7,10 +7,9 @@
 //! eine Note an), Stift (Klick legt Note an, Ziehen bestimmt die Länge), Anschlag
 //! (senkrecht ziehen).
 use crate::aktion::Aktion;
-use crate::arrangement::raster_menue;
 use crate::bearbeiten as b;
 use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
-use crate::raster::{Raster, Zeitachse};
+use crate::raster::{Raster, RasterWahl, Zeitachse};
 use crate::tasten::Taste;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -47,7 +46,8 @@ pub struct Pianoroll {
     /// Tonhöhe am oberen Rand (darf gebrochen sein)
     pub oben: f32,
     pub werkzeug: RollWerkzeug,
-    pub raster: Raster,
+    /// Rasterwert und Einrasten an/aus (eigenes, getrennt vom Arrangement)
+    pub raster: RasterWahl,
     pub auswahl: Vec<usize>,
     ziehen: Option<Ziehen>,
     letzte_laenge: f64,
@@ -68,7 +68,7 @@ impl Default for Pianoroll {
             zeile_h: 12.0,
             oben: 84.0,
             werkzeug: RollWerkzeug::Zeiger,
-            raster: Raster::Sechzehntel,
+            raster: RasterWahl::default(),
             auswahl: Vec::new(),
             ziehen: None,
             letzte_laenge: 0.25,
@@ -206,10 +206,7 @@ impl Pianoroll {
             self.quantisieren(p);
         }
         x -= 10.0;
-        let seg = Segment { icon: Some(Icon::Magnet), text: Some(format!("Raster {}", self.raster.name())), chevron: true, ..Default::default() };
-        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
-        let (rs, _) = malen::grp(ui, Id::unique("roll-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        self.raster = raster_menue(&rs[0], self.raster);
+        x = malen::raster_knopf(ui, "roll-raster", pos2(x, cy), true, &mut self.raster).min.x;
         x -= 10.0;
         let segs = [
             Segment::icon(Icon::Pointer).an(self.werkzeug == RollWerkzeug::Zeiger).tipp("Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an"),
@@ -241,6 +238,10 @@ impl Pianoroll {
         let schritt = self.raster.schritt(tk).unwrap_or(0.25);
         if t == Taste::Quantisieren {
             self.quantisieren(p);
+            return;
+        }
+        if t == Taste::Einrasten {
+            self.raster.umschalten();
             return;
         }
         let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
@@ -382,7 +383,7 @@ impl Pianoroll {
         // außerhalb des Clips abdunkeln
         let ca = x0 + self.achse.x(clip_pos);
         let ce = x0 + self.achse.x(clip_pos + clip_len);
-        malen::raster(&gp, gitter_r, &self.achse, t, self.raster, malen::RasterFlaeche::Editor);
+        malen::raster(&gp, gitter_r, &self.achse, t, self.raster.wert, malen::RasterFlaeche::Editor);
         let dunkel = Color32::from_black_alpha(70);
         if ca > gitter_r.min.x {
             gp.rect_filled(Rect::from_min_max(gitter_r.min, pos2(ca, gitter_r.max.y)), 0.0, dunkel);
@@ -499,7 +500,7 @@ impl Pianoroll {
             };
             ui.ctx().set_cursor_icon(cursor);
         }
-        let schritt = self.raster.schritt(t);
+        let schritt = self.raster.fang(t);
         let rast = |s: f64| match schritt {
             Some(q) => (s / q).round() * q,
             None => s,

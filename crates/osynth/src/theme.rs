@@ -41,72 +41,36 @@ pub const KNOB_VALUE: Color32 = rgb(0xcfcfd3);
 pub const FADER_CAP: Color32 = rgb(0x515156);
 pub const MAKRO_TEXT: Color32 = rgb(0x18181a);
 
-// Raster (OSY-4). Linien sind weiß mit Deckkraft, damit sie auf jeder Unterlage gleich
-// wirken (Fläche, F-Taktstreifen, gewählte Spur, Schwarztasten-Zeile).
+// Raster (OSY-4, Stevens Entscheidung 30.11.: Variante B „FL-nah“). Linien sind weiß mit
+// Deckkraft, damit sie auf jeder Unterlage gleich wirken (Fläche, F-Taktstreifen, gewählte
+// Spur, Schwarztasten-Zeile). Alle Linien sind 1 physisches Pixel breit.
 const fn weiss(a: u8) -> Color32 {
     Color32::from_rgba_premultiplied(a, a, a, a)
 }
-/// Taktstreifen im Arrangement wie in F (Entscheidung 13), in allen Varianten.
+/// Taktstreifen im Arrangement wie in F (Entscheidung 13).
 pub const TAKTSTREIFEN: Color32 = rgb(0x2f2f32);
-
-/// Farben einer Rastervariante für eine Fläche (Arrangement oder Editor).
-#[derive(Clone, Copy, Debug)]
-pub struct RasterFarben {
-    pub takt: Color32,
-    pub schlag: Color32,
-    pub fein: Color32,
-    /// Taktlinie auf HiDPI (ppp ≥ 1,5) so viele physische Pixel breit
-    pub takt_px_hidpi: u8,
-    /// Fläche jedes zweiten Takts (transparent = keine Absetzung)
-    pub band: Color32,
-    // nur Pianoroll
-    pub zeile_weiss: Color32,
-    pub zeile_schwarz: Color32,
-    pub zeilen_linie: Color32,
-    pub oktav_linie: Color32,
-}
-
-/// A, zurückhaltend: Anordnung wie heute, drei Stufen klar getrennt.
-pub const RASTER_A_ARR: RasterFarben = RasterFarben {
-    takt: weiss(30), schlag: weiss(14), fein: weiss(7), takt_px_hidpi: 1, band: Color32::TRANSPARENT,
-    zeile_weiss: PANEL, zeile_schwarz: rgb(0x1e1e20), zeilen_linie: GRID, oktav_linie: SECTION,
-};
-pub const RASTER_A_ROLL: RasterFarben = RasterFarben {
-    takt: weiss(36), schlag: weiss(16), fein: weiss(8), takt_px_hidpi: 1, band: Color32::TRANSPARENT,
-    zeile_weiss: PANEL, zeile_schwarz: rgb(0x1e1e20), zeilen_linie: weiss(5), oktav_linie: weiss(18),
-};
-/// B, nah an FL: Pianoroll mit dunklen Schwarztasten-Zeilen und abgesetztem zweiten Takt.
-pub const RASTER_B_ARR: RasterFarben = RasterFarben {
-    takt: weiss(46), schlag: weiss(22), fein: weiss(10), takt_px_hidpi: 1, band: Color32::TRANSPARENT,
-    zeile_weiss: PANEL, zeile_schwarz: rgb(0x1e1e20), zeilen_linie: GRID, oktav_linie: SECTION,
-};
-pub const RASTER_B_ROLL: RasterFarben = RasterFarben {
-    takt: weiss(56), schlag: weiss(26), fein: weiss(13), takt_px_hidpi: 1, band: weiss(8),
-    zeile_weiss: rgb(0x252528), zeile_schwarz: rgb(0x19191b), zeilen_linie: weiss(5), oktav_linie: weiss(26),
-};
-/// C, kräftig wie FL: hellere Zeilen, starke Taktlinie (DP-2: zwei Pixel).
-pub const RASTER_C_ARR: RasterFarben = RasterFarben {
-    takt: weiss(70), schlag: weiss(30), fein: weiss(14), takt_px_hidpi: 2, band: Color32::TRANSPARENT,
-    zeile_weiss: PANEL, zeile_schwarz: rgb(0x1e1e20), zeilen_linie: GRID, oktav_linie: SECTION,
-};
-pub const RASTER_C_ROLL: RasterFarben = RasterFarben {
-    takt: weiss(84), schlag: weiss(38), fein: weiss(19), takt_px_hidpi: 2, band: weiss(12),
-    zeile_weiss: rgb(0x2a2a2e), zeile_schwarz: rgb(0x1b1b1d), zeilen_linie: weiss(7), oktav_linie: weiss(40),
-};
-
-/// Farben der Variante; `None` = heutiges Raster.
-pub fn raster_farben(stil: crate::raster::RasterStil, editor: bool) -> Option<&'static RasterFarben> {
-    use crate::raster::RasterStil as S;
-    Some(match (stil, editor) {
-        (S::Heute, _) => return None,
-        (S::A, false) => &RASTER_A_ARR,
-        (S::A, true) => &RASTER_A_ROLL,
-        (S::B, false) => &RASTER_B_ARR,
-        (S::B, true) => &RASTER_B_ROLL,
-        (S::C, false) => &RASTER_C_ARR,
-        (S::C, true) => &RASTER_C_ROLL,
-    })
-}
+/// Arrangement: Taktlinie
+pub const RASTER_TAKT: Color32 = weiss(46);
+/// Arrangement: Schlaglinie (Einheit des Nenners)
+pub const RASTER_SCHLAG: Color32 = weiss(22);
+/// Arrangement: Linie des Rasterwerts (1/16, 1/8 T …)
+pub const RASTER_FEIN: Color32 = weiss(10);
+/// Pianoroll und Audio-Editor: Taktlinie
+pub const ROLL_TAKT: Color32 = weiss(56);
+/// Pianoroll und Audio-Editor: Schlaglinie
+pub const ROLL_SCHLAG: Color32 = weiss(26);
+/// Pianoroll und Audio-Editor: Linie des Rasterwerts
+pub const ROLL_FEIN: Color32 = weiss(13);
+/// Pianoroll und Audio-Editor: jeder zweite Takt leicht abgesetzt (FL)
+pub const ROLL_TAKTBAND: Color32 = weiss(8);
+/// Pianoroll: Zeile einer weißen Taste
+pub const ROLL_ZEILE_WEISS: Color32 = rgb(0x252528);
+/// Pianoroll: Zeile einer schwarzen Taste, dunkler (FL)
+pub const ROLL_ZEILE_SCHWARZ: Color32 = rgb(0x19191b);
+/// Pianoroll: Trennlinie zwischen zwei Zeilen
+pub const ROLL_ZEILENLINIE: Color32 = weiss(5);
+/// Pianoroll: Linie unter jedem C
+pub const ROLL_OKTAVLINIE: Color32 = weiss(26);
 
 /// Spurfarben (Index = `osynth_modell::Farbe`)
 pub const SPURFARBEN: [Color32; 11] = [

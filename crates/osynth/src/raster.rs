@@ -196,34 +196,49 @@ impl Zeitachse {
     }
 }
 
-/// Gestaltung des Rasters (OSY-4, Varianten zur Auswahl). Umschalten ohne Neukompilieren
-/// mit `OSYNTH_RASTER=a|b|c`; ohne Angabe das heutige Raster.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum RasterStil {
-    #[default]
-    Heute,
-    /// zurückhaltend: dieselbe Anordnung, drei Stufen deutlich getrennt
-    A,
-    /// nah an FL: dazu dunkle Schwarztasten-Zeilen und jeder zweite Takt abgesetzt
-    B,
-    /// kräftig wie FL: hellere Zeilen, starke Taktlinie (auf DP-2 zwei Pixel breit)
-    C,
+/// Raster eines Editors (OSY-4): Rasterwert und Einrasten an/aus (Magnet-Knopf, Kürzel N).
+/// Arrangement und Pianoroll haben je ein eigenes, wie in Logic. Die Methoden heißen wie die
+/// von [`Raster`]; `einrasten` und `abrunden` lassen die Lage ohne Einrasten unverändert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RasterWahl {
+    /// Rasterwert (Menü); bestimmt auch die feinen Linien, Quantisieren und Längen
+    pub wert: Raster,
+    /// Einrasten an (Magnet hinterlegt) oder aus (Magnet gedimmt)
+    pub an: bool,
 }
 
-impl RasterStil {
-    pub fn aus_text(s: &str) -> RasterStil {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "a" => RasterStil::A,
-            "b" => RasterStil::B,
-            "c" => RasterStil::C,
-            _ => RasterStil::Heute,
-        }
+impl Default for RasterWahl {
+    fn default() -> Self {
+        RasterWahl { wert: Raster::Sechzehntel, an: true }
+    }
+}
+
+impl RasterWahl {
+    pub fn name(self) -> &'static str {
+        self.wert.name()
     }
 
-    /// Stil aus `OSYNTH_RASTER`, einmal beim ersten Aufruf gelesen.
-    pub fn aktuell() -> RasterStil {
-        static STIL: std::sync::OnceLock<RasterStil> = std::sync::OnceLock::new();
-        *STIL.get_or_init(|| std::env::var("OSYNTH_RASTER").map(|v| RasterStil::aus_text(&v)).unwrap_or_default())
+    /// Schrittweite des Rasterwerts, auch ohne Einrasten (Quantisieren, Länge neuer Clips).
+    pub fn schritt(self, taktart: Taktart) -> Option<f64> {
+        self.wert.schritt(taktart)
+    }
+
+    /// Schrittweite zum Einrasten: `None`, wenn Einrasten aus ist.
+    pub fn fang(self, taktart: Taktart) -> Option<f64> {
+        if self.an { self.wert.schritt(taktart) } else { None }
+    }
+
+    pub fn einrasten(self, schlaege: f64, taktart: Taktart) -> f64 {
+        if self.an { self.wert.einrasten(schlaege, taktart) } else { schlaege }
+    }
+
+    pub fn abrunden(self, schlaege: f64, taktart: Taktart) -> f64 {
+        if self.an { self.wert.abrunden(schlaege, taktart) } else { schlaege }
+    }
+
+    /// Magnet-Knopf und Kürzel N.
+    pub fn umschalten(&mut self) {
+        self.an = !self.an;
     }
 }
 
@@ -377,9 +392,23 @@ mod tests {
         assert_eq!(z.linien_schritt(VIER, 10.0), 8.0);
     }
     #[test]
+    fn einrasten_an_aus() {
+        let mut w = RasterWahl::default();
+        assert_eq!((w.wert, w.an), (Raster::Sechzehntel, true));
+        assert_eq!(w.einrasten(1.13, VIER), 1.25);
+        assert_eq!(w.abrunden(1.13, VIER), 1.0);
+        w.umschalten();
+        assert_eq!(w.einrasten(1.13, VIER), 1.13);
+        assert_eq!(w.abrunden(1.13, VIER), 1.13);
+        assert_eq!(w.fang(VIER), None);
+        // der Rasterwert gilt weiter (Quantisieren, Linien)
+        assert_eq!(w.schritt(VIER), Some(0.25));
+        w.umschalten();
+        assert_eq!(w.fang(VIER), Some(0.25));
+    }
+
+    #[test]
     fn rasterstufen() {
-        let stil = |s: &str| RasterStil::aus_text(s);
-        assert_eq!((stil("a"), stil(" B "), stil("c"), stil(""), stil("x")), (RasterStil::A, RasterStil::B, RasterStil::C, RasterStil::Heute, RasterStil::Heute));
         let zahl = |l: &[Rasterlinie], st: Stufe| l.iter().filter(|x| x.stufe == st).count();
         // 40 px pro Schlag, 1/16: zwei Takte sichtbar → 2 Taktlinien (+ Rand), 6 Schläge, 24 Sechzehntel
         let a = Zeitachse { px_pro_schlag: 40.0, links: 0.0 };

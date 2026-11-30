@@ -5,7 +5,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
     Ui, pos2, vec2,
 };
-use crate::raster::{Raster, RasterStil, Stufe, Zeitachse, rasterlinien};
+use crate::raster::{Raster, RasterWahl, Stufe, Zeitachse, rasterlinien};
+use crate::tasten::{self, Taste};
 use osynth_modell::Taktart;
 use std::f32::consts::PI;
 
@@ -640,7 +641,8 @@ pub fn panel_rand(p: &Painter, rect: Rect) {
 }
 
 // ---------------------------------------------------------------------------------
-// Raster (OSY-4): gemeinsame Zeichnung für Arrangement, Pianoroll und Audio-Editor
+// Raster (OSY-4, Variante B „FL-nah“): gemeinsame Zeichnung für Arrangement, Pianoroll
+// und Audio-Editor, dazu die Knopfgruppe [Magnet | 1/16 ⌄] beider Werkzeugleisten
 // ---------------------------------------------------------------------------------
 
 /// Welche Fläche das Raster bekommt.
@@ -648,33 +650,27 @@ pub fn panel_rand(p: &Painter, rect: Rect) {
 pub enum RasterFlaeche {
     /// Spurbereich: F-Taktstreifen, Linien darüber
     Arrangement,
-    /// Pianoroll und Audio-Editor
+    /// Pianoroll und Audio-Editor: jeder zweite Takt abgesetzt
     Editor,
 }
 
-/// Senkrechte Linie von `breite` physischen Pixeln, ab der Pixelkante bei x.
-fn vstrich_px(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32, breite: f32) {
+/// Senkrechte Linie von 1 physischen Pixel Breite, ab der Pixelkante bei x.
+fn vstrich_1px(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let x0 = px(x, ppp);
-    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + breite / ppp, y1)), 0.0, c);
+    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + 1.0 / ppp, y1)), 0.0, c);
 }
 
-/// Senkrechtes Raster in `r` nach dem Stil aus `OSYNTH_RASTER` (siehe [`RasterStil`]).
-/// `raster` ist der eingestellte Rasterwert (bestimmt die feine Stufe).
-///
-/// [`RasterStil`]: crate::raster::RasterStil
+/// Senkrechtes Raster in `r`: Takt, Schlag und Rasterwert `raster` (siehe
+/// [`rasterlinien`]), dazu die Flächen der Taktstreifen bzw. jedes zweiten Takts.
 pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, raster: Raster, flaeche: RasterFlaeche) {
-    let stil = RasterStil::aktuell();
-    let Some(f) = theme::raster_farben(stil, flaeche == RasterFlaeche::Editor) else {
-        return raster_heute(pa, r, achse, t, flaeche);
-    };
     let ppp = pa.pixels_per_point();
     let takt = t.schlaege_pro_takt();
     let erster = ((achse.links / takt).floor() as i64).max(0);
     let letzter = (achse.schlag(r.width()) / takt).ceil() as i64;
     let bx = |s: f64| r.min.x + achse.x(s);
-    match flaeche {
-        // F-Taktstreifen bleiben (Entscheidung 13)
+    let (takt_f, schlag_f, fein_f) = match flaeche {
+        // F-Taktstreifen (Entscheidung 13)
         RasterFlaeche::Arrangement => {
             let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
             if streifen >= 2.0 {
@@ -683,96 +679,85 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, raster: Rast
                     pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
                 }
             }
+            (theme::RASTER_TAKT, theme::RASTER_SCHLAG, theme::RASTER_FEIN)
         }
         // jeder zweite Takt leicht abgesetzt (FL)
         RasterFlaeche::Editor => {
-            if f.band.a() > 0 && takt * achse.px_pro_schlag >= 12.0 {
+            if takt * achse.px_pro_schlag >= 12.0 {
                 for n in erster..=letzter {
                     if n % 2 == 1 {
                         let a = Rect::from_min_max(pos2(bx(n as f64 * takt), r.min.y), pos2(bx((n + 1) as f64 * takt), r.max.y));
-                        pa.rect_filled(px_rect(a, ppp), 0.0, f.band);
+                        pa.rect_filled(px_rect(a, ppp), 0.0, theme::ROLL_TAKTBAND);
                     }
                 }
             }
+            (theme::ROLL_TAKT, theme::ROLL_SCHLAG, theme::ROLL_FEIN)
         }
-    }
-    let takt_px = if ppp >= 1.5 { f.takt_px_hidpi.max(1) as f32 } else { 1.0 };
+    };
     for l in rasterlinien(achse, r.width(), t, raster) {
-        let (c, b) = match l.stufe {
-            Stufe::Takt => (f.takt, takt_px),
-            Stufe::Schlag => (f.schlag, 1.0),
-            Stufe::Fein => (f.fein, 1.0),
+        let c = match l.stufe {
+            Stufe::Takt => takt_f,
+            Stufe::Schlag => schlag_f,
+            Stufe::Fein => fein_f,
         };
-        vstrich_px(pa, bx(l.schlag), r.min.y, r.max.y, c.gamma_multiply(l.deckung), b);
+        vstrich_1px(pa, bx(l.schlag), r.min.y, r.max.y, c.gamma_multiply(l.deckung));
     }
 }
 
 /// Hintergrund einer Pianoroll-Zeile (Taste `ton`, Rechteck `zr`) mit Trennlinie unten.
 pub fn roll_zeile(pa: &Painter, zr: Rect, schwarz: bool, ton: i32) {
     let ppp = pa.pixels_per_point();
-    let Some(f) = theme::raster_farben(RasterStil::aktuell(), true) else {
-        // heute
-        if schwarz {
-            pa.rect_filled(px_rect(zr, ppp), 0.0, Color32::from_rgb(0x1e, 0x1e, 0x20));
-        }
-        let linie = if ton % 12 == 0 { theme::SECTION } else { theme::GRID };
-        return hstrich(pa, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
-    };
-    let flaeche = if schwarz { f.zeile_schwarz } else { f.zeile_weiss };
-    if flaeche != theme::PANEL {
-        pa.rect_filled(px_rect(zr, ppp), 0.0, flaeche);
-    }
+    let flaeche = if schwarz { theme::ROLL_ZEILE_SCHWARZ } else { theme::ROLL_ZEILE_WEISS };
+    pa.rect_filled(px_rect(zr, ppp), 0.0, flaeche);
     // C liegt unten in seiner Zeile: Oktavlinie unter jedem C
-    let linie = if ton % 12 == 0 { f.oktav_linie } else { f.zeilen_linie };
+    let linie = if ton % 12 == 0 { theme::ROLL_OKTAVLINIE } else { theme::ROLL_ZEILENLINIE };
     hstrich(pa, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
 }
 
-/// Das Raster vor OSY-4, unverändert (Vergleich „vorher“).
-fn raster_heute(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, flaeche: RasterFlaeche) {
-    let ppp = pa.pixels_per_point();
-    let takt = t.schlaege_pro_takt();
-    let x0 = r.min.x;
-    let sichtbar_a = achse.links;
-    let sichtbar_e = achse.schlag(r.width());
-    match flaeche {
-        RasterFlaeche::Arrangement => {
-            let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
-            let schritt = achse.linien_schritt(t, 9.0);
-            let erster = ((sichtbar_a / takt).floor() as i64).max(0);
-            let letzter = (sichtbar_e / takt).ceil() as i64;
-            for n in erster..=letzter {
-                let x = x0 + achse.x(n as f64 * takt);
-                if streifen >= 2.0 {
-                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
-                }
-            }
-            if schritt < takt {
-                let a = (sichtbar_a / schritt).floor() as i64;
-                let e = (sichtbar_e / schritt).ceil() as i64;
-                for k in a..=e {
-                    let s = k as f64 * schritt;
-                    if (s / takt).fract().abs() < 1e-9 {
-                        continue;
-                    }
-                    vstrich(pa, x0 + achse.x(s), r.min.y, r.max.y, theme::GRID);
-                }
-            }
-        }
-        RasterFlaeche::Editor => {
-            let fein = achse.linien_schritt(t, 12.0);
-            let a = (sichtbar_a / fein).floor() as i64;
-            let e = (sichtbar_e / fein).ceil() as i64;
-            for k in a.max(0)..=e {
-                let s = k as f64 * fein;
-                let farbe = if (s / takt).fract().abs() < 1e-9 {
-                    Color32::from_rgb(0x34, 0x34, 0x38)
-                } else if s.fract().abs() < 1e-9 {
-                    theme::GRID
-                } else {
-                    Color32::from_rgb(0x24, 0x24, 0x26)
-                };
-                vstrich(pa, x0 + achse.x(s), r.min.y, r.max.y, farbe);
-            }
-        }
+/// Knopfgruppe `[Magnet | 1/16 ⌄]` in den Werkzeugleisten von Arrangement und Pianoroll:
+/// Der Magnet schaltet das Einrasten (an: hinterlegt, aus: gedimmt), das Menü wählt den
+/// Rasterwert. `anker` ist die Mitte der linken Kante, mit `rechts` die der rechten.
+/// Liefert das Rechteck der Gruppe.
+pub fn raster_knopf(ui: &mut Ui, id: &str, anker: Pos2, rechts: bool, wahl: &mut RasterWahl) -> Rect {
+    let p = ui.painter().clone();
+    // Wertfeld so breit wie der längste Wert, damit die Leiste beim Umstellen nicht springt
+    let wert_b = Raster::ALLE
+        .iter()
+        .map(|r| seg_breite(&p, GrpArt::Klein, &Segment { text: Some(r.name().into()), chevron: true, ..Default::default() }))
+        .fold(0.0, f32::max);
+    let segs = [
+        Segment {
+            icon: Some(Icon::Magnet),
+            an: wahl.an,
+            farbe: (!wahl.an).then_some(theme::T_3),
+            min_b: Some(30.0),
+            tipp: Some(format!("Einrasten ({})", tasten::text(Taste::Einrasten))),
+            ..Default::default()
+        },
+        Segment { text: Some(wahl.name().into()), chevron: true, min_b: Some(wert_b), tipp: Some("Rasterwert".into()), ..Default::default() },
+    ];
+    let links = if rechts { pos2(anker.x - grp_breite(&p, GrpArt::Klein, &segs), anker.y) } else { anker };
+    let (rs, rect) = grp(ui, egui::Id::unique(id), links, GrpArt::Klein, &segs);
+    if rs[0].clicked() {
+        wahl.umschalten();
     }
+    wahl.wert = raster_menue(&rs[1], wahl.wert);
+    rect
+}
+
+/// Menü zur Wahl des Rasterwerts an einer Knopfgruppe. Ohne „Aus“: Das Einrasten schaltet
+/// der Magnet.
+pub fn raster_menue(resp: &Response, aktuell: Raster) -> Raster {
+    let mut neu = aktuell;
+    egui::Popup::menu(resp).frame(menue_rahmen()).gap(4.0).show(|ui| {
+        ui.set_min_width(160.0);
+        for r in Raster::ALLE.into_iter().filter(|&r| r != Raster::Aus) {
+            let haken = if r == aktuell { HAKEN } else { "" };
+            if menue_eintrag(ui, r.name(), haken, true).clicked() {
+                neu = r;
+                ui.close();
+            }
+        }
+    });
+    neu
 }
