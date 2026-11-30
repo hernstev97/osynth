@@ -20,6 +20,7 @@ fn hall() -> Option<Plugin> {
         parameter: Vec::new(),
         makros: Vec::new(),
         zustand: None,
+        sidechain: Vec::new(),
     })
 }
 
