@@ -149,9 +149,16 @@ struct SuchZustand {
 pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<PluginInfo> {
     let mut wahl = None;
     let sid = anker.id.with("plugin-suche");
-    let offen = egui::Popup::menu(anker)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(300.0)
+    // Hohe Anker (das „+“ am Ende der Geräte-Kette) öffnen rechts daneben, unten bündig, und
+    // wachsen nach oben. Unter bzw. über einem so hohen Feld bliebe sonst kaum Platz, und die
+    // Liste wäre auf eine Zeile abgeschnitten (gefunden beim Vorführvideo).
+    const HOCH: [egui::RectAlign; 4] = [egui::RectAlign::RIGHT_END, egui::RectAlign::LEFT_END, egui::RectAlign::TOP_START, egui::RectAlign::BOTTOM_START];
+    let mut popup = egui::Popup::menu(anker).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(300.0);
+    if anker.rect.height() > 60.0 {
+        popup = popup.align(HOCH[0]).align_alternatives(&HOCH[1..]);
+    }
+    let listen_h = (anker.ctx.content_rect().height() - 180.0).clamp(160.0, 420.0);
+    let offen = popup
         .show(|ui| {
             let mut z: SuchZustand = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
             let te = ui.add(egui::TextEdit::singleline(&mut z.text).hint_text("Plugin suchen").desired_width(f32::INFINITY));
@@ -177,7 +184,7 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
                     if enter {
                         wahl = treffer.first().map(|p| (*p).clone());
                     }
-                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(listen_h).min_scrolled_height(listen_h).show(ui, |ui| {
                         for (titel, instr) in [("Instrumente", true), ("Effekte", false)] {
                             let gruppe: Vec<&&PluginInfo> = treffer.iter().filter(|p| p.instrument == instr).collect();
                             if gruppe.is_empty() {
