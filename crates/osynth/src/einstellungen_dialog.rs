@@ -1,0 +1,645 @@
+//! Einstellungen-Dialog (OSY-16, Paket E) nach Stevens Entscheidung B vom 30.11.
+//! (Variante „B Ableton“, Entwurf `design/arbeitsfluss/einstellungen.html`, rechte Hälfte):
+//!
+//! * Dialog über dem OSYNTH-Fenster (kein eigenes Fenster), Titelzeile mit ✕.
+//! * Reiter als Liste links: Allgemein, Audio, MIDI, Kürzel (Platz für später: Plugins,
+//!   Bibliothek). Rechts der Inhalt mit Abschnittsüberschriften.
+//! * Öffnet über „Einstellungen …“ im Projektmenü (Strg+,) und per Klick auf „48 kHz ·
+//!   Puffer 256“ in der Kopfzeile (dann Reiter Audio).
+//! * Schließen mit ✕ oder Esc. Änderungen wirken sofort und landen in der Einstellungsdatei.
+use crate::aktion::Aktion;
+use crate::einstellungen::{Einstellungen, PUFFER};
+use crate::kuerzel::{self, Kombination};
+use crate::lautheit::{self, KOPFHOERER_DECKEL_MAX_DB, KOPFHOERER_DECKEL_MIN_DB, KOPFHOERER_DECKEL_STANDARD_DB};
+use crate::malen;
+use crate::tasten::Taste;
+use crate::theme;
+use crate::widgets;
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use osynth_engine::{Engine, Geraete, Status};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reiter {
+    #[default]
+    Allgemein,
+    Audio,
+    Midi,
+    Kuerzel,
+}
+
+const REITER: [(Reiter, &str); 4] = [(Reiter::Allgemein, "Allgemein"), (Reiter::Audio, "Audio"), (Reiter::Midi, "MIDI"), (Reiter::Kuerzel, "Kürzel")];
+
+// Maße nach dem Entwurf (CSS-Pixel = Punkte)
+const BREITE: f32 = 660.0;
+const TITEL_H: f32 = 38.0;
+const NAV_B: f32 = 150.0;
+const INHALT_H: f32 = 470.0;
+const LABEL_B: f32 = 120.0;
+const ZEILE_H: f32 = 36.0;
+const RAND: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3e);
+
+#[derive(Default)]
+pub struct Dialog {
+    pub offen: bool,
+    pub reiter: Reiter,
+    /// Kürzel: wartet auf eine Taste für diese Aktion
+    aufnehmen: Option<Taste>,
+    /// Kürzel: Kombination ist schon belegt → nachfragen (Aktion, Kombination, bisheriger Besitzer)
+    frage: Option<(Taste, Kombination, Taste)>,
+}
+
+/// Was der Dialog braucht. Änderungen schreibt er direkt in `einst` und an die Engine.
+pub struct Daten<'a> {
+    pub einst: &'a mut Einstellungen,
+    pub engine: Option<&'a Engine>,
+    pub status: &'a Status,
+    pub geraete: &'a Geraete,
+    /// Pfad der Einstellungsdatei, `None` = nur für diese Sitzung (Demo, Vorführung)
+    pub datei: Option<&'a std::path::Path>,
+    pub aktionen: &'a mut Vec<Aktion>,
+}
+
+impl Dialog {
+    pub fn oeffnen(&mut self, r: Option<Reiter>) {
+        self.offen = true;
+        if let Some(r) = r {
+            self.reiter = r;
+        }
+        self.aufnehmen = None;
+        self.frage = None;
+    }
+
+    pub fn schliessen(&mut self) {
+        self.offen = false;
+        self.aufnehmen = None;
+        self.frage = None;
+    }
+
+    /// Zeichnen. Gibt `true` zurück, wenn sich eine Einstellung geändert hat (sichern).
+    pub fn zeichnen(&mut self, ctx: &egui::Context, d: Daten) -> bool {
+        if !self.offen {
+            return false;
+        }
+        let mut geaendert = false;
+        let mut zu = false;
+        // Tasten zuerst: eine laufende Kürzel-Aufnahme bekommt Esc, sonst schließt Esc
+        if self.reiter == Reiter::Kuerzel && self.aufnehmen.is_some() {
+            geaendert |= self.taste_aufnehmen(ctx, d.einst);
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.frage.is_some() {
+                self.frage = None;
+            } else {
+                zu = true;
+            }
+        }
+        egui::Modal::new(Id::unique("osynth-e-einstellungen"))
+            .frame(egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, RAND)).corner_radius(CornerRadius::same(8)))
+            .backdrop_color(Color32::from_black_alpha(115))
+            .show(ctx, |ui| {
+                ui.set_width(BREITE);
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                // Titelzeile
+                let (titel, _) = ui.allocate_exact_size(vec2(BREITE, TITEL_H), Sense::hover());
+                let p = ui.painter().clone();
+                p.rect_filled(titel, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::HEAD);
+                malen::hstrich(&p, titel.min.x, titel.max.x, titel.max.y - 1.0, theme::LINE);
+                p.text(pos2(titel.min.x + 14.0, titel.center().y), Align2::LEFT_CENTER, "Einstellungen", theme::schrift_semibold(13.0), theme::T_HI);
+                let x = Rect::from_center_size(pos2(titel.max.x - 19.0, titel.center().y), vec2(26.0, 26.0));
+                let xr = ui.interact(x, Id::unique("osynth-e-einst-zu"), Sense::click());
+                xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Einstellungen schließen"));
+                if xr.hovered() {
+                    p.rect_filled(x, CornerRadius::same(4), theme::CTL);
+                }
+                // ✕ als zwei Striche (fehlt in den Inter-Schnitten)
+                let (m, r, f) = (x.center(), 5.0, if xr.hovered() { theme::T_HI } else { theme::T_2 });
+                p.line_segment([m + vec2(-r, -r), m + vec2(r, r)], Stroke::new(1.6, f));
+                p.line_segment([m + vec2(-r, r), m + vec2(r, -r)], Stroke::new(1.6, f));
+                if xr.clicked() {
+                    zu = true;
+                }
+                // Liste links, Inhalt rechts
+                let (unten, _) = ui.allocate_exact_size(vec2(BREITE, INHALT_H), Sense::hover());
+                let nav = Rect::from_min_size(unten.min, vec2(NAV_B, INHALT_H));
+                p.rect_filled(nav, CornerRadius { nw: 0, ne: 0, sw: 8, se: 0 }, theme::HEAD);
+                p.vline(nav.max.x - 0.5, nav.y_range(), Stroke::new(1.0, theme::LINE));
+                let mut y = nav.min.y + 10.0;
+                for (r, name) in REITER {
+                    let zr = Rect::from_min_size(pos2(nav.min.x + 8.0, y), vec2(NAV_B - 16.0, 30.0));
+                    let resp = ui.interact(zr, Id::unique(("osynth-e-reiter", name)), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, self.reiter == r, name));
+                    let an = self.reiter == r;
+                    if an || resp.hovered() {
+                        p.rect_filled(zr, CornerRadius::same(5), if an { theme::CTL_HI } else { theme::CTL });
+                    }
+                    p.text(pos2(zr.min.x + 10.0, zr.center().y), Align2::LEFT_CENTER, name, theme::schrift(13.0), if an { theme::T_HI } else { theme::T_2 });
+                    if resp.clicked() && !an {
+                        self.reiter = r;
+                        self.aufnehmen = None;
+                        self.frage = None;
+                    }
+                    y += 32.0;
+                }
+                let inhalt = Rect::from_min_max(pos2(nav.max.x, unten.min.y), unten.max).shrink2(vec2(22.0, 18.0));
+                let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).layout(egui::Layout::top_down(egui::Align::Min)));
+                kind.set_clip_rect(inhalt.expand(4.0));
+                kind.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                geaendert |= match self.reiter {
+                    Reiter::Allgemein => allgemein(&mut kind, &d),
+                    Reiter::Audio => audio(&mut kind, d.einst, d.engine, d.status, d.geraete, d.aktionen),
+                    Reiter::Midi => midi(&mut kind, d.einst, d.engine, d.geraete, d.aktionen),
+                    Reiter::Kuerzel => self.kuerzel(&mut kind, d.einst),
+                };
+            });
+        if zu {
+            self.schliessen();
+        }
+        geaendert
+    }
+
+    // ---------------------------------------------------------------- Kürzel
+
+    fn taste_aufnehmen(&mut self, ctx: &egui::Context, einst: &mut Einstellungen) -> bool {
+        let Some(a) = self.aufnehmen else { return false };
+        let mut gedrueckt = None;
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                let egui::Event::Key { key, pressed, modifiers, .. } = e else { return true };
+                if *pressed && gedrueckt.is_none() {
+                    gedrueckt = Some((*key, *modifiers));
+                }
+                false
+            });
+        });
+        let Some((key, m)) = gedrueckt else { return false };
+        if key == egui::Key::Escape && !m.ctrl && !m.shift {
+            self.aufnehmen = None;
+            return false;
+        }
+        if m.alt {
+            // Alt nimmt die Tastenabfrage nicht an
+            return false;
+        }
+        let k = Kombination { taste: key, strg: m.ctrl || m.command, umschalt: m.shift };
+        self.aufnehmen = None;
+        let b = kuerzel::berechnen(&einst.kuerzel);
+        if kuerzel::von_aktion(&b, a) == [k] {
+            return false;
+        }
+        if let Some(andere) = kuerzel::belegt_von(&b, k, a) {
+            self.frage = Some((a, k, andere));
+            return false;
+        }
+        kuerzel::belegen(&mut einst.kuerzel, a, k);
+        kuerzel::anwenden(&einst.kuerzel);
+        true
+    }
+
+    fn kuerzel(&mut self, ui: &mut Ui, einst: &mut Einstellungen) -> bool {
+        let mut geaendert = false;
+        let breite = ui.available_width();
+        // Kopf: Hinweis und „Alle zurücksetzen“
+        let (kopf, _) = ui.allocate_exact_size(vec2(breite, 30.0), Sense::hover());
+        let p = ui.painter().clone();
+        p.text(kopf.left_center(), Align2::LEFT_CENTER, "Klick auf ein Kürzel, dann die neue Taste drücken.", theme::schrift(12.0), theme::T_3);
+        let eigene = !einst.kuerzel.is_empty();
+        let kr = Rect::from_min_size(pos2(kopf.max.x - 128.0, kopf.center().y - 13.0), vec2(128.0, 26.0));
+        if knopf(ui, kr, "Alle zurücksetzen", eigene, Id::unique("osynth-e-kuerzel-alle")).clicked() {
+            einst.kuerzel.clear();
+            kuerzel::anwenden(&einst.kuerzel);
+            self.frage = None;
+            geaendert = true;
+        }
+        ui.add_space(6.0);
+        let b = kuerzel::berechnen(&einst.kuerzel);
+        let doppelt: Vec<Taste> = kuerzel::konflikte(&b).into_iter().flat_map(|(_, v)| v).collect();
+        egui::ScrollArea::vertical().id_salt("osynth-e-kuerzel-liste").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let mut gruppe = "";
+            for a in kuerzel::alle_aktionen() {
+                let g = kuerzel::AKTIONEN.iter().find(|x| x.0 == a).map(|x| x.2).unwrap_or("Weitere");
+                if g != gruppe {
+                    if !gruppe.is_empty() {
+                        trenner(ui);
+                    }
+                    abschnitt(ui, g);
+                    gruppe = g;
+                }
+                let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+                let p = ui.painter().clone();
+                p.text(pos2(z.min.x, z.center().y), Align2::LEFT_CENTER, kuerzel::name(a), theme::schrift(13.0), theme::T_2);
+                let kombis = kuerzel::von_aktion(&b, a);
+                let text = if self.aufnehmen == Some(a) {
+                    "Taste drücken …".to_string()
+                } else if kombis.is_empty() {
+                    "–".to_string()
+                } else {
+                    kombis.iter().map(|k| kuerzel::text_von(*k)).collect::<Vec<_>>().join(" · ")
+                };
+                let feld = Rect::from_min_size(pos2(z.min.x + 200.0, z.center().y - 13.0), vec2(150.0, 26.0));
+                let resp = ui.interact(feld, Id::unique(("osynth-e-kuerzel", kuerzel::aktion_id(a))), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Kürzel {}: {text}", kuerzel::name(a))));
+                let wartet = self.aufnehmen == Some(a);
+                p.rect_filled(feld, CornerRadius::same(5), if resp.hovered() || wartet { theme::CTL_HI } else { theme::CTL });
+                if wartet {
+                    p.rect_stroke(feld, CornerRadius::same(5), Stroke::new(1.5, theme::AMBER), StrokeKind::Inside);
+                }
+                p.text(pos2(feld.min.x + 10.0, feld.center().y), Align2::LEFT_CENTER, &text, theme::schrift_medium(12.0), if wartet { theme::AMBER } else { theme::T });
+                if resp.clicked() {
+                    self.aufnehmen = if wartet { None } else { Some(a) };
+                    self.frage = None;
+                }
+                let mut hx = feld.max.x + 10.0;
+                if doppelt.contains(&a) {
+                    let r = p.text(pos2(hx, z.center().y), Align2::LEFT_CENTER, "doppelt belegt", theme::schrift(11.5), theme::RED);
+                    hx = r.max.x + 10.0;
+                }
+                if kuerzel::geaendert(&einst.kuerzel, a) {
+                    let rr = Rect::from_min_size(pos2(hx, z.center().y - 11.0), vec2(64.0, 22.0));
+                    if textknopf(ui, rr, "Vorgabe", Id::unique(("osynth-e-kuerzel-vorgabe", kuerzel::aktion_id(a)))).on_hover_text("Auf den Logic-Standard zurücksetzen").clicked() {
+                        kuerzel::zuruecksetzen(&mut einst.kuerzel, a);
+                        kuerzel::anwenden(&einst.kuerzel);
+                        geaendert = true;
+                    }
+                }
+                // Nachfrage bei belegter Taste
+                if let Some((fa, k, andere)) = self.frage
+                    && fa == a
+                {
+                    let (f, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+                    let p = ui.painter().clone();
+                    p.rect_filled(f.shrink2(vec2(0.0, 2.0)), CornerRadius::same(5), theme::HEAD);
+                    p.text(
+                        pos2(f.min.x + 10.0, f.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("„{}“ gehört schon zu „{}“.", kuerzel::text_von(k), kuerzel::name(andere)),
+                        theme::schrift(12.0),
+                        theme::AMBER,
+                    );
+                    let ab = Rect::from_min_size(pos2(f.max.x - 92.0, f.center().y - 12.0), vec2(84.0, 24.0));
+                    let er = Rect::from_min_size(pos2(ab.min.x - 92.0, ab.min.y), vec2(84.0, 24.0));
+                    if knopf(ui, er, "Ersetzen", true, Id::unique("osynth-e-kuerzel-ersetzen")).clicked() {
+                        kuerzel::belegen(&mut einst.kuerzel, a, k);
+                        kuerzel::anwenden(&einst.kuerzel);
+                        self.frage = None;
+                        geaendert = true;
+                    }
+                    if knopf(ui, ab, "Abbrechen", true, Id::unique("osynth-e-kuerzel-abbrechen")).clicked() {
+                        self.frage = None;
+                    }
+                }
+            }
+            ui.add_space(8.0);
+        });
+        geaendert
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reiter
+// ---------------------------------------------------------------------------
+
+fn allgemein(ui: &mut Ui, d: &Daten) -> bool {
+    abschnitt(ui, "Projekte");
+    zeile_text(ui, "Neue Projekte", &crate::sitzung::standard_ordner().display().to_string(), "");
+    zeile_text(ui, "Autosicherung", "alle 30 s", "Arbeitsstand, ohne Version");
+    zeile_text(ui, "Beim Beenden", "Änderungen als Version sichern", "");
+    trenner(ui);
+    abschnitt(ui, "Einstellungen");
+    match d.datei {
+        Some(p) => zeile_text(ui, "Datei", &p.display().to_string(), ""),
+        None => zeile_text(ui, "Datei", "nur für diese Sitzung", "Demo"),
+    }
+    false
+}
+
+fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status: &Status, g: &Geraete, aktionen: &mut Vec<Aktion>) -> bool {
+    let mut geaendert = false;
+    abschnitt(ui, "Ausgabe");
+    if g.verbunden {
+        // Ausgang: Paare je Gerät
+        let paare = ausgang_paare(g);
+        let jetzt = g.ausgang.as_ref().and_then(|a| paare.iter().find(|(_, p)| p == a)).map(|(n, _)| n.clone()).unwrap_or_else(|| "–".into());
+        let r = zeile_auswahl(ui, "Ausgang", &jetzt, 260.0, "");
+        egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+            ui.set_width(300.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let auto = einst.audio.ausgang.is_none();
+            if malen::menue_eintrag(ui, "Automatisch (erstes Gerät)", if auto { malen::HAKEN } else { "" }, true).clicked() {
+                einst.audio.ausgang = None;
+                geaendert = true;
+                ui.close();
+            }
+            malen::menue_trenner(ui);
+            for (name, p) in &paare {
+                let an = !auto && g.ausgang.as_ref() == Some(p);
+                if malen::menue_eintrag(ui, name, if an { malen::HAKEN } else { "" }, true).clicked() {
+                    einst.audio.ausgang = Some(p.clone());
+                    geaendert = true;
+                    ui.close();
+                }
+            }
+        });
+        // Puffer
+        let ms = |n: u32| theme::zahl(n as f64 * 1000.0 / g.abtastrate.max(1) as f64, 1);
+        let hinweis = match einst.audio.puffer {
+            Some(_) => format!("{} ms · gilt, solange OSYNTH läuft", ms(g.puffer)),
+            None => format!("{} ms · Vorgabe von PipeWire", ms(g.puffer)),
+        };
+        let r = zeile_auswahl(ui, "Puffergröße", &g.puffer.to_string(), 76.0, &hinweis);
+        egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+            ui.set_width(220.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for n in PUFFER {
+                let an = einst.audio.puffer == Some(n);
+                if malen::menue_eintrag(ui, &format!("{n} Samples"), &if an { malen::HAKEN.to_string() } else { format!("{} ms", ms(n)) }, true).clicked() {
+                    einst.audio.puffer = Some(n);
+                    if let Some(e) = engine
+                        && let Err(f) = e.puffer_setzen(n)
+                    {
+                        aktionen.push(Aktion::Fehler(f));
+                    }
+                    geaendert = true;
+                    ui.close();
+                }
+            }
+            malen::menue_trenner(ui);
+            let an = einst.audio.puffer.is_none();
+            let r = malen::menue_eintrag(ui, "Vorgabe von PipeWire", if an { malen::HAKEN } else { "" }, true).on_hover_text("Gilt ab dem nächsten Start von OSYNTH");
+            if r.clicked() {
+                einst.audio.puffer = None;
+                geaendert = true;
+                ui.close();
+            }
+        });
+        let khz = theme::zahl(g.abtastrate as f64 / 1000.0, if g.abtastrate % 1000 == 0 { 0 } else { 1 });
+        zeile_text(ui, "Abtastrate", &format!("{khz} kHz"), "vom Audio-Server (PipeWire)");
+        trenner(ui);
+        abschnitt(ui, "Eingabe");
+        let mut geraete: Vec<&str> = Vec::new();
+        for p in &g.audio_ein {
+            if !geraete.contains(&p.geraet.as_str()) {
+                geraete.push(&p.geraet);
+            }
+        }
+        let jetzt = match &einst.audio.eingangsgeraet {
+            None => "Wie Ausgang".to_string(),
+            Some(x) => crate::eingangswahl::geraet_kurz(x).to_string(),
+        };
+        let erstes = g.audio_ein.first().map(|p| format!("Eingang 1: {}", crate::eingangswahl::geraet_kurz(&p.geraet))).unwrap_or_default();
+        let r = zeile_auswahl(ui, "Eingangsgerät", &jetzt, 200.0, &erstes);
+        egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+            ui.set_width(300.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if malen::menue_eintrag(ui, "Wie Ausgang", if einst.audio.eingangsgeraet.is_none() { malen::HAKEN } else { "" }, true).clicked() {
+                einst.audio.eingangsgeraet = None;
+                geaendert = true;
+                ui.close();
+            }
+            malen::menue_trenner(ui);
+            for x in &geraete {
+                let an = einst.audio.eingangsgeraet.as_deref() == Some(*x);
+                if malen::menue_eintrag(ui, crate::eingangswahl::geraet_kurz(x), if an { malen::HAKEN } else { "" }, true).on_hover_text(*x).clicked() {
+                    einst.audio.eingangsgeraet = Some(x.to_string());
+                    geaendert = true;
+                    ui.close();
+                }
+            }
+        });
+    } else {
+        let r = zeile_knopf(ui, "Audio-Server", "Nicht verbunden", "Neu verbinden");
+        if r.clicked() {
+            aktionen.push(Aktion::EngineNeuStarten);
+        }
+        zeile_text(ui, "Abtastrate", "–", "kommt vom Audio-Server (PipeWire)");
+    }
+    if geaendert && let Some(e) = engine {
+        e.verkabelung_setzen(einst.verkabelung());
+    }
+    trenner(ui);
+    abschnitt(ui, "Schutz");
+    let k = einst.kopfhoerer();
+    if let Some(neu) = zeile_kopfhoerer(ui, k) {
+        einst.kopfhoerer_setzen(neu);
+        if let Some(e) = engine {
+            lautheit::kopfhoerer_setzen(ui.ctx(), e, neu);
+        }
+        geaendert = true;
+    }
+    zeile_text(ui, "Ausgangsschutz", &format!("{} dBFS", widgets::db_zahl(if status.schutz_grenze_db != 0.0 { status.schutz_grenze_db } else { 6.0 })), "fest");
+    geaendert
+}
+
+fn midi(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, g: &Geraete, aktionen: &mut Vec<Aktion>) -> bool {
+    let mut geaendert = false;
+    abschnitt(ui, "Eingänge");
+    if !g.verbunden {
+        let r = zeile_knopf(ui, "Audio-Server", "Nicht verbunden", "Neu verbinden");
+        if r.clicked() {
+            aktionen.push(Aktion::EngineNeuStarten);
+        }
+        return false;
+    }
+    if g.midi_ein.is_empty() {
+        zeile_text(ui, "", "Kein MIDI-Gerät gefunden", "");
+    }
+    for (p, an) in &g.midi_ein {
+        let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+        let name = if p.kanal.is_empty() { p.geraet.clone() } else { format!("{} · {}", p.geraet, p.kanal) };
+        let sw = Rect::from_min_size(pos2(z.min.x, z.center().y - 8.5), vec2(30.0, 17.0));
+        let resp = ui.interact(sw.expand(4.0), Id::unique(("osynth-e-midi", p.name.as_str())), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *an, &name));
+        schalter(ui.painter(), sw, *an, resp.hovered());
+        ui.painter().text(pos2(sw.max.x + 12.0, z.center().y), Align2::LEFT_CENTER, &name, theme::schrift(13.0), if *an { theme::T } else { theme::T_3 });
+        if resp.clicked() {
+            if *an {
+                einst.midi.aus.push(p.name.clone());
+            } else {
+                einst.midi.aus.retain(|x| x != &p.name);
+            }
+            geaendert = true;
+        }
+    }
+    trenner(ui);
+    let r = ui.painter().layout(
+        "Neue Geräte sind an. Welche Spur welchen Eingang hört, stellst du im Reiter „Geräte“ unter „Eingang“ ein.".into(),
+        theme::schrift(12.0),
+        theme::T_3,
+        ui.available_width(),
+    );
+    let (z, _) = ui.allocate_exact_size(r.size() + vec2(0.0, 8.0), Sense::hover());
+    ui.painter().galley(z.min + vec2(0.0, 4.0), r, theme::T_3);
+    if geaendert && let Some(e) = engine {
+        e.verkabelung_setzen(einst.verkabelung());
+    }
+    geaendert
+}
+
+/// Wiedergabe-Ports als Stereopaare je Gerät: („Komplete Audio 6 MK2 · 1–2“, [L, R]).
+pub fn ausgang_paare(g: &Geraete) -> Vec<(String, [String; 2])> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < g.audio_aus.len() {
+        let geraet = &g.audio_aus[i].geraet;
+        let n = g.audio_aus[i..].iter().take_while(|p| &p.geraet == geraet).count();
+        let mut j = 0;
+        while j + 1 < n {
+            out.push((format!("{} · {}–{}", crate::eingangswahl::geraet_kurz(geraet), j + 1, j + 2), [g.audio_aus[i + j].name.clone(), g.audio_aus[i + j + 1].name.clone()]));
+            j += 2;
+        }
+        i += n;
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Bausteine (F-Stil: flach, Maße aus dem Entwurf)
+// ---------------------------------------------------------------------------
+
+fn abschnitt(ui: &mut Ui, titel: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    malen::text_gesperrt(ui.painter(), pos2(r.min.x, r.center().y + 2.0), Align2::LEFT_CENTER, &titel.to_uppercase(), theme::schrift_semibold(11.0), theme::T_3, 0.7);
+}
+
+fn trenner(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
+    malen::hstrich(ui.painter(), r.min.x, r.max.x, r.center().y, theme::HAIR);
+}
+
+fn label(ui: &Ui, z: Rect, text: &str) {
+    ui.painter().text(pos2(z.min.x, z.center().y), Align2::LEFT_CENTER, text, theme::schrift(13.0), theme::T_2);
+}
+
+fn hinweis(ui: &Ui, x: f32, y: f32, text: &str) {
+    if !text.is_empty() {
+        ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, text, theme::schrift(11.5), theme::T_3);
+    }
+}
+
+fn zeile_text(ui: &mut Ui, name: &str, wert: &str, h: &str) {
+    let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+    label(ui, z, name);
+    let font = theme::schrift(13.0);
+    let max_b = z.max.x - z.min.x - LABEL_B;
+    let galley = ui.painter().layout_no_wrap(wert.to_string(), font.clone(), theme::T);
+    let r = if galley.size().x > max_b {
+        widgets::text_gekuerzt(ui.painter(), Rect::from_x_y_ranges(z.min.x + LABEL_B..=z.max.x, z.y_range()), Align2::LEFT_CENTER, wert, font, theme::T);
+        z
+    } else {
+        ui.painter().text(pos2(z.min.x + LABEL_B, z.center().y), Align2::LEFT_CENTER, wert, font, theme::T)
+    };
+    hinweis(ui, r.max.x + 10.0, z.center().y, h);
+}
+
+/// Zeile mit Auswahlfeld (Text + Pfeil); das Menü hängt der Aufrufer an die Antwort.
+fn zeile_auswahl(ui: &mut Ui, name: &str, wert: &str, min_b: f32, h: &str) -> egui::Response {
+    let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+    label(ui, z, name);
+    let font = theme::schrift_medium(12.0);
+    let tb = widgets::textbreite(ui, wert, font.clone());
+    let b = (tb + 20.0 + 18.0).max(min_b).min(z.max.x - z.min.x - LABEL_B);
+    let feld = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 13.0), vec2(b, 26.0));
+    let resp = ui.interact(feld, Id::unique(("osynth-e-auswahl", name)), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{name}: {wert}")));
+    let p = ui.painter();
+    p.rect_filled(feld, CornerRadius::same(5), if resp.hovered() { theme::CTL_HI } else { theme::CTL });
+    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(feld.min.x + 10.0..=feld.max.x - 24.0, feld.y_range()), Align2::LEFT_CENTER, wert, font, theme::T);
+    malen::icon(p, malen::Icon::Chevron, pos2(feld.max.x - 13.0, feld.center().y), 12.0, theme::T_2);
+    hinweis(ui, feld.max.x + 10.0, z.center().y, h);
+    resp
+}
+
+fn zeile_knopf(ui: &mut Ui, name: &str, wert: &str, knopf_text: &str) -> egui::Response {
+    let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+    label(ui, z, name);
+    let r = ui.painter().text(pos2(z.min.x + LABEL_B, z.center().y), Align2::LEFT_CENTER, wert, theme::schrift(13.0), theme::T);
+    let b = widgets::textbreite(ui, knopf_text, theme::schrift_medium(12.0)) + 22.0;
+    let kr = Rect::from_min_size(pos2(r.max.x + 12.0, z.center().y - 13.0), vec2(b, 26.0));
+    knopf(ui, kr, knopf_text, true, Id::unique(("osynth-e-knopf", name)))
+}
+
+fn knopf(ui: &mut Ui, r: Rect, text: &str, aktiv: bool, id: Id) -> egui::Response {
+    let resp = ui.interact(r, id, if aktiv { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, aktiv, text));
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(5), if resp.hovered() && aktiv { theme::CTL_HI } else { theme::CTL });
+    p.text(r.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(12.0), if aktiv { theme::T } else { theme::T_3 });
+    resp
+}
+
+/// Kleiner Text-Knopf ohne Fläche (erst beim Überfahren).
+fn textknopf(ui: &mut Ui, r: Rect, text: &str, id: Id) -> egui::Response {
+    let resp = ui.interact(r, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    if resp.hovered() {
+        ui.painter().rect_filled(r, CornerRadius::same(4), theme::CTL);
+    }
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, text, theme::schrift(11.5), if resp.hovered() { theme::T } else { theme::T_2 });
+    resp
+}
+
+/// Schalter wie im Entwurf (`.sw`): 30 × 17, an = Bernstein mit dunklem Knopf rechts.
+fn schalter(p: &egui::Painter, r: Rect, an: bool, hover: bool) {
+    let bg = if an { theme::AMBER } else if hover { theme::CTL_HI } else { theme::CTL };
+    p.rect_filled(r, CornerRadius::same(9), bg);
+    let x = if an { r.max.x - 2.0 - 6.5 } else { r.min.x + 2.0 + 6.5 };
+    p.circle_filled(pos2(x, r.center().y), 6.5, if an { theme::AMBER_TEXT } else { theme::T_2 });
+}
+
+/// Kopfhörer: Schalter und Deckel (ziehen, Mausrad, Doppelklick = −12 dB wie im Mixer).
+fn zeile_kopfhoerer(ui: &mut Ui, k: lautheit::Kopfhoerer) -> Option<lautheit::Kopfhoerer> {
+    let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+    label(ui, z, "Kopfhörer");
+    let mut neu = k;
+    let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.5), vec2(30.0, 17.0));
+    let r = ui.interact(sw.expand(4.0), Id::unique("osynth-e-kopfhoerer"), Sense::click()).on_hover_text("Fester Lautstärkedeckel am Ausgang; der Schutz bleibt bei +6 dBFS");
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, k.an, "Kopfhörer-Modus"));
+    schalter(ui.painter(), sw, k.an, r.hovered());
+    if r.clicked() {
+        neu.an = !k.an;
+    }
+    let text = format!("{} dB", widgets::db_zahl(k.deckel_db));
+    let b = widgets::textbreite(ui, &text, theme::schrift_medium(12.0)) + 24.0;
+    let feld = Rect::from_min_size(pos2(sw.max.x + 12.0, z.center().y - 13.0), vec2(b.max(76.0), 26.0));
+    let r = ui.interact(feld, Id::unique("osynth-e-deckel"), Sense::click_and_drag()).on_hover_text("Lautstärkedeckel: ziehen oder Mausrad, Doppelklick: −12 dB");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, format!("Lautstärkedeckel {text}")));
+    if r.hovered() || r.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+    }
+    let p = ui.painter();
+    p.rect_filled(feld, CornerRadius::same(5), if r.hovered() || r.dragged() { theme::CTL_HI } else { theme::CTL });
+    p.text(feld.center(), Align2::CENTER_CENTER, &text, theme::schrift_medium(12.0), if k.an { theme::T } else { theme::T_3 });
+    if r.dragged() {
+        let rid = Id::unique("osynth-e-deckel-roh");
+        let mut roh: f64 = ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(k.deckel_db);
+        if r.drag_started() {
+            roh = k.deckel_db;
+        }
+        let d = r.drag_delta();
+        let fein = ui.input(|i| i.modifiers.shift);
+        roh = (roh + ((d.x - d.y) as f64) * if fein { 0.025 } else { 0.125 }).clamp(KOPFHOERER_DECKEL_MIN_DB, KOPFHOERER_DECKEL_MAX_DB);
+        ui.ctx().data_mut(|dd| dd.insert_temp(rid, roh));
+        neu.deckel_db = lautheit::deckel_begrenzen(roh);
+    }
+    let rad = widgets::mausrad(ui, &r);
+    if rad != 0.0 {
+        neu.deckel_db = lautheit::deckel_begrenzen(k.deckel_db + rad.signum() as f64 * 0.5);
+    }
+    if r.double_clicked() {
+        neu.deckel_db = KOPFHOERER_DECKEL_STANDARD_DB;
+    }
+    (neu != k).then_some(neu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ausgaenge_als_paare() {
+        let g = crate::eingangswahl::beispiel_geraete();
+        let p = ausgang_paare(&g);
+        let namen: Vec<&str> = p.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(namen, ["Komplete Audio 6 MK2 · 1–2", "Komplete Audio 6 MK2 · 3–4", "Komplete Audio 6 MK2 · 5–6", "Internes Audio Pro · 1–2"]);
+        assert_eq!(p[1].1[0], "Komplete Audio 6 MK2 Analog Stereo 1/2:playback_AUX0");
+    }
+}

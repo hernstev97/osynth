@@ -36,6 +36,15 @@ pub fn geraete(ctx: &egui::Context, engine: &Engine) -> Arc<Geraete> {
     g
 }
 
+/// Geräteliste beim nächsten Bild neu holen (nach einer Änderung der Verkabelung). Eine
+/// vorgegebene Liste bleibt.
+pub fn auffrischen(ctx: &egui::Context) {
+    let alt: Option<(Option<Instant>, Arc<Geraete>)> = ctx.data(|d| d.get_temp(speicher_id()));
+    if alt.is_some_and(|(t, _)| t.is_some()) {
+        ctx.data_mut(|d| d.remove_temp::<(Option<Instant>, Arc<Geraete>)>(speicher_id()));
+    }
+}
+
 /// Geräteliste fest vorgeben statt den Audio-Server zu fragen (Bedientests und Bilder ohne
 /// Audio-Gerät).
 pub fn vorgeben(ctx: &egui::Context, g: Geraete) {

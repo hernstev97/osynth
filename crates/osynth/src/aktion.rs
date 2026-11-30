@@ -26,6 +26,8 @@ pub enum Aktion {
     Rueckgaengig,
     Wiederholen,
     EngineNeuStarten,
+    /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
+    Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

@@ -111,6 +111,16 @@ pub struct App {
     beenden_frei: bool,
     /// Sichern beim Beenden schlug fehl: das nächste Schließen beendet ohne Sichern
     beenden_fehlgeschlagen: bool,
+    /// Programmeinstellungen (OSY-16, `einstellungen.rs`)
+    einst: crate::einstellungen::Einstellungen,
+    /// Datei der Einstellungen; `None` = nur im Speicher (Demo, Vorführung, Tests ohne
+    /// `OSYNTH_EINSTELLUNGEN`)
+    einst_datei: Option<PathBuf>,
+    /// geändert, noch nicht geschrieben (seit wann)
+    einst_offen: Option<Instant>,
+    /// Kopfhörer und Puffer aus den Einstellungen schon an Oberfläche und Engine gegeben
+    einst_angewandt: bool,
+    einst_dialog: crate::einstellungen_dialog::Dialog,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -245,13 +255,25 @@ impl App {
                 }
             }
         };
+        // Programmeinstellungen (OSY-16): Demo, Vorführung und Tests schreiben sie nie nach
+        // ~/.config, nur wenn OSYNTH_EINSTELLUNGEN einen Pfad vorgibt
+        let einst_datei = (start_art == 0 || crate::einstellungen::pfad_vorgegeben()).then(crate::einstellungen::pfad);
+        let (einst, einst_fehler) = match &einst_datei {
+            Some(p) => crate::einstellungen::laden(p),
+            None => (crate::einstellungen::Einstellungen::default(), None),
+        };
+        if let Some(f) = einst_fehler {
+            meldungen.push(Meldung { text: f, fehler: true, seit: Instant::now() });
+        }
+        crate::kuerzel::anwenden(&einst.kuerzel);
+        let basis = Konfig { kopfhoerer: einst.kopfhoerer, kopfhoerer_deckel_db: einst.kopfhoerer().deckel_db, verkabelung: einst.verkabelung(), ..Konfig::default() };
         // Demo: Ohren schützen – nicht verbinden, leise
         let konfig = if demo {
-            Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() }
+            Konfig { verbinden: false, ausgang_db: -30.0, ..basis }
         } else if mitschnitt.is_some() {
-            Konfig { verbinden: false, mitschnitt: mitschnitt.clone(), ..Konfig::default() }
+            Konfig { verbinden: false, mitschnitt: mitschnitt.clone(), ..basis }
         } else {
-            Konfig::default()
+            basis
         };
         // Demo und Vorschauen nie hörbar: ohne Audio-Gerät. Sonst JACK; geht das nicht,
         // läuft das Programm ohne Ton weiter (und meldet es).
@@ -329,6 +351,11 @@ impl App {
             beenden: None,
             beenden_frei: false,
             beenden_fehlgeschlagen: false,
+            einst,
+            einst_datei,
+            einst_offen: None,
+            einst_angewandt: false,
+            einst_dialog: Default::default(),
         };
         let mut app = app;
         app.engine_einstellen();
@@ -714,7 +741,85 @@ impl App {
         if self.demo {
             return Ok(None);
         }
+        self.einstellungen_schreiben(true);
         self.sitzung.beim_beenden(crate::beenden::VERSION_NAME)
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Programmeinstellungen (OSY-16, `einstellungen.rs`, `einstellungen_dialog.rs`)
+    // -------------------------------------------------------------------------------------
+
+    /// Jedes Bild: beim ersten Mal Kopfhörer und Puffer aus den Einstellungen anwenden; danach
+    /// Änderungen am Kopfhörer-Modus im Mixer übernehmen und geänderte Einstellungen schreiben.
+    fn einstellungen_abgleichen(&mut self, ctx: &egui::Context) {
+        let Some(e) = &self.engine else { return };
+        if !self.einst_angewandt {
+            self.einst_angewandt = true;
+            crate::lautheit::kopfhoerer_setzen(ctx, e, self.einst.kopfhoerer());
+            if let Some(n) = self.einst.audio.puffer
+                && self.engine_fehler.is_none()
+                && !self.demo
+                && let Err(f) = e.puffer_setzen(n)
+            {
+                self.melden(f, true);
+            }
+        }
+        let k = crate::lautheit::kopfhoerer(ctx);
+        if k != self.einst.kopfhoerer() {
+            self.einst.kopfhoerer_setzen(k);
+            self.einst_offen.get_or_insert_with(Instant::now);
+        }
+        let haelt = ctx.input(|i| i.pointer.any_down());
+        if !haelt {
+            self.einstellungen_schreiben(false);
+        }
+    }
+
+    /// Geänderte Einstellungen schreiben (gesammelt: frühestens 0,3 s nach der Änderung).
+    fn einstellungen_schreiben(&mut self, sofort: bool) {
+        let Some(seit) = self.einst_offen else { return };
+        if !sofort && seit.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        self.einst_offen = None;
+        if let Some(p) = &self.einst_datei
+            && let Err(e) = crate::einstellungen::speichern(p, &self.einst)
+        {
+            self.melden(e, true);
+        }
+    }
+
+    /// Für Tests: die Programmeinstellungen.
+    pub fn einstellungen(&self) -> &crate::einstellungen::Einstellungen {
+        &self.einst
+    }
+
+    /// Für Tests und Bilder: Ist der Einstellungen-Dialog offen, auf welchem Reiter?
+    pub fn einstellungen_dialog(&self) -> Option<crate::einstellungen_dialog::Reiter> {
+        self.einst_dialog.offen.then_some(self.einst_dialog.reiter)
+    }
+
+    fn einstellungen_dialog_zeigen(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
+        if !self.einst_dialog.offen {
+            return;
+        }
+        let geraete = match &self.engine {
+            Some(e) => crate::eingangswahl::geraete(ctx, e),
+            None => Default::default(),
+        };
+        let d = crate::einstellungen_dialog::Daten {
+            einst: &mut self.einst,
+            engine: self.engine.as_ref(),
+            status: &self.status,
+            geraete: &geraete,
+            datei: self.einst_datei.as_deref(),
+            aktionen,
+        };
+        if self.einst_dialog.zeichnen(ctx, d) {
+            self.einst_offen.get_or_insert_with(Instant::now);
+            // neue Verkabelung sofort in den Auswahlfeldern zeigen
+            crate::eingangswahl::auffrischen(ctx);
+        }
     }
 
     /// Für Tests: Das Beenden ist durch, das Fenster darf zu.
@@ -913,6 +1018,7 @@ impl App {
                 }
             }
             Aktion::EngineNeuStarten => self.engine_starten(),
+            Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
         }
     }
 
@@ -938,7 +1044,7 @@ impl App {
 
     fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
         // offener Dialog: keine Kürzel (Leertaste soll dort nicht abspielen)
-        if self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
+        if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
         for t in tasten::abholen(ctx) {
@@ -960,6 +1066,7 @@ impl App {
                 Taste::Oeffnen => aktionen.push(Aktion::ProjektOeffnen),
                 Taste::Neu => aktionen.push(Aktion::NeuesProjekt),
                 Taste::Beenden => self.beenden_anstossen(),
+                Taste::Einstellungen => aktionen.push(Aktion::Einstellungen(None)),
                 Taste::Mixer | Taste::Pianoroll => {
                     let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
                     // wie Logic: X bzw. P blendet ein und aus
@@ -1374,6 +1481,7 @@ impl App {
         self.tempo_frage_zeigen(&ctx);
         self.wiederherstellen_frage(&ctx);
         self.oeffnen_fehler_zeigen(&ctx);
+        self.einstellungen_dialog_zeigen(&ctx, &mut aktionen);
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar
@@ -1385,6 +1493,7 @@ impl App {
         }
 
         self.sichern_pruefen();
+        self.einstellungen_abgleichen(&ctx);
         if !self.demo {
             match self.sitzung.autosichern_wenn_faellig() {
                 Ok(_) => self.autosicherung_fehler = false,
