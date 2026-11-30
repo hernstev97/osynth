@@ -30,7 +30,8 @@ pub(crate) struct SteuerOptionen {
     pub lautheit: bool,
 }
 
-type GeraetSchluessel = (String, PluginFormat, String, String, bool, Vec<osynth_modell::SidechainQuelle>);
+/// Letztes Feld: Art und Latenz eines eigenen Geräts (`crate::eigen::struktur`)
+type GeraetSchluessel = (String, PluginFormat, String, String, bool, Vec<osynth_modell::SidechainQuelle>, Option<(osynth_modell::EigenArt, usize)>);
 type SendSchl = (String, String, bool);
 
 /// Was sich nur mit Neuaufbau ändern lässt.
@@ -42,8 +43,11 @@ struct Struktur {
     master: Vec<GeraetSchluessel>,
 }
 
-fn geraete_schl(k: &osynth_modell::Kanal) -> Vec<GeraetSchluessel> {
-    k.geraete.iter().map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument, g.sidechain.clone())).collect()
+fn geraete_schl(k: &osynth_modell::Kanal, sr: u32) -> Vec<GeraetSchluessel> {
+    k.geraete
+        .iter()
+        .map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument, g.sidechain.clone(), crate::eigen::struktur(g, sr)))
+        .collect()
 }
 
 fn sends_schl(k: &osynth_modell::Kanal) -> Vec<SendSchl> {
@@ -51,19 +55,19 @@ fn sends_schl(k: &osynth_modell::Kanal) -> Vec<SendSchl> {
 }
 
 impl Struktur {
-    fn aus(p: &Projekt) -> Struktur {
+    fn aus(p: &Projekt, sr: u32) -> Struktur {
         Struktur {
             spuren: p
                 .spuren
                 .iter()
-                .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal), sends_schl(&s.kanal), s.kanal.ausgang.clone(), s.drumkit_aktiv().is_some()))
+                .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal, sr), sends_schl(&s.kanal), s.kanal.ausgang.clone(), s.drumkit_aktiv().is_some()))
                 .collect(),
             busse: p
                 .busse
                 .iter()
-                .map(|b| (b.id.clone(), geraete_schl(&b.kanal), sends_schl(&b.kanal), b.kanal.ausgang.clone()))
+                .map(|b| (b.id.clone(), geraete_schl(&b.kanal, sr), sends_schl(&b.kanal), b.kanal.ausgang.clone()))
                 .collect(),
-            master: geraete_schl(&p.master),
+            master: geraete_schl(&p.master, sr),
         }
     }
 }
@@ -216,6 +220,8 @@ pub(crate) struct Steuerung {
     kanal_steuer: HashMap<String, Arc<KanalSteuerung>>,
     send_steuer: HashMap<String, Arc<SendSteuerung>>,
     plugins: HashMap<String, PluginEintrag>,
+    /// eigene Geräte (OSY-29): geteilter Zustand je `Plugin::id`; sie gehen nicht an den Host
+    eigene: crate::eigen::EigeneGeraete,
     plugin_version: u64,
     /// `Befehl::PluginZustaendeUebernehmen` gilt für den nächsten Projektstand
     zustaende_uebernehmen: bool,
@@ -322,6 +328,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         kanal_steuer: HashMap::new(),
         send_steuer: HashMap::new(),
         plugins: HashMap::new(),
+        eigene: Default::default(),
         plugin_version: 0,
         zustaende_uebernehmen: false,
         zustand_vorrang: HashMap::new(),
@@ -426,7 +433,7 @@ impl Steuerung {
             self.samples.pfad_merken(&s.inhalt, quelle.pfad(s));
         }
         self.plugins_abgleichen(p, quelle);
-        let st = Struktur::aus(p);
+        let st = Struktur::aus(p, self.sr);
         if self.struktur.as_ref() != Some(&st) {
             self.struktur = Some(st);
             self.neu_bauen = true;
@@ -503,6 +510,10 @@ impl Steuerung {
         let mut im_projekt = HashSet::new();
         for (_, k) in p.kanaele() {
             for g in &k.geraete {
+                // eigene Geräte rechnen in der Engine (`werte_setzen`), nicht in einem Prozess
+                if g.eigen.is_some() {
+                    continue;
+                }
                 im_projekt.insert(g.id.clone());
                 let mut gleich = self.plugins.get(&g.id).map(|e| gleiches_plugin(&e.def, g)).unwrap_or(false);
                 if gleich && uebernehmen {
@@ -584,6 +595,8 @@ impl Steuerung {
     }
 
     fn werte_setzen(&mut self, p: &Projekt) {
+        // eigene Geräte: anlegen, Einstellungen und Umgehen abgleichen (ohne Neuaufbau)
+        self.eigene.abgleichen(p);
         let stumm = Stummschaltung::neu(p);
         let kanaele = p
             .spuren
@@ -664,6 +677,8 @@ impl Steuerung {
         let latenz_von = |id: &str| plugin_latenz(plugins, vorgabe, id);
         let neben_von = |id: &str| plugins.get(id).and_then(|e| e.platz.as_ref()).is_some_and(|p| !p.neben_eingaenge().is_empty());
         let latenz_gebaut: HashMap<String, usize> = plugins.keys().map(|id| (id.clone(), latenz_von(id))).collect();
+        let eigene = &self.eigene;
+        let eigen_von = |id: &str| eigene.platz(id).cloned();
         // Clips und Drum-Kits holen ihre Samples aus demselben Zwischenspeicher
         let samples = std::cell::RefCell::new(&mut self.samples);
         let sr = self.sr;
@@ -679,6 +694,8 @@ impl Steuerung {
             plaetze: &plaetze,
             latenz: &latenz_von,
             neben: &neben_von,
+            eigene: &eigen_von,
+            abtastrate: sr as f64,
             clips: &mut clips,
             kit: &mut kit,
             alt: Some(&alt),
@@ -757,6 +774,8 @@ impl Steuerung {
                 self.schutz = Schutz::Bereit;
                 self.senden(ZuKern::Befehl(KernBefehl::SchutzZuruecksetzen));
             }
+            // eigene Geräte haben kein Fenster beim Host (die Oberfläche zeichnet sie selbst)
+            Befehl::PluginFensterOeffnen { plugin_id, .. } | Befehl::PluginFensterSchliessen { plugin_id } if self.eigene.hat(&plugin_id) => {}
             Befehl::PluginFensterOeffnen { plugin_id, skalierung } => {
                 let host = self.host.clone();
                 let tx = self.asynchron.0.clone();
@@ -1226,6 +1245,8 @@ impl Steuerung {
                 (id.clone(), z)
             })
             .collect();
+        // eigene Geräte laufen immer
+        plugins.extend(self.eigene.alle().map(|(id, _)| (id.clone(), PluginZustand::Laeuft)));
         plugins.sort_by(|a, b| a.0.cmp(&b.0));
         // Rechenzeit je Plugin, geglättet
         let block_ns = a.puffer.load(Ordering::Relaxed).max(1) as f64 / self.sr as f64 * 1e9;
@@ -1237,12 +1258,20 @@ impl Steuerung {
             *g = 0.8 * *g + 0.2 * jetzt;
             plugin_cpu.push((id.clone(), *g));
         }
-        self.plugin_cpu.retain(|id, _| self.plugins.contains_key(id));
+        for (id, pl) in self.eigene.alle() {
+            let jetzt = (pl.rechenzeit_ns.load(Ordering::Relaxed) as f64 / block_ns * 100.0) as f32;
+            let g = self.plugin_cpu.entry(id.clone()).or_insert(jetzt);
+            *g = 0.8 * *g + 0.2 * jetzt;
+            plugin_cpu.push((id.clone(), *g));
+        }
+        self.plugin_cpu.retain(|id, _| self.plugins.contains_key(id) || self.eigene.hat(id));
         plugin_cpu.sort_by(|a, b| a.0.cmp(&b.0));
         let mut neben_eingaenge: Vec<(String, Vec<u32>)> = self
             .plugins
             .iter()
             .filter_map(|(id, e)| e.platz.as_ref().map(|p| (id.clone(), p.neben_eingaenge())))
+            // eigene Geräte: immer ein Stereo-Neben-Eingang
+            .chain(self.eigene.alle().map(|(id, _)| (id.clone(), vec![2])))
             .collect();
         neben_eingaenge.sort_by(|a, b| a.0.cmp(&b.0));
         Status {
@@ -1345,6 +1374,8 @@ impl Steuerung {
         self.befehl(Befehl::AutoMithoeren(alt.auto_mithoeren));
         self.ausgewaehlt = alt.ausgewaehlt.clone();
         self.aufnahme_latenz_senden();
+        // eigene Geräte behalten ihren geteilten Zustand (die Oberfläche hält ihn fest)
+        self.eigene.uebernehmen(&alt.eigene);
         // OSY-51: Plugins starten mit ihrem zuletzt gesicherten Zustand (die Aufsicht sichert
         // jede Sekunde), nicht mit dem aus dem Projekt; der ist nur so neu wie das letzte Sichern.
         for (id, e) in &alt.plugins {
@@ -1382,14 +1413,27 @@ impl Steuerung {
             .collect()
     }
 
-    /// Plugin-Platz einer Instanz (für Tests und Diagnose).
-    #[allow(dead_code)]
-    /// Geteilter Zustand eines eigenen Geräts (OSY-29). PLATZHALTER: Das Paket „Engine“ füllt das.
+    /// Geteilter Zustand eines eigenen Geräts (OSY-29); `None`: kein eigenes Gerät mit dieser
+    /// ID im zuletzt abgeglichenen Projekt.
     pub fn eigenes_geraet(&self, plugin_id: &str) -> Option<Arc<osynth_geraete::Geteilt>> {
-        let _ = plugin_id;
-        None
+        self.eigene.platz(plugin_id).map(|pl| pl.geteilt.clone())
     }
 
+    /// Parameter eines eigenen Geräts mit den Werten aus dem zuletzt abgeglichenen Projekt;
+    /// `None`: kein eigenes Gerät mit dieser ID.
+    pub fn eigen_parameter(&self, plugin_id: &str) -> Option<Vec<osynth_plugin_host::ParamInfo>> {
+        let p = self.letztes.as_ref()?;
+        let (_, g) = p.plugins().find(|(_, g)| g.id == plugin_id)?;
+        g.eigen.as_ref().map(crate::eigen::parameter_infos)
+    }
+
+    /// Generation des Graphen, den der Audio-Thread gerade rechnet (wächst mit jedem Neuaufbau).
+    pub fn kern_generation(&self) -> u64 {
+        self.anzeige.generation.load(Ordering::Acquire)
+    }
+
+    /// Plugin-Platz einer Instanz (für Tests und Diagnose).
+    #[allow(dead_code)]
     pub fn platz(&self, plugin_id: &str) -> Option<Arc<PluginPlatz>> {
         self.plugins.get(plugin_id).and_then(|e| e.platz.clone())
     }

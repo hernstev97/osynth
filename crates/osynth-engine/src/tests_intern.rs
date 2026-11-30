@@ -506,3 +506,43 @@ fn midi_mehrerer_quellen_zeitlich_geordnet() {
     assert_no_alloc::assert_no_alloc(|| crate::treiber::einfuegend_sortieren(&mut v));
     assert_eq!(v.iter().map(|x| x.daten[1]).collect::<Vec<_>>(), vec![3, 1, 4, 2, 5], "stabil: gleiche Zeit in Quellen-Reihenfolge");
 }
+
+/// Eigenes Gerät (OSY-29) in der Kette: Kaputte Werte hinter dem Gerät lösen den Schutz aus wie
+/// bei fremden Plugins, der Grund nennt das Gerät. Nach dem Zurücksetzen spielt die Spur wieder.
+#[test]
+fn schutz_hinter_eigenem_geraet() {
+    for (wert, grund) in [(f32::NAN, "NaN aus Kanal-EQ auf Lead"), (f32::INFINITY, "Inf aus Kanal-EQ auf Lead"), (1e35, "Pegel +700,0 dBFS aus Kanal-EQ auf Lead")] {
+        let mut p = audio_projekt();
+        p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+        p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).umgangen = true;
+        let (mut st, mut kern) = aufbauen(&p, false);
+        let mut l = vec![0f32; 256];
+        let mut r = vec![0f32; 256];
+        kern.prozess(256, &[], &[], &mut l, &mut r); // Graph übernehmen
+        assert!(matches!(kern.graph_mut().unwrap().kanaele[0].geraete[0].art, crate::graph::GeraetArt::Eigen(_)));
+        kaputt_einlegen(&mut kern, 0, (1000, wert));
+        kaputt_einlegen(&mut kern, 1, (0, 0.25));
+        st.befehl(Befehl::Abspielen);
+        st.pflegen();
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+        assert!((l[255] - 0.75).abs() < 1e-4, "{}", l[255]);
+        // Block 768..1024 enthält den kaputten Wert: ganzer Block still, Spur stumm geschaltet
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+        assert!(l.iter().chain(r.iter()).all(|&x| x == 0.0), "Block mit {wert} nicht still");
+        assert!(kern.graph_mut().unwrap().kanaele[0].defekt);
+        let ev = st.ereignisse();
+        assert!(ev.contains(&Ereignis::SchutzAusgeloest { grund: grund.into() }), "{ev:?}");
+        // Zurücksetzen: der Zustand des Geräts ist gelöscht, die Spur spielt wieder sauber
+        st.befehl(Befehl::SchutzZuruecksetzen);
+        st.pflegen();
+        for _ in 0..40 {
+            kern.prozess(256, &[], &[], &mut l, &mut r);
+            assert!(l.iter().chain(r.iter()).all(|x| x.is_finite()));
+        }
+        assert_eq!(st.status().schutz, Schutz::Bereit, "{wert}: der Schutz hat nach dem Zurücksetzen wieder ausgelöst");
+        assert!(!kern.graph_mut().unwrap().kanaele[0].defekt);
+        assert!((l[255] - 0.75).abs() < 1e-4, "nach Zurücksetzen {}", l[255]);
+    }
+}

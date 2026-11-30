@@ -721,7 +721,7 @@ impl App {
         let laufend: Vec<String> = if self.demo || self.engine.is_none() {
             Vec::new()
         } else {
-            self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+            crate::plugin_zustaende::laufende(&self.status.plugins, &self.sitzung.projekt)
         };
         if !laufend.is_empty() {
             self.befehl(Befehl::PluginZustaendeHolen);
@@ -798,7 +798,7 @@ impl App {
     /// Sichern: erst die Plugin-Zustände holen (`PluginZustaendeHolen`), dann eine Version
     /// anlegen, sobald alle laufenden Plugins geantwortet haben (höchstens 2 s warten).
     fn sichern_anstossen(&mut self, name: Option<String>) {
-        let laufend: Vec<String> = self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect();
+        let laufend: Vec<String> = crate::plugin_zustaende::laufende(&self.status.plugins, &self.sitzung.projekt);
         if laufend.is_empty() || self.engine.is_none() {
             return self.sichern_jetzt(name);
         }
@@ -821,7 +821,7 @@ impl App {
         if self.demo || self.engine.is_none() {
             return Vec::new();
         }
-        self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+        crate::plugin_zustaende::laufende(&self.status.plugins, &self.sitzung.projekt)
     }
 
     /// Autosicherung alle 30 s (OSY-51): erst die Plugin-Zustände holen (im Hintergrund,
@@ -915,7 +915,7 @@ impl App {
         let laufend: Vec<String> = if self.demo || self.engine.is_none() {
             Vec::new()
         } else {
-            self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+            crate::plugin_zustaende::laufende(&self.status.plugins, &self.sitzung.projekt)
         };
         if !laufend.is_empty() {
             self.befehl(Befehl::PluginZustaendeHolen);
@@ -1188,7 +1188,7 @@ impl App {
             .kanal
             .geraete
             .iter()
-            .filter(|g| self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
+            .filter(|g| g.eigen.is_none() && self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
             .map(|g| g.id.clone())
             .collect();
         let w = crate::spuren::DuplizierenWartet { spur: id, mit_clips, offen: laufend, seit: Instant::now() };
@@ -1222,7 +1222,7 @@ impl App {
             .kanal
             .geraete
             .iter()
-            .filter(|g| self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
+            .filter(|g| g.eigen.is_none() && self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
             .map(|g| g.id.clone())
             .collect();
         let w = crate::spuren::LoeschenWartet { spur: id, offen: laufend, seit: Instant::now() };

@@ -37,10 +37,13 @@ pub(crate) enum KanalArt {
     Master,
 }
 
-/// Was ein Gerät in der Kette ist. Platz für eigene (native) Geräte später.
+/// Was ein Gerät in der Kette ist.
 pub(crate) enum GeraetArt {
     /// fremdes Plugin in eigenem Prozess
     Extern(Arc<PluginPlatz>),
+    /// eigenes Gerät von OSYNTH (OSY-29): rechnet im Audio-Thread an Ort und Stelle
+    /// (`crate::eigen`). Blendet beim Umgehen selbst, braucht also keinen `umweg`.
+    Eigen(Box<osynth_geraete::Instanz>),
     /// noch nicht geladen oder Fehler: Effekt reicht durch, Instrument ist still
     Fehlt,
 }
@@ -60,6 +63,8 @@ pub(crate) struct RtGeraet {
     /// Effekt mit Latenz: Umweg für das trockene Signal, wenn das Plugin in einem Block fehlt
     /// (umgangen, zu spät, Neustart). So verschiebt sich die Zeit nicht.
     pub umweg: Option<Verzoegerung>,
+    /// eigenes Gerät: hierhin schreibt der Audio-Thread die Rechenzeit des Blocks (ns)
+    pub rechenzeit: Option<Arc<std::sync::atomic::AtomicU32>>,
     /// Sidechain dieses Geräts (nur mit mindestens einer gültigen Quelle)
     pub sc: Option<RtSidechain>,
     /// Latenzausgleich vor dem Gerät: kommt eine Sidechain-Quelle später an als das eigene
@@ -241,6 +246,10 @@ impl Graph {
             for g in k.geraete.iter_mut() {
                 if let Some(x) = g.alt.and_then(|i| a.geraete.get_mut(i)) {
                     std::mem::swap(&mut g.parameter, &mut x.parameter);
+                    // eigenes Gerät: die laufende Instanz wandert mit (Filter, Hüllkurven)
+                    if let (GeraetArt::Eigen(neu), GeraetArt::Eigen(alt)) = (&mut g.art, &mut x.art) {
+                        crate::eigen::instanz_uebernehmen(neu, alt);
+                    }
                     verz_tauschen(&mut g.umweg, &mut x.umweg);
                     verz_tauschen(&mut g.vor_verz, &mut x.vor_verz);
                     if let (Some(sc), Some(xsc)) = (g.sc.as_mut(), x.sc.as_mut()) {
@@ -628,6 +637,10 @@ pub(crate) struct BauUmgebung<'a> {
     pub latenz: &'a dyn Fn(&str) -> usize,
     /// Plugin-Instanz-ID → hat das geladene Plugin einen Neben-Eingang (Sidechain)?
     pub neben: &'a dyn Fn(&str) -> bool,
+    /// Plugin-Instanz-ID → Platz eines eigenen Geräts (geteilter Zustand, Rechenzeit)
+    pub eigene: &'a dyn Fn(&str) -> Option<crate::eigen::EigenPlatz>,
+    /// Abtastrate, mit der der Graph rechnet (eigene Geräte werden damit angelegt)
+    pub abtastrate: f64,
     /// Clips einer Spur übersetzen
     pub clips: &'a mut dyn FnMut(&osynth_modell::Spur) -> ClipListe,
     /// Drum-Kit einer Spur bauen (OSY-26), `None` = die Spur hat keins
@@ -684,12 +697,25 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         let mut geraete = Vec::with_capacity(e.kanal.geraete.len());
         let mut namen = Vec::new();
         for (gi, g) in e.kanal.geraete.iter().enumerate() {
-            let art = match (u.plaetze)(&g.id) {
-                Some(pl) => GeraetArt::Extern(pl),
-                None => GeraetArt::Fehlt,
+            // eigenes Gerät (OSY-29): Instanz hier anlegen, außerhalb des Audio-Threads
+            let eigen = g.eigen.as_ref().and_then(|e| (u.eigene)(&g.id).map(|pl| (e, pl)));
+            let ist_eigen = eigen.is_some();
+            let (art, latenz, rechenzeit) = match eigen {
+                Some((e, pl)) => (
+                    GeraetArt::Eigen(Box::new(osynth_geraete::Instanz::neu(pl.geteilt, u.abtastrate, MAX_BLOCK))),
+                    osynth_geraete::latenz(e, u.abtastrate),
+                    Some(pl.rechenzeit_ns),
+                ),
+                None => {
+                    let art = match (u.plaetze)(&g.id) {
+                        Some(pl) => GeraetArt::Extern(pl),
+                        None => GeraetArt::Fehlt,
+                    };
+                    (art, (u.latenz)(&g.id), None)
+                }
             };
             let alt = alt_geraete.and_then(|v| v.iter().position(|(id, _)| id == &g.id));
-            let latenz = (u.latenz)(&g.id).min(MAX_LATENZ);
+            let latenz = latenz.min(MAX_LATENZ);
             geraete.push(RtGeraet {
                 art,
                 instrument: g.instrument,
@@ -698,7 +724,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 gesendet: 0,
                 alt,
                 latenz,
-                umweg: (latenz > 0 && !g.instrument).then(|| Verzoegerung::neu(latenz)),
+                umweg: (latenz > 0 && !g.instrument && !ist_eigen).then(|| Verzoegerung::neu(latenz)),
+                rechenzeit,
                 sc: None,
                 vor_verz: None,
             });
@@ -824,7 +851,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
     for &(i, gi, j, art) in &sc_kanten {
         // nur Plugins mit Neben-Eingang bekommen das Signal (die Kante zählt trotzdem für den Plan,
         // damit sich die Reihenfolge nicht ändert, sobald das Plugin geladen ist)
-        if !(u.neben)(&eintraege[i].kanal.geraete[gi].id) {
+        // (eigene Geräte haben immer einen Neben-Eingang)
+        if !matches!(kanaele[i].geraete[gi].art, GeraetArt::Eigen(_)) && !(u.neben)(&eintraege[i].kanal.geraete[gi].id) {
             continue;
         }
         let fx_start = kanaele[j].geraete.iter().take_while(|g| g.instrument).count();

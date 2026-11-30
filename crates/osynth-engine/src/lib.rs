@@ -48,6 +48,22 @@
 //! Eine MIDI-Spur mit `Spur::drumkit` und ohne Plugin-Instrument klingt über das eingebaute
 //! Drum-Kit (`drumkit`): natives Instrument an der Stelle des Instruments, vor der Geräte-Kette.
 //! Änderungen an Muster und Kit gehen ohne Neuaufbau an den Audio-Thread.
+//!
+//! **Eigene Geräte** (OSY-29 Kanal-EQ, OSY-58 Kompressor; `Plugin::eigen`, Crate
+//! `osynth-geraete`): Sie laufen nicht in einem Plugin-Prozess, sondern rechnen im Audio-Thread
+//! an ihrem Platz in der Geräte-Kette, auch im Export und ohne Audio-Gerät. Ihre Einstellungen
+//! stehen im Projektmodell; [`Engine::projekt`] gibt geänderte Werte und das Umgehen ohne
+//! Neuaufbau an den Audio-Thread, das Gerät gleitet knackfrei dorthin. Nur eine andere Latenz
+//! (`osynth_geraete::latenz`) baut den Graphen neu. Beim Neuaufbau wandert die rechnende
+//! Instanz in den neuen Graphen, Filter und Hüllkurven reißen nicht ab. Jedes eigene Gerät hat
+//! einen Stereo-Neben-Eingang; `Plugin::sidechain` gilt wie bei fremden Plugins (Abgriffe,
+//! Latenzausgleich, Schleifenprüfung). [`Engine::geraet`] liefert den geteilten Zustand für die
+//! Anzeige (Pegel, Pegelminderung, Analyzer). In [`Status`] erscheinen sie in `plugins` als
+//! `Laeuft`, in `neben_eingaenge` mit `[2]` und in `plugin_cpu`. Sie haben keinen
+//! Plugin-Zustand: [`Befehl::PluginZustaendeHolen`] liefert für sie kein
+//! [`Ereignis::PluginZustand`], die Fenster-Befehle und [`Befehl::PluginNeuStarten`] tun für
+//! sie nichts. [`Befehl::PluginParameter`] und [`Engine::plugin_parameter`] gelten wie bei
+//! fremden Plugins (normiert 0…1). Der Audio-Block läuft mit Denormal-Schutz (FTZ/DAZ).
 // `!(x > 0.0)` ist hier Absicht: fängt auch NaN ab.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::type_complexity)]
 use osynth_modell::{Inhalt, Projekt, SampleVerweis};
@@ -60,6 +76,7 @@ mod aufnahme;
 mod clips;
 // OSY-26: eingebautes Drum-Kit (natives Instrument)
 mod drumkit;
+mod eigen;
 mod export;
 mod gemeinsam;
 mod graph;
@@ -320,9 +337,10 @@ pub struct Status {
     pub lufs_kurz: f32,
     pub lufs_integriert: f32,
     pub true_peak_db: f32,
-    /// Zustand je Plugin-ID
+    /// Zustand je Plugin-ID. Eigene Geräte (`Plugin::eigen`) sind immer `Laeuft`.
     pub plugins: Vec<(String, PluginZustand)>,
-    /// Rechenzeit je Plugin-Instanz (`Plugin.id`) in Prozent der Blockdauer, geglättet
+    /// Rechenzeit je Plugin-Instanz (`Plugin.id`) in Prozent der Blockdauer, geglättet;
+    /// auch für eigene Geräte
     pub plugin_cpu: Vec<(String, f32)>,
     /// Kopfhörer-Modus an
     pub kopfhoerer: bool,
@@ -337,7 +355,8 @@ pub struct Status {
     /// Datei, die gerade vorgehört wird (lädt oder klingt), OSY-20
     pub vorhoeren: Option<PathBuf>,
     /// Neben-Eingänge (Sidechain) je geladenem Plugin (`Plugin.id`): Kanalzahl je Bus, wie das
-    /// Plugin sie meldet. Fehlt ein Plugin hier, ist es (noch) nicht geladen.
+    /// Plugin sie meldet. Fehlt ein Plugin hier, ist es (noch) nicht geladen. Eigene Geräte
+    /// haben immer `[2]`.
     pub neben_eingaenge: Vec<(String, Vec<u32>)>,
 }
 
@@ -638,8 +657,17 @@ impl Engine {
     /// Parameter eines Plugins (`Plugin.id`), wie das Plugin sie meldet (Name, Anzeigetext,
     /// Standardwert). Fragt die Plugin-Aufsicht, nicht den Audio-Thread; das letzte Ergebnis
     /// wird zwischengespeichert und bei einem Fehler erneut geliefert.
+    ///
+    /// Eigene Geräte (`Plugin::eigen`): die Liste aus `EigenGeraet::parameter` mit den Werten
+    /// des zuletzt abgeglichenen Projekts (Wert und Standard normiert, Text mit Einheit).
     pub fn plugin_parameter(&self, plugin_id: &str) -> Vec<osynth_plugin_host::ParamInfo> {
-        let host = self.g.innen.lock().unwrap().host.clone();
+        let host = {
+            let innen = self.g.innen.lock().unwrap();
+            if let Some(v) = innen.eigen_parameter(plugin_id) {
+                return v;
+            }
+            innen.host.clone()
+        };
         match host.parameter(plugin_id) {
             Ok(v) => {
                 self.parameter_cache.lock().unwrap().insert(plugin_id.to_string(), v.clone());
@@ -651,7 +679,8 @@ impl Engine {
 
     /// Geteilter Zustand eines eigenen Geräts (`Plugin::id`, OSY-29): Pegel, Pegelminderung,
     /// Dynamik je Band und die Abgriffe für den Analyzer (`osynth_geraete::Anzeige`). `None`:
-    /// kein eigenes Gerät mit dieser ID im zuletzt abgeglichenen Projekt.
+    /// kein eigenes Gerät mit dieser ID im zuletzt abgeglichenen Projekt. Derselbe `Arc` gilt,
+    /// solange das Gerät im Projekt ist, auch über Neuaufbau und Neu-Verbinden hinweg.
     pub fn geraet(&self, plugin_id: &str) -> Option<Arc<osynth_geraete::Geteilt>> {
         self.g.innen.lock().unwrap().eigenes_geraet(plugin_id)
     }
