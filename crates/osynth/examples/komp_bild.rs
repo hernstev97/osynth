@@ -8,8 +8,9 @@
 //! Verlauf), `sidechain` (Seite „Sidechain“), `gedimmt` (Typ „VCA Klassik“: Knie, Attack,
 //! Release und Auto gedimmt), `ruhe` (ohne Engine: Anzeigen in Ruhe), `umgangen`,
 //! `wert` (Maus über „Schwelle“: Wert statt Aufdruck), `alternative` (Farbwelt „Blaugrau“),
-//! `kurz` (Kurzfassung der Geräte-Kette), `schirm-…` (das Fenster in Grundgröße mittig auf einem
-//! Bildschirm, um die Größe zu beurteilen; die echte App folgt mit dem Fenster von Paket UQ).
+//! `kurz` (Kurzfassung der Geräte-Kette allein). Mit der echten App (Engine ohne Audio-Gerät):
+//! `app-fenster`, `app-kurve`, `app-sidechain` (Fenster offen über der Oberfläche, unten die
+//! Geräte-Kette mit der Kurzfassung) und `app-kette` (nur die Kette).
 //! Die Anzeigen füttert ein selbst angelegtes `Geteilt` (keine Engine, nie hörbar).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, vec2};
@@ -30,7 +31,6 @@ struct Szene {
     sidechain: bool,
     umgangen: bool,
     kurz: bool,
-    schirm: bool,
 }
 
 fn einstellung(szene: &str) -> KompEinstellung {
@@ -49,7 +49,7 @@ fn einstellung(szene: &str) -> KompEinstellung {
         mix: 1.0,
         ..Default::default()
     };
-    match szene.trim_start_matches("schirm-") {
+    match szene.trim_start_matches("app-") {
         "kurve" => {
             e.typ = KompTyp::Digital;
             e.anzeige = KompAnzeige::Kurve;
@@ -64,7 +64,7 @@ fn einstellung(szene: &str) -> KompEinstellung {
         }
         "gedimmt" => e.typ = KompTyp::KlassikVca,
         "ruhe" => e = KompEinstellung::default(),
-        "ausgang" | "wert" | "alternative" | "umgangen" => {
+        "ausgang" | "wert" | "alternative" | "umgangen" | "fenster" | "kette" => {
             e.typ = KompTyp::Digital;
             e.makeup_db = 12.0;
             e.limiter_schwelle_db = -8.0;
@@ -106,10 +106,13 @@ fn fuettern(g: &Geteilt, e: &KompEinstellung, schritt: usize, von: usize) {
 }
 
 fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
-    let kern = szene.trim_start_matches("schirm-").to_string();
+    if szene.starts_with("app-") {
+        return app_bild(aus, b, h, ppp, szene);
+    }
+    let kern = szene.to_string();
     let e = einstellung(szene);
     let geteilt = (kern != "ruhe").then(|| Geteilt::neu(&EigenGeraet::Kompressor(e.clone())));
-    let zustand = Szene { e, geteilt, sidechain: kern == "sidechain", umgangen: kern == "umgangen", kurz: kern == "kurz", schirm: szene.starts_with("schirm-") };
+    let zustand = Szene { e, geteilt, sidechain: kern == "sidechain", umgangen: kern == "umgangen", kurz: kern == "kurz" };
     let alternative = kern == "alternative";
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
@@ -139,12 +142,6 @@ fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
                     ui.painter().text(kopf.left_center() + vec2(32.0, 0.0), egui::Align2::LEFT_CENTER, "Kompressor", theme::schrift_semibold(12.5), theme::T_HI);
                     let koerper = egui::Rect::from_min_max(geraet.min + vec2(10.0, 40.0), geraet.max - vec2(10.0, 10.0));
                     kompressor::kurz(&mut ui, koerper, &mut z.e, &u);
-                } else if z.schirm {
-                    ui.painter().rect_filled(ganz, 0.0, theme::APP);
-                    let f = egui::Rect::from_center_size(ganz.center(), kompressor::GRUNDGROESSE);
-                    ui.painter().rect_filled(f.expand(1.0), 0.0, theme::LINE);
-                    let mut innen = ui.new_child(egui::UiBuilder::new().max_rect(f));
-                    kompressor::fenster(&mut innen, &mut z.e, &u);
                 } else {
                     kompressor::fenster(&mut ui, &mut z.e, &u);
                 }
@@ -175,6 +172,65 @@ fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
     println!("{}", ziel.display());
 }
 
+/// Die echte App: ein paar Spuren, der Kompressor auf „Bass“ (hört auf „Kick“), Reiter
+/// „Geräte“, das Fenster offen. Die Anzeige bekommt ihre Werte über die Test-Naht der Fenster.
+fn app_bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
+    use osynth::app::{App, Start};
+    use osynth::zustand::UntenReiter;
+    use osynth_modell::{Abgriff, EigenArt, SidechainQuelle, SpurArt};
+    let tmp = std::env::temp_dir().join(format!("osynth-komp-bild-{}-{szene}-{b}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: tmp.join("Projekt"), mitschnitt: tmp.join("leer.wav") });
+    let mut hh = Harness::builder()
+        .with_size(vec2(b, h))
+        .with_pixels_per_point(ppp)
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(theme::einrichten)
+        .wgpu()
+        .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
+    osynth::geraete::plugin_liste_setzen(&hh.ctx, Vec::new());
+    for _ in 0..5 {
+        hh.step();
+    }
+    let e = einstellung(szene);
+    let mut id = String::new();
+    hh.state_mut().einstellen(|p, auswahl, reiter| {
+        for (i, n) in ["Kick", "Snare", "Hats", "Bass", "Pad", "Lead", "Vox"].iter().enumerate() {
+            let art = if matches!(*n, "Bass" | "Pad" | "Lead") { SpurArt::Midi } else { SpurArt::Audio };
+            let s = p.spur_hinzufuegen(n, art);
+            s.farbe = (i % 9) as u8;
+            s.kanal.lautstaerke_db = [-3.0, -6.5, -9.0, -4.0, -8.0, -5.5, -2.0][i % 7];
+        }
+        let kick = p.spuren[0].id.clone();
+        let bass = p.spuren.iter_mut().find(|s| s.name == "Bass").unwrap();
+        bass.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+        let g = bass.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+        g.eigen = Some(EigenGeraet::Kompressor(e.clone()));
+        g.sidechain.push(SidechainQuelle { kanal: kick, abgriff: Abgriff::VorFader });
+        id = g.id.clone();
+        auswahl.spur = Some(bass.id.clone());
+        *reiter = UntenReiter::Geraete;
+    });
+    for _ in 0..4 {
+        hh.step();
+    }
+    let g = Geteilt::neu(&EigenGeraet::Kompressor(e.clone()));
+    osynth::eigen::anzeige_vorgeben(&hh.ctx, &id, g.clone());
+    if szene != "app-kette" {
+        osynth::eigen::oeffnen(&hh.ctx, &id);
+    }
+    let schritte = 420;
+    for i in 0..schritte {
+        fuettern(&g, &e, i, schritte);
+        hh.step();
+    }
+    let img = hh.render().unwrap();
+    let ziel = aus.join(format!("{szene}-{b}x{h}@{ppp}.png"));
+    img.save(&ziel).unwrap();
+    println!("{}", ziel.display());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let aus = PathBuf::from(a.get(1).expect("Ordner fehlt"));
@@ -201,11 +257,13 @@ fn main() {
     bild(&aus, k.x, k.y, 1.0, "ausgang");
     bild(&aus, k.x, k.y, 1.7, "sidechain");
     bild(&aus, 1100.0, 560.0, 1.0, "ausgang");
-    // auf den beiden Bildschirmen: DP-2 (4K, Skalierung 1,7) und HDMI-A-1 (1,0)
-    bild(&aus, 2259.0, 1271.0, 1.7, "schirm-ausgang");
-    bild(&aus, 1920.0, 1080.0, 1.0, "schirm-ausgang");
-    bild(&aus, 2259.0, 1271.0, 1.7, "schirm-kurve");
-    bild(&aus, 1920.0, 1080.0, 1.0, "schirm-sidechain");
+    // die echte App auf den beiden Bildschirmen: DP-2 (4K, Skalierung 1,7) und HDMI-A-1 (1,0)
+    bild(&aus, 2259.0, 1271.0, 1.7, "app-fenster");
+    bild(&aus, 1920.0, 1080.0, 1.0, "app-fenster");
+    bild(&aus, 2259.0, 1271.0, 1.7, "app-kurve");
+    bild(&aus, 1920.0, 1080.0, 1.0, "app-sidechain");
+    bild(&aus, 2259.0, 1271.0, 1.7, "app-kette");
+    bild(&aus, 1920.0, 1080.0, 1.0, "app-kette");
     // Kurzfassung der Geräte-Kette
     bild(&aus, 310.0, 330.0, 1.7, "kurz");
     bild(&aus, 310.0, 330.0, 1.0, "kurz");

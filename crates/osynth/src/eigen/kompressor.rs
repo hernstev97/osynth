@@ -1074,7 +1074,7 @@ pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
 // ---------------------------------------------------------------------------
 
 /// Höhe, die die Kurzfassung braucht (Punkte)
-pub const KURZ_HOEHE: f32 = 26.0 + 10.0 + 46.0 + 12.0 + 84.0;
+pub const KURZ_HOEHE: f32 = 26.0 + 8.0 + 44.0 + 10.0 + 78.0;
 /// Obergrenze des Balkens der Pegelminderung in der Kurzfassung, dB
 const KURZ_MINDERUNG_DB: f32 = 20.0;
 
@@ -1091,46 +1091,50 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     let kante = |v: f32| (v * ppp).round() / ppp;
     let mut y = rect.top();
 
-    // Schaltung: Auswahlfeld wie die Preset-Zeile in F
-    let gezeigt = super::zeigen(&ctx, u.plugin_id, TYP, param(TYP).normiert(wert(e, TYP)));
-    let typ_jetzt = param(TYP).wert(gezeigt).round() as usize;
-    let zeile = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), 26.0));
-    let resp = ui.interact(zeile, id.with("typ"), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Kette Schaltung: {}", KompTyp::aus_index(typ_jetzt).name())));
-    let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
-    {
-        let p = ui.painter();
-        p.rect_filled(zeile, 3.0, if resp.hovered() || offen { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
-        p.text(zeile.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, texte::KURZ_TYP, theme::schrift(12.0), theme::T_3);
-        let pfeil = Rect::from_center_size(pos2(zeile.right() - 14.0, zeile.center().y), vec2(14.0, 14.0));
-        widgets::text_gekuerzt(p, Rect::from_x_y_ranges(zeile.left() + 78.0..=pfeil.left() - 4.0, zeile.y_range()), Align2::LEFT_CENTER, KompTyp::aus_index(typ_jetzt).name(), theme::schrift(12.0), theme::T);
-        widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
-    }
-    let mut gewaehlt = None;
-    egui::Popup::menu(&resp).width(zeile.width().max(180.0)).show(|ui| {
-        for (i, t) in KompTyp::ALLE.into_iter().enumerate() {
-            if ui.selectable_label(i == typ_jetzt, t.name()).clicked() {
-                gewaehlt = Some(i);
-                ui.close();
-            }
+    // wenig Höhe (kleiner Monitor, Zeile mit Sidechain darüber): die Wahl der Schaltung entfällt,
+    // Pegelminderung und Regler bleiben
+    if rect.height() >= KURZ_HOEHE - 0.5 {
+        // Schaltung: Auswahlfeld wie die Preset-Zeile in F
+        let gezeigt = super::zeigen(&ctx, u.plugin_id, TYP, param(TYP).normiert(wert(e, TYP)));
+        let typ_jetzt = param(TYP).wert(gezeigt).round() as usize;
+        let zeile = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), 26.0));
+        let resp = ui.interact(zeile, id.with("typ"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Kette Schaltung: {}", KompTyp::aus_index(typ_jetzt).name())));
+        let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
+        {
+            let p = ui.painter();
+            p.rect_filled(zeile, 3.0, if resp.hovered() || offen { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
+            p.text(zeile.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, texte::KURZ_TYP, theme::schrift(12.0), theme::T_3);
+            let pfeil = Rect::from_center_size(pos2(zeile.right() - 14.0, zeile.center().y), vec2(14.0, 14.0));
+            widgets::text_gekuerzt(p, Rect::from_x_y_ranges(zeile.left() + 78.0..=pfeil.left() - 4.0, zeile.y_range()), Align2::LEFT_CENTER, KompTyp::aus_index(typ_jetzt).name(), theme::schrift(12.0), theme::T);
+            widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
         }
-    });
-    if let Some(i) = gewaehlt.filter(|i| *i != typ_jetzt) {
-        setzen(e, TYP, i as f64);
-        super::bedient(&ctx, &resp, u.plugin_id, TYP, gezeigt, param(TYP).normiert(i as f64));
+        let mut gewaehlt = None;
+        egui::Popup::menu(&resp).width(zeile.width().max(180.0)).show(|ui| {
+            for (i, t) in KompTyp::ALLE.into_iter().enumerate() {
+                if ui.selectable_label(i == typ_jetzt, t.name()).clicked() {
+                    gewaehlt = Some(i);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(i) = gewaehlt.filter(|i| *i != typ_jetzt) {
+            setzen(e, TYP, i as f64);
+            super::bedient(&ctx, &resp, u.plugin_id, TYP, gezeigt, param(TYP).normiert(i as f64));
+        }
+        y += 26.0 + 8.0;
     }
-    y += 26.0 + 10.0;
 
     // Pegelminderung: Balken von rechts (0 dB) nach links, dazu die Zahl
     {
-        let feld = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), 46.0));
+        let feld = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), 44.0));
         let p = ui.painter();
         p.rect_filled(feld, 3.0, theme::WELL);
         let g = if u.umgangen { 0.0 } else { lauf.minderung };
-        p.text(feld.left_top() + vec2(10.0, 12.0), Align2::LEFT_CENTER, texte::PEGELMINDERUNG, theme::schrift(11.0), theme::T_3);
+        p.text(feld.left_top() + vec2(10.0, 11.0), Align2::LEFT_CENTER, texte::PEGELMINDERUNG, theme::schrift(11.0), theme::T_3);
         let t = if g >= 0.05 { format!("−{} dB", theme::zahl(g as f64, 1)) } else { "0,0 dB".to_string() };
-        p.text(feld.right_top() + vec2(-10.0, 12.0), Align2::RIGHT_CENTER, t, theme::schrift_medium(11.5), if g >= 0.05 { theme::T_HI } else { theme::T_2 });
-        let bahn = Rect::from_min_max(pos2(feld.left() + 10.0, kante(feld.top() + 23.0)), pos2(feld.right() - 10.0, kante(feld.top() + 29.0)));
+        p.text(feld.right_top() + vec2(-10.0, 11.0), Align2::RIGHT_CENTER, t, theme::schrift_medium(11.5), if g >= 0.05 { theme::T_HI } else { theme::T_2 });
+        let bahn = Rect::from_min_max(pos2(feld.left() + 10.0, kante(feld.top() + 21.0)), pos2(feld.right() - 10.0, kante(feld.top() + 27.0)));
         p.rect_filled(bahn, 0.0, theme::CTL);
         // der Zeiger des großen Fensters gibt die Trägheit vor; hier folgt der Balken dem Wert direkt
         let anteil = (g / KURZ_MINDERUNG_DB).clamp(0.0, 1.0);
@@ -1141,10 +1145,10 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
         for db in [0.0f32, 5.0, 10.0, 15.0, 20.0] {
             let x = bahn.right() - bahn.width() * db / KURZ_MINDERUNG_DB;
             let anker = if db == 0.0 { Align2::RIGHT_CENTER } else if db == KURZ_MINDERUNG_DB { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER };
-            p.text(pos2(x, feld.top() + 37.5), anker, format!("{}", db as i32), theme::schrift(9.0), theme::T_3);
+            p.text(pos2(x, feld.top() + 35.5), anker, format!("{}", db as i32), theme::schrift(9.0), theme::T_3);
         }
     }
-    y += 46.0 + 12.0;
+    y += 44.0 + 10.0;
 
     // Schwelle, Ratio, Make-up: Regler wie die Makrofelder (Beschriftung, Regler, Wert)
     let spalten = [SCHWELLE, RATIO, MAKEUP];
@@ -1152,13 +1156,13 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     let abstand = (rect.width() - 3.0 * fb) / 2.0;
     for (i, pid) in spalten.into_iter().enumerate() {
         let b = param(pid);
-        let feld = Rect::from_min_size(pos2(rect.left() + i as f32 * (fb + abstand), y), vec2(fb, 84.0));
+        let feld = Rect::from_min_size(pos2(rect.left() + i as f32 * (fb + abstand), y), vec2(fb, 78.0));
         let gezeigt = super::zeigen(&ctx, u.plugin_id, pid, b.normiert(wert(e, pid)));
         // beim Ziehen mit dem genauen Zwischenwert weiterrechnen, sonst sammelt sich die
         // Rundung auf 0,1 dB je Bild und feines Ziehen bleibt hängen
         let roh_id = id.with(pid).with("roh");
         let mut v = ctx.data(|d| d.get_temp::<f64>(roh_id)).unwrap_or(gezeigt);
-        let mitte = pos2(feld.center().x, feld.top() + 16.0 + 6.0 + 21.0);
+        let mitte = pos2(feld.center().x, feld.top() + 14.0 + 4.0 + 21.0);
         let name = komp_param::name(pid).unwrap_or_default();
         let resp = widgets::regler(ui, Rect::from_center_size(mitte, Vec2::splat(46.0)), mitte, id.with(pid), &mut v, b.normiert(b.standard), &widgets::ReglerStil::makro(theme::KNOB_VALUE));
         let natuerlich = b.wert(v);
@@ -1175,7 +1179,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
             super::bedient(&ctx, &resp, u.plugin_id, pid, gezeigt, gezeigt);
         }
         let p = ui.painter();
-        p.text(pos2(feld.center().x, feld.top() + 8.0), Align2::CENTER_CENTER, name, theme::schrift(11.0), theme::T_2);
+        p.text(pos2(feld.center().x, feld.top() + 7.0), Align2::CENTER_CENTER, name, theme::schrift(11.0), theme::T_2);
         p.text(pos2(feld.center().x, feld.bottom() - 7.0), Align2::CENTER_CENTER, b.text(runden(&b, b.wert(v))), theme::schrift(11.0), theme::T);
     }
 }
