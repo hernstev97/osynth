@@ -160,7 +160,7 @@ pub fn modusfeld(ui: &mut Ui, rect: Rect, id: Id, modus: &mut AutomationsModus) 
     chevron(p, pos2(x + tb + 5.0 + 3.0, rect.center().y + 0.5), text);
     let resp = resp.on_hover_text("Automationsmodus des Kanals");
     egui::Popup::menu(&resp).frame(crate::malen::menue_rahmen()).gap(4.0).show(|ui| {
-        ui.set_min_width(190.0);
+        ui.set_width(190.0);
         crate::malen::menue_titel(ui, "Automation");
         for wahl in AutomationsModus::ALLE {
             let haken = if wahl == *modus { crate::malen::HAKEN } else { "" };

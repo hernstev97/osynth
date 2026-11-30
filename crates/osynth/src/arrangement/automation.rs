@@ -9,7 +9,7 @@ use osynth_modell::Projekt;
 
 impl Arrangement {
     /// Unterspuren zeichnen und bedienen (nach den Spurköpfen, vor Playhead und Bildlaufleisten).
-    pub(super) fn automation_zeichnen(&mut self, ui: &mut egui::Ui, spuren_r: Rect, p: &mut Projekt, st: &Status) {
+    pub(super) fn automation_zeichnen(&mut self, ui: &mut egui::Ui, spuren_r: Rect, p: &mut Projekt, st: &Status, gewaehlt: Option<&str>) {
         let unten: Vec<f32> = (0..p.spuren.len()).map(|i| spuren_r.min.y + self.zeilen.y(i) - self.scroll_y + self.zeilen.h(i)).collect();
         // Werkzeug wie auf der Spurfläche: links bzw. Strg+links
         let mods = ui.input(|i| i.modifiers);
@@ -20,7 +20,7 @@ impl Arrangement {
             Werkzeug::AutomationKurve => Modus::Kurve,
             _ => Modus::Zeiger,
         };
-        let u = Umfeld { spuren_r, koepfe_r: self.koepfe_rect, unten: &unten, achse: &self.achse, raster: self.raster, modus, v_zoom: self.v_zoom, position: st.position };
+        let u = Umfeld { spuren_r, koepfe_r: self.koepfe_rect, unten: &unten, achse: &self.achse, raster: self.raster, modus, v_zoom: self.v_zoom, position: st.position, gewaehlt };
         self.auto.zeichnen(ui, &u, p);
     }
 

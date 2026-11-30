@@ -267,8 +267,8 @@ impl Arrangement {
         let grund = theme::SPUR_H * self.v_zoom;
         // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)
         // Unterspuren der Automation (OSY-21) stehen unter den Clips jeder Spur
-        let (auto, vz) = (&self.auto, self.v_zoom);
-        self.zeilen = Zeilen::mit_unterspuren(d.projekt.spuren.iter().map(|s| (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), auto.hoehe(&s.kanal, vz))));
+        let (auto, vz, gewaehlt) = (&self.auto, self.v_zoom, d.auswahl.spur.as_deref());
+        self.zeilen = Zeilen::mit_unterspuren(d.projekt.spuren.iter().map(|s| (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())))));
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
@@ -296,7 +296,7 @@ impl Arrangement {
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
-        self.automation_zeichnen(ui, spuren_r, d.projekt, d.status);
+        self.automation_zeichnen(ui, spuren_r, d.projekt, d.status, d.auswahl.spur.as_deref());
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
         self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
         self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);

@@ -23,8 +23,12 @@ use osynth_modell::automation::wert_bei;
 use osynth_modell::{AutomationsModus, AutomationsZiel, Projekt, Punkt, Skala};
 use std::time::{Duration, Instant};
 
-/// Toleranz beim Ausdünnen, normiert (0,6 % des Reglerwegs)
-pub const AUSDUENNEN: f64 = 0.006;
+/// Toleranz beim Ausdünnen, normiert: 1,2 % des Reglerwegs (am Fader um 0 dB rund 0,5 dB)
+pub const AUSDUENNEN: f64 = 0.012;
+/// Toleranz für Plugin-Parameter: 3 % des Wertebereichs. Werte aus dem Plugin-Fenster kommen
+/// in Schüben von etwa 10 ms an, ihre Zeitpunkte streuen entsprechend; mit der engen Toleranz
+/// bliebe fast jeder Punkt stehen.
+pub const AUSDUENNEN_PARAMETER: f64 = 0.03;
 /// Ein Wert ohne Haltemeldung (Mausrad, Doppelklick, Plugin ohne Gesten) gilt so lange als gehalten
 pub const FRIST: Duration = Duration::from_millis(400);
 /// Modus nach einem Write-Durchgang (Logic-Vorgabe „Write-Modus wechselt zu: Touch“)
@@ -281,7 +285,8 @@ fn schliessen(p: &mut Projekt, l: &mut Lauf) {
     if alt != runden(l.wert) {
         kurve.einfuegen(Punkt::neu(d.bis, alt));
     }
-    kurve.ausduennen(d.von, d.bis, AUSDUENNEN);
+    let toleranz = if matches!(l.ziel, AutomationsZiel::Parameter { .. }) { AUSDUENNEN_PARAMETER } else { AUSDUENNEN };
+    kurve.ausduennen(d.von, d.bis, toleranz);
 }
 
 #[cfg(test)]
@@ -341,8 +346,8 @@ mod tests {
         assert!(k.punkte.len() <= 6, "{} Punkte: {:?}", k.punkte.len(), k.punkte);
         // davor und dahinter gilt die alte Kurve, dazwischen die Fahrt
         assert!((k.wert_bei(3.99).unwrap() - vorher.wert_bei(3.99).unwrap()).abs() < 1e-6);
-        assert!((k.wert_bei(5.0).unwrap() - (alt - 0.2)).abs() < 0.01, "{:?}", k.wert_bei(5.0));
-        assert!((k.wert_bei(5.99).unwrap() - (alt - 0.4)).abs() < 0.01);
+        assert!((k.wert_bei(5.0).unwrap() - (alt - 0.2)).abs() < 0.02, "{:?}", k.wert_bei(5.0));
+        assert!((k.wert_bei(5.99).unwrap() - (alt - 0.4)).abs() < 0.02);
         assert!((k.wert_bei(6.1).unwrap() - alt).abs() < 1e-6, "nach dem Loslassen zurück zur alten Kurve");
         assert!((k.wert_bei(12.0).unwrap() - alt).abs() < 1e-6);
     }

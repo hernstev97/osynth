@@ -433,7 +433,7 @@ impl Editor {
         }
         let ziel = self.menue;
         egui::Popup::context_menu(&resp).frame(crate::malen::menue_rahmen()).show(|ui| {
-            ui.set_min_width(200.0);
+            ui.set_width(230.0);
             let Some((punkt, strecke)) = ziel else { return };
             if let Some(i) = punkt.filter(|i| *i < punkte.len()) {
                 crate::malen::menue_titel(ui, "Punkt");

@@ -131,7 +131,7 @@ fn regler_im_plugin_fenster_wird_aufgezeichnet() {
     a.taste(eframe::egui::Key::Space, eframe::egui::Modifiers::NONE);
     a.warten(0.2);
     let k = a.app().projekt().spuren[0].kanal.automation.kurve(&ziel).cloned().expect("Unterspur für den Parameter ist von selbst entstanden");
-    assert!(k.punkte.len() >= 3 && k.punkte.len() <= 12, "{:?}", k.punkte);
+    assert!(k.punkte.len() >= 3 && k.punkte.len() <= 8, "ausgedünnt: {:?}", k.punkte);
     // vor der Fahrt der alte Wert, am Ende der Fahrt 0,3, danach wieder der alte Wert. Das
     // Modell kannte den Parameter vorher nicht: als alter Wert gilt dann der erste Wert, den
     // das Plugin meldet (die Aufsicht liest alle 10 ms, die Fahrt ist da schon ein Stück weit).

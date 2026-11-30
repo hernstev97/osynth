@@ -29,8 +29,8 @@
 //! und einem Plugin-Parameter, „Pad“ auf Touch), `automation-parameter` (Menü „+ Parameter“
 //! offen), `automation-modus` (Modus-Menü im Spurkopf offen), `automation-mixer` (Mixer mit dem
 //! Modusfeld je Kanal), `automation-aus` (dieselbe Demo ohne Unterspuren, A aus),
-//! `automation-plus-alternative` (Alternative zur Frage im Bericht: „+ Parameter“ nur unter
-//! Spuren mit Unterspur).
+//! `automation-plus-alternative` (Alternative zur Frage im Bericht: „+ Parameter“ unter jeder
+//! Spur).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -970,7 +970,7 @@ fn automation_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harn
         hh.step();
     }
     if szene == "automation-plus-alternative" {
-        hh.state_mut().arrangement_mut().automation_mut().plus_zeile = osynth::automation::unterspuren::PlusZeile::NurMitUnterspuren;
+        hh.state_mut().arrangement_mut().automation_mut().plus_zeile = osynth::automation::unterspuren::PlusZeile::Immer;
     }
     if szene != "automation-aus" {
         hh.event(Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
@@ -999,7 +999,16 @@ fn automation_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harn
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
         }
-        "automation-modus" => klick(hh, "Automation: Touch"),
+        "automation-modus" => {
+            // erstes Modusfeld mit „Read“: Spurkopf von „Snare & Clap“ (die Spurköpfe stehen vor dem Mixer)
+            hh.step();
+            let m = hh.query_all_by_label("Automation: Read").next().map(|n| n.rect().center()).expect("Modusfeld");
+            hh.event(Event::PointerMoved(m));
+            hh.event(Event::PointerButton { pos: m, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: m, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            let _ = klick;
+        }
         _ => {
             // Maus auf einen Punkt der Lautstärke-Kurve: Marke mit dem Wert
             let lagen = hh.state().arrangement().automation().lagen().to_vec();

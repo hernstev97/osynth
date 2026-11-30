@@ -4,7 +4,8 @@
 //! Taste **A** bzw. der Knopf „A Automation“ in der Arrangement-Leiste blendet sie ein und aus.
 //! Unter jeder Spur steht je Kurve eine Unterspur: links ihr Kopf mit der Parameterwahl
 //! („Lautstärke ⌄“, „Serum 2 › Filter Cutoff ⌄“) und dem aktuellen Wert, rechts die Kurve.
-//! Darunter die Zeile „+ Parameter“. Die Clips der Spur bleiben frei sichtbar und bedienbar.
+//! Darunter die Zeile „+ Parameter“; sie steht auch unter der ausgewählten Spur, damit man
+//! dort die erste Unterspur anlegt. Die Clips der Spur bleiben frei sichtbar und bedienbar.
 //!
 //! Die Kurven bedient `kurvenpunkte.rs` mit dem Werkzeug des Arrangements: Zeiger, Stift,
 //! Automation-Auswahl, Automation-Kurve (die übrigen wirken hier wie der Zeiger).
@@ -33,13 +34,14 @@ const EINZUG: f32 = 22.0;
 /// Wo die Zeile „+ Parameter“ steht, wenn die Automation eingeblendet ist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlusZeile {
-    /// unter jeder Spur (auch ohne Unterspur: so legt man die erste an)
+    /// unter jeder Spur
     Immer,
-    /// nur unter Spuren, die schon eine Unterspur haben (wie im Entwurf gezeichnet)
-    NurMitUnterspuren,
+    /// unter Spuren, die schon eine Unterspur haben (wie im Entwurf gezeichnet), und unter der
+    /// ausgewählten Spur (dort legt man die erste an)
+    MitUnterspurOderGewaehlt,
 }
 
-pub const PLUS_ZEILE: PlusZeile = PlusZeile::Immer;
+pub const PLUS_ZEILE: PlusZeile = PlusZeile::MitUnterspurOderGewaehlt;
 /// Beschriftung des Knopfs in der Arrangement-Leiste (Entwurf: „A  Automation“)
 pub const KNOPF_NAME: &str = "A  Automation";
 
@@ -70,6 +72,8 @@ pub struct Umfeld<'a> {
     pub v_zoom: f32,
     /// Abspielposition in Schlägen (für den Wert im Kopf)
     pub position: f64,
+    /// ID der ausgewählten Spur
+    pub gewaehlt: Option<&'a str>,
 }
 
 pub struct Unterspuren {
@@ -110,13 +114,14 @@ impl Unterspuren {
         }
     }
 
-    /// Höhe aller Unterspuren unter einem Kanal (0, wenn ausgeblendet).
-    pub fn hoehe(&self, k: &Kanal, v_zoom: f32) -> f32 {
+    /// Höhe aller Unterspuren unter einem Kanal (0, wenn ausgeblendet). `gewaehlt`: die Spur
+    /// ist die ausgewählte.
+    pub fn hoehe(&self, k: &Kanal, v_zoom: f32, gewaehlt: bool) -> f32 {
         if !self.sichtbar {
             return 0.0;
         }
         let n = k.automation.kurven.len();
-        if n == 0 && self.plus_zeile == PlusZeile::NurMitUnterspuren {
+        if n == 0 && self.plus_zeile == PlusZeile::MitUnterspurOderGewaehlt && !gewaehlt {
             return 0.0;
         }
         n as f32 * unterspur_h(v_zoom) + PLUS_H
@@ -183,7 +188,7 @@ impl Unterspuren {
         for si in 0..p.spuren.len() {
             let Some(&y0) = u.unten.get(si) else { break };
             let n = p.spuren[si].kanal.automation.kurven.len();
-            let gesamt = self.hoehe(&p.spuren[si].kanal, u.v_zoom);
+            let gesamt = self.hoehe(&p.spuren[si].kanal, u.v_zoom, u.gewaehlt == Some(p.spuren[si].id.as_str()));
             if gesamt <= 0.0 || y0 > sicht.max.y || y0 + gesamt < sicht.min.y {
                 continue;
             }
@@ -393,9 +398,10 @@ fn ziel_menue(anker: &egui::Response, p: &Projekt, kid: &str, aktuell: Option<&A
         if !k.geraete.is_empty() {
             let mut such: String = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
             malen::menue_titel(ui, "Plugin-Parameter");
-            ui.add(egui::TextEdit::singleline(&mut such).hint_text("Parameter suchen").font(theme::schrift(12.0)).desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(&mut such).hint_text("Parameter suchen").font(theme::schrift(12.0)).margin(egui::Margin::symmetric(8, 5)).desired_width(f32::INFINITY));
             let s = such.to_lowercase();
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            // feste Höhe: die Liste eines Synthesizers ist lang, das Menü soll nicht springen
+            egui::ScrollArea::vertical().max_height(220.0).min_scrolled_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
                 for g in &k.geraete {
                     // Liste vom Plugin (alle Parameter), bis sie da ist der Stand im Modell
                     let liste: Vec<(u32, String)> = match listen.get(&g.id) {
@@ -422,7 +428,10 @@ fn ziel_menue(anker: &egui::Response, p: &Projekt, kid: &str, aktuell: Option<&A
                     if treffer.is_empty() && !s.is_empty() {
                         continue;
                     }
-                    ui.label(egui::RichText::new(&g.name).font(theme::schrift_semibold(11.5)).color(theme::T_2));
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(&g.name).font(theme::schrift_semibold(11.5)).color(theme::T_2));
+                    });
                     if liste.is_empty() {
                         ui.label(egui::RichText::new("Parameter werden geladen …").font(theme::schrift(11.5)).color(theme::T_3));
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
