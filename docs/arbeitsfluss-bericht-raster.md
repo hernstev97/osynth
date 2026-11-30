@@ -134,8 +134,7 @@ Neu erzeugen: `cargo build --release -p osynth-plugin-worker` (sonst zeigt die D
 
 ### Fragen an Steven
 
-1. Neue Noten mit dem Stift bei ausgeschaltetem Einrasten sind 1/16 lang (vorher bei „Aus“ ebenso). Logic nimmt die zuletzt benutzte Länge. Vorschlag: so lassen, bis die Pianoroll ohnehin „letzte Länge“ für den Stift bekommt.
-2. Rasterwert und Einrasten im Projekt speichern (Logic)? Vorschlag: ja, zusammen mit dem Zoom, in einem späteren Paket.
+1. Rasterwert und Einrasten im Projekt speichern, wie Logic? Vorschlag: ja, zusammen mit dem Zoom, in einem späteren Paket.
 
 ### Testschritte für Steven von Hand
 
