@@ -1,0 +1,68 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><link rel="stylesheet" href="frage.css"><script src="gemeinsam.js"></script></head><body>
+
+<div class="shot">
+  <div class="tag"><span class="k">A · VORSCHLAG</span><b>Muster-Clips auf der Spur (Logic), bearbeitet im Step-Sequencer (FL)</b><span class="d">Ein Muster gehört zu einer Spur, liegt als Clip im Arrangement und lässt sich wie jeder Clip verschieben, loopen, teilen.</span></div>
+  <div class="app">
+    <div class="rail"><div><i></i>Arrange</div><div class="on"><i></i>Steps</div><div><i></i>Drummer</div><div><i></i>Samples</div><div><i></i>Plugins</div></div>
+    <div class="side">
+      <h5>Muster im Projekt</h5>
+      <div class="it on"><u style="background:#c0483f"></u>Beat A<small>Drums</small></div>
+      <div class="it"><u style="background:#c0483f"></u>Beat A Fill<small>Drums</small></div>
+      <div class="it"><u style="background:#c0483f"></u>Beat B<small>Drums</small></div>
+      <div class="it"><u style="background:#3f6fb8"></u>Bass 1<small>Bass</small></div>
+      <h5 style="margin-top:14px">Neu</h5>
+      <div class="it" style="color:var(--t-2)">+ Leeres Muster</div>
+      <div class="it" style="color:var(--t-3);font-size:11px;line-height:1.35">Muster auf eine Spur ziehen legt einen Clip an.</div>
+    </div>
+    <div class="main">
+      <div class="rul"><div class="hd">3 Spuren</div><div class="ln"><span style="left:4px">1</span><span style="left:164px">2</span><span style="left:324px">3</span><span style="left:484px">4</span><span style="left:644px">5</span></div></div>
+      <div class="trk"><div class="hd" style="--c:#c0483f"><div class="n">Drums<small>Drum-Kit</small></div><div class="r"><span class="b">M</span><span class="b">S</span><span class="b">R</span><span class="f"></span><span class="db">−3,2 dB</span></div></div>
+        <div class="ln" id="a1"></div></div>
+      <div class="trk"><div class="hd" style="--c:#3f6fb8"><div class="n">Bass<small>Serum 2</small></div><div class="r"><span class="b">M</span><span class="b">S</span><span class="b">R</span><span class="f"></span><span class="db">−4,8 dB</span></div></div>
+        <div class="ln" id="a2"></div></div>
+      <div class="ed">
+        <div class="bar"><span class="ctl">Mixer</span><span class="ctl">Geräte</span><span class="ctl on">Editor</span><span class="t">Beat A</span><span class="g">· Drums · 1 Takt</span><span class="sp"></span><span class="g">Schritt</span><span class="ctl">1/16 <i class="chev"></i></span><span class="g">Länge</span><span class="ctl">16 <i class="chev"></i></span><span class="g">Swing</span><span class="ctl">0 %</span><span class="ctl">Anschlag <i class="chev"></i></span></div>
+        <div id="a3"></div>
+        <div class="srow" style="color:var(--t-3)"><div class="nm" style="color:var(--t-3);font-weight:400">+ Zeile</div><span style="font-size:11.5px">Sample aus der Bibliothek hierher ziehen</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><b>So wie Logics Pattern-Regionen:</b> Stift auf einer Spur zeichnet ein leeres Muster, Doppelklick öffnet unten den Step-Sequencer. Derselbe Clip mehrfach im Song = dasselbe Muster (Änderung wirkt überall), „Eigenständig machen“ trennt eine Kopie ab. Die Leiste „Steps“ links listet alle Muster zum Hineinziehen.</div>
+</div>
+
+<div class="shot">
+  <div class="tag"><span class="k alt">B · ALTERNATIVE</span><b>Wie FL Studio: ein Muster steuert alle Spuren, Blöcke in eigenen Muster-Zeilen</b><span class="d">Der Step-Sequencer zeigt alle Instrumente des Projekts untereinander.</span></div>
+  <div class="app">
+    <div class="rail"><div><i></i>Arrange</div><div class="on"><i></i>Steps</div><div><i></i>Drummer</div><div><i></i>Samples</div><div><i></i>Plugins</div></div>
+    <div class="side">
+      <h5>Muster</h5>
+      <div class="it on"><u style="background:#7a6ad0"></u>Muster 1</div>
+      <div class="it"><u style="background:#3f9a8f"></u>Muster 2</div>
+      <div class="it"><u style="background:#c98a2d"></u>Muster 3</div>
+      <div class="it" style="color:var(--t-2)">+ Muster</div>
+    </div>
+    <div class="main">
+      <div class="rul"><div class="hd">Muster-Zeilen</div><div class="ln"><span style="left:4px">1</span><span style="left:164px">2</span><span style="left:324px">3</span><span style="left:484px">4</span><span style="left:644px">5</span></div></div>
+      <div class="trk"><div class="hd" style="--c:#55555b"><div class="n">Zeile 1</div></div><div class="ln" style="min-height:40px" id="b1"></div></div>
+      <div class="trk"><div class="hd" style="--c:#55555b"><div class="n">Zeile 2</div></div><div class="ln" style="min-height:40px" id="b2"></div></div>
+      <div class="ed">
+        <div class="bar"><span class="t">Muster 1</span><span class="g">· alle Instrumente</span><span class="sp"></span><span class="g">Swing</span><span class="ctl">0 %</span></div>
+        <div id="b3"></div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><b>Näher an FL, weiter weg von Logic:</b> Muster und Spuren sind zwei getrennte Welten, ein Block im Arrangement sagt nicht, auf welcher Spur er klingt. Clips, Marquee, Loop und Blenden gelten für Muster-Blöcke nur eingeschränkt.</div>
+</div>
+
+<script>
+const R='#c0483f',B='#3f6fb8';
+const dr=[M.kick,M.clap,M.hatz,M.hato,M.perc], dr2=[M.kick2,M.snare,M.hat16,M.hato,M.perc];
+function clip(l,w,name,c,c2,inner){return '<div class="cl" style="left:'+l+'px;width:'+w+'px;--c:'+c+';--c2:'+c2+'"><em>'+name+'</em>'+inner+'</div>';}
+a1.innerHTML=clip(1,318,'Beat A',R,'#6e2b26',punkte(dr,2))+clip(321,158,'Beat A',R,'#6e2b26',punkte(dr,1))+clip(481,158,'Beat A Fill',R,'#6e2b26',punkte(dr2,1))+clip(641,300,'Beat B',R,'#6e2b26',punkte(dr2,2));
+a2.innerHTML=clip(1,638,'Bass A',B,'#27446f',noten([[2,6,3],[8,6,3],[14,4,2],[18,6,3],[24,6,3],[30,3,2],[34,6,3],[40,6,3],[46,4,2],[50,7,3],[56,7,3]]));
+a3.innerHTML=zeile('Kick 909','#d9584c',M.kick,40)+zeile('Clap Tight','#d98a3c',M.clap,10)+zeile('Hat zu','#d6b740',M.hatz,-10)+zeile('Hat offen','#d6b740',M.hato,-20)+zeile('Rim','#5aa867',M.perc,-40);
+b1.innerHTML=clip(1,318,'Muster 1','#7a6ad0','#41397a','')+clip(321,318,'Muster 1','#7a6ad0','#41397a','')+clip(641,300,'Muster 3','#c98a2d','#6b4a18','');
+b2.innerHTML=clip(321,158,'Muster 2','#3f9a8f','#1f5750','')+clip(641,300,'Muster 2','#3f9a8f','#1f5750','');
+b3.innerHTML=zeile('Kick','#d9584c',M.kick,40)+zeile('Clap','#d98a3c',M.clap,10)+zeile('Hats','#d6b740',M.hatz,-10)+zeile('Bass (Serum 2)','#4f86d6','x.....x...x.....',0)+zeile('Lead (Serum 2)','#b05a9a','....x.......x.x.',-30);
+</script>
+</body></html>

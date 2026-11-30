@@ -1,0 +1,86 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><link rel="stylesheet" href="frage.css"><script src="gemeinsam.js"></script>
+<style>
+.dr{display:flex;background:var(--panel)}
+.xy{width:212px;flex:none;padding:12px 14px;border-right:1px solid var(--line)}
+.pad{position:relative;width:184px;height:150px;border-radius:6px;background:var(--well);border:1px solid var(--line);background-image:linear-gradient(90deg,#252528 1px,transparent 1px),linear-gradient(#252528 1px,transparent 1px);background-size:46px 37.5px}
+.pad b{position:absolute;width:18px;height:18px;border-radius:50%;background:var(--amber);border:2px solid #24190a;left:118px;top:42px}
+.xy .ax{display:flex;justify-content:space-between;color:var(--t-3);font-size:10.5px;margin-top:5px}
+.xy .ay{position:absolute;color:var(--t-3);font-size:10.5px}
+.reg{width:250px;flex:none;padding:10px 14px;border-right:1px solid var(--line);font-size:12px}
+.reg .z{display:flex;align-items:center;gap:8px;height:27px}
+.reg .z span:first-child{width:74px;color:var(--t-hi);font-weight:500}
+.reg .sl{flex:1;height:3px;background:#3a3a3e;border-radius:2px;position:relative}
+.reg .sl:before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--w);background:var(--amber);border-radius:2px}
+.reg .sl:after{content:"";position:absolute;left:calc(var(--w) - 5px);top:-4px;width:11px;height:11px;border-radius:50%;background:var(--t-hi)}
+.reg .on{width:26px;height:15px;border-radius:8px;background:var(--amber);position:relative;flex:none}
+.reg .on:after{content:"";position:absolute;right:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#24190a}
+.reg .on.off{background:var(--ctl)} .reg .on.off:after{left:2px;right:auto;background:var(--t-2)}
+.kn2{display:flex;gap:18px;margin-top:8px;padding-top:9px;border-top:1px solid var(--div)}
+.kn2 div{text-align:center;color:var(--t-2);font-size:11px}
+.kn2 i{display:block;width:30px;height:30px;border-radius:50%;border:3px solid #55555b;border-top-color:var(--amber);border-right-color:var(--amber);margin:0 auto 4px;transform:rotate(var(--a,0deg))}
+.kn2 b{display:block;color:var(--t-hi);font-weight:500;font-size:11.5px}
+.gen{flex:1;min-width:0}
+.gen .srow{height:27px} .gen .steps i{width:22px;height:17px} .gen .srow .nm{width:86px}
+.gen .srow .ms,.gen .srow .kn{display:none}
+.h5{font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:var(--t-3);font-weight:600;margin-bottom:7px}
+.big{flex:1;display:flex;align-items:center;justify-content:center;gap:40px;padding:14px}
+.big .pad{width:250px;height:170px;background-size:62.5px 42.5px}
+</style></head><body>
+
+<div class="shot">
+  <div class="tag"><span class="k">A · VORSCHLAG</span><b>Drummer und Steps in einer Ansicht</b><span class="d">Links stellst du den Drummer ein, rechts siehst du sofort, welche Steps er schreibt.</span></div>
+  <div class="app">
+    <div class="rail"><div><i></i>Arrange</div><div><i></i>Steps</div><div class="on"><i></i>Drummer</div><div><i></i>Samples</div><div><i></i>Plugins</div></div>
+    <div class="side">
+      <h5>Stil</h5>
+      <div class="it">House</div><div class="it on">Techno</div><div class="it">Tech House</div><div class="it">Trap</div><div class="it">Drum &amp; Bass</div><div class="it">UK Garage</div><div class="it">Hip-Hop</div><div class="it">Electro</div>
+      <div class="it" style="color:var(--t-3);font-size:11px;line-height:1.35;margin-top:6px">Stil auf eine Spur ziehen legt einen Drummer-Clip an.</div>
+    </div>
+    <div class="main">
+      <div class="rul"><div class="hd">2 Spuren</div><div class="ln"><span style="left:4px">1</span><span style="left:164px">2</span><span style="left:324px">3</span><span style="left:484px">4</span><span style="left:644px">5</span></div></div>
+      <div class="trk"><div class="hd" style="--c:#c0483f"><div class="n">Drums<small>Drum-Kit · Techno</small></div><div class="r"><span class="b">M</span><span class="b">S</span><span class="b">R</span><span class="f"></span><span class="db">−3,2 dB</span></div></div><div class="ln" id="a1"></div></div>
+      <div class="ed">
+        <div class="bar"><span class="ctl">Mixer</span><span class="ctl">Geräte</span><span class="ctl on">Editor</span><span class="t">Techno · Aufbau</span><span class="g">· Drums · 4 Takte</span><span class="sp"></span><span class="ctl amb">Drummer</span><span class="ctl">Neu würfeln</span><span class="ctl">Von Hand weiter</span></div>
+        <div class="dr">
+          <div class="xy" style="position:relative"><div class="h5">Laut ↑ &nbsp;·&nbsp; Komplex →</div><div class="pad"><b></b></div><div class="ax"><span>einfach</span><span>komplex</span></div></div>
+          <div class="reg"><div class="h5">Instrumente</div>
+            <div class="z"><span>Kick</span><i class="sl" style="--w:55%"></i><i class="on"></i></div>
+            <div class="z"><span>Snare/Clap</span><i class="sl" style="--w:40%"></i><i class="on"></i></div>
+            <div class="z"><span>Hats</span><i class="sl" style="--w:75%"></i><i class="on"></i></div>
+            <div class="z"><span>Percussion</span><i class="sl" style="--w:25%"></i><i class="on off"></i></div>
+            <div class="kn2"><div><i style="--a:20deg"></i><b>Fills</b>mittel</div><div><i style="--a:-60deg"></i><b>Swing</b>54 %</div><div><i style="--a:-30deg"></i><b>Ghosts</b>wenig</div></div>
+          </div>
+          <div class="gen"><div class="bar" style="height:26px;background:none;border:0"><span class="h5" style="margin:0">Takt 1 von 4 · geschrieben vom Drummer</span></div><div id="a3"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="note"><b>Der Drummer-Clip ist ein Muster-Clip mit eingeschaltetem Drummer.</b> Jede Bewegung am Feld oder an einem Regler schreibt die Steps neu. „Von Hand weiter“ schaltet den Drummer für diesen Clip ab, dann gehört das Muster dir (ganz normaler Step-Sequencer). Die Leiste „Drummer“ links zeigt die Stile.</div>
+</div>
+
+<div class="shot">
+  <div class="tag"><span class="k alt">B · ALTERNATIVE</span><b>Wie Logic Drummer: eigener Editor ohne Steps</b><span class="d">Großes Feld und Regler; die Steps siehst du erst nach „In Muster umwandeln“.</span></div>
+  <div class="app"><div class="main"><div class="ed" style="border-top:0">
+    <div class="bar"><span class="t">Techno · Aufbau</span><span class="g">· Drums · 4 Takte</span><span class="sp"></span><span class="ctl">Stil: Techno <i class="chev"></i></span><span class="ctl">In Muster umwandeln</span></div>
+    <div class="big">
+      <div><div class="pad"><b style="left:160px;top:48px"></b></div><div class="ax" style="display:flex;justify-content:space-between;color:var(--t-3);font-size:10.5px;margin-top:5px"><span>einfach</span><span>komplex</span></div></div>
+      <div class="reg" style="border:0;width:300px"><div class="h5">Instrumente</div>
+        <div class="z"><span>Kick</span><i class="sl" style="--w:55%"></i><i class="on"></i></div>
+        <div class="z"><span>Snare/Clap</span><i class="sl" style="--w:40%"></i><i class="on"></i></div>
+        <div class="z"><span>Hats</span><i class="sl" style="--w:75%"></i><i class="on"></i></div>
+        <div class="z"><span>Percussion</span><i class="sl" style="--w:25%"></i><i class="on off"></i></div>
+      </div>
+      <div class="kn2" style="border:0;margin:0"><div><i style="--a:20deg"></i><b>Fills</b>mittel</div><div><i style="--a:-60deg"></i><b>Swing</b>54 %</div></div>
+    </div>
+  </div></div></div>
+  <div class="note"><b>Aufgeräumter, aber blind:</b> Was der Drummer spielt, hörst du nur. Zum Nachbessern einzelner Schläge musst du erst umwandeln und verlierst dabei den Drummer.</div>
+</div>
+
+<script>
+const R='#c0483f';
+const t1=['x...x...x...x...','....x.......x...','..x...x...x...x.','xoxoxoxoxoxoxoxo','......o......o..'];
+function clip(l,w,name,c,c2,inner){return '<div class="cl" style="left:'+l+'px;width:'+w+'px;--c:'+c+';--c2:'+c2+'"><em>'+name+'</em>'+inner+'</div>';}
+a1.innerHTML=clip(1,638,'◆ Techno · Aufbau',R,'#6e2b26',punkte(t1,4))+clip(641,300,'◆ Techno · Drop',R,'#6e2b26',punkte(['x...x...x...x..x','....x.......x...','xoxoxoxoxoxoxoxo','..x...x...x...x.','...o..x..o.o..x.'],2));
+a3.innerHTML=zeile('Kick','#d9584c','x...x...x...x...')+zeile('Clap','#d98a3c','....x.......x...')+zeile('Hat zu','#d6b740','xoxoxoxoxoxoxoxo')+zeile('Hat offen','#d6b740','..x...x...x...x.')+zeile('Rim','#5aa867','......o......o..');
+</script>
+</body></html>
