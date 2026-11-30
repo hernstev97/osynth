@@ -268,13 +268,9 @@ impl Dialog {
                     let (f, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
                     let p = ui.painter().clone();
                     p.rect_filled(f.shrink2(vec2(0.0, 2.0)), CornerRadius::same(5), theme::HEAD);
-                    p.text(
-                        pos2(f.min.x + 10.0, f.center().y),
-                        Align2::LEFT_CENTER,
-                        format!("„{}“ gehört schon zu „{}“.", kuerzel::text_von(k), kuerzel::name(andere)),
-                        theme::schrift(12.0),
-                        theme::AMBER,
-                    );
+                    let frage = format!("„{}“ gehört schon zu „{}“.", kuerzel::text_von(k), kuerzel::name(andere));
+                    ui.interact(f, Id::unique("osynth-e-kuerzel-frage"), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &frage));
+                    p.text(pos2(f.min.x + 10.0, f.center().y), Align2::LEFT_CENTER, &frage, theme::schrift(12.0), theme::AMBER);
                     let ab = Rect::from_min_size(pos2(f.max.x - 92.0, f.center().y - 12.0), vec2(84.0, 24.0));
                     let er = Rect::from_min_size(pos2(ab.min.x - 92.0, ab.min.y), vec2(84.0, 24.0));
                     if knopf(ui, er, "Ersetzen", true, Id::unique("osynth-e-kuerzel-ersetzen")).clicked() {
@@ -385,8 +381,12 @@ fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status
             None => "Wie Ausgang".to_string(),
             Some(x) => crate::eingangswahl::geraet_kurz(x).to_string(),
         };
-        let erstes = g.audio_ein.first().map(|p| format!("Eingang 1: {}", crate::eingangswahl::geraet_kurz(&p.geraet))).unwrap_or_default();
-        let r = zeile_auswahl(ui, "Eingangsgerät", &jetzt, 200.0, &erstes);
+        // bei „Wie Ausgang“ zeigen, welches Gerät das gerade ist (dort beginnt „Eingang 1“)
+        let erstes = match (&einst.audio.eingangsgeraet, g.audio_ein.first()) {
+            (None, Some(p)) => format!("= {}", crate::eingangswahl::geraet_kurz(&p.geraet)),
+            _ => String::new(),
+        };
+        let r = zeile_auswahl(ui, "Eingangsgerät", &jetzt, 160.0, &erstes);
         egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
             ui.set_width(300.0);
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -442,7 +442,9 @@ fn midi(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, g: &Ger
     if g.midi_ein.is_empty() {
         zeile_text(ui, "", "Kein MIDI-Gerät gefunden", "");
     }
-    for (p, an) in &g.midi_ein {
+    for (p, _) in &g.midi_ein {
+        // an/aus aus den Einstellungen (die Engine übernimmt sie beim Verkabeln)
+        let an = &!einst.midi.aus.contains(&p.name);
         let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
         let name = if p.kanal.is_empty() { p.geraet.clone() } else { format!("{} · {}", p.geraet, p.kanal) };
         let sw = Rect::from_min_size(pos2(z.min.x, z.center().y - 8.5), vec2(30.0, 17.0));

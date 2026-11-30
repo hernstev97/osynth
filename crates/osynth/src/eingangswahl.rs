@@ -77,7 +77,7 @@ pub fn beispiel_geraete() -> Geraete {
             (p("BLE MIDI 1:out"), true),
         ],
         abtastrate: 48000,
-        puffer: 1024,
+        puffer: 256,
     }
 }
 
