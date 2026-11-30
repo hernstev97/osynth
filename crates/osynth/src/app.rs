@@ -105,6 +105,8 @@ pub struct App {
     /// Startmarker in Schlägen: Hier beginnt Play, hierhin kehrt Stop zurück (nicht im Projekt
     /// gespeichert, wie Logics Playhead-Position)
     startmarker: f64,
+    /// Spur duplizieren wartet auf die aktuellen Plugin-Zustände (OSY-9)
+    duplizieren_wartet: Option<crate::spuren::DuplizierenWartet>,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -319,6 +321,7 @@ impl App {
             oeffnen_fehler,
             autosicherung_fehler: false,
             startmarker: 0.0,
+            duplizieren_wartet: None,
         };
         let mut app = app;
         app.engine_einstellen();
@@ -478,6 +481,9 @@ impl App {
                     }
                     if let Some((_, offen, _)) = &mut self.sichern_wartet {
                         offen.retain(|id| id != &plugin_id);
+                    }
+                    if let Some(w) = &mut self.duplizieren_wartet {
+                        w.zustand_da(&plugin_id);
                     }
                 }
                 Ereignis::PluginFensterGeschlossen { .. } => {}
@@ -748,6 +754,36 @@ impl App {
         self.melden(format!("{} auf „{name}“", info.name), false);
     }
 
+    /// Spur duplizieren (OSY-9): erst die aktuellen Zustände ihrer laufenden Plugins holen
+    /// (wie beim Sichern), dann kopieren; ohne laufende Plugins sofort.
+    fn spur_duplizieren_anstossen(&mut self, spur: Option<String>, mit_clips: bool) {
+        let Some(id) = spur.or_else(|| self.auswahl.spur.clone()) else { return };
+        let Some(s) = self.sitzung.projekt.spur(&id) else { return };
+        let laufend: Vec<String> = s
+            .kanal
+            .geraete
+            .iter()
+            .filter(|g| self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
+            .map(|g| g.id.clone())
+            .collect();
+        let w = crate::spuren::DuplizierenWartet { spur: id, mit_clips, offen: laufend, seit: Instant::now() };
+        if !w.offen.is_empty() && self.engine.is_some() {
+            self.befehl(Befehl::PluginZustaendeHolen);
+        }
+        self.duplizieren_wartet = Some(w);
+        self.duplizieren_pruefen();
+    }
+
+    fn duplizieren_pruefen(&mut self) {
+        if !self.duplizieren_wartet.as_ref().is_some_and(|w| w.fertig()) {
+            return;
+        }
+        let Some(w) = self.duplizieren_wartet.take() else { return };
+        if crate::spuren::spur_duplizieren(&mut self.sitzung.projekt, &mut self.auswahl, &w.spur, w.mit_clips).is_none() {
+            self.melden("Die Spur gibt es nicht mehr", true);
+        }
+    }
+
     fn aktion(&mut self, a: Aktion, ctx: &egui::Context) {
         match a {
             Aktion::Engine(b) => self.transport(b),
@@ -823,6 +859,7 @@ impl App {
                 }
             }
             Aktion::EngineNeuStarten => self.engine_starten(),
+            Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
         }
     }
 
@@ -884,15 +921,17 @@ impl App {
                         }
                     }
                 }
+                Taste::SpurDuplizieren => aktionen.push(Aktion::SpurDuplizieren { spur: self.auswahl.spur.clone(), mit_clips: false }),
                 andere => {
                     let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
                     let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
-                    if editor && midi {
+                    if tasten::weiche(editor, midi) == tasten::Weiche::Editor {
                         self.roll.taste(andere, &mut self.sitzung.projekt, st.position);
                     } else if andere == Taste::Abbrechen {
                         self.auswahl.clips.clear();
                     } else {
                         let pos = st.position;
+                        crate::spuren::zwischenablage_melden(ctx, andere, &self.auswahl);
                         self.arr.taste(andere, &mut self.sitzung.projekt, &mut self.auswahl, pos);
                     }
                 }
@@ -1279,6 +1318,7 @@ impl App {
         }
 
         self.sichern_pruefen();
+        self.duplizieren_pruefen();
         if !self.demo {
             match self.sitzung.autosichern_wenn_faellig() {
                 Ok(_) => self.autosicherung_fehler = false,

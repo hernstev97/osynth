@@ -23,12 +23,22 @@ pub enum Taste {
     Kopieren,
     Einfuegen,
     Duplizieren,
+    /// Strg+X: Auswahl kopieren und löschen (OSY-7)
+    Ausschneiden,
     Quantisieren,
     AudioImportieren,
     Oeffnen,
     Neu,
     ZoomRein,
     ZoomRaus,
+    /// Strg+↑/↓: senkrecht zoomen (OSY-3, Logic)
+    ZoomSenkrechtRein,
+    ZoomSenkrechtRaus,
+    /// Z: auf die Auswahl zoomen, ohne Auswahl auf das ganze Projekt; noch einmal Z kehrt
+    /// zur vorigen Ansicht zurück (OSY-3, Logic)
+    ZoomAuswahl,
+    /// Strg+D: Spur duplizieren (Logic „Neue Spur mit gleichen Einstellungen“, OSY-9)
+    SpurDuplizieren,
     Hoch,
     Runter,
     Links,
@@ -75,6 +85,11 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::C, true, false, Taste::Kopieren),
     k(Key::V, true, false, Taste::Einfuegen),
     k(Key::R, true, false, Taste::Duplizieren),
+    k(Key::X, true, false, Taste::Ausschneiden),
+    k(Key::D, true, false, Taste::SpurDuplizieren),
+    k(Key::Z, false, false, Taste::ZoomAuswahl),
+    k(Key::ArrowUp, true, false, Taste::ZoomSenkrechtRein),
+    k(Key::ArrowDown, true, false, Taste::ZoomSenkrechtRaus),
     k(Key::Q, false, false, Taste::Quantisieren),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),
@@ -103,9 +118,29 @@ pub fn text(aktion: Taste) -> String {
         Key::Delete => "Entf",
         Key::Comma => ",",
         Key::Period => ".",
+        Key::ArrowUp => "↑",
+        Key::ArrowDown => "↓",
+        Key::ArrowLeft => "←",
+        Key::ArrowRight => "→",
         t => t.name(),
     });
     s
+}
+
+/// Wohin ein Kürzel geht, das kein Programm-Kürzel ist (Bearbeiten, Zoom, Z …).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weiche {
+    /// Arrangement (`Arrangement::taste`)
+    Arrangement,
+    /// Editor unten, Pianoroll (`Pianoroll::taste`, gefüllt von Paket P: Z auf den Clip,
+    /// Strg+↑/↓ senkrecht, Strg+X für Noten)
+    Editor,
+}
+
+/// Die Weiche: Hat der Editor unten den Fokus (zuletzt dort geklickt, Reiter offen) und zeigt
+/// er einen MIDI-Clip, gehen die Kürzel an die Pianoroll, sonst ans Arrangement.
+pub fn weiche(editor_fokus: bool, editor_midi: bool) -> Weiche {
+    if editor_fokus && editor_midi { Weiche::Editor } else { Weiche::Arrangement }
 }
 
 /// Gedrückte Kürzel dieses Bildes abholen und aus der Eingabe nehmen, damit kein Knopf mit
@@ -117,6 +152,18 @@ pub fn abholen(ctx: &Context) -> Vec<Taste> {
     let mut out = Vec::new();
     ctx.input_mut(|i| {
         i.events.retain(|e| {
+            // egui-winit macht aus Strg+C/X/V eigene Ereignisse statt Tasten (Strg+V nur, wenn
+            // die System-Zwischenablage Text hat): hier wieder zu Kürzeln
+            let zwischenablage = match e {
+                egui::Event::Copy => Some(Taste::Kopieren),
+                egui::Event::Cut => Some(Taste::Ausschneiden),
+                egui::Event::Paste(_) => Some(Taste::Einfuegen),
+                _ => None,
+            };
+            if let Some(t) = zwischenablage {
+                out.push(t);
+                return false;
+            }
             let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { return true };
             let strg = modifiers.ctrl || modifiers.command;
             match KUERZEL.iter().find(|k| k.taste == *key && k.strg == strg && k.umschalt == modifiers.shift && !modifiers.alt) {
@@ -147,5 +194,26 @@ mod tests {
         assert_eq!(text(Taste::Export), "Strg+B");
         assert_eq!(text(Taste::Wiederholen), "Strg+Umschalt+Z");
         assert_eq!(text(Taste::PlayStop), "Leertaste");
+        assert_eq!(text(Taste::ZoomSenkrechtRein), "Strg+↑");
+        assert_eq!(text(Taste::Ausschneiden), "Strg+X");
+        assert_eq!(text(Taste::SpurDuplizieren), "Strg+D");
+    }
+
+    #[test]
+    fn weiche_nach_fokus() {
+        assert_eq!(weiche(true, true), Weiche::Editor);
+        assert_eq!(weiche(true, false), Weiche::Arrangement);
+        assert_eq!(weiche(false, true), Weiche::Arrangement);
+    }
+
+    #[test]
+    fn zwischenablage_wird_zu_kuerzeln() {
+        let ctx = Context::default();
+        let mut eingabe = egui::RawInput::default();
+        eingabe.events = vec![egui::Event::Cut, egui::Event::Copy, egui::Event::Paste("x".into())];
+        let mut gefunden = Vec::new();
+        let mut aus = ctx.run_ui(eingabe, |ui| gefunden = abholen(ui.ctx()));
+        aus.textures_delta.clear();
+        assert_eq!(gefunden, vec![Taste::Ausschneiden, Taste::Kopieren, Taste::Einfuegen]);
     }
 }

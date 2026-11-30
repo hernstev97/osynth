@@ -97,6 +97,8 @@ pub struct Arrangement {
     abschnitt_umbenennen: Option<(String, String)>,
     /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
     spuren_rect: Rect,
+    /// Bereich der Spurköpfe (ohne Kopf „8 Spuren +“) im letzten Bild
+    koepfe_rect: Rect,
     /// Senkrechter Zoom (Strg+Umschalt+Mausrad), wirkt auf alle Spuren
     pub v_zoom: f32,
     zeilen: Zeilen,
@@ -118,6 +120,7 @@ impl Default for Arrangement {
             umbenennen: None,
             abschnitt_umbenennen: None,
             spuren_rect: Rect::NOTHING,
+            koepfe_rect: Rect::NOTHING,
             v_zoom: 1.0,
             zeilen: Zeilen::default(),
             aufnahme: None,
@@ -168,6 +171,16 @@ impl Arrangement {
             Rect::from_min_size(
                 pos2(self.spuren_rect.min.x, self.spuren_rect.min.y + self.zeilen.y(i) - self.scroll_y),
                 vec2(self.spuren_rect.width(), self.zeilen.h(i)),
+            )
+        })
+    }
+
+    /// Lage des Spurkopfs `i` im letzten Bild (Bildschirmkoordinaten), für Tests.
+    pub fn kopf_lage(&self, i: usize) -> Option<Rect> {
+        (i < self.zeilen.anzahl()).then(|| {
+            Rect::from_min_size(
+                pos2(self.koepfe_rect.min.x, self.koepfe_rect.min.y + self.zeilen.y(i) - self.scroll_y),
+                vec2(self.koepfe_rect.width(), self.zeilen.h(i)),
             )
         })
     }
@@ -280,6 +293,11 @@ impl Arrangement {
                         sp.clips.push(c);
                     }
                 }
+            }
+            Taste::Ausschneiden => {
+                // Strg+X (OSY-7): in die Ablage, dann löschen; Rückgängig über den Verlauf
+                self.taste(Taste::Kopieren, p, auswahl, position);
+                self.taste(Taste::Loeschen, p, auswahl, position);
             }
             Taste::Duplizieren => {
                 // wie Logics „Wiederholen“: Kopie direkt hinter die Auswahl
@@ -605,6 +623,7 @@ impl Arrangement {
         pa.rect_filled(r, 0.0, theme::PANEL);
         let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
         let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y), pos2(r.max.x - 1.0, r.max.y));
+        self.koepfe_rect = zeilen;
         // Spuren
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(zeilen).id_salt("arr-koepfe"));
         kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));

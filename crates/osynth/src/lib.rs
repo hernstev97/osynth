@@ -33,3 +33,5 @@ pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
 pub mod sitzung;
+// Arbeitsfluss, Paket S: Spuren duplizieren, Plugins ablegen
+pub mod spuren;

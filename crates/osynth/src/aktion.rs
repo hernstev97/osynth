@@ -26,6 +26,9 @@ pub enum Aktion {
     Rueckgaengig,
     Wiederholen,
     EngineNeuStarten,
+    /// Spur duplizieren (OSY-9): Plugins mit ihrem aktuellen Zustand, Einstellungen, auf
+    /// Wunsch mit Clips; `None` = ausgewählte Spur
+    SpurDuplizieren { spur: Option<String>, mit_clips: bool },
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).
