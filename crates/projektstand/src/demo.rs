@@ -140,7 +140,7 @@ pub fn vorfuehren(arbeitsordner: &Path) -> Result<(), Abbruch> {
         .parameter_setzen("Cutoff", 0.40)
         .parameter_setzen("Resonance", 0.20);
     serum.zustand = Some(serum_zustand);
-    synth.clip_hinzufuegen("Hook", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten: hook() }));
+    synth.clip_hinzufuegen("Hook", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten: hook(), ..Default::default() }));
 
     let surge_zustand = s.zustand_ablegen(b"<surge patch='Warm Pad' />")?;
     let pad = p.spur_hinzufuegen("Pad", SpurArt::Midi);

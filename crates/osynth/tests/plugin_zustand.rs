@@ -172,7 +172,7 @@ fn export_rechnet_mit_gesichertem_zustand() {
     let mut s = Sitzung::neu(&tmp.path().join("Export"), "Export").unwrap();
     let id = plugin_einsetzen(&mut s, &info);
     let noten = [57u8, 60, 64].iter().map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 3.5, anschlag: 100, kanal: 0 }).collect();
-    s.projekt.spuren[0].clip_hinzufuegen("Akkord", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten }));
+    s.projekt.spuren[0].clip_hinzufuegen("Akkord", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
 
     let e = engine(&s);
     bis_laeuft(&e, &s.projekt, &id);

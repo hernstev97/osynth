@@ -290,6 +290,7 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
                         "Pad" => noten_pad(laenge),
                         _ => noten_lead(laenge, &mut z),
                     },
+                    ..Default::default()
                 }),
                 SpurArt::Audio => {
                     let quelle = match *name {

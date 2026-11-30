@@ -492,6 +492,10 @@ impl Kern {
     fn quellen(&mut self, g: &mut Graph, n: usize, eingang: &[&[f32]]) {
         self.n_stuecke = 0;
         if !self.spielt {
+            // Stillstand: Pitchbend, Modulation, Pedale aus Clips zurück in Ruhe (OSY-24)
+            for k in g.kanaele[..g.n_spuren].iter_mut() {
+                k.midi.regler.ruhe(&mut k.midi.ev);
+            }
             return;
         }
         let mut off = 0usize;
@@ -554,6 +558,7 @@ impl Kern {
                 if !c.noten.is_empty() || !k.midi.aktiv.is_empty() {
                     k.midi.noten(c, &self.zeit, s0, len, off);
                 }
+                crate::regler::stueck(&mut k.midi, c, &self.zeit, s0, len, off);
             }
         }
         let einzaehlen = self.einzaehlen_bis.map(|e| s0 < e).unwrap_or(false);

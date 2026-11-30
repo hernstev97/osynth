@@ -181,6 +181,8 @@ struct MidiTake {
     noten: Vec<(u8, u8, Note)>,
     /// (Spur-ID, Kanal-Filter, Port-Filter wie `KanalSteuerung::midi_quelle`)
     spuren: Vec<(String, u8, u32)>,
+    /// CC, Pitchbend, Aftertouch (OSY-24)
+    regler: crate::regler::ReglerTake,
 }
 
 /// Port-Filter einer Spur (`KanalSteuerung::midi_quelle`): 0 = alle, q + 1 = Quelle q,
@@ -885,11 +887,11 @@ impl Steuerung {
             let e = if schlag > s { schlag } else { s + 0.25 };
             t.noten.push((k, q, Note { tonhoehe: ton, start: s, laenge: e - s, anschlag: v, kanal: k }));
         }
-        if t.noten.is_empty() {
+        if t.noten.is_empty() && t.regler.leer() {
             return;
         }
         // nicht vor Schlag 0 (der Latenzausgleich kann die ersten Noten knapp davor legen)
-        let position = t.noten.iter().map(|(_, _, n)| n.start).fold(t.start, f64::min).max(0.0);
+        let position = t.noten.iter().map(|(_, _, n)| n.start).chain(t.regler.anfang()).fold(t.start, f64::min).max(0.0);
         for (id, filter, port) in &t.spuren {
             let mut noten: Vec<Note> = t
                 .noten
@@ -902,8 +904,9 @@ impl Steuerung {
                 })
                 .collect();
             noten.sort_by(|a, b| a.start.total_cmp(&b.start));
-            if !noten.is_empty() {
-                self.ereignisse.push(Ereignis::MidiAufgenommen { spur_id: id.clone(), noten, position });
+            let regler = t.regler.spuren(*filter, *port, position);
+            if !noten.is_empty() || !regler.is_empty() {
+                self.ereignisse.push(Ereignis::MidiAufgenommen { spur_id: id.clone(), noten, regler, position });
             }
         }
     }
@@ -911,6 +914,7 @@ impl Steuerung {
     fn midi_ein(&mut self, schlag: f64, d: [u8; 3], q: u8) {
         let loop_ende = self.tw.filter(|t| t.loop_an).map(|t| t.loop_ende);
         let Some(t) = self.midi_take.as_mut() else { return };
+        t.regler.midi_ein(schlag, d, q);
         let k = d[0] & 0x0F;
         let art = d[0] & 0xF0;
         let schliessen = |t: &mut MidiTake, s: f64, v: u8, ende: f64| {
@@ -996,6 +1000,7 @@ impl Steuerung {
                             offen: HashMap::new(),
                             noten: Vec::new(),
                             spuren: self.midi_spuren.clone(),
+                            regler: Default::default(),
                         });
                     }
                 }
@@ -1005,6 +1010,9 @@ impl Steuerung {
                     }
                     if ende {
                         self.midi_take_beenden(schlag);
+                    } else if let Some(t) = self.midi_take.as_mut() {
+                        // Cycle: nächster Durchgang
+                        t.regler.naechster_durchgang();
                     }
                 }
                 VonKern::MidiEin { schlag, daten, quelle } => self.midi_ein(schlag, daten, quelle),

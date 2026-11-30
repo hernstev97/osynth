@@ -11,6 +11,8 @@
 //! * `osynth.test.verzoegerung`: Ausgang = Haupt-Eingang um 64 Samples verzögert, meldet 64 Samples
 //!   Latenz (für den Latenzausgleich über den Sidechain-Weg). Neben-Eingang wird ignoriert.
 //!
+//! Dazu die Test-Instrumente für MIDI-Regler (OSY-24) in [`regler`].
+//!
 //! Bauen: `cargo build -p osynth-testplugin`; das Bundle ist `target/<profil>/libosynth_testplugin.so`
 //! (als `.clap` kopieren oder direkt laden, der Name ist für CLAP egal).
 use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts, PluginAudioPortsImpl};
@@ -18,6 +20,8 @@ use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
 use clack_plugin::entry::prelude::*;
 use clack_plugin::prelude::*;
 use std::ffi::CStr;
+
+pub mod regler;
 
 pub const ID_DURCH: &str = "osynth.test.sidechain-durch";
 pub const ID_DUCKER: &str = "osynth.test.ducker";
@@ -140,12 +144,16 @@ fn beschreibung(id: &str, name: &str) -> PluginDescriptor {
     PluginDescriptor::new(id, name).with_vendor("OSYNTH Test").with_features([c"audio-effect"])
 }
 
+fn instrument(id: &str, name: &str) -> PluginDescriptor {
+    PluginDescriptor::new(id, name).with_vendor("OSYNTH Test").with_features([c"instrument"])
+}
+
 pub struct Eintrag {
     fabrik: PluginFactoryWrapper<Fabrik>,
 }
 
 struct Fabrik {
-    beschreibungen: [PluginDescriptor; 3],
+    beschreibungen: [PluginDescriptor; 9],
 }
 
 impl Entry for Eintrag {
@@ -156,6 +164,12 @@ impl Entry for Eintrag {
                     beschreibung(ID_DURCH, "Sidechain durch"),
                     beschreibung(ID_DUCKER, "Ducker"),
                     beschreibung(ID_VERZOEGERUNG, "Verzögerung 64"),
+                    instrument(regler::ID_REGLER_PB, "Regler-Messer Pitchbend"),
+                    instrument(regler::ID_REGLER_CC, "Regler-Messer CC 1/64"),
+                    instrument(regler::ID_REGLER_CC2, "Regler-Messer CC 11/74"),
+                    instrument(regler::ID_REGLER_SYNTH, "Regler-Synth"),
+                    instrument(regler::ID_AUSDRUCK, "Ausdruck-Messer"),
+                    instrument(regler::ID_AUSDRUCK_NOTEN, "Ausdruck-Messer Noten"),
                 ],
             }),
         })
@@ -181,9 +195,19 @@ impl PluginFactoryImpl for Fabrik {
         Some(match i as u8 {
             DURCH => PluginInstance::new::<TestPlugin<DURCH>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
             DUCKER => PluginInstance::new::<TestPlugin<DUCKER>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
-            _ => PluginInstance::new::<TestPlugin<VERZ>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
+            VERZ => PluginInstance::new::<TestPlugin<VERZ>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
+            3 => regler_instanz::<{ regler::PB }>(host_info, d),
+            4 => regler_instanz::<{ regler::CC }>(host_info, d),
+            5 => regler_instanz::<{ regler::CC2 }>(host_info, d),
+            6 => regler_instanz::<{ regler::SYNTH }>(host_info, d),
+            7 => regler_instanz::<{ regler::AUSDRUCK }>(host_info, d),
+            _ => regler_instanz::<{ regler::AUSDRUCK_NOTEN }>(host_info, d),
         })
     }
+}
+
+fn regler_instanz<'a, const M: u8>(host_info: HostInfo<'a>, d: &'a PluginDescriptor) -> PluginInstance<'a> {
+    PluginInstance::new::<regler::ReglerPlugin<M>>(host_info, d, |_| Ok(()), |_, _| Ok(regler::ReglerHaupt))
 }
 
 clack_export_entry!(Eintrag);

@@ -25,6 +25,9 @@
 //! (T-Menü an der Maus), `marquee` (Marquee-Bereich über drei Spuren), `blende` (Einblende,
 //! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
 //! „Rechte Maustaste“ offen).
+//! MIDI-Regler (OSY-24): `regler-pitchbend` (Punkte und Linien, zwei Punkte gewählt),
+//! `regler-modulation` (mit dem Stift gezeichnet), `regler-sustain` (Pedal an/aus als Blöcke),
+//! `regler-menue` (Auswahl des Bereichs offen, Regler im Clip zuerst).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -346,6 +349,10 @@ fn main() {
                 }
             }
         }
+        "regler-pitchbend" | "regler-modulation" | "regler-sustain" | "regler-menue" => {
+            pianoroll_szene(&mut hh, &klick);
+            regler_szene(&mut hh, &klick, &szene);
+        }
         "startmarker" => {
             // Marker bei Takt 3 setzen, abspielen, nach gut 1 s fotografieren
             hh.step();
@@ -427,7 +434,7 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;
-        b.clip_hinzufuegen("Bass", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+        b.clip_hinzufuegen("Bass", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
     }
     // Wellenformen laden im Hintergrund
     let t = std::time::Instant::now();
@@ -596,6 +603,104 @@ fn pianoroll_szene(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &str
     }
 }
 
+/// Klick mit Pause dahinter (kein Doppelklick mit dem nächsten).
+fn klick_bei(hh: &mut Harness<App>, p: egui::Pos2, mods: Modifiers) {
+    hh.event(Event::ModifiersChanged(mods));
+    hh.event(Event::PointerMoved(p));
+    hh.step();
+    hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: mods });
+    hh.step();
+    hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: mods });
+    hh.step();
+    hh.event(Event::ModifiersChanged(Modifiers::NONE));
+    for _ in 0..14 {
+        hh.step();
+    }
+}
+
+/// Regler-Bereich der Pianoroll (OSY-24) über der Bassfigur aus [`pianoroll_szene`]: Pitchbend
+/// mit dem Zeiger gesetzt, Modulation und Sustain mit dem Stift gezeichnet.
+fn regler_szene(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &str), szene: &str) {
+    use osynth::reglerspur::{Flaeche, MENUE_TIPP};
+    taste(hh, Key::Escape, Modifiers::NONE);
+    let waehlen = |hh: &mut Harness<App>, name: &str| -> Flaeche {
+        klick(hh, MENUE_TIPP);
+        klick(hh, name);
+        for _ in 0..3 {
+            hh.step();
+        }
+        hh.state().pianoroll().reglerflaeche().expect("Regler-Bereich")
+    };
+    let ort = |fl: &Flaeche, zeit: f64, anteil: f32| egui::pos2(fl.x(zeit), fl.rect.max.y - fl.rect.height() * anteil);
+    // Sustain: Pedal über die Figuren, mit dem Stift in der oberen Hälfte gezogen
+    let pedal = |hh: &mut Harness<App>| {
+        let fl = waehlen(hh, "Sustain (CC 64)");
+        klick(hh, "Stift: Noten zeichnen");
+        for (a, e) in [(0.0, 1.75), (2.0, 3.5), (4.0, 5.5), (6.0, 7.75), (8.0, 9.75), (10.0, 11.5), (12.0, 13.5), (14.0, 15.75)] {
+            ziehen(hh, ort(&fl, a, 0.8), ort(&fl, e, 0.8));
+            ziehen(hh, ort(&fl, e, 0.8), ort(&fl, e, 0.15));
+            for _ in 0..14 {
+                hh.step();
+            }
+        }
+        klick(hh, "Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an");
+    };
+    // Pitchbend: einzelne Punkte mit dem Zeiger (Klick setzt), Mitte = 0,5
+    let bend = |hh: &mut Harness<App>| {
+        let fl = waehlen(hh, "Pitchbend");
+        for (t, a) in [(0.0, 0.5), (1.5, 0.5), (1.75, 0.82), (2.5, 0.5), (4.0, 0.5), (5.5, 0.5), (6.0, 0.18), (7.0, 0.18), (8.0, 0.5), (9.5, 0.5), (9.75, 0.9), (11.0, 0.62), (12.0, 0.5), (14.0, 0.5), (15.0, 0.3), (16.0, 0.5)] {
+            klick_bei(hh, ort(&fl, t, a), Modifiers::NONE);
+        }
+        fl
+    };
+    match szene {
+        "regler-sustain" => pedal(hh),
+        "regler-modulation" => {
+            let fl = waehlen(hh, "Modulation (CC 1)");
+            klick(hh, "Stift: Noten zeichnen");
+            // ein Zug: langsam auf, Welle, ab
+            let weg: Vec<egui::Pos2> = (0..=160)
+                .map(|i| {
+                    let t = i as f64 * 0.1;
+                    let a = 0.5 - 0.42 * (t * std::f64::consts::PI / 8.0).cos() + 0.06 * (t * 2.4).sin();
+                    ort(&fl, t.min(15.98), a.clamp(0.02, 0.98) as f32)
+                })
+                .collect();
+            hh.event(Event::PointerMoved(weg[0]));
+            hh.step();
+            maus(hh, weg[0], true);
+            for p in &weg[1..] {
+                hh.event(Event::PointerMoved(*p));
+                hh.step();
+            }
+            maus(hh, *weg.last().unwrap(), false);
+            for _ in 0..14 {
+                hh.step();
+            }
+            klick(hh, "Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an");
+            taste(hh, Key::Escape, Modifiers::NONE);
+        }
+        "regler-menue" => {
+            pedal(hh);
+            bend(hh);
+            taste(hh, Key::Escape, Modifiers::NONE);
+            klick(hh, MENUE_TIPP);
+        }
+        _ => {
+            let fl = bend(hh);
+            // zwei Punkte wählen (Klick, Umschalt-Klick)
+            klick_bei(hh, ort(&fl, 9.75, 0.9), Modifiers::NONE);
+            klick_bei(hh, ort(&fl, 11.0, 0.62), Modifiers::SHIFT);
+        }
+    }
+    if szene != "regler-menue" {
+        hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+    }
+    for _ in 0..4 {
+        hh.step();
+    }
+}
+
 fn serum() -> osynth::aktion::Ziehgut {
     osynth::aktion::Ziehgut::Plugin(osynth_plugin_host::PluginInfo {
         name: "Serum 2".into(),
@@ -697,7 +802,7 @@ fn clips_szene(hh: &mut Harness<App>) {
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;
-        b.clip_hinzufuegen("Bass", 4.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+        b.clip_hinzufuegen("Bass", 4.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
     }
     for _ in 0..5 {
         hh.step();
