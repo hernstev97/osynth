@@ -967,7 +967,7 @@ impl App {
                 let audio = self.roll.clip.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
                 if audio {
                     let id = self.roll.clip.clone().unwrap();
-                    self.audio.kopfleiste(ui, info_r, projekt, &id);
+                    self.audio.kopfleiste(ui, info_r, projekt, &id, &self.auswahl.clips);
                 } else {
                     self.roll.kopfleiste(ui, info_r, projekt);
                 }
