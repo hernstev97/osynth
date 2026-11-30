@@ -53,6 +53,25 @@ fn main() {
             }
         }
         "geraete" => klick(&mut hh, "Geräte"),
+        "startmarker" => {
+            // Marker bei Takt 3 setzen, abspielen, nach gut 1 s fotografieren
+            hh.step();
+            let p = egui::pos2(hh.state().arrangement().x_von(8.0), hh.state().arrangement().lineal_y());
+            hh.event(Event::PointerMoved(p));
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            hh.event(Event::PointerMoved(egui::pos2(5.0, 600.0)));
+            for gedrueckt in [true, false] {
+                hh.event(Event::Key { key: Key::Space, physical_key: None, pressed: gedrueckt, repeat: false, modifiers: Modifiers::NONE });
+                hh.step();
+            }
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_millis(1800) {
+                hh.step();
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
             hh.step();

@@ -138,6 +138,9 @@ pub struct ArrDaten<'a> {
     /// Laufende Aufnahme: (Anfang, aktuelle Position) in Schlägen. Auf allen Spuren mit R
     /// wächst ein roter Clip mit (Logic).
     pub aufnahme: Option<(f64, f64)>,
+    /// Startmarker in Schlägen: Hier beginnt jedes Play, hierhin kehrt Stop zurück
+    /// (Stevens Entscheidung 30.11.). Gesetzt per Klick ins Lineal.
+    pub startmarker: f64,
 }
 
 /// Farben eines Clips wie in F (Kopf, Körper, Inhalt).
@@ -167,6 +170,11 @@ impl Arrangement {
                 vec2(self.spuren_rect.width(), self.zeilen.h(i)),
             )
         })
+    }
+
+    /// Bildschirm-y der Mitte des Lineals (Taktzahlen) im letzten Bild.
+    pub fn lineal_y(&self) -> f32 {
+        self.spuren_rect.min.y - theme::LINEAL_H / 2.0
     }
 
     /// Bildschirm-x eines Schlags im letzten Bild.
@@ -202,6 +210,7 @@ impl Arrangement {
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl);
+        self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
 
         // Trennlinien und Rand
@@ -1111,6 +1120,21 @@ impl Arrangement {
             pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
             pa.text(zr.center(), Align2::CENTER_CENTER, "Neue Audiospur", theme::schrift_medium(12.0), theme::AMBER);
         }
+    }
+
+    /// Startmarker: kleines graues Dreieck unten im Lineal und eine feine graue Linie durch die
+    /// Spuren. Der Playhead (weiß, kräftig) liegt darüber.
+    fn startmarker_zeichnen(&self, pa: &Painter, lineal: Rect, spuren: Rect, position: f64) {
+        let x = lineal.min.x + self.achse.x(position);
+        if x < lineal.min.x - 6.0 || x > lineal.max.x + 6.0 {
+            return;
+        }
+        let pa = pa.with_clip_rect(lineal.union(spuren));
+        malen::vstrich(&pa, x, lineal.max.y, spuren.max.y, theme::T_3);
+        let ppp = pa.pixels_per_point();
+        let mitte = malen::px(x, ppp) + 0.5 / ppp * ppp.floor().max(1.0);
+        let unten = lineal.max.y - 1.0;
+        malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.0, unten - 7.0), pos2(mitte + 5.0, unten - 7.0), pos2(mitte, unten)], theme::T_2);
     }
 
     fn playhead(&mut self, pa: &Painter, lineal: Rect, spuren: Rect, position: f64, spielt: bool) {

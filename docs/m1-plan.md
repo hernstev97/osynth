@@ -122,3 +122,5 @@ Zu Punkten, die Version F nicht zeigt:
 22. Paket D, Import (Vorschlag gilt): Gibt es einen Tempo-Vorschlag, folgt der Clip dem Projekttempo mit dem vorgeschlagenen Modus; ändern im Reiter „Editor“. Das Projekttempo selbst ändert sich nur nach Nachfrage (Punkt 16).
 
 **Ab 27.11. spät: Steven schläft.** Bis er wieder da ist, entscheidet der Hauptagent Bedienfragen nach Logic-Vorbild und sammelt sie unter „Offene Fragen an Steven“ in `docs/m1-zwischenstand.md`.
+
+23. **Startmarker (30.11.):** OSYNTH unterscheidet Playhead (weiß, zeigt, wo gerade gespielt wird) und Startmarker (graues Dreieck unten im Lineal mit feiner grauer Linie). Klick ins Lineal setzt den Startmarker; während der Wiedergabe springt sie mit. Play und Aufnahme beginnen immer am Startmarker, Stop führt den Playhead dorthin zurück (Logic „Zur letzten Startposition“). Stop im Stillstand setzt den Startmarker an den Anfang bzw. den Cycle-Anfang (Logic: zweimal Stop). Auch Takt vor/zurück, das Positionsfeld und Eingabe setzen den Startmarker. Er wird nicht im Projekt gespeichert.

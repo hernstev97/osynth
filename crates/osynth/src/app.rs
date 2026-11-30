@@ -102,6 +102,9 @@ pub struct App {
     /// Projekt ließ sich nicht öffnen (z. B. gesperrt): Ordner, Grund
     oeffnen_fehler: Option<(PathBuf, String)>,
     autosicherung_fehler: bool,
+    /// Startmarker in Schlägen: Hier beginnt Play, hierhin kehrt Stop zurück (nicht im Projekt
+    /// gespeichert, wie Logics Playhead-Position)
+    startmarker: f64,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -315,6 +318,7 @@ impl App {
             aufnahme_lauf: Vec::new(),
             oeffnen_fehler,
             autosicherung_fehler: false,
+            startmarker: 0.0,
         };
         let mut app = app;
         app.engine_einstellen();
@@ -328,6 +332,9 @@ impl App {
             let pos = crate::raster::aus_takt_position(crate::raster::TaktPosition { takt: 17, schlag: 3, teil: 2, tick: 120 }, app.sitzung.projekt.taktart);
             e.projekt(&app.sitzung.projekt);
             e.befehl(Befehl::Springen(pos));
+        }
+        if demo {
+            app.startmarker = crate::raster::aus_takt_position(crate::raster::TaktPosition { takt: 17, schlag: 3, teil: 2, tick: 120 }, app.sitzung.projekt.taktart);
         }
         app
     }
@@ -383,6 +390,47 @@ impl App {
         if let Some(e) = &self.engine {
             e.befehl(b);
         }
+    }
+
+    /// Transport mit Startmarker (Stevens Entscheidung 30.11.):
+    /// * Jeder Sprung, den der Nutzer auslöst (Klick ins Lineal, Takt vor/zurück, Positionsfeld,
+    ///   Eingabe), setzt den Startmarker; während der Wiedergabe springt sie mit.
+    /// * Play und Aufnahme beginnen immer am Startmarker.
+    /// * Stop führt den Playhead zum Startmarker zurück (Logic „Zur letzten Startposition“).
+    ///   Stop im Stillstand setzt den Startmarker an den Anfang bzw. den Cycle-Anfang (Logic:
+    ///   zweimal Stop).
+    fn transport(&mut self, b: Befehl) {
+        match b {
+            Befehl::Springen(s) => {
+                self.startmarker = s.max(0.0);
+                self.befehl(Befehl::Springen(self.startmarker));
+            }
+            Befehl::Abspielen | Befehl::Aufnahme => {
+                if !self.status.spielt {
+                    self.befehl(Befehl::Springen(self.startmarker));
+                }
+                self.befehl(b);
+            }
+            Befehl::Stop => {
+                let lief = self.status.spielt || self.status.nimmt_auf;
+                self.befehl(Befehl::Stop);
+                if !lief {
+                    let l = self.sitzung.projekt.loop_bereich;
+                    self.startmarker = if l.an { l.start } else { 0.0 };
+                }
+                self.befehl(Befehl::Springen(self.startmarker));
+                // sofort anzeigen, nicht erst mit dem nächsten Status der Engine
+                self.status.spielt = false;
+                self.status.nimmt_auf = false;
+                self.status.position = self.startmarker;
+            }
+            andere => self.befehl(andere),
+        }
+    }
+
+    /// Startmarker in Schlägen (für Tests und Vorführung).
+    pub fn startmarker(&self) -> f64 {
+        self.startmarker
     }
 
     // -------------------------------------------------------------------------------------
@@ -520,6 +568,8 @@ impl App {
             }
         }
         self.befehl(Befehl::Stop);
+        self.befehl(Befehl::Springen(0.0));
+        self.startmarker = 0.0;
         self.sitzung = neu;
         self.verlauf.zuruecksetzen(&self.sitzung.projekt);
         self.auswahl = Auswahl::default();
@@ -700,7 +750,7 @@ impl App {
 
     fn aktion(&mut self, a: Aktion, ctx: &egui::Context) {
         match a {
-            Aktion::Engine(b) => self.befehl(b),
+            Aktion::Engine(b) => self.transport(b),
             Aktion::Sichern(name) => self.sichern_anstossen(name),
             Aktion::VersionWiederherstellen(n) => {
                 if self.sitzung.ungespeichert()
@@ -1196,6 +1246,7 @@ impl App {
                     sample_pfad: &pfad2,
                     extern_ziehen: self.dnd_pos,
                     aufnahme: self.aufnahme_start.map(|a| (a, self.status.position)),
+                    startmarker: self.startmarker,
                 },
             );
             self.sitzung.projekt = projekt;

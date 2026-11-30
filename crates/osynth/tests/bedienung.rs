@@ -75,6 +75,7 @@ fn harness(rolle: bool) -> (Harness<'static, Bild>, String) {
                         sample_pfad: &pfad,
                         extern_ziehen: None,
                         aufnahme: None,
+                        startmarker: 0.0,
                     },
                 );
             }
