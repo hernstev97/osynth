@@ -153,9 +153,9 @@ fn aufnahme_audio_und_midi() {
         let e2: Vec<f32> = (0..128).map(|i| ((b * 128 + i) as f32 * 0.001).sin() * 0.5).collect();
         eingang2.extend_from_slice(&e2);
         let midi: Vec<MidiEin> = match b {
-            10 => vec![MidiEin { offset: 0, daten: [0x90, 60, 100] }],
+            10 => vec![MidiEin::neu(0, [0x90, 60, 100])],
             // Note-Off 12000 Samples (½ Schlag) später
-            103 => vec![MidiEin { offset: 96, daten: [0x80, 60, 0] }],
+            103 => vec![MidiEin::neu(96, [0x80, 60, 0])],
             _ => vec![],
         };
         ps.block_mit(&[&e1, &e2], &midi, &mut l, &mut r);
@@ -264,8 +264,8 @@ fn loopback(meldung: (u32, u32), wirklich: usize, korrektur: i64) -> (i64, Vec<(
         let ein: Vec<f32> = (0..128).map(|_| weg.pop_front().unwrap()).collect();
         // Taste bei Sample 30000 (Block 234, Offset 48), losgelassen 6000 Samples später
         let midi: Vec<MidiEin> = match b {
-            234 => vec![MidiEin { offset: 48, daten: [0x90, 64, 100] }],
-            281 => vec![MidiEin { offset: 32, daten: [0x80, 64, 0] }],
+            234 => vec![MidiEin::neu(48, [0x90, 64, 100])],
+            281 => vec![MidiEin::neu(32, [0x80, 64, 0])],
             _ => vec![],
         };
         ps.block_mit(&[&ein, &still], &midi, &mut l, &mut rr);

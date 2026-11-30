@@ -56,6 +56,12 @@ pub struct Pruefstand {
 }
 
 impl Pruefstand {
+    /// MIDI-Quellen wie nach dem Verkabeln mit JACK: Index = `MidiEin::quelle`, Wert = Name
+    /// des Geräte-Ports. Spuren mit `Eingang::Midi { port, .. }` filtern danach.
+    pub fn midi_quellen_setzen(&mut self, quellen: Vec<Option<String>>) {
+        self.st.midi_quellen_setzen(quellen);
+    }
+
     pub fn neu(abtastrate: u32, samples: Box<dyn SampleQuelle>) -> Pruefstand {
         Pruefstand::mit(abtastrate, samples, PruefOptionen::default())
     }

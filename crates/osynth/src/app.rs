@@ -107,6 +107,22 @@ pub struct App {
     startmarker: f64,
     /// Spur duplizieren wartet auf die aktuellen Plugin-Zustände (OSY-9)
     duplizieren_wartet: Option<crate::spuren::DuplizierenWartet>,
+    /// Beenden läuft (OSY-18): seit wann, noch offene Plugin-IDs
+    beenden: Option<(Instant, Vec<String>)>,
+    /// Gesichert, das Fenster darf zu
+    beenden_frei: bool,
+    /// Sichern beim Beenden schlug fehl: das nächste Schließen beendet ohne Sichern
+    beenden_fehlgeschlagen: bool,
+    /// Programmeinstellungen (OSY-16, `einstellungen.rs`)
+    einst: crate::einstellungen::Einstellungen,
+    /// Datei der Einstellungen; `None` = nur im Speicher (Demo, Vorführung, Tests ohne
+    /// `OSYNTH_EINSTELLUNGEN`)
+    einst_datei: Option<PathBuf>,
+    /// geändert, noch nicht geschrieben (seit wann)
+    einst_offen: Option<Instant>,
+    /// Kopfhörer und Puffer aus den Einstellungen schon an Oberfläche und Engine gegeben
+    einst_angewandt: bool,
+    einst_dialog: crate::einstellungen_dialog::Dialog,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -187,6 +203,7 @@ impl App {
     /// Wie [`App::neu`], ohne eframe: `display` nur für Drag & Drop unter Wayland.
     pub fn aufbauen(ctx: &egui::Context, display: Option<raw_window_handle::RawDisplayHandle>, start: Start) -> App {
         theme::einrichten(ctx);
+        crate::beenden::kontext_setzen(ctx);
         let zuletzt = crate::sitzung::zuletzt();
         let mut meldungen = Vec::new();
         let mut demo = false;
@@ -245,13 +262,25 @@ impl App {
                 }
             }
         };
+        // Programmeinstellungen (OSY-16): Demo, Vorführung und Tests schreiben sie nie nach
+        // ~/.config, nur wenn OSYNTH_EINSTELLUNGEN einen Pfad vorgibt
+        let einst_datei = (start_art == 0 || crate::einstellungen::pfad_vorgegeben()).then(crate::einstellungen::pfad);
+        let (einst, einst_fehler) = match &einst_datei {
+            Some(p) => crate::einstellungen::laden(p),
+            None => (crate::einstellungen::Einstellungen::default(), None),
+        };
+        if let Some(f) = einst_fehler {
+            meldungen.push(Meldung { text: f, fehler: true, seit: Instant::now() });
+        }
+        crate::kuerzel::anwenden(&einst.kuerzel);
+        let basis = Konfig { kopfhoerer: einst.kopfhoerer, kopfhoerer_deckel_db: einst.kopfhoerer().deckel_db, verkabelung: einst.verkabelung(), ..Konfig::default() };
         // Demo: Ohren schützen – nicht verbinden, leise
         let konfig = if demo {
-            Konfig { verbinden: false, ausgang_db: -30.0, ..Konfig::default() }
+            Konfig { verbinden: false, ausgang_db: -30.0, ..basis }
         } else if mitschnitt.is_some() {
-            Konfig { verbinden: false, mitschnitt: mitschnitt.clone(), ..Konfig::default() }
+            Konfig { verbinden: false, mitschnitt: mitschnitt.clone(), ..basis }
         } else {
-            Konfig::default()
+            basis
         };
         // Demo und Vorschauen nie hörbar: ohne Audio-Gerät. Sonst JACK; geht das nicht,
         // läuft das Programm ohne Ton weiter (und meldet es).
@@ -327,6 +356,14 @@ impl App {
             autosicherung_fehler: false,
             startmarker: 0.0,
             duplizieren_wartet: None,
+            beenden: None,
+            beenden_frei: false,
+            beenden_fehlgeschlagen: false,
+            einst,
+            einst_datei,
+            einst_offen: None,
+            einst_angewandt: false,
+            einst_dialog: Default::default(),
         };
         let mut app = app;
         app.engine_einstellen();
@@ -492,6 +529,9 @@ impl App {
                     if let Some(w) = &mut self.duplizieren_wartet {
                         w.zustand_da(&plugin_id);
                     }
+                    if let Some((_, offen)) = &mut self.beenden {
+                        offen.retain(|id| id != &plugin_id);
+                    }
                 }
                 Ereignis::PluginFensterGeschlossen { .. } => {}
                 Ereignis::SchutzAusgeloest { grund } => {
@@ -649,6 +689,161 @@ impl App {
         if fertig && let Some((name, _, _)) = self.sichern_wartet.take() {
             self.sichern_jetzt(name);
         }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Beenden (OSY-18, siehe `beenden.rs`)
+    // -------------------------------------------------------------------------------------
+
+    /// Beenden anstoßen: Plugin-Zustände holen (höchstens [`crate::beenden::PLUGIN_FRIST`]),
+    /// danach sichern und das Fenster schließen ([`App::beenden_schritt`]).
+    fn beenden_anstossen(&mut self) {
+        if self.beenden.is_some() || self.beenden_frei {
+            return;
+        }
+        let laufend: Vec<String> = if self.demo || self.engine.is_none() {
+            Vec::new()
+        } else {
+            self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+        };
+        if !laufend.is_empty() {
+            self.befehl(Befehl::PluginZustaendeHolen);
+        }
+        self.beenden = Some((Instant::now(), laufend));
+    }
+
+    /// Jedes Bild (auch ohne Zeichnen aus `eframe::App::logic`): Close-Request, Strg+Q und
+    /// Signale annehmen, auf Plugin-Zustände warten, sichern, schließen.
+    fn beenden_schritt(&mut self, ctx: &egui::Context) {
+        if self.beenden_frei {
+            return;
+        }
+        let fenster_zu = ctx.input(|i| i.viewport().close_requested());
+        let signal = crate::beenden::abholen();
+        if fenster_zu || signal {
+            if self.beenden_fehlgeschlagen {
+                // zweiter Versuch nach einem Fehler: beenden, Autosicherung bleibt
+                self.beenden_frei = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if fenster_zu {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            self.beenden_anstossen();
+        }
+        let Some((seit, offen)) = &self.beenden else { return };
+        if !offen.is_empty() && seit.elapsed() < crate::beenden::PLUGIN_FRIST {
+            // Plugin-Zustände abholen (auch wenn das Fenster gerade nicht gezeichnet wird)
+            self.ereignisse();
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return;
+        }
+        self.beenden = None;
+        match self.beim_beenden_sichern() {
+            Ok(_) => {
+                self.beenden_frei = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.beenden_fehlgeschlagen = true;
+                // wenigstens den Arbeitsstand schreiben, dann bleibt er wiederherstellbar
+                let _ = self.sitzung.autosichern();
+                self.melden(format!("Nicht beendet, Sichern fehlgeschlagen: {e}. Noch einmal schließen beendet trotzdem; der letzte automatische Stand bleibt wiederherstellbar."), true);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Ungesicherte Änderungen als Version „Automatisch beim Beenden“ anlegen (ohne Dialog).
+    fn beim_beenden_sichern(&mut self) -> Result<Option<u32>, String> {
+        if self.demo {
+            return Ok(None);
+        }
+        self.einstellungen_schreiben(true);
+        self.sitzung.beim_beenden(crate::beenden::VERSION_NAME)
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Programmeinstellungen (OSY-16, `einstellungen.rs`, `einstellungen_dialog.rs`)
+    // -------------------------------------------------------------------------------------
+
+    /// Jedes Bild: beim ersten Mal Kopfhörer und Puffer aus den Einstellungen anwenden; danach
+    /// Änderungen am Kopfhörer-Modus im Mixer übernehmen und geänderte Einstellungen schreiben.
+    fn einstellungen_abgleichen(&mut self, ctx: &egui::Context) {
+        let Some(e) = &self.engine else { return };
+        if !self.einst_angewandt {
+            self.einst_angewandt = true;
+            crate::lautheit::kopfhoerer_setzen(ctx, e, self.einst.kopfhoerer());
+            if let Some(n) = self.einst.audio.puffer
+                && self.engine_fehler.is_none()
+                && !self.demo
+                && let Err(f) = e.puffer_setzen(n)
+            {
+                self.melden(f, true);
+            }
+        }
+        let k = crate::lautheit::kopfhoerer(ctx);
+        if k != self.einst.kopfhoerer() {
+            self.einst.kopfhoerer_setzen(k);
+            self.einst_offen.get_or_insert_with(Instant::now);
+        }
+        let haelt = ctx.input(|i| i.pointer.any_down());
+        if !haelt {
+            self.einstellungen_schreiben(false);
+        }
+    }
+
+    /// Geänderte Einstellungen schreiben (gesammelt: frühestens 0,3 s nach der Änderung).
+    fn einstellungen_schreiben(&mut self, sofort: bool) {
+        let Some(seit) = self.einst_offen else { return };
+        if !sofort && seit.elapsed() < Duration::from_millis(300) {
+            return;
+        }
+        self.einst_offen = None;
+        if let Some(p) = &self.einst_datei
+            && let Err(e) = crate::einstellungen::speichern(p, &self.einst)
+        {
+            self.melden(e, true);
+        }
+    }
+
+    /// Für Tests: die Programmeinstellungen.
+    pub fn einstellungen(&self) -> &crate::einstellungen::Einstellungen {
+        &self.einst
+    }
+
+    /// Für Tests und Bilder: Ist der Einstellungen-Dialog offen, auf welchem Reiter?
+    pub fn einstellungen_dialog(&self) -> Option<crate::einstellungen_dialog::Reiter> {
+        self.einst_dialog.offen.then_some(self.einst_dialog.reiter)
+    }
+
+    fn einstellungen_dialog_zeigen(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
+        if !self.einst_dialog.offen {
+            return;
+        }
+        let geraete = match &self.engine {
+            Some(e) => crate::eingangswahl::geraete(ctx, e),
+            None => Default::default(),
+        };
+        let d = crate::einstellungen_dialog::Daten {
+            einst: &mut self.einst,
+            engine: self.engine.as_ref(),
+            status: &self.status,
+            geraete: &geraete,
+            datei: self.einst_datei.as_deref(),
+            aktionen,
+        };
+        if self.einst_dialog.zeichnen(ctx, d) {
+            self.einst_offen.get_or_insert_with(Instant::now);
+            // neue Verkabelung sofort in den Auswahlfeldern zeigen
+            crate::eingangswahl::auffrischen(ctx);
+        }
+    }
+
+    /// Für Tests: Das Beenden ist durch, das Fenster darf zu.
+    pub fn darf_schliessen(&self) -> bool {
+        self.beenden_frei
     }
 
     fn sichern_jetzt(&mut self, name: Option<String>) {
@@ -874,6 +1069,7 @@ impl App {
             }
             Aktion::EngineNeuStarten => self.engine_starten(),
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
+            Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
         }
     }
 
@@ -899,7 +1095,7 @@ impl App {
 
     fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
         // offener Dialog: keine Kürzel (Leertaste soll dort nicht abspielen)
-        if self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
+        if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
         for t in tasten::abholen(ctx) {
@@ -920,6 +1116,8 @@ impl App {
                 Taste::AudioImportieren => aktionen.push(Aktion::AudioImportieren { spur: None, position: st.position }),
                 Taste::Oeffnen => aktionen.push(Aktion::ProjektOeffnen),
                 Taste::Neu => aktionen.push(Aktion::NeuesProjekt),
+                Taste::Beenden => self.beenden_anstossen(),
+                Taste::Einstellungen => aktionen.push(Aktion::Einstellungen(None)),
                 Taste::Mixer | Taste::Pianoroll => {
                     let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
                     // wie Logic: X bzw. P blendet ein und aus
@@ -1206,9 +1404,23 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // läuft auch, wenn das Fenster verdeckt ist und nicht gezeichnet wird
+        self.beenden_schritt(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let cpu = frame.info().cpu_usage;
         self.zeichnen(ui, cpu);
+    }
+
+    /// Letztes Netz: schließt eframe das Fenster auf einem anderen Weg, wird hier noch
+    /// gesichert (ohne Plugin-Zustände abzuwarten).
+    fn on_exit(&mut self) {
+        if let Err(e) = self.beim_beenden_sichern() {
+            eprintln!("osynth: Sichern beim Beenden fehlgeschlagen: {e}");
+            let _ = self.sitzung.autosichern();
+        }
     }
 }
 
@@ -1219,6 +1431,7 @@ impl App {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         let mut aktionen = Vec::new();
+        self.beenden_schritt(&ctx);
 
         // Eingänge
         self.dialoge();
@@ -1329,6 +1542,7 @@ impl App {
         self.tempo_frage_zeigen(&ctx);
         self.wiederherstellen_frage(&ctx);
         self.oeffnen_fehler_zeigen(&ctx);
+        self.einstellungen_dialog_zeigen(&ctx, &mut aktionen);
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar
@@ -1341,6 +1555,7 @@ impl App {
 
         self.sichern_pruefen();
         self.duplizieren_pruefen();
+        self.einstellungen_abgleichen(&ctx);
         if !self.demo {
             match self.sitzung.autosichern_wenn_faellig() {
                 Ok(_) => self.autosicherung_fehler = false,

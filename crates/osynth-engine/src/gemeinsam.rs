@@ -15,7 +15,10 @@ pub(crate) const MAX_VORHOEREN: usize = 64;
 /// Höchstens so viele Teilstücke (Loop-Sprünge) pro Block
 pub(crate) const MAX_STUECKE: usize = 32;
 /// Höchstens so viele Audio-Eingänge
-pub(crate) const MAX_EINGAENGE: usize = 8;
+pub(crate) const MAX_EINGAENGE: usize = 16;
+/// So viele MIDI-Quellen (Geräte-Ports) kann OSYNTH getrennt annehmen (JACK-Ports
+/// `midi_in_1` …). Jede Quelle bekommt einen eigenen Port, damit Spuren nach Port filtern.
+pub(crate) const MIDI_QUELLEN: usize = 8;
 /// Höchstens so viele MIDI-Ereignisse vom Eingang pro Block
 pub(crate) const MAX_MIDI_EIN: usize = 512;
 
@@ -83,6 +86,9 @@ pub(crate) struct KanalSteuerung {
     pub scharf: AtomicBool,
     /// MIDI-Kanal-Filter für live gespielte Noten: 0 = alle, 1…16
     pub midi_kanal: AtomicU32,
+    /// MIDI-Port-Filter: 0 = alle Quellen, q + 1 = nur Quelle q, `u32::MAX` = keine
+    /// (gewählter Port ist nicht da)
+    pub midi_quelle: AtomicU32,
     /// ausgewählte Spur: bekommt das Live-MIDI vom Keyboard
     pub ausgewaehlt: AtomicBool,
     /// Eingang mithören (Audiospur, „I“)
@@ -104,6 +110,7 @@ impl KanalSteuerung {
             mono: AtomicBool::new(false),
             scharf: AtomicBool::new(false),
             midi_kanal: AtomicU32::new(0),
+            midi_quelle: AtomicU32::new(0),
             ausgewaehlt: AtomicBool::new(false),
             mithoeren: AtomicBool::new(false),
             ein_erster: AtomicU32::new(0),
@@ -296,7 +303,7 @@ pub(crate) enum VonKern {
     /// `ende` = Aufnahme vorbei (sonst nur Ende eines Durchgangs, z. B. Loop-Sprung)
     AufnahmeStop { schlag: f64, frame: u64, ende: bool },
     /// live gespielt während der Aufnahme
-    MidiEin { schlag: f64, daten: [u8; 3] },
+    MidiEin { schlag: f64, daten: [u8; 3], quelle: u8 },
 }
 
 /// Ein MIDI-Ereignis vom Eingang (z. B. JACK).
@@ -305,6 +312,20 @@ pub struct MidiEin {
     /// Sample im Block
     pub offset: u32,
     pub daten: [u8; 3],
+    /// Von welcher MIDI-Quelle (Index des JACK-Ports `midi_in_<q+1>`), 0 ohne Gerät
+    pub quelle: u8,
+}
+
+impl MidiEin {
+    pub fn neu(offset: u32, daten: [u8; 3]) -> MidiEin {
+        MidiEin { offset, daten, quelle: 0 }
+    }
+}
+
+/// Port-Filter einer Spur prüfen (`KanalSteuerung::midi_quelle`).
+#[inline]
+pub(crate) fn quelle_passt(filter: u32, quelle: u8) -> bool {
+    filter == 0 || filter == quelle as u32 + 1
 }
 
 /// `Vec::push` nur, wenn Platz ist (reserviert nie).

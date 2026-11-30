@@ -45,3 +45,9 @@ pub mod spuren;
 pub mod bibliothek;
 #[doc(hidden)]
 pub mod testaudio;
+// Paket E (Arbeitsfluss)
+pub mod beenden;
+pub mod eingangswahl;
+pub mod einstellungen;
+pub mod einstellungen_dialog;
+pub mod kuerzel;

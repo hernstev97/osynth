@@ -630,7 +630,8 @@ impl Kern {
             let off = (e.offset as usize).min(n.saturating_sub(1)) as u32;
             if let Some(k) = wahl.map(|j| &mut g.kanaele[j]) {
                 let f = k.steuer.midi_kanal.load(Ordering::Relaxed);
-                if (f == 0 || f == kanal + 1) && schieben(&mut k.midi.ev, midi_ev(off, st, e.daten[1], e.daten[2])) {
+                let q = k.steuer.midi_quelle.load(Ordering::Relaxed);
+                if (f == 0 || f == kanal + 1) && crate::gemeinsam::quelle_passt(q, e.quelle) && schieben(&mut k.midi.ev, midi_ev(off, st, e.daten[1], e.daten[2])) {
                     let c = kanal as usize;
                     let t = e.daten[1] & 0x7F;
                     match st & 0xF0 {
@@ -654,7 +655,7 @@ impl Kern {
                         let s = s0 + (off - o) as i64;
                         if s >= self.aufnahme_ab {
                             let schlag = self.zeit.schlag(s - self.latenz as i64 - self.aufnahme_versatz.1);
-                            melden(&mut self.aus, VonKern::MidiEin { schlag, daten: e.daten });
+                            melden(&mut self.aus, VonKern::MidiEin { schlag, daten: e.daten, quelle: e.quelle });
                         }
                         break;
                     }

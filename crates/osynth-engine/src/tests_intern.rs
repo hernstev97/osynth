@@ -323,8 +323,8 @@ fn live_midi_auf_ausgewaehlter_spur() {
         let g = kern.graph_mut().unwrap();
         [0, 1].map(|i| g.kanaele[i].midi.ev.iter().map(|e| (e.status, e.d1)).collect())
     };
-    let an = crate::MidiEin { offset: 5, daten: [0x90, 60, 100] };
-    let aus = crate::MidiEin { offset: 5, daten: [0x80, 60, 0] };
+    let an = crate::MidiEin::neu(5, [0x90, 60, 100]);
+    let aus = crate::MidiEin::neu(5, [0x80, 60, 0]);
     // nichts ausgewählt: keine Spur spielt (auch nicht die mit R)
     assert_eq!(lauf(&mut kern, &[an]), [vec![], vec![]]);
     lauf(&mut kern, &[aus]);
@@ -420,4 +420,88 @@ fn kopfhoerer_modus() {
     kern.prozess(4096, &[], &[], &mut l, &mut r);
     assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(6.5) as f32).abs() < 1e-5, "{}", l[4095]);
     assert_eq!(st.status().schutz_grenze_db, 6.0);
+}
+
+/// OSY-17: Eine MIDI-Spur mit gewähltem Port hört nur diese Quelle; Standard hört alle;
+/// ein Port, der nicht verbunden ist, liefert nichts.
+#[test]
+fn live_midi_nach_port() {
+    let mut p = Projekt::neu("Ports", 120.0);
+    let a = p.spur_hinzufuegen("A", SpurArt::Midi).id.clone();
+    let (mut st, mut kern) = aufbauen(&p, false);
+    st.midi_quellen_setzen(vec![Some("Midi-Bridge:KeyStep (capture)".into()), Some("BLE MIDI 1:out".into())]);
+    st.befehl(Befehl::SpurAusgewaehlt { spur_id: Some(a.clone()) });
+    st.pflegen();
+    let mut l = vec![0f32; 64];
+    let mut r = vec![0f32; 64];
+    let mut lauf = |kern: &mut Kern, midi: &[crate::MidiEin]| -> Vec<(u8, u8)> {
+        kern.prozess(64, &[], midi, &mut l, &mut r);
+        kern.graph_mut().unwrap().kanaele[0].midi.ev.iter().map(|e| (e.status, e.d1)).collect()
+    };
+    let von = |q: u8, t: u8, an: bool| crate::MidiEin { offset: 3, daten: [if an { 0x90 } else { 0x80 }, t, 100], quelle: q };
+    // Standard: beide Quellen
+    assert_eq!(lauf(&mut kern, &[von(0, 60, true), von(1, 62, true)]), vec![(0x90, 60), (0x90, 62)]);
+    lauf(&mut kern, &[von(0, 60, false), von(1, 62, false)]);
+    // nur BLE MIDI
+    p.spur_mut(&a).unwrap().eingang = Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None };
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    assert_eq!(lauf(&mut kern, &[von(0, 60, true), von(1, 62, true)]), vec![(0x90, 62)]);
+    lauf(&mut kern, &[von(1, 62, false)]);
+    // Gerät abgezogen (Port nicht mehr in den Quellen): nichts, statt auf alle zurückzufallen
+    st.midi_quellen_setzen(vec![Some("Midi-Bridge:KeyStep (capture)".into()), None]);
+    assert_eq!(lauf(&mut kern, &[von(0, 60, true), von(1, 62, true)]), vec![]);
+    // wieder da, auf einem anderen Platz: folgt dem Namen
+    st.midi_quellen_setzen(vec![Some("BLE MIDI 1:out".into()), Some("Midi-Bridge:KeyStep (capture)".into())]);
+    assert_eq!(lauf(&mut kern, &[von(0, 64, true), von(1, 65, true)]), vec![(0x90, 64)]);
+}
+
+#[test]
+fn ports_lesbar_und_geordnet() {
+    use crate::treiber::{eingang_ordnung, midi_plaetze, port_lesbar};
+    let p = port_lesbar("Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_AUX0");
+    assert_eq!((p.geraet.as_str(), p.kanal.as_str()), ("Komplete Audio 6 MK2 Analog Stereo Input 1/2", "AUX0"));
+    let m = port_lesbar("Midi-Bridge:Komplete Audio 6 MK2: MIDI 1 (capture)");
+    assert_eq!((m.geraet.as_str(), m.kanal.as_str()), ("Komplete Audio 6 MK2", "MIDI 1"));
+    let m = port_lesbar("Midi-Bridge:Midi Through: Port-0 (capture)");
+    assert_eq!((m.geraet.as_str(), m.kanal.as_str()), ("Midi Through", "Port-0"));
+    assert_eq!(port_lesbar("BLE MIDI 1:out").geraet, "BLE MIDI 1");
+
+    // Stevens Rechner (30.11.): Onboard-Audio kommt in JACK zuerst, das Interface danach
+    let auf: Vec<String> = [
+        "Internes Audio Pro:capture_AUX0",
+        "Internes Audio Pro:capture_AUX1",
+        "Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FL",
+        "Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FR",
+        "Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_AUX0",
+    ]
+    .map(String::from)
+    .to_vec();
+    // automatisch: das Gerät, das wie der Ausgang heißt, zuerst („Eingang 1–2“ = Interface 1–2)
+    let o = eingang_ordnung(&auf, Some("Komplete Audio 6 MK2 Analog Stereo 1/2"), None);
+    assert_eq!(o[0], auf[2]);
+    assert_eq!(o[3], auf[0]);
+    assert_eq!(o.len(), 5);
+    // gewählt
+    let o = eingang_ordnung(&auf, Some("Komplete Audio 6 MK2 Analog Stereo 1/2"), Some("Internes Audio Pro"));
+    assert_eq!(o[0], auf[0]);
+    // unbekanntes Gerät gewählt, kein Ausgang: JACK-Reihenfolge
+    assert_eq!(eingang_ordnung(&auf, None, Some("weg")), auf);
+
+    // MIDI-Plätze bleiben stabil, abgeschaltete und abgezogene werden frei
+    let mut pl = Vec::new();
+    let q = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    midi_plaetze(&mut pl, &q(&["A", "B", "C"]), &[]);
+    assert_eq!(&pl[..3], &[Some("A".into()), Some("B".into()), Some("C".into())]);
+    midi_plaetze(&mut pl, &q(&["A", "C", "D"]), &q(&["A"]));
+    assert_eq!(&pl[..3], &[Some("D".into()), None, Some("C".into())]);
+    assert_eq!(pl.len(), crate::gemeinsam::MIDI_QUELLEN);
+}
+
+#[test]
+fn midi_mehrerer_quellen_zeitlich_geordnet() {
+    let e = |o: u32, q: u8, t: u8| crate::MidiEin { offset: o, daten: [0x90, t, 1], quelle: q };
+    let mut v = vec![e(5, 0, 1), e(9, 0, 2), e(0, 1, 3), e(5, 1, 4), e(9, 1, 5)];
+    assert_no_alloc::assert_no_alloc(|| crate::treiber::einfuegend_sortieren(&mut v));
+    assert_eq!(v.iter().map(|x| x.daten[1]).collect::<Vec<_>>(), vec![3, 1, 4, 2, 5], "stabil: gleiche Zeit in Quellen-Reihenfolge");
 }

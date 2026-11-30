@@ -1,5 +1,6 @@
 //! Tastenkürzel an einer Stelle (Logic-Standard mit Strg statt Cmd, Stevens Entscheidung
-//! vom 27.11.). Später aus einer Einstellung ladbar: dafür nur [`KUERZEL`] ersetzen.
+//! vom 27.11.). [`KUERZEL`] ist die Vorgabe; die gültige Belegung (Vorgabe plus eigene Kürzel
+//! aus den Einstellungen) liefert `crate::kuerzel::belegung` (Paket E, OSY-16).
 use eframe::egui::{self, Context, Key};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub enum Taste {
     OktaveHoch,
     OktaveRunter,
     Abbrechen,
+    Beenden,
+    Einstellungen,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,6 +100,8 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::N, false, false, Taste::Einrasten),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),
+    k(Key::Q, true, false, Taste::Beenden),
+    k(Key::Comma, true, false, Taste::Einstellungen),
     k(Key::ArrowRight, true, false, Taste::ZoomRein),
     k(Key::ArrowLeft, true, false, Taste::ZoomRaus),
     k(Key::ArrowUp, false, false, Taste::Hoch),
@@ -108,27 +113,8 @@ pub const KUERZEL: &[Kuerzel] = &[
 
 /// Kürzel als Text für Menüs („Strg+B“).
 pub fn text(aktion: Taste) -> String {
-    let Some(k) = KUERZEL.iter().find(|k| k.aktion == aktion) else { return String::new() };
-    let mut s = String::new();
-    if k.strg {
-        s.push_str("Strg+");
-    }
-    if k.umschalt {
-        s.push_str("Umschalt+");
-    }
-    s.push_str(match k.taste {
-        Key::Space => "Leertaste",
-        Key::Enter => "Eingabe",
-        Key::Delete => "Entf",
-        Key::Comma => ",",
-        Key::Period => ".",
-        Key::ArrowUp => "↑",
-        Key::ArrowDown => "↓",
-        Key::ArrowLeft => "←",
-        Key::ArrowRight => "→",
-        t => t.name(),
-    });
-    s
+    let b = crate::kuerzel::belegung();
+    b.iter().find(|k| k.aktion == aktion).map(|k| crate::kuerzel::text_von(crate::kuerzel::Kombination::von(k))).unwrap_or_default()
 }
 
 /// Wohin ein Kürzel geht, das kein Programm-Kürzel ist (Bearbeiten, Zoom, Z …).
@@ -154,6 +140,8 @@ pub fn abholen(ctx: &Context) -> Vec<Taste> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    let belegung = crate::kuerzel::belegung();
+    let kuerzel: &[Kuerzel] = &belegung;
     ctx.input_mut(|i| {
         i.events.retain(|e| {
             // egui-winit macht aus Strg+C/X/V eigene Ereignisse statt Tasten (Strg+V nur, wenn
@@ -170,7 +158,7 @@ pub fn abholen(ctx: &Context) -> Vec<Taste> {
             }
             let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { return true };
             let strg = modifiers.ctrl || modifiers.command;
-            match KUERZEL.iter().find(|k| k.taste == *key && k.strg == strg && k.umschalt == modifiers.shift && !modifiers.alt) {
+            match kuerzel.iter().find(|k| k.taste == *key && k.strg == strg && k.umschalt == modifiers.shift && !modifiers.alt) {
                 Some(k) => {
                     out.push(k.aktion);
                     false
@@ -179,7 +167,7 @@ pub fn abholen(ctx: &Context) -> Vec<Taste> {
             }
         });
         // losgelassene Tasten der Kürzel ebenfalls schlucken
-        i.events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: false, .. } if KUERZEL.iter().any(|k| k.taste == *key)));
+        i.events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: false, .. } if kuerzel.iter().any(|k| k.taste == *key)));
     });
     out
 }

@@ -29,6 +29,8 @@ pub enum Aktion {
     /// Spur duplizieren (OSY-9): Plugins mit ihrem aktuellen Zustand, Einstellungen, auf
     /// Wunsch mit Clips; `None` = ausgewählte Spur
     SpurDuplizieren { spur: Option<String>, mit_clips: bool },
+    /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
+    Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

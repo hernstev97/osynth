@@ -18,7 +18,7 @@ use crate::widgets::{self, FaderStil, ReglerStil};
 use crate::zustand::Auswahl;
 use eframe::egui::{self, Align2, Color32, Id, Rect, Sense, Ui, pos2, vec2};
 use osynth_engine::{Befehl, Engine, PluginZustand, Status};
-use osynth_modell::{Ausgang, Eingang, Kanal, Makro, Plugin, PluginFormat, Projekt, SpurArt};
+use osynth_modell::{Ausgang, Kanal, Makro, Plugin, PluginFormat, Projekt, SpurArt};
 use osynth_plugin_host::{ParamInfo, PluginInfo};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -361,7 +361,8 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
                 Some(i) => format!("{art} · {i}"),
                 None => art.to_string(),
             };
-            (s.name.clone(), unter, Some(eingang_text(s.art, &s.eingang)))
+            let g = crate::eingangswahl::geraete(ui.ctx(), engine);
+            (s.name.clone(), unter, Some((crate::eingangswahl::text(s.art, &s.eingang, &g), s.art, s.eingang.clone(), g)))
         }
         KanalId::Bus(id) => (projekt.bus(id).expect("geprüft").name.clone(), "Bus".to_string(), None),
         KanalId::Master => ("Master".to_string(), "Ausgang 1–2".to_string(), None),
@@ -373,6 +374,9 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         .collect();
     let kanten = mixer::bus_kanten(projekt);
     let mit_instrumenten = matches!(&k, KanalId::Spur(_));
+    let eingang_wahl = eingang.as_ref().map(|(_, art, e, g)| (*art, e.clone(), g.clone()));
+    let eingang = eingang.map(|(t, ..)| t);
+    let mut neuer_eingang: Option<osynth_modell::Eingang> = None;
     let kanal = mixer::kanal_mut(projekt, &k).expect("geprüft");
 
     let innen = gesamt.shrink(8.0);
@@ -382,7 +386,15 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let (inhalt, _) = ui.allocate_exact_size(vec2(kette_b, innen.height()), Sense::hover());
         let mut x = inhalt.left();
         let io = Rect::from_min_size(pos2(x, inhalt.top()), vec2(170.0, inhalt.height()));
-        kanal_kurz(ui, io, &k, kanal, &name, &unterzeile, eingang.as_deref(), &busse, &kanten, status);
+        let eingang_resp = kanal_kurz(ui, io, &k, kanal, &name, &unterzeile, eingang.as_deref(), &busse, &kanten, status);
+        // OSY-17: Eingang wählen (Menü in `eingangswahl.rs`)
+        if let (Some(resp), Some((art, e, g))) = (&eingang_resp, &eingang_wahl) {
+            egui::Popup::menu(resp).frame(crate::malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                if let Some(n) = crate::eingangswahl::menue(ui, *art, e, g) {
+                    neuer_eingang = Some(n);
+                }
+            });
+        }
         x += 170.0 + 6.0;
 
         let zid = Id::unique(("geraete-ziehen", k.pegel_id()));
@@ -444,16 +456,10 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             None => {}
         }
     });
-}
-
-fn eingang_text(art: SpurArt, e: &Eingang) -> String {
-    match (art, e) {
-        (SpurArt::Midi, Eingang::Standard) => "Alle MIDI".into(),
-        (SpurArt::Audio, Eingang::Standard) => "Eingang 1–2".into(),
-        (_, Eingang::Audio { erster, stereo: true }) => format!("Eingang {}–{}", erster + 1, erster + 2),
-        (_, Eingang::Audio { erster, stereo: false }) => format!("Eingang {}", erster + 1),
-        (_, Eingang::Midi { port, kanal: Some(k) }) => format!("{port} · K{k}"),
-        (_, Eingang::Midi { port, kanal: None }) => port.clone(),
+    if let (Some(n), KanalId::Spur(id)) = (neuer_eingang, &k)
+        && let Some(s) = projekt.spur_mut(id)
+    {
+        s.eingang = n;
     }
 }
 
@@ -494,8 +500,9 @@ fn kanal_kurz(
     busse: &[osynth_modell::Bus],
     kanten: &std::collections::HashMap<String, Vec<String>>,
     status: &Status,
-) {
+) -> Option<egui::Response> {
     let id = Id::unique(("kanal-kurz", k.pegel_id()));
+    let mut eingang_resp = None;
     let p = ui.painter().clone();
     p.rect_filled(rect, 4.0, theme::HEAD);
     let innen = rect.shrink(10.0);
@@ -511,7 +518,11 @@ fn kanal_kurz(
         widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 60.0..=r.right() - 8.0, r.y_range()), Align2::RIGHT_CENTER, rechts, theme::schrift(11.5), theme::T);
     };
     if let Some(e) = eingang {
-        reihe(zeile(y), "Eingang", e, false);
+        let r = zeile(y);
+        let resp = ui.interact(r, id.with("eingang"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Eingang: {e}")));
+        reihe(r, "Eingang", e, resp.hovered());
+        eingang_resp = Some(resp);
         y += 23.0 + 6.0;
     }
     if *k != KanalId::Master {
@@ -546,6 +557,7 @@ fn kanal_kurz(
         let fy = vf.bottom() - vf.height() * widgets::db_zu_weg(kanal.lautstaerke_db);
         widgets::fader_kappe(&p, bahn.center().x, fy, &FaderStil::kette(), theme::KNOB_POINTER);
     }
+    eingang_resp
 }
 
 enum GeraetAktion {

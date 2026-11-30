@@ -99,7 +99,18 @@ impl Kopf {
         } else {
             format!("{} kHz · Puffer {}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate.is_multiple_of(1000) { 0 } else { 1 }), d.status.puffer)
         };
-        let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &meta, theme::schrift(12.0), theme::T_3);
+        // Klick öffnet die Einstellungen auf dem Reiter Audio (Stevens Entscheidung B, 30.11.)
+        let mb = malen::textbreite(&p, &meta, theme::schrift(12.0));
+        let mr = Rect::from_min_size(pos2(x - 6.0, cy - 12.0), vec2(mb + 12.0, 24.0));
+        let mresp = ui.interact(mr, id.with("audio-einstellungen"), Sense::click()).on_hover_text("Audio-Einstellungen");
+        mresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Audio-Einstellungen: {meta}")));
+        if mresp.hovered() {
+            p.rect_filled(mr, CornerRadius::same(4), theme::CTL);
+        }
+        if mresp.clicked() {
+            d.aktionen.push(Aktion::Einstellungen(Some(crate::einstellungen_dialog::Reiter::Audio)));
+        }
+        let r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &meta, theme::schrift(12.0), if mresp.hovered() { theme::T_2 } else { theme::T_3 });
         x = r.max.x + 6.0 + 12.0;
 
         // Versionen und Sichern
@@ -264,6 +275,11 @@ impl Kopf {
                 }
                 if malen::menue_eintrag(ui, "Als WAV exportieren …", &tasten::text(Taste::Export), true).clicked() {
                     aktionen.push(Aktion::ExportDialog);
+                    ui.close();
+                }
+                malen::menue_trenner(ui);
+                if malen::menue_eintrag(ui, "Einstellungen …", &tasten::text(Taste::Einstellungen), true).clicked() {
+                    aktionen.push(Aktion::Einstellungen(None));
                     ui.close();
                 }
                 malen::menue_trenner(ui);

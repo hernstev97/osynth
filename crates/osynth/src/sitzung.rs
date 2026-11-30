@@ -351,6 +351,18 @@ impl Sitzung {
         Ok(())
     }
 
+    /// Beim Beenden (OSY-18): ungesicherte Änderungen werden still zur Version `name`; sonst
+    /// wird nur `projekt.json` auf den aktuellen Stand gebracht (z. B. nach Rückgängig über
+    /// eine Autosicherung hinweg), damit beim nächsten Start keine Wiederherstellen-Frage kommt.
+    /// Ein noch nicht entschiedener automatischer Stand bleibt unangetastet: Die Frage kommt
+    /// dann beim nächsten Start wieder. `Ok(Some(n))` = Version n angelegt.
+    pub fn beim_beenden(&mut self, name: &str) -> Result<Option<u32>, String> {
+        if self.ungespeichert() {
+            return self.speichern(Some(name));
+        }
+        self.autosichern().map(|_| None)
+    }
+
     /// Nicht entschiedener automatisch gesicherter Stand → als eigene Version ablegen,
     /// bevor etwas Neues gespeichert wird.
     fn ausstehendes_sichern(&mut self) -> Result<(), String> {
@@ -986,6 +998,47 @@ mod tests {
         assert!(v[1].zusammenfassung.starts_with("automatisch gesichert (heute "), "{}", v[1].zusammenfassung);
         assert_eq!(s.speicher().version_laden(3).unwrap().tempo, 70.0);
         assert_eq!(s.speicher().version_laden(4).unwrap().tempo, 140.0);
+    }
+
+    #[test]
+    fn beim_beenden_sichern() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("P");
+        let mut s = Sitzung::neu(&ordner, "P").unwrap();
+        // neues Projekt ohne Version, geändert: wird v1
+        s.projekt.tempo = 101.0;
+        assert_eq!(s.beim_beenden("Automatisch beim Beenden").unwrap(), Some(1));
+        drop(s);
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        assert!(s.wiederherstellbar().is_none());
+        assert_eq!(s.projekt.tempo, 101.0);
+        assert_eq!(s.versionen()[0].name.as_deref(), Some("Automatisch beim Beenden"));
+
+        // nichts geändert: keine Version
+        assert_eq!(s.beim_beenden("Automatisch beim Beenden").unwrap(), None);
+        assert_eq!(s.versionen().len(), 1);
+
+        // geändert, automatisch gesichert, zurückgenommen: projekt.json wird zurückgeschrieben,
+        // keine Wiederherstellen-Frage beim nächsten Start
+        s.projekt.tempo = 90.0;
+        assert!(s.autosichern().unwrap());
+        s.projekt.tempo = 101.0;
+        assert!(!s.ungespeichert());
+        assert_eq!(s.beim_beenden("Automatisch beim Beenden").unwrap(), None);
+        drop(s);
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        assert!(s.wiederherstellbar().is_none(), "keine Frage nach sauberem Beenden");
+        assert_eq!(s.versionen().len(), 1);
+
+        // unentschiedene Autosicherung (Absturz vorher) bleibt für die Frage beim nächsten Start
+        s.projekt.tempo = 70.0;
+        s.autosichern().unwrap();
+        drop(s);
+        let mut s = Sitzung::oeffnen(&ordner).unwrap();
+        assert!(s.wiederherstellbar().is_some());
+        assert_eq!(s.beim_beenden("Automatisch beim Beenden").unwrap(), None);
+        drop(s);
+        assert!(Sitzung::oeffnen(&ordner).unwrap().wiederherstellbar().is_some());
     }
 
     #[test]

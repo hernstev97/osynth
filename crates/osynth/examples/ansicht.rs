@@ -13,6 +13,8 @@
 //! `bibliothek-ziehen` (Sample wird auf den Ordner „Bass“ gezogen), `bibliothek-plugins`
 //! (Leiste „Plugins“ mit Plugin-Ordnern). Die Bibliothek-Szenen legen eine Bibliothek mit
 //! erzeugten Samples unter `<ordner>/bibliothek-…` an (nie die echte).
+//! `eingang-audio`, `eingang-midi`, `eingang-kein-audio` (OSY-17), `einstellungen-audio`,
+//! `-midi`, `-kuerzel`, `-allgemein`, `-ausgang`, `-kein-audio` (OSY-16).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -186,6 +188,84 @@ fn main() {
             hh.state_mut().leiste_mut().aufklappen("alle:effekte", false);
             hh.event(Event::PointerMoved(egui::pos2(b - 20.0, h - 20.0)));
             warten(&mut hh, 300);
+        }
+        // OSY-16: Einstellungen (Stevens Entscheidung B), Geräteliste wie auf Stevens Rechner
+        "einstellungen-audio" | "einstellungen-midi" | "einstellungen-kuerzel" | "einstellungen-allgemein" | "einstellungen-kein-audio" | "einstellungen-ausgang" => {
+            if szene != "einstellungen-kein-audio" {
+                osynth::eingangswahl::vorgeben(&hh.ctx, osynth::eingangswahl::beispiel_geraete());
+            }
+            let reiter = match szene.as_str() {
+                "einstellungen-midi" => Some("MIDI"),
+                "einstellungen-kuerzel" => Some("Kürzel"),
+                "einstellungen-allgemein" => Some("Allgemein"),
+                _ => None,
+            };
+            // über die Kopfzeile öffnen (Reiter Audio), dann ggf. den Reiter wechseln
+            hh.step();
+            let p = hh.query_all_by_label_contains("Audio-Einstellungen").last().map(|n| n.rect().center()).expect("Kopfzeile");
+            hh.event(Event::PointerMoved(p));
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..4 {
+                hh.step();
+            }
+            if let Some(r) = reiter {
+                klick(&mut hh, r);
+            }
+            if szene == "einstellungen-kuerzel" {
+                // ein Kürzel wartet auf eine Taste, wie beim Umbelegen
+                hh.step();
+                let p = hh.query_all_by_label_contains("Kürzel Metronom").last().map(|n| n.rect().center()).unwrap();
+                hh.event(Event::PointerMoved(p));
+                hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                hh.step();
+            }
+            if szene == "einstellungen-ausgang" {
+                hh.step();
+                let p = hh.query_all_by_label_contains("Ausgang: ").last().map(|n| n.rect().center()).unwrap();
+                hh.event(Event::PointerMoved(p));
+                hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                for _ in 0..3 {
+                    hh.step();
+                }
+            }
+            // Maus aus dem Dialog nehmen (kein Hover)
+            hh.event(Event::PointerMoved(egui::pos2(b - 40.0, h - 40.0)));
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
+        // OSY-17: Eingang wählen, Geräteliste wie auf Stevens Rechner (ohne Audio-Gerät)
+        "eingang-midi" | "eingang-audio" | "eingang-kein-audio" => {
+            if szene != "eingang-kein-audio" {
+                osynth::eingangswahl::vorgeben(&hh.ctx, osynth::eingangswahl::beispiel_geraete());
+            }
+            if szene == "eingang-audio" {
+                klick(&mut hh, "Spur hinzufügen");
+                klick(&mut hh, "Audiospur");
+            }
+            klick(&mut hh, "Geräte");
+            hh.step();
+            let p = hh.query_all_by_label_contains("Eingang: ").last().map(|n| n.rect().center()).expect("Eingangsfeld");
+            hh.event(Event::PointerMoved(p));
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..4 {
+                hh.step();
+            }
+            if szene == "eingang-midi" {
+                // Maus über einen Eintrag, wie beim Wählen
+                hh.step();
+                let p = hh.query_all_by_label_contains("Komplete Audio 6 MK2 · MIDI 1").last().map(|n| n.rect().center()).unwrap();
+                hh.event(Event::PointerMoved(p));
+                hh.step();
+            }
         }
         "plugin-menue" => {
             klick(&mut hh, "Geräte");
