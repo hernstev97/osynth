@@ -12,6 +12,7 @@ use crate::bearbeiten as b;
 use crate::bildlauf::{self, Richtung};
 use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
 use crate::raster::{Raster, RasterWahl, Zeitachse};
+use crate::reglerspur;
 use crate::tasten::Taste;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
@@ -136,6 +137,11 @@ pub struct Pianoroll {
     pub anschlag_h: f32,
     /// Anschlag-Spur im letzten Bild
     anschlag_spur: Option<anschlagspur::Spur>,
+    /// Regler-Bereich (OSY-24): was der Bereich unter den Noten zeigt (Anschlag oder ein
+    /// Regler) und die gewählten Punkte
+    pub regler: reglerspur::Zustand,
+    /// Lage des Regler-Bereichs im letzten Bild (`None` = der Bereich zeigt den Anschlag)
+    regler_flaeche: Option<reglerspur::Flaeche>,
     ziehen: Option<Ziehen>,
     letzte_laenge: f64,
     letzter_anschlag: u8,
@@ -162,6 +168,8 @@ impl Default for Pianoroll {
             anschlag_an: true,
             anschlag_h: 0.0,
             anschlag_spur: None,
+            regler: Default::default(),
+            regler_flaeche: None,
             ziehen: None,
             letzte_laenge: 0.25,
             letzter_anschlag: 100,
@@ -189,6 +197,11 @@ impl Pianoroll {
     /// Anschlag-Spur im letzten Bild (Fläche, Zeitachse, Clipanfang), `None` = ausgeblendet.
     pub fn anschlagspur(&self) -> Option<anschlagspur::Spur> {
         self.anschlag_spur
+    }
+
+    /// Regler-Bereich im letzten Bild (OSY-24), `None` = ausgeblendet oder er zeigt den Anschlag.
+    pub fn reglerflaeche(&self) -> Option<reglerspur::Flaeche> {
+        self.regler_flaeche
     }
 }
 
@@ -268,21 +281,37 @@ impl Pianoroll {
         };
         // Knopf „Anschlag“ (Entscheidung D): Klick blendet die Anschlag-Spur ein und aus,
         // senkrecht ziehen ändert den Anschlag der Auswahl bzw. für neue Noten (Wert klein)
+        // Der Pfeil daneben (OSY-24) wählt, was der Bereich zeigt: Anschlag, Pitchbend, CCs
+        let regler_wahl = self.regler.wahl;
         let seg = Segment {
-            text: Some("Anschlag".into()),
-            klein: Some(anschlag.unwrap_or(self.letzter_anschlag).to_string()),
+            text: Some(regler_wahl.name()),
+            klein: regler_wahl.art().is_none().then(|| anschlag.unwrap_or(self.letzter_anschlag).to_string()),
             an: self.anschlag_an,
-            tipp: Some("Anschlag-Spur ein/aus; senkrecht ziehen ändert den Anschlag der Auswahl bzw. für neue Noten".into()),
+            tipp: Some(match regler_wahl.art() {
+                None => "Anschlag-Spur ein/aus; senkrecht ziehen ändert den Anschlag der Auswahl bzw. für neue Noten".into(),
+                Some(a) => format!("Bereich „{}“ unter den Noten ein/aus", a.name()),
+            }),
             ..Default::default()
         };
-        let bb = malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let segs = [seg, Segment { chevron: true, min_b: Some(24.0), tipp: Some(reglerspur::MENUE_TIPP.into()), ..Default::default() }];
+        let bb = malen::grp_breite(&pa, GrpArt::Klein, &segs);
         x -= bb;
-        let (rs, _) = malen::grp(ui, Id::unique("roll-anschlag"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let (rs, _) = malen::grp(ui, Id::unique("roll-anschlag"), pos2(x, cy), GrpArt::Klein, &segs);
         if rs[0].clicked() {
             self.anschlag_an = !self.anschlag_an;
         }
+        let vorhanden = match &c.inhalt {
+            ClipInhalt::Midi(m) => m.regler_arten(),
+            ClipInhalt::Audio(_) => Vec::new(),
+        };
+        egui::Popup::menu(&rs[1]).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            if reglerspur::menue(ui, &mut self.regler, &vorhanden) {
+                self.anschlag_an = true;
+                ui.close();
+            }
+        });
         let ar = rs[0].clone().interact(Sense::drag());
-        if ar.dragged() {
+        if ar.dragged() && regler_wahl.art().is_none() {
             self.anschlag_rest -= ar.drag_delta().y;
             let d = (self.anschlag_rest / 2.0).trunc();
             if d != 0.0 {
@@ -380,6 +409,9 @@ impl Pianoroll {
         let clip_pos = crate::clipgriffe::inhalt_bereich(c).0; // mit Loop: Anfang des Durchgangs (OSY-11)
         let mit_loop = c.schleife.is_some();
         let ClipInhalt::Midi(m) = &mut c.inhalt else { return };
+        // Punkte des Regler-Bereichs (OSY-24): Entf, Kopieren, Einfügen … wirken auf Noten und Punkte
+        let noten_anfaenge: Vec<f64> = self.auswahl.iter().filter_map(|&i| m.noten.get(i).map(|n| n.start)).collect();
+        self.regler.taste(t, m, &noten_anfaenge, schritt, (position - clip_pos).max(0.0));
         let transponieren = |m: &mut osynth_modell::MidiClip, auswahl: &[usize], d: i32| {
             for &i in auswahl {
                 if let Some(n) = m.noten.get_mut(i) {
@@ -420,12 +452,15 @@ impl Pianoroll {
             Taste::Duplizieren => {
                 let (a, e) = self.auswahl.iter().filter_map(|&i| m.noten.get(i)).fold((f64::MAX, f64::MIN), |(a, e), n| (a.min(n.start), e.max(n.start + n.laenge)));
                 if a < f64::MAX {
+                    // gewählte Punkte gehen mit (OSY-24): gemeinsame Spanne, gleicher Abstand
+                    let (a, e) = self.regler.spanne(m, a, e);
                     let d = ((e - a) / schritt).ceil() * schritt;
                     let neu = b::noten_kopieren(&mut m.noten, &self.auswahl);
                     for &i in &neu {
                         m.noten[i].start += d;
                     }
                     self.auswahl = neu;
+                    self.regler.duplizieren(m, d);
                 }
             }
             Taste::ZoomRein => self.achse.zoomen(1.25, 0.0),
@@ -447,7 +482,13 @@ impl Pianoroll {
             RollKuerzel::Ausschneiden => {
                 let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
                 let ClipInhalt::Midi(m) = &mut c.inhalt else { return };
+                // gewählte Punkte des Regler-Bereichs gehen mit (OSY-24)
+                let noten_anfang = self.auswahl.iter().filter_map(|&i| m.noten.get(i).map(|n| n.start)).min_by(f64::total_cmp);
+                let punkte = self.regler.ausschneiden(m, noten_anfang);
                 if self.auswahl.is_empty() {
+                    if punkte {
+                        self.ablage.clear();
+                    }
                     return;
                 }
                 self.ablage = self.auswahl.iter().filter_map(|&i| m.noten.get(i).copied()).collect();
@@ -690,6 +731,8 @@ impl Pianoroll {
         // Anschlag-Spur (OSY-13): Trenner, Skala 127/64/1, Balken in Notenbreite
         let clip_pos_spur = d.projekt.spuren[si].clips[ci].position;
         self.anschlag_spur = (self.anschlag_an && spur_r.height() > 8.0).then_some(anschlagspur::Spur { rect: spur_r.shrink2(vec2(0.0, 6.0)), achse: self.achse, clip_pos: clip_pos_spur });
+        let regler_art = self.regler.wahl.art();
+        self.regler_flaeche = regler_art.and_then(|art| self.anschlag_spur.map(|sp| reglerspur::Flaeche { rect: sp.rect, achse: self.achse, null: clip_pos, art }));
         if let Some(sp) = self.anschlag_spur {
             let tresp = ui.interact(trenner_r, Id::unique("roll-anschlag-trenner"), Sense::drag()).on_hover_cursor(CursorIcon::ResizeRow);
             tresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, "Trenner Anschlag"));
@@ -704,7 +747,7 @@ impl Pianoroll {
             // Skala links (statt Klaviatur)
             pa.rect_filled(skala_r, 0.0, theme::WELL);
             malen::vstrich(&pa, skala_r.max.x - 1.0, skala_r.min.y, skala_r.max.y, theme::LINE);
-            for (v, a) in [(127u8, Align2::RIGHT_TOP), (64, Align2::RIGHT_CENTER), (1, Align2::RIGHT_BOTTOM)] {
+            for (v, a) in [(127u8, Align2::RIGHT_TOP), (64, Align2::RIGHT_CENTER), (1, Align2::RIGHT_BOTTOM)].into_iter().filter(|_| regler_art.is_none()) {
                 let y = match v {
                     127 => sp.rect.min.y - 2.0,
                     1 => sp.rect.max.y + 2.0,
@@ -716,7 +759,15 @@ impl Pianoroll {
             let sp_pa = pa.with_clip_rect(spur_r);
             sp_pa.rect_filled(spur_r, 0.0, theme::WELL);
             editor_raster(&sp_pa, spur_r, &self.achse, t);
-            for (i, n) in noten.iter().enumerate() {
+            // Regler statt Anschlag (OSY-24): Punkte und Linien bzw. Blöcke
+            if let Some(fl) = self.regler_flaeche {
+                let spur = match &d.projekt.spuren[si].clips[ci].inhalt {
+                    ClipInhalt::Midi(m) => m.regler_spur(fl.art),
+                    ClipInhalt::Audio(_) => None,
+                };
+                reglerspur::malen(&reglerspur::Bild { pa: &pa, ppp, skala: skala_r, bereich: spur_r, fl, clip_len, farbe }, spur, &self.regler);
+            }
+            for (i, n) in noten.iter().enumerate().filter(|_| regler_art.is_none()) {
                 let x = sp.x(n);
                 let w = ((n.laenge * self.achse.px_pro_schlag) as f32 - 2.0).max(3.0);
                 if x + w < spur_r.min.x || x > spur_r.max.x {
@@ -772,6 +823,7 @@ impl Pianoroll {
         let ueber = maus.and_then(note_bei);
         let resp = ui.interact(gitter_r, Id::unique("roll-gitter"), Sense::click_and_drag());
         let mods = ui.input(|i| i.modifiers);
+        self.regler.gitter_klick(&resp, &mods);
         let schlag_bei = |x: f32| achse.schlag(x - x0) - clip_pos;
         let rechter_rand = |m: Pos2, nr: Rect| m.x >= nr.max.x - (nr.width() / 3.0).min(6.0);
         let linker_rand = |m: Pos2, nr: Rect| m.x <= nr.min.x + (nr.width() / 3.0).min(6.0);
@@ -802,8 +854,14 @@ impl Pianoroll {
             midi.noten.len() - 1
         };
 
+        // ---------- Bedienung im Regler-Bereich (OSY-24) ----------
+        if let Some(fl) = self.regler_flaeche {
+            let clip_id = self.clip.clone().unwrap_or_default();
+            self.regler.bedienen(ui, spur_r, &fl, &clip_id, midi, self.werkzeug == RollWerkzeug::Stift, schritt, &mut self.auswahl);
+        }
+
         // ---------- Bedienung in der Anschlag-Spur (OSY-13) ----------
-        if let Some(sp) = self.anschlag_spur {
+        if let Some(sp) = self.anschlag_spur.filter(|_| self.regler_flaeche.is_none()) {
             let sresp = ui.interact(spur_r, Id::unique("roll-anschlag-spur"), Sense::click_and_drag());
             sresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Anschlag-Spur"));
             let stift = self.werkzeug == RollWerkzeug::Stift;
