@@ -33,5 +33,7 @@ pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
 pub mod sitzung;
+// Paket B (Arbeitsfluss): Bibliothek
+pub mod bibliothek;
 #[doc(hidden)]
 pub mod testaudio;
