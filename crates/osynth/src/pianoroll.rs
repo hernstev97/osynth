@@ -551,11 +551,14 @@ impl Pianoroll {
         // Scrollen und Zoomen
         if let Some(m) = ui.ctx().pointer_hover_pos()
             && rect.contains(m)
-            && ui.ui_contains_pointer()
+            && ui.ctx().layer_id_at(m) == Some(ui.layer_id())
         {
             let (scroll, zoom, mods) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers));
             let anker = (m.x - gitter_r.min.x).max(0.0);
-            if zoom != 1.0 {
+            // Strg+Rad zoomt waagrecht, Strg+Alt+Rad und Strg+Umschalt+Rad senkrecht (OSY-56)
+            if zoom != 1.0 && (mods.ctrl || mods.command) && (mods.alt || mods.shift) {
+                self.zeile_h = (self.zeile_h * zoom).clamp(ZEILE_MIN, ZEILE_MAX);
+            } else if zoom != 1.0 {
                 self.achse.zoomen(zoom as f64, anker);
             } else if mods.ctrl || mods.command {
                 if mods.shift {

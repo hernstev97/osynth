@@ -524,7 +524,9 @@ impl Arrangement {
 
     fn eingabe_scrollen(&mut self, ui: &mut egui::Ui, r: Rect, spuren_r: Rect, p: &Projekt) {
         let Some(maus) = ui.ctx().pointer_hover_pos() else { return };
-        if !r.contains(maus) || !ui.ui_contains_pointer() {
+        // nur, wenn kein Menü oder Fenster darüber liegt (`ui_contains_pointer` hilft hier
+        // nicht: das Ui der Fläche ist nur gezeichnet, sein min_rect deckt sie nicht ab)
+        if !r.contains(maus) || ui.ctx().layer_id_at(maus) != Some(ui.layer_id()) {
             return;
         }
         let (scroll, zoom, mods) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers));
@@ -532,17 +534,16 @@ impl Arrangement {
         if zoom != 1.0 || scroll != egui::Vec2::ZERO {
             self.angepasst = true;
         }
-        if zoom != 1.0 {
-            self.achse.zoomen(zoom as f64, anker);
-        } else if (mods.ctrl || mods.command) && mods.shift {
+        // egui macht aus Strg+Rad einen Zoomfaktor (kein Scrollen). Strg+Rad zoomt waagrecht,
+        // Strg+Alt+Rad und Strg+Umschalt+Rad zoomen senkrecht (Steven, 30.11., OSY-56)
+        if zoom != 1.0 && (mods.ctrl || mods.command) && (mods.alt || mods.shift) {
             // senkrechter Zoom, der Punkt unter der Maus bleibt stehen
-            let d = scroll.y + scroll.x;
-            if d != 0.0 {
-                let alt = self.v_zoom;
-                self.v_zoom = (self.v_zoom * (d / 300.0).exp()).clamp(0.5, 3.0);
-                let my = maus.y - spuren_r.min.y;
-                self.scroll_y = ((self.scroll_y + my) * self.v_zoom / alt - my).max(0.0);
-            }
+            let alt = self.v_zoom;
+            self.v_zoom = (self.v_zoom * zoom).clamp(V_ZOOM_MIN, V_ZOOM_MAX);
+            let my = maus.y - spuren_r.min.y;
+            self.scroll_y = ((self.scroll_y + my) * self.v_zoom / alt - my).max(0.0);
+        } else if zoom != 1.0 {
+            self.achse.zoomen(zoom as f64, anker);
         } else if mods.ctrl || mods.command {
             if scroll.y != 0.0 {
                 self.achse.zoomen((scroll.y as f64 / 200.0).exp(), anker);
