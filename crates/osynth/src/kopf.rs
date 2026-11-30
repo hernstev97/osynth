@@ -18,6 +18,7 @@ enum Feld {
     Tempo,
     Taktart,
     Position,
+    Varispeed,
 }
 
 /// Zustand der Kopfzeile zwischen den Bildern.
@@ -76,6 +77,59 @@ pub fn position_lesen(s: &str, t: impl osynth_modell::Takte) -> Option<f64> {
 }
 
 impl Kopf {
+    /// Varispeed-Feld (OSY-22), wie in Logics Anzeige: Klick öffnet das Menü mit An/Aus, Modus
+    /// und Anzeige; senkrecht ziehen ändert den Wert (und schaltet ein), Doppelklick: eingeben.
+    fn varispeed(&mut self, ui: &mut egui::Ui, zr: Rect, zid: Id, projekt: &mut osynth_modell::Projekt, st: &Status) {
+        use osynth_modell::{VarispeedAnzeige, VarispeedModus};
+        let resp = ui.interact(zr, zid, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, "Varispeed"));
+        let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        let resp = if offen { resp } else { resp.on_hover_text("Varispeed: Klick für An/Aus, Modus und Anzeige. Ziehen: Wert ändern (Umschalt fein), Doppelklick: eingeben") };
+        if resp.drag_started() {
+            self.zieh_rest = 0.0;
+        }
+        if resp.dragged() {
+            let fein = ui.input(|i| i.modifiers.shift);
+            self.zieh_rest -= resp.drag_delta().y;
+            while self.zieh_rest.abs() >= 3.0 {
+                let s = self.zieh_rest.signum();
+                self.zieh_rest -= s * 3.0;
+                zeitfeld::varispeed_schritt(&mut projekt.varispeed, s as i32, fein);
+            }
+        }
+        if resp.double_clicked() {
+            let tempo = projekt.zeitkarte().tempo_bei(st.position.max(0.0));
+            self.bearbeiten = Some((Feld::Varispeed, zeitfeld::varispeed_text(&projekt.varispeed, tempo), true));
+            egui::Popup::close_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+        }
+        egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(6.0).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_min_width(300.0);
+            let v = &mut projekt.varispeed;
+            if malen::menue_eintrag(ui, "Varispeed", if v.an { malen::HAKEN } else { "" }, true).clicked() {
+                v.an = !v.an;
+            }
+            malen::menue_trenner(ui);
+            malen::menue_titel(ui, "Modus");
+            for m in VarispeedModus::ALLE {
+                if malen::menue_eintrag(ui, m.text(), if v.modus == m { malen::HAKEN } else { "" }, true).clicked() {
+                    v.modus = m;
+                }
+            }
+            malen::menue_trenner(ui);
+            malen::menue_titel(ui, "Anzeige");
+            for a in VarispeedAnzeige::ALLE {
+                if malen::menue_eintrag(ui, a.text(), if v.anzeige == a { malen::HAKEN } else { "" }, true).clicked() {
+                    v.anzeige = a;
+                }
+            }
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Zurücksetzen (0 %)", "", v.prozent != 0.0).clicked() {
+                v.prozent = 0.0;
+                ui.close();
+            }
+        });
+    }
+
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: KopfDaten) {
         let p = ui.painter().with_clip_rect(rect);
         let ppp = ui.ctx().pixels_per_point();
@@ -494,6 +548,7 @@ impl Kopf {
                     (0, _) => Some(Feld::Position),
                     (2, 0) => Some(Feld::Tempo),
                     (2, 1) => Some(Feld::Taktart),
+                    (2, 3) => Some(Feld::Varispeed),
                     _ => None,
                 };
                 let zr = Rect::from_min_max(pos2(cx - 4.0, r.min.y), pos2(cx + z.breite + 4.0, r.max.y));
@@ -531,6 +586,10 @@ impl Kopf {
                                     if let Some(t) = taktart_lesen(&text) {
                                         zeitfeld::taktart_setzen(projekt, st.position, t);
                                     }
+                                }
+                                Feld::Varispeed => {
+                                    let tempo = projekt.zeitkarte().tempo_bei(st.position.max(0.0));
+                                    zeitfeld::varispeed_lesen(&mut projekt.varispeed, &text, tempo);
                                 }
                                 Feld::Position => {
                                     if let Some(b) = position_lesen(&text, &projekt.zeitkarte()) {
@@ -591,6 +650,7 @@ impl Kopf {
                             self.bearbeiten = Some((if zi == 0 { Feld::Tempo } else { Feld::Taktart }, t, true));
                         }
                     }
+                    (2, 3) => self.varispeed(ui, zr, zid, projekt, st),
                     (2, 2) => {
                         let resp = ui.interact(zr, zid, Sense::click());
                         egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(6.0).show(|ui| {
@@ -677,6 +737,13 @@ impl Lcd {
             zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "Tempo", 18.0, if zk.tempo_fest() { 0.0 } else { malen::textbreite(p, "000,0", theme::schrift_medium(18.0)) }, theme::T_HI),
             zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", 18.0, 0.0, theme::T_HI),
             zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", 18.0, 0.0, theme::T_HI),
+            // Varispeed (OSY-22): aus = gedimmt, an = Bernstein wie in Logics Anzeige; feste
+            // Breite, damit die Zeile beim Ziehen nicht springt
+            {
+                let v = &projekt.varispeed;
+                let (wert, farbe) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), theme::AMBER) } else { ("Aus".to_string(), theme::T_3) };
+                zelle(wert, "Varispeed", 15.0, malen::textbreite(p, "+100,00 %", theme::schrift_medium(15.0)), farbe)
+            },
         ];
         let mut bloecke = Vec::new();
         for (zellen, abstand) in [(pos, 10.0), (zeit, 14.0), (ton, 20.0)] {

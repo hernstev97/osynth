@@ -151,7 +151,10 @@ pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, positi
     // Aufgenommen im Tempo der Karte an dieser Stelle: Bleibt es über die Aufnahme gleich, folgt
     // der Clip späteren Tempoänderungen. Wechselt das Tempo mittendrin, gibt es kein einzelnes
     // Originaltempo; dann läuft der Clip in Echtzeit (OSY-23).
-    let zk = s.projekt.zeitkarte();
+    // Mit Varispeed „Nur Geschwindigkeit“ lief die Aufnahme im schnelleren Tempo (OSY-22)
+    let v = s.projekt.varispeed;
+    let schneller = if v.modus == osynth_modell::VarispeedModus::NurGeschwindigkeit { v.faktor() } else { 1.0 };
+    let zk = s.projekt.zeitkarte().skaliert(schneller);
     let ende = zk.schlag(zk.sekunde(position) + info.dauer_s);
     let fest = zk.tempo_im_bereich(position, ende);
     let tempo = fest.unwrap_or_else(|| zk.tempo_bei(position.max(0.0)));

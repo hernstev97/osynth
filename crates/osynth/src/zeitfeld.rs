@@ -1,7 +1,7 @@
 //! Tempo und Taktart an einer Stelle ändern (OSY-23): die Rechnung hinter den Feldern der
 //! Kopfzeile, ohne Bild. Wie in Logic ändert das Feld den Wert, der an der Abspielposition
 //! gilt: den letzten Tempopunkt bzw. Taktartwechsel davor, sonst den Wert am Songanfang.
-use osynth_modell::{ClipInhalt, Projekt, Schleife, Taktart, Takte, Zeitkarte};
+use osynth_modell::{ClipInhalt, Projekt, Schleife, Taktart, Takte, Varispeed, VarispeedAnzeige, Zeitkarte};
 
 /// Der Tempowert, den das Tempo-Feld an der Stelle `schlag` ändert: der des letzten Punkts bei
 /// oder vor `schlag`, sonst das Tempo am Songanfang. (Mitten in einer Rampe zeigt die
@@ -82,6 +82,59 @@ pub fn clips_nachfuehren(p: &mut Projekt, vorher: &Zeitkarte) {
         }
         c.laenge = laenge;
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Varispeed (OSY-22): das Feld der Kopfzeile
+// ---------------------------------------------------------------------------------------
+
+fn mit_vorzeichen(v: f64, stellen: usize) -> String {
+    let s = crate::theme::zahl(v, stellen);
+    if v > 0.0 && s.chars().any(|c| c.is_ascii_digit() && c != '0') { format!("+{s}") } else { s }
+}
+
+/// Wert des Varispeed-Felds in der gewählten Anzeige: „+6,00 %“, „127,20“ (resultierendes
+/// Tempo bei `tempo` BPM an der Abspielposition) oder „+1,02 HT“.
+pub fn varispeed_text(v: &Varispeed, tempo: f64) -> String {
+    match v.anzeige {
+        VarispeedAnzeige::Prozent => format!("{} %", mit_vorzeichen(v.faktor_eingestellt() * 100.0 - 100.0, 2)),
+        VarispeedAnzeige::Tempo => crate::theme::zahl(tempo * v.faktor_eingestellt(), 2),
+        VarispeedAnzeige::Verstimmung => format!("{} HT", mit_vorzeichen(v.halbtoene(), 2)),
+    }
+}
+
+/// Eingabe ins Varispeed-Feld in der gewählten Anzeige lesen (Einheit darf dabeistehen).
+pub fn varispeed_lesen(v: &mut Varispeed, text: &str, tempo: f64) -> bool {
+    let zahl: String = text.trim().replace('−', "-").replace(',', ".").chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+')).collect();
+    let Ok(x) = zahl.trim_start_matches('+').parse::<f64>() else { return false };
+    match v.anzeige {
+        VarispeedAnzeige::Prozent => v.prozent = x,
+        VarispeedAnzeige::Tempo if tempo > 0.0 => v.prozent = (x / tempo - 1.0) * 100.0,
+        VarispeedAnzeige::Tempo => return false,
+        VarispeedAnzeige::Verstimmung => v.halbtoene_setzen(x),
+    }
+    v.prozent = v.prozent.clamp(osynth_modell::varispeed::VARISPEED_MIN, osynth_modell::varispeed::VARISPEED_MAX);
+    v.an = true;
+    true
+}
+
+/// Ein Schritt beim Ziehen am Varispeed-Feld: 1 % (fein 0,1 %), in der Anzeige „Verstimmung“
+/// ein Halbton (fein 10 Cent). Schaltet Varispeed ein.
+pub fn varispeed_schritt(v: &mut Varispeed, schritt: i32, fein: bool) {
+    use osynth_modell::varispeed::{VARISPEED_MAX, VARISPEED_MIN};
+    match v.anzeige {
+        VarispeedAnzeige::Verstimmung => {
+            let d = if fein { 0.1 } else { 1.0 };
+            let ht = ((v.halbtoene() / d).round() + schritt as f64) * d;
+            v.halbtoene_setzen(ht);
+        }
+        _ => {
+            let d = if fein { 0.1 } else { 1.0 };
+            v.prozent = (((v.faktor_eingestellt() * 100.0 - 100.0) / d).round() + schritt as f64) * d;
+        }
+    }
+    v.prozent = v.prozent.clamp(VARISPEED_MIN, VARISPEED_MAX);
+    v.an = true;
 }
 
 /// Nenner, durch die das Taktart-Feld beim Ziehen läuft.
@@ -178,6 +231,48 @@ mod tests {
         let davor = p.clone();
         clips_nachfuehren(&mut p, &vorher);
         assert_eq!(p, davor);
+    }
+
+    #[test]
+    fn varispeed_feld() {
+        use osynth_modell::VarispeedModus;
+        let mut v = Varispeed { an: true, modus: VarispeedModus::Band, prozent: 6.0, anzeige: VarispeedAnzeige::Prozent };
+        assert_eq!(varispeed_text(&v, 120.0), "+6,00 %");
+        v.anzeige = VarispeedAnzeige::Tempo;
+        assert_eq!(varispeed_text(&v, 120.0), "127,20");
+        v.anzeige = VarispeedAnzeige::Verstimmung;
+        assert_eq!(varispeed_text(&v, 120.0), "+1,01 HT");
+        v.prozent = -50.0;
+        assert_eq!(varispeed_text(&v, 120.0), "−12,00 HT");
+        v.anzeige = VarispeedAnzeige::Prozent;
+        assert_eq!(varispeed_text(&v, 120.0), "−50,00 %");
+        v.prozent = 0.0;
+        assert_eq!(varispeed_text(&v, 120.0), "0,00 %");
+        // Eingaben in der jeweiligen Anzeige
+        assert!(varispeed_lesen(&mut v, "+12,5 %", 120.0));
+        assert_eq!(v.prozent, 12.5);
+        assert!(varispeed_lesen(&mut v, "−6", 120.0));
+        assert_eq!(v.prozent, -6.0);
+        v.anzeige = VarispeedAnzeige::Tempo;
+        assert!(varispeed_lesen(&mut v, "150", 120.0));
+        assert_eq!(v.prozent, 25.0);
+        v.anzeige = VarispeedAnzeige::Verstimmung;
+        assert!(varispeed_lesen(&mut v, "−12 HT", 120.0));
+        assert!((v.prozent + 50.0).abs() < 1e-9);
+        assert!(!varispeed_lesen(&mut v, "abc", 120.0));
+        // Ziehen: 1 %, fein 0,1 %, schaltet ein; Grenzen −50 % und +100 %
+        let mut v = Varispeed::default();
+        varispeed_schritt(&mut v, 3, false);
+        assert_eq!((v.an, v.prozent), (true, 3.0));
+        varispeed_schritt(&mut v, -1, true);
+        assert!((v.prozent - 2.9).abs() < 1e-9);
+        varispeed_schritt(&mut v, 500, false);
+        assert_eq!(v.prozent, 100.0);
+        varispeed_schritt(&mut v, -500, false);
+        assert_eq!(v.prozent, -50.0);
+        v.anzeige = VarispeedAnzeige::Verstimmung;
+        varispeed_schritt(&mut v, 2, false);
+        assert!((v.halbtoene() + 10.0).abs() < 1e-9, "ganze Halbtöne: {}", v.halbtoene());
     }
 
     /// Der gemeldete Fehler: Am Taktart-Feld ließ sich nur der Zähler ändern.

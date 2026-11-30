@@ -1,9 +1,9 @@
-//! Klartext für Tempo- und Taktartwechsel (OSY-23) im Versionsvergleich.
+//! Klartext für Tempo- und Taktartwechsel (OSY-23) und Varispeed (OSY-22) im Versionsvergleich.
 //!
 //! Tempopunkte und Taktartwechsel haben keine IDs. Verglichen wird nach Lage: derselbe Schlag
 //! bzw. Takt mit anderem Wert gilt als geändert; ein Eintrag, der an einer Stelle fehlt und mit
 //! gleichem Wert an einer anderen auftaucht, gilt als verschoben.
-use osynth_modell::{Projekt, Taktwechsel, TempoPunkt};
+use osynth_modell::{Projekt, Taktwechsel, TempoPunkt, Varispeed, VarispeedAnzeige};
 
 use crate::text::{takt, zahl_kurz};
 use crate::vergleich::Art;
@@ -93,6 +93,35 @@ pub(crate) fn vergleichen(alt: &Projekt, neu: &Projekt) -> Vec<(Art, String)> {
     }
     for a in weg {
         aus.push((Art::Geloescht, format!("Taktartwechsel bei Takt {} entfernt ({})", a.takt, art(&a))));
+    }
+
+    // ---------------------------------------------------------------- Varispeed (OSY-22)
+    let (va, vn) = (alt.varispeed, neu.varispeed);
+    let prozent = |v: &Varispeed| {
+        let p = v.faktor_eingestellt() * 100.0 - 100.0;
+        format!("{}{} %", if p > 0.0 { "+" } else { "" }, zahl_kurz(p))
+    };
+    if va.an != vn.an {
+        if vn.an {
+            aus.push((Art::Geaendert, format!("Varispeed an: {} ({})", prozent(&vn), vn.modus.text())));
+        } else {
+            aus.push((Art::Geaendert, "Varispeed aus".into()));
+        }
+    } else {
+        if va.prozent != vn.prozent {
+            aus.push((Art::Geaendert, format!("Varispeed {} → {}{}", prozent(&va), prozent(&vn), if vn.an { "" } else { " (ausgeschaltet)" })));
+        }
+        if va.modus != vn.modus {
+            aus.push((Art::Geaendert, format!("Varispeed-Modus: {} → {}", va.modus.text(), vn.modus.text())));
+        }
+    }
+    if va.anzeige != vn.anzeige {
+        let name = |a: VarispeedAnzeige| match a {
+            VarispeedAnzeige::Prozent => "Prozent",
+            VarispeedAnzeige::Tempo => "Tempo",
+            VarispeedAnzeige::Verstimmung => "Verstimmung",
+        };
+        aus.push((Art::Geaendert, format!("Varispeed-Anzeige: {} → {}", name(va.anzeige), name(vn.anzeige))));
     }
     aus
 }

@@ -686,3 +686,22 @@ fn klartext_tempo_und_taktart() {
     // gleiche Projekte: nichts
     assert!(vergleiche(&b, &b).is_empty());
 }
+
+/// Varispeed (OSY-22) im Klartext: an, Wert, Modus, aus.
+#[test]
+fn klartext_varispeed() {
+    use projektstand::modell::{Varispeed, VarispeedAnzeige, VarispeedModus};
+    let a = Projekt::neu("V", 120.0);
+    let mut b = a.clone();
+    b.varispeed = Varispeed { an: true, modus: VarispeedModus::Band, prozent: -6.0, ..Default::default() };
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Varispeed an: −6 % (Varispeed (Geschwindigkeit und Tonhöhe))"]);
+    let mut c = b.clone();
+    c.varispeed.prozent = 12.5;
+    c.varispeed.modus = VarispeedModus::NurGeschwindigkeit;
+    assert_eq!(texte(&vergleiche(&b, &c)), ["Varispeed −6 % → +12,5 %", "Varispeed-Modus: Varispeed (Geschwindigkeit und Tonhöhe) → Nur Geschwindigkeit"]);
+    let mut d = c.clone();
+    d.varispeed.an = false;
+    d.varispeed.anzeige = VarispeedAnzeige::Tempo;
+    assert_eq!(texte(&vergleiche(&c, &d)), ["Varispeed aus", "Varispeed-Anzeige: Prozent → Tempo"]);
+    assert!(vergleiche(&d, &d).is_empty());
+}

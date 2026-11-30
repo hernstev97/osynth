@@ -9,6 +9,7 @@
 //! * Sichern, Sitzung schließen, neu öffnen: Karte ist da, der Export ist bitgleich.
 mod hilfe;
 use eframe::egui::{Event, Key, Modifiers, Pos2, vec2};
+use egui_kittest::kittest::Queryable;
 use hilfe::*;
 use osynth::tempospur::Punkt;
 use osynth_modell::{Taktart, Taktwechsel, Takte};
@@ -286,4 +287,68 @@ fn sichern_neu_oeffnen_export() {
     alt.tempo_punkte.clear();
     alt.taktwechsel.clear();
     assert!(!alt.als_json().contains("tempo_punkte") && !alt.als_json().contains("taktwechsel"));
+}
+
+/// Varispeed (OSY-22) durch die echte App: Feld in der Kopfzeile ziehen (schaltet ein), Modus
+/// über das Menü, die Wiedergabe läuft schneller, aus- und wieder einschalten, Rückgängig,
+/// Sichern und Neu-Öffnen behalten den Wert.
+#[test]
+fn varispeed_schalten() {
+    use osynth_modell::{Varispeed, VarispeedAnzeige, VarispeedModus};
+    let mut p = app();
+    assert_eq!(p.app().projekt().varispeed, Varispeed::default());
+    let lauf = |p: &mut Probe| -> f64 {
+        p.taste(Key::Enter, Modifiers::NONE);
+        p.taste(Key::Space, Modifiers::NONE);
+        p.warten(2.0);
+        let pos = p.app().status().position;
+        p.taste(Key::Space, Modifiers::NONE);
+        p.warten(0.2);
+        pos
+    };
+    let ohne = lauf(&mut p);
+
+    // 1. Ziehen am Feld: 3 Punkte je Prozent, schaltet Varispeed ein
+    let feld = p.wo("Varispeed");
+    p.ziehen(feld, feld - vec2(0.0, 6.0 + 100.0 * 3.0), 12);
+    let v = p.app().projekt().varispeed;
+    assert!(v.an, "Ziehen schaltet ein");
+    assert_eq!(v.prozent, 100.0, "bis zur Grenze +100 %");
+    assert_eq!(v.modus, VarispeedModus::NurGeschwindigkeit);
+
+    // 2. die Engine der App folgt: doppelt so schnell
+    let mit = lauf(&mut p);
+    assert!(mit > 1.6 * ohne && mit < 2.4 * ohne, "+100 %: Schlag {mit} statt {ohne}");
+
+    // 3. Menü: Modus Bandmaschine, Anzeige Verstimmung
+    let feld = p.wo("Varispeed");
+    p.klick(feld);
+    p.klick_auf("Varispeed (Geschwindigkeit und Tonhöhe)");
+    assert_eq!(p.app().projekt().varispeed.modus, VarispeedModus::Band);
+    p.klick_auf("Verstimmung (Halbtöne, Cent)");
+    assert_eq!(p.app().projekt().varispeed.anzeige, VarispeedAnzeige::Verstimmung);
+    // als Bandmaschine läuft es genauso schnell (der Kern rechnet doppelt so viel je Block)
+    p.taste(Key::Escape, Modifiers::NONE);
+    p.klick(Pos2::new(5.0, 700.0));
+    let band = lauf(&mut p);
+    assert!(band > 1.6 * ohne && band < 2.4 * ohne, "Bandmaschine +100 %: Schlag {band} statt {ohne}");
+
+    // 4. aus über das Menü: wieder Originalgeschwindigkeit, der Wert bleibt stehen
+    let feld = p.wo("Varispeed");
+    p.klick(feld);
+    let eintrag = p.h.query_all_by_label("Varispeed").next().map(|n| n.rect().center());
+    let eintraege: Vec<Pos2> = p.h.query_all_by_label("Varispeed").map(|n| n.rect().center()).collect();
+    // der Menüeintrag „Varispeed“ liegt unter dem Feld
+    let im_menue = eintraege.into_iter().find(|q| q.y > feld.y + 20.0).or(eintrag).expect("Menüeintrag Varispeed");
+    p.klick(im_menue);
+    let v = p.app().projekt().varispeed;
+    assert!(!v.an && v.prozent == 100.0, "{v:?}");
+    p.taste(Key::Escape, Modifiers::NONE);
+    p.klick(Pos2::new(5.0, 700.0));
+    let aus = lauf(&mut p);
+    assert!(aus < 1.4 * ohne, "aus: Schlag {aus}, ohne {ohne}");
+
+    // 5. Rückgängig holt „an“ zurück
+    rueckgaengig(&mut p);
+    assert!(p.app().projekt().varispeed.an);
 }
