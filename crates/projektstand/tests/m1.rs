@@ -566,3 +566,21 @@ fn zustaende_auf_bus_und_master() {
     );
     let _ = neue_id("x");
 }
+
+/// OSY-11: Loop eines Clips im Klartext der Versionen.
+#[test]
+fn klartext_loop() {
+    let mut a = Projekt::neu("Loop", 120.0);
+    a.spur_hinzufuegen("Bass", SpurArt::Midi).clip_hinzufuegen("Hook", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default()));
+    let mut b = a.clone();
+    b.spuren[0].clips[0].laenge = 16.0;
+    b.spuren[0].clips[0].schleife = Some(projektstand::modell::Schleife { laenge: 4.0, versatz: 0.0 });
+    let t = texte(&vergleiche(&a, &b));
+    assert!(t.iter().any(|x| x == "Clip ‚Hook‘ auf ‚Bass‘ wird wiederholt (Loop 1 Takt)"), "{t:?}");
+    let mut c = b.clone();
+    c.spuren[0].clips[0].schleife = Some(projektstand::modell::Schleife { laenge: 2.0, versatz: 0.0 });
+    assert!(texte(&vergleiche(&b, &c)).iter().any(|x| x.contains("Loop") && x.contains("→")), "{:?}", texte(&vergleiche(&b, &c)));
+    let mut d = c.clone();
+    d.spuren[0].clips[0].schleife = None;
+    assert!(texte(&vergleiche(&c, &d)).iter().any(|x| x == "Clip ‚Hook‘ auf ‚Bass‘ wird nicht mehr wiederholt"));
+}
