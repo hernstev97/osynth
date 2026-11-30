@@ -20,6 +20,8 @@ pub mod app;
 pub mod arrangement;
 pub mod audioeditor;
 pub mod bearbeiten;
+// Paket K (Arbeitsfluss): Griffe am Clip
+pub mod clipgriffe;
 pub mod demo;
 pub mod dnd;
 pub mod export;

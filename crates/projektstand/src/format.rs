@@ -118,6 +118,7 @@ fn anheben(p: Projekt1) -> Projekt {
                 farbe: None,
                 stumm: false,
                 inhalt: ClipInhalt::Audio(AudioClip::neu(c.sample)),
+                schleife: None,
             })
             .collect();
         neu.spuren.push(m::Spur {

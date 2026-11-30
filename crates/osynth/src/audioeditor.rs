@@ -48,7 +48,8 @@ fn ziehwert(ui: &mut egui::Ui, id: Id, links: egui::Pos2, etikett: &str, wert: &
 }
 
 impl AudioEditor {
-    pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, clip_id: &str) {
+    /// `auswahl` = gewählte Clips im Arrangement: die Clip-Lautstärke ändert alle relativ (OSY-10).
+    pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, clip_id: &str, auswahl: &[String]) {
         let tempo = p.tempo;
         let Some((si, ci)) = b::clip_finden(p, clip_id) else { return };
         let spur_name = p.spuren[si].name.clone();
@@ -110,7 +111,33 @@ impl AudioEditor {
             a.modus = StretchModus::Tonal;
         }
         x -= 8.0;
-        pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(12.0), theme::T_3);
+        let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(12.0), theme::T_3);
+        x = st.min.x - 16.0;
+        self.pegel_feld(ui, &pa, x, cy, p, clip_id, auswahl);
+    }
+
+    /// Clip-Lautstärke (OSY-10) als ziehbarer Wert wie Halbtöne: senkrecht ziehen 0,5 dB je
+    /// Schritt (Umschalt 0,1 dB), Doppelklick 0 dB. Wirkt relativ auf alle gewählten Audioclips.
+    #[allow(clippy::too_many_arguments)]
+    fn pegel_feld(&mut self, ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str, auswahl: &[String]) {
+        let Some(ClipInhalt::Audio(a)) = b::clip(p, clip_id).map(|c| &c.inhalt) else { return };
+        let text = crate::clipgriffe::pegel_text(a.pegel_db);
+        // feste Breite (wie „−60,0 dB“), damit die Leiste beim Ziehen nicht springt
+        let probe = Segment { text: Some("−60,0 dB".into()), klein: Some("Lautstärke".into()), ..Default::default() };
+        let x = rechts - malen::grp_breite(pa, GrpArt::Klein, std::slice::from_ref(&probe));
+        let (d, resp, _) = ziehwert(ui, Id::unique("ae-pegel"), pos2(x, cy), "Lautstärke", &text, &mut self.zieh_rest, 2.0);
+        let mut ids: Vec<String> = auswahl.to_vec();
+        if !ids.iter().any(|i| i == clip_id) {
+            ids = vec![clip_id.to_string()];
+        }
+        if d != 0 {
+            let fein = ui.input(|i| i.modifiers.shift);
+            b::pegel_relativ(p, &b::pegel_ausgang(p, &ids), d as f64 * if fein { 0.1 } else { 0.5 });
+        }
+        if resp.on_hover_text("Clip-Lautstärke: ziehen (Umschalt fein), Doppelklick 0 dB. Gilt für alle gewählten Clips").double_clicked() {
+            let null: Vec<(String, f64)> = b::pegel_ausgang(p, &ids).into_iter().map(|(i, _)| (i, 0.0)).collect();
+            b::pegel_relativ(p, &null, 0.0);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -170,6 +197,8 @@ impl AudioEditor {
             match wellen.holen(&a.sample.inhalt, pfad, ui.ctx()) {
                 Some(u) => {
                     wellenform_zeichnen(&cp, cr, cr.intersect(flaeche), &c, a, &u, self.achse.px_pro_schlag, tempo, inhalt_f);
+                    // Loop-Grenzen und Blenden wie im Arrangement (OSY-10/11)
+                    crate::clipgriffe::ueberlagerung_mit_kopf(&cp.with_clip_rect(cr.intersect(flaeche)), cr, &c, self.achse.px_pro_schlag, 2.0);
                     // Sample-Länge und Dehnung als Text
                     let faktor = a.zeitfaktor(tempo);
                     let info = format!(

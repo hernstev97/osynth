@@ -8,6 +8,7 @@
 //! Aufklappfeld „Quantisieren“ offen),
 //! `startmarker`; Paket S (Arbeitsfluss): `ablage-spur`, `ablage-neu`, `ablage-mixer`,
 //! `umsortieren`, `bildlauf`, `spurmenue`.
+//! `clips` (Paket K: Audioclip mit Blenden, Lautstärke und Loop, MIDI-Loop, Editor offen).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -38,6 +39,7 @@ fn main() {
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
+        .with_step_dt(1.0 / 60.0)
         .with_context_setup(|ctx| theme::einrichten(ctx))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
@@ -181,6 +183,7 @@ fn main() {
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
         }
+        "clips" => clips_szene(&mut hh),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
             hh.step();
@@ -368,4 +371,81 @@ fn spuren_mit_clips(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &st
     klick(hh, "Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
     hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
     hh.step();
+}
+
+/// Paket K (OSY-10, OSY-11): Drums-Loop mit Einblende, Ausblende, −4,5 dB und drei
+/// Wiederholungen; Keys mit Blenden; MIDI-Bass als Loop. Der Drums-Clip ist im Editor offen,
+/// die Maus steht auf seinem Lautstärke-Griff (Griffe und Wert sichtbar).
+fn clips_szene(hh: &mut Harness<App>) {
+    use osynth_modell::{AudioClip, ClipInhalt, MidiClip, Note, Schleife, SpurArt};
+    let material = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../material");
+    {
+        let s = hh.state_mut().sitzung_mut();
+        // die MIDI-Spur aus dem Anfang weg, eigene Spuren in Ruhe aufbauen
+        s.projekt.spuren.clear();
+        let drums = s.sample_importieren(&material.join("drums_120bpm.wav")).expect("drums");
+        let keys = s.sample_importieren(&material.join("keys_120bpm.wav")).expect("keys");
+        let p = &mut s.projekt;
+        let mut a = AudioClip::neu(drums.sample);
+        a.quell_tempo = drums.tempo_vorschlag;
+        a.modus = drums.modus_vorschlag;
+        a.einblenden = 1.0;
+        a.ausblenden = 3.0;
+        a.pegel_db = -4.5;
+        let laenge = drums.dauer_s * drums.tempo_vorschlag.unwrap_or(120.0) / 60.0;
+        let d = p.spur_hinzufuegen("Drums", SpurArt::Audio);
+        d.farbe = 1;
+        d.clip_hinzufuegen("Drums", 4.0, laenge * 3.0, ClipInhalt::Audio(a)).schleife = Some(Schleife { laenge, versatz: 0.0 });
+        let mut k = AudioClip::neu(keys.sample);
+        k.quell_tempo = keys.tempo_vorschlag;
+        k.modus = keys.modus_vorschlag;
+        k.einblenden = 2.0;
+        k.ausblenden = 4.0;
+        k.pegel_db = 2.0;
+        let kl = keys.dauer_s * keys.tempo_vorschlag.unwrap_or(120.0) / 60.0;
+        let ks = p.spur_hinzufuegen("Keys", SpurArt::Audio);
+        ks.farbe = 6;
+        ks.clip_hinzufuegen("Keys", 12.0, kl, ClipInhalt::Audio(k));
+        let noten = [(0.0, 0.75, 36u8), (1.0, 0.5, 36), (1.5, 0.5, 43), (2.5, 0.5, 41), (3.0, 1.0, 39)]
+            .iter()
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .collect();
+        let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
+        b.farbe = 4;
+        b.clip_hinzufuegen("Bass", 4.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+    }
+    for _ in 0..5 {
+        hh.step();
+    }
+    let cr = {
+        let app = hh.state();
+        let c = &app.projekt().spuren[0].clips[0];
+        let spur = app.arrangement().spur_lage(0).expect("Spur");
+        let a = app.arrangement();
+        egui::Rect::from_min_max(egui::pos2(a.x_von(c.position) + 1.0, spur.min.y + 4.0), egui::pos2(a.x_von(c.position + c.laenge) - 1.0, spur.max.y - 5.0))
+    };
+    // Doppelklick in den Clip öffnet den Editor (Abstand zu den Klicks davor, sonst Dreifachklick)
+    for _ in 0..30 {
+        hh.step();
+    }
+    let mitte = egui::pos2(cr.min.x + 40.0, cr.max.y - 8.0);
+    for _ in 0..2 {
+        for an in [true, false] {
+            hh.event(Event::PointerMoved(mitte));
+            hh.event(Event::PointerButton { pos: mitte, button: PointerButton::Primary, pressed: an, modifiers: Modifiers::NONE });
+            hh.step();
+        }
+    }
+    // Wellenformen laden im Hintergrund
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        hh.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Maus auf den Lautstärke-Griff (oben in der Mitte des Clipkörpers)
+    let griff = egui::pos2(cr.center().x, cr.min.y + osynth::clipgriffe::kopf_h(cr));
+    hh.event(Event::PointerMoved(griff));
+    for _ in 0..3 {
+        hh.step();
+    }
 }

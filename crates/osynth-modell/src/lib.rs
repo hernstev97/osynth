@@ -305,6 +305,97 @@ pub struct Clip {
     #[serde(default)]
     pub stumm: bool,
     pub inhalt: ClipInhalt,
+    /// Loop wie in Logic (OSY-11): Der Inhalt wiederholt sich über die ganze Länge, ohne
+    /// kopiert zu werden. `None` = kein Loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schleife: Option<Schleife>,
+}
+
+/// Wiederholung eines Clips. Der Inhalt eines Durchgangs ist bei MIDI `[0, laenge)` der
+/// Noten, bei Audio `laenge` Schläge ab `versatz_s` im Sample.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Schleife {
+    /// Länge eines Durchgangs in Schlägen
+    pub laenge: f64,
+    /// Wo im ersten Durchgang der Clip beginnt (Schläge, `0 ≤ versatz < laenge`). Entsteht
+    /// beim Teilen oder Kürzen am Anfang; der Inhalt bleibt dabei an seiner Stelle im Song.
+    #[serde(default)]
+    pub versatz: f64,
+}
+
+/// Kürzester Durchgang eines Loops in Schlägen (schützt vor endlos vielen Wiederholungen).
+pub const MIN_DURCHGANG: f64 = 1.0 / 64.0;
+
+/// Ein Stück eines Clips, das ohne Sprung im Inhalt spielt (ein Durchgang oder ein Teil davon).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Abschnitt {
+    /// Anfang und Ende in Schlägen ab Clip-Anfang
+    pub anfang: f64,
+    pub ende: f64,
+    /// Inhaltszeit am Anfang des Stücks (Schläge ab Anfang des Durchgangs)
+    pub inhalt: f64,
+    /// Nummer des Durchgangs (0 = der erste, im Arrangement der „echte“ Clip)
+    pub durchgang: u32,
+}
+
+/// Iterator über die [`Abschnitt`]e eines Clips, ohne Speicherreservierung.
+#[derive(Clone, Debug)]
+pub struct Abschnitte {
+    t: f64,
+    ende: f64,
+    laenge: f64,
+    u: f64,
+    n: u32,
+}
+
+impl Iterator for Abschnitte {
+    type Item = Abschnitt;
+    fn next(&mut self) -> Option<Abschnitt> {
+        if !(self.t < self.ende - 1e-9) {
+            return None;
+        }
+        let e = (self.t + (self.laenge - self.u)).min(self.ende);
+        let a = Abschnitt { anfang: self.t, ende: e, inhalt: self.u, durchgang: self.n };
+        self.t = e;
+        self.u = 0.0;
+        self.n += 1;
+        Some(a)
+    }
+}
+
+impl Clip {
+    /// Gültiger Loop (Durchgang mindestens [`MIN_DURCHGANG`], Versatz im Durchgang) oder `None`.
+    pub fn loop_werte(&self) -> Option<Schleife> {
+        let s = self.schleife?;
+        if !s.laenge.is_finite() || !s.versatz.is_finite() {
+            return None;
+        }
+        let laenge = s.laenge.max(MIN_DURCHGANG);
+        Some(Schleife { laenge, versatz: s.versatz.rem_euclid(laenge) })
+    }
+
+    /// Länge eines Durchgangs: mit Loop die Schleifenlänge, sonst die ganze Cliplänge.
+    pub fn durchgang(&self) -> f64 {
+        self.loop_werte().map(|s| s.laenge).unwrap_or(self.laenge)
+    }
+
+    /// Inhaltszeit (Schläge ab Anfang des Durchgangs bzw. des Clips) zur Clipzeit `t`.
+    pub fn inhalt_bei(&self, t: f64) -> f64 {
+        match self.loop_werte() {
+            Some(s) => (t + s.versatz).rem_euclid(s.laenge),
+            None => t,
+        }
+    }
+
+    /// Stücke des Clips ohne Sprung im Inhalt: ohne Loop genau eins `(0, laenge, 0)`, mit Loop
+    /// eins je (angeschnittenem) Durchgang.
+    pub fn abschnitte(&self) -> Abschnitte {
+        let ende = if self.laenge.is_finite() { self.laenge.max(0.0) } else { 0.0 };
+        match self.loop_werte() {
+            Some(s) => Abschnitte { t: 0.0, ende, laenge: s.laenge, u: s.versatz, n: 0 },
+            None => Abschnitte { t: 0.0, ende, laenge: f64::INFINITY, u: 0.0, n: 0 },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -578,6 +669,7 @@ impl Spur {
             farbe: None,
             stumm: false,
             inhalt,
+            schleife: None,
         });
         self.clips.last_mut().expect("gerade angelegt")
     }
@@ -676,5 +768,39 @@ mod tests {
         assert!((a.zeitfaktor(96.0) - 1.25).abs() < 1e-12);
         a.folgt_tempo = false;
         assert_eq!(a.zeitfaktor(96.0), 1.0);
+    }
+
+    #[test]
+    fn loop_abschnitte() {
+        let mut p = Projekt::neu("Test", 120.0);
+        let c = p.spur_hinzufuegen("Lead", SpurArt::Midi).clip_hinzufuegen("L", 8.0, 10.0, ClipInhalt::Midi(MidiClip::default()));
+        let teile = |c: &Clip| c.abschnitte().map(|a| (a.anfang, a.ende, a.inhalt, a.durchgang)).collect::<Vec<_>>();
+        assert_eq!(teile(c), vec![(0.0, 10.0, 0.0, 0)]);
+        c.schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+        assert_eq!(teile(c), vec![(0.0, 4.0, 0.0, 0), (4.0, 8.0, 0.0, 1), (8.0, 10.0, 0.0, 2)]);
+        assert_eq!(c.durchgang(), 4.0);
+        // nach Teilen/Kürzen am Anfang: der Clip beginnt mitten im Durchgang
+        c.schleife = Some(Schleife { laenge: 4.0, versatz: 1.0 });
+        assert_eq!(teile(c), vec![(0.0, 3.0, 1.0, 0), (3.0, 7.0, 0.0, 1), (7.0, 10.0, 0.0, 2)]);
+        // Unsinn im Modell ergibt keine endlose Schleife
+        c.schleife = Some(Schleife { laenge: 0.0, versatz: 0.0 });
+        assert_eq!(c.abschnitte().count(), (10.0 / MIN_DURCHGANG) as usize);
+        c.schleife = Some(Schleife { laenge: f64::NAN, versatz: 0.0 });
+        assert_eq!(teile(c), vec![(0.0, 10.0, 0.0, 0)]);
+    }
+
+    /// Projekte von vor OSY-11 laden unverändert (kein Loop), und ohne Loop wird nichts
+    /// Neues geschrieben.
+    #[test]
+    fn loop_feld_additiv() {
+        let mut p = Projekt::neu("Test", 120.0);
+        p.spur_hinzufuegen("Lead", SpurArt::Midi).clip_hinzufuegen("Hook", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default()));
+        let j = p.als_json();
+        assert!(!j.contains("schleife"));
+        let q = Projekt::aus_json(&j).unwrap();
+        assert_eq!(q.spuren[0].clips[0].schleife, None);
+        p.spuren[0].clips[0].schleife = Some(Schleife { laenge: 2.0, versatz: 0.5 });
+        let q = Projekt::aus_json(&p.als_json()).unwrap();
+        assert_eq!(p, q);
     }
 }

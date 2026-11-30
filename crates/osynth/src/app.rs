@@ -132,6 +132,7 @@ pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, positi
         farbe: None,
         stumm: false,
         inhalt: ClipInhalt::Audio(a),
+        schleife: None,
     };
     let id = b::aufnahme_einhaengen(spur, clip, lauf);
     lauf.push(id);
@@ -164,6 +165,10 @@ impl App {
     }
     pub fn sitzung(&self) -> &Sitzung {
         &self.sitzung
+    }
+    /// Für Vorschauen (Beispiel `ansicht`): Projekt und Samples direkt einrichten.
+    pub fn sitzung_mut(&mut self) -> &mut Sitzung {
+        &mut self.sitzung
     }
     pub fn engine(&self) -> Option<&Engine> {
         self.engine.as_ref()
@@ -458,6 +463,7 @@ impl App {
                             farbe: None,
                             stumm: false,
                             inhalt: ClipInhalt::Midi(MidiClip { noten }),
+                            schleife: None,
                         };
                         let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);
                         self.aufnahme_lauf.push(id);
@@ -1010,7 +1016,7 @@ impl App {
                 let audio = self.roll.clip.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
                 if audio {
                     let id = self.roll.clip.clone().unwrap();
-                    self.audio.kopfleiste(ui, info_r, projekt, &id);
+                    self.audio.kopfleiste(ui, info_r, projekt, &id, &self.auswahl.clips);
                 } else {
                     self.roll.kopfleiste(ui, info_r, projekt);
                 }

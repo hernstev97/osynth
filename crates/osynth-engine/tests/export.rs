@@ -107,3 +107,55 @@ fn export_andere_rate_und_fehler() {
     let e = Export { bits: 12, ..e };
     assert!(Engine::exportieren(&p, &Quelle(d.clone()), &e, &mut |_| {}).is_err());
 }
+
+/// OSY-10/11: Clip-Pegel, Blenden und Loop landen im Export genau so, wie sie spielen.
+/// Pegel nachgemessen (Gleichspannung 0,5 → −6 dB = 0,2506), Blenden in der Mitte halb,
+/// Wiederholungen ohne Lücke, Ende still.
+#[test]
+fn export_blenden_pegel_loop() {
+    let d = ordner("export-clip");
+    // 0,4 s Gleichspannung, links 0,5, rechts 0,25
+    let s = wav(&d, "dc.wav", &gleich(0.5, 0.25, 0.4), SR);
+    let mut p = Projekt::neu("Clip", 120.0);
+    let t = p.spur_hinzufuegen("T", SpurArt::Audio);
+    let mut a = AudioClip::neu(s);
+    a.pegel_db = -6.0;
+    a.einblenden = 0.5; // 12000 Samples
+    a.ausblenden = 1.0; // 24000 Samples
+    // Clip ab Schlag 1, 4 Schläge; Durchgang 1 Schlag (24000 Samples) aus 0,4 s (19200) Sample:
+    // je Durchgang 19200 Samples Ton, 4800 still
+    t.clip_hinzufuegen("Loop", 1.0, 4.0, ClipInhalt::Audio(a)).schleife = Some(Schleife { laenge: 1.0, versatz: 0.0 });
+    let ziel = d.join("clip.wav");
+    let e = Export { ziel: ziel.clone(), bereich: None, abtastrate: SR, bits: 32, ausklang_s: 0.0 };
+    Engine::exportieren(&p, &Quelle(d.clone()), &e, &mut |_| {}).unwrap();
+    let (_, v) = lesen(&ziel);
+    let links = |i: usize| v[2 * i];
+    let rechts = |i: usize| v[2 * i + 1];
+    let g = db(-6.0);
+    assert_eq!(v.len(), 2 * 5 * 24000, "bis zum Clip-Ende");
+    assert!((0..24000).all(|i| links(i) == 0.0), "vor dem Clip still");
+    // Einblende: Anfang 0, Mitte halb, danach voller Clip-Pegel
+    let a0 = 24000;
+    assert_eq!(links(a0), 0.0);
+    assert!((links(a0 + 6000) - 0.5 * g * 0.5).abs() < 1e-5, "Mitte Einblende {}", links(a0 + 6000));
+    // gemessener Pegel im ersten Durchgang nach der Blende: −6 dB
+    let mittel = (a0 + 12000..a0 + 19000).map(links).sum::<f32>() / 7000.0;
+    let gemessen = 20.0 * (mittel / 0.5).log10();
+    assert!((gemessen + 6.0).abs() < 0.01, "Clip-Pegel gemessen {gemessen} dB");
+    assert!((rechts(a0 + 15000) - 0.25 * g).abs() < 1e-6);
+    // Rest des Durchgangs still, zweiter Durchgang beginnt sample-genau auf Schlag 2
+    assert!((a0 + 19200..a0 + 24000).all(|i| links(i) == 0.0));
+    assert!((links(a0 + 24000) - 0.5 * g).abs() < 1e-6, "zweiter Durchgang");
+    assert!((links(a0 + 48000 + 100) - 0.5 * g).abs() < 1e-6, "dritter Durchgang");
+    // Ausblende über den letzten Schlag: Mitte halb, Ende still
+    let ende = a0 + 4 * 24000;
+    assert!((links(ende - 12000) - 0.5 * g * 0.5).abs() < 1e-4, "Mitte Ausblende {}", links(ende - 12000));
+    assert!(links(ende - 1).abs() < 1e-4);
+    // derselbe Clip im Prüfstand (Wiedergabe) ist bitgleich
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    let [sl, sr] = ps.rendern(5 * 24000, 333);
+    for i in 0..5 * 24000 {
+        assert_eq!((links(i), rechts(i)), (sl[i], sr[i]), "Sample {i}");
+    }
+}

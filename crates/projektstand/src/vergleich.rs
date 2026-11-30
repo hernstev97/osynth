@@ -640,6 +640,16 @@ impl Sammler<'_> {
         if alt.farbe != neu.farbe {
             self.geaendert(format!("Farbe von Clip ‚{name}‘ auf ‚{spur}‘ geändert"));
         }
+        if alt.schleife != neu.schleife {
+            self.geaendert(match (alt.schleife, neu.schleife) {
+                (None, Some(s)) => format!("Clip ‚{name}‘ auf ‚{spur}‘ wird wiederholt (Loop {})", crate::text::laenge(s.laenge, tk)),
+                (Some(_), None) => format!("Clip ‚{name}‘ auf ‚{spur}‘ wird nicht mehr wiederholt"),
+                (Some(a), Some(b)) if a.laenge != b.laenge => {
+                    format!("Clip ‚{name}‘ auf ‚{spur}‘: Loop {}", laengen(a.laenge, b.laenge, tk))
+                }
+                _ => format!("Clip ‚{name}‘ auf ‚{spur}‘: Loop verschoben"),
+            });
+        }
         match (&alt.inhalt, &neu.inhalt) {
             (ClipInhalt::Audio(a), ClipInhalt::Audio(b)) => self.audio(spur, name, a, b),
             (ClipInhalt::Midi(a), ClipInhalt::Midi(b)) => self.noten(spur, name, a, b),

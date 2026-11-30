@@ -211,3 +211,52 @@ fn runde2_reserviert_nichts() {
     }
     assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern (Runde 2)");
 }
+
+/// OSY-10/11: Loops (Audio und MIDI), Blenden und Clip-Pegel, auch beim Ändern während der
+/// Wiedergabe und mit Cycle – unter `assert_no_alloc`.
+#[test]
+fn loops_und_blenden_reservieren_nichts() {
+    let d = ordner("echtzeit-loop");
+    let s = wav(&d, "loop.wav", &gleich(0.1, -0.1, 0.7), SR);
+    let mut p = Projekt::neu("Loop", 120.0);
+    p.loop_bereich = LoopBereich { an: true, start: 1.0, ende: 7.5 };
+    let a = p.spur_hinzufuegen("A", SpurArt::Audio);
+    let mut c = AudioClip::neu(s);
+    c.einblenden = 0.5;
+    c.ausblenden = 1.0;
+    c.pegel_db = -3.0;
+    a.clip_hinzufuegen("A", 0.5, 12.0, ClipInhalt::Audio(c)).schleife = Some(Schleife { laenge: 1.5, versatz: 0.25 });
+    let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
+    // dichte Noten, die über die Grenze ragen, und dieselbe Note an der Grenze
+    let mut noten: Vec<Note> = (0..24).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 6.0, laenge: 0.9, anschlag: 90, kanal: (i % 3) as u8 }).collect();
+    noten.push(Note { tonhoehe: 60, start: 0.0, laenge: 4.0, anschlag: 100, kanal: 0 });
+    m.clip_hinzufuegen("Noten", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
+    let mut ps = pruefstand(&d);
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    ps.befehl(Befehl::Abspielen);
+    ps.pflegen();
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let vorher = violation_count();
+    for b in 0..3000usize {
+        if b % 250 == 0 {
+            // Bedienung während der Wiedergabe: Loop länger/kürzer, Blenden, Pegel
+            let k = (b / 250) as f64;
+            p.spuren[0].clips[0].schleife = Some(Schleife { laenge: 0.75 + (k % 4.0) * 0.5, versatz: 0.25 });
+            p.spuren[1].clips[0].schleife = if b % 500 == 0 { Some(Schleife { laenge: 1.0 + (k % 3.0), versatz: k % 2.0 * 0.5 }) } else { None };
+            if let ClipInhalt::Audio(x) = &mut p.spuren[0].clips[0].inhalt {
+                x.pegel_db = -(k % 12.0);
+                x.einblenden = k % 3.0 * 0.25;
+            }
+            ps.projekt(&p);
+        }
+        if b == 1700 {
+            ps.befehl(Befehl::Springen(5.9));
+        }
+        ps.pflegen();
+        assert_no_alloc(|| ps.block(&mut l, &mut r));
+        assert!(l.iter().chain(r.iter()).all(|x| x.is_finite()));
+    }
+    assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Loops");
+}

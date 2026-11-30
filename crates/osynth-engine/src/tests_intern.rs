@@ -170,6 +170,8 @@ fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
             ein: 0.0,
             aus: 0.0,
             kante: 0.0,
+            schleife: 0.0,
+            schleife_anker: 0.0,
         }],
         noten: Vec::new(),
     }));

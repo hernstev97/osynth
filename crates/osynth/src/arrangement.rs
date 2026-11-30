@@ -40,6 +40,8 @@ enum Ziehen {
     LoopVerschieben { versatz: f64, laenge: f64 },
     Position,
     Zoom,
+    /// Blende, Clip-Pegel, Loop oder Durchgang (Paket K, `clipgriffe.rs`)
+    Griff(crate::clipgriffe::GriffZiehen),
 }
 
 /// Senkrechte Aufteilung der Spuren (Höhe je Spur, Logic): oben = Anfang jeder Zeile
@@ -979,6 +981,29 @@ impl Arrangement {
         {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
+        // Griffe am Clip (Blenden, Pegel, Loop): beim Überfahren zeigen, beim Ziehen halten
+        let griff_hover = match (&self.ziehen, maus, &ueber_clip) {
+            (None, Some(m), Some((id, cr, _))) if self.werkzeug == Werkzeug::Zeiger => {
+                b::clip(p, id).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px)).map(|g| (id.clone(), *cr, g))
+            }
+            _ => None,
+        };
+        if let Some((_, _, g)) = &griff_hover {
+            ui.ctx().set_cursor_icon(crate::clipgriffe::zeiger(*g));
+        }
+        let griff_zeigen = match (&self.ziehen, &ueber_clip) {
+            (Some(Ziehen::Griff(z)), _) => treffer.iter().find(|t| t.0 == z.id).map(|t| (t.0.clone(), t.1, Some(z.griff))),
+            (None, Some((id, cr, _))) if self.werkzeug == Werkzeug::Zeiger => Some((id.clone(), *cr, griff_hover.as_ref().map(|g| g.2))),
+            _ => None,
+        };
+        if let Some((id, cr, aktiv)) = griff_zeigen
+            && let Some(c) = b::clip(p, &id)
+        {
+            crate::clipgriffe::griffe_zeichnen(&pa.with_clip_rect(cr.intersect(r)), cr, c, px, aktiv);
+            if let Some(Ziehen::Griff(z)) = &self.ziehen {
+                ui.ctx().set_cursor_icon(crate::clipgriffe::zeiger(z.griff));
+            }
+        }
         // Schere: Schnittlinie zeigen
         if self.werkzeug == Werkzeug::Schere && let (Some(m), Some((_, cr, _))) = (maus, &ueber_clip) {
             let s = self.raster.einrasten(schlag_bei(m), t);
@@ -1003,7 +1028,10 @@ impl Arrangement {
                         }
                         auswahl.clips.push(id.clone());
                     }
-                    if let Some(re) = rand(m, *cr) {
+                    let griff = b::clip(p, id).filter(|_| self.werkzeug == Werkzeug::Zeiger).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px));
+                    if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m)) {
+                        self.ziehen = Some(Ziehen::Griff(z));
+                    } else if let Some(re) = rand(m, *cr) {
                         if let Some(c) = b::clip(p, id) {
                             self.ziehen = Some(Ziehen::Rand { id: id.clone(), rechts: re, ursprung: c.clone() });
                         }
@@ -1069,10 +1097,15 @@ impl Arrangement {
                         *c = ursprung.clone();
                         if rechts {
                             b::laenge_setzen(c, s - c.position);
+                            b::schleife_pruefen(c, tempo);
                         } else {
                             b::anfang_setzen(c, s, tempo);
                         }
                     }
+                }
+                Some(Ziehen::Griff(z)) => {
+                    let s = if mods.ctrl { s } else { self.raster.einrasten(s, t) };
+                    crate::clipgriffe::ziehen(&z, p, m, s, px, mods.shift);
                 }
                 Some(Ziehen::Neu { id, anfang }) => {
                     let e = self.raster.einrasten(s, t);
@@ -1154,8 +1187,11 @@ impl Arrangement {
                 }
             }
         }
-        if resp.double_clicked() && let Some((id, _, _)) = &ueber_clip {
-            aktionen.push(Aktion::EditorOeffnen(id.clone()));
+        if resp.double_clicked() && let Some((id, cr, _)) = &ueber_clip {
+            let griff = resp.interact_pointer_pos().filter(|_| self.werkzeug == Werkzeug::Zeiger).and_then(|m| b::clip(p, id).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px)));
+            if !griff.is_some_and(|g| crate::clipgriffe::doppelklick(p, &auswahl.clips, id, g)) {
+                aktionen.push(Aktion::EditorOeffnen(id.clone()));
+            }
         }
         // Kontextmenü eines Clips
         if resp.secondary_clicked() {
@@ -1461,6 +1497,7 @@ pub fn clip_zeichnen(
             ClipInhalt::Midi(m) => noten_vorschau(&pa, koerper, sichtbar, c, &m.noten, px_pro_schlag, inhalt_f),
         }
     }
+    crate::clipgriffe::ueberlagerung(&pa, cr, c, px_pro_schlag);
     if gewaehlt {
         pa.rect_stroke(cr, CornerRadius::same(3), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
     }
@@ -1489,8 +1526,11 @@ pub fn wellenform_zeichnen(
     let mut mesh = Mesh::default();
     let mut x = malen::px(sichtbar.min.x, ppp);
     while x < sichtbar.max.x {
-        let s0 = (x - koerper.min.x) as f64 / px_pro_schlag;
-        let s1 = (x + schritt - koerper.min.x) as f64 / px_pro_schlag;
+        let t0 = (x - koerper.min.x) as f64 / px_pro_schlag;
+        // Loop (OSY-11): Inhaltszeit im Durchgang; Blenden (OSY-10) skalieren die Wellenform mit
+        let s0 = c.inhalt_bei(t0);
+        let s1 = s0 + schritt as f64 / px_pro_schlag;
+        let gain = gain * blenden_faktor(c, a, t0);
         let mut f0 = (a.versatz_s + s0 * sek_pro_schlag) * sr;
         let mut f1 = (a.versatz_s + s1 * sek_pro_schlag) * sr;
         if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
@@ -1512,8 +1552,19 @@ pub fn wellenform_zeichnen(
         }
         x += schritt;
     }
-    let _ = c;
     pa.add(egui::Shape::mesh(mesh));
+}
+
+/// Verstärkung der Blenden an der Clipzeit `t` (Schläge), linear wie in der Engine.
+fn blenden_faktor(c: &Clip, a: &osynth_modell::AudioClip, t: f64) -> f32 {
+    let mut g = 1.0;
+    if a.einblenden > 0.0 && t < a.einblenden {
+        g *= (t / a.einblenden).max(0.0);
+    }
+    if a.ausblenden > 0.0 && c.laenge - t < a.ausblenden {
+        g *= ((c.laenge - t) / a.ausblenden).max(0.0);
+    }
+    g as f32
 }
 
 pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, noten: &[osynth_modell::Note], px_pro_schlag: f64, farbe: Color32) {
@@ -1525,6 +1576,31 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
     let pad = 3.0;
     let h = koerper.height();
     let nh = (h * 0.13).clamp(3.0, 6.0);
+    // Loop (OSY-11): Noten jedes Durchgangs, abgeschnitten an der Grenze
+    if c.schleife.is_some() {
+        let durchgang = c.durchgang();
+        for ab in c.abschnitte() {
+            let xa = koerper.min.x + (ab.anfang * px_pro_schlag) as f32;
+            let xe = koerper.min.x + (ab.ende * px_pro_schlag) as f32;
+            if xe < sichtbar.min.x {
+                continue;
+            }
+            if xa > sichtbar.max.x {
+                break;
+            }
+            for n in noten {
+                if n.start < ab.inhalt || n.start >= durchgang || n.start >= ab.inhalt + (ab.ende - ab.anfang) {
+                    continue;
+                }
+                let x = xa + ((n.start - ab.inhalt) * px_pro_schlag) as f32;
+                let w = (((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0)).min(xe - x - 1.0).max(1.0);
+                let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
+                let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
+                pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), farbe);
+            }
+        }
+        return;
+    }
     for n in noten {
         if n.start + n.laenge < 0.0 || n.start > c.laenge {
             continue;

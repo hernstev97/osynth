@@ -35,6 +35,10 @@ pub(crate) struct RtAudioClip {
     pub aus: f64,
     /// Kantenblende in Samples (2 ms), wo keine eigene Blende eingestellt ist; 0 = aus
     pub kante: f64,
+    /// Loop (OSY-11): Länge eines Durchgangs in Schlägen, 0 = kein Loop
+    pub schleife: f64,
+    /// Schlag, an dem der erste Durchgang beginnt (`start − versatz`, kann vor `start` liegen)
+    pub schleife_anker: f64,
 }
 
 /// Standard-Blende an Clipkanten (Stevens Entscheidung: 2 ms)
@@ -72,6 +76,7 @@ impl ClipListe {
                 continue;
             }
             let ende = c.position + c.laenge;
+            let schleife = c.loop_werte();
             match &c.inhalt {
                 ClipInhalt::Audio(a) => {
                     let daten = holen(a);
@@ -88,21 +93,31 @@ impl ClipListe {
                         ein: a.einblenden.max(0.0),
                         aus: a.ausblenden.max(0.0),
                         kante: if a.ohne_kantenblende { 0.0 } else { KANTENBLENDE_S * abtastrate as f64 },
+                        schleife: schleife.map(|s| s.laenge).unwrap_or(0.0),
+                        schleife_anker: c.position - schleife.map(|s| s.versatz).unwrap_or(0.0),
                     });
                 }
                 ClipInhalt::Midi(m) => {
-                    for n in &m.noten {
-                        if !(n.start >= 0.0) || n.start >= c.laenge || !(n.laenge > 0.0) || n.tonhoehe > 127 {
-                            continue;
+                    // Loop: die Noten jedes Durchgangs werden hier (nicht im Audio-Thread) zu
+                    // eigenen Noten. Jede endet spätestens am Ende ihres Durchgangs, so bleibt
+                    // an der Loop-Grenze nichts hängen. Ohne Loop gibt es genau einen Abschnitt.
+                    let durchgang = c.durchgang();
+                    for ab in c.abschnitte() {
+                        let bis = ab.inhalt + (ab.ende - ab.anfang);
+                        for n in &m.noten {
+                            if !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) || n.tonhoehe > 127 {
+                                continue;
+                            }
+                            let a = ab.anfang + (n.start - ab.inhalt);
+                            let e = (ab.anfang + (n.start + n.laenge - ab.inhalt)).min(ab.ende);
+                            liste.noten.push(RtNote {
+                                start: c.position + a,
+                                ende: c.position + e,
+                                tonhoehe: n.tonhoehe,
+                                anschlag: n.anschlag.clamp(1, 127),
+                                kanal: n.kanal & 0x0F,
+                            });
                         }
-                        let e = (n.start + n.laenge).min(c.laenge);
-                        liste.noten.push(RtNote {
-                            start: c.position + n.start,
-                            ende: c.position + e,
-                            tonhoehe: n.tonhoehe,
-                            anschlag: n.anschlag.clamp(1, 127),
-                            kanal: n.kanal & 0x0F,
-                        });
                     }
                 }
             }
@@ -130,12 +145,32 @@ impl ClipListe {
             }
             let ein = (c.ein * zeit.spb).max(0.0);
             let aus = (c.aus * zeit.spb).max(0.0);
+            // Durchgang, in dem `a` liegt: Anfang (Sample, bei dem der Inhalt bei `versatz`
+            // steht) und Ende. Ohne Loop ist der ganze Clip ein Durchgang ab `cs`.
+            let mut k = if c.schleife > 0.0 { ((zeit.schlag(a) - c.schleife_anker) / c.schleife).floor() } else { 0.0 };
+            let grenze = |k: f64| if c.schleife > 0.0 { zeit.sample(c.schleife_anker + k * c.schleife) } else if k == 0.0 { cs } else { i64::MAX };
+            // Rundung an der Grenze ausgleichen (sample() und schlag() runden verschieden)
+            while grenze(k) > a {
+                k -= 1.0;
+            }
+            while grenze(k + 1.0) <= a {
+                k += 1.0;
+            }
+            let mut d_anfang = grenze(k);
+            let mut d_ende = grenze(k + 1.0);
             for s in a..b {
+                if s >= d_ende {
+                    k += 1.0;
+                    d_anfang = d_ende;
+                    d_ende = grenze(k + 1.0);
+                }
                 let t = (s - cs) as usize;
-                let mut idx = c.versatz + t;
+                let mut idx = c.versatz + (s - d_anfang) as usize;
                 if idx >= n_d {
                     if c.wiederholen {
                         idx %= n_d;
+                    } else if c.schleife > 0.0 {
+                        continue; // Durchgang länger als das Sample: Rest still, nächster Durchgang spielt
                     } else {
                         break;
                     }
@@ -373,5 +408,84 @@ mod tests {
         let l = liste(&[(0.0, 1.0, 60), (0.5, 1.0, 60)]);
         let a = lauf(&l, 128, 400);
         assert_eq!(a, vec![(0, 0x90, 60), (12000, 0x80, 60), (12000, 0x90, 60), (24000, 0x80, 60)]);
+    }
+
+    // ----------------------------------------------------------------- Loop (OSY-11)
+
+    fn midi_spur(position: f64, laenge: f64, schleife: Option<(f64, f64)>, noten: &[(f64, f64, u8)]) -> Spur {
+        let mut p = osynth_modell::Projekt::neu("Loop", 120.0);
+        let noten = noten.iter().map(|&(start, laenge, t)| osynth_modell::Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 }).collect();
+        let c = p.spur_hinzufuegen("M", osynth_modell::SpurArt::Midi).clip_hinzufuegen("L", position, laenge, ClipInhalt::Midi(osynth_modell::MidiClip { noten }));
+        c.schleife = schleife.map(|(laenge, versatz)| osynth_modell::Schleife { laenge, versatz });
+        p.spuren.remove(0)
+    }
+
+    fn rt(s: &Spur) -> Vec<(f64, f64, u8)> {
+        ClipListe::aus_spur(s, 120.0, 48000, &mut |_| None).noten.iter().map(|n| (n.start, n.ende, n.tonhoehe)).collect()
+    }
+
+    #[test]
+    fn midi_loop_noten_an_richtiger_stelle() {
+        // Clip ab Schlag 2, 7 Schläge lang, Durchgang 2 Schläge: Durchgänge bei 2, 4, 6 und 8 (halb)
+        let noten = [(0.0, 0.5, 60), (1.5, 1.0, 62), (2.5, 0.5, 64)];
+        let s = midi_spur(2.0, 7.0, Some((2.0, 0.0)), &noten);
+        let mut v = rt(&s);
+        v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        assert_eq!(
+            v,
+            vec![
+                (2.0, 2.5, 60),
+                (3.5, 4.0, 62), // ragt über den Durchgang hinaus: endet an der Loop-Grenze
+                (4.0, 4.5, 60),
+                (5.5, 6.0, 62),
+                (6.0, 6.5, 60),
+                (7.5, 8.0, 62),
+                (8.0, 8.5, 60), // letzter Durchgang nur 1 Schlag: Note 62 (bei 1,5) fällt weg
+            ],
+            "Note 64 liegt hinter dem Inhalt (Durchgang 2 Schläge) und klingt nie"
+        );
+        // ohne Loop wie bisher: alles innerhalb der Cliplänge
+        let s = midi_spur(2.0, 7.0, None, &noten);
+        assert_eq!(rt(&s), vec![(2.0, 2.5, 60), (3.5, 4.5, 62), (4.5, 5.0, 64)]);
+        // Clip beginnt mitten im Durchgang (nach Teilen): Inhalt bleibt an seiner Stelle
+        let s = midi_spur(2.5, 3.5, Some((2.0, 0.5)), &noten);
+        let mut v = rt(&s);
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(v, vec![(3.5, 4.0, 62), (4.0, 4.5, 60), (5.5, 6.0, 62)]);
+    }
+
+    #[test]
+    fn midi_loop_grenze_mitten_im_block() {
+        // Ganze Note über den Durchgang (2 Schläge = 48000 Samples): an jeder Grenze erst Aus,
+        // dann An im selben Sample; am Ende ist alles aus. Unabhängig von der Blockgröße.
+        let s = midi_spur(0.0, 7.0, Some((2.0, 0.0)), &[(0.0, 2.0, 60), (1.0, 5.0, 67)]);
+        let l = ClipListe::aus_spur(&s, 120.0, 48000, &mut |_| None);
+        let a = lauf(&l, 64, 3000);
+        for (n, b) in [(77usize, 2500usize), (1000, 192), (4096, 47)] {
+            let x = lauf(&l, n, b);
+            assert_eq!(&x[..a.len()], &a[..], "Blockgröße {n}");
+        }
+        assert_eq!(
+            a,
+            vec![
+                (0, 0x90, 60),
+                (24000, 0x90, 67),
+                (48000, 0x80, 60),
+                (48000, 0x80, 67), // 67 ragt über die Grenze: endet dort
+                (48000, 0x90, 60),
+                (72000, 0x90, 67),
+                (96000, 0x80, 60),
+                (96000, 0x80, 67),
+                (96000, 0x90, 60),
+                (120000, 0x90, 67),
+                (144000, 0x80, 60),
+                (144000, 0x80, 67),
+                (144000, 0x90, 60),
+                (168000, 0x80, 60), // Clipende bei Schlag 7
+            ]
+        );
+        let an = a.iter().filter(|e| e.1 == 0x90).count();
+        let aus = a.iter().filter(|e| e.1 == 0x80).count();
+        assert_eq!(an, aus, "keine hängende Note");
     }
 }

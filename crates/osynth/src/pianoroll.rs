@@ -377,7 +377,8 @@ impl Pianoroll {
             return;
         }
         let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
-        let clip_pos = c.position;
+        let clip_pos = crate::clipgriffe::inhalt_bereich(c).0; // mit Loop: Anfang des Durchgangs (OSY-11)
+        let mit_loop = c.schleife.is_some();
         let ClipInhalt::Midi(m) = &mut c.inhalt else { return };
         let transponieren = |m: &mut osynth_modell::MidiClip, auswahl: &[usize], d: i32| {
             for &i in auswahl {
@@ -434,7 +435,7 @@ impl Pianoroll {
         }
         // Clip wächst mit, wenn Noten hinten herausragen
         let ende = m.noten.iter().map(|n| n.start + n.laenge).fold(0.0, f64::max);
-        if ende > c.laenge {
+        if ende > c.laenge && !mit_loop {
             let takt = tk.schlaege_pro_takt();
             c.laenge = (ende / takt).ceil() * takt;
         }
@@ -576,8 +577,8 @@ impl Pianoroll {
         let y_von = |ton: f32| gitter_r.min.y + (oben - ton - 1.0) * zh;
         let ton_bei = |y: f32| -> i32 { (oben - (y - gitter_r.min.y) / zh).floor() as i32 };
         let x0 = gitter_r.min.x;
-        let clip_pos = d.projekt.spuren[si].clips[ci].position;
-        let clip_len = d.projekt.spuren[si].clips[ci].laenge;
+        // mit Loop nur der Inhalt eines Durchgangs (OSY-11), das Lineal zeigt sein Ende
+        let (clip_pos, clip_len) = crate::clipgriffe::inhalt_bereich(&d.projekt.spuren[si].clips[ci]);
 
         // Gitter: Zeilen
         let gp = pa.with_clip_rect(gitter_r);
@@ -1075,7 +1076,7 @@ impl Pianoroll {
         });
         // Clip wächst mit, wenn Noten hinten herausragen (Logic)
         let ende = midi.noten.iter().map(|n| n.start + n.laenge).fold(0.0, f64::max);
-        if ende > clip.laenge && self.ziehen.is_none() {
+        if ende > clip.laenge && self.ziehen.is_none() && clip.schleife.is_none() {
             clip.laenge = (ende / takt).ceil() * takt;
         }
         self.auswahl.retain(|&i| i < midi.noten.len());
