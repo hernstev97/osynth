@@ -19,6 +19,10 @@
 //! `sidechain-zu` und `sidechain-offen` (OSY-1: Pro-C 3 auf „Bass“ hört auf „Kick“; ohne
 //! Pro-C 3 das eigene Test-Plugin; braucht `cargo build --release -p osynth-plugin-worker
 //! -p osynth-testplugin`).
+//! Werkzeuge (OSY-54): `werkzeugmenue` (Menü des Linksklick-Werkzeugs offen), `werkzeugmenue-t`
+//! (T-Menü an der Maus), `marquee` (Marquee-Bereich über drei Spuren), `blende` (Einblende,
+//! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
+//! „Rechte Maustaste“ offen).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -94,6 +98,23 @@ fn main() {
         klick(&mut hh, "Nein"); // Tempo-Frage nach dem ersten Import
     }
     match szene.as_str() {
+        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" => werkzeug_szene(&mut hh, &szene, &klick),
+        "einstellungen-rechte-maus" => {
+            hh.event(Event::Key { key: Key::Comma, physical_key: None, pressed: true, repeat: false, modifiers: ctrl() });
+            hh.step();
+            hh.event(Event::Key { key: Key::Comma, physical_key: None, pressed: false, repeat: false, modifiers: ctrl() });
+            for _ in 0..3 {
+                hh.step();
+            }
+            klick(&mut hh, "Allgemein");
+            klick(&mut hh, "Rechte Maustaste: Kontextmenü");
+            klick(&mut hh, "Marquee");
+            klick(&mut hh, "Rechte Maustaste: Werkzeug: Marquee");
+            hh.event(Event::PointerMoved(egui::pos2(b - 40.0, h - 40.0)));
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
         "ablage-spur" => {
             // Serum 2 aus der Leiste über den Kopf der zweiten MIDI-Spur ziehen (nicht loslassen)
             let i = hh.state().projekt().spuren.iter().enumerate().filter(|(_, s)| s.art == osynth_modell::SpurArt::Midi).nth(1).unwrap().0;
@@ -352,6 +373,104 @@ fn main() {
     let ziel = aus.join(format!("{szene}-{b}x{h}@{ppp}.png"));
     img.save(&ziel).unwrap();
     println!("{}", ziel.display());
+}
+
+/// OSY-54: drei Spuren (Drums und Keys als Audio, Bass als MIDI-Loop) und die Werkzeuge.
+fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harness<App>, &str)) {
+    use osynth_modell::{AudioClip, ClipInhalt, MidiClip, Note, Schleife, SpurArt};
+    let material = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../material");
+    {
+        let s = hh.state_mut().sitzung_mut();
+        s.projekt.spuren.clear();
+        let drums = s.sample_importieren(&material.join("drums_120bpm.wav")).expect("drums");
+        let keys = s.sample_importieren(&material.join("keys_120bpm.wav")).expect("keys");
+        let p = &mut s.projekt;
+        let dl = drums.dauer_s * drums.tempo_vorschlag.unwrap_or(120.0) / 60.0;
+        let neu = |info: &osynth::sitzung::ImportInfo| {
+            let mut a = AudioClip::neu(info.sample.clone());
+            a.quell_tempo = info.tempo_vorschlag;
+            a.modus = info.modus_vorschlag;
+            a
+        };
+        let d = p.spur_hinzufuegen("Drums", SpurArt::Audio);
+        d.farbe = 1;
+        if szene == "blende" {
+            // Einblende am ersten Clip, Überblendung an der Grenze, Ausblende am zweiten
+            let mut a = neu(&drums);
+            a.einblenden = 2.0;
+            a.ausblenden = 1.0;
+            a.ueber_ende = 1.0;
+            let mut b = neu(&drums);
+            b.versatz_s = dl / 2.0 * 60.0 / drums.tempo_vorschlag.unwrap_or(120.0);
+            b.einblenden = 1.0;
+            b.ueber_anfang = 1.0;
+            b.ausblenden = 3.0;
+            d.clip_hinzufuegen("Drums", 0.0, 8.0, ClipInhalt::Audio(a));
+            d.clip_hinzufuegen("Drums", 8.0, 8.0, ClipInhalt::Audio(b));
+        } else {
+            d.clip_hinzufuegen("Drums", 0.0, dl * 4.0, ClipInhalt::Audio(neu(&drums))).schleife = Some(Schleife { laenge: dl, versatz: 0.0 });
+        }
+        let kl = keys.dauer_s * keys.tempo_vorschlag.unwrap_or(120.0) / 60.0;
+        let ks = p.spur_hinzufuegen("Keys", SpurArt::Audio);
+        ks.farbe = 6;
+        let mut k = neu(&keys);
+        if szene == "blende" {
+            k.einblenden = 4.0;
+        }
+        ks.clip_hinzufuegen("Keys", 4.0, kl, ClipInhalt::Audio(k));
+        let noten = [(0.0, 0.75, 36u8), (1.0, 0.5, 36), (1.5, 0.5, 43), (2.5, 0.5, 41), (3.0, 1.0, 39)]
+            .iter()
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .collect();
+        let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
+        b.farbe = 4;
+        b.clip_hinzufuegen("Bass", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+    }
+    // Wellenformen laden im Hintergrund
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        hh.step();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let lage = |hh: &Harness<App>, spur: usize, schlag: f64| {
+        let a = hh.state().arrangement();
+        egui::pos2(a.x_von(schlag), a.spur_lage(spur).expect("Spur").center().y)
+    };
+    match szene {
+        "werkzeugmenue" => {
+            klick(hh, "Linksklick-Werkzeug");
+            // Maus auf „Marquee“ (Hervorhebung wie beim Wählen)
+            hh.step();
+            let p = hh.query_all_by_label("Marquee").last().map(|n| n.rect().center()).expect("Marquee");
+            hh.event(Event::PointerMoved(p));
+        }
+        "werkzeugmenue-t" => {
+            let p = lage(hh, 1, 18.0);
+            hh.event(Event::PointerMoved(p));
+            hh.step();
+            hh.event(Event::Key { key: Key::T, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::Key { key: Key::T, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+        }
+        "marquee" => {
+            klick(hh, "Linksklick-Werkzeug");
+            klick(hh, "Marquee");
+            let (von, nach) = (lage(hh, 0, 6.0), lage(hh, 2, 14.0));
+            ziehen(hh, von, nach);
+            hh.event(Event::PointerMoved(egui::pos2(nach.x + 300.0, nach.y + 200.0)));
+        }
+        _ => {
+            // Z ohne Auswahl: das ganze Projekt füllt die Breite, die Blenden werden groß
+            hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+            hh.step();
+            hh.event(Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::Key { key: Key::Z, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+        }
+    }
+    for _ in 0..5 {
+        hh.step();
+    }
 }
 
 fn ctrl() -> Modifiers {

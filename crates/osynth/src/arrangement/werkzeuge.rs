@@ -171,7 +171,7 @@ pub fn werkzeug_fuer(links: Werkzeug, strg: Werkzeug, rechts: Option<Werkzeug>, 
 // -------------------------------------------------------------------------------------
 
 /// Breite der Werkzeugliste
-const LISTE_B: f32 = 250.0;
+const LISTE_B: f32 = 300.0;
 const ZEILE_H: f32 = 26.0;
 
 /// Flache Liste aller Werkzeuge (Symbol, Name, Buchstabe; gesperrte grau mit Hinweis). Ein
@@ -179,6 +179,7 @@ const ZEILE_H: f32 = 26.0;
 pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
     let mut neu = None;
     ui.spacing_mut().item_spacing.y = 0.0;
+    ui.set_width(LISTE_B);
     for w in MENUE {
         let gesperrt = w.gesperrt();
         let (rect, resp) = ui.allocate_exact_size(vec2(LISTE_B, ZEILE_H), if gesperrt.is_none() { Sense::click() } else { Sense::hover() });
@@ -223,6 +224,7 @@ pub fn knopf(ui: &mut Ui, id: &str, links: Pos2, w: &mut Werkzeug, rolle: &str) 
     // ein Klick auf einen gesperrten Eintrag lässt das Menü offen
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         offen = true;
+        ui.set_width(LISTE_B);
         malen::menue_titel(ui, rolle);
         if let Some(neu) = liste(ui, *w) {
             *w = neu;
@@ -245,6 +247,7 @@ impl Arrangement {
         let mut zu = ctx.input(|i| i.key_pressed(Key::Escape));
         let inner = egui::Area::new(Id::unique("arr-t-menue")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
             malen::menue_rahmen().show(ui, |ui| {
+                ui.set_width(LISTE_B);
                 malen::menue_titel(ui, "Linksklick-Werkzeug");
                 liste(ui, self.werkzeug)
             })

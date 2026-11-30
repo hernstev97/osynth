@@ -320,7 +320,7 @@ fn bearbeiten(ui: &mut Ui, einst: &mut Einstellungen) -> bool {
         None => "Kontextmenü".to_string(),
         Some(w) => format!("Werkzeug: {}", w.name()),
     };
-    let hinweis = if einst.rechte_maustaste.is_some() { "Strg+Rechtsklick öffnet das Kontextmenü" } else { "" };
+    let hinweis = if einst.rechte_maustaste.is_some() { "Strg+Rechtsklick: Kontextmenü" } else { "" };
     let r = zeile_auswahl(ui, "Rechte Maustaste", &jetzt, 200.0, hinweis);
     egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
         ui.set_width(240.0);
