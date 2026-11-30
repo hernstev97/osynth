@@ -172,6 +172,11 @@ impl App {
     pub fn auswahl(&self) -> &Auswahl {
         &self.auswahl
     }
+    /// Für Tests und Bilder: Projekt, Auswahl und unteren Reiter direkt einstellen
+    /// (wie eine Folge von Bedienschritten; geht durch den normalen Abgleich mit der Engine).
+    pub fn einstellen(&mut self, f: impl FnOnce(&mut Projekt, &mut Auswahl, &mut UntenReiter)) {
+        f(&mut self.sitzung.projekt, &mut self.auswahl, &mut self.reiter);
+    }
     /// Audiodateien importieren wie nach dem Dateidialog (ganz am Ende, neue Spur).
     pub fn importieren(&self, pfade: Vec<PathBuf>) {
         let _ = self.dialog_tx.send(Dialog::Audio { pfade, spur: None, position: 0.0 });
@@ -884,6 +889,12 @@ impl App {
                         }
                     }
                 }
+                // Entf im Mixer löscht einen ausgewählten Bus (OSY-12)
+                Taste::Loeschen
+                    if self.fokus == Bereich::Unten
+                        && self.reiter == UntenReiter::Mixer
+                        && !self.unten_zu
+                        && crate::mixer::ausgewaehlten_bus_loeschen(&mut self.sitzung.projekt, &mut self.auswahl) => {}
                 andere => {
                     let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
                     let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
