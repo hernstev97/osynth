@@ -85,7 +85,7 @@ pub fn beispiel_geraete() -> Geraete {
 /// → „Komplete Audio 6 MK2“).
 pub fn geraet_kurz(name: &str) -> &str {
     let mut ende = name.len();
-    for zusatz in [" Analog Stereo", " Digital Stereo", " Analog Surround", " Mono", " Multichannel"] {
+    for zusatz in [" Analog Stereo", " Digital Stereo", " Analog Surround", " Analoges Stereo", " Digitales Stereo", " Mono", " Multichannel"] {
         if let Some(i) = name.find(zusatz) {
             ende = ende.min(i);
         }
@@ -292,5 +292,6 @@ mod tests {
         assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "USB:weg".into(), kanal: None }, &g), "USB · weg (fehlt)");
         assert_eq!(geraet_kurz("Komplete Audio 6 MK2 Analog Stereo Input 1/2"), "Komplete Audio 6 MK2");
         assert_eq!(geraet_kurz("Internes Audio Pro"), "Internes Audio Pro");
+        assert_eq!(geraet_kurz("AD104 High Definition Audio Controller Digitales Stereo (HDMI) [24MB56]"), "AD104 High Definition Audio Controller");
     }
 }
