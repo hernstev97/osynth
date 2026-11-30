@@ -142,9 +142,23 @@ impl Lader {
 
 struct MidiTake {
     start: f64,
-    offen: HashMap<(u8, u8), (f64, u8)>,
-    noten: Vec<(u8, Note)>,
-    spuren: Vec<(String, u8)>,
+    /// (Quelle, Kanal, Ton) → (Anfang, Anschlag)
+    offen: HashMap<(u8, u8, u8), (f64, u8)>,
+    /// (Kanal, Quelle, Note)
+    noten: Vec<(u8, u8, Note)>,
+    /// (Spur-ID, Kanal-Filter, Port-Filter wie `KanalSteuerung::midi_quelle`)
+    spuren: Vec<(String, u8, u32)>,
+}
+
+/// Port-Filter einer Spur (`KanalSteuerung::midi_quelle`): 0 = alle, q + 1 = Quelle q,
+/// `u32::MAX` = gewählter Port ist nicht verbunden.
+fn midi_quelle_filter(e: &Eingang, quellen: &[Option<String>]) -> u32 {
+    match e {
+        Eingang::Midi { port, .. } if !port.is_empty() => {
+            quellen.iter().position(|q| q.as_deref() == Some(port.as_str())).map(|q| q as u32 + 1).unwrap_or(u32::MAX)
+        }
+        _ => 0,
+    }
 }
 
 pub(crate) struct Steuerung {
@@ -176,7 +190,9 @@ pub(crate) struct Steuerung {
     routing_meldungen: Vec<String>,
     schreiber: Option<Schreiber>,
     midi_take: Option<MidiTake>,
-    midi_spuren: Vec<(String, u8)>,
+    midi_spuren: Vec<(String, u8, u32)>,
+    /// MIDI-Quelle je Port `midi_in_<q+1>`: Name des Geräte-Ports (vom Treiber)
+    midi_quellen: Vec<Option<String>>,
     lautheit: Option<(Consumer<f32>, Lautheit)>,
     lufs: (f32, f32, f32, f32),
     verloren_gemeldet: u64,
@@ -257,6 +273,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         schreiber,
         midi_take: None,
         midi_spuren: Vec::new(),
+        midi_quellen: Vec::new(),
         lautheit,
         lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0),
         verloren_gemeldet: 0,
@@ -448,6 +465,7 @@ impl Steuerung {
                 _ => 0,
             };
             st.midi_kanal.store(filter, Ordering::Relaxed);
+            st.midi_quelle.store(midi_quelle_filter(&s.eingang, &self.midi_quellen), Ordering::Relaxed);
             let mono = if s.art != SpurArt::Audio {
                 false
             } else {
@@ -692,7 +710,7 @@ impl Steuerung {
                     Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16),
                     _ => 0,
                 };
-                (s.id.clone(), f)
+                (s.id.clone(), f, midi_quelle_filter(&s.eingang, &self.midi_quellen))
             })
             .collect();
         if let Some(w) = &self.schreiber {
@@ -705,24 +723,36 @@ impl Steuerung {
         self.aufnahme_ordner = ordner;
     }
 
+    /// Welcher Geräte-Port an welcher MIDI-Quelle hängt (Treiber, nach dem Verkabeln).
+    /// Spuren mit `Eingang::Midi { port, .. }` filtern danach.
+    pub fn midi_quellen_setzen(&mut self, quellen: Vec<Option<String>>) {
+        if self.midi_quellen == quellen {
+            return;
+        }
+        self.midi_quellen = quellen;
+        if let Some(p) = self.letztes.clone() {
+            self.werte_setzen(&p);
+        }
+    }
+
     fn midi_take_beenden(&mut self, schlag: f64) {
         let Some(mut t) = self.midi_take.take() else { return };
         let offen: Vec<_> = t.offen.drain().collect();
-        for ((k, ton), (s, v)) in offen {
+        for ((q, k, ton), (s, v)) in offen {
             let e = if schlag > s { schlag } else { s + 0.25 };
-            t.noten.push((k, Note { tonhoehe: ton, start: s, laenge: e - s, anschlag: v, kanal: k }));
+            t.noten.push((k, q, Note { tonhoehe: ton, start: s, laenge: e - s, anschlag: v, kanal: k }));
         }
         if t.noten.is_empty() {
             return;
         }
         // nicht vor Schlag 0 (der Latenzausgleich kann die ersten Noten knapp davor legen)
-        let position = t.noten.iter().map(|(_, n)| n.start).fold(t.start, f64::min).max(0.0);
-        for (id, filter) in &t.spuren {
+        let position = t.noten.iter().map(|(_, _, n)| n.start).fold(t.start, f64::min).max(0.0);
+        for (id, filter, port) in &t.spuren {
             let mut noten: Vec<Note> = t
                 .noten
                 .iter()
-                .filter(|(k, _)| *filter == 0 || *k + 1 == *filter)
-                .map(|(_, n)| {
+                .filter(|(k, q, _)| (*filter == 0 || *k + 1 == *filter) && crate::gemeinsam::quelle_passt(*port, *q))
+                .map(|(_, _, n)| {
                     let start = (n.start - position).max(0.0);
                     let laenge = (n.start + n.laenge - position - start).max(1.0 / 64.0);
                     Note { start, laenge, ..*n }
@@ -735,22 +765,22 @@ impl Steuerung {
         }
     }
 
-    fn midi_ein(&mut self, schlag: f64, d: [u8; 3]) {
+    fn midi_ein(&mut self, schlag: f64, d: [u8; 3], q: u8) {
         let loop_ende = self.tw.filter(|t| t.loop_an).map(|t| t.loop_ende);
         let Some(t) = self.midi_take.as_mut() else { return };
         let k = d[0] & 0x0F;
         let art = d[0] & 0xF0;
         let schliessen = |t: &mut MidiTake, s: f64, v: u8, ende: f64| {
             let e = if ende > s { ende } else { loop_ende.filter(|&le| le > s).unwrap_or(s + 0.25) };
-            t.noten.push((k, Note { tonhoehe: d[1], start: s, laenge: e - s, anschlag: v.max(1), kanal: k }));
+            t.noten.push((k, q, Note { tonhoehe: d[1], start: s, laenge: e - s, anschlag: v.max(1), kanal: k }));
         };
         if art == 0x90 && d[2] > 0 {
-            if let Some((s, v)) = t.offen.remove(&(k, d[1])) {
+            if let Some((s, v)) = t.offen.remove(&(q, k, d[1])) {
                 schliessen(t, s, v, schlag);
             }
-            t.offen.insert((k, d[1]), (schlag, d[2]));
+            t.offen.insert((q, k, d[1]), (schlag, d[2]));
         } else if (art == 0x80 || art == 0x90)
-            && let Some((s, v)) = t.offen.remove(&(k, d[1])) {
+            && let Some((s, v)) = t.offen.remove(&(q, k, d[1])) {
                 schliessen(t, s, v, schlag);
             }
     }
@@ -825,7 +855,7 @@ impl Steuerung {
                         self.midi_take_beenden(schlag);
                     }
                 }
-                VonKern::MidiEin { schlag, daten } => self.midi_ein(schlag, daten),
+                VonKern::MidiEin { schlag, daten, quelle } => self.midi_ein(schlag, daten, quelle),
             }
         }
         // geladene Plugins

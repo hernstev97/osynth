@@ -89,10 +89,15 @@ pub struct Konfig {
     pub verbinden: bool,
     /// Startlautstärke des Ausgangs, dB (Ohrenschutz bei Tests: z. B. −30). Höchstens 0 dB.
     pub ausgang_db: f64,
-    /// Anzahl Audio-Eingänge für die Aufnahme (JACK-Ports `in_1` …), höchstens 8
+    /// Mindestanzahl Audio-Eingänge für die Aufnahme (JACK-Ports `in_1` …). Mit
+    /// `eingaenge_verbinden` legt OSYNTH so viele an, wie das System Aufnahme-Eingänge hat
+    /// (höchstens 16).
     pub eingaenge: u16,
     /// System-Eingänge (Audio und MIDI) automatisch mit OSYNTH verbinden
     pub eingaenge_verbinden: bool,
+    /// Ausgangsziel, Eingangsgerät, abgeschaltete MIDI-Eingänge (Programmeinstellung).
+    /// Zur Laufzeit ändern mit [`Engine::verkabelung_setzen`].
+    pub verkabelung: Verkabelung,
     /// Hierhin schreibt die Aufnahme ihre WAV-Dateien
     pub aufnahme_ordner: PathBuf,
     /// Solange abgespielt wird: CPU-Tiefschlaf auf diese Aufwachzeit begrenzen
@@ -129,6 +134,7 @@ impl Default for Konfig {
             ausgang_db: 0.0,
             eingaenge: 2,
             eingaenge_verbinden: true,
+            verkabelung: Verkabelung::default(),
             aufnahme_ordner: daten.join("osynth").join("aufnahmen"),
             pm_qos_us: Some(20),
             frist_anteil: 0.6,
@@ -140,6 +146,47 @@ impl Default for Konfig {
             mitschnitt: None,
         }
     }
+}
+
+/// Wie OSYNTH mit den Geräten des Audio-Servers verbunden wird (Programmeinstellung, nicht
+/// Projekt). Namen sind volle JACK-Portnamen bzw. Gerätenamen (JACK-Client).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Verkabelung {
+    /// Wiedergabe-Ports für links und rechts. `None` = die ersten beiden des Systems.
+    pub ausgang: Option<[String; 2]>,
+    /// Gerät, dessen Eingänge „Eingang 1 …“ heißen. `None` = das Gerät, das wie das
+    /// Ausgangsgerät heißt, sonst das erste.
+    pub eingangsgeraet: Option<String>,
+    /// MIDI-Eingänge (Geräte-Ports), die OSYNTH nicht annimmt. Alle übrigen sind an.
+    pub midi_aus: Vec<String>,
+}
+
+/// Ein Port eines Geräts am Audio-Server, lesbar aufbereitet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GeraetePort {
+    /// voller JACK-Name, z. B. „Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FL“
+    pub name: String,
+    /// Gerät, z. B. „Komplete Audio 6 MK2 Analog Stereo Input 1/2“
+    pub geraet: String,
+    /// Kanal im Gerät, z. B. „FL“, „AUX0“, bei MIDI „MIDI 1“
+    pub kanal: String,
+}
+
+/// Was der Audio-Server anbietet und wie OSYNTH gerade verbunden ist ([`Engine::geraete`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Geraete {
+    /// mit dem Audio-Server verbunden (sonst sind die Listen leer)
+    pub verbunden: bool,
+    /// Audio-Eingänge in OSYNTH-Zählung: Index 0 ist „Eingang 1“ (`Eingang::Audio::erster`)
+    pub audio_ein: Vec<GeraetePort>,
+    /// Wiedergabe-Ports (mögliche Ausgangsziele)
+    pub audio_aus: Vec<GeraetePort>,
+    /// woran der Ausgang (links, rechts) gerade hängt
+    pub ausgang: Option<[String; 2]>,
+    /// MIDI-Quellen des Systems, mit an/aus
+    pub midi_ein: Vec<(GeraetePort, bool)>,
+    pub abtastrate: u32,
+    pub puffer: u32,
 }
 
 /// Befehle von der Oberfläche an die Engine.
@@ -319,6 +366,8 @@ struct Geteilt {
     jack: Mutex<Option<treiber::JackClient>>,
     leerlauf: Mutex<Option<Leerlauf>>,
     konfig: Konfig,
+    /// Einstellung und Stand der Verkabelung; Sperre nach `jack`, vor `innen`
+    verkabelung: Mutex<(Verkabelung, treiber::Verkabelt)>,
 }
 
 impl Geteilt {
@@ -330,13 +379,15 @@ impl Geteilt {
             // Kern des alten Clients wird hier freigegeben
             let _ = c.deactivate();
         }
-        let ergebnis = treiber::jack_starten(&self.konfig, |sr| steuerung::paar(sr, optionen(&self.konfig)));
+        let v = self.verkabelung.lock().unwrap().0.clone();
+        let ergebnis = treiber::jack_starten(&self.konfig, &v, |sr, n| steuerung::paar(sr, optionen_mit(&self.konfig, n)));
         let mut leer = self.leerlauf.lock().unwrap();
         match ergebnis {
-            Ok((client, neu)) => {
+            Ok((client, neu, verkabelt)) => {
                 if let Some(l) = leer.take() {
                     l.anhalten();
                 }
+                self.verkabelung.lock().unwrap().1 = verkabelt;
                 self.ersetzen(neu);
                 *jack = Some(client);
                 Ok(())
@@ -366,10 +417,15 @@ impl Geteilt {
 }
 
 fn optionen(konfig: &Konfig) -> steuerung::SteuerOptionen {
+    optionen_mit(konfig, konfig.eingaenge as usize)
+}
+
+/// Wie [`optionen`], mit der Zahl der Eingänge, die der Treiber angelegt hat.
+fn optionen_mit(konfig: &Konfig, eingaenge: usize) -> steuerung::SteuerOptionen {
     steuerung::SteuerOptionen {
         kern: kern::KernOptionen {
             frist: kern::Frist::Anteil(konfig.frist_anteil.clamp(0.05, 0.9)),
-            eingaenge: konfig.eingaenge as usize,
+            eingaenge,
             ausgang_db: konfig.ausgang_db,
             einblenden: true,
             klick: true,
@@ -388,9 +444,49 @@ impl Engine {
     /// Ohne JACK-Server: `Err` mit einer Meldung für die Oberfläche. Dann kann das Programm
     /// mit [`Engine::ohne_audio`] ohne Ton weiterlaufen.
     pub fn starten(konfig: Konfig, samples: Box<dyn SampleQuelle>) -> Result<Engine, String> {
-        let opt = optionen(&konfig);
-        let (client, st) = treiber::jack_starten(&konfig, |sr| steuerung::paar(sr, opt))?;
-        Ok(Engine::zusammensetzen(st, samples, Some(client), None, konfig))
+        let (client, st, verkabelt) = treiber::jack_starten(&konfig, &konfig.verkabelung, |sr, n| steuerung::paar(sr, optionen_mit(&konfig, n)))?;
+        let e = Engine::zusammensetzen(st, samples, Some(client), None, konfig);
+        e.g.verkabelung.lock().unwrap().1 = verkabelt;
+        Ok(e)
+    }
+
+    /// Geräte des Audio-Servers und die Verkabelung von OSYNTH (Einstellungen, Eingangswahl
+    /// je Spur). Ohne Audio-Gerät: `verbunden == false`, leere Listen. Fragt den Audio-Server,
+    /// nicht jedes Bild aufrufen.
+    pub fn geraete(&self) -> Geraete {
+        let jack = self.g.jack.lock().unwrap();
+        let Some(c) = jack.as_ref() else { return Geraete::default() };
+        let v = self.g.verkabelung.lock().unwrap();
+        treiber::geraete(c.as_client(), &v.1, &v.0)
+    }
+
+    /// Verkabelung ändern (Ausgangsziel, Eingangsgerät, MIDI-Eingänge an/aus). Wirkt sofort,
+    /// ohne die Engine neu zu starten, und bleibt beim Neu-Verbinden erhalten.
+    pub fn verkabelung_setzen(&self, v: Verkabelung) {
+        let jack = self.g.jack.lock().unwrap();
+        let mut stand = self.g.verkabelung.lock().unwrap();
+        if stand.0 == v {
+            return;
+        }
+        stand.0 = v;
+        if let Some(c) = jack.as_ref() {
+            let (v, s) = &mut *stand;
+            treiber::verkabeln(c.as_client(), &self.g.konfig, v, s, true);
+            let midi = s.midi.clone();
+            drop(stand);
+            self.g.innen.lock().unwrap().midi_quellen_setzen(midi);
+        }
+    }
+
+    /// Puffergröße beim Audio-Server anfragen (Frames, z. B. 128 … 2048). Unter PipeWire setzt
+    /// das `node.force-quantum` am Knoten von OSYNTH: Es gilt, solange OSYNTH läuft, und für
+    /// alles, was am selben Gerät hängt (ein Gerät hat nur einen Takt). Nichts wird dauerhaft
+    /// im System verstellt; nach dem Beenden gilt wieder die Vorgabe von PipeWire.
+    /// Ohne Audio-Gerät: `Err`.
+    pub fn puffer_setzen(&self, frames: u32) -> Result<(), String> {
+        let jack = self.g.jack.lock().unwrap();
+        let c = jack.as_ref().ok_or("Kein Audio-Gerät verbunden")?;
+        c.as_client().set_buffer_size(frames).map_err(|e| format!("Puffergröße {frames}: {e}"))
     }
 
     /// Engine ohne Audio-Gerät (48 kHz): Transport, Pegel und Plugins laufen in Echtzeit weiter,
@@ -442,6 +538,7 @@ impl Engine {
             quelle: Mutex::new(quelle),
             jack: Mutex::new(jack),
             leerlauf: Mutex::new(leerlauf),
+            verkabelung: Mutex::new((konfig.verkabelung.clone(), treiber::Verkabelt::default())),
             konfig,
         });
         let pflege = {
@@ -521,9 +618,21 @@ fn pflege_schleife(g: &Geteilt, halt: &AtomicBool) {
         };
         if letzte_sekunde.elapsed() >= Duration::from_secs(1) {
             letzte_sekunde = std::time::Instant::now();
-            let lat = g.jack.lock().unwrap().as_ref().map(treiber::geraet_latenz);
+            let (lat, midi) = {
+                let jack = g.jack.lock().unwrap();
+                // Gerät eingesteckt oder abgezogen: neu verkabeln (MIDI-Keyboard, Interface)
+                let midi = jack.as_ref().and_then(|c| {
+                    let mut v = g.verkabelung.lock().unwrap();
+                    let (e, s) = &mut *v;
+                    treiber::verkabeln(c.as_client(), &g.konfig, e, s, false).then(|| s.midi.clone())
+                });
+                (jack.as_ref().map(treiber::geraet_latenz), midi)
+            };
             if let Some((ein, aus, midi)) = lat {
                 g.innen.lock().unwrap().geraet_latenz_setzen(ein, aus, midi);
+            }
+            if let Some(m) = midi {
+                g.innen.lock().unwrap().midi_quellen_setzen(m);
             }
             if let Some(s) = g.konfig.neu_verbinden_s {
                 if !verbunden && letzter_versuch.elapsed().as_secs_f64() >= s {

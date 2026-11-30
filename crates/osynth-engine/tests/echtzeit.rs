@@ -38,7 +38,7 @@ fn kern_reserviert_nichts() {
     let mut l = vec![0f32; 128];
     let mut r = vec![0f32; 128];
     let ein = vec![0.05f32; 128];
-    let midi = [MidiEin { offset: 3, daten: [0x90, 64, 80] }, MidiEin { offset: 90, daten: [0x80, 64, 0] }];
+    let midi = [MidiEin::neu(3, [0x90, 64, 80]), MidiEin::neu(90, [0x80, 64, 0])];
     let vorher = violation_count();
     let mut graphen = 0;
     for b in 0..6000usize {
@@ -181,7 +181,7 @@ fn runde2_reserviert_nichts() {
     let mut l = vec![0f32; 128];
     let mut r = vec![0f32; 128];
     let ein = vec![0.01f32; 128];
-    let midi = [MidiEin { offset: 3, daten: [0x90, 64, 80] }];
+    let midi = [MidiEin::neu(3, [0x90, 64, 80])];
     let vorher = violation_count();
     for b in 0..4000usize {
         if b % 400 == 0 {
