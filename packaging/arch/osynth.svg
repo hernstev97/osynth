@@ -1,6 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- OSYNTH-Logo nach Stevens Vorlage (design/logo/osynth-logo-vorlage.png):
-       Ring schwarz, Innenfläche weiß, außen transparent. 512er Raster, Mitte 256/256. -->
+  <!-- OSYNTH-Logo nach Stevens Vorlage (design/logo/osynth-logo-vorlage.png), 512er Raster:
+       weißes Quadrat mit abgerundeten Ecken (Eckradius 114,5, aus der Vorlage vermessen),
+       darauf der schwarze Ring um 256/256 (außen r 194, innen r 101,5), Innenfläche weiß.
+       Außerhalb der Ecken transparent. -->
+  <rect x="0" y="0" width="512" height="512" rx="114.5" ry="114.5" fill="#ffffff"/>
   <circle cx="256" cy="256" r="194" fill="#000000"/>
   <circle cx="256" cy="256" r="101.5" fill="#ffffff"/>
 </svg>

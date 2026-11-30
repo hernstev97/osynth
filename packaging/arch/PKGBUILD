@@ -21,7 +21,7 @@ package() {
     install -dm755 "$pkgdir/usr/bin"
     ln -s /usr/lib/osynth/osynth "$pkgdir/usr/bin/osynth"
     install -Dm644 osynth.desktop "$pkgdir/usr/share/applications/osynth.desktop"
-    install -Dm644 osynth.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/osynth.svg"
+    install -Dm644 osynth.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/osynth-logo.svg"
     install -Dm644 LICENSE-Inter.txt "$pkgdir/usr/share/licenses/osynth/LICENSE-Inter.txt"
     install -Dm644 drums_120bpm.wav "$pkgdir/usr/share/osynth/beispiele/drums_120bpm.wav"
     install -Dm644 keys_120bpm.wav "$pkgdir/usr/share/osynth/beispiele/keys_120bpm.wav"
