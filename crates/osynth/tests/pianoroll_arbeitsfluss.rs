@@ -112,6 +112,11 @@ impl Pr {
 /// App mit einer MIDI-Spur, einem Clip über 2 Takte (Schlag 0–8), Editor offen und den
 /// Noten `(ton, anfang, ende)`, mit dem Stift gezeichnet.
 fn mit_noten(noten: &[(u8, f64, f64)]) -> Pr {
+    mit_noten_raster(noten, false)
+}
+
+/// Wie [`mit_noten`]; `frei` = Editor-Raster vorher auf „Aus“ (Noten liegen neben dem Raster).
+fn mit_noten_raster(noten: &[(u8, f64, f64)], frei: bool) -> Pr {
     let tmp = tempfile::tempdir().unwrap();
     let app = App::aufbauen(
         &egui::Context::default(),
@@ -135,6 +140,10 @@ fn mit_noten(noten: &[(u8, f64, f64)]) -> Pr {
     let x = pr.app().arrangement().x_von(3.0);
     pr.doppelklick(pos2(x, r.center().y));
     assert!(pr.app().pianoroll().clip.is_some(), "Editor nicht offen");
+    if frei {
+        pr.klick_auf("Raster 1/16");
+        pr.klick_auf("Aus");
+    }
     pr.klick_auf("Stift: Noten zeichnen");
     for &(t, a, e) in noten {
         let (p0, p1) = (pr.punkt(t, a + 0.02), pr.punkt(t, e - 0.02));
@@ -185,4 +194,50 @@ fn linke_kante_kuerzt_mit_raster_und_mehrfachauswahl() {
     // Rückgängig: wieder 2,0
     pr.taste(Key::Z, strg());
     assert!((pr.noten()[0].start - 2.0).abs() < 1e-9, "Rückgängig: {}", pr.noten()[0].start);
+}
+
+// ---------------------------------------------------------------------------------------
+// OSY-14: Quantisieren mit Stärke, Swing und Enden
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn quantisieren_aufklappfeld_und_q_mit_letzten_werten() {
+    let mut pr = mit_noten_raster(&[(60, 0.1, 0.6), (62, 0.6, 0.9), (64, 1.04, 1.5)], true);
+    let vorher = pr.noten();
+    assert!((vorher[0].start - 0.12).abs() < 0.02, "frei gezeichnet: {:?}", vorher[0]);
+
+    // ohne Auswahl: alle Noten (Logic)
+    pr.taste(Key::Escape, Modifiers::NONE);
+    assert!(pr.app().pianoroll().auswahl.is_empty());
+    // Aufklappfeld: 1/8, Stärke 50 %, Swing etwa zwei Drittel, Enden an, Anwenden
+    pr.klick_auf("Quantisieren einstellen");
+    pr.klick_auf("1/8");
+    let st = pr.h.query_by_label("Stärke").expect("Stärke").rect();
+    pr.klick(pos2(st.min.x + st.width() * 0.5, st.center().y));
+    let sw = pr.h.query_by_label("Swing").expect("Swing").rect();
+    pr.klick(pos2(sw.min.x + sw.width() * 0.667, sw.center().y));
+    pr.klick_auf("Notenenden");
+    let q = pr.app().pianoroll().quant;
+    assert_eq!(q.raster, Some(osynth::raster::Raster::Achtel));
+    assert!((q.staerke - 0.5).abs() < 0.011, "Stärke {}", q.staerke);
+    assert!((q.swing - 0.67).abs() < 0.011, "Swing {}", q.swing);
+    assert!(q.enden);
+    pr.klick_auf("Anwenden");
+    assert!(pr.h.query_by_label("Anwenden").is_none(), "Feld bleibt nach Anwenden offen");
+
+    let mut soll = vorher.clone();
+    let rechnung = b::Quantisierung { schritt: 0.5, staerke: q.staerke, swing: q.swing, enden: true };
+    b::noten_quantisieren_mit(&mut soll, &[0, 1, 2], &rechnung);
+    let ist = pr.noten();
+    for (a, e) in ist.iter().zip(&soll) {
+        assert!((a.start - e.start).abs() < 1e-9 && (a.laenge - e.laenge).abs() < 1e-9, "{a:?} statt {e:?}");
+    }
+    // zweite Note (0,62) rückt halb zum geswingten Punkt 0,67
+    assert!((ist[1].start - (vorher[1].start + (0.67 - vorher[1].start) * 0.5)).abs() < 1e-9);
+
+    // Rückgängig, dann Q: dieselben Werte
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher);
+    pr.taste(Key::Q, Modifiers::NONE);
+    assert_eq!(pr.noten(), ist);
 }

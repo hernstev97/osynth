@@ -40,6 +40,50 @@ enum Ziehen {
     Taste,
 }
 
+/// Zuletzt gewählte Werte fürs Quantisieren (OSY-14). Q, der Knopf „Quantisieren“ und
+/// „Anwenden“ im Aufklappfeld benutzen sie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuantWerte {
+    /// eigener Rasterwert; `None` = Raster des Editors
+    pub raster: Option<Raster>,
+    /// 0…1
+    pub staerke: f64,
+    /// 0,5 (gerade) … 0,75
+    pub swing: f64,
+    pub enden: bool,
+}
+
+impl Default for QuantWerte {
+    fn default() -> Self {
+        QuantWerte { raster: None, staerke: 1.0, swing: 0.5, enden: false }
+    }
+}
+
+/// Rasterwerte im Aufklappfeld (ohne „Aus“ und „Takt“).
+const QUANT_RASTER: [Raster; 6] = [Raster::Viertel, Raster::Achtel, Raster::Sechzehntel, Raster::Zweiunddreissigstel, Raster::AchtelTriole, Raster::SechzehntelTriole];
+
+impl QuantWerte {
+    /// Rechenwerte für `bearbeiten`; Triolen ohne Swing, „Aus“ quantisiert auf 1/16.
+    pub fn rechnung(&self, editor: Raster, t: Taktart) -> b::Quantisierung {
+        let r = self.raster.unwrap_or(editor);
+        let triole = matches!(r, Raster::AchtelTriole | Raster::SechzehntelTriole);
+        b::Quantisierung { schritt: r.schritt(t).unwrap_or(0.25), staerke: self.staerke, swing: if triole { 0.5 } else { self.swing }, enden: self.enden }
+    }
+
+    /// Kurztext für den Tooltip: „1/16 · 100 % · Swing 50 %“.
+    pub fn text(&self, editor: Raster) -> String {
+        let r = self.raster.unwrap_or(editor);
+        let mut s = format!("{} · Stärke {} %", r.name(), (self.staerke * 100.0).round());
+        if self.swing != 0.5 {
+            s.push_str(&format!(" · Swing {} %", (self.swing * 100.0).round()));
+        }
+        if self.enden {
+            s.push_str(" · mit Enden");
+        }
+        s
+    }
+}
+
 pub struct Pianoroll {
     /// ID des Clips im Editor
     pub clip: Option<String>,
@@ -51,6 +95,8 @@ pub struct Pianoroll {
     pub werkzeug: RollWerkzeug,
     pub raster: Raster,
     pub auswahl: Vec<usize>,
+    /// Quantisieren (OSY-14)
+    pub quant: QuantWerte,
     ziehen: Option<Ziehen>,
     letzte_laenge: f64,
     letzter_anschlag: u8,
@@ -72,6 +118,7 @@ impl Default for Pianoroll {
             werkzeug: RollWerkzeug::Zeiger,
             raster: Raster::Sechzehntel,
             auswahl: Vec::new(),
+            quant: QuantWerte::default(),
             ziehen: None,
             letzte_laenge: 0.25,
             letzter_anschlag: 100,
@@ -215,10 +262,28 @@ impl Pianoroll {
             }
         }
         x -= 10.0;
-        let seg = Segment { text: Some("Quantisieren".into()), tipp: Some(format!("Auswahl auf das Raster setzen ({})", crate::tasten::text(Taste::Quantisieren))), ..Default::default() };
-        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
-        let (rs, _) = malen::grp(ui, Id::unique("roll-quant"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        // Quantisieren und daneben das Aufklappfeld (OSY-14, Logic-nah, F zeigt nur den Knopf)
+        let segs = [
+            Segment { text: Some("Quantisieren".into()), tipp: Some(format!("Auswahl quantisieren: {} ({})", self.quant.text(self.raster), crate::tasten::text(Taste::Quantisieren))), ..Default::default() },
+            Segment { chevron: true, min_b: Some(24.0), tipp: Some("Quantisieren einstellen".into()), ..Default::default() },
+        ];
+        x -= malen::grp_breite(&pa, GrpArt::Klein, &segs);
+        let (rs, _) = malen::grp(ui, Id::unique("roll-quant"), pos2(x, cy), GrpArt::Klein, &segs);
         if rs[0].clicked() {
+            self.quantisieren(p);
+        }
+        let mut anwenden = false;
+        egui::Popup::menu(&rs[1])
+            .frame(malen::menue_rahmen())
+            .gap(4.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                if quant_feld(ui, &mut self.quant, self.raster) {
+                    anwenden = true;
+                    ui.close();
+                }
+            });
+        if anwenden {
             self.quantisieren(p);
         }
         x -= 10.0;
@@ -241,13 +306,14 @@ impl Pianoroll {
         }
     }
 
-    fn quantisieren(&mut self, p: &mut Projekt) {
-        let schritt = self.raster.schritt(p.taktart).unwrap_or(0.25);
+    /// Auswahl (ohne Auswahl: alle Noten) mit den zuletzt gewählten Werten quantisieren.
+    pub fn quantisieren(&mut self, p: &mut Projekt) {
+        let q = self.quant.rechnung(self.raster, p.taktart);
         if let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id))
             && let ClipInhalt::Midi(m) = &mut c.inhalt
         {
             let alle: Vec<usize> = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
-            b::noten_quantisieren(&mut m.noten, &alle, schritt);
+            b::noten_quantisieren_mit(&mut m.noten, &alle, &q);
         }
     }
 
@@ -763,4 +829,81 @@ impl Pianoroll {
             self.klingt = Some((spur.to_string(), t));
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Aufklappfeld „Quantisieren“ (OSY-14)
+// ---------------------------------------------------------------------------------------
+
+/// Inhalt des Aufklappfelds: Raster, Stärke, Swing, Enden, „Anwenden“. Liefert true, wenn
+/// „Anwenden“ geklickt wurde. Die Werte gelten sofort auch für Q und den Knopf.
+fn quant_feld(ui: &mut egui::Ui, q: &mut QuantWerte, editor: Raster) -> bool {
+    const B: f32 = 320.0;
+    ui.set_width(B);
+    malen::menue_titel(ui, "Quantisieren");
+    ui.add_space(2.0);
+    // Raster: „Editor“ folgt dem Raster der Pianoroll
+    let mut segs = vec![Segment::text("Editor").an(q.raster.is_none()).tipp(format!("Raster des Editors ({})", editor.name()))];
+    segs.extend(QUANT_RASTER.iter().map(|r| Segment::text(r.name()).an(q.raster == Some(*r)).min_b(0.0)));
+    let (r, _) = ui.allocate_exact_size(vec2(B, theme::GRP_SM_H), Sense::hover());
+    let breite = malen::grp_breite(ui.painter(), GrpArt::Klein, &segs);
+    let (rs, _) = malen::grp(ui, Id::unique("quant-raster"), pos2(r.min.x + ((B - breite) / 2.0).max(0.0), r.center().y), GrpArt::Klein, &segs);
+    for (i, resp) in rs.iter().enumerate() {
+        if resp.clicked() {
+            q.raster = if i == 0 { None } else { Some(QUANT_RASTER[i - 1]) };
+        }
+    }
+    ui.add_space(6.0);
+    let triole = matches!(q.raster.unwrap_or(editor), Raster::AchtelTriole | Raster::SechzehntelTriole);
+    wertleiste(ui, Id::unique("quant-staerke"), B, "Stärke", &mut q.staerke, 0.0, 1.0, 1.0, true);
+    ui.add_space(4.0);
+    wertleiste(ui, Id::unique("quant-swing"), B, "Swing", &mut q.swing, 0.5, 0.75, 0.5, !triole);
+    ui.add_space(6.0);
+    let seg = Segment::text("Notenenden").an(q.enden).tipp("Auch die Notenenden auf das Raster setzen").min_b(B);
+    let (r, _) = ui.allocate_exact_size(vec2(B, theme::GRP_SM_H), Sense::hover());
+    let (rs, _) = malen::grp(ui, Id::unique("quant-enden"), pos2(r.min.x, r.center().y), GrpArt::Klein, &[seg]);
+    if rs[0].clicked() {
+        q.enden = !q.enden;
+    }
+    ui.add_space(8.0);
+    let mut anwenden = false;
+    ui.horizontal(|ui| {
+        ui.add_space(B - malen::textbreite(ui.painter(), "Anwenden", theme::schrift_medium(13.0)) - 24.0);
+        anwenden = malen::knopf(ui, "Anwenden", true).clicked();
+    });
+    anwenden
+}
+
+/// Flache Werteleiste (F-Stil): Fläche CTL, Anteil in CTL_HI, links der Name, rechts der
+/// Wert in Prozent. Ziehen oder Klicken setzt den Wert, Doppelklick den Standard.
+#[allow(clippy::too_many_arguments)]
+fn wertleiste(ui: &mut egui::Ui, id: Id, breite: f32, name: &str, wert: &mut f64, min: f64, max: f64, standard: f64, aktiv: bool) -> egui::Response {
+    let (r, _) = ui.allocate_exact_size(vec2(breite, theme::GRP_SM_H), Sense::hover());
+    let ppp = ui.ctx().pixels_per_point();
+    let r = malen::px_rect(r, ppp);
+    let resp = ui.interact(r, id, if aktiv { Sense::click_and_drag() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, aktiv, name));
+    if aktiv {
+        if resp.double_clicked() {
+            *wert = standard;
+        } else if (resp.dragged() || resp.clicked())
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            let a = ((m.x - r.min.x) / r.width()).clamp(0.0, 1.0) as f64;
+            *wert = ((min + a * (max - min)) * 100.0).round() / 100.0;
+        }
+    }
+    let pa = ui.painter();
+    let rad = CornerRadius::same(theme::CTL_RADIUS as u8);
+    pa.rect_filled(r, rad, if resp.hovered() && aktiv { schattieren(theme::CTL, 0.06) } else { theme::CTL });
+    let anteil = ((*wert - min) / (max - min)).clamp(0.0, 1.0) as f32;
+    if anteil > 0.0 {
+        let fr = malen::px_rect(Rect::from_min_size(r.min, vec2(r.width() * anteil, r.height())), ppp);
+        pa.rect_filled(fr, CornerRadius { nw: rad.nw, sw: rad.sw, ne: if anteil >= 1.0 { rad.ne } else { 0 }, se: if anteil >= 1.0 { rad.se } else { 0 } }, theme::CTL_HI);
+    }
+    let (f1, f2) = if aktiv { (theme::T_2, theme::T) } else { (theme::T_3, theme::T_3) };
+    pa.text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(12.0), f1);
+    let w = if aktiv { format!("{} %", (*wert * 100.0).round()) } else { "–".into() };
+    pa.text(pos2(r.max.x - 10.0, r.center().y), Align2::RIGHT_CENTER, w, theme::schrift_medium(12.0), f2);
+    resp
 }
