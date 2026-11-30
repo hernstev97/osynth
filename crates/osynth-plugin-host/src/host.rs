@@ -268,6 +268,30 @@ impl Host {
         }
     }
 
+    /// Zuletzt gesicherter Zustand, ohne den Prozess zu fragen (die Aufsicht sichert jede
+    /// Sekunde und kurz nach Änderungen). Blockiert nicht auf den Steuerkanal; für Stellen, die
+    /// nicht warten dürfen (Neu-Verbinden der Engine). `None` = noch nie gesichert.
+    pub fn gesicherter_zustand(&self, plugin_id: &str) -> Option<Vec<u8>> {
+        let i = self.instanzen.lock().unwrap().get(plugin_id).cloned()?;
+        i.gesichert.lock().unwrap().clone()
+    }
+
+    /// Zustand im laufenden Plugin setzen (Version wiederhergestellt, Autosicherung übernommen).
+    /// Gilt auch als „zuletzt gesichert“, ein Neustart nach einem Absturz nimmt ihn also mit.
+    /// Blockiert bis das Plugin ihn übernommen hat; nie im Audio-Thread.
+    pub fn zustand_setzen(&self, plugin_id: &str, zustand: &[u8]) -> Result<(), String> {
+        let i = self.instanz(plugin_id)?;
+        *i.gesichert.lock().unwrap() = Some(zustand.to_vec());
+        let state_b64 = base64::engine::general_purpose::STANDARD.encode(zustand);
+        let r = i.anfrage(&Request::SetState { state_b64 }, Duration::from_secs(30))?;
+        if !r.ok {
+            return Err(r.error.unwrap_or_else(|| "Zustand nicht übernommen".into()));
+        }
+        // die Aufsicht sichert danach den Zustand, wie das Plugin ihn jetzt meldet
+        *i.gesichert_um.lock().unwrap() = Instant::now().checked_sub(SICHERN_ALLE).unwrap_or_else(Instant::now);
+        Ok(())
+    }
+
     /// Alle sichtbaren Parameter mit Name, Wert (normiert), Standard, Text und Stufen.
     pub fn parameter(&self, plugin_id: &str) -> Result<Vec<ParamInfo>, String> {
         let i = self.instanz(plugin_id)?;

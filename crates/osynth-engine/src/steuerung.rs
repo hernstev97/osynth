@@ -11,7 +11,7 @@ use crate::kern::{Kern, KernOptionen};
 use crate::messung::Lautheit;
 use crate::samples::{RenderSchluessel, Samples};
 use crate::{Befehl, Ereignis, PluginZustand, SampleQuelle, Schutz, Status};
-use osynth_modell::{Ausgang, ClipInhalt, Eingang, Note, Plugin, PluginFormat, Projekt, SpurArt};
+use osynth_modell::{Ausgang, ClipInhalt, Eingang, Inhalt, Note, Plugin, PluginFormat, Projekt, SpurArt};
 use osynth_plugin_host::{Host, HostEreignis, InstanzZustand, PluginPlatz};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -20,6 +20,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+#[derive(Clone)]
 pub(crate) struct SteuerOptionen {
     pub kern: KernOptionen,
     /// manuelle Korrektur der Aufnahme in Samples (Logic „Recording Delay“), zusätzlich zum
@@ -81,6 +82,10 @@ struct PluginEintrag {
     def: Plugin,
     /// Zustand, mit dem zuletzt geladen wurde (für den Neustart von Hand)
     zustand_bytes: Option<Vec<u8>>,
+    /// Prüfsumme des Zustands, mit dem das Plugin geladen wurde, den es zuletzt bekam oder
+    /// zuletzt meldete (`Ereignis::PluginZustand`). Vergleich für
+    /// `Befehl::PluginZustaendeUebernehmen`.
+    inhalt: Option<Inhalt>,
     platz: Option<Arc<PluginPlatz>>,
     zustand: Ladezustand,
     version: u64,
@@ -91,8 +96,16 @@ struct LadeAuftrag {
     zustand: Option<Vec<u8>>,
     version: u64,
     host: Arc<Host>,
+    art: LadeArt,
+}
+
+enum LadeArt {
+    Laden,
     /// statt laden: `Host::neu_starten` (gleicher Platz, letzter gesicherter Zustand)
-    neu_starten: bool,
+    NeuStarten,
+    /// `zustand` im laufenden Plugin setzen (`Host::zustand_setzen`); Fehler gehen als
+    /// `Ereignis::Fehler` an die Oberfläche
+    ZustandSetzen(mpsc::Sender<Ereignis>),
 }
 
 struct LadeErgebnis {
@@ -122,10 +135,21 @@ impl Lader {
                         Ok(a) => a,
                         Err(_) => break,
                     };
-                    if a.neu_starten {
-                        // Ergebnis meldet die Aufsicht selbst (NeuGestartet bzw. Fehler)
-                        let _ = a.host.neu_starten(&a.plugin.id);
-                        continue;
+                    match &a.art {
+                        LadeArt::Laden => {}
+                        LadeArt::NeuStarten => {
+                            // Ergebnis meldet die Aufsicht selbst (NeuGestartet bzw. Fehler)
+                            let _ = a.host.neu_starten(&a.plugin.id);
+                            continue;
+                        }
+                        LadeArt::ZustandSetzen(melden) => {
+                            if let Some(z) = &a.zustand
+                                && let Err(e) = a.host.zustand_setzen(&a.plugin.id, z)
+                            {
+                                let _ = melden.send(Ereignis::Fehler(format!("Zustand von {} setzen: {e}", a.plugin.name)));
+                            }
+                            continue;
+                        }
                     }
                     let ergebnis = a.host.laden(&a.plugin, a.zustand.as_deref());
                     if etx.send(LadeErgebnis { id: a.plugin.id.clone(), version: a.version, ergebnis }).is_err() {
@@ -179,6 +203,12 @@ pub(crate) struct Steuerung {
     send_steuer: HashMap<String, Arc<SendSteuerung>>,
     plugins: HashMap<String, PluginEintrag>,
     plugin_version: u64,
+    /// `Befehl::PluginZustaendeUebernehmen` gilt für den nächsten Projektstand
+    zustaende_uebernehmen: bool,
+    /// Zustände, die beim nächsten Laden vor `Plugin::zustand` gelten: die zuletzt gesicherten
+    /// der alten Steuerung beim Neu-Verbinden ([`Steuerung::uebernehmen`]), damit Änderungen
+    /// seit dem letzten Sichern nicht verloren gehen
+    zustand_vorrang: HashMap<String, Vec<u8>>,
     pub host: Arc<Host>,
     lader: Lader,
     samples: Samples,
@@ -263,6 +293,8 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         send_steuer: HashMap::new(),
         plugins: HashMap::new(),
         plugin_version: 0,
+        zustaende_uebernehmen: false,
+        zustand_vorrang: HashMap::new(),
         host: Arc::new(Host::neu(sr)),
         lader: Lader::neu(3),
         samples: Samples::neu(sr),
@@ -323,7 +355,7 @@ impl Steuerung {
 
     /// Projekt abgleichen.
     pub fn projekt(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
-        if self.letztes.as_ref() == Some(p) {
+        if self.letztes.as_ref() == Some(p) && !self.zustaende_uebernehmen {
             return;
         }
         for (_, s) in p.samples() {
@@ -383,11 +415,15 @@ impl Steuerung {
     }
 
     fn plugins_abgleichen(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
+        let uebernehmen = std::mem::take(&mut self.zustaende_uebernehmen);
         let mut im_projekt = HashSet::new();
         for (_, k) in p.kanaele() {
             for g in &k.geraete {
                 im_projekt.insert(g.id.clone());
-                let gleich = self.plugins.get(&g.id).map(|e| gleiches_plugin(&e.def, g)).unwrap_or(false);
+                let mut gleich = self.plugins.get(&g.id).map(|e| gleiches_plugin(&e.def, g)).unwrap_or(false);
+                if gleich && uebernehmen {
+                    gleich = self.zustand_uebernehmen(g, quelle);
+                }
                 if gleich {
                     continue;
                 }
@@ -395,12 +431,23 @@ impl Steuerung {
                     self.host.entfernen(&g.id);
                 }
                 self.plugin_version += 1;
-                let zustand = g.zustand.as_ref().and_then(|z| quelle.zustand(z));
+                let (zustand, inhalt) = match self.zustand_vorrang.remove(&g.id) {
+                    Some(z) => {
+                        let i = Inhalt::von_bytes(&z);
+                        (Some(z), Some(i))
+                    }
+                    None => {
+                        let z = g.zustand.as_ref().and_then(|z| quelle.zustand(z));
+                        let i = if z.is_some() { g.zustand.clone() } else { None };
+                        (z, i)
+                    }
+                };
                 self.plugins.insert(
                     g.id.clone(),
                     PluginEintrag {
                         def: g.clone(),
                         zustand_bytes: zustand.clone(),
+                        inhalt,
                         platz: None,
                         zustand: Ladezustand::Laedt,
                         version: self.plugin_version,
@@ -411,7 +458,7 @@ impl Steuerung {
                     zustand,
                     version: self.plugin_version,
                     host: self.host.clone(),
-                    neu_starten: false,
+                    art: LadeArt::Laden,
                 });
             }
         }
@@ -420,6 +467,36 @@ impl Steuerung {
             self.plugins.remove(&id);
             self.entfernen.push((id, self.generation + 1));
         }
+    }
+
+    /// `Befehl::PluginZustaendeUebernehmen` für ein unverändertes Gerät: Weicht
+    /// `Plugin::zustand` von dem ab, was das Plugin hat, bekommt ein laufendes Plugin den
+    /// Zustand gesetzt (im Lade-Thread, blockiert hier nicht). Lädt es noch oder ist es
+    /// ausgefallen, wird es mit dem Zustand neu geladen, ebenso ohne Zustand (`None`: so wie
+    /// frisch eingefügt). Liefert `false`, wenn neu geladen werden soll.
+    fn zustand_uebernehmen(&mut self, g: &Plugin, quelle: &dyn SampleQuelle) -> bool {
+        let Some(e) = self.plugins.get_mut(&g.id) else { return false };
+        if g.zustand == e.inhalt {
+            return true;
+        }
+        let Some(inhalt) = &g.zustand else { return false };
+        let Some(bytes) = quelle.zustand(inhalt) else {
+            // nicht lesbar: lieber den laufenden Stand behalten als auf den Init-Zustand fallen
+            return true;
+        };
+        e.inhalt = Some(inhalt.clone());
+        e.zustand_bytes = Some(bytes.clone());
+        if e.zustand != Ladezustand::Laeuft {
+            return false;
+        }
+        let _ = self.lader.tx.send(LadeAuftrag {
+            plugin: e.def.clone(),
+            zustand: Some(bytes),
+            version: e.version,
+            host: self.host.clone(),
+            art: LadeArt::ZustandSetzen(self.asynchron.0.clone()),
+        });
+        true
     }
 
     fn werte_setzen(&mut self, p: &Projekt) {
@@ -631,6 +708,7 @@ impl Steuerung {
                     self.senden(ZuKern::Note { generation, kanal, status, d1: t, d2 });
                 }
             }
+            Befehl::PluginZustaendeUebernehmen => self.zustaende_uebernehmen = true,
             Befehl::PluginZustaendeHolen => {
                 let host = self.host.clone();
                 let tx = self.asynchron.0.clone();
@@ -669,7 +747,7 @@ impl Steuerung {
                 zustand: None,
                 version: e.version,
                 host: self.host.clone(),
-                neu_starten: true,
+                art: LadeArt::NeuStarten,
             });
             return;
         }
@@ -688,7 +766,7 @@ impl Steuerung {
             zustand: e.zustand_bytes.clone(),
             version: self.plugin_version,
             host: self.host.clone(),
-            neu_starten: false,
+            art: LadeArt::Laden,
         });
         // bis zum Laden spielt die Spur ohne das Plugin
         self.neu_bauen = true;
@@ -958,6 +1036,7 @@ impl Steuerung {
             if let Ereignis::PluginZustand { plugin_id, zustand } = &e
                 && let Some(p) = self.plugins.get_mut(plugin_id) {
                     p.zustand_bytes = Some(zustand.clone());
+                    p.inhalt = Some(Inhalt::von_bytes(zustand));
                 }
             self.ereignisse.push(e);
         }
@@ -1164,9 +1243,17 @@ impl Steuerung {
         self.befehl(Befehl::AutoMithoeren(alt.auto_mithoeren));
         self.ausgewaehlt = alt.ausgewaehlt.clone();
         self.aufnahme_latenz_senden();
+        // OSY-51: Plugins starten mit ihrem zuletzt gesicherten Zustand (die Aufsicht sichert
+        // jede Sekunde), nicht mit dem aus dem Projekt; der ist nur so neu wie das letzte Sichern.
+        for (id, e) in &alt.plugins {
+            if let Some(z) = alt.host.gesicherter_zustand(id).or_else(|| e.zustand_bytes.clone()) {
+                self.zustand_vorrang.insert(id.clone(), z);
+            }
+        }
         if let Some(p) = alt.letztes.clone() {
             self.projekt(&p, quelle);
         }
+        self.zustand_vorrang.clear();
         let pos = alt.anzeige.position.lesen();
         self.befehl(Befehl::Springen(pos.max(0.0)));
         if alt.anzeige.spielt.load(Ordering::Relaxed) {

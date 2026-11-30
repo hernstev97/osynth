@@ -224,6 +224,12 @@ pub enum Befehl {
     /// Zustände aller laufenden Plugins holen (vor dem Speichern). Antwort kommt als
     /// `Ereignis::PluginZustand` je Plugin.
     PluginZustaendeHolen,
+    /// Das Projekt wurde als Ganzes ersetzt (Version wiederhergestellt, Autosicherung
+    /// übernommen, OSY-51): Beim nächsten [`Engine::projekt`] bekommen laufende Plugins, deren
+    /// `Plugin::zustand` von dem abweicht, mit dem sie geladen wurden oder den sie zuletzt
+    /// gemeldet haben, diesen Zustand gesetzt. Ohne diesen Befehl ändert ein neuer
+    /// `Plugin::zustand` am laufenden Plugin nichts (er kommt ja meist von ihm selbst).
+    PluginZustaendeUebernehmen,
     /// Kopfhörer-Modus (Stevens Entscheidung): hinter allem liegt ein fester Lautstärkedeckel
     /// `deckel_db`; die Schutzgrenze bleibt +6 dBFS. Gilt fürs Programm.
     KopfhoererModus { an: bool, deckel_db: f64 },
