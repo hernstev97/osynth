@@ -70,6 +70,18 @@ Vorführung (knapp 2 Minuten, mit Ton): `docs/video/osynth-m1-vorfuehrung.mp4`. 
   - `docs/m1-c1-bericht.md`
   - Projektformat und Stretch: Commits auf main.
 
+## Nachträge vom 30.11. (Stevens Antworten auf die Punkte aus dem Video)
+
+| Punkt | jetzt |
+|---|---|
+| Plugin-Suchmenü am „+“ der Geräte-Kette war auf eine Zeile abgeschnitten | öffnet rechts neben dem „+“, Liste so hoch, wie das Fenster erlaubt (bis 420 Punkte) |
+| Neue Projekte zeigten 32 Takte | 12 Takte; längere Projekte ganz, auf 4 Takte gerundet (Demo weiter 32 wie F) |
+| Clip-Namen „MIDI 1 1“, Aufnahmen „Spur #n“ | „MIDI 1“, „MIDI 1 (01)“, „MIDI 1 (02)“ … für gezeichnete Clips, Aufnahmen und Importe; Kopien behalten ihren Namen |
+| Unterer Bereich fest 506 Punkte | Anteil an der Fensterhöhe (bei 2259 × 1271 genau F: 506 bzw. 384), Ziehen ändert den Anteil. Auf HDMI-A-1 (1920 × 1080) 426 statt 506, das Arrangement zeigt 8 statt knapp 6 Spuren |
+| Schmale Kopfzeile ohne Master-Pegel | schmaler Master-Pegel (64 statt 140 Punkte) mit LUFS-Wert, er entfällt nie |
+
+Bilder: `docs/bilder/m1-ui/m1-kopf-DP-2.png`, `m1-kopf-HDMI-A-1.png`, `m1-mixer-*.png`, `m1-geraete-*.png` (echte Monitore, `tools/ui_shots.sh`). Ansichten ohne Fenster: `cargo run --release -p osynth --example ansicht -- <ordner> <breite> <höhe> <ppp> plugin-menue|mixer|geraete`.
+
 ## Unabhängige Prüfung (Echtzeit, Plugin-Neustart, Ausgangsschutz, Speichern)
 
 Ein eigener Prüf-Agent hat den Code gegengelesen und gezielt Tests dagegen geschrieben. Ergebnis: **Kein Weg, auf dem NaN, Inf oder ein zu lauter Pegel den Ausgang erreicht.** Keine Reservierung, Freigabe oder Sperre im Audio-Thread, Speichern ist absturzfest (tmp → fsync → rename).
