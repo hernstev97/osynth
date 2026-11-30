@@ -22,11 +22,13 @@ pub struct AudioEditor {
     zieh_rest: f32,
     /// Raster für Flex-Marker (OSY-55): wie Logics Editor-Raster, Standard 1/16
     pub raster: RasterWahl,
+    /// Fläche beim letzten Zeichnen (für Tests und Vorschaubilder)
+    pub letzte_flaeche: Rect,
 }
 
 impl Default for AudioEditor {
     fn default() -> Self {
-        AudioEditor { achse: Zeitachse { px_pro_schlag: 40.0, links: 0.0 }, angepasst_fuer: None, zieh_rest: 0.0, raster: RasterWahl::default() }
+        AudioEditor { achse: Zeitachse { px_pro_schlag: 40.0, links: 0.0 }, angepasst_fuer: None, zieh_rest: 0.0, raster: RasterWahl::default(), letzte_flaeche: Rect::NOTHING }
     }
 }
 
@@ -169,6 +171,7 @@ impl AudioEditor {
         aktionen: &mut Vec<Aktion>,
     ) {
         let Some((si, ci)) = b::clip_finden(p, clip_id) else { return };
+        self.letzte_flaeche = rect;
         let t = p.taktart;
         let tempo = p.tempo;
         let pa = ui.painter().with_clip_rect(rect);

@@ -345,9 +345,14 @@ pub fn bedienen(ui: &mut Ui, koerper: Rect, d: &FlexDaten) -> Option<Aenderung> 
         && !unten
     {
         let (neu, anker) = anlegen(&lage_neu, tr.as_deref(), &marker, m.x, obere_haelfte(m.y));
-        let farbe = Color32::from_white_alpha(70);
+        let farbe = Color32::from_white_alpha(130);
+        let ppp = pa.pixels_per_point();
         for q in anker.iter().chain(neu.iter()) {
-            lage_neu.xs(lage_neu.flex.ziel(*q), |x| crate::malen::vstrich(&pa, x, koerper.min.y, koerper.max.y, farbe));
+            lage_neu.xs(lage_neu.flex.ziel(*q), |x| {
+                crate::malen::vstrich(&pa, x, koerper.min.y, koerper.max.y, farbe);
+                let g = Rect::from_center_size(pos2(x, koerper.min.y + GRIFF.1 / 2.0), vec2(GRIFF.0, GRIFF.1));
+                pa.rect_stroke(crate::malen::px_rect(g, ppp), egui::CornerRadius::same(1), egui::Stroke::new(1.0, farbe), egui::StrokeKind::Inside);
+            });
         }
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
     }
