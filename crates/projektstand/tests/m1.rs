@@ -629,3 +629,58 @@ fn klartext_flex() {
     audio(&mut e).flex = false;
     assert_eq!(texte(&vergleiche(&d, &e)), ["Clip ‚Beat‘ auf ‚Drums‘: Flex aus", "Clip ‚Beat‘ auf ‚Drums‘: 1 Flex-Marker entfernt"]);
 }
+
+/// OSY-21: Änderungen an der Automation erscheinen verständlich.
+#[test]
+fn automation_im_klartext() {
+    use projektstand::modell::{AutomationsModus, AutomationsZiel, Kurvenform, Punkt};
+    let a = grundprojekt();
+    let mut b = a.clone();
+    let lead = b.spur_nach_name_mut("Lead").unwrap();
+    let serum = lead.kanal.plugin_nach_name_mut("Serum 2").unwrap();
+    let serum_id = serum.id.clone();
+    let (param_id, param_name) = serum.parameter.first().map(|p| (p.id, p.name.clone())).expect("Serum hat Parameter im Grundprojekt");
+    let send = lead.kanal.sends.first().map(|s| (s.id.clone(), s.ziel.clone()));
+    let au = &mut lead.kanal.automation;
+    au.kurve_oder_neu(&AutomationsZiel::Lautstaerke).punkte = vec![Punkt::neu(0.0, 0.5), Punkt::neu(4.0, 0.8)];
+    au.kurve_oder_neu(&AutomationsZiel::Parameter { plugin: serum_id.clone(), param: param_id });
+    let t = texte(&vergleiche(&a, &b));
+    assert_eq!(t, ["Automation Lautstärke auf ‚Lead‘ neu (2 Punkte)".to_string(), format!("Automation ‚Serum 2‘ › {param_name} auf ‚Lead‘: Unterspur angelegt")]);
+    assert!(vergleiche(&a, &b).iter().all(|x| x.art == Art::Neu));
+    // Punkte dazu, Form geändert, Modus, Master
+    let mut c = b.clone();
+    let au = &mut c.spur_nach_name_mut("Lead").unwrap().kanal.automation;
+    au.modus = AutomationsModus::Touch;
+    au.kurven[0].punkte.push(Punkt::neu(8.0, 0.2));
+    au.kurven[1].punkte = vec![Punkt { schlag: 0.0, wert: 0.1, form: Kurvenform::Sprung }];
+    c.master.automation.kurve_oder_neu(&AutomationsZiel::Pan).punkte = vec![Punkt::neu(0.0, 0.5)];
+    assert_eq!(
+        texte(&vergleiche(&b, &c)),
+        [
+            "Automation auf ‚Lead‘: Modus Read → Touch".to_string(),
+            "Automation Lautstärke auf ‚Lead‘ geändert (3 Punkte statt 2)".to_string(),
+            format!("Automation ‚Serum 2‘ › {param_name} auf ‚Lead‘ geändert (1 Punkt gezeichnet)"),
+            "Automation Pan auf dem Master neu (1 Punkt)".to_string(),
+        ]
+    );
+    // ein Punkt verschoben: gleiche Zahl
+    let mut d = c.clone();
+    d.spur_nach_name_mut("Lead").unwrap().kanal.automation.kurven[0].punkte[1].wert = 0.4;
+    assert_eq!(texte(&vergleiche(&c, &d)), ["Automation Lautstärke auf ‚Lead‘ geändert (3 Punkte)"]);
+    // Send-Kurve und Löschen
+    if let Some((send_id, ziel)) = send {
+        let bus = a.bus(&ziel).unwrap().name.clone();
+        let mut e = d.clone();
+        e.spur_nach_name_mut("Lead").unwrap().kanal.automation.kurve_oder_neu(&AutomationsZiel::Send { send: send_id }).punkte = vec![Punkt::neu(0.0, 0.3)];
+        assert_eq!(texte(&vergleiche(&d, &e)), [format!("Automation Send → ‚{bus}‘ auf ‚Lead‘ neu (1 Punkt)")]);
+    }
+    let mut f = d.clone();
+    f.spur_nach_name_mut("Lead").unwrap().kanal.automation.kurven.remove(0);
+    let v = vergleiche(&d, &f);
+    assert_eq!(texte(&v), ["Automation Lautstärke auf ‚Lead‘ gelöscht"]);
+    assert_eq!(v[0].art, Art::Geloescht);
+    // Reihenfolge der Unterspuren
+    let mut g = d.clone();
+    g.spur_nach_name_mut("Lead").unwrap().kanal.automation.kurven.swap(0, 1);
+    assert_eq!(texte(&vergleiche(&d, &g)), ["Automation auf ‚Lead‘: Reihenfolge der Unterspuren geändert"]);
+}
