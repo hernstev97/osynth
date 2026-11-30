@@ -1,0 +1,64 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><link rel="stylesheet" href="basis.css"><style>
+body{width:1560px;height:820px;display:flex;gap:24px;padding:24px}
+.shot{flex:1;position:relative;border-radius:8px;overflow:hidden;background:var(--app)}
+.fake{position:absolute;inset:0;padding:8px}
+.fake .top{height:40px;display:flex;align-items:center;gap:10px;padding:0 10px;color:var(--t-hi);font-weight:600}
+.fake .top .m{color:var(--t-3);font-weight:400;font-size:12px;padding:3px 6px;border-radius:4px;outline:1.5px solid var(--amber)}
+.fake .area{position:absolute;left:8px;right:8px;top:50px;bottom:8px;background:var(--panel);border:1px solid var(--line);border-radius:6px;
+  background-image:repeating-linear-gradient(90deg,#262628 0 120px,#232325 120px 240px)}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.dlg{position:absolute;left:50%;top:84px;transform:translateX(-50%);width:620px;background:var(--panel);border:1px solid #3a3a3e;border-radius:8px;overflow:hidden}
+.dlg .tl{display:flex;align-items:center;justify-content:space-between;height:38px;padding:0 14px;background:var(--head);border-bottom:1px solid var(--line);font-weight:600;color:var(--t-hi)}
+.x{color:var(--t-2);font-size:16px}
+.tabs{display:flex;justify-content:center;gap:4px;padding:10px;border-bottom:1px solid var(--line);background:var(--head)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:4px;width:78px;padding:6px 0;border-radius:5px;color:var(--t-2);font-size:11.5px}
+.tab i{width:20px;height:20px;border:1.6px solid currentColor;border-radius:4px}
+.tab.on{background:var(--ctl-hi);color:var(--t-hi)}
+.body{padding:18px 22px 20px}
+.row{display:grid;grid-template-columns:150px 1fr;align-items:center;min-height:36px}
+.row .l{color:var(--t-2)}
+.row .h{color:var(--t-3);font-size:11.5px;margin-left:10px}
+.sep{height:1px;background:var(--hair);margin:8px 0}
+.sec{font-size:11px;font-weight:600;letter-spacing:.7px;text-transform:uppercase;color:var(--t-3);margin:4px 0 6px}
+.side{display:flex}
+.nav{width:150px;background:var(--head);border-right:1px solid var(--line);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.nav div{padding:7px 10px;border-radius:5px;color:var(--t-2)}
+.nav div.on{background:var(--ctl-hi);color:var(--t-hi)}
+.lab{position:absolute;left:0;right:0;bottom:0;padding:10px 14px;background:#151516;color:var(--t);font-size:13px;border-top:1px solid var(--line)}
+.lab b{color:var(--amber)}
+.menu{position:absolute;left:96px;top:44px;width:250px;background:var(--panel);border:1px solid #3a3a3e;border-radius:6px;padding:5px;z-index:3}
+.menu div{display:flex;justify-content:space-between;padding:6px 10px;border-radius:4px;color:var(--t)}
+.menu div span{color:var(--t-3)}
+.menu div.on{background:var(--ctl-hi);color:var(--t-hi)}
+.menu hr{border:0;border-top:1px solid var(--hair);margin:4px 0}
+</style></head><body>
+<!-- A -->
+<div class="shot"><div class="fake"><div class="top">OSYNTH&nbsp;&nbsp;Nachtfahrt ⌄ <span class="m">48 kHz · Puffer 256</span></div><div class="area"></div></div>
+<div class="dim"></div>
+<div class="menu"><div>Neues Projekt <span>Strg+N</span></div><div>Öffnen … <span>Strg+O</span></div><div>Zuletzt</div><hr><div>Exportieren … <span>Strg+B</span></div><hr><div class="on">Einstellungen … <span>Strg+,</span></div></div>
+<div class="dlg" style="top:236px"><div class="tl">Einstellungen<span class="x">✕</span></div>
+<div class="tabs"><div class="tab"><i></i>Allgemein</div><div class="tab on"><i style="border-radius:50%"></i>Audio</div><div class="tab"><i></i>MIDI</div><div class="tab"><i></i>Kürzel</div></div>
+<div class="body">
+<div class="row"><span class="l">Ausgang</span><span><span class="ctl">Scarlett 2i2 · Ausgang 1–2 <i class="chev"></i></span></span></div>
+<div class="row"><span class="l">Puffergröße</span><span><span class="ctl">256 Samples <i class="chev"></i></span><span class="h">5,3 ms · gilt für OSYNTH</span></span></div>
+<div class="row"><span class="l">Abtastrate</span><span>48 kHz<span class="h">vom Audio-Server (PipeWire)</span></span></div>
+<div class="sep"></div>
+<div class="row"><span class="l">Kopfhörer-Modus</span><span style="display:flex;align-items:center;gap:10px"><span class="sw"></span> Deckel <span class="ctl">−12,0 dB</span></span></div>
+<div class="row"><span class="l">Ausgangsschutz</span><span>+6,0 dBFS<span class="h">fest</span></span></div>
+</div></div>
+<div class="lab"><b>A · Logic</b> &nbsp;Dialog über dem Fenster, Reiter oben mit Symbolen. Öffnet über das Projektmenü (Strg+,) oder Klick auf „48 kHz · Puffer 256“ oben.</div></div>
+<!-- B -->
+<div class="shot"><div class="fake"><div class="top">OSYNTH&nbsp;&nbsp;Nachtfahrt ⌄ <span class="m">48 kHz · Puffer 256</span></div><div class="area"></div></div>
+<div class="dim"></div>
+<div class="dlg" style="width:660px"><div class="tl">Einstellungen<span class="x">✕</span></div>
+<div class="side"><div class="nav"><div>Allgemein</div><div class="on">Audio</div><div>MIDI</div><div>Kürzel</div><div>Plugins</div><div>Bibliothek</div></div>
+<div class="body" style="flex:1">
+<div class="sec">Ausgabe</div>
+<div class="row" style="grid-template-columns:120px 1fr"><span class="l">Ausgang</span><span><span class="ctl">Scarlett 2i2 · 1–2 <i class="chev"></i></span></span></div>
+<div class="row" style="grid-template-columns:120px 1fr"><span class="l">Puffergröße</span><span><span class="ctl">256 <i class="chev"></i></span><span class="h">5,3 ms</span></span></div>
+<div class="row" style="grid-template-columns:120px 1fr"><span class="l">Abtastrate</span><span>48 kHz<span class="h">PipeWire</span></span></div>
+<div class="sep"></div><div class="sec">Schutz</div>
+<div class="row" style="grid-template-columns:120px 1fr"><span class="l">Kopfhörer</span><span style="display:flex;align-items:center;gap:10px"><span class="sw"></span><span class="ctl">−12,0 dB</span></span></div>
+</div></div></div>
+<div class="lab"><b>B · Ableton</b> &nbsp;Dialog über dem Fenster, Reiter als Liste links (Platz für mehr Bereiche). Öffnet genauso.</div></div>
+</body></html>
