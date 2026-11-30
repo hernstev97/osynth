@@ -374,7 +374,7 @@ mod tests {
     const SR: u32 = 48_000;
 
     fn daten(werte: Vec<f32>) -> Arc<Gerendert> {
-        Arc::new(Gerendert { l: werte.clone(), r: werte, mono: false, zeitfaktor: 1.0 })
+        Arc::new(Gerendert { l: werte.clone(), r: werte, mono: false, zeitfaktor: 1.0, warp: None, band: None })
     }
 
     fn klang(name: &str, ton: u8) -> Klang {

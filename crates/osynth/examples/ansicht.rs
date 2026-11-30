@@ -35,7 +35,14 @@
 //! offen), `automation-modus` (Modus-Menü im Spurkopf offen), `automation-mixer` (Mixer mit dem
 //! Modusfeld je Kanal), `automation-aus` (dieselbe Demo ohne Unterspuren, A aus),
 //! `automation-plus-alternative` (Alternative zur Frage im Bericht: „+ Parameter“ unter jeder
-//! Spur).
+//! Spur), `automation-tempo` (Unterspuren und globale Spur zugleich, mit Taktartwechsel).
+//! Tempo und Taktart (OSY-23), mit dem Demo-Projekt: `tempo` (globale Spur eingeblendet, Sprung,
+//! Rampe und Taktartwechsel, Maus über einem Punkt), `tempo-menue` (Menü an einem Tempopunkt),
+//! `tempo-taktart` (Feld „Taktart ab Takt …“ offen), `tempo-aus` (dasselbe Projekt ohne die
+//! globale Spur: Lineal und Raster nach den Wechseln), `tempo-editor` (dazu die Pianoroll: ihr
+//! Lineal und Raster über denselben Taktartwechsel).
+//! Varispeed (OSY-22), mit dem Demo-Projekt: `varispeed` (an, +6 %, Menü des Felds offen),
+//! `varispeed-an` (an, Anzeige Verstimmung, Menü zu), `varispeed-aus`.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -59,11 +66,11 @@ fn main() {
         return magnet(&aus, b, h, ppp);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
-    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain") || szene.starts_with("automation");
+    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         "arrangement" | "mixer-demo" => Start::Demo(None),
-        s if s.starts_with("sidechain") || s.starts_with("automation") => Start::Demo(None),
-        "pianoroll-demo" => Start::Demo(Some("editor".into())),
+        s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
+        "pianoroll-demo" | "tempo-editor" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
     let bibliothek = szene.starts_with("bibliothek").then(|| bibliothek_anlegen(&aus.join(format!("bibliothek-{szene}-{b}x{h}"))));
@@ -386,6 +393,23 @@ fn main() {
         s if s.starts_with("automation") => automation_szene(&mut hh, s, &klick),
         "clips" => clips_szene(&mut hh),
         s if s.starts_with("steps") => steps_szenen::szene(&mut hh, s, &aus),
+        s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
+        s if s.starts_with("varispeed") => {
+            use osynth_modell::{Varispeed, VarispeedAnzeige, VarispeedModus};
+            hh.state_mut().sitzung_mut().projekt.varispeed = match s {
+                "varispeed-aus" => Varispeed::default(),
+                "varispeed-an" => Varispeed { an: true, modus: VarispeedModus::Band, prozent: -5.6126, anzeige: VarispeedAnzeige::Verstimmung },
+                _ => Varispeed { an: true, modus: VarispeedModus::NurGeschwindigkeit, prozent: 6.0, anzeige: VarispeedAnzeige::Prozent },
+            };
+            hh.step();
+            if s == "varispeed" {
+                klick(&mut hh, "Varispeed");
+            }
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..4 {
+                hh.step();
+            }
+        }
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
@@ -1088,6 +1112,19 @@ fn automation_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harn
         hh.step();
         hh.event(Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
     }
+    // Zusammenspiel mit der globalen Spur (OSY-23): Tempo-Spur und Unterspuren zugleich
+    if szene == "automation-tempo" {
+        {
+            let p = &mut hh.state_mut().sitzung_mut().projekt;
+            let t = p.tempo;
+            p.tempo_punkte = vec![osynth_modell::TempoPunkt { schlag: 32.0, bpm: t + 12.0, rampe: false }, osynth_modell::TempoPunkt { schlag: 64.0, bpm: t - 20.0, rampe: true }];
+            p.taktwechsel = vec![osynth_modell::Taktwechsel { takt: 13, zaehler: 7, nenner: 8 }, osynth_modell::Taktwechsel { takt: 15, zaehler: 4, nenner: 4 }];
+        }
+        for gedrueckt in [true, false] {
+            hh.event(Event::Key { key: Key::G, physical_key: None, pressed: gedrueckt, repeat: false, modifiers: Modifiers::NONE });
+            hh.step();
+        }
+    }
     for _ in 0..4 {
         hh.step();
     }
@@ -1136,6 +1173,61 @@ fn automation_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harn
         }
     }
     for _ in 0..4 {
+        hh.step();
+    }
+}
+
+/// OSY-23: Demo-Projekt mit Tempo-Karte (Sprung, Rampe) und Taktartwechseln, globale Spur mit G.
+fn tempo_szene(hh: &mut Harness<App>, szene: &str) {
+    use osynth::tempospur::Punkt;
+    use osynth_modell::{Taktwechsel, TempoPunkt};
+    {
+        let p = &mut hh.state_mut().sitzung_mut().projekt;
+        let t = p.tempo;
+        p.tempo_punkte = vec![
+            TempoPunkt { schlag: 32.0, bpm: t + 12.0, rampe: false },
+            TempoPunkt { schlag: 48.0, bpm: t + 12.0, rampe: false },
+            TempoPunkt { schlag: 64.0, bpm: t - 28.0, rampe: true },
+            TempoPunkt { schlag: 80.0, bpm: t, rampe: false },
+        ];
+        // Takt 13 und 14 in 7/8, danach wieder 4/4
+        p.taktwechsel = vec![Taktwechsel { takt: 13, zaehler: 7, nenner: 8 }, Taktwechsel { takt: 15, zaehler: 4, nenner: 4 }];
+    }
+    hh.step();
+    if szene != "tempo-aus" {
+        for gedrueckt in [true, false] {
+            hh.event(Event::Key { key: Key::G, physical_key: None, pressed: gedrueckt, repeat: false, modifiers: Modifiers::NONE });
+            hh.step();
+        }
+    }
+    for _ in 0..4 {
+        hh.step();
+    }
+    let arr = hh.state().arrangement();
+    let achse = arr.achse;
+    let punkt = arr.tempospur.punkt_lage(hh.state().projekt(), &achse, Punkt::Index(2));
+    let takt = arr.tempospur.takt_lage(hh.state().projekt(), &achse, 13);
+    match (szene, punkt) {
+        ("tempo", Some(q)) => hh.event(Event::PointerMoved(q)),
+        ("tempo-menue", Some(q)) => {
+            hh.event(Event::PointerMoved(q));
+            hh.step();
+            for pressed in [true, false] {
+                hh.event(Event::PointerButton { pos: q, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+                hh.step();
+            }
+            hh.event(Event::PointerMoved(q + vec2(60.0, 62.0)));
+        }
+        ("tempo-taktart", _) => {
+            hh.event(Event::PointerMoved(takt));
+            hh.step();
+            maus(hh, takt, true);
+            maus(hh, takt, false);
+            hh.event(Event::PointerMoved(takt + vec2(40.0, 60.0)));
+        }
+        _ => hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0))),
+    }
+    for _ in 0..5 {
         hh.step();
     }
 }

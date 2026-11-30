@@ -58,6 +58,7 @@ use std::time::Duration;
 
 mod aufnahme;
 mod automation;
+mod band;
 mod clips;
 // OSY-26: eingebautes Drum-Kit (natives Instrument)
 mod drumkit;
@@ -71,6 +72,7 @@ mod pruefstand;
 mod regler;
 mod samples;
 mod steuerung;
+mod tempoclips;
 mod treiber;
 mod vorhoeren;
 mod zeit;

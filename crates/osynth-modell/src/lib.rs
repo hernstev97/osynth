@@ -31,6 +31,10 @@ pub mod muster;
 pub use muster::{DrumKit, Klang, Muster, MusterClip, Schrittweite, Step, Zeile};
 pub mod automation;
 pub use automation::{Automation, AutomationsModus, AutomationsZiel, Kurve, Kurvenform, Punkt, Skala};
+pub mod tempo;
+pub use tempo::{Takt, TaktPosition, Takte, Taktwechsel, TempoPunkt, TempoStueck, Zeitkarte};
+pub mod varispeed;
+pub use varispeed::{Varispeed, VarispeedAnzeige, VarispeedModus};
 
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
@@ -114,6 +118,15 @@ pub struct Projekt {
     /// hierher. Ohne Muster wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muster: Vec<Muster>,
+    /// Tempo-Spur (OSY-23): Punkte hinter dem Songanfang, siehe [`tempo`]. Leer = festes Tempo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tempo_punkte: Vec<TempoPunkt>,
+    /// Taktartwechsel (OSY-23) an Taktnummern. Leer = eine Taktart im ganzen Song.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taktwechsel: Vec<Taktwechsel>,
+    /// Varispeed (OSY-22): das ganze Projekt schneller oder langsamer, siehe [`varispeed`].
+    #[serde(default, skip_serializing_if = "Varispeed::ist_standard")]
+    pub varispeed: Varispeed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -756,6 +769,9 @@ impl Projekt {
             busse: Vec::new(),
             master: Kanal::master(),
             muster: Vec::new(),
+            tempo_punkte: Vec::new(),
+            taktwechsel: Vec::new(),
+            varispeed: Varispeed::default(),
         }
     }
 
@@ -837,14 +853,14 @@ impl Projekt {
             .flat_map(|(id, k)| k.geraete.iter().map(move |g| (id, g)))
     }
 
-    /// Sekunden → Schläge beim Projekttempo (feste Tempo-Spur in M1).
+    /// Sekunden ab Songanfang → Schläge (über die Tempo-Karte).
     pub fn schlaege(&self, sekunden: f64) -> f64 {
-        sekunden * self.tempo / 60.0
+        self.zeitkarte().schlag(sekunden)
     }
 
-    /// Schläge → Sekunden beim Projekttempo.
+    /// Schläge → Sekunden ab Songanfang (über die Tempo-Karte).
     pub fn sekunden(&self, schlaege: f64) -> f64 {
-        schlaege * 60.0 / self.tempo
+        self.zeitkarte().sekunde(schlaege)
     }
 
     /// Ende des letzten Clips in Schlägen (0 bei leerem Projekt).

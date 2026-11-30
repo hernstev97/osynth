@@ -93,3 +93,8 @@ pub fn plugin(pfad: &str) -> Option<String> {
     p.exists().then(|| pfad.to_string())
 }
 
+
+/// Prüfstand mit Metronom (für Tests, die den Klick mitrechnen lassen).
+pub fn pruefstand_mit_klick(dir: &Path) -> Pruefstand {
+    Pruefstand::mit(SR, Box::new(Quelle(dir.to_path_buf())), PruefOptionen { metronom: true, ..Default::default() })
+}

@@ -28,6 +28,7 @@
 pub mod bearbeiten;
 mod datei;
 mod fehler;
+mod tempo_text;
 pub mod format;
 pub mod inhalt;
 pub mod pruefung;

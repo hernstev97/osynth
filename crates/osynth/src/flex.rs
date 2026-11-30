@@ -22,7 +22,7 @@ use crate::bearbeiten as b;
 use crate::raster::RasterWahl;
 use crate::theme;
 use eframe::egui::{self, Color32, Context, CursorIcon, Id, Painter, Rect, Sense, Ui, pos2, vec2};
-use osynth_modell::{AudioClip, Clip, ClipInhalt, FLEX_MIN_ABSTAND_S, FlexAbbildung, FlexMarker, Inhalt, SampleVerweis, Taktart};
+use osynth_modell::{AudioClip, Clip, ClipInhalt, FLEX_MIN_ABSTAND_S, FlexAbbildung, FlexMarker, Inhalt, SampleVerweis};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -118,7 +118,8 @@ pub fn berechnen(pfad: &std::path::Path) -> Result<SampleTransienten, String> {
 pub struct FlexDaten<'a> {
     pub clip: &'a Clip,
     pub tempo: f64,
-    pub taktart: Taktart,
+    /// Takte fürs Einrasten (die Zeitkarte des Projekts)
+    pub takte: &'a dyn osynth_modell::Takte,
     pub px_pro_schlag: f64,
     pub raster: RasterWahl,
     pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
@@ -299,7 +300,7 @@ pub fn bedienen(ui: &mut Ui, koerper: Rect, d: &FlexDaten) -> Option<Aenderung> 
         if let Some(i) = marker.iter().position(|x| (x.quelle_s - zh.quelle_s).abs() < 1e-9) {
             let frei = mods.alt && mods.shift;
             let t = lage.t(m.x);
-            let t = if frei { t } else { d.raster.einrasten(d.clip.position + t, d.taktart) - d.clip.position };
+            let t = if frei { t } else { d.raster.einrasten(d.clip.position + t, d.takte) - d.clip.position };
             let ziel = lage.a.versatz_s + (zh.ab_inhalt + (t - zh.ab_anfang)) * lage.sps;
             let links = if i > 0 { marker[i - 1].ziel_s } else { 0.0 };
             let rechts = marker.get(i + 1).map(|x| x.ziel_s).unwrap_or(f64::INFINITY);

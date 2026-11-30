@@ -723,3 +723,79 @@ fn automation_im_klartext() {
     g.spur_nach_name_mut("Lead").unwrap().kanal.automation.kurven.swap(0, 1);
     assert_eq!(texte(&vergleiche(&d, &g)), ["Automation auf ‚Lead‘: Reihenfolge der Unterspuren geändert"]);
 }
+
+/// Tempo- und Taktartwechsel (OSY-23) im Klartext: neu, geändert, verschoben, entfernt,
+/// Rampe; Positionen nach einem Taktartwechsel stimmen.
+#[test]
+fn klartext_tempo_und_taktart() {
+    use projektstand::modell::{Taktwechsel, TempoPunkt};
+    let tp = |schlag: f64, bpm: f64, rampe: bool| TempoPunkt { schlag, bpm, rampe };
+    let a = Projekt::neu("Tempo", 120.0);
+    // ohne Wechsel: wie bisher
+    let mut b = a.clone();
+    b.tempo = 128.0;
+    b.taktart = Taktart { zaehler: 3, nenner: 4 };
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Tempo 120 → 128", "Taktart 4/4 → 3/4"]);
+    // Tempopunkte neu
+    let mut b = a.clone();
+    b.tempo_punkte = vec![tp(32.0, 140.0, false), tp(48.0, 100.0, true)];
+    let v = vergleiche(&a, &b);
+    assert_eq!(texte(&v), ["Tempowechsel bei Takt 9 neu: 140 BPM", "Tempo-Rampe bei Takt 13 neu: auf 100 BPM"]);
+    assert!(v.iter().all(|x| x.art == Art::Neu));
+    // geändert, als Sprung statt Rampe, verschoben, entfernt
+    let mut c = b.clone();
+    c.tempo = 118.0;
+    c.tempo_punkte[0].bpm = 150.5;
+    c.tempo_punkte[1].rampe = false;
+    assert_eq!(
+        texte(&vergleiche(&b, &c)),
+        ["Tempo am Songanfang 120 → 118", "Tempowechsel bei Takt 9: 140 → 150,5 BPM", "Tempowechsel bei Takt 13: jetzt als Sprung"]
+    );
+    let mut d = c.clone();
+    d.tempo_punkte[0].schlag = 38.0;
+    assert_eq!(texte(&vergleiche(&c, &d)), ["Tempowechsel (150,5 BPM) verschoben: Takt 9 → Takt 10, Schlag 3"]);
+    let mut e = d.clone();
+    e.tempo_punkte.remove(1);
+    let v = vergleiche(&d, &e);
+    assert_eq!(texte(&v), ["Tempowechsel bei Takt 13 entfernt (100 BPM)"]);
+    assert_eq!(v[0].art, Art::Geloescht);
+    // Taktartwechsel: neu, geändert, verschoben, entfernt
+    let mut f = a.clone();
+    f.taktwechsel = vec![Taktwechsel { takt: 5, zaehler: 7, nenner: 8 }];
+    assert_eq!(texte(&vergleiche(&a, &f)), ["Taktart ab Takt 5 neu: 7/8"]);
+    let mut g = f.clone();
+    g.taktwechsel[0].zaehler = 6;
+    g.taktart = Taktart { zaehler: 3, nenner: 4 };
+    assert_eq!(texte(&vergleiche(&f, &g)), ["Taktart am Songanfang 4/4 → 3/4", "Taktart ab Takt 5: 7/8 → 6/8"]);
+    let mut h = g.clone();
+    h.taktwechsel[0].takt = 9;
+    assert_eq!(texte(&vergleiche(&g, &h)), ["Taktartwechsel auf 6/8 verschoben: Takt 5 → 9"]);
+    let mut i = h.clone();
+    i.taktwechsel.clear();
+    assert_eq!(texte(&vergleiche(&h, &i)), ["Taktartwechsel bei Takt 9 entfernt (6/8)"]);
+    // Positionen rechnen über die Karte: Marker hinter einem 7/8-Takt
+    let mut j = f.clone();
+    j.marker.push(Marker { id: "m".into(), name: "Break".into(), position: 19.5 });
+    assert_eq!(texte(&vergleiche(&f, &j)), ["Marker ‚Break‘ neu (Takt 6)"], "4 Takte 4/4, dann 7/8: Takt 6 beginnt bei Schlag 19,5");
+    // gleiche Projekte: nichts
+    assert!(vergleiche(&b, &b).is_empty());
+}
+
+/// Varispeed (OSY-22) im Klartext: an, Wert, Modus, aus.
+#[test]
+fn klartext_varispeed() {
+    use projektstand::modell::{Varispeed, VarispeedAnzeige, VarispeedModus};
+    let a = Projekt::neu("V", 120.0);
+    let mut b = a.clone();
+    b.varispeed = Varispeed { an: true, modus: VarispeedModus::Band, prozent: -6.0, ..Default::default() };
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Varispeed an: −6 % (Varispeed (Geschwindigkeit und Tonhöhe))"]);
+    let mut c = b.clone();
+    c.varispeed.prozent = 12.5;
+    c.varispeed.modus = VarispeedModus::NurGeschwindigkeit;
+    assert_eq!(texte(&vergleiche(&b, &c)), ["Varispeed −6 % → +12,5 %", "Varispeed-Modus: Varispeed (Geschwindigkeit und Tonhöhe) → Nur Geschwindigkeit"]);
+    let mut d = c.clone();
+    d.varispeed.an = false;
+    d.varispeed.anzeige = VarispeedAnzeige::Tempo;
+    assert_eq!(texte(&vergleiche(&c, &d)), ["Varispeed aus", "Varispeed-Anzeige: Prozent → Tempo"]);
+    assert!(vergleiche(&d, &d).is_empty());
+}

@@ -17,7 +17,7 @@ use eframe::egui::{
     StrokeKind, pos2, vec2,
 };
 use osynth_engine::{Befehl, Status};
-use osynth_modell::{Clip, ClipInhalt, Marker, Projekt, SampleVerweis, SpurArt, neue_id};
+use osynth_modell::{Clip, ClipInhalt, Marker, Projekt, SampleVerweis, SpurArt, Takte, neue_id};
 use std::path::PathBuf;
 
 mod automation;
@@ -144,6 +144,8 @@ pub struct Arrangement {
     /// Der Stift zeichnet auf MIDI-Spuren Muster statt MIDI-Clips (OSY-26): Die App setzt es,
     /// solange die Leiste „Steps“ offen ist. Auf Spuren mit Drum-Kit zeichnet er immer Muster.
     pub stift_muster: bool,
+    /// Globale Spur über den Spuren: Taktart-Zeile und Tempo-Spur (OSY-23, G)
+    pub tempospur: crate::tempospur::Tempospur,
 }
 
 /// Sichtbarer Ausschnitt des Arrangements (für Z: zurück zur vorigen Ansicht).
@@ -194,6 +196,7 @@ impl Default for Arrangement {
             zoom_vorher: None,
             kopf_geklickt: None,
             stift_muster: false,
+            tempospur: Default::default(),
         }
     }
 }
@@ -229,7 +232,7 @@ impl Arrangement {
             return None;
         }
         let x = pos.x - self.spuren_rect.min.x;
-        let schlag = self.raster.einrasten(self.achse.schlag(x).max(0.0), projekt.taktart);
+        let schlag = self.raster.einrasten(self.achse.schlag(x).max(0.0), &projekt.zeitkarte());
         let spur = self.zeilen.bei(pos.y - self.spuren_rect.min.y + self.scroll_y).filter(|&i| i < projekt.spuren.len());
         Some((spur, schlag))
     }
@@ -256,7 +259,7 @@ impl Arrangement {
 
     /// Bildschirm-y der Mitte des Lineals (Taktzahlen) im letzten Bild.
     pub fn lineal_y(&self) -> f32 {
-        self.spuren_rect.min.y - theme::LINEAL_H / 2.0
+        self.spuren_rect.min.y - self.tempospur.hoehe() - theme::LINEAL_H / 2.0
     }
 
     /// Bildschirm-x eines Schlags im letzten Bild.
@@ -283,14 +286,19 @@ impl Arrangement {
         let lineal_r = Rect::from_min_size(flaeche_r.min, vec2(flaeche_r.width(), theme::LINEAL_H));
         // Bildlaufleisten rechts und unten (OSY-3); Spuren und Köpfe enden darüber
         let bl = crate::widgets::BILDLAUF_B;
-        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, lineal_r.max.y), pos2(flaeche_r.max.x - bl, flaeche_r.max.y - bl));
+        // globale Spur (Taktart, Tempo) zwischen Lineal und Spuren (OSY-23)
+        let global_h = self.tempospur.hoehe();
+        let global_r = Rect::from_min_size(pos2(flaeche_r.min.x, lineal_r.max.y), vec2(flaeche_r.width() - bl, global_h));
+        let global_kopf_r = Rect::from_min_size(pos2(koepfe_r.min.x, lineal_r.max.y), vec2(koepfe_r.width(), global_h));
+        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, global_r.max.y), pos2(flaeche_r.max.x - bl, flaeche_r.max.y - bl));
         let koepfe_r = Rect::from_min_max(koepfe_r.min, pos2(koepfe_r.max.x, spuren_r.max.y));
         self.spuren_rect = spuren_r;
 
         if !self.angepasst && spuren_r.width() > 100.0 && (spuren_r.width() - self.angepasst_b).abs() > 0.5 {
             self.angepasst_b = spuren_r.width();
-            let takte = anfangs_takte(d.projekt.ende() / d.projekt.taktart.schlaege_pro_takt());
-            self.achse.px_pro_schlag = spuren_r.width() as f64 / (takte * d.projekt.taktart.schlaege_pro_takt());
+            let zk = d.projekt.zeitkarte();
+            let takte = anfangs_takte(crate::raster::takte_bis(d.projekt.ende(), &zk));
+            self.achse.px_pro_schlag = spuren_r.width() as f64 / crate::raster::takt_zu_schlaegen(takte + 1.0, &zk);
             self.achse.links = 0.0;
         }
 
@@ -301,6 +309,8 @@ impl Arrangement {
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
         self.automation_zeichnen(ui, spuren_r, d.projekt, d.status, d.auswahl.spur.as_deref());
+        let achse = self.achse;
+        self.tempospur.zeichnen(ui, global_r, global_kopf_r, &achse, self.raster, d.projekt, d.status.position);
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
         self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
         self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);
@@ -471,10 +481,10 @@ impl Arrangement {
         if n == 0 || b < 20.0 || h < 20.0 {
             return;
         }
-        let takt = p.taktart.schlaege_pro_takt();
+        let zk = p.zeitkarte();
         let gewaehlt: Vec<(usize, &Clip)> = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(s, c)| (s, &p.spuren[s].clips[c]))).collect();
         let (a, e, s0, s1) = if gewaehlt.is_empty() {
-            let e = ((p.ende() / takt).ceil() * takt).max(4.0 * takt);
+            let e = crate::raster::takt_aufrunden(p.ende(), &zk).max(crate::raster::takt_zu_schlaegen(5.0, &zk));
             (0.0, e, 0, n - 1)
         } else {
             let a = gewaehlt.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min);
@@ -508,9 +518,10 @@ impl Arrangement {
         pa.rect_filled(Rect::from_min_max(pos2(spuren.max.x, spuren.max.y), flaeche.max), 0.0, theme::PANEL);
         malen::hstrich(pa, koepfe.min.x, koepfe.max.x - 1.0, spuren.max.y, theme::LINE);
         // Zeit: Inhalt = Projekt plus vier Takte, mindestens der Anfangsbereich und das Sichtbare
-        let takt = p.taktart.schlaege_pro_takt();
+        let zk = p.zeitkarte();
         let sichtbar = spuren.width() as f64 / self.achse.px_pro_schlag;
-        let inhalt = ((p.ende() / takt).ceil() * takt + 4.0 * takt).max(ANFANGS_TAKTE_MIN * takt).max(self.achse.links + sichtbar);
+        let takte = (crate::raster::takte_bis(crate::raster::takt_aufrunden(p.ende(), &zk), &zk) + 4.0).max(ANFANGS_TAKTE_MIN);
+        let inhalt = crate::raster::takt_zu_schlaegen(takte + 1.0, &zk).max(self.achse.links + sichtbar);
         if let Some(v) = bildlaufleiste(ui, waag, Id::unique("arr-bildlauf-zeit"), Richtung::Waagerecht, inhalt, sichtbar, self.achse.links) {
             self.achse.links = v.max(0.0);
             self.angepasst = true;
@@ -551,9 +562,18 @@ impl Arrangement {
         x = gr.max.x + 10.0;
         // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
         let seg = Segment::text("Mitlaufen").an(self.mitlaufen).tipp("Mitlaufen: Ansicht folgt dem Playhead beim Abspielen");
-        let (rs, _) = malen::grp(ui, Id::unique("arr-mitlaufen"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let (rs, gr) = malen::grp(ui, Id::unique("arr-mitlaufen"), pos2(x, cy), GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
             self.mitlaufen = !self.mitlaufen;
+        }
+        // globale Spur mit Tempo und Taktart (OSY-23, Logic: G)
+        let tipp = format!("Tempo-Spur und Taktart über den Spuren ein- und ausblenden ({})", crate::tasten::text(Taste::GlobaleSpuren));
+        // wie der Knopf „A Automation“ (Entscheidung 36): Kürzel und Name, an = Bernstein
+        let mut seg = Segment::text(format!("{}  Tempo", crate::tasten::text(Taste::GlobaleSpuren))).an(self.tempospur.sichtbar).tipp(tipp);
+        seg.an_flaeche = Some((theme::AMBER, theme::AMBER_TEXT));
+        let (rs, _) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + 10.0, cy), GrpArt::Klein, &[seg]);
+        if rs[0].clicked() {
+            self.tempospur.umschalten();
         }
 
         // Zoom rechts
@@ -623,17 +643,19 @@ impl Arrangement {
     fn lineal(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, aktionen: &mut Vec<Aktion>) {
         let pa = ui.painter().with_clip_rect(r);
         pa.rect_filled(r, 0.0, theme::HEAD);
-        let t = p.taktart;
-        let takt = t.schlaege_pro_takt();
+        let zk = p.zeitkarte();
+        let t = &zk;
         let x0 = r.min.x;
         let bx = |s: f64| x0 + self.achse.x(s);
         let sichtbar_a = self.achse.links;
         let sichtbar_e = self.achse.schlag(r.width());
+        // Taktlänge am Songende (für die Länge des letzten Abschnitts)
+        let takt = zk.takt_bei(p.ende()).laenge();
 
         // Abschnitte
         let mut marker: Vec<&Marker> = p.marker.iter().collect();
         marker.sort_by(|a, b| a.position.total_cmp(&b.position));
-        let ende_projekt = (p.ende() / takt).ceil() * takt;
+        let ende_projekt = crate::raster::takt_aufrunden(p.ende(), t);
         for (i, m) in marker.iter().enumerate() {
             let e = marker.get(i + 1).map(|n| n.position).unwrap_or(ende_projekt.max(m.position + 4.0 * takt));
             if e < sichtbar_a || m.position > sichtbar_e {
@@ -650,30 +672,28 @@ impl Arrangement {
 
         // Taktzahlen und Schlagstriche
         // Abstand nach der breitesten sichtbaren Taktzahl, damit nichts überlappt
-        let letzte_zahl = ((sichtbar_e / takt).ceil() as i64 + 1).to_string();
+        let sichtbare: Vec<osynth_modell::Takt> = zk.takte(sichtbar_a.max(0.0), sichtbar_e + 1e-9).collect();
+        let letzte_zahl = (sichtbare.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string();
         let min_abstand = (malen::textbreite(&pa, &letzte_zahl, theme::schrift(11.0)) + 14.0) as f64;
-        let mut takt_schritt = 1.0;
-        while takt_schritt * takt * self.achse.px_pro_schlag < min_abstand {
-            takt_schritt *= 2.0;
+        let kuerzester = sichtbare.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
+        let mut takt_schritt = 1i64;
+        while takt_schritt as f64 * kuerzester * self.achse.px_pro_schlag < min_abstand {
+            takt_schritt *= 2;
         }
         let zeige_schlaege = self.achse.px_pro_schlag >= 8.0;
-        let erster = ((sichtbar_a / takt).floor() as i64).max(0);
-        let letzter = (sichtbar_e / takt).ceil() as i64 + 1;
-        for n in erster..=letzter {
-            let s = n as f64 * takt;
-            if zeige_schlaege {
-                let schlag_len = 4.0 / t.nenner as f64;
-                for q in 1..t.zaehler {
-                    malen::vstrich(&pa, bx(s + q as f64 * schlag_len), r.min.y + 28.0, r.min.y + 33.0, theme::HAIR);
+        if zeige_schlaege {
+            for tk in &sichtbare {
+                for q in 1..tk.taktart.zaehler {
+                    malen::vstrich(&pa, bx(tk.anfang + q as f64 * tk.zaehlzeit()), r.min.y + 28.0, r.min.y + 33.0, theme::HAIR);
                 }
             }
         }
-        for n in erster..=letzter {
-            let s = n as f64 * takt;
-            let x = bx(s);
-            if n as f64 % takt_schritt == 0.0 {
+        for tk in &sichtbare {
+            let x = bx(tk.anfang);
+            // ein Takt mit Taktartwechsel bekommt immer seine Zahl
+            if (tk.nummer - 1) % takt_schritt == 0 {
                 malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::CTL_HI);
-                pa.text(pos2(x + 5.0, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
+                pa.text(pos2(x + 5.0, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(11.0), theme::T_2);
             }
         }
         // Loop-Bereich (nur wenn Cycle an, wie Logic)
@@ -716,7 +736,7 @@ impl Arrangement {
         }
         if resp.dragged() && let Some(m) = maus {
             let s = self.raster.einrasten(schlag_bei(m), t);
-            let schritt = self.raster.schritt(t).unwrap_or(0.25);
+            let schritt = self.raster.schritt_bei(s, t).unwrap_or(0.25);
             match self.ziehen.clone() {
                 Some(Ziehen::LoopNeu { anker }) => {
                     if (s - anker).abs() >= schritt {
@@ -766,7 +786,9 @@ impl Arrangement {
         let gemerkt: Option<(f64, Option<String>)> = ui.memory(|mem| mem.data.get_temp(Id::unique("arr-lineal-menue"))).flatten();
         egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
             let Some((s, abschnitt)) = gemerkt.clone() else { return };
-            let s = (s / takt).floor() * takt;
+            // auf den Anfang des Takts unter der Maus
+            let hier = zk.takt_bei(s);
+            let (s, takt) = (hier.anfang, hier.laenge());
             if malen::menue_eintrag(ui, "Abschnitt hier anlegen", "", true).clicked() {
                 let n = p.marker.len() + 1;
                 p.marker.push(Marker { id: neue_id("marker"), name: format!("Abschnitt {n}"), position: s });
@@ -818,7 +840,8 @@ impl Arrangement {
         let pa = ui.painter().with_clip_rect(r);
         pa.rect_filled(r, 0.0, theme::PANEL);
         let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
-        let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y), pos2(r.max.x - 1.0, r.max.y));
+        // unter dem Kopf „n Spuren“ liegt links die globale Spur (OSY-23), dann die Spurköpfe
+        let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y + self.tempospur.hoehe()), pos2(r.max.x - 1.0, r.max.y));
         self.koepfe_rect = zeilen;
         // Spuren
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(zeilen).id_salt("arr-koepfe"));
@@ -946,8 +969,8 @@ impl Arrangement {
         extern_ziehen: Option<Pos2>,
     ) {
         let pa = ui.painter().with_clip_rect(r);
-        let t = p.taktart;
-        let takt = t.schlaege_pro_takt();
+        let zk = p.zeitkarte();
+        let t = &zk;
         let x0 = r.min.x;
         let zl = self.zeilen.clone();
         let sichtbar_a = self.achse.links;
@@ -993,7 +1016,7 @@ impl Arrangement {
                 treffer.push((c.id.clone(), cr, si));
                 let gewaehlt = auswahl.clips.contains(&c.id);
                 let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
-                clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, p.tempo, wellen, sample_pfad, ui.ctx());
+                clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, &zk, wellen, sample_pfad, ui.ctx());
                 // OSY-26: Steps eines Muster-Clips
                 if let Some(m) = p.muster_von(c) {
                     crate::steps::clip_vorschau(&pa, cr, c, m, px);
@@ -1035,7 +1058,7 @@ impl Arrangement {
                     continue;
                 }
                 let koerper = Rect::from_min_max(pos2(cr.min.x, cr.min.y + crate::clipgriffe::kopf_h(*cr)), cr.max).intersect(r);
-                let d = crate::flex::FlexDaten { clip: &clip, tempo: p.tempo, taktart: p.taktart, px_pro_schlag: self.achse.px_pro_schlag, raster: self.raster, sample_pfad };
+                let d = crate::flex::FlexDaten { clip: &clip, tempo: zk.tempo_bei(clip.position.max(0.0)), takte: &zk, px_pro_schlag: self.achse.px_pro_schlag, raster: self.raster, sample_pfad };
                 if let Some(a) = crate::flex::arrangement_bedienen(ui, koerper, &d)
                     && let Some(ClipInhalt::Audio(x)) = b::clip_mut(p, id).map(|c| &mut c.inhalt)
                 {
@@ -1169,7 +1192,8 @@ impl Arrangement {
                         && p.spuren[si].art == SpurArt::Midi
                     {
                         let a = self.raster.abrunden(s, t);
-                        let laenge = self.raster.schritt(t).unwrap_or(takt).max(takt);
+                        let takt = zk.takt_bei(a).laenge();
+                        let laenge = self.raster.schritt_bei(a, t).unwrap_or(takt).max(takt);
                         // OSY-26: auf Spuren mit Drum-Kit (oder mit offener Leiste „Steps“) ein Muster
                         if let Some(id) = crate::steps::stift_anlegen(p, si, a, laenge, self.stift_muster) {
                             auswahl.clips = vec![id.clone()];
@@ -1213,7 +1237,7 @@ impl Arrangement {
                 }
                 Some(Ziehen::Rand { id, rechts, ursprung }) => {
                     let s = if crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
-                    let tempo = p.tempo;
+                    let tempo = zk.tempo_bei(ursprung.position.max(0.0));
                     if let Some(c) = b::clip_mut(p, &id) {
                         *c = ursprung.clone();
                         if rechts {
@@ -1230,7 +1254,7 @@ impl Arrangement {
                 }
                 Some(Ziehen::Neu { id, anfang }) => {
                     let e = self.raster.einrasten(s, t);
-                    let schritt = self.raster.schritt(t).unwrap_or(takt);
+                    let schritt = self.raster.schritt_bei(e, t).unwrap_or(1.0);
                     if let Some(c) = b::clip_mut(p, &id) {
                         c.laenge = (e - anfang).max(schritt);
                     }
@@ -1314,7 +1338,8 @@ impl Arrangement {
                     {
                         let a = self.raster.abrunden(s, t);
                         // Logic: neuer Clip ist einen Takt lang
-                        let a = (a / takt).floor() * takt;
+                        let hier = zk.takt_bei(a);
+                        let (a, takt) = (hier.anfang, hier.laenge());
                         if let Some(id) = crate::steps::stift_anlegen(p, si, a, takt, self.stift_muster) {
                             auswahl.clips = vec![id];
                         }
@@ -1424,7 +1449,7 @@ impl Arrangement {
         let n = p.spuren.len();
         let spur = self.zeilen.bei(m.y - self.spuren_rect.min.y + self.scroll_y).filter(|&i| i < n);
         // Spurfläche: Position unter der Maus; Spurkopf: am Startmarker (dort beginnt Play)
-        let schlag = if auf_flaeche { self.raster.einrasten(self.achse.schlag(m.x - self.spuren_rect.min.x).max(0.0), p.taktart) } else { startmarker };
+        let schlag = if auf_flaeche { self.raster.einrasten(self.achse.schlag(m.x - self.spuren_rect.min.x).max(0.0), &p.zeitkarte()) } else { startmarker };
 
         let flaeche = self.koepfe_rect.union(self.spuren_rect);
         let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
@@ -1566,7 +1591,7 @@ impl Arrangement {
         if i < p.spuren.len() {
             pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
             if !nur_spur {
-                let x = r.min.x + self.achse.x(self.raster.einrasten(self.achse.schlag(m.x - r.min.x).max(0.0), p.taktart));
+                let x = r.min.x + self.achse.x(self.raster.einrasten(self.achse.schlag(m.x - r.min.x).max(0.0), &p.zeitkarte()));
                 malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::AMBER);
             }
         } else if !nur_spur {
@@ -1629,7 +1654,7 @@ pub fn clip_zeichnen(
     farbe: Color32,
     gewaehlt: bool,
     px_pro_schlag: f64,
-    tempo: f64,
+    karte: &osynth_modell::Zeitkarte,
     wellen: &mut Wellenformen,
     sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf,
     ctx: &egui::Context,
@@ -1650,7 +1675,7 @@ pub fn clip_zeichnen(
             ClipInhalt::Audio(a) => {
                 let pfad = || sample_pfad(&a.sample);
                 if let Some(u) = wellen.holen(&a.sample.inhalt, pfad, ctx) {
-                    wellenform_zeichnen(&pa, koerper, sichtbar, c, a, &u, px_pro_schlag, tempo, inhalt_f);
+                    wellenform_zeichnen(&pa, koerper, sichtbar, c, a, &u, px_pro_schlag, karte, inhalt_f);
                 } else {
                     malen::hlinie(&pa, sichtbar.min.x, sichtbar.max.x, koerper.center().y, inhalt_f.gamma_multiply(0.5));
                 }
@@ -1675,14 +1700,24 @@ pub fn wellenform_zeichnen(
     a: &osynth_modell::AudioClip,
     u: &crate::wellenform::Uebersicht,
     px_pro_schlag: f64,
-    tempo: f64,
+    karte: &osynth_modell::Zeitkarte,
     farbe: Color32,
 ) {
     let ppp = pa.pixels_per_point();
     let mitte = koerper.center().y;
     let halb = koerper.height() / 2.0 * 0.94;
     let gain = osynth_modell::db_zu_faktor(a.pegel_db) as f32;
-    let sek_pro_schlag = b::sample_sekunden_pro_schlag(a, tempo);
+    // Inhalt (Sekunden) zur Inhaltszeit `s` (Schläge im Durchgang) an der Clipzeit `t`: folgt
+    // der Clip dem Tempo, zählt nur sein Originaltempo; sonst läuft er in Echtzeit ab dem
+    // Anfang des Durchgangs, über die Tempo-Karte (OSY-23)
+    let folgt = a.folgt();
+    let inhalt = |s: f64, t: f64| match folgt {
+        Some(q) => a.versatz_s + s * 60.0 / q,
+        None => {
+            let anfang = c.position + t - s;
+            a.versatz_s + karte.dauer(anfang, anfang + s)
+        }
+    };
     let sr = u.abtastrate as f64;
     let laenge_frames = u.frames as f64;
     let schritt = 1.0 / ppp; // eine Spalte je physischem Pixel
@@ -1695,8 +1730,8 @@ pub fn wellenform_zeichnen(
         let s0 = c.inhalt_bei(t0);
         let s1 = s0 + schritt as f64 / px_pro_schlag;
         let gain = gain * blenden_faktor(c, a, t0);
-        let mut f0 = flex.quelle(a.versatz_s + s0 * sek_pro_schlag) * sr;
-        let mut f1 = flex.quelle(a.versatz_s + s1 * sek_pro_schlag) * sr;
+        let mut f0 = flex.quelle(inhalt(s0, t0)) * sr;
+        let mut f1 = flex.quelle(inhalt(s1, t0 + (s1 - s0))) * sr;
         if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
             let k = (f0 / laenge_frames).floor() * laenge_frames;
             f0 -= k;

@@ -10,6 +10,7 @@ use crate::kopf::{Kopf, KopfDaten};
 use crate::leiste::{LISTE_B, Leiste};
 use crate::malen::{self, GrpArt, Segment};
 use crate::pianoroll::{Pianoroll, RollDaten};
+use crate::raster;
 use crate::sitzung::Sitzung;
 use crate::tasten::{self, Taste};
 use crate::theme;
@@ -152,14 +153,15 @@ pub const AUFNAHMEN: &str = "Aufnahmen";
 /// die Spur legen. Länge auf ganze Takte ab dem Taktanfang der ersten Note (Logic); auch eine
 /// Aufnahme nur mit Reglern ergibt einen Clip. `lauf` = Clips derselben Aufnahme (Cycle).
 pub fn midi_aufnahme_uebernehmen(p: &mut Projekt, spur_id: &str, noten: Vec<osynth_modell::Note>, regler: Vec<osynth_modell::ReglerSpur>, position: f64, lauf: &mut Vec<String>) {
-    let takt = p.taktart.schlaege_pro_takt();
+    let zk = p.zeitkarte();
     let Some(s) = p.spur_mut(spur_id) else { return };
     let ende = noten.iter().map(|n| n.start + n.laenge).chain(regler.iter().flat_map(|r| r.punkte.iter().map(|p| p.zeit))).fold(0.0, f64::max);
     let clip = osynth_modell::Clip {
         id: osynth_modell::neue_id("clip"),
         name: b::aufnahme_name(s),
         position,
-        laenge: ((position + ende) / takt).ceil().max((position / takt).floor() + 1.0) * takt - position,
+        // Länge auf ganze Takte ab dem Taktanfang der ersten Note (Logic), entlang der Taktartwechsel
+        laenge: raster::takt_aufrunden(position + ende, &zk).max(raster::takt_vor(position, &zk)) - position,
         farbe: None,
         stumm: false,
         inhalt: ClipInhalt::Midi(MidiClip { noten, regler }),
@@ -175,17 +177,25 @@ pub fn midi_aufnahme_uebernehmen(p: &mut Projekt, spur_id: &str, noten: Vec<osyn
 /// gelöscht (der Inhalt steht im Projektspeicher).
 pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, position: f64, lauf: &mut Vec<String>) -> Result<(), String> {
     let info = s.sample_importieren(datei)?;
-    let tempo = s.projekt.tempo;
+    // Aufgenommen im Tempo der Karte an dieser Stelle: Bleibt es über die Aufnahme gleich, folgt
+    // der Clip späteren Tempoänderungen. Wechselt das Tempo mittendrin, gibt es kein einzelnes
+    // Originaltempo; dann läuft der Clip in Echtzeit (OSY-23).
+    // Mit Varispeed „Nur Geschwindigkeit“ lief die Aufnahme im schnelleren Tempo (OSY-22)
+    let v = s.projekt.varispeed;
+    let schneller = if v.modus == osynth_modell::VarispeedModus::NurGeschwindigkeit { v.faktor() } else { 1.0 };
+    let zk = s.projekt.zeitkarte().skaliert(schneller);
+    let ende = zk.schlag(zk.sekunde(position) + info.dauer_s);
+    let fest = zk.tempo_im_bereich(position, ende);
+    let tempo = fest.unwrap_or_else(|| zk.tempo_bei(position.max(0.0)));
     let spur = s.projekt.spur_mut(spur_id).ok_or("Spur gibt es nicht mehr")?;
-    // aufgenommen im Projekttempo: folgt späteren Tempoänderungen
     let mut a = AudioClip::neu(info.sample.clone());
-    a.quell_tempo = Some(tempo);
-    a.folgt_tempo = true;
+    a.quell_tempo = fest;
+    a.folgt_tempo = fest.is_some();
     let clip = osynth_modell::Clip {
         id: osynth_modell::neue_id("clip"),
         name: b::aufnahme_name(spur),
         position,
-        laenge: (info.dauer_s * tempo / 60.0).max(b::MIN_CLIP),
+        laenge: if fest.is_some() { info.dauer_s * tempo / 60.0 } else { ende - position }.max(b::MIN_CLIP),
         farbe: None,
         stumm: false,
         inhalt: ClipInhalt::Audio(a),
@@ -1121,7 +1131,7 @@ impl App {
             // vorgeschlagenen Modus; das Projekttempo ändert sich nur nach der Nachfrage
             let mut a = if vorschlag { info.audioclip() } else { AudioClip::neu(info.sample.clone()) };
             a.folgt_tempo = a.quell_tempo.is_some();
-            let laenge = if vorschlag { info.laenge_schlaege(p.tempo) } else { b::audio_laenge(&a, info.dauer_s, p.tempo) };
+            let laenge = if vorschlag { info.laenge_schlaege(b::tempo_bei(p, pos)) } else { b::audio_laenge_bei(&a, info.dauer_s, pos, &p.zeitkarte()) };
             let name = b::clip_name(&p.spuren[si], &name);
             let id = p.spuren[si].clip_hinzufuegen(&name, pos, laenge, ClipInhalt::Audio(a)).id.clone();
             self.auswahl.clips = vec![id];
@@ -1160,7 +1170,7 @@ impl App {
         // OSY-19: Länge für alle Importformate (nicht nur WAV) lesen
         let dauer = self.sitzung.sample_dauer(&sample).unwrap_or(4.0);
         let p = &mut self.sitzung.projekt;
-        let laenge = b::audio_laenge(&a, dauer, p.tempo);
+        let laenge = b::audio_laenge_bei(&a, dauer, position, &p.zeitkarte());
         let name = Path::new(&sample.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if let Some(s) = p.spuren.get_mut(spur) {
             let name = b::clip_name(s, &name);
@@ -1409,7 +1419,7 @@ impl App {
         }
         for t in tasten::abholen(ctx) {
             let st = &self.status;
-            let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
+            let zk = self.sitzung.projekt.zeitkarte();
             match t {
                 // Marquee (OSY-54, Logic): spielt den Bereich und stoppt an seinem Ende
                 Taste::PlayStop if !st.spielt && self.arr.marquee_bereich().is_some() => {
@@ -1431,8 +1441,8 @@ impl App {
                 // A blendet die Unterspuren der Automation ein und aus (OSY-21, Logic)
                 Taste::Automation => self.arr.automation_mut().umschalten(),
                 Taste::ZumAnfang => aktionen.push(Aktion::Engine(Befehl::Springen(0.0))),
-                Taste::TaktZurueck => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).ceil() - 1.0).max(0.0) * takt))),
-                Taste::TaktVor => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).floor() + 1.0) * takt))),
+                Taste::TaktZurueck => aktionen.push(Aktion::Engine(Befehl::Springen(raster::takt_zurueck(st.position, &zk)))),
+                Taste::TaktVor => aktionen.push(Aktion::Engine(Befehl::Springen(raster::takt_vor(st.position, &zk)))),
                 Taste::Sichern => aktionen.push(Aktion::Sichern(None)),
                 Taste::Rueckgaengig => aktionen.push(Aktion::Rueckgaengig),
                 Taste::Wiederholen => aktionen.push(Aktion::Wiederholen),
@@ -1460,6 +1470,9 @@ impl App {
                 Taste::SpurDuplizieren => aktionen.push(Aktion::SpurDuplizieren { spur: self.auswahl.spur.clone(), mit_clips: false }),
                 // OSY-53: Strg+Rücktaste löscht die ausgewählte Spur, auch mit gewählten Clips
                 Taste::SpurLoeschen => aktionen.push(Aktion::SpurLoeschen { spur: self.auswahl.spur.clone() }),
+                Taste::GlobaleSpuren => self.arr.tempospur.umschalten(),
+                // Entf löscht einen gewählten Tempopunkt (OSY-23), vor Clips und Spuren
+                Taste::Loeschen if self.arr.tempospur.loeschen(&mut self.sitzung.projekt) => {}
                 Taste::Loeschen if self.entf_loescht_spur() => aktionen.push(Aktion::SpurLoeschen { spur: self.auswahl.spur.clone() }),
                 // Entf im Mixer löscht einen ausgewählten Bus (OSY-12)
                 Taste::Loeschen
@@ -1674,7 +1687,9 @@ impl App {
             });
         if let Some(ja) = antwort {
             if ja {
+                let vorher = self.sitzung.projekt.zeitkarte();
                 self.sitzung.projekt.tempo = t;
+                crate::zeitfeld::clips_nachfuehren(&mut self.sitzung.projekt, &vorher);
             }
             self.tempo_frage = None;
         }

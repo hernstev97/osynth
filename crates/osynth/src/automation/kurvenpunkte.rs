@@ -20,7 +20,7 @@
 use crate::raster::{RasterWahl, Zeitachse};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
-use osynth_modell::{Kurvenform, Punkt, Taktart};
+use osynth_modell::{Kurvenform, Punkt, Zeitkarte};
 
 /// Werkzeug in der Kurve.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +51,8 @@ pub struct Flaeche<'a> {
     /// Zeit ↔ x relativ zur linken Kante von `rect`
     pub achse: &'a Zeitachse,
     pub raster: RasterWahl,
-    pub taktart: Taktart,
+    /// Takte entlang der Taktartwechsel (OSY-23): Einrasten wie im Arrangement
+    pub takte: &'a Zeitkarte,
     pub modus: Modus,
     /// Farbe der Linie
     pub farbe: Color32,
@@ -85,7 +86,7 @@ impl Flaeche<'_> {
         pos2(self.x(p.schlag), self.y(p.wert))
     }
     fn einrasten(&self, schlag: f64, frei: bool) -> f64 {
-        if frei { schlag } else { self.raster.einrasten(schlag, self.taktart) }.max(0.0)
+        if frei { schlag } else { self.raster.einrasten(schlag, self.takte) }.max(0.0)
     }
 }
 

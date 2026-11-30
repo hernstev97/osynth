@@ -181,8 +181,9 @@ impl Unterspuren {
         let sicht = u.spuren_r.union(u.koepfe_r);
         let pa_k = ui.painter().with_clip_rect(u.koepfe_r);
         let pa_s = ui.painter().with_clip_rect(u.spuren_r);
-        let taktart = p.taktart;
-        let linien = crate::raster::rasterlinien(u.achse, u.spuren_r.width(), taktart, u.raster.wert);
+        // Raster und Einrasten wie im Arrangement, auch nach Taktartwechseln (OSY-23)
+        let zk = p.zeitkarte();
+        let linien = crate::raster::rasterlinien(u.achse, u.spuren_r.width(), &zk, u.raster.wert);
         let mut aenderung: Option<(usize, usize, Wahl)> = None;
         let mut neu: Option<(usize, AutomationsZiel, Option<String>)> = None;
         for si in 0..p.spuren.len() {
@@ -235,7 +236,7 @@ impl Unterspuren {
                     rect: Rect::from_min_max(flaeche.min, pos2(flaeche.max.x, flaeche.max.y - 1.0)),
                     achse: u.achse,
                     raster: u.raster,
-                    taktart,
+                    takte: &zk,
                     modus: u.modus,
                     farbe: malen::schattieren(farbe, 0.35),
                     ruhe,

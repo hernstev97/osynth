@@ -54,6 +54,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Abbrechen, "Auswahl aufheben", "Bearbeiten"),
     (Taste::Werkzeugmenue, "Werkzeugmenü an der Maus", "Bearbeiten"),
     (Taste::Mixer, "Mixer ein/aus", "Ansicht"),
+    (Taste::GlobaleSpuren, "Tempo-Spur ein/aus", "Ansicht"),
     (Taste::Pianoroll, "Editor ein/aus", "Ansicht"),
     (Taste::Automation, "Automation ein/aus", "Ansicht"),
     (Taste::ZoomRein, "Waagrecht hineinzoomen", "Ansicht"),

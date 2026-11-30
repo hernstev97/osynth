@@ -18,15 +18,21 @@
 //!   Pegel in 0,25 s dorthin und meldet das wie ein Dreh am Regler im eigenen Fenster
 //!   (Geste Anfang, Werte, Geste Ende). Keine Latenz.
 //! Dazu die Test-Instrumente für MIDI-Regler (OSY-24) in [`regler`].
+//! Dazu ein Instrument für die Tests von Tempo-Karte und Varispeed (OSY-23, OSY-22):
+//!
+//! * `osynth.test.ton`: Sinus je Note (440 Hz · 2^((Note − 69)/12), Pegel 0,25 × Anschlag),
+//!   Phase 0 genau am Sample des Note-An, sofort still am Note-Aus. So lässt sich am Ausgang
+//!   nachmessen, auf welchem Sample eine Note beginnt und wie hoch sie klingt.
 //!
 //! Bauen: `cargo build -p osynth-testplugin`; das Bundle ist `target/<profil>/libosynth_testplugin.so`
 //! (als `.clap` kopieren oder direkt laden, der Name ist für CLAP egal).
 use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts, PluginAudioPortsImpl};
 use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
 use clack_extensions::params::{ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams, PluginParams};
+use clack_extensions::note_ports::{NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePorts, PluginNotePortsImpl};
+use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::entry::prelude::*;
 use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent};
-use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::utils::Cookie;
 use std::ffi::CStr;
@@ -45,6 +51,7 @@ pub const PARAM_PEGEL: u32 = 1;
 pub const PARAM_FAHRT: u32 = 2;
 /// Dauer einer Fahrt in Sekunden
 pub const FAHRT_S: f64 = 0.25;
+pub const ID_TON: &str = "osynth.test.ton";
 /// Latenz von `osynth.test.verzoegerung` in Samples
 pub const VERZOEGERUNG: usize = 64;
 
@@ -52,6 +59,7 @@ const DURCH: u8 = 0;
 const DUCKER: u8 = 1;
 const VERZ: u8 = 2;
 const PEGEL: u8 = 3;
+const TON: u8 = 4;
 
 pub struct TestPlugin<const M: u8>;
 
@@ -129,6 +137,9 @@ impl<const M: u8> PluginMainThreadParams for Haupt<'_, M> {
 
 impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
     fn count(&self, is_input: bool) -> u32 {
+        if M == TON {
+            return if is_input { 0 } else { 1 };
+        }
         if is_input { 2 } else { 1 }
     }
 
@@ -149,6 +160,18 @@ impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
     }
 }
 
+impl<const M: u8> PluginNotePortsImpl for Haupt<'_, M> {
+    fn count(&self, is_input: bool) -> u32 {
+        if M == TON && is_input { 1 } else { 0 }
+    }
+
+    fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+        if M == TON && is_input && index == 0 {
+            writer.set(&NotePortInfo { id: ClapId::new(0), name: b"Noten", supported_dialects: NoteDialects::CLAP, preferred_dialect: Some(NoteDialect::Clap) });
+        }
+    }
+}
+
 impl<const M: u8> PluginLatencyImpl for Haupt<'_, M> {
     fn get(&self) -> u32 {
         if M == VERZ { VERZOEGERUNG as u32 } else { 0 }
@@ -165,6 +188,8 @@ pub struct Prozessor<'a, const M: u8> {
     /// laufende Fahrt: (Ziel, Schritt je Sample, Samples bis zum Ziel)
     fahrt: Option<(f64, f64, usize)>,
     sr: f64,
+    /// Ton: klingende Noten (Taste, Phase 0…1, Pegel)
+    stimmen: Vec<(i16, f64, f32)>,
 }
 
 /// Höchstens so viele Pegel-Änderungen je Block (mehr schickt die Engine nicht)
@@ -206,6 +231,43 @@ impl<const M: u8> Prozessor<'_, M> {
             self.fahrt = Some((ziel, schritt, rest - m));
         }
     }
+
+    /// Instrument: Noten aus den Ereignissen, Sinus je Note, sample-genau.
+    fn ton(&mut self, n: usize, links: &mut [f32], rechts: &mut [f32], events: &Events) {
+        let mut ev = events.input.iter().peekable();
+        for i in 0..n {
+            while let Some(e) = ev.peek() {
+                if e.header().time() as usize > i {
+                    break;
+                }
+                match e.as_core_event() {
+                    Some(CoreEventSpace::NoteOn(x)) => {
+                        let taste = x.as_raw().key;
+                        self.stimmen.retain(|s| s.0 != taste);
+                        if self.stimmen.len() < self.stimmen.capacity() {
+                            self.stimmen.push((taste, 0.0, 0.25 * x.as_raw().velocity as f32));
+                        }
+                    }
+                    Some(CoreEventSpace::NoteOff(x)) => {
+                        let taste = x.as_raw().key;
+                        self.stimmen.retain(|s| s.0 != taste);
+                    }
+                    _ => {}
+                }
+                ev.next();
+            }
+            let mut x = 0.0f32;
+            for s in self.stimmen.iter_mut() {
+                x += (std::f64::consts::TAU * s.1).sin() as f32 * s.2;
+                s.1 += 440.0 * 2f64.powf((s.0 as f64 - 69.0) / 12.0) / self.sr;
+                if s.1 >= 1.0 {
+                    s.1 -= 1.0;
+                }
+            }
+            links[i] = x;
+            rechts[i] = x;
+        }
+    }
 }
 
 impl<const M: u8> PluginAudioProcessorParams for Prozessor<'_, M> {
@@ -221,7 +283,7 @@ impl<const M: u8> PluginAudioProcessorParams for Prozessor<'_, M> {
 
 impl<'a, const M: u8> PluginAudioProcessor<'a, Geteilt, Haupt<'a, M>> for Prozessor<'a, M> {
     fn activate(_host: HostAudioProcessorHandle<'a>, _main: &Haupt<'a, M>, shared: &'a Geteilt, cfg: PluginAudioConfiguration) -> Result<Self, PluginError> {
-        Ok(Prozessor { ring: [vec![0.0; VERZOEGERUNG], vec![0.0; VERZOEGERUNG]], pos: 0, geteilt: shared, pegel: shared.pegel(), fahrt: None, sr: cfg.sample_rate })
+        Ok(Prozessor { ring: [vec![0.0; VERZOEGERUNG], vec![0.0; VERZOEGERUNG]], pos: 0, geteilt: shared, pegel: shared.pegel(), fahrt: None, sr: cfg.sample_rate.max(1.0), stimmen: Vec::with_capacity(32) })
     }
 
     fn process(&mut self, _process: Process, mut audio: Audio, events: Events) -> Result<ProcessStatus, PluginError> {
@@ -230,6 +292,19 @@ impl<'a, const M: u8> PluginAudioProcessor<'a, Geteilt, Haupt<'a, M>> for Prozes
         let na = if M == PEGEL { self.ereignisse(events.input, events.output, &mut aend) } else { 0 };
         let pegel_anfang = self.pegel;
         let (ein, aus) = audio.raw_buffers();
+        if M == TON {
+            let Some(b) = aus.first() else { return Ok(ProcessStatus::Continue) };
+            if b.data32.is_null() || b.channel_count < 2 {
+                return Ok(ProcessStatus::Continue);
+            }
+            let (l, r) = unsafe { (*b.data32, *b.data32.add(1)) };
+            if l.is_null() || r.is_null() {
+                return Ok(ProcessStatus::Continue);
+            }
+            let (l, r) = unsafe { (std::slice::from_raw_parts_mut(l, n), std::slice::from_raw_parts_mut(r, n)) };
+            self.ton(n, l, r, &events);
+            return Ok(ProcessStatus::Continue);
+        }
         // Rohe Puffer: Kanalzeiger je Port (32 Bit). Fehlt etwas, bleibt der Ausgang still.
         let kanal = |b: &clap_sys::audio_buffer::clap_audio_buffer, c: usize| -> Option<*mut f32> {
             if b.data32.is_null() || c >= b.channel_count as usize {
@@ -312,6 +387,9 @@ impl<const M: u8> Plugin for TestPlugin<M> {
         if M == PEGEL {
             builder.register::<PluginParams>();
         }
+        if M == TON {
+            builder.register::<PluginNotePorts>();
+        }
     }
 }
 
@@ -328,7 +406,7 @@ pub struct Eintrag {
 }
 
 struct Fabrik {
-    beschreibungen: [PluginDescriptor; 10],
+    beschreibungen: [PluginDescriptor; 11],
 }
 
 impl Entry for Eintrag {
@@ -340,6 +418,7 @@ impl Entry for Eintrag {
                     beschreibung(ID_DUCKER, "Ducker"),
                     beschreibung(ID_VERZOEGERUNG, "Verzögerung 64"),
                     beschreibung(ID_PEGEL, "Pegel"),
+                    instrument(ID_TON, "Ton"),
                     instrument(regler::ID_REGLER_PB, "Regler-Messer Pitchbend"),
                     instrument(regler::ID_REGLER_CC, "Regler-Messer CC 1/64"),
                     instrument(regler::ID_REGLER_CC2, "Regler-Messer CC 11/74"),
@@ -373,11 +452,12 @@ impl PluginFactoryImpl for Fabrik {
             DUCKER => PluginInstance::new::<TestPlugin<DUCKER>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
             VERZ => PluginInstance::new::<TestPlugin<VERZ>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
             PEGEL => PluginInstance::new::<TestPlugin<PEGEL>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
-            4 => regler_instanz::<{ regler::PB }>(host_info, d),
-            5 => regler_instanz::<{ regler::CC }>(host_info, d),
-            6 => regler_instanz::<{ regler::CC2 }>(host_info, d),
-            7 => regler_instanz::<{ regler::SYNTH }>(host_info, d),
-            8 => regler_instanz::<{ regler::AUSDRUCK }>(host_info, d),
+            TON => PluginInstance::new::<TestPlugin<TON>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
+            5 => regler_instanz::<{ regler::PB }>(host_info, d),
+            6 => regler_instanz::<{ regler::CC }>(host_info, d),
+            7 => regler_instanz::<{ regler::CC2 }>(host_info, d),
+            8 => regler_instanz::<{ regler::SYNTH }>(host_info, d),
+            9 => regler_instanz::<{ regler::AUSDRUCK }>(host_info, d),
             _ => regler_instanz::<{ regler::AUSDRUCK_NOTEN }>(host_info, d),
         })
     }

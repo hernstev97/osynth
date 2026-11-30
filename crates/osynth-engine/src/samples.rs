@@ -162,6 +162,15 @@ pub(crate) fn umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
     if von == nach || x.is_empty() || von == 0 || nach == 0 {
         return x.to_vec();
     }
+    umrechnen_um(x, nach as f64 / von as f64)
+}
+
+/// Wie [`umrechnen`], mit freiem Verhältnis `r` = Ausgangslänge / Eingangslänge (Varispeed
+/// wie ein Band: `r` < 1 ist schneller und höher).
+pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
+    if x.is_empty() || !(r.is_finite() && r > 0.0) || r == 1.0 {
+        return x.to_vec();
+    }
     const Z: usize = 32;
     const O: usize = 512;
     let beta = 9.0;
@@ -175,7 +184,6 @@ pub(crate) fn umrechnen(x: &[f32], von: u32, nach: u32) -> Vec<f32> {
             sinc * w
         })
         .collect();
-    let r = nach as f64 / von as f64;
     let fc = r.min(1.0) * 0.97;
     let breite = Z as f64 / fc;
     let n_aus = (x.len() as f64 * r).round() as usize;
@@ -223,11 +231,69 @@ pub(crate) struct RenderSchluessel {
     pub rate: u32,
     /// Flex Time (OSY-55): wirksame Marker als (Original, Ziel) in Mikrosekunden; leer = kein Flex
     pub flex: Vec<(i64, i64)>,
+    /// Entlang der Tempo-Karte gedehnt (OSY-23) statt mit festem Zeitfaktor
+    pub karte: Option<KartenSchluessel>,
+    /// Danach wie ein Band umgerechnet (OSY-22): Geschwindigkeit × 10⁹, 10⁹ = unverändert
+    pub band: i64,
 }
 
+/// Ausschnitt der Tempo-Karte, entlang dessen ein Clip gedehnt wird. Alles in Millionsteln,
+/// damit gleiche Karten gleiche Schlüssel geben.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct KartenSchluessel {
+    /// Schlag, an dem der Inhalt bei 0 s steht
+    pub b0: i64,
+    /// Originaltempo des Clips
+    pub qt: i64,
+    /// Stücke `(von, bis, Tempo am Anfang, Tempo am Ende)`
+    pub stuecke: Vec<(i64, i64, i64, i64)>,
+}
+
+const EINS: i64 = 1_000_000_000;
+
 impl RenderSchluessel {
+    /// Festes Projekttempo `tempo`, ohne Varispeed.
+    #[allow(dead_code)] // Tests
     pub fn neu(a: &osynth_modell::AudioClip, tempo: f64, rate: u32) -> Self {
-        let zf = (a.zeitfaktor(tempo) * 1e9).round() as i64;
+        RenderSchluessel::fest(a, a.zeitfaktor(tempo), None, rate)
+    }
+
+    /// Entlang der Tempo-Karte: Inhalt 0 bei Schlag `b0`, Originaltempo `qt`.
+    pub fn karte(a: &osynth_modell::AudioClip, b0: f64, qt: f64, stuecke: &[osynth_modell::TempoStueck], band: Option<f64>, rate: u32) -> Self {
+        let mio = |x: f64| (x * 1e6).round() as i64;
+        let mut k = RenderSchluessel::fest(a, 1.0, band, rate);
+        k.karte = Some(KartenSchluessel { b0: mio(b0), qt: mio(qt), stuecke: stuecke.iter().map(|s| (mio(s.von), mio(s.bis), mio(s.bpm_von), mio(s.bpm_bis))).collect() });
+        k.modus = match a.modus {
+            StretchModus::Rhythmisch => 0,
+            StretchModus::Tonal => 1,
+        };
+        k
+    }
+
+    /// Die Lage des Inhalts aus dem Schlüssel (dieselbe, mit der gerendert wird).
+    pub fn warp(&self) -> Option<crate::tempoclips::Warp> {
+        let k = self.karte.as_ref()?;
+        let mut stuecke: Vec<osynth_modell::TempoStueck> = k
+            .stuecke
+            .iter()
+            .map(|&(von, bis, a, e)| osynth_modell::TempoStueck { von: von as f64 / 1e6, bis: bis as f64 / 1e6, bpm_von: a as f64 / 1e6, bpm_bis: e as f64 / 1e6, sek_von: 0.0 })
+            .filter(|s| s.bis > s.von && s.bpm_von > 0.0 && s.bpm_bis > 0.0)
+            .collect();
+        let mut sek = 0.0;
+        for s in stuecke.iter_mut() {
+            s.sek_von = sek;
+            sek += s.sekunden_bis(s.bis);
+        }
+        Some(crate::tempoclips::Warp { b0: k.b0 as f64 / 1e6, qt: (k.qt as f64 / 1e6).max(1.0), stuecke })
+    }
+
+    fn band(&self) -> Option<f64> {
+        (self.band != EINS && self.band > 0).then(|| self.band as f64 / 1e9)
+    }
+
+    /// Fester Zeitfaktor `zeitfaktor`; `band` = danach wie ein Band auf diese Geschwindigkeit.
+    pub fn fest(a: &osynth_modell::AudioClip, zeitfaktor: f64, band: Option<f64>, rate: u32) -> Self {
+        let zf = (zeitfaktor * 1e9).round() as i64;
         let ht = if a.halbtoene.is_finite() { (a.halbtoene * 1e6).round() as i64 } else { 0 };
         let abb = a.flex_abbildung();
         let flex: Vec<(i64, i64)> = if abb.wirksam() {
@@ -243,7 +309,8 @@ impl RenderSchluessel {
                 StretchModus::Tonal => 1,
             }
         };
-        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate, flex }
+        let band = band.filter(|v| v.is_finite() && *v > 0.0).map(|v| (v * 1e9).round() as i64).unwrap_or(EINS);
+        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate, flex, karte: None, band }
     }
 
     /// Die Flex-Abbildung aus dem Schlüssel (dieselbe, mit der gerendert wird).
@@ -271,7 +338,42 @@ impl RenderSchluessel {
     }
 
     fn gedehnt(&self) -> bool {
-        self.zeitfaktor != 1_000_000_000 || self.halbtoene != 0 || !self.flex.is_empty()
+        self.zeitfaktor != 1_000_000_000 || self.halbtoene != 0 || !self.flex.is_empty() || self.karte.is_some()
+    }
+
+    /// Stützpunkte `(Eingangs-Frame, Ausgangs-Frame)` der Dehnung entlang der Karte, mit Flex
+    /// zusammengesetzt: Original → Clipinhalt (Flex) → Zeit auf der Karte. Streng steigend,
+    /// mit (0, 0) und dem Ende des Eingangs.
+    fn karten_abbildung(&self, n_in: usize) -> Option<Vec<(f64, f64)>> {
+        let w = self.warp()?;
+        let flex = self.flex_abbildung();
+        let sr = self.rate.max(1) as f64;
+        let ende_s = n_in as f64 / sr;
+        let inhalt_ende = flex.ziel(ende_s);
+        // Stützstellen im Original: Flex-Marker und die Grenzen der Karte
+        let mut q: Vec<f64> = flex.punkte.iter().map(|p| p.quelle_s).collect();
+        q.extend(w.stuetzen(inhalt_ende).into_iter().map(|(inhalt, _)| flex.quelle(inhalt)));
+        q.retain(|x| x.is_finite() && *x > 0.0 && *x < ende_s);
+        q.sort_by(|a, b| a.total_cmp(b));
+        let mut punkte = vec![(0.0, 0.0)];
+        for x in q.into_iter().chain(std::iter::once(ende_s)) {
+            let p = (x * sr, w.sekunden(flex.ziel(x)) * sr);
+            let v = *punkte.last().expect("nie leer");
+            if p.0 > v.0 + 0.5 && p.1 > v.1 + 1e-3 {
+                punkte.push(p);
+            } else if x == ende_s && punkte.len() > 1 {
+                // Ende fällt auf den letzten Stützpunkt: der bleibt
+            }
+        }
+        // das Ende des Eingangs gehört immer dazu
+        if punkte.last().map(|p| p.0) != Some(n_in as f64) {
+            let aus = w.sekunden(inhalt_ende) * sr;
+            let v = *punkte.last().expect("nie leer");
+            if n_in as f64 > v.0 && aus > v.1 {
+                punkte.push((n_in as f64, aus));
+            }
+        }
+        Some(punkte)
     }
 }
 
@@ -284,6 +386,8 @@ struct Auftrag {
 pub(crate) struct Ergebnis {
     pub schluessel: RenderSchluessel,
     pub daten: Result<Arc<Gerendert>, String>,
+    /// Länge des Originals in Frames der Engine-Rate
+    pub original_frames: usize,
 }
 
 type Dekodiert = Arc<Mutex<HashMap<(Inhalt, u32), Arc<Gerendert>>>>;
@@ -325,8 +429,9 @@ impl Werkstatt {
                             if a.abbrechen.load(Ordering::Relaxed) {
                                 continue;
                             }
-                            if let Some(daten) = rendern(&a, &dek) {
-                                let _ = tx.send(Ergebnis { schluessel: a.schluessel, daten });
+                            let mut original_frames = 0;
+                            if let Some(daten) = rendern(&a, &dek, &mut original_frames) {
+                                let _ = tx.send(Ergebnis { schluessel: a.schluessel, daten, original_frames });
                             }
                         }
                     })
@@ -357,7 +462,7 @@ impl Drop for Werkstatt {
 }
 
 /// `None` = abgebrochen.
-fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String>> {
+fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<Result<Arc<Gerendert>, String>> {
     let k = &a.schluessel;
     let basis = {
         let vorhanden = dek.lock().unwrap().get(&(k.inhalt.clone(), k.rate)).cloned();
@@ -374,7 +479,7 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
                 let mono = roh.kanaele.len() == 1;
                 let l = umrechnen(&roh.kanaele[0], roh.rate, k.rate);
                 let r = if mono { l.clone() } else { umrechnen(&roh.kanaele[1], roh.rate, k.rate) };
-                let b = Arc::new(Gerendert { l, r, mono, zeitfaktor: 1.0 });
+                let b = Arc::new(Gerendert { l, r, mono, zeitfaktor: 1.0, warp: None, band: None });
                 let mut d = dek.lock().unwrap();
                 // nur wenige dekodierte Originale behalten
                 if d.len() > 16 {
@@ -385,20 +490,77 @@ fn rendern(a: &Auftrag, dek: &Dekodiert) -> Option<Result<Arc<Gerendert>, String
             }
         }
     };
-    if !k.gedehnt() {
+    *original_frames = basis.l.len().min(basis.r.len());
+    if !k.gedehnt() && k.band().is_none() {
         return Some(Ok(basis));
     }
     let eingang = [basis.l.clone(), basis.r.clone()];
     let abbrechen = a.abbrechen.clone();
     let flex = k.flex_abbildung();
+    let karte = k.karten_abbildung(eingang[0].len().max(eingang[1].len()));
+    let aus = if !k.gedehnt() {
+        eingang
+    } else if let Some(punkte) = karte {
+        entlang_der_karte(k, &eingang, punkte, &abbrechen)?
+    } else {
+        #[cfg(feature = "stretch")]
+        let aus = {
+            let abbrechen = abbrechen.clone();
+            osynth_stretch::rendern_flex(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &flex, &move || abbrechen.load(Ordering::Relaxed))?
+        };
+        #[cfg(not(feature = "stretch"))]
+        let aus = ohne_stretch(&eingang, k.rate, k.zeitfaktor(), &flex, &abbrechen)?;
+        aus
+    };
+    let [mut l, mut r] = aus;
+    // Band (OSY-22): schneller = kürzer und höher, reine Umrechnung der fertigen Fassung
+    if let Some(v) = k.band() {
+        if abbrechen.load(Ordering::Relaxed) {
+            return None;
+        }
+        r = if basis.mono { Vec::new() } else { umrechnen_um(&r, 1.0 / v) };
+        l = umrechnen_um(&l, 1.0 / v);
+        if basis.mono {
+            r = l.clone();
+        }
+    }
+    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono, zeitfaktor: k.zeitfaktor(), warp: k.warp(), band: k.band() })))
+}
+
+/// Dehnen nach Stützpunkten `(Eingangs-Frame, Ausgangs-Frame)`.
+fn entlang_der_karte(k: &RenderSchluessel, eingang: &[Vec<f32>; 2], punkte: Vec<(f64, f64)>, abbrechen: &Arc<AtomicBool>) -> Option<[Vec<f32>; 2]> {
     #[cfg(feature = "stretch")]
-    let aus = osynth_stretch::rendern_flex(&eingang, k.rate, k.modus(), k.zeitfaktor(), k.halbtoene(), &flex, &move || {
-        abbrechen.load(Ordering::Relaxed)
-    })?;
+    {
+        let abb = osynth_stretch::FrameAbbildung { punkte };
+        let abbrechen = abbrechen.clone();
+        osynth_stretch::rendern_abbildung(eingang, k.rate, k.modus(), k.halbtoene(), &abb, &move || abbrechen.load(Ordering::Relaxed))
+    }
     #[cfg(not(feature = "stretch"))]
-    let aus = ohne_stretch(&eingang, k.rate, k.zeitfaktor(), &flex, &abbrechen)?;
-    let [l, r] = aus;
-    Some(Ok(Arc::new(Gerendert { l, r, mono: basis.mono, zeitfaktor: k.zeitfaktor() })))
+    {
+        // Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung entlang der Stützpunkte
+        let _ = k;
+        let n = punkte.last().map(|p| p.1.round().max(0.0) as usize).unwrap_or(0);
+        let ein = |o: f64| -> f64 {
+            let i = punkte.partition_point(|q| q.1 <= o).clamp(1, punkte.len().max(2) - 1);
+            let (a, b) = (punkte[i - 1], punkte[i.min(punkte.len() - 1)]);
+            if b.1 > a.1 { a.0 + (o - a.1) * (b.0 - a.0) / (b.1 - a.1) } else { a.0 }
+        };
+        let mut aus = [vec![0f32; n], vec![0f32; n]];
+        for (c, a) in aus.iter_mut().enumerate() {
+            for (i, s) in a.iter_mut().enumerate() {
+                if i % 65536 == 0 && abbrechen.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let x = ein(i as f64).max(0.0);
+                let j = x.floor() as usize;
+                let f = (x - j as f64) as f32;
+                let p = eingang[c].get(j).copied().unwrap_or(0.0);
+                let q = eingang[c].get(j + 1).copied().unwrap_or(0.0);
+                *s = p + (q - p) * f;
+            }
+        }
+        Some(aus)
+    }
 }
 
 /// Ersatz ohne Stretch-Bibliotheken: lineare Umrechnung (Tempo und Tonhöhe gekoppelt),
@@ -426,12 +588,14 @@ fn ohne_stretch(e: &[Vec<f32>; 2], rate: u32, zf: f64, flex: &osynth_modell::Fle
 
 /// Cache der gerenderten Samples (Steuerungs-Seite).
 pub(crate) struct Samples {
+    #[allow(dead_code)]
     pub rate: u32,
     gerendert: HashMap<RenderSchluessel, Arc<Gerendert>>,
     laufend: HashMap<RenderSchluessel, Arc<AtomicBool>>,
     pub fehler: HashMap<RenderSchluessel, String>,
     pfade: HashMap<Inhalt, PathBuf>,
     mono: HashMap<Inhalt, bool>,
+    dauer: HashMap<Inhalt, f64>,
     /// zuletzt fertig gerenderte Fassungen je Sample (neueste zuerst): spielen weiter,
     /// solange eine neue Fassung (anderes Tempo, andere Tonhöhe) noch rendert
     letzte: HashMap<Inhalt, Vec<RenderSchluessel>>,
@@ -448,6 +612,7 @@ impl Samples {
             fehler: HashMap::new(),
             pfade: HashMap::new(),
             mono: HashMap::new(),
+            dauer: HashMap::new(),
             letzte: HashMap::new(),
             werkstatt: Werkstatt::neu(n.max(1)),
         }
@@ -457,19 +622,23 @@ impl Samples {
         self.pfade.insert(inhalt.clone(), pfad);
     }
 
-    /// Fertiges Sample holen oder das Rendern anstoßen.
-    pub fn holen(&mut self, a: &osynth_modell::AudioClip, tempo: f64) -> Option<Arc<Gerendert>> {
-        let k = RenderSchluessel::neu(a, tempo, self.rate);
-        if let Some(g) = self.gerendert.get(&k) {
+    /// Fertiges Sample zu einem Schlüssel holen oder das Rendern anstoßen.
+    pub fn holen(&mut self, k: &RenderSchluessel) -> Option<Arc<Gerendert>> {
+        if let Some(g) = self.gerendert.get(k) {
             return Some(g.clone());
         }
-        if !self.laufend.contains_key(&k) && !self.fehler.contains_key(&k)
-            && let Some(pfad) = self.pfade.get(&a.sample.inhalt).cloned() {
+        if !self.laufend.contains_key(k) && !self.fehler.contains_key(k)
+            && let Some(pfad) = self.pfade.get(&k.inhalt).cloned() {
                 let abbrechen = Arc::new(AtomicBool::new(false));
                 self.laufend.insert(k.clone(), abbrechen.clone());
                 self.werkstatt.auftrag(Auftrag { schluessel: k.clone(), pfad, abbrechen });
             }
-        self.ersatz(&k)
+        self.ersatz(k)
+    }
+
+    /// Länge des Samples in Sekunden (Original), sobald irgendeine Fassung fertig ist.
+    pub fn dauer(&self, inhalt: &Inhalt) -> Option<f64> {
+        self.dauer.get(inhalt).copied()
     }
 
     /// Vorige Fassung desselben Samples, bevorzugt mit gleicher Tonhöhe und gleichem Modus.
@@ -496,6 +665,9 @@ impl Samples {
             match e.daten {
                 Ok(d) => {
                     self.mono.insert(e.schluessel.inhalt.clone(), d.mono);
+                    if e.original_frames > 0 && e.schluessel.rate > 0 {
+                        self.dauer.insert(e.schluessel.inhalt.clone(), e.original_frames as f64 / e.schluessel.rate as f64);
+                    }
                     self.gerendert.insert(e.schluessel.clone(), d);
                     let v = self.letzte.entry(e.schluessel.inhalt.clone()).or_default();
                     v.retain(|x| x != &e.schluessel);

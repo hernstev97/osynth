@@ -251,6 +251,10 @@ pub(crate) enum ZuKern {
     Graph(Box<crate::graph::Graph>),
     Clips { generation: u64, kanal: usize, liste: Box<crate::clips::ClipListe> },
     Transport(TransportWerte),
+    /// Neue Tempo-Karte (OSY-23); die alte Achse kommt als Müll zurück
+    Zeit(Box<crate::zeit::Zeitachse>),
+    /// Varispeed wie eine Bandmaschine (OSY-22): Geschwindigkeit, 1 = aus
+    Band(f64),
     Befehl(KernBefehl),
     Parameter { generation: u64, kanal: usize, geraet: usize, param_id: u32, wert: f64 },
     Note { generation: u64, kanal: usize, status: u8, d1: u8, d2: u8 },
@@ -278,6 +282,7 @@ pub(crate) enum Muell {
     Vorhoeren(#[allow(dead_code)] Box<crate::vorhoeren::VorhoerPuffer>),
     Kit(#[allow(dead_code)] Box<crate::drumkit::KitDef>),
     Automation(#[allow(dead_code)] Box<crate::automation::AutoKanal>),
+    Zeit(#[allow(dead_code)] Box<crate::zeit::Zeitachse>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

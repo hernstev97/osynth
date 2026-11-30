@@ -58,6 +58,8 @@ pub enum Taste {
     Werkzeugmenue,
     /// A: Unterspuren der Automation ein- und ausblenden (Logic, OSY-21)
     Automation,
+    /// G: globale Spur (Tempo und Taktart) ein- und ausblenden (Logic, OSY-23)
+    GlobaleSpuren,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +121,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::Escape, false, false, Taste::Abbrechen),
     k(Key::T, false, false, Taste::Werkzeugmenue),
     k(Key::A, false, false, Taste::Automation),
+    k(Key::G, false, false, Taste::GlobaleSpuren),
 ];
 
 /// Kürzel als Text für Menüs („Strg+B“).
