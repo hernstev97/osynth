@@ -9,6 +9,8 @@
 //! `startmarker`; Paket S (Arbeitsfluss): `ablage-spur`, `ablage-neu`, `ablage-mixer`,
 //! `umsortieren`, `bildlauf`, `spurmenue`.
 //! `clips` (Paket K: Audioclip mit Blenden, Lautstärke und Loop, MIDI-Loop, Editor offen).
+//! `flex` (OSY-55: Drum-Loop mit Flex, Transienten und Markern im Editor, Snare verschoben),
+//! `flex-ziehen` (dazu wird der Snare-Marker gerade weiter nach rechts gezogen).
 //! `bibliothek` (Leiste „Samples“ mit Projekt und Bibliothek, ein Sample klingt),
 //! `bibliothek-ziehen` (Sample wird auf den Ordner „Bass“ gezogen), `bibliothek-plugins`
 //! (Leiste „Plugins“ mit Plugin-Ordnern). Die Bibliothek-Szenen legen eine Bibliothek mit
@@ -364,6 +366,7 @@ fn main() {
             }
         }
         "clips" => clips_szene(&mut hh),
+        "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
             hh.step();
@@ -729,6 +732,87 @@ fn clips_szene(hh: &mut Harness<App>) {
     hh.event(Event::PointerMoved(griff));
     for _ in 0..3 {
         hh.step();
+    }
+}
+
+/// Flex Time (OSY-55): Drum-Loop mit Flex an, Snare auf Schlag 2 um 40 ms nach hinten
+/// (Anker an der Hi-Hat davor und der Achtel danach), Editor offen, Maus in der oberen Hälfte
+/// (Vorschau). Mit `ziehen` hält die Maus den Snare-Marker und zieht ihn auf die nächste
+/// Sechzehntel.
+fn flex_szene(hh: &mut Harness<App>, ziehen: bool) {
+    use osynth_modell::{AudioClip, ClipInhalt, FlexMarker, SpurArt};
+    let material = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../material");
+    let tr = osynth::flex::berechnen(&material.join("drums_120bpm.wav")).expect("Transienten");
+    let snare = tr.stellen.iter().position(|(s, _)| (s - 0.5).abs() < 0.01).expect("Snare");
+    let (vor, mitte, nach) = (tr.stellen[snare - 1].0, tr.stellen[snare].0, tr.stellen[snare + 2].0);
+    {
+        let s = hh.state_mut().sitzung_mut();
+        s.projekt.spuren.clear();
+        let drums = s.sample_importieren(&material.join("drums_120bpm.wav")).expect("drums");
+        let p = &mut s.projekt;
+        let mut a = AudioClip::neu(drums.sample);
+        a.quell_tempo = drums.tempo_vorschlag;
+        a.modus = drums.modus_vorschlag;
+        a.flex = true;
+        a.flex_marker = vec![
+            FlexMarker { quelle_s: vor, ziel_s: vor },
+            FlexMarker { quelle_s: mitte, ziel_s: mitte + 0.04 },
+            FlexMarker { quelle_s: nach, ziel_s: nach },
+        ];
+        let laenge = drums.dauer_s * drums.tempo_vorschlag.unwrap_or(120.0) / 60.0;
+        let d = p.spur_hinzufuegen("Drums", SpurArt::Audio);
+        d.farbe = 1;
+        d.clip_hinzufuegen("Drums", 4.0, laenge, ClipInhalt::Audio(a));
+    }
+    for _ in 0..30 {
+        hh.step();
+    }
+    let cr = {
+        let app = hh.state();
+        let c = &app.projekt().spuren[0].clips[0];
+        let spur = app.arrangement().spur_lage(0).expect("Spur");
+        let a = app.arrangement();
+        egui::Rect::from_min_max(egui::pos2(a.x_von(c.position) + 1.0, spur.min.y + 4.0), egui::pos2(a.x_von(c.position + c.laenge) - 1.0, spur.max.y - 5.0))
+    };
+    let mitte_clip = egui::pos2(cr.min.x + 40.0, cr.max.y - 8.0);
+    for _ in 0..2 {
+        for an in [true, false] {
+            hh.event(Event::PointerMoved(mitte_clip));
+            hh.event(Event::PointerButton { pos: mitte_clip, button: PointerButton::Primary, pressed: an, modifiers: Modifiers::NONE });
+            hh.step();
+        }
+    }
+    // Wellenform und Transienten laden im Hintergrund
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(2000) {
+        hh.step();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (er, x_marker, px) = {
+        let app = hh.state();
+        let ed = app.audio_editor();
+        let c = &app.projekt().spuren[0].clips[0];
+        let er = ed.clip_rect(ed.letzte_flaeche, c.position, c.laenge);
+        let px = ed.achse.px_pro_schlag as f32;
+        (er, er.min.x + ((mitte + 0.04) / 0.5) as f32 * px, px)
+    };
+    if ziehen {
+        let von = egui::pos2(x_marker, er.min.y + 20.0);
+        hh.event(Event::PointerMoved(von));
+        hh.step();
+        hh.event(Event::PointerButton { pos: von, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        hh.step();
+        for i in 1..=6 {
+            hh.event(Event::PointerMoved(von + egui::vec2(0.2 * px * i as f32 / 6.0, 0.0)));
+            hh.step();
+        }
+    } else {
+        // Maus über der oberen Hälfte nahe der Hi-Hat bei 1,25 s: Vorschau auf Marker und Anker
+        let p = egui::pos2(er.min.x + (1.25 / 0.5) as f32 * px + 3.0, er.min.y + 20.0);
+        hh.event(Event::PointerMoved(p));
+        for _ in 0..3 {
+            hh.step();
+        }
     }
 }
 

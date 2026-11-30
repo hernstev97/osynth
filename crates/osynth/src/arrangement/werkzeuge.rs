@@ -6,8 +6,8 @@
 //! * **T** öffnet dieselbe Liste an der Maus (Logic), ein Buchstabe wählt das Linksklick-Werkzeug.
 //! * **Rechte Maustaste** als drittes Werkzeug laut Einstellung (`Einstellungen::rechte_maustaste`,
 //!   Standard Kontextmenü). Ist ein Werkzeug belegt, öffnet Strg+Rechtsklick weiter das Kontextmenü.
-//! * Automation-Auswahl und Automation-Kurve stehen ausgegraut („kommt mit Automation“), Flex
-//!   ausgegraut („kommt gleich“, OSY-55 baut `flex.rs`).
+//! * Automation-Auswahl und Automation-Kurve stehen ausgegraut („kommt mit Automation“). Flex
+//!   (OSY-55, `flex.rs`) bedient Audioclips über `flex::arrangement_bedienen`.
 //!
 //! Was die Werkzeuge tun, steht bei [`Werkzeug::tipp`]. Bediendetails, die Version F nicht
 //! zeigt, sind die Logic-Lösung und hier an einer Stelle änderbar: Zuordnung der Tasten in
@@ -119,7 +119,6 @@ impl Werkzeug {
             Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => Some("kommt mit Automation"),
             // OSY-55 (Branch feat/osy-55-flex) baut `crate::flex`; beim Zusammenführen hier
             // freigeben und unten in `geste_druecken` `crate::flex::arrangement_bedienen(…)` aufrufen.
-            Werkzeug::Flex => Some("kommt gleich"),
             _ => None,
         }
     }
@@ -853,7 +852,9 @@ mod tests {
         assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &Modifiers::NONE), Some(Werkzeug::Stumm));
         assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &strg), None, "Strg+Rechtsklick: Kontextmenü");
         // gesperrte wirken wie der Zeiger
-        assert_eq!(werkzeug_fuer(Werkzeug::Flex, s, None, false, &Modifiers::NONE), Some(Werkzeug::Zeiger));
+        assert_eq!(werkzeug_fuer(Werkzeug::AutomationAuswahl, s, None, false, &Modifiers::NONE), Some(Werkzeug::Zeiger));
+        // Flex ist freigeschaltet (OSY-55)
+        assert_eq!(werkzeug_fuer(Werkzeug::Flex, s, None, false, &Modifiers::NONE), Some(Werkzeug::Flex));
         // Buchstaben eindeutig
         for (i, a) in MENUE.iter().enumerate() {
             for b in &MENUE[i + 1..] {

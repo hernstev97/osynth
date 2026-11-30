@@ -600,3 +600,32 @@ fn sidechain_im_klartext() {
     assert_eq!(texte(&vergleiche(&c, &a)), ["Plugin ‚Serum 2‘ auf ‚Lead‘: Sidechain von ‚Drums‘ entfernt"]);
     assert_eq!(vergleiche(&c, &a)[0].art, Art::Geloescht);
 }
+
+/// Flex Time (OSY-55) im Klartext: an/aus, Marker gesetzt, verschoben, entfernt.
+#[test]
+fn klartext_flex() {
+    use projektstand::modell::{AudioClip, FlexMarker};
+    let mut a = Projekt::neu("Flex", 120.0);
+    a.spur_hinzufuegen("Drums", SpurArt::Audio).clip_hinzufuegen("Beat", 0.0, 8.0, ClipInhalt::Audio(AudioClip::neu(sample("drums.wav"))));
+    fn audio(p: &mut Projekt) -> &mut AudioClip {
+        match &mut p.spuren[0].clips[0].inhalt {
+            ClipInhalt::Audio(a) => a,
+            _ => unreachable!(),
+        }
+    }
+    let mut b = a.clone();
+    audio(&mut b).flex = true;
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Clip ‚Beat‘ auf ‚Drums‘: Flex an"]);
+    let mut c = b.clone();
+    let m = |q: f64, z: f64| FlexMarker { quelle_s: q, ziel_s: z };
+    audio(&mut c).flex_marker = vec![m(0.5, 0.5), m(1.0, 1.0), m(1.5, 1.5)];
+    assert_eq!(texte(&vergleiche(&b, &c)), ["Clip ‚Beat‘ auf ‚Drums‘: 3 Flex-Marker gesetzt"]);
+    assert_eq!(vergleiche(&b, &c)[0].art, Art::Neu);
+    let mut d = c.clone();
+    audio(&mut d).flex_marker[1].ziel_s = 1.1;
+    assert_eq!(texte(&vergleiche(&c, &d)), ["Clip ‚Beat‘ auf ‚Drums‘: 1 Flex-Marker verschoben"]);
+    let mut e = d.clone();
+    audio(&mut e).flex_marker.remove(0);
+    audio(&mut e).flex = false;
+    assert_eq!(texte(&vergleiche(&d, &e)), ["Clip ‚Beat‘ auf ‚Drums‘: Flex aus", "Clip ‚Beat‘ auf ‚Drums‘: 1 Flex-Marker entfernt"]);
+}

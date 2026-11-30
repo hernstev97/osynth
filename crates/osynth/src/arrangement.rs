@@ -986,6 +986,23 @@ impl Arrangement {
         let clip_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).cloned();
         let ueber_clip = maus.and_then(clip_bei);
         let resp = ui.interact(r, Id::unique("arr-spuren"), Sense::click_and_drag());
+        // Flex-Werkzeug (OSY-55): eigene Fläche je Audioclip, nach der Spurfläche angemeldet,
+        // bekommt Klicks im Clip zuerst (Logic: mit Flex wählt ein Klick nicht aus)
+        if self.werkzeug == Werkzeug::Flex {
+            for (id, cr, _) in &treffer {
+                let Some(clip) = b::clip(p, id).cloned() else { continue };
+                if !matches!(clip.inhalt, ClipInhalt::Audio(_)) {
+                    continue;
+                }
+                let koerper = Rect::from_min_max(pos2(cr.min.x, cr.min.y + crate::clipgriffe::kopf_h(*cr)), cr.max).intersect(r);
+                let d = crate::flex::FlexDaten { clip: &clip, tempo: p.tempo, taktart: p.taktart, px_pro_schlag: self.achse.px_pro_schlag, raster: self.raster, sample_pfad };
+                if let Some(a) = crate::flex::arrangement_bedienen(ui, koerper, &d)
+                    && let Some(ClipInhalt::Audio(x)) = b::clip_mut(p, id).map(|c| &mut c.inhalt)
+                {
+                    a.anwenden(x);
+                }
+            }
+        }
         let mods = ui.input(|i| i.modifiers);
         if maus.is_some() {
             self.wz.maus = maus;
@@ -1612,6 +1629,7 @@ pub fn wellenform_zeichnen(
     let sr = u.abtastrate as f64;
     let laenge_frames = u.frames as f64;
     let schritt = 1.0 / ppp; // eine Spalte je physischem Pixel
+    let flex = a.flex_abbildung(); // OSY-55: die Wellenform folgt den Flex-Markern
     let mut mesh = Mesh::default();
     let mut x = malen::px(sichtbar.min.x, ppp);
     while x < sichtbar.max.x {
@@ -1620,8 +1638,8 @@ pub fn wellenform_zeichnen(
         let s0 = c.inhalt_bei(t0);
         let s1 = s0 + schritt as f64 / px_pro_schlag;
         let gain = gain * blenden_faktor(c, a, t0);
-        let mut f0 = (a.versatz_s + s0 * sek_pro_schlag) * sr;
-        let mut f1 = (a.versatz_s + s1 * sek_pro_schlag) * sr;
+        let mut f0 = flex.quelle(a.versatz_s + s0 * sek_pro_schlag) * sr;
+        let mut f1 = flex.quelle(a.versatz_s + s1 * sek_pro_schlag) * sr;
         if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
             let k = (f0 / laenge_frames).floor() * laenge_frames;
             f0 -= k;

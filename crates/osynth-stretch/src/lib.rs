@@ -20,15 +20,29 @@
 //! [`korrektur`] den Rest nach (Einzelheiten in `src/latenz.rs`).
 //!
 //! Faktor 1 und 0 Halbtöne liefern den Eingang **bitgleich** zurück.
+//!
+//! ## Flex Time (OSY-55)
+//! [`rendern_flex`] dehnt mit wechselndem Faktor nach Flex-Markern, in einem Zug ohne Nähte
+//! (Einzelheiten in `src/flex.rs`). [`transienten`] findet die Einsätze, an denen die
+//! Oberfläche Marker anbietet.
 pub use osynth_modell::StretchModus;
 
 mod analyse;
 mod ffi;
+mod flex;
 mod latenz;
 mod rubberband;
 mod signalsmith;
+mod transienten;
 
 pub use analyse::{Merkmale, merkmale, modus_vorschlag};
+pub use flex::{FrameAbbildung, rendern_flex, rendern_flex_mit};
+#[doc(hidden)]
+pub use flex::rubberband_vorhalt;
+pub use osynth_modell::{FlexAbbildung, FlexMarker};
+pub use transienten::{EMPFINDLICHKEIT, Transiente, transienten};
+#[doc(hidden)]
+pub use transienten::einsatz_bei;
 #[doc(hidden)]
 pub use latenz::{klick_versatz, klick_versatz_mit};
 pub use latenz::korrektur;

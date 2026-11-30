@@ -720,6 +720,13 @@ impl Drop for Engine {
     }
 }
 
+/// Sample-Datei dekodieren (WAV, FLAC, MP3, OGG, AIFF) wie für die Wiedergabe, in der
+/// Originalrate: `(Kanäle, Abtastrate)`. Für Hintergrund-Analysen der Oberfläche (OSY-55:
+/// Transienten für Flex Time). Nicht im Audio-Thread aufrufen.
+pub fn sample_lesen(pfad: &std::path::Path) -> Result<(Vec<Vec<f32>>, u32), String> {
+    samples::dekodieren(pfad).map(|r| (r.kanaele, r.rate))
+}
+
 /// Hilfsfunktion: Pfad mit `~` am Anfang auflösen.
 pub fn heim_aufloesen(p: &str) -> PathBuf {
     if let Some(rest) = p.strip_prefix("~/")

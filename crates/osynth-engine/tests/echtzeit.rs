@@ -260,3 +260,52 @@ fn loops_und_blenden_reservieren_nichts() {
     }
     assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Loops");
 }
+
+/// OSY-55: Flex Time. Ein Clip mit Flex-Markern (Tempo-Dehnung, Loop, Blende, Pegel); die
+/// Marker ändern sich während der Wiedergabe, der neue Stand rendert im Hintergrund und wird
+/// getauscht, Flex geht aus und wieder an – unter `assert_no_alloc`.
+#[test]
+fn flex_reserviert_nichts() {
+    let d = ordner("echtzeit-flex");
+    let n = SR as usize;
+    // Klicks mit Ausklang alle 0,25 s
+    let ton: Vec<f32> = (0..n).map(|i| (-((i % 12000) as f32) / 600.0).exp() * if (i / 7) % 2 == 0 { 0.3 } else { -0.3 }).collect();
+    let s = wav(&d, "klicks.wav", &[ton.clone(), ton], SR);
+    let mut p = Projekt::neu("Flex", 110.0);
+    p.loop_bereich = LoopBereich { an: true, start: 0.5, ende: 6.0 };
+    let a = p.spur_hinzufuegen("A", SpurArt::Audio);
+    let mut c = AudioClip::neu(s);
+    c.quell_tempo = Some(120.0);
+    c.einblenden = 0.25;
+    c.pegel_db = -3.0;
+    c.flex = true;
+    c.flex_marker = vec![FlexMarker { quelle_s: 0.25, ziel_s: 0.25 }, FlexMarker { quelle_s: 0.5, ziel_s: 0.55 }, FlexMarker { quelle_s: 0.75, ziel_s: 0.75 }];
+    a.clip_hinzufuegen("A", 0.25, 8.0, ClipInhalt::Audio(c)).schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
+    let mut ps = pruefstand(&d);
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    ps.befehl(Befehl::Abspielen);
+    ps.pflegen();
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let vorher = violation_count();
+    for b in 0..3000usize {
+        if b % 300 == 0 {
+            // außerhalb des Audio-Threads: Marker ziehen, Flex aus/an
+            let k = (b / 300) as f64;
+            if let ClipInhalt::Audio(x) = &mut p.spuren[0].clips[0].inhalt {
+                x.flex_marker[1].ziel_s = 0.42 + (k % 5.0) * 0.04;
+                x.flex = b % 900 != 0;
+            }
+            ps.projekt(&p);
+            if b % 600 == 0 {
+                // neuer Stand fertig gerendert und getauscht (Warten ist außerhalb des Audio-Threads)
+                ps.warten(std::time::Duration::from_secs(20)).unwrap();
+            }
+        }
+        ps.pflegen();
+        assert_no_alloc(|| ps.block(&mut l, &mut r));
+        assert!(l.iter().chain(r.iter()).all(|x| x.is_finite()));
+    }
+    assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Flex");
+}

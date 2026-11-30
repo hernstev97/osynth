@@ -22,6 +22,7 @@ pub mod audioeditor;
 pub mod bearbeiten;
 // Paket K (Arbeitsfluss): Griffe am Clip
 pub mod clipgriffe;
+pub mod flex;
 pub mod demo;
 pub mod dnd;
 pub mod export;

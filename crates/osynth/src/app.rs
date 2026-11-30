@@ -186,6 +186,10 @@ impl App {
     pub fn arrangement(&self) -> &Arrangement {
         &self.arr
     }
+    /// Audio-Editor im Reiter „Editor“ (für Vorschaubilder, OSY-55)
+    pub fn audio_editor(&self) -> &AudioEditor {
+        &self.audio
+    }
     pub fn pianoroll(&self) -> &Pianoroll {
         &self.roll
     }
