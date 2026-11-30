@@ -191,8 +191,7 @@ impl Arrangement {
 
         if !self.angepasst && spuren_r.width() > 100.0 && (spuren_r.width() - self.angepasst_b).abs() > 0.5 {
             self.angepasst_b = spuren_r.width();
-            // Anfangs 32 Takte zeigen (wie F), bei längeren Projekten das ganze Projekt
-            let takte = (d.projekt.ende() / d.projekt.taktart.schlaege_pro_takt()).ceil().max(32.0);
+            let takte = anfangs_takte(d.projekt.ende() / d.projekt.taktart.schlaege_pro_takt());
             self.achse.px_pro_schlag = spuren_r.width() as f64 / (takte * d.projekt.taktart.schlaege_pro_takt());
             self.achse.links = 0.0;
         }
@@ -1135,6 +1134,16 @@ impl Arrangement {
 }
 
 /// Menü zur Rasterwahl an einer Knopfgruppe.
+/// Wie viele Takte die Ansicht anfangs zeigt (Stevens Entscheidung 30.11.): neue und kurze
+/// Projekte 12 Takte (Logic: etwa 8 bis 16), längere Projekte ganz, auf volle 4 Takte
+/// gerundet (das Demo-Projekt mit 32 Takten also wie F).
+pub fn anfangs_takte(inhalt_takte: f64) -> f64 {
+    ((inhalt_takte / 4.0).ceil() * 4.0).max(ANFANGS_TAKTE_MIN)
+}
+
+/// Mindestens so viele Takte zeigt ein neues Projekt.
+pub const ANFANGS_TAKTE_MIN: f64 = 12.0;
+
 pub fn raster_menue(resp: &egui::Response, aktuell: Raster) -> Raster {
     let mut neu = aktuell;
     egui::Popup::menu(resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
@@ -1274,6 +1283,15 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anfangs_zoom() {
+        assert_eq!(anfangs_takte(0.0), 12.0);
+        assert_eq!(anfangs_takte(2.0), 12.0);
+        assert_eq!(anfangs_takte(12.5), 16.0);
+        assert_eq!(anfangs_takte(32.0), 32.0);
+        assert_eq!(anfangs_takte(33.0), 36.0);
+    }
 
     #[test]
     fn zeilen() {
