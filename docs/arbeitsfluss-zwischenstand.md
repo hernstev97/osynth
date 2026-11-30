@@ -216,4 +216,4 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 32. **Abgezogenes Keyboard:** Die MIDI-Spur hört dann nichts, das Feld zeigt „(fehlt)“. Alternative: automatisch auf „Alle“ zurückfallen.
 33. **Kürzel:** Eine Aktion bekommt beim Umbelegen genau eine Taste, Alt-Kombinationen gehen nicht. Logic erlaubt mehrere Tasten je Aktion. Vorschlag: reicht für jetzt.
 34. **Puffer „Vorgabe von PipeWire“** wirkt erst beim nächsten Start. Alternative: sofort neu verbinden, dann starten die Plugins neu (rund 0,2 s Stille).
-35. **Projektwechsel:** Dort holt OSYNTH vor dem automatischen Sichern noch keine Plugin-Zustände. Ein Preset-Wechsel ohne Strg+S kann beim Projektwechsel verloren gehen; beim Beenden ist das gelöst. Vorschlag: denselben Weg wie beim Beenden nehmen (kleiner Folgeauftrag).
+35. **Projektwechsel (behoben):** Vor dem automatischen Sichern beim Projektwechsel holt OSYNTH jetzt wie beim Beenden erst die Plugin-Zustände (höchstens 2 s). Ein Preset-Wechsel ohne Strg+S geht nicht mehr verloren. Keine Frage offen.

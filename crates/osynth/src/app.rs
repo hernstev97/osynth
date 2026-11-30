@@ -107,6 +107,9 @@ pub struct App {
     startmarker: f64,
     /// Spur duplizieren wartet auf die aktuellen Plugin-Zustände (OSY-9)
     duplizieren_wartet: Option<crate::spuren::DuplizierenWartet>,
+    /// Projektwechsel wartet auf die aktuellen Plugin-Zustände des alten Projekts, damit ein
+    /// Preset-Wechsel ohne Strg+S nicht verloren geht: neue Sitzung, Ordner, offene IDs, seit
+    wechsel_wartet: Option<(Sitzung, Option<PathBuf>, Vec<String>, Instant)>,
     /// Beenden läuft (OSY-18): seit wann, noch offene Plugin-IDs
     beenden: Option<(Instant, Vec<String>)>,
     /// Gesichert, das Fenster darf zu
@@ -356,6 +359,7 @@ impl App {
             autosicherung_fehler: false,
             startmarker: 0.0,
             duplizieren_wartet: None,
+            wechsel_wartet: None,
             beenden: None,
             beenden_frei: false,
             beenden_fehlgeschlagen: false,
@@ -529,6 +533,9 @@ impl App {
                     if let Some(w) = &mut self.duplizieren_wartet {
                         w.zustand_da(&plugin_id);
                     }
+                    if let Some((_, _, offen, _)) = &mut self.wechsel_wartet {
+                        offen.retain(|id| id != &plugin_id);
+                    }
                     if let Some((_, offen)) = &mut self.beenden {
                         offen.retain(|id| id != &plugin_id);
                     }
@@ -618,6 +625,35 @@ impl App {
                 return;
             }
         };
+        if self.wechsel_wartet.is_some() {
+            return;
+        }
+        // erst die aktuellen Plugin-Zustände holen (wie Strg+S und Beenden), dann sichern und
+        // wechseln ([`App::wechsel_pruefen`], höchstens 2 s)
+        let laufend: Vec<String> = if self.demo || self.engine.is_none() {
+            Vec::new()
+        } else {
+            self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+        };
+        if !laufend.is_empty() {
+            self.befehl(Befehl::PluginZustaendeHolen);
+            self.wechsel_wartet = Some((neu, ordner, laufend, Instant::now()));
+            return;
+        }
+        self.projekt_wechseln_jetzt(neu, ordner);
+    }
+
+    fn wechsel_pruefen(&mut self) {
+        let fertig = match &self.wechsel_wartet {
+            Some((_, _, offen, seit)) => offen.is_empty() || seit.elapsed() > Duration::from_secs(2),
+            None => false,
+        };
+        if fertig && let Some((neu, ordner, _, _)) = self.wechsel_wartet.take() {
+            self.projekt_wechseln_jetzt(neu, ordner);
+        }
+    }
+
+    fn projekt_wechseln_jetzt(&mut self, neu: Sitzung, ordner: Option<PathBuf>) {
         // ungesicherte Änderungen als Version behalten, nichts geht verloren
         if !self.demo && self.sitzung.ungespeichert() {
             match self.sitzung.speichern(Some("Automatisch vor Projektwechsel")) {
@@ -1555,6 +1591,7 @@ impl App {
 
         self.sichern_pruefen();
         self.duplizieren_pruefen();
+        self.wechsel_pruefen();
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {
             match self.sitzung.autosichern_wenn_faellig() {
