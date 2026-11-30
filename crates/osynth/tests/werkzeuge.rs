@@ -49,7 +49,7 @@ fn drei_spuren() -> Probe {
     let p = &mut a.h.state_mut().sitzung_mut().projekt;
     for s in &mut p.spuren {
         let noten = (0..8).map(|i| note(i as f64)).collect();
-        s.clip_hinzufuegen("Clip", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten }));
+        s.clip_hinzufuegen("Clip", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     }
     a.schritte(3);
     a

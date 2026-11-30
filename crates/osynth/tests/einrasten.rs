@@ -124,7 +124,7 @@ fn harness(rolle: bool) -> (Harness<'static, Bild>, String) {
     p.spur_hinzufuegen("Audio", SpurArt::Audio);
     let s = p.spur_hinzufuegen("Synth", SpurArt::Midi);
     let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
-    let id = s.clip_hinzufuegen("Hook", 16.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).id.clone();
+    let id = s.clip_hinzufuegen("Hook", 16.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
     let mut roll = Pianoroll::default();
     roll.oeffnen(&id);
     let bild = Bild {

@@ -58,7 +58,7 @@ fn jack_ueber_pipewire() {
     t.kanal.sends.push(osynth_modell::Send { id: neue_id("send"), ziel: hall, pegel_db: -6.0, vor_fader: false, aus: false });
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
     let noten = (0..16).map(|i| Note { tonhoehe: 60 + i as u8 % 7, start: i as f64 * 0.25, laenge: 0.2, anschlag: 90, kanal: 0 }).collect();
-    m.clip_hinzufuegen("N", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten }));
+    m.clip_hinzufuegen("N", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     let keys = m.id.clone();
     let e = Engine::starten(konfig, Box::new(Quelle(d))).expect("JACK");
     e.projekt(&p);

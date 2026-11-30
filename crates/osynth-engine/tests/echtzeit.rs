@@ -29,7 +29,7 @@ fn kern_reserviert_nichts() {
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
     m.aufnahme = true;
     let noten: Vec<Note> = (0..32).map(|i| Note { tonhoehe: 48 + (i % 12) as u8, start: i as f64 * 0.25, laenge: 0.3, anschlag: 90, kanal: 0 }).collect();
-    m.clip_hinzufuegen("Noten", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten }));
+    m.clip_hinzufuegen("Noten", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     let mut ps = pruefstand(&d);
     ps.projekt(&p);
     ps.warten(std::time::Duration::from_secs(20)).unwrap();
@@ -51,6 +51,7 @@ fn kern_reserviert_nichts() {
         if b % 300 == 0 {
             p.spuren[1].clips[0].inhalt = ClipInhalt::Midi(MidiClip {
                 noten: (0..(b / 300 + 1)).map(|i| Note { tonhoehe: 60 + i as u8 % 12, start: i as f64 * 0.5, laenge: 0.4, anschlag: 100, kanal: 0 }).collect(),
+                ..Default::default()
             });
         }
         if b % 500 == 250 {
@@ -230,7 +231,7 @@ fn loops_und_blenden_reservieren_nichts() {
     // dichte Noten, die über die Grenze ragen, und dieselbe Note an der Grenze
     let mut noten: Vec<Note> = (0..24).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 6.0, laenge: 0.9, anschlag: 90, kanal: (i % 3) as u8 }).collect();
     noten.push(Note { tonhoehe: 60, start: 0.0, laenge: 4.0, anschlag: 100, kanal: 0 });
-    m.clip_hinzufuegen("Noten", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
+    m.clip_hinzufuegen("Noten", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
     let mut ps = pruefstand(&d);
     ps.projekt(&p);
     ps.warten(std::time::Duration::from_secs(20)).unwrap();

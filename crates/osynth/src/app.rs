@@ -559,7 +559,7 @@ impl App {
                             laenge: ((position + ende) / takt).ceil().max((position / takt).floor() + 1.0) * takt - position,
                             farbe: None,
                             stumm: false,
-                            inhalt: ClipInhalt::Midi(MidiClip { noten }),
+                            inhalt: ClipInhalt::Midi(MidiClip { noten, ..Default::default() }),
                             schleife: None,
                         };
                         let id = b::aufnahme_einhaengen(s, clip, &self.aufnahme_lauf);

@@ -450,7 +450,7 @@ mod tests {
     fn midi_spur(position: f64, laenge: f64, schleife: Option<(f64, f64)>, noten: &[(f64, f64, u8)]) -> Spur {
         let mut p = osynth_modell::Projekt::neu("Loop", 120.0);
         let noten = noten.iter().map(|&(start, laenge, t)| osynth_modell::Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 }).collect();
-        let c = p.spur_hinzufuegen("M", osynth_modell::SpurArt::Midi).clip_hinzufuegen("L", position, laenge, ClipInhalt::Midi(osynth_modell::MidiClip { noten }));
+        let c = p.spur_hinzufuegen("M", osynth_modell::SpurArt::Midi).clip_hinzufuegen("L", position, laenge, ClipInhalt::Midi(osynth_modell::MidiClip { noten, ..Default::default() }));
         c.schleife = schleife.map(|(laenge, versatz)| osynth_modell::Schleife { laenge, versatz });
         p.spuren.remove(0)
     }

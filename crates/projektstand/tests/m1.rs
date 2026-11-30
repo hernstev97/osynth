@@ -40,7 +40,7 @@ fn grundprojekt() -> Projekt {
     serum.makros.push(Makro { name: "Filter".into(), param_id: 0 });
     serum.makros.push(Makro { name: "Biss".into(), param_id: 1 });
     let noten = (0..8).map(|i| note(60 + i, i as f64 * 0.5)).collect();
-    lead.clip_hinzufuegen("Hook", 16.0, 16.0, ClipInhalt::Midi(MidiClip { noten }));
+    lead.clip_hinzufuegen("Hook", 16.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     p.spur_hinzufuegen("Pad", SpurArt::Midi);
     p
 }

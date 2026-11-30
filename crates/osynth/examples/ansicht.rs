@@ -427,7 +427,7 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;
-        b.clip_hinzufuegen("Bass", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+        b.clip_hinzufuegen("Bass", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
     }
     // Wellenformen laden im Hintergrund
     let t = std::time::Instant::now();
@@ -697,7 +697,7 @@ fn clips_szene(hh: &mut Harness<App>) {
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;
-        b.clip_hinzufuegen("Bass", 4.0, 16.0, ClipInhalt::Midi(MidiClip { noten })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
+        b.clip_hinzufuegen("Bass", 4.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 4.0, versatz: 0.0 });
     }
     for _ in 0..5 {
         hh.step();

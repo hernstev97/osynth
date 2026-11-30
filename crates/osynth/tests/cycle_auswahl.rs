@@ -35,7 +35,7 @@ fn aufbauen() -> (Probe, String, String, String) {
     let mut ids = (String::new(), String::new(), String::new());
     a.h.state_mut().einstellen(|p, _, _| {
         let noten = vec![Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 }, Note { tonhoehe: 64, start: 3.0, laenge: 0.5, anschlag: 100, kanal: 0 }];
-        ids.0 = p.spur_hinzufuegen("Synth", SpurArt::Midi).clip_hinzufuegen("Hook", 4.0, 8.0, ClipInhalt::Midi(osynth_modell::MidiClip { noten })).id.clone();
+        ids.0 = p.spur_hinzufuegen("Synth", SpurArt::Midi).clip_hinzufuegen("Hook", 4.0, 8.0, ClipInhalt::Midi(osynth_modell::MidiClip { noten, ..Default::default() })).id.clone();
         let s = SampleVerweis { datei: "gibt-es-nicht.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 };
         let spur = p.spur_hinzufuegen("Loop", SpurArt::Audio);
         ids.1 = spur.clip_hinzufuegen("Loop", 16.0, 8.0, ClipInhalt::Audio(AudioClip::neu(s.clone()))).id.clone();

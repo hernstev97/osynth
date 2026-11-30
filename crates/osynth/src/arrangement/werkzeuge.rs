@@ -662,7 +662,7 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
                     }
                 }
                 noten.sort_by(|x, y| x.start.total_cmp(&y.start).then(x.tonhoehe.cmp(&y.tonhoehe)));
-                Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten }), schleife: None }
+                Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten, ..Default::default() }), schleife: None }
             }
             ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, p.tempo) {
                 Some(mut c) => {
@@ -868,12 +868,12 @@ mod tests {
         let mut p = Projekt::neu("T", 120.0);
         let s = p.spur_hinzufuegen("M", SpurArt::Midi);
         let n = |t: u8, start: f64, laenge: f64| Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 };
-        let a = s.clip_hinzufuegen("A", 0.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 2.0)] })).id.clone();
+        let a = s.clip_hinzufuegen("A", 0.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 2.0)], ..Default::default() })).id.clone();
         // Loop über 4 Schläge, ein Durchgang 1 Schlag
-        let c = s.clip_hinzufuegen("B", 4.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![n(64, 0.25, 0.25)] }));
+        let c = s.clip_hinzufuegen("B", 4.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![n(64, 0.25, 0.25)], ..Default::default() }));
         c.schleife = Some(Schleife { laenge: 1.0, versatz: 0.0 });
         let bid = c.id.clone();
-        let stumm = s.clip_hinzufuegen("C", 2.0, 1.0, ClipInhalt::Midi(MidiClip { noten: vec![n(70, 0.0, 0.5)] }));
+        let stumm = s.clip_hinzufuegen("C", 2.0, 1.0, ClipInhalt::Midi(MidiClip { noten: vec![n(70, 0.0, 0.5)], ..Default::default() }));
         stumm.stumm = true;
         let cid = stumm.id.clone();
         let g = kleben(&mut p, &[a, bid, cid]);

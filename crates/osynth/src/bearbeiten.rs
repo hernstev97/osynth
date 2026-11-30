@@ -514,7 +514,7 @@ mod tests {
             Note { tonhoehe: 43, start: 1.5, laenge: 1.0, anschlag: 90, kanal: 0 },
             Note { tonhoehe: 45, start: 3.0, laenge: 0.5, anschlag: 80, kanal: 0 },
         ];
-        let m = s.clip_hinzufuegen("A", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten })).id.clone();
+        let m = s.clip_hinzufuegen("A", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
         let a = p.spur_hinzufuegen("Loop", SpurArt::Audio);
         let mut ac = AudioClip::neu(SampleVerweis { datei: "l.wav".into(), inhalt: Inhalt::von_bytes(b"l"), bytes: 1 });
         ac.quell_tempo = Some(60.0);

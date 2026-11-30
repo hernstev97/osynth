@@ -24,6 +24,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+mod midi_regler;
+pub use midi_regler::{PITCHBEND_MAX, PITCHBEND_MITTE, ReglerArt, ReglerPunkt, ReglerSpur};
+
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
 pub const FORMAT: u32 = 2;
@@ -595,6 +598,10 @@ fn ist_null(x: &f64) -> bool {
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct MidiClip {
     pub noten: Vec<Note>,
+    /// Regler neben den Noten (OSY-24): CC, Pitchbend, Kanal-Aftertouch, siehe `midi_regler`.
+    /// Ohne Regler wird nichts geschrieben.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regler: Vec<ReglerSpur>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -975,7 +982,7 @@ mod tests {
             "Hook",
             0.0,
             4.0,
-            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }] }),
+            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }], ..Default::default() }),
         );
         let j = p.als_json();
         let q = Projekt::aus_json(&j).unwrap();
