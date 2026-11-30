@@ -156,15 +156,14 @@ impl Kopf {
         let mut rx = rechts_ende - cpu_b;
         p.text(pos2(rx, cy), Align2::LEFT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
         // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1): erst das Wort „Ausgangsschutz“
-        // weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den Master-Pegel.
+        // weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den Master-Pegel
+        // schmal zeichnen (Stevens Entscheidung 30.11.: nie ganz weglassen).
         let frei = rx - (links_ende + gesamt + 24.0);
-        let schutz_b = 16.0 + 8.0 + malen::textbreite(&p, "Ausgangsschutz", theme::schrift(13.0)) + 8.0 + 70.0;
-        let mit_pegel = frei >= 16.0 + 140.0 + 16.0 + schutz_b - malen::textbreite(&p, "Ausgangsschutz", theme::schrift(13.0)) - 8.0;
-        let kompakt = frei < 16.0 + 140.0 + 16.0 + schutz_b;
-        if mit_pegel {
-            rx -= 16.0 + 140.0;
-            self.master_pegel(&p, pos2(rx, cy), d.status, ppp);
-        }
+        let wort_b = malen::textbreite(&p, "Ausgangsschutz", theme::schrift(13.0)) + 8.0;
+        let schutz_kompakt_b = 16.0 + 8.0 + 70.0;
+        let (kompakt, pegel_b) = kopf_rechts_aufteilung(frei, schutz_kompakt_b, wort_b);
+        rx -= 16.0 + pegel_b;
+        self.master_pegel(&p, pos2(rx, cy), d.status, ppp, pegel_b);
         rx -= 16.0;
         let rechts_anfang = self.schutz(ui, &p, rx, cy, d.status, d.engine_fehler, d.schutz_zaehler, d.aktionen, kompakt) - 12.0;
 
@@ -363,12 +362,12 @@ impl Kopf {
             });
     }
 
-    fn master_pegel(&self, p: &egui::Painter, links: Pos2, st: &Status, ppp: f32) {
+    fn master_pegel(&self, p: &egui::Painter, links: Pos2, st: &Status, ppp: f32, breite: f32) {
         // zwei 4-px-Balken, harte Farbgrenzen bezogen auf die ganze Breite (wie F)
         let spitze = st.pegel.iter().find(|(i, _)| i == "master").map(|(_, l)| l.spitze).unwrap_or([0.0; 2]);
         let y0 = links.y - 12.0;
         for (k, s) in spitze.iter().enumerate() {
-            let r = malen::px_rect(Rect::from_min_size(pos2(links.x, y0 + k as f32 * 7.0), vec2(140.0, 4.0)), ppp);
+            let r = malen::px_rect(Rect::from_min_size(pos2(links.x, y0 + k as f32 * 7.0), vec2(breite, 4.0)), ppp);
             p.rect_filled(r, CornerRadius::same(1), theme::WELL);
             let db = if *s > 0.0 { 20.0 * s.log10() } else { -100.0 };
             let anteil = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
@@ -376,15 +375,18 @@ impl Kopf {
             for (a, b, c) in teile {
                 if anteil > a {
                     let e = anteil.min(b);
-                    let fr = malen::px_rect(Rect::from_min_max(pos2(r.min.x + 140.0 * a, r.min.y), pos2(r.min.x + 140.0 * e, r.max.y)), ppp);
+                    let fr = malen::px_rect(Rect::from_min_max(pos2(r.min.x + breite * a, r.min.y), pos2(r.min.x + breite * e, r.max.y)), ppp);
                     p.rect_filled(fr, 0.0, c);
                 }
             }
         }
         let ly = links.y + 8.5;
-        p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(11.0), theme::T_3);
         let lufs = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
-        p.text(pos2(links.x + 140.0, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(11.0), theme::T_2);
+        // schmal: nur der LUFS-Wert, „Master“ entfällt
+        if breite >= PEGEL_BREIT {
+            p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(11.0), theme::T_3);
+        }
+        p.text(pos2(links.x + breite, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(11.0), theme::T_2);
     }
 
     /// Ausgangsschutz rechts oben. Liefert die linke Kante. Ausgelöst: rote Fläche mit Grund
@@ -659,5 +661,37 @@ mod tests {
         assert_eq!(position_lesen("5", t), Some(16.0));
         assert_eq!(tempo_text(128.0), "128");
         assert_eq!(tempo_text(127.5), "127,5");
+    }
+}
+
+/// Breite des Master-Pegels oben rechts wie in F, und schmal für enge Fenster.
+const PEGEL_BREIT: f32 = 140.0;
+const PEGEL_SCHMAL: f32 = 64.0;
+
+/// Aufteilung rechts in der Kopfzeile bei `frei` Punkten Platz: (Ausgangsschutz kompakt?,
+/// Breite des Master-Pegels). Reihenfolge beim Schrumpfen: erst das Wort „Ausgangsschutz“,
+/// dann wird der Pegel schmal. Der Pegel entfällt nie.
+fn kopf_rechts_aufteilung(frei: f32, schutz_kompakt_b: f32, wort_b: f32) -> (bool, f32) {
+    let voll = 16.0 + PEGEL_BREIT + 16.0 + schutz_kompakt_b + wort_b;
+    let ohne_wort = voll - wort_b;
+    if frei >= voll {
+        (false, PEGEL_BREIT)
+    } else if frei >= ohne_wort {
+        (true, PEGEL_BREIT)
+    } else {
+        (true, PEGEL_SCHMAL)
+    }
+}
+
+#[cfg(test)]
+mod tests_kopf_rechts {
+    use super::*;
+
+    #[test]
+    fn pegel_wird_schmal_statt_zu_verschwinden() {
+        assert_eq!(kopf_rechts_aufteilung(1000.0, 94.0, 100.0), (false, PEGEL_BREIT));
+        assert_eq!(kopf_rechts_aufteilung(300.0, 94.0, 100.0), (true, PEGEL_BREIT));
+        assert_eq!(kopf_rechts_aufteilung(100.0, 94.0, 100.0), (true, PEGEL_SCHMAL));
+        assert_eq!(kopf_rechts_aufteilung(-50.0, 94.0, 100.0), (true, PEGEL_SCHMAL));
     }
 }
