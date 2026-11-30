@@ -151,11 +151,29 @@ pub struct Fills {
     pub phrase: Phrase,
 }
 
+impl Fills {
+    /// Ein einziger Drehregler „Fills“ 0…1 (wie im Entwurf der Oberfläche): mehr
+    /// heißt öfter und zugleich größer. Die Phrasenlänge bleibt.
+    pub fn mit_regler(self, wert: f32) -> Fills {
+        let wert = if wert.is_finite() { wert.clamp(0.0, 1.0) } else { 0.0 };
+        Fills {
+            haeufigkeit: wert,
+            groesse: 0.15 + 0.7 * wert,
+            phrase: self.phrase,
+        }
+    }
+
+    /// Stellung des Drehreglers „Fills“, die zu diesen Werten gehört.
+    pub fn regler(&self) -> f32 {
+        self.haeufigkeit
+    }
+}
+
 impl Default for Fills {
     fn default() -> Self {
         Fills {
             haeufigkeit: 0.5,
-            groesse: 0.4,
+            groesse: 0.5,
             phrase: Phrase::Vier,
         }
     }

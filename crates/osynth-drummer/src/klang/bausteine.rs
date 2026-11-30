@@ -245,3 +245,86 @@ fn blenden(x: &mut [f64], ein: usize, aus: usize) {
         x[n - 1 - i] *= w;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::messung;
+
+    /// Ein Rohsignal mit allem, was der Abschluss beseitigen soll: Gleichanteil
+    /// über die ganze Länge, ausklingendes Rumpeln bei 4 Hz, harter Einsatz,
+    /// langes leeres Ende.
+    fn schmutzig() -> Vec<f64> {
+        (0..samples(1.5))
+            .map(|i| {
+                let t = i as f64 / SR;
+                let ton = (TAU * 1000.0 * t).cos() * abklingen(t, 0.05);
+                ton + 0.3 + 0.05 * (TAU * 4.0 * t).sin() * abklingen(t, 0.3)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn abschluss_entfernt_gleichanteil_und_rumpeln() {
+        let x = abschluss(schmutzig(), -6.0);
+        assert!(messung::gleichanteil(&x).abs() < 1e-6);
+        let unten = messung::band_anteil(&x, 48_000, 0.0, 15.0);
+        assert!(unten < 0.01, "{:.1} % unter 15 Hz", unten * 100.0);
+        let ton = messung::band_anteil(&x, 48_000, 900.0, 1100.0);
+        assert!(ton > 0.95, "nur {:.1} % beim Ton", ton * 100.0);
+    }
+
+    #[test]
+    fn abschluss_blendet_normiert_und_kuerzt() {
+        let x = abschluss(schmutzig(), -6.0);
+        assert_eq!(x[0], 0.0);
+        assert_eq!(*x.last().unwrap(), 0.0);
+        assert!((messung::spitze_dbfs(&x) + 6.0).abs() < 0.01);
+        // Der Ton ist nach 0,05 · ln(4000) ≈ 0,41 s unter −72 dB; der Rest fällt weg.
+        // Ohne den Hochpass hielte der Gleichanteil den Klang auf voller Länge.
+        let dauer = x.len() as f64 / SR;
+        assert!((0.3..0.8).contains(&dauer), "Dauer {dauer:.2} s");
+    }
+
+    #[test]
+    fn abschluss_von_stille_bleibt_stille() {
+        let x = abschluss(vec![0.0; 1000], -3.0);
+        assert!(x.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn rauschen_ist_fest_und_gleichmaessig() {
+        let a = Rauschen::puffer(5, 20_000);
+        assert_eq!(a, Rauschen::puffer(5, 20_000));
+        assert_ne!(a, Rauschen::puffer(6, 20_000));
+        assert!(a.iter().all(|s| (-1.0..1.0).contains(s)));
+        let mittel = a.iter().sum::<f64>() / a.len() as f64;
+        let streuung = (a.iter().map(|s| s * s).sum::<f64>() / a.len() as f64).sqrt();
+        assert!(mittel.abs() < 0.02, "Mittel {mittel}");
+        // Gleichverteilt in ±1: Effektivwert 1/√3.
+        assert!((streuung - 0.577).abs() < 0.02, "Effektivwert {streuung}");
+    }
+
+    #[test]
+    fn filter_lassen_durch_und_sperren() {
+        let ton = |f: f64| -> Vec<f64> {
+            (0..9600).map(|i| (TAU * f * i as f64 / SR).sin()).collect()
+        };
+        let pegel = |x: &[f64]| spitze(&x[4800..]);
+        let mut tief = ton(100.0);
+        hochpass(&mut tief, 2000.0);
+        assert!(pegel(&tief) < 0.01);
+        let mut hoch = ton(8000.0);
+        hochpass(&mut hoch, 2000.0);
+        assert!(pegel(&hoch) > 0.95);
+        let mut hoch = ton(8000.0);
+        tiefpass(&mut hoch, 500.0);
+        assert!(pegel(&hoch) < 0.01);
+        let mut mitte = ton(1000.0);
+        bandpass(&mut mitte, 1000.0, 2.0);
+        assert!((pegel(&mitte) - 1.0).abs() < 0.03, "Bandpass in der Mitte {}", pegel(&mitte));
+        let mut daneben = ton(8000.0);
+        bandpass(&mut daneben, 1000.0, 2.0);
+        assert!(pegel(&daneben) < 0.1);
+    }
+}

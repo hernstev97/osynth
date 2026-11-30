@@ -899,6 +899,39 @@ fn fill_haeufigkeit_holt_zuerst_die_grossen_abschnitte() {
 }
 
 #[test]
+fn ein_drehregler_fuer_fills() {
+    use osynth_drummer::Fills;
+    let vorgabe = Fills::default();
+    // Die Vorgabe ist die Mitte des Reglers.
+    assert_eq!(vorgabe.mit_regler(0.5), vorgabe);
+    assert_eq!(vorgabe.regler(), 0.5);
+    let aus = vorgabe.mit_regler(0.0);
+    assert_eq!(aus.haeufigkeit, 0.0);
+    let mut vorher = aus;
+    for schritt in 1..=20 {
+        let f = vorgabe.mit_regler(schritt as f32 / 20.0);
+        assert!(f.haeufigkeit > vorher.haeufigkeit && f.groesse > vorher.groesse);
+        assert!((0.0..=1.0).contains(&f.groesse));
+        assert_eq!(f.regler(), schritt as f32 / 20.0);
+        vorher = f;
+    }
+    let acht = Fills { phrase: Phrase::Acht, ..vorgabe };
+    assert_eq!(acht.mit_regler(0.9).phrase, Phrase::Acht);
+    assert_eq!(vorgabe.mit_regler(f32::NAN).haeufigkeit, 0.0);
+
+    // Regler auf 0: kein Fill. Regler voll: Fill an jedem Phrasenende.
+    for stil in Stil::ALLE {
+        let mut e = DrummerEinstellungen::fuer_stil(stil);
+        e.fills = e.fills.mit_regler(0.0);
+        let ohne = muster(&e, 8);
+        e.fills = e.fills.mit_regler(1.0);
+        let mit = muster(&e, 8);
+        let takte: Vec<usize> = geaenderte_takte(&ohne, &mit).into_iter().collect();
+        assert_eq!(takte, [3, 7], "{}", stil.name());
+    }
+}
+
+#[test]
 fn fill_spielt_auf_snare_toms_oder_clap_und_fuehrt_zum_taktende() {
     for e in grundlagen() {
         let mut e = e.clone();
