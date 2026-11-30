@@ -289,3 +289,80 @@ fn tempowechsel_ohne_loch() {
         ps.warten(std::time::Duration::from_secs(30)).unwrap();
     }
 }
+
+/// OSY-11: Loop eines Audioclips. Der Durchgang wiederholt nur den Inhalt des Clips (ab dem
+/// Versatz im Sample), sample-genau auf dem Schlagraster, auch wenn die Grenze mitten im
+/// Block liegt.
+#[test]
+fn audio_loop_wiederholt_den_durchgang() {
+    let roh = rampe();
+    for block in [128, 77, 4096] {
+        // Durchgang 0,125 Schläge = 3000 Samples, Clip 0,5 Schläge = 4 Durchgänge
+        let [l, _] = spielen(
+            |c, a| {
+                a.versatz_s = 0.01; // 480 Samples ins Sample hinein
+                c.laenge = 0.5;
+                c.schleife = Some(Schleife { laenge: 0.125, versatz: 0.0 });
+            },
+            120.0,
+            40000,
+            block,
+        );
+        for t in [0usize, 1, 2999, 3000, 3001, 5999, 6000, 9000, 11999] {
+            assert_eq!(l[24000 + t], roh[0][480 + t % 3000], "Block {block}, t {t}");
+        }
+        assert_eq!(l[36000], 0.0, "Clip endet nach 0,5 Schlägen");
+    }
+    // Clip beginnt mitten im Durchgang (z. B. nach Teilen): Inhalt bleibt auf dem Raster
+    let [l, _] = spielen(
+        |c, _| {
+            c.laenge = 0.5;
+            c.schleife = Some(Schleife { laenge: 0.125, versatz: 0.0625 }); // 1500 Samples
+        },
+        120.0,
+        40000,
+        100,
+    );
+    assert_eq!(l[24000], roh[0][1500]);
+    assert_eq!(l[24000 + 1499], roh[0][2999]);
+    assert_eq!(l[24000 + 1500], roh[0][0], "neuer Durchgang");
+    assert_eq!(l[24000 + 4500], roh[0][0]);
+    // Durchgang länger als das Sample: Rest still, der nächste Durchgang spielt wieder
+    let [l, _] = spielen(
+        |c, _| {
+            c.laenge = 1.0;
+            c.schleife = Some(Schleife { laenge: 0.5, versatz: 0.0 }); // 12000 Samples, Sample 10000
+        },
+        120.0,
+        50000,
+        128,
+    );
+    assert_eq!(l[24000 + 9999], roh[0][9999]);
+    assert!(l[24000 + 10000..24000 + 12000].iter().all(|&x| x == 0.0));
+    assert_eq!(l[24000 + 12000], roh[0][0]);
+    assert_eq!(l[24000 + 12000 + 9999], roh[0][9999]);
+}
+
+/// Blenden gelten für den ganzen Clip mit allen Durchgängen (Anfang des ersten, Ende des letzten).
+#[test]
+fn audio_loop_mit_blenden_und_pegel() {
+    let roh = rampe();
+    let [l, _] = spielen(
+        |c, a| {
+            c.laenge = 1.0;
+            c.schleife = Some(Schleife { laenge: 0.25, versatz: 0.0 }); // 6000 Samples
+            a.einblenden = 0.125;
+            a.ausblenden = 0.125;
+            a.pegel_db = -6.0;
+        },
+        120.0,
+        50000,
+        256,
+    );
+    let g = db(-6.0);
+    assert_eq!(l[24000], 0.0);
+    assert!((l[24000 + 1500] - roh[0][1500] * g * 0.5).abs() < 1e-6, "Mitte der Einblende");
+    assert!((l[24000 + 6000 + 100] - roh[0][100] * g).abs() < 1e-6, "zweiter Durchgang ohne Blende");
+    assert!((l[24000 + 12000 + 100] - roh[0][100] * g).abs() < 1e-6, "dritter Durchgang ohne Blende");
+    assert!(l[47999].abs() < 1e-5, "Ende ausgeblendet");
+}
