@@ -10,6 +10,8 @@ use crate::graph::{self, BauUmgebung, Layout, MASTER_ID, Stummschaltung, send_sc
 use crate::kern::{Kern, KernOptionen};
 use crate::messung::Lautheit;
 use crate::samples::{RenderSchluessel, Samples};
+use crate::tempoclips::{Bezug, Tempolauf};
+use crate::zeit::Zeitachse;
 use crate::{Befehl, Ereignis, PluginZustand, SampleQuelle, Schutz, Status};
 use osynth_modell::{Ausgang, ClipInhalt, Eingang, Inhalt, Note, Plugin, PluginFormat, Projekt, SpurArt};
 use osynth_plugin_host::{Host, HostEreignis, InstanzZustand, PluginPlatz};
@@ -225,6 +227,10 @@ pub(crate) struct Steuerung {
     samples: Samples,
     spur_clips: HashMap<String, Vec<osynth_modell::Clip>>,
     tw: Option<TransportWerte>,
+    /// Tempo-Karte (mit Varispeed), nach der Clip-Listen und der Kern gerade rechnen
+    bezug: Option<Bezug>,
+    /// Varispeed (OSY-22), soweit es Karte und Clips betrifft
+    lauf: Tempolauf,
     ereignisse: Vec<Ereignis>,
     schutz: Schutz,
     entfernen: Vec<(String, u64)>,
@@ -312,6 +318,8 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         samples: Samples::neu(sr),
         spur_clips: HashMap::new(),
         tw: None,
+        bezug: None,
+        lauf: Tempolauf::Normal,
         ereignisse: Vec::new(),
         schutz: Schutz::Bereit,
         entfernen: Vec::new(),
@@ -413,15 +421,24 @@ impl Steuerung {
             self.neu_bauen = true;
         }
         let tw = TransportWerte::aus(p);
-        let tempo_neu = self.tw.map(|t| t.tempo) != Some(tw.tempo);
+        let bezug = Bezug::aus(p, self.lauf);
+        let karte_neu = self.bezug.as_ref() != Some(&bezug);
+        let lauf_neu = self.bezug.as_ref().map(|b| b.lauf) != Some(bezug.lauf);
+        if karte_neu {
+            self.bezug = Some(bezug);
+        }
         self.werte_setzen(p);
         if !self.neu_bauen {
             for s in &p.spuren {
                 let hat_audio = s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
-                if self.spur_clips.get(&s.id) != Some(&s.clips) || (tempo_neu && hat_audio) {
-                    self.clips_senden(s, tw.tempo);
+                if self.spur_clips.get(&s.id) != Some(&s.clips) || (karte_neu && hat_audio) || lauf_neu {
+                    self.clips_senden(s);
                 }
             }
+        }
+        if karte_neu && let Some(b) = &self.bezug {
+            let achse = Zeitachse::aus_karte(self.sr as f64, b.karte.clone());
+            self.senden(ZuKern::Zeit(Box::new(achse)));
         }
         if self.tw != Some(tw) {
             self.tw = Some(tw);
@@ -434,26 +451,39 @@ impl Steuerung {
         self.samples_aufraeumen();
     }
 
-    fn clips_senden(&mut self, s: &osynth_modell::Spur, tempo: f64) {
+    fn clips_senden(&mut self, s: &osynth_modell::Spur) {
         let Some(&kanal) = self.layout.index.get(&s.id) else { return };
-        let samples = &mut self.samples;
-        let sr = self.sr;
-        let liste = ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
+        let Some(bezug) = self.bezug.clone() else { return };
+        let liste = self.clip_liste(s, &bezug);
         self.spur_clips.insert(s.id.clone(), s.clips.clone());
         let generation = self.generation;
         self.senden(ZuKern::Clips { generation, kanal, liste: Box::new(liste) });
     }
 
+    /// Clip-Liste einer Spur entlang der Tempo-Karte; stößt fehlende Fassungen an.
+    fn clip_liste(&mut self, s: &osynth_modell::Spur, bezug: &Bezug) -> ClipListe {
+        let sr = self.sr;
+        let dauern: HashMap<osynth_modell::Inhalt, f64> = s
+            .clips
+            .iter()
+            .filter_map(|c| match &c.inhalt {
+                ClipInhalt::Audio(a) => self.samples.dauer(&a.sample.inhalt).map(|d| (a.sample.inhalt.clone(), d)),
+                _ => None,
+            })
+            .collect();
+        let samples = &mut self.samples;
+        ClipListe::aus_spur_bezug(s, bezug, sr, &mut |_, k| samples.holen(k), &|i| dauern.get(i).copied())
+    }
+
     fn samples_aufraeumen(&mut self) {
-        let Some(p) = &self.letztes else { return };
-        let tempo = TransportWerte::aus(p).tempo;
+        let (Some(p), Some(bezug)) = (&self.letztes, &self.bezug) else { return };
         let gebraucht: HashSet<RenderSchluessel> = p
             .spuren
             .iter()
-            .flat_map(|s| s.clips.iter())
-            .filter_map(|c| match &c.inhalt {
-                ClipInhalt::Audio(a) => Some(RenderSchluessel::neu(a, tempo, self.sr)),
-                _ => None,
+            .flat_map(|s| s.clips.iter().map(move |c| (s, c)))
+            .flat_map(|(s, c)| match &c.inhalt {
+                ClipInhalt::Audio(a) => crate::tempoclips::schluessel(s, c, a, bezug, self.sr, self.samples.dauer(&a.sample.inhalt)),
+                _ => Vec::new(),
             })
             .collect();
         self.samples.aufraeumen(&gebraucht);
@@ -618,16 +648,16 @@ impl Steuerung {
     fn bauen(&mut self) {
         let Some(p) = self.letztes.take() else { return };
         self.generation += 1;
-        let tempo = TransportWerte::aus(&p).tempo;
+        let bezug = self.bezug.clone().unwrap_or_else(|| Bezug::aus(&p, self.lauf));
+        // Fassungen vorab holen (die Umgebung unten leiht `self` schon aus)
+        let mut listen: HashMap<String, ClipListe> = p.spuren.iter().map(|s| (s.id.clone(), self.clip_liste(s, &bezug))).collect();
         let plugins = &self.plugins;
         let plaetze = |id: &str| plugins.get(id).and_then(|e| e.platz.clone());
         let vorgabe = &self.latenz_vorgabe;
         let latenz_von = |id: &str| plugin_latenz(plugins, vorgabe, id);
         let neben_von = |id: &str| plugins.get(id).and_then(|e| e.platz.as_ref()).is_some_and(|p| !p.neben_eingaenge().is_empty());
         let latenz_gebaut: HashMap<String, usize> = plugins.keys().map(|id| (id.clone(), latenz_von(id))).collect();
-        let samples = &mut self.samples;
-        let sr = self.sr;
-        let mut clips = |s: &osynth_modell::Spur| ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
+        let mut clips = |s: &osynth_modell::Spur| listen.remove(&s.id).unwrap_or_default();
         let alt = self.layout.clone();
         let mut u = BauUmgebung {
             generation: self.generation,
@@ -687,8 +717,9 @@ impl Steuerung {
             }
             Befehl::PluginNeuStarten { plugin_id } => self.plugin_neu_starten(&plugin_id),
             Befehl::SampleVorhoeren { pfad, quell_tempo } => {
-                // im Projekttempo: Länge = Quelltempo / Projekttempo
-                let tempo = self.tw.map(|t| t.tempo).unwrap_or(120.0);
+                // im Projekttempo: Länge = Quelltempo / Tempo an der Abspielposition
+                let hier = self.anzeige.position.lesen();
+                let tempo = self.bezug.as_ref().map(|b| b.karte.tempo_bei(hier)).unwrap_or(120.0);
                 let zf = quell_tempo.filter(|q| q.is_finite() && *q > 0.0 && tempo > 0.0).map(|q| q / tempo).unwrap_or(1.0);
                 self.vorhoerer.starten(&pfad, zf);
             }
@@ -983,7 +1014,9 @@ impl Steuerung {
                     if let Some(w) = &self.schreiber {
                         // Ausgleich der Latenz könnte den Anfang vor Schlag 0 legen: dort abschneiden
                         let (schlag, ueberspringen) = if schlag < 0.0 {
-                            let spb = self.sr as f64 * 60.0 / self.tw.map(|t| t.tempo).unwrap_or(120.0);
+                            // vor Schlag 0 gilt das Tempo des Songanfangs
+                            let tempo = self.bezug.as_ref().map(|b| b.karte.tempo_anfang()).unwrap_or(120.0);
+                            let spb = self.sr as f64 * 60.0 / tempo;
                             (0.0, (-schlag * spb).round() as u64)
                         } else {
                             (schlag, 0)
@@ -1049,16 +1082,17 @@ impl Steuerung {
                     }
             }
             if let Some(p) = self.letztes.take() {
-                let tempo = TransportWerte::aus(&p).tempo;
-                let schl: HashSet<&RenderSchluessel> = fertig.iter().map(|(k, _)| k).collect();
+                // jede Spur, die eines der fertigen Samples spielt (auch als Ersatzfassung oder
+                // weil jetzt seine Länge bekannt ist)
+                let inhalte: HashSet<&osynth_modell::Inhalt> = fertig.iter().map(|(k, _)| &k.inhalt).collect();
                 if !self.neu_bauen {
                     for s in &p.spuren {
                         let betroffen = s.clips.iter().any(|c| match &c.inhalt {
-                            ClipInhalt::Audio(a) => schl.contains(&RenderSchluessel::neu(a, tempo, self.sr)),
+                            ClipInhalt::Audio(a) => inhalte.contains(&a.sample.inhalt),
                             _ => false,
                         });
                         if betroffen {
-                            self.clips_senden(s, tempo);
+                            self.clips_senden(s);
                         }
                     }
                 }

@@ -53,7 +53,7 @@ pub(crate) struct Kern {
     aus: Producer<VonKern>,
     pub(crate) anzeige: Arc<Anzeige>,
     tw: TransportWerte,
-    zeit: Zeitachse,
+    zeit: Box<Zeitachse>,
     pos: i64,
     spielt: bool,
     // Aufnahme
@@ -164,7 +164,7 @@ impl Kern {
             ein,
             aus,
             anzeige,
-            zeit: Zeitachse::neu(srf, tw.tempo),
+            zeit: Box::new(Zeitachse::neu(srf, tw.tempo)),
             tw,
             pos: 0,
             spielt: false,
@@ -343,11 +343,12 @@ impl Kern {
                     }
                     _ => melden(&mut self.aus, VonKern::Muell(Muell::Clips(liste))),
                 },
-                ZuKern::Transport(tw) => {
-                    if tw.tempo != self.tw.tempo {
-                        self.zeit.tempo_setzen(self.sr, tw.tempo, self.pos);
-                    }
-                    self.tw = tw;
+                ZuKern::Transport(tw) => self.tw = tw,
+                ZuKern::Zeit(mut neu) => {
+                    // neue Tempo-Karte: die Position bleibt am selben Schlag
+                    neu.anschliessen(&self.zeit, self.pos);
+                    let alt = std::mem::replace(&mut self.zeit, neu);
+                    melden(&mut self.aus, VonKern::Muell(Muell::Zeit(alt)));
                 }
                 ZuKern::Befehl(b) => self.befehl(b),
                 ZuKern::AufnahmeLatenz { audio, midi } => self.aufnahme_versatz = (audio, midi),
@@ -429,7 +430,9 @@ impl Kern {
                     self.aufnahme_ab = self.pos;
                     let takte = self.tw.einzaehler_takte as f64;
                     if takte > 0.0 {
-                        let b = self.zeit.schlag(self.pos) - takte * self.tw.schlaege_pro_takt();
+                        // Einzähler in der Taktart, die an der Aufnahmestelle gilt
+                        let hier = self.zeit.schlag(self.pos);
+                        let b = hier - takte * self.zeit.takt_bei(hier).laenge();
                         self.pos = self.zeit.sample(b);
                         self.einzaehlen_bis = Some(self.aufnahme_ab);
                     }
@@ -471,17 +474,24 @@ impl Kern {
 
     fn transport_info(&self) -> Transport {
         let b = self.zeit.schlag(self.pos);
-        let spt = self.tw.schlaege_pro_takt();
+        // Tempo und Taktart an der Abspielposition (OSY-23); ohne Wechsel wie bisher
+        let (tempo, zaehler, nenner, taktanfang) = if self.zeit.fest() {
+            let spt = self.tw.schlaege_pro_takt();
+            (self.tw.tempo, self.tw.zaehler, self.tw.nenner, (b / spt).floor() * spt)
+        } else {
+            let t = self.zeit.takt_bei(b);
+            (self.zeit.tempo_bei(b), t.taktart.zaehler, t.taktart.nenner, t.anfang)
+        };
         Transport {
             playing: self.spielt as u32,
             recording: self.aufnahme_laeuft as u32,
             looping: self.tw.loop_an as u32,
-            ts_num: self.tw.zaehler as u32,
-            ts_den: self.tw.nenner as u32,
+            ts_num: zaehler as u32,
+            ts_den: nenner as u32,
             _pad: 0,
-            tempo: self.tw.tempo,
+            tempo,
             song_pos_beats: b,
-            bar_start_beats: (b / spt).floor() * spt,
+            bar_start_beats: taktanfang,
             loop_start_beats: self.tw.loop_start,
             loop_end_beats: self.tw.loop_ende,
             song_pos_samples: self.pos,
@@ -558,8 +568,7 @@ impl Kern {
         }
         let einzaehlen = self.einzaehlen_bis.map(|e| s0 < e).unwrap_or(false);
         if self.opt.klick && (self.tw.klick_an || einzaehlen) {
-            let zz = 4.0 / self.tw.nenner as f64;
-            self.metronom.stueck(&self.zeit, s0, len, off, zz, self.tw.schlaege_pro_takt());
+            self.metronom.stueck_karte(&self.zeit, s0, len, off);
         }
         if self.aufnahme_an {
             let a = s0.max(self.aufnahme_ab);

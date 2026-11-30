@@ -17,6 +17,26 @@ pub(crate) struct Gerendert {
     pub mono: bool,
     /// Zeitfaktor, mit dem gerendert wurde (für den Versatz)
     pub zeitfaktor: f64,
+    /// Entlang der Tempo-Karte gerendert (OSY-23): Lage des Inhalts über die Karte statt über
+    /// den Zeitfaktor
+    pub warp: Option<crate::tempoclips::Warp>,
+    /// Danach wie ein Band schneller oder langsamer gemacht (OSY-22, Varispeed und MIDI):
+    /// Geschwindigkeit, mit der die Frames zusammenrücken
+    pub band: Option<f64>,
+}
+
+impl Gerendert {
+    /// Frame, an dem die Stelle `inhalt_s` des Clipinhalts (Sekunden wie `versatz_s`) liegt.
+    pub fn frame_bei(&self, inhalt_s: f64, abtastrate: u32) -> f64 {
+        let f = match &self.warp {
+            None => inhalt_s * self.zeitfaktor * abtastrate as f64,
+            Some(w) => w.sekunden(inhalt_s) * abtastrate as f64,
+        };
+        match self.band {
+            Some(v) => f / v,
+            None => f,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -39,6 +59,10 @@ pub(crate) struct RtAudioClip {
     pub schleife: f64,
     /// Schlag, an dem der erste Durchgang beginnt (`start − versatz`, kann vor `start` liegen)
     pub schleife_anker: f64,
+    /// Anfang und Ende des ganzen Clips in Schlägen: Darauf beziehen sich die Blenden. Gleich
+    /// `start`/`ende`, außer der Clip ist für die Tempo-Karte in Stücke geteilt (OSY-23).
+    pub kopf: f64,
+    pub fuss: f64,
 }
 
 /// Wie weit ein Audioclip über seine Grenzen hinaus klingt (Schläge vorne, hinten): Überblendung
@@ -46,16 +70,8 @@ pub(crate) struct RtAudioClip {
 /// derselben Spur direkt angrenzt (sonst 0, z. B. nachdem einer verschoben wurde). Vorne höchstens
 /// so weit, wie das Sample vor dem Versatz Ton hat (mit Loop: beliebig, der Durchgang davor
 /// klingt), hinten höchstens bis zum Ende der gerenderten Daten.
-fn ueberblendung(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip, versatz: usize, spb: f64, daten: Option<&Gerendert>) -> (f64, f64) {
-    const NAH: f64 = 1e-6;
-    let grenzt = |schlag: f64, ende: bool| {
-        spur.clips.iter().any(|d| {
-            d.id != c.id && !d.stumm && matches!(d.inhalt, ClipInhalt::Audio(_)) && ((if ende { d.position } else { d.position + d.laenge }) - schlag).abs() < NAH
-        })
-    };
-    let ende = c.position + c.laenge;
-    let mut vor = if a.ueber_anfang > 0.0 && a.ueber_anfang.is_finite() && grenzt(c.position, false) { a.ueber_anfang } else { 0.0 };
-    let mut nach = if a.ueber_ende > 0.0 && a.ueber_ende.is_finite() && grenzt(ende, true) { a.ueber_ende } else { 0.0 };
+pub(crate) fn ueberblendung(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip, versatz: usize, spb: f64, daten: Option<&Gerendert>) -> (f64, f64) {
+    let (mut vor, mut nach) = ueber_wunsch(spur, c, a);
     if c.schleife.is_none() && spb > 0.0 {
         vor = vor.min(versatz as f64 / spb);
         vor = vor.min(c.position.max(0.0));
@@ -67,6 +83,21 @@ fn ueberblendung(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioC
         }
     }
     (vor.max(0.0), nach.max(0.0))
+}
+
+/// Gewünschte Überblendung (Schläge vorne, hinten) ohne die Grenzen des Samples: nur wo ein
+/// anderer, nicht stummer Audioclip derselben Spur direkt angrenzt.
+pub(crate) fn ueber_wunsch(spur: &Spur, c: &osynth_modell::Clip, a: &osynth_modell::AudioClip) -> (f64, f64) {
+    const NAH: f64 = 1e-6;
+    let grenzt = |schlag: f64, ende: bool| {
+        spur.clips.iter().any(|d| {
+            d.id != c.id && !d.stumm && matches!(d.inhalt, ClipInhalt::Audio(_)) && ((if ende { d.position } else { d.position + d.laenge }) - schlag).abs() < NAH
+        })
+    };
+    let ende = c.position + c.laenge;
+    let vor = if a.ueber_anfang > 0.0 && a.ueber_anfang.is_finite() && grenzt(c.position, false) { a.ueber_anfang } else { 0.0 };
+    let nach = if a.ueber_ende > 0.0 && a.ueber_ende.is_finite() && grenzt(ende, true) { a.ueber_ende } else { 0.0 };
+    (vor, nach)
 }
 
 /// Standard-Blende an Clipkanten (Stevens Entscheidung: 2 ms)
@@ -90,48 +121,36 @@ pub(crate) struct ClipListe {
 }
 
 impl ClipListe {
-    /// Clips einer Spur übersetzen. `holen` liefert das gerenderte Sample eines Audioclips
-    /// (oder `None`, solange es noch rendert).
+    /// Clips einer Spur bei festem Tempo übersetzen. `holen` liefert das gerenderte Sample
+    /// eines Audioclips (oder `None`, solange es noch rendert).
+    #[allow(dead_code)] // Tests; die Steuerung nimmt `aus_spur_bezug`
     pub fn aus_spur(
         spur: &Spur,
         tempo: f64,
         abtastrate: u32,
         holen: &mut dyn FnMut(&osynth_modell::AudioClip) -> Option<Arc<Gerendert>>,
     ) -> ClipListe {
+        let bezug = crate::tempoclips::Bezug::fest(tempo);
+        ClipListe::aus_spur_bezug(spur, &bezug, abtastrate, &mut |a, _| holen(a), &|_| None)
+    }
+
+    /// Clips einer Spur entlang der Tempo-Karte übersetzen (OSY-23). `holen` liefert das
+    /// gerenderte Sample zu einem Render-Schlüssel, `dauer` die Länge eines Samples in Sekunden,
+    /// sobald sie bekannt ist.
+    pub fn aus_spur_bezug(
+        spur: &Spur,
+        bezug: &crate::tempoclips::Bezug,
+        abtastrate: u32,
+        holen: &mut crate::tempoclips::Holen,
+        dauer: &dyn Fn(&osynth_modell::Inhalt) -> Option<f64>,
+    ) -> ClipListe {
         let mut liste = ClipListe::default();
         for c in &spur.clips {
             if c.stumm || !(c.laenge > 0.0) || !c.position.is_finite() {
                 continue;
             }
-            let ende = c.position + c.laenge;
-            let schleife = c.loop_werte();
             match &c.inhalt {
-                ClipInhalt::Audio(a) => {
-                    let daten = holen(a);
-                    // Versatz passend zur Fassung, die wirklich spielt (bei Tempowechsel vorerst die alte)
-                    let zf = daten.as_ref().map(|d| d.zeitfaktor).unwrap_or_else(|| a.zeitfaktor(tempo));
-                    let mut versatz = (a.versatz_s.max(0.0) * zf * abtastrate as f64).round() as usize;
-                    // Überblendung (OSY-54): über die Clipgrenze hinaus lesen, nur an einem direkt
-                    // angrenzenden Audioclip; vorne nur so weit, wie das Sample Ton hat
-                    let spb = 60.0 / tempo.max(1.0) * abtastrate as f64;
-                    let (vor, nach) = ueberblendung(spur, c, a, versatz, spb, daten.as_deref());
-                    if c.schleife.is_none() {
-                        versatz -= (vor * spb).round() as usize;
-                    }
-                    liste.audio.push(RtAudioClip {
-                        start: c.position - vor,
-                        ende: ende + nach,
-                        daten,
-                        versatz,
-                        wiederholen: a.wiederholen,
-                        pegel: osynth_modell::db_zu_faktor(a.pegel_db) as f32,
-                        ein: a.einblenden.max(0.0) + vor,
-                        aus: a.ausblenden.max(0.0) + nach,
-                        kante: if a.ohne_kantenblende { 0.0 } else { KANTENBLENDE_S * abtastrate as f64 },
-                        schleife: schleife.map(|s| s.laenge).unwrap_or(0.0),
-                        schleife_anker: c.position - schleife.map(|s| s.versatz).unwrap_or(0.0),
-                    });
-                }
+                ClipInhalt::Audio(a) => crate::tempoclips::audio(spur, c, a, bezug, abtastrate, holen, dauer, &mut liste.audio),
                 ClipInhalt::Midi(m) => {
                     // Loop: die Noten jedes Durchgangs werden hier (nicht im Audio-Thread) zu
                     // eigenen Noten. Jede endet spätestens am Ende ihres Durchgangs, so bleibt
@@ -148,7 +167,7 @@ impl ClipListe {
                             liste.noten.push(RtNote {
                                 start: c.position + a,
                                 ende: c.position + e,
-                                tonhoehe: n.tonhoehe,
+                                tonhoehe: bezug.tonhoehe(n.tonhoehe),
                                 anschlag: n.anschlag.clamp(1, 127),
                                 kanal: n.kanal & 0x0F,
                             });
@@ -178,8 +197,11 @@ impl ClipListe {
             if a >= b {
                 continue;
             }
-            let ein = (c.ein * zeit.spb).max(0.0);
-            let aus = (c.aus * zeit.spb).max(0.0);
+            let ein = zeit.dauer(c.kopf, c.ein).max(0.0);
+            let aus = zeit.dauer(c.fuss - c.aus, c.aus).max(0.0);
+            // Blenden zählen ab Anfang und Ende des ganzen Clips (bei einem Stück: seine Grenzen)
+            let ks = if c.kopf == c.start { cs } else { zeit.sample(c.kopf) };
+            let fe = if c.fuss == c.ende { ce } else { zeit.sample(c.fuss) };
             // Durchgang, in dem `a` liegt: Anfang (Sample, bei dem der Inhalt bei `versatz`
             // steht) und Ende. Ohne Loop ist der ganze Clip ein Durchgang ab `cs`.
             let mut k = if c.schleife > 0.0 { ((zeit.schlag(a) - c.schleife_anker) / c.schleife).floor() } else { 0.0 };
@@ -199,7 +221,7 @@ impl ClipListe {
                     d_anfang = d_ende;
                     d_ende = grenze(k + 1.0);
                 }
-                let t = (s - cs) as usize;
+                let t = (s - ks) as usize;
                 let mut idx = c.versatz + (s - d_anfang) as usize;
                 if idx >= n_d {
                     if c.wiederholen {
@@ -218,7 +240,7 @@ impl ClipListe {
                 }
                 let aus_s = if aus > 0.0 { aus } else { c.kante };
                 if aus_s > 0.0 {
-                    let rest = (ce - 1 - s) as f64;
+                    let rest = (fe - 1 - s) as f64;
                     if rest < aus_s {
                         g *= (rest / aus_s) as f32;
                     }
@@ -259,7 +281,7 @@ impl MidiZustand {
     /// Noten im Stück `[s0, s0+len)` der Zeitachse; `off` = Lage des Stücks im Block.
     pub fn noten(&mut self, liste: &ClipListe, zeit: &Zeitachse, s0: i64, len: usize, off: usize) {
         let s1 = s0 + len as i64;
-        let rand = 2.0 / zeit.spb;
+        let rand = 2.0 / zeit.spb_bei(s0);
         let b0 = zeit.schlag(s0) - rand;
         let b1 = zeit.schlag(s1) + rand;
         let erste = liste.noten.partition_point(|n| n.start < b0);

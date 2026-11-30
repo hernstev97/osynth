@@ -110,11 +110,45 @@ pub fn rendern_flex_mit(
     flex: &FlexAbbildung,
     abbrechen: &dyn Fn() -> bool,
 ) -> Option<Stereo> {
+    let n_in = eingang[0].len().max(eingang[1].len());
+    let abb = FrameAbbildung::neu(flex, abtastrate, zeitfaktor, n_in);
+    rendern_abbildung_mit(verfahren, eingang, abtastrate, zeitfaktor, halbtoene, &abb, abbrechen)
+}
+
+/// Dehnen nach einer beliebigen [`FrameAbbildung`] (OSY-23: Audioclips, die der Tempo-Karte
+/// über einen Tempowechsel oder eine Rampe folgen, auch zusammen mit Flex). In einem Zug wie
+/// [`rendern_flex`]: Die Stelle `e` des Eingangs liegt im Ergebnis bei `abb.ausgang(e)`.
+/// Ergebnislänge = `abb.n_aus()`.
+pub fn rendern_abbildung(
+    eingang: &Stereo,
+    abtastrate: u32,
+    modus: StretchModus,
+    halbtoene: f64,
+    abb: &FrameAbbildung,
+    abbrechen: &dyn Fn() -> bool,
+) -> Option<Stereo> {
+    let halbtoene = if halbtoene.is_finite() { halbtoene } else { 0.0 };
+    let n_in = eingang[0].len().max(eingang[1].len());
+    // mittlerer Zeitfaktor: Bezug für die gemessene Restkorrektur von Rubber Band
+    let mittel = if n_in > 0 { (abb.n_aus() as f64 / n_in as f64).clamp(1.0 / 64.0, 64.0) } else { 1.0 };
+    rendern_abbildung_mit(verfahren(modus, halbtoene), eingang, abtastrate, mittel, halbtoene, abb, abbrechen)
+}
+
+/// Wie [`rendern_abbildung`], mit fest gewähltem Verfahren und dem Zeitfaktor, für den die
+/// Restkorrektur von Rubber Band gilt.
+pub fn rendern_abbildung_mit(
+    verfahren: Verfahren,
+    eingang: &Stereo,
+    abtastrate: u32,
+    zeitfaktor: f64,
+    halbtoene: f64,
+    abb: &FrameAbbildung,
+    abbrechen: &dyn Fn() -> bool,
+) -> Option<Stereo> {
     if abbrechen() {
         return None;
     }
     let n_in = eingang[0].len().max(eingang[1].len());
-    let abb = FrameAbbildung::neu(flex, abtastrate, zeitfaktor, n_in);
     let n_out = abb.n_aus();
     if n_in == 0 || n_out == 0 {
         return Some([vec![0.0; n_out], vec![0.0; n_out]]);
@@ -129,8 +163,8 @@ pub fn rendern_flex_mit(
     let mono = eingang[0] == eingang[1];
     let kanaele: Vec<Vec<f32>> = if mono { vec![links] } else { vec![links, sauber(&eingang[1])] };
     let mut aus = match verfahren {
-        Verfahren::Signalsmith => signalsmith(&kanaele, abtastrate, halbtoene, &abb, n_out, abbrechen)?,
-        Verfahren::RubberBand => rubberband(&kanaele, abtastrate, zeitfaktor, halbtoene, &abb, n_out, abbrechen)?,
+        Verfahren::Signalsmith => signalsmith(&kanaele, abtastrate, halbtoene, abb, n_out, abbrechen)?,
+        Verfahren::RubberBand => rubberband(&kanaele, abtastrate, zeitfaktor, halbtoene, abb, n_out, abbrechen)?,
     };
     for k in aus.iter_mut() {
         k.resize(n_out, 0.0);

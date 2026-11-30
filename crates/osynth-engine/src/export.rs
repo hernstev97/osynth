@@ -72,7 +72,10 @@ pub(crate) fn exportieren(
         .filter_map(|g| st.platz(&g.id).map(|pl| Wache::neu(&g.name, pl)))
         .collect();
 
-    let gesamt = ((e - a) * 60.0 / tempo * sr as f64).round() as usize + (export.ausklang_s.max(0.0) * sr as f64).round() as usize;
+    // Länge über die Tempo-Karte (OSY-23); bei festem Tempo dieselbe Rechnung wie bisher
+    let karte = p.zeitkarte();
+    let dauer_s = if karte.tempo_fest() { (e - a) * 60.0 / tempo } else { karte.dauer(a, e) };
+    let gesamt = (dauer_s * sr as f64).round() as usize + (export.ausklang_s.max(0.0) * sr as f64).round() as usize;
     let mut teil = export.ziel.clone().into_os_string();
     teil.push(".teil");
     let teil = PathBuf::from(teil);

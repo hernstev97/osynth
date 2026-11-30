@@ -309,3 +309,76 @@ fn flex_reserviert_nichts() {
     }
     assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Flex");
 }
+
+/// OSY-23: Tempo-Karte und Taktartwechsel. Sprünge, Rampen und Taktartwechsel mit Metronom,
+/// Cycle über einen Wechsel, gedehnter Loop und Noten; die Karte ändert sich während der
+/// Wiedergabe (neue Zeitachse wird getauscht, die alte geht als Müll zurück, neue Fassungen
+/// der Clips rendern im Hintergrund) – unter `assert_no_alloc`.
+#[test]
+fn tempo_karte_reserviert_nichts() {
+    let d = ordner("echtzeit-tempo");
+    let n = SR as usize;
+    let ton: Vec<f32> = (0..n).map(|i| (-((i % 12000) as f32) / 600.0).exp() * if (i / 7) % 2 == 0 { 0.3 } else { -0.3 }).collect();
+    let s = wav(&d, "klicks.wav", &[ton.clone(), ton], SR);
+    let tp = |schlag: f64, bpm: f64, rampe: bool| TempoPunkt { schlag, bpm, rampe };
+    let mut p = Projekt::neu("Tempo", 110.0);
+    p.metronom.an = true;
+    p.loop_bereich = LoopBereich { an: true, start: 0.5, ende: 9.0 };
+    p.tempo_punkte = vec![tp(2.0, 140.0, false), tp(6.0, 80.0, true), tp(7.0, 123.0, false)];
+    p.taktwechsel = vec![Taktwechsel { takt: 2, zaehler: 7, nenner: 8 }, Taktwechsel { takt: 3, zaehler: 3, nenner: 4 }];
+    let a = p.spur_hinzufuegen("A", SpurArt::Audio);
+    let mut c = AudioClip::neu(s.clone());
+    c.quell_tempo = Some(120.0);
+    c.einblenden = 0.25;
+    a.clip_hinzufuegen("A", 0.25, 10.0, ClipInhalt::Audio(c)).schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
+    // läuft in Echtzeit, mit „Wiederholen“
+    let mut c = AudioClip::neu(s);
+    c.wiederholen = true;
+    a.clip_hinzufuegen("B", 10.5, 4.0, ClipInhalt::Audio(c));
+    let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
+    let noten: Vec<Note> = (0..40).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 4.0, laenge: 0.3, anschlag: 90, kanal: 0 }).collect();
+    m.clip_hinzufuegen("Noten", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten }));
+    let mut ps = hilfe::pruefstand_mit_klick(&d);
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(30)).unwrap();
+    ps.befehl(Befehl::Abspielen);
+    ps.pflegen();
+    let mut l = vec![0f32; 128];
+    let mut r = vec![0f32; 128];
+    let vorher = violation_count();
+    let mut klick = false;
+    for b in 0..4000usize {
+        if b % 250 == 0 {
+            // außerhalb des Audio-Threads: Tempopunkt ziehen, Rampe umschalten, Taktart ändern
+            let k = (b / 250) as f64;
+            if p.tempo_punkte.len() >= 2 {
+                p.tempo_punkte[0].bpm = 100.0 + (k % 6.0) * 15.0;
+                p.tempo_punkte[1].schlag = 4.5 + (k % 3.0) * 0.5;
+                p.tempo_punkte[1].rampe = b % 500 == 0;
+            }
+            if let Some(w) = p.taktwechsel.first_mut() {
+                w.zaehler = 5 + (b / 250 % 3) as u8;
+            }
+            if b == 2000 {
+                p.tempo_punkte.clear();
+                p.taktwechsel.clear();
+            }
+            if b == 2500 {
+                p.tempo_punkte = vec![tp(1.0, 60.0, true), tp(3.0, 180.0, true)];
+            }
+            ps.projekt(&p);
+            if b % 500 == 0 {
+                ps.warten(std::time::Duration::from_secs(30)).unwrap();
+            }
+        }
+        if b == 3000 {
+            ps.befehl(Befehl::Springen(1.9));
+        }
+        ps.pflegen();
+        assert_no_alloc(|| ps.block(&mut l, &mut r));
+        assert!(l.iter().chain(r.iter()).all(|x| x.is_finite()));
+        klick |= l.iter().any(|x| x.abs() > 0.05);
+    }
+    assert!(klick, "es klingt etwas");
+    assert_eq!(violation_count() - vorher, 0, "Reservierungen im Audio-Kern mit Tempo-Karte");
+}

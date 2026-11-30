@@ -59,6 +59,7 @@ mod metronom;
 mod pruefstand;
 mod samples;
 mod steuerung;
+mod tempoclips;
 mod treiber;
 mod vorhoeren;
 mod zeit;
