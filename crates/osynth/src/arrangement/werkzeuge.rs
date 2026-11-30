@@ -6,8 +6,9 @@
 //! * **T** öffnet dieselbe Liste an der Maus (Logic), ein Buchstabe wählt das Linksklick-Werkzeug.
 //! * **Rechte Maustaste** als drittes Werkzeug laut Einstellung (`Einstellungen::rechte_maustaste`,
 //!   Standard Kontextmenü). Ist ein Werkzeug belegt, öffnet Strg+Rechtsklick weiter das Kontextmenü.
-//! * Automation-Auswahl und Automation-Kurve stehen ausgegraut („kommt mit Automation“). Flex
-//!   (OSY-55, `flex.rs`) bedient Audioclips über `flex::arrangement_bedienen`.
+//! * Automation-Auswahl und Automation-Kurve (OSY-21) wirken in den Unterspuren der Automation
+//!   (`crate::automation::kurvenpunkte`), auf Clips wie der Zeiger. Flex (OSY-55, `flex.rs`)
+//!   bedient Audioclips über `flex::arrangement_bedienen`.
 //!
 //! Was die Werkzeuge tun, steht bei [`Werkzeug::tipp`]. Bediendetails, die Version F nicht
 //! zeigt, sind die Logic-Lösung und hier an einer Stelle änderbar: Zuordnung der Tasten in
@@ -116,7 +117,7 @@ impl Werkzeug {
     /// Noch nicht wählbar: Hinweis im Menü (Stevens Entscheidung 32; Flex baut OSY-55).
     pub fn gesperrt(self) -> Option<&'static str> {
         match self {
-            Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => Some("kommt mit Automation"),
+            // Automation-Auswahl und Automation-Kurve sind seit OSY-21 frei.
             // OSY-55 (Branch feat/osy-55-flex) baut `crate::flex`; beim Zusammenführen hier
             // freigeben und unten in `geste_druecken` `crate::flex::arrangement_bedienen(…)` aufrufen.
             _ => None,
@@ -138,7 +139,8 @@ impl Werkzeug {
             Werkzeug::Stumm => "Clip stumm schalten, Ziehen über mehrere Clips",
             Werkzeug::Zoom => "Rechteck ziehen zoomt hinein, Klick zoomt zurück",
             Werkzeug::Blende => "an Anfang oder Ende ziehen setzt die Blende, über die Grenze zweier Clips überblenden, Alt+Klick entfernt",
-            Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => "kommt mit Automation",
+            Werkzeug::AutomationAuswahl => "in den Unterspuren der Automation (Taste A): Punkte eines Zeitbereichs wählen und verschieben",
+            Werkzeug::AutomationKurve => "in den Unterspuren der Automation (Taste A): eine Strecke ziehen biegt sie, Doppelklick macht sie gerade",
             Werkzeug::Marquee => "Zeitbereich über Spuren wählen, Klick setzt den Playhead",
             Werkzeug::Flex => "Flex Time: Marker an Transienten ziehen",
         }
@@ -147,7 +149,8 @@ impl Werkzeug {
     /// Die alten Werkzeuge laufen über das Ziehen/Klicken in `arrangement.rs`, die neuen über
     /// die Gesten hier.
     pub(super) fn ueber_geste(self) -> bool {
-        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben)
+        // die Automation-Werkzeuge wirken in den Unterspuren, auf Clips wie der Zeiger
+        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben | Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve)
     }
 }
 
@@ -842,6 +845,10 @@ mod tests {
         SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 }
     }
 
+    fn werkzeuge_alle_frei() -> bool {
+        MENUE.iter().all(|w| w.gesperrt().is_none())
+    }
+
     #[test]
     fn werkzeug_nach_taste() {
         let (l, s) = (Werkzeug::Zeiger, Werkzeug::Marquee);
@@ -851,8 +858,9 @@ mod tests {
         assert_eq!(werkzeug_fuer(l, s, None, true, &Modifiers::NONE), None, "rechts ohne Belegung: Kontextmenü");
         assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &Modifiers::NONE), Some(Werkzeug::Stumm));
         assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &strg), None, "Strg+Rechtsklick: Kontextmenü");
-        // gesperrte wirken wie der Zeiger
-        assert_eq!(werkzeug_fuer(Werkzeug::AutomationAuswahl, s, None, false, &Modifiers::NONE), Some(Werkzeug::Zeiger));
+        // die Automation-Werkzeuge sind freigeschaltet (OSY-21)
+        assert_eq!(werkzeug_fuer(Werkzeug::AutomationAuswahl, s, None, false, &Modifiers::NONE), Some(Werkzeug::AutomationAuswahl));
+        assert!(werkzeuge_alle_frei());
         // Flex ist freigeschaltet (OSY-55)
         assert_eq!(werkzeug_fuer(Werkzeug::Flex, s, None, false, &Modifiers::NONE), Some(Werkzeug::Flex));
         // Buchstaben eindeutig

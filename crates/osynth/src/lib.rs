@@ -16,6 +16,7 @@ pub mod geraete;
 pub mod lautheit;
 // Paket C1
 pub mod aktion;
+pub mod automation;
 pub mod app;
 pub mod arrangement;
 pub mod audioeditor;

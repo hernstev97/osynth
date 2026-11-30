@@ -56,6 +56,8 @@ pub enum Taste {
     Einstellungen,
     /// T: Werkzeugmenü an der Maus (Logic, OSY-54)
     Werkzeugmenue,
+    /// A: Unterspuren der Automation ein- und ausblenden (Logic, OSY-21)
+    Automation,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,6 +118,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::ArrowRight, false, false, Taste::Rechts),
     k(Key::Escape, false, false, Taste::Abbrechen),
     k(Key::T, false, false, Taste::Werkzeugmenue),
+    k(Key::A, false, false, Taste::Automation),
 ];
 
 /// Kürzel als Text für Menüs („Strg+B“).

@@ -136,6 +136,8 @@ pub struct App {
     einst_dialog: crate::einstellungen_dialog::Dialog,
     /// Werkzeuge (OSY-54): Wiedergabe eines Marquee-Bereichs stoppt hier; Solo-Werkzeug läuft
     werkzeug_lauf: crate::arrangement::werkzeuge::Lauf,
+    /// Automation (OSY-21): Anzeigewerte der Regler, Aufzeichnung (Touch, Latch, Write)
+    automation: crate::automation::Zustand,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -183,6 +185,11 @@ impl App {
     }
 
     /// Für Vorführung und Tests: Teile der Oberfläche und des Zustands lesen.
+    /// Automation (OSY-21): Aufzeichnung und gehaltene Ziele (für Tests).
+    pub fn automation(&self) -> &crate::automation::Zustand {
+        &self.automation
+    }
+
     pub fn arrangement(&self) -> &Arrangement {
         &self.arr
     }
@@ -392,6 +399,7 @@ impl App {
             einst_angewandt: false,
             einst_dialog: Default::default(),
             werkzeug_lauf: Default::default(),
+            automation: Default::default(),
         };
         let mut app = app;
         app.engine_einstellen();
@@ -567,6 +575,8 @@ impl App {
                     }
                 }
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
+                    // Automation (OSY-21): ein Dreh im Plugin-Fenster kann aufgezeichnet werden
+                    self.automation.plugin_wert(&self.sitzung.projekt, self.status.position, &plugin_id, param_id, wert);
                     let p = &mut self.sitzung.projekt;
                     let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
                     for k in kanaele {
@@ -608,8 +618,8 @@ impl App {
                         offen.retain(|id| id != &plugin_id);
                     }
                 }
-                // OSY-21: Gesten aus dem Plugin-Fenster (Touch, Latch) verarbeitet die Automation
-                Ereignis::ParameterGeste { .. } => {}
+                // OSY-21: Regler im Plugin-Fenster angefasst bzw. losgelassen (Touch, Latch)
+                Ereignis::ParameterGeste { plugin_id, param_id, beginn } => self.automation.plugin_geste(&self.sitzung.projekt, &plugin_id, param_id, beginn),
                 Ereignis::PluginFensterGeschlossen { .. } => {}
                 Ereignis::SchutzAusgeloest { grund } => {
                     self.schutz_zaehler += 1;
@@ -1391,6 +1401,8 @@ impl App {
                     crate::cycle::taste_c(&mut self.sitzung.projekt.loop_bereich, bereich);
                 }
                 Taste::Metronom => self.sitzung.projekt.metronom.an = !self.sitzung.projekt.metronom.an,
+                // A blendet die Unterspuren der Automation ein und aus (OSY-21, Logic)
+                Taste::Automation => self.arr.automation_mut().umschalten(),
                 Taste::ZumAnfang => aktionen.push(Aktion::Engine(Befehl::Springen(0.0))),
                 Taste::TaktZurueck => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).ceil() - 1.0).max(0.0) * takt))),
                 Taste::TaktVor => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).floor() + 1.0) * takt))),
@@ -1748,6 +1760,8 @@ impl App {
         if let Some(e) = &self.engine {
             self.status = e.status();
         }
+        // Automation (OSY-21): Kurvenwerte an der Abspielposition für die Regler
+        self.automation.bild_anfang(&ctx, &self.sitzung.projekt, &self.status, self.engine.as_ref());
         // Aufnahme beginnt/endet: Anfang merken, Liste der Durchgänge neu
         match (self.status.nimmt_auf, self.aufnahme_start) {
             (true, None) => {
@@ -1878,11 +1892,16 @@ impl App {
             self.gemeldete_spur = Some(self.auswahl.spur.clone());
             self.befehl(Befehl::SpurAusgewaehlt { spur_id: self.auswahl.spur.clone() });
         }
+        // Automation (OSY-21): Meldungen der Regler, Aufzeichnung; gehaltene Ziele an die Engine
+        if let Some(ziele) = self.automation.bild_ende(&ctx, &mut self.sitzung.projekt, &self.status) {
+            self.befehl(Befehl::AutomationHalten { ziele });
+        }
         // Engine abgleichen, Undo festhalten
         if let Some(e) = &self.engine {
             e.projekt(&self.sitzung.projekt);
         }
-        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused();
+        // solange die Automation schreibt, bleibt es ein Rückgängig-Schritt
+        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused() || self.automation.schreibt();
         self.verlauf.bild_ende(&self.sitzung.projekt, haelt);
         self.fenstertitel(&ctx);
 
