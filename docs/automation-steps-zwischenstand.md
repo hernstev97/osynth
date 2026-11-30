@@ -178,7 +178,8 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
   - 1200 Blöcke ohne Speicherreservierung im Audio-Thread.
   - 6 Bedientests durch die echte App (Taste A, Punkt setzen und ziehen, Modus, Werkzeuge, Read am Fader, Touch-Aufzeichnung mit gezogenem Fader bei laufender Wiedergabe), dazu Aufzeichnung aus dem Plugin-Fenster mit dem eigenen Test-Plugin. Dieser Test fand einen echten Fehler (der letzte Wert einer Geste fehlte), der behoben ist.
   - **Nicht geprüft:** Regler in einem echten Plugin-Fenster (nur das eigene CLAP-Test-Plugin; der VST3-Weg für Gesten ist gebaut, aber ungetestet). Makroregler, Pan, Send-Regler und M haben keinen eigenen Bedientest, Latch und Write nur Unit-Tests. Rechenzeit nicht gemessen.
-  - **Fehlt noch:** Busse und Master haben keine Unterspur (ihre Automation entsteht durch Aufzeichnen im Mixer und lässt sich dort nur löschen). Zeitpunkte aus dem Plugin-Fenster streuen um 10 bis 25 ms. Beim Duplizieren einer Spur fallen Kurven für Sends und Plugin-Parameter in der Kopie weg.
+  - **Fehlt noch:** Busse und Master haben keine Unterspur (ihre Automation entsteht durch Aufzeichnen im Mixer und lässt sich dort nur löschen). Zeitpunkte aus dem Plugin-Fenster streuen um 10 bis 25 ms.
+  - **Nachgebessert** (`cd8083f`): Beim Duplizieren einer Spur gingen Kurven für Sends und Plugin-Parameter in der Kopie verloren. Jetzt steuert die Kopie ihre eigenen Plugins und Sends; der Test dazu scheitert ohne die Korrektur.
   - Bilder: `docs/bilder/automation-steps/automation/`. Bericht: `docs/automation-steps-bericht-automation.md`.
 - **Alles zusammen auf main nach OSY-26** (`8663451`): derselbe Befehl wie unten grün, 558 Tests in 74 Testprogrammen, 2 übersprungen. X11-Prüfung leer. Beim Zusammenführen mit OSY-24 gab es vier kleine Konflikte (Modul-Listen, Versionsvergleich); die Pianoroll behandelt Muster-Clips jetzt wie Audioclips (keine Regler).
 - **Step-Sequencer (OSY-26):**
