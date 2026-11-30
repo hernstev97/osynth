@@ -28,6 +28,9 @@ mod midi_regler;
 pub use midi_regler::{PITCHBEND_MAX, PITCHBEND_MITTE, ReglerArt, ReglerPunkt, ReglerSpur};
 // OSY-26: Step-Sequencer (Muster, Zeilen, Drum-Kit)
 pub mod muster;
+// OSY-27: Drummer eines Musters (Einstellungen aus `osynth-drummer`)
+pub mod drummer;
+pub use drummer::MusterDrummer;
 pub use muster::{DrumKit, Klang, Muster, MusterClip, Schrittweite, Step, Zeile};
 
 /// Version des Dateiformats von `projekt.json`.
