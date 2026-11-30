@@ -41,6 +41,8 @@ pub mod bildlauf;
 pub mod anschlagspur;
 // Arbeitsfluss, Paket S: Spuren duplizieren, Plugins ablegen
 pub mod spuren;
+// OSY-52: C setzt den Cycle auf die Auswahl
+pub mod cycle;
 // Paket B (Arbeitsfluss): Bibliothek
 pub mod bibliothek;
 #[doc(hidden)]
