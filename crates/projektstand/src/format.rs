@@ -139,6 +139,7 @@ fn anheben(p: Projekt1) -> Projekt {
             hoehe: None,
             eingang: m::Eingang::Standard,
             clips,
+            drumkit: None,
         });
     }
     neu

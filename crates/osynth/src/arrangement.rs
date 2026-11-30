@@ -1601,6 +1601,8 @@ pub fn clip_zeichnen(
                 }
             }
             ClipInhalt::Midi(m) => noten_vorschau(&pa, koerper, sichtbar, c, &m.noten, px_pro_schlag, inhalt_f),
+            // OSY-26: die Steps zeichnet der Aufrufer (`steps::clip_vorschau`), er kennt das Muster
+            ClipInhalt::Muster(_) => {}
         }
     }
     crate::clipgriffe::ueberlagerung(&pa, cr, c, px_pro_schlag);

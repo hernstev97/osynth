@@ -36,7 +36,8 @@ type SendSchl = (String, String, bool);
 /// Was sich nur mit Neuaufbau ändern lässt.
 #[derive(PartialEq, Debug)]
 struct Struktur {
-    spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
+    /// letzter Wert: Die Spur spielt über das eingebaute Drum-Kit (OSY-26)
+    spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang, bool)>,
     busse: Vec<(String, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
     master: Vec<GeraetSchluessel>,
 }
@@ -55,7 +56,7 @@ impl Struktur {
             spuren: p
                 .spuren
                 .iter()
-                .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal), sends_schl(&s.kanal), s.kanal.ausgang.clone()))
+                .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal), sends_schl(&s.kanal), s.kanal.ausgang.clone(), s.drumkit_aktiv().is_some()))
                 .collect(),
             busse: p
                 .busse
@@ -224,6 +225,8 @@ pub(crate) struct Steuerung {
     lader: Lader,
     samples: Samples,
     spur_clips: HashMap<String, Vec<osynth_modell::Clip>>,
+    /// Drum-Kit je Spur, wie es zuletzt an den Kern ging (OSY-26)
+    spur_kits: HashMap<String, osynth_modell::DrumKit>,
     tw: Option<TransportWerte>,
     ereignisse: Vec<Ereignis>,
     schutz: Schutz,
@@ -263,6 +266,19 @@ fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<Str
         .and_then(|e| e.platz.as_ref())
         .map(|p| p.latenz.load(Ordering::Relaxed) as usize)
         .unwrap_or(0)
+}
+
+/// Sample eines Drum-Kit-Klangs als Auftrag für den Zwischenspeicher (OSY-26): unverändert,
+/// nur auf die Abtastrate der Engine umgerechnet. Tonhöhe und Lautstärke macht das Kit selbst.
+fn kit_clip(s: &osynth_modell::SampleVerweis) -> osynth_modell::AudioClip {
+    osynth_modell::AudioClip::neu(s.clone())
+}
+
+/// Samples der spielenden Drum-Kits: (Spur-ID, Schlüssel im Zwischenspeicher).
+fn kit_schluessel(p: &Projekt, tempo: f64, sr: u32) -> impl Iterator<Item = (&str, RenderSchluessel)> {
+    p.spuren.iter().flat_map(move |s| {
+        s.drumkit_aktiv().into_iter().flat_map(move |k| k.klaenge.iter().map(move |x| (s.id.as_str(), RenderSchluessel::neu(&kit_clip(&x.sample), tempo, sr))))
+    })
 }
 
 /// Steuerung und Kern als Paar anlegen (verbunden über die Ringe).
@@ -311,6 +327,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         lader: Lader::neu(3),
         samples: Samples::neu(sr),
         spur_clips: HashMap::new(),
+        spur_kits: HashMap::new(),
         tw: None,
         ereignisse: Vec::new(),
         schutz: Schutz::Bereit,
@@ -414,12 +431,20 @@ impl Steuerung {
         }
         let tw = TransportWerte::aus(p);
         let tempo_neu = self.tw.map(|t| t.tempo) != Some(tw.tempo);
+        // OSY-26: ein geändertes Muster ändert die Noten aller Clips, die darauf verweisen
+        let muster_neu = self.letztes.as_ref().is_none_or(|l| l.muster != p.muster);
         self.werte_setzen(p);
         if !self.neu_bauen {
             for s in &p.spuren {
                 let hat_audio = s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
-                if self.spur_clips.get(&s.id) != Some(&s.clips) || (tempo_neu && hat_audio) {
-                    self.clips_senden(s, tw.tempo);
+                let hat_muster = muster_neu && s.clips.iter().any(|c| matches!(c.inhalt, ClipInhalt::Muster(_)));
+                if self.spur_clips.get(&s.id) != Some(&s.clips) || (tempo_neu && hat_audio) || hat_muster {
+                    self.clips_senden(s, &p.muster, tw.tempo);
+                }
+                if let Some(k) = s.drumkit_aktiv()
+                    && self.spur_kits.get(&s.id) != Some(k)
+                {
+                    self.kit_senden(s, tw.tempo);
                 }
             }
         }
@@ -434,14 +459,25 @@ impl Steuerung {
         self.samples_aufraeumen();
     }
 
-    fn clips_senden(&mut self, s: &osynth_modell::Spur, tempo: f64) {
+    fn clips_senden(&mut self, s: &osynth_modell::Spur, muster: &[osynth_modell::Muster], tempo: f64) {
         let Some(&kanal) = self.layout.index.get(&s.id) else { return };
         let samples = &mut self.samples;
         let sr = self.sr;
-        let liste = ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
+        let liste = ClipListe::aus_spur(s, muster, tempo, sr, &mut |a| samples.holen(a, tempo));
         self.spur_clips.insert(s.id.clone(), s.clips.clone());
         let generation = self.generation;
         self.senden(ZuKern::Clips { generation, kanal, liste: Box::new(liste) });
+    }
+
+    /// Drum-Kit einer Spur (OSY-26) neu an den Kern geben: Klänge, Lautstärke, Pan, Tonhöhe und
+    /// die inzwischen geladenen Samples. Ohne Neuaufbau; klingende Stimmen laufen weiter.
+    fn kit_senden(&mut self, s: &osynth_modell::Spur, tempo: f64) {
+        let (Some(&kanal), Some(kit)) = (self.layout.index.get(&s.id), s.drumkit_aktiv()) else { return };
+        let samples = &mut self.samples;
+        let def = crate::drumkit::KitDef::aus(kit, &mut |v| samples.holen(&kit_clip(v), tempo));
+        self.spur_kits.insert(s.id.clone(), kit.clone());
+        let generation = self.generation;
+        self.senden(ZuKern::Kit { generation, kanal, kit: Box::new(def) });
     }
 
     fn samples_aufraeumen(&mut self) {
@@ -455,6 +491,7 @@ impl Steuerung {
                 ClipInhalt::Audio(a) => Some(RenderSchluessel::neu(a, tempo, self.sr)),
                 _ => None,
             })
+            .chain(kit_schluessel(p, tempo, self.sr).map(|(_, k)| k))
             .collect();
         self.samples.aufraeumen(&gebraucht);
     }
@@ -625,9 +662,13 @@ impl Steuerung {
         let latenz_von = |id: &str| plugin_latenz(plugins, vorgabe, id);
         let neben_von = |id: &str| plugins.get(id).and_then(|e| e.platz.as_ref()).is_some_and(|p| !p.neben_eingaenge().is_empty());
         let latenz_gebaut: HashMap<String, usize> = plugins.keys().map(|id| (id.clone(), latenz_von(id))).collect();
-        let samples = &mut self.samples;
+        // Clips und Drum-Kits holen ihre Samples aus demselben Zwischenspeicher
+        let samples = std::cell::RefCell::new(&mut self.samples);
         let sr = self.sr;
-        let mut clips = |s: &osynth_modell::Spur| ClipListe::aus_spur(s, tempo, sr, &mut |a| samples.holen(a, tempo));
+        let mut clips = |s: &osynth_modell::Spur| ClipListe::aus_spur(s, &p.muster, tempo, sr, &mut |a| samples.borrow_mut().holen(a, tempo));
+        let mut kit = |s: &osynth_modell::Spur| {
+            s.drumkit_aktiv().map(|k| Box::new(crate::drumkit::RtKit::neu(sr, crate::drumkit::KitDef::aus(k, &mut |v| samples.borrow_mut().holen(&kit_clip(v), tempo)))))
+        };
         let alt = self.layout.clone();
         let mut u = BauUmgebung {
             generation: self.generation,
@@ -637,11 +678,13 @@ impl Steuerung {
             latenz: &latenz_von,
             neben: &neben_von,
             clips: &mut clips,
+            kit: &mut kit,
             alt: Some(&alt),
         };
         let (g, layout, meldungen) = graph::bauen(&p, &mut u);
         self.latenz_gebaut = latenz_gebaut;
         self.spur_clips = p.spuren.iter().map(|s| (s.id.clone(), s.clips.clone())).collect();
+        self.spur_kits = p.spuren.iter().filter_map(|s| s.drumkit_aktiv().map(|k| (s.id.clone(), k.clone()))).collect();
         self.senden(ZuKern::Graph(g));
         self.alte_layouts.push_back(std::mem::replace(&mut self.layout, Arc::new(layout)));
         while self.alte_layouts.len() > 8 {
@@ -1058,8 +1101,13 @@ impl Steuerung {
                             _ => false,
                         });
                         if betroffen {
-                            self.clips_senden(s, tempo);
+                            self.clips_senden(s, &p.muster, tempo);
                         }
+                    }
+                    // OSY-26: Samples eines Drum-Kits sind fertig geladen
+                    let kits: Vec<String> = kit_schluessel(&p, tempo, self.sr).filter(|(_, k)| schl.contains(k)).map(|(id, _)| id.to_string()).collect();
+                    for s in p.spuren.iter().filter(|s| kits.contains(&s.id)) {
+                        self.kit_senden(s, tempo);
                     }
                 }
                 self.werte_setzen(&p);

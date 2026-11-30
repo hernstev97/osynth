@@ -40,6 +40,12 @@
 //! dem Fader. Quellen werden vorher gerechnet (Rechenplan in `graph`), Latenzen ausgeglichen,
 //! Schleifen mit Klartext verworfen. [`sidechain_quellen`] liefert der Oberfläche die wählbaren
 //! Quellen samt Sperrgrund; `Status::neben_eingaenge` meldet, welche Plugins einen Neben-Eingang haben.
+//!
+//! **Step-Sequencer** (OSY-26): Muster-Clips (`ClipInhalt::Muster`) spielen wie MIDI-Clips; ihre
+//! Noten kommen aus `osynth_modell::Muster::noten`, ein Durchgang ist so lang wie das Muster.
+//! Eine MIDI-Spur mit `Spur::drumkit` und ohne Plugin-Instrument klingt über das eingebaute
+//! Drum-Kit (`drumkit`): natives Instrument an der Stelle des Instruments, vor der Geräte-Kette.
+//! Änderungen an Muster und Kit gehen ohne Neuaufbau an den Audio-Thread.
 // `!(x > 0.0)` ist hier Absicht: fängt auch NaN ab.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::type_complexity)]
 use osynth_modell::{Inhalt, Projekt, SampleVerweis};
@@ -50,6 +56,8 @@ use std::time::Duration;
 
 mod aufnahme;
 mod clips;
+// OSY-26: eingebautes Drum-Kit (natives Instrument)
+mod drumkit;
 mod export;
 mod gemeinsam;
 mod graph;

@@ -188,6 +188,8 @@ pub(crate) struct RtKanal {
     pub abgriff_vor_fx: Option<usize>,
     pub abgriff_vor_fader: Option<usize>,
     pub abgriff_nach_fader: Option<usize>,
+    /// Eingebautes Drum-Kit der Spur (OSY-26): spielt die Noten der Spur vor der Geräte-Kette
+    pub kit: Option<Box<crate::drumkit::RtKit>>,
 }
 
 pub(crate) struct Graph {
@@ -224,6 +226,9 @@ impl Graph {
             let Some(j) = k.alt else { continue };
             let Some(a) = alt.kanaele.get_mut(j) else { continue };
             std::mem::swap(&mut k.midi, &mut a.midi);
+            if let (Some(neu), Some(alt)) = (k.kit.as_deref_mut(), a.kit.as_deref_mut()) {
+                neu.uebernehmen(alt);
+            }
             k.glatt = a.glatt;
             k.defekt = a.defekt;
             verz_tauschen(&mut k.aus_verz, &mut a.aus_verz);
@@ -625,6 +630,8 @@ pub(crate) struct BauUmgebung<'a> {
     pub neben: &'a dyn Fn(&str) -> bool,
     /// Clips einer Spur übersetzen
     pub clips: &'a mut dyn FnMut(&osynth_modell::Spur) -> ClipListe,
+    /// Drum-Kit einer Spur bauen (OSY-26), `None` = die Spur hat keins
+    pub kit: &'a mut dyn FnMut(&osynth_modell::Spur) -> Option<Box<crate::drumkit::RtKit>>,
     pub alt: Option<&'a Layout>,
 }
 
@@ -723,6 +730,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             }
         }
         let clips = e.spur.map(|s| Box::new((u.clips)(s)));
+        let kit = e.spur.and_then(|s| (u.kit)(s));
         kanaele.push(RtKanal {
             steuer,
             art: e.art,
@@ -741,6 +749,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             abgriff_vor_fx: None,
             abgriff_vor_fader: None,
             abgriff_nach_fader: None,
+            kit,
         });
         layout.kanal_ids.push(e.id.to_string());
         layout.kanal_namen.push(e.name.to_string());

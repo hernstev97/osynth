@@ -25,7 +25,7 @@ pub fn clip_mut<'a>(p: &'a mut Projekt, id: &str) -> Option<&'a mut Clip> {
 
 /// Passt die Clip-Art zur Spur-Art?
 pub fn passt(art: SpurArt, inhalt: &ClipInhalt) -> bool {
-    matches!((art, inhalt), (SpurArt::Audio, ClipInhalt::Audio(_)) | (SpurArt::Midi, ClipInhalt::Midi(_)))
+    matches!((art, inhalt), (SpurArt::Audio, ClipInhalt::Audio(_)) | (SpurArt::Midi, ClipInhalt::Midi(_)) | (SpurArt::Midi, ClipInhalt::Muster(_)))
 }
 
 pub fn clips_loeschen(p: &mut Projekt, ids: &[String]) -> usize {
@@ -101,6 +101,8 @@ pub fn anfang_setzen(c: &mut Clip, anfang: f64, tempo: f64) {
                 n.start -= d;
             }
         }
+        // OSY-26: Muster-Clips tragen immer `schleife` (Zweig oben), hier bleibt nichts zu tun
+        ClipInhalt::Muster(_) => {}
     }
     c.position = anfang;
     c.laenge = ende - anfang;
@@ -110,6 +112,9 @@ pub fn anfang_setzen(c: &mut Clip, anfang: f64, tempo: f64) {
 /// MIDI: Noten vor dem Schnitt bleiben links (gekürzt auf den Schnitt), die übrigen gehen
 /// nach rechts.
 pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
+    // OSY-26: Muster-Clips brauchen ihren Durchgang in `schleife`, damit der rechte Teil mitten
+    // im Muster weiterspielt
+    p.muster_clips_abgleichen();
     let tempo = p.tempo;
     let (si, ci) = clip_finden(p, id)?;
     let c = &mut p.spuren[si].clips[ci];
@@ -214,6 +219,11 @@ pub fn pegel_begrenzen(db: f64) -> f64 {
 /// Loop aufheben, wenn der Clip nichts mehr wiederholt (er endet vor der ersten Grenze).
 /// Der Inhalt bleibt dabei an seiner Stelle im Song. Ungültige Werte heben den Loop auf.
 pub fn schleife_pruefen(c: &mut Clip, tempo: f64) {
+    // OSY-26: Ein Muster-Clip wiederholt sein Muster immer und behält den Versatz (der Inhalt
+    // lässt sich nicht verschieben); `Projekt::muster_clips_abgleichen` hält das Feld passend
+    if matches!(c.inhalt, ClipInhalt::Muster(_)) {
+        return;
+    }
     let Some(s) = c.loop_werte() else {
         c.schleife = None;
         return;
@@ -231,6 +241,7 @@ pub fn schleife_pruefen(c: &mut Clip, tempo: f64) {
                     n.start -= s.versatz;
                 }
             }
+            ClipInhalt::Muster(_) => {}
         }
     }
 }
@@ -251,6 +262,10 @@ pub fn schleife_ziehen(c: &mut Clip, ursprung: &Clip, ende: f64, tempo: f64) {
 /// Region): `grenze` ist der neue Schlag (absolut) dieser Grenze. Das Clipende bleibt.
 pub fn durchgang_setzen(c: &mut Clip, ursprung: &Clip, grenze: f64, tempo: f64) {
     *c = ursprung.clone();
+    // OSY-26: Die Länge eines Durchgangs gehört beim Muster-Clip dem Muster (Editor: „Länge“)
+    if matches!(ursprung.inhalt, ClipInhalt::Muster(_)) {
+        return;
+    }
     let Some(s) = ursprung.loop_werte() else { return };
     let laenge = (grenze - c.position + s.versatz).max(s.versatz + MIN_CLIP);
     c.schleife = Some(Schleife { laenge, versatz: s.versatz });

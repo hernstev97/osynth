@@ -265,6 +265,8 @@ pub(crate) enum ZuKern {
     Vorhoeren(Option<Box<crate::vorhoeren::VorhoerPuffer>>),
     /// Vorhör-Lautstärke (linear)
     VorhoerPegel(f32),
+    /// Drum-Kit einer Spur (OSY-26): neue Definition (Klänge, Samples, Lautstärke, Pan, Tonhöhe)
+    Kit { generation: u64, kanal: usize, kit: Box<crate::drumkit::KitDef> },
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.
@@ -272,6 +274,7 @@ pub(crate) enum Muell {
     Graph(#[allow(dead_code)] Box<crate::graph::Graph>),
     Clips(#[allow(dead_code)] Box<crate::clips::ClipListe>),
     Vorhoeren(#[allow(dead_code)] Box<crate::vorhoeren::VorhoerPuffer>),
+    Kit(#[allow(dead_code)] Box<crate::drumkit::KitDef>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

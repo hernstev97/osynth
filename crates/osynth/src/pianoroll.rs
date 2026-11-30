@@ -608,7 +608,7 @@ impl Pianoroll {
         // Noten
         let noten: Vec<Note> = match &d.projekt.spuren[si].clips[ci].inhalt {
             ClipInhalt::Midi(m) => m.noten.clone(),
-            ClipInhalt::Audio(_) => Vec::new(),
+            ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => Vec::new(),
         };
         let note_rect = |n: &Note| -> Rect {
             let x = x0 + achse.x(clip_pos + n.start);
