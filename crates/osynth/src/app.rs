@@ -1134,6 +1134,18 @@ impl App {
     // Tastenkürzel
     // -------------------------------------------------------------------------------------
 
+    /// Bereich, auf den C den Cycle setzt (OSY-52): Hat der Editor unten den Fokus, die
+    /// gewählten Noten, ohne Notenauswahl (oder im Audio-Editor) der Clip im Editor; sonst
+    /// die gewählten Clips im Arrangement. `None` = keine Auswahl, C schaltet nur.
+    fn cycle_bereich(&self) -> Option<(f64, f64)> {
+        let p = &self.sitzung.projekt;
+        let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
+        if editor && let Some(id) = self.roll.clip.as_deref() {
+            return crate::cycle::bereich_noten(p, id, &self.roll.auswahl).or_else(|| crate::cycle::bereich_clips(p, &[id.to_string()]));
+        }
+        crate::cycle::bereich_clips(p, &self.auswahl.clips)
+    }
+
     fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
         // offener Dialog: keine Kürzel (Leertaste soll dort nicht abspielen)
         if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
@@ -1145,7 +1157,11 @@ impl App {
             match t {
                 Taste::PlayStop => aktionen.push(Aktion::Engine(if st.spielt { Befehl::Stop } else { Befehl::Abspielen })),
                 Taste::Aufnahme => aktionen.push(Aktion::Engine(if st.nimmt_auf { Befehl::Stop } else { Befehl::Aufnahme })),
-                Taste::Cycle => self.sitzung.projekt.loop_bereich.an = !self.sitzung.projekt.loop_bereich.an,
+                Taste::Cycle => {
+                    // OSY-52: mit Auswahl auf die Auswahl, sonst Schalter
+                    let bereich = self.cycle_bereich();
+                    crate::cycle::taste_c(&mut self.sitzung.projekt.loop_bereich, bereich);
+                }
                 Taste::Metronom => self.sitzung.projekt.metronom.an = !self.sitzung.projekt.metronom.an,
                 Taste::ZumAnfang => aktionen.push(Aktion::Engine(Befehl::Springen(0.0))),
                 Taste::TaktZurueck => aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).ceil() - 1.0).max(0.0) * takt))),
