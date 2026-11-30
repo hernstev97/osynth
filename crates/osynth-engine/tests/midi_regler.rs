@@ -583,3 +583,41 @@ fn serum_vst3_pitchbend_verschiebt_die_tonhoehe() {
     assert!(a > 10.0 * b.max(1e-5), "Sustain kommt nicht an: mit {a}, ohne {b}");
     assert!(rms(&mit[6 * SPB..]) < 0.1 * a, "nach dem Loslassen klingt es weiter");
 }
+
+// ------------------------------------------------------------------------------------------
+// yabridge: Kontakt 8 (Windows-VST3 über Wine). Nur von Hand, weil Wine starten muss:
+// `cargo test -p osynth-engine --test midi_regler yabridge -- --ignored --nocapture`
+// ------------------------------------------------------------------------------------------
+
+/// Ein yabridge-Instrument bekommt dieselben Ereignisse (derselbe VST3-Weg im Worker): Der
+/// Export mit Pitchbend, Modulation und Sustain läuft durch, das Plugin bleibt am Leben. Ohne
+/// geladenes Kontakt-Instrument klingt nichts, die Wirkung lässt sich so nicht messen.
+#[test]
+#[ignore]
+fn yabridge_kontakt_bekommt_regler_ohne_ausfall() {
+    let Some(pfad) = plugin("~/.vst3/yabridge/Kontakt 8.vst3") else {
+        eprintln!("Kontakt 8 (yabridge) fehlt, Test übersprungen");
+        return;
+    };
+    testplugin();
+    let d = ordner("regler-yabridge");
+    let mut p = Projekt::neu("Kontakt", 120.0);
+    let s = p.spur_hinzufuegen("Kontakt", SpurArt::Midi);
+    let g = s.kanal.plugin_hinzufuegen(PluginFormat::Vst3, &pfad, "", "Kontakt 8");
+    g.instrument = true;
+    let regler = vec![
+        bahn(ReglerArt::Pitchbend, &[(0.0, 8192), (2.0, 16383), (3.0, 0)]),
+        bahn(ReglerArt::MODULATION, &[(0.0, 0), (4.0, 127)]),
+        bahn(ReglerArt::SUSTAIN, &[(0.5, 127), (3.5, 0)]),
+        bahn(ReglerArt::Aftertouch, &[(1.0, 90)]),
+    ];
+    s.clip_hinzufuegen("Clip", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(60, 0.0, 2.0), note(64, 1.0, 2.0)], regler }));
+    let ziel = d.join("kontakt.wav");
+    let e = Export { ziel: ziel.clone(), bereich: Some((0.0, 6.0)), abtastrate: SR, bits: 32, ausklang_s: 0.0 };
+    let t0 = std::time::Instant::now();
+    Engine::exportieren(&p, &Quelle(d.clone()), &e, &mut |_| {}).expect("Export mit Kontakt 8");
+    let v = wav_lesen(&ziel);
+    assert_eq!(v.len(), 2 * 6 * SPB);
+    assert!(v.iter().all(|x| x.is_finite()));
+    eprintln!("Kontakt 8 (yabridge): Export mit Reglern in {:.1} s durchgelaufen, RMS {:.5}", t0.elapsed().as_secs_f64(), rms(&v));
+}

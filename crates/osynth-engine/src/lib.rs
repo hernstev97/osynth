@@ -29,6 +29,8 @@
 //!   Audio-Threads (Aufrufe der Oberfläche und ein Pflege-Thread alle 10 ms).
 //! * `graph`: Kanäle, Ketten, Sends, Busse (topologisch), Solo-Regeln.
 //! * `clips`, `samples`, `metronom`, `messung`, `aufnahme`, `export`.
+//! * `regler`: CC, Pitchbend und Aftertouch aus MIDI-Clips (OSY-24): Sollwert je Stelle im Song,
+//!   dadurch „Chase“ nach jedem Sprung; Einsammeln bei der Aufnahme.
 //!
 //! Signalfluss je Kanal: Quelle → Geräte-Kette → Sends vor dem Fader → Fader und Pan →
 //! Sends nach dem Fader (vor dem Pan) → Ausgang (Master oder Bus). Am Ende: Master-Kette,
