@@ -2,8 +2,10 @@
 //!
 //! `cargo run --release -p osynth --example ansicht -- <ordner> <breite> <hoehe> <ppp> <szene>`
 //! Szenen: `plugin-menue` (Geräte-Reiter, Plugin-Suche offen), `mixer`, `geraete`,
-//! `arrangement` (Demo „Nachtfahrt“), `pianoroll` (Demo, Editor mit dem Bass-Clip),
-//! `magnet` (Knopfgruppe `[Magnet | 1/16 ⌄]`, OSY-4: Einrasten an und aus).
+//! `arrangement` (Demo „Nachtfahrt“), `pianoroll-demo` (Demo, Editor mit dem Clip „Bass Drop“),
+//! `magnet` (Knopfgruppe `[Magnet | 1/16 ⌄]`, OSY-4: Einrasten an und aus),
+//! `pianoroll` (Bassfigur mit Anschlag-Spur), `pianoroll-quantisieren` (dazu das
+//! Aufklappfeld „Quantisieren“ offen).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -24,10 +26,10 @@ fn main() {
         return magnet(&aus, b, h, ppp);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
-    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll");
+    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo");
     let start = match szene.as_str() {
         "arrangement" => Start::Demo(None),
-        "pianoroll" => Start::Demo(Some("editor".into())),
+        "pianoroll-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
     let app = App::aufbauen(&egui::Context::default(), None, start);
@@ -67,11 +69,27 @@ fn main() {
             }
         }
         "geraete" => klick(&mut hh, "Geräte"),
-        "arrangement" | "pianoroll" => {
+        "arrangement" | "pianoroll-demo" => {
             // Maus aus dem Bild, damit keine Hervorhebung stört
             hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
             for _ in 0..4 {
                 hh.step();
+            }
+        }
+        "pianoroll" | "pianoroll-quantisieren" => {
+            pianoroll_szene(&mut hh, &klick);
+            if szene == "pianoroll-quantisieren" {
+                klick(&mut hh, "Quantisieren einstellen");
+                klick(&mut hh, "1/8");
+                // Swing etwa 60 %
+                let sw = hh.query_by_label("Swing").expect("Swing").rect();
+                let p = egui::pos2(sw.min.x + sw.width() * 0.4, sw.center().y);
+                maus(&mut hh, p, true);
+                maus(&mut hh, p, false);
+                hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+                for _ in 0..4 {
+                    hh.step();
+                }
             }
         }
         "startmarker" => {
@@ -131,4 +149,89 @@ fn magnet(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
     let ziel = aus.join(format!("magnet-{b}x{h}@{ppp}.png"));
     img.save(&ziel).unwrap();
     println!("{}", ziel.display());
+}
+
+fn maus(hh: &mut Harness<App>, p: egui::Pos2, an: bool) {
+    hh.event(Event::PointerMoved(p));
+    hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: an, modifiers: Modifiers::NONE });
+    hh.step();
+}
+
+fn ziehen(hh: &mut Harness<App>, von: egui::Pos2, nach: egui::Pos2) {
+    hh.event(Event::PointerMoved(von));
+    hh.step();
+    maus(hh, von, true);
+    for i in 1..=6 {
+        hh.event(Event::PointerMoved(von + (nach - von) * (i as f32 / 6.0)));
+        hh.step();
+    }
+    maus(hh, nach, false);
+    hh.step();
+}
+
+fn taste(hh: &mut Harness<App>, key: Key, mods: Modifiers) {
+    for gedrueckt in [true, false] {
+        hh.event(Event::Key { key, physical_key: None, pressed: gedrueckt, repeat: false, modifiers: mods });
+        hh.step();
+    }
+}
+
+/// MIDI-Clip über vier Takte mit einer Bassfigur, Anschläge mit dem Stift in der
+/// Anschlag-Spur gezeichnet, drei Noten gewählt.
+fn pianoroll_szene(hh: &mut Harness<App>, klick: &dyn Fn(&mut Harness<App>, &str)) {
+    klick(hh, "Stift: neuen MIDI-Clip zeichnen");
+    let r = hh.state().arrangement().spur_lage(0).expect("Spur");
+    let (a, e) = (hh.state().arrangement().x_von(0.05), hh.state().arrangement().x_von(15.95));
+    ziehen(hh, egui::pos2(a, r.center().y), egui::pos2(e, r.center().y));
+    klick(hh, "Zeiger: auswählen, verschieben, Länge ändern, mit Alt kopieren");
+    taste(hh, Key::P, Modifiers::NONE);
+    klick(hh, "Stift: Noten zeichnen");
+    // Fokus in den Editor (Klick in die Klaviatur-Ecke), senkrecht herauszoomen, damit die
+    // Figur auch auf 1920 × 1080 ganz ins Bild passt
+    let g = hh.state().pianoroll().gitter();
+    hh.event(Event::PointerMoved(egui::pos2(g.min.x - 30.0, g.min.y - 12.0)));
+    maus(hh, egui::pos2(g.min.x - 30.0, g.min.y - 12.0), true);
+    maus(hh, egui::pos2(g.min.x - 30.0, g.min.y - 12.0), false);
+    taste(hh, Key::ArrowUp, Modifiers::COMMAND);
+    taste(hh, Key::ArrowUp, Modifiers::COMMAND);
+    let takt: [(u8, f64, f64); 12] = [
+        (60, 0.0, 0.5), (63, 0.5, 0.5), (60, 1.0, 0.5), (67, 1.5, 0.25), (60, 1.75, 0.25), (65, 2.0, 0.5),
+        (60, 2.5, 0.5), (63, 3.0, 1.0), (58, 4.0, 0.5), (60, 4.5, 0.5), (67, 6.0, 1.0), (65, 7.0, 1.0),
+    ];
+    for wdh in [0.0, 8.0] {
+        for &(t, s, l) in &takt {
+            let a = hh.state().pianoroll().punkt(t, wdh + s + 0.02);
+            let e = hh.state().pianoroll().punkt(t, wdh + s + l - 0.02);
+            ziehen(hh, a, e);
+        }
+    }
+    // alles zeigen (Strg+A, Z), dann Anschläge als zwei Bögen mit dem Stift
+    taste(hh, Key::A, Modifiers::COMMAND);
+    taste(hh, Key::Z, Modifiers::NONE);
+    let sp = hh.state().pianoroll().anschlagspur().expect("Anschlag-Spur");
+    for (s0, v0, s1, v1) in [(0.0, 118u8, 3.9, 58u8), (4.0, 70, 7.9, 122), (8.0, 112, 11.9, 64), (12.0, 80, 15.9, 104)] {
+        let x = |s: f64| sp.rect.min.x + sp.achse.x(sp.clip_pos + s);
+        ziehen(hh, egui::pos2(x(s0) + 1.0, sp.y(v0)), egui::pos2(x(s1), sp.y(v1)));
+    }
+    klick(hh, "Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an");
+    taste(hh, Key::Escape, Modifiers::NONE);
+    // drei Noten wählen (Umschalt-Klick)
+    for (i, (t, s)) in [(67u8, 1.6), (60, 1.8), (65, 2.2)].into_iter().enumerate() {
+        let p = hh.state().pianoroll().punkt(t, s);
+        let m = if i == 0 { Modifiers::NONE } else { Modifiers::SHIFT };
+        hh.event(Event::ModifiersChanged(m));
+        hh.event(Event::PointerMoved(p));
+        hh.step();
+        hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: m });
+        hh.step();
+        hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: m });
+        hh.step();
+        hh.event(Event::ModifiersChanged(Modifiers::NONE));
+        hh.step();
+        hh.step();
+    }
+    hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+    for _ in 0..4 {
+        hh.step();
+    }
 }
