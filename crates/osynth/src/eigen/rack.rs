@@ -439,7 +439,6 @@ struct BuerstenSpeicher {
 /// `s` ist der Maßstab ([`Mass::s`]).
 pub fn frontplatte(p: &Painter, pal: &Palette, rect: Rect, s: f32) {
     let ppp = p.pixels_per_point();
-    let px = 1.0 / ppp;
     let radius = 5.0 * s;
     // Verlauf: oben ein heller Schein (Licht von oben), nach unten dunkler
     let h = rect.height().max(1.0);
@@ -484,7 +483,6 @@ pub fn frontplatte(p: &Painter, pal: &Palette, rect: Rect, s: f32) {
     {
         schraube(p, pal, c, r, [28.0, -52.0, 74.0, 11.0][i]);
     }
-    let _ = px;
 }
 
 /// Kleine Schlitzschraube (Schlitz um `winkel` Grad gedreht).
@@ -1102,6 +1100,7 @@ impl Zeiger {
 /// Zeigerinstrument im Anzeigefeld `feld`: Bogen-Skala mit Marken (`stelle` 0 = links … 1 =
 /// rechts), Zeiger an der Stelle `lage`. `oben` = Abstand des Bogenscheitels von der Oberkante
 /// (Grundmaß), `titel` klein unten links.
+#[allow(clippy::too_many_arguments)]
 pub fn zeigerinstrument(p: &Painter, pal: &Palette, feld: Rect, s: f32, marken: &[Marke], lage: f32, oben: f32, titel: &str) {
     let p = &p.with_clip_rect(feld.intersect(p.clip_rect()));
     let ppp = p.pixels_per_point();

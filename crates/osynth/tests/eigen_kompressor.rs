@@ -32,7 +32,7 @@ fn harness_mit(groesse: egui::Vec2, e: KompEinstellung, kurz: bool) -> H {
     let mut h = Harness::builder()
         .with_size(groesse)
         .with_step_dt(1.0 / 60.0)
-        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .with_context_setup(theme::einrichten)
         .build_ui_state(
             |ui, z: &mut Zustand| {
                 let ganz = ui.ctx().content_rect();

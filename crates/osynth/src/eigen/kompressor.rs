@@ -535,6 +535,7 @@ impl Bild<'_, '_> {
 
     /// Aufdruck über einem Regler; beim Überfahren und Ziehen steht dort der Wert. Doppelklick
     /// auf den Aufdruck öffnet ein Feld zum Eintippen.
+    #[allow(clippy::too_many_arguments)]
     fn regler_aufdruck(&mut self, ui: &mut Ui, id: u32, x: f32, y: f32, breite: f32, regler: &Response, aktiv: bool) {
         let b = param(id);
         let m = self.m;
@@ -814,7 +815,7 @@ impl Bild<'_, '_> {
         while g <= voll + 0.01 {
             let t = if g == 0.0 { "0".to_string() } else { format!("−{}", g as i32) };
             rack::text(p, pos2(v.right() + 5.0 * s, vy(g)), Align2::LEFT_CENTER, &t, zahl_schrift.clone(), rack::deckkraft(tinte, 0.78), 0.0);
-            g += schritt * if voll > 20.0 { 1.0 } else { 1.0 };
+            g += schritt;
         }
         let n = (VERLAUF_S * VERLAUF_RATE) as usize;
         let werte = &self.lauf.verlauf;
