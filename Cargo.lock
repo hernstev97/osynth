@@ -3688,6 +3688,7 @@ dependencies = [
  "egui_kittest",
  "hound",
  "libc",
+ "osynth-drummer",
  "osynth-engine",
  "osynth-modell",
  "osynth-plugin-host",

@@ -60,3 +60,7 @@ pub mod kuerzel;
 // OSY-26: Step-Sequencer (Editor, Muster anlegen und ablegen) und die Liste „Steps“
 pub mod steps;
 pub mod steps_leiste;
+// OSY-27: Drummer (Schreiben der Muster, Editor), Leiste „Drummer“ und die Werks-Kits
+pub mod drummer;
+pub mod drummer_leiste;
+pub mod werkskit;

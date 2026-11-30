@@ -121,7 +121,8 @@ pub fn spurkopf_mit_griff(
             theme::T_HI,
         );
         x += w + 8.0;
-        if let Some(instr) = instrument_name(spur).map(str::to_owned)
+        // OSY-27: „Drum-Kit · Hart“, wenn das Kit ein Werks-Kit ist
+        if let Some(instr) = crate::werkskit::instrument_text(spur)
             && x + 30.0 < text_ende {
                 let w = widgets::text_gekuerzt(
                     &painter,

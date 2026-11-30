@@ -174,7 +174,7 @@ pub fn gezogen(ctx: &egui::Context) -> Option<Ziehgut> {
 pub fn gezogenes_plugin(ctx: &egui::Context) -> Option<PluginInfo> {
     match gezogen(ctx)? {
         Ziehgut::Plugin(i) => Some(i),
-        Ziehgut::Sample(_) | Ziehgut::Datei(_) | Ziehgut::Muster(_) => None,
+        Ziehgut::Sample(_) | Ziehgut::Datei(_) | Ziehgut::Muster(_) | Ziehgut::Stil(_) => None,
     }
 }
 

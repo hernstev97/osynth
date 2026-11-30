@@ -58,6 +58,64 @@ const REGLER: f32 = 16.0;
 /// Breite des Rechtsklick-Menüs einer Zeile
 const MENUE_B: f32 = 236.0;
 
+/// Maße der Zeilen und Step-Knöpfe. [`Masse::NORMAL`] ist der Step-Sequencer (Entwurf
+/// `.srow`, `.steps`), [`Masse::KOMPAKT`] die Ansicht neben dem Drummer (OSY-27, Entwurf
+/// `drummer.html`, `.gen`): schmalere Zeilen, kleinere Knöpfe, ohne M, S und Regler.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Masse {
+    pub zeile_h: f32,
+    pub name_b: f32,
+    pub step_b: f32,
+    pub step_h: f32,
+    /// M, S und Regler je Zeile zeigen
+    pub bedienung: bool,
+}
+
+impl Masse {
+    pub const NORMAL: Masse = Masse { zeile_h: ZEILE_H, name_b: NAME_B, step_b: STEP_B, step_h: STEP_H, bedienung: true };
+    pub const KOMPAKT: Masse = Masse { zeile_h: 27.0, name_b: 86.0, step_b: 22.0, step_h: 17.0, bedienung: false };
+
+    /// Abstand der linken Kante des Steps `nr` vom ersten Step.
+    pub fn versatz(&self, nr: u16, gruppe: usize) -> f32 {
+        nr as f32 * (self.step_b + STEP_ABSTAND) + (nr as usize / gruppe.max(1)) as f32 * GRUPPE_ABSTAND
+    }
+
+    /// Breite von `n` Steps.
+    pub fn breite(&self, n: u16, gruppe: usize) -> f32 {
+        if n == 0 { 0.0 } else { self.versatz(n - 1, gruppe) + self.step_b }
+    }
+
+    /// Abstand vom linken Rand der Fläche bis zum ersten Step.
+    pub fn steps_ab(&self, regler: usize) -> f32 {
+        let bedienung = if self.bedienung { 2.0 * (MS_B + LUECKE) + regler as f32 * (REGLER + LUECKE) } else { 0.0 };
+        RAND + self.name_b + LUECKE + bedienung + 6.0
+    }
+}
+
+/// Wie sich der Step-Sequencer in diesem Bild zeigt. Die Vorgabe ist der gewöhnliche
+/// Step-Sequencer. Der Drummer (OSY-27, `drummer.rs`) stellt sie vor jedem Bild ein: kompakte
+/// Maße, Steps gesperrt (er schreibt sie), nur die Zeilen mit Schlägen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ansicht {
+    pub masse: Masse,
+    /// Steps und Zeilen lassen sich nicht von Hand ändern (anhören und wählen geht). Ein
+    /// Versuch setzt [`StepEditor::hand_nehmen`].
+    pub gesperrt: bool,
+    /// Nur diese Zeilen zeigen (IDs); `None` = alle
+    pub sichtbar: Option<Vec<String>>,
+    /// Kopfzeile ohne Schritt, Länge, Swing und Anschlag (nur Name, Spur, Länge)
+    pub ohne_werte: bool,
+    /// Nur dieses Fenster der Steps zeigen (erster Step, Anzahl), ohne waagrechten Bildlauf:
+    /// Der Drummer zeigt ganze Takte und blättert.
+    pub fenster: Option<(u16, u16)>,
+}
+
+impl Default for Ansicht {
+    fn default() -> Self {
+        Ansicht { masse: Masse::NORMAL, gesperrt: false, sichtbar: None, ohne_werte: false, fenster: None }
+    }
+}
+
 /// Welche Regler eine Zeile zeigt. Der Entwurf zeigt einen (Lautstärke); Pan und Tonhöhe
 /// stehen dann im Rechtsklick-Menü der Zeile. `Drei` zeigt alle drei in der Zeile (näher an
 /// FL, das Pan und Lautstärke nebeneinander hat). Frage an Steven im Bericht.
@@ -387,43 +445,46 @@ pub struct Lage {
     pub steps: u16,
     /// Anschlag-Bereich, wenn er offen ist
     pub anschlag: Option<Rect>,
+    /// Maße dieses Bilds (OSY-27: kompakt neben dem Drummer)
+    pub masse: Masse,
 }
 
 impl Default for Lage {
     fn default() -> Self {
-        Lage { flaeche: Rect::NOTHING, steps_x: 0.0, scroll_x: 0.0, scroll_y: 0.0, gruppe: 4, zeilen: 0, steps: 16, anschlag: None }
+        Lage { flaeche: Rect::NOTHING, steps_x: 0.0, scroll_x: 0.0, scroll_y: 0.0, gruppe: 4, zeilen: 0, steps: 16, anschlag: None, masse: Masse::NORMAL }
     }
 }
 
-/// Abstand der linken Kante des Steps `nr` vom ersten Step.
+/// Abstand der linken Kante des Steps `nr` vom ersten Step (gewöhnliche Maße).
 pub fn step_versatz(nr: u16, gruppe: usize) -> f32 {
-    nr as f32 * (STEP_B + STEP_ABSTAND) + (nr as usize / gruppe.max(1)) as f32 * GRUPPE_ABSTAND
+    Masse::NORMAL.versatz(nr, gruppe)
 }
 
-/// Breite von `n` Steps.
+/// Breite von `n` Steps (gewöhnliche Maße).
 pub fn steps_breite(n: u16, gruppe: usize) -> f32 {
-    if n == 0 { 0.0 } else { step_versatz(n - 1, gruppe) + STEP_B }
+    Masse::NORMAL.breite(n, gruppe)
 }
 
 impl Lage {
     /// Obere Kante der Zeile `i`.
     pub fn zeile_y(&self, i: usize) -> f32 {
-        self.flaeche.min.y + i as f32 * ZEILE_H - self.scroll_y
+        self.flaeche.min.y + i as f32 * self.masse.zeile_h - self.scroll_y
     }
 
     /// Zeile unter y (auch die „+ Zeile“-Zeile zählt nicht).
     pub fn zeile_bei(&self, y: f32) -> Option<usize> {
-        let i = ((y - self.flaeche.min.y + self.scroll_y) / ZEILE_H).floor();
+        let i = ((y - self.flaeche.min.y + self.scroll_y) / self.masse.zeile_h).floor();
         (i >= 0.0 && (i as usize) < self.zeilen).then_some(i as usize)
     }
 
     pub fn step_x(&self, nr: u16) -> f32 {
-        self.steps_x - self.scroll_x + step_versatz(nr, self.gruppe)
+        self.steps_x - self.scroll_x + self.masse.versatz(nr, self.gruppe)
     }
 
     /// Knopf des Steps `nr` in Zeile `i`.
     pub fn step_rect(&self, i: usize, nr: u16) -> Rect {
-        Rect::from_min_size(pos2(self.step_x(nr), self.zeile_y(i) + (ZEILE_H - STEP_H) / 2.0), vec2(STEP_B, STEP_H))
+        let m = self.masse;
+        Rect::from_min_size(pos2(self.step_x(nr), self.zeile_y(i) + (m.zeile_h - m.step_h) / 2.0), vec2(m.step_b, m.step_h))
     }
 
     /// Step unter x: die Lücke rechts neben einem Knopf gehört noch zu ihm (Malen ohne Löcher).
@@ -432,21 +493,22 @@ impl Lage {
         if rel < 0.0 {
             return None;
         }
-        (0..self.steps).rev().find(|&nr| rel >= step_versatz(nr, self.gruppe)).filter(|&nr| nr + 1 < self.steps || rel <= step_versatz(nr, self.gruppe) + STEP_B + STEP_ABSTAND)
+        let m = self.masse;
+        (0..self.steps).rev().find(|&nr| rel >= m.versatz(nr, self.gruppe)).filter(|&nr| nr + 1 < self.steps || rel <= m.versatz(nr, self.gruppe) + m.step_b + STEP_ABSTAND)
     }
 
     /// Namensfeld der Zeile `i`.
     pub fn name_rect(&self, i: usize) -> Rect {
-        Rect::from_min_size(pos2(self.flaeche.min.x + RAND, self.zeile_y(i)), vec2(NAME_B, ZEILE_H))
+        Rect::from_min_size(pos2(self.flaeche.min.x + RAND, self.zeile_y(i)), vec2(self.masse.name_b, self.masse.zeile_h))
     }
 
     fn ms_x(&self) -> f32 {
-        self.flaeche.min.x + RAND + NAME_B + LUECKE
+        self.flaeche.min.x + RAND + self.masse.name_b + LUECKE
     }
 
     /// Knopf „M“ der Zeile `i`.
     pub fn stumm_rect(&self, i: usize) -> Rect {
-        Rect::from_min_size(pos2(self.ms_x(), self.zeile_y(i) + (ZEILE_H - MS_H) / 2.0), vec2(MS_B, MS_H))
+        Rect::from_min_size(pos2(self.ms_x(), self.zeile_y(i) + (self.masse.zeile_h - MS_H) / 2.0), vec2(MS_B, MS_H))
     }
 
     /// Knopf „S“ der Zeile `i`.
@@ -457,12 +519,12 @@ impl Lage {
     /// Regler Nummer `k` (0 = Lautstärke, 1 = Pan, 2 = Tonhöhe) der Zeile `i`.
     pub fn regler_rect(&self, i: usize, k: usize) -> Rect {
         let x = self.ms_x() + 2.0 * (MS_B + LUECKE) + k as f32 * (REGLER + LUECKE);
-        Rect::from_min_size(pos2(x, self.zeile_y(i) + (ZEILE_H - REGLER) / 2.0), vec2(REGLER, REGLER))
+        Rect::from_min_size(pos2(x, self.zeile_y(i) + (self.masse.zeile_h - REGLER) / 2.0), vec2(REGLER, REGLER))
     }
 
     /// Zeile „+ Zeile“ unter den Zeilen.
     pub fn plus_rect(&self) -> Rect {
-        Rect::from_min_size(pos2(self.flaeche.min.x, self.zeile_y(self.zeilen)), vec2(self.flaeche.width(), ZEILE_H))
+        Rect::from_min_size(pos2(self.flaeche.min.x, self.zeile_y(self.zeilen)), vec2(self.flaeche.width(), self.masse.zeile_h))
     }
 }
 
@@ -510,6 +572,17 @@ enum Tat {
     ZeileNeu(Option<u8>),
 }
 
+impl Tat {
+    /// Ändert die Tat Steps oder Zeilen des Musters? (Anhören, Wählen und die Werte des Klangs
+    /// im Kit nicht: Die schreibt der Drummer nicht.)
+    fn schreibt(&self) -> bool {
+        matches!(
+            self,
+            Tat::Step(..) | Tat::Anschlag(..) | Tat::Ton(..) | Tat::Umbenennen(..) | Tat::Duplizieren(_) | Tat::Loeschen(_) | Tat::Fuellen(..) | Tat::Schieben(..) | Tat::Leeren(_) | Tat::Verschieben(..) | Tat::ZeileNeu(_)
+        )
+    }
+}
+
 /// Zustand des Step-Sequencers zwischen den Bildern.
 pub struct StepEditor {
     /// gewählte Zeile (ID): ihr Anschlag steht im Anschlag-Bereich
@@ -537,6 +610,12 @@ pub struct StepEditor {
     lage: Lage,
     /// Fläche des Editors im letzten Bild und der Clip darin (Ablegen von außen)
     ablage_ziel: Option<(Rect, String)>,
+    /// Darstellung dieses Bilds (OSY-27); die Vorgabe ist der gewöhnliche Step-Sequencer
+    pub ansicht: Ansicht,
+    /// Jemand hat Steps oder Zeilen von Hand geändert bzw. es bei gesperrter Ansicht versucht
+    hand: bool,
+    /// Werks-Kit, dessen Klänge „+ Zeile“ anbietet (OSY-27)
+    pub werk: osynth_modell::drummer::KitArt,
 }
 
 impl Default for StepEditor {
@@ -558,6 +637,9 @@ impl Default for StepEditor {
             laenge_rest: 0.0,
             lage: Lage::default(),
             ablage_ziel: None,
+            ansicht: Ansicht::default(),
+            hand: false,
+            werk: osynth_modell::drummer::KitArt::Druck,
         }
     }
 }
@@ -592,6 +674,22 @@ impl StepEditor {
     /// Fläche im letzten Bild, auf der ein Sample abgelegt eine Zeile anlegt, mit dem Clip.
     pub fn ablage_bei(&self, pos: Pos2) -> Option<String> {
         self.ablage_ziel.as_ref().filter(|(r, _)| r.contains(pos)).map(|(_, c)| c.clone())
+    }
+
+    /// Hat seit dem letzten Aufruf jemand Steps oder Zeilen von Hand geändert (oder es bei
+    /// gesperrter Ansicht versucht)? Setzt die Marke zurück.
+    pub fn hand_nehmen(&mut self) -> bool {
+        std::mem::take(&mut self.hand)
+    }
+
+    /// Waagrechter Bildlauf der Steps in Punkten; [`Lage::masse`] rechnet Steps um.
+    pub fn bildlauf_x(&self) -> f32 {
+        self.scroll_x
+    }
+
+    /// Bildlauf setzen (wird beim Zeichnen auf den Inhalt begrenzt).
+    pub fn bildlauf_x_setzen(&mut self, x: f32) {
+        self.scroll_x = x.max(0.0);
     }
 
     /// Wird der Editor in diesem Bild nicht gezeichnet (anderer Reiter, anderer Clip), gibt es
@@ -638,6 +736,10 @@ impl StepEditor {
         }
         if neu_name != m.name {
             muster_umbenennen(p, &mid, &neu_name);
+        }
+        // OSY-27: neben dem Drummer stehen rechts dessen Knöpfe, Schritt und Länge gibt er vor
+        if self.ansicht.ohne_werte {
+            return;
         }
 
         // rechts nach links: Anschlag, Swing, Länge, Schritt
@@ -766,11 +868,20 @@ impl StepEditor {
         pa.rect_filled(rect, 0.0, theme::PANEL);
         self.ablage_ziel = None;
         let Some((si, mid)) = Self::muster_von(p, clip_id) else { return };
-        let Some(m) = p.muster(&mid).cloned() else {
+        let Some(mut m) = p.muster(&mid).cloned() else {
             pa.text(rect.center(), Align2::CENTER_CENTER, "Das Muster dieses Clips fehlt im Projekt", theme::schrift(13.0), theme::T_3);
             return;
         };
-        self.ablage_ziel = Some((rect, clip_id.to_string()));
+        // OSY-27: Darstellung dieses Bilds (neben dem Drummer kompakt, gesperrt, nur Zeilen mit Schlägen)
+        let ma = self.ansicht.masse;
+        let gesperrt = self.ansicht.gesperrt;
+        if let Some(ids) = &self.ansicht.sichtbar {
+            m.zeilen.retain(|z| ids.contains(&z.id));
+        }
+        let m = m;
+        if !gesperrt {
+            self.ablage_ziel = Some((rect, clip_id.to_string()));
+        }
         let spur = &p.spuren[si];
         let spur_id = spur.id.clone();
         let kit = spur.drumkit_aktiv().cloned();
@@ -785,19 +896,32 @@ impl StepEditor {
 
         // Aufteilung: Zeilen, darunter (wenn offen) der Anschlag-Bereich; Bildlaufleisten bei Bedarf
         let regler_n = if self.regler == ZeilenRegler::Drei { 3 } else { 1 };
-        let steps_x = rect.min.x + RAND + NAME_B + LUECKE + 2.0 * (MS_B + LUECKE) + regler_n as f32 * (REGLER + LUECKE) + 6.0;
-        let anschlag_r = (self.anschlag_an && rect.height() > ANSCHLAG_H + 2.0 * ZEILE_H).then(|| Rect::from_min_max(pos2(rect.min.x, rect.max.y - ANSCHLAG_H), rect.max));
+        let steps_x = rect.min.x + ma.steps_ab(regler_n);
+        let anschlag_r = (self.anschlag_an && ma.bedienung && rect.height() > ANSCHLAG_H + 2.0 * ZEILE_H).then(|| Rect::from_min_max(pos2(rect.min.x, rect.max.y - ANSCHLAG_H), rect.max));
         let unten = anschlag_r.map(|a| a.min.y).unwrap_or(rect.max.y);
-        let inhalt_b = steps_breite(steps, gruppe) + RAND;
-        let inhalt_h = (m.zeilen.len() + 1) as f32 * ZEILE_H;
+        let inhalt_b = ma.breite(steps, gruppe) + RAND;
+        // die Zeile „+ Zeile“ gibt es nur, wenn man Zeilen anlegen kann
+        let inhalt_h = (m.zeilen.len() + usize::from(!gesperrt)) as f32 * ma.zeile_h;
         let bl = widgets::BILDLAUF_B;
-        let waag = inhalt_b > rect.max.x - steps_x;
+        // OSY-27: mit Fenster kein Bildlauf, nur dessen Steps sind zu sehen
+        let fenster = self.ansicht.fenster.map(|(von, anzahl)| {
+            let von = von.min(steps - 1);
+            (von, anzahl.clamp(1, steps - von))
+        });
+        let waag = fenster.is_none() && inhalt_b > rect.max.x - steps_x;
         let senk = inhalt_h > unten - rect.min.y - if waag { bl } else { 0.0 };
         let flaeche = Rect::from_min_max(rect.min, pos2(rect.max.x - if senk { bl } else { 0.0 }, unten - if waag { bl } else { 0.0 }));
         let sicht_b = (flaeche.max.x - steps_x).max(1.0);
-        self.scroll_x = self.scroll_x.clamp(0.0, (inhalt_b - sicht_b).max(0.0));
+        self.scroll_x = match fenster {
+            Some((von, _)) => ma.versatz(von, gruppe),
+            None => self.scroll_x.clamp(0.0, (inhalt_b - sicht_b).max(0.0)),
+        };
         self.scroll_y = self.scroll_y.clamp(0.0, (inhalt_h - flaeche.height()).max(0.0));
-        let lage = Lage { flaeche, steps_x, scroll_x: self.scroll_x, scroll_y: self.scroll_y, gruppe, zeilen: m.zeilen.len(), steps, anschlag: anschlag_r };
+        let steps_rechts = match fenster {
+            Some((von, anzahl)) => (steps_x + ma.versatz(von + anzahl - 1, gruppe) - ma.versatz(von, gruppe) + ma.step_b + 2.0).min(flaeche.max.x),
+            None => flaeche.max.x,
+        };
+        let lage = Lage { flaeche, steps_x, scroll_x: self.scroll_x, scroll_y: self.scroll_y, gruppe, zeilen: m.zeilen.len(), steps, anschlag: anschlag_r, masse: ma };
         self.lage = lage;
 
         // Mausrad: Zeilen senkrecht, mit Umschalt die Steps waagrecht
@@ -807,26 +931,28 @@ impl StepEditor {
         {
             let (rad, mods) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
             let (dx, dy) = if mods.shift { (rad.y + rad.x, 0.0) } else { (rad.x, rad.y) };
-            self.scroll_x = (self.scroll_x - dx).clamp(0.0, (inhalt_b - sicht_b).max(0.0));
+            if fenster.is_none() {
+                self.scroll_x = (self.scroll_x - dx).clamp(0.0, (inhalt_b - sicht_b).max(0.0));
+            }
             self.scroll_y = (self.scroll_y - dy).clamp(0.0, (inhalt_h - flaeche.height()).max(0.0));
         }
 
         let zp = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
-        let steps_clip = Rect::from_min_max(pos2(steps_x - 2.0, flaeche.min.y), flaeche.max);
+        let steps_clip = Rect::from_min_max(pos2(steps_x - 2.0, flaeche.min.y), pos2(steps_rechts, flaeche.max.y));
         let sp = pa.with_clip_rect(steps_clip.intersect(pa.clip_rect()));
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(flaeche).id_salt(("steps-zeilen", clip_id)));
         kind.set_clip_rect(flaeche.intersect(ui.clip_rect()));
 
         // Fläche der Steps: eine Bedienfläche für Malen und Löschen über alle Zeilen
-        let gitter = Rect::from_min_max(pos2(steps_x, flaeche.min.y), pos2(flaeche.max.x, (lage.zeile_y(m.zeilen.len())).min(flaeche.max.y)));
+        let gitter = Rect::from_min_max(pos2(steps_x, flaeche.min.y), pos2(steps_rechts, (lage.zeile_y(m.zeilen.len())).min(flaeche.max.y)));
         let gitter_resp = (gitter.is_positive()).then(|| kind.interact(gitter, Id::unique(("steps-gitter", clip_id)), Sense::click_and_drag()));
 
         for (i, z) in m.zeilen.iter().enumerate() {
             let y = lage.zeile_y(i);
-            if y > flaeche.max.y || y + ZEILE_H < flaeche.min.y {
+            if y > flaeche.max.y || y + ma.zeile_h < flaeche.min.y {
                 continue;
             }
-            let zr = Rect::from_min_size(pos2(flaeche.min.x, y), vec2(flaeche.width(), ZEILE_H));
+            let zr = Rect::from_min_size(pos2(flaeche.min.x, y), vec2(flaeche.width(), ma.zeile_h));
             let info = zeile_info(z, kit.as_ref());
             let gewaehlt = self.zeile.as_deref() == Some(z.id.as_str());
             let hoerbar = m.hoerbar(z);
@@ -849,50 +975,54 @@ impl StepEditor {
                 malen::text_in(&zp, tr, &info.name, theme::schrift_medium(12.0), if hoerbar { theme::T_HI } else { theme::T_3 });
                 let resp = kind.interact(nr, Id::unique(("steps-name", z.id.as_str())), Sense::click_and_drag());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &info.name));
-                let resp = resp.on_hover_text("Klick: wählen und anhören · Doppelklick: umbenennen · ziehen: umsortieren");
-                if resp.double_clicked() {
+                let resp = resp.on_hover_text(if gesperrt { "Klick: anhören" } else { "Klick: wählen und anhören · Doppelklick: umbenennen · ziehen: umsortieren" });
+                if resp.double_clicked() && !gesperrt {
                     self.umbenennen = Some((z.id.clone(), info.name.clone(), true));
                 } else if resp.clicked() {
                     taten.push(Tat::Waehlen(z.id.clone()));
                     taten.push(Tat::Anhoeren(z.id.clone()));
                 }
-                if resp.drag_started() {
+                if resp.drag_started() && !gesperrt {
                     self.zeile_ziehen = Some(z.id.clone());
                     taten.push(Tat::Waehlen(z.id.clone()));
                 }
-                self.zeilen_menue(&resp, z, &info, steps, plugin.is_some(), &mut taten);
-            }
-
-            // M, S
-            if widgets::schalter(&mut kind, lage.stumm_rect(i), Id::unique(("steps-m", z.id.as_str())), Schalter::Stumm, z.stumm).on_hover_text("Zeile in diesem Muster stumm").clicked() {
-                taten.push(Tat::Stumm(z.id.clone()));
-            }
-            if widgets::schalter(&mut kind, lage.solo_rect(i), Id::unique(("steps-s", z.id.as_str())), Schalter::Solo, z.solo).on_hover_text("Nur diese Zeile (Solo in diesem Muster)").clicked() {
-                taten.push(Tat::Solo(z.id.clone()));
-            }
-
-            // Regler: Lautstärke (Klang im Kit bzw. Zeile), bei `Drei` dazu Pan und Tonhöhe des Klangs
-            let (db, max_db) = match &info.klang {
-                Some(k) => (k.0, PEGEL_MAX_DB),
-                None => (z.lautstaerke_db, 0.0),
-            };
-            let tipp = if info.klang.is_some() { format!("Lautstärke {} (gilt für alle Muster der Spur)", theme::db(db)) } else { format!("Lautstärke {} (über den Anschlag, nur dieses Muster)", theme::db(db)) };
-            let mut w = ((db - PEGEL_MIN_DB) / (max_db - PEGEL_MIN_DB)).clamp(0.0, 1.0).powf(2.0);
-            let standard = ((0.0 - PEGEL_MIN_DB) / (max_db - PEGEL_MIN_DB)).powf(2.0);
-            if kleiner_regler(&mut kind, lage.regler_rect(i, 0), Id::unique(("steps-pegel", z.id.as_str())), &mut w, standard, false, &tipp) {
-                let neu = ((PEGEL_MIN_DB + w.sqrt() * (max_db - PEGEL_MIN_DB)) * 10.0).round() / 10.0;
-                taten.push(Tat::Pegel(z.id.clone(), neu));
-            }
-            if regler_n == 3
-                && let Some(k) = &info.klang
-            {
-                let mut w = (k.1 + 1.0) / 2.0;
-                if kleiner_regler(&mut kind, lage.regler_rect(i, 1), Id::unique(("steps-pan", z.id.as_str())), &mut w, 0.5, true, &format!("Pan {}", theme::pan(k.1))) {
-                    taten.push(Tat::Pan(z.id.clone(), ((w * 2.0 - 1.0) * 100.0).round() / 100.0));
+                if !gesperrt {
+                    self.zeilen_menue(&resp, z, &info, steps, plugin.is_some(), &mut taten);
                 }
-                let mut w = (k.2 + HALBTOENE_MAX) / (2.0 * HALBTOENE_MAX);
-                if kleiner_regler(&mut kind, lage.regler_rect(i, 2), Id::unique(("steps-ht", z.id.as_str())), &mut w, 0.5, true, &format!("Tonhöhe {}", halbtoene_text(k.2))) {
-                    taten.push(Tat::Halbtoene(z.id.clone(), ((w * 2.0 - 1.0) * HALBTOENE_MAX).round()));
+            }
+
+            // M, S und Regler (neben dem Drummer ausgeblendet, OSY-27)
+            if ma.bedienung {
+                if widgets::schalter(&mut kind, lage.stumm_rect(i), Id::unique(("steps-m", z.id.as_str())), Schalter::Stumm, z.stumm).on_hover_text("Zeile in diesem Muster stumm").clicked() {
+                    taten.push(Tat::Stumm(z.id.clone()));
+                }
+                if widgets::schalter(&mut kind, lage.solo_rect(i), Id::unique(("steps-s", z.id.as_str())), Schalter::Solo, z.solo).on_hover_text("Nur diese Zeile (Solo in diesem Muster)").clicked() {
+                    taten.push(Tat::Solo(z.id.clone()));
+                }
+
+                // Regler: Lautstärke (Klang im Kit bzw. Zeile), bei `Drei` dazu Pan und Tonhöhe des Klangs
+                let (db, max_db) = match &info.klang {
+                    Some(k) => (k.0, PEGEL_MAX_DB),
+                    None => (z.lautstaerke_db, 0.0),
+                };
+                let tipp = if info.klang.is_some() { format!("Lautstärke {} (gilt für alle Muster der Spur)", theme::db(db)) } else { format!("Lautstärke {} (über den Anschlag, nur dieses Muster)", theme::db(db)) };
+                let mut w = ((db - PEGEL_MIN_DB) / (max_db - PEGEL_MIN_DB)).clamp(0.0, 1.0).powf(2.0);
+                let standard = ((0.0 - PEGEL_MIN_DB) / (max_db - PEGEL_MIN_DB)).powf(2.0);
+                if kleiner_regler(&mut kind, lage.regler_rect(i, 0), Id::unique(("steps-pegel", z.id.as_str())), &mut w, standard, false, &tipp) {
+                    let neu = ((PEGEL_MIN_DB + w.sqrt() * (max_db - PEGEL_MIN_DB)) * 10.0).round() / 10.0;
+                    taten.push(Tat::Pegel(z.id.clone(), neu));
+                }
+                if regler_n == 3
+                    && let Some(k) = &info.klang
+                {
+                    let mut w = (k.1 + 1.0) / 2.0;
+                    if kleiner_regler(&mut kind, lage.regler_rect(i, 1), Id::unique(("steps-pan", z.id.as_str())), &mut w, 0.5, true, &format!("Pan {}", theme::pan(k.1))) {
+                        taten.push(Tat::Pan(z.id.clone(), ((w * 2.0 - 1.0) * 100.0).round() / 100.0));
+                    }
+                    let mut w = (k.2 + HALBTOENE_MAX) / (2.0 * HALBTOENE_MAX);
+                    if kleiner_regler(&mut kind, lage.regler_rect(i, 2), Id::unique(("steps-ht", z.id.as_str())), &mut w, 0.5, true, &format!("Tonhöhe {}", halbtoene_text(k.2))) {
+                        taten.push(Tat::Halbtoene(z.id.clone(), ((w * 2.0 - 1.0) * HALBTOENE_MAX).round()));
+                    }
                 }
             }
 
@@ -927,10 +1057,11 @@ impl StepEditor {
         let ziel_leiste = gezogen.is_some() && maus.is_some_and(|m| rect.contains(m)) && ui.ctx().layer_id_at(maus.unwrap_or_default()).is_none_or(|l| l == ui.layer_id());
         let ziel_extern = extern_ziehen.is_some_and(|m| rect.contains(m));
         let ziel = ziel_leiste || ziel_extern;
+        let ziel = ziel && !gesperrt;
         let pr = lage.plus_rect();
-        if pr.min.y < flaeche.max.y {
+        if !gesperrt && pr.min.y < flaeche.max.y {
             let cy = pr.center().y;
-            let plus_r = Rect::from_min_size(pos2(pr.min.x + RAND, pr.min.y), vec2(NAME_B, ZEILE_H));
+            let plus_r = Rect::from_min_size(pos2(pr.min.x + RAND, pr.min.y), vec2(ma.name_b, ma.zeile_h));
             let resp = kind.interact(plus_r, Id::unique(("steps-plus", clip_id)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ Zeile"));
             let farbe = if ziel { theme::AMBER } else if resp.hovered() { theme::T } else { theme::T_3 };
@@ -946,11 +1077,13 @@ impl StepEditor {
             // Klick: Klang aus dem Kit, der in diesem Muster noch fehlt, bzw. eine weitere Note
             let fehlend: Vec<(u8, String)> = kit.iter().flat_map(|k| k.klaenge.iter()).filter(|k| m.zeile_fuer_ton(k.ton).is_none()).map(|k| (k.ton, k.name.clone())).collect();
             if kit.is_some() && plugin.is_none() {
-                egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+                // bleibt offen, bis ein Eintrag gewählt oder daneben geklickt ist (Wahl des Werks-Kits)
+                egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                     ui.set_min_width(220.0);
+                    ui.set_max_width(220.0);
                     malen::menue_titel(ui, "Klang aus dem Drum-Kit");
                     if fehlend.is_empty() {
-                        malen::menue_eintrag(ui, "Alle Klänge des Kits haben eine Zeile", "", false);
+                        malen::menue_eintrag(ui, if kit.as_ref().is_some_and(|k| k.klaenge.is_empty()) { "Das Kit ist noch leer" } else { "Alle Klänge des Kits haben eine Zeile" }, "", false);
                     }
                     for (ton, name) in &fehlend {
                         if malen::menue_eintrag(ui, name, &b::notenname(*ton), true).clicked() {
@@ -958,6 +1091,8 @@ impl StepEditor {
                             ui.close();
                         }
                     }
+                    // OSY-27: einzelne Klänge der Werks-Kits als neue Zeile
+                    crate::werkskit::zeilen_menue(ui, &mut self.werk, clip_id, aktionen);
                 });
             } else if resp.clicked() {
                 taten.push(Tat::ZeileNeu(None));
@@ -1001,7 +1136,7 @@ impl StepEditor {
         if let Some(id) = self.zeile_ziehen.clone() {
             let (maus, unten, los) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.any_released()));
             if let (Some(maus), Some(von)) = (maus, m.zeilen.iter().position(|z| z.id == id)) {
-                let vor = (((maus.y - flaeche.min.y + self.scroll_y) / ZEILE_H).round().max(0.0) as usize).min(m.zeilen.len());
+                let vor = (((maus.y - flaeche.min.y + self.scroll_y) / ma.zeile_h).round().max(0.0) as usize).min(m.zeilen.len());
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                 if vor != von && vor != von + 1 {
                     crate::spuren::einfuegelinie(&zp, flaeche.min.x, flaeche.max.x, lage.zeile_y(vor));
@@ -1039,7 +1174,7 @@ impl StepEditor {
         if ziel {
             pa.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(2.0, if plugin.is_some() { theme::T_3 } else { theme::AMBER }), StrokeKind::Inside);
         }
-        if ziel_leiste && crate::spuren::losgelassen(ui.ctx()) {
+        if ziel_leiste && !gesperrt && crate::spuren::losgelassen(ui.ctx()) {
             egui::DragAndDrop::clear_payload(ui.ctx());
             match gezogen {
                 Some(Ziehgut::Sample(sample)) => aktionen.push(Aktion::Steps(StepsAktion::Sample { clip: clip_id.to_string(), sample })),
@@ -1057,6 +1192,13 @@ impl StepEditor {
         }
 
         for t in taten {
+            // OSY-27: Änderungen von Hand merken; neben dem Drummer sind sie gesperrt
+            if t.schreibt() {
+                self.hand = true;
+                if gesperrt {
+                    continue;
+                }
+            }
             self.anwenden(t, p, si, &mid, &spur_id, aktionen, sample_pfad);
         }
     }
@@ -1178,7 +1320,7 @@ impl StepEditor {
         for s in z.steps.iter().filter(|s| s.nr < lage.steps) {
             let x = lage.step_x(s.nr);
             let h = ((s.anschlag as f32 - 1.0) / 126.0 * balken.height()).max(2.0);
-            let br = malen::px_rect(Rect::from_min_max(pos2(x, balken.max.y - h), pos2(x + STEP_B, balken.max.y)), ppp);
+            let br = malen::px_rect(Rect::from_min_max(pos2(x, balken.max.y - h), pos2(x + lage.masse.step_b, balken.max.y)), ppp);
             bp.rect_filled(br, 0.0, malen::schattieren(farbe, -0.25));
             bp.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), (2.0f32).min(br.height()))), 0.0, farbe);
         }
@@ -1360,6 +1502,11 @@ impl StepEditor {
     /// (insbesondere löscht Entf hier nicht den Clip im Arrangement).
     pub fn taste(&mut self, t: Taste, p: &mut Projekt, clip_id: &str) {
         let Some((_, mid)) = Self::muster_von(p, clip_id) else { return };
+        // OSY-27: neben dem Drummer wählen die Pfeile weiter die Zeile, alles andere ist gesperrt
+        if self.ansicht.gesperrt && !matches!(t, Taste::Hoch | Taste::Runter) {
+            self.hand |= matches!(t, Taste::Loeschen | Taste::Ausschneiden | Taste::Einfuegen | Taste::Links | Taste::Rechts);
+            return;
+        }
         let Some(m) = p.muster_mut(&mid) else { return };
         let n = m.steps();
         let idx = self.zeile.as_deref().and_then(|id| m.zeilen.iter().position(|z| z.id == id));
@@ -1495,7 +1642,7 @@ mod tests {
 
     #[test]
     fn lage_der_steps() {
-        let l = Lage { flaeche: Rect::from_min_size(pos2(100.0, 200.0), vec2(900.0, 300.0)), steps_x: 328.0, scroll_x: 0.0, scroll_y: 0.0, gruppe: 4, zeilen: 3, steps: 16, anschlag: None };
+        let l = Lage { flaeche: Rect::from_min_size(pos2(100.0, 200.0), vec2(900.0, 300.0)), steps_x: 328.0, scroll_x: 0.0, scroll_y: 0.0, gruppe: 4, zeilen: 3, steps: 16, anschlag: None, masse: Masse::NORMAL };
         // 26 breit, 3 Abstand, nach je vier Steps 5 mehr (Entwurf)
         assert_eq!(step_versatz(0, 4), 0.0);
         assert_eq!(step_versatz(3, 4), 87.0);

@@ -46,6 +46,8 @@ pub enum Liste {
     Plugins,
     /// Muster des Projekts (OSY-26, `steps_leiste.rs`)
     Steps,
+    /// Stile des Drummers (OSY-27, `drummer_leiste.rs`)
+    Drummer,
 }
 
 /// Ein Ordner als Ziel zum Hineinziehen.
@@ -120,6 +122,8 @@ pub struct Leiste {
     zuletzt_vorgehoert: Option<(PathBuf, Quelle)>,
     /// Liste „Steps“ (OSY-26)
     pub steps: crate::steps_leiste::StepsListe,
+    /// Liste „Drummer“ (OSY-27)
+    pub drummer: crate::drummer_leiste::DrummerListe,
 }
 
 impl Default for Leiste {
@@ -146,6 +150,7 @@ impl Default for Leiste {
             umbenennen: None,
             zuletzt_vorgehoert: None,
             steps: Default::default(),
+            drummer: Default::default(),
         }
     }
 }
@@ -159,7 +164,7 @@ impl Leiste {
         let eintraege: [(Icon, &str, Option<Option<Liste>>, bool); 6] = [
             (Icon::Bars, "Arrange", Some(None), false),
             (Icon::Grid, "Steps", Some(Some(Liste::Steps)), false),
-            (Icon::Drum, "Drummer", None, true),
+            (Icon::Drum, "Drummer", Some(Some(Liste::Drummer)), false),
             (Icon::Score, "Noten", None, true),
             (Icon::Wave, "Samples", Some(Some(Liste::Samples)), false),
             (Icon::Keys, "Plugins", Some(Some(Liste::Plugins)), false),
@@ -313,6 +318,10 @@ impl Leiste {
         if l == Liste::Steps {
             return self.steps.zeichnen(ui, rect, &sitzung.projekt, aktionen);
         }
+        // OSY-27: ebenso die Liste „Drummer“
+        if l == Liste::Drummer {
+            return self.drummer.zeichnen(ui, rect, &sitzung.projekt, aktionen);
+        }
         let ctx = ui.ctx().clone();
         if let Some(rx) = &self.dauer_rx {
             for (p, d) in rx.try_iter() {
@@ -328,6 +337,7 @@ impl Leiste {
             Liste::Samples => "Samples",
             Liste::Plugins => "Plugins",
             Liste::Steps => "Steps",
+            Liste::Drummer => "Drummer",
         };
         p.text(pos2(rect.min.x + 12.0, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(13.0), theme::T_HI);
         let mut taten = Vec::new();
@@ -378,7 +388,7 @@ impl Leiste {
         let zeilen = match l {
             Liste::Samples => self.zeilen_samples(sitzung, &suche, &ctx),
             Liste::Plugins => self.zeilen_plugins(&suche),
-            Liste::Steps => Vec::new(),
+            Liste::Steps | Liste::Drummer => Vec::new(),
         };
         let gezogen = egui::DragAndDrop::payload::<Ziehgut>(&ctx);
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -398,7 +408,7 @@ impl Leiste {
                 Ziehgut::Sample(s) => s.datei.clone(),
                 Ziehgut::Datei(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
                 Ziehgut::Plugin(i) => i.name.clone(),
-                Ziehgut::Muster(_) => String::new(),
+                Ziehgut::Muster(_) | Ziehgut::Stil(_) => String::new(),
             };
             let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("leiste-ziehen")));
             let b = malen::textbreite(&lp, &name, theme::schrift(12.0)) + 16.0;
