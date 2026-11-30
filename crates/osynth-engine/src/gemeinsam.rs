@@ -265,6 +265,8 @@ pub(crate) enum ZuKern {
     Vorhoeren(Option<Box<crate::vorhoeren::VorhoerPuffer>>),
     /// Vorhör-Lautstärke (linear)
     VorhoerPegel(f32),
+    /// Automation eines Kanals (OSY-21): neue Liste, `None` = keine wirksame Kurve mehr
+    Automation { generation: u64, kanal: usize, liste: Option<Box<crate::automation::AutoKanal>> },
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.
@@ -272,6 +274,7 @@ pub(crate) enum Muell {
     Graph(#[allow(dead_code)] Box<crate::graph::Graph>),
     Clips(#[allow(dead_code)] Box<crate::clips::ClipListe>),
     Vorhoeren(#[allow(dead_code)] Box<crate::vorhoeren::VorhoerPuffer>),
+    Automation(#[allow(dead_code)] Box<crate::automation::AutoKanal>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

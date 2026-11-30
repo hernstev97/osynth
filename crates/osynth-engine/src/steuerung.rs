@@ -252,6 +252,8 @@ pub(crate) struct Steuerung {
     auto_mithoeren: bool,
     /// Samples vorhören (OSY-20): Dekodieren im Hintergrund
     vorhoerer: crate::vorhoeren::Vorhoerer,
+    /// Automation (OSY-21): was beim Kern liegt und was gerade von Hand gehalten wird
+    auto: crate::automation::AutoSteuerung,
 }
 
 fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
@@ -334,6 +336,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         aufnahme_korrektur: opt.aufnahme_korrektur,
         auto_mithoeren: opt.kern.auto_mithoeren,
         vorhoerer: crate::vorhoeren::Vorhoerer::neu(sr),
+        auto: Default::default(),
     };
     let mut st = st;
     st.aufnahme_latenz_senden();
@@ -422,6 +425,7 @@ impl Steuerung {
                     self.clips_senden(s, tw.tempo);
                 }
             }
+            self.automation_senden(p);
         }
         if self.tw != Some(tw) {
             self.tw = Some(tw);
@@ -432,6 +436,13 @@ impl Steuerung {
             self.bauen();
         }
         self.samples_aufraeumen();
+    }
+
+    /// Automation (OSY-21): geänderte Kurven ohne Neuaufbau an den Kern.
+    fn automation_senden(&mut self, p: &Projekt) {
+        for m in self.auto.abgleichen(p, &self.layout, self.generation) {
+            self.senden(m);
+        }
     }
 
     fn clips_senden(&mut self, s: &osynth_modell::Spur, tempo: f64) {
@@ -545,7 +556,8 @@ impl Steuerung {
     }
 
     fn werte_setzen(&mut self, p: &Projekt) {
-        let stumm = Stummschaltung::neu(p);
+        let auto = &self.auto;
+        let stumm = Stummschaltung::neu_mit(p, &|id, k| auto.stumm_fest(id, k));
         let kanaele = p
             .spuren
             .iter()
@@ -639,7 +651,8 @@ impl Steuerung {
             clips: &mut clips,
             alt: Some(&alt),
         };
-        let (g, layout, meldungen) = graph::bauen(&p, &mut u);
+        let (mut g, layout, meldungen) = graph::bauen(&p, &mut u);
+        self.auto.einsetzen(&mut g, &layout, &p);
         self.latenz_gebaut = latenz_gebaut;
         self.spur_clips = p.spuren.iter().map(|s| (s.id.clone(), s.clips.clone())).collect();
         self.senden(ZuKern::Graph(g));
@@ -676,6 +689,18 @@ impl Steuerung {
                 }
             }
             Befehl::ClipSolo { clip_id } => self.clip_solo = clip_id,
+            Befehl::AutomationHalten { ziele } => {
+                if self.auto.halten(ziele)
+                    && let Some(p) = self.letztes.take()
+                {
+                    // Stumm-Taste und Kurven neu bewerten; ein fälliger Neuaufbau nimmt es selbst mit
+                    self.werte_setzen(&p);
+                    if !self.neu_bauen {
+                        self.automation_senden(&p);
+                    }
+                    self.letztes = Some(p);
+                }
+            }
             Befehl::AutoMithoeren(an) => {
                 self.auto_mithoeren = an;
                 self.senden(ZuKern::AutoMithoeren(an));
@@ -1074,6 +1099,7 @@ impl Steuerung {
                 HostEreignis::ParameterGeaendert { plugin_id, param_id, wert } => {
                     Ereignis::ParameterGeaendert { plugin_id, param_id, wert }
                 }
+                HostEreignis::ParameterGeste { plugin_id, param_id, beginn } => Ereignis::ParameterGeste { plugin_id, param_id, beginn },
                 HostEreignis::FensterGeschlossen { plugin_id } => Ereignis::PluginFensterGeschlossen { plugin_id },
                 HostEreignis::Fehler { plugin_id, text } => Ereignis::Fehler(format!("Plugin {plugin_id}: {text}")),
             });

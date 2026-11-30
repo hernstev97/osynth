@@ -11,31 +11,120 @@
 //! * `osynth.test.verzoegerung`: Ausgang = Haupt-Eingang um 64 Samples verzögert, meldet 64 Samples
 //!   Latenz (für den Latenzausgleich über den Sidechain-Weg). Neben-Eingang wird ignoriert.
 //!
+//! * `osynth.test.pegel` (OSY-21, Automation): Ausgang = Haupt-Eingang × Parameter „Pegel“
+//!   (ID 1, 0…1, Standard 1). Der Parameter wirkt **genau ab dem Sample** seines Ereignisses,
+//!   ohne Glättung: So lässt sich nachmessen, ob Automation zeitgenau ankommt. Parameter
+//!   „Fahrt“ (ID 2): Setzt der Host ihn auf einen Wert über 0, fährt das Plugin selbst den
+//!   Pegel in 0,25 s dorthin und meldet das wie ein Dreh am Regler im eigenen Fenster
+//!   (Geste Anfang, Werte, Geste Ende). Keine Latenz.
+//!
 //! Bauen: `cargo build -p osynth-testplugin`; das Bundle ist `target/<profil>/libosynth_testplugin.so`
 //! (als `.clap` kopieren oder direkt laden, der Name ist für CLAP egal).
 use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts, PluginAudioPortsImpl};
 use clack_extensions::latency::{PluginLatency, PluginLatencyImpl};
+use clack_extensions::params::{ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams, PluginMainThreadParams, PluginParams};
 use clack_plugin::entry::prelude::*;
+use clack_plugin::events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent};
+use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
+use clack_plugin::utils::Cookie;
 use std::ffi::CStr;
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const ID_DURCH: &str = "osynth.test.sidechain-durch";
 pub const ID_DUCKER: &str = "osynth.test.ducker";
 pub const ID_VERZOEGERUNG: &str = "osynth.test.verzoegerung";
+pub const ID_PEGEL: &str = "osynth.test.pegel";
+/// Parameter-ID „Pegel“ von `osynth.test.pegel`
+pub const PARAM_PEGEL: u32 = 1;
+/// Parameter-ID „Fahrt“ von `osynth.test.pegel`
+pub const PARAM_FAHRT: u32 = 2;
+/// Dauer einer Fahrt in Sekunden
+pub const FAHRT_S: f64 = 0.25;
 /// Latenz von `osynth.test.verzoegerung` in Samples
 pub const VERZOEGERUNG: usize = 64;
 
 const DURCH: u8 = 0;
 const DUCKER: u8 = 1;
 const VERZ: u8 = 2;
+const PEGEL: u8 = 3;
 
 pub struct TestPlugin<const M: u8>;
 
-pub struct Haupt<const M: u8>;
+/// Was Hauptthread und Audio-Thread teilen: der Pegel (f64 als Bits)
+pub struct Geteilt {
+    pegel: AtomicU64,
+}
 
-impl<'a, const M: u8> PluginMainThread<'a, ()> for Haupt<M> {}
+impl Geteilt {
+    fn neu() -> Geteilt {
+        Geteilt { pegel: AtomicU64::new(1f64.to_bits()) }
+    }
+    fn pegel(&self) -> f64 {
+        f64::from_bits(self.pegel.load(Ordering::Relaxed))
+    }
+}
 
-impl<const M: u8> PluginAudioPortsImpl for Haupt<M> {
+impl<'a> PluginShared<'a> for Geteilt {}
+
+pub struct Haupt<'a, const M: u8> {
+    geteilt: &'a Geteilt,
+}
+
+impl<'a, const M: u8> PluginMainThread<'a, Geteilt> for Haupt<'a, M> {}
+
+impl<const M: u8> PluginMainThreadParams for Haupt<'_, M> {
+    fn count(&self) -> u32 {
+        if M == PEGEL { 2 } else { 0 }
+    }
+
+    fn get_info(&self, param_index: u32, info: &mut ParamInfoWriter) {
+        let (id, name, standard): (u32, &[u8], f64) = match param_index {
+            0 => (PARAM_PEGEL, b"Pegel", 1.0),
+            1 => (PARAM_FAHRT, b"Fahrt", 0.0),
+            _ => return,
+        };
+        info.set(&ParamInfo {
+            id: ClapId::new(id),
+            flags: ParamInfoFlags::IS_AUTOMATABLE,
+            cookie: Cookie::empty(),
+            name,
+            module: b"",
+            min_value: 0.0,
+            max_value: 1.0,
+            default_value: standard,
+        });
+    }
+
+    fn get_value(&self, param_id: ClapId) -> Option<f64> {
+        match param_id.get() {
+            PARAM_PEGEL => Some(self.geteilt.pegel()),
+            PARAM_FAHRT => Some(0.0),
+            _ => None,
+        }
+    }
+
+    fn value_to_text(&self, _param_id: ClapId, value: f64, writer: &mut ParamDisplayWriter) -> std::fmt::Result {
+        write!(writer, "{:.0} %", value * 100.0)
+    }
+
+    fn text_to_value(&self, _param_id: ClapId, _text: &CStr) -> Option<f64> {
+        None
+    }
+
+    fn flush(&self, input: &InputEvents, _output: &mut OutputEvents) {
+        for e in input.iter() {
+            if let Some(CoreEventSpace::ParamValue(p)) = e.as_core_event()
+                && p.param_id().map(|i| i.get()) == Some(PARAM_PEGEL)
+            {
+                self.geteilt.pegel.store(p.value().to_bits(), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
     fn count(&self, is_input: bool) -> u32 {
         if is_input { 2 } else { 1 }
     }
@@ -57,25 +146,86 @@ impl<const M: u8> PluginAudioPortsImpl for Haupt<M> {
     }
 }
 
-impl<const M: u8> PluginLatencyImpl for Haupt<M> {
+impl<const M: u8> PluginLatencyImpl for Haupt<'_, M> {
     fn get(&self) -> u32 {
         if M == VERZ { VERZOEGERUNG as u32 } else { 0 }
     }
 }
 
-pub struct Prozessor<const M: u8> {
+pub struct Prozessor<'a, const M: u8> {
     /// Ringpuffer der Verzögerung (beim Aktivieren reserviert)
     ring: [Vec<f32>; 2],
     pos: usize,
+    geteilt: &'a Geteilt,
+    /// Pegel am Anfang des nächsten Blocks
+    pegel: f64,
+    /// laufende Fahrt: (Ziel, Schritt je Sample, Samples bis zum Ziel)
+    fahrt: Option<(f64, f64, usize)>,
+    sr: f64,
 }
 
-impl<'a, const M: u8> PluginAudioProcessor<'a, (), Haupt<M>> for Prozessor<M> {
-    fn activate(_host: HostAudioProcessorHandle<'a>, _main: &Haupt<M>, _shared: &'a (), _cfg: PluginAudioConfiguration) -> Result<Self, PluginError> {
-        Ok(Prozessor { ring: [vec![0.0; VERZOEGERUNG], vec![0.0; VERZOEGERUNG]], pos: 0 })
+/// Höchstens so viele Pegel-Änderungen je Block (mehr schickt die Engine nicht)
+const MAX_AENDERUNGEN: usize = 128;
+
+impl<const M: u8> Prozessor<'_, M> {
+    /// Parameter-Ereignisse lesen: Pegel-Änderungen mit ihrem Sample in `aend`, Fahrt starten.
+    fn ereignisse(&mut self, input: &InputEvents, output: &mut OutputEvents, aend: &mut [(u32, f64); MAX_AENDERUNGEN]) -> usize {
+        let mut na = 0;
+        for e in input.iter() {
+            let Some(CoreEventSpace::ParamValue(p)) = e.as_core_event() else { continue };
+            match p.param_id().map(|i| i.get()) {
+                Some(PARAM_PEGEL) if na < MAX_AENDERUNGEN => {
+                    aend[na] = (p.header().time(), p.value());
+                    na += 1;
+                }
+                Some(PARAM_FAHRT) if p.value() > 0.0 && self.fahrt.is_none() => {
+                    let dauer = (FAHRT_S * self.sr).round().max(1.0) as usize;
+                    self.fahrt = Some((p.value(), (p.value() - self.pegel) / dauer as f64, dauer));
+                    let _ = output.try_push(ParamGestureBeginEvent::new(p.header().time(), ClapId::new(PARAM_PEGEL)));
+                }
+                _ => {}
+            }
+        }
+        na
     }
 
-    fn process(&mut self, _process: Process, mut audio: Audio, _events: Events) -> Result<ProcessStatus, PluginError> {
+    /// Fahrt um `n` Samples weiterführen und melden (wie ein Dreh am Regler im Fenster).
+    fn fahren(&mut self, n: usize, output: &mut OutputEvents) {
+        let Some((ziel, schritt, rest)) = self.fahrt else { return };
+        let m = n.min(rest);
+        self.pegel = if m == rest { ziel } else { self.pegel + schritt * m as f64 };
+        let zeit = (n.saturating_sub(1)) as u32;
+        let _ = output.try_push(ParamValueEvent::new(zeit, ClapId::new(PARAM_PEGEL), Pckn::match_all(), self.pegel));
+        if m == rest {
+            let _ = output.try_push(ParamGestureEndEvent::new(zeit, ClapId::new(PARAM_PEGEL)));
+            self.fahrt = None;
+        } else {
+            self.fahrt = Some((ziel, schritt, rest - m));
+        }
+    }
+}
+
+impl<const M: u8> PluginAudioProcessorParams for Prozessor<'_, M> {
+    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
+        let mut aend = [(0u32, 0f64); MAX_AENDERUNGEN];
+        let na = self.ereignisse(input, output, &mut aend);
+        if let Some(&(_, w)) = aend[..na].last() {
+            self.pegel = w;
+            self.geteilt.pegel.store(w.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
+
+impl<'a, const M: u8> PluginAudioProcessor<'a, Geteilt, Haupt<'a, M>> for Prozessor<'a, M> {
+    fn activate(_host: HostAudioProcessorHandle<'a>, _main: &Haupt<'a, M>, shared: &'a Geteilt, cfg: PluginAudioConfiguration) -> Result<Self, PluginError> {
+        Ok(Prozessor { ring: [vec![0.0; VERZOEGERUNG], vec![0.0; VERZOEGERUNG]], pos: 0, geteilt: shared, pegel: shared.pegel(), fahrt: None, sr: cfg.sample_rate })
+    }
+
+    fn process(&mut self, _process: Process, mut audio: Audio, events: Events) -> Result<ProcessStatus, PluginError> {
         let n = audio.frames_count() as usize;
+        let mut aend = [(0u32, 0f64); MAX_AENDERUNGEN];
+        let na = if M == PEGEL { self.ereignisse(events.input, events.output, &mut aend) } else { 0 };
+        let pegel_anfang = self.pegel;
         let (ein, aus) = audio.raw_buffers();
         // Rohe Puffer: Kanalzeiger je Port (32 Bit). Fehlt etwas, bleibt der Ausgang still.
         let kanal = |b: &clap_sys::audio_buffer::clap_audio_buffer, c: usize| -> Option<*mut f32> {
@@ -107,6 +257,22 @@ impl<'a, const M: u8> PluginAudioProcessor<'a, (), Haupt<M>> for Prozessor<M> {
                     }
                     let _ = sc;
                 }
+                PEGEL => {
+                    // Pegel wirkt genau ab dem Sample seines Ereignisses; eine Fahrt läuft je Sample
+                    let mut g = pegel_anfang;
+                    let mut k = 0;
+                    let fahrt = self.fahrt;
+                    for i in 0..n {
+                        while k < na && aend[k].0 as usize <= i {
+                            g = aend[k].1;
+                            k += 1;
+                        }
+                        if let Some((ziel, schritt, rest)) = fahrt {
+                            g = if i + 1 >= rest { ziel } else { pegel_anfang + schritt * (i + 1) as f64 };
+                        }
+                        o[i] = haupt.map(|h| h[i]).unwrap_or(0.0) * g as f32;
+                    }
+                }
                 _ => {
                     let r = &mut self.ring[c];
                     let mut pos = self.pos;
@@ -122,17 +288,27 @@ impl<'a, const M: u8> PluginAudioProcessor<'a, (), Haupt<M>> for Prozessor<M> {
         if M == VERZ {
             self.pos = (self.pos + n) % VERZOEGERUNG;
         }
+        if M == PEGEL {
+            if let Some(&(_, w)) = aend[..na].last() {
+                self.pegel = w;
+            }
+            self.fahren(n, events.output);
+            self.geteilt.pegel.store(self.pegel.to_bits(), Ordering::Relaxed);
+        }
         Ok(ProcessStatus::Continue)
     }
 }
 
 impl<const M: u8> Plugin for TestPlugin<M> {
-    type AudioProcessor<'a> = Prozessor<M>;
-    type Shared<'a> = ();
-    type MainThread<'a> = Haupt<M>;
+    type AudioProcessor<'a> = Prozessor<'a, M>;
+    type Shared<'a> = Geteilt;
+    type MainThread<'a> = Haupt<'a, M>;
 
-    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&()>) {
+    fn declare_extensions(builder: &mut PluginExtensions<Self>, _shared: Option<&Geteilt>) {
         builder.register::<PluginAudioPorts>().register::<PluginLatency>();
+        if M == PEGEL {
+            builder.register::<PluginParams>();
+        }
     }
 }
 
@@ -145,7 +321,7 @@ pub struct Eintrag {
 }
 
 struct Fabrik {
-    beschreibungen: [PluginDescriptor; 3],
+    beschreibungen: [PluginDescriptor; 4],
 }
 
 impl Entry for Eintrag {
@@ -156,6 +332,7 @@ impl Entry for Eintrag {
                     beschreibung(ID_DURCH, "Sidechain durch"),
                     beschreibung(ID_DUCKER, "Ducker"),
                     beschreibung(ID_VERZOEGERUNG, "Verzögerung 64"),
+                    beschreibung(ID_PEGEL, "Pegel"),
                 ],
             }),
         })
@@ -179,9 +356,10 @@ impl PluginFactoryImpl for Fabrik {
         let i = self.beschreibungen.iter().position(|d| d.id() == Some(plugin_id))?;
         let d = &self.beschreibungen[i];
         Some(match i as u8 {
-            DURCH => PluginInstance::new::<TestPlugin<DURCH>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
-            DUCKER => PluginInstance::new::<TestPlugin<DUCKER>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
-            _ => PluginInstance::new::<TestPlugin<VERZ>>(host_info, d, |_| Ok(()), |_, _| Ok(Haupt)),
+            DURCH => PluginInstance::new::<TestPlugin<DURCH>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
+            DUCKER => PluginInstance::new::<TestPlugin<DUCKER>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
+            VERZ => PluginInstance::new::<TestPlugin<VERZ>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
+            _ => PluginInstance::new::<TestPlugin<PEGEL>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
         })
     }
 }

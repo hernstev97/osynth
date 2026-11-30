@@ -608,6 +608,8 @@ impl App {
                         offen.retain(|id| id != &plugin_id);
                     }
                 }
+                // OSY-21: Gesten aus dem Plugin-Fenster (Touch, Latch) verarbeitet die Automation
+                Ereignis::ParameterGeste { .. } => {}
                 Ereignis::PluginFensterGeschlossen { .. } => {}
                 Ereignis::SchutzAusgeloest { grund } => {
                     self.schutz_zaehler += 1;

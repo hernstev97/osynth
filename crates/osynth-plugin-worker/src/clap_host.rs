@@ -798,7 +798,10 @@ impl AudioProc for ClapAudio {
                 1 => {
                     let v = self.table.to_plain(e.param_id, e.value);
                     self.ev_in.push(&ParamValueEvent::new(e.offset, ClapId::new(e.param_id), Pckn::match_all(), v));
-                    h.param_seq.fetch_add(1, Ordering::Relaxed);
+                    // Automation (OSY-21) ist keine Zustandsänderung: nicht jedes Mal sichern
+                    if e.flags & osynth_ipc::EV_FLAG_AUTOMATION == 0 {
+                        h.param_seq.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 _ => {}
             }

@@ -19,7 +19,7 @@
 use crate::rt::PluginPlatz;
 use crate::worker::{PluginSpec, Worker};
 use base64::Engine as _;
-use osynth_ipc::{OUT_FENSTER_ZU, OUT_GESTE_ENDE, OUT_LATENZ, OUT_PARAM, OUT_ZUSTAND, Request, Shm};
+use osynth_ipc::{OUT_FENSTER_ZU, OUT_GESTE_BEGINN, OUT_GESTE_ENDE, OUT_LATENZ, OUT_PARAM, OUT_ZUSTAND, Request, Shm};
 use osynth_modell::{Plugin, PluginFormat};
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -64,6 +64,10 @@ pub enum HostEreignis {
     NeuGestartet { plugin_id: String, name: String, ms: u32 },
     /// Parameter im Plugin-Fenster geändert
     ParameterGeaendert { plugin_id: String, param_id: u32, wert: f64 },
+    /// Der Nutzer fasst im Plugin-Fenster einen Regler an (`beginn`) bzw. lässt ihn los (CLAP
+    /// gesture begin/end, VST3 beginEdit/endEdit). Kommt in der Reihenfolge des Plugins zwischen
+    /// den `ParameterGeaendert` desselben Parameters; für die Automation (OSY-21: Touch, Latch).
+    ParameterGeste { plugin_id: String, param_id: u32, beginn: bool },
     /// Fenster vom Nutzer geschlossen
     FensterGeschlossen { plugin_id: String },
     Fehler { plugin_id: String, text: String },
@@ -492,7 +496,6 @@ impl Instanz {
             let tot = r > 0 && pfd.revents != 0;
             // 2. Rückmeldungen lesen (auch beim Tod: was noch im Ring liegt, gilt)
             let h = k.shm.header();
-            params.clear();
             let mut sichern_bald = false;
             for ring in [&h.ring_rt, &h.ring_main] {
                 while let Some(e) = ring.pop() {
@@ -506,14 +509,19 @@ impl Instanz {
                             self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() })
                         }
                         OUT_LATENZ => self.platz.latenz.store(e.wert as u32, Ordering::Relaxed),
-                        OUT_ZUSTAND | OUT_GESTE_ENDE => sichern_bald = true,
+                        OUT_ZUSTAND => sichern_bald = true,
+                        OUT_GESTE_BEGINN | OUT_GESTE_ENDE => {
+                            // Reihenfolge wahren: erst die Werte, die vor der Geste kamen
+                            self.parameter_melden(&mut params);
+                            let beginn = e.art == OUT_GESTE_BEGINN;
+                            self.geteilt.melden(HostEreignis::ParameterGeste { plugin_id: self.id.clone(), param_id: e.id, beginn });
+                            sichern_bald |= !beginn;
+                        }
                         _ => {}
                     }
                 }
             }
-            for (id, wert) in &params {
-                self.geteilt.melden(HostEreignis::ParameterGeaendert { plugin_id: self.id.clone(), param_id: *id, wert: *wert });
-            }
+            self.parameter_melden(&mut params);
             if tot {
                 // Absichtlich beendet (neu_starten, entfernen)? Dann ist der Kanal schon ein anderer.
                 let aktuell = self.kanal.lock().unwrap().as_ref().map(|c| c.pid) == Some(k.pid);
@@ -553,6 +561,13 @@ impl Instanz {
             if faellig && self.sichern_wenn_frei() {
                 aenderung_seit = None;
             }
+        }
+    }
+
+    /// Gesammelte Parameterwerte (je Parameter der letzte) melden und die Liste leeren.
+    fn parameter_melden(&self, params: &mut Vec<(u32, f64)>) {
+        for (id, wert) in params.drain(..) {
+            self.geteilt.melden(HostEreignis::ParameterGeaendert { plugin_id: self.id.clone(), param_id: id, wert });
         }
     }
 
