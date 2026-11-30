@@ -1529,6 +1529,7 @@ pub fn wellenform_zeichnen(
     let sr = u.abtastrate as f64;
     let laenge_frames = u.frames as f64;
     let schritt = 1.0 / ppp; // eine Spalte je physischem Pixel
+    let flex = a.flex_abbildung(); // OSY-55: die Wellenform folgt den Flex-Markern
     let mut mesh = Mesh::default();
     let mut x = malen::px(sichtbar.min.x, ppp);
     while x < sichtbar.max.x {
@@ -1537,8 +1538,8 @@ pub fn wellenform_zeichnen(
         let s0 = c.inhalt_bei(t0);
         let s1 = s0 + schritt as f64 / px_pro_schlag;
         let gain = gain * blenden_faktor(c, a, t0);
-        let mut f0 = (a.versatz_s + s0 * sek_pro_schlag) * sr;
-        let mut f1 = (a.versatz_s + s1 * sek_pro_schlag) * sr;
+        let mut f0 = flex.quelle(a.versatz_s + s0 * sek_pro_schlag) * sr;
+        let mut f1 = flex.quelle(a.versatz_s + s1 * sek_pro_schlag) * sr;
         if a.wiederholen && laenge_frames > 0.0 && f0 >= laenge_frames {
             let k = (f0 / laenge_frames).floor() * laenge_frames;
             f0 -= k;

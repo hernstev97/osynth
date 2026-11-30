@@ -1,12 +1,14 @@
 //! Audio-Editor im unteren Reiter „Editor“ (Stevens Entscheidung vom 27.11., wie Logics
 //! Audio-Spur-Editor): Wellenform des Clips auf der Zeitachse und eine Leiste mit
 //! Stretch-Modus (Rhythmisch/Tonal), Halbtönen, Originaltempo und „folgt Tempo“.
+//! Mit dem Schalter „Flex“ (OSY-55) zeigt der Clip Transienten und Flex-Marker, die sich
+//! direkt setzen und ziehen lassen (Logic: Flex im Audio-Spur-Editor), siehe `flex.rs`.
 use crate::aktion::Aktion;
 use crate::arrangement::{clip_farben, wellenform_zeichnen};
 use crate::bearbeiten as b;
 use crate::malen::{self, GrpArt, Segment};
 use crate::pianoroll::{LINEAL_H, editor_lineal, editor_raster};
-use crate::raster::Zeitachse;
+use crate::raster::{RasterWahl, Zeitachse};
 use crate::theme;
 use crate::wellenform::Wellenformen;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, pos2, vec2};
@@ -18,11 +20,13 @@ pub struct AudioEditor {
     pub achse: Zeitachse,
     angepasst_fuer: Option<String>,
     zieh_rest: f32,
+    /// Raster für Flex-Marker (OSY-55): wie Logics Editor-Raster, Standard 1/16
+    pub raster: RasterWahl,
 }
 
 impl Default for AudioEditor {
     fn default() -> Self {
-        AudioEditor { achse: Zeitachse { px_pro_schlag: 40.0, links: 0.0 }, angepasst_fuer: None, zieh_rest: 0.0 }
+        AudioEditor { achse: Zeitachse { px_pro_schlag: 40.0, links: 0.0 }, angepasst_fuer: None, zieh_rest: 0.0, raster: RasterWahl::default() }
     }
 }
 
@@ -113,14 +117,16 @@ impl AudioEditor {
         x -= 8.0;
         let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(12.0), theme::T_3);
         x = st.min.x - 16.0;
-        self.pegel_feld(ui, &pa, x, cy, p, clip_id, auswahl);
+        let x = self.pegel_feld(ui, &pa, x, cy, p, clip_id, auswahl);
+        flex_schalter(ui, &pa, x - 10.0, cy, p, clip_id);
     }
 
     /// Clip-Lautstärke (OSY-10) als ziehbarer Wert wie Halbtöne: senkrecht ziehen 0,5 dB je
     /// Schritt (Umschalt 0,1 dB), Doppelklick 0 dB. Wirkt relativ auf alle gewählten Audioclips.
+    /// Liefert den linken Rand des Feldes.
     #[allow(clippy::too_many_arguments)]
-    fn pegel_feld(&mut self, ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str, auswahl: &[String]) {
-        let Some(ClipInhalt::Audio(a)) = b::clip(p, clip_id).map(|c| &c.inhalt) else { return };
+    fn pegel_feld(&mut self, ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str, auswahl: &[String]) -> f32 {
+        let Some(ClipInhalt::Audio(a)) = b::clip(p, clip_id).map(|c| &c.inhalt) else { return rechts };
         let text = crate::clipgriffe::pegel_text(a.pegel_db);
         // feste Breite (wie „−60,0 dB“), damit die Leiste beim Ziehen nicht springt
         let probe = Segment { text: Some("−60,0 dB".into()), klein: Some("Lautstärke".into()), ..Default::default() };
@@ -138,6 +144,16 @@ impl AudioEditor {
             let null: Vec<(String, f64)> = b::pegel_ausgang(p, &ids).into_iter().map(|(i, _)| (i, 0.0)).collect();
             b::pegel_relativ(p, &null, 0.0);
         }
+        x
+    }
+
+    /// Lage des Clips (Position, Länge in Schlägen) in der Editorfläche `rect` (mit Lineal).
+    pub fn clip_rect(&self, rect: Rect, position: f64, laenge: f64) -> Rect {
+        let flaeche = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), rect.max);
+        Rect::from_min_max(
+            pos2(flaeche.min.x + self.achse.x(position), flaeche.min.y + 10.0),
+            pos2(flaeche.min.x + self.achse.x(position + laenge), flaeche.max.y - 10.0),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -184,10 +200,7 @@ impl AudioEditor {
         }
         pa.rect_filled(flaeche, 0.0, theme::PANEL);
         editor_raster(&pa.with_clip_rect(flaeche), flaeche, &self.achse, t);
-        let cr = Rect::from_min_max(
-            pos2(flaeche.min.x + self.achse.x(c.position), flaeche.min.y + 10.0),
-            pos2(flaeche.min.x + self.achse.x(c.position + c.laenge), flaeche.max.y - 10.0),
-        );
+        let cr = self.clip_rect(rect, c.position, c.laenge);
         let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
         let cp = pa.with_clip_rect(flaeche);
         cp.rect_filled(cr, CornerRadius::same(3), koerper_f.gamma_multiply(0.75));
@@ -217,15 +230,41 @@ impl AudioEditor {
         }
         malen::hlinie(&cp, flaeche.min.x, flaeche.max.x, cr.center().y, Color32::from_white_alpha(18));
         editor_lineal(&pa, lineal_r, &self.achse, t, Some((c.position, c.position + c.laenge, farbe)));
-        let px_ph = flaeche.min.x + self.achse.x(st.position);
-        if px_ph >= rect.min.x && px_ph <= rect.max.x {
-            malen::vstrich(&pa, px_ph, rect.min.y, rect.max.y, theme::T_HI);
-        }
         let resp = ui.interact(rect, Id::unique("ae-flaeche"), Sense::click_and_drag());
         if (resp.clicked() || resp.dragged())
             && let Some(m) = resp.interact_pointer_pos()
         {
             aktionen.push(Aktion::Engine(Befehl::Springen(self.achse.schlag(m.x - flaeche.min.x).max(0.0))));
         }
+        // Flex (OSY-55): Marker im Clip setzen und ziehen. Liegt über der Fläche, ein Klick in
+        // den Clip springt dann nicht, sondern legt Marker an (wie Logic mit Flex an).
+        if let ClipInhalt::Audio(a) = &c.inhalt
+            && a.flex
+        {
+            let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(flaeche));
+            kind.set_clip_rect(flaeche.intersect(ui.clip_rect()));
+            let d = crate::flex::FlexDaten { clip: &c, tempo, taktart: t, px_pro_schlag: self.achse.px_pro_schlag, raster: self.raster, sample_pfad };
+            if let Some(aend) = crate::flex::bedienen(&mut kind, cr, &d)
+                && let ClipInhalt::Audio(a) = &mut p.spuren[si].clips[ci].inhalt
+            {
+                aend.anwenden(a);
+            }
+        }
+        let px_ph = flaeche.min.x + self.achse.x(st.position);
+        if px_ph >= rect.min.x && px_ph <= rect.max.x {
+            malen::vstrich(&pa, px_ph, rect.min.y, rect.max.y, theme::T_HI);
+        }
+    }
+}
+
+/// Schalter „Flex“ in der Leiste (OSY-55), links neben der Lautstärke. Logic: Flex an/aus im
+/// Audio-Spur-Editor; der Modus (Rhythmisch/Tonal) bleibt der Stretch-Modus des Clips.
+fn flex_schalter(ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str) {
+    let Some(ClipInhalt::Audio(a)) = b::clip_mut(p, clip_id).map(|c| &mut c.inhalt) else { return };
+    let seg = Segment::text("Flex").an(a.flex).tipp("Flex Time: Marker an Transienten setzen und ziehen (obere Hälfte mit Ankern, untere einzeln, Doppelklick entfernt)");
+    let x = rechts - malen::grp_breite(pa, GrpArt::Klein, std::slice::from_ref(&seg));
+    let (rs, _) = malen::grp(ui, Id::unique("ae-flex"), pos2(x, cy), GrpArt::Klein, &[seg]);
+    if rs[0].clicked() {
+        a.flex = !a.flex;
     }
 }
