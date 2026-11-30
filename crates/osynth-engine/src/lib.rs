@@ -224,6 +224,12 @@ pub enum Befehl {
     /// Zustände aller laufenden Plugins holen (vor dem Speichern). Antwort kommt als
     /// `Ereignis::PluginZustand` je Plugin.
     PluginZustaendeHolen,
+    /// Das Projekt wurde als Ganzes ersetzt (Version wiederhergestellt, Autosicherung
+    /// übernommen, OSY-51): Beim nächsten [`Engine::projekt`] bekommen laufende Plugins, deren
+    /// `Plugin::zustand` von dem abweicht, mit dem sie geladen wurden oder den sie zuletzt
+    /// gemeldet haben, diesen Zustand gesetzt. Ohne diesen Befehl ändert ein neuer
+    /// `Plugin::zustand` am laufenden Plugin nichts (er kommt ja meist von ihm selbst).
+    PluginZustaendeUebernehmen,
     /// Kopfhörer-Modus (Stevens Entscheidung): hinter allem liegt ein fester Lautstärkedeckel
     /// `deckel_db`; die Schutzgrenze bleibt +6 dBFS. Gilt fürs Programm.
     KopfhoererModus { an: bool, deckel_db: f64 },
@@ -600,6 +606,14 @@ impl Engine {
 
     pub fn ereignisse(&self) -> Vec<Ereignis> {
         self.g.innen.lock().unwrap().ereignisse()
+    }
+
+    /// Zuletzt gesicherte Zustände der laufenden Plugins (Plugin-ID, Bytes), ohne die Prozesse
+    /// zu fragen; die Aufsicht sichert jede Sekunde. Für Stellen ohne Zeit zum Warten (Beenden
+    /// über einen anderen Weg, Plugin antwortet nicht rechtzeitig). Sonst
+    /// [`Befehl::PluginZustaendeHolen`].
+    pub fn gesicherte_plugin_zustaende(&self) -> Vec<(String, Vec<u8>)> {
+        self.g.innen.lock().unwrap().gesicherte_zustaende()
     }
 
     /// Parameter eines Plugins (`Plugin.id`), wie das Plugin sie meldet (Name, Anzeigetext,

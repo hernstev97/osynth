@@ -53,6 +53,7 @@ pub struct Pruefstand {
     st: Steuerung,
     kern: Kern,
     quelle: Box<dyn SampleQuelle>,
+    opt: SteuerOptionen,
 }
 
 impl Pruefstand {
@@ -85,9 +86,21 @@ impl Pruefstand {
             lautheit: true,
             aufnahme_korrektur: o.aufnahme_korrektur,
         };
-        let (mut st, kern) = paar(abtastrate, opt);
+        let (mut st, kern) = paar(abtastrate, opt.clone());
         st.geraet_latenz_setzen(o.geraet_latenz.0, o.geraet_latenz.1, 0);
-        Pruefstand { st, kern, quelle: samples }
+        Pruefstand { st, kern, quelle: samples, opt }
+    }
+
+    /// Wie die Engine beim Neu-Verbinden (anderer Puffer, andere Abtastrate, JACK kam wieder):
+    /// neue Steuerung und neuer Kern, die den Stand der alten übernehmen; Plugins starten in
+    /// neuen Prozessen. Danach wie gewohnt [`Pruefstand::warten`].
+    pub fn neu_aufsetzen(&mut self, abtastrate: u32) {
+        let (mut st, kern) = paar(abtastrate, self.opt.clone());
+        st.uebernehmen(&mut self.st, &*self.quelle);
+        std::mem::swap(&mut self.st, &mut st);
+        self.kern = kern;
+        // alte Steuerung beendet ihre Plugin-Prozesse
+        drop(st);
     }
 
     pub fn abtastrate(&self) -> u32 {
