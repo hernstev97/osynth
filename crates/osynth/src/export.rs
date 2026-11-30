@@ -100,8 +100,12 @@ impl ExportDialog {
                 }
                 rs.iter().position(|x| x.clicked())
             };
-            let takt = projekt.taktart.schlaege_pro_takt();
-            let cycle_text = format!("Cycle (Takt {}–{})", (projekt.loop_bereich.start / takt).floor() as i64 + 1, (projekt.loop_bereich.ende / takt).ceil() as i64 + 1);
+            let zk = projekt.zeitkarte();
+            let cycle_text = format!(
+                "Cycle (Takt {}–{})",
+                crate::raster::takte_bis(projekt.loop_bereich.start, &zk).floor() as i64 + 1,
+                crate::raster::takte_bis(projekt.loop_bereich.ende, &zk).ceil() as i64 + 1
+            );
             zeile(ui, "Bereich", &mut |ui| {
                 let g = if self.bereich == Bereich::Projekt { 0 } else { 1 };
                 if let Some(i) = auswahl(ui, "bereich", &["Ganzes Projekt".into(), cycle_text.clone()], g) {

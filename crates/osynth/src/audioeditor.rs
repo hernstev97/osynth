@@ -56,8 +56,9 @@ fn ziehwert(ui: &mut egui::Ui, id: Id, links: egui::Pos2, etikett: &str, wert: &
 impl AudioEditor {
     /// `auswahl` = gewählte Clips im Arrangement: die Clip-Lautstärke ändert alle relativ (OSY-10).
     pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, clip_id: &str, auswahl: &[String]) {
-        let tempo = p.tempo;
         let Some((si, ci)) = b::clip_finden(p, clip_id) else { return };
+        // „Projekttempo“ für diesen Clip: das Tempo der Karte an seinem Anfang (OSY-23)
+        let tempo = b::tempo_bei(p, p.spuren[si].clips[ci].position);
         let spur_name = p.spuren[si].name.clone();
         let c = &mut p.spuren[si].clips[ci];
         let pa = ui.painter().with_clip_rect(r);
@@ -172,8 +173,10 @@ impl AudioEditor {
     ) {
         let Some((si, ci)) = b::clip_finden(p, clip_id) else { return };
         self.letzte_flaeche = rect;
-        let t = p.taktart;
-        let tempo = p.tempo;
+        let zk = p.zeitkarte();
+        let t = &zk;
+        // Tempo an der Stelle des Clips (OSY-23)
+        let tempo = zk.tempo_bei(p.spuren[si].clips[ci].position.max(0.0));
         let pa = ui.painter().with_clip_rect(rect);
         let lineal_r = Rect::from_min_size(rect.min, vec2(rect.width(), LINEAL_H));
         let flaeche = Rect::from_min_max(pos2(rect.min.x, lineal_r.max.y), rect.max);
@@ -212,7 +215,7 @@ impl AudioEditor {
             let pfad = || sample_pfad(&a.sample);
             match wellen.holen(&a.sample.inhalt, pfad, ui.ctx()) {
                 Some(u) => {
-                    wellenform_zeichnen(&cp, cr, cr.intersect(flaeche), &c, a, &u, self.achse.px_pro_schlag, tempo, inhalt_f);
+                    wellenform_zeichnen(&cp, cr, cr.intersect(flaeche), &c, a, &u, self.achse.px_pro_schlag, &zk, inhalt_f);
                     // Loop-Grenzen und Blenden wie im Arrangement (OSY-10/11)
                     crate::clipgriffe::ueberlagerung_mit_kopf(&cp.with_clip_rect(cr.intersect(flaeche)), cr, &c, self.achse.px_pro_schlag, 2.0);
                     // Sample-Länge und Dehnung als Text
@@ -246,7 +249,7 @@ impl AudioEditor {
         {
             let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(flaeche));
             kind.set_clip_rect(flaeche.intersect(ui.clip_rect()));
-            let d = crate::flex::FlexDaten { clip: &c, tempo, taktart: t, px_pro_schlag: self.achse.px_pro_schlag, raster: self.raster, sample_pfad };
+            let d = crate::flex::FlexDaten { clip: &c, tempo, takte: &zk, px_pro_schlag: self.achse.px_pro_schlag, raster: self.raster, sample_pfad };
             if let Some(aend) = crate::flex::bedienen(&mut kind, cr, &d)
                 && let ClipInhalt::Audio(a) = &mut p.spuren[si].clips[ci].inhalt
             {

@@ -193,40 +193,45 @@ impl Pianoroll {
 }
 
 /// Lineal mit Taktzahlen für die Editoren (Pianoroll, Audio).
-pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, clip: Option<(f64, f64, Color32)>) {
+pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::Takte, clip: Option<(f64, f64, Color32)>) {
     pa.rect_filled(r, 0.0, theme::HEAD);
-    let takt = t.schlaege_pro_takt();
     if let Some((a, e, farbe)) = clip {
         let cr = Rect::from_min_max(pos2(r.min.x + achse.x(a), r.min.y + 18.0), pos2(r.min.x + achse.x(e), r.max.y - 1.0));
         pa.rect_filled(cr.intersect(r), 0.0, schattieren(farbe, -0.18));
     }
-    let mut schritt = 1.0;
-    let breit = malen::textbreite(pa, &((achse.schlag(r.width()) / takt).ceil() as i64 + 1).to_string(), theme::schrift(11.0)) as f64 + 14.0;
-    while schritt * takt * achse.px_pro_schlag < breit {
-        schritt *= 2.0;
+    // sichtbare Takte der Reihe nach (stimmt auch nach einem Taktartwechsel, OSY-23)
+    let bis = achse.schlag(r.width());
+    let mut takte = Vec::new();
+    let mut tk = t.takt_bei(achse.links.max(0.0));
+    while tk.anfang <= bis + 1e-9 && takte.len() < 4096 {
+        takte.push(tk);
+        tk = t.takt(tk.nummer + 1);
     }
-    let a = ((achse.links / takt).floor() as i64).max(0);
-    let e = (achse.schlag(r.width()) / takt).ceil() as i64;
+    let kuerzester = takte.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
+    let mut schritt = 1i64;
+    let breit = malen::textbreite(pa, &(takte.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string(), theme::schrift(11.0)) as f64 + 14.0;
+    while schritt as f64 * kuerzester * achse.px_pro_schlag < breit {
+        schritt *= 2;
+    }
     if achse.px_pro_schlag >= 10.0 {
-        let sl = 4.0 / t.nenner as f64;
-        for n in a..=e {
-            for q in 1..t.zaehler {
-                malen::vstrich(pa, r.min.x + achse.x(n as f64 * takt + q as f64 * sl), r.max.y - 7.0, r.max.y - 1.0, theme::HAIR);
+        for tk in &takte {
+            for q in 1..tk.taktart.zaehler {
+                malen::vstrich(pa, r.min.x + achse.x(tk.anfang + q as f64 * tk.zaehlzeit()), r.max.y - 7.0, r.max.y - 1.0, theme::HAIR);
             }
         }
     }
-    for n in a..=e {
-        let x = r.min.x + achse.x(n as f64 * takt);
-        if n as f64 % schritt == 0.0 {
+    for tk in &takte {
+        let x = r.min.x + achse.x(tk.anfang);
+        if (tk.nummer - 1) % schritt == 0 {
             malen::vstrich(pa, x, r.min.y + 4.0, r.max.y - 1.0, theme::CTL_HI);
-            pa.text(pos2(x + 5.0, r.min.y + 10.0), Align2::LEFT_CENTER, (n + 1).to_string(), theme::schrift(11.0), theme::T_2);
+            pa.text(pos2(x + 5.0, r.min.y + 10.0), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(11.0), theme::T_2);
         }
     }
     malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
 }
 
 /// Senkrechte Rasterlinien (Takt, Schlag, feiner) für Editoren (Audio-Editor: Sechzehntel).
-pub fn editor_raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart) {
+pub fn editor_raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::Takte) {
     malen::raster(pa, r, achse, t, Raster::Sechzehntel, malen::RasterFlaeche::Editor);
 }
 
@@ -237,6 +242,12 @@ pub struct RollDaten<'a> {
 }
 
 impl Pianoroll {
+    /// Taktart am Anfang des offenen Clips (Schrittweiten für Raster „Takt“ und Quantisieren).
+    fn taktart_am_clip(&self, p: &Projekt) -> Taktart {
+        let pos = self.clip.as_deref().and_then(|id| b::clip(p, id)).map(|c| c.position.max(0.0)).unwrap_or(0.0);
+        p.zeitkarte().taktart_bei(pos)
+    }
+
     pub fn oeffnen(&mut self, clip: &str) {
         if self.clip.as_deref() != Some(clip) {
             self.clip = Some(clip.to_string());
@@ -252,7 +263,8 @@ impl Pianoroll {
         let cy = r.center().y;
         let spur = &p.spuren[si];
         let c = &spur.clips[ci];
-        let takte = c.laenge / p.taktart.schlaege_pro_takt();
+        let takte = crate::raster::takte_zwischen(c.position, c.position + c.laenge, &p.zeitkarte());
+        let takte = (takte * 1000.0).round() / 1000.0;
         let info_b = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
         pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
         let neben = format!(" · {} · {} {}", spur.name, theme::zahl(takte, if takte.fract() == 0.0 { 0 } else { 1 }), if takte == 1.0 { "Takt" } else { "Takte" });
@@ -343,7 +355,7 @@ impl Pianoroll {
 
     /// Auswahl (ohne Auswahl: alle Noten) mit den zuletzt gewählten Werten quantisieren.
     pub fn quantisieren(&mut self, p: &mut Projekt) {
-        let q = self.quant.rechnung(self.raster.wert, p.taktart);
+        let q = self.quant.rechnung(self.raster.wert, self.taktart_am_clip(p));
         if let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id))
             && let ClipInhalt::Midi(m) = &mut c.inhalt
         {
@@ -366,7 +378,7 @@ impl Pianoroll {
             self.kuerzel(k, p);
             return;
         }
-        let tk = p.taktart;
+        let tk = self.taktart_am_clip(p);
         let schritt = self.raster.schritt(tk).unwrap_or(0.25);
         if t == Taste::Quantisieren {
             self.quantisieren(p);
@@ -506,8 +518,11 @@ impl Pianoroll {
             pa.text(rect.center(), Align2::CENTER_CENTER, "Doppelklick auf einen Clip öffnet ihn hier", theme::schrift(13.0), theme::T_3);
             return;
         };
-        let t = d.projekt.taktart;
-        let takt = t.schlaege_pro_takt();
+        // Takte über die Zeitkarte (OSY-23); feste Schrittweiten in der Taktart am Clipanfang
+        let zk = d.projekt.zeitkarte();
+        let t = &zk;
+        let taktart = zk.taktart_bei(d.projekt.spuren[si].clips[ci].position.max(0.0));
+        let takt = taktart.schlaege_pro_takt();
         let tempo = d.projekt.tempo;
         let spur_id = d.projekt.spuren[si].id.clone();
         let farbe = theme::spurfarbe(d.projekt.spuren[si].clips[ci].farbe.unwrap_or(d.projekt.spuren[si].farbe));
@@ -785,7 +800,7 @@ impl Pianoroll {
             };
             ui.ctx().set_cursor_icon(cursor);
         }
-        let schritt = self.raster.fang(t);
+        let schritt = self.raster.fang(taktart);
         let rast = |s: f64| match schritt {
             Some(q) => (s / q).round() * q,
             None => s,

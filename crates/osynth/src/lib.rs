@@ -56,3 +56,6 @@ pub mod eingangswahl;
 pub mod einstellungen;
 pub mod einstellungen_dialog;
 pub mod kuerzel;
+// Paket Z (Automation): Tempo-Spur und Taktart-Zeile (OSY-23), Felder der Kopfzeile
+pub mod tempospur;
+pub mod zeitfeld;

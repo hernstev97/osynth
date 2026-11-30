@@ -321,7 +321,7 @@ impl Arrangement {
     }
 
     fn rasten(&self, s: f64, mods: &Modifiers, p: &Projekt) -> f64 {
-        if crate::raster::einrasten_aus(mods) { s } else { self.raster.einrasten(s, p.taktart) }
+        if crate::raster::einrasten_aus(mods) { s } else { self.raster.einrasten(s, &p.zeitkarte()) }
     }
 
     /// Druck mit einem Gesten-Werkzeug über den Spuren beginnen. `clip` = Clip unter der Maus.
@@ -664,7 +664,7 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
                 noten.sort_by(|x, y| x.start.total_cmp(&y.start).then(x.tonhoehe.cmp(&y.tonhoehe)));
                 Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten }), schleife: None }
             }
-            ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, p.tempo) {
+            ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, b::tempo_bei(p, gruppe[0].position)) {
                 Some(mut c) => {
                     c.id = neue_id("clip");
                     c
@@ -772,6 +772,9 @@ pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abt
     // Projekt nur mit diesen Clips: eine Spur ohne Effekte, Fader 0 dB, Master 0 dB
     let mut q = Projekt::neu("Kleben", p.tempo);
     q.taktart = p.taktart;
+    // dieselbe Tempo-Karte: gedehnte Clips kleben so, wie sie im Song klingen (OSY-23)
+    q.tempo_punkte = p.tempo_punkte.clone();
+    q.taktwechsel = p.taktwechsel.clone();
     let t = q.spur_hinzufuegen("Kleben", osynth_modell::SpurArt::Audio);
     t.clips = clips.iter().filter(|c| !c.stumm).cloned().collect();
     // eine Überblendung von außen (Nachbar nicht dabei) wirkt hier nicht; innen bleibt sie
@@ -784,8 +787,11 @@ pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abt
     let info = info?;
     let erste = &clips[0];
     let mut audio = AudioClip::neu(info.sample);
-    audio.quell_tempo = Some(s.projekt.tempo);
-    audio.folgt_tempo = true;
+    // Die neue Datei ist im Tempo des Bereichs gerechnet. Bleibt es dort gleich, folgt der Clip
+    // künftig dem Tempo; wechselt es im Bereich, gibt es kein einzelnes Originaltempo, dann
+    // läuft er in Echtzeit (und passt damit genau auf die Karte, wie sie jetzt ist).
+    audio.quell_tempo = s.projekt.zeitkarte().tempo_im_bereich(a, e);
+    audio.folgt_tempo = audio.quell_tempo.is_some();
     if let ClipInhalt::Audio(x) = &erste.inhalt {
         audio.modus = x.modus;
     }

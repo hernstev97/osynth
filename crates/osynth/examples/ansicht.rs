@@ -25,6 +25,10 @@
 //! (T-Menü an der Maus), `marquee` (Marquee-Bereich über drei Spuren), `blende` (Einblende,
 //! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
 //! „Rechte Maustaste“ offen).
+//! Tempo und Taktart (OSY-23), mit dem Demo-Projekt: `tempo` (globale Spur eingeblendet, Sprung,
+//! Rampe und Taktartwechsel, Maus über einem Punkt), `tempo-menue` (Menü an einem Tempopunkt),
+//! `tempo-taktart` (Feld „Taktart ab Takt …“ offen), `tempo-aus` (dasselbe Projekt ohne die
+//! globale Spur: Lineal und Raster nach den Wechseln).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -45,10 +49,10 @@ fn main() {
         return magnet(&aus, b, h, ppp);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
-    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain");
+    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain") || szene.starts_with("tempo");
     let start = match szene.as_str() {
         "arrangement" | "mixer-demo" => Start::Demo(None),
-        s if s.starts_with("sidechain") => Start::Demo(None),
+        s if s.starts_with("sidechain") || s.starts_with("tempo") => Start::Demo(None),
         "pianoroll-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
@@ -366,6 +370,7 @@ fn main() {
             }
         }
         "clips" => clips_szene(&mut hh),
+        s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
@@ -909,6 +914,61 @@ fn sidechain_szene(hh: &mut Harness<App>, zwei: bool) {
         std::thread::sleep(std::time::Duration::from_millis(30));
     }
     for _ in 0..6 {
+        hh.step();
+    }
+}
+
+/// OSY-23: Demo-Projekt mit Tempo-Karte (Sprung, Rampe) und Taktartwechseln, globale Spur mit G.
+fn tempo_szene(hh: &mut Harness<App>, szene: &str) {
+    use osynth::tempospur::Punkt;
+    use osynth_modell::{Taktwechsel, TempoPunkt};
+    {
+        let p = &mut hh.state_mut().sitzung_mut().projekt;
+        let t = p.tempo;
+        p.tempo_punkte = vec![
+            TempoPunkt { schlag: 32.0, bpm: t + 12.0, rampe: false },
+            TempoPunkt { schlag: 48.0, bpm: t + 12.0, rampe: false },
+            TempoPunkt { schlag: 64.0, bpm: t - 28.0, rampe: true },
+            TempoPunkt { schlag: 80.0, bpm: t, rampe: false },
+        ];
+        // Takt 13 und 14 in 7/8, danach wieder 4/4
+        p.taktwechsel = vec![Taktwechsel { takt: 13, zaehler: 7, nenner: 8 }, Taktwechsel { takt: 15, zaehler: 4, nenner: 4 }];
+    }
+    hh.step();
+    if szene != "tempo-aus" {
+        for gedrueckt in [true, false] {
+            hh.event(Event::Key { key: Key::G, physical_key: None, pressed: gedrueckt, repeat: false, modifiers: Modifiers::NONE });
+            hh.step();
+        }
+    }
+    for _ in 0..4 {
+        hh.step();
+    }
+    let arr = hh.state().arrangement();
+    let achse = arr.achse;
+    let punkt = arr.tempospur.punkt_lage(hh.state().projekt(), &achse, Punkt::Index(2));
+    let takt = arr.tempospur.takt_lage(hh.state().projekt(), &achse, 13);
+    match (szene, punkt) {
+        ("tempo", Some(q)) => hh.event(Event::PointerMoved(q)),
+        ("tempo-menue", Some(q)) => {
+            hh.event(Event::PointerMoved(q));
+            hh.step();
+            for pressed in [true, false] {
+                hh.event(Event::PointerButton { pos: q, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+                hh.step();
+            }
+            hh.event(Event::PointerMoved(q + vec2(60.0, 62.0)));
+        }
+        ("tempo-taktart", _) => {
+            hh.event(Event::PointerMoved(takt));
+            hh.step();
+            maus(hh, takt, true);
+            maus(hh, takt, false);
+            hh.event(Event::PointerMoved(takt + vec2(40.0, 60.0)));
+        }
+        _ => hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0))),
+    }
+    for _ in 0..5 {
         hh.step();
     }
 }

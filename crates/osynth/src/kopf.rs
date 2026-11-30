@@ -7,6 +7,7 @@ use crate::raster;
 use crate::sitzung::Sitzung;
 use crate::tasten::{self, Taste};
 use crate::theme;
+use crate::zeitfeld;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Id, PopupCloseBehavior, Pos2, Rect, Sense, pos2, vec2};
 use osynth_engine::{Befehl, Schutz, Status};
 use osynth_modell::Taktart;
@@ -26,6 +27,8 @@ pub struct Kopf {
     pub oeffnen: Option<&'static str>,
     bearbeiten: Option<(Feld, String, bool)>,
     zieh_rest: f32,
+    /// das laufende Ziehen am Taktart-Feld ändert den Nenner (sonst den Zähler)
+    zieh_nenner: bool,
     versionsname: String,
     titel: Option<String>,
 }
@@ -63,7 +66,7 @@ pub fn taktart_lesen(s: &str) -> Option<Taktart> {
 }
 
 /// „17 3 2 120“ (oder mit Punkten) lesen; fehlende Teile = 1.
-pub fn position_lesen(s: &str, t: Taktart) -> Option<f64> {
+pub fn position_lesen(s: &str, t: impl osynth_modell::Takte) -> Option<f64> {
     let z: Vec<i64> = s.split(|c: char| !c.is_ascii_digit()).filter(|x| !x.is_empty()).filter_map(|x| x.parse().ok()).collect();
     if z.is_empty() {
         return None;
@@ -189,15 +192,15 @@ impl Kopf {
         mx += lcd.breite + 10.0;
         let (r3, _) = malen::grp(ui, id.with("tp3"), pos2(mx, cy), GrpArt::Transport, &tp3);
 
-        let takt = projekt.taktart.schlaege_pro_takt();
+        let zk = projekt.zeitkarte();
         if r1[0].clicked() {
             d.aktionen.push(Aktion::Engine(Befehl::Springen(0.0)));
         }
         if r1[1].clicked() {
-            d.aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).ceil() - 1.0).max(0.0) * takt)));
+            d.aktionen.push(Aktion::Engine(Befehl::Springen(raster::takt_zurueck(st.position, &zk))));
         }
         if r1[2].clicked() {
-            d.aktionen.push(Aktion::Engine(Befehl::Springen(((st.position / takt).floor() + 1.0) * takt)));
+            d.aktionen.push(Aktion::Engine(Befehl::Springen(raster::takt_vor(st.position, &zk))));
         }
         if r2[0].clicked() {
             d.aktionen.push(Aktion::Engine(Befehl::Stop));
@@ -520,16 +523,16 @@ impl Kopf {
                             match f {
                                 Feld::Tempo => {
                                     if let Some(t) = zahl_lesen(&text) {
-                                        projekt.tempo = t.clamp(20.0, 400.0);
+                                        zeitfeld::tempo_setzen(projekt, st.position, t.clamp(20.0, 400.0));
                                     }
                                 }
                                 Feld::Taktart => {
                                     if let Some(t) = taktart_lesen(&text) {
-                                        projekt.taktart = t;
+                                        zeitfeld::taktart_setzen(projekt, st.position, t);
                                     }
                                 }
                                 Feld::Position => {
-                                    if let Some(b) = position_lesen(&text, projekt.taktart) {
+                                    if let Some(b) = position_lesen(&text, &projekt.zeitkarte()) {
                                         aktionen.push(Aktion::Engine(Befehl::Springen(b)));
                                     }
                                 }
@@ -546,14 +549,22 @@ impl Kopf {
                     (0, _) => {
                         let resp = ui.interact(zr, zid, Sense::click()).on_hover_text("Doppelklick: Position eingeben");
                         if resp.double_clicked() {
-                            let tp = raster::takt_position(st.position, projekt.taktart);
+                            let tp = raster::takt_position(st.position, &projekt.zeitkarte());
                             self.bearbeiten = Some((Feld::Position, format!("{} {} {} {}", tp.takt, tp.schlag, tp.teil, tp.tick), true));
                         }
                     }
                     (2, 0) | (2, 1) => {
-                        let resp = ui.interact(zr, zid, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical);
+                        let tipp = if zi == 0 {
+                            "Tempo an der Abspielposition. Ziehen: ändern (Umschalt fein), Doppelklick: eingeben"
+                        } else {
+                            "Taktart an der Abspielposition. Links ziehen: Zähler, rechts ziehen: Nenner, Doppelklick: eingeben"
+                        };
+                        let resp = ui.interact(zr, zid, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text(tipp);
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, if zi == 0 { "Tempo" } else { "Taktart" }));
                         if resp.drag_started() {
                             self.zieh_rest = 0.0;
+                            // Taktart: links vom Schrägstrich der Zähler, rechts der Nenner (OSY-23)
+                            self.zieh_nenner = zi == 1 && resp.interact_pointer_pos().is_some_and(|m| m.x > mitte);
                         }
                         if resp.dragged() {
                             let fein = ui.input(|i| i.modifiers.shift);
@@ -564,14 +575,18 @@ impl Kopf {
                                 self.zieh_rest -= s * schritt;
                                 if zi == 0 {
                                     let d = if fein { 0.1 } else { 1.0 };
-                                    projekt.tempo = ((projekt.tempo + s as f64 * d) * 100.0).round().clamp(2000.0, 40000.0) / 100.0;
+                                    let alt = zeitfeld::tempo_wert(projekt, st.position);
+                                    zeitfeld::tempo_setzen(projekt, st.position, ((alt + s as f64 * d) * 100.0).round().clamp(2000.0, 40000.0) / 100.0);
                                 } else {
-                                    projekt.taktart.zaehler = (projekt.taktart.zaehler as i32 + s as i32).clamp(1, 32) as u8;
+                                    let alt = projekt.zeitkarte().taktart_bei(st.position.max(0.0));
+                                    zeitfeld::taktart_setzen(projekt, st.position, zeitfeld::taktart_schritt(alt, self.zieh_nenner, s as i32));
                                 }
                             }
                         }
                         if resp.double_clicked() {
-                            let t = if zi == 0 { tempo_text(projekt.tempo) } else { format!("{}/{}", projekt.taktart.zaehler, projekt.taktart.nenner) };
+                            let zk = projekt.zeitkarte();
+                            let ta = zk.taktart_bei(st.position.max(0.0));
+                            let t = if zi == 0 { tempo_text(zeitfeld::tempo_wert(projekt, st.position)) } else { format!("{}/{}", ta.zaehler, ta.nenner) };
                             self.bearbeiten = Some((if zi == 0 { Feld::Tempo } else { Feld::Taktart }, t, true));
                         }
                     }
@@ -636,7 +651,11 @@ struct Lcd {
 
 impl Lcd {
     fn messen(p: &egui::Painter, projekt: &osynth_modell::Projekt, st: &Status) -> Lcd {
-        let tp = raster::takt_position(st.position, projekt.taktart);
+        // Position, Zeit, Tempo und Taktart an der Abspielposition (OSY-23)
+        let zk = projekt.zeitkarte();
+        let tp = raster::takt_position(st.position, &zk);
+        let hier = st.position.max(0.0);
+        let taktart = zk.taktart_bei(hier);
         let zelle = |wert: String, etikett: &str, groesse: f32, min: f32, farbe: Color32| {
             let wb = malen::textbreite(p, &wert, theme::schrift_medium(groesse));
             let eb = malen::textbreite(p, &etikett.to_uppercase(), theme::schrift_semibold(8.5)) + 0.8 * etikett.len() as f32;
@@ -649,10 +668,11 @@ impl Lcd {
             zelle(tp.teil.to_string(), "Teil", 23.0, 28.0, theme::T_HI),
             zelle(tp.tick.to_string(), "Tick", 23.0, 42.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(23.0))), theme::T_HI),
         ];
-        let zeit = vec![zelle(raster::zeit_text(projekt.sekunden(st.position)), "Zeit", 16.0, malen::textbreite(p, "0:00:00,000", theme::schrift_medium(16.0)), theme::T)];
+        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", 16.0, malen::textbreite(p, "0:00:00,000", theme::schrift_medium(16.0)), theme::T)];
         let ton = vec![
-            zelle(tempo_text(projekt.tempo), "Tempo", 18.0, 0.0, theme::T_HI),
-            zelle(format!("{}/{}", projekt.taktart.zaehler, projekt.taktart.nenner), "Taktart", 18.0, 0.0, theme::T_HI),
+            // feste Mindestbreite: Das Tempo läuft über eine Rampe, die Zeile darf nicht springen
+            zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "Tempo", 18.0, if zk.tempo_fest() { 0.0 } else { malen::textbreite(p, "000,0", theme::schrift_medium(18.0)) }, theme::T_HI),
+            zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", 18.0, 0.0, theme::T_HI),
             zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", 18.0, 0.0, theme::T_HI),
         ];
         let mut bloecke = Vec::new();
