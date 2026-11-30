@@ -14,6 +14,15 @@ Steven baut einen Track von der Idee bis zum Export, ohne an einer fehlenden Gru
 27. **Zoom und Scroll (Logic mit Strg):** Strg+↑/↓ zoomt senkrecht, Z zoomt auf die Auswahl, ohne Auswahl auf das ganze Projekt, in der Pianoroll auf den Clip; Bildlaufleisten an Arrangement und Pianoroll; Folgen des Playheads an/aus. Alle bestehenden Kürzel bleiben.
 28. **Bibliothek:** liegt unter `~/Musik/OSYNTH/Bibliothek/`. Vorgefertigte Sample-Ordner: Kicks, Snares und Claps, Hi-Hats und Becken, Percussion, Bass, Synths, Loops, FX, Vocals, Ablage. Ein Sample in einen Ordner ziehen kopiert die Datei dorthin. Ein Sample (von außen, z. B. aus Dolphin) direkt auf eine Spur ziehen legt zusätzlich eine Kopie in „Ablage“. Verschieben innerhalb der Bibliothek verschiebt die Datei auf der Platte. Plugin-Ordner sind nur Einträge zum Sortieren, Plugins bleiben, wo sie installiert sind. Projekte behalten ihre eigenen Kopien (projektstand), Umsortieren bricht kein Projekt.
 
+## Von Steven entschieden (30.11., nach dem ersten Test)
+
+29. **Mausrad (OSY-56):** Strg+Rad zoomt waagrecht, Strg+Alt+Rad zoomt senkrecht (Strg+Umschalt+Rad bleibt zusätzlich senkrecht), in Arrangement und Pianoroll. Gebaut, auf main.
+30. **Werkzeuge (OSY-54) wie Logic:** Linksklick-Werkzeug und **Strg+Klick-Werkzeug** (Logic: Cmd-Klick), beide in Menüs oben in der Arrangement-Leiste wählbar. In den Einstellungen lässt sich die **rechte Maustaste als drittes Werkzeug** belegen (Logic: „Rechte Maustaste: Werkzeug zuweisbar“, sonst Kontextmenü). Werkzeuge: Zeiger, Stift, Schere, Kleben, Solo, Stumm, Zoom, Blende, Automation-Auswahl, Automation-Kurve, **Marquee (wichtig)**, Flex.
+31. **Einrasten aufheben beim Ziehen** wechselt von Strg zu **Alt+Umschalt**, weil Strg jetzt das zweite Werkzeug ist. Alt allein kopiert weiter.
+32. **Automation-Werkzeuge** stehen ausgegraut im Menü mit dem Hinweis „kommt mit Automation“, bis der Automation-Meilenstein kommt.
+33. **Flex (OSY-55):** jetzt **Flex Time** (Flex-Marker an Transienten, Ziehen streckt die Nachbarbereiche, mit unseren Modi Rhythmisch/Tonal). Flex Pitch später als eigenes Issue.
+34. **C mit gewählten Clips (OSY-52)** setzt den Cycle genau auf die Clips; **Spuren löschen (OSY-53)** mit Entf oder Strg+Rücktaste.
+
 ## Noch offen bei Steven
 
 Diese Punkte entscheidet Steven. Die Hauptkopie dieses Dokuments unter **`/home/stevenh/projects/daw/docs/arbeitsfluss-plan.md`** (absoluter Pfad, nicht die Kopie in deinem Worktree) wird nachgetragen, sobald er geantwortet hat. Lies sie, wenn du an den Punkt kommst.
