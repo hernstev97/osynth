@@ -241,3 +241,105 @@ fn quantisieren_aufklappfeld_und_q_mit_letzten_werten() {
     pr.taste(Key::Q, Modifiers::NONE);
     assert_eq!(pr.noten(), ist);
 }
+
+// ---------------------------------------------------------------------------------------
+// OSY-7 und OSY-3: Strg+X, Zoom, Bildlaufleisten
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn strg_x_schneidet_aus_und_strg_v_fuegt_ein() {
+    let mut pr = mit_noten(&[(60, 1.0, 2.0), (64, 2.0, 3.0)]);
+    let p = pr.punkt(64, 2.5);
+    pr.klick(p);
+    assert_eq!(pr.app().pianoroll().auswahl.len(), 1);
+    pr.taste(Key::X, strg());
+    let n = pr.noten();
+    assert_eq!(n.len(), 1, "ausgeschnitten: {n:?}");
+    assert_eq!(n[0].tonhoehe, 60);
+    assert!(pr.app().pianoroll().auswahl.is_empty());
+    // Strg+X ohne Auswahl tut nichts (und schaltet auch nicht den Mixer)
+    pr.taste(Key::X, strg());
+    assert_eq!(pr.noten().len(), 1);
+    // Einfügen am Playhead (Anfang): die Note kommt zurück
+    pr.taste(Key::V, strg());
+    let n = pr.noten();
+    assert_eq!(n.len(), 2);
+    assert!(n.iter().any(|x| x.tonhoehe == 64 && x.start.abs() < 1e-9 && (x.laenge - 1.0).abs() < 1e-9), "{n:?}");
+    // Rückgängig nimmt das Einfügen, dann das Ausschneiden zurück
+    pr.taste(Key::Z, strg());
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten().len(), 2);
+    assert!(pr.noten().iter().any(|x| x.tonhoehe == 64 && (x.start - 2.0).abs() < 1e-9));
+}
+
+#[test]
+fn zoom_senkrecht_und_auf_auswahl() {
+    let mut pr = mit_noten(&[(60, 1.0, 5.0), (67, 5.0, 7.0)]);
+    let h0 = pr.app().pianoroll().zeile_h;
+    pr.taste(Key::ArrowDown, strg());
+    assert!((pr.app().pianoroll().zeile_h - h0 * 1.25).abs() < 1e-3, "Strg+↓ zoomt senkrecht rein");
+    pr.taste(Key::ArrowUp, strg());
+    pr.taste(Key::ArrowUp, strg());
+    assert!(pr.app().pianoroll().zeile_h < h0, "Strg+↑ zoomt senkrecht raus");
+    // Strg+↑ verschiebt keine Note (kein Transponieren)
+    assert_eq!(pr.noten().iter().map(|n| n.tonhoehe).collect::<Vec<_>>(), vec![60, 67]);
+
+    // Z mit Auswahl: die Note C3 (1,0–5,0) füllt fast die ganze Breite
+    let p = pr.punkt(60, 1.25);
+    pr.klick(p);
+    pr.taste(Key::Z, Modifiers::NONE);
+    let r = pr.app().pianoroll();
+    let g = r.gitter();
+    let breite = 4.0 * r.achse.px_pro_schlag;
+    assert!(breite > g.width() as f64 * 0.85 && breite < g.width() as f64, "Note {breite} px bei {} px", g.width());
+    let links = r.punkt(60, 1.0).x;
+    assert!(links > g.min.x && links < g.min.x + g.width() * 0.1, "Note nicht links im Bild");
+    let y = r.punkt(60, 1.0).y;
+    assert!(y > g.min.y && y < g.max.y, "Note senkrecht nicht im Bild");
+    assert_eq!(r.zeile_h, osynth::pianoroll::ZEILE_MAX, "eine Note: größte Zeilenhöhe");
+
+    // Z ohne Auswahl: der ganze Clip (8 Schläge) und beide Noten im Bild
+    pr.taste(Key::Escape, Modifiers::NONE);
+    pr.taste(Key::Z, Modifiers::NONE);
+    let r = pr.app().pianoroll();
+    let g = r.gitter();
+    let clip_px = 8.0 * r.achse.px_pro_schlag;
+    assert!(clip_px > g.width() as f64 * 0.85 && clip_px <= g.width() as f64, "Clip {clip_px} px bei {} px", g.width());
+    for t in [60, 67] {
+        let y = r.punkt(t, 1.0).y;
+        assert!(y > g.min.y && y < g.max.y, "Ton {t} nicht im Bild");
+    }
+}
+
+#[test]
+fn bildlaufleisten_verschieben_den_ausschnitt() {
+    let mut pr = mit_noten(&[(60, 1.0, 2.0)]);
+    // erst hineinzoomen, damit es etwas zu verschieben gibt
+    let p = pr.punkt(60, 1.5);
+    pr.klick(p);
+    pr.taste(Key::Z, Modifiers::NONE);
+    let links0 = pr.app().pianoroll().achse.links;
+    let oben0 = pr.app().pianoroll().oben;
+
+    let w = pr.h.query_by_label("Bildlauf waagrecht").expect("waagrechte Leiste").rect();
+    assert!(w.height() <= osynth::bildlauf::DICKE + 0.5 && w.min.y >= pr.app().pianoroll().gitter().max.y - 0.5);
+    // Griff liegt dort, wo der Ausschnitt ist: daran nach rechts ziehen
+    let inhalt = (0.0, 8.0 + 2.0 * 4.0);
+    let sicht = (links0, pr.app().pianoroll().gitter().width() as f64 / pr.app().pianoroll().achse.px_pro_schlag);
+    let (gx, gl) = osynth::bildlauf::griff(w.width() - 4.0, inhalt, sicht);
+    let von = pos2(w.min.x + 2.0 + gx + gl / 2.0, w.center().y);
+    pr.ziehen(von, von + vec2(200.0, 0.0));
+    let links1 = pr.app().pianoroll().achse.links;
+    assert!(links1 > links0 + 0.5, "waagrecht nicht verschoben: {links0} → {links1}");
+
+    // Klick rechts neben den Griff blättert eine Seite weiter, links zurück
+    let s = pr.h.query_by_label("Bildlauf senkrecht").expect("senkrechte Leiste").rect();
+    assert!(s.width() <= osynth::bildlauf::DICKE + 0.5);
+    pr.klick(pos2(s.center().x, s.max.y - 3.0));
+    let oben1 = pr.app().pianoroll().oben;
+    assert!(oben1 < oben0 - 1.0, "senkrecht nicht nach unten geblättert: {oben0} → {oben1}");
+    pr.klick(pos2(s.center().x, s.min.y + 3.0));
+    assert!(pr.app().pianoroll().oben > oben1, "nicht zurück geblättert");
+    // die Noten bleiben dabei unberührt
+    assert_eq!(pr.noten().len(), 1);
+}

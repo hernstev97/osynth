@@ -851,6 +851,7 @@ impl App {
         if self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
+        self.roll_kuerzel(ctx);
         for t in tasten::abholen(ctx) {
             let st = &self.status;
             let takt = self.sitzung.projekt.taktart.schlaege_pro_takt();
@@ -896,6 +897,18 @@ impl App {
                         self.arr.taste(andere, &mut self.sitzung.projekt, &mut self.auswahl, pos);
                     }
                 }
+            }
+        }
+    }
+
+    /// Pianoroll-Kürzel (Paket P, OSY-7/OSY-3), solange der Editor den Fokus hat. Beim
+    /// Zusammenführen mit Paket S wandern die Tasten nach `tasten.rs`.
+    fn roll_kuerzel(&mut self, ctx: &egui::Context) {
+        let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
+        let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
+        if editor && midi {
+            for k in crate::pianoroll::kuerzel_abholen(ctx) {
+                self.roll.kuerzel(k, &mut self.sitzung.projekt);
             }
         }
     }

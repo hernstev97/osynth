@@ -9,16 +9,20 @@
 use crate::aktion::Aktion;
 use crate::arrangement::raster_menue;
 use crate::bearbeiten as b;
+use crate::bildlauf::{self, Richtung};
 use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
 use crate::raster::{Raster, Zeitachse};
 use crate::tasten::Taste;
 use crate::theme;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, Key, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
 use osynth_modell::{ClipInhalt, Note, Projekt, Taktart};
 
 pub const KLAVIATUR_B: f32 = 64.0;
 pub const LINEAL_H: f32 = 26.0;
+/// Grenzen der Zeilenhöhe (senkrechter Zoom)
+pub const ZEILE_MIN: f32 = 6.0;
+pub const ZEILE_MAX: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RollWerkzeug {
@@ -84,6 +88,55 @@ impl QuantWerte {
     }
 }
 
+/// Pianoroll-eigene Kürzel (OSY-7, OSY-3; Entscheidung 27), dieselbe Bedeutung wie im
+/// Arrangement. `tasten.rs` gehört Paket S: Dort kommen die Tasten dazu und rufen
+/// [`Pianoroll::kuerzel`] auf, wenn der Editor den Fokus hat. Bis dahin holt
+/// [`kuerzel_abholen`] sie selbst ab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RollKuerzel {
+    /// Strg+X: gewählte Noten ausschneiden
+    Ausschneiden,
+    /// Strg+↓: Zeilen höher (Logic: Zoom senkrecht rein)
+    ZoomSenkrechtRein,
+    /// Strg+↑: Zeilen flacher
+    ZoomSenkrechtRaus,
+    /// Z: auf die gewählten Noten zoomen, ohne Auswahl auf den Clip
+    ZoomAufAuswahl,
+}
+
+/// Tabelle der Übergangs-Kürzel: Taste, Strg, Aktion.
+pub const ROLL_KUERZEL: &[(Key, bool, RollKuerzel)] = &[
+    (Key::X, true, RollKuerzel::Ausschneiden),
+    (Key::ArrowDown, true, RollKuerzel::ZoomSenkrechtRein),
+    (Key::ArrowUp, true, RollKuerzel::ZoomSenkrechtRaus),
+    (Key::Z, false, RollKuerzel::ZoomAufAuswahl),
+];
+
+/// Kürzel aus [`ROLL_KUERZEL`] dieses Bildes abholen und aus der Eingabe nehmen (nur
+/// aufrufen, wenn der Editor den Fokus hat). Bei Texteingabe: nichts.
+pub fn kuerzel_abholen(ctx: &egui::Context) -> Vec<RollKuerzel> {
+    if ctx.text_edit_focused() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            let egui::Event::Key { key, pressed, modifiers, .. } = e else { return true };
+            let strg = modifiers.ctrl || modifiers.command;
+            match ROLL_KUERZEL.iter().find(|k| k.0 == *key && k.1 == strg && !modifiers.shift && !modifiers.alt) {
+                Some(k) => {
+                    if *pressed {
+                        out.push(k.2);
+                    }
+                    false
+                }
+                None => true,
+            }
+        });
+    });
+    out
+}
+
 pub struct Pianoroll {
     /// ID des Clips im Editor
     pub clip: Option<String>,
@@ -97,6 +150,9 @@ pub struct Pianoroll {
     pub auswahl: Vec<usize>,
     /// Quantisieren (OSY-14)
     pub quant: QuantWerte,
+    /// Playhead folgen (OSY-3). Den Zustand und den Knopf baut Paket S fürs Arrangement;
+    /// beim Zusammenführen liest die Pianoroll denselben Zustand.
+    pub folgen: bool,
     ziehen: Option<Ziehen>,
     letzte_laenge: f64,
     letzter_anschlag: u8,
@@ -119,6 +175,7 @@ impl Default for Pianoroll {
             raster: Raster::Sechzehntel,
             auswahl: Vec::new(),
             quant: QuantWerte::default(),
+            folgen: true,
             ziehen: None,
             letzte_laenge: 0.25,
             letzter_anschlag: 100,
@@ -389,6 +446,64 @@ impl Pianoroll {
         }
     }
 
+    /// Pianoroll-Kürzel ausführen (OSY-7, OSY-3).
+    pub fn kuerzel(&mut self, k: RollKuerzel, p: &mut Projekt) {
+        match k {
+            RollKuerzel::Ausschneiden => {
+                let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
+                let ClipInhalt::Midi(m) = &mut c.inhalt else { return };
+                if self.auswahl.is_empty() {
+                    return;
+                }
+                self.ablage = self.auswahl.iter().filter_map(|&i| m.noten.get(i).copied()).collect();
+                b::noten_loeschen(&mut m.noten, &self.auswahl);
+                self.auswahl.clear();
+            }
+            RollKuerzel::ZoomSenkrechtRein => self.zoom_senkrecht(1.25),
+            RollKuerzel::ZoomSenkrechtRaus => self.zoom_senkrecht(0.8),
+            RollKuerzel::ZoomAufAuswahl => self.zoom_auf_auswahl(p),
+        }
+    }
+
+    /// Zeilenhöhe ändern, die Mitte bleibt stehen.
+    pub fn zoom_senkrecht(&mut self, faktor: f32) {
+        let h = self.gitter.height().max(1.0);
+        let mitte = self.oben - h / self.zeile_h / 2.0;
+        self.zeile_h = (self.zeile_h * faktor).clamp(ZEILE_MIN, ZEILE_MAX);
+        self.oben = (mitte + h / self.zeile_h / 2.0).clamp((h / self.zeile_h).min(128.0), 128.0);
+    }
+
+    /// Z (Logic): auf die gewählten Noten zoomen, ohne Auswahl auf den ganzen Clip
+    /// (waagrecht auf seine Länge, senkrecht auf alle Noten darin).
+    pub fn zoom_auf_auswahl(&mut self, p: &Projekt) {
+        let Some(c) = self.clip.as_deref().and_then(|id| b::clip(p, id)) else { return };
+        let ClipInhalt::Midi(m) = &c.inhalt else { return };
+        let gewaehlt: Vec<&Note> = self.auswahl.iter().filter_map(|&i| m.noten.get(i)).collect();
+        let (a, e) = if gewaehlt.is_empty() {
+            (c.position, c.position + c.laenge)
+        } else {
+            let a = gewaehlt.iter().map(|n| n.start).fold(f64::MAX, f64::min);
+            let e = gewaehlt.iter().map(|n| n.start + n.laenge).fold(f64::MIN, f64::max);
+            (c.position + a, c.position + e)
+        };
+        let noten: Vec<&Note> = if gewaehlt.is_empty() { m.noten.iter().collect() } else { gewaehlt };
+        let toene = noten.iter().map(|n| n.tonhoehe).fold(None, |acc: Option<(u8, u8)>, t| Some(acc.map_or((t, t), |(lo, hi)| (lo.min(t), hi.max(t)))));
+        let g = self.gitter;
+        if g.width() < 10.0 || g.height() < 10.0 {
+            return;
+        }
+        let laenge = (e - a).max(0.25);
+        self.achse.px_pro_schlag = ((g.width() * 0.92) as f64 / laenge).clamp(crate::raster::ZOOM_MIN, crate::raster::ZOOM_MAX);
+        self.achse.links = (a - laenge * 0.04).max(0.0);
+        if let Some((lo, hi)) = toene {
+            // zwei Zeilen Luft oben und unten
+            let zeilen = (hi - lo) as f32 + 1.0 + 4.0;
+            self.zeile_h = (g.height() / zeilen).clamp(ZEILE_MIN, ZEILE_MAX);
+            let mitte = (lo as f32 + hi as f32 + 1.0) / 2.0;
+            self.oben = (mitte + g.height() / self.zeile_h / 2.0).clamp((g.height() / self.zeile_h).min(128.0), 128.0);
+        }
+    }
+
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: RollDaten) {
         let ppp = ui.ctx().pixels_per_point();
         let pa = ui.painter().with_clip_rect(rect);
@@ -402,8 +517,12 @@ impl Pianoroll {
         let spur_id = d.projekt.spuren[si].id.clone();
         let farbe = theme::spurfarbe(d.projekt.spuren[si].clips[ci].farbe.unwrap_or(d.projekt.spuren[si].farbe));
         let lineal_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y), pos2(rect.max.x, rect.min.y + LINEAL_H));
-        let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, rect.max.y));
-        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), rect.max);
+        // Bildlaufleisten rechts und unten (OSY-3)
+        let dicke = bildlauf::DICKE;
+        let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, rect.max.y - dicke));
+        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), rect.max - vec2(dicke, dicke));
+        let lauf_w = Rect::from_min_max(pos2(gitter_r.min.x, gitter_r.max.y), pos2(gitter_r.max.x, rect.max.y));
+        let lauf_s = Rect::from_min_max(pos2(gitter_r.max.x, gitter_r.min.y), pos2(rect.max.x, gitter_r.max.y));
         self.gitter = gitter_r;
 
         // beim ersten Öffnen: Clip einpassen, Noten senkrecht mittig
@@ -430,7 +549,7 @@ impl Pianoroll {
                 self.achse.zoomen(zoom as f64, anker);
             } else if mods.ctrl || mods.command {
                 if mods.shift {
-                    self.zeile_h = (self.zeile_h * (scroll.y / 300.0).exp()).clamp(6.0, 28.0);
+                    self.zeile_h = (self.zeile_h * (scroll.y / 300.0).exp()).clamp(ZEILE_MIN, ZEILE_MAX);
                 } else if scroll.y != 0.0 {
                     self.achse.zoomen((scroll.y as f64 / 200.0).exp(), anker);
                 }
@@ -564,9 +683,25 @@ impl Pianoroll {
         if px_ph >= x0 && px_ph <= rect.max.x {
             malen::vstrich(&pa.with_clip_rect(Rect::from_min_max(pos2(x0, rect.min.y), rect.max)), px_ph, rect.min.y, rect.max.y, theme::T_HI);
         }
-        if d.status.spielt && (px_ph > rect.max.x - 10.0 || px_ph < x0) && self.ziehen.is_none() {
+        if self.folgen && d.status.spielt && (px_ph > gitter_r.max.x - 10.0 || px_ph < x0) && self.ziehen.is_none() {
             self.achse.links = (d.status.position - 0.05 * gitter_r.width() as f64 / self.achse.px_pro_schlag).max(0.0);
         }
+
+        // Bildlaufleisten (OSY-3): waagrecht bis zwei Takte hinter dem Clip, senkrecht
+        // über alle 128 Töne (gezählt von oben)
+        let inhalt_w = (0.0, (clip_pos + clip_len + 2.0 * takt).max(self.achse.links + 1.0));
+        let sicht_w = (self.achse.links, gitter_r.width() as f64 / self.achse.px_pro_schlag);
+        if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_w, Id::unique("roll-lauf-w"), Richtung::Waagrecht, inhalt_w, sicht_w) {
+            self.achse.links = neu.max(0.0);
+        }
+        let zeilen = (gitter_r.height() / self.zeile_h) as f64;
+        if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_s, Id::unique("roll-lauf-s"), Richtung::Senkrecht, (0.0, 128.0), (128.0 - self.oben as f64, zeilen)) {
+            self.oben = (128.0 - neu as f32).clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
+        }
+        let ecke_u = Rect::from_min_max(pos2(rect.min.x, gitter_r.max.y), pos2(gitter_r.min.x, rect.max.y));
+        pa.rect_filled(ecke_u, 0.0, theme::PANEL);
+        malen::hstrich(&pa, ecke_u.min.x, ecke_u.max.x, ecke_u.min.y, theme::LINE);
+        pa.rect_filled(Rect::from_min_max(gitter_r.max, rect.max), 0.0, theme::PANEL);
 
         // ---------- Bedienung im Gitter ----------
         let note_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).copied();
