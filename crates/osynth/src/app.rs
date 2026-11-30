@@ -1623,7 +1623,9 @@ impl App {
             });
         if let Some(ja) = antwort {
             if ja {
+                let vorher = self.sitzung.projekt.zeitkarte();
                 self.sitzung.projekt.tempo = t;
+                crate::zeitfeld::clips_nachfuehren(&mut self.sitzung.projekt, &vorher);
             }
             self.tempo_frage = None;
         }

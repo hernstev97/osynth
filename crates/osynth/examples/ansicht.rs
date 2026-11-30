@@ -28,7 +28,8 @@
 //! Tempo und Taktart (OSY-23), mit dem Demo-Projekt: `tempo` (globale Spur eingeblendet, Sprung,
 //! Rampe und Taktartwechsel, Maus über einem Punkt), `tempo-menue` (Menü an einem Tempopunkt),
 //! `tempo-taktart` (Feld „Taktart ab Takt …“ offen), `tempo-aus` (dasselbe Projekt ohne die
-//! globale Spur: Lineal und Raster nach den Wechseln).
+//! globale Spur: Lineal und Raster nach den Wechseln), `tempo-editor` (dazu die Pianoroll: ihr
+//! Lineal und Raster über denselben Taktartwechsel).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -52,8 +53,8 @@ fn main() {
     let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain") || szene.starts_with("tempo");
     let start = match szene.as_str() {
         "arrangement" | "mixer-demo" => Start::Demo(None),
-        s if s.starts_with("sidechain") || s.starts_with("tempo") => Start::Demo(None),
-        "pianoroll-demo" => Start::Demo(Some("editor".into())),
+        s if s.starts_with("sidechain") || (s.starts_with("tempo") && s != "tempo-editor") => Start::Demo(None),
+        "pianoroll-demo" | "tempo-editor" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
     let bibliothek = szene.starts_with("bibliothek").then(|| bibliothek_anlegen(&aus.join(format!("bibliothek-{szene}-{b}x{h}"))));

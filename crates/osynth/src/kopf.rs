@@ -476,6 +476,7 @@ impl Kopf {
     #[allow(clippy::too_many_arguments)]
     fn lcd(&mut self, ui: &mut egui::Ui, p: &egui::Painter, l: &Lcd, links: Pos2, projekt: &mut osynth_modell::Projekt, st: &Status, aktionen: &mut Vec<Aktion>) {
         let ppp = p.pixels_per_point();
+        let karte_vorher = projekt.zeitkarte();
         let r = malen::px_rect(Rect::from_min_size(pos2(links.x, links.y - 22.0), vec2(l.breite, 44.0)), ppp);
         p.rect_filled(r, CornerRadius::same(theme::CTL_RADIUS as u8), theme::WELL);
         let mut x = r.min.x;
@@ -626,6 +627,8 @@ impl Kopf {
             }
             x += block.breite;
         }
+        // Logic: Clips, die in Echtzeit laufen, behalten bei einer Tempoänderung ihre Dauer
+        zeitfeld::clips_nachfuehren(projekt, &karte_vorher);
     }
 }
 

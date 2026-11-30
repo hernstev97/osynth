@@ -226,6 +226,7 @@ impl Tempospur {
         if !self.sichtbar || flaeche.height() < 4.0 {
             return;
         }
+        let karte_vorher = p.zeitkarte();
         let taktart_r = Rect::from_min_size(flaeche.min, vec2(flaeche.width(), TAKTART_H));
         let tempo_r = Rect::from_min_max(pos2(flaeche.min.x, taktart_r.max.y), flaeche.max);
         self.taktart_rect = taktart_r;
@@ -240,6 +241,8 @@ impl Tempospur {
         self.tempo(ui, tempo_r, achse, raster, p);
         self.punkt_menue_zeigen(ui.ctx(), p);
         self.taktart_feld_zeigen(ui.ctx(), p);
+        // Logic: Clips, die in Echtzeit laufen, behalten bei einer Tempoänderung ihre Dauer
+        crate::zeitfeld::clips_nachfuehren(p, &karte_vorher);
         // Trennlinien: unter der Taktart-Zeile fein, unter der Tempo-Spur zur Spurfläche hin
         let pa = ui.painter().with_clip_rect(flaeche.union(kopf));
         malen::hstrich(&pa, kopf.min.x, flaeche.max.x, taktart_r.max.y - 1.0, theme::DIV);
