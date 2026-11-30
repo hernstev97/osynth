@@ -36,6 +36,7 @@ pub enum Taste {
     OktaveHoch,
     OktaveRunter,
     Abbrechen,
+    Beenden,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +79,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::Q, false, false, Taste::Quantisieren),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),
+    k(Key::Q, true, false, Taste::Beenden),
     k(Key::ArrowRight, true, false, Taste::ZoomRein),
     k(Key::ArrowLeft, true, false, Taste::ZoomRaus),
     k(Key::ArrowUp, false, false, Taste::Hoch),

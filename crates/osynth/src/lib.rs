@@ -33,3 +33,5 @@ pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
 pub mod sitzung;
+// Paket E (Arbeitsfluss)
+pub mod beenden;

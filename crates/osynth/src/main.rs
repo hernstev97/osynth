@@ -21,6 +21,10 @@ fn main() -> eframe::Result {
     } else {
         Start::Normal
     };
+    // Abmelden, Strg+C, Terminal zu: erst sichern, dann beenden (OSY-18)
+    if let Err(e) = osynth::beenden::signale_abfangen() {
+        eprintln!("osynth: Signale lassen sich nicht abfangen: {e}");
+    }
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("OSYNTH")

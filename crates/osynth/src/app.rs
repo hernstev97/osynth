@@ -105,6 +105,12 @@ pub struct App {
     /// Startmarker in Schlägen: Hier beginnt Play, hierhin kehrt Stop zurück (nicht im Projekt
     /// gespeichert, wie Logics Playhead-Position)
     startmarker: f64,
+    /// Beenden läuft (OSY-18): seit wann, noch offene Plugin-IDs
+    beenden: Option<(Instant, Vec<String>)>,
+    /// Gesichert, das Fenster darf zu
+    beenden_frei: bool,
+    /// Sichern beim Beenden schlug fehl: das nächste Schließen beendet ohne Sichern
+    beenden_fehlgeschlagen: bool,
 }
 
 /// Unterordner im Projekt, in den die Engine aufnimmt.
@@ -180,6 +186,7 @@ impl App {
     /// Wie [`App::neu`], ohne eframe: `display` nur für Drag & Drop unter Wayland.
     pub fn aufbauen(ctx: &egui::Context, display: Option<raw_window_handle::RawDisplayHandle>, start: Start) -> App {
         theme::einrichten(ctx);
+        crate::beenden::kontext_setzen(ctx);
         let zuletzt = crate::sitzung::zuletzt();
         let mut meldungen = Vec::new();
         let mut demo = false;
@@ -319,6 +326,9 @@ impl App {
             oeffnen_fehler,
             autosicherung_fehler: false,
             startmarker: 0.0,
+            beenden: None,
+            beenden_frei: false,
+            beenden_fehlgeschlagen: false,
         };
         let mut app = app;
         app.engine_einstellen();
@@ -479,6 +489,9 @@ impl App {
                     if let Some((_, offen, _)) = &mut self.sichern_wartet {
                         offen.retain(|id| id != &plugin_id);
                     }
+                    if let Some((_, offen)) = &mut self.beenden {
+                        offen.retain(|id| id != &plugin_id);
+                    }
                 }
                 Ereignis::PluginFensterGeschlossen { .. } => {}
                 Ereignis::SchutzAusgeloest { grund } => {
@@ -630,6 +643,83 @@ impl App {
         if fertig && let Some((name, _, _)) = self.sichern_wartet.take() {
             self.sichern_jetzt(name);
         }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Beenden (OSY-18, siehe `beenden.rs`)
+    // -------------------------------------------------------------------------------------
+
+    /// Beenden anstoßen: Plugin-Zustände holen (höchstens [`crate::beenden::PLUGIN_FRIST`]),
+    /// danach sichern und das Fenster schließen ([`App::beenden_schritt`]).
+    fn beenden_anstossen(&mut self) {
+        if self.beenden.is_some() || self.beenden_frei {
+            return;
+        }
+        let laufend: Vec<String> = if self.demo || self.engine.is_none() {
+            Vec::new()
+        } else {
+            self.status.plugins.iter().filter(|(_, z)| *z == PluginZustand::Laeuft).map(|(id, _)| id.clone()).collect()
+        };
+        if !laufend.is_empty() {
+            self.befehl(Befehl::PluginZustaendeHolen);
+        }
+        self.beenden = Some((Instant::now(), laufend));
+    }
+
+    /// Jedes Bild (auch ohne Zeichnen aus `eframe::App::logic`): Close-Request, Strg+Q und
+    /// Signale annehmen, auf Plugin-Zustände warten, sichern, schließen.
+    fn beenden_schritt(&mut self, ctx: &egui::Context) {
+        if self.beenden_frei {
+            return;
+        }
+        let fenster_zu = ctx.input(|i| i.viewport().close_requested());
+        let signal = crate::beenden::abholen();
+        if fenster_zu || signal {
+            if self.beenden_fehlgeschlagen {
+                // zweiter Versuch nach einem Fehler: beenden, Autosicherung bleibt
+                self.beenden_frei = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if fenster_zu {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            self.beenden_anstossen();
+        }
+        let Some((seit, offen)) = &self.beenden else { return };
+        if !offen.is_empty() && seit.elapsed() < crate::beenden::PLUGIN_FRIST {
+            // Plugin-Zustände abholen (auch wenn das Fenster gerade nicht gezeichnet wird)
+            self.ereignisse();
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return;
+        }
+        self.beenden = None;
+        match self.beim_beenden_sichern() {
+            Ok(_) => {
+                self.beenden_frei = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.beenden_fehlgeschlagen = true;
+                // wenigstens den Arbeitsstand schreiben, dann bleibt er wiederherstellbar
+                let _ = self.sitzung.autosichern();
+                self.melden(format!("Nicht beendet, Sichern fehlgeschlagen: {e}. Noch einmal schließen beendet trotzdem; der letzte automatische Stand bleibt wiederherstellbar."), true);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Ungesicherte Änderungen als Version „Automatisch beim Beenden“ anlegen (ohne Dialog).
+    fn beim_beenden_sichern(&mut self) -> Result<Option<u32>, String> {
+        if self.demo {
+            return Ok(None);
+        }
+        self.sitzung.beim_beenden(crate::beenden::VERSION_NAME)
+    }
+
+    /// Für Tests: Das Beenden ist durch, das Fenster darf zu.
+    pub fn darf_schliessen(&self) -> bool {
+        self.beenden_frei
     }
 
     fn sichern_jetzt(&mut self, name: Option<String>) {
@@ -869,6 +959,7 @@ impl App {
                 Taste::AudioImportieren => aktionen.push(Aktion::AudioImportieren { spur: None, position: st.position }),
                 Taste::Oeffnen => aktionen.push(Aktion::ProjektOeffnen),
                 Taste::Neu => aktionen.push(Aktion::NeuesProjekt),
+                Taste::Beenden => self.beenden_anstossen(),
                 Taste::Mixer | Taste::Pianoroll => {
                     let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
                     // wie Logic: X bzw. P blendet ein und aus
@@ -1145,9 +1236,23 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // läuft auch, wenn das Fenster verdeckt ist und nicht gezeichnet wird
+        self.beenden_schritt(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let cpu = frame.info().cpu_usage;
         self.zeichnen(ui, cpu);
+    }
+
+    /// Letztes Netz: schließt eframe das Fenster auf einem anderen Weg, wird hier noch
+    /// gesichert (ohne Plugin-Zustände abzuwarten).
+    fn on_exit(&mut self) {
+        if let Err(e) = self.beim_beenden_sichern() {
+            eprintln!("osynth: Sichern beim Beenden fehlgeschlagen: {e}");
+            let _ = self.sitzung.autosichern();
+        }
     }
 }
 
@@ -1158,6 +1263,7 @@ impl App {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         let mut aktionen = Vec::new();
+        self.beenden_schritt(&ctx);
 
         // Eingänge
         self.dialoge();
