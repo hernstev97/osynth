@@ -7,6 +7,7 @@ use std::ffi::{c_double, c_float, c_int, c_long, c_uint, c_void};
 // ---------------- Rubber Band ----------------
 pub type RubberBandState = *mut c_void;
 
+pub const RB_PROCESS_OFFLINE: c_int = 0x0000_0000;
 pub const RB_PROCESS_REALTIME: c_int = 0x0000_0001;
 pub const RB_TRANSIENTS_CRISP: c_int = 0x0000_0000;
 pub const RB_THREADING_NEVER: c_int = 0x0001_0000;
@@ -28,6 +29,10 @@ unsafe extern "C" {
     pub fn rubberband_get_start_delay(s: RubberBandState) -> c_uint;
     pub fn rubberband_get_samples_required(s: RubberBandState) -> c_uint;
     pub fn rubberband_set_max_process_size(s: RubberBandState, samples: c_uint);
+    pub fn rubberband_set_time_ratio(s: RubberBandState, ratio: c_double);
+    pub fn rubberband_set_expected_input_duration(s: RubberBandState, samples: c_uint);
+    pub fn rubberband_set_key_frame_map(s: RubberBandState, count: c_uint, from: *mut c_uint, to: *mut c_uint);
+    pub fn rubberband_study(s: RubberBandState, input: *const *const c_float, samples: c_uint, final_: c_int);
     pub fn rubberband_process(s: RubberBandState, input: *const *const c_float, samples: c_uint, final_: c_int);
     pub fn rubberband_available(s: RubberBandState) -> c_int;
     pub fn rubberband_retrieve(s: RubberBandState, output: *const *mut c_float, samples: c_uint) -> c_uint;
