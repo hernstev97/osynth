@@ -1,0 +1,72 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8"><link rel="stylesheet" href="basis.css"><style>
+body{width:1180px;height:780px;display:flex;gap:24px;padding:24px}
+.shot{flex:1;position:relative;display:flex;gap:6px;padding:8px 8px 76px;background:var(--app);border-radius:8px}
+.rail{width:52px;display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:6px;color:var(--t-3);font-size:10px}
+.rail div{display:flex;flex-direction:column;align-items:center;gap:4px}
+.rail i{width:34px;height:30px;border-radius:6px;display:block;background:transparent;border:1.5px solid #4a4a50}
+.rail .on i{background:var(--ctl-hi);border-color:var(--ctl-hi)} .rail .on{color:var(--t)}
+.pn{width:300px;display:flex;flex-direction:column}
+.ph{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 10px 0 12px;font-weight:600;color:var(--t-hi)}
+.seg{display:flex;margin:0 10px 8px;background:var(--ctl);border-radius:5px;overflow:hidden;font-size:12px}
+.seg span{flex:1;text-align:center;padding:5px 0;color:var(--t-2)} .seg span.on{background:var(--ctl-hi);color:var(--t-hi)}
+.search{margin:0 10px 8px;height:28px;border-radius:5px;background:var(--well);color:var(--t-3);padding:6px 10px;font-size:12px}
+.path{display:flex;align-items:center;gap:8px;margin:0 10px 6px;height:28px;font-size:12.5px;color:var(--t-2)}
+.back{width:26px;height:24px;border-radius:4px;background:var(--ctl);display:flex;align-items:center;justify-content:center}
+.back:before{content:"";width:6px;height:6px;border-left:1.6px solid var(--t);border-bottom:1.6px solid var(--t);transform:rotate(45deg);margin-left:3px}
+.path b{color:var(--t-hi);font-weight:600}
+.li{display:flex;align-items:center;gap:9px;height:29px;padding:0 12px;color:var(--t);font-size:12.5px}
+.li .s{margin-left:auto;color:var(--t-3);font-size:11px}
+.fo{width:15px;height:11px;border-radius:2px;background:#6b6b71;position:relative;flex:none} .fo:before{content:"";position:absolute;left:0;top:-3px;width:7px;height:4px;border-radius:2px 2px 0 0;background:#6b6b71}
+.fo.am{background:var(--amber)} .fo.am:before{background:var(--amber)}
+.wf{width:15px;height:11px;flex:none;background:repeating-linear-gradient(90deg,var(--t-2) 0 1.5px,transparent 1.5px 3px);mask:linear-gradient(transparent 20%,#000 20% 80%,transparent 80%)}
+.li.sel{background:var(--ctl-hi);color:var(--t-hi)}
+.li.drop{outline:1.5px solid var(--amber);outline-offset:-2px;border-radius:4px;background:rgba(239,176,58,.12)}
+.li.play .wf{background:repeating-linear-gradient(90deg,var(--green) 0 1.5px,transparent 1.5px 3px)}
+.sec{font-size:10.5px;font-weight:600;letter-spacing:.7px;text-transform:uppercase;color:var(--t-3);padding:10px 12px 4px}
+.tri{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--t-2);flex:none}
+.tri.r{border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid var(--t-2);border-right:0}
+.ghost{position:absolute;left:236px;top:218px;padding:4px 8px;border-radius:4px;background:var(--ctl-hi);color:var(--t-hi);font-size:12px;opacity:.95}
+.arr{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:6px;background-image:repeating-linear-gradient(90deg,#262628 0 70px,#232325 70px 140px)}
+.foot{display:flex;align-items:center;gap:8px;margin-top:auto;padding:8px 10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--t-2)}
+.lab{position:absolute;left:0;right:0;bottom:0;padding:10px 14px;background:#151516;color:var(--t);font-size:13px;border-top:1px solid var(--line);border-radius:0 0 8px 8px}
+.lab b{color:var(--amber)}
+</style></head><body>
+<!-- A Logic -->
+<div class="shot"><div class="rail"><div><i></i>Arrange</div><div class="on"><i></i>Samples</div><div><i></i>Plugins</div></div>
+<div class="pn panel"><div class="ph">Samples <span class="ctl">+ Ordner</span></div>
+<div class="seg"><span>Projekt</span><span class="on">Bibliothek</span></div>
+<div class="search">Suchen</div>
+<div class="path"><span class="back"></span><span>Bibliothek ›</span><b>Kicks</b></div>
+<div class="li"><span class="wf"></span>Kick_808_Long.wav<span class="s">1,2 s</span></div>
+<div class="li play"><span class="wf"></span>Kick_Punch_A.wav<span class="s">0,4 s</span></div>
+<div class="li sel"><span class="wf"></span>Kick_Tight.wav<span class="s">0,3 s</span></div>
+<div class="li"><span class="wf"></span>Kick_Sub_C.flac<span class="s">0,9 s</span></div>
+<div class="sec" style="margin-top:8px">Ordner (Ziehen legt hinein)</div>
+<div class="li drop"><span class="fo am"></span>Bass<span class="s">kopieren</span></div>
+<div class="li"><span class="fo"></span>Ablage<span class="s">3</span></div>
+<div class="foot"><span class="sw off" style="transform:scale(.8)"></span>im Projekttempo vorhören <span class="ctl" style="margin-left:auto;height:22px">−12 dB</span></div>
+</div>
+<div class="arr"></div>
+<div class="lab"><b>A · Logic (Browser „Alle Dateien“)</b> &nbsp;Umschalter Projekt / Bibliothek. Ein Ordner öffnet sich als eigene Liste mit Pfad und Zurück-Pfeil. Zum Einsortieren auf einen Ordner ziehen.</div></div>
+<!-- B Ableton -->
+<div class="shot"><div class="rail"><div><i></i>Arrange</div><div class="on"><i></i>Samples</div><div><i></i>Plugins</div></div>
+<div class="pn panel"><div class="ph">Samples <span class="ctl">+ Ordner</span></div>
+<div class="search">Suchen</div>
+<div class="sec">Projekt</div>
+<div class="li"><span class="tri r"></span><span class="fo"></span>Nachtfahrt<span class="s">8</span></div>
+<div class="sec">Bibliothek</div>
+<div class="li"><span class="tri"></span><span class="fo"></span>Kicks<span class="s">4</span></div>
+<div class="li" style="padding-left:40px"><span class="wf"></span>Kick_808_Long.wav<span class="s">1,2 s</span></div>
+<div class="li play" style="padding-left:40px"><span class="wf"></span>Kick_Punch_A.wav<span class="s">0,4 s</span></div>
+<div class="li sel" style="padding-left:40px"><span class="wf"></span>Kick_Tight.wav<span class="s">0,3 s</span></div>
+<div class="li"><span class="tri r"></span><span class="fo"></span>Snares und Claps<span class="s">12</span></div>
+<div class="li"><span class="tri r"></span><span class="fo"></span>Hi-Hats und Becken<span class="s">9</span></div>
+<div class="li drop"><span class="tri r"></span><span class="fo am"></span>Bass<span class="s">kopieren</span></div>
+<div class="li"><span class="tri r"></span><span class="fo"></span>Synths</div>
+<div class="li"><span class="tri r"></span><span class="fo"></span>Loops</div>
+<div class="li"><span class="tri r"></span><span class="fo"></span>FX · Vocals · Ablage …</div>
+<div class="foot"><span class="sw off" style="transform:scale(.8)"></span>im Projekttempo vorhören <span class="ctl" style="margin-left:auto;height:22px">−12 dB</span></div>
+</div>
+<div class="arr"></div>
+<div class="lab"><b>B · Ableton (Baum)</b> &nbsp;Projekt und alle Bibliotheksordner untereinander, Ordner klappen an Ort und Stelle auf. Alle Ordner bleiben als Ziel zum Hineinziehen sichtbar.</div></div>
+</body></html>
