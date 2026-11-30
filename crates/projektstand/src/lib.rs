@@ -36,6 +36,7 @@ pub mod sperre;
 pub mod speicher;
 pub mod text;
 pub mod vergleich;
+mod vergleich_regler;
 
 /// Das Projektmodell (re-exportiert, damit Nutzer nur einen Crate brauchen).
 pub use osynth_modell as modell;

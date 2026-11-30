@@ -681,7 +681,13 @@ impl Sammler<'_> {
         }
         match (&alt.inhalt, &neu.inhalt) {
             (ClipInhalt::Audio(a), ClipInhalt::Audio(b)) => self.audio(spur, name, a, b),
-            (ClipInhalt::Midi(a), ClipInhalt::Midi(b)) => self.noten(spur, name, a, b),
+            (ClipInhalt::Midi(a), ClipInhalt::Midi(b)) => {
+                self.noten(spur, name, a, b);
+                // Regler (OSY-24): CC, Pitchbend, Aftertouch
+                for (art, text) in crate::vergleich_regler::aenderungen(spur, name, a, b) {
+                    self.push(art, text);
+                }
+            }
             _ => self.geaendert(format!("Clip ‚{name}‘ auf ‚{spur}‘: Inhalt ersetzt")),
         }
         if alt != neu && self.liste.len() == anfang {
