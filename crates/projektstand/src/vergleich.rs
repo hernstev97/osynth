@@ -741,6 +741,39 @@ impl Sammler<'_> {
                 format!("{c} wird nicht mehr wiederholt")
             });
         }
+        self.flex(&c, alt, neu);
+    }
+
+    /// Flex Time (OSY-55): an/aus und Marker im Klartext. Marker haben keine IDs; derselbe
+    /// Punkt im Original mit anderem Ziel gilt als verschoben.
+    fn flex(&mut self, c: &str, alt: &AudioClip, neu: &AudioClip) {
+        if alt.flex != neu.flex {
+            self.geaendert(if neu.flex { format!("{c}: Flex an") } else { format!("{c}: Flex aus") });
+        }
+        if alt.flex_marker == neu.flex_marker {
+            return;
+        }
+        let gleich = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let mut verschoben = 0usize;
+        let mut neue = 0usize;
+        for m in &neu.flex_marker {
+            match alt.flex_marker.iter().find(|x| gleich(x.quelle_s, m.quelle_s)) {
+                Some(x) if !gleich(x.ziel_s, m.ziel_s) => verschoben += 1,
+                Some(_) => {}
+                None => neue += 1,
+            }
+        }
+        let weg = alt.flex_marker.iter().filter(|x| !neu.flex_marker.iter().any(|m| gleich(x.quelle_s, m.quelle_s))).count();
+        let marker = |n: usize| if n == 1 { "1 Flex-Marker".to_string() } else { format!("{n} Flex-Marker") };
+        if neue > 0 {
+            self.neu(format!("{c}: {} gesetzt", marker(neue)));
+        }
+        if verschoben > 0 {
+            self.geaendert(format!("{c}: {} verschoben", marker(verschoben)));
+        }
+        if weg > 0 {
+            self.geloescht(format!("{c}: {} entfernt", marker(weg)));
+        }
     }
 
     /// Noten haben keine IDs: Vergleich als Menge. Eine verschobene oder umgestimmte Note

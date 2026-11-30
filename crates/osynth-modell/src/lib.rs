@@ -454,6 +454,124 @@ pub struct AudioClip {
     /// Standard-Blende von 2 ms an den Clipkanten abschalten (eigene Blenden gehen immer vor)
     #[serde(default)]
     pub ohne_kantenblende: bool,
+    /// Flex Time (OSY-55) an. Je Clip wie der Stretch-Modus (Logic: Flex-Modus je Spur; bei
+    /// OSYNTH sitzt der Modus schon am Clip). Aus = die Marker bleiben, wirken aber nicht.
+    #[serde(default, skip_serializing_if = "nein")]
+    pub flex: bool,
+    /// Flex-Marker, siehe [`FlexAbbildung`]. Ohne Marker wird nichts geschrieben.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flex_marker: Vec<FlexMarker>,
+}
+
+fn nein(b: &bool) -> bool {
+    !*b
+}
+
+/// Ein Flex-Marker (OSY-55): Die Stelle `quelle_s` des Originals (Sekunden ab Sample-Anfang)
+/// liegt im Clip bei `ziel_s` (Sekunden „Clipinhalt“, also vor dem Dehnen auf das
+/// Projekttempo). Ein Marker mit `quelle_s == ziel_s` ist ein Anker.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FlexMarker {
+    pub quelle_s: f64,
+    pub ziel_s: f64,
+}
+
+/// Kleinster Abstand zweier Flex-Marker in Sekunden (im Original und im Clip). Darunter
+/// würde ein Bereich auf fast nichts gestaucht.
+pub const FLEX_MIN_ABSTAND_S: f64 = 0.005;
+
+/// Zeitabbildung eines Audioclips mit Flex (OSY-55): stückweise linear vom Original
+/// (Sekunden ab Sample-Anfang) auf den Clipinhalt (Sekunden, davon zählt `versatz_s`).
+///
+/// * Fester Punkt am Anfang: Original 0 liegt bei Inhalt 0.
+/// * Zwischen zwei Markern wird gleichmäßig gestreckt bzw. gestaucht.
+/// * Hinter dem letzten Marker läuft das Original unverändert weiter (Steigung 1). Die
+///   Bedienung legt beim Ziehen Anker an die Clipränder, deshalb verschiebt ein Marker nie
+///   den Rest des Samples (wie in Logic, wo der Regionsrand als Anker wirkt).
+///
+/// Ohne wirksame Marker ist die Abbildung die Identität; alte Projekte klingen unverändert.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlexAbbildung {
+    /// streng steigend in `quelle_s` und `ziel_s`, ohne den festen Punkt (0, 0)
+    pub punkte: Vec<FlexMarker>,
+}
+
+impl FlexAbbildung {
+    /// Gültige Abbildung aus beliebigen Markern: sortiert nach `quelle_s`, unbrauchbare
+    /// (NaN, negativ, zu dicht, nicht steigend) fallen weg.
+    pub fn aus_markern(marker: &[FlexMarker]) -> FlexAbbildung {
+        let mut m: Vec<FlexMarker> = marker
+            .iter()
+            .copied()
+            .filter(|p| p.quelle_s.is_finite() && p.ziel_s.is_finite() && p.quelle_s > 0.0 && p.ziel_s > 0.0)
+            .collect();
+        m.sort_by(|a, b| a.quelle_s.total_cmp(&b.quelle_s));
+        let mut punkte: Vec<FlexMarker> = Vec::with_capacity(m.len());
+        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+        for p in m {
+            if p.quelle_s > vor.quelle_s + 1e-6 && p.ziel_s > vor.ziel_s + 1e-6 {
+                punkte.push(p);
+                vor = p;
+            }
+        }
+        FlexAbbildung { punkte }
+    }
+
+    /// Verschiebt irgendein Marker etwas? Reine Anker zählen nicht.
+    pub fn wirksam(&self) -> bool {
+        self.punkte.iter().any(|p| (p.ziel_s - p.quelle_s).abs() > 1e-9)
+    }
+
+    /// Stückweise Abschnitte `(quelle_von, quelle_bis, ziel_von, ziel_bis)`; der letzte reicht
+    /// bis `f64::INFINITY` (Steigung 1).
+    pub fn abschnitte(&self) -> Vec<(f64, f64, f64, f64)> {
+        let mut v = Vec::with_capacity(self.punkte.len() + 1);
+        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+        for p in &self.punkte {
+            v.push((vor.quelle_s, p.quelle_s, vor.ziel_s, p.ziel_s));
+            vor = *p;
+        }
+        v.push((vor.quelle_s, f64::INFINITY, vor.ziel_s, f64::INFINITY));
+        v
+    }
+
+    /// Original → Clipinhalt.
+    pub fn ziel(&self, quelle_s: f64) -> f64 {
+        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+        for p in &self.punkte {
+            if quelle_s < p.quelle_s {
+                let f = (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s);
+                return vor.ziel_s + (quelle_s - vor.quelle_s) * f;
+            }
+            vor = *p;
+        }
+        vor.ziel_s + (quelle_s - vor.quelle_s)
+    }
+
+    /// Clipinhalt → Original (Umkehrung von [`ziel`](Self::ziel)).
+    pub fn quelle(&self, ziel_s: f64) -> f64 {
+        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+        for p in &self.punkte {
+            if ziel_s < p.ziel_s {
+                let f = (p.quelle_s - vor.quelle_s) / (p.ziel_s - vor.ziel_s);
+                return vor.quelle_s + (ziel_s - vor.ziel_s) * f;
+            }
+            vor = *p;
+        }
+        vor.quelle_s + (ziel_s - vor.ziel_s)
+    }
+
+    /// Dehnung an der Stelle `ziel_s` des Inhalts (Inhalt / Original, 1 = unverändert).
+    pub fn dehnung_bei(&self, ziel_s: f64) -> f64 {
+        let mut vor = FlexMarker { quelle_s: 0.0, ziel_s: 0.0 };
+        for p in &self.punkte {
+            if ziel_s < p.ziel_s {
+                return (p.ziel_s - vor.ziel_s) / (p.quelle_s - vor.quelle_s);
+            }
+            vor = *p;
+        }
+        1.0
+    }
 }
 
 fn wahr() -> bool {
@@ -785,7 +903,25 @@ impl AudioClip {
             ausblenden: 0.0,
             wiederholen: false,
             ohne_kantenblende: false,
+            flex: false,
+            flex_marker: Vec::new(),
         }
+    }
+
+    /// Die Flex-Abbildung, die gerade gilt: mit Flex aus die Identität (die Marker bleiben
+    /// gespeichert, wie in Logic beim Abschalten von Flex).
+    pub fn flex_abbildung(&self) -> FlexAbbildung {
+        if self.flex { FlexAbbildung::aus_markern(&self.flex_marker) } else { FlexAbbildung::default() }
+    }
+
+    /// Stelle im Original (Sekunden) zur Stelle im Clipinhalt (Sekunden, wie `versatz_s`).
+    pub fn flex_quelle(&self, ziel_s: f64) -> f64 {
+        if self.flex && !self.flex_marker.is_empty() { self.flex_abbildung().quelle(ziel_s) } else { ziel_s }
+    }
+
+    /// Stelle im Clipinhalt (Sekunden) zur Stelle im Original (Sekunden).
+    pub fn flex_ziel(&self, quelle_s: f64) -> f64 {
+        if self.flex && !self.flex_marker.is_empty() { self.flex_abbildung().ziel(quelle_s) } else { quelle_s }
     }
 
     /// Zeitfaktor, mit dem das Sample gedehnt wird: Ausgabelänge / Eingabelänge.
@@ -921,6 +1057,75 @@ mod tests {
         let q = Projekt::aus_json(&j).unwrap();
         assert_eq!(q.spuren[0].clips[0].schleife, None);
         p.spuren[0].clips[0].schleife = Some(Schleife { laenge: 2.0, versatz: 0.5 });
+        let q = Projekt::aus_json(&p.als_json()).unwrap();
+        assert_eq!(p, q);
+    }
+
+    // ------------------------------------------------------------ Flex Time (OSY-55)
+
+    fn fm(q: f64, z: f64) -> FlexMarker {
+        FlexMarker { quelle_s: q, ziel_s: z }
+    }
+
+    #[test]
+    fn flex_abbildung_hin_und_zurueck() {
+        // Anker 0,5 s, Marker 1,0 → 1,25 s, Anker 2,0 s
+        let f = FlexAbbildung::aus_markern(&[fm(2.0, 2.0), fm(0.5, 0.5), fm(1.0, 1.25)]);
+        assert_eq!(f.punkte, vec![fm(0.5, 0.5), fm(1.0, 1.25), fm(2.0, 2.0)], "sortiert");
+        assert!(f.wirksam());
+        assert_eq!(f.ziel(0.25), 0.25, "vor dem ersten Anker unverändert");
+        assert!((f.ziel(0.75) - 0.875).abs() < 1e-12, "links gestreckt (Faktor 1,5)");
+        assert!((f.ziel(1.0) - 1.25).abs() < 1e-12);
+        assert!((f.ziel(1.5) - 1.625).abs() < 1e-12, "rechts gestaucht (Faktor 0,75)");
+        assert_eq!(f.ziel(3.0), 3.0, "hinter dem letzten Anker unverändert");
+        for i in 0..400 {
+            let q = i as f64 * 0.01;
+            assert!((f.quelle(f.ziel(q)) - q).abs() < 1e-12, "Umkehrung bei {q}");
+        }
+        assert!((f.dehnung_bei(0.6) - 1.5).abs() < 1e-12);
+        assert!((f.dehnung_bei(1.3) - 0.75).abs() < 1e-12);
+        assert_eq!(f.dehnung_bei(2.5), 1.0);
+        let ab = f.abschnitte();
+        assert_eq!(ab.len(), 4);
+        assert_eq!(ab[1], (0.5, 1.0, 0.5, 1.25));
+        assert_eq!(ab[3].1, f64::INFINITY);
+    }
+
+    #[test]
+    fn flex_unsinn_faellt_weg() {
+        // NaN, negativ, nicht steigend im Ziel, doppelt
+        let f = FlexAbbildung::aus_markern(&[fm(1.0, 1.0), fm(f64::NAN, 1.0), fm(-1.0, 0.5), fm(2.0, 0.9), fm(1.0, 1.1), fm(3.0, 3.5)]);
+        assert_eq!(f.punkte, vec![fm(1.0, 1.0), fm(3.0, 3.5)]);
+        // Nur Anker: unwirksam, Identität
+        let f = FlexAbbildung::aus_markern(&[fm(1.0, 1.0), fm(2.0, 2.0)]);
+        assert!(!f.wirksam());
+        assert_eq!(f.ziel(1.7), 1.7);
+    }
+
+    #[test]
+    fn flex_aus_wirkt_nicht() {
+        let mut a = AudioClip::neu(SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 });
+        a.flex_marker = vec![fm(1.0, 1.5)];
+        assert_eq!(a.flex_quelle(1.5), 1.5, "Flex aus: Marker bleiben, wirken nicht");
+        assert_eq!(a.flex_abbildung(), FlexAbbildung::default());
+        a.flex = true;
+        assert!((a.flex_quelle(1.5) - 1.0).abs() < 1e-12);
+        assert!((a.flex_ziel(1.0) - 1.5).abs() < 1e-12);
+    }
+
+    /// Projekte von vor OSY-55 laden unverändert, ohne Flex wird nichts Neues geschrieben.
+    #[test]
+    fn flex_feld_additiv() {
+        let mut p = Projekt::neu("Test", 120.0);
+        let s = SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 };
+        p.spur_hinzufuegen("Drums", SpurArt::Audio).clip_hinzufuegen("D", 0.0, 4.0, ClipInhalt::Audio(AudioClip::neu(s)));
+        let j = p.als_json();
+        assert!(!j.contains("flex"), "ohne Flex kein neues Feld: {j}");
+        let q = Projekt::aus_json(&j).unwrap();
+        assert_eq!(p, q);
+        let ClipInhalt::Audio(a) = &mut p.spuren[0].clips[0].inhalt else { unreachable!() };
+        a.flex = true;
+        a.flex_marker = vec![fm(0.5, 0.5), fm(1.0, 1.1)];
         let q = Projekt::aus_json(&p.als_json()).unwrap();
         assert_eq!(p, q);
     }
