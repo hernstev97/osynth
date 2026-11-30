@@ -24,6 +24,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+pub mod tempo;
+pub use tempo::{Takt, TaktPosition, Takte, Taktwechsel, TempoPunkt, TempoStueck, Zeitkarte};
+
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
 pub const FORMAT: u32 = 2;
@@ -102,6 +105,12 @@ pub struct Projekt {
     pub busse: Vec<Bus>,
     #[serde(default = "Kanal::master")]
     pub master: Kanal,
+    /// Tempo-Spur (OSY-23): Punkte hinter dem Songanfang, siehe [`tempo`]. Leer = festes Tempo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tempo_punkte: Vec<TempoPunkt>,
+    /// Taktartwechsel (OSY-23) an Taktnummern. Leer = eine Taktart im ganzen Song.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taktwechsel: Vec<Taktwechsel>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -728,6 +737,8 @@ impl Projekt {
             spuren: Vec::new(),
             busse: Vec::new(),
             master: Kanal::master(),
+            tempo_punkte: Vec::new(),
+            taktwechsel: Vec::new(),
         }
     }
 
@@ -808,14 +819,14 @@ impl Projekt {
             .flat_map(|(id, k)| k.geraete.iter().map(move |g| (id, g)))
     }
 
-    /// Sekunden → Schläge beim Projekttempo (feste Tempo-Spur in M1).
+    /// Sekunden ab Songanfang → Schläge (über die Tempo-Karte).
     pub fn schlaege(&self, sekunden: f64) -> f64 {
-        sekunden * self.tempo / 60.0
+        self.zeitkarte().schlag(sekunden)
     }
 
-    /// Schläge → Sekunden beim Projekttempo.
+    /// Schläge → Sekunden ab Songanfang (über die Tempo-Karte).
     pub fn sekunden(&self, schlaege: f64) -> f64 {
-        schlaege * 60.0 / self.tempo
+        self.zeitkarte().sekunde(schlaege)
     }
 
     /// Ende des letzten Clips in Schlägen (0 bei leerem Projekt).
