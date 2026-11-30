@@ -99,9 +99,10 @@ pub struct Arrangement {
     angepasst: bool,
     angepasst_b: f32,
     ablage: Vec<(usize, Clip)>,
-    /// Anfang des Marquee-Bereichs der Ablage: landet beim Einfügen am Playhead (Lücke vorne
-    /// bleibt); `None` = Clips, der erste landet am Playhead
-    ablage_anfang: Option<f64>,
+    /// Anfang und oberste Spur des Marquee-Bereichs der Ablage: Der Anfang landet beim Einfügen
+    /// am Playhead (Lücke vorne bleibt), die oberste Spur auf der gewählten; `None` = Clips, der
+    /// erste landet am Playhead
+    ablage_anfang: Option<(f64, usize)>,
     umbenennen: Option<(String, String)>,
     abschnitt_umbenennen: Option<(String, String)>,
     /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
@@ -324,13 +325,13 @@ impl Arrangement {
                 self.ablage = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(s, c)| (s, p.spuren[s].clips[c].clone()))).collect();
             }
             Taste::Einfuegen => {
-                let anfang = self.ablage_anfang.unwrap_or_else(|| self.ablage.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min));
+                let anfang = self.ablage_anfang.map(|a| a.0).unwrap_or_else(|| self.ablage.iter().map(|(_, c)| c.position).fold(f64::MAX, f64::min));
                 if anfang == f64::MAX {
                     return;
                 }
                 // auf die gewählte Spur (wenn die Art passt), sonst auf die Ursprungsspur
                 let ziel = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
-                let erste = self.ablage.first().map(|(s, _)| *s).unwrap_or(0);
+                let erste = self.ablage_anfang.map(|a| a.1).or(self.ablage.first().map(|(s, _)| *s)).unwrap_or(0);
                 auswahl.clips.clear();
                 for (s, c) in self.ablage.clone() {
                     let mut c = c;
@@ -1631,12 +1632,15 @@ pub fn wellenform_zeichnen(
 
 /// Verstärkung der Blenden an der Clipzeit `t` (Schläge), linear wie in der Engine.
 fn blenden_faktor(c: &Clip, a: &osynth_modell::AudioClip, t: f64) -> f32 {
+    // mit Überblendung (OSY-54) ist die Blende länger und reicht über die Clipgrenze
     let mut g = 1.0;
     if a.einblenden > 0.0 && t < a.einblenden {
-        g *= (t / a.einblenden).max(0.0);
+        let u = a.ueber_anfang.max(0.0);
+        g *= ((t + u) / (a.einblenden + u)).max(0.0);
     }
     if a.ausblenden > 0.0 && c.laenge - t < a.ausblenden {
-        g *= ((c.laenge - t) / a.ausblenden).max(0.0);
+        let u = a.ueber_ende.max(0.0);
+        g *= ((c.laenge - t + u) / (a.ausblenden + u)).max(0.0);
     }
     g as f32
 }

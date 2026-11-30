@@ -220,7 +220,8 @@ pub fn knopf(ui: &mut Ui, id: &str, links: Pos2, w: &mut Werkzeug, rolle: &str) 
     let (rs, rect) = malen::grp(ui, Id::unique(id), links, GrpArt::Klein, &[seg]);
     let resp = rs[0].clone().on_hover_text(format!("{}: {}", w.name(), w.tipp()));
     let mut offen = false;
-    egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+    // ein Klick auf einen gesperrten Eintrag lässt das Menü offen
+    egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         offen = true;
         malen::menue_titel(ui, rolle);
         if let Some(neu) = liste(ui, *w) {
@@ -291,7 +292,8 @@ pub struct Zustand {
 
 #[derive(Clone, Debug)]
 pub(super) enum Geste {
-    Marquee { anker: f64, anker_spur: usize, start: Pos2, bewegt: bool },
+    /// `erweitern`: Spuren des bestehenden Bereichs (Umschalt), die erhalten bleiben
+    Marquee { anker: f64, anker_spur: usize, erweitern: Option<(usize, usize)>, start: Pos2, bewegt: bool },
     Zoom { start: Pos2 },
     Stumm { an: bool },
     Solo { letzte: f64 },
@@ -323,11 +325,11 @@ impl Arrangement {
     /// Druck mit einem Gesten-Werkzeug über den Spuren beginnen. `clip` = Clip unter der Maus.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn geste_druecken(&mut self, w: Werkzeug, m: Pos2, mods: &Modifiers, clip: Option<&(String, Rect, usize)>, p: &mut Projekt, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
-        self.wz.geste = self.geste_anfang(w, m, mods, clip, p, aktionen);
-        let _ = auswahl;
+        self.wz.geste = self.geste_anfang(w, m, mods, clip, p, auswahl, aktionen);
     }
 
-    fn geste_anfang(&mut self, w: Werkzeug, m: Pos2, mods: &Modifiers, clip: Option<&(String, Rect, usize)>, p: &mut Projekt, aktionen: &mut Vec<Aktion>) -> Option<Geste> {
+    #[allow(clippy::too_many_arguments)]
+    fn geste_anfang(&mut self, w: Werkzeug, m: Pos2, mods: &Modifiers, clip: Option<&(String, Rect, usize)>, p: &mut Projekt, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) -> Option<Geste> {
         let n = p.spuren.len();
         let s = self.schlag_bei(m);
         match w {
@@ -336,17 +338,18 @@ impl Arrangement {
                     return None;
                 }
                 let si = self.spur_begrenzt(m, n);
-                // Umschalt erweitert den bestehenden Bereich: Anker ist dessen entferntes Ende
-                let (anker, anker_spur) = match (&self.wz.marquee, mods.shift) {
+                // Klick wählt die Spur (Logic)
+                auswahl.spur = Some(p.spuren[si].id.clone());
+                // Umschalt erweitert den bestehenden Bereich: Anker ist dessen entferntes Ende,
+                // die Spuren kommen dazu
+                let (anker, erweitern) = match (&self.wz.marquee, mods.shift) {
                     (Some(mq), true) => {
-                        let (a0, a1) = mq.spur_spanne(p).unwrap_or((si, si));
                         let anker = if (s - mq.a).abs() > (s - mq.e).abs() { mq.a } else { mq.e };
-                        let anker_spur = if si.abs_diff(a0) > si.abs_diff(a1) { a0 } else { a1 };
-                        (anker, anker_spur)
+                        (anker, mq.spur_spanne(p))
                     }
-                    _ => (self.rasten(s, mods, p), si),
+                    _ => (self.rasten(s, mods, p), None),
                 };
-                Some(Geste::Marquee { anker, anker_spur, start: m, bewegt: false })
+                Some(Geste::Marquee { anker, anker_spur: si, erweitern, start: m, bewegt: false })
             }
             Werkzeug::Zoom => Some(Geste::Zoom { start: m }),
             Werkzeug::Stumm => {
@@ -388,26 +391,28 @@ impl Arrangement {
         let n = p.spuren.len();
         let s = self.schlag_bei(m);
         match geste {
-            Geste::Marquee { anker, anker_spur, start, bewegt } => {
+            Geste::Marquee { anker, anker_spur, erweitern, start, bewegt } => {
                 let bewegt = bewegt || m.distance(start) > 3.0;
-                if bewegt {
-                    let e = self.rasten(s, mods, p);
-                    let si = self.spur_begrenzt(m, n);
+                let setzen = |this: &mut Self, p: &Projekt| {
+                    let e = this.rasten(s, mods, p);
+                    let si = this.spur_begrenzt(m, n);
+                    let (s0, s1) = match erweitern {
+                        Some((a0, a1)) => (a0.min(si), a1.max(si)),
+                        None => (anker_spur.min(si), anker_spur.max(si)),
+                    };
                     let (a, e) = (anker.min(e), anker.max(e));
                     if e - a > 1e-9 {
-                        self.wz.marquee = super::marquee::Marquee::neu(p, a, e, anker_spur.min(si), anker_spur.max(si));
+                        this.wz.marquee = super::marquee::Marquee::neu(p, a, e, s0, s1);
                     }
-                    self.wz.geste = Some(Geste::Marquee { anker, anker_spur, start, bewegt });
+                };
+                if bewegt {
+                    setzen(self, p);
+                    self.wz.geste = Some(Geste::Marquee { anker, anker_spur, erweitern, start, bewegt });
                 }
                 if los && !bewegt {
-                    if mods.shift && self.wz.marquee.is_some() {
+                    if erweitern.is_some() {
                         // Umschalt+Klick: bis hierher erweitern
-                        let e = self.rasten(s, mods, p);
-                        let si = self.spur_begrenzt(m, n);
-                        let (a, e) = (anker.min(e), anker.max(e));
-                        if e - a > 1e-9 {
-                            self.wz.marquee = super::marquee::Marquee::neu(p, a, e, anker_spur.min(si), anker_spur.max(si));
-                        }
+                        setzen(self, p);
                     } else {
                         // Klick setzt den Playhead/Startmarker (Logic)
                         self.wz.marquee = None;

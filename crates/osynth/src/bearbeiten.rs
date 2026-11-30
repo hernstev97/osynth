@@ -127,9 +127,11 @@ pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
         rechts.schleife = Some(Schleife { laenge: s.laenge, versatz: (s.versatz + d).rem_euclid(s.laenge) });
         if let ClipInhalt::Audio(ra) = &mut rechts.inhalt {
             ra.einblenden = 0.0;
+            ra.ueber_anfang = 0.0;
         }
         if let ClipInhalt::Audio(la) = &mut c.inhalt {
             la.ausblenden = 0.0;
+            la.ueber_ende = 0.0;
         }
         schleife_pruefen(c, tempo);
         schleife_pruefen(&mut rechts, tempo);
@@ -141,6 +143,7 @@ pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
         (ClipInhalt::Audio(_), ClipInhalt::Audio(ra)) => {
             ra.versatz_s += d * sample_sekunden_pro_schlag(ra, tempo);
             ra.einblenden = 0.0;
+            ra.ueber_anfang = 0.0;
         }
         (ClipInhalt::Midi(lm), ClipInhalt::Midi(rm)) => {
             let alle = std::mem::take(&mut lm.noten);
@@ -159,6 +162,7 @@ pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
     }
     if let ClipInhalt::Audio(la) = &mut c.inhalt {
         la.ausblenden = 0.0;
+        la.ueber_ende = 0.0;
     }
     let rid = rechts.id.clone();
     p.spuren[si].clips.insert(ci + 1, rechts);

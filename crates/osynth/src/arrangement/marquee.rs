@@ -156,11 +156,11 @@ impl Arrangement {
             }
             Taste::Kopieren => {
                 self.ablage = kopieren(p, &m);
-                self.ablage_anfang = Some(m.a);
+                self.ablage_anfang = Some((m.a, m.spur_spanne(p).map(|s| s.0).unwrap_or(0)));
             }
             Taste::Ausschneiden => {
                 self.ablage = kopieren(p, &m);
-                self.ablage_anfang = Some(m.a);
+                self.ablage_anfang = Some((m.a, m.spur_spanne(p).map(|s| s.0).unwrap_or(0)));
                 loeschen(p, &m);
                 auswahl.clips.clear();
             }
