@@ -14,7 +14,7 @@ use clack_extensions::params::{HostParams, HostParamsImplMainThread, HostParamsI
 use clack_extensions::posix_fd::{FdFlags, HostPosixFd, HostPosixFdImpl, PluginPosixFd};
 use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
-use clack_host::events::event_types::{MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags};
+use clack_host::events::event_types::{MidiEvent, NoteExpressionEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags};
 use clack_host::events::{EventFlags, EventHeader, Match};
 use clack_host::prelude::*;
 use clack_host::utils::{BeatTime, SecondsTime};
@@ -223,6 +223,9 @@ pub struct ClapAudio {
     /// Noten im CLAP-Dialekt senden (sonst als MIDI)
     clap_notes: bool,
     has_note_port: bool,
+    /// Noten-Eingang ohne MIDI-Dialekt: Regler als Noten-Expression, Pedal nachgebildet (OSY-24)
+    nur_clap: bool,
+    regler: crate::clap_regler::Uebersetzer,
     scratch_in: Vec<Vec<f32>>,
     scratch_out: Vec<Vec<f32>>,
     steady: u64,
@@ -273,7 +276,7 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
     // Audio-Ports abfragen; je Richtung den Haupt-Port (IS_MAIN, sonst den ersten) nutzen
     let mut ports = (Vec::new(), Vec::new());
     let (mut main_in, mut main_out) = (None, None);
-    let (mut clap_notes, mut has_note_port) = (false, false);
+    let (mut clap_notes, mut has_note_port, mut nur_clap) = (false, false, false);
     {
         let h = instance.plugin_handle();
         if let Some(ap) = h.get_extension::<PluginAudioPorts>() {
@@ -301,6 +304,7 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
                 has_note_port = true;
                 if let Some(info) = np.get(&h, 0, true, &mut buf) {
                     clap_notes = info.supported_dialects.supports(NoteDialect::Clap) && (info.preferred_dialect != Some(NoteDialect::Midi) || !info.supported_dialects.supports(NoteDialect::Midi));
+                    nur_clap = clap_notes && !info.supported_dialects.supports(NoteDialect::Midi) && !info.supported_dialects.supports(NoteDialect::MidiMpe);
                 }
             }
         }
@@ -340,6 +344,8 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
         main_out,
         clap_notes,
         has_note_port,
+        nur_clap,
+        regler: Default::default(),
         steady: 0,
         sort_buf: Box::new([osynth_ipc::Ev::default(); osynth_ipc::MAX_EVENTS]),
         sr,
@@ -782,7 +788,27 @@ impl AudioProc for ClapAudio {
                     if !self.has_note_port {
                         continue;
                     }
-                    if is_note && self.clap_notes {
+                    if self.nur_clap {
+                        // kein MIDI-Dialekt: Regler als Noten-Expression, Pedal nachgebildet
+                        let (ev_in, off) = (&mut self.ev_in, e.offset);
+                        self.regler.midi(e.status, e.d1, e.d2, &mut |a| {
+                            use crate::clap_regler::Aus;
+                            match a {
+                                Aus::NoteAn { kanal, ton, anschlag } => {
+                                    ev_in.push(&NoteOnEvent::new(off, Pckn::new(0u16, kanal as u16, ton as u16, Match::All), anschlag));
+                                }
+                                Aus::NoteAus { kanal, ton: Some(ton), anschlag } => {
+                                    ev_in.push(&NoteOffEvent::new(off, Pckn::new(0u16, kanal as u16, ton as u16, Match::All), anschlag));
+                                }
+                                Aus::NoteAus { kanal, ton: None, anschlag } => {
+                                    ev_in.push(&NoteOffEvent::new(off, Pckn::new(0u16, kanal as u16, Match::All, Match::All), anschlag));
+                                }
+                                Aus::Ausdruck { kanal, art, wert } => {
+                                    ev_in.push(&NoteExpressionEvent::new(off, Pckn::new(0u16, kanal as u16, Match::All, Match::All), art, wert));
+                                }
+                            }
+                        });
+                    } else if is_note && self.clap_notes {
                         let pckn = Pckn::new(0u16, ch, e.d1 as u16, Match::All);
                         if st == 0x90 && e.d2 > 0 {
                             self.ev_in.push(&NoteOnEvent::new(e.offset, pckn, e.d2 as f64 / 127.0));

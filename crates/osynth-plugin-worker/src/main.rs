@@ -12,6 +12,7 @@
 //! für Plugin-Fenster (X11 über XWayland, Timer und Dateideskriptoren des Plugins).
 //! Audio-Thread: wartet per Futex auf einen Block, rechnet das Plugin, meldet fertig.
 mod clap_host;
+mod clap_regler;
 mod runloop;
 mod scan;
 mod vst3_host;
