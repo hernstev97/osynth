@@ -177,7 +177,7 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 | OSY-52 C setzt den Cycle auf die gewählten Clips | **auf main** |
 | OSY-53 Spuren löschen mit Entf oder Strg+Rücktaste | **auf main** |
 | OSY-51 Plugins vergessen ihre Einstellungen (Serum auf Init) | **auf main**, Ursache gefunden |
-| OSY-54 Werkzeugmenü wie Logic mit Marquee | in Arbeit |
+| OSY-54 Werkzeugmenü wie Logic mit Marquee | **auf main** |
 | OSY-55 Flex Time | in Arbeit (Flex Pitch später: OSY-57) |
 
 1. **Mausrad:**
@@ -199,6 +199,40 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
    - Auf einen Spurkopf klicken und Entf drücken: Die Spur ist weg, die Nachbarspur ist gewählt.
    - Strg+Rücktaste löscht die gewählte Spur auch dann, wenn Clips gewählt sind.
    - Strg+Z bringt die Spur mit Plugins und Preset zurück.
+
+### Werkzeuge mit Marquee (OSY-54)
+
+Einrasten hebst du beim Ziehen jetzt mit **Alt+Umschalt** auf statt mit Strg, weil Strg das zweite Werkzeug ist.
+
+1. Zwei Audiospuren mit `material/drums_120bpm.wav` und `keys_120bpm.wav` und eine MIDI-Spur mit Serum und ein paar Noten anlegen.
+2. **Menüs:**
+   - Oben neben „Arrangement“ das erste Symbol mit ⌄ öffnen: Die Liste zeigt die Werkzeuge mit Buchstaben, Automation und Flex grau.
+   - Das zweite ⌄ ist das Strg+Klick-Werkzeug (Marquee).
+   - Über den Spuren T drücken: Die Liste erscheint an der Maus. R wählt Marquee, Esc schließt.
+3. **Marquee:**
+   - Mit Strg über alle drei Spuren ziehen: heller Bereich.
+   - Leertaste: Nur der Bereich spielt, dann stoppt es.
+   - C: Der Cycle liegt auf dem Bereich.
+   - Entf: Der Inhalt ist weg, die Clips sind an den Grenzen geteilt. Strg+Z.
+   - Strg+C, ins Lineal weiter hinten klicken, Strg+V: Der Bereich steht dort, Lücken inklusive.
+   - Strg+T teilt an den Grenzen.
+   - Mit dem Zeiger in den Bereich klicken: Die Stücke sind gewählt.
+   - Esc hebt den Bereich auf.
+4. **Kleben:**
+   - Einen Audioclip mit der Schere teilen, beide Teile wählen, Kleben wählen und auf einen klicken: wieder ein Clip, keine neue Datei.
+   - Jetzt an einem Teil vorher eine Blende setzen und kleben: Es entsteht eine neue Datei (im Projekt unter Samples). Abspielen, es klingt wie vorher.
+5. **Solo:** Solo wählen und die Maus auf dem Keys-Clip gedrückt halten (leise!): Nur die Keys spielen ab der Stelle. Waagrecht ziehen springt mit, Loslassen stoppt.
+6. **Stumm:** Stumm wählen und über alle Clips ziehen: alle grau. Noch einmal klicken schaltet einzeln zurück.
+7. **Zoom:** Zoom wählen, ein Rechteck um zwei Takte auf zwei Spuren ziehen: hineingezoomt. Ein Klick: zurück.
+8. **Blende:**
+   - Zwei Drums-Clips direkt hintereinander legen. Blende wählen und über die Grenze ziehen: Eine Überblendung erscheint, die Linien enden an der Grenze auf halber Höhe.
+   - Leise abspielen: kein Loch an der Grenze.
+   - Alt+Klick auf den zweiten Clip links entfernt sie.
+9. **Rechte Maustaste:**
+   - Strg+, › Allgemein › „Rechte Maustaste“ auf „Stumm“ stellen: Rechtsklick auf einen Clip schaltet ihn stumm.
+   - Strg+Rechtsklick öffnet das Kontextmenü.
+   - Wieder auf „Kontextmenü“ stellen.
+10. **Einrasten:** Einen Clip am Rand ziehen: Er rastet ein. Mit Alt+Umschalt geht es frei, auch in der Pianoroll. Strg allein ist jetzt das Marquee.
 
 ## Belege
 
@@ -306,3 +340,19 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 45. **Klick in den Spurkopf** hebt jetzt die Clip-Auswahl auf, damit Entf danach eindeutig die Spur löscht. Vorschlag: so lassen.
 46. **Mehrmals Entf:** Ein weiteres Entf löscht danach die nächste gewählte Spur, wie mehrmaliges Cmd+Rücktaste in Logic. Vorschlag: so lassen.
 47. **Rückgängig und Plugins:** Strg+Z nimmt nie einen Plugin-Zustand zurück (vorher sah es so aus, das Plugin blieb aber unverändert). Logic kann einzelne Plugin-Parameter rückgängig machen. Vorschlag: so lassen; Plugin-Rückgängig wäre ein eigenes Issue.
+
+**Werkzeuge** (gebaut ist jeweils der Logic-Vorschlag, alles in `arrangement/werkzeuge.rs` und `marquee.rs`)
+
+48. **Strg+Klick-Werkzeug:** Standard ist Marquee, wie in Logic.
+49. **Rechte Maustaste mit Werkzeug:** Strg+Rechtsklick öffnet weiter das Kontextmenü. Vorschlag: so lassen.
+50. **Gesperrte Einträge** (Automation, Flex bis zum Zusammenführen) stehen grau mit Hinweis. Ein Klick darauf lässt das Menü offen.
+51. **Strg+V nach einer Marquee-Kopie:** Der Inhalt am Ziel wird nicht vorher geleert, Clips liegen dann übereinander, wie in Logic.
+52. **Entf mit Marquee** lässt den Bereich stehen (Logic). Oder lieber aufheben?
+53. **Kleben mit stummen Clips:** Stumme Clips tragen nichts zum Ergebnis bei.
+54. **Kleben** braucht einen Klick auf einen schon gewählten Clip. Ein nicht gewählter Clip wird erst gewählt, damit nichts aus Versehen klebt.
+55. **Solo-Werkzeug:** Loslassen bringt den Playhead zum Startmarker zurück. Scrubben mit Tonhöhe wie in Logic gibt es nicht.
+56. **Zoom-Werkzeug:** Ein Klick ohne vorherigen Zoomschritt zeigt das ganze Projekt.
+57. **Blendenkurven:** Die Blenden sind linear. Kurvenformen (Logic: Ziehen mit gedrückter Taste biegt die Kurve) als eigenes Issue?
+58. **Überblendung** liegt so, wie gezogen, auch asymmetrisch. Logic legt sie standardmäßig mittig auf die Grenze.
+59. **Schere mit Alt** teilt in höchstens 256 Stücke, damit ein Fehlklick nicht Tausende Clips anlegt.
+60. **Werkzeuge merken:** Sollen Linksklick- und Strg+Klick-Werkzeug einen Neustart überdauern? Vorschlag: in den Programmeinstellungen.
