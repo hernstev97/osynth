@@ -24,6 +24,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+pub mod automation;
+pub use automation::{Automation, AutomationsModus, AutomationsZiel, Kurve, Kurvenform, Punkt, Skala};
+
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
 pub const FORMAT: u32 = 2;
@@ -182,6 +185,10 @@ pub struct Kanal {
     /// Wohin der Kanal nach dem Fader geht. Beim Master ignoriert (geht immer auf den Ausgang).
     #[serde(default)]
     pub ausgang: Ausgang,
+    /// Automation (OSY-21): Modus und Kurven, siehe [`automation`]. Ohne Kurven im Modus Read
+    /// wird nichts geschrieben.
+    #[serde(default, skip_serializing_if = "Automation::ist_leer")]
+    pub automation: Automation,
 }
 
 impl Default for Kanal {
@@ -194,6 +201,7 @@ impl Default for Kanal {
             geraete: Vec::new(),
             sends: Vec::new(),
             ausgang: Ausgang::Master,
+            automation: Automation::default(),
         }
     }
 }
