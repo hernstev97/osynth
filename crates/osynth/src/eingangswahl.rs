@@ -121,9 +121,12 @@ pub fn text(art: SpurArt, e: &Eingang, g: &Geraete) -> String {
             let quelle = if port.is_empty() {
                 "Alle MIDI".to_string()
             } else {
-                let da = g.midi_ein.iter().any(|(p, an)| p.name == port && *an);
                 let n = midi_name(port);
-                if da { n } else { format!("{n} (fehlt)") }
+                match g.midi_ein.iter().find(|(p, _)| p.name == port) {
+                    Some((_, true)) => n,
+                    Some((_, false)) => format!("{n} (aus)"),
+                    None => format!("{n} (fehlt)"),
+                }
             };
             match kanal {
                 Some(k) => format!("{quelle} · K{k}"),
@@ -276,7 +279,8 @@ mod tests {
         assert_eq!(text(SpurArt::Midi, &Eingang::Standard, &g), "Alle MIDI");
         assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: String::new(), kanal: Some(10) }, &g), "Alle MIDI · K10");
         assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "Midi-Bridge:Komplete Audio 6 MK2: MIDI 1 (capture)".into(), kanal: Some(2) }, &g), "Komplete Audio 6 MK2 · MIDI 1 · K2");
-        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None }, &g), "BLE MIDI 1 (fehlt)");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None }, &g), "BLE MIDI 1 · out (aus)");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "USB:weg".into(), kanal: None }, &g), "USB · weg (fehlt)");
         assert_eq!(geraet_kurz("Komplete Audio 6 MK2 Analog Stereo Input 1/2"), "Komplete Audio 6 MK2");
         assert_eq!(geraet_kurz("Internes Audio Pro"), "Internes Audio Pro");
     }
