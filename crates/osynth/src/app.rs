@@ -190,6 +190,11 @@ impl App {
         &self.automation
     }
 
+    /// Arrangement zum Einstellen (Bilder, Tests).
+    pub fn arrangement_mut(&mut self) -> &mut Arrangement {
+        &mut self.arr
+    }
+
     pub fn arrangement(&self) -> &Arrangement {
         &self.arr
     }

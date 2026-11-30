@@ -40,6 +40,8 @@ pub enum PlusZeile {
 }
 
 pub const PLUS_ZEILE: PlusZeile = PlusZeile::Immer;
+/// Beschriftung des Knopfs in der Arrangement-Leiste (Entwurf: „A  Automation“)
+pub const KNOPF_NAME: &str = "A  Automation";
 
 const KOPF_FLAECHE: Color32 = Color32::from_rgb(0x20, 0x20, 0x22);
 const SPUR_FLAECHE: Color32 = Color32::from_rgb(0x19, 0x19, 0x1b);
@@ -70,16 +72,23 @@ pub struct Umfeld<'a> {
     pub position: f64,
 }
 
-#[derive(Default)]
 pub struct Unterspuren {
     /// eingeblendet (Taste A)
     pub sichtbar: bool,
+    /// wo „+ Parameter“ steht (Vorgabe [`PLUS_ZEILE`])
+    pub plus_zeile: PlusZeile,
     editor: Editor,
     /// Unterspur, die zuletzt angefasst wurde: (Kanal-ID, Ziel)
     aktiv: Option<(String, AutomationsZiel)>,
     /// der letzte Mausdruck lag in einer Unterspur: Entf und Strg+A gehen an ihre Punkte
     pub fokus: bool,
     lagen: Vec<Lage>,
+}
+
+impl Default for Unterspuren {
+    fn default() -> Self {
+        Unterspuren { sichtbar: false, plus_zeile: PLUS_ZEILE, editor: Editor::default(), aktiv: None, fokus: false, lagen: Vec::new() }
+    }
 }
 
 enum Wahl {
@@ -107,7 +116,7 @@ impl Unterspuren {
             return 0.0;
         }
         let n = k.automation.kurven.len();
-        if n == 0 && PLUS_ZEILE == PlusZeile::NurMitUnterspuren {
+        if n == 0 && self.plus_zeile == PlusZeile::NurMitUnterspuren {
             return 0.0;
         }
         n as f32 * unterspur_h(v_zoom) + PLUS_H
@@ -125,8 +134,7 @@ impl Unterspuren {
 
     /// Knopf „A Automation“ in der Arrangement-Leiste (an = Bernstein). Liefert sein Rechteck.
     pub fn knopf(&mut self, ui: &mut Ui, links: Pos2) -> Rect {
-        let mut seg = Segment::text("Automation").an(self.sichtbar).tipp(format!("Automation ein- und ausblenden ({})", crate::tasten::text(Taste::Automation)));
-        seg.klein = Some("A".into());
+        let mut seg = Segment::text(KNOPF_NAME).an(self.sichtbar).tipp(format!("Unterspuren der Automation ein- und ausblenden ({})", crate::tasten::text(Taste::Automation)));
         seg.an_flaeche = Some((theme::AMBER, theme::AMBER_TEXT));
         let (rs, rect) = malen::grp(ui, Id::unique("arr-automation"), links, GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
@@ -208,12 +216,10 @@ impl Unterspuren {
                 // ---- Fläche
                 pa_s.rect_filled(flaeche, 0.0, SPUR_FLAECHE);
                 for l in &linien {
-                    let c = match l.stufe {
-                        Stufe::Takt => theme::RASTER_TAKT,
-                        Stufe::Schlag => theme::RASTER_SCHLAG,
-                        Stufe::Fein => continue,
-                    };
-                    malen::vstrich(&pa_s, flaeche.min.x + u.achse.x(l.schlag), flaeche.min.y, flaeche.max.y - 1.0, c.gamma_multiply(l.deckung * 0.7));
+                    // nur Taktlinien (Entwurf): die Kurve soll lesbar bleiben
+                    if l.stufe == Stufe::Takt {
+                        malen::vstrich(&pa_s, flaeche.min.x + u.achse.x(l.schlag), flaeche.min.y, flaeche.max.y - 1.0, theme::RASTER_TAKT.gamma_multiply(l.deckung * 0.6));
+                    }
                 }
                 malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::LINE);
                 let ruhe = modellwert(&p.spuren[si].kanal, &ziel);
