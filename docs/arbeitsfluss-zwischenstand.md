@@ -169,6 +169,30 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 5. **Bus löschen:** Einen Bus anlegen und eine Spur darauf leiten. Rechtsklick auf den Busnamen, „Bus löschen“: Die Spur geht auf den Master. Strg+Z holt den Bus zurück. Entf löscht einen ausgewählten Bus im Mixer ebenso.
 6. **Mixer auf HDMI-A-1:** Alle Kanalzüge bis „Delay Return“ sind ganz sichtbar, der Master verdeckt nichts mehr.
 
+### Deine Punkte vom 30.11. nachts (OSY-51 bis OSY-56)
+
+| Issue | Stand |
+|---|---|
+| OSY-56 Mausrad: Strg+Rad waagrecht, Strg+Alt+Rad senkrecht zoomen | **auf main** |
+| OSY-52 C setzt den Cycle auf die gewählten Clips | **auf main** |
+| OSY-53 Spuren löschen mit Entf oder Strg+Rücktaste | **auf main** |
+| OSY-51 Plugins vergessen ihre Einstellungen (Serum auf Init) | in Arbeit |
+| OSY-54 Werkzeugmenü wie Logic mit Marquee | in Arbeit |
+| OSY-55 Flex Time | in Arbeit (Flex Pitch später: OSY-57) |
+
+1. **Mausrad:**
+   - Über der Spurfläche Strg+Rad: zoomt waagrecht. Strg+Alt+Rad: zoomt senkrecht. Ohne Taste scrollt das Rad.
+   - Dasselbe in der Pianoroll.
+   - Über der Spurfläche kam das Rad bisher gar nicht an; das war der eigentliche Fehler.
+2. **Cycle aus Clip:**
+   - Einen MIDI-Clip wählen und C drücken: Der Cycle liegt genau auf dem Clip. Noch einmal C: aus.
+   - Dasselbe mit einem Audioclip und mit zwei Clips.
+   - In der Pianoroll mit gewählten Noten: C setzt den Cycle auf die Noten.
+3. **Spuren löschen:**
+   - Auf einen Spurkopf klicken und Entf drücken: Die Spur ist weg, die Nachbarspur ist gewählt.
+   - Strg+Rücktaste löscht die gewählte Spur auch dann, wenn Clips gewählt sind.
+   - Strg+Z bringt die Spur mit Plugins und Preset zurück.
+
 ## Belege
 
 - **Pianoroll:** `cargo test -p osynth` auf main nach dem Zusammenführen grün: 74 Unit-Tests und alle Bedientests, davon 8 neue Bedientests für die Pianoroll. Bilder: `docs/bilder/arbeitsfluss/pianoroll/` (DP-2 und HDMI-A-1). Bericht: `docs/arbeitsfluss-bericht-pianoroll.md`.
@@ -268,3 +292,9 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 41. **Bus löschen** geht ohne Rückfrage, mit Strg+Z zurückholbar. Entf löscht einen ausgewählten Bus im Mixer ebenfalls. Passt das?
 42. **Mixer rechts:** Die Felder Lautheit und Ausgangsschutz sind etwas schmaler (220 statt 250 Punkte), damit auf HDMI-A-1 alle Kanäle ohne Scrollen passen. Oder lieber scrollen?
 43. **VST3-Plugins** bekommen ihren Sidechain-Eingang jetzt immer aktiviert (ohne Quelle mit Stille). Bei Pro-C 3 ändert das nichts, andere VST3 sind nicht einzeln geprüft. Fällt dir ein Plugin auf, das sich anders verhält, sag Bescheid.
+
+**Nachtrag 30.11. nachts**
+
+44. **C auf demselben Bereich:** Liegt der Cycle schon genau auf den gewählten Clips, schaltet C ihn aus (so bleibt C ein Schalter). Abschaltbar über eine Konstante in `cycle.rs`.
+45. **Klick in den Spurkopf** hebt jetzt die Clip-Auswahl auf, damit Entf danach eindeutig die Spur löscht. Vorschlag: so lassen.
+46. **Mehrmals Entf:** Ein weiteres Entf löscht danach die nächste gewählte Spur, wie mehrmaliges Cmd+Rücktaste in Logic. Vorschlag: so lassen.
