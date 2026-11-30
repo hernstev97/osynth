@@ -262,6 +262,19 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 - **Testläufe nebeneinander:** Die Demo-Tests aller Worktrees teilten sich einen Ordner samt Sperre, dadurch scheiterte gelegentlich ein Test, wenn zwei Pakete gleichzeitig testeten. Der Ordner ist jetzt über `OSYNTH_DEMO_ORDNER` überschreibbar. Für dich ändert sich nichts.
 - **Drummer-Kern (OSY-27, Teil 1):** `cargo test -p osynth-drummer` auf main: 82 Tests grün (Determinismus, Merkmale je Stil, Feld, Gruppen, Fills, Stetigkeit, Klangmessungen). Acht Stile, drei Kits aus eigener Drum-Synthese mit je zwölf Klängen, keine Audiodatei im Repo. **Die Klänge hat noch niemand gehört,** nur gemessen. Bericht: `docs/automation-steps-bericht-drummer-kern.md`.
 
+## Neue Issues im Backlog
+
+Beim Bauen aufgetaucht und in Selfbound angelegt, nicht in diesem Auftrag gebaut:
+
+| Issue | Worum es geht |
+|---|---|
+| OSY-64 | Busse und Master als Spuren im Arrangement, damit ihre Automation bearbeitbar wird |
+| OSY-65 | Automation aus dem Plugin-Fenster zeitgenau aufzeichnen (heute 10 bis 25 ms daneben) |
+| OSY-66 | Tempo-Spur: Zahlenfeld am Punkt, Mehrfachauswahl, gebogene Rampen |
+| OSY-67 | Pianoroll: Noten rasten nach einem Taktartwechsel mitten im Clip falsch ein |
+| OSY-68 | Varispeed: Aufnahme zurückrechnen, Hinweis im Export-Dialog |
+| OSY-69 | Step-Sequencer: Notenlänge je Zeile, Pan und Tonhöhe je Step, Hüllkurve im Drum-Kit |
+
 ## Offene Fragen an Steven
 
 Gebaut habe ich jeweils den Vorschlag. Die Punkte mit einer echten Alternative stehen oben unter „Für Steven morgen früh“. Sag Bescheid, wo du es anders willst.
