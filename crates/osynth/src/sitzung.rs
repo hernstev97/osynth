@@ -405,10 +405,10 @@ impl Sitzung {
         audio_dauer(&self.sample_pfad(s))
     }
 
-    /// Für die Engine: löst Sample-Verweise zu Dateien im Projekt auf.
+    /// Für die Engine: löst Sample-Verweise zu Dateien im Projekt auf und liefert die
+    /// abgelegten Plugin-Zustände (`Plugin::zustand`), mit denen die Plugins starten.
     pub fn sample_quelle(&self) -> Box<dyn osynth_engine::SampleQuelle> {
-        let lager = self.speicher.lager().clone();
-        Box::new(move |s: &SampleVerweis| lager.pfad(&s.inhalt))
+        Box::new(ProjektQuelle { lager: self.speicher.lager().clone() })
     }
 
     // ------------------------------------------------------------ Plugin-Zustände
@@ -434,6 +434,29 @@ impl Sitzung {
 
     pub fn zustand_laden(&self, inhalt: &Inhalt) -> Result<Vec<u8>, String> {
         self.speicher.zustand_laden(inhalt).map_err(fehler)
+    }
+}
+
+/// Quelle der Engine für ein geöffnetes Projekt: Samples und Plugin-Zustände aus dem
+/// Objektlager. OSY-51: Vorher war das eine Closure, die nur `pfad` kannte; `zustand` fiel auf
+/// den Standard (`None`) zurück, und jedes Plugin startete mit seinem Init-Zustand.
+struct ProjektQuelle {
+    lager: projektstand::inhalt::Objektlager,
+}
+
+impl osynth_engine::SampleQuelle for ProjektQuelle {
+    fn pfad(&self, s: &SampleVerweis) -> PathBuf {
+        self.lager.pfad(&s.inhalt)
+    }
+
+    fn zustand(&self, inhalt: &Inhalt) -> Option<Vec<u8>> {
+        match self.lager.lesen(inhalt) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("osynth: Plugin-Zustand {} nicht lesbar: {e}", inhalt.kurz());
+                None
+            }
+        }
     }
 }
 
@@ -998,6 +1021,26 @@ mod tests {
         assert!(v[1].zusammenfassung.starts_with("automatisch gesichert (heute "), "{}", v[1].zusammenfassung);
         assert_eq!(s.speicher().version_laden(3).unwrap().tempo, 70.0);
         assert_eq!(s.speicher().version_laden(4).unwrap().tempo, 140.0);
+    }
+
+    /// OSY-51: Die Quelle der Engine liefert die abgelegten Plugin-Zustände (vorher immer
+    /// `None`, Plugins starteten nach dem Öffnen mit ihrem Init-Zustand).
+    #[test]
+    fn quelle_liefert_plugin_zustand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ordner = tmp.path().join("P");
+        let mut s = Sitzung::neu(&ordner, "P").unwrap();
+        let spur = s.projekt.spur_hinzufuegen("Synth", osynth_modell::SpurArt::Midi);
+        let id = spur.kanal.plugin_hinzufuegen(osynth_modell::PluginFormat::Clap, "~/.clap/x.clap", "x", "X").id.clone();
+        let bytes: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+        s.zustand_ablegen(&id, &bytes).unwrap();
+        s.speichern(None).unwrap();
+        drop(s);
+        let s = Sitzung::oeffnen(&ordner).unwrap();
+        let inhalt = s.projekt.spuren[0].kanal.geraete[0].zustand.clone().expect("Zustand im Projekt");
+        let quelle = s.sample_quelle();
+        assert_eq!(quelle.zustand(&inhalt).as_deref(), Some(&bytes[..]), "Engine bekommt den Zustand");
+        assert_eq!(quelle.zustand(&osynth_modell::Inhalt::von_bytes(b"gibt es nicht")), None);
     }
 
     #[test]
