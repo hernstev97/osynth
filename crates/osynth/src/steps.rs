@@ -831,7 +831,8 @@ impl StepEditor {
             let gewaehlt = self.zeile.as_deref() == Some(z.id.as_str());
             let hoerbar = m.hoerbar(z);
             if gewaehlt {
-                zp.rect_filled(zr, 0.0, Color32::from_rgb(0x2b, 0x2b, 0x2e));
+                // dezent, damit die leeren Step-Knöpfe (0x303034) darauf sichtbar bleiben
+                zp.rect_filled(zr, 0.0, Color32::from_rgb(0x28, 0x28, 0x2b));
             }
             malen::hstrich(&zp, zr.min.x, zr.max.x, zr.max.y - 1.0, theme::DIV);
             let farbe = theme::spurfarbe(z.farbe);
