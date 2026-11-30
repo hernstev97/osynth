@@ -679,3 +679,46 @@ fn denormal_schutz_im_audio_block() {
     // Gegenprobe außerhalb des Blocks: dieselbe Rechnung bleibt denormal
     assert!((std::hint::black_box(klein) * std::hint::black_box(0.5f32)).is_subnormal());
 }
+
+/// Die Engine als Ganzes (ohne Audio-Gerät, der Leerlauf rechnet in Echtzeit, nichts ist
+/// hörbar): Die öffentliche Schnittstelle liefert für eigene Geräte, was die Oberfläche braucht.
+#[test]
+fn engine_ohne_audio_mit_eigenen_geraeten() {
+    use osynth_engine::{Engine, Konfig};
+    let d = ordner("eigen-engine");
+    let e = Engine::ohne_audio(Konfig { pm_qos_us: None, neu_verbinden_s: None, ..Default::default() }, Box::new(Quelle(d)));
+    let mut p = Projekt::neu("Engine", 120.0);
+    let t = p.spur_hinzufuegen("A", SpurArt::Audio);
+    let id = eq(&mut t.kanal);
+    let kp = komp(&mut p.master);
+    e.projekt(&p);
+    let g = e.geraet(&id).expect("geteilter Zustand gleich nach dem Abgleich");
+    let t0 = std::time::Instant::now();
+    while g.anzeige.bloecke.load(Ordering::Relaxed) < 10 {
+        assert!(t0.elapsed() < Duration::from_secs(5), "das Gerät rechnet nicht im Leerlauf");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(g.anzeige.abtastrate.load(Ordering::Relaxed), 48_000);
+    let st = e.status();
+    for i in [&id, &kp] {
+        assert!(st.plugins.contains(&(i.clone(), PluginZustand::Laeuft)), "{:?}", st.plugins);
+        assert!(st.neben_eingaenge.contains(&(i.clone(), vec![2])));
+    }
+    // Wert ändern: kommt ohne Umweg über einen Plugin-Prozess am geteilten Zustand an
+    setzen(&mut p, &id, eq_param::AUSGANG, -9.0);
+    e.projekt(&p);
+    assert_eq!(g.soll(eq_param::AUSGANG), Some(-9.0));
+    let liste = e.plugin_parameter(&id);
+    assert_eq!(liste.iter().find(|q| q.id == eq_param::AUSGANG).map(|q| q.text.as_str()), Some("−9,0 dB"));
+    assert!(!e.plugin_parameter(&kp).is_empty());
+    assert!(e.gesicherte_plugin_zustaende().is_empty());
+    e.befehl(Befehl::PluginZustaendeHolen);
+    std::thread::sleep(Duration::from_millis(200));
+    let ev = e.ereignisse();
+    assert!(ev.is_empty(), "{ev:?}");
+    // aus dem Projekt genommen: weg
+    p.master.geraete.clear();
+    e.projekt(&p);
+    assert!(e.geraet(&kp).is_none() && e.geraet(&id).is_some());
+    assert!(e.plugin_parameter(&kp).is_empty());
+}
