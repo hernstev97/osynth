@@ -217,15 +217,97 @@ pub fn aufnahme_einhaengen(spur: &mut Spur, clip: Clip, lauf: &[String]) -> Stri
 // Noten
 // ---------------------------------------------------------------------------
 
-/// Notenanfänge auf `schritt` quantisieren (Logic: Q). Längen bleiben.
+/// Notenanfänge auf `schritt` quantisieren (Logic: Q), 100 %, ohne Swing. Längen bleiben.
 pub fn noten_quantisieren(noten: &mut [Note], auswahl: &[usize], schritt: f64) {
+    noten_quantisieren_mit(noten, auswahl, &Quantisierung { schritt, ..Quantisierung::default() });
+}
+
+/// Einstellungen fürs Quantisieren (OSY-14), wie Logics Q-Strength, Q-Swing und Abletons
+/// „Notenenden quantisieren“.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quantisierung {
+    /// Rasterschritt in Schlägen
+    pub schritt: f64,
+    /// 0…1: wie weit die Note zum Rasterpunkt rückt (1 = ganz)
+    pub staerke: f64,
+    /// Lage jedes zweiten Rasterpunkts im Paar, 0,5 = gerade, 2/3 = Triolen-Swing,
+    /// 0,75 = punktiert (Logic Q-Swing 50–75 %)
+    pub swing: f64,
+    /// auch Notenenden auf das Raster setzen (sonst bleibt die Länge)
+    pub enden: bool,
+}
+
+impl Default for Quantisierung {
+    fn default() -> Self {
+        Quantisierung { schritt: 0.25, staerke: 1.0, swing: 0.5, enden: false }
+    }
+}
+
+/// Nächster Rasterpunkt zu `t` bei Schritt `schritt` und Swing `swing`: Rasterpunkte liegen
+/// paarweise bei `k·2s` und `k·2s + 2s·swing`. Bei Gleichstand gewinnt der spätere (wie
+/// `round`).
+pub fn rasterpunkt(t: f64, schritt: f64, swing: f64) -> f64 {
     if schritt <= 0.0 {
+        return t;
+    }
+    let paar = 2.0 * schritt;
+    let k = (t / paar).floor();
+    let mut best = t;
+    let mut abstand = f64::MAX;
+    for kk in [k - 1.0, k, k + 1.0] {
+        for p in [kk * paar, kk * paar + paar * swing] {
+            let d = (p - t).abs();
+            if d <= abstand + 1e-12 {
+                abstand = d;
+                best = p;
+            }
+        }
+    }
+    best
+}
+
+/// Quantisieren mit Stärke, Swing und wahlweise Enden. Anfänge ab dem Clipanfang rutschen
+/// nicht davor. Mit `enden` wird jede Note mindestens einen Rasterschritt lang, wenn Anfang
+/// und Ende auf denselben Punkt fielen.
+pub fn noten_quantisieren_mit(noten: &mut [Note], auswahl: &[usize], q: &Quantisierung) {
+    if q.schritt <= 0.0 {
         return;
     }
+    let st = q.staerke.clamp(0.0, 1.0);
+    let swing = q.swing.clamp(0.0, 1.0);
     for &i in auswahl {
-        if let Some(n) = noten.get_mut(i) {
-            n.start = ((n.start / schritt).round() * schritt).max(0.0);
+        let Some(n) = noten.get_mut(i) else { continue };
+        let ende = n.start + n.laenge;
+        let ziel = rasterpunkt(n.start, q.schritt, swing);
+        let mut start = n.start + (ziel - n.start) * st;
+        if n.start >= 0.0 {
+            start = start.max(0.0);
         }
+        if q.enden {
+            let mut ziel_e = rasterpunkt(ende, q.schritt, swing);
+            if ziel_e <= ziel + 1e-9 {
+                ziel_e = rasterpunkt(ziel + q.schritt, q.schritt, swing).max(ziel + MIN_NOTE);
+            }
+            let e = ende + (ziel_e - ende) * st;
+            n.laenge = (e - start).max(MIN_NOTE);
+        }
+        n.start = start;
+    }
+}
+
+/// Linke Kante ziehen (OSY-15): Anfänge um `ds` verschieben, die Enden bleiben stehen.
+/// `urspruenge` sind die Noten beim Griff (Index, Note), damit das Ziehen über viele Bilder
+/// nicht aufsummiert. Jede Note behält mindestens `min` (höchstens ihre alte Länge, nie
+/// unter [`MIN_NOTE`]) und rutscht nicht vor den Clipanfang (Noten, die schon davor liegen,
+/// nicht weiter als bis dorthin, wo sie waren).
+pub fn noten_anfang_ziehen(noten: &mut [Note], urspruenge: &[(usize, Note)], ds: f64, min: f64) {
+    for (j, n) in urspruenge {
+        let Some(x) = noten.get_mut(*j) else { continue };
+        let ende = n.start + n.laenge;
+        let min_n = min.min(n.laenge).max(MIN_NOTE);
+        let start = (n.start + ds).min(ende - min_n).max(n.start.min(0.0));
+        x.start = start;
+        x.laenge = ende - start;
     }
 }
 
@@ -403,6 +485,105 @@ mod tests {
         assert!(!s.clips.iter().find(|c| c.id == zweiter).unwrap().stumm);
         assert!(!s.clips.iter().find(|c| c.id == m).unwrap().stumm);
         assert_eq!(s.clips.last().unwrap().id, zweiter, "neuester liegt oben");
+    }
+
+    fn note(start: f64, laenge: f64) -> Note {
+        Note { tonhoehe: 60, start, laenge, anschlag: 100, kanal: 0 }
+    }
+
+    fn nah(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn quantisieren_triolen() {
+        // Achteltriolen (1/3 Schlag): 0,3 → 1/3, 0,7 → 2/3, 1,1 → 1
+        let mut n = vec![note(0.3, 0.2), note(0.7, 0.2), note(1.1, 0.2)];
+        let q = Quantisierung { schritt: 1.0 / 3.0, ..Default::default() };
+        noten_quantisieren_mit(&mut n, &[0, 1, 2], &q);
+        assert!(nah(n[0].start, 1.0 / 3.0) && nah(n[1].start, 2.0 / 3.0) && nah(n[2].start, 1.0));
+        // Längen bleiben ohne „Enden“
+        assert!(n.iter().all(|x| nah(x.laenge, 0.2)));
+    }
+
+    #[test]
+    fn quantisieren_swing_achtel_und_sechzehntel() {
+        // Achtel mit Triolen-Swing (2/3): jede zweite Achtel rückt von 0,5 auf 2/3
+        let q = Quantisierung { schritt: 0.5, swing: 2.0 / 3.0, ..Default::default() };
+        let mut n = vec![note(0.02, 0.25), note(0.52, 0.25), note(1.0, 0.25), note(1.45, 0.25)];
+        noten_quantisieren_mit(&mut n, &[0, 1, 2, 3], &q);
+        let s: Vec<f64> = n.iter().map(|x| x.start).collect();
+        assert!(nah(s[0], 0.0) && nah(s[1], 2.0 / 3.0) && nah(s[2], 1.0) && nah(s[3], 1.0 + 2.0 / 3.0), "{s:?}");
+        // Sechzehntel mit 75 %: ungerade Sechzehntel auf ·,375
+        let q = Quantisierung { schritt: 0.25, swing: 0.75, ..Default::default() };
+        let mut n = vec![note(0.26, 0.1), note(0.5, 0.1), note(0.8, 0.1)];
+        noten_quantisieren_mit(&mut n, &[0, 1, 2], &q);
+        let s: Vec<f64> = n.iter().map(|x| x.start).collect();
+        assert!(nah(s[0], 0.375) && nah(s[1], 0.5) && nah(s[2], 0.875), "{s:?}");
+        // 50 % = gerade, genau wie ohne Swing
+        assert!(nah(rasterpunkt(0.26, 0.25, 0.5), 0.25));
+        assert!(nah(rasterpunkt(0.125, 0.25, 0.5), 0.25), "Gleichstand: später wie round");
+    }
+
+    #[test]
+    fn quantisieren_staerke() {
+        // 50 %: halber Weg zum Rasterpunkt; 0 %: nichts
+        let mut n = vec![note(0.1, 0.5), note(0.9, 0.5)];
+        noten_quantisieren_mit(&mut n, &[0, 1], &Quantisierung { schritt: 0.25, staerke: 0.5, ..Default::default() });
+        assert!(nah(n[0].start, 0.05) && nah(n[1].start, 0.95), "{:?}", n);
+        let vorher = n.clone();
+        noten_quantisieren_mit(&mut n, &[0, 1], &Quantisierung { schritt: 0.25, staerke: 0.0, ..Default::default() });
+        assert_eq!(n, vorher);
+        // nur die Auswahl
+        let mut n = vec![note(0.1, 0.5), note(0.9, 0.5)];
+        noten_quantisieren_mit(&mut n, &[1], &Quantisierung::default());
+        assert!(nah(n[0].start, 0.1) && nah(n[1].start, 1.0));
+    }
+
+    #[test]
+    fn quantisieren_enden() {
+        // Anfang 0,1 → 0, Ende 0,6 → 0,5; Länge 0,5
+        let mut n = vec![note(0.1, 0.5), note(1.02, 0.05), note(2.1, 0.8)];
+        let q = Quantisierung { schritt: 0.25, enden: true, ..Default::default() };
+        noten_quantisieren_mit(&mut n, &[0, 1, 2], &q);
+        assert!(nah(n[0].start, 0.0) && nah(n[0].laenge, 0.5), "{:?}", n[0]);
+        // fiele die Note auf null Länge: ein Rasterschritt
+        assert!(nah(n[1].start, 1.0) && nah(n[1].laenge, 0.25), "{:?}", n[1]);
+        // Ende 2,9 → 3,0 bei Anfang 2,0
+        assert!(nah(n[2].start, 2.0) && nah(n[2].laenge, 1.0), "{:?}", n[2]);
+        // mit 50 % Stärke: Ende halb, Anfang halb
+        let mut n = vec![note(0.1, 0.5)];
+        noten_quantisieren_mit(&mut n, &[0], &Quantisierung { staerke: 0.5, ..q });
+        assert!(nah(n[0].start, 0.05) && nah(n[0].start + n[0].laenge, 0.55), "{:?}", n[0]);
+        // Notenenden mit Swing: Ende auf den geswingten Punkt
+        let mut n = vec![note(0.0, 0.6)];
+        noten_quantisieren_mit(&mut n, &[0], &Quantisierung { schritt: 0.5, swing: 2.0 / 3.0, enden: true, staerke: 1.0 });
+        assert!(nah(n[0].laenge, 2.0 / 3.0), "{:?}", n[0]);
+    }
+
+    #[test]
+    fn linke_kante() {
+        let n0 = vec![
+            Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 64, start: 1.5, laenge: 0.5, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 67, start: 0.25, laenge: 0.5, anschlag: 100, kanal: 0 },
+        ];
+        let urspruenge: Vec<(usize, Note)> = n0.iter().copied().enumerate().collect();
+        // nach rechts: Ende bleibt, relativ für alle; zweite Note stößt an die Mindestlänge
+        let mut n = n0.clone();
+        noten_anfang_ziehen(&mut n, &urspruenge, 0.5, 0.25);
+        assert_eq!((n[0].start, n[0].laenge), (1.5, 0.5));
+        assert_eq!((n[1].start, n[1].laenge), (1.75, 0.25));
+        assert_eq!((n[2].start, n[2].laenge), (0.5, 0.25));
+        // nach links: länger, aber nicht vor den Clipanfang
+        let mut n = n0.clone();
+        noten_anfang_ziehen(&mut n, &urspruenge, -0.5, 0.25);
+        assert_eq!((n[0].start, n[0].laenge), (0.5, 1.5));
+        assert_eq!((n[2].start, n[2].laenge), (0.0, 0.75));
+        // kürzere Note als das Raster bleibt so kurz, wie sie war, nicht kürzer
+        let mut n = n0.clone();
+        noten_anfang_ziehen(&mut n, &urspruenge[1..2], 5.0, 1.0);
+        assert_eq!((n[1].start, n[1].laenge), (1.5, 0.5));
     }
 
     #[test]

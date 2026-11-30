@@ -33,3 +33,7 @@ pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
 pub mod sitzung;
+// Paket P (Arbeitsfluss): Übergang, bis die Bildlaufleiste von Paket S in `widgets` liegt
+pub mod bildlauf;
+// Paket P: Anschlag-Spur (OSY-13), Logik ohne Zeichnung
+pub mod anschlagspur;
