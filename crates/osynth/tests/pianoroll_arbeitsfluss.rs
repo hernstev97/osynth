@@ -140,6 +140,14 @@ fn mit_noten_raster(noten: &[(u8, f64, f64)], frei: bool) -> Pr {
     let x = pr.app().arrangement().x_von(3.0);
     pr.doppelklick(pos2(x, r.center().y));
     assert!(pr.app().pianoroll().clip.is_some(), "Editor nicht offen");
+    // senkrecht etwas herauszoomen (Strg+↑), damit alle Töne der Tests ins Bild passen
+    pr.taste(Key::ArrowUp, strg());
+    pr.taste(Key::ArrowUp, strg());
+    for &(t, _, _) in noten {
+        let y = pr.punkt(t, 0.0).y;
+        let g = pr.app().pianoroll().gitter();
+        assert!(y > g.min.y + 2.0 && y < g.max.y - 2.0, "Ton {t} nicht im Bild");
+    }
     if frei {
         pr.klick_auf("Raster 1/16");
         pr.klick_auf("Aus");
@@ -342,4 +350,89 @@ fn bildlaufleisten_verschieben_den_ausschnitt() {
     assert!(pr.app().pianoroll().oben > oben1, "nicht zurück geblättert");
     // die Noten bleiben dabei unberührt
     assert_eq!(pr.noten().len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// OSY-13: Anschlag-Spur (Stevens Entscheidung D: Bereich unter den Noten, Knopf
+// „Anschlag“, Balken in Notenbreite, Höhe am Trenner, Stift zeichnet eine Linie)
+// ---------------------------------------------------------------------------------------
+
+fn anschlaege(pr: &Pr) -> Vec<u8> {
+    pr.noten().iter().map(|n| n.anschlag).collect()
+}
+
+#[test]
+fn anschlag_spur_ein_aus_und_trenner() {
+    let mut pr = mit_noten(&[(60, 0.0, 1.0)]);
+    let sp = pr.app().pianoroll().anschlagspur().expect("Spur ist standardmäßig an");
+    assert!(sp.rect.min.y > pr.app().pianoroll().gitter().max.y, "Spur liegt unter den Noten");
+    let g0 = pr.app().pianoroll().gitter().height();
+    // Trenner 40 Punkte nach oben: Spur höher, Notenfläche kleiner
+    let h0 = pr.app().pianoroll().anschlag_h;
+    let t = pr.knopf("Trenner Anschlag");
+    pr.ziehen(t, t - vec2(0.0, 40.0));
+    assert!((pr.app().pianoroll().anschlag_h - h0 - 40.0).abs() < 1.0, "Höhe {}", pr.app().pianoroll().anschlag_h);
+    assert!(pr.app().pianoroll().gitter().height() < g0 - 30.0);
+    // Knopf „Anschlag“ blendet aus und wieder ein
+    pr.klick_auf("Anschlag");
+    assert!(pr.app().pianoroll().anschlagspur().is_none());
+    assert!(pr.app().pianoroll().gitter().height() > g0, "Notenfläche nimmt den Platz");
+    pr.klick_auf("Anschlag");
+    assert!(pr.app().pianoroll().anschlagspur().is_some());
+}
+
+#[test]
+fn anschlag_balken_ziehen_relativ_mit_akkord() {
+    // Akkord bei 0 (C3, E3), eine Note bei 2; alle mit Anschlag 100 gezeichnet
+    let mut pr = mit_noten(&[(60, 0.0, 1.0), (64, 0.0, 1.0), (67, 2.0, 3.0)]);
+    assert_eq!(anschlaege(&pr), vec![100, 100, 100]);
+    // nur die Note bei 2 wählen und ihren Balken auf etwa 60 ziehen
+    let sp = pr.app().pianoroll().anschlagspur().unwrap();
+    let n = pr.noten();
+    let von = sp.spitze(&n[2]) + vec2(3.0, 0.0);
+    pr.ziehen(von, pos2(von.x, sp.y(60)));
+    let a = anschlaege(&pr);
+    assert!((a[2] as i32 - 60).abs() <= 1, "gezogen: {a:?}");
+    assert_eq!(&a[..2], &[100, 100], "nicht gewählte Noten bleiben");
+    assert_eq!(pr.app().pianoroll().auswahl, vec![2], "Griff wählt die Note");
+
+    // alle wählen: Ziehen am Akkord ändert alle um denselben Betrag
+    pr.taste(Key::A, strg());
+    let sp = pr.app().pianoroll().anschlagspur().unwrap();
+    let n = pr.noten();
+    let von = sp.spitze(&n[0]) + vec2(3.0, 0.0);
+    pr.ziehen(von, pos2(von.x, sp.y(120)));
+    let b_ = anschlaege(&pr);
+    let d = b_[0] as i32 - 100;
+    assert!((d - 20).abs() <= 1, "{b_:?}");
+    assert_eq!(b_[1] as i32, 100 + d, "Akkordnote relativ mit");
+    assert_eq!(b_[2] as i32, a[2] as i32 + d, "andere Note relativ mit");
+
+    // Rückgängig
+    pr.taste(Key::Z, strg());
+    assert_eq!(anschlaege(&pr), a);
+}
+
+#[test]
+fn anschlag_linie_mit_dem_stift() {
+    let mut pr = mit_noten(&[(60, 0.0, 1.0), (64, 0.0, 1.0), (62, 1.0, 2.0), (65, 2.0, 3.0), (67, 4.0, 5.0)]);
+    pr.klick_auf("Stift: Noten zeichnen");
+    let sp = pr.app().pianoroll().anschlagspur().unwrap();
+    let n = pr.noten();
+    // Linie vom Akkord bei 0 (Anschlag 20) bis zur Note bei 2 (Anschlag 120)
+    let von = pos2(sp.x(&n[0]) + 2.0, sp.y(20));
+    let nach = pos2(sp.x(&n[3]) + 2.0, sp.y(120));
+    pr.ziehen(von, nach);
+    let a = anschlaege(&pr);
+    assert!((a[0] as i32 - 20).abs() <= 1 && a[0] == a[1], "Akkord gleich: {a:?}");
+    assert!((a[2] as i32 - 70).abs() <= 2, "Mitte: {a:?}");
+    assert!((a[3] as i32 - 120).abs() <= 1, "Ende: {a:?}");
+    assert_eq!(a[4], 100, "Note außerhalb der Linie bleibt");
+    // es entstehen dabei keine neuen Noten
+    assert_eq!(pr.noten().len(), 5);
+    // Klick mit dem Stift auf einen Balken setzt ihn
+    let sp = pr.app().pianoroll().anschlagspur().unwrap();
+    let p = pos2(sp.x(&pr.noten()[4]) + 2.0, sp.y(40));
+    pr.klick(p);
+    assert!((anschlaege(&pr)[4] as i32 - 40).abs() <= 1, "{:?}", anschlaege(&pr));
 }

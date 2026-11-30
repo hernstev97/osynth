@@ -8,6 +8,7 @@
 //! (senkrecht ziehen).
 use crate::aktion::Aktion;
 use crate::arrangement::raster_menue;
+use crate::anschlagspur;
 use crate::bearbeiten as b;
 use crate::bildlauf::{self, Richtung};
 use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
@@ -23,6 +24,10 @@ pub const LINEAL_H: f32 = 26.0;
 /// Grenzen der Zeilenhöhe (senkrechter Zoom)
 pub const ZEILE_MIN: f32 = 6.0;
 pub const ZEILE_MAX: f32 = 28.0;
+/// Anschlag-Spur (OSY-13, Stevens Entscheidung D): Standardhöhe, Grenzen, Trenner
+pub const ANSCHLAG_H: f32 = 100.0;
+pub const ANSCHLAG_MIN: f32 = 48.0;
+pub const TRENNER_H: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum RollWerkzeug {
@@ -41,6 +46,10 @@ enum Ziehen {
     Anschlag { start_y: f32, urspruenge: Vec<(usize, u8)> },
     Neu { index: usize, anfang: f64 },
     Gummiband { start: Pos2, vorher: Vec<usize> },
+    /// Balken in der Anschlag-Spur ziehen (Auswahl relativ)
+    Balken { urspruenge: Vec<(usize, u8)>, gegriffen: usize },
+    /// Linie in der Anschlag-Spur zeichnen (Stift); `vorher` = alle Anschläge beim Druck
+    Linie { start: (f64, f64), x0: f32, vorher: Vec<u8> },
     Taste,
 }
 
@@ -153,6 +162,12 @@ pub struct Pianoroll {
     /// Playhead folgen (OSY-3). Den Zustand und den Knopf baut Paket S fürs Arrangement;
     /// beim Zusammenführen liest die Pianoroll denselben Zustand.
     pub folgen: bool,
+    /// Anschlag-Spur unter den Noten sichtbar (Knopf „Anschlag“, Standard an)
+    pub anschlag_an: bool,
+    /// Höhe der Anschlag-Spur (am Trenner ziehbar)
+    pub anschlag_h: f32,
+    /// Anschlag-Spur im letzten Bild
+    anschlag_spur: Option<anschlagspur::Spur>,
     ziehen: Option<Ziehen>,
     letzte_laenge: f64,
     letzter_anschlag: u8,
@@ -176,6 +191,9 @@ impl Default for Pianoroll {
             auswahl: Vec::new(),
             quant: QuantWerte::default(),
             folgen: true,
+            anschlag_an: true,
+            anschlag_h: ANSCHLAG_H,
+            anschlag_spur: None,
             ziehen: None,
             letzte_laenge: 0.25,
             letzter_anschlag: 100,
@@ -198,6 +216,11 @@ impl Pianoroll {
 
     pub fn gitter(&self) -> Rect {
         self.gitter
+    }
+
+    /// Anschlag-Spur im letzten Bild (Fläche, Zeitachse, Clipanfang), `None` = ausgeblendet.
+    pub fn anschlagspur(&self) -> Option<anschlagspur::Spur> {
+        self.anschlag_spur
     }
 }
 
@@ -289,18 +312,22 @@ impl Pianoroll {
             let v: Vec<u8> = self.auswahl.iter().filter_map(|&i| m.noten.get(i).map(|n| n.anschlag)).collect();
             if v.is_empty() { None } else { Some((v.iter().map(|&a| a as u32).sum::<u32>() / v.len() as u32) as u8) }
         };
+        // Knopf „Anschlag“ (Entscheidung D): Klick blendet die Anschlag-Spur ein und aus,
+        // senkrecht ziehen ändert den Anschlag der Auswahl bzw. für neue Noten (Wert klein)
         let seg = Segment {
-            text: Some(match anschlag {
-                Some(a) => format!("Anschlag {a}"),
-                None => format!("Anschlag {}", self.letzter_anschlag),
-            }),
-            tipp: Some("Anschlag der ausgewählten Noten (senkrecht ziehen) bzw. für neue Noten".into()),
+            text: Some("Anschlag".into()),
+            klein: Some(anschlag.unwrap_or(self.letzter_anschlag).to_string()),
+            an: self.anschlag_an,
+            tipp: Some("Anschlag-Spur ein/aus; senkrecht ziehen ändert den Anschlag der Auswahl bzw. für neue Noten".into()),
             ..Default::default()
         };
         let bb = malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
         x -= bb;
         let (rs, _) = malen::grp(ui, Id::unique("roll-anschlag"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        let ar = rs[0].clone().interact(Sense::drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+        if rs[0].clicked() {
+            self.anschlag_an = !self.anschlag_an;
+        }
+        let ar = rs[0].clone().interact(Sense::drag());
         if ar.dragged() {
             self.anschlag_rest -= ar.drag_delta().y;
             let d = (self.anschlag_rest / 2.0).trunc();
@@ -518,11 +545,23 @@ impl Pianoroll {
         let farbe = theme::spurfarbe(d.projekt.spuren[si].clips[ci].farbe.unwrap_or(d.projekt.spuren[si].farbe));
         let lineal_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y), pos2(rect.max.x, rect.min.y + LINEAL_H));
         // Bildlaufleisten rechts und unten (OSY-3)
+        // darunter die Anschlag-Spur mit Trenner (OSY-13), ganz unten die waagrechte Leiste
         let dicke = bildlauf::DICKE;
-        let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, rect.max.y - dicke));
-        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), rect.max - vec2(dicke, dicke));
-        let lauf_w = Rect::from_min_max(pos2(gitter_r.min.x, gitter_r.max.y), pos2(gitter_r.max.x, rect.max.y));
+        let spur_h = if self.anschlag_an {
+            let max = ((rect.height() - LINEAL_H - dicke - TRENNER_H) * 0.6).max(ANSCHLAG_MIN);
+            self.anschlag_h = self.anschlag_h.clamp(ANSCHLAG_MIN, max);
+            self.anschlag_h + TRENNER_H
+        } else {
+            0.0
+        };
+        let noten_unten = rect.max.y - dicke - spur_h;
+        let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, noten_unten));
+        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), pos2(rect.max.x - dicke, noten_unten));
+        let lauf_w = Rect::from_min_max(pos2(gitter_r.min.x, rect.max.y - dicke), pos2(gitter_r.max.x, rect.max.y));
         let lauf_s = Rect::from_min_max(pos2(gitter_r.max.x, gitter_r.min.y), pos2(rect.max.x, gitter_r.max.y));
+        let trenner_r = Rect::from_min_max(pos2(rect.min.x, noten_unten), pos2(rect.max.x, noten_unten + TRENNER_H));
+        let spur_r = Rect::from_min_max(pos2(gitter_r.min.x, trenner_r.max.y), pos2(gitter_r.max.x, rect.max.y - dicke));
+        let skala_r = Rect::from_min_max(pos2(rect.min.x, spur_r.min.y), pos2(gitter_r.min.x, spur_r.max.y));
         self.gitter = gitter_r;
 
         // beim ersten Öffnen: Clip einpassen, Noten senkrecht mittig
@@ -678,6 +717,56 @@ impl Pianoroll {
             d.aktionen.push(Aktion::Engine(Befehl::Springen(s)));
         }
 
+        // Anschlag-Spur (OSY-13): Trenner, Skala 127/64/1, Balken in Notenbreite
+        let clip_pos_spur = d.projekt.spuren[si].clips[ci].position;
+        self.anschlag_spur = (self.anschlag_an && spur_r.height() > 8.0).then_some(anschlagspur::Spur { rect: spur_r.shrink2(vec2(0.0, 6.0)), achse: self.achse, clip_pos: clip_pos_spur });
+        if let Some(sp) = self.anschlag_spur {
+            let tresp = ui.interact(trenner_r, Id::unique("roll-anschlag-trenner"), Sense::drag()).on_hover_cursor(CursorIcon::ResizeRow);
+            tresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Splitter, true, "Trenner Anschlag"));
+            if tresp.dragged() {
+                self.anschlag_h -= tresp.drag_delta().y;
+            }
+            pa.rect_filled(trenner_r, 0.0, theme::PANEL);
+            malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.min.y, theme::LINE);
+            malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.max.y - 1.0, theme::LINE);
+            let griff = Rect::from_center_size(pos2(gitter_r.center().x, trenner_r.center().y), vec2(28.0, 2.0));
+            pa.rect_filled(malen::px_rect(griff, ppp), CornerRadius::same(1), if tresp.hovered() || tresp.dragged() { theme::T_3 } else { Color32::from_rgb(0x4a, 0x4a, 0x50) });
+            // Skala links (statt Klaviatur)
+            pa.rect_filled(skala_r, 0.0, theme::WELL);
+            malen::vstrich(&pa, skala_r.max.x - 1.0, skala_r.min.y, skala_r.max.y, theme::LINE);
+            for (v, a) in [(127u8, Align2::RIGHT_TOP), (64, Align2::RIGHT_CENTER), (1, Align2::RIGHT_BOTTOM)] {
+                let y = match v {
+                    127 => sp.rect.min.y - 2.0,
+                    1 => sp.rect.max.y + 2.0,
+                    _ => sp.y(v),
+                };
+                pa.text(pos2(skala_r.max.x - 7.0, y), a, v.to_string(), theme::schrift(10.0), theme::T_3);
+            }
+            // Fläche und Balken
+            let sp_pa = pa.with_clip_rect(spur_r);
+            sp_pa.rect_filled(spur_r, 0.0, theme::WELL);
+            editor_raster(&sp_pa, spur_r, &self.achse, t);
+            for (i, n) in noten.iter().enumerate() {
+                let x = sp.x(n);
+                let w = ((n.laenge * self.achse.px_pro_schlag) as f32 - 2.0).max(3.0);
+                if x + w < spur_r.min.x || x > spur_r.max.x {
+                    continue;
+                }
+                let gewaehlt = self.auswahl.contains(&i);
+                let br = malen::px_rect(Rect::from_min_max(pos2(x, sp.y(n.anschlag)), pos2(x + w, sp.rect.max.y)), ppp);
+                let (fl, kante) = if gewaehlt { (schattieren(farbe, 0.35).gamma_multiply(0.75), schattieren(farbe, 0.65)) } else { (farbe.gamma_multiply(0.55), farbe) };
+                sp_pa.rect_filled(br, 0.0, fl);
+                sp_pa.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), 2.0)), 0.0, kante);
+            }
+            if let Some(Ziehen::Linie { start, x0: lx0, .. }) = &self.ziehen
+                && let Some(m) = ui.ctx().pointer_latest_pos()
+            {
+                let von = pos2(*lx0, sp.y(b::anschlag(start.1)));
+                let bis = pos2(m.x, sp.y(sp.anschlag(m.y)));
+                sp_pa.line_segment([von, bis], Stroke::new(2.0, theme::AMBER));
+            }
+        }
+
         // Playhead
         let px_ph = x0 + self.achse.x(d.status.position);
         if px_ph >= x0 && px_ph <= rect.max.x {
@@ -698,10 +787,15 @@ impl Pianoroll {
         if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_s, Id::unique("roll-lauf-s"), Richtung::Senkrecht, (0.0, 128.0), (128.0 - self.oben as f64, zeilen)) {
             self.oben = (128.0 - neu as f32).clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
         }
-        let ecke_u = Rect::from_min_max(pos2(rect.min.x, gitter_r.max.y), pos2(gitter_r.min.x, rect.max.y));
+        let ecke_u = Rect::from_min_max(pos2(rect.min.x, rect.max.y - dicke), pos2(gitter_r.min.x, rect.max.y));
         pa.rect_filled(ecke_u, 0.0, theme::PANEL);
         malen::hstrich(&pa, ecke_u.min.x, ecke_u.max.x, ecke_u.min.y, theme::LINE);
-        pa.rect_filled(Rect::from_min_max(gitter_r.max, rect.max), 0.0, theme::PANEL);
+        let rechts = Rect::from_min_max(pos2(gitter_r.max.x, gitter_r.max.y), rect.max);
+        pa.rect_filled(rechts, 0.0, theme::PANEL);
+        if self.anschlag_spur.is_some() {
+            malen::vstrich(&pa, rechts.min.x, spur_r.min.y, spur_r.max.y, theme::LINE);
+            malen::hstrich(&pa, rechts.min.x, rechts.max.x, spur_r.max.y, theme::LINE);
+        }
 
         // ---------- Bedienung im Gitter ----------
         let note_bei = |m: Pos2| treffer.iter().rev().find(|t| t.1.contains(m)).copied();
@@ -737,6 +831,77 @@ impl Pianoroll {
             midi.noten.push(Note { tonhoehe: ton.clamp(0, 127) as u8, start: s.max(0.0), laenge, anschlag, kanal: 0 });
             midi.noten.len() - 1
         };
+
+        // ---------- Bedienung in der Anschlag-Spur (OSY-13) ----------
+        if let Some(sp) = self.anschlag_spur {
+            let sresp = ui.interact(spur_r, Id::unique("roll-anschlag-spur"), Sense::click_and_drag());
+            sresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Anschlag-Spur"));
+            let stift = self.werkzeug == RollWerkzeug::Stift;
+            if let Some(m) = sresp.hover_pos()
+                && self.ziehen.is_none()
+            {
+                if stift {
+                    ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                } else if sp.treffer(&midi.noten, &self.auswahl, m).is_some() {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+                }
+            }
+            let druck = ui.input(|i| i.pointer.press_origin());
+            if (sresp.drag_started_by(PointerButton::Primary) || sresp.clicked())
+                && self.ziehen.is_none()
+                && let Some(m) = druck.or(sresp.interact_pointer_pos())
+            {
+                let hit = sp.treffer(&midi.noten, &self.auswahl, m);
+                if stift {
+                    // Linie: am Balken beginnt sie genau an dessen Note
+                    let s0 = hit.map(|i| midi.noten[i].start).unwrap_or_else(|| sp.schlag(m.x));
+                    let x0 = hit.map(|i| sp.x(&midi.noten[i])).unwrap_or(m.x);
+                    self.ziehen = Some(Ziehen::Linie { start: (s0, sp.anschlag(m.y) as f64), x0, vorher: midi.noten.iter().map(|n| n.anschlag).collect() });
+                } else if let Some(i) = hit {
+                    if !self.auswahl.contains(&i) {
+                        if !mods.shift {
+                            self.auswahl.clear();
+                        }
+                        self.auswahl.push(i);
+                    }
+                    self.ziehen = Some(Ziehen::Balken { urspruenge: self.auswahl.iter().filter_map(|&j| midi.noten.get(j).map(|n| (j, n.anschlag))).collect(), gegriffen: i });
+                } else if !mods.shift {
+                    self.auswahl.clear();
+                }
+            }
+            if (sresp.dragged() || sresp.clicked() || sresp.drag_stopped())
+                && let Some(m) = sresp.interact_pointer_pos().or(ui.ctx().pointer_latest_pos())
+            {
+                match &self.ziehen {
+                    Some(Ziehen::Balken { urspruenge, gegriffen }) => {
+                        anschlagspur::balken_ziehen(&mut midi.noten, urspruenge, *gegriffen, sp.anschlag(m.y));
+                        if let Some(n) = midi.noten.get(*gegriffen) {
+                            self.letzter_anschlag = n.anschlag;
+                        }
+                        let a = self.letzter_anschlag;
+                        egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), Id::unique("roll-anschlag-tipp"), egui::PopupAnchor::Pointer).show(|ui| {
+                            ui.label(format!("Anschlag {a}"));
+                        });
+                    }
+                    Some(Ziehen::Linie { start, x0, vorher }) => {
+                        for (n, a) in midi.noten.iter_mut().zip(vorher) {
+                            n.anschlag = *a;
+                        }
+                        // am Balken endet die Linie genau an dessen Note
+                        let s1 = if (m.x - x0).abs() < anschlagspur::TREFFER_PX {
+                            start.0
+                        } else {
+                            sp.treffer(&midi.noten, &[], m).map(|i| midi.noten[i].start).unwrap_or_else(|| sp.schlag(m.x))
+                        };
+                        anschlagspur::linie(&mut midi.noten, &[], *start, (s1, sp.anschlag(m.y) as f64));
+                    }
+                    _ => {}
+                }
+            }
+            if (sresp.drag_stopped() || sresp.clicked()) && matches!(self.ziehen, Some(Ziehen::Balken { .. } | Ziehen::Linie { .. })) {
+                self.ziehen = None;
+            }
+        }
 
         let druckpunkt = ui.input(|i| i.pointer.press_origin());
         if resp.drag_started_by(PointerButton::Primary)
