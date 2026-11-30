@@ -1,0 +1,65 @@
+# OSYNTH Meilenstein „Arbeitsfluss“: Pakete und Regeln
+
+Stand 30.11.2026 (Auftrag 0275). Grundlage für alle, die am Meilenstein bauen, auch für Subagents. **Lies zuerst `docs/m1-plan.md` ganz** (Technische Basis, Regeln, Gestaltung nach Version F, Entscheidungen 1–23), dann `docs/m1-zwischenstand.md` und dieses Dokument. Die Issues stehen im Selfbound-Team OSYNTH (Schlüssel OSY); die Texte sind unten zusammengefasst, die Fundstellen im Code stehen bei jedem Paket.
+
+## Ziel
+
+Steven baut einen Track von der Idee bis zum Export, ohne an einer fehlenden Grundfunktion hängen zu bleiben. Anspruch (Steven, gilt für alles): „so einfach wie in Logic, aber so mächtig wie in REAPER oder Ableton.“ Optik wie in M1: „wirklich aussehen wie mit Intention gestaltet und professionell … keine vibe-coded Smells“. Zügig, aber nichts Halbes.
+
+## Von Steven entschieden (30.11.)
+
+24. **Arbeitsfluss kommt vor Automation.**
+25. **Sidechain:** Auswahlfeld „Sidechain: Kick“ oben im Gerätekopf der Geräte-Kette wie in Logic. Darin mehrere Quellen gleichzeitig (Spuren und Busse), je Quelle der Abgriff: vor den Effekten, vor dem Fader, nach dem Fader. Für jedes Plugin mit Sidechain-Eingang (VST3 Aux-Eingangsbus, CLAP Neben-Eingangsport).
+26. **Plugins per Drag & Drop (wie Ableton):** Spurkopf wirkt wie Spurfläche; der leere Bereich unter den Spuren legt eine neue Spur an (Instrument → MIDI-Spur mit dem Instrument, Effekt → Audiospur mit dem Effekt); dasselbe im Mixer im leeren Bereich neben den Kanälen; beim Ziehen zeigt eine Markierung, wo das Plugin landet.
+27. **Zoom und Scroll (Logic mit Strg):** Strg+↑/↓ zoomt senkrecht, Z zoomt auf die Auswahl, ohne Auswahl auf das ganze Projekt, in der Pianoroll auf den Clip; Bildlaufleisten an Arrangement und Pianoroll; Folgen des Playheads an/aus. Alle bestehenden Kürzel bleiben.
+28. **Bibliothek:** liegt unter `~/Musik/OSYNTH/Bibliothek/`. Vorgefertigte Sample-Ordner: Kicks, Snares und Claps, Hi-Hats und Becken, Percussion, Bass, Synths, Loops, FX, Vocals, Ablage. Ein Sample in einen Ordner ziehen kopiert die Datei dorthin. Ein Sample (von außen, z. B. aus Dolphin) direkt auf eine Spur ziehen legt zusätzlich eine Kopie in „Ablage“. Verschieben innerhalb der Bibliothek verschiebt die Datei auf der Platte. Plugin-Ordner sind nur Einträge zum Sortieren, Plugins bleiben, wo sie installiert sind. Projekte behalten ihre eigenen Kopien (projektstand), Umsortieren bricht kein Projekt.
+
+## Noch offen bei Steven
+
+Diese Punkte entscheidet Steven. Die Hauptkopie dieses Dokuments unter **`/home/stevenh/projects/daw/docs/arbeitsfluss-plan.md`** (absoluter Pfad, nicht die Kopie in deinem Worktree) wird nachgetragen, sobald er geantwortet hat. Lies sie, wenn du an den Punkt kommst.
+
+- **A. Raster (OSY-4):** Paket Raster baut zwei, drei Varianten nach FL-Vorbild, der Hauptagent zeigt sie Steven.
+- **B. Einstellungen-Dialog (OSY-16):** wo er aufgeht und wie er aussieht. *(noch offen)*
+- **C. Ordner in der Leiste links (OSY-5):** wie die Bibliothek mit Ordnern aussieht. *(noch offen)*
+- **D. Anschlag-Spur (OSY-13):** Lage und Bedienung unter den Noten. *(noch offen)*
+- Ob es schon eine Sample-Sammlung gibt, die die Bibliothek zeigen soll: **nicht danach suchen, nichts von außen einsortieren.**
+
+Kleinere Bediendetails, die Version F nicht zeigt (z. B. Blendengriffe an den oberen Clip-Ecken, Loop-Griff oben rechts): **Logic-Lösung als klar getrennte, leicht änderbare Stelle bauen** und die Frage mit Vorschlag im Bericht unter „Fragen an Steven“ aufschreiben. Neue Fenster, Leisten oder Bereiche dagegen nie selbst entscheiden (siehe B–D).
+
+## Pakete
+
+| Paket | Branch | Issues | Schwerpunkt-Dateien |
+|---|---|---|---|
+| R Routing | `feat/osy-1-sidechain` | OSY-1, OSY-12, OSY-50 | `osynth-modell`, `osynth-engine` (graph, kern, steuerung), `osynth-ipc`, `osynth-plugin-host`, `osynth-plugin-worker`, `geraete.rs`, `mixer.rs` |
+| S Spuren und Zoom | `feat/osy-2-spuren-zoom` | OSY-2, OSY-3 (Arrangement und Kürzel), OSY-7 (Arrangement), OSY-8, OSY-9 | `arrangement.rs`, `spurkopf.rs`, `tasten.rs`, `dnd.rs`, `app.rs` (Ablegen), `mixer.rs` (nur Ablegen im leeren Bereich) |
+| K Clips | `feat/osy-10-clips` | OSY-10, OSY-11 | `arrangement.rs` (Clip-Griffe), `audioeditor.rs`, `osynth-engine/src/clips.rs`, `osynth-modell` |
+| P Pianoroll | `feat/osy-13-pianoroll` | OSY-13, OSY-14, OSY-15, OSY-3 (Pianoroll-Teil), OSY-7 (Pianoroll-Teil) | `pianoroll.rs`, `bearbeiten.rs` |
+| B Bibliothek | `feat/osy-5-bibliothek` | OSY-5, OSY-19, OSY-20 | `leiste.rs`, neues Modul `bibliothek.rs`, `sitzung.rs` (Import), Engine (Vorhören) |
+| E Einstellungen und Projekt | `feat/osy-16-einstellungen` | OSY-16, OSY-17, OSY-18 | neues Modul `einstellungen.rs`, `kopf.rs`, `tasten.rs` (Belegung), `lautheit.rs`, `geraete.rs` (Eingang), Engine `treiber.rs`, `app.rs` (Beenden) |
+| G Raster | `feat/osy-4-raster` | OSY-4 | `raster.rs`, `theme.rs`, Rasterzeichnung in `arrangement.rs` und `pianoroll.rs` |
+
+Mehrere Pakete berühren dieselben Dateien (`app.rs`, `arrangement.rs`, `tasten.rs`, `mixer.rs`, `osynth-modell`). Der Hauptagent führt zusammen. Damit das glatt geht: **Änderungen in fremden Schwerpunkt-Dateien klein und örtlich halten** (eine Funktion aufrufen statt Blöcke umbauen), neue Logik in eigene Funktionen oder Module, nichts umformatieren, kein `cargo fmt` über fremde Dateien. Modell nur additiv mit `#[serde(default)]`.
+
+### Gemeinsame Absprachen zwischen Paketen
+
+- **Kürzel:** `tasten.rs` gehört Paket S (neue Kürzel Strg+↑/↓, Z, Strg+X, Folgen). Paket E macht die Belegung später änderbar, ohne die Bedeutung zu ändern: Es führt eine Tabelle Aktion → Taste ein, die S-Kürzel kommen beim Zusammenführen dazu. Pianoroll-eigene Kürzel (Z auf den Clip, Strg+X für Noten) setzt Paket P in `pianoroll.rs`, mit derselben Bedeutung wie im Arrangement.
+- **Bildlaufleisten und Folgen:** Paket S baut eine schlanke Bildlaufleiste als wiederverwendbares Element in `widgets.rs` (Aussehen aus `theme.rs`, flach, F-Stil). Paket P nutzt sie in der Pianoroll; bis sie auf main ist, baut P die Leiste mit derselben Schnittstelle in einem eigenen kleinen Modul, der Hauptagent vereinigt beim Zusammenführen.
+- **Neben-Busse (Paket R):** Sidechain-Eingänge so anlegen, dass Multi-Out-Instrumente (OSY-34, später) denselben Weg nehmen: allgemeine Liste von Neben-Eingängen und Neben-Ausgängen je Plugin-Instanz in IPC und Worker, nicht ein Sonderfall „ein Sidechain“.
+- **Raster (Paket G):** zeichnet die Rasterlinien über eine Funktion in `raster.rs`/`malen.rs`, die Arrangement und Pianoroll aufrufen. Andere Pakete fassen die Rasterzeichnung nicht an.
+
+## Regeln (zusätzlich zu `docs/m1-plan.md`)
+
+- **Worktree, eigener Branch, eigenes `target/`.** Bauen mit `cargo build -p osynth -p osynth-plugin-worker` bzw. `cargo test -p <crate>`, nie den ganzen Workspace. Nach Änderungen am Worker beide bauen.
+- **Ohren schützen:** Tests rendern offline, nichts hörbar abspielen. Wenn doch nötig: Ausgang −30 dB, Ausgangsschutz an.
+- **Keine echten Monitore:** Bilder nur ohne Fenster über das Beispiel `ansicht` (`cargo run --release -p osynth --example ansicht -- <ordner> <breite> <höhe> <ppp> <szene>`), neue Szenen dort ergänzen. DP-2: 2259 × 1271 bei ppp 1,7. HDMI-A-1: 1920 × 1080 bei ppp 1,0. `tools/ui_shots.sh` (verschiebt Fenster auf Stevens Monitoren) benutzt nur der Hauptagent. Kein `pkill -x osynth` oder ähnliches; beende nur Prozesse, die du selbst gestartet hast (per PID).
+- **Bedientests** mit simulierter Maus und Tastatur wie `crates/osynth/tests/startmarker.rs` (egui_kittest, echte App, Engine ohne Audio-Gerät).
+- **Echtzeit:** keine Reservierung, keine Locks, kein I/O im Audio-Thread, belegt mit `assert_no_alloc`-Tests.
+- **Nicht anfassen:** `packaging/`, `design/logo/`, `tools/symbol-einrichten.sh` (Auftrag 0274).
+- **Bibliothek:** Tests nur in Temp-Ordnern (Pfad per Umgebungsvariable `OSYNTH_BIBLIOTHEK` überschreibbar), nie in Stevens echter `~/Musik/OSYNTH/Bibliothek/`. Nichts löschen außerhalb des Repos und außerhalb der Bibliothek.
+- **Keine Systempakete, keine fremden Plugin-Dateien ins Repo, nichts dekompilieren.** Eigene Test-Plugins im Repo sind erlaubt.
+- **Selfbound:** Status und Kommentare der Issues pflegt der Hauptagent. Subagents ändern dort nichts.
+- **Git:** kleine Commits mit deutschen Nachrichten, die die Issue-Nummer nennen (z. B. „OSY-15: …“), Ende mit `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Kein Remote, nichts pushen, nicht nach main mergen.
+
+## Abschlussbericht jedes Pakets
+
+`docs/arbeitsfluss-bericht-<paket>.md` auf deinem Branch: Branch und letzter Commit, was fertig ist (je Issue), wie getestet (Befehle und Ergebnis), Bilder (Pfade unter `docs/bilder/arbeitsfluss/`), was offen ist und warum, Vertragsänderungen, Fragen an Steven (mit Logic-Vorschlag), Testschritte für Steven von Hand (mit Ton: leise anfangen).
