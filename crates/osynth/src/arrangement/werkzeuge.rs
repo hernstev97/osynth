@@ -131,7 +131,7 @@ impl Werkzeug {
 
     pub fn tipp(self) -> &'static str {
         match self {
-            Werkzeug::Zeiger => "auswählen, verschieben, Länge ändern, mit Alt kopieren",
+            Werkzeug::Zeiger => "auswählen, verschieben, Länge ändern; Alt kopiert, Alt+Umschalt ohne Raster",
             Werkzeug::Stift => "neuen MIDI-Clip zeichnen",
             Werkzeug::Schere => "Clip teilen, Alt+Klick teilt in gleiche Stücke",
             Werkzeug::Kleben => "Klick auf gewählte Clips fügt sie je Spur zusammen",
@@ -248,7 +248,7 @@ impl Arrangement {
         let inner = egui::Area::new(Id::unique("arr-t-menue")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
             malen::menue_rahmen().show(ui, |ui| {
                 ui.set_width(LISTE_B);
-                malen::menue_titel(ui, "Linksklick-Werkzeug");
+                malen::menue_titel(ui, LINKS_NAME);
                 liste(ui, self.werkzeug)
             })
         });
@@ -265,8 +265,8 @@ impl Arrangement {
 
     /// Werkzeugleiste: die beiden Werkzeugmenüs ab `x`; liefert das rechte Ende.
     pub(super) fn werkzeug_knoepfe(&mut self, ui: &mut Ui, x: f32, cy: f32) -> f32 {
-        let (r1, o1) = knopf(ui, "arr-werkzeug-links", pos2(x, cy), &mut self.werkzeug, "Linksklick-Werkzeug");
-        let (r2, o2) = knopf(ui, "arr-werkzeug-strg", pos2(r1.max.x + 6.0, cy), &mut self.werkzeug_strg, "Strg+Klick-Werkzeug");
+        let (r1, o1) = knopf(ui, "arr-werkzeug-links", pos2(x, cy), &mut self.werkzeug, LINKS_NAME);
+        let (r2, o2) = knopf(ui, "arr-werkzeug-strg", pos2(r1.max.x + 6.0, cy), &mut self.werkzeug_strg, STRG_NAME);
         self.wz.menue_offen = o1 || o2;
         r2.max.x
     }
@@ -685,6 +685,8 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
     aus
 }
 
+// `!(x >= y)` fängt NaN ab (wie in der Engine)
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 /// Noten eines MIDI-Clips, wie die Engine sie spielt (Schläge ab Clip-Anfang): alle Durchgänge
 /// eines Loops, Noten am Durchgang bzw. Clipende gekürzt, Noten vor dem Anfang weggelassen.
 pub fn midi_noten_im_song(c: &Clip, m: &MidiClip) -> Vec<Note> {
@@ -828,8 +830,7 @@ impl Lauf {
     }
 }
 
-/// Kleines Hilfsrechteck für Bilder und Tests: Lage des Linksklick-Werkzeugknopfs gibt es über
-/// die Bedienungshilfe („Linksklick-Werkzeug“).
+/// Namen der beiden Werkzeugknöpfe in der Bedienungshilfe (Tests, Bilder, Vorführung).
 pub const LINKS_NAME: &str = "Linksklick-Werkzeug";
 pub const STRG_NAME: &str = "Strg+Klick-Werkzeug";
 
