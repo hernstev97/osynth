@@ -211,6 +211,10 @@ impl Kern {
             k.buf[1][..n].fill(0.0);
             k.midi.ev.clear();
         }
+        for a in g.abgriffe.iter_mut() {
+            a.buf[0][..n].fill(0.0);
+            a.buf[1][..n].fill(0.0);
+        }
         if let Some(o) = self.noten_aus.take() {
             for k in g.kanaele[..g.n_spuren].iter_mut() {
                 k.midi.alle_aus(o);
@@ -257,24 +261,18 @@ impl Kern {
             Frist::Anteil(a) => Some(t0 + (n as f64 / self.sr * 1e9 * a) as u64),
             Frist::Fest(_) => None,
         };
-        let ns = g.n_spuren;
-        self.ketten(&mut g, 0..ns, n, &transport, frist_ende);
-        for i in 0..ns {
-            self.kanal_pruefen(&mut g, i, n);
-            mischen(&mut g, i, n);
-        }
+        // Rechenplan: Ebene für Ebene (ohne Sidechain: alle Spuren, Bus-Ebenen, Master)
         for e in 0..g.ebenen.len() {
             let b = g.ebenen[e].clone();
             self.ketten(&mut g, b.clone(), n, &transport, frist_ende);
-            for i in b {
+            for j in b {
+                let i = g.plan[j];
                 self.kanal_pruefen(&mut g, i, n);
+                let a = g.kanaele[i].abgriff_vor_fader;
+                abgriff_fuellen(&mut g, i, n, a);
                 mischen(&mut g, i, n);
             }
         }
-        let m = g.master;
-        self.ketten(&mut g, m..m + 1, n, &transport, frist_ende);
-        self.kanal_pruefen(&mut g, m, n);
-        mischen(&mut g, m, n);
         self.ausgang(&mut g, n, aus_l, aus_r);
         g.ohne_rampe = false;
         self.graph = Some(g);
@@ -712,18 +710,49 @@ impl Kern {
         self.einblend = 0.0;
     }
 
-    /// Geräte-Ketten der Kanäle in `bereich`: Stufe für Stufe alle anstoßen, dann einsammeln.
+    /// Geräte-Ketten der Kanäle `plan[bereich]`: Stufe für Stufe alle anstoßen, dann einsammeln.
     fn ketten(&mut self, g: &mut Graph, bereich: Range<usize>, n: usize, tr: &Transport, frist_ende: Option<u64>) {
-        let stufen = g.kanaele[bereich.clone()].iter().map(|k| k.geraete.len()).max().unwrap_or(0);
+        let stufen = bereich.clone().map(|j| g.kanaele[g.plan[j]].geraete.len()).max().unwrap_or(0);
         let generation = g.generation;
         for stufe in 0..stufen {
-            for i in bereich.clone() {
-                let k = &mut g.kanaele[i];
-                if k.defekt || stufe >= k.geraete.len() {
+            for j in bereich.clone() {
+                let i = g.plan[j];
+                if g.kanaele[i].defekt || stufe >= g.kanaele[i].geraete.len() {
                     continue;
                 }
+                // Abgriff „vor den Effekten“ an dieser Stelle (hinter den Instrumenten)
+                if let Some(a) = g.kanaele[i].abgriff_vor_fx
+                    && g.abgriffe[a].stufe == stufe
+                {
+                    abgriff_fuellen(g, i, n, Some(a));
+                }
+                let Graph { kanaele, abgriffe, ev, .. } = &mut *g;
+                let k = &mut kanaele[i];
                 let d = &mut k.geraete[stufe];
                 d.anfrage = None;
+                // Latenzausgleich vor dem Gerät (eine Sidechain-Quelle kommt später an)
+                if let Some(v) = d.vor_verz.as_mut() {
+                    let [l, r] = &mut k.buf;
+                    v.durch(&mut l[..n], &mut r[..n]);
+                }
+                // Sidechain: Quellen summieren, je Quelle auf die gemeinsame Zeit verzögert
+                if let Some(sc) = d.sc.as_mut() {
+                    let [zl, zr] = &mut sc.buf;
+                    zl[..n].fill(0.0);
+                    zr[..n].fill(0.0);
+                    for q in sc.quellen.iter_mut() {
+                        let [ql, qr] = &abgriffe[q.abgriff].buf;
+                        match q.verz.as_mut() {
+                            Some(v) => v.durch_addieren(&ql[..n], &qr[..n], &mut zl[..n], &mut zr[..n]),
+                            None => {
+                                for i in 0..n {
+                                    zl[i] += ql[i];
+                                    zr[i] += qr[i];
+                                }
+                            }
+                        }
+                    }
+                }
                 let t = jetzt_ns();
                 let GeraetArt::Extern(pl) = &d.art else {
                     if let Some(u) = d.umweg.as_mut() {
@@ -739,16 +768,19 @@ impl Kern {
                     }
                     continue;
                 }
-                g.ev.clear();
+                ev.clear();
                 for e in &d.parameter {
-                    let _ = schieben(&mut g.ev, *e);
+                    let _ = schieben(ev, *e);
                 }
                 if d.instrument {
                     for e in &k.midi.ev {
-                        let _ = schieben(&mut g.ev, *e);
+                        let _ = schieben(ev, *e);
                     }
                 }
-                d.anfrage = pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], &g.ev, tr, n);
+                d.anfrage = match d.sc.as_ref() {
+                    Some(sc) => pl.anstossen_neben([&k.buf[0][..n], &k.buf[1][..n]], &[[&sc.buf[0][..n], &sc.buf[1][..n]]], ev, tr, n),
+                    None => pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], ev, tr, n),
+                };
                 if d.anfrage.is_some() {
                     d.parameter.clear();
                     d.gesendet = t;
@@ -760,7 +792,8 @@ impl Kern {
                     u.durch(&mut l[..n], &mut r[..n]);
                 }
             }
-            for i in bereich.clone() {
+            for j in bereich.clone() {
+                let i = g.plan[j];
                 let k = &mut g.kanaele[i];
                 if stufe >= k.geraete.len() {
                     continue;
@@ -803,6 +836,16 @@ impl Kern {
                     }
                     self.schutz_ausloesen();
                 }
+            }
+        }
+        // Abgriffe „vor den Effekten“ hinter der Kette (nur Instrumente oder gar keine Geräte)
+        for j in bereich {
+            let i = g.plan[j];
+            if let Some(a) = g.kanaele[i].abgriff_vor_fx
+                && g.abgriffe[a].stufe >= g.kanaele[i].geraete.len()
+                && !g.kanaele[i].defekt
+            {
+                abgriff_fuellen(g, i, n, Some(a));
             }
         }
     }
@@ -893,10 +936,24 @@ impl Kern {
     }
 }
 
+/// Puffer des Kanals `i` in den Abgriff `a` kopieren (Sidechain-Quelle).
+#[inline]
+fn abgriff_fuellen(g: &mut Graph, i: usize, n: usize, a: Option<usize>) {
+    let Some(a) = a else { return };
+    let Graph { kanaele, abgriffe, .. } = g;
+    let k = &kanaele[i];
+    if k.defekt {
+        return;
+    }
+    let z = &mut abgriffe[a].buf;
+    z[0][..n].copy_from_slice(&k.buf[0][..n]);
+    z[1][..n].copy_from_slice(&k.buf[1][..n]);
+}
+
 /// Fader, Pan, Sends und Hauptausgang eines Kanals; schreibt in Busse/Master mit größerem Index.
 fn mischen(g: &mut Graph, i: usize, n: usize) {
     let ohne_rampe = g.ohne_rampe;
-    let Graph { kanaele, tmp, .. } = g;
+    let Graph { kanaele, tmp, abgriffe, .. } = g;
     let (links, rechts) = kanaele.split_at_mut(i + 1);
     let k = &mut links[i];
     if k.defekt {
@@ -963,6 +1020,12 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
     rampe_anwenden(&mut k.buf[1][..n], k.glatt[1], ziel[1]);
     k.glatt = ziel;
     k.steuer.messen(&k.buf[0][..n], &k.buf[1][..n]);
+    // Sidechain-Abgriff „nach dem Fader“ (hinter Fader, Pan und Stumm, vor dem Latenzausgleich)
+    if let Some(a) = k.abgriff_nach_fader {
+        let z = &mut abgriffe[a].buf;
+        z[0][..n].copy_from_slice(&k.buf[0][..n]);
+        z[1][..n].copy_from_slice(&k.buf[1][..n]);
+    }
     if let Some(v) = k.aus_verz.as_mut() {
         let [l, r] = &mut k.buf;
         v.durch(&mut l[..n], &mut r[..n]);

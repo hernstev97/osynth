@@ -4,13 +4,26 @@
 //! Ringpuffer getauscht. Der alte Graph geht über einen zweiten Ring zurück und wird dort
 //! freigegeben. Alle Puffer sind beim Bau schon reserviert.
 //!
-//! Reihenfolge im Graphen: erst alle Spuren, dann die Busse in topologischer Reihenfolge
-//! (in „Ebenen“: Busse derselben Ebene speisen einander nicht), zuletzt der Master.
-//! Ein Kanal speist so immer nur Kanäle mit größerem Index.
+//! Reihenfolge im Graphen: erst alle Spuren, dann die Busse in topologischer Reihenfolge,
+//! zuletzt der Master. Ein Kanal speist (Ausgang, Send) so immer nur Kanäle mit größerem Index.
+//!
+//! **Rechenplan** (OSY-1): Sidechain-Quellen müssen vor dem Plugin gerechnet sein, das auf sie
+//! hört, auch wenn die Quelle ein Bus und das Ziel eine Spur ist. Der Plan teilt die Kanäle in
+//! „Ebenen“ (`ebenen` sind Bereiche in `plan`): Kanäle einer Ebene hängen nicht voneinander ab und
+//! werden Stufe für Stufe gemeinsam gerechnet. Ebene eines Kanals = längster Weg über Ausgänge,
+//! Sends und Sidechains; Spuren beginnen bei 0, Busse bei 1, der Master liegt allein am Ende.
+//! Ohne Sidechain ergibt das genau die alte Reihenfolge (alle Spuren, Bus-Ebenen, Master), der
+//! Klang bleibt also bitgleich. Eine Sidechain-Quelle, die eine Schleife schließen würde (das Ziel
+//! fließt in die Quelle), wird mit Klartext verworfen.
+//!
+//! **Abgriffe**: Jede benutzte Kombination (Quellkanal, Abgriff) hat einen eigenen Puffer, den der
+//! Kern an der passenden Stelle füllt (vor den Effekten, vor dem Fader, nach dem Fader). Das Gerät
+//! summiert seine Quellen, verzögert je Quelle für den Latenzausgleich, und gibt die Summe in den
+//! ersten Neben-Eingang des Plugins.
 use crate::clips::{ClipListe, MidiZustand};
 use crate::gemeinsam::{KanalSteuerung, MAX_BLOCK, MAX_PARAMETER, SendSteuerung};
 use osynth_ipc::{Ev, MAX_EVENTS};
-use osynth_modell::{Ausgang, Kanal, Projekt, SpurArt};
+use osynth_modell::{Abgriff, Ausgang, Kanal, Projekt, SpurArt};
 use osynth_plugin_host::{Anfrage, PluginPlatz};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -47,6 +60,38 @@ pub(crate) struct RtGeraet {
     /// Effekt mit Latenz: Umweg für das trockene Signal, wenn das Plugin in einem Block fehlt
     /// (umgangen, zu spät, Neustart). So verschiebt sich die Zeit nicht.
     pub umweg: Option<Verzoegerung>,
+    /// Sidechain dieses Geräts (nur mit mindestens einer gültigen Quelle)
+    pub sc: Option<RtSidechain>,
+    /// Latenzausgleich vor dem Gerät: kommt eine Sidechain-Quelle später an als das eigene
+    /// Signal, wird das eigene Signal hier um den Unterschied verzögert
+    pub vor_verz: Option<Verzoegerung>,
+}
+
+/// Sidechain eines Geräts: Summe der Quellen, geht in den ersten Neben-Eingang des Plugins.
+pub(crate) struct RtSidechain {
+    pub quellen: Vec<RtScQuelle>,
+    pub buf: [Box<[f32]>; 2],
+}
+
+pub(crate) struct RtScQuelle {
+    /// Index in `Graph::abgriffe`
+    pub abgriff: usize,
+    /// Quellkanal (Index in diesem Graphen)
+    pub kanal: usize,
+    /// Quellkanal im vorigen Graphen (zum Übernehmen der Verzögerung)
+    pub kanal_alt: Option<usize>,
+    pub art: Abgriff,
+    /// Latenzausgleich auf diesem Weg
+    pub verz: Option<Verzoegerung>,
+}
+
+/// Ein Abgriff (Quellkanal, Stelle), den mindestens eine Sidechain braucht. Der Kanal kennt
+/// seine Abgriffe (`RtKanal::abgriff_*`), die Quellen der Geräte zeigen hierher.
+pub(crate) struct RtAbgriff {
+    /// bei `VorEffekten`: vor diesem Gerät der Kette (hinter den Instrumenten);
+    /// `geraete.len()` = hinter der Kette
+    pub stufe: usize,
+    pub buf: [Box<[f32]>; 2],
 }
 
 pub(crate) struct RtSend {
@@ -69,6 +114,22 @@ pub(crate) struct Verzoegerung {
 impl Verzoegerung {
     pub fn neu(d: usize) -> Verzoegerung {
         Verzoegerung { buf: [vec![0.0; d.max(1)].into_boxed_slice(), vec![0.0; d.max(1)].into_boxed_slice()], pos: 0, d }
+    }
+
+    /// `l`/`r` verzögern und auf `zl`/`zr` addieren (ohne Zwischenpuffer).
+    #[inline]
+    pub fn durch_addieren(&mut self, l: &[f32], r: &[f32], zl: &mut [f32], zr: &mut [f32]) {
+        let n = l.len().min(r.len()).min(zl.len()).min(zr.len());
+        for i in 0..n {
+            zl[i] += self.buf[0][self.pos];
+            zr[i] += self.buf[1][self.pos];
+            self.buf[0][self.pos] = l[i];
+            self.buf[1][self.pos] = r[i];
+            self.pos += 1;
+            if self.pos == self.d {
+                self.pos = 0;
+            }
+        }
     }
 
     /// `l`/`r` an Ort und Stelle um `d` Samples verzögern.
@@ -123,15 +184,23 @@ pub(crate) struct RtKanal {
     pub defekt: bool,
     /// Index desselben Kanals im vorigen Graphen
     pub alt: Option<usize>,
+    /// Abgriffe dieses Kanals für Sidechains (Indizes in `Graph::abgriffe`), je Stelle höchstens einer
+    pub abgriff_vor_fx: Option<usize>,
+    pub abgriff_vor_fader: Option<usize>,
+    pub abgriff_nach_fader: Option<usize>,
 }
 
 pub(crate) struct Graph {
     pub generation: u64,
     pub kanaele: Vec<RtKanal>,
     pub n_spuren: usize,
-    /// Bereiche der Bus-Ebenen in `kanaele`
+    /// Rechenreihenfolge der Kanäle (Indizes in `kanaele`)
+    pub plan: Vec<usize>,
+    /// Ebenen des Rechenplans: Bereiche in `plan`, nacheinander zu rechnen
     pub ebenen: Vec<Range<usize>>,
     pub master: usize,
+    /// Sidechain-Abgriffe (je Quellkanal und Stelle ein Puffer)
+    pub abgriffe: Vec<RtAbgriff>,
     /// Arbeitsspeicher für die Ereignisse eines Geräts
     pub ev: Vec<Ev>,
     /// erster Graph überhaupt: Fader und Sends starten ohne Rampe auf ihrem Wert
@@ -168,6 +237,14 @@ impl Graph {
                 if let Some(x) = g.alt.and_then(|i| a.geraete.get_mut(i)) {
                     std::mem::swap(&mut g.parameter, &mut x.parameter);
                     verz_tauschen(&mut g.umweg, &mut x.umweg);
+                    verz_tauschen(&mut g.vor_verz, &mut x.vor_verz);
+                    if let (Some(sc), Some(xsc)) = (g.sc.as_mut(), x.sc.as_mut()) {
+                        for q in sc.quellen.iter_mut() {
+                            if let Some(o) = xsc.quellen.iter_mut().find(|o| q.kanal_alt == Some(o.kanal) && o.art == q.art) {
+                                verz_tauschen(&mut q.verz, &mut o.verz);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -181,6 +258,8 @@ impl Graph {
                 std::iter::once(verz_d(&k.aus_verz))
                     .chain(k.sends.iter().map(|s| verz_d(&s.verz)))
                     .chain(k.geraete.iter().map(|g| verz_d(&g.umweg)))
+                    .chain(k.geraete.iter().map(|g| verz_d(&g.vor_verz)))
+                    .chain(k.geraete.iter().flat_map(|g| g.sc.iter().flat_map(|sc| sc.quellen.iter().map(|q| verz_d(&q.verz)))))
             })
             .max()
             .unwrap_or(0)
@@ -194,7 +273,7 @@ impl Graph {
         }
         for k in &self.kanaele {
             let Some(a) = k.alt.and_then(|j| alt.kanaele.get(j)) else {
-                if verz_d(&k.aus_verz) > 0 || k.sends.iter().any(|s| verz_d(&s.verz) > 0) {
+                if verz_d(&k.aus_verz) > 0 || k.sends.iter().any(|s| verz_d(&s.verz) > 0) || k.geraete.iter().any(|g| sc_verz_anders(g, None)) {
                     return true;
                 }
                 continue;
@@ -209,14 +288,31 @@ impl Graph {
                 }
             }
             for g in &k.geraete {
-                let alt_l = g.alt.and_then(|i| a.geraete.get(i)).map(|x| x.latenz).unwrap_or(0);
-                if alt_l != g.latenz {
+                let alt_g = g.alt.and_then(|i| a.geraete.get(i));
+                let alt_l = alt_g.map(|x| x.latenz).unwrap_or(0);
+                if alt_l != g.latenz || sc_verz_anders(g, alt_g) {
                     return true;
                 }
             }
         }
         false
     }
+}
+
+/// Haben sich die Verzögerungen am Sidechain eines Geräts geändert (vor dem Gerät, je Quelle)?
+fn sc_verz_anders(g: &RtGeraet, alt: Option<&RtGeraet>) -> bool {
+    if verz_d(&g.vor_verz) != alt.map(|a| verz_d(&a.vor_verz)).unwrap_or(0) {
+        return true;
+    }
+    let Some(sc) = &g.sc else { return false };
+    sc.quellen.iter().any(|q| {
+        let alt_d = alt
+            .and_then(|a| a.sc.as_ref())
+            .and_then(|x| x.quellen.iter().find(|o| q.kanal_alt == Some(o.kanal) && o.art == q.art))
+            .map(|o| verz_d(&o.verz))
+            .unwrap_or(0);
+        alt_d != verz_d(&q.verz)
+    })
 }
 
 /// Wo was im Graphen einer Generation liegt (für Meldungen und Befehle). Nur Steuerung.
@@ -245,6 +341,8 @@ enum Kante {
 pub(crate) struct Routing {
     /// Bus-Indizes (im Modell) in Rechenreihenfolge
     pub reihenfolge: Vec<usize>,
+    /// Bus-Ebenen (der Rechenplan entsteht in `bauen`; hier für Tests und Diagnose)
+    #[allow(dead_code)]
     pub ebene: Vec<usize>,
     /// (Bus-Index im Modell, Kante), die eine Schleife schließen würde
     verworfen: HashSet<(usize, Kante)>,
@@ -341,6 +439,79 @@ impl Routing {
     fn send_ok(&self, bus: usize, send: usize) -> bool {
         !self.verworfen.contains(&(bus, Kante::Send(send)))
     }
+}
+
+/// Eine mögliche Sidechain-Quelle für ein Plugin (für das Auswahlfeld der Oberfläche).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidechainWahl {
+    /// ID der Spur bzw. des Busses
+    pub kanal: String,
+    pub name: String,
+    pub bus: bool,
+    /// Warum diese Quelle nicht geht; `None` = wählbar
+    pub gesperrt: Option<String>,
+}
+
+/// Mögliche Sidechain-Quellen für das Plugin `plugin_id`: alle Spuren, dann alle Busse (der
+/// Master ist keine Quelle). Quellen, die eine Schleife bilden würden (das Signal des Plugins
+/// fließt über Ausgänge, Sends oder andere Sidechains in die Quelle), und der eigene Kanal sind
+/// mit Grund gesperrt. Leer, wenn es das Plugin nicht gibt.
+pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
+    let Some((ziel, _)) = p.plugins().find(|(_, g)| g.id == plugin_id) else { return Vec::new() };
+    let ziel = ziel.to_string();
+    // Kanten zwischen Kanälen (IDs): Ausgang, Sends, Sidechains
+    let mut kanten: HashMap<&str, Vec<&str>> = HashMap::new();
+    let kanaele = p
+        .spuren
+        .iter()
+        .map(|s| (s.id.as_str(), &s.kanal))
+        .chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
+        .chain(std::iter::once((MASTER_ID, &p.master)));
+    for (id, k) in kanaele {
+        let v = kanten.entry(id).or_default();
+        if let Ausgang::Bus(z) = &k.ausgang
+            && id != MASTER_ID
+        {
+            v.push(z.as_str());
+        }
+        v.extend(k.sends.iter().map(|s| s.ziel.as_str()));
+        for g in &k.geraete {
+            for q in &g.sidechain {
+                kanten.entry(q.kanal.as_str()).or_default().push(id);
+            }
+        }
+    }
+    let erreicht = |von: &str, nach: &str| {
+        let mut offen = vec![von];
+        let mut gesehen = HashSet::new();
+        while let Some(x) = offen.pop() {
+            if x == nach {
+                return true;
+            }
+            if gesehen.insert(x)
+                && let Some(z) = kanten.get(x)
+            {
+                offen.extend(z.iter().copied());
+            }
+        }
+        false
+    };
+    let zielname = p.spur(&ziel).map(|s| s.name.clone()).or_else(|| p.bus(&ziel).map(|b| b.name.clone())).unwrap_or_else(|| "Master".into());
+    p.spuren
+        .iter()
+        .map(|s| (s.id.as_str(), s.name.as_str(), false))
+        .chain(p.busse.iter().map(|b| (b.id.as_str(), b.name.as_str(), true)))
+        .map(|(id, name, bus)| {
+            let gesperrt = if id == ziel {
+                Some("Das Plugin liegt auf diesem Kanal".to_string())
+            } else if erreicht(&ziel, id) {
+                Some(format!("Würde eine Schleife bilden: „{zielname}“ fließt in „{name}“"))
+            } else {
+                None
+            };
+            SidechainWahl { kanal: id.to_string(), name: name.to_string(), bus, gesperrt }
+        })
+        .collect()
 }
 
 /// Prüft das Routing eines Projekts. `Err` nennt jede Schleife (Bus → … → derselbe Bus).
@@ -450,6 +621,8 @@ pub(crate) struct BauUmgebung<'a> {
     pub plaetze: &'a dyn Fn(&str) -> Option<Arc<PluginPlatz>>,
     /// Plugin-Instanz-ID → gemeldete Latenz in Samples
     pub latenz: &'a dyn Fn(&str) -> usize,
+    /// Plugin-Instanz-ID → hat das geladene Plugin einen Neben-Eingang (Sidechain)?
+    pub neben: &'a dyn Fn(&str) -> bool,
     /// Clips einer Spur übersetzen
     pub clips: &'a mut dyn FnMut(&osynth_modell::Spur) -> ClipListe,
     pub alt: Option<&'a Layout>,
@@ -519,6 +692,8 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 alt,
                 latenz,
                 umweg: (latenz > 0 && !g.instrument).then(|| Verzoegerung::neu(latenz)),
+                sc: None,
+                vor_verz: None,
             });
             layout.plugin_ort.insert(g.id.clone(), (i, gi));
             namen.push((g.id.clone(), g.name.clone()));
@@ -563,30 +738,146 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             midi: MidiZustand::neu(),
             defekt: false,
             alt: alt_idx,
+            abgriff_vor_fx: None,
+            abgriff_vor_fader: None,
+            abgriff_nach_fader: None,
         });
         layout.kanal_ids.push(e.id.to_string());
         layout.kanal_namen.push(e.name.to_string());
         layout.geraete.push(namen);
         layout.index.insert(e.id.to_string(), i);
     }
-    // Ebenen
-    let mut ebenen: Vec<Range<usize>> = Vec::new();
-    let mut i = ns;
-    while i < master {
-        let e = routing.ebene[routing.reihenfolge[i - ns]];
-        let a = i;
-        while i < master && routing.ebene[routing.reihenfolge[i - ns]] == e {
-            i += 1;
+    // Sidechain-Kanten (Quelle → Kanal des Geräts). Eine Kante, die eine Schleife schließen
+    // würde, wird verworfen (mit Klartext); die übrigen bestimmen mit Ausgängen und Sends den Plan.
+    let n = kanaele.len();
+    let mut nach: Vec<Vec<usize>> = kanaele
+        .iter()
+        .map(|k| k.ziel.into_iter().chain(k.sends.iter().map(|s| s.ziel)).collect())
+        .collect();
+    let mut meldungen = routing.meldungen.clone();
+    // (Ziel-Kanal, Gerät, Quellkanal, Abgriff)
+    let mut sc_kanten: Vec<(usize, usize, usize, Abgriff)> = Vec::new();
+    for (i, e) in eintraege.iter().enumerate() {
+        for (gi, g) in e.kanal.geraete.iter().enumerate() {
+            for q in &g.sidechain {
+                let Some(&j) = layout.index.get(q.kanal.as_str()) else { continue };
+                if j == master || sc_kanten.iter().any(|&(a, b, c, _)| (a, b, c) == (i, gi, j)) {
+                    continue;
+                }
+                if j == i || erreicht_index(&nach, i, j) {
+                    meldungen.push(format!(
+                        "Sidechain von „{}“ für „{}“ auf „{}“ ignoriert: würde eine Schleife bilden",
+                        eintraege[j].name, g.name, e.name
+                    ));
+                    continue;
+                }
+                nach[j].push(i);
+                sc_kanten.push((i, gi, j, q.abgriff));
+            }
         }
-        ebenen.push(a..i);
+    }
+    // Ebenen: längster Weg; Spuren ab 0, Busse ab 1, Master allein am Ende
+    let mut ebene: Vec<usize> = kanaele.iter().map(|k| if k.art == KanalArt::Bus { 1 } else { 0 }).collect();
+    let mut ein = vec![0usize; n];
+    for v in &nach {
+        for &z in v {
+            ein[z] += 1;
+        }
+    }
+    let mut offen: Vec<usize> = (0..n).filter(|&i| ein[i] == 0).collect();
+    let mut k = 0;
+    while k < offen.len() {
+        let i = offen[k];
+        k += 1;
+        for &z in &nach[i] {
+            ebene[z] = ebene[z].max(ebene[i] + 1);
+            ein[z] -= 1;
+            if ein[z] == 0 {
+                offen.push(z);
+            }
+        }
+    }
+    ebene[master] = (0..n).filter(|&i| i != master).map(|i| ebene[i] + 1).max().unwrap_or(0);
+    let mut plan: Vec<usize> = (0..n).collect();
+    plan.sort_by_key(|&i| (ebene[i], i));
+    let mut ebenen: Vec<Range<usize>> = Vec::new();
+    let mut a = 0;
+    while a < n {
+        let mut b = a;
+        while b < n && ebene[plan[b]] == ebene[plan[a]] {
+            b += 1;
+        }
+        ebenen.push(a..b);
+        a = b;
+    }
+    // Abgriffe und Sidechains der Geräte
+    let mut abgriffe: Vec<RtAbgriff> = Vec::new();
+    for &(i, gi, j, art) in &sc_kanten {
+        // nur Plugins mit Neben-Eingang bekommen das Signal (die Kante zählt trotzdem für den Plan,
+        // damit sich die Reihenfolge nicht ändert, sobald das Plugin geladen ist)
+        if !(u.neben)(&eintraege[i].kanal.geraete[gi].id) {
+            continue;
+        }
+        let fx_start = kanaele[j].geraete.iter().take_while(|g| g.instrument).count();
+        let platz = match art {
+            Abgriff::VorEffekten => &mut kanaele[j].abgriff_vor_fx,
+            Abgriff::VorFader => &mut kanaele[j].abgriff_vor_fader,
+            Abgriff::NachFader => &mut kanaele[j].abgriff_nach_fader,
+        };
+        let ai = *platz.get_or_insert_with(|| {
+            abgriffe.push(RtAbgriff { stufe: fx_start, buf: puffer() });
+            abgriffe.len() - 1
+        });
+        let kanal_alt = kanaele[j].alt;
+        let sc = kanaele[i].geraete[gi].sc.get_or_insert_with(|| RtSidechain { quellen: Vec::new(), buf: puffer() });
+        sc.quellen.push(RtScQuelle { abgriff: ai, kanal: j, kanal_alt, art, verz: None });
     }
     // Latenzausgleich: Ankunft je Kanal = späteste Ankunft seiner Eingänge + Latenz seiner Kette.
-    // Jeder Weg in einen Kanal wird auf dessen späteste Ankunft verzögert. Kanäle speisen nur
-    // Kanäle mit größerem Index, also reicht ein Durchgang.
-    let mut ankunft = vec![0usize; kanaele.len()];
-    let mut ab = vec![0usize; kanaele.len()];
-    for (i, k) in kanaele.iter().enumerate() {
-        ab[i] = ankunft[i] + k.geraete.iter().map(|g| g.latenz).sum::<usize>();
+    // Jeder Weg in einen Kanal wird auf dessen späteste Ankunft verzögert. In Planreihenfolge
+    // sind alle Eingänge und Sidechain-Quellen eines Kanals vorher fertig, also reicht ein
+    // Durchgang. Am Gerät mit Sidechain: kommt eine Quelle später als das eigene Signal, wird das
+    // eigene Signal vor dem Gerät verzögert (`vor_verz`), jede frühere Quelle auf die gemeinsame Zeit.
+    let mut ankunft = vec![0usize; n];
+    let mut ab = vec![0usize; n];
+    // Zeit je Abgriff
+    let mut abgriff_zeit = vec![0usize; abgriffe.len()];
+    for &i in &plan {
+        let mut t = ankunft[i];
+        let fx_start = kanaele[i].geraete.iter().take_while(|g| g.instrument).count();
+        for gi in 0..kanaele[i].geraete.len() {
+            if gi == fx_start
+                && let Some(a) = kanaele[i].abgriff_vor_fx
+            {
+                abgriff_zeit[a] = t;
+            }
+            if let Some(sc) = kanaele[i].geraete[gi].sc.as_ref() {
+                let spaeteste = sc.quellen.iter().map(|q| abgriff_zeit[q.abgriff]).max().unwrap_or(0);
+                let g = &mut kanaele[i].geraete[gi];
+                // Ein Instrument bekommt Noten ohne Verzögerung; sein Signal lässt sich nicht
+                // nach hinten schieben. Dann nur die früheren Quellen angleichen.
+                if spaeteste > t && !g.instrument {
+                    g.vor_verz = Some(Verzoegerung::neu((spaeteste - t).min(MAX_LATENZ)));
+                    t += (spaeteste - t).min(MAX_LATENZ);
+                }
+                if let Some(sc) = g.sc.as_mut() {
+                    for q in sc.quellen.iter_mut() {
+                        let d = t.saturating_sub(abgriff_zeit[q.abgriff]).min(MAX_LATENZ);
+                        q.verz = (d > 0).then(|| Verzoegerung::neu(d));
+                    }
+                }
+            }
+            t += kanaele[i].geraete[gi].latenz;
+        }
+        let k = &kanaele[i];
+        if fx_start >= k.geraete.len()
+            && let Some(a) = k.abgriff_vor_fx
+        {
+            abgriff_zeit[a] = t;
+        }
+        for a in [k.abgriff_vor_fader, k.abgriff_nach_fader].into_iter().flatten() {
+            abgriff_zeit[a] = t;
+        }
+        ab[i] = t;
         if let Some(z) = k.ziel {
             ankunft[z] = ankunft[z].max(ab[i]);
         }
@@ -609,14 +900,31 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         generation: u.generation,
         kanaele,
         n_spuren: ns,
+        plan,
         ebenen,
         master,
+        abgriffe,
         ev: Vec::with_capacity(MAX_EVENTS),
         ohne_rampe: false,
         latenz,
         tmp: puffer(),
     };
-    (Box::new(g), layout, routing.meldungen)
+    (Box::new(g), layout, meldungen)
+}
+
+/// Führt ein Weg von Kanal `von` zu Kanal `nach` (Indizes, Kanten `kanten[i]` = Ziele von `i`)?
+fn erreicht_index(kanten: &[Vec<usize>], von: usize, nach: usize) -> bool {
+    let mut offen = vec![von];
+    let mut gesehen = vec![false; kanten.len()];
+    while let Some(i) = offen.pop() {
+        if i == nach {
+            return true;
+        }
+        if !std::mem::replace(&mut gesehen[i], true) {
+            offen.extend(kanten[i].iter().copied());
+        }
+    }
+    false
 }
 
 #[cfg(test)]

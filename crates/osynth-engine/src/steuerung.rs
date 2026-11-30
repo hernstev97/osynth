@@ -29,7 +29,7 @@ pub(crate) struct SteuerOptionen {
     pub lautheit: bool,
 }
 
-type GeraetSchluessel = (String, PluginFormat, String, String, bool);
+type GeraetSchluessel = (String, PluginFormat, String, String, bool, Vec<osynth_modell::SidechainQuelle>);
 type SendSchl = (String, String, bool);
 
 /// Was sich nur mit Neuaufbau ändern lässt.
@@ -41,7 +41,7 @@ struct Struktur {
 }
 
 fn geraete_schl(k: &osynth_modell::Kanal) -> Vec<GeraetSchluessel> {
-    k.geraete.iter().map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument)).collect()
+    k.geraete.iter().map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument, g.sidechain.clone())).collect()
 }
 
 fn sends_schl(k: &osynth_modell::Kanal) -> Vec<SendSchl> {
@@ -480,6 +480,7 @@ impl Steuerung {
         let plaetze = |id: &str| plugins.get(id).and_then(|e| e.platz.clone());
         let vorgabe = &self.latenz_vorgabe;
         let latenz_von = |id: &str| plugin_latenz(plugins, vorgabe, id);
+        let neben_von = |id: &str| plugins.get(id).and_then(|e| e.platz.as_ref()).is_some_and(|p| !p.neben_eingaenge().is_empty());
         let latenz_gebaut: HashMap<String, usize> = plugins.keys().map(|id| (id.clone(), latenz_von(id))).collect();
         let samples = &mut self.samples;
         let sr = self.sr;
@@ -491,6 +492,7 @@ impl Steuerung {
             send_steuer: &mut self.send_steuer,
             plaetze: &plaetze,
             latenz: &latenz_von,
+            neben: &neben_von,
             clips: &mut clips,
             alt: Some(&alt),
         };
@@ -1000,6 +1002,12 @@ impl Steuerung {
         }
         self.plugin_cpu.retain(|id, _| self.plugins.contains_key(id));
         plugin_cpu.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut neben_eingaenge: Vec<(String, Vec<u32>)> = self
+            .plugins
+            .iter()
+            .filter_map(|(id, e)| e.platz.as_ref().map(|p| (id.clone(), p.neben_eingaenge())))
+            .collect();
+        neben_eingaenge.sort_by(|a, b| a.0.cmp(&b.0));
         Status {
             verbunden: a.verbunden.load(Ordering::Relaxed),
             abtastrate: self.sr,
@@ -1021,6 +1029,7 @@ impl Steuerung {
             schutz_grenze_db: 6.0,
             schutz_ausloesungen: a.ausloesungen.load(Ordering::Relaxed),
             lra: self.lufs.3,
+            neben_eingaenge,
         }
     }
 
