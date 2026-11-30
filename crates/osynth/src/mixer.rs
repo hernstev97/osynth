@@ -17,7 +17,10 @@
 //! * Bus als Return markieren: Rechtsklick auf den Busnamen; „+ Bus“ fragt Return- oder
 //!   Gruppen-Bus.
 //! * Ausgang: Klick öffnet die Auswahl (Master, Busse, neuer Bus). Schleifen sind gesperrt.
-//! * Name: Klick wählt aus, Doppelklick benennt um, Rechtsklick: Farbe, Umbenennen.
+//! * Name: Klick wählt aus, Doppelklick benennt um, Rechtsklick: Farbe, Umbenennen; bei Bussen
+//!   dazu „Bus löschen“ (OSY-12, Logic: Kontextmenü). Entf löscht einen ausgewählten Bus, wenn
+//!   der Mixer den Fokus hat ([`ENTF_LOESCHT_BUS`]). Was auf den Bus zeigt, fällt zurück:
+//!   Ausgänge auf den Master, Sends und Sidechain-Quellen verschwinden. Strg+Z holt alles zurück.
 //! * Spitzenwert (rechts neben dem Faderwert): Klick setzt ihn zurück.
 use crate::geraete;
 use crate::lautheit;
@@ -195,6 +198,32 @@ pub fn return_setzen(p: &mut Projekt, bus_id: &str, an: bool) {
     }
 }
 
+/// Entf löscht einen ausgewählten Bus (zusätzlich zum Kontextmenü). Leicht änderbare Stelle
+/// (Frage an Steven im Bericht).
+pub const ENTF_LOESCHT_BUS: bool = true;
+
+/// Bus löschen (OSY-12): Ausgänge, die auf ihn zeigen, gehen auf den Master, Sends und
+/// Sidechain-Quellen auf ihn verschwinden; war er ausgewählt, ist nichts mehr ausgewählt.
+/// Gibt `true`, wenn es den Bus gab.
+pub fn bus_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, bus_id: &str) -> bool {
+    let weg = p.bus_entfernen(bus_id).is_some();
+    if weg && auswahl.bus.as_deref() == Some(bus_id) {
+        auswahl.bus = None;
+    }
+    weg
+}
+
+/// Entf im Mixer: den ausgewählten Bus löschen (nicht den Master). `true` = gelöscht.
+pub fn ausgewaehlten_bus_loeschen(p: &mut Projekt, auswahl: &mut Auswahl) -> bool {
+    if !ENTF_LOESCHT_BUS || auswahl.spur.is_some() {
+        return false;
+    }
+    match auswahl.bus.clone() {
+        Some(id) if id != "master" => bus_loeschen(p, auswahl, &id),
+        _ => false,
+    }
+}
+
 /// Send-Reihen im Mixer: (Spalten, Reihen, sichtbare Regler) bei `n` Returns.
 pub fn send_raster(n: usize) -> (usize, usize, usize) {
     let spalten = if n <= 2 { 2 } else { 3 };
@@ -290,12 +319,30 @@ const MASTER_B: f32 = 118.0;
 /// Felder rechts (Lautheit, Ausgangsschutz): je flex 1, höchstens 330
 const FELD_MAX_B: f32 = 330.0;
 const FELD_MIN_B: f32 = 250.0;
+/// So schmal dürfen die Felder werden, wenn dadurch alle Kanalzüge ohne Scrollen passen (OSY-50)
+const FELD_KNAPP_B: f32 = 220.0;
+
+/// Breite des Bereichs der Kanalzüge (links vom Master) bei `breite` für den ganzen Mixer und
+/// `n` Kanalzügen (OSY-50). Passen alle Kanalzüge (notfalls mit schmaleren Feldern rechts), so
+/// breit wie nötig. Sonst wird gescrollt, und der Sichtbereich umfasst ganze Kanalzüge: Am
+/// Master steht nie ein halber Kanal, ganz nach rechts gescrollt ist der letzte ganz sichtbar.
+pub fn zuege_breite(breite: f32, n: usize) -> f32 {
+    let zuege_b = n as f32 * ZUG_B;
+    let felder = |b: f32| 2.0 * b + 6.0 + 16.0;
+    let platz = breite - MASTER_B;
+    if n == 0 || zuege_b + felder(FELD_KNAPP_B) <= platz {
+        return zuege_b;
+    }
+    let roh = (platz - felder(FELD_MIN_B)).max(ZUG_B);
+    ((roh / ZUG_B).floor() * ZUG_B).clamp(ZUG_B.min(zuege_b), zuege_b.max(ZUG_B))
+}
 
 /// Was beim Zeichnen eines Kanalzugs passiert ist und das ganze Projekt betrifft.
 enum Aktion {
     Auswahl(KanalId),
     NeuerBusAlsAusgang(KanalId),
     ReturnSetzen(String, bool),
+    BusLoeschen(String),
 }
 
 /// Was alle Kanalzüge eines Bildes teilen.
@@ -334,9 +381,9 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
 
     let n = projekt.spuren.len() + projekt.busse.len();
     let zuege_b = n as f32 * ZUG_B;
-    // rechts mindestens zwei schmale Felder; reicht der Platz, so breit wie in F
-    let felder_min = 2.0 * FELD_MIN_B + 6.0 + 16.0;
-    let scroll_b = (gesamt.width() - MASTER_B - felder_min).max(ZUG_B).min(zuege_b);
+    // rechts mindestens zwei schmale Felder; reicht der Platz, so breit wie in F (OSY-50: siehe
+    // `zuege_breite`)
+    let scroll_b = zuege_breite(gesamt.width(), n);
     let scroll_rect = Rect::from_min_size(gesamt.min, vec2(scroll_b, gesamt.height()));
     let master_rect = Rect::from_min_size(pos2(scroll_rect.right(), gesamt.top()), vec2(MASTER_B, gesamt.height()));
     let felder_rect = Rect::from_x_y_ranges(master_rect.right()..=gesamt.right(), gesamt.y_range());
@@ -433,6 +480,9 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 }
             }
             Aktion::ReturnSetzen(id, an) => return_setzen(projekt, &id, an),
+            Aktion::BusLoeschen(id) => {
+                bus_loeschen(projekt, auswahl, &id);
+            }
         }
     }
 }
@@ -651,6 +701,12 @@ fn kanalzug(
                     .changed()
                 {
                     aktionen.push(Aktion::ReturnSetzen(k.pegel_id().to_string(), r));
+                    ui.close();
+                }
+                ui.separator();
+                let hinweis = if ENTF_LOESCHT_BUS { "Auch mit Entf, wenn der Bus ausgewählt ist. Strg+Z holt ihn zurück." } else { "Strg+Z holt ihn zurück." };
+                if ui.button("Bus löschen").on_hover_text(hinweis).clicked() {
+                    aktionen.push(Aktion::BusLoeschen(k.pegel_id().to_string()));
                     ui.close();
                 }
             }
@@ -913,6 +969,42 @@ mod tests {
         assert_eq!(p.spuren[0].kanal.sends[0].ziel, d);
         return_setzen(&mut p, &g, true);
         assert_eq!(returns(&p).len(), 2);
+    }
+
+    #[test]
+    fn bus_loeschen_faellt_zurueck() {
+        let mut p = Projekt::neu("T", 120.0);
+        let drums = bus_anlegen_als(&mut p, BusArt::Gruppe);
+        let hall = bus_anlegen_als(&mut p, BusArt::Return);
+        let s = p.spur_hinzufuegen("Kick", SpurArt::Audio);
+        s.kanal.ausgang = Ausgang::Bus(drums.clone());
+        s.kanal.sends.push(neuer_send(hall.clone(), -12.0));
+        let mut a = Auswahl::default();
+        KanalId::Bus(hall.clone()).auswaehlen(&mut a);
+        // Entf löscht den ausgewählten Bus (nicht den Master, nicht bei gewählter Spur)
+        assert!(ausgewaehlten_bus_loeschen(&mut p, &mut a));
+        assert!(p.bus(&hall).is_none());
+        assert!(p.spuren[0].kanal.sends.is_empty());
+        assert_eq!(a.bus, None);
+        KanalId::Master.auswaehlen(&mut a);
+        assert!(!ausgewaehlten_bus_loeschen(&mut p, &mut a));
+        assert!(bus_loeschen(&mut p, &mut a, &drums));
+        assert_eq!(p.spuren[0].kanal.ausgang, Ausgang::Master);
+        assert!(!bus_loeschen(&mut p, &mut a, &drums));
+    }
+
+    #[test]
+    fn zuege_enden_vor_dem_master() {
+        // HDMI-A-1: Demo mit 12 Kanalzügen passt ganz (Felder etwas schmaler)
+        assert_eq!(zuege_breite(1836.0, 12), 12.0 * ZUG_B);
+        // DP-2 (1329 Punkte breit): gescrollt, Sichtbereich aus ganzen Kanalzügen
+        let b = zuege_breite(1265.0, 12);
+        assert_eq!(b % ZUG_B, 0.0);
+        assert!(b + MASTER_B + 2.0 * FELD_MIN_B + 22.0 <= 1265.0);
+        // wenige Kanäle: genau so breit wie nötig; sehr schmal: mindestens ein Kanalzug
+        assert_eq!(zuege_breite(1836.0, 3), 3.0 * ZUG_B);
+        assert_eq!(zuege_breite(300.0, 12), ZUG_B);
+        assert_eq!(zuege_breite(300.0, 0), 0.0);
     }
 
     #[test]

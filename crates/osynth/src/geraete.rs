@@ -12,13 +12,18 @@
 //! * „+“ am Ende und leere Insert-Slots im Mixer öffnen das Plugin-Suchmenü (Steven,
 //!   27.11.: Suchfeld oben, darunter nach Art und Hersteller gruppiert).
 //! * Plugins (`osynth_plugin_host::PluginInfo`) lassen sich per egui-Drag&Drop in die Kette ziehen.
+//! * Sidechain (OSY-1, Stevens Entscheidung 25): Plugins mit Neben-Eingang zeigen oben im Gerät
+//!   das Feld „Sidechain  Kick ⌄“ wie in Logic. Klick öffnet die Liste der Spuren und Busse;
+//!   ein Klick auf eine Quelle schaltet sie an oder aus (mehrere gleichzeitig, Anzeige
+//!   „Kick + 2“), rechts daneben der Abgriff je Quelle (vor den Effekten, vor dem Fader, nach dem
+//!   Fader). Quellen, die eine Schleife bilden würden, sind ausgegraut, mit Grund beim Überfahren.
 use crate::mixer::{self, KanalId};
 use crate::theme;
 use crate::widgets::{self, FaderStil, ReglerStil};
 use crate::zustand::Auswahl;
 use eframe::egui::{self, Align2, Color32, Id, Rect, Sense, Ui, pos2, vec2};
-use osynth_engine::{Befehl, Engine, PluginZustand, Status};
-use osynth_modell::{Ausgang, Kanal, Makro, Plugin, PluginFormat, Projekt, SpurArt};
+use osynth_engine::{Befehl, Engine, PluginZustand, SidechainWahl, Status};
+use osynth_modell::{Abgriff, Ausgang, Kanal, Makro, Plugin, PluginFormat, Projekt, SidechainQuelle, SpurArt};
 use osynth_plugin_host::{ParamInfo, PluginInfo};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -321,6 +326,169 @@ fn theme_minus(t: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// Sidechain (OSY-1)
+// ---------------------------------------------------------------------------
+
+/// Was Plugins ohne Neben-Eingang zeigen. Version F zeigt das Feld nicht; nach Logic hat ein
+/// Plugin ohne Sidechain-Eingang auch kein Sidechain-Menü. Leicht änderbare Stelle (Frage an
+/// Steven im Bericht): `Gesperrt` zeigt das Feld ausgegraut mit „Kein Sidechain-Eingang“.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OhneNebenEingang {
+    Ausblenden,
+    Gesperrt,
+}
+
+pub const OHNE_NEBEN_EINGANG: OhneNebenEingang = OhneNebenEingang::Ausblenden;
+
+/// Neben-Eingänge eines Plugins laut Engine: `None` = (noch) nicht geladen.
+pub fn neben_eingaenge<'a>(status: &'a Status, plugin_id: &str) -> Option<&'a [u32]> {
+    status.neben_eingaenge.iter().find(|(id, _)| id == plugin_id).map(|(_, v)| v.as_slice())
+}
+
+/// Zeigt das Gerät das Feld „Sidechain“, und ist es bedienbar? (sichtbar, bedienbar)
+/// Ein Plugin mit eingetragenen Quellen zeigt es immer (auch beim Laden oder nach einem
+/// Ladefehler), damit man die Quellen sieht und entfernen kann.
+pub fn sidechain_feld(pl: &Plugin, status: &Status) -> (bool, bool) {
+    let hat = neben_eingaenge(status, &pl.id).map(|v| !v.is_empty());
+    match (hat, OHNE_NEBEN_EINGANG) {
+        (Some(true), _) => (true, true),
+        _ if !pl.sidechain.is_empty() => (true, true),
+        (Some(false), OhneNebenEingang::Gesperrt) => (true, false),
+        _ => (false, false),
+    }
+}
+
+/// Kurzform des Abgriffs für das Menü.
+pub fn abgriff_kurz(a: Abgriff) -> &'static str {
+    match a {
+        Abgriff::VorEffekten => "vor Effekten",
+        Abgriff::VorFader => "vor Fader",
+        Abgriff::NachFader => "nach Fader",
+    }
+}
+
+/// Text im Feld: „Keine“, „Kick“, „Kick + 2“ (Namen aus der Quellenliste; Unbekanntes als „?“).
+pub fn sidechain_text(pl: &Plugin, wahl: &[SidechainWahl]) -> String {
+    let name = |q: &SidechainQuelle| wahl.iter().find(|w| w.kanal == q.kanal).map(|w| w.name.clone()).unwrap_or_else(|| "?".into());
+    match pl.sidechain.as_slice() {
+        [] => "Keine".into(),
+        [q] => name(q),
+        [q, rest @ ..] => format!("{} + {}", name(q), rest.len()),
+    }
+}
+
+/// Quelle an- oder ausschalten. Neue Quellen greifen vor dem Fader ab (wie „Post FX“ in Ableton).
+pub fn sidechain_umschalten(pl: &mut Plugin, kanal: &str) {
+    match pl.sidechain.iter().position(|q| q.kanal == kanal) {
+        Some(i) => {
+            pl.sidechain.remove(i);
+        }
+        None => pl.sidechain.push(SidechainQuelle { kanal: kanal.to_string(), abgriff: Abgriff::default() }),
+    }
+}
+
+/// Die Zeile „Sidechain  Kick ⌄“ (Aussehen wie die Preset-Zeile in F) mit ihrem Menü.
+fn sidechain_zeile(ui: &mut Ui, r: Rect, id: Id, pl: &mut Plugin, wahl: &[SidechainWahl], bedienbar: bool) {
+    let resp = ui.interact(r, id, if bedienbar { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, bedienbar, "Sidechain"));
+    let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let p = ui.painter();
+    p.rect_filled(r, 3.0, if bedienbar && (resp.hovered() || offen) { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
+    p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Sidechain", theme::schrift(12.0), theme::T_3);
+    let (text, farbe) = if !bedienbar {
+        ("Kein Sidechain-Eingang".to_string(), theme::T_3)
+    } else if pl.sidechain.is_empty() {
+        ("Keine".to_string(), theme::T_3)
+    } else {
+        (sidechain_text(pl, wahl), theme::T)
+    };
+    let pfeil = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(14.0, 14.0));
+    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(r.left() + 78.0..=pfeil.left() - 4.0, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(12.0), farbe);
+    if bedienbar {
+        widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
+    }
+    if !bedienbar {
+        return;
+    }
+    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(r.width().max(250.0)).show(|ui| {
+        sidechain_menue(ui, pl, wahl);
+    });
+}
+
+/// Inhalt des Sidechain-Menüs: Spuren und Busse; Klick schaltet eine Quelle an/aus,
+/// rechts der Abgriff der gewählten Quellen.
+fn sidechain_menue(ui: &mut Ui, pl: &mut Plugin, wahl: &[SidechainWahl]) {
+    ui.label(egui::RichText::new("Sidechain").font(theme::schrift_semibold(12.0)).color(theme::T_HI));
+    for (titel, bus) in [("Spuren", false), ("Busse", true)] {
+        let gruppe: Vec<&SidechainWahl> = wahl.iter().filter(|w| w.bus == bus).collect();
+        if gruppe.is_empty() {
+            continue;
+        }
+        ui.add_space(2.0);
+        ui.label(egui::RichText::new(titel).font(theme::schrift(11.0)).color(theme::T_3));
+        for w in gruppe {
+            let idx = pl.sidechain.iter().position(|q| q.kanal == w.kanal);
+            let an = idx.is_some();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let name_b = (ui.available_width() - if an { 96.0 } else { 0.0 }).max(80.0);
+                // eigene Zeile: Haken links in fester Spalte, Name linksbündig (wie Logics Menüs)
+                let frei = w.gesperrt.is_none();
+                let (zr, r) = ui.allocate_exact_size(vec2(name_b, 22.0), if frei { Sense::click() } else { Sense::hover() });
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, frei, an, &w.name));
+                if frei && r.hovered() {
+                    ui.painter().rect_filled(zr, 3.0, theme::CTL_HI);
+                }
+                if an {
+                    let c = pos2(zr.left() + 10.0, zr.center().y);
+                    ui.painter().add(egui::Shape::line(vec![c + vec2(-3.5, 0.0), c + vec2(-1.0, 2.5), c + vec2(4.0, -3.0)], egui::Stroke::new(1.6, theme::AMBER)));
+                }
+                let farbe = if !frei { theme::T_3 } else if an { theme::T_HI } else { theme::T };
+                widgets::text_gekuerzt(ui.painter(), Rect::from_x_y_ranges(zr.left() + 22.0..=zr.right() - 4.0, zr.y_range()), Align2::LEFT_CENTER, &w.name, theme::schrift(13.0), farbe);
+                let r = match &w.gesperrt {
+                    Some(g) => r.on_hover_text(g),
+                    None => r,
+                };
+                if r.clicked() {
+                    sidechain_umschalten(pl, &w.kanal);
+                }
+                if let Some(i) = idx.filter(|_| pl.sidechain.iter().any(|q| q.kanal == w.kanal)) {
+                    let jetzt = pl.sidechain[i].abgriff;
+                    // feste Spalte, rechtsbündig: die Pfeile stehen untereinander
+                    ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button(egui::RichText::new(abgriff_kurz(jetzt)).font(theme::schrift(11.0)).color(theme::T_2), |ui| {
+                        for a in Abgriff::ALLE {
+                            let hilfe = match a {
+                                Abgriff::VorEffekten => "Signal vor der Geräte-Kette der Quelle (bei MIDI-Spuren hinter dem Instrument)",
+                                Abgriff::VorFader => "Hinter den Effekten, vor Fader und Stumm (Geisterspur möglich)",
+                                Abgriff::NachFader => "Hinter Fader, Pan und Stumm",
+                            };
+                            if ui.selectable_label(jetzt == a, a.text()).on_hover_text(hilfe).clicked() {
+                                pl.sidechain[i].abgriff = a;
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(format!("Abgriff: {}", jetzt.text()));
+                    });
+                }
+            });
+        }
+    }
+    if wahl.is_empty() {
+        ui.label(egui::RichText::new("Keine Spuren oder Busse").color(theme::T_3));
+    }
+    if !pl.sidechain.is_empty() {
+        ui.separator();
+        if ui.button("Kein Sidechain").clicked() {
+            pl.sidechain.clear();
+            ui.close();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Geräte-Kette
 // ---------------------------------------------------------------------------
 
@@ -377,10 +545,14 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     let eingang_wahl = eingang.as_ref().map(|(_, art, e, g)| (*art, e.clone(), g.clone()));
     let eingang = eingang.map(|(t, ..)| t);
     let mut neuer_eingang: Option<osynth_modell::Eingang> = None;
+    // Sidechain-Quellen je Gerät (mit Sperrgrund), bevor der Kanal veränderlich geliehen wird
+    let sc_wahl: HashMap<String, Vec<SidechainWahl>> = mixer::kanal(projekt, &k)
+        .map(|kn| kn.geraete.iter().map(|g| (g.id.clone(), osynth_engine::sidechain_quellen(projekt, &g.id))).collect())
+        .unwrap_or_default();
     let kanal = mixer::kanal_mut(projekt, &k).expect("geprüft");
 
     let innen = gesamt.shrink(8.0);
-    let kette_b: f32 = 170.0 + 6.0 + kanal.geraete.iter().map(|p| geraet_breite(p, innen.height()) + 6.0).sum::<f32>() + 34.0;
+    let kette_b: f32 = 170.0 + 6.0 + kanal.geraete.iter().map(|p| geraet_breite(p, innen.height(), sidechain_feld(p, status).0) + 6.0).sum::<f32>() + 34.0;
     let mut kette_ui = ui.new_child(egui::UiBuilder::new().max_rect(innen));
     egui::ScrollArea::horizontal().id_salt("osynth-geraete-kette").auto_shrink([false, false]).show(&mut kette_ui, |ui| {
         let (inhalt, _) = ui.allocate_exact_size(vec2(kette_b, innen.height()), Sense::hover());
@@ -402,10 +574,11 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let mut rects = Vec::with_capacity(kanal.geraete.len());
         let mut aktion: Option<GeraetAktion> = None;
         for i in 0..kanal.geraete.len() {
-            let b = geraet_breite(&kanal.geraete[i], inhalt.height());
+            let b = geraet_breite(&kanal.geraete[i], inhalt.height(), sidechain_feld(&kanal.geraete[i], status).0);
             let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(b, inhalt.height()));
             rects.push(r);
-            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, ziehen.map(|z| z.von) == Some(i)) {
+            let wahl = sc_wahl.get(&kanal.geraete[i].id).map(Vec::as_slice).unwrap_or(&[]);
+            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, ziehen.map(|z| z.von) == Some(i)) {
                 aktion = Some(a);
             }
             x += b + 6.0;
@@ -466,21 +639,21 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
 /// Höhe einer Makro-Reihe (Beschriftung 22, Regler 42, Wert 14, Lücken) plus Abstand
 const MAKRO_REIHE: f32 = 22.0 + 6.0 + 42.0 + 6.0 + 14.0 + 10.0;
 
-/// Wie viele Makro-Reihen passen in ein Gerät der Höhe `hoehe`?
-fn makro_reihen(p: &Plugin, hoehe: f32) -> usize {
-    let koerper = hoehe - 30.0 - 20.0 - if p.instrument { 36.0 } else { 0.0 };
+/// Wie viele Makro-Reihen passen in ein Gerät der Höhe `hoehe`? `sc` = mit Sidechain-Zeile.
+fn makro_reihen(p: &Plugin, hoehe: f32, sc: bool) -> usize {
+    let koerper = hoehe - 30.0 - 20.0 - if p.instrument { 36.0 } else { 0.0 } - if sc { 36.0 } else { 0.0 };
     (((koerper + 10.0) / MAKRO_REIHE).floor() as usize).max(1)
 }
 
 /// Spalten der Makrofelder: 3 wie in F (Hall), 4 wenn die Felder sonst nicht in die Höhe
 /// passen (F: Serum 2 mit 8 Makros). Das leere Feld „+ Makro“ zählt mit.
-fn makro_spalten(p: &Plugin, hoehe: f32) -> usize {
-    if makro_felder(p) > 3 * makro_reihen(p, hoehe) { 4 } else { 3 }
+fn makro_spalten(p: &Plugin, hoehe: f32, sc: bool) -> usize {
+    if makro_felder(p) > 3 * makro_reihen(p, hoehe, sc) { 4 } else { 3 }
 }
 
 /// Breite eines Geräts: 4 Spalten 410, 3 Spalten 294 (wie in F).
-fn geraet_breite(p: &Plugin, hoehe: f32) -> f32 {
-    if makro_spalten(p, hoehe) == 4 { 410.0 } else { 294.0 }
+fn geraet_breite(p: &Plugin, hoehe: f32, sc: bool) -> f32 {
+    if makro_spalten(p, hoehe, sc) == 4 { 410.0 } else { 294.0 }
 }
 
 /// Anzahl Makrofelder: zugeordnete plus ein leeres, solange Platz ist.
@@ -565,7 +738,8 @@ enum GeraetAktion {
     Entfernen(usize),
 }
 
-fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, engine: &Engine, wird_gezogen: bool) -> Option<GeraetAktion> {
+#[allow(clippy::too_many_arguments)]
+fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, engine: &Engine, sc_wahl: &[SidechainWahl], wird_gezogen: bool) -> Option<GeraetAktion> {
     let id = Id::unique(("geraet", pl.id.as_str()));
     let mut aktion = None;
     let p = ui.painter_at(rect);
@@ -646,6 +820,13 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     // --- Körper
     let koerper = Rect::from_x_y_ranges(rect.left() + 10.0..=rect.right() - 10.0, kopf.bottom() + 10.0..=rect.bottom() - 10.0);
     let mut y = koerper.top();
+    // Sidechain oben im Gerät (Logic: Menü im Kopf des Plugins)
+    let (sc_sichtbar, sc_bedienbar) = sidechain_feld(pl, status);
+    if sc_sichtbar {
+        let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
+        sidechain_zeile(ui, r, id.with("sidechain"), pl, sc_wahl, sc_bedienbar);
+        y += 26.0 + 10.0;
+    }
     match zustand {
         Some(z @ (PluginZustand::Neustart | PluginZustand::Fehler(_))) => {
             let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
@@ -687,7 +868,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
 
     // --- Makros
     let felder = makro_felder(pl);
-    let spalten = makro_spalten(pl, rect.height());
+    let spalten = makro_spalten(pl, rect.height(), sc_sichtbar);
     let abstand_x = if spalten > 1 { (koerper.width() - spalten as f32 * 84.0) / (spalten - 1) as f32 } else { 0.0 };
     let lernen: Option<Lernen> = ui.data(|d| d.get_temp(lernen_id()));
     let lernt_hier = lernen.as_ref().is_some_and(|l| l.plugin == pl.id);
@@ -913,21 +1094,52 @@ mod tests {
         let p = &mut k.geraete[0];
         // Kettenhöhe wie in F (2 Reihen) und Mixerhöhe (3 Reihen)
         let (kette, hoch) = (326.0, 460.0);
-        assert_eq!(makro_reihen(p, kette), 2);
+        assert_eq!(makro_reihen(p, kette, false), 2);
         assert_eq!(makro_felder(p), 1);
-        assert_eq!(geraet_breite(p, kette), 294.0);
+        assert_eq!(geraet_breite(p, kette, false), 294.0);
         for n in 0..8 {
             p.makros.push(Makro { name: format!("M{n}"), param_id: n });
         }
         assert_eq!(makro_felder(p), 8);
-        assert_eq!(geraet_breite(p, kette), 410.0);
+        assert_eq!(geraet_breite(p, kette, false), 410.0);
         p.makros.truncate(5);
         // 5 Makros + leeres Feld: 3 Spalten wie in F
-        assert_eq!(geraet_breite(p, kette), 294.0);
+        assert_eq!(geraet_breite(p, kette, false), 294.0);
         // 6 Makros + leeres Feld passen nur bei genug Höhe in 3 Spalten
         p.makros.push(Makro { name: "M5".into(), param_id: 5 });
         p.instrument = false;
-        assert_eq!(geraet_breite(p, kette), 410.0);
-        assert_eq!(geraet_breite(p, hoch), 294.0);
+        assert_eq!(geraet_breite(p, kette, false), 410.0);
+        assert_eq!(geraet_breite(p, hoch, false), 294.0);
+        // Sidechain-Zeile kostet eine Reihe Höhe
+        assert_eq!(makro_reihen(p, hoch, false), 4);
+        assert_eq!(makro_reihen(p, hoch, true), 3);
+    }
+
+    #[test]
+    fn sidechain_feld_und_text() {
+        let mut k = Kanal::default();
+        plugin_einfuegen(&mut k, &info("Comp", false), None);
+        let pl = &mut k.geraete[0];
+        let mut st = Status::default();
+        // unbekannt (lädt) und ohne Quellen: kein Feld
+        assert_eq!(sidechain_feld(pl, &st), (false, false));
+        st.neben_eingaenge.push((pl.id.clone(), vec![]));
+        assert_eq!(sidechain_feld(pl, &st).0, OHNE_NEBEN_EINGANG == OhneNebenEingang::Gesperrt);
+        st.neben_eingaenge[0].1 = vec![2];
+        assert_eq!(sidechain_feld(pl, &st), (true, true));
+        let w = |id: &str, name: &str| SidechainWahl { kanal: id.into(), name: name.into(), bus: false, gesperrt: None };
+        let wahl = [w("a", "Kick"), w("b", "Snare"), w("c", "Hats")];
+        assert_eq!(sidechain_text(pl, &wahl), "Keine");
+        sidechain_umschalten(pl, "a");
+        assert_eq!(sidechain_text(pl, &wahl), "Kick");
+        assert_eq!(pl.sidechain[0].abgriff, Abgriff::VorFader);
+        sidechain_umschalten(pl, "b");
+        sidechain_umschalten(pl, "c");
+        assert_eq!(sidechain_text(pl, &wahl), "Kick + 2");
+        sidechain_umschalten(pl, "a");
+        assert_eq!(sidechain_text(pl, &wahl), "Snare + 1");
+        // mit Quellen bleibt das Feld sichtbar, auch wenn das Plugin (noch) nicht geladen ist
+        let st = Status::default();
+        assert_eq!(sidechain_feld(pl, &st), (true, true));
     }
 }

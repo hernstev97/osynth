@@ -105,6 +105,7 @@ fn anheben(p: Projekt1) -> Projekt {
                 parameter: g.parameter,
                 makros: Vec::new(),
                 zustand: g.zustand,
+                sidechain: Vec::new(),
             })
             .collect();
         let clips = s

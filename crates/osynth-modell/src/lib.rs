@@ -518,6 +518,49 @@ pub struct Plugin {
     /// Opaker Zustand, den das Plugin selbst speichert, als Objekt im Projektspeicher
     #[serde(default)]
     pub zustand: Option<Inhalt>,
+    /// Sidechain-Quellen (OSY-1): Spuren und Busse, deren Signal summiert in den ersten
+    /// Neben-Eingang des Plugins geht (VST3 Aux-Eingangsbus, CLAP Neben-Eingangsport).
+    /// Leer = kein Sidechain. Hat das Plugin keinen Neben-Eingang, bleibt die Liste wirkungslos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidechain: Vec<SidechainQuelle>,
+}
+
+/// Eine Sidechain-Quelle eines Plugins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidechainQuelle {
+    /// ID einer Spur oder eines Busses (der Master ist keine Quelle)
+    pub kanal: String,
+    /// Wo im Kanal das Signal abgegriffen wird
+    #[serde(default)]
+    pub abgriff: Abgriff,
+}
+
+/// Abgriff einer Sidechain-Quelle im Kanal der Quelle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Abgriff {
+    /// Vor den Effekten: Clips und Eingang, bei MIDI-Spuren hinter dem Instrument.
+    /// Stumm und Fader wirken nicht.
+    VorEffekten,
+    /// Hinter der Geräte-Kette, vor Fader und Pan. Stumm wirkt nicht (Geisterspur möglich,
+    /// wie „Post FX“ in Ableton).
+    #[default]
+    VorFader,
+    /// Hinter Fader, Pan und Stumm (wie „Post Mixer“ in Ableton).
+    NachFader,
+}
+
+impl Abgriff {
+    pub const ALLE: [Abgriff; 3] = [Abgriff::VorEffekten, Abgriff::VorFader, Abgriff::NachFader];
+
+    /// Klartext für Menüs und den Versionsvergleich.
+    pub fn text(self) -> &'static str {
+        match self {
+            Abgriff::VorEffekten => "vor den Effekten",
+            Abgriff::VorFader => "vor dem Fader",
+            Abgriff::NachFader => "nach dem Fader",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -598,6 +641,39 @@ impl Projekt {
 
     pub fn bus(&self, id: &str) -> Option<&Bus> {
         self.busse.iter().find(|b| b.id == id)
+    }
+
+    /// Bus löschen (OSY-12). Was auf ihn zeigt, fällt sauber zurück: Ausgänge gehen auf den
+    /// Master, Sends und Sidechain-Quellen auf ihn verschwinden. Gibt den Bus zurück.
+    pub fn bus_entfernen(&mut self, id: &str) -> Option<Bus> {
+        let i = self.busse.iter().position(|b| b.id == id)?;
+        let bus = self.busse.remove(i);
+        for k in self
+            .spuren
+            .iter_mut()
+            .map(|s| &mut s.kanal)
+            .chain(self.busse.iter_mut().map(|b| &mut b.kanal))
+            .chain(std::iter::once(&mut self.master))
+        {
+            if k.ausgang == Ausgang::Bus(id.to_string()) {
+                k.ausgang = Ausgang::Master;
+            }
+            k.sends.retain(|s| s.ziel != id);
+            for g in k.geraete.iter_mut() {
+                g.sidechain.retain(|q| q.kanal != id);
+            }
+        }
+        Some(bus)
+    }
+
+    /// Alle Plugins des Projekts (Kanal-ID, Plugin); der Master hat die ID „master“.
+    pub fn plugins(&self) -> impl Iterator<Item = (&str, &Plugin)> {
+        self.spuren
+            .iter()
+            .map(|s| (s.id.as_str(), &s.kanal))
+            .chain(self.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
+            .chain(std::iter::once(("master", &self.master)))
+            .flat_map(|(id, k)| k.geraete.iter().map(move |g| (id, g)))
     }
 
     /// Sekunden → Schläge beim Projekttempo (feste Tempo-Spur in M1).
@@ -689,6 +765,7 @@ impl Kanal {
             parameter: Vec::new(),
             makros: Vec::new(),
             zustand: None,
+            sidechain: Vec::new(),
         });
         self.geraete.last_mut().expect("gerade angelegt")
     }
@@ -752,6 +829,50 @@ mod tests {
         let q = Projekt::aus_json(&j).unwrap();
         assert_eq!(p, q);
         assert_eq!(j, q.als_json());
+    }
+
+    #[test]
+    fn sidechain_additiv() {
+        // altes Projekt ohne Feld lädt, ohne Sidechain bleibt das JSON wie vorher
+        let mut p = Projekt::neu("T", 120.0);
+        let kick = p.spur_hinzufuegen("Kick", SpurArt::Audio).id.clone();
+        let s = p.spur_hinzufuegen("Bass", SpurArt::Audio);
+        s.kanal.plugin_hinzufuegen(PluginFormat::Clap, "~/.clap/x.clap", "x", "Comp");
+        let j = p.als_json();
+        assert!(!j.contains("sidechain"));
+        p.spuren[1].kanal.geraete[0].sidechain.push(SidechainQuelle { kanal: kick.clone(), abgriff: Abgriff::NachFader });
+        let j = p.als_json();
+        assert!(j.contains("\"sidechain\"") && j.contains("nach_fader"), "{j}");
+        assert_eq!(Projekt::aus_json(&j).unwrap(), p);
+        // Abgriff fehlt im JSON: Standard vor dem Fader
+        let q: SidechainQuelle = serde_json::from_str(&format!("{{\"kanal\":\"{kick}\"}}")).unwrap();
+        assert_eq!(q.abgriff, Abgriff::VorFader);
+    }
+
+    #[test]
+    fn bus_entfernen_faellt_zurueck() {
+        let mut p = Projekt::neu("T", 120.0);
+        let a = p.bus_hinzufuegen("A").id.clone();
+        let b = p.bus_hinzufuegen("B").id.clone();
+        p.busse[1].kanal.ausgang = Ausgang::Bus(a.clone());
+        let s = p.spur_hinzufuegen("Lead", SpurArt::Midi);
+        s.kanal.ausgang = Ausgang::Bus(a.clone());
+        s.kanal.sends.push(Send { id: neue_id("send"), ziel: a.clone(), pegel_db: -6.0, vor_fader: false, aus: false });
+        s.kanal.sends.push(Send { id: neue_id("send"), ziel: b.clone(), pegel_db: -6.0, vor_fader: false, aus: false });
+        let g = s.kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "x", "Comp");
+        g.sidechain.push(SidechainQuelle { kanal: a.clone(), abgriff: Abgriff::VorFader });
+        g.sidechain.push(SidechainQuelle { kanal: b.clone(), abgriff: Abgriff::VorFader });
+        let weg = p.bus_entfernen(&a).unwrap();
+        assert_eq!(weg.name, "A");
+        assert_eq!(p.busse.len(), 1);
+        assert_eq!(p.busse[0].kanal.ausgang, Ausgang::Master);
+        let s = &p.spuren[0].kanal;
+        assert_eq!(s.ausgang, Ausgang::Master);
+        assert_eq!(s.sends.len(), 1);
+        assert_eq!(s.sends[0].ziel, b);
+        assert_eq!(s.geraete[0].sidechain.len(), 1);
+        assert_eq!(s.geraete[0].sidechain[0].kanal, b);
+        assert!(p.bus_entfernen(&a).is_none());
     }
 
     #[test]

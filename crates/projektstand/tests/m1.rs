@@ -584,3 +584,19 @@ fn klartext_loop() {
     d.spuren[0].clips[0].schleife = None;
     assert!(texte(&vergleiche(&c, &d)).iter().any(|x| x == "Clip ‚Hook‘ auf ‚Bass‘ wird nicht mehr wiederholt"));
 }
+#[test]
+fn sidechain_im_klartext() {
+    use projektstand::modell::{Abgriff, SidechainQuelle};
+    let a = grundprojekt();
+    let drums = a.spur_nach_name("Drums").unwrap().id.clone();
+    let mut b = a.clone();
+    let serum = b.spur_nach_name_mut("Lead").unwrap().kanal.plugin_nach_name_mut("Serum 2").unwrap();
+    serum.sidechain.push(SidechainQuelle { kanal: drums.clone(), abgriff: Abgriff::VorFader });
+    assert_eq!(texte(&vergleiche(&a, &b)), ["Plugin ‚Serum 2‘ auf ‚Lead‘: Sidechain von ‚Drums‘ (vor dem Fader) hinzugefügt"]);
+    assert_eq!(vergleiche(&a, &b)[0].art, Art::Neu);
+    let mut c = b.clone();
+    c.spur_nach_name_mut("Lead").unwrap().kanal.plugin_nach_name_mut("Serum 2").unwrap().sidechain[0].abgriff = Abgriff::NachFader;
+    assert_eq!(texte(&vergleiche(&b, &c)), ["Plugin ‚Serum 2‘ auf ‚Lead‘: Sidechain von ‚Drums‘ jetzt nach dem Fader"]);
+    assert_eq!(texte(&vergleiche(&c, &a)), ["Plugin ‚Serum 2‘ auf ‚Lead‘: Sidechain von ‚Drums‘ entfernt"]);
+    assert_eq!(vergleiche(&c, &a)[0].art, Art::Geloescht);
+}

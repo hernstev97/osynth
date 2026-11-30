@@ -148,6 +148,26 @@ impl PluginPlatz {
     /// Audio-Thread: Block anstoßen. `None` = Plugin fehlt in diesem Block
     /// (tot, umgangen oder noch am vorigen Block).
     pub fn anstossen(&self, eingang: [&[f32]; 2], ereignisse: &[Ev], transport: &Transport, n: usize) -> Option<Anfrage> {
+        self.anstossen_neben(eingang, &[], ereignisse, transport, n)
+    }
+
+    /// Neben-Eingänge (Sidechain) des laufenden Plugin-Prozesses: Kanalzahl je Bus, wie das
+    /// Plugin sie meldet. Leer = keiner (oder noch nicht geladen). Nicht für den Audio-Thread.
+    pub fn neben_eingaenge(&self) -> Vec<u32> {
+        let halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
+        halter.as_ref().map(|s| s.neben_eingaenge().iter().map(|b| b.kanaele).collect()).unwrap_or_default()
+    }
+
+    /// Neben-Ausgänge (Multi-Out, OSY-34) des laufenden Plugin-Prozesses. Nicht für den Audio-Thread.
+    pub fn neben_ausgaenge(&self) -> Vec<u32> {
+        let halter = self.halter.lock().unwrap_or_else(|e| e.into_inner());
+        halter.as_ref().map(|s| s.neben_ausgaenge().iter().map(|b| b.kanaele).collect()).unwrap_or_default()
+    }
+
+    /// Wie [`PluginPlatz::anstossen`], dazu je Neben-Eingang des Plugins ein Stereo-Signal
+    /// (`neben[b]` → Neben-Eingang `b`). Mono-Busse bekommen die Mitte aus L und R, weitere Kanäle
+    /// Stille. Neben-Eingänge ohne Eintrag bekommen Stille. Echtzeitfest.
+    pub fn anstossen_neben(&self, eingang: [&[f32]; 2], neben: &[[&[f32]; 2]], ereignisse: &[Ev], transport: &Transport, n: usize) -> Option<Anfrage> {
         if !self.lebt.load(Ordering::Acquire) || self.umgangen.load(Ordering::Relaxed) || n > MAX_FRAMES {
             return None;
         }
@@ -168,6 +188,26 @@ impl PluginPlatz {
         }
         h.input[0][..n].copy_from_slice(&eingang[0][..n]);
         h.input[1][..n].copy_from_slice(&eingang[1][..n]);
+        let shm = unsafe { &*p };
+        let mut gefuellt = 0u32;
+        for (b, q) in neben.iter().enumerate().take((h.n_neben_ein as usize).min(osynth_ipc::MAX_NEBEN_BUSSE)) {
+            let d = h.neben_ein[b];
+            for c in 0..d.im_vorrat as usize {
+                let Some(k) = shm.neben_kanal(d.erster as usize + c) else { break };
+                let k = &mut k[..n];
+                match (d.kanaele, c) {
+                    (1, 0) => {
+                        for (i, z) in k.iter_mut().enumerate() {
+                            *z = 0.5 * (q[0][i] + q[1][i]);
+                        }
+                    }
+                    (_, 0 | 1) => k.copy_from_slice(&q[c][..n]),
+                    _ => k.fill(0.0),
+                }
+            }
+            gefuellt |= 1 << b;
+        }
+        h.neben_ein_gefuellt.store(gefuellt, Ordering::Release);
         let ne = ereignisse.len().min(MAX_EVENTS);
         h.events[..ne].copy_from_slice(&ereignisse[..ne]);
         h.n_events.store(ne as u32, Ordering::Release);

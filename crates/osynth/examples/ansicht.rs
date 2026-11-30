@@ -15,6 +15,10 @@
 //! erzeugten Samples unter `<ordner>/bibliothek-…` an (nie die echte).
 //! `eingang-audio`, `eingang-midi`, `eingang-kein-audio` (OSY-17), `einstellungen-audio`,
 //! `-midi`, `-kuerzel`, `-allgemein`, `-ausgang`, `-kein-audio` (OSY-16).
+//! Mit dem Demo-Projekt „Nachtfahrt“: `mixer-demo` (Mixer im Ausgangszustand, OSY-50),
+//! `sidechain-zu` und `sidechain-offen` (OSY-1: Pro-C 3 auf „Bass“ hört auf „Kick“; ohne
+//! Pro-C 3 das eigene Test-Plugin; braucht `cargo build --release -p osynth-plugin-worker
+//! -p osynth-testplugin`).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -35,9 +39,10 @@ fn main() {
         return magnet(&aus, b, h, ppp);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
-    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo");
+    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || szene.starts_with("sidechain");
     let start = match szene.as_str() {
-        "arrangement" => Start::Demo(None),
+        "arrangement" | "mixer-demo" => Start::Demo(None),
+        s if s.starts_with("sidechain") => Start::Demo(None),
         "pianoroll-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
@@ -264,6 +269,24 @@ fn main() {
                 hh.step();
                 let p = hh.query_all_by_label_contains("Komplete Audio 6 MK2 · MIDI 1").last().map(|n| n.rect().center()).unwrap();
                 hh.event(Event::PointerMoved(p));
+                hh.step();
+            }
+        }
+        "mixer-demo" => {
+            // Mixer-Reiter im Ausgangszustand (wie im Screenshot zu OSY-50)
+            hh.state_mut().einstellen(|_, _, reiter| *reiter = osynth::zustand::UntenReiter::Mixer);
+            hh.event(Event::PointerMoved(egui::pos2(5.0, 5.0)));
+            for _ in 0..10 {
+                hh.step();
+            }
+        }
+        s if s.starts_with("sidechain") => {
+            sidechain_szene(&mut hh, s == "sidechain-offen");
+            if s == "sidechain-offen" {
+                klick(&mut hh, "Sidechain");
+            }
+            hh.event(Event::PointerMoved(egui::pos2(5.0, 5.0)));
+            for _ in 0..4 {
                 hh.step();
             }
         }
@@ -639,4 +662,46 @@ fn bibliothek_anlegen(wurzel: &std::path::Path) -> PathBuf {
         b.plugin_einsortieren("Mix", &i.plugin_id).unwrap();
     }
     wurzel.to_path_buf()
+}
+
+/// Pro-C 3 (oder das Test-Plugin) hinter Serum 2 auf „Bass“, Sidechain von „Kick“ (vor dem
+/// Fader); mit `zwei` zusätzlich „Snare & Clap“ nach dem Fader. Wartet, bis das Plugin geladen
+/// ist und seinen Neben-Eingang gemeldet hat.
+fn sidechain_szene(hh: &mut Harness<App>, zwei: bool) {
+    use osynth_modell::{Abgriff, PluginFormat, SidechainQuelle};
+    let pro_c = "~/.vst3/yabridge/FabFilter Pro-C 3.vst3";
+    let test = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().join("libosynth_testplugin.so");
+    let (format, pfad, id, name, hersteller) = if osynth_engine::heim_aufloesen(pro_c).exists() {
+        (PluginFormat::Vst3, pro_c.to_string(), String::new(), "Pro-C 3", "FabFilter")
+    } else {
+        (PluginFormat::Clap, test.to_string_lossy().to_string(), "osynth.test.ducker".to_string(), "Ducker", "OSYNTH Test")
+    };
+    let mut comp = String::new();
+    hh.state_mut().einstellen(|p, auswahl, reiter| {
+        let id_von = |n: &str| p.spur_nach_name(n).map(|s| s.id.clone()).unwrap_or_default();
+        let (kick, snare) = (id_von("Kick"), id_von("Snare & Clap"));
+        let bass = p.spuren.iter_mut().find(|s| s.name == "Bass").expect("Bass");
+        let g = bass.kanal.plugin_hinzufuegen(format, &pfad, &id, name);
+        g.hersteller = hersteller.into();
+        g.sidechain.push(SidechainQuelle { kanal: kick, abgriff: Abgriff::VorFader });
+        if zwei {
+            g.sidechain.push(SidechainQuelle { kanal: snare, abgriff: Abgriff::NachFader });
+        }
+        comp = g.id.clone();
+        auswahl.spur = Some(bass.id.clone());
+        auswahl.bus = None;
+        *reiter = osynth::zustand::UntenReiter::Geraete;
+    });
+    let t0 = std::time::Instant::now();
+    while !hh.state().status().neben_eingaenge.iter().any(|(i, v)| *i == comp && !v.is_empty()) {
+        if t0.elapsed() > std::time::Duration::from_secs(90) {
+            eprintln!("{name} hat keinen Neben-Eingang gemeldet");
+            break;
+        }
+        hh.step();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    for _ in 0..6 {
+        hh.step();
+    }
 }

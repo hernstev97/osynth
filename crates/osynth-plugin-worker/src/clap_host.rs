@@ -316,6 +316,9 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
     if let Some(h) = crate::header() {
         h.plugin_latency.store(latency, Ordering::Release);
     }
+    // Neben-Busse (alle Ports außer dem Haupt-Port, in Plugin-Reihenfolge) melden
+    let neben = |v: &[u32], m: Option<usize>| -> Vec<u32> { v.iter().enumerate().filter(|(i, _)| Some(*i) != m).map(|(_, c)| *c).collect() };
+    crate::neben_melden(&neben(&ports.0, main_in), &neben(&ports.1, main_out));
     let tin: usize = ports.0.iter().map(|c| *c as usize).sum();
     let tout: usize = ports.1.iter().map(|c| *c as usize).sum();
     let abgeben = Arc::new(AtomicBool::new(false));
@@ -361,6 +364,16 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
 }
 
 impl ClapMain {
+    /// Kanalzahlen der Neben-Ein- und -Ausgänge (alle Ports außer dem Haupt-Port)
+    fn neben(&self) -> (Vec<u32>, Vec<u32>) {
+        let h = crate::header();
+        let lies = |n: usize, v: &[osynth_ipc::NebenBus]| v[..n].iter().map(|b| b.kanaele).collect::<Vec<_>>();
+        match h {
+            Some(h) => (lies(h.n_neben_ein as usize, &h.neben_ein), lies(h.n_neben_aus as usize, &h.neben_aus)),
+            None => (Vec::new(), Vec::new()),
+        }
+    }
+
     fn gui_supported(&mut self) -> Option<serde_json::Value> {
         let mut inst = self.instance.borrow_mut();
         let h = inst.plugin_handle();
@@ -398,6 +411,7 @@ impl MainSide for ClapMain {
         serde_json::json!({
             "format": "clap", "name": self.name, "id": self.id, "latency_samples": self.latency,
             "audio_ports_in": self.ports.0, "audio_ports_out": self.ports.1,
+            "neben_eingaenge": self.neben().0, "neben_ausgaenge": self.neben().1,
             "params": params, "gui_api": gui,
         })
     }
@@ -795,11 +809,20 @@ impl AudioProc for ClapAudio {
         let mut in_ptr: [*mut f32; 32] = [std::ptr::null_mut(); 32];
         let mut out_ptr: [*mut f32; 32] = [std::ptr::null_mut(); 32];
         let (mut k, mut si) = (0usize, 0usize);
+        let mut neben = 0usize;
         for (p, ch) in self.ports.0.iter().enumerate() {
             let main = Some(p) == self.main_in;
+            let bus = neben;
+            if !main {
+                neben += 1;
+            }
             for c in 0..*ch as usize {
                 if k < 32 {
-                    in_ptr[k] = if main && *ch == 1 {
+                    // Neben-Eingang (Sidechain): Kanal aus dem Vorrat, wenn die Engine ihn gefüllt hat
+                    let sc = if main { None } else { crate::neben_ein_kanal(hh, bus, c) };
+                    in_ptr[k] = if let Some(q) = sc {
+                        q
+                    } else if main && *ch == 1 {
                         let q = &mut self.scratch_in[si];
                         for i in 0..n {
                             q[i] = 0.5 * (h.input[0][i] + h.input[1][i]);
@@ -819,11 +842,19 @@ impl AudioProc for ClapAudio {
             }
         }
         let (mut k2, mut so) = (0usize, 0usize);
+        let mut neben = 0usize;
         for (p, ch) in self.ports.1.iter().enumerate() {
             let main = Some(p) == self.main_out;
+            let bus = neben;
+            if !main {
+                neben += 1;
+            }
             for c in 0..*ch as usize {
                 if k2 < 32 {
-                    out_ptr[k2] = if main && c < 2 {
+                    let aus = if main { None } else { crate::neben_aus_kanal(hh, bus, c) };
+                    out_ptr[k2] = if let Some(q) = aus {
+                        q
+                    } else if main && c < 2 {
                         h.output[c].as_mut_ptr()
                     } else {
                         let q = self.scratch_out[so].as_mut_ptr();

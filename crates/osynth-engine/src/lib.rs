@@ -34,6 +34,12 @@
 //! Sends nach dem Fader (vor dem Pan) → Ausgang (Master oder Bus). Am Ende: Master-Kette,
 //! Master-Fader, Metronom, **Ausgangsschutz**, Ausgangspegel der Konfig mit Einblendung.
 //! Pan-Gesetz: siehe `zeit.rs` (Mono −3 dB in der Mitte, Stereo als Balance).
+//!
+//! **Sidechain** (OSY-1, `Plugin::sidechain`): Ein Plugin mit Neben-Eingang bekommt die Summe
+//! seiner Quellen (Spuren, Busse), je Quelle abgegriffen vor den Effekten, vor dem Fader oder nach
+//! dem Fader. Quellen werden vorher gerechnet (Rechenplan in `graph`), Latenzen ausgeglichen,
+//! Schleifen mit Klartext verworfen. [`sidechain_quellen`] liefert der Oberfläche die wählbaren
+//! Quellen samt Sperrgrund; `Status::neben_eingaenge` meldet, welche Plugins einen Neben-Eingang haben.
 // `!(x > 0.0)` ist hier Absicht: fängt auch NaN ab.
 #![allow(clippy::neg_cmp_op_on_partial_ord, clippy::type_complexity)]
 use osynth_modell::{Inhalt, Projekt, SampleVerweis};
@@ -61,7 +67,7 @@ mod zeit;
 mod tests_intern;
 
 pub use gemeinsam::MidiEin;
-pub use graph::routing_pruefen;
+pub use graph::{SidechainWahl, routing_pruefen, sidechain_quellen};
 pub use pruefstand::{PruefOptionen, Pruefstand};
 pub use vorhoeren::STANDARD_PEGEL_DB as VORHOER_PEGEL_DB;
 
@@ -307,6 +313,9 @@ pub struct Status {
     pub lra: f32,
     /// Datei, die gerade vorgehört wird (lädt oder klingt), OSY-20
     pub vorhoeren: Option<PathBuf>,
+    /// Neben-Eingänge (Sidechain) je geladenem Plugin (`Plugin.id`): Kanalzahl je Bus, wie das
+    /// Plugin sie meldet. Fehlt ein Plugin hier, ist es (noch) nicht geladen.
+    pub neben_eingaenge: Vec<(String, Vec<u32>)>,
 }
 
 /// Seltene Ereignisse aus der Engine.

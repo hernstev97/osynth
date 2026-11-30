@@ -188,6 +188,18 @@ impl Sammler<'_> {
             .unwrap_or_else(|| "einen unbekannten Bus".into())
     }
 
+    /// Name einer Spur oder eines Busses (Sidechain-Quellen); Gelöschtes aus dem alten Stand.
+    fn kanalname(&self, id: &str) -> String {
+        let spur = |p: &Projekt| p.spur(id).map(|s| s.name.clone());
+        let bus = |p: &Projekt| p.bus(id).map(|b| b.name.clone());
+        spur(self.neu_p)
+            .or_else(|| bus(self.neu_p))
+            .or_else(|| spur(self.alt_p))
+            .or_else(|| bus(self.alt_p))
+            .map(|n| format!("‚{n}‘"))
+            .unwrap_or_else(|| "eine unbekannte Quelle".into())
+    }
+
     fn ausgang_text(&self, a: &Ausgang) -> String {
         match a {
             Ausgang::Master => "Master".into(),
@@ -551,6 +563,23 @@ impl Sammler<'_> {
             } else {
                 format!("Plugin ‚{plugin}‘ {auf} wieder eingeschaltet")
             });
+        }
+        // Sidechain-Quellen (OSY-1), zugeordnet über die Quelle
+        for q in &neu.sidechain {
+            let name = self.kanalname(&q.kanal);
+            match alt.sidechain.iter().find(|x| x.kanal == q.kanal) {
+                None => self.neu(format!("Plugin ‚{plugin}‘ {auf}: Sidechain von {name} ({}) hinzugefügt", q.abgriff.text())),
+                Some(v) if v.abgriff != q.abgriff => {
+                    self.geaendert(format!("Plugin ‚{plugin}‘ {auf}: Sidechain von {name} jetzt {}", q.abgriff.text()))
+                }
+                Some(_) => {}
+            }
+        }
+        for q in &alt.sidechain {
+            if !neu.sidechain.iter().any(|x| x.kanal == q.kanal) {
+                let name = self.kanalname(&q.kanal);
+                self.geloescht(format!("Plugin ‚{plugin}‘ {auf}: Sidechain von {name} entfernt"));
+            }
         }
         for p in &neu.parameter {
             match alt.parameter.iter().find(|x| x.id == p.id) {

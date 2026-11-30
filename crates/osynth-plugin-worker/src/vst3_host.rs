@@ -693,7 +693,9 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
                 }
         }
 
-        // Busse: je Richtung den ersten Haupt-Bus (kMain) aktivieren, die übrigen bleiben aus.
+        // Busse: je Richtung den ersten Haupt-Bus (kMain) aktivieren. Neben-Eingänge (kAux,
+        // Sidechain) werden ebenfalls aktiviert, damit die Engine sie füllen kann (OSY-1); ohne
+        // Quelle bekommen sie Stille. Neben-Ausgänge bleiben aus, bis Multi-Out (OSY-34) sie nutzt.
         let bus_infos = |dir| -> Vec<BusInfo> {
             (0..component.getBusCount(MediaTypes_::kAudio as i32, dir))
                 .map(|i| {
@@ -709,7 +711,7 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
         let main_in = main_of(&ins_i);
         let main_out = main_of(&outs_i);
         for i in 0..ins_i.len() {
-            component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32, i as i32, (Some(i) == main_in) as u8);
+            component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32, i as i32, 1);
         }
         for i in 0..outs_i.len() {
             component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kOutput as i32, i as i32, (Some(i) == main_out) as u8);
@@ -726,6 +728,8 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
         }
         let in_buses: Vec<i32> = bus_infos(BusDirections_::kInput as i32).iter().map(|b| b.channelCount).collect();
         let out_buses: Vec<i32> = bus_infos(BusDirections_::kOutput as i32).iter().map(|b| b.channelCount).collect();
+        let neben = |v: &[i32], m: Option<usize>| -> Vec<u32> { v.iter().enumerate().filter(|(i, _)| Some(*i) != m).map(|(_, c)| (*c).max(0) as u32).collect() };
+        crate::neben_melden(&neben(&in_buses, main_in), &neben(&out_buses, main_out));
         let mut setup = ProcessSetup {
             processMode: ProcessModes_::kRealtime as i32,
             symbolicSampleSize: SymbolicSampleSizes_::kSample32 as i32,
@@ -841,6 +845,8 @@ impl MainSide for Vst3Main {
             "format": "vst3", "name": self.name, "vendor": self.vendor,
             "latency_samples": self.latency, "param_count": self.params.len(), "params_first": sample,
             "audio_in_buses": self.in_buses, "audio_out_buses": self.out_buses,
+            "neben_eingaenge": crate::header().map(|h| h.neben_ein[..h.n_neben_ein as usize].iter().map(|b| b.kanaele).collect::<Vec<_>>()).unwrap_or_default(),
+            "neben_ausgaenge": crate::header().map(|h| h.neben_aus[..h.n_neben_aus as usize].iter().map(|b| b.kanaele).collect::<Vec<_>>()).unwrap_or_default(),
         })
     }
     fn params(&mut self) -> Vec<serde_json::Value> {
@@ -1093,11 +1099,20 @@ impl AudioProc for Vst3Audio {
         let mut out_ptrs: [[*mut f32; 8]; 8] = [[std::ptr::null_mut(); 8]; 8];
         let nin = self.in_buses.len().min(8);
         let nout = self.out_buses.len().min(8);
+        let mut neben = 0usize;
         for b in 0..nin {
             let ch = (self.in_buses[b] as usize).min(8);
             let main = Some(b) == self.main_in;
+            let bus = neben;
+            if !main {
+                neben += 1;
+            }
             for c in 0..ch {
-                in_ptrs[b][c] = if main && ch == 1 {
+                // Neben-Eingang (Sidechain): Kanal aus dem Vorrat, wenn die Engine ihn gefüllt hat
+                let sc = if main { None } else { crate::neben_ein_kanal(h, bus, c) };
+                in_ptrs[b][c] = if let Some(q) = sc {
+                    q
+                } else if main && ch == 1 {
                     // Mono-Eingang: Mitte aus L und R
                     let p = &mut self.scratch[si];
                     for i in 0..n {
