@@ -153,3 +153,41 @@ fn dragonfly_clap_zustand_ueberlebt_neustart() {
     let Some(info) = plugin_finden("Dragonfly Room Reverb", PluginFormat::Clap) else { return };
     rundreise(info, &["Size", "Dry Level", "Wet Level"]);
 }
+
+fn rms_export(s: &Sitzung, p: &Projekt, ziel: &std::path::Path) -> f32 {
+    let export = osynth_engine::Export { ziel: ziel.to_path_buf(), bereich: Some((0.0, 4.0)), abtastrate: 48000, bits: 32, ausklang_s: 0.0 };
+    let datei = Engine::exportieren(p, s.sample_quelle().as_ref(), &export, &mut |_| {}).unwrap();
+    let mut r = hound::WavReader::open(&datei).unwrap();
+    let v: Vec<f32> = r.samples::<f32>().map(|x| x.unwrap()).collect();
+    assert!(v.iter().all(|x| x.is_finite()));
+    (v.iter().map(|x| x * x).sum::<f32>() / v.len().max(1) as f32).sqrt()
+}
+
+/// Der WAV-Export rechnet mit dem gesicherten Zustand (vorher: Init-Zustand, wie beim Öffnen).
+/// Serum 2 mit leiserem „Main Vol“ im Zustand muss leiser exportieren als ohne Zustand.
+#[test]
+fn export_rechnet_mit_gesichertem_zustand() {
+    let Some(info) = plugin_finden("Serum 2", PluginFormat::Vst3).filter(|p| p.instrument) else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = Sitzung::neu(&tmp.path().join("Export"), "Export").unwrap();
+    let id = plugin_einsetzen(&mut s, &info);
+    let noten = [57u8, 60, 64].iter().map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 3.5, anschlag: 100, kanal: 0 }).collect();
+    s.projekt.spuren[0].clip_hinzufuegen("Akkord", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten }));
+
+    let e = engine(&s);
+    bis_laeuft(&e, &s.projekt, &id);
+    let param = e.plugin_parameter(&id).iter().find(|q| q.name == "Main Vol").map(|q| q.id).expect("Main Vol");
+    e.befehl(Befehl::PluginParameter { plugin_id: id.clone(), param_id: param, wert: 0.1 });
+    assert!((bis_wert(&e, &s.projekt, &id, param, 0.1) - 0.1).abs() < 1e-3);
+    let z = zustand_holen(&e, &s.projekt, &id);
+    drop(e);
+    s.zustand_ablegen(&id, &z).unwrap();
+
+    let mit = rms_export(&s, &s.projekt, &tmp.path().join("mit.wav"));
+    let mut ohne_zustand = s.projekt.clone();
+    ohne_zustand.spuren[0].kanal.geraete[0].zustand = None;
+    let ohne = rms_export(&s, &ohne_zustand, &tmp.path().join("ohne.wav"));
+    eprintln!("Export RMS: mit gesichertem Zustand (Main Vol 0,1) {mit:.5}, Init-Zustand {ohne:.5}");
+    assert!(ohne > 1e-3, "Serum spielt im Export nicht");
+    assert!(mit < 0.5 * ohne, "Export ignoriert den gesicherten Zustand: RMS {mit:.5} gegen {ohne:.5} ohne Zustand");
+}
