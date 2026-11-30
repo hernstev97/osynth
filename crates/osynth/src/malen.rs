@@ -5,6 +5,9 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
     Ui, pos2, vec2,
 };
+use crate::raster::{Raster, RasterWahl, Stufe, Zeitachse, rasterlinien};
+use crate::tasten::{self, Taste};
+use osynth_modell::Taktart;
 use std::f32::consts::PI;
 
 /// Farbe aufhellen (f > 0) oder abdunkeln (f < 0), wie `shade()` in F.
@@ -635,4 +638,126 @@ pub fn ecken_runden(p: &Painter, rect: Rect, radius: f32, farbe: Color32) {
 pub fn panel_rand(p: &Painter, rect: Rect) {
     ecken_runden(p, rect, theme::PANEL_RADIUS, theme::APP);
     p.rect_stroke(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+}
+
+// ---------------------------------------------------------------------------------
+// Raster (OSY-4, Variante B „FL-nah“): gemeinsame Zeichnung für Arrangement, Pianoroll
+// und Audio-Editor, dazu die Knopfgruppe [Magnet | 1/16 ⌄] beider Werkzeugleisten
+// ---------------------------------------------------------------------------------
+
+/// Welche Fläche das Raster bekommt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RasterFlaeche {
+    /// Spurbereich: F-Taktstreifen, Linien darüber
+    Arrangement,
+    /// Pianoroll und Audio-Editor: jeder zweite Takt abgesetzt
+    Editor,
+}
+
+/// Senkrechte Linie von 1 physischen Pixel Breite, ab der Pixelkante bei x.
+fn vstrich_1px(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
+    let ppp = p.pixels_per_point();
+    let x0 = px(x, ppp);
+    p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + 1.0 / ppp, y1)), 0.0, c);
+}
+
+/// Senkrechtes Raster in `r`: Takt, Schlag und Rasterwert `raster` (siehe
+/// [`rasterlinien`]), dazu die Flächen der Taktstreifen bzw. jedes zweiten Takts.
+pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, raster: Raster, flaeche: RasterFlaeche) {
+    let ppp = pa.pixels_per_point();
+    let takt = t.schlaege_pro_takt();
+    let erster = ((achse.links / takt).floor() as i64).max(0);
+    let letzter = (achse.schlag(r.width()) / takt).ceil() as i64;
+    let bx = |s: f64| r.min.x + achse.x(s);
+    let (takt_f, schlag_f, fein_f) = match flaeche {
+        // F-Taktstreifen (Entscheidung 13)
+        RasterFlaeche::Arrangement => {
+            let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
+            if streifen >= 2.0 {
+                for n in erster..=letzter {
+                    let x = bx(n as f64 * takt);
+                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
+                }
+            }
+            (theme::RASTER_TAKT, theme::RASTER_SCHLAG, theme::RASTER_FEIN)
+        }
+        // jeder zweite Takt leicht abgesetzt (FL)
+        RasterFlaeche::Editor => {
+            if takt * achse.px_pro_schlag >= 12.0 {
+                for n in erster..=letzter {
+                    if n % 2 == 1 {
+                        let a = Rect::from_min_max(pos2(bx(n as f64 * takt), r.min.y), pos2(bx((n + 1) as f64 * takt), r.max.y));
+                        pa.rect_filled(px_rect(a, ppp), 0.0, theme::ROLL_TAKTBAND);
+                    }
+                }
+            }
+            (theme::ROLL_TAKT, theme::ROLL_SCHLAG, theme::ROLL_FEIN)
+        }
+    };
+    for l in rasterlinien(achse, r.width(), t, raster) {
+        let c = match l.stufe {
+            Stufe::Takt => takt_f,
+            Stufe::Schlag => schlag_f,
+            Stufe::Fein => fein_f,
+        };
+        vstrich_1px(pa, bx(l.schlag), r.min.y, r.max.y, c.gamma_multiply(l.deckung));
+    }
+}
+
+/// Hintergrund einer Pianoroll-Zeile (Taste `ton`, Rechteck `zr`) mit Trennlinie unten.
+pub fn roll_zeile(pa: &Painter, zr: Rect, schwarz: bool, ton: i32) {
+    let ppp = pa.pixels_per_point();
+    let flaeche = if schwarz { theme::ROLL_ZEILE_SCHWARZ } else { theme::ROLL_ZEILE_WEISS };
+    pa.rect_filled(px_rect(zr, ppp), 0.0, flaeche);
+    // C liegt unten in seiner Zeile: Oktavlinie unter jedem C
+    let linie = if ton % 12 == 0 { theme::ROLL_OKTAVLINIE } else { theme::ROLL_ZEILENLINIE };
+    hstrich(pa, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
+}
+
+/// Knopfgruppe `[Magnet | 1/16 ⌄]` in den Werkzeugleisten von Arrangement und Pianoroll:
+/// Der Magnet schaltet das Einrasten (an: hinterlegt, aus: gedimmt), das Menü wählt den
+/// Rasterwert. `anker` ist die Mitte der linken Kante, mit `rechts` die der rechten.
+/// Liefert das Rechteck der Gruppe.
+pub fn raster_knopf(ui: &mut Ui, id: &str, anker: Pos2, rechts: bool, wahl: &mut RasterWahl) -> Rect {
+    let p = ui.painter().clone();
+    // Wertfeld so breit wie der längste Wert, damit die Leiste beim Umstellen nicht springt
+    let wert_b = Raster::ALLE
+        .iter()
+        .map(|r| seg_breite(&p, GrpArt::Klein, &Segment { text: Some(r.name().into()), chevron: true, ..Default::default() }))
+        .fold(0.0, f32::max);
+    let segs = [
+        Segment {
+            icon: Some(Icon::Magnet),
+            an: wahl.an,
+            farbe: (!wahl.an).then_some(theme::T_3),
+            min_b: Some(30.0),
+            tipp: Some(format!("Einrasten ({})", tasten::text(Taste::Einrasten))),
+            ..Default::default()
+        },
+        Segment { text: Some(wahl.name().into()), chevron: true, min_b: Some(wert_b), tipp: Some("Rasterwert".into()), ..Default::default() },
+    ];
+    let links = if rechts { pos2(anker.x - grp_breite(&p, GrpArt::Klein, &segs), anker.y) } else { anker };
+    let (rs, rect) = grp(ui, egui::Id::unique(id), links, GrpArt::Klein, &segs);
+    if rs[0].clicked() {
+        wahl.umschalten();
+    }
+    wahl.wert = raster_menue(&rs[1], wahl.wert);
+    rect
+}
+
+/// Menü zur Wahl des Rasterwerts an einer Knopfgruppe. Ohne „Aus“: Das Einrasten schaltet
+/// der Magnet.
+pub fn raster_menue(resp: &Response, aktuell: Raster) -> Raster {
+    let mut neu = aktuell;
+    egui::Popup::menu(resp).frame(menue_rahmen()).gap(4.0).show(|ui| {
+        ui.set_min_width(160.0);
+        for r in Raster::ALLE.into_iter().filter(|&r| r != Raster::Aus) {
+            let haken = if r == aktuell { HAKEN } else { "" };
+            if menue_eintrag(ui, r.name(), haken, true).clicked() {
+                neu = r;
+                ui.close();
+            }
+        }
+    });
+    neu
 }

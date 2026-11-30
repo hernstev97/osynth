@@ -149,8 +149,9 @@ fn mit_noten_raster(noten: &[(u8, f64, f64)], frei: bool) -> Pr {
         assert!(y > g.min.y + 2.0 && y < g.max.y - 2.0, "Ton {t} nicht im Bild");
     }
     if frei {
-        pr.klick_auf("Raster 1/16");
-        pr.klick_auf("Aus");
+        // Einrasten aus (OSY-4: Magnet-Knopf; der letzte ist der der Pianoroll)
+        pr.klick_auf("Einrasten (N)");
+        assert!(!pr.app().pianoroll().raster.an);
     }
     pr.klick_auf("Stift: Noten zeichnen");
     for &(t, a, e) in noten {

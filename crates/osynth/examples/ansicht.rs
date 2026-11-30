@@ -2,6 +2,8 @@
 //!
 //! `cargo run --release -p osynth --example ansicht -- <ordner> <breite> <hoehe> <ppp> <szene>`
 //! Szenen: `plugin-menue` (Geräte-Reiter, Plugin-Suche offen), `mixer`, `geraete`,
+//! `arrangement` (Demo „Nachtfahrt“), `pianoroll-demo` (Demo, Editor mit dem Clip „Bass Drop“),
+//! `magnet` (Knopfgruppe `[Magnet | 1/16 ⌄]`, OSY-4: Einrasten an und aus),
 //! `pianoroll` (Bassfigur mit Anschlag-Spur), `pianoroll-quantisieren` (dazu das
 //! Aufklappfeld „Quantisieren“ offen),
 //! `startmarker`; Paket S (Arbeitsfluss): `ablage-spur`, `ablage-neu`, `ablage-mixer`,
@@ -22,7 +24,17 @@ fn main() {
     std::fs::create_dir_all(&aus).unwrap();
     let projekt = aus.join(format!("projekt-{szene}-{b}x{h}"));
     let _ = std::fs::remove_dir_all(&projekt);
-    let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") });
+    if szene == "magnet" {
+        return magnet(&aus, b, h, ppp);
+    }
+    // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
+    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo");
+    let start = match szene.as_str() {
+        "arrangement" => Start::Demo(None),
+        "pianoroll-demo" => Start::Demo(Some("editor".into())),
+        _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
+    };
+    let app = App::aufbauen(&egui::Context::default(), None, start);
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
@@ -44,11 +56,13 @@ fn main() {
         }
     };
     // eine MIDI-Spur, damit Geräte und Mixer etwas zeigen
-    klick(&mut hh, "Spur hinzufügen");
-    klick(&mut hh, "MIDI-Spur");
-    // Paket S: ein paar Spuren mit Clips, damit Ziehen, Zoom und Bildlauf etwas zeigen
-    if ["ablage-spur", "ablage-neu", "ablage-mixer", "umsortieren", "bildlauf", "spurmenue"].contains(&szene.as_str()) {
-        spuren_mit_clips(&mut hh, &klick);
+    if !demo {
+        klick(&mut hh, "Spur hinzufügen");
+        klick(&mut hh, "MIDI-Spur");
+        // Paket S: ein paar Spuren mit Clips, damit Ziehen, Zoom und Bildlauf etwas zeigen
+        if ["ablage-spur", "ablage-neu", "ablage-mixer", "umsortieren", "bildlauf", "spurmenue"].contains(&szene.as_str()) {
+            spuren_mit_clips(&mut hh, &klick);
+        }
     }
     match szene.as_str() {
         "ablage-spur" => {
@@ -125,6 +139,13 @@ fn main() {
             }
         }
         "geraete" => klick(&mut hh, "Geräte"),
+        "arrangement" | "pianoroll-demo" => {
+            // Maus aus dem Bild, damit keine Hervorhebung stört
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..4 {
+                hh.step();
+            }
+        }
         "pianoroll" | "pianoroll-quantisieren" => {
             pianoroll_szene(&mut hh, &klick);
             if szene == "pianoroll-quantisieren" {
@@ -173,6 +194,35 @@ fn main() {
 
 fn ctrl() -> Modifiers {
     Modifiers { ctrl: true, command: true, ..Modifiers::NONE }
+}
+
+/// Knopfgruppe `[Magnet | 1/16 ⌄]` der Werkzeugleisten (OSY-4), Einrasten an und aus,
+/// gezeichnet mit derselben Funktion wie in Arrangement und Pianoroll.
+fn magnet(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
+    use osynth::malen;
+    use osynth::raster::{Raster, RasterWahl};
+    let mut hh = Harness::builder()
+        .with_size(vec2(b, h))
+        .with_pixels_per_point(ppp)
+        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .wgpu()
+        .build_ui(|ui| {
+            let pa = ui.painter().clone();
+            pa.rect_filled(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(4000.0, 4000.0)), 0.0, theme::HEAD);
+            let zeile = |ui: &mut egui::Ui, y: f32, titel: &str, mut wahl: RasterWahl| {
+                pa.text(egui::pos2(16.0, y), egui::Align2::LEFT_CENTER, titel, theme::schrift(12.0), theme::T_2);
+                malen::raster_knopf(ui, titel, egui::pos2(190.0, y), false, &mut wahl);
+            };
+            zeile(ui, 22.0, "Einrasten an", RasterWahl::default());
+            zeile(ui, 56.0, "Einrasten aus", RasterWahl { an: false, ..Default::default() });
+            zeile(ui, 90.0, "an, Wert 1/8 T", RasterWahl { wert: Raster::AchtelTriole, an: true });
+        });
+    hh.step();
+    hh.step();
+    let img = hh.render().unwrap();
+    let ziel = aus.join(format!("magnet-{b}x{h}@{ppp}.png"));
+    img.save(&ziel).unwrap();
+    println!("{}", ziel.display());
 }
 
 fn maus(hh: &mut Harness<App>, p: egui::Pos2, an: bool) {

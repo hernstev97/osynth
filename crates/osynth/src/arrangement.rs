@@ -7,7 +7,7 @@
 use crate::aktion::{Aktion, Ziehgut};
 use crate::bearbeiten as b;
 use crate::malen::{self, GrpArt, Icon, Segment, schattieren};
-use crate::raster::{Raster, Zeitachse};
+use crate::raster::{RasterWahl, Zeitachse};
 use crate::tasten::Taste;
 use crate::theme;
 use crate::wellenform::Wellenformen;
@@ -86,7 +86,8 @@ pub struct Arrangement {
     pub achse: Zeitachse,
     pub scroll_y: f32,
     pub werkzeug: Werkzeug,
-    pub raster: Raster,
+    /// Rasterwert und Einrasten an/aus (eigenes, getrennt von der Pianoroll)
+    pub raster: RasterWahl,
     ziehen: Option<Ziehen>,
     /// true, sobald der Nutzer selbst zoomt oder scrollt; bis dahin passt sich die
     /// Ansicht der Fensterbreite an (32 Takte wie F)
@@ -134,7 +135,7 @@ impl Default for Arrangement {
             achse: Zeitachse::default(),
             scroll_y: 0.0,
             werkzeug: Werkzeug::Zeiger,
-            raster: Raster::Sechzehntel,
+            raster: RasterWahl::default(),
             ziehen: None,
             angepasst: false,
             angepasst_b: 0.0,
@@ -271,6 +272,7 @@ impl Arrangement {
     /// Arrangement den Fokus hat).
     pub fn taste(&mut self, t: Taste, p: &mut Projekt, auswahl: &mut Auswahl, position: f64) {
         match t {
+            Taste::Einrasten => self.raster.umschalten(),
             Taste::Loeschen => {
                 b::clips_loeschen(p, &auswahl.clips);
                 auswahl.clips.clear();
@@ -488,9 +490,7 @@ impl Arrangement {
             }
         }
         x = gr.max.x + 10.0;
-        let seg = Segment { icon: Some(Icon::Magnet), text: Some(format!("Raster {}", self.raster.name())), chevron: true, ..Default::default() };
-        let (rs, gr) = malen::grp(ui, Id::unique("arr-raster"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        self.raster = raster_menue(&rs[0], self.raster);
+        let gr = malen::raster_knopf(ui, "arr-raster", pos2(x, cy), false, &mut self.raster);
         x = gr.max.x + 10.0;
         // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
         let seg = Segment::text("Mitlaufen").an(self.mitlaufen).tipp("Mitlaufen: Ansicht folgt dem Playhead beim Abspielen");
@@ -896,28 +896,8 @@ impl Arrangement {
                 pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zl.h(i) - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
             }
         }
-        // Raster: Takt-Streifen (20 breit, wie F) und Schlaglinien
-        let streifen = (20.0f64).min(takt * self.achse.px_pro_schlag * 0.35) as f32;
-        let schritt = self.achse.linien_schritt(t, 9.0);
-        let erster = ((sichtbar_a / takt).floor() as i64).max(0);
-        let letzter = (sichtbar_e / takt).ceil() as i64;
-        for n in erster..=letzter {
-            let x = x0 + self.achse.x(n as f64 * takt);
-            if streifen >= 2.0 {
-                pa.rect_filled(malen::px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, Color32::from_rgb(0x2f, 0x2f, 0x32));
-            }
-        }
-        if schritt < takt {
-            let a = (sichtbar_a / schritt).floor() as i64;
-            let e = (sichtbar_e / schritt).ceil() as i64;
-            for k in a..=e {
-                let s = k as f64 * schritt;
-                if (s / takt).fract().abs() < 1e-9 {
-                    continue;
-                }
-                malen::vstrich(&pa, x0 + self.achse.x(s), r.min.y, r.max.y, theme::GRID);
-            }
-        }
+        // Raster: Takt-Streifen (20 breit, wie F) und Linien (OSY-4)
+        malen::raster(&pa, r, &self.achse, t, self.raster.wert, malen::RasterFlaeche::Arrangement);
         // Zeilenlinien
         for i in 0..p.spuren.len() {
             let y = r.min.y + zl.y(i + 1) - self.scroll_y - 1.0;
@@ -1432,7 +1412,6 @@ impl Arrangement {
     }
 }
 
-/// Menü zur Rasterwahl an einer Knopfgruppe.
 /// Wie viele Takte die Ansicht anfangs zeigt (Stevens Entscheidung 30.11.): neue und kurze
 /// Projekte 12 Takte (Logic: etwa 8 bis 16), längere Projekte ganz, auf volle 4 Takte
 /// gerundet (das Demo-Projekt mit 32 Takten also wie F).
@@ -1443,21 +1422,6 @@ pub fn anfangs_takte(inhalt_takte: f64) -> f64 {
 /// Mindestens so viele Takte zeigt ein neues Projekt.
 pub const ANFANGS_TAKTE_MIN: f64 = 12.0;
 
-pub fn raster_menue(resp: &egui::Response, aktuell: Raster) -> Raster {
-    let mut neu = aktuell;
-    egui::Popup::menu(resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
-        ui.set_min_width(160.0);
-        for r in Raster::ALLE {
-            let name = if r == Raster::Aus { "Aus".to_string() } else { r.name().to_string() };
-            let haken = if r == aktuell { malen::HAKEN } else { "" };
-            if malen::menue_eintrag(ui, &name, haken, true).clicked() {
-                neu = r;
-                ui.close();
-            }
-        }
-    });
-    neu
-}
 
 /// Einen Clip zeichnen: Kopf mit Name, Körper mit Wellenform bzw. Noten, Auswahlrahmen.
 #[allow(clippy::too_many_arguments)]

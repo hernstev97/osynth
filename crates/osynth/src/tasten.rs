@@ -26,6 +26,8 @@ pub enum Taste {
     /// Strg+X: Auswahl kopieren und löschen (OSY-7)
     Ausschneiden,
     Quantisieren,
+    /// Einrasten an/aus im Editor mit Fokus (Magnet-Knopf, OSY-4)
+    Einrasten,
     AudioImportieren,
     Oeffnen,
     Neu,
@@ -92,6 +94,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::ArrowDown, true, false, Taste::ZoomSenkrechtRein),
     k(Key::ArrowUp, true, false, Taste::ZoomSenkrechtRaus),
     k(Key::Q, false, false, Taste::Quantisieren),
+    k(Key::N, false, false, Taste::Einrasten),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),
     k(Key::ArrowRight, true, false, Taste::ZoomRein),

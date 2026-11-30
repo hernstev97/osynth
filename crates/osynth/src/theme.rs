@@ -41,6 +41,37 @@ pub const KNOB_VALUE: Color32 = rgb(0xcfcfd3);
 pub const FADER_CAP: Color32 = rgb(0x515156);
 pub const MAKRO_TEXT: Color32 = rgb(0x18181a);
 
+// Raster (OSY-4, Stevens Entscheidung 30.11.: Variante B „FL-nah“). Linien sind weiß mit
+// Deckkraft, damit sie auf jeder Unterlage gleich wirken (Fläche, F-Taktstreifen, gewählte
+// Spur, Schwarztasten-Zeile). Alle Linien sind 1 physisches Pixel breit.
+const fn weiss(a: u8) -> Color32 {
+    Color32::from_rgba_premultiplied(a, a, a, a)
+}
+/// Taktstreifen im Arrangement wie in F (Entscheidung 13).
+pub const TAKTSTREIFEN: Color32 = rgb(0x2f2f32);
+/// Arrangement: Taktlinie
+pub const RASTER_TAKT: Color32 = weiss(46);
+/// Arrangement: Schlaglinie (Einheit des Nenners)
+pub const RASTER_SCHLAG: Color32 = weiss(22);
+/// Arrangement: Linie des Rasterwerts (1/16, 1/8 T …)
+pub const RASTER_FEIN: Color32 = weiss(10);
+/// Pianoroll und Audio-Editor: Taktlinie
+pub const ROLL_TAKT: Color32 = weiss(56);
+/// Pianoroll und Audio-Editor: Schlaglinie
+pub const ROLL_SCHLAG: Color32 = weiss(26);
+/// Pianoroll und Audio-Editor: Linie des Rasterwerts
+pub const ROLL_FEIN: Color32 = weiss(13);
+/// Pianoroll und Audio-Editor: jeder zweite Takt leicht abgesetzt (FL)
+pub const ROLL_TAKTBAND: Color32 = weiss(8);
+/// Pianoroll: Zeile einer weißen Taste
+pub const ROLL_ZEILE_WEISS: Color32 = rgb(0x252528);
+/// Pianoroll: Zeile einer schwarzen Taste, dunkler (FL)
+pub const ROLL_ZEILE_SCHWARZ: Color32 = rgb(0x19191b);
+/// Pianoroll: Trennlinie zwischen zwei Zeilen
+pub const ROLL_ZEILENLINIE: Color32 = weiss(5);
+/// Pianoroll: Linie unter jedem C
+pub const ROLL_OKTAVLINIE: Color32 = weiss(26);
+
 /// Spurfarben (Index = `osynth_modell::Farbe`)
 pub const SPURFARBEN: [Color32; 11] = [
     rgb(0xd4574d), rgb(0xdc8a3a), rgb(0xd6b43e), rgb(0x4a87d3), rgb(0x8a6fc8), rgb(0xc66597),
