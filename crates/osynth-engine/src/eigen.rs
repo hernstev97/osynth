@@ -147,12 +147,11 @@ pub(crate) fn parameter_anwenden(instanz: &mut Instanz, ereignisse: &[Ev]) {
 }
 
 /// Audio-Thread: ein eigenes Gerät an seiner Stufe der Kette rechnen, an Ort und Stelle in
-/// `buf`. `sidechain`: Summe der gewählten Quellen (schon zeitgleich zum Eingang), `None` =
-/// keine Quelle gewählt. Reserviert nichts.
+/// `buf`. `ereignisse`: Parameter-Ereignisse dieses Blocks. `sidechain`: Summe der gewählten
+/// Quellen (schon zeitgleich zum Eingang), `None` = keine Quelle gewählt. Reserviert nichts.
 #[inline]
-pub(crate) fn stufe_rechnen(instanz: &mut Instanz, parameter: &mut Vec<Ev>, buf: &mut [Box<[f32]>; 2], sidechain: Option<&RtSidechain>, n: usize) {
-    parameter_anwenden(instanz, parameter);
-    parameter.clear();
+pub(crate) fn stufe_rechnen(instanz: &mut Instanz, ereignisse: &[Ev], buf: &mut [Box<[f32]>; 2], sidechain: Option<&RtSidechain>, n: usize) {
+    parameter_anwenden(instanz, ereignisse);
     let [l, r] = buf;
     instanz.prozess(&mut l[..n], &mut r[..n], sidechain.map(|sc| [&sc.buf[0][..n], &sc.buf[1][..n]]));
 }

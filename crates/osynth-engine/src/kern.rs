@@ -779,7 +779,14 @@ impl Kern {
                 // eigenes Gerät (OSY-29): rechnet synchron an Ort und Stelle, auch nach der Frist;
                 // geprüft wird unten wie bei fremden Plugins
                 if let GeraetArt::Eigen(instanz) = &mut d.art {
-                    crate::eigen::stufe_rechnen(instanz, &mut d.parameter, &mut k.buf, d.sc.as_ref(), n);
+                    // Parameter-Ereignisse dieses Blocks sammeln wie bei fremden Plugins (die
+                    // Automation, OSY-21, hängt ihre hier an `ev` an)
+                    ev.clear();
+                    for e in &d.parameter {
+                        let _ = schieben(ev, *e);
+                    }
+                    d.parameter.clear();
+                    crate::eigen::stufe_rechnen(instanz, ev, &mut k.buf, d.sc.as_ref(), n);
                     if let Some(z) = &d.rechenzeit {
                         z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
                     }
