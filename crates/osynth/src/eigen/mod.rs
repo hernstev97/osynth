@@ -106,6 +106,19 @@ pub fn plugin_infos() -> Vec<PluginInfo> {
         .collect()
 }
 
+/// Zeile eines eigenen Geräts im Plugin-Suchmenü: sieht aus wie die Einträge der Plugins
+/// darunter (Name links, Fläche beim Überfahren), nur ohne Format rechts.
+pub fn menue_zeile(ui: &mut Ui, name: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, theme::CTL_RADIUS, theme::CTL_HI);
+    }
+    let x = rect.left() + ui.spacing().button_padding.x;
+    ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(13.0), theme::T);
+    resp
+}
+
 /// Ein gerade angelegtes Gerät vervollständigen: Hat es das Format `Eigen`, aber noch keine
 /// Einstellungen, bekommt es die Werkseinstellungen seiner Art.
 pub fn einrichten(p: &mut Plugin) {
@@ -359,7 +372,12 @@ fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, tite
     });
     // Tastatur: Das Fenster, in das zuletzt geklickt wurde, bekommt Entf und Esc
     if let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
-        f.aktiv = rect.contains(p) && ctx.layer_id_at(p) == Some(antwort.response.layer_id);
+        let ebene = ctx.layer_id_at(p);
+        // Klick in ein Menü (liegt über allem) ändert nichts: Es gehört zu dem Fenster, das es öffnete
+        let menue = ebene.is_some_and(|l| l.order >= egui::Order::Foreground);
+        if !menue {
+            f.aktiv = rect.contains(p) && ebene == Some(antwort.response.layer_id);
+        }
     }
     if f.aktiv && !ctx.text_edit_focused() && !bedien::eingabe_laeuft(ctx) {
         let (esc, _) = ctx.input_mut(|i| {
@@ -438,7 +456,7 @@ pub struct Inhalt<'a> {
 /// Fensterkopf und Gerät in `ui` (füllt die ganze Fläche). Liefert `true`, wenn der
 /// Schließen-Knopf geklickt wurde. Öffentlich, damit Bilder den Inhalt ohne App zeigen können.
 pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
-    let gesamt = ui.available_rect_before_wrap();
+    let gesamt = ui.max_rect();
     ui.allocate_rect(gesamt, Sense::hover());
     ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
     let kopf = Rect::from_min_size(gesamt.min, vec2(gesamt.width(), KOPF_H));

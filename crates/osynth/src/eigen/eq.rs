@@ -1053,7 +1053,7 @@ mod tests {
     fn runden() {
         assert_eq!(gueltig(1234.5, 3), 1230.0);
         assert_eq!(gueltig(87.66, 3), 87.7);
-        assert_eq!(gueltig(0.7071, 3), 0.707);
+        assert_eq!(gueltig(0.7074, 3), 0.707);
         assert_eq!(gueltig(15_555.0, 4), 15_560.0);
         assert_eq!(zehntel(-3.26), -3.3);
     }

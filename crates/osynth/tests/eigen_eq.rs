@@ -32,7 +32,7 @@ fn app(ordner: &Path) -> Probe {
     let mut h = Harness::builder()
         .with_size(vec2(1920.0, 1080.0))
         .with_step_dt(1.0 / 60.0)
-        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .with_context_setup(theme::einrichten)
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
     // keine Suche auf der Platte: Die eigenen Geräte müssen ohne sie da sein
     osynth::geraete::plugin_liste_setzen(&h.ctx, Vec::new());
@@ -93,6 +93,19 @@ impl Probe {
             self.h.step();
         }
         self.schritte(4);
+    }
+
+    fn text(&mut self, t: &str) {
+        self.h.event(Event::Text(t.to_string()));
+        self.schritte(2);
+    }
+
+    /// Taste, die ein Textfeld bekommt (ohne die Pause danach).
+    fn taste_roh(&mut self, key: Key) {
+        for an in [true, false] {
+            self.h.event(Event::Key { key, physical_key: None, pressed: an, repeat: false, modifiers: Modifiers::NONE });
+            self.h.step();
+        }
     }
 
     fn rect(&mut self, name: &str) -> Rect {
@@ -204,6 +217,24 @@ fn kanal_eq_im_fenster_bedienen() {
     // Strg+Umschalt+Z stellt das Ziehen wieder her
     p.taste(Key::Z, STRG_UMSCHALT);
     assert!((p.eq().baender[0].frequenz - 2000.0).abs() <= 20.0, "Wiederholen stellt das Ziehen nicht wieder her");
+
+    // Doppelklick auf den Punkt: Wert eintippen (Frequenz, mit Tab weiter zum Gain)
+    let punkt = p.rect("Band 1").center();
+    p.doppelklick(punkt);
+    p.text("250");
+    p.taste_roh(Key::Tab);
+    p.text("−4,5");
+    p.taste_roh(Key::Enter);
+    p.schritte(4);
+    let b = p.eq().baender[0].clone();
+    assert_eq!((b.frequenz, b.gain_db), (250.0, -4.5), "Werteingabe nach Doppelklick auf den Punkt");
+    // Doppelklick auf das Zahlenfeld im Bedienfeld: Q eintippen
+    let feld = p.rect("Band 1 Q: 1,00").center();
+    p.doppelklick(feld);
+    p.text("2,5");
+    p.taste_roh(Key::Enter);
+    p.schritte(4);
+    assert_eq!(p.eq().baender[0].q, 2.5);
 
     // 5. Hochpass ganz links, per Doppelklick; sein Punkt liegt auf der 0-dB-Linie
     p.doppelklick(pos2(a.x_von(15.0), a.y_von(-6.0)));

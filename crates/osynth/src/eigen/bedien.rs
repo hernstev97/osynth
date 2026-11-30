@@ -95,13 +95,22 @@ pub fn zahlenfeld(ui: &mut Ui, rect: Rect, id: Id, name: &str, text: &str, wert:
     let mut z: Eingabe = ui.ctx().data(|d| d.get_temp(eingabe_id())).unwrap_or_default();
     if z.feld == Some(id) {
         let feld = Rect::from_min_max(pos2(rect.left() - 4.0, rect.top() - 1.0), pos2(rect.right(), rect.bottom() + 1.0));
-        let te = egui::TextEdit::singleline(&mut z.text).font(theme::schrift(12.0)).margin(vec2(4.0, 1.0)).background_color(theme::WELL).text_color(theme::T_HI);
+        let te_id = id.with("eingabe");
+        let te = egui::TextEdit::singleline(&mut z.text).id(te_id).font(theme::schrift(12.0)).margin(vec2(4.0, 1.0)).background_color(theme::WELL).text_color(theme::T_HI);
         let resp = ui.put(feld, te);
         if z.neu {
+            // alles markiert: Tippen ersetzt den alten Wert
             resp.request_focus();
+            let mut st = egui::TextEdit::load_state(ui.ctx(), te_id).unwrap_or_default();
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::select_all_str(&z.text)));
+            egui::TextEdit::store_state(ui.ctx(), te_id, st);
             z.neu = false;
         }
-        let (esc, enter, tab) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Tab)));
+        // Tasten verbrauchen: Tab soll nur ein Feld weitergehen, Esc nicht auch das Fenster schließen
+        let (esc, enter, tab) = ui.input_mut(|i| {
+            let k = |i: &mut egui::InputState, key| i.consume_key(egui::Modifiers::NONE, key);
+            (k(i, egui::Key::Escape), k(i, egui::Key::Enter), k(i, egui::Key::Tab))
+        });
         if esc {
             z.feld = None;
         } else if enter || tab || resp.lost_focus() {

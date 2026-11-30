@@ -199,8 +199,7 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
                     ui.add_space(2.0);
                     ui.label(egui::RichText::new(osynth_modell::EIGEN_HERSTELLER).font(theme::schrift_semibold(12.0)).color(theme::T_HI));
                     for p in &eigene {
-                        let b = egui::Button::new(egui::RichText::new(&p.name).color(theme::T)).frame_when_inactive(false);
-                        if ui.add_sized([ui.available_width(), 22.0], b).clicked() {
+                        if crate::eigen::menue_zeile(ui, &p.name).clicked() {
                             wahl = Some(p.clone());
                         }
                     }

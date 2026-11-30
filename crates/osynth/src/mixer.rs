@@ -725,6 +725,7 @@ fn kanalzug(
 }
 
 /// Ein Insert-Slot. Bei mehr Geräten als Plätzen zeigt der letzte „+N weitere“.
+#[allow(clippy::too_many_arguments)]
 fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal: &mut Kanal, u: &Umfeld, art: ZugArt) {
     let anzahl = kanal.geraete.len();
     let ueberlauf = anzahl > plaetze && i + 1 == plaetze;

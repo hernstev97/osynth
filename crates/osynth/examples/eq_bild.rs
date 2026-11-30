@@ -244,7 +244,7 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
         .with_step_dt(1.0 / 60.0)
-        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .with_context_setup(theme::einrichten)
         .wgpu()
         .build_ui_state(
             |ui, z: &mut Allein| {
@@ -315,7 +315,7 @@ fn main() {
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
         .with_step_dt(1.0 / 60.0)
-        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .with_context_setup(theme::einrichten)
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
     for _ in 0..5 {
