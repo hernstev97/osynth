@@ -172,6 +172,11 @@ pub struct GeraetePort {
     pub kanal: String,
 }
 
+/// Geräte-Port lesbar aufbereiten (Gerät und Kanal), auch für Namen, die gerade nicht da sind.
+pub fn port_lesbar(name: &str) -> GeraetePort {
+    treiber::port_lesbar(name)
+}
+
 /// Was der Audio-Server anbietet und wie OSYNTH gerade verbunden ist ([`Engine::geraete`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geraete {

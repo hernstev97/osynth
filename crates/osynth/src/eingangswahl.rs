@@ -1,0 +1,283 @@
+//! Eingang je Spur wählen (OSY-17, Paket E): Auswahlfeld „Eingang“ im Kanalzug des Reiters
+//! „Geräte“ (wie Logic im Kanalzug/Inspector).
+//!
+//! * Audiospur: alle Aufnahme-Eingänge des Audio-Servers, nach Gerät gruppiert, als
+//!   Stereopaare und einzeln. Die Zählung („Eingang 1–2“) ist die von OSYNTH: zuerst das
+//!   Eingangsgerät (Einstellungen, sonst das Gerät, das wie der Ausgang heißt), dann die übrigen.
+//! * MIDI-Spur: alle MIDI-Eingänge (Standard) oder ein Port, dazu wahlweise ein Kanal 1–16.
+//! * Ohne Audio-Server zeigt das Feld „Kein Audio“ statt leerer Listen.
+//!
+//! Die Geräteliste fragt den Audio-Server höchstens einmal je Sekunde ([`geraete`]).
+use crate::malen;
+use crate::theme;
+use eframe::egui::{self, Id, Ui};
+use osynth_engine::{Engine, Geraete, GeraetePort};
+use osynth_modell::{Eingang, SpurArt};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// So alt darf die Geräteliste werden, bevor sie neu geholt wird.
+const FRISCH: Duration = Duration::from_secs(1);
+
+fn speicher_id() -> Id {
+    Id::unique("osynth-e-geraete")
+}
+
+/// Geräte des Audio-Servers, je Sekunde einmal geholt und im egui-Speicher gehalten.
+pub fn geraete(ctx: &egui::Context, engine: &Engine) -> Arc<Geraete> {
+    let alt: Option<(Option<Instant>, Arc<Geraete>)> = ctx.data(|d| d.get_temp(speicher_id()));
+    if let Some((t, g)) = &alt
+        && t.is_none_or(|t| t.elapsed() < FRISCH)
+    {
+        return g.clone();
+    }
+    let g = Arc::new(engine.geraete());
+    ctx.data_mut(|d| d.insert_temp(speicher_id(), (Some(Instant::now()), g.clone())));
+    g
+}
+
+/// Geräteliste fest vorgeben statt den Audio-Server zu fragen (Bedientests und Bilder ohne
+/// Audio-Gerät).
+pub fn vorgeben(ctx: &egui::Context, g: Geraete) {
+    ctx.data_mut(|d| d.insert_temp(speicher_id(), (None::<Instant>, Arc::new(g))));
+}
+
+/// Geräteliste wie auf Stevens Rechner (30.11.): Komplete Audio 6 MK2, Onboard-Audio, MIDI.
+/// Für Bedientests und Bilder ohne Audio-Gerät.
+pub fn beispiel_geraete() -> Geraete {
+    let p = osynth_engine::port_lesbar;
+    let ka = "Komplete Audio 6 MK2 Analog Stereo Input 1/2";
+    let kw = "Komplete Audio 6 MK2 Analog Stereo 1/2";
+    Geraete {
+        verbunden: true,
+        audio_ein: ["capture_FL", "capture_FR", "capture_AUX0", "capture_AUX1", "capture_AUX2", "capture_AUX3"]
+            .iter()
+            .map(|k| p(&format!("{ka}:{k}")))
+            .chain(["Internes Audio Pro:capture_AUX0", "Internes Audio Pro:capture_AUX1"].iter().map(|n| p(n)))
+            .collect(),
+        audio_aus: ["playback_FL", "playback_FR", "playback_AUX0", "playback_AUX1", "playback_AUX2", "playback_AUX3"]
+            .iter()
+            .map(|k| p(&format!("{kw}:{k}")))
+            .chain(["Internes Audio Pro:playback_AUX0", "Internes Audio Pro:playback_AUX1"].iter().map(|n| p(n)))
+            .collect(),
+        ausgang: Some([format!("{kw}:playback_FL"), format!("{kw}:playback_FR")]),
+        midi_ein: vec![
+            (p("Midi-Bridge:Komplete Audio 6 MK2: MIDI 1 (capture)"), true),
+            (p("Midi-Bridge:Midi Through: Port-0 (capture)"), true),
+            (p("Midi-Bridge:Virtual Raw MIDI 0-0:VirMIDI 0-0 (capture)"), false),
+            (p("BLE MIDI 1:out"), true),
+        ],
+        abtastrate: 48000,
+        puffer: 1024,
+    }
+}
+
+/// Gerätename ohne die Zusätze von PipeWire („Komplete Audio 6 MK2 Analog Stereo Input 1/2“
+/// → „Komplete Audio 6 MK2“).
+pub fn geraet_kurz(name: &str) -> &str {
+    let mut ende = name.len();
+    for zusatz in [" Analog Stereo", " Digital Stereo", " Analog Surround", " Mono", " Multichannel"] {
+        if let Some(i) = name.find(zusatz) {
+            ende = ende.min(i);
+        }
+    }
+    name[..ende].trim()
+}
+
+/// MIDI-Port lesbar: „Komplete Audio 6 MK2 · MIDI 1“.
+pub fn midi_name(port: &str) -> String {
+    let p = osynth_engine::port_lesbar(port);
+    if p.kanal.is_empty() { p.geraet } else { format!("{} · {}", p.geraet, p.kanal) }
+}
+
+/// Erster Kanal und Anzahl, die die Engine für diesen Eingang nimmt (Standard = 1–2).
+fn audio_kanaele(e: &Eingang) -> (usize, usize) {
+    match e {
+        Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
+        _ => (0, 2),
+    }
+}
+
+fn audio_name(erster: usize, anzahl: usize) -> String {
+    if anzahl == 2 { format!("Eingang {}–{}", erster + 1, erster + 2) } else { format!("Eingang {}", erster + 1) }
+}
+
+/// Text im Feld. Ohne Audio-Server: „Kein Audio“.
+pub fn text(art: SpurArt, e: &Eingang, g: &Geraete) -> String {
+    if !g.verbunden {
+        return "Kein Audio".into();
+    }
+    match art {
+        SpurArt::Audio => {
+            let (erster, anzahl) = audio_kanaele(e);
+            let name = audio_name(erster, anzahl);
+            if erster + anzahl > g.audio_ein.len() { format!("{name} (fehlt)") } else { name }
+        }
+        SpurArt::Midi => {
+            let (port, kanal) = match e {
+                Eingang::Midi { port, kanal } => (port.as_str(), *kanal),
+                _ => ("", None),
+            };
+            let quelle = if port.is_empty() {
+                "Alle MIDI".to_string()
+            } else {
+                let da = g.midi_ein.iter().any(|(p, an)| p.name == port && *an);
+                let n = midi_name(port);
+                if da { n } else { format!("{n} (fehlt)") }
+            };
+            match kanal {
+                Some(k) => format!("{quelle} · K{k}"),
+                None => quelle,
+            }
+        }
+    }
+}
+
+/// Inhalt des Menüs. Gibt den neuen Eingang zurück, wenn einer gewählt wurde.
+pub fn menue(ui: &mut Ui, art: SpurArt, e: &Eingang, g: &Geraete) -> Option<Eingang> {
+    // feste Breite: Einträge nehmen sonst die ganze verfügbare Breite
+    ui.set_width(300.0);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    if !g.verbunden {
+        malen::menue_titel(ui, "Kein Audio");
+        ui.add(egui::Label::new(egui::RichText::new("OSYNTH ist nicht mit dem Audio-Server (PipeWire) verbunden. Die Eingänge erscheinen hier, sobald die Verbindung steht.").font(theme::schrift(12.0)).color(theme::T_2)).wrap());
+        return None;
+    }
+    match art {
+        SpurArt::Audio => audio_menue(ui, e, g),
+        SpurArt::Midi => midi_menue(ui, e, g),
+    }
+}
+
+fn audio_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
+    let mut neu = None;
+    let (jetzt_erster, jetzt_anzahl) = audio_kanaele(e);
+    if g.audio_ein.is_empty() {
+        malen::menue_titel(ui, "Keine Aufnahme-Eingänge");
+        return None;
+    }
+    // nach Gerät gruppieren (die Liste ist schon nach Gerät geordnet)
+    let mut gruppen: Vec<(&str, std::ops::Range<usize>)> = Vec::new();
+    for (i, p) in g.audio_ein.iter().enumerate() {
+        match gruppen.last_mut() {
+            Some((geraet, r)) if *geraet == p.geraet => r.end = i + 1,
+            _ => gruppen.push((p.geraet.as_str(), i..i + 1)),
+        }
+    }
+    let kanal = |p: &GeraetePort| p.kanal.clone();
+    for (geraet, r) in gruppen {
+        malen::menue_titel(ui, geraet_kurz(geraet));
+        // Stereopaare innerhalb des Geräts (1–2, 3–4 …), dann einzeln
+        let mut i = r.start;
+        while i + 1 < r.end {
+            let haken = if jetzt_anzahl == 2 && jetzt_erster == i { malen::HAKEN } else { "" };
+            let rechts = if haken.is_empty() { format!("{} · {}", kanal(&g.audio_ein[i]), kanal(&g.audio_ein[i + 1])) } else { haken.to_string() };
+            if malen::menue_eintrag(ui, &audio_name(i, 2), &rechts, true).clicked() {
+                neu = Some(Eingang::Audio { erster: i as u16, stereo: true });
+                ui.close();
+            }
+            i += 2;
+        }
+        for i in r.clone() {
+            let haken = if jetzt_anzahl == 1 && jetzt_erster == i { malen::HAKEN.to_string() } else { kanal(&g.audio_ein[i]) };
+            if malen::menue_eintrag(ui, &audio_name(i, 1), &haken, true).clicked() {
+                neu = Some(Eingang::Audio { erster: i as u16, stereo: false });
+                ui.close();
+            }
+        }
+    }
+    neu
+}
+
+fn midi_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
+    let mut neu = None;
+    let (port, kanal) = match e {
+        Eingang::Midi { port, kanal } => (port.clone(), *kanal),
+        _ => (String::new(), None),
+    };
+    let mit = |port: String, kanal: Option<u8>| if port.is_empty() && kanal.is_none() { Eingang::Standard } else { Eingang::Midi { port, kanal } };
+    malen::menue_titel(ui, "Port");
+    if malen::menue_eintrag(ui, "Alle MIDI-Eingänge", if port.is_empty() { malen::HAKEN } else { "" }, true).clicked() {
+        neu = Some(mit(String::new(), kanal));
+        ui.close();
+    }
+    for (p, an) in &g.midi_ein {
+        let name = if p.kanal.is_empty() { p.geraet.clone() } else { format!("{} · {}", p.geraet, p.kanal) };
+        let rechts = if port == p.name { malen::HAKEN } else if *an { "" } else { "aus" };
+        let r = malen::menue_eintrag(ui, &name, rechts, *an);
+        let r = if *an { r } else { r.on_hover_text("In den Einstellungen ausgeschaltet") };
+        if r.clicked() {
+            neu = Some(mit(p.name.clone(), kanal));
+            ui.close();
+        }
+    }
+    if !port.is_empty() && !g.midi_ein.iter().any(|(p, _)| p.name == port) {
+        malen::menue_eintrag(ui, &format!("{} (fehlt)", midi_name(&port)), malen::HAKEN, false);
+    }
+    malen::menue_trenner(ui);
+    malen::menue_titel(ui, "Kanal");
+    // Alle, 1–16 als kleines Raster
+    // zwei Reihen zu je 9 gleichen Feldern: „Alle“ (doppelt breit) 1–7, dann 8–16
+    let (b, luecke) = (31.0, 2.0);
+    let mut wahl: Option<Option<u8>> = None;
+    let reihen: [Vec<Option<u8>>; 2] = [std::iter::once(None).chain((1..=7).map(Some)).collect(), (8..=16).map(Some).collect()];
+    for (ri, reihe) in reihen.iter().enumerate() {
+        if ri > 0 {
+            ui.add_space(luecke);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = luecke;
+            for w in reihe {
+                let t = w.map(|k| k.to_string()).unwrap_or_else(|| "Alle".into());
+                let breite = if w.is_none() { 2.0 * b + luecke } else { b };
+                if kanal_knopf(ui, &t, kanal == *w, egui::vec2(breite, 24.0)).clicked() {
+                    wahl = Some(*w);
+                }
+            }
+        });
+    }
+    if let Some(k) = wahl {
+        neu = Some(mit(port, k));
+    }
+    neu
+}
+
+fn kanal_knopf(ui: &mut Ui, text: &str, an: bool, groesse: egui::Vec2) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(groesse, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, text));
+    let bg = if an { theme::AMBER } else if resp.hovered() { theme::CTL_HI } else { theme::CTL };
+    ui.painter().rect_filled(r, egui::CornerRadius::same(3), bg);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift(12.0), if an { theme::AMBER_TEXT } else { theme::T });
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn port(name: &str) -> GeraetePort {
+        osynth_engine::port_lesbar(name)
+    }
+
+    #[test]
+    fn texte() {
+        let leer = Geraete::default();
+        assert_eq!(text(SpurArt::Audio, &Eingang::Standard, &leer), "Kein Audio");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Standard, &leer), "Kein Audio");
+        let g = Geraete {
+            verbunden: true,
+            audio_ein: vec![port("Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FL"), port("Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FR"), port("Internes Audio Pro:capture_AUX0")],
+            midi_ein: vec![(port("Midi-Bridge:Komplete Audio 6 MK2: MIDI 1 (capture)"), true), (port("BLE MIDI 1:out"), false)],
+            ..Default::default()
+        };
+        assert_eq!(text(SpurArt::Audio, &Eingang::Standard, &g), "Eingang 1–2");
+        assert_eq!(text(SpurArt::Audio, &Eingang::Audio { erster: 2, stereo: false }, &g), "Eingang 3");
+        assert_eq!(text(SpurArt::Audio, &Eingang::Audio { erster: 2, stereo: true }, &g), "Eingang 3–4 (fehlt)");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Standard, &g), "Alle MIDI");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: String::new(), kanal: Some(10) }, &g), "Alle MIDI · K10");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "Midi-Bridge:Komplete Audio 6 MK2: MIDI 1 (capture)".into(), kanal: Some(2) }, &g), "Komplete Audio 6 MK2 · MIDI 1 · K2");
+        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None }, &g), "BLE MIDI 1 (fehlt)");
+        assert_eq!(geraet_kurz("Komplete Audio 6 MK2 Analog Stereo Input 1/2"), "Komplete Audio 6 MK2");
+        assert_eq!(geraet_kurz("Internes Audio Pro"), "Internes Audio Pro");
+    }
+}

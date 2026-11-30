@@ -1,7 +1,8 @@
 //! Bilder einzelner Ansichten ohne Fenster (egui_kittest/wgpu), für Prüfung und Doku.
 //!
 //! `cargo run --release -p osynth --example ansicht -- <ordner> <breite> <hoehe> <ppp> <szene>`
-//! Szenen: `plugin-menue` (Geräte-Reiter, Plugin-Suche offen), `mixer`, `geraete`.
+//! Szenen: `plugin-menue` (Geräte-Reiter, Plugin-Suche offen), `mixer`, `geraete`,
+//! `eingang-audio`, `eingang-midi`, `eingang-kein-audio` (OSY-17).
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -53,6 +54,33 @@ fn main() {
             }
         }
         "geraete" => klick(&mut hh, "Geräte"),
+        // OSY-17: Eingang wählen, Geräteliste wie auf Stevens Rechner (ohne Audio-Gerät)
+        "eingang-midi" | "eingang-audio" | "eingang-kein-audio" => {
+            if szene != "eingang-kein-audio" {
+                osynth::eingangswahl::vorgeben(&hh.ctx, osynth::eingangswahl::beispiel_geraete());
+            }
+            if szene == "eingang-audio" {
+                klick(&mut hh, "Spur hinzufügen");
+                klick(&mut hh, "Audiospur");
+            }
+            klick(&mut hh, "Geräte");
+            hh.step();
+            let p = hh.query_all_by_label_contains("Eingang: ").last().map(|n| n.rect().center()).expect("Eingangsfeld");
+            hh.event(Event::PointerMoved(p));
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..4 {
+                hh.step();
+            }
+            if szene == "eingang-midi" {
+                // Maus über einen Eintrag, wie beim Wählen
+                hh.step();
+                let p = hh.query_all_by_label_contains("Komplete Audio 6 MK2 · MIDI 1").last().map(|n| n.rect().center()).unwrap();
+                hh.event(Event::PointerMoved(p));
+                hh.step();
+            }
+        }
         "startmarker" => {
             // Marker bei Takt 3 setzen, abspielen, nach gut 1 s fotografieren
             hh.step();
