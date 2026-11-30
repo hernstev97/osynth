@@ -125,6 +125,9 @@ pub struct Arrangement {
     /// Zuletzt wurde in den Kopf dieser Spur geklickt (OSY-53): Dann löscht Entf die Spur,
     /// solange keine Clips gewählt sind. Jeder neue Mausdruck setzt es zurück.
     pub kopf_geklickt: Option<String>,
+    /// Der Stift zeichnet auf MIDI-Spuren Muster statt MIDI-Clips (OSY-26): Die App setzt es,
+    /// solange die Leiste „Steps“ offen ist. Auf Spuren mit Drum-Kit zeichnet er immer Muster.
+    pub stift_muster: bool,
 }
 
 /// Sichtbarer Ausschnitt des Arrangements (für Z: zurück zur vorigen Ansicht).
@@ -173,6 +176,7 @@ impl Default for Arrangement {
             mitlaufen: true,
             zoom_vorher: None,
             kopf_geklickt: None,
+            stift_muster: false,
         }
     }
 }
@@ -888,6 +892,12 @@ impl Arrangement {
                     ui.close();
                 }
             }
+            // OSY-26: MIDI-Spur mit dem eingebauten Drum-Kit für den Step-Sequencer
+            if malen::menue_eintrag(ui, "Spur mit Drum-Kit", "", true).clicked() {
+                let i = crate::steps::drum_spur_anlegen(p);
+                auswahl.spur = Some(p.spuren[i].id.clone());
+                ui.close();
+            }
         });
     }
 
@@ -958,6 +968,10 @@ impl Arrangement {
                 let gewaehlt = auswahl.clips.contains(&c.id);
                 let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
                 clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, p.tempo, wellen, sample_pfad, ui.ctx());
+                // OSY-26: Steps eines Muster-Clips
+                if let Some(m) = p.muster_von(c) {
+                    crate::steps::clip_vorschau(&pa, cr, c, m, px);
+                }
             }
         }
         // laufende Aufnahme: roter Clip wächst auf jeder Spur mit R mit
@@ -1130,7 +1144,8 @@ impl Arrangement {
                     {
                         let a = self.raster.abrunden(s, t);
                         let laenge = self.raster.schritt(t).unwrap_or(takt).max(takt);
-                        if let Some(id) = b::midi_clip_anlegen(p, si, a, laenge) {
+                        // OSY-26: auf Spuren mit Drum-Kit (oder mit offener Leiste „Steps“) ein Muster
+                        if let Some(id) = crate::steps::stift_anlegen(p, si, a, laenge, self.stift_muster) {
                             auswahl.clips = vec![id.clone()];
                             auswahl.spur = Some(p.spuren[si].id.clone());
                             self.ziehen = Some(Ziehen::Neu { id, anfang: a });
@@ -1270,7 +1285,7 @@ impl Arrangement {
                         let a = self.raster.abrunden(s, t);
                         // Logic: neuer Clip ist einen Takt lang
                         let a = (a / takt).floor() * takt;
-                        if let Some(id) = b::midi_clip_anlegen(p, si, a, takt) {
+                        if let Some(id) = crate::steps::stift_anlegen(p, si, a, takt, self.stift_muster) {
                             auswahl.clips = vec![id];
                         }
                     }
@@ -1344,6 +1359,8 @@ impl Arrangement {
                 self.taste(Taste::Duplizieren, p, auswahl, st.position);
                 ui.close();
             }
+            // OSY-26: Muster-Clip „Eigenständig machen“
+            crate::steps::clip_menue(ui, p, &id);
             malen::menue_trenner(ui);
             if malen::menue_eintrag(ui, "Löschen", "Entf", true).clicked() {
                 self.taste(Taste::Loeschen, p, auswahl, st.position);
@@ -1390,6 +1407,7 @@ impl Arrangement {
                 let passt = match &gut {
                     Ziehgut::Plugin(info) => !info.instrument || p.spuren[i].art == SpurArt::Midi,
                     Ziehgut::Sample(_) | Ziehgut::Datei(_) => p.spuren[i].art == SpurArt::Audio,
+                    Ziehgut::Muster(_) => p.spuren[i].art == SpurArt::Midi,
                 };
                 if !passt {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
@@ -1397,7 +1415,7 @@ impl Arrangement {
                 } else {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
                 }
-                if passt && matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_)) {
+                if passt && matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_) | Ziehgut::Muster(_)) {
                     let x = self.x_von(schlag);
                     if x >= self.spuren_rect.min.x {
                         malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);
@@ -1410,6 +1428,7 @@ impl Arrangement {
                 let text = match &gut {
                     Ziehgut::Plugin(info) => crate::spuren::neue_spur_text(info),
                     Ziehgut::Sample(_) | Ziehgut::Datei(_) => "Neue Audiospur".to_string(),
+                    Ziehgut::Muster(_) => "Neue Spur mit Drum-Kit".to_string(),
                 };
                 crate::spuren::ablageflaeche(&pa, r, &text);
             }
@@ -1443,6 +1462,12 @@ impl Arrangement {
                 Some(si) if p.spuren[si].art != SpurArt::Audio => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
                 _ => aktionen.push(Aktion::DateienEinfuegen { pfade: vec![pfad], spur, position: schlag }),
             },
+            // Leiste „Steps“ (OSY-26): Clip mit diesem Muster, unter den Spuren eine neue Spur mit Drum-Kit
+            Ziehgut::Muster(id) => {
+                if crate::steps::muster_ablegen(p, auswahl, spur, schlag, id.as_deref()).is_none() {
+                    aktionen.push(Aktion::Fehler("Ein Muster passt nur auf eine MIDI-Spur".into()));
+                }
+            }
         }
     }
 

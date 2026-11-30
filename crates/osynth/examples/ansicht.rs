@@ -25,6 +25,8 @@
 //! (T-Menü an der Maus), `marquee` (Marquee-Bereich über drei Spuren), `blende` (Einblende,
 //! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
 //! „Rechte Maustaste“ offen).
+//! Step-Sequencer (OSY-26, `ansicht_teile/steps.rs`): `steps`, `steps-anschlag`, `steps-ziehen`,
+//! `steps-menue`, `steps-leer`, `steps-drei-regler`, `steps-lang`.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -32,6 +34,9 @@ use egui_kittest::kittest::Queryable;
 use osynth::app::{App, Start};
 use osynth::theme;
 use std::path::PathBuf;
+
+#[path = "ansicht_teile/steps.rs"]
+mod steps_szenen;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -366,6 +371,7 @@ fn main() {
             }
         }
         "clips" => clips_szene(&mut hh),
+        s if s.starts_with("steps") => steps_szenen::szene(&mut hh, s, &aus),
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });

@@ -1,0 +1,1662 @@
+//! Step-Sequencer im FL-Stil (OSY-26), unten im Reiter „Editor“ für Muster-Clips.
+//!
+//! Entwurf: `design/automation-steps/steps.html` (Vorschlag A, Stevens Entscheidungen 35 und 38):
+//! Zeilen mit Name, M, S, Regler und Step-Knöpfen in Vierergruppen; in der Leiste Schritt,
+//! Länge, Swing und der Anschlag-Bereich.
+//!
+//! * Klick und Ziehen malt bzw. löscht Steps (der erste Step bestimmt, was gemalt wird; die
+//!   rechte Maustaste löscht wie in FL).
+//! * „Anschlag“ blendet unter den Zeilen den Anschlag der gewählten Zeile als Balken ein (FL:
+//!   Graph-Editor); Ziehen ändert, auch als Linie über mehrere Steps.
+//! * Der Zeilenname: Klick wählt die Zeile und spielt den Klang leise an (über das Vorhören,
+//!   also durch Ausgangsschutz und Kopfhörer-Deckel), Doppelklick benennt um, senkrecht ziehen
+//!   sortiert um, Rechtsklick: duplizieren, löschen, füllen, schieben, leeren und die Werte des
+//!   Klangs (Pan, Tonhöhe, Choke-Gruppe) bzw. den Ton der Zeile.
+//! * Ein Sample aus der Leiste oder von außen auf den Editor ziehen legt eine Zeile an (und den
+//!   Klang im Drum-Kit der Spur).
+//! * Der laufende Step leuchtet bei Wiedergabe.
+//!
+//! Alles ändert nur das Projekt; Rückgängig läuft über den Verlauf wie überall.
+//!
+//! Dieses Modul enthält auch, was Arrangement und Leiste vom Step-Sequencer brauchen: Muster
+//! mit dem Stift anlegen ([`stift_anlegen`]), aus der Leiste ablegen ([`muster_ablegen`]), die
+//! Vorschau im Clip ([`clip_vorschau`]) und ein Sample als Zeile ([`klang_als_zeile`]).
+use crate::aktion::{Aktion, Ziehgut};
+use crate::bearbeiten as b;
+use crate::malen::{self, GrpArt, Segment};
+use crate::tasten::Taste;
+use crate::theme;
+use crate::widgets::{self, Schalter};
+use crate::zustand::Auswahl;
+use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use osynth_engine::{Befehl, Status};
+use osynth_modell::muster::{self, CHOKE_MAX, HALBTOENE_MAX, MAX_STEPS, PEGEL_MAX_DB, PEGEL_MIN_DB, STANDARD_ANSCHLAG};
+use osynth_modell::{Clip, ClipInhalt, DrumKit, Muster, Projekt, SampleVerweis, Schrittweite, Spur, SpurArt, Step, Taktart};
+use std::path::PathBuf;
+
+// ---------------------------------------------------------------------------
+// Maße (Entwurf `frage.css`: .srow, .steps)
+// ---------------------------------------------------------------------------
+
+/// Höhe einer Zeile
+pub const ZEILE_H: f32 = 30.0;
+/// Breite des Namensfelds (mit Farbpunkt)
+pub const NAME_B: f32 = 128.0;
+/// Step-Knopf
+pub const STEP_B: f32 = 26.0;
+pub const STEP_H: f32 = 20.0;
+pub const STEP_ABSTAND: f32 = 3.0;
+/// zusätzlicher Abstand nach jeder Gruppe
+pub const GRUPPE_ABSTAND: f32 = 5.0;
+/// Höhe des Anschlag-Bereichs
+pub const ANSCHLAG_H: f32 = 88.0;
+const RAND: f32 = 10.0;
+const LUECKE: f32 = 8.0;
+const MS_B: f32 = 18.0;
+const MS_H: f32 = 15.0;
+const REGLER: f32 = 16.0;
+/// Breite des Rechtsklick-Menüs einer Zeile
+const MENUE_B: f32 = 236.0;
+
+/// Welche Regler eine Zeile zeigt. Der Entwurf zeigt einen (Lautstärke); Pan und Tonhöhe
+/// stehen dann im Rechtsklick-Menü der Zeile. `Drei` zeigt alle drei in der Zeile (näher an
+/// FL, das Pan und Lautstärke nebeneinander hat). Frage an Steven im Bericht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZeilenRegler {
+    Lautstaerke,
+    Drei,
+}
+
+/// Vorgabe für [`StepEditor::regler`].
+pub const REGLER_JE_ZEILE: ZeilenRegler = ZeilenRegler::Lautstaerke;
+
+/// Zeichnet der Stift auf einer Spur mit Drum-Kit ein Muster (statt eines MIDI-Clips)?
+/// Auf anderen MIDI-Spuren zeichnet er ein Muster, solange die Leiste „Steps“ offen ist.
+pub const STIFT_MUSTER_AUF_KIT_SPUR: bool = true;
+
+/// Zeilen eines neuen Musters auf einer Spur mit Plugin-Instrument: General-MIDI-Lage der
+/// vier wichtigsten Schlagzeugklänge (C1 Kick, D1 Snare, F#1 Hat zu, A#1 Hat offen). Der Ton
+/// jeder Zeile lässt sich im Rechtsklick-Menü ändern.
+pub const STANDARD_TOENE: [u8; 4] = [36, 38, 42, 46];
+
+/// Name neuer Muster („Muster 1“, „Muster 2“ …) und der Spur, die ein Muster ohne Zielspur anlegt.
+pub const MUSTER_NAME: &str = "Muster";
+pub const DRUM_SPUR: &str = "Drums";
+
+// ---------------------------------------------------------------------------
+// Logik ohne Bild
+// ---------------------------------------------------------------------------
+
+/// Neue MIDI-Spur mit leerem Drum-Kit am Ende („Drums“, „Drums 2“ …). Liefert ihren Index.
+pub fn drum_spur_anlegen(p: &mut Projekt) -> usize {
+    let name = std::iter::once(DRUM_SPUR.to_string())
+        .chain((2..).map(|n| format!("{DRUM_SPUR} {n}")))
+        .find(|n| !p.spuren.iter().any(|s| &s.name == n))
+        .expect("endlos viele Namen");
+    p.spur_hinzufuegen(&name, SpurArt::Midi).drumkit = Some(DrumKit::default());
+    p.spuren.len() - 1
+}
+
+/// Hat das Muster noch keine Zeilen, bekommt es welche passend zur Spur: je Klang des
+/// Drum-Kits eine, auf einer Spur mit Plugin-Instrument die [`STANDARD_TOENE`].
+pub fn zeilen_fuer_spur(p: &mut Projekt, muster_id: &str, spur: usize) {
+    let Projekt { muster, spuren, .. } = p;
+    let (Some(m), Some(s)) = (muster.iter_mut().find(|m| m.id == muster_id), spuren.get(spur)) else { return };
+    if !m.zeilen.is_empty() {
+        return;
+    }
+    match s.drumkit_aktiv() {
+        Some(kit) => m.zeilen_aus_kit(kit),
+        None if s.plugin_instrument() => {
+            for (i, ton) in STANDARD_TOENE.into_iter().enumerate() {
+                m.zeile_hinzufuegen(&b::notenname(ton), ton, [0, 1, 2, 2][i]);
+            }
+        }
+        None => {}
+    }
+}
+
+/// Eine MIDI-Spur ohne Instrument bekommt das eingebaute Drum-Kit (Entscheidung 38).
+fn kit_sichern(s: &mut Spur) {
+    if s.art == SpurArt::Midi && !s.plugin_instrument() && s.drumkit.is_none() {
+        s.drumkit = Some(DrumKit::default());
+    }
+}
+
+/// Neues leeres Muster für eine MIDI-Spur: ein Takt lang, Zeilen passend zur Spur. Liefert die ID.
+pub fn leeres_muster(p: &mut Projekt, spur: usize) -> Option<String> {
+    let s = p.spuren.get_mut(spur)?;
+    if s.art != SpurArt::Midi {
+        return None;
+    }
+    kit_sichern(s);
+    let name = p.muster_name_frei(MUSTER_NAME);
+    let id = p.muster_anlegen(&name);
+    let takt = p.taktart.schlaege_pro_takt();
+    if let Some(m) = p.muster_mut(&id) {
+        m.laenge = ((takt / m.schritt.schlaege()).round() as u16).clamp(1, MAX_STEPS);
+    }
+    zeilen_fuer_spur(p, &id, spur);
+    Some(id)
+}
+
+/// Stift im Arrangement: Auf einer Spur mit Drum-Kit (oder mit `muster_modus`, wenn die Leiste
+/// „Steps“ offen ist) entsteht ein leeres Muster mit Clip, sonst ein MIDI-Clip wie bisher.
+pub fn stift_anlegen(p: &mut Projekt, spur: usize, position: f64, laenge: f64, muster_modus: bool) -> Option<String> {
+    let s = p.spuren.get(spur)?;
+    let muster = s.art == SpurArt::Midi && (muster_modus || (STIFT_MUSTER_AUF_KIT_SPUR && s.drumkit_aktiv().is_some()));
+    if !muster {
+        return b::midi_clip_anlegen(p, spur, position, laenge);
+    }
+    let id = leeres_muster(p, spur)?;
+    p.muster_clip_anlegen(spur, &id, position, laenge.max(b::MIN_CLIP))
+}
+
+/// Muster aus der Leiste „Steps“ auf eine Spur ablegen. `muster` = `None`: neues leeres
+/// Muster. `spur` = `None`: neue Spur mit Drum-Kit. Der Clip ist einen Durchgang lang.
+/// Liefert die ID des Clips; `None`, wenn die Spur keine MIDI-Spur ist.
+pub fn muster_ablegen(p: &mut Projekt, auswahl: &mut Auswahl, spur: Option<usize>, schlag: f64, muster: Option<&str>) -> Option<String> {
+    if spur.is_some_and(|si| p.spuren.get(si).is_none_or(|s| s.art != SpurArt::Midi)) {
+        return None;
+    }
+    if muster.is_some_and(|id| p.muster(id).is_none()) {
+        return None;
+    }
+    let si = spur.unwrap_or_else(|| drum_spur_anlegen(p));
+    let id = match muster {
+        Some(id) => {
+            kit_sichern(&mut p.spuren[si]);
+            zeilen_fuer_spur(p, id, si);
+            id.to_string()
+        }
+        None => leeres_muster(p, si)?,
+    };
+    let dauer = p.muster(&id)?.dauer();
+    let clip = p.muster_clip_anlegen(si, &id, schlag, dauer)?;
+    auswahl.clips = vec![clip.clone()];
+    auswahl.spur = Some(p.spuren[si].id.clone());
+    Some(clip)
+}
+
+/// Ein Sample des Projekts als Klang ins Drum-Kit der Spur des Muster-Clips `clip_id` legen und
+/// im Muster eine Zeile dafür anlegen. Liefert die ID der Zeile. `Err` mit Klartext, wenn die
+/// Spur über ein Plugin spielt oder das Kit voll ist.
+pub fn klang_als_zeile(p: &mut Projekt, clip_id: &str, name: &str, sample: SampleVerweis) -> Result<String, String> {
+    let (si, ci) = b::clip_finden(p, clip_id).ok_or("Den Clip gibt es nicht mehr")?;
+    let ClipInhalt::Muster(mc) = &p.spuren[si].clips[ci].inhalt else { return Err("Kein Muster-Clip".into()) };
+    let muster_id = mc.muster.clone();
+    let spur = &mut p.spuren[si];
+    if let Some(g) = spur.kanal.geraete.iter().find(|g| g.instrument) {
+        return Err(format!("„{}“ spielt über {}. Samples kommen nur ins eingebaute Drum-Kit.", spur.name, g.name));
+    }
+    let kit = spur.drumkit_mut().ok_or("Samples passen nur auf eine MIDI-Spur")?;
+    let ton = kit.klang_hinzufuegen(name, sample).ok_or("Das Drum-Kit ist voll (128 Klänge)")?;
+    let farbe = kit.klang(ton).map(|k| k.farbe).unwrap_or(0);
+    let m = p.muster_mut(&muster_id).ok_or("Das Muster gibt es nicht mehr")?;
+    Ok(m.zeile_hinzufuegen(name, ton, farbe))
+}
+
+/// Muster umbenennen. Clips, die wie das Muster hießen, heißen danach wie das Muster.
+pub fn muster_umbenennen(p: &mut Projekt, id: &str, neu: &str) {
+    let neu = neu.trim();
+    let Some(m) = p.muster_mut(id) else { return };
+    if neu.is_empty() || m.name == neu {
+        return;
+    }
+    let alt = std::mem::replace(&mut m.name, neu.to_string());
+    for c in p.spuren.iter_mut().flat_map(|s| s.clips.iter_mut()) {
+        if matches!(&c.inhalt, ClipInhalt::Muster(mc) if mc.muster == id) && c.name == alt {
+            c.name = neu.to_string();
+        }
+    }
+}
+
+/// „1 Takt“, „2 Takte“, „1,5 Takte“ für die Länge eines Musters.
+pub fn laenge_text(schlaege: f64, t: Taktart) -> String {
+    let takte = schlaege / t.schlaege_pro_takt();
+    let stellen = if (takte - takte.round()).abs() < 1e-9 { 0 } else if (takte * 2.0 - (takte * 2.0).round()).abs() < 1e-9 { 1 } else { 2 };
+    format!("{} {}", theme::zahl(takte, stellen), if (takte - 1.0).abs() < 1e-9 { "Takt" } else { "Takte" })
+}
+
+/// Step, der gerade läuft: der Clip unter dem Playhead, der dieses Muster spielt.
+pub fn laufender_step(p: &Projekt, m: &Muster, status: &Status) -> Option<u16> {
+    if !status.spielt {
+        return None;
+    }
+    p.spuren.iter().flat_map(|s| s.clips.iter()).filter(|c| !c.stumm && matches!(&c.inhalt, ClipInhalt::Muster(mc) if mc.muster == m.id)).find_map(|c| {
+        let t = status.position - c.position;
+        (t >= 0.0 && t < c.laenge).then(|| {
+            let s = muster::clip_schleife(c, m);
+            m.step_bei((t + s.versatz).rem_euclid(s.laenge))
+        })
+    })
+}
+
+/// Aktionen des Step-Sequencers, die die Sitzung brauchen (Sample importieren).
+#[derive(Clone, Debug)]
+pub enum StepsAktion {
+    /// Sample des Projekts als neue Zeile
+    Sample { clip: String, sample: SampleVerweis },
+    /// Datei (Bibliothek oder von außen) importieren und als neue Zeile
+    Datei { clip: String, pfad: PathBuf },
+    /// Liste „Steps“: neues leeres Muster im Projekt (ohne Clip)
+    MusterNeu,
+    MusterUmbenennen(String, String),
+    MusterDuplizieren(String),
+    /// Muster aus dem Projekt nehmen, mit seinen Clips
+    MusterLoeschen(String),
+}
+
+/// Kann der Muster-Clip `clip_id` ein Sample als Zeile annehmen? (Die Spur spielt über das
+/// eingebaute Drum-Kit bzw. hat noch kein Instrument.) Sonst der Grund als Klartext.
+pub fn kit_moeglich(p: &Projekt, clip_id: &str) -> Result<(), String> {
+    let (si, ci) = b::clip_finden(p, clip_id).ok_or("Den Clip gibt es nicht mehr")?;
+    if !matches!(p.spuren[si].clips[ci].inhalt, ClipInhalt::Muster(_)) {
+        return Err("Kein Muster-Clip".into());
+    }
+    let spur = &p.spuren[si];
+    match spur.kanal.geraete.iter().find(|g| g.instrument) {
+        Some(g) => Err(format!("„{}“ spielt über {}. Samples kommen nur ins eingebaute Drum-Kit.", spur.name, g.name)),
+        None => Ok(()),
+    }
+}
+
+/// Muster duplizieren (eigene IDs, Name „Beat A 2“), ohne Clip. Liefert die ID der Kopie.
+pub fn muster_duplizieren(p: &mut Projekt, id: &str) -> Option<String> {
+    let i = p.muster.iter().position(|m| m.id == id)?;
+    let mut kopie = p.muster[i].clone();
+    kopie.id = osynth_modell::neue_id("muster");
+    for z in &mut kopie.zeilen {
+        z.id = osynth_modell::neue_id("zeile");
+    }
+    let basis = match kopie.name.rsplit_once(' ') {
+        Some((b, nr)) if !b.is_empty() && nr.parse::<u32>().is_ok() => b.to_string(),
+        _ => kopie.name.clone(),
+    };
+    kopie.name = (2..).map(|n| format!("{basis} {n}")).find(|n| !p.muster.iter().any(|m| &m.name == n)).expect("endlos viele Namen");
+    let neu = kopie.id.clone();
+    p.muster.insert(i + 1, kopie);
+    Some(neu)
+}
+
+/// Einträge für Muster-Clips im Kontextmenü eines Clips im Arrangement: „Eigenständig machen“
+/// trennt für die gewählten Clips eine Kopie des Musters ab (Logic: „In neues Pattern umwandeln“).
+pub fn clip_menue(ui: &mut egui::Ui, p: &mut Projekt, clip_id: &str) {
+    let Some(c) = b::clip(p, clip_id) else { return };
+    let ClipInhalt::Muster(mc) = &c.inhalt else { return };
+    let geteilt = p.muster_clips(&mc.muster) > 1;
+    let tipp = if geteilt { "Dieser Clip bekommt eine eigene Kopie des Musters" } else { "Nur dieser Clip benutzt das Muster" };
+    if malen::menue_eintrag(ui, "Eigenständig machen", "", geteilt).on_hover_text(tipp).clicked() {
+        p.muster_eigenstaendig(clip_id);
+        ui.close();
+    }
+}
+
+impl crate::sitzung::Sitzung {
+    /// **Drum-Kit einer Spur aus einer Datei befüllen** (Drummer, OSY-27; in der Oberfläche das
+    /// Ziehen eines Samples in den Step-Sequencer): Die Datei kommt als Sample ins Projekt (das
+    /// Projekt behält seine eigene Kopie), der Klang ins Kit der Spur `spur_id` (angelegt, wenn
+    /// sie noch keins hat). `ton` = `Some`: der Klang auf diesem Ton wird ersetzt bzw. angelegt;
+    /// `None`: Ton nach dem Namen (`muster::klang_vorschlag`), sonst der nächste freie.
+    /// Liefert den Ton des Klangs. Lautstärke, Pan, Tonhöhe und Choke-Gruppe danach über
+    /// `Spur::drumkit` → `DrumKit::klang_mut(ton)`.
+    pub fn kit_klang_importieren(&mut self, spur_id: &str, datei: &std::path::Path, name: &str, ton: Option<u8>) -> Result<u8, String> {
+        if self.projekt.spur(spur_id).is_none_or(|s| s.art != SpurArt::Midi) {
+            return Err("Ein Drum-Kit gibt es nur auf MIDI-Spuren".into());
+        }
+        let info = self.sample_importieren(datei)?;
+        let kit = self.projekt.spur_mut(spur_id).and_then(|s| s.drumkit_mut()).ok_or("Die Spur gibt es nicht mehr")?;
+        match ton {
+            Some(ton) => {
+                kit.klang_setzen(osynth_modell::Klang::neu(name, ton, info.sample));
+                Ok(ton.min(127))
+            }
+            None => kit.klang_hinzufuegen(name, info.sample).ok_or_else(|| "Das Drum-Kit ist voll (128 Klänge)".into()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vorschau im Clip (Arrangement)
+// ---------------------------------------------------------------------------
+
+/// Steps eines Musters im Clipkörper: je Zeile eine Reihe kurzer Striche, in jedem Durchgang
+/// (Entwurf: `punkte()` in `gemeinsam.js`). `cr` = Rechteck des Clips.
+pub fn clip_vorschau(pa: &Painter, cr: Rect, c: &Clip, m: &Muster, px_pro_schlag: f64) {
+    let kopf = 17.0f32.min(cr.height());
+    let koerper = Rect::from_min_max(pos2(cr.min.x, cr.min.y + kopf), cr.max);
+    let n = m.zeilen.len();
+    if n == 0 || koerper.height() < 4.0 {
+        return;
+    }
+    let pa = pa.with_clip_rect(koerper.intersect(pa.clip_rect()));
+    let sichtbar = pa.clip_rect();
+    let ppp = pa.pixels_per_point();
+    let zh = ((koerper.height() - 4.0) / n as f32).min(9.0);
+    let oben = koerper.center().y - zh * n as f32 / 2.0;
+    let h = (zh * 0.55).clamp(1.0 / ppp, 4.0);
+    let schritt = m.schritt.schlaege();
+    let b = ((schritt * px_pro_schlag) as f32 * 0.7).max(1.5);
+    let steps = m.steps();
+    for ab in muster::clip_abschnitte(c, m) {
+        let xa = cr.min.x + (ab.anfang * px_pro_schlag) as f32;
+        let xe = cr.min.x + (ab.ende * px_pro_schlag) as f32;
+        if xe < sichtbar.min.x {
+            continue;
+        }
+        if xa > sichtbar.max.x {
+            break;
+        }
+        for (zi, z) in m.zeilen.iter().enumerate() {
+            let y = oben + zi as f32 * zh + (zh - h) / 2.0;
+            let hoerbar = m.hoerbar(z);
+            for s in z.steps.iter().filter(|s| s.nr < steps) {
+                let t = m.step_zeit(s.nr);
+                if t < ab.inhalt || t >= ab.inhalt + (ab.ende - ab.anfang) {
+                    continue;
+                }
+                let x = xa + ((t - ab.inhalt) * px_pro_schlag) as f32 + 1.0;
+                if x > sichtbar.max.x || x + b < sichtbar.min.x {
+                    continue;
+                }
+                let deck = if hoerbar { 0.45 + 0.5 * s.anschlag as f32 / 127.0 } else { 0.25 };
+                let r = malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b.min((xe - x).max(1.0)), h)), ppp);
+                pa.rect_filled(r, 0.0, Color32::WHITE.gamma_multiply(deck));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lage der Zeilen und Steps
+// ---------------------------------------------------------------------------
+
+/// Wo Zeilen und Steps im letzten Bild lagen (Bildschirmkoordinaten). Für die Bedienung und
+/// für Tests und Bilder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lage {
+    /// Fläche der Zeilen (ohne Anschlag-Bereich und Bildlaufleisten)
+    pub flaeche: Rect,
+    /// linke Kante des ersten Steps ohne Bildlauf
+    pub steps_x: f32,
+    pub scroll_x: f32,
+    pub scroll_y: f32,
+    /// Steps je Gruppe (4, bei Triolen 3)
+    pub gruppe: usize,
+    pub zeilen: usize,
+    pub steps: u16,
+    /// Anschlag-Bereich, wenn er offen ist
+    pub anschlag: Option<Rect>,
+}
+
+impl Default for Lage {
+    fn default() -> Self {
+        Lage { flaeche: Rect::NOTHING, steps_x: 0.0, scroll_x: 0.0, scroll_y: 0.0, gruppe: 4, zeilen: 0, steps: 16, anschlag: None }
+    }
+}
+
+/// Abstand der linken Kante des Steps `nr` vom ersten Step.
+pub fn step_versatz(nr: u16, gruppe: usize) -> f32 {
+    nr as f32 * (STEP_B + STEP_ABSTAND) + (nr as usize / gruppe.max(1)) as f32 * GRUPPE_ABSTAND
+}
+
+/// Breite von `n` Steps.
+pub fn steps_breite(n: u16, gruppe: usize) -> f32 {
+    if n == 0 { 0.0 } else { step_versatz(n - 1, gruppe) + STEP_B }
+}
+
+impl Lage {
+    /// Obere Kante der Zeile `i`.
+    pub fn zeile_y(&self, i: usize) -> f32 {
+        self.flaeche.min.y + i as f32 * ZEILE_H - self.scroll_y
+    }
+
+    /// Zeile unter y (auch die „+ Zeile“-Zeile zählt nicht).
+    pub fn zeile_bei(&self, y: f32) -> Option<usize> {
+        let i = ((y - self.flaeche.min.y + self.scroll_y) / ZEILE_H).floor();
+        (i >= 0.0 && (i as usize) < self.zeilen).then_some(i as usize)
+    }
+
+    pub fn step_x(&self, nr: u16) -> f32 {
+        self.steps_x - self.scroll_x + step_versatz(nr, self.gruppe)
+    }
+
+    /// Knopf des Steps `nr` in Zeile `i`.
+    pub fn step_rect(&self, i: usize, nr: u16) -> Rect {
+        Rect::from_min_size(pos2(self.step_x(nr), self.zeile_y(i) + (ZEILE_H - STEP_H) / 2.0), vec2(STEP_B, STEP_H))
+    }
+
+    /// Step unter x: die Lücke rechts neben einem Knopf gehört noch zu ihm (Malen ohne Löcher).
+    pub fn step_bei(&self, x: f32) -> Option<u16> {
+        let rel = x - self.steps_x + self.scroll_x;
+        if rel < 0.0 {
+            return None;
+        }
+        (0..self.steps).rev().find(|&nr| rel >= step_versatz(nr, self.gruppe)).filter(|&nr| nr + 1 < self.steps || rel <= step_versatz(nr, self.gruppe) + STEP_B + STEP_ABSTAND)
+    }
+
+    /// Namensfeld der Zeile `i`.
+    pub fn name_rect(&self, i: usize) -> Rect {
+        Rect::from_min_size(pos2(self.flaeche.min.x + RAND, self.zeile_y(i)), vec2(NAME_B, ZEILE_H))
+    }
+
+    fn ms_x(&self) -> f32 {
+        self.flaeche.min.x + RAND + NAME_B + LUECKE
+    }
+
+    /// Knopf „M“ der Zeile `i`.
+    pub fn stumm_rect(&self, i: usize) -> Rect {
+        Rect::from_min_size(pos2(self.ms_x(), self.zeile_y(i) + (ZEILE_H - MS_H) / 2.0), vec2(MS_B, MS_H))
+    }
+
+    /// Knopf „S“ der Zeile `i`.
+    pub fn solo_rect(&self, i: usize) -> Rect {
+        self.stumm_rect(i).translate(vec2(MS_B + LUECKE, 0.0))
+    }
+
+    /// Regler Nummer `k` (0 = Lautstärke, 1 = Pan, 2 = Tonhöhe) der Zeile `i`.
+    pub fn regler_rect(&self, i: usize, k: usize) -> Rect {
+        let x = self.ms_x() + 2.0 * (MS_B + LUECKE) + k as f32 * (REGLER + LUECKE);
+        Rect::from_min_size(pos2(x, self.zeile_y(i) + (ZEILE_H - REGLER) / 2.0), vec2(REGLER, REGLER))
+    }
+
+    /// Zeile „+ Zeile“ unter den Zeilen.
+    pub fn plus_rect(&self) -> Rect {
+        Rect::from_min_size(pos2(self.flaeche.min.x, self.zeile_y(self.zeilen)), vec2(self.flaeche.width(), ZEILE_H))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Editor
+// ---------------------------------------------------------------------------
+
+pub struct StepDaten<'a> {
+    pub projekt: &'a mut Projekt,
+    pub status: &'a Status,
+    pub aktionen: &'a mut Vec<Aktion>,
+    pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
+    /// Position einer Datei, die gerade von außen über das Fenster gezogen wird
+    pub extern_ziehen: Option<Pos2>,
+}
+
+#[derive(Clone, Debug)]
+struct Malen {
+    zeile: String,
+    /// `Some(anschlag)` = setzen, `None` = löschen
+    wert: Option<u8>,
+}
+
+/// Was im Editor passiert ist (nach dem Zeichnen auf das Projekt angewandt).
+#[derive(Clone, Debug)]
+enum Tat {
+    Step(String, u16, Option<u8>),
+    Anschlag(String, u16, u8),
+    Stumm(String),
+    Solo(String),
+    Pegel(String, f64),
+    Pan(String, f64),
+    Halbtoene(String, f64),
+    Choke(String, u8),
+    Ton(String, u8),
+    Waehlen(String),
+    Anhoeren(String),
+    Umbenennen(String, String),
+    Duplizieren(String),
+    Loeschen(String),
+    Fuellen(String, u16),
+    Schieben(String, i32),
+    Leeren(String),
+    Verschieben(String, usize),
+    ZeileNeu(Option<u8>),
+}
+
+/// Zustand des Step-Sequencers zwischen den Bildern.
+pub struct StepEditor {
+    /// gewählte Zeile (ID): ihr Anschlag steht im Anschlag-Bereich
+    pub zeile: Option<String>,
+    /// Anschlag-Bereich offen (Knopf „Anschlag“ in der Leiste)
+    pub anschlag_an: bool,
+    /// Regler je Zeile, Vorgabe [`REGLER_JE_ZEILE`]
+    pub regler: ZeilenRegler,
+    /// Anschlag neu gesetzter Steps
+    pub anschlag_neu: u8,
+    scroll_x: f32,
+    scroll_y: f32,
+    malen: Option<Malen>,
+    /// letzter Punkt beim Ziehen im Anschlag-Bereich (für die Linie über mehrere Steps)
+    anschlag_zug: Option<Pos2>,
+    /// Zeile wird am Namen gezogen
+    zeile_ziehen: Option<String>,
+    umbenennen: Option<(String, String, bool)>,
+    /// Strg+C: Steps einer Zeile
+    ablage: Vec<Step>,
+    /// Note, die gerade über das Instrument der Spur vorgehört wird (Spur-ID, Ton)
+    klingt: Option<(String, u8)>,
+    swing_rest: f32,
+    laenge_rest: f32,
+    lage: Lage,
+    /// Fläche des Editors im letzten Bild und der Clip darin (Ablegen von außen)
+    ablage_ziel: Option<(Rect, String)>,
+}
+
+impl Default for StepEditor {
+    fn default() -> Self {
+        StepEditor {
+            zeile: None,
+            anschlag_an: false,
+            regler: REGLER_JE_ZEILE,
+            anschlag_neu: STANDARD_ANSCHLAG,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            malen: None,
+            anschlag_zug: None,
+            zeile_ziehen: None,
+            umbenennen: None,
+            ablage: Vec::new(),
+            klingt: None,
+            swing_rest: 0.0,
+            laenge_rest: 0.0,
+            lage: Lage::default(),
+            ablage_ziel: None,
+        }
+    }
+}
+
+/// Wem die Werte einer Zeile gehören: dem Klang im Drum-Kit oder (Plugin-Instrument) der Zeile.
+struct ZeileInfo {
+    name: String,
+    /// Klang im Kit: (Lautstärke, Pan, Halbtöne, Choke, Sample)
+    klang: Option<(f64, f64, f64, u8, SampleVerweis)>,
+}
+
+fn zeile_info(z: &osynth_modell::Zeile, kit: Option<&DrumKit>) -> ZeileInfo {
+    match kit.and_then(|k| k.klang(z.ton)) {
+        Some(k) => ZeileInfo { name: k.name.clone(), klang: Some((k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.sample.clone())) },
+        None => ZeileInfo { name: z.name.clone(), klang: None },
+    }
+}
+
+fn step_farbe(farbe: Color32, anschlag: u8, grund: Color32) -> Color32 {
+    // leiser Anschlag = blasser (Entwurf: `.lo` mit 55 % Deckkraft)
+    let t = 0.5 + 0.5 * (anschlag.clamp(1, 127) as f32 - 1.0) / 126.0;
+    let m = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * t).round() as u8;
+    Color32::from_rgb(m(farbe.r(), grund.r()), m(farbe.g(), grund.g()), m(farbe.b(), grund.b()))
+}
+
+impl StepEditor {
+    /// Lage der Zeilen und Steps im letzten Bild.
+    pub fn lage(&self) -> Lage {
+        self.lage
+    }
+
+    /// Fläche im letzten Bild, auf der ein Sample abgelegt eine Zeile anlegt, mit dem Clip.
+    pub fn ablage_bei(&self, pos: Pos2) -> Option<String> {
+        self.ablage_ziel.as_ref().filter(|(r, _)| r.contains(pos)).map(|(_, c)| c.clone())
+    }
+
+    /// Wird der Editor in diesem Bild nicht gezeichnet (anderer Reiter, anderer Clip), gibt es
+    /// dort kein Ablageziel.
+    pub fn ausgeblendet(&mut self) {
+        self.ablage_ziel = None;
+    }
+
+    fn muster_von(p: &Projekt, clip_id: &str) -> Option<(usize, String)> {
+        let (si, ci) = b::clip_finden(p, clip_id)?;
+        match &p.spuren[si].clips[ci].inhalt {
+            ClipInhalt::Muster(mc) => Some((si, mc.muster.clone())),
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------ Leiste
+
+    /// Kopfzeile rechts neben den Reitern: Name, Spur, Länge; rechts Schritt, Länge, Swing, Anschlag.
+    pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, clip_id: &str) {
+        let Some((si, mid)) = Self::muster_von(p, clip_id) else { return };
+        let pa = ui.painter().with_clip_rect(r);
+        let cy = r.center().y;
+        let Some(m) = p.muster(&mid).cloned() else {
+            pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, "Das Muster dieses Clips fehlt", theme::schrift(13.0), theme::T_3);
+            return;
+        };
+        // Name (Doppelklick benennt um), daneben Spur und Länge
+        let font = theme::schrift_semibold(13.0);
+        let nb = malen::textbreite(&pa, &m.name, font.clone());
+        let nr = Rect::from_min_size(pos2(r.min.x, cy - 12.0), vec2(nb.max(40.0), 24.0));
+        let feld = Id::unique("steps-muster-name");
+        let mut neu_name = m.name.clone();
+        if !widgets::umbenennen_feld(ui, nr.expand2(vec2(4.0, 0.0)).translate(vec2(-4.0, 0.0)), feld, &mut neu_name, font.clone()) {
+            pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &m.name, font, theme::T_HI);
+            let resp = ui.interact(nr, Id::unique("steps-muster-name-klick"), Sense::click()).on_hover_text("Doppelklick: Muster umbenennen");
+            if resp.double_clicked() {
+                widgets::umbenennen_starten(ui.ctx(), feld, &m.name);
+            }
+            let anzahl = p.muster_clips(&mid);
+            let mehrfach = if anzahl > 1 { format!(" · {anzahl} Clips") } else { String::new() };
+            let neben = format!(" · {} · {}{mehrfach}", p.spuren[si].name, laenge_text(m.dauer(), p.taktart));
+            pa.text(pos2(r.min.x + nb, cy), Align2::LEFT_CENTER, neben, theme::schrift(13.0), theme::T_2);
+        }
+        if neu_name != m.name {
+            muster_umbenennen(p, &mid, &neu_name);
+        }
+
+        // rechts nach links: Anschlag, Swing, Länge, Schritt
+        let beschriftung = |pa: &Painter, x: f32, text: &str| -> f32 {
+            let b = malen::textbreite(pa, text, theme::schrift(12.0));
+            pa.text(pos2(x - 8.0 - b, cy), Align2::LEFT_CENTER, text, theme::schrift(12.0), theme::T_2);
+            x - 8.0 - b
+        };
+        let mut x = r.max.x;
+        let seg = Segment { text: Some("Anschlag".into()), chevron: true, an: self.anschlag_an, tipp: Some("Anschlag der gewählten Zeile als Balken zeigen und bearbeiten".into()), ..Default::default() };
+        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let (rs, _) = malen::grp(ui, Id::unique("steps-anschlag"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        if rs[0].clicked() {
+            self.anschlag_an = !self.anschlag_an;
+        }
+        x -= 14.0;
+
+        // Swing: senkrecht ziehen, Doppelklick = 0; bei Triolen ohne Wirkung
+        let triole = m.schritt.triole();
+        let swing = (m.swing_wert() * 100.0).round();
+        let text = if triole { "–".to_string() } else { format!("{} %", theme::zahl(swing, 0)) };
+        let seg = Segment { text: Some(text), min_b: Some(56.0), aus: triole, tipp: Some("Swing: 0 % gerade, 67 % Triolen-Swing, 100 % punktiert. Senkrecht ziehen, Doppelklick = 0 %".into()), ..Default::default() };
+        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let (rs, _) = malen::grp(ui, Id::unique("steps-swing"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        if !triole {
+            let zr = rs[0].clone().interact(Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+            let mut neu = swing;
+            if zr.dragged() {
+                self.swing_rest -= zr.drag_delta().y;
+                let d = (self.swing_rest / 2.0).trunc();
+                self.swing_rest -= d * 2.0;
+                neu += d as f64;
+            }
+            if zr.hovered() {
+                neu += widgets::mausrad(ui, &zr).round() as f64;
+            }
+            if zr.double_clicked() {
+                neu = 0.0;
+            }
+            if zr.drag_stopped() {
+                self.swing_rest = 0.0;
+            }
+            let neu = neu.clamp(0.0, 100.0);
+            if neu != swing
+                && let Some(m) = p.muster_mut(&mid)
+            {
+                m.swing = neu / 100.0;
+            }
+        }
+        x = beschriftung(&pa, x, "Swing") - 14.0;
+
+        // Länge in Steps: Menü mit üblichen Werten, senkrecht ziehen in einzelnen Steps
+        let seg = Segment { text: Some(m.steps().to_string()), chevron: true, min_b: Some(56.0), tipp: Some("Länge in Steps: klicken für übliche Werte, senkrecht ziehen für einzelne Steps".into()), ..Default::default() };
+        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let (rs, _) = malen::grp(ui, Id::unique("steps-laenge"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let mut laenge = m.steps();
+        let zr = rs[0].clone().interact(Sense::drag());
+        if zr.dragged() {
+            self.laenge_rest -= zr.drag_delta().y;
+            let d = (self.laenge_rest / 6.0).trunc();
+            self.laenge_rest -= d * 6.0;
+            laenge = (laenge as i32 + d as i32).clamp(1, MAX_STEPS as i32) as u16;
+        }
+        if zr.drag_stopped() {
+            self.laenge_rest = 0.0;
+        }
+        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+            ui.set_min_width(170.0);
+            let g = m.schritt.gruppe() as u16;
+            let werte: &[u16] = if g == 3 { &[3, 6, 12, 24, 48, 96] } else { &[4, 8, 12, 16, 24, 32, 48, 64] };
+            for &w in werte {
+                let takte = laenge_text(w as f64 * m.schritt.schlaege(), p.taktart);
+                let neben = if w == laenge { malen::HAKEN.to_string() } else { takte };
+                if malen::menue_eintrag(ui, &format!("{w} Steps"), &neben, true).clicked() {
+                    laenge = w;
+                    ui.close();
+                }
+            }
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Ein Step mehr", "", laenge < MAX_STEPS).clicked() {
+                laenge += 1;
+            }
+            if malen::menue_eintrag(ui, "Ein Step weniger", "", laenge > 1).clicked() {
+                laenge -= 1;
+            }
+        });
+        if laenge != m.steps()
+            && let Some(m) = p.muster_mut(&mid)
+        {
+            m.laenge = laenge;
+            p.muster_clips_abgleichen();
+        }
+        x = beschriftung(&pa, x, "Länge") - 14.0;
+
+        // Schrittweite
+        let breit = Schrittweite::ALLE.iter().map(|s| malen::grp_breite(&pa, GrpArt::Klein, &[Segment { text: Some(s.name().into()), chevron: true, ..Default::default() }])).fold(0.0, f32::max);
+        let seg = Segment { text: Some(m.schritt.name().into()), chevron: true, min_b: Some(breit), tipp: Some("Schrittweite eines Steps".into()), ..Default::default() };
+        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+        let (rs, _) = malen::grp(ui, Id::unique("steps-schritt"), pos2(x, cy), GrpArt::Klein, &[seg]);
+        let mut schritt = m.schritt;
+        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+            ui.set_min_width(140.0);
+            for s in Schrittweite::ALLE {
+                if malen::menue_eintrag(ui, s.name(), if s == schritt { malen::HAKEN } else { "" }, true).clicked() {
+                    schritt = s;
+                    ui.close();
+                }
+            }
+        });
+        if schritt != m.schritt
+            && let Some(m) = p.muster_mut(&mid)
+        {
+            m.schritt = schritt;
+            p.muster_clips_abgleichen();
+        }
+        beschriftung(&pa, x, "Schritt");
+    }
+
+    // ------------------------------------------------------------ Zeilen
+
+    pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: StepDaten, clip_id: &str) {
+        let StepDaten { projekt: p, status, aktionen, sample_pfad, extern_ziehen } = d;
+        let pa = ui.painter().with_clip_rect(rect);
+        let ppp = ui.ctx().pixels_per_point();
+        pa.rect_filled(rect, 0.0, theme::PANEL);
+        self.ablage_ziel = None;
+        let Some((si, mid)) = Self::muster_von(p, clip_id) else { return };
+        let Some(m) = p.muster(&mid).cloned() else {
+            pa.text(rect.center(), Align2::CENTER_CENTER, "Das Muster dieses Clips fehlt im Projekt", theme::schrift(13.0), theme::T_3);
+            return;
+        };
+        self.ablage_ziel = Some((rect, clip_id.to_string()));
+        let spur = &p.spuren[si];
+        let spur_id = spur.id.clone();
+        let kit = spur.drumkit_aktiv().cloned();
+        let plugin = spur.kanal.geraete.iter().find(|g| g.instrument).map(|g| g.name.clone());
+        let gruppe = m.schritt.gruppe();
+        let steps = m.steps();
+        if self.zeile.as_deref().is_some_and(|id| m.zeile(id).is_none()) {
+            self.zeile = None;
+        }
+        let laufend = laufender_step(p, &m, status);
+        let mut taten: Vec<Tat> = Vec::new();
+
+        // Aufteilung: Zeilen, darunter (wenn offen) der Anschlag-Bereich; Bildlaufleisten bei Bedarf
+        let regler_n = if self.regler == ZeilenRegler::Drei { 3 } else { 1 };
+        let steps_x = rect.min.x + RAND + NAME_B + LUECKE + 2.0 * (MS_B + LUECKE) + regler_n as f32 * (REGLER + LUECKE) + 6.0;
+        let anschlag_r = (self.anschlag_an && rect.height() > ANSCHLAG_H + 2.0 * ZEILE_H).then(|| Rect::from_min_max(pos2(rect.min.x, rect.max.y - ANSCHLAG_H), rect.max));
+        let unten = anschlag_r.map(|a| a.min.y).unwrap_or(rect.max.y);
+        let inhalt_b = steps_breite(steps, gruppe) + RAND;
+        let inhalt_h = (m.zeilen.len() + 1) as f32 * ZEILE_H;
+        let bl = widgets::BILDLAUF_B;
+        let waag = inhalt_b > rect.max.x - steps_x;
+        let senk = inhalt_h > unten - rect.min.y - if waag { bl } else { 0.0 };
+        let flaeche = Rect::from_min_max(rect.min, pos2(rect.max.x - if senk { bl } else { 0.0 }, unten - if waag { bl } else { 0.0 }));
+        let sicht_b = (flaeche.max.x - steps_x).max(1.0);
+        self.scroll_x = self.scroll_x.clamp(0.0, (inhalt_b - sicht_b).max(0.0));
+        self.scroll_y = self.scroll_y.clamp(0.0, (inhalt_h - flaeche.height()).max(0.0));
+        let lage = Lage { flaeche, steps_x, scroll_x: self.scroll_x, scroll_y: self.scroll_y, gruppe, zeilen: m.zeilen.len(), steps, anschlag: anschlag_r };
+        self.lage = lage;
+
+        // Mausrad: Zeilen senkrecht, mit Umschalt die Steps waagrecht
+        if let Some(maus) = ui.ctx().pointer_hover_pos()
+            && flaeche.contains(maus)
+            && ui.ctx().layer_id_at(maus) == Some(ui.layer_id())
+        {
+            let (rad, mods) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
+            let (dx, dy) = if mods.shift { (rad.y + rad.x, 0.0) } else { (rad.x, rad.y) };
+            self.scroll_x = (self.scroll_x - dx).clamp(0.0, (inhalt_b - sicht_b).max(0.0));
+            self.scroll_y = (self.scroll_y - dy).clamp(0.0, (inhalt_h - flaeche.height()).max(0.0));
+        }
+
+        let zp = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
+        let steps_clip = Rect::from_min_max(pos2(steps_x - 2.0, flaeche.min.y), flaeche.max);
+        let sp = pa.with_clip_rect(steps_clip.intersect(pa.clip_rect()));
+        let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(flaeche).id_salt(("steps-zeilen", clip_id)));
+        kind.set_clip_rect(flaeche.intersect(ui.clip_rect()));
+
+        // Fläche der Steps: eine Bedienfläche für Malen und Löschen über alle Zeilen
+        let gitter = Rect::from_min_max(pos2(steps_x, flaeche.min.y), pos2(flaeche.max.x, (lage.zeile_y(m.zeilen.len())).min(flaeche.max.y)));
+        let gitter_resp = (gitter.is_positive()).then(|| kind.interact(gitter, Id::unique(("steps-gitter", clip_id)), Sense::click_and_drag()));
+
+        for (i, z) in m.zeilen.iter().enumerate() {
+            let y = lage.zeile_y(i);
+            if y > flaeche.max.y || y + ZEILE_H < flaeche.min.y {
+                continue;
+            }
+            let zr = Rect::from_min_size(pos2(flaeche.min.x, y), vec2(flaeche.width(), ZEILE_H));
+            let info = zeile_info(z, kit.as_ref());
+            let gewaehlt = self.zeile.as_deref() == Some(z.id.as_str());
+            let hoerbar = m.hoerbar(z);
+            if gewaehlt {
+                zp.rect_filled(zr, 0.0, Color32::from_rgb(0x2b, 0x2b, 0x2e));
+            }
+            malen::hstrich(&zp, zr.min.x, zr.max.x, zr.max.y - 1.0, theme::DIV);
+            let farbe = theme::spurfarbe(z.farbe);
+            let cy = zr.center().y;
+
+            // Name mit Farbpunkt
+            let nr = lage.name_rect(i);
+            let umbenennen = self.umbenennen.as_ref().is_some_and(|(id, _, _)| id == &z.id);
+            zp.circle_filled(pos2(nr.min.x + 4.0, cy), 4.0, if hoerbar { farbe } else { theme::T_3 });
+            if umbenennen {
+                self.umbenennen_feld(&mut kind, Rect::from_min_max(pos2(nr.min.x + 12.0, nr.min.y + 4.0), pos2(nr.max.x, nr.max.y - 4.0)), &mut taten);
+            } else {
+                let tr = Rect::from_min_max(pos2(nr.min.x + 15.0, nr.min.y), nr.max);
+                malen::text_in(&zp, tr, &info.name, theme::schrift_medium(12.0), if hoerbar { theme::T_HI } else { theme::T_3 });
+                let resp = kind.interact(nr, Id::unique(("steps-name", z.id.as_str())), Sense::click_and_drag());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &info.name));
+                let resp = resp.on_hover_text("Klick: wählen und anhören · Doppelklick: umbenennen · ziehen: umsortieren");
+                if resp.double_clicked() {
+                    self.umbenennen = Some((z.id.clone(), info.name.clone(), true));
+                } else if resp.clicked() {
+                    taten.push(Tat::Waehlen(z.id.clone()));
+                    taten.push(Tat::Anhoeren(z.id.clone()));
+                }
+                if resp.drag_started() {
+                    self.zeile_ziehen = Some(z.id.clone());
+                    taten.push(Tat::Waehlen(z.id.clone()));
+                }
+                self.zeilen_menue(&resp, z, &info, steps, plugin.is_some(), &mut taten);
+            }
+
+            // M, S
+            if widgets::schalter(&mut kind, lage.stumm_rect(i), Id::unique(("steps-m", z.id.as_str())), Schalter::Stumm, z.stumm).on_hover_text("Zeile in diesem Muster stumm").clicked() {
+                taten.push(Tat::Stumm(z.id.clone()));
+            }
+            if widgets::schalter(&mut kind, lage.solo_rect(i), Id::unique(("steps-s", z.id.as_str())), Schalter::Solo, z.solo).on_hover_text("Nur diese Zeile (Solo in diesem Muster)").clicked() {
+                taten.push(Tat::Solo(z.id.clone()));
+            }
+
+            // Regler: Lautstärke (Klang im Kit bzw. Zeile), bei `Drei` dazu Pan und Tonhöhe des Klangs
+            let (db, max_db) = match &info.klang {
+                Some(k) => (k.0, PEGEL_MAX_DB),
+                None => (z.lautstaerke_db, 0.0),
+            };
+            let tipp = if info.klang.is_some() { format!("Lautstärke {} (gilt für alle Muster der Spur)", theme::db(db)) } else { format!("Lautstärke {} (über den Anschlag, nur dieses Muster)", theme::db(db)) };
+            let mut w = ((db - PEGEL_MIN_DB) / (max_db - PEGEL_MIN_DB)).clamp(0.0, 1.0).powf(2.0);
+            let standard = ((0.0 - PEGEL_MIN_DB) / (max_db - PEGEL_MIN_DB)).powf(2.0);
+            if kleiner_regler(&mut kind, lage.regler_rect(i, 0), Id::unique(("steps-pegel", z.id.as_str())), &mut w, standard, false, &tipp) {
+                let neu = ((PEGEL_MIN_DB + w.sqrt() * (max_db - PEGEL_MIN_DB)) * 10.0).round() / 10.0;
+                taten.push(Tat::Pegel(z.id.clone(), neu));
+            }
+            if regler_n == 3
+                && let Some(k) = &info.klang
+            {
+                let mut w = (k.1 + 1.0) / 2.0;
+                if kleiner_regler(&mut kind, lage.regler_rect(i, 1), Id::unique(("steps-pan", z.id.as_str())), &mut w, 0.5, true, &format!("Pan {}", theme::pan(k.1))) {
+                    taten.push(Tat::Pan(z.id.clone(), ((w * 2.0 - 1.0) * 100.0).round() / 100.0));
+                }
+                let mut w = (k.2 + HALBTOENE_MAX) / (2.0 * HALBTOENE_MAX);
+                if kleiner_regler(&mut kind, lage.regler_rect(i, 2), Id::unique(("steps-ht", z.id.as_str())), &mut w, 0.5, true, &format!("Tonhöhe {}", halbtoene_text(k.2))) {
+                    taten.push(Tat::Halbtoene(z.id.clone(), ((w * 2.0 - 1.0) * HALBTOENE_MAX).round()));
+                }
+            }
+
+            // Steps
+            for nr in 0..steps {
+                let sr = lage.step_rect(i, nr);
+                if sr.max.x < steps_clip.min.x {
+                    continue;
+                }
+                if sr.min.x > steps_clip.max.x {
+                    break;
+                }
+                let sr = malen::px_rect(sr, ppp);
+                let grund = if (nr as usize / gruppe) % 2 == 1 { theme::STEP_AUS_GRUPPE } else { theme::STEP_AUS };
+                let laeuft = laufend == Some(nr);
+                let c = match z.anschlag(nr) {
+                    Some(a) => {
+                        let c = step_farbe(farbe, a, grund);
+                        let c = if hoerbar { c } else { step_farbe(theme::T_3, a, grund) };
+                        if laeuft { malen::schattieren(c, 0.45) } else { c }
+                    }
+                    None if laeuft => malen::schattieren(grund, 0.16),
+                    None => grund,
+                };
+                sp.rect_filled(sr, CornerRadius::same(3), c);
+            }
+        }
+
+        // Zeile „+ Zeile“ mit Hinweis
+        let gezogen = crate::spuren::gezogen(ui.ctx()).filter(|g| matches!(g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
+        let maus = ui.ctx().pointer_latest_pos();
+        let ziel_leiste = gezogen.is_some() && maus.is_some_and(|m| rect.contains(m)) && ui.ctx().layer_id_at(maus.unwrap_or_default()).is_none_or(|l| l == ui.layer_id());
+        let ziel_extern = extern_ziehen.is_some_and(|m| rect.contains(m));
+        let ziel = ziel_leiste || ziel_extern;
+        let pr = lage.plus_rect();
+        if pr.min.y < flaeche.max.y {
+            let cy = pr.center().y;
+            let plus_r = Rect::from_min_size(pos2(pr.min.x + RAND, pr.min.y), vec2(NAME_B, ZEILE_H));
+            let resp = kind.interact(plus_r, Id::unique(("steps-plus", clip_id)), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ Zeile"));
+            let farbe = if ziel { theme::AMBER } else if resp.hovered() { theme::T } else { theme::T_3 };
+            zp.text(pos2(plus_r.min.x, cy), Align2::LEFT_CENTER, "+ Zeile", theme::schrift(12.0), farbe);
+            let hinweis = match (&gezogen, ziel, &plugin) {
+                (Some(g), true, None) => format!("Neue Zeile: {}", ziehgut_name(g)),
+                (_, true, None) => "Neue Zeile mit diesem Sample".to_string(),
+                (_, true, Some(n)) => format!("Die Spur spielt über {n}: Samples kommen nur ins Drum-Kit"),
+                (_, false, Some(n)) => format!("Eine Zeile ist eine Note für {n}"),
+                (_, false, None) => "Sample aus der Bibliothek hierher ziehen".to_string(),
+            };
+            zp.text(pos2(steps_x, cy), Align2::LEFT_CENTER, hinweis, theme::schrift(11.5), if ziel { theme::AMBER } else { theme::T_3 });
+            // Klick: Klang aus dem Kit, der in diesem Muster noch fehlt, bzw. eine weitere Note
+            let fehlend: Vec<(u8, String)> = kit.iter().flat_map(|k| k.klaenge.iter()).filter(|k| m.zeile_fuer_ton(k.ton).is_none()).map(|k| (k.ton, k.name.clone())).collect();
+            if kit.is_some() && plugin.is_none() {
+                egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+                    ui.set_min_width(220.0);
+                    malen::menue_titel(ui, "Klang aus dem Drum-Kit");
+                    if fehlend.is_empty() {
+                        malen::menue_eintrag(ui, "Alle Klänge des Kits haben eine Zeile", "", false);
+                    }
+                    for (ton, name) in &fehlend {
+                        if malen::menue_eintrag(ui, name, &b::notenname(*ton), true).clicked() {
+                            taten.push(Tat::ZeileNeu(Some(*ton)));
+                            ui.close();
+                        }
+                    }
+                });
+            } else if resp.clicked() {
+                taten.push(Tat::ZeileNeu(None));
+            }
+        }
+
+        // Malen und Löschen in der Step-Fläche
+        if let Some(resp) = &gitter_resp {
+            let (druck_l, druck_r, unten_l, unten_r, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.primary_down(), i.pointer.secondary_down(), i.pointer.latest_pos()));
+            if (druck_l || druck_r) && resp.hovered()
+                && let Some(pos) = pos
+                && let (Some(zi), Some(nr)) = (lage.zeile_bei(pos.y), lage.step_bei(pos.x))
+            {
+                let z = &m.zeilen[zi];
+                let wert = if druck_r || z.anschlag(nr).is_some() { None } else { Some(self.anschlag_neu) };
+                self.malen = Some(Malen { zeile: z.id.clone(), wert });
+                taten.push(Tat::Waehlen(z.id.clone()));
+            }
+            match (&self.malen, unten_l || unten_r, pos) {
+                (Some(ma), true, Some(pos)) => {
+                    // Malen bleibt in der Zeile, in der es begonnen hat
+                    if let Some(nr) = lage.step_bei(pos.x.clamp(gitter.min.x, gitter.max.x - 1.0))
+                        && let Some(z) = m.zeile(&ma.zeile)
+                        && z.anschlag(nr).is_some() != ma.wert.is_some()
+                    {
+                        taten.push(Tat::Step(ma.zeile.clone(), nr, ma.wert));
+                    }
+                    // am Rand mitscrollen
+                    if pos.x > gitter.max.x - 12.0 {
+                        self.scroll_x += 6.0;
+                    } else if pos.x < gitter.min.x + 12.0 {
+                        self.scroll_x = (self.scroll_x - 6.0).max(0.0);
+                    }
+                }
+                (Some(_), false, _) => self.malen = None,
+                _ => {}
+            }
+        }
+
+        // Zeile am Namen ziehen: Einfügelinie, beim Loslassen umsortieren
+        if let Some(id) = self.zeile_ziehen.clone() {
+            let (maus, unten, los) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.any_released()));
+            if let (Some(maus), Some(von)) = (maus, m.zeilen.iter().position(|z| z.id == id)) {
+                let vor = (((maus.y - flaeche.min.y + self.scroll_y) / ZEILE_H).round().max(0.0) as usize).min(m.zeilen.len());
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                if vor != von && vor != von + 1 {
+                    crate::spuren::einfuegelinie(&zp, flaeche.min.x, flaeche.max.x, lage.zeile_y(vor));
+                }
+                if los || !unten {
+                    taten.push(Tat::Verschieben(id, vor));
+                    self.zeile_ziehen = None;
+                }
+            } else if los || !unten {
+                self.zeile_ziehen = None;
+            }
+        }
+
+        // Bildlaufleisten
+        if waag {
+            let r = Rect::from_min_max(pos2(steps_x, flaeche.max.y), pos2(flaeche.max.x, flaeche.max.y + bl));
+            pa.rect_filled(Rect::from_min_max(pos2(rect.min.x, flaeche.max.y), pos2(rect.max.x, flaeche.max.y + bl)), 0.0, theme::PANEL);
+            if let Some(v) = widgets::bildlaufleiste(ui, r, Id::unique("steps-bildlauf-x"), widgets::Richtung::Waagerecht, inhalt_b as f64, sicht_b as f64, self.scroll_x as f64) {
+                self.scroll_x = v as f32;
+            }
+        }
+        if senk {
+            let r = Rect::from_min_max(pos2(flaeche.max.x, flaeche.min.y), pos2(rect.max.x, flaeche.max.y));
+            if let Some(v) = widgets::bildlaufleiste(ui, r, Id::unique("steps-bildlauf-y"), widgets::Richtung::Senkrecht, inhalt_h as f64, flaeche.height() as f64, self.scroll_y as f64) {
+                self.scroll_y = v as f32;
+            }
+        }
+
+        // Anschlag-Bereich
+        if let Some(ar) = anschlag_r {
+            self.anschlag_bereich(ui, ar, &lage, &m, kit.as_ref(), &mut taten);
+        }
+
+        // Ablegen eines Samples: Rahmen, beim Loslassen als neue Zeile
+        if ziel {
+            pa.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(2.0, if plugin.is_some() { theme::T_3 } else { theme::AMBER }), StrokeKind::Inside);
+        }
+        if ziel_leiste && crate::spuren::losgelassen(ui.ctx()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            match gezogen {
+                Some(Ziehgut::Sample(sample)) => aktionen.push(Aktion::Steps(StepsAktion::Sample { clip: clip_id.to_string(), sample })),
+                Some(Ziehgut::Datei(pfad)) => aktionen.push(Aktion::Steps(StepsAktion::Datei { clip: clip_id.to_string(), pfad })),
+                _ => {}
+            }
+        }
+
+        // loslassen: eine über das Instrument vorgehörte Note beenden
+        if let Some((spur, ton)) = self.klingt.clone()
+            && !ui.input(|i| i.pointer.any_down())
+        {
+            aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: spur, tonhoehe: ton, anschlag: 0, an: false }));
+            self.klingt = None;
+        }
+
+        for t in taten {
+            self.anwenden(t, p, si, &mid, &spur_id, aktionen, sample_pfad);
+        }
+    }
+
+    fn umbenennen_feld(&mut self, ui: &mut egui::Ui, r: Rect, taten: &mut Vec<Tat>) {
+        let Some((id, text, fokus)) = &mut self.umbenennen else { return };
+        ui.painter().rect_filled(r, CornerRadius::same(3), theme::WELL);
+        let te = egui::TextEdit::singleline(text)
+            .id(Id::unique("steps-umbenennen"))
+            .font(theme::schrift_medium(12.0))
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::symmetric(5, 0))
+            .align(egui::Align2::LEFT_CENTER)
+            .text_color(theme::T_HI)
+            .min_size(r.size())
+            .desired_width(r.width());
+        let resp = ui.put(r, te);
+        if *fokus {
+            resp.request_focus();
+            *fokus = false;
+        }
+        let (esc, enter) = ui.input(|i| (i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter)));
+        if esc {
+            self.umbenennen = None;
+        } else if enter || resp.lost_focus() {
+            taten.push(Tat::Umbenennen(id.clone(), text.clone()));
+            self.umbenennen = None;
+        }
+    }
+
+    /// Rechtsklick-Menü einer Zeile.
+    fn zeilen_menue(&mut self, resp: &egui::Response, z: &osynth_modell::Zeile, info: &ZeileInfo, steps: u16, plugin: bool, taten: &mut Vec<Tat>) {
+        let id = z.id.clone();
+        resp.context_menu(|ui| {
+            // feste Breite: ohne Obergrenze wächst das Menü mit jeder Zeile, die die ganze Breite nimmt
+            ui.set_min_width(MENUE_B);
+            ui.set_max_width(MENUE_B);
+            malen::menue_titel(ui, "Zeile");
+            if malen::menue_eintrag(ui, "Umbenennen", "", true).clicked() {
+                self.umbenennen = Some((id.clone(), info.name.clone(), true));
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Duplizieren", "", true).clicked() {
+                taten.push(Tat::Duplizieren(id.clone()));
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Löschen", "", true).clicked() {
+                taten.push(Tat::Loeschen(id.clone()));
+                ui.close();
+            }
+            malen::menue_trenner(ui);
+            malen::menue_titel(ui, "Steps");
+            for jeder in [2u16, 4, 8] {
+                if malen::menue_eintrag(ui, &format!("Jeden {jeder}. Step füllen"), "", steps >= jeder).clicked() {
+                    taten.push(Tat::Fuellen(id.clone(), jeder));
+                    ui.close();
+                }
+            }
+            // bleiben offen: mehrmals schieben ohne neu zu öffnen
+            if malen::menue_eintrag(ui, "Nach links schieben", "", !z.steps.is_empty()).clicked() {
+                taten.push(Tat::Schieben(id.clone(), -1));
+            }
+            if malen::menue_eintrag(ui, "Nach rechts schieben", "", !z.steps.is_empty()).clicked() {
+                taten.push(Tat::Schieben(id.clone(), 1));
+            }
+            if malen::menue_eintrag(ui, "Leeren", "", !z.steps.is_empty()).clicked() {
+                taten.push(Tat::Leeren(id.clone()));
+                ui.close();
+            }
+            malen::menue_trenner(ui);
+            match &info.klang {
+                Some((_, pan, ht, choke, _)) => {
+                    malen::menue_titel(ui, "Klang im Drum-Kit");
+                    if let Some(d) = menue_wert(ui, ("steps-menue-pan", id.as_str()), "Pan", &theme::pan(*pan), 0.0) {
+                        taten.push(Tat::Pan(id.clone(), d.map(|d| ((pan + d * 0.01) * 100.0).round() / 100.0).unwrap_or(0.0)));
+                    }
+                    if let Some(d) = menue_wert(ui, ("steps-menue-ht", id.as_str()), "Tonhöhe", &halbtoene_text(*ht), 4.0) {
+                        taten.push(Tat::Halbtoene(id.clone(), d.map(|d| ht + d).unwrap_or(0.0)));
+                    }
+                    let text = if *choke == 0 { "keine".to_string() } else { choke.to_string() };
+                    if let Some(d) = menue_wert(ui, ("steps-menue-choke", id.as_str()), "Choke-Gruppe", &text, 8.0) {
+                        taten.push(Tat::Choke(id.clone(), d.map(|d| (*choke as f64 + d).clamp(0.0, CHOKE_MAX as f64) as u8).unwrap_or(0)));
+                    }
+                }
+                None => {
+                    malen::menue_titel(ui, if plugin { "Note für das Instrument" } else { "Note" });
+                    if let Some(d) = menue_wert(ui, ("steps-menue-ton", id.as_str()), "Ton", &b::notenname(z.ton), 4.0) {
+                        taten.push(Tat::Ton(id.clone(), d.map(|d| (z.ton as f64 + d).clamp(0.0, 127.0) as u8).unwrap_or(z.ton)));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Anschlag der gewählten Zeile als Balken unter den Steps (FL: Graph-Editor).
+    fn anschlag_bereich(&mut self, ui: &mut egui::Ui, r: Rect, lage: &Lage, m: &Muster, kit: Option<&DrumKit>, taten: &mut Vec<Tat>) {
+        let pa = ui.painter().with_clip_rect(r);
+        let ppp = pa.pixels_per_point();
+        pa.rect_filled(r, 0.0, theme::WELL);
+        malen::hstrich(&pa, r.min.x, r.max.x, r.min.y, theme::LINE);
+        let balken = Rect::from_min_max(pos2(lage.steps_x, r.min.y + 10.0), pos2(r.max.x, r.max.y - 10.0));
+        // Skala wie in der Pianoroll
+        for (wert, text) in [(127.0, "127"), (64.0, "64"), (1.0, "1")] {
+            let y = balken.max.y - (wert - 1.0) / 126.0 * balken.height();
+            pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
+            malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, theme::HAIR);
+        }
+        let Some(z) = self.zeile.as_deref().and_then(|id| m.zeile(id)) else {
+            pa.text(pos2(r.min.x + RAND, r.center().y), Align2::LEFT_CENTER, "Anschlag", theme::schrift_medium(12.0), theme::T_2);
+            pa.text(pos2(lage.steps_x, r.center().y), Align2::LEFT_CENTER, "Zeile anklicken, um ihren Anschlag zu bearbeiten", theme::schrift(11.5), theme::T_3);
+            return;
+        };
+        let name = zeile_info(z, kit).name;
+        pa.text(pos2(r.min.x + RAND, r.min.y + 18.0), Align2::LEFT_CENTER, "Anschlag", theme::schrift_medium(12.0), theme::T_2);
+        malen::text_in(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 28.0), vec2(NAME_B, 18.0)), &name, theme::schrift(11.5), theme::T_3);
+        let farbe = theme::spurfarbe(z.farbe);
+        let bp = pa.with_clip_rect(Rect::from_min_max(pos2(lage.steps_x - 2.0, r.min.y), r.max).intersect(pa.clip_rect()));
+        for s in z.steps.iter().filter(|s| s.nr < lage.steps) {
+            let x = lage.step_x(s.nr);
+            let h = ((s.anschlag as f32 - 1.0) / 126.0 * balken.height()).max(2.0);
+            let br = malen::px_rect(Rect::from_min_max(pos2(x, balken.max.y - h), pos2(x + STEP_B, balken.max.y)), ppp);
+            bp.rect_filled(br, 0.0, malen::schattieren(farbe, -0.25));
+            bp.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), (2.0f32).min(br.height()))), 0.0, farbe);
+        }
+        // Ziehen setzt den Anschlag der Steps unter der Maus; schnelles Ziehen ergibt eine Linie
+        let fl = Rect::from_min_max(pos2(lage.steps_x, r.min.y), r.max);
+        let resp = ui.interact(fl, Id::unique("steps-anschlag-flaeche"), Sense::click_and_drag());
+        let wert = |y: f32| (1.0 + (balken.max.y - y) / balken.height() * 126.0).round().clamp(1.0, 127.0) as u8;
+        let pos = resp.interact_pointer_pos();
+        if (resp.dragged() || resp.clicked() || resp.drag_started())
+            && let Some(pos) = pos
+        {
+            let von = self.anschlag_zug.unwrap_or(pos);
+            let (a, e) = (lage.step_bei(von.x.max(fl.min.x)), lage.step_bei(pos.x.max(fl.min.x)));
+            if let (Some(a), Some(e)) = (a, e) {
+                for nr in a.min(e)..=a.max(e) {
+                    if z.anschlag(nr).is_none() {
+                        continue;
+                    }
+                    // Wert auf der Linie zwischen letztem und jetzigem Punkt
+                    let t = if a == e { 1.0 } else { (nr as f32 - a as f32) / (e as f32 - a as f32) };
+                    taten.push(Tat::Anschlag(z.id.clone(), nr, wert(von.y + (pos.y - von.y) * t)));
+                }
+                if let Some(v) = z.anschlag(e) {
+                    resp.clone().on_hover_text_at_pointer(format!("Anschlag {}", if resp.dragged() { wert(pos.y) } else { v }));
+                }
+            }
+            self.anschlag_zug = Some(pos);
+        }
+        if !ui.input(|i| i.pointer.any_down()) {
+            self.anschlag_zug = None;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn anwenden(&mut self, t: Tat, p: &mut Projekt, si: usize, mid: &str, spur_id: &str, aktionen: &mut Vec<Aktion>, sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf) {
+        let Projekt { muster, spuren, .. } = p;
+        let Some(m) = muster.iter_mut().find(|m| m.id == mid) else { return };
+        let Some(spur) = spuren.get_mut(si) else { return };
+        // Klang im Kit zur Zeile (nur wenn das Kit die Spur spielt)
+        let aktiv = spur.drumkit_aktiv().is_some();
+        macro_rules! klang {
+            ($id:expr) => {
+                m.zeile($id).map(|z| z.ton).filter(|_| aktiv).and_then(|ton| spur.drumkit.as_mut().and_then(|k| k.klang_mut(ton)))
+            };
+        }
+        match t {
+            Tat::Step(id, nr, wert) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.setzen(nr, wert);
+                }
+            }
+            Tat::Anschlag(id, nr, a) => {
+                if let Some(z) = m.zeile_mut(&id)
+                    && z.anschlag(nr).is_some()
+                {
+                    z.setzen(nr, Some(a));
+                    self.anschlag_neu = a.clamp(1, 127);
+                }
+            }
+            Tat::Stumm(id) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.stumm = !z.stumm;
+                }
+            }
+            Tat::Solo(id) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.solo = !z.solo;
+                }
+            }
+            Tat::Pegel(id, db) => match klang!(&id) {
+                Some(k) => k.lautstaerke_db = db.clamp(PEGEL_MIN_DB, PEGEL_MAX_DB),
+                None => {
+                    if let Some(z) = m.zeile_mut(&id) {
+                        z.lautstaerke_db = db.clamp(PEGEL_MIN_DB, 0.0);
+                    }
+                }
+            },
+            Tat::Pan(id, pan) => {
+                if let Some(k) = klang!(&id) {
+                    k.pan = pan.clamp(-1.0, 1.0);
+                }
+            }
+            Tat::Halbtoene(id, ht) => {
+                if let Some(k) = klang!(&id) {
+                    k.halbtoene = ht.round().clamp(-HALBTOENE_MAX, HALBTOENE_MAX);
+                }
+            }
+            Tat::Choke(id, c) => {
+                if let Some(k) = klang!(&id) {
+                    k.choke = c.min(CHOKE_MAX);
+                }
+            }
+            Tat::Ton(id, ton) => {
+                if let Some(z) = m.zeile_mut(&id)
+                    && z.ton != ton
+                {
+                    // hieß die Zeile wie ihr Ton, heißt sie jetzt wie der neue
+                    if z.name == b::notenname(z.ton) {
+                        z.name = b::notenname(ton);
+                    }
+                    z.ton = ton.min(127);
+                }
+            }
+            Tat::Waehlen(id) => self.zeile = Some(id),
+            Tat::Anhoeren(id) => {
+                let Some(z) = m.zeile(&id) else { return };
+                match spur.drumkit_aktiv().and_then(|k| k.klang(z.ton)) {
+                    // Klang des Kits: über das Vorhören (leise, durch Schutz und Kopfhörer-Deckel)
+                    Some(k) => aktionen.push(Aktion::Engine(Befehl::SampleVorhoeren { pfad: sample_pfad(&k.sample), quell_tempo: None })),
+                    // sonst die Note über das Instrument der Spur, bis die Maus loslässt
+                    None => {
+                        aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: spur_id.to_string(), tonhoehe: z.ton, anschlag: 70, an: true }));
+                        self.klingt = Some((spur_id.to_string(), z.ton));
+                    }
+                }
+            }
+            Tat::Umbenennen(id, name) => {
+                let name = name.trim();
+                if name.is_empty() {
+                    return;
+                }
+                if let Some(k) = klang!(&id) {
+                    k.name = name.to_string();
+                }
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.name = name.to_string();
+                }
+            }
+            Tat::Duplizieren(id) => {
+                if let Some(neu) = m.zeile_duplizieren(&id) {
+                    self.zeile = Some(neu);
+                }
+            }
+            Tat::Loeschen(id) => {
+                m.zeilen.retain(|z| z.id != id);
+                if self.zeile.as_deref() == Some(id.as_str()) {
+                    self.zeile = None;
+                }
+            }
+            Tat::Fuellen(id, jeder) => {
+                let n = m.steps();
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.fuellen(jeder, n);
+                }
+            }
+            Tat::Schieben(id, d) => {
+                let n = m.steps();
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.schieben(d, n);
+                }
+            }
+            Tat::Leeren(id) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.leeren();
+                }
+            }
+            Tat::Verschieben(id, vor) => {
+                m.zeile_verschieben(&id, vor);
+            }
+            Tat::ZeileNeu(ton) => {
+                let neu = match (ton, spur.drumkit_aktiv()) {
+                    // Klang aus dem Kit
+                    (Some(ton), Some(kit)) => kit.klang(ton).map(|k| m.zeile_hinzufuegen(&k.name, k.ton, k.farbe)),
+                    // weitere Note: einen Halbton über der höchsten Zeile, sonst C1
+                    _ => {
+                        let ton = m.zeilen.iter().map(|z| z.ton).max().map(|t| (t + 1).min(127)).unwrap_or(STANDARD_TOENE[0]);
+                        Some(m.zeile_hinzufuegen(&b::notenname(ton), ton, (m.zeilen.len() % 11) as u8))
+                    }
+                };
+                if neu.is_some() {
+                    self.zeile = neu;
+                }
+            }
+        }
+    }
+
+    /// Tastenkürzel, solange der Step-Sequencer den Fokus hat: Entf leert die gewählte Zeile,
+    /// Strg+C/X/V kopieren ihre Steps, ↑/↓ wählen die Zeile. Alles andere bleibt ohne Wirkung
+    /// (insbesondere löscht Entf hier nicht den Clip im Arrangement).
+    pub fn taste(&mut self, t: Taste, p: &mut Projekt, clip_id: &str) {
+        let Some((_, mid)) = Self::muster_von(p, clip_id) else { return };
+        let Some(m) = p.muster_mut(&mid) else { return };
+        let n = m.steps();
+        let idx = self.zeile.as_deref().and_then(|id| m.zeilen.iter().position(|z| z.id == id));
+        match t {
+            Taste::Hoch | Taste::Runter if !m.zeilen.is_empty() => {
+                let neu = match (idx, t) {
+                    (Some(i), Taste::Hoch) => i.saturating_sub(1),
+                    (Some(i), _) => (i + 1).min(m.zeilen.len() - 1),
+                    (None, _) => 0,
+                };
+                self.zeile = Some(m.zeilen[neu].id.clone());
+            }
+            Taste::Loeschen => {
+                if let Some(i) = idx {
+                    m.zeilen[i].steps.retain(|s| s.nr >= n);
+                }
+            }
+            Taste::Kopieren | Taste::Ausschneiden => {
+                if let Some(i) = idx {
+                    self.ablage = m.zeilen[i].steps.iter().copied().filter(|s| s.nr < n).collect();
+                    if t == Taste::Ausschneiden {
+                        m.zeilen[i].steps.retain(|s| s.nr >= n);
+                    }
+                }
+            }
+            Taste::Einfuegen => {
+                if let Some(i) = idx
+                    && !self.ablage.is_empty()
+                {
+                    m.zeilen[i].steps.retain(|s| s.nr >= n);
+                    for s in self.ablage.iter().filter(|s| s.nr < n) {
+                        m.zeilen[i].setzen(s.nr, Some(s.anschlag));
+                    }
+                }
+            }
+            Taste::Links | Taste::Rechts => {
+                if let Some(i) = idx {
+                    m.zeilen[i].schieben(if t == Taste::Links { -1 } else { 1 }, n);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn ziehgut_name(g: &Ziehgut) -> String {
+    match g {
+        Ziehgut::Sample(s) => s.datei.clone(),
+        Ziehgut::Datei(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// „+2 HT“, „−12 HT“, „0 HT“.
+pub fn halbtoene_text(ht: f64) -> String {
+    let z = theme::zahl(ht, if ht.fract() == 0.0 { 0 } else { 1 });
+    if ht > 0.0 { format!("+{z} HT") } else { format!("{z} HT") }
+}
+
+/// Kleiner Regler wie im Entwurf (`.kn`): Ring mit Zeiger, 16 Punkte. Senkrecht ziehen
+/// (Umschalt fein), Mausrad, Doppelklick = Standard. `wert` 0…1; liefert true bei Änderung.
+fn kleiner_regler(ui: &mut egui::Ui, r: Rect, id: Id, wert: &mut f64, standard: f64, zweipolig: bool, tipp: &str) -> bool {
+    let resp = ui.interact(r.expand(2.0), id, Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, tipp));
+    let alt = *wert;
+    if resp.dragged() {
+        let fein = ui.input(|i| i.modifiers.shift);
+        *wert -= resp.drag_delta().y as f64 / if fein { 1500.0 } else { 150.0 };
+    }
+    let rad = widgets::mausrad(ui, &resp) as f64;
+    if rad != 0.0 {
+        *wert += rad * 0.02;
+    }
+    if resp.double_clicked() || (resp.clicked() && ui.input(|i| i.modifiers.command)) {
+        *wert = standard;
+    }
+    *wert = wert.clamp(0.0, 1.0);
+    let aktiv = resp.hovered() || resp.dragged();
+    let p = ui.painter();
+    let c = r.center();
+    p.circle_stroke(c, REGLER / 2.0 - 1.0, Stroke::new(2.0, if aktiv { theme::T_3 } else { theme::STEP_REGLER }));
+    let grad = widgets::regler_winkel(*wert as f32) - 90.0;
+    let (s, co) = grad.to_radians().sin_cos();
+    let spitze = pos2(c.x + co * (REGLER / 2.0 - 1.5), c.y + s * (REGLER / 2.0 - 1.5));
+    let fuss = pos2(c.x + co * 1.5, c.y + s * 1.5);
+    p.line_segment([fuss, spitze], Stroke::new(2.0, theme::KNOB_POINTER));
+    let _ = zweipolig;
+    resp.on_hover_text(tipp);
+    *wert != alt
+}
+
+/// Wertzeile in einem Menü: links der Name, rechts der Wert als Feld zum Ziehen (senkrecht
+/// oder Mausrad), Doppelklick setzt zurück. `schritt_px` = Punkte je Schritt (0 = jeder Punkt
+/// ein Schritt). Liefert `Some(Some(d))` für eine Änderung um `d` Schritte, `Some(None)` für
+/// das Zurücksetzen.
+fn menue_wert(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, name: &str, wert: &str, schritt_px: f32) -> Option<Option<f64>> {
+    let b = ui.available_width().max(220.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(b, 28.0), Sense::hover());
+    let p = ui.painter().clone();
+    p.text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(13.0), theme::T);
+    let fr = Rect::from_min_max(pos2(rect.max.x - 78.0, rect.min.y + 3.0), pos2(rect.max.x - 6.0, rect.max.y - 3.0));
+    let id = Id::unique(id);
+    let resp = ui.interact(fr, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{name} {wert}")));
+    p.rect_filled(fr, CornerRadius::same(theme::CTL_RADIUS as u8), if resp.hovered() || resp.dragged() { theme::CTL_HI } else { theme::CTL });
+    p.text(fr.center(), Align2::CENTER_CENTER, wert, theme::schrift_medium(12.0), theme::T_HI);
+    if resp.double_clicked() {
+        return Some(None);
+    }
+    let mut d = 0.0f64;
+    if resp.dragged() {
+        // Rest merken, damit langsames Ziehen nicht verloren geht
+        let rest: f32 = ui.ctx().data(|x| x.get_temp(id)).unwrap_or(0.0) - resp.drag_delta().y;
+        let schritt = schritt_px.max(1.0);
+        let n = (rest / schritt).trunc();
+        ui.ctx().data_mut(|x| x.insert_temp(id, rest - n * schritt));
+        d += n as f64;
+    } else if resp.drag_stopped() {
+        ui.ctx().data_mut(|x| x.insert_temp(id, 0.0f32));
+    }
+    d += widgets::mausrad(ui, &resp).round() as f64;
+    (d != 0.0).then_some(Some(d))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use osynth_modell::{Inhalt, MidiClip, PluginFormat};
+
+    fn sample(name: &str) -> SampleVerweis {
+        SampleVerweis { datei: format!("{name}.wav"), inhalt: Inhalt::von_bytes(name.as_bytes()), bytes: 1 }
+    }
+
+    #[test]
+    fn lage_der_steps() {
+        let l = Lage { flaeche: Rect::from_min_size(pos2(100.0, 200.0), vec2(900.0, 300.0)), steps_x: 328.0, scroll_x: 0.0, scroll_y: 0.0, gruppe: 4, zeilen: 3, steps: 16, anschlag: None };
+        // 26 breit, 3 Abstand, nach je vier Steps 5 mehr (Entwurf)
+        assert_eq!(step_versatz(0, 4), 0.0);
+        assert_eq!(step_versatz(3, 4), 87.0);
+        assert_eq!(step_versatz(4, 4), 121.0);
+        assert_eq!(steps_breite(16, 4), 15.0 * 29.0 + 3.0 * 5.0 + 26.0);
+        assert_eq!(l.step_rect(1, 4).min, pos2(328.0 + 121.0, 200.0 + 30.0 + 5.0));
+        // Treffer: Knopf und die Lücke rechts davon, hinter dem letzten Step nichts mehr
+        assert_eq!(l.step_bei(328.0), Some(0));
+        assert_eq!(l.step_bei(328.0 + 27.0), Some(0));
+        assert_eq!(l.step_bei(328.0 + 29.0), Some(1));
+        assert_eq!(l.step_bei(327.0), None);
+        let ende = 328.0 + steps_breite(16, 4);
+        assert_eq!(l.step_bei(ende - 1.0), Some(15));
+        assert_eq!(l.step_bei(ende + 10.0), None);
+        assert_eq!(l.zeile_bei(200.0), Some(0));
+        assert_eq!(l.zeile_bei(289.9), Some(2));
+        assert_eq!(l.zeile_bei(290.0), None, "„+ Zeile“ ist keine Zeile");
+        // Triolen: Dreiergruppen
+        assert_eq!(step_versatz(3, 3), 3.0 * 29.0 + 5.0);
+    }
+
+    #[test]
+    fn stift_zeichnet_muster_oder_midi() {
+        let mut p = Projekt::neu("T", 120.0);
+        p.spur_hinzufuegen("MIDI 1", SpurArt::Midi);
+        p.spur_hinzufuegen("Audio 1", SpurArt::Audio);
+        // MIDI-Spur ohne Kit, Leiste „Steps“ zu: MIDI-Clip wie bisher
+        let id = stift_anlegen(&mut p, 0, 0.0, 4.0, false).unwrap();
+        assert!(matches!(b::clip(&p, &id).unwrap().inhalt, ClipInhalt::Midi(_)));
+        assert!(p.muster.is_empty() && p.spuren[0].drumkit.is_none());
+        // Leiste „Steps“ offen: Muster; die Spur ohne Instrument bekommt das Drum-Kit
+        let id = stift_anlegen(&mut p, 0, 4.0, 8.0, true).unwrap();
+        let c = b::clip(&p, &id).unwrap().clone();
+        assert!(matches!(c.inhalt, ClipInhalt::Muster(_)));
+        assert_eq!((c.name.as_str(), c.laenge), ("Muster 1", 8.0));
+        assert_eq!(p.muster[0].steps(), 16, "ein Takt in 4/4");
+        assert!(p.spuren[0].drumkit.is_some());
+        // jetzt hat die Spur ein Kit: der Stift zeichnet dort immer Muster
+        let id = stift_anlegen(&mut p, 0, 12.0, 4.0, false).unwrap();
+        assert!(matches!(b::clip(&p, &id).unwrap().inhalt, ClipInhalt::Muster(_)));
+        assert_eq!(p.muster.len(), 2);
+        assert_eq!(p.muster[1].name, "Muster 2");
+        // Audiospur: nichts
+        assert!(stift_anlegen(&mut p, 1, 0.0, 4.0, true).is_none());
+        // 3/4-Takt: ein Takt sind 12 Steps
+        p.taktart = Taktart { zaehler: 3, nenner: 4 };
+        stift_anlegen(&mut p, 0, 16.0, 3.0, false).unwrap();
+        assert_eq!(p.muster[2].steps(), 12);
+    }
+
+    #[test]
+    fn neues_muster_bekommt_zeilen_der_spur() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("Drums", SpurArt::Midi);
+        let kit = s.drumkit_mut().unwrap();
+        kit.klang_hinzufuegen("Kick", sample("k"));
+        kit.klang_hinzufuegen("Hat zu", sample("h"));
+        let id = leeres_muster(&mut p, 0).unwrap();
+        assert_eq!(p.muster(&id).unwrap().zeilen.iter().map(|z| (z.name.as_str(), z.ton)).collect::<Vec<_>>(), vec![("Kick", 36), ("Hat zu", 42)]);
+        // Spur mit Plugin-Instrument: vier Zeilen in General-MIDI-Lage, nach Noten benannt
+        let s = p.spur_hinzufuegen("Bass", SpurArt::Midi);
+        s.kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "s", "Serum 2").instrument = true;
+        let id = leeres_muster(&mut p, 1).unwrap();
+        assert_eq!(p.muster(&id).unwrap().zeilen.iter().map(|z| z.name.clone()).collect::<Vec<_>>(), vec!["C1", "D1", "F#1", "A#1"]);
+        assert!(p.spuren[1].drumkit.is_none(), "kein Kit neben dem Plugin");
+    }
+
+    #[test]
+    fn muster_aus_der_leiste_ablegen() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        // unter die Spuren: neue Spur „Drums“ mit Kit und leerem Muster
+        let c = muster_ablegen(&mut p, &mut a, None, 8.0, None).unwrap();
+        assert_eq!(p.spuren.len(), 1);
+        assert_eq!((p.spuren[0].name.as_str(), p.spuren[0].drumkit.is_some()), ("Drums", true));
+        let clip = b::clip(&p, &c).unwrap().clone();
+        assert_eq!((clip.position, clip.laenge), (8.0, 4.0));
+        assert_eq!(a.clips, vec![c.clone()]);
+        assert_eq!(a.spur.as_deref(), Some(p.spuren[0].id.as_str()));
+        // dasselbe Muster noch einmal auf die Spur: zweiter Clip, kein zweites Muster
+        let mid = p.muster[0].id.clone();
+        let c2 = muster_ablegen(&mut p, &mut a, Some(0), 16.0, Some(&mid)).unwrap();
+        assert_ne!(c, c2);
+        assert_eq!((p.muster.len(), p.muster_clips(&mid)), (1, 2));
+        // noch einmal unter die Spuren: „Drums 2“
+        muster_ablegen(&mut p, &mut a, None, 0.0, Some(&mid)).unwrap();
+        assert_eq!(p.spuren[1].name, "Drums 2");
+        // Audiospur und unbekanntes Muster: nichts
+        p.spur_hinzufuegen("Audio", SpurArt::Audio);
+        assert!(muster_ablegen(&mut p, &mut a, Some(2), 0.0, Some(&mid)).is_none());
+        assert!(muster_ablegen(&mut p, &mut a, Some(0), 0.0, Some("fehlt")).is_none());
+        assert_eq!(p.spuren.len(), 3);
+    }
+
+    #[test]
+    fn sample_wird_klang_und_zeile() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c = muster_ablegen(&mut p, &mut a, None, 0.0, None).unwrap();
+        let z = klang_als_zeile(&mut p, &c, "Kick 909", sample("kick")).unwrap();
+        let z2 = klang_als_zeile(&mut p, &c, "Hat offen", sample("oh")).unwrap();
+        let kit = p.spuren[0].drumkit.as_ref().unwrap();
+        assert_eq!(kit.klaenge.iter().map(|k| (k.name.as_str(), k.ton, k.choke)).collect::<Vec<_>>(), vec![("Kick 909", 36, 0), ("Hat offen", 46, 1)]);
+        let m = &p.muster[0];
+        assert_eq!((m.zeile(&z).unwrap().ton, m.zeile(&z2).unwrap().ton), (36, 46));
+        assert_eq!(p.samples().count(), 2, "die Samples gehören jetzt zum Projekt");
+        // ein zweites Muster auf der Spur bekommt gleich beide Zeilen
+        let c2 = muster_ablegen(&mut p, &mut a, Some(0), 4.0, None).unwrap();
+        let ClipInhalt::Muster(mc) = &b::clip(&p, &c2).unwrap().inhalt else { panic!() };
+        assert_eq!(p.muster(&mc.muster).unwrap().zeilen.len(), 2);
+        // Spur mit Plugin-Instrument: Klartext statt Klang
+        p.spuren[0].kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "s", "Serum 2").instrument = true;
+        let e = klang_als_zeile(&mut p, &c, "Snare", sample("sn")).unwrap_err();
+        assert!(e.contains("Serum 2"), "{e}");
+        // kein Muster-Clip
+        let mc = p.spuren[0].clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default())).id.clone();
+        assert!(klang_als_zeile(&mut p, &mc, "Snare", sample("sn")).is_err());
+    }
+
+    #[test]
+    fn umbenennen_nimmt_gleichnamige_clips_mit() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c1 = muster_ablegen(&mut p, &mut a, None, 0.0, None).unwrap();
+        let mid = p.muster[0].id.clone();
+        let c2 = muster_ablegen(&mut p, &mut a, Some(0), 4.0, Some(&mid)).unwrap();
+        b::clip_mut(&mut p, &c2).unwrap().name = "Fill".into();
+        muster_umbenennen(&mut p, &mid, " Beat A ");
+        assert_eq!(p.muster[0].name, "Beat A");
+        assert_eq!(b::clip(&p, &c1).unwrap().name, "Beat A");
+        assert_eq!(b::clip(&p, &c2).unwrap().name, "Fill", "eigener Clipname bleibt");
+        muster_umbenennen(&mut p, &mid, "  ");
+        assert_eq!(p.muster[0].name, "Beat A");
+    }
+
+    #[test]
+    fn texte() {
+        let t = Taktart::default();
+        assert_eq!(laenge_text(4.0, t), "1 Takt");
+        assert_eq!(laenge_text(8.0, t), "2 Takte");
+        assert_eq!(laenge_text(6.0, t), "1,5 Takte");
+        assert_eq!(laenge_text(3.0, t), "0,75 Takte");
+        assert_eq!(halbtoene_text(2.0), "+2 HT");
+        assert_eq!(halbtoene_text(-12.0), "−12 HT");
+        assert_eq!(halbtoene_text(0.0), "0 HT");
+    }
+
+    #[test]
+    fn laufender_step_folgt_dem_playhead() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c = muster_ablegen(&mut p, &mut a, None, 8.0, None).unwrap();
+        b::clip_mut(&mut p, &c).unwrap().laenge = 8.0;
+        let m = p.muster[0].clone();
+        let mut st = Status { spielt: true, position: 8.0, ..Default::default() };
+        assert_eq!(laufender_step(&p, &m, &st), Some(0));
+        st.position = 9.26;
+        assert_eq!(laufender_step(&p, &m, &st), Some(5));
+        st.position = 12.5; // zweiter Durchgang
+        assert_eq!(laufender_step(&p, &m, &st), Some(2));
+        st.position = 16.0; // hinter dem Clip
+        assert_eq!(laufender_step(&p, &m, &st), None);
+        st.position = 9.0;
+        st.spielt = false;
+        assert_eq!(laufender_step(&p, &m, &st), None);
+    }
+}

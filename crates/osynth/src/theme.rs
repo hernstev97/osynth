@@ -72,6 +72,13 @@ pub const ROLL_ZEILENLINIE: Color32 = weiss(5);
 /// Pianoroll: Linie unter jedem C
 pub const ROLL_OKTAVLINIE: Color32 = weiss(26);
 
+/// Step-Sequencer (OSY-26, Entwurf `design/automation-steps/steps.html`): Step-Knopf aus
+pub const STEP_AUS: Color32 = rgb(0x303034);
+/// Step-Knopf aus, jede zweite Gruppe etwas heller (FL)
+pub const STEP_AUS_GRUPPE: Color32 = rgb(0x3a3a3f);
+/// Ring des kleinen Reglers je Zeile
+pub const STEP_REGLER: Color32 = rgb(0x55555b);
+
 /// Spurfarben (Index = `osynth_modell::Farbe`)
 pub const SPURFARBEN: [Color32; 11] = [
     rgb(0xd4574d), rgb(0xdc8a3a), rgb(0xd6b43e), rgb(0x4a87d3), rgb(0x8a6fc8), rgb(0xc66597),

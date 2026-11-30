@@ -23,6 +23,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+// OSY-26: Step-Sequencer (Aktionen, Ablegen von außen)
+mod steps_app;
+
 /// Womit das Programm startet.
 pub enum Start {
     /// letzte Sitzung oder neues Projekt
@@ -76,6 +79,8 @@ pub struct App {
     arr: Arrangement,
     roll: Pianoroll,
     audio: AudioEditor,
+    /// Step-Sequencer für Muster-Clips im Reiter „Editor“ (OSY-26)
+    steps: crate::steps::StepEditor,
     wellen: Wellenformen,
     export: ExportDialog,
     meldungen: Vec<Meldung>,
@@ -357,6 +362,7 @@ impl App {
             arr: Arrangement::default(),
             roll: Pianoroll::default(),
             audio: AudioEditor::default(),
+            steps: Default::default(),
             wellen: Wellenformen::default(),
             export: ExportDialog::default(),
             meldungen,
@@ -646,6 +652,10 @@ impl App {
                     if self.bibliothek_ablegen(&pfade, pos) {
                         continue;
                     }
+                    // auf den Step-Sequencer (OSY-26): je Datei eine Zeile im Drum-Kit
+                    if self.steps_ablegen(&pfade, pos) {
+                        continue;
+                    }
                     match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
                         Some((spur, schlag)) => self.dateien_einfuegen(pfade.clone(), spur, schlag, true),
                         None => self.dateien_einfuegen(pfade.clone(), None, self.status.position, true),
@@ -739,6 +749,7 @@ impl App {
         self.arr = Arrangement::default();
         self.roll = Pianoroll::default();
         self.audio = AudioEditor::default();
+        self.steps = Default::default();
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -1324,6 +1335,7 @@ impl App {
                     Err(e) => self.melden(format!("Kleben: {e}"), true),
                 }
             }
+            Aktion::Steps(a) => self.steps_aktion(a),
         }
     }
 
@@ -1429,7 +1441,11 @@ impl App {
                 andere => {
                     let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
                     let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
-                    if tasten::weiche(editor, midi) == tasten::Weiche::Editor {
+                    // OSY-26: hat der Step-Sequencer den Fokus, gehen die Kürzel an ihn
+                    let muster = self.roll.clip.clone().filter(|id| editor && b::clip(&self.sitzung.projekt, id).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Muster(_))));
+                    if let Some(id) = muster {
+                        self.steps.taste(andere, &mut self.sitzung.projekt, &id);
+                    } else if tasten::weiche(editor, midi) == tasten::Weiche::Editor {
                         // wie im Arrangement: Text in die System-Zwischenablage, sonst liefert
                         // egui-winit Strg+V nicht als Ereignis
                         let n = self.roll.auswahl.len();
@@ -1516,9 +1532,14 @@ impl App {
             }
             UntenReiter::Editor => {
                 let audio = self.roll.clip.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
+                let muster = self.roll.clip.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Muster(_)));
                 if audio {
                     let id = self.roll.clip.clone().unwrap();
                     self.audio.kopfleiste(ui, info_r, projekt, &id, &self.auswahl.clips);
+                } else if muster {
+                    // OSY-26: Step-Sequencer
+                    let id = self.roll.clip.clone().unwrap();
+                    self.steps.kopfleiste(ui, info_r, projekt, &id);
                 } else {
                     self.roll.kopfleiste(ui, info_r, projekt);
                 }
@@ -1526,6 +1547,7 @@ impl App {
         }
 
         let inhalt = Rect::from_min_max(pos2(innen.min.x, kopf.max.y), innen.max);
+        self.steps.ausgeblendet();
         if !self.unten_zu && inhalt.height() > 4.0 {
             let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).id_salt(("unten", self.reiter as u8)));
             kind.set_clip_rect(inhalt.intersect(ui.clip_rect()));
@@ -1534,7 +1556,16 @@ impl App {
                 (UntenReiter::Editor, _) => {
                     let id = self.roll.clip.clone();
                     let audio = id.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
-                    if audio {
+                    let muster = id.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Muster(_)));
+                    if muster {
+                        // OSY-26: Step-Sequencer für Muster-Clips
+                        let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
+                        let sitzung = &self.sitzung;
+                        let pfad = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
+                        let d = crate::steps::StepDaten { projekt: &mut projekt, status: &self.status, aktionen, sample_pfad: &pfad, extern_ziehen: self.dnd_pos };
+                        self.steps.zeichnen(&mut kind, inhalt, d, id.as_deref().unwrap());
+                        self.sitzung.projekt = projekt;
+                    } else if audio {
                         let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
                         let sitzung = &self.sitzung;
                         let pfad = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
@@ -1817,6 +1848,8 @@ impl App {
             let pfad2 = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
             // rechte Maustaste als drittes Werkzeug (OSY-54, Einstellung)
             self.arr.werkzeug_rechts = self.einst.rechte_maustaste;
+            // OSY-26: mit offener Leiste „Steps“ zeichnet der Stift Muster
+            self.arr.stift_muster = self.leiste.offen == Some(crate::leiste::Liste::Steps);
             self.arr.zeichnen(
                 ui,
                 arr_r,
@@ -1876,6 +1909,8 @@ impl App {
             self.gemeldete_spur = Some(self.auswahl.spur.clone());
             self.befehl(Befehl::SpurAusgewaehlt { spur_id: self.auswahl.spur.clone() });
         }
+        // OSY-26: Muster-Clips wiederholen ihr Muster (Länge des Durchgangs folgt dem Muster)
+        self.sitzung.projekt.muster_clips_abgleichen();
         // Engine abgleichen, Undo festhalten
         if let Some(e) = &self.engine {
             e.projekt(&self.sitzung.projekt);
@@ -1952,7 +1987,7 @@ impl App {
 
     /// Wie ein Wayland-Drop von außen (Tests): Dateien an `pos` ablegen.
     pub fn extern_ablegen(&mut self, pfade: Vec<PathBuf>, pos: Pos2) {
-        if self.bibliothek_ablegen(&pfade, pos) {
+        if self.bibliothek_ablegen(&pfade, pos) || self.steps_ablegen(&pfade, pos) {
             return;
         }
         match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
