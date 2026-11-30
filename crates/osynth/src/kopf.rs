@@ -151,10 +151,12 @@ impl Kopf {
         let gesamt = b1 + b2 + lcd.breite + b3 + 30.0;
         // ---------- rechts ----------
         let rechts_ende = rect.max.x - 14.0;
-        let cpu = format!("CPU {} %", d.status.cpu.round() as i32);
-        let cpu_b = malen::textbreite(&p, &cpu, theme::schrift(12.0));
+        // CPU-Anzeige mit festem Platz (Breite von „CPU >100 %“), rechtsbündig: Die Zahl
+        // wechselt laufend ihre Breite und darf die Kopfzeile nicht verschieben.
+        let cpu = cpu_text(d.status.cpu);
+        let cpu_b = malen::textbreite(&p, &cpu_text(1000.0), theme::schrift(12.0));
+        p.text(pos2(rechts_ende, cy), Align2::RIGHT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
         let mut rx = rechts_ende - cpu_b;
-        p.text(pos2(rx, cy), Align2::LEFT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
         // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1): erst das Wort „Ausgangsschutz“
         // weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den Master-Pegel
         // schmal zeichnen (Stevens Entscheidung 30.11.: nie ganz weglassen).
@@ -693,5 +695,57 @@ mod tests_kopf_rechts {
         assert_eq!(kopf_rechts_aufteilung(300.0, 94.0, 100.0), (true, PEGEL_BREIT));
         assert_eq!(kopf_rechts_aufteilung(100.0, 94.0, 100.0), (true, PEGEL_SCHMAL));
         assert_eq!(kopf_rechts_aufteilung(-50.0, 94.0, 100.0), (true, PEGEL_SCHMAL));
+    }
+}
+
+/// Text der CPU-Anzeige; Werte über 100 % (Überlast) werden als „>100 %“ gezeigt, damit der
+/// feste Platz reicht.
+fn cpu_text(cpu: f32) -> String {
+    let c = cpu.round();
+    if !c.is_finite() || c < 0.0 { "CPU – %".into() } else if c > 100.0 { "CPU >100 %".into() } else { format!("CPU {} %", c as i32) }
+}
+
+#[cfg(test)]
+mod tests_ruhig {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    /// Die Kopfzeile darf sich nicht bewegen, wenn sich nur Anzeigewerte ändern (CPU, LUFS,
+    /// Pegel, Position). Steven, 30.11.: „die Zahl der CPU-Usage bringt die ganze Top-Bar zum
+    /// Jittern“. Geprüft an breiter (F) und schmaler Kopfzeile (HDMI-A-1).
+    #[test]
+    fn kopfzeile_springt_nicht() {
+        let tmp = tempfile::tempdir().unwrap();
+        for breite in [2259.0f32, 1920.0, 1600.0] {
+            let mut lagen: Vec<Vec<(String, egui::Rect)>> = Vec::new();
+            for (cpu, lufs, pos) in [(0.0f32, -70.0f32, 0.0f64), (7.0, -8.4, 3.25), (57.0, -14.0, 67.5), (100.0, -23.0, 1003.9), (250.0, -1.0, 9.0)] {
+                let ordner = tmp.path().join(format!("p-{breite}-{cpu}"));
+                let mut s = Sitzung::neu(&ordner, "Nachtfahrt").unwrap();
+                let st = Status { cpu, lufs_integriert: lufs, position: pos, schutz_grenze_db: 6.0, ..Default::default() };
+                let mut kopf = Kopf::default();
+                let mut h = Harness::builder().with_size(egui::vec2(breite, 56.0)).build_ui(|ui| {
+                    crate::theme::einrichten(ui.ctx());
+                    let mut aktionen = Vec::new();
+                    let r = ui.max_rect();
+                    kopf.zeichnen(ui, r, KopfDaten { sitzung: &mut s, status: &st, engine_fehler: None, zuletzt: &[], aktionen: &mut aktionen, schutz_zaehler: 0 });
+                });
+                h.run_steps(3);
+                let mut l: Vec<(String, egui::Rect)> = h
+                    .query_all_by_label_contains("")
+                    .filter_map(|n| {
+                        use egui_kittest::kittest::NodeT;
+                        n.accesskit_node().label().map(|t| (t, n.rect()))
+                    })
+                    .filter(|(t, _)| !t.is_empty())
+                    .collect();
+                l.sort_by(|a, b| a.0.cmp(&b.0));
+                lagen.push(l);
+            }
+            assert!(!lagen[0].is_empty(), "keine Bedienelemente gefunden");
+            for l in &lagen[1..] {
+                assert_eq!(&lagen[0], l, "Kopfzeile bei Breite {breite} verschiebt sich mit den Anzeigewerten");
+            }
+        }
     }
 }
