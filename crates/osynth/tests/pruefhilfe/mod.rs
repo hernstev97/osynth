@@ -19,6 +19,32 @@ pub const STRG: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, ma
 pub const STRG_UMSCHALT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 pub const SR: u32 = 48000;
 
+/// Sandkasten für Tests, die überall hinklicken oder Projekte wechseln: eigenes HOME (keine
+/// Einstellungen, keine „Zuletzt“-Liste, keine Plugins aus Stevens Ordnern), kein Bildschirm und
+/// kein D-Bus (ein Dateidialog kann nicht aufgehen), kein Audio-Server (nichts kann klingen).
+/// Als Erstes im Test aufrufen.
+pub fn sandkasten() {
+    static EINMAL: std::sync::Once = std::sync::Once::new();
+    EINMAL.call_once(|| {
+        let d = tempfile::tempdir().unwrap().keep();
+        for u in ["home", "run", "config", "data"] {
+            std::fs::create_dir_all(d.join(u)).unwrap();
+        }
+        // SAFETY: einmal, bevor der Test etwas startet, das die Umgebung liest
+        unsafe {
+            std::env::set_var("HOME", d.join("home"));
+            std::env::set_var("XDG_CONFIG_HOME", d.join("config"));
+            std::env::set_var("XDG_DATA_HOME", d.join("data"));
+            std::env::set_var("XDG_RUNTIME_DIR", d.join("run"));
+            std::env::set_var("PIPEWIRE_RUNTIME_DIR", d.join("run"));
+            std::env::set_var("JACK_NO_START_SERVER", "1");
+            for v in ["DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "DISPLAY", "OSYNTH_EINSTELLUNGEN", "OSYNTH_BIBLIOTHEK"] {
+                std::env::remove_var(v);
+            }
+        }
+    });
+}
+
 /// Die laufende App. Das Projekt liegt in `wurzel/Projekt`.
 pub struct Pr {
     pub h: Harness<'static, App>,
@@ -220,10 +246,37 @@ impl Pr {
         self.bis(10.0, "Version wiederherstellen", |a| a.sitzung().aktuelle_version().is_some_and(|v| v.nummer > aktuell));
     }
 
+    /// Projektmenü der Kopfzeile öffnen (der Projektname links neben „OSYNTH“).
+    pub fn projektmenue(&mut self) {
+        self.klick(pos2(142.0, theme::KOPF_H / 2.0));
+        assert!(self.gibt_es("Öffnen …"), "das Projektmenü ist nicht aufgegangen");
+    }
+
+    /// Über „Zuletzt“ im Projektmenü in das Projekt im Ordner `ordner` wechseln.
+    pub fn projekt_oeffnen(&mut self, ordner: &Path) {
+        let name = ordner.file_name().unwrap().to_string_lossy().to_string();
+        let ziel = std::fs::canonicalize(ordner).unwrap();
+        self.projektmenue();
+        self.klick_auf(&name);
+        self.bis(10.0, "Projektwechsel", |a| std::fs::canonicalize(a.sitzung().ordner()).is_ok_and(|o| o == ziel));
+        self.wurzel = ordner.parent().unwrap().to_path_buf();
+    }
+
     /// Offline-Export des Projekts, wie es gerade in der App steht (Schläge `von`…`bis`).
     pub fn export(&self, name: &str, von: f64, bis: f64) -> Vec<f32> {
         export(self.app().sitzung(), &self.wurzel.join(name), von, bis)
     }
+}
+
+/// Ein zweites Projekt auf der Platte anlegen (eine Audiospur „Andere“, Tempo 87), gesichert, und
+/// in „Zuletzt“ eintragen. Vor [`starten`] aufrufen, im Sandkasten.
+pub fn anderes_projekt(ordner: &Path) -> Projekt {
+    let mut s = Sitzung::neu(ordner, "Anderes").unwrap();
+    s.projekt.tempo = 87.0;
+    s.projekt.spur_hinzufuegen("Andere", SpurArt::Audio);
+    s.speichern(None).unwrap();
+    osynth::sitzung::zuletzt_merken(ordner).unwrap();
+    s.projekt.clone()
 }
 
 pub fn export(s: &Sitzung, ziel: &Path, von: f64, bis: f64) -> Vec<f32> {

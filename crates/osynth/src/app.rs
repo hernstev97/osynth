@@ -130,6 +130,11 @@ pub struct App {
     /// Wiederherstellen einer Version wartet auf die aktuellen Plugin-Zustände, damit der
     /// Stand davor vollständig als Version bleibt (OSY-51)
     wiederherstellen_wartet: Option<crate::plugin_zustaende::Warten<u32>>,
+    /// Beenden wartet darauf, dass Wiedergabe und Aufnahme stehen (OSY-77): seit wann
+    beenden_stoppt: Option<Instant>,
+    /// Projektwechsel wartet darauf, dass Wiedergabe und Aufnahme stehen (OSY-77): neue Sitzung,
+    /// Ordner, seit wann
+    wechsel_stoppt: Option<(Sitzung, Option<PathBuf>, Instant)>,
     /// Gesichert, das Fenster darf zu
     beenden_frei: bool,
     /// Sichern beim Beenden schlug fehl: das nächste Schließen beendet ohne Sichern
@@ -443,6 +448,8 @@ impl App {
             beenden: None,
             autosichern_wartet: None,
             wiederherstellen_wartet: None,
+            beenden_stoppt: None,
+            wechsel_stoppt: None,
             beenden_frei: false,
             beenden_fehlgeschlagen: false,
             einst,
@@ -745,7 +752,14 @@ impl App {
                 return;
             }
         };
-        if self.wechsel_wartet.is_some() {
+        if self.wechsel_wartet.is_some() || self.wechsel_stoppt.is_some() {
+            return;
+        }
+        // läuft Wiedergabe oder Aufnahme: erst stoppen wie mit der Leertaste, damit die Aufnahme
+        // und ein Durchgang der Automation noch ins alte Projekt kommen (OSY-77)
+        if !self.demo && self.transport_laeuft() {
+            self.befehl(Befehl::Stop);
+            self.wechsel_stoppt = Some((neu, ordner, Instant::now()));
             return;
         }
         // erst die aktuellen Plugin-Zustände holen (wie Strg+S und Beenden), dann sichern und
@@ -763,7 +777,16 @@ impl App {
         self.projekt_wechseln_jetzt(neu, ordner);
     }
 
-    fn wechsel_pruefen(&mut self) {
+    fn wechsel_pruefen(&mut self, ctx: &egui::Context) {
+        if let Some(seit) = self.wechsel_stoppt.as_ref().map(|w| w.2) {
+            let laeuft = self.transport_laeuft();
+            self.stop_abschliessen(ctx);
+            if (!laeuft || seit.elapsed() > crate::beenden::STOP_FRIST)
+                && let Some((neu, ordner, _)) = self.wechsel_stoppt.take()
+            {
+                self.projekt_wechseln(Ok(neu), ordner);
+            }
+        }
         let fertig = match &self.wechsel_wartet {
             Some((_, _, offen, seit)) => offen.is_empty() || seit.elapsed() > Duration::from_secs(2),
             None => false,
@@ -941,9 +964,38 @@ impl App {
     /// Beenden anstoßen: Plugin-Zustände holen (höchstens [`crate::beenden::PLUGIN_FRIST`]),
     /// danach sichern und das Fenster schließen ([`App::beenden_schritt`]).
     fn beenden_anstossen(&mut self) {
-        if self.beenden.is_some() || self.beenden_frei {
+        if self.beenden.is_some() || self.beenden_frei || self.beenden_stoppt.is_some() {
             return;
         }
+        // läuft Wiedergabe oder Aufnahme: erst stoppen wie mit der Leertaste (OSY-77). Sonst fehlt
+        // die Aufnahme im Projekt, und ein Write-Durchgang der Automation bleibt halb fertig.
+        if !self.demo && self.transport_laeuft() {
+            self.befehl(Befehl::Stop);
+            self.beenden_stoppt = Some(Instant::now());
+            return;
+        }
+        self.beenden_plugins_holen();
+    }
+
+    /// Wiedergabe oder Aufnahme läuft, oder eine Aufnahme ist noch nicht bei der Oberfläche
+    /// angekommen (frisch aus der Engine gelesen).
+    fn transport_laeuft(&mut self) -> bool {
+        let Some(e) = &self.engine else { return false };
+        self.status = e.status();
+        self.status.spielt || self.status.nimmt_auf || self.status.aufnahme_offen
+    }
+
+    /// Was ein Stop hinterlässt, ins Projekt holen: fertige Aufnahmen und den Durchgang der
+    /// Automation (ausdünnen, Write wird Touch). Braucht einen frischen `status`.
+    fn stop_abschliessen(&mut self, ctx: &egui::Context) {
+        self.ereignisse();
+        if let Some(ziele) = self.automation.bild_ende(ctx, &mut self.sitzung.projekt, &self.status) {
+            self.befehl(Befehl::AutomationHalten { ziele });
+        }
+    }
+
+    /// Zweiter Schritt des Beendens: Plugin-Zustände holen, danach sichert [`App::beenden_schritt`].
+    fn beenden_plugins_holen(&mut self) {
         let laufend: Vec<String> = if self.demo || self.engine.is_none() {
             Vec::new()
         } else {
@@ -974,6 +1026,17 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
             self.beenden_anstossen();
+        }
+        // erst muss der Transport stehen und die Aufnahme im Projekt sein (OSY-77)
+        if let Some(seit) = self.beenden_stoppt {
+            let laeuft = self.transport_laeuft();
+            self.stop_abschliessen(ctx);
+            if laeuft && seit.elapsed() < crate::beenden::STOP_FRIST {
+                ctx.request_repaint_after(Duration::from_millis(16));
+                return;
+            }
+            self.beenden_stoppt = None;
+            self.beenden_plugins_holen();
         }
         let Some((seit, offen)) = &self.beenden else { return };
         if !offen.is_empty() && seit.elapsed() < crate::beenden::PLUGIN_FRIST {
@@ -1957,7 +2020,7 @@ impl App {
         self.sichern_pruefen();
         self.duplizieren_pruefen();
         self.loeschen_pruefen();
-        self.wechsel_pruefen();
+        self.wechsel_pruefen(&ctx);
         self.wiederherstellen_pruefen();
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {
