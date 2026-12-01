@@ -24,6 +24,10 @@
 //!   Phase 0 genau am Sample des Note-An, sofort still am Note-Aus. So lässt sich am Ausgang
 //!   nachmessen, auf welchem Sample eine Note beginnt und wie hoch sie klingt.
 //!
+//! * `osynth.test.last` (OSY-90): wie `osynth.test.ton`, rechnet aber für jeden Block
+//!   [`LAST_MS`] Millisekunden lang (aktives Warten). Damit lässt sich messen, ob mehrere
+//!   Plugin-Prozesse gleichzeitig rechnen oder nacheinander.
+//!
 //! Bauen: `cargo build -p osynth-testplugin`; das Bundle ist `target/<profil>/libosynth_testplugin.so`
 //! (als `.clap` kopieren oder direkt laden, der Name ist für CLAP egal).
 use clack_extensions::audio_ports::{AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts, PluginAudioPortsImpl};
@@ -52,6 +56,9 @@ pub const PARAM_FAHRT: u32 = 2;
 /// Dauer einer Fahrt in Sekunden
 pub const FAHRT_S: f64 = 0.25;
 pub const ID_TON: &str = "osynth.test.ton";
+pub const ID_LAST: &str = "osynth.test.last";
+/// Rechenzeit von `osynth.test.last` je Block, Millisekunden
+pub const LAST_MS: u64 = 10;
 /// Latenz von `osynth.test.verzoegerung` in Samples
 pub const VERZOEGERUNG: usize = 64;
 
@@ -60,6 +67,8 @@ const DUCKER: u8 = 1;
 const VERZ: u8 = 2;
 const PEGEL: u8 = 3;
 const TON: u8 = 4;
+/// Index in der Liste der Fabrik (hinter den Regler-Instrumenten)
+const LAST: u8 = 11;
 
 pub struct TestPlugin<const M: u8>;
 
@@ -137,7 +146,7 @@ impl<const M: u8> PluginMainThreadParams for Haupt<'_, M> {
 
 impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
     fn count(&self, is_input: bool) -> u32 {
-        if M == TON {
+        if M == TON || M == LAST {
             return if is_input { 0 } else { 1 };
         }
         if is_input { 2 } else { 1 }
@@ -162,11 +171,11 @@ impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
 
 impl<const M: u8> PluginNotePortsImpl for Haupt<'_, M> {
     fn count(&self, is_input: bool) -> u32 {
-        if M == TON && is_input { 1 } else { 0 }
+        if (M == TON || M == LAST) && is_input { 1 } else { 0 }
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if M == TON && is_input && index == 0 {
+        if (M == TON || M == LAST) && is_input && index == 0 {
             writer.set(&NotePortInfo { id: ClapId::new(0), name: b"Noten", supported_dialects: NoteDialects::CLAP, preferred_dialect: Some(NoteDialect::Clap) });
         }
     }
@@ -292,7 +301,14 @@ impl<'a, const M: u8> PluginAudioProcessor<'a, Geteilt, Haupt<'a, M>> for Prozes
         let na = if M == PEGEL { self.ereignisse(events.input, events.output, &mut aend) } else { 0 };
         let pegel_anfang = self.pegel;
         let (ein, aus) = audio.raw_buffers();
-        if M == TON {
+        if M == TON || M == LAST {
+            if M == LAST {
+                // künstliche Rechenzeit: aktiv warten (wie ein rechnendes Plugin, kein Schlaf)
+                let t = std::time::Instant::now();
+                while t.elapsed() < std::time::Duration::from_millis(LAST_MS) {
+                    std::hint::spin_loop();
+                }
+            }
             let Some(b) = aus.first() else { return Ok(ProcessStatus::Continue) };
             if b.data32.is_null() || b.channel_count < 2 {
                 return Ok(ProcessStatus::Continue);
@@ -387,7 +403,7 @@ impl<const M: u8> Plugin for TestPlugin<M> {
         if M == PEGEL {
             builder.register::<PluginParams>();
         }
-        if M == TON {
+        if M == TON || M == LAST {
             builder.register::<PluginNotePorts>();
         }
     }
@@ -406,7 +422,7 @@ pub struct Eintrag {
 }
 
 struct Fabrik {
-    beschreibungen: [PluginDescriptor; 11],
+    beschreibungen: [PluginDescriptor; 12],
 }
 
 impl Entry for Eintrag {
@@ -425,6 +441,7 @@ impl Entry for Eintrag {
                     instrument(regler::ID_REGLER_SYNTH, "Regler-Synth"),
                     instrument(regler::ID_AUSDRUCK, "Ausdruck-Messer"),
                     instrument(regler::ID_AUSDRUCK_NOTEN, "Ausdruck-Messer Noten"),
+                    instrument(ID_LAST, "Last"),
                 ],
             }),
         })
@@ -458,7 +475,8 @@ impl PluginFactoryImpl for Fabrik {
             7 => regler_instanz::<{ regler::CC2 }>(host_info, d),
             8 => regler_instanz::<{ regler::SYNTH }>(host_info, d),
             9 => regler_instanz::<{ regler::AUSDRUCK }>(host_info, d),
-            _ => regler_instanz::<{ regler::AUSDRUCK_NOTEN }>(host_info, d),
+            10 => regler_instanz::<{ regler::AUSDRUCK_NOTEN }>(host_info, d),
+            _ => PluginInstance::new::<TestPlugin<LAST>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
         })
     }
 }

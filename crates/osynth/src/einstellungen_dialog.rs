@@ -57,6 +57,8 @@ pub struct Daten<'a> {
     /// Pfad der Einstellungsdatei, `None` = nur für diese Sitzung (Demo, Vorführung)
     pub datei: Option<&'a std::path::Path>,
     pub aktionen: &'a mut Vec<Aktion>,
+    /// Stand des gehaltenen Leistungsprofils als Hinweis hinter dem Schalter (OSY-90)
+    pub leistungsprofil: &'a str,
 }
 
 impl Dialog {
@@ -145,7 +147,7 @@ impl Dialog {
                 kind.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 geaendert |= match self.reiter {
                     Reiter::Allgemein => allgemein(&mut kind, &mut d),
-                    Reiter::Audio => audio(&mut kind, d.einst, d.engine, d.status, d.geraete, d.aktionen),
+                    Reiter::Audio => audio(&mut kind, d.einst, d.engine, d.status, d.geraete, d.aktionen, d.leistungsprofil),
                     Reiter::Midi => midi(&mut kind, d.einst, d.engine, d.geraete, d.aktionen),
                     Reiter::Kuerzel => self.kuerzel(&mut kind, d.einst),
                 };
@@ -344,7 +346,7 @@ fn bearbeiten(ui: &mut Ui, einst: &mut Einstellungen) -> bool {
     geaendert
 }
 
-fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status: &Status, g: &Geraete, aktionen: &mut Vec<Aktion>) -> bool {
+fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status: &Status, g: &Geraete, aktionen: &mut Vec<Aktion>, leistungsprofil: &str) -> bool {
     let mut geaendert = false;
     abschnitt(ui, "Ausgabe");
     if g.verbunden {
@@ -405,6 +407,17 @@ fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status
         });
         let khz = theme::zahl(g.abtastrate as f64 / 1000.0, if g.abtastrate % 1000 == 0 { 0 } else { 1 });
         zeile_text(ui, "Abtastrate", &format!("{khz} kHz"), "vom Audio-Server (PipeWire)");
+        // OSY-90: Leistungsprofil des Systems halten, solange OSYNTH läuft
+        if let Some(an) = zeile_schalter(
+            ui,
+            "Leistungsprofil",
+            einst.audio.leistungsprofil,
+            "Hält das System auf „Leistung“, solange OSYNTH läuft: Der Prozessor taktet dann bei Audio-Last hoch, Plugins rechnen etwa doppelt so schnell. Nichts wird dauerhaft verstellt.",
+            leistungsprofil,
+        ) {
+            einst.audio.leistungsprofil = an;
+            geaendert = true;
+        }
         trenner(ui);
         abschnitt(ui, "Eingabe");
         let mut geraete: Vec<&str> = Vec::new();
@@ -628,6 +641,18 @@ fn schalter(p: &egui::Painter, r: Rect, an: bool, hover: bool) {
     p.rect_filled(r, CornerRadius::same(9), bg);
     let x = if an { r.max.x - 2.0 - 6.5 } else { r.min.x + 2.0 + 6.5 };
     p.circle_filled(pos2(x, r.center().y), 6.5, if an { theme::AMBER_TEXT } else { theme::T_2 });
+}
+
+/// Zeile mit einem Schalter und einem Hinweis dahinter. `Some(neu)`, wenn umgeschaltet wurde.
+fn zeile_schalter(ui: &mut Ui, name: &str, an: bool, tipp: &str, h: &str) -> Option<bool> {
+    let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+    label(ui, z, name);
+    let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.5), vec2(30.0, 17.0));
+    let r = ui.interact(sw.expand(4.0), Id::unique(("osynth-e-schalter", name)), Sense::click()).on_hover_text(tipp);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, an, name));
+    schalter(ui.painter(), sw, an, r.hovered());
+    hinweis(ui, sw.max.x + 12.0, z.center().y, h);
+    r.clicked().then_some(!an)
 }
 
 /// Kopfhörer: Schalter und Deckel (ziehen, Mausrad, Doppelklick = −12 dB wie im Mixer).

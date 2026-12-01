@@ -45,9 +45,17 @@ Dieses Dokument gilt für **jeden Agenten** (Claude, Codex, Antigravity usw.). D
    - Deterministische 64-Bit-Analyse, kohärente Testsignale, analytische Referenzen; `docs/messplatz-verfahren.md`, Rust-Code und `tools/messplatz-gegenprobe/gegenprobe.py` bleiben immer synchron.
    - Jeder Fix bekommt einen Test, der vorher scheitert und danach grün ist; Plugin-abhängige Tests werden nicht still als `passed` übersprungen.
 
+8. **Leistung & Aussetzer (`osynth-engine`, `osynth-plugin-host`, `osynth`; OSY-90, `docs/leistung-knistern-2026-12-01.md`):**
+   - **Budget je Block:** Ein Block ist gerechnet, bevor seine Dauer um ist. Plugin-Prozesse haben dafür bis **85 %** der Blockdauer (`Konfig::frist_anteil`). Was später kommt, fehlt der Spur für einen Block und ist als Knacken zu hören. Jeder solche Block wird gezählt (`Status::plugin_verpasst`, dazu `ueberlast` und `aussetzer`) und in der Kopfzeile gezeigt; nie still verwerfen.
+   - **Plugin-Prozesse rechnen gleichzeitig, nie nacheinander:** Alle fremden Plugins einer Stufe werden angestoßen, bevor der Audio-Thread eigene Geräte rechnet oder wartet. Das erste Plugin einer Spur in einer späteren Ebene des Rechenplans (Sidechain) wird vorab angestoßen (`Kern::vorab_anstossen`). Keine Änderung am Rechenplan darf die Rechenzeiten unabhängiger Plugins addieren (Test `crates/osynth-engine/tests/leistung.rs`).
+   - **Erst messen, dann ändern:** `osynth --leistung ORDNER` rechnet eine Kopie des Projekts über die echte Engine, stumm (kein Ausgang verbunden), und zählt Aussetzer des Audio-Servers, Blöcke über 100 %, verpasste Plugin-Blöcke und die Spitzen je Plugin-Prozess. Entscheidend sind Höchstwerte und Zähler, nicht Mittelwerte. Jede Leistungsänderung bekommt einen Lauf vorher und nachher (`docs/messungen/leistung/`).
+   - **Prozessortakt:** OSYNTH hält das Leistungsprofil des Systems, solange es läuft (`leistungsprofil.rs`, abschaltbar in den Einstellungen). Ohne das rechnen Plugins auf diesem Rechner bis zu 2,5-mal so lange. Systemeinstellungen werden nie dauerhaft verstellt; Demo, Vorführung und Tests halten nichts.
+   - **CPU-Anzeige:** Mittel über 0,3 s und eine Spitze, die 2 s stehen bleibt, beide aus der Engine (`last.rs`). Die Oberfläche fordert dafür kein Neuzeichnen an.
+
 ---
 
 ## Pflichtprüfungen vor jedem Abschluss
 - `cargo test` für alle betroffenen Crates (offline, stumm; bei `osynth-stretch` mit `OSYNTH_THIRD_PARTY=...`).
 - Bei Änderungen an `crates/osynth/Cargo.toml`: `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"` muss leer bleiben.
 - Bei Änderungen am Audio-Pfad: `assert_no_alloc`-Tests ausführen.
+- Bei Änderungen am Rechenplan, an der Plugin-Übergabe oder an der Frist: `cargo test -p osynth-engine --test leistung` und ein Messlauf `osynth --leistung` (vorher/nachher).

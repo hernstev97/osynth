@@ -8,6 +8,10 @@ Aus dem Anwendungsmenü („OSYNTH“) oder im Terminal:
     osynth                 letzte Sitzung oder neues Projekt in ~/Musik/OSYNTH
     osynth --demo          Beispielprojekt „Nachtfahrt“ (ohne Ton)
     osynth --selbsttest    Rauchtest ohne Fenster und ohne Ton (Exit 0 = alles gut)
+    osynth --leistung ORDNER
+                           Messlauf ohne Fenster und ohne Ton: rechnet eine Kopie des
+                           Projekts 20 s lang und zählt Aussetzer (--sekunden N,
+                           --leistungsprofil, --bericht DATEI.json)
 
 Voraussetzungen
 ---------------
@@ -15,10 +19,25 @@ Voraussetzungen
 - Vulkan-Treiber der Grafikkarte: vulkan-radeon, vulkan-intel oder nvidia-utils.
 - Plugins: VST3 in ~/.vst3, CLAP in ~/.clap. Windows-Plugins über yabridge.
 
+Knistern, Aussetzer
+-------------------
+Die Kopfzeile zeigt rechts die Auslastung des Audio-Threads: den Mittelwert und
+„max“, den teuersten Block der letzten 2 Sekunden. Nach einem Aussetzer ist die
+Anzeige 3 Sekunden rot; der Tooltip nennt die Zähler seit Programmstart.
+
+OSYNTH hält das Leistungsprofil des Systems, solange es läuft (Paket
+power-profiles-daemon; Einstellungen → Audio → Leistungsprofil). Ohne das
+taktet der Prozessor bei Audio-Last nicht hoch, und Plugins rechnen mehr als
+doppelt so lange. Nichts wird dauerhaft verstellt.
+
+Empfohlen, einmalig (danach neu anmelden): Speicher sperren ohne Grenze
+
+    sudo usermod -aG realtime $USER
+
 Ohren schützen
 --------------
 Der Kopfhörer-Modus ist von Anfang an an: Der Ausgang liegt fest 12 dB unter
-dem Mix. Der Ausgangsschutz schaltet bei mehr als +6 dBFS, NaN oder Inf sofort
+dem Mix. Der Ausgangsschutz schaltet bei mehr als +18 dBFS (einstellbar), NaN oder Inf sofort
 stumm. Trotzdem beim ersten Start leise anfangen.
 
 Beispiel-Loops (CC0)

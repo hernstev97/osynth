@@ -115,6 +115,12 @@ pub struct Header {
     pub shutdown: AtomicU32,
     /// Rechenzeit des Plugins im letzten Block, in Nanosekunden (vom Worker gemessen)
     pub plugin_ns: AtomicU64,
+    /// Zeitpunkt, zu dem die Engine den laufenden Block angestoßen hat (`now_ns`, dieselbe
+    /// monotone Uhr in beiden Prozessen). Nur für die Messung der Weckzeit (OSY-90).
+    pub send_ns: AtomicU64,
+    /// Weckzeit des letzten Blocks: vom Anstoßen bis der Audio-Thread des Workers zu rechnen
+    /// beginnt, ns (vom Worker gemessen; der Host liest das nur als Messwert)
+    pub wach_ns: AtomicU64,
     /// vom Plugin gemeldete Latenz in Samples
     pub plugin_latency: AtomicU32,
     /// Worker setzt 1, sobald sein Audio-Thread läuft
@@ -379,6 +385,9 @@ pub struct Shm {
     /// Prozesslokal aus `groesse` berechnete Kanalzahl für Neben-Busse.
     /// Wird niemals aus dem gemeinsamen (vom Worker beschreibbaren) Header gelesen (K2).
     vorrat: usize,
+    /// `mlock` ist gelungen: Die Seiten bleiben im Arbeitsspeicher (kein Seitenfehler im
+    /// Audio-Thread). Scheitert es (Grenze `RLIMIT_MEMLOCK`), läuft der Block ungesperrt weiter.
+    gesperrt: bool,
 }
 unsafe impl Send for Shm {}
 unsafe impl Sync for Shm {}
@@ -449,11 +458,16 @@ impl Shm {
             return Err(std::io::Error::last_os_error());
         }
         // Seiten sofort einlagern und sperren, damit im Audio-Thread kein Page-Fault passiert.
-        unsafe {
-            let _ = libc::mlock(p, size);
-        }
+        // Scheitert das an der Grenze des Prozesses (`RLIMIT_MEMLOCK`, oft 8 MB: reicht für etwa
+        // 35 Blöcke), läuft der Block ungesperrt; `gesperrt()` sagt es, der Host meldet es.
+        let gesperrt = unsafe { libc::mlock(p, size) } == 0;
         let vorrat = size.saturating_sub(std::mem::size_of::<Header>()) / (MAX_FRAMES * std::mem::size_of::<f32>());
-        Ok(Self { ptr: p as *mut Header, fd, groesse: size, vorrat })
+        Ok(Self { ptr: p as *mut Header, fd, groesse: size, vorrat, gesperrt })
+    }
+
+    /// Sind die Seiten dieses Blocks im Arbeitsspeicher gesperrt (`mlock` gelungen)?
+    pub fn gesperrt(&self) -> bool {
+        self.gesperrt
     }
 
     /// Prozesslokale Kanalanzahl für Neben-Busse (aus der eigenen Mapping-Größe berechnet).
@@ -560,6 +574,7 @@ pub fn engine_send(h: &Header, nframes: u32) -> Option<(u32, u64)> {
     let seq = prev.wrapping_add(1);
     h.nframes.store(nframes, Ordering::Relaxed);
     let t0 = now_ns();
+    h.send_ns.store(t0, Ordering::Relaxed);
     h.req.store(seq, Ordering::Release);
     futex_wake(&h.req);
     Some((seq, t0))
@@ -620,6 +635,7 @@ pub fn engine_roundtrip(h: &Header, nframes: u32, deadline_ns: u64) -> (Outcome,
     let seq = prev.wrapping_add(1);
     h.nframes.store(nframes, Ordering::Relaxed);
     let t0 = now_ns();
+    h.send_ns.store(t0, Ordering::Relaxed);
     h.req.store(seq, Ordering::Release);
     futex_wake(&h.req);
     // kurz aktiv warten (spart den Schlaf/Aufwach-Weg bei schnellen Plugins)
@@ -705,6 +721,42 @@ mod tests {
         assert_eq!(unsafe { libc::ftruncate(fd, 4096) }, 0);
         let e = Shm::from_fd(fd).err().expect("muss scheitern");
         assert!(e.to_string().contains("neu bauen"), "{e}");
+    }
+
+    /// OSY-90: Ein Block meldet, ob `mlock` gelungen ist. Vorher wurde das Ergebnis verworfen
+    /// und der Block lief still ungesperrt weiter. Mit der üblichen Grenze (8 MB) gelingt es;
+    /// der Fall „Grenze erschöpft“ läuft in einem eigenen Prozess, damit die auf null gesetzte
+    /// Grenze die anderen Tests nicht trifft.
+    #[test]
+    fn mlock_ergebnis_wird_gemeldet() {
+        let mut r = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut r) }, 0);
+        if r.rlim_cur >= block_groesse(NEBEN_VORRAT_STANDARD) as u64 {
+            assert!(Shm::create("osynth-test-mlock", 48000).unwrap().gesperrt(), "Grenze reicht, mlock muss gelingen");
+        }
+        // Kindprozess: Grenze 0, dann darf `gesperrt()` nicht „ja“ sagen
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0);
+        if pid == 0 {
+            let null = libc::rlimit { rlim_cur: 0, rlim_max: r.rlim_max };
+            let code = if unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &null) } != 0 {
+                2
+            } else {
+                match Shm::create("osynth-test-mlock-0", 48000) {
+                    Ok(s) if !s.gesperrt() => 0,
+                    Ok(_) => 1,
+                    Err(_) => 3,
+                }
+            };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        assert!(libc::WIFEXITED(status));
+        // 1 nur, wenn der Prozess trotz Grenze 0 sperren darf (CAP_IPC_LOCK, z. B. als root)
+        let code = libc::WEXITSTATUS(status);
+        let darf_immer = unsafe { libc::geteuid() } == 0;
+        assert!(code == 0 || (code == 1 && darf_immer), "Kindprozess endete mit {code}");
     }
 
     #[test]

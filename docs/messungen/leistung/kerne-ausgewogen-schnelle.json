@@ -1,0 +1,112 @@
+{
+  "abtastrate": 48000,
+  "anzeige_wechsel_je_sekunde": 4.279846667303001,
+  "auslastung_max_prozent": 75.97087860107422,
+  "auslastung_mittel_prozent": 36.00759506225586,
+  "block_max_ms": 4.0517802238464355,
+  "bloecke": 4688,
+  "bloecke_ueber_100_prozent": 0,
+  "eigene": [
+    {
+      "cpu_mittel_prozent": 0.9517854908018093,
+      "name": "MIDI 1 · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.07590513320655079,
+      "name": "MIDI 1 · Kanal-EQ"
+    }
+  ],
+  "eigene_geraete": 2,
+  "plugin_bloecke_verpasst": 0,
+  "plugin_prozesse": 2,
+  "plugins": [
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 5133,
+      "cpu_mittel_prozent": 8.985242647757481,
+      "name": "MIDI 1 · Serum 2",
+      "rechnen_max_ms": 1.1407840251922607,
+      "rundlauf_max_ms": 3.9184839725494385,
+      "wecken_max_ms": 0.09286300092935562
+    },
+    {
+      "bloecke_ohne": 1,
+      "bloecke_ok": 5125,
+      "cpu_mittel_prozent": 33.59426366866194,
+      "name": "Serum 2 · Serum 2",
+      "rechnen_max_ms": 3.8431270122528076,
+      "rundlauf_max_ms": 3.886267900466919,
+      "wecken_max_ms": 0.03918499872088432
+    }
+  ],
+  "projekt": "firstsong_osynth",
+  "puffer": 256,
+  "sekunden": 25.000895667,
+  "spielt": true,
+  "spuren": 3,
+  "takt_max_ms": 0.1071700006723404,
+  "takt_spaet": 0,
+  "verteilung": [
+    {
+      "bis_prozent": 1.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 2.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 3.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 5.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 7.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 10.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 15.0,
+      "bloecke": 267
+    },
+    {
+      "bis_prozent": 20.0,
+      "bloecke": 296
+    },
+    {
+      "bis_prozent": 30.0,
+      "bloecke": 277
+    },
+    {
+      "bis_prozent": 40.0,
+      "bloecke": 2190
+    },
+    {
+      "bis_prozent": 50.0,
+      "bloecke": 1431
+    },
+    {
+      "bis_prozent": 60.0,
+      "bloecke": 217
+    },
+    {
+      "bis_prozent": 80.0,
+      "bloecke": 10
+    },
+    {
+      "bis_prozent": 100.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": null,
+      "bloecke": 0
+    }
+  ],
+  "xruns": 0
+}

@@ -32,6 +32,9 @@ pub struct Kopf {
     zieh_nenner: bool,
     versionsname: String,
     titel: Option<String>,
+    /// Aussetzer (OSY-90): zuletzt gesehener Zählerstand und wann er zuletzt gestiegen ist
+    aussetzer: Option<u64>,
+    aussetzer_um: Option<std::time::Instant>,
 }
 
 pub struct KopfDaten<'a> {
@@ -234,11 +237,36 @@ impl Kopf {
         let gesamt = b1 + b2 + lcd.breite + b3 + 30.0;
         // ---------- rechts ----------
         let rechts_ende = rect.max.x - 14.0;
-        // CPU-Anzeige mit festem Platz (Breite von „CPU >100 %“), rechtsbündig: Die Zahl
-        // wechselt laufend ihre Breite und darf die Kopfzeile nicht verschieben.
-        let cpu = cpu_text(d.status.cpu);
-        let cpu_b = malen::textbreite(&p, &cpu_text(1000.0), theme::schrift(12.0));
-        p.text(pos2(rechts_ende, cy), Align2::RIGHT_CENTER, &cpu, theme::schrift(12.0), theme::T_2);
+        // CPU-Anzeige mit festem Platz, rechtsbündig: Die Zahlen wechseln ihre Breite und dürfen
+        // die Kopfzeile nicht verschieben. Links der Mittelwert (Engine: etwa dreimal je Sekunde
+        // ein neuer Wert), rechts kleiner die Spitze, die 2 s stehen bleibt (OSY-90). Hier wird
+        // nur gezeichnet, was die Engine liefert: kein zusätzliches Neuzeichnen.
+        let st = d.status;
+        let spitze = spitze_text(st.cpu_spitze);
+        let spitze_b = malen::textbreite(&p, &spitze_text(1000.0), theme::schrift(11.0));
+        let cpu = cpu_text(st.cpu);
+        let cpu_b = malen::textbreite(&p, &cpu_text(1000.0), theme::schrift(12.0)) + 8.0 + spitze_b;
+        // Aussetzer: Nach jedem neuen bleibt die Anzeige 3 s rot (man sieht, was man gehört hat)
+        let gesamt_aussetzer = st.aussetzer as u64 + st.ueberlast as u64 + st.plugin_verpasst as u64;
+        if self.aussetzer.is_some_and(|alt| gesamt_aussetzer > alt) {
+            self.aussetzer_um = Some(std::time::Instant::now());
+        }
+        self.aussetzer = Some(gesamt_aussetzer);
+        let frisch = self.aussetzer_um.is_some_and(|t| t.elapsed() < AUSSETZER_ROT);
+        let (f_cpu, f_spitze) = if frisch { (theme::RED, theme::RED) } else { (theme::T_2, theme::T_3) };
+        // die Spitze linksbündig in ihrem festen Platz: Sie steht so immer gleich nah an der Zahl
+        p.text(pos2(rechts_ende - spitze_b, cy), Align2::LEFT_CENTER, &spitze, theme::schrift(11.0), f_spitze);
+        p.text(pos2(rechts_ende - spitze_b - 8.0, cy), Align2::RIGHT_CENTER, &cpu, theme::schrift(12.0), f_cpu);
+        let cpu_r = Rect::from_min_max(pos2(rechts_ende - cpu_b, cy - 12.0), pos2(rechts_ende, cy + 12.0));
+        let resp = ui.interact(cpu_r, id.with("cpu"), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, "CPU-Auslastung"));
+        resp.on_hover_ui(|ui| {
+            ui.label(format!(
+                "Auslastung des Audio-Threads in Prozent der Blockdauer ({} Samples).\nLinks der Mittelwert, rechts die höchste Auslastung eines Blocks in den letzten 2 Sekunden.",
+                st.puffer
+            ));
+            ui.label(aussetzer_text(st));
+        });
         let mut rx = rechts_ende - cpu_b;
         // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1): erst das Wort „Ausgangsschutz“
         // weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den Master-Pegel
@@ -831,6 +859,27 @@ fn cpu_text(cpu: f32) -> String {
     if !c.is_finite() || c < 0.0 { "CPU – %".into() } else if c > 100.0 { "CPU >100 %".into() } else { format!("CPU {} %", c as i32) }
 }
 
+/// Text der Spitzenanzeige neben der CPU-Zahl.
+fn spitze_text(spitze: f32) -> String {
+    let c = spitze.round();
+    if !c.is_finite() || c < 0.0 { "max –".into() } else if c > 100.0 { "max >100".into() } else { format!("max {}", c as i32) }
+}
+
+/// So lange bleibt die CPU-Anzeige nach einem Aussetzer rot.
+const AUSSETZER_ROT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Aussetzer seit Programmstart als Klartext für den Tooltip der CPU-Anzeige.
+fn aussetzer_text(st: &Status) -> String {
+    let gesamt = st.aussetzer as u64 + st.ueberlast as u64 + st.plugin_verpasst as u64;
+    if gesamt == 0 {
+        return "Keine Aussetzer seit Programmstart.".into();
+    }
+    format!(
+        "Aussetzer seit Programmstart: {} vom Audio-Server gemeldet, {} Blöcke mit Rechenzeit über der Blockdauer, {} Plugin-Blöcke zu spät (die Spur war für einen Block ohne das Plugin).",
+        st.aussetzer, st.ueberlast, st.plugin_verpasst
+    )
+}
+
 #[cfg(test)]
 mod tests_ruhig {
     use super::*;
@@ -841,6 +890,19 @@ mod tests_ruhig {
     /// Pegel, Position). Steven, 30.11.: „die Zahl der CPU-Usage bringt die ganze Top-Bar zum
     /// Jittern“. Geprüft an breiter (F) und schmaler Kopfzeile (HDMI-A-1).
     #[test]
+    fn cpu_texte() {
+        assert_eq!(cpu_text(12.4), "CPU 12 %");
+        assert_eq!(cpu_text(250.0), "CPU >100 %");
+        assert_eq!(spitze_text(31.6), "max 32");
+        assert_eq!(spitze_text(140.0), "max >100");
+        let ruhig = Status::default();
+        assert_eq!(aussetzer_text(&ruhig), "Keine Aussetzer seit Programmstart.");
+        let st = Status { aussetzer: 2, ueberlast: 1, plugin_verpasst: 731, ..Default::default() };
+        let t = aussetzer_text(&st);
+        assert!(t.contains("2 vom Audio-Server") && t.contains("1 Blöcke") && t.contains("731 Plugin-Blöcke"), "{t}");
+    }
+
+    #[test]
     fn kopfzeile_springt_nicht() {
         let tmp = tempfile::tempdir().unwrap();
         for breite in [2259.0f32, 1920.0, 1600.0] {
@@ -848,7 +910,17 @@ mod tests_ruhig {
             for (cpu, lufs, pos) in [(0.0f32, -70.0f32, 0.0f64), (7.0, -8.4, 3.25), (57.0, -14.0, 67.5), (100.0, -23.0, 1003.9), (250.0, -1.0, 9.0)] {
                 let ordner = tmp.path().join(format!("p-{breite}-{cpu}"));
                 let mut s = Sitzung::neu(&ordner, "Nachtfahrt").unwrap();
-                let st = Status { cpu, lufs_integriert: lufs, position: pos, schutz_grenze_db: osynth_engine::SCHUTZ_GRENZE_STANDARD_DB, ..Default::default() };
+                // auch Spitze und Aussetzer wechseln (OSY-90)
+                let st = Status {
+                    cpu,
+                    cpu_spitze: cpu * 1.7,
+                    aussetzer: cpu as u32,
+                    plugin_verpasst: 3 * cpu as u32,
+                    lufs_integriert: lufs,
+                    position: pos,
+                    schutz_grenze_db: osynth_engine::SCHUTZ_GRENZE_STANDARD_DB,
+                    ..Default::default()
+                };
                 let mut kopf = Kopf::default();
                 let mut h = Harness::builder().with_size(egui::vec2(breite, 56.0)).build_ui(|ui| {
                     crate::theme::einrichten(ui.ctx());
@@ -869,6 +941,7 @@ mod tests_ruhig {
                 lagen.push(l);
             }
             assert!(!lagen[0].is_empty(), "keine Bedienelemente gefunden");
+            assert!(lagen[0].iter().any(|(t, _)| t == "CPU-Auslastung"), "CPU-Anzeige fehlt");
             for l in &lagen[1..] {
                 assert_eq!(&lagen[0], l, "Kopfzeile bei Breite {breite} verschiebt sich mit den Anzeigewerten");
             }

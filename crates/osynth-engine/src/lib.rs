@@ -83,6 +83,7 @@ mod export;
 mod gemeinsam;
 mod graph;
 mod kern;
+mod last;
 mod messung;
 mod metronom;
 mod pruefstand;
@@ -98,6 +99,7 @@ mod zeit;
 mod tests_intern;
 
 pub use gemeinsam::{MidiEin, SCHUTZ_GRENZE_MAX_DB, SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_STANDARD_DB};
+pub use last::LAST_STUFEN;
 pub use graph::{SidechainWahl, routing_pruefen, sidechain_quellen};
 pub use steuerung::{FEHLENDER_MIDI_PORT_HOERT_ALLE, clip_solo_projekt};
 pub use pruefstand::{PruefOptionen, Pruefstand};
@@ -145,7 +147,15 @@ pub struct Konfig {
     /// Solange abgespielt wird: CPU-Tiefschlaf auf diese Aufwachzeit begrenzen
     /// (`/dev/cpu_dma_latency`, Durchstich Abschnitt 2). `None` = aus.
     pub pm_qos_us: Option<i32>,
-    /// Wie lange der Audio-Thread auf Plugins wartet, Anteil der Blockdauer
+    /// Wie lange der Audio-Thread auf Plugins wartet, Anteil der Blockdauer ab Beginn des
+    /// Blocks. Danach spielt die Spur diesen Block ohne das Plugin (ein Instrument ist dann für
+    /// einen Block still: hörbares Knacken, `Status::plugin_verpasst`).
+    ///
+    /// Standard 0,85 (OSY-90, vorher 0,6): Der Audio-Server braucht das Ergebnis erst zum Ende
+    /// der Blockdauer. Mit 0,6 wurden Plugins schon verworfen, die bei 61 % fertig gewesen
+    /// wären, obwohl noch 2 ms Zeit waren (gemessen: 731 verworfene Blöcke in 30 s bei zwei
+    /// Serum 2 und 256 Samples). Die übrigen 15 % reichen für Mischen und eigene Geräte hinter
+    /// dem letzten Plugin (gemessen unter 8 % der Blockdauer bei 12 Spuren mit EQ und Kompressor).
     pub frist_anteil: f64,
     /// Kopfhörer-Modus beim Start (Stevens Entscheidung: an): fester Lautstärkedeckel am
     /// Ausgang. Die Schutzgrenze ist separat über `schutz_grenze_db` einstellbar (Standard +18 dBFS,
@@ -182,7 +192,7 @@ impl Default for Konfig {
             verkabelung: Verkabelung::default(),
             aufnahme_ordner: daten.join("osynth").join("aufnahmen"),
             pm_qos_us: Some(20),
-            frist_anteil: 0.6,
+            frist_anteil: 0.85,
             kopfhoerer: true,
             kopfhoerer_deckel_db: -12.0,
             schutz_grenze_db: SCHUTZ_GRENZE_STANDARD_DB,
@@ -324,6 +334,68 @@ pub struct Pegel {
     pub rms: [f32; 2],
 }
 
+/// Auslastung des Audio-Threads seit Start oder seit [`Engine::last_zuruecksetzen`] (OSY-90),
+/// für Messläufe und Diagnose. Anteile in Prozent der Blockdauer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Last {
+    pub bloecke: u64,
+    /// Rechenzeit aller Blöcke durch ihre Dauer
+    pub mittel_prozent: f32,
+    /// teuerster Block
+    pub max_prozent: f32,
+    pub max_ms: f32,
+    /// Blöcke über 100 %
+    pub ueberlast: u32,
+    /// Plugin-Blöcke ohne Ergebnis (siehe [`Status::plugin_verpasst`])
+    pub plugin_verpasst: u32,
+    /// Anzahl Blöcke je Stufe: Stufe i = bis [`LAST_STUFEN`]`[i]` Prozent, die letzte = darüber
+    pub verteilung: Vec<u32>,
+    /// größte Verspätung eines Aufrufs gegenüber dem Takt, ms
+    pub takt_max_ms: f32,
+    /// Aufrufe, die um mehr als eine halbe Blockdauer zu spät kamen
+    pub takt_spaet: u32,
+}
+
+/// Nur für Messläufe (`osynth --leistung --ohne-vorab`): das Vorab-Anstoßen der Plugins
+/// späterer Ebenen (OSY-90) für diesen Prozess abschalten, um den Stand davor nachzumessen.
+/// Am Klang ändert der Schalter nichts, nur an der Reihenfolge, in der Plugin-Prozesse rechnen.
+pub fn plugins_vorab_anstossen(an: bool) {
+    kern::VORAB.store(an, Ordering::Relaxed);
+}
+
+/// Höchstwerte eines Plugin-Prozesses seit der letzten Abfrage ([`Engine::plugin_spitzen`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginSpitze {
+    /// `Plugin.id` der Instanz
+    pub plugin_id: String,
+    /// längste Rechenzeit des Plugins für einen Block
+    pub rechnen_max_ms: f32,
+    /// längste Weckzeit: vom Anstoßen bis der Plugin-Prozess zu rechnen beginnt
+    pub wecken_max_ms: f32,
+    /// längster Rundlauf aus Sicht des Audio-Threads (Anstoßen bis abgeholt)
+    pub rundlauf_max_ms: f32,
+    /// gelieferte und nicht gelieferte Blöcke seit dem Laden
+    pub bloecke_ok: u64,
+    pub bloecke_ohne: u64,
+}
+
+impl Last {
+    /// Auslastung, unter der `anteil` (0…1) aller Blöcke liegen, als Obergrenze ihrer Stufe.
+    /// `f32::INFINITY`, wenn dieser Anteil erst mit Blöcken über 100 % erreicht wird.
+    pub fn quantil(&self, anteil: f64) -> f32 {
+        let gesamt: u64 = self.verteilung.iter().map(|v| *v as u64).sum();
+        let ziel = (gesamt as f64 * anteil).ceil() as u64;
+        let mut summe = 0u64;
+        for (i, v) in self.verteilung.iter().enumerate() {
+            summe += *v as u64;
+            if summe >= ziel {
+                return LAST_STUFEN.get(i).copied().unwrap_or(f32::INFINITY);
+            }
+        }
+        f32::INFINITY
+    }
+}
+
 /// Zustand eines Plugins aus Sicht der Oberfläche.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PluginZustand {
@@ -345,9 +417,18 @@ pub struct Status {
     pub nimmt_auf: bool,
     /// Abspielposition in Schlägen
     pub position: f64,
-    /// Auslastung des Audio-Threads in Prozent der Blockdauer
+    /// Auslastung des Audio-Threads in Prozent der Blockdauer: Mittel über etwa 0,3 s. Der Wert
+    /// ändert sich nur etwa dreimal je Sekunde (OSY-90), nicht bei jeder Abfrage.
     pub cpu: f32,
+    /// Höchste Auslastung eines einzelnen Blocks in den letzten 2 s (bleibt so lange stehen)
+    pub cpu_spitze: f32,
+    /// Aussetzer, die der Audio-Server meldet (xruns), seit Start
     pub aussetzer: u32,
+    /// Blöcke seit Start, deren Rechnung länger dauerte als der Block selbst
+    pub ueberlast: u32,
+    /// Plugin-Blöcke seit Start, die ein laufendes Plugin nicht rechtzeitig geliefert hat: Die
+    /// Spur spielte diesen Block ohne das Plugin (bei einem Instrument: Stille). Hörbar als Knacken.
+    pub plugin_verpasst: u32,
     pub schutz: Schutz,
     /// Pegel je Kanal: (Spur- oder Bus-ID, Pegel). Master unter der ID "master".
     pub pegel: Vec<(String, Pegel)>,
@@ -671,6 +752,23 @@ impl Engine {
 
     pub fn status(&self) -> Status {
         self.g.innen.lock().unwrap().status()
+    }
+
+    /// Auslastung des Audio-Threads seit Start oder seit [`Engine::last_zuruecksetzen`].
+    pub fn last(&self) -> Last {
+        self.g.innen.lock().unwrap().anzeige.last.bericht()
+    }
+
+    /// Höchstwerte je Plugin-Prozess seit dem letzten Aufruf (Rechenzeit, Weckzeit, Rundlauf).
+    pub fn plugin_spitzen(&self) -> Vec<PluginSpitze> {
+        self.g.innen.lock().unwrap().plugin_spitzen()
+    }
+
+    /// Zähler von [`Engine::last`] auf null (vor einem Messlauf).
+    pub fn last_zuruecksetzen(&self) {
+        let innen = self.g.innen.lock().unwrap();
+        innen.anzeige.last.zuruecksetzen();
+        innen.anzeige.aussetzer.store(0, Ordering::Relaxed);
     }
 
     pub fn ereignisse(&self) -> Vec<Ereignis> {

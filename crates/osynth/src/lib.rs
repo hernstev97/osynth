@@ -37,6 +37,10 @@ pub mod pianoroll;
 pub mod raster;
 pub mod reglerspur;
 pub mod selbsttest;
+// OSY-90: Messlauf ohne Fenster und ohne Ton
+pub mod leistung;
+// OSY-90: Leistungsprofil des Systems halten, solange OSYNTH läuft
+pub mod leistungsprofil;
 pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;

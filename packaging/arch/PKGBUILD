@@ -9,7 +9,9 @@ license=('GPL-3.0-or-later')
 depends=('glibc' 'gcc-libs' 'rubberband' 'fftw' 'libsamplerate' 'pipewire-jack' 'vulkan-icd-loader'
          'wayland' 'libxkbcommon' 'dbus')
 optdepends=('yabridge: Windows-Plugins (VST3) über Wine'
-            'xorg-xwayland: Fenster fremder Plugins (X11)')
+            'xorg-xwayland: Fenster fremder Plugins (X11)'
+            'power-profiles-daemon: Leistungsprofil halten, solange OSYNTH läuft (Prozessor taktet hoch)'
+            'realtime-privileges: Gruppe realtime, Speicher sperren ohne Grenze')
 options=('!debug' 'strip')
 source=('osynth' 'osynth-plugin-worker' 'osynth.desktop' 'osynth.svg' 'LICENSE-Inter.txt'
         'drums_120bpm.wav' 'keys_120bpm.wav' 'LIESMICH.txt')
