@@ -883,7 +883,8 @@ fn bandkarte(ui: &mut Ui, display: Rect, a: &Achsen, e: &mut EqEinstellung, u: &
         if ar2.clicked() {
             aendern(&ctx, e, u, &ar2, band(platz, SCHWELLE_AUTO), if b.schwelle_auto { 0.0 } else { 1.0 });
         }
-        ar2.on_hover_text("Schwelle automatisch aus dem Pegel im Band wählen");
+        // der Abstand kommt aus der DSP (eine Stelle, nach Gehör zu stimmen)
+        ar2.on_hover_text(format!("Schwelle automatisch: {} dB unter dem Durchschnittspegel im Band", theme::zahl(osynth_geraete::eq::dynamik::AUTO_SCHWELLE_ABSTAND_DB, 0)));
         x += 44.0 + 12.0;
         regler(ui, e, x, REGLER_B, z2, ATTACK, "Attack", false, false, None);
         x += REGLER_B + 4.0;
