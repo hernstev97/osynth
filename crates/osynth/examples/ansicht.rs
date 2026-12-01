@@ -49,6 +49,11 @@
 //! Rundgang (Demo „Nachtfahrt“ mit offenem Editor): `regler-demo` (Pitchbend-Punkte im Clip
 //! „Bass Drop“), `raster-demo` (Arrangement und Pianoroll hineingezoomt: Raster B mit Takt-,
 //! Schlag- und feinen Linien, Magnet-Knopf).
+//! Bildlaufleisten (af-09, liegen über der Fläche und blenden sich aus): `bildlauf-arrangement`
+//! (Demo „Nachtfahrt“, gerade gescrollt: beide Leisten zu sehen, die Maus auf der waagerechten),
+//! `bildlauf-arrangement-aus` (dieselbe Ansicht kurz danach: Leisten ausgeblendet),
+//! `bildlauf-pianoroll` (Bassfigur, gerade gescrollt, die Maus auf der senkrechten Leiste),
+//! `bildlauf-pianoroll-aus`.
 //! `demo-<ansicht>` zeigt die Demo wie `osynth --demo <ansicht>` (z. B. `demo-projekt`: Projektmenü
 //! offen, `demo-export`: Export-Dialog).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die Szenen `einstellungen-*` und `bibliothek*` über dem
@@ -79,11 +84,11 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -195,7 +200,8 @@ fn main() {
             }
             let (w, s) = hh.state().arrangement().bildlauf_lage();
             for (von, nach) in [(egui::pos2(w.min.x + 30.0, w.center().y), egui::pos2(w.min.x + 30.0 + w.width() * 0.3, w.center().y)), (egui::pos2(s.center().x, s.min.y + 20.0), egui::pos2(s.center().x, s.min.y + 20.0 + s.height() * 0.3))] {
-                hh.event(Event::PointerMoved(von));
+                // af-09: Die Leiste erscheint, wenn die Maus am Rand steht
+                rand_anfahren(&mut hh, von);
                 hh.event(Event::PointerButton { pos: von, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
                 hh.step();
                 for i in 1..=6 {
@@ -205,10 +211,10 @@ fn main() {
                 hh.event(Event::PointerButton { pos: nach, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
                 hh.step();
             }
-            // Maus über die waagerechte Leiste: Griff hell
-            hh.event(Event::PointerMoved(egui::pos2(w.center().x, w.center().y)));
-            hh.step();
+            // Maus über die waagerechte Leiste: Griff hell und breiter, mit Bahn
+            rand_anfahren(&mut hh, egui::pos2(w.center().x, w.center().y));
         }
+        "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "bildlauf-pianoroll" | "bildlauf-pianoroll-aus" => bildlauf_szene(&mut hh, &szene, &klick),
         "spurmenue" => {
             let r = hh.state().arrangement().kopf_lage(1).unwrap();
             let p = egui::pos2(r.min.x + 170.0, r.min.y + 14.0);
@@ -587,6 +593,64 @@ fn magnet(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
     let ziel = aus.join(format!("magnet-{b}x{h}@{ppp}.png"));
     img.save(&ziel).unwrap();
     println!("{}", ziel.display());
+}
+
+/// Maus in den Randstreifen einer Bildlaufleiste stellen und warten, bis sie erscheint (af-09).
+fn rand_anfahren(hh: &mut Harness<App>, p: egui::Pos2) {
+    hh.event(Event::PointerMoved(p));
+    for _ in 0..(osynth::widgets::BILDLAUF_RAND_VERZUG * 60.0) as usize + 4 {
+        hh.step();
+    }
+}
+
+fn rad(hh: &mut Harness<App>, p: egui::Pos2, delta: egui::Vec2, mods: Modifiers) {
+    hh.event(Event::PointerMoved(p));
+    hh.event(Event::ModifiersChanged(mods));
+    hh.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: mods });
+    // geglättetes Rad auslaufen lassen
+    for _ in 0..24 {
+        hh.step();
+    }
+    hh.event(Event::ModifiersChanged(Modifiers::NONE));
+    hh.step();
+}
+
+/// af-09: Bildlaufleisten über der Fläche. Die Szenen scrollen wie ein Nutzer mit dem Rad
+/// (beide Leisten erscheinen) und stellen die Maus auf eine Leiste (Griff breiter, mit Bahn);
+/// `…-aus` wartet danach, bis beide ausgeblendet sind.
+fn bildlauf_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harness<App>, &str)) {
+    let aus = szene.ends_with("-aus");
+    let auf_leiste = if szene.starts_with("bildlauf-pianoroll") {
+        pianoroll_szene(hh, klick);
+        let g = hh.state().pianoroll().gitter();
+        // waagrecht hineinzoomen (Strg+Rad), dann nach rechts und unten scrollen
+        rad(hh, g.center(), vec2(0.0, 2.0), ctrl());
+        rad(hh, g.center(), vec2(-2.0, -1.0), Modifiers::NONE);
+        let (_, s) = hh.state().pianoroll().bildlauf_lage();
+        egui::pos2(s.center().x, s.min.y + s.height() * 0.62)
+    } else {
+        // Demo „Nachtfahrt“: hineinzoomen, dann nach rechts und unten scrollen
+        for _ in 0..2 {
+            taste(hh, Key::ArrowRight, ctrl());
+            taste(hh, Key::ArrowDown, ctrl());
+        }
+        let (w, s) = hh.state().arrangement().bildlauf_lage();
+        let mitte = egui::pos2(w.center().x, s.center().y);
+        rad(hh, mitte, vec2(-3.0, -1.0), Modifiers::NONE);
+        egui::pos2(w.min.x + w.width() * 0.62, w.center().y)
+    };
+    if aus {
+        hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+        for _ in 0..((osynth::widgets::BILDLAUF_STEHZEIT + osynth::widgets::BILDLAUF_BLENDE) * 60.0) as usize + 12 {
+            hh.step();
+        }
+    } else {
+        // beide Leisten sind vom Scrollen noch da; die Maus auf einer: Griff breiter, mit Bahn
+        hh.event(Event::PointerMoved(auf_leiste));
+        for _ in 0..3 {
+            hh.step();
+        }
+    }
 }
 
 fn maus(hh: &mut Harness<App>, p: egui::Pos2, an: bool) {
