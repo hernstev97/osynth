@@ -52,7 +52,20 @@ pub fn clips_kopieren(p: &mut Projekt, ids: &[String]) -> Vec<String> {
     neu
 }
 
-/// Sekunden im Original-Sample pro Schlag im Arrangement.
+/// Tempo der Tempo-Karte an der Stelle `schlag` (OSY-23). Rechnungen an einem Clip nehmen das
+/// Tempo an seinem Anfang.
+pub fn tempo_bei(p: &Projekt, schlag: f64) -> f64 {
+    p.zeitkarte().tempo_bei(schlag.max(0.0))
+}
+
+/// Länge eines Audioclips in Schlägen, der bei `position` beginnt (über die Tempo-Karte:
+/// folgt er dem Tempo, zählt nur sein Originaltempo, sonst die Zeit auf der Karte).
+pub fn audio_laenge_bei(a: &AudioClip, dauer_s: f64, position: f64, karte: &osynth_modell::Zeitkarte) -> f64 {
+    karte.inhalt_schlag(a, position, (dauer_s - a.versatz_s).max(0.0)) - position
+}
+
+/// Sekunden im Original-Sample pro Schlag im Arrangement, beim Tempo `tempo` an der Stelle
+/// des Clips.
 pub fn sample_sekunden_pro_schlag(a: &AudioClip, tempo: f64) -> f64 {
     60.0 / tempo / a.zeitfaktor(tempo)
 }
@@ -116,9 +129,10 @@ pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
     // OSY-26: Muster-Clips brauchen ihren Durchgang in `schleife`, damit der rechte Teil mitten
     // im Muster weiterspielt
     p.muster_clips_abgleichen();
-    let tempo = p.tempo;
+    let karte = p.zeitkarte();
     let (si, ci) = clip_finden(p, id)?;
     let c = &mut p.spuren[si].clips[ci];
+    let tempo = karte.tempo_bei(c.position.max(0.0));
     if schlag <= c.position + MIN_CLIP / 2.0 || schlag >= c.position + c.laenge - MIN_CLIP / 2.0 {
         return None;
     }
@@ -147,7 +161,8 @@ pub fn clip_teilen(p: &mut Projekt, id: &str, schlag: f64) -> Option<String> {
     }
     match (&mut c.inhalt, &mut rechts.inhalt) {
         (ClipInhalt::Audio(_), ClipInhalt::Audio(ra)) => {
-            ra.versatz_s += d * sample_sekunden_pro_schlag(ra, tempo);
+            // über die Tempo-Karte: stimmt auch, wenn im Clip das Tempo wechselt
+            ra.versatz_s += karte.inhalt_sekunden(ra, schlag - d, schlag);
             ra.einblenden = 0.0;
             ra.ueber_anfang = 0.0;
         }

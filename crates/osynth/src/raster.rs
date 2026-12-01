@@ -3,50 +3,57 @@
 //!
 //! Zählung wie in Logic: 960 Ticks pro Viertel, „Teil“ = Sechzehntel (240 Ticks),
 //! Takt, Schlag, Teil und Tick beginnen bei 1.
+//!
+//! Wo die Takte liegen, sagt ein [`Takte`]: die feste [`Taktart`] oder die Zeitkarte des
+//! Projekts (`projekt.zeitkarte()`, OSY-23). Mit der Zeitkarte stimmen Raster, Einrasten und
+//! Anzeigen auch nach einem Taktartwechsel; das Raster beginnt in jedem Takt neu (Logic).
 use osynth_modell::Taktart;
-
-/// Ticks pro Viertelnote (Logic).
-pub const TICKS_PRO_SCHLAG: i64 = 960;
-/// Ticks pro Teil (Sechzehntel).
-pub const TICKS_PRO_TEIL: i64 = 240;
-
-/// Position zur Anzeige in der LCD-Anzeige.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TaktPosition {
-    pub takt: i64,
-    pub schlag: i64,
-    pub teil: i64,
-    pub tick: i64,
-}
+pub use osynth_modell::tempo::{TICKS_PRO_SCHLAG, TICKS_PRO_TEIL};
+pub use osynth_modell::{TaktPosition, Takte};
 
 /// Schläge (Viertel ab Songanfang) → Takt/Schlag/Teil/Tick. „Schlag“ zählt in der Einheit
 /// des Nenners (6/8 → Achtel).
-pub fn takt_position(schlaege: f64, taktart: Taktart) -> TaktPosition {
-    // Die Engine rechnet in Samples; ein Sample ist bei 128 BPM/48 kHz rund 0,04 Ticks.
-    // Eine Toleranz von 0,05 Tick verhindert, dass „120“ als „119“ erscheint.
-    let ticks = (schlaege.max(0.0) * TICKS_PRO_SCHLAG as f64 + 0.05).floor() as i64;
-    let pro_schlag = 4 * TICKS_PRO_SCHLAG / taktart.nenner.max(1) as i64;
-    let pro_takt = pro_schlag * taktart.zaehler.max(1) as i64;
-    let takt = ticks / pro_takt;
-    let rest = ticks - takt * pro_takt;
-    let schlag = rest / pro_schlag;
-    let rest = rest - schlag * pro_schlag;
-    let teil = rest / TICKS_PRO_TEIL;
-    let tick = rest - teil * TICKS_PRO_TEIL;
-    TaktPosition { takt: takt + 1, schlag: schlag + 1, teil: teil + 1, tick: tick + 1 }
+pub fn takt_position(schlaege: f64, takte: impl Takte) -> TaktPosition {
+    takte.position(schlaege)
 }
 
 /// Umkehrung von [`takt_position`].
-pub fn aus_takt_position(p: TaktPosition, taktart: Taktart) -> f64 {
-    let pro_schlag = 4 * TICKS_PRO_SCHLAG / taktart.nenner.max(1) as i64;
-    let pro_takt = pro_schlag * taktart.zaehler.max(1) as i64;
-    let ticks = (p.takt - 1) * pro_takt + (p.schlag - 1) * pro_schlag + (p.teil - 1) * TICKS_PRO_TEIL + (p.tick - 1);
-    ticks as f64 / TICKS_PRO_SCHLAG as f64
+pub fn aus_takt_position(p: TaktPosition, takte: impl Takte) -> f64 {
+    takte.schlaege(p)
 }
 
 /// Takt (1-basiert) → Schläge.
-pub fn takt_zu_schlaegen(takt: f64, taktart: Taktart) -> f64 {
-    (takt - 1.0) * taktart.schlaege_pro_takt()
+pub fn takt_zu_schlaegen(takt: f64, takte: impl Takte) -> f64 {
+    let ganz = takt.floor();
+    let t = takte.takt(ganz as i64);
+    t.anfang + (takt - ganz) * t.laenge()
+}
+
+/// Anfang des Takts vor `schlag` (Taste „Takt zurück“) und des Takts danach („Takt vor“).
+pub fn takt_zurueck(schlag: f64, takte: impl Takte) -> f64 {
+    let t = takte.takt_bei(schlag);
+    if schlag - t.anfang > 1e-6 { t.anfang } else { takte.takt(t.nummer - 1).anfang.max(0.0) }
+}
+
+pub fn takt_vor(schlag: f64, takte: impl Takte) -> f64 {
+    takte.takt_bei(schlag).ende()
+}
+
+/// Takte (mit Bruchteil) vom Songanfang bis `schlag`.
+pub fn takte_bis(schlag: f64, takte: impl Takte) -> f64 {
+    let t = takte.takt_bei(schlag);
+    (t.nummer - 1) as f64 + (schlag - t.anfang) / t.laenge()
+}
+
+/// Länge des Bereichs `[von, bis]` in Takten (mit Bruchteil), auch über Taktartwechsel.
+pub fn takte_zwischen(von: f64, bis: f64, takte: impl Takte) -> f64 {
+    takte_bis(bis, &takte) - takte_bis(von, &takte)
+}
+
+/// Ende des Takts, in dem `schlag` endet (auf die nächste Taktgrenze aufrunden).
+pub fn takt_aufrunden(schlag: f64, takte: impl Takte) -> f64 {
+    let t = takte.takt_bei(schlag);
+    if schlag - t.anfang < 1e-9 { t.anfang } else { t.ende() }
 }
 
 /// Zeitanzeige wie in F: „0:00:31,406“ (h:mm:ss,mmm).
@@ -116,18 +123,31 @@ impl Raster {
         })
     }
 
-    /// Auf das nächste Rasterfeld runden.
-    pub fn einrasten(self, schlaege: f64, taktart: Taktart) -> f64 {
-        match self.schritt(taktart) {
-            Some(s) => (schlaege / s).round() * s,
+    /// Schrittweite an der Stelle `schlaege` (der Rasterwert „Takt“ hängt an der Taktart dort).
+    pub fn schritt_bei(self, schlaege: f64, takte: impl Takte) -> Option<f64> {
+        self.schritt(takte.takt_bei(schlaege).taktart)
+    }
+
+    /// Auf das nächste Rasterfeld runden. Das Raster beginnt in jedem Takt neu und endet an
+    /// der nächsten Taktgrenze (wichtig nach Taktartwechseln und in Takten wie 7/8).
+    pub fn einrasten(self, schlaege: f64, takte: impl Takte) -> f64 {
+        let t = takte.takt_bei(schlaege);
+        match self.schritt(t.taktart) {
+            Some(s) => {
+                let (rel, l) = (schlaege - t.anfang, t.laenge());
+                let g = ((rel / s).round() * s).min(l);
+                // die Taktgrenze ist immer eine Rasterlinie, auch wenn der Takt nicht aufgeht
+                t.anfang + if (l - rel).abs() < (g - rel).abs() { l } else { g }
+            }
             None => schlaege,
         }
     }
 
     /// Auf den Anfang des Rasterfelds abrunden (Klick mit dem Stift, Schere).
-    pub fn abrunden(self, schlaege: f64, taktart: Taktart) -> f64 {
-        match self.schritt(taktart) {
-            Some(s) => ((schlaege / s) + 1e-9).floor() * s,
+    pub fn abrunden(self, schlaege: f64, takte: impl Takte) -> f64 {
+        let t = takte.takt_bei(schlaege);
+        match self.schritt(t.taktart) {
+            Some(s) => t.anfang + (((schlaege - t.anfang) / s) + 1e-9).floor() * s,
             None => schlaege,
         }
     }
@@ -235,12 +255,17 @@ impl RasterWahl {
         if self.an { self.wert.schritt(taktart) } else { None }
     }
 
-    pub fn einrasten(self, schlaege: f64, taktart: Taktart) -> f64 {
-        if self.an { self.wert.einrasten(schlaege, taktart) } else { schlaege }
+    pub fn einrasten(self, schlaege: f64, takte: impl Takte) -> f64 {
+        if self.an { self.wert.einrasten(schlaege, takte) } else { schlaege }
     }
 
-    pub fn abrunden(self, schlaege: f64, taktart: Taktart) -> f64 {
-        if self.an { self.wert.abrunden(schlaege, taktart) } else { schlaege }
+    pub fn abrunden(self, schlaege: f64, takte: impl Takte) -> f64 {
+        if self.an { self.wert.abrunden(schlaege, takte) } else { schlaege }
+    }
+
+    /// Schrittweite des Rasterwerts an der Stelle `schlaege`.
+    pub fn schritt_bei(self, schlaege: f64, takte: impl Takte) -> Option<f64> {
+        self.wert.schritt_bei(schlaege, takte)
     }
 
     /// Magnet-Knopf und Kürzel N.
@@ -279,48 +304,59 @@ fn deckung(abstand: f64, min: f64) -> f32 {
 /// Senkrechte Rasterlinien im sichtbaren Bereich (`breite` Punkte ab `achse.links`).
 /// Takt, Schlag (Einheit des Nenners) und Rasterwert; jede Lage nur in der höchsten Stufe.
 /// Ist der Rasterwert zu dicht, zeigt die feine Stufe das nächstgröbere Vielfache, solange
-/// es feiner als ein Schlag bleibt. `Raster::Aus` zeigt Sechzehntel.
-pub fn rasterlinien(achse: &Zeitachse, breite: f32, t: Taktart, raster: Raster) -> Vec<Rasterlinie> {
+/// es feiner als ein Schlag bleibt. `Raster::Aus` zeigt Sechzehntel. Gerechnet wird Takt für
+/// Takt, damit die Linien nach einem Taktartwechsel stimmen.
+pub fn rasterlinien(achse: &Zeitachse, breite: f32, takte: impl Takte, raster: Raster) -> Vec<Rasterlinie> {
     let tps = TICKS_PRO_SCHLAG;
     let px_pro_tick = achse.px_pro_schlag / tps as f64;
-    let schlag_t = 4 * tps / t.nenner.max(1) as i64;
-    let takt_t = schlag_t * t.zaehler.max(1) as i64;
-    let von = (achse.links * tps as f64).floor() as i64;
-    let bis = (achse.schlag(breite) * tps as f64).ceil() as i64;
+    let von = achse.links.max(0.0);
+    let bis = achse.schlag(breite);
     let mut linien = Vec::new();
-    let mut stufe = |schritt: i64, ueber: Option<i64>, st: Stufe, d: f32| {
-        if d <= 0.0 {
-            return;
+    // Takte; zu dicht → nur jeder 2., 4., … Takt (nach der Taktlänge am linken Rand)
+    let mut jeder = 1i64;
+    let erste_laenge = (takte.takt_bei(von).laenge() * tps as f64).round().max(1.0);
+    while jeder as f64 * erste_laenge * px_pro_tick < MIN_ABSTAND_TAKT {
+        jeder *= 2;
+    }
+    let mut t = takte.takt_bei(von);
+    while t.anfang <= bis + 1e-9 {
+        let schlag_t = 4 * tps / t.taktart.nenner.max(1) as i64;
+        let takt_t = schlag_t * t.taktart.zaehler.max(1) as i64;
+        let lage = |tick: i64| t.anfang + tick as f64 / tps as f64;
+        let sichtbar = |b: f64| b >= von - 1e-9 && b <= bis + 1e-9;
+        if (t.nummer - 1).rem_euclid(jeder) == 0 && sichtbar(t.anfang) {
+            linien.push(Rasterlinie { schlag: t.anfang, stufe: Stufe::Takt, deckung: 1.0 });
         }
-        let mut k = (von.max(0) + schritt - 1) / schritt;
-        while k * schritt <= bis {
-            let pos = k * schritt;
-            if ueber.is_none_or(|u| pos % u != 0) {
-                linien.push(Rasterlinie { schlag: pos as f64 / tps as f64, stufe: st, deckung: d });
+        // Schläge
+        let d = deckung(schlag_t as f64 * px_pro_tick, MIN_ABSTAND_SCHLAG);
+        if schlag_t < takt_t && d > 0.0 {
+            for k in 1..t.taktart.zaehler.max(1) as i64 {
+                if sichtbar(lage(k * schlag_t)) {
+                    linien.push(Rasterlinie { schlag: lage(k * schlag_t), stufe: Stufe::Schlag, deckung: d });
+                }
             }
-            k += 1;
         }
-    };
-    // Takte; zu dicht → nur jeder 2., 4., … Takt
-    let mut takt_schritt = takt_t;
-    while (takt_schritt as f64) * px_pro_tick < MIN_ABSTAND_TAKT {
-        takt_schritt *= 2;
-    }
-    stufe(takt_schritt, None, Stufe::Takt, 1.0);
-    // Schläge
-    if schlag_t < takt_t {
-        stufe(schlag_t, Some(takt_t), Stufe::Schlag, deckung(schlag_t as f64 * px_pro_tick, MIN_ABSTAND_SCHLAG));
-    }
-    // Rasterwert
-    let fein = match raster {
-        Raster::Aus => Some(TICKS_PRO_TEIL),
-        r => r.schritt(t).map(|s| (s * tps as f64).round() as i64),
-    };
-    if let Some(mut fein) = fein.filter(|&f| f > 0 && f < schlag_t) {
-        while (fein as f64) * px_pro_tick < MIN_ABSTAND_FEIN && fein * 2 < schlag_t && schlag_t % (fein * 2) == 0 {
-            fein *= 2;
+        // Rasterwert
+        let fein = match raster {
+            Raster::Aus => Some(TICKS_PRO_TEIL),
+            r => r.schritt(t.taktart).map(|s| (s * tps as f64).round() as i64),
+        };
+        if let Some(mut fein) = fein.filter(|&f| f > 0 && f < schlag_t) {
+            while (fein as f64) * px_pro_tick < MIN_ABSTAND_FEIN && fein * 2 < schlag_t && schlag_t % (fein * 2) == 0 {
+                fein *= 2;
+            }
+            let d = deckung(fein as f64 * px_pro_tick, MIN_ABSTAND_FEIN);
+            if d > 0.0 {
+                let mut tick = fein;
+                while tick < takt_t {
+                    if tick % schlag_t != 0 && sichtbar(lage(tick)) {
+                        linien.push(Rasterlinie { schlag: lage(tick), stufe: Stufe::Fein, deckung: d });
+                    }
+                    tick += fein;
+                }
+            }
         }
-        stufe(fein, Some(schlag_t), Stufe::Fein, deckung(fein as f64 * px_pro_tick, MIN_ABSTAND_FEIN));
+        t = takte.takt(t.nummer + 1);
     }
     linien
 }
@@ -398,6 +434,37 @@ mod tests {
         let z = Zeitachse { px_pro_schlag: 2.0, links: 0.0 };
         assert_eq!(z.linien_schritt(VIER, 10.0), 8.0);
     }
+    /// Nach einem Taktartwechsel: Linien, Einrasten und Position rechnen über die Zeitkarte.
+    #[test]
+    fn nach_taktartwechsel() {
+        use osynth_modell::{Taktwechsel, Zeitkarte};
+        // 4/4, ab Takt 2 7/8 (3,5 Schläge), ab Takt 4 3/4
+        let zk = Zeitkarte::neu(120.0, VIER, &[], &[Taktwechsel { takt: 2, zaehler: 7, nenner: 8 }, Taktwechsel { takt: 4, zaehler: 3, nenner: 4 }]);
+        let a = Zeitachse { px_pro_schlag: 40.0, links: 0.0 };
+        let l = rasterlinien(&a, 14.0 * 40.0 - 1.0, &zk, Raster::Sechzehntel);
+        let takte: Vec<f64> = l.iter().filter(|x| x.stufe == Stufe::Takt).map(|x| x.schlag).collect();
+        assert_eq!(takte, vec![0.0, 4.0, 7.5, 11.0]);
+        // im 7/8-Takt sechs Achtel-Schläge zwischen den Taktlinien
+        let schlaege: Vec<f64> = l.iter().filter(|x| x.stufe == Stufe::Schlag && x.schlag > 4.0 && x.schlag < 7.5).map(|x| x.schlag).collect();
+        assert_eq!(schlaege, vec![4.5, 5.0, 5.5, 6.0, 6.5, 7.0]);
+        // Einrasten auf Takte: die Grenzen der Karte, nicht Vielfache von 4
+        assert_eq!(Raster::Takt.einrasten(6.0, &zk), 7.5);
+        assert_eq!(Raster::Takt.einrasten(5.0, &zk), 4.0);
+        assert_eq!(Raster::Takt.abrunden(10.9, &zk), 7.5);
+        assert_eq!(Raster::Takt.schritt_bei(8.0, &zk), Some(3.5));
+        // Viertel-Raster beginnt im Takt neu: nach dem 7/8-Takt liegen die Viertel auf x,5
+        assert_eq!(Raster::Viertel.einrasten(8.4, &zk), 8.5);
+        assert_eq!(Raster::Viertel.einrasten(7.4, &zk), 7.5, "am Taktende auf die Taktgrenze");
+        assert_eq!(takt_position(7.5, &zk), TaktPosition { takt: 3, schlag: 1, teil: 1, tick: 1 });
+        assert_eq!(aus_takt_position(TaktPosition { takt: 4, schlag: 2, teil: 1, tick: 1 }, &zk), 12.0);
+        assert_eq!(takt_zu_schlaegen(3.0, &zk), 7.5);
+        assert_eq!(takt_vor(5.0, &zk), 7.5);
+        assert_eq!(takt_zurueck(7.5, &zk), 4.0);
+        assert_eq!(takt_zurueck(8.0, &zk), 7.5);
+        assert_eq!(takt_aufrunden(8.0, &zk), 11.0);
+        assert_eq!(takt_aufrunden(11.0, &zk), 11.0);
+    }
+
     #[test]
     fn einrasten_an_aus() {
         let mut w = RasterWahl::default();

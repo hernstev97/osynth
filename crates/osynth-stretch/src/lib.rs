@@ -36,7 +36,7 @@ mod signalsmith;
 mod transienten;
 
 pub use analyse::{Merkmale, merkmale, modus_vorschlag};
-pub use flex::{FrameAbbildung, rendern_flex, rendern_flex_mit};
+pub use flex::{FrameAbbildung, rendern_abbildung, rendern_abbildung_mit, rendern_flex, rendern_flex_mit};
 #[doc(hidden)]
 pub use flex::rubberband_vorhalt;
 pub use osynth_modell::{FlexAbbildung, FlexMarker};

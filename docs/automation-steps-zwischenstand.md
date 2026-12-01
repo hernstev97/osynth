@@ -1,15 +1,17 @@
 # OSYNTH Automation und Step-Sequencer: Zwischenstand
 
-Stand 1.12.2026, 2:30. Für Steven.
+Stand 1.12.2026, 5:15. Für Steven.
 
 ## Kurz
 
-Beide Meilensteine sind gestartet. Fünf Pakete bauen parallel auf eigenen Branches. **Auf main sind bisher drei:** der Step-Sequencer (OSY-26, zum Testen), CC, Pitchbend und Sustain (OSY-24, zum Testen) und der Drummer-Kern (Stile, Erzeuger und Werks-Klänge ohne Oberfläche, in der App noch nicht zu sehen oder zu hören). Die Drummer-Oberfläche ist gestartet.
+Der Meilenstein „Automation“ ist auf main und zum Testen bereit: Automation (OSY-21), Tempo- und Taktartwechsel (OSY-23), Varispeed (OSY-22) und CC, Pitchbend, Sustain (OSY-24). Vom Meilenstein „Step-Sequencer und Drummer“ ist der Step-Sequencer (OSY-26) auf main und zum Testen bereit. Beim Drummer (OSY-27) ist der Kern auf main (Stile, Erzeuger, Werks-Klänge), die Oberfläche wird noch gebaut; bis dahin ist vom Drummer in der App nichts zu sehen oder zu hören.
+
+Alles ist offline getestet, nichts davon habe ich hörbar abgespielt. Darum fängt die Testliste leise an.
 
 | Paket | Issues | Branch | Stand |
 |---|---|---|---|
-| Automation | OSY-21 | `feat/osy-21-automation` | in Arbeit |
-| Tempo und Varispeed | OSY-23, danach OSY-22 | `feat/osy-23-tempo` | in Arbeit |
+| Automation | OSY-21 | `feat/osy-21-automation` | **auf main** (`6640760`), zum Testen |
+| Tempo und Varispeed | OSY-23, OSY-22 | `feat/osy-23-tempo` | **auf main** (`c93de99`), zum Testen |
 | CC, Pitchbend, Sustain | OSY-24 | `feat/osy-24-midi-cc` | **auf main** (`bdeca12`), zum Testen |
 | Step-Sequencer | OSY-26 | `feat/osy-26-steps` | **auf main** (`8663451`), zum Testen |
 | Drummer, Kern (Stile, Erzeuger, Werks-Klänge) | OSY-27, Teil 1 | `feat/osy-27-drummer-kern` | **auf main** (`80ae126`), noch ohne Oberfläche |
@@ -31,6 +33,29 @@ Du hast bei allen vier Fragen den Vorschlag gewählt. Die Entwürfe liegen unter
 ## Für Steven morgen früh
 
 Du hast gesagt: Rückfragen in der Nacht mit dem empfohlenen Weg lösen und dir morgens die Alternative zeigen. Hier sammle ich jede solche Stelle mit der Alternative als Bild oder kurzer Beschreibung. Gebaut ist immer der empfohlene Weg.
+
+### Automation (OSY-21)
+
+Bilder der gebauten Fassung: `docs/bilder/automation-steps/automation/` (`automation`, `automation-parameter`, `automation-modus`, `automation-mixer`, je DP-2 und HDMI-A-1).
+
+1. **Wo „+ Parameter“ steht.** Gebaut wie im Entwurf: unter Spuren, die schon eine Unterspur haben, dazu unter der ausgewählten Spur. Nachteil: Wechselst du die Auswahl, springt das Arrangement um eine Zeile. Alternative mit Bild: „+ Parameter“ unter jeder Spur, `docs/bilder/automation-steps/automation/automation-plus-alternative-DP-2.png` und `-HDMI-A-1.png` gegen `automation-DP-2.png`. Dann springt nichts, aber acht Spuren haben acht Zeilen mehr. Umstellen ist eine Konstante.
+2. **Automation mit Clips bewegen.** Gebaut: „Nie“, verschobene Clips lassen die Kurven stehen. Alternative: „Immer“, die Punkte unter dem Clip wandern mit. Das ist fertig gebaut und getestet, eine Konstante schaltet um. Logic bietet Nie, Immer oder Fragen als Einstellung; welche davon Logics Vorgabe ist, konnte ich nicht nachschlagen. Vorschlag für später: als Einstellung unter Allgemein.
+3. **Parameter einer Unterspur wechseln.** Gebaut: Wählst du im Kopf einer Unterspur mit Punkten einen anderen Parameter, behält sie die Punkte und steuert danach den neuen Parameter. Alternative: Die Wahl ist gesperrt, sobald Punkte da sind; einen weiteren Parameter legst du mit „+ Parameter“ an.
+4. **Touch und die Stumm-Taste.** Gebaut: Ein Klick hat keine Dauer, deshalb schreibt Stumm in Touch bis Stop weiter (wie Latch). Alternative: nur einen Punkt setzen.
+5. **Nach Write.** Gebaut: Der Kanal wechselt nach dem Durchgang auf Touch (Logics Vorgabe). Alternative: Write bleibt stehen, mit der Gefahr, beim nächsten Play alles zu überschreiben.
+6. **Rückkehr nach Touch.** Gebaut: Beim Loslassen springt der Wert sofort auf die Kurve zurück. Alternative: eine feste Rampe von 200 ms (Logic nennt das „Ramp Time“).
+
+### Tempo, Taktart und Varispeed (OSY-23, OSY-22)
+
+Bilder der gebauten Fassung: `docs/bilder/automation-steps/zeit/` (`tempo`, `tempo-menue`, `tempo-taktart`, `tempo-editor`, `varispeed`, `varispeed-an`, je DP-2 und HDMI-A-1). Bilder der Alternativen gibt es nicht.
+
+1. **Bandmaschine und Plugin-Instrumente (das habe ich so vorgegeben, nicht du).** Gebaut: „Varispeed (Geschwindigkeit und Tonhöhe)“ wirkt am Ausgang wie ein echtes Band und nimmt alles mit, auch Serum, Hall-Fahnen, Metronom und Vorhören. Alternative (Logic): In diesem Modus bleiben Software-Instrumente auf ihrer Tonhöhe, nur Audiospuren klingen höher oder tiefer; dafür gibt es dort „Varispeed und MIDI“. Der Modus „Varispeed und MIDI“ ist bei uns zusätzlich gebaut wie in Logic (Noten um ganze Halbtöne versetzt, Drum-Kit-Spuren ausgenommen).
+2. **Varispeed im Projekt gespeichert.** Gebaut: Der Wert steht im Projekt und ist nach dem Öffnen wieder an. Alternative: Varispeed ist ein Zustand des Programms und nach jedem Öffnen aus; das schützt vor einem versehentlich verstimmten Projekt. Was Logic tut, ist nicht nachgeschlagen.
+3. **Clips ohne „folgt Tempo“ bei einer Tempoänderung.** Gebaut (Logic): Sie behalten ihre Dauer in Sekunden, ihre Länge in Takten ändert sich. Alternative: Die Länge in Takten bleibt wie bisher. Umstellen ist eine Konstante in `zeitfeld.rs`.
+4. **Tempo-Feld der Kopfzeile.** Gebaut (Logic): Ziehen ändert den Tempopunkt an der Abspielposition. Alternative: immer das Tempo am Songanfang.
+5. **Klick aufs Varispeed-Feld.** Gebaut: Der Klick öffnet das Menü, An/Aus ist der erste Eintrag. Alternative: Der Klick schaltet direkt an und aus, den Modus wählst du per Rechtsklick.
+6. **Globale Spur.** Gebaut: Taktart und Tempo zusammen, ein Knopf „G Tempo“. Alternative: beide einzeln einblendbar, dazu die Abschnitte („Intro“, „Drop“) als dritte Zeile.
+7. **Taktart-Feld in der Taktart-Zeile.** Gebaut: Ein einfacher Klick öffnet es. Alternative (Logic): Doppelklick oder Stift.
 
 ### Step-Sequencer (OSY-26)
 
@@ -67,6 +92,59 @@ Immer beide bauen. Auf main ist bis jetzt der Stand von „Arbeitsfluss“.
 ## Testliste für Steven
 
 **Leise anfangen:** Kopfhörer ab oder Systemlautstärke runter. Der Kopfhörer-Modus ist an.
+
+### Automation (OSY-21)
+
+1. **Unterspur anlegen:** Eine MIDI-Spur mit Serum 2 und einem Clip über vier Takte mit ein paar Noten. A drücken (oder „A Automation“ in der Leiste). Unter der Spur steht „+ Parameter“: anklicken, „Lautstärke“ wählen.
+2. **Punkte:**
+   - In die Unterspur klicken: Ein Punkt sitzt auf dem Raster. Zwei weitere setzen.
+   - Einen Punkt ziehen: Die kleine Marke zeigt den Wert in dB. Mit Alt+Umschalt geht es ohne Raster.
+   - Mit dem Gummiband zwei Punkte wählen und gemeinsam ziehen.
+   - Doppelklick löscht einen Punkt, Entf die Auswahl, Strg+Z holt alles zurück.
+3. **Hören:** Eine Fahrt von 0 dB nach unten zeichnen und leise abspielen. Der Fader im Spurkopf und im Mixer fährt mit, es wird leiser, ohne Stufen oder Knacken.
+4. **Werkzeuge:** Über den Spuren T drücken.
+   - W (Automation-Kurve): eine Strecke nach oben ziehen, sie wölbt sich.
+   - U (Automation-Auswahl): einen Zeitbereich aufziehen und die Punkte darin verschieben.
+   - P (Stift): eine Linie frei zeichnen.
+5. **Plugin-Parameter:** „+ Parameter“, im Suchfeld „vol“ tippen und „Main Vol“ wählen (oder einen Filter-Parameter). Eine Rampe zeichnen und abspielen: Serum wird lauter bzw. leiser, im Fenster von Serum bewegt sich der Regler.
+6. **Touch:**
+   - Im Spurkopf rechts „Read“ anklicken und „Touch“ wählen.
+   - Abspielen, den Fader ziehen, ein paar Sekunden halten, loslassen: Er springt zurück. Stop.
+   - In der Unterspur steht die Fahrt mit wenigen Punkten. Noch einmal abspielen: Der Fader fährt sie nach.
+   - Strg+Z nimmt die ganze Aufzeichnung zurück.
+7. **Regler im Plugin-Fenster (bitte besonders ansehen, mit einem echten Fenster ist das nicht geprüft):** Modus Touch, abspielen, in Serum einen Regler drehen. Unter der Spur erscheint die Unterspur für diesen Parameter.
+8. **Latch und Write:**
+   - Latch: Fader bewegen und loslassen, der Wert bleibt bis Stop geschrieben.
+   - Write: abspielen, ohne etwas anzufassen. Die Kurve hinter dem Start wird flach, nach Stop steht der Modus auf Touch.
+9. **Latenz:** Hinter Serum Spectral Shift einfügen (meldet 7200 Samples Latenz). In einer Unterspur „Stumm“ genau auf einen Taktanfang einen Punkt oben setzen: Der Ton endet auf dem Schlag, nicht früher oder später.
+10. **Neustart und Export:** Strg+S, OSYNTH schließen, neu starten, A drücken: Die Kurven stehen wie vorher. Strg+B und anhören: Es klingt wie die Wiedergabe.
+11. **Versionen:** Im Versionsmenü steht „Automation Lautstärke auf ‚…‘ neu (… Punkte)“.
+12. **Mixer:** X öffnen. Unter „Ausgang“ steht das Modusfeld. Den Master auf Touch stellen, abspielen, den Master-Fader ziehen. Danach im Modusfeld des Masters „1 Kurve löschen“.
+
+### Tempo- und Taktartwechsel (OSY-23)
+
+1. `material/drums_120bpm.wav` importieren, „Ja“ bei der Tempo-Frage. Den Clip oben rechts zu einem Loop über 16 Takte aufziehen. Dazu eine MIDI-Spur mit Serum und ein paar Noten.
+2. G drücken: Über den Spuren erscheinen „Taktart“ und „Tempo“, der Knopf „G Tempo“ ist bernsteinfarben.
+3. **Sprung:** In die Tempo-Spur bei Takt 5 klicken, etwas über der Linie: Ein Punkt steht, die Linie springt dort. Leise abspielen: Ab Takt 5 läuft alles schneller, der Loop bleibt im Takt, das Metronom (K) auch.
+4. Den Punkt nach unten ziehen: Der Wert steht neben dem Punkt. Mit Umschalt geht es in Zehnteln, mit Alt+Umschalt ohne Raster.
+5. **Rampe (bitte genau hinhören, das ist nur gemessen):** Bei Takt 9 einen zweiten Punkt tiefer setzen. Rechtsklick darauf, „Rampe zu diesem Punkt“: Die Linie läuft schräg. Abspielen: Das Tempo gleitet, der Loop gleitet mit, ohne Sprung an den Loop-Grenzen.
+6. Im Audio-Editor „Tonal“ wählen und noch einmal anhören.
+7. Doppelklick auf einen Punkt löscht ihn, Strg+Z holt ihn zurück. Einen Punkt anklicken und Entf drücken.
+8. Ins Lineal bei Takt 10 klicken: Die Kopfzeile zeigt Tempo und Taktart an dieser Stelle. Am Tempo-Feld ziehen: Der Punkt davor ändert sich.
+9. **Taktart in der Kopfzeile (der gemeldete Fehler):** Am Feld „Taktart“ rechts vom Schrägstrich nach oben ziehen: Der Nenner wird 8. Links ziehen: der Zähler. Strg+Z.
+10. **Taktartwechsel:** In der Taktart-Zeile auf Takt 5 klicken und „7/8“ wählen. Im Lineal ist Takt 5 kürzer, die Taktnummern laufen weiter, Raster und Taktstreifen folgen. Das Metronom betont die Eins des 7/8-Takts.
+11. Einen Clip an Takt 6 ziehen: Er rastet auf die neue Taktgrenze. Die Pianoroll (Doppelklick auf einen MIDI-Clip dort) zeigt dieselben Takte. Mit A die Automation einblenden: Das Raster der Unterspuren folgt ebenfalls.
+12. Wieder auf Takt 5 klicken, „Wechsel löschen“.
+13. **Sichern und Export:** Strg+S; im Versionsmenü steht „Tempowechsel bei Takt 5 neu: …“. OSYNTH schließen und neu starten: Punkte und Rampe sind da. Strg+B und anhören: Es klingt wie die Wiedergabe.
+
+### Varispeed (OSY-22)
+
+1. In der Kopfzeile am Feld „Varispeed“ (zeigt „Aus“) ein Stück nach oben ziehen: Es zeigt „+6,00 %“ in Bernstein. Leise abspielen: schneller, gleiche Tonhöhe.
+2. Auf das Feld klicken und „Varispeed (Geschwindigkeit und Tonhöhe)“ wählen: Alles klingt höher, auch Serum, wie ein schneller laufendes Band. Mit −50 % und +100 % ausprobieren, leise.
+3. „Varispeed und MIDI“: Die Audioclips klingen wie vom Band, Serum spielt die Noten ganze Halbtöne höher oder tiefer. Ein Drum-Kit auf einer Steps-Spur bleibt bei seinen Klängen.
+4. Im Menü „Anzeige“ auf „Verstimmung“ stellen und ziehen: Es geht in Halbtönen.
+5. Im Menü „Varispeed“ abwählen: Alles läuft wieder normal, der Wert bleibt stehen.
+6. Mit Varispeed an exportieren (Strg+B): Die Datei ist entsprechend kürzer oder länger und klingt wie die Wiedergabe.
 
 ### Step-Sequencer (OSY-26)
 
@@ -130,6 +208,38 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 
 ## Belege
 
+- **Alles zusammen auf main nach OSY-23 und OSY-22** (`46360b1`): `cargo test --no-fail-fast -p osynth -p osynth-engine -p osynth-modell -p projektstand -p osynth-ipc -p osynth-plugin-host -p osynth-plugin-worker -p osynth-testplugin -p osynth-drummer -p osynth-stretch` grün, 679 Tests in 86 Testprogrammen, 6 übersprungen (Tests von Hand), dazu der neue Test „Zusammenspiel“ mit 2 Tests. X11-Prüfung leer.
+- **Zusammenführen von Tempo und Varispeed:** 45 Konflikte in 16 Dateien mit den drei anderen Paketen, alle gelöst. Dabei von mir ergänzt:
+  - Automation-Unterspuren zeichnen ihr Raster und rasten entlang der Taktartwechsel (vorher feste Taktart).
+  - „Varispeed und MIDI“ lässt Spuren mit Drum-Kit auf ihrer Note. Ohne das war das Kit in diesem Modus stumm (der Test scheitert ohne die Korrektur).
+  - Neuer Engine-Test `zusammenspiel.rs`: Ein Muster-Clip auf dem Drum-Kit mit Lautstärke-Automation über einen Tempo-Sprung und eine Rampe. Jede Kick liegt auf dem berechneten Sample (höchstens 1 Sample daneben), der Pegel folgt der Kurve, der WAV-Export gleicht der Wiedergabe (Abweichung 0), verschiedene Blockgrößen weichen um höchstens 2e−6 ab.
+  - Bild mit globaler Spur und Automation-Unterspuren zugleich angesehen (Szene `automation-tempo`): Beides fluchtet.
+- **Tempo- und Taktartwechsel (OSY-23):**
+  - Null-Test: 12 Prüfsummen (Wiedergabe mit Metronom, Cycle, Export) eines Projekts ohne Tempowechsel sind gleich dem Stand vor dem Umbau.
+  - Noten und Clip-Grenzen liegen nach Sprung und Rampe auf dem berechneten Sample, bei drei Blockgrößen bitgleich. Das Metronom betont nach Taktartwechseln richtig.
+  - Gedehnte Audioclips über Sprung und Rampe, an Klicks nachgemessen: größte Abweichung 0,54 ms (Rhythmisch) und 1,29 ms (Tonal), mit Flex 0,54 und 2,36 ms, als Loop 0,50 ms.
+  - Export gleich Wiedergabe; nach Sichern und Neu-Öffnen ist der Export bytegleich. Kein Speicher im Audio-Thread.
+  - Bedientests durch die echte App: Tempopunkt setzen, ziehen, löschen, Rampe; Taktart-Nenner.
+  - **Nicht geprüft:** echte Plugins (Serum 2, Kontakt) mit Tempowechseln, Audio-Aufnahme über einen Tempowechsel.
+  - **Fehlt noch:** In der Pianoroll rasten Noten nach einem Taktartwechsel mitten im Clip in festen Schritten ab Clipanfang (die Linien stimmen). Tempopunkte haben kein Zahlenfeld, keine Mehrfachauswahl und nur gerade Rampen. Bei Clips ohne „folgt Tempo“ über einem Wechsel rechnen linker Rand und Loop-Griffe mit dem Tempo am Clipanfang.
+- **Varispeed (OSY-22):**
+  - Tonhöhe trifft das Soll auf zwei Nachkommastellen in allen drei Modi (Bandmaschine +25 %: Instrument 550,00 Hz, Clips 1250,00 und 1875,00 Hz), die Dauer stimmt auf 1 ms. Aus ist bitgleich mit vorher.
+  - **Einschränkung:** Als Bandmaschine sind Export und Wiedergabe nicht bitgleich, die Abweichung liegt unter 0,002 (die interne Stückelung hängt an der Blockgröße).
+  - **Nicht geprüft:** echte Plugins mit Varispeed, Aufnahme mit Varispeed, der Echtbetrieb mit dem Audio-Server als Bandmaschine.
+  - **Fehlt noch:** Bei „Varispeed und MIDI“ wird ein aufgenommener Clip nicht zurückgerechnet. Der Export-Dialog nennt Varispeed nicht, die Datei rechnet es aber mit.
+  - Bilder: `docs/bilder/automation-steps/zeit/`. Bericht: `docs/automation-steps-bericht-zeit.md`.
+- **Alles zusammen auf main nach OSY-21** (`6640760`): derselbe Befehl wie unten grün, 600 Tests in 78 Testprogrammen, 3 übersprungen. X11-Prüfung leer. Beim Zusammenführen gab es 16 Konflikte in zehn Dateien (Engine-Meldungen, Kern, Test-Plugin); Drum-Kit und Automation liegen jetzt nebeneinander am Kanal. Ein Bild mit beiden zusammen habe ich angesehen: Spurkopf mit „Drum-Kit“ und Modusfeld fluchten.
+- **Automation (OSY-21):**
+  - Pegelverlauf nachgemessen: größte Abweichung von der gezeichneten Kurve unter 1e−4.
+  - Latenzausgleich: Mit 1000 Samples Latenz in der Kette wirkt die Kurve am Fader an der richtigen Stelle; ein Plugin-Parameter hinter einem Plugin mit 64 Samples Latenz trifft auf das Sample genau. Klemmt man den Ausgleich ab, scheitern genau diese beiden Tests.
+  - Echtes VST3 (Dragonfly Hall, „Dry Level“ per Kurve): kein messbarer Unterschied zu den Vergleichsläufen mit festem Wert.
+  - Wiedergabe gegen WAV-Export: Abweichung unter 1e−6. Nach Sichern, Schließen und Neu-Öffnen ist der Export Sample für Sample gleich.
+  - 1200 Blöcke ohne Speicherreservierung im Audio-Thread.
+  - 6 Bedientests durch die echte App (Taste A, Punkt setzen und ziehen, Modus, Werkzeuge, Read am Fader, Touch-Aufzeichnung mit gezogenem Fader bei laufender Wiedergabe), dazu Aufzeichnung aus dem Plugin-Fenster mit dem eigenen Test-Plugin. Dieser Test fand einen echten Fehler (der letzte Wert einer Geste fehlte), der behoben ist.
+  - **Nicht geprüft:** Regler in einem echten Plugin-Fenster (nur das eigene CLAP-Test-Plugin; der VST3-Weg für Gesten ist gebaut, aber ungetestet). Makroregler, Pan, Send-Regler und M haben keinen eigenen Bedientest, Latch und Write nur Unit-Tests. Rechenzeit nicht gemessen.
+  - **Fehlt noch:** Busse und Master haben keine Unterspur (ihre Automation entsteht durch Aufzeichnen im Mixer und lässt sich dort nur löschen). Zeitpunkte aus dem Plugin-Fenster streuen um 10 bis 25 ms.
+  - **Nachgebessert** (`cd8083f`): Beim Duplizieren einer Spur gingen Kurven für Sends und Plugin-Parameter in der Kopie verloren. Jetzt steuert die Kopie ihre eigenen Plugins und Sends; der Test dazu scheitert ohne die Korrektur.
+  - Bilder: `docs/bilder/automation-steps/automation/`. Bericht: `docs/automation-steps-bericht-automation.md`.
 - **Alles zusammen auf main nach OSY-26** (`8663451`): derselbe Befehl wie unten grün, 558 Tests in 74 Testprogrammen, 2 übersprungen. X11-Prüfung leer. Beim Zusammenführen mit OSY-24 gab es vier kleine Konflikte (Modul-Listen, Versionsvergleich); die Pianoroll behandelt Muster-Clips jetzt wie Audioclips (keine Regler).
 - **Step-Sequencer (OSY-26):**
   - Steps liegen auf dem berechneten Sample bei 120, 133 und 87,5 BPM und vier Blockgrößen; Swing 50 % ergibt den berechneten Versatz von 1000 Samples.
@@ -152,9 +262,40 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 - **Testläufe nebeneinander:** Die Demo-Tests aller Worktrees teilten sich einen Ordner samt Sperre, dadurch scheiterte gelegentlich ein Test, wenn zwei Pakete gleichzeitig testeten. Der Ordner ist jetzt über `OSYNTH_DEMO_ORDNER` überschreibbar. Für dich ändert sich nichts.
 - **Drummer-Kern (OSY-27, Teil 1):** `cargo test -p osynth-drummer` auf main: 82 Tests grün (Determinismus, Merkmale je Stil, Feld, Gruppen, Fills, Stetigkeit, Klangmessungen). Acht Stile, drei Kits aus eigener Drum-Synthese mit je zwölf Klängen, keine Audiodatei im Repo. **Die Klänge hat noch niemand gehört,** nur gemessen. Bericht: `docs/automation-steps-bericht-drummer-kern.md`.
 
+## Neue Issues im Backlog
+
+Beim Bauen aufgetaucht und in Selfbound angelegt, nicht in diesem Auftrag gebaut:
+
+| Issue | Worum es geht |
+|---|---|
+| OSY-64 | Busse und Master als Spuren im Arrangement, damit ihre Automation bearbeitbar wird |
+| OSY-65 | Automation aus dem Plugin-Fenster zeitgenau aufzeichnen (heute 10 bis 25 ms daneben) |
+| OSY-66 | Tempo-Spur: Zahlenfeld am Punkt, Mehrfachauswahl, gebogene Rampen |
+| OSY-67 | Pianoroll: Noten rasten nach einem Taktartwechsel mitten im Clip falsch ein |
+| OSY-68 | Varispeed: Aufnahme zurückrechnen, Hinweis im Export-Dialog |
+| OSY-69 | Step-Sequencer: Notenlänge je Zeile, Pan und Tonhöhe je Step, Hüllkurve im Drum-Kit |
+
 ## Offene Fragen an Steven
 
 Gebaut habe ich jeweils den Vorschlag. Die Punkte mit einer echten Alternative stehen oben unter „Für Steven morgen früh“. Sag Bescheid, wo du es anders willst.
+
+**Automation**
+
+1. **Busse und Master im Arrangement:** Sie haben keine Unterspur, weil sie im Arrangement keine Zeile haben. Logic zeigt sie auf Wunsch als Spuren („Spur für Kanalzug erzeugen“). Vorschlag: so wie Logic, als eigenes Issue.
+2. **Fader anfassen bei Read:** Der Fader übernimmt beim Anfassen den Stand der Kurve, nach dem Loslassen gilt wieder die Kurve (Logic). Ableton schaltet die Automation stattdessen ab, bis man sie wieder einschaltet. Vorschlag: so lassen.
+3. **Ausdünnen beim Aufzeichnen:** Toleranz 1,2 % des Reglerwegs (am Fader um 0 dB rund 0,5 dB), bei Plugin-Parametern 3 %. Vorschlag: so lassen, bis es beim Mischen stört.
+4. **Standard-Modus:** Jeder Kanal steht auf Read wie in Logic.
+5. **Unterspuren merken:** Ob A an ist, wird nicht gespeichert; nach einem Neustart sind die Unterspuren ausgeblendet. Vorschlag: zusammen mit Raster und Mitlaufen im Projekt speichern (Frage 16 aus dem Arbeitsfluss).
+6. **Rechte Maustaste in Unterspuren** öffnet immer das Menü der Kurve, auch wenn sie in den Einstellungen als Werkzeug belegt ist. Vorschlag: so lassen.
+
+**Tempo, Taktart und Varispeed**
+
+1. **Tempopunkt verschieben:** Clips, Marker, Cycle und Automation bleiben an ihren Takten (Logic). Einzelne Clips an ihrer Zeit festhalten wäre ein eigenes Issue.
+2. **Taktart ändern:** Clips bleiben an ihren Schlägen, spätere Wechsel an ihrer Taktnummer. Vorschlag: so lassen.
+3. **Rampe** über das Rechtsklick-Menü. Logic nutzt einen zweiten Griff und kann die Kurve biegen. Vorschlag: so lassen, gebogene Tempokurven als eigenes Issue.
+4. **Tempopunkte ziehen:** ganze BPM, mit Umschalt Zehntel, Bereich 20 bis 400. Passt das?
+5. **Metronom und Vorhören** laufen als Bandmaschine höher und schneller mit. Stört das?
+6. **Export-Dialog:** eine Zeile „Varispeed +6 % wird mitgerechnet“? Vorschlag: ja.
 
 **Step-Sequencer**
 

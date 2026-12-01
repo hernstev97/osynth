@@ -73,6 +73,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod aufnahme;
+mod automation;
+mod band;
 mod clips;
 // OSY-26: eingebautes Drum-Kit (natives Instrument)
 mod drumkit;
@@ -87,6 +89,7 @@ mod pruefstand;
 mod regler;
 mod samples;
 mod steuerung;
+mod tempoclips;
 mod treiber;
 mod vorhoeren;
 mod zeit;
@@ -284,6 +287,11 @@ pub enum Befehl {
     /// [`Engine::projekt`]; das Projekt der Oberfläche bleibt unverändert. `None` hebt es auf.
     /// Der Audio-Thread bekommt dafür nur neue Clip-Listen und Stumm-Schalter (keine Reservierung).
     ClipSolo { clip_id: Option<String> },
+    /// Automation (OSY-21): Diese Ziele (Kanal-ID einer Spur oder eines Busses bzw. „master“,
+    /// Ziel) führt gerade der Nutzer von Hand: Ein Regler wird gehalten oder schreibt (Touch,
+    /// Latch, Write). Ihre Kurven wirken so lange nicht, es gilt der Wert aus dem Modell bzw.
+    /// das, was am Plugin gedreht wird. Die Liste ersetzt die vorige; leer = alle Kurven wirken.
+    AutomationHalten { ziele: Vec<(String, osynth_modell::AutomationsZiel)> },
 }
 
 /// Zustand des Ausgangsschutzes.
@@ -367,6 +375,10 @@ pub enum Ereignis {
     PluginNeuGestartet { plugin_id: String, name: String, ms: u32 },
     /// Parameter im Plugin-Fenster geändert (für Makros, Vergleich, Projekt)
     ParameterGeaendert { plugin_id: String, param_id: u32, wert: f64 },
+    /// Der Nutzer fasst im Plugin-Fenster einen Regler an (`beginn`) bzw. lässt ihn los. Kommt in
+    /// der Reihenfolge des Plugins zwischen den `ParameterGeaendert` desselben Parameters
+    /// (OSY-21: Touch und Latch schreiben, solange gehalten wird).
+    ParameterGeste { plugin_id: String, param_id: u32, beginn: bool },
     /// Neuer Plugin-Zustand liegt vor (wird beim Speichern abgelegt)
     PluginZustand { plugin_id: String, zustand: Vec<u8> },
     /// Aufnahme beendet: Audio-Datei bzw. Noten für die Spur

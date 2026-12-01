@@ -1085,7 +1085,10 @@ impl AudioProc for Vst3Audio {
                 1 => {
                     push_param(&self.pin, e.param_id, e.offset as i32, e.value);
                     let _ = self.to_main.push((e.param_id, e.value));
-                    h.param_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    // Automation (OSY-21) ist keine Zustandsänderung: nicht jedes Mal sichern
+                    if e.flags & osynth_ipc::EV_FLAG_AUTOMATION == 0 {
+                        h.param_seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
                 _ => {}
             }

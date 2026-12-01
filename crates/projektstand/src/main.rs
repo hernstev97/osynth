@@ -177,7 +177,7 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
             let spurname = a
                 .option("--spur")
                 .ok_or("Es fehlt: --spur <name>".to_string())?;
-            let takt = match a.option("--takt") {
+            let takt: f64 = match a.option("--takt") {
                 Some(t) => a.zahl(t, "den Takt")?,
                 None => 1.0,
             };
@@ -190,10 +190,15 @@ fn ausfuehren(befehl: &str, a: Argumente) -> Result<(), Abbruch> {
             if p.spur_nach_name(spurname).is_none() {
                 p.spur_hinzufuegen(spurname, SpurArt::Audio);
             }
-            let spt = p.taktart.schlaege_pro_takt();
+            // Takt und Länge über die Zeitkarte (stimmt auch nach Taktartwechseln, OSY-23)
+            let (anfang, spt) = {
+                use osynth_modell::Takte;
+                let t = p.zeitkarte().takt(takt.floor() as i64);
+                (t.anfang + (takt - takt.floor()) * t.laenge(), t.laenge())
+            };
             p.spur_nach_name_mut(spurname)
                 .expect("gerade angelegt")
-                .audioclip_hinzufuegen(verweis.clone(), (takt - 1.0) * spt, laenge * spt);
+                .audioclip_hinzufuegen(verweis.clone(), anfang, laenge * spt);
             s.arbeitsstand_schreiben(&p)?;
             println!("{}", sample_text(&verweis.datei, verweis.bytes, neu));
             println!("Clip auf ‚{spurname}‘ eingefügt (noch nicht gespeichert)");

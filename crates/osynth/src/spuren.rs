@@ -8,7 +8,7 @@ use crate::tasten::Taste;
 use crate::theme;
 use crate::zustand::Auswahl;
 use eframe::egui::{self, Color32, Painter, Rect};
-use osynth_modell::{Projekt, Spur, SpurArt, neue_id};
+use osynth_modell::{AutomationsZiel, Projekt, Spur, SpurArt, neue_id};
 use osynth_plugin_host::PluginInfo;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -43,11 +43,25 @@ pub fn spur_kopie(p: &Projekt, quelle: &Spur, mit_clips: bool) -> Spur {
     s.id = neue_id("spur");
     s.name = kopie_name(p, &quelle.name);
     s.aufnahme = false;
+    // alte → neue IDs merken: Die Automation der Kopie zeigt sonst auf Plugins und Sends der Quelle
+    let mut umbenannt: Vec<(String, String)> = Vec::new();
     for g in &mut s.kanal.geraete {
-        g.id = neue_id("plugin");
+        let neu = neue_id("plugin");
+        umbenannt.push((std::mem::replace(&mut g.id, neu.clone()), neu));
     }
     for send in &mut s.kanal.sends {
-        send.id = neue_id("send");
+        let neu = neue_id("send");
+        umbenannt.push((std::mem::replace(&mut send.id, neu.clone()), neu));
+    }
+    for k in &mut s.kanal.automation.kurven {
+        let id = match &mut k.ziel {
+            AutomationsZiel::Parameter { plugin, .. } => plugin,
+            AutomationsZiel::Send { send } => send,
+            AutomationsZiel::Lautstaerke | AutomationsZiel::Pan | AutomationsZiel::Stumm => continue,
+        };
+        if let Some((_, neu)) = umbenannt.iter().find(|(alt, _)| alt == id) {
+            *id = neu.clone();
+        }
     }
     if mit_clips {
         for c in &mut s.clips {
@@ -316,7 +330,7 @@ pub fn zwischenablage_melden(ctx: &egui::Context, t: Taste, auswahl: &Auswahl) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use osynth_modell::{ClipInhalt, MidiClip, PluginFormat, Send};
+    use osynth_modell::{ClipInhalt, MidiClip, PluginFormat, Punkt, Send};
 
     fn info(instrument: bool) -> PluginInfo {
         PluginInfo {
@@ -398,6 +412,10 @@ mod tests {
         let g = s.kanal.plugin_hinzufuegen(PluginFormat::Vst3, "/s", "serum", "Serum 2");
         g.instrument = true;
         g.zustand = Some(osynth_modell::Inhalt::von_bytes(b"preset"));
+        let plugin_id = g.id.clone();
+        s.kanal.automation.kurve_oder_neu(&AutomationsZiel::Lautstaerke).punkte = vec![Punkt::neu(0.0, 0.5)];
+        s.kanal.automation.kurve_oder_neu(&AutomationsZiel::Parameter { plugin: plugin_id, param: 7 }).punkte = vec![Punkt::neu(0.0, 0.2), Punkt::neu(4.0, 0.9)];
+        s.kanal.automation.kurve_oder_neu(&AutomationsZiel::Send { send: "send-1".into() }).punkte = vec![Punkt::neu(1.0, 0.3)];
         s.clip_hinzufuegen("Bass A", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default()));
         let alt = p.spuren[1].clone();
         let mut a = Auswahl::default();
@@ -415,6 +433,17 @@ mod tests {
         assert_eq!(k.kanal.geraete[0].zustand, alt.kanal.geraete[0].zustand);
         assert_ne!(k.kanal.sends[0].id, "send-1");
         assert_eq!(k.kanal.sends[0].ziel, "bus-2");
+        // Automation der Kopie steuert Plugin und Send der Kopie, nicht die der Quelle
+        let ziele: Vec<&AutomationsZiel> = k.kanal.automation.kurven.iter().map(|c| &c.ziel).collect();
+        assert_eq!(
+            ziele,
+            [
+                &AutomationsZiel::Lautstaerke,
+                &AutomationsZiel::Parameter { plugin: k.kanal.geraete[0].id.clone(), param: 7 },
+                &AutomationsZiel::Send { send: k.kanal.sends[0].id.clone() },
+            ]
+        );
+        assert_eq!(k.kanal.automation.kurven[1].punkte, alt.kanal.automation.kurven[1].punkte);
         assert_eq!(p.spuren[1], alt, "Original unverändert");
 
         // mit Clips: neue Clip-IDs, gleiche Namen; landet direkt unter der Quelle

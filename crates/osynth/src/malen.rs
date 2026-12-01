@@ -7,7 +7,6 @@ use eframe::egui::{
 };
 use crate::raster::{Raster, RasterWahl, Stufe, Zeitachse, rasterlinien};
 use crate::tasten::{self, Taste};
-use osynth_modell::Taktart;
 use std::f32::consts::PI;
 
 /// Farbe aufhellen (f > 0) oder abdunkeln (f < 0), wie `shade()` in F.
@@ -733,19 +732,25 @@ fn vstrich_1px(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
 
 /// Senkrechtes Raster in `r`: Takt, Schlag und Rasterwert `raster` (siehe
 /// [`rasterlinien`]), dazu die Flächen der Taktstreifen bzw. jedes zweiten Takts.
-pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, raster: Raster, flaeche: RasterFlaeche) {
+pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::Takte, raster: Raster, flaeche: RasterFlaeche) {
     let ppp = pa.pixels_per_point();
-    let takt = t.schlaege_pro_takt();
-    let erster = ((achse.links / takt).floor() as i64).max(0);
-    let letzter = (achse.schlag(r.width()) / takt).ceil() as i64;
+    // sichtbare Takte der Reihe nach (stimmt auch nach einem Taktartwechsel, OSY-23)
+    let bis = achse.schlag(r.width());
+    let mut takte = Vec::new();
+    let mut tk = t.takt_bei(achse.links.max(0.0));
+    while tk.anfang <= bis + 1e-9 && takte.len() < 8192 {
+        takte.push(tk);
+        tk = t.takt(tk.nummer + 1);
+    }
+    let takt = takte.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
     let bx = |s: f64| r.min.x + achse.x(s);
     let (takt_f, schlag_f, fein_f) = match flaeche {
         // F-Taktstreifen (Entscheidung 13)
         RasterFlaeche::Arrangement => {
             let streifen = (20.0f64).min(takt * achse.px_pro_schlag * 0.35) as f32;
             if streifen >= 2.0 {
-                for n in erster..=letzter {
-                    let x = bx(n as f64 * takt);
+                for tk in &takte {
+                    let x = bx(tk.anfang);
                     pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
                 }
             }
@@ -754,9 +759,9 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: Taktart, raster: Rast
         // jeder zweite Takt leicht abgesetzt (FL)
         RasterFlaeche::Editor => {
             if takt * achse.px_pro_schlag >= 12.0 {
-                for n in erster..=letzter {
-                    if n % 2 == 1 {
-                        let a = Rect::from_min_max(pos2(bx(n as f64 * takt), r.min.y), pos2(bx((n + 1) as f64 * takt), r.max.y));
+                for tk in &takte {
+                    if tk.nummer % 2 == 0 {
+                        let a = Rect::from_min_max(pos2(bx(tk.anfang), r.min.y), pos2(bx(tk.ende()), r.max.y));
                         pa.rect_filled(px_rect(a, ppp), 0.0, theme::ROLL_TAKTBAND);
                     }
                 }

@@ -53,7 +53,7 @@ pub(crate) struct Kern {
     aus: Producer<VonKern>,
     pub(crate) anzeige: Arc<Anzeige>,
     tw: TransportWerte,
-    zeit: Zeitachse,
+    zeit: Box<Zeitachse>,
     pos: i64,
     spielt: bool,
     // Aufnahme
@@ -100,6 +100,10 @@ pub(crate) struct Kern {
     n_stuecke: usize,
     /// Stop oder Sprung während der Wiedergabe: die Drum-Kits blenden in diesem Block aus (OSY-26)
     kit_stopp: bool,
+    /// welche Stelle der Zeitachse wann aus den Quellen kam (Automation mit Latenzausgleich, OSY-21)
+    auto_zeit: crate::automation::Zeitspur,
+    /// Varispeed wie eine Bandmaschine (OSY-22); `None` nur, solange `prozess` es ausgeliehen hat
+    band: Option<Box<crate::band::Bandlauf>>,
 }
 
 fn ausgang_ziel(o: &KernOptionen) -> f32 {
@@ -166,7 +170,7 @@ impl Kern {
             ein,
             aus,
             anzeige,
-            zeit: Zeitachse::neu(srf, tw.tempo),
+            zeit: Box::new(Zeitachse::neu(srf, tw.tempo)),
             tw,
             pos: 0,
             spielt: false,
@@ -194,19 +198,65 @@ impl Kern {
             stuecke: [(0, 0, 0); MAX_STUECKE],
             n_stuecke: 0,
             kit_stopp: false,
+            auto_zeit: crate::automation::Zeitspur::neu(),
+            band: Some(Box::new(crate::band::Bandlauf::neu())),
         }
     }
 
     /// Einen Block rechnen. `eingang` = Audio-Eingänge (für die Aufnahme), `midi` = MIDI-Eingang
     /// dieses Blocks, `aus_l`/`aus_r` = Ausgang. Höchstens [`MAX_BLOCK`] Samples.
+    ///
+    /// Mit Varispeed als Bandmaschine (OSY-22) rechnet der Kern intern mehr oder weniger Samples
+    /// und der Ausgang wird umgerechnet (`band.rs`); sonst geht es direkt in den Ausgang.
     pub fn prozess(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
         // Denormal-Schutz (FTZ/DAZ) für den ganzen Block: Filter und Hüllkurven der eigenen
         // Geräte laufen bei Stille sonst in denormale Zahlen. Gilt für JACK, Leerlauf, Export
         // und Prüfstand; am Ende des Blocks ist der Thread wieder wie vorher.
         let _schutz = osynth_geraete::bausteine::denormal::Schutz::an();
+        let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
+        // Nachrichten zuerst: Eine neue Geschwindigkeit gilt schon für diesen Block
+        self.nachrichten();
+        let Some(mut band) = self.band.take() else { return self.prozess_innen(n, eingang, midi, aus_l, aus_r) };
+        if band.aus() {
+            self.band = Some(band);
+            return self.prozess_innen(n, eingang, midi, aus_l, aus_r);
+        }
+        let bedarf = band.bedarf(n);
+        band.eingang_umrechnen(n, bedarf, eingang, midi);
+        let mut fertig = 0;
+        loop {
+            let m = (bedarf - fertig).min(MAX_BLOCK);
+            let (l, r, eingaenge, alle_noten) = band.teile(m);
+            let mut ein: [&[f32]; MAX_EINGAENGE] = [&[]; MAX_EINGAENGE];
+            let k = eingang.len().min(MAX_EINGAENGE);
+            for (z, q) in ein.iter_mut().zip(eingaenge.iter()).take(k) {
+                *z = &q[fertig..fertig + m];
+            }
+            // MIDI dieses Teils (Offsets ab Teilanfang) ohne Reservierung auf den Stapel
+            let mut noten = [MidiEin::default(); 64];
+            let mut n_noten = 0;
+            for e in alle_noten.iter() {
+                let o = e.offset as usize;
+                if o >= fertig && (o < fertig + m || m == 0) && n_noten < noten.len() {
+                    noten[n_noten] = MidiEin { offset: (o - fertig) as u32, ..*e };
+                    n_noten += 1;
+                }
+            }
+            self.prozess_innen(m, &ein[..k], &noten[..n_noten], l, r);
+            band.angehaengt(m);
+            fertig += m;
+            if fertig >= bedarf {
+                break;
+            }
+        }
+        band.ausgeben(&mut aus_l[..n], &mut aus_r[..n]);
+        self.band = Some(band);
+    }
+
+    /// Ein Block des Kerns, direkt (ohne Bandmaschine).
+    fn prozess_innen(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
         let t0 = jetzt_ns();
         let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
-        self.nachrichten();
         let Some(mut g) = self.graph.take() else {
             aus_l[..n].fill(0.0);
             aus_r[..n].fill(0.0);
@@ -245,6 +295,7 @@ impl Kern {
             }
         }
         self.quellen(&mut g, n, eingang);
+        self.auto_zeit.block(n, &self.stuecke[..self.n_stuecke], self.pos);
         // getauschte Clip-Listen über diesen Block überblenden (kein Knacken), alte freigeben
         let ohne_rampe = g.ohne_rampe;
         for k in g.kanaele[..g.n_spuren].iter_mut() {
@@ -287,7 +338,8 @@ impl Kern {
                 self.kanal_pruefen(&mut g, i, n);
                 let a = g.kanaele[i].abgriff_vor_fader;
                 abgriff_fuellen(&mut g, i, n, a);
-                mischen(&mut g, i, n);
+                // mit Automation (OSY-21) in Stücken, sonst wie bisher in einem
+                crate::automation::kanal_mischen(&mut g, i, n, &self.auto_zeit, &self.zeit);
             }
         }
         self.ausgang(&mut g, n, aus_l, aus_r);
@@ -357,11 +409,17 @@ impl Kern {
                     }
                     _ => melden(&mut self.aus, VonKern::Muell(Muell::Clips(liste))),
                 },
-                ZuKern::Transport(tw) => {
-                    if tw.tempo != self.tw.tempo {
-                        self.zeit.tempo_setzen(self.sr, tw.tempo, self.pos);
+                ZuKern::Transport(tw) => self.tw = tw,
+                ZuKern::Zeit(mut neu) => {
+                    // neue Tempo-Karte: die Position bleibt am selben Schlag
+                    neu.anschliessen(&self.zeit, self.pos);
+                    let alt = std::mem::replace(&mut self.zeit, neu);
+                    melden(&mut self.aus, VonKern::Muell(Muell::Zeit(alt)));
+                }
+                ZuKern::Band(v) => {
+                    if let Some(b) = self.band.as_mut() {
+                        b.faktor_setzen(v);
                     }
-                    self.tw = tw;
                 }
                 ZuKern::Befehl(b) => self.befehl(b),
                 ZuKern::AufnahmeLatenz { audio, midi } => self.aufnahme_versatz = (audio, midi),
@@ -380,6 +438,15 @@ impl Kern {
                             }
                         }
                         None => melden(&mut self.aus, VonKern::Muell(Muell::Kit(kit))),
+                    }
+                }
+                ZuKern::Automation { generation, kanal, liste } => {
+                    let alt = match self.graph.as_deref_mut() {
+                        Some(g) if g.generation == generation && kanal < g.kanaele.len() => std::mem::replace(&mut g.kanaele[kanal].auto, liste),
+                        _ => liste,
+                    };
+                    if let Some(a) = alt {
+                        melden(&mut self.aus, VonKern::Muell(Muell::Automation(a)));
                     }
                 }
                 ZuKern::Kopfhoerer { an, deckel } => {
@@ -455,7 +522,9 @@ impl Kern {
                     self.aufnahme_ab = self.pos;
                     let takte = self.tw.einzaehler_takte as f64;
                     if takte > 0.0 {
-                        let b = self.zeit.schlag(self.pos) - takte * self.tw.schlaege_pro_takt();
+                        // Einzähler in der Taktart, die an der Aufnahmestelle gilt
+                        let hier = self.zeit.schlag(self.pos);
+                        let b = hier - takte * self.zeit.takt_bei(hier).laenge();
                         self.pos = self.zeit.sample(b);
                         self.einzaehlen_bis = Some(self.aufnahme_ab);
                     }
@@ -500,17 +569,25 @@ impl Kern {
 
     fn transport_info(&self) -> Transport {
         let b = self.zeit.schlag(self.pos);
-        let spt = self.tw.schlaege_pro_takt();
+        // Tempo und Taktart an der Abspielposition (OSY-23); ohne Wechsel wie bisher
+        let (tempo, zaehler, nenner, taktanfang) = if self.zeit.fest() {
+            let spt = self.tw.schlaege_pro_takt();
+            // das Tempo der Achse: mit Varispeed „Nur Geschwindigkeit“ das schnellere (OSY-22)
+            (self.zeit.tempo_bei(0.0), self.tw.zaehler, self.tw.nenner, (b / spt).floor() * spt)
+        } else {
+            let t = self.zeit.takt_bei(b);
+            (self.zeit.tempo_bei(b), t.taktart.zaehler, t.taktart.nenner, t.anfang)
+        };
         Transport {
             playing: self.spielt as u32,
             recording: self.aufnahme_laeuft as u32,
             looping: self.tw.loop_an as u32,
-            ts_num: self.tw.zaehler as u32,
-            ts_den: self.tw.nenner as u32,
+            ts_num: zaehler as u32,
+            ts_den: nenner as u32,
             _pad: 0,
-            tempo: self.tw.tempo,
+            tempo,
             song_pos_beats: b,
-            bar_start_beats: (b / spt).floor() * spt,
+            bar_start_beats: taktanfang,
             loop_start_beats: self.tw.loop_start,
             loop_end_beats: self.tw.loop_ende,
             song_pos_samples: self.pos,
@@ -592,8 +669,7 @@ impl Kern {
         }
         let einzaehlen = self.einzaehlen_bis.map(|e| s0 < e).unwrap_or(false);
         if self.opt.klick && (self.tw.klick_an || einzaehlen) {
-            let zz = 4.0 / self.tw.nenner as f64;
-            self.metronom.stueck(&self.zeit, s0, len, off, zz, self.tw.schlaege_pro_takt());
+            self.metronom.stueck_karte(&self.zeit, s0, len, off);
         }
         if self.aufnahme_an {
             let a = s0.max(self.aufnahme_ab);
@@ -814,6 +890,10 @@ impl Kern {
                         let _ = schieben(ev, *e);
                     }
                     d.parameter.clear();
+                    // Automation (OSY-21): Parameter dieses Geräts; ein eigenes Gerät nimmt sie immer an
+                    if let Some(a) = k.auto.as_deref_mut() {
+                        a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
+                    }
                     crate::eigen::stufe_rechnen(instanz, ev, &mut k.buf, d.sc.as_ref(), n);
                     if let Some(z) = &d.rechenzeit {
                         z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
@@ -843,6 +923,10 @@ impl Kern {
                         let _ = schieben(ev, *e);
                     }
                 }
+                // Automation (OSY-21): Parameter dieses Geräts, zeitgenau im Block
+                if let Some(a) = k.auto.as_deref_mut() {
+                    a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
+                }
                 d.anfrage = match d.sc.as_ref() {
                     Some(sc) => pl.anstossen_neben([&k.buf[0][..n], &k.buf[1][..n]], &[[&sc.buf[0][..n], &sc.buf[1][..n]]], ev, tr, n),
                     None => pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], ev, tr, n),
@@ -850,6 +934,8 @@ impl Kern {
                 if d.anfrage.is_some() {
                     d.parameter.clear();
                     d.gesendet = t;
+                } else if let Some(a) = k.auto.as_deref_mut() {
+                    a.parameter_verworfen(stufe);
                 }
                 // Umweg immer mitführen (das Plugin hat den Eingang schon kopiert): fehlt das Plugin in
                 // diesem Block, steht im Puffer das um seine Latenz verzögerte trockene Signal
@@ -1021,43 +1107,49 @@ fn abgriff_fuellen(g: &mut Graph, i: usize, n: usize, a: Option<usize>) {
     z[1][..n].copy_from_slice(&k.buf[1][..n]);
 }
 
-/// Fader, Pan, Sends und Hauptausgang eines Kanals; schreibt in Busse/Master mit größerem Index.
-fn mischen(g: &mut Graph, i: usize, n: usize) {
+/// Fader, Pan, Sends und Hauptausgang eines Kanals für die Samples `a..b` des Blocks; schreibt in
+/// Busse/Master mit größerem Index. `schlag`: Stelle, an der die Automation des Kanals gelesen
+/// wird (`automation::kanal_mischen`); `None` = ohne Automation, dann ist `a..b` der ganze Block.
+pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Option<f64>) {
     let ohne_rampe = g.ohne_rampe;
     let Graph { kanaele, tmp, abgriffe, .. } = g;
     let (links, rechts) = kanaele.split_at_mut(i + 1);
     let k = &mut links[i];
     if k.defekt {
-        k.buf[0][..n].fill(0.0);
-        k.buf[1][..n].fill(0.0);
+        k.buf[0][a..b].fill(0.0);
+        k.buf[1][a..b].fill(0.0);
         k.glatt = [0.0; 2];
         // Verzögerungen mit Stille füllen, damit nach dem Zurücksetzen nichts Altes nachkommt
         if let Some(v) = k.aus_verz.as_mut() {
             let [l, r] = &mut k.buf;
-            v.durch(&mut l[..n], &mut r[..n]);
-            l[..n].fill(0.0);
-            r[..n].fill(0.0);
+            v.durch(&mut l[a..b], &mut r[a..b]);
+            l[a..b].fill(0.0);
+            r[a..b].fill(0.0);
         }
         for s in k.sends.iter_mut() {
             s.glatt = 0.0;
             if let Some(v) = s.verz.as_mut() {
                 let [l, r] = tmp;
-                l[..n].fill(0.0);
-                r[..n].fill(0.0);
-                v.durch(&mut l[..n], &mut r[..n]);
+                l[a..b].fill(0.0);
+                r[a..b].fill(0.0);
+                v.durch(&mut l[a..b], &mut r[a..b]);
             }
         }
         return;
     }
     let st = &k.steuer;
-    let fader = st.faktor.lesen();
-    let (pl, pr) = pan_faktoren(st.pan.lesen(), st.mono.load(Ordering::Relaxed));
-    let stumm = st.stumm_haupt.load(Ordering::Relaxed);
-    for s in k.sends.iter_mut() {
-        let ziel = if s.steuer.stumm.load(Ordering::Relaxed) {
+    // Automation (OSY-21): Kurvenwert statt des festen Werts, wo eine Kurve wirkt
+    let auto = schlag.and_then(|s| k.auto.as_deref().map(|x| (x, s)));
+    let fader = auto.and_then(|(x, s)| x.fader(s)).unwrap_or_else(|| st.faktor.lesen());
+    let pan = auto.and_then(|(x, s)| x.pan(s)).unwrap_or_else(|| st.pan.lesen());
+    let auto_stumm = auto.is_some_and(|(x, s)| x.stumm(s));
+    let (pl, pr) = pan_faktoren(pan, st.mono.load(Ordering::Relaxed));
+    let stumm = st.stumm_haupt.load(Ordering::Relaxed) || auto_stumm;
+    for (si, s) in k.sends.iter_mut().enumerate() {
+        let ziel = if s.steuer.stumm.load(Ordering::Relaxed) || auto_stumm {
             0.0
         } else {
-            s.steuer.faktor.lesen() * if s.vor_fader { 1.0 } else { fader }
+            auto.and_then(|(x, t)| x.send(si, t)).unwrap_or_else(|| s.steuer.faktor.lesen()) * if s.vor_fader { 1.0 } else { fader }
         };
         if ohne_rampe {
             s.glatt = ziel;
@@ -1066,20 +1158,20 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
         if let Some(v) = s.verz.as_mut() {
             // Latenzausgleich: Send-Anteil verzögert in den Bus
             let [tl, tr] = tmp;
-            tl[..n].fill(0.0);
-            tr[..n].fill(0.0);
-            rampe_addieren(&k.buf[0][..n], &mut tl[..n], s.glatt, ziel);
-            rampe_addieren(&k.buf[1][..n], &mut tr[..n], s.glatt, ziel);
-            v.durch(&mut tl[..n], &mut tr[..n]);
+            tl[a..b].fill(0.0);
+            tr[a..b].fill(0.0);
+            rampe_addieren(&k.buf[0][a..b], &mut tl[a..b], s.glatt, ziel);
+            rampe_addieren(&k.buf[1][a..b], &mut tr[a..b], s.glatt, ziel);
+            v.durch(&mut tl[a..b], &mut tr[a..b]);
             for c in 0..2 {
-                let t = if c == 0 { &tl[..n] } else { &tr[..n] };
-                for (a, b) in z.buf[c][..n].iter_mut().zip(t) {
+                let t = if c == 0 { &tl[a..b] } else { &tr[a..b] };
+                for (a, b) in z.buf[c][a..b].iter_mut().zip(t) {
                     *a += *b;
                 }
             }
         } else {
-            rampe_addieren(&k.buf[0][..n], &mut z.buf[0][..n], s.glatt, ziel);
-            rampe_addieren(&k.buf[1][..n], &mut z.buf[1][..n], s.glatt, ziel);
+            rampe_addieren(&k.buf[0][a..b], &mut z.buf[0][a..b], s.glatt, ziel);
+            rampe_addieren(&k.buf[1][a..b], &mut z.buf[1][a..b], s.glatt, ziel);
         }
         s.glatt = ziel;
     }
@@ -1087,24 +1179,24 @@ fn mischen(g: &mut Graph, i: usize, n: usize) {
     if ohne_rampe {
         k.glatt = ziel;
     }
-    rampe_anwenden(&mut k.buf[0][..n], k.glatt[0], ziel[0]);
-    rampe_anwenden(&mut k.buf[1][..n], k.glatt[1], ziel[1]);
+    rampe_anwenden(&mut k.buf[0][a..b], k.glatt[0], ziel[0]);
+    rampe_anwenden(&mut k.buf[1][a..b], k.glatt[1], ziel[1]);
     k.glatt = ziel;
-    k.steuer.messen(&k.buf[0][..n], &k.buf[1][..n]);
+    k.steuer.messen(&k.buf[0][a..b], &k.buf[1][a..b]);
     // Sidechain-Abgriff „nach dem Fader“ (hinter Fader, Pan und Stumm, vor dem Latenzausgleich)
     if let Some(a) = k.abgriff_nach_fader {
         let z = &mut abgriffe[a].buf;
-        z[0][..n].copy_from_slice(&k.buf[0][..n]);
-        z[1][..n].copy_from_slice(&k.buf[1][..n]);
+        z[0][a..b].copy_from_slice(&k.buf[0][a..b]);
+        z[1][a..b].copy_from_slice(&k.buf[1][a..b]);
     }
     if let Some(v) = k.aus_verz.as_mut() {
         let [l, r] = &mut k.buf;
-        v.durch(&mut l[..n], &mut r[..n]);
+        v.durch(&mut l[a..b], &mut r[a..b]);
     }
     if let Some(z) = k.ziel {
         let z = &mut rechts[z - i - 1];
         for c in 0..2 {
-            for (a, b) in z.buf[c][..n].iter_mut().zip(&k.buf[c][..n]) {
+            for (a, b) in z.buf[c][a..b].iter_mut().zip(&k.buf[c][a..b]) {
                 *a += *b;
             }
         }

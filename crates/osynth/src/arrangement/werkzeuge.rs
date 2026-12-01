@@ -6,8 +6,9 @@
 //! * **T** öffnet dieselbe Liste an der Maus (Logic), ein Buchstabe wählt das Linksklick-Werkzeug.
 //! * **Rechte Maustaste** als drittes Werkzeug laut Einstellung (`Einstellungen::rechte_maustaste`,
 //!   Standard Kontextmenü). Ist ein Werkzeug belegt, öffnet Strg+Rechtsklick weiter das Kontextmenü.
-//! * Automation-Auswahl und Automation-Kurve stehen ausgegraut („kommt mit Automation“). Flex
-//!   (OSY-55, `flex.rs`) bedient Audioclips über `flex::arrangement_bedienen`.
+//! * Automation-Auswahl und Automation-Kurve (OSY-21) wirken in den Unterspuren der Automation
+//!   (`crate::automation::kurvenpunkte`), auf Clips wie der Zeiger. Flex (OSY-55, `flex.rs`)
+//!   bedient Audioclips über `flex::arrangement_bedienen`.
 //!
 //! Was die Werkzeuge tun, steht bei [`Werkzeug::tipp`]. Bediendetails, die Version F nicht
 //! zeigt, sind die Logic-Lösung und hier an einer Stelle änderbar: Zuordnung der Tasten in
@@ -116,7 +117,7 @@ impl Werkzeug {
     /// Noch nicht wählbar: Hinweis im Menü (Stevens Entscheidung 32; Flex baut OSY-55).
     pub fn gesperrt(self) -> Option<&'static str> {
         match self {
-            Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => Some("kommt mit Automation"),
+            // Automation-Auswahl und Automation-Kurve sind seit OSY-21 frei.
             // OSY-55 (Branch feat/osy-55-flex) baut `crate::flex`; beim Zusammenführen hier
             // freigeben und unten in `geste_druecken` `crate::flex::arrangement_bedienen(…)` aufrufen.
             _ => None,
@@ -138,7 +139,8 @@ impl Werkzeug {
             Werkzeug::Stumm => "Clip stumm schalten, Ziehen über mehrere Clips",
             Werkzeug::Zoom => "Rechteck ziehen zoomt hinein, Klick zoomt zurück",
             Werkzeug::Blende => "an Anfang oder Ende ziehen setzt die Blende, über die Grenze zweier Clips überblenden, Alt+Klick entfernt",
-            Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve => "kommt mit Automation",
+            Werkzeug::AutomationAuswahl => "in den Unterspuren der Automation (Taste A): Punkte eines Zeitbereichs wählen und verschieben",
+            Werkzeug::AutomationKurve => "in den Unterspuren der Automation (Taste A): eine Strecke ziehen biegt sie, Doppelklick macht sie gerade",
             Werkzeug::Marquee => "Zeitbereich über Spuren wählen, Klick setzt den Playhead",
             Werkzeug::Flex => "Flex Time: Marker an Transienten ziehen",
         }
@@ -147,7 +149,8 @@ impl Werkzeug {
     /// Die alten Werkzeuge laufen über das Ziehen/Klicken in `arrangement.rs`, die neuen über
     /// die Gesten hier.
     pub(super) fn ueber_geste(self) -> bool {
-        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben)
+        // die Automation-Werkzeuge wirken in den Unterspuren, auf Clips wie der Zeiger
+        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben | Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve)
     }
 }
 
@@ -321,7 +324,7 @@ impl Arrangement {
     }
 
     fn rasten(&self, s: f64, mods: &Modifiers, p: &Projekt) -> f64 {
-        if crate::raster::einrasten_aus(mods) { s } else { self.raster.einrasten(s, p.taktart) }
+        if crate::raster::einrasten_aus(mods) { s } else { self.raster.einrasten(s, &p.zeitkarte()) }
     }
 
     /// Druck mit einem Gesten-Werkzeug über den Spuren beginnen. `clip` = Clip unter der Maus.
@@ -665,7 +668,7 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
                 noten.sort_by(|x, y| x.start.total_cmp(&y.start).then(x.tonhoehe.cmp(&y.tonhoehe)));
                 Clip { id: neue_id("clip"), name: erste.name.clone(), position: a, laenge: e - a, farbe: erste.farbe, stumm: false, inhalt: ClipInhalt::Midi(MidiClip { noten, regler: crate::reglerspur::kleben(&gruppe, a) }), schleife: None }
             }
-            ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, p.tempo) {
+            ClipInhalt::Audio(_) => match audio_anschluss(&gruppe, b::tempo_bei(p, gruppe[0].position)) {
                 Some(mut c) => {
                     c.id = neue_id("clip");
                     c
@@ -773,6 +776,9 @@ pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abt
     // Projekt nur mit diesen Clips: eine Spur ohne Effekte, Fader 0 dB, Master 0 dB
     let mut q = Projekt::neu("Kleben", p.tempo);
     q.taktart = p.taktart;
+    // dieselbe Tempo-Karte: gedehnte Clips kleben so, wie sie im Song klingen (OSY-23)
+    q.tempo_punkte = p.tempo_punkte.clone();
+    q.taktwechsel = p.taktwechsel.clone();
     let t = q.spur_hinzufuegen("Kleben", osynth_modell::SpurArt::Audio);
     t.clips = clips.iter().filter(|c| !c.stumm).cloned().collect();
     // eine Überblendung von außen (Nachbar nicht dabei) wirkt hier nicht; innen bleibt sie
@@ -785,8 +791,11 @@ pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abt
     let info = info?;
     let erste = &clips[0];
     let mut audio = AudioClip::neu(info.sample);
-    audio.quell_tempo = Some(s.projekt.tempo);
-    audio.folgt_tempo = true;
+    // Die neue Datei ist im Tempo des Bereichs gerechnet. Bleibt es dort gleich, folgt der Clip
+    // künftig dem Tempo; wechselt es im Bereich, gibt es kein einzelnes Originaltempo, dann
+    // läuft er in Echtzeit (und passt damit genau auf die Karte, wie sie jetzt ist).
+    audio.quell_tempo = s.projekt.zeitkarte().tempo_im_bereich(a, e);
+    audio.folgt_tempo = audio.quell_tempo.is_some();
     if let ClipInhalt::Audio(x) = &erste.inhalt {
         audio.modus = x.modus;
     }
@@ -843,6 +852,10 @@ mod tests {
         SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 }
     }
 
+    fn werkzeuge_alle_frei() -> bool {
+        MENUE.iter().all(|w| w.gesperrt().is_none())
+    }
+
     #[test]
     fn werkzeug_nach_taste() {
         let (l, s) = (Werkzeug::Zeiger, Werkzeug::Marquee);
@@ -852,8 +865,9 @@ mod tests {
         assert_eq!(werkzeug_fuer(l, s, None, true, &Modifiers::NONE), None, "rechts ohne Belegung: Kontextmenü");
         assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &Modifiers::NONE), Some(Werkzeug::Stumm));
         assert_eq!(werkzeug_fuer(l, s, Some(Werkzeug::Stumm), true, &strg), None, "Strg+Rechtsklick: Kontextmenü");
-        // gesperrte wirken wie der Zeiger
-        assert_eq!(werkzeug_fuer(Werkzeug::AutomationAuswahl, s, None, false, &Modifiers::NONE), Some(Werkzeug::Zeiger));
+        // die Automation-Werkzeuge sind freigeschaltet (OSY-21)
+        assert_eq!(werkzeug_fuer(Werkzeug::AutomationAuswahl, s, None, false, &Modifiers::NONE), Some(Werkzeug::AutomationAuswahl));
+        assert!(werkzeuge_alle_frei());
         // Flex ist freigeschaltet (OSY-55)
         assert_eq!(werkzeug_fuer(Werkzeug::Flex, s, None, false, &Modifiers::NONE), Some(Werkzeug::Flex));
         // Buchstaben eindeutig

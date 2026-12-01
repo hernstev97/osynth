@@ -7,6 +7,8 @@
 //!   der Aufrufer).
 //! * Doppelklick auf den Namen: umbenennen. Rechtsklick auf den Farbbalken: Farbe.
 //! * Klick auf „→ Bus“: Ausgang wählen.
+//! * Automationsmodus (OSY-21): kleines Auswahlfeld rechts in der zweiten Zeile (Aus, Read,
+//!   Touch, Latch, Write). Pan, Fader und M zeigen bei Read den Wert der Kurve.
 //! * Pan: senkrecht ziehen, Doppelklick/Strg-Klick = Mitte. Fader: waagerecht ziehen
 //!   (Umschalt fein), Mausrad, Doppelklick/Strg-Klick = 0 dB.
 use crate::mixer;
@@ -78,8 +80,11 @@ pub fn spurkopf_mit_griff(
     let m_x = s_x - 8.0 - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     bedien.extend([kr(m_x), kr(s_x), kr(r_x), kr(i_x)]);
-    if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, spur.kanal.stumm).clicked() {
-        spur.kanal.stumm = !spur.kanal.stumm;
+    // Automation (OSY-21): Regler zeigen bei Read den Kurvenwert und melden, wenn sie bewegt werden
+    let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), &spur.id, spur.kanal.stumm);
+    if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, stumm).clicked() {
+        spur.kanal.stumm = !stumm;
+        crate::automation::regler::stumm_geklickt(ui.ctx(), &spur.id, !stumm);
     }
     if widgets::schalter(ui, kr(s_x), id.with("s"), Schalter::Solo, spur.kanal.solo).clicked() {
         spur.kanal.solo = !spur.kanal.solo;
@@ -180,33 +185,47 @@ pub fn spurkopf_mit_griff(
     // --- Zeile 2: Pan, Mini-Fader, dB
     let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
     let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
-    let mut v = widgets::pan_zu_regler(spur.kanal.pan);
+    use crate::automation::regler;
+    use osynth_modell::AutomationsZiel;
+    let pan_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Pan, spur.kanal.pan);
+    let mut pan = pan_gezeigt;
+    let mut v = widgets::pan_zu_regler(pan);
     let pan_resp =
         widgets::regler(ui, pan_rect, knopf_rect.center(), id.with("pan"), &mut v, 0.5, &ReglerStil::spurkopf());
     bedien.push(pan_resp.interact_rect);
     if pan_resp.changed() {
-        spur.kanal.pan = widgets::regler_zu_pan(v);
+        pan = widgets::regler_zu_pan(v);
     }
+    regler::bedient(ui.ctx(), &pan_resp, &spur.id, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut spur.kanal.pan);
     painter.text(
         pos2(knopf_rect.right() + 5.0, z2),
         Align2::LEFT_CENTER,
-        widgets::pan_text(spur.kanal.pan),
+        widgets::pan_text(pan),
         theme::schrift(11.0),
         theme::T_3,
     );
 
+    // Automationsmodus als kleines Auswahlfeld ganz rechts (Entscheidung 36)
+    let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - 9.0)..=(z2 + 9.0));
+    crate::automation::modusfeld(ui, modus_rect, id.with("automation"), &mut spur.kanal.automation.modus);
+    bedien.push(modus_rect);
+    let innen_r = modus_rect.left() - 8.0;
+
     let hf_l = innen_l + 52.0 + 10.0;
     let hf_r = innen_r - 52.0 - 10.0;
     let pegel = widgets::pegel_lesen(ui.ctx(), status, &spur.id);
+    let db_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Lautstaerke, spur.kanal.lautstaerke_db);
+    let mut db = db_gezeigt;
     if hf_r > hf_l + 20.0 {
         let hf = Rect::from_x_y_ranges(hf_l..=hf_r, (z2 - 6.0)..=(z2 + 6.0));
-        let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut spur.kanal.lautstaerke_db, pegel.mono());
+        let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut db, pegel.mono());
+        regler::bedient(ui.ctx(), &f, &spur.id, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut spur.kanal.lautstaerke_db);
         bedien.push(f.interact_rect);
     }
     painter.text(
         pos2(innen_r, z2),
         Align2::RIGHT_CENTER,
-        widgets::db_text(spur.kanal.lautstaerke_db),
+        widgets::db_text(db),
         theme::schrift(11.5),
         theme::T_2,
     );

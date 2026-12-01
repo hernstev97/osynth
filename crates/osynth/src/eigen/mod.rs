@@ -59,15 +59,19 @@ pub struct Umfeld<'a> {
 }
 
 /// Wert eines Parameters für die Anzeige (normiert 0…1). `modell`: der Wert aus dem Modell.
-/// Naht für die Automation (OSY-21): Bei Read liefert sie später den Wert der Kurve.
-pub fn zeigen(_ctx: &egui::Context, _plugin_id: &str, _param_id: u32, modell: f64) -> f64 {
-    modell
+/// Mit Automation (OSY-21) im Modus Read und einer Kurve für diesen Parameter ist es der Wert
+/// der Kurve an der Abspielposition, der Regler bewegt sich also mit.
+pub fn zeigen(ctx: &egui::Context, plugin_id: &str, param_id: u32, modell: f64) -> f64 {
+    crate::automation::regler::zeigen_parameter(ctx, plugin_id, param_id, modell)
 }
 
 /// Ein Regler eines eigenen Geräts wurde in diesem Bild bedient (`resp`), der Wert ging von
-/// `gezeigt` auf `neu` (normiert). Naht für die Automation (OSY-21): Touch, Latch und Write
-/// zeichnen hier später auf. Das Modell ändert der Aufrufer selbst.
-pub fn bedient(_ctx: &egui::Context, _resp: &egui::Response, _plugin_id: &str, _param_id: u32, _gezeigt: f64, _neu: f64) {}
+/// `gezeigt` auf `neu` (normiert). Meldet es der Automation (OSY-21): Touch, Latch und Write
+/// zeichnen die Bewegung auf, und solange der Regler gehalten wird, wirkt die Kurve nicht
+/// gegen die Hand. Das Modell ändert der Aufrufer selbst.
+pub fn bedient(ctx: &egui::Context, resp: &egui::Response, plugin_id: &str, param_id: u32, gezeigt: f64, neu: f64) {
+    crate::automation::regler::parameter_bedient(ctx, resp, plugin_id, param_id, gezeigt, neu);
+}
 
 // ---------------------------------------------------------------------------
 // Bedienentscheidungen an einer Stelle (Fragen an Steven im Bericht)

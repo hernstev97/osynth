@@ -18,6 +18,7 @@ pub mod eigen;
 pub mod lautheit;
 // Paket C1
 pub mod aktion;
+pub mod automation;
 pub mod app;
 pub mod arrangement;
 pub mod audioeditor;
@@ -62,3 +63,6 @@ pub mod kuerzel;
 // OSY-26: Step-Sequencer (Editor, Muster anlegen und ablegen) und die Liste „Steps“
 pub mod steps;
 pub mod steps_leiste;
+// Paket Z (Automation): Tempo-Spur und Taktart-Zeile (OSY-23), Felder der Kopfzeile
+pub mod tempospur;
+pub mod zeitfeld;

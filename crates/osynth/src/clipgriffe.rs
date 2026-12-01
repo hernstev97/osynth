@@ -312,7 +312,7 @@ pub fn ziehen_beginnen(p: &Projekt, auswahl: &[String], id: &str, g: Griff, m: P
 /// Ein Bild des Ziehens. `schlag` = Schlag unter der Maus, schon eingerastet (Loop, Durchgang);
 /// Blenden folgen der Maus frei (wie in Logic).
 pub fn ziehen(z: &GriffZiehen, p: &mut Projekt, m: Pos2, schlag: f64, px: f64, fein: bool) {
-    let tempo = p.tempo;
+    let tempo = b::tempo_bei(p, z.ursprung.position);
     let dx = (m.x - z.start.x) as f64 / px;
     match z.griff {
         Griff::Pegel => {
