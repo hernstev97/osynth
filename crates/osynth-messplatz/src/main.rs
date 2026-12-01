@@ -33,6 +33,7 @@ Aufruf:
 
   osynth-messplatz pruefreihe --aus <ordner> [--schnell] [--einmal] [--ohne-python]
                               [--bericht docs/messplatz-pruefung.md] [--stand <text>] [--jobs 8]
+                              [--anmerkung <datei.md>]   (Text, der in den Bericht übernommen wird)
       Abnahme mit Prüfgeräten bekannter Antwort. Ohne --einmal laufen zwei Läufe und werden
       Byte für Byte verglichen. Der Ordner wird geleert.
 
@@ -262,7 +263,11 @@ fn cmd_pruefreihe(a: &Args) -> Result<bool, String> {
         }
         (l1, Some(bit))
     };
-    let text = pruefreihe::bericht(&lauf, bit.as_ref(), stand, opt.schnell);
+    let anmerkung = match a.wert("--anmerkung") {
+        Some(datei) => std::fs::read_to_string(datei).map_err(|e| format!("{datei}: {e}"))?,
+        None => String::new(),
+    };
+    let text = pruefreihe::bericht(&lauf, bit.as_ref(), stand, opt.schnell, &anmerkung);
     let ziel = a.wert("--bericht").map(PathBuf::from).unwrap_or_else(|| opt.aus.join("pruefung.md"));
     std::fs::write(&ziel, &text).map_err(|e| format!("{}: {e}", ziel.display()))?;
     std::fs::write(opt.aus.join("pruefungen.json"), serde_json::to_string(&lauf).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;

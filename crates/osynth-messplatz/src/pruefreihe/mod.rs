@@ -324,7 +324,7 @@ fn vergleich_pruefen(opt: &Optionen, l: &mut Liste) -> Result<(), String> {
     // liegt die größte Abweichung neben der Mitte und ist kleiner als 0,5 dB.
     let Plan::Impuls { laenge, .. } = faelle::plan_impuls(fs) else { unreachable!() };
     let n = laenge.next_power_of_two() as f64;
-    let k = crate::runden(10.0 * 2f64.powf(160.0 / 24.0) * n / fs as f64);
+    let k = crate::runden(10.0 * 2f64.powf(320.0 / 48.0) * n / fs as f64);
     let f0 = k * fs as f64 / n;
     let mut dateien = Vec::new();
     for (name, gain) in [("vergleich_glocke_6p0", 6.0), ("vergleich_glocke_6p5", 6.5)] {
@@ -341,7 +341,7 @@ fn vergleich_pruefen(opt: &Optionen, l: &mut Liste) -> Result<(), String> {
     let groesste = v.kennzahlen.iter().find(|k| k.einheit == "dB" && k.name.contains("größte")).ok_or("Kennzahl „größte Abweichung“ fehlt")?;
     l.grenze(8, "vergleich", "Vergleich: größte Abweichung zweier Glocken (Soll 0,5 dB)", (groesste.wert.abs() - 0.5).abs(), 1e-3, "dB");
     let f: f64 = groesste.bei.split_whitespace().next().and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(f64::NAN);
-    // Die Anzeige rundet die Frequenz, deshalb 0,1 % Spielraum (Rasterabstand ist 2,9 %)
+    // Die Anzeige rundet die Frequenz, deshalb 0,1 % Spielraum (Rasterabstand ist 1,5 %)
     l.grenze(8, "vergleich", "Vergleich: Ort der größten Abweichung (Mittenfrequenz der Glocken)", (f / f0 - 1.0).abs() * 100.0, 0.1, "%");
     let selbst = ausgabe::vergleichen(&dateien[0], &dateien[0])?;
     let max = selbst.kennzahlen.iter().map(|k| k.wert.abs()).fold(0.0, f64::max).max(selbst.kurven.iter().flat_map(|k| k.y.iter()).map(|y| y.abs()).fold(0.0, f64::max));
@@ -456,7 +456,7 @@ fn groesse_kurz(g: &str) -> String {
 }
 
 /// Bericht der Prüfreihe als Markdown.
-pub fn bericht(lauf: &Lauf, bit: Option<&Bitgleich>, stand: &str, schnell: bool) -> String {
+pub fn bericht(lauf: &Lauf, bit: Option<&Bitgleich>, stand: &str, schnell: bool, anmerkung: &str) -> String {
     let mut t = String::new();
     let p = |t: &mut String, s: &str| {
         t.push_str(s);
@@ -569,6 +569,10 @@ pub fn bericht(lauf: &Lauf, bit: Option<&Bitgleich>, stand: &str, schnell: bool)
                 p(&mut t, z);
             }
         }
+    }
+    if !anmerkung.trim().is_empty() {
+        p(&mut t, "");
+        p(&mut t, anmerkung.trim());
     }
     let durchgefallen: Vec<&Pruefung> = lauf.pruefungen.iter().filter(|x| !x.bestanden).collect();
     p(&mut t, "");

@@ -469,7 +469,7 @@ def wickel_abstand(a, b):
 def raster_genau(n, fs):
     """Das Raster des Frequenzgangs mit 60 Stellen gerechnet (unabhängig von der Gleitkomma-Rechnung)."""
     decimal.getcontext().prec = 60
-    wurzel = decimal.Decimal(2) ** (decimal.Decimal(1) / decimal.Decimal(24))
+    wurzel = decimal.Decimal(2) ** (decimal.Decimal(1) / decimal.Decimal(48))
     ks = []
     f = decimal.Decimal(10)
     while f < decimal.Decimal(fs) / 2:

@@ -52,7 +52,7 @@ Auswertung:
 1. h[n] = antwort[vorlauf + n] / hoehe für n = 0 … laenge + L − 1. Die Antwort wird **nicht** um
    L verschoben.
 2. N = kleinste Zweierpotenz ≥ Länge von h. H[k] = Σ h[n] · e^(−j2πkn/N) (FFT mit Auffüllen).
-3. Frequenzpunkte: f_i = 10 Hz · 2^(i/24) für i = 0, 1, … solange f_i < fs/2. k_i = Runden(f_i · N / fs).
+3. Frequenzpunkte: f_i = 10 Hz · 2^(i/48) für i = 0, 1, … solange f_i < fs/2. k_i = Runden(f_i · N / fs).
    Behalten werden 1 ≤ k_i ≤ N/2 − 1, doppelte fallen weg. Die Frequenz eines Punkts ist
    k · fs / N (`bin`, `frequenz_hz`).
 4. `betrag_db` = 20 · log10 |H[k]|.
@@ -249,6 +249,11 @@ eingestellten Zeitkonstante auf c zu.
 - Kompressor: Kennlinie nach der Formel; nach einem Sprung g(t) exponentiell wie oben.
 
 ## Präzisierungen aus dem Bau (01.12.2026)
+
+**Raster des Frequenzgangs.** Die erste Fassung hatte 24 Punkte je Oktave. Nach dem ersten Lauf
+der Prüfreihe sind es 48: Bei schmalen Filtern (Q 10) lagen sonst nur drei Punkte in der
+Bandbreite, und die Spitze einer Glocke bei 1 kHz wurde 13 Hz daneben abgelesen. An der
+Rechnung je Punkt ändert das nichts.
 
 Beim Bau der Pakete sind Stellen aufgefallen, die der Text oben offen ließ. Diese Festlegungen
 gelten für Rust und Python gleich.

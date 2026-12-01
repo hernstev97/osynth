@@ -42,6 +42,15 @@ pub fn plan_impuls(fs: u32) -> Plan {
     Plan::Impuls { vorlauf: 64, hoehe: 0.25, laenge: 2 * fs as usize }
 }
 
+/// Impulsplan für eine Glocke: Das Fenster muss so lang sein, dass die Antwort abgeklungen ist.
+/// Die Pole einer Glocke mit Anhebung haben die Güte Q · A (A = 10^(gain/40)), ihre
+/// Zeitkonstante ist Q · A / (π · f0). 20 Zeitkonstanten, mindestens 2 s.
+pub fn plan_impuls_glocke(fs: u32, f0: f64, q: f64, gain_db: f64) -> Plan {
+    let tau = q * 10f64.powf(gain_db / 40.0) / (std::f64::consts::PI * f0);
+    let sekunden = (20.0 * tau).ceil().max(2.0);
+    Plan::Impuls { vorlauf: 64, hoehe: 0.25, laenge: (sekunden * fs as f64) as usize }
+}
+
 pub fn plan_sweep(fs: u32) -> Plan {
     let fs_u = fs as usize;
     Plan::Sweep { vorlauf: fs_u / 10, dauer: 4 * fs_u, f_start: 10.0, f_ende: 0.49 * fs as f64, amplitude: 0.25, blende: fs_u / 100, nachlauf: 2 * fs_u }
@@ -150,7 +159,7 @@ pub fn alle(schnell: bool) -> Vec<Pruefall> {
                     referenz: Referenz::Glocke { f0, q, gain_db: g },
                     weg: Weg::Plugin,
                     abtastrate: fs,
-                    plan: plan_impuls(fs),
+                    plan: plan_impuls_glocke(fs, f0, q, g),
                 });
             }
         }

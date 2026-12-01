@@ -123,11 +123,11 @@ def drehung(ks, samples, n):
 
 
 def raster(n, fs):
-    """Frequenzpunkte des Frequenzgangs: f_i = 10·2^(i/24), k_i = ⌊f_i·n/fs + 0,5⌋."""
+    """Frequenzpunkte des Frequenzgangs: f_i = 10·2^(i/48), k_i = ⌊f_i·n/fs + 0,5⌋."""
     ks = []
     i = 0
     while True:
-        f = 10.0 * 2.0 ** (i / 24.0)
+        f = 10.0 * 2.0 ** (i / 48.0)
         if not f < fs / 2.0:
             break
         k = math.floor(f * n / fs + 0.5)

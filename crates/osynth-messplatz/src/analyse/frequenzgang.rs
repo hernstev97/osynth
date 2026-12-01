@@ -8,13 +8,13 @@ use std::f64::consts::PI;
 /// Unter diesem Betrag von H steht die Gruppenlaufzeit auf 0.
 const H_BODEN: f64 = 1e-10;
 
-/// Frequenzpunkte: f_i = 10 Hz · 2^(i/24), solange f_i < fs/2, auf den nächsten Punkt der FFT
+/// Frequenzpunkte: f_i = 10 Hz · 2^(i/48), solange f_i < fs/2, auf den nächsten Punkt der FFT
 /// gerundet. Behalten werden 1 ≤ k ≤ N/2 − 1, doppelte fallen weg.
 fn raster(abtastrate: f64, n: usize) -> Vec<usize> {
     let mut punkte: Vec<usize> = Vec::new();
     let mut i = 0u32;
     loop {
-        let f = 10.0 * 2f64.powf(i as f64 / 24.0);
+        let f = 10.0 * 2f64.powf(i as f64 / 48.0);
         if f >= abtastrate / 2.0 {
             break;
         }
@@ -129,14 +129,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raster_hat_24_punkte_je_oktave_ohne_doppelte() {
+    fn raster_hat_48_punkte_je_oktave_ohne_doppelte() {
         let n = 1 << 19;
         let punkte = raster(48000.0, n);
         assert!(punkte.windows(2).all(|w| w[0] < w[1]));
         assert_eq!(punkte[0], runden(10.0 * n as f64 / 48000.0) as usize);
         assert!(*punkte.last().unwrap() < n / 2);
         // 10 Hz bis 24 kHz sind gut 11,2 Oktaven
-        assert_eq!(punkte.len(), 270);
+        assert_eq!(punkte.len(), 539);
         // kleine FFT: unten fallen doppelte Punkte weg, k = 0 gibt es nicht
         let klein = raster(48000.0, 1024);
         assert!(klein.windows(2).all(|w| w[0] < w[1]));
