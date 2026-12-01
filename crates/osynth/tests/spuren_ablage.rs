@@ -18,7 +18,8 @@ fn plugins_im_arrangement_ablegen() {
     // 1. Instrument unter die Spuren: neue MIDI-Spur mit dem Instrument, ausgewählt
     let unter = a.in_spur(0, 6.0) + eframe::egui::vec2(0.0, 80.0);
     a.ziehgut_ablegen(Ziehgut::Plugin(serum.clone()), unter);
-    assert_eq!(a.spurnamen(), ["Audio 1", "MIDI 1"]);
+    // af-11: Die Spur heißt nach dem Gerät (Ableton), nicht „MIDI 1“
+    assert_eq!(a.spurnamen(), ["Audio 1", "Serum 2"]);
     assert_eq!(a.app().projekt().spuren[1].art, SpurArt::Midi);
     assert_eq!(a.plugins(1), ["Serum 2"]);
     assert!(a.app().projekt().spuren[1].kanal.geraete[0].instrument);
@@ -33,13 +34,14 @@ fn plugins_im_arrangement_ablegen() {
     // 3. Effekt unter die Spuren: neue Audiospur mit dem Effekt
     let unter = a.in_spur(1, 6.0) + eframe::egui::vec2(0.0, 80.0);
     a.ziehgut_ablegen(Ziehgut::Plugin(eq.clone()), unter);
-    assert_eq!(a.spurnamen(), ["Audio 1", "MIDI 1", "Audio 2"]);
+    assert_eq!(a.spurnamen(), ["Audio 1", "Serum 2", "Pro-Q 4"]);
     assert_eq!(a.plugins(2), ["Pro-Q 4"]);
 
     // 4. Unter den Spurköpfen links geht es auch
     let r = a.app().arrangement().kopf_lage(2).unwrap();
     a.ziehgut_ablegen(Ziehgut::Plugin(serum.clone()), pos2(r.center().x, r.max.y + 30.0));
-    assert_eq!(a.spurnamen(), ["Audio 1", "MIDI 1", "Audio 2", "MIDI 2"]);
+    // den Namen gibt es schon: hochzählen wie bei „Drums“, „Drums 2“
+    assert_eq!(a.spurnamen(), ["Audio 1", "Serum 2", "Pro-Q 4", "Serum 2 2"]);
 
     // 5. Ein Instrument auf den Kopf einer MIDI-Spur ersetzt das vorhandene
     let kopf = a.kopf(1);
@@ -56,7 +58,31 @@ fn plugins_im_arrangement_ablegen() {
     a.taste(Key::Z, STRG);
     a.taste(Key::Z, STRG);
     assert_eq!(a.spurnamen().len(), anzahl - 1);
+
+    // 8. Die Spur vom Plus-Knopf heißt weiter nach ihrer Art und zählt die Spuren der Art
+    a.spur("MIDI-Spur");
+    assert!(a.spurnamen().iter().any(|n| n == "MIDI 2"), "{:?}", a.spurnamen());
     let _ = Modifiers::NONE;
+}
+
+/// af-11: auch eigene Geräte geben der neuen Spur ihren Namen, in Arrangement und Mixer.
+#[test]
+fn eigene_geraete_benennen_die_spur() {
+    let mut a = app();
+    a.spur("Audiospur");
+    let eq = osynth::eigen::plugin_infos().into_iter().find(|i| i.name == "Kanal-EQ").expect("Kanal-EQ");
+    let komp = osynth::eigen::plugin_infos().into_iter().find(|i| i.name == "Kompressor").expect("Kompressor");
+    let unter = a.in_spur(0, 6.0) + eframe::egui::vec2(0.0, 80.0);
+    a.ziehgut_ablegen(Ziehgut::Plugin(eq.clone()), unter);
+    assert_eq!(a.spurnamen(), ["Audio 1", "Kanal-EQ"]);
+    assert_eq!(a.app().projekt().spuren[1].art, SpurArt::Audio);
+    assert_eq!(a.plugins(1), ["Kanal-EQ"]);
+    // im Mixer neben den Kanälen
+    let tab = a.wo("Mixer");
+    a.ziehgut_ablegen(Ziehgut::Plugin(komp), pos2(1500.0, tab.y + 200.0));
+    assert_eq!(a.spurnamen(), ["Audio 1", "Kanal-EQ", "Kompressor"]);
+    a.ziehgut_ablegen(Ziehgut::Plugin(eq), pos2(1500.0, tab.y + 200.0));
+    assert_eq!(a.spurnamen(), ["Audio 1", "Kanal-EQ", "Kompressor", "Kanal-EQ 2"]);
 }
 
 #[test]
@@ -70,7 +96,7 @@ fn plugins_im_mixer_ablegen() {
     // leerer Bereich rechts neben den Kanälen (Felder Lautheit/Ausgangsschutz): neue Spur
     let ziel = pos2(1500.0, tab.y + 200.0);
     a.ziehgut_ablegen(Ziehgut::Plugin(plugin_info("Serum 2", true)), ziel);
-    assert_eq!(a.spurnamen(), ["Audio 1", "MIDI 1"], "Ablage im leeren Mixer-Bereich");
+    assert_eq!(a.spurnamen(), ["Audio 1", "Serum 2"], "Ablage im leeren Mixer-Bereich");
     assert_eq!(a.plugins(1), ["Serum 2"]);
 
     // Insert-Platz des ersten Kanals nimmt ein Plugin aus der Leiste an (vorher kam dort
