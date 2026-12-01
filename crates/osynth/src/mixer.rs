@@ -427,7 +427,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 let mithoeren = (spur.art == osynth_modell::SpurArt::Audio).then_some(&mut spur.mithoeren);
                 kanalzug(ui, r, ZugArt::Spur, k, &mut spur.kanal, &mut spur.name, &mut spur.farbe, mithoeren, sel, &umfeld, &mut aktionen);
             }
-            neu_x = x.clamp(sicht.min.x, sicht.max.x);
+            neu_x = x.clamp(sicht.min.x, sicht.max.x.max(sicht.min.x));
             for bus in projekt.busse.iter_mut() {
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;

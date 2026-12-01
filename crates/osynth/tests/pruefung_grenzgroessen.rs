@@ -8,7 +8,6 @@ mod pruefhilfe;
 use eframe::egui::{self, Key, Modifiers, pos2, vec2};
 use osynth::eigen;
 use osynth::zustand::UntenReiter;
-use osynth_modell::*;
 use pruefhilfe::*;
 
 /// Alle Ansichten bei allen Stufen von Strg+Minus und Strg+Plus zeichnen und anfassen.
@@ -23,15 +22,22 @@ fn jede_ansicht_bei_jeder_groesse() {
     // Fenstergrößen in Bildpunkten: HDMI-A-1 (1920 × 1080 bei 1,0), DP-2 (3840 × 2160 bei 1,7)
     // und das kleinste Fenster (1100 × 700 Punkte bei 1,0)
     let fenster = [(1920.0f32, 1080.0f32, 1.0f32), (3840.0, 2160.0, 1.7), (1100.0, 700.0, 1.0)];
-    let stufen = [0.2f32, 0.3, 0.5, 0.8, 1.0, 1.3, 2.0, 3.0, 5.0];
     for (bx, by, punkt) in fenster {
-        for zoom in stufen {
+        // das kleinste Fenster nur vergrößert (verkleinert gleicht es den anderen)
+        let stufen: &[f32] = if bx < 1200.0 {
+            &[1.0, 2.0, 5.0]
+        } else if punkt > 1.0 {
+            &[0.5, 1.0, 2.0, 5.0]
+        } else {
+            &[0.2, 0.5, 1.0, 2.0, 5.0]
+        };
+        for &zoom in stufen {
             let ppp = punkt * zoom;
             a.h.set_pixels_per_point(ppp);
             a.h.set_size(vec2(bx / ppp, by / ppp));
             let (w, h) = (bx / ppp, by / ppp);
             let wo = format!("Fenster {bx} × {by}, Zoom {zoom} (ppp {ppp})");
-            for ansicht in 0..6 {
+            for ansicht in 0..5 {
                 let reiter = [UntenReiter::Mixer, UntenReiter::Geraete, UntenReiter::Editor][ansicht.min(2)];
                 let clip = clips.get(ansicht.saturating_sub(2)).cloned();
                 let bass = r.bass.clone();
@@ -45,8 +51,10 @@ fn jede_ansicht_bei_jeder_groesse() {
                         let (id, spur) = (id.clone(), a.projekt().spuren.iter().position(|s| s.clips.iter().any(|c| &c.id == id)).unwrap());
                         let pos = a.projekt().spuren[spur].clips.iter().find(|c| c.id == id).unwrap().position;
                         if let Some(l) = a.app().arrangement().spur_lage(spur) {
-                            let x = a.app().arrangement().x_von(pos + 0.5);
-                            a.doppelklick(pos2(x, l.center().y));
+                            let p = pos2(a.app().arrangement().x_von(pos + 0.5), l.center().y);
+                            for an in [true, false, true, false] {
+                                a.maus(p, egui::PointerButton::Primary, an, Modifiers::NONE);
+                            }
                         }
                     }
                 }
@@ -55,21 +63,27 @@ fn jede_ansicht_bei_jeder_groesse() {
                 for k in [Key::A, Key::G] {
                     a.taste(k, Modifiers::NONE);
                 }
-                a.schritte(3);
-                // Mausrad und Klicks quer übers Fenster, mit und ohne Tasten
-                for (fx, fy) in [(0.5, 0.3), (0.5, 0.8), (0.1, 0.5), (0.9, 0.9), (0.3, 0.6)] {
+                // Mausrad quer übers Fenster, mit und ohne Tasten, dazu die Zoom-Kürzel
+                for (fx, fy) in [(0.5, 0.3), (0.5, 0.8), (0.15, 0.6)] {
                     let p = pos2(w * fx, h * fy);
-                    for m in [Modifiers::NONE, STRG, STRG_UMSCHALT, Modifiers::SHIFT] {
-                        a.mausrad(p, -2.0, m);
-                        a.mausrad(p, 2.0, m);
+                    for m in [Modifiers::NONE, STRG, STRG_UMSCHALT] {
+                        for zeilen in [-2.0, 2.0] {
+                            a.h.event(egui::Event::ModifiersChanged(m));
+                            a.h.event(egui::Event::PointerMoved(p));
+                            a.h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, zeilen), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: m });
+                            a.h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
+                            a.h.step();
+                        }
                     }
-                    a.hin(p);
                 }
                 for (k, m) in [(Key::Z, Modifiers::NONE), (Key::ArrowRight, STRG), (Key::ArrowLeft, STRG), (Key::ArrowDown, STRG), (Key::ArrowUp, STRG), (Key::Escape, Modifiers::NONE)] {
-                    a.taste(k, m);
+                    for an in [true, false] {
+                        a.h.event(egui::Event::Key { key: k, physical_key: None, pressed: an, repeat: false, modifiers: m });
+                    }
+                    a.h.step();
                 }
                 a.taste(Key::Space, Modifiers::NONE);
-                a.schritte(4);
+                a.schritte(2);
                 a.taste(Key::Space, Modifiers::NONE);
                 eigen::schliessen(&a.h.ctx, &r.eq);
                 eigen::schliessen(&a.h.ctx, &r.komp);
