@@ -427,8 +427,9 @@ fn kopfhoerer_modus() {
     assert_eq!(st.status().schutz_grenze_db, 6.0);
 }
 
-/// OSY-17: Eine MIDI-Spur mit gewähltem Port hört nur diese Quelle; Standard hört alle;
-/// ein Port, der nicht verbunden ist, liefert nichts.
+/// OSY-17: Eine MIDI-Spur mit gewähltem Port hört nur diese Quelle; Standard hört alle.
+/// af-32: Fehlt der gewählte Port (Keyboard abgezogen), hört die Spur alle Quellen, bis er
+/// wieder da ist; ein Port, der da ist, aber ausgeschaltet, liefert weiter nichts.
 #[test]
 fn live_midi_nach_port() {
     let mut p = Projekt::neu("Ports", 120.0);
@@ -453,12 +454,45 @@ fn live_midi_nach_port() {
     st.pflegen();
     assert_eq!(lauf(&mut kern, &[von(0, 60, true), von(1, 62, true)]), vec![(0x90, 62)]);
     lauf(&mut kern, &[von(1, 62, false)]);
-    // Gerät abgezogen (Port nicht mehr in den Quellen): nichts, statt auf alle zurückzufallen
+    // Gerät abgezogen (Port weder verbunden noch am Server): die Spur hört alle Eingänge (af-32)
+    st.midi_vorhanden_setzen(vec!["Midi-Bridge:KeyStep (capture)".into()]);
     st.midi_quellen_setzen(vec![Some("Midi-Bridge:KeyStep (capture)".into()), None]);
-    assert_eq!(lauf(&mut kern, &[von(0, 60, true), von(1, 62, true)]), vec![]);
-    // wieder da, auf einem anderen Platz: folgt dem Namen
+    assert_eq!(lauf(&mut kern, &[von(0, 60, true)]), vec![(0x90, 60)]);
+    lauf(&mut kern, &[von(0, 60, false)]);
+    // ein Kanal-Filter bleibt dabei wirksam: Kanal 2 lässt Kanal 1 nicht durch
+    p.spur_mut(&a).unwrap().eingang = Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: Some(2) };
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    let auf_kanal = |q: u8, k: u8, t: u8| crate::MidiEin { offset: 3, daten: [0x90 | k, t, 100], quelle: q };
+    assert_eq!(lauf(&mut kern, &[auf_kanal(0, 0, 60), auf_kanal(0, 1, 67)]), vec![(0x91, 67)]);
+    lauf(&mut kern, &[crate::MidiEin { offset: 0, daten: [0x81, 67, 0], quelle: 0 }]);
+    p.spur_mut(&a).unwrap().eingang = Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None };
+    st.projekt(&p, &quelle());
+    st.pflegen();
+    // wieder da, auf einem anderen Platz: folgt dem Namen, hört wieder nur dieses Gerät
+    st.midi_vorhanden_setzen(vec!["BLE MIDI 1:out".into(), "Midi-Bridge:KeyStep (capture)".into()]);
     st.midi_quellen_setzen(vec![Some("BLE MIDI 1:out".into()), Some("Midi-Bridge:KeyStep (capture)".into())]);
     assert_eq!(lauf(&mut kern, &[von(0, 64, true), von(1, 65, true)]), vec![(0x90, 64)]);
+    lauf(&mut kern, &[von(0, 64, false)]);
+    // am Server da, aber in den Einstellungen ausgeschaltet (nicht verbunden): weiter nichts
+    st.midi_quellen_setzen(vec![None, Some("Midi-Bridge:KeyStep (capture)".into())]);
+    assert_eq!(lauf(&mut kern, &[von(1, 62, true)]), vec![]);
+}
+
+/// af-32: die drei Fälle des Port-Filters.
+#[test]
+fn midi_quelle_filter_faelle() {
+    use crate::steuerung::midi_quelle_filter_pruefen as f;
+    let e = |port: &str| Eingang::Midi { port: port.into(), kanal: None };
+    let quellen = vec![Some("A".to_string()), None, Some("B".to_string())];
+    let vorhanden = vec!["A".to_string(), "B".to_string(), "Aus".to_string()];
+    assert_eq!(f(&Eingang::Standard, &quellen, &vorhanden), 0);
+    assert_eq!(f(&e(""), &quellen, &vorhanden), 0);
+    assert_eq!(f(&e("A"), &quellen, &vorhanden), 1);
+    assert_eq!(f(&e("B"), &quellen, &vorhanden), 3);
+    assert_eq!(f(&e("Aus"), &quellen, &vorhanden), u32::MAX, "ausgeschaltet: nichts");
+    assert_eq!(f(&e("Weg"), &quellen, &vorhanden), 0, "abgezogen: alle");
+    assert!(crate::FEHLENDER_MIDI_PORT_HOERT_ALLE);
 }
 
 #[test]

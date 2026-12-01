@@ -76,6 +76,18 @@ pub fn position_lesen(s: &str, t: impl osynth_modell::Takte) -> Option<f64> {
     Some(raster::aus_takt_position(raster::TaktPosition { takt: g(0), schlag: g(1), teil: g(2), tick: g(3) }, t))
 }
 
+/// af-30 (OSY-16/OSY-18, Steven 1.12.): „OSYNTH beenden“ ganz unten im Projektmenü, durch eine
+/// Trennlinie abgesetzt, rechts das Kürzel (Strg+Q oder die umbelegte Taste). Geht denselben
+/// Weg wie Strg+Q (`App::beenden_anstossen`, siehe `beenden.rs`).
+fn projektmenue_beenden(ui: &mut egui::Ui, aktionen: &mut Vec<Aktion>) {
+    ui.add_space(4.0);
+    malen::menue_trenner(ui);
+    if malen::menue_eintrag(ui, "OSYNTH beenden", &tasten::text(Taste::Beenden), true).clicked() {
+        aktionen.push(Aktion::Beenden);
+        ui.close();
+    }
+}
+
 impl Kopf {
     /// Varispeed-Feld (OSY-22), wie in Logics Anzeige: Klick öffnet das Menü mit An/Aus, Modus
     /// und Anzeige; senkrecht ziehen ändert den Wert (und schaltet ein), Doppelklick: eingeben.
@@ -354,6 +366,7 @@ impl Kopf {
                 if r.lost_focus() {
                     self.titel = None;
                 }
+                projektmenue_beenden(ui, aktionen);
             });
     }
 

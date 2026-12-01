@@ -5,6 +5,9 @@
 //!   Stereopaare und einzeln. Die Zählung („Eingang 1–2“) ist die von OSYNTH: zuerst das
 //!   Eingangsgerät (Einstellungen, sonst das Gerät, das wie der Ausgang heißt), dann die übrigen.
 //! * MIDI-Spur: alle MIDI-Eingänge (Standard) oder ein Port, dazu wahlweise ein Kanal 1–16.
+//!   Fehlt der gewählte Port (Keyboard abgezogen), hört die Spur solange auf alle MIDI-Eingänge;
+//!   das Feld zeigt dann „Alle MIDI“ mit einem Bernstein-Punkt, die Wahl im Projekt bleibt
+//!   ([`ersatz_fuer`], af-32).
 //! * Ohne Audio-Server zeigt das Feld „Kein Audio“ statt leerer Listen.
 //!
 //! Die Geräteliste fragt den Audio-Server höchstens einmal je Sekunde ([`geraete`]).
@@ -116,11 +119,46 @@ fn audio_name(erster: usize, anzahl: usize) -> String {
     if anzahl == 2 { format!("Eingang {}–{}", erster + 1, erster + 2) } else { format!("Eingang {}", erster + 1) }
 }
 
+/// af-32 (OSY-16/OSY-17, Steven 1.12.): Der gewählte MIDI-Port fehlt am Audio-Server (Keyboard
+/// abgezogen) und die Spur hört deshalb auf alle MIDI-Eingänge. Liefert den lesbaren Namen des
+/// fehlenden Ports. Die Wahl im Projekt bleibt stehen; steckt das Gerät wieder, gilt es wieder.
+/// Ein Port, der da ist, aber in den Einstellungen ausgeschaltet, zählt nicht („(aus)“).
+/// Die Engine entscheidet genauso (`osynth_engine::FEHLENDER_MIDI_PORT_HOERT_ALLE`).
+pub fn ersatz_fuer(art: SpurArt, e: &Eingang, g: &Geraete) -> Option<String> {
+    if !osynth_engine::FEHLENDER_MIDI_PORT_HOERT_ALLE || !g.verbunden || art != SpurArt::Midi {
+        return None;
+    }
+    match e {
+        Eingang::Midi { port, .. } if !port.is_empty() && !g.midi_ein.iter().any(|(p, _)| &p.name == port) => Some(midi_name(port)),
+        _ => None,
+    }
+}
+
+/// Tooltip am Feld, solange der Rückfall gilt.
+pub fn ersatz_tipp(name: &str) -> String {
+    format!("„{name}“ fehlt. Die Spur hört solange auf alle MIDI-Eingänge.")
+}
+
+/// Text des Felds für Bedienhilfen und Tests: „Alle MIDI · K2, Arturia KeyStep 37 fehlt“.
+pub fn beschriftung(text: &str, ersatz: Option<&str>) -> String {
+    match ersatz {
+        Some(name) => format!("Eingang: {text}, {name} fehlt"),
+        None => format!("Eingang: {text}"),
+    }
+}
+
+/// Dezenter Hinweis im Feld, dass gerade ein Ersatz gilt: ein kleiner Bernstein-Punkt links
+/// vom Wert, dessen linke Kante bei `x` liegt.
+pub fn ersatz_punkt(p: &egui::Painter, x: f32, y: f32) {
+    p.circle_filled(egui::pos2(x - 7.0, y), 2.5, theme::AMBER);
+}
+
 /// Text im Feld. Ohne Audio-Server: „Kein Audio“.
 pub fn text(art: SpurArt, e: &Eingang, g: &Geraete) -> String {
     if !g.verbunden {
         return "Kein Audio".into();
     }
+    let ersatz = ersatz_fuer(art, e, g).is_some();
     match art {
         SpurArt::Audio => {
             let (erster, anzahl) = audio_kanaele(e, g);
@@ -132,7 +170,7 @@ pub fn text(art: SpurArt, e: &Eingang, g: &Geraete) -> String {
                 Eingang::Midi { port, kanal } => (port.as_str(), *kanal),
                 _ => ("", None),
             };
-            let quelle = if port.is_empty() {
+            let quelle = if port.is_empty() || ersatz {
                 "Alle MIDI".to_string()
             } else {
                 let n = midi_name(port);
@@ -230,6 +268,10 @@ fn midi_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
     }
     if !port.is_empty() && !g.midi_ein.iter().any(|(p, _)| p.name == port) {
         malen::menue_eintrag(ui, &format!("{} (fehlt)", midi_name(&port)), malen::HAKEN, false);
+        // af-32: sagen, was solange gilt
+        if ersatz_fuer(SpurArt::Midi, e, g).is_some() {
+            menue_hinweis(ui, "Solange das Gerät fehlt, hört die Spur auf alle MIDI-Eingänge.");
+        }
     }
     malen::menue_trenner(ui);
     malen::menue_titel(ui, "Kanal");
@@ -257,6 +299,16 @@ fn midi_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
         neu = Some(mit(port, k));
     }
     neu
+}
+
+/// Kleine erklärende Zeile in einem Menü (umbrochen, zurückhaltend).
+fn menue_hinweis(ui: &mut Ui, text: &str) {
+    egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 5 }).show(ui, |ui| {
+        // linksbündig: im Menü (Blocksatz-Layout) zöge egui die Wörter sonst auseinander
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(11.5)).color(theme::T_2)).wrap());
+        });
+    });
 }
 
 fn kanal_knopf(ui: &mut Ui, text: &str, an: bool, groesse: egui::Vec2) -> egui::Response {
@@ -298,7 +350,17 @@ mod tests {
         assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: String::new(), kanal: Some(10) }, &g), "Alle MIDI · K10");
         assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "Midi-Bridge:Komplete Audio 6 MK2: MIDI 1 (capture)".into(), kanal: Some(2) }, &g), "Komplete Audio 6 MK2 · MIDI 1 · K2");
         assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None }, &g), "BLE MIDI 1 · out (aus)");
-        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "USB:weg".into(), kanal: None }, &g), "USB · weg (fehlt)");
+        // af-32: Ein abgezogenes Gerät fällt auf alle MIDI-Eingänge zurück, der Kanal bleibt
+        let weg = Eingang::Midi { port: "USB:weg".into(), kanal: None };
+        assert_eq!(text(SpurArt::Midi, &weg, &g), "Alle MIDI");
+        assert_eq!(ersatz_fuer(SpurArt::Midi, &weg, &g).as_deref(), Some("USB · weg"));
+        assert_eq!(text(SpurArt::Midi, &Eingang::Midi { port: "USB:weg".into(), kanal: Some(3) }, &g), "Alle MIDI · K3");
+        assert_eq!(beschriftung("Alle MIDI", Some("USB · weg")), "Eingang: Alle MIDI, USB · weg fehlt");
+        // kein Rückfall: Port da, ausgeschaltet, Standard, Audiospur, kein Audio-Server
+        assert_eq!(ersatz_fuer(SpurArt::Midi, &Eingang::Midi { port: "BLE MIDI 1:out".into(), kanal: None }, &g), None);
+        assert_eq!(ersatz_fuer(SpurArt::Midi, &Eingang::Standard, &g), None);
+        assert_eq!(ersatz_fuer(SpurArt::Audio, &Eingang::Audio { erster: 9, stereo: true }, &g), None);
+        assert_eq!(ersatz_fuer(SpurArt::Midi, &weg, &leer), None);
         assert_eq!(geraet_kurz("Komplete Audio 6 MK2 Analog Stereo Input 1/2"), "Komplete Audio 6 MK2");
         assert_eq!(geraet_kurz("Internes Audio Pro"), "Internes Audio Pro");
         assert_eq!(geraet_kurz("AD104 High Definition Audio Controller Digitales Stereo (HDMI) [24MB56]"), "AD104 High Definition Audio Controller");

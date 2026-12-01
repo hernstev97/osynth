@@ -240,11 +240,36 @@ pub fn neuer_spurname(p: &Projekt, art: SpurArt) -> String {
     }
 }
 
+/// af-11 (OSY-2, Steven 1.12.): Eine Spur, die beim Ablegen eines Plugins im leeren Bereich
+/// entsteht, heißt nach dem Gerät („Serum 2“, wie Ableton). `false` = wie beim „+“ („MIDI 2“).
+pub const ABLAGE_SPUR_HEISST_NACH_GERAET: bool = true;
+
+/// Freier Spurname: `basis`, gibt es den schon: „basis 2“, „basis 3“ … (wie „Drums“,
+/// „Drums 2“ beim Step-Sequencer und die Muster des Drummers).
+pub fn freier_spurname(p: &Projekt, basis: &str) -> String {
+    let frei = |n: &str| !p.spuren.iter().any(|s| s.name == n);
+    if frei(basis) {
+        return basis.to_string();
+    }
+    (2..).map(|k| format!("{basis} {k}")).find(|n| frei(n)).expect("unendlich viele Namen")
+}
+
+/// Name der Spur, die beim Ablegen von `info` im leeren Bereich entsteht (Arrangement unter
+/// den Spuren, Mixer neben den Kanälen): der Name des Geräts, bei Gleichstand hochgezählt.
+/// Gilt für fremde Plugins und eigene Geräte.
+pub fn spurname_fuer_plugin(p: &Projekt, info: &PluginInfo) -> String {
+    let basis = info.name.trim();
+    if !ABLAGE_SPUR_HEISST_NACH_GERAET || basis.is_empty() {
+        return neuer_spurname(p, spur_art_fuer(info));
+    }
+    freier_spurname(p, basis)
+}
+
 /// Neue Spur am Ende mit dem Plugin darauf (Instrument → MIDI-Spur, Effekt → Audiospur).
 /// Liefert den Index der Spur.
 pub fn spur_mit_plugin(p: &mut Projekt, info: &PluginInfo) -> usize {
     let art = spur_art_fuer(info);
-    let name = neuer_spurname(p, art);
+    let name = spurname_fuer_plugin(p, info);
     let s = p.spur_hinzufuegen(&name, art);
     let g = s.kanal.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
     g.instrument = info.instrument;
@@ -478,11 +503,20 @@ mod tests {
         p.spur_hinzufuegen("MIDI 1", SpurArt::Midi);
         assert_eq!(neue_spur_text(&info(true)), "Neue MIDI-Spur mit Serum 2");
         assert_eq!(neue_spur_text(&info(false)), "Neue Audiospur mit Pro-Q 4");
+        // af-11: die Spur heißt nach dem Gerät, bei Gleichstand hochgezählt
         let i = spur_mit_plugin(&mut p, &info(true));
-        assert_eq!((i, p.spuren[i].art, p.spuren[i].name.as_str()), (1, SpurArt::Midi, "MIDI 2"));
+        assert_eq!((i, p.spuren[i].art, p.spuren[i].name.as_str()), (1, SpurArt::Midi, "Serum 2"));
         assert!(p.spuren[i].kanal.geraete[0].instrument);
         let i = spur_mit_plugin(&mut p, &info(false));
-        assert_eq!((p.spuren[i].art, p.spuren[i].name.as_str()), (SpurArt::Audio, "Audio 1"));
+        assert_eq!((p.spuren[i].art, p.spuren[i].name.as_str()), (SpurArt::Audio, "Pro-Q 4"));
         assert_eq!(p.spuren[i].kanal.geraete[0].name, "Pro-Q 4");
+        let i = spur_mit_plugin(&mut p, &info(true));
+        assert_eq!(p.spuren[i].name, "Serum 2 2");
+        let i = spur_mit_plugin(&mut p, &info(true));
+        assert_eq!(p.spuren[i].name, "Serum 2 3");
+        // ein Gerät ohne Namen: wie beim „+“
+        let ohne = PluginInfo { name: "  ".into(), ..info(false) };
+        assert_eq!(spurname_fuer_plugin(&p, &ohne), "Audio 2");
+        assert_eq!(neuer_spurname(&p, SpurArt::Midi), "MIDI 5");
     }
 }

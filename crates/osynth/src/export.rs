@@ -48,6 +48,16 @@ pub fn bereich_schlaege(b: Bereich, p: &Projekt) -> Option<(f64, f64)> {
     }
 }
 
+/// zt-o-06 (OSY-22, Steven 1.12.): Wert für die Hinweiszeile des Dialogs, wenn Varispeed die
+/// Datei verändert („+6 %“, in der Anzeige „Verstimmung“ „−1 HT“ wie im Feld der Kopfzeile).
+/// `None`, wenn Varispeed aus ist oder auf 0 % steht: Dann steht im Dialog nichts.
+pub fn varispeed_hinweis(p: &Projekt) -> Option<String> {
+    p.varispeed.wirksam().then(|| crate::zeitfeld::varispeed_kurz(&p.varispeed))
+}
+
+/// Was hinter dem Wert in der Hinweiszeile steht.
+const VARISPEED_NACHSATZ: &str = "wird mitgerechnet";
+
 impl ExportDialog {
     pub fn oeffnen(&mut self, projekt: &Projekt, ordner: &std::path::Path) {
         self.offen = true;
@@ -158,6 +168,20 @@ impl ExportDialog {
                     self.datei_rx = Some(rx);
                 }
             });
+            // zt-o-06: Varispeed steckt in der Datei, der Dialog sagt es (kein Schalter)
+            if let Some(wert) = varispeed_hinweis(projekt) {
+                zeile(ui, "Varispeed", &mut |ui| {
+                    let mut job = egui::text::LayoutJob::default();
+                    let format = |farbe| egui::TextFormat { font_id: theme::schrift(13.0), color: farbe, ..Default::default() };
+                    job.append(&wert, 0.0, format(theme::T));
+                    job.append(VARISPEED_NACHSATZ, 6.0, format(theme::T_2));
+                    let galley = ui.painter().layout_job(job);
+                    let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x, 26.0), Sense::hover());
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Varispeed {wert} {VARISPEED_NACHSATZ}")));
+                    ui.painter().galley(pos2(r.min.x, r.center().y - galley.size().y / 2.0), galley, theme::T);
+                    resp.on_hover_text(format!("Modus: {}. Ändern im Varispeed-Feld der Kopfzeile.", projekt.varispeed.modus.text()));
+                });
+            }
             // Fortschritt / Ergebnis
             let stand = self.stand.as_ref().map(|s| s.lock().unwrap().clone());
             match &stand {
@@ -243,5 +267,20 @@ mod tests {
         p.loop_bereich = osynth_modell::LoopBereich { an: true, start: 64.0, ende: 96.0 };
         assert_eq!(bereich_schlaege(Bereich::Cycle, &p), Some((64.0, 96.0)));
         assert_eq!(bereich_schlaege(Bereich::Projekt, &p), None);
+    }
+
+    #[test]
+    fn varispeed_zeile() {
+        use osynth_modell::{Varispeed, VarispeedAnzeige, VarispeedModus};
+        let mut p = Projekt::neu("T", 120.0);
+        assert_eq!(varispeed_hinweis(&p), None);
+        p.varispeed = Varispeed { an: true, modus: VarispeedModus::NurGeschwindigkeit, prozent: 6.0, anzeige: VarispeedAnzeige::Prozent };
+        assert_eq!(varispeed_hinweis(&p).as_deref(), Some("+6 %"));
+        p.varispeed.an = false;
+        assert_eq!(varispeed_hinweis(&p), None);
+        p.varispeed = Varispeed { an: true, modus: VarispeedModus::Band, prozent: 0.0, anzeige: VarispeedAnzeige::Verstimmung };
+        assert_eq!(varispeed_hinweis(&p), None, "0 % verändert nichts");
+        p.varispeed.halbtoene_setzen(-2.0);
+        assert_eq!(varispeed_hinweis(&p).as_deref(), Some("−2 HT"));
     }
 }

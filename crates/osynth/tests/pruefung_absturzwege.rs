@@ -106,7 +106,8 @@ fn bus_mit_sends_automation_und_sidechain_loeschen() {
     let ton_vorher = a.export("vorher.wav", 0.0, 12.0);
     a.taste(Key::Space, Modifiers::NONE);
     a.bis(5.0, "Wiedergabe", |x| x.status().spielt);
-    // beide Busse nacheinander im Mixer anklicken und mit Entf löschen
+    // beide Busse nacheinander im Mixer anklicken und mit Entf löschen. Auf beide ist noch etwas
+    // geleitet (Hall: Sends, Gruppe: die Drums), deshalb fragt OSYNTH nach (af-41); Eingabe löscht.
     for (name, id) in [("Hall", r.hall.clone()), ("Gruppe", r.gruppe.clone())] {
         let zug = {
             use egui_kittest::kittest::Queryable;
@@ -116,6 +117,10 @@ fn bus_mit_sends_automation_und_sidechain_loeschen() {
         a.klick(eframe::egui::pos2(zug.center().x, zug.top() - 100.0));
         assert_eq!(a.app().auswahl().bus.as_deref(), Some(id.as_str()), "Bus {name} gewählt");
         a.taste(Key::Delete, Modifiers::NONE);
+        assert!(a.gibt_es(&format!("Bus „{name}“ löschen?")), "Rückfrage vor dem Löschen von {name}");
+        assert!(a.projekt().bus(&id).is_some(), "Bus {name} ohne Rückfrage gelöscht");
+        // Eingabe = Löschen; hinter der Rückfrage springt die Wiedergabe dabei nicht an den Anfang
+        a.taste(Key::Enter, Modifiers::NONE);
         a.bis(5.0, "Bus gelöscht", |x| x.projekt().bus(&id).is_none());
         a.warten(0.3);
         assert!(a.app().status().spielt, "die Wiedergabe läuft nach dem Löschen von {name} weiter");

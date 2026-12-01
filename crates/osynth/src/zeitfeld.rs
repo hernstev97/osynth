@@ -103,6 +103,19 @@ pub fn varispeed_text(v: &Varispeed, tempo: f64) -> String {
     }
 }
 
+/// Varispeed-Wert für Hinweistexte, ohne überflüssige Nachkommastellen: „+6 %“, „−12,5 %“,
+/// in der Anzeige „Verstimmung“ wie im Feld in Halbtönen („−1 HT“, „+1,01 HT“). Die Anzeige
+/// „Resultierendes Tempo“ hängt an der Abspielposition, dort steht deshalb die Prozentangabe.
+pub fn varispeed_kurz(v: &Varispeed) -> String {
+    let (wert, einheit) = match v.anzeige {
+        VarispeedAnzeige::Verstimmung => (v.halbtoene(), "HT"),
+        VarispeedAnzeige::Prozent | VarispeedAnzeige::Tempo => (v.faktor_eingestellt() * 100.0 - 100.0, "%"),
+    };
+    let hundertstel = (wert * 100.0).round() as i64;
+    let stellen = if hundertstel % 100 == 0 { 0 } else if hundertstel % 10 == 0 { 1 } else { 2 };
+    format!("{} {einheit}", mit_vorzeichen(wert, stellen))
+}
+
 /// Eingabe ins Varispeed-Feld in der gewählten Anzeige lesen (Einheit darf dabeistehen).
 pub fn varispeed_lesen(v: &mut Varispeed, text: &str, tempo: f64) -> bool {
     let zahl: String = text.trim().replace('−', "-").replace(',', ".").chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+')).collect();
@@ -244,8 +257,15 @@ mod tests {
         assert_eq!(varispeed_text(&v, 120.0), "+1,01 HT");
         v.prozent = -50.0;
         assert_eq!(varispeed_text(&v, 120.0), "−12,00 HT");
+        assert_eq!(varispeed_kurz(&v), "−12 HT");
         v.anzeige = VarispeedAnzeige::Prozent;
         assert_eq!(varispeed_text(&v, 120.0), "−50,00 %");
+        assert_eq!(varispeed_kurz(&v), "−50 %");
+        v.anzeige = VarispeedAnzeige::Tempo;
+        assert_eq!(varispeed_kurz(&v), "−50 %");
+        assert_eq!(varispeed_kurz(&Varispeed { prozent: 6.25, ..v }), "+6,25 %");
+        assert_eq!(varispeed_kurz(&Varispeed { prozent: 0.5, ..v }), "+0,5 %");
+        v.anzeige = VarispeedAnzeige::Prozent;
         v.prozent = 0.0;
         assert_eq!(varispeed_text(&v, 120.0), "0,00 %");
         // Eingaben in der jeweiligen Anzeige

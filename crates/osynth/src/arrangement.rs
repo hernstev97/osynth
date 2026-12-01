@@ -1511,7 +1511,7 @@ impl Arrangement {
             Ziehgut::Plugin(plugin) => {
                 let si = spur.unwrap_or_else(|| {
                     let art = crate::spuren::spur_art_fuer(&plugin);
-                    let name = crate::spuren::neuer_spurname(p, art);
+                    let name = crate::spuren::spurname_fuer_plugin(p, &plugin);
                     p.spur_hinzufuegen(&name, art);
                     p.spuren.len() - 1
                 });

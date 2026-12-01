@@ -192,15 +192,35 @@ struct MidiTake {
     regler: crate::regler::ReglerTake,
 }
 
+/// af-32 (OSY-16/OSY-17, Steven 1.12.): Fehlt der gewählte MIDI-Port einer Spur am Audio-Server
+/// (Keyboard abgezogen), hört die Spur auf alle MIDI-Eingänge, bis er wieder da ist. Die Wahl
+/// im Projekt bleibt stehen. `false` = die Spur hört dann nichts (Stand vor dem 1.12.).
+pub const FEHLENDER_MIDI_PORT_HOERT_ALLE: bool = true;
+
 /// Port-Filter einer Spur (`KanalSteuerung::midi_quelle`): 0 = alle, q + 1 = Quelle q,
-/// `u32::MAX` = gewählter Port ist nicht verbunden.
-fn midi_quelle_filter(e: &Eingang, quellen: &[Option<String>]) -> u32 {
+/// `u32::MAX` = nichts. `quellen` = Geräte-Port je verbundener MIDI-Quelle, `vorhanden` = alle
+/// MIDI-Ports, die der Audio-Server gerade anbietet.
+///
+/// * Port verbunden: nur diese Quelle.
+/// * Port am Server da, aber nicht verbunden (in den Einstellungen ausgeschaltet oder kein
+///   Platz frei): nichts, wie bisher.
+/// * Port fehlt (Gerät abgezogen): alle Quellen ([`FEHLENDER_MIDI_PORT_HOERT_ALLE`]).
+///
+/// Läuft außerhalb des Audio-Threads; der Kern liest nur die fertige Zahl.
+fn midi_quelle_filter(e: &Eingang, quellen: &[Option<String>], vorhanden: &[String]) -> u32 {
     match e {
-        Eingang::Midi { port, .. } if !port.is_empty() => {
-            quellen.iter().position(|q| q.as_deref() == Some(port.as_str())).map(|q| q as u32 + 1).unwrap_or(u32::MAX)
-        }
+        Eingang::Midi { port, .. } if !port.is_empty() => match quellen.iter().position(|q| q.as_deref() == Some(port.as_str())) {
+            Some(q) => q as u32 + 1,
+            None if FEHLENDER_MIDI_PORT_HOERT_ALLE && !vorhanden.iter().any(|v| v == port) => 0,
+            None => u32::MAX,
+        },
         _ => 0,
     }
+}
+
+#[cfg(test)]
+pub(crate) fn midi_quelle_filter_pruefen(e: &Eingang, quellen: &[Option<String>], vorhanden: &[String]) -> u32 {
+    midi_quelle_filter(e, quellen, vorhanden)
 }
 
 /// Kanäle des Standard-Eingangs einer Audiospur (ab Eingang 1): zwei, aber nicht mehr, als
@@ -270,6 +290,8 @@ pub(crate) struct Steuerung {
     midi_spuren: Vec<(String, u8, u32)>,
     /// MIDI-Quelle je Port `midi_in_<q+1>`: Name des Geräte-Ports (vom Treiber)
     midi_quellen: Vec<Option<String>>,
+    /// Alle MIDI-Ports, die der Audio-Server anbietet (auch nicht verbundene); af-32
+    midi_vorhanden: Vec<String>,
     lautheit: Option<(Consumer<f32>, Lautheit)>,
     lufs: (f32, f32, f32, f32),
     verloren_gemeldet: u64,
@@ -386,6 +408,7 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         midi_take: None,
         midi_spuren: Vec::new(),
         midi_quellen: Vec::new(),
+        midi_vorhanden: Vec::new(),
         lautheit,
         lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0),
         verloren_gemeldet: 0,
@@ -739,7 +762,7 @@ impl Steuerung {
                 _ => 0,
             };
             st.midi_kanal.store(filter, Ordering::Relaxed);
-            st.midi_quelle.store(midi_quelle_filter(&s.eingang, &self.midi_quellen), Ordering::Relaxed);
+            st.midi_quelle.store(midi_quelle_filter(&s.eingang, &self.midi_quellen, &self.midi_vorhanden), Ordering::Relaxed);
             let mono = if s.art != SpurArt::Audio {
                 false
             } else {
@@ -1030,7 +1053,7 @@ impl Steuerung {
                     Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16),
                     _ => 0,
                 };
-                (s.id.clone(), f, midi_quelle_filter(&s.eingang, &self.midi_quellen))
+                (s.id.clone(), f, midi_quelle_filter(&s.eingang, &self.midi_quellen, &self.midi_vorhanden))
             })
             .collect();
         if let Some(w) = &self.schreiber {
@@ -1064,6 +1087,19 @@ impl Steuerung {
             return;
         }
         self.midi_quellen = quellen;
+        if let Some(p) = self.letztes.clone() {
+            self.werte_setzen(&p);
+        }
+    }
+
+    /// Welche MIDI-Ports der Audio-Server gerade anbietet, ob OSYNTH sie annimmt oder nicht
+    /// (Treiber, nach dem Verkabeln). Ein gewählter Port, der hier fehlt, gilt als abgezogen:
+    /// Die Spur hört dann auf alle MIDI-Eingänge (af-32, [`FEHLENDER_MIDI_PORT_HOERT_ALLE`]).
+    pub fn midi_vorhanden_setzen(&mut self, ports: Vec<String>) {
+        if self.midi_vorhanden == ports {
+            return;
+        }
+        self.midi_vorhanden = ports;
         if let Some(p) = self.letztes.clone() {
             self.werte_setzen(&p);
         }

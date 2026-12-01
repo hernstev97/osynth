@@ -12,6 +12,7 @@ pub mod zustand;
 pub mod widgets;
 pub mod spurkopf;
 pub mod mixer;
+pub mod bus_frage;
 pub mod geraete;
 // Eigene Geräte (OSY-29 Kanal-EQ, OSY-58 Kompressor): Fenster, Kurzfassung, Mixer-Vorschau
 pub mod eigen;

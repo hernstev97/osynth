@@ -112,3 +112,54 @@ fn ohne_aenderung_keine_neue_version() {
     assert_eq!(s.versionen()[0].name, None);
     assert!(s.wiederherstellbar().is_none());
 }
+
+fn klick(h: &mut Harness<App>, p: egui::Pos2) {
+    h.event(Event::PointerMoved(p));
+    h.step();
+    for gedrueckt in [true, false] {
+        h.event(Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: gedrueckt, modifiers: Modifiers::NONE });
+        h.step();
+    }
+    for _ in 0..3 {
+        h.step();
+    }
+}
+
+fn eintrag(h: &mut Harness<App>, name: &str) -> egui::Rect {
+    use egui_kittest::kittest::Queryable;
+    h.step();
+    h.query_all_by_label(name).last().map(|n| n.rect()).unwrap_or_else(|| panic!("„{name}“ fehlt im Projektmenü"))
+}
+
+/// af-30 (OSY-16/OSY-18): „OSYNTH beenden“ steht ganz unten im Projektmenü, zeigt das Kürzel
+/// und geht denselben Weg wie Strg+Q: still sichern, dann schließen.
+#[test]
+fn menue_eintrag_beendet_wie_strg_q() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = app(tmp.path());
+    let vorher = h.state().projekt().metronom.an;
+    assert!(!taste(&mut h, Key::K, Modifiers::NONE)); // Metronom umschalten = Änderung
+    assert!(h.state().sitzung().ungespeichert());
+    // Projektmenü: Klick auf den Projektnamen links oben
+    klick(&mut h, egui::pos2(142.0, theme::KOPF_H / 2.0));
+    let beenden = eintrag(&mut h, "OSYNTH beenden");
+    // ganz unten: unter allen anderen Einträgen und unter dem Namensfeld
+    for anderer in ["Neues Projekt …", "Öffnen …", "Als WAV exportieren …", "Einstellungen …"] {
+        assert!(eintrag(&mut h, anderer).max.y <= beenden.min.y, "„{anderer}“ steht nicht über „OSYNTH beenden“");
+    }
+    assert_eq!(osynth::tasten::text(osynth::tasten::Taste::Beenden), "Strg+Q", "Kürzel, das der Eintrag rechts zeigt");
+    assert!(!h.state().darf_schliessen());
+    // Klick auf den Eintrag: derselbe Weg wie Strg+Q
+    h.event(Event::PointerMoved(beenden.center()));
+    h.step();
+    let mut c = false;
+    for gedrueckt in [true, false] {
+        h.event(Event::PointerButton { pos: beenden.center(), button: egui::PointerButton::Primary, pressed: gedrueckt, modifiers: Modifiers::NONE });
+        h.step();
+        c |= befehle(&h).contains(&ViewportCommand::Close);
+    }
+    assert!(bis_geschlossen(&mut h, c), "„OSYNTH beenden“ schließt nicht");
+    assert!(!h.state().sitzung().ungespeichert());
+    drop(h);
+    pruefen_nach_neustart(tmp.path(), !vorher);
+}
