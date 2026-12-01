@@ -10,6 +10,10 @@
 //! ein Fehler; der Prozess wird dann beendet, und erst [`Kandidat::neu_starten`] bringt den
 //! Kandidaten zurück.
 //!
+//! Vor einem Neustart und beim Verwerfen endet der Prozess über `Request::Quit` und wird dann
+//! eingesammelt. So räumt auch yabridge auf: Nach einem harten Ende bleibt je Start ein
+//! Socket-Ordner `yabridge-<Plugin>-…` unter `$XDG_RUNTIME_DIR` liegen.
+//!
 //! Der Transport ist bei jedem Lauf derselbe: Er spielt, 120 BPM, 4/4, und die Position zählt die
 //! Samples seit dem letzten `neu_starten` (die Einlaufzeit eingeschlossen).
 //!
@@ -46,22 +50,29 @@
 //! Anzeige: Stufen der Reihe nach, stufenlose Parameter per Bisektion.
 //!
 //! ## Schnelle Betriebsart
-//! Ein echter Neustart kostet bei Plugins über Wine mehrere Sekunden. Mit
-//! [`PluginKandidat::schnell_setzen`] behält `neu_starten` den Prozess und rechnet nur die
-//! Einlaufzeit Stille (der Transport springt auf 0 zurück). Filter und Hüllkurven sind danach so
-//! leer, wie die Stille sie macht, nicht nachweislich wie nach einem Start: Hallfahnen,
-//! Vorausschau-Puffer und alles, was länger als die Einlaufzeit nachklingt, bleiben. Zwei Läufe
-//! sind dann nicht mehr sicher bitgleich. Für lange Messreihen gedacht; die Vorgabe und der
-//! Maßstab für die Prüfreihe ist der echte Neustart. Läuft kein Prozess mehr (nach einem
-//! Fehler), startet `neu_starten` auch in dieser Betriebsart einen neuen.
+//! Ein echter Neustart kostet bei Plugins über Wine jedes Mal einen Prozessstart (Pro-Q 4: etwa
+//! 0,2 s, der erste Start mehrere Sekunden). Mit [`PluginKandidat::schnell_setzen`] behält
+//! `neu_starten` den Prozess: Es stellt die wartenden Parameter zu und rechnet dann Stille für
+//! die gemeldete Latenz plus die Einlaufzeit; der Transport springt auf 0 zurück. Filter und
+//! Hüllkurven sind danach so leer, wie die Stille sie macht, nicht nachweislich wie nach einem
+//! Start: Hallfahnen und alles, was länger als die Einlaufzeit nachklingt, bleiben, ebenso
+//! innere Zähler des Plugins (Lage von FFT-Blöcken). Zwei Läufe sind dann nicht mehr sicher
+//! bitgleich. Für lange Messreihen gedacht; die Vorgabe und der Maßstab für die Prüfreihe ist
+//! der echte Neustart. Läuft kein Prozess mehr (nach einem Fehler), startet `neu_starten` auch
+//! in dieser Betriebsart einen neuen.
 //!
 //! ## Was nicht auf das Bit sicher ist
 //! Der Plugin-Prozess legt den Audio-Thread des Plugins schlafen, wenn 200 ms lang kein Block
 //! kommt (CLAP `stop_processing`), und gleicht dann Parameter über `flush` ab. Das hängt an der
 //! Uhr. Plugins, deren Klang davon abhängt, sind nicht wiederholbar messbar; die Prüf-Plugins
-//! und alle bisher gemessenen stört es nicht. VST3-Plugins melden eine geänderte Latenz aus
-//! ihrem eigenen Thread; über Wine kann der neue Wert einige Millisekunden nach dem Block
-//! eintreffen, der ihn ausgelöst hat (siehe `docs/messungen/messplatz/proq4-parameter.md`).
+//! und alle bisher gemessenen stört es nicht.
+//!
+//! Eine geänderte Latenz trägt der Hauptthread des Plugin-Prozesses in den Speicherblock ein.
+//! `neu_starten` wartet auf ihn, danach stimmt [`Kandidat::latenz`]. Voraussetzung ist, dass das
+//! Plugin die Änderung meldet, während der Block mit dem Parameter gerechnet wird. Pro-Q 4 über
+//! yabridge tut das (gemessen, siehe `docs/messungen/messplatz/proq4-parameter.md`). Ein Plugin,
+//! das die Latenz erst später aus einem eigenen Thread meldet, kann nach `neu_starten` noch den
+//! alten Wert zeigen.
 use super::{Kandidat, Parameter, anzeige};
 use crate::aufnahme::{KandidatInfo, ParamStand, Stereo};
 use base64::Engine as _;
@@ -82,6 +93,8 @@ const TEMPO: f64 = 120.0;
 const SCHEIBE_NS: u64 = 100_000_000;
 /// Frist für Zustand holen und setzen (große Zustände, Wine)
 const ZUSTAND_FRIST: Duration = Duration::from_secs(60);
+/// So lange darf ein Prozess nach `Quit` zum Beenden brauchen.
+const ENDE_FRIST: Duration = Duration::from_secs(2);
 /// So oft darf sich ein Plugin beim Einlaufen hintereinander neu aktivieren.
 const RUNDEN_MAX: usize = 20;
 
@@ -225,7 +238,8 @@ impl PluginKandidat {
         format!("{}: Plugin-Prozess läuft nicht ({}); neu_starten() startet ihn neu", self.spec_text, self.ausfall)
     }
 
-    /// Prozess beenden und den Grund merken.
+    /// Prozess nach einem Ausfall hart beenden (er hängt oder das Zeilenprotokoll ist aus dem
+    /// Tritt) und den Grund merken.
     fn ausfallen(&mut self, grund: String) -> String {
         self.worker = None;
         self.ausfall = grund.clone();
@@ -239,9 +253,23 @@ impl PluginKandidat {
         }
     }
 
+    /// Plugin-Prozess ordentlich beenden: erst `Quit`, damit er selbst endet und das Plugin
+    /// aufräumen kann, dann einsammeln. yabridge entfernt nur so seinen Socket-Ordner unter
+    /// `$XDG_RUNTIME_DIR`; nach einem harten Ende bleibt er liegen. Antwortet der Prozess nicht,
+    /// beendet ihn `Worker::drop` hart.
+    fn beenden(&mut self) {
+        let Some(mut w) = self.worker.take() else { return };
+        if w.is_alive() && w.request_frist(&Request::Quit, ENDE_FRIST).is_ok() {
+            let t0 = Instant::now();
+            while w.is_alive() && t0.elapsed() < ENDE_FRIST {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
     /// Neuen Prozess starten (ein alter wird vorher beendet). Setzt weder Zustand noch Parameter.
     fn starten(&mut self) -> Result<(), String> {
-        self.worker = None;
+        self.beenden();
         self.ausfall = "Start fehlgeschlagen".into();
         let t0 = Instant::now();
         let w = Worker::spawn(&self.spec, self.abtastrate).map_err(|e| format!("{}: {e}", self.spec_text))?;
@@ -406,12 +434,16 @@ impl PluginKandidat {
         Ok(())
     }
 
-    /// Wartende Parameter zustellen, Einlaufzeit rechnen, zur Ruhe kommen lassen.
-    fn einlaufen(&mut self) -> Result<(), String> {
+    /// Wartende Parameter zustellen, `samples` Stille rechnen (auf ganze Blöcke aufgerundet), zur
+    /// Ruhe kommen lassen.
+    fn einlaufen(&mut self, samples: f64) -> Result<(), String> {
         self.zustellen()?;
-        let bloecke = (self.einlauf_s * self.abtastrate as f64 / self.blockgroesse as f64).ceil() as usize;
-        self.stille(bloecke)?;
+        self.stille((samples / self.blockgroesse as f64).ceil() as usize)?;
         self.beruhigen()
+    }
+
+    fn einlauf_samples(&self) -> f64 {
+        self.einlauf_s * self.abtastrate as f64
     }
 
     /// Wartet, bis der Plugin-Prozess nichts mehr nachzuholen hat. Je Runde: Hauptthread
@@ -435,8 +467,12 @@ impl PluginKandidat {
 
     fn neu_aufbauen(&mut self) -> Result<(), String> {
         if self.schnell && self.worker.is_some() {
+            // Erst die Parameter zustellen und die Latenz dazu abwarten, dann Stille für die
+            // Latenz und die Einlaufzeit: Was vom letzten Lauf noch in der Vorausschau des
+            // Plugins steckt, muss heraus sein.
+            self.einlaufen(0.0)?;
             self.position = 0;
-            return self.einlaufen();
+            return self.einlaufen(self.latenz as f64 + self.einlauf_samples());
         }
         self.starten()?;
         if let Some(z) = &self.zustand {
@@ -444,7 +480,7 @@ impl PluginKandidat {
             self.anfrage(&Request::SetState { state_b64 }, ZUSTAND_FRIST).map_err(|e| format!("Zustand nach dem Neustart setzen: {e}"))?;
         }
         self.wartend = self.gesetzt.iter().map(|p| (p.id, p.normiert)).collect();
-        self.einlaufen()
+        self.einlaufen(self.einlauf_samples())
     }
 
     /// Name und Stufen eines Parameters aus der Liste des Plugins.
@@ -460,6 +496,12 @@ impl PluginKandidat {
         self.gesetzt.push(ParamStand { id, name, normiert, text });
         self.wartend.retain(|(i, _)| *i != id);
         self.wartend.push((id, normiert));
+    }
+}
+
+impl Drop for PluginKandidat {
+    fn drop(&mut self) {
+        self.beenden();
     }
 }
 
@@ -493,7 +535,8 @@ impl Kandidat for PluginKandidat {
         if let Err(e) = &r
             && self.worker.is_some()
         {
-            self.ausfallen(e.clone());
+            self.beenden();
+            self.ausfall = e.clone();
         }
         r
     }
@@ -563,15 +606,19 @@ impl Kandidat for PluginKandidat {
 
     fn parameter_setzen_text(&mut self, id: u32, text: &str) -> Result<(), String> {
         let (name, stufen) = self.eintrag(id)?;
-        // Erst das Plugin selbst fragen; seine Antwort gilt nur, wenn die Anzeige sie bestätigt.
-        if let Ok(r) = self.anfrage(&Request::ParamValue { id, text: text.to_string() }, self.frist)
-            && let Some(v) = r.info.as_ref().and_then(|i| i["value"].as_f64())
-            && (0.0..=1.0).contains(&v)
-            && let Ok(t) = self.parameter_text(id, v)
-            && anzeige::passt(text, &t)
-        {
-            self.merken(id, name, v, t);
-            return Ok(());
+        // Erst das Plugin selbst fragen, mit dem Text wie gegeben und dann nur mit der Zahl
+        // (manche Plugins lesen „24“, aber nicht „24 dB/oct“). Seine Antwort gilt nur, wenn die
+        // Anzeige sie bestätigt.
+        for versuch in std::iter::once(text.to_string()).chain(anzeige::nur_zahl(text)) {
+            if let Ok(r) = self.anfrage(&Request::ParamValue { id, text: versuch }, self.frist)
+                && let Some(v) = r.info.as_ref().and_then(|i| i["value"].as_f64())
+                && (0.0..=1.0).contains(&v)
+                && let Ok(t) = self.parameter_text(id, v)
+                && anzeige::passt(text, &t)
+            {
+                self.merken(id, name, v, t);
+                return Ok(());
+            }
         }
         if self.worker.is_none() {
             return Err(self.kein_prozess());

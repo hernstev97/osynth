@@ -18,6 +18,9 @@
 //! Eine Zahl ohne Einheit passt zu jeder Art und zählt in deren Grundeinheit: „1000“ trifft die
 //! Anzeige „1.00 kHz“, „250“ die Anzeige „0.25 s“.
 //!
+//! Zeigt ein stufenloser Parameter an einem Ende ein Wort („Brickwall“, „Auto“, „-INF dB“), findet
+//! [`wert_suchen`] dieses Wort am Ende und sucht Zahlen nur in dem Stück, das Zahlen zeigt.
+//!
 //! ## Auflösung
 //! Eine Anzeige mit zwei Nachkommastellen steht für alle Werte, die auf diesen Text runden.
 //! [`wert_suchen`] sucht deshalb per Bisektion die beiden Stellen, an denen die Anzeige unter
@@ -104,6 +107,15 @@ pub fn zahl_lesen(text: &str) -> Option<Zahl> {
     Some(Zahl { wert, aufloesung: 10f64.powi(-(bruch.len() as i32)) * faktor, einheit })
 }
 
+/// Die Zahl am Anfang eines Texts, wie sie dasteht, ohne die Einheit („24 dB/oct“ → „24“).
+/// `None`, wenn der Text keine Zahl mit Einheit ist.
+pub fn nur_zahl(text: &str) -> Option<String> {
+    let t = text.trim();
+    let ende = t.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '-' | '−'))).unwrap_or(t.len());
+    let (zahl, rest) = t.split_at(ende);
+    (zahl.contains(|c: char| c.is_ascii_digit()) && !rest.trim().is_empty()).then(|| zahl.replace('−', "-"))
+}
+
 /// Zeigt die Anzeige `anzeige` das Ziel `ziel`? Gleicher Text (ohne Rücksicht auf Groß/Klein und
 /// Leerzeichen) oder gleiche Zahl im Rahmen der Auflösung der Anzeige.
 pub fn passt(ziel: &str, anzeige: &str) -> bool {
@@ -125,6 +137,8 @@ fn trifft(a: &Zahl, ziel: f64) -> bool {
 pub const STUFEN_MAX: u32 = 4096;
 /// Schritte je Bisektion (Rand auf 2⁻⁴⁰ genau)
 const SCHRITTE: usize = 40;
+/// Stützstellen für die Probe auf Zahl und Monotonie: 0, 1/8, … 1
+const TEILE: usize = 8;
 
 /// Sucht den normierten Wert, bei dem die Anzeige `ziel` zeigt. `anzeige(v)` liefert den Text
 /// für den normierten Wert `v`. `stufen` wie in [`super::Parameter::stufen`] (0 = stufenlos,
@@ -155,36 +169,79 @@ pub fn wert_suchen(ziel: &str, stufen: u32, anzeige: &mut dyn FnMut(f64) -> Resu
         }
         return Err(format!("keine Stufe zeigt „{ziel}“. Stufen: {}", liste.join(", ")));
     }
-    let z = zahl_lesen(ziel).ok_or_else(|| format!("„{ziel}“ ist keine Zahl, und der Parameter hat keine Stufen zum Durchgehen"))?;
-    let t = z.wert;
-    let mut lies = |v: f64| -> Result<(Zahl, String), String> {
+    // Text an einem Ende des Bereichs: „Brickwall“, „Auto“, „-INF dB“
+    let zg = gleich_machen(ziel);
+    let mut enden = Vec::new();
+    for v in [0.0, 1.0] {
         let text = anzeige(v)?;
-        let a = zahl_lesen(&text).ok_or_else(|| format!("Anzeige „{text}“ (bei {v:.6}) ist keine Zahl"))?;
-        if !z.vertraeglich(&a) {
-            return Err(format!("Einheit passt nicht: Ziel „{ziel}“, Anzeige „{text}“"));
+        if gleich_machen(&text) == zg {
+            return Ok((v, text));
         }
-        Ok((a, text))
+        enden.push(text);
+    }
+    let z = zahl_lesen(ziel)
+        .ok_or_else(|| format!("„{ziel}“ ist keine Zahl, und der Parameter hat keine Stufen zum Durchgehen (an den Enden zeigt er „{}“ und „{}“)", enden[0], enden[1]))?;
+    let t = z.wert;
+    let mut lies_v = |v: f64| -> Result<(Option<Zahl>, String), String> {
+        let text = anzeige(v)?;
+        match zahl_lesen(&text) {
+            Some(a) if !z.vertraeglich(&a) => Err(format!("Einheit passt nicht: Ziel „{ziel}“, Anzeige „{text}“")),
+            a => Ok((a, text)),
+        }
     };
-    let (unten, text_unten) = lies(0.0)?;
-    let (oben, text_oben) = lies(1.0)?;
+    // Stützstellen über den ganzen Bereich. An den Enden darf die Anzeige ein Wort sein; gesucht
+    // wird dann nur in dem Stück dazwischen, das Zahlen zeigt.
+    let stelle = |k: usize| k as f64 / TEILE as f64;
+    let mut stuetzen = Vec::with_capacity(TEILE + 1);
+    for k in 0..=TEILE {
+        stuetzen.push(lies_v(stelle(k))?);
+    }
+    let erste = stuetzen.iter().position(|s| s.0.is_some());
+    let letzte = stuetzen.iter().rposition(|s| s.0.is_some());
+    let (Some(i0), Some(i1)) = (erste, letzte) else {
+        return Err(format!("die Anzeige ist keine Zahl (etwa „{}“)", stuetzen[TEILE / 2].1));
+    };
+    if let Some(k) = (i0..=i1).find(|k| stuetzen[*k].0.is_none()) {
+        return Err(format!("Anzeige „{}“ (bei {:.6}) ist keine Zahl", stuetzen[k].1, stelle(k)));
+    }
+    let mut rand = |aussen: f64, innen: f64| -> Result<f64, String> {
+        let (mut a, mut i) = (aussen, innen);
+        for _ in 0..SCHRITTE {
+            let m = 0.5 * (a + i);
+            if lies_v(m)?.0.is_some() {
+                i = m;
+            } else {
+                a = m;
+            }
+        }
+        Ok(i)
+    };
+    let v0 = if i0 > 0 { rand(stelle(i0 - 1), stelle(i0))? } else { 0.0 };
+    let v1 = if i1 < TEILE { rand(stelle(i1 + 1), stelle(i1))? } else { 1.0 };
+    let mut lies = |v: f64| -> Result<(Zahl, String), String> {
+        let (a, text) = lies_v(v)?;
+        a.map(|a| (a, text.clone())).ok_or_else(|| format!("Anzeige „{text}“ (bei {v:.6}) ist keine Zahl"))
+    };
+    let (unten, text_unten) = lies(v0)?;
+    let (oben, text_oben) = lies(v1)?;
     if unten.wert == oben.wert {
         return Err(format!("Anzeige ändert sich nicht mit dem Wert (immer „{text_unten}“)"));
     }
     let steigend = oben.wert > unten.wert;
-    // Ab hier läuft `u` so, dass die Anzeige mit `u` steigt.
-    let nach_v = |u: f64| if steigend { u } else { 1.0 - u };
+    // Ab hier läuft `u` von 0 bis 1 über das Stück mit Zahlen, und zwar so, dass die Anzeige mit `u` steigt.
+    let nach_v = |u: f64| v0 + if steigend { u } else { 1.0 - u } * (v1 - v0);
+    let nicht_monoton = |v: f64, text: &str| format!("Anzeige läuft nicht monoton mit dem Wert (bei {v:.6}: „{text}“); „{ziel}“ lässt sich so nicht suchen");
+    let richtung = if steigend { 1.0 } else { -1.0 };
+    let mut davor = unten.wert;
+    for (k, (a, text)) in stuetzen.iter().enumerate().take(i1 + 1).skip(i0) {
+        let w = a.as_ref().expect("oben geprüft").wert;
+        if (w - davor) * richtung < 0.0 || (oben.wert - w) * richtung < 0.0 {
+            return Err(nicht_monoton(stelle(k), text));
+        }
+        davor = w;
+    }
     let mut lies_u = |u: f64| lies(nach_v(u));
     let (erst, text_erst, letzt, text_letzt) = if steigend { (unten, text_unten, oben, text_oben) } else { (oben, text_oben, unten, text_unten) };
-    let nicht_monoton = |u: f64, text: &str| format!("Anzeige läuft nicht monoton mit dem Wert (bei {:.6}: „{text}“); „{ziel}“ lässt sich so nicht suchen", nach_v(u));
-    let mut davor = erst.wert;
-    for k in 1..8 {
-        let u = k as f64 / 8.0;
-        let (a, text) = lies_u(u)?;
-        if a.wert < davor || a.wert > letzt.wert {
-            return Err(nicht_monoton(u, &text));
-        }
-        davor = a.wert;
-    }
     let hoch = |a: &Zahl| a.wert + 0.5 * a.aufloesung;
     let tief = |a: &Zahl| a.wert - 0.5 * a.aufloesung;
     let luft = |a: &Zahl| 1e-9 * a.aufloesung;
@@ -258,7 +315,7 @@ pub fn wert_suchen(ziel: &str, stufen: u32, anzeige: &mut dyn FnMut(f64) -> Resu
     let u = a_u + anteil * (b_u - a_u);
     let (am, text) = lies_u(u)?;
     if !trifft(&am, t) {
-        return Err(nicht_monoton(u, &text));
+        return Err(nicht_monoton(nach_v(u), &text));
     }
     Ok((nach_v(u), text))
 }
@@ -349,7 +406,40 @@ mod tests {
         assert!(wert_suchen("1.2", 0, &mut grob).unwrap_err().contains("springt"));
         assert!(wert_suchen("1.5", 0, &mut grob).is_ok());
         let mut fest = |_: f64| Ok("3 dB".to_string());
-        assert!(wert_suchen("3 dB", 0, &mut fest).unwrap_err().contains("ändert sich nicht"));
+        assert!(wert_suchen("4 dB", 0, &mut fest).unwrap_err().contains("ändert sich nicht"));
+        // steht das Ziel wörtlich an einem Ende, gilt das Ende
+        assert_eq!(wert_suchen("3 dB", 0, &mut fest).unwrap().0, 0.0);
+    }
+
+    #[test]
+    fn wort_am_ende_des_bereichs() {
+        // Flanke wie bei einem EQ: 0 … 96 dB/oct, die obersten 5 % zeigen „Brickwall“
+        let mut flanke = |v: f64| Ok(if v > 0.95 { "Brickwall".to_string() } else { format!("{:.1} dB/oct", v / 0.95 * 96.0) });
+        assert_eq!(wert_suchen("brickwall", 0, &mut flanke).unwrap(), (1.0, "Brickwall".to_string()));
+        let (v, text) = wert_suchen("24 dB/oct", 0, &mut flanke).unwrap();
+        assert_eq!(text, "24.0 dB/oct");
+        assert!((v - 0.2375).abs() < 1e-6, "{v}");
+        let (v, _) = wert_suchen("96", 0, &mut flanke).unwrap();
+        assert!((v - 0.95).abs() < 1e-6, "{v}");
+        assert!(wert_suchen("120", 0, &mut flanke).unwrap_err().contains("über dem Bereich"));
+        // Pegel mit „-INF dB“ ganz unten, fallend von +36 dB
+        let mut pegel = |v: f64| Ok(if v >= 1.0 { "-INF dB".to_string() } else { format!("{:+.2} dB", 36.0 - 96.0 * v) });
+        assert_eq!(wert_suchen("-inf db", 0, &mut pegel).unwrap().0, 1.0);
+        let (v, _) = wert_suchen("-3 dB", 0, &mut pegel).unwrap();
+        assert!((v - 39.0 / 96.0).abs() < 1e-6, "{v}");
+        let e = wert_suchen("Auto", 0, &mut pegel).unwrap_err();
+        assert!(e.contains("„+36.00 dB“") && e.contains("„-INF dB“"), "{e}");
+        // Wort mitten im Bereich: keine Suche möglich
+        let mut loch = |v: f64| Ok(if (0.4..0.6).contains(&v) { "aus".to_string() } else { format!("{v:.3}") });
+        assert!(wert_suchen("0.2", 0, &mut loch).unwrap_err().contains("keine Zahl"));
+    }
+
+    #[test]
+    fn zahl_ohne_einheit() {
+        assert_eq!(nur_zahl("24 dB/oct").as_deref(), Some("24"));
+        assert_eq!(nur_zahl(" −6,5dB").as_deref(), Some("-6,5"));
+        assert_eq!(nur_zahl("24"), None);
+        assert_eq!(nur_zahl("Bell"), None);
     }
 
     #[test]
