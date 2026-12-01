@@ -20,6 +20,8 @@ python3 tools/geraete_kurven.py
 | Latenz | 0 | 0 Samples |
 | Parameterfahrten | kein Zipper | Energie außerhalb des Tons −105 dB oder weniger, wenn die Engine den Parameter alle 64 Samples setzt |
 | Umbau (an/aus, Art, Flanke, Kanal) | kein Knacken | größter Sprung von Sample zu Sample gleich der steilsten Stelle des Tons selbst |
+| Umbau von Art, Flanke oder Kanal (ge-17, seit 1.12.) | keine Lücke | altes und neues Filter überblenden 10 ms: Einbruch am Ton 0,01 dB statt 5,9 dB, Durchbruch hinter einem Tiefpass 0,8 dB statt 13,5 dB, ein dynamisches Band behält seinen Versatz (vorher +12 dB für die Attack-Zeit) |
+| Automatische Schwelle (ge-16, seit 1.12.) | gleichmäßiges Material spürbar, nicht voll bearbeitet | Schwelle 6 dB unter dem Durchschnitt: ausgehaltener Ton 50 % der Dynamik, rosa Rauschen im Mittel 53 bis 60 %, nie am Anschlag (vorher 6 % bzw. 8 bis 18 %) |
 | Stille nach Signal | Ausgang 0, Rechenzeit steigt nicht | Ausgang nach endlicher Zeit genau 0; Rechenzeit steigt nicht, mit und ohne FTZ/DAZ |
 | Dynamik: Kennlinie, Zeiten, Sidechain | wie eingestellt | Kennlinie auf unter 0,001 dB, Attack auf 0,3 ms, Release 8 ms länger als eingestellt; Sidechain steuert, eigenes Signal bleibt außen vor |
 | Rechenzeit, 8 Glocken, 48 kHz | klein | 58 ns je Stereo-Sample (0,3 % eines Kerns) |
@@ -220,9 +222,56 @@ Einordnung:
 - Bei der Gain-Fahrt mit Blöcken von 512 Samples (−90 dB) bekommt der EQ nur alle 10,7 ms einen neuen Wert. Die Folge sind Seitenbänder im Abstand von 94 Hz, weil die Fahrt dann aus kurzen Geradenstücken besteht. Mit zeitgenauer Automation (`Instanz::parameter_normiert` an der richtigen Stelle im Block) oder kleineren Blöcken verschwindet das.
 - Die Zeile „Sprünge“ (−64 dB) ist kein Zipper: Dort springen Gain, Frequenz und Ausgang alle 160 ms hart, und der EQ fährt in 20 ms hinterher. Eine so schnelle Änderung hat von sich aus ein breites Spektrum. Entscheidend ist dort der größte Sprung von Sample zu Sample: 0,026, das ist die steilste Stelle des Tons selbst; es knackt nicht.
 
-Umbau (Ton 100 Hz; alle 107 ms: Band aus, an, Art Tiefen-Shelf, Flanke 48 dB/Okt, Kanal Mitte, Art Hochpass, zurück zur Glocke): größter Sprung 0,0104 (steilste Stelle des Tons selbst: 0,0104), Energie über 1,5 kHz −75,3 dB.
+Umbau (Ton 100 Hz; alle 107 ms: Band aus, an, Art Tiefen-Shelf, Flanke 48 dB/Okt, Kanal Mitte, Art Hochpass, zurück zur Glocke): größter Sprung 0,0104 (steilste Stelle des Tons selbst: 0,0104), Energie über 1,5 kHz −76,0 dB (vor ge-17: −75,3 dB).
 
-Beim Umbau blendet das Band in 5 ms aus, wird mit leerem Zustand neu aufgesetzt und blendet in 5 ms wieder ein.
+Band an oder aus, anlegen oder löschen: Das Band blendet in 5 ms ein bzw. aus. Wechseln Art, Flanke oder Kanal, überblendet es seit dem 1.12. vom alten auf das neue Filter (nächster Abschnitt); vorher blendete es in 5 ms aus, wurde neu aufgesetzt und blendete in 5 ms wieder ein.
+
+### Umbau eines Bands: überblenden statt aus- und einblenden (ge-17)
+
+Stevens Antwort vom 1.12.2026: Wechselt die Art oder die Flanke eines Bands, laufen altes und neues Filter 10 ms parallel und werden überblendet, ohne Lücke. Gebaut in `eq/band.rs` (`Band::umbauen`, `gewicht`, `UEBERBLENDE_S`); der Kanalweg geht denselben Weg.
+
+Gemessen am Gerät: Das Band ist eingeschwungen, bei 0 ms stellt die Steuerung um (über `Geteilt::abgleichen`, wie die Oberfläche). Aufgetragen ist der Pegel des Ausgangs gegen den Eingang (Ton: Effektivwert über je eine Periode; Rauschen: mittlere Leistung über 96 Läufe in Fenstern von 0,5 ms). „Vorher“ ist mit dem Stand vor der Änderung (Commit e72f771) erzeugt und liegt als `umbau_vorher.json` bei, „nachher“ ist `umbau.json`.
+
+![Umbau vorher und nachher](umbau.png)
+
+| Fall | Pegel alt → neu | Einbruch vorher | nachher | Überhöhung vorher | nachher |
+|---|---:|---:|---:|---:|---:|
+| Art: Glocke 1 kHz, +12 dB → Höhen-Shelf 1 kHz, +12 dB; Ton 1 kHz | 12,0 → 6,0 dB | −5,94 dB | −0,01 dB | 0,00 dB | 0,00 dB |
+| Flanke: Tiefpass 1 kHz, 24 → 48 dB/Okt; weißes Rauschen | −13,6 → −13,8 dB | −1,51 dB | −2,52 dB | 13,46 dB | 0,81 dB |
+| Art: Tiefen-Shelf 200 Hz, +12 dB → Glocke 200 Hz, +12 dB; rosa Rauschen | 8,9 → 3,9 dB | −4,02 dB | −1,18 dB | 0,29 dB | 0,44 dB |
+| Dynamische Glocke 1 kHz, −12 dB voll angesprochen, Kanal Stereo → Mitte; Ton 1 kHz | −12,0 → −12,0 dB | 0,00 dB | 0,00 dB | 11,99 dB | 0,01 dB |
+| Ungünstigster Fall: Tiefpass 1 kHz, 24 → 48 dB/Okt; Ton genau auf der Eckfrequenz | −3,0 → −3,0 dB | −15,67 dB | −17,64 dB | 2,42 dB | 0,00 dB |
+| Hochpass 40 Hz, 48 → 96 dB/Okt; Ton 20 Hz (unter der Eckfrequenz), Umbau im Scheitel | −48,1 → −96,3 dB | 0,00 dB | 0,00 dB | 49,32 dB | 39,12 dB |
+
+Einbruch: tiefster Pegel in den 30 ms nach dem Umbau unter dem kleineren der beiden eingeschwungenen Pegel. Überhöhung: höchster Pegel über dem größeren. Bei den Rauschfällen streut das Maß auch im Mittel über 96 Läufe um etwa ±1 dB.
+
+Was sich geändert hat:
+
+- **Der Pegeleinbruch ist weg.** Früher wirkte das Band in der Mitte des Umbaus gar nicht: Ein angehobener Ton fiel auf 0 dB, hinter einem Tiefpass kam das ganze Rauschen durch (+13,5 dB), unter einem Hochpass der volle Bass. Jetzt wirkt immer eines der beiden Filter oder ihre Mischung.
+- **Keine Sprungstelle.** Der größte Schritt von Sample zu Sample ist beim Umbau so groß wie im eingeschwungenen Ton (Verhältnis 1,00). Die Gewichte der Blende verlaufen weich (`3u² − 2u³`), die Hüllkurve hat keinen Knick.
+- **Dynamische Bänder** behalten ihren Versatz. Früher setzte der Umbau Detektor und Regelung zurück; ein voll angesprochenes Band sprang auf 0 dB und regelte über die Attack- und Release-Zeit wieder ein (im Bild rechts in der Mitte: +12 dB, die noch nach 40 ms nicht abgeklungen sind).
+- **Zweiter Umbau während der Blende:** wartet, bis sie fertig ist, und beginnt dann vom gerade erreichten Filter aus. Es rechnen nie mehr als zwei Filter je Band.
+
+Was bleibt (ehrlich gemessen):
+
+- **Gegenphase.** Die Blende mischt zwei minimalphasige Filter. Wo ihre Phasen weit auseinanderliegen, fehlt in der Mitte der Blende kurz Pegel: am stärksten bei einem großen Wechsel der Flanke für einen Ton genau auf der Eckfrequenz (Tiefpass 24 → 48 dB/Okt: 180° Unterschied, der Ton fällt für etwa 3 ms um bis zu 17,6 dB). Das war mit dem alten Weg nicht besser (15,7 dB, dazu +2,4 dB Überhöhung), weil auch dort ein gefilterter gegen einen ungefilterten Anteil geblendet wurde. Auf Rauschen sind es im Mittel 2,5 dB für wenige Millisekunden. Wechselt nur die Art bei ähnlicher Phase, tritt es nicht auf (erste Zeile).
+- **Einschwingen tiefer, steiler Filter.** Das neue Filter beginnt mit leerem Zustand. Ein Hochpass bei 40 Hz mit 96 dB/Okt braucht länger als die 10 ms der Blende, um einzuschwingen; liegt darunter ein kräftiger Ton, bleibt ein Stoß (letzte Zeile: Spitze −12 dB gegen den Eingang statt früher −1,8 dB, im Bild unten rechts). Das ginge nur mit einem Vorlauf aus gespeichertem Signal weg (nicht gebaut: kostet Speicher je Band und eine Rechenspitze beim Umbau).
+
+**Start des neuen Filters, begründet.** Verglichen an den Bausteinen: Das neue Filter beginnt (a) mit leerem Zustand und weicher Blende (gebaut), (b) vorgewärmt auf den Augenblickswert des Signals (`Kaskade::vorwaermen`), (c) mit leerem Zustand und gerader Blende. Größter Fehler gegen ein Filter, das schon immer mitgelaufen wäre, in dB bezogen auf die Spitze des Eingangs; die volle Tabelle steht in `tabellen.md`:
+
+| Neues Filter | Signal | (a) von null, weiche Blende | (b) vorgewärmt | (c) von null, gerade Blende |
+|---|---|---:|---:|---:|
+| Hochpass 40 Hz, 96 dB/Okt | Ton 20 Hz | −12,1 dB | −31,2 dB | −12,1 dB |
+| Hochpass 40 Hz, 96 dB/Okt | Ton 1 kHz | −53,4 dB | −12,5 dB | −51,3 dB |
+| Hochpass 40 Hz, 96 dB/Okt | rosa Rauschen | −16,3 dB | −21,4 dB | −16,3 dB |
+| Hochpass 40 Hz, 96 dB/Okt | weißes Rauschen | −31,1 dB | −24,7 dB | −32,1 dB |
+| Tiefen-Shelf 80 Hz, +12 dB | Ton 1 kHz | −63,0 dB | −10,0 dB | −60,2 dB |
+| Höhen-Shelf 1 kHz, +12 dB | Ton 1 kHz | −60,9 dB | −63,7 dB | −36,8 dB |
+| Tiefpass 1 kHz, 48 dB/Okt | weißes Rauschen | −54,4 dB | −51,9 dB | −44,3 dB |
+
+Vorwärmen auf den Augenblickswert hilft, wenn das Signal langsamer schwingt als das Filter (Ton 20 Hz unter einem Hochpass), macht aber bei jedem Ton über der Bandfrequenz einen Stoß von −10 bis −18 dB, wo der Start von null bei −46 bis −63 dB liegt. Ein Stoß auf einem sauberen Ton im Durchlassbereich ist der schlimmere Fehler, deshalb startet das Filter von null. Die weiche Blende ist bei schnellen Filtern 10 bis 25 dB besser als die gerade, weil das neue Filter in der ersten Millisekunde fast kein Gewicht hat.
+
+**Ohne Umbau unverändert.** Fahrten von Gain, Frequenz, Q, Dynamik, Ausgang und Skalierung, An und Aus, Anlegen und Löschen rechnen Bit für Bit wie vorher (Prüfsumme über 96 000 Samples mit acht Bändern, mit dem alten Stand erzeugt; Test `fahrten_ohne_umbau_rechnen_bitgleich_wie_vor_ge17`). Die übrigen Messungen dieses Berichts sind mit dem neuen Stand nachgerechnet: Frequenzgänge, Durchlass, THD+N und Dynamik sind Zahl für Zahl gleich geblieben, die Rechenzeit im Rahmen der Streuung auch (8 Glocken ruhend 58,1 statt 58,3 ns, 24 Bänder mit 96 dB/Okt 905 statt 915 ns je Sample bei 48 kHz); geändert hat sich nur die Umbau-Zeile oben.
 
 ## Stille und Denormale
 
@@ -287,6 +336,36 @@ Bei einem einzelnen Ton im Band ist die Regelung frei von Welligkeit, auch mit 0
 
 Detektor, Kennlinie, Zeiten und die automatische Schwelle sind eigener Entwurf, weil FabFilter dazu nichts veröffentlicht. Die Annahmen stehen in `crates/osynth-geraete/src/eq/dynamik.rs` und im Abschlussbericht.
 
+### Automatische Schwelle (ge-16)
+
+Stevens Antwort vom 1.12.2026: Die automatische Schwelle liegt einige dB unter dem Durchschnittspegel im Band, damit das Band schon bei gleichmäßigem Material arbeitet. Vorher lag sie auf dem Durchschnitt selbst. Der Abstand ist die Konstante `AUTO_SCHWELLE_ABSTAND_DB` in `eq/dynamik.rs`, **Startwert 6 dB, nach Gehör zu stimmen** (FabFilter veröffentlicht sein Verfahren nicht; der Wert ist eine Annahme, hergeleitet aus der eigenen Kennlinie).
+
+Gemessen ist, wie viel der eingestellten Dynamik im Mittel wirkt, wenn die Schwelle 0 bis 12 dB unter dem Durchschnitt liegt. Gerechnet mit dem Detektor des Geräts (`eq::dynamik::Dynamik`), Dynamik −6 dB, Attack 20 ms, Release 150 ms (Werk), 12 s je Punkt nach 4 s Lernen. Die Fläche zeigt, zwischen welchen Werten das Band 80 % der Zeit pendelt.
+
+![Automatische Schwelle](auto_schwelle.png)
+
+| Material (Glocke 1 kHz, Q 1) | 0 dB (bisher) | 3 dB | 4,5 dB | **6 dB** | 7,5 dB | 9 dB | 12 dB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ausgehaltener Ton | 6 % | 25 % | 38 % | **50 %** | 62 % | 75 % | 94 % |
+| rosa Rauschen, Mittel | 14 % | 35 % | 47 % | **59 %** | 71 % | 82 % | 95 % |
+| rosa Rauschen, schwillt um ±6 dB: Mittel | 20 % | 36 % | 45 % | **54 %** | 63 % | 71 % | 84 % |
+| … 10 % bis 90 % der Zeit | 6 bis 36 % | 13 bis 60 % | 19 bis 72 % | **25 bis 82 %** | 33 bis 90 % | 41 bis 96 % | 60 bis 100 % |
+| … Zeit am oberen Anschlag (über 90 %) | 0 % | 0 % | 0 % | **0 %** | 11 % | 29 % | 48 % |
+| … Zeit fast ohne Wirkung (unter 10 %) | 28 % | 0 % | 0 % | **0 %** | 0 % | 0 % | 0 % |
+
+Über die anderen Bänder (Glocke 100 Hz, Glocke 4 kHz mit Q 4, Tiefen-Shelf 150 Hz, Höhen-Shelf 4 kHz) liegt rosa Rauschen bei 6 dB zwischen 53 und 60 %; alle Zahlen stehen in `tabellen.md` und `auto_schwelle.json`.
+
+Herleitung des Werts:
+
+1. **Kennlinie.** Die volle Dynamik liegt 12 dB über der Schwelle an (`SPANNE_MIN_DB`), mit einem Knie von 6 dB an beiden Enden; dazwischen wächst der Anteil gerade. Ein ausgehaltener Ton liegt genau auf seinem Durchschnitt, sein Anteil ist deshalb Abstand / 12 dB: 25 % bei 3 dB, 50 % bei 6 dB, 75 % bei 9 dB.
+2. **Detektor.** Er misst die Leistung im Band, geglättet über anderthalb Perioden der Bandfrequenz, also einen kurzen Effektivwert, keine Spitze. Die Schwelle bezieht sich auf das eigene Langzeitmittel dieses Werts. Der Scheitelfaktor des Materials kürzt sich damit heraus; es zählt nur, wie stark der Pegel im Band schwankt. Rauschen schwankt, und weil das Band schneller anspricht (20 ms), als es zurückläuft (150 ms), liegt sein Mittel 3 bis 9 Punkte über dem des Tons.
+3. **Wahl.** Mit 6 dB liegt gleichmäßiges Material in der Mitte der Spanne: spürbar bearbeitet (halbe Dynamik), aber nicht voll. Nach oben und unten bleibt gleich viel Weg: 6 dB über dem Durchschnitt greift das Band voll (94 %), 6 dB darunter kaum noch (6 %). Material, das um ±6 dB an- und abschwillt, nutzt 25 bis 82 % und steht nie am Anschlag. Bei 3 dB wirkt auf einen gleichmäßigen Ton nur ein Viertel (bei −6 dB Dynamik sind das 1,5 dB, kaum hörbar). Ab 7,5 dB steht bewegtes Material einen merklichen Teil der Zeit am oberen Anschlag (11 %, bei 9 dB 29 %); das Band wird dann zum beinahe festen EQ.
+4. **Große Dynamik.** Über 12 dB Dynamik wächst die Spanne mit (höchstens 1 dB Versatz je dB Pegel). Gleichmäßiges Material bekommt dann 6 dB Versatz: bei −18 dB Dynamik ein Drittel (Ton 33 %, rosa Rauschen 39 %).
+
+Gegenprobe am Gerät mit dem eingebauten Wert (Glocke 1 kHz, Dynamik −6 dB, Schwelle automatisch): ausgehaltener Ton 50,0 % (Ausgang −3,00 dB), rosa Rauschen 58,9 %.
+
+Die Oberfläche zeigt die automatische Schwelle nicht als Zahl oder Linie: Der Regler „Schwelle“ zeigt „Auto“, sichtbar ist der Versatz des Bands (`Anzeige::band_dyn_db`, der helle Punkt am Band). Der kommt aus der DSP und enthält den neuen Abstand; der Test prüft, dass Anzeige und gemessener Ausgang übereinstimmen.
+
 ## Rechenzeit
 
 Beste von fünf Messungen, Stereo, Blöcke von 256 Samples, Rauschen als Signal. Die Maschine war während der Messung von anderen Aufträgen belastet; die Werte schwanken zwischen Läufen um einige Prozent.
@@ -321,7 +400,7 @@ Beste von fünf Messungen, Stereo, Blöcke von 256 Samples, Rauschen als Signal.
 
 ## Welche Tests die Eigenschaften sichern
 
-`cargo test -p osynth-geraete` (59 Tests, im Debug-Bau rund 80 s).
+`cargo test -p osynth-geraete` (Stand 1.12. nach ge-16 und ge-17: 78 Unit-Tests und 62 Tests in den Testdateien, im Debug-Bau rund 150 s).
 
 | Eigenschaft | Test | Grenzwert |
 |---|---|---|
@@ -337,7 +416,14 @@ Beste von fünf Messungen, Stereo, Blöcke von 256 Samples, Rauschen als Signal.
 | Reglersprünge und Umbau knacken nicht | `eq_fahrten::spruenge_der_regler_knacken_nicht`, `umbau_blendet_ohne_knacken` | Sprung kaum größer als der Ton selbst |
 | Ergebnis hängt nicht von der Blockgröße ab | `eq_fahrten::blockgroesse_aendert_das_ergebnis_nicht` | bitgleich bei 1, 7, 16, 64, 100, 333, 512 |
 | `einrasten` und Automation | `eq_fahrten::einrasten_setzt_alles_sofort_und_die_automation_greift` | 0,01 dB |
-| Kennlinie, Zeiten, Sidechain, Shelf, Kanalwege | `tests/eq_dynamik.rs` (sechs Tests) | 0,1 dB, Zeiten ±25 % |
+| Kennlinie, Zeiten, Sidechain, Shelf, Kanalwege | `tests/eq_dynamik.rs` | 0,1 dB, Zeiten ±25 % |
+| Automatische Schwelle: gleichmäßiges Material spürbar, nicht voll (ge-16) | `eq_dynamik::auto_schwelle_bearbeitet_gleichmaessiges_material_zur_haelfte`, `automatische_schwelle_gewoehnt_sich_an_einen_neuen_pegel`, `eq::dynamik::tests::automatische_schwelle_liegt_unter_dem_mittleren_pegel` | Abstand 3 bis 9 dB; Ton 40 bis 60 % der Dynamik; rosa Rauschen im Mittel 35 bis 65 %, unter 10 % der Zeit am Anschlag; 10 dB lauter über 90 %, 10 dB leiser unter 10 % |
+| Umbau ohne Pegeleinbruch (ge-17) | `tests/eq_umbau.rs::wechsel_der_art_ohne_pegeleinbruch`, `wechsel_der_art_am_rauschen_ohne_einbruch` | Ton: nie mehr als 0,3 dB unter dem kleineren Pegel; Rauschen 2,5 dB |
+| Umbau lässt nichts durch (ge-17) | `eq_umbau::wechsel_der_flanke_laesst_nichts_durch` | höchstens 1,5 dB über dem Pegel vorher (vorher 13 dB) |
+| Kanalwechsel überblendet beide Kanäle | `eq_umbau::kanalwechsel_ueberblendet_beide_kanaele` | Stereo → Mitte: durchgehend +12 dB ± 0,2 dB |
+| dynamisches Band behält seinen Versatz | `eq_umbau::dynamisches_band_behaelt_seinen_versatz` | Versatz bleibt unter −11,5 dB von −12 dB, auch mit Sidechain |
+| zweiter Umbau während der Blende, Umbau beim Ausblenden | `eq_umbau::zweiter_umbau_waehrend_der_ueberblendung_bleibt_sauber`, `umbau_waehrend_das_band_ausblendet_und_wieder_an`, `eq::band::tests::umbau_rechnet_mit_zwei_filtern_nur_waehrend_der_ueberblendung` | Sprung höchstens 1,05 des Tons, Pegel zwischen den beteiligten Filtern, nie mehr als zwei Filter, nach 2 · 10 ms am Ziel |
+| ohne Umbau bitgleich wie vor ge-17 | `eq_umbau::fahrten_ohne_umbau_rechnen_bitgleich_wie_vor_ge17` | Prüfsumme gleich |
 | Regelung ohne Seitenbänder beim Dauerton | `eq_dynamik::regelung_ist_sauber_ohne_seitenbaender` | −80 dB |
 | kein Speicher im Audio-Weg | `tests/eq_echtzeit.rs` (24 Bänder, Fahrten, Umbau, Dynamik, Sidechain) | jede Reservierung bricht ab |
 | THD+N | `tests/eq_qualitaet.rs::thd_n_liegt_an_der_grenze_der_schnittstelle` | −138 dB, tiefe Bänder −140 dB |

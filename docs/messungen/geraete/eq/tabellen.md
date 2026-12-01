@@ -145,7 +145,7 @@ Stille am Eingang: größter Ausgangswert 0 (genau 0 = kein Eigenrauschen).
 
 Messgrenze (derselbe Ton ohne Fahrt): −151,9 dB.
 
-Umbau (Ton 100 Hz; alle 107 ms: Band aus, an, Art Tiefen-Shelf, Flanke 48 dB/Okt, Kanal Mitte, Art Hochpass, zurück zur Glocke): größter Sprung 0,0104 (steilste Stelle des Tons selbst: 0,0104), Energie über 1,5 kHz −75,3 dB.
+Umbau (Ton 100 Hz; alle 107 ms: Band aus, an, Art Tiefen-Shelf, Flanke 48 dB/Okt, Kanal Mitte, Art Hochpass, zurück zur Glocke): größter Sprung 0,0104 (steilste Stelle des Tons selbst: 0,0104), Energie über 1,5 kHz −76,0 dB.
 
 ## Stille und Denormale
 
@@ -214,3 +214,111 @@ typisch (8 Bänder), dazu eine dynamische Glocke und eine Glocke 30 Hz +12 dB Q 
 | Glocke 200 Hz (ein Abschnitt) | 281 ns |
 | Glocke 8 kHz (mit Korrektur) | 897 ns |
 | Höhen-Shelf 8 kHz 96 dB/Okt (16 Abschnitte) | 6521 ns |
+
+## Umbau eines Bands: vorher (aus- und einblenden) gegen nachher (überblenden)
+
+Einbruch: tiefster Pegel in den 30 ms nach dem Umbau unter dem kleineren der beiden eingeschwungenen Pegel. Überhöhung: höchster Pegel über dem größeren. Sprung: größter Schritt von Sample zu Sample gegen den größten im eingeschwungenen Signal.
+
+| Fall | Pegel alt → neu | Einbruch vorher | nachher | Überhöhung vorher | nachher | Sprung vorher | nachher |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Art: Glocke 1 kHz, +12 dB, Q 1 → Höhen-Shelf 1 kHz, +12 dB; Ton 1 kHz, −20 dBFS | 12,0 → 6,0 dB | −5,94 dB | −0,01 dB | 0,00 dB | 0,00 dB | 1,00 | 1,00 |
+| Flanke: Tiefpass 1 kHz, 24 → 48 dB/Okt; weißes Rauschen | −13,6 → −13,8 dB | −1,51 dB | −2,52 dB | 13,46 dB | 0,81 dB | 40,02 | 0,81 |
+| Art: Tiefen-Shelf 200 Hz, +12 dB → Glocke 200 Hz, +12 dB, Q 0,7; rosa Rauschen | 8,9 → 3,9 dB | −4,02 dB | −1,18 dB | 0,29 dB | 0,44 dB | 0,98 | 0,98 |
+| Dynamische Glocke 1 kHz, Dynamik −12 dB (voll angesprochen), Kanal Stereo → Mitte; Ton 1 kHz, −20 dBFS | −12,0 → −12,0 dB | 0,00 dB | 0,00 dB | 11,99 dB | 0,01 dB | 3,98 | 1,00 |
+| Ungünstigster Fall, Flanke: Tiefpass 1 kHz, 24 → 48 dB/Okt; Ton 1 kHz, −20 dBFS (genau auf der Eckfrequenz, dort sind beide Filter gegenphasig) | −3,0 → −3,0 dB | −15,67 dB | −17,64 dB | 2,42 dB | 0,00 dB | 1,33 | 1,00 |
+| Flanke: Hochpass 40 Hz, 48 → 96 dB/Okt; Ton 20 Hz, −6 dBFS (unter der Eckfrequenz), Umbau im Scheitel | −48,1 → −96,3 dB | 0,00 dB | 0,00 dB | 49,32 dB | 39,12 dB | 700,45 | 280,56 |
+
+## Umbau: Start des neuen Filters
+
+Größter Fehler gegen ein neues Filter, das schon immer mitgelaufen wäre, in dB bezogen auf die Spitze des Eingangs (kleiner ist besser). Gebaut ist die erste Spalte.
+
+| Neues Filter | Signal | von null, weiche Blende (gebaut) | auf den Augenblickswert vorgewärmt | von null, gerade Blende |
+|---|---|---:|---:|---:|
+| Hochpass 40 Hz, 96 dB/Okt | Ton 20 Hz, Umbau im Scheitel | −12,1 dB | −31,2 dB | −12,1 dB |
+| Hochpass 40 Hz, 96 dB/Okt | Ton 100 Hz, Umbau im Scheitel | −10,1 dB | −6,3 dB | −11,1 dB |
+| Hochpass 40 Hz, 96 dB/Okt | Ton 1 kHz, Umbau im Scheitel | −53,4 dB | −12,5 dB | −51,3 dB |
+| Hochpass 40 Hz, 96 dB/Okt | rosa Rauschen | −16,3 dB | −21,4 dB | −16,3 dB |
+| Hochpass 40 Hz, 96 dB/Okt | weißes Rauschen | −31,1 dB | −24,7 dB | −32,1 dB |
+| Hochpass 100 Hz, 24 dB/Okt | Ton 20 Hz, Umbau im Scheitel | −17,9 dB | −44,0 dB | −18,8 dB |
+| Hochpass 100 Hz, 24 dB/Okt | Ton 100 Hz, Umbau im Scheitel | −16,2 dB | −15,4 dB | −14,9 dB |
+| Hochpass 100 Hz, 24 dB/Okt | Ton 1 kHz, Umbau im Scheitel | −57,3 dB | −18,2 dB | −55,0 dB |
+| Hochpass 100 Hz, 24 dB/Okt | rosa Rauschen | −26,8 dB | −40,3 dB | −27,8 dB |
+| Hochpass 100 Hz, 24 dB/Okt | weißes Rauschen | −36,7 dB | −35,0 dB | −37,7 dB |
+| Tiefen-Shelf 80 Hz, +12 dB | Ton 20 Hz, Umbau im Scheitel | −9,3 dB | −25,7 dB | −7,5 dB |
+| Tiefen-Shelf 80 Hz, +12 dB | Ton 100 Hz, Umbau im Scheitel | −17,2 dB | −12,8 dB | −17,7 dB |
+| Tiefen-Shelf 80 Hz, +12 dB | Ton 1 kHz, Umbau im Scheitel | −63,0 dB | −10,0 dB | −60,2 dB |
+| Tiefen-Shelf 80 Hz, +12 dB | rosa Rauschen | −17,9 dB | −29,5 dB | −16,3 dB |
+| Tiefen-Shelf 80 Hz, +12 dB | weißes Rauschen | −32,4 dB | −25,4 dB | −31,6 dB |
+| Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt | Ton 20 Hz, Umbau im Scheitel | −16,9 dB | −56,0 dB | −15,5 dB |
+| Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt | Ton 100 Hz, Umbau im Scheitel | −14,5 dB | −25,5 dB | −13,7 dB |
+| Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt | Ton 1 kHz, Umbau im Scheitel | −46,1 dB | −16,7 dB | −45,1 dB |
+| Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt | rosa Rauschen | −24,6 dB | −30,0 dB | −22,2 dB |
+| Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt | weißes Rauschen | −42,2 dB | −30,3 dB | −38,1 dB |
+| Höhen-Shelf 1 kHz, +12 dB | Ton 20 Hz, Umbau im Scheitel | −58,3 dB | −131,3 dB | −38,5 dB |
+| Höhen-Shelf 1 kHz, +12 dB | Ton 100 Hz, Umbau im Scheitel | −58,3 dB | −103,3 dB | −38,5 dB |
+| Höhen-Shelf 1 kHz, +12 dB | Ton 1 kHz, Umbau im Scheitel | −60,9 dB | −63,7 dB | −36,8 dB |
+| Höhen-Shelf 1 kHz, +12 dB | rosa Rauschen | −63,9 dB | −78,6 dB | −44,6 dB |
+| Höhen-Shelf 1 kHz, +12 dB | weißes Rauschen | −72,2 dB | −81,2 dB | −50,0 dB |
+| Tiefpass 1 kHz, 48 dB/Okt | Ton 20 Hz, Umbau im Scheitel | −39,8 dB | −105,8 dB | −25,7 dB |
+| Tiefpass 1 kHz, 48 dB/Okt | Ton 100 Hz, Umbau im Scheitel | −39,8 dB | −77,8 dB | −25,7 dB |
+| Tiefpass 1 kHz, 48 dB/Okt | Ton 1 kHz, Umbau im Scheitel | −35,5 dB | −35,2 dB | −25,2 dB |
+| Tiefpass 1 kHz, 48 dB/Okt | rosa Rauschen | −45,0 dB | −58,4 dB | −30,7 dB |
+| Tiefpass 1 kHz, 48 dB/Okt | weißes Rauschen | −54,4 dB | −51,9 dB | −44,3 dB |
+
+## Automatische Schwelle: wirkender Anteil der Dynamik je Abstand
+
+Mittel über die Zeit in Prozent der eingestellten Dynamik (−6 dB, Attack 20 ms, Release 150 ms). Abstand = so viele dB liegt die Schwelle unter dem Durchschnittspegel im Band. Im Gerät: 6,0 dB.
+
+| Band | Material | 0 dB | 1,5 dB | 3 dB | 4,5 dB | 6 dB | 7,5 dB | 9 dB | 10,5 dB | 12 dB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Glocke 1 kHz, Q 1 | ausgehaltener Ton auf der Bandfrequenz | 6 | 14 | 25 | 38 | 50 | 62 | 75 | 86 | 94 |
+| Glocke 1 kHz, Q 1 | rosa Rauschen | 14 | 24 | 35 | 47 | 59 | 71 | 82 | 90 | 95 |
+| Glocke 1 kHz, Q 1 | weißes Rauschen | 13 | 22 | 34 | 46 | 58 | 70 | 81 | 90 | 96 |
+| Glocke 1 kHz, Q 1 | rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 20 | 27 | 36 | 45 | 54 | 63 | 71 | 78 | 84 |
+| Glocke 100 Hz, Q 1 | ausgehaltener Ton auf der Bandfrequenz | 6 | 14 | 25 | 38 | 50 | 62 | 75 | 86 | 94 |
+| Glocke 100 Hz, Q 1 | rosa Rauschen | 11 | 20 | 30 | 42 | 54 | 67 | 78 | 87 | 94 |
+| Glocke 100 Hz, Q 1 | weißes Rauschen | 11 | 20 | 31 | 43 | 55 | 68 | 79 | 88 | 94 |
+| Glocke 100 Hz, Q 1 | rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 17 | 24 | 33 | 42 | 52 | 61 | 69 | 77 | 83 |
+| Glocke 4 kHz, Q 4 | ausgehaltener Ton auf der Bandfrequenz | 6 | 14 | 25 | 38 | 50 | 62 | 75 | 86 | 94 |
+| Glocke 4 kHz, Q 4 | rosa Rauschen | 15 | 25 | 36 | 47 | 60 | 71 | 82 | 90 | 95 |
+| Glocke 4 kHz, Q 4 | weißes Rauschen | 15 | 24 | 35 | 47 | 59 | 71 | 82 | 90 | 95 |
+| Glocke 4 kHz, Q 4 | rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 20 | 28 | 36 | 45 | 55 | 63 | 71 | 78 | 84 |
+| Tiefen-Shelf 150 Hz | ausgehaltener Ton auf der Bandfrequenz | 8 | 16 | 28 | 40 | 53 | 65 | 78 | 88 | 95 |
+| Tiefen-Shelf 150 Hz | rosa Rauschen | 18 | 26 | 37 | 48 | 59 | 70 | 80 | 87 | 93 |
+| Tiefen-Shelf 150 Hz | weißes Rauschen | 14 | 24 | 34 | 46 | 58 | 70 | 80 | 88 | 94 |
+| Tiefen-Shelf 150 Hz | rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 20 | 27 | 35 | 44 | 53 | 61 | 69 | 77 | 83 |
+| Höhen-Shelf 4 kHz | ausgehaltener Ton auf der Bandfrequenz | 6 | 14 | 25 | 38 | 50 | 63 | 75 | 86 | 94 |
+| Höhen-Shelf 4 kHz | rosa Rauschen | 8 | 17 | 28 | 41 | 53 | 66 | 78 | 88 | 95 |
+| Höhen-Shelf 4 kHz | weißes Rauschen | 8 | 16 | 28 | 40 | 53 | 65 | 78 | 88 | 95 |
+| Höhen-Shelf 4 kHz | rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 17 | 25 | 34 | 44 | 54 | 64 | 72 | 80 | 85 |
+
+Dasselbe mit −18 dB Dynamik (die Spanne bis zur vollen Dynamik ist dann 18 dB):
+
+| Band | Material | 0 dB | 1,5 dB | 3 dB | 4,5 dB | 6 dB | 7,5 dB | 9 dB | 10,5 dB | 12 dB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Glocke 1 kHz, Q 1 | ausgehaltener Ton auf der Bandfrequenz | 4 | 9 | 17 | 25 | 33 | 42 | 50 | 58 | 67 |
+| Glocke 1 kHz, Q 1 | rosa Rauschen | 9 | 16 | 23 | 31 | 39 | 48 | 56 | 64 | 73 |
+| Glocke 1 kHz, Q 1 | weißes Rauschen | 9 | 15 | 22 | 30 | 39 | 47 | 55 | 64 | 72 |
+| Glocke 1 kHz, Q 1 | rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 13 | 18 | 24 | 30 | 37 | 44 | 52 | 60 | 68 |
+
+Wie weit das Band pendelt (Glocke 1 kHz, Dynamik −6 dB): Anteil, der 10 % bzw. 90 % der Zeit unterschritten wird, und Zeit am Anschlag.
+
+| Material | Größe | 0 dB | 1,5 dB | 3 dB | 4,5 dB | 6 dB | 7,5 dB | 9 dB | 10,5 dB | 12 dB |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| rosa Rauschen | 10 % der Zeit darunter | 12 | 21 | 32 | 43 | 56 | 68 | 79 | 88 | 94 |
+| rosa Rauschen | 90 % der Zeit darunter | 16 | 26 | 38 | 50 | 62 | 74 | 84 | 92 | 97 |
+| rosa Rauschen | Zeit über 90 % (fast voll) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 100 |
+| rosa Rauschen | Zeit unter 10 % (fast nichts) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| weißes Rauschen | 10 % der Zeit darunter | 11 | 20 | 31 | 42 | 55 | 67 | 78 | 88 | 94 |
+| weißes Rauschen | 90 % der Zeit darunter | 15 | 25 | 37 | 49 | 61 | 73 | 84 | 92 | 97 |
+| weißes Rauschen | Zeit über 90 % (fast voll) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 100 |
+| weißes Rauschen | Zeit unter 10 % (fast nichts) | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 10 % der Zeit darunter | 6 | 10 | 13 | 19 | 25 | 33 | 41 | 51 | 60 |
+| rosa Rauschen, schwillt mit 2 Hz um ±6 dB | 90 % der Zeit darunter | 36 | 48 | 60 | 72 | 82 | 90 | 96 | 98 | 100 |
+| rosa Rauschen, schwillt mit 2 Hz um ±6 dB | Zeit über 90 % (fast voll) | 0 | 0 | 0 | 0 | 0 | 11 | 29 | 40 | 48 |
+| rosa Rauschen, schwillt mit 2 Hz um ±6 dB | Zeit unter 10 % (fast nichts) | 28 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+| Gegenprobe am Gerät (Glocke 1 kHz, Dynamik −6 dB, Schwelle automatisch) | Anteil im Mittel | Pegel am Ausgang |
+|---|---:|---:|
+| ausgehaltener Ton 1 kHz, −20 dBFS | 50,0 % | −3,00 dB |
+| rosa Rauschen | 58,9 % | −0,38 dB |

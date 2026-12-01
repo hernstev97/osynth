@@ -5,7 +5,8 @@
 //! Fader-/Spitzenwert, Fader mit Skala und Pegel, M/S, Name in Spurfarbe.
 //!
 //! Bedienung (was F nicht zeigt, ist Logic nachgebaut und hier gesammelt änderbar):
-//! * Insert: Klick öffnet das Plugin-Fenster; beim Überfahren erscheint links der
+//! * Insert: Klick öffnet das Fenster des Plugins bzw. des eigenen Geräts
+//!   (`eigen::INSERT_EINFACHKLICK_OEFFNET`); beim Überfahren erscheint links der
 //!   Umgehen-Knopf; Rechtsklick: Fenster, Umgehen, Entfernen. Leerer Slot: Klick öffnet das
 //!   Plugin-Suchmenü. Plugins (`PluginInfo`) lassen sich auf Slots ziehen.
 //! * Sends wie in Ableton (Stevens Entscheidung): je Return-Bus (`Bus.ist_return`) ein Regler
@@ -810,8 +811,8 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
             Some(z) => resp.on_hover_text(geraete::zustand_text(z)),
             None => resp,
         };
-        // eigene Geräte öffnen ihr großes Fenster per Doppelklick (Stevens Entscheidung),
-        // fremde Plugins wie bisher per Klick
+        // ein Klick öffnet das Fenster, bei eigenen Geräten wie bei fremden Plugins (Steven,
+        // 1.12.; Schalter: `eigen::INSERT_EINFACHKLICK_OEFFNET`)
         let eigen = kanal.geraete[i].eigen.is_some();
         if resp.clicked() {
             let ueber_knopf = resp.interact_pointer_pos().is_some_and(|q| knopf.contains(q));

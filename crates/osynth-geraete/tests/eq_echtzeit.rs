@@ -1,5 +1,6 @@
 //! Echtzeit-Nachweis: Der Kanal-EQ reserviert im Audio-Weg keinen Speicher, auch nicht mit
-//! 24 Bändern, laufenden Parameterfahrten, Umbauten und dynamischen Bändern. Jede Reservierung
+//! 24 Bändern, laufenden Parameterfahrten, Umbauten (altes und neues Filter überblenden, ge-17;
+//! das zweite Filter je Band ist vorab angelegt) und dynamischen Bändern. Jede Reservierung
 //! innerhalb von `assert_no_alloc` bricht den Test ab.
 mod eq_hilfe;
 use assert_no_alloc::assert_no_alloc;
@@ -51,6 +52,18 @@ fn eq_reserviert_im_audio_weg_nichts() {
             }
             if nr % 150 == 0 {
                 b.an = !b.an;
+            }
+            // ge-17: Umbauten dicht hintereinander, auch mitten in einer laufenden Überblendung
+            // (10 ms; die Blöcke hier sind 1 bis 512 Samples lang) und an dynamischen Bändern
+            if (1200..1800).contains(&nr) {
+                let k = nr / 3;
+                for j in [0, 3, 6, 7] {
+                    let b = &mut e.baender[j];
+                    b.typ = EqTyp::ALLE[(k + j) % 8];
+                    b.flanke = EQ_FLANKEN[(k / 2 + j) % 8];
+                    b.kanal = EqKanal::ALLE[(k / 3 + j) % 5];
+                    b.an = true;
+                }
             }
             e.ausgang_db = 3.0 * ((nr as f64) * 0.002).sin();
             e.skalierung = 1.0 + 0.5 * ((nr as f64) * 0.003).sin();

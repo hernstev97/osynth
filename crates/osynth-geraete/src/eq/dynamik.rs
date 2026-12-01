@@ -35,9 +35,11 @@
 //! * **Zeiten:** `attack_ms` und `release_ms` sind Zeitkonstanten (63 % des Wegs). Attack gilt,
 //!   wenn der Betrag des Versatzes wächst, Release, wenn er fällt. Schneller als die
 //!   Pegelglättung kann das Band nicht reagieren.
-//! * **Automatische Schwelle:** die über [`AUTO_ZEIT_S`] gemittelte Leistung des Detektorsignals
-//!   (Pausen unter [`AUTO_TOR_DB`] zählen nicht) plus [`AUTO_VERSATZ_DB`]. Das Band reagiert also
-//!   auf das, was im Band lauter ist als sein Durchschnitt.
+//! * **Automatische Schwelle:** [`AUTO_SCHWELLE_ABSTAND_DB`] unter der über [`AUTO_ZEIT_S`]
+//!   gemittelten Leistung des Detektorsignals (Pausen unter [`AUTO_TOR_DB`] zählen nicht). Das
+//!   Band arbeitet also schon bei gleichmäßigem Material mit einem Teil seiner Dynamik und mit
+//!   der vollen, wo es im Band deutlich lauter wird als im Durchschnitt (Stevens Antwort vom
+//!   1.12.2026; vorher lag die Schwelle auf dem Durchschnitt selbst).
 use crate::bausteine::filter::{Art, Entwerfer, Kaskade, Q0, Satz, Vorgabe};
 use crate::bausteine::glaettung::Einpol;
 use osynth_modell::{EqKanal, EqTyp};
@@ -53,8 +55,27 @@ pub const PEGEL_ZEIT_MIN_S: f64 = 0.001;
 pub const PEGEL_ZEIT_MAX_S: f64 = 0.030;
 /// Mittelungszeit der automatischen Schwelle in Sekunden
 pub const AUTO_ZEIT_S: f64 = 3.0;
-/// Die automatische Schwelle liegt so viele dB über dem gemittelten Pegel
-pub const AUTO_VERSATZ_DB: f64 = 0.0;
+/// Die automatische Schwelle liegt so viele dB **unter** dem Durchschnittspegel im Band
+/// ([`Dynamik::mittel_db`]). **Nach Gehör zu stimmen** (Steven); FabFilter veröffentlicht sein
+/// Verfahren nicht, der Wert ist ein begründeter Startwert:
+///
+/// Die Kennlinie braucht [`SPANNE_MIN_DB`] = 12 dB von der Schwelle bis zur vollen Dynamik.
+/// Mit 6 dB Abstand liegt gleichmäßiges Material genau in der Mitte dieser Spanne: Ein
+/// ausgehaltener Ton bekommt die halbe Dynamik (50 %), rosa Rauschen im Mittel 53 bis 60 %
+/// (sein Pegel im Band schwankt, und das Band spricht schneller an, als es zurückläuft).
+/// Nach oben und unten bleibt gleich viel Weg: 6 dB über dem Durchschnitt greift das Band
+/// voll (94 %), 6 dB darunter kaum noch (6 %); Rauschen, das um ±6 dB an- und abschwillt,
+/// nutzt 23 bis 82 % und steht nie am Anschlag. Kleinere Abstände lassen gleichmäßiges
+/// Material fast unbearbeitet (3 dB: Ton 25 %, 0 dB wie bisher: 6 %), größere machen das Band
+/// beinahe statisch (9 dB: Ton 75 %, bewegtes Material ein Fünftel bis ein Drittel der Zeit
+/// am Anschlag; 12 dB: 94 %). Der Detektor misst die Leistung im Band (wie ein Effektivwert
+/// über anderthalb Perioden), und die Schwelle bezieht sich auf dessen eigenes Mittel: Der
+/// Scheitelfaktor des Materials kürzt sich heraus, es zählt nur, wie stark der Pegel schwankt.
+/// Bei mehr als 12 dB Dynamik wächst die Spanne mit; gleichmäßiges Material bekommt dann
+/// 6 dB Versatz. Messung: `docs/messungen/geraete/eq/auto_schwelle.png` und der Abschnitt
+/// „Automatische Schwelle“ im Messbericht; Test
+/// `auto_schwelle_bearbeitet_gleichmaessiges_material_zur_haelfte`.
+pub const AUTO_SCHWELLE_ABSTAND_DB: f64 = 6.0;
 /// Unter diesem Pegel lernt die automatische Schwelle nicht (Pausen)
 pub const AUTO_TOR_DB: f64 = -80.0;
 /// Grenzen der Güte des Detektor-Bandpasses
@@ -217,6 +238,28 @@ impl Dynamik {
         self.pegel_db = -200.0;
     }
 
+    /// Filterart des Detektors für die Art eines Bands (Glocke: Bandpass, Shelf: Tief- bzw.
+    /// Hochpass).
+    pub fn detektor_art(typ: EqTyp) -> Art {
+        match typ {
+            EqTyp::TiefenRegal => Art::Tiefpass,
+            EqTyp::HoehenRegal => Art::Hochpass,
+            _ => Art::Bandpass,
+        }
+    }
+
+    /// Der Detektor hört ab jetzt etwas anderes (andere Filterart oder anderer Kanalweg, Umbau
+    /// des Bands): Die Zustände der Detektorfilter werden geleert, und die automatische Schwelle
+    /// lernt neu. Der geglättete Pegel und der Stand der Regelung bleiben, damit der Versatz des
+    /// Bands nicht springt.
+    pub fn umstimmen(&mut self) {
+        self.filter.zuruecksetzen();
+        self.bp[0].zuruecksetzen();
+        self.bp[1].zuruecksetzen();
+        self.lang = 0.0;
+        self.lang_takte = 0;
+    }
+
     /// Anteil 0 … 1 im Augenblick.
     pub fn anteil(&self) -> f64 {
         self.anteil
@@ -227,19 +270,23 @@ impl Dynamik {
         self.pegel_db
     }
 
-    /// Automatische Schwelle in dBFS im Augenblick (`None`, solange nichts gelernt ist).
+    /// Durchschnittspegel des Detektorsignals in dBFS: seine über [`AUTO_ZEIT_S`] gemittelte
+    /// Leistung (`None`, solange nichts gelernt ist).
+    pub fn mittel_db(&self) -> Option<f64> {
+        (self.lang_takte > 0).then(|| 10.0 * (2.0 * self.lang).max(1e-30).log10())
+    }
+
+    /// Automatische Schwelle in dBFS im Augenblick: [`AUTO_SCHWELLE_ABSTAND_DB`] unter dem
+    /// Durchschnittspegel (`None`, solange nichts gelernt ist).
     pub fn auto_schwelle_db(&self) -> Option<f64> {
-        (self.lang_takte > 0).then(|| 10.0 * (2.0 * self.lang).max(1e-30).log10() + AUTO_VERSATZ_DB)
+        self.mittel_db().map(|m| m - AUTO_SCHWELLE_ABSTAND_DB)
     }
 
     /// Detektorfilter an Art, Frequenz und Güte des Bands anpassen (im Takt; billig, wenn sich
     /// nichts geändert hat). `sofort`: nicht gleiten.
     pub fn filter_anpassen(&mut self, e: &Entwerfer, typ: EqTyp, frequenz: f64, q: f64, takt: u32, takt_rate: f64, sofort: bool) {
-        let (art, q) = match typ {
-            EqTyp::TiefenRegal => (Art::Tiefpass, Q0),
-            EqTyp::HoehenRegal => (Art::Hochpass, Q0),
-            _ => (Art::Bandpass, q.clamp(DETEKTOR_Q_MIN, DETEKTOR_Q_MAX)),
-        };
+        let art = Dynamik::detektor_art(typ);
+        let q = if art == Art::Bandpass { q.clamp(DETEKTOR_Q_MIN, DETEKTOR_Q_MAX) } else { Q0 };
         if self.entworfen == (art, frequenz, q) && !sofort {
             return;
         }
@@ -418,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn automatische_schwelle_folgt_dem_mittleren_pegel() {
+    fn automatische_schwelle_liegt_unter_dem_mittleren_pegel() {
         let fs = 48_000.0;
         let ent = Entwerfer::ohne_korrektur(fs);
         let e = DynEinstellung { dynamik_db: -8.0, schwelle_db: 0.0, schwelle_auto: true, attack_ms: 5.0, release_ms: 50.0 };
@@ -426,13 +473,17 @@ mod tests {
         d.filter_anpassen(&ent, EqTyp::Glocke, 2000.0, 1.0, 16, fs / 16.0, true);
         assert_eq!(d.auto_schwelle_db(), None);
         let mut ph = 0.0;
-        // gleichmäßiger Ton: Schwelle = sein Pegel, der Versatz bleibt klein (nur das Knie)
+        // gleichmäßiger Ton mit −20 dBFS: Der Durchschnitt ist sein Pegel, die Schwelle liegt
+        // den Abstand darunter, und das Band arbeitet mit dem Anteil, den die Kennlinie dort hat
+        // (6 dB über der Schwelle: die Hälfte)
         let v = ton(&mut d, 2000.0, 0.1, fs, 9000, &e, &mut ph);
-        assert!((d.auto_schwelle_db().unwrap() + 20.0).abs() < 0.2, "{:?}", d.auto_schwelle_db());
-        assert!(v.abs() < 1.0, "gleichmäßig: {v}");
-        // 14 dB lauter: das Band greift fast voll
+        assert!((d.mittel_db().unwrap() + 20.0).abs() < 0.2, "{:?}", d.mittel_db());
+        assert!((d.auto_schwelle_db().unwrap() - (-20.0 - AUTO_SCHWELLE_ABSTAND_DB)).abs() < 0.2, "{:?}", d.auto_schwelle_db());
+        assert!((v - kennlinie_db(-20.0, -20.0 - AUTO_SCHWELLE_ABSTAND_DB, -8.0)).abs() < 0.1, "gleichmäßig: {v}");
+        assert!((v + 4.0).abs() < 0.1, "gleichmäßig: {v} statt der halben Dynamik");
+        // 14 dB lauter: das Band greift voll
         let v = ton(&mut d, 2000.0, 0.5, fs, 300, &e, &mut ph);
-        assert!(v < -6.0, "laut: {v}");
+        assert!(v < -7.5, "laut: {v}");
         // Pause: die Schwelle bleibt stehen
         let s = d.auto_schwelle_db().unwrap();
         ton(&mut d, 2000.0, 0.0, fs, 3000, &e, &mut ph);

@@ -1136,6 +1136,19 @@ impl Abschnitt {
         self.ic2 = [0.0; 2];
     }
 
+    /// Zustand so setzen, als hätte am Eingang schon immer der feste Wert `x` (je Kanal)
+    /// angelegen; liefert, was der Abschnitt dabei ausgibt (Eingang des nächsten Abschnitts).
+    /// Bei ruhenden Trapez-Integratoren ist der Bandpass-Zustand 0 und der Tiefpass-Zustand `x`.
+    pub fn vorwaermen(&mut self, x: [f64; 2]) -> [f64; 2] {
+        if !self.aktiv {
+            return x;
+        }
+        self.ic1 = [0.0; 2];
+        self.ic2 = x;
+        let c = self.jetzt.m0 + self.jetzt.m2;
+        [c * x[0], c * x[1]]
+    }
+
     /// Zustände unter −600 dBFS auf 0 setzen. So klingt das Filter in endlicher Zeit auf genau 0
     /// aus und rechnet in der Stille nie mit denormalen Zahlen, auch wenn der Aufrufer FTZ/DAZ
     /// nicht gesetzt hat ([`crate::bausteine::denormal::Schutz`]). Gelegentlich aufrufen (die
@@ -1368,6 +1381,17 @@ impl Kaskade {
         }
     }
 
+    /// Alle Zustände so setzen, als hätte am Eingang schon immer der feste Wert `x` (links,
+    /// rechts; Mono nutzt den ersten) angelegen: Ein Filter, das mitten im Signal beginnt, sieht
+    /// dann keinen Einschaltsprung von 0 auf `x`.
+    pub fn vorwaermen(&mut self, x: [f64; 2]) {
+        let mut x = x;
+        for (h, k) in self.haupt.iter_mut().zip(&mut self.korrektur) {
+            x = h.vorwaermen(x);
+            x = k.vorwaermen(x);
+        }
+    }
+
     /// Zwei Kanäle an Ort und Stelle rechnen.
     pub fn prozess_stereo(&mut self, l: &mut [f64], r: &mut [f64]) {
         for (h, k) in self.haupt.iter_mut().zip(&mut self.korrektur) {
@@ -1403,6 +1427,25 @@ impl Kaskade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vorwaermen_setzt_den_eingeschwungenen_zustand_fuer_einen_festen_wert() {
+        // Nach `vorwaermen(x)` liefert das Filter für den festen Eingang x sofort seinen
+        // Endwert (Gleichanteil mal x), ohne Einschwingen.
+        let e = Entwerfer::neu(48_000.0);
+        for v in [Vorgabe::hochpass(40.0, 8), Vorgabe::tiefpass(1000.0, 4), Vorgabe::glocke(200.0, 9.0, 2.0), Vorgabe::neu(Art::TiefenShelf, 300.0, -6.0, Q0, 3)] {
+            let satz = e.satz(&v);
+            let gleich = satz.antwort(0.0, 48_000.0).re;
+            let mut k = Kaskade::neu();
+            k.setzen(&satz);
+            k.vorwaermen([0.5, -0.25]);
+            let (mut l, mut r) = ([0.5; 64], [-0.25; 64]);
+            k.prozess_stereo(&mut l, &mut r);
+            for i in 0..64 {
+                assert!((l[i] - 0.5 * gleich).abs() < 1e-9 && (r[i] + 0.25 * gleich).abs() < 1e-9, "{v:?} Sample {i}: {} {} statt {}", l[i], r[i], 0.5 * gleich);
+            }
+        }
+    }
 
     fn db(k: Komplex) -> f64 {
         k.db()

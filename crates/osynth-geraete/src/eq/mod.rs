@@ -5,7 +5,8 @@
 //! # Aufbau
 //! * [`soll`]: die Soll-Kurven (Vertrag für DSP und Oberfläche).
 //! * [`band`]: ein Band mit Glättung seiner Einstellungen, Filterkaskade
-//!   ([`crate::bausteine::filter`]) und der Blende beim Umbau.
+//!   ([`crate::bausteine::filter`]), der Blende beim Ein- und Ausschalten und der Überblendung
+//!   beim Umbau.
 //! * [`dynamik`]: Detektor, Kennlinie und Zeiten der dynamischen Bänder.
 //! * dieses Modul: das Gerät [`KanalEq`] (Parameter, Takt, Kanalwege, Ausgang).
 //!
@@ -21,9 +22,10 @@
 //! sich etwas geändert hat, entwerfen ihre Koeffizienten neu. Dazwischen gleiten die
 //! Koeffizienten linear von Sample zu Sample. Ruhende Einstellungen kosten nichts.
 //!
-//! # Umbau ohne Knacken
-//! Band an oder aus, Band anlegen oder löschen, Wechsel von Art, Flanke oder Kanal: Das Band
-//! blendet in [`BLENDE_S`] aus, wird mit leerem Zustand neu aufgesetzt und blendet wieder ein.
+//! # Umbau ohne Knacken und ohne Lücke
+//! Band an oder aus, Band anlegen oder löschen: Das Band blendet in [`BLENDE_S`] ein bzw. aus.
+//! Wechsel von Art, Flanke oder Kanal: Altes und neues Filter rechnen [`UEBERBLENDE_S`] lang
+//! nebeneinander und werden überblendet, das Band wirkt durchgehend (ge-17, siehe [`band`]).
 //! Frequenz, Gain, Q, Dynamik, Skalierung und Ausgang gleiten in [`GLEITZEIT_S`].
 //!
 //! # Rechenmodus
@@ -45,8 +47,11 @@ pub mod soll;
 pub const TAKT: usize = 16;
 /// Zeit, in der Frequenz, Gain, Q, Dynamik, Skalierung und Ausgang zu einem neuen Wert gleiten
 pub const GLEITZEIT_S: f64 = 0.020;
-/// Dauer der Aus- bzw. Einblende eines Bands beim Umbau
+/// Dauer der Aus- bzw. Einblende eines Bands (an/aus, anlegen/löschen)
 pub const BLENDE_S: f64 = 0.005;
+/// Dauer der Überblendung vom alten auf das neue Filter, wenn Art, Flanke oder Kanal eines
+/// Bands wechseln (ge-17)
+pub const UEBERBLENDE_S: f64 = 0.010;
 
 /// Wie der EQ rechnet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

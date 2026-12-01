@@ -9,7 +9,8 @@
 //!
 //! Alles rechnet offline; es wird nichts abgespielt.
 use osynth_geraete::bausteine::denormal::Schutz;
-use osynth_geraete::bausteine::filter::Entwerfer;
+use osynth_geraete::bausteine::filter::{Art, Entwerfer, Kaskade, Vorgabe};
+use osynth_geraete::eq::band::gewicht;
 use osynth_geraete::eq::{band::vorgabe, dynamik, soll};
 use osynth_geraete::messung::{self, Json};
 use osynth_geraete::{Geteilt, Instanz};
@@ -677,6 +678,368 @@ fn dynamik_messen() -> Json {
 }
 
 // ---------------------------------------------------------------------------
+// Umbau eines Bands (ge-17): Art, Flanke oder Kanal wechseln im laufenden Signal
+// ---------------------------------------------------------------------------
+
+/// Rosa Rauschen (Filter nach Paul Kellett über weißem Rauschen), Effektivwert rund `amplitude`/4.
+fn rosa(n: usize, amplitude: f32, saat: u64) -> Vec<f32> {
+    let mut b = [0.0f64; 7];
+    rauschen(n, 1.0, saat)
+        .into_iter()
+        .map(|w| {
+            let w = w as f64;
+            b[0] = 0.99886 * b[0] + w * 0.0555179;
+            b[1] = 0.99332 * b[1] + w * 0.0750759;
+            b[2] = 0.96900 * b[2] + w * 0.1538520;
+            b[3] = 0.86650 * b[3] + w * 0.3104856;
+            b[4] = 0.55000 * b[4] + w * 0.5329522;
+            b[5] = -0.7616 * b[5] - w * 0.0168980;
+            let p = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362;
+            b[6] = w * 0.115926;
+            (p * 0.11 * amplitude as f64) as f32
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+enum UmbauSignal {
+    /// Sinus: Frequenz, Spitze
+    Ton(f64, f64),
+    /// Rauschen mit Spitze 0,5 (weiß) bzw. rosa; gemittelt über viele Läufe
+    Rauschen { rosa: bool },
+}
+
+/// Band `vorher` läuft `vorlauf` Samples ein, dann stellt die Steuerung auf `nachher` um (wie
+/// die Oberfläche über das Modell). Liefert den linken Ausgang.
+fn umbau_lauf(vorher: &EqBand, nachher: &EqBand, ein: &[f32], vorlauf: usize, fs: f64) -> Vec<f32> {
+    let (g, mut inst) = instanz(&eq(std::slice::from_ref(vorher)), fs);
+    let (mut l, mut r) = (ein.to_vec(), ein.to_vec());
+    let n = l.len();
+    let mut pos = 0;
+    while pos < n {
+        if pos == vorlauf {
+            g.abgleichen(&EigenGeraet::KanalEq(eq(std::slice::from_ref(nachher))));
+        }
+        let bis = (pos + 64).min(n);
+        inst.prozess(&mut l[pos..bis], &mut r[pos..bis], None);
+        pos = bis;
+    }
+    l
+}
+
+fn umbau() -> Json {
+    let fs = 48_000.0;
+    let vorlauf = 48_000usize;
+    let n = vorlauf + 48_000;
+    // Fenster des Bilds: 10 ms vor bis 40 ms nach dem Umbau
+    let (von, bis) = (vorlauf - 480, vorlauf + 1920);
+    let mut dyn_glocke = dyn_band(EqTyp::Glocke, 1000.0, 0.0, -12.0, -40.0, 20.0, 150.0);
+    dyn_glocke.q = 1.0;
+    let faelle: Vec<(&str, &str, EqBand, EqBand, UmbauSignal)> = vec![
+        (
+            "art_ton",
+            "Art: Glocke 1 kHz, +12 dB, Q 1 → Höhen-Shelf 1 kHz, +12 dB; Ton 1 kHz, −20 dBFS",
+            band(EqTyp::Glocke, 1000.0, 12.0, 1.0, 12),
+            band(EqTyp::HoehenRegal, 1000.0, 12.0, 0.71, 12),
+            UmbauSignal::Ton(1000.0, 0.1),
+        ),
+        (
+            "flanke_rauschen",
+            "Flanke: Tiefpass 1 kHz, 24 → 48 dB/Okt; weißes Rauschen",
+            band(EqTyp::Tiefpass, 1000.0, 0.0, 0.71, 24),
+            band(EqTyp::Tiefpass, 1000.0, 0.0, 0.71, 48),
+            UmbauSignal::Rauschen { rosa: false },
+        ),
+        (
+            "art_rauschen",
+            "Art: Tiefen-Shelf 200 Hz, +12 dB → Glocke 200 Hz, +12 dB, Q 0,7; rosa Rauschen",
+            band(EqTyp::TiefenRegal, 200.0, 12.0, 0.71, 12),
+            band(EqTyp::Glocke, 200.0, 12.0, 0.7, 12),
+            UmbauSignal::Rauschen { rosa: true },
+        ),
+        (
+            "dynamik_kanal",
+            "Dynamische Glocke 1 kHz, Dynamik −12 dB (voll angesprochen), Kanal Stereo → Mitte; Ton 1 kHz, −20 dBFS",
+            dyn_glocke.clone(),
+            EqBand { kanal: EqKanal::Mitte, ..dyn_glocke.clone() },
+            UmbauSignal::Ton(1000.0, 0.1),
+        ),
+        (
+            "flanke_gegenphase",
+            "Ungünstigster Fall, Flanke: Tiefpass 1 kHz, 24 → 48 dB/Okt; Ton 1 kHz, −20 dBFS (genau auf der Eckfrequenz, dort sind beide Filter gegenphasig)",
+            band(EqTyp::Tiefpass, 1000.0, 0.0, 0.71, 24),
+            band(EqTyp::Tiefpass, 1000.0, 0.0, 0.71, 48),
+            UmbauSignal::Ton(1000.0, 0.1),
+        ),
+        (
+            "flanke_tiefton",
+            "Flanke: Hochpass 40 Hz, 48 → 96 dB/Okt; Ton 20 Hz, −6 dBFS (unter der Eckfrequenz), Umbau im Scheitel",
+            band(EqTyp::Hochpass, 40.0, 0.0, 0.71, 48),
+            band(EqTyp::Hochpass, 40.0, 0.0, 0.71, 96),
+            UmbauSignal::Ton(20.0, 0.5),
+        ),
+    ];
+    let mut liste = Vec::new();
+    for (kurz, name, vorher, nachher, signal) in faelle {
+        // Hüllkurve in dB bezogen auf den Eingang, alle `hop` Samples über `fenster` Samples
+        let (fenster, hop) = match signal {
+            UmbauSignal::Ton(f, _) if f >= 200.0 => ((fs / f).round() as usize, 6),
+            UmbauSignal::Ton(..) => (1, 4),
+            UmbauSignal::Rauschen { .. } => (24, 12),
+        };
+        let laeufe = if matches!(signal, UmbauSignal::Rauschen { .. }) { 96 } else { 1 };
+        let punkte = (bis - von) / hop;
+        let mut leistung = vec![0.0f64; punkte];
+        let (mut l_vor, mut l_nach, mut l_ein) = (0.0f64, 0.0f64, 0.0f64);
+        let mut welle = Vec::new();
+        let mut sprung = 0.0f64;
+        let mut sprung_ruhe = 0.0f64;
+        for lauf in 0..laeufe {
+            let ein: Vec<f32> = match signal {
+                // Phase so, dass der Umbau bei tiefen Tönen im Scheitel liegt (ungünstigster Fall)
+                UmbauSignal::Ton(f, a) => (0..n).map(|i| (a * (2.0 * std::f64::consts::PI * f * (i as f64 - vorlauf as f64) / fs + std::f64::consts::FRAC_PI_2).sin()) as f32).collect(),
+                UmbauSignal::Rauschen { rosa: false } => rauschen(n, 0.5, 100 + lauf as u64),
+                UmbauSignal::Rauschen { rosa: true } => rosa(n, 0.5, 200 + lauf as u64),
+            };
+            let aus = umbau_lauf(&vorher, &nachher, &ein, vorlauf, fs);
+            let p = |x: &[f32]| x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64;
+            l_ein += p(&ein[vorlauf - 9600..vorlauf]);
+            l_vor += p(&aus[vorlauf - 9600..vorlauf]);
+            l_nach += p(&aus[n - 9600..]);
+            for (k, w) in leistung.iter_mut().enumerate() {
+                let a = von + k * hop;
+                *w += p(&aus[a..a + fenster]);
+            }
+            let d = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs() as f64).fold(0.0, f64::max);
+            sprung = sprung.max(d(&aus[von..bis]));
+            sprung_ruhe = sprung_ruhe.max(d(&aus[vorlauf - 9600..vorlauf])).max(d(&aus[n - 9600..]));
+            if fenster == 1 {
+                let a = match signal {
+                    UmbauSignal::Ton(_, a) => a,
+                    _ => 1.0,
+                };
+                welle = (0..punkte).map(|k| rund(aus[von + k * hop] as f64 / a, 5)).collect();
+            }
+        }
+        let db = |p: f64| 10.0 * (p / l_ein).max(1e-30).log10();
+        let (vor_db, nach_db) = (db(l_vor), db(l_nach));
+        let huelle: Vec<f64> = leistung.iter().map(|p| rund(db(*p), 3)).collect();
+        let t: Vec<f64> = (0..punkte).map(|k| rund((von + k * hop + fenster / 2) as f64 / fs * 1000.0 - vorlauf as f64 / fs * 1000.0, 3)).collect();
+        // nur die Zeit des Umbaus zählt für Einbruch und Überhöhung (0 … 30 ms)
+        let im_umbau = |k: usize| t[k] >= 0.0 && t[k] <= 30.0;
+        let tief = huelle.iter().enumerate().filter(|(k, _)| im_umbau(*k)).map(|(_, v)| *v).fold(f64::INFINITY, f64::min);
+        let hoch = huelle.iter().enumerate().filter(|(k, _)| im_umbau(*k)).map(|(_, v)| *v).fold(f64::NEG_INFINITY, f64::max);
+        let mut o = Json::objekt([
+            ("kurz", kurz.into()),
+            ("fall", name.into()),
+            ("pegel_vorher_db", rund(vor_db, 2).into()),
+            ("pegel_nachher_db", rund(nach_db, 2).into()),
+            ("einbruch_db", rund((tief - vor_db.min(nach_db)).min(0.0), 2).into()),
+            ("ueberhoehung_db", rund((hoch - vor_db.max(nach_db)).max(0.0), 2).into()),
+            ("sprung_gegen_ruhe", rund(sprung / sprung_ruhe.max(1e-12), 3).into()),
+            ("t_ms", t.clone().into()),
+        ]);
+        if fenster == 1 {
+            let spitze = welle.iter().enumerate().filter(|(k, _)| im_umbau(*k)).map(|(_, w)| w.abs()).fold(0.0, f64::max);
+            o.dazu("spitze_im_umbau_db", rund(messung::db(spitze), 2).into());
+            o.dazu("welle", welle.into());
+        } else {
+            o.dazu("huelle_db", huelle.into());
+        }
+        liste.push(o);
+    }
+    Json::objekt([("abtastrate", fs.into()), ("faelle", Json::Liste(liste))])
+}
+
+/// Wie soll das neue Filter bei einem Umbau starten? Vergleich an den Bausteinen: Das neue
+/// Filter beginnt mitten im Signal (a) mit leerem Zustand oder (b) vorgewärmt auf den
+/// Augenblickswert des Signals ([`Kaskade::vorwaermen`]) und wird eingeblendet wie im Gerät.
+/// Fehler = Abstand zum Ergebnis mit einem neuen Filter, das schon immer mitgelaufen ist,
+/// größter Wert, bezogen auf die Spitze des Eingangs.
+fn umbau_start() -> Json {
+    let fs = 48_000.0;
+    let e = Entwerfer::neu(fs);
+    let (n0, n1) = (96_000usize, 9_600usize);
+    let blende = (osynth_geraete::eq::UEBERBLENDE_S * fs).round() as usize;
+    // Der Fehler hängt nur vom neuen Filter ab (das alte ist eingeschwungen und läuft aus).
+    let filter: Vec<(&str, Vorgabe)> = vec![
+        ("Hochpass 40 Hz, 96 dB/Okt", Vorgabe::hochpass(40.0, 16)),
+        ("Hochpass 100 Hz, 24 dB/Okt", Vorgabe::hochpass(100.0, 4)),
+        ("Tiefen-Shelf 80 Hz, +12 dB", Vorgabe::neu(Art::TiefenShelf, 80.0, 12.0, 0.71, 2)),
+        ("Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt", Vorgabe::neu(Art::TiefenShelf, 200.0, 12.0, 0.71, 8)),
+        ("Höhen-Shelf 1 kHz, +12 dB", Vorgabe::neu(Art::HoehenShelf, 1000.0, 12.0, 0.71, 2)),
+        ("Tiefpass 1 kHz, 48 dB/Okt", Vorgabe::tiefpass(1000.0, 8)),
+    ];
+    let ton = |f: f64| -> Vec<f64> { (0..n0 + n1).map(|i| 0.5 * (2.0 * std::f64::consts::PI * f * (i as f64 - n0 as f64) / fs + std::f64::consts::FRAC_PI_2).sin()).collect() };
+    let als_f64 = |x: Vec<f32>| -> Vec<f64> { x.into_iter().map(|v| v as f64).collect() };
+    let signale: Vec<(&str, Vec<f64>)> = vec![
+        ("Ton 20 Hz, Umbau im Scheitel", ton(20.0)),
+        ("Ton 100 Hz, Umbau im Scheitel", ton(100.0)),
+        ("Ton 1 kHz, Umbau im Scheitel", ton(1000.0)),
+        ("rosa Rauschen", als_f64(rosa(n0 + n1, 0.5, 5))),
+        ("weißes Rauschen", als_f64(rauschen(n0 + n1, 0.5, 6))),
+    ];
+    let mut liste = Vec::new();
+    for (fname, neu) in &filter {
+        for (sname, x) in &signale {
+            let spitze = x[n0 - 4800..].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let durch = |v: &Vorgabe, x: &[f64], warm: Option<f64>| -> Vec<f64> {
+                let mut k = Kaskade::neu();
+                k.setzen(&e.satz(v));
+                if let Some(w) = warm {
+                    k.vorwaermen([w, w]);
+                }
+                let mut y = x.to_vec();
+                k.prozess_mono(&mut y);
+                y
+            };
+            let ideal = durch(neu, x, None);
+            let fehler = |warm: Option<f64>, linear: bool| -> f64 {
+                let y = durch(neu, &x[n0..], warm);
+                let mut f = 0.0f64;
+                for i in 0..n1 {
+                    let u = ((i + 1) as f64 / blende as f64).min(1.0);
+                    let w = if linear { u } else { gewicht(u) };
+                    f = f.max(((y[i] - ideal[n0 + i]) * w).abs());
+                }
+                messung::db(f / spitze)
+            };
+            liste.push(Json::objekt([
+                ("filter", (*fname).into()),
+                ("signal", (*sname).into()),
+                ("von_null_db", rund(fehler(None, false), 1).into()),
+                ("vorgewaermt_db", rund(fehler(Some(x[n0]), false), 1).into()),
+                ("von_null_gerade_blende_db", rund(fehler(None, true), 1).into()),
+            ]));
+        }
+    }
+    Json::Liste(liste)
+}
+
+// ---------------------------------------------------------------------------
+// Automatische Schwelle (ge-16): wie viel Dynamik bekommt gleichmäßiges Material?
+// ---------------------------------------------------------------------------
+
+/// Anteil der Dynamik (0 … 1) über die Zeit, wenn die Schwelle `abstand` dB unter dem
+/// Durchschnittspegel liegt. Rechnet mit dem Detektor des Geräts ([`dynamik::Dynamik`]); der
+/// Abstand ist hier frei wählbar, im Gerät ist er [`dynamik::AUTO_SCHWELLE_ABSTAND_DB`].
+/// Die ersten 4 s (Lernen der Schwelle) zählen nicht.
+fn anteile(typ: EqTyp, frequenz: f64, q: f64, dynamik_db: f64, abstand: f64, x: &[f32], fs: f64) -> Vec<f64> {
+    let ent = Entwerfer::ohne_korrektur(fs);
+    let takt_rate = fs / 16.0;
+    let mut d = dynamik::Dynamik::neu();
+    d.filter_anpassen(&ent, typ, frequenz, q, 16, takt_rate, true);
+    let mut aus = Vec::new();
+    for (nr, c) in x.chunks_exact(16).enumerate() {
+        let mut y = [0.0f64; 16];
+        for (a, b) in y.iter_mut().zip(c) {
+            *a = *b as f64;
+        }
+        d.hoeren(&y, &y, EqKanal::Stereo);
+        let schwelle = d.mittel_db().map_or(f64::INFINITY, |m| m - abstand);
+        let e = dynamik::DynEinstellung { dynamik_db, schwelle_db: schwelle, schwelle_auto: false, attack_ms: 20.0, release_ms: 150.0 };
+        d.takt(&e, takt_rate);
+        if nr as f64 >= 4.0 * takt_rate {
+            aus.push(d.anteil());
+        }
+    }
+    aus
+}
+
+fn auto_schwelle() -> Json {
+    let fs = 48_000.0;
+    let n = (16.0 * fs) as usize;
+    let abstaende = [0.0, 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5, 12.0];
+    // Material: gleichmäßig (Ton, Rauschen) und zum Vergleich bewegt (Rauschen, das zweimal je
+    // Sekunde um ±6 dB an- und abschwillt)
+    let bewegt: Vec<f32> = rosa(n, 0.5, 9).into_iter().enumerate().map(|(i, v)| v * 10f32.powf(0.3 * (2.0 * std::f32::consts::PI * 2.0 * i as f32 / fs as f32).sin())).collect();
+    let material: Vec<(&str, &str, Vec<f32>)> = vec![
+        ("ton", "ausgehaltener Ton auf der Bandfrequenz", Vec::new()),
+        ("rosa", "rosa Rauschen", rosa(n, 0.5, 7)),
+        ("weiss", "weißes Rauschen", rauschen(n, 0.5, 8)),
+        ("bewegt", "rosa Rauschen, schwillt mit 2 Hz um ±6 dB", bewegt),
+    ];
+    let baender: Vec<(&str, EqTyp, f64, f64)> = vec![
+        ("Glocke 1 kHz, Q 1", EqTyp::Glocke, 1000.0, 1.0),
+        ("Glocke 100 Hz, Q 1", EqTyp::Glocke, 100.0, 1.0),
+        ("Glocke 4 kHz, Q 4", EqTyp::Glocke, 4000.0, 4.0),
+        ("Tiefen-Shelf 150 Hz", EqTyp::TiefenRegal, 150.0, 0.71),
+        ("Höhen-Shelf 4 kHz", EqTyp::HoehenRegal, 4000.0, 0.71),
+    ];
+    let mut reihen = Vec::new();
+    for (bname, typ, f, q) in &baender {
+        for (kurz, mname, x) in &material {
+            let ton;
+            let x: &[f32] = if x.is_empty() {
+                // Shelf: Ton eine Oktave im Shelf, damit der Detektor ihn voll hört
+                let ft = match typ {
+                    EqTyp::TiefenRegal => f / 4.0,
+                    EqTyp::HoehenRegal => f * 4.0,
+                    _ => *f,
+                };
+                ton = messung::sinus(ft, fs, 0.1, n);
+                &ton
+            } else {
+                x
+            };
+            for dyn_db in [-6.0, -18.0] {
+                let (mut mittel, mut p10, mut p90, mut voll, mut nichts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                for a in abstaende {
+                    let mut w = anteile(*typ, *f, *q, dyn_db, a, x, fs);
+                    let m = w.iter().sum::<f64>() / w.len() as f64;
+                    w.sort_by(f64::total_cmp);
+                    mittel.push(rund(100.0 * m, 1));
+                    p10.push(rund(100.0 * w[w.len() / 10], 1));
+                    p90.push(rund(100.0 * w[w.len() * 9 / 10], 1));
+                    voll.push(rund(100.0 * w.iter().filter(|v| **v > 0.9).count() as f64 / w.len() as f64, 1));
+                    nichts.push(rund(100.0 * w.iter().filter(|v| **v < 0.1).count() as f64 / w.len() as f64, 1));
+                }
+                reihen.push(Json::objekt([
+                    ("band", (*bname).into()),
+                    ("material_kurz", (*kurz).into()),
+                    ("material", (*mname).into()),
+                    ("dynamik_db", dyn_db.into()),
+                    ("anteil_mittel_prozent", mittel.into()),
+                    ("anteil_p10_prozent", p10.into()),
+                    ("anteil_p90_prozent", p90.into()),
+                    ("zeit_voll_prozent", voll.into()),
+                    ("zeit_fast_nichts_prozent", nichts.into()),
+                ]));
+            }
+        }
+    }
+    // Gegenprobe am Gerät mit dem eingebauten Abstand
+    let mut geraet = Vec::new();
+    for (mname, x) in [("ausgehaltener Ton 1 kHz, −20 dBFS", messung::sinus(1000.0, fs, 0.1, n)), ("rosa Rauschen", rosa(n, 0.5, 7))] {
+        let mut b = dyn_band(EqTyp::Glocke, 1000.0, 0.0, -6.0, 0.0, 20.0, 150.0);
+        b.schwelle_auto = true;
+        let (g, mut inst) = instanz(&eq(&[b]), fs);
+        let (mut l, mut r) = (x.clone(), x.clone());
+        let mut w = Vec::new();
+        for pos in (0..n).step_by(64) {
+            inst.prozess(&mut l[pos..pos + 64], &mut r[pos..pos + 64], None);
+            if pos as f64 >= 4.0 * fs {
+                w.push(g.anzeige.band_dyn_db[0].lesen() as f64 / -6.0);
+            }
+        }
+        let p = |x: &[f32]| x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64;
+        geraet.push(Json::objekt([
+            ("material", mname.into()),
+            ("anteil_mittel_prozent", rund(100.0 * w.iter().sum::<f64>() / w.len() as f64, 1).into()),
+            ("pegel_am_ausgang_db", rund(10.0 * (p(&l[n / 2..]) / p(&x[n / 2..])).log10(), 2).into()),
+        ]));
+    }
+    Json::objekt([
+        ("abstand_im_geraet_db", dynamik::AUTO_SCHWELLE_ABSTAND_DB.into()),
+        ("spanne_db", dynamik::SPANNE_MIN_DB.into()),
+        ("abstaende_db", abstaende.to_vec().into()),
+        ("kennlinie_prozent", abstaende.iter().map(|a| rund(100.0 * dynamik::anteil(0.0, -a, -6.0), 2)).collect::<Vec<f64>>().into()),
+        ("reihen", Json::Liste(reihen)),
+        ("am_geraet", Json::Liste(geraet)),
+    ])
+}
+
+// ---------------------------------------------------------------------------
 // Leistung
 // ---------------------------------------------------------------------------
 
@@ -773,6 +1136,9 @@ fn main() {
     schreibe("fahrten", &fahrten);
     schreibe("stille", &stille);
     schreibe("dynamik", &dynamik_messen);
+    schreibe("umbau", &umbau);
+    schreibe("umbau_start", &umbau_start);
+    schreibe("auto_schwelle", &auto_schwelle);
     schreibe("leistung", &leistung);
     eprintln!("fertig: {}", ziel.display());
 }

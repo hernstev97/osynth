@@ -8,6 +8,7 @@ Schreibt PNGs und `tabellen.md` (alle Tabellen des Messberichts) in denselben Or
 Braucht nur numpy und matplotlib.
 """
 import json
+import textwrap
 import sys
 from pathlib import Path
 
@@ -286,6 +287,131 @@ def bild_dynamik(ordner, dyn):
     plt.close(fig)
 
 
+UMBAU_TITEL = {
+    "art_ton": "Art wechseln, Ton im Band",
+    "flanke_rauschen": "Flanke wechseln, Rauschen hinter einem Tiefpass",
+    "art_rauschen": "Art wechseln, rosa Rauschen",
+    "dynamik_kanal": "Dynamisches Band, Kanal wechseln",
+    "flanke_gegenphase": "Ungünstigster Fall: Ton auf der Eckfrequenz",
+    "flanke_tiefton": "Tiefer Ton unter einem Hochpass (Wellenform)",
+}
+ALT = "#9a9a9a"
+NEU = REIHE[0]
+
+
+def bild_umbau(ordner, vorher, nachher):
+    """Umbau eines Bands (ge-17): Hüllkurve des Ausgangs vorher (aus- und einblenden) gegen
+    nachher (altes und neues Filter überblenden)."""
+    alt = {f["kurz"]: f for f in vorher["faelle"]}
+    faelle = nachher["faelle"]
+    fig, achsen = plt.subplots(3, 2, figsize=(10, 10.4))
+    for ax, f in zip(achsen.flat, faelle):
+        a = alt.get(f["kurz"])
+        welle = "welle" in f
+        schl = "welle" if welle else "huelle_db"
+        if a:
+            ax.plot(a["t_ms"], a[schl], color=ALT, linewidth=1.3, label="vorher: 5 ms aus-, 5 ms einblenden")
+        ax.plot(f["t_ms"], f[schl], color=NEU, linewidth=1.7, label="nachher: 10 ms überblenden")
+        ax.axvspan(0, 10, color="#f1f1f1", zorder=0)
+        ax.axvline(0, color=TINTE2, linewidth=0.8)
+        ax.grid(True)
+        ax.set_axisbelow(True)
+        ax.set_xlim(-10, 40)
+        db_achse(ax)
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace("-", "−")))
+        ax.set_title(UMBAU_TITEL.get(f["kurz"], f["kurz"]), loc="left")
+        teile = [z for teil in f["fall"].split("; ") for z in textwrap.wrap(teil, 78)]
+        ax.set_xlabel("Zeit nach dem Umbau in ms")
+        ax.text(0.0, -0.27, "\n".join(teile), transform=ax.transAxes, fontsize=7.5, color=TINTE2, va="top")
+        if welle:
+            ax.set_ylabel("Ausgang, Spitze des Eingangs = 1")
+            ax.set_ylim(-1.05, 1.05)
+        else:
+            ax.set_ylabel("Pegel gegen den Eingang in dB")
+            werte = list(f[schl]) + (list(a[schl]) if a else [])
+            tief, hoch = min(werte), max(werte)
+            rand = max(1.0, 0.08 * (hoch - tief))
+            ax.set_ylim(max(tief - rand, hoch - 30), hoch + rand)
+    achsen.flat[0].legend(loc="upper right")
+    fig.suptitle("Umbau eines Bands bei 0 ms; grau hinterlegt: die 10 ms der Überblendung", x=0.01, ha="left", fontsize=9, color=TINTE2)
+    fig.tight_layout(h_pad=4.6, rect=(0, 0.02, 1, 0.975))
+    fig.savefig(ordner / "umbau.png")
+    plt.close(fig)
+
+
+def bild_auto_schwelle(ordner, d):
+    """Automatische Schwelle (ge-16): Anteil der Dynamik je Abstand der Schwelle unter dem
+    Durchschnittspegel, für gleichmäßiges und bewegtes Material."""
+    x = np.array(d["abstaende_db"])
+    gewaehlt = d["abstand_im_geraet_db"]
+    fig, achsen = plt.subplots(1, 2, figsize=(10, 4.9), sharey=True)
+    namen = {"ton": "ausgehaltener Ton", "rosa": "rosa Rauschen", "bewegt": "rosa Rauschen, schwillt um ±6 dB"}
+    farbe = {"ton": REIHE[0], "rosa": REIHE[1], "bewegt": REIHE[2]}
+    for ax, band in zip(achsen, ("Glocke 1 kHz, Q 1", "Tiefen-Shelf 150 Hz")):
+        for kurz in ("bewegt", "rosa", "ton"):
+            r = next(r for r in d["reihen"] if r["band"] == band and r["material_kurz"] == kurz and r["dynamik_db"] == -6)
+            if kurz != "ton":
+                ax.fill_between(x, r["anteil_p10_prozent"], r["anteil_p90_prozent"], color=farbe[kurz], alpha=0.16, linewidth=0)
+            ax.plot(x, r["anteil_mittel_prozent"], color=farbe[kurz], marker="o", markersize=4, markeredgecolor="white", markeredgewidth=0.7, label=namen[kurz])
+        ax.axvline(gewaehlt, color=TINTE, linewidth=1.0, linestyle=(0, (4, 3)))
+        ax.text(gewaehlt + 0.2, 4, f"gewählt: {zahl(gewaehlt, 0)} dB", color=TINTE, fontsize=8.5)
+        ax.axvline(0, color=TINTE2, linewidth=0.8)
+        ax.text(0.2, 96, "bisher: 0 dB", color=TINTE2, fontsize=8, va="top")
+        ax.set_xlim(-0.4, 12.4)
+        ax.set_ylim(0, 100)
+        ax.set_xticks(x[::2])
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}".replace(".", ",")))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g} %"))
+        ax.grid(True)
+        ax.set_axisbelow(True)
+        ax.set_title(band, loc="left")
+        ax.set_xlabel("Abstand der Schwelle unter dem Durchschnittspegel in dB")
+    achsen[0].set_ylabel("wirkender Anteil der Dynamik")
+    griffe, namen_l = achsen[0].get_legend_handles_labels()
+    fig.legend(griffe[::-1], namen_l[::-1], loc="lower center", ncol=3)
+    fig.suptitle("Automatische Schwelle: Linie = Mittel über die Zeit, Fläche = 10 bis 90 % der Zeit (Dynamik −6 dB, Attack 20 ms, Release 150 ms)", x=0.01, ha="left", fontsize=9, color=TINTE2)
+    fig.tight_layout(rect=(0, 0.06, 1, 0.95))
+    fig.savefig(ordner / "auto_schwelle.png")
+    plt.close(fig)
+
+
+def tabellen_antworten(t, umbau, umbau_vorher, start, auto):
+    """Tabellen zu Stevens Antworten vom 1.12.2026 (ge-16, ge-17)."""
+    if umbau and umbau_vorher:
+        alt = {f["kurz"]: f for f in umbau_vorher["faelle"]}
+        t.append("## Umbau eines Bands: vorher (aus- und einblenden) gegen nachher (überblenden)\n")
+        t.append("Einbruch: tiefster Pegel in den 30 ms nach dem Umbau unter dem kleineren der beiden eingeschwungenen Pegel. Überhöhung: höchster Pegel über dem größeren. Sprung: größter Schritt von Sample zu Sample gegen den größten im eingeschwungenen Signal.\n")
+        zeilen = []
+        for f in umbau["faelle"]:
+            a = alt.get(f["kurz"])
+            def paar(schl, stellen=2, einheit=" dB"):
+                return [f"{zahl(a[schl], stellen)}{einheit}" if a else "–", f"{zahl(f[schl], stellen)}{einheit}"]
+            zeilen.append([f["fall"], f"{zahl(f['pegel_vorher_db'], 1)} → {zahl(f['pegel_nachher_db'], 1)} dB"] + paar("einbruch_db") + paar("ueberhoehung_db") + paar("sprung_gegen_ruhe", 2, ""))
+        t.append(tabelle(["Fall", "Pegel alt → neu", "Einbruch vorher", "nachher", "Überhöhung vorher", "nachher", "Sprung vorher", "nachher"], zeilen, rechts=(1, 2, 3, 4, 5, 6, 7)))
+    if start:
+        t.append("## Umbau: Start des neuen Filters\n")
+        t.append("Größter Fehler gegen ein neues Filter, das schon immer mitgelaufen wäre, in dB bezogen auf die Spitze des Eingangs (kleiner ist besser). Gebaut ist die erste Spalte.\n")
+        t.append(tabelle(["Neues Filter", "Signal", "von null, weiche Blende (gebaut)", "auf den Augenblickswert vorgewärmt", "von null, gerade Blende"], [[x["filter"], x["signal"], f"{zahl(x['von_null_db'], 1)} dB", f"{zahl(x['vorgewaermt_db'], 1)} dB", f"{zahl(x['von_null_gerade_blende_db'], 1)} dB"] for x in start], rechts=(2, 3, 4)))
+    if auto:
+        t.append("## Automatische Schwelle: wirkender Anteil der Dynamik je Abstand\n")
+        t.append(f"Mittel über die Zeit in Prozent der eingestellten Dynamik (−6 dB, Attack 20 ms, Release 150 ms). Abstand = so viele dB liegt die Schwelle unter dem Durchschnittspegel im Band. Im Gerät: {zahl(auto['abstand_im_geraet_db'], 1)} dB.\n")
+        kopf = ["Band", "Material"] + [f"{g_zahl(a)} dB" for a in auto["abstaende_db"]]
+        zeilen = [[r["band"], r["material"]] + [zahl(v, 0) for v in r["anteil_mittel_prozent"]] for r in auto["reihen"] if r["dynamik_db"] == -6]
+        t.append(tabelle(kopf, zeilen, rechts=tuple(range(2, len(kopf)))))
+        t.append("Dasselbe mit −18 dB Dynamik (die Spanne bis zur vollen Dynamik ist dann 18 dB):\n")
+        zeilen = [[r["band"], r["material"]] + [zahl(v, 0) for v in r["anteil_mittel_prozent"]] for r in auto["reihen"] if r["dynamik_db"] == -18 and r["band"] == "Glocke 1 kHz, Q 1"]
+        t.append(tabelle(kopf, zeilen, rechts=tuple(range(2, len(kopf)))))
+        t.append("Wie weit das Band pendelt (Glocke 1 kHz, Dynamik −6 dB): Anteil, der 10 % bzw. 90 % der Zeit unterschritten wird, und Zeit am Anschlag.\n")
+        zeilen = []
+        for r in auto["reihen"]:
+            if r["dynamik_db"] != -6 or r["band"] != "Glocke 1 kHz, Q 1" or r["material_kurz"] == "ton":
+                continue
+            for name, schl in (("10 % der Zeit darunter", "anteil_p10_prozent"), ("90 % der Zeit darunter", "anteil_p90_prozent"), ("Zeit über 90 % (fast voll)", "zeit_voll_prozent"), ("Zeit unter 10 % (fast nichts)", "zeit_fast_nichts_prozent")):
+                zeilen.append([r["material"], name] + [zahl(v, 0) for v in r[schl]])
+        t.append(tabelle(["Material", "Größe"] + kopf[2:], zeilen, rechts=tuple(range(2, len(kopf)))))
+        t.append(tabelle(["Gegenprobe am Gerät (Glocke 1 kHz, Dynamik −6 dB, Schwelle automatisch)", "Anteil im Mittel", "Pegel am Ausgang"], [[x["material"], f"{zahl(x['anteil_mittel_prozent'], 1)} %", f"{zahl(x['pegel_am_ausgang_db'], 2)} dB"] for x in auto["am_geraet"]], rechts=(1, 2)))
+
+
 def tabelle(kopf, zeilen, rechts=()):
     aus = ["| " + " | ".join(kopf) + " |", "|" + "|".join("---:" if i in rechts else "---" for i in range(len(kopf))) + "|"]
     for z in zeilen:
@@ -293,7 +419,7 @@ def tabelle(kopf, zeilen, rechts=()):
     return "\n".join(aus) + "\n"
 
 
-def tabellen(ordner, fg, durchlass, thd, fahrten, stille, dyn, leistung):
+def tabellen(ordner, fg, durchlass, thd, fahrten, stille, dyn, leistung, umbau=None, umbau_vorher=None, start=None, auto=None):
     t = ["# Kanal-EQ: Tabellen des Messberichts\n", "Erzeugt von `tools/geraete_kurven.py` aus den JSON-Dateien in diesem Ordner. Nicht von Hand ändern.\n"]
     if fg:
         f = fg["faelle"]
@@ -411,15 +537,24 @@ def tabellen(ordner, fg, durchlass, thd, fahrten, stille, dyn, leistung):
             )
         )
         t.append(tabelle(["Entwurf (Neuberechnung der Koeffizienten)", "Zeit"], [[x["fall"], f"{zahl(x['ns_je_entwurf'], 0)} ns"] for x in leistung["entwurf"]], rechts=(1,)))
+    tabellen_antworten(t, umbau, umbau_vorher, start, auto)
     (ordner / "tabellen.md").write_text("\n".join(t))
 
 
 def main():
     wurzel = Path(__file__).resolve().parent.parent
     ordner = Path(sys.argv[1]) if len(sys.argv) > 1 else wurzel / "docs/messungen/geraete/eq"
-    fg = lade(ordner, "frequenzgang")
-    fahrten = lade(ordner, "fahrten")
-    dyn = lade(ordner, "dynamik")
+    # zweites Argument: nur dieses Bild neu zeichnen ("umbau", "auto_schwelle"); die Tabellen
+    # entstehen immer neu
+    nur = sys.argv[2] if len(sys.argv) > 2 else None
+    fg = lade(ordner, "frequenzgang") if nur is None else None
+    fahrten = lade(ordner, "fahrten") if nur is None else None
+    dyn = lade(ordner, "dynamik") if nur is None else None
+    umbau, umbau_vorher, auto = lade(ordner, "umbau"), lade(ordner, "umbau_vorher"), lade(ordner, "auto_schwelle")
+    if umbau and umbau_vorher and nur in (None, "umbau"):
+        bild_umbau(ordner, umbau_vorher, umbau)
+    if auto and nur in (None, "auto_schwelle"):
+        bild_auto_schwelle(ordner, auto)
     if fg:
         for fs in (44100.0, 48000.0, 96000.0):
             bild_frequenzgang(ordner, fg, fs)
@@ -430,7 +565,7 @@ def main():
         bild_fahrten(ordner, fahrten)
     if dyn:
         bild_dynamik(ordner, dyn)
-    tabellen(ordner, fg, lade(ordner, "durchlass"), lade(ordner, "thd"), fahrten, lade(ordner, "stille"), dyn, lade(ordner, "leistung"))
+    tabellen(ordner, lade(ordner, "frequenzgang"), lade(ordner, "durchlass"), lade(ordner, "thd"), lade(ordner, "fahrten"), lade(ordner, "stille"), lade(ordner, "dynamik"), lade(ordner, "leistung"), umbau, umbau_vorher, lade(ordner, "umbau_start"), auto)
     print(f"Bilder und tabellen.md geschrieben nach {ordner}")
 
 
