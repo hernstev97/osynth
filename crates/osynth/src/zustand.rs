@@ -9,6 +9,8 @@ pub struct Auswahl {
     pub clips: Vec<String>,
     /// ausgewählter Bus (ID), wenn im Mixer ein Bus angeklickt ist
     pub bus: Option<String>,
+    /// ausgewählter Drum-Kit-Zeilenkanal (Spur-ID, Klang-ID) im Mixer / Geräte-Reiter (OSY-91)
+    pub kit_zeile: Option<(String, String)>,
 }
 
 /// Reiter des unteren Bereichs (Version F: Mixer · Geräte · Editor).

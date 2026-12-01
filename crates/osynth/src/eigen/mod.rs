@@ -154,8 +154,24 @@ pub fn einrichten(p: &mut Plugin) {
 /// Bildes vor dem Abgleich mit der Engine auf: So ist es gleich, auf welchem Weg ein eigenes
 /// Gerät in eine Kette kam (Menü, Leiste, Ziehen auf eine Spur, neue Spur).
 pub fn pflegen(projekt: &mut Projekt) {
-    let kanaele = projekt.spuren.iter_mut().map(|s| &mut s.kanal).chain(projekt.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut projekt.master));
-    for p in kanaele.flat_map(|k| k.geraete.iter_mut()) {
+    for s in &mut projekt.spuren {
+        for p in &mut s.kanal.geraete {
+            einrichten(p);
+        }
+        if let Some(kit) = &mut s.drumkit {
+            for kl in &mut kit.klaenge {
+                for p in &mut kl.kanal.geraete {
+                    einrichten(p);
+                }
+            }
+        }
+    }
+    for b in &mut projekt.busse {
+        for p in &mut b.kanal.geraete {
+            einrichten(p);
+        }
+    }
+    for p in &mut projekt.master.geraete {
         einrichten(p);
     }
 }
@@ -277,16 +293,25 @@ fn anzeige(ctx: &egui::Context, engine: Option<&Engine>, plugin_id: &str) -> Opt
 
 /// Name des Kanals, auf dem das Gerät sitzt, und das Gerät selbst.
 fn finden<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, &'a mut Plugin)> {
-    let kanaele = projekt
-        .spuren
-        .iter_mut()
-        .map(|s| (s.name.clone(), &mut s.kanal))
-        .chain(projekt.busse.iter_mut().map(|b| (b.name.clone(), &mut b.kanal)))
-        .chain(std::iter::once(("Master".to_string(), &mut projekt.master)));
-    for (name, k) in kanaele {
-        if let Some(p) = k.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-            return Some((name, p));
+    for s in &mut projekt.spuren {
+        if let Some(p) = s.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
+            return Some((s.name.clone(), p));
         }
+        if let Some(kit) = &mut s.drumkit {
+            for kl in &mut kit.klaenge {
+                if let Some(p) = kl.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
+                    return Some((format!("{} · {}", s.name, kl.name), p));
+                }
+            }
+        }
+    }
+    for b in &mut projekt.busse {
+        if let Some(p) = b.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
+            return Some((b.name.clone(), p));
+        }
+    }
+    if let Some(p) = projekt.master.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
+        return Some(("Master".to_string(), p));
     }
     None
 }

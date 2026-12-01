@@ -27,7 +27,7 @@
 //! * Drum-Kit: [`DrumKit::klang_setzen`] legt einen Klang an oder ersetzt den auf demselben
 //!   Ton; [`Spur::drumkit_mut`] liefert das Kit einer Spur und legt es bei Bedarf an. Das
 //!   Sample muss im Projekt liegen (`Sitzung::sample_importieren`).
-use crate::{Abschnitte, Clip, ClipInhalt, Farbe, Note, Projekt, SampleVerweis, Schleife, Spur, SpurArt, neue_id};
+use crate::{Abschnitte, Clip, ClipInhalt, Farbe, Kanal, Note, Projekt, SampleVerweis, Schleife, Spur, SpurArt, neue_id};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -532,6 +532,10 @@ impl KlangHuellkurve {
     }
 }
 
+fn kanal_ist_standard(k: &Kanal) -> bool {
+    *k == Kanal::default()
+}
+
 /// Ein Klang des eingebauten Drum-Kits: ein Sample aus dem Projekt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Klang {
@@ -557,6 +561,10 @@ pub struct Klang {
     /// Lautstärke-Hüllkurve (OSY-69)
     #[serde(default, skip_serializing_if = "KlangHuellkurve::ist_standard")]
     pub huellkurve: KlangHuellkurve,
+    /// Eigener Mixer-Kanal dieses Klangs (OSY-91: eigene Inserts, Sends, Fader, Pan, M/S;
+    /// summiert in den Kanal der Drum-Kit-Spur, wie Logics Drum Machine Designer).
+    #[serde(default, skip_serializing_if = "kanal_ist_standard")]
+    pub kanal: Kanal,
 }
 
 /// Das eingebaute Drum-Kit einer MIDI-Spur (`Spur::drumkit`): natives Instrument der Engine.
@@ -570,6 +578,9 @@ pub struct DrumKit {
     /// im Spurkopf („Drum-Kit · Hart“). Die Samples selbst liegen wie alle im Projekt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub werk: Option<crate::drummer::KitArt>,
+    /// Sind die Zeilen-Kanäle im Mixer aufgeklappt (OSY-91)?
+    #[serde(default, skip_serializing_if = "nein")]
+    pub aufgeklappt: bool,
 }
 
 /// Vorschlag für einen neuen Klang aus seinem Namen: Ton (General-MIDI-Lage, damit ein Muster
@@ -636,13 +647,14 @@ impl DrumKit {
             choke,
             farbe,
             huellkurve: KlangHuellkurve::default(),
+            kanal: Kanal::default(),
         });
         Some(ton)
     }
 
     /// **Kit von außen befüllen** (Drummer, OSY-27): Klang anlegen oder den auf demselben Ton
-    /// ersetzen. Die ID eines ersetzten Klangs bleibt, damit der Versionsvergleich ihn
-    /// wiedererkennt. Werte werden begrenzt.
+    /// ersetzen. Die ID und ein bestehender Zeilen-Kanal bleiben erhalten, damit Inserts/Sends
+    /// beim Sample-Tausch nicht verloren gehen. Werte werden begrenzt.
     pub fn klang_setzen(&mut self, mut k: Klang) {
         k.ton = k.ton.min(127);
         k.lautstaerke_db = if k.lautstaerke_db.is_finite() { k.lautstaerke_db.clamp(PEGEL_MIN_DB, PEGEL_MAX_DB) } else { 0.0 };
@@ -653,6 +665,9 @@ impl DrumKit {
         match self.klang_mut(k.ton) {
             Some(alt) => {
                 k.id = alt.id.clone();
+                if kanal_ist_standard(&k.kanal) {
+                    k.kanal = alt.kanal.clone();
+                }
                 *alt = k;
             }
             None => {
@@ -680,6 +695,7 @@ impl Klang {
             choke,
             farbe,
             huellkurve: KlangHuellkurve::default(),
+            kanal: Kanal::default(),
         }
     }
 }

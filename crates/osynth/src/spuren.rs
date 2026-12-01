@@ -113,14 +113,32 @@ impl DuplizierenWartet {
 pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option<Spur> {
     let i = p.spuren.iter().position(|s| s.id == id)?;
     let s = p.spuren.remove(i);
-    let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
-    for k in kanaele {
+    let mut weg: Vec<&str> = vec![id];
+    if let Some(kit) = &s.drumkit {
+        weg.extend(kit.klaenge.iter().map(|k| k.id.as_str()));
+    }
+    let reinigen = |k: &mut osynth_modell::Kanal| {
         for g in k.geraete.iter_mut() {
-            g.sidechain.retain(|q| q.kanal != id);
+            g.sidechain.retain(|q| !weg.contains(&q.kanal.as_str()));
+        }
+    };
+    for sp in &mut p.spuren {
+        reinigen(&mut sp.kanal);
+        if let Some(kit) = &mut sp.drumkit {
+            for kl in &mut kit.klaenge {
+                reinigen(&mut kl.kanal);
+            }
         }
     }
+    for b in &mut p.busse {
+        reinigen(&mut b.kanal);
+    }
+    reinigen(&mut p.master);
     if auswahl.spur.as_deref() == Some(id) {
         auswahl.spur = p.spuren.get(i.min(p.spuren.len().saturating_sub(1))).map(|s| s.id.clone());
+    }
+    if auswahl.kit_zeile.as_ref().is_some_and(|(sp, _)| sp == id) {
+        auswahl.kit_zeile = None;
     }
     auswahl.clips.retain(|c| !s.clips.iter().any(|x| &x.id == c));
     Some(s)
@@ -387,7 +405,7 @@ mod tests {
         let bus = p.bus_hinzufuegen("Bus 1");
         bus.kanal.plugin_hinzufuegen(PluginFormat::Vst3, "/c", "comp", "Pro-C 3").sidechain.push(SidechainQuelle { kanal: kick.clone(), abgriff: Abgriff::VorFader });
         let vorher = p.clone();
-        let mut a = Auswahl { spur: Some(kick.clone()), clips: vec![clip.clone(), andere.clone()], bus: None };
+        let mut a = Auswahl { spur: Some(kick.clone()), clips: vec![clip.clone(), andere.clone()], ..Default::default() };
 
         let weg = spur_loeschen(&mut p, &mut a, &kick).unwrap();
         assert_eq!(weg, vorher.spuren[0]);

@@ -41,6 +41,8 @@ type SendSchl = (String, String, bool);
 struct Struktur {
     /// letzter Wert: Die Spur spielt über das eingebaute Drum-Kit (OSY-26)
     spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang, bool)>,
+    /// OSY-91: Zeilen-Kanäle aktiver Drum-Kits (Spur-ID, Klang-ID, Geräte, Sends)
+    kit_zeilen: Vec<(String, String, Vec<GeraetSchluessel>, Vec<SendSchl>)>,
     busse: Vec<(String, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
     master: Vec<GeraetSchluessel>,
 }
@@ -56,14 +58,39 @@ fn sends_schl(k: &osynth_modell::Kanal) -> Vec<SendSchl> {
     k.sends.iter().map(|s| (s.id.clone(), s.ziel.clone(), s.vor_fader)).collect()
 }
 
+/// Haben zwei Drum-Kits dieselben klangerzeugenden Parameter (ohne Zeilen-Mixerkanal und
+/// UI-Aufklappzustand)? So schickt ein Faderzug auf einer Drum-Kit-Zeile keine unnötige `KitDef`.
+fn kit_klang_gleich(a: &osynth_modell::DrumKit, b: &osynth_modell::DrumKit) -> bool {
+    a.klaenge.len() == b.klaenge.len()
+        && a.klaenge.iter().zip(&b.klaenge).all(|(x, y)| {
+            x.id == y.id
+                && x.ton == y.ton
+                && x.sample == y.sample
+                && x.lautstaerke_db == y.lautstaerke_db
+                && x.pan == y.pan
+                && x.halbtoene == y.halbtoene
+                && x.choke == y.choke
+                && x.huellkurve == y.huellkurve
+        })
+}
+
 impl Struktur {
     fn aus(p: &Projekt, sr: u32) -> Struktur {
+        let mut kit_zeilen = Vec::new();
+        for s in &p.spuren {
+            if let Some(kit) = s.drumkit_aktiv() {
+                for kl in crate::drumkit::aktive_klaenge(kit) {
+                    kit_zeilen.push((s.id.clone(), kl.id.clone(), geraete_schl(&kl.kanal, sr), sends_schl(&kl.kanal)));
+                }
+            }
+        }
         Struktur {
             spuren: p
                 .spuren
                 .iter()
                 .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal, sr), sends_schl(&s.kanal), s.kanal.ausgang.clone(), s.drumkit_aktiv().is_some()))
                 .collect(),
+            kit_zeilen,
             busse: p
                 .busse
                 .iter()
@@ -541,7 +568,7 @@ impl Steuerung {
                     self.clips_senden(s, &p.muster);
                 }
                 if let Some(k) = s.drumkit_aktiv()
-                    && self.spur_kits.get(&s.id) != Some(k)
+                    && !self.spur_kits.get(&s.id).is_some_and(|alt| kit_klang_gleich(alt, k))
                 {
                     self.kit_senden(s);
                 }
@@ -720,13 +747,7 @@ impl Steuerung {
         self.eigene.abgleichen(p);
         let auto = &self.auto;
         let stumm = Stummschaltung::neu_mit(p, &|id, k| auto.stumm_fest(id, k));
-        let kanaele = p
-            .spuren
-            .iter()
-            .map(|s| (s.id.as_str(), &s.kanal))
-            .chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
-            .chain(std::iter::once((MASTER_ID, &p.master)));
-        for (id, k) in kanaele {
+        for (id, k) in p.kanaele_mit_id() {
             let st = self.kanal_steuer.entry(id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu()));
             let db = if k.lautstaerke_db.is_finite() { k.lautstaerke_db.min(24.0) } else { -200.0 };
             st.faktor.setzen(osynth_modell::db_zu_faktor(db) as f32);
@@ -944,11 +965,7 @@ impl Steuerung {
                     .letztes
                     .as_ref()
                     .and_then(|p| {
-                        p.spuren
-                            .iter()
-                            .map(|s| (s.name.as_str(), &s.kanal))
-                            .chain(p.busse.iter().map(|b| (b.name.as_str(), &b.kanal)))
-                            .chain(std::iter::once(("Master", &p.master)))
+                        p.kanaele()
                             .find_map(|(n, k)| k.geraete.iter().find(|g| g.id == plugin_id).map(|g| (g.name.clone(), n.to_string())))
                     })
                     .map(|(g, s)| osynth_plugin_host::host::fenstertitel(&g, &s))

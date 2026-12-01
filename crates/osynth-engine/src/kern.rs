@@ -371,13 +371,34 @@ impl Kern {
         self.mithoeren(&mut g, n, eingang);
         self.midi_eingang(&mut g, n, midi);
         let kit_stopp = std::mem::take(&mut self.kit_stopp);
-        for k in g.kanaele[..g.n_spuren].iter_mut() {
-            k.midi.sortieren();
-            // OSY-26: das eingebaute Drum-Kit spielt die Noten der Spur, vor der Geräte-Kette
-            if let Some(kit) = k.kit.as_deref_mut() {
-                let [l, r] = &mut k.buf;
+        for si in 0..g.n_spuren {
+            g.kanaele[si].midi.sortieren();
+            // OSY-26 / OSY-91: das eingebaute Drum-Kit spielt die Noten der Spur.
+            // Mit Zeilen-Kanälen schreibt jeder Klang in seinen eigenen Kanalzug (ab `g.master + 1`),
+            // der danach im Rechenplan in die Drum-Kit-Summenspur gemischt wird.
+            if let Some(mut kit) = g.kanaele[si].kit.take() {
                 let aus = &mut self.aus;
-                kit.rendern(&k.midi.ev, &mut l[..n], &mut r[..n], kit_stopp, &mut |d| melden(aus, VonKern::Muell(Muell::Kit(d))));
+                if g.kanaele[si].kit_zeilen.is_empty() {
+                    let k = &mut g.kanaele[si];
+                    let [l, r] = &mut k.buf;
+                    kit.rendern(&k.midi.ev, &mut l[..n], &mut r[..n], kit_stopp, &mut |d| melden(aus, VonKern::Muell(Muell::Kit(d))));
+                } else {
+                    let basis = g.master + 1;
+                    let (haupt, neben) = g.kanaele.split_at_mut(basis);
+                    let spur = &mut haupt[si];
+                    let [fl, fr] = &mut spur.buf;
+                    kit.rendern_getrennt(
+                        &spur.midi.ev,
+                        &spur.kit_zeilen,
+                        basis,
+                        neben,
+                        &mut fl[..n],
+                        &mut fr[..n],
+                        kit_stopp,
+                        &mut |d| melden(aus, VonKern::Muell(Muell::Kit(d))),
+                    );
+                }
+                g.kanaele[si].kit = Some(kit);
             }
         }
         // Plugins späterer Ebenen, die von keinem anderen Kanal abhängen, schon jetzt anstoßen
@@ -1043,6 +1064,9 @@ impl Kern {
                     continue;
                 }
                 let k = &g.kanaele[i];
+                if k.hat_eingaenge {
+                    continue;
+                }
                 let Some(d) = k.geraete.first() else { continue };
                 if !matches!(d.art, GeraetArt::Extern(_)) || d.sc.is_some() {
                     continue;
@@ -1255,8 +1279,8 @@ fn abgriff_fuellen(g: &mut Graph, i: usize, n: usize, a: Option<usize>) {
 pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Option<f64>) {
     let ohne_rampe = g.ohne_rampe;
     let Graph { kanaele, tmp, abgriffe, .. } = g;
-    let (links, rechts) = kanaele.split_at_mut(i + 1);
-    let k = &mut links[i];
+    let (vor, ab_i) = kanaele.split_at_mut(i);
+    let (k, nach) = ab_i.split_first_mut().expect("gültiger Kanalindex");
     if k.defekt {
         k.buf[0][a..b].fill(0.0);
         k.buf[1][a..b].fill(0.0);
@@ -1296,7 +1320,7 @@ pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Optio
         if ohne_rampe {
             s.glatt = ziel;
         }
-        let z = &mut rechts[s.ziel - i - 1];
+        let z = if s.ziel < i { &mut vor[s.ziel] } else { &mut nach[s.ziel - i - 1] };
         if let Some(v) = s.verz.as_mut() {
             // Latenzausgleich: Send-Anteil verzögert in den Bus
             let [tl, tr] = tmp;
@@ -1336,8 +1360,8 @@ pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Optio
         let [l, r] = &mut k.buf;
         v.durch(&mut l[a..b], &mut r[a..b]);
     }
-    if let Some(z) = k.ziel {
-        let z = &mut rechts[z - i - 1];
+    if let Some(zi) = k.ziel {
+        let z = if zi < i { &mut vor[zi] } else { &mut nach[zi - i - 1] };
         for c in 0..2 {
             for (a, b) in z.buf[c][a..b].iter_mut().zip(&k.buf[c][a..b]) {
                 *a += *b;

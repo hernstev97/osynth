@@ -30,7 +30,7 @@
 //! Ziel mit `Befehl::AutomationHalten`. Gehaltene Kurven fehlen in der Liste, dann gilt der
 //! Wert des Reglers aus dem Modell bzw. das, was der Nutzer am Plugin dreht.
 use crate::gemeinsam::{MAX_BLOCK, ZuKern, schieben};
-use crate::graph::{Graph, Layout, MASTER_ID};
+use crate::graph::{Graph, Layout};
 use crate::zeit::Zeitachse;
 use osynth_ipc::Ev;
 use osynth_modell::automation::{sprung_in, wert_bei};
@@ -297,11 +297,7 @@ pub(crate) struct AutoSteuerung {
 }
 
 fn kanaele(p: &Projekt) -> impl Iterator<Item = (&str, &Kanal)> {
-    p.spuren
-        .iter()
-        .map(|s| (s.id.as_str(), &s.kanal))
-        .chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
-        .chain(std::iter::once((MASTER_ID, &p.master)))
+    p.kanaele_mit_id()
 }
 
 impl AutoSteuerung {

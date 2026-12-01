@@ -33,6 +33,8 @@ use std::sync::Arc;
 pub(crate) enum KanalArt {
     Audio,
     Midi,
+    /// Eigener Zeilen-Kanal eines eingebauten Drum-Kits (OSY-91)
+    KitZeile,
     Bus,
     Master,
 }
@@ -201,6 +203,13 @@ pub(crate) struct RtKanal {
     pub abgriff_nach_fader: Option<usize>,
     /// Eingebautes Drum-Kit der Spur (OSY-26): spielt die Noten der Spur vor der Geräte-Kette
     pub kit: Option<Box<crate::drumkit::RtKit>>,
+    /// Indizes der Zeilen-Kanäle (`KanalArt::KitZeile`) in `Graph::kanaele` in Reihenfolge von
+    /// `KitDef::klaenge` (OSY-91). Leer, wenn das Kit keine Zeilen-Kanäle hat.
+    pub kit_zeilen: Vec<usize>,
+    /// Fließen andere Kanäle (z. B. Drum-Kit-Zeilen oder Summen-Stapel-Kinder) vor der
+    /// Geräte-Kette in diesen Kanal? Dann darf `vorab_anstossen` sein erstes Plugin nicht vor
+    /// Ebene 0 starten (OSY-90 / OSY-91).
+    pub hat_eingaenge: bool,
     /// Automation des Kanals (OSY-21, `automation.rs`); `None` = keine wirksame Kurve
     pub auto: Option<Box<crate::automation::AutoKanal>>,
     /// Alter des Signals am Fader in Samples (Latenz der Kette und der Zuflüsse)
@@ -494,15 +503,9 @@ pub struct SidechainWahl {
 pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
     let Some((ziel, _)) = p.plugins().find(|(_, g)| g.id == plugin_id) else { return Vec::new() };
     let ziel = ziel.to_string();
-    // Kanten zwischen Kanälen (IDs): Ausgang, Sends, Sidechains
+    // Kanten zwischen Kanälen (IDs): Ausgang, Drum-Kit-Zeilen → Spur, Sends, Sidechains
     let mut kanten: HashMap<&str, Vec<&str>> = HashMap::new();
-    let kanaele = p
-        .spuren
-        .iter()
-        .map(|s| (s.id.as_str(), &s.kanal))
-        .chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
-        .chain(std::iter::once((MASTER_ID, &p.master)));
-    for (id, k) in kanaele {
+    for (id, k) in p.kanaele_mit_id() {
         let v = kanten.entry(id).or_default();
         if let Ausgang::Bus(z) = &k.ausgang
             && id != MASTER_ID
@@ -513,6 +516,13 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
         for g in &k.geraete {
             for q in &g.sidechain {
                 kanten.entry(q.kanal.as_str()).or_default().push(id);
+            }
+        }
+    }
+    for s in &p.spuren {
+        if let Some(kit) = s.drumkit_aktiv() {
+            for kl in crate::drumkit::aktive_klaenge(kit) {
+                kanten.entry(kl.id.as_str()).or_default().push(s.id.as_str());
             }
         }
     }
@@ -531,20 +541,40 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
         }
         false
     };
-    let zielname = p.spur(&ziel).map(|s| s.name.clone()).or_else(|| p.bus(&ziel).map(|b| b.name.clone())).unwrap_or_else(|| "Master".into());
-    p.spuren
-        .iter()
-        .map(|s| (s.id.as_str(), s.name.as_str(), false))
-        .chain(p.busse.iter().map(|b| (b.id.as_str(), b.name.as_str(), true)))
+    let zielname = p
+        .spur(&ziel)
+        .map(|s| s.name.clone())
+        .or_else(|| p.bus(&ziel).map(|b| b.name.clone()))
+        .or_else(|| {
+            p.spuren
+                .iter()
+                .filter_map(|s| s.drumkit_aktiv().map(|kit| (s, kit)))
+                .find_map(|(s, kit)| kit.klaenge.iter().find(|kl| kl.id == ziel).map(|kl| format!("{} · {}", s.name, kl.name)))
+        })
+        .unwrap_or_else(|| "Master".into());
+    let mut eintraege: Vec<(String, String, bool)> = Vec::new();
+    for s in &p.spuren {
+        eintraege.push((s.id.clone(), s.name.clone(), false));
+        if let Some(kit) = s.drumkit_aktiv() {
+            for kl in crate::drumkit::aktive_klaenge(kit) {
+                eintraege.push((kl.id.clone(), format!("{} · {}", s.name, kl.name), false));
+            }
+        }
+    }
+    for b in &p.busse {
+        eintraege.push((b.id.clone(), b.name.clone(), true));
+    }
+    eintraege
+        .into_iter()
         .map(|(id, name, bus)| {
             let gesperrt = if id == ziel {
                 Some("Das Plugin liegt auf diesem Kanal".to_string())
-            } else if erreicht(&ziel, id) {
+            } else if erreicht(&ziel, &id) {
                 Some(format!("Würde eine Schleife bilden: „{zielname}“ fließt in „{name}“"))
             } else {
                 None
             };
-            SidechainWahl { kanal: id.to_string(), name: name.to_string(), bus, gesperrt }
+            SidechainWahl { kanal: id, name, bus, gesperrt }
         })
         .collect()
 }
@@ -580,69 +610,108 @@ impl Stummschaltung {
     /// Wie [`Stummschaltung::neu`], die Stumm-Taste je Kanal kommt aus `stumm` (Kanal-ID, Kanal).
     /// Die Automation (OSY-21) nimmt damit Kanäle heraus, deren Stumm eine Kurve bestimmt.
     pub fn neu_mit(p: &Projekt, stumm: &dyn Fn(&str, &Kanal) -> bool) -> Stummschaltung {
-        let alle: Vec<(&str, &Kanal, bool)> = p
-            .spuren
-            .iter()
-            .map(|s| (s.id.as_str(), &s.kanal, false))
-            .chain(p.busse.iter().map(|b| (b.id.as_str(), &b.kanal, true)))
-            .collect();
-        let solo: HashSet<&str> = alle.iter().filter(|(_, k, _)| k.solo).map(|(id, _, _)| *id).collect();
+        // (id, kanal, ziel_override, eltern_stumm_kanal, ist_summe)
+        struct K<'a> {
+            id: &'a str,
+            kanal: &'a Kanal,
+            ziel_override: Option<&'a str>,
+            eltern: Option<(&'a str, &'a Kanal)>,
+            ist_summe: bool,
+        }
+        impl<'a> K<'a> {
+            fn ziel(&self) -> Option<&'a str> {
+                self.ziel_override.or_else(|| match &self.kanal.ausgang {
+                    Ausgang::Bus(z) => Some(z.as_str()),
+                    Ausgang::Master => None,
+                })
+            }
+            fn stumm(&self, f: &dyn Fn(&str, &Kanal) -> bool) -> bool {
+                f(self.id, self.kanal) || self.eltern.is_some_and(|(pid, pk)| f(pid, pk))
+            }
+        }
+        let mut alle: Vec<K> = Vec::new();
+        for s in &p.spuren {
+            let kit = s.drumkit_aktiv();
+            let hat_zeilen = kit.is_some_and(|k| !crate::drumkit::aktive_klaenge(k).is_empty());
+            alle.push(K { id: s.id.as_str(), kanal: &s.kanal, ziel_override: None, eltern: None, ist_summe: hat_zeilen });
+            if let Some(kit) = kit {
+                for kl in crate::drumkit::aktive_klaenge(kit) {
+                    alle.push(K {
+                        id: kl.id.as_str(),
+                        kanal: &kl.kanal,
+                        ziel_override: Some(s.id.as_str()),
+                        eltern: Some((s.id.as_str(), &s.kanal)),
+                        ist_summe: false,
+                    });
+                }
+            }
+        }
+        for b in &p.busse {
+            alle.push(K { id: b.id.as_str(), kanal: &b.kanal, ziel_override: None, eltern: None, ist_summe: true });
+        }
+        let solo: HashSet<&str> = alle.iter().filter(|k| k.kanal.solo).map(|k| k.id).collect();
         let mut haupt = HashMap::new();
         let mut sends = HashMap::new();
         if solo.is_empty() {
-            for (id, k, _) in &alle {
-                haupt.insert(id.to_string(), stumm(id, k));
-                for s in &k.sends {
-                    sends.insert(send_schluessel(id, &s.id), stumm(id, k) || s.aus);
+            for k in &alle {
+                let st = k.stumm(stumm);
+                haupt.insert(k.id.to_string(), st);
+                for s in &k.kanal.sends {
+                    sends.insert(send_schluessel(k.id, &s.id), st || s.aus);
                 }
             }
         } else {
-            let bus_ids: HashSet<&str> = p.busse.iter().map(|b| b.id.as_str()).collect();
-            // aufwärts: was über den Ausgang in einen Solo-Bus läuft
-            let mut solo_busse: HashSet<&str> = solo.iter().copied().filter(|id| bus_ids.contains(id)).collect();
+            let summen_ids: HashSet<&str> = alle.iter().filter(|k| k.ist_summe).map(|k| k.id).collect();
+            // aufwärts: was über den Ausgang in einen Solo-Summenkanal (Bus, Drum-Kit) läuft
+            let mut solo_summen: HashSet<&str> = solo.iter().copied().filter(|id| summen_ids.contains(id)).collect();
             let mut hoerbar: HashSet<&str> = solo.clone();
             loop {
                 let mut neu = false;
-                for (id, k, _) in &alle {
-                    if let Ausgang::Bus(z) = &k.ausgang
-                        && solo_busse.contains(z.as_str()) && hoerbar.insert(id) {
-                            if bus_ids.contains(id) {
-                                solo_busse.insert(id);
-                            }
-                            neu = true;
+                for k in &alle {
+                    if let Some(z) = k.ziel()
+                        && solo_summen.contains(z)
+                        && hoerbar.insert(k.id)
+                    {
+                        if summen_ids.contains(k.id) {
+                            solo_summen.insert(k.id);
                         }
-                }
-                if !neu {
-                    break;
-                }
-            }
-            // abwärts: Busse hinter hörbaren Kanälen
-            loop {
-                let mut neu = false;
-                for (id, k, _) in &alle {
-                    let selbst = hoerbar.contains(id);
-                    if selbst
-                        && let Ausgang::Bus(z) = &k.ausgang
-                            && let Some(z) = bus_ids.get(z.as_str()) {
-                                neu |= hoerbar.insert(z);
-                            }
-                    for s in &k.sends {
-                        if (selbst || solo_busse.contains(s.ziel.as_str()))
-                            && let Some(z) = bus_ids.get(s.ziel.as_str()) {
-                                neu |= hoerbar.insert(z);
-                            }
+                        neu = true;
                     }
                 }
                 if !neu {
                     break;
                 }
             }
-            for (id, k, _) in &alle {
-                let selbst = hoerbar.contains(id);
-                haupt.insert(id.to_string(), stumm(id, k) || !selbst);
-                for s in &k.sends {
-                    let aktiv = selbst || solo_busse.contains(s.ziel.as_str());
-                    sends.insert(send_schluessel(id, &s.id), stumm(id, k) || s.aus || !aktiv);
+            // abwärts: Summenkanäle/Busse hinter hörbaren Kanälen
+            loop {
+                let mut neu = false;
+                for k in &alle {
+                    let selbst = hoerbar.contains(k.id);
+                    if selbst
+                        && let Some(z) = k.ziel()
+                        && let Some(&z) = summen_ids.get(z)
+                    {
+                        neu |= hoerbar.insert(z);
+                    }
+                    for s in &k.kanal.sends {
+                        if (selbst || solo_summen.contains(s.ziel.as_str()))
+                            && let Some(&z) = summen_ids.get(s.ziel.as_str())
+                        {
+                            neu |= hoerbar.insert(z);
+                        }
+                    }
+                }
+                if !neu {
+                    break;
+                }
+            }
+            for k in &alle {
+                let selbst = hoerbar.contains(k.id);
+                let st = k.stumm(stumm);
+                haupt.insert(k.id.to_string(), st || !selbst);
+                for s in &k.kanal.sends {
+                    let aktiv = selbst || solo_summen.contains(s.ziel.as_str());
+                    sends.insert(send_schluessel(k.id, &s.id), st || s.aus || !aktiv);
                 }
             }
         }
@@ -705,17 +774,36 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         art: KanalArt,
         bus: Option<usize>,
         spur: Option<&'b osynth_modell::Spur>,
+        eltern_spur: Option<usize>,
     }
     let mut eintraege: Vec<Eintrag> = Vec::with_capacity(master + 1);
     for s in &p.spuren {
         let art = if s.art == SpurArt::Midi { KanalArt::Midi } else { KanalArt::Audio };
-        eintraege.push(Eintrag { id: &s.id, name: &s.name, kanal: &s.kanal, art, bus: None, spur: Some(s) });
+        eintraege.push(Eintrag { id: &s.id, name: &s.name, kanal: &s.kanal, art, bus: None, spur: Some(s), eltern_spur: None });
     }
     for &b in &routing.reihenfolge {
         let bus = &p.busse[b];
-        eintraege.push(Eintrag { id: &bus.id, name: &bus.name, kanal: &bus.kanal, art: KanalArt::Bus, bus: Some(b), spur: None });
+        eintraege.push(Eintrag { id: &bus.id, name: &bus.name, kanal: &bus.kanal, art: KanalArt::Bus, bus: Some(b), spur: None, eltern_spur: None });
     }
-    eintraege.push(Eintrag { id: MASTER_ID, name: "Master", kanal: &p.master, art: KanalArt::Master, bus: None, spur: None });
+    eintraege.push(Eintrag { id: MASTER_ID, name: "Master", kanal: &p.master, art: KanalArt::Master, bus: None, spur: None, eltern_spur: None });
+    // OSY-91: Zeilen-Kanäle aktiver Drum-Kits hinter dem Master anhängen. Indizes `0..ns`
+    // bleiben unverändert die Spuren, der topologische Rechenplan ordnet die Zeilen automatisch
+    // in Ebene 0 vor ihrer Drum-Kit-Summenspur ein.
+    for (si, s) in p.spuren.iter().enumerate() {
+        if let Some(kit) = s.drumkit_aktiv() {
+            for kl in crate::drumkit::aktive_klaenge(kit) {
+                eintraege.push(Eintrag {
+                    id: &kl.id,
+                    name: &kl.name,
+                    kanal: &kl.kanal,
+                    art: KanalArt::KitZeile,
+                    bus: None,
+                    spur: None,
+                    eltern_spur: Some(si),
+                });
+            }
+        }
+    }
 
     let mut kanaele = Vec::with_capacity(eintraege.len());
     for (i, e) in eintraege.iter().enumerate() {
@@ -765,6 +853,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         // Ausgang und Sends
         let ziel = match e.art {
             KanalArt::Master => None,
+            KanalArt::KitZeile => e.eltern_spur,
             _ => {
                 let z = ziel_von(&e.kanal.ausgang);
                 let ok = e.bus.map(|b| routing.ausgang_ok(b)).unwrap_or(true);
@@ -776,7 +865,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         if e.art != KanalArt::Master {
             for (si, s) in e.kanal.sends.iter().enumerate() {
                 let Some(&z) = bus_pos.get(s.ziel.as_str()) else { continue };
-                if e.bus.map(|b| !routing.send_ok(b, si)).unwrap_or(false) || z <= i {
+                if e.bus.map(|b| !routing.send_ok(b, si)).unwrap_or(false) || (e.art != KanalArt::KitZeile && z <= i) {
                     continue;
                 }
                 let st = u
@@ -810,9 +899,15 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             abgriff_vor_fader: None,
             abgriff_nach_fader: None,
             kit,
+            kit_zeilen: Vec::new(),
+            hat_eingaenge: false,
             auto: None,
             auto_verz: 0,
         });
+        if let Some(eltern) = e.eltern_spur {
+            kanaele[eltern].kit_zeilen.push(i);
+            kanaele[eltern].hat_eingaenge = true;
+        }
         layout.kanal_ids.push(e.id.to_string());
         layout.kanal_namen.push(e.name.to_string());
         layout.geraete.push(namen);

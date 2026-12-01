@@ -37,6 +37,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum KanalId {
     Spur(String),
+    /// Eigener Zeilen-Kanal eines Drum-Kits (OSY-91)
+    KitZeile { spur: String, klang: String },
     Bus(String),
     Master,
 }
@@ -46,12 +48,16 @@ impl KanalId {
     pub fn pegel_id(&self) -> &str {
         match self {
             KanalId::Spur(id) | KanalId::Bus(id) => id,
+            KanalId::KitZeile { klang, .. } => klang,
             KanalId::Master => "master",
         }
     }
 
-    /// Aus der gemeinsamen Auswahl: Spur, sonst Bus (`"master"` = Master).
+    /// Aus der gemeinsamen Auswahl: Drum-Kit-Zeile, sonst Spur, sonst Bus (`"master"` = Master).
     pub fn aus_auswahl(a: &Auswahl) -> Option<KanalId> {
+        if let Some((spur, klang)) = &a.kit_zeile {
+            return Some(KanalId::KitZeile { spur: spur.clone(), klang: klang.clone() });
+        }
         if let Some(s) = &a.spur {
             return Some(KanalId::Spur(s.clone()));
         }
@@ -62,29 +68,40 @@ impl KanalId {
         }
     }
 
-    /// In die gemeinsame Auswahl schreiben (Spur und Bus schließen sich aus).
+    /// In die gemeinsame Auswahl schreiben (Spur und Bus schließen sich aus; eine Drum-Kit-Zeile
+    /// behält ihre Eltern-Spur ausgewählt, damit das Arrangement auf der Spur bleibt und Live-MIDI
+    /// weiter das Drum-Kit spielt).
     pub fn auswaehlen(&self, a: &mut Auswahl) {
         match self {
             KanalId::Spur(id) => {
                 a.spur = Some(id.clone());
                 a.bus = None;
+                a.kit_zeile = None;
+            }
+            KanalId::KitZeile { spur, klang } => {
+                a.spur = Some(spur.clone());
+                a.bus = None;
+                a.kit_zeile = Some((spur.clone(), klang.clone()));
             }
             KanalId::Bus(id) => {
                 a.spur = None;
                 a.bus = Some(id.clone());
+                a.kit_zeile = None;
             }
             KanalId::Master => {
                 a.spur = None;
                 a.bus = Some("master".into());
+                a.kit_zeile = None;
             }
         }
     }
 
     pub fn ist_ausgewaehlt(&self, a: &Auswahl) -> bool {
         match self {
-            KanalId::Spur(id) => a.spur.as_deref() == Some(id.as_str()),
-            KanalId::Bus(id) => a.spur.is_none() && a.bus.as_deref() == Some(id.as_str()),
-            KanalId::Master => a.spur.is_none() && a.bus.as_deref() == Some("master"),
+            KanalId::Spur(id) => a.kit_zeile.is_none() && a.spur.as_deref() == Some(id.as_str()),
+            KanalId::KitZeile { spur, klang } => a.kit_zeile.as_ref().is_some_and(|(s, k)| s == spur && k == klang),
+            KanalId::Bus(id) => a.spur.is_none() && a.kit_zeile.is_none() && a.bus.as_deref() == Some(id.as_str()),
+            KanalId::Master => a.spur.is_none() && a.kit_zeile.is_none() && a.bus.as_deref() == Some("master"),
         }
     }
 }
@@ -92,6 +109,7 @@ impl KanalId {
 pub fn kanal<'a>(p: &'a Projekt, k: &KanalId) -> Option<&'a Kanal> {
     match k {
         KanalId::Spur(id) => p.spur(id).map(|s| &s.kanal),
+        KanalId::KitZeile { spur, klang } => p.kit_klang(spur, klang).map(|k| &k.kanal),
         KanalId::Bus(id) => p.bus(id).map(|b| &b.kanal),
         KanalId::Master => Some(&p.master),
     }
@@ -100,6 +118,7 @@ pub fn kanal<'a>(p: &'a Projekt, k: &KanalId) -> Option<&'a Kanal> {
 pub fn kanal_mut<'a>(p: &'a mut Projekt, k: &KanalId) -> Option<&'a mut Kanal> {
     match k {
         KanalId::Spur(id) => p.spur_mut(id).map(|s| &mut s.kanal),
+        KanalId::KitZeile { spur, klang } => p.kit_klang_mut(spur, klang).map(|k| &mut k.kanal),
         KanalId::Bus(id) => p.busse.iter_mut().find(|b| &b.id == id).map(|b| &mut b.kanal),
         KanalId::Master => Some(&mut p.master),
     }
@@ -143,7 +162,7 @@ pub fn erreicht(kanten: &HashMap<String, Vec<String>>, von: &str, nach: &str) ->
 /// Darf Kanal `k` auf Bus `ziel` geleitet werden (Ausgang oder Send), ohne Schleife?
 pub fn ziel_erlaubt(kanten: &HashMap<String, Vec<String>>, k: &KanalId, ziel: &str) -> bool {
     match k {
-        KanalId::Spur(_) => true,
+        KanalId::Spur(_) | KanalId::KitZeile { .. } => true,
         KanalId::Master => false,
         KanalId::Bus(id) => id != ziel && !erreicht(kanten, ziel, id),
     }
@@ -191,6 +210,11 @@ pub fn return_setzen(p: &mut Projekt, bus_id: &str, an: bool) {
     if !an {
         for s in p.spuren.iter_mut() {
             s.kanal.sends.retain(|x| x.ziel != bus_id);
+            if let Some(kit) = &mut s.drumkit {
+                for kl in &mut kit.klaenge {
+                    kl.kanal.sends.retain(|x| x.ziel != bus_id);
+                }
+            }
         }
         for b in p.busse.iter_mut() {
             b.kanal.sends.retain(|x| x.ziel != bus_id);
@@ -362,8 +386,27 @@ struct Umfeld<'a> {
 #[derive(Clone, Copy, PartialEq)]
 enum ZugArt {
     Spur,
+    /// Eigener Zeilen-Kanal eines Drum-Kits (OSY-91)
+    KitZeile,
     Bus,
     Master,
+}
+
+/// Zusatzinfos für zusammengehörige Kanalzüge (OSY-91 Drum-Kit-Summenkanal + Zeilen).
+enum ZugZusatz<'a> {
+    Keine,
+    KitSumme { aufgeklappt: &'a mut bool, zeilen: usize },
+    KitZeile { eltern_name: &'a str, eltern_farbe: u8, erste_zeile: bool },
+}
+
+/// Kleines Vektor-Aufklappdreieck (Inter enthält keine Dreiecks-Glyphen).
+fn klapp_dreieck(p: &egui::Painter, mitte: egui::Pos2, offen: bool, farbe: egui::Color32) {
+    let pts = if offen {
+        vec![pos2(mitte.x - 4.0, mitte.y - 2.5), pos2(mitte.x + 4.0, mitte.y - 2.5), pos2(mitte.x, mitte.y + 3.5)]
+    } else {
+        vec![pos2(mitte.x - 2.5, mitte.y - 4.0), pos2(mitte.x + 3.5, mitte.y), pos2(mitte.x - 2.5, mitte.y + 4.0)]
+    };
+    p.add(egui::Shape::convex_polygon(pts, farbe, egui::Stroke::NONE));
 }
 
 pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: &Engine, auswahl: &mut Auswahl) {
@@ -381,7 +424,14 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         bus_anlegen_als(projekt, art);
     }
 
-    let n = projekt.spuren.len() + projekt.busse.len();
+    let kit_zeilen_n: usize = projekt
+        .spuren
+        .iter()
+        .filter_map(|s| s.drumkit_aktiv())
+        .filter(|k| k.aufgeklappt)
+        .map(|k| k.klaenge.len())
+        .sum();
+    let n = projekt.spuren.len() + kit_zeilen_n + projekt.busse.len();
     let zuege_b = n as f32 * ZUG_B;
     // rechts mindestens zwei schmale Felder; reicht der Platz, so breit wie in F (OSY-50: siehe
     // `zuege_breite`)
@@ -419,15 +469,47 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
             let sicht = ui.clip_rect();
             let mut x = inhalt.left();
             for spur in projekt.spuren.iter_mut() {
+                let kit_aktiv = spur.art == osynth_modell::SpurArt::Midi && !spur.kanal.geraete.iter().any(|g| g.instrument);
+                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, .. } = spur;
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;
-                if !r.intersects(sicht) {
-                    continue;
+                let war_aufgeklappt = kit_aktiv && drumkit.as_ref().is_some_and(|k| k.aufgeklappt && !k.klaenge.is_empty());
+                if r.intersects(sicht) {
+                    let k = KanalId::Spur(id.clone());
+                    let sel = k.ist_ausgewaehlt(auswahl);
+                    let mithoeren = (*art == osynth_modell::SpurArt::Audio).then_some(mithoeren);
+                    let zusatz = match drumkit.as_mut() {
+                        Some(kit) if kit_aktiv && !kit.klaenge.is_empty() => ZugZusatz::KitSumme {
+                            zeilen: kit.klaenge.len(),
+                            aufgeklappt: &mut kit.aufgeklappt,
+                        },
+                        _ => ZugZusatz::Keine,
+                    };
+                    kanalzug(ui, r, ZugArt::Spur, k, kanal, name, farbe, mithoeren, zusatz, sel, &umfeld, &mut aktionen);
                 }
-                let k = KanalId::Spur(spur.id.clone());
-                let sel = k.ist_ausgewaehlt(auswahl);
-                let mithoeren = (spur.art == osynth_modell::SpurArt::Audio).then_some(&mut spur.mithoeren);
-                kanalzug(ui, r, ZugArt::Spur, k, &mut spur.kanal, &mut spur.name, &mut spur.farbe, mithoeren, sel, &umfeld, &mut aktionen);
+                if kit_aktiv
+                    && let Some(kit) = drumkit.as_mut()
+                {
+                    if war_aufgeklappt && !kit.aufgeklappt {
+                        // gerade zugeklappt: eine zuvor gewählte Zeile auf die Spur zurücksetzen
+                        if auswahl.kit_zeile.as_ref().is_some_and(|(sp, _)| sp == id) {
+                            aktionen.push(Aktion::Auswahl(KanalId::Spur(id.clone())));
+                        }
+                    } else if war_aufgeklappt {
+                        let eltern_farbe = *farbe;
+                        for (zi, kl) in kit.klaenge.iter_mut().enumerate() {
+                            let kr = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
+                            x += ZUG_B;
+                            if !kr.intersects(sicht) {
+                                continue;
+                            }
+                            let k = KanalId::KitZeile { spur: id.clone(), klang: kl.id.clone() };
+                            let sel = k.ist_ausgewaehlt(auswahl);
+                            let zusatz = ZugZusatz::KitZeile { eltern_name: name.as_str(), eltern_farbe, erste_zeile: zi == 0 };
+                            kanalzug(ui, kr, ZugArt::KitZeile, k, &mut kl.kanal, &mut kl.name, &mut kl.farbe, None, zusatz, sel, &umfeld, &mut aktionen);
+                        }
+                    }
+                }
             }
             neu_x = x.clamp(sicht.min.x, sicht.max.x.max(sicht.min.x));
             for bus in projekt.busse.iter_mut() {
@@ -438,7 +520,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 }
                 let k = KanalId::Bus(bus.id.clone());
                 let sel = k.ist_ausgewaehlt(auswahl);
-                kanalzug(ui, r, ZugArt::Bus, k, &mut bus.kanal, &mut bus.name, &mut bus.farbe, None, sel, &umfeld, &mut aktionen);
+                kanalzug(ui, r, ZugArt::Bus, k, &mut bus.kanal, &mut bus.name, &mut bus.farbe, None, ZugZusatz::Keine, sel, &umfeld, &mut aktionen);
             }
         });
 
@@ -454,6 +536,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         &mut master_name,
         &mut master_farbe,
         None,
+        ZugZusatz::Keine,
         sel,
         &umfeld,
         &mut aktionen,
@@ -510,6 +593,7 @@ fn kanalzug(
     name: &mut String,
     farbe: &mut u8,
     mithoeren: Option<&mut bool>,
+    mut zusatz: ZugZusatz<'_>,
     ausgewaehlt: bool,
     u: &Umfeld,
     aktionen: &mut Vec<Aktion>,
@@ -524,11 +608,26 @@ fn kanalzug(
     let bg = match art {
         _ if ausgewaehlt && art != ZugArt::Master => widgets::ZUG_AKTIV,
         ZugArt::Spur => theme::PANEL,
+        ZugArt::KitZeile => egui::Color32::from_rgb(0x16, 0x17, 0x1C),
         ZugArt::Bus => widgets::ZUG_BUS,
         ZugArt::Master => widgets::ZUG_MASTER,
     };
     p.rect_filled(rect, 0.0, bg);
     let lb = widgets::linienbreite(ppp);
+    // OSY-91: obere Klammerlinie verbindet aufgeklappten Drum-Kit-Summenkanal und seine Zeilen
+    match &zusatz {
+        ZugZusatz::KitSumme { aufgeklappt: true, .. } => {
+            p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, theme::spurfarbe(*farbe));
+        }
+        ZugZusatz::KitZeile { eltern_farbe, erste_zeile, .. } => {
+            let ef = theme::spurfarbe(*eltern_farbe);
+            p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, ef.gamma_multiply(0.8));
+            if *erste_zeile {
+                p.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), 0.0, ef.gamma_multiply(0.55));
+            }
+        }
+        _ => {}
+    }
     widgets::linie_v(&p, rect.right() - lb / 2.0, rect.top(), rect.bottom(), theme::LINE);
 
     let l = rect.left() + 7.0;
@@ -597,6 +696,20 @@ fn kanalzug(
     if art == ZugArt::Master {
         p.rect_filled(aus_rect, 3.0, theme::CTL);
         p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(11.0), theme::T_2);
+    } else if let ZugZusatz::KitZeile { eltern_name, .. } = &zusatz {
+        p.rect_filled(aus_rect, 3.0, theme::CTL);
+        let pfeil_r = Rect::from_center_size(pos2(aus_rect.left() + 11.0, aus_rect.center().y), vec2(11.0, 11.0));
+        widgets::icon(&p, pfeil_r, widgets::Icon::NachRechts, theme::T_3);
+        widgets::text_gekuerzt(
+            &p,
+            Rect::from_x_y_ranges(aus_rect.left() + 19.0..=aus_rect.right() - 5.0, aus_rect.y_range()),
+            Align2::LEFT_CENTER,
+            eltern_name,
+            theme::schrift(11.0),
+            theme::T_2,
+        );
+        ui.interact(aus_rect, id.with("kit-ausgang"), Sense::hover())
+            .on_hover_text(format!("Summiert in Drum-Kit-Spur „{eltern_name}“"));
     } else {
         let text = match &kanal.ausgang {
             Ausgang::Master => "Master".to_string(),
@@ -694,17 +807,41 @@ fn kanalzug(
     let name_r = Rect::from_x_y_ranges(rect.left()..=rect.right() - lb, (rect.bottom() - name_h)..=rect.bottom());
     let name_bg = match art {
         ZugArt::Spur => widgets::schattieren(theme::spurfarbe(*farbe), -0.3),
+        ZugArt::KitZeile => widgets::schattieren(theme::spurfarbe(*farbe), -0.4),
         ZugArt::Bus => widgets::schattieren(theme::spurfarbe(*farbe), -0.35),
         ZugArt::Master => widgets::NAME_MASTER,
     };
     p.rect_filled(name_r, 0.0, name_bg);
+    // OSY-91: Aufklapp-Knopf links in der Namensleiste eines Drum-Kit-Summenkanals
+    let mut text_l = name_r.left() + 5.0;
+    let mut klapp_rect = Rect::NOTHING;
+    if let ZugZusatz::KitSumme { aufgeklappt, zeilen } = &mut zusatz {
+        klapp_rect = Rect::from_min_size(name_r.min, vec2(20.0, name_r.height()));
+        let tipp = if **aufgeklappt {
+            format!("Drum-Kit-Zeilen einklappen ({zeilen})")
+        } else {
+            format!("Drum-Kit-Zeilen aufklappen ({zeilen})")
+        };
+        let kr = ui.interact(klapp_rect, id.with("kit-klapp"), Sense::click());
+        kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
+        if kr.hovered() {
+            p.rect_filled(klapp_rect, 0.0, egui::Color32::from_white_alpha(24));
+        }
+        klapp_dreieck(&p, klapp_rect.center(), **aufgeklappt, widgets::NAME_TEXT);
+        if kr.on_hover_text(tipp).clicked() {
+            **aufgeklappt = !**aufgeklappt;
+        }
+        text_l = klapp_rect.right() + 2.0;
+    }
     let name_id = id.with("name");
-    let bearbeitet = art != ZugArt::Master && widgets::umbenennen_feld(ui, name_r, name_id, name, theme::schrift_semibold(11.5));
+    let text_r = Rect::from_x_y_ranges(text_l..=name_r.right() - 5.0, name_r.y_range());
+    let bearbeitet = art != ZugArt::Master && widgets::umbenennen_feld(ui, text_r, name_id, name, theme::schrift_semibold(11.5));
     if !bearbeitet {
-        widgets::text_gekuerzt(&p, name_r.shrink2(vec2(5.0, 0.0)), Align2::CENTER_CENTER, name, theme::schrift_semibold(11.5), widgets::NAME_TEXT);
+        widgets::text_gekuerzt(&p, text_r, Align2::CENTER_CENTER, name, theme::schrift_semibold(11.5), widgets::NAME_TEXT);
     }
     if art != ZugArt::Master {
-        let nr = ui.interact(name_r, name_id.with("klick"), Sense::click());
+        let klick_r = Rect::from_x_y_ranges(klapp_rect.right().max(name_r.left())..=name_r.right(), name_r.y_range());
+        let nr = ui.interact(klick_r, name_id.with("klick"), Sense::click());
         if nr.clicked() {
             aktionen.push(Aktion::Auswahl(k.clone()));
         }
@@ -712,6 +849,18 @@ fn kanalzug(
             widgets::umbenennen_starten(ui.ctx(), name_id, name);
         }
         nr.context_menu(|ui| {
+            if let ZugZusatz::KitSumme { aufgeklappt, zeilen } = &mut zusatz {
+                let text = if **aufgeklappt {
+                    format!("Drum-Kit-Zeilen einklappen ({zeilen})")
+                } else {
+                    format!("Drum-Kit-Zeilen aufklappen ({zeilen})")
+                };
+                if ui.button(text).clicked() {
+                    **aufgeklappt = !**aufgeklappt;
+                    ui.close();
+                }
+                ui.separator();
+            }
             ui.label(egui::RichText::new("Farbe").font(theme::schrift_semibold(12.0)).color(theme::T_2));
             if let Some(f) = widgets::farbwahl(ui, *farbe) {
                 *farbe = f;

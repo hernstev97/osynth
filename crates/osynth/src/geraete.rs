@@ -269,6 +269,11 @@ pub fn kopf_info(projekt: &Projekt, auswahl: &Auswahl) -> Option<(String, String
     let k = KanalId::aus_auswahl(auswahl)?;
     let name = match &k {
         KanalId::Spur(id) => projekt.spur(id)?.name.clone(),
+        KanalId::KitZeile { spur, klang } => {
+            let sp = projekt.spur(spur)?;
+            let kl = projekt.kit_klang(spur, klang)?;
+            format!("{} · {}", sp.name, kl.name)
+        }
         KanalId::Bus(id) => projekt.bus(id)?.name.clone(),
         KanalId::Master => "Master".into(),
     };
@@ -552,7 +557,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     };
 
     // Kurzinfos und Routing-Daten, bevor der Kanal veränderlich geliehen wird
-    let (name, unterzeile, eingang) = match &k {
+    let (name, unterzeile, eingang, kit_eltern_name) = match &k {
         KanalId::Spur(id) => {
             let s = projekt.spur(id).expect("geprüft");
             let art = match s.art {
@@ -565,10 +570,15 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             };
             let g = crate::eingangswahl::geraete(ui.ctx(), engine);
             let ersatz = crate::eingangswahl::ersatz_fuer(s.art, &s.eingang, &g);
-            (s.name.clone(), unter, Some(((crate::eingangswahl::text(s.art, &s.eingang, &g), ersatz), s.art, s.eingang.clone(), g)))
+            (s.name.clone(), unter, Some(((crate::eingangswahl::text(s.art, &s.eingang, &g), ersatz), s.art, s.eingang.clone(), g)), None)
         }
-        KanalId::Bus(id) => (projekt.bus(id).expect("geprüft").name.clone(), "Bus".to_string(), None),
-        KanalId::Master => ("Master".to_string(), "Ausgang 1–2".to_string(), None),
+        KanalId::KitZeile { spur, klang } => {
+            let sp = projekt.spur(spur).expect("geprüft");
+            let kl = projekt.kit_klang(spur, klang).expect("geprüft");
+            (kl.name.clone(), format!("Drum-Kit · {}", sp.name), None, Some(sp.name.clone()))
+        }
+        KanalId::Bus(id) => (projekt.bus(id).expect("geprüft").name.clone(), "Bus".to_string(), None, None),
+        KanalId::Master => ("Master".to_string(), "Ausgang 1–2".to_string(), None, None),
     };
     let busse: Vec<osynth_modell::Bus> = projekt
         .busse
@@ -593,7 +603,19 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let (inhalt, _) = ui.allocate_exact_size(vec2(kette_b, innen.height()), Sense::hover());
         let mut x = inhalt.left();
         let io = Rect::from_min_size(pos2(x, inhalt.top()), vec2(170.0, inhalt.height()));
-        let eingang_resp = kanal_kurz(ui, io, &k, kanal, &name, &unterzeile, eingang.as_ref().map(|(t, e)| (t.as_str(), e.as_deref())), &busse, &kanten, status);
+        let eingang_resp = kanal_kurz(
+            ui,
+            io,
+            &k,
+            kanal,
+            &name,
+            &unterzeile,
+            eingang.as_ref().map(|(t, e)| (t.as_str(), e.as_deref())),
+            kit_eltern_name.as_deref(),
+            &busse,
+            &kanten,
+            status,
+        );
         // OSY-17: Eingang wählen (Menü in `eingangswahl.rs`)
         if let (Some(resp), Some((art, e, g))) = (&eingang_resp, &eingang_wahl) {
             egui::Popup::menu(resp).frame(crate::malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -710,6 +732,7 @@ fn kanal_kurz(
     // Text des Eingangsfelds; dazu der Name des fehlenden MIDI-Geräts, wenn die Spur solange
     // auf alle Eingänge hört (af-32)
     eingang: Option<(&str, Option<&str>)>,
+    kit_eltern_name: Option<&str>,
     busse: &[osynth_modell::Bus],
     kanten: &std::collections::HashMap<String, Vec<String>>,
     status: &Status,
@@ -745,7 +768,11 @@ fn kanal_kurz(
         eingang_resp = Some(resp);
         y += 23.0 + 6.0;
     }
-    if *k != KanalId::Master {
+    if let Some(eltern) = kit_eltern_name {
+        let r = zeile(y);
+        let _ = reihe(r, "Ausgang", eltern, false);
+        y += 23.0 + 6.0;
+    } else if *k != KanalId::Master {
         let r = zeile(y);
         let resp = ui.interact(r, id.with("ausgang"), Sense::click());
         let ziel = match &kanal.ausgang {
