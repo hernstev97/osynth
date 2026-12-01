@@ -36,6 +36,7 @@ pub mod bausteine;
 pub mod eq;
 pub mod kompressor;
 pub mod messung;
+pub mod werkzeug;
 
 pub use bausteine::abgriff::Abgriff;
 
@@ -100,6 +101,8 @@ pub struct Anzeige {
     pub limiter_aktiv: AtomicBool,
     /// EQ: Versatz des Gains je Band durch die Dynamik im Augenblick, dB (0 = statisch)
     pub band_dyn_db: [AtomF32; EQ_BAENDER],
+    /// Kanal-Werkzeug: Phasenkorrelation im Augenblick (−1 = gegenphasig, 0 = unkorreliert, +1 = mono)
+    pub korrelation: AtomF32,
     /// Die Oberfläche zeigt das Gerät groß: Analyzer-Abgriffe füllen. Sonst spart der
     /// Audio-Thread das Schreiben.
     pub analyzer_an: AtomicBool,
@@ -120,6 +123,7 @@ impl Anzeige {
             detektor_db: AtomF32::neu(-200.0),
             limiter_aktiv: AtomicBool::new(false),
             band_dyn_db: std::array::from_fn(|_| AtomF32::neu(0.0)),
+            korrelation: AtomF32::neu(0.0),
             analyzer_an: AtomicBool::new(false),
             sidechain_da: AtomicBool::new(false),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
@@ -216,6 +220,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
     match art {
         EigenArt::KanalEq => Box::new(eq::KanalEq::neu(abtastrate, max_block)),
         EigenArt::Kompressor => Box::new(kompressor::Kompressor::neu(abtastrate, max_block)),
+        EigenArt::Werkzeug => Box::new(werkzeug::KanalWerkzeug::neu(abtastrate, max_block)),
     }
 }
 

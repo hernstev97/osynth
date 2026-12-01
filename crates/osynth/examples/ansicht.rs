@@ -102,12 +102,12 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -248,6 +248,39 @@ fn main() {
             klick(&mut hh, "FLAC");
             klick(&mut hh, "Spitze");
             for _ in 0..3 {
+                hh.step();
+            }
+        }
+        "kanal-werkzeug" => {
+            let (wid, t) = {
+                let s = &mut hh.state_mut().sitzung_mut().projekt.spuren[3];
+                let w = s.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Werkzeug);
+                if let Some(osynth_modell::EigenGeraet::Werkzeug(e)) = &mut w.eigen {
+                    e.gain_db = -1.5;
+                    e.breite = 1.25;
+                    e.bass_mono = true;
+                    e.bass_mono_hz = 130.0;
+                    e.dc_filter = true;
+                }
+                let t = osynth_geraete::Geteilt::neu(w.eigen.as_ref().unwrap());
+                t.anzeige.aus_spitze[0].setzen(0.62);
+                t.anzeige.aus_spitze[1].setzen(0.55);
+                t.anzeige.korrelation.setzen(0.76);
+                (w.id.clone(), t)
+            };
+            osynth::eigen::anzeige_vorgeben(&hh.ctx, &wid, t);
+            hh.step();
+            let kopf = hh.state().arrangement().kopf_lage(3).unwrap().center();
+            hh.event(Event::PointerMoved(kopf));
+            hh.event(Event::PointerButton { pos: kopf, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: kopf, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..3 {
+                hh.step();
+            }
+            klick(&mut hh, "Geräte");
+            osynth::eigen::oeffnen(&hh.ctx, &wid);
+            for _ in 0..4 {
                 hh.step();
             }
         }

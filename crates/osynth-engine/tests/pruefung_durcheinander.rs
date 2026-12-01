@@ -186,6 +186,11 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             komp_param::EINGANG | komp_param::AUSGANG => n * 0.5,
             _ => n,
         },
+        EigenArt::Werkzeug => match id {
+            osynth_modell::werkzeug_param::GAIN => n * 0.5,
+            osynth_modell::werkzeug_param::BREITE => n * 0.5,
+            _ => n,
+        },
     }
 }
 
