@@ -59,9 +59,14 @@ pub struct Pr {
 
 /// App starten wie beim Programmstart: Gibt es `wurzel/Projekt` schon, wird es geöffnet.
 pub fn starten(wurzel: &Path) -> Pr {
+    starten_mit(wurzel, vec2(1920.0, 1080.0))
+}
+
+/// Wie [`starten`], mit eigener Fenstergröße in Punkten (DP-2: 2259 × 1271).
+pub fn starten_mit(wurzel: &Path, groesse: egui::Vec2) -> Pr {
     let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: wurzel.join("Projekt"), mitschnitt: wurzel.join("mitschnitt.wav") });
     let h = Harness::builder()
-        .with_size(vec2(1920.0, 1080.0))
+        .with_size(groesse)
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(|ctx| theme::einrichten(ctx))
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
@@ -150,6 +155,15 @@ impl Pr {
         }
         self.maus(nach, PointerButton::Primary, false, Modifiers::NONE);
         self.schritte(24);
+    }
+
+    /// Mausrad an der Stelle `p` (wie egui-winit es meldet: in Zeilen).
+    pub fn mausrad(&mut self, p: Pos2, zeilen: f32, mods: Modifiers) {
+        self.h.event(Event::ModifiersChanged(mods));
+        self.h.event(Event::PointerMoved(p));
+        self.h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, zeilen), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: mods });
+        self.h.event(Event::ModifiersChanged(Modifiers::NONE));
+        self.schritte(3);
     }
 
     pub fn taste(&mut self, key: Key, mods: Modifiers) {
