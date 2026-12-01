@@ -400,6 +400,8 @@ enum ZugZusatz<'a> {
     Ordner { eingeklappt: &'a mut bool, kinder: usize, summen: bool },
     /// OSY-31: Kind eines Ordner- oder Summen-Stapels
     StapelKind { eltern_name: &'a str, eltern_farbe: u8, ist_summen: bool, erstes_kind: bool },
+    /// OSY-64: Bus/Master im Arrangement anzeigen (um ihn zu automatisieren)
+    ImArrangement(&'a mut bool),
 }
 
 /// Kleines Vektor-Aufklappdreieck (Inter enthält keine Dreiecks-Glyphen).
@@ -553,7 +555,20 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 }
                 let k = KanalId::Bus(bus.id.clone());
                 let sel = k.ist_ausgewaehlt(auswahl);
-                kanalzug(ui, r, ZugArt::Bus, k, &mut bus.kanal, &mut bus.name, &mut bus.farbe, None, ZugZusatz::Keine, sel, &umfeld, &mut aktionen);
+                kanalzug(
+                    ui,
+                    r,
+                    ZugArt::Bus,
+                    k,
+                    &mut bus.kanal,
+                    &mut bus.name,
+                    &mut bus.farbe,
+                    None,
+                    ZugZusatz::ImArrangement(&mut bus.im_arrangement),
+                    sel,
+                    &umfeld,
+                    &mut aktionen,
+                );
             }
         });
 
@@ -569,7 +584,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         &mut master_name,
         &mut master_farbe,
         None,
-        ZugZusatz::Keine,
+        ZugZusatz::ImArrangement(&mut projekt.master_im_arrangement),
         sel,
         &umfeld,
         &mut aktionen,
@@ -945,6 +960,14 @@ fn kanalzug(
             }
             if art == ZugArt::Bus {
                 ui.separator();
+                if let ZugZusatz::ImArrangement(im_arr) = &mut zusatz
+                    && ui
+                        .checkbox(*im_arr, "Im Arrangement anzeigen")
+                        .on_hover_text("Zeigt diesen Bus als eigene Spur im Arrangement zum Automatisieren (OSY-64)")
+                        .changed()
+                {
+                    ui.close();
+                }
                 let mut r = ist_return;
                 if ui
                     .checkbox(&mut r, "Return-Bus")
@@ -962,8 +985,21 @@ fn kanalzug(
                 }
             }
         });
-    } else if ui.interact(name_r, name_id.with("klick"), Sense::click()).clicked() {
-        aktionen.push(Aktion::Auswahl(k.clone()));
+    } else {
+        let mr = ui.interact(name_r, name_id.with("klick"), Sense::click());
+        if mr.clicked() {
+            aktionen.push(Aktion::Auswahl(k.clone()));
+        }
+        mr.context_menu(|ui| {
+            if let ZugZusatz::ImArrangement(im_arr) = &mut zusatz
+                && ui
+                    .checkbox(*im_arr, "Im Arrangement anzeigen")
+                    .on_hover_text("Zeigt den Master-Kanal als eigene Spur im Arrangement zum Automatisieren (OSY-64)")
+                    .changed()
+            {
+                ui.close();
+            }
+        });
     }
 }
 

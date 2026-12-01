@@ -66,13 +66,15 @@ pub struct Umfeld<'a> {
     pub koepfe_r: Rect,
     /// je Spur: Bildschirm-y, an dem ihre Unterspuren beginnen (Unterkante der Clips)
     pub unten: &'a [f32],
+    /// OSY-64: eingeblendete Bus- und Master-Spuren im Arrangement: `(kanal_id, farbe_index, y_unten)`
+    pub extra: &'a [(String, Option<u8>, f32)],
     pub achse: &'a Zeitachse,
     pub raster: RasterWahl,
     pub modus: Modus,
     pub v_zoom: f32,
     /// Abspielposition in Schlägen (für den Wert im Kopf)
     pub position: f64,
-    /// ID der ausgewählten Spur
+    /// ID des ausgewählten Kanals (Spur-ID, Bus-ID oder `"master"`)
     pub gewaehlt: Option<&'a str>,
 }
 
@@ -184,31 +186,41 @@ impl Unterspuren {
         // Raster und Einrasten wie im Arrangement, auch nach Taktartwechseln (OSY-23)
         let zk = p.zeitkarte();
         let linien = crate::raster::rasterlinien(u.achse, u.spuren_r.width(), &zk, u.raster.wert);
-        let mut aenderung: Option<(usize, usize, Wahl)> = None;
-        let mut neu: Option<(usize, AutomationsZiel, Option<String>)> = None;
+        let mut aenderung: Option<(String, usize, Wahl)> = None;
+        let mut neu: Option<(String, AutomationsZiel, Option<String>)> = None;
+        // Alle sichtbaren Zeilen mit Automation: erst Spuren (0..ns), dann eingeblendete Busse & Master (OSY-64)
+        let mut eintraege: Vec<(usize, String, Color32, f32)> = Vec::with_capacity(p.spuren.len() + u.extra.len());
         for si in 0..p.spuren.len() {
             let Some(&y0) = u.unten.get(si) else { break };
             if !p.spur_sichtbar(&p.spuren[si].id) || p.spuren[si].ist_ordner_stapel() {
                 continue;
             }
-            let n = p.spuren[si].kanal.automation.kurven.len();
-            let gesamt = self.hoehe(&p.spuren[si].kanal, u.v_zoom, u.gewaehlt == Some(p.spuren[si].id.as_str()));
+            eintraege.push((si, p.spuren[si].id.clone(), theme::spurfarbe(p.spuren[si].farbe), y0));
+        }
+        for (ei, (kid, farbe_opt, y0)) in u.extra.iter().enumerate() {
+            let farbe = farbe_opt.map(theme::spurfarbe).unwrap_or(theme::T_3);
+            eintraege.push((p.spuren.len() + ei, kid.clone(), farbe, *y0));
+        }
+        for (zeile_idx, kid, farbe, y0) in eintraege {
+            let Some((n, gesamt)) = kanal(p, &kid).map(|k| (k.automation.kurven.len(), self.hoehe(k, u.v_zoom, u.gewaehlt == Some(kid.as_str())))) else {
+                continue;
+            };
             if gesamt <= 0.0 || y0 > sicht.max.y || y0 + gesamt < sicht.min.y {
                 continue;
             }
-            let farbe = theme::spurfarbe(p.spuren[si].farbe);
-            let kid = p.spuren[si].id.clone();
             for ki in 0..n {
                 let y = y0 + ki as f32 * h;
                 let kopf = Rect::from_min_max(pos2(u.koepfe_r.min.x, y), pos2(u.koepfe_r.max.x, y + h));
                 let flaeche = Rect::from_min_max(pos2(u.spuren_r.min.x, y), pos2(u.spuren_r.max.x, y + h));
-                let ziel = p.spuren[si].kanal.automation.kurven[ki].ziel.clone();
-                self.lagen.push(Lage { spur: si, ziel: Some(ziel.clone()), kopf, flaeche });
+                let Some(ziel) = kanal(p, &kid).and_then(|k| k.automation.kurven.get(ki)).map(|c| c.ziel.clone()) else {
+                    continue;
+                };
+                self.lagen.push(Lage { spur: zeile_idx, ziel: Some(ziel.clone()), kopf, flaeche });
                 if y > sicht.max.y || y + h < sicht.min.y {
                     continue;
                 }
                 // ---- Kopf
-                let k = &p.spuren[si].kanal;
+                let k = kanal(p, &kid).expect("geprüft");
                 let liest = k.automation.modus.liest();
                 let wert = k.automation.kurven[ki].wert_bei(u.position).filter(|_| liest).or_else(|| modellwert(k, &ziel));
                 let name = ziel_name(p, k, &ziel, &listen);
@@ -221,7 +233,7 @@ impl Unterspuren {
                 let max_b = (kopf.max.x - 12.0 - wb - 10.0 - feld_l).max(60.0);
                 let feld = wahlfeld(ui, u.koepfe_r, pos2(feld_l, kopf.center().y), max_b, Id::unique(("unterspur-ziel", kid.as_str(), ki)), &name, &format!("Unterspur: {name}"));
                 if let Some(w) = ziel_menue(&feld, p, &kid, Some(&ziel), &listen) {
-                    aenderung = Some((si, ki, w));
+                    aenderung = Some((kid.clone(), ki, w));
                 }
                 // ---- Fläche
                 pa_s.rect_filled(flaeche, 0.0, SPUR_FLAECHE);
@@ -232,7 +244,7 @@ impl Unterspuren {
                     }
                 }
                 malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::LINE);
-                let ruhe = modellwert(&p.spuren[si].kanal, &ziel);
+                let ruhe = kanal(p, &kid).and_then(|k| modellwert(k, &ziel));
                 let schluessel = (kid.clone(), ziel.clone());
                 let ist_aktiv = self.aktiv.as_ref() == Some(&schluessel);
                 let text = |w: f64| super::wert_text_mit(&ziel, w, eigen_b);
@@ -250,9 +262,9 @@ impl Unterspuren {
                     wert_text: &text,
                 };
                 // die Fläche darf nicht über die Spuren hinaus greifen (Lineal, Bildlaufleiste)
-                let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(u.spuren_r).id_salt(("unterspur", si, ki)));
+                let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(u.spuren_r).id_salt(("unterspur", kid.as_str(), ki)));
                 kind.set_clip_rect(u.spuren_r.intersect(ui.clip_rect()));
-                let punkte = &mut p.spuren[si].kanal.automation.kurven[ki].punkte;
+                let punkte = &mut kanal_mut(p, &kid).expect("geprüft").automation.kurven[ki].punkte;
                 let id = Id::unique(("unterspur-kurve", kid.as_str(), ki));
                 let antwort = if ist_aktiv {
                     self.editor.zeigen(&mut kind, id, &f, punkte)
@@ -271,7 +283,7 @@ impl Unterspuren {
             let y = y0 + n as f32 * h;
             let kopf = Rect::from_min_max(pos2(u.koepfe_r.min.x, y), pos2(u.koepfe_r.max.x, y + PLUS_H));
             let flaeche = Rect::from_min_max(pos2(u.spuren_r.min.x, y), pos2(u.spuren_r.max.x, y + PLUS_H));
-            self.lagen.push(Lage { spur: si, ziel: None, kopf, flaeche });
+            self.lagen.push(Lage { spur: zeile_idx, ziel: None, kopf, flaeche });
             if y <= sicht.max.y && y + PLUS_H >= sicht.min.y {
                 kopf_grund(&pa_k, kopf, farbe);
                 let klick = kopf.intersect(u.koepfe_r);
@@ -283,7 +295,7 @@ impl Unterspuren {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if let Some(Wahl::Ziel(z, name)) = ziel_menue(&resp, p, &kid, None, &listen) {
-                    neu = Some((si, z, name));
+                    neu = Some((kid.clone(), z, name));
                 }
                 pa_s.rect_filled(flaeche, 0.0, SPUR_FLAECHE);
                 malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::LINE);
@@ -291,16 +303,18 @@ impl Unterspuren {
                 ui.interact(flaeche.intersect(u.spuren_r), Id::unique(("unterspur-plus-flaeche", kid.as_str())), Sense::click());
             }
         }
-        if let Some((si, ki, w)) = aenderung {
-            self.ziel_gewaehlt(p, si, ki, w);
+        if let Some((kid, ki, w)) = aenderung {
+            self.ziel_gewaehlt(p, &kid, ki, w);
         }
-        if let Some((si, z, name)) = neu {
-            parameter_merken(&mut p.spuren[si].kanal, &z, name);
-            let a = &mut p.spuren[si].kanal.automation;
+        if let Some((kid, z, name)) = neu
+            && let Some(k) = kanal_mut(p, &kid)
+        {
+            parameter_merken(k, &z, name);
+            let a = &mut k.automation;
             if a.kurve(&z).is_none() {
                 a.kurven.push(Kurve::neu(z.clone()));
             }
-            self.aktiv = Some((p.spuren[si].id.clone(), z));
+            self.aktiv = Some((kid, z));
             self.editor.leeren();
         }
         if gedrueckt_hier {
@@ -312,9 +326,8 @@ impl Unterspuren {
 
     /// Parameterwahl im Kopf einer Unterspur. Die Unterspur behält ihre Punkte und steuert
     /// danach den gewählten Parameter (Frage an Steven im Bericht).
-    fn ziel_gewaehlt(&mut self, p: &mut Projekt, si: usize, ki: usize, w: Wahl) {
-        let kid = p.spuren[si].id.clone();
-        let k = &mut p.spuren[si].kanal;
+    fn ziel_gewaehlt(&mut self, p: &mut Projekt, kid: &str, ki: usize, w: Wahl) {
+        let Some(k) = kanal_mut(p, kid) else { return };
         match w {
             Wahl::Ziel(z, name) => {
                 if k.automation.kurve(&z).is_some() {
@@ -322,7 +335,7 @@ impl Unterspuren {
                 }
                 parameter_merken(k, &z, name);
                 k.automation.kurven[ki].ziel = z.clone();
-                self.aktiv = Some((kid, z));
+                self.aktiv = Some((kid.to_string(), z));
             }
             Wahl::Entfernen => {
                 k.automation.kurven.remove(ki);

@@ -10,7 +10,22 @@ use osynth_modell::Projekt;
 impl Arrangement {
     /// Unterspuren zeichnen und bedienen (nach den Spurköpfen, vor Playhead und Bildlaufleisten).
     pub(super) fn automation_zeichnen(&mut self, ui: &mut egui::Ui, spuren_r: Rect, p: &mut Projekt, st: &Status, gewaehlt: Option<&str>) {
-        let unten: Vec<f32> = (0..p.spuren.len()).map(|i| spuren_r.min.y + self.zeilen.y(i) - self.scroll_y + self.zeilen.h(i)).collect();
+        let ns = p.spuren.len();
+        let unten: Vec<f32> = (0..ns).map(|i| spuren_r.min.y + self.zeilen.y(i) - self.scroll_y + self.zeilen.h(i)).collect();
+        // OSY-64: sichtbare Bus- und Master-Spuren am Ende des Arrangements
+        let mut extra: Vec<(String, Option<u8>, f32)> = Vec::new();
+        let mut zi = ns;
+        for b in &p.busse {
+            if b.im_arrangement {
+                let y = spuren_r.min.y + self.zeilen.y(zi) - self.scroll_y + self.zeilen.h(zi);
+                extra.push((b.id.clone(), Some(b.farbe), y));
+                zi += 1;
+            }
+        }
+        if p.master_im_arrangement {
+            let y = spuren_r.min.y + self.zeilen.y(zi) - self.scroll_y + self.zeilen.h(zi);
+            extra.push((crate::automation::MASTER.to_string(), None, y));
+        }
         // Werkzeug wie auf der Spurfläche: links bzw. Strg+links
         let mods = ui.input(|i| i.modifiers);
         let wz = werkzeuge::werkzeug_fuer(self.werkzeug, self.werkzeug_strg, None, false, &mods).unwrap_or_default();
@@ -20,7 +35,7 @@ impl Arrangement {
             Werkzeug::AutomationKurve => Modus::Kurve,
             _ => Modus::Zeiger,
         };
-        let u = Umfeld { spuren_r, koepfe_r: self.koepfe_rect, unten: &unten, achse: &self.achse, raster: self.raster, modus, v_zoom: self.v_zoom, position: st.position, gewaehlt };
+        let u = Umfeld { spuren_r, koepfe_r: self.koepfe_rect, unten: &unten, extra: &extra, achse: &self.achse, raster: self.raster, modus, v_zoom: self.v_zoom, position: st.position, gewaehlt };
         self.auto.zeichnen(ui, &u, p);
     }
 

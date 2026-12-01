@@ -274,16 +274,34 @@ impl Arrangement {
         let grund = theme::SPUR_H * self.v_zoom;
         // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)
         // OSY-31: Kinder eines eingeklappten Ordners bekommen Höhe 0 (Indizes bleiben stabil)
+        // OSY-64: eingeblendete Busse und der Master hängen dahinter für ihre Automation
         // Unterspuren der Automation (OSY-21) stehen unter den Clips jeder Spur
-        let (auto, vz, gewaehlt) = (&self.auto, self.v_zoom, d.auswahl.spur.as_deref());
-        self.zeilen = Zeilen::mit_unterspuren(d.projekt.spuren.iter().map(|s| {
-            if !d.projekt.spur_sichtbar(&s.id) {
-                (0.0, 0.0)
-            } else {
-                let uh = if s.ist_ordner_stapel() { 0.0 } else { auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())) };
-                (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), uh)
+        let (auto, vz) = (&self.auto, self.v_zoom);
+        let gewaehlt = d.auswahl.spur.as_deref().or(d.auswahl.bus.as_deref());
+        let mut hoehen: Vec<(f32, f32)> = d
+            .projekt
+            .spuren
+            .iter()
+            .map(|s| {
+                if !d.projekt.spur_sichtbar(&s.id) {
+                    (0.0, 0.0)
+                } else {
+                    let uh = if s.ist_ordner_stapel() { 0.0 } else { auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())) };
+                    (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), uh)
+                }
+            })
+            .collect();
+        for b in &d.projekt.busse {
+            if b.im_arrangement {
+                let uh = auto.hoehe(&b.kanal, vz, gewaehlt == Some(b.id.as_str()));
+                hoehen.push((grund.max(SPUR_H_MIN), uh));
             }
-        }));
+        }
+        if d.projekt.master_im_arrangement {
+            let uh = auto.hoehe(&d.projekt.master, vz, gewaehlt == Some(crate::automation::MASTER));
+            hoehen.push((grund.max(SPUR_H_MIN), uh));
+        }
+        self.zeilen = Zeilen::mit_unterspuren(hoehen);
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
@@ -315,7 +333,8 @@ impl Arrangement {
         self.aufnahme = d.aufnahme;
         self.spuren(ui, spuren_r, ppp, d.projekt, d.status, d.auswahl, d.aktionen, d.wellen, d.sample_pfad, d.extern_ziehen);
         self.koepfe(ui, koepfe_r, d.projekt, d.status, d.auswahl, d.aktionen);
-        self.automation_zeichnen(ui, spuren_r, d.projekt, d.status, d.auswahl.spur.as_deref());
+        let gewaehlt_kanal = d.auswahl.spur.clone().or_else(|| d.auswahl.bus.clone());
+        self.automation_zeichnen(ui, spuren_r, d.projekt, d.status, gewaehlt_kanal.as_deref());
         let achse = self.achse;
         self.tempospur.zeichnen(ui, global_r, global_kopf_r, &achse, self.raster, d.projekt, d.status.position);
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
@@ -1007,6 +1026,59 @@ impl Arrangement {
                 }
             });
             }
+            // OSY-64: eingeblendete Bus- und Master-Spuren am Ende des Arrangements
+            let mut zi = spuren.len();
+            for bus in busse.iter_mut() {
+                if !bus.im_arrangement {
+                    continue;
+                }
+                let y = zeilen.min.y + zl.y(zi) - self.scroll_y;
+                let h = zl.h(zi);
+                zi += 1;
+                if h <= 0.0 || y > zeilen.max.y || y + h < zeilen.min.y {
+                    continue;
+                }
+                let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
+                let gewaehlt = crate::mixer::KanalId::Bus(bus.id.clone()).ist_ausgewaehlt(auswahl);
+                let badge = if bus.ist_return { "Return" } else { "Bus" };
+                let resp = crate::spurkopf::kanalkopf(&mut kind, zr, &bus.id, &bus.name, badge, Some(bus.farbe), &mut bus.kanal, st, gewaehlt, false);
+                malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+                if resp.clicked() || resp.secondary_clicked() {
+                    crate::mixer::KanalId::Bus(bus.id.clone()).auswaehlen(auswahl);
+                    auswahl.clips.clear();
+                }
+                resp.context_menu(|ui| {
+                    ui.set_min_width(200.0);
+                    malen::menue_titel(ui, badge);
+                    if malen::menue_eintrag(ui, "Aus Arrangement ausblenden", "", true).clicked() {
+                        bus.im_arrangement = false;
+                        ui.close();
+                    }
+                });
+            }
+        }
+        if p.master_im_arrangement {
+            let zi = p.spuren.len() + p.busse.iter().filter(|b| b.im_arrangement).count();
+            let y = zeilen.min.y + zl.y(zi) - self.scroll_y;
+            let h = zl.h(zi);
+            if h > 0.0 && y <= zeilen.max.y && y + h >= zeilen.min.y {
+                let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
+                let gewaehlt = crate::mixer::KanalId::Master.ist_ausgewaehlt(auswahl);
+                let resp = crate::spurkopf::kanalkopf(&mut kind, zr, crate::automation::MASTER, "Master", "Master", None, &mut p.master, st, gewaehlt, true);
+                malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+                if resp.clicked() || resp.secondary_clicked() {
+                    crate::mixer::KanalId::Master.auswaehlen(auswahl);
+                    auswahl.clips.clear();
+                }
+                resp.context_menu(|ui| {
+                    ui.set_min_width(200.0);
+                    malen::menue_titel(ui, "Master");
+                    if malen::menue_eintrag(ui, "Aus Arrangement ausblenden", "", true).clicked() {
+                        p.master_im_arrangement = false;
+                        ui.close();
+                    }
+                });
+            }
         }
         // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
         pa.rect_filled(kopf, 0.0, theme::HEAD);
@@ -1015,8 +1087,8 @@ impl Arrangement {
         pa.text(pos2(kopf.min.x + 14.0, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(12.0), theme::T_3);
         let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - 10.0 - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
         egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
-            ui.set_min_width(200.0);
-            ui.set_max_width(260.0);
+            ui.set_min_width(220.0);
+            ui.set_max_width(280.0);
             for (art, name) in [(SpurArt::Audio, "Audiospur"), (SpurArt::Midi, "MIDI-Spur")] {
                 if malen::menue_eintrag(ui, name, "", true).clicked() {
                     let nach = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
@@ -1041,6 +1113,22 @@ impl Arrangement {
             }
             // OSY-27: dasselbe mit einem der drei Werks-Kits
             crate::werkskit::spur_menue(ui, aktionen);
+            // OSY-64: Busse und Master als Spuren im Arrangement ein-/ausblenden
+            malen::menue_trenner(ui);
+            malen::menue_titel(ui, "Busse & Master");
+            let m_haken = if p.master_im_arrangement { malen::HAKEN } else { "" };
+            if malen::menue_eintrag(ui, "Master-Spur anzeigen", m_haken, true).clicked() {
+                p.master_im_arrangement = !p.master_im_arrangement;
+                ui.close();
+            }
+            for b in &mut p.busse {
+                let haken = if b.im_arrangement { malen::HAKEN } else { "" };
+                let label = format!("Bus „{}“ anzeigen", b.name);
+                if malen::menue_eintrag(ui, &label, haken, true).clicked() {
+                    b.im_arrangement = !b.im_arrangement;
+                    ui.close();
+                }
+            }
         });
     }
 
@@ -1070,7 +1158,7 @@ impl Arrangement {
         let sichtbar_a = self.achse.links;
         let sichtbar_e = self.achse.schlag(r.width());
 
-        // gewählte Spur hinterlegen
+        // gewählte Spur hinterlegen (inkl. Bus- und Master-Spuren am Ende, OSY-64)
         for (i, s) in p.spuren.iter().enumerate() {
             let h = zl.h(i);
             if h <= 0.0 {
@@ -1084,16 +1172,64 @@ impl Arrangement {
                 pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, Color32::from_rgb(0x1D, 0x1E, 0x24));
             }
         }
+        {
+            let mut zi = p.spuren.len();
+            for b in &p.busse {
+                if !b.im_arrangement {
+                    continue;
+                }
+                let y = r.min.y + zl.y(zi) - self.scroll_y;
+                let h = zl.h(zi);
+                zi += 1;
+                if h <= 0.0 || y > r.max.y || y + h < r.min.y {
+                    continue;
+                }
+                let bg = if crate::mixer::KanalId::Bus(b.id.clone()).ist_ausgewaehlt(auswahl) {
+                    Color32::from_rgb(0x27, 0x27, 0x2a)
+                } else {
+                    crate::widgets::ZUG_BUS
+                };
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, bg);
+            }
+            if p.master_im_arrangement {
+                let y = r.min.y + zl.y(zi) - self.scroll_y;
+                let h = zl.h(zi);
+                if h > 0.0 && y <= r.max.y && y + h >= r.min.y {
+                    let bg = if crate::mixer::KanalId::Master.ist_ausgewaehlt(auswahl) {
+                        Color32::from_rgb(0x27, 0x27, 0x2a)
+                    } else {
+                        crate::widgets::ZUG_MASTER
+                    };
+                    pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, bg);
+                }
+            }
+        }
         // Raster: Takt-Streifen (20 breit, wie F) und Linien (OSY-4)
         malen::raster(&pa, r, &self.achse, t, self.raster.wert, malen::RasterFlaeche::Arrangement);
-        // Zeilenlinien
-        for i in 0..p.spuren.len() {
+        // Zeilenlinien (inkl. Bus- und Master-Spuren)
+        for i in 0..zl.anzahl() {
             if zl.h(i) <= 0.0 {
                 continue;
             }
             let y = r.min.y + zl.y(i + 1) - self.scroll_y - 1.0;
             if y >= r.min.y - 1.0 && y <= r.max.y {
                 malen::hstrich(&pa, r.min.x, r.max.x, y, theme::LINE);
+            }
+        }
+        // Ruhiger Hinweis auf Bus-/Master-Zeilen, solange Unterspuren (Taste A) zu sind
+        if !self.auto.sichtbar {
+            for zi in p.spuren.len()..zl.anzahl() {
+                let y = r.min.y + zl.y(zi) - self.scroll_y;
+                let h = zl.h(zi);
+                if h > 0.0 && y <= r.max.y && y + h >= r.min.y {
+                    pa.text(
+                        pos2(r.min.x + 14.0, y + h * 0.5),
+                        Align2::LEFT_CENTER,
+                        "Automation mit A einblenden",
+                        theme::schrift(11.5),
+                        theme::T_3.gamma_multiply(0.75),
+                    );
+                }
             }
         }
 

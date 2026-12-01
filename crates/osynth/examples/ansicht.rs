@@ -851,6 +851,61 @@ fn main() {
                 hh.step();
             }
         }
+        "bus-master-arrangement" => {
+            use osynth_modell::{AutomationsModus, AutomationsZiel, Kurve, Punkt};
+            let hall_id = {
+                let s = hh.state_mut().sitzung_mut();
+                s.projekt.spuren.clear();
+                s.projekt.busse.clear();
+                let hall = s.projekt.bus_hinzufuegen("Hall Return");
+                hall.ist_return = true;
+                hall.im_arrangement = true;
+                hall.farbe = 7;
+                hall.kanal.lautstaerke_db = -3.0;
+                hall.kanal.automation.modus = AutomationsModus::Read;
+                let s_db = AutomationsZiel::Lautstaerke.skala();
+                hall.kanal.automation.kurven.push(Kurve {
+                    ziel: AutomationsZiel::Lautstaerke,
+                    punkte: vec![
+                        Punkt::neu(0.0, s_db.normiert(-12.0)),
+                        Punkt::neu(8.0, s_db.normiert(-2.0)),
+                        Punkt::neu(16.0, s_db.normiert(-14.0)),
+                        Punkt::neu(24.0, s_db.normiert(-4.0)),
+                    ],
+                });
+                let hall_id = hall.id.clone();
+
+                let drums = s.projekt.spur_hinzufuegen("Drums", osynth_modell::SpurArt::Midi);
+                drums.farbe = 1;
+                drums.clip_hinzufuegen("Beat", 0.0, 24.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                let lead = s.projekt.spur_hinzufuegen("Lead Synth", osynth_modell::SpurArt::Midi);
+                lead.farbe = 5;
+                lead.kanal.sends.push(osynth_modell::Send { id: osynth_modell::neue_id("send"), ziel: hall_id.clone(), pegel_db: -6.0, vor_fader: false, aus: false });
+                lead.clip_hinzufuegen("Hook", 4.0, 20.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+
+                s.projekt.master_im_arrangement = true;
+                s.projekt.master.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Limiter);
+                s.projekt.master.automation.modus = AutomationsModus::Read;
+                s.projekt.master.automation.kurven.push(Kurve {
+                    ziel: AutomationsZiel::Lautstaerke,
+                    punkte: vec![
+                        Punkt::neu(0.0, s_db.normiert(0.0)),
+                        Punkt::neu(20.0, s_db.normiert(0.0)),
+                        Punkt::neu(28.0, s_db.normiert(-24.0)),
+                    ],
+                });
+                hall_id
+            };
+            hh.state_mut().einstellen(|_, auswahl, reiter| {
+                osynth::mixer::KanalId::Bus(hall_id).auswaehlen(auswahl);
+                *reiter = osynth::zustand::UntenReiter::Mixer;
+            });
+            taste(&mut hh, Key::A, Modifiers::NONE);
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..8 {
+                hh.step();
+            }
+        }
         s if s.starts_with("steps") => steps_szenen::szene(&mut hh, s, &aus),
         s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
         s if s.starts_with("varispeed") => {
