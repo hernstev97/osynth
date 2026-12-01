@@ -162,23 +162,24 @@ Immer beide bauen.
 3. „Varispeed und MIDI“: Die Audioclips klingen wie vom Band, Serum spielt die Noten ganze Halbtöne höher oder tiefer. Ein Drum-Kit auf einer Steps-Spur bleibt bei seinen Klängen.
 4. Im Menü „Anzeige“ auf „Verstimmung“ stellen und ziehen: Es geht in Halbtönen.
 5. Im Menü „Varispeed“ abwählen: Alles läuft wieder normal, der Wert bleibt stehen.
-6. Mit Varispeed an exportieren (Strg+B): Die Datei ist entsprechend kürzer oder länger und klingt wie die Wiedergabe.
+6. Mit Varispeed an exportieren (Strg+B): Im Dialog steht die Zeile „Varispeed  +6 % wird mitgerechnet“ (seit 1.12.). Die Datei ist entsprechend kürzer oder länger und klingt wie die Wiedergabe.
 
 ### Step-Sequencer (OSY-26)
 
 Diese Schritte nehmen eigene Samples aus deiner Bibliothek. Die drei Werks-Kits stehen im Abschnitt zum Drummer.
 
 1. **Spur mit Drum-Kit:** „+“ über den Spurköpfen, „Spur mit Drum-Kit“. Im Spurkopf steht „Drums · Drum-Kit“.
-2. **Muster zeichnen:** Stift wählen und auf der Drums-Spur über zwei Takte ziehen. Es entsteht der Clip „Muster 1“.
-3. **Step-Sequencer öffnen:** Zeiger wählen, Doppelklick auf den Clip. Unten steht „+ Zeile · Sample aus der Bibliothek hierher ziehen“.
+2. **Muster anlegen:** Rechtsklick in die leere Fläche der Drums-Spur, „Leeres Muster hier anlegen“. Es entsteht der Clip „Muster 1“, einen Takt lang. Der Stift zeichnet seit dem 1.12. immer einen MIDI-Clip, auch auf der Drum-Spur.
+3. **Step-Sequencer öffnen:** Zeiger wählen, Doppelklick auf den Clip. Unten steht „+ Zeile“ mit dem Hinweis „Sample hierher ziehen: neue Zeile · auf eine Zeile: ersetzt ihren Klang“.
 4. **Samples hineinziehen:**
-   - Links „Samples“ öffnen und eine Kick in den Step-Sequencer ziehen. Der Editor wird bernsteinfarben umrandet, nach dem Loslassen gibt es die Zeile.
+   - Links „Samples“ öffnen und eine Kick in den leeren Bereich unter den Zeilen ziehen. Die Zeile „+ Zeile“ wird getönt, nach dem Loslassen gibt es die neue Zeile.
+   - Ein anderes Sample **auf eine vorhandene Zeile** ziehen: Die Zeile ist bernsteinfarben umrandet, nach dem Loslassen spielt sie den neuen Klang (seit 1.12.). Steps und Regler bleiben, Strg+Z holt den alten Klang zurück.
    - Dasselbe mit einer geschlossenen und einer offenen Hi-Hat und einer Snare.
    - **Bitte auch eine Datei aus Dolphin hineinziehen, das ist nicht geprüft.**
 5. **Steps setzen:**
    - Kick auf 1, 5, 9, 13 klicken.
    - Über die Hat-Zeile ziehen: Es malt. Auf einem gesetzten Step beginnen und ziehen: Es löscht. Die rechte Maustaste löscht ebenfalls.
-6. **Leise abspielen:** Der laufende Step leuchtet. Der Clip im Arrangement zeigt die Steps und wiederholt sich im zweiten Takt.
+6. **Leise abspielen:** Der laufende Step leuchtet. Der Clip im Arrangement zeigt die Steps und wiederholt sich im zweiten Takt. Stop schneidet die Klänge seit dem 1.12. nicht mehr ab: Eine lange Kick klingt nach dem Stop aus.
 7. **Choke:** Hat offen auf Step 3, Hat zu auf Step 5: Die offene Hat bricht ab, wenn die geschlossene kommt. Rechtsklick auf „Hat zu“, Choke-Gruppe auf „keine“ ziehen: Die offene klingt aus.
 8. **Regler:**
    - Am Regler der Kick ziehen (leiser), Doppelklick setzt 0 dB.
@@ -189,13 +190,14 @@ Diese Schritte nehmen eigene Samples aus deiner Bibliothek. Die drei Werks-Kits 
     - Länge auf 32 stellen: zwei Takte, der zweite ist leer.
     - Schritt auf 1/8 T: Dreiergruppen.
 11. **Zeilenmenü:** Rechtsklick auf einen Namen: „Jeden 4. Step füllen“, zweimal „Nach rechts schieben“, „Duplizieren“, „Leeren“. Eine Zeile am Namen nach unten ziehen. Doppelklick auf den Namen benennt um.
-12. **Anhören:** Ein Klick auf einen Zeilennamen spielt den Klang leise an.
+12. **Anhören:** Ein Klick auf einen Zeilennamen spielt den Klang über die Spur, so wie im Mix (seit 1.12.). **Das ist lauter als vorher:** Es gilt die volle Spurlautstärke, nur noch der Kopfhörer-Deckel am Ausgang begrenzt. Fader der Spur herunterziehen und wieder klicken: leiser.
 13. **Leiste „Steps“:**
     - Links „Steps“ öffnen und „Muster 1“ noch einmal auf die Spur ziehen: zweiter Clip, dasselbe Muster.
     - Einen Step ändern: Beide Clips ändern sich.
-    - Rechtsklick auf den zweiten Clip, „Eigenständig machen“: Jetzt ändert sich nur noch einer.
+    - Rechtsklick auf den zweiten Clip, „Eigenständig machen“: Jetzt ändert sich nur noch einer. Die Kopie heißt „Muster 1 (Kopie)“ (seit 1.12.).
+    - Rechtsklick auf ein Muster in der Leiste: „Löschen“ ist grau, solange Clips es benutzen, und nennt ihre Zahl (seit 1.12.).
 14. **Clip wie jeder Clip:** An der rechten Kante länger ziehen (wiederholt sich), mit der Schere teilen, mit Alt kopieren, Strg+Z.
-15. **Plugin-Spur:** MIDI-Spur mit Serum 2, die Leiste „Steps“ offen lassen, mit dem Stift einen Clip zeichnen, doppelklicken. Die Zeilen heißen C1, D1, F#1, A#1 und spielen Serum. Rechtsklick auf eine Zeile, „Ton“ ziehen.
+15. **Plugin-Spur:** MIDI-Spur mit Serum 2, Rechtsklick in die leere Spurfläche, „Leeres Muster hier anlegen“, doppelklicken. Die Zeilen heißen C1, D1, F#1, A#1 und spielen Serum. Rechtsklick auf eine Zeile, „Ton“ ziehen.
 16. **Neustart:** Strg+S, OSYNTH schließen, neu starten: Muster, Kit und Klänge sind da, auch wenn die Bibliothek inzwischen umsortiert ist.
 17. **Export:** Strg+B und die Datei anhören: Sie klingt wie die Wiedergabe.
 18. **Versionen:** Einen Step ändern und ins Versionsmenü schauen: „Muster ‚Muster 1‘: ‚Kick‘ geändert (5 statt 4 Steps)“.
@@ -222,7 +224,7 @@ Die Kits hat noch niemand gehört. Bitte besonders leise anfangen.
 11. **Clip länger ziehen:** Die rechte Kante auf 16 Takte ziehen. Die ersten acht Takte bleiben, neue kommen dazu.
 12. **Zweiter Stil:** „House“ auf die Drums-Spur hinter den ersten Clip ziehen. Das Kit bleibt „Hart“.
 13. **Die drei Kits anhören:**
-    - „+“ über den Spurköpfen, „Drum-Kit Rund“. Auf der neuen Spur mit dem Stift ein Muster zeichnen, doppelklicken und die Zeilennamen der Reihe nach anklicken (das spielt jeden Klang leise an).
+    - „+“ über den Spurköpfen, „Drum-Kit Rund“. Auf der neuen Spur per Rechtsklick „Leeres Muster hier anlegen“, doppelklicken und die Zeilennamen der Reihe nach anklicken (das spielt jeden Klang über die Spur an, seit 1.12. in Spurlautstärke: Fader vorher herunterziehen).
     - Rechtsklick auf den Spurkopf, „Drum-Kit Druck“, wieder durchklicken. Dasselbe mit „Drum-Kit Hart“.
     - Wo stört ein Klang (Kick zu lang, Snare zu dünn, Hats zu scharf)?
 14. **Kits im Zusammenhang:** Einen Drummer-Clip abspielen und über den Spurkopf zwischen den drei Kits wechseln.
