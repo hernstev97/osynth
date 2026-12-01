@@ -150,6 +150,8 @@ pub struct App {
     /// Kopfhörer und Puffer aus den Einstellungen schon an Oberfläche und Engine gegeben
     einst_angewandt: bool,
     einst_dialog: crate::einstellungen_dialog::Dialog,
+    /// Übersicht aller Tastenkürzel als Overlay (OSY-93)
+    kuerzel_overlay: crate::kuerzel_overlay::KuerzelOverlay,
     /// Werkzeuge (OSY-54): Wiedergabe eines Marquee-Bereichs stoppt hier; Solo-Werkzeug läuft
     werkzeug_lauf: crate::arrangement::werkzeuge::Lauf,
     /// Automation (OSY-21): Anzeigewerte der Regler, Aufzeichnung (Touch, Latch, Write)
@@ -472,6 +474,7 @@ impl App {
             einst_offen: None,
             einst_angewandt: false,
             einst_dialog: Default::default(),
+            kuerzel_overlay: Default::default(),
             werkzeug_lauf: Default::default(),
             automation: Default::default(),
         };
@@ -1175,6 +1178,11 @@ impl App {
         self.einst_dialog.offen.then_some(self.einst_dialog.reiter)
     }
 
+    /// Für Tests und Bilder: Ist die Tastenkürzel-Übersicht (OSY-93) offen?
+    pub fn kuerzel_overlay_offen(&self) -> bool {
+        self.kuerzel_overlay.offen
+    }
+
     /// Für Tests: aktuelles Export-Ziel im Export-Dialog.
     pub fn export_ziel(&self) -> Option<&Path> {
         self.export.ziel().map(PathBuf::as_path)
@@ -1487,6 +1495,7 @@ impl App {
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
             Aktion::SpurLoeschen { spur } => self.spur_loeschen_anstossen(spur),
             Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
+            Aktion::KuerzelUebersicht => self.kuerzel_overlay.oeffnen(),
             Aktion::Beenden => self.beenden_anstossen(),
             Aktion::ClipSolo { clip, schlag } => self.clip_solo(clip, schlag),
             Aktion::ClipSoloSpringen(s) => self.befehl(Befehl::Springen(s)),
@@ -1537,7 +1546,7 @@ impl App {
 
     fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
         // offener Dialog: keine Kürzel (Leertaste soll dort nicht abspielen)
-        if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
+        if self.einst_dialog.offen || self.kuerzel_overlay.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
         // Rückfrage „Bus löschen“ (af-41): Eingabe und Esc gehören dem Dialog
@@ -1583,6 +1592,7 @@ impl App {
                 Taste::Neu => aktionen.push(Aktion::NeuesProjekt),
                 Taste::Beenden => self.beenden_anstossen(),
                 Taste::Einstellungen => aktionen.push(Aktion::Einstellungen(None)),
+                Taste::KuerzelUebersicht => self.kuerzel_overlay.umschalten(),
                 Taste::Mixer | Taste::Pianoroll => {
                     let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
                     // wie Logic: X bzw. P blendet ein und aus
@@ -2070,6 +2080,7 @@ impl App {
         self.wiederherstellen_frage(&ctx);
         self.oeffnen_fehler_zeigen(&ctx);
         self.einstellungen_dialog_zeigen(&ctx, &mut aktionen);
+        self.kuerzel_overlay.zeichnen(&ctx, &self.einst, &mut aktionen);
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar

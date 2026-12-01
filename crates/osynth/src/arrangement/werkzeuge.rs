@@ -63,6 +63,18 @@ pub const MENUE: [Werkzeug; 12] = [
 /// Standard des Strg+Klick-Werkzeugs (Logic: Marquee).
 pub const STRG_STANDARD: Werkzeug = Werkzeug::Marquee;
 
+/// Zifferntasten 1 bis 9 für die ersten neun Werkzeuge im offenen Menü (OSY-92).
+pub const ZIFFERN: [Key; 9] = [
+    Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9,
+];
+
+/// Welches Werkzeug das per T / Umschalt+T geöffnete Menü an der Maus setzt (OSY-92).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenueZiel {
+    Links,
+    Strg,
+}
+
 impl Werkzeug {
     pub fn name(self) -> &'static str {
         match self {
@@ -97,6 +109,11 @@ impl Werkzeug {
             Werkzeug::Marquee => Key::R,
             Werkzeug::Flex => Key::F,
         }
+    }
+
+    /// Direkte Ziffer (1–9) im offenen Werkzeugmenü, falls unter den ersten neun (OSY-92).
+    pub fn ziffer(self) -> Option<u8> {
+        MENUE.iter().take(ZIFFERN.len()).position(|&w| w == self).map(|i| (i + 1) as u8)
     }
 
     pub fn icon(self) -> Icon {
@@ -178,8 +195,8 @@ pub fn werkzeug_fuer(links: Werkzeug, strg: Werkzeug, rechts: Option<Werkzeug>, 
 const LISTE_B: f32 = 300.0;
 const ZEILE_H: f32 = 26.0;
 
-/// Flache Liste aller Werkzeuge (Symbol, Name, Buchstabe; gesperrte grau mit Hinweis). Ein
-/// Klick oder der Buchstabe wählt. Liefert das gewählte Werkzeug.
+/// Flache Liste aller Werkzeuge (Symbol, Name, Ziffer 1–9 und Buchstabe; gesperrte grau mit Hinweis).
+/// Ein Klick, eine Ziffer (1–9, OSY-92) oder der Buchstabe wählt. Liefert das gewählte Werkzeug.
 pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
     let mut neu = None;
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -201,7 +218,11 @@ pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
                 p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, h, theme::schrift(11.0), theme::T_3);
             }
             None => {
-                p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, w.buchstabe().name(), theme::schrift_medium(12.0), theme::T_3);
+                let kuerzel = match w.ziffer() {
+                    Some(z) => format!("{z} · {}", w.buchstabe().name()),
+                    None => w.buchstabe().name().to_string(),
+                };
+                p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift_medium(12.0), theme::T_3);
             }
         }
         if resp.clicked() {
@@ -211,19 +232,32 @@ pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
             resp.on_hover_text(h);
         }
     }
-    // Buchstaben wie in Logic
+    // Ziffern 1–9 direkt (OSY-92), dann Buchstaben wie in Logic
     if neu.is_none() {
-        neu = ui.input_mut(|i| MENUE.into_iter().filter(|w| w.gesperrt().is_none()).find(|w| i.consume_key(Modifiers::NONE, w.buchstabe())));
+        neu = ui.input_mut(|i| {
+            ZIFFERN
+                .into_iter()
+                .enumerate()
+                .find(|(_, key)| i.consume_key(Modifiers::NONE, *key) || i.consume_key(Modifiers::SHIFT, *key))
+                .and_then(|(idx, _)| MENUE.get(idx).copied())
+                .filter(|w| w.gesperrt().is_none())
+                .or_else(|| MENUE.into_iter().filter(|w| w.gesperrt().is_none()).find(|w| i.consume_key(Modifiers::NONE, w.buchstabe())))
+        });
     }
     neu
 }
 
 /// Werkzeugknopf `[Symbol ⌄]` mit Menü. `rolle` ist der feste Name („Linksklick-Werkzeug“).
 /// Liefert das Rechteck und ob das Menü offen ist.
-pub fn knopf(ui: &mut Ui, id: &str, links: Pos2, w: &mut Werkzeug, rolle: &str) -> (Rect, bool) {
+pub fn knopf(ui: &mut Ui, id: &str, links: Pos2, w: &mut Werkzeug, rolle: &str, kuerzel: &str) -> (Rect, bool) {
     let seg = Segment { icon: Some(w.icon()), chevron: true, tipp: Some(rolle.to_string()), ..Default::default() };
     let (rs, rect) = malen::grp(ui, Id::unique(id), links, GrpArt::Klein, &[seg]);
-    let resp = rs[0].clone().on_hover_text(format!("{}: {}", w.name(), w.tipp()));
+    let tipp = if kuerzel.is_empty() {
+        format!("{}: {}", w.name(), w.tipp())
+    } else {
+        format!("{} ({kuerzel}): {}", w.name(), w.tipp())
+    };
+    let resp = rs[0].clone().on_hover_text(tipp);
     let mut offen = false;
     // ein Klick auf einen gesperrten Eintrag lässt das Menü offen
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -239,25 +273,37 @@ pub fn knopf(ui: &mut Ui, id: &str, links: Pos2, w: &mut Werkzeug, rolle: &str) 
 }
 
 impl Arrangement {
-    /// Ist eines der Werkzeugmenüs offen? Dann gehen Buchstaben an das Menü, nicht an die Kürzel.
+    /// Ist eines der Werkzeugmenüs offen? Dann gehen Tasten an das Menü, nicht an die Kürzel.
     pub fn werkzeugmenue_offen(&self) -> bool {
         self.wz.menue_offen || self.wz.t_menue.is_some()
     }
 
-    /// T-Menü (Logic): Liste an der Maus, wählt das Linksklick-Werkzeug. Esc oder ein Klick
-    /// daneben schließt.
+    /// Für Tests: Welches T-Menü an der Maus ist offen (`Links` bei T, `Strg` bei Umschalt+T)?
+    pub fn t_menue_ziel(&self) -> Option<MenueZiel> {
+        self.wz.t_menue.map(|(_, z)| z)
+    }
+
+    /// T-Menü (Logic, OSY-92): Liste an der Maus, wählt bei T das Linksklick-Werkzeug und bei
+    /// Umschalt+T das Strg+Klick-Werkzeug. Esc oder ein Klick daneben schließt.
     pub(super) fn t_menue_zeigen(&mut self, ctx: &egui::Context) {
-        let Some(pos) = self.wz.t_menue else { return };
+        let Some((pos, ziel)) = self.wz.t_menue else { return };
         let mut zu = ctx.input(|i| i.key_pressed(Key::Escape));
+        let (titel, aktuell) = match ziel {
+            MenueZiel::Links => (LINKS_NAME, self.werkzeug),
+            MenueZiel::Strg => (STRG_NAME, self.werkzeug_strg),
+        };
         let inner = egui::Area::new(Id::unique("arr-t-menue")).order(egui::Order::Foreground).fixed_pos(pos).constrain(true).show(ctx, |ui| {
             malen::menue_rahmen().show(ui, |ui| {
                 ui.set_width(LISTE_B);
-                malen::menue_titel(ui, LINKS_NAME);
-                liste(ui, self.werkzeug)
+                malen::menue_titel(ui, titel);
+                liste(ui, aktuell)
             })
         });
         if let Some(w) = inner.inner.inner {
-            self.werkzeug = w;
+            match ziel {
+                MenueZiel::Links => self.werkzeug = w,
+                MenueZiel::Strg => self.werkzeug_strg = w,
+            }
             zu = true;
         }
         let rect = inner.response.rect;
@@ -269,8 +315,10 @@ impl Arrangement {
 
     /// Werkzeugleiste: die beiden Werkzeugmenüs ab `x`; liefert das rechte Ende.
     pub(super) fn werkzeug_knoepfe(&mut self, ui: &mut Ui, x: f32, cy: f32) -> f32 {
-        let (r1, o1) = knopf(ui, "arr-werkzeug-links", pos2(x, cy), &mut self.werkzeug, LINKS_NAME);
-        let (r2, o2) = knopf(ui, "arr-werkzeug-strg", pos2(r1.max.x + 6.0, cy), &mut self.werkzeug_strg, STRG_NAME);
+        let k_links = crate::tasten::text(crate::tasten::Taste::Werkzeugmenue);
+        let k_strg = crate::tasten::text(crate::tasten::Taste::StrgWerkzeugmenue);
+        let (r1, o1) = knopf(ui, "arr-werkzeug-links", pos2(x, cy), &mut self.werkzeug, LINKS_NAME, &k_links);
+        let (r2, o2) = knopf(ui, "arr-werkzeug-strg", pos2(r1.max.x + 6.0, cy), &mut self.werkzeug_strg, STRG_NAME, &k_strg);
         self.wz.menue_offen = o1 || o2;
         r2.max.x
     }
@@ -285,8 +333,8 @@ impl Arrangement {
 pub struct Zustand {
     /// Marquee-Bereich (bleibt stehen, bis Esc, ein Klick daneben oder ein neuer Bereich)
     pub marquee: Option<super::marquee::Marquee>,
-    /// T-Menü offen an dieser Stelle
-    pub t_menue: Option<Pos2>,
+    /// T- / Umschalt+T-Menü offen an dieser Stelle (OSY-92)
+    pub t_menue: Option<(Pos2, MenueZiel)>,
     pub menue_offen: bool,
     /// Werkzeug der laufenden Geste und ob mit der rechten Maustaste
     pub(super) druck: Option<(Werkzeug, bool)>,

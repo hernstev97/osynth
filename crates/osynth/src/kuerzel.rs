@@ -53,6 +53,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::SpurLoeschen, "Spur löschen", "Bearbeiten"),
     (Taste::Abbrechen, "Auswahl aufheben", "Bearbeiten"),
     (Taste::Werkzeugmenue, "Werkzeugmenü an der Maus", "Bearbeiten"),
+    (Taste::StrgWerkzeugmenue, "Strg+Klick-Werkzeugmenü", "Bearbeiten"),
     (Taste::Mixer, "Mixer ein/aus", "Ansicht"),
     (Taste::GlobaleSpuren, "Tempo-Spur ein/aus", "Ansicht"),
     (Taste::Pianoroll, "Editor ein/aus", "Ansicht"),
@@ -74,6 +75,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Neu, "Neues Projekt", "Projekt"),
     (Taste::Oeffnen, "Projekt öffnen", "Projekt"),
     (Taste::Einstellungen, "Einstellungen", "Projekt"),
+    (Taste::KuerzelUebersicht, "Tastenkürzel-Übersicht", "Projekt"),
     (Taste::Beenden, "OSYNTH beenden", "Projekt"),
 ];
 

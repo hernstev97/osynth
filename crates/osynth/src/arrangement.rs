@@ -342,7 +342,11 @@ impl Arrangement {
         match t {
             Taste::Werkzeugmenue => {
                 let mitte = self.spuren_rect.center();
-                self.wz.t_menue = Some(self.wz.maus.unwrap_or(mitte));
+                self.wz.t_menue = Some((self.wz.maus.unwrap_or(mitte), werkzeuge::MenueZiel::Links));
+            }
+            Taste::StrgWerkzeugmenue => {
+                let mitte = self.spuren_rect.center();
+                self.wz.t_menue = Some((self.wz.maus.unwrap_or(mitte), werkzeuge::MenueZiel::Strg));
             }
             Taste::Einrasten => self.raster.umschalten(),
             Taste::Loeschen => {

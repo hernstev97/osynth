@@ -56,6 +56,10 @@ pub enum Taste {
     Einstellungen,
     /// T: Werkzeugmenü an der Maus (Logic, OSY-54)
     Werkzeugmenue,
+    /// Umschalt+T: Strg+Klick-Werkzeugmenü an der Maus (OSY-92)
+    StrgWerkzeugmenue,
+    /// F1: Übersicht aller Tastenkürzel als Overlay (OSY-93)
+    KuerzelUebersicht,
     /// A: Unterspuren der Automation ein- und ausblenden (Logic, OSY-21)
     Automation,
     /// G: globale Spur (Tempo und Taktart) ein- und ausblenden (Logic, OSY-23)
@@ -78,6 +82,7 @@ const fn k(taste: Key, strg: bool, umschalt: bool, aktion: Taste) -> Kuerzel {
 pub const KUERZEL: &[Kuerzel] = &[
     k(Key::Z, true, true, Taste::Wiederholen),
     k(Key::I, true, true, Taste::AudioImportieren),
+    k(Key::T, false, true, Taste::StrgWerkzeugmenue),
     k(Key::ArrowUp, false, true, Taste::OktaveHoch),
     k(Key::ArrowDown, false, true, Taste::OktaveRunter),
     k(Key::Space, false, false, Taste::PlayStop),
@@ -120,6 +125,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::ArrowRight, false, false, Taste::Rechts),
     k(Key::Escape, false, false, Taste::Abbrechen),
     k(Key::T, false, false, Taste::Werkzeugmenue),
+    k(Key::F1, false, false, Taste::KuerzelUebersicht),
     k(Key::A, false, false, Taste::Automation),
     k(Key::G, false, false, Taste::GlobaleSpuren),
 ];

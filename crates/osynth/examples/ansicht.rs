@@ -102,12 +102,12 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -166,7 +166,13 @@ fn main() {
         klick(&mut hh, "Nein"); // Tempo-Frage nach dem ersten Import
     }
     match szene.as_str() {
-        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" | "werkzeuge-gemerkt" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
+        "werkzeugmenue" | "werkzeugmenue-t" | "werkzeugmenue-strg-t" | "marquee" | "blende" | "werkzeuge-gemerkt" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
+        "kuerzel-overlay" => {
+            taste(&mut hh, Key::F1, Modifiers::NONE);
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
         s if s.starts_with("marquee-einfuegen") || s.starts_with("marquee-entf") || s.starts_with("kleben-stumm") => werkzeug_szene(&mut hh, s, &klick),
         "blende-kurven" | "blende-biegen" => kurven_szene(&mut hh, &szene, &klick),
         "einstellungen-rechte-maus" => {
@@ -605,6 +611,15 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             hh.event(Event::Key { key: Key::T, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
             hh.step();
             hh.event(Event::Key { key: Key::T, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+        }
+        "werkzeugmenue-strg-t" => {
+            let p = lage(hh, 1, 18.0);
+            hh.event(Event::PointerMoved(p));
+            hh.step();
+            let umschalt = Modifiers { shift: true, ..Modifiers::NONE };
+            hh.event(Event::Key { key: Key::T, physical_key: None, pressed: true, repeat: false, modifiers: umschalt });
+            hh.step();
+            hh.event(Event::Key { key: Key::T, physical_key: None, pressed: false, repeat: false, modifiers: umschalt });
         }
         "marquee" => {
             klick(hh, "Linksklick-Werkzeug");
