@@ -1983,6 +1983,59 @@ mod tests {
         assert!(klang_als_zeile(&mut p, &mc, "Snare", sample("sn")).is_err());
     }
 
+    /// st-m-07: Ein Sample auf einer vorhandenen Zeile ersetzt deren Klang; der Name folgt dem
+    /// Sample, solange ihn niemand von Hand vergeben hat.
+    #[test]
+    fn sample_ersetzt_den_klang_einer_zeile() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c = muster_ablegen(&mut p, &mut a, None, 0.0, None).unwrap();
+        let z = klang_als_zeile(&mut p, &c, "Kick 909", sample("Kick 909")).unwrap();
+        let hat = klang_als_zeile(&mut p, &c, "Hat offen", sample("Hat offen")).unwrap();
+        {
+            let k = p.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap();
+            (k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.farbe) = (-3.0, -0.5, 7.0, 2, 5);
+            let zeile = p.muster[0].zeile_mut(&z).unwrap();
+            zeile.setzen(4, Some(77));
+            zeile.solo = true;
+        }
+        let id = p.spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().id.clone();
+        assert_eq!(klang_ersetzen(&mut p, &c, &z, "Kick Sub", sample("Kick Sub")).unwrap(), z);
+        let k = p.spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().clone();
+        assert_eq!((k.sample.datei.as_str(), k.name.as_str(), k.id.as_str()), ("Kick Sub.wav", "Kick Sub", id.as_str()));
+        assert_eq!((k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.farbe), (-3.0, -0.5, 7.0, 2, 5), "Werte des Klangs bleiben");
+        let zeile = p.muster[0].zeile(&z).unwrap();
+        assert_eq!((zeile.name.as_str(), zeile.ton, zeile.solo, zeile.anschlag(4)), ("Kick Sub", 36, true, Some(77)));
+        assert_eq!((p.muster[0].zeilen.len(), p.spuren[0].drumkit.as_ref().unwrap().klaenge.len()), (2, 2), "nichts kommt dazu");
+        // von Hand benannt: der Name bleibt (im Kit und in der Zeile)
+        p.spuren[0].drumkit.as_mut().unwrap().klang_mut(46).unwrap().name = "Zisch".into();
+        p.muster[0].zeile_mut(&hat).unwrap().name = "Zisch".into();
+        assert!(!name_vom_sample(p.spuren[0].drumkit.as_ref().unwrap().klang(46).unwrap()));
+        klang_ersetzen(&mut p, &c, &hat, "Ride", sample("Ride")).unwrap();
+        let k = p.spuren[0].drumkit.as_ref().unwrap().klang(46).unwrap();
+        assert_eq!((k.sample.datei.as_str(), k.name.as_str(), k.choke), ("Ride.wav", "Zisch", 1));
+        assert_eq!(p.muster[0].zeile(&hat).unwrap().name, "Zisch");
+        // Werks-Klang: „Kick“ mit „Hart Kick.wav“ ist kein Name von Hand
+        let mut werk = osynth_modell::Klang::neu("Kick", 36, sample("Hart Kick"));
+        assert!(name_vom_sample(&werk));
+        werk.name = "Kick Hart".into();
+        assert!(name_vom_sample(&werk), "zweiter Klang derselben Rolle");
+        werk.name = "Meine Kick".into();
+        assert!(!name_vom_sample(&werk));
+        // Zeile ohne Klang im Kit (Ton 50): ihr Ton bekommt den Klang, mit der Farbe der Zeile
+        let leer = p.muster[0].zeile_hinzufuegen("D2", 50, 7);
+        klang_ersetzen(&mut p, &c, &leer, "Tom", sample("Tom")).unwrap();
+        let k = p.spuren[0].drumkit.as_ref().unwrap().klang(50).unwrap();
+        assert_eq!((k.name.as_str(), k.sample.datei.as_str(), k.farbe), ("Tom", "Tom.wav", 7));
+        assert_eq!(p.muster[0].zeile(&leer).unwrap().name, "Tom");
+        // unbekannte Zeile, Spur mit Plugin-Instrument: Klartext, nichts ändert sich
+        assert!(klang_ersetzen(&mut p, &c, "fehlt", "X", sample("X")).is_err());
+        p.spuren[0].kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "s", "Serum 2").instrument = true;
+        let e = klang_ersetzen(&mut p, &c, &z, "X", sample("X")).unwrap_err();
+        assert!(e.contains("Serum 2"), "{e}");
+        assert_eq!(p.spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().name, "Kick Sub");
+    }
+
     /// Muster-Clips verhalten sich wie jeder Clip: kürzen, links kürzen, mit dem Loop-Griff
     /// aufziehen, teilen, kopieren, kleben. Der Inhalt bleibt dabei an seiner Stelle im Song.
     #[test]
