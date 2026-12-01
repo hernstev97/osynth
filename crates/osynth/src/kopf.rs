@@ -345,7 +345,7 @@ impl Kopf {
                     aktionen.push(Aktion::AudioImportieren { spur: None, position: 0.0 });
                     ui.close();
                 }
-                if malen::menue_eintrag(ui, "Als WAV exportieren …", &tasten::text(Taste::Export), true).clicked() {
+                if malen::menue_eintrag(ui, "Exportieren …", &tasten::text(Taste::Export), true).clicked() {
                     aktionen.push(Aktion::ExportDialog);
                     ui.close();
                 }

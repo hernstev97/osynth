@@ -144,7 +144,7 @@ fn menue_eintrag_beendet_wie_strg_q() {
     klick(&mut h, egui::pos2(142.0, theme::KOPF_H / 2.0));
     let beenden = eintrag(&mut h, "OSYNTH beenden");
     // ganz unten: unter allen anderen Einträgen und unter dem Namensfeld
-    for anderer in ["Neues Projekt …", "Öffnen …", "Als WAV exportieren …", "Einstellungen …"] {
+    for anderer in ["Neues Projekt …", "Öffnen …", "Exportieren …", "Einstellungen …"] {
         assert!(eintrag(&mut h, anderer).max.y <= beenden.min.y, "„{anderer}“ steht nicht über „OSYNTH beenden“");
     }
     assert_eq!(osynth::tasten::text(osynth::tasten::Taste::Beenden), "Strg+Q", "Kürzel, das der Eintrag rechts zeigt");
