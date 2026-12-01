@@ -421,7 +421,11 @@ fn wiedergabe_gegen_export(d: &Path, p: &Projekt, name: &str, streng: bool) -> O
     let [l, r] = ps.rendern(n, 256);
     assert!(v.iter().all(|x| x.is_finite()), "{name}: Export enthält NaN oder unendlich");
     let mut groesste = 0f32;
-    for i in 0..n {
+    // Der erste Block nach dem Aufbau des Graphen rechnet ohne Rampen (Fader und Automation
+    // springen dort je Stück von 16 Samples, statt zu gleiten). Der Export rechnet mit Blöcken zu
+    // 1024, die Wiedergabe hier mit 256: Bis dahin dürfen beide um den Weg eines Stücks
+    // auseinanderliegen, verglichen wird ab dem zweiten Block des Exports.
+    for i in 1040.min(n)..n {
         groesste = groesste.max((v[2 * i] - l[i]).abs()).max((v[2 * i + 1] - r[i]).abs());
     }
     Some((groesste, v.iter().fold(0f32, |m, x| m.max(x.abs()))))

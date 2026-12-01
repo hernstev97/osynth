@@ -30,8 +30,14 @@ pub fn sandkasten() {
         for u in ["home", "run", "config", "data"] {
             std::fs::create_dir_all(d.join(u)).unwrap();
         }
+        // cargo (für das Test-Plugin) behält sein Zuhause, sonst lädt und baut es alles neu
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let cargo = std::env::var_os("CARGO_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".cargo"));
+        let rustup = std::env::var_os("RUSTUP_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".rustup"));
         // SAFETY: einmal, bevor der Test etwas startet, das die Umgebung liest
         unsafe {
+            std::env::set_var("CARGO_HOME", cargo);
+            std::env::set_var("RUSTUP_HOME", rustup);
             std::env::set_var("HOME", d.join("home"));
             std::env::set_var("XDG_CONFIG_HOME", d.join("config"));
             std::env::set_var("XDG_DATA_HOME", d.join("data"));
@@ -305,7 +311,7 @@ pub fn wav_sinus(pfad: &Path, hz: f64, amp: f64, sek: f64) {
 /// Test-Plugin und Worker bauen (schnell, wenn aktuell); Pfad des Bundles.
 pub fn testplugin() -> String {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let ok = std::process::Command::new(cargo).args(["build", "-p", "osynth-testplugin", "-p", "osynth-plugin-worker"]).current_dir(env!("CARGO_MANIFEST_DIR")).status().expect("cargo").success();
+    let ok = std::process::Command::new(cargo).args(["build", "--offline", "-p", "osynth-testplugin", "-p", "osynth-plugin-worker"]).current_dir(env!("CARGO_MANIFEST_DIR")).status().expect("cargo").success();
     assert!(ok, "Test-Plugin oder Worker ließ sich nicht bauen");
     let so = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/libosynth_testplugin.so");
     so.canonicalize().expect("libosynth_testplugin.so").to_string_lossy().to_string()
