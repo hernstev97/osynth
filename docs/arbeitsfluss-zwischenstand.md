@@ -67,9 +67,9 @@ cargo build --release -p osynth -p osynth-plugin-worker
 1. MIDI-Spur anlegen, mit dem Stift einen Clip über zwei Takte zeichnen, doppelklicken. Unten erscheint die Anschlag-Spur.
 2. Ein paar Noten zeichnen, dann den Zeiger wählen und an der **linken Kante** einer Note ziehen. Der Anfang rastet ein, das Ende bleibt stehen. Mit Alt+Umschalt geht es ohne Raster (seit OSY-54, vorher Strg), Strg+Z nimmt es zurück.
 3. Zwei Noten wählen (Umschalt) und Strg+X drücken: Beide sind weg. Mit Strg+V kommen sie am Playhead wieder.
-4. **Strg+↓ / Strg+↑** ändern die Zeilenhöhe. Eine Note wählen und **Z** drücken: Sie füllt das Bild. Dann Esc und noch einmal Z: Der ganze Clip ist zu sehen.
-5. Die Bildlaufleisten unten und rechts ziehen. Ein Klick neben den Griff blättert eine Seite weiter.
-6. Noten absichtlich ungenau zeichnen (Raster „Aus“). Den Pfeil neben „Quantisieren“ öffnen und einstellen: 1/8, Stärke 50 %, Swing etwa 60 %, „Notenenden“, dann „Anwenden“. Danach Strg+Z und Q drücken: Es kommt dasselbe Ergebnis heraus.
+4. **Strg+↓ / Strg+↑** ändern die Zeilenhöhe. Eine Note wählen und **Z** drücken: Sie füllt das Bild. Noch einmal Z: Der Ausschnitt von vorher ist zurück (seit 1.12.). Dann Z, Esc und wieder Z: Der ganze Clip ist zu sehen.
+5. Mit dem Rad scrollen: Die Bildlaufleisten erscheinen über den Noten und blenden sich nach gut einer Sekunde aus (seit 1.12.). Die Maus an den unteren oder rechten Rand halten: Die Leiste kommt und lässt sich ziehen. Ein Klick neben den Griff blättert eine Seite weiter.
+6. Noten absichtlich ungenau zeichnen (Raster „Aus“). Den Pfeil neben „Quantisieren“ öffnen und einstellen: 1/8, Stärke 50 %, Swing etwa 60 %, „Notenenden“. Jede Änderung wirkt sofort auf die Noten (seit 1.12., „Anwenden“ gibt es nicht mehr). Daneben klicken, dann Strg+Z: Alles steht wie vor dem Öffnen. Danach Q drücken: Es kommt dasselbe Ergebnis heraus.
 7. Anschlag-Spur:
    - Mit dem Zeiger an einem Balken ziehen.
    - Alle Noten wählen (Strg+A) und noch einmal ziehen: Alle ändern sich gleich.
@@ -80,11 +80,11 @@ cargo build --release -p osynth -p osynth-plugin-worker
 ### Spuren, Zoom und Plugins ziehen (OSY-2, OSY-3, OSY-7, OSY-8, OSY-9)
 
 1. **Plugin ablegen:**
-   - In der Leiste links „Plugins“ öffnen und Serum 2 unter die letzte Spur ziehen. Beim Ziehen steht dort „Neue MIDI-Spur mit Serum 2“, nach dem Loslassen ist die Spur mit Serum da.
+   - In der Leiste links „Plugins“ öffnen und Serum 2 unter die letzte Spur ziehen. Beim Ziehen steht dort „Neue MIDI-Spur mit Serum 2“, nach dem Loslassen ist die Spur mit Serum da. Sie heißt „Serum 2“ (seit 1.12.), eine Spur vom „+“ heißt weiter „MIDI 2“.
    - Einen Effekt (Dragonfly) auf einen Spurkopf ziehen: Er landet in der Kette dieser Spur.
    - Serum über eine Audiospur ziehen: Der Rahmen ist grau.
 2. **Mixer:**
-   - Mit X den Mixer öffnen und einen Effekt in die Fläche rechts neben die Kanäle ziehen: Eine neue Audiospur erscheint.
+   - Mit X den Mixer öffnen und einen Effekt in die Fläche rechts neben die Kanäle ziehen: Eine neue Audiospur erscheint, sie heißt wie der Effekt.
    - Einen Effekt auf einen leeren Insert ziehen: Er landet dort. Das ging vorher nicht.
 3. **Umsortieren:**
    - Eine Spur am Namen im Spurkopf nach unten ziehen. Die bernsteinfarbene Linie zeigt das Ziel. Danach Strg+Z.
@@ -98,7 +98,7 @@ cargo build --release -p osynth -p osynth-plugin-worker
    - Einen Clip wählen und Z drücken: Er füllt das Bild. Noch einmal Z: zurück.
    - Ohne Auswahl (Esc) zeigt Z das ganze Projekt.
 7. **Bildlauf und Mitlaufen:**
-   - Hineinzoomen, dann die Leisten unten und rechts ziehen.
+   - Hineinzoomen und scrollen: Die Leisten erscheinen über den Clips und blenden sich wieder aus. Maus an den unteren oder rechten Rand: Die Leiste kommt und lässt sich ziehen.
    - Abspielen: Die Ansicht folgt dem Playhead. „Mitlaufen“ ausschalten: Die Ansicht bleibt stehen. Das gilt auch in der Pianoroll.
    - Bitte auf beiden Monitoren schauen, ob die Leisten scharf sind.
 
@@ -160,10 +160,11 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
 3. **Eingang Audio:**
    - Eine Audiospur anlegen, R einschalten, im Reiter „Geräte“ das Feld „Eingang“ öffnen. „Eingang 1–2“ ist Input 1/2 am Komplete; bisher hing er versehentlich am Onboard-Audio.
    - Leise ein Signal anlegen und I einschalten: Du hörst den Eingang.
-4. **Eingang MIDI:** Auf einer MIDI-Spur im Feld „Eingang“ „Komplete Audio 6 MK2 · MIDI 1“ und einen Kanal wählen. Ein Keyboard an einem anderen Port spielt die Spur dann nicht. Achtung: Gespeicherte qpwgraph-Verbindungen zu `OSYNTH:midi_in` gibt es nicht mehr, die Ports heißen jetzt `midi_in_1` … `midi_in_8`.
+4. **Eingang MIDI:** Auf einer MIDI-Spur im Feld „Eingang“ „Komplete Audio 6 MK2 · MIDI 1“ und einen Kanal wählen. Ein Keyboard an einem anderen Port spielt die Spur dann nicht. Ziehst du das gewählte Keyboard ab, zeigt das Feld „Alle MIDI“ mit einem Punkt, und die Spur hört solange auf alle Eingänge (seit 1.12.); steckt es wieder, gilt wieder nur dieses. Achtung: Gespeicherte qpwgraph-Verbindungen zu `OSYNTH:midi_in` gibt es nicht mehr, die Ports heißen jetzt `midi_in_1` … `midi_in_8`.
 5. **Kürzel:** Strg+, öffnen, Reiter Kürzel. Bei „Metronom“ klicken und Strg+M drücken, Dialog schließen: Strg+M schaltet das Metronom. Danach „Alle zurücksetzen“.
 6. **Beenden:**
    - Etwas ändern (z. B. das Tempo) und das Fenster mit ✕ schließen. Neu starten: Es kommt keine Frage, im Versionsmenü steht „Automatisch beim Beenden“ mit der Änderung.
+   - Im Projektmenü steht ganz unten „OSYNTH beenden  Strg+Q“ (seit 1.12.). Der Eintrag geht denselben Weg.
    - Dasselbe mit Strg+Q.
    - Dasselbe mit `kill $(pgrep -n osynth)` im Terminal. Bitte nur diese eine PID, kein `pkill`.
 
@@ -177,7 +178,7 @@ Das Vorhören läuft durch den Kopfhörer-Deckel (−12 dB), dazu kommt die eige
    - Die Kick stumm schalten: Der Bass duckt weiter, weil die Quelle vor dem Fader abgegriffen wird.
    - Den Abgriff auf „nach dem Fader“ stellen: Mit stummer Kick duckt nichts mehr.
    - Eine zweite Quelle dazunehmen: Das Feld zeigt „Kick + 1“.
-5. **Bus löschen:** Einen Bus anlegen und eine Spur darauf leiten. Rechtsklick auf den Busnamen, „Bus löschen“: Die Spur geht auf den Master. Strg+Z holt den Bus zurück. Entf löscht einen ausgewählten Bus im Mixer ebenso.
+5. **Bus löschen:** Einen Bus anlegen und eine Spur darauf leiten. Rechtsklick auf den Busnamen, „Bus löschen“: Es kommt eine Rückfrage, weil noch eine Spur auf den Bus geleitet ist (seit 1.12.). „Löschen“ oder Eingabe: Die Spur geht auf den Master. Strg+Z holt den Bus zurück. Entf auf einem ausgewählten Bus fragt genauso. Ein Bus ohne Spuren und ohne Sends verschwindet sofort.
 6. **Mixer auf HDMI-A-1:** Alle Kanalzüge bis „Delay Return“ sind ganz sichtbar, der Master verdeckt nichts mehr.
 
 ### Deine Punkte vom 30.11. nachts (OSY-51 bis OSY-56)
@@ -219,24 +220,27 @@ Einrasten hebst du beim Ziehen jetzt mit **Alt+Umschalt** auf statt mit Strg, we
 2. **Menüs:**
    - Oben neben „Arrangement“ das erste Symbol mit ⌄ öffnen: Die Liste zeigt die Werkzeuge mit Buchstaben, Automation und Flex grau.
    - Das zweite ⌄ ist das Strg+Klick-Werkzeug (Marquee).
+   - Beide Werkzeuge anders wählen, OSYNTH beenden und neu starten: Die Wahl ist geblieben (seit 1.12.).
    - Über den Spuren T drücken: Die Liste erscheint an der Maus. R wählt Marquee, Esc schließt.
 3. **Marquee:**
    - Mit Strg über alle drei Spuren ziehen: heller Bereich.
    - Leertaste: Nur der Bereich spielt, dann stoppt es.
    - C: Der Cycle liegt auf dem Bereich.
-   - Entf: Der Inhalt ist weg, die Clips sind an den Grenzen geteilt. Strg+Z.
-   - Strg+C, ins Lineal weiter hinten klicken, Strg+V: Der Bereich steht dort, Lücken inklusive.
+   - Entf: Der Inhalt ist weg, die Clips sind an den Grenzen geteilt, der Bereich ist aufgehoben (seit 1.12.). Strg+Z.
+   - Strg+C, ins Lineal weiter hinten klicken, Strg+V: Der Bereich steht dort, Lücken inklusive. Was vorher an der Stelle lag, ist geleert (seit 1.12.).
    - Strg+T teilt an den Grenzen.
    - Mit dem Zeiger in den Bereich klicken: Die Stücke sind gewählt.
    - Esc hebt den Bereich auf.
 4. **Kleben:**
    - Einen Audioclip mit der Schere teilen, beide Teile wählen, Kleben wählen und auf einen klicken: wieder ein Clip, keine neue Datei.
    - Jetzt an einem Teil vorher eine Blende setzen und kleben: Es entsteht eine neue Datei (im Projekt unter Samples). Abspielen, es klingt wie vorher.
+   - Einen der Teile vorher mit dem Stumm-Werkzeug grau schalten und kleben: Er klingt im geklebten Clip wieder mit (seit 1.12.).
 5. **Solo:** Solo wählen und die Maus auf dem Keys-Clip gedrückt halten (leise!): Nur die Keys spielen ab der Stelle. Waagrecht ziehen springt mit, Loslassen stoppt.
 6. **Stumm:** Stumm wählen und über alle Clips ziehen: alle grau. Noch einmal klicken schaltet einzeln zurück.
 7. **Zoom:** Zoom wählen, ein Rechteck um zwei Takte auf zwei Spuren ziehen: hineingezoomt. Ein Klick: zurück.
 8. **Blende:**
-   - Zwei Drums-Clips direkt hintereinander legen. Blende wählen und über die Grenze ziehen: Eine Überblendung erscheint, die Linien enden an der Grenze auf halber Höhe.
+   - Einen Drums-Clip mit der Schere teilen. Blende wählen und schief über den Schnitt ziehen: Die Überblendung liegt mittig auf der Grenze (seit 1.12.), die Linien enden dort auf halber Höhe. Zwei ganze Samples hintereinander lassen sich nicht mehr überblenden, weil ihnen der Ton über die Grenze hinaus fehlt.
+   - In einer Blende drücken und nach oben oder unten ziehen: Die Kurve wird bauchig oder hohl, der Wert steht dabei (OSY-88). Doppelklick in die Blende macht sie wieder gerade.
    - Leise abspielen: kein Loch an der Grenze.
    - Alt+Klick auf den zweiten Clip links entfernt sie.
 9. **Rechte Maustaste:**
