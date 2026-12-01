@@ -163,7 +163,7 @@ pub fn vergroessern(p: &mut Projekt, mal: usize, eq_komp: bool, drumzeilen: Opti
                 z.id = osynth_modell::neue_id("zeile");
                 // Töne der vorhandenen Zeilen reihum: Die Klänge des Kits spielen mehrfach
                 z.ton = m.zeilen[i % m.zeilen.len().max(1)].ton;
-                z.steps = (0..schritte).filter(|s| (*s as usize + i) % 2 == 0).map(|nr| osynth_modell::Step { nr, anschlag: 90 }).collect();
+                z.steps = (0..schritte).filter(|s| (*s as usize + i) % 2 == 0).map(|nr| osynth_modell::Step::neu(nr, 90)).collect();
                 m.zeilen.push(z);
             }
         }

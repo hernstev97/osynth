@@ -31,7 +31,7 @@ pub mod muster;
 // OSY-27: Drummer eines Musters (Einstellungen aus `osynth-drummer`)
 pub mod drummer;
 pub use drummer::MusterDrummer;
-pub use muster::{DrumKit, Klang, Muster, MusterClip, Schrittweite, Step, Zeile};
+pub use muster::{DrumKit, Klang, KlangHuellkurve, Muster, MusterClip, Schrittweite, Step, StepNote, Zeile};
 // st-o-04: eine Namensregel für Kopien (Spuren, Muster)
 pub mod namen;
 pub mod automation;

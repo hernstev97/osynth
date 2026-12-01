@@ -32,10 +32,10 @@
 //!   Kern den Tausch der Graphen aus (`Graph::kit_verwaist`).
 //! * Anschlag: Pegel = (Anschlag / 127)². Tonhöhe wie ein Sampler (höher ist kürzer), mit
 //!   kubischer Interpolation; ohne Tonhöhenänderung wird das Sample unverändert gelesen.
-use crate::clips::Gerendert;
+use crate::clips::{Gerendert, unpack_step_mod};
 use crate::zeit::pan_faktoren;
-use osynth_ipc::Ev;
-use osynth_modell::{DrumKit, SampleVerweis};
+use osynth_ipc::{EV_FLAG_STEP_MOD, Ev};
+use osynth_modell::{DrumKit, KlangHuellkurve, SampleVerweis};
 use std::sync::Arc;
 
 /// Gleichzeitig klingende Stimmen je Kit.
@@ -51,11 +51,17 @@ pub(crate) struct RtKlang {
     pub schluessel: u64,
     /// `None` = Sample noch nicht geladen: der Klang ist so lange still
     pub daten: Option<Arc<Gerendert>>,
-    /// Lautstärke × Pan je Seite (linear)
+    /// Lautstärke × Pan je Seite (linear, ohne Step-Pan)
     pub faktor: [f32; 2],
+    /// Grund-Lautstärke (linear) und Grund-Pan (−1…+1) für pro-Step-Pan (OSY-69)
+    pub gain: f32,
+    pub pan: f32,
+    pub mono: bool,
     /// Leseschritt je Ausgabe-Sample (1 = Originaltonhöhe)
     pub rate: f64,
     pub choke: u8,
+    /// AHDR-Hüllkurve (OSY-69)
+    pub huellkurve: KlangHuellkurve,
 }
 
 /// Alle Klänge eines Kits. Gebaut von der Steuerung, gelesen vom Audio-Thread.
@@ -85,12 +91,18 @@ impl KitDef {
             let g = osynth_modell::db_zu_faktor(db) as f32;
             let (pl, pr) = pan_faktoren(k.pan as f32, mono);
             let ht = if k.halbtoene.is_finite() { k.halbtoene.clamp(-48.0, 48.0) } else { 0.0 };
+            let mut huell = k.huellkurve;
+            huell.begrenzen();
             def.klaenge.push(RtKlang {
                 schluessel: schluessel(&k.id),
                 daten,
                 faktor: [g * pl, g * pr],
+                gain: g,
+                pan: k.pan as f32,
+                mono,
                 rate: if ht == 0.0 { 1.0 } else { 2f64.powf(ht / 12.0) },
                 choke: k.choke,
+                huellkurve: huell,
             });
             def.je_ton[k.ton as usize] = def.klaenge.len() as u8;
         }
@@ -106,19 +118,39 @@ impl KitDef {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnvPhase {
+    Aus,
+    Attack,
+    Hold,
+    Decay,
+}
+
 #[derive(Clone, Copy)]
 struct Stimme {
     an: bool,
     /// Index in der Definition (`alt`: in der vorigen)
     klang: u16,
+    /// MIDI-Tonnummer (für Note-Aus im Gate-Modus der Hüllkurve)
+    ton: u8,
     /// gehört zur vorigen Definition und blendet aus
     alt: bool,
     /// Leseposition im Sample
     pos: f64,
     /// Pegel aus dem Anschlag
     anschlag: f32,
+    /// Pro-Step-Pan-Versatz (−1…+1) und Tonhöhen-Multiplikator (OSY-69)
+    step_pan: f32,
+    step_rate: f64,
     /// zuletzt benutzter Faktor je Seite (für das Gleiten bei geänderter Definition)
     g: [f32; 2],
+    /// AHDR-Hüllkurve (OSY-69)
+    env_phase: EnvPhase,
+    env_wert: f32,
+    env_rest: u32,
+    env_att_schritt: f32,
+    env_hold_samples: u32,
+    env_dec_koeff: f32,
     /// 1 = klingt, darunter blendet sie aus
     aus: f32,
     /// Abnahme von `aus` je Sample, 0 = klingt weiter
@@ -127,7 +159,26 @@ struct Stimme {
     alter: u64,
 }
 
-const STILL: Stimme = Stimme { an: false, klang: 0, alt: false, pos: 0.0, anschlag: 0.0, g: [0.0; 2], aus: 1.0, aus_schritt: 0.0, alter: 0 };
+const STILL: Stimme = Stimme {
+    an: false,
+    klang: 0,
+    ton: 0,
+    alt: false,
+    pos: 0.0,
+    anschlag: 0.0,
+    step_pan: 0.0,
+    step_rate: 1.0,
+    g: [0.0; 2],
+    env_phase: EnvPhase::Aus,
+    env_wert: 1.0,
+    env_rest: 0,
+    env_att_schritt: 0.0,
+    env_hold_samples: 0,
+    env_dec_koeff: 1.0,
+    aus: 1.0,
+    aus_schritt: 0.0,
+    alter: 0,
+};
 
 /// Das Kit im Audio-Thread: Definition und Stimmen.
 pub(crate) struct RtKit {
@@ -137,6 +188,7 @@ pub(crate) struct RtKit {
     alt: Option<Box<KitDef>>,
     stimmen: [Stimme; STIMMEN],
     zaehler: u64,
+    sr: f64,
     aus_schritt: f32,
     stopp_schritt: f32,
 }
@@ -149,6 +201,7 @@ impl RtKit {
             alt: None,
             stimmen: [STILL; STIMMEN],
             zaehler: 0,
+            sr,
             aus_schritt: (1.0 / (AUS_S * sr)) as f32,
             stopp_schritt: (1.0 / (STOPP_S * sr)) as f32,
         }
@@ -232,7 +285,7 @@ impl RtKit {
         }
     }
 
-    fn anschlagen(&mut self, ton: u8, anschlag: u8) {
+    fn anschlagen(&mut self, ton: u8, anschlag: u8, step_pan: f32, step_ht: i8) {
         let Some(def) = self.def.as_deref() else { return };
         let Some(ki) = def.klang_fuer(ton) else { return };
         let k = &def.klaenge[ki];
@@ -268,7 +321,66 @@ impl RtKit {
         self.zaehler += 1;
         let a = anschlag.clamp(1, 127) as f32 / 127.0;
         let a = a * a;
-        self.stimmen[platz] = Stimme { an: true, klang: ki as u16, alt: false, pos: 0.0, anschlag: a, g: [a * k.faktor[0], a * k.faktor[1]], aus: 1.0, aus_schritt: 0.0, alter: self.zaehler };
+        let faktor = if step_pan == 0.0 {
+            k.faktor
+        } else {
+            let (pl, pr) = pan_faktoren((k.pan + step_pan).clamp(-1.0, 1.0), k.mono);
+            [k.gain * pl, k.gain * pr]
+        };
+        let step_rate = if step_ht == 0 { 1.0 } else { 2f64.powf(step_ht as f64 / 12.0) };
+
+        // AHDR-Hüllkurve (OSY-69)
+        let (env_phase, env_wert, env_rest, env_att_schritt, env_hold_samples, env_dec_koeff) = if k.huellkurve.an {
+            let att_n = (k.huellkurve.attack_ms * 0.001 * self.sr).round().max(0.0) as u32;
+            let hold_n = (k.huellkurve.hold_ms * 0.001 * self.sr).round().max(0.0) as u32;
+            // Decay-Zeitkonstante so gewählt, dass der Pegel nach `decay_ms` um ~40 dB (e^-4.6 ≈ 0,01) abgefallen ist
+            let dec_s = (k.huellkurve.decay_ms * 0.001).max(0.002);
+            let dec_koeff = (-4.60517 / (dec_s * self.sr)).exp() as f32;
+            if att_n > 0 {
+                (EnvPhase::Attack, 0.0, att_n, 1.0 / att_n as f32, hold_n, dec_koeff)
+            } else if hold_n > 0 {
+                (EnvPhase::Hold, 1.0, hold_n, 0.0, hold_n, dec_koeff)
+            } else {
+                (EnvPhase::Decay, 1.0, 0, 0.0, 0, dec_koeff)
+            }
+        } else {
+            (EnvPhase::Aus, 1.0, 0, 0.0, 0, 1.0)
+        };
+
+        self.stimmen[platz] = Stimme {
+            an: true,
+            klang: ki as u16,
+            ton,
+            alt: false,
+            pos: 0.0,
+            anschlag: a,
+            step_pan,
+            step_rate,
+            g: [a * faktor[0], a * faktor[1]],
+            env_phase,
+            env_wert,
+            env_rest,
+            env_att_schritt,
+            env_hold_samples,
+            env_dec_koeff,
+            aus: 1.0,
+            aus_schritt: 0.0,
+            alter: self.zaehler,
+        };
+    }
+
+    fn loslassen(&mut self, ton: u8) {
+        let Some(def) = self.def.as_deref() else { return };
+        for v in self.stimmen.iter_mut().filter(|v| v.an && !v.alt && v.ton == ton) {
+            if let Some(k) = def.klaenge.get(v.klang as usize)
+                && k.huellkurve.an
+                && k.huellkurve.note_aus
+                && matches!(v.env_phase, EnvPhase::Attack | EnvPhase::Hold)
+            {
+                v.env_phase = EnvPhase::Decay;
+                v.env_rest = 0;
+            }
+        }
     }
 
     /// Einen Block rechnen: die Ereignisse der Spur (nach Zeit geordnet) anschlagen und alle
@@ -282,8 +394,13 @@ impl RtKit {
         }
         let mut von = 0usize;
         for e in ev {
-            // nur Note-An; Note-Aus und alles andere beendet einen One-Shot nicht
-            if e.kind != 0 || e.status & 0xF0 != 0x90 || e.d2 == 0 {
+            if e.kind != 0 {
+                continue;
+            }
+            let art = e.status & 0xF0;
+            let ist_an = art == 0x90 && e.d2 > 0;
+            let ist_aus = art == 0x80 || (art == 0x90 && e.d2 == 0);
+            if !ist_an && !ist_aus {
                 continue;
             }
             let o = (e.offset as usize).min(n);
@@ -291,7 +408,17 @@ impl RtKit {
                 self.stueck(&mut l[von..o], &mut r[von..o]);
                 von = o;
             }
-            self.anschlagen(e.d1, e.d2);
+            if ist_an {
+                let (step_pan, step_ht) = if e.flags & EV_FLAG_STEP_MOD != 0 {
+                    let (p, h) = unpack_step_mod(e.param_id);
+                    (p as f32 / 100.0, h)
+                } else {
+                    (0.0, 0)
+                };
+                self.anschlagen(e.d1, e.d2, step_pan, step_ht);
+            } else {
+                self.loslassen(e.d1);
+            }
         }
         if n > von {
             self.stueck(&mut l[von..n], &mut r[von..n]);
@@ -321,10 +448,17 @@ impl RtKit {
             };
             let laenge = d.l.len().min(d.r.len());
             // Faktor gleitet nur, wenn sich die Definition geändert hat; sonst bleibt er genau gleich
-            let ziel = [v.anschlag * k.faktor[0], v.anschlag * k.faktor[1]];
+            let k_faktor = if v.step_pan == 0.0 {
+                k.faktor
+            } else {
+                let (pl, pr) = pan_faktoren((k.pan + v.step_pan).clamp(-1.0, 1.0), k.mono);
+                [k.gain * pl, k.gain * pr]
+            };
+            let ziel = [v.anschlag * k_faktor[0], v.anschlag * k_faktor[1]];
             let gleitet = ziel != v.g;
             let schritt = [(ziel[0] - v.g[0]) / n as f32, (ziel[1] - v.g[1]) / n as f32];
-            let ganz = k.rate == 1.0;
+            let rate = k.rate * v.step_rate;
+            let ganz = rate == 1.0;
             for i in 0..n {
                 let (sl, sr) = if ganz {
                     let j = v.pos as usize;
@@ -340,20 +474,58 @@ impl RtKit {
                     }
                     (kubisch(&d.l[..laenge], v.pos), kubisch(&d.r[..laenge], v.pos))
                 };
+                // AHDR-Hüllkurve fortschreiben
+                let env = match v.env_phase {
+                    EnvPhase::Aus => 1.0,
+                    EnvPhase::Attack => {
+                        let w = v.env_wert;
+                        v.env_wert = (v.env_wert + v.env_att_schritt).min(1.0);
+                        v.env_rest = v.env_rest.saturating_sub(1);
+                        if v.env_rest == 0 {
+                            v.env_wert = 1.0;
+                            if v.env_hold_samples > 0 {
+                                v.env_phase = EnvPhase::Hold;
+                                v.env_rest = v.env_hold_samples;
+                            } else {
+                                v.env_phase = EnvPhase::Decay;
+                            }
+                        }
+                        w
+                    }
+                    EnvPhase::Hold => {
+                        v.env_rest = v.env_rest.saturating_sub(1);
+                        if v.env_rest == 0 {
+                            v.env_phase = EnvPhase::Decay;
+                        }
+                        1.0
+                    }
+                    EnvPhase::Decay => {
+                        let w = v.env_wert;
+                        v.env_wert *= v.env_dec_koeff;
+                        if v.env_wert < 1e-4 {
+                            v.an = false;
+                            break;
+                        }
+                        w
+                    }
+                };
                 let (gl, gr) = if gleitet { (v.g[0] + schritt[0] * (i + 1) as f32, v.g[1] + schritt[1] * (i + 1) as f32) } else { (v.g[0], v.g[1]) };
-                if v.aus_schritt > 0.0 {
-                    l[i] += sl * gl * v.aus;
-                    r[i] += sr * gr * v.aus;
+                let mul = if v.aus_schritt > 0.0 {
+                    let m = env * v.aus;
                     v.aus -= v.aus_schritt;
                     if v.aus <= 0.0 {
+                        l[i] += sl * gl * m;
+                        r[i] += sr * gr * m;
                         v.an = false;
                         break;
                     }
+                    m
                 } else {
-                    l[i] += sl * gl;
-                    r[i] += sr * gr;
-                }
-                v.pos += k.rate;
+                    env
+                };
+                l[i] += sl * gl * mul;
+                r[i] += sr * gr * mul;
+                v.pos += rate;
             }
             v.g = ziel;
         }
@@ -573,5 +745,42 @@ mod tests {
         }
         assert!((kubisch(&x, 1.5) - 0.875).abs() < 0.2);
         assert_eq!(kubisch(&x, 10.0), 0.0);
+    }
+
+    #[test]
+    fn osy69_step_pan_tonhoehe_und_ahdr_huellkurve() {
+        use crate::clips::pack_step_mod;
+        let (mut k, _, kurz) = kit();
+        let sinus = daten((0..9600).map(|i| (std::f64::consts::TAU * 480.0 * i as f64 / SR as f64).sin() as f32 * 0.5).collect());
+
+        // 1. Pro-Step-Pan (−100 % = ganz links) und Pro-Step-Tonhöhe (+12 Halbtöne = Oktave höher)
+        let mut rt = RtKit::neu(SR, bauen(&k, &sinus, &kurz));
+        let mut ev = midi_ev(0, 0x90, 36, 127);
+        ev.flags |= EV_FLAG_STEP_MOD;
+        ev.param_id = pack_step_mod(-100, 12);
+        let (mut l, mut r) = (vec![0f32; 9600], vec![0f32; 9600]);
+        rt.rendern(&[ev], &mut l, &mut r, false, &mut |_| {});
+        assert!(r.iter().all(|x| x.abs() < 1e-7), "Step-Pan −100 % muss rechts stumm lassen");
+        let gipfel = (1..4799).filter(|&i| l[i] > 0.4 && l[i] > l[i - 1] && l[i] >= l[i + 1]).count();
+        assert_eq!(gipfel, 96, "Step-Tonhöhe +12 st muss 960 Hz spielen");
+        assert!(l[4800..].iter().all(|x| *x == 0.0), "Oktave höher ist halb so lang");
+
+        // 2. AHDR-Hüllkurve: Attack 10 ms (480 Samples), Hold 10 ms (480), Decay 20 ms (960)
+        let lang = daten(vec![0.5; 24_000]);
+        k.klang_mut(36).unwrap().huellkurve = KlangHuellkurve { an: true, attack_ms: 10.0, hold_ms: 10.0, decay_ms: 20.0, note_aus: false };
+        let mut rt = RtKit::neu(SR, bauen(&k, &lang, &kurz));
+        let a = lauf(&mut rt, &[midi_ev(0, 0x90, 36, 127)], 8000, false);
+        assert!(a[0].abs() < 1e-5, "Attack startet bei 0, war {}", a[0]);
+        assert!((a[240] - 0.25).abs() < 0.02, "Halbe Attack-Zeit ≈ 0,25, war {}", a[240]);
+        assert!((a[600] - 0.5).abs() < 1e-4, "Hold-Phase voll bei 0,5, war {}", a[600]);
+        assert!(a[960 + 960] < 0.02, "Nach 20 ms Decay stark abgefallen, war {}", a[1920]);
+        assert_eq!(a[7999], 0.0, "Stimme endet nach Decay sauber");
+
+        // 3. Gate-Modus (`note_aus = true`): Note-Aus nach 5 ms startet Decay vorzeitig trotz langem Hold
+        k.klang_mut(36).unwrap().huellkurve = KlangHuellkurve { an: true, attack_ms: 0.0, hold_ms: 500.0, decay_ms: 10.0, note_aus: true };
+        let mut rt = RtKit::neu(SR, bauen(&k, &lang, &kurz));
+        let a = lauf(&mut rt, &[midi_ev(0, 0x90, 36, 127), midi_ev(240, 0x80, 36, 0)], 4000, false);
+        assert!((a[100] - 0.5).abs() < 1e-5, "Vor Note-Aus voll");
+        assert!(a[240 + 480] < 0.02, "Nach Note-Aus + 10 ms Decay abgefallen, war {}", a[720]);
     }
 }

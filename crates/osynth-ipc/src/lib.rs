@@ -57,7 +57,12 @@ pub const EV_PARAM: u32 = 1;
 /// `Ev::flags`: Das Ereignis kommt aus einer Automationskurve (OSY-21), nicht von einem Regler.
 /// Der Plugin-Prozess zählt es dann nicht als „Zustand geändert“ (`Header::param_seq`), sonst
 /// würde die Aufsicht bei laufender Automation ständig den Zustand des Plugins sichern.
+/// `Ev::flags`: Wert stammt aus einer Automationskurve (nicht vom Benutzer-Regler)
 pub const EV_FLAG_AUTOMATION: u8 = 1;
+/// `Ev::flags`: `EV_MIDI` Note-On trägt pro-Step-Pan (Low-Byte `param_id` als `i8`) und
+/// pro-Step-Halbtöne (Byte 1 `param_id` als `i8`) für das eingebaute Drum-Kit (OSY-69).
+/// Fremde Plugins ignorieren dieses Flag vollständig.
+pub const EV_FLAG_STEP_MOD: u8 = 2;
 
 /// Ein Ereignis für das Plugin: MIDI (status/d1/d2) oder Parameteränderung, mit Sample-Versatz
 /// im Block (`offset`).

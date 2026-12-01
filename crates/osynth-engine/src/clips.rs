@@ -114,6 +114,22 @@ pub(crate) struct RtNote {
     pub tonhoehe: u8,
     pub anschlag: u8,
     pub kanal: u8,
+    /// Pro-Step-Pan (−100…+100, OSY-69)
+    pub pan: i8,
+    /// Pro-Step-Halbtöne für das Drum-Kit (−24…+24, OSY-69)
+    pub halbtoene: i8,
+    /// Spur spielt über das eingebaute Drum-Kit (Step-Mod per EV_FLAG_STEP_MOD)
+    pub kit_mod: bool,
+}
+
+#[inline]
+pub(crate) fn pack_step_mod(pan: i8, halbtoene: i8) -> u32 {
+    (pan as u8 as u32) | ((halbtoene as u8 as u32) << 8)
+}
+
+#[inline]
+pub(crate) fn unpack_step_mod(param_id: u32) -> (i8, i8) {
+    ((param_id & 0xFF) as u8 as i8, ((param_id >> 8) & 0xFF) as u8 as i8)
 }
 
 /// Alle Clips einer Spur, fertig für den Audio-Thread.
@@ -165,10 +181,10 @@ impl ClipListe {
             match &c.inhalt {
                 ClipInhalt::Audio(a) => crate::tempoclips::audio(spur, c, a, bezug, abtastrate, holen, dauer, &mut liste.audio),
                 ClipInhalt::Midi(m) => liste.noten_ausrollen(c, &m.noten, c.durchgang(), c.abschnitte(), &ton),
-                // OSY-26: Muster-Clip = Noten des Musters, ein Durchgang ist so lang wie das Muster
+                // OSY-26 / OSY-69: Muster-Clip = Noten des Musters inkl. Zeilen-Notenlänge, Pan & Tonhöhe je Step
                 ClipInhalt::Muster(mc) => {
                     if let Some(m) = muster.iter().find(|m| m.id == mc.muster) {
-                        liste.noten_ausrollen(c, &m.noten(), m.dauer(), osynth_modell::muster::clip_abschnitte(c, m), &ton);
+                        liste.step_noten_ausrollen(c, &m.step_noten(!kit), m.dauer(), osynth_modell::muster::clip_abschnitte(c, m), &ton, kit);
                     }
                 }
             }
@@ -197,6 +213,41 @@ impl ClipListe {
                     tonhoehe: ton(n.tonhoehe),
                     anschlag: n.anschlag.clamp(1, 127),
                     kanal: n.kanal & 0x0F,
+                    pan: 0,
+                    halbtoene: 0,
+                    kit_mod: false,
+                });
+            }
+        }
+    }
+
+    fn step_noten_ausrollen(
+        &mut self,
+        c: &osynth_modell::Clip,
+        noten: &[osynth_modell::StepNote],
+        durchgang: f64,
+        abschnitte: osynth_modell::Abschnitte,
+        ton: &dyn Fn(u8) -> u8,
+        kit_mod: bool,
+    ) {
+        for ab in abschnitte {
+            let bis = ab.inhalt + (ab.ende - ab.anfang);
+            for sn in noten {
+                let n = &sn.note;
+                if !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) || n.tonhoehe > 127 {
+                    continue;
+                }
+                let a = ab.anfang + (n.start - ab.inhalt);
+                let e = (ab.anfang + (n.start + n.laenge - ab.inhalt)).min(ab.ende);
+                self.noten.push(RtNote {
+                    start: c.position + a,
+                    ende: c.position + e,
+                    tonhoehe: ton(n.tonhoehe),
+                    anschlag: n.anschlag.clamp(1, 127),
+                    kanal: n.kanal & 0x0F,
+                    pan: sn.pan,
+                    halbtoene: sn.halbtoene,
+                    kit_mod,
                 });
             }
         }
@@ -305,6 +356,8 @@ pub(crate) struct MidiZustand {
     pub ev: Vec<Ev>,
     /// zuletzt gesendete Regler-Werte (OSY-24)
     pub regler: crate::regler::ReglerZustand,
+    /// zuletzt per Step-Pan gesendeter Pan-Wert für Plugin-Instrumente (OSY-69)
+    letzter_step_pan: i8,
 }
 
 #[inline]
@@ -314,7 +367,12 @@ pub(crate) fn midi_ev(offset: u32, status: u8, d1: u8, d2: u8) -> Ev {
 
 impl MidiZustand {
     pub fn neu() -> Self {
-        MidiZustand { aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV), ev: Vec::with_capacity(MAX_EVENTS), regler: crate::regler::ReglerZustand::neu() }
+        MidiZustand {
+            aktiv: Vec::with_capacity(MAX_NOTEN_AKTIV),
+            ev: Vec::with_capacity(MAX_EVENTS),
+            regler: crate::regler::ReglerZustand::neu(),
+            letzter_step_pan: 0,
+        }
     }
 
     /// Noten im Stück `[s0, s0+len)` der Zeitachse; `off` = Lage des Stücks im Block.
@@ -342,7 +400,17 @@ impl MidiZustand {
             }
             // Platz für An und Aus lassen, sonst bliebe die Note hängen
             if self.aktiv.len() < self.aktiv.capacity() && self.ev.len() + 2 <= self.ev.capacity() {
-                self.ev.push(midi_ev(o, 0x90 | n.kanal, n.tonhoehe, n.anschlag));
+                if !n.kit_mod && (n.pan != 0 || self.letzter_step_pan != 0) && self.ev.len() + 3 <= self.ev.capacity() {
+                    let cc_pan = (64 + (n.pan as i32 * 63) / 100).clamp(0, 127) as u8;
+                    self.ev.push(midi_ev(o, 0xB0 | n.kanal, 10, cc_pan));
+                    self.letzter_step_pan = n.pan;
+                }
+                let mut ev = midi_ev(o, 0x90 | n.kanal, n.tonhoehe, n.anschlag);
+                if n.kit_mod && (n.pan != 0 || n.halbtoene != 0) {
+                    ev.flags |= osynth_ipc::EV_FLAG_STEP_MOD;
+                    ev.param_id = pack_step_mod(n.pan, n.halbtoene);
+                }
+                self.ev.push(ev);
                 self.aktiv.push(AktiveNote { kanal: n.kanal, tonhoehe: n.tonhoehe, ende: n.ende, an_sample: s });
             }
         }
@@ -463,7 +531,7 @@ mod tests {
     fn liste(noten: &[(f64, f64, u8)]) -> ClipListe {
         let mut l = ClipListe::default();
         for &(s, e, t) in noten {
-            l.noten.push(RtNote { start: s, ende: e, tonhoehe: t, anschlag: 100, kanal: 0 });
+            l.noten.push(RtNote { start: s, ende: e, tonhoehe: t, anschlag: 100, kanal: 0, pan: 0, halbtoene: 0, kit_mod: false });
         }
         l.noten.sort_by(|a, b| a.start.total_cmp(&b.start));
         l

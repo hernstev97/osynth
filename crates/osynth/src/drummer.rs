@@ -244,7 +244,7 @@ pub fn schreiben(p: &mut Projekt, muster_id: &str, behalten_bis: u16) -> Result<
             .into_iter()
             .flat_map(|z| z.schlaege())
             .filter(|(nr, _)| *nr >= ab as usize && *nr < m.laenge as usize)
-            .map(|(nr, anschlag)| Step { nr: nr as u16, anschlag: anschlag.clamp(1, 127) })
+            .map(|(nr, anschlag)| Step::neu(nr as u16, anschlag))
             .collect();
         match m.zeilen.iter_mut().find(|z| z.ton == ton) {
             Some(z) => {
