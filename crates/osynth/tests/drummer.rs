@@ -371,6 +371,24 @@ fn stil_ziehen_feld_schalter_wuerfeln_von_hand() {
     assert_eq!(pr.muster().steps(), 64);
     assert_eq!(pr.lage().takte.2, 4);
 
+    //     und jetzt mit der Maus: rechte Kante (untere Hälfte) vier Takte länger ziehen
+    let vier = pr.muster();
+    let r = pr.app().arrangement().spur_lage(0).unwrap();
+    let a = pr.app().arrangement();
+    let (von, nach) = (pos2(a.x_von(16.0) - 3.0, r.max.y - 12.0), pos2(a.x_von(32.0), r.max.y - 12.0));
+    pr.ziehen(von, nach);
+    assert_eq!(b::clip(pr.app().projekt(), &clip1).unwrap().laenge, 32.0, "Clip auf acht Takte gezogen");
+    let acht = pr.muster();
+    assert_eq!((acht.steps(), pr.lage().takte.2), (128, 8), "das Muster ist mitgewachsen");
+    for z in &vier.zeilen {
+        let neu: Vec<_> = acht.zeile(&z.id).unwrap().steps.iter().filter(|s| s.nr < 64).copied().collect();
+        let alt: Vec<_> = z.steps.iter().filter(|s| s.nr < 64).copied().collect();
+        assert_eq!(neu, alt, "die ersten vier Takte bleiben ({})", z.name);
+    }
+    assert!(acht.zeilen.iter().any(|z| z.steps.iter().any(|s| (64..128).contains(&s.nr))), "die neuen Takte sind geschrieben");
+    pr.rueckgaengig();
+    assert_eq!(pr.muster(), vier, "Strg+Z: wieder vier Takte");
+
     // 14. Abspielen und dabei am Feld ziehen: das Kit klingt weiter, der laufende Step wandert
     let spur_id = pr.app().projekt().spuren[0].id.clone();
     pr.taste(Key::Space, Modifiers::NONE);
