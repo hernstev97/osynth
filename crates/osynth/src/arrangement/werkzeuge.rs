@@ -2,7 +2,9 @@
 //!
 //! * **Zwei Werkzeugmenüs** in der Werkzeugleiste: links das Linksklick-Werkzeug, daneben das
 //!   **Strg+Klick-Werkzeug** (Logic: Cmd-Klick, Standard Marquee). Jedes zeigt sein Symbol mit ⌄
-//!   und öffnet eine flache Liste mit Symbol, Name und Kürzelbuchstabe.
+//!   und öffnet eine flache Liste mit Symbol, Name und Kürzelbuchstabe. Beide Werkzeuge stehen in
+//!   den Programmeinstellungen und überdauern den Neustart (af-60, `Einstellungen::werkzeuge_merken`,
+//!   abgeglichen in `App::einstellungen_abgleichen`).
 //! * **T** öffnet dieselbe Liste an der Maus (Logic), ein Buchstabe wählt das Linksklick-Werkzeug.
 //! * **Rechte Maustaste** als drittes Werkzeug laut Einstellung (`Einstellungen::rechte_maustaste`,
 //!   Standard Kontextmenü). Ist ein Werkzeug belegt, öffnet Strg+Rechtsklick weiter das Kontextmenü.
@@ -637,11 +639,22 @@ pub struct Geklebt {
     pub rendern: Vec<Vec<String>>,
 }
 
+/// Stevens Antwort af-53 (1.12.): Stumme Clips der Gruppe gehen in den geklebten Clip ein, als
+/// wären sie nicht stumm (MIDI und Muster: Noten und Regler; Audio: ihr Klang). Der geklebte Clip
+/// ist nie stumm, auch wenn alle Clips der Gruppe stumm waren. `false` = stumme Clips tragen
+/// nichts bei (Stand vor dem 1.12.).
+pub const KLEBEN_MIT_STUMMEN: bool = true;
+
+/// Trägt der Clip zum geklebten Ergebnis bei? ([`KLEBEN_MIT_STUMMEN`])
+pub fn klebt_mit(c: &Clip) -> bool {
+    KLEBEN_MIT_STUMMEN || !c.stumm
+}
+
 /// Gewählte Clips je Spur zu einem Clip zusammenfügen (mindestens zwei auf einer Spur).
-/// MIDI: Noten aller Durchgänge an ihre Stelle im neuen Clip (stumme Clips tragen nichts bei,
-/// sie klingen ja auch nicht). Audio: Liegen die Clips lückenlos hintereinander im selben Sample
-/// mit gleichen Einstellungen und ohne Blende dazwischen, wird nur der erste verlängert; sonst
-/// kommen sie in `rendern`.
+/// MIDI: Noten aller Durchgänge an ihre Stelle im neuen Clip. Audio: Liegen die Clips lückenlos
+/// hintereinander im selben Sample mit gleichen Einstellungen und ohne Blende dazwischen, wird
+/// nur der erste verlängert; sonst kommen sie in `rendern`. Stumme Clips klingen im Ergebnis
+/// mit, das Ergebnis ist nicht stumm (af-53, [`KLEBEN_MIT_STUMMEN`]).
 pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
     let mut aus = Geklebt::default();
     for si in 0..p.spuren.len() {
@@ -657,7 +670,7 @@ pub fn kleben(p: &mut Projekt, ids: &[String]) -> Geklebt {
             // OSY-26: Muster-Clips werden beim Kleben zu Noten (wie Logics Pattern-Regionen)
             ClipInhalt::Midi(_) | ClipInhalt::Muster(_) => {
                 let mut noten = Vec::new();
-                for c in gruppe.iter().filter(|c| !c.stumm) {
+                for c in gruppe.iter().filter(|c| klebt_mit(c)) {
                     if let Some(eigene) = p.clip_noten(c) {
                         noten.extend(midi_noten_im_song(c, &MidiClip { noten: eigene.into_owned(), ..Default::default() }).into_iter().map(|mut n| {
                             n.start += c.position - a;
@@ -729,7 +742,7 @@ fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
     let sps = b::sample_sekunden_pro_schlag(&erste, tempo);
     for (i, c) in gruppe.iter().enumerate() {
         let a = audio(c)?;
-        if !gleich(&a) || c.schleife.is_some() || c.stumm {
+        if !gleich(&a) || c.schleife.is_some() || !klebt_mit(c) {
             return None;
         }
         if i + 1 < gruppe.len() {
@@ -745,6 +758,8 @@ fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
     }
     let letzte = audio(gruppe.last()?)?;
     let mut c = gruppe[0].clone();
+    // af-53: Der geklebte Clip ist nicht stumm, auch wenn der erste (oder alle) es waren
+    c.stumm = false;
     c.laenge = gruppe.iter().map(|c| c.position + c.laenge).fold(f64::MIN, f64::max) - c.position;
     if let ClipInhalt::Audio(a) = &mut c.inhalt {
         a.ausblenden = letzte.ausblenden;
@@ -757,7 +772,8 @@ fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
 /// Clip über die Gesamtlänge ersetzen (Logic legt beim Kleben ebenfalls eine neue Datei an).
 /// Gerendert wird mit derselben Engine wie Wiedergabe und Export: Blenden, Clip-Lautstärke,
 /// Stretch, Tonhöhe und Loops klingen also wie vorher; Spur-Fader, Pan und Effekte nicht (die
-/// wirken weiter auf der Spur). Stumme Clips tragen nichts bei. Liefert die ID des neuen Clips.
+/// wirken weiter auf der Spur). Stumme Clips klingen mit, als wären sie nicht stumm (af-53,
+/// [`KLEBEN_MIT_STUMMEN`]). Liefert die ID des neuen Clips.
 pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abtastrate: u32) -> Result<String, String> {
     let p = &s.projekt;
     let mut clips: Vec<Clip> = Vec::new();
@@ -780,7 +796,8 @@ pub fn audio_kleben_rendern(s: &mut crate::sitzung::Sitzung, ids: &[String], abt
     q.tempo_punkte = p.tempo_punkte.clone();
     q.taktwechsel = p.taktwechsel.clone();
     let t = q.spur_hinzufuegen("Kleben", osynth_modell::SpurArt::Audio);
-    t.clips = clips.iter().filter(|c| !c.stumm).cloned().collect();
+    // die Engine überspringt stumme Clips: für das Rendern gelten sie als nicht stumm (af-53)
+    t.clips = clips.iter().filter(|c| klebt_mit(c)).cloned().map(|c| Clip { stumm: false, ..c }).collect();
     // eine Überblendung von außen (Nachbar nicht dabei) wirkt hier nicht; innen bleibt sie
     let ziel = s.ordner().join(format!(".kleben-{}.wav", neue_id("k")));
     let export = osynth_engine::Export { ziel: ziel.clone(), bereich: Some((a, e)), abtastrate, bits: 32, ausklang_s: 0.0 };
@@ -900,8 +917,30 @@ mod tests {
         assert_eq!((c.position, c.laenge, c.name.as_str()), (0.0, 7.0, "A"));
         let ClipInhalt::Midi(m) = &c.inhalt else { panic!() };
         let v: Vec<(u8, f64, f64)> = m.noten.iter().map(|n| (n.tonhoehe, n.start, n.laenge)).collect();
-        // 62 am Clipende (2) gekürzt, 64 in drei Durchgängen, die stumme 70 fehlt
-        assert_eq!(v, vec![(60, 0.0, 0.5), (62, 1.5, 0.5), (64, 4.25, 0.25), (64, 5.25, 0.25), (64, 6.25, 0.25)]);
+        // 62 am Clipende (2) gekürzt, 64 in drei Durchgängen; die 70 aus dem stummen Clip ist
+        // dabei (af-53), der geklebte Clip ist nicht stumm
+        assert_eq!(v, vec![(60, 0.0, 0.5), (62, 1.5, 0.5), (70, 2.0, 0.5), (64, 4.25, 0.25), (64, 5.25, 0.25), (64, 6.25, 0.25)]);
+        assert!(!c.stumm);
+    }
+
+    /// af-53: Sind alle Clips der Gruppe stumm, klingt das Ergebnis (MIDI, Muster-Weg gleich).
+    #[test]
+    fn midi_kleben_alle_stumm() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("M", SpurArt::Midi);
+        let n = |t: u8| Note { tonhoehe: t, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0 };
+        let mut ids = Vec::new();
+        for (i, t) in [60u8, 62].into_iter().enumerate() {
+            let c = s.clip_hinzufuegen("A", i as f64 * 2.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(t)], ..Default::default() }));
+            c.stumm = true;
+            ids.push(c.id.clone());
+        }
+        let g = kleben(&mut p, &ids);
+        assert_eq!(g.neu.len(), 1);
+        let c = &p.spuren[0].clips[0];
+        assert!(!c.stumm, "der geklebte Clip ist nicht stumm");
+        let ClipInhalt::Midi(m) = &c.inhalt else { panic!() };
+        assert_eq!(m.noten.iter().map(|n| (n.tonhoehe, n.start)).collect::<Vec<_>>(), vec![(60, 0.0), (62, 2.0)]);
     }
 
     #[test]
@@ -923,8 +962,17 @@ mod tests {
         b::ausblenden_setzen(b::clip_mut(&mut p, &id).unwrap(), 0.5);
         let vorher = p.clone();
         let g = kleben(&mut p, &[id.clone(), r.clone()]);
-        assert_eq!(g.rendern, vec![vec![id, r]]);
+        assert_eq!(g.rendern, vec![vec![id.clone(), r.clone()]]);
         assert_eq!(p, vorher);
+        // af-53: ohne die Blende, beide Teile stumm: ein Clip ohne Rendern, nicht stumm
+        b::ausblenden_setzen(b::clip_mut(&mut p, &id).unwrap(), 0.0);
+        for c in &mut p.spuren[0].clips {
+            c.stumm = true;
+        }
+        let g = kleben(&mut p, &[id, r]);
+        assert_eq!((g.neu.len(), g.rendern.len()), (1, 0));
+        let c = &p.spuren[0].clips[0];
+        assert_eq!((c.position, c.laenge, c.stumm), (0.0, 4.0, false));
     }
 
     #[test]
