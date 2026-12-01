@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "name": "kanaleq-dyn-sprung-mittel",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Kanal-EQ",
+    "spec": "eigen:kanal-eq",
+    "parameter": [
+      {"id": 16, "name": "Band 1 angelegt", "normiert": 1.0, "text": "An"},
+      {"id": 17, "name": "Band 1 an", "normiert": 1.0, "text": "An"},
+      {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.5751884543241927, "text": "1,00 kHz"},
+      {"id": 20, "name": "Band 1 Gain", "normiert": 0.5, "text": "0,0 dB"},
+      {"id": 21, "name": "Band 1 Q", "normiert": 0.5, "text": "1,00"},
+      {"id": 24, "name": "Band 1 Dynamik", "normiert": 0.35, "text": "−9,0 dB"},
+      {"id": 25, "name": "Band 1 Schwelle", "normiert": 0.75, "text": "−20,0 dB"},
+      {"id": 26, "name": "Band 1 Schwelle automatisch", "normiert": 0.0, "text": "Aus"}
+    ]
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 48,
+    "abschnitte": [
+      {"start": 0, "laenge": 9600, "amplitude": 0.015848931924611134},
+      {"start": 9600, "laenge": 38400, "amplitude": 0.5011872336272722},
+      {"start": 48000, "laenge": 48000, "amplitude": 0.015848931924611134}
+    ]
+  }
+}

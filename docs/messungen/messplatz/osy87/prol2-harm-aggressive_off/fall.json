@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "prol2-harm-aggressive_off",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 3131,
+  "kandidat": {
+    "name": "Pro-L 2",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-L 2.vst3",
+    "parameter": [
+      {"id": 1, "name": "Style", "normiert": 0.571429, "text": "Aggressive"},
+      {"id": 9, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+      {"id": 0, "name": "Gain", "normiert": 0.4000000059604645, "text": "+12.00 dB"},
+      {"id": 18, "name": "Output Level", "normiert": 0.9666666388511658, "text": "-1.00 dBTP"}
+    ]
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 137, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 137, "amplitude": 1.0, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 1365, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 491520, "einschwingen": 65536, "bin": 1365, "amplitude": 1.0, "blende": 480},
+      {"start": 655360, "einschwingen": 65536, "bin": 6827, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 819200, "einschwingen": 65536, "bin": 6827, "amplitude": 1.0, "blende": 480}
+    ]
+  }
+}

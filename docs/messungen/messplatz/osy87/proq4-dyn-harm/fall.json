@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "name": "proq4-dyn-harm",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+      {"id": 2, "name": "Band 1 Frequency", "normiert": 0.5751884579658508, "text": "1000.0 Hz"},
+      {"id": 3, "name": "Band 1 Gain", "normiert": 0.5, "text": "0.00 dB"},
+      {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+      {"id": 9, "name": "Band 1 Dynamic Range", "normiert": 0.3499999940395355, "text": "-9.00 dB"},
+      {"id": 10, "name": "Band 1 Dynamics Enabled", "normiert": 1.0, "text": "Dynamics Enabled"},
+      {"id": 11, "name": "Band 1 Dynamics Auto", "normiert": 0.0, "text": "Dynamics Auto"},
+      {"id": 12, "name": "Band 1 Threshold", "normiert": 0.6666666865348816, "text": "-20.0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 137, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 137, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 1365, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 491520, "einschwingen": 65536, "bin": 1365, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 655360, "einschwingen": 65536, "bin": 6827, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 819200, "einschwingen": 65536, "bin": 6827, "amplitude": 0.5011872336272722, "blende": 480}
+    ]
+  }
+}

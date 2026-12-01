@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "fall": {
+    "schema": 1,
+    "name": "kanaleq-dyn-kennlinie-cut_m9db",
+    "abtastrate": 48000,
+    "blockgroesse": 512,
+    "latenz_gemeldet": 0,
+    "kandidat": {
+      "name": "OSYNTH Kanal-EQ",
+      "spec": "eigen:kanal-eq",
+      "parameter": [
+        {"id": 16, "name": "Band 1 angelegt", "normiert": 1.0, "text": "An"},
+        {"id": 17, "name": "Band 1 an", "normiert": 1.0, "text": "An"},
+        {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.5751884543241927, "text": "1,00 kHz"},
+        {"id": 20, "name": "Band 1 Gain", "normiert": 0.5, "text": "0,0 dB"},
+        {"id": 21, "name": "Band 1 Q", "normiert": 0.5, "text": "1,00"},
+        {"id": 24, "name": "Band 1 Dynamik", "normiert": 0.35, "text": "−9,0 dB"},
+        {"id": 25, "name": "Band 1 Schwelle", "normiert": 0.75, "text": "−20,0 dB"},
+        {"id": 26, "name": "Band 1 Schwelle automatisch", "normiert": 0.0, "text": "Aus"}
+      ]
+    },
+    "plan": {
+      "art": "kennlinie",
+      "periode": 48,
+      "segmente": [
+        {"start": 0, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.01},
+        {"start": 33600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.012589254117941675},
+        {"start": 67200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.015848931924611134},
+        {"start": 100800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.0199526231496888},
+        {"start": 134400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.025118864315095794},
+        {"start": 168000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.03162277660168379},
+        {"start": 201600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.039810717055349734},
+        {"start": 235200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.05011872336272722},
+        {"start": 268800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.06309573444801933},
+        {"start": 302400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.07943282347242814},
+        {"start": 336000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.1},
+        {"start": 369600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.12589254117941673},
+        {"start": 403200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.15848931924611134},
+        {"start": 436800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.19952623149688797},
+        {"start": 470400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.251188643150958},
+        {"start": 504000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.31622776601683794},
+        {"start": 537600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.3981071705534972},
+        {"start": 571200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.5011872336272722},
+        {"start": 604800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.6309573444801932},
+        {"start": 638400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.7943282347242815},
+        {"start": 672000, "einschwingen": 28800, "fenster": 4800, "amplitude": 1.0}
+      ]
+    }
+  },
+  "ergebnis": {
+    "art": "kennlinie",
+    "periode": 48,
+    "frequenz_hz": 1000.0,
+    "punkte": [
+      {"ein_dbfs": -40.0, "aus_dbfs": -39.99999997318698, "verstaerkung_db": 2.6813019360361068e-8, "drift_db": 0.0},
+      {"ein_dbfs": -38.0, "aus_dbfs": -37.99999989118701, "verstaerkung_db": 1.088129906179347e-7, "drift_db": 0.0},
+      {"ein_dbfs": -36.0, "aus_dbfs": -35.999999953936104, "verstaerkung_db": 4.6063895808856614e-8, "drift_db": 0.0},
+      {"ein_dbfs": -34.0, "aus_dbfs": -34.00000012497192, "verstaerkung_db": -1.249719190354881e-7, "drift_db": 0.0},
+      {"ein_dbfs": -32.0, "aus_dbfs": -32.000000058572795, "verstaerkung_db": -5.857279461451981e-8, "drift_db": 0.0},
+      {"ein_dbfs": -30.0, "aus_dbfs": -30.000000055292446, "verstaerkung_db": -5.529244617719087e-8, "drift_db": 0.0},
+      {"ein_dbfs": -28.0, "aus_dbfs": -27.99999997863738, "verstaerkung_db": 2.13626201173156e-8, "drift_db": 0.0},
+      {"ein_dbfs": -26.0, "aus_dbfs": -25.999999928329565, "verstaerkung_db": 7.16704349201791e-8, "drift_db": 0.0},
+      {"ein_dbfs": -24.0, "aus_dbfs": -24.000000105561952, "verstaerkung_db": -1.0556195206845587e-7, "drift_db": 0.0},
+      {"ein_dbfs": -22.0, "aus_dbfs": -22.0625034104727, "verstaerkung_db": -0.0625034104727007, "drift_db": 0.0},
+      {"ein_dbfs": -20.0, "aus_dbfs": -20.562529855477138, "verstaerkung_db": -0.5625298554771376, "drift_db": 0.0},
+      {"ein_dbfs": -18.0, "aus_dbfs": -19.562584238323076, "verstaerkung_db": -1.5625842383230761, "drift_db": 0.0},
+      {"ein_dbfs": -16.0, "aus_dbfs": -19.0001669434835, "verstaerkung_db": -3.0001669434834994, "drift_db": 0.0},
+      {"ein_dbfs": -14.0, "aus_dbfs": -18.500007568975384, "verstaerkung_db": -4.500007568975384, "drift_db": 0.0},
+      {"ein_dbfs": -12.0, "aus_dbfs": -18.000010790764428, "verstaerkung_db": -6.000010790764428, "drift_db": 0.0},
+      {"ein_dbfs": -10.0, "aus_dbfs": -17.437514149503595, "verstaerkung_db": -7.4375141495035955, "drift_db": 0.0},
+      {"ein_dbfs": -8.0, "aus_dbfs": -16.43751721703825, "verstaerkung_db": -8.437517217038248, "drift_db": 0.0},
+      {"ein_dbfs": -6.000000000000001, "aus_dbfs": -14.937518689467552, "verstaerkung_db": -8.937518689467552, "drift_db": 0.0},
+      {"ein_dbfs": -3.9999999999999996, "aus_dbfs": -13.000018735384726, "verstaerkung_db": -9.000018735384726, "drift_db": 0.0},
+      {"ein_dbfs": -2.0, "aus_dbfs": -11.000018854936833, "verstaerkung_db": -9.000018854936833, "drift_db": 0.0},
+      {"ein_dbfs": 0.0, "aus_dbfs": -9.00001879761699, "verstaerkung_db": -9.00001879761699, "drift_db": 0.0}
+    ],
+    "anpassung": {
+      "schwelle_db": -22.949981851077457,
+      "ratio": 1.8893407996907368,
+      "knie_db": 0.0,
+      "aufholung_db": -8.50620107684108e-9,
+      "rest_rms_db": 0.7227664818427052,
+      "rest_max_db": 1.8028788224085606
+    },
+    "rechts_abweichung_dbfs": -400.0
+  }
+}
