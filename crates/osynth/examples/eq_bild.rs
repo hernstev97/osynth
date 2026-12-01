@@ -6,11 +6,14 @@
 //! Szenen mit dem Fenster allein (Breite × Höhe ist die Fenstergröße):
 //! `fenster` (mehrere Bänder, Spektrum, nichts gewählt), `fenster-band` (Glocke gewählt,
 //! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt, zweite Zeile des
-//! Bedienfelds), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`.
+//! Bedienfelds), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
+//! `fenster-auto` (dynamisches Band mit automatischer Schwelle auf gleichmäßigem Material: Das
+//! Band arbeitet mit der halben Dynamik, ge-16).
 //! Szenen mit der ganzen App (Breite × Höhe ist der Monitor): `app-fenster` (Fenster über dem
 //! Arrangement), `kette` (Geräte-Kette mit Kurzfassung), `mixer` (EQ-Vorschau im Kanalzug),
 //! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `leiste` (Leiste
-//! „Plugins“).
+//! „Plugins“), `insert-klick` und `insert-klick-kompressor` (Mixer nach einem einfachen Klick
+//! auf den Insert des Kanal-EQ bzw. des Kompressors von „Bass“: Das Fenster ist offen, ge-06).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die App-Szenen (außer `mixer-viele`) im Demo-Projekt
 //! „Nachtfahrt“ statt in einem Projekt ohne Clips: Kanal-EQs und Kompressoren kommen auf dessen
 //! Spuren, „Bass“ hört auf „Kick“.
@@ -231,7 +234,14 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
     let pl = kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
     let leer = szene == "fenster-leer";
     if !leer {
-        pl.eigen = Some(EigenGeraet::KanalEq(beispiel()));
+        let mut e = beispiel();
+        if szene == "fenster-auto" {
+            // dynamische Glocke hört auf das eigene Signal, Schwelle automatisch
+            let b = e.band_mut(3).unwrap();
+            b.schwelle_auto = true;
+            b.dyn_quelle = DynQuelle::Eigen;
+        }
+        pl.eigen = Some(EigenGeraet::KanalEq(e));
         pl.sidechain.push(SidechainQuelle { kanal: "kick".into(), abgriff: Abgriff::VorFader });
     }
     pl.umgangen = szene == "fenster-umgangen";
@@ -240,6 +250,10 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
         _ => unreachable!(),
     };
     let geteilt = (!leer).then(|| geteilt_fuer(&e));
+    if let (true, Some(t)) = (szene == "fenster-auto", &geteilt) {
+        // gleichmäßiges Material: halbe Dynamik (die Schwelle liegt 6 dB unter dem Durchschnitt)
+        t.anzeige.band_dyn_db[3].setzen(-3.0);
+    }
     let wahl = vec![osynth_engine::SidechainWahl { kanal: "kick".into(), name: "Kick".into(), bus: false, gesperrt: None }];
     let zustand = Allein { pl: pl.clone(), status: osynth_engine::Status::default(), wahl, geteilt };
     let id = zustand.pl.id.clone();
@@ -262,7 +276,7 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
         );
     match szene {
         "fenster-band" => eigen::eq::waehlen(&hh.ctx, &id, Some(2)),
-        "fenster-dynamik" => eigen::eq::waehlen(&hh.ctx, &id, Some(3)),
+        "fenster-dynamik" | "fenster-auto" => eigen::eq::waehlen(&hh.ctx, &id, Some(3)),
         _ => {}
     }
     let mut z = Zufall(0x9E37_79B9_7F4A_7C15);
@@ -410,6 +424,17 @@ fn main() {
         }
         "menue" => klick(&mut hh, "Gerät hinzufügen"),
         "leiste" => klick(&mut hh, "Plugins"),
+        "insert-klick" | "insert-klick-kompressor" => {
+            // ein einfacher Klick auf den Insert im Kanalzug von „Bass“ (Kanal-EQ, darunter der
+            // Kompressor): Das Fenster geht auf. Die Inserts stehen unter der EQ-Vorschau.
+            hh.step();
+            let bass = hh.state().projekt().spuren.iter().filter(|s| s.kanal.geraete.iter().any(|g| g.eigen_art() == Some(EigenArt::KanalEq))).position(|s| s.name == "Bass").expect("Bass hat einen Kanal-EQ");
+            let feld = hh.query_all_by_label("Kanal-EQ öffnen").nth(bass).expect("EQ-Vorschau von Bass").rect();
+            let reihe = if szene == "insert-klick" { 0.0 } else { 1.0 };
+            klick_bei(&mut hh, egui::pos2(feld.center().x + 10.0, feld.bottom() + 5.0 + 9.5 + 24.0 * reihe));
+            let offen: Vec<bool> = hh.state().projekt().spuren.iter().find(|s| s.name == "Bass").unwrap().kanal.geraete.iter().map(|g| eigen::ist_offen(&hh.ctx, &g.id)).collect();
+            assert_eq!(offen, if szene == "insert-klick" { [true, false] } else { [false, true] }, "der Klick auf den Insert hat das Fenster nicht geöffnet");
+        }
         _ => {}
     }
     let mut z = Zufall(0x9E37_79B9_7F4A_7C15);
@@ -420,7 +445,10 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
     }
-    hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+    // (bei den Insert-Szenen bleibt die Maus auf dem geklickten Insert stehen)
+    if !szene.starts_with("insert-klick") {
+        hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+    }
     for _ in 0..3 {
         material(&t, &e, &mut z);
         hh.step();
