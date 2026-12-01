@@ -43,6 +43,9 @@
 //! Lineal und Raster über denselben Taktartwechsel).
 //! Varispeed (OSY-22), mit dem Demo-Projekt: `varispeed` (an, +6 %, Menü des Felds offen),
 //! `varispeed-an` (an, Anzeige Verstimmung, Menü zu), `varispeed-aus`.
+//! Drummer (OSY-27, `ansicht_teile/drummer.rs`): `drummer`, `drummer-spielt`, `drummer-trap`,
+//! `drummer-aus`, `drummer-ziehen`, `drummer-kitmenue`, `drummer-kopfmenue`, `drummer-zeilenmenue`,
+//! `drummer-zwei-fills`, `drummer-grundmuster`.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -53,6 +56,8 @@ use std::path::PathBuf;
 
 #[path = "ansicht_teile/steps.rs"]
 mod steps_szenen;
+#[path = "ansicht_teile/drummer.rs"]
+mod drummer_szenen;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -410,6 +415,7 @@ fn main() {
                 hh.step();
             }
         }
+        s if s.starts_with("drummer") => drummer_szenen::szene(&mut hh, s),
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });

@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 
 // OSY-26: Step-Sequencer (Aktionen, Ablegen von außen)
 mod steps_app;
+// OSY-27: Drummer und Werks-Kits
+mod drummer_app;
 
 /// Womit das Programm startet.
 pub enum Start {
@@ -82,6 +84,8 @@ pub struct App {
     audio: AudioEditor,
     /// Step-Sequencer für Muster-Clips im Reiter „Editor“ (OSY-26)
     steps: crate::steps::StepEditor,
+    /// Drummer neben dem Step-Sequencer (OSY-27)
+    drummer: crate::drummer::DrummerEditor,
     wellen: Wellenformen,
     export: ExportDialog,
     meldungen: Vec<Meldung>,
@@ -411,6 +415,7 @@ impl App {
             roll: Pianoroll::default(),
             audio: AudioEditor::default(),
             steps: Default::default(),
+            drummer: Default::default(),
             wellen: Wellenformen::default(),
             export: ExportDialog::default(),
             meldungen,
@@ -1373,6 +1378,8 @@ impl App {
                 }
             }
             Aktion::Steps(a) => self.steps_aktion(a),
+            Aktion::Drummer(a) => self.drummer_aktion(a),
+            Aktion::Kit(a) => self.kit_aktion(a),
         }
     }
 
@@ -1579,9 +1586,9 @@ impl App {
                     let id = self.roll.clip.clone().unwrap();
                     self.audio.kopfleiste(ui, info_r, projekt, &id, &self.auswahl.clips);
                 } else if muster {
-                    // OSY-26: Step-Sequencer
+                    // OSY-26: Step-Sequencer; OSY-27: dazu der Schalter „Drummer“ bzw. dessen Knöpfe
                     let id = self.roll.clip.clone().unwrap();
-                    self.steps.kopfleiste(ui, info_r, projekt, &id);
+                    self.drummer.kopfleiste(ui, info_r, projekt, &id, &mut self.steps, self.leiste.drummer.gewaehlt, aktionen);
                 } else {
                     self.roll.kopfleiste(ui, info_r, projekt);
                 }
@@ -1604,6 +1611,8 @@ impl App {
                         let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
                         let sitzung = &self.sitzung;
                         let pfad = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
+                        // OSY-27: links der Drummer, wenn er das Muster schreibt; rechts die Steps
+                        let inhalt = self.drummer.zeichnen(&mut kind, inhalt, &mut projekt, &self.status, id.as_deref().unwrap(), &mut self.steps, aktionen);
                         let d = crate::steps::StepDaten { projekt: &mut projekt, status: &self.status, aktionen, sample_pfad: &pfad, extern_ziehen: self.dnd_pos };
                         self.steps.zeichnen(&mut kind, inhalt, d, id.as_deref().unwrap());
                         self.sitzung.projekt = projekt;
@@ -1883,6 +1892,8 @@ impl App {
                 schutz_zaehler: self.schutz_zaehler,
             },
         );
+        // OSY-27: die Liste „Drummer“ markiert den Stil des Clips, der im Editor offen ist
+        self.leiste.drummer.offen = self.roll.clip.clone().filter(|_| self.reiter == UntenReiter::Editor && !self.unten_zu);
         self.leiste.zeichnen(ui, leiste_r);
         if let Some(r) = liste_r {
             self.leiste.liste(ui, r, &self.sitzung, &self.status, self.dnd_pos, &mut aktionen);
@@ -1957,6 +1968,8 @@ impl App {
             self.gemeldete_spur = Some(self.auswahl.spur.clone());
             self.befehl(Befehl::SpurAusgewaehlt { spur_id: self.auswahl.spur.clone() });
         }
+        // OSY-27: Die Länge eines Drummer-Musters folgt seinen Clips
+        crate::drummer::laengen_abgleichen(&mut self.sitzung.projekt);
         // OSY-26: Muster-Clips wiederholen ihr Muster (Länge des Durchgangs folgt dem Muster)
         self.sitzung.projekt.muster_clips_abgleichen();
         // eigene Geräte, die in diesem Bild in eine Kette kamen, bekommen ihre Einstellungen

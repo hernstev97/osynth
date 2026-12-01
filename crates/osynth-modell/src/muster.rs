@@ -226,12 +226,16 @@ pub struct Muster {
     pub swing: f64,
     #[serde(default)]
     pub zeilen: Vec<Zeile>,
+    /// Drummer (OSY-27): Ist er eingeschaltet, schreibt er die Steps dieses Musters; ein Clip
+    /// mit so einem Muster ist ein Drummer-Clip. Siehe [`crate::drummer`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drummer: Option<crate::drummer::MusterDrummer>,
 }
 
 impl Muster {
     /// Leeres Muster: 16 Steps in 1/16, ohne Zeilen.
     pub fn neu(name: &str) -> Muster {
-        Muster { id: neue_id("muster"), name: name.into(), schritt: Schrittweite::Sechzehntel, laenge: 16, swing: 0.0, zeilen: Vec::new() }
+        Muster { id: neue_id("muster"), name: name.into(), schritt: Schrittweite::Sechzehntel, laenge: 16, swing: 0.0, zeilen: Vec::new(), drummer: None }
     }
 
     /// Gültige Länge in Steps.
@@ -409,6 +413,10 @@ pub struct Klang {
 pub struct DrumKit {
     #[serde(default)]
     pub klaenge: Vec<Klang>,
+    /// Werks-Kit, aus dem dieses Kit zuletzt als Ganzes befüllt wurde (OSY-27), für die Anzeige
+    /// im Spurkopf („Drum-Kit · Hart“). Die Samples selbst liegen wie alle im Projekt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub werk: Option<crate::drummer::KitArt>,
 }
 
 /// Vorschlag für einen neuen Klang aus seinem Namen: Ton (General-MIDI-Lage, damit ein Muster

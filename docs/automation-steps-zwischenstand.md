@@ -1,12 +1,21 @@
 # OSYNTH Automation und Step-Sequencer: Zwischenstand
 
-Stand 1.12.2026, 5:15. Für Steven.
+Stand 1.12.2026, 1:30 nachts. Für Steven.
 
 ## Kurz
 
-Der Meilenstein „Automation“ ist auf main und zum Testen bereit: Automation (OSY-21), Tempo- und Taktartwechsel (OSY-23), Varispeed (OSY-22) und CC, Pitchbend, Sustain (OSY-24). Vom Meilenstein „Step-Sequencer und Drummer“ ist der Step-Sequencer (OSY-26) auf main und zum Testen bereit. Beim Drummer (OSY-27) ist der Kern auf main (Stile, Erzeuger, Werks-Klänge), die Oberfläche wird noch gebaut; bis dahin ist vom Drummer in der App nichts zu sehen oder zu hören.
+Beide Meilensteine sind gebaut und auf main, alle sechs Issues stehen in Selfbound auf „In Review“:
 
-Alles ist offline getestet, nichts davon habe ich hörbar abgespielt. Darum fängt die Testliste leise an.
+- **Automation (OSY-21):** Kurven für Lautstärke, Pan, Stumm, Sends und Plugin-Parameter in Unterspuren unter der Spur (Taste A), Modi Aus, Read, Touch, Latch, Write im Spurkopf und im Mixer. Der Latenzausgleich ist mit Automation geprüft.
+- **Tempo- und Taktartwechsel (OSY-23):** Tempo-Spur und Taktart-Zeile über den Spuren (Taste G), Sprünge und Rampen. Das Taktart-Feld der Kopfzeile ändert jetzt Zähler und Nenner.
+- **Varispeed (OSY-22):** Feld in der Kopfzeile, drei Modi wie Logic.
+- **CC, Pitchbend, Sustain (OSY-24):** Aufnahme speichert sie mit den Noten, die Pianoroll bearbeitet sie im Bereich unter den Noten.
+- **Step-Sequencer (OSY-26):** Muster-Clips auf der Spur, Step-Sequencer im FL-Stil, eingebautes Drum-Kit, Leiste „Steps“.
+- **Drummer (OSY-27):** acht Stile, Feld laut/leise × einfach/komplex, Regler je Instrument, Fills, Swing, Ghosts. Er schreibt seine Steps sichtbar in den Step-Sequencer. Dazu drei selbst erzeugte Elektro-Kits.
+
+**Alles ist offline getestet, nichts davon habe ich hörbar abgespielt.** Die drei Kits und die Stile des Drummers hat noch niemand gehört, nur gemessen. Darum fängt die Testliste leise an.
+
+Was ich bei Bediendetails nach Logic bzw. FL entschieden habe, steht unten: Stellen mit einer echten Alternative unter „Für Steven morgen früh“, der Rest unter „Offene Fragen“. Fünf Pakete liefen parallel, die Drummer-Oberfläche danach.
 
 | Paket | Issues | Branch | Stand |
 |---|---|---|---|
@@ -14,14 +23,14 @@ Alles ist offline getestet, nichts davon habe ich hörbar abgespielt. Darum fän
 | Tempo und Varispeed | OSY-23, OSY-22 | `feat/osy-23-tempo` | **auf main** (`c93de99`), zum Testen |
 | CC, Pitchbend, Sustain | OSY-24 | `feat/osy-24-midi-cc` | **auf main** (`bdeca12`), zum Testen |
 | Step-Sequencer | OSY-26 | `feat/osy-26-steps` | **auf main** (`8663451`), zum Testen |
-| Drummer, Kern (Stile, Erzeuger, Werks-Klänge) | OSY-27, Teil 1 | `feat/osy-27-drummer-kern` | **auf main** (`80ae126`), noch ohne Oberfläche |
-| Drummer, Oberfläche | OSY-27, Teil 2 | `feat/osy-27-drummer` | in Arbeit |
+| Drummer, Kern (Stile, Erzeuger, Werks-Klänge) | OSY-27, Teil 1 | `feat/osy-27-drummer-kern` | **auf main** (`80ae126`) |
+| Drummer, Oberfläche | OSY-27, Teil 2 | `feat/osy-27-drummer` | **auf main** (`a47c9f9`), zum Testen |
 
 OSY-25 (Hüllkurve steuert Regler) baue ich nicht, dazu hast du noch nichts gesagt.
 
 Plan und Regeln stehen in `docs/automation-steps-plan.md`.
 
-## Deine Entscheidungen vom 30.11., 22:50
+## Deine Entscheidungen vom 30.11., 22:35
 
 Du hast bei allen vier Fragen den Vorschlag gewählt. Die Entwürfe liegen unter `design/automation-steps/`.
 
@@ -44,6 +53,21 @@ Bilder der gebauten Fassung: `docs/bilder/automation-steps/automation/` (`automa
 4. **Touch und die Stumm-Taste.** Gebaut: Ein Klick hat keine Dauer, deshalb schreibt Stumm in Touch bis Stop weiter (wie Latch). Alternative: nur einen Punkt setzen.
 5. **Nach Write.** Gebaut: Der Kanal wechselt nach dem Durchgang auf Touch (Logics Vorgabe). Alternative: Write bleibt stehen, mit der Gefahr, beim nächsten Play alles zu überschreiben.
 6. **Rückkehr nach Touch.** Gebaut: Beim Loslassen springt der Wert sofort auf die Kurve zurück. Alternative: eine feste Rampe von 200 ms (Logic nennt das „Ramp Time“).
+
+### Drummer (OSY-27)
+
+Bilder der gebauten Fassung: `docs/bilder/automation-steps/drummer/` (`drummer`, `drummer-spielt`, `drummer-trap`, `drummer-aus`, `drummer-ziehen`, `drummer-kitmenue`, `drummer-kopfmenue`, `drummer-zeilenmenue`, je DP-2 und HDMI-A-1).
+
+1. **Ein oder zwei Fill-Regler.** Gebaut: einer („aus“, „selten“, „mittel“, „oft“), mehr heißt öfter und größer. Alternative mit Bild: „Fills“ und „Größe“ getrennt, `docs/bilder/automation-steps/drummer/drummer-zwei-fills-DP-2.png` und `-HDMI-A-1.png`.
+2. **Was „Neu würfeln“ wechselt.** Gebaut: Saat und Grundmuster; der Name zeigt, was gewechselt hat („Techno · Gerade“ wird „Techno · Treibend“). Alternative mit Bild: Das Grundmuster ist eine Auswahl unter dem Stil in der Leiste, Würfeln ändert nur die Verzierungen, `docs/bilder/automation-steps/drummer/drummer-grundmuster-DP-2.png` und `-HDMI-A-1.png`.
+3. **Step von Hand bei eingeschaltetem Drummer.** Gebaut (Logic): Die Steps sind gesperrt, ein Klick zeigt den Hinweis auf „Von Hand weiter“. Alternative: Der erste Klick auf einen Step schaltet den Drummer ab und gilt schon; ein Handgriff weniger, aber ein versehentlicher Klick nimmt den Drummer weg.
+4. **„Drummer“ und „Von Hand weiter“.** Gebaut: Beide schalten den Drummer ab, die Einstellungen ruhen im Muster, und der Schalter „Drummer“ holt denselben Drummer zurück (er überschreibt dabei, was du von Hand gesetzt hast; Strg+Z holt es zurück). Alternative: „Von Hand weiter“ wirft die Einstellungen weg.
+5. **Namen der Kits.** Gebaut: „Rund“, „Druck“, „Hart“. Alternative: „808“, „909“, „Modern“. Das erkennt jeder sofort, es sind aber die Modellnummern eines anderen Herstellers.
+6. **6 dB Reserve auf den Werks-Klängen (nicht beauftragt, vom Subagent ergänzt).** Gebaut: Die Klänge kommen 6 dB leiser ins Projekt, damit ein Drummer-Clip bei Fader 0 dB nie übersteuert (ohne das bis +2,6 dBFS im lautesten Eck). Alternative: volle Pegel und der Fader einer neuen Drum-Spur auf −6 dB; das schützt nicht, wenn du ein Kit in eine vorhandene Spur lädst.
+7. **Länge eines neuen Drummer-Clips.** Gebaut: acht Takte wie Logic, damit bei „Fills mittel“ am Ende ein Fill zu hören ist. Alternative: vier Takte wie im Entwurf, dann hat ein neuer Clip kein Fill.
+8. **Leere Zeilen.** Gebaut: Nur Zeilen mit Schlägen sind zu sehen; was einmal zu sehen war, bleibt, solange der Clip offen ist. Alternative: immer alle Zeilen des Stils, bis zu zwölf.
+9. **Swing bei Trap.** Gebaut: Trap schreibt in 1/32, der Swing steht auf 0 und der Regler ruht. Alternative: Der Regler verschiebt die 32stel; das klingt nach Shuffle auf den Rolls.
+10. **Stil wechseln.** Gebaut: Ein Klick auf einen Stil in der Leiste wechselt den Stil des offenen Clips; mit geschlossener Leiste geht es nicht. Alternative: ein Auswahlfeld „Stil“ im Editor.
 
 ### Tempo, Taktart und Varispeed (OSY-23, OSY-22)
 
@@ -87,7 +111,7 @@ cargo build --release -p osynth -p osynth-plugin-worker
 ./target/release/osynth
 ```
 
-Immer beide bauen. Auf main ist bis jetzt der Stand von „Arbeitsfluss“.
+Immer beide bauen.
 
 ## Testliste für Steven
 
@@ -148,7 +172,7 @@ Immer beide bauen. Auf main ist bis jetzt der Stand von „Arbeitsfluss“.
 
 ### Step-Sequencer (OSY-26)
 
-Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläche. Bis dahin ziehst du eigene Samples hinein.
+Diese Schritte nehmen eigene Samples aus deiner Bibliothek. Die drei Werks-Kits stehen im Abschnitt zum Drummer.
 
 1. **Spur mit Drum-Kit:** „+“ über den Spurköpfen, „Spur mit Drum-Kit“. Im Spurkopf steht „Drums · Drum-Kit“.
 2. **Muster zeichnen:** Stift wählen und auf der Drums-Spur über zwei Takte ziehen. Es entsteht der Clip „Muster 1“.
@@ -182,6 +206,38 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 17. **Export:** Strg+B und die Datei anhören: Sie klingt wie die Wiedergabe.
 18. **Versionen:** Einen Step ändern und ins Versionsmenü schauen: „Muster ‚Muster 1‘: ‚Kick‘ geändert (5 statt 4 Steps)“.
 
+### Drummer und Werks-Kits (OSY-27)
+
+Die Kits hat noch niemand gehört. Bitte besonders leise anfangen.
+
+1. **Leiste „Drummer“:** Links „Drummer“ anklicken. Die acht Stile stehen da.
+2. **Stil ziehen:** „Techno“ in den leeren Bereich unter den Spuren ziehen. Es entsteht die Spur „Drums · Drum-Kit · Hart“ mit dem Clip „◆ Techno · …“ über acht Takte, unten öffnet sich der Editor. **Das Ziehen mit der echten Maus ist nicht geprüft, nur simuliert.**
+3. **Leise abspielen** und langsam aufdrehen. Der laufende Step leuchtet, die Ansicht blättert mit.
+4. **Feld:** Den Punkt beim Abspielen nach rechts ziehen: mehr Schläge. Nach oben: lauter, offene Hats und Becken kommen dazu. Es darf dabei nicht aussetzen oder knacken.
+5. **Schalter und Regler:**
+   - Hats aus: Die Hat-Zeilen werden leer und bleiben stehen. Wieder an.
+   - Den Regler „Kick“ nach rechts: mehr Kicks. Doppelklick: Mitte.
+6. **Drehregler:**
+   - „Fills“ auf „oft“: Am Ende des vierten und achten Takts steht ein Fill.
+   - „Ghosts“ hoch: leise Zwischenschläge auf der Snare.
+   - „Swing“ hoch: Die Hats schleppen.
+7. **Neu würfeln:** mehrmals klicken. Die Steps ändern sich, manchmal auch der Name (anderes Grundmuster). Strg+Z nimmt jede Bewegung einzeln zurück.
+8. **Gesperrt:** Auf einen Step klicken: Nichts ändert sich, unten rechts steht ein Hinweis.
+9. **Von Hand weiter:** anklicken. Das ◆ am Clip ist weg, der gewöhnliche Step-Sequencer ist da, ein Klick setzt jetzt einen Step. Der Schalter „Drummer“ rechts holt den Drummer zurück.
+10. **Stil wechseln:** Bei offenem Drummer-Clip links „UK Garage“ anklicken. Der Clip heißt „◆ UK Garage · …“, der Swing steht auf 40 %.
+11. **Clip länger ziehen:** Die rechte Kante auf 16 Takte ziehen. Die ersten acht Takte bleiben, neue kommen dazu.
+12. **Zweiter Stil:** „House“ auf die Drums-Spur hinter den ersten Clip ziehen. Das Kit bleibt „Hart“.
+13. **Die drei Kits anhören:**
+    - „+“ über den Spurköpfen, „Drum-Kit Rund“. Auf der neuen Spur mit dem Stift ein Muster zeichnen, doppelklicken und die Zeilennamen der Reihe nach anklicken (das spielt jeden Klang leise an).
+    - Rechtsklick auf den Spurkopf, „Drum-Kit Druck“, wieder durchklicken. Dasselbe mit „Drum-Kit Hart“.
+    - Wo stört ein Klang (Kick zu lang, Snare zu dünn, Hats zu scharf)?
+14. **Kits im Zusammenhang:** Einen Drummer-Clip abspielen und über den Spurkopf zwischen den drei Kits wechseln.
+15. **Werks-Klang als Zeile:** In einem gewöhnlichen Muster „+ Zeile“, oben das Kit wählen, „Clap“ anklicken.
+16. **Trap:** „Trap“ unter die Spuren ziehen: 32 Steps je Takt, „Swing“ ist grau.
+17. **Plugin-Spur (nicht geprüft):** MIDI-Spur mit Kontakt (ein Drum-Kit nach General MIDI laden) oder Serum 2, „House“ darauf ziehen. Die Zeilen sind Noten für das Plugin.
+18. **Neustart und Export:** Strg+S, OSYNTH schließen, neu starten: Clips, Einstellungen und Kit sind da und klingen wie vorher. Strg+B und anhören: Es klingt wie die Wiedergabe.
+19. **Versionen:** Am Feld ziehen und ins Versionsmenü schauen: „Drummer ‚Techno · …‘: komplexer“.
+
 ### CC, Pitchbend, Sustain (OSY-24)
 
 1. MIDI-Spur mit Serum 2 anlegen, mit dem Stift einen Clip über zwei Takte zeichnen, doppelklicken. Zwei, drei lange Noten setzen.
@@ -208,6 +264,17 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
 
 ## Belege
 
+- **Endstand auf main** (`a47c9f9`, alle Pakete zusammen): `cargo test --no-fail-fast -p osynth -p osynth-engine -p osynth-modell -p projektstand -p osynth-ipc -p osynth-plugin-host -p osynth-plugin-worker -p osynth-testplugin -p osynth-drummer -p osynth-stretch` grün, **704 Tests in 91 Testprogrammen, 0 fehlgeschlagen, 6 übersprungen** (Tests von Hand). `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"` leer. `cargo build --release -p osynth -p osynth-plugin-worker` baut.
+- **Echte Monitore** (`tools/ui_shots.sh`, `osynth --demo`): `docs/bilder/automation-steps/gesamt/automation-steps-DP-2.png` und `-HDMI-A-1.png`. 0 X11-Verbindungen, fractional-scale 120 und 204. Zu sehen sind die neuen Knöpfe „A Automation“ und „G Tempo“, das Feld „Varispeed“ und die Modusfelder in Spurkopf und Mixer.
+- **Drummer (OSY-27):**
+  - 4 Bedientests durch die echte App: Stil ziehen, Punkt im Feld ziehen, Schalter, Regler, „Neu würfeln“, gesperrte Steps, „Von Hand weiter“, Clip länger ziehen, Bewegung am Feld bei laufender Wiedergabe, jeweils mit Strg+Z.
+  - Neustart und Export: Projekt bytegleich, zwölf Kit-Samples im Projekt, Export bitgleich mit dem von vorher, Wiedergabe bitgleich mit dem Export.
+  - Laden und Export schreiben die Steps nicht neu: Von Hand veränderte Steps stehen und klingen nach dem Neu-Öffnen genau so.
+  - Pegel je Kit nachgemessen: höchste Spitze −3,2 dBFS, leisester Takt −18,9 dBFS, über alle acht Stile und drei Feldstellungen.
+  - Drummer-Kern: 82 Tests (Determinismus, Merkmale je Stil, Feld, Gruppen, Fills, Stetigkeit, Klangmessungen).
+  - **Nicht geprüft:** der Klang (niemand hat Kits oder Stile gehört), echtes Ziehen mit der Maus unter Wayland, eine Plugin-Spur mit geladenem Serum 2 oder Kontakt. Fünf Alternativen hinter Konstanten sind gebaut, aber nie gelaufen.
+  - **Fehlt noch:** 6/8 und 12/8 lehnt der Drummer ab. In einem Song mit Taktartwechseln rechnet er mit der Taktart am Songanfang, nicht mit der an der Stelle des Clips (OSY-70). Neben dem Drummer fehlen M, S und Lautstärke je Zeile (wie im Entwurf).
+  - Bilder: `docs/bilder/automation-steps/drummer/`. Berichte: `docs/automation-steps-bericht-drummer.md` und `docs/automation-steps-bericht-drummer-kern.md`.
 - **Alles zusammen auf main nach OSY-23 und OSY-22** (`46360b1`): `cargo test --no-fail-fast -p osynth -p osynth-engine -p osynth-modell -p projektstand -p osynth-ipc -p osynth-plugin-host -p osynth-plugin-worker -p osynth-testplugin -p osynth-drummer -p osynth-stretch` grün, 679 Tests in 86 Testprogrammen, 6 übersprungen (Tests von Hand), dazu der neue Test „Zusammenspiel“ mit 2 Tests. X11-Prüfung leer.
 - **Zusammenführen von Tempo und Varispeed:** 45 Konflikte in 16 Dateien mit den drei anderen Paketen, alle gelöst. Dabei von mir ergänzt:
   - Automation-Unterspuren zeichnen ihr Raster und rasten entlang der Taktartwechsel (vorher feste Taktart).
@@ -260,7 +327,6 @@ Das Drum-Kit ist noch leer, die drei Werks-Kits kommen mit der Drummer-Oberfläc
   - **Nicht geprüft:** ein echtes Keyboard durch die App (die Engine hat im Test keinen MIDI-Eingang), die hörbare Wirkung in Kontakt 8 über yabridge (lief durch, klingt ohne geladenes Instrument aber nicht), andere VST3 als Serum 2.
   - Bilder: `docs/bilder/automation-steps/midi-regler/`. Bericht: `docs/automation-steps-bericht-midi-regler.md`.
 - **Testläufe nebeneinander:** Die Demo-Tests aller Worktrees teilten sich einen Ordner samt Sperre, dadurch scheiterte gelegentlich ein Test, wenn zwei Pakete gleichzeitig testeten. Der Ordner ist jetzt über `OSYNTH_DEMO_ORDNER` überschreibbar. Für dich ändert sich nichts.
-- **Drummer-Kern (OSY-27, Teil 1):** `cargo test -p osynth-drummer` auf main: 82 Tests grün (Determinismus, Merkmale je Stil, Feld, Gruppen, Fills, Stetigkeit, Klangmessungen). Acht Stile, drei Kits aus eigener Drum-Synthese mit je zwölf Klängen, keine Audiodatei im Repo. **Die Klänge hat noch niemand gehört,** nur gemessen. Bericht: `docs/automation-steps-bericht-drummer-kern.md`.
 
 ## Neue Issues im Backlog
 
@@ -274,6 +340,7 @@ Beim Bauen aufgetaucht und in Selfbound angelegt, nicht in diesem Auftrag gebaut
 | OSY-67 | Pianoroll: Noten rasten nach einem Taktartwechsel mitten im Clip falsch ein |
 | OSY-68 | Varispeed: Aufnahme zurückrechnen, Hinweis im Export-Dialog |
 | OSY-69 | Step-Sequencer: Notenlänge je Zeile, Pan und Tonhöhe je Step, Hüllkurve im Drum-Kit |
+| OSY-70 | Drummer: Taktart an der Stelle des Clips, 6/8 und 12/8, Lautstärke je Zeile neben dem Drummer |
 
 ## Offene Fragen an Steven
 
@@ -287,6 +354,16 @@ Gebaut habe ich jeweils den Vorschlag. Die Punkte mit einer echten Alternative s
 4. **Standard-Modus:** Jeder Kanal steht auf Read wie in Logic.
 5. **Unterspuren merken:** Ob A an ist, wird nicht gespeichert; nach einem Neustart sind die Unterspuren ausgeblendet. Vorschlag: zusammen mit Raster und Mitlaufen im Projekt speichern (Frage 16 aus dem Arbeitsfluss).
 6. **Rechte Maustaste in Unterspuren** öffnet immer das Menü der Kurve, auch wenn sie in den Einstellungen als Werkzeug belegt ist. Vorschlag: so lassen.
+
+**Drummer**
+
+1. **Einstellungen am Muster, nicht am Clip:** Kopien eines Drummer-Clips teilen Muster und Drummer wie jeder Muster-Clip, „Eigenständig machen“ trennt. Vorschlag: so lassen, es folgt aus deiner Entscheidung zu den Muster-Clips.
+2. **Eigenes Kit und Drummer:** Hat die Spur schon eigene Klänge, füllt ein Stil nur die Töne, auf denen noch nichts liegt. Ein Stilwechsel lässt das Kit; das Kit des neuen Stils lädst du über den Spurkopf. Vorschlag: so lassen.
+3. **Ganze Takte und Blättern** statt waagrechtem Bildlauf neben dem Drummer. Vorschlag: so lassen, sonst steht rechts oft ein angeschnittener Takt.
+4. **Tempobereich in der Liste** („128–140“ neben „Techno“). Der Entwurf zeigt nur die Namen. Passt das?
+5. **„Spur mit Drum-Kit“ (leer)** steht weiter neben den drei Werks-Kits unter „+“, für eigene Samples. Passt das?
+6. **Fills in kurzen Clips:** Ein Fill steht nur am Ende von 4 oder 8 Takten ab Clip-Anfang; ein Clip mit zwei Takten bekommt nie eins. Vorschlag: so lassen.
+7. **Abgestufte Pegel der Klänge:** Die Klänge sind je Rolle abgestuft, damit ein neues Muster sofort brauchbar klingt. Alternative: alle voll ausgesteuert, die Mischung über die Lautstärke der Zeilen.
 
 **Tempo, Taktart und Varispeed**
 

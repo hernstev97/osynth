@@ -66,3 +66,7 @@ pub mod steps_leiste;
 // Paket Z (Automation): Tempo-Spur und Taktart-Zeile (OSY-23), Felder der Kopfzeile
 pub mod tempospur;
 pub mod zeitfeld;
+// OSY-27: Drummer (Schreiben der Muster, Editor), Leiste „Drummer“ und die Werks-Kits
+pub mod drummer;
+pub mod drummer_leiste;
+pub mod werkskit;
