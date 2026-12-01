@@ -1,0 +1,22 @@
+[workspace]
+
+[package]
+name = "osynth-review-belege"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+osynth-ipc = { path = "../crates/osynth-ipc" }
+
+[dev-dependencies]
+osynth = { path = "../crates/osynth" }
+osynth-engine = { path = "../crates/osynth-engine" }
+osynth-geraete = { path = "../crates/osynth-geraete" }
+osynth-messplatz = { path = "../crates/osynth-messplatz" }
+osynth-modell = { path = "../crates/osynth-modell" }
+projektstand = { path = "../crates/projektstand" }
+hound = "3"
+libc = "0.2"
+serde_json = "1"
+tempfile = "3"
