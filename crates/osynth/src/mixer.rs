@@ -73,23 +73,22 @@ impl KanalId {
     /// weiter das Drum-Kit spielt).
     pub fn auswaehlen(&self, a: &mut Auswahl) {
         match self {
-            KanalId::Spur(id) => {
-                a.spur = Some(id.clone());
-                a.bus = None;
-                a.kit_zeile = None;
-            }
+            KanalId::Spur(id) => a.spur_setzen(id.clone()),
             KanalId::KitZeile { spur, klang } => {
                 a.spur = Some(spur.clone());
+                a.spuren = vec![spur.clone()];
                 a.bus = None;
                 a.kit_zeile = Some((spur.clone(), klang.clone()));
             }
             KanalId::Bus(id) => {
                 a.spur = None;
+                a.spuren.clear();
                 a.bus = Some(id.clone());
                 a.kit_zeile = None;
             }
             KanalId::Master => {
                 a.spur = None;
+                a.spuren.clear();
                 a.bus = Some("master".into());
                 a.kit_zeile = None;
             }
@@ -392,11 +391,15 @@ enum ZugArt {
     Master,
 }
 
-/// Zusatzinfos für zusammengehörige Kanalzüge (OSY-91 Drum-Kit-Summenkanal + Zeilen).
+/// Zusatzinfos für zusammengehörige Kanalzüge (OSY-91 Drum-Kit + OSY-31 Ordner-/Summen-Stapel).
 enum ZugZusatz<'a> {
     Keine,
     KitSumme { aufgeklappt: &'a mut bool, zeilen: usize },
     KitZeile { eltern_name: &'a str, eltern_farbe: u8, erste_zeile: bool },
+    /// OSY-31: Ordner-Spur (`summen = true` Summen-Stapel mit eigenem Bus, `false` reiner Ordner-Stapel)
+    Ordner { eingeklappt: &'a mut bool, kinder: usize, summen: bool },
+    /// OSY-31: Kind eines Ordner- oder Summen-Stapels
+    StapelKind { eltern_name: &'a str, eltern_farbe: u8, ist_summen: bool, erstes_kind: bool },
 }
 
 /// Kleines Vektor-Aufklappdreieck (Inter enthält keine Dreiecks-Glyphen).
@@ -424,14 +427,32 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         bus_anlegen_als(projekt, art);
     }
 
+    // OSY-31: Sichtbarkeit und Stapel-Metadaten vor dem veränderlichen Ausleihen sammeln
+    let mut gesehene_eltern: HashSet<String> = HashSet::new();
+    let spur_meta: Vec<(bool, usize, Option<(String, u8, bool, bool)>)> = projekt
+        .spuren
+        .iter()
+        .map(|s| {
+            let sichtbar = projekt.spur_sichtbar(&s.id);
+            let kinder = if s.ist_ordner() { projekt.ordner_kinder(&s.id).len() } else { 0 };
+            let eltern = projekt.ordner_eltern(s).map(|e| {
+                let erstes = sichtbar && gesehene_eltern.insert(e.id.clone());
+                (e.name.clone(), e.farbe, e.ist_summen_stapel(), erstes)
+            });
+            (sichtbar, kinder, eltern)
+        })
+        .collect();
+    let sichtbare_spuren_n = spur_meta.iter().filter(|m| m.0).count();
     let kit_zeilen_n: usize = projekt
         .spuren
         .iter()
-        .filter_map(|s| s.drumkit_aktiv())
+        .enumerate()
+        .filter(|(i, _)| spur_meta[*i].0)
+        .filter_map(|(_, s)| s.drumkit_aktiv())
         .filter(|k| k.aufgeklappt)
         .map(|k| k.klaenge.len())
         .sum();
-    let n = projekt.spuren.len() + kit_zeilen_n + projekt.busse.len();
+    let n = sichtbare_spuren_n + kit_zeilen_n + projekt.busse.len();
     let zuege_b = n as f32 * ZUG_B;
     // rechts mindestens zwei schmale Felder; reicht der Platz, so breit wie in F (OSY-50: siehe
     // `zuege_breite`)
@@ -468,22 +489,34 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
             let (inhalt, _) = ui.allocate_exact_size(vec2(zuege_b, scroll_rect.height()), Sense::hover());
             let sicht = ui.clip_rect();
             let mut x = inhalt.left();
-            for spur in projekt.spuren.iter_mut() {
+            for (si, spur) in projekt.spuren.iter_mut().enumerate() {
+                if !spur_meta[si].0 {
+                    continue;
+                }
                 let kit_aktiv = spur.art == osynth_modell::SpurArt::Midi && !spur.kanal.geraete.iter().any(|g| g.instrument);
-                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, .. } = spur;
+                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, ordner, .. } = spur;
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;
                 let war_aufgeklappt = kit_aktiv && drumkit.as_ref().is_some_and(|k| k.aufgeklappt && !k.klaenge.is_empty());
                 if r.intersects(sicht) {
                     let k = KanalId::Spur(id.clone());
                     let sel = k.ist_ausgewaehlt(auswahl);
-                    let mithoeren = (*art == osynth_modell::SpurArt::Audio).then_some(mithoeren);
-                    let zusatz = match drumkit.as_mut() {
-                        Some(kit) if kit_aktiv && !kit.klaenge.is_empty() => ZugZusatz::KitSumme {
-                            zeilen: kit.klaenge.len(),
-                            aufgeklappt: &mut kit.aufgeklappt,
-                        },
-                        _ => ZugZusatz::Keine,
+                    let mithoeren = (*art == osynth_modell::SpurArt::Audio && ordner.is_none()).then_some(mithoeren);
+                    let zusatz = if let Some(info) = ordner.as_mut() {
+                        ZugZusatz::Ordner {
+                            eingeklappt: &mut info.eingeklappt,
+                            kinder: spur_meta[si].1,
+                            summen: info.art == osynth_modell::OrdnerArt::SummenStapel,
+                        }
+                    } else if let Some(kit) = drumkit.as_mut()
+                        && kit_aktiv
+                        && !kit.klaenge.is_empty()
+                    {
+                        ZugZusatz::KitSumme { zeilen: kit.klaenge.len(), aufgeklappt: &mut kit.aufgeklappt }
+                    } else if let Some((ref en, ef, ist_sum, erstes)) = spur_meta[si].2 {
+                        ZugZusatz::StapelKind { eltern_name: en.as_str(), eltern_farbe: ef, ist_summen: ist_sum, erstes_kind: erstes }
+                    } else {
+                        ZugZusatz::Keine
                     };
                     kanalzug(ui, r, ZugArt::Spur, k, kanal, name, farbe, mithoeren, zusatz, sel, &umfeld, &mut aktionen);
                 }
@@ -614,12 +647,13 @@ fn kanalzug(
     };
     p.rect_filled(rect, 0.0, bg);
     let lb = widgets::linienbreite(ppp);
-    // OSY-91: obere Klammerlinie verbindet aufgeklappten Drum-Kit-Summenkanal und seine Zeilen
+    // OSY-91 / OSY-31: obere Klammerlinie verbindet aufgeklappten Summen-/Ordner-Stapel mit Kindern
     match &zusatz {
-        ZugZusatz::KitSumme { aufgeklappt: true, .. } => {
+        ZugZusatz::KitSumme { aufgeklappt: true, .. } | ZugZusatz::Ordner { eingeklappt: false, .. } => {
             p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, theme::spurfarbe(*farbe));
         }
-        ZugZusatz::KitZeile { eltern_farbe, erste_zeile, .. } => {
+        ZugZusatz::KitZeile { eltern_farbe, erste_zeile, .. }
+        | ZugZusatz::StapelKind { eltern_farbe, erstes_kind: erste_zeile, .. } => {
             let ef = theme::spurfarbe(*eltern_farbe);
             p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, ef.gamma_multiply(0.8));
             if *erste_zeile {
@@ -630,169 +664,187 @@ fn kanalzug(
     }
     widgets::linie_v(&p, rect.right() - lb / 2.0, rect.top(), rect.bottom(), theme::LINE);
 
+    let ist_ordner_stapel = matches!(zusatz, ZugZusatz::Ordner { summen: false, .. });
+    let ist_return = art == ZugArt::Bus && u.returns.iter().any(|(r, _)| r == k.pegel_id());
     let l = rect.left() + 7.0;
     let rr = rect.right() - lb - 7.0;
     let breite = rr - l;
     let zeile = |y: f32, h: f32| Rect::from_x_y_ranges(l..=rr, y..=y + h);
     let mut y = rect.top() + 8.0;
-
-    // --- EQ-Vorschau (wie in Logic): Kurve des ersten Kanal-EQ, sonst leeres Feld „EQ“
-    if crate::eigen::eq_feld_sichtbar(kanal) {
-        let h = crate::eigen::eq_feld_hoehe(rect.height());
-        crate::eigen::eq_feld(ui, zeile(y, h), id.with("eq"), kanal);
-        y += h + 5.0;
-    }
-
-    // --- Inserts (auf niedrigen Kanalzügen einer weniger, damit der Fader seinen Weg behält)
-    let plaetze = crate::eigen::insert_plaetze(rect.height());
-    for i in 0..plaetze {
-        insert_slot(ui, zeile(y, 19.0), id.with(("slot", i)), i, plaetze, kanal, u, art);
-        y += 19.0 + 5.0;
-    }
-
-    // --- Sends: je Return ein Regler (Master und Returns selbst ohne, wie in F)
-    let ist_return = art == ZugArt::Bus && u.returns.iter().any(|(r, _)| r == k.pegel_id());
-    if art != ZugArt::Master && !ist_return && !u.returns.is_empty() {
-        let (spalten, _, sichtbar) = send_raster(u.returns.len());
-        let mehr = u.returns.len() > sichtbar;
-        for j in 0..sichtbar {
-            let cx = match (spalten, j % spalten) {
-                (2, 0) => l + 3.0 + 14.0,
-                (2, _) => rr - 3.0 - 14.0,
-                (_, 0) => l + 14.0,
-                (_, 1) => (l + rr) / 2.0,
-                _ => rr - 14.0,
-            };
-            let cy = y + 1.0 + 14.0 + (j / spalten) as f32 * 47.0;
-            let mitte = pos2(cx, cy);
-            if mehr && j + 1 == sichtbar {
-                // letzter Platz: die übrigen Returns im Menü
-                let rest = &u.returns[sichtbar - 1..];
-                let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
-                let farbe = if resp.hovered() { theme::T_HI } else { theme::T_2 };
-                p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), 3.0, theme::CTL);
-                p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(11.0), farbe);
-                p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(10.0), theme::T_3);
-                egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(4.0 * 44.0);
-                        for (n, r) in rest.iter().enumerate() {
-                            let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
-                            let m = pos2(zelle.center().x, zelle.top() + 15.0);
-                            send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
-                        }
-                    });
-                });
-            } else {
-                let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
-                send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
-            }
-        }
-    }
-    y += u.sends_h + 5.0;
-
-    // --- Ausgang
-    let aus_rect = zeile(y, 19.0);
-    if art == ZugArt::Master {
-        p.rect_filled(aus_rect, 3.0, theme::CTL);
-        p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(11.0), theme::T_2);
-    } else if let ZugZusatz::KitZeile { eltern_name, .. } = &zusatz {
-        p.rect_filled(aus_rect, 3.0, theme::CTL);
-        let pfeil_r = Rect::from_center_size(pos2(aus_rect.left() + 11.0, aus_rect.center().y), vec2(11.0, 11.0));
-        widgets::icon(&p, pfeil_r, widgets::Icon::NachRechts, theme::T_3);
-        widgets::text_gekuerzt(
-            &p,
-            Rect::from_x_y_ranges(aus_rect.left() + 19.0..=aus_rect.right() - 5.0, aus_rect.y_range()),
-            Align2::LEFT_CENTER,
-            eltern_name,
-            theme::schrift(11.0),
-            theme::T_2,
-        );
-        ui.interact(aus_rect, id.with("kit-ausgang"), Sense::hover())
-            .on_hover_text(format!("Summiert in Drum-Kit-Spur „{eltern_name}“"));
-    } else {
-        let text = match &kanal.ausgang {
-            Ausgang::Master => "Master".to_string(),
-            Ausgang::Bus(b) => u.busse.iter().find(|(i, _)| i == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
-        };
-        let resp = widgets::auswahlfeld(ui, aus_rect, id.with("ausgang"), &text);
-        egui::Popup::menu(&resp).show(|ui| {
-            let liste: Vec<(&str, &str)> = u.busse.iter().map(|(i, n)| (i.as_str(), n.as_str())).collect();
-            ausgang_menue_liste(ui, &mut kanal.ausgang, &liste, &|z| ziel_erlaubt(u.kanten, &k, z));
-            ui.separator();
-            if ui.button("Neuer Bus").clicked() {
-                aktionen.push(Aktion::NeuerBusAlsAusgang(k.clone()));
-                ui.close();
-            }
-        });
-    }
-    y += 19.0 + 5.0;
-
-    // --- Automationsmodus (OSY-21): Busse und Master haben ihn nur hier
-    let auto_rect = zeile(y, 18.0);
-    crate::automation::modusfeld_kanal(ui, auto_rect, id.with("automation"), &mut kanal.automation);
-    y += 18.0 + 5.0;
-
-    // --- Pan (zeigt bei Read den Wert der Kurve, meldet Bewegungen der Automation)
-    use crate::automation::regler;
-    use osynth_modell::AutomationsZiel;
-    let kid = k.pegel_id().to_string();
-    let pan_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Pan, kanal.pan);
-    let mut pan = pan_gezeigt;
-    let mut v = widgets::pan_zu_regler(pan);
-    let pt = widgets::pan_text(pan);
-    let tb = widgets::textbreite(ui, &pt, theme::schrift(11.0));
-    let gruppe_b = 28.0 + 6.0 + tb;
-    let gx = (rect.center().x - gruppe_b / 2.0).round();
-    let knopf_m = pos2(gx + 14.0, y + 14.0);
-    let pan_flaeche = Rect::from_x_y_ranges(l..=rr, y..=y + 28.0);
-    let pan_resp = widgets::regler(ui, pan_flaeche, knopf_m, id.with("pan"), &mut v, 0.5, &ReglerStil::mixer(true));
-    if pan_resp.changed() {
-        pan = widgets::regler_zu_pan(v);
-    }
-    regler::bedient(ui.ctx(), &pan_resp, &kid, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
-    p.text(pos2(gx + 34.0, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(11.0), theme::T_2);
-    y += 28.0 + 5.0;
-
-    // --- Faderwert | Spitzenwert
-    let pegel = widgets::pegel_lesen(ui.ctx(), u.status, k.pegel_id());
-    let hb = (breite - 3.0) / 2.0;
-    let wert_r = Rect::from_min_size(pos2(l, y), vec2(hb, 18.0));
-    let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, 18.0));
-    p.rect_filled(wert_r, 3.0, theme::WELL);
-    p.rect_filled(spitze_r, 3.0, theme::WELL);
-    let db_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
-    let mut db = db_gezeigt;
-    p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(11.0), theme::T);
-    let max = pegel.max_db as f64;
-    let spitze_farbe = if max > 0.0 { theme::RED } else { theme::T_3 };
-    p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(11.0), spitze_farbe);
-    if ui.interact(spitze_r, id.with("spitze"), Sense::click()).clicked() {
-        widgets::pegel_max_zuruecksetzen(ui.ctx(), k.pegel_id());
-    }
-    y += 18.0 + 5.0;
-
-    // --- Fader-Zone bis über M/S und Namen
     let name_h = 26.0;
     let ms_h = 19.0;
-    let fz_unten = rect.bottom() - name_h - 5.0 - ms_h - 5.0;
-    if fz_unten > y + 40.0 {
-        let fz = Rect::from_x_y_ranges(l..=rr, y..=fz_unten);
-        let fr = widgets::fader_zone(ui, fz, id.with("fader"), &mut db, ausgewaehlt, &pegel);
-        regler::bedient(ui.ctx(), &fr, &kid, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut kanal.lautstaerke_db);
-        let titel = format!("Fader {name}");
-        fr.widget_info(|| egui::WidgetInfo::slider(true, db, titel.clone()));
+
+    if ist_ordner_stapel {
+        // OSY-31: reiner Ordner-Stapel (kein eigener Audio-Bus) zeigt eine ruhige Kennzeichnung
+        let badge_r = zeile(y, 20.0);
+        p.rect_filled(badge_r, 3.0, theme::CTL);
+        p.text(badge_r.center(), Align2::CENTER_CENTER, "Ordner-Stapel", theme::schrift_medium(10.5), theme::T_2);
+        let mitte_y = (badge_r.bottom() + (rect.bottom() - name_h - ms_h - 10.0)) * 0.5;
+        p.text(pos2(rect.center().x, mitte_y - 7.0), Align2::CENTER_CENTER, "Stumm & Solo", theme::schrift(10.5), theme::T_3);
+        p.text(pos2(rect.center().x, mitte_y + 7.0), Align2::CENTER_CENTER, "gemeinsam", theme::schrift(10.5), theme::T_3);
+    } else {
+        // --- EQ-Vorschau (wie in Logic): Kurve des ersten Kanal-EQ, sonst leeres Feld „EQ“
+        if crate::eigen::eq_feld_sichtbar(kanal) {
+            let h = crate::eigen::eq_feld_hoehe(rect.height());
+            crate::eigen::eq_feld(ui, zeile(y, h), id.with("eq"), kanal);
+            y += h + 5.0;
+        }
+
+        // --- Inserts (auf niedrigen Kanalzügen einer weniger, damit der Fader seinen Weg behält)
+        let plaetze = crate::eigen::insert_plaetze(rect.height());
+        let insert_art = if matches!(zusatz, ZugZusatz::Ordner { .. }) { ZugArt::Bus } else { art };
+        for i in 0..plaetze {
+            insert_slot(ui, zeile(y, 19.0), id.with(("slot", i)), i, plaetze, kanal, u, insert_art);
+            y += 19.0 + 5.0;
+        }
+
+        // --- Sends: je Return ein Regler (Master und Returns selbst ohne, wie in F)
+        if art != ZugArt::Master && !ist_return && !u.returns.is_empty() {
+            let (spalten, _, sichtbar) = send_raster(u.returns.len());
+            let mehr = u.returns.len() > sichtbar;
+            for j in 0..sichtbar {
+                let cx = match (spalten, j % spalten) {
+                    (2, 0) => l + 3.0 + 14.0,
+                    (2, _) => rr - 3.0 - 14.0,
+                    (_, 0) => l + 14.0,
+                    (_, 1) => (l + rr) / 2.0,
+                    _ => rr - 14.0,
+                };
+                let cy = y + 1.0 + 14.0 + (j / spalten) as f32 * 47.0;
+                let mitte = pos2(cx, cy);
+                if mehr && j + 1 == sichtbar {
+                    // letzter Platz: die übrigen Returns im Menü
+                    let rest = &u.returns[sichtbar - 1..];
+                    let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
+                    let farbe = if resp.hovered() { theme::T_HI } else { theme::T_2 };
+                    p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), 3.0, theme::CTL);
+                    p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(11.0), farbe);
+                    p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(10.0), theme::T_3);
+                    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.set_max_width(4.0 * 44.0);
+                            for (n, r) in rest.iter().enumerate() {
+                                let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
+                                let m = pos2(zelle.center().x, zelle.top() + 15.0);
+                                send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
+                            }
+                        });
+                    });
+                } else {
+                    let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
+                    send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+                }
+            }
+        }
+        y += u.sends_h + 5.0;
+
+        // --- Ausgang
+        let aus_rect = zeile(y, 19.0);
+        let summen_ziel = match &zusatz {
+            ZugZusatz::KitZeile { eltern_name, .. } => Some((*eltern_name, "Drum-Kit-Spur")),
+            ZugZusatz::StapelKind { eltern_name, ist_summen: true, .. } => Some((*eltern_name, "Summen-Stapel")),
+            _ => None,
+        };
+        if art == ZugArt::Master {
+            p.rect_filled(aus_rect, 3.0, theme::CTL);
+            p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(11.0), theme::T_2);
+        } else if let Some((eltern_name, art_text)) = summen_ziel {
+            p.rect_filled(aus_rect, 3.0, theme::CTL);
+            let pfeil_r = Rect::from_center_size(pos2(aus_rect.left() + 11.0, aus_rect.center().y), vec2(11.0, 11.0));
+            widgets::icon(&p, pfeil_r, widgets::Icon::NachRechts, theme::T_3);
+            widgets::text_gekuerzt(
+                &p,
+                Rect::from_x_y_ranges(aus_rect.left() + 19.0..=aus_rect.right() - 5.0, aus_rect.y_range()),
+                Align2::LEFT_CENTER,
+                eltern_name,
+                theme::schrift(11.0),
+                theme::T_2,
+            );
+            ui.interact(aus_rect, id.with("kit-ausgang"), Sense::hover())
+                .on_hover_text(format!("Summiert in {art_text} „{eltern_name}“"));
+        } else {
+            let text = match &kanal.ausgang {
+                Ausgang::Master => "Master".to_string(),
+                Ausgang::Bus(b) => u.busse.iter().find(|(i, _)| i == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
+            };
+            let resp = widgets::auswahlfeld(ui, aus_rect, id.with("ausgang"), &text);
+            egui::Popup::menu(&resp).show(|ui| {
+                let liste: Vec<(&str, &str)> = u.busse.iter().map(|(i, n)| (i.as_str(), n.as_str())).collect();
+                ausgang_menue_liste(ui, &mut kanal.ausgang, &liste, &|z| ziel_erlaubt(u.kanten, &k, z));
+                ui.separator();
+                if ui.button("Neuer Bus").clicked() {
+                    aktionen.push(Aktion::NeuerBusAlsAusgang(k.clone()));
+                    ui.close();
+                }
+            });
+        }
+        y += 19.0 + 5.0;
+
+        // --- Automationsmodus (OSY-21): Busse und Master haben ihn nur hier
+        let auto_rect = zeile(y, 18.0);
+        crate::automation::modusfeld_kanal(ui, auto_rect, id.with("automation"), &mut kanal.automation);
+        y += 18.0 + 5.0;
+
+        // --- Pan (zeigt bei Read den Wert der Kurve, meldet Bewegungen der Automation)
+        use crate::automation::regler;
+        use osynth_modell::AutomationsZiel;
+        let kid = k.pegel_id().to_string();
+        let pan_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Pan, kanal.pan);
+        let mut pan = pan_gezeigt;
+        let mut v = widgets::pan_zu_regler(pan);
+        let pt = widgets::pan_text(pan);
+        let tb = widgets::textbreite(ui, &pt, theme::schrift(11.0));
+        let gruppe_b = 28.0 + 6.0 + tb;
+        let gx = (rect.center().x - gruppe_b / 2.0).round();
+        let knopf_m = pos2(gx + 14.0, y + 14.0);
+        let pan_flaeche = Rect::from_x_y_ranges(l..=rr, y..=y + 28.0);
+        let pan_resp = widgets::regler(ui, pan_flaeche, knopf_m, id.with("pan"), &mut v, 0.5, &ReglerStil::mixer(true));
+        if pan_resp.changed() {
+            pan = widgets::regler_zu_pan(v);
+        }
+        regler::bedient(ui.ctx(), &pan_resp, &kid, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
+        p.text(pos2(gx + 34.0, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(11.0), theme::T_2);
+        y += 28.0 + 5.0;
+
+        // --- Faderwert | Spitzenwert
+        let pegel = widgets::pegel_lesen(ui.ctx(), u.status, k.pegel_id());
+        let hb = (breite - 3.0) / 2.0;
+        let wert_r = Rect::from_min_size(pos2(l, y), vec2(hb, 18.0));
+        let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, 18.0));
+        p.rect_filled(wert_r, 3.0, theme::WELL);
+        p.rect_filled(spitze_r, 3.0, theme::WELL);
+        let db_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
+        let mut db = db_gezeigt;
+        p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(11.0), theme::T);
+        let max = pegel.max_db as f64;
+        let spitze_farbe = if max > 0.0 { theme::RED } else { theme::T_3 };
+        p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(11.0), spitze_farbe);
+        if ui.interact(spitze_r, id.with("spitze"), Sense::click()).clicked() {
+            widgets::pegel_max_zuruecksetzen(ui.ctx(), k.pegel_id());
+        }
+        y += 18.0 + 5.0;
+
+        // --- Fader-Zone bis über M/S und Namen
+        let fz_unten = rect.bottom() - name_h - 5.0 - ms_h - 5.0;
+        if fz_unten > y + 40.0 {
+            let fz = Rect::from_x_y_ranges(l..=rr, y..=fz_unten);
+            let fr = widgets::fader_zone(ui, fz, id.with("fader"), &mut db, ausgewaehlt, &pegel);
+            regler::bedient(ui.ctx(), &fr, &kid, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut kanal.lautstaerke_db);
+            let titel = format!("Fader {name}");
+            fr.widget_info(|| egui::WidgetInfo::slider(true, db, titel.clone()));
+        }
     }
 
     // --- M / S (Audiospuren: M / S / I)
+    let kid = k.pegel_id().to_string();
     let ms_y = rect.bottom() - name_h - 5.0 - ms_h;
     let n_knoepfe = if mithoeren.is_some() { 3.0 } else { 2.0 };
     let kb = (breite - 3.0 * (n_knoepfe - 1.0)) / n_knoepfe;
     let kr = |i: f32| Rect::from_min_size(pos2(l + i * (kb + 3.0), ms_y), vec2(kb, ms_h));
-    let stumm = regler::zeigen_stumm(ui.ctx(), &kid, kanal.stumm);
+    let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), &kid, kanal.stumm);
     if widgets::schalter(ui, kr(0.0), id.with("m"), Schalter::Stumm, stumm).clicked() {
         kanal.stumm = !stumm;
-        regler::stumm_geklickt(ui.ctx(), &kid, !stumm);
+        crate::automation::regler::stumm_geklickt(ui.ctx(), &kid, !stumm);
     }
     if widgets::schalter(ui, kr(1.0), id.with("s"), Schalter::Solo, kanal.solo).clicked() {
         kanal.solo = !kanal.solo;
@@ -812,26 +864,47 @@ fn kanalzug(
         ZugArt::Master => widgets::NAME_MASTER,
     };
     p.rect_filled(name_r, 0.0, name_bg);
-    // OSY-91: Aufklapp-Knopf links in der Namensleiste eines Drum-Kit-Summenkanals
+    // OSY-91 / OSY-31: Aufklapp-Knopf links in der Namensleiste (Drum-Kit oder Ordner-/Summen-Stapel)
     let mut text_l = name_r.left() + 5.0;
     let mut klapp_rect = Rect::NOTHING;
-    if let ZugZusatz::KitSumme { aufgeklappt, zeilen } = &mut zusatz {
-        klapp_rect = Rect::from_min_size(name_r.min, vec2(20.0, name_r.height()));
-        let tipp = if **aufgeklappt {
-            format!("Drum-Kit-Zeilen einklappen ({zeilen})")
-        } else {
-            format!("Drum-Kit-Zeilen aufklappen ({zeilen})")
-        };
-        let kr = ui.interact(klapp_rect, id.with("kit-klapp"), Sense::click());
-        kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
-        if kr.hovered() {
-            p.rect_filled(klapp_rect, 0.0, egui::Color32::from_white_alpha(24));
+    match &mut zusatz {
+        ZugZusatz::KitSumme { aufgeklappt, zeilen } => {
+            klapp_rect = Rect::from_min_size(name_r.min, vec2(20.0, name_r.height()));
+            let tipp = if **aufgeklappt {
+                format!("Drum-Kit-Zeilen einklappen ({zeilen})")
+            } else {
+                format!("Drum-Kit-Zeilen aufklappen ({zeilen})")
+            };
+            let kr = ui.interact(klapp_rect, id.with("kit-klapp"), Sense::click());
+            kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
+            if kr.hovered() {
+                p.rect_filled(klapp_rect, 0.0, egui::Color32::from_white_alpha(24));
+            }
+            klapp_dreieck(&p, klapp_rect.center(), **aufgeklappt, widgets::NAME_TEXT);
+            if kr.on_hover_text(tipp).clicked() {
+                **aufgeklappt = !**aufgeklappt;
+            }
+            text_l = klapp_rect.right() + 2.0;
         }
-        klapp_dreieck(&p, klapp_rect.center(), **aufgeklappt, widgets::NAME_TEXT);
-        if kr.on_hover_text(tipp).clicked() {
-            **aufgeklappt = !**aufgeklappt;
+        ZugZusatz::Ordner { eingeklappt, kinder, .. } => {
+            klapp_rect = Rect::from_min_size(name_r.min, vec2(20.0, name_r.height()));
+            let tipp = if **eingeklappt {
+                format!("Stapel aufklappen ({kinder})")
+            } else {
+                format!("Stapel einklappen ({kinder})")
+            };
+            let kr = ui.interact(klapp_rect, id.with("ordner-klapp"), Sense::click());
+            kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
+            if kr.hovered() {
+                p.rect_filled(klapp_rect, 0.0, egui::Color32::from_white_alpha(24));
+            }
+            klapp_dreieck(&p, klapp_rect.center(), !**eingeklappt, widgets::NAME_TEXT);
+            if kr.on_hover_text(tipp).clicked() {
+                **eingeklappt = !**eingeklappt;
+            }
+            text_l = klapp_rect.right() + 2.0;
         }
-        text_l = klapp_rect.right() + 2.0;
+        _ => {}
     }
     let name_id = id.with("name");
     let text_r = Rect::from_x_y_ranges(text_l..=name_r.right() - 5.0, name_r.y_range());

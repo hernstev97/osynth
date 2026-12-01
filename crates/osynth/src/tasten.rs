@@ -40,6 +40,8 @@ pub enum Taste {
     /// Z: auf die Auswahl zoomen, ohne Auswahl auf das ganze Projekt; noch einmal Z kehrt
     /// zur vorigen Ansicht zurück (OSY-3, Logic)
     ZoomAuswahl,
+    /// Strg+Umschalt+D: Ordner-/Summen-Stapel für die gewählten Spuren anlegen (OSY-31, Logic)
+    SpurStapel,
     /// Strg+D: Spur duplizieren (Logic „Neue Spur mit gleichen Einstellungen“, OSY-9)
     SpurDuplizieren,
     /// Strg+Rücktaste: ausgewählte Spur löschen (Logic Cmd+Rücktaste, OSY-53); Entf löscht
@@ -81,6 +83,7 @@ const fn k(taste: Key, strg: bool, umschalt: bool, aktion: Taste) -> Kuerzel {
 /// Die Tabelle. Reihenfolge zählt: längere Kombinationen (mit Umschalt) zuerst.
 pub const KUERZEL: &[Kuerzel] = &[
     k(Key::Z, true, true, Taste::Wiederholen),
+    k(Key::D, true, true, Taste::SpurStapel),
     k(Key::I, true, true, Taste::AudioImportieren),
     k(Key::T, false, true, Taste::StrgWerkzeugmenue),
     k(Key::ArrowUp, false, true, Taste::OktaveHoch),

@@ -284,6 +284,28 @@ pub enum SpurArt {
 /// Index in die Spurfarben der Oberfläche (Version F: 11 Farben, rot … grau).
 pub type Farbe = u8;
 
+/// Art einer Ordner-Spur (OSY-31, wie in Logic):
+/// * `SummenStapel` (Standard): Der Ordner ist zugleich ein Summen-Bus mit eigenem Kanal
+///   (Inserts, Sends, Fader, Pan, Automation). Seine Kinder summieren direkt in ihn.
+/// * `OrdnerStapel`: Nur Zusammenklappen und gemeinsames Stumm/Solo; Kinder behalten ihre
+///   eigenen Ausgänge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrdnerArt {
+    #[default]
+    SummenStapel,
+    OrdnerStapel,
+}
+
+/// Eigenschaften einer Ordner-Spur (`Spur::ordner`, OSY-31).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrdnerInfo {
+    #[serde(default)]
+    pub art: OrdnerArt,
+    #[serde(default)]
+    pub eingeklappt: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spur {
     pub id: String,
@@ -314,6 +336,12 @@ pub struct Spur {
     /// Eigene Notenskala für diese Spur (überschreibt `Projekt::tonart` im MIDI-Editor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skala: Option<Notenskala>,
+    /// Ordner-Spur (OSY-31: Summen-Stapel oder Ordner-Stapel). `None` = normale Spur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordner: Option<OrdnerInfo>,
+    /// ID der übergeordneten Ordner-Spur, falls diese Spur Kind eines Stapels ist (OSY-31).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eltern_id: Option<String>,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -883,6 +911,8 @@ impl Projekt {
             clips: Vec::new(),
             drumkit: None,
             skala: None,
+            ordner: None,
+            eltern_id: None,
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -1080,9 +1110,152 @@ impl Projekt {
     pub fn aus_json(text: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(text)
     }
+
+    // --- Ordner-Spuren (OSY-31) ---
+
+    /// Übergeordnete Ordner-Spur (nur gültig, wenn sie existiert und selbst ein Ordner ist).
+    pub fn ordner_eltern(&self, spur: &Spur) -> Option<&Spur> {
+        let eid = spur.eltern_id.as_deref()?;
+        if eid == spur.id {
+            return None;
+        }
+        self.spur(eid).filter(|e| e.ist_ordner())
+    }
+
+    /// Übergeordneter Summen-Stapel (in den diese Spur ihr Audio summiert).
+    pub fn summen_eltern(&self, spur: &Spur) -> Option<&Spur> {
+        self.ordner_eltern(spur).filter(|e| e.ist_summen_stapel())
+    }
+
+    /// Alle direkten Kinder einer Ordner-Spur in Projektreihenfolge.
+    pub fn ordner_kinder(&self, ordner_id: &str) -> Vec<&Spur> {
+        self.spuren.iter().filter(|s| s.eltern_id.as_deref() == Some(ordner_id)).collect()
+    }
+
+    /// Ist die Spur sichtbar (kein Vorfahre eingeklappt)? Schützt sich vor Zyklen.
+    pub fn spur_sichtbar(&self, spur_id: &str) -> bool {
+        let mut akt = self.spur(spur_id);
+        let mut schritte = 0usize;
+        while let Some(s) = akt {
+            if schritte > self.spuren.len() {
+                break;
+            }
+            schritte += 1;
+            let Some(eltern) = self.ordner_eltern(s) else { break };
+            if eltern.ordner.as_ref().is_some_and(|o| o.eingeklappt) {
+                return false;
+            }
+            akt = Some(eltern);
+        }
+        true
+    }
+
+    /// Ordner- oder Summen-Stapel aus den gewählten Spuren anlegen (OSY-31, Standard:
+    /// `OrdnerArt::SummenStapel`). Der Stapel landet direkt über der ersten gewählten Spur;
+    /// alle gewählten Nicht-Ordner-Spuren werden zusammenhängend darunter eingehängt.
+    /// Liefert die ID der neuen Ordner-Spur.
+    pub fn ordner_anlegen(&mut self, spur_ids: &[String], art: OrdnerArt) -> Option<String> {
+        let mut indizes: Vec<usize> = self
+            .spuren
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.ist_ordner() && spur_ids.iter().any(|id| id == &s.id))
+            .map(|(i, _)| i)
+            .collect();
+        if indizes.is_empty() {
+            return None;
+        }
+        let einfuege_pos = indizes[0];
+        let farbe = self.spuren[einfuege_pos].farbe;
+        let prefix = match art {
+            OrdnerArt::SummenStapel => "Stapel",
+            OrdnerArt::OrdnerStapel => "Ordner",
+        };
+        let mut nr = self.spuren.iter().filter(|s| s.ist_ordner()).count() + 1;
+        while self.spuren.iter().any(|s| s.name == format!("{prefix} {nr}")) {
+            nr += 1;
+        }
+        let ordner_id = neue_id("ordner");
+        let ordner_spur = Spur {
+            id: ordner_id.clone(),
+            name: format!("{prefix} {nr}"),
+            art: SpurArt::Audio,
+            farbe,
+            kanal: Kanal::default(),
+            aufnahme: false,
+            mithoeren: false,
+            hoehe: None,
+            eingang: Eingang::Standard,
+            clips: Vec::new(),
+            drumkit: None,
+            skala: None,
+            ordner: Some(OrdnerInfo { art, eingeklappt: false }),
+            eltern_id: None,
+        };
+        // Gewählte Spuren in ursprünglicher Reihenfolge herausziehen
+        indizes.sort_unstable();
+        let mut kinder = Vec::with_capacity(indizes.len());
+        for &idx in indizes.iter().rev() {
+            let mut s = self.spuren.remove(idx);
+            s.eltern_id = Some(ordner_id.clone());
+            kinder.push(s);
+        }
+        kinder.reverse();
+        let pos = einfuege_pos.min(self.spuren.len());
+        self.spuren.insert(pos, ordner_spur);
+        for (off, k) in kinder.into_iter().enumerate() {
+            self.spuren.insert(pos + 1 + off, k);
+        }
+        Some(ordner_id)
+    }
+
+    /// Ordner-Spur auflösen: Kinder werden wieder eigenständige Spuren (mit ihren ursprünglichen
+    /// Ausgängen), die Ordner-Spur wird entfernt und Sidechains darauf bereinigt.
+    pub fn ordner_aufloesen(&mut self, ordner_id: &str) -> bool {
+        let Some(pos) = self.spuren.iter().position(|s| s.id == ordner_id && s.ist_ordner()) else {
+            return false;
+        };
+        self.spuren.remove(pos);
+        for s in &mut self.spuren {
+            if s.eltern_id.as_deref() == Some(ordner_id) {
+                s.eltern_id = None;
+            }
+            for g in &mut s.kanal.geraete {
+                g.sidechain.retain(|q| q.kanal != ordner_id);
+            }
+            if let Some(kit) = &mut s.drumkit {
+                for kl in &mut kit.klaenge {
+                    for g in &mut kl.kanal.geraete {
+                        g.sidechain.retain(|q| q.kanal != ordner_id);
+                    }
+                }
+            }
+        }
+        for b in &mut self.busse {
+            for g in &mut b.kanal.geraete {
+                g.sidechain.retain(|q| q.kanal != ordner_id);
+            }
+        }
+        for g in &mut self.master.geraete {
+            g.sidechain.retain(|q| q.kanal != ordner_id);
+        }
+        true
+    }
 }
 
 impl Spur {
+    pub fn ist_ordner(&self) -> bool {
+        self.ordner.is_some()
+    }
+
+    pub fn ist_summen_stapel(&self) -> bool {
+        self.ordner.as_ref().is_some_and(|o| o.art == OrdnerArt::SummenStapel)
+    }
+
+    pub fn ist_ordner_stapel(&self) -> bool {
+        self.ordner.as_ref().is_some_and(|o| o.art == OrdnerArt::OrdnerStapel)
+    }
+
     pub fn clip_hinzufuegen(&mut self, name: &str, position: f64, laenge: f64, inhalt: ClipInhalt) -> &mut Clip {
         self.clips.push(Clip {
             id: neue_id("clip"),

@@ -50,6 +50,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Quantisieren, "Quantisieren", "Bearbeiten"),
     (Taste::Einrasten, "Einrasten an/aus", "Bearbeiten"),
     (Taste::SpurDuplizieren, "Spur duplizieren", "Bearbeiten"),
+    (Taste::SpurStapel, "Summen-Stapel anlegen", "Bearbeiten"),
     (Taste::SpurLoeschen, "Spur löschen", "Bearbeiten"),
     (Taste::Abbrechen, "Auswahl aufheben", "Bearbeiten"),
     (Taste::Werkzeugmenue, "Werkzeugmenü an der Maus", "Bearbeiten"),

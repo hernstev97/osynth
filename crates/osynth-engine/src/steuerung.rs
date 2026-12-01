@@ -39,8 +39,8 @@ type SendSchl = (String, String, bool);
 /// Was sich nur mit Neuaufbau ändern lässt.
 #[derive(PartialEq, Debug)]
 struct Struktur {
-    /// letzter Wert: Die Spur spielt über das eingebaute Drum-Kit (OSY-26)
-    spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang, bool)>,
+    /// Spur-Struktur inkl. Drum-Kit (OSY-26) und Ordner-/Summen-Stapel (OSY-31, ohne `eingeklappt`)
+    spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang, bool, Option<osynth_modell::OrdnerArt>, Option<String>)>,
     /// OSY-91: Zeilen-Kanäle aktiver Drum-Kits (Spur-ID, Klang-ID, Geräte, Sends)
     kit_zeilen: Vec<(String, String, Vec<GeraetSchluessel>, Vec<SendSchl>)>,
     busse: Vec<(String, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
@@ -88,7 +88,18 @@ impl Struktur {
             spuren: p
                 .spuren
                 .iter()
-                .map(|s| (s.id.clone(), s.art, geraete_schl(&s.kanal, sr), sends_schl(&s.kanal), s.kanal.ausgang.clone(), s.drumkit_aktiv().is_some()))
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        s.art,
+                        geraete_schl(&s.kanal, sr),
+                        sends_schl(&s.kanal),
+                        s.kanal.ausgang.clone(),
+                        s.drumkit_aktiv().is_some(),
+                        s.ordner.as_ref().map(|o| o.art),
+                        s.eltern_id.clone(),
+                    )
+                })
                 .collect(),
             kit_zeilen,
             busse: p

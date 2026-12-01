@@ -1545,6 +1545,22 @@ impl App {
             Aktion::Drummer(a) => self.drummer_aktion(a),
             Aktion::Kit(a) => self.kit_aktion(a),
             Aktion::Preset(a) => self.preset_aktion_anstossen(a, ctx),
+            Aktion::OrdnerAnlegen { spuren, art } => {
+                if let Some(ordner_id) = self.sitzung.projekt.ordner_anlegen(&spuren, art) {
+                    self.auswahl.spur_setzen(ordner_id);
+                    self.auswahl.clips.clear();
+                }
+            }
+            Aktion::OrdnerAufloesen(id) => {
+                let erstes_kind = self.sitzung.projekt.ordner_kinder(&id).first().map(|s| s.id.clone());
+                if self.sitzung.projekt.ordner_aufloesen(&id) {
+                    if let Some(k) = erstes_kind {
+                        self.auswahl.spur_setzen(k);
+                    } else {
+                        self.auswahl_bereinigen();
+                    }
+                }
+            }
         }
     }
 
@@ -1720,8 +1736,9 @@ impl App {
     fn auswahl_bereinigen(&mut self) {
         let p = &self.sitzung.projekt;
         self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
+        self.auswahl.spuren.retain(|id| p.spur(id).is_some());
         if self.auswahl.spur.as_deref().is_some_and(|id| p.spur(id).is_none()) {
-            self.auswahl.spur = None;
+            self.auswahl.spur = self.auswahl.spuren.first().cloned();
         }
         if let Some((spur, klang)) = &self.auswahl.kit_zeile
             && (self.auswahl.spur.as_deref() != Some(spur.as_str()) || p.kit_klang(spur, klang).is_none())
@@ -1816,6 +1833,12 @@ impl App {
                         {
                             self.roll.oeffnen(&id);
                         }
+                    }
+                }
+                Taste::SpurStapel => {
+                    let ids = self.auswahl.gewaehlte_spuren();
+                    if !ids.is_empty() {
+                        aktionen.push(Aktion::OrdnerAnlegen { spuren: ids, art: osynth_modell::OrdnerArt::SummenStapel });
                     }
                 }
                 Taste::SpurDuplizieren => aktionen.push(Aktion::SpurDuplizieren { spur: self.auswahl.spur.clone(), mit_clips: false }),

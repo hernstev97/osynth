@@ -123,6 +123,10 @@ pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option
         }
     };
     for sp in &mut p.spuren {
+        // OSY-31: wird eine Ordner-Spur gelöscht, werden ihre Kinder wieder eigenständig
+        if sp.eltern_id.as_deref() == Some(id) {
+            sp.eltern_id = None;
+        }
         reinigen(&mut sp.kanal);
         if let Some(kit) = &mut sp.drumkit {
             for kl in &mut kit.klaenge {
@@ -134,6 +138,7 @@ pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option
         reinigen(&mut b.kanal);
     }
     reinigen(&mut p.master);
+    auswahl.spuren.retain(|x| x != id);
     if auswahl.spur.as_deref() == Some(id) {
         auswahl.spur = p.spuren.get(i.min(p.spuren.len().saturating_sub(1))).map(|s| s.id.clone());
     }

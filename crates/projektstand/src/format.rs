@@ -142,6 +142,8 @@ fn anheben(p: Projekt1) -> Projekt {
             clips,
             drumkit: None,
             skala: None,
+            ordner: None,
+            eltern_id: None,
         });
     }
     neu

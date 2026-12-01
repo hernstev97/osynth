@@ -28,6 +28,25 @@ pub fn instrument_name(spur: &Spur) -> Option<&str> {
     spur.kanal.geraete.iter().find(|p| p.instrument).map(|p| p.name.as_str()).or(spur.drumkit_aktiv().map(|_| "Drum-Kit"))
 }
 
+/// Zusatzkontext für Ordner-Spuren und deren Kinder (OSY-31).
+#[derive(Clone, Copy, Default)]
+pub struct OrdnerKontext<'a> {
+    /// Anzahl direkter Kinder, wenn diese Spur eine Ordner-Spur ist
+    pub kinder: usize,
+    /// Übergeordneter Ordner: `(Name, Farbe, ist_summen_stapel)`
+    pub eltern: Option<(&'a str, u8, bool)>,
+}
+
+/// Kleines Vektor-Aufklappdreieck (Inter enthält keine Dreiecks-Glyphen).
+fn klapp_dreieck(p: &egui::Painter, mitte: egui::Pos2, offen: bool, farbe: egui::Color32) {
+    let pts = if offen {
+        vec![pos2(mitte.x - 4.0, mitte.y - 2.5), pos2(mitte.x + 4.0, mitte.y - 2.5), pos2(mitte.x, mitte.y + 3.5)]
+    } else {
+        vec![pos2(mitte.x - 2.5, mitte.y - 4.0), pos2(mitte.x + 3.5, mitte.y), pos2(mitte.x - 2.5, mitte.y + 4.0)]
+    };
+    p.add(egui::Shape::convex_polygon(pts, farbe, egui::Stroke::NONE));
+}
+
 pub fn spurkopf(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -36,7 +55,7 @@ pub fn spurkopf(
     status: &osynth_engine::Status,
     ausgewaehlt: bool,
 ) -> egui::Response {
-    spurkopf_mit_griff(ui, rect, spur, busse, status, ausgewaehlt).0
+    spurkopf_mit_ordner(ui, rect, spur, busse, status, ausgewaehlt, OrdnerKontext::default()).0
 }
 
 /// Wie [`spurkopf`], dazu: Lag der Druckpunkt der Maus auf einem Bedienelement (M S R I,
@@ -50,36 +69,74 @@ pub fn spurkopf_mit_griff(
     status: &osynth_engine::Status,
     ausgewaehlt: bool,
 ) -> (egui::Response, bool) {
+    spurkopf_mit_ordner(ui, rect, spur, busse, status, ausgewaehlt, OrdnerKontext::default())
+}
+
+/// Vollständiger Spurkopf inkl. Ordner-/Summen-Stapel-Darstellung und Einrückung für Kinder (OSY-31).
+pub fn spurkopf_mit_ordner(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    spur: &mut Spur,
+    busse: &[Bus],
+    status: &osynth_engine::Status,
+    ausgewaehlt: bool,
+    ordner_ctx: OrdnerKontext<'_>,
+) -> (egui::Response, bool) {
     let mut bedien: Vec<Rect> = Vec::new();
     let id = Id::unique(("spurkopf", spur.id.as_str()));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
 
-    // Fläche, Farbbalken, untere Linie
-    painter.rect_filled(rect, 0.0, if ausgewaehlt { widgets::KOPF_AKTIV } else { theme::PANEL });
+    let ist_ordner = spur.ist_ordner();
+    let ist_ordner_stapel = spur.ist_ordner_stapel();
+    let ist_summen_stapel = spur.ist_summen_stapel();
+
+    // Fläche, Einrückung (bei Kindern), Farbbalken, untere Linie
+    let bg = if ausgewaehlt {
+        widgets::KOPF_AKTIV
+    } else if ist_ordner {
+        egui::Color32::from_rgb(0x1E, 0x1F, 0x26)
+    } else {
+        theme::PANEL
+    };
+    painter.rect_filled(rect, 0.0, bg);
     let farbe = theme::spurfarbe(spur.farbe);
     let lb = widgets::linienbreite(ui.pixels_per_point());
     let unten = widgets::linie_lage(rect.bottom() - lb / 2.0, ui.pixels_per_point());
-    let balken = Rect::from_x_y_ranges(rect.left()..=rect.left() + 4.0, rect.top()..=rect.bottom());
+    let einzug = if let Some((_, eltern_farbe, _)) = ordner_ctx.eltern {
+        let ef = theme::spurfarbe(eltern_farbe);
+        painter.rect_filled(Rect::from_x_y_ranges(rect.left()..=rect.left() + 3.0, rect.top()..=rect.bottom()), 0.0, ef.gamma_multiply(0.7));
+        painter.rect_filled(
+            Rect::from_x_y_ranges(rect.left() + 3.0..=rect.left() + 12.0, rect.top()..=rect.bottom()),
+            0.0,
+            egui::Color32::from_rgb(0x14, 0x15, 0x1A),
+        );
+        12.0
+    } else {
+        0.0
+    };
+    let balken = Rect::from_x_y_ranges(rect.left() + einzug..=rect.left() + einzug + 4.0, rect.top()..=rect.bottom());
     painter.rect_filled(balken, 0.0, farbe);
     widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
 
-    let innen_l = rect.left() + 4.0 + 12.0;
+    let innen_l = rect.left() + einzug + 4.0 + 10.0;
     let innen_r = rect.right() - 12.0;
     // zwei Zeilen (19 + 9 + 18) senkrecht mittig
     let oben = (rect.top() + (rect.height() - lb - 46.0) / 2.0).round();
     let z1 = oben + 9.5;
     let z2 = oben + 19.0 + 9.0 + 9.0;
 
-    // --- Zeile 1: M S R rechts
-    // M S R I wie in Logic; der Platz von I bleibt bei MIDI-Spuren frei, damit M/S/R fluchten
+    // --- Zeile 1: M S R rechts (Ordner-Spuren haben M/S, aber kein R/I)
     let knopf = vec2(22.0, 19.0);
     let i_x = innen_r - knopf.x;
     let r_x = i_x - 8.0 - knopf.x;
     let s_x = r_x - 8.0 - knopf.x;
     let m_x = s_x - 8.0 - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
-    bedien.extend([kr(m_x), kr(s_x), kr(r_x), kr(i_x)]);
+    bedien.extend([kr(m_x), kr(s_x)]);
+    if !ist_ordner {
+        bedien.extend([kr(r_x), kr(i_x)]);
+    }
     // Automation (OSY-21): Regler zeigen bei Read den Kurvenwert und melden, wenn sie bewegt werden
     let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), &spur.id, spur.kanal.stumm);
     if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, stumm).clicked() {
@@ -89,20 +146,37 @@ pub fn spurkopf_mit_griff(
     if widgets::schalter(ui, kr(s_x), id.with("s"), Schalter::Solo, spur.kanal.solo).clicked() {
         spur.kanal.solo = !spur.kanal.solo;
     }
-    if widgets::schalter(ui, kr(r_x), id.with("r"), Schalter::Aufnahme, spur.aufnahme).clicked() {
-        spur.aufnahme = !spur.aufnahme;
-    }
-    if spur.art == SpurArt::Audio
-        && widgets::schalter(ui, kr(i_x), id.with("i"), Schalter::Mithoeren, spur.mithoeren)
-            .on_hover_text("Eingang mithören")
-            .clicked()
-    {
-        spur.mithoeren = !spur.mithoeren;
+    if !ist_ordner {
+        if widgets::schalter(ui, kr(r_x), id.with("r"), Schalter::Aufnahme, spur.aufnahme).clicked() {
+            spur.aufnahme = !spur.aufnahme;
+        }
+        if spur.art == SpurArt::Audio
+            && widgets::schalter(ui, kr(i_x), id.with("i"), Schalter::Mithoeren, spur.mithoeren)
+                .on_hover_text("Eingang mithören")
+                .clicked()
+        {
+            spur.mithoeren = !spur.mithoeren;
+        }
     }
 
-    // --- Zeile 1: Name, Instrument, Ausgang
+    // --- Zeile 1: Aufklapp-Knopf (bei Ordnern), Name, Badge / Instrument, Ausgang
     let text_ende = m_x - 8.0;
     let mut x = innen_l;
+    if let Some(info) = spur.ordner.as_mut() {
+        let kl_r = Rect::from_center_size(pos2(x + 7.0, z1), vec2(18.0, 18.0));
+        let label = if info.eingeklappt { "Ordner aufklappen" } else { "Ordner einklappen" };
+        let kr = ui.interact(kl_r, id.with("ordner-klapp"), Sense::click());
+        kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        if kr.hovered() {
+            painter.rect_filled(kl_r, 3.0, theme::CTL_HI);
+        }
+        klapp_dreieck(&painter, kl_r.center(), !info.eingeklappt, theme::T_HI);
+        if kr.on_hover_text(label).clicked() {
+            info.eingeklappt = !info.eingeklappt;
+        }
+        bedien.push(kl_r);
+        x = kl_r.right() + 5.0;
+    }
     let name_id = id.with("name");
     let name_font = theme::schrift_semibold(13.0);
     let name_b = widgets::textbreite(ui, &spur.name, name_font.clone()).min((text_ende - x).max(0.0));
@@ -126,20 +200,53 @@ pub fn spurkopf_mit_griff(
             theme::T_HI,
         );
         x += w + 8.0;
-        // OSY-27: „Drum-Kit · Hart“, wenn das Kit ein Werks-Kit ist
-        if let Some(instr) = crate::werkskit::instrument_text(spur)
-            && x + 30.0 < text_ende {
-                let w = widgets::text_gekuerzt(
-                    &painter,
-                    Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
-                    Align2::LEFT_CENTER,
-                    &instr,
-                    theme::schrift(12.0),
-                    theme::T_2,
-                );
-                x += w + 8.0;
+        if ist_ordner {
+            let badge = if ist_summen_stapel {
+                format!("Summen · {}", ordner_ctx.kinder)
+            } else {
+                format!("Ordner · {}", ordner_ctx.kinder)
+            };
+            let bb = widgets::textbreite(ui, &badge, theme::schrift_medium(10.5)) + 10.0;
+            if x + bb <= text_ende {
+                let br = Rect::from_min_size(pos2(x, z1 - 8.0), vec2(bb, 16.0));
+                let (bg_b, fg_b) = if ist_summen_stapel {
+                    (theme::AMBER.gamma_multiply(0.18), theme::AMBER)
+                } else {
+                    (theme::CTL, theme::T_2)
+                };
+                painter.rect_filled(br, 3.0, bg_b);
+                painter.text(br.center(), Align2::CENTER_CENTER, badge, theme::schrift_medium(10.5), fg_b);
+                x = br.right() + 6.0;
             }
-        if let Ausgang::Bus(bus_id) = &spur.kanal.ausgang {
+        } else if let Some(instr) = crate::werkskit::instrument_text(spur)
+            && x + 30.0 < text_ende
+        {
+            let w = widgets::text_gekuerzt(
+                &painter,
+                Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
+                Align2::LEFT_CENTER,
+                &instr,
+                theme::schrift(12.0),
+                theme::T_2,
+            );
+            x += w + 8.0;
+        }
+        // Ausgangsanzeige: Summen-Stapel-Kinder zeigen „→ <Stapel>“, sonst wie bisher Bus-Ausgang
+        if let Some((eltern_name, _, true)) = ordner_ctx.eltern {
+            if x + 30.0 < text_ende {
+                widgets::icon(&painter, Rect::from_min_size(pos2(x, z1 - 6.5), vec2(13.0, 13.0)), widgets::Icon::NachRechts, theme::T_3);
+                let _ = widgets::text_gekuerzt(
+                    &painter,
+                    Rect::from_x_y_ranges(x + 17.0..=text_ende, z1 - 10.0..=z1 + 10.0),
+                    Align2::LEFT_CENTER,
+                    eltern_name,
+                    theme::schrift(12.0),
+                    theme::T_3,
+                );
+            }
+        } else if !ist_ordner_stapel
+            && let Ausgang::Bus(bus_id) = &spur.kanal.ausgang
+        {
             let ziel = busse.iter().find(|b| &b.id == bus_id).map(|b| bus_kurzname(&b.name)).unwrap_or("?");
             if x + 30.0 < text_ende {
                 // Pfeil gezeichnet: „→“ fehlt in den Inter-Schnitten
@@ -183,53 +290,64 @@ pub fn spurkopf_mit_griff(
         }
     });
 
-    // --- Zeile 2: Pan, Mini-Fader, dB
-    let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
-    let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
-    use crate::automation::regler;
-    use osynth_modell::AutomationsZiel;
-    let pan_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Pan, spur.kanal.pan);
-    let mut pan = pan_gezeigt;
-    let mut v = widgets::pan_zu_regler(pan);
-    let pan_resp =
-        widgets::regler(ui, pan_rect, knopf_rect.center(), id.with("pan"), &mut v, 0.5, &ReglerStil::spurkopf());
-    bedien.push(pan_resp.interact_rect);
-    if pan_resp.changed() {
-        pan = widgets::regler_zu_pan(v);
-    }
-    regler::bedient(ui.ctx(), &pan_resp, &spur.id, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut spur.kanal.pan);
-    painter.text(
-        pos2(knopf_rect.right() + 5.0, z2),
-        Align2::LEFT_CENTER,
-        widgets::pan_text(pan),
-        theme::schrift(11.0),
-        theme::T_3,
-    );
+    // --- Zeile 2: Ordner-Stapel zeigt kompakten Hinweis; Summen-Stapel & Spuren zeigen Pan, Mini-Fader, dB & Automation
+    if ist_ordner_stapel {
+        widgets::text_gekuerzt(
+            &painter,
+            Rect::from_x_y_ranges(innen_l..=innen_r, (z2 - 9.0)..=(z2 + 9.0)),
+            Align2::LEFT_CENTER,
+            "Ordner-Stapel · Stumm & Solo gemeinsam",
+            theme::schrift(11.0),
+            theme::T_3,
+        );
+    } else {
+        let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
+        let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
+        use crate::automation::regler;
+        use osynth_modell::AutomationsZiel;
+        let pan_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Pan, spur.kanal.pan);
+        let mut pan = pan_gezeigt;
+        let mut v = widgets::pan_zu_regler(pan);
+        let pan_resp =
+            widgets::regler(ui, pan_rect, knopf_rect.center(), id.with("pan"), &mut v, 0.5, &ReglerStil::spurkopf());
+        bedien.push(pan_resp.interact_rect);
+        if pan_resp.changed() {
+            pan = widgets::regler_zu_pan(v);
+        }
+        regler::bedient(ui.ctx(), &pan_resp, &spur.id, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut spur.kanal.pan);
+        painter.text(
+            pos2(knopf_rect.right() + 5.0, z2),
+            Align2::LEFT_CENTER,
+            widgets::pan_text(pan),
+            theme::schrift(11.0),
+            theme::T_3,
+        );
 
-    // Automationsmodus als kleines Auswahlfeld ganz rechts (Entscheidung 36)
-    let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - 9.0)..=(z2 + 9.0));
-    crate::automation::modusfeld(ui, modus_rect, id.with("automation"), &mut spur.kanal.automation.modus);
-    bedien.push(modus_rect);
-    let innen_r = modus_rect.left() - 8.0;
+        // Automationsmodus als kleines Auswahlfeld ganz rechts (Entscheidung 36)
+        let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - 9.0)..=(z2 + 9.0));
+        crate::automation::modusfeld(ui, modus_rect, id.with("automation"), &mut spur.kanal.automation.modus);
+        bedien.push(modus_rect);
+        let innen_r = modus_rect.left() - 8.0;
 
-    let hf_l = innen_l + 52.0 + 10.0;
-    let hf_r = innen_r - 52.0 - 10.0;
-    let pegel = widgets::pegel_lesen(ui.ctx(), status, &spur.id);
-    let db_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Lautstaerke, spur.kanal.lautstaerke_db);
-    let mut db = db_gezeigt;
-    if hf_r > hf_l + 20.0 {
-        let hf = Rect::from_x_y_ranges(hf_l..=hf_r, (z2 - 6.0)..=(z2 + 6.0));
-        let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut db, pegel.mono());
-        regler::bedient(ui.ctx(), &f, &spur.id, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut spur.kanal.lautstaerke_db);
-        bedien.push(f.interact_rect);
+        let hf_l = innen_l + 52.0 + 10.0;
+        let hf_r = innen_r - 52.0 - 10.0;
+        let pegel = widgets::pegel_lesen(ui.ctx(), status, &spur.id);
+        let db_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Lautstaerke, spur.kanal.lautstaerke_db);
+        let mut db = db_gezeigt;
+        if hf_r > hf_l + 20.0 {
+            let hf = Rect::from_x_y_ranges(hf_l..=hf_r, (z2 - 6.0)..=(z2 + 6.0));
+            let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut db, pegel.mono());
+            regler::bedient(ui.ctx(), &f, &spur.id, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut spur.kanal.lautstaerke_db);
+            bedien.push(f.interact_rect);
+        }
+        painter.text(
+            pos2(innen_r, z2),
+            Align2::RIGHT_CENTER,
+            widgets::db_text(db),
+            theme::schrift(11.5),
+            theme::T_2,
+        );
     }
-    painter.text(
-        pos2(innen_r, z2),
-        Align2::RIGHT_CENTER,
-        widgets::db_text(db),
-        theme::schrift(11.5),
-        theme::T_2,
-    );
     let druck = ui.input(|i| i.pointer.press_origin());
     let auf_bedienung = druck.is_some_and(|d| bedien.iter().any(|r| r.contains(d)));
     (resp, auf_bedienung)
