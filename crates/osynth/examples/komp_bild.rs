@@ -17,7 +17,7 @@ use eframe::egui::{self, Event, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use osynth::eigen::Umfeld;
-use osynth::eigen::kompressor::{self, rack};
+use osynth::eigen::{kompressor, rack};
 use osynth::theme;
 use osynth_geraete::Geteilt;
 use osynth_modell::{AutoGain, EigenGeraet, KompAnzeige, KompEinstellung, KompSeite, KompTyp, ScFilterTyp, Verzerrung};

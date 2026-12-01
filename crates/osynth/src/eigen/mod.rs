@@ -42,6 +42,8 @@ mod ebene;
 pub mod eq;
 pub mod kompressor;
 pub mod kurve;
+// plastische Bausteine im Rack-Stil (Kompressor)
+pub mod rack;
 
 /// Was ein Geräte-Bild neben seinen Einstellungen braucht.
 pub struct Umfeld<'a> {
@@ -191,7 +193,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
 fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
     match art {
         EigenArt::KanalEq => eq::MINDESTGROESSE + vec2(0.0, KOPF_H),
-        EigenArt::Kompressor => vec2(640.0, 420.0 + KOPF_H),
+        EigenArt::Kompressor => kompressor::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 

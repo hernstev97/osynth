@@ -27,11 +27,7 @@ use osynth_modell::{
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
-// `eigen/mod.rs` gehört dem Paket UQ; darum hängt `rack.rs` vorerst hier. Beim Zusammenführen
-// genügt `pub mod rack;` in `eigen/mod.rs` und hier `use super::rack;`.
-#[path = "rack.rs"]
-pub mod rack;
-
+use super::rack;
 use rack::{Marke, Mass, Palette};
 
 /// Breite der Kurzfassung in der Geräte-Kette
