@@ -1,0 +1,314 @@
+[
+  {
+    "id": "sidechain",
+    "bereich": "Arbeitsfluss",
+    "titel": "Sidechain im Gerätekopf",
+    "satz": "Im Gerät Pro-C 3 auf der Spur „Bass“ ist das Sidechain-Menü offen: „Kick“ und „Snare & Clap“ sind als Quellen angehakt, je Quelle steht der Abgriff daneben.",
+    "bild_dp2": "bilder/rundgang/sidechain-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/sidechain-hdmi.webp"
+  },
+  {
+    "id": "bibliothek",
+    "bereich": "Arbeitsfluss",
+    "titel": "Bibliothek als Baum",
+    "satz": "Links die Leiste „Samples“ mit Projekt und Bibliothek als Baum; der Ordner „Kicks“ ist aufgeklappt, ein Sample wird gerade vorgehört, unten steht die Vorhör-Lautstärke.",
+    "bild_dp2": "bilder/rundgang/bibliothek-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/bibliothek-hdmi.webp"
+  },
+  {
+    "id": "bibliothek-ziehen",
+    "bereich": "Arbeitsfluss",
+    "titel": "Sample in einen Ordner ziehen",
+    "satz": "„Kick_Tight.wav“ wird auf den Ordner „Bass“ gezogen; das Ziel ist bernsteinfarben umrandet und zeigt „verschieben“.",
+    "bild_dp2": "bilder/rundgang/bibliothek-ziehen-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/bibliothek-ziehen-hdmi.webp"
+  },
+  {
+    "id": "plugin-ordner",
+    "bereich": "Arbeitsfluss",
+    "titel": "Plugin-Ordner",
+    "satz": "Die Leiste „Plugins“: oben Kanal-EQ und Kompressor von OSYNTH, darunter deine Plugin-Ordner und alle Plugins.",
+    "bild_dp2": "bilder/rundgang/plugin-ordner-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/plugin-ordner-hdmi.webp"
+  },
+  {
+    "id": "plugin-ablegen",
+    "bereich": "Arbeitsfluss",
+    "titel": "Plugin auf eine neue Spur ziehen",
+    "satz": "Serum 2 hängt an der Maus unter der letzten Spur; die Markierung kündigt „Neue MIDI-Spur mit Serum 2“ an.",
+    "bild_dp2": "bilder/rundgang/plugin-ablegen-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/plugin-ablegen-hdmi.webp"
+  },
+  {
+    "id": "raster",
+    "bereich": "Arbeitsfluss",
+    "titel": "Raster B mit Magnet",
+    "satz": "Raster im FL-Stil: im Arrangement abwechselnde Taktbänder, in der hineingezoomten Pianoroll Takt-, Schlag- und feine Linien und dunklere Zeilen für die schwarzen Tasten; in beiden Leisten der Magnet-Knopf mit dem Rasterwert 1/16.",
+    "bild_dp2": "bilder/rundgang/raster-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/raster-hdmi.webp"
+  },
+  {
+    "id": "werkzeugmenue",
+    "bereich": "Arbeitsfluss",
+    "titel": "Werkzeugmenü",
+    "satz": "Das Menü des Linksklick-Werkzeugs ist offen und zeigt alle zwölf Werkzeuge mit ihren Tasten, die Maus steht auf Marquee.",
+    "bild_dp2": "bilder/rundgang/werkzeugmenue-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/werkzeugmenue-hdmi.webp"
+  },
+  {
+    "id": "marquee",
+    "bereich": "Arbeitsfluss",
+    "titel": "Marquee",
+    "satz": "Ein Marquee-Bereich liegt hell über drei Spuren, quer durch Audio- und MIDI-Clips.",
+    "bild_dp2": "bilder/rundgang/marquee-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/marquee-hdmi.webp"
+  },
+  {
+    "id": "flex",
+    "bereich": "Arbeitsfluss",
+    "titel": "Flex Time",
+    "satz": "Im Audio-Editor ist Flex an: feine Linien an den Schlägen des Drum-Loops, drei Marker um die verschobene Snare, der Bereich zwischen den Markern ist umrandet.",
+    "bild_dp2": "bilder/rundgang/flex-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/flex-hdmi.webp"
+  },
+  {
+    "id": "blenden",
+    "bereich": "Arbeitsfluss",
+    "titel": "Blenden und Überblendung",
+    "satz": "Einblende, Überblendung zwischen zwei Drums-Clips und Ausblende direkt am Clip gezeichnet, darunter eine lange Einblende auf „Keys“.",
+    "bild_dp2": "bilder/rundgang/blenden-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/blenden-hdmi.webp"
+  },
+  {
+    "id": "clips",
+    "bereich": "Arbeitsfluss",
+    "titel": "Blenden, Lautstärke und Loop am Clip",
+    "satz": "Der Drums-Clip mit Ein- und Ausblende, Lautstärke-Griff (−4,5 dB) und Loop-Durchgängen; darunter ein MIDI-Loop, unten derselbe Clip im Audio-Editor.",
+    "bild_dp2": "bilder/rundgang/clips-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/clips-hdmi.webp"
+  },
+  {
+    "id": "anschlag",
+    "bereich": "Arbeitsfluss",
+    "titel": "Anschlag-Spur",
+    "satz": "Der Clip „Bass Drop“ in der Pianoroll, darunter die Anschlag-Spur mit einem Balken je Note; die gewählten Noten sind heller.",
+    "bild_dp2": "bilder/rundgang/anschlag-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/anschlag-hdmi.webp"
+  },
+  {
+    "id": "quantisieren",
+    "bereich": "Arbeitsfluss",
+    "titel": "Quantisieren mit Stärke und Swing",
+    "satz": "Das Feld „Quantisieren“ ist offen: Rasterwert 1/8, Stärke 100 %, Swing 60 %, „Notenenden“ und „Anwenden“.",
+    "bild_dp2": "bilder/rundgang/quantisieren-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/quantisieren-hdmi.webp"
+  },
+  {
+    "id": "einstellungen-audio",
+    "bereich": "Arbeitsfluss",
+    "titel": "Einstellungen: Audio",
+    "satz": "Der Einstellungen-Dialog im Reiter Audio: Ausgang am Komplete Audio 6, Puffergröße 256, Eingangsgerät und Kopfhörer-Schutz.",
+    "bild_dp2": "bilder/rundgang/einstellungen-audio-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/einstellungen-audio-hdmi.webp"
+  },
+  {
+    "id": "einstellungen-kuerzel",
+    "bereich": "Arbeitsfluss",
+    "titel": "Einstellungen: Kürzel",
+    "satz": "Der Reiter Kürzel: „Metronom an/aus“ wartet gerade auf eine neue Taste.",
+    "bild_dp2": "bilder/rundgang/einstellungen-kuerzel-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/einstellungen-kuerzel-hdmi.webp"
+  },
+  {
+    "id": "einstellungen-maus",
+    "bereich": "Arbeitsfluss",
+    "titel": "Einstellungen: rechte Maustaste",
+    "satz": "Im Reiter Allgemein ist die rechte Maustaste mit dem Werkzeug Marquee belegt, die Liste der Werkzeuge ist offen.",
+    "bild_dp2": "bilder/rundgang/einstellungen-maus-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/einstellungen-maus-hdmi.webp"
+  },
+  {
+    "id": "automation",
+    "bereich": "Automation",
+    "titel": "Automation-Unterspuren",
+    "satz": "Unter „Bass“ liegen zwei Unterspuren: Lautstärke und der Serum-Parameter „Filter Cutoff“ mit gebogener Fahrt; „Pad“ steht auf Touch, die Maus zieht einen Punkt mit Wertmarke.",
+    "bild_dp2": "bilder/rundgang/automation-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/automation-hdmi.webp"
+  },
+  {
+    "id": "automation-parameter",
+    "bereich": "Automation",
+    "titel": "Parameter wählen",
+    "satz": "Das Menü „+ Parameter“ ist offen: Kanal, Sends und die Plugin-Parameter von Serum 2 mit Suchfeld.",
+    "bild_dp2": "bilder/rundgang/automation-parameter-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/automation-parameter-hdmi.webp"
+  },
+  {
+    "id": "automation-modus",
+    "bereich": "Automation",
+    "titel": "Automationsmodus im Spurkopf",
+    "satz": "Das Modus-Menü im Spurkopf: Aus, Read, Touch, Latch, Write.",
+    "bild_dp2": "bilder/rundgang/automation-modus-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/automation-modus-hdmi.webp"
+  },
+  {
+    "id": "tempo",
+    "bereich": "Automation",
+    "titel": "Tempo-Spur und Taktart-Zeile",
+    "satz": "Über den Spuren die globale Spur: die Taktart-Zeile mit einem Wechsel auf 7/8 und zurück, die Tempo-Spur mit Rampe und Sprung; die Maus steht auf einem Punkt (100 BPM).",
+    "bild_dp2": "bilder/rundgang/tempo-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/tempo-hdmi.webp"
+  },
+  {
+    "id": "tempo-taktart",
+    "bereich": "Automation",
+    "titel": "Taktart wechseln",
+    "satz": "Das Feld „Taktart ab Takt 13“ ist offen: gängige Taktarten zur Wahl, Zähler und Nenner einzeln, „Wechsel löschen“.",
+    "bild_dp2": "bilder/rundgang/tempo-taktart-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/tempo-taktart-hdmi.webp"
+  },
+  {
+    "id": "varispeed",
+    "bereich": "Automation",
+    "titel": "Varispeed",
+    "satz": "Varispeed ist an (+6,00 %), das Menü zeigt die drei Modi und die Anzeigearten.",
+    "bild_dp2": "bilder/rundgang/varispeed-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/varispeed-hdmi.webp"
+  },
+  {
+    "id": "pitchbend",
+    "bereich": "Automation",
+    "titel": "Pitchbend in der Pianoroll",
+    "satz": "Unter den Noten von „Bass Drop“ liegt der Pitchbend-Bereich mit Punkten und Linien, der Knopf rechts oben heißt jetzt „Pitchbend“.",
+    "bild_dp2": "bilder/rundgang/pitchbend-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/pitchbend-hdmi.webp"
+  },
+  {
+    "id": "regler-menue",
+    "bereich": "Automation",
+    "titel": "Regler wählen",
+    "satz": "Das Aufklappfeld am Knopf „Anschlag“: Anschlag, die Regler im Clip (Pitchbend, Sustain) und weitere wie Modulation und Aftertouch.",
+    "bild_dp2": "bilder/rundgang/regler-menue-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/regler-menue-hdmi.webp"
+  },
+  {
+    "id": "sustain",
+    "bereich": "Automation",
+    "titel": "Sustain-Pedal",
+    "satz": "Das Sustain-Pedal als Blöcke unter den Noten: Block heißt getreten, Lücke heißt los.",
+    "bild_dp2": "bilder/rundgang/sustain-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/sustain-hdmi.webp"
+  },
+  {
+    "id": "steps",
+    "bereich": "Steps",
+    "titel": "Step-Sequencer",
+    "satz": "Muster-Clips auf der Spur „Drums“, unten der Step-Sequencer mit fünf Zeilen, links die Leiste „Steps“ mit den Mustern des Projekts.",
+    "bild_dp2": "bilder/rundgang/steps-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/steps-hdmi.webp"
+  },
+  {
+    "id": "steps-anschlag",
+    "bereich": "Steps",
+    "titel": "Steps mit Anschlag",
+    "satz": "Die Wiedergabe läuft, der aktuelle Step leuchtet; unten der Anschlag der Zeile „Rim“ als Balken.",
+    "bild_dp2": "bilder/rundgang/steps-anschlag-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/steps-anschlag-hdmi.webp"
+  },
+  {
+    "id": "steps-menue",
+    "bereich": "Steps",
+    "titel": "Zeilenmenü",
+    "satz": "Rechtsklick auf einen Zeilennamen: Umbenennen, Füllen, Schieben und der Klang im Drum-Kit mit Pan, Tonhöhe und Choke-Gruppe.",
+    "bild_dp2": "bilder/rundgang/steps-menue-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/steps-menue-hdmi.webp"
+  },
+  {
+    "id": "drummer",
+    "bereich": "Drummer",
+    "titel": "Drummer",
+    "satz": "Ein Drummer-Clip „Techno · Hypnotisch“: links die Stile, unten das Feld laut/leise × einfach/komplex, Regler je Instrument, Fills, Swing, Ghosts und die geschriebenen Steps.",
+    "bild_dp2": "bilder/rundgang/drummer-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/drummer-hdmi.webp"
+  },
+  {
+    "id": "drummer-spielt",
+    "bereich": "Drummer",
+    "titel": "Drummer bei der Wiedergabe",
+    "satz": "Die Wiedergabe läuft, der Punkt im Feld steht auf laut und komplex: mehr Zeilen und dichtere Schläge.",
+    "bild_dp2": "bilder/rundgang/drummer-spielt-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/drummer-spielt-hdmi.webp"
+  },
+  {
+    "id": "drummer-kits",
+    "bereich": "Drummer",
+    "titel": "Werks-Kits",
+    "satz": "Das Plus-Menü mit „Spur mit Drum-Kit“ und den drei Kits Rund, Druck und Hart.",
+    "bild_dp2": "bilder/rundgang/drummer-kits-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/drummer-kits-hdmi.webp"
+  },
+  {
+    "id": "eq-fenster",
+    "bereich": "Kanal-EQ",
+    "titel": "Kanal-EQ: großes Fenster",
+    "satz": "Das EQ-Fenster über dem Projekt: sechs Bänder, die Spektren vor und nach dem EQ und das der Sidechain (Kick), unten das Bedienfeld des gewählten Bands.",
+    "bild_dp2": "bilder/rundgang/eq-fenster-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/eq-fenster-hdmi.webp"
+  },
+  {
+    "id": "eq-dynamik",
+    "bereich": "Kanal-EQ",
+    "titel": "Kanal-EQ: dynamisches Band",
+    "satz": "Das Fenster allein: Band 4 ist dynamisch und hört auf die Sidechain; die zweite Zeile des Bedienfelds zeigt Bereich, Schwelle, Attack und Release.",
+    "bild_dp2": "bilder/rundgang/eq-dynamik-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/eq-dynamik-hdmi.webp"
+  },
+  {
+    "id": "eq-kette",
+    "bereich": "Kanal-EQ",
+    "titel": "Kanal-EQ in der Geräte-Kette",
+    "satz": "Die Geräte-Kette von „Bass“: Serum 2, der Kanal-EQ mit kleiner Kurve und der Kompressor in Kurzfassung.",
+    "bild_dp2": "bilder/rundgang/eq-kette-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/eq-kette-hdmi.webp"
+  },
+  {
+    "id": "eq-mixer",
+    "bereich": "Kanal-EQ",
+    "titel": "EQ-Vorschau im Mixer",
+    "satz": "Oben in jedem Kanalzug die kleine EQ-Kurve, darunter die Inserts mit Kanal-EQ und Kompressor.",
+    "bild_dp2": "bilder/rundgang/eq-mixer-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/eq-mixer-hdmi.webp"
+  },
+  {
+    "id": "kompressor-zeiger",
+    "bereich": "Kompressor",
+    "titel": "Kompressor: Zeiger",
+    "satz": "Der Kompressor als Rack-Gerät über dem Projekt: Zeiger für die Pegelminderung, Schaltungstypen oben, Limiter und Verzerrung rechts.",
+    "bild_dp2": "bilder/rundgang/kompressor-zeiger-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/kompressor-zeiger-hdmi.webp"
+  },
+  {
+    "id": "kompressor-kurve",
+    "bereich": "Kompressor",
+    "titel": "Kompressor: Kurve",
+    "satz": "Die Anzeige steht auf „Kurve“: links die Kennlinie mit Arbeitspunkt, rechts der Verlauf der Pegelminderung.",
+    "bild_dp2": "bilder/rundgang/kompressor-kurve-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/kompressor-kurve-hdmi.webp"
+  },
+  {
+    "id": "kompressor-sidechain",
+    "bereich": "Kompressor",
+    "titel": "Kompressor: Sidechain-Seite",
+    "satz": "Die Seite „Sidechain“: Erkennung Max/Summe und Peak/RMS, Filter mit fünf Arten und „Abhören“; im Fensterkopf steht die Quelle „Kick“.",
+    "bild_dp2": "bilder/rundgang/kompressor-sidechain-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/kompressor-sidechain-hdmi.webp"
+  },
+  {
+    "id": "kompressor-nah",
+    "bereich": "Kompressor",
+    "titel": "Kompressor: Frontplatte nah",
+    "satz": "Das Fenster allein in Grundgröße, damit Beschriftung und Regler gut zu lesen sind.",
+    "bild_dp2": "bilder/rundgang/kompressor-nah-dp2.webp",
+    "bild_hdmi": "bilder/rundgang/kompressor-nah-hdmi.webp"
+  }
+]

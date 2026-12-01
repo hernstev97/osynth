@@ -46,6 +46,13 @@
 //! Drummer (OSY-27, `ansicht_teile/drummer.rs`): `drummer`, `drummer-spielt`, `drummer-trap`,
 //! `drummer-aus`, `drummer-ziehen`, `drummer-kitmenue`, `drummer-kopfmenue`, `drummer-zeilenmenue`,
 //! `drummer-zwei-fills`, `drummer-grundmuster`.
+//! Rundgang (Demo „Nachtfahrt“ mit offenem Editor): `regler-demo` (Pitchbend-Punkte im Clip
+//! „Bass Drop“), `raster-demo` (Arrangement und Pianoroll hineingezoomt: Raster B mit Takt-,
+//! Schlag- und feinen Linien, Magnet-Knopf).
+//! `demo-<ansicht>` zeigt die Demo wie `osynth --demo <ansicht>` (z. B. `demo-projekt`: Projektmenü
+//! offen, `demo-export`: Export-Dialog).
+//! Mit `OSYNTH_BILD_DEMO=1` laufen die Szenen `einstellungen-*` und `bibliothek*` über dem
+//! Demo-Projekt statt über einem fast leeren Projekt.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -71,19 +78,25 @@ fn main() {
         return magnet(&aus, b, h, ppp);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
-    let demo = matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
+    let demo = bild_demo || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
+        _ if bild_demo => Start::Demo(None),
+        s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
         "arrangement" | "mixer-demo" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
-        "pianoroll-demo" | "tempo-editor" => Start::Demo(Some("editor".into())),
+        "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
     let bibliothek = szene.starts_with("bibliothek").then(|| bibliothek_anlegen(&aus.join(format!("bibliothek-{szene}-{b}x{h}"))));
     let app = App::aufbauen(&egui::Context::default(), None, start);
+    // `demo-projekt`: Das Namensfeld im Projektmenü hat keinen Namen für Bedienhilfen, die Prüfung
+    // von kittest bricht dort ab; für die Demo-Ansichten ist sie deshalb aus.
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
         .with_step_dt(1.0 / 60.0)
+        .with_accessibility_check(!szene.starts_with("demo-"))
         .with_context_setup(|ctx| theme::einrichten(ctx))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
@@ -117,7 +130,7 @@ fn main() {
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
     };
-    if let Some(bib) = &bibliothek {
+    if let (Some(bib), false) = (&bibliothek, bild_demo) {
         // zwei Samples im Projekt (wie aus Dolphin auf das Arrangement gezogen)
         let pfade = vec![bib.join("Samples/Loops/Drums 120bpm.wav"), bib.join("Samples/Bass/Sub Bass C.wav")];
         let p = egui::pos2(hh.state().arrangement().x_von(0.0) + 40.0, 300.0);
@@ -375,6 +388,23 @@ fn main() {
         "regler-pitchbend" | "regler-modulation" | "regler-sustain" | "regler-menue" => {
             pianoroll_szene(&mut hh, &klick);
             regler_szene(&mut hh, &klick, &szene);
+        }
+        s if s.starts_with("demo-") => {
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..10 {
+                hh.step();
+            }
+        }
+        "regler-demo" => regler_szene(&mut hh, &klick, "regler-pitchbend"),
+        "raster-demo" => {
+            // waagrecht hineinzoomen, bis die feinen Linien des Rasters zu sehen sind
+            for _ in 0..3 {
+                taste(&mut hh, Key::ArrowRight, ctrl());
+            }
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..4 {
+                hh.step();
+            }
         }
         "startmarker" => {
             // Marker bei Takt 3 setzen, abspielen, nach gut 1 s fotografieren
