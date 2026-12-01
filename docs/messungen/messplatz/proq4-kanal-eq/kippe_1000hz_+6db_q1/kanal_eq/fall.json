@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "kippe_1000hz_+6db_q1_kanal_eq",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Kanal-EQ",
+    "spec": "eigen:kanal-eq",
+    "parameter": [
+      {"id": 18, "name": "Band 1 Art", "normiert": 1.0, "text": "Kippe"},
+      {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.5751884543241927, "text": "1,00 kHz"},
+      {"id": 21, "name": "Band 1 Q", "normiert": 0.5, "text": "1,00"},
+      {"id": 20, "name": "Band 1 Gain", "normiert": 0.6, "text": "6,0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}

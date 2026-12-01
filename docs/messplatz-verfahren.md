@@ -34,8 +34,13 @@ Jede Aufnahme ist ein Ordner:
 | `antwort.wav` | Antwort des Kandidaten, gleiche Länge |
 | `daten.json` | Ergebnis des Messplatzes |
 | `bericht.md`, `*.svg` | Bericht und Kurven |
-| `leistung.json` | CPU-Messung, wenn verlangt (schwankt von Lauf zu Lauf) |
+| `leistung.json`, `leistung.md` | CPU-Messung, wenn verlangt (schwankt von Lauf zu Lauf) |
+| `abweichung*.svg` | nur mit Bezugskurve (Prüfreihe): Messung minus Soll |
 | `gegenprobe.json` | Ergebnis der zweiten Rechnung in Python |
+
+Ein Vergleich zweier Fälle ist ein eigener Ordner mit `vergleich.json`, `vergleich.md` und den
+Bildern mit beiden Kurven und der Differenz. `uebersicht.md` im Wurzelordner einer Messreihe
+listet alle Fälle.
 
 Das Testsignal ist immer um L Samples Stille länger als der Plan, damit die Antwort eines
 Kandidaten mit Latenz vollständig in der Aufnahme liegt.
@@ -191,8 +196,10 @@ Beide Ergebnisse müssen dieselbe Art und denselben Plan haben. Ausgegeben werde
 Kurven und:
 
 - Frequenzgang: größte und mittlere (RMS) Abweichung des Betrags in dB im Hörbereich, mit der
-  Frequenz der größten Abweichung; dasselbe für die Phase (Differenz gewickelt), nur wo beide
-  Beträge ≥ −60 dB sind; Unterschied der Latenz.
+  Frequenz der größten Abweichung; dieselben zwei Zahlen noch einmal nur über die Punkte, an
+  denen beide Beträge ≥ −60 dB sind (sonst bestimmt bei steilen Filtern der tiefe Sperrbereich
+  die Zahl); dasselbe für die Phase (Differenz gewickelt), nur wo beide Beträge ≥ −60 dB sind;
+  Unterschied der Latenz.
 - Obertöne: Unterschied von Grundton, THD, THD+N, Alias-Summe je Ton; größter Unterschied eines
   Obertons ab −120 dBFS.
 - Kennlinie: größte und mittlere Abweichung der Ausgangspegel; Unterschied von Schwelle, Ratio,

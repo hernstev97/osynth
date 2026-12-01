@@ -109,6 +109,14 @@ fn frequenzgang(s: &mut Sammler, a: &Frequenzgang, b: &Frequenzgang) -> Result<(
         s.hinweise.push("Kein gemeinsamer Frequenzpunkt liegt im Hörbereich (20 Hz bis 20 kHz); die Abweichungen sind deshalb 0.".into());
     }
     s.abweichung("Betrag", "dB", &bf, &bd, hz);
+    // Dasselbe ohne tiefe Sperrbereiche: Dort sind ein paar dB Unterschied unhörbar, würden aber
+    // bei steilen Filtern die größte Abweichung bestimmen.
+    let (sf, sd): (Vec<f64>, Vec<f64>) = paare
+        .iter()
+        .filter(|&&(i, j)| im_band(a.frequenz_hz[i]) && a.betrag_db[i] >= PHASE_AB_DB && b.betrag_db[j] >= PHASE_AB_DB)
+        .map(|&(i, j)| (a.frequenz_hz[i], b.betrag_db[j] - a.betrag_db[i]))
+        .unzip();
+    s.abweichung("Betrag, wo beide über −60 dB liegen", "dB", &sf, &sd, hz);
 
     let mut pf = Vec::new();
     let mut pd = Vec::new();

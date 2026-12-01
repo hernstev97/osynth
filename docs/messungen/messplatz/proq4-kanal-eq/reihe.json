@@ -2659,6 +2659,185 @@
    ]
   },
   {
+   "name": "tiefpass_8000hz_q1_24dbokt_naturalphase",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     },
+     {
+      "p": 552,
+      "text": "Natural Phase"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q1_24dbokt_linearphase_medium",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     },
+     {
+      "p": 552,
+      "text": "Linear Phase"
+     },
+     {
+      "p": 553,
+      "text": "Medium"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_24dbokt_linearphase_maximum",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     },
+     {
+      "p": 552,
+      "text": "Linear Phase"
+     },
+     {
+      "p": 553,
+      "text": "Maximum"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
    "name": "glocke_10000hz_+6db_q1_44100",
    "messung": {
     "art": "frequenzgang",

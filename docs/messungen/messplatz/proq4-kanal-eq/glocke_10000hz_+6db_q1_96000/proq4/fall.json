@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "glocke_10000hz_+6db_q1_96000_proq4",
+  "abtastrate": 96000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+      {"id": 5, "name": "Band 1 Shape", "normiert": 0.0, "text": "Bell"},
+      {"id": 2, "name": "Band 1 Frequency", "normiert": 0.8627827167510986, "text": "10000 Hz"},
+      {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+      {"id": 3, "name": "Band 1 Gain", "normiert": 0.6000000238418579, "text": "+6.00 dB"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 9600,
+    "hoehe": 0.25,
+    "laenge": 192000
+  }
+}

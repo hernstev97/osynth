@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "hoehenshelf_8000hz_-6db_q1_12dbokt_kanal_eq",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Kanal-EQ",
+    "spec": "eigen:kanal-eq",
+    "parameter": [
+      {"id": 18, "name": "Band 1 Art", "normiert": 0.2857142857142857, "text": "Höhen-Shelf"},
+      {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.8349119211909684, "text": "8,00 kHz"},
+      {"id": 21, "name": "Band 1 Q", "normiert": 0.5, "text": "1,00"},
+      {"id": 20, "name": "Band 1 Gain", "normiert": 0.4, "text": "−6,0 dB"},
+      {"id": 22, "name": "Band 1 Flanke", "normiert": 0.14285714285714285, "text": "12 dB/Okt"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}

@@ -112,6 +112,9 @@ for f in (1000, 10000):
     faelle.append(fall("glocke", f, 6, 1, modus="Linear Phase", aufloesung="Medium"))
 faelle.append(fall("hochpass", 100, q=1, flanke=24, modus="Natural Phase"))
 faelle.append(fall("hochpass", 100, q=1, flanke=24, modus="Linear Phase", aufloesung="Medium"))
+faelle.append(fall("tiefpass", 8000, q=1, flanke=24, modus="Natural Phase"))
+faelle.append(fall("tiefpass", 8000, q=1, flanke=24, modus="Linear Phase", aufloesung="Medium"))
+faelle.append(fall("hochpass", 100, q=1, flanke=24, modus="Linear Phase", aufloesung="Maximum"))
 # andere Abtastraten
 for rate in (44100, 96000):
     faelle.append(fall("glocke", 10000, 6, 1, rate=rate))

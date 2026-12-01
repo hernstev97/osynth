@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "hochpass_100hz_q4_12dbokt_kanal_eq",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Kanal-EQ",
+    "spec": "eigen:kanal-eq",
+    "parameter": [
+      {"id": 18, "name": "Band 1 Art", "normiert": 0.42857142857142855, "text": "Hochpass"},
+      {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.28759422716209637, "text": "100 Hz"},
+      {"id": 21, "name": "Band 1 Q", "normiert": 0.6879018247091075, "text": "4,00"},
+      {"id": 22, "name": "Band 1 Flanke", "normiert": 0.14285714285714285, "text": "12 dB/Okt"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}

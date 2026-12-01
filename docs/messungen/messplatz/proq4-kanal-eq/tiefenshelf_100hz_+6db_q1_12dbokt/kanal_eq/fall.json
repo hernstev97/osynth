@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "tiefenshelf_100hz_+6db_q1_12dbokt_kanal_eq",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Kanal-EQ",
+    "spec": "eigen:kanal-eq",
+    "parameter": [
+      {"id": 18, "name": "Band 1 Art", "normiert": 0.14285714285714285, "text": "Tiefen-Shelf"},
+      {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.28759422716209637, "text": "100 Hz"},
+      {"id": 21, "name": "Band 1 Q", "normiert": 0.5, "text": "1,00"},
+      {"id": 20, "name": "Band 1 Gain", "normiert": 0.6, "text": "6,0 dB"},
+      {"id": 22, "name": "Band 1 Flanke", "normiert": 0.14285714285714285, "text": "12 dB/Okt"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}
