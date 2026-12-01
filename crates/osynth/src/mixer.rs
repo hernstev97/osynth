@@ -39,6 +39,8 @@ pub enum KanalId {
     Spur(String),
     /// Eigener Zeilen-Kanal eines Drum-Kits (OSY-91)
     KitZeile { spur: String, klang: String },
+    /// Zusätzlicher Ausgangskanal eines Multi-Out-Instruments (OSY-34)
+    NebenAusgang { spur: String, ausgang: String },
     Bus(String),
     Master,
 }
@@ -49,14 +51,18 @@ impl KanalId {
         match self {
             KanalId::Spur(id) | KanalId::Bus(id) => id,
             KanalId::KitZeile { klang, .. } => klang,
+            KanalId::NebenAusgang { ausgang, .. } => ausgang,
             KanalId::Master => "master",
         }
     }
 
-    /// Aus der gemeinsamen Auswahl: Drum-Kit-Zeile, sonst Spur, sonst Bus (`"master"` = Master).
+    /// Aus der gemeinsamen Auswahl: Drum-Kit-Zeile, Multi-Out-Ausgang, Spur, sonst Bus (`"master"` = Master).
     pub fn aus_auswahl(a: &Auswahl) -> Option<KanalId> {
         if let Some((spur, klang)) = &a.kit_zeile {
             return Some(KanalId::KitZeile { spur: spur.clone(), klang: klang.clone() });
+        }
+        if let Some((spur, ausgang)) = &a.neben_ausgang {
+            return Some(KanalId::NebenAusgang { spur: spur.clone(), ausgang: ausgang.clone() });
         }
         if let Some(s) = &a.spur {
             return Some(KanalId::Spur(s.clone()));
@@ -69,8 +75,7 @@ impl KanalId {
     }
 
     /// In die gemeinsame Auswahl schreiben (Spur und Bus schließen sich aus; eine Drum-Kit-Zeile
-    /// behält ihre Eltern-Spur ausgewählt, damit das Arrangement auf der Spur bleibt und Live-MIDI
-    /// weiter das Drum-Kit spielt).
+    /// oder ein Multi-Out-Ausgang behält die Eltern-Spur ausgewählt, damit Live-MIDI weiter spielt).
     pub fn auswaehlen(&self, a: &mut Auswahl) {
         match self {
             KanalId::Spur(id) => a.spur_setzen(id.clone()),
@@ -79,28 +84,39 @@ impl KanalId {
                 a.spuren = vec![spur.clone()];
                 a.bus = None;
                 a.kit_zeile = Some((spur.clone(), klang.clone()));
+                a.neben_ausgang = None;
+            }
+            KanalId::NebenAusgang { spur, ausgang } => {
+                a.spur = Some(spur.clone());
+                a.spuren = vec![spur.clone()];
+                a.bus = None;
+                a.kit_zeile = None;
+                a.neben_ausgang = Some((spur.clone(), ausgang.clone()));
             }
             KanalId::Bus(id) => {
                 a.spur = None;
                 a.spuren.clear();
                 a.bus = Some(id.clone());
                 a.kit_zeile = None;
+                a.neben_ausgang = None;
             }
             KanalId::Master => {
                 a.spur = None;
                 a.spuren.clear();
                 a.bus = Some("master".into());
                 a.kit_zeile = None;
+                a.neben_ausgang = None;
             }
         }
     }
 
     pub fn ist_ausgewaehlt(&self, a: &Auswahl) -> bool {
         match self {
-            KanalId::Spur(id) => a.kit_zeile.is_none() && a.spur.as_deref() == Some(id.as_str()),
+            KanalId::Spur(id) => a.kit_zeile.is_none() && a.neben_ausgang.is_none() && a.spur.as_deref() == Some(id.as_str()),
             KanalId::KitZeile { spur, klang } => a.kit_zeile.as_ref().is_some_and(|(s, k)| s == spur && k == klang),
-            KanalId::Bus(id) => a.spur.is_none() && a.kit_zeile.is_none() && a.bus.as_deref() == Some(id.as_str()),
-            KanalId::Master => a.spur.is_none() && a.kit_zeile.is_none() && a.bus.as_deref() == Some("master"),
+            KanalId::NebenAusgang { spur, ausgang } => a.neben_ausgang.as_ref().is_some_and(|(s, x)| s == spur && x == ausgang),
+            KanalId::Bus(id) => a.spur.is_none() && a.kit_zeile.is_none() && a.neben_ausgang.is_none() && a.bus.as_deref() == Some(id.as_str()),
+            KanalId::Master => a.spur.is_none() && a.kit_zeile.is_none() && a.neben_ausgang.is_none() && a.bus.as_deref() == Some("master"),
         }
     }
 }
@@ -109,6 +125,7 @@ pub fn kanal<'a>(p: &'a Projekt, k: &KanalId) -> Option<&'a Kanal> {
     match k {
         KanalId::Spur(id) => p.spur(id).map(|s| &s.kanal),
         KanalId::KitZeile { spur, klang } => p.kit_klang(spur, klang).map(|k| &k.kanal),
+        KanalId::NebenAusgang { spur, ausgang } => p.neben_ausgang(spur, ausgang).map(|a| &a.kanal),
         KanalId::Bus(id) => p.bus(id).map(|b| &b.kanal),
         KanalId::Master => Some(&p.master),
     }
@@ -118,6 +135,7 @@ pub fn kanal_mut<'a>(p: &'a mut Projekt, k: &KanalId) -> Option<&'a mut Kanal> {
     match k {
         KanalId::Spur(id) => p.spur_mut(id).map(|s| &mut s.kanal),
         KanalId::KitZeile { spur, klang } => p.kit_klang_mut(spur, klang).map(|k| &mut k.kanal),
+        KanalId::NebenAusgang { spur, ausgang } => p.neben_ausgang_mut(spur, ausgang).map(|a| &mut a.kanal),
         KanalId::Bus(id) => p.busse.iter_mut().find(|b| &b.id == id).map(|b| &mut b.kanal),
         KanalId::Master => Some(&mut p.master),
     }
@@ -161,7 +179,7 @@ pub fn erreicht(kanten: &HashMap<String, Vec<String>>, von: &str, nach: &str) ->
 /// Darf Kanal `k` auf Bus `ziel` geleitet werden (Ausgang oder Send), ohne Schleife?
 pub fn ziel_erlaubt(kanten: &HashMap<String, Vec<String>>, k: &KanalId, ziel: &str) -> bool {
     match k {
-        KanalId::Spur(_) | KanalId::KitZeile { .. } => true,
+        KanalId::Spur(_) | KanalId::KitZeile { .. } | KanalId::NebenAusgang { .. } => true,
         KanalId::Master => false,
         KanalId::Bus(id) => id != ziel && !erreicht(kanten, ziel, id),
     }
@@ -213,6 +231,9 @@ pub fn return_setzen(p: &mut Projekt, bus_id: &str, an: bool) {
                 for kl in &mut kit.klaenge {
                     kl.kanal.sends.retain(|x| x.ziel != bus_id);
                 }
+            }
+            for na in &mut s.neben_ausgaenge {
+                na.kanal.sends.retain(|x| x.ziel != bus_id);
             }
         }
         for b in p.busse.iter_mut() {
@@ -368,6 +389,10 @@ enum Aktion {
     NeuerBusAlsAusgang(KanalId),
     ReturnSetzen(String, bool),
     BusLoeschen(String),
+    /// OSY-34: Nächsten Multi-Out-Neben-Ausgang anlegen
+    NebenAusgangHinzu(String),
+    /// OSY-34: Bestimmten (oder den letzten bei `None`) Neben-Ausgang entfernen
+    NebenAusgangEntfernen { spur: String, ausgang: Option<String> },
 }
 
 /// Was alle Kanalzüge eines Bildes teilen.
@@ -387,11 +412,13 @@ enum ZugArt {
     Spur,
     /// Eigener Zeilen-Kanal eines Drum-Kits (OSY-91)
     KitZeile,
+    /// Zusätzlicher Ausgangskanal eines Multi-Out-Instruments (OSY-34)
+    NebenAusgang,
     Bus,
     Master,
 }
 
-/// Zusatzinfos für zusammengehörige Kanalzüge (OSY-91 Drum-Kit + OSY-31 Ordner-/Summen-Stapel).
+/// Zusatzinfos für zusammengehörige Kanalzüge (OSY-91 Drum-Kit, OSY-31 Stapel, OSY-34 Multi-Out).
 enum ZugZusatz<'a> {
     Keine,
     KitSumme { aufgeklappt: &'a mut bool, zeilen: usize },
@@ -400,6 +427,10 @@ enum ZugZusatz<'a> {
     Ordner { eingeklappt: &'a mut bool, kinder: usize, summen: bool },
     /// OSY-31: Kind eines Ordner- oder Summen-Stapels
     StapelKind { eltern_name: &'a str, eltern_farbe: u8, ist_summen: bool, erstes_kind: bool },
+    /// OSY-34: Eltern-Spur eines Multi-Out-Instruments (+ / − Knöpfe)
+    MultiOutEltern { verfuegbar: usize, aktiv: usize },
+    /// OSY-34: Neben-Ausgangskanal eines Multi-Out-Instruments
+    NebenAusgang { eltern_farbe: u8, erster: bool },
     /// OSY-64: Bus/Master im Arrangement anzeigen (um ihn zu automatisieren)
     ImArrangement(&'a mut bool),
 }
@@ -454,7 +485,14 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         .filter(|k| k.aufgeklappt)
         .map(|k| k.klaenge.len())
         .sum();
-    let n = sichtbare_spuren_n + kit_zeilen_n + projekt.busse.len();
+    let neben_n: usize = projekt
+        .spuren
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| spur_meta[*i].0)
+        .map(|(_, s)| s.neben_ausgaenge.len())
+        .sum();
+    let n = sichtbare_spuren_n + kit_zeilen_n + neben_n + projekt.busse.len();
     let zuege_b = n as f32 * ZUG_B;
     // rechts mindestens zwei schmale Felder; reicht der Platz, so breit wie in F (OSY-50: siehe
     // `zuege_breite`)
@@ -496,7 +534,15 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     continue;
                 }
                 let kit_aktiv = spur.art == osynth_modell::SpurArt::Midi && !spur.kanal.geraete.iter().any(|g| g.instrument);
-                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, ordner, eingefroren, .. } = spur;
+                // OSY-34: Wie viele Neben-Ausgänge meldet das Instrument dieser Spur?
+                let inst_neben = spur
+                    .kanal
+                    .geraete
+                    .iter()
+                    .find(|g| g.instrument)
+                    .and_then(|g| status.neben_ausgaenge.iter().find(|(pid, _)| pid == &g.id).map(|(_, v)| v.len()))
+                    .unwrap_or(0);
+                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, ordner, eingefroren, neben_ausgaenge, .. } = spur;
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;
                 let war_aufgeklappt = kit_aktiv && drumkit.as_ref().is_some_and(|k| k.aufgeklappt && !k.klaenge.is_empty());
@@ -515,6 +561,8 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                         && !kit.klaenge.is_empty()
                     {
                         ZugZusatz::KitSumme { zeilen: kit.klaenge.len(), aufgeklappt: &mut kit.aufgeklappt }
+                    } else if inst_neben > 0 || !neben_ausgaenge.is_empty() {
+                        ZugZusatz::MultiOutEltern { verfuegbar: inst_neben, aktiv: neben_ausgaenge.len() }
                     } else if let Some((ref en, ef, ist_sum, erstes)) = spur_meta[si].2 {
                         ZugZusatz::StapelKind { eltern_name: en.as_str(), eltern_farbe: ef, ist_summen: ist_sum, erstes_kind: erstes }
                     } else {
@@ -527,6 +575,21 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                             0.0,
                             egui::Color32::from_rgb(0x52, 0xB8, 0xEC),
                         );
+                    }
+                }
+                // OSY-34: Zusätzliche Ausgangskanäle eines Multi-Out-Instruments direkt neben der Spur
+                if !neben_ausgaenge.is_empty() {
+                    let eltern_farbe = *farbe;
+                    for (ni, na) in neben_ausgaenge.iter_mut().enumerate() {
+                        let nr = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
+                        x += ZUG_B;
+                        if !nr.intersects(sicht) {
+                            continue;
+                        }
+                        let k = KanalId::NebenAusgang { spur: id.clone(), ausgang: na.id.clone() };
+                        let sel = k.ist_ausgewaehlt(auswahl);
+                        let zusatz = ZugZusatz::NebenAusgang { eltern_farbe, erster: ni == 0 };
+                        kanalzug(ui, nr, ZugArt::NebenAusgang, k, &mut na.kanal, &mut na.name, &mut na.farbe, None, zusatz, sel, &umfeld, &mut aktionen);
                     }
                 }
                 if kit_aktiv
@@ -624,6 +687,51 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
             Aktion::BusLoeschen(id) => {
                 crate::bus_frage::anfragen(ui.ctx(), projekt, auswahl, &id);
             }
+            Aktion::NebenAusgangHinzu(spur_id) => {
+                if let Some(s) = projekt.spur_mut(&spur_id) {
+                    let bus = s.naechster_neben_bus();
+                    let aus_id = s.neben_ausgang_hinzufuegen(bus).id.clone();
+                    KanalId::NebenAusgang { spur: spur_id, ausgang: aus_id }.auswaehlen(auswahl);
+                }
+            }
+            Aktion::NebenAusgangEntfernen { spur, ausgang } => {
+                let mut entfernt_id = None;
+                if let Some(s) = projekt.spur_mut(&spur) {
+                    if let Some(aid) = ausgang {
+                        if let Some(pos) = s.neben_ausgaenge.iter().position(|a| a.id == aid) {
+                            entfernt_id = Some(s.neben_ausgaenge.remove(pos).id);
+                        }
+                    } else if let Some(a) = s.neben_ausgaenge.pop() {
+                        entfernt_id = Some(a.id);
+                    }
+                }
+                if let Some(weg) = entfernt_id {
+                    // Sidechain-Verweise auf den entfernten Neben-Ausgang bereinigen
+                    let reinigen = |k: &mut Kanal| {
+                        for g in &mut k.geraete {
+                            g.sidechain.retain(|q| q.kanal != weg);
+                        }
+                    };
+                    for s in &mut projekt.spuren {
+                        reinigen(&mut s.kanal);
+                        if let Some(kit) = &mut s.drumkit {
+                            for kl in &mut kit.klaenge {
+                                reinigen(&mut kl.kanal);
+                            }
+                        }
+                        for na in &mut s.neben_ausgaenge {
+                            reinigen(&mut na.kanal);
+                        }
+                    }
+                    for b in &mut projekt.busse {
+                        reinigen(&mut b.kanal);
+                    }
+                    reinigen(&mut projekt.master);
+                    if auswahl.neben_ausgang.as_ref().is_some_and(|(_, a)| a == &weg) {
+                        auswahl.neben_ausgang = None;
+                    }
+                }
+            }
         }
     }
     crate::bus_frage::zeigen(ui.ctx(), projekt, auswahl);
@@ -663,19 +771,22 @@ fn kanalzug(
     let bg = match art {
         _ if ausgewaehlt && art != ZugArt::Master => widgets::ZUG_AKTIV,
         ZugArt::Spur => theme::PANEL,
-        ZugArt::KitZeile => egui::Color32::from_rgb(0x16, 0x17, 0x1C),
+        ZugArt::KitZeile | ZugArt::NebenAusgang => egui::Color32::from_rgb(0x16, 0x17, 0x1C),
         ZugArt::Bus => widgets::ZUG_BUS,
         ZugArt::Master => widgets::ZUG_MASTER,
     };
     p.rect_filled(rect, 0.0, bg);
     let lb = widgets::linienbreite(ppp);
-    // OSY-91 / OSY-31: obere Klammerlinie verbindet aufgeklappten Summen-/Ordner-Stapel mit Kindern
+    // OSY-91 / OSY-31 / OSY-34: obere Klammerlinie verbindet zusammengehörige Kanalzüge
     match &zusatz {
-        ZugZusatz::KitSumme { aufgeklappt: true, .. } | ZugZusatz::Ordner { eingeklappt: false, .. } => {
+        ZugZusatz::KitSumme { aufgeklappt: true, .. }
+        | ZugZusatz::Ordner { eingeklappt: false, .. }
+        | ZugZusatz::MultiOutEltern { aktiv: 1.., .. } => {
             p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, theme::spurfarbe(*farbe));
         }
         ZugZusatz::KitZeile { eltern_farbe, erste_zeile, .. }
-        | ZugZusatz::StapelKind { eltern_farbe, erstes_kind: erste_zeile, .. } => {
+        | ZugZusatz::StapelKind { eltern_farbe, erstes_kind: erste_zeile, .. }
+        | ZugZusatz::NebenAusgang { eltern_farbe, erster: erste_zeile } => {
             let ef = theme::spurfarbe(*eltern_farbe);
             p.rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 2.0)), 0.0, ef.gamma_multiply(0.8));
             if *erste_zeile {
@@ -881,14 +992,16 @@ fn kanalzug(
     let name_r = Rect::from_x_y_ranges(rect.left()..=rect.right() - lb, (rect.bottom() - name_h)..=rect.bottom());
     let name_bg = match art {
         ZugArt::Spur => widgets::schattieren(theme::spurfarbe(*farbe), -0.3),
-        ZugArt::KitZeile => widgets::schattieren(theme::spurfarbe(*farbe), -0.4),
+        ZugArt::KitZeile | ZugArt::NebenAusgang => widgets::schattieren(theme::spurfarbe(*farbe), -0.4),
         ZugArt::Bus => widgets::schattieren(theme::spurfarbe(*farbe), -0.35),
         ZugArt::Master => widgets::NAME_MASTER,
     };
     p.rect_filled(name_r, 0.0, name_bg);
-    // OSY-91 / OSY-31: Aufklapp-Knopf links in der Namensleiste (Drum-Kit oder Ordner-/Summen-Stapel)
+    // OSY-91 / OSY-31 / OSY-34: Aufklapp-Knopf links bzw. +/− für Multi-Out rechts in der Namensleiste
     let mut text_l = name_r.left() + 5.0;
+    let mut text_r_ende = name_r.right() - 5.0;
     let mut klapp_rect = Rect::NOTHING;
+    let mut rechts_ende = name_r.right();
     match &mut zusatz {
         ZugZusatz::KitSumme { aufgeklappt, zeilen } => {
             klapp_rect = Rect::from_min_size(name_r.min, vec2(20.0, name_r.height()));
@@ -926,16 +1039,50 @@ fn kanalzug(
             }
             text_l = klapp_rect.right() + 2.0;
         }
+        ZugZusatz::MultiOutEltern { verfuegbar, aktiv } => {
+            // Logic-Stil: + (weiteren Neben-Ausgang anlegen) und − (letzten entfernen)
+            let kann_plus = *verfuegbar == 0 || *aktiv < *verfuegbar;
+            let kb = 16.0;
+            let plus_r = Rect::from_min_size(pos2(name_r.right() - kb - 2.0, name_r.center().y - kb * 0.5), vec2(kb, kb));
+            let pr = ui.interact(plus_r, id.with("multiout-plus"), if kann_plus { Sense::click() } else { Sense::hover() });
+            pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, kann_plus, "Neben-Ausgang hinzufügen"));
+            if kann_plus && pr.hovered() {
+                p.rect_filled(plus_r, 2.0, egui::Color32::from_white_alpha(30));
+            }
+            let fg_p = if kann_plus { widgets::NAME_TEXT } else { widgets::NAME_TEXT.gamma_multiply(0.35) };
+            let c = plus_r.center();
+            p.line_segment([pos2(c.x - 3.5, c.y), pos2(c.x + 3.5, c.y)], egui::Stroke::new(1.4, fg_p));
+            p.line_segment([pos2(c.x, c.y - 3.5), pos2(c.x, c.y + 3.5)], egui::Stroke::new(1.4, fg_p));
+            if pr.on_hover_text("Neben-Ausgang hinzufügen (Out 3–4, 5–6 …)").clicked() && kann_plus {
+                aktionen.push(Aktion::NebenAusgangHinzu(k.pegel_id().to_string()));
+            }
+            rechts_ende = plus_r.left();
+            if *aktiv > 0 {
+                let minus_r = Rect::from_min_size(pos2(plus_r.left() - kb - 1.0, name_r.center().y - kb * 0.5), vec2(kb, kb));
+                let mr = ui.interact(minus_r, id.with("multiout-minus"), Sense::click());
+                mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Neben-Ausgang entfernen"));
+                if mr.hovered() {
+                    p.rect_filled(minus_r, 2.0, egui::Color32::from_white_alpha(30));
+                }
+                let cm = minus_r.center();
+                p.line_segment([pos2(cm.x - 3.5, cm.y), pos2(cm.x + 3.5, cm.y)], egui::Stroke::new(1.4, widgets::NAME_TEXT));
+                if mr.on_hover_text("Letzten Neben-Ausgang entfernen").clicked() {
+                    aktionen.push(Aktion::NebenAusgangEntfernen { spur: k.pegel_id().to_string(), ausgang: None });
+                }
+                rechts_ende = minus_r.left();
+            }
+            text_r_ende = (rechts_ende - 2.0).max(text_l);
+        }
         _ => {}
     }
     let name_id = id.with("name");
-    let text_r = Rect::from_x_y_ranges(text_l..=name_r.right() - 5.0, name_r.y_range());
+    let text_r = Rect::from_x_y_ranges(text_l..=text_r_ende, name_r.y_range());
     let bearbeitet = art != ZugArt::Master && widgets::umbenennen_feld(ui, text_r, name_id, name, theme::schrift_semibold(11.5));
     if !bearbeitet {
         widgets::text_gekuerzt(&p, text_r, Align2::CENTER_CENTER, name, theme::schrift_semibold(11.5), widgets::NAME_TEXT);
     }
     if art != ZugArt::Master {
-        let klick_r = Rect::from_x_y_ranges(klapp_rect.right().max(name_r.left())..=name_r.right(), name_r.y_range());
+        let klick_r = Rect::from_x_y_ranges(klapp_rect.right().max(name_r.left())..=rechts_ende, name_r.y_range());
         let nr = ui.interact(klick_r, name_id.with("klick"), Sense::click());
         if nr.clicked() {
             aktionen.push(Aktion::Auswahl(k.clone()));
@@ -952,6 +1099,25 @@ fn kanalzug(
                 };
                 if ui.button(text).clicked() {
                     **aufgeklappt = !**aufgeklappt;
+                    ui.close();
+                }
+                ui.separator();
+            }
+            if let ZugZusatz::MultiOutEltern { verfuegbar, aktiv } = &zusatz {
+                let kann_plus = *verfuegbar == 0 || *aktiv < *verfuegbar;
+                if ui.add_enabled(kann_plus, egui::Button::new("Neben-Ausgang hinzufügen")).clicked() {
+                    aktionen.push(Aktion::NebenAusgangHinzu(k.pegel_id().to_string()));
+                    ui.close();
+                }
+                if *aktiv > 0 && ui.button("Letzten Neben-Ausgang entfernen").clicked() {
+                    aktionen.push(Aktion::NebenAusgangEntfernen { spur: k.pegel_id().to_string(), ausgang: None });
+                    ui.close();
+                }
+                ui.separator();
+            }
+            if let KanalId::NebenAusgang { spur, ausgang } = &k {
+                if ui.button("Neben-Ausgang entfernen").clicked() {
+                    aktionen.push(Aktion::NebenAusgangEntfernen { spur: spur.clone(), ausgang: Some(ausgang.clone()) });
                     ui.close();
                 }
                 ui.separator();

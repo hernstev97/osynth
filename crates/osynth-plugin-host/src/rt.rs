@@ -242,7 +242,22 @@ impl PluginPlatz {
     /// Audio-Thread: Ergebnis abholen, höchstens bis `t0 + frist_ns`.
     /// `true` = `ausgang` enthält das Plugin-Ergebnis. `false` = nichts geschrieben.
     pub fn abholen(&self, a: Anfrage, ausgang: [&mut [f32]; 2], frist_ns: u64) -> bool {
-        let h = unsafe { (*a.shm).header() };
+        self.abholen_mit_neben(a, ausgang, |_, _, _| {}, frist_ns)
+    }
+
+    /// Audio-Thread: Hauptausgang und alle im Shared-Memory-Vorrat liegenden Neben-Ausgänge
+    /// (Multi-Out, OSY-34) abholen. `neben(bus_index, l, r)` wird je Neben-Ausgang im selben
+    /// geschützten `benutzung`-Fenster aufgerufen (kein Speicher, keine Sperre, Grenzprüfung
+    /// ausschließlich gegen die lokale Mapping-Größe `Shm::vorrat`).
+    pub fn abholen_mit_neben(
+        &self,
+        a: Anfrage,
+        ausgang: [&mut [f32]; 2],
+        mut neben: impl FnMut(usize, &[f32], &[f32]),
+        frist_ns: u64,
+    ) -> bool {
+        let shm = unsafe { &*a.shm };
+        let h = shm.header();
         let (o, rundlauf) = osynth_ipc::engine_wait_solange(h, a.seq, a.t0, frist_ns, &self.lebt);
         let ok = o == Outcome::Ok;
         self.rundlauf_max_ns.fetch_max(rundlauf, Ordering::Relaxed);
@@ -252,6 +267,22 @@ impl PluginPlatz {
             unsafe {
                 l[..n].copy_from_slice(h.output_slice(0, n));
                 r[..n].copy_from_slice(h.output_slice(1, n));
+            }
+            for b in 0..h.neben_aus_anzahl() {
+                let Some(d) = h.neben_aus_bus(b) else { break };
+                if d.im_vorrat == 0 {
+                    continue;
+                }
+                let Some(nl) = shm.neben_kanal_lesen(d.erster as usize) else { continue };
+                if d.im_vorrat >= 2 {
+                    if let Some(idx1) = (d.erster as usize).checked_add(1)
+                        && let Some(nr) = shm.neben_kanal_lesen(idx1)
+                    {
+                        neben(b, &nl[..n], &nr[..n]);
+                    }
+                } else {
+                    neben(b, &nl[..n], &nl[..n]);
+                }
             }
             let rechenzeit = h.plugin_ns.load(Ordering::Relaxed);
             self.rechenzeit_ns.store(rechenzeit, Ordering::Relaxed);

@@ -456,7 +456,8 @@ impl Instanz {
     /// Prozess starten, gesicherten Zustand setzen, Block einhängen. Blockiert.
     fn starten(&self) -> Result<u32, String> {
         let t0 = Instant::now();
-        let mut w = Worker::spawn(&self.spec, self.abtastrate)?;
+        let vorrat = if self.plugin.instrument { osynth_ipc::NEBEN_VORRAT_INSTRUMENT } else { osynth_ipc::NEBEN_VORRAT_STANDARD };
+        let mut w = Worker::spawn_mit_vorrat(&self.spec, self.abtastrate, vorrat)?;
         // OSY-90: nicht still ungesperrt weiterlaufen (die Grenze reicht für etwa 35 Plugins)
         if !w.shm.gesperrt() && !UNGESPERRT_GEMELDET.swap(true, Ordering::Relaxed) {
             self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text: sperr_hinweis(&self.plugin.name, sperrgrenze()) });

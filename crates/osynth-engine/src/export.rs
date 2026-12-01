@@ -185,6 +185,9 @@ pub(crate) fn spur_einfrieren(
                 kl.kanal.solo = false;
             }
         }
+        for na in &mut s.neben_ausgaenge {
+            na.kanal.solo = false;
+        }
     }
     for b in &mut p.busse {
         b.kanal.solo = false;
@@ -257,6 +260,9 @@ fn stem_projekt_bauen(projekt: &Projekt, ziel: &StemZiel, mit_master_fx: bool) -
             for kl in &mut kit.klaenge {
                 kl.kanal.solo = false;
             }
+        }
+        for na in &mut s.neben_ausgaenge {
+            na.kanal.solo = false;
         }
     }
     for b in &mut p.busse {

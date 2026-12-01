@@ -80,7 +80,13 @@ pub fn worker_binary() -> std::path::PathBuf {
 
 impl Worker {
     pub fn spawn(spec: &PluginSpec, sample_rate: u32) -> Result<Self, String> {
-        let shm = Arc::new(Shm::create(&format!("osynth-{}", spec.label), sample_rate).map_err(|e| e.to_string())?);
+        Self::spawn_mit_vorrat(spec, sample_rate, osynth_ipc::NEBEN_VORRAT_STANDARD)
+    }
+
+    /// Wie [`Worker::spawn`], aber mit wählbarer Kanalzahl im gemeinsamen Neben-Bus-Vorrat
+    /// (z. B. [`osynth_ipc::NEBEN_VORRAT_INSTRUMENT`] für Multi-Out-Instrumente, OSY-34).
+    pub fn spawn_mit_vorrat(spec: &PluginSpec, sample_rate: u32, vorrat: usize) -> Result<Self, String> {
+        let shm = Arc::new(Shm::create_mit_vorrat(&format!("osynth-{}", spec.label), sample_rate, vorrat).map_err(|e| e.to_string())?);
         let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
         let shm_fd = shm.raw_fd();
         let sock_fd = theirs.as_raw_fd();

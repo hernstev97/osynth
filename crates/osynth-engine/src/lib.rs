@@ -458,6 +458,9 @@ pub struct Status {
     /// Plugin sie meldet. Fehlt ein Plugin hier, ist es (noch) nicht geladen. Eigene Geräte
     /// haben immer `[2]`.
     pub neben_eingaenge: Vec<(String, Vec<u32>)>,
+    /// Neben-Ausgänge (Multi-Out, OSY-34) je geladenem Plugin (`Plugin.id`): Kanalzahl je
+    /// Neben-Ausgangsbus (ohne Hauptausgang), wie das Plugin sie meldet.
+    pub neben_ausgaenge: Vec<(String, Vec<u32>)>,
     /// Eine Aufnahme läuft, oder ihre Dateien bzw. Noten sind noch nicht als
     /// [`Ereignis::AudioAufgenommen`] / [`Ereignis::MidiAufgenommen`] gemeldet (OSY-77). Erst wenn
     /// das nach einem Stop wieder `false` ist, hat die Oberfläche alles, was aufgenommen wurde.

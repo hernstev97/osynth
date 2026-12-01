@@ -701,9 +701,8 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
                 }
         }
 
-        // Busse: je Richtung den ersten Haupt-Bus (kMain) aktivieren. Neben-Eingänge (kAux,
-        // Sidechain) werden ebenfalls aktiviert, damit die Engine sie füllen kann (OSY-1); ohne
-        // Quelle bekommen sie Stille. Neben-Ausgänge bleiben aus, bis Multi-Out (OSY-34) sie nutzt.
+        // Busse: Haupt-Bus und Neben-Eingänge (Sidechain, OSY-1) sowie Neben-Ausgänge
+        // (Multi-Out, OSY-34) aktivieren, soweit sie im Vorrat Platz finden.
         let bus_infos = |dir| -> Vec<BusInfo> {
             (0..component.getBusCount(MediaTypes_::kAudio as i32, dir))
                 .map(|i| {
@@ -721,8 +720,13 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
         for i in 0..ins_i.len() {
             component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kInput as i32, i as i32, 1);
         }
+        let mut neben_aktiv = 0usize;
         for i in 0..outs_i.len() {
-            component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kOutput as i32, i as i32, (Some(i) == main_out) as u8);
+            let an = Some(i) == main_out || neben_aktiv < osynth_ipc::MAX_NEBEN_BUSSE;
+            if Some(i) != main_out && an {
+                neben_aktiv += 1;
+            }
+            component.activateBus(MediaTypes_::kAudio as i32, BusDirections_::kOutput as i32, i as i32, an as u8);
         }
         if component.getBusCount(MediaTypes_::kEvent as i32, BusDirections_::kInput as i32) > 0 {
             component.activateBus(MediaTypes_::kEvent as i32, BusDirections_::kInput as i32, 0, 1);
@@ -1214,11 +1218,19 @@ impl AudioProc for Vst3Audio {
             self.ins_buf[b].silenceFlags = 0;
             self.ins_buf[b].__field0.channelBuffers32 = if ch > 0 { self.in_ptrs[b].as_mut_ptr() } else { std::ptr::null_mut() };
         }
+        let mut neben_aus = 0usize;
         for b in 0..nout {
             let ch = self.out_ptrs[b].len();
             let main = Some(b) == self.main_out;
+            let bus = neben_aus;
+            if !main {
+                neben_aus += 1;
+            }
             for c in 0..ch {
-                self.out_ptrs[b][c] = if main && c < 2 {
+                let aus = if main { None } else { crate::neben_aus_kanal(h, bus, c) };
+                self.out_ptrs[b][c] = if let Some(q) = aus {
+                    q
+                } else if main && c < 2 {
                     h.output_ptr(c)
                 } else {
                     let p = self.scratch[si].as_mut_ptr();

@@ -165,6 +165,11 @@ pub fn pflegen(projekt: &mut Projekt) {
                 }
             }
         }
+        for na in &mut s.neben_ausgaenge {
+            for p in &mut na.kanal.geraete {
+                einrichten(p);
+            }
+        }
     }
     for b in &mut projekt.busse {
         for p in &mut b.kanal.geraete {
@@ -302,6 +307,11 @@ fn finden<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, &'a 
                 if let Some(p) = kl.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
                     return Some((format!("{} · {}", s.name, kl.name), p));
                 }
+            }
+        }
+        for na in &mut s.neben_ausgaenge {
+            if let Some(p) = na.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
+                return Some((format!("{} · {}", s.name, na.name), p));
             }
         }
     }

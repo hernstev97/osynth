@@ -328,6 +328,21 @@ pub struct Eingefroren {
     pub mit_effekten: bool,
 }
 
+/// Zusätzlicher Ausgangskanal eines Multi-Out-Instruments (OSY-34, z. B. Kontakt-Drums Out 3–4).
+/// Hat einen eigenen Kanalzug (Inserts, Sends, Fader, Pan, M/S, Ausgang, Automation) und
+/// nutzt im Shared Memory dieselben Neben-Busse wie Sidechains.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NebenAusgang {
+    pub id: String,
+    /// 0-basierter Index in den Neben-Ausgängen des Instruments (0 = Out 3–4, 1 = Out 5–6 …)
+    pub bus: usize,
+    pub name: String,
+    #[serde(default)]
+    pub farbe: Farbe,
+    #[serde(default)]
+    pub kanal: Kanal,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spur {
     pub id: String,
@@ -367,6 +382,9 @@ pub struct Spur {
     /// Eingefrorene Spur (OSY-32): vorgerendertes Audio spart CPU/Plugins; `None` = live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eingefroren: Option<Eingefroren>,
+    /// Zusätzliche Ausgangskanäle eines Multi-Out-Instruments (OSY-34).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub neben_ausgaenge: Vec<NebenAusgang>,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -943,6 +961,7 @@ impl Projekt {
             ordner: None,
             eltern_id: None,
             eingefroren: None,
+            neben_ausgaenge: Vec::new(),
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -996,6 +1015,9 @@ impl Projekt {
                     reinigen(&mut kl.kanal);
                 }
             }
+            for na in &mut s.neben_ausgaenge {
+                reinigen(&mut na.kanal);
+            }
         }
         for b in &mut self.busse {
             reinigen(&mut b.kanal);
@@ -1017,8 +1039,17 @@ impl Projekt {
         s.drumkit.as_mut()?.klaenge.iter_mut().find(|k| k.id == klang_id)
     }
 
+    /// Multi-Out-Neben-Ausgang nach Spur-ID und Ausgangs-ID finden (OSY-34).
+    pub fn neben_ausgang(&self, spur_id: &str, ausgang_id: &str) -> Option<&NebenAusgang> {
+        self.spur(spur_id)?.neben_ausgaenge.iter().find(|a| a.id == ausgang_id)
+    }
+
+    pub fn neben_ausgang_mut(&mut self, spur_id: &str, ausgang_id: &str) -> Option<&mut NebenAusgang> {
+        self.spur_mut(spur_id)?.neben_ausgaenge.iter_mut().find(|a| a.id == ausgang_id)
+    }
+
     /// Alle Plugins des Projekts (Kanal-ID, Plugin); der Master hat die ID „master“,
-    /// Drum-Kit-Zeilenkanäle haben ihre `Klang::id` (OSY-91).
+    /// Drum-Kit-Zeilenkanäle ihre `Klang::id` (OSY-91), Multi-Out-Kanäle ihre `NebenAusgang::id` (OSY-34).
     pub fn plugins(&self) -> impl Iterator<Item = (&str, &Plugin)> {
         let spuren = self.spuren.iter().map(|s| (s.id.as_str(), &s.kanal));
         let kit_zeilen = self
@@ -1026,9 +1057,11 @@ impl Projekt {
             .iter()
             .filter_map(|s| s.drumkit_aktiv())
             .flat_map(|kit| kit.klaenge.iter().map(|k| (k.id.as_str(), &k.kanal)));
+        let neben = self.spuren.iter().flat_map(|s| s.neben_ausgaenge.iter().map(|a| (a.id.as_str(), &a.kanal)));
         let busse = self.busse.iter().map(|b| (b.id.as_str(), &b.kanal));
         spuren
             .chain(kit_zeilen)
+            .chain(neben)
             .chain(busse)
             .chain(std::iter::once(("master", &self.master)))
             .flat_map(|(id, k)| k.geraete.iter().map(move |g| (id, g)))
@@ -1066,7 +1099,7 @@ impl Projekt {
         })
     }
 
-    /// Alle Kanäle mit Anzeigenamen: Spuren, aktive Drum-Kit-Zeilen, Busse, Master.
+    /// Alle Kanäle mit Anzeigenamen: Spuren, aktive Drum-Kit-Zeilen, Multi-Out-Kanäle, Busse, Master.
     pub fn kanaele(&self) -> impl Iterator<Item = (&str, &Kanal)> {
         let spuren = self.spuren.iter().map(|s| (s.name.as_str(), &s.kanal));
         let kit_zeilen = self
@@ -1074,13 +1107,15 @@ impl Projekt {
             .iter()
             .filter_map(|s| s.drumkit_aktiv())
             .flat_map(|kit| kit.klaenge.iter().map(|k| (k.name.as_str(), &k.kanal)));
+        let neben = self.spuren.iter().flat_map(|s| s.neben_ausgaenge.iter().map(|a| (a.name.as_str(), &a.kanal)));
         spuren
             .chain(kit_zeilen)
+            .chain(neben)
             .chain(self.busse.iter().map(|b| (b.name.as_str(), &b.kanal)))
             .chain(std::iter::once(("Master", &self.master)))
     }
 
-    /// Alle Kanäle mit ihrer ID: Spuren, aktive Drum-Kit-Zeilen, Busse und `"master"`.
+    /// Alle Kanäle mit ihrer ID: Spuren, aktive Drum-Kit-Zeilen, Multi-Out-Kanäle, Busse und `"master"`.
     pub fn kanaele_mit_id(&self) -> impl Iterator<Item = (&str, &Kanal)> {
         let spuren = self.spuren.iter().map(|s| (s.id.as_str(), &s.kanal));
         let kit_zeilen = self
@@ -1088,8 +1123,10 @@ impl Projekt {
             .iter()
             .filter_map(|s| s.drumkit_aktiv())
             .flat_map(|kit| kit.klaenge.iter().map(|k| (k.id.as_str(), &k.kanal)));
+        let neben = self.spuren.iter().flat_map(|s| s.neben_ausgaenge.iter().map(|a| (a.id.as_str(), &a.kanal)));
         spuren
             .chain(kit_zeilen)
+            .chain(neben)
             .chain(self.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
             .chain(std::iter::once(("master", &self.master)))
     }
@@ -1224,6 +1261,7 @@ impl Projekt {
             ordner: Some(OrdnerInfo { art, eingeklappt: false }),
             eltern_id: None,
             eingefroren: None,
+            neben_ausgaenge: Vec::new(),
         };
         // Gewählte Spuren in ursprünglicher Reihenfolge herausziehen
         indizes.sort_unstable();
@@ -1263,6 +1301,11 @@ impl Projekt {
                     }
                 }
             }
+            for na in &mut s.neben_ausgaenge {
+                for g in &mut na.kanal.geraete {
+                    g.sidechain.retain(|q| q.kanal != ordner_id);
+                }
+            }
         }
         for b in &mut self.busse {
             for g in &mut b.kanal.geraete {
@@ -1300,6 +1343,30 @@ impl Spur {
             None => false,
             Some(ef) => ef.mit_effekten || g.instrument,
         }
+    }
+
+    /// Nächster noch nicht belegter Neben-Ausgangs-Bus-Index (OSY-34).
+    pub fn naechster_neben_bus(&self) -> usize {
+        let mut b = 0usize;
+        while self.neben_ausgaenge.iter().any(|a| a.bus == b) {
+            b += 1;
+        }
+        b
+    }
+
+    /// Zusätzlichen Ausgangskanal für Multi-Out-Bus `bus` (`0` = „Out 3–4“, `1` = „Out 5–6“ …)
+    /// anlegen (OSY-34).
+    pub fn neben_ausgang_hinzufuegen(&mut self, bus: usize) -> &mut NebenAusgang {
+        let ch_a = 3 + bus * 2;
+        let ch_b = ch_a + 1;
+        self.neben_ausgaenge.push(NebenAusgang {
+            id: neue_id("aus"),
+            bus,
+            name: format!("Out {ch_a}–{ch_b}"),
+            farbe: self.farbe,
+            kanal: Kanal::default(),
+        });
+        self.neben_ausgaenge.last_mut().expect("gerade angelegt")
     }
 
     pub fn clip_hinzufuegen(&mut self, name: &str, position: f64, laenge: f64, inhalt: ClipInhalt) -> &mut Clip {

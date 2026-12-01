@@ -102,12 +102,12 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -942,6 +942,59 @@ fn main() {
             hh.state_mut().einstellen(|_, auswahl, reiter| {
                 auswahl.spur_setzen(bass_id);
                 *reiter = osynth::zustand::UntenReiter::Geraete;
+            });
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..8 {
+                hh.step();
+            }
+        }
+        "multi-out-mixer" => {
+            use osynth_modell::{Ausgang, EigenArt, Send, neue_id};
+            let (spur_id, aus1_id) = {
+                let p = &mut hh.state_mut().sitzung_mut().projekt;
+                let hall_id = p.busse.iter().find(|b| b.ist_return).map(|b| b.id.clone());
+                let drums_bus = p.busse.iter().find(|b| !b.ist_return).map(|b| b.id.clone());
+                let si = p.spuren.iter().position(|s| s.name == "Bass").unwrap_or(0);
+                let sp = &mut p.spuren[si];
+                sp.name = "Kontakt Drums".into();
+                sp.farbe = 1;
+                let a1 = {
+                    let na = sp.neben_ausgang_hinzufuegen(0);
+                    na.name = "Out 3–4 Snare".into();
+                    na.kanal.lautstaerke_db = -2.5;
+                    na.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+                    na.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+                    if let Some(ref h) = hall_id {
+                        na.kanal.sends.push(Send { id: neue_id("send"), ziel: h.clone(), pegel_db: -10.0, vor_fader: false, aus: false });
+                    }
+                    if let Some(ref db) = drums_bus {
+                        na.kanal.ausgang = Ausgang::Bus(db.clone());
+                    }
+                    na.id.clone()
+                };
+                {
+                    let na = sp.neben_ausgang_hinzufuegen(1);
+                    na.name = "Out 5–6 Hat".into();
+                    na.kanal.lautstaerke_db = -6.0;
+                    na.kanal.pan = 0.28;
+                    na.kanal.eigenes_geraet_hinzufuegen(EigenArt::Werkzeug);
+                    if let Some(ref db) = drums_bus {
+                        na.kanal.ausgang = Ausgang::Bus(db.clone());
+                    }
+                }
+                {
+                    let na = sp.neben_ausgang_hinzufuegen(2);
+                    na.name = "Out 7–8 Room".into();
+                    na.kanal.lautstaerke_db = -8.5;
+                    if let Some(ref db) = drums_bus {
+                        na.kanal.ausgang = Ausgang::Bus(db.clone());
+                    }
+                }
+                (sp.id.clone(), a1)
+            };
+            hh.state_mut().einstellen(|_, auswahl, reiter| {
+                osynth::mixer::KanalId::NebenAusgang { spur: spur_id, ausgang: aus1_id }.auswaehlen(auswahl);
+                *reiter = osynth::zustand::UntenReiter::Mixer;
             });
             hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
             for _ in 0..8 {
