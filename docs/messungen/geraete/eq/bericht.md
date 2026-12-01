@@ -400,7 +400,7 @@ Beste von fünf Messungen, Stereo, Blöcke von 256 Samples, Rauschen als Signal.
 
 ## Welche Tests die Eigenschaften sichern
 
-`cargo test -p osynth-geraete` (Stand 1.12. nach ge-16 und ge-17: 78 Unit-Tests und 58 Tests in den Testdateien, im Debug-Bau rund 150 s).
+`cargo test -p osynth-geraete` (Stand 1.12. nach ge-16 und ge-17: 78 Unit-Tests und 62 Tests in den Testdateien, im Debug-Bau rund 150 s).
 
 | Eigenschaft | Test | Grenzwert |
 |---|---|---|
