@@ -1,9 +1,0 @@
-Dieser Ordner ist das Gedächtnis des Projekts.
-
-Hier liegen alle Versionen, alle Samples und alle Plugin-Zustände – auch von alten
-Versionen. Bitte nichts von Hand ändern oder löschen. Zum Sichern auf eine andere
-Platte einfach den ganzen Projektordner kopieren (oder ‚projektstand sichern‘ benutzen).
-
-  objekte/     Samples, Plugin-Zustände, alte Projektstände (Name = Prüfsumme)
-  versionen/   ein kleiner Eintrag pro Version (lesbar)
-  varianten.json  welche Varianten es gibt
