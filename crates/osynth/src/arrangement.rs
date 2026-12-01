@@ -1768,19 +1768,10 @@ pub fn wellenform_zeichnen(
     pa.add(egui::Shape::mesh(mesh));
 }
 
-/// Verstärkung der Blenden an der Clipzeit `t` (Schläge), linear wie in der Engine.
+/// Verstärkung der Blenden an der Clipzeit `t` (Schläge), mit derselben Kurve wie in der
+/// Engine (OSY-88).
 fn blenden_faktor(c: &Clip, a: &osynth_modell::AudioClip, t: f64) -> f32 {
-    // mit Überblendung (OSY-54) ist die Blende länger und reicht über die Clipgrenze
-    let mut g = 1.0;
-    if a.einblenden > 0.0 && t < a.einblenden {
-        let u = a.ueber_anfang.max(0.0);
-        g *= ((t + u) / (a.einblenden + u)).max(0.0);
-    }
-    if a.ausblenden > 0.0 && c.laenge - t < a.ausblenden {
-        let u = a.ueber_ende.max(0.0);
-        g *= ((c.laenge - t + u) / (a.ausblenden + u)).max(0.0);
-    }
-    g as f32
+    crate::clipgriffe::blenden_faktor(c, a, t)
 }
 
 pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, noten: &[osynth_modell::Note], px_pro_schlag: f64, farbe: Color32) {

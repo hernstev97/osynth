@@ -225,6 +225,30 @@ fn wiedergabe_gleich_export_mit_biegung() {
     assert_ne!(g[0][SPB / 2..SPB * 3 / 2], b[0][SPB / 2..SPB * 3 / 2], "in der Einblende klingt es anders");
 }
 
+/// Eine Biegung, die während der Wiedergabe geändert wird, kommt in der Engine an: Danach
+/// klingt es wie ein Projekt, das von Anfang an gebogen war.
+#[test]
+fn biegung_aendern_waehrend_der_wiedergabe() {
+    let d = ordner("blendenkurve-aendern");
+    let (gerade, krumm) = (projekt(&d, |_, _| {}), projekt(&d, gebogen));
+    // erst `a` einen Schlag lang spielen, dann `b` laden (die neue Clip-Liste gilt ab dem
+    // nächsten Block, wie bei jeder Änderung am Projekt) und von vorn
+    let lauf = |a: &Projekt, b: &Projekt| {
+        let mut ps = pruefstand(&d);
+        starten(&mut ps, a);
+        ps.rendern(SPB, 256);
+        ps.projekt(b);
+        ps.pflegen();
+        ps.rendern(256, 256);
+        ps.befehl(Befehl::Springen(0.0));
+        ps.pflegen();
+        ps.rendern(6 * SPB, 256)
+    };
+    let (gg, gk, kk) = (lauf(&gerade, &gerade), lauf(&gerade, &krumm), lauf(&krumm, &krumm));
+    assert!(gg != gk, "die neue Biegung ist zu hören");
+    assert!(gk == kk, "nach dem Ändern klingt es wie von Anfang an gebogen");
+}
+
 /// Echtzeit: Gebogene Blenden (auch Überblendung und Loop) reservieren im Audio-Thread nichts,
 /// auch wenn sich die Biegung während der Wiedergabe ändert.
 #[test]

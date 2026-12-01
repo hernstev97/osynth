@@ -5,7 +5,9 @@
 //!
 //! * **Blenden** (nur Audio): runde Griffe an den oberen Ecken des Clipkörpers, sichtbar beim
 //!   Überfahren (Logic 11). Ziehen nach innen erzeugt die Blende, Doppelklick entfernt sie.
-//!   Gezeichnet als flache Linie (der wirkliche, lineare Verlauf) mit abgedunkelter Fläche.
+//!   Gezeichnet als flache Linie (der wirkliche Verlauf, mit Biegung als Kurve: OSY-88, die
+//!   Formel ist `osynth_modell::blendenkurve` wie in der Engine) mit abgedunkelter Fläche.
+//!   Gebogen wird mit dem Blende-Werkzeug (`arrangement/werkzeuge.rs`).
 //! * **Clip-Pegel** (nur Audio): flacher Griff oben in der Mitte (wie der Lautstärkegriff in
 //!   Cubase/Studio One; Logic hat dafür nur den Inspector). Senkrecht ziehen, Umschalt fein,
 //!   Doppelklick 0 dB. Mehrfachauswahl ändert alle gewählten Clips relativ.
@@ -20,7 +22,7 @@ use crate::bearbeiten as b;
 use crate::malen;
 use crate::theme;
 use eframe::egui::{Align2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
-use osynth_modell::{Clip, ClipInhalt, Projekt};
+use osynth_modell::{AudioClip, Clip, ClipInhalt, Projekt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Griff {
@@ -181,26 +183,119 @@ pub fn ueberlagerung_mit_kopf(pa: &Painter, cr: Rect, c: &Clip, px: f64, kopf: f
     if cr.max.y - oben < 3.0 {
         return;
     }
-    let schatten = Color32::from_black_alpha(80);
-    let linie = Stroke::new(1.25, Color32::from_white_alpha(190));
-    // Überblendung (OSY-54): an der Clipgrenze ist der Pegel noch nicht null, die Linie endet
-    // auf der Höhe `ueber / (blende + ueber)`
+    for anfang in [true, false] {
+        blende_zeichnen(pa, cr, oben, c, a, px, anfang);
+    }
+}
+
+/// Länge einer Blende im Clip und wie weit sie als Überblendung über die Clipgrenze reicht
+/// (Schläge), dazu ihre Biegung: die Einblende (`anfang`) oder die Ausblende.
+fn blende_werte(c: &Clip, a: &AudioClip, anfang: bool) -> (f64, f64, f64) {
+    let (innen, ueber, biegung) = if anfang { (a.einblenden, a.ueber_anfang, a.einblenden_biegung) } else { (a.ausblenden, a.ueber_ende, a.ausblenden_biegung) };
+    (innen.max(0.0).min(c.laenge.max(0.0)), ueber.max(0.0), biegung)
+}
+
+/// Verstärkung der Blenden an der Clipzeit `t` (Schläge): dieselbe Kurve wie in der Engine
+/// (`osynth_modell::blendenkurve`). Die Wellenform im Clip folgt ihr.
+pub fn blenden_faktor(c: &Clip, a: &AudioClip, t: f64) -> f32 {
+    let mut g = 1.0;
+    // mit Überblendung (OSY-54) ist die Blende länger und reicht über die Clipgrenze
+    for (anfang, weg) in [(true, t), (false, c.laenge - t)] {
+        let (innen, ueber, biegung) = blende_werte(c, a, anfang);
+        if innen > 0.0 && weg < innen {
+            g *= osynth_modell::blendenkurve(((weg + ueber) / (innen + ueber)).max(0.0), biegung);
+        }
+    }
+    g as f32
+}
+
+/// Eine Blende zeichnen: ihr Verlauf als Linie (gebogen als Kurve), die Fläche darüber
+/// abgedunkelt. Überblendung (OSY-54): An der Clipgrenze ist der Pegel noch nicht null, die
+/// Linie endet dort auf der Höhe des Verlaufs.
+fn blende_zeichnen(pa: &Painter, cr: Rect, oben: f32, c: &Clip, a: &AudioClip, px: f64, anfang: bool) {
+    let (innen, ueber, biegung) = blende_werte(c, a, anfang);
+    let breite = (innen * px) as f32;
+    if breite < 1.0 {
+        return;
+    }
     let h = cr.max.y - oben;
-    let rest = |blende: f64, ueber: f64| if ueber > 0.0 && blende + ueber > 0.0 { (ueber / (blende + ueber)) as f32 } else { 0.0 };
-    let ein = (a.einblenden.max(0.0).min(c.laenge) * px) as f32;
-    if ein >= 1.0 {
-        let xe = cr.min.x + ein;
-        let y0 = cr.max.y - h * rest(a.einblenden, a.ueber_anfang);
-        malen::flaeche_fuellen(pa, &[pos2(cr.min.x, oben), pos2(xe, oben), pos2(cr.min.x, y0)], schatten);
-        pa.line_segment([pos2(cr.min.x, y0), pos2(xe, oben)], linie);
+    // Fortschritt der Blende an der Clipgrenze (0 ohne Überblendung) und Punkt zum Fortschritt
+    // `f` zwischen Grenze (0) und Ende der Blende im Clip (1)
+    let f0 = ueber / (innen + ueber);
+    let punkt = |f: f64| {
+        let weg = breite * f as f32;
+        let y = cr.max.y - h * osynth_modell::blendenkurve(f0 + (1.0 - f0) * f, biegung) as f32;
+        pos2(if anfang { cr.min.x + weg } else { cr.max.x - weg }, y)
+    };
+    let mut fs: Vec<f64> = vec![0.0, 1.0];
+    if osynth_modell::blende_biegung_begrenzen(biegung) != 0.0 {
+        // Stützstellen der Kurve: gleichmäßig in der Breite und gleichmäßig in der Höhe, damit
+        // auch das steile Ende rund wird; nur im sichtbaren Teil
+        let sicht = pa.clip_rect();
+        let (xa, xe) = if anfang { (cr.min.x, cr.min.x + breite) } else { (cr.max.x - breite, cr.max.x) };
+        let (sa, se) = (sicht.min.x.max(xa) - 2.0, sicht.max.x.min(xe) + 2.0);
+        let (fa, fe) = if anfang { (((sa - xa) / breite) as f64, ((se - xa) / breite) as f64) } else { (((xe - se) / breite) as f64, ((xe - sa) / breite) as f64) };
+        let (fa, fe) = (fa.clamp(0.0, 1.0), fe.clamp(0.0, 1.0));
+        let n = (((fe - fa) as f32 * breite / KURVE_SCHRITT).ceil() as usize).clamp(2, 2000);
+        fs.extend((1..n).map(|i| fa + (fe - fa) * i as f64 / n as f64));
+        let exponent = osynth_modell::blende_exponent(biegung);
+        let m = ((h / KURVE_SCHRITT).ceil() as usize).clamp(2, 400);
+        fs.extend((1..m).map(|i| ((i as f64 / m as f64).powf(1.0 / exponent) - f0) / (1.0 - f0)).filter(|f| *f > fa && *f < fe));
+        fs.sort_by(f64::total_cmp);
+        fs.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
     }
-    let aus = (a.ausblenden.max(0.0).min(c.laenge) * px) as f32;
-    if aus >= 1.0 {
-        let xa = cr.max.x - aus;
-        let y1 = cr.max.y - h * rest(a.ausblenden, a.ueber_ende);
-        malen::flaeche_fuellen(pa, &[pos2(xa, oben), pos2(cr.max.x, oben), pos2(cr.max.x, y1)], schatten);
-        pa.line_segment([pos2(xa, oben), pos2(cr.max.x, y1)], linie);
+    let pts: Vec<Pos2> = fs.iter().map(|f| punkt(*f)).collect();
+    // Fläche über der Kurve
+    let schatten = Color32::from_black_alpha(80);
+    let mut mesh = eframe::egui::Mesh::default();
+    for q in &pts {
+        mesh.colored_vertex(pos2(q.x, oben), schatten);
+        mesh.colored_vertex(*q, schatten);
     }
+    for k in 0..pts.len() as u32 - 1 {
+        mesh.add_triangle(2 * k, 2 * k + 2, 2 * k + 3);
+        mesh.add_triangle(2 * k, 2 * k + 3, 2 * k + 1);
+    }
+    pa.add(eframe::egui::Shape::mesh(mesh));
+    pa.add(eframe::egui::Shape::line(pts, Stroke::new(1.25, Color32::from_white_alpha(190))));
+}
+
+/// Abstand der Stützstellen einer gebogenen Blendenlinie (Punkte)
+const KURVE_SCHRITT: f32 = 1.5;
+
+/// Liegt `m` im Inneren einer Blende des Clips (im Clipkörper unter dem Kopf, im Bereich der
+/// Blende)? Liefert, ob es die Einblende ist. Dort biegt das Blende-Werkzeug (OSY-88).
+pub fn blende_bei(m: Pos2, cr: Rect, c: &Clip, px: f64) -> Option<bool> {
+    let ClipInhalt::Audio(a) = &c.inhalt else { return None };
+    if !cr.contains(m) || m.y < cr.min.y + kopf_h(cr) {
+        return None;
+    }
+    let breite = |anfang: bool| (blende_werte(c, a, anfang).0 * px) as f32;
+    let (ein, aus) = (breite(true), breite(false));
+    let in_ein = ein >= 1.0 && m.x <= cr.min.x + ein;
+    let in_aus = aus >= 1.0 && m.x >= cr.max.x - aus;
+    match (in_ein, in_aus) {
+        // beide (sehr kurzer Clip): die nähere Kante
+        (true, true) => Some(m.x - cr.min.x <= cr.max.x - m.x),
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// Biegung als Text: „gerade“, „bauchig 50 %“, „hohl 25 %“ (wie im Klartext der Versionen).
+pub fn biegung_text(biegung: f64) -> String {
+    let prozent = (osynth_modell::blende_biegung_begrenzen(biegung).abs() * 100.0).round();
+    if prozent == 0.0 { "gerade".into() } else { format!("{} {} %", if biegung > 0.0 { "bauchig" } else { "hohl" }, theme::zahl(prozent, 0)) }
+}
+
+/// Beim Biegen einer Blende (OSY-88): ihr Wert als kleines Feld in der Blende.
+pub fn biegung_zeigen(pa: &Painter, cr: Rect, c: &Clip, px: f64, anfang: bool) {
+    let ClipInhalt::Audio(a) = &c.inhalt else { return };
+    let (innen, _, biegung) = blende_werte(c, a, anfang);
+    let halb = (innen * px) as f32 / 2.0;
+    let x = if anfang { cr.min.x + halb } else { cr.max.x - halb };
+    wert_zeigen(&pa.with_clip_rect(cr.intersect(pa.clip_rect())), cr, pos2(x, cr.min.y + kopf_h(cr) + 2.0), &biegung_text(biegung));
 }
 
 /// Beim Überfahren und Ziehen: die Griffe des Clips; `aktiv` = Griff unter der Maus bzw. in der Hand.
@@ -399,6 +494,14 @@ pub fn doppelklick(p: &mut Projekt, auswahl: &[String], id: &str, g: Griff) -> b
                 } else {
                     b::ausblenden_setzen(c, 0.0);
                 }
+                // OSY-88: mit der Blende geht ihre Biegung, eine neue beginnt gerade
+                if let ClipInhalt::Audio(a) = &mut c.inhalt {
+                    if g == Griff::Einblenden {
+                        a.einblenden_biegung = 0.0;
+                    } else {
+                        a.ausblenden_biegung = 0.0;
+                    }
+                }
             }
             true
         }
@@ -456,6 +559,43 @@ mod tests {
         // schmaler Clip: nur Kanten
         let klein = Rect::from_min_size(pos2(100.0, 50.0), vec2(30.0, 60.0));
         assert_eq!(griff_bei(pos2(105.0, y), klein, &c, 20.0), None);
+    }
+
+    /// OSY-88: Inneres einer Blende (dort biegt das Blende-Werkzeug), Faktor nach der
+    /// gemeinsamen Formel, Text der Biegung.
+    #[test]
+    fn blende_innen_faktor_und_text() {
+        // Clip 8 Schläge à 20 Punkte = 160 breit, 60 hoch
+        let cr = Rect::from_min_size(pos2(100.0, 50.0), vec2(160.0, 60.0));
+        let mut c = audio();
+        assert_eq!(blende_bei(pos2(110.0, 90.0), cr, &c, 20.0), None, "ohne Blende kein Inneres");
+        if let ClipInhalt::Audio(a) = &mut c.inhalt {
+            (a.einblenden, a.einblenden_biegung) = (2.0, 0.5);
+            (a.ausblenden, a.ausblenden_biegung) = (1.0, -1.0);
+        }
+        assert_eq!(blende_bei(pos2(110.0, 90.0), cr, &c, 20.0), Some(true));
+        assert_eq!(blende_bei(pos2(139.0, 105.0), cr, &c, 20.0), Some(true));
+        assert_eq!(blende_bei(pos2(141.0, 90.0), cr, &c, 20.0), None, "hinter der Einblende");
+        assert_eq!(blende_bei(pos2(250.0, 90.0), cr, &c, 20.0), Some(false));
+        assert_eq!(blende_bei(pos2(239.0, 90.0), cr, &c, 20.0), None);
+        assert_eq!(blende_bei(pos2(110.0, 60.0), cr, &c, 20.0), None, "der Kopf mit dem Namen gehört nicht dazu");
+        let ClipInhalt::Audio(a) = &c.inhalt else { panic!() };
+        // Einblende bauchig 50 % = Wurzel: nach einem Viertel halber Pegel
+        assert!((blenden_faktor(&c, a, 0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(blenden_faktor(&c, a, 4.0), 1.0);
+        // Ausblende ganz hohl = vierte Potenz: in der Mitte ein Sechzehntel
+        assert!((blenden_faktor(&c, a, 7.5) - 0.0625).abs() < 1e-6);
+        // Überblendung: die Blende reicht über die Grenze, an der Grenze ist sie schon halb
+        let mut u = audio();
+        if let ClipInhalt::Audio(a) = &mut u.inhalt {
+            (a.einblenden, a.ueber_anfang, a.einblenden_biegung) = (1.0, 1.0, 0.5);
+        }
+        let ClipInhalt::Audio(a) = &u.inhalt else { panic!() };
+        assert!((blenden_faktor(&u, a, 0.0) as f64 - 0.5f64.sqrt()).abs() < 1e-6);
+        assert_eq!(biegung_text(0.0), "gerade");
+        assert_eq!(biegung_text(0.5), "bauchig 50 %");
+        assert_eq!(biegung_text(-0.25), "hohl 25 %");
+        assert_eq!(biegung_text(0.004), "gerade");
     }
 
     #[test]

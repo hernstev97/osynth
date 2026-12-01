@@ -138,7 +138,7 @@ impl Werkzeug {
             Werkzeug::Solo => "gedrückt halten spielt nur diesen Clip ab der Klickstelle",
             Werkzeug::Stumm => "Clip stumm schalten, Ziehen über mehrere Clips",
             Werkzeug::Zoom => "Rechteck ziehen zoomt hinein, Klick zoomt zurück",
-            Werkzeug::Blende => "an Anfang oder Ende ziehen setzt die Blende, über die Grenze zweier Clips überblenden, Alt+Klick entfernt",
+            Werkzeug::Blende => "an Anfang oder Ende ziehen setzt die Blende, über die Grenze zweier Clips überblenden, in der Blende senkrecht ziehen biegt sie (Doppelklick: gerade), Alt+Klick entfernt",
             Werkzeug::AutomationAuswahl => "in den Unterspuren der Automation (Taste A): Punkte eines Zeitbereichs wählen und verschieben",
             Werkzeug::AutomationKurve => "in den Unterspuren der Automation (Taste A): eine Strecke ziehen biegt sie, Doppelklick macht sie gerade",
             Werkzeug::Marquee => "Zeitbereich über Spuren wählen, Klick setzt den Playhead",
@@ -302,8 +302,30 @@ pub(super) enum Geste {
     Zoom { start: Pos2 },
     Stumm { an: bool },
     Solo { letzte: f64 },
-    /// `material`: je Clip in `ursprung`, wie viel Ton er außerhalb seiner Grenzen hat (af-58)
-    Blende { spur: usize, anker: f64, ursprung: Vec<Clip>, material: Vec<(f64, f64)> },
+    /// `material`: je Clip in `ursprung`, wie viel Ton er außerhalb seiner Grenzen hat (af-58).
+    /// `biegen`: der Druck sitzt im Inneren einer Blende (OSY-88); `modus` entscheidet sich mit
+    /// den ersten Punkten der Bewegung ab `start`.
+    Blende { spur: usize, anker: f64, ursprung: Vec<Clip>, material: Vec<(f64, f64)>, biegen: Option<BiegeZiel>, start: Pos2, modus: BlendeModus },
+}
+
+/// Die Blende, in der ein Druck mit dem Blende-Werkzeug sitzt: Clip (Index in der Spur),
+/// Einblende (`anfang`) oder Ausblende, und ihre Biegung beim Start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct BiegeZiel {
+    clip: usize,
+    anfang: bool,
+    ausgang: f64,
+}
+
+/// Was eine Geste mit dem Blende-Werkzeug tut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BlendeModus {
+    /// im Inneren einer Blende gedrückt, noch nicht weit genug bewegt
+    Offen,
+    /// waagrecht: Blende bzw. Überblendung in der Länge ziehen
+    Laenge,
+    /// senkrecht im Inneren einer Blende: biegen
+    Biegen,
 }
 
 impl Arrangement {
@@ -392,7 +414,14 @@ impl Arrangement {
                         _ => (0.0, 0.0),
                     })
                     .collect();
-                Some(Geste::Blende { spur: si, anker: s, ursprung, material })
+                // OSY-88: Sitzt der Druck im Inneren einer Blende, kann er sie biegen
+                let biegen = clip.and_then(|(id, cr, _)| {
+                    let ci = ursprung.iter().position(|c| &c.id == id)?;
+                    let anfang = crate::clipgriffe::blende_bei(m, *cr, &ursprung[ci], self.achse.px_pro_schlag)?;
+                    Some(BiegeZiel { clip: ci, anfang, ausgang: biegung(&ursprung[ci], anfang) })
+                });
+                let modus = if biegen.is_some() { BlendeModus::Offen } else { BlendeModus::Laenge };
+                Some(Geste::Blende { spur: si, anker: s, ursprung, material, biegen, start: m, modus })
             }
             // Flex (OSY-55): hier `crate::flex::arrangement_bedienen(…)` für Audioclips aufrufen
             Werkzeug::Flex => None,
@@ -479,12 +508,44 @@ impl Arrangement {
                 }
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
-            Geste::Blende { spur, anker, ursprung, material } => {
-                if let Some(sp) = p.spuren.get_mut(spur) {
-                    sp.clips = ursprung.clone();
-                    if (s - anker).abs() * self.achse.px_pro_schlag >= 2.0 {
-                        blende_ziehen(&mut sp.clips, anker.min(s), anker.max(s), &material);
+            Geste::Blende { spur, anker, ursprung, material, biegen, start, modus } => {
+                // OSY-88: Im Inneren einer Blende entscheidet die Richtung der ersten Punkte:
+                // senkrecht biegt, waagrecht ändert wie überall die Länge
+                let d = m - start;
+                let modus = match (modus, biegen) {
+                    (BlendeModus::Offen, Some(_)) if d.length() >= BIEGE_SCHWELLE => {
+                        if d.y.abs() > d.x.abs() { BlendeModus::Biegen } else { BlendeModus::Laenge }
                     }
+                    (x, _) => x,
+                };
+                if let Some(sp) = p.spuren.get_mut(spur) {
+                    match (modus, biegen) {
+                        (BlendeModus::Laenge, _) => {
+                            sp.clips = ursprung.clone();
+                            if (s - anker).abs() * self.achse.px_pro_schlag >= 2.0 {
+                                blende_ziehen(&mut sp.clips, anker.min(s), anker.max(s), &material);
+                            }
+                        }
+                        (BlendeModus::Biegen, Some(z)) => {
+                            sp.clips = ursprung.clone();
+                            // nach oben bauchig, nach unten hohl
+                            blende_biegen(&mut sp.clips, z.clip, z.anfang, z.ausgang - (d.y / BIEGE_WEG) as f64);
+                            ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+                            if let Some(c) = sp.clips.get(z.clip)
+                                && let Some((_, cr, _)) = treffer.iter().find(|t| t.0 == c.id)
+                            {
+                                crate::clipgriffe::biegung_zeigen(&pa.with_clip_rect(cr.intersect(pa.clip_rect())), *cr, c, self.achse.px_pro_schlag, z.anfang);
+                            }
+                        }
+                        // Doppelklick in die Blende, ohne zu ziehen: gerade
+                        (BlendeModus::Offen, Some(z)) if los && ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) => {
+                            blende_biegen(&mut sp.clips, z.clip, z.anfang, 0.0);
+                        }
+                        _ => {}
+                    }
+                }
+                if !los {
+                    self.wz.geste = Some(Geste::Blende { spur, anker, ursprung, material, biegen, start, modus });
                 }
             }
         }
@@ -540,6 +601,47 @@ impl Arrangement {
 
 /// Abstand, unter dem zwei Clips als angrenzend gelten (Schläge)
 const NAH: f64 = 1e-6;
+
+// OSY-88 Blenden biegen. Version F und Stevens Antwort legen die Bedienung nicht fest (Logic:
+// Ctrl+Umschalt+Ziehen in der Blende; Strg ist bei uns das zweite Werkzeug). Gebaut ist:
+// senkrechtes Ziehen im Inneren einer Blende mit dem Blende-Werkzeug biegt, Doppelklick macht
+// sie gerade. Alles Weitere an diesen Konstanten und in `Geste::Blende`.
+
+/// Senkrechter Weg (Punkte) für eine ganze Biegung, von gerade bis ganz bauchig bzw. hohl.
+pub const BIEGE_WEG: f32 = 60.0;
+/// So weit (Punkte) muss die Maus im Inneren einer Blende laufen, bevor sich entscheidet, ob
+/// sie biegt (senkrecht) oder die Länge ändert (waagrecht).
+const BIEGE_SCHWELLE: f32 = 4.0;
+/// Stufen der Biegung beim Ziehen zwischen gerade und ganz gebogen (100 = Schritte von 1 %)
+pub const BIEGE_STUFEN: f64 = 100.0;
+/// Beide Seiten einer Überblendung bekommen beim Biegen dieselbe Biegung (bei +0,5 mit gleicher
+/// Leistung). `false`: jede Blende biegt für sich.
+pub const UEBERBLENDUNG_GEMEINSAM_BIEGEN: bool = true;
+
+/// Biegung der Einblende (`anfang`) oder Ausblende eines Clips.
+fn biegung(c: &Clip, anfang: bool) -> f64 {
+    match &c.inhalt {
+        ClipInhalt::Audio(a) if anfang => a.einblenden_biegung,
+        ClipInhalt::Audio(a) => a.ausblenden_biegung,
+        _ => 0.0,
+    }
+}
+
+/// Die Einblende (`anfang`) oder Ausblende von `clips[i]` biegen (−1 hohl … +1 bauchig, auf
+/// 1 % gerundet). Gehört sie zu einer Überblendung, bekommt die andere Seite dieselbe Biegung.
+pub fn blende_biegen(clips: &mut [Clip], i: usize, anfang: bool, wert: f64) {
+    let wert = (osynth_modell::blende_biegung_begrenzen(wert) * BIEGE_STUFEN).round() / BIEGE_STUFEN;
+    let partner = if UEBERBLENDUNG_GEMEINSAM_BIEGEN { ueber_partner(clips, i, anfang) } else { None };
+    for (k, anfang) in [(Some(i), anfang), (partner, !anfang)] {
+        if let Some(ClipInhalt::Audio(a)) = k.and_then(|k| clips.get_mut(k)).map(|c| &mut c.inhalt) {
+            if anfang {
+                a.einblenden_biegung = wert;
+            } else {
+                a.ausblenden_biegung = wert;
+            }
+        }
+    }
+}
 
 /// af-58 (Stevens Antwort vom 1.12., wie Logics Vorgabe): Eine Überblendung liegt immer mittig
 /// auf der Grenze der beiden Clips. `false` = so, wie gezogen (auch asymmetrisch, Stand bis 1.12.).
@@ -682,20 +784,25 @@ pub fn blende_entfernen(p: &mut Projekt, id: &str, links: bool) {
     for (k, c) in clips.iter_mut().enumerate() {
         let ClipInhalt::Audio(a) = &mut c.inhalt else { continue };
         let c_ende = c.position + c.laenge;
+        // OSY-88: mit der Blende geht ihre Biegung, eine neue beginnt gerade
         if k == ci {
             if links {
                 a.einblenden = 0.0;
                 a.ueber_anfang = 0.0;
+                a.einblenden_biegung = 0.0;
             } else {
                 a.ausblenden = 0.0;
                 a.ueber_ende = 0.0;
+                a.ausblenden_biegung = 0.0;
             }
         } else if links && (c_ende - pos).abs() < NAH && a.ueber_ende > 0.0 {
             a.ausblenden = 0.0;
             a.ueber_ende = 0.0;
+            a.ausblenden_biegung = 0.0;
         } else if !links && (c.position - ende).abs() < NAH && a.ueber_anfang > 0.0 {
             a.einblenden = 0.0;
             a.ueber_anfang = 0.0;
+            a.einblenden_biegung = 0.0;
         }
     }
 }
@@ -856,6 +963,7 @@ fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
     if let ClipInhalt::Audio(a) = &mut c.inhalt {
         a.ausblenden = letzte.ausblenden;
         a.ueber_ende = letzte.ueber_ende;
+        a.ausblenden_biegung = letzte.ausblenden_biegung;
     }
     Some(c)
 }
@@ -1078,6 +1186,50 @@ mod tests {
         let (x, y) = (audio(&p, &a), audio(&p, &bid));
         assert_eq!((x.ausblenden, x.ueber_ende, y.einblenden, y.ueber_anfang), (0.0, 0.0, 0.0, 0.0));
         assert_eq!(audio(&p, &a).einblenden, 1.0, "die Einblende von A bleibt");
+    }
+
+    /// OSY-88: Biegen einer Blende, in einer Überblendung auf beiden Seiten; Entfernen und
+    /// Teilen nehmen die Biegung mit.
+    #[test]
+    fn blende_biegen_und_entfernen() {
+        let mut p = Projekt::neu("T", 120.0);
+        let s = p.spur_hinzufuegen("A", SpurArt::Audio);
+        let a = s.clip_hinzufuegen("A", 0.0, 4.0, ClipInhalt::Audio(AudioClip::neu(sample()))).id.clone();
+        let bid = s.clip_hinzufuegen("B", 4.0, 4.0, ClipInhalt::Audio(AudioClip::neu(sample()))).id.clone();
+        let kurven = |p: &Projekt| {
+            let f = |id: &str| match &b::clip(p, id).unwrap().inhalt {
+                ClipInhalt::Audio(x) => (x.einblenden_biegung, x.ausblenden_biegung),
+                _ => panic!(),
+            };
+            (f(&a), f(&bid))
+        };
+        blende_ziehen(&mut p.spuren[0].clips, 0.0, 1.0, &[]);
+        // auf 1 % gerundet, auf −1 … +1 begrenzt, Unsinn = gerade
+        blende_biegen(&mut p.spuren[0].clips, 0, true, 0.7049);
+        assert_eq!(kurven(&p), ((0.7, 0.0), (0.0, 0.0)));
+        blende_biegen(&mut p.spuren[0].clips, 0, true, -3.0);
+        assert_eq!(kurven(&p).0.0, -1.0);
+        blende_biegen(&mut p.spuren[0].clips, 0, true, f64::NAN);
+        assert_eq!(kurven(&p).0.0, 0.0);
+        blende_biegen(&mut p.spuren[0].clips, 0, true, 0.25);
+        // Überblendung: beide Seiten bekommen dieselbe Biegung, egal an welcher gezogen wird
+        blende_ziehen(&mut p.spuren[0].clips, 3.0, 5.0, &[(0.0, 2.0), (2.0, 0.0)]);
+        blende_biegen(&mut p.spuren[0].clips, 1, true, 0.5);
+        assert_eq!(kurven(&p), ((0.25, 0.5), (0.5, 0.0)));
+        blende_biegen(&mut p.spuren[0].clips, 0, false, -0.3);
+        assert_eq!(kurven(&p), ((0.25, -0.3), (-0.3, 0.0)));
+        // Alt+Klick entfernt die Überblendung samt Biegung, die Einblende von A bleibt gebogen
+        blende_entfernen(&mut p, &bid, true);
+        assert_eq!(kurven(&p), ((0.25, 0.0), (0.0, 0.0)));
+        // Teilen: am Schnitt gibt es keine Blende, also auch keine Biegung
+        blende_ziehen(&mut p.spuren[0].clips, 3.0, 4.0, &[]);
+        blende_biegen(&mut p.spuren[0].clips, 0, false, 0.8);
+        let r = b::clip_teilen(&mut p, &a, 2.0).unwrap();
+        let f = |id: &str| match &b::clip(&p, id).unwrap().inhalt {
+            ClipInhalt::Audio(x) => (x.einblenden_biegung, x.ausblenden_biegung),
+            _ => panic!(),
+        };
+        assert_eq!((f(&a), f(&r)), ((0.25, 0.0), (0.0, 0.8)));
     }
 
     /// af-58: Material außerhalb der Clipgrenzen wie in der Engine.
