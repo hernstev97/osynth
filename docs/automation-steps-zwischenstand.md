@@ -85,13 +85,7 @@ Bilder der gebauten Fassung: `docs/bilder/automation-steps/zeit/` (`tempo`, `tem
 
 Bilder der gebauten Fassung: `docs/bilder/automation-steps/steps/` (`steps`, `steps-anschlag`, `steps-menue`, `steps-ziehen`, `steps-lang`, `steps-leer`, je DP-2 und HDMI-A-1).
 
-1. **Ein Regler je Zeile oder drei.** Gebaut wie im Entwurf: ein Regler für die Lautstärke; Pan, Tonhöhe und Choke-Gruppe stehen im Rechtsklick-Menü der Zeile. Alternative mit Bild: Lautstärke, Pan und Tonhöhe als drei Regler in jeder Zeile, `docs/bilder/automation-steps/steps/steps-drei-regler-DP-2.png` und `-HDMI-A-1.png`. Der Subagent rät zu den drei Reglern, weil man Kick und Snare ständig stimmt. Umstellen ist eine Konstante (`REGLER_JE_ZEILE` in `steps.rs`).
-2. **Wann der Stift ein Muster zeichnet.** Gebaut: auf Spuren mit Drum-Kit immer, auf anderen MIDI-Spuren nur, solange die Leiste „Steps“ offen ist; sonst ein MIDI-Clip wie bisher. Alternative (Logic): Der Stift zeichnet immer MIDI-Clips, Muster kommen nur aus der Leiste oder über das Rechtsklick-Menü. Auf der Drum-Spur wäre das jedes Mal ein Handgriff mehr.
-3. **Wem Lautstärke, Pan und Tonhöhe gehören.** Gebaut: dem Klang im Kit, sie gelten für alle Muster der Spur (wie ein Kanal in FL); Stumm und Solo gelten je Muster. Alternative: alles je Muster. Dann klingt die Kick in „Beat B“ anders als in „Beat A“, sobald du in einem der beiden am Regler drehst.
-4. **Stop schneidet die Drums ab.** Gebaut: Stop und Springen blenden alle Klänge des Kits in 12 ms aus (FL). Alternative (Ableton): One-Shots klingen aus; eine lange 808 läuft dann nach dem Stop noch Sekunden weiter.
-5. **Anhören über den Zeilennamen.** Gebaut: über das Vorhören, also leise und durch den Kopfhörer-Deckel, aber ohne Tonhöhe, Pan und Effekte der Spur. Alternative: als Note über die Spur, dann hörst du den Klang wie im Mix, in voller Spurlautstärke.
-6. **Zeilen auf Plugin-Spuren.** Gebaut: Ein neues Muster auf einer Spur mit Serum oder Kontakt bekommt vier Zeilen C1, D1, F#1, A#1 (Kick, Snare, Hat zu, Hat offen nach General MIDI), der Ton jeder Zeile ist im Rechtsklick-Menü ziehbar. Alternative: eine einzige Zeile auf C3 wie ein Synth-Kanal in FL.
-7. **Sample auf eine vorhandene Zeile ziehen.** Gebaut: immer eine neue Zeile. Alternative (Abletons Drum Rack): Auf einer Zeile abgelegt ersetzt das Sample deren Klang.
+Alle sieben Punkte hast du am 1.12. auf der Rundgang-Seite entschieden. Sie stehen in `docs/automation-steps-plan.md` und sind hier gestrichen.
 
 ### CC, Pitchbend, Sustain (OSY-24)
 
@@ -346,6 +340,8 @@ Beim Bauen aufgetaucht und in Selfbound angelegt, nicht in diesem Auftrag gebaut
 
 Gebaut habe ich jeweils den Vorschlag. Die Punkte mit einer echten Alternative stehen oben unter „Für Steven morgen früh“. Sag Bescheid, wo du es anders willst.
 
+**Am 1.12. hast du zwölf Fragen auf der Rundgang-Seite beantwortet:** alle sieben Punkte zum Step-Sequencer unter „Für Steven morgen früh“, hier die Nummern 1 bis 4 zum Step-Sequencer und die Nummer 6 zu Tempo, Taktart und Varispeed. Sie stehen jetzt als Entscheidungen in `docs/automation-steps-plan.md` und sind hier gestrichen. Die übrigen behalten ihre Nummern. Was sich dadurch am Programm geändert hat, steht in `docs/antworten-2026-12-01.md`.
+
 **Automation**
 
 1. **Busse und Master im Arrangement:** Sie haben keine Unterspur, weil sie im Arrangement keine Zeile haben. Logic zeigt sie auf Wunsch als Spuren („Spur für Kanalzug erzeugen“). Vorschlag: so wie Logic, als eigenes Issue.
@@ -372,14 +368,9 @@ Gebaut habe ich jeweils den Vorschlag. Die Punkte mit einer echten Alternative s
 3. **Rampe** über das Rechtsklick-Menü. Logic nutzt einen zweiten Griff und kann die Kurve biegen. Vorschlag: so lassen, gebogene Tempokurven als eigenes Issue.
 4. **Tempopunkte ziehen:** ganze BPM, mit Umschalt Zehntel, Bereich 20 bis 400. Passt das?
 5. **Metronom und Vorhören** laufen als Bandmaschine höher und schneller mit. Stört das?
-6. **Export-Dialog:** eine Zeile „Varispeed +6 % wird mitgerechnet“? Vorschlag: ja.
 
 **Step-Sequencer**
 
-1. **Rechte Maustaste auf einem Step löscht** (FL). Ein Kontextmenü gibt es deshalb nur auf dem Zeilennamen. Passt das?
-2. **Kleben** macht aus Muster-Clips einen MIDI-Clip mit den Noten an derselben Stelle (wie Logic mit Pattern-Regionen). Das Muster bleibt in der Leiste.
-3. **Muster löschen in der Leiste** nimmt seine Clips mit, ohne Rückfrage; Strg+Z holt beides zurück. Alternative: Löschen nur erlauben, wenn kein Clip das Muster benutzt.
-4. **Name einer Kopie:** „Eigenständig machen“ nennt die Kopie von „Beat A“ „Beat A 2“.
 5. **Länge der Noten:** Jeder Step ist eine Note von einem Step Länge. Vorschlag für später: eine Länge je Zeile im Rechtsklick-Menü, wichtig für Plugin-Spuren. Eigenes Issue?
 
 **CC, Pitchbend, Sustain**

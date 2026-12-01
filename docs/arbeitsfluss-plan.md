@@ -23,6 +23,45 @@ Steven baut einen Track von der Idee bis zum Export, ohne an einer fehlenden Gru
 33. **Flex (OSY-55):** jetzt **Flex Time** (Flex-Marker an Transienten, Ziehen streckt die Nachbarbereiche, mit unseren Modi Rhythmisch/Tonal). Flex Pitch später als eigenes Issue.
 34. **C mit gewählten Clips (OSY-52)** setzt den Cycle genau auf die Clips; **Spuren löschen (OSY-53)** mit Entf oder Strg+Rücktaste.
 
+## Von Steven entschieden (1.12., Rundgang-Seite)
+
+Antworten auf die offenen Fragen aus `docs/arbeitsfluss-zwischenstand.md`. Die Kennung steht in `docs/rundgang/fragen.json`, die Zahl darin ist die Nummer der Frage im Zwischenstand. Umgebaut im Auftrag 0282.
+
+**Geändert, Steven hat die Alternative gewählt:**
+
+- **af-02 Quantisieren (OSY-14):** Jede Änderung im Quantisieren-Feld wirkt sofort auf die Noten, wie in Logic. „Anwenden“ entfällt.
+- **af-08 Zweites Z (OSY-3):** In der Pianoroll holt ein zweites Z den vorigen Ausschnitt zurück, wie in Logic.
+- **af-09 Bildlaufleisten (OSY-3):** Sie liegen über der Fläche und blenden sich aus, wenn nicht gescrollt wird, wie in macOS.
+- **af-11 Spurname beim Ablegen eines Plugins (OSY-2):** Die neue Spur heißt nach dem Gerät („Serum 2“), wie in Ableton. Der Plus-Knopf legt weiter „MIDI 2“ bzw. „Audio 3“ an.
+- **af-30 Beenden im Menü (OSY-16):** „OSYNTH beenden  Strg+Q“ steht ganz unten im Projektmenü.
+- **af-32 Abgezogenes Keyboard (OSY-16):** Eine MIDI-Spur, deren Keyboard fehlt, hört automatisch auf alle MIDI-Eingänge.
+- **af-41 Bus löschen (OSY-12):** Rückfrage, solange noch Spuren auf den Bus geleitet sind. Sonst löscht OSYNTH weiter sofort, Strg+Z holt alles zurück.
+- **af-51 Marquee-Kopie einfügen (OSY-54):** Der Zielbereich wird erst geleert, dann wird eingefügt.
+- **af-52 Entf mit Marquee (OSY-54):** Entf löscht den Inhalt und hebt den Bereich mit auf.
+- **af-53 Kleben mit stummen Clips (OSY-54):** Stumme Clips klingen im geklebten Clip wieder mit.
+- **af-57 Blendenkurven:** Biegbare Kurven wie in Logic, als eigenes Issue (OSY-88).
+- **af-58 Überblendung (OSY-54):** Sie liegt immer mittig auf der Clipgrenze, wie Logics Vorgabe.
+- **af-60 Werkzeuge merken (OSY-54):** Linksklick- und Strg+Klick-Werkzeug stehen in den Programmeinstellungen und überdauern den Neustart.
+
+**Bestätigt, bleibt wie gebaut:**
+
+- **af-01 Bibliothek:** Sie startet mit den vorgefertigten, leeren Ordnern. Eine vorhandene Sammlung wird nicht übernommen.
+- **af-03 Quantisieren-Knopf:** Knopf und Pfeil bleiben getrennt: links quantisieren, rechts einstellen.
+- **af-04 Swing:** Logic-Zählung von 50 bis 75 % (50 = gerade), bei Triolen kein Swing.
+- **af-05 Knopf „Anschlag“:** Ein Klick blendet die Anschlag-Spur ein und aus, Ziehen ändert den Anschlag der gewählten Noten.
+- **af-06 Linie in der Anschlag-Spur:** Sie ändert alle Noten unter der Linie, auch wenn andere gewählt sind (Ableton).
+- **af-10 „Mitlaufen“:** Textknopf hinter dem Raster, standardmäßig an, ohne Kürzel.
+- **af-12 Duplizierte Spur:** Sie heißt „Bass (Kopie)“, R wird nicht mitkopiert.
+- **af-14 Z:** zoomt waagrecht und senkrecht, die Auswahl füllt das Bild (Logic).
+- **af-18 Blendengriffe:** an den oberen Ecken des Clipkörpers, unter der Namenszeile.
+- **af-19 Lautstärke-Griff:** oben in der Mitte des Clips, der Wert steht beim Ziehen daneben.
+- **af-20 Loop-Griff:** rechte Clipkante, obere Hälfte zieht den Loop auf, untere ändert die Länge (Logic).
+- **af-37 Neue Sidechain-Quelle:** greift zuerst vor dem Fader ab.
+- **af-40 Stumm und Solo der Quellspur:** wirken auf die Sidechain nur beim Abgriff „nach dem Fader“ (Ableton).
+- **af-46 Mehrmals Entf:** löscht Spur für Spur, nach dem Löschen ist die Nachbarspur gewählt.
+- **af-48 Strg+Klick-Werkzeug:** Vorgabe ist Marquee (Logic).
+- **af-62 Flex-Farben:** gestaucht grün, gestreckt orange, Transienten grau, Marker hell.
+
 ## Noch offen bei Steven
 
 Diese Punkte entscheidet Steven. Die Hauptkopie dieses Dokuments unter **`/home/stevenh/projects/daw/docs/arbeitsfluss-plan.md`** (absoluter Pfad, nicht die Kopie in deinem Worktree) wird nachgetragen, sobald er geantwortet hat. Lies sie, wenn du an den Punkt kommst.

@@ -14,8 +14,30 @@ OSYNTH bekommt seine ersten eigenen, nativen Geräte. Stevens Maßstab ist die F
 ## Von Steven entschieden (30.11.)
 
 - **Optik des Kompressors:** „eher wie in Logic. Es darf hier gerne aussehen wie ein echtes Rack-Gerät. Wie ein analoger Kompressor.“ Bewusste Ausnahme vom flachen Stil aus Version F, **nur für dieses Gerät**: Regler, Zeigerinstrument und Frontplatte dürfen plastisch wirken. Eigene Zeichnung, keine Grafiken von Apple. Aufteilung, Regler und Anzeigen wie im Logic-Kompressor.
-- **Wo eigene Geräte aufgehen:** großes, frei skalierbares Fenster wie bei FabFilter, geöffnet per Doppelklick im Insert oder in der Geräte-Kette. Unten in der Geräte-Kette eine Kurzfassung (EQ-Kurve, Pegelminderung). Im Mixer die EQ-Vorschau im Kanalzug wie bei Logic.
+- **Wo eigene Geräte aufgehen:** großes, frei skalierbares Fenster wie bei FabFilter, geöffnet per Doppelklick im Insert oder in der Geräte-Kette (**Insert seit 1.12.: einfacher Klick**, siehe ge-06 unten). Unten in der Geräte-Kette eine Kurzfassung (EQ-Kurve, Pegelminderung). Im Mixer die EQ-Vorschau im Kanalzug wie bei Logic.
 - **Steven schläft bis morgen früh.** Bei jeder offenen Bedienfrage den **empfohlenen Weg** bauen (Logic bzw. FabFilter), als klar getrennte, leicht änderbare Stelle, und nicht auf eine Antwort warten. Die **Alternative** in den Bericht unter „Fragen an Steven“ schreiben, zwei, drei Sätze, wenn möglich mit Bild. Keine Rückfragen stellen.
+
+## Von Steven entschieden (1.12., Rundgang-Seite)
+
+Antworten auf die Punkte unter „Für Steven morgen früh“ in `docs/geraete-zwischenstand.md`. Die Kennung steht in `docs/rundgang/fragen.json`, die Zahl darin ist die Nummer im Zwischenstand. Umgebaut im Auftrag 0282.
+
+**Geändert, Steven hat die Alternative gewählt:**
+
+- **ge-06 Klick auf den Insert:** Ein einfacher Klick öffnet das Fenster von Kanal-EQ und Kompressor, wie bei fremden Plugins. **Das ersetzt die Vorgabe vom 30.11.** („geöffnet per Doppelklick im Insert“, siehe oben).
+- **ge-16 Automatische Schwelle (OSY-29):** Sie liegt einige dB unter dem Durchschnittspegel im Band, damit das Band schon bei gleichmäßigem Material arbeitet. Der Abstand ist nach Gehör zu stimmen; Steven hört den Startwert an.
+- **ge-17 Umbau eines Bands (OSY-29):** Altes und neues Filter werden über 10 ms überblendet, ohne Lücke.
+
+**Bestätigt, bleibt wie gebaut:**
+
+- **ge-03 Mixer auf dem kleinen Monitor:** Auf HDMI-A-1 zeigt der Kanalzug zwei Inserts, der Rest liegt hinter „+N weitere“; auf DP-2 bleiben vier.
+- **ge-07 Band-Bedienfeld:** schwebend unten im Display, nur wenn ein Band gewählt ist.
+- **ge-08 Klick auf das leere Feld „EQ“:** Der Kanal-EQ landet am Ende der Geräte-Kette.
+- **ge-09 Doppelklick auf einen EQ-Punkt:** öffnet die Zahleneingabe, Tab springt zum nächsten Wert.
+- **ge-11 Art eines neuen Bands:** unter 50 Hz Tiefen-Shelf, über 12 kHz Höhen-Shelf, ganz außen Hoch- und Tiefpass.
+- **ge-12 Kürzel im Geräte-Fenster:** Nur Leertaste, Rückgängig, Wiederholen und Sichern gehen ans Hauptfenster weiter.
+- **ge-13 Analyzer-Schalter „Sidechain“ ohne Quelle:** bleibt bedienbar, ein Tipp erklärt, dass oben eine Quelle fehlt.
+- **ge-20 Haltezeit von „Klar Digital“:** bleibt bei 15 ms.
+- **ge-27 Aufdruck „OSYNTH Kompressor“:** bleibt oben links auf der Platte.
 
 ## Rechtliche Grenze
 

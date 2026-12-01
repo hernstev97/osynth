@@ -32,6 +32,26 @@ Die Entwürfe zu den Fragen liegen unter `design/automation-steps/` (`frage-step
 37. **F3 Drummer: Drummer und Steps in einer Ansicht.** Ein Drummer-Clip ist ein Muster-Clip mit eingeschaltetem Drummer (im Clipnamen mit ◆ markiert). Im Editor stehen links das Feld (laut/leise × einfach/komplex), daneben die Regler je Instrument (Kick, Snare/Clap, Hats, Percussion, je mit Schalter) und die Drehregler Fills, Swing, Ghosts, rechts die Steps, die der Drummer gerade schreibt. Jede Bewegung schreibt die Steps neu; „Neu würfeln“ wechselt die Saat; „Von Hand weiter“ schaltet den Drummer für diesen Clip ab, danach ist es ein normales Muster. Die Leiste „Drummer“ links zeigt die Stile; ein Stil auf eine Spur gezogen legt einen Drummer-Clip an. Entwurf: `design/automation-steps/frage-drummer.png`, obere Hälfte.
 38. **F4 Klang einer Zeile: Drum-Kit und Noten.** OSYNTH bekommt ein eingebautes Drum-Kit: eine Zeile = ein Sample aus der Bibliothek (hineinziehen legt eine Zeile an) mit Lautstärke, Pan, Tonhöhe. Auf Spuren mit Plugin-Instrument (Serum 2, Kontakt) sind die Zeilen Noten für dieses Instrument. OSYNTH bringt drei selbst erzeugte Elektro-Kits mit (im Charakter 808, 909 und ein modernes), erzeugt vom Crate `osynth-drummer`.
 
+**Steven hat am 1.12. auf der Rundgang-Seite weitere Fragen beantwortet** (Kennungen aus `docs/rundgang/fragen.json`; „st-m“ = „Für Steven morgen früh“, „st-o“ und „zt-o“ = „Offene Fragen“ im Zwischenstand). Umgebaut im Auftrag 0282.
+
+Geändert, Steven hat die Alternative gewählt:
+
+- **st-m-02 Stift (OSY-26):** Der Stift zeichnet immer MIDI-Clips, wie in Logic. Muster kommen nur aus der Leiste „Steps“ oder über das Rechtsklick-Menü. Das ändert in Entscheidung 35 den Satz „Der Stift zeichnet auf einer Spur ein leeres Muster“.
+- **st-m-04 Stop (OSY-26):** One-Shots des Drum-Kits klingen nach Stop und Springen aus, wie in Ableton. Sie werden nicht mehr abgeschnitten.
+- **st-m-05 Zeilenname anklicken (OSY-26):** Der Klang spielt als Note über die Spur, so wie im Mix, in voller Spurlautstärke.
+- **st-m-07 Sample auf eine vorhandene Zeile (OSY-26):** Es ersetzt den Klang der Zeile, wie in Abletons Drum Rack. Im leeren Bereich entsteht weiter eine neue Zeile.
+- **st-o-03 Muster löschen (OSY-26):** nur erlaubt, wenn kein Clip das Muster benutzt.
+- **st-o-04 Name eigenständiger Muster (OSY-26):** „Beat A (Kopie)“ wie bei duplizierten Spuren.
+- **zt-o-06 Export-Dialog (OSY-22):** Bei eingeschaltetem Varispeed steht dort eine Zeile „Varispeed +6 % wird mitgerechnet“.
+
+Bestätigt, bleibt wie gebaut:
+
+- **st-m-01 Regler je Zeile:** ein Regler für die Lautstärke; Pan, Tonhöhe und Choke-Gruppe im Rechtsklick-Menü der Zeile.
+- **st-m-03 Lautstärke, Pan und Tonhöhe einer Zeile:** gehören dem Klang im Kit und gelten für alle Muster der Spur; Stumm und Solo gelten je Muster.
+- **st-m-06 Zeilen auf Plugin-Spuren:** Ein neues Muster bekommt vier Zeilen C1, D1, F#1, A#1, der Ton jeder Zeile ist änderbar.
+- **st-o-01 Rechte Maustaste auf einem Step:** löscht den Step (FL). Ein Menü gibt es nur auf dem Zeilennamen.
+- **st-o-02 Kleben:** macht aus Muster-Clips einen MIDI-Clip mit den Noten an derselben Stelle. Das Muster bleibt in der Leiste.
+
 **Steven schläft seit 30.11. spät (Anweisung für die Nacht):** Bei jeder weiteren offenen Bedienfrage den **empfohlenen Weg** bauen, als klar getrennte, leicht änderbare Stelle, und nicht auf eine Antwort warten. Die **Alternative** zeigt der Hauptagent Steven morgens: Schreib sie deshalb in deinen Bericht unter „Fragen an Steven“ mit zwei, drei Sätzen, und leg wenn möglich ein Bild dazu (Szene im Beispiel `ansicht` oder ein kleiner HTML-Entwurf wie unter `design/automation-steps/`).
 
 Kleinere Bediendetails, die diese Fragen nicht abdecken: **Logic- bzw. FL-Lösung als klar getrennte, leicht änderbare Stelle bauen** und die Frage mit Vorschlag in den Bericht unter „Fragen an Steven“ schreiben. Neue Fenster, Leisten oder Bereiche nie selbst erfinden.

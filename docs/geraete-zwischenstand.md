@@ -148,44 +148,40 @@ Die Spektren und Zeigerausschläge in den Bildern stammen aus erzeugtem Material
 
 Gebaut ist überall der empfohlene Weg. Jede Stelle ist eine Konstante oder eine kleine Funktion.
 
+**Am 1.12. hast du zwölf dieser Punkte auf der Rundgang-Seite beantwortet** (Nr. 3, 6–9, 11–13, 16, 17, 20, 27). Sie stehen jetzt als Entscheidungen in `docs/geraete-plan.md` („Von Steven entschieden (1.12., Rundgang-Seite)“) und sind hier gestrichen. Die übrigen behalten ihre Nummern. Was sich dadurch am Programm geändert hat, steht in `docs/antworten-2026-12-01.md`.
+
 ### Zuerst ansehen
 
 1. **Namen der Schaltungstypen.** Vorgabe war: keine Namen von Apple. Gebaut: „Klar Digital“, „VCA Studio“, „FET Studio“, „VCA Klassik“, „VCA Bus“, „FET Vintage“, „Opto Röhre“. Alternative: die sieben Bezeichnungen des Vorbilds; sechs davon sind allgemeine Fachwörter, nur „Platinum Digital“ ist ein Eigenname. „Opto Röhre“ hat keine Röhrenstufe im Signal, „Opto“ allein wäre genauer. Stelle: `KompTyp::NAMEN_ZEILEN` in `crates/osynth-modell/src/geraete.rs`.
 2. **Farbwelt des Kompressors.** Gebaut: Graphit mit gebürstetem Schimmer, cremefarbenes Anzeigefeld, Bernstein für alles Leuchtende (`ausgang-960x628@1.7.png`). Alternative: blaugraue Platte, silbergraues Feld, eisblaues Licht, näher am Vorbild (`alternative-960x628@1.7.png`). Stelle: `rack::palette`.
-3. **Mixer auf dem kleinen Monitor.** Auf HDMI-A-1 ist der Kanalzug 384 Punkte hoch. Mit EQ-Feld und Automationsmodus blieben dem Fader bei vier Inserts unter 50 Punkte. Gebaut: Dort zeigt der Kanalzug zwei Inserts, der Rest liegt hinter „+N weitere“ (`mixer-HDMI-A-1.png`); auf DP-2 bleiben vier. Alternative: mehr Inserts und ein kürzerer Fader, oder das EQ-Feld nur auf Kanälen mit EQ. Stelle: `insert_plaetze` und `EQ_FELD_IMMER` in `crates/osynth/src/eigen/mod.rs`.
+
+<!-- Nr. 3 am 1.12. entschieden, siehe Plan -->
+
 4. **Rauschen der Vintage-Typen.** Am Vorbild rauschen „VCA Bus“ und „FET Vintage“ deutlich. Gebaut: kein Rauschen. Alternative: ein schaltbares, sehr leises Rauschen je Typ. Näher am Vorbild, hebt aber den Rauschteppich jeder Mischung.
 5. **Peak oder RMS ab Werk.** Am Vorbild steht der digitale Typ laut einer Messung Dritter ab Werk auf RMS. Gebaut: Peak. Mit RMS setzt ein frisch eingefügter Kompressor etwa 3 dB später ein. Umstellen ist eine Zeile im Modell, danach müssen neun Tests und der Messbericht auf RMS nachgezogen werden.
-6. **Einfacher Klick auf den Insert.** Gebaut nach deiner Vorgabe: Erst der Doppelklick öffnet das Fenster eines eigenen Geräts. Fremde Plugins öffnen weiter beim ersten Klick. Alternative: beide gleich (`INSERT_EINFACHKLICK_OEFFNET`).
 
 ### Kanal-EQ, Bedienung
 
-7. **Band-Bedienfeld.** Gebaut: schwebend unten im Display, nur wenn ein Band gewählt ist (`fenster-band-DP-2.png`). Alternative: feste Leiste unter dem Display; verdeckt nichts, kostet aber dauerhaft 54 bis 96 Punkte Höhe.
-8. **Wo der EQ beim Klick auf das leere Feld landet.** Gebaut: am Ende der Kette. Alternative: an erster Stelle hinter dem Instrument.
-9. **Doppelklick auf einen Punkt.** Gebaut: Wert eintippen, Tab geht weiter. Alternative: Doppelklick setzt den Gain auf 0 dB.
 10. **Mausrad bei Hoch- und Tiefpass.** Gebaut: schaltet die Flanke in Stufen, Q liegt auf dem senkrechten Ziehen. Alternative: Mausrad ist überall Q.
-11. **Art eines neuen Bands.** Gebaut: unter 50 Hz Tiefen-Shelf, über 12 kHz Höhen-Shelf, ganz außen die Pässe. Alternative: Shelf erst unter 30 Hz und über 16 kHz.
-12. **Kürzel im Geräte-Fenster.** Gebaut: Es reicht Leertaste, Strg+Z, Strg+Umschalt+Z und Strg+S an das Hauptfenster weiter. Alternative: alle außer Entf und Esc; dann schaltet ein versehentliches R im EQ-Fenster die Aufnahme ein.
-13. **Sidechain-Schalter des Analyzers ohne Quelle.** Gebaut: bedienbar, der Tipp erklärt, dass oben eine Quelle fehlt. Alternative: ausgegraut.
 
 ### Kanal-EQ, Klang
 
 14. **Gain-Skalierung und Dynamik.** Gebaut: Die Skalierung wirkt auch auf die Dynamik, bei 0 % ist der EQ flach. Alternative: nur auf den eingestellten Gain.
 15. **Wie schnell die Dynamik voll greift.** Gebaut: volle Dynamik 12 dB über der Schwelle, weiches Knie (`docs/messungen/geraete/eq/dynamik_kennlinie.png`). Alternative: härter, schon nach 6 dB, oder ein eigener Regler.
-16. **Automatische Schwelle.** Gebaut: der Durchschnittspegel im Band. Alternative: einige dB darunter, dann arbeitet das Band schon bei gleichmäßigem Material. FabFilter veröffentlicht sein Verfahren nicht; das ist nach Gehör zu stimmen.
-17. **Umbau eines Bands** (Art oder Flanke wechseln). Gebaut: 10 ms aus- und einblenden. Alternative: altes und neues Filter überblenden, ohne Lücke, mit doppelter Rechenzeit für diese 10 ms.
 
 ### Kompressor
 
 18. **Reduktionsgrenzen.** Gebaut: jeder Typ mindert höchstens so viel wie am Vorbild gemessen („FET Vintage“ 19 dB, „FET Studio“ 26 dB). Alternative: alle bis 48 dB frei.
 19. **Decke der Verzerrung.** Gebaut: sauber, aber nicht fest; bei stark übersteuertem Material liegen einzelne Samples 2 bis 3 dB über 0 dBFS, für eine feste Decke schaltest du den Limiter dahinter ein. Alternative: feste Decke bei 0 dBFS; dann kommt das Aliasing eines einfachen Clippers zurück (−20 bis −50 dB statt −94 dB und besser).
-20. **Haltezeit von „Klar Digital“ (15 ms).** Gebaut: mit Haltezeit, dadurch klirrt der Typ auch bei Bässen mit schnellstem Release nicht; das kürzeste Release wirkt wie 20 ms statt 5 ms. Alternative: ohne, dann stimmt das Release genau, und schnelle Zeiten verzerren Bässe hörbar.
+
+<!-- Nr. 20 am 1.12. entschieden, siehe Plan -->
+
 21. **Zusatzpegel der Verzerrung.** Gebaut wie am Vorbild: „Weich“ +3 dB, „Hart“ +1,5 dB. Alternative: Pegel ausgleichen, damit das Einschalten nicht lauter macht.
 22. **Wert eines Reglers.** Gebaut: beim Überfahren und Ziehen an der Stelle des Aufdrucks (`wert-960x628@1.7.png`). Alternative: festes Wertfeld unter jedem Regler; zeigt alles auf einen Blick, nimmt dem Gerät aber den analogen Eindruck.
 23. **Farbe der Pegel-Meter.** Gebaut: Bernstein, über 0 dBFS rot. Alternative: grün, gelb, rot wie im Mixer.
 24. **Kurven-Ansicht.** Gebaut: links die Kennlinie, rechts der Verlauf (`kurve-960x628@1.7.png`). Alternative: der Verlauf über die ganze Breite hinter der Kennlinie.
 25. **Filterart der Sidechain.** Gebaut: fünf kleine Tasten mit gezeichnetem Verlauf. Alternative: Auswahlfeld mit ausgeschriebenem Namen.
 26. **Kurzfassung in der Kette.** Gebaut: waagerechter Balken mit Zahl (`kurz-310x330@1.7.png`). Alternative: kleiner Bogen mit Zeiger.
-27. **Aufdruck „OSYNTH Kompressor“** oben links auf der Platte. Der Fensterkopf nennt das Gerät schon. Soll er bleiben?
 
 ## Was offen ist
 

@@ -260,7 +260,6 @@ Im Arrangement: Werkzeug „Flex“ wählen (Linksklick-Menü oder T, dann F) un
 9. Strg+B exportieren und anhören: Es klingt wie die Wiedergabe.
 10. „Flex“ wieder ausschalten: Der Loop klingt wie vorher, die Marker bleiben gespeichert und kommen mit „Flex“ zurück.
 
-
 ## Belege
 
 - **Pianoroll:** `cargo test -p osynth` auf main nach dem Zusammenführen grün: 74 Unit-Tests und alle Bedientests, davon 8 neue Bedientests für die Pianoroll. Bilder: `docs/bilder/arbeitsfluss/pianoroll/` (DP-2 und HDMI-A-1). Bericht: `docs/arbeitsfluss-bericht-pianoroll.md`.
@@ -302,27 +301,18 @@ Im Arrangement: Werkzeug „Flex“ wählen (Linksklick-Menü oder T, dann F) un
 
 Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 
-**Bibliothek**
-1. Gibt es schon eine Sample-Sammlung, die die Bibliothek zeigen soll? Ich habe nicht danach gesucht und nichts einsortiert.
+**Am 1.12. hast du 29 dieser Fragen auf der Rundgang-Seite beantwortet** (Nr. 1–6, 8–12, 14, 18–20, 30, 32, 37, 40, 41, 46, 48, 51–53, 57, 58, 60, 62). Sie stehen jetzt als Entscheidungen in `docs/arbeitsfluss-plan.md` („Von Steven entschieden (1.12., Rundgang-Seite)“) und sind hier gestrichen. Die übrigen behalten ihre Nummern. Was sich dadurch am Programm geändert hat, steht in `docs/antworten-2026-12-01.md`.
 
 **Pianoroll**
 
-2. **Quantisieren-Feld:** Die Werte wirken erst mit „Anwenden“, mit Q oder mit dem Knopf. Logic wendet eine Änderung im Inspektor sofort an. Vorschlag: so lassen, dann probierst du Werte in Ruhe aus.
-3. **Knopf und Pfeil getrennt:** Links quantisiert der Knopf, der Pfeil öffnet das Feld. Vorschlag: so lassen, sonst kostet jedes Quantisieren einen Klick mehr.
-4. **Swing** zählt wie in Logic von 50 bis 75 % (50 = gerade), bei Triolen gibt es keinen Swing. Die Alternative wäre Abletons 0–100 %.
-5. **Knopf „Anschlag“:** Ein Klick blendet die Spur ein und aus. Senkrechtes Ziehen am Knopf ändert weiter den Anschlag der Auswahl, der Wert steht klein daneben. Vorschlag: so lassen.
-6. **Linie in der Anschlag-Spur:** Sie wirkt auf alle Noten unter der Linie, auch wenn andere gewählt sind (Ableton). FL ändert nur die Auswahl. Vorschlag: Ableton.
 7. **Linie mit dem Zeiger:** Linien gibt es heute nur mit dem Stift. Vorschlag: zusätzlich Strg+Ziehen mit dem Zeiger, wie in Ableton.
-8. **Zweites Z:** Heute zoomt Z nur hinein. Vorschlag: Ein zweites Z holt den vorigen Ausschnitt zurück, wie in Logic.
-9. **Bildlaufleisten** stehen fest neben der Fläche, statt sie zu überlagern, und sind immer sichtbar (macOS blendet sie aus). Vorschlag: so lassen, unter Linux ist das üblich, und sie sind immer greifbar.
 
 **Spuren und Zoom**
 
-10. **Knopf „Mitlaufen“:** Er ist heute ein Textknopf hinter dem Raster und standardmäßig an. Logic hat ein kleines Symbol (Catch). Vorschlag: so lassen, ohne Kürzel.
-11. **Name einer Spur, die beim Ablegen eines Plugins entsteht:** „MIDI 2“ bzw. „Audio 3“ wie beim „+“. Ableton nennt sie nach dem Gerät („Serum 2“). Vorschlag: so lassen, das Instrument steht ohnehin im Spurkopf.
-12. **Duplizierte Spur:** Sie heißt „Bass (Kopie)“, Logic übernimmt den Namen unverändert. R wird nicht übernommen, damit nichts doppelt aufgenommen wird.
 13. **Ablegen im Mixer:** Der Master sitzt direkt an den Kanälen. Darum gilt die Fläche rechts vom Master als leerer Bereich, sie wird beim Ziehen abgedeckt. Die neue Spur kommt hinter die letzte Spur, vor die Busse (Logic).
-14. **Z** zoomt waagrecht und senkrecht (Logic). Alternative: nur waagrecht.
+
+<!-- Nr. 14 am 1.12. entschieden, siehe Plan -->
+
 15. **Zwischenablage:** Kopieren legt einen kurzen Text („OSYNTH: 2 Clips“) in die System-Zwischenablage und ersetzt, was dort vorher lag. Ohne Text dort liefert Wayland/egui kein Strg+V. Logic nutzt ein eigenes Format, das ginge nur mit einer zusätzlichen Bibliothek. Ist das so in Ordnung?
 16. **Mitlaufen und Raster** werden noch nicht gespeichert: Nach einem Neustart gelten „Mitlaufen an“ und 1/16 mit Einrasten. Logic speichert das Raster im Projekt. Vorschlag: Rasterwert und Einrasten im Projekt speichern.
 
@@ -332,9 +322,6 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 
 **Clips** (alle Griffe in `clipgriffe.rs`, leicht änderbar)
 
-18. **Blendengriffe** sitzen an den oberen Ecken des Clipkörpers, unter der Namenszeile. Logic 11 setzt sie auf die Namenszeile, dort würden sie den Namen verdecken. Vorschlag: so lassen.
-19. **Lautstärke-Griff** oben in der Mitte (wie Cubase und Studio One; Logic hat dafür nur den Inspector). Strg+Ziehen wäre mit „Strg = Raster aus“ kollidiert. Vorschlag: so lassen.
-20. **Loop-Griff:** Die obere Hälfte der rechten Kante zieht den Loop auf, die untere ändert die Länge, wie in Logic. Die Länge eines Durchgangs ändert man unten an der ersten Loop-Grenze.
 21. **Linker Rand bei einem Loop:** Der Inhalt bleibt im Song stehen, das Fenster gleitet darüber. Logic würde den Durchgang mitkürzen. Vorschlag: so lassen, weil es zum Teilen passt.
 22. **An Loop-Grenzen gibt es keine 2-ms-Blende**, damit nahtlose Loops nahtlos bleiben. Ein hart geschnittener Durchgang kann dadurch knacken (wie in Logic).
 23. **Mauszeiger am Loop-Griff:** egui hat keinen eigenen Loop-Zeiger. Gezeigt werden der „Alias“-Zeiger und ein kleiner Kreispfeil. Reicht das?
@@ -350,9 +337,10 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 
 **Einstellungen**
 
-30. **„OSYNTH beenden“ als Menüeintrag:** Strg+Q und Fenster schließen gehen, ein Eintrag im Menü fehlt. Vorschlag: „OSYNTH beenden Strg+Q“ ganz unten im Projektmenü.
 31. **Eingänge:** OSYNTH zeigt die Eingänge aller Geräte, zuerst das Komplete (1–6), dann das Onboard-Audio (7–8). Logic zeigt nur das gewählte Gerät. Vorschlag: so lassen, dann nimmst du ohne Umstellen auch vom Onboard-Mikro auf.
-32. **Abgezogenes Keyboard:** Die MIDI-Spur hört dann nichts, das Feld zeigt „(fehlt)“. Alternative: automatisch auf „Alle“ zurückfallen.
+
+<!-- Nr. 32 am 1.12. entschieden, siehe Plan -->
+
 33. **Kürzel:** Eine Aktion bekommt beim Umbelegen genau eine Taste, Alt-Kombinationen gehen nicht. Logic erlaubt mehrere Tasten je Aktion. Vorschlag: reicht für jetzt.
 34. **Puffer „Vorgabe von PipeWire“** wirkt erst beim nächsten Start. Alternative: sofort neu verbinden, dann starten die Plugins neu (rund 0,2 s Stille).
 35. **Projektwechsel (behoben):** Vor dem automatischen Sichern beim Projektwechsel holt OSYNTH jetzt wie beim Beenden erst die Plugin-Zustände (höchstens 2 s). Ein Preset-Wechsel ohne Strg+S geht nicht mehr verloren. Keine Frage offen.
@@ -360,11 +348,14 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 **Routing**
 
 36. **Plugins ohne Sidechain-Eingang** zeigen das Feld nicht. Die Alternative wäre ein ausgegrautes Feld „Kein Sidechain-Eingang“, umschaltbar über eine Konstante. Vorschlag: ausblenden.
-37. **Eine neue Quelle greift vor dem Fader ab**, damit eine stumme Geisterspur (z. B. eine Kick nur als Auslöser) funktioniert. Vorschlag: so lassen.
+
+<!-- Nr. 37 am 1.12. entschieden, siehe Plan -->
+
 38. **Lage des Felds:** Es steht als eigene Zeile unter der Kopfleiste des Geräts, weil die Kopfleiste schon voll ist. Passt das?
 39. **Das Menü bleibt nach jedem Klick offen**, damit man mehrere Quellen wählen kann. Logic schließt es. Vorschlag: offen lassen.
-40. **Stumm und Solo** wirken nur auf den Abgriff „nach dem Fader“ (wie Ableton).
-41. **Bus löschen** geht ohne Rückfrage, mit Strg+Z zurückholbar. Entf löscht einen ausgewählten Bus im Mixer ebenfalls. Passt das?
+
+<!-- Nr. 40–41 am 1.12. entschieden, siehe Plan -->
+
 42. **Mixer rechts:** Die Felder Lautheit und Ausgangsschutz sind etwas schmaler (220 statt 250 Punkte), damit auf HDMI-A-1 alle Kanäle ohne Scrollen passen. Oder lieber scrollen?
 43. **VST3-Plugins** bekommen ihren Sidechain-Eingang jetzt immer aktiviert (ohne Quelle mit Stille). Bei Pro-C 3 ändert das nichts, andere VST3 sind nicht einzeln geprüft. Fällt dir ein Plugin auf, das sich anders verhält, sag Bescheid.
 
@@ -372,29 +363,32 @@ Gebaut habe ich jeweils den Vorschlag. Sag Bescheid, wo du es anders willst.
 
 44. **C auf demselben Bereich:** Liegt der Cycle schon genau auf den gewählten Clips, schaltet C ihn aus (so bleibt C ein Schalter). Abschaltbar über eine Konstante in `cycle.rs`.
 45. **Klick in den Spurkopf** hebt jetzt die Clip-Auswahl auf, damit Entf danach eindeutig die Spur löscht. Vorschlag: so lassen.
-46. **Mehrmals Entf:** Ein weiteres Entf löscht danach die nächste gewählte Spur, wie mehrmaliges Cmd+Rücktaste in Logic. Vorschlag: so lassen.
+
+<!-- Nr. 46 am 1.12. entschieden, siehe Plan -->
+
 47. **Rückgängig und Plugins:** Strg+Z nimmt nie einen Plugin-Zustand zurück (vorher sah es so aus, das Plugin blieb aber unverändert). Logic kann einzelne Plugin-Parameter rückgängig machen. Vorschlag: so lassen; Plugin-Rückgängig wäre ein eigenes Issue.
 
 **Werkzeuge** (gebaut ist jeweils der Logic-Vorschlag, alles in `arrangement/werkzeuge.rs` und `marquee.rs`)
 
-48. **Strg+Klick-Werkzeug:** Standard ist Marquee, wie in Logic.
 49. **Rechte Maustaste mit Werkzeug:** Strg+Rechtsklick öffnet weiter das Kontextmenü. Vorschlag: so lassen.
 50. **Gesperrte Einträge** (Automation, Flex bis zum Zusammenführen) stehen grau mit Hinweis. Ein Klick darauf lässt das Menü offen.
-51. **Strg+V nach einer Marquee-Kopie:** Der Inhalt am Ziel wird nicht vorher geleert, Clips liegen dann übereinander, wie in Logic.
-52. **Entf mit Marquee** lässt den Bereich stehen (Logic). Oder lieber aufheben?
-53. **Kleben mit stummen Clips:** Stumme Clips tragen nichts zum Ergebnis bei.
+
+<!-- Nr. 51–53 am 1.12. entschieden, siehe Plan -->
+
 54. **Kleben** braucht einen Klick auf einen schon gewählten Clip. Ein nicht gewählter Clip wird erst gewählt, damit nichts aus Versehen klebt.
 55. **Solo-Werkzeug:** Loslassen bringt den Playhead zum Startmarker zurück. Scrubben mit Tonhöhe wie in Logic gibt es nicht.
 56. **Zoom-Werkzeug:** Ein Klick ohne vorherigen Zoomschritt zeigt das ganze Projekt.
-57. **Blendenkurven:** Die Blenden sind linear. Kurvenformen (Logic: Ziehen mit gedrückter Taste biegt die Kurve) als eigenes Issue?
-58. **Überblendung** liegt so, wie gezogen, auch asymmetrisch. Logic legt sie standardmäßig mittig auf die Grenze.
+
+<!-- Nr. 57–58 am 1.12. entschieden, siehe Plan -->
+
 59. **Schere mit Alt** teilt in höchstens 256 Stücke, damit ein Fehlklick nicht Tausende Clips anlegt.
-60. **Werkzeuge merken:** Sollen Linksklick- und Strg+Klick-Werkzeug einen Neustart überdauern? Vorschlag: in den Programmeinstellungen.
 
 **Flex** (gebaut ist jeweils die Logic-Lösung, in `flex.rs` und `audioeditor.rs`)
 
 61. **Flex je Clip statt je Spur:** Der Modus Rhythmisch/Tonal sitzt bei uns am Clip, deshalb auch Flex an/aus. Alternative: ein Flex-Knopf im Spurkopf für alle Audioclips der Spur.
-62. **Farben:** Gestauchte Bereiche sind grün, gestreckte orange (schmaler Streifen unten), Transienten grau, Marker hell. Logic färbt auf dieselbe Weise.
+
+<!-- Nr. 62 am 1.12. entschieden, siehe Plan -->
+
 63. **Magnet im Audio-Editor:** Flex-Marker rasten dort fest auf 1/16. Vorschlag: denselben Magnet-Knopf `[Magnet | 1/16 ⌄]` wie in Arrangement und Pianoroll in die Leiste des Audio-Editors setzen.
 64. **Flex-Marker im Arrangement:** Sollen Clips mit Flex ihre Marker auch ohne Flex-Werkzeug zeigen? Vorschlag: ja, Transienten nur mit dem Werkzeug.
 65. **Randanker:** Fehlt beim Ziehen ein Nachbar, setzt OSYNTH sichtbare Anker an Clipanfang bzw. -ende (Logic: unsichtbar). Vorschlag: so lassen.
