@@ -586,6 +586,8 @@ pub struct Vst3Main {
     _handler_obj: ComWrapper<Handler>,
     /// Werte, die der Prozessor bekommen hat (Engine, MIDI-CC, eigene Ausgaben): an den Controller
     from_audio: rtrb::Consumer<(u32, f64)>,
+    /// Einheiten je Parameter-ID, beim ersten `param_text` gelesen
+    einheiten: Option<HashMap<u32, String>>,
 }
 
 pub struct Vst3Audio {
@@ -824,8 +826,30 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
             handler: hstate,
             _handler_obj: handler,
             from_audio: from_audio_c,
+            einheiten: None,
         };
         Ok((Box::new(main), Box::new(audio)))
+    }
+}
+
+impl Vst3Main {
+    /// Einheit eines Parameters (`ParameterInfo::units`), einmal für alle gelesen: Der Messplatz
+    /// fragt die Anzeige eines Parameters oft hintereinander ab.
+    fn einheit(&mut self, id: u32) -> Result<String, String> {
+        if self.einheiten.is_none() {
+            let c = self.controller.as_ref().ok_or("kein Controller")?;
+            let mut m = HashMap::new();
+            unsafe {
+                for i in 0..c.getParameterCount() {
+                    let mut pi: ParameterInfo = std::mem::zeroed();
+                    if c.getParameterInfo(i, &mut pi) == kResultOk {
+                        m.insert(pi.id, str128(&pi.units));
+                    }
+                }
+            }
+            self.einheiten = Some(m);
+        }
+        self.einheiten.as_ref().and_then(|m| m.get(&id).cloned()).ok_or(format!("Parameter {id} gibt es nicht"))
     }
 }
 
@@ -874,6 +898,36 @@ impl MainSide for Vst3Main {
             }
         }
         out
+    }
+    fn param_text(&mut self, id: u32, value: f64) -> Result<String, String> {
+        let einheit = self.einheit(id)?;
+        let c = self.controller.as_ref().ok_or("kein Controller")?;
+        let mut txt: String128 = [0; 128];
+        if unsafe { c.getParamStringByValue(id, value.clamp(0.0, 1.0), &mut txt) } != kResultOk {
+            return Err(format!("Plugin liefert keine Anzeige für Parameter {id}"));
+        }
+        let text = str128(&txt);
+        // wie in `params`: Einheit anhängen
+        Ok(if !einheit.is_empty() && !text.is_empty() { format!("{text} {einheit}") } else { text })
+    }
+    fn param_value(&mut self, id: u32, text: &str) -> Result<f64, String> {
+        let einheit = self.einheit(id)?;
+        let c = self.controller.as_ref().ok_or("kein Controller")?;
+        // erst der Text wie gegeben, dann ohne die angehängte Einheit
+        let mut versuche = vec![text.trim()];
+        if !einheit.is_empty()
+            && let Some(ohne) = text.trim().strip_suffix(einheit.as_str())
+        {
+            versuche.push(ohne.trim());
+        }
+        for t in versuche {
+            let mut w: Vec<u16> = t.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut v: ParamValue = 0.0;
+            if unsafe { c.getParamValueByString(id, w.as_mut_ptr() as *mut TChar, &mut v) } == kResultOk && v.is_finite() {
+                return Ok(v.clamp(0.0, 1.0));
+            }
+        }
+        Err(format!("Plugin kann „{text}“ nicht in einen Wert umrechnen"))
     }
     fn get_state(&mut self) -> Result<Vec<u8>, String> {
         // Format: [len_comp u32][comp][ctrl]
