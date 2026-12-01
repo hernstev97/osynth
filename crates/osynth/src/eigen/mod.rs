@@ -1,7 +1,8 @@
 //! Oberfläche der eigenen Geräte von OSYNTH (OSY-29 Kanal-EQ, OSY-58 Kompressor).
 //!
 //! Drei Orte (Stevens Entscheidung vom 30.11.):
-//! * **Großes Fenster**, frei skalierbar, geöffnet per Doppelklick im Insert oder in der
+//! * **Großes Fenster**, frei skalierbar, geöffnet per Klick auf den Insert im Mixer (Stevens
+//!   Antwort vom 1.12., [`INSERT_EINFACHKLICK_OEFFNET`]) oder per Doppelklick in der
 //!   Geräte-Kette ([`oeffnen`], [`fenster_zeigen`]).
 //! * **Kurzfassung** unten in der Geräte-Kette ([`kurz`]): EQ-Kurve bzw. Pegelminderung.
 //! * **EQ-Vorschau** im Kanalzug des Mixers ([`eq_feld`], [`eq::vorschau`]).
@@ -78,8 +79,11 @@ pub fn bedient(ctx: &egui::Context, resp: &egui::Response, plugin_id: &str, para
 // ---------------------------------------------------------------------------
 
 /// Öffnet schon ein einfacher Klick auf den Insert eines eigenen Geräts das Fenster (wie bei
-/// fremden Plugins)? Steven: Doppelklick. Mit `false` bleibt der einfache Klick ohne Wirkung.
-pub const INSERT_EINFACHKLICK_OEFFNET: bool = false;
+/// fremden Plugins)? Steven am 1.12.: ja (vorher: erst der Doppelklick). Der Umgehen-Knopf
+/// links im Insert und der Rechtsklick öffnen nichts. Mit `false` öffnet erst der Doppelklick.
+/// Gilt für die Insert-Plätze im Kanalzug des Mixers; Gerätekopf in der Kette und EQ-Vorschau
+/// öffnen weiter per Doppelklick.
+pub const INSERT_EINFACHKLICK_OEFFNET: bool = true;
 /// Das EQ-Feld im Kanalzug des Mixers steht immer da (leer: „EQ“, Klick fügt ein), wie in
 /// Logic. Mit `false` erscheint es nur auf Kanälen mit Kanal-EQ.
 pub const EQ_FELD_IMMER: bool = true;

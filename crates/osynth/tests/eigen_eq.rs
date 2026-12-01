@@ -5,7 +5,7 @@
 //! * Einfügen über das Plugin-Menü (Gruppe „OSYNTH“), Fenster per Doppelklick, Band per
 //!   Doppelklick im Display, Punkt ziehen, Mausrad, Entf, Strg+Z und Strg+Umschalt+Z.
 //! * Sichern und Neu-Öffnen: Der EQ ist mit allen Bändern wieder da.
-//! * Mixer: Klick auf das leere EQ-Feld fügt ein, Doppelklick öffnet, Insert per Doppelklick.
+//! * Mixer: Klick auf das leere EQ-Feld fügt ein, Doppelklick öffnet, Insert per Klick.
 //! * Kompressor einfügen und öffnen; verschwindet das Gerät, schließt sich das Fenster.
 //! * Eigene Geräte aus der Leiste „Plugins“ auf eine Spur ziehen.
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
@@ -343,10 +343,13 @@ fn mixer_eq_feld_und_insert() {
     assert!(eigen::ist_offen(&p.h.ctx, &id), "Doppelklick auf die EQ-Vorschau öffnet das Fenster nicht");
     p.klick_auf("Fenster schließen");
     assert!(!eigen::ist_offen(&p.h.ctx, &id));
-    // Insert darunter: Klick allein öffnet nicht, Doppelklick öffnet (Stevens Entscheidung)
+    // Insert darunter: Schon ein Klick öffnet, wie bei fremden Plugins (Stevens Antwort vom
+    // 1.12., ge-06; vorher erst der Doppelklick). Ein Doppelklick lässt es offen.
     let insert = pos2(feld.center().x + 10.0, feld.bottom() + 5.0 + 9.5);
     p.klick(insert);
-    assert!(!eigen::ist_offen(&p.h.ctx, &id), "einfacher Klick auf den Insert öffnet das Fenster");
+    assert!(eigen::ist_offen(&p.h.ctx, &id), "einfacher Klick auf den Insert öffnet das Fenster nicht");
+    p.klick_auf("Fenster schließen");
+    assert!(!eigen::ist_offen(&p.h.ctx, &id));
     p.doppelklick(insert);
     assert!(eigen::ist_offen(&p.h.ctx, &id), "Doppelklick auf den Insert öffnet das Fenster nicht");
     // Im Fenster: Umgehen im Kopf wirkt auf das Gerät
