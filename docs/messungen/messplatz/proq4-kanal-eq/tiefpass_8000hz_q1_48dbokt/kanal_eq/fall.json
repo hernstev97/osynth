@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "tiefpass_8000hz_q1_48dbokt_kanal_eq",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Kanal-EQ",
+    "spec": "eigen:kanal-eq",
+    "parameter": [
+      {"id": 18, "name": "Band 1 Art", "normiert": 0.5714285714285714, "text": "Tiefpass"},
+      {"id": 19, "name": "Band 1 Frequenz", "normiert": 0.8349119211909684, "text": "8,00 kHz"},
+      {"id": 21, "name": "Band 1 Q", "normiert": 0.5, "text": "1,00"},
+      {"id": 22, "name": "Band 1 Flanke", "normiert": 0.7142857142857143, "text": "48 dB/Okt"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Impulsantwort (Anfang) · OSYNTH Kanal-EQ</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Impulsantwort (Anfang) · OSYNTH Kanal-EQ</text>
+<line x1="92.70" y1="46.00" x2="92.70" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="256.38" y1="46.00" x2="256.38" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="420.07" y1="46.00" x2="420.07" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="583.75" y1="46.00" x2="583.75" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="747.44" y1="46.00" x2="747.44" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="911.12" y1="46.00" x2="911.12" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="258.00" x2="936.00" y2="258.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="152.00" x2="936.00" y2="152.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="46.00" x2="936.00" y2="46.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="46.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="46.00" width="860.00" height="318.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="92.70,76.34 100.88,305.64 109.06,289.46 117.25,278.33 125.43,270.14 133.62,264.39 141.80,260.28 149.99,257.43 158.17,255.45 166.35,254.13 174.54,253.27 182.72,252.74 190.91,252.45 199.09,252.33 207.28,252.33 215.46,252.41 223.64,252.54 231.83,252.71 240.01,252.91 248.20,253.12 256.38,253.33 264.56,253.54 272.75,253.75 280.93,253.96 289.12,254.16 297.30,254.36 305.49,254.54 313.67,254.72 321.85,254.89 330.04,255.05 338.22,255.21 346.41,255.35 354.59,255.49 362.78,255.63 370.96,255.75 379.14,255.87 387.33,255.98 395.51,256.09 403.70,256.19 411.88,256.29 420.07,256.38 428.25,256.46 436.43,256.54 444.62,256.62 452.80,256.70 460.99,256.76 469.17,256.83 477.36,256.89 485.54,256.95 493.72,257.01 501.91,257.06 510.09,257.11 518.28,257.16 526.46,257.20 534.64,257.24 542.83,257.28 551.01,257.32 559.20,257.36 567.38,257.39 575.57,257.42 583.75,257.45 591.93,257.48 600.12,257.51 608.30,257.54 616.49,257.56 624.67,257.58 632.86,257.61 641.04,257.63 649.22,257.65 657.41,257.67 665.59,257.68 673.78,257.70 681.96,257.72 690.15,257.73 698.33,257.75 706.51,257.76 714.70,257.77 722.88,257.78 731.07,257.80 739.25,257.81 747.44,257.82 755.62,257.83 763.80,257.84 771.99,257.84 780.17,257.85 788.36,257.86 796.54,257.87 804.72,257.87 812.91,257.88 821.09,257.89 829.28,257.89 837.46,257.90 845.65,257.90 853.83,257.91 862.01,257.91 870.20,257.92 878.38,257.92 886.57,257.93 894.75,257.93 902.94,257.93 911.12,257.94 919.30,257.94"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−0,5</text>
+<text x="68.00" y="262.00" text-anchor="end" font-size="11" fill="#666666">0,0</text>
+<text x="68.00" y="156.00" text-anchor="end" font-size="11" fill="#666666">0,5</text>
+<text x="68.00" y="50.00" text-anchor="end" font-size="11" fill="#666666">1,0</text>
+<text x="18.00" y="205.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 205.00)">Impulsantwort</text>
+<text x="92.70" y="382.00" text-anchor="middle" font-size="11" fill="#666666">0</text>
+<text x="256.38" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20</text>
+<text x="420.07" y="382.00" text-anchor="middle" font-size="11" fill="#666666">40</text>
+<text x="583.75" y="382.00" text-anchor="middle" font-size="11" fill="#666666">60</text>
+<text x="747.44" y="382.00" text-anchor="middle" font-size="11" fill="#666666">80</text>
+<text x="911.12" y="382.00" text-anchor="middle" font-size="11" fill="#666666">100</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Zeit in Samples (0 = Impuls)</text>
+</svg>

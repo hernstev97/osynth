@@ -448,6 +448,28 @@ impl MainSide for ClapMain {
         }
         out
     }
+    fn param_text(&mut self, id: u32, value: f64) -> Result<String, String> {
+        let (lo, hi) = self.table.range(id).ok_or(format!("Parameter {id} gibt es nicht"))?;
+        let cid = ClapId::from_raw(id).ok_or("ungültige Parameter-ID")?;
+        let mut inst = self.instance.borrow_mut();
+        let h = inst.plugin_handle();
+        let p = h.get_extension::<PluginParams>().ok_or("Plugin hat keine Parameter")?;
+        let plain = lo + value.clamp(0.0, 1.0) * (hi - lo);
+        let mut tbuf = [0u8; 256];
+        p.value_to_text(&h, cid, plain, &mut tbuf)
+            .map(|b| String::from_utf8_lossy(b).trim_end_matches('\0').to_string())
+            .map_err(|_| format!("Plugin liefert keine Anzeige für Parameter {id}"))
+    }
+    fn param_value(&mut self, id: u32, text: &str) -> Result<f64, String> {
+        self.table.range(id).ok_or(format!("Parameter {id} gibt es nicht"))?;
+        let cid = ClapId::from_raw(id).ok_or("ungültige Parameter-ID")?;
+        let ctext = CString::new(text.replace('\0', "")).map_err(|e| e.to_string())?;
+        let mut inst = self.instance.borrow_mut();
+        let h = inst.plugin_handle();
+        let p = h.get_extension::<PluginParams>().ok_or("Plugin hat keine Parameter")?;
+        let plain = p.text_to_value(&h, cid, &ctext).ok_or(format!("Plugin kann „{text}“ nicht in einen Wert umrechnen"))?;
+        Ok(self.table.to_norm(id, plain))
+    }
     fn get_state(&mut self) -> Result<Vec<u8>, String> {
         let mut inst = self.instance.borrow_mut();
         let h = inst.plugin_handle();

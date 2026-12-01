@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Impulsantwort (Anfang) · Pro-Q 4</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Impulsantwort (Anfang) · Pro-Q 4</text>
+<line x1="92.69" y1="46.00" x2="92.69" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="254.77" y1="46.00" x2="254.77" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="416.86" y1="46.00" x2="416.86" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="578.94" y1="46.00" x2="578.94" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="741.02" y1="46.00" x2="741.02" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="903.10" y1="46.00" x2="903.10" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="318.57" x2="936.00" y2="318.57" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="273.14" x2="936.00" y2="273.14" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="227.71" x2="936.00" y2="227.71" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="182.29" x2="936.00" y2="182.29" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="136.86" x2="936.00" y2="136.86" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="91.43" x2="936.00" y2="91.43" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="46.00" x2="936.00" y2="46.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="46.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="46.00" width="860.00" height="318.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="92.69,99.04 100.80,332.78 108.90,331.17 117.01,329.50 125.11,327.79 133.21,326.09 141.32,324.41 149.42,322.78 157.53,321.23 165.63,319.78 173.73,318.43 181.84,317.20 189.94,316.10 198.05,315.14 206.15,314.33 214.25,313.65 222.36,313.11 230.46,312.71 238.57,312.44 246.67,312.30 254.77,312.27 262.88,312.34 270.98,312.51 279.09,312.77 287.19,313.10 295.30,313.48 303.40,313.92 311.50,314.40 319.61,314.90 327.71,315.41 335.82,315.94 343.92,316.46 352.02,316.96 360.13,317.45 368.23,317.92 376.34,318.35 384.44,318.75 392.54,319.11 400.65,319.44 408.75,319.71 416.86,319.95 424.96,320.14 433.06,320.29 441.17,320.40 449.27,320.47 457.38,320.50 465.48,320.50 473.58,320.46 481.69,320.40 489.79,320.31 497.90,320.21 506.00,320.08 514.10,319.94 522.21,319.80 530.31,319.64 538.42,319.48 546.52,319.32 554.62,319.16 562.73,319.01 570.83,318.86 578.94,318.72 587.04,318.59 595.14,318.48 603.25,318.37 611.35,318.28 619.46,318.19 627.56,318.13 635.66,318.07 643.77,318.03 651.87,318.00 659.98,317.99 668.08,317.98 676.18,317.99 684.29,318.00 692.39,318.02 700.50,318.05 708.60,318.08 716.70,318.12 724.81,318.17 732.91,318.21 741.02,318.26 749.12,318.31 757.23,318.36 765.33,318.41 773.43,318.45 781.54,318.50 789.64,318.54 797.75,318.58 805.85,318.61 813.95,318.64 822.06,318.67 830.16,318.69 838.27,318.71 846.37,318.73 854.47,318.74 862.58,318.75 870.68,318.75 878.79,318.75 886.89,318.75 894.99,318.74 903.10,318.74 911.20,318.73 919.31,318.72"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−0,2</text>
+<text x="68.00" y="322.57" text-anchor="end" font-size="11" fill="#666666">0,0</text>
+<text x="68.00" y="277.14" text-anchor="end" font-size="11" fill="#666666">0,2</text>
+<text x="68.00" y="231.71" text-anchor="end" font-size="11" fill="#666666">0,4</text>
+<text x="68.00" y="186.29" text-anchor="end" font-size="11" fill="#666666">0,6</text>
+<text x="68.00" y="140.86" text-anchor="end" font-size="11" fill="#666666">0,8</text>
+<text x="68.00" y="95.43" text-anchor="end" font-size="11" fill="#666666">1,0</text>
+<text x="68.00" y="50.00" text-anchor="end" font-size="11" fill="#666666">1,2</text>
+<text x="18.00" y="205.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 205.00)">Impulsantwort</text>
+<text x="92.69" y="382.00" text-anchor="middle" font-size="11" fill="#666666">0</text>
+<text x="254.77" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20</text>
+<text x="416.86" y="382.00" text-anchor="middle" font-size="11" fill="#666666">40</text>
+<text x="578.94" y="382.00" text-anchor="middle" font-size="11" fill="#666666">60</text>
+<text x="741.02" y="382.00" text-anchor="middle" font-size="11" fill="#666666">80</text>
+<text x="903.10" y="382.00" text-anchor="middle" font-size="11" fill="#666666">100</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Zeit in Samples (0 = Impuls)</text>
+</svg>

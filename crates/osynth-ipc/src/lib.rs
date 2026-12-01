@@ -522,6 +522,13 @@ pub enum Request {
     Params,
     /// Plugin neu aktivieren wie bei CLAP `request_restart` (deactivate/activate); für Tests
     Reactivate,
+    /// Anzeige eines Parameters für den normierten Wert `value` (0…1), ohne den Parameter zu
+    /// ändern. Antwort in `info.text`, bei VST3 mit Einheit wie in [`Request::Params`].
+    /// Für den Messplatz (OSY-63).
+    ParamText { id: u32, value: f64 },
+    /// Anzeigetext in einen normierten Wert umrechnen, ohne den Parameter zu ändern. Antwort in
+    /// `info.value`; Fehler, wenn das Plugin Text nicht umrechnen kann. Für den Messplatz (OSY-63).
+    ParamValue { id: u32, text: String },
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
