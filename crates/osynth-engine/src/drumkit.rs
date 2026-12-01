@@ -76,15 +76,29 @@ fn schluessel(id: &str) -> u64 {
     id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
+/// Aktive Klänge eines Drum-Kits in genau derselben Reihenfolge wie in [`KitDef::klaenge`]
+/// (höchstens 128 gültige Töne, je Ton der erste Eintrag). So stimmen `KitDef` und die
+/// Zeilen-Kanäle im Audio-Graphen (OSY-91) immer exakt überein.
+pub(crate) fn aktive_klaenge(kit: &DrumKit) -> Vec<&osynth_modell::Klang> {
+    let mut gesehen = [false; 128];
+    let mut aus = Vec::with_capacity(kit.klaenge.len().min(128));
+    for k in kit.klaenge.iter().filter(|k| k.ton < 128).take(128) {
+        if gesehen[k.ton as usize] {
+            continue;
+        }
+        gesehen[k.ton as usize] = true;
+        aus.push(k);
+    }
+    aus
+}
+
 impl KitDef {
     /// Definition aus dem Modell. `holen` liefert das auf die Engine-Rate umgerechnete Sample
     /// (oder `None`, solange es noch lädt).
     pub fn aus(kit: &DrumKit, holen: &mut dyn FnMut(&SampleVerweis) -> Option<Arc<Gerendert>>) -> KitDef {
-        let mut def = KitDef { klaenge: Vec::with_capacity(kit.klaenge.len().min(128)), je_ton: [0; 128] };
-        for k in kit.klaenge.iter().filter(|k| k.ton < 128).take(128) {
-            if def.je_ton[k.ton as usize] != 0 {
-                continue; // jeder Ton höchstens einmal, der erste gilt
-            }
+        let aktive = aktive_klaenge(kit);
+        let mut def = KitDef { klaenge: Vec::with_capacity(aktive.len()), je_ton: [0; 128] };
+        for k in aktive {
             let daten = holen(&k.sample);
             let mono = daten.as_ref().map(|d| d.mono).unwrap_or(false);
             let db = if k.lautstaerke_db.is_finite() { k.lautstaerke_db.min(24.0) } else { -200.0 };
@@ -389,6 +403,34 @@ impl RtKit {
     /// `muell` bekommt eine ausgediente Definition.
     pub fn rendern(&mut self, ev: &[Ev], l: &mut [f32], r: &mut [f32], stopp: bool, muell: &mut impl FnMut(Box<KitDef>)) {
         let n = l.len().min(r.len());
+        self.rendern_mit(ev, n, stopp, muell, |kit, von, bis| {
+            kit.stueck(&mut l[von..bis], &mut r[von..bis]);
+        });
+    }
+
+    /// OSY-91: wie [`Self::rendern`], aber jede aktive Stimme schreibt in den Puffer ihres
+    /// eigenen Zeilen-Kanals in `neben[ziele[v.klang] - basis]` (ausblendende Stimmen aus
+    /// einer verworfenen Definition gehen in den Fallback-Puffer `fl`/`fr` der Spur).
+    /// Reserviert keinen Speicher (Echtzeit im Audio-Thread).
+    #[allow(clippy::too_many_arguments)]
+    pub fn rendern_getrennt(
+        &mut self,
+        ev: &[Ev],
+        ziele: &[usize],
+        basis: usize,
+        neben: &mut [crate::graph::RtKanal],
+        fl: &mut [f32],
+        fr: &mut [f32],
+        stopp: bool,
+        muell: &mut impl FnMut(Box<KitDef>),
+    ) {
+        let n = fl.len().min(fr.len());
+        self.rendern_mit(ev, n, stopp, muell, |kit, von, bis| {
+            kit.stueck_getrennt(von, bis, ziele, basis, neben, fl, fr);
+        });
+    }
+
+    fn rendern_mit(&mut self, ev: &[Ev], n: usize, stopp: bool, muell: &mut impl FnMut(Box<KitDef>), mut rechnen: impl FnMut(&mut Self, usize, usize)) {
         if stopp {
             self.alle_aus();
         }
@@ -405,7 +447,7 @@ impl RtKit {
             }
             let o = (e.offset as usize).min(n);
             if o > von {
-                self.stueck(&mut l[von..o], &mut r[von..o]);
+                rechnen(self, von, o);
                 von = o;
             }
             if ist_an {
@@ -421,113 +463,50 @@ impl RtKit {
             }
         }
         if n > von {
-            self.stueck(&mut l[von..n], &mut r[von..n]);
+            rechnen(self, von, n);
         }
-        if self.alt.is_some() && !self.stimmen.iter().any(|v| v.an && v.alt)
+        if self.alt.is_some()
+            && !self.stimmen.iter().any(|v| v.an && v.alt)
             && let Some(a) = self.alt.take()
         {
             muell(a);
         }
     }
 
-    /// Alle Stimmen über ein Stück ohne Ereignis.
+    /// Alle Stimmen über ein Stück ohne Ereignis in ein gemeinsames Stereopaar.
     fn stueck(&mut self, l: &mut [f32], r: &mut [f32]) {
-        let n = l.len();
-        if n == 0 {
+        if l.is_empty() {
             return;
         }
+        let def_akt = self.def.as_deref();
+        let def_alt = self.alt.as_deref();
         for v in self.stimmen.iter_mut().filter(|v| v.an) {
-            let def = if v.alt { self.alt.as_deref() } else { self.def.as_deref() };
-            let Some(k) = def.and_then(|d| d.klaenge.get(v.klang as usize)) else {
-                v.an = false;
-                continue;
-            };
-            let Some(d) = k.daten.as_deref() else {
-                v.an = false;
-                continue;
-            };
-            let laenge = d.l.len().min(d.r.len());
-            // Faktor gleitet nur, wenn sich die Definition geändert hat; sonst bleibt er genau gleich
-            let k_faktor = if v.step_pan == 0.0 {
-                k.faktor
+            let def = if v.alt { def_alt } else { def_akt };
+            stimme_rechnen(v, def, l, r);
+        }
+    }
+
+    /// Alle Stimmen über `[von..bis]` getrennt in ihre Zeilen-Kanäle.
+    #[allow(clippy::too_many_arguments)]
+    fn stueck_getrennt(&mut self, von: usize, bis: usize, ziele: &[usize], basis: usize, neben: &mut [crate::graph::RtKanal], fl: &mut [f32], fr: &mut [f32]) {
+        if von >= bis {
+            return;
+        }
+        let def_akt = self.def.as_deref();
+        let def_alt = self.alt.as_deref();
+        for v in self.stimmen.iter_mut().filter(|v| v.an) {
+            let def = if v.alt { def_alt } else { def_akt };
+            let ziel = (!v.alt)
+                .then(|| ziele.get(v.klang as usize).copied())
+                .flatten()
+                .and_then(|z| z.checked_sub(basis))
+                .filter(|&rel| rel < neben.len());
+            if let Some(rel) = ziel {
+                let [l, r] = &mut neben[rel].buf;
+                stimme_rechnen(v, def, &mut l[von..bis], &mut r[von..bis]);
             } else {
-                let (pl, pr) = pan_faktoren((k.pan + v.step_pan).clamp(-1.0, 1.0), k.mono);
-                [k.gain * pl, k.gain * pr]
-            };
-            let ziel = [v.anschlag * k_faktor[0], v.anschlag * k_faktor[1]];
-            let gleitet = ziel != v.g;
-            let schritt = [(ziel[0] - v.g[0]) / n as f32, (ziel[1] - v.g[1]) / n as f32];
-            let rate = k.rate * v.step_rate;
-            let ganz = rate == 1.0;
-            for i in 0..n {
-                let (sl, sr) = if ganz {
-                    let j = v.pos as usize;
-                    if j >= laenge {
-                        v.an = false;
-                        break;
-                    }
-                    (d.l[j], d.r[j])
-                } else {
-                    if v.pos >= laenge as f64 {
-                        v.an = false;
-                        break;
-                    }
-                    (kubisch(&d.l[..laenge], v.pos), kubisch(&d.r[..laenge], v.pos))
-                };
-                // AHDR-Hüllkurve fortschreiben
-                let env = match v.env_phase {
-                    EnvPhase::Aus => 1.0,
-                    EnvPhase::Attack => {
-                        let w = v.env_wert;
-                        v.env_wert = (v.env_wert + v.env_att_schritt).min(1.0);
-                        v.env_rest = v.env_rest.saturating_sub(1);
-                        if v.env_rest == 0 {
-                            v.env_wert = 1.0;
-                            if v.env_hold_samples > 0 {
-                                v.env_phase = EnvPhase::Hold;
-                                v.env_rest = v.env_hold_samples;
-                            } else {
-                                v.env_phase = EnvPhase::Decay;
-                            }
-                        }
-                        w
-                    }
-                    EnvPhase::Hold => {
-                        v.env_rest = v.env_rest.saturating_sub(1);
-                        if v.env_rest == 0 {
-                            v.env_phase = EnvPhase::Decay;
-                        }
-                        1.0
-                    }
-                    EnvPhase::Decay => {
-                        let w = v.env_wert;
-                        v.env_wert *= v.env_dec_koeff;
-                        if v.env_wert < 1e-4 {
-                            v.an = false;
-                            break;
-                        }
-                        w
-                    }
-                };
-                let (gl, gr) = if gleitet { (v.g[0] + schritt[0] * (i + 1) as f32, v.g[1] + schritt[1] * (i + 1) as f32) } else { (v.g[0], v.g[1]) };
-                let mul = if v.aus_schritt > 0.0 {
-                    let m = env * v.aus;
-                    v.aus -= v.aus_schritt;
-                    if v.aus <= 0.0 {
-                        l[i] += sl * gl * m;
-                        r[i] += sr * gr * m;
-                        v.an = false;
-                        break;
-                    }
-                    m
-                } else {
-                    env
-                };
-                l[i] += sl * gl * mul;
-                r[i] += sr * gr * mul;
-                v.pos += rate;
+                stimme_rechnen(v, def, &mut fl[von..bis], &mut fr[von..bis]);
             }
-            v.g = ziel;
         }
     }
 
@@ -536,6 +515,104 @@ impl RtKit {
     fn klingend(&self) -> usize {
         self.stimmen.iter().filter(|v| v.an).count()
     }
+}
+
+/// Eine aktive Stimme über `l`/`r` (gleicher Länge) rechnen. Reserviert nichts.
+fn stimme_rechnen(v: &mut Stimme, def: Option<&KitDef>, l: &mut [f32], r: &mut [f32]) {
+    let n = l.len().min(r.len());
+    if n == 0 {
+        return;
+    }
+    let Some(k) = def.and_then(|d| d.klaenge.get(v.klang as usize)) else {
+        v.an = false;
+        return;
+    };
+    let Some(d) = k.daten.as_deref() else {
+        v.an = false;
+        return;
+    };
+    let laenge = d.l.len().min(d.r.len());
+    // Faktor gleitet nur, wenn sich die Definition geändert hat; sonst bleibt er genau gleich
+    let k_faktor = if v.step_pan == 0.0 {
+        k.faktor
+    } else {
+        let (pl, pr) = pan_faktoren((k.pan + v.step_pan).clamp(-1.0, 1.0), k.mono);
+        [k.gain * pl, k.gain * pr]
+    };
+    let ziel = [v.anschlag * k_faktor[0], v.anschlag * k_faktor[1]];
+    let gleitet = ziel != v.g;
+    let schritt = [(ziel[0] - v.g[0]) / n as f32, (ziel[1] - v.g[1]) / n as f32];
+    let rate = k.rate * v.step_rate;
+    let ganz = rate == 1.0;
+    for i in 0..n {
+        let (sl, sr) = if ganz {
+            let j = v.pos as usize;
+            if j >= laenge {
+                v.an = false;
+                break;
+            }
+            (d.l[j], d.r[j])
+        } else {
+            if v.pos >= laenge as f64 {
+                v.an = false;
+                break;
+            }
+            (kubisch(&d.l[..laenge], v.pos), kubisch(&d.r[..laenge], v.pos))
+        };
+        // AHDR-Hüllkurve fortschreiben
+        let env = match v.env_phase {
+            EnvPhase::Aus => 1.0,
+            EnvPhase::Attack => {
+                let w = v.env_wert;
+                v.env_wert = (v.env_wert + v.env_att_schritt).min(1.0);
+                v.env_rest = v.env_rest.saturating_sub(1);
+                if v.env_rest == 0 {
+                    v.env_wert = 1.0;
+                    if v.env_hold_samples > 0 {
+                        v.env_phase = EnvPhase::Hold;
+                        v.env_rest = v.env_hold_samples;
+                    } else {
+                        v.env_phase = EnvPhase::Decay;
+                    }
+                }
+                w
+            }
+            EnvPhase::Hold => {
+                v.env_rest = v.env_rest.saturating_sub(1);
+                if v.env_rest == 0 {
+                    v.env_phase = EnvPhase::Decay;
+                }
+                1.0
+            }
+            EnvPhase::Decay => {
+                let w = v.env_wert;
+                v.env_wert *= v.env_dec_koeff;
+                if v.env_wert < 1e-4 {
+                    v.an = false;
+                    break;
+                }
+                w
+            }
+        };
+        let (gl, gr) = if gleitet { (v.g[0] + schritt[0] * (i + 1) as f32, v.g[1] + schritt[1] * (i + 1) as f32) } else { (v.g[0], v.g[1]) };
+        let mul = if v.aus_schritt > 0.0 {
+            let m = env * v.aus;
+            v.aus -= v.aus_schritt;
+            if v.aus <= 0.0 {
+                l[i] += sl * gl * m;
+                r[i] += sr * gr * m;
+                v.an = false;
+                break;
+            }
+            m
+        } else {
+            env
+        };
+        l[i] += sl * gl * mul;
+        r[i] += sr * gr * mul;
+        v.pos += rate;
+    }
+    v.g = ziel;
 }
 
 /// Kubische Interpolation (Catmull-Rom) an der Stelle `pos`; außerhalb des Samples ist Stille.

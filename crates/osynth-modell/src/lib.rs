@@ -919,13 +919,7 @@ impl Projekt {
     pub fn bus_entfernen(&mut self, id: &str) -> Option<Bus> {
         let i = self.busse.iter().position(|b| b.id == id)?;
         let bus = self.busse.remove(i);
-        for k in self
-            .spuren
-            .iter_mut()
-            .map(|s| &mut s.kanal)
-            .chain(self.busse.iter_mut().map(|b| &mut b.kanal))
-            .chain(std::iter::once(&mut self.master))
-        {
+        let reinigen = |k: &mut Kanal| {
             if k.ausgang == Ausgang::Bus(id.to_string()) {
                 k.ausgang = Ausgang::Master;
             }
@@ -933,16 +927,48 @@ impl Projekt {
             for g in k.geraete.iter_mut() {
                 g.sidechain.retain(|q| q.kanal != id);
             }
+        };
+        for s in &mut self.spuren {
+            reinigen(&mut s.kanal);
+            if let Some(kit) = &mut s.drumkit {
+                for kl in &mut kit.klaenge {
+                    reinigen(&mut kl.kanal);
+                }
+            }
         }
+        for b in &mut self.busse {
+            reinigen(&mut b.kanal);
+        }
+        reinigen(&mut self.master);
         Some(bus)
     }
 
-    /// Alle Plugins des Projekts (Kanal-ID, Plugin); der Master hat die ID „master“.
+    /// Drum-Kit-Klang nach Spur-ID und Klang-ID finden (OSY-91).
+    pub fn kit_klang(&self, spur_id: &str, klang_id: &str) -> Option<&Klang> {
+        self.spur(spur_id)?.drumkit_aktiv()?.klaenge.iter().find(|k| k.id == klang_id)
+    }
+
+    pub fn kit_klang_mut(&mut self, spur_id: &str, klang_id: &str) -> Option<&mut Klang> {
+        let s = self.spur_mut(spur_id)?;
+        if s.art != SpurArt::Midi || s.kanal.geraete.iter().any(|g| g.instrument) {
+            return None;
+        }
+        s.drumkit.as_mut()?.klaenge.iter_mut().find(|k| k.id == klang_id)
+    }
+
+    /// Alle Plugins des Projekts (Kanal-ID, Plugin); der Master hat die ID „master“,
+    /// Drum-Kit-Zeilenkanäle haben ihre `Klang::id` (OSY-91).
     pub fn plugins(&self) -> impl Iterator<Item = (&str, &Plugin)> {
-        self.spuren
+        let spuren = self.spuren.iter().map(|s| (s.id.as_str(), &s.kanal));
+        let kit_zeilen = self
+            .spuren
             .iter()
-            .map(|s| (s.id.as_str(), &s.kanal))
-            .chain(self.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
+            .filter_map(|s| s.drumkit_aktiv())
+            .flat_map(|kit| kit.klaenge.iter().map(|k| (k.id.as_str(), &k.kanal)));
+        let busse = self.busse.iter().map(|b| (b.id.as_str(), &b.kanal));
+        spuren
+            .chain(kit_zeilen)
+            .chain(busse)
             .chain(std::iter::once(("master", &self.master)))
             .flat_map(|(id, k)| k.geraete.iter().map(move |g| (id, g)))
     }
@@ -978,13 +1004,32 @@ impl Projekt {
         })
     }
 
-    /// Alle Kanäle mit Anzeigenamen: Spuren, Busse, Master.
+    /// Alle Kanäle mit Anzeigenamen: Spuren, aktive Drum-Kit-Zeilen, Busse, Master.
     pub fn kanaele(&self) -> impl Iterator<Item = (&str, &Kanal)> {
-        self.spuren
+        let spuren = self.spuren.iter().map(|s| (s.name.as_str(), &s.kanal));
+        let kit_zeilen = self
+            .spuren
             .iter()
-            .map(|s| (s.name.as_str(), &s.kanal))
+            .filter_map(|s| s.drumkit_aktiv())
+            .flat_map(|kit| kit.klaenge.iter().map(|k| (k.name.as_str(), &k.kanal)));
+        spuren
+            .chain(kit_zeilen)
             .chain(self.busse.iter().map(|b| (b.name.as_str(), &b.kanal)))
             .chain(std::iter::once(("Master", &self.master)))
+    }
+
+    /// Alle Kanäle mit ihrer ID: Spuren, aktive Drum-Kit-Zeilen, Busse und `"master"`.
+    pub fn kanaele_mit_id(&self) -> impl Iterator<Item = (&str, &Kanal)> {
+        let spuren = self.spuren.iter().map(|s| (s.id.as_str(), &s.kanal));
+        let kit_zeilen = self
+            .spuren
+            .iter()
+            .filter_map(|s| s.drumkit_aktiv())
+            .flat_map(|kit| kit.klaenge.iter().map(|k| (k.id.as_str(), &k.kanal)));
+        spuren
+            .chain(kit_zeilen)
+            .chain(self.busse.iter().map(|b| (b.id.as_str(), &b.kanal)))
+            .chain(std::iter::once(("master", &self.master)))
     }
 
     /// Alle abgelegten Plugin-Zustände des Projekts (Kanalname, Plugin, Inhalt).

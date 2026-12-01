@@ -118,6 +118,11 @@ fn stem_projekt_bauen(projekt: &Projekt, ziel: &StemZiel, mit_master_fx: bool) -
     let mut p = projekt.clone();
     for s in &mut p.spuren {
         s.kanal.solo = false;
+        if let Some(kit) = &mut s.drumkit {
+            for kl in &mut kit.klaenge {
+                kl.kanal.solo = false;
+            }
+        }
     }
     for b in &mut p.busse {
         b.kanal.solo = false;

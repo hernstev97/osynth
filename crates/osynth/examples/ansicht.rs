@@ -687,6 +687,98 @@ fn main() {
                 hh.step();
             }
         }
+        "drumkit-mixer" => {
+            let wav_p = aus.join("dmd_sample.wav");
+            if !wav_p.exists() {
+                let mut w = hound::WavWriter::create(&wav_p, hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int }).unwrap();
+                for _ in 0..4800 {
+                    w.write_sample(0i16).unwrap();
+                    w.write_sample(0i16).unwrap();
+                }
+                w.finalize().unwrap();
+            }
+            let (drums_id, kick_id) = {
+                let s = hh.state_mut().sitzung_mut();
+                s.projekt.spuren.clear();
+                s.projekt.busse.clear();
+                let sv = s.sample_importieren(&wav_p).unwrap().sample;
+                let hall_id = {
+                    let b = s.projekt.bus_hinzufuegen("Hall");
+                    b.ist_return = true;
+                    b.farbe = 7;
+                    b.kanal.lautstaerke_db = -4.0;
+                    b.id.clone()
+                };
+                let delay_id = {
+                    let b = s.projekt.bus_hinzufuegen("Delay");
+                    b.ist_return = true;
+                    b.farbe = 5;
+                    b.kanal.lautstaerke_db = -6.0;
+                    b.id.clone()
+                };
+                let drums_id = {
+                    let sp = s.projekt.spur_hinzufuegen("Drums", osynth_modell::SpurArt::Midi);
+                    sp.farbe = 1;
+                    sp.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Kompressor);
+                    sp.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Limiter);
+                    let kit = sp.drumkit_mut().unwrap();
+                    kit.aufgeklappt = true;
+                    for (name, ton, farbe, db, pan) in [
+                        ("Kick", 36u8, 0u8, -1.5, 0.0),
+                        ("Snare", 38, 2, -2.5, 0.0),
+                        ("Hi-Hat", 42, 3, -7.0, 0.22),
+                        ("Clap", 39, 9, -4.5, -0.15),
+                    ] {
+                        let mut kl = osynth_modell::Klang::neu(name, ton, sv.clone());
+                        kl.farbe = farbe;
+                        kl.kanal.lautstaerke_db = db;
+                        kl.kanal.pan = pan;
+                        if name == "Kick" {
+                            kl.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+                            kl.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Kompressor);
+                        } else if name == "Snare" {
+                            kl.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+                            kl.kanal.sends.push(osynth_modell::Send { id: osynth_modell::neue_id("send"), ziel: hall_id.clone(), pegel_db: -8.0, vor_fader: false, aus: false });
+                        } else if name == "Clap" {
+                            kl.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Werkzeug);
+                            kl.kanal.sends.push(osynth_modell::Send { id: osynth_modell::neue_id("send"), ziel: hall_id.clone(), pegel_db: -5.0, vor_fader: false, aus: false });
+                            kl.kanal.sends.push(osynth_modell::Send { id: osynth_modell::neue_id("send"), ziel: delay_id.clone(), pegel_db: -10.0, vor_fader: false, aus: false });
+                        }
+                        kit.klang_setzen(kl);
+                    }
+                    sp.id.clone()
+                };
+                let kick_id = s.projekt.spur(&drums_id).unwrap().drumkit.as_ref().unwrap().klaenge[0].id.clone();
+                let mut m = osynth_modell::Muster::neu("Beat");
+                let z1 = m.zeile_hinzufuegen("Kick", 36, 0);
+                m.zeile_mut(&z1).unwrap().fuellen(4, 16);
+                let z2 = m.zeile_hinzufuegen("Snare", 38, 2);
+                for st in [4, 12] {
+                    m.zeile_mut(&z2).unwrap().setzen(st, Some(115));
+                }
+                let mid = m.id.clone();
+                s.projekt.muster_setzen(m);
+                s.projekt.muster_clip_anlegen(0, &mid, 0.0, 16.0).unwrap();
+
+                let bass = s.projekt.spur_hinzufuegen("Bass", osynth_modell::SpurArt::Midi);
+                bass.farbe = 4;
+                bass.kanal.lautstaerke_db = -3.0;
+                bass.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+                let keys = s.projekt.spur_hinzufuegen("Keys", osynth_modell::SpurArt::Midi);
+                keys.farbe = 6;
+                keys.kanal.lautstaerke_db = -5.5;
+                keys.kanal.sends.push(osynth_modell::Send { id: osynth_modell::neue_id("send"), ziel: hall_id, pegel_db: -12.0, vor_fader: false, aus: false });
+                (drums_id, kick_id)
+            };
+            hh.state_mut().einstellen(|_, auswahl, reiter| {
+                osynth::mixer::KanalId::KitZeile { spur: drums_id, klang: kick_id }.auswaehlen(auswahl);
+                *reiter = osynth::zustand::UntenReiter::Mixer;
+            });
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..8 {
+                hh.step();
+            }
+        }
         s if s.starts_with("steps") => steps_szenen::szene(&mut hh, s, &aus),
         s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
         s if s.starts_with("varispeed") => {

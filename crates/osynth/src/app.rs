@@ -1697,13 +1697,24 @@ impl App {
 
     fn plugin_mut(&mut self, plugin_id: &str) -> Option<&mut osynth_modell::Plugin> {
         let p = &mut self.sitzung.projekt;
-        p.spuren
-            .iter_mut()
-            .map(|s| &mut s.kanal)
-            .chain(p.busse.iter_mut().map(|b| &mut b.kanal))
-            .chain(std::iter::once(&mut p.master))
-            .flat_map(|k| k.geraete.iter_mut())
-            .find(|g| g.id == plugin_id)
+        for s in &mut p.spuren {
+            if let Some(g) = s.kanal.geraete.iter_mut().find(|g| g.id == plugin_id) {
+                return Some(g);
+            }
+            if let Some(kit) = &mut s.drumkit {
+                for kl in &mut kit.klaenge {
+                    if let Some(g) = kl.kanal.geraete.iter_mut().find(|g| g.id == plugin_id) {
+                        return Some(g);
+                    }
+                }
+            }
+        }
+        for b in &mut p.busse {
+            if let Some(g) = b.kanal.geraete.iter_mut().find(|g| g.id == plugin_id) {
+                return Some(g);
+            }
+        }
+        p.master.geraete.iter_mut().find(|g| g.id == plugin_id)
     }
 
     fn auswahl_bereinigen(&mut self) {
@@ -1711,6 +1722,11 @@ impl App {
         self.auswahl.clips.retain(|id| b::clip(p, id).is_some());
         if self.auswahl.spur.as_deref().is_some_and(|id| p.spur(id).is_none()) {
             self.auswahl.spur = None;
+        }
+        if let Some((spur, klang)) = &self.auswahl.kit_zeile
+            && (self.auswahl.spur.as_deref() != Some(spur.as_str()) || p.kit_klang(spur, klang).is_none())
+        {
+            self.auswahl.kit_zeile = None;
         }
         if self.roll.clip.as_deref().is_some_and(|id| b::clip(p, id).is_none()) {
             self.roll.clip = None;
