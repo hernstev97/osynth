@@ -86,6 +86,28 @@ fn stille_bleibt_stille_und_klingt_auf_null_aus() {
 }
 
 #[test]
+fn auch_ohne_denormal_schutz_klingt_der_eq_auf_null_aus() {
+    // Die Filter löschen Zustände unter −600 dBFS selbst: kein Rechnen mit denormalen Zahlen,
+    // auch wenn der Aufrufer FTZ/DAZ nicht gesetzt hat, und kein denormaler Wert am Ausgang.
+    assert!(!Schutz::aktiv());
+    let (_g, mut inst) = instanz(&typisch(), 48_000.0);
+    let (mut l, mut r) = (rauschen(48_000, 0.5, 3), rauschen(48_000, 0.5, 4));
+    durchlauf(&mut inst, &mut l, &mut r, None, 256);
+    let mut null_seit = None;
+    for block in 0..1500 {
+        let (mut l, mut r) = ([0.0f32; 480], [0.0f32; 480]);
+        inst.prozess(&mut l, &mut r, None);
+        assert!(l.iter().chain(&r).all(|v| !v.is_subnormal()), "denormaler Wert am Ausgang in Block {block}");
+        if l.iter().chain(&r).all(|v| *v == 0.0) {
+            null_seit.get_or_insert(block);
+        } else {
+            assert!(null_seit.is_none(), "nach Stille wieder Signal in Block {block}");
+        }
+    }
+    assert!(null_seit.is_some_and(|b| b < 800), "Ausgang wird nicht 0: {null_seit:?}");
+}
+
+#[test]
 fn extreme_einstellungen_bleiben_endlich() {
     let fs = 44_100.0;
     // alle 24 Bänder mit ±30 dB und doppelter Skalierung, Frequenzen bis 30 kHz (über Nyquist)

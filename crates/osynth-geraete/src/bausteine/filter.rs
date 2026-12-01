@@ -999,6 +999,9 @@ fn zerlegen(q: &[f64], grad: usize, korr_start: [f64; 2], xa: &[f64; 3], sx: f64
 // Rechnen
 // ---------------------------------------------------------------------------
 
+/// Zustände unter dieser Größe (−600 dBFS) setzt [`Abschnitt::ohne_winzig`] auf 0.
+const WINZIG: f64 = 1e-30;
+
 /// Laufende Koeffizienten eines Abschnitts: Pole (`g`, `k`) und Mischung (`m0·x + m1·v1 + m2·v2`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Lauf {
@@ -1131,6 +1134,19 @@ impl Abschnitt {
     pub fn zuruecksetzen(&mut self) {
         self.ic1 = [0.0; 2];
         self.ic2 = [0.0; 2];
+    }
+
+    /// Zustände unter −600 dBFS auf 0 setzen. So klingt das Filter in endlicher Zeit auf genau 0
+    /// aus und rechnet in der Stille nie mit denormalen Zahlen, auch wenn der Aufrufer FTZ/DAZ
+    /// nicht gesetzt hat ([`crate::bausteine::denormal::Schutz`]). Gelegentlich aufrufen (die
+    /// [`Kaskade`] tut es selbst bei jedem vierten Aufruf); in der Rechenschleife wäre es teuer.
+    #[inline(never)]
+    pub fn ohne_winzig(&mut self) {
+        for v in self.ic1.iter_mut().chain(&mut self.ic2) {
+            if v.abs() < WINZIG {
+                *v = 0.0;
+            }
+        }
     }
 
     fn rampe_fertig(&mut self) {
@@ -1269,6 +1285,8 @@ pub struct Kaskade {
     haupt: [Abschnitt; MAX_TEILE],
     korrektur: [Abschnitt; MAX_TEILE],
     satz: Satz,
+    /// zählt die Aufrufe (jeder vierte räumt winzige Zustände weg)
+    aufrufe: u32,
 }
 
 impl Default for Kaskade {
@@ -1280,7 +1298,7 @@ impl Default for Kaskade {
 impl Kaskade {
     /// Neue Kaskade als Durchlass.
     pub fn neu() -> Kaskade {
-        Kaskade { haupt: std::array::from_fn(|_| Abschnitt::neu()), korrektur: std::array::from_fn(|_| Abschnitt::neu()), satz: Satz::DURCHLASS }
+        Kaskade { haupt: std::array::from_fn(|_| Abschnitt::neu()), korrektur: std::array::from_fn(|_| Abschnitt::neu()), satz: Satz::DURCHLASS, aufrufe: 0 }
     }
 
     /// Koeffizienten sofort setzen. Zustände bestehender Abschnitte bleiben.
@@ -1356,6 +1374,7 @@ impl Kaskade {
             h.prozess_stereo(l, r);
             k.prozess_stereo(l, r);
         }
+        self.aufraeumen();
     }
 
     /// Einen Kanal an Ort und Stelle rechnen.
@@ -1363,6 +1382,20 @@ impl Kaskade {
         for (h, k) in self.haupt.iter_mut().zip(&mut self.korrektur) {
             h.prozess_mono(x);
             k.prozess_mono(x);
+        }
+        self.aufraeumen();
+    }
+
+    /// Bei jedem vierten Aufruf: Zustände unter −600 dBFS auf 0 (siehe [`Abschnitt::ohne_winzig`]).
+    #[inline]
+    fn aufraeumen(&mut self) {
+        self.aufrufe = self.aufrufe.wrapping_add(1);
+        if self.aufrufe & 3 == 0 {
+            for a in self.haupt.iter_mut().chain(&mut self.korrektur) {
+                if a.aktiv {
+                    a.ohne_winzig();
+                }
+            }
         }
     }
 }

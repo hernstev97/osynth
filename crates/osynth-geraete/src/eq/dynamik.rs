@@ -139,6 +139,15 @@ impl DetektorBp {
         self.ic1 = [0.0; 2];
         self.ic2 = [0.0; 2];
     }
+
+    /// Zustände unter −600 dBFS zu 0 (kein Rechnen mit denormalen Zahlen in der Stille).
+    fn ohne_winzig(&mut self) {
+        for v in self.ic1.iter_mut().chain(&mut self.ic2) {
+            if v.abs() < 1e-30 {
+                *v = 0.0;
+            }
+        }
+    }
 }
 
 /// Detektor und Regelung eines dynamischen Bands.
@@ -309,6 +318,9 @@ impl Dynamik {
 
     /// Im Takt: Pegel fortschreiben und den Versatz des Gains in dB bestimmen.
     pub fn takt(&mut self, e: &DynEinstellung, takt_rate: f64) -> f64 {
+        for b in &mut self.bp {
+            b.ohne_winzig();
+        }
         if self.anzahl > 0 {
             let p = self.summe / self.anzahl as f64;
             self.summe = 0.0;

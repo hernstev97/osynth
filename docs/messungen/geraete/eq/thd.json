@@ -1,0 +1,149 @@
+{
+  "messungen": [
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 44100,
+      "ton_hz": 1000,
+      "pegel_dbfs": -1,
+      "thd_n_db": -148.5,
+      "eingang_thd_n_db": -153
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 44100,
+      "ton_hz": 1000,
+      "pegel_dbfs": -60,
+      "thd_n_db": -148,
+      "eingang_thd_n_db": -151.9
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 44100,
+      "ton_hz": 50,
+      "pegel_dbfs": -1,
+      "thd_n_db": -148.7,
+      "eingang_thd_n_db": -153
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 44100,
+      "ton_hz": 50,
+      "pegel_dbfs": -60,
+      "thd_n_db": -148.2,
+      "eingang_thd_n_db": -151.9
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 48000,
+      "ton_hz": 1000,
+      "pegel_dbfs": -1,
+      "thd_n_db": -153.2,
+      "eingang_thd_n_db": -156.7
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 48000,
+      "ton_hz": 1000,
+      "pegel_dbfs": -60,
+      "thd_n_db": -150,
+      "eingang_thd_n_db": -151.2
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 48000,
+      "ton_hz": 50,
+      "pegel_dbfs": -1,
+      "thd_n_db": -148.5,
+      "eingang_thd_n_db": -152.6
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 48000,
+      "ton_hz": 50,
+      "pegel_dbfs": -60,
+      "thd_n_db": -148.8,
+      "eingang_thd_n_db": -152.1
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 96000,
+      "ton_hz": 1000,
+      "pegel_dbfs": -1,
+      "thd_n_db": -148.9,
+      "eingang_thd_n_db": -152.4
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 96000,
+      "ton_hz": 1000,
+      "pegel_dbfs": -60,
+      "thd_n_db": -151.3,
+      "eingang_thd_n_db": -150.7
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 96000,
+      "ton_hz": 50,
+      "pegel_dbfs": -1,
+      "thd_n_db": -149.8,
+      "eingang_thd_n_db": -152.7
+    },
+    {
+      "einstellung": "typisch (8 Bänder)",
+      "abtastrate": 96000,
+      "ton_hz": 50,
+      "pegel_dbfs": -60,
+      "thd_n_db": -149.2,
+      "eingang_thd_n_db": -151.6
+    },
+    {
+      "einstellung": "Glocke 30 Hz +12 dB Q 10 und Glocke 45 Hz −9 dB Q 10",
+      "abtastrate": 96000,
+      "ton_hz": 30,
+      "pegel_dbfs": -13,
+      "thd_n_db": -152.4,
+      "eingang_thd_n_db": -152.9
+    },
+    {
+      "einstellung": "Glocke 30 Hz +12 dB Q 10 und Glocke 45 Hz −9 dB Q 10",
+      "abtastrate": 96000,
+      "ton_hz": 30,
+      "pegel_dbfs": -60,
+      "thd_n_db": -152.8,
+      "eingang_thd_n_db": -151.7
+    },
+    {
+      "einstellung": "Glocke 20 Hz +12 dB Q 30 und Glocke 30 Hz −9 dB Q 30",
+      "abtastrate": 192000,
+      "ton_hz": 20,
+      "pegel_dbfs": -13,
+      "thd_n_db": -152.8,
+      "eingang_thd_n_db": -153
+    },
+    {
+      "einstellung": "Glocke 20 Hz +12 dB Q 30 und Glocke 30 Hz −9 dB Q 30",
+      "abtastrate": 192000,
+      "ton_hz": 20,
+      "pegel_dbfs": -60,
+      "thd_n_db": -151.8,
+      "eingang_thd_n_db": -151.8
+    },
+    {
+      "einstellung": "Glocke 50 Hz +12 dB Q 40 und Glocke 75 Hz −9 dB Q 40",
+      "abtastrate": 96000,
+      "ton_hz": 50,
+      "pegel_dbfs": -13,
+      "thd_n_db": -152.7,
+      "eingang_thd_n_db": -153.1
+    },
+    {
+      "einstellung": "Glocke 50 Hz +12 dB Q 40 und Glocke 75 Hz −9 dB Q 40",
+      "abtastrate": 96000,
+      "ton_hz": 50,
+      "pegel_dbfs": -60,
+      "thd_n_db": -152.2,
+      "eingang_thd_n_db": -151.6
+    }
+  ],
+  "rauschen_bei_stille_spitze": 0
+}

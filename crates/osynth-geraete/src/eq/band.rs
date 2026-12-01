@@ -20,6 +20,12 @@ pub fn art(typ: EqTyp) -> Art {
     }
 }
 
+/// Was die Filter-Bausteine für ein Band des Modells entwerfen sollen, mit dem Gain `gain_db`
+/// (statt `band.gain_db`, wie in [`super::soll::band_antwort`]). Für Messungen und Werkzeuge.
+pub fn vorgabe(band: &osynth_modell::EqBand, gain_db: f64) -> Vorgabe {
+    Vorgabe::neu(art(band.typ), band.frequenz, gain_db, band.q, band.ordnung())
+}
+
 /// Aufbau eines Bands: Ändert er sich, wird das Band kurz aus- und wieder eingeblendet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Aufbau {
