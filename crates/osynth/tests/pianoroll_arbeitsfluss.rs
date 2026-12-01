@@ -1,6 +1,6 @@
 //! Pianoroll im Meilenstein „Arbeitsfluss“ (Paket P): linke Notenkante (OSY-15),
-//! Quantisieren mit Stärke, Swing und Enden (OSY-14), Strg+X (OSY-7), Zoom und
-//! Bildlaufleisten (OSY-3). Echte App, Engine ohne Audio-Gerät (nie hörbar); Clip und Noten
+//! Quantisieren mit Stärke, Swing und Enden (OSY-14; af-02: wirkt sofort), Strg+X (OSY-7),
+//! Zoom (af-08: zweites Z holt den vorigen Ausschnitt zurück) und Bildlaufleisten (OSY-3). Echte App, Engine ohne Audio-Gerät (nie hörbar); Clip und Noten
 //! entstehen über die Oberfläche wie bei Steven.
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
@@ -218,8 +218,39 @@ fn linke_kante_kuerzt_mit_raster_und_mehrfachauswahl() {
 // OSY-14: Quantisieren mit Stärke, Swing und Enden
 // ---------------------------------------------------------------------------------------
 
+/// Stärke bzw. Swing im offenen Feld auf `anteil` der Leiste klicken.
+fn leiste_setzen(pr: &mut Pr, name: &str, anteil: f32) {
+    let r = pr.h.query_by_label(name).unwrap_or_else(|| panic!("{name} fehlt")).rect();
+    pr.klick(pos2(r.min.x + r.width() * anteil, r.center().y));
+}
+
+/// Aufklappfeld mit einem Klick daneben schließen (freie Ecke über der Klaviatur; Esc gehört
+/// im Editor der Auswahl).
+fn feld_schliessen(pr: &mut Pr) {
+    let g = pr.app().pianoroll().gitter();
+    pr.klick(pos2(g.min.x - 30.0, g.min.y - 12.0));
+    assert!(pr.h.query_by_label("Stärke").is_none(), "Feld noch offen");
+}
+
+/// `vorher` einmal mit den Werten des Felds quantisiert (Raster 1/8 fest gewählt).
+fn soll_aus(vorher: &[Note], ziele: &[usize], q: &osynth::pianoroll::QuantWerte) -> Vec<Note> {
+    let mut soll = vorher.to_vec();
+    b::noten_quantisieren_mit(&mut soll, ziele, &b::Quantisierung { schritt: 0.5, staerke: q.staerke, swing: q.swing, enden: q.enden });
+    soll
+}
+
+fn gleich(ist: &[Note], soll: &[Note]) {
+    assert_eq!(ist.len(), soll.len());
+    for (a, e) in ist.iter().zip(soll) {
+        assert!((a.start - e.start).abs() < 1e-9 && (a.laenge - e.laenge).abs() < 1e-9, "{a:?} statt {e:?}");
+    }
+}
+
+/// af-02 (Stevens Antwort vom 1.12., wie Logic): Jede Änderung im Aufklappfeld wirkt sofort,
+/// immer vom Stand beim Öffnen aus; die ganze Sitzung im Feld ist ein Rückgängig-Schritt.
+/// „Anwenden“ gibt es nicht mehr. Q quantisiert weiter mit den eingestellten Werten.
 #[test]
-fn quantisieren_aufklappfeld_und_q_mit_letzten_werten() {
+fn quantisieren_aufklappfeld_wirkt_sofort_und_q_mit_letzten_werten() {
     let mut pr = mit_noten_raster(&[(60, 0.1, 0.6), (62, 0.6, 0.9), (64, 1.04, 1.5)], true);
     let vorher = pr.noten();
     assert!((vorher[0].start - 0.12).abs() < 0.02, "frei gezeichnet: {:?}", vorher[0]);
@@ -227,37 +258,96 @@ fn quantisieren_aufklappfeld_und_q_mit_letzten_werten() {
     // ohne Auswahl: alle Noten (Logic)
     pr.taste(Key::Escape, Modifiers::NONE);
     assert!(pr.app().pianoroll().auswahl.is_empty());
-    // Aufklappfeld: 1/8, Stärke 50 %, Swing etwa zwei Drittel, Enden an, Anwenden
+    // Öffnen allein ändert nichts
     pr.klick_auf("Quantisieren einstellen");
+    assert!(pr.h.query_by_label("Anwenden").is_none(), "„Anwenden“ gibt es nicht mehr");
+    assert_eq!(pr.noten(), vorher, "Öffnen des Felds darf nichts ändern");
+
+    // 1/8 wählen: die Noten sitzen sofort auf dem Achtelraster, das Feld bleibt offen
     pr.klick_auf("1/8");
-    let st = pr.h.query_by_label("Stärke").expect("Stärke").rect();
-    pr.klick(pos2(st.min.x + st.width() * 0.5, st.center().y));
-    let sw = pr.h.query_by_label("Swing").expect("Swing").rect();
-    pr.klick(pos2(sw.min.x + sw.width() * 0.667, sw.center().y));
+    assert_eq!(pr.app().pianoroll().quant.raster, Some(osynth::raster::Raster::Achtel));
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &pr.app().pianoroll().quant));
+    assert!((pr.noten()[0].start - 0.0).abs() < 1e-9 && (pr.noten()[2].start - 1.0).abs() < 1e-9, "nicht sofort quantisiert: {:?}", pr.noten());
+    assert!(pr.h.query_by_label("Stärke").is_some(), "Feld bleibt offen");
+
+    // Stärke 50 %: vom Ausgang aus, nicht auf die schon quantisierten Noten
+    leiste_setzen(&mut pr, "Stärke", 0.5);
+    let q = pr.app().pianoroll().quant;
+    assert!((q.staerke - 0.5).abs() < 0.011, "Stärke {}", q.staerke);
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &q));
+    assert!((pr.noten()[0].start - vorher[0].start * (1.0 - q.staerke)).abs() < 1e-9, "halb zum Raster: {:?}", pr.noten()[0]);
+
+    // Stärke zurück auf 30 %: die Noten rücken wieder näher an den Ausgang
+    leiste_setzen(&mut pr, "Stärke", 0.3);
+    let q = pr.app().pianoroll().quant;
+    assert!((q.staerke - 0.3).abs() < 0.011, "Stärke {}", q.staerke);
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &q));
+    assert!((pr.noten()[0].start - vorher[0].start * (1.0 - q.staerke)).abs() < 1e-9, "Stärke lässt sich nicht zurücknehmen: {:?}", pr.noten()[0]);
+
+    // Stärke 50 %, Swing etwa zwei Drittel, Enden an: jedes Mal sofort
+    leiste_setzen(&mut pr, "Stärke", 0.5);
+    leiste_setzen(&mut pr, "Swing", 0.667);
+    let q = pr.app().pianoroll().quant;
+    assert!((q.swing - 0.67).abs() < 0.011, "Swing {}", q.swing);
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &q));
     pr.klick_auf("Notenenden");
     let q = pr.app().pianoroll().quant;
-    assert_eq!(q.raster, Some(osynth::raster::Raster::Achtel));
-    assert!((q.staerke - 0.5).abs() < 0.011, "Stärke {}", q.staerke);
-    assert!((q.swing - 0.67).abs() < 0.011, "Swing {}", q.swing);
     assert!(q.enden);
-    pr.klick_auf("Anwenden");
-    assert!(pr.h.query_by_label("Anwenden").is_none(), "Feld bleibt nach Anwenden offen");
-
-    let mut soll = vorher.clone();
-    let rechnung = b::Quantisierung { schritt: 0.5, staerke: q.staerke, swing: q.swing, enden: true };
-    b::noten_quantisieren_mit(&mut soll, &[0, 1, 2], &rechnung);
     let ist = pr.noten();
-    for (a, e) in ist.iter().zip(&soll) {
-        assert!((a.start - e.start).abs() < 1e-9 && (a.laenge - e.laenge).abs() < 1e-9, "{a:?} statt {e:?}");
-    }
+    gleich(&ist, &soll_aus(&vorher, &[0, 1, 2], &q));
     // zweite Note (0,62) rückt halb zum geswingten Punkt 0,67
     assert!((ist[1].start - (vorher[1].start + (0.67 - vorher[1].start) * 0.5)).abs() < 1e-9);
+
+    // Feld schließen; die ganze Sitzung ist ein Schritt
+    feld_schliessen(&mut pr);
+    assert_eq!(pr.noten(), ist, "Schließen ändert nichts mehr");
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher, "ein Rückgängig nimmt die ganze Sitzung zurück");
+    pr.taste(Key::Z, strg() | Modifiers::SHIFT);
+    assert_eq!(pr.noten(), ist, "Wiederholen bringt sie zurück");
 
     // Rückgängig, dann Q: dieselben Werte
     pr.taste(Key::Z, strg());
     assert_eq!(pr.noten(), vorher);
     pr.taste(Key::Q, Modifiers::NONE);
     assert_eq!(pr.noten(), ist);
+}
+
+/// af-02: Mit Auswahl wirkt das Feld nur auf die gewählten Noten (wie Q). Ein neues Öffnen
+/// beginnt mit dem Stand von dann, und ein Rückgängig bei offenem Feld stellt den Ausgang her.
+#[test]
+fn quantisieren_aufklappfeld_nur_auswahl_und_neue_sitzung() {
+    let mut pr = mit_noten_raster(&[(60, 0.1, 0.6), (62, 0.6, 0.9), (64, 1.04, 1.5)], true);
+    let vorher = pr.noten();
+    // mittlere Note wählen
+    let p = pr.punkt(62, 0.75);
+    pr.klick(p);
+    assert_eq!(pr.app().pianoroll().auswahl, vec![1]);
+    pr.klick_auf("Quantisieren einstellen");
+    pr.klick_auf("1/8");
+    let n = pr.noten();
+    assert!((n[1].start - 0.5).abs() < 1e-9, "gewählte Note nicht quantisiert: {:?}", n[1]);
+    assert_eq!((n[0], n[2]), (vorher[0], vorher[2]), "nicht gewählte Noten bleiben");
+    // Rückgängig bei offenem Feld: Ausgang; die nächste Änderung rechnet wieder von dort
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher);
+    assert!(pr.h.query_by_label("Stärke").is_some(), "Feld bleibt offen");
+    leiste_setzen(&mut pr, "Stärke", 0.5);
+    let q = pr.app().pianoroll().quant;
+    gleich(&pr.noten(), &soll_aus(&vorher, &[1], &q));
+    feld_schliessen(&mut pr);
+    let erste = pr.noten();
+
+    // zweite Sitzung: Ausgang ist der Stand von jetzt; Stärke 100 % setzt ganz aufs Raster
+    pr.klick_auf("Quantisieren einstellen");
+    leiste_setzen(&mut pr, "Stärke", 1.0);
+    assert!((pr.noten()[1].start - 0.5).abs() < 1e-9);
+    feld_schliessen(&mut pr);
+    // zwei Sitzungen sind zwei Schritte
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), erste);
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -329,6 +419,84 @@ fn zoom_senkrecht_und_auf_auswahl() {
     }
 }
 
+/// af-08 (Stevens Antwort vom 1.12., wie Logic): Ein zweites Z holt den Ausschnitt von vor
+/// dem ersten Z zurück, waagrecht und senkrecht. Hat sich dazwischen der Ausschnitt oder die
+/// Auswahl geändert, zoomt Z wieder hinein.
+#[test]
+fn zweites_z_holt_den_vorigen_ausschnitt_zurueck() {
+    let mut pr = mit_noten(&[(60, 1.0, 5.0), (67, 5.0, 7.0)]);
+    let sicht = |pr: &Pr| {
+        let r = pr.app().pianoroll();
+        (r.achse, r.zeile_h, r.oben)
+    };
+    let p = pr.punkt(60, 1.25);
+    pr.klick(p);
+    let vorher = sicht(&pr);
+    pr.taste(Key::Z, Modifiers::NONE);
+    let gezoomt = sicht(&pr);
+    assert_ne!(gezoomt, vorher, "Z zoomt nicht hinein");
+    assert_eq!(gezoomt.1, osynth::pianoroll::ZEILE_MAX);
+    // zweites Z: genau der Ausschnitt von vorher (Zoom und Bildlauf, beide Richtungen)
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), vorher, "zweites Z holt den vorigen Ausschnitt nicht zurück");
+    // drittes Z zoomt wieder hinein
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), gezoomt);
+
+    // dazwischen gescrollt (Mausrad): Z zoomt neu hinein, statt zurückzuspringen
+    let mitte = pr.app().pianoroll().gitter().center();
+    pr.h.event(Event::PointerMoved(mitte));
+    pr.h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -2.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+    pr.schritte(30);
+    let gescrollt = sicht(&pr);
+    assert!(gescrollt.2 < gezoomt.2 - 0.5, "Rad scrollt nicht: {} → {}", gezoomt.2, gescrollt.2);
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), gezoomt, "nach dem Scrollen zoomt Z wieder auf die Auswahl");
+
+    // dazwischen die Auswahl geändert: Z zoomt auf die neue Auswahl (hier: den ganzen Clip)
+    pr.taste(Key::Escape, Modifiers::NONE);
+    assert!(pr.app().pianoroll().auswahl.is_empty());
+    pr.taste(Key::Z, Modifiers::NONE);
+    let clip = sicht(&pr);
+    assert_ne!(clip, vorher, "Z springt trotz geänderter Auswahl zurück");
+    let r = pr.app().pianoroll();
+    let clip_px = 8.0 * r.achse.px_pro_schlag;
+    assert!(clip_px > r.gitter().width() as f64 * 0.85 && clip_px <= r.gitter().width() as f64, "Clip {clip_px} px");
+    // und von dort führt ein zweites Z zurück zum Ausschnitt mit der einen Note
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), gezoomt);
+    // das Arrangement bleibt bei alledem, wie es ist (Z ging an den Editor)
+    assert_eq!(pr.noten().len(), 2);
+}
+
+/// Sichtbare Bildlaufleisten der Pianoroll (waagrecht, senkrecht). Eine Leiste ist nur als
+/// Bedienelement da, solange sie zu sehen ist (af-09); dieselbe Leiste gibt es im Arrangement,
+/// deshalb zählen nur die im Editor.
+fn leisten(pr: &mut Pr) -> (Option<egui::Rect>, Option<egui::Rect>) {
+    pr.h.step();
+    let oben = pr.app().pianoroll().gitter().min.y - 0.5;
+    let w = pr.h.query_all_by_label("Bildlauf waagrecht").map(|n| n.rect()).find(|r| r.min.y >= oben);
+    let s = pr.h.query_all_by_label("Bildlauf senkrecht").map(|n| n.rect()).find(|r| r.min.y >= oben);
+    (w, s)
+}
+
+/// Wann egui das nächste Bild von sich aus zeichnet (0 = sofort).
+fn naechstes_bild(pr: &Pr) -> std::time::Duration {
+    pr.h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
+}
+
+/// Maus in den Randstreifen stellen und warten, bis die Leiste von allein erscheint.
+fn rand_anfahren(pr: &mut Pr, p: Pos2) {
+    pr.h.event(Event::PointerMoved(p));
+    pr.schritte((osynth::widgets::BILDLAUF_RAND_VERZUG * 60.0) as usize + 4);
+}
+
+fn rad(pr: &mut Pr, p: Pos2, delta: egui::Vec2) {
+    pr.h.event(Event::PointerMoved(p));
+    pr.h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+    pr.h.step();
+}
+
 #[test]
 fn bildlaufleisten_verschieben_den_ausschnitt() {
     let mut pr = mit_noten(&[(60, 1.0, 2.0)]);
@@ -339,22 +507,26 @@ fn bildlaufleisten_verschieben_den_ausschnitt() {
     let links0 = pr.app().pianoroll().achse.links;
     let oben0 = pr.app().pianoroll().oben;
 
-    // dieselbe Leiste gibt es auch im Arrangement: die unter dem Notengitter nehmen
-    let gitter = pr.app().pianoroll().gitter();
-    let w = pr.h.query_all_by_label("Bildlauf waagrecht").map(|n| n.rect()).find(|r| r.min.y >= gitter.max.y - 0.5).expect("waagrechte Leiste");
-    assert!(w.height() <= osynth::bildlauf::DICKE + 0.5 && w.min.y >= pr.app().pianoroll().gitter().max.y - 0.5);
+    // die Maus an den unteren Rand des Editors: die waagrechte Leiste erscheint dort
+    let (w, s) = pr.app().pianoroll().bildlauf_lage();
+    rand_anfahren(&mut pr, pos2(w.max.x - 40.0, w.center().y));
+    let sichtbar = leisten(&mut pr).0.expect("waagrechte Leiste");
+    assert!((sichtbar.min.y - w.min.y).abs() < 1.0 && (sichtbar.height() - osynth::bildlauf::DICKE).abs() < 1.0, "{sichtbar:?} statt {w:?}");
     // Griff liegt dort, wo der Ausschnitt ist: daran nach rechts ziehen
     let inhalt = (0.0, 8.0 + 2.0 * 4.0);
     let sicht = (links0, pr.app().pianoroll().gitter().width() as f64 / pr.app().pianoroll().achse.px_pro_schlag);
-    let (gx, gl) = osynth::bildlauf::griff(w.width() - 4.0, inhalt, sicht);
-    let von = pos2(w.min.x + 2.0 + gx + gl / 2.0, w.center().y);
+    let (b0, bl) = osynth::bildlauf::bahn(w.width());
+    let (gx, gl) = osynth::bildlauf::griff(bl, inhalt, sicht);
+    let von = pos2(w.min.x + b0 + gx + gl / 2.0, w.center().y);
+    pr.h.event(Event::PointerMoved(von));
+    pr.schritte(2);
     pr.ziehen(von, von + vec2(200.0, 0.0));
     let links1 = pr.app().pianoroll().achse.links;
     assert!(links1 > links0 + 0.5, "waagrecht nicht verschoben: {links0} → {links1}");
 
-    // Klick rechts neben den Griff blättert eine Seite weiter, links zurück
-    let gitter = pr.app().pianoroll().gitter();
-    let s = pr.h.query_all_by_label("Bildlauf senkrecht").map(|n| n.rect()).find(|r| r.min.y >= gitter.min.y - 0.5 && r.min.x >= gitter.max.x - 0.5).expect("senkrechte Leiste");
+    // senkrecht: Klick unter den Griff blättert eine Seite weiter, darüber zurück
+    rand_anfahren(&mut pr, pos2(s.center().x, s.max.y - 3.0));
+    assert!(leisten(&mut pr).1.is_some(), "senkrechte Leiste");
     assert!(s.width() <= osynth::bildlauf::DICKE + 0.5);
     pr.klick(pos2(s.center().x, s.max.y - 3.0));
     let oben1 = pr.app().pianoroll().oben;
@@ -363,6 +535,127 @@ fn bildlaufleisten_verschieben_den_ausschnitt() {
     assert!(pr.app().pianoroll().oben > oben1, "nicht zurück geblättert");
     // die Noten bleiben dabei unberührt
     assert_eq!(pr.noten().len(), 1);
+}
+
+/// af-09 (Stevens Antwort vom 1.12., wie macOS): Die Leisten liegen über der Fläche, nehmen
+/// keinen Platz weg und sind nur zu sehen, wenn gescrollt wird oder die Maus am Rand steht.
+/// Danach blenden sie aus, ohne dass egui dauernd neu zeichnet.
+#[test]
+fn bildlaufleisten_liegen_ueber_der_flaeche_und_blenden_aus() {
+    use osynth::widgets::{BILDLAUF_BLENDE, BILDLAUF_STEHZEIT};
+    let mut pr = mit_noten(&[(60, 1.0, 2.0)]);
+    let p = pr.punkt(60, 1.5);
+    pr.klick(p);
+    pr.taste(Key::Z, Modifiers::NONE);
+    // lange genug in Ruhe: keine Leiste
+    pr.h.event(Event::PointerMoved(pos2(5.0, 300.0)));
+    pr.schritte(120);
+    assert_eq!(leisten(&mut pr), (None, None), "ohne Anlass ist keine Leiste zu sehen");
+    assert!(naechstes_bild(&pr) >= std::time::Duration::from_millis(100), "in Ruhe zeichnet die Leiste nicht neu: {:?}", naechstes_bild(&pr));
+
+    // kein eigener Streifen mehr: Die Noten reichen bis an den rechten Rand des Editors, die
+    // Anschlag-Spur bis an den unteren; die Leisten liegen darüber
+    let roll = pr.app().pianoroll();
+    let (gitter, (w, s)) = (roll.gitter(), roll.bildlauf_lage());
+    let spur = roll.anschlagspur().expect("Anschlag-Spur").rect;
+    assert!((s.max.x - gitter.max.x).abs() < 0.5 && s.min.x > gitter.min.x, "senkrechte Leiste liegt nicht über dem Gitter: {s:?} in {gitter:?}");
+    assert!(w.min.y < spur.max.y + 6.5 && w.max.y > spur.max.y, "waagrechte Leiste liegt nicht über der Anschlag-Spur: {w:?}, Spur {spur:?}");
+    let fenster = pr.h.ctx.content_rect();
+    // (Fensterrand und Rahmen des unteren Bereichs: 15 Punkte; vorher kamen 10 für die Leiste dazu)
+    assert!(fenster.max.x - gitter.max.x < 16.0, "rechts neben den Noten ist noch ein Streifen frei: {} bis {}", gitter.max.x, fenster.max.x);
+
+    // Mausrad senkrecht: die senkrechte Leiste erscheint sofort, die waagrechte nicht
+    let mitte = gitter.center();
+    let oben0 = pr.app().pianoroll().oben;
+    rad(&mut pr, mitte, vec2(0.0, -2.0));
+    let (lw, ls) = leisten(&mut pr);
+    assert!(ls.is_some() && lw.is_none(), "nach dem Scrollen: waagrecht {lw:?}, senkrecht {ls:?}");
+    // … bleibt, solange der Bildlauf noch nachläuft, und danach etwa eine Sekunde
+    let mut oben = pr.app().pianoroll().oben;
+    for _ in 0..200 {
+        pr.h.step();
+        let neu = pr.app().pianoroll().oben;
+        if neu == oben {
+            break;
+        }
+        oben = neu;
+    }
+    assert!(oben < oben0 - 0.5, "Rad scrollt nicht: {oben0} → {oben}");
+    let bilder = |s: f64| (s * 60.0).round() as usize;
+    pr.schritte(bilder(BILDLAUF_STEHZEIT) - 8);
+    assert!(leisten(&mut pr).1.is_some(), "Leiste ist vor Ablauf der Stehzeit weg");
+    // während der Blende zeichnet egui sofort neu
+    pr.schritte(bilder(BILDLAUF_BLENDE / 2.0) + 8);
+    assert!(leisten(&mut pr).1.is_some(), "Leiste blendet nicht weich aus");
+    assert_eq!(naechstes_bild(&pr), std::time::Duration::ZERO, "während der Blende muss neu gezeichnet werden");
+    // danach ist sie weg, und es wird nicht mehr von ihr aus neu gezeichnet
+    pr.schritte(bilder(BILDLAUF_BLENDE) + 8);
+    assert_eq!(leisten(&mut pr), (None, None), "Leiste blendet nicht aus");
+    assert!(naechstes_bild(&pr) >= std::time::Duration::from_millis(100), "nach der Blende zeichnet die Leiste weiter neu: {:?}", naechstes_bild(&pr));
+
+    // Maus am rechten Rand der Noten: die Leiste erscheint nach kurzem Verzug und bleibt,
+    // solange die Maus dort steht
+    let am_rand = pos2(s.center().x, s.center().y);
+    pr.h.event(Event::PointerMoved(am_rand));
+    pr.schritte(3);
+    assert!(leisten(&mut pr).1.is_none(), "Leiste blitzt schon beim Überqueren des Rands auf");
+    rand_anfahren(&mut pr, am_rand);
+    assert!(leisten(&mut pr).1.is_some(), "Leiste erscheint nicht, wenn die Maus am Rand steht");
+    pr.schritte(bilder(3.0 * (BILDLAUF_STEHZEIT + BILDLAUF_BLENDE)));
+    assert!(leisten(&mut pr).1.is_some(), "Leiste verschwindet unter der Maus");
+    // Maus weg: nach Stehzeit und Blende ist sie wieder aus
+    pr.h.event(Event::PointerMoved(mitte));
+    pr.schritte(bilder(BILDLAUF_STEHZEIT + BILDLAUF_BLENDE) + 8);
+    assert_eq!(leisten(&mut pr), (None, None));
+}
+
+/// af-09: Unter der ausgeblendeten Leiste bleibt alles bedienbar. Eine Note, die bis an den
+/// rechten Rand reicht, lässt sich dort anklicken; erst wenn die Leiste zu sehen ist, gehört
+/// der Streifen ihr.
+#[test]
+fn noten_unter_der_ausgeblendeten_bildlaufleiste_bleiben_bedienbar() {
+    let mut pr = mit_noten(&[(60, 1.0, 8.0), (64, 0.0, 0.5)]);
+    // auf die kurze Note zoomen: die lange (C3) läuft rechts aus dem Bild
+    let p = pr.punkt(64, 0.25);
+    pr.klick(p);
+    pr.taste(Key::Z, Modifiers::NONE);
+    // Strg+↑: Zeilen flacher, beide Töne im Bild
+    for _ in 0..3 {
+        pr.taste(Key::ArrowUp, strg());
+    }
+    pr.taste(Key::Escape, Modifiers::NONE);
+    pr.h.event(Event::PointerMoved(pos2(5.0, 300.0)));
+    pr.schritte(120);
+    assert_eq!(leisten(&mut pr), (None, None));
+    assert!(pr.app().pianoroll().auswahl.is_empty());
+    let (_, s) = pr.app().pianoroll().bildlauf_lage();
+    let auf_note = pos2(s.center().x, pr.punkt(60, 1.0).y);
+    assert!(s.contains(auf_note), "C3 nicht im Bild: {auf_note:?} in {s:?}");
+
+    // Klick im Streifen der Leiste: trifft die Note darunter
+    pr.klick(auf_note);
+    assert_eq!(pr.app().pianoroll().auswahl, vec![0], "Klick am rechten Rand erreicht die Note nicht");
+    // solange dort am Inhalt gearbeitet wird, drängt sich die Leiste nicht dazwischen
+    pr.schritte(60);
+    assert_eq!(leisten(&mut pr), (None, None), "Leiste erscheint über der Note, die gerade bedient wird");
+    let oben = pr.app().pianoroll().oben;
+    // dasselbe mit Ziehen: die Note wandert einen Halbton nach oben, der Ausschnitt bleibt
+    pr.ziehen(auf_note, auf_note - vec2(0.0, pr.app().pianoroll().zeile_h));
+    assert_eq!(pr.noten()[0].tonhoehe, 61, "Ziehen am rechten Rand erreicht die Note nicht");
+    assert_eq!(pr.app().pianoroll().oben, oben);
+    pr.taste(Key::Z, strg());
+
+    // Maus aus dem Streifen und wieder hinein: jetzt erscheint die Leiste, und der Klick
+    // an derselben Stelle gehört ihr (blättert), nicht mehr der Note
+    pr.taste(Key::Escape, Modifiers::NONE);
+    pr.h.event(Event::PointerMoved(pos2(s.min.x - 80.0, auf_note.y)));
+    pr.schritte(4);
+    rand_anfahren(&mut pr, pos2(s.center().x, s.max.y - 4.0));
+    assert!(leisten(&mut pr).1.is_some(), "Leiste erscheint nicht");
+    pr.klick(pos2(s.center().x, s.max.y - 4.0));
+    assert!(pr.app().pianoroll().oben < oben - 1.0, "Klick in die Bahn blättert nicht");
+    assert!(pr.app().pianoroll().auswahl.is_empty(), "Klick auf die sichtbare Leiste wählt eine Note");
+    assert_eq!(pr.noten()[0].tonhoehe, 60);
 }
 
 // ---------------------------------------------------------------------------------------

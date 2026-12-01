@@ -2053,7 +2053,8 @@ impl App {
             e.projekt(&self.sitzung.projekt);
         }
         // solange die Automation schreibt, bleibt es ein Rückgängig-Schritt
-        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused() || self.automation.schreibt() || crate::eigen::haelt(&ctx);
+        // af-02: eine Sitzung im Aufklappfeld „Quantisieren“ ist ein Schritt
+        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused() || self.automation.schreibt() || crate::eigen::haelt(&ctx) || self.roll.quant_feld_offen(&ctx);
         self.verlauf.bild_ende(&self.sitzung.projekt, haelt);
         self.fenstertitel(&ctx);
 

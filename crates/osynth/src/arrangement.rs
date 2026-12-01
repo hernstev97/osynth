@@ -288,13 +288,12 @@ impl Arrangement {
         let koepfe_r = Rect::from_min_max(pos2(innen.min.x, werkzeug_r.max.y), pos2(innen.min.x + theme::SPURKOPF_B, innen.max.y));
         let flaeche_r = Rect::from_min_max(pos2(koepfe_r.max.x, werkzeug_r.max.y), innen.max);
         let lineal_r = Rect::from_min_size(flaeche_r.min, vec2(flaeche_r.width(), theme::LINEAL_H));
-        // Bildlaufleisten rechts und unten (OSY-3); Spuren und Köpfe enden darüber
-        let bl = crate::widgets::BILDLAUF_B;
+        // Bildlaufleisten (OSY-3) liegen über der Spurfläche und nehmen keinen Platz weg (af-09)
         // globale Spur (Taktart, Tempo) zwischen Lineal und Spuren (OSY-23)
         let global_h = self.tempospur.hoehe();
-        let global_r = Rect::from_min_size(pos2(flaeche_r.min.x, lineal_r.max.y), vec2(flaeche_r.width() - bl, global_h));
+        let global_r = Rect::from_min_size(pos2(flaeche_r.min.x, lineal_r.max.y), vec2(flaeche_r.width(), global_h));
         let global_kopf_r = Rect::from_min_size(pos2(koepfe_r.min.x, lineal_r.max.y), vec2(koepfe_r.width(), global_h));
-        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, global_r.max.y), pos2(flaeche_r.max.x - bl, flaeche_r.max.y - bl));
+        let spuren_r = Rect::from_min_max(pos2(flaeche_r.min.x, global_r.max.y), flaeche_r.max);
         let koepfe_r = Rect::from_min_max(koepfe_r.min, pos2(koepfe_r.max.x, spuren_r.max.y));
         self.spuren_rect = spuren_r;
 
@@ -317,9 +316,10 @@ impl Arrangement {
         self.tempospur.zeichnen(ui, global_r, global_kopf_r, &achse, self.raster, d.projekt, d.status.position);
         self.spur_ziehen_fuehren(ui, &p, d.projekt);
         self.ablage_leiste(ui, &p, d.projekt, d.auswahl, d.aktionen, d.startmarker);
-        self.bildlaufleisten(ui, flaeche_r, spuren_r, koepfe_r, d.projekt);
         self.startmarker_zeichnen(&p, lineal_r, spuren_r, d.startmarker);
         self.playhead(&p, lineal_r, spuren_r, d.status.position, d.status.spielt);
+        // zuletzt: Die Leisten liegen über Clips, Startmarker und Playhead (af-09)
+        self.bildlaufleisten(ui, spuren_r, d.projekt);
         self.t_menue_zeigen(ui.ctx());
 
         // Trennlinien und Rand
@@ -513,16 +513,11 @@ impl Arrangement {
         self.zoom_vorher = Some((vorher, self.ansicht()));
     }
 
-    /// Bildlaufleisten unten (Zeit) und rechts (Spuren), dazu die Ecke und der Streifen unter
-    /// den Spurköpfen.
-    fn bildlaufleisten(&mut self, ui: &mut egui::Ui, flaeche: Rect, spuren: Rect, koepfe: Rect, p: &Projekt) {
+    /// Bildlaufleisten unten (Zeit) und rechts (Spuren). Sie liegen über der Spurfläche und
+    /// blenden sich aus (af-09, [`crate::widgets::bildlaufleiste`]).
+    fn bildlaufleisten(&mut self, ui: &mut egui::Ui, spuren: Rect, p: &Projekt) {
         use crate::widgets::{Richtung, bildlaufleiste};
-        let waag = Rect::from_min_max(pos2(flaeche.min.x, spuren.max.y), pos2(spuren.max.x, flaeche.max.y));
-        let senk = Rect::from_min_max(pos2(spuren.max.x, spuren.min.y), pos2(flaeche.max.x, spuren.max.y));
-        let pa = ui.painter();
-        pa.rect_filled(Rect::from_min_max(pos2(koepfe.min.x, spuren.max.y), pos2(koepfe.max.x, flaeche.max.y)), 0.0, theme::PANEL);
-        pa.rect_filled(Rect::from_min_max(pos2(spuren.max.x, spuren.max.y), flaeche.max), 0.0, theme::PANEL);
-        malen::hstrich(pa, koepfe.min.x, koepfe.max.x - 1.0, spuren.max.y, theme::LINE);
+        let (waag, senk) = self.bildlauf_lage();
         // Zeit: Inhalt = Projekt plus vier Takte, mindestens der Anfangsbereich und das Sichtbare
         let zk = p.zeitkarte();
         let sichtbar = spuren.width() as f64 / self.achse.px_pro_schlag;
@@ -539,13 +534,15 @@ impl Arrangement {
         }
     }
 
-    /// Lage der Bildlaufleisten im letzten Bild (waagerecht, senkrecht), für Tests und Bilder.
+    /// Lage der Bildlaufleisten im letzten Bild (waagerecht, senkrecht), für Tests und Bilder:
+    /// die Streifen am unteren und rechten Rand der Spurfläche über deren ganze Länge. Die Ecke
+    /// unten rechts lassen die Griffe frei.
     pub fn bildlauf_lage(&self) -> (Rect, Rect) {
         let r = self.spuren_rect;
         let bl = crate::widgets::BILDLAUF_B;
         (
-            Rect::from_min_max(pos2(r.min.x, r.max.y), pos2(r.max.x, r.max.y + bl)),
-            Rect::from_min_max(pos2(r.max.x, r.min.y), pos2(r.max.x + bl, r.max.y)),
+            Rect::from_min_max(pos2(r.min.x, r.max.y - bl), r.max),
+            Rect::from_min_max(pos2(r.max.x - bl, r.min.y), r.max),
         )
     }
 
