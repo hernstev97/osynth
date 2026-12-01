@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Kennlinie: beide Kurven und Differenz</title>
+<rect x="0" y="0" width="960" height="640" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Kennlinie: beide Kurven und Differenz</text>
+<line x1="76.00" y1="42.00" x2="102.00" y2="42.00" stroke="#257de0" stroke-width="2.00"/>
+<text x="110.00" y="46.00" text-anchor="start" font-size="12" fill="#191919">Pro-L 2</text>
+<line x1="179.04" y1="42.00" x2="205.04" y2="42.00" stroke="#f47230" stroke-width="2.00" stroke-dasharray="7 4"/>
+<text x="213.04" y="46.00" text-anchor="start" font-size="12" fill="#191919">OSYNTH Limiter</text>
+<line x1="329.12" y1="42.00" x2="355.12" y2="42.00" stroke="#9a9a9a" stroke-width="1.00"/>
+<text x="363.12" y="46.00" text-anchor="start" font-size="12" fill="#191919">ohne Bearbeitung</text>
+<line x1="492.64" y1="42.00" x2="518.64" y2="42.00" stroke="#6a4ce2" stroke-width="2.00"/>
+<text x="526.64" y="46.00" text-anchor="start" font-size="12" fill="#191919">Differenz: OSYNTH Limiter − Pro-L 2</text>
+<line x1="100.34" y1="62.00" x2="100.34" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="235.56" y1="62.00" x2="235.56" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="370.78" y1="62.00" x2="370.78" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="506.00" y1="62.00" x2="506.00" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="641.22" y1="62.00" x2="641.22" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="776.44" y1="62.00" x2="776.44" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="911.66" y1="62.00" x2="911.66" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="343.00" x2="936.00" y2="343.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="296.17" x2="936.00" y2="296.17" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="249.33" x2="936.00" y2="249.33" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="202.50" x2="936.00" y2="202.50" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="155.67" x2="936.00" y2="155.67" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="108.83" x2="936.00" y2="108.83" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="936.00" y2="62.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="343.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="343.00" x2="936.00" y2="343.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="62.00" width="860.00" height="281.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#9a9a9a" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="round" points="76.00,398.26 936.00,100.40"/>
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="100.34,286.81 154.43,268.08 208.52,249.34 262.60,230.61 316.69,211.88 370.78,193.14 424.87,174.41 478.96,155.68 533.04,136.94 587.13,118.48 641.22,118.32 695.31,118.32 749.40,118.32 803.48,118.32 857.57,118.32 911.66,118.31"/>
+<circle cx="100.34" cy="286.81" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="154.43" cy="268.08" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="208.52" cy="249.34" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="262.60" cy="230.61" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="316.69" cy="211.88" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="370.78" cy="193.14" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="424.87" cy="174.41" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="478.96" cy="155.68" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="533.04" cy="136.94" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="587.13" cy="118.48" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="641.22" cy="118.32" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="695.31" cy="118.32" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="749.40" cy="118.32" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="803.48" cy="118.32" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="857.57" cy="118.32" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="911.66" cy="118.31" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<polyline fill="none" stroke="#f47230" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 4" points="100.34,286.80 154.43,268.07 208.52,249.33 262.60,230.60 316.69,211.87 370.78,193.13 424.87,174.40 478.96,155.67 533.04,136.94 587.13,118.64 641.22,118.64 695.31,118.64 749.40,118.64 803.48,118.64 857.57,118.64 911.66,118.53"/>
+</g>
+<text x="68.00" y="347.00" text-anchor="end" font-size="11" fill="#666666">−25</text>
+<text x="68.00" y="300.17" text-anchor="end" font-size="11" fill="#666666">−20</text>
+<text x="68.00" y="253.33" text-anchor="end" font-size="11" fill="#666666">−15</text>
+<text x="68.00" y="206.50" text-anchor="end" font-size="11" fill="#666666">−10</text>
+<text x="68.00" y="159.67" text-anchor="end" font-size="11" fill="#666666">−5</text>
+<text x="68.00" y="112.83" text-anchor="end" font-size="11" fill="#666666">0</text>
+<text x="68.00" y="66.00" text-anchor="end" font-size="11" fill="#666666">5</text>
+<text x="18.00" y="202.50" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 202.50)">Ausgangspegel in dBFS</text>
+<line x1="100.34" y1="379.00" x2="100.34" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="235.56" y1="379.00" x2="235.56" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="370.78" y1="379.00" x2="370.78" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="506.00" y1="379.00" x2="506.00" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="641.22" y1="379.00" x2="641.22" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="776.44" y1="379.00" x2="776.44" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="911.66" y1="379.00" x2="911.66" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="584.00" x2="936.00" y2="584.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="543.00" x2="936.00" y2="543.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="502.00" x2="936.00" y2="502.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="461.00" x2="936.00" y2="461.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="420.00" x2="936.00" y2="420.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="379.00" x2="936.00" y2="379.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="379.00" x2="76.00" y2="584.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="584.00" x2="936.00" y2="584.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld1"><rect x="76.00" y="379.00" width="860.00" height="205.00"/></clipPath>
+<g clip-path="url(#feld1)">
+<polyline fill="none" stroke="#6a4ce2" stroke-width="1.50" stroke-linejoin="round" stroke-linecap="round" points="100.34,415.90 154.43,415.89 208.52,415.89 262.60,415.90 316.69,415.89 370.78,415.89 424.87,415.89 478.96,415.89 533.04,416.51 587.13,486.85 641.22,558.83 695.31,558.84 749.40,558.85 803.48,558.86 857.57,558.87 911.66,514.66"/>
+<circle cx="100.34" cy="415.90" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="154.43" cy="415.89" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="208.52" cy="415.89" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="262.60" cy="415.90" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="316.69" cy="415.89" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="370.78" cy="415.89" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="424.87" cy="415.89" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="478.96" cy="415.89" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="533.04" cy="416.51" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="587.13" cy="486.85" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="641.22" cy="558.83" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="695.31" cy="558.84" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="749.40" cy="558.85" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="803.48" cy="558.86" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="857.57" cy="558.87" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="911.66" cy="514.66" r="3.00" fill="#6a4ce2" stroke="#ffffff" stroke-width="1.00"/>
+</g>
+<text x="68.00" y="588.00" text-anchor="end" font-size="11" fill="#666666">−0,04</text>
+<text x="68.00" y="547.00" text-anchor="end" font-size="11" fill="#666666">−0,03</text>
+<text x="68.00" y="506.00" text-anchor="end" font-size="11" fill="#666666">−0,02</text>
+<text x="68.00" y="465.00" text-anchor="end" font-size="11" fill="#666666">−0,01</text>
+<text x="68.00" y="424.00" text-anchor="end" font-size="11" fill="#666666">0,00</text>
+<text x="68.00" y="383.00" text-anchor="end" font-size="11" fill="#666666">0,01</text>
+<text x="18.00" y="481.50" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 481.50)">Differenz in dB</text>
+<text x="100.34" y="602.00" text-anchor="middle" font-size="11" fill="#666666">−30</text>
+<text x="235.56" y="602.00" text-anchor="middle" font-size="11" fill="#666666">−25</text>
+<text x="370.78" y="602.00" text-anchor="middle" font-size="11" fill="#666666">−20</text>
+<text x="506.00" y="602.00" text-anchor="middle" font-size="11" fill="#666666">−15</text>
+<text x="641.22" y="602.00" text-anchor="middle" font-size="11" fill="#666666">−10</text>
+<text x="776.44" y="602.00" text-anchor="middle" font-size="11" fill="#666666">−5</text>
+<text x="911.66" y="602.00" text-anchor="middle" font-size="11" fill="#666666">0</text>
+<text x="506.00" y="624.00" text-anchor="middle" font-size="12" fill="#666666">Eingangspegel in dBFS</text>
+</svg>

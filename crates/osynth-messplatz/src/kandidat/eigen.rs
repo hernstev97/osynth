@@ -89,13 +89,14 @@ pub struct EigenKandidat {
     zustand_sha: Option<String>,
 }
 
-/// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`.
+/// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`.
 pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
     match spec.strip_prefix("eigen:") {
         Some("kanal-eq") => Ok(EigenArt::KanalEq),
         Some("kompressor") => Ok(EigenArt::Kompressor),
         Some("werkzeug") => Ok(EigenArt::Werkzeug),
-        _ => Err(format!("„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“ und „eigen:werkzeug“")),
+        Some("limiter") => Ok(EigenArt::Limiter),
+        _ => Err(format!("„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“ und „eigen:limiter“")),
     }
 }
 

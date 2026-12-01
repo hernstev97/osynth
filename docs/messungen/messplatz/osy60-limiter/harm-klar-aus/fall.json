@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "harm-klar-aus",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 240,
+  "kandidat": {
+    "name": "OSYNTH Limiter",
+    "spec": "eigen:limiter",
+    "parameter": [
+      {"id": 0, "name": "Verstärkung", "normiert": 0.4, "text": "12,0 dB"},
+      {"id": 1, "name": "Deckel", "normiert": 0.9166666666666666, "text": "−1,0 dB"},
+      {"id": 2, "name": "Stil", "normiert": 0.0, "text": "Klar"},
+      {"id": 8, "name": "Überabtastung", "normiert": 0.0, "text": "Aus"}
+    ]
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 137, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 1365, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 6827, "amplitude": 0.5011872336272722, "blende": 480}
+    ]
+  }
+}

@@ -43,6 +43,7 @@ mod ebene;
 pub mod eq;
 pub mod kompressor;
 pub mod kurve;
+pub mod limiter;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
 pub mod werkzeug;
@@ -202,6 +203,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::KanalEq => eq::GRUNDGROESSE,
         EigenArt::Kompressor => kompressor::GRUNDGROESSE,
         EigenArt::Werkzeug => werkzeug::GRUNDGROESSE,
+        EigenArt::Limiter => limiter::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -211,6 +213,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::KanalEq => eq::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Kompressor => kompressor::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Werkzeug => werkzeug::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Limiter => limiter::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -501,6 +504,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::KanalEq(e)) => eq::fenster(&mut kind, e, &u),
         Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::fenster(&mut kind, w, &u),
+        Some(EigenGeraet::Limiter(l)) => limiter::fenster(&mut kind, l, &u),
         None => {}
     }
     zu
@@ -561,6 +565,7 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::KanalEq => eq::KURZ_BREITE,
         EigenArt::Kompressor => kompressor::KURZ_BREITE,
         EigenArt::Werkzeug => werkzeug::KURZ_BREITE,
+        EigenArt::Limiter => limiter::KURZ_BREITE,
     })
 }
 
@@ -576,6 +581,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::KanalEq(e)) => eq::kurz(ui, rect, e, &u),
         Some(EigenGeraet::Kompressor(k)) => kompressor::kurz(ui, rect, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::kurz(ui, rect, w, &u),
+        Some(EigenGeraet::Limiter(l)) => limiter::kurz(ui, rect, l, &u),
         None => {}
     }
 }
@@ -657,7 +663,7 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug"]);
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter"]);
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty() && !i.instrument));
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
     }

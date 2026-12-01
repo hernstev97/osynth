@@ -29,6 +29,8 @@ pub const EQ_KENNUNG: &str = "osynth.kanal-eq";
 pub const KOMP_KENNUNG: &str = "osynth.kompressor";
 /// `Plugin::plugin_id` des Kanal-Werkzeugs (OSY-30)
 pub const WERKZEUG_KENNUNG: &str = "osynth.werkzeug";
+/// `Plugin::plugin_id` des Limiters (OSY-60)
+pub const LIMITER_KENNUNG: &str = "osynth.limiter";
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -39,6 +41,7 @@ pub enum EigenGeraet {
     KanalEq(EqEinstellung),
     Kompressor(KompEinstellung),
     Werkzeug(WerkzeugEinstellung),
+    Limiter(LimiterEinstellung),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -47,16 +50,18 @@ pub enum EigenArt {
     KanalEq,
     Kompressor,
     Werkzeug,
+    Limiter,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 3] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug];
+    pub const ALLE: [EigenArt; 4] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter];
 
     pub fn kennung(self) -> &'static str {
         match self {
             EigenArt::KanalEq => EQ_KENNUNG,
             EigenArt::Kompressor => KOMP_KENNUNG,
             EigenArt::Werkzeug => WERKZEUG_KENNUNG,
+            EigenArt::Limiter => LIMITER_KENNUNG,
         }
     }
 
@@ -70,6 +75,7 @@ impl EigenArt {
             EigenArt::KanalEq => "Kanal-EQ",
             EigenArt::Kompressor => "Kompressor",
             EigenArt::Werkzeug => "Kanal-Werkzeug",
+            EigenArt::Limiter => "Limiter",
         }
     }
 
@@ -79,6 +85,7 @@ impl EigenArt {
             EigenArt::KanalEq => EigenGeraet::KanalEq(EqEinstellung::default()),
             EigenArt::Kompressor => EigenGeraet::Kompressor(KompEinstellung::default()),
             EigenArt::Werkzeug => EigenGeraet::Werkzeug(WerkzeugEinstellung::default()),
+            EigenArt::Limiter => EigenGeraet::Limiter(LimiterEinstellung::default()),
         }
     }
 
@@ -88,6 +95,7 @@ impl EigenArt {
             EigenArt::KanalEq => eq_param::ANZAHL,
             EigenArt::Kompressor => komp_param::ANZAHL,
             EigenArt::Werkzeug => werkzeug_param::ANZAHL,
+            EigenArt::Limiter => limiter_param::ANZAHL,
         }
     }
 }
@@ -98,6 +106,7 @@ impl EigenGeraet {
             EigenGeraet::KanalEq(_) => EigenArt::KanalEq,
             EigenGeraet::Kompressor(_) => EigenArt::Kompressor,
             EigenGeraet::Werkzeug(_) => EigenArt::Werkzeug,
+            EigenGeraet::Limiter(_) => EigenArt::Limiter,
         }
     }
 
@@ -108,6 +117,7 @@ impl EigenGeraet {
             EigenGeraet::KanalEq(e) => e.wert(id),
             EigenGeraet::Kompressor(k) => k.wert(id),
             EigenGeraet::Werkzeug(w) => w.wert(id),
+            EigenGeraet::Limiter(l) => l.wert(id),
         }
     }
 
@@ -121,6 +131,7 @@ impl EigenGeraet {
             EigenGeraet::KanalEq(e) => e.setzen(id, w),
             EigenGeraet::Kompressor(k) => k.setzen(id, w),
             EigenGeraet::Werkzeug(g) => g.setzen(id, w),
+            EigenGeraet::Limiter(l) => l.setzen(id, w),
         }
         true
     }
@@ -148,7 +159,7 @@ impl EigenGeraet {
                     Some((band, _)) => e.band(band).is_some(),
                     None => true,
                 },
-                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) => true,
+                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -330,6 +341,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::KanalEq => eq_param::bereich(id),
         EigenArt::Kompressor => komp_param::bereich(id),
         EigenArt::Werkzeug => werkzeug_param::bereich(id),
+        EigenArt::Limiter => limiter_param::bereich(id),
     }
 }
 
@@ -339,6 +351,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::KanalEq => eq_param::name(id),
         EigenArt::Kompressor => komp_param::name(id).map(str::to_string),
         EigenArt::Werkzeug => werkzeug_param::name(id).map(str::to_string),
+        EigenArt::Limiter => limiter_param::name(id).map(str::to_string),
     }
 }
 
@@ -1410,6 +1423,265 @@ pub mod werkzeug_param {
             DC_FILTER => "DC-Filter",
             BASS_MONO => "Bass-Mono",
             BASS_MONO_HZ => "Bass-Mono Frequenz",
+            _ => return None,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Limiter (OSY-60): True-Peak-Lookahead-Limiter mit eigenen Charakter-Stilen
+// ---------------------------------------------------------------------------
+
+/// Charakter-Stil des Limiters (OSY-60, eigene Namen).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterStil {
+    /// Sehr sauber, extrem klirrarm (< −115 dB THD), ausgewogene Programm-Release
+    #[default]
+    Klar,
+    /// Transienten-treu mit flotter Erholung und milder Peak-Glättung
+    Transparent,
+    /// Straff und druckvoll für Drums und elektronische Master
+    Druckvoll,
+    /// Hohe Lautheitsdichte mit sanfter ADAA1-Sättigungskante vor dem Deckel
+    Laut,
+    /// Besonders weiche, konservative Begrenzung für akustische Mischungen und Busse
+    Sanft,
+}
+
+impl LimiterStil {
+    pub const ALLE: [LimiterStil; 5] = [LimiterStil::Klar, LimiterStil::Transparent, LimiterStil::Druckvoll, LimiterStil::Laut, LimiterStil::Sanft];
+    pub const NAMEN: [&'static str; 5] = ["Klar", "Transparent", "Druckvoll", "Laut", "Sanft"];
+
+    pub fn name(self) -> &'static str {
+        LimiterStil::NAMEN[self as usize]
+    }
+
+    pub fn aus_index(i: usize) -> LimiterStil {
+        LimiterStil::ALLE[i.min(LimiterStil::ALLE.len() - 1)]
+    }
+}
+
+/// Überabtastung im Limiter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterUeberabtastung {
+    #[default]
+    Aus,
+    X2,
+    X4,
+    X8,
+}
+
+impl LimiterUeberabtastung {
+    pub const ALLE: [LimiterUeberabtastung; 4] = [LimiterUeberabtastung::Aus, LimiterUeberabtastung::X2, LimiterUeberabtastung::X4, LimiterUeberabtastung::X8];
+    pub const NAMEN: [&'static str; 4] = ["Aus", "2×", "4×", "8×"];
+
+    pub fn faktor(self) -> usize {
+        match self {
+            LimiterUeberabtastung::Aus => 1,
+            LimiterUeberabtastung::X2 => 2,
+            LimiterUeberabtastung::X4 => 4,
+            LimiterUeberabtastung::X8 => 8,
+        }
+    }
+
+    pub fn aus_index(i: usize) -> Self {
+        Self::ALLE[i.min(Self::ALLE.len() - 1)]
+    }
+}
+
+/// Dithering-Stufe am Limiter-Ausgang (TPDF).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterDither {
+    #[default]
+    Aus,
+    Bit16,
+    Bit24,
+}
+
+impl LimiterDither {
+    pub const ALLE: [LimiterDither; 3] = [LimiterDither::Aus, LimiterDither::Bit16, LimiterDither::Bit24];
+    pub const NAMEN: [&'static str; 3] = ["Aus", "16 Bit", "24 Bit"];
+
+    pub fn aus_index(i: usize) -> Self {
+        Self::ALLE[i.min(Self::ALLE.len() - 1)]
+    }
+}
+
+fn lim_deckel_std() -> f64 { -1.0 }
+fn ist_lim_deckel_std(x: &f64) -> bool { *x == -1.0 }
+fn lim_lookahead_std() -> f64 { 1.5 }
+fn ist_lim_lookahead_std(x: &f64) -> bool { *x == 1.5 }
+fn lim_attack_std() -> f64 { 250.0 }
+fn ist_lim_attack_std(x: &f64) -> bool { *x == 250.0 }
+fn lim_release_std() -> f64 { 200.0 }
+fn ist_lim_release_std(x: &f64) -> bool { *x == 200.0 }
+
+/// Einstellungen des Limiters (OSY-60).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LimiterEinstellung {
+    /// Eingangsverstärkung in dB (0…+30 dB)
+    #[serde(skip_serializing_if = "ist_null")]
+    pub verstaerkung_db: f64,
+    /// Ausgangsdeckel in dBTP (−12…0 dB, Standard −1,0 dBTP)
+    #[serde(default = "lim_deckel_std", skip_serializing_if = "ist_lim_deckel_std")]
+    pub deckel_db: f64,
+    /// Charakter-Stil
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub stil: LimiterStil,
+    /// Vorausschau-Fenster in ms (0…5 ms, feste Gesamtlatenz 5 ms ohne Knackser beim Verstellen)
+    #[serde(default = "lim_lookahead_std", skip_serializing_if = "ist_lim_lookahead_std")]
+    pub lookahead_ms: f64,
+    /// Attack / Übergangszeit zur Haltestufe in ms (10…1000 ms)
+    #[serde(default = "lim_attack_std", skip_serializing_if = "ist_lim_attack_std")]
+    pub attack_ms: f64,
+    /// Basis-Release-Zeit in ms (10…1000 ms)
+    #[serde(default = "lim_release_std", skip_serializing_if = "ist_lim_release_std")]
+    pub release_ms: f64,
+    /// Stereo-Kopplung für Transienten (0 = getrennt, 1 = 100 % gekoppelt)
+    #[serde(default = "breite_std", skip_serializing_if = "ist_eins")]
+    pub kopplung_transienten: f64,
+    /// Stereo-Kopplung für Release (0 = getrennt, 1 = 100 % gekoppelt)
+    #[serde(default = "breite_std", skip_serializing_if = "ist_eins")]
+    pub kopplung_release: f64,
+    /// Interne Überabtastung (Aus, 2×, 4×, 8×)
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ueberabtastung: LimiterUeberabtastung,
+    /// True-Peak-Begrenzung (4× Intersample-Peak-Detektor, Standard An)
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub true_peak: bool,
+    /// DC-Filter (1,5 Hz Hochpass 1. Ordnung)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub dc_filter: bool,
+    /// TPDF-Dithering am Ausgang
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub dither: LimiterDither,
+    /// 1:1 Abhören (Unity Gain): hebt die Lautheitsänderung zum sauberen Vergleich auf
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub einheit_abhoeren: bool,
+}
+
+impl Default for LimiterEinstellung {
+    fn default() -> Self {
+        LimiterEinstellung {
+            verstaerkung_db: 0.0,
+            deckel_db: -1.0,
+            stil: LimiterStil::Klar,
+            lookahead_ms: 1.5,
+            attack_ms: 250.0,
+            release_ms: 200.0,
+            kopplung_transienten: 1.0,
+            kopplung_release: 1.0,
+            ueberabtastung: LimiterUeberabtastung::Aus,
+            true_peak: true,
+            dc_filter: false,
+            dither: LimiterDither::Aus,
+            einheit_abhoeren: false,
+        }
+    }
+}
+
+impl LimiterEinstellung {
+    fn wert(&self, id: u32) -> Option<f64> {
+        use limiter_param::*;
+        Some(match id {
+            VERSTAERKUNG => self.verstaerkung_db,
+            DECKEL => self.deckel_db,
+            STIL => self.stil as u8 as f64,
+            LOOKAHEAD => self.lookahead_ms,
+            ATTACK => self.attack_ms,
+            RELEASE => self.release_ms,
+            KOPPLUNG_TRANSIENTEN => self.kopplung_transienten,
+            KOPPLUNG_RELEASE => self.kopplung_release,
+            UEBERABTASTUNG => self.ueberabtastung as u8 as f64,
+            TRUE_PEAK => self.true_peak as u8 as f64,
+            DC_FILTER => self.dc_filter as u8 as f64,
+            DITHER => self.dither as u8 as f64,
+            EINHEIT => self.einheit_abhoeren as u8 as f64,
+            _ => return None,
+        })
+    }
+
+    fn setzen(&mut self, id: u32, w: f64) {
+        use limiter_param::*;
+        let i = w as usize;
+        match id {
+            VERSTAERKUNG => self.verstaerkung_db = w,
+            DECKEL => self.deckel_db = w,
+            STIL => self.stil = LimiterStil::aus_index(i),
+            LOOKAHEAD => self.lookahead_ms = w,
+            ATTACK => self.attack_ms = w,
+            RELEASE => self.release_ms = w,
+            KOPPLUNG_TRANSIENTEN => self.kopplung_transienten = w,
+            KOPPLUNG_RELEASE => self.kopplung_release = w,
+            UEBERABTASTUNG => self.ueberabtastung = LimiterUeberabtastung::aus_index(i),
+            TRUE_PEAK => self.true_peak = w >= 0.5,
+            DC_FILTER => self.dc_filter = w >= 0.5,
+            DITHER => self.dither = LimiterDither::aus_index(i),
+            EINHEIT => self.einheit_abhoeren = w >= 0.5,
+            _ => {}
+        }
+    }
+}
+
+/// Parameter-IDs des Limiters (OSY-60).
+pub mod limiter_param {
+    use super::*;
+
+    pub const VERSTAERKUNG: u32 = 0;
+    pub const DECKEL: u32 = 1;
+    pub const STIL: u32 = 2;
+    pub const LOOKAHEAD: u32 = 3;
+    pub const ATTACK: u32 = 4;
+    pub const RELEASE: u32 = 5;
+    pub const KOPPLUNG_TRANSIENTEN: u32 = 6;
+    pub const KOPPLUNG_RELEASE: u32 = 7;
+    pub const UEBERABTASTUNG: u32 = 8;
+    pub const TRUE_PEAK: u32 = 9;
+    pub const DC_FILTER: u32 = 10;
+    pub const DITHER: u32 = 11;
+    pub const EINHEIT: u32 = 12;
+    pub const ANZAHL: u32 = 13;
+
+    pub fn bereich(id: u32) -> Option<ParamBereich> {
+        use ParamEinheit::*;
+        let d = LimiterEinstellung::default();
+        Some(match id {
+            VERSTAERKUNG => ParamBereich::linear(0.0, 30.0, d.verstaerkung_db, Db),
+            DECKEL => ParamBereich::linear(-12.0, 0.0, d.deckel_db, Db),
+            STIL => ParamBereich::auswahl(&LimiterStil::NAMEN, 0),
+            LOOKAHEAD => ParamBereich::linear(0.0, 5.0, d.lookahead_ms, Ms),
+            ATTACK => ParamBereich::log(10.0, 1000.0, d.attack_ms, Ms),
+            RELEASE => ParamBereich::log(10.0, 1000.0, d.release_ms, Ms),
+            KOPPLUNG_TRANSIENTEN => ParamBereich::linear(0.0, 1.0, d.kopplung_transienten, Prozent),
+            KOPPLUNG_RELEASE => ParamBereich::linear(0.0, 1.0, d.kopplung_release, Prozent),
+            UEBERABTASTUNG => ParamBereich::auswahl(&LimiterUeberabtastung::NAMEN, 0),
+            TRUE_PEAK => ParamBereich::schalter(d.true_peak),
+            DC_FILTER => ParamBereich::schalter(d.dc_filter),
+            DITHER => ParamBereich::auswahl(&LimiterDither::NAMEN, 0),
+            EINHEIT => ParamBereich::schalter(d.einheit_abhoeren),
+            _ => return None,
+        })
+    }
+
+    pub fn name(id: u32) -> Option<&'static str> {
+        Some(match id {
+            VERSTAERKUNG => "Verstärkung",
+            DECKEL => "Deckel",
+            STIL => "Stil",
+            LOOKAHEAD => "Lookahead",
+            ATTACK => "Attack",
+            RELEASE => "Release",
+            KOPPLUNG_TRANSIENTEN => "Kopplung Transienten",
+            KOPPLUNG_RELEASE => "Kopplung Release",
+            UEBERABTASTUNG => "Überabtastung",
+            TRUE_PEAK => "True Peak",
+            DC_FILTER => "DC-Filter",
+            DITHER => "Dithering",
+            EINHEIT => "1:1 Abhören",
             _ => return None,
         })
     }

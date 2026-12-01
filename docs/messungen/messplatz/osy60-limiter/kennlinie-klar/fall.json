@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "name": "kennlinie-klar",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 240,
+  "kandidat": {
+    "name": "OSYNTH Limiter",
+    "spec": "eigen:limiter",
+    "parameter": [
+      {"id": 0, "name": "Verstärkung", "normiert": 0.4, "text": "12,0 dB"},
+      {"id": 1, "name": "Deckel", "normiert": 0.9166666666666666, "text": "−1,0 dB"},
+      {"id": 2, "name": "Stil", "normiert": 0.0, "text": "Klar"}
+    ]
+  },
+  "plan": {
+    "art": "kennlinie",
+    "periode": 48,
+    "segmente": [
+      {"start": 0, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.03162277660168379},
+      {"start": 28800, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.039810717055349734},
+      {"start": 57600, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.05011872336272722},
+      {"start": 86400, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.06309573444801933},
+      {"start": 115200, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.07943282347242814},
+      {"start": 144000, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.1},
+      {"start": 172800, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.12589254117941673},
+      {"start": 201600, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.15848931924611134},
+      {"start": 230400, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.19952623149688797},
+      {"start": 259200, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.251188643150958},
+      {"start": 288000, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.31622776601683794},
+      {"start": 316800, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.3981071705534972},
+      {"start": 345600, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.5011872336272722},
+      {"start": 374400, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.6309573444801932},
+      {"start": 403200, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.7943282347242815},
+      {"start": 432000, "einschwingen": 24000, "fenster": 4800, "amplitude": 1.0}
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "dc-an",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 240,
+  "kandidat": {
+    "name": "OSYNTH Limiter",
+    "spec": "eigen:limiter",
+    "parameter": [
+      {"id": 0, "name": "Verstärkung", "normiert": 0.0, "text": "0,0 dB"},
+      {"id": 1, "name": "Deckel", "normiert": 1.0, "text": "0,0 dB"},
+      {"id": 10, "name": "DC-Filter", "normiert": 1.0, "text": "An"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}
