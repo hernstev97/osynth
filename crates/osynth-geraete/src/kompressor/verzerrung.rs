@@ -85,8 +85,8 @@ impl Verzerrer {
             nass: [k; 2],
             trocken: [z; 2],
             vor: PegelGleiter::neu(0.02, abtastrate, 0.0),
-            knie: Gleiter::neu(0.02, abtastrate, 0.0),
-            blende: Gleiter::neu(0.01, abtastrate, 0.0),
+            knie: Gleiter::neu(0.0, 0.02, abtastrate),
+            blende: Gleiter::neu(0.0, 0.01, abtastrate),
             zwilling_warm: false,
         }
     }
@@ -100,7 +100,7 @@ impl Verzerrer {
         let (vor_db, knie) = stufe(v);
         self.vor.ziel(vor_db);
         self.knie.ziel(knie);
-        if self.blende.wert() == 0.0 && !self.blende.gleitet() {
+        if self.blende.wert() == 0.0 && !self.blende.laeuft() {
             // aus dem Stand: sofort mit den richtigen Werten beginnen
             self.vor.einrasten();
             self.knie.einrasten();
@@ -117,16 +117,16 @@ impl Verzerrer {
     /// Muss die Stufe gerechnet werden?
     #[inline(always)]
     pub fn aktiv(&self) -> bool {
-        self.blende.wert() > 0.0 || self.blende.gleitet()
+        self.blende.wert() > 0.0 || self.blende.laeuft()
     }
 
     /// Ein Stereo-Sample: `nass` hinter Make-up, `trocken` der trockene Weg des Mix.
     /// `trocken_noetig`: Der Mix steht unter 100 % (sonst spart die Stufe den Zwilling).
     #[inline]
     pub fn schritt(&mut self, nass: [f64; 2], trocken: [f64; 2], trocken_noetig: bool) -> ([f64; 2], [f64; 2]) {
-        let b = self.blende.naechster();
-        let vor = self.vor.naechster();
-        let k = KnieClip { knie: self.knie.naechster() };
+        let b = self.blende.weiter();
+        let vor = self.vor.weiter();
+        let k = KnieClip { knie: self.knie.weiter() };
         let mut aus = nass;
         for (ch, kanal) in self.nass.iter_mut().enumerate() {
             let u = kanal.hoch.schritt(nass[ch] * vor);
@@ -151,7 +151,7 @@ impl Verzerrer {
                 z.ausgleich.zuruecksetzen();
             }
         }
-        if b == 0.0 && !self.blende.gleitet() {
+        if b == 0.0 && !self.blende.laeuft() {
             // ausgeblendet: Zustand löschen, damit das nächste Einschalten sauber beginnt
             self.zuruecksetzen();
         }

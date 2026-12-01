@@ -82,7 +82,6 @@ pub struct Kompressor {
     f_h5: Gleiter,
     f_max: Gleiter,
     abhoeren: Gleiter,
-    filter_an: Gleiter,
 
     // sofort wirkende Größen
     verknuepfung: Verknuepfung,
@@ -115,8 +114,15 @@ pub struct Kompressor {
     versatz_schritt: f64,
     typ_gewechselt: bool,
     filter: SeitenFilter,
-    filter_lief: bool,
     bass: Tiefenregal,
+    /// Arbeitspuffer je Teilblock: Signal hinter dem Eingangspegel, Detektorsignal hinter dem
+    /// Sidechain-Filter, Detektorsignal hinter der Bassgewichtung
+    xl: Box<[f64]>,
+    xr: Box<[f64]>,
+    dl: Box<[f64]>,
+    dr: Box<[f64]>,
+    bl: Box<[f64]>,
+    br: Box<[f64]>,
     faerbung: [Faerbung; 2],
     verzerrer: Verzerrer,
     limiter: Limiter,
@@ -125,10 +131,10 @@ pub struct Kompressor {
 
 impl Kompressor {
     pub fn neu(abtastrate: f64, max_block: usize) -> Kompressor {
-        let _ = max_block;
         let sr = abtastrate.max(1.0);
-        let g = |start: f64| Gleiter::neu(GLEIT_S, sr, start);
-        let b = |start: f64| Gleiter::neu(BLENDE_S, sr, start);
+        let g = |start: f64| Gleiter::neu(start, GLEIT_S, sr);
+        let b = |start: f64| Gleiter::neu(start, BLENDE_S, sr);
+        let puffer = || vec![0.0f64; max_block.max(64)].into_boxed_slice();
         let mut k = Kompressor {
             abtastrate: sr,
             ziel: EigenArt::Kompressor.standard(),
@@ -151,7 +157,6 @@ impl Kompressor {
             f_h5: g(0.0),
             f_max: g(0.0),
             abhoeren: b(0.0),
-            filter_an: b(0.0),
             verknuepfung: Verknuepfung::Max,
             rms: false,
             a_rms: 0.0,
@@ -174,8 +179,13 @@ impl Kompressor {
             versatz_schritt: 0.0,
             typ_gewechselt: false,
             filter: SeitenFilter::neu(sr),
-            filter_lief: false,
             bass: Tiefenregal::neu(sr),
+            xl: puffer(),
+            xr: puffer(),
+            dl: puffer(),
+            dr: puffer(),
+            bl: puffer(),
+            br: puffer(),
             faerbung: [Faerbung::neu(sr); 2],
             verzerrer: Verzerrer::neu(sr),
             limiter: Limiter::neu(sr),
@@ -250,10 +260,9 @@ impl Kompressor {
             anteil: form.anteil,
         };
         // Sidechain
-        self.filter.einstellen(e.sc_filter_typ, e.sc_frequenz, e.sc_q, e.sc_gain_db);
         // Abhören schaltet das Filter mit ein (Annahme nach dem Menü „Off, Listen, On“ älterer
         // Fassungen des Vorbilds)
-        self.filter_an.ziel(if e.sc_filter || e.abhoeren { 1.0 } else { 0.0 });
+        self.filter.einstellen(e.sc_filter || e.abhoeren, e.sc_filter_typ, e.sc_frequenz, e.sc_q, e.sc_gain_db);
         self.abhoeren.ziel(if e.abhoeren { 1.0 } else { 0.0 });
         self.bass.einstellen(s.bass.hz, s.bass.db);
         self.verzerrer.einstellen(e.verzerrung);
@@ -262,11 +271,11 @@ impl Kompressor {
     #[inline(always)]
     fn kennlinie(&mut self) -> Kennlinie {
         Kennlinie {
-            schwelle: self.k_schwelle.naechster(),
-            steigung: self.k_steigung.naechster(),
-            knie: self.k_knie.naechster(),
-            grenze: self.k_grenze.naechster(),
-            weich: self.k_weich.naechster(),
+            schwelle: self.k_schwelle.weiter(),
+            steigung: self.k_steigung.weiter(),
+            knie: self.k_knie.weiter(),
+            grenze: self.k_grenze.weiter(),
+            weich: self.k_weich.weiter(),
         }
     }
 }
@@ -300,7 +309,6 @@ impl Geraet for Kompressor {
             &mut self.f_h5,
             &mut self.f_max,
             &mut self.abhoeren,
-            &mut self.filter_an,
         ] {
             g.einrasten();
         }
@@ -318,30 +326,44 @@ impl Geraet for Kompressor {
         let n = l.len().min(r.len());
         let sidechain = sidechain.filter(|[a, b]| a.len() >= n && b.len() >= n);
         let (mut gr_max, mut pegel_max, mut limiter_aktiv) = (0.0f64, -200.0f64, false);
-        for i in 0..n {
-            // Eingangspegel
-            let g_ein = self.ein.naechster();
-            let (xl, xr) = (l[i] as f64 * g_ein, r[i] as f64 * g_ein);
-
-            // Detektorsignal: eigenes Signal oder externe Sidechain, Filter, Bassgewichtung
-            let (mut dl, mut dr) = match sidechain {
-                Some([a, b]) => (a[i] as f64, b[i] as f64),
-                None => (xl, xr),
-            };
-            let filter_an = self.filter_an.naechster();
-            if filter_an > 0.0 {
-                let (a, b) = self.filter.schritt(dl, dr);
-                dl += filter_an * (a - dl);
-                dr += filter_an * (b - dr);
-                self.filter_lief = true;
-            } else if self.filter_lief {
-                self.filter_lief = false;
-                self.filter.zuruecksetzen();
+        let mut pos = 0;
+        while pos < n {
+            // Teilblock: erst Eingangspegel und Detektorsignal für den ganzen Teilblock
+            // (die Filter der Sidechain rechnen blockweise), dann die Regelung je Sample
+            let m = (n - pos).min(self.xl.len());
+            for k in 0..m {
+                let g_ein = self.ein.weiter();
+                self.xl[k] = l[pos + k] as f64 * g_ein;
+                self.xr[k] = r[pos + k] as f64 * g_ein;
             }
-            let (hoer_l, hoer_r) = (dl, dr);
-            if self.bass.aktiv() {
-                (dl, dr) = self.bass.schritt(dl, dr);
+            // Detektorsignal: eigenes Signal oder externe Sidechain, dann das Sidechain-Filter
+            match sidechain {
+                Some([a, b]) => {
+                    for k in 0..m {
+                        self.dl[k] = a[pos + k] as f64;
+                        self.dr[k] = b[pos + k] as f64;
+                    }
+                }
+                None => {
+                    self.dl[..m].copy_from_slice(&self.xl[..m]);
+                    self.dr[..m].copy_from_slice(&self.xr[..m]);
+                }
             }
+            if self.filter.aktiv() {
+                self.filter.prozess(&mut self.dl[..m], &mut self.dr[..m]);
+            }
+            // Bassgewichtung des Typs (nur für den Detektor, nicht fürs Abhören)
+            let bass = self.bass.aktiv();
+            if bass {
+                self.bl[..m].copy_from_slice(&self.dl[..m]);
+                self.br[..m].copy_from_slice(&self.dr[..m]);
+                self.bass.prozess(&mut self.bl[..m], &mut self.br[..m]);
+            }
+            for k in 0..m {
+            let i = pos + k;
+            let (xl, xr) = (self.xl[k], self.xr[k]);
+            let (hoer_l, hoer_r) = (self.dl[k], self.dr[k]);
+            let (dl, dr) = if bass { (self.bl[k], self.br[k]) } else { (hoer_l, hoer_r) };
 
             // Pegel am Detektor
             let pegel = if self.rms {
@@ -417,8 +439,8 @@ impl Geraet for Kompressor {
 
             // Färbung des Typs
             self.gr_traege = gr + self.a_traege * (self.gr_traege - gr);
-            let f_max = self.f_max.naechster();
-            let (fest, je_db, einsatz, h5) = (self.f_fest.naechster(), self.f_je_db.naechster(), self.f_einsatz.naechster(), self.f_h5.naechster());
+            let f_max = self.f_max.weiter();
+            let (fest, je_db, einsatz, h5) = (self.f_fest.weiter(), self.f_je_db.weiter(), self.f_einsatz.weiter(), self.f_h5.weiter());
             if f_max > 0.0 || self.faerbung[0].laeuft() {
                 let h3 = (fest * gr.min(1.0) + je_db * gr + einsatz * (gr - self.gr_traege).max(0.0)).min(f_max);
                 cl += self.faerbung[0].schritt(cl, h3, h3 * h5);
@@ -426,12 +448,12 @@ impl Geraet for Kompressor {
             }
 
             // Make-up und Auto Gain
-            let g_makeup = self.makeup.naechster();
+            let g_makeup = self.makeup.weiter();
             cl *= g_makeup;
             cr *= g_makeup;
 
             // Verzerrung, Mix
-            let mix = self.mix.naechster();
+            let mix = self.mix.weiter();
             let (mut tl, mut tr) = (xl, xr);
             if self.verzerrer.aktiv() {
                 let ([a, b], [c, d]) = self.verzerrer.schritt([cl, cr], [tl, tr], mix < 1.0);
@@ -440,8 +462,8 @@ impl Geraet for Kompressor {
             let (mut ml, mut mr) = (cl * mix + tl * (1.0 - mix), cr * mix + tr * (1.0 - mix));
 
             // Limiter
-            let lim_an = self.lim_an.naechster();
-            let lim_schwelle = self.lim_schwelle.naechster();
+            let lim_an = self.lim_an.weiter();
+            let lim_schwelle = self.lim_schwelle.weiter();
             if lim_an > 0.0 {
                 let (g, lgr) = self.limiter.schritt(ml, mr, lim_schwelle);
                 if lgr > 0.0 {
@@ -457,20 +479,20 @@ impl Geraet for Kompressor {
             }
 
             // Ausgangspegel, Abhören
-            let g_aus = self.aus.naechster();
+            let g_aus = self.aus.weiter();
             let (mut al, mut ar) = (ml * g_aus, mr * g_aus);
-            let abhoeren = self.abhoeren.naechster();
+            let abhoeren = self.abhoeren.weiter();
             if abhoeren > 0.0 {
                 al += abhoeren * (hoer_l * g_aus - al);
                 ar += abhoeren * (hoer_r * g_aus - ar);
             }
             l[i] = al as f32;
             r[i] = ar as f32;
+            }
+            pos += m;
         }
 
         // Pflege je Block: Reste löschen, kaputte Zustände (NaN am Eingang) auffangen
-        self.filter.beruhigen();
-        self.bass.beruhigen();
         self.spitze.beruhigen();
         self.hoch_rms[0].beruhigen();
         self.hoch_rms[1].beruhigen();
@@ -507,7 +529,6 @@ impl Geraet for Kompressor {
         self.versatz = 0.0;
         self.typ_gewechselt = false;
         self.filter.zuruecksetzen();
-        self.filter_lief = false;
         self.bass.zuruecksetzen();
         for f in &mut self.faerbung {
             f.zuruecksetzen();

@@ -10,3 +10,5 @@ pub mod huellkurve;
 pub mod saettigung;
 pub mod spektrum;
 pub mod ueberabtastung;
+pub mod filter;
+pub mod glaettung;
