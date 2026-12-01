@@ -66,12 +66,15 @@ fn beenden_im_write_durchgang_schliesst_ihn_ab() {
     let beendet = durchgang(true);
     let b = &beendet.spuren[0].kanal.automation;
     assert_eq!(b.modus, AutomationsModus::Touch, "nach Strg+Q im Write-Durchgang bleibt der Kanal auf Write: Das nächste Play überschreibt die Kurve");
-    // der Durchgang ist abgeschlossen wie beim Stop: überschriebenes Stück flach, ausgedünnt
-    let punkte = |x: &Automation| x.kurve(&AutomationsZiel::Lautstaerke).unwrap().punkte.clone();
-    let (pg, pb) = (punkte(k), punkte(b));
-    let flach = Skala::Pegel.normiert(-6.0);
-    assert!((pb[0].wert - flach).abs() < 1e-3, "die Kurve beginnt mit dem geschriebenen Wert: {:?}", &pb[..3.min(pb.len())]);
-    assert!(pb.len() <= pg.len() + 2, "nach Strg+Q ist der Durchgang nicht ausgedünnt: {} Punkte, mit Stop {}", pb.len(), pg.len());
+    // der Durchgang ist abgeschlossen wie beim Stop: das überschriebene Stück ist flach (der Wert
+    // vom Start gilt weiter) und ausgedünnt
+    let (kg, kb) = (k.kurve(&AutomationsZiel::Lautstaerke).unwrap(), b.kurve(&AutomationsZiel::Lautstaerke).unwrap());
+    for schlag in [0.1, 0.5, 1.0] {
+        let (g, w) = (kg.wert_bei(schlag).unwrap(), kb.wert_bei(schlag).unwrap());
+        assert!((g - w).abs() < 2e-3, "Schlag {schlag}: nach Strg+Q {w}, nach Stop {g}");
+        assert!((w - 0.2).abs() < 2e-3, "Schlag {schlag}: überschrieben mit dem Wert vom Start, ist {w}");
+    }
+    assert!(kb.punkte.len() <= kg.punkte.len() + 2, "nach Strg+Q ist der Durchgang nicht ausgedünnt: {} Punkte, mit Stop {}", kb.punkte.len(), kg.punkte.len());
 }
 
 /// Projektwechsel über „Zuletzt“ während einer Aufnahme: Das alte Projekt behält die Aufnahme

@@ -2,6 +2,9 @@
 //! still eine Version „Automatisch beim Beenden“ an, kein Dialog (wie Stevens Entscheidung 15
 //! beim Projektwechsel). Vorher holt es die Plugin-Zustände wie bei Strg+S.
 //!
+//! Läuft beim Beenden die Wiedergabe oder eine Aufnahme, stoppt OSYNTH zuerst wie mit der
+//! Leertaste und wartet, bis die Aufnahme im Projekt ist (OSY-77, höchstens [`STOP_FRIST`]).
+//!
 //! Wege zum Beenden, die alle dasselbe tun (`App::beenden_anstossen` in `app.rs`):
 //! * Fenster schließen (Close-Request von eframe/egui: wird mit `CancelClose` aufgehalten,
 //!   bis gesichert ist, dann schließt OSYNTH selbst),
@@ -21,6 +24,10 @@ pub const VERSION_NAME: &str = "Automatisch beim Beenden";
 
 /// So lange wartet das Beenden höchstens auf die Plugin-Zustände (wie Strg+S).
 pub const PLUGIN_FRIST: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// So lange wartet das Beenden (und der Projektwechsel) höchstens darauf, dass Wiedergabe und
+/// Aufnahme nach dem Stop stehen und die Aufnahme im Projekt ist (OSY-77).
+pub const STOP_FRIST: std::time::Duration = std::time::Duration::from_secs(3);
 
 static ANGEFORDERT: AtomicBool = AtomicBool::new(false);
 static KONTEXT: OnceLock<egui::Context> = OnceLock::new();

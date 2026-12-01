@@ -273,6 +273,10 @@ pub(crate) struct Steuerung {
     lautheit: Option<(Consumer<f32>, Lautheit)>,
     lufs: (f32, f32, f32, f32),
     verloren_gemeldet: u64,
+    /// Audiospuren der Aufnahme-Sitzung beim Schreiber: so viele Dateien entstehen je Take (OSY-77)
+    aufnahme_spuren: usize,
+    /// Dateien gestarteter Takes, die der Schreiber noch nicht als fertig gemeldet hat (OSY-77)
+    takes_offen: usize,
     asynchron: (mpsc::Sender<Ereignis>, mpsc::Receiver<Ereignis>),
     render_fehler_gemeldet: HashSet<RenderSchluessel>,
     plugin_cpu: HashMap<String, f32>,
@@ -385,6 +389,8 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         lautheit,
         lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0),
         verloren_gemeldet: 0,
+        aufnahme_spuren: 0,
+        takes_offen: 0,
         asynchron: mpsc::channel(),
         render_fehler_gemeldet: HashSet::new(),
         plugin_cpu: HashMap::new(),
@@ -1028,6 +1034,7 @@ impl Steuerung {
             })
             .collect();
         if let Some(w) = &self.schreiber {
+            self.aufnahme_spuren = audio.len();
             w.senden(SchreibBefehl::Sitzung { spuren: audio, ordner: self.aufnahme_ordner.clone() });
         }
     }
@@ -1177,6 +1184,8 @@ impl Steuerung {
                             (schlag, 0)
                         };
                         w.senden(SchreibBefehl::Start { frame, schlag, ueberspringen });
+                        // je Audiospur eine Datei, jede meldet der Schreiber genau einmal (OSY-77)
+                        self.takes_offen += self.aufnahme_spuren;
                     }
                     if self.midi_take.is_none() && !self.midi_spuren.is_empty() {
                         self.midi_take = Some(MidiTake {
@@ -1326,6 +1335,7 @@ impl Steuerung {
         // fertige Aufnahmen
         if let Some(w) = &self.schreiber {
             while let Ok(r) = w.fertig.try_recv() {
+                self.takes_offen = self.takes_offen.saturating_sub(1);
                 self.ereignisse.push(match r {
                     Ok(f) => Ereignis::AudioAufgenommen { spur_id: f.spur_id, datei: f.datei, position: f.position },
                     Err(e) => Ereignis::Fehler(e),
@@ -1422,6 +1432,7 @@ impl Steuerung {
             lra: self.lufs.3,
             vorhoeren: self.vorhoerer.aktuell(&self.anzeige),
             neben_eingaenge,
+            aufnahme_offen: a.nimmt_auf.load(Ordering::Relaxed) || self.takes_offen > 0 || self.midi_take.is_some(),
         }
     }
 

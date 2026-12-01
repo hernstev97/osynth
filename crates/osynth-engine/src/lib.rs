@@ -368,6 +368,10 @@ pub struct Status {
     /// Plugin sie meldet. Fehlt ein Plugin hier, ist es (noch) nicht geladen. Eigene Geräte
     /// haben immer `[2]`.
     pub neben_eingaenge: Vec<(String, Vec<u32>)>,
+    /// Eine Aufnahme läuft, oder ihre Dateien bzw. Noten sind noch nicht als
+    /// [`Ereignis::AudioAufgenommen`] / [`Ereignis::MidiAufgenommen`] gemeldet (OSY-77). Erst wenn
+    /// das nach einem Stop wieder `false` ist, hat die Oberfläche alles, was aufgenommen wurde.
+    pub aufnahme_offen: bool,
 }
 
 /// Seltene Ereignisse aus der Engine.
