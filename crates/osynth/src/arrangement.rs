@@ -1090,7 +1090,9 @@ impl Arrangement {
                     self.wz.marquee = None;
                 }
                 if w.ueber_geste() {
-                    self.geste_druecken(w, m, &mods, ueber_clip.as_ref(), p, auswahl, aktionen);
+                    // af-58: Länge der Samples für die Überblendung (aus den Wellenform-Übersichten)
+                    let mut dauer = |a: &osynth_modell::AudioClip| wellen.holen(&a.sample.inhalt, || sample_pfad(&a.sample), ui.ctx()).map(|u| u.dauer_s());
+                    self.geste_druecken(w, m, &mods, ueber_clip.as_ref(), p, auswahl, aktionen, &mut dauer);
                 }
             }
         }
@@ -1181,7 +1183,8 @@ impl Arrangement {
                         auswahl.clips.push(id.clone());
                     }
                     let griff = b::clip(p, id).filter(|_| wz == Werkzeug::Zeiger).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px));
-                    if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m)) {
+                    let mut dauer = |a: &osynth_modell::AudioClip| wellen.holen(&a.sample.inhalt, || sample_pfad(&a.sample), ui.ctx()).map(|u| u.dauer_s());
+                    if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m, &mut dauer)) {
                         self.ziehen = Some(Ziehen::Griff(z));
                     } else if let Some(re) = rand(m, *cr) {
                         if let Some(c) = b::clip(p, id) {

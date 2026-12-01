@@ -409,13 +409,28 @@ fn solo_halten_spielt_und_loslassen_stoppt() {
 // Blende und Einrasten
 // ---------------------------------------------------------------------------------------
 
+/// Zwei Audioclips 0..8 und 8..16 aus einem echten Sample von 16 s (bei 120 BPM 32 Schläge),
+/// wie nach einem Schnitt bei Schlag 8: Beide haben Ton jenseits der Grenze, den braucht eine
+/// Überblendung (af-58).
 fn zwei_audioclips(a: &mut Probe) -> (String, String) {
     a.spur("Audiospur");
+    let tmp = tempfile::tempdir().unwrap();
+    let wav = tmp.path().join("ton.wav");
+    let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+    for i in 0..16 * 48_000 {
+        w.write_sample(((i as f64 * 0.03).sin() * 8000.0) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let s = a.h.state_mut().sitzung_mut().sample_importieren(&wav).unwrap().sample;
     let p = &mut a.h.state_mut().sitzung_mut().projekt;
-    let s = osynth_modell::SampleVerweis { datei: "x.wav".into(), inhalt: osynth_modell::Inhalt::von_bytes(b"x"), bytes: 1 };
+    p.tempo = 120.0;
     let x = p.spuren[0].clip_hinzufuegen("A", 0.0, 8.0, ClipInhalt::Audio(AudioClip::neu(s.clone()))).id.clone();
-    let y = p.spuren[0].clip_hinzufuegen("B", 8.0, 8.0, ClipInhalt::Audio(AudioClip::neu(s))).id.clone();
-    a.schritte(2);
+    let mut rechts = AudioClip::neu(s);
+    rechts.versatz_s = 4.0;
+    let y = p.spuren[0].clip_hinzufuegen("B", 8.0, 8.0, ClipInhalt::Audio(rechts)).id.clone();
+    // die Länge des Samples kommt aus der Wellenform-Übersicht (im Hintergrund berechnet)
+    a.warten(0.6);
     (x, y)
 }
 
@@ -435,8 +450,8 @@ fn blende_ueberblendung_und_alt_klick() {
     let (p0, p1) = (a.in_spur(0, 0.1), a.in_spur(0, 2.0));
     ziehen_mit(&mut a, p0, p1, Modifiers::NONE, PointerButton::Primary);
     assert!((audio(&a, &x).einblenden - 2.0).abs() < 0.02, "Einblende vom Anfang bis zur Maus: {}", audio(&a, &x).einblenden);
-    // über die Grenze 7..9: Überblendung, links 1, rechts 1
-    let (p0, p1) = (a.in_spur(0, 7.0), a.in_spur(0, 9.0));
+    // über die Grenze, schief von 7,5 bis 9,5: Überblendung mittig (af-58), links 1, rechts 1
+    let (p0, p1) = (a.in_spur(0, 7.5), a.in_spur(0, 9.5));
     ziehen_mit(&mut a, p0, p1, Modifiers::NONE, PointerButton::Primary);
     let (ax, ay) = (audio(&a, &x), audio(&a, &y));
     assert!((ax.ausblenden - 1.0).abs() < 0.02 && (ax.ueber_ende - 1.0).abs() < 0.02, "{ax:?}");

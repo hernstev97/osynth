@@ -292,10 +292,49 @@ pub struct GriffZiehen {
     pub start: Pos2,
     /// Pegel aller betroffenen Clips beim Start (Mehrfachauswahl)
     pub pegel: Vec<(String, f64)>,
+    /// Blendengriff an einer Überblendung (af-58): der andere Clip und das Material
+    pub ueber: Option<UeberZiehen>,
+}
+
+/// Blendengriff an einer Überblendung (af-58, Stevens Antwort vom 1.12.): Sie bleibt mittig auf
+/// der Clipgrenze, also folgt die andere Seite dem Griff.
+#[derive(Clone, Debug)]
+pub struct UeberZiehen {
+    /// der andere Clip beim Start der Geste
+    pub partner: Clip,
+    /// Ton hinter dem Ende des linken und vor dem Anfang des rechten Clips (Schläge)
+    pub nach_links: f64,
+    pub vor_rechts: f64,
+}
+
+/// Die beiden Clips einer Überblendung als (links, rechts), vom gegriffenen Clip aus gesehen.
+fn ueber_paar<'a>(g: Griff, eigener: &'a Clip, partner: &'a Clip) -> (&'a Clip, &'a Clip) {
+    if g == Griff::Einblenden { (partner, eigener) } else { (eigener, partner) }
+}
+
+/// Greift `g` am Clip `id` eine Überblendung? Dann der andere Clip mit dem Material beider.
+/// `dauer` = Länge des Samples eines Audioclips in Sekunden, soweit bekannt.
+fn ueber_beginnen(p: &Projekt, id: &str, g: Griff, dauer: &mut dyn FnMut(&osynth_modell::AudioClip) -> Option<f64>) -> Option<UeberZiehen> {
+    use crate::arrangement::werkzeuge as wz;
+    if !wz::UEBERBLENDUNG_MITTIG || !matches!(g, Griff::Einblenden | Griff::Ausblenden) {
+        return None;
+    }
+    let (si, ci) = b::clip_finden(p, id)?;
+    let clips = &p.spuren[si].clips;
+    let partner = &clips[wz::ueber_partner(clips, ci, g == Griff::Einblenden)?];
+    let (links, rechts) = ueber_paar(g, &clips[ci], partner);
+    let karte = p.zeitkarte();
+    let mut material = |c: &Clip| match &c.inhalt {
+        ClipInhalt::Audio(a) => wz::material(c, a, dauer(a), &karte),
+        _ => (0.0, 0.0),
+    };
+    let (nach_links, vor_rechts) = (material(links).1, material(rechts).0);
+    Some(UeberZiehen { partner: partner.clone(), nach_links, vor_rechts })
 }
 
 /// Ziehen an `g` beginnen. `auswahl` = gewählte Clips (der gegriffene ist schon darunter).
-pub fn ziehen_beginnen(p: &Projekt, auswahl: &[String], id: &str, g: Griff, m: Pos2) -> Option<GriffZiehen> {
+/// `dauer` = Länge des Samples eines Audioclips in Sekunden (für Überblendungen, af-58).
+pub fn ziehen_beginnen(p: &Projekt, auswahl: &[String], id: &str, g: Griff, m: Pos2, dauer: &mut dyn FnMut(&osynth_modell::AudioClip) -> Option<f64>) -> Option<GriffZiehen> {
     let c = b::clip(p, id)?.clone();
     let pegel = if g == Griff::Pegel {
         let mut ids: Vec<String> = auswahl.to_vec();
@@ -306,7 +345,8 @@ pub fn ziehen_beginnen(p: &Projekt, auswahl: &[String], id: &str, g: Griff, m: P
     } else {
         Vec::new()
     };
-    Some(GriffZiehen { griff: g, id: id.to_string(), ursprung: c, start: m, pegel })
+    let ueber = ueber_beginnen(p, id, g, dauer);
+    Some(GriffZiehen { griff: g, id: id.to_string(), ursprung: c, start: m, pegel, ueber })
 }
 
 /// Ein Bild des Ziehens. `schlag` = Schlag unter der Maus, schon eingerastet (Loop, Durchgang);
@@ -320,11 +360,18 @@ pub fn ziehen(z: &GriffZiehen, p: &mut Projekt, m: Pos2, schlag: f64, px: f64, f
             b::pegel_relativ(p, &z.pegel, d);
         }
         g => {
-            let Some(c) = b::clip_mut(p, &z.id) else { return };
             let (ein, aus) = match &z.ursprung.inhalt {
                 ClipInhalt::Audio(a) => (a.einblenden, a.ausblenden),
                 _ => (0.0, 0.0),
             };
+            // af-58: An einer Überblendung zieht der Griff beide Seiten, sie bleibt mittig
+            if let Some(u) = &z.ueber {
+                let wunsch = if g == Griff::Einblenden { ein + dx } else { aus - dx };
+                let (links, rechts) = ueber_paar(g, &z.ursprung, &u.partner);
+                crate::arrangement::werkzeuge::ueberblendung_griff(p, links, rechts, wunsch, u.nach_links, u.vor_rechts);
+                return;
+            }
+            let Some(c) = b::clip_mut(p, &z.id) else { return };
             match g {
                 Griff::Einblenden => b::einblenden_setzen(c, ein + dx),
                 Griff::Ausblenden => b::ausblenden_setzen(c, aus - dx),
@@ -341,7 +388,12 @@ pub fn ziehen(z: &GriffZiehen, p: &mut Projekt, m: Pos2, schlag: f64, px: f64, f
 pub fn doppelklick(p: &mut Projekt, auswahl: &[String], id: &str, g: Griff) -> bool {
     match g {
         Griff::Einblenden | Griff::Ausblenden => {
-            if let Some(c) = b::clip_mut(p, id) {
+            // af-58: an einer Überblendung beide Seiten entfernen (wie Alt+Klick mit der Blende)
+            let wz_ueber = crate::arrangement::werkzeuge::UEBERBLENDUNG_MITTIG
+                && b::clip_finden(p, id).is_some_and(|(si, ci)| crate::arrangement::werkzeuge::ueber_partner(&p.spuren[si].clips, ci, g == Griff::Einblenden).is_some());
+            if wz_ueber {
+                crate::arrangement::werkzeuge::blende_entfernen(p, id, g == Griff::Einblenden);
+            } else if let Some(c) = b::clip_mut(p, id) {
                 if g == Griff::Einblenden {
                     b::einblenden_setzen(c, 0.0);
                 } else {
