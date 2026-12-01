@@ -22,8 +22,10 @@ fn midi_aufnahme_nach_port() {
     let pads = spur("Pads", "BLE MIDI 1:out");
     let alle = spur("Alle", "");
     let weg = spur("Weg", "Midi-Bridge:abgezogen (capture)");
+    let aus = spur("Aus", "Midi-Bridge:ausgeschaltet (capture)");
     let mut ps = Pruefstand::mit(SR, Box::new(Quelle(d.clone())), PruefOptionen { aufnahme_ordner: Some(d.clone()), metronom: false, ..Default::default() });
     ps.midi_quellen_setzen(vec![Some("Midi-Bridge:KeyStep (capture)".into()), Some("BLE MIDI 1:out".into())]);
+    ps.midi_vorhanden_setzen(vec!["Midi-Bridge:KeyStep (capture)".into(), "BLE MIDI 1:out".into(), "Midi-Bridge:ausgeschaltet (capture)".into()]);
     ps.projekt(&p);
     ps.warten(Duration::from_secs(5)).unwrap();
     ps.befehl(Befehl::Aufnahme);
@@ -45,7 +47,7 @@ fn midi_aufnahme_nach_port() {
     ps.befehl(Befehl::Stop);
     let t0 = Instant::now();
     let mut erhalten: std::collections::HashMap<String, Vec<(u8, f64)>> = Default::default();
-    while erhalten.len() < 3 && t0.elapsed() < Duration::from_secs(5) {
+    while erhalten.len() < 4 && t0.elapsed() < Duration::from_secs(5) {
         ps.block(&mut l, &mut r);
         for e in ps.ereignisse() {
             if let Ereignis::MidiAufgenommen { spur_id, noten, .. } = e {
@@ -60,7 +62,12 @@ fn midi_aufnahme_nach_port() {
     let mut a = toene(&alle);
     a.sort();
     assert_eq!(a, vec![36, 48, 48, 60], "Standard: alle Quellen");
-    assert!(!erhalten.contains_key(&weg), "abgezogener Port nimmt nichts auf");
+    // af-32: Ein abgezogener Port fällt auf alle MIDI-Eingänge zurück und nimmt wie „Alle“ auf
+    let mut w = toene(&weg);
+    w.sort();
+    assert_eq!(w, vec![36, 48, 48, 60], "abgezogener Port: alle Quellen");
+    // am Server da, aber ausgeschaltet: nimmt weiter nichts auf
+    assert!(!erhalten.contains_key(&aus), "ausgeschalteter Port nimmt nichts auf");
     // die 48 vom BLE-Gerät endet später als die vom KeyStep: getrennt gehalten
     let laenge = |id: &str| erhalten[id].iter().find(|(t, _)| *t == 48).unwrap().1;
     assert!(laenge(&pads) > laenge(&keys));

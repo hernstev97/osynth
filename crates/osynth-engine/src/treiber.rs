@@ -160,6 +160,7 @@ pub(crate) fn jack_starten(
     let mut verkabelt = Verkabelt { n_ein, ..Default::default() };
     // noch kein Projekt: kein Eingang gebraucht, also bleibt jedes Aufnahmegerät zu
     verkabeln(aktiv.as_client(), konfig, verkabelung, &mut verkabelt, 0, true);
+    st.midi_vorhanden_setzen(verkabelt.gesehen.2.clone());
     st.midi_quellen_setzen(verkabelt.midi.clone());
     st.eingangsgeraet_setzen(verkabelt.erstes_geraet());
     Ok((aktiv, st, verkabelt))

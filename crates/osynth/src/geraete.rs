@@ -563,7 +563,8 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
                 None => art.to_string(),
             };
             let g = crate::eingangswahl::geraete(ui.ctx(), engine);
-            (s.name.clone(), unter, Some((crate::eingangswahl::text(s.art, &s.eingang, &g), s.art, s.eingang.clone(), g)))
+            let ersatz = crate::eingangswahl::ersatz_fuer(s.art, &s.eingang, &g);
+            (s.name.clone(), unter, Some(((crate::eingangswahl::text(s.art, &s.eingang, &g), ersatz), s.art, s.eingang.clone(), g)))
         }
         KanalId::Bus(id) => (projekt.bus(id).expect("geprüft").name.clone(), "Bus".to_string(), None),
         KanalId::Master => ("Master".to_string(), "Ausgang 1–2".to_string(), None),
@@ -591,7 +592,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let (inhalt, _) = ui.allocate_exact_size(vec2(kette_b, innen.height()), Sense::hover());
         let mut x = inhalt.left();
         let io = Rect::from_min_size(pos2(x, inhalt.top()), vec2(170.0, inhalt.height()));
-        let eingang_resp = kanal_kurz(ui, io, &k, kanal, &name, &unterzeile, eingang.as_deref(), &busse, &kanten, status);
+        let eingang_resp = kanal_kurz(ui, io, &k, kanal, &name, &unterzeile, eingang.as_ref().map(|(t, e)| (t.as_str(), e.as_deref())), &busse, &kanten, status);
         // OSY-17: Eingang wählen (Menü in `eingangswahl.rs`)
         if let (Some(resp), Some((art, e, g))) = (&eingang_resp, &eingang_wahl) {
             egui::Popup::menu(resp).frame(crate::malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -705,7 +706,9 @@ fn kanal_kurz(
     kanal: &mut Kanal,
     name: &str,
     unterzeile: &str,
-    eingang: Option<&str>,
+    // Text des Eingangsfelds; dazu der Name des fehlenden MIDI-Geräts, wenn die Spur solange
+    // auf alle Eingänge hört (af-32)
+    eingang: Option<(&str, Option<&str>)>,
     busse: &[osynth_modell::Bus],
     kanten: &std::collections::HashMap<String, Vec<String>>,
     status: &Status,
@@ -721,16 +724,23 @@ fn kanal_kurz(
     widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 15.0)), Align2::LEFT_CENTER, unterzeile, theme::schrift(11.5), theme::T_3);
     y += 15.0 + 6.0;
     let zeile = |y: f32| Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 23.0));
-    let reihe = |r: Rect, links: &str, rechts: &str, hover: bool| {
+    let reihe = |r: Rect, links: &str, rechts: &str, hover: bool| -> f32 {
         p.rect_filled(r, 3.0, if hover { theme::CTL_HI } else { theme::CTL });
         p.text(r.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, links, theme::schrift(11.5), theme::T_2);
-        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 60.0..=r.right() - 8.0, r.y_range()), Align2::RIGHT_CENTER, rechts, theme::schrift(11.5), theme::T);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 60.0..=r.right() - 8.0, r.y_range()), Align2::RIGHT_CENTER, rechts, theme::schrift(11.5), theme::T)
     };
-    if let Some(e) = eingang {
+    if let Some((e, ersatz)) = eingang {
         let r = zeile(y);
-        let resp = ui.interact(r, id.with("eingang"), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Eingang: {e}")));
-        reihe(r, "Eingang", e, resp.hovered());
+        let mut resp = ui.interact(r, id.with("eingang"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::eingangswahl::beschriftung(e, ersatz)));
+        let breite = reihe(r, "Eingang", e, resp.hovered());
+        // af-32: gewähltes Keyboard fehlt, die Spur hört solange auf alle MIDI-Eingänge
+        if let Some(name) = ersatz {
+            crate::eingangswahl::ersatz_punkt(&p, r.right() - 8.0 - breite, r.center().y);
+            if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
+                resp = resp.on_hover_text(crate::eingangswahl::ersatz_tipp(name));
+            }
+        }
         eingang_resp = Some(resp);
         y += 23.0 + 6.0;
     }
@@ -741,7 +751,7 @@ fn kanal_kurz(
             Ausgang::Master => "Master".to_string(),
             Ausgang::Bus(b) => busse.iter().find(|x| &x.id == b).map(|x| x.name.clone()).unwrap_or_else(|| "?".into()),
         };
-        reihe(r, "Ausgang", &ziel, resp.hovered());
+        let _ = reihe(r, "Ausgang", &ziel, resp.hovered());
         egui::Popup::menu(&resp).show(|ui| {
             mixer::ausgang_menue(ui, &mut kanal.ausgang, busse, &|z| mixer::ziel_erlaubt(kanten, k, z));
         });

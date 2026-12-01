@@ -99,7 +99,7 @@ mod tests_intern;
 
 pub use gemeinsam::MidiEin;
 pub use graph::{SidechainWahl, routing_pruefen, sidechain_quellen};
-pub use steuerung::clip_solo_projekt;
+pub use steuerung::{FEHLENDER_MIDI_PORT_HOERT_ALLE, clip_solo_projekt};
 pub use pruefstand::{PruefOptionen, Pruefstand};
 pub use vorhoeren::STANDARD_PEGEL_DB as VORHOER_PEGEL_DB;
 
@@ -561,9 +561,10 @@ impl Engine {
             let (v, s) = &mut *stand;
             let gebraucht = s.gebraucht;
             treiber::verkabeln(c.as_client(), &self.g.konfig, v, s, gebraucht, true);
-            let (midi, erstes) = (s.midi.clone(), s.erstes_geraet());
+            let (midi, erstes, vorhanden) = (s.midi.clone(), s.erstes_geraet(), s.gesehen.2.clone());
             drop(stand);
             let mut innen = self.g.innen.lock().unwrap();
+            innen.midi_vorhanden_setzen(vorhanden);
             innen.midi_quellen_setzen(midi);
             innen.eingangsgeraet_setzen(erstes);
         }
@@ -746,7 +747,7 @@ fn pflege_schleife(g: &Geteilt, halt: &AtomicBool) {
                 let midi = jack.as_ref().and_then(|c| {
                     let mut v = g.verkabelung.lock().unwrap();
                     let (e, s) = &mut *v;
-                    treiber::verkabeln(c.as_client(), &g.konfig, e, s, gebraucht, false).then(|| (s.midi.clone(), s.erstes_geraet()))
+                    treiber::verkabeln(c.as_client(), &g.konfig, e, s, gebraucht, false).then(|| (s.midi.clone(), s.erstes_geraet(), s.gesehen.2.clone()))
                 });
                 if eingaenge_neu && jack.is_some() {
                     // PipeWire meldet die Latenz des frisch verbundenen Eingangs erst kurz
@@ -758,8 +759,9 @@ fn pflege_schleife(g: &Geteilt, halt: &AtomicBool) {
             if let Some((ein, aus, midi)) = lat {
                 g.innen.lock().unwrap().geraet_latenz_setzen(ein, aus, midi);
             }
-            if let Some((m, erstes)) = midi {
+            if let Some((m, erstes, vorhanden)) = midi {
                 let mut innen = g.innen.lock().unwrap();
+                innen.midi_vorhanden_setzen(vorhanden);
                 innen.midi_quellen_setzen(m);
                 innen.eingangsgeraet_setzen(erstes);
             }

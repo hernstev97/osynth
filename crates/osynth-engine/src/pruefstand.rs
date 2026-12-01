@@ -63,6 +63,13 @@ impl Pruefstand {
         self.st.midi_quellen_setzen(quellen);
     }
 
+    /// MIDI-Ports, die der Audio-Server anbietet, auch nicht verbundene (in den Einstellungen
+    /// ausgeschaltet). Ein gewählter Port, der weder hier noch in den Quellen steht, gilt als
+    /// abgezogen: Die Spur hört dann auf alle MIDI-Eingänge (af-32).
+    pub fn midi_vorhanden_setzen(&mut self, ports: Vec<String>) {
+        self.st.midi_vorhanden_setzen(ports);
+    }
+
     pub fn neu(abtastrate: u32, samples: Box<dyn SampleQuelle>) -> Pruefstand {
         Pruefstand::mit(abtastrate, samples, PruefOptionen::default())
     }
