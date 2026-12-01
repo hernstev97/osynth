@@ -12,9 +12,11 @@
 //! `|Ausgang| <= Schwelle` (im Test geprüft). Unterhalb des Knies ist der Faktor genau 1.
 //!
 //! ## Grenze dessen, was ohne Vorausschau geht
-//! * **Kein True Peak.** Zwischen den Samples kann das rekonstruierte Signal über der
-//!   Schwelle liegen (nach ITU-R BS.1770 bei ungünstigen Signalen mehrere dB). Eine exakte
-//!   True-Peak-Decke braucht Überabtastung und Vorausschau, also Latenz.
+//! * **Keine True-Peak-Garantie.** Der Detektor schätzt zwar auch die Spitzen zwischen den
+//!   Samples (4-fach überabgetastet, ohne Latenz) und hält damit anhaltende hohe Töne an der
+//!   Decke. Bei einem Einsatz kommt diese Schätzung aber etwa 2 Samples zu spät; zwischen den
+//!   Samples kann das rekonstruierte Signal dann über der Schwelle liegen (bei Rauschen mehrere
+//!   dB). Eine garantierte True-Peak-Decke braucht Vorausschau, also Latenz.
 //! * **Der Attack ist ein Sprung.** Ohne Vorausschau kann der Faktor nicht vorab sinken. Bei
 //!   einer Spitze, die die Schwelle deutlich übersteigt, fällt er von einem Sample zum
 //!   nächsten; das ist kurzzeitig Verzerrung (und etwas Aliasing). Das weiche Knie und die
@@ -25,7 +27,7 @@
 //! er bei allen Typen gleich ist, nicht auf „Release automatisch“ reagiert und seine Schwelle
 //! bis −10 dB reicht).
 use super::kennlinie::Kennlinie;
-use crate::bausteine::huellkurve::{ZweiStufen, ZweiStufenZeit, db, koeff, linear};
+use crate::bausteine::huellkurve::{GleitMaximum, Verknuepfung, WahreSpitze, ZweiStufen, ZweiStufenZeit, db, koeff, linear};
 
 /// Breite des Knies in dB (die Begrenzung setzt die Hälfte davon unter der Schwelle sanft ein)
 pub const KNIE_DB: f64 = 2.0;
@@ -38,18 +40,21 @@ pub const RELEASE_LANGSAM_S: f64 = 0.250;
 /// So lange muss begrenzt werden, bis das langsame Release greift
 pub const UEBERGANG_S: f64 = 0.150;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Limiter {
     stufen: ZweiStufen,
     zeit: ZweiStufenZeit,
     /// gehaltene Pegelminderung in dB
     gehalten: f64,
-    halten_rest: u32,
-    halten: u32,
+    haltezeit: GleitMaximum,
+    detektor: WahreSpitze,
 }
 
 impl Limiter {
     pub fn neu(abtastrate: f64) -> Limiter {
+        let fenster = (HALTEN_S * abtastrate).round() as usize;
+        let mut haltezeit = GleitMaximum::neu(fenster);
+        haltezeit.fenster(fenster);
         Limiter {
             stufen: ZweiStufen::default(),
             zeit: ZweiStufenZeit {
@@ -60,8 +65,8 @@ impl Limiter {
                 anteil: 1.0,
             },
             gehalten: 0.0,
-            halten_rest: 0,
-            halten: (HALTEN_S * abtastrate).round() as u32,
+            haltezeit,
+            detektor: WahreSpitze::neu(),
         }
     }
 
@@ -69,23 +74,20 @@ impl Limiter {
     /// (≤ 1) und die Pegelminderung in dB.
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64, schwelle_db: f64) -> (f64, f64) {
-        let spitze = l.abs().max(r.abs());
+        // Spitzenwert samt der Spitzen zwischen den Samples; nie kleiner als der Betrag des
+        // aktuellen Samples, darum gilt die Decke für jedes Sample
+        let spitze = self.detektor.schritt(l, r, Verknuepfung::Max);
         // Ratio ∞:1 mit Knie um die Schwelle: Der Ausgang nähert sich der Schwelle von unten
         // und erreicht sie eine halbe Kniebreite darüber; höher kommt er nie.
         let k = Kennlinie { schwelle: schwelle_db, steigung: 1.0, knie: KNIE_DB, grenze: f64::MAX, weich: 0.0 };
         let noetig = if spitze > 0.0 { k.roh(db(spitze)) } else { 0.0 };
         if noetig <= 0.0 && self.gehalten == 0.0 && self.stufen.wert() == 0.0 {
+            // nichts zu tun: das gleitende Maximum trotzdem weiterführen
+            self.haltezeit.schritt(0.0);
             return (1.0, 0.0);
         }
-        // Haltezeit: Eine neue, mindestens gleich hohe Spitze beginnt sie von vorn
-        if noetig >= self.gehalten {
-            self.gehalten = noetig;
-            self.halten_rest = self.halten;
-        } else if self.halten_rest > 0 {
-            self.halten_rest -= 1;
-        } else {
-            self.gehalten = noetig;
-        }
+        // Haltezeit: gleitendes Maximum der nötigen Minderung
+        self.gehalten = self.haltezeit.schritt(noetig);
         let gr = self.stufen.schritt(self.gehalten, &self.zeit);
         // unter einem Millionstel dB gilt der Faktor als genau 1 (der Sprung liegt bei −139 dB)
         if gr <= 1.0e-6 { (1.0, 0.0) } else { (linear(-gr), gr) }
@@ -94,7 +96,12 @@ impl Limiter {
     pub fn zuruecksetzen(&mut self) {
         self.stufen.zuruecksetzen();
         self.gehalten = 0.0;
-        self.halten_rest = 0;
+        self.haltezeit.zuruecksetzen();
+        self.detektor.zuruecksetzen();
+    }
+
+    pub fn beruhigen(&mut self) {
+        self.detektor.beruhigen();
     }
 }
 

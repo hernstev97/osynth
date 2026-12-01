@@ -17,10 +17,12 @@
 //! Mix-Regler keinen Kammfilter erzeugt, läuft der trockene Weg durch **genau dieselbe
 //! lineare Kette** ([`Zwilling`]). Beim Ein- und Ausschalten wird 10 ms übergeblendet.
 //!
-//! ## Grenze
-//! Die Decke gilt bei der hohen Rate. Nach dem Heruntertasten können einzelne Samples knapp
-//! über 0 dBFS liegen (das bandbegrenzte Abbild eines abgeschnittenen Signals schwingt über).
-//! Wer eine feste Decke braucht, schaltet den Limiter dahinter ein.
+//! ## Grenze: die Decke
+//! Die Decke gilt bei der hohen Rate. Das bandbegrenzte Abbild eines abgeschnittenen Signals
+//! schwingt an den Kanten über; nach dem Heruntertasten liegen einzelne Samples deshalb über
+//! 0 dBFS (gemessen bei stark übersteuertem Material: bis etwa +2,3 dB bei „Clip“ und +3,2 dB
+//! bei „Weich“). Das ist der Preis für das fehlende Aliasing ([`DECKE_FEST`]). Wer eine feste
+//! Decke braucht, schaltet den Limiter dahinter ein.
 use super::naht::{Gleiter, PegelGleiter};
 use crate::bausteine::saettigung::{Adaa1, AdaaAusgleich, KnieClip, ZweiPunktMittel};
 use crate::bausteine::ueberabtastung::{Hoch8, Runter8};
@@ -38,6 +40,12 @@ pub fn stufe(v: Verzerrung) -> (f64, f64) {
         Verzerrung::Clip => (0.0, 0.0),
     }
 }
+
+/// Nach dem Heruntertasten noch einmal hart bei ±1 begrenzen? **Aus**, weil gemessen: Das
+/// macht die Decke zwar fest, bringt aber fast das ganze Aliasing des naiven Abschneidens
+/// zurück (Fremdanteile bei einem Sinus 12 dB über der Decke: −20 bis −50 dB statt −94 bis
+/// −136 dB). Für eine feste Decke ist der Limiter da.
+pub const DECKE_FEST: bool = false;
 
 #[derive(Clone, Copy, Debug)]
 struct Kanal {
@@ -123,6 +131,7 @@ impl Verzerrer {
         for (ch, kanal) in self.nass.iter_mut().enumerate() {
             let u = kanal.hoch.schritt(nass[ch] * vor);
             let y = kanal.runter.schritt(u.map(|v| kanal.ausgleich.schritt(kanal.adaa.schritt(&k, v))));
+            let y = if DECKE_FEST { y.clamp(-1.0, 1.0) } else { y };
             aus[ch] = nass[ch] + b * (y - nass[ch]);
         }
         let mut tr = trocken;

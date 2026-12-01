@@ -41,8 +41,9 @@ use super::naht::{Gleiter, PegelGleiter, SeitenFilter, Tiefenregal};
 use super::schaltung::{AUTO_RELEASE, Schaltung, Topologie, Zeiten, regler_verfuegbar};
 use super::verzerrung::Verzerrer;
 use crate::bausteine::huellkurve::{
-    Leistungsmittel, RUHE, Verknuepfung, ZweiStufen, ZweiStufenZeit, db, db_leistung, koeff, leistung, linear, release_entkoppelt, spitze,
+    GleitMaximum, Leistungsmittel, RUHE, Verknuepfung, WahreSpitze, ZweiStufen, ZweiStufenZeit, db, db_leistung, koeff, leistung, linear, release_entkoppelt,
 };
+use crate::bausteine::ueberabtastung::{Halbband, Hoch2};
 use crate::{Anzeige, Geraet};
 use osynth_modell::{EigenArt, EigenGeraet, Erkennung, KompTyp, Messart, komp_param};
 use std::sync::atomic::Ordering;
@@ -51,6 +52,8 @@ use std::sync::atomic::Ordering;
 const GLEIT_S: f64 = 0.020;
 /// Dauer der Blenden (Abhören, Filter an/aus, Limiter an/aus, Typwechsel)
 const BLENDE_S: f64 = 0.010;
+/// Größte Haltezeit, für die reserviert wird
+const HALTEN_MAX_S: f64 = 0.050;
 /// Zeitkonstante des trägen Mittels der Pegelminderung (für die Färbung „beim Einsetzen“)
 const TRAEGE_S: f64 = 0.3;
 
@@ -89,11 +92,19 @@ pub struct Kompressor {
     rueck: bool,
     a_attack: f64,
     zeit: ZweiStufenZeit,
+    /// Haltezeit in Samples (höchstens 1 = keine)
+    halten: usize,
     a_traege: f64,
 
     // Zustand
     mittel: Leistungsmittel,
+    /// Spitzenwert-Detektor, der auch zwischen den Samples misst
+    spitze: WahreSpitze,
+    spitze_lief: bool,
+    /// Aufwärtstaster für den RMS-Detektor
+    hoch_rms: [Hoch2; 2],
     halter: ZweiStufen,
+    haltezeit: GleitMaximum,
     /// Pegelminderung der Regelung in dB (vor der Reduktionsgrenze)
     gr: f64,
     gr_traege: f64,
@@ -148,9 +159,14 @@ impl Kompressor {
             rueck: false,
             a_attack: 0.0,
             zeit: ZweiStufenZeit { attack: 0.0, release_schnell: 0.0, uebergang: 0.0, release_langsam: 0.0, anteil: 0.0 },
+            halten: 0,
             a_traege: koeff(TRAEGE_S, sr),
             mittel: Leistungsmittel::default(),
+            spitze: WahreSpitze::neu(),
+            spitze_lief: false,
+            hoch_rms: [Hoch2::neu(Halbband::stufe1()); 2],
             halter: ZweiStufen::default(),
+            haltezeit: GleitMaximum::neu((HALTEN_MAX_S * sr) as usize),
             gr: 0.0,
             gr_traege: 0.0,
             gr_angewandt: 0.0,
@@ -212,8 +228,8 @@ impl Kompressor {
         };
         let rms_s = s.rms_s(e.messart == Messart::Rms);
         self.rms = rms_s.is_some();
-        // das Leistungsmittel läuft immer mit, damit ein Wechsel der Messart nicht springt
-        self.a_rms = koeff(rms_s.unwrap_or(0.020), sr);
+        // das Leistungsmittel rechnet bei doppelter Rate (siehe `prozess`)
+        self.a_rms = koeff(rms_s.unwrap_or(0.020), 2.0 * sr);
         self.automatik = matches!(s.zeiten, Zeiten::Automatik);
         self.rueck = s.topologie == Topologie::Rueckwaerts;
         // Zeiten
@@ -222,6 +238,8 @@ impl Kompressor {
         // Bei Feedback ist der wirksame Attack um die Schleifenverstärkung kürzer.
         let tau_a_wirksam = if self.rueck { tau_a * (1.0 - k.steigung) } else { tau_a };
         let uebergang_ms = (e.release_ms * form.uebergang).clamp(form.uebergang_ms.0, form.uebergang_ms.1);
+        self.halten = (s.halten_ms.min(HALTEN_MAX_S * 1000.0) / 1000.0 * sr).round() as usize;
+        self.haltezeit.fenster(self.halten.max(1));
         self.a_attack = koeff(tau_a, sr);
         self.zeit = ZweiStufenZeit {
             attack: 0.0,
@@ -326,8 +344,29 @@ impl Geraet for Kompressor {
             }
 
             // Pegel am Detektor
-            let p = self.mittel.schritt(leistung(dl, dr, self.verknuepfung), self.a_rms);
-            let pegel = if self.rms { db_leistung(p) } else { db(spitze(dl, dr, self.verknuepfung)) };
+            let pegel = if self.rms {
+                if self.spitze_lief {
+                    self.spitze_lief = false;
+                    self.spitze.zuruecksetzen();
+                }
+                // Leistungsmittel bei doppelter Rate: Das Quadrat eines Tons über einem
+                // Viertel der Abtastrate läge sonst über der halben Abtastrate und fiele als
+                // Schwebung in die Pegelminderung zurück.
+                let (a, b) = (self.hoch_rms[0].schritt(dl), self.hoch_rms[1].schritt(dr));
+                self.mittel.schritt(leistung(a[0], b[0], self.verknuepfung), self.a_rms);
+                db_leistung(self.mittel.schritt(leistung(a[1], b[1], self.verknuepfung), self.a_rms))
+            } else {
+                if !self.spitze_lief {
+                    self.spitze_lief = true;
+                    self.hoch_rms[0].zuruecksetzen();
+                    self.hoch_rms[1].zuruecksetzen();
+                }
+                // das Leistungsmittel läuft mit, damit ein Wechsel der Messart nicht springt
+                let p = leistung(dl, dr, self.verknuepfung);
+                self.mittel.schritt(p, self.a_rms);
+                self.mittel.schritt(p, self.a_rms);
+                db(self.spitze.schritt(dl, dr, self.verknuepfung))
+            };
             pegel_max = pegel_max.max(pegel);
 
             // Kennlinie und Ballistik (alles in dB)
@@ -339,6 +378,8 @@ impl Geraet for Kompressor {
                 self.halter.schnell = soll;
                 self.halter.langsam = 0.0;
             } else {
+                // Haltezeit (nur Typen, die eine haben): gleitendes Maximum der Soll-Minderung
+                let soll = if self.halten > 1 { self.haltezeit.schritt(soll) } else { soll };
                 let gehalten = self.halter.schritt(soll, &self.zeit);
                 if self.rueck {
                     let e = if gehalten > 0.0 { k.rueck(k.pegel_zu(gehalten) - self.gr) } else { 0.0 };
@@ -430,7 +471,11 @@ impl Geraet for Kompressor {
         // Pflege je Block: Reste löschen, kaputte Zustände (NaN am Eingang) auffangen
         self.filter.beruhigen();
         self.bass.beruhigen();
+        self.spitze.beruhigen();
+        self.hoch_rms[0].beruhigen();
+        self.hoch_rms[1].beruhigen();
         self.verzerrer.beruhigen();
+        self.limiter.beruhigen();
         for f in &mut self.faerbung {
             f.beruhigen();
         }
@@ -450,7 +495,12 @@ impl Geraet for Kompressor {
 
     fn zuruecksetzen(&mut self) {
         self.mittel.zuruecksetzen();
+        self.spitze.zuruecksetzen();
+        self.spitze_lief = false;
+        self.hoch_rms[0].zuruecksetzen();
+        self.hoch_rms[1].zuruecksetzen();
         self.halter.zuruecksetzen();
+        self.haltezeit.zuruecksetzen();
         self.gr = 0.0;
         self.gr_traege = 0.0;
         self.gr_angewandt = 0.0;

@@ -184,6 +184,16 @@ pub struct Schaltung {
     pub zeiten: Zeiten,
     /// Release ohne „Release automatisch“
     pub release: ReleaseForm,
+    /// Haltezeit in ms: So lange bleibt die Pegelminderung nach einer Spitze stehen, bevor das
+    /// Release beginnt (gleitendes Maximum). Sie überbrückt die Halbwellen aller Töne oberhalb
+    /// von `1 / (2 · Haltezeit)`; für diese Töne folgt der Faktor der einzelnen Schwingung
+    /// nicht, es entsteht weder Klirr noch Aliasing durch die Regelung. Darunter verzerren
+    /// schnelle Zeiten den Ton wie bei analogen Geräten (gewollt: „Verzerrung wächst mit
+    /// kürzerem Release“, M). Alle Werte sind Annahmen; sie staffeln, wie stark ein Typ bei
+    /// schnellen Zeiten im Bass verzerrt: Digital 15 ms (sauber ab 33 Hz), Opto 10 ms (die
+    /// Zelle ist träge), die VCA-Typen 5 ms (ab 100 Hz), Vintage-FET 4 ms, Studio-FET 2 ms
+    /// (ab 250 Hz; „bei kurzen Zeiten der am stärksten verzerrende Typ“, M).
+    pub halten_ms: f64,
     pub bass: Bass,
     pub klirr: Klirr,
 }
@@ -194,6 +204,10 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
     // (M), praktisch ohne Klirr (M), Reduktion bis 48 dB, schwach von der Ratio abhängig (M).
     // Knie einstellbar, Nennwert wirkt als „umgekehrte Glocke“ (M). Hier: gar keine Färbung,
     // geglätteter entkoppelter Detektor in der Log-Domäne (Literatur, GMR12). RMS-Zeit (A).
+    // Haltezeit 15 ms (A): Am Vorbild ist gemessen, dass dieser Typ selbst bei 40 Hz mit
+    // Attack 0 und Release 5 ms kaum klirrt (3. Harmonische unter −56 dB) und ein
+    // „vergleichsweise langsames Release“ hat. Beides erklärt eine Haltezeit; belegt ist sie
+    // nicht.
     Schaltung {
         typ: KompTyp::Digital,
         topologie: Topologie::Vorwaerts,
@@ -203,6 +217,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 48.0, exponent: 0.15, weich: 0.1 },
         zeiten: Zeiten::Regler { attack: 1.0, release: 1.0 },
         release: ReleaseForm::EINFACH,
+        halten_ms: 15.0,
         bass: Bass { hz: 150.0, db: 0.0 },
         klirr: Klirr::KEINER,
     },
@@ -219,6 +234,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 36.0, exponent: 1.35, weich: 0.2 },
         zeiten: Zeiten::Regler { attack: 1.5, release: 0.7 },
         release: ReleaseForm::EINFACH,
+        halten_ms: 5.0,
         bass: Bass { hz: 150.0, db: 1.0 },
         klirr: Klirr { fest: 0.0, je_db: 0.0006, einsatz_je_db: 0.0, h5: 0.3, max: 0.02 },
     },
@@ -235,6 +251,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 26.0, exponent: 0.6, weich: 0.2 },
         zeiten: Zeiten::Regler { attack: 0.5, release: 0.5 },
         release: ReleaseForm::EINFACH,
+        halten_ms: 2.0,
         bass: Bass { hz: 150.0, db: 1.0 },
         klirr: Klirr { fest: 0.0, je_db: 0.0008, einsatz_je_db: 0.0, h5: 0.4, max: 0.03 },
     },
@@ -255,6 +272,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 44.0, exponent: 0.15, weich: 0.1 },
         zeiten: Zeiten::Automatik,
         release: ReleaseForm::EINFACH,
+        halten_ms: 0.0,
         bass: Bass { hz: 150.0, db: 1.0 },
         klirr: Klirr { fest: 0.0, je_db: 0.0001, einsatz_je_db: 0.0, h5: 0.0, max: 0.005 },
     },
@@ -270,6 +288,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 48.0, exponent: 0.0, weich: 0.1 },
         zeiten: Zeiten::Regler { attack: 1.0, release: 0.8 },
         release: ReleaseForm::EINFACH,
+        halten_ms: 5.0,
         bass: Bass { hz: 150.0, db: 2.0 },
         klirr: Klirr { fest: 0.005, je_db: 0.0, einsatz_je_db: 0.0, h5: 0.3, max: 0.02 },
     },
@@ -286,6 +305,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 19.0, exponent: 0.0, weich: 0.5 },
         zeiten: Zeiten::Regler { attack: 0.5, release: 0.5 },
         release: ReleaseForm::EINFACH,
+        halten_ms: 4.0,
         bass: Bass { hz: 150.0, db: 2.0 },
         klirr: Klirr { fest: 0.007, je_db: 0.0, einsatz_je_db: 0.0, h5: 0.4, max: 0.03 },
     },
@@ -305,6 +325,7 @@ pub static SCHALTUNGEN: [Schaltung; 7] = [
         grenze: Grenze { db: 41.0, exponent: 0.0, weich: 0.3 },
         zeiten: Zeiten::Regler { attack: 3.0, release: 1.0 },
         release: ReleaseForm { anteil: 0.33, schnell: 1.0, langsam: 5.0, uebergang: 4.0, uebergang_ms: (200.0, 3000.0) },
+        halten_ms: 10.0,
         bass: Bass { hz: 150.0, db: 4.0 },
         klirr: Klirr { fest: 0.0005, je_db: 0.0, einsatz_je_db: 0.0015, h5: 0.2, max: 0.01 },
     },

@@ -137,6 +137,7 @@ impl Biquad {
     }
 
     /// Betrag der Übertragungsfunktion bei `f` (bezogen auf die Abtastrate)
+    #[cfg(test)]
     fn betrag(&self, f: f64) -> f64 {
         let w = 2.0 * PI * f;
         let (c1, s1, c2, s2) = (w.cos(), w.sin(), (2.0 * w).cos(), (2.0 * w).sin());
@@ -243,6 +244,7 @@ impl SeitenFilter {
     }
 
     /// Betrag bei der Frequenz `hz` (für Tests und Messungen)
+    #[cfg(test)]
     pub fn betrag(&self, hz: f64) -> f64 {
         self.filter.betrag(hz / self.abtastrate)
     }
@@ -315,6 +317,7 @@ impl Tiefenregal {
         self.filter.beruhigen();
     }
 
+    #[cfg(test)]
     pub fn betrag(&self, hz: f64) -> f64 {
         self.filter.betrag(hz / self.abtastrate)
     }

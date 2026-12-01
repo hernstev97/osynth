@@ -25,6 +25,8 @@
 //! Keine Speicherreservierung. Denormale Zustände fängt der Aufrufer mit
 //! [`super::denormal::Schutz`] ab; zusätzlich rasten die Glieder unter [`RUHE`] auf 0 ein.
 
+use super::ueberabtastung::Hoch4;
+
 /// `ln 9`: Anstiegszeit 10 … 90 % = `tau · LN9`.
 pub const LN9: f64 = 2.197_224_577_336_219_6;
 
@@ -90,6 +92,129 @@ pub fn leistung(l: f64, r: f64, v: Verknuepfung) -> f64 {
             let m = 0.5 * (l + r);
             m * m
         }
+    }
+}
+
+/// Spitzenwert-Detektor ohne Latenz, der auch die Spitzen **zwischen** den Samples sieht.
+///
+/// Ein Detektor, der nur die Samples ansieht, misst einen hohen Ton je nach Lage der Samples
+/// zur Schwingung verschieden hoch (bei 5 kHz und 48 kHz um bis zu 0,47 dB, bei 10 kHz um
+/// 1,9 dB). Die gemessene Spitze schwebt dann im Takt der Differenz zur Abtastrate, und mit ihr
+/// die Pegelminderung: Das sind nichtharmonische Seitenbänder im Nutzsignal (Aliasing des
+/// Detektors). Ein analoger Detektor sieht die wahre Spitze der Schwingung.
+///
+/// Rechenweg: Das Detektorsignal wird 4-fach überabgetastet (IIR ohne Latenz), an jedem
+/// örtlichen Maximum des Betrags wird die Spitze mit einer Parabel durch drei Punkte
+/// geschätzt. Der Ausgang ist das Maximum daraus **und** aus dem Betrag des aktuellen Samples.
+/// So reagiert der Detektor auf einen Einsatz sofort (kein Sample Verzögerung), und die genaue
+/// Spitze folgt mit der Laufzeit des Aufwärtstasters (etwa 2 Samples bei tiefen Frequenzen).
+///
+/// Für einen Sinus bis 10 kHz liegt der Fehler unter 0,01 dB, bis 19 kHz unter 0,03 dB (Test).
+#[derive(Clone, Copy, Debug)]
+pub struct WahreSpitze {
+    hoch: [Hoch4; 2],
+    v1: f64,
+    v2: f64,
+}
+
+impl Default for WahreSpitze {
+    fn default() -> Self {
+        WahreSpitze::neu()
+    }
+}
+
+impl WahreSpitze {
+    pub fn neu() -> WahreSpitze {
+        WahreSpitze { hoch: [Hoch4::neu(); 2], v1: 0.0, v2: 0.0 }
+    }
+
+    /// Ein Stereo-Sample; liefert den Spitzenwert (linear, ≥ 0) für dieses Sample.
+    #[inline]
+    pub fn schritt(&mut self, l: f64, r: f64, v: Verknuepfung) -> f64 {
+        let (ul, ur) = (self.hoch[0].schritt(l), self.hoch[1].schritt(r));
+        let mut m = spitze(l, r, v);
+        for i in 0..4 {
+            let y = spitze(ul[i], ur[i], v);
+            if self.v1 >= self.v2 && self.v1 > y {
+                // örtliches Maximum bei v1: Scheitel der Parabel durch (v2, v1, y)
+                let nenner = 2.0 * self.v1 - self.v2 - y;
+                let scheitel = if nenner > 1.0e-30 { self.v1 + (self.v2 - y) * (self.v2 - y) / (8.0 * nenner) } else { self.v1 };
+                m = m.max(scheitel.min(1.05 * self.v1));
+            }
+            self.v2 = self.v1;
+            self.v1 = y;
+        }
+        m
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        *self = WahreSpitze::neu();
+    }
+
+    pub fn beruhigen(&mut self) {
+        self.hoch[0].beruhigen();
+        self.hoch[1].beruhigen();
+    }
+}
+
+/// Gleitendes Maximum über die letzten `fenster` Samples: die Haltezeit eines Detektors.
+///
+/// Solange innerhalb des Fensters eine gleich hohe oder höhere Spitze nachkommt, bleibt der
+/// Ausgang stehen. Für einen periodischen Ton, dessen Halbwelle kürzer ist als das Fenster,
+/// ist der Ausgang damit **konstant**: Die Pegelminderung folgt der einzelnen Schwingung nicht
+/// mehr, es entsteht kein Klirr durch die Regelung. Fällt der Pegel, folgt der Ausgang nach
+/// Ablauf des Fensters dem höchsten Wert, der noch im Fenster liegt (kein Einbruch auf den
+/// Augenblickswert).
+///
+/// Rechenweg: monotone Schlange in einem Ring (jeder Wert wird höchstens einmal eingereiht und
+/// einmal entfernt, im Mittel also konstante Kosten je Sample). Reserviert beim Anlegen für
+/// das größte Fenster, danach nicht mehr.
+#[derive(Clone, Debug)]
+pub struct GleitMaximum {
+    wert: Box<[f64]>,
+    zeit: Box<[u64]>,
+    kopf: usize,
+    anzahl: usize,
+    jetzt: u64,
+    fenster: u64,
+}
+
+impl GleitMaximum {
+    /// `max_fenster`: größte Fensterlänge in Samples, die je eingestellt wird
+    pub fn neu(max_fenster: usize) -> GleitMaximum {
+        let lang = (max_fenster + 2).next_power_of_two();
+        GleitMaximum { wert: vec![0.0; lang].into_boxed_slice(), zeit: vec![0; lang].into_boxed_slice(), kopf: 0, anzahl: 0, jetzt: 0, fenster: 1 }
+    }
+
+    /// Fensterlänge in Samples setzen (1 = nur das aktuelle Sample, also keine Haltezeit)
+    pub fn fenster(&mut self, samples: usize) {
+        self.fenster = samples.clamp(1, self.wert.len() - 1) as u64;
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        let maske = self.wert.len() - 1;
+        // alles, was nicht größer ist als der neue Wert, kann nie mehr das Maximum sein
+        while self.anzahl > 0 && self.wert[(self.kopf + self.anzahl - 1) & maske] <= x {
+            self.anzahl -= 1;
+        }
+        let platz = (self.kopf + self.anzahl) & maske;
+        self.wert[platz] = x;
+        self.zeit[platz] = self.jetzt;
+        self.anzahl += 1;
+        // vorn: was aus dem Fenster gefallen ist
+        while self.zeit[self.kopf] + self.fenster <= self.jetzt {
+            self.kopf = (self.kopf + 1) & maske;
+            self.anzahl -= 1;
+        }
+        self.jetzt += 1;
+        self.wert[self.kopf]
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.kopf = 0;
+        self.anzahl = 0;
+        self.jetzt = 0;
     }
 }
 
@@ -327,6 +452,92 @@ mod tests {
         assert_eq!(spitze(-0.8, 0.0, Verknuepfung::Summe), 0.4);
         assert_eq!(leistung(0.5, -0.5, Verknuepfung::Summe), 0.0);
         assert_eq!(leistung(0.5, 0.2, Verknuepfung::Max), 0.25);
+    }
+
+    #[test]
+    fn wahre_spitze_misst_unabhaengig_von_der_lage_der_samples() {
+        for sr in [44_100.0f64, 48_000.0] {
+            for hz in [997.0f64, 5_003.0, 10_007.0, 15_013.0, 19_001.0] {
+                let mut d = WahreSpitze::neu();
+                let periode = (sr / hz).ceil() as usize + 1;
+                // Maximum je Schwingung, einmal mit dem Detektor, einmal nur aus den Samples
+                let (mut d_min, mut d_max, mut s_min) = (f64::MAX, 0.0f64, f64::MAX);
+                let (mut fenster_d, mut fenster_s) = (0.0f64, 0.0f64);
+                for n in 0..40_000usize {
+                    let x = (std::f64::consts::TAU * hz * n as f64 / sr).sin();
+                    fenster_d = fenster_d.max(d.schritt(x, x, Verknuepfung::Max));
+                    fenster_s = fenster_s.max(x.abs());
+                    if n % periode == periode - 1 {
+                        if n > 4000 {
+                            d_min = d_min.min(fenster_d);
+                            d_max = d_max.max(fenster_d);
+                            s_min = s_min.min(fenster_s);
+                        }
+                        fenster_d = 0.0;
+                        fenster_s = 0.0;
+                    }
+                }
+                let grenze = if hz > 12_000.0 { 0.03 } else { 0.01 };
+                assert!(db(d_min) > -grenze && db(d_max) < grenze, "{hz} Hz bei {sr}: {} … {} dB", db(d_min), db(d_max));
+                if hz > 12_000.0 {
+                    assert!(db(s_min) < -0.2, "Gegenprobe: nur Samples messen {} dB", db(s_min));
+                }
+            }
+        }
+        // ein Einsatz wird im selben Sample gesehen
+        let mut d = WahreSpitze::neu();
+        assert_eq!(d.schritt(0.0, 0.0, Verknuepfung::Max), 0.0);
+        assert!(d.schritt(0.8, -0.1, Verknuepfung::Max) >= 0.8);
+        // Summe: gegenphasig löscht aus
+        let mut d = WahreSpitze::neu();
+        for n in 0..2000 {
+            let x = (n as f64 * 0.3).sin();
+            assert!(d.schritt(x, -x, Verknuepfung::Summe) < 1e-12);
+        }
+        // Stille bleibt Stille
+        let mut d = WahreSpitze::neu();
+        d.schritt(1.0, 1.0, Verknuepfung::Max);
+        let mut letzter = 1.0;
+        for _ in 0..20_000 {
+            letzter = d.schritt(0.0, 0.0, Verknuepfung::Max);
+        }
+        assert!(letzter < 1e-12);
+    }
+
+    #[test]
+    fn gleitmaximum_gegen_einfaches_nachrechnen() {
+        let mut zustand = 99u64;
+        let mut zufall = move || {
+            zustand = zustand.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (zustand >> 40) as f64 / (1u64 << 24) as f64
+        };
+        for fenster in [1usize, 2, 7, 64, 720] {
+            let mut g = GleitMaximum::neu(720);
+            g.fenster(fenster);
+            let x: Vec<f64> = (0..5000).map(|i| if i % 900 < 300 { zufall() } else { 0.2 * zufall() * (i as f64 * 0.01).sin().abs() }).collect();
+            for i in 0..x.len() {
+                let soll = x[i.saturating_sub(fenster - 1)..=i].iter().fold(0.0f64, |a, v| a.max(*v));
+                assert_eq!(g.schritt(x[i]), soll, "Fenster {fenster}, Sample {i}");
+            }
+        }
+        // periodischer Ton mit Halbwelle kürzer als das Fenster: konstanter Ausgang
+        let mut g = GleitMaximum::neu(720);
+        g.fenster(720);
+        let mut werte = Vec::new();
+        for n in 0..20_000 {
+            let y = g.schritt((std::f64::consts::TAU * 40.0 * n as f64 / SR).sin().abs());
+            if n > 2000 {
+                werte.push(y);
+            }
+        }
+        let (min, max) = werte.iter().fold((f64::MAX, 0.0f64), |(a, b), v| (a.min(*v), b.max(*v)));
+        assert!(max - min < 1.0e-4 && min > 0.9999, "40 Hz über 15 ms: {min} … {max}");
+        // das Fenster lässt sich im Betrieb verkleinern
+        g.fenster(10);
+        for _ in 0..10 {
+            g.schritt(0.0);
+        }
+        assert_eq!(g.schritt(0.0), 0.0);
     }
 
     #[test]
