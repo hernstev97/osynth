@@ -1,6 +1,6 @@
 //! Pianoroll im Meilenstein „Arbeitsfluss“ (Paket P): linke Notenkante (OSY-15),
-//! Quantisieren mit Stärke, Swing und Enden (OSY-14), Strg+X (OSY-7), Zoom und
-//! Bildlaufleisten (OSY-3). Echte App, Engine ohne Audio-Gerät (nie hörbar); Clip und Noten
+//! Quantisieren mit Stärke, Swing und Enden (OSY-14; af-02: wirkt sofort), Strg+X (OSY-7),
+//! Zoom (af-08: zweites Z holt den vorigen Ausschnitt zurück) und Bildlaufleisten (OSY-3). Echte App, Engine ohne Audio-Gerät (nie hörbar); Clip und Noten
 //! entstehen über die Oberfläche wie bei Steven.
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::Harness;
@@ -218,8 +218,39 @@ fn linke_kante_kuerzt_mit_raster_und_mehrfachauswahl() {
 // OSY-14: Quantisieren mit Stärke, Swing und Enden
 // ---------------------------------------------------------------------------------------
 
+/// Stärke bzw. Swing im offenen Feld auf `anteil` der Leiste klicken.
+fn leiste_setzen(pr: &mut Pr, name: &str, anteil: f32) {
+    let r = pr.h.query_by_label(name).unwrap_or_else(|| panic!("{name} fehlt")).rect();
+    pr.klick(pos2(r.min.x + r.width() * anteil, r.center().y));
+}
+
+/// Aufklappfeld mit einem Klick daneben schließen (freie Ecke über der Klaviatur; Esc gehört
+/// im Editor der Auswahl).
+fn feld_schliessen(pr: &mut Pr) {
+    let g = pr.app().pianoroll().gitter();
+    pr.klick(pos2(g.min.x - 30.0, g.min.y - 12.0));
+    assert!(pr.h.query_by_label("Stärke").is_none(), "Feld noch offen");
+}
+
+/// `vorher` einmal mit den Werten des Felds quantisiert (Raster 1/8 fest gewählt).
+fn soll_aus(vorher: &[Note], ziele: &[usize], q: &osynth::pianoroll::QuantWerte) -> Vec<Note> {
+    let mut soll = vorher.to_vec();
+    b::noten_quantisieren_mit(&mut soll, ziele, &b::Quantisierung { schritt: 0.5, staerke: q.staerke, swing: q.swing, enden: q.enden });
+    soll
+}
+
+fn gleich(ist: &[Note], soll: &[Note]) {
+    assert_eq!(ist.len(), soll.len());
+    for (a, e) in ist.iter().zip(soll) {
+        assert!((a.start - e.start).abs() < 1e-9 && (a.laenge - e.laenge).abs() < 1e-9, "{a:?} statt {e:?}");
+    }
+}
+
+/// af-02 (Stevens Antwort vom 1.12., wie Logic): Jede Änderung im Aufklappfeld wirkt sofort,
+/// immer vom Stand beim Öffnen aus; die ganze Sitzung im Feld ist ein Rückgängig-Schritt.
+/// „Anwenden“ gibt es nicht mehr. Q quantisiert weiter mit den eingestellten Werten.
 #[test]
-fn quantisieren_aufklappfeld_und_q_mit_letzten_werten() {
+fn quantisieren_aufklappfeld_wirkt_sofort_und_q_mit_letzten_werten() {
     let mut pr = mit_noten_raster(&[(60, 0.1, 0.6), (62, 0.6, 0.9), (64, 1.04, 1.5)], true);
     let vorher = pr.noten();
     assert!((vorher[0].start - 0.12).abs() < 0.02, "frei gezeichnet: {:?}", vorher[0]);
@@ -227,37 +258,96 @@ fn quantisieren_aufklappfeld_und_q_mit_letzten_werten() {
     // ohne Auswahl: alle Noten (Logic)
     pr.taste(Key::Escape, Modifiers::NONE);
     assert!(pr.app().pianoroll().auswahl.is_empty());
-    // Aufklappfeld: 1/8, Stärke 50 %, Swing etwa zwei Drittel, Enden an, Anwenden
+    // Öffnen allein ändert nichts
     pr.klick_auf("Quantisieren einstellen");
+    assert!(pr.h.query_by_label("Anwenden").is_none(), "„Anwenden“ gibt es nicht mehr");
+    assert_eq!(pr.noten(), vorher, "Öffnen des Felds darf nichts ändern");
+
+    // 1/8 wählen: die Noten sitzen sofort auf dem Achtelraster, das Feld bleibt offen
     pr.klick_auf("1/8");
-    let st = pr.h.query_by_label("Stärke").expect("Stärke").rect();
-    pr.klick(pos2(st.min.x + st.width() * 0.5, st.center().y));
-    let sw = pr.h.query_by_label("Swing").expect("Swing").rect();
-    pr.klick(pos2(sw.min.x + sw.width() * 0.667, sw.center().y));
+    assert_eq!(pr.app().pianoroll().quant.raster, Some(osynth::raster::Raster::Achtel));
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &pr.app().pianoroll().quant));
+    assert!((pr.noten()[0].start - 0.0).abs() < 1e-9 && (pr.noten()[2].start - 1.0).abs() < 1e-9, "nicht sofort quantisiert: {:?}", pr.noten());
+    assert!(pr.h.query_by_label("Stärke").is_some(), "Feld bleibt offen");
+
+    // Stärke 50 %: vom Ausgang aus, nicht auf die schon quantisierten Noten
+    leiste_setzen(&mut pr, "Stärke", 0.5);
+    let q = pr.app().pianoroll().quant;
+    assert!((q.staerke - 0.5).abs() < 0.011, "Stärke {}", q.staerke);
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &q));
+    assert!((pr.noten()[0].start - vorher[0].start * (1.0 - q.staerke)).abs() < 1e-9, "halb zum Raster: {:?}", pr.noten()[0]);
+
+    // Stärke zurück auf 30 %: die Noten rücken wieder näher an den Ausgang
+    leiste_setzen(&mut pr, "Stärke", 0.3);
+    let q = pr.app().pianoroll().quant;
+    assert!((q.staerke - 0.3).abs() < 0.011, "Stärke {}", q.staerke);
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &q));
+    assert!((pr.noten()[0].start - vorher[0].start * (1.0 - q.staerke)).abs() < 1e-9, "Stärke lässt sich nicht zurücknehmen: {:?}", pr.noten()[0]);
+
+    // Stärke 50 %, Swing etwa zwei Drittel, Enden an: jedes Mal sofort
+    leiste_setzen(&mut pr, "Stärke", 0.5);
+    leiste_setzen(&mut pr, "Swing", 0.667);
+    let q = pr.app().pianoroll().quant;
+    assert!((q.swing - 0.67).abs() < 0.011, "Swing {}", q.swing);
+    gleich(&pr.noten(), &soll_aus(&vorher, &[0, 1, 2], &q));
     pr.klick_auf("Notenenden");
     let q = pr.app().pianoroll().quant;
-    assert_eq!(q.raster, Some(osynth::raster::Raster::Achtel));
-    assert!((q.staerke - 0.5).abs() < 0.011, "Stärke {}", q.staerke);
-    assert!((q.swing - 0.67).abs() < 0.011, "Swing {}", q.swing);
     assert!(q.enden);
-    pr.klick_auf("Anwenden");
-    assert!(pr.h.query_by_label("Anwenden").is_none(), "Feld bleibt nach Anwenden offen");
-
-    let mut soll = vorher.clone();
-    let rechnung = b::Quantisierung { schritt: 0.5, staerke: q.staerke, swing: q.swing, enden: true };
-    b::noten_quantisieren_mit(&mut soll, &[0, 1, 2], &rechnung);
     let ist = pr.noten();
-    for (a, e) in ist.iter().zip(&soll) {
-        assert!((a.start - e.start).abs() < 1e-9 && (a.laenge - e.laenge).abs() < 1e-9, "{a:?} statt {e:?}");
-    }
+    gleich(&ist, &soll_aus(&vorher, &[0, 1, 2], &q));
     // zweite Note (0,62) rückt halb zum geswingten Punkt 0,67
     assert!((ist[1].start - (vorher[1].start + (0.67 - vorher[1].start) * 0.5)).abs() < 1e-9);
+
+    // Feld schließen; die ganze Sitzung ist ein Schritt
+    feld_schliessen(&mut pr);
+    assert_eq!(pr.noten(), ist, "Schließen ändert nichts mehr");
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher, "ein Rückgängig nimmt die ganze Sitzung zurück");
+    pr.taste(Key::Z, strg() | Modifiers::SHIFT);
+    assert_eq!(pr.noten(), ist, "Wiederholen bringt sie zurück");
 
     // Rückgängig, dann Q: dieselben Werte
     pr.taste(Key::Z, strg());
     assert_eq!(pr.noten(), vorher);
     pr.taste(Key::Q, Modifiers::NONE);
     assert_eq!(pr.noten(), ist);
+}
+
+/// af-02: Mit Auswahl wirkt das Feld nur auf die gewählten Noten (wie Q). Ein neues Öffnen
+/// beginnt mit dem Stand von dann, und ein Rückgängig bei offenem Feld stellt den Ausgang her.
+#[test]
+fn quantisieren_aufklappfeld_nur_auswahl_und_neue_sitzung() {
+    let mut pr = mit_noten_raster(&[(60, 0.1, 0.6), (62, 0.6, 0.9), (64, 1.04, 1.5)], true);
+    let vorher = pr.noten();
+    // mittlere Note wählen
+    let p = pr.punkt(62, 0.75);
+    pr.klick(p);
+    assert_eq!(pr.app().pianoroll().auswahl, vec![1]);
+    pr.klick_auf("Quantisieren einstellen");
+    pr.klick_auf("1/8");
+    let n = pr.noten();
+    assert!((n[1].start - 0.5).abs() < 1e-9, "gewählte Note nicht quantisiert: {:?}", n[1]);
+    assert_eq!((n[0], n[2]), (vorher[0], vorher[2]), "nicht gewählte Noten bleiben");
+    // Rückgängig bei offenem Feld: Ausgang; die nächste Änderung rechnet wieder von dort
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher);
+    assert!(pr.h.query_by_label("Stärke").is_some(), "Feld bleibt offen");
+    leiste_setzen(&mut pr, "Stärke", 0.5);
+    let q = pr.app().pianoroll().quant;
+    gleich(&pr.noten(), &soll_aus(&vorher, &[1], &q));
+    feld_schliessen(&mut pr);
+    let erste = pr.noten();
+
+    // zweite Sitzung: Ausgang ist der Stand von jetzt; Stärke 100 % setzt ganz aufs Raster
+    pr.klick_auf("Quantisieren einstellen");
+    leiste_setzen(&mut pr, "Stärke", 1.0);
+    assert!((pr.noten()[1].start - 0.5).abs() < 1e-9);
+    feld_schliessen(&mut pr);
+    // zwei Sitzungen sind zwei Schritte
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), erste);
+    pr.taste(Key::Z, strg());
+    assert_eq!(pr.noten(), vorher);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -327,6 +417,56 @@ fn zoom_senkrecht_und_auf_auswahl() {
         let y = r.punkt(t, 1.0).y;
         assert!(y > g.min.y && y < g.max.y, "Ton {t} nicht im Bild");
     }
+}
+
+/// af-08 (Stevens Antwort vom 1.12., wie Logic): Ein zweites Z holt den Ausschnitt von vor
+/// dem ersten Z zurück, waagrecht und senkrecht. Hat sich dazwischen der Ausschnitt oder die
+/// Auswahl geändert, zoomt Z wieder hinein.
+#[test]
+fn zweites_z_holt_den_vorigen_ausschnitt_zurueck() {
+    let mut pr = mit_noten(&[(60, 1.0, 5.0), (67, 5.0, 7.0)]);
+    let sicht = |pr: &Pr| {
+        let r = pr.app().pianoroll();
+        (r.achse, r.zeile_h, r.oben)
+    };
+    let p = pr.punkt(60, 1.25);
+    pr.klick(p);
+    let vorher = sicht(&pr);
+    pr.taste(Key::Z, Modifiers::NONE);
+    let gezoomt = sicht(&pr);
+    assert_ne!(gezoomt, vorher, "Z zoomt nicht hinein");
+    assert_eq!(gezoomt.1, osynth::pianoroll::ZEILE_MAX);
+    // zweites Z: genau der Ausschnitt von vorher (Zoom und Bildlauf, beide Richtungen)
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), vorher, "zweites Z holt den vorigen Ausschnitt nicht zurück");
+    // drittes Z zoomt wieder hinein
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), gezoomt);
+
+    // dazwischen gescrollt (Mausrad): Z zoomt neu hinein, statt zurückzuspringen
+    let mitte = pr.app().pianoroll().gitter().center();
+    pr.h.event(Event::PointerMoved(mitte));
+    pr.h.event(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -2.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+    pr.schritte(30);
+    let gescrollt = sicht(&pr);
+    assert!(gescrollt.2 < gezoomt.2 - 0.5, "Rad scrollt nicht: {} → {}", gezoomt.2, gescrollt.2);
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), gezoomt, "nach dem Scrollen zoomt Z wieder auf die Auswahl");
+
+    // dazwischen die Auswahl geändert: Z zoomt auf die neue Auswahl (hier: den ganzen Clip)
+    pr.taste(Key::Escape, Modifiers::NONE);
+    assert!(pr.app().pianoroll().auswahl.is_empty());
+    pr.taste(Key::Z, Modifiers::NONE);
+    let clip = sicht(&pr);
+    assert_ne!(clip, vorher, "Z springt trotz geänderter Auswahl zurück");
+    let r = pr.app().pianoroll();
+    let clip_px = 8.0 * r.achse.px_pro_schlag;
+    assert!(clip_px > r.gitter().width() as f64 * 0.85 && clip_px <= r.gitter().width() as f64, "Clip {clip_px} px");
+    // und von dort führt ein zweites Z zurück zum Ausschnitt mit der einen Note
+    pr.taste(Key::Z, Modifiers::NONE);
+    assert_eq!(sicht(&pr), gezoomt);
+    // das Arrangement bleibt bei alledem, wie es ist (Z ging an den Editor)
+    assert_eq!(pr.noten().len(), 2);
 }
 
 #[test]

@@ -54,8 +54,8 @@ enum Ziehen {
     Taste,
 }
 
-/// Zuletzt gewählte Werte fürs Quantisieren (OSY-14). Q, der Knopf „Quantisieren“ und
-/// „Anwenden“ im Aufklappfeld benutzen sie.
+/// Zuletzt gewählte Werte fürs Quantisieren (OSY-14). Q und der Knopf „Quantisieren“
+/// benutzen sie; im Aufklappfeld wirkt jede Änderung sofort (af-02, [`QuantSitzung`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QuantWerte {
     /// eigener Rasterwert; `None` = Raster des Editors
@@ -71,6 +71,48 @@ impl Default for QuantWerte {
     fn default() -> Self {
         QuantWerte { raster: None, staerke: 1.0, swing: 0.5, enden: false }
     }
+}
+
+/// Eine Sitzung im Aufklappfeld „Quantisieren“ (af-02, OSY-14; Stevens Antwort vom 1.12.:
+/// wie Logic wirkt jede Änderung sofort). Solange das Feld offen ist, gilt der Stand der
+/// Noten beim Öffnen als Ausgang; jede Änderung quantisiert von dort neu, damit sich z. B.
+/// die Stärke wieder zurücknehmen lässt. Die App hält den Rückgängig-Verlauf so lange an
+/// ([`Pianoroll::quant_feld_offen`]): eine Sitzung = ein Schritt.
+#[derive(Clone, Debug)]
+struct QuantSitzung {
+    clip: String,
+    /// Noten und Cliplänge beim Öffnen des Felds
+    ausgang: Vec<Note>,
+    ausgang_laenge: f64,
+    /// betroffene Noten: die Auswahl beim Öffnen, ohne Auswahl alle (wie bei Q)
+    ziele: Vec<usize>,
+    /// Werte, mit denen `stand` gerechnet ist
+    rechnung: b::Quantisierung,
+    /// Noten, wie die Sitzung sie zuletzt hinterlassen hat. Weichen die Noten des Clips
+    /// davon ab (Q, Strg+Z, Entf bei offenem Feld), beginnt die Sitzung mit ihnen neu.
+    stand: Vec<Note>,
+    /// Bild, in dem das Feld zuletzt offen zu sehen war
+    bild: u64,
+}
+
+/// Ausschnitt der Pianoroll: Zoom und Bildlauf, waagrecht und senkrecht.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ausschnitt {
+    achse: Zeitachse,
+    zeile_h: f32,
+    oben: f32,
+}
+
+/// Merker für das zweite Z (af-08, OSY-3; Stevens Antwort vom 1.12.: wie Logic).
+#[derive(Clone, Debug)]
+struct ZoomMerker {
+    /// Ausschnitt vor dem Z-Zoom
+    vorher: Ausschnitt,
+    /// Ausschnitt, den Z gesetzt hat
+    gesetzt: Ausschnitt,
+    /// Clip und Auswahl beim Z-Zoom
+    clip: String,
+    auswahl: Vec<usize>,
 }
 
 /// Rasterwerte im Aufklappfeld (ohne „Aus“ und „Takt“).
@@ -127,6 +169,10 @@ pub struct Pianoroll {
     pub auswahl: Vec<usize>,
     /// Quantisieren (OSY-14)
     pub quant: QuantWerte,
+    /// laufende Sitzung im Aufklappfeld „Quantisieren“ (af-02)
+    quant_sitzung: Option<QuantSitzung>,
+    /// Merker für das zweite Z (af-08)
+    zoom_vorher: Option<ZoomMerker>,
     /// Playhead folgen (OSY-3). Die App setzt es vor jedem Bild aus dem Knopf „Mitlaufen“ im Arrangement;
     /// beim Zusammenführen liest die Pianoroll denselben Zustand.
     pub folgen: bool,
@@ -164,6 +210,8 @@ impl Default for Pianoroll {
             raster: RasterWahl::default(),
             auswahl: Vec::new(),
             quant: QuantWerte::default(),
+            quant_sitzung: None,
+            zoom_vorher: None,
             folgen: true,
             anschlag_an: true,
             anschlag_h: 0.0,
@@ -351,20 +399,14 @@ impl Pianoroll {
         if rs[0].clicked() {
             self.quantisieren(p);
         }
-        let mut anwenden = false;
-        egui::Popup::menu(&rs[1])
-            .frame(malen::menue_rahmen())
+        // af-02: Solange das Feld offen ist, wirkt jede Änderung darin sofort auf die Noten
+        let offen = egui::Popup::menu(&rs[1])
+            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(QUANT_FELD_RAND as i8)))
             .gap(4.0)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                if quant_feld(ui, &mut self.quant, self.raster.wert) {
-                    anwenden = true;
-                    ui.close();
-                }
-            });
-        if anwenden {
-            self.quantisieren(p);
-        }
+            .show(|ui| quant_feld(ui, &mut self.quant, self.raster.wert))
+            .is_some();
+        self.quant_sofort(ui.ctx(), p, offen);
         x -= 10.0;
         x = malen::raster_knopf(ui, "roll-raster", pos2(x, cy), true, &mut self.raster).min.x;
         x -= 10.0;
@@ -391,6 +433,50 @@ impl Pianoroll {
             let alle: Vec<usize> = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
             b::noten_quantisieren_mit(&mut m.noten, &alle, &q);
         }
+    }
+
+    /// af-02: Sitzung im Aufklappfeld führen. `offen` = das Feld ist in diesem Bild zu sehen.
+    /// Beim Öffnen ändert sich nichts; ab der ersten Änderung eines Werts stehen die Noten
+    /// so, als wäre der Ausgang einmal mit den aktuellen Werten quantisiert worden.
+    fn quant_sofort(&mut self, ctx: &egui::Context, p: &mut Projekt, offen: bool) {
+        let clip_id = self.clip.clone().filter(|_| offen);
+        let Some(id) = clip_id else {
+            self.quant_sitzung = None;
+            return;
+        };
+        let rechnung = self.quant.rechnung(self.raster.wert, self.taktart_am_clip(p));
+        let Some(c) = b::clip_mut(p, &id) else {
+            self.quant_sitzung = None;
+            return;
+        };
+        let ClipInhalt::Midi(m) = &mut c.inhalt else {
+            self.quant_sitzung = None;
+            return;
+        };
+        let bild = ctx.cumulative_frame_nr();
+        match &mut self.quant_sitzung {
+            Some(s) if s.clip == id && s.stand == m.noten => {
+                s.bild = bild;
+                if s.rechnung != rechnung {
+                    m.noten.clone_from(&s.ausgang);
+                    b::noten_quantisieren_mit(&mut m.noten, &s.ziele, &rechnung);
+                    s.rechnung = rechnung;
+                    s.stand.clone_from(&m.noten);
+                    // der Clip wächst beim Zeichnen wieder mit, wenn ein Notenende herausragt
+                    c.laenge = s.ausgang_laenge;
+                }
+            }
+            _ => {
+                let ziele = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
+                self.quant_sitzung = Some(QuantSitzung { clip: id, ausgang: m.noten.clone(), ausgang_laenge: c.laenge, ziele, rechnung, stand: m.noten.clone(), bild });
+            }
+        }
+    }
+
+    /// Ist das Aufklappfeld „Quantisieren“ in diesem Bild offen (af-02)? Die App hält damit
+    /// den Rückgängig-Verlauf an: Alle Änderungen einer Sitzung im Feld sind ein Schritt.
+    pub fn quant_feld_offen(&self, ctx: &egui::Context) -> bool {
+        self.quant_sitzung.as_ref().is_some_and(|s| s.bild == ctx.cumulative_frame_nr())
     }
 
     /// Tastenkürzel, wenn der Editor den Fokus hat.
@@ -521,9 +607,25 @@ impl Pianoroll {
         self.oben = (mitte + h / self.zeile_h / 2.0).clamp((h / self.zeile_h).min(128.0), 128.0);
     }
 
+    fn ausschnitt(&self) -> Ausschnitt {
+        Ausschnitt { achse: self.achse, zeile_h: self.zeile_h, oben: self.oben }
+    }
+
     /// Z (Logic): auf die gewählten Noten zoomen, ohne Auswahl auf den ganzen Clip
-    /// (waagrecht auf seine Länge, senkrecht auf alle Noten darin).
+    /// (waagrecht auf seine Länge, senkrecht auf alle Noten darin). Noch einmal Z, ohne dass
+    /// sich Ausschnitt oder Auswahl inzwischen geändert haben, holt den Ausschnitt von vor
+    /// dem ersten Z zurück (af-08, wie im Arrangement).
     pub fn zoom_auf_auswahl(&mut self, p: &Projekt) {
+        if let Some(z) = self.zoom_vorher.take()
+            && z.gesetzt == self.ausschnitt()
+            && Some(z.clip.as_str()) == self.clip.as_deref()
+            && z.auswahl == self.auswahl
+        {
+            self.achse = z.vorher.achse;
+            self.zeile_h = z.vorher.zeile_h;
+            self.oben = z.vorher.oben;
+            return;
+        }
         let Some(c) = self.clip.as_deref().and_then(|id| b::clip(p, id)) else { return };
         let ClipInhalt::Midi(m) = &c.inhalt else { return };
         let gewaehlt: Vec<&Note> = self.auswahl.iter().filter_map(|&i| m.noten.get(i)).collect();
@@ -540,6 +642,7 @@ impl Pianoroll {
         if g.width() < 10.0 || g.height() < 10.0 {
             return;
         }
+        let vorher = self.ausschnitt();
         let laenge = (e - a).max(0.25);
         self.achse.px_pro_schlag = ((g.width() * 0.92) as f64 / laenge).clamp(crate::raster::ZOOM_MIN, crate::raster::ZOOM_MAX);
         self.achse.links = (a - laenge * 0.04).max(0.0);
@@ -550,6 +653,7 @@ impl Pianoroll {
             let mitte = (lo as f32 + hi as f32 + 1.0) / 2.0;
             self.oben = (mitte + g.height() / self.zeile_h / 2.0).clamp((g.height() / self.zeile_h).min(128.0), 128.0);
         }
+        self.zoom_vorher = Some(ZoomMerker { vorher, gesetzt: self.ausschnitt(), clip: self.clip.clone().unwrap_or_default(), auswahl: self.auswahl.clone() });
     }
 
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: RollDaten) {
@@ -1179,43 +1283,56 @@ impl Pianoroll {
 // Aufklappfeld „Quantisieren“ (OSY-14)
 // ---------------------------------------------------------------------------------------
 
-/// Inhalt des Aufklappfelds: Raster, Stärke, Swing, Enden, „Anwenden“. Liefert true, wenn
-/// „Anwenden“ geklickt wurde. Die Werte gelten sofort auch für Q und den Knopf.
-fn quant_feld(ui: &mut egui::Ui, q: &mut QuantWerte, editor: Raster) -> bool {
-    const B: f32 = 320.0;
+/// Innenrand des Aufklappfelds: rundum gleich, die Bedienelemente fluchten mit dem Titel.
+const QUANT_FELD_RAND: f32 = 10.0;
+/// Breite der Bedienelemente im Aufklappfeld
+const QUANT_FELD_B: f32 = 320.0;
+/// Abstand zwischen zwei Zeilen des Aufklappfelds
+const QUANT_FELD_ABSTAND: f32 = 6.0;
+
+/// Inhalt des Aufklappfelds: Raster, Stärke, Swing, Enden. Jede Änderung wirkt sofort auf
+/// die Noten ([`Pianoroll::quant_sofort`]) und gilt auch für Q und den Knopf.
+fn quant_feld(ui: &mut egui::Ui, q: &mut QuantWerte, editor: Raster) {
+    const B: f32 = QUANT_FELD_B;
     ui.set_width(B);
-    malen::menue_titel(ui, "Quantisieren");
-    ui.add_space(2.0);
-    // Raster: „Editor“ folgt dem Raster der Pianoroll
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    // Titel: Versalien bündig mit der linken Kante der Bedienelemente
+    let (tr, _) = ui.allocate_exact_size(vec2(B, 16.0), Sense::hover());
+    malen::text_gesperrt(ui.painter(), pos2(tr.min.x, tr.min.y + 6.0), Align2::LEFT_CENTER, "QUANTISIEREN", theme::schrift_semibold(9.5), theme::T_3, 0.8);
+    ui.add_space(QUANT_FELD_ABSTAND);
+    // Raster: „Editor“ folgt dem Raster der Pianoroll; die Gruppe füllt die ganze Breite
     let mut segs = vec![Segment::text("Editor").an(q.raster.is_none()).tipp(format!("Raster des Editors ({})", editor.name()))];
     segs.extend(QUANT_RASTER.iter().map(|r| Segment::text(r.name()).an(q.raster == Some(*r)).min_b(0.0)));
     let (r, _) = ui.allocate_exact_size(vec2(B, theme::GRP_SM_H), Sense::hover());
-    let breite = malen::grp_breite(ui.painter(), GrpArt::Klein, &segs);
-    let (rs, _) = malen::grp(ui, Id::unique("quant-raster"), pos2(r.min.x + ((B - breite) / 2.0).max(0.0), r.center().y), GrpArt::Klein, &segs);
+    let frei = B - malen::grp_breite(ui.painter(), GrpArt::Klein, &segs);
+    if frei > 0.0 {
+        // Rest gleichmäßig auf die Segmente verteilen (auf ganze Punkte), den Rundungsrest ans erste
+        let je = (frei / segs.len() as f32).floor();
+        let rest = frei - je * segs.len() as f32;
+        let p = ui.painter().clone();
+        for (i, s) in segs.iter_mut().enumerate() {
+            let b = malen::grp_breite(&p, GrpArt::Klein, std::slice::from_ref(s));
+            s.min_b = Some(b + je + if i == 0 { rest } else { 0.0 });
+        }
+    }
+    let (rs, _) = malen::grp(ui, Id::unique("quant-raster"), pos2(r.min.x, r.center().y), GrpArt::Klein, &segs);
     for (i, resp) in rs.iter().enumerate() {
         if resp.clicked() {
             q.raster = if i == 0 { None } else { Some(QUANT_RASTER[i - 1]) };
         }
     }
-    ui.add_space(6.0);
+    ui.add_space(QUANT_FELD_ABSTAND);
     let triole = matches!(q.raster.unwrap_or(editor), Raster::AchtelTriole | Raster::SechzehntelTriole);
     wertleiste(ui, Id::unique("quant-staerke"), B, "Stärke", &mut q.staerke, 0.0, 1.0, 1.0, true);
-    ui.add_space(4.0);
+    ui.add_space(QUANT_FELD_ABSTAND);
     wertleiste(ui, Id::unique("quant-swing"), B, "Swing", &mut q.swing, 0.5, 0.75, 0.5, !triole);
-    ui.add_space(6.0);
+    ui.add_space(QUANT_FELD_ABSTAND);
     let seg = Segment::text("Notenenden").an(q.enden).tipp("Auch die Notenenden auf das Raster setzen").min_b(B);
     let (r, _) = ui.allocate_exact_size(vec2(B, theme::GRP_SM_H), Sense::hover());
     let (rs, _) = malen::grp(ui, Id::unique("quant-enden"), pos2(r.min.x, r.center().y), GrpArt::Klein, &[seg]);
     if rs[0].clicked() {
         q.enden = !q.enden;
     }
-    ui.add_space(8.0);
-    let mut anwenden = false;
-    ui.horizontal(|ui| {
-        ui.add_space(B - malen::textbreite(ui.painter(), "Anwenden", theme::schrift_medium(13.0)) - 24.0);
-        anwenden = malen::knopf(ui, "Anwenden", true).clicked();
-    });
-    anwenden
 }
 
 /// Flache Werteleiste (F-Stil): Fläche CTL, Anteil in CTL_HI, links der Name, rechts der
