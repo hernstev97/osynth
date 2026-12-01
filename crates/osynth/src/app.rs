@@ -1484,6 +1484,10 @@ impl App {
         if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
+        // Rückfrage „Bus löschen“ (af-41): Eingabe und Esc gehören dem Dialog
+        if crate::bus_frage::offen(ctx).is_some() {
+            return;
+        }
         // offenes Werkzeugmenü (OSY-54): Buchstaben wählen dort ein Werkzeug
         if self.arr.werkzeugmenue_offen() {
             return;
@@ -1550,7 +1554,7 @@ impl App {
                     if self.fokus == Bereich::Unten
                         && self.reiter == UntenReiter::Mixer
                         && !self.unten_zu
-                        && crate::mixer::ausgewaehlten_bus_loeschen(&mut self.sitzung.projekt, &mut self.auswahl) => {}
+                        && crate::bus_frage::entf(ctx, &mut self.sitzung.projekt, &mut self.auswahl) => {}
                 andere => {
                     let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
                     let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));

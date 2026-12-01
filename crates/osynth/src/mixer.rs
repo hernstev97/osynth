@@ -480,11 +480,13 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 }
             }
             Aktion::ReturnSetzen(id, an) => return_setzen(projekt, &id, an),
+            // af-41: mit Rückfrage, solange noch etwas auf den Bus geleitet ist
             Aktion::BusLoeschen(id) => {
-                bus_loeschen(projekt, auswahl, &id);
+                crate::bus_frage::anfragen(ui.ctx(), projekt, auswahl, &id);
             }
         }
     }
+    crate::bus_frage::zeigen(ui.ctx(), projekt, auswahl);
 }
 
 fn neuer_send(ziel: String, pegel_db: f64) -> Send {
