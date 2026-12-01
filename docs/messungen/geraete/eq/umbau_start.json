@@ -1,0 +1,212 @@
+[
+  {
+    "filter": "Hochpass 40 Hz, 96 dB/Okt",
+    "signal": "Ton 20 Hz, Umbau im Scheitel",
+    "von_null_db": -12.1,
+    "vorgewaermt_db": -31.2,
+    "von_null_gerade_blende_db": -12.1
+  },
+  {
+    "filter": "Hochpass 40 Hz, 96 dB/Okt",
+    "signal": "Ton 100 Hz, Umbau im Scheitel",
+    "von_null_db": -10.1,
+    "vorgewaermt_db": -6.3,
+    "von_null_gerade_blende_db": -11.1
+  },
+  {
+    "filter": "Hochpass 40 Hz, 96 dB/Okt",
+    "signal": "Ton 1 kHz, Umbau im Scheitel",
+    "von_null_db": -53.4,
+    "vorgewaermt_db": -12.5,
+    "von_null_gerade_blende_db": -51.3
+  },
+  {
+    "filter": "Hochpass 40 Hz, 96 dB/Okt",
+    "signal": "rosa Rauschen",
+    "von_null_db": -16.3,
+    "vorgewaermt_db": -21.4,
+    "von_null_gerade_blende_db": -16.3
+  },
+  {
+    "filter": "Hochpass 40 Hz, 96 dB/Okt",
+    "signal": "weißes Rauschen",
+    "von_null_db": -31.1,
+    "vorgewaermt_db": -24.7,
+    "von_null_gerade_blende_db": -32.1
+  },
+  {
+    "filter": "Hochpass 100 Hz, 24 dB/Okt",
+    "signal": "Ton 20 Hz, Umbau im Scheitel",
+    "von_null_db": -17.9,
+    "vorgewaermt_db": -44,
+    "von_null_gerade_blende_db": -18.8
+  },
+  {
+    "filter": "Hochpass 100 Hz, 24 dB/Okt",
+    "signal": "Ton 100 Hz, Umbau im Scheitel",
+    "von_null_db": -16.2,
+    "vorgewaermt_db": -15.4,
+    "von_null_gerade_blende_db": -14.9
+  },
+  {
+    "filter": "Hochpass 100 Hz, 24 dB/Okt",
+    "signal": "Ton 1 kHz, Umbau im Scheitel",
+    "von_null_db": -57.3,
+    "vorgewaermt_db": -18.2,
+    "von_null_gerade_blende_db": -55
+  },
+  {
+    "filter": "Hochpass 100 Hz, 24 dB/Okt",
+    "signal": "rosa Rauschen",
+    "von_null_db": -26.8,
+    "vorgewaermt_db": -40.3,
+    "von_null_gerade_blende_db": -27.8
+  },
+  {
+    "filter": "Hochpass 100 Hz, 24 dB/Okt",
+    "signal": "weißes Rauschen",
+    "von_null_db": -36.7,
+    "vorgewaermt_db": -35,
+    "von_null_gerade_blende_db": -37.7
+  },
+  {
+    "filter": "Tiefen-Shelf 80 Hz, +12 dB",
+    "signal": "Ton 20 Hz, Umbau im Scheitel",
+    "von_null_db": -9.3,
+    "vorgewaermt_db": -25.7,
+    "von_null_gerade_blende_db": -7.5
+  },
+  {
+    "filter": "Tiefen-Shelf 80 Hz, +12 dB",
+    "signal": "Ton 100 Hz, Umbau im Scheitel",
+    "von_null_db": -17.2,
+    "vorgewaermt_db": -12.8,
+    "von_null_gerade_blende_db": -17.7
+  },
+  {
+    "filter": "Tiefen-Shelf 80 Hz, +12 dB",
+    "signal": "Ton 1 kHz, Umbau im Scheitel",
+    "von_null_db": -63,
+    "vorgewaermt_db": -10,
+    "von_null_gerade_blende_db": -60.2
+  },
+  {
+    "filter": "Tiefen-Shelf 80 Hz, +12 dB",
+    "signal": "rosa Rauschen",
+    "von_null_db": -17.9,
+    "vorgewaermt_db": -29.5,
+    "von_null_gerade_blende_db": -16.3
+  },
+  {
+    "filter": "Tiefen-Shelf 80 Hz, +12 dB",
+    "signal": "weißes Rauschen",
+    "von_null_db": -32.4,
+    "vorgewaermt_db": -25.4,
+    "von_null_gerade_blende_db": -31.6
+  },
+  {
+    "filter": "Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt",
+    "signal": "Ton 20 Hz, Umbau im Scheitel",
+    "von_null_db": -16.9,
+    "vorgewaermt_db": -56,
+    "von_null_gerade_blende_db": -15.5
+  },
+  {
+    "filter": "Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt",
+    "signal": "Ton 100 Hz, Umbau im Scheitel",
+    "von_null_db": -14.5,
+    "vorgewaermt_db": -25.5,
+    "von_null_gerade_blende_db": -13.7
+  },
+  {
+    "filter": "Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt",
+    "signal": "Ton 1 kHz, Umbau im Scheitel",
+    "von_null_db": -46.1,
+    "vorgewaermt_db": -16.7,
+    "von_null_gerade_blende_db": -45.1
+  },
+  {
+    "filter": "Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt",
+    "signal": "rosa Rauschen",
+    "von_null_db": -24.6,
+    "vorgewaermt_db": -30,
+    "von_null_gerade_blende_db": -22.2
+  },
+  {
+    "filter": "Tiefen-Shelf 200 Hz, +12 dB, 48 dB/Okt",
+    "signal": "weißes Rauschen",
+    "von_null_db": -42.2,
+    "vorgewaermt_db": -30.3,
+    "von_null_gerade_blende_db": -38.1
+  },
+  {
+    "filter": "Höhen-Shelf 1 kHz, +12 dB",
+    "signal": "Ton 20 Hz, Umbau im Scheitel",
+    "von_null_db": -58.3,
+    "vorgewaermt_db": -131.3,
+    "von_null_gerade_blende_db": -38.5
+  },
+  {
+    "filter": "Höhen-Shelf 1 kHz, +12 dB",
+    "signal": "Ton 100 Hz, Umbau im Scheitel",
+    "von_null_db": -58.3,
+    "vorgewaermt_db": -103.3,
+    "von_null_gerade_blende_db": -38.5
+  },
+  {
+    "filter": "Höhen-Shelf 1 kHz, +12 dB",
+    "signal": "Ton 1 kHz, Umbau im Scheitel",
+    "von_null_db": -60.9,
+    "vorgewaermt_db": -63.7,
+    "von_null_gerade_blende_db": -36.8
+  },
+  {
+    "filter": "Höhen-Shelf 1 kHz, +12 dB",
+    "signal": "rosa Rauschen",
+    "von_null_db": -63.9,
+    "vorgewaermt_db": -78.6,
+    "von_null_gerade_blende_db": -44.6
+  },
+  {
+    "filter": "Höhen-Shelf 1 kHz, +12 dB",
+    "signal": "weißes Rauschen",
+    "von_null_db": -72.2,
+    "vorgewaermt_db": -81.2,
+    "von_null_gerade_blende_db": -50
+  },
+  {
+    "filter": "Tiefpass 1 kHz, 48 dB/Okt",
+    "signal": "Ton 20 Hz, Umbau im Scheitel",
+    "von_null_db": -39.8,
+    "vorgewaermt_db": -105.8,
+    "von_null_gerade_blende_db": -25.7
+  },
+  {
+    "filter": "Tiefpass 1 kHz, 48 dB/Okt",
+    "signal": "Ton 100 Hz, Umbau im Scheitel",
+    "von_null_db": -39.8,
+    "vorgewaermt_db": -77.8,
+    "von_null_gerade_blende_db": -25.7
+  },
+  {
+    "filter": "Tiefpass 1 kHz, 48 dB/Okt",
+    "signal": "Ton 1 kHz, Umbau im Scheitel",
+    "von_null_db": -35.5,
+    "vorgewaermt_db": -35.2,
+    "von_null_gerade_blende_db": -25.2
+  },
+  {
+    "filter": "Tiefpass 1 kHz, 48 dB/Okt",
+    "signal": "rosa Rauschen",
+    "von_null_db": -45,
+    "vorgewaermt_db": -58.4,
+    "von_null_gerade_blende_db": -30.7
+  },
+  {
+    "filter": "Tiefpass 1 kHz, 48 dB/Okt",
+    "signal": "weißes Rauschen",
+    "von_null_db": -54.4,
+    "vorgewaermt_db": -51.9,
+    "von_null_gerade_blende_db": -44.3
+  }
+]

@@ -107,6 +107,6 @@
     "beschreibung": "Ton 100 Hz; alle 107 ms: Band aus, an, Art Tiefen-Shelf, Flanke 48 dB/Okt, Kanal Mitte, Art Hochpass, zurück zur Glocke",
     "groesster_sprung": 0.01042,
     "steilste_stelle_des_tons": 0.01042,
-    "energie_ueber_1500_hz_db": -75.3
+    "energie_ueber_1500_hz_db": -76
   }
 }
