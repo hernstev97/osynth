@@ -207,11 +207,12 @@ pub fn im_song(c: &Clip, m: &MidiClip) -> Vec<ReglerSpur> {
     aus
 }
 
-/// Regler für einen geklebten Clip ab Schlag `anfang`: die Regler aller (nicht stummen) Clips
-/// der Gruppe, so wie sie gespielt wurden.
+/// Regler für einen geklebten Clip ab Schlag `anfang`: die Regler aller Clips der Gruppe, so wie
+/// sie gespielt wurden; stumme Clips zählen mit, als wären sie nicht stumm (af-53,
+/// `werkzeuge::KLEBEN_MIT_STUMMEN`).
 pub fn kleben(gruppe: &[Clip], anfang: f64) -> Vec<ReglerSpur> {
     let mut aus: Vec<ReglerSpur> = Vec::new();
-    for c in gruppe.iter().filter(|c| !c.stumm) {
+    for c in gruppe.iter().filter(|c| crate::arrangement::werkzeuge::klebt_mit(c)) {
         let ClipInhalt::Midi(m) = &c.inhalt else { continue };
         for r in im_song(c, m) {
             let d = c.position - anfang;
@@ -996,6 +997,10 @@ mod tests {
                 assert_eq!(gespielt(&ganz, art, t).map(f64::round), soll.map(f64::round), "{art:?} bei {t}");
             }
         }
+        // af-53: Ein stummer Clip der Gruppe zählt mit, als wäre er nicht stumm
+        let mut stumm = a.clone();
+        stumm.stumm = true;
+        assert_eq!(kleben(&[stumm, b.clone()], 0.0), kleben(&[a, b], 0.0));
     }
 
     #[test]

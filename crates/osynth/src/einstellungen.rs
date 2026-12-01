@@ -6,7 +6,8 @@
 //!
 //! Inhalt: Kopfhörer-Modus mit Deckel (vorher nur im egui-Speicher der Sitzung, also bei jedem
 //! Start wieder Standard; eine Datei zum Übernehmen gab es nicht), Audio (Ausgangsziel,
-//! Eingangsgerät, Puffergröße), abgeschaltete MIDI-Eingänge, eigene Tastenkürzel.
+//! Eingangsgerät, Puffergröße), abgeschaltete MIDI-Eingänge, eigene Tastenkürzel, die Werkzeuge
+//! des Arrangements (rechte Maustaste, Linksklick und Strg+Klick).
 //! Unbekannte oder fehlende Felder nehmen den Standard (`#[serde(default)]`); eine kaputte
 //! Datei wird als `einstellungen.json.kaputt` beiseitegelegt, OSYNTH startet mit Standard.
 use osynth_engine::Verkabelung;
@@ -32,6 +33,22 @@ pub struct Einstellungen {
     /// Rechte Maustaste im Arrangement (OSY-54, Logic „Rechte Maustaste“): `None` = Kontextmenü,
     /// sonst dieses Werkzeug (Strg+Rechtsklick öffnet dann weiter das Kontextmenü)
     pub rechte_maustaste: Option<crate::arrangement::Werkzeug>,
+    /// Linksklick-Werkzeug des Arrangements (af-60, Stevens Antwort vom 1.12.): Jede Wahl in den
+    /// Werkzeugmenüs wird gemerkt und beim Start wiederhergestellt. `None` (kein Eintrag oder
+    /// ein unbekanntes Werkzeug) = Zeiger. Lesen über [`Einstellungen::werkzeug_links`].
+    #[serde(deserialize_with = "werkzeug_nachsichtig")]
+    pub werkzeug_links: Option<crate::arrangement::Werkzeug>,
+    /// Strg+Klick-Werkzeug (af-60). `None` = Marquee. Lesen über [`Einstellungen::werkzeug_strg`].
+    #[serde(deserialize_with = "werkzeug_nachsichtig")]
+    pub werkzeug_strg: Option<crate::arrangement::Werkzeug>,
+}
+
+/// Ein gemerktes Werkzeug nachsichtig lesen: Ein unbekannter Name (Datei einer anderen Fassung)
+/// oder ein falscher Typ gilt als „kein Eintrag“. Sonst würde die ganze Datei als beschädigt
+/// beiseitegelegt, und alle anderen Einstellungen wären mit weg.
+fn werkzeug_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::arrangement::Werkzeug>, D::Error> {
+    let wert = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(wert).ok())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -55,7 +72,7 @@ pub struct MidiEinstellungen {
 impl Default for Einstellungen {
     fn default() -> Self {
         let k = crate::lautheit::Kopfhoerer::default();
-        Einstellungen { kopfhoerer: k.an, kopfhoerer_deckel_db: k.deckel_db, audio: Default::default(), midi: Default::default(), kuerzel: BTreeMap::new(), rechte_maustaste: None }
+        Einstellungen { kopfhoerer: k.an, kopfhoerer_deckel_db: k.deckel_db, audio: Default::default(), midi: Default::default(), kuerzel: BTreeMap::new(), rechte_maustaste: None, werkzeug_links: None, werkzeug_strg: None }
     }
 }
 
@@ -75,7 +92,36 @@ impl Einstellungen {
         self.kopfhoerer = k.an;
         self.kopfhoerer_deckel_db = k.deckel_db;
     }
+
+    /// Gemerktes Linksklick-Werkzeug (af-60). Fehlt der Eintrag oder ist das Werkzeug gesperrt
+    /// oder unbekannt: [`WERKZEUG_LINKS_STANDARD`] (Zeiger).
+    pub fn werkzeug_links(&self) -> crate::arrangement::Werkzeug {
+        self.werkzeug_links.filter(|w| w.gesperrt().is_none()).unwrap_or(WERKZEUG_LINKS_STANDARD)
+    }
+
+    /// Gemerktes Strg+Klick-Werkzeug (af-60), sonst `werkzeuge::STRG_STANDARD` (Marquee).
+    pub fn werkzeug_strg(&self) -> crate::arrangement::Werkzeug {
+        self.werkzeug_strg.filter(|w| w.gesperrt().is_none()).unwrap_or(crate::arrangement::werkzeuge::STRG_STANDARD)
+    }
+
+    /// Die beiden Werkzeuge merken. `true`, wenn sich dadurch etwas geändert hat (dann sichern).
+    /// Ein gemerktes, aber gesperrtes Werkzeug bleibt stehen, solange der Standard gilt.
+    pub fn werkzeuge_merken(&mut self, links: crate::arrangement::Werkzeug, strg: crate::arrangement::Werkzeug) -> bool {
+        let mut geaendert = false;
+        if links != self.werkzeug_links() {
+            self.werkzeug_links = Some(links);
+            geaendert = true;
+        }
+        if strg != self.werkzeug_strg() {
+            self.werkzeug_strg = Some(strg);
+            geaendert = true;
+        }
+        geaendert
+    }
 }
+
+/// Linksklick-Werkzeug ohne gemerkten Eintrag (af-60).
+pub const WERKZEUG_LINKS_STANDARD: crate::arrangement::Werkzeug = crate::arrangement::Werkzeug::Zeiger;
 
 /// Wo die Einstellungen liegen (siehe Moduldoku).
 pub fn pfad() -> PathBuf {
@@ -157,6 +203,8 @@ mod tests {
         e.midi.aus = vec!["Midi-Bridge:Midi Through: Port-0 (capture)".into()];
         e.kuerzel.insert("Metronom".into(), vec!["Strg+K".into()]);
         e.rechte_maustaste = Some(crate::arrangement::Werkzeug::Marquee);
+        assert!(e.werkzeuge_merken(crate::arrangement::Werkzeug::Schere, crate::arrangement::Werkzeug::Stumm));
+        assert!(!e.werkzeuge_merken(crate::arrangement::Werkzeug::Schere, crate::arrangement::Werkzeug::Stumm), "nichts Neues");
         speichern(&d, &e).unwrap();
         assert_eq!(laden(&d), (e.clone(), None));
         // keine Temp-Datei bleibt liegen
@@ -175,6 +223,22 @@ mod tests {
         assert!(f.is_none());
         assert!(!e.kopfhoerer);
         assert_eq!(e.kopfhoerer_deckel_db, -12.0);
+        // af-60: ohne Eintrag gelten Zeiger und Marquee
+        use crate::arrangement::Werkzeug;
+        assert_eq!((e.werkzeug_links, e.werkzeug_strg), (None, None));
+        assert_eq!((e.werkzeug_links(), e.werkzeug_strg()), (Werkzeug::Zeiger, Werkzeug::Marquee));
+        // gemerkte Werkzeuge; ein unbekanntes oder unsinniges gilt als kein Eintrag, der Rest
+        // der Datei bleibt gültig
+        std::fs::write(&d, r#"{"kopfhoerer": false, "werkzeug_links": "Schere", "werkzeug_strg": "Radiergummi"}"#).unwrap();
+        let (e, f) = laden(&d);
+        assert!(f.is_none(), "{f:?}");
+        assert!(!e.kopfhoerer);
+        assert_eq!((e.werkzeug_links(), e.werkzeug_strg()), (Werkzeug::Schere, Werkzeug::Marquee));
+        std::fs::write(&d, r#"{"werkzeug_links": 7, "werkzeug_strg": null}"#).unwrap();
+        let (e, f) = laden(&d);
+        assert!(f.is_none(), "{f:?}");
+        assert_eq!((e.werkzeug_links(), e.werkzeug_strg()), (Werkzeug::Zeiger, Werkzeug::Marquee));
+        assert!(!d.with_extension("json.kaputt").exists());
         // kaputt: Standard, Meldung, alte Datei bleibt erhalten
         std::fs::write(&d, b"{kaputt").unwrap();
         let (e, f) = laden(&d);

@@ -83,3 +83,88 @@ fn audio_kleben_rendert_wie_vorher() {
     // nach dem Clipende still
     assert!(l1[ende + 10..].iter().all(|x| x.abs() < 1e-6));
 }
+
+fn groesste_abweichung(x: &(Vec<f32>, Vec<f32>), y: &(Vec<f32>, Vec<f32>), von: usize, bis: usize) -> f32 {
+    (von..bis).map(|i| (x.0[i] - y.0[i]).abs().max((x.1[i] - y.1[i]).abs())).fold(0f32, f32::max)
+}
+
+fn spitze(x: &[f32]) -> f32 {
+    x.iter().fold(0f32, |m, v| m.max(v.abs()))
+}
+
+/// af-53 (Stevens Antwort vom 1.12.): Ein stummer Clip der Gruppe klingt im gerenderten Clip
+/// wieder mit, als wäre er nicht stumm. Beleg: Der Export nach dem Kleben gleicht dem Export
+/// desselben Projekts, in dem der Clip vorher nicht stumm war.
+#[test]
+fn audio_kleben_nimmt_stumme_clips_mit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wav = tmp.path().join("ton.wav");
+    wav_schreiben(&wav, 3.0);
+    let mut s = Sitzung::neu(&tmp.path().join("Projekt"), "Kleben").unwrap();
+    s.projekt.tempo = 120.0;
+    let info = s.sample_importieren(&wav).unwrap();
+    let spur = s.projekt.spur_hinzufuegen("Audio", SpurArt::Audio);
+    let ida = spur.clip_hinzufuegen("A", 0.0, 2.0, ClipInhalt::Audio(AudioClip::neu(info.sample.clone()))).id.clone();
+    // B: stumm, mit Lücke davor, anderer Pegel und Ausblende (muss gerendert werden)
+    let mut b = AudioClip::neu(info.sample);
+    b.versatz_s = 0.5;
+    b.pegel_db = -6.0;
+    b.ausblenden = 0.5;
+    let c = spur.clip_hinzufuegen("B", 2.5, 3.0, ClipInhalt::Audio(b));
+    c.stumm = true;
+    let idb = c.id.clone();
+
+    let kante = (0.002 * SR as f64) as usize + 2;
+    let (b_anfang, ende) = ((2.5 * 0.5 * SR as f64) as usize, (5.5 * 0.5 * SR as f64) as usize);
+    // vorher: B ist stumm, in seinem Bereich ist Stille
+    let stumm = exportieren(&s, &tmp.path().join("stumm.wav"));
+    assert!(spitze(&stumm.0[b_anfang..ende]) < 1e-6, "ein stummer Clip klingt nicht");
+    // Vergleich: dasselbe Projekt, B nicht stumm
+    s.projekt.spuren[0].clips[1].stumm = false;
+    let soll = exportieren(&s, &tmp.path().join("soll.wav"));
+    assert!(spitze(&soll.0[b_anfang + kante..ende - kante]) > 0.05, "B klingt, wenn er nicht stumm ist");
+    s.projekt.spuren[0].clips[1].stumm = true;
+
+    let g = kleben(&mut s.projekt, &[ida.clone(), idb.clone()]);
+    assert_eq!(g.rendern, vec![vec![ida, idb]]);
+    let neu = audio_kleben_rendern(&mut s, &g.rendern[0], SR).unwrap();
+    let c = &s.projekt.spuren[0].clips[0];
+    assert_eq!((s.projekt.spuren[0].clips.len(), c.id.as_str(), c.position, c.laenge), (1, neu.as_str(), 0.0, 5.5));
+    assert!(!c.stumm, "der geklebte Clip ist nicht stumm");
+    let ist = exportieren(&s, &tmp.path().join("ist.wav"));
+    let d = groesste_abweichung(&soll, &ist, kante, ende - kante);
+    assert!(d < 1e-4, "der vorher stumme Clip klingt im geklebten Clip wie nicht stumm: größte Abweichung {d}");
+    assert!(spitze(&ist.0[b_anfang + kante..ende - kante]) > 0.05, "im Bereich des vorher stummen Clips ist Ton");
+}
+
+/// af-53: Sind alle Clips der Gruppe stumm, gilt derselbe Weg, das Ergebnis klingt. Hier der Weg
+/// ohne Rendern (geteilter Clip, beide Teile stumm): Es bleibt ein Clip über die ganze Länge,
+/// nicht stumm, keine neue Datei.
+#[test]
+fn audio_kleben_alle_stumm_klingt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let wav = tmp.path().join("ton.wav");
+    wav_schreiben(&wav, 3.0);
+    let mut s = Sitzung::neu(&tmp.path().join("Projekt"), "Kleben").unwrap();
+    s.projekt.tempo = 120.0;
+    let info = s.sample_importieren(&wav).unwrap();
+    let spur = s.projekt.spur_hinzufuegen("Audio", SpurArt::Audio);
+    let ida = spur.clip_hinzufuegen("A", 0.0, 4.0, ClipInhalt::Audio(AudioClip::neu(info.sample.clone()))).id.clone();
+    let soll = exportieren(&s, &tmp.path().join("soll.wav"));
+    let idb = osynth::bearbeiten::clip_teilen(&mut s.projekt, &ida, 2.0).unwrap();
+    for c in &mut s.projekt.spuren[0].clips {
+        c.stumm = true;
+    }
+    let ende = (4.0 * 0.5 * SR as f64) as usize;
+    let stumm = exportieren(&s, &tmp.path().join("stumm.wav"));
+    assert!(spitze(&stumm.0[..ende]) < 1e-6, "zwei stumme Clips: Stille");
+    let g = kleben(&mut s.projekt, &[ida, idb]);
+    assert_eq!((g.neu.len(), g.rendern.len()), (1, 0), "geteilt und wieder geklebt braucht keine neue Datei");
+    let c = &s.projekt.spuren[0].clips[0];
+    assert_eq!((s.projekt.spuren[0].clips.len(), c.position, c.laenge, c.stumm), (1, 0.0, 4.0, false));
+    let ist = exportieren(&s, &tmp.path().join("ist.wav"));
+    let kante = (0.002 * SR as f64) as usize + 2;
+    let d = groesste_abweichung(&soll, &ist, kante, ende - kante);
+    assert!(d < 1e-4, "klingt wie der ungeteilte, nicht stumme Clip: größte Abweichung {d}");
+    assert!(spitze(&ist.0[kante..ende - kante]) > 0.1);
+}

@@ -461,6 +461,9 @@ impl App {
             automation: Default::default(),
         };
         let mut app = app;
+        // af-60: gemerkte Werkzeuge (Linksklick, Strg+Klick) aus den Programmeinstellungen
+        app.arr.werkzeug = app.einst.werkzeug_links();
+        app.arr.werkzeug_strg = app.einst.werkzeug_strg();
         app.engine_einstellen();
         app.bibliothek_starten(start_art == 0);
         app.zuletzt = crate::sitzung::zuletzt();
@@ -1082,6 +1085,10 @@ impl App {
     /// Jedes Bild: beim ersten Mal Kopfhörer und Puffer aus den Einstellungen anwenden; danach
     /// Änderungen am Kopfhörer-Modus im Mixer übernehmen und geänderte Einstellungen schreiben.
     fn einstellungen_abgleichen(&mut self, ctx: &egui::Context) {
+        // af-60: gewählte Werkzeuge (Menüs, Buchstaben) merken
+        if self.einst.werkzeuge_merken(self.arr.werkzeug, self.arr.werkzeug_strg) {
+            self.einst_offen.get_or_insert_with(Instant::now);
+        }
         let Some(e) = &self.engine else { return };
         if !self.einst_angewandt {
             self.einst_angewandt = true;

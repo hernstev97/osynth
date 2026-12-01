@@ -3,9 +3,11 @@
 //!
 //! * Ziehen mit dem Marquee-Werkzeug wählt den Bereich (rastet ein, Alt+Umschalt frei), Umschalt
 //!   erweitert, ein Klick setzt den Playhead/Startmarker, Esc hebt den Bereich auf.
-//! * **Entf** löscht den Inhalt im Bereich (Clips an den Grenzen geteilt), **Strg+X/C** schneiden
-//!   aus bzw. kopieren (mit Lücken, mehrere Spuren), **Strg+V** fügt am Playhead ein (der
-//!   Bereichsanfang landet am Playhead), **Strg+R** wiederholt den Bereich dahinter.
+//! * **Entf** löscht den Inhalt im Bereich (Clips an den Grenzen geteilt) und hebt den Bereich
+//!   auf ([`ENTF_HEBT_BEREICH_AUF`]), **Strg+X/C** schneiden aus bzw. kopieren (mit Lücken,
+//!   mehrere Spuren), **Strg+V** fügt am Playhead ein (der Bereichsanfang landet am Playhead) und
+//!   leert vorher den Zielbereich ([`EINFUEGEN_LEERT_ZIEL`], [`ziel_leeren`]), **Strg+R**
+//!   wiederholt den Bereich dahinter.
 //! * **Strg+T** oder ein Klick mit der Schere teilt an den Bereichsgrenzen, ein Klick mit dem
 //!   Zeiger in den Bereich ebenso und wählt die Stücke (Logic).
 //! * **C** setzt den Cycle auf den Bereich, die **Leertaste** spielt ihn und stoppt am Ende
@@ -31,6 +33,25 @@ pub struct Marquee {
 
 /// Toleranz an den Grenzen (Schläge)
 const NAH: f64 = 1e-6;
+
+/// Stevens Antwort af-52 (1.12.): Entf hebt den Bereich nach dem Löschen mit auf. Die Rücktaste
+/// ist dieselbe Aktion (`Taste::Loeschen`). `false` = der Bereich bleibt stehen (Logic).
+pub const ENTF_HEBT_BEREICH_AUF: bool = true;
+/// Strg+X mit Bereich: Die Antwort af-52 nennt nur Entf, der Bereich bleibt nach dem
+/// Ausschneiden stehen (wie bisher). `true` = Strg+X hebt ihn wie Entf auf.
+pub const AUSSCHNEIDEN_HEBT_BEREICH_AUF: bool = false;
+/// Stevens Antwort af-51 (1.12.): Strg+V nach einer Marquee-Kopie leert erst den Zielbereich,
+/// dann wird eingefügt. `false` = die Kopie liegt über dem, was am Ziel liegt (Logic).
+pub const EINFUEGEN_LEERT_ZIEL: bool = true;
+
+/// Was eine Marquee-Kopie abdeckt: Länge in Schlägen und Zahl der Spuren (Zeilen). Zusammen mit
+/// Anfang und oberster Spur (`Arrangement::ablage_anfang`) der Bereich, der beim Einfügen am
+/// Ziel geleert wird.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spanne {
+    pub laenge: f64,
+    pub zeilen: usize,
+}
 
 impl Marquee {
     /// Bereich `a..e` über die Spuren `s0..=s1` (Indizes). `None`, wenn leer.
@@ -117,7 +138,64 @@ pub fn einfuegen(p: &mut Projekt, ablage: &[(usize, Clip)], anfang: f64, ziel: f
     neu
 }
 
+/// Spur, auf der die Zeile `spur` einer Marquee-Kopie beim Einfügen landet. Dieselbe Regel wie
+/// beim Einfügen in `Arrangement::taste`: Die oberste Zeile (`erste`) kommt auf die gewählte
+/// Spur `ziel`, die übrigen mit demselben Abstand darunter; passt die Art der Spur nicht zum
+/// Inhalt der Zeile, bleibt die Zeile auf ihrer Ursprungsspur. Eine Zeile ohne Clips (Lücke
+/// über die ganze Länge) geht mit dem Abstand mit. `None`: Die Spur gibt es nicht.
+fn zielspur(p: &Projekt, ablage: &[(usize, Clip)], erste: usize, spur: usize, ziel: Option<usize>) -> Option<usize> {
+    let versuch = ziel.map(|z| (z as i64 + spur as i64 - erste as i64).max(0) as usize);
+    let inhalt = ablage.iter().find(|(s, _)| *s == spur).map(|(_, c)| &c.inhalt);
+    let si = match inhalt {
+        Some(i) => versuch.filter(|&v| p.spuren.get(v).is_some_and(|sp| b::passt(sp.art, i))).unwrap_or(spur),
+        None => versuch.unwrap_or(spur),
+    };
+    (si < p.spuren.len()).then_some(si)
+}
+
+/// Zielbereich einer Marquee-Kopie leeren (af-51): dieselbe Zeitspanne (`spanne.laenge` ab
+/// `position`) auf den Spuren, auf denen die Zeilen der Kopie landen ([`zielspur`]). Clips an
+/// den Grenzen werden geteilt, der Teil im Bereich entfällt, wie Entf mit Marquee. `erste` ist
+/// die oberste Spur des kopierten Bereichs, `ziel` die gewählte Spur. Liefert den geleerten
+/// Bereich (`None`: nichts zu leeren).
+pub fn ziel_leeren(p: &mut Projekt, ablage: &[(usize, Clip)], erste: usize, spanne: Spanne, ziel: Option<usize>, position: f64) -> Option<Marquee> {
+    let mut spuren: Vec<String> = Vec::new();
+    for spur in erste..erste + spanne.zeilen {
+        if let Some(si) = zielspur(p, ablage, erste, spur, ziel)
+            && !spuren.contains(&p.spuren[si].id)
+        {
+            spuren.push(p.spuren[si].id.clone());
+        }
+    }
+    let m = Marquee { a: position.max(0.0), e: position.max(0.0) + spanne.laenge, spuren };
+    if m.spuren.is_empty() || m.laenge() <= NAH {
+        return None;
+    }
+    loeschen(p, &m);
+    Some(m)
+}
+
 impl Arrangement {
+    /// Bereich in die Ablage kopieren (Strg+C/X): Inhalt, Anfang und oberste Spur, Spanne.
+    fn marquee_ablegen(&mut self, p: &Projekt, m: &Marquee) {
+        let (s0, s1) = m.spur_spanne(p).unwrap_or((0, 0));
+        self.ablage = kopieren(p, m);
+        self.ablage_anfang = Some((m.a, s0));
+        self.ablage_spanne = Some(Spanne { laenge: m.laenge(), zeilen: s1 - s0 + 1 });
+    }
+
+    /// Strg+V: Stammt die Ablage aus einem Marquee-Bereich, vor dem Einfügen den Zielbereich
+    /// leeren (af-51). Normal kopierte Clips (`ablage_anfang` ist `None`) leeren nichts. `ziel`
+    /// ist die gewählte Spur, `position` die Einfügestelle; beides wie beim Einfügen selbst.
+    pub(super) fn marquee_ziel_leeren(&self, p: &mut Projekt, ziel: Option<usize>, position: f64) {
+        if !EINFUEGEN_LEERT_ZIEL {
+            return;
+        }
+        if let (Some((_, erste)), Some(spanne)) = (self.ablage_anfang, self.ablage_spanne) {
+            ziel_leeren(p, &self.ablage, erste, spanne, ziel, position);
+        }
+    }
+
     /// Marquee-Bereich (Schläge), falls einer steht (Cycle mit C, Wiedergabe mit der Leertaste).
     pub fn marquee_bereich(&self) -> Option<(f64, f64)> {
         self.wz.marquee.as_ref().map(|m| (m.a, m.e))
@@ -150,19 +228,21 @@ impl Arrangement {
             Taste::Loeschen => {
                 loeschen(p, &m);
                 auswahl.clips.clear();
+                if ENTF_HEBT_BEREICH_AUF {
+                    self.wz.marquee = None;
+                }
             }
             Taste::TeilenAmPlayhead => {
                 auswahl.clips = teilen(p, &m);
             }
-            Taste::Kopieren => {
-                self.ablage = kopieren(p, &m);
-                self.ablage_anfang = Some((m.a, m.spur_spanne(p).map(|s| s.0).unwrap_or(0)));
-            }
+            Taste::Kopieren => self.marquee_ablegen(p, &m),
             Taste::Ausschneiden => {
-                self.ablage = kopieren(p, &m);
-                self.ablage_anfang = Some((m.a, m.spur_spanne(p).map(|s| s.0).unwrap_or(0)));
+                self.marquee_ablegen(p, &m);
                 loeschen(p, &m);
                 auswahl.clips.clear();
+                if AUSSCHNEIDEN_HEBT_BEREICH_AUF {
+                    self.wz.marquee = None;
+                }
             }
             Taste::Duplizieren => {
                 // Logic „Wiederholen“: Inhalt direkt hinter den Bereich, der Bereich wandert mit
@@ -281,6 +361,57 @@ mod tests {
         assert_eq!(neu.len(), 2);
         assert!(lagen(&p, 0).contains(&(20.0, 3.0)));
         assert!(lagen(&p, 1).contains(&(21.0, 2.0)), "Lücke vorne bleibt: {:?}", lagen(&p, 1));
+    }
+
+    /// af-51: Zielbereich leeren, dann einfügen. Die Lücke der Kopie ist am Ziel auch leer.
+    #[test]
+    fn ziel_leeren_vor_dem_einfuegen() {
+        let (mut p, _, _) = projekt();
+        // Kopie 0..2 über beide Spuren: Audio 0..2, MIDI leer (der MIDI-Clip beginnt bei 2)
+        let m = Marquee::neu(&p, 0.0, 2.0, 0, 1).unwrap();
+        let ablage = kopieren(&p, &m);
+        assert_eq!(ablage.len(), 1);
+        let spanne = Spanne { laenge: m.laenge(), zeilen: 2 };
+        // Ziel 4..6, gewählt ist Spur 0: beide Zeilen werden geleert, auch die ohne Clips
+        let geleert = ziel_leeren(&mut p, &ablage, 0, spanne, Some(0), 4.0).unwrap();
+        assert_eq!((geleert.a, geleert.e, geleert.spuren.len()), (4.0, 6.0, 2));
+        assert_eq!(lagen(&p, 0), vec![(0.0, 4.0), (6.0, 2.0)]);
+        assert_eq!(lagen(&p, 1), vec![(2.0, 2.0), (6.0, 4.0)]);
+        einfuegen(&mut p, &ablage, m.a, 4.0);
+        assert_eq!(lagen(&p, 0), vec![(0.0, 4.0), (4.0, 2.0), (6.0, 2.0)]);
+        assert_eq!(lagen(&p, 1), vec![(2.0, 2.0), (6.0, 4.0)], "die Lücke bleibt leer");
+    }
+
+    /// af-51: Passt die gewählte Spur nicht zum Inhalt, bleibt die Zeile auf ihrer Ursprungsspur
+    /// (wie beim Einfügen), und dort wird geleert. Ohne gewählte Spur genauso.
+    #[test]
+    fn ziel_leeren_folgt_der_zielspur() {
+        let (mut p, _, _) = projekt();
+        let inhalt = p.spuren[0].clips[0].inhalt.clone();
+        p.spur_hinzufuegen("A2", SpurArt::Audio).clip_hinzufuegen("X", 0.0, 8.0, inhalt);
+        let m = Marquee::neu(&p, 0.0, 2.0, 0, 0).unwrap();
+        let ablage = kopieren(&p, &m);
+        let spanne = Spanne { laenge: 2.0, zeilen: 1 };
+        // gewählt ist die zweite Audiospur (Index 2): nur dort wird geleert
+        let mut q = p.clone();
+        ziel_leeren(&mut q, &ablage, 0, spanne, Some(2), 4.0);
+        assert_eq!(lagen(&q, 2), vec![(0.0, 4.0), (6.0, 2.0)]);
+        assert_eq!((lagen(&q, 0), lagen(&q, 1)), (lagen(&p, 0), lagen(&p, 1)));
+        // gewählt ist die MIDI-Spur: Audio passt nicht, die Zeile bleibt auf Spur 0
+        let mut q = p.clone();
+        ziel_leeren(&mut q, &ablage, 0, spanne, Some(1), 4.0);
+        assert_eq!(lagen(&q, 0), vec![(0.0, 4.0), (6.0, 2.0)]);
+        assert_eq!((lagen(&q, 1), lagen(&q, 2)), (lagen(&p, 1), lagen(&p, 2)));
+        // keine Spur gewählt: Ursprungsspur
+        let mut q = p.clone();
+        ziel_leeren(&mut q, &ablage, 0, spanne, None, 4.0);
+        assert_eq!(lagen(&q, 0), vec![(0.0, 4.0), (6.0, 2.0)]);
+        // die Kopie ragt unten über die letzte Spur hinaus: Die Zeile entfällt, kein Absturz
+        let mut q = p.clone();
+        let zwei = Spanne { laenge: 2.0, zeilen: 2 };
+        let m2 = Marquee::neu(&p, 0.0, 2.0, 0, 1).unwrap();
+        let geleert = ziel_leeren(&mut q, &kopieren(&p, &m2), 0, zwei, Some(2), 4.0).unwrap();
+        assert_eq!(geleert.spuren.len(), 1);
     }
 
     #[test]
