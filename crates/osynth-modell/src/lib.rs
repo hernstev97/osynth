@@ -110,6 +110,10 @@ pub fn neue_id(praefix: &str) -> String {
 // Projekt
 // ---------------------------------------------------------------------------
 
+fn ist_falsch(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Projekt {
     pub format: u32,
@@ -133,6 +137,9 @@ pub struct Projekt {
     pub busse: Vec<Bus>,
     #[serde(default = "Kanal::master")]
     pub master: Kanal,
+    /// Master als eigene Spur im Arrangement einblenden (zum Automatisieren, OSY-64)
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub master_im_arrangement: bool,
     /// Muster des Step-Sequencers (OSY-26, siehe [`muster`]). Muster-Clips verweisen per ID
     /// hierher. Ohne Muster wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -369,6 +376,9 @@ pub struct Bus {
     /// (Stevens Entscheidung: Sends wie in Ableton, ein Regler je Return)
     #[serde(default)]
     pub ist_return: bool,
+    /// Bus als eigene Spur im Arrangement einblenden (zum Automatisieren, OSY-64)
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub im_arrangement: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -889,6 +899,7 @@ impl Projekt {
             spuren: Vec::new(),
             busse: Vec::new(),
             master: Kanal::master(),
+            master_im_arrangement: false,
             muster: Vec::new(),
             tempo_punkte: Vec::new(),
             taktwechsel: Vec::new(),
@@ -924,6 +935,7 @@ impl Projekt {
             farbe: 9,
             kanal: Kanal::default(),
             ist_return: false,
+            im_arrangement: false,
         });
         self.busse.last_mut().expect("gerade angelegt")
     }

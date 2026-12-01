@@ -353,6 +353,119 @@ pub fn spurkopf_mit_ordner(
     (resp, auf_bedienung)
 }
 
+/// Spurkopf für Busse und Master im Arrangement (OSY-64, zum Automatisieren).
+/// Einheitliche Geometrie mit [`spurkopf_mit_ordner`], ohne R/I, mit Bus-/Return-/Master-Badge.
+#[allow(clippy::too_many_arguments)]
+pub fn kanalkopf(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    kanal_id: &str,
+    name: &str,
+    badge: &str,
+    farbe_index: Option<u8>,
+    kanal: &mut osynth_modell::Kanal,
+    status: &osynth_engine::Status,
+    ausgewaehlt: bool,
+    ist_master: bool,
+) -> egui::Response {
+    let id = Id::unique(("kanalkopf", kanal_id));
+    let resp = ui.interact(rect, id, Sense::click());
+    let painter = ui.painter_at(rect);
+
+    let bg = if ausgewaehlt {
+        widgets::KOPF_AKTIV
+    } else if ist_master {
+        widgets::ZUG_MASTER
+    } else {
+        widgets::ZUG_BUS
+    };
+    painter.rect_filled(rect, 0.0, bg);
+    let lb = widgets::linienbreite(ui.pixels_per_point());
+    let unten = widgets::linie_lage(rect.bottom() - lb / 2.0, ui.pixels_per_point());
+    let balken_farbe = farbe_index.map(theme::spurfarbe).unwrap_or(theme::T_3);
+    let balken = Rect::from_x_y_ranges(rect.left()..=rect.left() + 4.0, rect.top()..=rect.bottom());
+    painter.rect_filled(balken, 0.0, balken_farbe);
+    widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
+
+    let innen_l = rect.left() + 4.0 + 12.0;
+    let innen_r = rect.right() - 12.0;
+    let oben = (rect.top() + (rect.height() - lb - 46.0) / 2.0).round();
+    let z1 = oben + 9.5;
+    let z2 = oben + 19.0 + 9.0 + 9.0;
+
+    // --- Zeile 1: M / S rechts (Master nur M)
+    let knopf = vec2(22.0, 19.0);
+    let i_x = innen_r - knopf.x;
+    let r_x = i_x - 8.0 - knopf.x;
+    let s_x = r_x - 8.0 - knopf.x;
+    let m_x = s_x - 8.0 - knopf.x;
+    let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
+    let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), kanal_id, kanal.stumm);
+    if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, stumm).clicked() {
+        kanal.stumm = !stumm;
+        crate::automation::regler::stumm_geklickt(ui.ctx(), kanal_id, !stumm);
+    }
+    if !ist_master && widgets::schalter(ui, kr(s_x), id.with("s"), Schalter::Solo, kanal.solo).clicked() {
+        kanal.solo = !kanal.solo;
+    }
+
+    // --- Zeile 1: Name + Badge („Bus“ / „Return“ / „Master“)
+    let text_ende = m_x - 8.0;
+    let mut x = innen_l;
+    let w = widgets::text_gekuerzt(
+        &painter,
+        Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
+        Align2::LEFT_CENTER,
+        name,
+        theme::schrift_semibold(13.0),
+        theme::T_HI,
+    );
+    x += w + 8.0;
+    let bb = widgets::textbreite(ui, badge, theme::schrift_medium(10.5)) + 10.0;
+    if x + bb <= text_ende {
+        let br = Rect::from_min_size(pos2(x, z1 - 8.0), vec2(bb, 16.0));
+        let (bg_b, fg_b) = if ist_master {
+            (theme::CTL_HI, theme::T_HI)
+        } else {
+            (theme::CTL, theme::T_2)
+        };
+        painter.rect_filled(br, 3.0, bg_b);
+        painter.text(br.center(), Align2::CENTER_CENTER, badge, theme::schrift_medium(10.5), fg_b);
+    }
+
+    // --- Zeile 2: Pan, Mini-Fader, dB & Automationsmodus
+    use crate::automation::regler;
+    use osynth_modell::AutomationsZiel;
+    let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
+    let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
+    let pan_gezeigt = regler::zeigen(ui.ctx(), kanal_id, &AutomationsZiel::Pan, kanal.pan);
+    let mut pan = pan_gezeigt;
+    let mut v = widgets::pan_zu_regler(pan);
+    let pan_resp = widgets::regler(ui, pan_rect, knopf_rect.center(), id.with("pan"), &mut v, 0.5, &ReglerStil::spurkopf());
+    if pan_resp.changed() {
+        pan = widgets::regler_zu_pan(v);
+    }
+    regler::bedient(ui.ctx(), &pan_resp, kanal_id, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
+    painter.text(pos2(knopf_rect.right() + 5.0, z2), Align2::LEFT_CENTER, widgets::pan_text(pan), theme::schrift(11.0), theme::T_3);
+
+    let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - 9.0)..=(z2 + 9.0));
+    crate::automation::modusfeld(ui, modus_rect, id.with("automation"), &mut kanal.automation.modus);
+    let innen_r = modus_rect.left() - 8.0;
+
+    let hf_l = innen_l + 52.0 + 10.0;
+    let hf_r = innen_r - 52.0 - 10.0;
+    let pegel = widgets::pegel_lesen(ui.ctx(), status, kanal_id);
+    let db_gezeigt = regler::zeigen(ui.ctx(), kanal_id, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
+    let mut db = db_gezeigt;
+    if hf_r > hf_l + 20.0 {
+        let hf = Rect::from_x_y_ranges(hf_l..=hf_r, (z2 - 6.0)..=(z2 + 6.0));
+        let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut db, pegel.mono());
+        regler::bedient(ui.ctx(), &f, kanal_id, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut kanal.lautstaerke_db);
+    }
+    painter.text(pos2(innen_r, z2), Align2::RIGHT_CENTER, widgets::db_text(db), theme::schrift(11.5), theme::T_2);
+    resp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -601,7 +601,14 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     let busse: Vec<osynth_modell::Bus> = projekt
         .busse
         .iter()
-        .map(|b| osynth_modell::Bus { id: b.id.clone(), name: b.name.clone(), farbe: b.farbe, kanal: Kanal::default(), ist_return: b.ist_return })
+        .map(|b| osynth_modell::Bus {
+            id: b.id.clone(),
+            name: b.name.clone(),
+            farbe: b.farbe,
+            kanal: Kanal::default(),
+            ist_return: b.ist_return,
+            im_arrangement: b.im_arrangement,
+        })
         .collect();
     let kanten = mixer::bus_kanten(projekt);
     let mit_instrumenten = match &k {
