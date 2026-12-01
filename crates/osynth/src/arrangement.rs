@@ -842,21 +842,22 @@ impl Arrangement {
         // unter dem Kopf „n Spuren“ liegt links die globale Spur (OSY-23), dann die Spurköpfe
         let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y + self.tempospur.hoehe()), pos2(r.max.x - 1.0, r.max.y));
         self.koepfe_rect = zeilen;
-        // Spuren
+        // Spuren (W7: Busse direkt per Feld-Entpacken leihen statt jedes Bild zu klonen)
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(zeilen).id_salt("arr-koepfe"));
         kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));
-        let busse = p.busse.clone();
         let anzahl = p.spuren.len();
         let zl = self.zeilen.clone();
-        for (i, spur) in p.spuren.iter_mut().enumerate() {
-            let y = zeilen.min.y + zl.y(i) - self.scroll_y;
-            let h = zl.h(i);
-            if y > zeilen.max.y || y + h < zeilen.min.y {
-                continue;
-            }
-            let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
-            let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
-            let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_griff(&mut kind, zr, spur, &busse, st, gewaehlt);
+        {
+            let Projekt { spuren, busse, .. } = p;
+            for (i, spur) in spuren.iter_mut().enumerate() {
+                let y = zeilen.min.y + zl.y(i) - self.scroll_y;
+                let h = zl.h(i);
+                if y > zeilen.max.y || y + h < zeilen.min.y {
+                    continue;
+                }
+                let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
+                let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
+                let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_griff(&mut kind, zr, spur, busse, st, gewaehlt);
             // OSY-8: Ziehen auf freier Fläche des Kopfs verschiebt die Spur
             if resp.drag_started_by(PointerButton::Primary) && !auf_bedienung && self.hoehe_ziehen.is_none() {
                 self.spur_ziehen = Some(spur.id.clone());
@@ -919,6 +920,7 @@ impl Arrangement {
                 // OSY-27: Werks-Kit laden bzw. wechseln
                 crate::werkskit::kopf_menue(ui, spur, aktionen);
             });
+            }
         }
         // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
         pa.rect_filled(kopf, 0.0, theme::HEAD);

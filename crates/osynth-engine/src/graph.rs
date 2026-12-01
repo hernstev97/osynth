@@ -302,9 +302,10 @@ impl Graph {
         }
         for k in &self.kanaele {
             let Some(a) = k.alt.and_then(|j| alt.kanaele.get(j)) else {
-                if verz_d(&k.aus_verz) > 0 || k.sends.iter().any(|s| verz_d(&s.verz) > 0) || k.geraete.iter().any(|g| sc_verz_anders(g, None)) {
-                    return true;
-                }
+                // W8: Ein brandneuer Kanal (z. B. neue leere Spur während laufender Wiedergabe)
+                // ändert keinen bestehenden Weg, solange die Gesamtlatenz `self.latenz` gleich
+                // bleibt. Seine eigene Verzögerung startet ohnehin mit Stille – kein globales
+                // Stummschalten nötig.
                 continue;
             };
             if verz_d(&k.aus_verz) != verz_d(&a.aus_verz) {
@@ -956,11 +957,11 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
     }
     for (i, k) in kanaele.iter_mut().enumerate() {
         if let Some(z) = k.ziel {
-            let d = ankunft[z] - ab[i];
+            let d = ankunft[z].saturating_sub(ab[i]).min(MAX_LATENZ);
             k.aus_verz = (d > 0).then(|| Verzoegerung::neu(d));
         }
         for s in k.sends.iter_mut() {
-            let d = ankunft[s.ziel] - ab[i];
+            let d = ankunft[s.ziel].saturating_sub(ab[i]).min(MAX_LATENZ);
             s.verz = (d > 0).then(|| Verzoegerung::neu(d));
         }
     }

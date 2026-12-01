@@ -25,11 +25,13 @@ pub struct ExportDialog {
     ziel: Option<PathBuf>,
     stand: Option<Arc<Mutex<ExportStand>>>,
     datei_rx: Option<Receiver<Option<PathBuf>>>,
+    /// Nutzer hat „Exportieren“ geklickt, während noch frische Plugin-Zustände geholt werden (W2)
+    start_wartet: bool,
 }
 
 impl Default for ExportDialog {
     fn default() -> Self {
-        ExportDialog { offen: false, bereich: Bereich::Projekt, bits: 24, abtastrate: 48000, ausklang_s: 2.0, ziel: None, stand: None, datei_rx: None }
+        ExportDialog { offen: false, bereich: Bereich::Projekt, bits: 24, abtastrate: 48000, ausklang_s: 2.0, ziel: None, stand: None, datei_rx: None, start_wartet: false }
     }
 }
 
@@ -62,19 +64,32 @@ impl ExportDialog {
     pub fn oeffnen(&mut self, projekt: &Projekt, ordner: &std::path::Path) {
         self.offen = true;
         self.stand = None;
+        self.start_wartet = false;
         if self.ziel.is_none() {
             self.ziel = Some(ordner.join("Bounces").join(format!("{}.wav", dateiname(&projekt.titel))));
         }
         self.bereich = if projekt.loop_bereich.an { Bereich::Cycle } else { Bereich::Projekt };
     }
 
-    pub fn laeuft(&self) -> bool {
-        self.stand.as_ref().is_some_and(|s| matches!(*s.lock().unwrap(), ExportStand::Laeuft(_)))
+    pub fn ziel(&self) -> Option<&PathBuf> {
+        self.ziel.as_ref()
     }
 
-    pub fn zeichnen(&mut self, ctx: &egui::Context, projekt: &Projekt, samples: impl FnOnce() -> Box<dyn SampleQuelle>) {
+    pub fn laeuft(&self) -> bool {
+        self.start_wartet || self.stand.as_ref().is_some_and(|s| matches!(*s.lock().unwrap(), ExportStand::Laeuft(_)))
+    }
+
+    pub fn zeichnen(&mut self, ctx: &egui::Context, projekt: &Projekt, zustaende_bereit: bool, samples: impl FnOnce() -> Box<dyn SampleQuelle>) {
         if !self.offen {
+            self.start_wartet = false;
             return;
+        }
+        let mut samples = Some(samples);
+        if self.start_wartet && zustaende_bereit {
+            self.start_wartet = false;
+            if let Some(ziel) = self.ziel.clone() {
+                self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
+            }
         }
         if let Some(rx) = &self.datei_rx
             && let Ok(r) = rx.try_recv()
@@ -87,7 +102,6 @@ impl ExportDialog {
             }
             self.datei_rx = None;
         }
-        let mut samples = Some(samples);
         let modal = egui::Modal::new(Id::unique("export-dialog")).frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18))).backdrop_color(egui::Color32::from_black_alpha(110));
         let antwort = modal.show(ctx, |ui| {
             ui.set_width(440.0);
@@ -209,7 +223,12 @@ impl ExportDialog {
                     schliessen = true;
                 }
                 if malen::knopf(ui, "Exportieren", true).clicked() && !gesperrt && let Some(ziel) = self.ziel.clone() {
-                    self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
+                    if zustaende_bereit {
+                        self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
+                    } else {
+                        self.start_wartet = true;
+                        ctx.request_repaint_after(std::time::Duration::from_millis(20));
+                    }
                 }
             });
             schliessen

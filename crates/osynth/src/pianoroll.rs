@@ -17,7 +17,7 @@ use crate::tasten::Taste;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
-use osynth_modell::{ClipInhalt, Note, Projekt, Taktart};
+use osynth_modell::{ClipInhalt, GRUNDTOENE_DUR, GRUNDTOENE_MOLL, Note, Notenskala, Projekt, Taktart, TonleiterArt};
 
 pub const KLAVIATUR_B: f32 = 64.0;
 pub const LINEAL_H: f32 = 26.0;
@@ -155,6 +155,24 @@ pub enum RollKuerzel {
     ZoomAufAuswahl,
 }
 
+/// Woher die gerade aktive Notenskala des MIDI-Editors kommt (Priorität: Clip > Spur > Projekt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkalaQuelle {
+    Clip,
+    Spur,
+    Projekt,
+    Keine,
+}
+
+/// Ziel im Aufklappfeld „Skala“: Welche Ebene gerade eingestellt wird.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SkalaZiel {
+    Projekt,
+    Spur,
+    #[default]
+    Clip,
+}
+
 pub struct Pianoroll {
     /// ID des Clips im Editor
     pub clip: Option<String>,
@@ -166,6 +184,11 @@ pub struct Pianoroll {
     pub werkzeug: RollWerkzeug,
     /// Rasterwert und Einrasten an/aus (eigenes, getrennt vom Arrangement)
     pub raster: RasterWahl,
+    /// Notenskala-Einrasten (Entscheidung E vom 1.12.2026): Wenn aktiv, richten sich neu
+    /// bewegte und gezeichnete MIDI-Noten nach der aktiven Skala (Clip > Spur > Projekt).
+    pub skala_einrasten: bool,
+    /// Zuletzt gewählte Ebene im Skala-Menü (Projekt, Spur oder Clip)
+    skala_ziel: SkalaZiel,
     pub auswahl: Vec<usize>,
     /// Quantisieren (OSY-14)
     pub quant: QuantWerte,
@@ -210,6 +233,8 @@ impl Default for Pianoroll {
             oben: 84.0,
             werkzeug: RollWerkzeug::Zeiger,
             raster: RasterWahl::default(),
+            skala_einrasten: false,
+            skala_ziel: SkalaZiel::Clip,
             auswahl: Vec::new(),
             quant: QuantWerte::default(),
             quant_sitzung: None,
@@ -418,6 +443,69 @@ impl Pianoroll {
             .is_some();
         self.quant_sofort(ui.ctx(), p, offen);
         x -= 10.0;
+        // Notenskalaquantisierung (Entscheidung E, 1.12.2026, Logic-nah, leicht änderbare Stelle):
+        // 1. Knopf „Skala“: Einrasten beim Bewegen/Zeichnen umschalten
+        // 2. Knopf „In Skala“: alle gewählten (sonst alle) Noten sofort in die aktive Skala bewegen
+        // 3. Pfeil: eigene Skala für Clip, Spur oder Projekt wählen
+        let (aktive_skala, quelle) = self.aktive_skala_mit_quelle(p);
+        let skala_kurz = aktive_skala.map(|s| s.kurztext()).unwrap_or_else(|| "–".into());
+        let quelle_hinweis = match quelle {
+            SkalaQuelle::Clip => " (eigene Clip-Skala)",
+            SkalaQuelle::Spur => " (eigene Spur-Skala)",
+            SkalaQuelle::Projekt => " (Projekt-Tonart)",
+            SkalaQuelle::Keine => "",
+        };
+        let skala_an = self.skala_einrasten && aktive_skala.is_some();
+        let segs = [
+            Segment {
+                text: Some("Skala".into()),
+                klein: Some(skala_kurz.clone()),
+                an: skala_an,
+                farbe: (!skala_an).then_some(theme::T_3),
+                tipp: Some(if aktive_skala.is_some() {
+                    format!("Skalen-Einrasten an/aus: neu bewegte und gezeichnete Noten folgen {skala_kurz}{quelle_hinweis}")
+                } else {
+                    "Skalen-Einrasten: zuerst im Pfeil-Menü oder oben in der Kopfzeile eine Skala wählen".into()
+                }),
+                ..Default::default()
+            },
+            Segment {
+                text: Some("In Skala".into()),
+                aus: aktive_skala.is_none(),
+                tipp: Some(if aktive_skala.is_some() {
+                    format!("Ausgewählte Noten (ohne Auswahl: alle im Clip) in {skala_kurz} einpassen")
+                } else {
+                    "Erst eine Skala wählen".into()
+                }),
+                ..Default::default()
+            },
+            Segment { chevron: true, min_b: Some(24.0), tipp: Some("Skala einstellen".into()), ..Default::default() },
+        ];
+        x -= malen::grp_breite(&pa, GrpArt::Klein, &segs);
+        let (rs, _) = malen::grp(ui, Id::unique("roll-skala"), pos2(x, cy), GrpArt::Klein, &segs);
+        if rs[0].clicked() {
+            if aktive_skala.is_some() {
+                self.skala_einrasten = !self.skala_einrasten;
+            } else {
+                // Noch keine Skala gesetzt: Standard C-Dur als Projekt-Tonart setzen und aktivieren,
+                // damit der Knopf sofort eine greifbare Wirkung hat (jederzeit im Pfeil-Menü änderbar)
+                p.tonart = Some(Notenskala::neu(0, TonleiterArt::Dur).text());
+                self.skala_einrasten = true;
+            }
+        }
+        if rs[1].clicked() {
+            self.skala_anwenden(p);
+        }
+        let mut skala_ziel = self.skala_ziel;
+        egui::Popup::menu(&rs[2])
+            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(QUANT_FELD_RAND as i8)))
+            .gap(4.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                skala_feld(ui, p, si, ci, &mut skala_ziel);
+            });
+        self.skala_ziel = skala_ziel;
+        x -= 10.0;
         x = malen::raster_knopf(ui, "roll-raster", pos2(x, cy), true, &mut self.raster).min.x;
         x -= 10.0;
         let segs = [
@@ -442,6 +530,49 @@ impl Pianoroll {
         {
             let alle: Vec<usize> = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
             b::noten_quantisieren_mit(&mut m.noten, &alle, &q);
+        }
+    }
+
+    /// Aktive Notenskala für den offenen Clip samt Herkunft (Clip > Spur > Projekt).
+    pub fn aktive_skala_mit_quelle(&self, p: &Projekt) -> (Option<Notenskala>, SkalaQuelle) {
+        let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(p, id)) else {
+            return match p.projekt_skala() {
+                Some(s) => (Some(s), SkalaQuelle::Projekt),
+                None => (None, SkalaQuelle::Keine),
+            };
+        };
+        if let ClipInhalt::Midi(m) = &p.spuren[si].clips[ci].inhalt
+            && let Some(s) = m.skala
+        {
+            return (Some(s), SkalaQuelle::Clip);
+        }
+        if let Some(s) = p.spuren[si].skala {
+            return (Some(s), SkalaQuelle::Spur);
+        }
+        match p.projekt_skala() {
+            Some(s) => (Some(s), SkalaQuelle::Projekt),
+            None => (None, SkalaQuelle::Keine),
+        }
+    }
+
+    /// Aktive Notenskala für den offenen Clip (Kurzform).
+    pub fn aktive_skala(&self, p: &Projekt) -> Option<Notenskala> {
+        self.aktive_skala_mit_quelle(p).0
+    }
+
+    /// Ein-Klick-Skalenquantisierung: ausgewählte Noten (ohne Auswahl: alle im offenen Clip)
+    /// auf die jeweils nächstliegende Stufe der aktiven Skala bewegen (als ein Rückgängig-Schritt).
+    pub fn skala_anwenden(&mut self, p: &mut Projekt) {
+        let Some(sk) = self.aktive_skala(p) else { return };
+        if let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id))
+            && let ClipInhalt::Midi(m) = &mut c.inhalt
+        {
+            let ziele: Vec<usize> = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
+            for i in ziele {
+                if let Some(n) = m.noten.get_mut(i) {
+                    n.tonhoehe = sk.einrasten(n.tonhoehe);
+                }
+            }
         }
     }
 
@@ -513,6 +644,7 @@ impl Pianoroll {
             self.raster.umschalten();
             return;
         }
+        let aktive_skala = self.skala_einrasten.then(|| self.aktive_skala(p)).flatten();
         let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
         let clip_pos = crate::clipgriffe::inhalt_bereich(c).0; // mit Loop: Anfang des Durchgangs (OSY-11)
         let mit_loop = c.schleife.is_some();
@@ -523,7 +655,15 @@ impl Pianoroll {
         let transponieren = |m: &mut osynth_modell::MidiClip, auswahl: &[usize], d: i32| {
             for &i in auswahl {
                 if let Some(n) = m.noten.get_mut(i) {
-                    n.tonhoehe = (n.tonhoehe as i32 + d).clamp(0, 127) as u8;
+                    if let Some(sk) = aktive_skala {
+                        n.tonhoehe = match d {
+                            1 => sk.schritt(n.tonhoehe, 1),
+                            -1 => sk.schritt(n.tonhoehe, -1),
+                            _ => sk.einrasten((n.tonhoehe as i32 + d).clamp(0, 127) as u8),
+                        };
+                    } else {
+                        n.tonhoehe = (n.tonhoehe as i32 + d).clamp(0, 127) as u8;
+                    }
                 }
             }
         };
@@ -756,6 +896,8 @@ impl Pianoroll {
         // mit Loop nur der Inhalt eines Durchgangs (OSY-11), das Lineal zeigt sein Ende
         let (clip_pos, clip_len) = crate::clipgriffe::inhalt_bereich(&d.projekt.spuren[si].clips[ci]);
 
+        let aktive_skala = self.aktive_skala(d.projekt);
+        let skala_fang = self.skala_einrasten.then_some(aktive_skala).flatten();
         // Gitter: Zeilen
         let gp = pa.with_clip_rect(gitter_r);
         gp.rect_filled(gitter_r, 0.0, theme::PANEL);
@@ -765,6 +907,14 @@ impl Pianoroll {
             let y = y_von(ton as f32);
             let zr = Rect::from_min_size(pos2(gitter_r.min.x, y), vec2(gitter_r.width(), zh));
             malen::roll_zeile(&gp, zr, b::ist_schwarz(ton as u8), ton);
+            // Dezente Markierung bei aktivem Skalen-Einrasten: Töne außerhalb abgedunkelt, Grundton warm
+            if let Some(sk) = skala_fang {
+                if !sk.enthaelt(ton as u8) {
+                    gp.rect_filled(zr, 0.0, Color32::from_black_alpha(36));
+                } else if (ton as u8) % 12 == sk.grundton {
+                    gp.rect_filled(zr, 0.0, theme::AMBER.gamma_multiply(0.06));
+                }
+            }
         }
         // außerhalb des Clips abdunkeln
         let ca = x0 + self.achse.x(clip_pos);
@@ -831,6 +981,13 @@ impl Pianoroll {
             if ton % 12 == 0 {
                 kp.text(pos2(zr.max.x - 5.0, zr.center().y), Align2::RIGHT_CENTER, b::notenname(ton as u8), theme::schrift_medium(9.5f32.min(zh - 1.0).max(7.0)), Color32::from_rgb(0x3a, 0x3a, 0x3e));
                 malen::hstrich(&kp, zr.min.x, zr.max.x, zr.max.y - 1.0, Color32::from_rgb(0x8a, 0x8a, 0x90));
+            }
+            if let Some(sk) = skala_fang
+                && sk.enthaelt(ton as u8)
+                && zh >= 8.0
+            {
+                let punkt_farbe = if (ton as u8) % 12 == sk.grundton { theme::AMBER } else { theme::T_3 };
+                kp.circle_filled(pos2(zr.min.x + 5.0, zr.center().y), 2.0, punkt_farbe);
             }
         }
         malen::vstrich(&pa, tasten_r.max.x - 1.0, tasten_r.min.y, tasten_r.max.y, theme::LINE);
@@ -958,10 +1115,17 @@ impl Pianoroll {
             None => s,
         };
 
+        let ton_einrasten = |ton: i32| -> u8 {
+            let t = ton.clamp(0, 127) as u8;
+            match skala_fang {
+                Some(sk) if !crate::raster::einrasten_aus(&mods) => sk.einrasten(t),
+                _ => t,
+            }
+        };
         let Some(clip) = d.projekt.spuren.get_mut(si).and_then(|s| s.clips.get_mut(ci)) else { return };
         let ClipInhalt::Midi(midi) = &mut clip.inhalt else { return };
         let neue_note = |midi: &mut osynth_modell::MidiClip, s: f64, ton: i32, laenge: f64, anschlag: u8| -> usize {
-            midi.noten.push(Note { tonhoehe: ton.clamp(0, 127) as u8, start: s.max(0.0), laenge, anschlag, kanal: 0 });
+            midi.noten.push(Note { tonhoehe: ton_einrasten(ton), start: s.max(0.0), laenge, anschlag, kanal: 0 });
             midi.noten.len() - 1
         };
 
@@ -1085,7 +1249,7 @@ impl Pianoroll {
                     let i = neue_note(midi, a, ton, l, self.letzter_anschlag);
                     self.auswahl = vec![i];
                     self.ziehen = Some(Ziehen::Neu { index: i, anfang: a });
-                    self.vorhoeren(d.aktionen, &spur_id, Some(ton.clamp(0, 127) as u8), self.letzter_anschlag);
+                    self.vorhoeren(d.aktionen, &spur_id, Some(midi.noten[i].tonhoehe), self.letzter_anschlag);
                 }
                 (None, _) => {
                     let vorher = if mods.shift { self.auswahl.clone() } else { Vec::new() };
@@ -1106,10 +1270,10 @@ impl Pianoroll {
                     for (j, n) in &urspruenge {
                         if let Some(x) = midi.noten.get_mut(*j) {
                             x.start = (n.start + ds).max(0.0);
-                            x.tonhoehe = (n.tonhoehe as i32 + dt).clamp(0, 127) as u8;
+                            x.tonhoehe = ton_einrasten(n.tonhoehe as i32 + dt);
                         }
                     }
-                    let neu_ton = (g.tonhoehe as i32 + dt).clamp(0, 127) as u8;
+                    let neu_ton = ton_einrasten(g.tonhoehe as i32 + dt);
                     if self.klingt.as_ref().map(|k| k.1) != Some(neu_ton) {
                         self.vorhoeren(d.aktionen, &spur_id, Some(neu_ton), g.anschlag);
                     }
@@ -1237,11 +1401,19 @@ impl Pianoroll {
             self.auswahl = vec![i];
         }
         let mut taste = None;
+        let mut skala_jetzt = false;
         egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
             ui.set_min_width(200.0);
             for (name, t_) in [("Quantisieren", Taste::Quantisieren), ("Duplizieren", Taste::Duplizieren), ("Alles auswählen", Taste::AllesAuswaehlen), ("Löschen", Taste::Loeschen)] {
                 if malen::menue_eintrag(ui, name, &crate::tasten::text(t_), true).clicked() {
                     taste = Some(t_);
+                    ui.close();
+                }
+            }
+            if let Some(sk) = aktive_skala {
+                malen::menue_trenner(ui);
+                if malen::menue_eintrag(ui, &format!("In Skala einpassen ({})", sk.text()), "", true).clicked() {
+                    skala_jetzt = true;
                     ui.close();
                 }
             }
@@ -1252,6 +1424,9 @@ impl Pianoroll {
             clip.laenge = (ende / takt).ceil() * takt;
         }
         self.auswahl.retain(|&i| i < midi.noten.len());
+        if skala_jetzt {
+            self.skala_anwenden(d.projekt);
+        }
         if let Some(t_) = taste {
             self.taste(t_, d.projekt, d.status.position);
         }
@@ -1372,4 +1547,121 @@ fn wertleiste(ui: &mut egui::Ui, id: Id, breite: f32, name: &str, wert: &mut f64
     let w = if aktiv { format!("{} %", (*wert * 100.0).round()) } else { "–".into() };
     pa.text(pos2(r.max.x - 10.0, r.center().y), Align2::RIGHT_CENTER, w, theme::schrift_medium(12.0), f2);
     resp
+}
+
+// ---------------------------------------------------------------------------------------
+// Aufklappfeld „Notenskala“ (Entscheidung E vom 1.12.2026)
+// ---------------------------------------------------------------------------------------
+
+/// Aufklappfeld für die Skalenwahl im MIDI-Editor: Ebene (Projekt, Spur oder Clip),
+/// Grundton (12 Töne) und Tonleiterart (`TonleiterArt::ALLE`).
+fn skala_feld(ui: &mut egui::Ui, p: &mut Projekt, si: usize, ci: usize, ziel: &mut SkalaZiel) {
+    let b = 276.0f32;
+    ui.set_width(b);
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+    // Titel
+    let (tr, _) = ui.allocate_exact_size(vec2(b, 16.0), Sense::hover());
+    malen::text_gesperrt(ui.painter(), pos2(tr.min.x, tr.min.y + 6.0), Align2::LEFT_CENTER, "NOTENSKALA", theme::schrift_semibold(9.5), theme::T_3, 0.8);
+    ui.add_space(QUANT_FELD_ABSTAND);
+
+    // Ebene wählen: Projekt / Spur / Clip
+    let spur_hat = p.spuren.get(si).and_then(|s| s.skala).is_some();
+    let clip_hat = p
+        .spuren
+        .get(si)
+        .and_then(|s| s.clips.get(ci))
+        .and_then(|c| match &c.inhalt {
+            ClipInhalt::Midi(m) => m.skala,
+            _ => None,
+        })
+        .is_some();
+    let seg_b = (b / 3.0).floor();
+    let z_segs = [
+        Segment::text("Projekt").an(*ziel == SkalaZiel::Projekt).min_b(seg_b).tipp("Projekt-Tonart für alle Spuren und Clips"),
+        Segment { text: Some("Spur".into()), klein: spur_hat.then(|| "•".into()), an: *ziel == SkalaZiel::Spur, min_b: Some(seg_b), tipp: Some("Eigene Skala für diese Spur".into()), ..Default::default() },
+        Segment { text: Some("Clip".into()), klein: clip_hat.then(|| "•".into()), an: *ziel == SkalaZiel::Clip, min_b: Some(b - 2.0 * seg_b), tipp: Some("Eigene Skala nur für diesen Clip".into()), ..Default::default() },
+    ];
+    let (r, _) = ui.allocate_exact_size(vec2(b, theme::GRP_SM_H), Sense::hover());
+    let (rs, _) = malen::grp(ui, Id::unique("roll-skala-ziel"), pos2(r.min.x, r.center().y), GrpArt::Klein, &z_segs);
+    for (i, z) in [SkalaZiel::Projekt, SkalaZiel::Spur, SkalaZiel::Clip].into_iter().enumerate() {
+        if rs[i].clicked() {
+            *ziel = z;
+        }
+    }
+    ui.add_space(QUANT_FELD_ABSTAND);
+
+    // Aktuelle Skala auf der gewählten Ebene (und geerbte Basis als Vorschlag für Grundton/Art)
+    let projekt_sk = p.projekt_skala();
+    let spur_sk = p.spuren.get(si).and_then(|s| s.skala);
+    let clip_sk = p.spuren.get(si).and_then(|s| s.clips.get(ci)).and_then(|c| match &c.inhalt {
+        ClipInhalt::Midi(m) => m.skala,
+        _ => None,
+    });
+    let eigene: Option<Notenskala> = match *ziel {
+        SkalaZiel::Projekt => projekt_sk,
+        SkalaZiel::Spur => spur_sk,
+        SkalaZiel::Clip => clip_sk,
+    };
+    let basis = eigene.or(clip_sk).or(spur_sk).or(projekt_sk).unwrap_or_else(|| Notenskala::neu(0, TonleiterArt::Dur));
+
+    let setzen = |p: &mut Projekt, neu: Option<Notenskala>| match *ziel {
+        SkalaZiel::Projekt => p.tonart = neu.map(|s| s.text()),
+        SkalaZiel::Spur => {
+            if let Some(s) = p.spuren.get_mut(si) {
+                s.skala = neu;
+            }
+        }
+        SkalaZiel::Clip => {
+            if let Some(c) = p.spuren.get_mut(si).and_then(|s| s.clips.get_mut(ci))
+                && let ClipInhalt::Midi(m) = &mut c.inhalt
+            {
+                m.skala = neu;
+            }
+        }
+    };
+
+    // Grundton: 2 × 6 Raster (wie im Tonart-Menü der Kopfzeile)
+    let namen = if basis.art.moll_namen() { &GRUNDTOENE_MOLL } else { &GRUNDTOENE_DUR };
+    let zelle_b = (b / 6.0).floor();
+    for reihe in 0..2 {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for spalte in 0..6 {
+                let g = (reihe * 6 + spalte) as u8;
+                let name = namen[g as usize];
+                let (rr, rs) = ui.allocate_exact_size(vec2(zelle_b, 24.0), Sense::click());
+                rs.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Grundton {name}")));
+                let an = eigene.is_some_and(|s| s.grundton == g);
+                if an || rs.hovered() {
+                    ui.painter().rect_filled(rr, CornerRadius::same(3), if an { theme::CTL_HI } else { theme::CTL });
+                }
+                ui.painter().text(rr.center(), Align2::CENTER_CENTER, name, theme::schrift_medium(12.0), if an { theme::T_HI } else { theme::T });
+                if rs.clicked() {
+                    setzen(p, Some(Notenskala::neu(g, basis.art)));
+                }
+            }
+        });
+    }
+    ui.add_space(QUANT_FELD_ABSTAND);
+    malen::menue_trenner(ui);
+
+    // Tonleiterarten
+    for art in TonleiterArt::ALLE {
+        let an = eigene.is_some_and(|s| s.art == art);
+        if malen::menue_eintrag(ui, art.name(), if an { malen::HAKEN } else { "" }, true).clicked() {
+            setzen(p, Some(Notenskala::neu(basis.grundton, art)));
+        }
+    }
+
+    // Zurücksetzen / Vererbung wiederherstellen
+    malen::menue_trenner(ui);
+    let (reset_text, reset_aktiv) = match *ziel {
+        SkalaZiel::Projekt => ("Keine Projekt-Tonart", projekt_sk.is_some()),
+        SkalaZiel::Spur => ("Wie Projekt", spur_sk.is_some()),
+        SkalaZiel::Clip => (if spur_sk.is_some() { "Wie Spur" } else { "Wie Projekt" }, clip_sk.is_some()),
+    };
+    if malen::menue_eintrag(ui, reset_text, "", reset_aktiv).clicked() {
+        setzen(p, None);
+    }
 }

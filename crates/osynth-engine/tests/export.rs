@@ -83,7 +83,7 @@ fn export_gleich_wie_pruefstand() {
 fn export_mit_ausgangsschutz_bricht_ab() {
     let d = ordner("export-schutz");
     let mut p = szene(&d);
-    p.master.lautstaerke_db = 18.0;
+    p.master.lautstaerke_db = 30.0;
     let ziel = d.join("laut.wav");
     let e = Export { ziel: ziel.clone(), bereich: None, abtastrate: SR, bits: 24, ausklang_s: 0.0 };
     let f = Engine::exportieren(&p, &Quelle(d.clone()), &e, &mut |_| {}).unwrap_err();

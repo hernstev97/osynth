@@ -97,7 +97,7 @@ mod zeit;
 #[cfg(test)]
 mod tests_intern;
 
-pub use gemeinsam::MidiEin;
+pub use gemeinsam::{MidiEin, SCHUTZ_GRENZE_MAX_DB, SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_STANDARD_DB};
 pub use graph::{SidechainWahl, routing_pruefen, sidechain_quellen};
 pub use steuerung::{FEHLENDER_MIDI_PORT_HOERT_ALLE, clip_solo_projekt};
 pub use pruefstand::{PruefOptionen, Pruefstand};
@@ -148,10 +148,13 @@ pub struct Konfig {
     /// Wie lange der Audio-Thread auf Plugins wartet, Anteil der Blockdauer
     pub frist_anteil: f64,
     /// Kopfhörer-Modus beim Start (Stevens Entscheidung: an): fester Lautstärkedeckel am
-    /// Ausgang. Die Schutzgrenze bleibt +6 dBFS (Entscheidung 28.11.).
+    /// Ausgang. Die Schutzgrenze ist separat über `schutz_grenze_db` einstellbar (Standard +18 dBFS,
+    /// Entscheidung 1.12.2026).
     pub kopfhoerer: bool,
     /// Deckel im Kopfhörer-Modus, dB (Standard −12)
     pub kopfhoerer_deckel_db: f64,
+    /// Grenze des Ausgangsschutzes im Mix, dBFS (Standard +18 dBFS, Bereich 0…+36 dBFS)
+    pub schutz_grenze_db: f64,
     /// Manuelle Korrektur der Aufnahme in Samples (Logic „Recording Delay“), zusätzlich zum
     /// automatischen Ausgleich der Ein- und Ausgangslatenz von JACK. Positiv = früher legen.
     pub aufnahme_korrektur_samples: i64,
@@ -182,6 +185,7 @@ impl Default for Konfig {
             frist_anteil: 0.6,
             kopfhoerer: true,
             kopfhoerer_deckel_db: -12.0,
+            schutz_grenze_db: SCHUTZ_GRENZE_STANDARD_DB,
             aufnahme_korrektur_samples: 0,
             auto_mithoeren: true,
             neu_verbinden_s: Some(3.0),
@@ -265,8 +269,12 @@ pub enum Befehl {
     /// `Plugin::zustand` am laufenden Plugin nichts (er kommt ja meist von ihm selbst).
     PluginZustaendeUebernehmen,
     /// Kopfhörer-Modus (Stevens Entscheidung): hinter allem liegt ein fester Lautstärkedeckel
-    /// `deckel_db`; die Schutzgrenze bleibt +6 dBFS. Gilt fürs Programm.
+    /// `deckel_db`; die Schutzgrenze bleibt separat einstellbar. Gilt fürs Programm.
     KopfhoererModus { an: bool, deckel_db: f64 },
+    /// Grenze des Ausgangsschutzes im Mix in dBFS (`SCHUTZ_GRENZE_MIN_DB`…`SCHUTZ_GRENZE_MAX_DB`,
+    /// Standard +18 dBFS, Entscheidung 1.12.2026). NaN/Inf, Einblendung und Kopfhörer-Deckel
+    /// bleiben unverändert.
+    SchutzGrenze(f64),
     /// Spur ausgewählt: Live-MIDI vom Keyboard spielt auf dieser Spur (wie Logic)
     SpurAusgewaehlt { spur_id: Option<String> },
     /// Integrierte Lautheit neu beginnen (Klick auf die Anzeige)
@@ -356,7 +364,7 @@ pub struct Status {
     pub kopfhoerer: bool,
     /// Lautstärkedeckel im Kopfhörer-Modus, dB
     pub kopfhoerer_deckel_db: f64,
-    /// aktuelle Grenze des Ausgangsschutzes in dBFS (+6 bzw. 0 im Kopfhörer-Modus)
+    /// aktuelle Grenze des Ausgangsschutzes im Mix in dBFS (Standard +18 dBFS, einstellbar)
     pub schutz_grenze_db: f64,
     /// wie oft der Schutz seit Programmstart ausgelöst hat
     pub schutz_ausloesungen: u32,
@@ -519,6 +527,7 @@ fn optionen_mit(konfig: &Konfig, eingaenge: usize) -> steuerung::SteuerOptionen 
             klick: true,
             kopfhoerer: konfig.kopfhoerer,
             deckel_db: konfig.kopfhoerer_deckel_db,
+            schutz_grenze_db: konfig.schutz_grenze_db,
             auto_mithoeren: konfig.auto_mithoeren,
         },
         aufnahme_ordner: Some(konfig.aufnahme_ordner.clone()),

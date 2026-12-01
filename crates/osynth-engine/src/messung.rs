@@ -94,6 +94,12 @@ impl TruePeak {
     }
 
     fn rechnen(&mut self, l: f64, r: f64) {
+        // W12: Rohe Samples direkt mitprüfen, damit der geradzahlige Polyphasen-Tiefpass
+        // (Phasenversatz ±0,125/±0,375 Samples) bei Einzelimpulsen nie unter Sample-Peak fällt.
+        let roh = l.abs().max(r.abs());
+        if roh > self.spitze {
+            self.spitze = roh;
+        }
         self.pos = (self.pos + TAPS - 1) % TAPS;
         self.verlauf[0][self.pos] = l;
         self.verlauf[1][self.pos] = r;
@@ -113,6 +119,58 @@ impl TruePeak {
     }
 }
 
+/// Fester Histogramm-Speicher für EBU R128 / Tech 3342 (W12): −70,0 … +40,0 LUFS in 0,1-LU-Stufen.
+/// O(1) Speicher und O(1) Rechenzeit unabhängig von der Sitzungsdauer (auch nach Tagen).
+const HIST_MIN: f64 = -70.0;
+const HIST_SCHRITT: f64 = 0.1;
+const HIST_BINS: usize = 1101;
+
+#[derive(Clone)]
+struct Histogramm {
+    anzahl: Box<[u64; HIST_BINS]>,
+    energie: Box<[f64; HIST_BINS]>,
+    gesamt_anzahl: u64,
+    gesamt_energie: f64,
+}
+
+impl Histogramm {
+    fn neu() -> Self {
+        Histogramm {
+            anzahl: Box::new([0; HIST_BINS]),
+            energie: Box::new([0.0; HIST_BINS]),
+            gesamt_anzahl: 0,
+            gesamt_energie: 0.0,
+        }
+    }
+
+    fn leeren(&mut self) {
+        self.anzahl.fill(0);
+        self.energie.fill(0.0);
+        self.gesamt_anzahl = 0;
+        self.gesamt_energie = 0.0;
+    }
+
+    fn bin(lu: f64) -> usize {
+        (((lu - HIST_MIN) / HIST_SCHRITT).floor() as isize).clamp(0, (HIST_BINS - 1) as isize) as usize
+    }
+
+    fn bin_mitte(i: usize) -> f64 {
+        HIST_MIN + (i as f64 + 0.5) * HIST_SCHRITT
+    }
+
+    fn einfuegen(&mut self, z: f64) {
+        let lu = lufs(z);
+        if lu <= HIST_MIN || !lu.is_finite() {
+            return;
+        }
+        let i = Self::bin(lu);
+        self.anzahl[i] = self.anzahl[i].saturating_add(1);
+        self.energie[i] += z;
+        self.gesamt_anzahl = self.gesamt_anzahl.saturating_add(1);
+        self.gesamt_energie += z;
+    }
+}
+
 /// Lautheitsmessung am Master.
 pub(crate) struct Lautheit {
     filter: [[Biquad; 2]; 2],
@@ -122,11 +180,11 @@ pub(crate) struct Lautheit {
     zaehler: usize,
     /// Energie (Mittel der Quadrate, Kanäle summiert) der letzten 30 Abschnitte (3 s)
     abschnitte: VecDeque<f64>,
-    /// Energie aller 400-ms-Blöcke über −70 LUFS (für integriert)
-    bloecke: Vec<f64>,
+    /// Histogramm aller 400-ms-Blöcke über −70 LUFS (für integriert, O(1) Speicher)
+    bloecke: Histogramm,
     integriert_cache: Option<f32>,
-    /// Kurzzeit-Energien (3-s-Fenster, alle 100 ms) über −70 LUFS, für den Lautheitsumfang
-    kurzwerte: Vec<f64>,
+    /// Histogramm aller Kurzzeitwerte (3 s, alle 100 ms) über −70 LUFS (für LRA, O(1) Speicher)
+    kurzwerte: Histogramm,
     lra_cache: Option<f32>,
     pub tp: TruePeak,
 }
@@ -144,21 +202,21 @@ impl Lautheit {
             summe: 0.0,
             zaehler: 0,
             abschnitte: VecDeque::with_capacity(31),
-            bloecke: Vec::new(),
+            bloecke: Histogramm::neu(),
             integriert_cache: None,
-            kurzwerte: Vec::new(),
+            kurzwerte: Histogramm::neu(),
             lra_cache: None,
             tp: TruePeak::neu(),
         }
     }
 
     pub fn zuruecksetzen(&mut self) {
-        self.bloecke.clear();
+        self.bloecke.leeren();
         self.abschnitte.clear();
         self.summe = 0.0;
         self.zaehler = 0;
         self.integriert_cache = None;
-        self.kurzwerte.clear();
+        self.kurzwerte.leeren();
         self.lra_cache = None;
         self.tp.spitze = 0.0;
     }
@@ -190,15 +248,15 @@ impl Lautheit {
                 if self.abschnitte.len() >= 4 {
                     let n = self.abschnitte.len();
                     let blk: f64 = self.abschnitte.range(n - 4..).sum::<f64>() / 4.0;
-                    if lufs(blk) > -70.0 {
-                        self.bloecke.push(blk);
+                    if lufs(blk) > HIST_MIN {
+                        self.bloecke.einfuegen(blk);
                         self.integriert_cache = None;
                     }
                 }
                 if self.abschnitte.len() == 30 {
                     let kurz = self.abschnitte.iter().sum::<f64>() / 30.0;
-                    if lufs(kurz) > -70.0 {
-                        self.kurzwerte.push(kurz);
+                    if lufs(kurz) > HIST_MIN {
+                        self.kurzwerte.einfuegen(kurz);
                         self.lra_cache = None;
                     }
                 }
@@ -231,12 +289,20 @@ impl Lautheit {
         if let Some(v) = self.integriert_cache {
             return v;
         }
-        let v = if self.bloecke.is_empty() {
+        let v = if self.bloecke.gesamt_anzahl == 0 {
             f32::NEG_INFINITY
         } else {
-            let mittel = self.bloecke.iter().sum::<f64>() / self.bloecke.len() as f64;
+            let mittel = self.bloecke.gesamt_energie / self.bloecke.gesamt_anzahl as f64;
             let schwelle = lufs(mittel) - 10.0;
-            let (s, n) = self.bloecke.iter().filter(|&&z| lufs(z) > schwelle).fold((0.0, 0usize), |(s, n), z| (s + z, n + 1));
+            let mut s = 0.0;
+            let mut n = 0u64;
+            for i in 0..HIST_BINS {
+                let c = self.bloecke.anzahl[i];
+                if c > 0 && Histogramm::bin_mitte(i) > schwelle {
+                    s += self.bloecke.energie[i];
+                    n += c;
+                }
+            }
             if n == 0 { f32::NEG_INFINITY } else { lufs(s / n as f64) as f32 }
         };
         self.integriert_cache = Some(v);
@@ -249,18 +315,39 @@ impl Lautheit {
         if let Some(v) = self.lra_cache {
             return v;
         }
-        let v = if self.kurzwerte.is_empty() {
+        let v = if self.kurzwerte.gesamt_anzahl < 2 {
             0.0
         } else {
-            let mittel = self.kurzwerte.iter().sum::<f64>() / self.kurzwerte.len() as f64;
+            let mittel = self.kurzwerte.gesamt_energie / self.kurzwerte.gesamt_anzahl as f64;
             let schwelle = lufs(mittel) - 20.0;
-            let mut l: Vec<f64> = self.kurzwerte.iter().map(|&z| lufs(z)).filter(|&x| x > schwelle).collect();
-            if l.len() < 2 {
+            let mut gesamt = 0u64;
+            for i in 0..HIST_BINS {
+                if Histogramm::bin_mitte(i) > schwelle {
+                    gesamt += self.kurzwerte.anzahl[i];
+                }
+            }
+            if gesamt < 2 {
                 0.0
             } else {
-                l.sort_by(f64::total_cmp);
-                let p = |q: f64| l[((l.len() - 1) as f64 * q).round() as usize];
-                (p(0.95) - p(0.10)) as f32
+                let perzentil = |q: f64| -> f64 {
+                    let ziel = ((gesamt - 1) as f64 * q).round() as u64;
+                    let mut summe = 0u64;
+                    for i in 0..HIST_BINS {
+                        if Histogramm::bin_mitte(i) <= schwelle {
+                            continue;
+                        }
+                        let c = self.kurzwerte.anzahl[i];
+                        if c == 0 {
+                            continue;
+                        }
+                        if ziel < summe + c {
+                            return Histogramm::bin_mitte(i);
+                        }
+                        summe += c;
+                    }
+                    Histogramm::bin_mitte(HIST_BINS - 1)
+                };
+                (perzentil(0.95) - perzentil(0.10)) as f32
             }
         };
         self.lra_cache = Some(v);
@@ -329,5 +416,27 @@ mod tests {
         assert!((sample_spitze - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.001);
         m.verarbeiten(&v);
         assert!(m.true_peak_db().abs() < 0.3, "TP {}", m.true_peak_db());
+    }
+
+    #[test]
+    fn true_peak_einzelimpuls_mindestens_null_dbtp() {
+        // W12: Ein 0-dBFS-Einzelimpuls darf nie unter 0,0 dBTP fallen
+        let mut m = Lautheit::neu(48000);
+        let mut v = vec![0.0f32; 256];
+        v[64] = 1.0;
+        m.verarbeiten(&v);
+        assert!(m.true_peak_db() >= -1e-5, "Einzelimpuls fiel auf {} dBTP", m.true_peak_db());
+    }
+
+    #[test]
+    fn histogramm_bleibt_bei_vielen_bloecken_stabil() {
+        // W12: Konstanter Speicher über tausende Blöcke hinweg
+        let mut m = Lautheit::neu(48000);
+        let chunk = sinus(48000, 1000.0, 0.1, 0.0, 1.0);
+        for _ in 0..10 {
+            m.verarbeiten(&chunk);
+        }
+        assert!((m.integriert() + 20.0).abs() < 0.15, "{}", m.integriert());
+        assert!(m.lra() < 0.25, "{}", m.lra());
     }
 }

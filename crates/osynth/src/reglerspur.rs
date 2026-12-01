@@ -913,7 +913,7 @@ mod tests {
 
     fn clip(position: f64, laenge: f64, regler: Vec<ReglerSpur>) -> Clip {
         let mut p = Projekt::neu("T", 120.0);
-        p.spur_hinzufuegen("M", SpurArt::Midi).clip_hinzufuegen("C", position, laenge, ClipInhalt::Midi(MidiClip { noten: Vec::new(), regler })).clone()
+        p.spur_hinzufuegen("M", SpurArt::Midi).clip_hinzufuegen("C", position, laenge, ClipInhalt::Midi(MidiClip { noten: Vec::new(), regler, ..Default::default() })).clone()
     }
 
     fn midi(c: &Clip) -> &MidiClip {
@@ -1075,6 +1075,7 @@ mod tests {
         let mut m = MidiClip {
             noten: vec![Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 }],
             regler: vec![spur(ReglerArt::MODULATION, &[(0.5, 10), (1.5, 80), (3.0, 5), (6.5, 77)])],
+            ..Default::default()
         };
         let mut z = Zustand { wahl: Wahl::Regler(ReglerArt::MODULATION), auswahl: vec![0, 1], ..Default::default() };
         // Note beginnt bei 1,0, der erste Punkt eine halbe davor: Abstand bleibt beim Einfügen

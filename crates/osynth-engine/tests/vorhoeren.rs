@@ -126,12 +126,12 @@ fn kopfhoerer_deckel() {
     assert!((l[l.len() - 1] - soll).abs() < 1e-3, "{} statt {soll}", l[l.len() - 1]);
 }
 
-/// Zu laute Datei (+12 dBFS, Float-WAV) bei 0 dB Vorhör-Lautstärke: Schutz greift, stumm.
+/// Zu laute Datei (+20 dBFS, Float-WAV) bei 0 dB Vorhör-Lautstärke: Schutz greift, stumm.
 /// NaN und Inf in einer Datei werden beim Dekodieren zu 0 und kommen nie an.
 #[test]
 fn schutz_greift() {
     let d = ordner("vorhoeren-schutz");
-    let laut = datei(&d, "laut.wav", 4.0, 1.0);
+    let laut = datei(&d, "laut.wav", 10.0, 1.0);
     let mut ps = stand(&d, true);
     ps.befehl(Befehl::VorhoerPegel(0.0));
     ps.befehl(Befehl::SampleVorhoeren { pfad: laut, quell_tempo: None });

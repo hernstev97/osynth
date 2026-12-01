@@ -40,6 +40,8 @@ pub mod tempo;
 pub use tempo::{Takt, TaktPosition, Takte, Taktwechsel, TempoPunkt, TempoStueck, Zeitkarte};
 pub mod varispeed;
 pub use varispeed::{Varispeed, VarispeedAnzeige, VarispeedModus};
+pub mod skala;
+pub use skala::{GRUNDTOENE_DUR, GRUNDTOENE_MOLL, Notenskala, TonleiterArt};
 
 /// Version des Dateiformats von `projekt.json`.
 /// 1 = Skizze aus dem Durchstich, 2 = Meilenstein 1.
@@ -47,9 +49,21 @@ pub const FORMAT: u32 = 2;
 
 /// Prüfsumme (BLAKE3, 64 Hex-Zeichen). Name eines Objekts im Projektspeicher
 /// (Sample, Plugin-Zustand). Gleicher Inhalt ⇒ gleiche Prüfsumme.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
 pub struct Inhalt(String);
+
+impl<'de> Deserialize<'de> for Inhalt {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Inhalt::aus_hex(&s).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "ungültiger Inhalt-Hash (erwartet 64 Hex-Zeichen 0-9a-f, erhalten {} Bytes)",
+                s.len()
+            ))
+        })
+    }
+}
 
 impl Inhalt {
     pub fn von_bytes(bytes: &[u8]) -> Self {
@@ -297,6 +311,9 @@ pub struct Spur {
     /// [`muster::DrumKit`] und [`Spur::drumkit_aktiv`]. Ohne Kit wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drumkit: Option<DrumKit>,
+    /// Eigene Notenskala für diese Spur (überschreibt `Projekt::tonart` im MIDI-Editor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skala: Option<Notenskala>,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -692,6 +709,9 @@ pub struct MidiClip {
     /// Ohne Regler wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regler: Vec<ReglerSpur>,
+    /// Eigene Notenskala für diesen Clip (überschreibt Spur- und Projektskala im MIDI-Editor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skala: Option<Notenskala>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -861,6 +881,7 @@ impl Projekt {
             eingang: Eingang::Standard,
             clips: Vec::new(),
             drumkit: None,
+            skala: None,
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -974,11 +995,40 @@ impl Projekt {
         })
     }
 
+    /// Wirksame Notenskala aus `Projekt::tonart` (falls gesetzt und erkennbar).
+    pub fn projekt_skala(&self) -> Option<Notenskala> {
+        self.tonart.as_deref().and_then(Notenskala::aus_tonart)
+    }
+
+    /// Wirksame Notenskala für einen MIDI-Clip: Clip-Skala > Spur-Skala > Projekt-Tonart.
+    pub fn notenskala_fuer_clip(&self, clip_id: &str) -> Option<Notenskala> {
+        for s in &self.spuren {
+            if let Some(c) = s.clips.iter().find(|c| c.id == clip_id) {
+                let clip_sk = match &c.inhalt {
+                    ClipInhalt::Midi(m) => m.skala,
+                    _ => None,
+                };
+                return clip_sk.or(s.skala).or_else(|| self.projekt_skala());
+            }
+        }
+        self.projekt_skala()
+    }
+
     /// Gut lesbares JSON. Gleiche Projekte ergeben byte-gleiches JSON.
     pub fn als_json(&self) -> String {
         let mut s = serde_json::to_string_pretty(self).expect("Projekt ist immer serialisierbar");
         s.push('\n');
         s
+    }
+
+    /// Wie [`als_json`](Self::als_json), prüft aber zusätzlich, dass das erzeugte JSON
+    /// frei von unlesbaren `NaN`/`Inf`-Werten (die `serde_json` als `null` schreibt) ist
+    /// und sich verlustfrei wieder mit [`aus_json`](Self::aus_json) einlesen lässt.
+    pub fn als_json_geprueft(&self) -> Result<String, String> {
+        let json = self.als_json();
+        Projekt::aus_json(&json)
+            .map_err(|e| format!("Projekt enthält ungültige Werte (z. B. NaN/Inf) und wäre nicht wieder lesbar: {e}"))?;
+        Ok(json)
     }
 
     pub fn aus_json(text: &str) -> Result<Self, serde_json::Error> {

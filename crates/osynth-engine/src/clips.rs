@@ -228,12 +228,25 @@ impl ClipListe {
             // steht) und Ende. Ohne Loop ist der ganze Clip ein Durchgang ab `cs`.
             let mut k = if c.schleife > 0.0 { ((zeit.schlag(a) - c.schleife_anker) / c.schleife).floor() } else { 0.0 };
             let grenze = |k: f64| if c.schleife > 0.0 { zeit.sample(c.schleife_anker + k * c.schleife) } else if k == 0.0 { cs } else { i64::MAX };
-            // Rundung an der Grenze ausgleichen (sample() und schlag() runden verschieden)
-            while grenze(k) > a {
+            // Rundung an der Grenze ausgleichen (sample() und schlag() runden verschieden).
+            // Monotonie-Wächter verhindert Endlosschleifen bei entarteten Schleifenlängen (L2).
+            let mut schritte = 0u32;
+            while grenze(k) > a && schritte < 1024 {
+                let prev = grenze(k);
                 k -= 1.0;
+                if grenze(k) >= prev {
+                    break;
+                }
+                schritte += 1;
             }
-            while grenze(k + 1.0) <= a {
+            let mut schritte = 0u32;
+            while grenze(k + 1.0) <= a && schritte < 1024 {
+                let prev = grenze(k + 1.0);
                 k += 1.0;
+                if grenze(k + 1.0) <= prev {
+                    break;
+                }
+                schritte += 1;
             }
             let mut d_anfang = grenze(k);
             let mut d_ende = grenze(k + 1.0);

@@ -173,17 +173,21 @@ pub(crate) fn umrechnen_um(x: &[f32], r: f64) -> Vec<f32> {
     }
     const Z: usize = 32;
     const O: usize = 512;
-    let beta = 9.0;
-    let i0b = bessel_i0(beta);
-    let tab: Vec<f64> = (0..=Z * O + 1)
-        .map(|i| {
-            let t = i as f64 / O as f64;
-            let sinc = if t == 0.0 { 1.0 } else { (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t) };
-            let u = t / Z as f64;
-            let w = if u >= 1.0 { 0.0 } else { bessel_i0(beta * (1.0 - u * u).sqrt()) / i0b };
-            sinc * w
-        })
-        .collect();
+    static TAB: std::sync::OnceLock<Box<[f64]>> = std::sync::OnceLock::new();
+    let tab = TAB.get_or_init(|| {
+        let beta = 9.0;
+        let i0b = bessel_i0(beta);
+        (0..=Z * O + 1)
+            .map(|i| {
+                let t = i as f64 / O as f64;
+                let sinc = if t == 0.0 { 1.0 } else { (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t) };
+                let u = t / Z as f64;
+                let w = if u >= 1.0 { 0.0 } else { bessel_i0(beta * (1.0 - u * u).sqrt()) / i0b };
+                sinc * w
+            })
+            .collect::<Vec<f64>>()
+            .into_boxed_slice()
+    });
     let fc = r.min(1.0) * 0.97;
     let breite = Z as f64 / fc;
     let n_aus = (x.len() as f64 * r).round() as usize;

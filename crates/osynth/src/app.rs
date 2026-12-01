@@ -127,6 +127,7 @@ pub struct App {
     beenden: Option<(Instant, Vec<String>)>,
     /// Autosicherung wartet auf die aktuellen Plugin-Zustände (OSY-51)
     autosichern_wartet: Option<crate::plugin_zustaende::Warten<()>>,
+    export_wartet: Option<crate::plugin_zustaende::Warten<()>>,
     /// Wiederherstellen einer Version wartet auf die aktuellen Plugin-Zustände, damit der
     /// Stand davor vollständig als Version bleibt (OSY-51)
     wiederherstellen_wartet: Option<crate::plugin_zustaende::Warten<u32>>,
@@ -173,7 +174,7 @@ pub fn midi_aufnahme_uebernehmen(p: &mut Projekt, spur_id: &str, noten: Vec<osyn
         laenge: raster::takt_aufrunden(position + ende, &zk).max(raster::takt_vor(position, &zk)) - position,
         farbe: None,
         stumm: false,
-        inhalt: ClipInhalt::Midi(MidiClip { noten, regler }),
+        inhalt: ClipInhalt::Midi(MidiClip { noten, regler, ..Default::default() }),
         schleife: None,
     };
     let id = b::aufnahme_einhaengen(s, clip, lauf);
@@ -189,9 +190,16 @@ pub fn aufnahme_uebernehmen(s: &mut Sitzung, spur_id: &str, datei: &Path, positi
     // Aufgenommen im Tempo der Karte an dieser Stelle: Bleibt es über die Aufnahme gleich, folgt
     // der Clip späteren Tempoänderungen. Wechselt das Tempo mittendrin, gibt es kein einzelnes
     // Originaltempo; dann läuft der Clip in Echtzeit (OSY-23).
-    // Mit Varispeed „Nur Geschwindigkeit“ lief die Aufnahme im schnelleren Tempo (OSY-22)
+    // W3e: Mit Varispeed „Nur Geschwindigkeit“ oder „Band und MIDI“ lief die Aufnahme im schnelleren
+    // Tempo (im Modus „Band“ rechnet die Bandmaschine den Eingang bereits intern um).
     let v = s.projekt.varispeed;
-    let schneller = if v.modus == osynth_modell::VarispeedModus::NurGeschwindigkeit { v.faktor() } else { 1.0 };
+    let schneller = if v.wirksam()
+        && matches!(v.modus, osynth_modell::VarispeedModus::NurGeschwindigkeit | osynth_modell::VarispeedModus::BandUndMidi)
+    {
+        v.faktor()
+    } else {
+        1.0
+    };
     let zk = s.projekt.zeitkarte().skaliert(schneller);
     let ende = zk.schlag(zk.sekunde(position) + info.dauer_s);
     let fest = zk.tempo_im_bereich(position, ende);
@@ -358,7 +366,13 @@ impl App {
             meldungen.push(Meldung { text: f, fehler: true, seit: Instant::now() });
         }
         crate::kuerzel::anwenden(&einst.kuerzel);
-        let basis = Konfig { kopfhoerer: einst.kopfhoerer, kopfhoerer_deckel_db: einst.kopfhoerer().deckel_db, verkabelung: einst.verkabelung(), ..Konfig::default() };
+        let basis = Konfig {
+            kopfhoerer: einst.kopfhoerer,
+            kopfhoerer_deckel_db: einst.kopfhoerer().deckel_db,
+            schutz_grenze_db: einst.schutz_grenze_db(),
+            verkabelung: einst.verkabelung(),
+            ..Konfig::default()
+        };
         // Demo: Ohren schützen – nicht verbinden, leise
         let konfig = if demo {
             Konfig { verbinden: false, ausgang_db: -30.0, ..basis }
@@ -447,6 +461,7 @@ impl App {
             wechsel_wartet: None,
             beenden: None,
             autosichern_wartet: None,
+            export_wartet: None,
             wiederherstellen_wartet: None,
             beenden_stoppt: None,
             wechsel_stoppt: None,
@@ -643,6 +658,9 @@ impl App {
                     if let Some(w) = &mut self.autosichern_wartet {
                         w.da(&plugin_id);
                     }
+                    if let Some(w) = &mut self.export_wartet {
+                        w.da(&plugin_id);
+                    }
                     if let Some(w) = &mut self.wiederherstellen_wartet {
                         w.da(&plugin_id);
                     }
@@ -815,9 +833,28 @@ impl App {
         self.verlauf.zuruecksetzen(&self.sitzung.projekt);
         self.auswahl = Auswahl::default();
         self.arr = Arrangement::default();
+        // W2 / af-60: gemerkte Werkzeuge aus den Einstellungen nach dem Zurücksetzen sofort wiederherstellen
+        self.arr.werkzeug = self.einst.werkzeug_links();
+        self.arr.werkzeug_strg = self.einst.werkzeug_strg();
+        self.arr.werkzeug_rechts = self.einst.rechte_maustaste;
         self.roll = Pianoroll::default();
         self.audio = AudioEditor::default();
         self.steps = Default::default();
+        // W2: alle projektbezogenen Dialoge, Caches und Wartezustände zurücksetzen
+        self.drummer = Default::default();
+        self.wellen = Wellenformen::default();
+        self.export = ExportDialog::default();
+        self.automation = Default::default();
+        self.tempo_frage = None;
+        self.aufnahme_start = None;
+        self.aufnahme_lauf.clear();
+        self.gemeldete_spur = None;
+        self.sichern_wartet = None;
+        self.duplizieren_wartet = None;
+        self.loeschen_wartet = None;
+        self.autosichern_wartet = None;
+        self.wiederherstellen_wartet = None;
+        self.export_wartet = None;
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -1093,6 +1130,7 @@ impl App {
         if !self.einst_angewandt {
             self.einst_angewandt = true;
             crate::lautheit::kopfhoerer_setzen(ctx, e, self.einst.kopfhoerer());
+            e.befehl(Befehl::SchutzGrenze(self.einst.schutz_grenze_db()));
             if let Some(n) = self.einst.audio.puffer
                 && self.engine_fehler.is_none()
                 && !self.demo
@@ -1101,6 +1139,7 @@ impl App {
                 self.melden(f, true);
             }
         }
+        self.konfig.schutz_grenze_db = self.einst.schutz_grenze_db();
         let k = crate::lautheit::kopfhoerer(ctx);
         if k != self.einst.kopfhoerer() {
             self.einst.kopfhoerer_setzen(k);
@@ -1134,6 +1173,11 @@ impl App {
     /// Für Tests und Bilder: Ist der Einstellungen-Dialog offen, auf welchem Reiter?
     pub fn einstellungen_dialog(&self) -> Option<crate::einstellungen_dialog::Reiter> {
         self.einst_dialog.offen.then_some(self.einst_dialog.reiter)
+    }
+
+    /// Für Tests: aktuelles Export-Ziel im Export-Dialog.
+    pub fn export_ziel(&self) -> Option<&Path> {
+        self.export.ziel().map(PathBuf::as_path)
     }
 
     fn einstellungen_dialog_zeigen(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
@@ -1221,11 +1265,12 @@ impl App {
         }
     }
 
-    /// Engine auf das aktuelle Projekt einstellen: Sample-Quelle und Aufnahmeordner.
+    /// Engine auf das aktuelle Projekt einstellen: Sample-Quelle, Aufnahmeordner und Schutzgrenze.
     fn engine_einstellen(&self) {
         if let Some(e) = &self.engine {
             e.samples_setzen(self.sitzung.sample_quelle());
             e.aufnahme_ordner_setzen(self.sitzung.ordner().join(AUFNAHMEN));
+            e.befehl(Befehl::SchutzGrenze(self.einst.schutz_grenze_db()));
         }
     }
 
@@ -1388,10 +1433,14 @@ impl App {
             Aktion::ProjektOeffnen => self.dialog_starten(|| rfd::FileDialog::new().set_title("Projekt öffnen").pick_folder().map(Dialog::Oeffnen), ctx),
             Aktion::ZuletztOeffnen(p) => self.projekt_oeffnen(p),
             Aktion::ExportDialog => {
-                // Export rechnet mit den Zuständen im Projekt: die aktuellen holen (OSY-51); sie
-                // sind da, lange bevor „Exportieren“ geklickt ist
-                if !self.laufende_plugins().is_empty() {
+                // Export rechnet mit den Zuständen im Projekt: die aktuellen holen (OSY-51) und
+                // den Export-Start warten lassen, bis sie da sind (W2)
+                let laufend = self.laufende_plugins();
+                if !laufend.is_empty() {
                     self.befehl(Befehl::PluginZustaendeHolen);
+                    self.export_wartet = Some(crate::plugin_zustaende::Warten::neu((), laufend));
+                } else {
+                    self.export_wartet = None;
                 }
                 self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner());
             }
@@ -2011,8 +2060,12 @@ impl App {
         self.unten(ui, unten_r, &mut aktionen);
 
         // Dialoge und Meldungen
+        if self.export_wartet.as_ref().is_some_and(|w| w.fertig()) {
+            self.export_wartet = None;
+        }
+        let export_bereit = self.export_wartet.is_none();
         let sitzung = &self.sitzung;
-        self.export.zeichnen(&ctx, &sitzung.projekt, || sitzung.sample_quelle());
+        self.export.zeichnen(&ctx, &sitzung.projekt, export_bereit, || sitzung.sample_quelle());
         self.tempo_frage_zeigen(&ctx);
         self.wiederherstellen_frage(&ctx);
         self.oeffnen_fehler_zeigen(&ctx);

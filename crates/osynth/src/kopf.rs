@@ -158,6 +158,7 @@ impl Kopf {
         let tb = malen::textbreite(&p, &titel, theme::schrift_semibold(13.0));
         let pr = Rect::from_min_size(pos2(x, cy - 12.0), vec2(tb + 5.0 + 13.0, 24.0));
         let presp = ui.interact(pr, id.with("projekt"), Sense::click());
+        presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Projektmenü: {titel}")));
         p.text(pos2(x, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(13.0), if presp.hovered() { Color32::WHITE } else { theme::T_HI });
         malen::icon(&p, Icon::Chevron, pos2(x + tb + 5.0 + 6.5, cy), 13.0, theme::T_3);
         self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen);
@@ -522,8 +523,8 @@ impl Kopf {
             }
             return x;
         }
-        // Grenze kommt von der Engine (+6 dBFS, auch im Kopfhörer-Modus)
-        let grenze = if st.schutz_grenze_db != 0.0 || st.kopfhoerer { st.schutz_grenze_db } else { 6.0 };
+        // Grenze kommt von der Engine (Standard +18 dBFS, in den Einstellungen anpassbar)
+        let grenze = if st.abtastrate > 0 { st.schutz_grenze_db } else { osynth_engine::SCHUTZ_GRENZE_STANDARD_DB };
         let klein_s = format!("{}{} dBFS", if grenze > 0.0 { "+" } else { "" }, theme::zahl(grenze, 0));
         let klein = klein_s.as_str();
         let kb = malen::textbreite(p, klein, theme::schrift(12.0));
@@ -847,7 +848,7 @@ mod tests_ruhig {
             for (cpu, lufs, pos) in [(0.0f32, -70.0f32, 0.0f64), (7.0, -8.4, 3.25), (57.0, -14.0, 67.5), (100.0, -23.0, 1003.9), (250.0, -1.0, 9.0)] {
                 let ordner = tmp.path().join(format!("p-{breite}-{cpu}"));
                 let mut s = Sitzung::neu(&ordner, "Nachtfahrt").unwrap();
-                let st = Status { cpu, lufs_integriert: lufs, position: pos, schutz_grenze_db: 6.0, ..Default::default() };
+                let st = Status { cpu, lufs_integriert: lufs, position: pos, schutz_grenze_db: osynth_engine::SCHUTZ_GRENZE_STANDARD_DB, ..Default::default() };
                 let mut kopf = Kopf::default();
                 let mut h = Harness::builder().with_size(egui::vec2(breite, 56.0)).build_ui(|ui| {
                     crate::theme::einrichten(ui.ctx());

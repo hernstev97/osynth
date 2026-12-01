@@ -20,9 +20,11 @@ pub struct PruefOptionen {
     pub echtzeit_frist: Option<f64>,
     pub aufnahme_ordner: Option<PathBuf>,
     pub ausgang_db: f64,
-    /// Kopfhörer-Modus (Deckel `deckel_db`; Schutzgrenze bleibt +6 dBFS)
+    /// Kopfhörer-Modus (Deckel `deckel_db`; Schutzgrenze über `schutz_grenze_db`)
     pub kopfhoerer: bool,
     pub deckel_db: f64,
+    /// Grenze des Ausgangsschutzes im Mix, dBFS (Standard +18 dBFS)
+    pub schutz_grenze_db: f64,
     /// Auto-Input-Monitoring (Logic-Standard an)
     pub auto_mithoeren: bool,
     /// künstliche Latenz des Audio-Geräts (Eingang, Ausgang), Samples – für Loopback-Tests
@@ -42,6 +44,7 @@ impl Default for PruefOptionen {
             ausgang_db: 0.0,
             kopfhoerer: false,
             deckel_db: -12.0,
+            schutz_grenze_db: crate::SCHUTZ_GRENZE_STANDARD_DB,
             auto_mithoeren: true,
             geraet_latenz: (0, 0),
             aufnahme_korrektur: 0,
@@ -87,6 +90,7 @@ impl Pruefstand {
                 klick: o.metronom,
                 kopfhoerer: o.kopfhoerer,
                 deckel_db: o.deckel_db,
+                schutz_grenze_db: o.schutz_grenze_db,
                 auto_mithoeren: o.auto_mithoeren,
             },
             aufnahme_ordner: o.aufnahme_ordner,

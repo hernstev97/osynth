@@ -10,14 +10,27 @@
 //! des Arrangements (rechte Maustaste, Linksklick und Strg+Klick).
 //! Unbekannte oder fehlende Felder nehmen den Standard (`#[serde(default)]`); eine kaputte
 //! Datei wird als `einstellungen.json.kaputt` beiseitegelegt, OSYNTH startet mit Standard.
-use osynth_engine::Verkabelung;
+use osynth_engine::{SCHUTZ_GRENZE_MAX_DB, SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_STANDARD_DB, Verkabelung};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Umgebungsvariable für einen anderen Pfad der Einstellungsdatei (Tests).
 pub const PFAD_VARIABLE: &str = "OSYNTH_EINSTELLUNGEN";
+
+fn schutz_grenze_standard() -> f64 {
+    SCHUTZ_GRENZE_STANDARD_DB
+}
+
+/// Schutzgrenze auf den erlaubten Bereich (0…+36 dBFS) und 0,5-dB-Schritte runden.
+pub fn schutz_grenze_begrenzen(db: f64) -> f64 {
+    if !db.is_finite() {
+        return SCHUTZ_GRENZE_STANDARD_DB;
+    }
+    ((db * 2.0).round() / 2.0).clamp(SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_MAX_DB)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,13 +38,19 @@ pub struct Einstellungen {
     /// Kopfhörer-Modus (Stevens Entscheidung 6): fester Lautstärkedeckel am Ausgang
     pub kopfhoerer: bool,
     pub kopfhoerer_deckel_db: f64,
+    /// Grenze des Ausgangsschutzes im Mix in dBFS (Entscheidung 1.12.2026: Standard +18 dBFS,
+    /// einstellbar 0…+36 dBFS). NaN/Inf, Einblendung und Kopfhörer-Deckel bleiben fest.
+    #[serde(default = "schutz_grenze_standard")]
+    pub schutz_grenze_db: f64,
     pub audio: AudioEinstellungen,
     pub midi: MidiEinstellungen,
     /// Eigene Tastenkürzel: Aktion (`kuerzel::aktion_id`) → Tasten („Strg+Umschalt+Z“).
     /// Nur geänderte Aktionen; leere Liste = Aktion ohne Kürzel.
     pub kuerzel: BTreeMap<String, Vec<String>>,
     /// Rechte Maustaste im Arrangement (OSY-54, Logic „Rechte Maustaste“): `None` = Kontextmenü,
-    /// sonst dieses Werkzeug (Strg+Rechtsklick öffnet dann weiter das Kontextmenü)
+    /// sonst dieses Werkzeug (Strg+Rechtsklick öffnet dann weiter das Kontextmenü).
+    /// W13b: nachsichtig lesen, damit ein unbekannter Werkzeugname nicht die ganze Datei verwirft.
+    #[serde(deserialize_with = "werkzeug_nachsichtig")]
     pub rechte_maustaste: Option<crate::arrangement::Werkzeug>,
     /// Linksklick-Werkzeug des Arrangements (af-60, Stevens Antwort vom 1.12.): Jede Wahl in den
     /// Werkzeugmenüs wird gemerkt und beim Start wiederhergestellt. `None` (kein Eintrag oder
@@ -72,7 +91,17 @@ pub struct MidiEinstellungen {
 impl Default for Einstellungen {
     fn default() -> Self {
         let k = crate::lautheit::Kopfhoerer::default();
-        Einstellungen { kopfhoerer: k.an, kopfhoerer_deckel_db: k.deckel_db, audio: Default::default(), midi: Default::default(), kuerzel: BTreeMap::new(), rechte_maustaste: None, werkzeug_links: None, werkzeug_strg: None }
+        Einstellungen {
+            kopfhoerer: k.an,
+            kopfhoerer_deckel_db: k.deckel_db,
+            schutz_grenze_db: SCHUTZ_GRENZE_STANDARD_DB,
+            audio: Default::default(),
+            midi: Default::default(),
+            kuerzel: BTreeMap::new(),
+            rechte_maustaste: None,
+            werkzeug_links: None,
+            werkzeug_strg: None,
+        }
     }
 }
 
@@ -91,6 +120,15 @@ impl Einstellungen {
     pub fn kopfhoerer_setzen(&mut self, k: crate::lautheit::Kopfhoerer) {
         self.kopfhoerer = k.an;
         self.kopfhoerer_deckel_db = k.deckel_db;
+    }
+
+    /// Grenze des Ausgangsschutzes im Mix in dBFS (geklemmt auf 0…+36 dBFS, Standard +18 dBFS).
+    pub fn schutz_grenze_db(&self) -> f64 {
+        schutz_grenze_begrenzen(self.schutz_grenze_db)
+    }
+
+    pub fn schutz_grenze_setzen(&mut self, db: f64) {
+        self.schutz_grenze_db = schutz_grenze_begrenzen(db);
     }
 
     /// Gemerktes Linksklick-Werkzeug (af-60). Fehlt der Eintrag oder ist das Werkzeug gesperrt
@@ -163,7 +201,9 @@ pub fn laden(datei: &Path) -> (Einstellungen, Option<String>) {
 pub fn speichern(datei: &Path, e: &Einstellungen) -> Result<(), String> {
     let ordner = datei.parent().ok_or("Einstellungen: kein Ordner")?;
     std::fs::create_dir_all(ordner).map_err(|x| format!("Einstellungen: {x}"))?;
-    let tmp = datei.with_extension(format!("json.tmp-{}", std::process::id()));
+    static TMP_NR: AtomicU64 = AtomicU64::new(0);
+    let nr = TMP_NR.fetch_add(1, Ordering::Relaxed);
+    let tmp = datei.with_extension(format!("json.tmp-{}-{nr}", std::process::id()));
     let text = serde_json::to_vec_pretty(e).map_err(|x| x.to_string())?;
     let schreiben = || -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;

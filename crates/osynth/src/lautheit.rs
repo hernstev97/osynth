@@ -24,8 +24,8 @@ const VERLAUF_PUNKTE: usize = 120;
 /// Wertebereich der Verlaufskurve (LUFS), oben … unten
 const KURVE_OBEN: f32 = 0.0;
 const KURVE_UNTEN: f32 = -24.0;
-/// Kopfhörer-Modus (Stevens Entscheidung 6, geändert 28.11.): fester Lautstärkedeckel am
-/// Ausgang; die Schutzgrenze bleibt +6 dBFS. Programmeinstellung, Standard an, Deckel −12 dB.
+/// Kopfhörer-Modus (Stevens Entscheidung 6, geändert 1.12.2026): fester Lautstärkedeckel am
+/// Ausgang; die Schutzgrenze ist separat einstellbar (Standard +18 dBFS). Programmeinstellung, Standard an, Deckel −12 dB.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kopfhoerer {
     pub an: bool,
@@ -234,7 +234,8 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
     }
 
     let zeile = |y: f32| Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 16.0));
-    kv(&p, zeile(y), "Grenze", &format!("{} dBFS", widgets::db_zahl(status.schutz_grenze_db)));
+    let grenze = if status.abtastrate > 0 { status.schutz_grenze_db } else { osynth_engine::SCHUTZ_GRENZE_STANDARD_DB };
+    kv(&p, zeile(y), "Grenze", &format!("{} dBFS", widgets::db_zahl(grenze)));
     y += 16.0 + 10.0;
     kv(&p, zeile(y), "Reaktion", "< 1 ms");
     y += 16.0 + 10.0;

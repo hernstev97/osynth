@@ -15,7 +15,7 @@ fn quelle() -> impl crate::SampleQuelle {
 
 fn aufbauen(p: &Projekt, einblenden: bool) -> (Steuerung, Kern) {
     let opt = SteuerOptionen {
-        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false, kopfhoerer: false, deckel_db: 0.0, auto_mithoeren: true },
+        kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden, klick: false, kopfhoerer: false, deckel_db: 0.0, schutz_grenze_db: crate::SCHUTZ_GRENZE_STANDARD_DB, auto_mithoeren: true },
         aufnahme_ordner: None,
         lautheit: false,
         aufnahme_korrektur: 0,
@@ -239,7 +239,7 @@ fn schutz_700_db() {
 #[test]
 fn schutz_pegel_am_master() {
     let mut p = audio_projekt();
-    p.master.lautstaerke_db = 12.0; // 0,75 · 4 = 3,0 ≈ +9,5 dBFS
+    p.master.lautstaerke_db = 24.0; // 0,75 · 15,85 ≈ 11,89 ≈ +21,5 dBFS (> +18 dBFS Standard)
     let (mut st, mut kern) = aufbauen(&p, false);
     let mut l = vec![0f32; 256];
     let mut r = vec![0f32; 256];
@@ -361,6 +361,7 @@ fn kopfhoerer_modus() {
             klick: false,
             kopfhoerer: true,
             deckel_db: -12.0,
+            schutz_grenze_db: crate::SCHUTZ_GRENZE_STANDARD_DB,
             auto_mithoeren: true,
         },
         aufnahme_ordner: None,
@@ -378,7 +379,7 @@ fn kopfhoerer_modus() {
     st.befehl(Befehl::Abspielen);
     st.pflegen();
     let s = st.status();
-    assert!(s.kopfhoerer && s.kopfhoerer_deckel_db == -12.0 && s.schutz_grenze_db == 6.0);
+    assert!(s.kopfhoerer && s.kopfhoerer_deckel_db == -12.0 && s.schutz_grenze_db == 18.0);
     // 0,25 + 0,25 = 0,5 am Master, hinter dem Deckel −12 dB
     kern.prozess(4096, &[], &[], &mut l, &mut r);
     let deckel = osynth_modell::db_zu_faktor(-12.0) as f32;
@@ -392,21 +393,23 @@ fn kopfhoerer_modus() {
     // Rampe: 0,5 × (1/2400) je Sample
     assert!(schritt < 5e-4, "Sprung {schritt} bei {wo:?}: {:?}", &l[..4]);
     assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(-6.0) as f32).abs() < 1e-6);
-    // Master +6,5 dB: 0,5 → +0,5 dBFS im Mix. Auch im Kopfhörer-Modus kein Grund zum Stummschalten
-    // (Grenze +6 dBFS, Stevens Entscheidung 28.11.); der Deckel hält den Ausgang leise.
-    p.master.lautstaerke_db = 6.5;
+    // Master +13 dB: 0,5 → +7 dBFS im Mix. Unter dem neuen Standard +18 dBFS (Entscheidung 1.12.)
+    // kein Grund zum Stummschalten; der Kopfhörer-Deckel hält den Ausgang leise.
+    p.master.lautstaerke_db = 13.0;
     st.projekt(&p, &quelle());
     st.pflegen();
     kern.prozess(4096, &[], &[], &mut l, &mut r);
     assert_eq!(st.status().schutz, Schutz::Bereit);
-    assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(6.5 - 6.0) as f32).abs() < 1e-4, "{}", l[4095]);
-    // Master +13 dB: 0,5 → +7 dBFS im Mix: echter Ausreißer, stumm
-    p.master.lautstaerke_db = 13.0;
+    assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(13.0 - 6.0) as f32).abs() < 1e-4, "{}", l[4095]);
+    // Spur 0 +6 dB, Master +24 dB: 0,25·2 + 0,25 = 0,75 → · 15,85 ≈ 11,89 (+21,5 dBFS > +18 dBFS): stumm
+    p.spuren[0].kanal.lautstaerke_db = 6.0;
+    p.master.lautstaerke_db = 24.0;
     st.projekt(&p, &quelle());
     st.pflegen();
     kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
     kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
     assert!(l[..256].iter().all(|&x| x == 0.0));
+    p.spuren[0].kanal.lautstaerke_db = 0.0;
     p.master.lautstaerke_db = 6.5;
     st.projekt(&p, &quelle());
     st.pflegen();
@@ -424,7 +427,17 @@ fn kopfhoerer_modus() {
     // Deckel geht weich auf (50 ms), danach voller Pegel 0,5 · +6,5 dB
     kern.prozess(4096, &[], &[], &mut l, &mut r);
     assert!((l[4095] - 0.5 * osynth_modell::db_zu_faktor(6.5) as f32).abs() < 1e-5, "{}", l[4095]);
+    assert_eq!(st.status().schutz_grenze_db, 18.0);
+    // Schutzgrenze im Betrieb auf +6 dBFS absenken: +7 dBFS (+13 dB Master auf 0,5) löst jetzt aus
+    st.befehl(Befehl::SchutzGrenze(6.0));
+    p.master.lautstaerke_db = 13.0;
+    st.projekt(&p, &quelle());
+    st.pflegen();
     assert_eq!(st.status().schutz_grenze_db, 6.0);
+    kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
+    kern.prozess(256, &[], &[], &mut l[..256], &mut r[..256]);
+    assert!(l[..256].iter().all(|&x| x == 0.0));
+    assert!(matches!(st.status().schutz, Schutz::Ausgeloest { .. }));
 }
 
 /// OSY-17: Eine MIDI-Spur mit gewähltem Port hört nur diese Quelle; Standard hört alle.
@@ -544,7 +557,7 @@ fn eingaenge_nur_wenn_eine_spur_sie_braucht() {
     use crate::treiber::{eingang_ordnung, eingang_ziele};
     let aufbauen8 = |p: &Projekt| {
         let opt = SteuerOptionen {
-            kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 8, ausgang_db: 0.0, einblenden: false, klick: false, kopfhoerer: false, deckel_db: 0.0, auto_mithoeren: true },
+            kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 8, ausgang_db: 0.0, einblenden: false, klick: false, kopfhoerer: false, deckel_db: 0.0, schutz_grenze_db: crate::SCHUTZ_GRENZE_STANDARD_DB, auto_mithoeren: true },
             aufnahme_ordner: None,
             lautheit: false,
             aufnahme_korrektur: 0,
@@ -630,11 +643,13 @@ fn midi_mehrerer_quellen_zeitlich_geordnet() {
     assert_eq!(v.iter().map(|x| x.daten[1]).collect::<Vec<_>>(), vec![3, 1, 4, 2, 5], "stabil: gleiche Zeit in Quellen-Reihenfolge");
 }
 
-/// Eigenes Gerät (OSY-29) in der Kette: Kaputte Werte hinter dem Gerät lösen den Schutz aus wie
-/// bei fremden Plugins, der Grund nennt das Gerät. Nach dem Zurücksetzen spielt die Spur wieder.
+/// Eigenes Gerät (OSY-29) in der Kette: Kaputte Werte aus Quelle oder hinter dem Gerät lösen den
+/// Schutz aus (bei Gerät mit Gerätenamen), und das Gerät selbst überlebt ohne vergifteten Zustand.
+/// Nach dem Zurücksetzen spielt die Spur wieder.
 #[test]
 fn schutz_hinter_eigenem_geraet() {
-    for (wert, grund) in [(f32::NAN, "NaN aus Kanal-EQ auf Lead"), (f32::INFINITY, "Inf aus Kanal-EQ auf Lead"), (1e35, "Pegel +700,0 dBFS aus Kanal-EQ auf Lead")] {
+    // 1) NaN/Inf aus der Quelle werden vor dem Gerät abgefangen (K5: kein vergifteter Filterzustand)
+    for (wert, grund) in [(f32::NAN, "NaN auf Lead"), (f32::INFINITY, "Inf auf Lead"), (1e35, "Pegel +700,0 dBFS auf Lead")] {
         let mut p = audio_projekt();
         p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
         p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).umgangen = true;
@@ -668,4 +683,27 @@ fn schutz_hinter_eigenem_geraet() {
         assert!(!kern.graph_mut().unwrap().kanaele[0].defekt);
         assert!((l[255] - 0.75).abs() < 1e-4, "nach Zurücksetzen {}", l[255]);
     }
+    // 2) Übersteuerung erst HINTER dem eigenen Gerät (Eingang 600 < +60 dBFS, EQ +12 dB → > +60 dBFS):
+    //    Schutz nennt das eigene Gerät („aus Kanal-EQ auf Lead“).
+    let mut p = audio_projekt();
+    let eq = p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+    eq.eigen.as_mut().unwrap().setzen(eq_param::AUSGANG, 12.0);
+    let (mut st, mut kern) = aufbauen(&p, false);
+    let mut l = vec![0f32; 256];
+    let mut r = vec![0f32; 256];
+    kern.prozess(256, &[], &[], &mut l, &mut r);
+    kaputt_einlegen(&mut kern, 0, (1000, 600.0));
+    kaputt_einlegen(&mut kern, 1, (0, 0.25));
+    st.befehl(Befehl::Abspielen);
+    st.pflegen();
+    for _ in 0..4 {
+        kern.prozess(256, &[], &[], &mut l, &mut r);
+    }
+    assert!(l.iter().chain(r.iter()).all(|&x| x == 0.0), "Block nach EQ-Übersteuerung nicht still");
+    assert!(kern.graph_mut().unwrap().kanaele[0].defekt);
+    let ev = st.ereignisse();
+    assert!(
+        ev.iter().any(|e| matches!(e, Ereignis::SchutzAusgeloest { grund } if grund.contains("aus Kanal-EQ auf Lead"))),
+        "Gerätename fehlt im Schutzgrund: {ev:?}"
+    );
 }

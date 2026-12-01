@@ -160,20 +160,34 @@ impl Sitzung {
     pub fn oeffnen(ordner: &Path) -> Result<Sitzung, String> {
         let speicher = Projektspeicher::oeffnen(ordner).map_err(fehler)?;
         speicher.sperren(PROGRAMM).map_err(fehler)?;
-        let arbeitsstand = speicher.arbeitsstand().map_err(fehler)?;
         let letzte = speicher.letzte_version().map_err(fehler)?;
-        let basis = match &letzte {
-            Some(v) => speicher.version_laden(v.nummer).map_err(fehler)?,
-            None => arbeitsstand.clone(),
+        let (arbeitsstand, basis, ausstehend) = match speicher.arbeitsstand() {
+            Ok(arbeitsstand) => {
+                let basis = match &letzte {
+                    Some(v) => speicher.version_laden(v.nummer).map_err(fehler)?,
+                    None => arbeitsstand.clone(),
+                };
+                let ausstehend = (letzte.is_some() && arbeitsstand != basis).then(|| {
+                    let zeit = std::fs::metadata(speicher.projektdatei())
+                        .and_then(|m| m.modified())
+                        .map(|t| zeit_relativ(&DateTime::<Local>::from(t).fixed_offset(), Local::now().date_naive()))
+                        .unwrap_or_default();
+                    let aenderungen = vergleiche(&basis, &arbeitsstand).iter().map(|a| a.to_string()).collect();
+                    Ausstehend { projekt: arbeitsstand.clone(), info: Wiederherstellbar { zeit, aenderungen } }
+                });
+                (arbeitsstand, basis, ausstehend)
+            }
+            Err(e) => {
+                // W13c: Ist `projekt.json` beschädigt, aber mindestens eine gesicherte Version
+                // vorhanden, die kaputte Arbeitsdatei sichern und die letzte Version öffnen.
+                let Some(v) = &letzte else { return Err(fehler(e)) };
+                let basis = speicher.version_laden(v.nummer).map_err(fehler)?;
+                let kaputt = speicher.projektdatei().with_extension("json.kaputt");
+                let _ = std::fs::rename(speicher.projektdatei(), &kaputt);
+                let _ = speicher.arbeitsstand_schreiben(&basis);
+                (basis.clone(), basis, None)
+            }
         };
-        let ausstehend = (letzte.is_some() && arbeitsstand != basis).then(|| {
-            let zeit = std::fs::metadata(speicher.projektdatei())
-                .and_then(|m| m.modified())
-                .map(|t| zeit_relativ(&DateTime::<Local>::from(t).fixed_offset(), Local::now().date_naive()))
-                .unwrap_or_default();
-            let aenderungen = vergleiche(&basis, &arbeitsstand).iter().map(|a| a.to_string()).collect();
-            Ausstehend { projekt: arbeitsstand.clone(), info: Wiederherstellbar { zeit, aenderungen } }
-        });
         let mut s = Sitzung::mit(speicher, basis.clone(), basis, ausstehend);
         s.auf_platte = arbeitsstand;
         Ok(s)

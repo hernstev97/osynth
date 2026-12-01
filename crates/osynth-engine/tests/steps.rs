@@ -474,15 +474,16 @@ fn ausklang_endet_bei_schutz_kitwechsel_und_spur_loeschen() {
     assert!(l[256..].iter().all(|x| *x == 0.0), "nach dem Projektwechsel ist es still");
     assert!(sprung(&l) <= 0.5 / 256.0 * 1.01, "ohne Knacken: {}", sprung(&l));
 
-    // 4. Ausgangsschutz: Ein Klang über +6 dBFS löst ihn aus. Nach dem Freigeben ist der Klang
+    // 4. Ausgangsschutz: Ein Klang über +18 dBFS löst ihn aus. Nach dem Freigeben ist der Klang
     //    weg und nicht mehr unter dem stummen Ausgang weitergelaufen.
     let mut q = p.clone();
     q.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap().lautstaerke_db = 12.0;
     q.spuren[0].kanal.lautstaerke_db = 6.0;
+    q.master.lautstaerke_db = 12.0;
     let mut ps = pruefstand(&d);
     starten(&mut ps, &q);
     let [l, _] = ps.rendern(4_800, 256);
-    assert!(l.iter().all(|x| *x == 0.0), "der Ausgang ist stumm (0,5 · +18 dB = 3,97)");
+    assert!(l.iter().all(|x| *x == 0.0), "der Ausgang ist stumm (0,5 · +30 dB = 15,8)");
     assert!(matches!(ps.status().schutz, osynth_engine::Schutz::Ausgeloest { .. }), "Ausgangsschutz ausgelöst");
     ps.befehl(Befehl::Stop);
     ps.rendern(4_800, 256);

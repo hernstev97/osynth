@@ -34,6 +34,10 @@ pub(crate) struct Bandlauf {
     laeuft: bool,
     /// Eingänge und MIDI des Blocks, auf die interne Länge umgerechnet
     ein: Vec<Vec<f32>>,
+    /// phasenstetiger Vorlaufpuffer für Audio-Eingänge (W3d: kein Blockgrenzen-Knacken)
+    ein_roh: Vec<Vec<f32>>,
+    ein_gefuellt: usize,
+    ein_pos: f64,
     midi: Vec<MidiEin>,
 }
 
@@ -46,6 +50,10 @@ fn bessel_i0(x: f64) -> f64 {
     }
     s
 }
+
+/// Vorlauf des phasenstetigen Eingangs-Puffers in Geräte-Samples (deckt `bedarf` für alle
+/// Faktoren `FAKTOR_MIN..=FAKTOR_MAX` einschließlich dynamischer Wechsel ab).
+const EIN_VORLAUF: usize = 72;
 
 impl Bandlauf {
     /// Reserviert allen Speicher (beim Bauen des Kerns, nicht im Audio-Thread).
@@ -71,8 +79,20 @@ impl Bandlauf {
             pos: 0.0,
             laeuft: false,
             ein: (0..MAX_EINGAENGE).map(|_| vec![0.0; 2 * MAX_BLOCK + 2 * W_MAX + 8]).collect(),
+            ein_roh: (0..MAX_EINGAENGE).map(|_| vec![0.0; n]).collect(),
+            ein_gefuellt: 0,
+            ein_pos: 0.0,
             midi: Vec::with_capacity(MAX_MIDI_EIN),
         }
+    }
+
+    /// Verlauf leeren (z. B. nach Auslösung des Ausgangsschutzes, damit nichts Altes nachläuft).
+    pub fn zuruecksetzen(&mut self) {
+        self.laeuft = false;
+        self.gefuellt = 0;
+        self.pos = 0.0;
+        self.ein_gefuellt = 0;
+        self.ein_pos = 0.0;
     }
 
     fn platz() -> usize {
@@ -87,6 +107,8 @@ impl Bandlauf {
     pub fn aus(&mut self) -> bool {
         if self.faktor == 1.0 {
             self.laeuft = false;
+            self.ein_gefuellt = 0;
+            self.ein_pos = 0.0;
             true
         } else {
             false
@@ -111,6 +133,11 @@ impl Bandlauf {
             self.r[..vor].fill(0.0);
             self.gefuellt = vor;
             self.pos = vor as f64;
+            for k in &mut self.ein_roh {
+                k[..EIN_VORLAUF].fill(0.0);
+            }
+            self.ein_gefuellt = EIN_VORLAUF;
+            self.ein_pos = 0.0;
             self.laeuft = true;
         }
         let bis = (self.pos + n as f64 * self.faktor + w).floor() as usize + 2;
@@ -169,26 +196,52 @@ impl Bandlauf {
     }
 
     /// Eingänge (`n` Frames vom Audio-Gerät) und MIDI auf `m` interne Frames umrechnen: Was
-    /// der Kern aufnimmt und mithört, läuft mit dem Band (linear interpoliert).
+    /// der Kern aufnimmt und mithört, läuft phasenstetig mit dem Band (linear interpoliert, W3d).
     pub fn eingang_umrechnen(&mut self, n: usize, m: usize, eingang: &[&[f32]], midi: &[MidiEin]) {
-        let schritt = if m > 0 { n as f64 / m as f64 } else { 1.0 };
-        for (ziel, quelle) in self.ein.iter_mut().zip(eingang) {
-            let q = &quelle[..n.min(quelle.len())];
-            let m = m.min(ziel.len());
-            for (i, z) in ziel[..m].iter_mut().enumerate() {
-                let x = i as f64 * schritt;
+        let platz = self.ein_roh.first().map(|v| v.len()).unwrap_or(0);
+        let hinzu = n.min(platz.saturating_sub(self.ein_gefuellt));
+        let start = self.ein_gefuellt;
+        let k_aktiv = eingang.len().min(self.ein_roh.len());
+        for (c, roh) in self.ein_roh.iter_mut().enumerate().take(k_aktiv) {
+            let q = eingang[c];
+            let kopie = hinzu.min(q.len());
+            roh[start..start + kopie].copy_from_slice(&q[..kopie]);
+            if kopie < hinzu {
+                roh[start + kopie..start + hinzu].fill(0.0);
+            }
+        }
+        self.ein_gefuellt += hinzu;
+        let schritt = 1.0 / self.faktor;
+        let max_pos = self.ein_gefuellt.saturating_sub(1) as f64;
+        for c in 0..k_aktiv {
+            let roh = &self.ein_roh[c];
+            let ziel = &mut self.ein[c];
+            let m_c = m.min(ziel.len());
+            for (i, z) in ziel[..m_c].iter_mut().enumerate() {
+                let x = (self.ein_pos + i as f64 * schritt).min(max_pos);
                 let j = x as usize;
                 let f = (x - j as f64) as f32;
-                let a = q.get(j).copied().unwrap_or(0.0);
-                let b = q.get(j + 1).copied().unwrap_or(a);
+                let a = roh[j];
+                let b = roh.get(j + 1).copied().unwrap_or(a);
                 *z = a + (b - a) * f;
             }
         }
+        self.ein_pos = (self.ein_pos + m as f64 * schritt).min(max_pos);
+        let weg = (self.ein_pos.floor().max(0.0) as usize).min(self.ein_gefuellt.saturating_sub(1));
+        if weg > 0 {
+            for roh in self.ein_roh.iter_mut().take(k_aktiv) {
+                roh.copy_within(weg..self.ein_gefuellt, 0);
+            }
+            self.ein_gefuellt -= weg;
+            self.ein_pos -= weg as f64;
+        }
         self.midi.clear();
-        for e in midi {
-            if self.midi.len() < self.midi.capacity() {
-                let o = ((e.offset as f64 / schritt) as usize).min(m.saturating_sub(1)) as u32;
-                self.midi.push(MidiEin { offset: o, ..*e });
+        if m > 0 {
+            for e in midi {
+                if self.midi.len() < self.midi.capacity() {
+                    let o = ((e.offset as f64 * self.faktor).round() as usize).min(m - 1) as u32;
+                    self.midi.push(MidiEin { offset: o, ..*e });
+                }
             }
         }
     }
@@ -254,5 +307,30 @@ mod tests {
         let spitze = aus.iter().skip(500).fold(0f32, |m, x| m.max(x.abs()));
         // (16 kHz bei 48 kHz: drei Samples je Schwingung, die größten liegen bei 0,5 · sin 60°)
         assert!(spitze > 0.42, "Spitze {spitze}");
+    }
+
+    /// W3d: `eingang_umrechnen` ist über Blockgrenzen hinweg phasenstetig (keine Sprünge).
+    #[test]
+    fn eingang_phasenstetig_ueber_bloecke() {
+        let sr = 48000.0;
+        let mut b = Bandlauf::neu();
+        b.faktor_setzen(1.25);
+        let mut gesamt = Vec::new();
+        let mut t = 0usize;
+        for _ in 0..40 {
+            let n = 128;
+            let ein: Vec<f32> = (0..n).map(|i| (std::f64::consts::TAU * 440.0 * (t + i) as f64 / sr).sin() as f32 * 0.5).collect();
+            t += n;
+            let m = b.bedarf(n);
+            b.eingang_umrechnen(n, m, &[&ein], &[]);
+            let (_, _, ein_aus, _) = b.teile(m);
+            gesamt.extend_from_slice(&ein_aus[0][..m]);
+            b.angehaengt(m);
+            let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+            b.ausgeben(&mut l, &mut r);
+        }
+        // Nach dem Vorlauf darf es keinen Blockgrenzen-Sprung geben (440 Hz / 1,25 = 352 Hz → max Schritt ≈ 0,023)
+        let max_sprung = gesamt[200..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0f32, f32::max);
+        assert!(max_sprung < 0.04, "Sprung im umgerechneten Eingang: {max_sprung}");
     }
 }

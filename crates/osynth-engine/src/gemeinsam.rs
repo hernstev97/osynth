@@ -22,8 +22,22 @@ pub(crate) const MIDI_QUELLEN: usize = 8;
 /// Höchstens so viele MIDI-Ereignisse vom Eingang pro Block
 pub(crate) const MAX_MIDI_EIN: usize = 512;
 
-/// Ausgangsschutz: alles über +6 dBFS am Master schaltet stumm.
-pub(crate) const SCHUTZ_GRENZE: f32 = 1.995_262_3; // 10^(6/20)
+/// Standardgrenze des Ausgangsschutzes am Master in dBFS (Entscheidung 1.12.2026: +18 dBFS,
+/// einstellbar in den Einstellungen). NaN/Inf-Schutz, Einblendung und Kopfhörer-Deckel bleiben.
+pub const SCHUTZ_GRENZE_STANDARD_DB: f64 = 18.0;
+/// Untere Grenze der einstellbaren Schutzschwelle in dBFS.
+pub const SCHUTZ_GRENZE_MIN_DB: f64 = 0.0;
+/// Obere Grenze der einstellbaren Schutzschwelle in dBFS.
+pub const SCHUTZ_GRENZE_MAX_DB: f64 = 36.0;
+
+pub(crate) fn schutz_grenze_klemmen(db: f64) -> f64 {
+    if db.is_finite() { db.clamp(SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_MAX_DB) } else { SCHUTZ_GRENZE_STANDARD_DB }
+}
+
+pub(crate) fn schutz_grenze_faktor(db: f64) -> f32 {
+    osynth_modell::db_zu_faktor(schutz_grenze_klemmen(db)) as f32
+}
+
 /// Ein Gerät, das mehr als +60 dBFS liefert, ist kaputt; sein Kanal wird stumm geschaltet.
 pub(crate) const KANAL_GRENZE: f32 = 1000.0;
 /// Einblendung beim Start und nach dem Zurücksetzen des Schutzes
@@ -259,8 +273,10 @@ pub(crate) enum ZuKern {
     Befehl(KernBefehl),
     Parameter { generation: u64, kanal: usize, geraet: usize, param_id: u32, wert: f64 },
     Note { generation: u64, kanal: usize, status: u8, d1: u8, d2: u8 },
-    /// Kopfhörer-Modus: Schutzgrenze 0 dBFS und Deckel (linear)
+    /// Kopfhörer-Modus: Lautstärkedeckel am Ausgang (linear); Schutzgrenze bleibt separat
     Kopfhoerer { an: bool, deckel: f32 },
+    /// Grenze des Ausgangsschutzes am Master (linear, aus dBFS)
+    SchutzGrenze(f32),
     /// Aufnahme-Latenzausgleich (ohne Plugin-Latenz), Samples: Audio = Eingang + Ausgang
     /// des Audio-Geräts + Korrektur, MIDI = MIDI-Eingang + Ausgang
     AufnahmeLatenz { audio: i64, midi: i64 },
@@ -311,7 +327,7 @@ pub(crate) enum VonKern {
     Muell(Muell),
     Schutz(SchutzMeldung),
     /// Aufnahme beginnt (nach dem Einzähler) bei Schlag `schlag`; `frame` = Zähler der Eingangs-Frames
-    AufnahmeStart { schlag: f64, frame: u64 },
+    AufnahmeStart { schlag: f64, midi_schlag: f64, frame: u64 },
     /// `ende` = Aufnahme vorbei (sonst nur Ende eines Durchgangs, z. B. Loop-Sprung)
     AufnahmeStop { schlag: f64, frame: u64, ende: bool },
     /// live gespielt während der Aufnahme

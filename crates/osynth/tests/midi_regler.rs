@@ -443,7 +443,7 @@ fn regler_von(p: &Projekt, clip: &str, art: ReglerArt) -> Vec<(f64, u16)> {
 fn teilen_kleben_und_aufnahme_behalten_die_regler() {
     let mut p = Projekt::neu("T", 120.0);
     let regler = vec![bahn(ReglerArt::Pitchbend, &[(0.0, 8192), (4.0, 12192)]), bahn(ReglerArt::SUSTAIN, &[(1.0, 127), (3.0, 0)])];
-    let id = p.spur_hinzufuegen("M", SpurArt::Midi).clip_hinzufuegen("C", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(60, 0.5, 1.0), note(62, 2.5, 1.0)], regler })).id.clone();
+    let id = p.spur_hinzufuegen("M", SpurArt::Midi).clip_hinzufuegen("C", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(60, 0.5, 1.0), note(62, 2.5, 1.0)], regler, ..Default::default() })).id.clone();
     let original = p.clone();
     // teilen bei Schlag 6 (Mitte): beide Teile tragen ihre Regler
     let rechts = b::clip_teilen(&mut p, &id, 6.0).expect("geteilt");
@@ -506,7 +506,7 @@ fn speichern_neu_oeffnen_und_export_klingen_gleich() {
         bahn(ReglerArt::SUSTAIN, &[(0.25, 127), (1.75, 0), (2.5, 127)]),
         bahn(ReglerArt::EXPRESSION, &[(0.0, 127), (2.0, 60), (3.5, 110)]),
     ];
-    spur.clip_hinzufuegen("Clip", 0.5, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(57, 0.0, 1.0), note(64, 0.5, 0.75), note(69, 2.0, 1.5)], regler }));
+    spur.clip_hinzufuegen("Clip", 0.5, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(57, 0.0, 1.0), note(64, 0.5, 0.75), note(69, 2.0, 1.5)], regler, ..Default::default() }));
     let export = |s: &Sitzung, name: &str| -> Vec<f32> {
         let ziel = tmp.path().join(name);
         let e = Export { ziel: ziel.clone(), bereich: Some((0.0, 6.0)), abtastrate: 48000, bits: 32, ausklang_s: 0.0 };

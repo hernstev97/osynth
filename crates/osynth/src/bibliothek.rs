@@ -271,7 +271,24 @@ impl Bibliothek {
         let name = datei.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         match freier_name(&ziel_ordner, &name, datei)? {
             Platz::Gleich(p) => {
-                // Inhalt liegt schon im Ziel: die Quelle wäre eine zweite Kopie
+                // Symlink-Schutz (K7): Zeigt ein Symlink im Zielordner auf die echte Quelldatei,
+                // würde `remove_file(datei)` das einzige Original löschen und einen toten Symlink
+                // hinterlassen. Stattdessen ersetzt `rename(datei, &p)` den Symlink atomar durch
+                // die echte Datei.
+                let ziel_ist_link = fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink());
+                let quelle_ist_link = fs::symlink_metadata(datei).is_ok_and(|m| m.file_type().is_symlink());
+                if ziel_ist_link && !quelle_ist_link {
+                    fs::rename(datei, &p).map_err(|e| format!("Verschieben nach ‚{}‘: {e}", p.display()))?;
+                    return Ok(Abgelegt { pfad: p, neu: true });
+                }
+                // Zwei echte inhaltsgleiche Dateien (unterschiedliche Inodes): Quelle ist Duplikat
+                if fs::canonicalize(&p).ok() == fs::canonicalize(datei).ok() && !quelle_ist_link {
+                    // Selbe zugrundeliegende Datei ohne Symlink (z. B. Hardlink) → Quelle entfernen
+                    // lässt den anderen Hardlink intakt; nur wenn es derselbe Pfad ist, nichts tun.
+                    if p == datei {
+                        return Ok(Abgelegt { pfad: p, neu: false });
+                    }
+                }
                 fs::remove_file(datei).map_err(|e| format!("‚{}‘: {e}", datei.display()))?;
                 Ok(Abgelegt { pfad: p, neu: false })
             }
@@ -325,8 +342,9 @@ impl Bibliothek {
             return Ok(neu_rel);
         }
         let neu = self.ordner_pfad(&neu_rel)?;
-        // Nur Groß-/Kleinschreibung geändert ist auf manchen Dateisystemen derselbe Ordner
-        if neu.exists() && !name.eq_ignore_ascii_case(&rel.file_name().unwrap_or_default().to_string_lossy()) {
+        // Nur Groß-/Kleinschreibung geändert ist auf manchen (case-insensitiven) Dateisystemen
+        // derselbe Ordner; auf Linux (ext4/btrfs) sind zwei getrennte Ordner per Inode unterscheidbar.
+        if neu.exists() && !selbe_datei(&alt, &neu) {
             return Err(format!("Einen Ordner ‚{name}‘ gibt es schon"));
         }
         fs::rename(&alt, &neu).map_err(|e| format!("Umbenennen: {e}"))?;
@@ -340,20 +358,56 @@ impl Bibliothek {
     }
 
     fn plugins_lesen(&self) -> PluginDatei {
-        fs::read_to_string(self.plugin_datei()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(PluginDatei { version: 1, ordner: Vec::new() })
+        fs::read_to_string(self.plugin_datei())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(PluginDatei { version: 1, ordner: Vec::new() })
+    }
+
+    /// Liest `Plugins.json` streng vor dem Schreiben. Existiert die Datei, ist aber defekt,
+    /// wird sie als `Plugins.json.kaputt` gesichert statt beim Schreiben still überschrieben (K7).
+    fn plugins_lesen_streng(&self) -> Result<PluginDatei, String> {
+        let pfad = self.plugin_datei();
+        let text = match fs::read_to_string(&pfad) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(PluginDatei { version: 1, ordner: Vec::new() });
+            }
+            Err(e) => return Err(format!("Plugin-Ordner lesen: {e}")),
+        };
+        match serde_json::from_str(&text) {
+            Ok(d) => Ok(d),
+            Err(e) => {
+                let sicherung = kaputt_sichern(&pfad);
+                let hinweis = match sicherung {
+                    Some(p) => format!(" (Sicherung unter ‚{}‘ abgelegt)", p.file_name().unwrap_or_default().to_string_lossy()),
+                    None => String::new(),
+                };
+                Err(format!("Plugins.json ist beschädigt: {e}{hinweis}"))
+            }
+        }
     }
 
     fn plugins_schreiben(&self, d: &PluginDatei) -> Result<(), String> {
+        static ZAEHLER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let text = serde_json::to_string_pretty(d).map_err(|e| e.to_string())?;
         let ziel = self.plugin_datei();
-        let tmp = self.wurzel.join(".Plugins.json.tmp");
+        let nr = ZAEHLER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self.wurzel.join(format!(".Plugins.json.{}.{nr}.tmp", std::process::id()));
         (|| -> std::io::Result<()> {
             let mut f = File::create(&tmp)?;
             f.write_all(text.as_bytes())?;
             f.sync_all()?;
-            fs::rename(&tmp, &ziel)
+            fs::rename(&tmp, &ziel)?;
+            if let Ok(dir) = File::open(&self.wurzel) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
         })()
-        .map_err(|e| format!("Plugin-Ordner sichern: {e}"))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("Plugin-Ordner sichern: {e}")
+        })
     }
 
     /// Plugin-Ordner in der Reihenfolge des Anlegens.
@@ -363,7 +417,7 @@ impl Bibliothek {
 
     /// Neuer Plugin-Ordner; ohne Namen „Neuer Ordner“, „Neuer Ordner (01)“ … Gibt den Namen zurück.
     pub fn plugin_ordner_anlegen(&self, name: Option<&str>) -> Result<String, String> {
-        let mut d = self.plugins_lesen();
+        let mut d = self.plugins_lesen_streng()?;
         let gibt = |n: &str, d: &PluginDatei| d.ordner.iter().any(|o| o.name.eq_ignore_ascii_case(n));
         let name = match name {
             Some(n) => {
@@ -387,7 +441,7 @@ impl Bibliothek {
     }
 
     pub fn plugin_ordner_umbenennen(&self, alt: &str, neu: &str) -> Result<(), String> {
-        let mut d = self.plugins_lesen();
+        let mut d = self.plugins_lesen_streng()?;
         let neu = neu.trim();
         if neu.is_empty() {
             return Err("Der Ordner braucht einen Namen".into());
@@ -403,7 +457,7 @@ impl Bibliothek {
     /// Plugin (ID) in einen Ordner einsortieren. Schon drin: nichts passiert. Ein Plugin darf
     /// in mehreren Ordnern stehen (es sind nur Einträge).
     pub fn plugin_einsortieren(&self, ordner: &str, plugin_id: &str) -> Result<(), String> {
-        let mut d = self.plugins_lesen();
+        let mut d = self.plugins_lesen_streng()?;
         let o = d.ordner.iter_mut().find(|o| o.name == ordner).ok_or_else(|| format!("Den Ordner ‚{ordner}‘ gibt es nicht"))?;
         if !o.plugins.iter().any(|p| p == plugin_id) {
             o.plugins.push(plugin_id.to_string());
@@ -414,7 +468,7 @@ impl Bibliothek {
 
     /// Eintrag von einem Plugin-Ordner in einen anderen verschieben.
     pub fn plugin_verschieben(&self, von: &str, nach: &str, plugin_id: &str) -> Result<(), String> {
-        let mut d = self.plugins_lesen();
+        let mut d = self.plugins_lesen_streng()?;
         if !d.ordner.iter().any(|o| o.name == nach) {
             return Err(format!("Den Ordner ‚{nach}‘ gibt es nicht"));
         }
@@ -430,12 +484,41 @@ impl Bibliothek {
 
     /// Eintrag aus einem Plugin-Ordner nehmen (das Plugin selbst bleibt unberührt).
     pub fn plugin_herausnehmen(&self, ordner: &str, plugin_id: &str) -> Result<(), String> {
-        let mut d = self.plugins_lesen();
+        let mut d = self.plugins_lesen_streng()?;
         if let Some(o) = d.ordner.iter_mut().find(|o| o.name == ordner) {
             o.plugins.retain(|p| p != plugin_id);
         }
         self.plugins_schreiben(&d)
     }
+}
+
+/// Zeigen zwei Pfade auf denselben Inode (ohne Symlinks blind zu folgen)?
+fn selbe_datei(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+            return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+        }
+    }
+    false
+}
+
+/// Legt eine beschädigte `Plugins.json` als `Plugins.json.kaputt` (bzw. `.kaputt.1` …) beiseite.
+fn kaputt_sichern(pfad: &Path) -> Option<PathBuf> {
+    let basis = format!("{}.kaputt", pfad.file_name()?.to_string_lossy());
+    let eltern = pfad.parent()?;
+    for i in 0..1000 {
+        let name = if i == 0 { basis.clone() } else { format!("{basis}.{i}") };
+        let ziel = eltern.join(name);
+        if !ziel.exists() {
+            if fs::rename(pfad, &ziel).is_ok() {
+                return Some(ziel);
+            }
+            return None;
+        }
+    }
+    None
 }
 
 fn versteckt(p: &Path) -> bool {

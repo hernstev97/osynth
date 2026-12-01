@@ -254,7 +254,7 @@ mod tests {
         use crate::kern::{Frist, KernOptionen};
         use crate::steuerung::{SteuerOptionen, paar};
         let opt = SteuerOptionen {
-            kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden: false, klick: false, kopfhoerer: true, deckel_db: -12.0, auto_mithoeren: true },
+            kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 0, ausgang_db: 0.0, einblenden: false, klick: false, kopfhoerer: true, deckel_db: -12.0, schutz_grenze_db: crate::SCHUTZ_GRENZE_STANDARD_DB, auto_mithoeren: true },
             aufnahme_ordner: None,
             lautheit: false,
             aufnahme_korrektur: 0,

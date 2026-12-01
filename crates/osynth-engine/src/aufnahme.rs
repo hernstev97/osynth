@@ -131,15 +131,33 @@ impl Schreiber {
                                     .map(|d| d.as_secs())
                                     .unwrap_or(0);
                                 let mut dateien = Vec::new();
-                                for s in &spuren {
-                                    let pfad = ordner.join(format!("{}-{zeit}-{nummer}.wav", dateiname(&s.name)));
+                                for (idx, s) in spuren.iter().enumerate() {
+                                    // K4: Spur-Index im Namen + exklusives Anlegen (`create_new`),
+                                    // damit gleichnamige Spuren oder zwei Takes in derselben
+                                    // Sekunde niemals dieselbe Datei überschreiben.
+                                    let basis = format!("{}-{}-{zeit}-{nummer}", dateiname(&s.name), idx + 1);
+                                    let mut pfad = ordner.join(format!("{basis}.wav"));
+                                    let mut zusatz = 1u32;
+                                    let datei = loop {
+                                        match std::fs::OpenOptions::new().write(true).create_new(true).open(&pfad) {
+                                            Ok(f) => break Ok(f),
+                                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && zusatz < 10_000 => {
+                                                zusatz += 1;
+                                                pfad = ordner.join(format!("{basis}-{zusatz}.wav"));
+                                            }
+                                            Err(e) => break Err(e),
+                                        }
+                                    };
                                     let spec = hound::WavSpec {
                                         channels: s.kanaele.len().max(1) as u16,
                                         sample_rate: rate,
                                         bits_per_sample: 32,
                                         sample_format: hound::SampleFormat::Float,
                                     };
-                                    match hound::WavWriter::create(&pfad, spec) {
+                                    match datei
+                                        .map_err(hound::Error::from)
+                                        .and_then(|f| hound::WavWriter::new(BufWriter::new(f), spec))
+                                    {
                                         Ok(w) => dateien.push((s.id.clone(), pfad, w, s.kanaele.clone())),
                                         Err(e) => {
                                             let _ = ftx.send(Err(format!("Aufnahme {}: {e}", pfad.display())));
@@ -157,14 +175,18 @@ impl Schreiber {
                     }
                     if !offen && befehle.is_empty() {
                         if let Some(mut t) = take.take() {
-                            // restliche Daten noch schreiben
+                            // restliche Daten noch schreiben (wie im Hauptloop: `ueberspringen` beachten)
                             while n_ein > 0 && daten.slots() >= n_ein && t.stop.is_none_or(|s| verbraucht < s) {
                                 for x in frame.iter_mut() {
                                     *x = daten.pop().unwrap_or(0.0);
                                 }
-                                for (_, _, w, k) in t.dateien.iter_mut() {
-                                    for &c in k.iter() {
-                                        let _ = w.write_sample(frame.get(c).copied().unwrap_or(0.0));
+                                if t.ueberspringen > 0 {
+                                    t.ueberspringen -= 1;
+                                } else {
+                                    for (_, _, w, k) in t.dateien.iter_mut() {
+                                        for &c in k.iter() {
+                                            let _ = w.write_sample(frame.get(c).copied().unwrap_or(0.0));
+                                        }
                                     }
                                 }
                                 verbraucht += 1;

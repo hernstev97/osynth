@@ -86,19 +86,19 @@ pub(crate) struct Variantenliste {
 }
 
 impl Variantenliste {
-    fn aktive(&self) -> &Variante {
+    fn aktive(&self) -> Ergebnis<&Variante> {
         self.varianten
             .iter()
             .find(|v| v.name == self.aktiv)
-            .expect("aktive Variante existiert")
+            .ok_or_else(|| Fehler::Beschaedigt(format!("aktive Variante „{}“ fehlt in varianten.json", self.aktiv)))
     }
 
-    fn aktive_mut(&mut self) -> &mut Variante {
+    fn aktive_mut(&mut self) -> Ergebnis<&mut Variante> {
         let aktiv = self.aktiv.clone();
         self.varianten
             .iter_mut()
             .find(|v| v.name == aktiv)
-            .expect("aktive Variante existiert")
+            .ok_or_else(|| Fehler::Beschaedigt(format!("aktive Variante „{aktiv}“ fehlt in varianten.json")))
     }
 }
 
@@ -295,7 +295,7 @@ impl Projektspeicher {
     }
 
     pub fn aktive_variante(&self) -> Ergebnis<Variante> {
-        Ok(self.varianten_laden()?.aktive().clone())
+        Ok(self.varianten_laden()?.aktive()?.clone())
     }
 
     pub fn version(&self, nummer: u32) -> Ergebnis<Version> {
@@ -351,8 +351,12 @@ impl Projektspeicher {
             .find(|v| v.name == variante)
             .ok_or_else(|| Fehler::VarianteFehlt(variante.into()))?;
         let mut ergebnis = Vec::new();
+        let mut gesehen = std::collections::HashSet::new();
         let mut naechste = v.spitze;
         while let Some(n) = naechste {
+            if !gesehen.insert(n) {
+                return Err(Fehler::Beschaedigt(format!("Zyklus in Versionskette ab Version {n}")));
+            }
             let version = self.version(n)?;
             naechste = version.vorgaenger;
             ergebnis.push(version);
@@ -370,10 +374,11 @@ impl Projektspeicher {
     /// z. B. für ein automatisches Zwischenspeichern der DAW.
     pub fn arbeitsstand_schreiben(&self, projekt: &Projekt) -> Ergebnis<()> {
         let _recht = self.schreibrecht()?;
+        let json = projekt.als_json_geprueft().map_err(Fehler::Beschaedigt)?;
         datei::schreiben_falls_anders(
             &self.tmp(),
             &self.projektdatei(),
-            projekt.als_json().as_bytes(),
+            json.as_bytes(),
         )
         .mit_pfad(self.projektdatei())?;
         Ok(())
@@ -381,7 +386,7 @@ impl Projektspeicher {
 
     /// Neueste Version der aktiven Variante.
     pub fn letzte_version(&self) -> Ergebnis<Option<Version>> {
-        match self.varianten_laden()?.aktive().spitze {
+        match self.varianten_laden()?.aktive()?.spitze {
             Some(n) => Ok(Some(self.version(n)?)),
             None => Ok(None),
         }
@@ -454,12 +459,12 @@ impl Projektspeicher {
     ) -> Ergebnis<Speicherergebnis> {
         let _recht = self.schreibrecht()?;
         self.verweise_pruefen(projekt)?;
-        let json = projekt.als_json();
+        let json = projekt.als_json_geprueft().map_err(Fehler::Beschaedigt)?;
         let inhalt = Inhalt::von_bytes(json.as_bytes());
         let mut liste = self.varianten_laden()?;
         let name = name.map(str::trim).filter(|n| !n.is_empty());
 
-        if let Some(spitze) = liste.aktive().spitze {
+        if let Some(spitze) = liste.aktive()?.spitze {
             let mut letzte = self.version(spitze)?;
             // Gleich ist auch ein älteres Format mit demselben Inhalt (nach dem Anheben).
             let gleich = letzte.projekt == inhalt
@@ -488,7 +493,7 @@ impl Projektspeicher {
             nummer,
             zeit: jetzt(),
             variante: liste.aktiv.clone(),
-            vorgaenger: liste.aktive().spitze,
+            vorgaenger: liste.aktive()?.spitze,
             name: name.map(String::from),
             notiz,
             projekt: inhalt,
@@ -502,7 +507,7 @@ impl Projektspeicher {
         // 4. aktueller Stand
         self.arbeitsstand_schreiben(projekt)?;
         // 5. ab jetzt gilt die Version
-        liste.aktive_mut().spitze = Some(nummer);
+        liste.aktive_mut()?.spitze = Some(nummer);
         self.varianten_schreiben(&liste)?;
         Ok(Speicherergebnis::NeueVersion(nummer))
     }
@@ -514,7 +519,7 @@ impl Projektspeicher {
             return Ok(None);
         };
         let liste = self.varianten_laden()?;
-        let offen = match liste.aktive().spitze {
+        let offen = match liste.aktive()?.spitze {
             Some(n) => self.version(n)?.projekt != Inhalt::von_bytes(stand.als_json().as_bytes()),
             None => stand != Projekt::neu(&stand.titel, stand.tempo),
         };
@@ -534,6 +539,7 @@ impl Projektspeicher {
     /// **Wiederherstellen.** Der Stand von Version `nummer` wird zur neuesten Version der
     /// aktiven Variante. Alles dazwischen bleibt erhalten.
     pub fn wiederherstellen(&self, nummer: u32) -> Ergebnis<Speicherergebnis> {
+        let _recht = self.schreibrecht()?;
         let alt = self.version_laden(nummer)?;
         self.offenes_sichern(&format!("Wiederherstellen von Version {nummer}"))?;
         self.speichern_mit_notiz(
@@ -547,6 +553,7 @@ impl Projektspeicher {
     /// aus einer alten Version in den aktuellen Stand und speichert das als neue Version.
     /// Gibt es die Spur noch, wird sie durch den alten Stand ersetzt.
     pub fn spur_zurueckholen(&self, nummer: u32, spurname: &str) -> Ergebnis<Speicherergebnis> {
+        let _recht = self.schreibrecht()?;
         let alt = self.version_laden(nummer)?;
         let (index, spur) = alt
             .spuren
@@ -593,7 +600,7 @@ impl Projektspeicher {
         let mut liste = self.varianten_laden()?;
         let von = match von {
             Some(n) => n,
-            None => liste.aktive().spitze.ok_or(Fehler::NochKeineVersion)?,
+            None => liste.aktive()?.spitze.ok_or(Fehler::NochKeineVersion)?,
         };
         let projekt = self.version_laden(von)?;
         liste.varianten.push(Variante {

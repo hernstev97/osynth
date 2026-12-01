@@ -436,7 +436,7 @@ mod tests {
         let mut p = Projekt::neu("R", 120.0);
         let s = p.spur_hinzufuegen("M", SpurArt::Midi);
         for (position, laenge, schleife, regler) in clips {
-            let c = s.clip_hinzufuegen("C", *position, *laenge, ClipInhalt::Midi(MidiClip { noten: Vec::new(), regler: regler.clone() }));
+            let c = s.clip_hinzufuegen("C", *position, *laenge, ClipInhalt::Midi(MidiClip { noten: Vec::new(), regler: regler.clone(), ..Default::default() }));
             c.schleife = schleife.map(|(laenge, versatz)| Schleife { laenge, versatz });
         }
         p.spuren.remove(0)

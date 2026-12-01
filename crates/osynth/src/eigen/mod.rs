@@ -19,7 +19,7 @@
 //!
 //! **Tastatur:** Im Geräte-Fenster gehören Entf, Rücktaste und Esc dem Gerät (Band löschen,
 //! Fenster schließen). Leertaste, Strg+Z, Strg+Umschalt+Z und Strg+S reicht ein echtes Fenster
-//! an das Hauptfenster weiter ([`WEITERGEREICHT`]), damit Abspielen, Rückgängig und Sichern
+//! an das Hauptfenster weiter ([`WEITERGEREICHT_AKTIONEN`]), damit Abspielen, Rückgängig und Sichern
 //! auch dort gehen.
 //!
 //! **Automation:** Jeder Regler eines eigenen Geräts zeigt seinen Wert über [`zeigen`] und
@@ -87,8 +87,14 @@ pub const INSERT_EINFACHKLICK_OEFFNET: bool = true;
 /// Das EQ-Feld im Kanalzug des Mixers steht immer da (leer: „EQ“, Klick fügt ein), wie in
 /// Logic. Mit `false` erscheint es nur auf Kanälen mit Kanal-EQ.
 pub const EQ_FELD_IMMER: bool = true;
-/// Tasten, die ein echtes Geräte-Fenster an das Hauptfenster weiterreicht: (Taste, Strg).
-pub const WEITERGEREICHT: [(egui::Key, bool); 3] = [(egui::Key::Space, false), (egui::Key::Z, true), (egui::Key::S, true)];
+/// Aktionen, deren Tastenkürzel (inkl. eigener Belegung aus den Einstellungen, L4) ein
+/// echtes Geräte-Fenster an das Hauptfenster weiterreicht.
+pub const WEITERGEREICHT_AKTIONEN: [crate::tasten::Taste; 4] = [
+    crate::tasten::Taste::PlayStop,
+    crate::tasten::Taste::Rueckgaengig,
+    crate::tasten::Taste::Wiederholen,
+    crate::tasten::Taste::Sichern,
+];
 
 /// Höhe des Fensterkopfs
 pub const KOPF_H: f32 = 44.0;
@@ -423,11 +429,20 @@ fn fenster_viewport(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: 
             (i.viewport().close_requested(), esc, i.pointer.any_down(), i.viewport().inner_rect.map(|r| r.size()))
         });
         zu |= schliessen || (esc && !egui::Popup::is_any_open(&c));
-        // Kürzel des Hauptfensters weiterreichen (nicht beim Tippen)
+        // Kürzel des Hauptfensters weiterreichen (nicht beim Tippen), nach der aktiven Belegung (L4)
         if !tippt {
+            let belegung = crate::kuerzel::belegung();
             c.input_mut(|i| {
                 i.events.retain(|e| match e {
-                    egui::Event::Key { key, modifiers, .. } if WEITERGEREICHT.iter().any(|(k, strg)| k == key && *strg == modifiers.command) => {
+                    egui::Event::Key { key, modifiers, .. }
+                        if belegung.iter().any(|k| {
+                            WEITERGEREICHT_AKTIONEN.contains(&k.aktion)
+                                && k.taste == *key
+                                && k.strg == (modifiers.ctrl || modifiers.command)
+                                && k.umschalt == modifiers.shift
+                                && !modifiers.alt
+                        }) =>
+                    {
                         weiter.push(e.clone());
                         false
                     }

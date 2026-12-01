@@ -8,7 +8,7 @@
 //!   Puffer 256“ in der Kopfzeile (dann Reiter Audio).
 //! * Schließen mit ✕ oder Esc. Änderungen wirken sofort und landen in der Einstellungsdatei.
 use crate::aktion::Aktion;
-use crate::einstellungen::{Einstellungen, PUFFER};
+use crate::einstellungen::{Einstellungen, PUFFER, schutz_grenze_begrenzen};
 use crate::kuerzel::{self, Kombination};
 use crate::lautheit::{self, KOPFHOERER_DECKEL_MAX_DB, KOPFHOERER_DECKEL_MIN_DB, KOPFHOERER_DECKEL_STANDARD_DB};
 use crate::malen;
@@ -16,7 +16,7 @@ use crate::tasten::Taste;
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use osynth_engine::{Engine, Geraete, Status};
+use osynth_engine::{Befehl, Engine, Geraete, SCHUTZ_GRENZE_MAX_DB, SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_STANDARD_DB, Status};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reiter {
@@ -461,7 +461,14 @@ fn audio(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, status
         }
         geaendert = true;
     }
-    zeile_text(ui, "Ausgangsschutz", &format!("{} dBFS", widgets::db_zahl(if status.schutz_grenze_db != 0.0 { status.schutz_grenze_db } else { 6.0 })), "fest");
+    let _ = status;
+    if let Some(neu_db) = zeile_schutzgrenze(ui, einst.schutz_grenze_db()) {
+        einst.schutz_grenze_setzen(neu_db);
+        if let Some(e) = engine {
+            e.befehl(Befehl::SchutzGrenze(neu_db));
+        }
+        geaendert = true;
+    }
     geaendert
 }
 
@@ -629,7 +636,7 @@ fn zeile_kopfhoerer(ui: &mut Ui, k: lautheit::Kopfhoerer) -> Option<lautheit::Ko
     label(ui, z, "Kopfhörer");
     let mut neu = k;
     let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.5), vec2(30.0, 17.0));
-    let r = ui.interact(sw.expand(4.0), Id::unique("osynth-e-kopfhoerer"), Sense::click()).on_hover_text("Fester Lautstärkedeckel am Ausgang; der Schutz bleibt bei +6 dBFS");
+    let r = ui.interact(sw.expand(4.0), Id::unique("osynth-e-kopfhoerer"), Sense::click()).on_hover_text("Fester Lautstärkedeckel am Ausgang; unabhängig von der Schutzgrenze darunter");
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, k.an, "Kopfhörer-Modus"));
     schalter(ui.painter(), sw, k.an, r.hovered());
     if r.clicked() {
@@ -666,6 +673,49 @@ fn zeile_kopfhoerer(ui: &mut Ui, k: lautheit::Kopfhoerer) -> Option<lautheit::Ko
         neu.deckel_db = KOPFHOERER_DECKEL_STANDARD_DB;
     }
     (neu != k).then_some(neu)
+}
+
+/// Ausgangsschutz-Grenze im Mix (Entscheidung 1.12.2026: Standard +18 dBFS, einstellbar 0…+36 dBFS).
+/// Ziehen, Mausrad oder Doppelklick (+18 dBFS); NaN/Inf-Schutz und Einblendung bleiben fest.
+fn zeile_schutzgrenze(ui: &mut Ui, grenze_db: f64) -> Option<f64> {
+    let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
+    label(ui, z, "Ausgangsschutz");
+    let mut neu = grenze_db;
+    let text = format!("{} dBFS", widgets::db_zahl(grenze_db));
+    let b = widgets::textbreite(ui, &text, theme::schrift_medium(12.0)) + 24.0;
+    let feld = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 13.0), vec2(b.max(92.0), 26.0));
+    let r = ui
+        .interact(feld, Id::unique("osynth-e-schutzgrenze"), Sense::click_and_drag())
+        .on_hover_text("Grenze des Ausgangsschutzes im Mix (0…+36 dBFS): ziehen oder Mausrad, Doppelklick: +18 dBFS.\nNaN/Inf-Schutz, Einblendung und Kopfhörer-Deckel bleiben immer aktiv.");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, format!("Ausgangsschutz {text}")));
+    if r.hovered() || r.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+    }
+    let p = ui.painter();
+    p.rect_filled(feld, CornerRadius::same(5), if r.hovered() || r.dragged() { theme::CTL_HI } else { theme::CTL });
+    p.text(feld.center(), Align2::CENTER_CENTER, &text, theme::schrift_medium(12.0), theme::T);
+    hinweis(ui, feld.max.x + 10.0, z.center().y, "Standard +18 dBFS · NaN/Inf immer geschützt");
+    if r.dragged() {
+        let rid = Id::unique("osynth-e-schutzgrenze-roh");
+        let mut roh: f64 = ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(grenze_db);
+        if r.drag_started() {
+            roh = grenze_db;
+        }
+        let d = r.drag_delta();
+        let fein = ui.input(|i| i.modifiers.shift);
+        roh = (roh + ((d.x - d.y) as f64) * if fein { 0.05 } else { 0.2 }).clamp(SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_MAX_DB);
+        ui.ctx().data_mut(|dd| dd.insert_temp(rid, roh));
+        neu = schutz_grenze_begrenzen(roh);
+    }
+    let rad = widgets::mausrad(ui, &r);
+    if rad != 0.0 {
+        let schritt = if ui.input(|i| i.modifiers.shift) { 0.5 } else { 1.0 };
+        neu = schutz_grenze_begrenzen(grenze_db + rad.signum() as f64 * schritt);
+    }
+    if r.double_clicked() {
+        neu = SCHUTZ_GRENZE_STANDARD_DB;
+    }
+    ((neu - grenze_db).abs() > 1e-9).then_some(neu)
 }
 
 #[cfg(test)]

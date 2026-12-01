@@ -297,12 +297,15 @@ pub(crate) struct Steuerung {
     verloren_gemeldet: u64,
     /// Audiospuren der Aufnahme-Sitzung beim Schreiber: so viele Dateien entstehen je Take (OSY-77)
     aufnahme_spuren: usize,
+    /// Aufnahme wurde beauftragt und noch nicht gestoppt (K4: zweiter Aufnahmebefehl ignoriert)
+    aufnahme_beauftragt: bool,
     /// Dateien gestarteter Takes, die der Schreiber noch nicht als fertig gemeldet hat (OSY-77)
     takes_offen: usize,
     asynchron: (mpsc::Sender<Ereignis>, mpsc::Receiver<Ereignis>),
     render_fehler_gemeldet: HashSet<RenderSchluessel>,
     plugin_cpu: HashMap<String, f32>,
     kopfhoerer: (bool, f64),
+    schutz_grenze_db: f64,
     ausgewaehlt: Option<String>,
     /// Latenz je Plugin, mit der der aktuelle Graph gebaut ist
     latenz_gebaut: HashMap<String, usize>,
@@ -413,11 +416,13 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         lufs: (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY, 0.0),
         verloren_gemeldet: 0,
         aufnahme_spuren: 0,
+        aufnahme_beauftragt: false,
         takes_offen: 0,
         asynchron: mpsc::channel(),
         render_fehler_gemeldet: HashSet::new(),
         plugin_cpu: HashMap::new(),
         kopfhoerer: (opt.kern.kopfhoerer, opt.kern.deckel_db.min(0.0)),
+        schutz_grenze_db: schutz_grenze_klemmen(opt.kern.schutz_grenze_db),
         ausgewaehlt: None,
         latenz_gebaut: HashMap::new(),
         latenz_vorgabe: HashMap::new(),
@@ -859,6 +864,11 @@ impl Steuerung {
                 let deckel = osynth_modell::db_zu_faktor(d) as f32;
                 self.senden(ZuKern::Kopfhoerer { an, deckel });
             }
+            Befehl::SchutzGrenze(db) => {
+                let d = schutz_grenze_klemmen(db);
+                self.schutz_grenze_db = d;
+                self.senden(ZuKern::SchutzGrenze(schutz_grenze_faktor(d)));
+            }
             Befehl::SpurAusgewaehlt { spur_id } => {
                 self.ausgewaehlt = spur_id;
                 if let Some(p) = self.letztes.take() {
@@ -905,8 +915,16 @@ impl Steuerung {
                 self.senden(ZuKern::VorhoerPegel(f));
             }
             Befehl::Abspielen => self.senden(ZuKern::Befehl(KernBefehl::Abspielen)),
-            Befehl::Stop => self.senden(ZuKern::Befehl(KernBefehl::Stop)),
+            Befehl::Stop => {
+                self.aufnahme_beauftragt = false;
+                self.senden(ZuKern::Befehl(KernBefehl::Stop));
+            }
             Befehl::Aufnahme => {
+                // K4: Läuft bereits eine Aufnahme, keinen zweiten Sitzung-Befehl nachschieben
+                if self.aufnahme_beauftragt || self.anzeige.nimmt_auf.load(Ordering::Relaxed) {
+                    return;
+                }
+                self.aufnahme_beauftragt = true;
                 self.aufnahme_vorbereiten();
                 self.senden(ZuKern::Befehl(KernBefehl::Aufnahme));
             }
@@ -1208,7 +1226,7 @@ impl Steuerung {
                         self.ereignisse.push(Ereignis::SchutzAusgeloest { grund });
                     }
                 }
-                VonKern::AufnahmeStart { schlag, frame } => {
+                VonKern::AufnahmeStart { schlag, midi_schlag, frame } => {
                     if let Some(w) = &self.schreiber {
                         // Ausgleich der Latenz könnte den Anfang vor Schlag 0 legen: dort abschneiden
                         let (schlag, ueberspringen) = if schlag < 0.0 {
@@ -1225,7 +1243,7 @@ impl Steuerung {
                     }
                     if self.midi_take.is_none() && !self.midi_spuren.is_empty() {
                         self.midi_take = Some(MidiTake {
-                            start: schlag,
+                            start: midi_schlag,
                             offen: HashMap::new(),
                             noten: Vec::new(),
                             spuren: self.midi_spuren.clone(),
@@ -1463,7 +1481,7 @@ impl Steuerung {
             plugin_cpu,
             kopfhoerer: self.kopfhoerer.0,
             kopfhoerer_deckel_db: self.kopfhoerer.1,
-            schutz_grenze_db: 6.0,
+            schutz_grenze_db: self.schutz_grenze_db,
             schutz_ausloesungen: a.ausloesungen.load(Ordering::Relaxed),
             lra: self.lufs.3,
             vorhoeren: self.vorhoerer.aktuell(&self.anzeige),
@@ -1543,6 +1561,7 @@ impl Steuerung {
         self.latenz_vorgabe = alt.latenz_vorgabe.clone();
         let (an, deckel_db) = alt.kopfhoerer;
         self.befehl(Befehl::KopfhoererModus { an, deckel_db });
+        self.befehl(Befehl::SchutzGrenze(alt.schutz_grenze_db));
         self.befehl(Befehl::AutoMithoeren(alt.auto_mithoeren));
         self.ausgewaehlt = alt.ausgewaehlt.clone();
         self.aufnahme_latenz_senden();

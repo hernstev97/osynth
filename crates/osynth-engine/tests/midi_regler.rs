@@ -61,7 +61,7 @@ fn projekt(plugin_id: &str, position: f64, laenge: f64, noten: Vec<Note>, regler
     let s = p.spur_hinzufuegen("Synth", SpurArt::Midi);
     let g = s.kanal.plugin_hinzufuegen(PluginFormat::Clap, &testplugin(), plugin_id, "Test");
     g.instrument = true;
-    s.clip_hinzufuegen("Clip", position, laenge, ClipInhalt::Midi(MidiClip { noten, regler }));
+    s.clip_hinzufuegen("Clip", position, laenge, ClipInhalt::Midi(MidiClip { noten, regler, ..Default::default() }));
     p
 }
 
@@ -229,7 +229,7 @@ fn cycle_sprung_und_loop_grenze() {
     }
     // Pedal über den ganzen Cycle unten: Am Sprung wird es für ein Sample gelöst (sonst klängen
     // die Noten vom Ende des Cycles weiter) und steht danach wieder
-    p.spuren[0].clips[0].inhalt = ClipInhalt::Midi(MidiClip { noten: Vec::new(), regler: vec![bahn(ReglerArt::SUSTAIN, &[(0.0, 127)])] });
+    p.spuren[0].clips[0].inhalt = ClipInhalt::Midi(MidiClip { noten: Vec::new(), regler: vec![bahn(ReglerArt::SUSTAIN, &[(0.0, 127)])], ..Default::default() });
     let [_, r] = lauf("regler-cycle-pedal", &p, 3 * SPB, 256);
     assert_eq!(wechsel(&r), vec![(0, 1.0), (2 * SPB, 0.0), (2 * SPB + 1, 1.0)]);
     // Loop eines Clips (OSY-11): Durchgang 1 Schlag, an jeder Loop-Grenze beginnt der Inhalt neu
@@ -363,7 +363,7 @@ fn live_und_aufnahme_speichern_regler_mit_den_noten() {
     assert_eq!(regler.len(), 5);
     // Der aufgenommene Clip spielt die Regler an derselben Stelle wieder ab wie live gespielt
     p.spuren[0].aufnahme = false;
-    p.spuren[0].clip_hinzufuegen("Aufnahme", position, 4.0, ClipInhalt::Midi(MidiClip { noten, regler }));
+    p.spuren[0].clip_hinzufuegen("Aufnahme", position, 4.0, ClipInhalt::Midi(MidiClip { noten, regler, ..Default::default() }));
     let mut ps = laden(&ordner("regler-aufnahme-wiedergabe"), &p);
     ps.befehl(Befehl::Abspielen);
     ps.pflegen();
@@ -434,7 +434,7 @@ fn stueck() -> Projekt {
     ];
     let mut p = projekt(SYNTH, 0.5, 4.0, noten, regler);
     let s = &mut p.spuren[0];
-    let c = s.clip_hinzufuegen("Loop", 5.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![note(72, 0.0, 0.5)], regler: vec![bahn(ReglerArt::Pitchbend, &[(0.0, 8192), (1.0, 16383)])] }));
+    let c = s.clip_hinzufuegen("Loop", 5.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![note(72, 0.0, 0.5)], regler: vec![bahn(ReglerArt::Pitchbend, &[(0.0, 8192), (1.0, 16383)])], ..Default::default() }));
     c.schleife = Some(Schleife { laenge: 1.0, versatz: 0.0 });
     p
 }
@@ -540,7 +540,7 @@ fn serum_vst3_pitchbend_verschiebt_die_tonhoehe() {
         let s = p.spur_hinzufuegen("Lead", SpurArt::Midi);
         let g = s.kanal.plugin_hinzufuegen(PluginFormat::Vst3, &pfad, "", "Serum 2");
         g.instrument = true;
-        s.clip_hinzufuegen("Clip", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, regler }));
+        s.clip_hinzufuegen("Clip", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, regler, ..Default::default() }));
         p
     };
     let export = |p: &Projekt, name: &str, bereich: (f64, f64)| -> Vec<f32> {
@@ -611,7 +611,7 @@ fn yabridge_kontakt_bekommt_regler_ohne_ausfall() {
         bahn(ReglerArt::SUSTAIN, &[(0.5, 127), (3.5, 0)]),
         bahn(ReglerArt::Aftertouch, &[(1.0, 90)]),
     ];
-    s.clip_hinzufuegen("Clip", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(60, 0.0, 2.0), note(64, 1.0, 2.0)], regler }));
+    s.clip_hinzufuegen("Clip", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![note(60, 0.0, 2.0), note(64, 1.0, 2.0)], regler, ..Default::default() }));
     let ziel = d.join("kontakt.wav");
     let e = Export { ziel: ziel.clone(), bereich: Some((0.0, 6.0)), abtastrate: SR, bits: 32, ausklang_s: 0.0 };
     let t0 = std::time::Instant::now();

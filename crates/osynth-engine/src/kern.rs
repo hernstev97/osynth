@@ -38,9 +38,11 @@ pub(crate) struct KernOptionen {
     pub ausgang_db: f64,
     pub einblenden: bool,
     pub klick: bool,
-    /// Kopfhörer-Modus: fester Deckel am Ausgang (Schutzgrenze bleibt +6 dBFS)
+    /// Kopfhörer-Modus: fester Deckel am Ausgang (Schutzgrenze separat über `schutz_grenze_db`)
     pub kopfhoerer: bool,
     pub deckel_db: f64,
+    /// Grenze des Ausgangsschutzes am Master, dBFS (Standard +18 dBFS)
+    pub schutz_grenze_db: f64,
     /// Auto-Input-Monitoring (Logic): R ohne I hört den Eingang nur während der Aufnahme
     pub auto_mithoeren: bool,
 }
@@ -66,6 +68,8 @@ pub(crate) struct Kern {
     lautheit: Option<Producer<f32>>,
     metronom: Metronom,
     schutz: bool,
+    /// aktuelle Grenze des Ausgangsschutzes am Master (linear, aus `schutz_grenze_db`)
+    schutz_grenze: f32,
     einblend: f32,
     einblend_schritt: f32,
     /// aktueller Ausgangsfaktor (Konfig-Pegel × Deckel), läuft weich auf `ausgang_ziel`
@@ -156,6 +160,7 @@ impl Kern {
         let tw = TransportWerte::default();
         let einblend_schritt = (1.0 / (srf * EINBLENDEN_S)) as f32;
         let auto = opt.auto_mithoeren;
+        let schutz_grenze = schutz_grenze_faktor(opt.schutz_grenze_db);
         Kern {
             sr: srf,
             ausgang_faktor: ausgang_ziel(&opt),
@@ -184,6 +189,7 @@ impl Kern {
             lautheit,
             metronom: Metronom::neu(srf),
             schutz: false,
+            schutz_grenze,
             einblend_schritt,
             noten_aus: None,
             latenz: 0,
@@ -214,18 +220,34 @@ impl Kern {
         // Geräte laufen bei Stille sonst in denormale Zahlen. Gilt für JACK, Leerlauf, Export
         // und Prüfstand; am Ende des Blocks ist der Thread wieder wie vorher.
         let _schutz = osynth_geraete::bausteine::denormal::Schutz::an();
+        let t0 = jetzt_ns();
         let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
+        // Frist und CPU-Messung gelten einmal für den echten Audio-Block `n` (W3b), nicht pro
+        // internem Teilblock der Bandmaschine.
+        let frist_ende = match self.opt.frist {
+            Frist::Anteil(a) => Some(t0 + (n as f64 / self.sr * 1e9 * a) as u64),
+            Frist::Fest(_) => None,
+        };
         // Nachrichten zuerst: Eine neue Geschwindigkeit gilt schon für diesen Block
         self.nachrichten();
-        let Some(mut band) = self.band.take() else { return self.prozess_innen(n, eingang, midi, aus_l, aus_r) };
+        let Some(mut band) = self.band.take() else {
+            self.prozess_innen(n, eingang, midi, aus_l, aus_r, frist_ende, false);
+            self.ausgang_abschluss(n, aus_l, aus_r, true);
+            self.anzeige_setzen(n, t0);
+            return;
+        };
         if band.aus() {
             self.band = Some(band);
-            return self.prozess_innen(n, eingang, midi, aus_l, aus_r);
+            self.prozess_innen(n, eingang, midi, aus_l, aus_r, frist_ende, false);
+            self.ausgang_abschluss(n, aus_l, aus_r, true);
+            self.anzeige_setzen(n, t0);
+            return;
         }
         let bedarf = band.bedarf(n);
         band.eingang_umrechnen(n, bedarf, eingang, midi);
         let mut fertig = 0;
-        loop {
+        // W3c: Bei `bedarf == 0` keinen 0-Frame-Block rechnen (sonst gehen Clip-Überblendungen verloren)
+        while fertig < bedarf {
             let m = (bedarf - fertig).min(MAX_BLOCK);
             let (l, r, eingaenge, alle_noten) = band.teile(m);
             let mut ein: [&[f32]; MAX_EINGAENGE] = [&[]; MAX_EINGAENGE];
@@ -238,33 +260,59 @@ impl Kern {
             let mut n_noten = 0;
             for e in alle_noten.iter() {
                 let o = e.offset as usize;
-                if o >= fertig && (o < fertig + m || m == 0) && n_noten < noten.len() {
+                if o >= fertig && o < fertig + m && n_noten < noten.len() {
                     noten[n_noten] = MidiEin { offset: (o - fertig) as u32, ..*e };
                     n_noten += 1;
                 }
             }
-            self.prozess_innen(m, &ein[..k], &noten[..n_noten], l, r);
+            self.prozess_innen(m, &ein[..k], &noten[..n_noten], l, r, frist_ende, true);
+            // NaN/Inf darf den FIR-Verlauf der Bandmaschine nie vergiften
+            if let Some((art, wert)) = pruefen(&l[..m], &r[..m], KANAL_GRENZE) {
+                if !self.schutz {
+                    let (generation, master) = self.graph.as_deref().map(|g| (g.generation, g.master)).unwrap_or((0, 0));
+                    let msg = SchutzMeldung { generation, kanal: master, geraet: None, art, wert };
+                    melden(&mut self.aus, VonKern::Schutz(msg));
+                }
+                self.schutz_ausloesen();
+            }
+            if self.schutz {
+                l[..m].fill(0.0);
+                r[..m].fill(0.0);
+            }
             band.angehaengt(m);
             fertig += m;
-            if fertig >= bedarf {
-                break;
-            }
         }
         band.ausgeben(&mut aus_l[..n], &mut aus_r[..n]);
         self.band = Some(band);
+        // W3a: Ausgangsschutz, Kopfhörer-Deckel, Blenden und Lautheit laufen hinter der
+        // Bandmaschine auf dem echten Ausgangsblock `n`, damit auch Gibbs-Überschwinger des
+        // Sinc-Resamplers niemals Schutz oder Deckel umgehen können.
+        self.ausgang_abschluss(n, aus_l, aus_r, false);
+        self.anzeige_setzen(n, t0);
     }
 
-    /// Ein Block des Kerns, direkt (ohne Bandmaschine).
-    fn prozess_innen(&mut self, n: usize, eingang: &[&[f32]], midi: &[MidiEin], aus_l: &mut [f32], aus_r: &mut [f32]) {
-        let t0 = jetzt_ns();
+    /// Ein Block des Kerns (bis zum Master-Puffer; Abschluss in [`Self::ausgang_abschluss`]).
+    #[allow(clippy::too_many_arguments)]
+    fn prozess_innen(
+        &mut self,
+        n: usize,
+        eingang: &[&[f32]],
+        midi: &[MidiEin],
+        aus_l: &mut [f32],
+        aus_r: &mut [f32],
+        frist_ende: Option<u64>,
+        klick_innen: bool,
+    ) {
         let n = n.min(MAX_BLOCK).min(aus_l.len()).min(aus_r.len());
+        if n == 0 {
+            return;
+        }
         let Some(mut g) = self.graph.take() else {
             aus_l[..n].fill(0.0);
             aus_r[..n].fill(0.0);
             if self.spielt {
                 self.pos += n as i64;
             }
-            self.anzeige_setzen(n, t0);
             return;
         };
         for k in g.kanaele.iter_mut() {
@@ -325,14 +373,14 @@ impl Kern {
                 kit.rendern(&k.midi.ev, &mut l[..n], &mut r[..n], kit_stopp, &mut |d| melden(aus, VonKern::Muell(Muell::Kit(d))));
             }
         }
-        // Frist für alle Plugin-Stufen zusammen
-        let frist_ende = match self.opt.frist {
-            Frist::Anteil(a) => Some(t0 + (n as f64 / self.sr * 1e9 * a) as u64),
-            Frist::Fest(_) => None,
-        };
         // Rechenplan: Ebene für Ebene (ohne Sidechain: alle Spuren, Bus-Ebenen, Master)
         for e in 0..g.ebenen.len() {
             let b = g.ebenen[e].clone();
+            // Kaputte Quellen/Eingänge (NaN/Inf/+60 dBFS) abfangen, bevor sie ein Gerät erreichen
+            for j in b.clone() {
+                let i = g.plan[j];
+                self.kanal_pruefen(&mut g, i, n);
+            }
             self.ketten(&mut g, b.clone(), n, &transport, frist_ende);
             for j in b {
                 let i = g.plan[j];
@@ -343,10 +391,14 @@ impl Kern {
                 crate::automation::kanal_mischen(&mut g, i, n, &self.auto_zeit, &self.zeit);
             }
         }
-        self.ausgang(&mut g, n, aus_l, aus_r);
+        let m = &g.kanaele[g.master];
+        aus_l[..n].copy_from_slice(&m.buf[0][..n]);
+        aus_r[..n].copy_from_slice(&m.buf[1][..n]);
+        if klick_innen && self.opt.klick {
+            self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
+        }
         g.ohne_rampe = false;
         self.graph = Some(g);
-        self.anzeige_setzen(n, t0);
     }
 
     /// Test: Vorhör-Puffer direkt einlegen (an Dekodieren und Steuerung vorbei).
@@ -457,6 +509,11 @@ impl Kern {
                     self.kopfhoerer = an;
                     self.ausgang_ziel = self.ausgang_basis * if an { deckel.clamp(0.0, 1.0) } else { 1.0 };
                 }
+                ZuKern::SchutzGrenze(g) => {
+                    if g.is_finite() && g > 0.0 {
+                        self.schutz_grenze = g;
+                    }
+                }
                 ZuKern::Parameter { generation, kanal, geraet, param_id, wert } => {
                     if let Some(g) = self.graph.as_deref_mut()
                         && g.generation == generation
@@ -564,6 +621,9 @@ impl Kern {
                     }
                     // NaN oder Inf kann in Filtern und Hüllkurven eigener Geräte hängen
                     crate::eigen::alle_zuruecksetzen(g);
+                }
+                if let Some(b) = self.band.as_mut() {
+                    b.zuruecksetzen();
                 }
             }
         }
@@ -688,7 +748,8 @@ impl Kern {
                     // was man jetzt hört, liegt um die Plugin-Latenz zurück: dorthin gehört die Aufnahme
                     // dazu Ein- und Ausgangslatenz des Audio-Geräts (Logic „Recording Delay“, automatisch)
                     let schlag = self.zeit.schlag(a - self.latenz as i64 - self.aufnahme_versatz.0);
-                    melden(&mut self.aus, VonKern::AufnahmeStart { schlag, frame: self.rec_frames });
+                    let midi_schlag = self.zeit.schlag(a - self.latenz as i64 - self.aufnahme_versatz.1);
+                    melden(&mut self.aus, VonKern::AufnahmeStart { schlag, midi_schlag, frame: self.rec_frames });
                 }
                 if let Some(rd) = self.rec_daten.as_mut() {
                     let k = self.opt.eingaenge;
@@ -1015,29 +1076,31 @@ impl Kern {
         }
     }
 
-    fn ausgang(&mut self, g: &mut Graph, n: usize, aus_l: &mut [f32], aus_r: &mut [f32]) {
-        let m = &g.kanaele[g.master];
+    fn ausgang_abschluss(&mut self, n: usize, aus_l: &mut [f32], aus_r: &mut [f32], klick_aussen: bool) {
+        if n == 0 {
+            return;
+        }
         if let Some(p) = self.lautheit.as_mut()
-            && p.slots() >= 2 * n {
-                for i in 0..n {
-                    let _ = p.push(m.buf[0][i]);
-                    let _ = p.push(m.buf[1][i]);
-                }
+            && p.slots() >= 2 * n
+        {
+            for i in 0..n {
+                let _ = p.push(aus_l[i]);
+                let _ = p.push(aus_r[i]);
             }
-        aus_l[..n].copy_from_slice(&m.buf[0][..n]);
-        aus_r[..n].copy_from_slice(&m.buf[1][..n]);
-        if self.opt.klick {
+        }
+        if klick_aussen && self.opt.klick {
             self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
         }
         // Vorhören (OSY-20): nach dem Master, vor dem Schutz – Schutz und Deckel gelten mit
         let aus = &mut self.aus;
         self.sample_vorhoeren.mischen(n, aus_l, aus_r, &self.anzeige, &mut |m| melden(aus, m));
-        // Grenze +6 dBFS auch im Kopfhörer-Modus (Stevens Entscheidung 28.11.): der Deckel schützt
-        // die Ohren, der Schutz fängt echte Ausreißer, normales Übersteuern im Mix stört nicht.
-        let grenze = SCHUTZ_GRENZE;
+        // Ausgangsschutz im Mix (Standard +18 dBFS, einstellbar in den Einstellungen;
+        // Entscheidung 1.12.2026). NaN/Inf, Einblendung und Kopfhörer-Deckel bleiben unverändert.
+        let grenze = self.schutz_grenze;
         if let Some((art, wert)) = pruefen(&aus_l[..n], &aus_r[..n], grenze) {
             if !self.schutz {
-                let m = SchutzMeldung { generation: g.generation, kanal: g.master, geraet: None, art, wert };
+                let (generation, master) = self.graph.as_deref().map(|g| (g.generation, g.master)).unwrap_or((0, 0));
+                let m = SchutzMeldung { generation, kanal: master, geraet: None, art, wert };
                 melden(&mut self.aus, VonKern::Schutz(m));
             }
             self.schutz_ausloesen();

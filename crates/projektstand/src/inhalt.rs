@@ -59,6 +59,13 @@ impl Objektlager {
     /// Wo das Objekt liegt (z. B. damit die DAW ein Sample direkt abspielen kann).
     pub fn pfad(&self, inhalt: &Inhalt) -> PathBuf {
         let h = inhalt.hex();
+        debug_assert!(
+            Inhalt::aus_hex(h).is_some(),
+            "Inhalt muss immer 64 Hex-Zeichen enthalten"
+        );
+        if Inhalt::aus_hex(h).is_none() {
+            return self.objekte().join("_ungueltig");
+        }
         self.objekte().join(&h[..2]).join(&h[2..])
     }
 

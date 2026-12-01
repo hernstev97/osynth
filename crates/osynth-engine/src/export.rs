@@ -47,6 +47,7 @@ pub(crate) fn exportieren(
             klick: false,
             kopfhoerer: false,
             deckel_db: 0.0,
+            schutz_grenze_db: crate::SCHUTZ_GRENZE_STANDARD_DB,
             auto_mithoeren: true,
         },
         aufnahme_ordner: None,
