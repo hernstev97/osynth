@@ -191,6 +191,10 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             osynth_modell::werkzeug_param::BREITE => n * 0.5,
             _ => n,
         },
+        EigenArt::Limiter => match id {
+            osynth_modell::limiter_param::VERSTAERKUNG => 0.0,
+            _ => n,
+        },
     }
 }
 

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>THD und THD+N über der Frequenz · OSYNTH Limiter</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">THD und THD+N über der Frequenz · OSYNTH Limiter</text>
+<line x1="76.00" y1="42.00" x2="102.00" y2="42.00" stroke="#257de0" stroke-width="2.00"/>
+<text x="110.00" y="46.00" text-anchor="start" font-size="12" fill="#191919">THD (nur Obertöne)</text>
+<line x1="252.96" y1="42.00" x2="278.96" y2="42.00" stroke="#f47230" stroke-width="2.00" stroke-dasharray="7 4"/>
+<text x="286.96" y="46.00" text-anchor="start" font-size="12" fill="#191919">THD+N (alles außer dem Grundton)</text>
+<line x1="126.48" y1="62.00" x2="126.48" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="162.30" y1="62.00" x2="162.30" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="212.77" y1="62.00" x2="212.77" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="231.97" y1="62.00" x2="231.97" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="248.59" y1="62.00" x2="248.59" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="263.25" y1="62.00" x2="263.25" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="413.15" y1="62.00" x2="413.15" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="448.96" y1="62.00" x2="448.96" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="499.44" y1="62.00" x2="499.44" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="518.63" y1="62.00" x2="518.63" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="535.26" y1="62.00" x2="535.26" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="549.92" y1="62.00" x2="549.92" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="699.81" y1="62.00" x2="699.81" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="735.63" y1="62.00" x2="735.63" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="786.11" y1="62.00" x2="786.11" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="805.30" y1="62.00" x2="805.30" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="821.92" y1="62.00" x2="821.92" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="836.59" y1="62.00" x2="836.59" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="190.08" y1="62.00" x2="190.08" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="276.37" y1="62.00" x2="276.37" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="362.67" y1="62.00" x2="362.67" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="476.74" y1="62.00" x2="476.74" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="563.04" y1="62.00" x2="563.04" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="649.33" y1="62.00" x2="649.33" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="763.41" y1="62.00" x2="763.41" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="849.70" y1="62.00" x2="849.70" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="936.00" y1="62.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="303.60" x2="936.00" y2="303.60" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="243.20" x2="936.00" y2="243.20" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="182.80" x2="936.00" y2="182.80" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="122.40" x2="936.00" y2="122.40" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="936.00" y2="62.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="62.00" width="860.00" height="302.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="276.80,164.74 563.01,171.36 763.42,172.08"/>
+<circle cx="276.80" cy="164.74" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="563.01" cy="171.36" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="763.42" cy="172.08" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<polyline fill="none" stroke="#f47230" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 4" points="276.80,164.74 563.01,171.36 763.42,169.77"/>
+<circle cx="276.80" cy="164.74" r="3.00" fill="#f47230" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="563.01" cy="171.36" r="3.00" fill="#f47230" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="763.42" cy="169.77" r="3.00" fill="#f47230" stroke="#ffffff" stroke-width="1.00"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−30</text>
+<text x="68.00" y="307.60" text-anchor="end" font-size="11" fill="#666666">−28</text>
+<text x="68.00" y="247.20" text-anchor="end" font-size="11" fill="#666666">−26</text>
+<text x="68.00" y="186.80" text-anchor="end" font-size="11" fill="#666666">−24</text>
+<text x="68.00" y="126.40" text-anchor="end" font-size="11" fill="#666666">−22</text>
+<text x="68.00" y="66.00" text-anchor="end" font-size="11" fill="#666666">−20</text>
+<text x="18.00" y="213.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 213.00)">Verhältnis zum Grundton in dB</text>
+<text x="76.00" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20</text>
+<text x="190.08" y="382.00" text-anchor="middle" font-size="11" fill="#666666">50</text>
+<text x="276.37" y="382.00" text-anchor="middle" font-size="11" fill="#666666">100</text>
+<text x="362.67" y="382.00" text-anchor="middle" font-size="11" fill="#666666">200</text>
+<text x="476.74" y="382.00" text-anchor="middle" font-size="11" fill="#666666">500</text>
+<text x="563.04" y="382.00" text-anchor="middle" font-size="11" fill="#666666">1k</text>
+<text x="649.33" y="382.00" text-anchor="middle" font-size="11" fill="#666666">2k</text>
+<text x="763.41" y="382.00" text-anchor="middle" font-size="11" fill="#666666">5k</text>
+<text x="849.70" y="382.00" text-anchor="middle" font-size="11" fill="#666666">10k</text>
+<text x="936.00" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20k</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Frequenz in Hz</text>
+</svg>

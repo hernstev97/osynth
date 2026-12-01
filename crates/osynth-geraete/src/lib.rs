@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 pub mod bausteine;
 pub mod eq;
 pub mod kompressor;
+pub mod limiter;
 pub mod messung;
 pub mod werkzeug;
 
@@ -81,6 +82,57 @@ pub enum AbgriffOrt {
     Sidechain = 2,
 }
 
+/// Anzahl der Verlaufspunkte für die Limiter-Wellenform- und GR-Kurve (~4,2 s bei 60 Hz).
+pub const LIMITER_VERLAUF_N: usize = 256;
+
+/// Lockfreier Ringpuffer für den Limiter-Echtzeitverlauf (Audio-Thread schreibt, Oberfläche liest).
+pub struct LimiterVerlauf {
+    /// Eingangs-Spitze (nach Gain, linear, 0…4)
+    pub ein: Box<[AtomF32]>,
+    /// Ausgangs-Spitze (linear, 0…2)
+    pub aus: Box<[AtomF32]>,
+    /// Pegelminderung in dB (≥ 0)
+    pub gr_db: Box<[AtomF32]>,
+    /// monoton wachsender Schreibzeiger
+    pub zeiger: AtomicU64,
+}
+
+impl LimiterVerlauf {
+    fn neu() -> Self {
+        LimiterVerlauf {
+            ein: (0..LIMITER_VERLAUF_N).map(|_| AtomF32::neu(0.0)).collect(),
+            aus: (0..LIMITER_VERLAUF_N).map(|_| AtomF32::neu(0.0)).collect(),
+            gr_db: (0..LIMITER_VERLAUF_N).map(|_| AtomF32::neu(0.0)).collect(),
+            zeiger: AtomicU64::new(0),
+        }
+    }
+
+    #[inline]
+    pub fn schieben(&self, ein: f32, aus: f32, gr_db: f32) {
+        let idx = self.zeiger.load(Ordering::Relaxed);
+        let slot = (idx as usize) % LIMITER_VERLAUF_N;
+        self.ein[slot].setzen(ein);
+        self.aus[slot].setzen(aus);
+        self.gr_db[slot].setzen(gr_db);
+        self.zeiger.store(idx.wrapping_add(1), Ordering::Release);
+    }
+
+    /// Kopiert die letzten `LIMITER_VERLAUF_N` Punkte in zeitlicher Reihenfolge (alt → neu).
+    pub fn lesen(&self, ziel: &mut [(f32, f32, f32); LIMITER_VERLAUF_N]) {
+        let ende = self.zeiger.load(Ordering::Acquire);
+        let start = ende.saturating_sub(LIMITER_VERLAUF_N as u64);
+        let anzahl = (ende - start) as usize;
+        let offset = LIMITER_VERLAUF_N - anzahl;
+        for item in &mut ziel[..offset] {
+            *item = (0.0, 0.0, 0.0);
+        }
+        for i in 0..anzahl {
+            let slot = ((start + i as u64) as usize) % LIMITER_VERLAUF_N;
+            ziel[offset + i] = (self.ein[slot].lesen(), self.aus[slot].lesen(), self.gr_db[slot].lesen());
+        }
+    }
+}
+
 /// Was das Gerät der Oberfläche zeigt. Der Audio-Thread schreibt, die Oberfläche liest.
 pub struct Anzeige {
     /// Abtastrate, mit der das Gerät gerade rechnet (0 = rechnet noch nicht)
@@ -91,14 +143,20 @@ pub struct Anzeige {
     pub ein_spitze: [AtomF32; 2],
     /// Spitze am Ausgang links/rechts seit dem letzten Lesen
     pub aus_spitze: [AtomF32; 2],
-    /// Kompressor: Pegelminderung im Augenblick, dB ≥ 0
+    /// Kompressor / Limiter: Pegelminderung im Augenblick, dB ≥ 0
     pub minderung_db: AtomF32,
-    /// Kompressor: größte Pegelminderung seit dem letzten Lesen, dB ≥ 0 (`tauschen(0.0)`)
+    /// Kompressor / Limiter: größte Pegelminderung seit dem letzten Lesen, dB ≥ 0 (`tauschen(0.0)`)
     pub minderung_max_db: AtomF32,
     /// Kompressor: Pegel am Detektor im Augenblick, dBFS (Punkt auf der Kennlinie)
     pub detektor_db: AtomF32,
-    /// Kompressor: Der Limiter hat seit dem letzten Lesen begrenzt (`swap(false)`)
+    /// Kompressor / Limiter: Der Limiter hat seit dem letzten Lesen begrenzt (`swap(false)`)
     pub limiter_aktiv: AtomicBool,
+    /// Limiter: True-Peak am Ausgang seit dem letzten Lesen in dBTP (`tauschen(-200.0)`)
+    pub limiter_tp_db: AtomF32,
+    /// Limiter: Kurzzeit-Lautheit (3 s K-gewichtet) am Ausgang in LUFS
+    pub limiter_lufs_kurz: AtomF32,
+    /// Limiter: Echtzeit-Wellenform- und GR-Verlauf
+    pub limiter_verlauf: LimiterVerlauf,
     /// EQ: Versatz des Gains je Band durch die Dynamik im Augenblick, dB (0 = statisch)
     pub band_dyn_db: [AtomF32; EQ_BAENDER],
     /// Kanal-Werkzeug: Phasenkorrelation im Augenblick (−1 = gegenphasig, 0 = unkorreliert, +1 = mono)
@@ -122,6 +180,9 @@ impl Anzeige {
             minderung_max_db: AtomF32::neu(0.0),
             detektor_db: AtomF32::neu(-200.0),
             limiter_aktiv: AtomicBool::new(false),
+            limiter_tp_db: AtomF32::neu(-200.0),
+            limiter_lufs_kurz: AtomF32::neu(-200.0),
+            limiter_verlauf: LimiterVerlauf::neu(),
             band_dyn_db: std::array::from_fn(|_| AtomF32::neu(0.0)),
             korrelation: AtomF32::neu(0.0),
             analyzer_an: AtomicBool::new(false),
@@ -221,15 +282,17 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::KanalEq => Box::new(eq::KanalEq::neu(abtastrate, max_block)),
         EigenArt::Kompressor => Box::new(kompressor::Kompressor::neu(abtastrate, max_block)),
         EigenArt::Werkzeug => Box::new(werkzeug::KanalWerkzeug::neu(abtastrate, max_block)),
+        EigenArt::Limiter => Box::new(limiter::Limiter::neu(abtastrate, max_block)),
     }
 }
 
 /// Latenz in Samples, die ein Gerät mit diesen Einstellungen bei dieser Abtastrate meldet. Die
-/// Engine baut den Graphen neu, wenn sich der Wert ändert (Latenzausgleich). Heute immer 0:
-/// EQ und Kompressor rechnen ohne Vorausschau und minimalphasig.
+/// Engine baut den Graphen neu, wenn sich der Wert ändert (Latenzausgleich).
 pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
-    let _ = (g, abtastrate);
-    0
+    match g {
+        EigenGeraet::Limiter(_) => limiter::latenz_samples(abtastrate),
+        _ => 0,
+    }
 }
 
 /// Dauer der Überblendung beim Umgehen in Sekunden
@@ -248,6 +311,9 @@ pub struct Instanz {
     umgehen: f32,
     umgehen_schritt: f32,
     trocken: [Box<[f32]>; 2],
+    /// Latenzausgleich für den trockenen Umgehen-Weg (nur bei Geräten mit Latenz > 0 belegt)
+    umgehen_ring: [Box<[f32]>; 2],
+    umgehen_pos: usize,
     abtastrate: f64,
 }
 
@@ -264,6 +330,8 @@ impl Instanz {
         }
         geraet.einrasten();
         let umgangen = geteilt.umgangen.load(Ordering::Relaxed);
+        let lat = geraet.latenz();
+        let ring_len = if lat > 0 { lat } else { 0 };
         Instanz {
             geraet,
             geteilt,
@@ -272,6 +340,8 @@ impl Instanz {
             umgehen: if umgangen { 1.0 } else { 0.0 },
             umgehen_schritt: (1.0 / (UMGEHEN_BLENDE_S * abtastrate)) as f32,
             trocken: [vec![0.0; max_block].into_boxed_slice(), vec![0.0; max_block].into_boxed_slice()],
+            umgehen_ring: [vec![0.0; ring_len].into_boxed_slice(), vec![0.0; ring_len].into_boxed_slice()],
+            umgehen_pos: 0,
             abtastrate,
         }
     }
@@ -300,6 +370,9 @@ impl Instanz {
     /// Audio-Thread: Zustand löschen (z. B. nach einem Sprung im Transport).
     pub fn zuruecksetzen(&mut self) {
         self.geraet.zuruecksetzen();
+        self.umgehen_ring[0].fill(0.0);
+        self.umgehen_ring[1].fill(0.0);
+        self.umgehen_pos = 0;
     }
 
     /// Audio-Thread: einen Block an Ort und Stelle rechnen (höchstens `max_block` Samples).
@@ -333,16 +406,38 @@ impl Instanz {
                 az.abgriff(AbgriffOrt::Sidechain).schreiben(a, b);
             }
         }
+        // Bei Geräten mit Latenz immer den verzögerten trockenen Weg mitführen, damit Umgehen
+        // exakt phasengleich und PDC-synchron bleibt.
+        let ring_len = self.umgehen_ring[0].len();
+        if ring_len > 0 {
+            let mut pos = self.umgehen_pos;
+            for i in 0..n {
+                self.trocken[0][i] = self.umgehen_ring[0][pos];
+                self.trocken[1][i] = self.umgehen_ring[1][pos];
+                self.umgehen_ring[0][pos] = l[i];
+                self.umgehen_ring[1][pos] = r[i];
+                pos += 1;
+                if pos == ring_len {
+                    pos = 0;
+                }
+            }
+            self.umgehen_pos = pos;
+        }
         let umgangen = geteilt.umgangen.load(Ordering::Relaxed);
         let ziel = if umgangen { 1.0 } else { 0.0 };
         if self.umgehen == 1.0 && ziel == 1.0 {
-            // ganz umgangen: das Gerät ruht (Latenz ist 0, also kein Umweg nötig)
+            if ring_len > 0 {
+                l.copy_from_slice(&self.trocken[0][..n]);
+                r.copy_from_slice(&self.trocken[1][..n]);
+            }
         } else if self.umgehen == ziel {
             self.geraet.prozess(l, r, sidechain, az);
         } else {
-            // Übergang: trocken und bearbeitet überblenden
-            self.trocken[0][..n].copy_from_slice(l);
-            self.trocken[1][..n].copy_from_slice(r);
+            // Übergang: trocken (bei Latenz > 0 schon verzögert) und bearbeitet überblenden
+            if ring_len == 0 {
+                self.trocken[0][..n].copy_from_slice(l);
+                self.trocken[1][..n].copy_from_slice(r);
+            }
             self.geraet.prozess(l, r, sidechain, az);
             let schritt = if ziel > self.umgehen { self.umgehen_schritt } else { -self.umgehen_schritt };
             let mut u = self.umgehen;

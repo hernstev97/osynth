@@ -102,12 +102,12 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -280,6 +280,48 @@ fn main() {
             }
             klick(&mut hh, "Geräte");
             osynth::eigen::oeffnen(&hh.ctx, &wid);
+            for _ in 0..4 {
+                hh.step();
+            }
+        }
+        "limiter" | "limiter-erweitert" => {
+            let (lid, t) = {
+                let m = &mut hh.state_mut().sitzung_mut().projekt.master;
+                let pl = m.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Limiter);
+                if let Some(osynth_modell::EigenGeraet::Limiter(e)) = &mut pl.eigen {
+                    e.verstaerkung_db = 8.5;
+                    e.deckel_db = -1.0;
+                    e.stil = osynth_modell::LimiterStil::Klar;
+                    e.ueberabtastung = osynth_modell::LimiterUeberabtastung::X4;
+                    e.true_peak = true;
+                }
+                let t = osynth_geraete::Geteilt::neu(pl.eigen.as_ref().unwrap());
+                // Realistischen Echtzeit-Wellenform- & GR-Verlauf vorfüllen (Drum-Groove-Hüllkurve)
+                for i in 0..osynth_geraete::LIMITER_VERLAUF_N {
+                    let phase = (i % 32) as f32 / 32.0;
+                    let kick = (-phase * 9.0).exp();
+                    let snare = if (i % 64) >= 32 { (-(((i % 64) - 32) as f32 / 32.0) * 11.0).exp() * 0.85 } else { 0.0 };
+                    let basis = 0.34 + 0.14 * (i as f32 * 0.21).sin().abs();
+                    let ein = (basis + 0.88 * kick + 0.72 * snare).min(1.65);
+                    let deck = 0.891f32; // -1.0 dBTP
+                    let aus = ein.min(deck);
+                    let gr = if ein > deck { 20.0 * (ein / deck).log10() } else { 0.0 };
+                    t.anzeige.limiter_verlauf.schieben(ein, aus, gr);
+                }
+                t.anzeige.aus_spitze[0].setzen(0.87);
+                t.anzeige.aus_spitze[1].setzen(0.84);
+                t.anzeige.limiter_tp_db.setzen(-1.0);
+                t.anzeige.limiter_lufs_kurz.setzen(-8.6);
+                t.anzeige.minderung_db.setzen(3.8);
+                t.anzeige.minderung_max_db.setzen(5.4);
+                (pl.id.clone(), t)
+            };
+            osynth::eigen::anzeige_vorgeben(&hh.ctx, &lid, t);
+            if szene == "limiter-erweitert" {
+                osynth::eigen::limiter::erweitert_setzen(&hh.ctx, &lid, true);
+            }
+            hh.step();
+            osynth::eigen::oeffnen(&hh.ctx, &lid);
             for _ in 0..4 {
                 hh.step();
             }

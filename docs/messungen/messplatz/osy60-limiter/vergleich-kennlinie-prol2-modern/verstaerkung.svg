@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Verstärkung über dem Eingangspegel</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Verstärkung über dem Eingangspegel</text>
+<line x1="76.00" y1="42.00" x2="102.00" y2="42.00" stroke="#257de0" stroke-width="2.00"/>
+<text x="110.00" y="46.00" text-anchor="start" font-size="12" fill="#191919">Pro-L 2</text>
+<line x1="179.04" y1="42.00" x2="205.04" y2="42.00" stroke="#f47230" stroke-width="2.00" stroke-dasharray="7 4"/>
+<text x="213.04" y="46.00" text-anchor="start" font-size="12" fill="#191919">OSYNTH Limiter</text>
+<line x1="329.12" y1="42.00" x2="355.12" y2="42.00" stroke="#9a9a9a" stroke-width="1.00"/>
+<text x="363.12" y="46.00" text-anchor="start" font-size="12" fill="#191919">ohne Bearbeitung</text>
+<line x1="100.34" y1="62.00" x2="100.34" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="235.56" y1="62.00" x2="235.56" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="370.78" y1="62.00" x2="370.78" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="506.00" y1="62.00" x2="506.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="641.22" y1="62.00" x2="641.22" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="776.44" y1="62.00" x2="776.44" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="911.66" y1="62.00" x2="911.66" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="288.50" x2="936.00" y2="288.50" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="213.00" x2="936.00" y2="213.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="137.50" x2="936.00" y2="137.50" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="936.00" y2="62.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="62.00" width="860.00" height="302.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#9a9a9a" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="round" points="76.00,288.50 936.00,288.50"/>
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="100.34,122.42 154.43,122.42 208.52,122.42 262.60,122.42 316.69,122.42 370.78,122.42 424.87,122.42 478.96,122.42 533.04,122.42 587.13,122.86 641.22,152.79 695.31,182.99 749.40,213.19 803.48,243.39 857.57,273.59 911.66,303.78"/>
+<circle cx="100.34" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="154.43" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="208.52" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="262.60" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="316.69" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="370.78" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="424.87" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="478.96" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="533.04" cy="122.42" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="587.13" cy="122.86" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="641.22" cy="152.79" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="695.31" cy="182.99" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="749.40" cy="213.19" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="803.48" cy="243.39" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="857.57" cy="273.59" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="911.66" cy="303.78" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<polyline fill="none" stroke="#f47230" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 4" points="100.34,122.40 154.43,122.40 208.52,122.40 262.60,122.40 316.69,122.40 370.78,122.40 424.87,122.40 478.96,122.40 533.04,122.40 587.13,123.10 641.22,153.30 695.31,183.50 749.40,213.70 803.48,243.90 857.57,274.10 911.66,304.13"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−5</text>
+<text x="68.00" y="292.50" text-anchor="end" font-size="11" fill="#666666">0</text>
+<text x="68.00" y="217.00" text-anchor="end" font-size="11" fill="#666666">5</text>
+<text x="68.00" y="141.50" text-anchor="end" font-size="11" fill="#666666">10</text>
+<text x="68.00" y="66.00" text-anchor="end" font-size="11" fill="#666666">15</text>
+<text x="18.00" y="213.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 213.00)">Verstärkung in dB</text>
+<text x="100.34" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−30</text>
+<text x="235.56" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−25</text>
+<text x="370.78" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−20</text>
+<text x="506.00" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−15</text>
+<text x="641.22" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−10</text>
+<text x="776.44" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−5</text>
+<text x="911.66" y="382.00" text-anchor="middle" font-size="11" fill="#666666">0</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Eingangspegel in dBFS</text>
+</svg>

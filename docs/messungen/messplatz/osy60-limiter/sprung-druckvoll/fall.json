@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "sprung-druckvoll",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 240,
+  "kandidat": {
+    "name": "OSYNTH Limiter",
+    "spec": "eigen:limiter",
+    "parameter": [
+      {"id": 0, "name": "Verstärkung", "normiert": 0.4, "text": "12,0 dB"},
+      {"id": 1, "name": "Deckel", "normiert": 0.9166666666666666, "text": "−1,0 dB"},
+      {"id": 2, "name": "Stil", "normiert": 0.5, "text": "Druckvoll"},
+      {"id": 5, "name": "Release", "normiert": 0.8010299956639811, "text": "400 ms"}
+    ]
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 48,
+    "abschnitte": [
+      {"start": 0, "laenge": 14400, "amplitude": 0.06309573444801933},
+      {"start": 14400, "laenge": 19200, "amplitude": 0.7943282347242815},
+      {"start": 33600, "laenge": 57600, "amplitude": 0.06309573444801933}
+    ]
+  }
+}
