@@ -341,11 +341,12 @@ Eine Sekunde lautes Signal, dann 20 s Stille, mit Limiter, Verzerrung und Sidech
 
 | | mit FTZ/DAZ | ohne FTZ/DAZ |
 |---|---|---|
-| Rechenzeit in Stille, Mittel (Digital) | 232 ns je Sample | 232 ns je Sample |
+| Rechenzeit in Stille, Mittel (Digital) | 231 ns je Sample | 232 ns je Sample |
+| langsamster einzelner Block in Stille (Digital) | 279 ns je Sample | 654 ns je Sample |
 | Rechenzeit in Stille, Mittel (FET Studio) | 242 ns | 242 ns |
 | Ausgang exakt 0 nach | 31 bis 32 ms | 32 bis 35 ms |
 
-Alle Hüllkurven, Filter und Überabtaster rasten unter der Hörbarkeit auf 0 ein, darum kostet Stille auch ohne den Schutz des Aufrufers nicht mehr. Ein NaN am Eingang vergiftet den Kompressor nicht dauerhaft. Tests: `stille_laesst_nichts_zurueck`, `nan_am_eingang_vergiftet_den_kompressor_nicht`.
+Alle Hüllkurven, Filter und Überabtaster rasten unter der Hörbarkeit auf 0 ein, darum kostet Stille auch ohne den Schutz des Aufrufers im Mittel nicht mehr. Ohne den Schutz ist ein einzelner Block während des Ausklingens gut doppelt so langsam; die Engine setzt FTZ/DAZ laut Vertrag ohnehin je Block. Ein NaN am Eingang vergiftet den Kompressor nicht dauerhaft. Tests: `stille_laesst_nichts_zurueck`, `nan_am_eingang_vergiftet_den_kompressor_nicht`.
 
 ## 14. Latenz
 
@@ -358,18 +359,18 @@ Der Kompressor meldet in jeder Einstellung 0 Samples. Mit Verzerrung läuft das 
 
 ## 15. Rechenzeit und Echtzeit
 
-Release-Build, 48 kHz, Blöcke von 512 Samples, Stereo (`leistung.csv`):
+Release-Build, 48 kHz, Blöcke von 512 Samples, Stereo, bester von fünf Läufen (`leistung.csv`; die Werte schwanken von Lauf zu Lauf um wenige ns):
 
 | Typ | nur Kompression | mit Limiter | mit Verzerrung und Mix 50 % |
 |---|---|---|---|
-| Klar Digital | 64 ns je Sample (0,31 % eines Kerns) | 107 ns | 336 ns (1,6 %) |
+| Klar Digital | 64 ns je Sample (0,31 % eines Kerns) | 107 ns | 335 ns (1,6 %) |
 | Klar Digital, RMS | 52 ns | | |
-| VCA Studio | 149 ns (0,72 %) | 193 ns | 421 ns |
-| FET Studio | 149 ns | 192 ns | 420 ns |
+| VCA Studio | 149 ns (0,71 %) | 191 ns | 418 ns |
+| FET Studio | 148 ns | 191 ns | 418 ns |
 | VCA Klassik | 126 ns | 171 ns | 387 ns |
-| VCA Bus | 139 ns | 182 ns | 410 ns |
-| FET Vintage | 164 ns | 208 ns | 435 ns |
-| Opto Röhre | 149 ns | 193 ns | 420 ns |
+| VCA Bus | 139 ns | 181 ns | 408 ns |
+| FET Vintage | 164 ns | 207 ns | 433 ns |
+| Opto Röhre | 149 ns | 192 ns | 417 ns |
 
 ![Rechenzeit](leistung.png)
 

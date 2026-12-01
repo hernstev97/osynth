@@ -85,7 +85,7 @@ pub fn linie_hz(k: usize) -> f64 {
 /// Harmonische und Aliasing nie auf dieselbe Linie fallen wie ein Vielfaches der Blockrate)
 pub fn linie_bei(hz: f64) -> usize {
     let k = (hz * N as f64 / SR).round() as usize;
-    if k % 2 == 0 { k + 1 } else { k }
+    if k.is_multiple_of(2) { k + 1 } else { k }
 }
 
 /// Sinus mit Spitzenpegel `spitze_db` (dBFS), `n` Samples
@@ -131,8 +131,8 @@ pub fn spektrum(x: &[f32]) -> Vec<f64> {
 pub struct Klirr {
     /// Amplitude der Grundwelle
     pub grund: f64,
-    /// 2. bis 10. Harmonische relativ zur Grundwelle (linear); 0, wo sie über der halben
-    /// Abtastrate läge
+    /// Zweite bis zehnte Harmonische relativ zur Grundwelle (linear); 0, wo sie über der
+    /// halben Abtastrate läge
     pub harmonische: [f64; 9],
     /// Summe aller Harmonischen unterhalb der halben Abtastrate, relativ (linear)
     pub thd: f64,

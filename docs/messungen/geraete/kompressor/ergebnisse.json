@@ -217,11 +217,11 @@
   "verzerrung_laufzeit_tief_samples_rechnerisch": 4.7075,
   "verzerrung_laufzeit_10khz_samples_rechnerisch": 5.6303,
   "verzerrung_laufzeit_20khz_samples_rechnerisch": 12.9515,
-  "ns_je_sample_digital": 63.7357,
-  "ns_je_sample_studio_vca": 148.9397,
-  "ns_je_sample_studio_fet": 148.3461,
-  "ns_je_sample_klassik_vca": 126.0818,
-  "ns_je_sample_bus_vca": 138.547,
-  "ns_je_sample_vintage_fet": 163.9385,
-  "ns_je_sample_opto": 148.3755
+  "ns_je_sample_digital": 63.7207,
+  "ns_je_sample_studio_vca": 148.9365,
+  "ns_je_sample_studio_fet": 148.3983,
+  "ns_je_sample_klassik_vca": 125.9671,
+  "ns_je_sample_bus_vca": 138.6424,
+  "ns_je_sample_vintage_fet": 164.0408,
+  "ns_je_sample_opto": 148.5089
 }
