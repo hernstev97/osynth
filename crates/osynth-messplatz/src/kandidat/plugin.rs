@@ -366,22 +366,26 @@ impl PluginKandidat {
         let n = ein[0].len();
         debug_assert!(n == ein[1].len() && n <= MAX_FRAMES);
         let shm = self.shm()?;
-        let h = shm.header_mut();
+        let h = shm.header();
         if h.pausiert.load(Ordering::Acquire) != 0 {
             if streng {
                 return Err(format!("{}: {MITTEN_DRIN}", self.spec_text));
             }
             self.fortsetzung_abwarten()?;
         }
-        h.input[0][..n].copy_from_slice(ein[0]);
-        h.input[1][..n].copy_from_slice(ein[1]);
+        unsafe {
+            h.input_mut(0, n).copy_from_slice(ein[0]);
+            h.input_mut(1, n).copy_from_slice(ein[1]);
+        }
         let ne = self.wartend.len().min(EREIGNISSE_JE_BLOCK);
-        for (platz, (id, wert)) in h.events.iter_mut().zip(self.wartend.drain(..ne)) {
-            *platz = Ev { offset: 0, kind: EV_PARAM, param_id: id, value: wert, ..Default::default() };
+        for (idx, (id, wert)) in self.wartend.drain(..ne).enumerate() {
+            unsafe {
+                h.set_event(idx, Ev { offset: 0, kind: EV_PARAM, param_id: id, value: wert, ..Default::default() });
+            }
         }
         h.n_events.store(ne as u32, Ordering::Release);
         h.neben_ein_gefuellt.store(0, Ordering::Release);
-        h.transport = self.transport();
+        unsafe { h.set_transport(self.transport()) };
         let Some((seq, t0)) = engine_send(h, n as u32) else {
             return Err(self.ausfallen("Plugin-Prozess hängt noch am vorigen Block".into()));
         };
@@ -411,8 +415,10 @@ impl PluginKandidat {
             return Err(format!("{}: {MITTEN_DRIN}", self.spec_text));
         }
         if let Some([l, r]) = aus {
-            l.copy_from_slice(&h.output[0][..n]);
-            r.copy_from_slice(&h.output[1][..n]);
+            unsafe {
+                l.copy_from_slice(h.output_slice(0, n));
+                r.copy_from_slice(h.output_slice(1, n));
+            }
         }
         Ok(h.plugin_ns.load(Ordering::Relaxed))
     }

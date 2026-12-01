@@ -90,8 +90,10 @@ pub enum InstanzZustand {
 const ABSTURZ_FENSTER: Duration = Duration::from_secs(30);
 /// … ab so vielen kein Neustart mehr.
 const ABSTURZ_GRENZE: usize = 3;
-/// Zustand spätestens so oft sichern
-const SICHERN_ALLE: Duration = Duration::from_secs(1);
+/// Zustand spätestens so oft sichern, falls ein Plugin Änderungen nicht über Events meldet (W4:
+/// vorher 1 s – verursacht bei großen Plugins wie Kontakt/Serum unnötige Dauerlast; echte
+/// Änderungen sichern weiter nach `SICHERN_NACH_AENDERUNG` sowie explizit vor Speichern/Export).
+const SICHERN_ALLE: Duration = Duration::from_secs(30);
 /// nach einer Parameteränderung so lange warten (weitere Änderungen bündeln)
 const SICHERN_NACH_AENDERUNG: Duration = Duration::from_millis(250);
 /// kein Block fertig seit … = Prozess hängt
@@ -115,6 +117,8 @@ struct Instanz {
     worker: Mutex<Option<Worker>>,
     kanal: Mutex<Option<Kanal>>,
     zustand: Mutex<InstanzZustand>,
+    /// Serialisiert `neu_starten` und `absturz`, damit nie zwei Worker gleichzeitig starten (W10)
+    start_sperre: Mutex<()>,
     /// zuletzt gesicherter Zustand (für Neustart und, während des Neustarts, zum Speichern)
     gesichert: Mutex<Option<Vec<u8>>>,
     /// Zeit der letzten Sicherung
@@ -177,6 +181,7 @@ impl Host {
             worker: Mutex::new(None),
             kanal: Mutex::new(None),
             zustand: Mutex::new(InstanzZustand::Laedt),
+            start_sperre: Mutex::new(()),
             gesichert: Mutex::new(zustand.map(|z| z.to_vec())),
             gesichert_um: Mutex::new(Instant::now()),
             ende: AtomicBool::new(false),
@@ -224,6 +229,7 @@ impl Host {
     /// Meldet `NeuGestartet { ms }` bzw. `Fehler`. Ein offenes Fenster bleibt zu.
     pub fn neu_starten(&self, plugin_id: &str) -> Result<(), String> {
         let i = self.instanz(plugin_id)?;
+        let _start_guard = i.start_sperre.lock().unwrap();
         {
             let mut z = i.zustand.lock().unwrap();
             if matches!(*z, InstanzZustand::Neustart | InstanzZustand::Laedt) {
@@ -237,7 +243,7 @@ impl Host {
         i.platz.als_tot_markieren();
         *i.kanal.lock().unwrap() = None;
         if let Some(mut w) = i.worker.lock().unwrap().take() {
-            w.kill();
+            w.beenden_sanft();
         }
         if i.fenster_offen.swap(false, Ordering::AcqRel) {
             i.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: i.id.clone() });
@@ -514,7 +520,7 @@ impl Instanz {
                             self.geteilt.melden(HostEreignis::FensterGeschlossen { plugin_id: self.id.clone() })
                         }
                         OUT_LATENZ => self.platz.latenz.store(e.wert as u32, Ordering::Relaxed),
-                        OUT_ZUSTAND => sichern_bald = true,
+                        OUT_ZUSTAND | osynth_ipc::OUT_PARAMS_NEU => sichern_bald = true,
                         OUT_GESTE_BEGINN | OUT_GESTE_ENDE => {
                             // Reihenfolge wahren: erst die Werte, die vor der Geste kamen
                             self.parameter_melden(&mut params);
@@ -577,6 +583,10 @@ impl Instanz {
     }
 
     fn absturz(&self) {
+        let _start_guard = self.start_sperre.lock().unwrap();
+        if self.ende.load(Ordering::Acquire) {
+            return;
+        }
         self.platz.als_tot_markieren();
         *self.kanal.lock().unwrap() = None;
         if let Some(mut w) = self.worker.lock().unwrap().take() {
@@ -654,6 +664,6 @@ fn beenden(i: &Instanz) {
     i.platz.als_tot_markieren();
     *i.kanal.lock().unwrap() = None;
     if let Some(mut w) = i.worker.lock().unwrap().take() {
-        w.kill();
+        w.beenden_sanft();
     }
 }

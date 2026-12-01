@@ -23,7 +23,7 @@
 //! eine Blockdauer). Hält der Audio-Thread länger als 2 s eine Anfrage fest (die Engine hat
 //! `abholen` nie aufgerufen), wird der alte Block absichtlich nicht freigegeben (kleines Leck statt
 //! Zugriff auf freigegebenen Speicher).
-use osynth_ipc::{Ev, MAX_EVENTS, MAX_FRAMES, Outcome, Shm, Transport, engine_send};
+use osynth_ipc::{Ev, MAX_FRAMES, Outcome, Shm, Transport, engine_send};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -178,7 +178,8 @@ impl PluginPlatz {
             self.freigeben();
             return None;
         }
-        let h = unsafe { (*p).header_mut() };
+        let shm = unsafe { &*p };
+        let h = shm.header();
         // Erst prüfen, ob der Prozess den vorigen Block fertig hat; sonst nichts überschreiben.
         // Während einer Neuaktivierung (CLAP request_restart) gar nicht anstoßen.
         if h.done.load(Ordering::Acquire) != h.req.load(Ordering::Acquire) || h.pausiert.load(Ordering::Acquire) != 0 {
@@ -186,14 +187,16 @@ impl PluginPlatz {
             self.freigeben();
             return None;
         }
-        h.input[0][..n].copy_from_slice(&eingang[0][..n]);
-        h.input[1][..n].copy_from_slice(&eingang[1][..n]);
-        let shm = unsafe { &*p };
+        unsafe {
+            h.input_mut(0, n).copy_from_slice(&eingang[0][..n]);
+            h.input_mut(1, n).copy_from_slice(&eingang[1][..n]);
+        }
         let mut gefuellt = 0u32;
-        for (b, q) in neben.iter().enumerate().take((h.n_neben_ein as usize).min(osynth_ipc::MAX_NEBEN_BUSSE)) {
-            let d = h.neben_ein[b];
+        for (b, q) in neben.iter().enumerate().take(h.neben_ein_anzahl()) {
+            let Some(d) = h.neben_ein_bus(b) else { break };
             for c in 0..d.im_vorrat as usize {
-                let Some(k) = shm.neben_kanal(d.erster as usize + c) else { break };
+                let Some(idx) = (d.erster as usize).checked_add(c) else { break };
+                let Some(k) = shm.neben_kanal(idx) else { break };
                 let k = &mut k[..n];
                 match (d.kanaele, c) {
                     (1, 0) => {
@@ -208,10 +211,9 @@ impl PluginPlatz {
             gefuellt |= 1 << b;
         }
         h.neben_ein_gefuellt.store(gefuellt, Ordering::Release);
-        let ne = ereignisse.len().min(MAX_EVENTS);
-        h.events[..ne].copy_from_slice(&ereignisse[..ne]);
+        let ne = unsafe { h.events_copy_from(ereignisse) };
         h.n_events.store(ne as u32, Ordering::Release);
-        h.transport = *transport;
+        unsafe { h.set_transport(*transport) };
         match engine_send(h, n as u32) {
             Some((seq, t0)) => Some(Anfrage { seq, t0, n: n as u32, shm: p }),
             None => {
@@ -231,8 +233,10 @@ impl PluginPlatz {
         if ok {
             let n = a.n as usize;
             let [l, r] = ausgang;
-            l[..n].copy_from_slice(&h.output[0][..n]);
-            r[..n].copy_from_slice(&h.output[1][..n]);
+            unsafe {
+                l[..n].copy_from_slice(h.output_slice(0, n));
+                r[..n].copy_from_slice(h.output_slice(1, n));
+            }
             self.rechenzeit_ns.store(h.plugin_ns.load(Ordering::Relaxed), Ordering::Relaxed);
             self.bloecke_ok.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -273,7 +277,7 @@ mod tests {
         let mut last = shm.header().req.load(Ordering::Acquire);
         std::thread::spawn(move || {
             let p = p;
-            let h = unsafe { (*p.0).header_mut() };
+            let h = unsafe { (*p.0).header() };
             loop {
                 while h.req.load(Ordering::Acquire) == last {
                     if h.shutdown.load(Ordering::Acquire) != 0 {
@@ -284,8 +288,12 @@ mod tests {
                 let cur = h.req.load(Ordering::Acquire);
                 let n = h.nframes.load(Ordering::Relaxed) as usize;
                 for c in 0..2 {
-                    for i in 0..n {
-                        h.output[c][i] = h.input[c][i] * generation;
+                    unsafe {
+                        let inp = h.input_slice(c, n);
+                        let out = h.output_mut(c, n);
+                        for i in 0..n {
+                            out[i] = inp[i] * generation;
+                        }
                     }
                 }
                 last = cur;

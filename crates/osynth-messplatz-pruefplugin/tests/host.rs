@@ -52,14 +52,16 @@ impl Platz {
     /// Einen Block rechnen (höchstens 4096 Samples), mit Parameter-Ereignissen.
     fn block(&mut self, l: &[f32], r: &[f32], ereignisse: &[Ev]) -> (Vec<f32>, Vec<f32>) {
         let n = l.len();
-        let h = self.w.shm.header_mut();
-        h.input[0][..n].copy_from_slice(l);
-        h.input[1][..n].copy_from_slice(r);
-        h.events[..ereignisse.len()].copy_from_slice(ereignisse);
-        h.n_events.store(ereignisse.len() as u32, Ordering::Release);
+        let h = self.w.shm.header();
+        let nev = unsafe {
+            h.input_mut(0, n).copy_from_slice(l);
+            h.input_mut(1, n).copy_from_slice(r);
+            h.events_copy_from(ereignisse)
+        };
+        h.n_events.store(nev as u32, Ordering::Release);
         let (ergebnis, _) = engine_roundtrip(h, n as u32, 5_000_000_000);
         assert_eq!(ergebnis, Outcome::Ok, "Block ist ausgefallen");
-        (h.output[0][..n].to_vec(), h.output[1][..n].to_vec())
+        unsafe { (h.output_slice(0, n).to_vec(), h.output_slice(1, n).to_vec()) }
     }
 
     /// Ein Signal in Blöcken rechnen; `ereignisse` nennt (Sample im Signal, ID, natürlicher Wert).

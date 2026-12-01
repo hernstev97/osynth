@@ -228,6 +228,9 @@ pub struct ClapAudio {
     regler: crate::clap_regler::Uebersetzer,
     scratch_in: Vec<Vec<f32>>,
     scratch_out: Vec<Vec<f32>>,
+    /// Vorab allokierte Zeiger-Vektoren für alle Ein-/Ausgangskanäle (auch > 32 Kanäle, K6; null RT-Allokation).
+    in_ptr: Vec<usize>,
+    out_ptr: Vec<usize>,
     steady: u64,
     sort_buf: Box<[osynth_ipc::Ev; osynth_ipc::MAX_EVENTS]>,
     sr: f64,
@@ -339,6 +342,8 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
         out_ports: AudioPorts::with_capacity(tout.max(2), ports.1.len().max(1)),
         scratch_in: (0..tin.max(2)).map(|_| vec![0.0; osynth_ipc::MAX_FRAMES]).collect(),
         scratch_out: (0..tout.max(2)).map(|_| vec![0.0; osynth_ipc::MAX_FRAMES]).collect(),
+        in_ptr: vec![0usize; tin.max(2)],
+        out_ptr: vec![0usize; tout.max(2)],
         ports: ports.clone(),
         main_in,
         main_out,
@@ -372,10 +377,11 @@ pub fn load(path: &str, id: Option<&str>, sr: f64, rl: RunLoopRef) -> Result<(Bo
 impl ClapMain {
     /// Kanalzahlen der Neben-Ein- und -Ausgänge (alle Ports außer dem Haupt-Port)
     fn neben(&self) -> (Vec<u32>, Vec<u32>) {
-        let h = crate::header();
-        let lies = |n: usize, v: &[osynth_ipc::NebenBus]| v[..n].iter().map(|b| b.kanaele).collect::<Vec<_>>();
-        match h {
-            Some(h) => (lies(h.n_neben_ein as usize, &h.neben_ein), lies(h.n_neben_aus as usize, &h.neben_aus)),
+        match crate::shm() {
+            Some(s) => (
+                s.neben_eingaenge().into_iter().map(|b| b.kanaele).collect(),
+                s.neben_ausgaenge().into_iter().map(|b| b.kanaele).collect(),
+            ),
             None => (Vec::new(), Vec::new()),
         }
     }
@@ -483,7 +489,19 @@ impl MainSide for ClapMain {
         let h = inst.plugin_handle();
         let st = h.get_extension::<PluginState>().ok_or("Plugin hat keine state-Erweiterung")?;
         let mut r: &[u8] = d;
-        st.load(&h, &mut r).map_err(|e| format!("{e:?}"))
+        st.load(&h, &mut r).map_err(|e| format!("{e:?}"))?;
+        // W1: Latenz nach dem Laden eines Presets sofort neu abfragen (z. B. Linear Phase / Oversampling)
+        if let Some(lat_ext) = h.get_extension::<PluginLatency>() {
+            let l = lat_ext.get(&h);
+            if l != self.latency {
+                self.latency = l;
+                if let Some(sh) = crate::header() {
+                    sh.plugin_latency.store(l, Ordering::Release);
+                }
+                crate::melde(osynth_ipc::OUT_LATENZ, 0, l as f64);
+            }
+        }
+        Ok(())
     }
     fn open_window(&mut self, rl: &RunLoopRef, scale: f64, title: &str) -> Result<serde_json::Value, String> {
         if self.gui_open {
@@ -525,7 +543,10 @@ impl MainSide for ClapMain {
         let resizable = g.can_resize(&h);
         let win = X11Window::new(title, size.width as u16, size.height as u16, resizable)?;
         rl.add_extra_fd(win.fd());
-        unsafe { g.set_parent(&h, ClapWindow::from_x11_handle(win.window as _)) }.map_err(|e| format!("set_parent: {e:?}"))?;
+        if let Err(e) = unsafe { g.set_parent(&h, ClapWindow::from_x11_handle(win.window as _)) } {
+            rl.remove_extra_fd(win.fd());
+            return Err(format!("set_parent: {e:?}"));
+        }
         g.show(&h).ok();
         let wid = win.window;
         self.win = Some(win);
@@ -542,7 +563,10 @@ impl MainSide for ClapMain {
             }
             self.gui_open = false;
         }
-        self.win = None;
+        // K1: X11-FD vor dem Schließen aus der RunLoop entfernen (sonst 100 % CPU POLLNVAL-Spin)
+        if let Some(w) = self.win.take() {
+            self.rl.remove_extra_fd(w.fd());
+        }
     }
     fn idle(&mut self) {
         let fired = self.rl.take_clap_fired();
@@ -580,8 +604,9 @@ impl MainSide for ClapMain {
                 }
                 Err(e) => {
                     // ohne Prozessor bliebe der Platz pausiert; Prozess beenden, die Aufsicht startet neu
+                    // (Exitcode 4 ≠ EXIT_LAYOUT=3, L1)
                     crate::log(&format!("Neuaktivierung fehlgeschlagen: {e:?}, beende Prozess"));
-                    std::process::exit(3);
+                    std::process::exit(4);
                 }
             }
             drop(inst);
@@ -696,7 +721,7 @@ impl ClapAudio {
     }
 
     fn transport(&mut self, h: &Header, n: usize) -> TransportEvent {
-        let t = h.transport;
+        let t = unsafe { h.transport() };
         let mut flags = TransportFlags::HAS_TEMPO | TransportFlags::HAS_BEATS_TIMELINE | TransportFlags::HAS_SECONDS_TIMELINE | TransportFlags::HAS_TIME_SIGNATURE;
         let (tempo, beats, bar, samples, num, den) = if t.tempo > 0.0 {
             if t.playing != 0 {
@@ -757,14 +782,13 @@ impl AudioProc for ClapAudio {
             let _ = p.ensure_processing_started();
         }
     }
-    fn pflege(&mut self, h: &mut Header) {
-        let hh: &Header = unsafe { &*(h as *const Header) };
+    fn pflege(&mut self, h: &Header) {
         if self.neu.abgeben.swap(false, Ordering::AcqRel)
             && let Some(p) = self.proc_.take()
         {
             h.pausiert.store(1, Ordering::Release);
             // stop_processing gehört in den Audio-Thread
-            let stopped = crate::count_plugin_allocs(hh, || p.into_stopped());
+            let stopped = crate::count_plugin_allocs(h, || p.into_stopped());
             if let Err(e) = self.neu.zum_main.push(stopped) {
                 // kann nicht passieren (Ring hat Platz für genau diesen einen); zurücknehmen
                 let rtrb::PushError::Full(p) = e;
@@ -779,12 +803,11 @@ impl AudioProc for ClapAudio {
             h.pausiert.store(0, Ordering::Release);
         }
     }
-    fn flush(&mut self, h: &mut Header) {
+    fn flush(&mut self, h: &Header) {
         let Some(params) = self.params else { return };
         self.ev_in.clear();
         self.ev_out.clear();
         let (ev_in, ev_out) = (&self.ev_in, &mut self.ev_out);
-        let hh: &Header = unsafe { &*(h as *const Header) };
         // aktiv (gestartet oder angehalten): flush gehört in den Audio-Thread
         let mut handle = match &mut self.proc_ {
             Some(PluginAudioProcessor::Started(s)) => s.plugin_handle(),
@@ -792,16 +815,15 @@ impl AudioProc for ClapAudio {
             #[allow(unreachable_patterns)]
             _ => return,
         };
-        crate::count_plugin_allocs(hh, || {
+        crate::count_plugin_allocs(h, || {
             params.flush_active(&mut handle, &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out));
         });
         self.report_out(h);
     }
-    fn process(&mut self, h: &mut Header, n: usize) {
+    fn process(&mut self, h: &Header, n: usize) {
         self.ev_in.clear();
         self.ev_out.clear();
-        let hh: &Header = unsafe { &*(h as *const Header) };
-        for e in crate::events_sorted(hh, n, &mut self.sort_buf) {
+        for e in crate::events_sorted(h, n, &mut self.sort_buf) {
             match e.kind {
                 0 => {
                     let st = e.status & 0xF0;
@@ -844,21 +866,21 @@ impl AudioProc for ClapAudio {
                     }
                 }
                 1 => {
-                    let v = self.table.to_plain(e.param_id, e.value);
-                    self.ev_in.push(&ParamValueEvent::new(e.offset, ClapId::new(e.param_id), Pckn::match_all(), v));
-                    // Automation (OSY-21) ist keine Zustandsänderung: nicht jedes Mal sichern
-                    if e.flags & osynth_ipc::EV_FLAG_AUTOMATION == 0 {
-                        h.param_seq.fetch_add(1, Ordering::Relaxed);
+                    if let Some(cid) = ClapId::from_raw(e.param_id) {
+                        let v = self.table.to_plain(e.param_id, e.value);
+                        self.ev_in.push(&ParamValueEvent::new(e.offset, cid, Pckn::match_all(), v));
+                        // Automation (OSY-21) ist keine Zustandsänderung: nicht jedes Mal sichern
+                        if e.flags & osynth_ipc::EV_FLAG_AUTOMATION == 0 {
+                            h.param_seq.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                 }
                 _ => {}
             }
         }
         crate::clear_output(h, n);
-        let transport = self.transport(hh, n);
-        // Haupt-Port = unser Stereo-Kanal, weitere Ports = Ablage. Zeiger vorab sammeln (keine Reservierung).
-        let mut in_ptr: [*mut f32; 32] = [std::ptr::null_mut(); 32];
-        let mut out_ptr: [*mut f32; 32] = [std::ptr::null_mut(); 32];
+        let transport = self.transport(h, n);
+        // Haupt-Port = unser Stereo-Kanal, weitere Ports = eigene Ablagepuffer (K6: beliebig viele Kanäle, kein Aliasing).
         let (mut k, mut si) = (0usize, 0usize);
         let mut neben = 0usize;
         for (p, ch) in self.ports.0.iter().enumerate() {
@@ -868,26 +890,28 @@ impl AudioProc for ClapAudio {
                 neben += 1;
             }
             for c in 0..*ch as usize {
-                if k < 32 {
-                    // Neben-Eingang (Sidechain): Kanal aus dem Vorrat, wenn die Engine ihn gefüllt hat
-                    let sc = if main { None } else { crate::neben_ein_kanal(hh, bus, c) };
-                    in_ptr[k] = if let Some(q) = sc {
+                if k < self.in_ptr.len() {
+                    let sc = if main { None } else { crate::neben_ein_kanal(h, bus, c) };
+                    let ptr: *mut f32 = if let Some(q) = sc {
                         q
                     } else if main && *ch == 1 {
                         let q = &mut self.scratch_in[si];
+                        let in_l = unsafe { h.input_slice(0, n) };
+                        let in_r = unsafe { h.input_slice(1, n) };
                         for i in 0..n {
-                            q[i] = 0.5 * (h.input[0][i] + h.input[1][i]);
+                            q[i] = 0.5 * (in_l[i] + in_r[i]);
                         }
                         si += 1;
                         q.as_mut_ptr()
                     } else if main && c < 2 {
-                        h.input[c].as_mut_ptr()
+                        h.input_ptr(c)
                     } else {
                         let q = &mut self.scratch_in[si];
                         q[..n].fill(0.0);
                         si += 1;
                         q.as_mut_ptr()
                     };
+                    self.in_ptr[k] = ptr as usize;
                     k += 1;
                 }
             }
@@ -901,21 +925,23 @@ impl AudioProc for ClapAudio {
                 neben += 1;
             }
             for c in 0..*ch as usize {
-                if k2 < 32 {
-                    let aus = if main { None } else { crate::neben_aus_kanal(hh, bus, c) };
-                    out_ptr[k2] = if let Some(q) = aus {
+                if k2 < self.out_ptr.len() {
+                    let aus = if main { None } else { crate::neben_aus_kanal(h, bus, c) };
+                    let ptr: *mut f32 = if let Some(q) = aus {
                         q
                     } else if main && c < 2 {
-                        h.output[c].as_mut_ptr()
+                        h.output_ptr(c)
                     } else {
                         let q = self.scratch_out[so].as_mut_ptr();
                         so += 1;
                         q
                     };
+                    self.out_ptr[k2] = ptr as usize;
                     k2 += 1;
                 }
             }
         }
+        let in_ptrs = &self.in_ptr;
         let mut base_in = 0usize;
         let in_bufs = self.in_ports.with_input_buffers(self.ports.0.iter().map(|ch| {
             let b = base_in;
@@ -923,43 +949,40 @@ impl AudioProc for ClapAudio {
             AudioPortBuffer {
                 latency: 0,
                 channels: AudioPortBufferType::f32_input_only((0..*ch as usize).map(move |c| {
-                    InputChannel::variable(unsafe { std::slice::from_raw_parts_mut(in_ptr[(b + c).min(31)], n) })
+                    InputChannel::variable(unsafe { std::slice::from_raw_parts_mut(in_ptrs[b + c] as *mut f32, n) })
                 })),
             }
         }));
+        let out_ptrs = &self.out_ptr;
         let mut base_out = 0usize;
         let mut out_bufs = self.out_ports.with_output_buffers(self.ports.1.iter().map(|ch| {
             let b = base_out;
             base_out += *ch as usize;
             AudioPortBuffer {
                 latency: 0,
-                channels: AudioPortBufferType::f32_output_only((0..*ch as usize).map(move |c| unsafe { std::slice::from_raw_parts_mut(out_ptr[(b + c).min(31)], n) })),
+                channels: AudioPortBufferType::f32_output_only((0..*ch as usize).map(move |c| unsafe {
+                    std::slice::from_raw_parts_mut(out_ptrs[b + c] as *mut f32, n)
+                })),
             }
         }));
         if self.proc_.is_none() {
             // Neuaktivierung läuft (Block kam noch vor `pausiert`): Effekt reicht durch
-            for c in 0..2 {
-                let (i, o) = (&h.input[c][..n], &mut h.output[c][..n]);
-                o.copy_from_slice(i);
-            }
+            unsafe { h.copy_input_to_output(n) };
             return;
         }
         if let Some(Ok(started)) = self.proc_.as_mut().map(|p| p.ensure_processing_started()) {
             let (ev_in, ev_out, steady) = (&self.ev_in, &mut self.ev_out, self.steady);
-            crate::count_plugin_allocs(hh, || {
+            crate::count_plugin_allocs(h, || {
                 let _ = started.process(&in_bufs, &mut out_bufs, &InputEvents::from_buffer(ev_in), &mut OutputEvents::from_buffer(ev_out), Some(steady), Some(&transport));
             });
         }
         // Mono-Ausgang auf beide Seiten; ohne Ausgang Stille
         match self.main_out {
-            Some(p) if self.ports.1[p] == 1 => {
-                let (l, r) = h.output.split_at_mut(1);
-                r[0][..n].copy_from_slice(&l[0][..n]);
-            }
+            Some(p) if self.ports.1[p] == 1 => unsafe { h.output_copy_l_to_r(n) },
             None => crate::clear_output(h, n),
             _ => {}
         }
-        self.report_out(hh);
+        self.report_out(h);
         self.steady += n as u64;
     }
 }

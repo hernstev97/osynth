@@ -118,6 +118,7 @@ impl Worker {
         }
         let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
         ours.set_read_timeout(Some(Duration::from_secs(10))).ok();
+        ours.set_write_timeout(Some(Duration::from_secs(10))).ok();
         let reader = match ours.try_clone() {
             Ok(r) => r,
             Err(e) => {
@@ -155,11 +156,13 @@ impl Worker {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Anfrage mit eigener Frist (Antwort muss bis dahin da sein, sonst Fehler).
+    /// Anfrage mit eigener Frist (Senden und Antwort müssen bis dahin da sein, sonst Fehler, W5).
     pub fn request_frist(&mut self, r: &Request, frist: Duration) -> Result<Reply, String> {
         let _ = self.writer.set_read_timeout(Some(frist));
+        let _ = self.writer.set_write_timeout(Some(frist));
         let res = self.request(r);
         let _ = self.writer.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = self.writer.set_write_timeout(Some(Duration::from_secs(10)));
         res
     }
 
@@ -186,6 +189,19 @@ impl Worker {
     pub fn info(&mut self) -> Result<serde_json::Value, String> {
         let r = self.request(&Request::Info)?;
         r.info.ok_or(r.error.unwrap_or_default())
+    }
+
+    /// Sanftes Beenden (L1): zuerst `Request::Quit` mit kurzer Frist, damit Plugins (und
+    /// yabridge/Wine-Hilfsprozesse) sauber abbauen können; fällt sonst auf `SIGKILL` zurück.
+    pub fn beenden_sanft(&mut self) {
+        if self.is_alive() {
+            let _ = self.request_frist(&Request::Quit, Duration::from_millis(200));
+            let frist = Instant::now() + Duration::from_millis(200);
+            while self.is_alive() && Instant::now() < frist {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.kill();
     }
 
     pub fn kill(&mut self) {

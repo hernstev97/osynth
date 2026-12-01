@@ -578,6 +578,7 @@ pub struct Vst3Main {
     params: Vec<(u32, String)>,
     view: Option<ComPtr<IPlugView>>,
     frame: Option<ComWrapper<Frame>>,
+    rl: RunLoopRef,
     win: Rc<RefCell<Option<X11Window>>>,
     latency: u32,
     in_buses: Vec<i32>,
@@ -601,6 +602,11 @@ pub struct Vst3Audio {
     main_in: Option<usize>,
     main_out: Option<usize>,
     scratch: Vec<Vec<f32>>,
+    /// Vorab allokierte Bus-Strukturen (K6: beliebig viele Busse/Kanäle z. B. Kontakt 8, null RT-Allokation).
+    ins_buf: Vec<AudioBusBuffers>,
+    outs_buf: Vec<AudioBusBuffers>,
+    in_ptrs: Vec<Vec<*mut f32>>,
+    out_ptrs: Vec<Vec<*mut f32>>,
     ctx: ProcessContext,
     sr: f64,
     midi_map: Box<[u32]>,
@@ -783,7 +789,11 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
         let mut fi: PFactoryInfo = std::mem::zeroed();
         factory.getFactoryInfo(&mut fi);
 
-        let max_ch = in_buses.iter().chain(out_buses.iter()).map(|c| *c as usize).sum::<usize>() + 4;
+        let max_ch = in_buses.iter().chain(out_buses.iter()).map(|c| (*c).max(0) as usize).sum::<usize>() + 4;
+        let in_ptrs: Vec<Vec<*mut f32>> = in_buses.iter().map(|c| vec![std::ptr::null_mut(); (*c).max(0) as usize]).collect();
+        let out_ptrs: Vec<Vec<*mut f32>> = out_buses.iter().map(|c| vec![std::ptr::null_mut(); (*c).max(0) as usize]).collect();
+        let ins_buf: Vec<AudioBusBuffers> = (0..in_buses.len()).map(|_| std::mem::zeroed()).collect();
+        let outs_buf: Vec<AudioBusBuffers> = (0..out_buses.len()).map(|_| std::mem::zeroed()).collect();
         let mut ctx: ProcessContext = std::mem::zeroed();
         ctx.sampleRate = sr;
         ctx.tempo = 120.0;
@@ -800,6 +810,10 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
             main_in,
             main_out,
             scratch: (0..max_ch).map(|_| vec![0.0; osynth_ipc::MAX_FRAMES]).collect(),
+            ins_buf,
+            outs_buf,
+            in_ptrs,
+            out_ptrs,
             ctx,
             sr,
             midi_map,
@@ -819,6 +833,7 @@ pub fn load(bundle: &str, cid_hex: Option<&str>, sr: f64, rl: RunLoopRef) -> Res
             params,
             view: None,
             frame: None,
+            rl,
             win: Rc::new(RefCell::new(None)),
             latency: latency as u32,
             in_buses,
@@ -869,8 +884,8 @@ impl MainSide for Vst3Main {
             "format": "vst3", "name": self.name, "vendor": self.vendor,
             "latency_samples": self.latency, "param_count": self.params.len(), "params_first": sample,
             "audio_in_buses": self.in_buses, "audio_out_buses": self.out_buses,
-            "neben_eingaenge": crate::header().map(|h| h.neben_ein[..h.n_neben_ein as usize].iter().map(|b| b.kanaele).collect::<Vec<_>>()).unwrap_or_default(),
-            "neben_ausgaenge": crate::header().map(|h| h.neben_aus[..h.n_neben_aus as usize].iter().map(|b| b.kanaele).collect::<Vec<_>>()).unwrap_or_default(),
+            "neben_eingaenge": crate::shm().map(|s| s.neben_eingaenge().into_iter().map(|b| b.kanaele).collect::<Vec<_>>()).unwrap_or_default(),
+            "neben_ausgaenge": crate::shm().map(|s| s.neben_ausgaenge().into_iter().map(|b| b.kanaele).collect::<Vec<_>>()).unwrap_or_default(),
         })
     }
     fn params(&mut self) -> Vec<serde_json::Value> {
@@ -972,6 +987,15 @@ impl MainSide for Vst3Main {
                     c.setState(s.as_com_ref::<IBStream>().unwrap().as_ptr());
                 }
             }
+            // W1: Latenz nach dem Laden eines Presets sofort neu abfragen
+            let l = self.processor_main.getLatencySamples();
+            if l != self.latency {
+                self.latency = l;
+                if let Some(h) = crate::header() {
+                    h.plugin_latency.store(l, std::sync::atomic::Ordering::Release);
+                }
+                crate::melde(osynth_ipc::OUT_LATENZ, 0, l as f64);
+            }
         }
         Ok(())
     }
@@ -1000,11 +1024,13 @@ impl MainSide for Vst3Main {
             let (w, h) = ((r.right - r.left).max(100) as u16, (r.bottom - r.top).max(100) as u16);
             let resizable = view.canResize() == kResultOk;
             let win = X11Window::new(title, w, h, resizable)?;
-            rl.add_extra_fd(win.fd());
+            let wfd = win.fd();
+            rl.add_extra_fd(wfd);
             let wid = win.window;
             *self.win.borrow_mut() = Some(win);
             let res = view.attached(wid as usize as *mut c_void, kPlatformTypeX11EmbedWindowID);
             if res != kResultOk {
+                rl.remove_extra_fd(wfd);
                 *self.win.borrow_mut() = None;
                 return Err(format!("attached: {res}"));
             }
@@ -1026,7 +1052,10 @@ impl MainSide for Vst3Main {
             }
         }
         self.frame = None;
-        *self.win.borrow_mut() = None;
+        // K1: X11-FD vor dem Schließen aus der RunLoop entfernen (sonst 100 % CPU POLLNVAL-Spin)
+        if let Some(w) = self.win.borrow_mut().take() {
+            self.rl.remove_extra_fd(w.fd());
+        }
     }
     fn idle(&mut self) {
         // Werte, die der Prozessor bekommen hat, im Controller nachziehen (Fenster zeigt sie an)
@@ -1081,7 +1110,7 @@ impl AudioProc for Vst3Audio {
             h.plugin_latency.store(unsafe { self.processor.getLatencySamples() }, std::sync::atomic::Ordering::Release);
         }
     }
-    fn process(&mut self, h: &mut Header, n: usize) {
+    fn process(&mut self, h: &Header, n: usize) {
         // Ereignisse übertragen (nur innerhalb der vorab reservierten Kapazität)
         let ev = unsafe { &mut *self.events.ev.get() };
         ev.clear();
@@ -1091,8 +1120,7 @@ impl AudioProc for Vst3Audio {
         while let Ok((id, v)) = self.from_main.pop() {
             push_param(&self.pin, id, 0, v);
         }
-        let hh: &Header = unsafe { &*(h as *const Header) };
-        for e in crate::events_sorted(hh, n, &mut self.sort_buf) {
+        for e in crate::events_sorted(h, n, &mut self.sort_buf) {
             match e.kind {
                 0 => {
                     let st = e.status & 0xF0;
@@ -1147,38 +1175,34 @@ impl AudioProc for Vst3Audio {
                 _ => {}
             }
         }
-        // Puffer verdrahten: Haupt-Bus = unser Stereo-Kanal, weitere Busse = Ablage (aus, aber vorhanden)
+        // Puffer verdrahten: Haupt-Bus = unser Stereo-Kanal, alle weiteren Busse = eigene Ablagen (K6: kein 8-Bus-Limit)
         crate::clear_output(h, n);
-        let mut si = 0;
-        let mut ins: [AudioBusBuffers; 8] = unsafe { std::mem::zeroed() };
-        let mut outs: [AudioBusBuffers; 8] = unsafe { std::mem::zeroed() };
-        let mut in_ptrs: [[*mut f32; 8]; 8] = [[std::ptr::null_mut(); 8]; 8];
-        let mut out_ptrs: [[*mut f32; 8]; 8] = [[std::ptr::null_mut(); 8]; 8];
-        let nin = self.in_buses.len().min(8);
-        let nout = self.out_buses.len().min(8);
+        let mut si = 0usize;
+        let nin = self.in_buses.len();
+        let nout = self.out_buses.len();
         let mut neben = 0usize;
         for b in 0..nin {
-            let ch = (self.in_buses[b] as usize).min(8);
+            let ch = self.in_ptrs[b].len();
             let main = Some(b) == self.main_in;
             let bus = neben;
             if !main {
                 neben += 1;
             }
             for c in 0..ch {
-                // Neben-Eingang (Sidechain): Kanal aus dem Vorrat, wenn die Engine ihn gefüllt hat
                 let sc = if main { None } else { crate::neben_ein_kanal(h, bus, c) };
-                in_ptrs[b][c] = if let Some(q) = sc {
+                self.in_ptrs[b][c] = if let Some(q) = sc {
                     q
                 } else if main && ch == 1 {
-                    // Mono-Eingang: Mitte aus L und R
                     let p = &mut self.scratch[si];
+                    let in_l = unsafe { h.input_slice(0, n) };
+                    let in_r = unsafe { h.input_slice(1, n) };
                     for i in 0..n {
-                        p[i] = 0.5 * (h.input[0][i] + h.input[1][i]);
+                        p[i] = 0.5 * (in_l[i] + in_r[i]);
                     }
                     si += 1;
                     p.as_mut_ptr()
                 } else if main && c < 2 {
-                    h.input[c].as_mut_ptr()
+                    h.input_ptr(c)
                 } else {
                     let p = self.scratch[si].as_mut_ptr();
                     self.scratch[si][..n].fill(0.0);
@@ -1186,26 +1210,28 @@ impl AudioProc for Vst3Audio {
                     p
                 };
             }
-            ins[b].numChannels = ch as i32;
-            ins[b].__field0.channelBuffers32 = in_ptrs[b].as_mut_ptr();
+            self.ins_buf[b].numChannels = ch as i32;
+            self.ins_buf[b].silenceFlags = 0;
+            self.ins_buf[b].__field0.channelBuffers32 = if ch > 0 { self.in_ptrs[b].as_mut_ptr() } else { std::ptr::null_mut() };
         }
         for b in 0..nout {
-            let ch = (self.out_buses[b] as usize).min(8);
+            let ch = self.out_ptrs[b].len();
             let main = Some(b) == self.main_out;
             for c in 0..ch {
-                out_ptrs[b][c] = if main && c < 2 {
-                    h.output[c].as_mut_ptr()
+                self.out_ptrs[b][c] = if main && c < 2 {
+                    h.output_ptr(c)
                 } else {
                     let p = self.scratch[si].as_mut_ptr();
                     si += 1;
                     p
                 };
             }
-            outs[b].numChannels = ch as i32;
-            outs[b].__field0.channelBuffers32 = out_ptrs[b].as_mut_ptr();
+            self.outs_buf[b].numChannels = ch as i32;
+            self.outs_buf[b].silenceFlags = 0;
+            self.outs_buf[b].__field0.channelBuffers32 = if ch > 0 { self.out_ptrs[b].as_mut_ptr() } else { std::ptr::null_mut() };
         }
         // Transport der Engine; ohne Transport (Tempo 0) eigene Uhr mit 120 BPM, gestoppt
-        let t = h.transport;
+        let t = unsafe { h.transport() };
         {
             use ProcessContext_::StatesAndFlags_::*;
             let mut st = kContTimeValid | kSystemTimeValid | kTempoValid | kTimeSigValid | kProjectTimeMusicValid | kBarPositionValid;
@@ -1243,8 +1269,8 @@ impl AudioProc for Vst3Audio {
             numSamples: n as i32,
             numInputs: nin as i32,
             numOutputs: nout as i32,
-            inputs: ins.as_mut_ptr(),
-            outputs: outs.as_mut_ptr(),
+            inputs: if nin > 0 { self.ins_buf.as_mut_ptr() } else { std::ptr::null_mut() },
+            outputs: if nout > 0 { self.outs_buf.as_mut_ptr() } else { std::ptr::null_mut() },
             inputParameterChanges: self.pin.as_com_ref::<IParameterChanges>().unwrap().as_ptr(),
             outputParameterChanges: self.pout.as_com_ref::<IParameterChanges>().unwrap().as_ptr(),
             inputEvents: self.events.as_com_ref::<IEventList>().unwrap().as_ptr(),
@@ -1256,8 +1282,7 @@ impl AudioProc for Vst3Audio {
         // Mono-Ausgang auf beide Seiten
         if let Some(b) = self.main_out {
             if self.out_buses.get(b).copied() == Some(1) {
-                let (l, r) = h.output.split_at_mut(1);
-                r[0][..n].copy_from_slice(&l[0][..n]);
+                unsafe { h.output_copy_l_to_r(n) };
             }
         } else {
             crate::clear_output(h, n);

@@ -90,7 +90,14 @@ impl RunLoop {
     }
     /// zusätzliche eigene Deskriptoren (unsere X11-Verbindung)
     pub fn add_extra_fd(&self, fd: RawFd) {
-        self.inner.borrow_mut().extra_fds.push(fd);
+        let mut i = self.inner.borrow_mut();
+        if !i.extra_fds.contains(&fd) {
+            i.extra_fds.push(fd);
+        }
+    }
+    /// Deskriptor vor dem Schließen wieder austragen (verhindert POLLNVAL-Busy-Spin, K1).
+    pub fn remove_extra_fd(&self, fd: RawFd) {
+        self.inner.borrow_mut().extra_fds.retain(|f| *f != fd);
     }
     pub fn take_extra_ready(&self) -> bool {
         std::mem::take(&mut self.inner.borrow_mut().extra_ready)
@@ -119,14 +126,32 @@ impl RunLoop {
         unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, timeout) };
         let mut i = self.inner.borrow_mut();
         i.ready.clear();
+        let mut ungueltig_fds = Vec::new();
+        let mut ungueltig_extra = Vec::new();
         for (k, p) in pfds.iter().enumerate().skip(1) {
-            if p.revents != 0 {
-                if k - 1 < fd_list.len() {
-                    i.ready.push(p.fd);
-                } else {
-                    i.extra_ready = true;
-                }
+            if p.revents == 0 {
+                continue;
             }
+            if (p.revents & libc::POLLNVAL) != 0 {
+                // Geschlossener FD darf niemals eine 100-%-CPU-POLLNVAL-Schleife auslösen (K1).
+                if k - 1 < fd_list.len() {
+                    ungueltig_fds.push(p.fd);
+                } else {
+                    ungueltig_extra.push(p.fd);
+                }
+                continue;
+            }
+            if k - 1 < fd_list.len() {
+                i.ready.push(p.fd);
+            } else {
+                i.extra_ready = true;
+            }
+        }
+        if !ungueltig_fds.is_empty() {
+            i.fds.retain(|(f, _)| !ungueltig_fds.contains(f));
+        }
+        if !ungueltig_extra.is_empty() {
+            i.extra_fds.retain(|f| !ungueltig_extra.contains(f));
         }
         pfds[0].revents != 0
     }
@@ -163,6 +188,53 @@ impl RunLoop {
                 Target::ClapFd => self.inner.borrow_mut().clap_fired.push(ClapFired::Fd(fd)),
                 Target::ClapTimer(id) => self.inner.borrow_mut().clap_fired.push(ClapFired::Timer(id)),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn remove_extra_fd_und_pollnval_verhindern_busy_spin() {
+        let mut ctrl = [-1i32; 2];
+        let mut extra = [-1i32; 2];
+        assert_eq!(unsafe { libc::pipe(ctrl.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::pipe(extra.as_mut_ptr()) }, 0);
+        let rl = RunLoop::new();
+        rl.add_extra_fd(extra[0]);
+        // 1) Ordnungsgemäßes Entfernen vor close()
+        rl.remove_extra_fd(extra[0]);
+        unsafe {
+            libc::close(extra[0]);
+            libc::close(extra[1]);
+        }
+        let t0 = Instant::now();
+        assert!(!rl.poll_once(ctrl[0], 30));
+        assert!(t0.elapsed() >= Duration::from_millis(20), "poll_once muss warten statt zu spinnen");
+
+        // 2) Defensiv: Selbst falls ein FD ohne remove_extra_fd geschlossen wurde, räumt
+        //    poll_once ihn beim ersten POLLNVAL sofort aus, sodass der zweite Aufruf wartet.
+        let mut extra2 = [-1i32; 2];
+        assert_eq!(unsafe { libc::pipe(extra2.as_mut_ptr()) }, 0);
+        let high = unsafe { libc::fcntl(extra2[0], libc::F_DUPFD, 850) };
+        assert!(high >= 850);
+        rl.add_extra_fd(high);
+        unsafe {
+            libc::close(extra2[0]);
+            libc::close(extra2[1]);
+            libc::close(high);
+        }
+        let _ = rl.poll_once(ctrl[0], 30);
+        let t1 = Instant::now();
+        assert!(!rl.poll_once(ctrl[0], 30));
+        assert!(t1.elapsed() >= Duration::from_millis(20), "nach POLLNVAL-Bereinigung darf kein Spin bleiben");
+
+        unsafe {
+            libc::close(ctrl[0]);
+            libc::close(ctrl[1]);
         }
     }
 }

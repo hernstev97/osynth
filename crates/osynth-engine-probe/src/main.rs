@@ -153,23 +153,25 @@ impl jack::ProcessHandler for Engine {
                     slot.dead.fetch_add(1, Ordering::Relaxed);
                     continue;
                 }
-                let h: &mut Header = unsafe { (*shm_ptr).header_mut() };
-                if slot.role == Role::Effect {
-                    h.input[0][..n].copy_from_slice(&l[..n]);
-                    h.input[1][..n].copy_from_slice(&l[..n]);
-                } else {
-                    h.input[0][..n].fill(0.0);
-                    h.input[1][..n].fill(0.0);
+                let h: &Header = unsafe { (*shm_ptr).header() };
+                unsafe {
+                    if slot.role == Role::Effect {
+                        h.input_mut(0, n).copy_from_slice(&l[..n]);
+                        h.input_mut(1, n).copy_from_slice(&l[..n]);
+                    } else {
+                        h.input_mut(0, n).fill(0.0);
+                        h.input_mut(1, n).fill(0.0);
+                    }
                 }
                 let mut ne = 0;
                 if slot.role == Role::Instrument {
                     for e in &midi[..nm] {
-                        h.events[ne] = *e;
+                        unsafe { h.set_event(ne, *e) };
                         ne += 1;
                     }
                 }
                 for e in &self.pending[k][..self.pending_n[k]] {
-                    h.events[ne] = *e;
+                    unsafe { h.set_event(ne, *e) };
                     ne += 1;
                 }
                 h.n_events.store(ne as u32, Ordering::Release);
@@ -191,7 +193,7 @@ impl jack::ProcessHandler for Engine {
                 let mut pns = 0u64;
                 let shm_ptr = slot.shm.load(Ordering::Acquire);
                 if let Some((seq, t)) = sent[k] {
-                    let h: &mut Header = unsafe { (*shm_ptr).header_mut() };
+                    let h: &Header = unsafe { (*shm_ptr).header() };
                     if self.parallel {
                         let (o, r) = engine_wait(h, seq, t, deadline);
                         outcome[k] = match o { Outcome::Ok => 0, Outcome::Late => 1, Outcome::Busy => 2 };
@@ -203,8 +205,10 @@ impl jack::ProcessHandler for Engine {
                         0 => {
                             self.pending_n[k] = 0;
                             pns = h.plugin_ns.load(Ordering::Relaxed);
-                            out[0][..n].copy_from_slice(&h.output[0][..n]);
-                            out[1][..n].copy_from_slice(&h.output[1][..n]);
+                            unsafe {
+                                out[0][..n].copy_from_slice(h.output_slice(0, n));
+                                out[1][..n].copy_from_slice(h.output_slice(1, n));
+                            }
                             slot.ok.fetch_add(1, Ordering::Relaxed);
                         }
                         1 => {

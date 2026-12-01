@@ -126,7 +126,7 @@ pub struct Header {
     /// Anzahl gerechneter Blöcke
     pub blocks: AtomicU64,
     /// Transport für das Plugin (Tempo-Sync, LFOs, Arpeggiatoren), pro Block von der Engine gesetzt
-    pub transport: Transport,
+    transport: std::cell::UnsafeCell<Transport>,
     /// Zählt jede Parameteränderung im Plugin (von der Engine oder aus dem Fenster) und jedes
     /// „Zustand geändert“ des Plugins. Der Host sichert den Zustand, wenn sich das ändert.
     pub param_seq: AtomicU32,
@@ -140,18 +140,147 @@ pub struct Header {
     pub ring_rt: EvRing,
     /// Rückmeldungen aus dem Hauptthread des Workers (Fenster, `performEdit`, `params.flush`, Latenz).
     pub ring_main: EvRing,
-    pub events: [Ev; MAX_EVENTS],
-    pub input: [[f32; MAX_FRAMES]; CHANNELS],
-    pub output: [[f32; MAX_FRAMES]; CHANNELS],
-    /// Kanäle im Vorrat hinter dem Header (von der Engine beim Anlegen gesetzt)
+    events: std::cell::UnsafeCell<[Ev; MAX_EVENTS]>,
+    input: std::cell::UnsafeCell<[[f32; MAX_FRAMES]; CHANNELS]>,
+    output: std::cell::UnsafeCell<[[f32; MAX_FRAMES]; CHANNELS]>,
+    /// Kanäle im Vorrat hinter dem Header (von der Engine beim Anlegen gesetzt; Host nutzt
+    /// zur Grenzprüfung ausschließlich seine eigene lokale Mapping-Größe `Shm::vorrat`)
     pub neben_vorrat: u32,
     /// Anzahl beschriebener Neben-Eingänge/-Ausgänge (vom Worker vor `ready` gesetzt)
-    pub n_neben_ein: u32,
-    pub n_neben_aus: u32,
+    n_neben_ein: std::cell::UnsafeCell<u32>,
+    n_neben_aus: std::cell::UnsafeCell<u32>,
     /// Bit b = Neben-Eingang b hat in diesem Block Daten von der Engine; sonst Stille
     pub neben_ein_gefuellt: AtomicU32,
-    pub neben_ein: [NebenBus; MAX_NEBEN_BUSSE],
-    pub neben_aus: [NebenBus; MAX_NEBEN_BUSSE],
+    neben_ein: std::cell::UnsafeCell<[NebenBus; MAX_NEBEN_BUSSE]>,
+    neben_aus: std::cell::UnsafeCell<[NebenBus; MAX_NEBEN_BUSSE]>,
+}
+
+impl Header {
+    /// Rohzeiger auf Eingangskanal `c` (`0` = L, `1` = R).
+    #[inline]
+    pub fn input_ptr(&self, c: usize) -> *mut f32 {
+        debug_assert!(c < CHANNELS);
+        unsafe { (*self.input.get())[c].as_mut_ptr() }
+    }
+
+    /// Rohzeiger auf Ausgangskanal `c` (`0` = L, `1` = R).
+    #[inline]
+    pub fn output_ptr(&self, c: usize) -> *mut f32 {
+        debug_assert!(c < CHANNELS);
+        unsafe { (*self.output.get())[c].as_mut_ptr() }
+    }
+
+    /// Eingangskanal `c` lesen (nur in Phasen ohne parallelen Schreiber).
+    #[inline]
+    pub unsafe fn input_slice(&self, c: usize, n: usize) -> &[f32] {
+        let n = n.min(MAX_FRAMES);
+        unsafe { std::slice::from_raw_parts((*self.input.get())[c].as_ptr(), n) }
+    }
+
+    /// Eingangskanal `c` beschreiben (Engine vor `engine_send`).
+    #[inline]
+    pub unsafe fn input_mut(&self, c: usize, n: usize) -> &mut [f32] {
+        let n = n.min(MAX_FRAMES);
+        unsafe { std::slice::from_raw_parts_mut((*self.input.get())[c].as_mut_ptr(), n) }
+    }
+
+    /// Ausgangskanal `c` lesen (Engine nach `done`).
+    #[inline]
+    pub unsafe fn output_slice(&self, c: usize, n: usize) -> &[f32] {
+        let n = n.min(MAX_FRAMES);
+        unsafe { std::slice::from_raw_parts((*self.output.get())[c].as_ptr(), n) }
+    }
+
+    /// Ausgangskanal `c` beschreiben (Worker während `process`).
+    #[inline]
+    pub unsafe fn output_mut(&self, c: usize, n: usize) -> &mut [f32] {
+        let n = n.min(MAX_FRAMES);
+        unsafe { std::slice::from_raw_parts_mut((*self.output.get())[c].as_mut_ptr(), n) }
+    }
+
+    /// Beide Ausgangskanäle nullen (Worker vor `process`).
+    #[inline]
+    pub unsafe fn clear_output(&self, n: usize) {
+        let n = n.min(MAX_FRAMES);
+        unsafe {
+            let out = &mut *self.output.get();
+            out[0][..n].fill(0.0);
+            out[1][..n].fill(0.0);
+        }
+    }
+
+    /// Mono-Ausgang: linken Ausgangskanal auf den rechten kopieren.
+    #[inline]
+    pub unsafe fn output_copy_l_to_r(&self, n: usize) {
+        let n = n.min(MAX_FRAMES);
+        unsafe {
+            let (l, r) = (*self.output.get()).split_at_mut(1);
+            r[0][..n].copy_from_slice(&l[0][..n]);
+        }
+    }
+
+    /// Eingang direkt in den Ausgang kopieren (Bypass / Echo).
+    #[inline]
+    pub unsafe fn copy_input_to_output(&self, n: usize) {
+        let n = n.min(MAX_FRAMES);
+        unsafe {
+            let inp = &*self.input.get();
+            let out = &mut *self.output.get();
+            out[0][..n].copy_from_slice(&inp[0][..n]);
+            out[1][..n].copy_from_slice(&inp[1][..n]);
+        }
+    }
+
+    #[inline]
+    pub unsafe fn transport(&self) -> Transport {
+        unsafe { *self.transport.get() }
+    }
+
+    #[inline]
+    pub unsafe fn set_transport(&self, t: Transport) {
+        unsafe { *self.transport.get() = t };
+    }
+
+    #[inline]
+    pub unsafe fn event(&self, i: usize) -> Ev {
+        debug_assert!(i < MAX_EVENTS);
+        unsafe { (*self.events.get())[i] }
+    }
+
+    #[inline]
+    pub unsafe fn set_event(&self, i: usize, e: Ev) {
+        debug_assert!(i < MAX_EVENTS);
+        unsafe { (*self.events.get())[i] = e };
+    }
+
+    #[inline]
+    pub unsafe fn events_copy_from(&self, src: &[Ev]) -> usize {
+        let n = src.len().min(MAX_EVENTS);
+        unsafe {
+            std::ptr::copy_nonoverlapping(src.as_ptr(), self.events.get() as *mut Ev, n);
+        }
+        n
+    }
+
+    #[inline]
+    pub fn neben_ein_anzahl(&self) -> usize {
+        (unsafe { *self.n_neben_ein.get() } as usize).min(MAX_NEBEN_BUSSE)
+    }
+
+    #[inline]
+    pub fn neben_aus_anzahl(&self) -> usize {
+        (unsafe { *self.n_neben_aus.get() } as usize).min(MAX_NEBEN_BUSSE)
+    }
+
+    #[inline]
+    pub fn neben_ein_bus(&self, b: usize) -> Option<NebenBus> {
+        (b < self.neben_ein_anzahl()).then(|| unsafe { (*self.neben_ein.get())[b] })
+    }
+
+    #[inline]
+    pub fn neben_aus_bus(&self, b: usize) -> Option<NebenBus> {
+        (b < self.neben_aus_anzahl()).then(|| unsafe { (*self.neben_aus.get())[b] })
+    }
 }
 
 /// Größe des Speicherblocks bei `vorrat` Kanälen für Neben-Busse.
@@ -247,6 +376,9 @@ pub struct Shm {
     ptr: *mut Header,
     fd: OwnedFd,
     groesse: usize,
+    /// Prozesslokal aus `groesse` berechnete Kanalzahl für Neben-Busse.
+    /// Wird niemals aus dem gemeinsamen (vom Worker beschreibbaren) Header gelesen (K2).
+    vorrat: usize,
 }
 unsafe impl Send for Shm {}
 unsafe impl Sync for Shm {}
@@ -270,11 +402,14 @@ impl Shm {
             return Err(std::io::Error::last_os_error());
         }
         let shm = Self::map(fd, size)?;
-        let h = shm.header_mut();
-        h.magic = MAGIC;
-        h.sample_rate = sample_rate;
-        h.max_frames = MAX_FRAMES as u32;
-        h.neben_vorrat = vorrat as u32;
+        // Initialisierung vor Weitergabe an andere Threads/Prozesse (einziger Eigentümer).
+        unsafe {
+            let h = &mut *shm.ptr;
+            h.magic = MAGIC;
+            h.sample_rate = sample_rate;
+            h.max_frames = MAX_FRAMES as u32;
+            h.neben_vorrat = vorrat as u32;
+        }
         Ok(shm)
     }
 
@@ -317,14 +452,21 @@ impl Shm {
         unsafe {
             let _ = libc::mlock(p, size);
         }
-        Ok(Self { ptr: p as *mut Header, fd, groesse: size })
+        let vorrat = size.saturating_sub(std::mem::size_of::<Header>()) / (MAX_FRAMES * std::mem::size_of::<f32>());
+        Ok(Self { ptr: p as *mut Header, fd, groesse: size, vorrat })
     }
 
-    /// Kanal `i` des Vorrats für Neben-Busse (`None` außerhalb). Echtzeitfest.
-    /// Wie bei [`Shm::header_mut`] sorgt das Futex-Protokoll dafür, dass nur eine Seite schreibt.
+    /// Prozesslokale Kanalanzahl für Neben-Busse (aus der eigenen Mapping-Größe berechnet).
+    #[inline]
+    pub fn neben_vorrat(&self) -> usize {
+        self.vorrat
+    }
+
+    /// Kanal `i` des Vorrats für Neben-Busse (`None` außerhalb von `self.vorrat`). Echtzeitfest.
+    /// Prüft ausschließlich gegen die prozesslokale Mapping-Größe, niemals gegen `header.neben_vorrat` (K2).
     #[allow(clippy::mut_from_ref)]
     pub fn neben_kanal(&self, i: usize) -> Option<&mut [f32; MAX_FRAMES]> {
-        if i >= self.header().neben_vorrat as usize {
+        if i >= self.vorrat {
             return None;
         }
         unsafe {
@@ -333,37 +475,37 @@ impl Shm {
         }
     }
 
-    /// Neben-Eingänge des Plugins (beschrieben vom Worker).
-    pub fn neben_eingaenge(&self) -> &[NebenBus] {
+    /// Neben-Eingänge des Plugins (beschrieben vom Worker vor `ready`).
+    pub fn neben_eingaenge(&self) -> Vec<NebenBus> {
         let h = self.header();
-        &h.neben_ein[..(h.n_neben_ein as usize).min(MAX_NEBEN_BUSSE)]
+        (0..h.neben_ein_anzahl()).filter_map(|b| h.neben_ein_bus(b)).collect()
     }
 
-    /// Neben-Ausgänge des Plugins (beschrieben vom Worker).
-    pub fn neben_ausgaenge(&self) -> &[NebenBus] {
+    /// Neben-Ausgänge des Plugins (beschrieben vom Worker vor `ready`).
+    pub fn neben_ausgaenge(&self) -> Vec<NebenBus> {
         let h = self.header();
-        &h.neben_aus[..(h.n_neben_aus as usize).min(MAX_NEBEN_BUSSE)]
+        (0..h.neben_aus_anzahl()).filter_map(|b| h.neben_aus_bus(b)).collect()
     }
 
     /// Worker: Neben-Busse beschreiben (vor `ready`). Kanalzahlen je Bus, wie das Plugin sie meldet.
     pub fn neben_beschreiben(&self, ein: &[u32], aus: &[u32]) {
-        let h = self.header_mut();
-        let (e, a) = neben_aufteilen(ein, aus, h.neben_vorrat as usize);
-        h.neben_ein[..e.len()].copy_from_slice(&e);
-        h.neben_aus[..a.len()].copy_from_slice(&a);
-        h.n_neben_ein = e.len() as u32;
-        h.n_neben_aus = a.len() as u32;
+        let h = self.header();
+        let (e, a) = neben_aufteilen(ein, aus, self.vorrat);
+        unsafe {
+            std::ptr::copy_nonoverlapping(e.as_ptr(), h.neben_ein.get() as *mut NebenBus, e.len());
+            std::ptr::copy_nonoverlapping(a.as_ptr(), h.neben_aus.get() as *mut NebenBus, a.len());
+            *h.n_neben_ein.get() = e.len() as u32;
+            *h.n_neben_aus.get() = a.len() as u32;
+        }
     }
 
     pub fn raw_fd(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
+
+    /// Gemeinsamer Header als geteilte Referenz (kein `&mut Header`-Aliasing-UB, K2).
     pub fn header(&self) -> &Header {
         unsafe { &*self.ptr }
-    }
-    #[allow(clippy::mut_from_ref)]
-    pub fn header_mut(&self) -> &mut Header {
-        unsafe { &mut *self.ptr }
     }
 }
 
@@ -595,5 +737,21 @@ mod tests {
         let fd = unsafe { libc::dup(a.raw_fd()) };
         let b = Shm::from_fd(fd).unwrap();
         assert_eq!(b.header().sample_rate, 48000);
+    }
+
+    #[test]
+    fn neben_vorrat_manipulation_ausgesperrt() {
+        // K2: Ein fehlerhafter Worker überschreibt `neben_vorrat` im gemeinsamen Header.
+        // Der Host darf diesem Feld nicht vertrauen und muss weiterhin gegen `self.vorrat` prüfen.
+        let shm = Shm::create_mit_vorrat("osynth-test-k2", 48000, 1).unwrap();
+        assert_eq!(shm.neben_vorrat(), 1);
+        assert!(shm.neben_kanal(0).is_some());
+        assert!(shm.neben_kanal(1).is_none());
+        unsafe {
+            let p = shm.header() as *const Header as *mut Header;
+            (*p).neben_vorrat = 4096;
+        }
+        assert!(shm.neben_kanal(1).is_none());
+        assert!(shm.neben_kanal(2048).is_none());
     }
 }

@@ -43,9 +43,9 @@ pub fn count_plugin_allocs<T>(h: &Header, f: impl FnOnce() -> T) -> T {
 pub trait AudioProc: Send {
     /// Wird einmal im Audio-Thread vor dem ersten Block aufgerufen.
     fn start(&mut self) {}
-    fn process(&mut self, h: &mut Header, nframes: usize);
+    fn process(&mut self, h: &Header, nframes: usize);
     /// Parameter-Abgleich ohne Audio (CLAP `params.flush`), im Audio-Thread zwischen zwei Blöcken
-    fn flush(&mut self, _h: &mut Header) {}
+    fn flush(&mut self, _h: &Header) {}
     /// Seit einer Weile kommen keine Blöcke (CLAP: `stop_processing`). Das Plugin meldet
     /// Änderungen aus dem Fenster dann über `request_flush` statt über `process`.
     fn schlafen(&mut self) {}
@@ -53,7 +53,7 @@ pub trait AudioProc: Send {
     fn wecken(&mut self) {}
     /// Zwischen den Blöcken und vor jedem Block: Übergaben mit dem Hauptthread
     /// (CLAP-Neuaktivierung). Echtzeitfest.
-    fn pflege(&mut self, _h: &mut Header) {}
+    fn pflege(&mut self, _h: &Header) {}
 }
 
 /// so lange ohne Block, dann schläft der Plugin-Audio-Thread
@@ -86,29 +86,28 @@ pub fn neben_melden(ein: &[u32], aus: &[u32]) {
 /// Zeiger auf Kanal `c` des Neben-Eingangs `bus` für diesen Block, falls die Engine ihn gefüllt
 /// hat und er im Vorrat liegt; sonst `None` (das Plugin bekommt Stille). Echtzeitfest.
 pub fn neben_ein_kanal(h: &Header, bus: usize, c: usize) -> Option<*mut f32> {
-    if bus >= (h.n_neben_ein as usize).min(osynth_ipc::MAX_NEBEN_BUSSE) || bus >= 32 {
+    if bus >= 32 {
         return None;
     }
+    let d = h.neben_ein_bus(bus)?;
     if h.neben_ein_gefuellt.load(Ordering::Acquire) & (1 << bus) == 0 {
         return None;
     }
-    let d = h.neben_ein[bus];
     if c as u32 >= d.im_vorrat {
         return None;
     }
-    shm()?.neben_kanal((d.erster + c as u32) as usize).map(|k| k.as_mut_ptr())
+    let idx = (d.erster as usize).checked_add(c)?;
+    shm()?.neben_kanal(idx).map(|k| k.as_mut_ptr())
 }
 
 /// Zeiger auf Kanal `c` des Neben-Ausgangs `bus` im Vorrat (Multi-Out, OSY-34); sonst `None`.
 pub fn neben_aus_kanal(h: &Header, bus: usize, c: usize) -> Option<*mut f32> {
-    if bus >= (h.n_neben_aus as usize).min(osynth_ipc::MAX_NEBEN_BUSSE) {
-        return None;
-    }
-    let d = h.neben_aus[bus];
+    let d = h.neben_aus_bus(bus)?;
     if c as u32 >= d.im_vorrat {
         return None;
     }
-    shm()?.neben_kanal((d.erster + c as u32) as usize).map(|k| k.as_mut_ptr())
+    let idx = (d.erster as usize).checked_add(c)?;
+    shm()?.neben_kanal(idx).map(|k| k.as_mut_ptr())
 }
 
 /// Rückmeldung aus dem Hauptthread (oder einem anderen Nicht-Audio-Thread) an den Host.
@@ -176,17 +175,45 @@ fn set_realtime(prio: i32) -> bool {
     unsafe { libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &p) == 0 }
 }
 
+/// FTZ/DAZ-Schutz für den Plugin-Audio-Thread (wie `osynth-geraete::bausteine::denormal::Schutz`).
+struct DenormalSchutz {
+    #[cfg(target_arch = "x86_64")]
+    alt: u32,
+}
+
+impl DenormalSchutz {
+    fn an() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            let mut alt = 0u32;
+            std::arch::asm!("stmxcsr [{}]", in(reg) &mut alt, options(nostack, preserves_flags));
+            // Bit 15 = FTZ, Bit 6 = DAZ
+            let neu = alt | 0x8040;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &neu, options(nostack, preserves_flags));
+            Self { alt }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        Self {}
+    }
+}
+
+impl Drop for DenormalSchutz {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &self.alt, options(nostack, preserves_flags));
+        }
+    }
+}
+
 /// Durchreichen ohne Plugin, optional mit künstlicher Last, für die reine IPC-Messung.
 struct Echo {
     load_ns: u64,
 }
 impl AudioProc for Echo {
-    fn process(&mut self, h: &mut Header, n: usize) {
+    fn process(&mut self, h: &Header, n: usize) {
         let t0 = now_ns();
-        for c in 0..2 {
-            let (i, o) = (&h.input[c][..n], &mut h.output[c][..n]);
-            o.copy_from_slice(i);
-        }
+        unsafe { h.copy_input_to_output(n) };
         while now_ns() - t0 < self.load_ns {
             std::hint::spin_loop();
         }
@@ -210,7 +237,7 @@ impl MainSide for EchoMain {
 
 /// Echtzeit-Abschnitt unter assert_no_alloc: Reservierungen außerhalb der Plugin-Aufrufe
 /// (`count_plugin_allocs`) zählen als Fehler im Host-Code.
-fn rt_abschnitt(h: &mut Header, f: impl FnOnce(&mut Header)) {
+fn rt_abschnitt(h: &Header, f: impl FnOnce(&Header)) {
     let before = assert_no_alloc::violation_count();
     let plugin_before = h.plugin_allocs.load(Ordering::Relaxed);
     assert_no_alloc::assert_no_alloc(|| f(h));
@@ -222,10 +249,11 @@ fn rt_abschnitt(h: &mut Header, f: impl FnOnce(&mut Header)) {
 }
 
 fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
+    let _denormal = DenormalSchutz::an();
     let rt = set_realtime(80);
     log(&format!("Audio-Thread gestartet, SCHED_FIFO 80: {}", if rt { "ja" } else { "nein" }));
     proc_.start();
-    let h = shm.header_mut();
+    let h = shm.header();
     let mut last = h.req.load(Ordering::Acquire);
     // erledigte Blöcke vor unserem Start gelten als erledigt; erst danach „bereit“ melden,
     // damit kein Block zwischen beiden Schritten verloren geht
@@ -451,7 +479,7 @@ pub fn events_sorted<'a>(h: &Header, n: usize, buf: &'a mut [Ev; osynth_ipc::MAX
     let k = (h.n_events.load(Ordering::Acquire) as usize).min(osynth_ipc::MAX_EVENTS);
     let last = n.saturating_sub(1) as u32;
     for i in 0..k {
-        let mut e = h.events[i];
+        let mut e = unsafe { h.event(i) };
         e.offset = e.offset.min(last);
         // Einfügen (stabil): bei wenigen Ereignissen pro Block schneller als alles andere
         let mut j = i;
@@ -465,7 +493,6 @@ pub fn events_sorted<'a>(h: &Header, n: usize, buf: &'a mut [Ev; osynth_ipc::MAX
 }
 
 /// Speicherblock mit Ausgabe nullen und Kanalzahl angleichen. Für beide Formate.
-pub fn clear_output(h: &mut Header, n: usize) {
-    h.output[0][..n].fill(0.0);
-    h.output[1][..n].fill(0.0);
+pub fn clear_output(h: &Header, n: usize) {
+    unsafe { h.clear_output(n) };
 }
