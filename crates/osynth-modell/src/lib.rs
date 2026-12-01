@@ -737,7 +737,7 @@ pub mod geraete;
 pub use geraete::{
     AutoGain, DynQuelle, EIGEN_HERSTELLER, EQ_BAENDER, EQ_FLANKEN, EQ_KENNUNG, EigenArt, EigenGeraet, EqAnalyzer, EqBand, EqEinstellung, EqKanal, EqTyp,
     Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala,
-    ScFilterTyp, Verzerrung, eq_param, komp_param, param_bereich, param_name,
+    ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, param_bereich, param_name, werkzeug_param,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

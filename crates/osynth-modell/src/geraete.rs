@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 pub const EQ_KENNUNG: &str = "osynth.kanal-eq";
 /// `Plugin::plugin_id` des Kompressors
 pub const KOMP_KENNUNG: &str = "osynth.kompressor";
+/// `Plugin::plugin_id` des Kanal-Werkzeugs (OSY-30)
+pub const WERKZEUG_KENNUNG: &str = "osynth.werkzeug";
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -36,6 +38,7 @@ pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 pub enum EigenGeraet {
     KanalEq(EqEinstellung),
     Kompressor(KompEinstellung),
+    Werkzeug(WerkzeugEinstellung),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -43,15 +46,17 @@ pub enum EigenGeraet {
 pub enum EigenArt {
     KanalEq,
     Kompressor,
+    Werkzeug,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 2] = [EigenArt::KanalEq, EigenArt::Kompressor];
+    pub const ALLE: [EigenArt; 3] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug];
 
     pub fn kennung(self) -> &'static str {
         match self {
             EigenArt::KanalEq => EQ_KENNUNG,
             EigenArt::Kompressor => KOMP_KENNUNG,
+            EigenArt::Werkzeug => WERKZEUG_KENNUNG,
         }
     }
 
@@ -64,6 +69,7 @@ impl EigenArt {
         match self {
             EigenArt::KanalEq => "Kanal-EQ",
             EigenArt::Kompressor => "Kompressor",
+            EigenArt::Werkzeug => "Kanal-Werkzeug",
         }
     }
 
@@ -72,6 +78,7 @@ impl EigenArt {
         match self {
             EigenArt::KanalEq => EigenGeraet::KanalEq(EqEinstellung::default()),
             EigenArt::Kompressor => EigenGeraet::Kompressor(KompEinstellung::default()),
+            EigenArt::Werkzeug => EigenGeraet::Werkzeug(WerkzeugEinstellung::default()),
         }
     }
 
@@ -80,6 +87,7 @@ impl EigenArt {
         match self {
             EigenArt::KanalEq => eq_param::ANZAHL,
             EigenArt::Kompressor => komp_param::ANZAHL,
+            EigenArt::Werkzeug => werkzeug_param::ANZAHL,
         }
     }
 }
@@ -89,6 +97,7 @@ impl EigenGeraet {
         match self {
             EigenGeraet::KanalEq(_) => EigenArt::KanalEq,
             EigenGeraet::Kompressor(_) => EigenArt::Kompressor,
+            EigenGeraet::Werkzeug(_) => EigenArt::Werkzeug,
         }
     }
 
@@ -98,6 +107,7 @@ impl EigenGeraet {
         match self {
             EigenGeraet::KanalEq(e) => e.wert(id),
             EigenGeraet::Kompressor(k) => k.wert(id),
+            EigenGeraet::Werkzeug(w) => w.wert(id),
         }
     }
 
@@ -110,6 +120,7 @@ impl EigenGeraet {
         match self {
             EigenGeraet::KanalEq(e) => e.setzen(id, w),
             EigenGeraet::Kompressor(k) => k.setzen(id, w),
+            EigenGeraet::Werkzeug(g) => g.setzen(id, w),
         }
         true
     }
@@ -137,7 +148,7 @@ impl EigenGeraet {
                     Some((band, _)) => e.band(band).is_some(),
                     None => true,
                 },
-                EigenGeraet::Kompressor(_) => true,
+                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -318,6 +329,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
     match art {
         EigenArt::KanalEq => eq_param::bereich(id),
         EigenArt::Kompressor => komp_param::bereich(id),
+        EigenArt::Werkzeug => werkzeug_param::bereich(id),
     }
 }
 
@@ -326,6 +338,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
     match art {
         EigenArt::KanalEq => eq_param::name(id),
         EigenArt::Kompressor => komp_param::name(id).map(str::to_string),
+        EigenArt::Werkzeug => werkzeug_param::name(id).map(str::to_string),
     }
 }
 
@@ -1234,6 +1247,169 @@ pub mod komp_param {
             SC_Q => "Sidechain-Filter Q",
             SC_GAIN => "Sidechain-Filter Gain",
             ABHOEREN => "Sidechain abhören",
+            _ => return None,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Kanal-Werkzeug (OSY-30): Gain, Stereo-Breite, Mono, Phase, Balance, DC
+// ---------------------------------------------------------------------------
+
+fn bass_mono_hz_std() -> f64 {
+    120.0
+}
+
+fn ist_bass_mono_hz_std(x: &f64) -> bool {
+    *x == 120.0
+}
+
+fn breite_std() -> f64 {
+    1.0
+}
+
+/// Einstellungen des Kanal-Werkzeugs (OSY-30).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WerkzeugEinstellung {
+    /// Verstärkung in dB (−96…+24 dB; ≤ −95,9 dB = Stille)
+    #[serde(skip_serializing_if = "ist_null")]
+    pub gain_db: f64,
+    /// Stereo-Breite als Faktor: 0 = Mono, 1 = Original (100 %), 2 = doppelt breit (200 %)
+    #[serde(default = "breite_std", skip_serializing_if = "ist_eins")]
+    pub breite: f64,
+    /// Stereo-Balance: −1 = ganz links, 0 = Mitte, +1 = ganz rechts
+    #[serde(skip_serializing_if = "ist_null")]
+    pub balance: f64,
+    /// Mono-Schalter (summiert L+R zu Mitte, behält die eingestellte Breite zum Zurückschalten)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub mono: bool,
+    /// Polarität linker Kanal umkehren (× −1)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub phase_l: bool,
+    /// Polarität rechter Kanal umkehren (× −1)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub phase_r: bool,
+    /// Linken und rechten Kanal tauschen
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub tausch: bool,
+    /// Gleichspannungs-Filter (~5 Hz Hochpass 1. Ordnung)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub dc_filter: bool,
+    /// Tiefen unterhalb von `bass_mono_hz` auf Mono bündeln (Hochpass im Seitensignal)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub bass_mono: bool,
+    /// Trennfrequenz für Bass-Mono in Hz (20…500 Hz)
+    #[serde(default = "bass_mono_hz_std", skip_serializing_if = "ist_bass_mono_hz_std")]
+    pub bass_mono_hz: f64,
+}
+
+fn ist_falsch(b: &bool) -> bool {
+    !*b
+}
+
+impl Default for WerkzeugEinstellung {
+    fn default() -> Self {
+        WerkzeugEinstellung {
+            gain_db: 0.0,
+            breite: 1.0,
+            balance: 0.0,
+            mono: false,
+            phase_l: false,
+            phase_r: false,
+            tausch: false,
+            dc_filter: false,
+            bass_mono: false,
+            bass_mono_hz: 120.0,
+        }
+    }
+}
+
+impl WerkzeugEinstellung {
+    fn wert(&self, id: u32) -> Option<f64> {
+        use werkzeug_param::*;
+        Some(match id {
+            GAIN => self.gain_db,
+            BREITE => self.breite,
+            BALANCE => self.balance,
+            MONO => self.mono as u8 as f64,
+            PHASE_L => self.phase_l as u8 as f64,
+            PHASE_R => self.phase_r as u8 as f64,
+            TAUSCH => self.tausch as u8 as f64,
+            DC_FILTER => self.dc_filter as u8 as f64,
+            BASS_MONO => self.bass_mono as u8 as f64,
+            BASS_MONO_HZ => self.bass_mono_hz,
+            _ => return None,
+        })
+    }
+
+    fn setzen(&mut self, id: u32, w: f64) {
+        use werkzeug_param::*;
+        match id {
+            GAIN => self.gain_db = w,
+            BREITE => self.breite = w,
+            BALANCE => self.balance = w,
+            MONO => self.mono = w >= 0.5,
+            PHASE_L => self.phase_l = w >= 0.5,
+            PHASE_R => self.phase_r = w >= 0.5,
+            TAUSCH => self.tausch = w >= 0.5,
+            DC_FILTER => self.dc_filter = w >= 0.5,
+            BASS_MONO => self.bass_mono = w >= 0.5,
+            BASS_MONO_HZ => self.bass_mono_hz = w,
+            _ => {}
+        }
+    }
+}
+
+/// Parameter-IDs des Kanal-Werkzeugs (OSY-30).
+pub mod werkzeug_param {
+    use super::*;
+
+    pub const GAIN: u32 = 0;
+    pub const BREITE: u32 = 1;
+    pub const BALANCE: u32 = 2;
+    pub const MONO: u32 = 3;
+    pub const PHASE_L: u32 = 4;
+    pub const PHASE_R: u32 = 5;
+    pub const TAUSCH: u32 = 6;
+    pub const DC_FILTER: u32 = 7;
+    pub const BASS_MONO: u32 = 8;
+    pub const BASS_MONO_HZ: u32 = 9;
+    pub const ANZAHL: u32 = 10;
+
+    /// Reglerweg für Gain: Mitte (0,5) = 0 dB, fein zwischen −24 und +24 dB, ganz links −96 dB (Stille).
+    pub const GAIN_WEG: [(f64, f64); 5] = [(0.0, -96.0), (0.25, -24.0), (0.5, 0.0), (0.75, 12.0), (1.0, 24.0)];
+
+    pub fn bereich(id: u32) -> Option<ParamBereich> {
+        use ParamEinheit::*;
+        let d = WerkzeugEinstellung::default();
+        Some(match id {
+            GAIN => ParamBereich::stuetzen(&GAIN_WEG, d.gain_db, Db),
+            BREITE => ParamBereich::linear(0.0, 2.0, d.breite, Prozent),
+            BALANCE => ParamBereich::linear(-1.0, 1.0, d.balance, Prozent),
+            MONO => ParamBereich::schalter(d.mono),
+            PHASE_L => ParamBereich::schalter(d.phase_l),
+            PHASE_R => ParamBereich::schalter(d.phase_r),
+            TAUSCH => ParamBereich::schalter(d.tausch),
+            DC_FILTER => ParamBereich::schalter(d.dc_filter),
+            BASS_MONO => ParamBereich::schalter(d.bass_mono),
+            BASS_MONO_HZ => ParamBereich::log(20.0, 500.0, d.bass_mono_hz, Hz),
+            _ => return None,
+        })
+    }
+
+    pub fn name(id: u32) -> Option<&'static str> {
+        Some(match id {
+            GAIN => "Gain",
+            BREITE => "Breite",
+            BALANCE => "Balance",
+            MONO => "Mono",
+            PHASE_L => "Phase L",
+            PHASE_R => "Phase R",
+            TAUSCH => "L/R tauschen",
+            DC_FILTER => "DC-Filter",
+            BASS_MONO => "Bass-Mono",
+            BASS_MONO_HZ => "Bass-Mono Frequenz",
             _ => return None,
         })
     }

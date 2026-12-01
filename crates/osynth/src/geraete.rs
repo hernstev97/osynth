@@ -378,9 +378,10 @@ pub fn neben_eingaenge<'a>(status: &'a Status, plugin_id: &str) -> Option<&'a [u
 /// Ein Plugin mit eingetragenen Quellen zeigt es immer (auch beim Laden oder nach einem
 /// Ladefehler), damit man die Quellen sieht und entfernen kann.
 pub fn sidechain_feld(pl: &Plugin, status: &Status) -> (bool, bool) {
-    // eigene Geräte haben immer einen Sidechain-Eingang (auch bevor die Engine ihn meldet)
-    if pl.eigen.is_some() {
-        return (true, true);
+    // eigene Geräte mit Sidechain-Eingang (Kanal-EQ, Kompressor) haben ihn immer
+    if let Some(e) = &pl.eigen {
+        let hat_sc = matches!(e, osynth_modell::EigenGeraet::KanalEq(_) | osynth_modell::EigenGeraet::Kompressor(_));
+        return (hat_sc, hat_sc);
     }
     let hat = neben_eingaenge(status, &pl.id).map(|v| !v.is_empty());
     match (hat, OHNE_NEBEN_EINGANG) {
