@@ -140,6 +140,16 @@ fn schlaege(x: f64) -> String {
     if (x - 1.0).abs() < 1e-9 { "1 Schlag".into() } else { format!("{} Schläge", zahl_kurz(x)) }
 }
 
+/// Biegung einer Blende (OSY-88): „gerade“, „bauchig 50 %“, „hohl 25 %“.
+fn blendenkurve(biegung: f64) -> String {
+    let prozent = (biegung.abs() * 100.0).round();
+    if prozent == 0.0 || !biegung.is_finite() {
+        "gerade".into()
+    } else {
+        format!("{} {prozent} %", if biegung > 0.0 { "bauchig" } else { "hohl" })
+    }
+}
+
 fn format_name(f: PluginFormat) -> &'static str {
     match f {
         PluginFormat::Clap => "CLAP",
@@ -778,6 +788,13 @@ impl Sammler<'_> {
         }
         if alt.ausblenden != neu.ausblenden {
             self.geaendert(format!("{c}: Ausblenden {} → {}", schlaege(alt.ausblenden), schlaege(neu.ausblenden)));
+        }
+        // OSY-88: Biegung der Blendenkurven
+        if alt.einblenden_biegung != neu.einblenden_biegung {
+            self.geaendert(format!("{c}: Kurve der Einblende {} → {}", blendenkurve(alt.einblenden_biegung), blendenkurve(neu.einblenden_biegung)));
+        }
+        if alt.ausblenden_biegung != neu.ausblenden_biegung {
+            self.geaendert(format!("{c}: Kurve der Ausblende {} → {}", blendenkurve(alt.ausblenden_biegung), blendenkurve(neu.ausblenden_biegung)));
         }
         if alt.versatz_s != neu.versatz_s {
             self.geaendert(format!(

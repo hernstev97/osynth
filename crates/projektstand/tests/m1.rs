@@ -601,6 +601,27 @@ fn sidechain_im_klartext() {
     assert_eq!(vergleiche(&c, &a)[0].art, Art::Geloescht);
 }
 
+/// OSY-88: Biegung der Blendenkurven im Klartext der Versionen.
+#[test]
+fn klartext_blendenkurve() {
+    use projektstand::modell::AudioClip;
+    let mut a = Projekt::neu("Kurve", 120.0);
+    let mut x = AudioClip::neu(sample("drums.wav"));
+    x.einblenden = 1.0;
+    x.ausblenden = 1.0;
+    a.spur_hinzufuegen("Drums", SpurArt::Audio).clip_hinzufuegen("Beat", 0.0, 8.0, ClipInhalt::Audio(x));
+    let mut b = a.clone();
+    if let ClipInhalt::Audio(x) = &mut b.spuren[0].clips[0].inhalt {
+        x.einblenden_biegung = 0.5;
+        x.ausblenden_biegung = -0.25;
+    }
+    assert_eq!(
+        texte(&vergleiche(&a, &b)),
+        ["Clip ‚Beat‘ auf ‚Drums‘: Kurve der Einblende gerade → bauchig 50 %", "Clip ‚Beat‘ auf ‚Drums‘: Kurve der Ausblende gerade → hohl 25 %"]
+    );
+    assert_eq!(texte(&vergleiche(&b, &a)), ["Clip ‚Beat‘ auf ‚Drums‘: Kurve der Einblende bauchig 50 % → gerade", "Clip ‚Beat‘ auf ‚Drums‘: Kurve der Ausblende hohl 25 % → gerade"]);
+}
+
 /// Flex Time (OSY-55) im Klartext: an/aus, Marker gesetzt, verschoben, entfernt.
 #[test]
 fn klartext_flex() {
