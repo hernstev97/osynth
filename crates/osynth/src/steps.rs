@@ -37,8 +37,11 @@ use crate::widgets::{self, Schalter};
 use crate::zustand::Auswahl;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
-use osynth_modell::muster::{self, CHOKE_MAX, HALBTOENE_MAX, MAX_STEPS, PEGEL_MAX_DB, PEGEL_MIN_DB, STANDARD_ANSCHLAG};
-use osynth_modell::{Clip, ClipInhalt, DrumKit, Muster, Projekt, SampleVerweis, Schrittweite, Spur, SpurArt, Step, Taktart};
+use osynth_modell::muster::{
+    self, CHOKE_MAX, HALBTOENE_MAX, HUELL_ATTACK_MAX_MS, HUELL_DECAY_MAX_MS, HUELL_DECAY_MIN_MS, HUELL_HOLD_MAX_MS, MAX_STEPS, NOTENLAENGE_MAX,
+    NOTENLAENGE_MIN, PEGEL_MAX_DB, PEGEL_MIN_DB, STANDARD_ANSCHLAG, STEP_HALBTOENE_MAX,
+};
+use osynth_modell::{Clip, ClipInhalt, DrumKit, KlangHuellkurve, Muster, Projekt, SampleVerweis, Schrittweite, Spur, SpurArt, Step, Taktart};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -660,11 +663,24 @@ struct Malen {
     wert: Option<u8>,
 }
 
+/// Welche Unterspur der Graph-Editor unten zeigt (OSY-69).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum StepSpur {
+    #[default]
+    Anschlag,
+    Pan,
+    Tonhoehe,
+}
+
 /// Was im Editor passiert ist (nach dem Zeichnen auf das Projekt angewandt).
 #[derive(Clone, Debug)]
 enum Tat {
     Step(String, u16, Option<u8>),
     Anschlag(String, u16, u8),
+    StepPan(String, u16, i8),
+    StepHalbtoene(String, u16, i8),
+    Notenlaenge(String, f64),
+    Huellkurve(String, KlangHuellkurve),
     Stumm(String),
     Solo(String),
     Pegel(String, f64),
@@ -690,7 +706,20 @@ impl Tat {
     fn schreibt(&self) -> bool {
         matches!(
             self,
-            Tat::Step(..) | Tat::Anschlag(..) | Tat::Ton(..) | Tat::Umbenennen(..) | Tat::Duplizieren(_) | Tat::Loeschen(_) | Tat::Fuellen(..) | Tat::Schieben(..) | Tat::Leeren(_) | Tat::Verschieben(..) | Tat::ZeileNeu(_)
+            Tat::Step(..)
+                | Tat::Anschlag(..)
+                | Tat::StepPan(..)
+                | Tat::StepHalbtoene(..)
+                | Tat::Notenlaenge(..)
+                | Tat::Ton(..)
+                | Tat::Umbenennen(..)
+                | Tat::Duplizieren(_)
+                | Tat::Loeschen(_)
+                | Tat::Fuellen(..)
+                | Tat::Schieben(..)
+                | Tat::Leeren(_)
+                | Tat::Verschieben(..)
+                | Tat::ZeileNeu(_)
         )
     }
 }
@@ -699,8 +728,10 @@ impl Tat {
 pub struct StepEditor {
     /// gewählte Zeile (ID): ihr Anschlag steht im Anschlag-Bereich
     pub zeile: Option<String>,
-    /// Anschlag-Bereich offen (Knopf „Anschlag“ in der Leiste)
+    /// Graph-Editor unten offen (Knopf „Anschlag“ in der Leiste)
     pub anschlag_an: bool,
+    /// Welche Größe der Graph-Editor unten bearbeitet (OSY-69: Anschlag, Pan, Tonhöhe)
+    pub spur_modus: StepSpur,
     /// Regler je Zeile, Vorgabe [`REGLER_JE_ZEILE`]
     pub regler: ZeilenRegler,
     /// Anschlag neu gesetzter Steps
@@ -738,6 +769,7 @@ impl Default for StepEditor {
         StepEditor {
             zeile: None,
             anschlag_an: false,
+            spur_modus: StepSpur::Anschlag,
             regler: REGLER_JE_ZEILE,
             anschlag_neu: STANDARD_ANSCHLAG,
             scroll_x: 0.0,
@@ -772,13 +804,13 @@ struct Angespielt {
 /// Wem die Werte einer Zeile gehören: dem Klang im Drum-Kit oder (Plugin-Instrument) der Zeile.
 struct ZeileInfo {
     name: String,
-    /// Klang im Kit: (Lautstärke, Pan, Halbtöne, Choke, Sample)
-    klang: Option<(f64, f64, f64, u8, SampleVerweis)>,
+    /// Klang im Kit: (Lautstärke, Pan, Halbtöne, Choke, Sample, Hüllkurve)
+    klang: Option<(f64, f64, f64, u8, SampleVerweis, KlangHuellkurve)>,
 }
 
 fn zeile_info(z: &osynth_modell::Zeile, kit: Option<&DrumKit>) -> ZeileInfo {
     match kit.and_then(|k| k.klang(z.ton)) {
-        Some(k) => ZeileInfo { name: k.name.clone(), klang: Some((k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.sample.clone())) },
+        Some(k) => ZeileInfo { name: k.name.clone(), klang: Some((k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.sample.clone(), k.huellkurve)) },
         None => ZeileInfo { name: z.name.clone(), klang: None },
     }
 }
@@ -1186,16 +1218,24 @@ impl StepEditor {
                 let sr = malen::px_rect(sr, ppp);
                 let grund = if (nr as usize / gruppe) % 2 == 1 { theme::STEP_AUS_GRUPPE } else { theme::STEP_AUS };
                 let laeuft = laufend == Some(nr);
-                let c = match z.anschlag(nr) {
-                    Some(a) => {
-                        let c = step_farbe(farbe, a, grund);
-                        let c = if hoerbar { c } else { step_farbe(theme::T_3, a, grund) };
+                let st = z.step(nr);
+                let c = match st {
+                    Some(s) => {
+                        let c = step_farbe(farbe, s.anschlag, grund);
+                        let c = if hoerbar { c } else { step_farbe(theme::T_3, s.anschlag, grund) };
                         if laeuft { malen::schattieren(c, 0.45) } else { c }
                     }
                     None if laeuft => malen::schattieren(grund, 0.16),
                     None => grund,
                 };
                 sp.rect_filled(sr, CornerRadius::same(3), c);
+                // Dezente Markierung, wenn der Step eigenen Pan- oder Tonhöhen-Versatz trägt (OSY-69)
+                if let Some(s) = st
+                    && (s.pan != 0 || s.halbtoene != 0)
+                {
+                    let dot = Rect::from_center_size(pos2(sr.center().x, sr.max.y - 3.5), vec2(4.0, 2.0));
+                    sp.rect_filled(dot, 1.0, theme::T_HI);
+                }
             }
         }
 
@@ -1472,9 +1512,19 @@ impl StepEditor {
                 taten.push(Tat::Leeren(id.clone()));
                 ui.close();
             }
+            // OSY-69: Notenlänge je Zeile (0,125 … 16 Steps)
+            let nl = z.notenlaenge_wert();
+            let nl_text = notenlaenge_text(nl);
+            if let Some(d) = menue_wert(ui, ("steps-menue-nl", id.as_str()), "Notenlänge", &nl_text, 6.0) {
+                let neu = match d {
+                    Some(delta) => notenlaenge_schritt(nl, delta as i32),
+                    None => 1.0,
+                };
+                taten.push(Tat::Notenlaenge(id.clone(), neu));
+            }
             malen::menue_trenner(ui);
             match &info.klang {
-                Some((_, pan, ht, choke, _)) => {
+                Some((_, pan, ht, choke, _, huell)) => {
                     malen::menue_titel(ui, "Klang im Drum-Kit");
                     if let Some(d) = menue_wert(ui, ("steps-menue-pan", id.as_str()), "Pan", &theme::pan(*pan), 0.0) {
                         taten.push(Tat::Pan(id.clone(), d.map(|d| ((pan + d * 0.01) * 100.0).round() / 100.0).unwrap_or(0.0)));
@@ -1485,6 +1535,31 @@ impl StepEditor {
                     let text = if *choke == 0 { "keine".to_string() } else { choke.to_string() };
                     if let Some(d) = menue_wert(ui, ("steps-menue-choke", id.as_str()), "Choke-Gruppe", &text, 8.0) {
                         taten.push(Tat::Choke(id.clone(), d.map(|d| (*choke as f64 + d).clamp(0.0, CHOKE_MAX as f64) as u8).unwrap_or(0)));
+                    }
+                    malen::menue_trenner(ui);
+                    malen::menue_titel(ui, "Hüllkurve (Drum-Kit)");
+                    let mut h = *huell;
+                    if malen::menue_eintrag(ui, "Hüllkurve aktiv", if h.an { malen::HAKEN } else { "Aus" }, true).clicked() {
+                        h.an = !h.an;
+                        taten.push(Tat::Huellkurve(id.clone(), h));
+                    }
+                    if h.an {
+                        if let Some(d) = menue_wert(ui, ("steps-menue-att", id.as_str()), "Attack", &ms_text(h.attack_ms), 2.0) {
+                            h.attack_ms = d.map(|d| (h.attack_ms + d * 2.0).clamp(0.0, HUELL_ATTACK_MAX_MS)).unwrap_or(0.0);
+                            taten.push(Tat::Huellkurve(id.clone(), h));
+                        }
+                        if let Some(d) = menue_wert(ui, ("steps-menue-hold", id.as_str()), "Hold", &ms_text(h.hold_ms), 2.0) {
+                            h.hold_ms = d.map(|d| (h.hold_ms + d * 5.0).clamp(0.0, HUELL_HOLD_MAX_MS)).unwrap_or(50.0);
+                            taten.push(Tat::Huellkurve(id.clone(), h));
+                        }
+                        if let Some(d) = menue_wert(ui, ("steps-menue-dec", id.as_str()), "Decay", &ms_text(h.decay_ms), 2.0) {
+                            h.decay_ms = d.map(|d| (h.decay_ms + d * 10.0).clamp(HUELL_DECAY_MIN_MS, HUELL_DECAY_MAX_MS)).unwrap_or(250.0);
+                            taten.push(Tat::Huellkurve(id.clone(), h));
+                        }
+                        if malen::menue_eintrag(ui, "Note-Aus (Gate)", if h.note_aus { malen::HAKEN } else { "Aus" }, true).clicked() {
+                            h.note_aus = !h.note_aus;
+                            taten.push(Tat::Huellkurve(id.clone(), h));
+                        }
                     }
                 }
                 None => {
@@ -1497,42 +1572,120 @@ impl StepEditor {
         });
     }
 
-    /// Anschlag der gewählten Zeile als Balken unter den Steps (FL: Graph-Editor).
+    /// Graph-Editor der gewählten Zeile unter den Steps: Anschlag, Pan und Tonhöhe je Step (OSY-69).
     fn anschlag_bereich(&mut self, ui: &mut egui::Ui, r: Rect, lage: &Lage, m: &Muster, kit: Option<&DrumKit>, taten: &mut Vec<Tat>) {
         let pa = ui.painter().with_clip_rect(r);
         let ppp = pa.pixels_per_point();
         pa.rect_filled(r, 0.0, theme::WELL);
         malen::hstrich(&pa, r.min.x, r.max.x, r.min.y, theme::LINE);
         let balken = Rect::from_min_max(pos2(lage.steps_x, r.min.y + 10.0), pos2(r.max.x, r.max.y - 10.0));
-        // Skala wie in der Pianoroll
-        for (wert, text) in [(127.0, "127"), (64.0, "64"), (1.0, "1")] {
-            let y = balken.max.y - (wert - 1.0) / 126.0 * balken.height();
-            pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
-            malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, theme::HAIR);
+
+        // Modus-Umschalter links: Anschlag | Pan | Tonhöhe (OSY-69)
+        let modi = [(StepSpur::Anschlag, "Anschlag"), (StepSpur::Pan, "Pan"), (StepSpur::Tonhoehe, "Tonhöhe")];
+        let mut bx = r.min.x + RAND;
+        let by = r.min.y + 8.0;
+        for (modus, titel) in modi {
+            let b = (malen::textbreite(&pa, titel, theme::schrift_medium(10.5)) + 10.0).max(34.0);
+            let br = Rect::from_min_size(pos2(bx, by), vec2(b, 20.0));
+            let resp = ui.interact(br, Id::unique(("steps-graph-modus", titel)), Sense::click());
+            let aktiv = self.spur_modus == modus;
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, aktiv, format!("Graph {titel}")));
+            let bg = if aktiv { theme::CTL_HI } else if resp.hovered() { theme::CTL } else { theme::PANEL };
+            pa.rect_filled(br, CornerRadius::same(3), bg);
+            pa.text(br.center(), Align2::CENTER_CENTER, titel, theme::schrift_medium(10.5), if aktiv { theme::T_HI } else { theme::T_2 });
+            if resp.clicked() {
+                self.spur_modus = modus;
+            }
+            bx = br.max.x + 4.0;
         }
+
+        // Skala rechts neben der Sidebar
+        match self.spur_modus {
+            StepSpur::Anschlag => {
+                for (wert, text) in [(127.0, "127"), (64.0, "64"), (1.0, "1")] {
+                    let y = balken.max.y - (wert - 1.0) / 126.0 * balken.height();
+                    pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
+                    malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, theme::HAIR);
+                }
+            }
+            StepSpur::Pan => {
+                for (frac, text) in [(1.0f32, "R"), (0.5, "C"), (0.0, "L")] {
+                    let y = balken.max.y - frac * balken.height();
+                    pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
+                    malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, if frac == 0.5 { theme::SECTION } else { theme::HAIR });
+                }
+            }
+            StepSpur::Tonhoehe => {
+                for (frac, text) in [(1.0f32, "+24"), (0.5, "0"), (0.0, "−24")] {
+                    let y = balken.max.y - frac * balken.height();
+                    pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
+                    malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, if frac == 0.5 { theme::SECTION } else { theme::HAIR });
+                }
+            }
+        }
+
         let Some(z) = self.zeile.as_deref().and_then(|id| m.zeile(id)) else {
-            pa.text(pos2(r.min.x + RAND, r.center().y), Align2::LEFT_CENTER, "Anschlag", theme::schrift_medium(12.0), theme::T_2);
-            pa.text(pos2(lage.steps_x, r.center().y), Align2::LEFT_CENTER, "Zeile anklicken, um ihren Anschlag zu bearbeiten", theme::schrift(11.5), theme::T_3);
+            pa.text(pos2(lage.steps_x, r.center().y), Align2::LEFT_CENTER, "Zeile anklicken, um Anschlag, Pan oder Tonhöhe zu bearbeiten", theme::schrift(11.5), theme::T_3);
             return;
         };
-        let name = zeile_info(z, kit).name;
-        pa.text(pos2(r.min.x + RAND, r.min.y + 18.0), Align2::LEFT_CENTER, "Anschlag", theme::schrift_medium(12.0), theme::T_2);
-        malen::text_in(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 28.0), vec2(NAME_B, 18.0)), &name, theme::schrift(11.5), theme::T_3);
+        let info = zeile_info(z, kit);
+        malen::text_in(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 34.0), vec2(NAME_B + 32.0, 18.0)), &info.name, theme::schrift(11.5), theme::T_2);
+        let mut zusatz = format!("Länge {}", notenlaenge_text(z.notenlaenge_wert()));
+        if info.klang.as_ref().is_some_and(|k| k.5.an) {
+            zusatz.push_str(" · Hüllk.");
+        }
+        malen::text_in(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 52.0), vec2(NAME_B + 32.0, 16.0)), &zusatz, theme::schrift(10.5), theme::T_3);
+
         let farbe = theme::spurfarbe(z.farbe);
         let bp = pa.with_clip_rect(Rect::from_min_max(pos2(lage.steps_x - 2.0, r.min.y), r.max).intersect(pa.clip_rect()));
+        let mid_y = balken.center().y;
         for s in z.steps.iter().filter(|s| s.nr < lage.steps) {
             let x = lage.step_x(s.nr);
-            let h = ((s.anschlag as f32 - 1.0) / 126.0 * balken.height()).max(2.0);
-            let br = malen::px_rect(Rect::from_min_max(pos2(x, balken.max.y - h), pos2(x + lage.masse.step_b, balken.max.y)), ppp);
-            bp.rect_filled(br, 0.0, malen::schattieren(farbe, -0.25));
-            bp.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), (2.0f32).min(br.height()))), 0.0, farbe);
+            match self.spur_modus {
+                StepSpur::Anschlag => {
+                    let h = ((s.anschlag as f32 - 1.0) / 126.0 * balken.height()).max(2.0);
+                    let br = malen::px_rect(Rect::from_min_max(pos2(x, balken.max.y - h), pos2(x + lage.masse.step_b, balken.max.y)), ppp);
+                    bp.rect_filled(br, 0.0, malen::schattieren(farbe, -0.25));
+                    bp.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), (2.0f32).min(br.height()))), 0.0, farbe);
+                }
+                StepSpur::Pan => {
+                    let norm = (s.pan as f32 / 100.0).clamp(-1.0, 1.0);
+                    let y = mid_y - norm * (balken.height() * 0.5);
+                    let (y0, y1) = if y < mid_y { (y, mid_y) } else { (mid_y, y) };
+                    let br = malen::px_rect(Rect::from_min_max(pos2(x, y0), pos2(x + lage.masse.step_b, y1.max(y0 + 2.0))), ppp);
+                    bp.rect_filled(br, 0.0, if s.pan == 0 { theme::CTL } else { malen::schattieren(theme::AMBER, -0.25) });
+                    let kante_y = if norm >= 0.0 { br.min.y } else { (br.max.y - 2.0).max(br.min.y) };
+                    bp.rect_filled(Rect::from_min_size(pos2(br.min.x, kante_y), vec2(br.width(), 2.0)), 0.0, if s.pan == 0 { theme::T_3 } else { theme::AMBER });
+                }
+                StepSpur::Tonhoehe => {
+                    let norm = (s.halbtoene as f32 / STEP_HALBTOENE_MAX as f32).clamp(-1.0, 1.0);
+                    let y = mid_y - norm * (balken.height() * 0.5);
+                    let (y0, y1) = if y < mid_y { (y, mid_y) } else { (mid_y, y) };
+                    let br = malen::px_rect(Rect::from_min_max(pos2(x, y0), pos2(x + lage.masse.step_b, y1.max(y0 + 2.0))), ppp);
+                    bp.rect_filled(br, 0.0, if s.halbtoene == 0 { theme::CTL } else { malen::schattieren(farbe, -0.2) });
+                    let kante_y = if norm >= 0.0 { br.min.y } else { (br.max.y - 2.0).max(br.min.y) };
+                    bp.rect_filled(Rect::from_min_size(pos2(br.min.x, kante_y), vec2(br.width(), 2.0)), 0.0, if s.halbtoene == 0 { theme::T_3 } else { farbe });
+                }
+            }
         }
-        // Ziehen setzt den Anschlag der Steps unter der Maus; schnelles Ziehen ergibt eine Linie
+        // Ziehen setzt den Wert der Steps unter der Maus; Doppelklick auf Pan/Tonhöhe setzt zurück auf 0
         let fl = Rect::from_min_max(pos2(lage.steps_x, r.min.y), r.max);
         let resp = ui.interact(fl, Id::unique("steps-anschlag-flaeche"), Sense::click_and_drag());
-        let wert = |y: f32| (1.0 + (balken.max.y - y) / balken.height() * 126.0).round().clamp(1.0, 127.0) as u8;
+        let anschlag_wert = |y: f32| (1.0 + (balken.max.y - y) / balken.height() * 126.0).round().clamp(1.0, 127.0) as u8;
+        let pan_wert = |y: f32| (((mid_y - y) / (balken.height() * 0.5)) * 100.0).round().clamp(-100.0, 100.0) as i8;
+        let ht_wert = |y: f32| (((mid_y - y) / (balken.height() * 0.5)) * STEP_HALBTOENE_MAX as f32).round().clamp(-(STEP_HALBTOENE_MAX as f32), STEP_HALBTOENE_MAX as f32) as i8;
         let pos = resp.interact_pointer_pos();
-        if (resp.dragged() || resp.clicked() || resp.drag_started())
+        if resp.double_clicked()
+            && let Some(pos) = pos
+            && let Some(nr) = lage.step_bei(pos.x.max(fl.min.x))
+            && z.anschlag(nr).is_some()
+        {
+            match self.spur_modus {
+                StepSpur::Anschlag => taten.push(Tat::Anschlag(z.id.clone(), nr, STANDARD_ANSCHLAG)),
+                StepSpur::Pan => taten.push(Tat::StepPan(z.id.clone(), nr, 0)),
+                StepSpur::Tonhoehe => taten.push(Tat::StepHalbtoene(z.id.clone(), nr, 0)),
+            }
+        } else if (resp.dragged() || resp.clicked() || resp.drag_started())
             && let Some(pos) = pos
         {
             let von = self.anschlag_zug.unwrap_or(pos);
@@ -1542,12 +1695,21 @@ impl StepEditor {
                     if z.anschlag(nr).is_none() {
                         continue;
                     }
-                    // Wert auf der Linie zwischen letztem und jetzigem Punkt
                     let t = if a == e { 1.0 } else { (nr as f32 - a as f32) / (e as f32 - a as f32) };
-                    taten.push(Tat::Anschlag(z.id.clone(), nr, wert(von.y + (pos.y - von.y) * t)));
+                    let y = von.y + (pos.y - von.y) * t;
+                    match self.spur_modus {
+                        StepSpur::Anschlag => taten.push(Tat::Anschlag(z.id.clone(), nr, anschlag_wert(y))),
+                        StepSpur::Pan => taten.push(Tat::StepPan(z.id.clone(), nr, pan_wert(y))),
+                        StepSpur::Tonhoehe => taten.push(Tat::StepHalbtoene(z.id.clone(), nr, ht_wert(y))),
+                    }
                 }
-                if let Some(v) = z.anschlag(e) {
-                    resp.clone().on_hover_text_at_pointer(format!("Anschlag {}", if resp.dragged() { wert(pos.y) } else { v }));
+                if let Some(st) = z.step(e) {
+                    let tipp = match self.spur_modus {
+                        StepSpur::Anschlag => format!("Anschlag {}", if resp.dragged() { anschlag_wert(pos.y) } else { st.anschlag }),
+                        StepSpur::Pan => format!("Pan {}", theme::pan((if resp.dragged() { pan_wert(pos.y) } else { st.pan }) as f64 / 100.0)),
+                        StepSpur::Tonhoehe => format!("Tonhöhe {}", halbtoene_text((if resp.dragged() { ht_wert(pos.y) } else { st.halbtoene }) as f64)),
+                    };
+                    resp.clone().on_hover_text_at_pointer(tipp);
                 }
             }
             self.anschlag_zug = Some(pos);
@@ -1580,6 +1742,27 @@ impl StepEditor {
                 {
                     z.setzen(nr, Some(a));
                     self.anschlag_neu = a.clamp(1, 127);
+                }
+            }
+            Tat::StepPan(id, nr, pan) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.step_pan_setzen(nr, pan);
+                }
+            }
+            Tat::StepHalbtoene(id, nr, ht) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.step_halbtoene_setzen(nr, ht);
+                }
+            }
+            Tat::Notenlaenge(id, nl) => {
+                if let Some(z) = m.zeile_mut(&id) {
+                    z.notenlaenge = nl.clamp(NOTENLAENGE_MIN, NOTENLAENGE_MAX);
+                }
+            }
+            Tat::Huellkurve(id, mut h) => {
+                h.begrenzen();
+                if let Some(k) = klang!(&id) {
+                    k.huellkurve = h;
                 }
             }
             Tat::Stumm(id) => {
@@ -1756,6 +1939,45 @@ fn ziehgut_name(g: &Ziehgut) -> String {
 pub fn halbtoene_text(ht: f64) -> String {
     let z = theme::zahl(ht, if ht.fract() == 0.0 { 0 } else { 1 });
     if ht > 0.0 { format!("+{z} HT") } else { format!("{z} HT") }
+}
+
+const NOTENLAENGE_STUFEN: [f64; 12] = [0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 16.0];
+
+fn notenlaenge_text(nl: f64) -> String {
+    if (nl - 0.125).abs() < 0.01 {
+        "1/8 Step".into()
+    } else if (nl - 0.25).abs() < 0.01 {
+        "1/4 Step".into()
+    } else if (nl - 0.5).abs() < 0.01 {
+        "1/2 Step".into()
+    } else if (nl - 0.75).abs() < 0.01 {
+        "3/4 Step".into()
+    } else if (nl - 1.0).abs() < 0.01 {
+        "1 Step".into()
+    } else if nl.fract().abs() < 0.01 {
+        format!("{} Steps", theme::zahl(nl, 0))
+    } else {
+        format!("{} Steps", theme::zahl(nl, 1))
+    }
+}
+
+fn notenlaenge_schritt(aktuell: f64, delta: i32) -> f64 {
+    let i = NOTENLAENGE_STUFEN
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (**a - aktuell).abs().total_cmp(&(**b - aktuell).abs()))
+        .map(|(i, _)| i)
+        .unwrap_or(4);
+    let neu = (i as i32 + delta).clamp(0, NOTENLAENGE_STUFEN.len() as i32 - 1) as usize;
+    NOTENLAENGE_STUFEN[neu]
+}
+
+fn ms_text(ms: f64) -> String {
+    if ms >= 1000.0 {
+        format!("{} s", theme::zahl(ms / 1000.0, 2))
+    } else {
+        format!("{} ms", theme::zahl(ms, 0))
+    }
 }
 
 /// Kleiner Regler wie im Entwurf (`.kn`): Ring mit Zeiger, 16 Punkte. Senkrecht ziehen

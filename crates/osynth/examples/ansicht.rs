@@ -616,6 +616,77 @@ fn main() {
         }
         s if s.starts_with("automation") => automation_szene(&mut hh, s, &klick),
         "clips" => clips_szene(&mut hh),
+        "steps-ausbau" => {
+            let mut m = osynth_modell::Muster::neu("808 Groove");
+            m.laenge = 16;
+            let z_kick = m.zeile_hinzufuegen("Kick", 36, 0);
+            let z_hat = m.zeile_hinzufuegen("Hi-Hat", 42, 2);
+            let z_bass = m.zeile_hinzufuegen("808 Bass", 38, 4);
+            if let Some(z) = m.zeile_mut(&z_kick) {
+                z.fuellen(4, 16);
+            }
+            if let Some(z) = m.zeile_mut(&z_hat) {
+                z.fuellen(2, 16);
+                for (nr, pan) in [(0, -45i8), (2, 40), (4, -60), (6, 55), (8, -30), (10, 70), (12, -50), (14, 35)] {
+                    z.step_pan_setzen(nr, pan);
+                }
+            }
+            if let Some(z) = m.zeile_mut(&z_bass) {
+                z.notenlaenge = 2.0;
+                for (nr, ht) in [(0, 0i8), (3, 3), (6, 5), (8, 0), (11, 7), (14, -2)] {
+                    z.setzen(nr, Some(112));
+                    z.step_halbtoene_setzen(nr, ht);
+                }
+            }
+            let mid = m.id.clone();
+            let wav_p = aus.join("step_sample.wav");
+            if !wav_p.exists() {
+                let mut w = hound::WavWriter::create(&wav_p, hound::WavSpec { channels: 2, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int }).unwrap();
+                for _ in 0..4800 {
+                    w.write_sample(0i16).unwrap();
+                    w.write_sample(0i16).unwrap();
+                }
+                w.finalize().unwrap();
+            }
+            let cid = {
+                let s = hh.state_mut().sitzung_mut();
+                let sv = s.sample_importieren(&wav_p).unwrap().sample;
+                let sp = s.projekt.spur_hinzufuegen("Drums", osynth_modell::SpurArt::Midi);
+                let mut kit = osynth_modell::DrumKit::default();
+                for (name, ton, huell) in [
+                    ("Kick", 36u8, false),
+                    ("Hi-Hat", 42, true),
+                    ("808 Bass", 38, true),
+                ] {
+                    let mut kl = osynth_modell::Klang::neu(name, ton, sv.clone());
+                    kl.huellkurve = osynth_modell::KlangHuellkurve { an: huell, attack_ms: 4.0, hold_ms: 60.0, decay_ms: 180.0, note_aus: name == "808 Bass" };
+                    kit.klang_setzen(kl);
+                }
+                sp.drumkit = Some(kit);
+                let si = s.projekt.spuren.len() - 1;
+                s.projekt.muster.push(m);
+                s.projekt.muster_clip_anlegen(si, &mid, 0.0, 4.0).unwrap()
+            };
+            hh.step();
+            hh.state_mut().editor_oeffnen(&cid);
+            hh.step();
+            klick(&mut hh, "Anschlag");
+            let lr = hh.state().steps().lage().name_rect(2);
+            hh.event(Event::PointerMoved(lr.center()));
+            hh.event(Event::PointerButton { pos: lr.center(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: lr.center(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            hh.step();
+            klick(&mut hh, "Graph Tonhöhe");
+            // Rechtsklick-Menü auf 808 Bass Zeile öffnen (zeigt Notenlänge + AHDR-Hüllkurve)
+            hh.event(Event::PointerMoved(lr.center()));
+            hh.event(Event::PointerButton { pos: lr.center(), button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: lr.center(), button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
         s if s.starts_with("steps") => steps_szenen::szene(&mut hh, s, &aus),
         s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
         s if s.starts_with("varispeed") => {

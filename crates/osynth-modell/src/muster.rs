@@ -42,6 +42,16 @@ pub const PEGEL_MAX_DB: f64 = 12.0;
 pub const HALBTOENE_MAX: f64 = 24.0;
 /// Höchste Choke-Gruppe (0 = keine).
 pub const CHOKE_MAX: u8 = 8;
+/// Bereich der Notenlänge je Zeile in Steps (OSY-69: 1/8 Step … 16 Steps).
+pub const NOTENLAENGE_MIN: f64 = 0.125;
+pub const NOTENLAENGE_MAX: f64 = 16.0;
+/// Bereich der Tonhöhen-Verschiebung je Step in Halbtönen (OSY-69).
+pub const STEP_HALBTOENE_MAX: i8 = 24;
+/// Bereich der AHDR-Hüllkurve im Drum-Kit in ms (OSY-69).
+pub const HUELL_ATTACK_MAX_MS: f64 = 500.0;
+pub const HUELL_HOLD_MAX_MS: f64 = 2000.0;
+pub const HUELL_DECAY_MIN_MS: f64 = 5.0;
+pub const HUELL_DECAY_MAX_MS: f64 = 5000.0;
 
 /// Schrittweite eines Musters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -107,6 +117,18 @@ pub struct Step {
     pub nr: u16,
     /// 1…127
     pub anschlag: u8,
+    /// Pan-Versatz dieses Steps in Prozent: −100 = ganz links, 0 = neutral, +100 = ganz rechts (OSY-69).
+    #[serde(default, skip_serializing_if = "ist_null_i8")]
+    pub pan: i8,
+    /// Tonhöhen-Versatz dieses Steps in Halbtönen: −24…+24 (OSY-69).
+    #[serde(default, skip_serializing_if = "ist_null_i8")]
+    pub halbtoene: i8,
+}
+
+impl Step {
+    pub fn neu(nr: u16, anschlag: u8) -> Step {
+        Step { nr, anschlag: anschlag.clamp(1, 127), pan: 0, halbtoene: 0 }
+    }
 }
 
 /// Eine Zeile des Step-Sequencers.
@@ -130,6 +152,9 @@ pub struct Zeile {
     /// (`Klang::lautstaerke_db`), der für alle Muster der Spur gilt.
     #[serde(default, skip_serializing_if = "ist_null")]
     pub lautstaerke_db: f64,
+    /// Notenlänge der Steps dieser Zeile in Vielfachen der Schrittweite (OSY-69, Standard 1,0 = 1 Step).
+    #[serde(default = "eins_f64", skip_serializing_if = "ist_eins")]
+    pub notenlaenge: f64,
     /// Gesetzte Steps, nach `nr` sortiert, jede Nummer höchstens einmal. Steps hinter
     /// `Muster::laenge` bleiben erhalten (kürzen und wieder verlängern verliert nichts),
     /// klingen aber nicht.
@@ -145,31 +170,77 @@ fn ist_null(x: &f64) -> bool {
     *x == 0.0
 }
 
+fn eins_f64() -> f64 {
+    1.0
+}
+
+fn ist_eins(x: &f64) -> bool {
+    *x == 1.0
+}
+
 fn ist_null_u8(x: &u8) -> bool {
+    *x == 0
+}
+
+fn ist_null_i8(x: &i8) -> bool {
     *x == 0
 }
 
 impl Zeile {
     pub fn neu(name: &str, ton: u8, farbe: Farbe) -> Zeile {
-        Zeile { id: neue_id("zeile"), name: name.into(), ton: ton.min(127), farbe, stumm: false, solo: false, lautstaerke_db: 0.0, steps: Vec::new() }
+        Zeile {
+            id: neue_id("zeile"),
+            name: name.into(),
+            ton: ton.min(127),
+            farbe,
+            stumm: false,
+            solo: false,
+            lautstaerke_db: 0.0,
+            notenlaenge: 1.0,
+            steps: Vec::new(),
+        }
+    }
+
+    /// Gültige Notenlänge dieser Zeile in Steps (0,125…16,0).
+    pub fn notenlaenge_wert(&self) -> f64 {
+        if self.notenlaenge.is_finite() { self.notenlaenge.clamp(NOTENLAENGE_MIN, NOTENLAENGE_MAX) } else { 1.0 }
+    }
+
+    /// Gesuchter Step `nr`, `None` = nicht gesetzt.
+    pub fn step(&self, nr: u16) -> Option<Step> {
+        self.steps.iter().find(|s| s.nr == nr).copied()
     }
 
     /// Anschlag des Steps `nr`, `None` = nicht gesetzt.
     pub fn anschlag(&self, nr: u16) -> Option<u8> {
-        self.steps.iter().find(|s| s.nr == nr).map(|s| s.anschlag)
+        self.step(nr).map(|s| s.anschlag)
     }
 
-    /// Step setzen (`Some(anschlag)`, auf 1…127 begrenzt) oder löschen (`None`).
+    /// Step setzen (`Some(anschlag)`, auf 1…127 begrenzt; behält Pan/Tonhöhe) oder löschen (`None`).
     pub fn setzen(&mut self, nr: u16, anschlag: Option<u8>) {
         let i = self.steps.partition_point(|s| s.nr < nr);
         let da = self.steps.get(i).is_some_and(|s| s.nr == nr);
         match (anschlag, da) {
             (Some(a), true) => self.steps[i].anschlag = a.clamp(1, 127),
-            (Some(a), false) => self.steps.insert(i, Step { nr, anschlag: a.clamp(1, 127) }),
+            (Some(a), false) => self.steps.insert(i, Step::neu(nr, a)),
             (None, true) => {
                 self.steps.remove(i);
             }
             (None, false) => {}
+        }
+    }
+
+    /// Pan-Versatz (−100…+100) eines gesetzten Steps setzen (OSY-69).
+    pub fn step_pan_setzen(&mut self, nr: u16, pan: i8) {
+        if let Some(s) = self.steps.iter_mut().find(|s| s.nr == nr) {
+            s.pan = pan.clamp(-100, 100);
+        }
+    }
+
+    /// Tonhöhen-Versatz (−24…+24 Halbtöne) eines gesetzten Steps setzen (OSY-69).
+    pub fn step_halbtoene_setzen(&mut self, nr: u16, halbtoene: i8) {
+        if let Some(s) = self.steps.iter_mut().find(|s| s.nr == nr) {
+            s.halbtoene = halbtoene.clamp(-STEP_HALBTOENE_MAX, STEP_HALBTOENE_MAX);
         }
     }
 
@@ -183,7 +254,7 @@ impl Zeile {
     pub fn fuellen(&mut self, jeder: u16, laenge: u16) {
         let jeder = jeder.max(1);
         self.steps.retain(|s| s.nr >= laenge);
-        let neu: Vec<Step> = (0..laenge).step_by(jeder as usize).map(|nr| Step { nr, anschlag: STANDARD_ANSCHLAG }).collect();
+        let neu: Vec<Step> = (0..laenge).step_by(jeder as usize).map(|nr| Step::neu(nr, STANDARD_ANSCHLAG)).collect();
         self.steps.splice(0..0, neu);
     }
 
@@ -202,10 +273,13 @@ impl Zeile {
 
     /// Steps ordnen und doppelte Nummern entfernen (nach dem Laden oder Schreiben von außen).
     pub fn ordnen(&mut self) {
+        self.notenlaenge = self.notenlaenge_wert();
         self.steps.sort_by_key(|s| s.nr);
         self.steps.dedup_by_key(|s| s.nr);
         for s in &mut self.steps {
             s.anschlag = s.anschlag.clamp(1, 127);
+            s.pan = s.pan.clamp(-100, 100);
+            s.halbtoene = s.halbtoene.clamp(-STEP_HALBTOENE_MAX, STEP_HALBTOENE_MAX);
         }
     }
 }
@@ -230,6 +304,16 @@ pub struct Muster {
     /// mit so einem Muster ist ein Drummer-Clip. Siehe [`crate::drummer`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drummer: Option<crate::drummer::MusterDrummer>,
+}
+
+/// Note aus einem Step inklusive pro-Step-Pan und pro-Step-Tonhöhenversatz (OSY-69).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepNote {
+    pub note: Note,
+    /// −100…+100
+    pub pan: i8,
+    /// −24…+24 Halbtöne (für das Drum-Kit; bei Plugin-Instrumenten schon in `note.tonhoehe` eingerechnet)
+    pub halbtoene: i8,
 }
 
 impl Muster {
@@ -280,23 +364,47 @@ impl Muster {
     }
 
     /// **Muster → Noten** eines Durchgangs, nach Anfang sortiert (bei gleichem Anfang in der
-    /// Reihenfolge der Zeilen). Schläge ab Musteranfang, mit Swing; der Anschlag enthält die
-    /// Lautstärke der Zeile. Stumme Zeilen und Steps hinter der Länge fehlen.
+    /// Reihenfolge der Zeilen). Schläge ab Musteranfang, mit Swing, Zeilen-Notenlänge (OSY-69)
+    /// und Zeilen-Lautstärke. Stumme Zeilen und Steps hinter der Länge fehlen.
     pub fn noten(&self) -> Vec<Note> {
+        self.step_noten(false).into_iter().map(|sn| sn.note).collect()
+    }
+
+    /// Wie [`Muster::noten`], zusätzlich mit pro-Step-Pan und pro-Step-Tonhöhe (OSY-69).
+    /// `ton_versetzen`: `true` bei Plugin-Instrumenten (verschiebt `note.tonhoehe` um `halbtoene`),
+    /// `false` beim Drum-Kit (behält `z.ton` als Klangwahl und reicht `halbtoene` an den Sampler).
+    pub fn step_noten(&self, ton_versetzen: bool) -> Vec<StepNote> {
         let n = self.steps();
+        let schritt = self.schritt.schlaege();
         let mut noten = Vec::new();
         for z in self.zeilen.iter().filter(|z| self.hoerbar(z)) {
+            let nl = z.notenlaenge_wert();
             for s in z.steps.iter().filter(|s| s.nr < n && s.anschlag > 0) {
-                noten.push(Note {
-                    tonhoehe: z.ton.min(127),
-                    start: self.step_zeit(s.nr),
-                    laenge: self.step_laenge(s.nr),
-                    anschlag: anschlag_mit_pegel(s.anschlag, z.lautstaerke_db),
-                    kanal: 0,
+                let basis_l = self.step_laenge(s.nr);
+                let laenge = if nl <= 1.0 {
+                    (basis_l * nl).max(0.01)
+                } else {
+                    (basis_l + (nl - 1.0) * schritt).max(0.01)
+                };
+                let ton = if ton_versetzen {
+                    (z.ton.min(127) as i16 + s.halbtoene.clamp(-STEP_HALBTOENE_MAX, STEP_HALBTOENE_MAX) as i16).clamp(0, 127) as u8
+                } else {
+                    z.ton.min(127)
+                };
+                noten.push(StepNote {
+                    note: Note {
+                        tonhoehe: ton,
+                        start: self.step_zeit(s.nr),
+                        laenge,
+                        anschlag: anschlag_mit_pegel(s.anschlag, z.lautstaerke_db),
+                        kanal: 0,
+                    },
+                    pan: s.pan.clamp(-100, 100),
+                    halbtoene: if ton_versetzen { 0 } else { s.halbtoene.clamp(-STEP_HALBTOENE_MAX, STEP_HALBTOENE_MAX) },
                 });
             }
         }
-        noten.sort_by(|a, b| a.start.total_cmp(&b.start));
+        noten.sort_by(|a, b| a.note.start.total_cmp(&b.note.start));
         noten
     }
 
@@ -382,6 +490,48 @@ pub struct MusterClip {
 // Drum-Kit
 // ---------------------------------------------------------------------------
 
+fn huell_hold_std() -> f64 { 50.0 }
+fn huell_decay_std() -> f64 { 250.0 }
+
+/// AHDR-Lautstärke-Hüllkurve eines Drum-Kit-Klangs (OSY-69).
+/// Aus = klassischer One-Shot (Sample läuft bis zum Ende).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KlangHuellkurve {
+    #[serde(skip_serializing_if = "nein")]
+    pub an: bool,
+    /// Einschwingzeit in ms (0…500 ms)
+    #[serde(skip_serializing_if = "ist_null")]
+    pub attack_ms: f64,
+    /// Haltezeit bei vollem Pegel in ms (0…2000 ms)
+    #[serde(default = "huell_hold_std")]
+    pub hold_ms: f64,
+    /// Ausklingzeit (exponentiell) in ms (5…5000 ms)
+    #[serde(default = "huell_decay_std")]
+    pub decay_ms: f64,
+    /// Beendet Note-Aus die Haltephase vorzeitig (Gate-Modus für Zeilen-Notenlänge)?
+    #[serde(skip_serializing_if = "nein")]
+    pub note_aus: bool,
+}
+
+impl Default for KlangHuellkurve {
+    fn default() -> Self {
+        KlangHuellkurve { an: false, attack_ms: 0.0, hold_ms: 50.0, decay_ms: 250.0, note_aus: false }
+    }
+}
+
+impl KlangHuellkurve {
+    pub fn ist_standard(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn begrenzen(&mut self) {
+        self.attack_ms = if self.attack_ms.is_finite() { self.attack_ms.clamp(0.0, HUELL_ATTACK_MAX_MS) } else { 0.0 };
+        self.hold_ms = if self.hold_ms.is_finite() { self.hold_ms.clamp(0.0, HUELL_HOLD_MAX_MS) } else { 50.0 };
+        self.decay_ms = if self.decay_ms.is_finite() { self.decay_ms.clamp(HUELL_DECAY_MIN_MS, HUELL_DECAY_MAX_MS) } else { 250.0 };
+    }
+}
+
 /// Ein Klang des eingebauten Drum-Kits: ein Sample aus dem Projekt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Klang {
@@ -404,6 +554,9 @@ pub struct Klang {
     pub choke: u8,
     #[serde(default)]
     pub farbe: Farbe,
+    /// Lautstärke-Hüllkurve (OSY-69)
+    #[serde(default, skip_serializing_if = "KlangHuellkurve::ist_standard")]
+    pub huellkurve: KlangHuellkurve,
 }
 
 /// Das eingebaute Drum-Kit einer MIDI-Spur (`Spur::drumkit`): natives Instrument der Engine.
@@ -472,7 +625,18 @@ impl DrumKit {
     pub fn klang_hinzufuegen(&mut self, name: &str, sample: SampleVerweis) -> Option<u8> {
         let (wunsch, choke, farbe) = klang_vorschlag(name);
         let ton = self.freier_ton(wunsch.unwrap_or(36))?;
-        self.klaenge.push(Klang { id: neue_id("klang"), name: name.into(), ton, sample, lautstaerke_db: 0.0, pan: 0.0, halbtoene: 0.0, choke, farbe });
+        self.klaenge.push(Klang {
+            id: neue_id("klang"),
+            name: name.into(),
+            ton,
+            sample,
+            lautstaerke_db: 0.0,
+            pan: 0.0,
+            halbtoene: 0.0,
+            choke,
+            farbe,
+            huellkurve: KlangHuellkurve::default(),
+        });
         Some(ton)
     }
 
@@ -485,6 +649,7 @@ impl DrumKit {
         k.pan = if k.pan.is_finite() { k.pan.clamp(-1.0, 1.0) } else { 0.0 };
         k.halbtoene = if k.halbtoene.is_finite() { k.halbtoene.clamp(-HALBTOENE_MAX, HALBTOENE_MAX) } else { 0.0 };
         k.choke = k.choke.min(CHOKE_MAX);
+        k.huellkurve.begrenzen();
         match self.klang_mut(k.ton) {
             Some(alt) => {
                 k.id = alt.id.clone();
@@ -504,7 +669,18 @@ impl Klang {
     /// Klang mit Standardwerten (für [`DrumKit::klang_setzen`]).
     pub fn neu(name: &str, ton: u8, sample: SampleVerweis) -> Klang {
         let (_, choke, farbe) = klang_vorschlag(name);
-        Klang { id: neue_id("klang"), name: name.into(), ton: ton.min(127), sample, lautstaerke_db: 0.0, pan: 0.0, halbtoene: 0.0, choke, farbe }
+        Klang {
+            id: neue_id("klang"),
+            name: name.into(),
+            ton: ton.min(127),
+            sample,
+            lautstaerke_db: 0.0,
+            pan: 0.0,
+            halbtoene: 0.0,
+            choke,
+            farbe,
+            huellkurve: KlangHuellkurve::default(),
+        }
     }
 }
 
@@ -730,7 +906,7 @@ mod tests {
         z.setzen(4, Some(100));
         z.setzen(0, Some(200));
         z.setzen(4, Some(0));
-        assert_eq!(z.steps, vec![Step { nr: 0, anschlag: 127 }, Step { nr: 4, anschlag: 1 }]);
+        assert_eq!(z.steps, vec![Step::neu(0, 127), Step::neu(4, 1)]);
         assert_eq!(z.anschlag(4), Some(1));
         assert_eq!(z.anschlag(5), None);
         z.setzen(0, None);
