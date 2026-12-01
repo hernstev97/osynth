@@ -25,6 +25,8 @@
 //! (T-Menü an der Maus), `marquee` (Marquee-Bereich über drei Spuren), `blende` (Einblende,
 //! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
 //! „Rechte Maustaste“ offen).
+//! Antworten vom 1.12. zu den Blenden: `ueberblendung` (af-58: schief über die Grenze gezogen,
+//! liegt mittig).
 //! MIDI-Regler (OSY-24): `regler-pitchbend` (Punkte und Linien, zwei Punkte gewählt),
 //! `regler-modulation` (mit dem Stift gezeichnet), `regler-sustain` (Pedal an/aus als Blöcke),
 //! `regler-menue` (Auswahl des Bereichs offen, Regler im Clip zuerst).
@@ -139,7 +141,7 @@ fn main() {
         klick(&mut hh, "Nein"); // Tempo-Frage nach dem ersten Import
     }
     match szene.as_str() {
-        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" => werkzeug_szene(&mut hh, &szene, &klick),
+        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
         "einstellungen-rechte-maus" => {
             hh.event(Event::Key { key: Key::Comma, physical_key: None, pressed: true, repeat: false, modifiers: ctrl() });
             hh.step();
@@ -490,6 +492,13 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             b.ausblenden = 3.0;
             d.clip_hinzufuegen("Drums", 0.0, 8.0, ClipInhalt::Audio(a));
             d.clip_hinzufuegen("Drums", 8.0, 8.0, ClipInhalt::Audio(b));
+        } else if szene == "ueberblendung" {
+            // af-58: der Drum-Loop, bei Schlag 4 geschnitten (beide Teile haben Ton jenseits der
+            // Grenze); die Überblendung zieht unten das Blende-Werkzeug
+            let mut b = neu(&drums);
+            b.versatz_s = 4.0 * 60.0 / drums.tempo_vorschlag.unwrap_or(120.0);
+            d.clip_hinzufuegen("Drums", 0.0, 4.0, ClipInhalt::Audio(neu(&drums)));
+            d.clip_hinzufuegen("Drums", 4.0, dl - 4.0, ClipInhalt::Audio(b));
         } else {
             d.clip_hinzufuegen("Drums", 0.0, dl * 4.0, ClipInhalt::Audio(neu(&drums))).schleife = Some(Schleife { laenge: dl, versatz: 0.0 });
         }
@@ -543,6 +552,14 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             hh.event(Event::PointerMoved(egui::pos2(nach.x + 300.0, nach.y + 200.0)));
         }
         _ => {
+            if szene == "ueberblendung" {
+                // schief über die Grenze bei Schlag 4 gezogen (3,5 bis 6,5): Die Überblendung
+                // wird 3 Schläge lang und liegt mittig, 2,5 bis 5,5
+                klick(hh, "Linksklick-Werkzeug");
+                klick(hh, "Blende");
+                let (von, nach) = (lage(hh, 0, 3.5), lage(hh, 0, 6.5));
+                ziehen(hh, von, nach);
+            }
             // Z ohne Auswahl: das ganze Projekt füllt die Breite, die Blenden werden groß
             hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
             hh.step();
