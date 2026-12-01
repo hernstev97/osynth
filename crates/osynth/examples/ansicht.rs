@@ -25,6 +25,13 @@
 //! (T-Menü an der Maus), `marquee` (Marquee-Bereich über drei Spuren), `blende` (Einblende,
 //! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
 //! „Rechte Maustaste“ offen).
+//! Stevens Antworten vom 1.12. zu den Werkzeugen (Zeitachse auf das ganze Projekt gezoomt):
+//! `marquee-einfuegen-vorher` (Bereich über drei Spuren kopiert, Startmarker am Ziel),
+//! `marquee-einfuegen-nachher` (Strg+V: Ziel geleert, dann eingefügt), `marquee-entf-vorher`
+//! und `marquee-entf` (Entf: Inhalt weg, Bereich aufgehoben), `kleben-stumm-vorher` (Keys
+//! geteilt, rechtes Stück stumm) und `kleben-stumm-nachher` (geklebt: ein Clip, nicht stumm),
+//! `werkzeuge-gemerkt` (Start mit gemerkten Werkzeugen Schere und Stumm; die Einstellungsdatei
+//! liegt unter `<ordner>`, nie in ~/.config).
 //! MIDI-Regler (OSY-24): `regler-pitchbend` (Punkte und Linien, zwei Punkte gewählt),
 //! `regler-modulation` (mit dem Stift gezeichnet), `regler-sustain` (Pedal an/aus als Blöcke),
 //! `regler-menue` (Auswahl des Bereichs offen, Regler im Clip zuerst).
@@ -89,6 +96,9 @@ fn main() {
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
     };
     let bibliothek = szene.starts_with("bibliothek").then(|| bibliothek_anlegen(&aus.join(format!("bibliothek-{szene}-{b}x{h}"))));
+    if szene == "werkzeuge-gemerkt" {
+        werkzeuge_vorwaehlen(&aus, b, h);
+    }
     let app = App::aufbauen(&egui::Context::default(), None, start);
     // `demo-projekt`: Das Namensfeld im Projektmenü hat keinen Namen für Bedienhilfen, die Prüfung
     // von kittest bricht dort ab; für die Demo-Ansichten ist sie deshalb aus.
@@ -139,7 +149,8 @@ fn main() {
         klick(&mut hh, "Nein"); // Tempo-Frage nach dem ersten Import
     }
     match szene.as_str() {
-        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" => werkzeug_szene(&mut hh, &szene, &klick),
+        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" | "werkzeuge-gemerkt" => werkzeug_szene(&mut hh, &szene, &klick),
+        s if s.starts_with("marquee-einfuegen") || s.starts_with("marquee-entf") || s.starts_with("kleben-stumm") => werkzeug_szene(&mut hh, s, &klick),
         "einstellungen-rechte-maus" => {
             hh.event(Event::Key { key: Key::Comma, physical_key: None, pressed: true, repeat: false, modifiers: ctrl() });
             hh.step();
@@ -458,6 +469,39 @@ fn main() {
     println!("{}", ziel.display());
 }
 
+/// af-60: ein erster Programmlauf, in dem die beiden Werkzeuge über die Menüs gewählt werden
+/// (Schere und Stumm). Die Einstellungsdatei liegt unter `aus`; der eigentliche Start danach
+/// liest sie und zeigt die gemerkten Werkzeuge.
+fn werkzeuge_vorwaehlen(aus: &std::path::Path, b: f32, h: f32) {
+    let datei = aus.join(format!("einstellungen-werkzeuge-gemerkt-{b}x{h}.json"));
+    let _ = std::fs::remove_file(&datei);
+    // SAFETY: am Anfang von main, bevor ein anderer Thread die Umgebung liest
+    unsafe { std::env::set_var(osynth::einstellungen::PFAD_VARIABLE, &datei) };
+    let projekt = aus.join(format!("projekt-werkzeuge-gemerkt-vorlauf-{b}x{h}"));
+    let _ = std::fs::remove_dir_all(&projekt);
+    let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") });
+    let mut hh = Harness::builder()
+        .with_size(vec2(b, h))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(|ctx| theme::einrichten(ctx))
+        .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
+    for _ in 0..5 {
+        hh.step();
+    }
+    for name in ["Linksklick-Werkzeug", "Schere", "Strg+Klick-Werkzeug", "Stumm"] {
+        hh.step();
+        let p = hh.query_all_by_label(name).last().map(|n| n.rect().center()).unwrap_or_else(|| panic!("{name} fehlt"));
+        klick_bei(&mut hh, p, Modifiers::NONE);
+    }
+    // gesichert wird gesammelt, 0,3 s nach der Wahl
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(700) {
+        hh.step();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert!(datei.exists(), "die Wahl der Werkzeuge ist nicht gesichert");
+}
+
 /// OSY-54: drei Spuren (Drums und Keys als Audio, Bass als MIDI-Loop) und die Werkzeuge.
 fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harness<App>, &str)) {
     use osynth_modell::{AudioClip, ClipInhalt, MidiClip, Note, Schleife, SpurArt};
@@ -542,6 +586,63 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             ziehen(hh, von, nach);
             hh.event(Event::PointerMoved(egui::pos2(nach.x + 300.0, nach.y + 200.0)));
         }
+        // af-60: Die App ist mit den gemerkten Werkzeugen gestartet (`werkzeuge_vorwaehlen`);
+        // das Menü des Linksklick-Werkzeugs zeigt die Schere als gewählt
+        "werkzeuge-gemerkt" => klick(hh, "Linksklick-Werkzeug"),
+        // af-51 und af-52: Marquee über drei Spuren, kopieren und einfügen bzw. Entf
+        s if s.starts_with("marquee-einfuegen") || s.starts_with("marquee-entf") => {
+            ganzes_projekt(hh);
+            klick(hh, "Linksklick-Werkzeug");
+            klick(hh, "Marquee");
+            let (von, nach) = if s.starts_with("marquee-entf") { (lage(hh, 0, 6.0), lage(hh, 2, 14.0)) } else { (lage(hh, 0, 2.0), lage(hh, 2, 6.0)) };
+            ziehen(hh, von, nach);
+            let weg = egui::pos2(nach.x + 300.0, nach.y + 260.0);
+            if s.starts_with("marquee-einfuegen") {
+                hh.event(Event::Copy);
+                hh.step();
+                // Startmarker im Lineal auf Schlag 10 (der Bereich bleibt dabei stehen)
+                let p = egui::pos2(hh.state().arrangement().x_von(10.0), hh.state().arrangement().lineal_y());
+                klick_bei(hh, p, Modifiers::NONE);
+                hh.event(Event::PointerMoved(weg));
+                hh.step();
+                if s == "marquee-einfuegen-nachher" {
+                    hh.event(Event::Paste("OSYNTH: Bereich".into()));
+                }
+            } else if s == "marquee-entf" {
+                hh.event(Event::PointerMoved(weg));
+                hh.step();
+                taste(hh, Key::Delete, Modifiers::NONE);
+            }
+            hh.event(Event::PointerMoved(weg));
+        }
+        // af-53: Keys mit der Schere teilen, das rechte Stück stumm schalten, beide kleben
+        s if s.starts_with("kleben-stumm") => {
+            ganzes_projekt(hh);
+            let (anfang, ende) = {
+                let c = &hh.state().projekt().spuren[1].clips[0];
+                (c.position, c.position + c.laenge)
+            };
+            let mitte = ((anfang + ende) / 2.0).round();
+            let (links, rechts) = ((anfang + mitte) / 2.0, (mitte + ende) / 2.0);
+            klick(hh, "Linksklick-Werkzeug");
+            klick(hh, "Schere");
+            let p = lage(hh, 1, mitte);
+            klick_bei(hh, p, Modifiers::NONE);
+            klick(hh, "Linksklick-Werkzeug");
+            klick(hh, "Stumm");
+            let p = lage(hh, 1, rechts);
+            klick_bei(hh, p, Modifiers::NONE);
+            if s == "kleben-stumm-nachher" {
+                klick(hh, "Linksklick-Werkzeug");
+                klick(hh, "Kleben");
+                let (pl, pr) = (lage(hh, 1, links), lage(hh, 1, rechts));
+                klick_bei(hh, pl, Modifiers::NONE);
+                klick_bei(hh, pr, Modifiers::SHIFT);
+                klick_bei(hh, pr, Modifiers::NONE);
+            }
+            let p = lage(hh, 2, rechts);
+            hh.event(Event::PointerMoved(egui::pos2(p.x + 200.0, p.y + 260.0)));
+        }
         _ => {
             // Z ohne Auswahl: das ganze Projekt füllt die Breite, die Blenden werden groß
             hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
@@ -558,6 +659,16 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
 
 fn ctrl() -> Modifiers {
     Modifiers { ctrl: true, command: true, ..Modifiers::NONE }
+}
+
+/// Z ohne Auswahl: Das ganze Projekt füllt die Breite.
+fn ganzes_projekt(hh: &mut Harness<App>) {
+    hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+    hh.step();
+    taste(hh, Key::Z, Modifiers::NONE);
+    for _ in 0..3 {
+        hh.step();
+    }
 }
 
 /// Knopfgruppe `[Magnet | 1/16 ⌄]` der Werkzeugleisten (OSY-4), Einrasten an und aus,
