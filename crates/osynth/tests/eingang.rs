@@ -116,7 +116,7 @@ fn midi_port_und_kanal_waehlen() {
 // af-32 (OSY-16/OSY-17): abgezogenes Keyboard fällt auf „Alle MIDI-Eingänge“ zurück
 // ---------------------------------------------------------------------------------------
 
-const KEYSTEP: &str = "Midi-Bridge:Arturia KeyStep 37:Arturia KeyStep 37 MIDI 1 (capture)";
+const KEYSTEP: &str = "Midi-Bridge:Arturia KeyStep 37: MIDI 1 (capture)";
 
 /// Geräteliste wie auf Stevens Rechner, wahlweise mit dem KeyStep.
 fn geraete_mit(keystep: bool) -> osynth_engine::Geraete {
@@ -145,13 +145,13 @@ fn abgezogenes_keyboard_zeigt_alle_midi() {
     h.step();
     let l = label(&h);
     assert!(l.starts_with("Eingang: Alle MIDI · K2"), "Feld zeigt nicht den Rückfall: „{l}“");
-    assert!(l.contains("Arturia KeyStep 37") && l.contains("fehlt"), "kein Hinweis auf das fehlende Gerät: „{l}“");
+    assert_eq!(l, "Eingang: Alle MIDI · K2, Arturia KeyStep 37 · MIDI 1 fehlt", "kein Hinweis auf das fehlende Gerät");
     assert!(!l.contains("(fehlt)"), "alte Anzeige: „{l}“");
     assert_eq!(h.state().projekt, vorher, "das Projekt wird nicht umgeschrieben");
     // Menü: Die Wahl steht weiter da (mit Haken, als fehlend), dazu der Hinweis
     let p = knopf(&h, "Eingang: Alle MIDI");
     klick(&mut h, p);
-    assert!(h.query_by_label_contains("Arturia KeyStep 37 · Arturia KeyStep 37 MIDI 1 (fehlt)").is_some(), "die gewählte Quelle steht nicht mehr im Menü");
+    assert!(h.query_by_label_contains("Arturia KeyStep 37 · MIDI 1 (fehlt)").is_some(), "die gewählte Quelle steht nicht mehr im Menü");
     assert!(h.query_by_label_contains("hört die Spur auf alle MIDI-Eingänge").is_some(), "Hinweis im Menü fehlt");
     assert_eq!(h.state().projekt, vorher, "Menü öffnen ändert nichts");
     // Keyboard wieder eingesteckt: wieder nur dieses, kein Hinweis mehr
@@ -159,7 +159,7 @@ fn abgezogenes_keyboard_zeigt_alle_midi() {
     h.step();
     h.step();
     let l = label(&h);
-    assert_eq!(l, "Eingang: Arturia KeyStep 37 · Arturia KeyStep 37 MIDI 1 · K2");
+    assert_eq!(l, "Eingang: Arturia KeyStep 37 · MIDI 1 · K2");
     assert!(h.query_by_label_contains("hört die Spur auf alle MIDI-Eingänge").is_none());
     assert_eq!(h.state().projekt, vorher);
 }

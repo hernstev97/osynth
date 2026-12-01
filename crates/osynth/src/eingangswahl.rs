@@ -133,7 +133,7 @@ pub fn ersatz_fuer(art: SpurArt, e: &Eingang, g: &Geraete) -> Option<String> {
 
 /// Tooltip am Feld, solange der Rückfall gilt.
 pub fn ersatz_tipp(name: &str) -> String {
-    format!("„{name}“ fehlt. Solange hört die Spur auf alle MIDI-Eingänge.")
+    format!("„{name}“ fehlt. Die Spur hört solange auf alle MIDI-Eingänge.")
 }
 
 /// Text des Felds für Bedienhilfen und Tests: „Alle MIDI · K2, Arturia KeyStep 37 fehlt“.
@@ -301,7 +301,10 @@ fn midi_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
 /// Kleine erklärende Zeile in einem Menü (umbrochen, zurückhaltend).
 fn menue_hinweis(ui: &mut Ui, text: &str) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 5 }).show(ui, |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(11.5)).color(theme::T_3)).wrap());
+        // linksbündig: im Menü (Blocksatz-Layout) zöge egui die Wörter sonst auseinander
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(11.5)).color(theme::T_2)).wrap());
+        });
     });
 }
 
