@@ -189,11 +189,11 @@ Gebaut ist überall der empfohlene Weg. Jede Stelle ist eine Konstante oder eine
 
 ## Was offen ist
 
-- **Kein Vergleich mit dem Original.** Logic läuft hier nicht. Zwei veröffentlichte Rangfolgen trifft der Kompressor nicht: „Opto“ ist hier sauberer als am Vorbild, und unter Extremlast verzerren andere Typen am stärksten.
-- **Fenster über OSYNTH:** siehe Testliste EQ, Schritt 11.
-- **Taskleiste:** Die Geräte-Fenster haben unter KDE kein OSYNTH-Symbol. Das braucht eine `.desktop`-Datei in `packaging/`.
-- **Fenstergröße** wird nur für die Sitzung gemerkt, nicht über den Neustart.
+- **Kein Vergleich mit dem Original.** Logic läuft hier nicht. Zwei veröffentlichte Rangfolgen trifft der Kompressor nicht: „Opto“ ist hier sauberer als am Vorbild, und unter Extremlast verzerren andere Typen am stärksten. Nachstellen nach Messung mit Plugin Doctor: OSY-72.
+- **Fenster über OSYNTH:** siehe Testliste EQ, Schritt 11 (OSY-71).
+- **Taskleiste:** Die Geräte-Fenster haben unter KDE kein OSYNTH-Symbol. Das braucht eine `.desktop`-Datei in `packaging/` (OSY-71).
+- **Fenstergröße** wird nur für die Sitzung gemerkt, nicht über den Neustart (OSY-71).
 - **EQ:** Hochpass mit Eckfrequenz bei 16 bis 20 kHz weicht bei 44,1 kHz bis 0,23 dB ab. Oberhalb von 20 kHz weicht die Kurve bis Nyquist um 0,2 bis 1,6 dB vom Vorbild ab; ohne Latenz geht das nicht besser. Lineare Phase, Zwischenflanken, Brickwall und Allpass sind nicht gebaut (OSY-59).
-- **Kompressor:** Der Limiter hält keine True-Peak-Grenze (ohne Vorausschau bis +2,2 dB zwischen den Samples). Mit eingeschalteter Verzerrung hat das Signal 0,1 bis 0,27 ms frequenzabhängige Laufzeit, die nicht als Latenz gemeldet wird; der Mix im Gerät bleibt davon unberührt.
-- **Engine:** Ein Sprung im Transport setzt die Geräte nicht zurück. Sobald ein Gerät Latenz meldet (lineare Phase), muss das Umgehen den trockenen Weg verzögern.
+- **Kompressor:** Der Limiter hält keine True-Peak-Grenze (ohne Vorausschau bis +2,2 dB zwischen den Samples). Mit eingeschalteter Verzerrung hat das Signal 0,1 bis 0,27 ms frequenzabhängige Laufzeit, die nicht als Latenz gemeldet wird; der Mix im Gerät bleibt davon unberührt (OSY-73).
+- **Engine:** Ein Sprung im Transport setzt die Geräte nicht zurück. Sobald ein Gerät Latenz meldet (lineare Phase), muss das Umgehen den trockenen Weg verzögern (OSY-73).
 - **Demo-Projekt:** „Nachtfahrt“ enthält die neuen Geräte noch nicht.
