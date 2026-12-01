@@ -3688,6 +3688,7 @@ dependencies = [
  "egui_kittest",
  "hound",
  "libc",
+ "osynth-drummer",
  "osynth-engine",
  "osynth-modell",
  "osynth-plugin-host",
@@ -3758,6 +3759,7 @@ name = "osynth-modell"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "osynth-drummer",
  "serde",
  "serde_json",
 ]

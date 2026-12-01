@@ -44,6 +44,10 @@ pub enum Aktion {
     AudioKleben(Vec<String>),
     /// Step-Sequencer (OSY-26): Sample als neue Zeile ins Drum-Kit (braucht die Sitzung)
     Steps(crate::steps::StepsAktion),
+    /// Drummer (OSY-27): Stil ablegen, Drummer einschalten (das Kit braucht die Sitzung)
+    Drummer(crate::drummer::DrummerAktion),
+    /// Werks-Kits (OSY-27): neue Spur mit Kit, Kit wechseln, Werks-Klang als Zeile
+    Kit(crate::werkskit::KitAktion),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).
@@ -55,4 +59,6 @@ pub enum Ziehgut {
     Datei(PathBuf),
     /// Muster aus der Leiste „Steps“ (OSY-26): ID des Musters, `None` = neues leeres Muster
     Muster(Option<String>),
+    /// Stil aus der Leiste „Drummer“ (OSY-27): auf eine Spur gezogen ein Drummer-Clip
+    Stil(osynth_modell::drummer::Stil),
 }

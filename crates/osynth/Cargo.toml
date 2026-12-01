@@ -13,6 +13,8 @@ path = "src/main.rs"
 [dependencies]
 osynth-modell = { path = "../osynth-modell" }
 osynth-engine = { path = "../osynth-engine" }
+# OSY-27: Drummer (Muster erzeugen, Werks-Klänge rechnen)
+osynth-drummer = { path = "../osynth-drummer" }
 # Bewusst ohne Default-Features: kein x11, kein glow, kein AccessKit. Nur Wayland + wgpu (Vulkan).
 eframe = { version = "0.37", default-features = false, features = ["wayland", "wgpu", "default_fonts"] }
 osynth-plugin-host = { path = "../osynth-plugin-host" }

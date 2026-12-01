@@ -895,6 +895,8 @@ impl Arrangement {
             }
             resp.context_menu(|ui| {
                 ui.set_min_width(200.0);
+                // feste Breite: ohne Obergrenze wird das Menü so breit wie der Platz daneben
+                ui.set_max_width(260.0);
                 malen::menue_titel(ui, "Spur");
                 if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
                     spur.hoehe = None;
@@ -915,6 +917,8 @@ impl Arrangement {
                     aktionen.push(Aktion::SpurLoeschen { spur: Some(spur.id.clone()) });
                     ui.close();
                 }
+                // OSY-27: Werks-Kit laden bzw. wechseln
+                crate::werkskit::kopf_menue(ui, spur, aktionen);
             });
         }
         // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
@@ -925,6 +929,7 @@ impl Arrangement {
         let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - 10.0 - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
         egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
             ui.set_min_width(200.0);
+            ui.set_max_width(260.0);
             for (art, name) in [(SpurArt::Audio, "Audiospur"), (SpurArt::Midi, "MIDI-Spur")] {
                 if malen::menue_eintrag(ui, name, "", true).clicked() {
                     let nach = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
@@ -947,6 +952,8 @@ impl Arrangement {
                 auswahl.spur = Some(p.spuren[i].id.clone());
                 ui.close();
             }
+            // OSY-27: dasselbe mit einem der drei Werks-Kits
+            crate::werkskit::spur_menue(ui, aktionen);
         });
     }
 
@@ -1016,7 +1023,9 @@ impl Arrangement {
                 treffer.push((c.id.clone(), cr, si));
                 let gewaehlt = auswahl.clips.contains(&c.id);
                 let farbe = theme::spurfarbe(c.farbe.unwrap_or(spur_farbe));
-                clip_zeichnen(&pa, cr, c, farbe, gewaehlt, px, &zk, wellen, sample_pfad, ui.ctx());
+                // OSY-27: Drummer-Clips tragen ◆ vor dem Namen
+                let mit_marke = crate::drummer::clip_mit_marke(p, c);
+                clip_zeichnen(&pa, cr, mit_marke.as_ref().unwrap_or(c), farbe, gewaehlt, px, &zk, wellen, sample_pfad, ui.ctx());
                 // OSY-26: Steps eines Muster-Clips
                 if let Some(m) = p.muster_von(c) {
                     crate::steps::clip_vorschau(&pa, cr, c, m, px);
@@ -1462,7 +1471,7 @@ impl Arrangement {
                 let passt = match &gut {
                     Ziehgut::Plugin(info) => !info.instrument || p.spuren[i].art == SpurArt::Midi,
                     Ziehgut::Sample(_) | Ziehgut::Datei(_) => p.spuren[i].art == SpurArt::Audio,
-                    Ziehgut::Muster(_) => p.spuren[i].art == SpurArt::Midi,
+                    Ziehgut::Muster(_) | Ziehgut::Stil(_) => p.spuren[i].art == SpurArt::Midi,
                 };
                 if !passt {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
@@ -1470,7 +1479,7 @@ impl Arrangement {
                 } else {
                     pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
                 }
-                if passt && matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_) | Ziehgut::Muster(_)) {
+                if passt && matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_) | Ziehgut::Muster(_) | Ziehgut::Stil(_)) {
                     let x = self.x_von(schlag);
                     if x >= self.spuren_rect.min.x {
                         malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);
@@ -1483,7 +1492,7 @@ impl Arrangement {
                 let text = match &gut {
                     Ziehgut::Plugin(info) => crate::spuren::neue_spur_text(info),
                     Ziehgut::Sample(_) | Ziehgut::Datei(_) => "Neue Audiospur".to_string(),
-                    Ziehgut::Muster(_) => "Neue Spur mit Drum-Kit".to_string(),
+                    Ziehgut::Muster(_) | Ziehgut::Stil(_) => "Neue Spur mit Drum-Kit".to_string(),
                 };
                 crate::spuren::ablageflaeche(&pa, r, &text);
             }
@@ -1523,6 +1532,8 @@ impl Arrangement {
                     aktionen.push(Aktion::Fehler("Ein Muster passt nur auf eine MIDI-Spur".into()));
                 }
             }
+            // Leiste „Drummer“ (OSY-27): Drummer-Clip; das Werks-Kit braucht die Sitzung
+            Ziehgut::Stil(stil) => aktionen.push(Aktion::Drummer(crate::drummer::DrummerAktion::Ablegen { stil, spur, schlag })),
         }
     }
 

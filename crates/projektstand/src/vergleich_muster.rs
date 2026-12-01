@@ -27,8 +27,8 @@ pub fn muster(alt: &Projekt, neu: &Projekt) -> Liste {
     let mut l = Liste::new();
     for m in &neu.muster {
         match alt.muster.iter().find(|a| a.id == m.id) {
-            None => l.push((Art::Neu, format!("Muster ‚{}‘ neu", m.name))),
-            Some(a) => eins(&mut l, a, m),
+            None => l.push((Art::Neu, crate::vergleich_drummer::muster_neu(m))),
+            Some(a) => eins(&mut l, a, m, neu.taktart.schlaege_pro_takt()),
         }
     }
     for a in &alt.muster {
@@ -39,8 +39,12 @@ pub fn muster(alt: &Projekt, neu: &Projekt) -> Liste {
     l
 }
 
-fn eins(l: &mut Liste, alt: &Muster, neu: &Muster) {
+fn eins(l: &mut Liste, alt: &Muster, neu: &Muster, takt: f64) {
     if alt == neu {
+        return;
+    }
+    // OSY-27: Hat der Drummer das Muster neu geschrieben, steht dort seine Bewegung
+    if crate::vergleich_drummer::muster(l, alt, neu, takt) {
         return;
     }
     let anfang = l.len();
@@ -123,6 +127,10 @@ fn zeile(l: &mut Liste, wo: &str, alt: &Zeile, neu: &Zeile, laenge: u16) {
 pub fn kit(spur: &str, alt: Option<&DrumKit>, neu: Option<&DrumKit>) -> Liste {
     let mut l = Liste::new();
     let leer = DrumKit::default();
+    // OSY-27: ein Werks-Kit geladen oder gewechselt ist ein Satz, nicht zwölf
+    if crate::vergleich_drummer::kit(&mut l, spur, alt, neu) {
+        return l;
+    }
     match (alt, neu) {
         (None, None) => return l,
         (None, Some(_)) => l.push((Art::Neu, format!("Drum-Kit auf ‚{spur}‘ neu"))),

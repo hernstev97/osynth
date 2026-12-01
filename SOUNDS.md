@@ -2,6 +2,16 @@
 
 Alle Klänge im Repo sind CC0 oder selbst gemacht. Herstellerbibliotheken (Serum-Factory-Samples, Splice-Dateien) kommen nicht vor.
 
+## Werks-Kits des Drum-Kits (OSY-27)
+
+OSYNTH bringt drei Elektro-Kits für das eingebaute Drum-Kit und den Drummer mit: **„Rund“** (analog und weich, im Charakter einer 808), **„Druck“** (kurz und kräftig, im Charakter einer 909) und **„Hart“** (modern, verzerrte Kick, scharfe Hats). Jedes Kit hat zwölf Klänge: Kick, Snare, Clap, Hat zu, Hat offen, Ride, Becken, Rim, Tom tief, Tom hoch, Shaker, Perc.
+
+- **Herkunft:** zur Laufzeit aus Drum-Synthese gerechnet (`crates/osynth-drummer/src/klang/`: Sinus mit fallender Tonhöhe, gefiltertes Rauschen, verstimmte Rechtecke). Selbst gemacht, keine Samples, keine fremden Aufnahmen. **Im Repo liegt keine Audiodatei dazu.**
+- **Lizenz:** CC0 1.0, wie alles Klangmaterial hier. Die Namen 808 und 909 beschreiben nur den Charakter; es sind keine Aufnahmen oder Nachbildungen der Geräte.
+- **Format:** Mono, 48 kHz. Beim Laden in ein Drum-Kit schreibt OSYNTH jeden Klang als WAV (24 Bit) und importiert ihn wie jedes Sample ins Projekt (`crates/osynth/src/werkskit.rs`); im Projekt heißen die Dateien „Hart Kick.wav“, „Rund Hat zu.wav“ und so weiter. Das Projekt behält seine Kopie, ein später nachgestimmtes Kit ändert kein bestehendes Projekt.
+- **Pegel:** je Rolle abgestuft (Kick −1 dBFS, Snare −3, Hats −9 und −10, Shaker −12; Tabelle in `docs/automation-steps-bericht-drummer-kern.md`), beim Laden insgesamt um 6 dB gesenkt (`werkskit::WERKS_PEGEL_DB`), damit ein Drummer-Clip bei Fader 0 dB unter 0 dBFS bleibt.
+- **Anhören ohne OSYNTH:** `cargo run --release -p osynth-drummer --example kits_schreiben -- <ordner>` schreibt die 36 Klänge als WAV (mit den Pegeln des Kerns, ohne die 6 dB Reserve).
+
 ## Test-Loops für Teil 3 (Time-Stretch)
 
 | Datei | Inhalt | Tempo | Länge | Format |
