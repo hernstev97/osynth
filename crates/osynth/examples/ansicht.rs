@@ -102,12 +102,12 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -235,6 +235,18 @@ fn main() {
                 hh.step();
             }
             klick(&mut hh, "Geräte-Ketten");
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
+        "export-stems" => {
+            taste(&mut hh, Key::B, ctrl());
+            for _ in 0..3 {
+                hh.step();
+            }
+            klick(&mut hh, "Spuren & Busse");
+            klick(&mut hh, "FLAC");
+            klick(&mut hh, "Spitze");
             for _ in 0..3 {
                 hh.step();
             }

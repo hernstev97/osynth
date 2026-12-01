@@ -1,8 +1,11 @@
-//! Export: Projekt offline als WAV rendern, mit denselben Bausteinen wie im Echtbetrieb.
+//! Export: Projekt offline als WAV, FLAC oder MP3 rendern — als Master oder als Stems je
+//! Spur/Bus, optional normalisiert (OSY-35). Nutzt immer denselben `Kern::prozess` wie der Echtbetrieb.
+use crate::export_kodierer as kod;
 use crate::kern::{Frist, KernOptionen};
 use crate::steuerung::{SteuerOptionen, paar};
-use crate::{Befehl, Export, SampleQuelle, Schutz};
+use crate::{Befehl, Export, ExportErgebnis, ExportFormat, ExportOptionen, ExportQuelle, Normalisieren, SampleQuelle, Schutz, StemZiel};
 use osynth_modell::Projekt;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -17,13 +20,141 @@ pub(crate) fn exportieren(
     export: &Export,
     fortschritt: &mut dyn FnMut(f32),
 ) -> Result<PathBuf, String> {
-    if ![16, 24, 32].contains(&export.bits) {
-        return Err(format!("Export: {} Bit wird nicht unterstützt (16, 24 oder 32 float)", export.bits));
+    let opt = ExportOptionen {
+        ziel: export.ziel.clone(),
+        bereich: export.bereich,
+        abtastrate: export.abtastrate,
+        format: ExportFormat::Wav { bits: export.bits },
+        ausklang_s: export.ausklang_s,
+        normalisieren: Normalisieren::Aus,
+        quelle: ExportQuelle::Master,
+    };
+    let erg = exportieren_erweitert(projekt, samples, &opt, fortschritt)?;
+    erg.dateien
+        .into_iter()
+        .next()
+        .map(|(p, _)| p)
+        .ok_or_else(|| "Export erzeugte keine Datei".into())
+}
+
+pub(crate) fn exportieren_erweitert(
+    projekt: &Projekt,
+    samples: &dyn SampleQuelle,
+    opt: &ExportOptionen,
+    fortschritt: &mut dyn FnMut(f32),
+) -> Result<ExportErgebnis, String> {
+    format_pruefen(opt.format, opt.abtastrate)?;
+    match &opt.quelle {
+        ExportQuelle::Master => {
+            let (mut l, mut r) = rendern(projekt, samples, opt.bereich, opt.abtastrate, opt.ausklang_s, fortschritt)?;
+            let spitze_db = kod::normalisieren_anwenden(&mut l, &mut r, opt.normalisieren);
+            kod::datei_schreiben(&opt.ziel, opt.abtastrate, opt.format, &l, &r)?;
+            fortschritt(1.0);
+            Ok(ExportErgebnis { dateien: vec![(opt.ziel.clone(), spitze_db)] })
+        }
+        ExportQuelle::Stems { ziele, mit_master_fx } => {
+            if ziele.is_empty() {
+                return Err("Keine Spuren oder Busse für den Stem-Export gewählt".into());
+            }
+            std::fs::create_dir_all(&opt.ziel).map_err(|e| format!("Export-Ordner {}: {e}", opt.ziel.display()))?;
+            let gesamt = ziele.len() as f32;
+            let mut genutzt: HashSet<String> = HashSet::new();
+            let mut dateien = Vec::with_capacity(ziele.len());
+            for (idx, z) in ziele.iter().enumerate() {
+                let (stem_projekt, basis_name) = stem_projekt_bauen(projekt, z, *mit_master_fx)?;
+                let nr = format!("{:02}", idx + 1);
+                let sauber = sicherer_stem_name(&basis_name);
+                let mut dateiname = format!("{nr} - {sauber}");
+                let mut anhang = 2u32;
+                while !genutzt.insert(dateiname.to_lowercase()) {
+                    dateiname = format!("{nr} - {sauber} ({anhang})");
+                    anhang += 1;
+                }
+                let pfad = opt.ziel.join(format!("{dateiname}.{}", opt.format.endung()));
+                let basis_f = idx as f32 / gesamt;
+                let mut teil_f = |f: f32| fortschritt((basis_f + f / gesamt).min(0.999));
+                let (mut l, mut r) = rendern(&stem_projekt, samples, opt.bereich, opt.abtastrate, opt.ausklang_s, &mut teil_f)?;
+                let spitze_db = kod::normalisieren_anwenden(&mut l, &mut r, opt.normalisieren);
+                kod::datei_schreiben(&pfad, opt.abtastrate, opt.format, &l, &r)?;
+                dateien.push((pfad, spitze_db));
+            }
+            fortschritt(1.0);
+            Ok(ExportErgebnis { dateien })
+        }
     }
-    let sr = export.abtastrate;
+}
+
+fn format_pruefen(format: ExportFormat, sr: u32) -> Result<(), String> {
     if !(8000..=384_000).contains(&sr) {
         return Err(format!("Export: Abtastrate {sr} Hz ist ungültig"));
     }
+    match format {
+        ExportFormat::Wav { bits } if ![16, 24, 32].contains(&bits) => {
+            Err(format!("Export: {bits} Bit wird nicht unterstützt (16, 24 oder 32 Float)"))
+        }
+        ExportFormat::Flac { bits } if ![16, 24].contains(&bits) => {
+            Err(format!("FLAC-Export: {bits} Bit wird nicht unterstützt (16 oder 24 Bit)"))
+        }
+        ExportFormat::Mp3 { kbps } if ![128, 192, 256, 320].contains(&kbps) => {
+            Err(format!("MP3-Export: {kbps} kbit/s wird nicht unterstützt (128, 192, 256 oder 320)"))
+        }
+        ExportFormat::Mp3 { .. } if sr > 48_000 => {
+            Err(format!("MP3-Export unterstützt höchstens 48 kHz (gewählt: {sr} Hz)"))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn sicherer_stem_name(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' }).collect();
+    let s = s.trim().to_string();
+    if s.is_empty() { "Stem".into() } else { s }
+}
+
+/// Erstellt eine isolierte Projektkopie für genau eine Spur oder einen Bus (nutzt den
+/// vollständigen Solo-Graph aus `graph::Stummschaltung`, sodass Return-Busse rein wet
+/// und Bus-Stems mit allen einspeisenden Spuren gerendert werden).
+fn stem_projekt_bauen(projekt: &Projekt, ziel: &StemZiel, mit_master_fx: bool) -> Result<(Projekt, String), String> {
+    let mut p = projekt.clone();
+    for s in &mut p.spuren {
+        s.kanal.solo = false;
+    }
+    for b in &mut p.busse {
+        b.kanal.solo = false;
+    }
+    p.master.stumm = false;
+    if !mit_master_fx {
+        for g in &mut p.master.geraete {
+            g.umgangen = true;
+        }
+        p.master.lautstaerke_db = 0.0;
+        p.master.pan = 0.0;
+    }
+    let name = match ziel {
+        StemZiel::Spur(id) => {
+            let s = p.spuren.iter_mut().find(|s| s.id == *id).ok_or_else(|| format!("Stem-Spur „{id}“ nicht gefunden"))?;
+            s.kanal.solo = true;
+            s.kanal.stumm = false;
+            s.name.clone()
+        }
+        StemZiel::Bus(id) => {
+            let b = p.busse.iter_mut().find(|b| b.id == *id).ok_or_else(|| format!("Stem-Bus „{id}“ nicht gefunden"))?;
+            b.kanal.solo = true;
+            b.kanal.stumm = false;
+            format!("Bus {}", b.name)
+        }
+    };
+    Ok((p, name))
+}
+
+fn rendern(
+    projekt: &Projekt,
+    samples: &dyn SampleQuelle,
+    bereich: Option<(f64, f64)>,
+    sr: u32,
+    ausklang_s: f64,
+    fortschritt: &mut dyn FnMut(f32),
+) -> Result<(Vec<f32>, Vec<f32>), String> {
     let mut p = projekt.clone();
     p.loop_bereich.an = false;
     p.metronom.an = false;
@@ -31,7 +162,7 @@ pub(crate) fn exportieren(
         s.aufnahme = false;
     }
     let tempo = crate::gemeinsam::TransportWerte::aus(&p).tempo;
-    let (a, e) = match export.bereich {
+    let (a, e) = match bereich {
         Some((a, e)) => (a.max(0.0), e),
         None => (0.0, p.ende()),
     };
@@ -64,8 +195,6 @@ pub(crate) fn exportieren(
     st.befehl(Befehl::Springen(a));
     st.befehl(Befehl::Abspielen);
     st.pflegen();
-    // Plugins, die mitspielen: stürzt eines ab, fehlt es (oder kommt zu spät), wäre die Datei
-    // lückenhaft. Dann lieber abbrechen als eine scheinbar fertige Datei liefern.
     let wache: Vec<Wache> = p
         .kanaele()
         .flat_map(|(_, k)| k.geraete.iter())
@@ -73,47 +202,23 @@ pub(crate) fn exportieren(
         .filter_map(|g| st.platz(&g.id).map(|pl| Wache::neu(&g.name, pl)))
         .collect();
 
-    // Länge über die Tempo-Karte (OSY-23); bei festem Tempo dieselbe Rechnung wie bisher
     let karte = p.zeitkarte();
     let dauer_s = if karte.tempo_fest() { (e - a) * 60.0 / tempo } else { karte.dauer(a, e) };
-    // Varispeed (OSY-22) gilt im Export wie bei der Wiedergabe (Logic: Bounce): schneller = kürzer
     let v = p.varispeed.faktor();
     let dauer_s = if v == 1.0 { dauer_s } else { dauer_s / v };
-    let gesamt = (dauer_s * sr as f64).round() as usize + (export.ausklang_s.max(0.0) * sr as f64).round() as usize;
-    let mut teil = export.ziel.clone().into_os_string();
-    teil.push(".teil");
-    let teil = PathBuf::from(teil);
-    if let Some(d) = export.ziel.parent()
-        && !d.as_os_str().is_empty() {
-            std::fs::create_dir_all(d).map_err(|e| format!("Export: {}: {e}", d.display()))?;
-        }
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: sr,
-        bits_per_sample: export.bits,
-        sample_format: if export.bits == 32 { hound::SampleFormat::Float } else { hound::SampleFormat::Int },
-    };
-    let mut w = hound::WavWriter::create(&teil, spec).map_err(|e| format!("Export: {}: {e}", teil.display()))?;
+    let gesamt = (dauer_s * sr as f64).round() as usize + (ausklang_s.max(0.0) * sr as f64).round() as usize;
+
+    let mut out_l = Vec::with_capacity(gesamt);
+    let mut out_r = Vec::with_capacity(gesamt);
     let mut l = vec![0f32; BLOCK];
     let mut r = vec![0f32; BLOCK];
     let mut fertig = 0usize;
-    let mut zufall: u32 = 0x1234_5678;
-    let mut rauschen = || {
-        zufall = zufall.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (zufall >> 8) as f32 / (1u32 << 24) as f32
-    };
-    let abbruch = |w: hound::WavWriter<_>, grund: String| {
-        drop(w);
-        let _ = std::fs::remove_file(&teil);
-        Err(grund)
-    };
     let mut bloecke = 0usize;
-    // Latenzausgleich: die ersten `latenz` Samples sind Vorlauf der Plugins und fallen weg
     let mut vorlauf: Option<usize> = None;
+
     while fertig < gesamt {
         let m = (gesamt - fertig + vorlauf.unwrap_or(0)).min(BLOCK);
         kern.prozess(m, &[], &[], &mut l[..m], &mut r[..m]);
-        // (als Bandmaschine zählt die Latenz der Plugins in internen Samples: am Ausgang ÷ Faktor)
         let band = if p.varispeed.wirksam() && p.varispeed.modus == osynth_modell::VarispeedModus::Band { v } else { 1.0 };
         let rest = vorlauf.get_or_insert_with(|| {
             let latenz = kern.anzeige.latenz.load(Ordering::Relaxed) as f64;
@@ -123,10 +228,9 @@ pub(crate) fn exportieren(
         *rest -= ab;
         let bis = m.min(ab + gesamt - fertig);
         if let Some(name) = wache.iter().find(|x| x.gestoert()).map(|x| x.name.clone()) {
-            return abbruch(
-                w,
-                format!("Export abgebrochen: „{name}“ ist während des Exports ausgefallen, die Datei hätte Lücken. Bitte erneut exportieren."),
-            );
+            return Err(format!(
+                "Export abgebrochen: „{name}“ ist während des Exports ausgefallen, die Datei hätte Lücken. Bitte erneut exportieren."
+            ));
         }
         if kern.anzeige.schutz.load(Ordering::Acquire) {
             st.pflegen();
@@ -134,39 +238,18 @@ pub(crate) fn exportieren(
                 Schutz::Ausgeloest { grund } => grund.clone(),
                 Schutz::Bereit => "Ausgangsschutz ausgelöst".into(),
             };
-            return abbruch(w, format!("Ausgangsschutz: {grund}. Export abgebrochen, keine Datei geschrieben."));
+            return Err(format!("Ausgangsschutz: {grund}. Export abgebrochen, keine Datei geschrieben."));
         }
-        let ergebnis: Result<(), hound::Error> = (|| {
-            for i in ab..bis {
-                for x in [l[i], r[i]] {
-                    match export.bits {
-                        32 => w.write_sample(x)?,
-                        24 => w.write_sample((x.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32)?,
-                        _ => {
-                            // TPDF-Dither, ±1 LSB
-                            let d = rauschen() - rauschen();
-                            let v = (x * 32_767.0 + d).round().clamp(-32_768.0, 32_767.0);
-                            w.write_sample(v as i16)?
-                        }
-                    }
-                }
-            }
-            Ok(())
-        })();
-        if let Err(e) = ergebnis {
-            return abbruch(w, format!("Export: {e}"));
-        }
+        out_l.extend_from_slice(&l[ab..bis]);
+        out_r.extend_from_slice(&r[ab..bis]);
         fertig += bis - ab;
         bloecke += 1;
         if bloecke.is_multiple_of(32) {
             st.pflegen();
-            fortschritt(fertig as f32 / gesamt as f32);
+            fortschritt((fertig as f32 / gesamt as f32) * 0.95);
         }
     }
-    w.finalize().map_err(|e| format!("Export: {e}"))?;
-    std::fs::rename(&teil, &export.ziel).map_err(|e| format!("Export: {}: {e}", export.ziel.display()))?;
-    fortschritt(1.0);
-    Ok(export.ziel.clone())
+    Ok((out_l, out_r))
 }
 
 /// Beobachtet einen Plugin-Platz während des Exports: tot, neu eingehängt (Neustart) oder ein

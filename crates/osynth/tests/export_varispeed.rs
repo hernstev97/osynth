@@ -13,14 +13,14 @@ fn hinweis(pr: &mut Pr, v: Varispeed) -> Option<String> {
     pr.h.state_mut().einstellen(|p, _, _| p.varispeed = v);
     pr.schritte(3);
     pr.taste(Key::B, STRG);
-    assert!(pr.gibt_es("Als WAV exportieren"), "Export-Dialog nicht offen");
+    assert!(pr.gibt_es("Exportieren"), "Export-Dialog nicht offen");
     let zeile = pr.h.query_all_by_label_contains("wird mitgerechnet").next().map(|n| {
         // Text einer Beschriftung liegt bei AccessKit im Wert, nicht im Namen
         let k = n.accesskit_node();
         k.value().or_else(|| k.label()).unwrap_or_default()
     });
     pr.taste(Key::Escape, Modifiers::NONE);
-    assert!(!pr.gibt_es("Als WAV exportieren"), "Export-Dialog nicht geschlossen");
+    assert!(!pr.gibt_es("Exportieren"), "Export-Dialog nicht geschlossen");
     zeile
 }
 

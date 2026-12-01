@@ -70,7 +70,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::OktaveHoch, "Noten eine Oktave hoch", "Navigation"),
     (Taste::OktaveRunter, "Noten eine Oktave runter", "Navigation"),
     (Taste::Sichern, "Sichern (Version)", "Projekt"),
-    (Taste::Export, "Als WAV exportieren", "Projekt"),
+    (Taste::Export, "Exportieren", "Projekt"),
     (Taste::AudioImportieren, "Audiodatei importieren", "Projekt"),
     (Taste::Neu, "Neues Projekt", "Projekt"),
     (Taste::Oeffnen, "Projekt öffnen", "Projekt"),

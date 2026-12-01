@@ -361,7 +361,7 @@ mod tests {
 
         let alle = gruppen_bauen(&belegung, &eigene, "");
         let projekt = alle.iter().find(|g| g.name == "Projekt").expect("Gruppe Projekt");
-        let exp = projekt.eintraege.iter().find(|e| e.name.contains("exportieren")).expect("Export-Eintrag");
+        let exp = projekt.eintraege.iter().find(|e| e.name.to_lowercase().contains("exportieren")).expect("Export-Eintrag");
         assert_eq!(exp.tasten, vec!["Strg+Umschalt+E"]);
         assert!(exp.geaendert);
 
@@ -376,6 +376,6 @@ mod tests {
         let gefiltert = gruppen_bauen(&belegung, &eigene, "strg+umschalt+e");
         assert_eq!(gefiltert.len(), 1);
         assert_eq!(gefiltert[0].eintraege.len(), 1);
-        assert!(gefiltert[0].eintraege[0].name.contains("exportieren"));
+        assert!(gefiltert[0].eintraege[0].name.to_lowercase().contains("exportieren"));
     }
 }
