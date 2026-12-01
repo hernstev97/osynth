@@ -22,6 +22,8 @@
 //! | [`referenz`] | Prüfgeräte mit geschlossener Formel (Zeitbereich) |
 //! | [`soll`] | Sollwerte der Prüfgeräte (aus den Formeln, nicht aus dem Zeitbereich) |
 //! | [`ausgabe`] | WAV, JSON, Bilder (SVG), Berichte (Markdown), Vergleich zweier Kandidaten |
+//! | [`messreihe`] | viele Fälle aus einer JSON-Datei messen und Kandidaten vergleichen |
+//! | [`pruefreihe`] | Abnahme: Prüfgeräte mit bekannter Antwort gegen die Toleranzen |
 //!
 //! Alles ist deterministisch: gleiche Eingabe, gleiche Bytes. Keine Zeitstempel in Dateien.
 pub mod analyse;
@@ -29,7 +31,9 @@ pub mod aufnahme;
 pub mod ausgabe;
 pub mod ergebnis;
 pub mod kandidat;
+pub mod messreihe;
 pub mod messung;
+pub mod pruefreihe;
 pub mod referenz;
 pub mod signal;
 pub mod soll;

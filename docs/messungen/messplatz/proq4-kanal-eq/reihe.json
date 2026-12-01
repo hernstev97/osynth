@@ -1,0 +1,2878 @@
+{
+ "aus": "docs/messungen/messplatz/proq4-kanal-eq",
+ "titel": "Pro-Q 4 gegen Kanal-EQ",
+ "einleitung": "FabFilter Pro-Q 4 (Windows-VST3 über yabridge) und der Kanal-EQ von OSYNTH mit denselben angezeigten Werten auf einem Band, gemessen bei 48 kHz, wenn der Name keine andere Abtastrate nennt. Abweichung heißt Kanal-EQ minus Pro-Q 4. Grundlage für OSY-59.",
+ "abtastrate": 48000,
+ "blockgroesse": 512,
+ "rohdaten": false,
+ "kandidaten": {
+  "proq4": {
+   "spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3"
+  },
+  "kanal_eq": {
+   "spec": "eigen:kanal-eq"
+  }
+ },
+ "faelle": [
+  {
+   "name": "glocke_1000hz_+6db_q0p5",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "0.5"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "0.5"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_-12db_q0p5",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "0.5"
+     },
+     {
+      "p": 3,
+      "text": "-12 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "0.5"
+     },
+     {
+      "p": 20,
+      "text": "-12"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+6db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_-12db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "-12 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "-12"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+6db_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_-12db_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 3,
+      "text": "-12 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 20,
+      "text": "-12"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+6db_q10",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "10"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "10"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_-12db_q10",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "10"
+     },
+     {
+      "p": 3,
+      "text": "-12 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "10"
+     },
+     {
+      "p": 20,
+      "text": "-12"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+3db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "3 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "3"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+18db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "18 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "18"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_-18db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "-18 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "-18"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_100hz_+6db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_100hz_+6db_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_10000hz_+6db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "10000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_10000hz_+6db_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "10000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_16000hz_+6db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "16000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "16000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_16000hz_+6db_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "16000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "16000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefenshelf_100hz_+6db_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Shelf"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hoehenshelf_8000hz_+6db_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Shelf"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Höhen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefenshelf_100hz_-6db_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Shelf"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "-6 dB"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "-6"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hoehenshelf_8000hz_-6db_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Shelf"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "-6 dB"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Höhen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "-6"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefenshelf_100hz_+12db_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Shelf"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "12 dB"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hoehenshelf_8000hz_+12db_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Shelf"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "12 dB"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Höhen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefenshelf_100hz_+6db_q1_6dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Shelf"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 6,
+      "text": "6"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 22,
+      "text": "6 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hoehenshelf_8000hz_+6db_q1_6dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Shelf"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 6,
+      "text": "6"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Höhen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 22,
+      "text": "6 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefenshelf_100hz_+6db_q1_24dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Shelf"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hoehenshelf_8000hz_+6db_q1_24dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Shelf"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Höhen-Shelf"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_6dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "6"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "6 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q1_6dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "6"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "6 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q1_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_24dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q1_24dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_48dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "48"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "48 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q1_48dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "48"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "48 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_96dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "96"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "96 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q1_96dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "96"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "96 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q4_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "tiefpass_8000hz_q4_12dbokt",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     },
+     {
+      "p": 6,
+      "text": "12"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     },
+     {
+      "p": 22,
+      "text": "12 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "kerbe_1000hz_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Notch"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Kerbe"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "bandpass_1000hz_q4",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Band Pass"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "4"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Bandpass"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "4"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "kippe_1000hz_+6db_q1",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Tilt Shelf"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Kippe"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+6db_q1_naturalphase",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 552,
+      "text": "Natural Phase"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_1000hz_+6db_q1_linearphase_medium",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "1000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 552,
+      "text": "Linear Phase"
+     },
+     {
+      "p": 553,
+      "text": "Medium"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "1000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_10000hz_+6db_q1_naturalphase",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "10000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 552,
+      "text": "Natural Phase"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_10000hz_+6db_q1_linearphase_medium",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "10000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     },
+     {
+      "p": 552,
+      "text": "Linear Phase"
+     },
+     {
+      "p": 553,
+      "text": "Medium"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_24dbokt_naturalphase",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     },
+     {
+      "p": 552,
+      "text": "Natural Phase"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "hochpass_100hz_q1_24dbokt_linearphase_medium",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Low Cut"
+     },
+     {
+      "p": 2,
+      "text": "100 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     },
+     {
+      "p": 552,
+      "text": "Linear Phase"
+     },
+     {
+      "p": 553,
+      "text": "Medium"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Hochpass"
+     },
+     {
+      "p": 19,
+      "text": "100"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ]
+  },
+  {
+   "name": "glocke_10000hz_+6db_q1_44100",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "10000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ],
+   "abtastrate": 44100
+  },
+  {
+   "name": "tiefpass_8000hz_q1_24dbokt_44100",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ],
+   "abtastrate": 44100
+  },
+  {
+   "name": "glocke_10000hz_+6db_q1_96000",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "Bell"
+     },
+     {
+      "p": 2,
+      "text": "10000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 3,
+      "text": "6 dB"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Glocke"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ],
+   "abtastrate": 96000
+  },
+  {
+   "name": "tiefpass_8000hz_q1_24dbokt_96000",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 2.0
+   },
+   "einstellung": {
+    "proq4": [
+     {
+      "p": 0,
+      "text": "Used"
+     },
+     {
+      "p": 5,
+      "text": "High Cut"
+     },
+     {
+      "p": 2,
+      "text": "8000 Hz"
+     },
+     {
+      "p": 4,
+      "text": "1"
+     },
+     {
+      "p": 6,
+      "text": "24"
+     }
+    ],
+    "kanal_eq": [
+     {
+      "p": 18,
+      "text": "Tiefpass"
+     },
+     {
+      "p": 19,
+      "text": "8000"
+     },
+     {
+      "p": 21,
+      "text": "1"
+     },
+     {
+      "p": 22,
+      "text": "24 dB/Okt"
+     }
+    ]
+   },
+   "vergleich": [
+    "proq4",
+    "kanal_eq"
+   ],
+   "abtastrate": 96000
+  }
+ ]
+}

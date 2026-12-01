@@ -149,6 +149,16 @@ unterscheidet: Die gemeldete größte Abweichung muss 0,5 dB ± 0,001 dB sein un
 Mittenfrequenz liegen (nächster Frequenzpunkt). Ein Kandidat gegen sich selbst muss überall
 exakt 0 ergeben.
 
+## 9. Gegenkontrolle
+
+Eine Prüfreihe, die alles durchwinkt, beweist nichts. Deshalb misst sie zum Schluss neun
+Geräte, die absichtlich knapp neben ihrer Beschreibung liegen, und jedes muss an der passenden
+Prüfung scheitern: Glocke mit 6,002 statt 6 dB, Glocke bei 1000,5 statt 1000 Hz, Tiefpass bei
+2001 statt 2000 Hz, Verzögerung 65 statt 64 Samples, Clip bei 0,5002 statt 0,5, Tanh mit drive
+1,0005 statt 1, Kompressor mit Ratio 4,01 statt 4, mit Schwelle −30,02 statt −30 dB und mit
+Attack 10,05 statt 10 ms. Wird eines davon nicht erkannt, gilt die Prüfreihe als nicht
+bestanden. (Ergänzt am 01.12.2026 vor dem ersten vollen Lauf.)
+
 ## Änderungen
 
 **01.12.2026, vor dem ersten Lauf der Prüfreihe.** Sollkurven Rust gegen scipy von 10⁻⁹ auf

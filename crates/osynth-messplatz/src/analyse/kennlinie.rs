@@ -502,12 +502,15 @@ mod tests {
     }
 
     #[test]
-    fn gerade_ergibt_ratio_1_und_bleibt_endlich() {
+    fn ohne_kompression_gibt_es_keine_anpassung() {
+        // reine Verstärkung: nichts anzupassen (Schwelle und Knie wären beliebig)
         let x = pegel(-60.0, 0.0, 1.0);
         let y: Vec<f64> = x.iter().map(|x| x + 2.0).collect();
-        let a = anpassen(&x, &y).unwrap();
-        assert!((a.ratio - 1.0).abs() < 1e-9 && (a.aufholung_db - 2.0).abs() < 1e-9 && a.rest_max_db < 1e-9, "{a:?}");
-        assert!(anpassen(&x[..3], &y[..3]).is_none());
+        assert!(anpassen(&x, &y).is_none());
+        // zu wenige Punkte
+        let y: Vec<f64> = x.iter().map(|x| modell(*x, -20.0, 0.25, 0.0, 0.0)).collect();
+        assert!(anpassen(&x[..4], &y[..4]).is_none());
+        assert!(anpassen(&x, &y).is_some());
     }
 
     #[test]

@@ -187,6 +187,6 @@ fn durchleitung_ist_eine_gerade() {
     println!("MESSWERT Kennlinie Durchleitung: größte Verstärkung {groesste:e} dB");
     assert!(groesste <= 1e-6);
     assert!(ergebnis.punkte.iter().all(|p| p.drift_db.abs() <= 1e-9));
-    let a = ergebnis.anpassung.unwrap();
-    assert!((a.ratio - 1.0).abs() <= 1e-6 && a.aufholung_db.abs() <= 1e-6 && a.rest_max_db <= 1e-6, "{a:?}");
+    // Ohne Kompression gibt es nichts anzupassen (Verstärkung schwankt um weniger als 0,01 dB)
+    assert!(ergebnis.anpassung.is_none());
 }
