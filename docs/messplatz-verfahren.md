@@ -103,9 +103,10 @@ Auswertung je Segment, Fenster w[n] = antwort[start + einschwingen + L + n], n =
 3. Obertöne: alle Ordnungen h ≥ 2 mit h · k0 < M/2. Je Oberton `ordnung`, `frequenz_hz`,
    `pegel_dbfs` = 20 log10 A[h·k0], `pegel_dbc` = Pegel − Grundton, `phase_grad` = Winkel + 90°.
 4. `thd_db` = 20 log10( √(Σ A[h·k0]²) / A[k0] ) über diese Obertöne.
-5. P = Σ A[j]² für j = 1 … M/2. `thd_n_db` = 20 log10( √(P − A[k0]²) / A[k0] ).
-6. `rest_db` = 20 log10( √(P − A[k0]² − Σ A[h·k0]²) / A[k0] ): alles, was weder Grundton noch
-   Oberton ist (Rauschen und Aliasing). Negative Differenzen zählen als 0.
+5. `thd_n_db` = 20 log10( √(Σ A[j]² über j = 1 … M/2, j ≠ k0) / A[k0] ).
+6. `rest_db` = dieselbe Summe ohne die Punkte der Obertöne: alles, was weder Grundton noch
+   Oberton ist (Rauschen und Aliasing). Beide als Summe rechnen, nicht als Differenz zur
+   Gesamtleistung, sonst löscht sich bei kleinem Rauschen die Genauigkeit aus.
 7. Aliasing: Für jede Ordnung m über dem letzten Oberton unter fs/2 bis m = 512 ist
    j = (m · k0) mod M, und wenn j > M/2, dann j = M − j. Ausgenommen sind j = 0, j = k0 und die
    Punkte der Obertöne aus Schritt 3; jeder Punkt zählt nur einmal (kleinste Ordnung).
@@ -246,3 +247,63 @@ eingestellten Zeitkonstante auf c zu.
   umgekehrtem Vorzeichen auf M − j. Der Sollwert eines Punkts ist die Summe aller Ordnungen, die
   dort landen (bis Ordnung 4M).
 - Kompressor: Kennlinie nach der Formel; nach einem Sprung g(t) exponentiell wie oben.
+
+## Präzisierungen aus dem Bau (01.12.2026)
+
+Beim Bau der Pakete sind Stellen aufgefallen, die der Text oben offen ließ. Diese Festlegungen
+gelten für Rust und Python gleich.
+
+**Testsignale**
+- Blende: Gewicht 0,5 · (1 − cos(π · i / blende)), i = 0 … blende − 1. Beim Einblenden zählt i ab
+  dem ersten Sample, beim Ausblenden des Sweeps rückwärts ab dem letzten (i = dauer − 1 − n).
+- Kennlinie und Sprung: x[n] = amplitude · sin(2π · ((n − start₀) mod P) / P), start₀ = Start des
+  ersten Segments; davor Stille.
+- Die Länge eines Tonsignals endet mit dem letzten Messfenster.
+- Gültige Pläne: Ton mit `bin` < `fenster`/2, `blende` ≤ `einschwingen`, Fenster ≥ 8; Sweep mit
+  2 · `blende` ≤ `dauer`; Sprung mit Abschnitten ≥ 2P; Amplituden > 0; Segmente der Kennlinie
+  und Abschnitte des Sprungs ohne Lücke.
+
+**Auswertung**
+- Impuls: Die letzten 10 % sind die letzten ⌊laenge/10⌋ Samples. Ist die Gesamtenergie 0, steht
+  −400.
+- Sweep: max |X| läuft über alle k. Die Gruppenlaufzeit ist 0, wo |H[k]| < 10⁻¹⁰.
+- Ton: Verhältnisse in dB sind auf ±400 begrenzt; bei A[k0] = 0 steht −400, wenn auch der Zähler
+  0 ist, sonst +400.
+- Anpassung der Kennlinie: T liegt im Bereich der gemessenen Eingangspegel, 0 ≤ W ≤ 4 · Spanne,
+  0,001 ≤ s ≤ 1000. Ist der RMS-Rest des besten harten Knies höchstens 10⁻⁵ dB größer als der
+  des besten Modells, gilt W = 0. Bei weniger als 4 Punkten null.
+- Sprung, Stützstellen: x[n] ist das Sample aus `stimulus.wav` (32 Bit). Die letzten 10 % eines
+  Abschnitts sind n ≥ Ende − ⌊laenge/10⌋.
+- Sprung, Träger: Fenster beginnen bei start + i · P/4; Zeitpunkt ist (n₀ + P/2) / fs.
+- Sprung, Mittel über die letzten 2P Samples: alle Stützstellen mit Zeitpunkt ≥ Grenze − 2P/fs
+  (beim Träger zählt die Fenstermitte).
+- Sprung, Durchgang: Gesucht wird nur unter den Stützstellen des neuen Abschnitts. Vor dessen
+  erster Stützstelle gilt (t0, p = 0) als Stützstelle.
+- Sprung, tau: Stützstellen vom ersten p ≥ 0,1 bis zum ersten p ≥ 0,9, beide eingeschlossen;
+  Stützstellen mit g = Ende entfallen; ist die Steigung nicht negativ, null.
+- CPU-Last: Median bei gerader Anzahl = Mittel der beiden mittleren Werte. 99-%-Wert = Wert mit
+  Rang ⌈0,99 · n⌉. Ein letzter, kürzerer Block zählt nicht.
+
+**Prüfgeräte**
+- Die Cookbook-Koeffizienten werden einzeln durch a0 geteilt. Biquad: y = b0·x + z1;
+  z1 = b1·x − a1·y + z2; z2 = b2·x − a2·y.
+- Butterworth: K = tan(π·f0/fs); Abschnitt k = 0 … n/2−1 mit d_k = 2·sin(π(2k+1)/(2n)),
+  a0 = 1 + d_k·K + K², a1 = 2(K²−1)/a0, a2 = (1 − d_k·K + K²)/a0; Tiefpass
+  b = (K², 2K², K²)/a0, Hochpass b = (1, −2, 1)/a0. Erste Ordnung: a1 = (K−1)/(K+1), Tiefpass
+  b = (K, K)/(K+1), Hochpass b = (1, −1)/(K+1). Reihenfolge der Abschnitte k = 0, 1, …
+- `kubik`: y = x − (x·x·x)/3. `kompressor`: Sollminderung c = 0 für p ≤ T − W/2;
+  (s−1)·(p − T + W/2)²/(2W) im Knie; (s−1)·(p − T) darüber. x[n−D] ist vor dem Anfang 0.
+  `verzoegerung` mit samples = 0 ist die Durchleitung.
+- Gültig: 0 < f0 < fs/2, q > 0, ratio ≥ 1, knie_db ≥ 0, attack_s und release_s > 0, schwelle
+  (Clip) > 0, drive > 0, periode ≥ 4 und durch 4 teilbar.
+- Faltung: Auf j = 0 und j = M/2 ist der abgetastete Sinus 0, der Anteil entfällt. Clip
+  gleichwertig und ohne Auslöschung:
+  b_m = (2a/(π·m)) · [sin((m−1)θ0)/(m−1) + sin((m+1)θ0)/(m+1)]. Tanh: Trapezregel mit K
+  Stützstellen über [0, π], K = nächste Zweierpotenz ≥ 48/arsinh(π/(2·drive·a)), mindestens 64;
+  Ordnungen ab K zählen als 0.
+- Kompressor nach einem Sprung: Der Detektor sieht den neuen Pegel ab Sample n0 = t0 + P/4;
+  g[n0−1+n] = c + (g[n0−1] − c) · e^(−n/(tau·fs)).
+- Im Prüf-Plugin gibt es für die Verzögerungen 1, 64, 1000 und 4097 Samples feste Plugins
+  (`osynth.messplatz.verzoegerung-<N>`), weil der Plugin-Prozess die Latenz genau einmal beim
+  Laden liest. Alle anderen Geräte stellt die Prüfreihe über den Zustand von
+  `osynth.messplatz.pruefgeraet` ein.

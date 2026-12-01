@@ -123,7 +123,9 @@ des Messplatzes. Für die Filter rechnet es zusätzlich die Sollkurve selbst aus
 | Latenz | gleich | ganzzahlig |
 | Zeitkonstanten (Exponential-Anpassung, 63 %, 10–90 %) | ≤ 10⁻⁶ relativ | lineare Ausgleichsrechnung, eindeutig |
 | Schwelle, Ratio, Knie aus der Anpassung | ≤ 0,001 dB, ≤ 0,01 %, ≤ 0,005 dB | Die Anpassung ist iterativ; beide Programme suchen dasselbe Minimum auf verschiedenen Wegen. |
-| Sollkurven der Filter (Rust gegen scipy) | ≤ 10⁻⁹ dB, ≤ 10⁻⁹ ° (Soll ≥ −200 dB) | zwei Herleitungen derselben Formel in 64 Bit |
+| Sollkurven der Filter (Rust gegen scipy) | ≤ 10⁻⁷ dB, ≤ 10⁻⁷ ° (Soll ≥ −200 dB) | zwei Herleitungen derselben Formel in 64 Bit; siehe Änderung unten |
+| Sollspektren der Verzerrer (Formel in Rust gegen numerische Fourier-Reihe in Python) | absoluter Unterschied ≤ 10⁻⁹ | zwei Wege zum selben Koeffizienten; die Reihe bis Ordnung 4M lässt rechnerisch bis 2 · 10⁻¹⁰ liegen |
+| Sollkennlinie des Kompressors (Rust gegen Python) | ≤ 10⁻⁹ dB | dieselbe Formel, zweimal hingeschrieben |
 
 ## 7. Wiederholbarkeit
 
@@ -146,3 +148,14 @@ Messung steht im Bericht.
 unterscheidet: Die gemeldete größte Abweichung muss 0,5 dB ± 0,001 dB sein und bei der
 Mittenfrequenz liegen (nächster Frequenzpunkt). Ein Kandidat gegen sich selbst muss überall
 exakt 0 ergeben.
+
+## Änderungen
+
+**01.12.2026, vor dem ersten Lauf der Prüfreihe.** Sollkurven Rust gegen scipy von 10⁻⁹ auf
+10⁻⁷ (dB und Grad). Grund: Bei sehr tiefen Eckfrequenzen sind die Koeffizienten in 64 Bit
+schlecht konditioniert. Mit K = tan(π · f0 / fs) verschiebt die Rundung eines Koeffizienten die
+Kurve um etwa 5 · 10⁻¹⁷ / K². Bei 30 Hz und 96 kHz sind das schon einige 10⁻⁹ Grad, und zwei
+verschiedene Herleitungen runden verschieden. Die neue Grenze liegt immer noch vier
+Größenordnungen unter der Grenze für die Messung (0,001 dB). Die zwei Zeilen zu den
+Sollspektren der Verzerrer und zur Sollkennlinie sind neu; die Fassung davor nannte nur die
+Filter.
