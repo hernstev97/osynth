@@ -54,6 +54,8 @@ struct Struktur {
     )>,
     /// OSY-91: Zeilen-Kanäle aktiver Drum-Kits (Spur-ID, Klang-ID, Geräte, Sends)
     kit_zeilen: Vec<(String, String, Vec<GeraetSchluessel>, Vec<SendSchl>)>,
+    /// OSY-34: Zusätzliche Ausgangskanäle von Multi-Out-Instrumenten
+    neben_ausgaenge: Vec<(String, String, usize, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
     busse: Vec<(String, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
     master: Vec<GeraetSchluessel>,
 }
@@ -97,10 +99,23 @@ fn kit_klang_gleich(a: &osynth_modell::DrumKit, b: &osynth_modell::DrumKit) -> b
 impl Struktur {
     fn aus(p: &Projekt, sr: u32) -> Struktur {
         let mut kit_zeilen = Vec::new();
+        let mut neben_ausgaenge = Vec::new();
         for s in &p.spuren {
             if let Some(kit) = graph::drumkit_live(s) {
                 for kl in crate::drumkit::aktive_klaenge(kit) {
                     kit_zeilen.push((s.id.clone(), kl.id.clone(), geraete_schl(&kl.kanal, sr), sends_schl(&kl.kanal)));
+                }
+            }
+            if !s.ist_eingefroren() {
+                for na in &s.neben_ausgaenge {
+                    neben_ausgaenge.push((
+                        s.id.clone(),
+                        na.id.clone(),
+                        na.bus,
+                        geraete_schl(&na.kanal, sr),
+                        sends_schl(&na.kanal),
+                        na.kanal.ausgang.clone(),
+                    ));
                 }
             }
         }
@@ -123,6 +138,7 @@ impl Struktur {
                 })
                 .collect(),
             kit_zeilen,
+            neben_ausgaenge,
             busse: p
                 .busse
                 .iter()
@@ -1519,6 +1535,13 @@ impl Steuerung {
             .chain(self.eigene.alle().map(|(id, _)| (id.clone(), vec![2])))
             .collect();
         neben_eingaenge.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut neben_ausgaenge: Vec<(String, Vec<u32>)> = self
+            .plugins
+            .iter()
+            .filter_map(|(id, e)| e.platz.as_ref().map(|p| (id.clone(), p.neben_ausgaenge())))
+            .filter(|(_, v)| !v.is_empty())
+            .collect();
+        neben_ausgaenge.sort_by(|a, b| a.0.cmp(&b.0));
         Status {
             verbunden: a.verbunden.load(Ordering::Relaxed),
             abtastrate: self.sr,
@@ -1545,6 +1568,7 @@ impl Steuerung {
             lra: self.lufs.3,
             vorhoeren: self.vorhoerer.aktuell(&self.anzeige),
             neben_eingaenge,
+            neben_ausgaenge,
             aufnahme_offen: a.nimmt_auf.load(Ordering::Relaxed) || self.takes_offen > 0 || self.midi_take.is_some(),
         }
     }

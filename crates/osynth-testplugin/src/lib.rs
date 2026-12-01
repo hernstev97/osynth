@@ -57,6 +57,9 @@ pub const PARAM_FAHRT: u32 = 2;
 pub const FAHRT_S: f64 = 0.25;
 pub const ID_TON: &str = "osynth.test.ton";
 pub const ID_LAST: &str = "osynth.test.last";
+/// OSY-34: Multi-Out-Instrument mit Hauptausgang (Out 1–2) + 2 Stereo-Neben-Ausgängen
+/// (Out 3–4, Out 5–6). Note 38 → Out 3–4, Note 42 → Out 5–6, alle übrigen → Main Out 1–2.
+pub const ID_MULTIOUT: &str = "osynth.test.multiout";
 /// Rechenzeit von `osynth.test.last` je Block, Millisekunden
 pub const LAST_MS: u64 = 10;
 /// Latenz von `osynth.test.verzoegerung` in Samples
@@ -69,6 +72,7 @@ const PEGEL: u8 = 3;
 const TON: u8 = 4;
 /// Index in der Liste der Fabrik (hinter den Regler-Instrumenten)
 const LAST: u8 = 11;
+const MULTIOUT: u8 = 12;
 
 pub struct TestPlugin<const M: u8>;
 
@@ -146,6 +150,9 @@ impl<const M: u8> PluginMainThreadParams for Haupt<'_, M> {
 
 impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
     fn count(&self, is_input: bool) -> u32 {
+        if M == MULTIOUT {
+            return if is_input { 0 } else { 3 };
+        }
         if M == TON || M == LAST {
             return if is_input { 0 } else { 1 };
         }
@@ -156,6 +163,8 @@ impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
         let (name, flags): (&[u8], AudioPortFlags) = match (is_input, index) {
             (_, 0) => (if is_input { b"Eingang" } else { b"Ausgang" }, AudioPortFlags::IS_MAIN),
             (true, 1) => (b"Sidechain", AudioPortFlags::empty()),
+            (false, 1) if M == MULTIOUT => (b"Out 3-4", AudioPortFlags::empty()),
+            (false, 2) if M == MULTIOUT => (b"Out 5-6", AudioPortFlags::empty()),
             _ => return,
         };
         writer.set(&AudioPortInfo {
@@ -171,11 +180,11 @@ impl<const M: u8> PluginAudioPortsImpl for Haupt<'_, M> {
 
 impl<const M: u8> PluginNotePortsImpl for Haupt<'_, M> {
     fn count(&self, is_input: bool) -> u32 {
-        if (M == TON || M == LAST) && is_input { 1 } else { 0 }
+        if (M == TON || M == LAST || M == MULTIOUT) && is_input { 1 } else { 0 }
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if (M == TON || M == LAST) && is_input && index == 0 {
+        if (M == TON || M == LAST || M == MULTIOUT) && is_input && index == 0 {
             writer.set(&NotePortInfo { id: ClapId::new(0), name: b"Noten", supported_dialects: NoteDialects::CLAP, preferred_dialect: Some(NoteDialect::Clap) });
         }
     }
@@ -301,6 +310,64 @@ impl<'a, const M: u8> PluginAudioProcessor<'a, Geteilt, Haupt<'a, M>> for Prozes
         let na = if M == PEGEL { self.ereignisse(events.input, events.output, &mut aend) } else { 0 };
         let pegel_anfang = self.pegel;
         let (ein, aus) = audio.raw_buffers();
+        if M == MULTIOUT {
+            // Note 38 → Port 1 (Out 3-4), Note 42 → Port 2 (Out 5-6), übrige → Port 0 (Main)
+            let mut ports: [Option<(&mut [f32], &mut [f32])>; 3] = [None, None, None];
+            for (pi, slot) in ports.iter_mut().enumerate() {
+                if let Some(b) = aus.get(pi)
+                    && !b.data32.is_null()
+                    && b.channel_count >= 2
+                {
+                    let (l, r) = unsafe { (*b.data32, *b.data32.add(1)) };
+                    if !l.is_null() && !r.is_null() {
+                        *slot = Some(unsafe { (std::slice::from_raw_parts_mut(l, n), std::slice::from_raw_parts_mut(r, n)) });
+                    }
+                }
+            }
+            let mut ev = events.input.iter().peekable();
+            for i in 0..n {
+                while let Some(e) = ev.peek() {
+                    if e.header().time() as usize > i {
+                        break;
+                    }
+                    match e.as_core_event() {
+                        Some(CoreEventSpace::NoteOn(x)) => {
+                            let taste = x.as_raw().key;
+                            self.stimmen.retain(|s| s.0 != taste);
+                            if self.stimmen.len() < self.stimmen.capacity() {
+                                self.stimmen.push((taste, 0.0, 0.25 * x.as_raw().velocity as f32));
+                            }
+                        }
+                        Some(CoreEventSpace::NoteOff(x)) => {
+                            let taste = x.as_raw().key;
+                            self.stimmen.retain(|s| s.0 != taste);
+                        }
+                        _ => {}
+                    }
+                    ev.next();
+                }
+                let mut sum = [0.0f32; 3];
+                for s in self.stimmen.iter_mut() {
+                    let ziel = match s.0 {
+                        38 => 1,
+                        42 => 2,
+                        _ => 0,
+                    };
+                    sum[ziel] += (std::f64::consts::TAU * s.1).sin() as f32 * s.2;
+                    s.1 += 440.0 * 2f64.powf((s.0 as f64 - 69.0) / 12.0) / self.sr;
+                    if s.1 >= 1.0 {
+                        s.1 -= 1.0;
+                    }
+                }
+                for (pi, slot) in ports.iter_mut().enumerate() {
+                    if let Some((l, r)) = slot {
+                        l[i] = sum[pi];
+                        r[i] = sum[pi];
+                    }
+                }
+            }
+            return Ok(ProcessStatus::Continue);
+        }
         if M == TON || M == LAST {
             if M == LAST {
                 // künstliche Rechenzeit: aktiv warten (wie ein rechnendes Plugin, kein Schlaf)
@@ -403,7 +470,7 @@ impl<const M: u8> Plugin for TestPlugin<M> {
         if M == PEGEL {
             builder.register::<PluginParams>();
         }
-        if M == TON || M == LAST {
+        if M == TON || M == LAST || M == MULTIOUT {
             builder.register::<PluginNotePorts>();
         }
     }
@@ -422,7 +489,7 @@ pub struct Eintrag {
 }
 
 struct Fabrik {
-    beschreibungen: [PluginDescriptor; 12],
+    beschreibungen: [PluginDescriptor; 13],
 }
 
 impl Entry for Eintrag {
@@ -442,6 +509,7 @@ impl Entry for Eintrag {
                     instrument(regler::ID_AUSDRUCK, "Ausdruck-Messer"),
                     instrument(regler::ID_AUSDRUCK_NOTEN, "Ausdruck-Messer Noten"),
                     instrument(ID_LAST, "Last"),
+                    instrument(ID_MULTIOUT, "Multi-Out"),
                 ],
             }),
         })
@@ -476,7 +544,8 @@ impl PluginFactoryImpl for Fabrik {
             8 => regler_instanz::<{ regler::SYNTH }>(host_info, d),
             9 => regler_instanz::<{ regler::AUSDRUCK }>(host_info, d),
             10 => regler_instanz::<{ regler::AUSDRUCK_NOTEN }>(host_info, d),
-            _ => PluginInstance::new::<TestPlugin<LAST>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
+            LAST => PluginInstance::new::<TestPlugin<LAST>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
+            _ => PluginInstance::new::<TestPlugin<MULTIOUT>>(host_info, d, |_| Ok(Geteilt::neu()), |_, g| Ok(Haupt { geteilt: g })),
         })
     }
 }

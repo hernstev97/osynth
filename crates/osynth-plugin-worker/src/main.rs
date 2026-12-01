@@ -494,7 +494,19 @@ pub fn events_sorted<'a>(h: &Header, n: usize, buf: &'a mut [Ev; osynth_ipc::MAX
     &buf[..k]
 }
 
-/// Speicherblock mit Ausgabe nullen und Kanalzahl angleichen. Für beide Formate.
+/// Speicherblock mit Ausgabe nullen (Hauptausgang und alle Neben-Ausgänge, OSY-34). Für beide Formate.
 pub fn clear_output(h: &Header, n: usize) {
     unsafe { h.clear_output(n) };
+    if let Some(s) = shm() {
+        for b in 0..h.neben_aus_anzahl() {
+            let Some(d) = h.neben_aus_bus(b) else { break };
+            for c in 0..d.im_vorrat as usize {
+                if let Some(idx) = (d.erster as usize).checked_add(c)
+                    && let Some(k) = s.neben_kanal(idx)
+                {
+                    k[..n].fill(0.0);
+                }
+            }
+        }
+    }
 }

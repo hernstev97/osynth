@@ -274,6 +274,11 @@ pub fn kopf_info(projekt: &Projekt, auswahl: &Auswahl) -> Option<(String, String
             let kl = projekt.kit_klang(spur, klang)?;
             format!("{} · {}", sp.name, kl.name)
         }
+        KanalId::NebenAusgang { spur, ausgang } => {
+            let sp = projekt.spur(spur)?;
+            let na = projekt.neben_ausgang(spur, ausgang)?;
+            format!("{} · {}", sp.name, na.name)
+        }
         KanalId::Bus(id) => projekt.bus(id)?.name.clone(),
         KanalId::Master => "Master".into(),
     };
@@ -597,6 +602,11 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             let sp = projekt.spur(spur).expect("geprüft");
             let kl = projekt.kit_klang(spur, klang).expect("geprüft");
             (kl.name.clone(), format!("Drum-Kit · {}", sp.name), None, Some(sp.name.clone()))
+        }
+        KanalId::NebenAusgang { spur, ausgang } => {
+            let sp = projekt.spur(spur).expect("geprüft");
+            let na = projekt.neben_ausgang(spur, ausgang).expect("geprüft");
+            (na.name.clone(), format!("Multi-Out · {}", sp.name), None, None)
         }
         KanalId::Bus(id) => (projekt.bus(id).expect("geprüft").name.clone(), "Bus".to_string(), None, None),
         KanalId::Master => ("Master".to_string(), "Ausgang 1–2".to_string(), None, None),

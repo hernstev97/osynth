@@ -35,6 +35,9 @@ pub const MAX_NEBEN_BUSSE: usize = 16;
 /// Kanäle im Vorrat für Neben-Busse, wenn die Engine nichts anderes verlangt (z. B. zwei
 /// Stereo-Sidechains und zwei Stereo-Neben-Ausgänge)
 pub const NEBEN_VORRAT_STANDARD: usize = 8;
+/// Kanäle im Vorrat für Instrumente (Multi-Out OSY-34: bis zu 16 Stereo-Neben-Ausgänge
+/// zusätzlich zum Hauptausgang, z. B. Kontakt-Drums Out 3–4 bis Out 33–34)
+pub const NEBEN_VORRAT_INSTRUMENT: usize = 32;
 
 /// Ein Neben-Bus des Plugins (vom Worker beim Laden beschrieben).
 #[repr(C)]
@@ -491,6 +494,18 @@ impl Shm {
         unsafe {
             let basis = (self.ptr as *mut u8).add(std::mem::size_of::<Header>()) as *mut [f32; MAX_FRAMES];
             Some(&mut *basis.add(i))
+        }
+    }
+
+    /// Kanal `i` des Vorrats nur lesend (`None` außerhalb von `self.vorrat`). Echtzeitfest.
+    /// Prüft ausschließlich gegen die prozesslokale Mapping-Größe, niemals gegen `header.neben_vorrat` (K2).
+    pub fn neben_kanal_lesen(&self, i: usize) -> Option<&[f32; MAX_FRAMES]> {
+        if i >= self.vorrat {
+            return None;
+        }
+        unsafe {
+            let basis = (self.ptr as *const u8).add(std::mem::size_of::<Header>()) as *const [f32; MAX_FRAMES];
+            Some(&*basis.add(i))
         }
     }
 

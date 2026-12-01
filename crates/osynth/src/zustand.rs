@@ -13,6 +13,8 @@ pub struct Auswahl {
     pub bus: Option<String>,
     /// ausgewählter Drum-Kit-Zeilenkanal (Spur-ID, Klang-ID) im Mixer / Geräte-Reiter (OSY-91)
     pub kit_zeile: Option<(String, String)>,
+    /// ausgewählter Multi-Out-Neben-Ausgang (Spur-ID, Ausgang-ID) im Mixer / Geräte-Reiter (OSY-34)
+    pub neben_ausgang: Option<(String, String)>,
 }
 
 impl Auswahl {
@@ -38,6 +40,7 @@ impl Auswahl {
         self.spur = Some(id);
         self.bus = None;
         self.kit_zeile = None;
+        self.neben_ausgang = None;
     }
 
     /// Spur zur Mehrfachauswahl hinzufügen oder daraus entfernen (Strg+Klick).
@@ -58,6 +61,7 @@ impl Auswahl {
         }
         self.bus = None;
         self.kit_zeile = None;
+        self.neben_ausgang = None;
     }
 
     /// Bereich von Anker-Spur bis Ziel-Spur wählen (Umschalt+Klick).
@@ -72,6 +76,7 @@ impl Auswahl {
         self.spur = Some(ziel.to_string());
         self.bus = None;
         self.kit_zeile = None;
+        self.neben_ausgang = None;
     }
 }
 

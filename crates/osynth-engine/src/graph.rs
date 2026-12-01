@@ -35,6 +35,8 @@ pub(crate) enum KanalArt {
     Midi,
     /// Eigener Zeilen-Kanal eines eingebauten Drum-Kits (OSY-91)
     KitZeile,
+    /// Zusätzlicher Ausgangskanal eines Multi-Out-Instruments (OSY-34)
+    NebenAusgang,
     Bus,
     Master,
 }
@@ -78,6 +80,8 @@ pub(crate) struct RtGeraet {
     /// Alter des Signals vor diesem Gerät in Samples (alles, was davor verzögert): An dieser
     /// Stelle der Zeitachse liest die Automation die Parameter des Geräts (OSY-21)
     pub auto_verz: usize,
+    /// Multi-Out-Instrument (OSY-34): `(neben_aus_bus_index, ziel_kanal_index_im_graphen)`
+    pub neben_aus_ziele: Vec<(usize, usize)>,
 }
 
 /// Sidechain eines Geräts: Summe der Quellen, geht in den ersten Neben-Eingang des Plugins.
@@ -380,8 +384,9 @@ pub(crate) fn drumkit_live(s: &osynth_modell::Spur) -> Option<&osynth_modell::Dr
     (!s.ist_eingefroren()).then(|| s.drumkit_aktiv()).flatten()
 }
 
-/// Alle aktuell in der Engine laufenden Plugins (Spuren, aktive Drum-Kit-Zeilen, Busse, Master);
-/// eingefrorene Geräte (OSY-32) werden ausgelassen, damit weder Worker gestartet noch CPU verbraucht wird.
+/// Alle aktuell in der Engine laufenden Plugins (Spuren, aktive Drum-Kit-Zeilen, Multi-Out-Kanäle,
+/// Busse, Master); eingefrorene Geräte (OSY-32) werden ausgelassen, damit weder Worker gestartet
+/// noch CPU verbraucht wird.
 pub(crate) fn aktive_plugins(p: &Projekt) -> impl Iterator<Item = (&str, &osynth_modell::Plugin)> {
     let spuren = p.spuren.iter().flat_map(|s| {
         s.kanal
@@ -395,9 +400,14 @@ pub(crate) fn aktive_plugins(p: &Projekt) -> impl Iterator<Item = (&str, &osynth
         .iter()
         .filter_map(drumkit_live)
         .flat_map(|kit| crate::drumkit::aktive_klaenge(kit).into_iter().flat_map(|kl| kl.kanal.geraete.iter().map(move |g| (kl.id.as_str(), g))));
+    let neben = p
+        .spuren
+        .iter()
+        .filter(|s| !s.ist_eingefroren())
+        .flat_map(|s| s.neben_ausgaenge.iter().flat_map(|na| na.kanal.geraete.iter().map(move |g| (na.id.as_str(), g))));
     let busse = p.busse.iter().flat_map(|b| b.kanal.geraete.iter().map(move |g| (b.id.as_str(), g)));
     let master = p.master.geraete.iter().map(|g| (MASTER_ID, g));
-    spuren.chain(kit_zeilen).chain(busse).chain(master)
+    spuren.chain(kit_zeilen).chain(neben).chain(busse).chain(master)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -557,6 +567,21 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
                 }
             }
         }
+        if !s.ist_eingefroren() {
+            for na in &s.neben_ausgaenge {
+                kanten.entry(s.id.as_str()).or_default().push(na.id.as_str());
+                let nv = kanten.entry(na.id.as_str()).or_default();
+                if let Ausgang::Bus(z) = &na.kanal.ausgang {
+                    nv.push(z.as_str());
+                }
+                nv.extend(na.kanal.sends.iter().map(|x| x.ziel.as_str()));
+                for g in &na.kanal.geraete {
+                    for q in &g.sidechain {
+                        kanten.entry(q.kanal.as_str()).or_default().push(na.id.as_str());
+                    }
+                }
+            }
+        }
     }
     for b in &p.busse {
         let v = kanten.entry(b.id.as_str()).or_default();
@@ -600,6 +625,11 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
                 .filter_map(|s| s.drumkit_aktiv().map(|kit| (s, kit)))
                 .find_map(|(s, kit)| kit.klaenge.iter().find(|kl| kl.id == ziel).map(|kl| format!("{} · {}", s.name, kl.name)))
         })
+        .or_else(|| {
+            p.spuren
+                .iter()
+                .find_map(|s| s.neben_ausgaenge.iter().find(|na| na.id == ziel).map(|na| format!("{} · {}", s.name, na.name)))
+        })
         .unwrap_or_else(|| "Master".into());
     let mut eintraege: Vec<(String, String, bool)> = Vec::new();
     for s in &p.spuren {
@@ -609,6 +639,11 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
         if let Some(kit) = drumkit_live(s) {
             for kl in crate::drumkit::aktive_klaenge(kit) {
                 eintraege.push((kl.id.clone(), format!("{} · {}", s.name, kl.name), false));
+            }
+        }
+        if !s.ist_eingefroren() {
+            for na in &s.neben_ausgaenge {
+                eintraege.push((na.id.clone(), format!("{} · {}", s.name, na.name), false));
             }
         }
     }
@@ -701,6 +736,17 @@ impl Stummschaltung {
                         kanal: &kl.kanal,
                         ziel_override: Some(s.id.as_str()),
                         eltern: [Some((s.id.as_str(), &s.kanal)), eltern_ref],
+                        ist_summe: false,
+                    });
+                }
+            }
+            if !s.ist_eingefroren() {
+                for na in &s.neben_ausgaenge {
+                    alle.push(K {
+                        id: na.id.as_str(),
+                        kanal: &na.kanal,
+                        ziel_override: None,
+                        eltern: [None, None],
                         ist_summe: false,
                     });
                 }
@@ -845,17 +891,19 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         bus: Option<usize>,
         spur: Option<&'b osynth_modell::Spur>,
         eltern_spur: Option<usize>,
+        /// OSY-34: `(eltern_spur_index, neben_aus_bus_index)` bei `KanalArt::NebenAusgang`
+        neben_eltern: Option<(usize, usize)>,
     }
     let mut eintraege: Vec<Eintrag> = Vec::with_capacity(master + 1);
     for s in &p.spuren {
         let art = if s.art == SpurArt::Midi { KanalArt::Midi } else { KanalArt::Audio };
         let aktive_geraete = s.kanal.geraete.iter().filter(|g| !s.geraet_eingefroren(g)).collect();
-        eintraege.push(Eintrag { id: &s.id, name: &s.name, kanal: &s.kanal, aktive_geraete, art, bus: None, spur: Some(s), eltern_spur: None });
+        eintraege.push(Eintrag { id: &s.id, name: &s.name, kanal: &s.kanal, aktive_geraete, art, bus: None, spur: Some(s), eltern_spur: None, neben_eltern: None });
     }
     for &b in &routing.reihenfolge {
         let bus = &p.busse[b];
         let aktive_geraete = bus.kanal.geraete.iter().collect();
-        eintraege.push(Eintrag { id: &bus.id, name: &bus.name, kanal: &bus.kanal, aktive_geraete, art: KanalArt::Bus, bus: Some(b), spur: None, eltern_spur: None });
+        eintraege.push(Eintrag { id: &bus.id, name: &bus.name, kanal: &bus.kanal, aktive_geraete, art: KanalArt::Bus, bus: Some(b), spur: None, eltern_spur: None, neben_eltern: None });
     }
     eintraege.push(Eintrag {
         id: MASTER_ID,
@@ -866,6 +914,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         bus: None,
         spur: None,
         eltern_spur: None,
+        neben_eltern: None,
     });
     // OSY-91: Zeilen-Kanäle aktiver Drum-Kits hinter dem Master anhängen. Indizes `0..ns`
     // bleiben unverändert die Spuren, der topologische Rechenplan ordnet die Zeilen automatisch
@@ -882,6 +931,27 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                     bus: None,
                     spur: None,
                     eltern_spur: Some(si),
+                    neben_eltern: None,
+                });
+            }
+        }
+    }
+    // OSY-34: Zusätzliche Ausgangskanäle von Multi-Out-Instrumenten hinter dem Master anhängen.
+    // Das Eltern-Instrument füllt ihre Puffer in `Kern::ketten` via `abholen_mit_neben`; danach
+    // laufen sie im Rechenplan in Ebene >= Eltern + 1 mit eigenen Inserts, Sends, Fader & PDC.
+    for (si, s) in p.spuren.iter().enumerate() {
+        if !s.ist_eingefroren() {
+            for na in &s.neben_ausgaenge {
+                eintraege.push(Eintrag {
+                    id: &na.id,
+                    name: &na.name,
+                    kanal: &na.kanal,
+                    aktive_geraete: na.kanal.geraete.iter().collect(),
+                    art: KanalArt::NebenAusgang,
+                    bus: None,
+                    spur: None,
+                    eltern_spur: None,
+                    neben_eltern: Some((si, na.bus)),
                 });
             }
         }
@@ -928,6 +998,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 sc: None,
                 vor_verz: None,
                 auto_verz: 0,
+                neben_aus_ziele: Vec::new(),
             });
             layout.plugin_ort.insert(g.id.clone(), (i, gi));
             namen.push((g.id.clone(), g.name.clone()));
@@ -936,6 +1007,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         let ziel = match e.art {
             KanalArt::Master => None,
             KanalArt::KitZeile => e.eltern_spur,
+            KanalArt::NebenAusgang => Some(ziel_von(&e.kanal.ausgang)),
             _ if e.spur.is_some_and(|s| s.ist_ordner_stapel()) => None,
             _ => {
                 // OSY-31: Kinder eines Summen-Stapels summieren direkt in die Ordner-Spur
@@ -957,7 +1029,9 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         if e.art != KanalArt::Master {
             for (si, s) in e.kanal.sends.iter().enumerate() {
                 let Some(&z) = bus_pos.get(s.ziel.as_str()) else { continue };
-                if e.bus.map(|b| !routing.send_ok(b, si)).unwrap_or(false) || (e.art != KanalArt::KitZeile && z <= i) {
+                if e.bus.map(|b| !routing.send_ok(b, si)).unwrap_or(false)
+                    || (!matches!(e.art, KanalArt::KitZeile | KanalArt::NebenAusgang) && z <= i)
+                {
                     continue;
                 }
                 let st = u
@@ -992,13 +1066,18 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             abgriff_nach_fader: None,
             kit,
             kit_zeilen: Vec::new(),
-            hat_eingaenge: false,
+            hat_eingaenge: e.art == KanalArt::NebenAusgang,
             auto: None,
             auto_verz: 0,
         });
         if let Some(eltern) = e.eltern_spur {
             kanaele[eltern].kit_zeilen.push(i);
             kanaele[eltern].hat_eingaenge = true;
+        }
+        if let Some((eltern, bus)) = e.neben_eltern
+            && let Some(inst) = kanaele[eltern].geraete.iter_mut().find(|d| d.instrument)
+        {
+            inst.neben_aus_ziele.push((bus, i));
         }
         layout.kanal_ids.push(e.id.to_string());
         layout.kanal_namen.push(e.name.to_string());
@@ -1021,6 +1100,12 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         .iter()
         .map(|k| k.ziel.into_iter().chain(k.sends.iter().map(|s| s.ziel)).collect())
         .collect();
+    // OSY-34: Multi-Out-Kanäle hängen direkt vom Eltern-Instrument ab (laufen in Ebene >= Eltern + 1)
+    for (i, e) in eintraege.iter().enumerate() {
+        if let Some((eltern, _)) = e.neben_eltern {
+            nach[eltern].push(i);
+        }
+    }
     let mut meldungen = routing.meldungen.clone();
     // (Ziel-Kanal, Gerät, Quellkanal, Abgriff)
     let mut sc_kanten: Vec<(usize, usize, usize, Abgriff)> = Vec::new();
@@ -1136,6 +1221,11 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
             }
             kanaele[i].geraete[gi].auto_verz = t;
             t += kanaele[i].geraete[gi].latenz;
+            // OSY-34: Neben-Ausgänge verlassen das Instrument zeitgleich mit dem Hauptausgang
+            // (vor den Nach-Instrument-Effekten der Eltern-Spur)
+            for &(_, zi) in &kanaele[i].geraete[gi].neben_aus_ziele {
+                ankunft[zi] = ankunft[zi].max(t);
+            }
         }
         kanaele[i].auto_verz = t;
         let k = &kanaele[i];

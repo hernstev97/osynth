@@ -1778,6 +1778,11 @@ impl App {
                     }
                 }
             }
+            for na in &mut s.neben_ausgaenge {
+                if let Some(g) = na.kanal.geraete.iter_mut().find(|g| g.id == plugin_id) {
+                    return Some(g);
+                }
+            }
         }
         for b in &mut p.busse {
             if let Some(g) = b.kanal.geraete.iter_mut().find(|g| g.id == plugin_id) {
@@ -1798,6 +1803,11 @@ impl App {
             && (self.auswahl.spur.as_deref() != Some(spur.as_str()) || p.kit_klang(spur, klang).is_none())
         {
             self.auswahl.kit_zeile = None;
+        }
+        if let Some((spur, aus)) = &self.auswahl.neben_ausgang
+            && (self.auswahl.spur.as_deref() != Some(spur.as_str()) || p.neben_ausgang(spur, aus).is_none())
+        {
+            self.auswahl.neben_ausgang = None;
         }
         if self.roll.clip.as_deref().is_some_and(|id| b::clip(p, id).is_none()) {
             self.roll.clip = None;

@@ -1108,33 +1108,82 @@ impl Kern {
             }
             for j in bereich.clone() {
                 let i = g.plan[j];
-                let k = &mut g.kanaele[i];
-                if stufe >= k.geraete.len() {
+                if stufe >= g.kanaele[i].geraete.len() {
                     continue;
                 }
-                if k.defekt {
+                let basis = g.master + 1;
+                let hat_neben = i < basis && !g.kanaele[i].geraete[stufe].neben_aus_ziele.is_empty();
+                if g.kanaele[i].defekt {
                     // Vertrag Plugin-Host: jede Anfrage wird abgeholt oder losgelassen
-                    let d = &mut k.geraete[stufe];
+                    let d = &mut g.kanaele[i].geraete[stufe];
                     if let (Some(a), GeraetArt::Extern(pl)) = (d.anfrage.take(), &d.art) {
                         pl.loslassen(a);
                     }
                     continue;
                 }
-                let d = &mut k.geraete[stufe];
-                let ok = match (d.anfrage.take(), &d.art) {
-                    (Some(a), GeraetArt::Extern(pl)) => {
-                        let frist = match (self.opt.frist, frist_ende) {
-                            (Frist::Fest(f), _) => f,
-                            (_, Some(fe)) => fe.saturating_sub(d.gesendet),
-                            _ => 0,
-                        };
-                        let [l, r] = &mut k.buf;
-                        pl.abholen(a, [&mut l[..n], &mut r[..n]], frist)
+                let ok = if hat_neben {
+                    // OSY-34: Hauptausgang und alle verbundenen Multi-Out-Neben-Ausgänge
+                    // ohne Reservierung in disjunkte Kanal-Puffer abholen
+                    let (haupt, neben) = g.kanaele.split_at_mut(basis);
+                    let k = &mut haupt[i];
+                    let d = &mut k.geraete[stufe];
+                    for &(_, zi) in &d.neben_aus_ziele {
+                        if zi >= basis
+                            && let Some(sub) = neben.get_mut(zi - basis)
+                        {
+                            sub.buf[0][..n].fill(0.0);
+                            sub.buf[1][..n].fill(0.0);
+                        }
                     }
-                    // eigenes Gerät: hat oben schon gerechnet
-                    (_, GeraetArt::Eigen(_)) => true,
-                    _ => false,
+                    match (d.anfrage.take(), &d.art) {
+                        (Some(a), GeraetArt::Extern(pl)) => {
+                            let frist = match (self.opt.frist, frist_ende) {
+                                (Frist::Fest(f), _) => f,
+                                (_, Some(fe)) => fe.saturating_sub(d.gesendet),
+                                _ => 0,
+                            };
+                            let [l, r] = &mut k.buf;
+                            let ziele = &d.neben_aus_ziele;
+                            pl.abholen_mit_neben(
+                                a,
+                                [&mut l[..n], &mut r[..n]],
+                                |bus, nl, nr| {
+                                    for &(b, zi) in ziele {
+                                        if b == bus
+                                            && zi >= basis
+                                            && let Some(sub) = neben.get_mut(zi - basis)
+                                        {
+                                            sub.buf[0][..n].copy_from_slice(nl);
+                                            sub.buf[1][..n].copy_from_slice(nr);
+                                        }
+                                    }
+                                },
+                                frist,
+                            )
+                        }
+                        (_, GeraetArt::Eigen(_)) => true,
+                        _ => false,
+                    }
+                } else {
+                    let k = &mut g.kanaele[i];
+                    let d = &mut k.geraete[stufe];
+                    match (d.anfrage.take(), &d.art) {
+                        (Some(a), GeraetArt::Extern(pl)) => {
+                            let frist = match (self.opt.frist, frist_ende) {
+                                (Frist::Fest(f), _) => f,
+                                (_, Some(fe)) => fe.saturating_sub(d.gesendet),
+                                _ => 0,
+                            };
+                            let [l, r] = &mut k.buf;
+                            pl.abholen(a, [&mut l[..n], &mut r[..n]], frist)
+                        }
+                        // eigenes Gerät: hat oben schon gerechnet
+                        (_, GeraetArt::Eigen(_)) => true,
+                        _ => false,
+                    }
                 };
+                let k = &mut g.kanaele[i];
+                let d = &mut k.geraete[stufe];
                 if !ok {
                     // OSY-90: Das Plugin läuft und ist nicht umgangen, hat für diesen Block aber
                     // nichts geliefert (Frist, oder es hing noch am vorigen Block): zählen.

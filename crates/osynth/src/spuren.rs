@@ -117,6 +117,7 @@ pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option
     if let Some(kit) = &s.drumkit {
         weg.extend(kit.klaenge.iter().map(|k| k.id.as_str()));
     }
+    weg.extend(s.neben_ausgaenge.iter().map(|a| a.id.as_str()));
     let reinigen = |k: &mut osynth_modell::Kanal| {
         for g in k.geraete.iter_mut() {
             g.sidechain.retain(|q| !weg.contains(&q.kanal.as_str()));
@@ -133,6 +134,9 @@ pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option
                 reinigen(&mut kl.kanal);
             }
         }
+        for na in &mut sp.neben_ausgaenge {
+            reinigen(&mut na.kanal);
+        }
     }
     for b in &mut p.busse {
         reinigen(&mut b.kanal);
@@ -144,6 +148,9 @@ pub fn spur_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, id: &str) -> Option
     }
     if auswahl.kit_zeile.as_ref().is_some_and(|(sp, _)| sp == id) {
         auswahl.kit_zeile = None;
+    }
+    if auswahl.neben_ausgang.as_ref().is_some_and(|(sp, _)| sp == id) {
+        auswahl.neben_ausgang = None;
     }
     auswahl.clips.retain(|c| !s.clips.iter().any(|x| &x.id == c));
     Some(s)

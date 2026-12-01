@@ -145,6 +145,7 @@ fn anheben(p: Projekt1) -> Projekt {
             ordner: None,
             eltern_id: None,
             eingefroren: None,
+            neben_ausgaenge: Vec::new(),
         });
     }
     neu
