@@ -98,7 +98,8 @@ pub(crate) struct Kern {
     /// Stücke des laufenden Blocks: (Offset im Block, Sample der Zeitachse, Länge)
     stuecke: [(usize, i64, usize); MAX_STUECKE],
     n_stuecke: usize,
-    /// Stop oder Sprung während der Wiedergabe: die Drum-Kits blenden in diesem Block aus (OSY-26)
+    /// Die Drum-Kits blenden in diesem Block aus: Der Ausgangsschutz hat ausgelöst oder wird
+    /// freigegeben. Stop und Springen setzen es seit st-m-04 nicht mehr (One-Shots klingen aus).
     kit_stopp: bool,
     /// welche Stelle der Zeitachse wann aus den Quellen kam (Automation mit Latenzausgleich, OSY-21)
     auto_zeit: crate::automation::Zeitspur,
@@ -386,7 +387,10 @@ impl Kern {
         while let Ok(m) = self.ein.pop() {
             match m {
                 ZuKern::Graph(neu) => {
-                    let blenden = self.graph.as_deref().is_some_and(|alt| !alt.ohne_rampe && neu.latenz_anders(alt));
+                    // … ebenso, wenn im alten Graphen noch ein Drum-Kit klingt, das der neue nicht
+                    // übernimmt (Spur gelöscht, Kit weg, anderes Projekt): Der Ausklang würde sonst
+                    // hart abgeschnitten (st-m-04: nach Stop klingen One-Shots weiter).
+                    let blenden = self.graph.as_deref().is_some_and(|alt| !alt.ohne_rampe && (neu.latenz_anders(alt) || neu.kit_verwaist(alt)));
                     if blenden {
                         // Wege verschieben sich in der Zeit: diesen Block mit dem alten Graphen
                         // ausblenden, nächsten Block mit dem neuen einblenden (kein Knacken).
@@ -500,8 +504,9 @@ impl Kern {
                 if self.spielt {
                     self.pos = self.gehoert();
                     self.spielt = false;
+                    // Plugins bekommen Note-Aus; die One-Shots der Drum-Kits klingen aus
+                    // (Stevens Antwort st-m-04, wie Ableton): eine lange 808 läuft zu Ende
                     self.noten_aus = Some(0);
-                    self.kit_stopp = true;
                     self.aufnahme_stoppen(true);
                     self.aufnahme_an = false;
                     self.einzaehlen_bis = None;
@@ -538,8 +543,8 @@ impl Kern {
                 self.pos = self.zeit.sample(b);
                 self.spiel_start = self.pos;
                 if self.spielt {
+                    // auch beim Springen klingen die One-Shots der Drum-Kits aus (st-m-04)
                     self.noten_aus = Some(0);
-                    self.kit_stopp = true;
                     if self.aufnahme_laeuft {
                         self.aufnahme_stoppen(false);
                         self.aufnahme_ab = self.pos;
@@ -549,6 +554,8 @@ impl Kern {
             }
             KernBefehl::SchutzZuruecksetzen => {
                 self.schutz = false;
+                // was unter dem stummen Ausgang noch angeschlagen wurde, kommt nicht mit zurück
+                self.kit_stopp = true;
                 self.anzeige.schutz.store(false, Ordering::Release);
                 self.einblend = if self.opt.einblenden { 0.0 } else { 1.0 };
                 if let Some(g) = self.graph.as_deref_mut() {
@@ -834,6 +841,10 @@ impl Kern {
         self.schutz = true;
         self.anzeige.schutz.store(true, Ordering::Release);
         self.einblend = 0.0;
+        // Die Drum-Kits verstummen mit (st-m-04): Seit ihre One-Shots nach Stop ausklingen,
+        // liefe ein Klang sonst unter dem stummen Ausgang weiter und wäre nach dem Freigeben
+        // des Schutzes wieder da.
+        self.kit_stopp = true;
     }
 
     /// Geräte-Ketten der Kanäle `plan[bereich]`: Stufe für Stufe alle anstoßen, dann einsammeln.

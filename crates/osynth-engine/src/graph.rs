@@ -286,6 +286,14 @@ impl Graph {
             .unwrap_or(0)
     }
 
+    /// Klingt in `alt` noch ein Drum-Kit, dessen Stimmen dieser Graph nicht übernimmt (die Spur
+    /// gibt es nicht mehr, sie hat kein Kit mehr, oder es ist ein anderes Projekt)? Dann blendet
+    /// der Kern den Tausch aus und wieder ein wie bei geänderter Latenz, statt den Ausklang hart
+    /// abzuschneiden. Ohne Reservierung (Audio-Thread).
+    pub fn kit_verwaist(&self, alt: &Graph) -> bool {
+        alt.kanaele.iter().enumerate().any(|(j, a)| a.kit.as_deref().is_some_and(|k| k.klingt()) && !self.kanaele.iter().any(|k| k.alt == Some(j) && k.kit.is_some()))
+    }
+
     /// Hat sich der Latenzausgleich gegenüber `alt` geändert? Dann blendet der Kern den Tausch
     /// aus und wieder ein, weil sich die Zeit auf manchen Wegen verschiebt.
     pub fn latenz_anders(&self, alt: &Graph) -> bool {

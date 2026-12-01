@@ -3,7 +3,9 @@
 //! * Steps liegen auf dem berechneten Sample (auch bei krummem Tempo, über Blockgrenzen, in
 //!   Wiederholungen und nach einem Versatz), Swing ist nachgemessen.
 //! * Drum-Kit: Anschlag, Lautstärke, Pan, Tonhöhe, Choke-Gruppe, Neuanschlag ohne Knacken.
-//! * Stop mitten im Schlag, Cycle, Springen: nichts hängt.
+//! * Stop mitten im Schlag, Cycle, Springen: One-Shots klingen aus (st-m-04), nichts hängt,
+//!   nichts stapelt sich; Ausgangsschutz, Kit-Wechsel und Löschen der Spur beenden die Klänge.
+//! * Eine angespielte Zeile klingt über die Spur, mit deren Fader, Pan und Effekten (st-m-05).
 //! * Wiedergabe und WAV-Export sind bitgleich.
 //! * Der Audio-Thread reserviert dabei nichts (`assert_no_alloc`).
 mod hilfe;
@@ -283,15 +285,15 @@ fn stop_cycle_springen_nichts_haengt() {
     assert!(l[1..48_000].iter().all(|x| *x == 0.5), "klingt 1,5 s aus");
     assert!(l[48_001..72_000].iter().all(|x| *x == 0.0));
     assert!(l[72_000..].iter().all(|x| *x == 0.5), "zweiter Durchgang: wieder auf Schlag 3");
-    // Stop mitten im Klang: in 12 ms still, danach bleibt es still
+    // Stop mitten im Klang (st-m-04): Der One-Shot klingt aus, bis sein Sample zu Ende ist
+    // (noch 38 000 Samples), danach bleibt es still. Nichts wird abgeschnitten, nichts hängt.
     ps.rendern(10_000, 300);
     ps.befehl(Befehl::Stop);
     let [l, _] = ps.rendern(48_000, 256);
-    assert!(l[0] > 0.45 && l[400] < 0.2, "blendet aus: {} {}", l[0], l[400]);
-    assert!(l[577..].iter().all(|x| *x == 0.0), "nach 12 ms still");
-    let max = (1..l.len()).map(|i| (l[i] - l[i - 1]).abs()).fold(0f32, f32::max);
-    assert!(max < 0.5 / 576.0 * 1.01, "ohne Knacken: {max}");
-    // wieder starten und während des Klangs springen: der alte Klang blendet aus, am Ziel spielt es sofort
+    assert!(l[..38_000].iter().all(|x| *x == 0.5), "klingt nach dem Stop unverändert weiter");
+    assert!(l[38_000..].iter().all(|x| *x == 0.0), "am Ende des Samples ist Schluss");
+    // wieder starten und während des Klangs springen: der Klang von vor dem Sprung klingt aus,
+    // am Ziel spielt es sofort
     p.loop_bereich.an = false;
     ps.projekt(&p);
     ps.befehl(Befehl::Springen(3.0));
@@ -299,15 +301,274 @@ fn stop_cycle_springen_nichts_haengt() {
     let [l, _] = ps.rendern(12_000, 256);
     assert!(l.iter().all(|x| *x == 0.5), "ab Schlag 3 der lange Klang");
     ps.befehl(Befehl::Springen(4.0));
-    let [l, _] = ps.rendern(24_000, 256);
-    assert!((l[0] - 0.8).abs() < 1e-6, "Hat am Ziel (Schlag 4) plus der ausblendende Klang");
-    assert!(l[577..].iter().all(|x| *x == 0.0), "der Klang von vor dem Sprung ist weg");
+    let [l, _] = ps.rendern(60_000, 256);
+    assert!((l[0] - 0.8).abs() < 1e-6, "Hat am Ziel (Schlag 4) plus der ausklingende Klang");
+    assert!(l[1..].iter().all(|x| *x == 0.5), "der Klang von vor dem Sprung klingt aus (1,5 s im Ganzen)");
     // Muster während der Wiedergabe ändern: wirkt ohne Neustart, nichts hängt
     p.muster_mut(&mid).unwrap().zeilen[0].leeren();
     p.muster_mut(&mid).unwrap().zeilen[1].setzen(8, Some(127));
     ps.projekt(&p);
-    let [l, _] = ps.rendern(72_000, 256);
-    assert_eq!(anschlaege(&l), vec![(24_000, 0.3)], "ab jetzt nur die Hat auf Step 8 (Schlag 6)");
+    let [l, _] = ps.rendern(96_000, 256);
+    assert_eq!(anschlaege(&l), vec![(36_000, 0.3), (84_000, 0.3)], "der Klang ist zu Ende, ab jetzt nur die Hat auf Step 0 und 8 (Schlag 8 und 10)");
+}
+
+/// „808“: Sinus 55 Hz, der über `sek` Sekunden linear ausklingt (Stereo).
+fn lang_808(dir: &std::path::Path, name: &str, sek: f64) -> SampleVerweis {
+    let n = (SR as f64 * sek) as usize;
+    let x: Vec<f32> = (0..n).map(|i| ((std::f64::consts::TAU * 55.0 * i as f64 / SR as f64).sin() * 0.8 * (1.0 - i as f64 / n as f64)) as f32).collect();
+    wav(dir, name, &[x.clone(), x], SR)
+}
+
+/// st-m-04 (Stevens Antwort vom 1.12.2026, wie Ableton): Stop und Springen schneiden die
+/// One-Shots des Drum-Kits nicht ab. Der Ausklang einer langen 808 ist nach dem Stop Sample für
+/// Sample derselbe wie ohne Stop; Choke-Gruppen wirken dabei weiter.
+#[test]
+fn stop_und_springen_lassen_one_shots_ausklingen() {
+    let d = ordner("steps-ausklang");
+    let acht = lang_808(&d, "808.wav", 1.9);
+    let offen = wav(&d, "offen.wav", &gleich(0.25, 0.25, 1.0), SR);
+    let zu = schlag(&d, "zu.wav", 0.3);
+    let mut p = Projekt::neu("Ausklang", 120.0);
+    drums(&mut p, acht, zu, offen);
+    for ton in [42, 46] {
+        p.spuren[0].drumkit.as_mut().unwrap().klang_mut(ton).unwrap().choke = 1;
+    }
+    let spur = p.spuren[0].id.clone();
+    // die 808 auf Schlag 0, sonst nichts; ein Takt (2 s)
+    let m = muster("808", &[0], &[], &[]);
+    let mid = m.id.clone();
+    p.muster_setzen(m);
+    p.muster_clip_anlegen(0, &mid, 0.0, 4.0).unwrap();
+    // Vergleich: durchgespielt, ohne Stop
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    let [ganz, _] = ps.rendern(96_000, 256);
+    assert!(ganz[80_000].abs() > 0.01 || ganz[80_001].abs() > 0.01, "die 808 klingt nach 1,6 s noch");
+    assert!(ganz[91_300..].iter().all(|x| *x == 0.0), "nach 1,9 s ist das Sample zu Ende");
+    for block in [256usize, 777] {
+        // Stop nach 0,25 s: der Ausklang ist derselbe wie ohne Stop, Sample für Sample
+        let mut ps = pruefstand(&d);
+        starten(&mut ps, &p);
+        let [a, _] = ps.rendern(12_000, block);
+        ps.befehl(Befehl::Stop);
+        let [b, _] = ps.rendern(84_000, block);
+        assert!(!ps.status().spielt, "der Transport steht");
+        assert_eq!(&a[..], &ganz[..12_000]);
+        assert!(b == ganz[12_000..], "Stop ändert am Ausklang nichts (Block {block})");
+        // Springen während der Wiedergabe: ebenso
+        let mut ps = pruefstand(&d);
+        starten(&mut ps, &p);
+        ps.rendern(12_000, block);
+        ps.befehl(Befehl::Springen(1.0));
+        let [b, _] = ps.rendern(72_000, block);
+        assert!(b == ganz[12_000..84_000], "Springen ändert am Ausklang nichts (Block {block})");
+    }
+    // Choke-Gruppen wirken im Stillstand weiter: Die offene Hat klingt nach dem Stop aus, bis
+    // die geschlossene sie abschneidet (4 ms), hier als angespielte Note wie über den Zeilennamen.
+    let mut m = muster("Hat", &[], &[], &[0]);
+    m.id = mid.clone();
+    p.muster_setzen(m);
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &p);
+    ps.rendern(4_800, 256);
+    ps.befehl(Befehl::Stop);
+    let [l, _] = ps.rendern(4_800, 256);
+    assert!(l.iter().all(|x| *x == 0.25), "die offene Hat klingt nach dem Stop weiter");
+    ps.befehl(Befehl::NoteVorhoeren { spur_id: spur.clone(), tonhoehe: 42, anschlag: 127, an: true });
+    let [l, _] = ps.rendern(4_800, 256);
+    assert!((l[0] - 0.55).abs() < 1e-6, "Hat zu (0,3) auf der offenen (0,25): {}", l[0]);
+    assert!(l[193..].iter().all(|x| *x == 0.0), "Choke: nach 4 ms ist die offene Hat weg");
+    let max = (2..l.len()).map(|i| (l[i] - l[i - 1]).abs()).fold(0f32, f32::max);
+    assert!(max <= 0.25 / 192.0 * 1.01, "ohne Knacken: {max}");
+}
+
+/// st-m-04: Mehrfaches Starten und Stoppen stapelt keine Stimmen. Jeder neue Anschlag blendet
+/// die klingende Stimme desselben Klangs in 4 ms aus; es klingt also nie mehr als eine Stimme
+/// voll und eine ausblendende dazu, egal wie oft man startet und stoppt.
+#[test]
+fn starten_und_stoppen_stapelt_keine_stimmen() {
+    let d = ordner("steps-stapel");
+    // langer Klang (3 s) mit festem Pegel 0,5: gestapelte Stimmen wären als Vielfaches zu sehen
+    let lang = wav(&d, "lang.wav", &gleich(0.5, 0.5, 3.0), SR);
+    let hat = schlag(&d, "hat.wav", 0.3);
+    let mut p = Projekt::neu("Stapel", 120.0);
+    drums(&mut p, lang, hat.clone(), hat);
+    let m = muster("Lang", &[0], &[], &[]);
+    let mid = m.id.clone();
+    p.muster_setzen(m);
+    p.muster_clip_anlegen(0, &mid, 0.0, 4.0).unwrap();
+    let mut ps = pruefstand(&d);
+    ps.projekt(&p);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    let mut spitze = 0f32;
+    let mut letzter = Vec::new();
+    for _ in 0..60 {
+        ps.befehl(Befehl::Springen(0.0));
+        ps.befehl(Befehl::Abspielen);
+        let [l, _] = ps.rendern(2_400, 256);
+        ps.befehl(Befehl::Stop);
+        let [l2, _] = ps.rendern(2_400, 256);
+        spitze = l.iter().chain(l2.iter()).fold(spitze, |a, x| a.max(x.abs()));
+        letzter = [l, l2].concat();
+    }
+    assert!(spitze <= 1.0 + 1e-6, "höchstens die neue und die ausblendende alte Stimme: {spitze}");
+    // im letzten Durchgang: 4 ms Überblendung, danach genau eine Stimme (auch nach dem Stop)
+    assert!(letzter[193..].iter().all(|x| *x == 0.5), "es klingt genau eine Stimme");
+    // und sie endet: 3 s nach dem letzten Anschlag ist Ruhe
+    let [l, _] = ps.rendern(144_000, 256);
+    assert!(l[..139_200 - 1].iter().all(|x| *x == 0.5) && l[139_200..].iter().all(|x| *x == 0.0), "der Klang läuft zu Ende");
+}
+
+/// st-m-04, sichere Enden: Seit Stop nichts mehr abschneidet, müssen Ausgangsschutz,
+/// Kit-Wechsel und das Löschen der Spur die Klänge weiter beenden, und zwar ohne Knacken.
+#[test]
+fn ausklang_endet_bei_schutz_kitwechsel_und_spur_loeschen() {
+    let d = ordner("steps-enden");
+    let lang = wav(&d, "lang.wav", &gleich(0.5, 0.5, 3.0), SR);
+    let anders = wav(&d, "anders.wav", &gleich(0.1, 0.1, 3.0), SR);
+    let hat = schlag(&d, "hat.wav", 0.3);
+    let mut p = Projekt::neu("Enden", 120.0);
+    drums(&mut p, lang.clone(), hat.clone(), hat.clone());
+    let m = muster("Lang", &[0], &[], &[]);
+    let mid = m.id.clone();
+    p.muster_setzen(m);
+    p.muster_clip_anlegen(0, &mid, 0.0, 4.0).unwrap();
+    let sprung = |l: &[f32]| (1..l.len()).map(|i| (l[i] - l[i - 1]).abs()).fold(0f32, f32::max);
+    // bis nach dem Stop spielen: der Klang klingt aus
+    let klingend = |p: &Projekt| {
+        let mut ps = pruefstand(&d);
+        starten(&mut ps, p);
+        ps.rendern(4_800, 256);
+        ps.befehl(Befehl::Stop);
+        let [l, _] = ps.rendern(4_800, 256);
+        assert!(l.iter().all(|x| *x != 0.0), "klingt nach dem Stop");
+        ps
+    };
+
+    // 1. Kit-Wechsel: Der Klang bekommt ein anderes Sample; die alte Stimme blendet in 4 ms aus
+    let mut ps = klingend(&p);
+    let mut q = p.clone();
+    q.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap().sample = anders.clone();
+    ps.projekt(&q);
+    ps.warten(std::time::Duration::from_secs(20)).unwrap();
+    let [l, _] = ps.rendern(4_800, 256);
+    assert!(l[193 + 256..].iter().all(|x| *x == 0.0), "nach dem Kit-Wechsel ist der alte Klang weg");
+    assert!(sprung(&l) <= 0.5 / 192.0 * 1.01, "ohne Knacken: {}", sprung(&l));
+
+    // 2. Spur gelöscht: Das Kit verschwindet aus dem Graphen; der Kern blendet den Tausch aus
+    let mut ps = klingend(&p);
+    let mut q = p.clone();
+    q.spuren.clear();
+    ps.projekt(&q);
+    let [l, _] = ps.rendern(4_800, 256);
+    assert!(l[0] > 0.4, "bis zum Tausch klingt es: {}", l[0]);
+    assert!(l[256..].iter().all(|x| *x == 0.0), "nach dem Löschen der Spur ist es still");
+    assert!(sprung(&l) <= 0.5 / 256.0 * 1.01, "über einen Block ausgeblendet statt abgeschnitten: {}", sprung(&l));
+
+    // 3. anderes Projekt (neue IDs): wie beim Projektwechsel in der App
+    let mut ps = klingend(&p);
+    let mut q = Projekt::neu("Anderes", 90.0);
+    q.spur_hinzufuegen("Leer", SpurArt::Audio);
+    ps.projekt(&q);
+    let [l, _] = ps.rendern(4_800, 256);
+    assert!(l[256..].iter().all(|x| *x == 0.0), "nach dem Projektwechsel ist es still");
+    assert!(sprung(&l) <= 0.5 / 256.0 * 1.01, "ohne Knacken: {}", sprung(&l));
+
+    // 4. Ausgangsschutz: Ein Klang über +6 dBFS löst ihn aus. Nach dem Freigeben ist der Klang
+    //    weg und nicht mehr unter dem stummen Ausgang weitergelaufen.
+    let mut q = p.clone();
+    q.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap().lautstaerke_db = 12.0;
+    q.spuren[0].kanal.lautstaerke_db = 6.0;
+    let mut ps = pruefstand(&d);
+    starten(&mut ps, &q);
+    let [l, _] = ps.rendern(4_800, 256);
+    assert!(l.iter().all(|x| *x == 0.0), "der Ausgang ist stumm (0,5 · +18 dB = 3,97)");
+    assert!(matches!(ps.status().schutz, osynth_engine::Schutz::Ausgeloest { .. }), "Ausgangsschutz ausgelöst");
+    ps.befehl(Befehl::Stop);
+    ps.rendern(4_800, 256);
+    ps.befehl(Befehl::SchutzZuruecksetzen);
+    let [l, _] = ps.rendern(48_000, 256);
+    assert!(l.iter().all(|x| *x == 0.0), "nach dem Freigeben bleibt es still: Spitze {}", l.iter().fold(0f32, |a, x| a.max(x.abs())));
+    assert!(matches!(ps.status().schutz, osynth_engine::Schutz::Bereit), "der Schutz löst nicht wieder aus");
+}
+
+/// Betrag der Grundschwingung `hz` in `x` (ganze Perioden vorausgesetzt).
+fn sinus_pegel(x: &[f32], hz: f64) -> f64 {
+    let (mut s, mut c) = (0.0, 0.0);
+    for (i, v) in x.iter().enumerate() {
+        let w = std::f64::consts::TAU * hz * i as f64 / SR as f64;
+        s += *v as f64 * w.sin();
+        c += *v as f64 * w.cos();
+    }
+    2.0 * (s * s + c * c).sqrt() / x.len() as f64
+}
+
+/// st-m-05 (Stevens Antwort vom 1.12.2026): Der Klick auf einen Zeilennamen spielt die Zeile als
+/// Note über die Spur (`Befehl::NoteVorhoeren`, der Weg der Pianoroll). Im Stillstand klingt das
+/// Drum-Kit dann so, wie die Zeile im Mix klingt: mit Lautstärke, Pan und Tonhöhe des Klangs,
+/// durch die Effekte der Spur, mit ihrem Fader und Pan. Nichts davon läuft über das Vorhören.
+#[test]
+fn zeile_anspielen_klingt_ueber_die_spur() {
+    let d = ordner("steps-anspielen");
+    // Sinus 1 kHz, 0,5 s, Spitze 0,5
+    let n = SR as usize / 2;
+    let x: Vec<f32> = (0..n).map(|i| ((std::f64::consts::TAU * 1000.0 * i as f64 / SR as f64).sin() * 0.5) as f32).collect();
+    let ton = wav(&d, "ton.wav", &[x.clone(), x], SR);
+    let hat = schlag(&d, "hat.wav", 0.3);
+    let mut p = Projekt::neu("Anspielen", 120.0);
+    drums(&mut p, ton, hat.clone(), hat);
+    let spur = p.spuren[0].id.clone();
+    // angespielt wie ein neu gesetzter Step: Anschlag 100, im Stillstand
+    let anschlag = 100u8;
+    let a = (anschlag as f64 / 127.0).powi(2);
+    let hoeren = |p: &Projekt| {
+        let mut ps = pruefstand(&d);
+        ps.projekt(p);
+        ps.warten(std::time::Duration::from_secs(20)).unwrap();
+        ps.pflegen();
+        let [l, _] = ps.rendern(2_400, 256);
+        assert!(l.iter().all(|x| *x == 0.0), "vorher Stille");
+        ps.befehl(Befehl::NoteVorhoeren { spur_id: spur.clone(), tonhoehe: 36, anschlag, an: true });
+        let [l, r] = ps.rendern(12_000, 256);
+        ps.befehl(Befehl::NoteVorhoeren { spur_id: spur.clone(), tonhoehe: 36, anschlag: 0, an: false });
+        let [l2, r2] = ps.rendern(24_000, 256);
+        let st = ps.status();
+        assert!(!st.spielt && st.vorhoeren.is_none(), "Transport steht, kein Vorhören");
+        ([l, l2].concat(), [r, r2].concat())
+    };
+    let pegel = |x: &[f32], hz: f64| 20.0 * (sinus_pegel(&x[4_800..9_600], hz) / (0.5 * a)).log10();
+    // Fader 0 dB, Mitte: beide Seiten mit dem Pegel des Anschlags; Note-Aus beendet den One-Shot nicht
+    let (l, r) = hoeren(&p);
+    assert!(pegel(&l, 1000.0).abs() < 0.01 && pegel(&r, 1000.0).abs() < 0.01, "0 dB: {} {}", pegel(&l, 1000.0), pegel(&r, 1000.0));
+    assert!(l[20_000].abs() > 0.01 || l[20_001].abs() > 0.01, "klingt nach dem Note-Aus aus");
+    assert!(l[24_001..].iter().all(|x| *x == 0.0), "am Ende des Samples (0,5 s) ist Schluss");
+    // Fader der Spur −12 dB: genau 12 dB weniger
+    p.spuren[0].kanal.lautstaerke_db = -12.0;
+    let (l, _) = hoeren(&p);
+    assert!((pegel(&l, 1000.0) + 12.0).abs() < 0.01, "Fader −12 dB: {}", pegel(&l, 1000.0));
+    // Pan der Spur ganz links: rechts still
+    p.spuren[0].kanal.pan = -1.0;
+    let (l, r) = hoeren(&p);
+    assert!(r.iter().all(|x| x.abs() < 1e-6), "Pan links: rechts still");
+    assert!(pegel(&l, 1000.0) > -13.0, "links klingt es weiter: {}", pegel(&l, 1000.0));
+    p.spuren[0].kanal.pan = 0.0;
+    p.spuren[0].kanal.lautstaerke_db = 0.0;
+    // Lautstärke, Pan und Tonhöhe des Klangs im Kit: −6 dB, ganz rechts, eine Oktave höher (2 kHz)
+    let k = p.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap();
+    k.lautstaerke_db = -6.0;
+    k.pan = 1.0;
+    k.halbtoene = 12.0;
+    let (l, r) = hoeren(&p);
+    assert!(l.iter().all(|x| x.abs() < 1e-6), "Klang ganz rechts: links still");
+    assert!((pegel(&r, 2000.0) + 6.0).abs() < 0.05, "Klang −6 dB bei 2 kHz: {}", pegel(&r, 2000.0));
+    assert!(pegel(&r, 1000.0) < -40.0, "die Tonhöhe des Klangs wirkt: bei 1 kHz ist nichts mehr");
+    let k = p.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap();
+    (k.lautstaerke_db, k.pan, k.halbtoene) = (0.0, 0.0, 0.0);
+    // Effekt der Spur: Kanal-EQ mit einer Glocke −12 dB bei 1 kHz
+    let e = p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen.as_mut().unwrap();
+    assert!(e.setzen(eq_param::band(1, eq_param::BENUTZT), 1.0) && e.setzen(eq_param::band(1, eq_param::FREQUENZ), 1000.0) && e.setzen(eq_param::band(1, eq_param::GAIN), -12.0));
+    let (l, _) = hoeren(&p);
+    assert!((pegel(&l, 1000.0) + 12.0).abs() < 0.5, "durch den EQ der Spur: {}", pegel(&l, 1000.0));
 }
 
 #[test]
