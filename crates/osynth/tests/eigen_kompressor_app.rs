@@ -27,9 +27,8 @@ struct Probe {
 fn app(ordner: &Path) -> Probe {
     let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: ordner.join("Projekt"), mitschnitt: ordner.join("ton.wav") });
     let mut h = Harness::builder()
-        // etwas höher als HDMI-A-1: In diesem Branch meldet die Engine eigene Geräte noch als
-        // Fehler (Paket E fehlt), die Zeile dazu nimmt der Kurzfassung sonst die Höhe für die Schaltung
-        .with_size(vec2(1920.0, 1200.0))
+        // HDMI-A-1
+        .with_size(vec2(1920.0, 1080.0))
         .with_step_dt(1.0 / 60.0)
         .with_context_setup(theme::einrichten)
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
