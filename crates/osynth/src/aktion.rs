@@ -32,6 +32,8 @@ pub enum Aktion {
     /// Spur löschen (OSY-53): Plugins vorher mit ihrem aktuellen Zustand sichern, damit
     /// Strg+Z sie so zurückbringt; `None` = ausgewählte Spur
     SpurLoeschen { spur: Option<String> },
+    /// „OSYNTH beenden“ im Projektmenü (af-30): derselbe Weg wie Strg+Q
+    Beenden,
     /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
     Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
     /// Solo-Werkzeug (OSY-54): `Some` = nur diesen Clip ab `schlag` abspielen, solange die Maus

@@ -1431,6 +1431,7 @@ impl App {
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
             Aktion::SpurLoeschen { spur } => self.spur_loeschen_anstossen(spur),
             Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
+            Aktion::Beenden => self.beenden_anstossen(),
             Aktion::ClipSolo { clip, schlag } => self.clip_solo(clip, schlag),
             Aktion::ClipSoloSpringen(s) => self.befehl(Befehl::Springen(s)),
             Aktion::AudioKleben(ids) => {
