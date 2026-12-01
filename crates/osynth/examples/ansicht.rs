@@ -26,7 +26,9 @@
 //! Überblendung zweier Audioclips, Ausblende), `einstellungen-rechte-maus` (Allgemein, Auswahl
 //! „Rechte Maustaste“ offen).
 //! Antworten vom 1.12. zu den Blenden: `ueberblendung` (af-58: schief über die Grenze gezogen,
-//! liegt mittig).
+//! liegt mittig), `blende-kurven` (OSY-88: Ein- und Ausblende bauchig und hohl, Überblendung mit
+//! gleicher Leistung), `blende-biegen` (das Blende-Werkzeug biegt gerade eine Einblende, der
+//! Wert steht in der Blende).
 //! MIDI-Regler (OSY-24): `regler-pitchbend` (Punkte und Linien, zwei Punkte gewählt),
 //! `regler-modulation` (mit dem Stift gezeichnet), `regler-sustain` (Pedal an/aus als Blöcke),
 //! `regler-menue` (Auswahl des Bereichs offen, Regler im Clip zuerst).
@@ -142,6 +144,7 @@ fn main() {
     }
     match szene.as_str() {
         "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
+        "blende-kurven" | "blende-biegen" => kurven_szene(&mut hh, &szene, &klick),
         "einstellungen-rechte-maus" => {
             hh.event(Event::Key { key: Key::Comma, physical_key: None, pressed: true, repeat: false, modifiers: ctrl() });
             hh.step();
@@ -567,6 +570,87 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             hh.step();
             hh.event(Event::Key { key: Key::Z, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
         }
+    }
+    for _ in 0..5 {
+        hh.step();
+    }
+}
+
+/// OSY-88: gebogene Blenden. Drums mit bauchiger Ein- und hohler Ausblende, Keys umgekehrt, ein
+/// geschnittener Drum-Loop mit einer Überblendung gleicher Leistung (beide Seiten bauchig 50 %).
+/// `blende-biegen`: Das Blende-Werkzeug zieht gerade in der Einblende der Keys nach oben.
+fn kurven_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harness<App>, &str)) {
+    use osynth_modell::{AudioClip, ClipInhalt, SpurArt};
+    let material = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../material");
+    let biegen = szene == "blende-biegen";
+    {
+        let s = hh.state_mut().sitzung_mut();
+        s.projekt.spuren.clear();
+        let drums = s.sample_importieren(&material.join("drums_120bpm.wav")).expect("drums");
+        let keys = s.sample_importieren(&material.join("keys_120bpm.wav")).expect("keys");
+        let p = &mut s.projekt;
+        let neu = |info: &osynth::sitzung::ImportInfo| {
+            let mut a = AudioClip::neu(info.sample.clone());
+            a.quell_tempo = info.tempo_vorschlag;
+            a.modus = info.modus_vorschlag;
+            a
+        };
+        let dt = drums.tempo_vorschlag.unwrap_or(120.0);
+        let dl = drums.dauer_s * dt / 60.0;
+        let d = p.spur_hinzufuegen("Drums", SpurArt::Audio);
+        d.farbe = 1;
+        let mut a = neu(&drums);
+        (a.einblenden, a.einblenden_biegung) = (3.0, 0.6);
+        (a.ausblenden, a.ausblenden_biegung) = (3.0, -0.6);
+        d.clip_hinzufuegen("Drums", 0.0, dl, ClipInhalt::Audio(a));
+        let kl = keys.dauer_s * keys.tempo_vorschlag.unwrap_or(120.0) / 60.0;
+        let ks = p.spur_hinzufuegen("Keys", SpurArt::Audio);
+        ks.farbe = 6;
+        let mut k = neu(&keys);
+        // `blende-biegen` biegt die Einblende unten mit der Maus
+        (k.einblenden, k.einblenden_biegung) = (3.0, if biegen { 0.0 } else { -0.6 });
+        (k.ausblenden, k.ausblenden_biegung) = (3.0, 0.6);
+        ks.clip_hinzufuegen("Keys", 0.0, kl.min(dl), ClipInhalt::Audio(k));
+        // der Drum-Loop, bei Schlag 4 geschnitten, mit Überblendung gleicher Leistung
+        let u = p.spur_hinzufuegen("Drums 2", SpurArt::Audio);
+        u.farbe = 3;
+        let mut l = neu(&drums);
+        (l.ausblenden, l.ueber_ende, l.ausblenden_biegung) = (1.5, 1.5, 0.5);
+        let mut r = neu(&drums);
+        r.versatz_s = 4.0 * 60.0 / dt;
+        (r.einblenden, r.ueber_anfang, r.einblenden_biegung) = (1.5, 1.5, 0.5);
+        u.clip_hinzufuegen("Drums", 0.0, 4.0, ClipInhalt::Audio(l));
+        u.clip_hinzufuegen("Drums", 4.0, dl - 4.0, ClipInhalt::Audio(r));
+    }
+    // Wellenformen laden im Hintergrund
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(1500) {
+        hh.step();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    // Z ohne Auswahl: das ganze Projekt füllt die Breite, die Blenden werden groß
+    hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
+    hh.step();
+    taste(hh, Key::Z, Modifiers::NONE);
+    for _ in 0..5 {
+        hh.step();
+    }
+    if biegen {
+        klick(hh, "Linksklick-Werkzeug");
+        klick(hh, "Blende");
+        // in der Einblende der Keys drücken und 30 Punkte nach oben ziehen: bauchig 50 %,
+        // die Maustaste bleibt für das Bild gedrückt
+        let a = hh.state().arrangement();
+        let von = egui::pos2(a.x_von(1.5), a.spur_lage(1).expect("Spur").center().y + 16.0);
+        hh.event(Event::PointerMoved(von));
+        hh.step();
+        maus(hh, von, true);
+        for i in 1..=6 {
+            hh.event(Event::PointerMoved(von - vec2(0.0, 5.0 * i as f32)));
+            hh.step();
+        }
+    } else {
+        hh.event(Event::PointerMoved(egui::pos2(5.0, 300.0)));
     }
     for _ in 0..5 {
         hh.step();
