@@ -493,9 +493,10 @@ fn durcheinander_bei_laufendem_ton() {
                 eprintln!("Saat {saat}, Stand {runde}: Export bricht mit dem Ausgangsschutz ab (freier Lauf, zu laut eingestellt)");
                 continue;
             };
-            // als Bandmaschine hängt die Stückelung an der Blockgröße (bekannt): 1 % der Spitze
+            // Als Bandmaschine hängt die Stückelung an der Blockgröße (bekannt aus dem Bericht zu
+            // OSY-22). An Anschlägen der Drums sind das bis 1,5 % der Spitze; geduldet werden 3 %.
             let band = q.varispeed.wirksam() && q.varispeed.modus != VarispeedModus::NurGeschwindigkeit;
-            let grenze = if band { 0.01 * spitze.max(0.2) } else { 1e-4 * spitze.max(1.0) };
+            let grenze = if band { 0.03 * spitze.max(0.2) } else { 1e-4 * spitze.max(1.0) };
             eprintln!("Saat {saat}, Stand {runde}: Spitze {spitze:.3}, Export gegen Wiedergabe {abweichung:e} (Grenze {grenze:e}){}", if band { ", Bandmaschine" } else { "" });
             if spitze > 1e-3 {
                 hoerbar += 1;
