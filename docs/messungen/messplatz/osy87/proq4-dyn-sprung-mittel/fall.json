@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "name": "proq4-dyn-sprung-mittel",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+      {"id": 2, "name": "Band 1 Frequency", "normiert": 0.5751884579658508, "text": "1000.0 Hz"},
+      {"id": 3, "name": "Band 1 Gain", "normiert": 0.5, "text": "0.00 dB"},
+      {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+      {"id": 9, "name": "Band 1 Dynamic Range", "normiert": 0.3499999940395355, "text": "-9.00 dB"},
+      {"id": 10, "name": "Band 1 Dynamics Enabled", "normiert": 1.0, "text": "Dynamics Enabled"},
+      {"id": 11, "name": "Band 1 Dynamics Auto", "normiert": 0.0, "text": "Dynamics Auto"},
+      {"id": 12, "name": "Band 1 Threshold", "normiert": 0.6666666865348816, "text": "-20.0 dB"},
+      {"id": 13, "name": "Band 1 Attack", "normiert": 0.5, "text": "50.0%"},
+      {"id": 14, "name": "Band 1 Release", "normiert": 0.5, "text": "50.0%"}
+    ]
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 48,
+    "abschnitte": [
+      {"start": 0, "laenge": 9600, "amplitude": 0.015848931924611134},
+      {"start": 9600, "laenge": 38400, "amplitude": 0.5011872336272722},
+      {"start": 48000, "laenge": 48000, "amplitude": 0.015848931924611134}
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "promb-mode-0",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 4032,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 139, "name": "Processing Mode", "normiert": 0.0, "text": "Linear Phase"},
+      {"id": 0, "name": "Band 1 State", "normiert": 0.5, "text": "Enabled"},
+      {"id": 1, "name": "Band 1 Low Crossover", "normiert": 0.27463623881340027, "text": "200.00 Hz"},
+      {"id": 3, "name": "Band 1 High Crossover", "normiert": 0.6079695820808411, "text": "2000.0 Hz"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 24000
+  }
+}

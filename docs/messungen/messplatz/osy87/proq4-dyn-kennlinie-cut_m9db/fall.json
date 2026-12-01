@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "name": "proq4-dyn-kennlinie-cut_m9db",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+      {"id": 2, "name": "Band 1 Frequency", "normiert": 0.5751884579658508, "text": "1000.0 Hz"},
+      {"id": 3, "name": "Band 1 Gain", "normiert": 0.5, "text": "0.00 dB"},
+      {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+      {"id": 9, "name": "Band 1 Dynamic Range", "normiert": 0.3499999940395355, "text": "-9.00 dB"},
+      {"id": 10, "name": "Band 1 Dynamics Enabled", "normiert": 1.0, "text": "Dynamics Enabled"},
+      {"id": 11, "name": "Band 1 Dynamics Auto", "normiert": 0.0, "text": "Dynamics Auto"},
+      {"id": 12, "name": "Band 1 Threshold", "normiert": 0.6666666865348816, "text": "-20.0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "kennlinie",
+    "periode": 48,
+    "segmente": [
+      {"start": 0, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.01},
+      {"start": 33600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.012589254117941675},
+      {"start": 67200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.015848931924611134},
+      {"start": 100800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.0199526231496888},
+      {"start": 134400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.025118864315095794},
+      {"start": 168000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.03162277660168379},
+      {"start": 201600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.039810717055349734},
+      {"start": 235200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.05011872336272722},
+      {"start": 268800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.06309573444801933},
+      {"start": 302400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.07943282347242814},
+      {"start": 336000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.1},
+      {"start": 369600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.12589254117941673},
+      {"start": 403200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.15848931924611134},
+      {"start": 436800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.19952623149688797},
+      {"start": 470400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.251188643150958},
+      {"start": 504000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.31622776601683794},
+      {"start": 537600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.3981071705534972},
+      {"start": 571200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.5011872336272722},
+      {"start": 604800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.6309573444801932},
+      {"start": 638400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.7943282347242815},
+      {"start": 672000, "einschwingen": 28800, "fenster": 4800, "amplitude": 1.0}
+    ]
+  }
+}

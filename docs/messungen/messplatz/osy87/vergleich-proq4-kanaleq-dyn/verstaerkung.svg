@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Verstärkung über dem Eingangspegel</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Verstärkung über dem Eingangspegel</text>
+<line x1="76.00" y1="42.00" x2="102.00" y2="42.00" stroke="#257de0" stroke-width="2.00"/>
+<text x="110.00" y="46.00" text-anchor="start" font-size="12" fill="#191919">Pro-Q 4</text>
+<line x1="179.04" y1="42.00" x2="205.04" y2="42.00" stroke="#f47230" stroke-width="2.00" stroke-dasharray="7 4"/>
+<text x="213.04" y="46.00" text-anchor="start" font-size="12" fill="#191919">OSYNTH Kanal-EQ</text>
+<line x1="335.84" y1="42.00" x2="361.84" y2="42.00" stroke="#9a9a9a" stroke-width="1.00"/>
+<text x="369.84" y="46.00" text-anchor="start" font-size="12" fill="#191919">ohne Bearbeitung</text>
+<line x1="100.34" y1="62.00" x2="100.34" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="303.17" y1="62.00" x2="303.17" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="506.00" y1="62.00" x2="506.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="708.83" y1="62.00" x2="708.83" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="911.66" y1="62.00" x2="911.66" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="313.67" x2="936.00" y2="313.67" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="263.33" x2="936.00" y2="263.33" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="213.00" x2="936.00" y2="213.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="162.67" x2="936.00" y2="162.67" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="112.33" x2="936.00" y2="112.33" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="936.00" y2="62.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="62.00" width="860.00" height="302.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#9a9a9a" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="round" points="76.00,112.33 936.00,112.33"/>
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="100.34,112.33 140.91,112.33 181.47,112.33 222.04,112.33 262.60,112.33 303.17,112.33 343.74,112.33 384.30,112.33 424.87,112.33 465.43,117.91 506.00,136.50 546.57,168.14 587.13,212.81 627.70,263.10 668.26,313.40 708.83,338.76 749.40,338.81 789.96,338.83 830.53,338.83 871.09,338.83 911.66,338.83"/>
+<circle cx="100.34" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="140.91" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="181.47" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="222.04" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="262.60" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="303.17" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="343.74" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="384.30" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="424.87" cy="112.33" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="465.43" cy="117.91" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="506.00" cy="136.50" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="546.57" cy="168.14" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="587.13" cy="212.81" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="627.70" cy="263.10" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="668.26" cy="313.40" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="708.83" cy="338.76" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="749.40" cy="338.81" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="789.96" cy="338.83" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="830.53" cy="338.83" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="871.09" cy="338.83" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="911.66" cy="338.83" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<polyline fill="none" stroke="#f47230" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 4" points="100.34,112.33 140.91,112.33 181.47,112.33 222.04,112.33 262.60,112.33 303.17,112.33 343.74,112.33 384.30,112.33 424.87,112.33 465.43,113.91 506.00,126.49 546.57,151.66 587.13,187.84 627.70,225.58 668.26,263.33 708.83,299.51 749.40,324.68 789.96,337.26 830.53,338.83 871.09,338.83 911.66,338.83"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−10</text>
+<text x="68.00" y="317.67" text-anchor="end" font-size="11" fill="#666666">−8</text>
+<text x="68.00" y="267.33" text-anchor="end" font-size="11" fill="#666666">−6</text>
+<text x="68.00" y="217.00" text-anchor="end" font-size="11" fill="#666666">−4</text>
+<text x="68.00" y="166.67" text-anchor="end" font-size="11" fill="#666666">−2</text>
+<text x="68.00" y="116.33" text-anchor="end" font-size="11" fill="#666666">0</text>
+<text x="68.00" y="66.00" text-anchor="end" font-size="11" fill="#666666">2</text>
+<text x="18.00" y="213.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 213.00)">Verstärkung in dB</text>
+<text x="100.34" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−40</text>
+<text x="303.17" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−30</text>
+<text x="506.00" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−20</text>
+<text x="708.83" y="382.00" text-anchor="middle" font-size="11" fill="#666666">−10</text>
+<text x="911.66" y="382.00" text-anchor="middle" font-size="11" fill="#666666">0</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Eingangspegel in dBFS</text>
+</svg>
