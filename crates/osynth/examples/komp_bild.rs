@@ -12,6 +12,8 @@
 //! `app-fenster`, `app-kurve`, `app-sidechain` (Fenster offen über der Oberfläche, unten die
 //! Geräte-Kette mit der Kurzfassung) und `app-kette` (nur die Kette).
 //! Die Anzeigen füttert ein selbst angelegtes `Geteilt` (keine Engine, nie hörbar).
+//! Mit `OSYNTH_BILD_DEMO=1` laufen die App-Szenen im Demo-Projekt „Nachtfahrt“ (Kanal-EQ und
+//! Kompressor auf dessen Spur „Bass“, die auf „Kick“ hört) statt in einem Projekt ohne Clips.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, vec2};
 use egui_kittest::Harness;
@@ -180,7 +182,9 @@ fn app_bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
     use osynth_modell::{Abgriff, EigenArt, SidechainQuelle, SpurArt};
     let tmp = std::env::temp_dir().join(format!("osynth-komp-bild-{}-{szene}-{b}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: tmp.join("Projekt"), mitschnitt: tmp.join("leer.wav") });
+    let demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some();
+    let start = if demo { Start::Demo(None) } else { Start::Vorfuehrung { ordner: tmp.join("Projekt"), mitschnitt: tmp.join("leer.wav") } };
+    let app = App::aufbauen(&egui::Context::default(), None, start);
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
@@ -196,6 +200,9 @@ fn app_bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
     let mut id = String::new();
     hh.state_mut().einstellen(|p, auswahl, reiter| {
         for (i, n) in ["Kick", "Snare", "Hats", "Bass", "Pad", "Lead", "Vox"].iter().enumerate() {
+            if demo {
+                break; // die Demo bringt ihre Spuren mit
+            }
             let art = if matches!(*n, "Bass" | "Pad" | "Lead") { SpurArt::Midi } else { SpurArt::Audio };
             let s = p.spur_hinzufuegen(n, art);
             s.farbe = (i % 9) as u8;
