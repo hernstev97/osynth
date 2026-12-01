@@ -936,6 +936,11 @@ pub fn umbenennen_feld(ui: &mut Ui, rect: Rect, feld: Id, name: &mut String, fon
 }
 
 /// Kleines Farbfeld-Raster (11 Spurfarben) für Kontextmenüs. Gibt die gewählte Farbe zurück.
+/// Namen der elf Farben aus `theme::SPURFARBEN` (für Tooltips und Bedienhilfen, OSY-48).
+pub const FARBNAMEN: [&str; 11] = [
+    "Rot", "Orange", "Gelb", "Blau", "Violett", "Rosa", "Grün", "Türkis", "Braun", "Schiefer", "Grau",
+];
+
 pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
     let mut wahl = None;
     let g = 18.0;
@@ -944,7 +949,9 @@ pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
         let x = rect.left() + (i % 6) as f32 * (g + 4.0);
         let y = rect.top() + (i / 6) as f32 * (g + 4.0);
         let fr = Rect::from_min_size(pos2(x, y), Vec2::splat(g));
-        let resp = ui.interact(fr, Id::unique(("farbwahl", i)), Sense::click());
+        let name = FARBNAMEN.get(i).copied().unwrap_or("Farbe");
+        let resp = ui.interact(fr, Id::unique(("farbwahl", i)), Sense::click()).on_hover_text(name);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i as u8 == aktuell, format!("Farbe {name}")));
         ui.painter().rect_filled(fr, r(3.0), theme::SPURFARBEN[i]);
         if i as u8 == aktuell || resp.hovered() {
             ui.painter().rect_stroke(fr.expand(1.0), r(4.0), Stroke::new(1.5, theme::T_HI), egui::StrokeKind::Middle);
@@ -954,6 +961,21 @@ pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
         }
     }
     wahl
+}
+
+/// Farbwahl für Clips (OSY-48): elf Farben plus „Wie Spur“ zum Zurücksetzen auf die Spurfarbe.
+/// Liefert `Some(Some(f))` für eigene Farbe, `Some(None)` für „Wie Spur“, `None` ohne Klick.
+pub fn clip_farbwahl(ui: &mut Ui, aktuell: Option<u8>, spur_farbe: u8) -> Option<Option<u8>> {
+    if let Some(f) = farbwahl(ui, aktuell.unwrap_or(spur_farbe)) {
+        return Some(Some(f));
+    }
+    ui.add_space(4.0);
+    let aktiv = aktuell.is_some();
+    let label = if aktiv { "Wie Spur" } else { "Wie Spur (aktiv)" };
+    if crate::malen::menue_eintrag(ui, label, "", aktiv).clicked() {
+        return Some(None);
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------

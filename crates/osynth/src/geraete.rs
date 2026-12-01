@@ -863,6 +863,11 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
         }
         ui.checkbox(&mut pl.umgangen, "Umgehen");
         ui.separator();
+        ui.menu_button("Preset", |ui| {
+            ui.set_min_width(240.0);
+            crate::presets::geraet_preset_popup(ui, pl, id.with("kontext-preset"));
+        });
+        ui.separator();
         if ui.button("Entfernen").clicked() {
             aktion = Some(GeraetAktion::Entfernen(i));
             ui.close();
@@ -908,11 +913,9 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             y += 26.0 + 10.0;
         }
         _ if pl.instrument => {
-            // Preset-Zeile (F). Den Preset-Namen meldet das Plugin-Hosting noch nicht.
+            // Preset-Zeile (F, OSY-41): interaktive Preset-Wahl & Sichern
             let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
-            p.rect_filled(r, 3.0, theme::WELL);
-            p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(12.0), theme::T_3);
-            p.text(r.left_center() + vec2(62.0, 0.0), Align2::LEFT_CENTER, "—", theme::schrift(12.0), theme::T_3);
+            crate::presets::geraet_preset_zeile(ui, r, id.with("preset"), pl);
             y += 26.0 + 10.0;
         }
         _ => {}

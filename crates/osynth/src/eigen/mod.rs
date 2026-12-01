@@ -527,10 +527,17 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
     }
     let (sc_sichtbar, sc_bedienbar) = geraete::sidechain_feld(d.pl, d.status);
     if sc_sichtbar {
-        let b = 236.0f32.min(kopf.width() * 0.4);
+        let b = 236.0f32.min(kopf.width() * 0.34);
         let r = Rect::from_min_max(pos2(rechts - b, cy - 13.0), pos2(rechts, cy + 13.0));
         geraete::sidechain_zeile(ui, r, id.with("sidechain"), d.pl, d.sc_wahl, sc_bedienbar);
-        rechts = r.left() - 12.0;
+        rechts = r.left() - 8.0;
+    }
+    // OSY-41: Preset-Wahl direkt im Kopf des eigenen Geräts (wie Logic/FabFilter)
+    if rechts - x > 220.0 {
+        let pb = 190.0f32.min((rechts - x) * 0.45);
+        let pr = Rect::from_min_max(pos2(rechts - pb, cy - 13.0), pos2(rechts, cy + 13.0));
+        crate::presets::eigen_preset_knopf(ui, pr, id.with("preset"), d.pl);
+        rechts = pr.left() - 10.0;
     }
     let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(14.0), if umgangen { theme::T_2 } else { theme::T_HI });
     x += nb + 10.0;

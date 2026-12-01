@@ -52,6 +52,8 @@ pub enum Aktion {
     Drummer(crate::drummer::DrummerAktion),
     /// Werks-Kits (OSY-27): neue Spur mit Kit, Kit wechseln, Werks-Klang als Zeile
     Kit(crate::werkskit::KitAktion),
+    /// Presets und Geräte-Ketten sichern/laden (OSY-41)
+    Preset(crate::presets::PresetAktion),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).
