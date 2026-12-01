@@ -625,9 +625,15 @@ impl Projekt {
         Some(c.id.clone())
     }
 
-    /// „Eigenständig machen“: Der Clip bekommt eine eigene Kopie seines Musters („Beat A 2“).
-    /// Benutzt nur dieser eine Clip das Muster, passiert nichts. Liefert die ID des Musters,
-    /// das der Clip danach benutzt.
+    /// Name für die Kopie eines Musters, nach der Regel für alle Kopien ([`crate::namen::kopie_name`],
+    /// Stevens Antwort st-o-04): „Beat A“ → „Beat A (Kopie)“, dann „Beat A (Kopie 2)“ …
+    pub fn muster_kopie_name(&self, name: &str) -> String {
+        crate::namen::kopie_name(name, |n| self.muster.iter().any(|m| m.name == n))
+    }
+
+    /// „Eigenständig machen“: Der Clip bekommt eine eigene Kopie seines Musters („Beat A
+    /// (Kopie)“, siehe [`Projekt::muster_kopie_name`]). Benutzt nur dieser eine Clip das Muster,
+    /// passiert nichts. Liefert die ID des Musters, das der Clip danach benutzt.
     pub fn muster_eigenstaendig(&mut self, clip_id: &str) -> Option<String> {
         let (si, ci) = self.spuren.iter().enumerate().find_map(|(si, s)| s.clips.iter().position(|c| c.id == clip_id).map(|ci| (si, ci)))?;
         let ClipInhalt::Muster(mc) = &self.spuren[si].clips[ci].inhalt else { return None };
@@ -640,7 +646,7 @@ impl Projekt {
         for z in &mut kopie.zeilen {
             z.id = neue_id("zeile");
         }
-        kopie.name = (2..).map(|n| format!("{} {n}", basisname(&kopie.name))).find(|name| !self.muster.iter().any(|m| &m.name == name)).expect("endlos viele Namen");
+        kopie.name = self.muster_kopie_name(&kopie.name);
         let neu = kopie.id.clone();
         let name_alt = self.muster(&alt).map(|m| m.name.clone()).unwrap_or_default();
         // die Kopie steht direkt hinter dem Original
@@ -693,14 +699,6 @@ impl Projekt {
             ClipInhalt::Midi(m) => Some(Cow::Borrowed(&m.noten)),
             ClipInhalt::Muster(mc) => Some(Cow::Owned(self.muster(&mc.muster).map(|m| m.noten()).unwrap_or_default())),
         }
-    }
-}
-
-/// „Beat A 2“ → „Beat A“ (für den Namen einer weiteren Kopie).
-fn basisname(name: &str) -> &str {
-    match name.rsplit_once(' ') {
-        Some((basis, nr)) if !basis.is_empty() && nr.parse::<u32>().is_ok() => basis,
-        _ => name,
     }
 }
 
@@ -954,22 +952,29 @@ mod tests {
         let neu = p.muster_eigenstaendig(&b).unwrap();
         assert_ne!(neu, mid);
         assert_eq!(p.muster.len(), 2);
-        assert_eq!(p.muster(&neu).unwrap().name, "Beat A 2");
-        assert_eq!(p.spuren[0].clips[1].name, "Beat A 2");
+        // st-o-04: die Kopie heißt wie eine duplizierte Spur, der gleichnamige Clip zieht mit
+        assert_eq!(p.muster(&neu).unwrap().name, "Beat A (Kopie)");
+        assert_eq!(p.spuren[0].clips[1].name, "Beat A (Kopie)");
         assert_eq!(p.muster(&neu).unwrap().noten(), p.muster(&mid).unwrap().noten());
         assert_ne!(p.muster(&neu).unwrap().zeilen[0].id, p.muster(&mid).unwrap().zeilen[0].id);
         // Änderung an der Kopie lässt das Original in Ruhe
         p.muster_mut(&neu).unwrap().zeilen[0].leeren();
         assert_eq!(p.muster(&mid).unwrap().noten().len(), 8);
         assert_eq!(p.muster_spuren(&mid).len(), 1);
-        // dritte Kopie zählt weiter
+        // aus einer Kopie wird keine Kopie der Kopie: die nächste zählt weiter
         let c = p.muster_clip_anlegen(0, &neu, 8.0, 4.0).unwrap();
         let drei = p.muster_eigenstaendig(&c).unwrap();
-        assert_eq!(p.muster(&drei).unwrap().name, "Beat A 3");
+        assert_eq!(p.muster(&drei).unwrap().name, "Beat A (Kopie 2)");
+        // … auch vom Original aus, und ein eigener Clipname bleibt
+        let d = p.muster_clip_anlegen(0, &mid, 12.0, 4.0).unwrap();
+        p.spuren[0].clips.iter_mut().find(|x| x.id == d).unwrap().name = "Fill".into();
+        let vier = p.muster_eigenstaendig(&d).unwrap();
+        assert_eq!(p.muster(&vier).unwrap().name, "Beat A (Kopie 3)");
+        assert_eq!(p.spuren[0].clips.iter().find(|x| x.id == d).unwrap().name, "Fill");
         assert_eq!(p.muster_name_frei("Muster"), "Muster 1");
         // Muster entfernen nimmt seine Clips mit
         p.muster_entfernen(&mid).unwrap();
-        assert_eq!(p.spuren[0].clips.len(), 2);
+        assert_eq!(p.spuren[0].clips.len(), 3);
         assert!(p.muster_entfernen(&mid).is_none());
     }
 
