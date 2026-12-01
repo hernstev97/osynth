@@ -68,11 +68,17 @@ pub(super) fn impuls(aufnahme: &Aufnahme, vorlauf: usize, hoehe: f64, laenge: us
     }
     ergebnis.latenz_spitze = Some(spitze as u32);
 
+    // W9a: Abkling-Prüfung und Impulsantwort-Ausschnitt beginnen ab der gemeldeten Latenz `L`
+    // (dort liegt t = 0 des Impulses), nicht bei 0 (sonst liegt bei L >= 2048 die Spitze
+    // außerhalb des Ausschnitts und bei L > 0,9·laenge landet sie im End-Zehntel).
     let energie = |werte: &[f64]| werte.iter().map(|v| v * v).sum::<f64>();
-    let gesamt = energie(&h[..laenge]);
-    let ende = energie(&h[laenge - laenge / 10..laenge]);
+    let nach = &h[latenz.min(h.len())..];
+    let fenster = &nach[..laenge.min(nach.len())];
+    let gesamt = energie(fenster);
+    let schluss = fenster.len() / 10;
+    let ende = energie(&fenster[fenster.len() - schluss..]);
     ergebnis.abkling_db = Some(if gesamt > 0.0 { db_leistung(ende / gesamt) } else { crate::DB_BODEN });
-    ergebnis.impulsantwort = h.iter().take(2048).copied().collect();
+    ergebnis.impulsantwort = nach.iter().take(2048).copied().collect();
     ergebnis
 }
 

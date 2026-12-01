@@ -56,6 +56,9 @@ pub(crate) fn rendern(
             return None;
         }
         let verfuegbar = unsafe { rubberband_available(st.0) };
+        if verfuegbar < 0 {
+            break;
+        }
         if verfuegbar > 0 {
             let n = (verfuegbar as usize).min(MAX_BLOCK);
             let za: Vec<*mut f32> = puffer.iter_mut().map(|k| k.as_mut_ptr()).collect();

@@ -1,9 +1,9 @@
 //! Spektrum für den Analyzer, auf der Seite der Oberfläche (nicht im Audio-Thread): holt die
 //! neuesten Samples aus einem [`Abgriff`], rechnet eine gefensterte FFT und glättet über die Zeit.
 //!
-//! Darstellung wie bei gängigen Analyzern: Pegel in dBFS je Frequenz, mit Neigung von
-//! [`NEIGUNG_DB_OKT`] um 1 kHz (rosa Rauschen erscheint damit waagerecht), schneller Anstieg,
-//! langsamer Abfall.
+//! Darstellung wie bei gängigen Analyzern (z. B. FabFilter Pro-Q): Pegel in dBFS je Frequenz,
+//! mit Anzeigeneigung von [`NEIGUNG_DB_OKT`] (4,5 dB/Okt um 1 kHz; rosa Rauschen fällt mit
+//! 3,0 dB/Okt, steigt also leicht an), schneller Anstieg, langsamer Abfall.
 use super::abgriff::Abgriff;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};

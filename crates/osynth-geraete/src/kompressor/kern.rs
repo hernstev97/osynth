@@ -281,11 +281,6 @@ impl Kompressor {
 }
 
 /// Liegt der ganze Block unter −300 dB?
-#[inline]
-fn still(x: &[f64]) -> bool {
-    x.iter().all(|v| v.abs() < 1.0e-15)
-}
-
 impl Geraet for Kompressor {
     fn parameter(&mut self, id: u32, wert: f64) {
         if self.ziel.wert(id).is_some_and(|alt| alt.to_bits() != wert.to_bits()) && self.ziel.setzen(id, wert) {
@@ -326,6 +321,7 @@ impl Geraet for Kompressor {
     }
 
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
+        let _denormal = crate::bausteine::denormal::Schutz::an();
         if self.geaendert {
             self.ableiten();
         }
@@ -339,15 +335,20 @@ impl Geraet for Kompressor {
             let m = (n - pos).min(self.xl.len());
             for k in 0..m {
                 let g_ein = self.ein.weiter();
-                self.xl[k] = l[pos + k] as f64 * g_ein;
-                self.xr[k] = r[pos + k] as f64 * g_ein;
+                let sl = l[pos + k];
+                let sr = r[pos + k];
+                // K5: Einseitiges NaN/Inf am Eingang abfangen, bevor IIR-Zustände vergiftet werden
+                self.xl[k] = if sl.is_finite() { sl as f64 * g_ein } else { 0.0 };
+                self.xr[k] = if sr.is_finite() { sr as f64 * g_ein } else { 0.0 };
             }
             // Detektorsignal: eigenes Signal oder externe Sidechain, dann das Sidechain-Filter
             match sidechain {
                 Some([a, b]) => {
                     for k in 0..m {
-                        self.dl[k] = a[pos + k] as f64;
-                        self.dr[k] = b[pos + k] as f64;
+                        let sa = a[pos + k];
+                        let sb = b[pos + k];
+                        self.dl[k] = if sa.is_finite() { sa as f64 } else { 0.0 };
+                        self.dr[k] = if sb.is_finite() { sb as f64 } else { 0.0 };
                     }
                 }
                 None => {
@@ -355,13 +356,11 @@ impl Geraet for Kompressor {
                     self.dr[..m].copy_from_slice(&self.xr[..m]);
                 }
             }
+            // W6a: Kein still()-Reset der Sidechain-Filter mehr (ein HPF mit DC-Anteil am Eingang
+            // hat Ausgang < 1e-15 bei aktivem Integrator; Reset erzeugte periodisches Pumpen und
+            // brach die Blockgrößen-Invarianz). Denormals verhindert `denormal::Schutz::an()`.
             if self.filter.aktiv() {
                 self.filter.prozess(&mut self.dl[..m], &mut self.dr[..m]);
-                // ausgeklungen (unter −300 dB): Zustand löschen, damit das Filter bei Stille
-                // nicht in denormale Zahlen läuft, auch wenn der Aufrufer kein FTZ/DAZ setzt
-                if still(&self.dl[..m]) && still(&self.dr[..m]) {
-                    self.filter.zuruecksetzen();
-                }
             }
             // Bassgewichtung des Typs (nur für den Detektor, nicht fürs Abhören)
             let bass = self.bass.aktiv();
@@ -369,9 +368,6 @@ impl Geraet for Kompressor {
                 self.bl[..m].copy_from_slice(&self.dl[..m]);
                 self.br[..m].copy_from_slice(&self.dr[..m]);
                 self.bass.prozess(&mut self.bl[..m], &mut self.br[..m]);
-                if still(&self.bl[..m]) && still(&self.br[..m]) {
-                    self.bass.zuruecksetzen();
-                }
             }
             for k in 0..m {
             let i = pos + k;
@@ -515,8 +511,11 @@ impl Geraet for Kompressor {
         for f in &mut self.faerbung {
             f.beruhigen();
         }
-        if !(self.gr.is_finite() && self.gr_angewandt.is_finite() && self.mittel.leistung().is_finite()) {
+        let aus_sauber = l[..n].iter().all(|x| x.is_finite()) && r[..n].iter().all(|x| x.is_finite());
+        if !(aus_sauber && self.gr.is_finite() && self.gr_angewandt.is_finite() && self.mittel.leistung().is_finite()) {
             self.zuruecksetzen();
+            l[..n].fill(0.0);
+            r[..n].fill(0.0);
             gr_max = 0.0;
         }
         anzeige.minderung_db.setzen(self.gr_angewandt as f32);

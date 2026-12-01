@@ -102,7 +102,13 @@ pub fn rendern(
     let faktor = if zeitfaktor.is_finite() && zeitfaktor > 0.0 { zeitfaktor } else { 1.0 };
     let halbtoene = if halbtoene.is_finite() { halbtoene } else { 0.0 };
     if faktor == 1.0 && halbtoene == 0.0 {
-        return Some(eingang.clone());
+        let n = eingang[0].len().max(eingang[1].len());
+        let sauber = |k: &Vec<f32>| -> Vec<f32> {
+            let mut v: Vec<f32> = k.iter().map(|&s| if s.is_finite() { s } else { 0.0 }).collect();
+            v.resize(n, 0.0);
+            v
+        };
+        return Some([sauber(&eingang[0]), sauber(&eingang[1])]);
     }
     rendern_mit(verfahren(modus, halbtoene), eingang, abtastrate, faktor, halbtoene, abbrechen)
 }
@@ -137,8 +143,8 @@ pub fn rendern_mit(
     let mono = eingang[0] == eingang[1];
     let kanaele: Vec<Vec<f32>> = if mono { vec![links] } else { vec![links, sauber(&eingang[1])] };
 
-    // Restkorrektur: positiv = zusätzlich verwerfen, negativ = Stille voranstellen.
-    let korrektur = korrektur(verfahren, abtastrate, faktor, halbtoene);
+    // Restkorrektur: positiv = zusätzlich verwerfen, negativ = Stille voranstellen (abbrechbar, W11).
+    let korrektur = latenz::korrektur_abbrechbar(verfahren, abtastrate, faktor, halbtoene, abbrechen)?;
     let vorne_verwerfen = korrektur.max(0) as usize;
     let vorne_stille = (-korrektur).max(0) as usize;
     let n_render = n_out + vorne_verwerfen;

@@ -140,13 +140,24 @@ impl KanalEq {
     }
 
     fn rechne_minimalphasig(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
+        let _denormal = crate::bausteine::denormal::Schutz::an();
         let n = l.len().min(r.len()).min(self.l.len());
         if self.ruht() {
+            for x in &mut l[..n] {
+                if !x.is_finite() {
+                    *x = 0.0;
+                }
+            }
+            for x in &mut r[..n] {
+                if !x.is_finite() {
+                    *x = 0.0;
+                }
+            }
             return;
         }
         for i in 0..n {
-            self.l[i] = l[i] as f64;
-            self.r[i] = r[i] as f64;
+            self.l[i] = if l[i].is_finite() { l[i] as f64 } else { 0.0 };
+            self.r[i] = if r[i].is_finite() { r[i] as f64 } else { 0.0 };
         }
         // Quellen der Detektoren
         let (mut mit_eigen, mut mit_sidechain) = (false, false);
@@ -163,8 +174,8 @@ impl KanalEq {
         }
         if let (true, Some([a, b])) = (mit_sidechain, sidechain) {
             for i in 0..n.min(a.len()).min(b.len()) {
-                self.sidechain[0][i] = a[i] as f64;
-                self.sidechain[1][i] = b[i] as f64;
+                self.sidechain[0][i] = if a[i].is_finite() { a[i] as f64 } else { 0.0 };
+                self.sidechain[1][i] = if b[i].is_finite() { b[i] as f64 } else { 0.0 };
             }
         }
         let mut pos = 0;
@@ -209,9 +220,20 @@ impl KanalEq {
             self.takt_rest -= len;
             pos = bis;
         }
+        let mut sauber = true;
         for i in 0..n {
-            l[i] = self.l[i] as f32;
-            r[i] = self.r[i] as f32;
+            let vl = self.l[i] as f32;
+            let vr = self.r[i] as f32;
+            if !(vl.is_finite() && vr.is_finite()) {
+                sauber = false;
+            }
+            l[i] = vl;
+            r[i] = vr;
+        }
+        if !sauber {
+            self.zuruecksetzen();
+            l[..n].fill(0.0);
+            r[..n].fill(0.0);
         }
     }
 }

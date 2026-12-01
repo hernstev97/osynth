@@ -207,10 +207,22 @@ impl ZweiPunktMittel {
 /// Polynom hat die Ordnung 5 (mit `h5 = 0` die Ordnung 3).
 #[inline]
 pub fn ungerade(c: f64, h3: f64, h5: f64) -> f64 {
+    ungerade_skaliert(c, 1.0, h3, h5)
+}
+
+/// Wie [`ungerade`], skaliert den linearen Grundton-Kompensationsterm aber mit dem quadratischen
+/// Momentanamplituden-Verhältnis `r2 = (A_lokal / e)² ∈ [0, 1]` (W6b):
+/// `4c³ − 3·r2·c = −r³·sin(3θ)` und `16c⁵ − 20·r2·c³ + 5·r2²·c = +r⁵·sin(5θ)`.
+/// Für stationären Vollaussteuerungs-Sinus (`r2 = 1`) identisch zu [`ungerade`]; bei kleinem
+/// Momentanpegel nach einem Transienten (`r2 ≪ 1`) verschwindet der verzögerte Grundtonanteil
+/// und verhindert den Kammfilter.
+#[inline]
+pub fn ungerade_skaliert(c: f64, r2: f64, h3: f64, h5: f64) -> f64 {
     let c = c.clamp(-1.0, 1.0);
+    let r2 = r2.clamp(0.0, 1.0);
     let c2 = c * c;
-    let t3 = c * (4.0 * c2 - 3.0);
-    let t5 = c * (5.0 + c2 * (16.0 * c2 - 20.0));
+    let t3 = c * (4.0 * c2 - 3.0 * r2);
+    let t5 = c * (5.0 * r2 * r2 + c2 * (16.0 * c2 - 20.0 * r2));
     h5 * t5 - h3 * t3
 }
 

@@ -148,6 +148,32 @@ fn durchleitung_impuls_ist_exakt() {
 }
 
 #[test]
+fn hohe_latenz_schneidet_impulsantwort_und_abklingen_ab_latenz() {
+    // W9a: Auch bei Latenz >= 2048 oder Latenz > 0,9 · laenge muss `impulsantwort[0]` die
+    // Impulsspitze (ab L) zeigen und `abkling_db` -400 dB melden (kein Fehlalarm).
+    let fs = 48000u32;
+    let plan = plan_impuls_laenge(fs, 16384);
+    for latenz in [4096u32, 15000u32] {
+        let mut k = osynth_messplatz::referenz::ReferenzKandidat::neu(
+            osynth_messplatz::referenz::Referenz::Verzoegerung { samples: latenz },
+            fs,
+            512,
+        );
+        let auf = aufnehmen(&mut k, "latenz", plan.clone(), None).unwrap();
+        let f = match auswerten(&auf).unwrap() {
+            Ergebnis::Frequenzgang(f) => f,
+            anderes => panic!("Frequenzgang erwartet, bekommen: {}", anderes.art()),
+        };
+        assert_eq!(f.latenz_bezug, latenz);
+        assert_eq!(f.latenz_spitze, Some(latenz));
+        assert_eq!(f.abkling_db, Some(-400.0), "Latenz {latenz}: falscher Abkling-Wert");
+        assert_eq!(f.impulsantwort.len(), 2048);
+        assert!((f.impulsantwort[0] - 1.0).abs() < 1e-6, "Latenz {latenz}: Spitze fehlt in impulsantwort[0]");
+        assert!(f.impulsantwort[1..].iter().all(|v| v.abs() < 1e-6));
+    }
+}
+
+#[test]
 fn durchleitung_sweep() {
     let fs = 48000;
     let f = frequenzgang(&mut durchleitung(fs), plan_sweep(fs));

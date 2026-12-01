@@ -221,6 +221,31 @@ fn gleiches_material_gleiches_ergebnis() {
     }
 }
 
+#[test]
+fn bypass_bereinigt_nan_und_gleicht_kanaele_an() {
+    let mut l = vec![0.25f32; 128];
+    let mut r = vec![0.5f32; 96];
+    l[5] = f32::NAN;
+    r[7] = f32::INFINITY;
+    let ein: Stereo = [l, r];
+    let aus = rendern(&ein, SR, StretchModus::Rhythmisch, 1.0, 0.0, &|| false).unwrap();
+    assert_eq!(aus[0].len(), aus[1].len());
+    assert_eq!(aus[0].len(), 128);
+    assert!(aus.iter().flatten().all(|x| x.is_finite()), "Bypass hat NaN/Inf durchgelassen");
+    assert_eq!(aus[0][5], 0.0);
+    assert_eq!(aus[1][7], 0.0);
+}
+
+#[test]
+fn abbrechen_bricht_auch_die_erste_latenzmessung_bei_extremem_faktor_ab() {
+    let ein = sinus(440.0, 0.25);
+    let t0 = std::time::Instant::now();
+    // Neuer, ungemessener extremer Faktor: sofortiges Abbrechen muss auch die Latenzmessung stoppen
+    let res = rendern(&ein, SR, StretchModus::Tonal, 5.23, 0.0, &|| true);
+    assert!(res.is_none(), "Abbruch muss None liefern");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(2), "Abbruch dauerte zu lang: {:?}", t0.elapsed());
+}
+
 // ---------------------------------------------------------------------------
 // Messungen zum Nachvollziehen (nicht im normalen Testlauf):
 // cargo test -p osynth-stretch --release -- --ignored --nocapture

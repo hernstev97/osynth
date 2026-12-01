@@ -73,7 +73,7 @@ fn kompressor_haengt_nicht_an_der_blockgroesse() {
         assert!(g.setzen(komp_param::MAKEUP, 6.0) && g.setzen(komp_param::LIMITER, 1.0) && g.setzen(komp_param::LIMITER_SCHWELLE, -3.0));
         assert!(g.setzen(komp_param::VERZERRUNG, 1.0) && g.setzen(komp_param::MIX, 0.7) && g.setzen(komp_param::SC_FILTER, 1.0));
         for sc in [false, true] {
-            let d = abweichung(&g, 36_000, &[7, 64, 480], sc);
+            let d = abweichung(&g, 36_000, &[1, 7, 64, 480], sc);
             assert!(d < 1e-6, "{typ:?} (Sidechain {sc}): Abweichung zwischen Blockgrößen {d}");
         }
     }

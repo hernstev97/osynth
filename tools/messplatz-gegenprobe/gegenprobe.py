@@ -201,10 +201,11 @@ def frequenzgang_impuls(fall, stimulus, antwort):
     gross = np.abs(hk) >= 1e-10
     laufzeit[gross] = np.real(gk[gross] / hk[gross])
 
-    fenster = h[:laenge]
+    nach = h[latenz:]
+    fenster = nach[:laenge]
     alles = float(np.sum(fenster**2))
-    schluss = letztes_zehntel(laenge)
-    ende = float(np.sum(fenster[laenge - schluss :] ** 2)) if schluss > 0 else 0.0
+    schluss = letztes_zehntel(len(fenster))
+    ende = float(np.sum(fenster[len(fenster) - schluss :] ** 2)) if schluss > 0 else 0.0
     if alles > 0.0 and ende > 0.0:
         abkling = max(10.0 * math.log10(ende / alles), DB_BODEN)
     else:
@@ -223,7 +224,7 @@ def frequenzgang_impuls(fall, stimulus, antwort):
         "latenz_spitze": int(np.argmax(np.abs(h))),
         "abkling_db": abkling,
         "rechts_abweichung_dbfs": rechts_abweichung(antwort),
-        "impulsantwort": h[:2048].tolist(),
+        "impulsantwort": nach[:2048].tolist(),
     }
 
 

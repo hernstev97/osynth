@@ -24,23 +24,47 @@ use crate::{Verfahren, rubberband, signalsmith};
 /// (Abtastrate, Faktor × 10⁴, Halbtöne × 100) → Restversatz in Frames
 type Messungen = HashMap<(u32, i64, i64), i64>;
 static GEMESSEN: Mutex<Option<Messungen>> = Mutex::new(None);
+/// Obergrenze des Caches, damit Ziehen an Tempo/Flex nicht unbegrenzt RAM belegt (W11).
+const MAX_CACHE: usize = 256;
+/// Obergrenze des Klick-Abstands in Sekunden, damit extreme Dehnungen (`faktor = 1/64`)
+/// keine Minuten an Testaudio rendern (W11).
+const MAX_ABSTAND_S: f64 = 0.5;
 
 /// Restversatz in Frames, der nach dem Latenzausgleich laut API übrig bleibt
 /// (positiv = Ergebnis kommt zu spät, so viele Frames werden zusätzlich verworfen).
 pub fn korrektur(verfahren: Verfahren, abtastrate: u32, faktor: f64, halbtoene: f64) -> i64 {
+    korrektur_abbrechbar(verfahren, abtastrate, faktor, halbtoene, &|| false).unwrap_or(0)
+}
+
+/// Wie [`korrektur`], bricht aber sauber mit `None` ab, wenn `abbrechen()` `true` liefert (W11).
+pub fn korrektur_abbrechbar(
+    verfahren: Verfahren,
+    abtastrate: u32,
+    faktor: f64,
+    halbtoene: f64,
+    abbrechen: &dyn Fn() -> bool,
+) -> Option<i64> {
     match verfahren {
-        Verfahren::Signalsmith => 0,
+        Verfahren::Signalsmith => Some(0),
         Verfahren::RubberBand => {
+            if abbrechen() {
+                return None;
+            }
             // Der Rest ändert sich stetig: auf 0,01 % bzw. 0,01 Halbtöne genau reicht.
             let schluessel = (abtastrate, (faktor * 1e4).round() as i64, (halbtoene * 100.0).round() as i64);
             if let Some(k) = GEMESSEN.lock().ok().and_then(|m| m.as_ref()?.get(&schluessel).copied()) {
-                return k;
+                return Some(k);
             }
-            let k = klick_versatz(verfahren, abtastrate, faktor, halbtoene, false).round() as i64;
+            let k = klick_versatz_abbrechbar(verfahren, abtastrate, faktor, halbtoene, false, KLICKS, ABSTAND_S, abbrechen)?
+                .round() as i64;
             if let Ok(mut m) = GEMESSEN.lock() {
-                m.get_or_insert_with(HashMap::new).insert(schluessel, k);
+                let map = m.get_or_insert_with(HashMap::new);
+                if map.len() >= MAX_CACHE {
+                    map.clear();
+                }
+                map.insert(schluessel, k);
             }
-            k
+            Some(k)
         }
     }
 }
@@ -87,25 +111,41 @@ pub fn klick_versatz_mit(
     klicks: usize,
     abstand_min_s: f64,
 ) -> f64 {
+    klick_versatz_abbrechbar(verfahren, abtastrate, faktor, halbtoene, korrigiert, klicks, abstand_min_s, &|| false)
+        .unwrap_or(0.0)
+}
+
+fn klick_versatz_abbrechbar(
+    verfahren: Verfahren,
+    abtastrate: u32,
+    faktor: f64,
+    halbtoene: f64,
+    korrigiert: bool,
+    klicks: usize,
+    abstand_min_s: f64,
+    abbrechen: &dyn Fn() -> bool,
+) -> Option<f64> {
+    if abbrechen() {
+        return None;
+    }
     let sr = abtastrate as f64;
-    let abstand_s = abstand_min_s.max(0.1 / faktor);
+    let abstand_s = abstand_min_s.max((0.1 / faktor).min(MAX_ABSTAND_S));
     let (ein, pos) = klickzug(abtastrate, klicks, abstand_s);
     let n_out = (ein.len() as f64 * faktor).round() as usize;
     let kanaele = vec![ein];
     let aus = if korrigiert {
         let st = [kanaele[0].clone(), kanaele[0].clone()];
-        crate::rendern_mit(verfahren, &st, abtastrate, faktor, halbtoene, &|| false)
-            .map(|[l, _]| l)
-            .unwrap_or_default()
+        let [l, _] = crate::rendern_mit(verfahren, &st, abtastrate, faktor, halbtoene, abbrechen)?;
+        l
     } else {
         let r = match verfahren {
-            Verfahren::Signalsmith => signalsmith::rendern(&kanaele, abtastrate, faktor, halbtoene, n_out, &|| false),
-            Verfahren::RubberBand => rubberband::rendern(&kanaele, abtastrate, faktor, halbtoene, n_out, &|| false),
+            Verfahren::Signalsmith => signalsmith::rendern(&kanaele, abtastrate, faktor, halbtoene, n_out, abbrechen)?,
+            Verfahren::RubberBand => rubberband::rendern(&kanaele, abtastrate, faktor, halbtoene, n_out, abbrechen)?,
         };
-        r.and_then(|mut v| v.pop()).unwrap_or_default()
+        r.into_iter().next().unwrap_or_default()
     };
     if aus.is_empty() {
-        return 0.0;
+        return Some(0.0);
     }
     let g = ((0.0005 * sr) as usize).max(1) as isize;
     let quadrat: Vec<f64> = aus.iter().map(|&s| (s as f64) * (s as f64)).collect();
@@ -132,5 +172,5 @@ pub fn klick_versatz_mit(
         .collect();
     versaetze.sort_by(f64::total_cmp);
     let m = versaetze.len();
-    0.5 * (versaetze[(m - 1) / 2] + versaetze[m / 2])
+    Some(0.5 * (versaetze[(m - 1) / 2] + versaetze[m / 2]))
 }

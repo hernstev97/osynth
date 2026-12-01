@@ -58,6 +58,14 @@ pub fn leistung(kandidat: &mut dyn Kandidat) -> Result<Leistung, String> {
     kandidat.neu_starten()?;
     let fs = abtastrate as usize;
     let amplitude = 10f64.powf(-12.0 / 20.0);
+    // W9b: Kurzer Aufwärmlauf (0,25 s) vor der Zeit- und CPU-Messung (Caches, CPU-Takt, Plugin-Init),
+    // ohne die Blockanzahl der eigentlichen 10-s-Messung zu verändern.
+    let aufwaerm_n = (fs / 4).max(blockgroesse).min(fs);
+    let aufwaerm: Vec<f32> = (0..aufwaerm_n)
+        .map(|n| (amplitude * (2.0 * PI * ((997 * n) % fs) as f64 / fs as f64).sin()) as f32)
+        .collect();
+    kandidat.rechnen(&Stereo::doppelt(aufwaerm))?;
+
     let signal: Vec<f32> = (0..10 * fs).map(|n| (amplitude * (2.0 * PI * ((997 * n) % fs) as f64 / fs as f64).sin()) as f32).collect();
     let stimulus = Stereo::doppelt(signal);
 
