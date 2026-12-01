@@ -99,11 +99,16 @@ pub fn midi_name(port: &str) -> String {
     if p.kanal.is_empty() { p.geraet } else { format!("{} · {}", p.geraet, p.kanal) }
 }
 
-/// Erster Kanal und Anzahl, die die Engine für diesen Eingang nimmt (Standard = 1–2).
-fn audio_kanaele(e: &Eingang) -> (usize, usize) {
+/// Erster Kanal und Anzahl, die die Engine für diesen Eingang nimmt. Standard = Eingang 1–2
+/// des ersten Geräts; hat das nur einen Eingang (Headset-Mikrofon), Eingang 1. Ein Paar über
+/// zwei Geräte gibt es nicht.
+fn audio_kanaele(e: &Eingang, g: &Geraete) -> (usize, usize) {
     match e {
         Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
-        _ => (0, 2),
+        _ => {
+            let erstes = g.audio_ein.first().map(|a| g.audio_ein.iter().take_while(|p| p.geraet == a.geraet).count());
+            (0, if erstes == Some(1) { 1 } else { 2 })
+        }
     }
 }
 
@@ -118,7 +123,7 @@ pub fn text(art: SpurArt, e: &Eingang, g: &Geraete) -> String {
     }
     match art {
         SpurArt::Audio => {
-            let (erster, anzahl) = audio_kanaele(e);
+            let (erster, anzahl) = audio_kanaele(e, g);
             let name = audio_name(erster, anzahl);
             if erster + anzahl > g.audio_ein.len() { format!("{name} (fehlt)") } else { name }
         }
@@ -163,7 +168,7 @@ pub fn menue(ui: &mut Ui, art: SpurArt, e: &Eingang, g: &Geraete) -> Option<Eing
 
 fn audio_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
     let mut neu = None;
-    let (jetzt_erster, jetzt_anzahl) = audio_kanaele(e);
+    let (jetzt_erster, jetzt_anzahl) = audio_kanaele(e, g);
     if g.audio_ein.is_empty() {
         malen::menue_titel(ui, "Keine Aufnahme-Eingänge");
         return None;
@@ -283,6 +288,10 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(text(SpurArt::Audio, &Eingang::Standard, &g), "Eingang 1–2");
+        // Headset als Ausgang: sein Mikrofon ist Eingang 1 und hat nur einen Kanal. Der
+        // Standard bleibt in diesem Gerät, kein Paar mit dem Eingang der nächsten Karte.
+        let headset = Geraete { verbunden: true, audio_ein: vec![port("HyperX Cloud III Wireless Mono:capture_MONO"), port("Internes Audio Pro:capture_AUX0")], ..Default::default() };
+        assert_eq!(text(SpurArt::Audio, &Eingang::Standard, &headset), "Eingang 1");
         assert_eq!(text(SpurArt::Audio, &Eingang::Audio { erster: 2, stereo: false }, &g), "Eingang 3");
         assert_eq!(text(SpurArt::Audio, &Eingang::Audio { erster: 2, stereo: true }, &g), "Eingang 3–4 (fehlt)");
         assert_eq!(text(SpurArt::Midi, &Eingang::Standard, &g), "Alle MIDI");

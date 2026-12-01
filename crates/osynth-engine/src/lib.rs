@@ -133,7 +133,9 @@ pub struct Konfig {
     /// `eingaenge_verbinden` legt OSYNTH so viele an, wie das System Aufnahme-Eingänge hat
     /// (höchstens 16).
     pub eingaenge: u16,
-    /// System-Eingänge (Audio und MIDI) automatisch mit OSYNTH verbinden
+    /// System-Eingänge automatisch mit OSYNTH verbinden: MIDI immer, Audio nur die Eingänge,
+    /// die eine Audiospur gerade braucht (scharf oder Mithören). Ohne solche Spur öffnet
+    /// OSYNTH kein Aufnahmegerät.
     pub eingaenge_verbinden: bool,
     /// Ausgangsziel, Eingangsgerät, abgeschaltete MIDI-Eingänge (Programmeinstellung).
     /// Zur Laufzeit ändern mit [`Engine::verkabelung_setzen`].
@@ -553,10 +555,13 @@ impl Engine {
         stand.0 = v;
         if let Some(c) = jack.as_ref() {
             let (v, s) = &mut *stand;
-            treiber::verkabeln(c.as_client(), &self.g.konfig, v, s, true);
-            let midi = s.midi.clone();
+            let gebraucht = s.gebraucht;
+            treiber::verkabeln(c.as_client(), &self.g.konfig, v, s, gebraucht, true);
+            let (midi, erstes) = (s.midi.clone(), s.erstes_geraet());
             drop(stand);
-            self.g.innen.lock().unwrap().midi_quellen_setzen(midi);
+            let mut innen = self.g.innen.lock().unwrap();
+            innen.midi_quellen_setzen(midi);
+            innen.eingangsgeraet_setzen(erstes);
         }
     }
 
@@ -712,34 +717,47 @@ impl Engine {
 }
 
 /// Pflege-Thread: alle 10 ms Hintergrundarbeit, jede Sekunde Gerätelatenz lesen und, wenn
-/// gewünscht, neu verbinden. PM-QoS solange abgespielt wird.
+/// gewünscht, neu verbinden. Audio-Eingänge verbinden, sobald eine Spur sie braucht, und
+/// wieder lösen, wenn nicht mehr. PM-QoS solange abgespielt wird.
 fn pflege_schleife(g: &Geteilt, halt: &AtomicBool) {
     let mut pm_qos: Option<std::fs::File> = None;
     let mut letzte_sekunde = std::time::Instant::now();
     let mut letzter_versuch = std::time::Instant::now();
     while !halt.load(Ordering::Relaxed) {
-        let (spielt, verbunden) = {
+        let (spielt, verbunden, gebraucht) = {
             let mut s = g.innen.lock().unwrap();
             s.pflegen();
-            (s.anzeige.spielt.load(Ordering::Relaxed), s.anzeige.verbunden.load(Ordering::Relaxed))
+            (s.anzeige.spielt.load(Ordering::Relaxed), s.anzeige.verbunden.load(Ordering::Relaxed), s.eingaenge_gebraucht())
         };
-        if letzte_sekunde.elapsed() >= Duration::from_secs(1) {
-            letzte_sekunde = std::time::Instant::now();
+        let sekunde = letzte_sekunde.elapsed() >= Duration::from_secs(1);
+        let eingaenge_neu = g.verkabelung.lock().unwrap().1.gebraucht != gebraucht;
+        if sekunde || eingaenge_neu {
+            if sekunde {
+                letzte_sekunde = std::time::Instant::now();
+            }
             let (lat, midi) = {
                 let jack = g.jack.lock().unwrap();
-                // Gerät eingesteckt oder abgezogen: neu verkabeln (MIDI-Keyboard, Interface)
+                // Gerät eingesteckt oder abgezogen: neu verkabeln (MIDI-Keyboard, Interface);
+                // Spur scharf geschaltet oder Mithören an/aus: ihre Eingänge verbinden/lösen
                 let midi = jack.as_ref().and_then(|c| {
                     let mut v = g.verkabelung.lock().unwrap();
                     let (e, s) = &mut *v;
-                    treiber::verkabeln(c.as_client(), &g.konfig, e, s, false).then(|| s.midi.clone())
+                    treiber::verkabeln(c.as_client(), &g.konfig, e, s, gebraucht, false).then(|| (s.midi.clone(), s.erstes_geraet()))
                 });
-                (jack.as_ref().map(treiber::geraet_latenz), midi)
+                if eingaenge_neu && jack.is_some() {
+                    // PipeWire meldet die Latenz des frisch verbundenen Eingangs erst kurz
+                    // danach: in 200 ms noch einmal lesen, nicht erst in einer Sekunde
+                    letzte_sekunde = std::time::Instant::now() - Duration::from_millis(800);
+                }
+                (jack.as_ref().map(|c| treiber::geraet_latenz(c, gebraucht)), midi)
             };
             if let Some((ein, aus, midi)) = lat {
                 g.innen.lock().unwrap().geraet_latenz_setzen(ein, aus, midi);
             }
-            if let Some(m) = midi {
-                g.innen.lock().unwrap().midi_quellen_setzen(m);
+            if let Some((m, erstes)) = midi {
+                let mut innen = g.innen.lock().unwrap();
+                innen.midi_quellen_setzen(m);
+                innen.eingangsgeraet_setzen(erstes);
             }
             if let Some(s) = g.konfig.neu_verbinden_s {
                 if !verbunden && letzter_versuch.elapsed().as_secs_f64() >= s {

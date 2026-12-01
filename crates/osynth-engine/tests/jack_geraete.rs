@@ -39,3 +39,65 @@ fn geraete_und_verkabelung() {
     }
     drop(e);
 }
+
+/// Auftrag 0278 (Headset trennt sich): OSYNTH öffnet kein Aufnahmegerät, nur weil es läuft.
+/// Eingänge sind erst verbunden, wenn eine Audiospur scharf ist oder mithört, und danach wieder
+/// gelöst. Eingangsgerät ist das letzte der Liste (bei Steven das Interface), damit der Test
+/// kein Headset-Mikrofon anfasst.
+#[test]
+#[ignore = "braucht PipeWire/JACK"]
+fn eingaenge_erst_bei_bedarf() {
+    use osynth_modell::{Eingang, Projekt, SpurArt};
+    let name = "osynth-bedarfstest";
+    let konfig = Konfig { client_name: name.into(), verbinden: false, ausgang_db: -30.0, eingaenge_verbinden: true, neu_verbinden_s: None, pm_qos_us: None, ..Default::default() };
+    let e = Engine::starten(konfig, Box::new(|_s: &osynth_modell::SampleVerweis| std::path::PathBuf::new())).expect("JACK");
+    std::thread::sleep(Duration::from_millis(300));
+    let g = e.geraete();
+    if g.audio_ein.is_empty() {
+        eprintln!("kein Aufnahme-Eingang, nichts zu prüfen");
+        return;
+    }
+    let geraet = g.audio_ein.last().unwrap().geraet.clone();
+    e.verkabelung_setzen(Verkabelung { eingangsgeraet: Some(geraet.clone()), ..Default::default() });
+    let g = e.geraete();
+    let (pruefer, _) = jack::Client::new("osynth-bedarfspruefer", jack::ClientOptions::NO_START_SERVER).expect("JACK");
+    let verbunden = |warten_auf: usize| {
+        let lesen = || -> Vec<String> {
+            (0..g.audio_ein.len()).flat_map(|i| pruefer.port_by_name(&format!("{name}:in_{}", i + 1)).and_then(|p| p.get_connections().ok()).unwrap_or_default()).collect()
+        };
+        // der Pflege-Thread verkabelt alle 10 ms
+        let t = std::time::Instant::now();
+        let mut v = lesen();
+        while v.len() != warten_auf && t.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(20));
+            v = lesen();
+        }
+        v
+    };
+    let mut p = Projekt::neu("Bedarf", 120.0);
+    p.spur_hinzufuegen("MIDI", SpurArt::Midi).aufnahme = true;
+    let spur = p.spur_hinzufuegen("Audio", SpurArt::Audio).id.clone();
+    e.projekt(&p);
+    assert!(verbunden(0).is_empty(), "nichts scharf: kein Eingang verbunden, kein Aufnahmegerät offen");
+    // scharf: nur der gewählte Eingang (mono, Eingang 1 des gewählten Geräts)
+    let audio = p.spuren.iter_mut().find(|s| s.id == spur).unwrap();
+    audio.eingang = Eingang::Audio { erster: 0, stereo: false };
+    audio.aufnahme = true;
+    e.projekt(&p);
+    let v = verbunden(1);
+    println!("scharf: {v:?}");
+    assert_eq!(v, vec![g.audio_ein[0].name.clone()]);
+    assert_eq!(g.audio_ein[0].geraet, geraet);
+    // Mithören statt scharf: bleibt verbunden
+    let audio = p.spuren.iter_mut().find(|s| s.id == spur).unwrap();
+    audio.aufnahme = false;
+    audio.mithoeren = true;
+    e.projekt(&p);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(verbunden(1).len(), 1);
+    // aus: wieder gelöst
+    p.spuren.iter_mut().find(|s| s.id == spur).unwrap().mithoeren = false;
+    e.projekt(&p);
+    assert!(verbunden(0).is_empty(), "Eingang wieder gelöst");
+    drop(e);
+}

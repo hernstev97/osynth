@@ -203,9 +203,26 @@ fn midi_quelle_filter(e: &Eingang, quellen: &[Option<String>]) -> u32 {
     }
 }
 
+/// Kanäle des Standard-Eingangs einer Audiospur (ab Eingang 1): zwei, aber nicht mehr, als
+/// es Eingänge gibt, und nicht mehr, als das erste Eingangsgerät hat.
+pub(crate) fn standard_eingaenge(n_ein: usize, erstes_geraet: usize) -> usize {
+    n_ein.min(erstes_geraet.max(1)).min(2)
+}
+
+/// Bitmaske für `anzahl` Eingänge ab `erster` (Bit i = Eingang i+1).
+pub(crate) fn eingang_maske(erster: usize, anzahl: usize) -> u32 {
+    (erster..erster + anzahl).filter(|&i| i < MAX_EINGAENGE).fold(0, |m, i| m | 1 << i)
+}
+
 pub(crate) struct Steuerung {
     pub sr: u32,
     n_ein: usize,
+    /// Audio-Eingänge, die gerade eine Spur braucht (Bit i = Eingang i+1): Audiospuren, die
+    /// scharf sind oder mithören. Nur diese verbindet der Treiber mit dem Gerät.
+    ein_gebraucht: u32,
+    /// Eingänge des ersten Eingangsgeräts (dort beginnt „Eingang 1“): Der Standard-Eingang
+    /// einer Spur bleibt in diesem Gerät. Unbekannt (ohne Audio-Gerät): keine Grenze.
+    ein_erstes_geraet: usize,
     aufnahme_ordner: PathBuf,
     zu_kern: Producer<ZuKern>,
     rueckstau: VecDeque<ZuKern>,
@@ -327,6 +344,8 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
     let st = Steuerung {
         sr,
         n_ein,
+        ein_gebraucht: 0,
+        ein_erstes_geraet: usize::MAX,
         aufnahme_ordner: opt.aufnahme_ordner.unwrap_or_else(|| std::env::temp_dir().join("osynth-aufnahmen")),
         zu_kern: zu_p,
         rueckstau: VecDeque::new(),
@@ -693,6 +712,7 @@ impl Steuerung {
             }
         }
         let tempo = TransportWerte::aus(p).tempo;
+        let mut gebraucht = 0u32;
         for s in &p.spuren {
             let Some(st) = self.kanal_steuer.get(&s.id) else { continue };
             st.scharf.store(s.aufnahme, Ordering::Relaxed);
@@ -700,12 +720,14 @@ impl Steuerung {
             st.mithoeren.store(s.mithoeren && s.art == SpurArt::Audio, Ordering::Relaxed);
             let (erster, anzahl) = match &s.eingang {
                 Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
-                _ if self.n_ein >= 2 => (0, 2),
-                _ => (0, self.n_ein.min(1)),
+                _ => (0, standard_eingaenge(self.n_ein, self.ein_erstes_geraet)),
             };
             let anzahl = if erster + anzahl <= self.n_ein { anzahl } else { 0 };
             st.ein_erster.store(erster as u32, Ordering::Relaxed);
             st.ein_anzahl.store(anzahl as u32, Ordering::Relaxed);
+            if s.art == SpurArt::Audio && (s.aufnahme || s.mithoeren) {
+                gebraucht |= eingang_maske(erster, anzahl);
+            }
             let filter = match &s.eingang {
                 Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16) as u32,
                 _ => 0,
@@ -734,6 +756,13 @@ impl Steuerung {
             };
             st.mono.store(mono, Ordering::Relaxed);
         }
+        self.ein_gebraucht = gebraucht;
+    }
+
+    /// Welche Audio-Eingänge das Projekt gerade braucht (Bit i = Eingang i+1). Ohne scharfe
+    /// oder mithörende Audiospur: 0, dann öffnet OSYNTH kein Aufnahmegerät.
+    pub fn eingaenge_gebraucht(&self) -> u32 {
+        self.ein_gebraucht
     }
 
     fn bauen(&mut self) {
@@ -980,13 +1009,7 @@ impl Steuerung {
                         let e = *erster as usize;
                         if *stereo { vec![e, e + 1] } else { vec![e] }
                     }
-                    _ => {
-                        if n >= 2 {
-                            vec![0, 1]
-                        } else {
-                            vec![0]
-                        }
-                    }
+                    _ => (0..standard_eingaenge(n, self.ein_erstes_geraet).max(1)).collect(),
                 };
                 let k: Vec<usize> = k.into_iter().filter(|&c| c < n).collect();
                 (!k.is_empty()).then(|| AufnahmeSpur { id: s.id.clone(), name: s.name.clone(), kanaele: k })
@@ -1016,6 +1039,19 @@ impl Steuerung {
 
     /// Welcher Geräte-Port an welcher MIDI-Quelle hängt (Treiber, nach dem Verkabeln).
     /// Spuren mit `Eingang::Midi { port, .. }` filtern danach.
+    /// Wie viele Eingänge das erste Eingangsgerät hat (aus der Verkabelung). Der
+    /// Standard-Eingang einer Audiospur ist „Eingang 1–2“ dieses Geräts, bei einem Gerät mit
+    /// nur einem Eingang (Headset-Mikrofon) „Eingang 1“, nie ein Paar über zwei Geräte.
+    pub fn eingangsgeraet_setzen(&mut self, eingaenge: usize) {
+        if self.ein_erstes_geraet == eingaenge {
+            return;
+        }
+        self.ein_erstes_geraet = eingaenge;
+        if let Some(p) = self.letztes.clone() {
+            self.werte_setzen(&p);
+        }
+    }
+
     pub fn midi_quellen_setzen(&mut self, quellen: Vec<Option<String>>) {
         if self.midi_quellen == quellen {
             return;

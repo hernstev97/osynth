@@ -158,8 +158,10 @@ pub(crate) fn jack_starten(
     let prozess = JackProzess { kern, aus_l, aus_r, ein, midi, midi_puf: Vec::with_capacity(MAX_MIDI_EIN) };
     let aktiv = client.activate_async(JackMeldung { anzeige, sr }, prozess).map_err(name)?;
     let mut verkabelt = Verkabelt { n_ein, ..Default::default() };
-    verkabeln(aktiv.as_client(), konfig, verkabelung, &mut verkabelt, true);
+    // noch kein Projekt: kein Eingang gebraucht, also bleibt jedes Aufnahmegerät zu
+    verkabeln(aktiv.as_client(), konfig, verkabelung, &mut verkabelt, 0, true);
     st.midi_quellen_setzen(verkabelt.midi.clone());
+    st.eingangsgeraet_setzen(verkabelt.erstes_geraet());
     Ok((aktiv, st, verkabelt))
 }
 
@@ -168,8 +170,11 @@ pub(crate) fn jack_starten(
 pub(crate) struct Verkabelt {
     /// Anzahl der Ports `in_1` …
     pub n_ein: usize,
-    /// Geräte-Port je OSYNTH-Eingang (Index = `Eingang::Audio::erster`)
+    /// Geräte-Port je OSYNTH-Eingang (Index = `Eingang::Audio::erster`): die Zuordnung, auch
+    /// wenn der Eingang gerade nicht verbunden ist
     pub ein: Vec<String>,
+    /// Eingänge, die verbunden sind, weil eine Spur sie braucht (Bit i = Eingang i+1)
+    pub gebraucht: u32,
     /// Geräte-Port je MIDI-Quelle (`midi_in_<q+1>`)
     pub midi: Vec<Option<String>>,
     /// Ausgang links/rechts
@@ -177,6 +182,17 @@ pub(crate) struct Verkabelt {
     /// Physische Ports beim letzten Abgleich (Aufnahme, Wiedergabe, MIDI): ändert sich das,
     /// wird neu verkabelt (Gerät eingesteckt oder abgezogen)
     pub gesehen: (Vec<String>, Vec<String>, Vec<String>),
+}
+
+impl Verkabelt {
+    /// Wie viele Eingänge das erste Eingangsgerät hat (so viele Einträge von `ein` gehören
+    /// zum selben Gerät wie „Eingang 1“). Ohne Eingänge: keine Grenze.
+    pub fn erstes_geraet(&self) -> usize {
+        match self.ein.first() {
+            Some(e) => self.ein.iter().take_while(|p| geraet_von(p) == geraet_von(e)).count(),
+            None => usize::MAX,
+        }
+    }
 }
 
 /// Gerät (JACK-Client) eines Ports: Teil vor dem ersten Doppelpunkt.
@@ -270,26 +286,40 @@ fn genau(c: &jack::Client, eigen: &str, ziel: Option<&str>, eingang: bool) {
     }
 }
 
+/// Womit die Ports `in_1` … verbunden werden: mit ihrem Geräte-Port aus `ordnung`, aber nur,
+/// wenn eine Spur den Eingang braucht (`gebraucht`, Bit i = Eingang i+1). Ein verbundener
+/// Eingang hält bei PipeWire das Aufnahmegerät offen und zieht es in den Takt der Wiedergabe.
+/// OSYNTH öffnet deshalb kein Aufnahmegerät, nur weil es läuft (wie Logic, das nur das eine
+/// gewählte Eingangsgerät anfasst): Ein Funk-Headset (HyperX Cloud III Wireless) stürzte ab,
+/// sobald sein Mikrofon und die Eingänge der anderen Karten mit der Wiedergabe mitliefen.
+pub(crate) fn eingang_ziele(ordnung: &[String], n_ein: usize, gebraucht: u32) -> Vec<Option<&str>> {
+    (0..n_ein).map(|i| ordnung.get(i).filter(|_| i < 32 && gebraucht >> i & 1 == 1).map(String::as_str)).collect()
+}
+
 /// Mit den Geräten verkabeln: Ausgang (Einstellung oder die ersten beiden Wiedergabe-Ports),
-/// Eingänge in [`eingang_ordnung`], MIDI-Quellen nach [`midi_plaetze`]. Nur wenn `immer` oder
-/// sich Geräte oder Einstellung geändert haben (sonst blieben Verbindungen, die jemand von
-/// Hand in qpwgraph gezogen hat, nicht stehen). Gibt `true` zurück, wenn neu verkabelt wurde.
-pub(crate) fn verkabeln(c: &jack::Client, konfig: &crate::Konfig, v: &crate::Verkabelung, stand: &mut Verkabelt, immer: bool) -> bool {
+/// Eingänge in [`eingang_ordnung`], soweit `gebraucht` ([`eingang_ziele`]), MIDI-Quellen nach
+/// [`midi_plaetze`]. Ausgang und MIDI nur, wenn `immer` oder sich Geräte oder Einstellung
+/// geändert haben (sonst blieben Verbindungen, die jemand von Hand in qpwgraph gezogen hat,
+/// nicht stehen); die Audio-Eingänge auch, wenn sich `gebraucht` geändert hat. Gibt `true`
+/// zurück, wenn neu verkabelt wurde.
+pub(crate) fn verkabeln(c: &jack::Client, konfig: &crate::Konfig, v: &crate::Verkabelung, stand: &mut Verkabelt, gebraucht: u32, immer: bool) -> bool {
     let aufnahme = physisch(c, AUDIO, jack::PortFlags::IS_OUTPUT);
     let wiedergabe = physisch(c, AUDIO, jack::PortFlags::IS_INPUT);
     let midi = physisch(c, MIDI, jack::PortFlags::IS_OUTPUT);
     let gesehen = (aufnahme.clone(), wiedergabe.clone(), midi.clone());
-    if !immer && gesehen == stand.gesehen {
+    let geraete_neu = immer || gesehen != stand.gesehen;
+    if !geraete_neu && gebraucht == stand.gebraucht {
         return false;
     }
     stand.gesehen = gesehen;
+    stand.gebraucht = gebraucht;
     // Ausgang
     let aus = v
         .ausgang
         .clone()
         .filter(|[l, r]| wiedergabe.contains(l) && wiedergabe.contains(r))
         .or_else(|| (wiedergabe.len() >= 2).then(|| [wiedergabe[0].clone(), wiedergabe[1].clone()]));
-    if konfig.verbinden {
+    if konfig.verbinden && geraete_neu {
         genau(c, "out_L", aus.as_ref().map(|a| a[0].as_str()), false);
         genau(c, "out_R", aus.as_ref().map(|a| a[1].as_str()), false);
         stand.aus = aus.clone();
@@ -297,13 +327,15 @@ pub(crate) fn verkabeln(c: &jack::Client, konfig: &crate::Konfig, v: &crate::Ver
     // Eingänge und MIDI
     let ordnung = eingang_ordnung(&aufnahme, aus.as_ref().map(|a| geraet_von(&a[0])), v.eingangsgeraet.as_deref());
     if konfig.eingaenge_verbinden {
-        for i in 0..stand.n_ein {
-            genau(c, &format!("in_{}", i + 1), ordnung.get(i).map(String::as_str), true);
+        for (i, ziel) in eingang_ziele(&ordnung, stand.n_ein, gebraucht).into_iter().enumerate() {
+            genau(c, &format!("in_{}", i + 1), ziel, true);
         }
         stand.ein = ordnung.into_iter().take(stand.n_ein).collect();
-        midi_plaetze(&mut stand.midi, &midi, &v.midi_aus);
-        for q in 0..MIDI_QUELLEN {
-            genau(c, &format!("midi_in_{}", q + 1), stand.midi[q].as_deref(), true);
+        if geraete_neu {
+            midi_plaetze(&mut stand.midi, &midi, &v.midi_aus);
+            for q in 0..MIDI_QUELLEN {
+                genau(c, &format!("midi_in_{}", q + 1), stand.midi[q].as_deref(), true);
+            }
         }
     }
     true
@@ -392,8 +424,9 @@ fn mitschnitt_starten(pfad: &std::path::Path, sr: u32) -> Result<Mitschnitt, Str
 }
 
 /// Latenz des Audio-Geräts aus JACK: (Audio-Eingang, Ausgang, MIDI-Eingang), Samples.
-/// Nicht im Audio-Thread aufrufen.
-pub(crate) fn geraet_latenz(c: &JackClient) -> (u32, u32, u32) {
+/// Audio-Eingang: der größte Wert der verbundenen Eingänge (`gebraucht`), ohne verbundenen
+/// Eingang der von `in_1`. Nicht im Audio-Thread aufrufen.
+pub(crate) fn geraet_latenz(c: &JackClient, gebraucht: u32) -> (u32, u32, u32) {
     let c = c.as_client();
     let eigen = c.name().to_string();
     let lat = |port: &str, art: jack::LatencyType| {
@@ -402,5 +435,10 @@ pub(crate) fn geraet_latenz(c: &JackClient) -> (u32, u32, u32) {
             .map(|(_, max)| max)
             .unwrap_or(0)
     };
-    (lat("in_1", jack::LatencyType::Capture), lat("out_L", jack::LatencyType::Playback), lat("midi_in_1", jack::LatencyType::Capture))
+    let ein = (0..MAX_EINGAENGE)
+        .filter(|i| gebraucht >> i & 1 == 1)
+        .map(|i| lat(&format!("in_{}", i + 1), jack::LatencyType::Capture))
+        .max()
+        .unwrap_or_else(|| lat("in_1", jack::LatencyType::Capture));
+    (ein, lat("out_L", jack::LatencyType::Playback), lat("midi_in_1", jack::LatencyType::Capture))
 }

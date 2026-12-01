@@ -501,6 +501,91 @@ fn ports_lesbar_und_geordnet() {
     assert_eq!(pl.len(), crate::gemeinsam::MIDI_QUELLEN);
 }
 
+/// Auftrag 0278: OSYNTH öffnet kein Aufnahmegerät, nur weil es läuft. Ein Eingang wird erst
+/// verbunden, wenn eine Audiospur scharf ist oder mithört, und dann nur dieser.
+#[test]
+fn eingaenge_nur_wenn_eine_spur_sie_braucht() {
+    use crate::treiber::{eingang_ordnung, eingang_ziele};
+    let aufbauen8 = |p: &Projekt| {
+        let opt = SteuerOptionen {
+            kern: KernOptionen { frist: Frist::Fest(1_000_000_000), eingaenge: 8, ausgang_db: 0.0, einblenden: false, klick: false, kopfhoerer: false, deckel_db: 0.0, auto_mithoeren: true },
+            aufnahme_ordner: None,
+            lautheit: false,
+            aufnahme_korrektur: 0,
+        };
+        let (mut st, kern) = paar(48000, opt);
+        st.projekt(p, &quelle());
+        st.warten(Duration::from_secs(5)).unwrap();
+        (st, kern)
+    };
+    // Stevens Projekt vom 01.12.: Instrument und Audiospur, nichts scharf: kein Eingang
+    let mut p = Projekt::neu("Eingänge", 120.0);
+    let midi = p.spur_hinzufuegen("MIDI 1", SpurArt::Midi).id.clone();
+    let a = p.spur_hinzufuegen("Gesang", SpurArt::Audio).id.clone();
+    let b = p.spur_hinzufuegen("Gitarre", SpurArt::Audio).id.clone();
+    let (mut st, _kern) = aufbauen8(&p);
+    assert_eq!(st.eingaenge_gebraucht(), 0, "nichts scharf, kein Mithören");
+    fn setzen(p: &mut Projekt, id: &str, f: impl Fn(&mut Spur)) {
+        f(p.spuren.iter_mut().find(|s| s.id == id).unwrap())
+    }
+    // scharfe Instrumentenspur: braucht MIDI, keinen Audio-Eingang
+    setzen(&mut p, &midi, |s| s.aufnahme = true);
+    st.projekt(&p, &quelle());
+    assert_eq!(st.eingaenge_gebraucht(), 0, "Instrumentenspur");
+    // scharfe Audiospur mit Standard-Eingang: Eingang 1–2
+    setzen(&mut p, &a, |s| s.aufnahme = true);
+    st.projekt(&p, &quelle());
+    assert_eq!(st.eingaenge_gebraucht(), 0b11);
+    // Mithören auf Eingang 4 (mono) dazu
+    setzen(&mut p, &b, |s| {
+        s.mithoeren = true;
+        s.eingang = Eingang::Audio { erster: 3, stereo: false };
+    });
+    st.projekt(&p, &quelle());
+    assert_eq!(st.eingaenge_gebraucht(), 0b1011);
+    // Eingang, den es nicht gibt (Gerät abgezogen): nichts verbinden
+    setzen(&mut p, &b, |s| s.eingang = Eingang::Audio { erster: 7, stereo: true });
+    st.projekt(&p, &quelle());
+    assert_eq!(st.eingaenge_gebraucht(), 0b11);
+    // Headset als Ausgang: Eingang 1 ist sein Mikrofon (ein Kanal), Eingang 2 gehört schon der
+    // nächsten Karte. Der Standard-Eingang bleibt im ersten Gerät: nur Eingang 1.
+    setzen(&mut p, &b, |s| s.mithoeren = false);
+    st.eingangsgeraet_setzen(1);
+    assert_eq!(st.eingaenge_gebraucht(), 0b1, "kein Paar über zwei Geräte");
+    st.eingangsgeraet_setzen(6);
+    assert_eq!(st.eingaenge_gebraucht(), 0b11);
+    // alles wieder aus: Eingänge lösen
+    setzen(&mut p, &a, |s| s.aufnahme = false);
+    setzen(&mut p, &b, |s| s.mithoeren = false);
+    st.projekt(&p, &quelle());
+    assert_eq!(st.eingaenge_gebraucht(), 0);
+
+    // Verkabelung dazu: Headset als Ausgang, Interface als gewähltes Eingangsgerät
+    let auf: Vec<String> = [
+        "HyperX Cloud III Wireless Mono:capture_MONO",
+        "Internes Audio Pro:capture_AUX0",
+        "Internes Audio Pro:capture_AUX1",
+        "Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FL",
+        "Komplete Audio 6 MK2 Analog Stereo Input 1/2:capture_FR",
+    ]
+    .map(String::from)
+    .to_vec();
+    let o = eingang_ordnung(&auf, Some("HyperX Cloud III Wireless Analoges Stereo"), Some("Komplete Audio 6 MK2 Analog Stereo Input 1/2"));
+    assert!(eingang_ziele(&o, 5, 0).iter().all(Option::is_none), "ohne Bedarf bleibt jedes Aufnahmegerät zu");
+    assert_eq!(eingang_ziele(&o, 5, 0b11), vec![Some(auf[3].as_str()), Some(auf[4].as_str()), None, None, None], "nur das Interface, nicht das Headset-Mikrofon");
+    let stand = |ein: &[String]| crate::treiber::Verkabelt { ein: ein.to_vec(), ..Default::default() };
+    assert_eq!(stand(&o).erstes_geraet(), 2, "Interface zuerst: zwei Eingänge");
+    let wie_ausgang = eingang_ordnung(&auf, Some("HyperX Cloud III Wireless Analoges Stereo"), None);
+    assert_eq!(stand(&wie_ausgang).erstes_geraet(), 1, "Headset-Mikrofon zuerst: ein Eingang");
+    assert_eq!(stand(&[]).erstes_geraet(), usize::MAX);
+    assert_eq!(crate::steuerung::standard_eingaenge(8, 1), 1);
+    assert_eq!(crate::steuerung::standard_eingaenge(8, usize::MAX), 2);
+    assert_eq!(crate::steuerung::standard_eingaenge(1, 6), 1);
+    assert_eq!(crate::steuerung::standard_eingaenge(0, 6), 0);
+    // mehr Ports als Geräte-Eingänge, Bits jenseits der Ports: nichts
+    assert_eq!(eingang_ziele(&o[..1], 3, u32::MAX), vec![Some(auf[3].as_str()), None, None]);
+}
+
 #[test]
 fn midi_mehrerer_quellen_zeitlich_geordnet() {
     let e = |o: u32, q: u8, t: u8| crate::MidiEin { offset: o, daten: [0x90, t, 1], quelle: q };
