@@ -45,7 +45,7 @@ impl EigeneGeraete {
     /// den Graphen neu.
     pub fn abgleichen(&mut self, p: &Projekt) {
         let mut da: HashSet<&str> = HashSet::new();
-        for (_, g) in p.plugins() {
+        for (_, g) in crate::graph::aktive_plugins(p) {
             let Some(e) = &g.eigen else { continue };
             da.insert(g.id.as_str());
             // dieselbe ID mit anderer Art (kommt nur aus kaputten Projekten): neu anlegen

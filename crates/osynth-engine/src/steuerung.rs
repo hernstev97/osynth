@@ -39,8 +39,19 @@ type SendSchl = (String, String, bool);
 /// Was sich nur mit Neuaufbau ändern lässt.
 #[derive(PartialEq, Debug)]
 struct Struktur {
-    /// Spur-Struktur inkl. Drum-Kit (OSY-26) und Ordner-/Summen-Stapel (OSY-31, ohne `eingeklappt`)
-    spuren: Vec<(String, SpurArt, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang, bool, Option<osynth_modell::OrdnerArt>, Option<String>)>,
+    /// Spur-Struktur inkl. Drum-Kit (OSY-26), Ordner-/Summen-Stapel (OSY-31, ohne `eingeklappt`)
+    /// und Einfrieren (OSY-32)
+    spuren: Vec<(
+        String,
+        SpurArt,
+        Vec<GeraetSchluessel>,
+        Vec<SendSchl>,
+        Ausgang,
+        bool,
+        Option<osynth_modell::OrdnerArt>,
+        Option<String>,
+        Option<osynth_modell::Eingefroren>,
+    )>,
     /// OSY-91: Zeilen-Kanäle aktiver Drum-Kits (Spur-ID, Klang-ID, Geräte, Sends)
     kit_zeilen: Vec<(String, String, Vec<GeraetSchluessel>, Vec<SendSchl>)>,
     busse: Vec<(String, Vec<GeraetSchluessel>, Vec<SendSchl>, Ausgang)>,
@@ -50,6 +61,15 @@ struct Struktur {
 fn geraete_schl(k: &osynth_modell::Kanal, sr: u32) -> Vec<GeraetSchluessel> {
     k.geraete
         .iter()
+        .map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument, g.sidechain.clone(), crate::eigen::struktur(g, sr)))
+        .collect()
+}
+
+fn geraete_schl_spur(s: &osynth_modell::Spur, sr: u32) -> Vec<GeraetSchluessel> {
+    s.kanal
+        .geraete
+        .iter()
+        .filter(|g| !s.geraet_eingefroren(g))
         .map(|g| (g.id.clone(), g.format, g.pfad.clone(), g.plugin_id.clone(), g.instrument, g.sidechain.clone(), crate::eigen::struktur(g, sr)))
         .collect()
 }
@@ -78,7 +98,7 @@ impl Struktur {
     fn aus(p: &Projekt, sr: u32) -> Struktur {
         let mut kit_zeilen = Vec::new();
         for s in &p.spuren {
-            if let Some(kit) = s.drumkit_aktiv() {
+            if let Some(kit) = graph::drumkit_live(s) {
                 for kl in crate::drumkit::aktive_klaenge(kit) {
                     kit_zeilen.push((s.id.clone(), kl.id.clone(), geraete_schl(&kl.kanal, sr), sends_schl(&kl.kanal)));
                 }
@@ -92,12 +112,13 @@ impl Struktur {
                     (
                         s.id.clone(),
                         s.art,
-                        geraete_schl(&s.kanal, sr),
+                        geraete_schl_spur(s, sr),
                         sends_schl(&s.kanal),
                         s.kanal.ausgang.clone(),
-                        s.drumkit_aktiv().is_some(),
+                        graph::drumkit_live(s).is_some(),
                         s.ordner.as_ref().map(|o| o.art),
                         s.eltern_id.clone(),
+                        s.eingefroren.clone(),
                     )
                 })
                 .collect(),
@@ -378,7 +399,7 @@ fn kit_clip(s: &osynth_modell::SampleVerweis) -> osynth_modell::AudioClip {
 
 /// Samples der spielenden Drum-Kits: (Spur-ID, Schlüssel im Zwischenspeicher).
 fn kit_schluessel(p: &Projekt, sr: u32) -> impl Iterator<Item = (&str, RenderSchluessel)> {
-    p.spuren.iter().flat_map(move |s| s.drumkit_aktiv().into_iter().flat_map(move |k| k.klaenge.iter().map(move |x| (s.id.as_str(), kit_fassung(&x.sample, sr)))))
+    p.spuren.iter().flat_map(move |s| graph::drumkit_live(s).into_iter().flat_map(move |k| k.klaenge.iter().map(move |x| (s.id.as_str(), kit_fassung(&x.sample, sr)))))
 }
 
 /// Fassung eines Kit-Samples im Zwischenspeicher. Sie hängt nicht am Tempo (der Klang folgt ihm
@@ -578,7 +599,7 @@ impl Steuerung {
                 if self.spur_clips.get(&s.id) != Some(&s.clips) || (karte_neu && hat_audio) || lauf_neu || hat_muster {
                     self.clips_senden(s, &p.muster);
                 }
-                if let Some(k) = s.drumkit_aktiv()
+                if let Some(k) = graph::drumkit_live(s)
                     && !self.spur_kits.get(&s.id).is_some_and(|alt| kit_klang_gleich(alt, k))
                 {
                     self.kit_senden(s);
@@ -620,7 +641,7 @@ impl Steuerung {
     /// Drum-Kit einer Spur (OSY-26) neu an den Kern geben: Klänge, Lautstärke, Pan, Tonhöhe und
     /// die inzwischen geladenen Samples. Ohne Neuaufbau; klingende Stimmen laufen weiter.
     fn kit_senden(&mut self, s: &osynth_modell::Spur) {
-        let (Some(&kanal), Some(kit)) = (self.layout.index.get(&s.id), s.drumkit_aktiv()) else { return };
+        let (Some(&kanal), Some(kit)) = (self.layout.index.get(&s.id), graph::drumkit_live(s)) else { return };
         let def = self.kit_def(kit);
         self.spur_kits.insert(s.id.clone(), kit.clone());
         let generation = self.generation;
@@ -651,15 +672,21 @@ impl Steuerung {
 
     fn samples_aufraeumen(&mut self) {
         let (Some(p), Some(bezug)) = (&self.letztes, &self.bezug) else { return };
+        let freeze_schl = p
+            .spuren
+            .iter()
+            .filter_map(|s| s.eingefroren.as_ref().map(|ef| crate::clips::freeze_schluessel(ef, bezug, self.sr)));
         let gebraucht: HashSet<RenderSchluessel> = p
             .spuren
             .iter()
+            .filter(|s| !s.ist_eingefroren())
             .flat_map(|s| s.clips.iter().map(move |c| (s, c)))
             .flat_map(|(s, c)| match &c.inhalt {
                 ClipInhalt::Audio(a) => crate::tempoclips::schluessel(s, c, a, bezug, self.sr, self.samples.dauer(&a.sample.inhalt)),
                 _ => Vec::new(),
             })
             .chain(kit_schluessel(p, self.sr).map(|(_, k)| k))
+            .chain(freeze_schl)
             .collect();
         self.samples.aufraeumen(&gebraucht);
     }
@@ -667,8 +694,7 @@ impl Steuerung {
     fn plugins_abgleichen(&mut self, p: &Projekt, quelle: &dyn SampleQuelle) {
         let uebernehmen = std::mem::take(&mut self.zustaende_uebernehmen);
         let mut im_projekt = HashSet::new();
-        for (_, k) in p.kanaele() {
-            for g in &k.geraete {
+        for (_, g) in graph::aktive_plugins(p) {
                 // eigene Geräte rechnen in der Engine (`werte_setzen`), nicht in einem Prozess
                 if g.eigen.is_some() {
                     continue;
@@ -714,7 +740,6 @@ impl Steuerung {
                     host: self.host.clone(),
                     art: LadeArt::Laden,
                 });
-            }
         }
         let weg: Vec<String> = self.plugins.keys().filter(|id| !im_projekt.contains(*id)).cloned().collect();
         for id in weg {
@@ -781,9 +806,10 @@ impl Steuerung {
         let mut gebraucht = 0u32;
         for s in &p.spuren {
             let Some(st) = self.kanal_steuer.get(&s.id) else { continue };
-            st.scharf.store(s.aufnahme, Ordering::Relaxed);
-            st.ausgewaehlt.store(self.ausgewaehlt.as_deref() == Some(s.id.as_str()), Ordering::Relaxed);
-            st.mithoeren.store(s.mithoeren && s.art == SpurArt::Audio, Ordering::Relaxed);
+            let eingefroren = s.ist_eingefroren();
+            st.scharf.store(s.aufnahme && !eingefroren, Ordering::Relaxed);
+            st.ausgewaehlt.store(self.ausgewaehlt.as_deref() == Some(s.id.as_str()) && !eingefroren, Ordering::Relaxed);
+            st.mithoeren.store(s.mithoeren && s.art == SpurArt::Audio && !eingefroren, Ordering::Relaxed);
             let (erster, anzahl) = match &s.eingang {
                 Eingang::Audio { erster, stereo } => (*erster as usize, if *stereo { 2 } else { 1 }),
                 _ => (0, standard_eingaenge(self.n_ein, self.ein_erstes_geraet)),
@@ -791,7 +817,7 @@ impl Steuerung {
             let anzahl = if erster + anzahl <= self.n_ein { anzahl } else { 0 };
             st.ein_erster.store(erster as u32, Ordering::Relaxed);
             st.ein_anzahl.store(anzahl as u32, Ordering::Relaxed);
-            if s.art == SpurArt::Audio && (s.aufnahme || s.mithoeren) {
+            if s.art == SpurArt::Audio && !eingefroren && (s.aufnahme || s.mithoeren) {
                 gebraucht |= eingang_maske(erster, anzahl);
             }
             let filter = match &s.eingang {
@@ -800,7 +826,7 @@ impl Steuerung {
             };
             st.midi_kanal.store(filter, Ordering::Relaxed);
             st.midi_quelle.store(midi_quelle_filter(&s.eingang, &self.midi_quellen, &self.midi_vorhanden), Ordering::Relaxed);
-            let mono = if s.art != SpurArt::Audio {
+            let mono = if s.art != SpurArt::Audio || eingefroren {
                 false
             } else {
                 let audio: Vec<_> = s
@@ -840,7 +866,7 @@ impl Steuerung {
         // Drum-Kits (OSY-26) holen ihre Samples aus demselben Zwischenspeicher wie die Clips
         let sr = self.sr;
         let mut kits: HashMap<String, Box<crate::drumkit::RtKit>> =
-            p.spuren.iter().filter_map(|s| s.drumkit_aktiv().map(|k| (s.id.clone(), Box::new(crate::drumkit::RtKit::neu(sr, self.kit_def(k)))))).collect();
+            p.spuren.iter().filter_map(|s| graph::drumkit_live(s).map(|k| (s.id.clone(), Box::new(crate::drumkit::RtKit::neu(sr, self.kit_def(k)))))).collect();
         let plugins = &self.plugins;
         let plaetze = |id: &str| plugins.get(id).and_then(|e| e.platz.clone());
         let vorgabe = &self.latenz_vorgabe;
@@ -869,7 +895,7 @@ impl Steuerung {
         self.auto.einsetzen(&mut g, &layout, &p);
         self.latenz_gebaut = latenz_gebaut;
         self.spur_clips = p.spuren.iter().map(|s| (s.id.clone(), s.clips.clone())).collect();
-        self.spur_kits = p.spuren.iter().filter_map(|s| s.drumkit_aktiv().map(|k| (s.id.clone(), k.clone()))).collect();
+        self.spur_kits = p.spuren.iter().filter_map(|s| graph::drumkit_live(s).map(|k| (s.id.clone(), k.clone()))).collect();
         self.senden(ZuKern::Graph(g));
         self.alte_layouts.push_back(std::mem::replace(&mut self.layout, Arc::new(layout)));
         while self.alte_layouts.len() > 8 {
@@ -1077,7 +1103,7 @@ impl Steuerung {
         let audio: Vec<AufnahmeSpur> = p
             .spuren
             .iter()
-            .filter(|s| s.art == SpurArt::Audio && s.aufnahme)
+            .filter(|s| s.art == SpurArt::Audio && s.aufnahme && !s.ist_eingefroren())
             .filter_map(|s| {
                 let k: Vec<usize> = match &s.eingang {
                     Eingang::Audio { erster, stereo } => {
@@ -1093,7 +1119,7 @@ impl Steuerung {
         self.midi_spuren = p
             .spuren
             .iter()
-            .filter(|s| s.art == SpurArt::Midi && s.aufnahme)
+            .filter(|s| s.art == SpurArt::Midi && s.aufnahme && !s.ist_eingefroren())
             .map(|s| {
                 let f = match &s.eingang {
                     Eingang::Midi { kanal: Some(k), .. } => (*k).clamp(1, 16),
@@ -1337,10 +1363,12 @@ impl Steuerung {
                 let inhalte: HashSet<&osynth_modell::Inhalt> = fertig.iter().map(|(k, _)| &k.inhalt).collect();
                 if !self.neu_bauen {
                     for s in &p.spuren {
-                        let betroffen = s.clips.iter().any(|c| match &c.inhalt {
-                            ClipInhalt::Audio(a) => inhalte.contains(&a.sample.inhalt),
-                            _ => false,
-                        });
+                        let betroffen = s.eingefroren.as_ref().is_some_and(|ef| inhalte.contains(&ef.sample.inhalt))
+                            || (!s.ist_eingefroren()
+                                && s.clips.iter().any(|c| match &c.inhalt {
+                                    ClipInhalt::Audio(a) => inhalte.contains(&a.sample.inhalt),
+                                    _ => false,
+                                }));
                         if betroffen {
                             self.clips_senden(s, &p.muster);
                         }

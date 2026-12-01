@@ -1561,6 +1561,60 @@ impl App {
                     }
                 }
             }
+            Aktion::SpurEinfrieren { spur, mit_effekten } => self.spur_einfrieren(&spur, mit_effekten),
+            Aktion::SpurAuftauen(spur) => {
+                if let Some(s) = self.sitzung.projekt.spur_mut(&spur)
+                    && s.eingefroren.take().is_some()
+                {
+                    let name = s.name.clone();
+                    self.melden(format!("Spur „{name}“ aufgetaut"), false);
+                }
+            }
+        }
+    }
+
+    /// OSY-32: Spur offline als 32-Bit-WAV rendern, ins Projektspeicher-Objektlager importieren
+    /// und `Spur::eingefroren` setzen. Sichert vorher die aktuellen Plugin-Zustände, damit
+    /// sowohl das Einfrieren als auch das spätere Auftauen exakt denselben Stand verwenden.
+    fn spur_einfrieren(&mut self, spur_id: &str, mit_effekten: bool) {
+        if let Some(e) = &self.engine {
+            for (id, bytes) in e.gesicherte_plugin_zustaende() {
+                let _ = self.sitzung.zustand_ablegen(&id, &bytes);
+            }
+        }
+        let sr = if self.status.abtastrate > 0 { self.status.abtastrate } else { 48_000 };
+        let tmp = self.sitzung.ordner().join(format!(".freeze-{}.wav", osynth_modell::neue_id("frz")));
+        let quelle = self.sitzung.sample_quelle();
+        let erg = Engine::spur_einfrieren(&self.sitzung.projekt, spur_id, &*quelle, &tmp, sr, mit_effekten, 2.0, &mut |_| {});
+        let (start_schlaege, ende_schlaege) = match erg {
+            Ok(v) => v,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                self.melden(format!("Einfrieren: {e}"), true);
+                return;
+            }
+        };
+        let info = self.sitzung.sample_importieren(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        let info = match info {
+            Ok(i) => i,
+            Err(e) => {
+                self.melden(format!("Einfrieren: {e}"), true);
+                return;
+            }
+        };
+        if let Some(s) = self.sitzung.projekt.spur_mut(spur_id) {
+            s.eingefroren = Some(osynth_modell::Eingefroren {
+                sample: info.sample,
+                start_schlaege,
+                ende_schlaege,
+                mit_effekten,
+            });
+            s.aufnahme = false;
+            s.mithoeren = false;
+            let name = s.name.clone();
+            let art = if mit_effekten { "" } else { " (nur Instrument)" };
+            self.melden(format!("Spur „{name}“ eingefroren{art}"), false);
         }
     }
 

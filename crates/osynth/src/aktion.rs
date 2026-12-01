@@ -58,6 +58,11 @@ pub enum Aktion {
     OrdnerAnlegen { spuren: Vec<String>, art: osynth_modell::OrdnerArt },
     /// Ordner-Spur auflösen (Kinder werden wieder eigenständig, OSY-31)
     OrdnerAufloesen(String),
+    /// Spur einfrieren (OSY-32): offline als 32-Bit-WAV rendern, Plugins stoppen;
+    /// `mit_effekten = true` friert Instrument + Effekte ein, `false` nur Instrument/Quelle
+    SpurEinfrieren { spur: String, mit_effekten: bool },
+    /// Eingefrorene Spur wieder auftauen (OSY-32)
+    SpurAuftauen(String),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

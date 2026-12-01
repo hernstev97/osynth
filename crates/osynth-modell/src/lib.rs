@@ -313,6 +313,21 @@ pub struct OrdnerInfo {
     pub eingeklappt: bool,
 }
 
+/// Eingefrorene Spur (OSY-32): vorgerenderte 32-Bit-WAV-Datei ersetzt Quelle/Instrument
+/// (und optional Effekte) im Audio-Kern; Fader, Pan, Sends, M/S und Automation bleiben aktiv.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Eingefroren {
+    pub sample: SampleVerweis,
+    /// Start der eingefrorenen Spur in Schlägen (typisch 0,0)
+    pub start_schlaege: f64,
+    /// Ende der eingefrorenen Spur in Schlägen (inkl. Ausklang)
+    pub ende_schlaege: f64,
+    /// `true` = Instrument + Effekte eingefroren (Standard, wie Logic „Pre-Fader“);
+    /// `false` = nur Quelle/Instrument eingefroren (Effekte bleiben live, wie Logic „Source Only“)
+    #[serde(default = "wahr")]
+    pub mit_effekten: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Spur {
     pub id: String,
@@ -349,6 +364,9 @@ pub struct Spur {
     /// ID der übergeordneten Ordner-Spur, falls diese Spur Kind eines Stapels ist (OSY-31).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eltern_id: Option<String>,
+    /// Eingefrorene Spur (OSY-32): vorgerendertes Audio spart CPU/Plugins; `None` = live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eingefroren: Option<Eingefroren>,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -924,6 +942,7 @@ impl Projekt {
             skala: None,
             ordner: None,
             eltern_id: None,
+            eingefroren: None,
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -1034,7 +1053,7 @@ impl Projekt {
             .fold(0.0, f64::max)
     }
 
-    /// Alle Sample-Verweise des Projekts: Audioclips und die Klänge der Drum-Kits (OSY-26).
+    /// Alle Sample-Verweise des Projekts: Audioclips, Drum-Kits (OSY-26) und eingefrorene Spuren (OSY-32).
     pub fn samples(&self) -> impl Iterator<Item = (&Spur, &SampleVerweis)> {
         self.spuren.iter().flat_map(|s| {
             let clips = s.clips.iter().filter_map(move |c| match &c.inhalt {
@@ -1042,7 +1061,8 @@ impl Projekt {
                 ClipInhalt::Midi(_) | ClipInhalt::Muster(_) => None,
             });
             let kit = s.drumkit.iter().flat_map(move |k| k.klaenge.iter().map(move |k| (s, &k.sample)));
-            clips.chain(kit)
+            let freeze = s.eingefroren.iter().map(move |e| (s, &e.sample));
+            clips.chain(kit).chain(freeze)
         })
     }
 
@@ -1203,6 +1223,7 @@ impl Projekt {
             skala: None,
             ordner: Some(OrdnerInfo { art, eingeklappt: false }),
             eltern_id: None,
+            eingefroren: None,
         };
         // Gewählte Spuren in ursprünglicher Reihenfolge herausziehen
         indizes.sort_unstable();
@@ -1266,6 +1287,19 @@ impl Spur {
 
     pub fn ist_ordner_stapel(&self) -> bool {
         self.ordner.as_ref().is_some_and(|o| o.art == OrdnerArt::OrdnerStapel)
+    }
+
+    /// Ist die Spur eingefroren (OSY-32)?
+    pub fn ist_eingefroren(&self) -> bool {
+        self.eingefroren.is_some()
+    }
+
+    /// Ist ein bestimmtes Gerät dieser Spur wegen Einfrieren gerade inaktiv (OSY-32)?
+    pub fn geraet_eingefroren(&self, g: &Plugin) -> bool {
+        match &self.eingefroren {
+            None => false,
+            Some(ef) => ef.mit_effekten || g.instrument,
+        }
     }
 
     pub fn clip_hinzufuegen(&mut self, name: &str, position: f64, laenge: f64, inhalt: ClipInhalt) -> &mut Clip {

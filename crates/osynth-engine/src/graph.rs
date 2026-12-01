@@ -375,6 +375,31 @@ pub(crate) const MASTER_ID: &str = "master";
 /// Höchste Latenz eines Geräts, die ausgeglichen wird (2 s bei 48 kHz)
 pub(crate) const MAX_LATENZ: usize = 96_000;
 
+/// Aktives Drum-Kit einer Spur in der Engine (nicht bei eingefrorener Spur, OSY-32).
+pub(crate) fn drumkit_live(s: &osynth_modell::Spur) -> Option<&osynth_modell::DrumKit> {
+    (!s.ist_eingefroren()).then(|| s.drumkit_aktiv()).flatten()
+}
+
+/// Alle aktuell in der Engine laufenden Plugins (Spuren, aktive Drum-Kit-Zeilen, Busse, Master);
+/// eingefrorene Geräte (OSY-32) werden ausgelassen, damit weder Worker gestartet noch CPU verbraucht wird.
+pub(crate) fn aktive_plugins(p: &Projekt) -> impl Iterator<Item = (&str, &osynth_modell::Plugin)> {
+    let spuren = p.spuren.iter().flat_map(|s| {
+        s.kanal
+            .geraete
+            .iter()
+            .filter(move |g| !s.geraet_eingefroren(g))
+            .map(move |g| (s.id.as_str(), g))
+    });
+    let kit_zeilen = p
+        .spuren
+        .iter()
+        .filter_map(drumkit_live)
+        .flat_map(|kit| crate::drumkit::aktive_klaenge(kit).into_iter().flat_map(|kl| kl.kanal.geraete.iter().map(move |g| (kl.id.as_str(), g))));
+    let busse = p.busse.iter().flat_map(|b| b.kanal.geraete.iter().map(move |g| (b.id.as_str(), g)));
+    let master = p.master.geraete.iter().map(|g| (MASTER_ID, g));
+    spuren.chain(kit_zeilen).chain(busse).chain(master)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kante {
     Ausgang,
@@ -515,12 +540,12 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
             v.push(z.as_str());
         }
         v.extend(s.kanal.sends.iter().map(|x| x.ziel.as_str()));
-        for g in &s.kanal.geraete {
+        for g in s.kanal.geraete.iter().filter(|g| !s.geraet_eingefroren(g)) {
             for q in &g.sidechain {
                 kanten.entry(q.kanal.as_str()).or_default().push(s.id.as_str());
             }
         }
-        if let Some(kit) = s.drumkit_aktiv() {
+        if let Some(kit) = drumkit_live(s) {
             for kl in crate::drumkit::aktive_klaenge(kit) {
                 let kv = kanten.entry(kl.id.as_str()).or_default();
                 kv.push(s.id.as_str());
@@ -581,7 +606,7 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
         if !s.ist_ordner_stapel() {
             eintraege.push((s.id.clone(), s.name.clone(), false));
         }
-        if let Some(kit) = s.drumkit_aktiv() {
+        if let Some(kit) = drumkit_live(s) {
             for kl in crate::drumkit::aktive_klaenge(kit) {
                 eintraege.push((kl.id.clone(), format!("{} · {}", s.name, kl.name), false));
             }
@@ -657,7 +682,7 @@ impl Stummschaltung {
         }
         let mut alle: Vec<K> = Vec::new();
         for s in &p.spuren {
-            let kit = s.drumkit_aktiv();
+            let kit = drumkit_live(s);
             let hat_zeilen = kit.is_some_and(|k| !crate::drumkit::aktive_klaenge(k).is_empty());
             let ordner_eltern = p.ordner_eltern(s);
             let summen_eltern = ordner_eltern.filter(|e| e.ist_summen_stapel());
@@ -815,6 +840,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         id: &'b str,
         name: &'b str,
         kanal: &'b Kanal,
+        aktive_geraete: Vec<&'b osynth_modell::Plugin>,
         art: KanalArt,
         bus: Option<usize>,
         spur: Option<&'b osynth_modell::Spur>,
@@ -823,23 +849,35 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
     let mut eintraege: Vec<Eintrag> = Vec::with_capacity(master + 1);
     for s in &p.spuren {
         let art = if s.art == SpurArt::Midi { KanalArt::Midi } else { KanalArt::Audio };
-        eintraege.push(Eintrag { id: &s.id, name: &s.name, kanal: &s.kanal, art, bus: None, spur: Some(s), eltern_spur: None });
+        let aktive_geraete = s.kanal.geraete.iter().filter(|g| !s.geraet_eingefroren(g)).collect();
+        eintraege.push(Eintrag { id: &s.id, name: &s.name, kanal: &s.kanal, aktive_geraete, art, bus: None, spur: Some(s), eltern_spur: None });
     }
     for &b in &routing.reihenfolge {
         let bus = &p.busse[b];
-        eintraege.push(Eintrag { id: &bus.id, name: &bus.name, kanal: &bus.kanal, art: KanalArt::Bus, bus: Some(b), spur: None, eltern_spur: None });
+        let aktive_geraete = bus.kanal.geraete.iter().collect();
+        eintraege.push(Eintrag { id: &bus.id, name: &bus.name, kanal: &bus.kanal, aktive_geraete, art: KanalArt::Bus, bus: Some(b), spur: None, eltern_spur: None });
     }
-    eintraege.push(Eintrag { id: MASTER_ID, name: "Master", kanal: &p.master, art: KanalArt::Master, bus: None, spur: None, eltern_spur: None });
+    eintraege.push(Eintrag {
+        id: MASTER_ID,
+        name: "Master",
+        kanal: &p.master,
+        aktive_geraete: p.master.geraete.iter().collect(),
+        art: KanalArt::Master,
+        bus: None,
+        spur: None,
+        eltern_spur: None,
+    });
     // OSY-91: Zeilen-Kanäle aktiver Drum-Kits hinter dem Master anhängen. Indizes `0..ns`
     // bleiben unverändert die Spuren, der topologische Rechenplan ordnet die Zeilen automatisch
     // in Ebene 0 vor ihrer Drum-Kit-Summenspur ein.
     for (si, s) in p.spuren.iter().enumerate() {
-        if let Some(kit) = s.drumkit_aktiv() {
+        if let Some(kit) = drumkit_live(s) {
             for kl in crate::drumkit::aktive_klaenge(kit) {
                 eintraege.push(Eintrag {
                     id: &kl.id,
                     name: &kl.name,
                     kanal: &kl.kanal,
+                    aktive_geraete: kl.kanal.geraete.iter().collect(),
                     art: KanalArt::KitZeile,
                     bus: None,
                     spur: None,
@@ -854,9 +892,9 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         let steuer = u.kanal_steuer.entry(e.id.to_string()).or_insert_with(|| Arc::new(KanalSteuerung::neu())).clone();
         let alt_idx = u.alt.and_then(|l| l.index.get(e.id).copied());
         let alt_geraete = alt_idx.and_then(|j| u.alt.map(|l| &l.geraete[j]));
-        let mut geraete = Vec::with_capacity(e.kanal.geraete.len());
+        let mut geraete = Vec::with_capacity(e.aktive_geraete.len());
         let mut namen = Vec::new();
-        for (gi, g) in e.kanal.geraete.iter().enumerate() {
+        for (gi, g) in e.aktive_geraete.iter().copied().enumerate() {
             // eigenes Gerät (OSY-29): Instanz hier anlegen, außerhalb des Audio-Threads
             let eigen = g.eigen.as_ref().and_then(|e| (u.eigene)(&g.id).map(|pl| (e, pl)));
             let ist_eigen = eigen.is_some();
@@ -987,7 +1025,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
     // (Ziel-Kanal, Gerät, Quellkanal, Abgriff)
     let mut sc_kanten: Vec<(usize, usize, usize, Abgriff)> = Vec::new();
     for (i, e) in eintraege.iter().enumerate() {
-        for (gi, g) in e.kanal.geraete.iter().enumerate() {
+        for (gi, g) in e.aktive_geraete.iter().copied().enumerate() {
             for q in &g.sidechain {
                 let Some(&j) = layout.index.get(q.kanal.as_str()) else { continue };
                 if j == master || sc_kanten.iter().any(|&(a, b, c, _)| (a, b, c) == (i, gi, j)) {
@@ -1045,7 +1083,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         // nur Plugins mit Neben-Eingang bekommen das Signal (die Kante zählt trotzdem für den Plan,
         // damit sich die Reihenfolge nicht ändert, sobald das Plugin geladen ist)
         // (eigene Geräte haben immer einen Neben-Eingang)
-        if !matches!(kanaele[i].geraete[gi].art, GeraetArt::Eigen(_)) && !(u.neben)(&eintraege[i].kanal.geraete[gi].id) {
+        if !matches!(kanaele[i].geraete[gi].art, GeraetArt::Eigen(_)) && !(u.neben)(&eintraege[i].aktive_geraete[gi].id) {
             continue;
         }
         let fx_start = kanaele[j].geraete.iter().take_while(|g| g.instrument).count();

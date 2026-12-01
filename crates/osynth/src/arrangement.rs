@@ -999,6 +999,26 @@ impl Arrangement {
                     }
                     malen::menue_trenner(ui);
                 }
+                // OSY-32: Spur einfrieren / auftauen (pre-fader WAV, Plugins gestoppt)
+                if !spur.ist_ordner() {
+                    if spur.ist_eingefroren() {
+                        if malen::menue_eintrag(ui, "Spur auftauen", "", true).clicked() {
+                            aktionen.push(Aktion::SpurAuftauen(spur.id.clone()));
+                            ui.close();
+                        }
+                    } else {
+                        let hat_clips = spur.clips.iter().any(|c| !c.stumm && c.laenge > 0.0);
+                        if malen::menue_eintrag(ui, "Spur einfrieren", "", hat_clips).clicked() {
+                            aktionen.push(Aktion::SpurEinfrieren { spur: spur.id.clone(), mit_effekten: true });
+                            ui.close();
+                        }
+                        if malen::menue_eintrag(ui, "Spur einfrieren (nur Instrument)", "", hat_clips).clicked() {
+                            aktionen.push(Aktion::SpurEinfrieren { spur: spur.id.clone(), mit_effekten: false });
+                            ui.close();
+                        }
+                    }
+                    malen::menue_trenner(ui);
+                }
                 if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
                     spur.hoehe = None;
                     ui.close();
@@ -1270,6 +1290,11 @@ impl Arrangement {
                 continue;
             }
             let spur_farbe = spur.farbe;
+            let ist_eingefroren = spur.ist_eingefroren();
+            if ist_eingefroren {
+                let eis = Color32::from_rgb(0x52, 0xB8, 0xEC);
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, eis.gamma_multiply(0.05));
+            }
             for c in &spur.clips {
                 if c.position + c.laenge < sichtbar_a || c.position > sichtbar_e {
                     continue;
@@ -1288,6 +1313,15 @@ impl Arrangement {
                 // OSY-26: Steps eines Muster-Clips
                 if let Some(m) = p.muster_von(c) {
                     crate::steps::clip_vorschau(&pa, cr, c, m, px);
+                }
+                if ist_eingefroren {
+                    let eis = Color32::from_rgb(0x52, 0xB8, 0xEC);
+                    pa.rect_filled(cr, CornerRadius::same(3), Color32::from_rgba_unmultiplied(0x16, 0x20, 0x2A, 95));
+                    pa.rect_filled(
+                        Rect::from_min_size(cr.min, vec2(cr.width(), 2.0)),
+                        CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 },
+                        eis,
+                    );
                 }
             }
         }
@@ -1434,7 +1468,11 @@ impl Arrangement {
             self.wz.marquee = None;
             match (&start_clip, wz) {
                 (Some(_), Werkzeug::Schere | Werkzeug::Kleben) => {}
-                (Some((id, cr, _)), _) => {
+                (Some((id, cr, csi)), _) => {
+                    if p.spuren.get(*csi).is_some_and(|s| s.ist_eingefroren()) {
+                        auswahl.spur_setzen(p.spuren[*csi].id.clone());
+                        aktionen.push(Aktion::Meldung("Spur ist eingefroren – zum Bearbeiten auftauen".into()));
+                    } else {
                     if !auswahl.clips.contains(id) {
                         if !mods.shift {
                             auswahl.clips.clear();
@@ -1457,10 +1495,13 @@ impl Arrangement {
                         let urspruenge = auswahl.clips.iter().filter_map(|id| b::clip_finden(p, id).map(|(sp, ci)| (id.clone(), sp, p.spuren[sp].clips[ci].position))).collect();
                         self.ziehen = Some(Ziehen::Clips { start_schlag: s, start_spur: si.map(|x| x as i32).unwrap_or(0), urspruenge, bewegt: false });
                     }
+                    }
                 }
                 (None, Werkzeug::Stift) => {
                     if let Some(si) = si
                         && p.spuren[si].art == SpurArt::Midi
+                        && !p.spuren[si].ist_ordner()
+                        && !p.spuren[si].ist_eingefroren()
                     {
                         let a = self.raster.abrunden(s, t);
                         let takt = zk.takt_bei(a).laenge();
@@ -1485,10 +1526,14 @@ impl Arrangement {
                 Some(Ziehen::Clips { start_schlag, start_spur, urspruenge, .. }) => {
                     let d = s - start_schlag;
                     let ds = spur_bei(m).map(|x| x as i32).unwrap_or(start_spur) - start_spur;
-                    // Spurwechsel nur, wenn alle Clips auf eine passende Spur kommen
+                    // Spurwechsel nur, wenn alle Clips auf eine passende, nicht eingefrorene Spur kommen
                     let ds_ok = urspruenge.iter().all(|(id, sp, _)| {
                         let z = *sp as i32 + ds;
-                        z >= 0 && (z as usize) < p.spuren.len() && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
+                        z >= 0
+                            && (z as usize) < p.spuren.len()
+                            && !p.spuren[z as usize].ist_ordner()
+                            && !p.spuren[z as usize].ist_eingefroren()
+                            && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
                     });
                     let ds = if ds_ok { ds } else { 0 };
                     // Raster: der erste Clip rastet ein, die anderen behalten ihren Abstand

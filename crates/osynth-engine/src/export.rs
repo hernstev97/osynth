@@ -6,7 +6,7 @@ use crate::steuerung::{SteuerOptionen, paar};
 use crate::{Befehl, Export, ExportErgebnis, ExportFormat, ExportOptionen, ExportQuelle, Normalisieren, SampleQuelle, Schutz, StemZiel};
 use osynth_modell::Projekt;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -82,6 +82,141 @@ pub(crate) fn exportieren_erweitert(
             Ok(ExportErgebnis { dateien })
         }
     }
+}
+
+/// Eine Spur offline als 32-Bit-Float-WAV einfrieren (OSY-32, vor Fader/Pan/Sends).
+/// Startet nur die Plugins dieser Spur (plus etwaige Sidechain-Quellen eingefrorener Effekte).
+/// Liefert `(start_schlaege, ende_schlaege)` inkl. Ausklang.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spur_einfrieren(
+    projekt: &Projekt,
+    spur_id: &str,
+    samples: &dyn SampleQuelle,
+    ziel_wav: &Path,
+    sr: u32,
+    mit_effekten: bool,
+    ausklang_s: f64,
+    fortschritt: &mut dyn FnMut(f32),
+) -> Result<(f64, f64), String> {
+    format_pruefen(ExportFormat::Wav { bits: 32 }, sr)?;
+    let quelle_spur = projekt
+        .spur(spur_id)
+        .ok_or_else(|| format!("Spur „{spur_id}“ zum Einfrieren nicht gefunden"))?;
+    if quelle_spur.ist_ordner() {
+        return Err("Ordner-Spuren können nicht direkt eingefroren werden".into());
+    }
+    let ende_spur = quelle_spur
+        .clips
+        .iter()
+        .filter(|c| !c.stumm && c.laenge > 0.0 && c.position.is_finite())
+        .map(|c| c.position + c.laenge)
+        .fold(0.0, f64::max);
+    if !(ende_spur > 0.0) {
+        return Err("Die Spur enthält keine aktiven Clips zum Einfrieren".into());
+    }
+
+    // Transitiv benötigte Sidechain-Quellen der eingefrorenen Geräte sammeln, damit unbeteiligte
+    // Spuren/Busse für das Einfrieren keine Plugin-Prozesse starten müssen.
+    let mut benoetigt: HashSet<String> = HashSet::new();
+    benoetigt.insert(spur_id.to_string());
+    let mut offen: Vec<String> = Vec::new();
+    for g in quelle_spur.kanal.geraete.iter().filter(|g| mit_effekten || g.instrument) {
+        for q in &g.sidechain {
+            if benoetigt.insert(q.kanal.clone()) {
+                offen.push(q.kanal.clone());
+            }
+        }
+    }
+    if let Some(kit) = quelle_spur.drumkit_aktiv() {
+        for kl in crate::drumkit::aktive_klaenge(kit) {
+            for g in &kl.kanal.geraete {
+                for q in &g.sidechain {
+                    if benoetigt.insert(q.kanal.clone()) {
+                        offen.push(q.kanal.clone());
+                    }
+                }
+            }
+        }
+    }
+    while let Some(id) = offen.pop() {
+        // Falls `id` ein Bus oder Summen-Stapel ist, alle einspeisenden Spuren/Busse mitnehmen
+        for s in &projekt.spuren {
+            let speist = matches!(&s.kanal.ausgang, osynth_modell::Ausgang::Bus(b) if *b == id)
+                || s.kanal.sends.iter().any(|x| x.ziel == id)
+                || s.eltern_id.as_deref() == Some(id.as_str());
+            if speist && benoetigt.insert(s.id.clone()) {
+                offen.push(s.id.clone());
+            }
+            if s.id == id {
+                for g in &s.kanal.geraete {
+                    for q in &g.sidechain {
+                        if benoetigt.insert(q.kanal.clone()) {
+                            offen.push(q.kanal.clone());
+                        }
+                    }
+                }
+            }
+        }
+        for b in &projekt.busse {
+            let speist = matches!(&b.kanal.ausgang, osynth_modell::Ausgang::Bus(z) if *z == id)
+                || b.kanal.sends.iter().any(|x| x.ziel == id);
+            if speist && benoetigt.insert(b.id.clone()) {
+                offen.push(b.id.clone());
+            }
+            if b.id == id {
+                for g in &b.kanal.geraete {
+                    for q in &g.sidechain {
+                        if benoetigt.insert(q.kanal.clone()) {
+                            offen.push(q.kanal.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut p = projekt.clone();
+    p.spuren.retain(|s| benoetigt.contains(&s.id));
+    p.busse.retain(|b| benoetigt.contains(&b.id));
+    for s in &mut p.spuren {
+        s.kanal.solo = false;
+        if let Some(kit) = &mut s.drumkit {
+            for kl in &mut kit.klaenge {
+                kl.kanal.solo = false;
+            }
+        }
+    }
+    for b in &mut p.busse {
+        b.kanal.solo = false;
+    }
+    if let Some(s) = p.spuren.iter_mut().find(|s| s.id == spur_id) {
+        s.eingefroren = None;
+        s.kanal.lautstaerke_db = 0.0;
+        s.kanal.pan = 0.0;
+        s.kanal.stumm = false;
+        s.kanal.solo = true;
+        s.kanal.sends.clear();
+        s.kanal.ausgang = osynth_modell::Ausgang::Master;
+        s.eltern_id = None;
+        if !mit_effekten {
+            s.kanal.geraete.retain(|g| g.instrument);
+        }
+        // Fader-/Pan-/Stumm-/Send-Automation bleibt live; nur Plugin-Automation eingefrorener
+        // Geräte wird mit eingebacken.
+        let behalten_ids: HashSet<String> = s.kanal.geraete.iter().map(|g| g.id.clone()).collect();
+        s.kanal.automation.kurven.retain(|k| {
+            matches!(&k.ziel, osynth_modell::AutomationsZiel::Parameter { plugin, .. } if behalten_ids.contains(plugin))
+        });
+    }
+    p.master = osynth_modell::Kanal::master();
+    p.varispeed = osynth_modell::Varispeed::default();
+
+    let (l, r) = rendern(&p, samples, Some((0.0, ende_spur)), sr, ausklang_s.max(0.0), fortschritt)?;
+    let dauer_s = l.len() as f64 / sr as f64;
+    let ende_schlaege = p.zeitkarte().schlag(dauer_s).max(ende_spur);
+    kod::datei_schreiben(ziel_wav, sr, ExportFormat::Wav { bits: 32 }, &l, &r)?;
+    fortschritt(1.0);
+    Ok((0.0, ende_schlaege))
 }
 
 fn format_pruefen(format: ExportFormat, sr: u32) -> Result<(), String> {

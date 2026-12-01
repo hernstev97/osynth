@@ -90,6 +90,8 @@ pub fn spurkopf_mit_ordner(
     let ist_ordner = spur.ist_ordner();
     let ist_ordner_stapel = spur.ist_ordner_stapel();
     let ist_summen_stapel = spur.ist_summen_stapel();
+    let ist_eingefroren = spur.ist_eingefroren();
+    const EIS_BLAU: egui::Color32 = egui::Color32::from_rgb(0x52, 0xB8, 0xEC);
 
     // Fläche, Einrückung (bei Kindern), Farbbalken, untere Linie
     let bg = if ausgewaehlt {
@@ -117,6 +119,10 @@ pub fn spurkopf_mit_ordner(
     };
     let balken = Rect::from_x_y_ranges(rect.left() + einzug..=rect.left() + einzug + 4.0, rect.top()..=rect.bottom());
     painter.rect_filled(balken, 0.0, farbe);
+    if ist_eingefroren {
+        let eis = Rect::from_x_y_ranges(balken.right()..=balken.right() + 2.0, rect.top()..=rect.bottom());
+        painter.rect_filled(eis, 0.0, EIS_BLAU);
+    }
     widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
 
     let innen_l = rect.left() + einzug + 4.0 + 10.0;
@@ -126,7 +132,7 @@ pub fn spurkopf_mit_ordner(
     let z1 = oben + 9.5;
     let z2 = oben + 19.0 + 9.0 + 9.0;
 
-    // --- Zeile 1: M S R rechts (Ordner-Spuren haben M/S, aber kein R/I)
+    // --- Zeile 1: M S R rechts (Ordner- und eingefrorene Spuren haben M/S, aber kein R/I)
     let knopf = vec2(22.0, 19.0);
     let i_x = innen_r - knopf.x;
     let r_x = i_x - 8.0 - knopf.x;
@@ -134,7 +140,7 @@ pub fn spurkopf_mit_ordner(
     let m_x = s_x - 8.0 - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     bedien.extend([kr(m_x), kr(s_x)]);
-    if !ist_ordner {
+    if !ist_ordner && !ist_eingefroren {
         bedien.extend([kr(r_x), kr(i_x)]);
     }
     // Automation (OSY-21): Regler zeigen bei Read den Kurvenwert und melden, wenn sie bewegt werden
@@ -146,7 +152,7 @@ pub fn spurkopf_mit_ordner(
     if widgets::schalter(ui, kr(s_x), id.with("s"), Schalter::Solo, spur.kanal.solo).clicked() {
         spur.kanal.solo = !spur.kanal.solo;
     }
-    if !ist_ordner {
+    if !ist_ordner && !ist_eingefroren {
         if widgets::schalter(ui, kr(r_x), id.with("r"), Schalter::Aufnahme, spur.aufnahme).clicked() {
             spur.aufnahme = !spur.aufnahme;
         }
@@ -200,6 +206,16 @@ pub fn spurkopf_mit_ordner(
             theme::T_HI,
         );
         x += w + 8.0;
+        if let Some(ef) = &spur.eingefroren {
+            let badge = if ef.mit_effekten { "Eingefroren" } else { "Eingefr. · Inst." };
+            let bb = widgets::textbreite(ui, badge, theme::schrift_medium(10.5)) + 10.0;
+            if x + bb <= text_ende {
+                let br = Rect::from_min_size(pos2(x, z1 - 8.0), vec2(bb, 16.0));
+                painter.rect_filled(br, 3.0, EIS_BLAU.gamma_multiply(0.18));
+                painter.text(br.center(), Align2::CENTER_CENTER, badge, theme::schrift_medium(10.5), EIS_BLAU);
+                x = br.right() + 6.0;
+            }
+        }
         if ist_ordner {
             let badge = if ist_summen_stapel {
                 format!("Summen · {}", ordner_ctx.kinder)
