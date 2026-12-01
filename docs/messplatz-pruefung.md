@@ -143,13 +143,13 @@ Größter Fehler des Betrags je Filterart und Abtastrate (dB, Hörbereich, Soll 
 |---|---:|---:|---|---:|---:|
 | Dateien, die sich zwischen zwei Läufen unterscheiden (von 3933) | 0 Dateien | 0 Dateien | `lauf1 gegen lauf2` | 1 | 1 |
 
-Verglichen: 3933 Dateien je Lauf (Rohaufnahmen, JSON, Bilder, Berichte, Ergebnisse der Python-Rechnung), ohne die CPU-Messung (`leistung.json`, `leistung.md`). SHA-256 über alle Datei-Hashes des ersten Laufs: `5d05640a3acbff293bac854aea3942a1a1b57a59b77709d58df4d6ce09b26321`.
+Verglichen: 3933 Dateien je Lauf (Rohaufnahmen, JSON, Bilder, Berichte, Ergebnisse der Python-Rechnung), ohne die CPU-Messung (`leistung.json`, `leistung.md`). SHA-256 über alle Datei-Hashes des ersten Laufs: `bc74c98bb7c7318766c41f3c6471cf4a0e43242c4fa065c30eb291053aff9557`.
 
 ## 8. CPU-Last und Vergleich
 
 | Größe | Grenze | größter Wert | bei Fall | Prüfungen | bestanden |
 |---|---:|---:|---|---:|---:|
-| CPU: Median der Blockzeit über der eingestellten Last | je Fall | 95 ns | `echo_100us` | 2 | 2 |
+| CPU: Median der Blockzeit über der eingestellten Last | je Fall | 156 ns | `echo_500us` | 2 | 2 |
 | CPU: Median unter der eingestellten Last | 0 ns | 0 ns | `echo_100us` | 2 | 2 |
 | Vergleich: Kandidat gegen sich selbst | 0 | 0  | `vergleich` | 1 | 1 |
 | Vergleich: Ort der größten Abweichung (Mittenfrequenz der Glocken) | 0,1 % | 0,003 % | `vergleich` | 1 | 1 |
@@ -159,8 +159,8 @@ CPU-Messung gegen künstliche Last im Plugin-Prozess (Blockzeiten; diese Zahlen 
 
 | eingestellte Last | Median | Mittel | 99 % | Maximum |
 |---:|---:|---:|---:|---:|
-| 100 µs | 100,1 µs | 100,1 µs | 100,2 µs | 102,2 µs |
-| 500 µs | 500,1 µs | 500,1 µs | 500,2 µs | 501,4 µs |
+| 100 µs | 100,1 µs | 100,7 µs | 124,6 µs | 170 µs |
+| 500 µs | 500,2 µs | 500,2 µs | 500,4 µs | 525 µs |
 
 ## 9. Gegenkontrolle: verstimmte Geräte fallen durch
 
