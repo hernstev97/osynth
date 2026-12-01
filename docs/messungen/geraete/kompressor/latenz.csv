@@ -1,0 +1,15 @@
+typ,verzerrung,gemeldet_samples,gemeldet_instanz_samples,impuls_spitze_bei_sample,laufzeit_tiefe_frequenzen_samples
+digital,Aus,0,0,0,0.000
+digital,Clip,0,0,5,4.714
+studio_vca,Aus,0,0,0,0.000
+studio_vca,Clip,0,0,5,4.714
+studio_fet,Aus,0,0,0,0.000
+studio_fet,Clip,0,0,5,4.714
+klassik_vca,Aus,0,0,0,0.000
+klassik_vca,Clip,0,0,5,4.714
+bus_vca,Aus,0,0,0,0.000
+bus_vca,Clip,0,0,5,4.714
+vintage_fet,Aus,0,0,0,0.000
+vintage_fet,Clip,0,0,5,4.715
+opto,Aus,0,0,0,0.000
+opto,Clip,0,0,5,4.714

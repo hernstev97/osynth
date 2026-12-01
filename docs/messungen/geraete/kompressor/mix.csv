@@ -1,0 +1,15 @@
+typ,verzerrung,rest_mix50_gegen_summe_dbfs,rest_mix0_gegen_eingang_dbfs,frequenzgang_abweichung_mix50_db
+digital,Aus,-150.5,-400.0,0.0000
+digital,Hart,-150.5,-12.3,0.0015
+studio_vca,Aus,-150.5,-400.0,0.0000
+studio_vca,Hart,-150.5,-12.3,0.0015
+studio_fet,Aus,-150.5,-400.0,0.0000
+studio_fet,Hart,-150.5,-12.3,0.0015
+klassik_vca,Aus,-150.5,-400.0,0.0000
+klassik_vca,Hart,-150.5,-12.3,0.0015
+bus_vca,Aus,-150.5,-400.0,0.0000
+bus_vca,Hart,-150.5,-12.3,0.0015
+vintage_fet,Aus,-150.5,-400.0,0.0000
+vintage_fet,Hart,-150.5,-12.3,0.0015
+opto,Aus,-150.5,-400.0,0.0000
+opto,Hart,-150.5,-12.3,0.0015

@@ -1,0 +1,15 @@
+typ,ratio,grenze_db,gemessen_db
+digital,30,48.000,47.971
+digital,1.3,38.719,16.154
+studio_vca,30,36.000,35.968
+studio_vca,1.3,5.206,5.206
+studio_fet,30,26.000,26.000
+studio_fet,1.3,11.008,10.930
+klassik_vca,30,44.000,43.986
+klassik_vca,1.3,35.493,15.459
+bus_vca,30,48.000,47.971
+bus_vca,1.3,48.000,16.154
+vintage_fet,30,19.000,18.979
+vintage_fet,1.3,19.000,14.285
+opto,30,41.000,40.422
+opto,1.3,41.000,16.062
