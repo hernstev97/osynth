@@ -217,6 +217,28 @@ impl Dynamik {
         self.pegel_db = -200.0;
     }
 
+    /// Filterart des Detektors für die Art eines Bands (Glocke: Bandpass, Shelf: Tief- bzw.
+    /// Hochpass).
+    pub fn detektor_art(typ: EqTyp) -> Art {
+        match typ {
+            EqTyp::TiefenRegal => Art::Tiefpass,
+            EqTyp::HoehenRegal => Art::Hochpass,
+            _ => Art::Bandpass,
+        }
+    }
+
+    /// Der Detektor hört ab jetzt etwas anderes (andere Filterart oder anderer Kanalweg, Umbau
+    /// des Bands): Die Zustände der Detektorfilter werden geleert, und die automatische Schwelle
+    /// lernt neu. Der geglättete Pegel und der Stand der Regelung bleiben, damit der Versatz des
+    /// Bands nicht springt.
+    pub fn umstimmen(&mut self) {
+        self.filter.zuruecksetzen();
+        self.bp[0].zuruecksetzen();
+        self.bp[1].zuruecksetzen();
+        self.lang = 0.0;
+        self.lang_takte = 0;
+    }
+
     /// Anteil 0 … 1 im Augenblick.
     pub fn anteil(&self) -> f64 {
         self.anteil
@@ -235,11 +257,8 @@ impl Dynamik {
     /// Detektorfilter an Art, Frequenz und Güte des Bands anpassen (im Takt; billig, wenn sich
     /// nichts geändert hat). `sofort`: nicht gleiten.
     pub fn filter_anpassen(&mut self, e: &Entwerfer, typ: EqTyp, frequenz: f64, q: f64, takt: u32, takt_rate: f64, sofort: bool) {
-        let (art, q) = match typ {
-            EqTyp::TiefenRegal => (Art::Tiefpass, Q0),
-            EqTyp::HoehenRegal => (Art::Hochpass, Q0),
-            _ => (Art::Bandpass, q.clamp(DETEKTOR_Q_MIN, DETEKTOR_Q_MAX)),
-        };
+        let art = Dynamik::detektor_art(typ);
+        let q = if art == Art::Bandpass { q.clamp(DETEKTOR_Q_MIN, DETEKTOR_Q_MAX) } else { Q0 };
         if self.entworfen == (art, frequenz, q) && !sofort {
             return;
         }

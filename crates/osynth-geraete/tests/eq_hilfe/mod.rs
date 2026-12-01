@@ -72,3 +72,24 @@ pub fn rauschen(n: usize, amplitude: f32, saat: u64) -> Vec<f32> {
         })
         .collect()
 }
+
+/// Rosa Rauschen (Filter nach Paul Kellett über weißem Rauschen), Effektivwert rund
+/// `amplitude` / 4.
+pub fn rosa(n: usize, amplitude: f32, saat: u64) -> Vec<f32> {
+    let mut b = [0.0f64; 7];
+    rauschen(n, 1.0, saat)
+        .into_iter()
+        .map(|w| {
+            let w = w as f64;
+            b[0] = 0.99886 * b[0] + w * 0.0555179;
+            b[1] = 0.99332 * b[1] + w * 0.0750759;
+            b[2] = 0.96900 * b[2] + w * 0.1538520;
+            b[3] = 0.86650 * b[3] + w * 0.3104856;
+            b[4] = 0.55000 * b[4] + w * 0.5329522;
+            b[5] = -0.7616 * b[5] - w * 0.0168980;
+            let p = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362;
+            b[6] = w * 0.115926;
+            (p * 0.11 * amplitude as f64) as f32
+        })
+        .collect()
+}

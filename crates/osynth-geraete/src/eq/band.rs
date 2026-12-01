@@ -1,7 +1,37 @@
-//! Ein Band des Kanal-EQ: Einstellungen mit Glättung, Filterkaskade, Dynamik und die Blende
-//! beim Umbau (an/aus, Art, Flanke, Kanal).
+//! Ein Band des Kanal-EQ: Einstellungen mit Glättung, Filterkaskade, Dynamik, die Blende beim
+//! Ein- und Ausschalten und die Überblendung beim Umbau (Art, Flanke, Kanal).
+//!
+//! # Umbau ohne Lücke (ge-17)
+//! Wechselt der [`Aufbau`] eines laufenden Bands, rechnen altes und neues Filter
+//! [`UEBERBLENDE_S`] lang nebeneinander auf demselben Eingang, und das Band blendet von der
+//! Wirkung des alten auf die des neuen über. Das Band wirkt also durchgehend; nur in dieser
+//! Zeit kostet es die doppelte Rechenzeit. Beide Kaskaden gehören von Anfang an zum Band
+//! (kein Speicher im Audio-Thread).
+//!
+//! * **Altes Filter:** läuft mit seinen letzten Koeffizienten aus (auch dem letzten Versatz
+//!   der Dynamik), es folgt den Reglern nicht mehr.
+//! * **Neues Filter:** beginnt mit den Zielwerten von Frequenz, Gain, Q und Dynamik (die
+//!   Überblendung ist die Glättung) und mit leerem Zustand. Sein Einschwingen fällt in den
+//!   Anfang der Blende, wo es noch kaum Gewicht hat ([`gewicht`]). Gemessen ist das besser als
+//!   ein Start auf dem Augenblickswert des Signals, der bei Tönen über der Bandfrequenz einen
+//!   Stoß macht (Messbericht, Abschnitt „Umbau“). Ein tiefes, steiles Filter schwingt länger
+//!   ein, als die Blende dauert; das war auch vorher so und ginge nur mit einem Vorlauf aus
+//!   gespeichertem Signal weg.
+//! * **Blende:** Summe der Gewichte 1 (beide Filter rechnen dasselbe Signal, ihre Ausgänge
+//!   sind verwandt; so wird es nie lauter als das lautere der beiden). Wo sich die Phasen der
+//!   beiden Filter stark unterscheiden (nahe der Eckfrequenz bei großem Wechsel der Flanke),
+//!   liegt der Pegel in der Mitte der Blende kurz darunter.
+//! * **Zweiter Umbau während der Blende:** wartet, bis sie fertig ist, und beginnt dann vom
+//!   gerade erreichten Filter aus; es zählt der letzte Stand. So rechnen nie mehr als zwei
+//!   Filter, und nichts springt. Solange er wartet, behält das laufende Filter seine Werte
+//!   von Frequenz, Gain und Q (die neuen gehören schon zum nächsten Filter).
+//! * **Dynamik:** Detektor und Regelung laufen weiter, der Versatz des Bands bleibt stehen
+//!   und folgt von dort dem Pegel. Hört der Detektor nach dem Umbau etwas anderes (andere
+//!   Filterart, anderer Kanalweg), lernt die automatische Schwelle neu.
+//! * **Kanalweg:** Jedes der beiden Filter rechnet auf seinem eigenen Weg (Stereo, Links,
+//!   Rechts, Mitte, Seite); überblendet wird, was sie am linken und rechten Kanal ändern.
 use super::dynamik::{DynEinstellung, Dynamik};
-use super::{BLENDE_S, GLEITZEIT_S, TAKT};
+use super::{BLENDE_S, GLEITZEIT_S, TAKT, UEBERBLENDE_S};
 use crate::bausteine::filter::{Art, Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{LogRampe, Rampe};
 use osynth_modell::{DynQuelle, EQ_FLANKEN, EqKanal, EqTyp};
@@ -26,12 +56,72 @@ pub fn vorgabe(band: &osynth_modell::EqBand, gain_db: f64) -> Vorgabe {
     Vorgabe::neu(art(band.typ), band.frequenz, gain_db, band.q, band.ordnung())
 }
 
-/// Aufbau eines Bands: Ändert er sich, wird das Band kurz aus- und wieder eingeblendet.
+/// Aufbau eines Bands: Ändert er sich, überblendet das Band vom alten auf das neue Filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Aufbau {
     typ: EqTyp,
     ordnung: usize,
     kanal: EqKanal,
+}
+
+/// Gewicht des neuen Filters beim Stand `u` (0 … 1) der Überblendung; das alte hat `1 − w`.
+/// Weicher Anfang und weiches Ende (Steigung 0): Die Hüllkurve hat keinen Knick, und das neue
+/// Filter hat die ersten Millisekunden fast kein Gewicht, während es einschwingt.
+#[inline]
+pub fn gewicht(u: f64) -> f64 {
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// Was ein Filter auf dem Kanalweg `kanal` am linken und rechten Kanal ändert (Ausgang minus
+/// Eingang), für ein Stück von höchstens [`TAKT`] Samples.
+#[inline]
+fn aenderung(kaskade: &mut Kaskade, kanal: EqKanal, l: &[f64], r: &[f64], dl: &mut [f64; TAKT], dr: &mut [f64; TAKT]) {
+    let n = l.len();
+    if kaskade.ruht() {
+        dl[..n].fill(0.0);
+        dr[..n].fill(0.0);
+        return;
+    }
+    match kanal {
+        EqKanal::Stereo => {
+            dl[..n].copy_from_slice(l);
+            dr[..n].copy_from_slice(r);
+            kaskade.prozess_stereo(&mut dl[..n], &mut dr[..n]);
+            for i in 0..n {
+                dl[i] -= l[i];
+                dr[i] -= r[i];
+            }
+        }
+        EqKanal::Links => {
+            dl[..n].copy_from_slice(l);
+            kaskade.prozess_mono(&mut dl[..n]);
+            for i in 0..n {
+                dl[i] -= l[i];
+            }
+            dr[..n].fill(0.0);
+        }
+        EqKanal::Rechts => {
+            dr[..n].copy_from_slice(r);
+            kaskade.prozess_mono(&mut dr[..n]);
+            for i in 0..n {
+                dr[i] -= r[i];
+            }
+            dl[..n].fill(0.0);
+        }
+        EqKanal::Mitte | EqKanal::Seite => {
+            let vz = if kanal == EqKanal::Mitte { 1.0 } else { -1.0 };
+            let mut roh = [0.0; TAKT];
+            for i in 0..n {
+                roh[i] = 0.5 * (l[i] + vz * r[i]);
+            }
+            dl[..n].copy_from_slice(&roh[..n]);
+            kaskade.prozess_mono(&mut dl[..n]);
+            for i in 0..n {
+                dl[i] -= roh[i];
+                dr[i] = vz * dl[i];
+            }
+        }
+    }
 }
 
 /// Woher ein Band sein Signal und die Quelle seines Detektors bekommt (ein Stück des Blocks).
@@ -61,10 +151,16 @@ pub struct Band {
     // --- Lauf ---
     /// Aufbau, mit dem das Band gerade rechnet (`None` = Band ruht)
     lauf: Option<Aufbau>,
-    /// Anteil des bearbeiteten Signals, 0 … 1 (Blende beim Umbau), je Sample
+    /// Anteil des bearbeiteten Signals, 0 … 1 (Blende beim Ein- und Ausschalten), je Sample
     mix: Rampe,
     kaskade: Kaskade,
     satz: Satz,
+    /// Aufbau des alten Filters, solange ein Umbau überblendet (`None` = kein Umbau)
+    alt: Option<Aufbau>,
+    /// das alte Filter: läuft mit seinen letzten Koeffizienten aus
+    kaskade_alt: Kaskade,
+    /// Stand der Überblendung, 0 (nur das alte Filter) … 1 (nur das neue), je Sample
+    ueber: Rampe,
     dynamik: Dynamik,
     /// zuletzt entworfen für (Frequenz, wirksamer Gain, Q)
     entworfen: (f64, f64, f64),
@@ -93,6 +189,9 @@ impl Band {
             mix: Rampe::neu(0.0, BLENDE_S, abtastrate),
             kaskade: Kaskade::neu(),
             satz: Satz::DURCHLASS,
+            alt: None,
+            kaskade_alt: Kaskade::neu(),
+            ueber: Rampe::neu(1.0, UEBERBLENDE_S, abtastrate),
             dynamik: Dynamik::neu(),
             entworfen: (0.0, 0.0, 0.0),
             versatz_db: 0.0,
@@ -163,9 +262,15 @@ impl Band {
         self.versatz_db
     }
 
-    /// Zahl der Abschnitte zweiter Ordnung, die gerade rechnen.
+    /// Zahl der Abschnitte zweiter Ordnung, die gerade rechnen (während eines Umbaus beide
+    /// Filter).
     pub fn abschnitte(&self) -> usize {
-        self.kaskade.abschnitte()
+        self.kaskade.abschnitte() + self.kaskade_alt.abschnitte()
+    }
+
+    /// Überblendet das Band gerade von einem alten auf ein neues Filter?
+    pub fn ueberblendet(&self) -> bool {
+        self.alt.is_some()
     }
 
     fn vorgabe(&self, a: Aufbau, gain_db: f64) -> Vorgabe {
@@ -177,10 +282,56 @@ impl Band {
         ((self.gain.wert() + versatz_roh) * skalierung).clamp(-90.0, 90.0)
     }
 
+    /// Das alte Filter eines Umbaus wegräumen.
+    fn ueberblendung_beenden(&mut self) {
+        self.alt = None;
+        self.kaskade_alt.setzen(&Satz::DURCHLASS);
+        self.ueber.setzen(1.0);
+    }
+
+    /// Umbau am laufenden Band: Das bisherige Filter wird zum alten und läuft aus, das neue
+    /// beginnt mit dem Ziel-Aufbau, den Zielwerten der Regler und leerem Zustand; die
+    /// Überblendung startet (siehe Modulkopf).
+    fn umbauen(&mut self, e: &Entwerfer, detektor: &Entwerfer, skalierung: f64, abtastrate: f64) {
+        let Some(alt) = self.lauf else { return };
+        let neu = self.aufbau();
+        std::mem::swap(&mut self.kaskade, &mut self.kaskade_alt);
+        self.alt = Some(alt);
+        self.lauf = Some(neu);
+        self.frequenz.einrasten();
+        self.gain.einrasten();
+        self.q.einrasten();
+        self.dynamik_db.einrasten();
+        self.dyn_e.dynamik_db = self.dynamik_db.wert();
+        // Dynamik: Detektor und Regelung laufen weiter, der Versatz bleibt stehen
+        let mut versatz_roh = 0.0;
+        if self.dynamisch() {
+            let anders = !self.dynamik_aktiv || Dynamik::detektor_art(alt.typ) != Dynamik::detektor_art(neu.typ) || alt.kanal != neu.kanal;
+            if anders && self.dynamik_aktiv {
+                self.dynamik.umstimmen();
+            }
+            self.dynamik.filter_anpassen(detektor, neu.typ, self.frequenz.wert(), self.q.wert(), TAKT as u32, abtastrate / TAKT as f64, anders);
+            self.dynamik_aktiv = true;
+            versatz_roh = self.dyn_e.dynamik_db * self.dynamik.anteil();
+        } else if self.dynamik_aktiv {
+            self.dynamik.zuruecksetzen();
+            self.dynamik_aktiv = false;
+        }
+        self.versatz_db = versatz_roh * skalierung;
+        let g = self.gain_wirksam(skalierung, versatz_roh);
+        e.entwerfen(&self.vorgabe(neu, g), &mut self.satz);
+        self.entworfen = (self.frequenz.wert(), g, self.q.wert());
+        self.kaskade.setzen(&Satz::DURCHLASS);
+        self.kaskade.setzen(&self.satz);
+        self.ueber.setzen(0.0);
+        self.ueber.ziel(1.0);
+    }
+
     /// Band mit dem Ziel-Aufbau neu aufsetzen (Zustände leer).
     fn aufsetzen(&mut self, e: &Entwerfer, detektor: &Entwerfer, skalierung: f64, abtastrate: f64) {
         let a = self.aufbau();
         self.lauf = Some(a);
+        self.ueberblendung_beenden();
         self.dynamik.zuruecksetzen();
         self.dynamik_aktiv = false;
         self.versatz_db = 0.0;
@@ -207,6 +358,7 @@ impl Band {
         } else {
             self.lauf = None;
             self.kaskade.setzen(&Satz::DURCHLASS);
+            self.ueberblendung_beenden();
             self.mix.setzen(0.0);
             self.versatz_db = 0.0;
         }
@@ -215,6 +367,7 @@ impl Band {
     /// Filter- und Detektorzustand löschen, Einstellungen bleiben.
     pub fn zuruecksetzen(&mut self) {
         self.kaskade.zuruecksetzen();
+        self.kaskade_alt.zuruecksetzen();
         self.dynamik.zuruecksetzen();
         self.versatz_db = 0.0;
     }
@@ -241,30 +394,43 @@ impl Band {
                 return;
             }
             Some(a) => {
-                if !soll || a != self.aufbau() {
+                if !soll {
                     self.mix.ziel(0.0);
                     if self.mix.wert() == 0.0 && !self.mix.laeuft() {
-                        if soll {
-                            self.aufsetzen(e, detektor, skalierung, abtastrate);
-                            self.mix.ziel(1.0);
-                        } else {
-                            self.lauf = None;
-                            self.kaskade.setzen(&Satz::DURCHLASS);
-                            self.versatz_db = 0.0;
-                        }
+                        self.lauf = None;
+                        self.kaskade.setzen(&Satz::DURCHLASS);
+                        self.ueberblendung_beenden();
+                        self.versatz_db = 0.0;
                         return;
                     }
                 } else {
                     self.mix.ziel(1.0);
                 }
+                // Überblendung fertig: Das alte Filter verschwindet.
+                if self.alt.is_some() && self.ueber.wert() == 1.0 && !self.ueber.laeuft() {
+                    self.ueberblendung_beenden();
+                }
+                // Umbau: altes und neues Filter überblenden. Läuft schon eine Überblendung,
+                // wartet der nächste Umbau, bis sie fertig ist.
+                if soll && self.alt.is_none() && a != self.aufbau() {
+                    self.umbauen(e, detektor, skalierung, abtastrate);
+                }
             }
         }
         let Some(a) = self.lauf else { return };
         // --- Glättung ---
-        let f = self.frequenz.weiter();
-        let q = self.q.weiter();
-        self.gain.weiter();
-        self.dyn_e.dynamik_db = self.dynamik_db.weiter();
+        // Wartet ein Umbau auf das Ende der laufenden Überblendung, gehören die neuen Werte der
+        // Regler schon zum nächsten Filter: Das jetzige behält seine, bis der Umbau beginnt
+        // (er übernimmt die Zielwerte dann ohne Gleiten).
+        if soll && a != self.aufbau() {
+            self.dyn_e.dynamik_db = self.dynamik_db.wert();
+        } else {
+            self.frequenz.weiter();
+            self.q.weiter();
+            self.gain.weiter();
+            self.dyn_e.dynamik_db = self.dynamik_db.weiter();
+        }
+        let (f, q) = (self.frequenz.wert(), self.q.wert());
         // --- Dynamik ---
         let mut versatz_roh = 0.0;
         if self.dynamisch() {
@@ -301,6 +467,19 @@ impl Band {
             }
         }
         let voll = self.mix.wert() == 1.0 && !self.mix.laeuft();
+        if let Some(alt) = self.alt {
+            // Umbau: beide Filter rechnen denselben Eingang, überblendet wird ihre Wirkung
+            let (mut al, mut ar, mut nl, mut nr) = ([0.0; TAKT], [0.0; TAKT], [0.0; TAKT], [0.0; TAKT]);
+            aenderung(&mut self.kaskade_alt, alt.kanal, s.l, s.r, &mut al, &mut ar);
+            aenderung(&mut self.kaskade, a.kanal, s.l, s.r, &mut nl, &mut nr);
+            for i in 0..n {
+                let w = gewicht(self.ueber.weiter());
+                let m = if voll { 1.0 } else { self.mix.weiter() };
+                s.l[i] += (al[i] + (nl[i] - al[i]) * w) * m;
+                s.r[i] += (ar[i] + (nr[i] - ar[i]) * w) * m;
+            }
+            return;
+        }
         if self.kaskade.ruht() {
             // Durchlass (z. B. Glocke mit 0 dB): nichts rechnen, die Blende läuft weiter
             if !voll {
@@ -367,6 +546,67 @@ mod tests {
     use super::*;
     use crate::eq::soll;
     use osynth_modell::EqBand;
+
+    #[test]
+    fn gewicht_der_ueberblendung_ist_weich_und_summiert_auf_eins() {
+        assert_eq!((gewicht(0.0), gewicht(0.5), gewicht(1.0)), (0.0, 0.5, 1.0));
+        let mut vor = 0.0;
+        for i in 1..=1000 {
+            let u = i as f64 / 1000.0;
+            let w = gewicht(u);
+            // steigt stetig, nie steiler als 1,5 (Mitte); altes und neues Gewicht ergeben 1
+            assert!(w > vor && w - vor < 1.5001 / 1000.0, "{u}: {vor} → {w}");
+            assert!((gewicht(1.0 - u) - (1.0 - w)).abs() < 1e-12);
+            vor = w;
+        }
+        // weicher Anfang: nach einem Zehntel der Zeit erst 2,8 % (linear wären es 10 %)
+        assert!((gewicht(0.1) - 0.028).abs() < 1e-12);
+    }
+
+    #[test]
+    fn umbau_rechnet_mit_zwei_filtern_nur_waehrend_der_ueberblendung() {
+        let fs = 48_000.0;
+        let (e, d) = (Entwerfer::neu(fs), Entwerfer::ohne_korrektur(fs));
+        let mut b = Band::neu(fs);
+        b.benutzt = true;
+        b.typ(EqTyp::Hochpass);
+        b.flanke(3); // 24 dB/Okt: zwei Abschnitte
+        b.frequenz(100.0);
+        b.einrasten(&e, &d, 1.0, fs);
+        assert!(!b.ueberblendet());
+        let ruhe = b.abschnitte();
+        assert_eq!(ruhe, 2);
+        let takte = |b: &mut Band, n: usize| {
+            for _ in 0..n {
+                b.takt(&e, &d, 1.0, fs);
+                let (mut l, mut r) = ([0.1; TAKT], [0.1; TAKT]);
+                b.rechnen(&mut Stueck { l: &mut l, r: &mut r, eigen: None, sidechain: None });
+            }
+        };
+        takte(&mut b, 4);
+        b.flanke(5); // 48 dB/Okt: vier Abschnitte
+        takte(&mut b, 1);
+        assert!(b.ueberblendet(), "der Umbau beginnt im nächsten Takt");
+        assert_eq!(b.abschnitte(), 2 + 4, "altes und neues Filter rechnen nebeneinander");
+        // 10 ms = 30 Takte bei 48 kHz: danach ist das alte Filter weg
+        takte(&mut b, 29);
+        assert!(b.ueberblendet());
+        takte(&mut b, 1);
+        assert!(!b.ueberblendet(), "nach 10 ms ist die Überblendung fertig");
+        assert_eq!(b.abschnitte(), 4);
+        // zweiter Umbau während der Überblendung: wartet, nie mehr als zwei Filter
+        b.flanke(7); // 96 dB/Okt: acht Abschnitte
+        takte(&mut b, 5);
+        b.flanke(1); // 12 dB/Okt, noch während 48 → 96 überblendet
+        takte(&mut b, 5);
+        assert_eq!(b.abschnitte(), 4 + 8);
+        takte(&mut b, 21);
+        assert!(b.ueberblendet(), "der wartende Umbau beginnt, sobald der erste fertig ist");
+        assert_eq!(b.abschnitte(), 8 + 1);
+        takte(&mut b, 30);
+        assert!(!b.ueberblendet());
+        assert_eq!(b.abschnitte(), 1);
+    }
 
     #[test]
     fn vorgabe_der_bausteine_ist_die_soll_kurve() {
