@@ -903,7 +903,8 @@ impl StepEditor {
         let inhalt_b = ma.breite(steps, gruppe) + RAND;
         // die Zeile „+ Zeile“ gibt es nur, wenn man Zeilen anlegen kann
         let inhalt_h = (m.zeilen.len() + usize::from(!gesperrt)) as f32 * ma.zeile_h;
-        let bl = widgets::BILDLAUF_B;
+        // af-09: Die Leisten liegen über der Fläche und nehmen keinen Platz weg
+        let bl = 0.0;
         // OSY-27: mit Fenster kein Bildlauf, nur dessen Steps sind zu sehen
         let fenster = self.ansicht.fenster.map(|(von, anzahl)| {
             let von = von.min(steps - 1);
@@ -1153,14 +1154,13 @@ impl StepEditor {
 
         // Bildlaufleisten
         if waag {
-            let r = Rect::from_min_max(pos2(steps_x, flaeche.max.y), pos2(flaeche.max.x, flaeche.max.y + bl));
-            pa.rect_filled(Rect::from_min_max(pos2(rect.min.x, flaeche.max.y), pos2(rect.max.x, flaeche.max.y + bl)), 0.0, theme::PANEL);
+            let r = Rect::from_min_max(pos2(steps_x, flaeche.max.y - widgets::BILDLAUF_B), flaeche.max);
             if let Some(v) = widgets::bildlaufleiste(ui, r, Id::unique("steps-bildlauf-x"), widgets::Richtung::Waagerecht, inhalt_b as f64, sicht_b as f64, self.scroll_x as f64) {
                 self.scroll_x = v as f32;
             }
         }
         if senk {
-            let r = Rect::from_min_max(pos2(flaeche.max.x, flaeche.min.y), pos2(rect.max.x, flaeche.max.y));
+            let r = Rect::from_min_max(pos2(flaeche.max.x - widgets::BILDLAUF_B, flaeche.min.y), flaeche.max);
             if let Some(v) = widgets::bildlaufleiste(ui, r, Id::unique("steps-bildlauf-y"), widgets::Richtung::Senkrecht, inhalt_h as f64, flaeche.height() as f64, self.scroll_y as f64) {
                 self.scroll_y = v as f32;
             }

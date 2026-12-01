@@ -197,6 +197,8 @@ pub struct Pianoroll {
     anschlag_rest: f32,
     /// Notenfläche im letzten Bild
     gitter: Rect,
+    /// Streifen der Bildlaufleisten im letzten Bild (waagrecht, senkrecht)
+    lauf: (Rect, Rect),
 }
 
 impl Default for Pianoroll {
@@ -226,6 +228,7 @@ impl Default for Pianoroll {
             ablage: Vec::new(),
             anschlag_rest: 0.0,
             gitter: Rect::NOTHING,
+            lauf: (Rect::NOTHING, Rect::NOTHING),
         }
     }
 }
@@ -240,6 +243,13 @@ impl Pianoroll {
 
     pub fn gitter(&self) -> Rect {
         self.gitter
+    }
+
+    /// Streifen der Bildlaufleisten im letzten Bild (waagrecht am unteren Rand des Editors,
+    /// senkrecht am rechten Rand der Noten), für Tests und Bilder. Die Leisten liegen über
+    /// der Fläche und sind nur zu sehen, wenn gescrollt wird oder die Maus dort steht (af-09).
+    pub fn bildlauf_lage(&self) -> (Rect, Rect) {
+        self.lauf
     }
 
     /// Anschlag-Spur im letzten Bild (Fläche, Zeitachse, Clipanfang), `None` = ausgeblendet.
@@ -672,26 +682,28 @@ impl Pianoroll {
         let spur_id = d.projekt.spuren[si].id.clone();
         let farbe = theme::spurfarbe(d.projekt.spuren[si].clips[ci].farbe.unwrap_or(d.projekt.spuren[si].farbe));
         let lineal_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y), pos2(rect.max.x, rect.min.y + LINEAL_H));
-        // Bildlaufleisten rechts und unten (OSY-3)
-        // darunter die Anschlag-Spur mit Trenner (OSY-13), ganz unten die waagrechte Leiste
+        // unter den Noten die Anschlag-Spur mit Trenner (OSY-13). Die Bildlaufleisten (OSY-3)
+        // liegen über der Fläche und nehmen keinen Platz weg (af-09): senkrecht am rechten
+        // Rand der Noten, waagrecht am unteren Rand des Editors
         let dicke = bildlauf::DICKE;
         let spur_h = if self.anschlag_an {
             if self.anschlag_h <= 0.0 {
                 self.anschlag_h = (rect.height() * 0.2).round().clamp(ANSCHLAG_MIN, ANSCHLAG_H);
             }
-            let max = ((rect.height() - LINEAL_H - dicke - TRENNER_H) * 0.6).max(ANSCHLAG_MIN);
+            let max = ((rect.height() - LINEAL_H - TRENNER_H) * 0.6).max(ANSCHLAG_MIN);
             self.anschlag_h = self.anschlag_h.clamp(ANSCHLAG_MIN, max);
             self.anschlag_h + TRENNER_H
         } else {
             0.0
         };
-        let noten_unten = rect.max.y - dicke - spur_h;
+        let noten_unten = rect.max.y - spur_h;
         let tasten_r = Rect::from_min_max(pos2(rect.min.x, rect.min.y + LINEAL_H), pos2(rect.min.x + KLAVIATUR_B, noten_unten));
-        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), pos2(rect.max.x - dicke, noten_unten));
+        let gitter_r = Rect::from_min_max(pos2(rect.min.x + KLAVIATUR_B, rect.min.y + LINEAL_H), pos2(rect.max.x, noten_unten));
         let lauf_w = Rect::from_min_max(pos2(gitter_r.min.x, rect.max.y - dicke), pos2(gitter_r.max.x, rect.max.y));
-        let lauf_s = Rect::from_min_max(pos2(gitter_r.max.x, gitter_r.min.y), pos2(rect.max.x, gitter_r.max.y));
+        let lauf_s = Rect::from_min_max(pos2(gitter_r.max.x - dicke, gitter_r.min.y), gitter_r.max);
+        self.lauf = (lauf_w, lauf_s);
         let trenner_r = Rect::from_min_max(pos2(rect.min.x, noten_unten), pos2(rect.max.x, noten_unten + TRENNER_H));
-        let spur_r = Rect::from_min_max(pos2(gitter_r.min.x, trenner_r.max.y), pos2(gitter_r.max.x, rect.max.y - dicke));
+        let spur_r = Rect::from_min_max(pos2(gitter_r.min.x, trenner_r.max.y), pos2(gitter_r.max.x, rect.max.y));
         let skala_r = Rect::from_min_max(pos2(rect.min.x, spur_r.min.y), pos2(gitter_r.min.x, spur_r.max.y));
         self.gitter = gitter_r;
 
@@ -915,27 +927,6 @@ impl Pianoroll {
         }
         if self.folgen && d.status.spielt && (px_ph > gitter_r.max.x - 10.0 || px_ph < x0) && self.ziehen.is_none() {
             self.achse.links = (d.status.position - 0.05 * gitter_r.width() as f64 / self.achse.px_pro_schlag).max(0.0);
-        }
-
-        // Bildlaufleisten (OSY-3): waagrecht bis zwei Takte hinter dem Clip, senkrecht
-        // über alle 128 Töne (gezählt von oben)
-        let inhalt_w = (0.0, (clip_pos + clip_len + 2.0 * takt).max(self.achse.links + 1.0));
-        let sicht_w = (self.achse.links, gitter_r.width() as f64 / self.achse.px_pro_schlag);
-        if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_w, Id::unique("roll-lauf-w"), Richtung::Waagrecht, inhalt_w, sicht_w) {
-            self.achse.links = neu.max(0.0);
-        }
-        let zeilen = (gitter_r.height() / self.zeile_h) as f64;
-        if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_s, Id::unique("roll-lauf-s"), Richtung::Senkrecht, (0.0, 128.0), (128.0 - self.oben as f64, zeilen)) {
-            self.oben = (128.0 - neu as f32).clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
-        }
-        let ecke_u = Rect::from_min_max(pos2(rect.min.x, rect.max.y - dicke), pos2(gitter_r.min.x, rect.max.y));
-        pa.rect_filled(ecke_u, 0.0, theme::PANEL);
-        malen::hstrich(&pa, ecke_u.min.x, ecke_u.max.x, ecke_u.min.y, theme::LINE);
-        let rechts = Rect::from_min_max(pos2(gitter_r.max.x, gitter_r.max.y), rect.max);
-        pa.rect_filled(rechts, 0.0, theme::PANEL);
-        if self.anschlag_spur.is_some() {
-            malen::vstrich(&pa, rechts.min.x, spur_r.min.y, spur_r.max.y, theme::LINE);
-            malen::hstrich(&pa, rechts.min.x, rechts.max.x, spur_r.max.y, theme::LINE);
         }
 
         // ---------- Bedienung im Gitter ----------
@@ -1265,6 +1256,19 @@ impl Pianoroll {
             self.taste(t_, d.projekt, d.status.position);
         }
         let _ = tempo;
+
+        // Bildlaufleisten (OSY-3, af-09) zuletzt: Sie liegen über Noten, Anschlag-Spur und
+        // Playhead und bekommen, solange sie sichtbar sind, den Klick in ihrem Streifen.
+        // Waagrecht bis zwei Takte hinter dem Clip, senkrecht über alle 128 Töne (von oben)
+        let inhalt_w = (0.0, (clip_pos + clip_len + 2.0 * takt).max(self.achse.links + 1.0));
+        let sicht_w = (self.achse.links, gitter_r.width() as f64 / self.achse.px_pro_schlag);
+        if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_w, Id::unique("roll-lauf-w"), Richtung::Waagrecht, inhalt_w, sicht_w) {
+            self.achse.links = neu.max(0.0);
+        }
+        let zeilen = (gitter_r.height() / self.zeile_h) as f64;
+        if let Some(neu) = bildlauf::bildlaufleiste(ui, lauf_s, Id::unique("roll-lauf-s"), Richtung::Senkrecht, (0.0, 128.0), (128.0 - self.oben as f64, zeilen)) {
+            self.oben = (128.0 - neu as f32).clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
+        }
     }
 
     /// Vorhören: alte Note aus, neue an (None = nur aus).
@@ -1285,7 +1289,8 @@ impl Pianoroll {
 
 /// Innenrand des Aufklappfelds: rundum gleich, die Bedienelemente fluchten mit dem Titel.
 const QUANT_FELD_RAND: f32 = 10.0;
-/// Breite der Bedienelemente im Aufklappfeld
+/// Breite der Bedienelemente im Aufklappfeld (mindestens; die Rastergruppe gibt sie vor,
+/// wenn ihre Beschriftungen mehr brauchen)
 const QUANT_FELD_B: f32 = 320.0;
 /// Abstand zwischen zwei Zeilen des Aufklappfelds
 const QUANT_FELD_ABSTAND: f32 = 6.0;
@@ -1293,28 +1298,28 @@ const QUANT_FELD_ABSTAND: f32 = 6.0;
 /// Inhalt des Aufklappfelds: Raster, Stärke, Swing, Enden. Jede Änderung wirkt sofort auf
 /// die Noten ([`Pianoroll::quant_sofort`]) und gilt auch für Q und den Knopf.
 fn quant_feld(ui: &mut egui::Ui, q: &mut QuantWerte, editor: Raster) {
-    const B: f32 = QUANT_FELD_B;
-    ui.set_width(B);
-    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-    // Titel: Versalien bündig mit der linken Kante der Bedienelemente
-    let (tr, _) = ui.allocate_exact_size(vec2(B, 16.0), Sense::hover());
-    malen::text_gesperrt(ui.painter(), pos2(tr.min.x, tr.min.y + 6.0), Align2::LEFT_CENTER, "QUANTISIEREN", theme::schrift_semibold(9.5), theme::T_3, 0.8);
-    ui.add_space(QUANT_FELD_ABSTAND);
-    // Raster: „Editor“ folgt dem Raster der Pianoroll; die Gruppe füllt die ganze Breite
+    // Raster: „Editor“ folgt dem Raster der Pianoroll. Die Gruppe gibt die Breite des Felds
+    // vor, alle Zeilen darunter sind genauso breit (gemeinsame Kanten links und rechts)
     let mut segs = vec![Segment::text("Editor").an(q.raster.is_none()).tipp(format!("Raster des Editors ({})", editor.name()))];
     segs.extend(QUANT_RASTER.iter().map(|r| Segment::text(r.name()).an(q.raster == Some(*r)).min_b(0.0)));
-    let (r, _) = ui.allocate_exact_size(vec2(B, theme::GRP_SM_H), Sense::hover());
-    let frei = B - malen::grp_breite(ui.painter(), GrpArt::Klein, &segs);
-    if frei > 0.0 {
-        // Rest gleichmäßig auf die Segmente verteilen (auf ganze Punkte), den Rundungsrest ans erste
-        let je = (frei / segs.len() as f32).floor();
-        let rest = frei - je * segs.len() as f32;
-        let p = ui.painter().clone();
-        for (i, s) in segs.iter_mut().enumerate() {
-            let b = malen::grp_breite(&p, GrpArt::Klein, std::slice::from_ref(s));
-            s.min_b = Some(b + je + if i == 0 { rest } else { 0.0 });
-        }
+    let p = ui.painter().clone();
+    let mut breiten: Vec<f32> = segs.iter().map(|s| malen::grp_breite(&p, GrpArt::Klein, std::slice::from_ref(s)).ceil()).collect();
+    let natur: f32 = breiten.iter().sum();
+    let b = QUANT_FELD_B.max(natur);
+    // Rest gleichmäßig auf die Segmente verteilen (ganze Punkte), den Rundungsrest ans erste
+    let je = ((b - natur) / segs.len() as f32).floor();
+    breiten.iter_mut().for_each(|x| *x += je);
+    breiten[0] += b - natur - je * segs.len() as f32;
+    for (s, x) in segs.iter_mut().zip(&breiten) {
+        s.min_b = Some(*x);
     }
+    ui.set_width(b);
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+    // Titel: Versalien bündig mit der linken Kante der Bedienelemente
+    let (tr, _) = ui.allocate_exact_size(vec2(b, 16.0), Sense::hover());
+    malen::text_gesperrt(ui.painter(), pos2(tr.min.x, tr.min.y + 6.0), Align2::LEFT_CENTER, "QUANTISIEREN", theme::schrift_semibold(9.5), theme::T_3, 0.8);
+    ui.add_space(QUANT_FELD_ABSTAND);
+    let (r, _) = ui.allocate_exact_size(vec2(b, theme::GRP_SM_H), Sense::hover());
     let (rs, _) = malen::grp(ui, Id::unique("quant-raster"), pos2(r.min.x, r.center().y), GrpArt::Klein, &segs);
     for (i, resp) in rs.iter().enumerate() {
         if resp.clicked() {
@@ -1323,12 +1328,12 @@ fn quant_feld(ui: &mut egui::Ui, q: &mut QuantWerte, editor: Raster) {
     }
     ui.add_space(QUANT_FELD_ABSTAND);
     let triole = matches!(q.raster.unwrap_or(editor), Raster::AchtelTriole | Raster::SechzehntelTriole);
-    wertleiste(ui, Id::unique("quant-staerke"), B, "Stärke", &mut q.staerke, 0.0, 1.0, 1.0, true);
+    wertleiste(ui, Id::unique("quant-staerke"), b, "Stärke", &mut q.staerke, 0.0, 1.0, 1.0, true);
     ui.add_space(QUANT_FELD_ABSTAND);
-    wertleiste(ui, Id::unique("quant-swing"), B, "Swing", &mut q.swing, 0.5, 0.75, 0.5, !triole);
+    wertleiste(ui, Id::unique("quant-swing"), b, "Swing", &mut q.swing, 0.5, 0.75, 0.5, !triole);
     ui.add_space(QUANT_FELD_ABSTAND);
-    let seg = Segment::text("Notenenden").an(q.enden).tipp("Auch die Notenenden auf das Raster setzen").min_b(B);
-    let (r, _) = ui.allocate_exact_size(vec2(B, theme::GRP_SM_H), Sense::hover());
+    let seg = Segment::text("Notenenden").an(q.enden).tipp("Auch die Notenenden auf das Raster setzen").min_b(b);
+    let (r, _) = ui.allocate_exact_size(vec2(b, theme::GRP_SM_H), Sense::hover());
     let (rs, _) = malen::grp(ui, Id::unique("quant-enden"), pos2(r.min.x, r.center().y), GrpArt::Klein, &[seg]);
     if rs[0].clicked() {
         q.enden = !q.enden;

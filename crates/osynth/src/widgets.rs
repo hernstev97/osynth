@@ -957,7 +957,13 @@ pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
 }
 
 // ---------------------------------------------------------------------------
-// Bildlaufleiste (OSY-3; Arrangement, später Pianoroll)
+// Bildlaufleiste (OSY-3; Arrangement, Pianoroll, Step-Sequencer)
+//
+// af-09 (Stevens Antwort vom 1.12.: wie macOS): Die Leiste liegt über der Fläche und nimmt
+// keinen Platz weg. Sie erscheint, wenn der Nutzer scrollt oder zoomt und wenn die Maus am
+// Rand der Fläche stehen bleibt, bleibt sichtbar, solange man sie überfährt oder zieht, und
+// blendet danach weich aus. Ausgeblendet nimmt sie keine Klicks an: Was am Rand unter ihr
+// liegt, bleibt bedienbar.
 // ---------------------------------------------------------------------------
 
 /// Richtung einer Bildlaufleiste.
@@ -967,13 +973,39 @@ pub enum Richtung {
     Senkrecht,
 }
 
-/// Dicke einer Bildlaufleiste in Punkten (Fläche); der Griff ist 6 Punkte stark.
+/// Breite des Streifens am Rand der Fläche, in dem die Leiste liegt und greifbar ist (Punkte).
 pub const BILDLAUF_B: f32 = 10.0;
 /// Kürzester Griff in Punkten.
 const GRIFF_MIN: f32 = 24.0;
-/// Farben: Griff ruhend, beim Überfahren/Ziehen.
-pub const GRIFF: Color32 = rgb(0x45454a);
-pub const GRIFF_AKTIV: Color32 = rgb(0x6b6b71);
+/// Stärke des Griffs: ruhend, beim Überfahren und Ziehen (macOS: der Griff wird breiter).
+const GRIFF_D: f32 = 6.0;
+const GRIFF_D_AKTIV: f32 = 8.0;
+/// Abstand der Bahn (Weg des Griffs) vom Anfang des Streifens.
+const BAHN_RAND: f32 = 2.0;
+/// Am Ende des Streifens bleibt die Ecke frei, in der sich waagerechte und senkrechte Leiste
+/// treffen (macOS): Der Griff läuft nie hinein, die Bahn-Fläche reicht bis zum Rand.
+const BAHN_ECKE: f32 = BILDLAUF_B;
+/// Griff ruhend und beim Überfahren/Ziehen: hell und durchscheinend, damit er auf dunkler
+/// Fläche und auf farbigen Clips gleich lesbar ist; dazu eine dunkle 1-px-Kontur.
+pub const GRIFF: Color32 = Color32::from_rgba_premultiplied(0x74, 0x74, 0x78, 0xb8);
+pub const GRIFF_AKTIV: Color32 = Color32::from_rgba_premultiplied(0xa4, 0xa4, 0xaa, 0xe6);
+const GRIFF_KONTUR: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0x60);
+/// Bahn hinter dem Griff, nur beim Überfahren und Ziehen (macOS): fast deckendes Panel.
+const BAHN: Color32 = Color32::from_rgba_premultiplied(0x1f, 0x1f, 0x21, 0xe0);
+
+/// So lange bleibt die Leiste nach dem letzten Anlass voll sichtbar (macOS: etwa 1 s) …
+pub const BILDLAUF_STEHZEIT: f64 = 1.0;
+/// … und so lange dauert danach die Blende.
+pub const BILDLAUF_BLENDE: f64 = 0.25;
+/// So lange muss die Maus im Randstreifen stehen, bis die Leiste von allein erscheint. Ohne
+/// Verzug blitzte sie bei jedem Überqueren des Rands auf, und ein Klick auf eine Note, einen
+/// Clip oder einen Reglerpunkt am Rand träfe immer die Leiste. Ein Druck in dieser Zeit geht
+/// an den Inhalt; danach bleibt die Leiste weg, bis die Maus den Streifen verlässt.
+/// (Frage an Steven: sofort, mit Verzug oder nur beim Scrollen wie in macOS?)
+pub const BILDLAUF_RAND_VERZUG: f64 = 0.3;
+/// Eine Änderung des Ausschnitts zeigt die Leiste nur, wenn höchstens so lange vorher eine
+/// Eingabe kam (Rad, Taste, Maustaste). Das Mitlaufen mit dem Playhead zeigt sie nicht.
+const EINGABE_FRIST: f64 = 0.15;
 
 /// Lage des Griffs entlang der Leiste: (Anfang, Länge) in Punkten ab Leistenanfang.
 /// `inhalt`, `sichtbar`, `versatz` in derselben Einheit (Schläge, Punkte …).
@@ -997,68 +1029,174 @@ pub fn griff_zu_versatz(laenge: f32, inhalt: f64, sichtbar: f64, griff_anfang: f
     (griff_anfang / weg).clamp(0.0, 1.0) as f64 * (inhalt - sichtbar)
 }
 
-/// Schlanke Bildlaufleiste, flach wie F: Fläche wie das Panel, darin ein runder Griff.
-/// Griff ziehen verschiebt, Klick daneben blättert eine Seite. `inhalt` = Länge des ganzen
-/// Inhalts, `sichtbar` = Länge des sichtbaren Ausschnitts, `versatz` = sein Anfang (gleiche
-/// Einheit). Liefert den neuen Versatz (0 … inhalt − sichtbar), wenn der Nutzer ihn ändert.
+/// Länge der Bahn (Weg des Griffs) in einem Streifen der Länge `streifen`, für Tests und
+/// Bilder: Die Bahn beginnt [`bahn_anfang`] hinter dem Anfang des Streifens.
+pub fn bahn_laenge(streifen: f32) -> f32 {
+    streifen - BAHN_RAND - BAHN_ECKE
+}
+
+/// Abstand der Bahn vom Anfang des Streifens.
+pub fn bahn_anfang() -> f32 {
+    BAHN_RAND
+}
+
+/// Deckkraft der Leiste `dt` Sekunden nach dem letzten Anlass: erst voll, dann die Blende.
+pub fn bildlauf_deckkraft(dt: f64) -> f32 {
+    if dt <= BILDLAUF_STEHZEIT {
+        1.0
+    } else {
+        (1.0 - (dt - BILDLAUF_STEHZEIT) / BILDLAUF_BLENDE).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// Was sich eine Leiste von Bild zu Bild merkt (im Speicher von egui, je Leiste).
+#[derive(Clone, Copy, Debug, Default)]
+struct LeisteZustand {
+    /// Ausschnitt im letzten Bild (`None` = noch keins)
+    ausschnitt: Option<(f64, f64)>,
+    /// Zeit des letzten Anlasses: gescrollt, gezoomt, Maus am Rand, überfahren, gezogen
+    anlass: Option<f64>,
+    /// Zeit der letzten Eingabe (Rad, Taste, Maustaste)
+    eingabe: Option<f64>,
+    /// seit wann die Maus im Randstreifen steht
+    rand_seit: Option<f64>,
+    /// Im Randstreifen wurde der Inhalt unter der ausgeblendeten Leiste bedient: Bis die
+    /// Maus den Streifen verlässt, erscheint die Leiste nicht von allein.
+    rand_gesperrt: bool,
+}
+
+/// Schlanke Bildlaufleiste über der Fläche, flach wie F: ein runder Griff, beim Überfahren
+/// breiter und mit Bahn. `rect` ist der Streifen am Rand der Fläche ([`BILDLAUF_B`] stark)
+/// über dessen ganze Länge; die Ecke am Ende lässt der Griff selbst frei. Griff ziehen verschiebt, Klick daneben blättert eine Seite. `inhalt` =
+/// Länge des ganzen Inhalts, `sichtbar` = Länge des sichtbaren Ausschnitts, `versatz` = sein
+/// Anfang (gleiche Einheit). Liefert den neuen Versatz (0 … inhalt − sichtbar), wenn der
+/// Nutzer ihn ändert.
+///
+/// Wichtig: nach den Bedienflächen aufrufen, über denen die Leiste liegt (die später
+/// angemeldete Fläche bekommt den Klick), und zuletzt zeichnen.
 pub fn bildlaufleiste(ui: &mut Ui, rect: Rect, id: Id, richtung: Richtung, inhalt: f64, sichtbar: f64, versatz: f64) -> Option<f64> {
     let ppp = ui.pixels_per_point();
     let kante = |v: f32| (v * ppp).round() / ppp;
     let rect = Rect::from_min_max(pos2(kante(rect.min.x), kante(rect.min.y)), pos2(kante(rect.max.x), kante(rect.max.y)));
-    let p = ui.painter_at(rect);
-    p.rect_filled(rect, 0.0, theme::PANEL);
     let waag = richtung == Richtung::Waagerecht;
-    // 1-px-Trennlinie zur Fläche
-    if waag {
-        linie_h(&p, rect.min.x, rect.max.x, rect.min.y + linienbreite(ppp) / 2.0, theme::LINE);
-    } else {
-        linie_v(&p, rect.min.x + linienbreite(ppp) / 2.0, rect.min.y, rect.max.y, theme::LINE);
-    }
-    let (anf, len) = if waag { (rect.min.x + 2.0, rect.width() - 4.0) } else { (rect.min.y + 2.0, rect.height() - 4.0) };
-    if len <= 4.0 {
+    let (anf, len) = if waag { (rect.min.x + bahn_anfang(), bahn_laenge(rect.width())) } else { (rect.min.y + bahn_anfang(), bahn_laenge(rect.height())) };
+    let zustand_id = id.with("zustand");
+    let mut z: LeisteZustand = ui.data(|m| m.get_temp(zustand_id)).unwrap_or_default();
+    let vorher = z.ausschnitt.replace((versatz, sichtbar));
+    // passt alles ins Bild, gibt es nichts zu verschieben und keine Leiste (macOS)
+    if inhalt <= sichtbar * (1.0 + 1e-9) || len <= 4.0 {
+        z = LeisteZustand { ausschnitt: z.ausschnitt, ..Default::default() };
+        ui.data_mut(|m| m.insert_temp(zustand_id, z));
         return None;
     }
-    let (g0, gl) = griff_lage(len, inhalt, sichtbar, versatz);
-    let quer = if waag { (rect.center().y - 3.0, rect.center().y + 3.0) } else { (rect.center().x - 3.0, rect.center().x + 3.0) };
-    let griff = if waag {
-        Rect::from_min_max(pos2(kante(anf + g0), kante(quer.0)), pos2(kante(anf + g0 + gl), kante(quer.1)))
-    } else {
-        Rect::from_min_max(pos2(kante(quer.0), kante(anf + g0)), pos2(kante(quer.1), kante(anf + g0 + gl)))
-    };
-    let resp = ui.interact(rect, id, Sense::click_and_drag());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, if waag { "Bildlauf waagrecht" } else { "Bildlauf senkrecht" }));
-    let entlang = |pos: Pos2| if waag { pos.x } else { pos.y };
-    let griff_id = id.with("griff");
-    let mut neu = None;
-    let passt = inhalt > sichtbar;
-    if resp.drag_started() && passt
-        && let Some(d) = ui.input(|i| i.pointer.press_origin())
-    {
-        let an = entlang(d) - anf;
-        // Druck neben den Griff: Griff mittig dorthin, dann weiterziehen (Logic/macOS)
-        let fass = if an >= g0 && an <= g0 + gl { an - g0 } else { gl / 2.0 };
-        ui.data_mut(|m| m.insert_temp(griff_id, fass));
+    let (jetzt, eingabe, taste_unten) = ui.input(|i| {
+        let eingabe = i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0 || i.pointer.any_down() || i.pointer.any_released() || !i.keys_down.is_empty();
+        (i.time, eingabe, i.pointer.any_down())
+    });
+    if eingabe {
+        z.eingabe = Some(jetzt);
     }
-    if resp.dragged() && passt
-        && let (Some(m), Some(fass)) = (resp.interact_pointer_pos(), ui.data(|m| m.get_temp::<f32>(griff_id)))
-    {
-        neu = Some(griff_zu_versatz(len, inhalt, sichtbar, entlang(m) - anf - fass));
+    // Anlass 1: Der Nutzer hat gescrollt oder gezoomt (Rad, Kürzel, Z, Knöpfe)
+    let geaendert = vorher.is_some_and(|(v, s)| (v - versatz).abs() > 1e-9 * (1.0 + versatz.abs()) || (s - sichtbar).abs() > 1e-9 * (1.0 + sichtbar.abs()));
+    if geaendert && z.eingabe.is_some_and(|t| jetzt - t <= EINGABE_FRIST) {
+        z.anlass = Some(jetzt);
     }
-    if resp.drag_stopped() {
-        ui.data_mut(|m| m.remove::<f32>(griff_id));
-    }
-    if resp.clicked() && passt
-        && let Some(m) = resp.interact_pointer_pos()
-    {
-        let an = entlang(m) - anf;
-        if an < g0 {
-            neu = Some((versatz - sichtbar).max(0.0));
-        } else if an > g0 + gl {
-            neu = Some((versatz + sichtbar).min(inhalt - sichtbar));
+    // Anlass 2: Die Maus steht im Randstreifen (nicht unter einem Menü, nicht mitten im Ziehen)
+    let maus = ui.ctx().pointer_hover_pos().filter(|m| rect.contains(*m) && ui.ctx().layer_id_at(*m) == Some(ui.layer_id()));
+    let war_sichtbar = z.anlass.is_some_and(|t| bildlauf_deckkraft(jetzt - t) > 0.0);
+    if maus.is_none() {
+        z.rand_seit = None;
+        z.rand_gesperrt = false;
+    } else if !war_sichtbar {
+        if taste_unten {
+            // der Druck gilt dem Inhalt unter der ausgeblendeten Leiste
+            z.rand_gesperrt = true;
+        }
+        let seit = *z.rand_seit.get_or_insert(jetzt);
+        if !z.rand_gesperrt && jetzt - seit >= BILDLAUF_RAND_VERZUG {
+            z.anlass = Some(jetzt);
         }
     }
-    let aktiv = resp.hovered() || resp.dragged();
-    p.rect_filled(griff, CornerRadius::same(3), if aktiv && passt { GRIFF_AKTIV } else { GRIFF });
+    let mut neu = None;
+    let mut aktiv = false;
+    let (g0, gl) = griff_lage(len, inhalt, sichtbar, versatz);
+    if z.anlass.is_some_and(|t| bildlauf_deckkraft(jetzt - t) > 0.0) {
+        // sichtbar: greifbar (liegt über der Fläche, bekommt den Klick im Streifen)
+        let resp = ui.interact(rect, id, Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ScrollBar, true, if waag { "Bildlauf waagrecht" } else { "Bildlauf senkrecht" }));
+        let entlang = |pos: Pos2| if waag { pos.x } else { pos.y };
+        let griff_id = id.with("griff");
+        if resp.drag_started()
+            && let Some(d) = ui.input(|i| i.pointer.press_origin())
+        {
+            let an = entlang(d) - anf;
+            // Druck neben den Griff: Griff mittig dorthin, dann weiterziehen (Logic/macOS)
+            let fass = if an >= g0 && an <= g0 + gl { an - g0 } else { gl / 2.0 };
+            ui.data_mut(|m| m.insert_temp(griff_id, fass));
+        }
+        if resp.dragged()
+            && let (Some(m), Some(fass)) = (resp.interact_pointer_pos(), ui.data(|m| m.get_temp::<f32>(griff_id)))
+        {
+            neu = Some(griff_zu_versatz(len, inhalt, sichtbar, entlang(m) - anf - fass));
+        }
+        if resp.drag_stopped() {
+            ui.data_mut(|m| m.remove::<f32>(griff_id));
+        }
+        if resp.clicked()
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            let an = entlang(m) - anf;
+            if an < g0 {
+                neu = Some((versatz - sichtbar).max(0.0));
+            } else if an > g0 + gl {
+                neu = Some((versatz + sichtbar).min(inhalt - sichtbar));
+            }
+        }
+        aktiv = resp.hovered() || resp.dragged() || resp.is_pointer_button_down_on();
+        if aktiv {
+            // Anlass 3: überfahren oder gezogen; der Zeiger gehört der Leiste, nicht dem Inhalt darunter
+            z.anlass = Some(jetzt);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+        }
+    }
+    let dt = z.anlass.map(|t| jetzt - t);
+    let deck = dt.map_or(0.0, bildlauf_deckkraft);
+    if deck > 0.0 {
+        let p = ui.painter_at(rect);
+        let mal = |c: Color32| c.gamma_multiply(deck);
+        if aktiv {
+            p.rect_filled(rect, 0.0, mal(BAHN));
+            // 1-px-Trennlinie zur Fläche
+            if waag {
+                linie_h(&p, rect.min.x, rect.max.x, rect.min.y + linienbreite(ppp) / 2.0, mal(theme::LINE));
+            } else {
+                linie_v(&p, rect.min.x + linienbreite(ppp) / 2.0, rect.min.y, rect.max.y, mal(theme::LINE));
+            }
+        }
+        let d = if aktiv { GRIFF_D_AKTIV } else { GRIFF_D };
+        let mitte = if waag { rect.center().y } else { rect.center().x };
+        let quer = (kante(mitte - d / 2.0), kante(mitte + d / 2.0));
+        let griff = if waag {
+            Rect::from_min_max(pos2(kante(anf + g0), quer.0), pos2(kante(anf + g0 + gl), quer.1))
+        } else {
+            Rect::from_min_max(pos2(quer.0, kante(anf + g0)), pos2(quer.1, kante(anf + g0 + gl)))
+        };
+        let rund = CornerRadius::same((d / 2.0).round() as u8);
+        p.rect_filled(griff, rund, mal(if aktiv { GRIFF_AKTIV } else { GRIFF }));
+        p.rect_stroke(griff, rund, Stroke::new(linienbreite(ppp), mal(GRIFF_KONTUR)), egui::StrokeKind::Outside);
+    }
+    // neu zeichnen nur, solange sich etwas ändert: zum Beginn der Blende, während der Blende,
+    // und wenn die Maus im Randstreifen wartet
+    match dt {
+        Some(dt) if deck > 0.0 && dt < BILDLAUF_STEHZEIT => ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(BILDLAUF_STEHZEIT - dt)),
+        Some(_) if deck > 0.0 => ui.ctx().request_repaint(),
+        _ => {
+            if let Some(seit) = z.rand_seit.filter(|_| !z.rand_gesperrt && !taste_unten) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((BILDLAUF_RAND_VERZUG - (jetzt - seit)).max(0.0)));
+            }
+        }
+    }
+    ui.data_mut(|m| m.insert_temp(zustand_id, z));
     neu
 }
 
@@ -1197,6 +1335,18 @@ mod tests {
         // 1,7: 2 px breit → Pixelkante
         let y = linie_lage(10.2, 1.7);
         assert!(((y * 1.7) - (y * 1.7).round()).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bildlaufleiste_blendet_aus() {
+        // voll sichtbar bis zum Ende der Stehzeit, dann linear bis null
+        assert_eq!(bildlauf_deckkraft(0.0), 1.0);
+        assert_eq!(bildlauf_deckkraft(BILDLAUF_STEHZEIT), 1.0);
+        assert!((bildlauf_deckkraft(BILDLAUF_STEHZEIT + BILDLAUF_BLENDE / 2.0) - 0.5).abs() < 1e-6);
+        assert_eq!(bildlauf_deckkraft(BILDLAUF_STEHZEIT + BILDLAUF_BLENDE), 0.0);
+        assert_eq!(bildlauf_deckkraft(1e6), 0.0);
+        // der Griff lässt am Ende des Streifens die Ecke frei
+        assert_eq!(bahn_anfang() + bahn_laenge(300.0) + BILDLAUF_B, 300.0);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use crate::widgets;
 use eframe::egui::{self, Id, Rect};
 
-/// Dicke der Leiste in Punkten (wie im Arrangement).
+/// Breite des Streifens am Rand, in dem die Leiste liegt (wie im Arrangement).
 pub const DICKE: f32 = widgets::BILDLAUF_B;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,12 +21,18 @@ fn umrechnen(inhalt: (f64, f64), sichtbar: (f64, f64)) -> (f64, f64, f64) {
     (a, (e - a).max(0.0), sichtbar.0 - a)
 }
 
-/// Lage des Griffs entlang der Leiste (Anfang, Länge in Punkten) für `laenge` Punkte Leiste.
+/// Lage des Griffs entlang der Leiste (Anfang, Länge in Punkten) für `laenge` Punkte Bahn
+/// ([`bahn`] rechnet den Streifen in die Bahn um).
 /// `inhalt` = (anfang, ende) des ganzen Bereichs, `sichtbar` = (anfang, länge) des
 /// Ausschnitts, beides in derselben Einheit (z. B. Schläge oder Halbtöne).
 pub fn griff(laenge: f32, inhalt: (f64, f64), sichtbar: (f64, f64)) -> (f32, f32) {
     let (_, l, v) = umrechnen(inhalt, sichtbar);
     widgets::griff_lage(laenge, l, sichtbar.1, v)
+}
+
+/// Bahn des Griffs in einem Streifen der Länge `streifen`: (Abstand vom Anfang, Länge).
+pub fn bahn(streifen: f32) -> (f32, f32) {
+    (widgets::bahn_anfang(), widgets::bahn_laenge(streifen))
 }
 
 /// Umkehrung von [`griff`]: Griffanfang in Punkten → Anfang des Ausschnitts.
@@ -35,8 +41,9 @@ pub fn versatz(laenge: f32, inhalt: (f64, f64), sichtbar: (f64, f64), griff_x: f
     a + widgets::griff_zu_versatz(laenge, l, sichtbar.1, griff_x)
 }
 
-/// Leiste in `rect` zeichnen und bedienen (gemeinsame Leiste). Liefert den neuen Anfang des
-/// Ausschnitts, wenn er sich ändern soll.
+/// Leiste im Streifen `rect` zeichnen und bedienen (gemeinsame Leiste: liegt über der Fläche
+/// und blendet sich aus, af-09). Liefert den neuen Anfang des Ausschnitts, wenn er sich
+/// ändern soll.
 pub fn bildlaufleiste(ui: &mut egui::Ui, rect: Rect, id: Id, richtung: Richtung, inhalt: (f64, f64), sichtbar: (f64, f64)) -> Option<f64> {
     let (a, l, v) = umrechnen(inhalt, sichtbar);
     let r = match richtung {
