@@ -13,3 +13,5 @@
 /third_party/vcsl/
 # Vorführvideos (erzeugt mit cargo run --release -p osynth --example vorfuehrung)
 /docs/video/
+# Python-Umgebung der Messplatz-Gegenprobe (tools/messplatz-gegenprobe/einrichten.sh)
+/tools/messplatz-gegenprobe/.venv/
