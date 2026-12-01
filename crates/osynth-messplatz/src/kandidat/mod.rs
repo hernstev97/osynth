@@ -16,6 +16,10 @@
 //! | `referenz:<json>` | Prüfgerät, `<json>` ist ein [`crate::referenz::Referenz`] |
 use crate::aufnahme::{KandidatInfo, Stereo};
 
+pub mod anzeige;
+pub mod eigen;
+pub mod plugin;
+
 /// Ein Parameter, wie der Kandidat ihn meldet.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Parameter {
@@ -74,7 +78,15 @@ pub fn oeffnen(spec: &str, abtastrate: u32, blockgroesse: usize) -> Result<Box<d
         let r: crate::referenz::Referenz = serde_json::from_str(json).map_err(|e| format!("referenz: {e}"))?;
         return Ok(Box::new(crate::referenz::ReferenzKandidat::neu(r, abtastrate, blockgroesse)));
     }
-    Err(format!("unbekannter Kandidat „{spec}“ (noch nicht gebaut: Paket Kandidaten)"))
+    if spec.starts_with("eigen:") {
+        return Ok(Box::new(eigen::EigenKandidat::oeffnen(spec, abtastrate, blockgroesse)?));
+    }
+    if spec == "echo" || ["echo:", "clap:", "vst3:"].iter().any(|p| spec.starts_with(p)) {
+        return Ok(Box::new(plugin::PluginKandidat::oeffnen(spec, abtastrate, blockgroesse)?));
+    }
+    Err(format!(
+        "unbekannter Kandidat „{spec}“. Erlaubt sind: clap:<pfad>[#<plugin-id>], vst3:<pfad>[#<klassen-id>], echo[:<µs>], eigen:kanal-eq, eigen:kompressor, referenz:<json>"
+    ))
 }
 
 /// Kandidat aus einer Funktion, für Tests der Auswertung: `f(l, r)` rechnet einen Block an Ort

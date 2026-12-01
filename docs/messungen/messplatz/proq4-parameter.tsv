@@ -1,0 +1,737 @@
+id	name	stufen	standard	anzeige_standard
+0	Band 1 Used	1	0	Unused
+1	Band 1 Enabled	1	1	Enabled
+2	Band 1 Frequency	0	0.575188	1000.0 Hz
+3	Band 1 Gain	0	0.5	0.00 dB
+4	Band 1 Q	0	0.5	1.000
+5	Band 1 Shape	9	0	Bell
+6	Band 1 Slope	0	0.2	12 dB/oct
+7	Band 1 Stereo Placement	4	0.5	Stereo
+8	Band 1 Speakers	14	0.071429	All (excl. LFE)
+9	Band 1 Dynamic Range	0	0.5	0.00 dB
+10	Band 1 Dynamics Enabled	1	1	Dynamics Enabled
+11	Band 1 Dynamics Auto	1	1	Dynamics Manual
+12	Band 1 Threshold	0	0.666667	-20.0 dB
+13	Band 1 Attack	0	0.5	50.0%
+14	Band 1 Release	0	0.5	50.0%
+15	Band 1 External Side Chain	1	0	Off
+16	Band 1 Side Chain Filtering	1	0	Band
+17	Band 1 Side Chain Low Frequency	0	0	10.000 Hz
+18	Band 1 Side Chain High Frequency	0	1	20000 Hz
+19	Band 1 Side Chain Audition	1	0	Disabled
+20	Band 1 Spectral Enabled	1	0	Disabled
+21	Band 1 Spectral Density	0	0.5	50.0%
+22	Band 1 Solo	1	0	Disabled
+23	Band 2 Used	1	0	Unused
+24	Band 2 Enabled	1	1	Enabled
+25	Band 2 Frequency	0	0.575188	1000.0 Hz
+26	Band 2 Gain	0	0.5	0.00 dB
+27	Band 2 Q	0	0.5	1.000
+28	Band 2 Shape	9	0	Bell
+29	Band 2 Slope	0	0.2	12 dB/oct
+30	Band 2 Stereo Placement	4	0.5	Stereo
+31	Band 2 Speakers	14	0.071429	All (excl. LFE)
+32	Band 2 Dynamic Range	0	0.5	0.00 dB
+33	Band 2 Dynamics Enabled	1	1	Dynamics Enabled
+34	Band 2 Dynamics Auto	1	1	Dynamics Manual
+35	Band 2 Threshold	0	0.666667	-20.0 dB
+36	Band 2 Attack	0	0.5	50.0%
+37	Band 2 Release	0	0.5	50.0%
+38	Band 2 External Side Chain	1	0	Off
+39	Band 2 Side Chain Filtering	1	0	Band
+40	Band 2 Side Chain Low Frequency	0	0	10.000 Hz
+41	Band 2 Side Chain High Frequency	0	1	20000 Hz
+42	Band 2 Side Chain Audition	1	0	Disabled
+43	Band 2 Spectral Enabled	1	0	Disabled
+44	Band 2 Spectral Density	0	0.5	50.0%
+45	Band 2 Solo	1	0	Disabled
+46	Band 3 Used	1	0	Unused
+47	Band 3 Enabled	1	1	Enabled
+48	Band 3 Frequency	0	0.575188	1000.0 Hz
+49	Band 3 Gain	0	0.5	0.00 dB
+50	Band 3 Q	0	0.5	1.000
+51	Band 3 Shape	9	0	Bell
+52	Band 3 Slope	0	0.2	12 dB/oct
+53	Band 3 Stereo Placement	4	0.5	Stereo
+54	Band 3 Speakers	14	0.071429	All (excl. LFE)
+55	Band 3 Dynamic Range	0	0.5	0.00 dB
+56	Band 3 Dynamics Enabled	1	1	Dynamics Enabled
+57	Band 3 Dynamics Auto	1	1	Dynamics Manual
+58	Band 3 Threshold	0	0.666667	-20.0 dB
+59	Band 3 Attack	0	0.5	50.0%
+60	Band 3 Release	0	0.5	50.0%
+61	Band 3 External Side Chain	1	0	Off
+62	Band 3 Side Chain Filtering	1	0	Band
+63	Band 3 Side Chain Low Frequency	0	0	10.000 Hz
+64	Band 3 Side Chain High Frequency	0	1	20000 Hz
+65	Band 3 Side Chain Audition	1	0	Disabled
+66	Band 3 Spectral Enabled	1	0	Disabled
+67	Band 3 Spectral Density	0	0.5	50.0%
+68	Band 3 Solo	1	0	Disabled
+69	Band 4 Used	1	0	Unused
+70	Band 4 Enabled	1	1	Enabled
+71	Band 4 Frequency	0	0.575188	1000.0 Hz
+72	Band 4 Gain	0	0.5	0.00 dB
+73	Band 4 Q	0	0.5	1.000
+74	Band 4 Shape	9	0	Bell
+75	Band 4 Slope	0	0.2	12 dB/oct
+76	Band 4 Stereo Placement	4	0.5	Stereo
+77	Band 4 Speakers	14	0.071429	All (excl. LFE)
+78	Band 4 Dynamic Range	0	0.5	0.00 dB
+79	Band 4 Dynamics Enabled	1	1	Dynamics Enabled
+80	Band 4 Dynamics Auto	1	1	Dynamics Manual
+81	Band 4 Threshold	0	0.666667	-20.0 dB
+82	Band 4 Attack	0	0.5	50.0%
+83	Band 4 Release	0	0.5	50.0%
+84	Band 4 External Side Chain	1	0	Off
+85	Band 4 Side Chain Filtering	1	0	Band
+86	Band 4 Side Chain Low Frequency	0	0	10.000 Hz
+87	Band 4 Side Chain High Frequency	0	1	20000 Hz
+88	Band 4 Side Chain Audition	1	0	Disabled
+89	Band 4 Spectral Enabled	1	0	Disabled
+90	Band 4 Spectral Density	0	0.5	50.0%
+91	Band 4 Solo	1	0	Disabled
+92	Band 5 Used	1	0	Unused
+93	Band 5 Enabled	1	1	Enabled
+94	Band 5 Frequency	0	0.575188	1000.0 Hz
+95	Band 5 Gain	0	0.5	0.00 dB
+96	Band 5 Q	0	0.5	1.000
+97	Band 5 Shape	9	0	Bell
+98	Band 5 Slope	0	0.2	12 dB/oct
+99	Band 5 Stereo Placement	4	0.5	Stereo
+100	Band 5 Speakers	14	0.071429	All (excl. LFE)
+101	Band 5 Dynamic Range	0	0.5	0.00 dB
+102	Band 5 Dynamics Enabled	1	1	Dynamics Enabled
+103	Band 5 Dynamics Auto	1	1	Dynamics Manual
+104	Band 5 Threshold	0	0.666667	-20.0 dB
+105	Band 5 Attack	0	0.5	50.0%
+106	Band 5 Release	0	0.5	50.0%
+107	Band 5 External Side Chain	1	0	Off
+108	Band 5 Side Chain Filtering	1	0	Band
+109	Band 5 Side Chain Low Frequency	0	0	10.000 Hz
+110	Band 5 Side Chain High Frequency	0	1	20000 Hz
+111	Band 5 Side Chain Audition	1	0	Disabled
+112	Band 5 Spectral Enabled	1	0	Disabled
+113	Band 5 Spectral Density	0	0.5	50.0%
+114	Band 5 Solo	1	0	Disabled
+115	Band 6 Used	1	0	Unused
+116	Band 6 Enabled	1	1	Enabled
+117	Band 6 Frequency	0	0.575188	1000.0 Hz
+118	Band 6 Gain	0	0.5	0.00 dB
+119	Band 6 Q	0	0.5	1.000
+120	Band 6 Shape	9	0	Bell
+121	Band 6 Slope	0	0.2	12 dB/oct
+122	Band 6 Stereo Placement	4	0.5	Stereo
+123	Band 6 Speakers	14	0.071429	All (excl. LFE)
+124	Band 6 Dynamic Range	0	0.5	0.00 dB
+125	Band 6 Dynamics Enabled	1	1	Dynamics Enabled
+126	Band 6 Dynamics Auto	1	1	Dynamics Manual
+127	Band 6 Threshold	0	0.666667	-20.0 dB
+128	Band 6 Attack	0	0.5	50.0%
+129	Band 6 Release	0	0.5	50.0%
+130	Band 6 External Side Chain	1	0	Off
+131	Band 6 Side Chain Filtering	1	0	Band
+132	Band 6 Side Chain Low Frequency	0	0	10.000 Hz
+133	Band 6 Side Chain High Frequency	0	1	20000 Hz
+134	Band 6 Side Chain Audition	1	0	Disabled
+135	Band 6 Spectral Enabled	1	0	Disabled
+136	Band 6 Spectral Density	0	0.5	50.0%
+137	Band 6 Solo	1	0	Disabled
+138	Band 7 Used	1	0	Unused
+139	Band 7 Enabled	1	1	Enabled
+140	Band 7 Frequency	0	0.575188	1000.0 Hz
+141	Band 7 Gain	0	0.5	0.00 dB
+142	Band 7 Q	0	0.5	1.000
+143	Band 7 Shape	9	0	Bell
+144	Band 7 Slope	0	0.2	12 dB/oct
+145	Band 7 Stereo Placement	4	0.5	Stereo
+146	Band 7 Speakers	14	0.071429	All (excl. LFE)
+147	Band 7 Dynamic Range	0	0.5	0.00 dB
+148	Band 7 Dynamics Enabled	1	1	Dynamics Enabled
+149	Band 7 Dynamics Auto	1	1	Dynamics Manual
+150	Band 7 Threshold	0	0.666667	-20.0 dB
+151	Band 7 Attack	0	0.5	50.0%
+152	Band 7 Release	0	0.5	50.0%
+153	Band 7 External Side Chain	1	0	Off
+154	Band 7 Side Chain Filtering	1	0	Band
+155	Band 7 Side Chain Low Frequency	0	0	10.000 Hz
+156	Band 7 Side Chain High Frequency	0	1	20000 Hz
+157	Band 7 Side Chain Audition	1	0	Disabled
+158	Band 7 Spectral Enabled	1	0	Disabled
+159	Band 7 Spectral Density	0	0.5	50.0%
+160	Band 7 Solo	1	0	Disabled
+161	Band 8 Used	1	0	Unused
+162	Band 8 Enabled	1	1	Enabled
+163	Band 8 Frequency	0	0.575188	1000.0 Hz
+164	Band 8 Gain	0	0.5	0.00 dB
+165	Band 8 Q	0	0.5	1.000
+166	Band 8 Shape	9	0	Bell
+167	Band 8 Slope	0	0.2	12 dB/oct
+168	Band 8 Stereo Placement	4	0.5	Stereo
+169	Band 8 Speakers	14	0.071429	All (excl. LFE)
+170	Band 8 Dynamic Range	0	0.5	0.00 dB
+171	Band 8 Dynamics Enabled	1	1	Dynamics Enabled
+172	Band 8 Dynamics Auto	1	1	Dynamics Manual
+173	Band 8 Threshold	0	0.666667	-20.0 dB
+174	Band 8 Attack	0	0.5	50.0%
+175	Band 8 Release	0	0.5	50.0%
+176	Band 8 External Side Chain	1	0	Off
+177	Band 8 Side Chain Filtering	1	0	Band
+178	Band 8 Side Chain Low Frequency	0	0	10.000 Hz
+179	Band 8 Side Chain High Frequency	0	1	20000 Hz
+180	Band 8 Side Chain Audition	1	0	Disabled
+181	Band 8 Spectral Enabled	1	0	Disabled
+182	Band 8 Spectral Density	0	0.5	50.0%
+183	Band 8 Solo	1	0	Disabled
+184	Band 9 Used	1	0	Unused
+185	Band 9 Enabled	1	1	Enabled
+186	Band 9 Frequency	0	0.575188	1000.0 Hz
+187	Band 9 Gain	0	0.5	0.00 dB
+188	Band 9 Q	0	0.5	1.000
+189	Band 9 Shape	9	0	Bell
+190	Band 9 Slope	0	0.2	12 dB/oct
+191	Band 9 Stereo Placement	4	0.5	Stereo
+192	Band 9 Speakers	14	0.071429	All (excl. LFE)
+193	Band 9 Dynamic Range	0	0.5	0.00 dB
+194	Band 9 Dynamics Enabled	1	1	Dynamics Enabled
+195	Band 9 Dynamics Auto	1	1	Dynamics Manual
+196	Band 9 Threshold	0	0.666667	-20.0 dB
+197	Band 9 Attack	0	0.5	50.0%
+198	Band 9 Release	0	0.5	50.0%
+199	Band 9 External Side Chain	1	0	Off
+200	Band 9 Side Chain Filtering	1	0	Band
+201	Band 9 Side Chain Low Frequency	0	0	10.000 Hz
+202	Band 9 Side Chain High Frequency	0	1	20000 Hz
+203	Band 9 Side Chain Audition	1	0	Disabled
+204	Band 9 Spectral Enabled	1	0	Disabled
+205	Band 9 Spectral Density	0	0.5	50.0%
+206	Band 9 Solo	1	0	Disabled
+207	Band 10 Used	1	0	Unused
+208	Band 10 Enabled	1	1	Enabled
+209	Band 10 Frequency	0	0.575188	1000.0 Hz
+210	Band 10 Gain	0	0.5	0.00 dB
+211	Band 10 Q	0	0.5	1.000
+212	Band 10 Shape	9	0	Bell
+213	Band 10 Slope	0	0.2	12 dB/oct
+214	Band 10 Stereo Placement	4	0.5	Stereo
+215	Band 10 Speakers	14	0.071429	All (excl. LFE)
+216	Band 10 Dynamic Range	0	0.5	0.00 dB
+217	Band 10 Dynamics Enabled	1	1	Dynamics Enabled
+218	Band 10 Dynamics Auto	1	1	Dynamics Manual
+219	Band 10 Threshold	0	0.666667	-20.0 dB
+220	Band 10 Attack	0	0.5	50.0%
+221	Band 10 Release	0	0.5	50.0%
+222	Band 10 External Side Chain	1	0	Off
+223	Band 10 Side Chain Filtering	1	0	Band
+224	Band 10 Side Chain Low Frequency	0	0	10.000 Hz
+225	Band 10 Side Chain High Frequency	0	1	20000 Hz
+226	Band 10 Side Chain Audition	1	0	Disabled
+227	Band 10 Spectral Enabled	1	0	Disabled
+228	Band 10 Spectral Density	0	0.5	50.0%
+229	Band 10 Solo	1	0	Disabled
+230	Band 11 Used	1	0	Unused
+231	Band 11 Enabled	1	1	Enabled
+232	Band 11 Frequency	0	0.575188	1000.0 Hz
+233	Band 11 Gain	0	0.5	0.00 dB
+234	Band 11 Q	0	0.5	1.000
+235	Band 11 Shape	9	0	Bell
+236	Band 11 Slope	0	0.2	12 dB/oct
+237	Band 11 Stereo Placement	4	0.5	Stereo
+238	Band 11 Speakers	14	0.071429	All (excl. LFE)
+239	Band 11 Dynamic Range	0	0.5	0.00 dB
+240	Band 11 Dynamics Enabled	1	1	Dynamics Enabled
+241	Band 11 Dynamics Auto	1	1	Dynamics Manual
+242	Band 11 Threshold	0	0.666667	-20.0 dB
+243	Band 11 Attack	0	0.5	50.0%
+244	Band 11 Release	0	0.5	50.0%
+245	Band 11 External Side Chain	1	0	Off
+246	Band 11 Side Chain Filtering	1	0	Band
+247	Band 11 Side Chain Low Frequency	0	0	10.000 Hz
+248	Band 11 Side Chain High Frequency	0	1	20000 Hz
+249	Band 11 Side Chain Audition	1	0	Disabled
+250	Band 11 Spectral Enabled	1	0	Disabled
+251	Band 11 Spectral Density	0	0.5	50.0%
+252	Band 11 Solo	1	0	Disabled
+253	Band 12 Used	1	0	Unused
+254	Band 12 Enabled	1	1	Enabled
+255	Band 12 Frequency	0	0.575188	1000.0 Hz
+256	Band 12 Gain	0	0.5	0.00 dB
+257	Band 12 Q	0	0.5	1.000
+258	Band 12 Shape	9	0	Bell
+259	Band 12 Slope	0	0.2	12 dB/oct
+260	Band 12 Stereo Placement	4	0.5	Stereo
+261	Band 12 Speakers	14	0.071429	All (excl. LFE)
+262	Band 12 Dynamic Range	0	0.5	0.00 dB
+263	Band 12 Dynamics Enabled	1	1	Dynamics Enabled
+264	Band 12 Dynamics Auto	1	1	Dynamics Manual
+265	Band 12 Threshold	0	0.666667	-20.0 dB
+266	Band 12 Attack	0	0.5	50.0%
+267	Band 12 Release	0	0.5	50.0%
+268	Band 12 External Side Chain	1	0	Off
+269	Band 12 Side Chain Filtering	1	0	Band
+270	Band 12 Side Chain Low Frequency	0	0	10.000 Hz
+271	Band 12 Side Chain High Frequency	0	1	20000 Hz
+272	Band 12 Side Chain Audition	1	0	Disabled
+273	Band 12 Spectral Enabled	1	0	Disabled
+274	Band 12 Spectral Density	0	0.5	50.0%
+275	Band 12 Solo	1	0	Disabled
+276	Band 13 Used	1	0	Unused
+277	Band 13 Enabled	1	1	Enabled
+278	Band 13 Frequency	0	0.575188	1000.0 Hz
+279	Band 13 Gain	0	0.5	0.00 dB
+280	Band 13 Q	0	0.5	1.000
+281	Band 13 Shape	9	0	Bell
+282	Band 13 Slope	0	0.2	12 dB/oct
+283	Band 13 Stereo Placement	4	0.5	Stereo
+284	Band 13 Speakers	14	0.071429	All (excl. LFE)
+285	Band 13 Dynamic Range	0	0.5	0.00 dB
+286	Band 13 Dynamics Enabled	1	1	Dynamics Enabled
+287	Band 13 Dynamics Auto	1	1	Dynamics Manual
+288	Band 13 Threshold	0	0.666667	-20.0 dB
+289	Band 13 Attack	0	0.5	50.0%
+290	Band 13 Release	0	0.5	50.0%
+291	Band 13 External Side Chain	1	0	Off
+292	Band 13 Side Chain Filtering	1	0	Band
+293	Band 13 Side Chain Low Frequency	0	0	10.000 Hz
+294	Band 13 Side Chain High Frequency	0	1	20000 Hz
+295	Band 13 Side Chain Audition	1	0	Disabled
+296	Band 13 Spectral Enabled	1	0	Disabled
+297	Band 13 Spectral Density	0	0.5	50.0%
+298	Band 13 Solo	1	0	Disabled
+299	Band 14 Used	1	0	Unused
+300	Band 14 Enabled	1	1	Enabled
+301	Band 14 Frequency	0	0.575188	1000.0 Hz
+302	Band 14 Gain	0	0.5	0.00 dB
+303	Band 14 Q	0	0.5	1.000
+304	Band 14 Shape	9	0	Bell
+305	Band 14 Slope	0	0.2	12 dB/oct
+306	Band 14 Stereo Placement	4	0.5	Stereo
+307	Band 14 Speakers	14	0.071429	All (excl. LFE)
+308	Band 14 Dynamic Range	0	0.5	0.00 dB
+309	Band 14 Dynamics Enabled	1	1	Dynamics Enabled
+310	Band 14 Dynamics Auto	1	1	Dynamics Manual
+311	Band 14 Threshold	0	0.666667	-20.0 dB
+312	Band 14 Attack	0	0.5	50.0%
+313	Band 14 Release	0	0.5	50.0%
+314	Band 14 External Side Chain	1	0	Off
+315	Band 14 Side Chain Filtering	1	0	Band
+316	Band 14 Side Chain Low Frequency	0	0	10.000 Hz
+317	Band 14 Side Chain High Frequency	0	1	20000 Hz
+318	Band 14 Side Chain Audition	1	0	Disabled
+319	Band 14 Spectral Enabled	1	0	Disabled
+320	Band 14 Spectral Density	0	0.5	50.0%
+321	Band 14 Solo	1	0	Disabled
+322	Band 15 Used	1	0	Unused
+323	Band 15 Enabled	1	1	Enabled
+324	Band 15 Frequency	0	0.575188	1000.0 Hz
+325	Band 15 Gain	0	0.5	0.00 dB
+326	Band 15 Q	0	0.5	1.000
+327	Band 15 Shape	9	0	Bell
+328	Band 15 Slope	0	0.2	12 dB/oct
+329	Band 15 Stereo Placement	4	0.5	Stereo
+330	Band 15 Speakers	14	0.071429	All (excl. LFE)
+331	Band 15 Dynamic Range	0	0.5	0.00 dB
+332	Band 15 Dynamics Enabled	1	1	Dynamics Enabled
+333	Band 15 Dynamics Auto	1	1	Dynamics Manual
+334	Band 15 Threshold	0	0.666667	-20.0 dB
+335	Band 15 Attack	0	0.5	50.0%
+336	Band 15 Release	0	0.5	50.0%
+337	Band 15 External Side Chain	1	0	Off
+338	Band 15 Side Chain Filtering	1	0	Band
+339	Band 15 Side Chain Low Frequency	0	0	10.000 Hz
+340	Band 15 Side Chain High Frequency	0	1	20000 Hz
+341	Band 15 Side Chain Audition	1	0	Disabled
+342	Band 15 Spectral Enabled	1	0	Disabled
+343	Band 15 Spectral Density	0	0.5	50.0%
+344	Band 15 Solo	1	0	Disabled
+345	Band 16 Used	1	0	Unused
+346	Band 16 Enabled	1	1	Enabled
+347	Band 16 Frequency	0	0.575188	1000.0 Hz
+348	Band 16 Gain	0	0.5	0.00 dB
+349	Band 16 Q	0	0.5	1.000
+350	Band 16 Shape	9	0	Bell
+351	Band 16 Slope	0	0.2	12 dB/oct
+352	Band 16 Stereo Placement	4	0.5	Stereo
+353	Band 16 Speakers	14	0.071429	All (excl. LFE)
+354	Band 16 Dynamic Range	0	0.5	0.00 dB
+355	Band 16 Dynamics Enabled	1	1	Dynamics Enabled
+356	Band 16 Dynamics Auto	1	1	Dynamics Manual
+357	Band 16 Threshold	0	0.666667	-20.0 dB
+358	Band 16 Attack	0	0.5	50.0%
+359	Band 16 Release	0	0.5	50.0%
+360	Band 16 External Side Chain	1	0	Off
+361	Band 16 Side Chain Filtering	1	0	Band
+362	Band 16 Side Chain Low Frequency	0	0	10.000 Hz
+363	Band 16 Side Chain High Frequency	0	1	20000 Hz
+364	Band 16 Side Chain Audition	1	0	Disabled
+365	Band 16 Spectral Enabled	1	0	Disabled
+366	Band 16 Spectral Density	0	0.5	50.0%
+367	Band 16 Solo	1	0	Disabled
+368	Band 17 Used	1	0	Unused
+369	Band 17 Enabled	1	1	Enabled
+370	Band 17 Frequency	0	0.575188	1000.0 Hz
+371	Band 17 Gain	0	0.5	0.00 dB
+372	Band 17 Q	0	0.5	1.000
+373	Band 17 Shape	9	0	Bell
+374	Band 17 Slope	0	0.2	12 dB/oct
+375	Band 17 Stereo Placement	4	0.5	Stereo
+376	Band 17 Speakers	14	0.071429	All (excl. LFE)
+377	Band 17 Dynamic Range	0	0.5	0.00 dB
+378	Band 17 Dynamics Enabled	1	1	Dynamics Enabled
+379	Band 17 Dynamics Auto	1	1	Dynamics Manual
+380	Band 17 Threshold	0	0.666667	-20.0 dB
+381	Band 17 Attack	0	0.5	50.0%
+382	Band 17 Release	0	0.5	50.0%
+383	Band 17 External Side Chain	1	0	Off
+384	Band 17 Side Chain Filtering	1	0	Band
+385	Band 17 Side Chain Low Frequency	0	0	10.000 Hz
+386	Band 17 Side Chain High Frequency	0	1	20000 Hz
+387	Band 17 Side Chain Audition	1	0	Disabled
+388	Band 17 Spectral Enabled	1	0	Disabled
+389	Band 17 Spectral Density	0	0.5	50.0%
+390	Band 17 Solo	1	0	Disabled
+391	Band 18 Used	1	0	Unused
+392	Band 18 Enabled	1	1	Enabled
+393	Band 18 Frequency	0	0.575188	1000.0 Hz
+394	Band 18 Gain	0	0.5	0.00 dB
+395	Band 18 Q	0	0.5	1.000
+396	Band 18 Shape	9	0	Bell
+397	Band 18 Slope	0	0.2	12 dB/oct
+398	Band 18 Stereo Placement	4	0.5	Stereo
+399	Band 18 Speakers	14	0.071429	All (excl. LFE)
+400	Band 18 Dynamic Range	0	0.5	0.00 dB
+401	Band 18 Dynamics Enabled	1	1	Dynamics Enabled
+402	Band 18 Dynamics Auto	1	1	Dynamics Manual
+403	Band 18 Threshold	0	0.666667	-20.0 dB
+404	Band 18 Attack	0	0.5	50.0%
+405	Band 18 Release	0	0.5	50.0%
+406	Band 18 External Side Chain	1	0	Off
+407	Band 18 Side Chain Filtering	1	0	Band
+408	Band 18 Side Chain Low Frequency	0	0	10.000 Hz
+409	Band 18 Side Chain High Frequency	0	1	20000 Hz
+410	Band 18 Side Chain Audition	1	0	Disabled
+411	Band 18 Spectral Enabled	1	0	Disabled
+412	Band 18 Spectral Density	0	0.5	50.0%
+413	Band 18 Solo	1	0	Disabled
+414	Band 19 Used	1	0	Unused
+415	Band 19 Enabled	1	1	Enabled
+416	Band 19 Frequency	0	0.575188	1000.0 Hz
+417	Band 19 Gain	0	0.5	0.00 dB
+418	Band 19 Q	0	0.5	1.000
+419	Band 19 Shape	9	0	Bell
+420	Band 19 Slope	0	0.2	12 dB/oct
+421	Band 19 Stereo Placement	4	0.5	Stereo
+422	Band 19 Speakers	14	0.071429	All (excl. LFE)
+423	Band 19 Dynamic Range	0	0.5	0.00 dB
+424	Band 19 Dynamics Enabled	1	1	Dynamics Enabled
+425	Band 19 Dynamics Auto	1	1	Dynamics Manual
+426	Band 19 Threshold	0	0.666667	-20.0 dB
+427	Band 19 Attack	0	0.5	50.0%
+428	Band 19 Release	0	0.5	50.0%
+429	Band 19 External Side Chain	1	0	Off
+430	Band 19 Side Chain Filtering	1	0	Band
+431	Band 19 Side Chain Low Frequency	0	0	10.000 Hz
+432	Band 19 Side Chain High Frequency	0	1	20000 Hz
+433	Band 19 Side Chain Audition	1	0	Disabled
+434	Band 19 Spectral Enabled	1	0	Disabled
+435	Band 19 Spectral Density	0	0.5	50.0%
+436	Band 19 Solo	1	0	Disabled
+437	Band 20 Used	1	0	Unused
+438	Band 20 Enabled	1	1	Enabled
+439	Band 20 Frequency	0	0.575188	1000.0 Hz
+440	Band 20 Gain	0	0.5	0.00 dB
+441	Band 20 Q	0	0.5	1.000
+442	Band 20 Shape	9	0	Bell
+443	Band 20 Slope	0	0.2	12 dB/oct
+444	Band 20 Stereo Placement	4	0.5	Stereo
+445	Band 20 Speakers	14	0.071429	All (excl. LFE)
+446	Band 20 Dynamic Range	0	0.5	0.00 dB
+447	Band 20 Dynamics Enabled	1	1	Dynamics Enabled
+448	Band 20 Dynamics Auto	1	1	Dynamics Manual
+449	Band 20 Threshold	0	0.666667	-20.0 dB
+450	Band 20 Attack	0	0.5	50.0%
+451	Band 20 Release	0	0.5	50.0%
+452	Band 20 External Side Chain	1	0	Off
+453	Band 20 Side Chain Filtering	1	0	Band
+454	Band 20 Side Chain Low Frequency	0	0	10.000 Hz
+455	Band 20 Side Chain High Frequency	0	1	20000 Hz
+456	Band 20 Side Chain Audition	1	0	Disabled
+457	Band 20 Spectral Enabled	1	0	Disabled
+458	Band 20 Spectral Density	0	0.5	50.0%
+459	Band 20 Solo	1	0	Disabled
+460	Band 21 Used	1	0	Unused
+461	Band 21 Enabled	1	1	Enabled
+462	Band 21 Frequency	0	0.575188	1000.0 Hz
+463	Band 21 Gain	0	0.5	0.00 dB
+464	Band 21 Q	0	0.5	1.000
+465	Band 21 Shape	9	0	Bell
+466	Band 21 Slope	0	0.2	12 dB/oct
+467	Band 21 Stereo Placement	4	0.5	Stereo
+468	Band 21 Speakers	14	0.071429	All (excl. LFE)
+469	Band 21 Dynamic Range	0	0.5	0.00 dB
+470	Band 21 Dynamics Enabled	1	1	Dynamics Enabled
+471	Band 21 Dynamics Auto	1	1	Dynamics Manual
+472	Band 21 Threshold	0	0.666667	-20.0 dB
+473	Band 21 Attack	0	0.5	50.0%
+474	Band 21 Release	0	0.5	50.0%
+475	Band 21 External Side Chain	1	0	Off
+476	Band 21 Side Chain Filtering	1	0	Band
+477	Band 21 Side Chain Low Frequency	0	0	10.000 Hz
+478	Band 21 Side Chain High Frequency	0	1	20000 Hz
+479	Band 21 Side Chain Audition	1	0	Disabled
+480	Band 21 Spectral Enabled	1	0	Disabled
+481	Band 21 Spectral Density	0	0.5	50.0%
+482	Band 21 Solo	1	0	Disabled
+483	Band 22 Used	1	0	Unused
+484	Band 22 Enabled	1	1	Enabled
+485	Band 22 Frequency	0	0.575188	1000.0 Hz
+486	Band 22 Gain	0	0.5	0.00 dB
+487	Band 22 Q	0	0.5	1.000
+488	Band 22 Shape	9	0	Bell
+489	Band 22 Slope	0	0.2	12 dB/oct
+490	Band 22 Stereo Placement	4	0.5	Stereo
+491	Band 22 Speakers	14	0.071429	All (excl. LFE)
+492	Band 22 Dynamic Range	0	0.5	0.00 dB
+493	Band 22 Dynamics Enabled	1	1	Dynamics Enabled
+494	Band 22 Dynamics Auto	1	1	Dynamics Manual
+495	Band 22 Threshold	0	0.666667	-20.0 dB
+496	Band 22 Attack	0	0.5	50.0%
+497	Band 22 Release	0	0.5	50.0%
+498	Band 22 External Side Chain	1	0	Off
+499	Band 22 Side Chain Filtering	1	0	Band
+500	Band 22 Side Chain Low Frequency	0	0	10.000 Hz
+501	Band 22 Side Chain High Frequency	0	1	20000 Hz
+502	Band 22 Side Chain Audition	1	0	Disabled
+503	Band 22 Spectral Enabled	1	0	Disabled
+504	Band 22 Spectral Density	0	0.5	50.0%
+505	Band 22 Solo	1	0	Disabled
+506	Band 23 Used	1	0	Unused
+507	Band 23 Enabled	1	1	Enabled
+508	Band 23 Frequency	0	0.575188	1000.0 Hz
+509	Band 23 Gain	0	0.5	0.00 dB
+510	Band 23 Q	0	0.5	1.000
+511	Band 23 Shape	9	0	Bell
+512	Band 23 Slope	0	0.2	12 dB/oct
+513	Band 23 Stereo Placement	4	0.5	Stereo
+514	Band 23 Speakers	14	0.071429	All (excl. LFE)
+515	Band 23 Dynamic Range	0	0.5	0.00 dB
+516	Band 23 Dynamics Enabled	1	1	Dynamics Enabled
+517	Band 23 Dynamics Auto	1	1	Dynamics Manual
+518	Band 23 Threshold	0	0.666667	-20.0 dB
+519	Band 23 Attack	0	0.5	50.0%
+520	Band 23 Release	0	0.5	50.0%
+521	Band 23 External Side Chain	1	0	Off
+522	Band 23 Side Chain Filtering	1	0	Band
+523	Band 23 Side Chain Low Frequency	0	0	10.000 Hz
+524	Band 23 Side Chain High Frequency	0	1	20000 Hz
+525	Band 23 Side Chain Audition	1	0	Disabled
+526	Band 23 Spectral Enabled	1	0	Disabled
+527	Band 23 Spectral Density	0	0.5	50.0%
+528	Band 23 Solo	1	0	Disabled
+529	Band 24 Used	1	0	Unused
+530	Band 24 Enabled	1	1	Enabled
+531	Band 24 Frequency	0	0.575188	1000.0 Hz
+532	Band 24 Gain	0	0.5	0.00 dB
+533	Band 24 Q	0	0.5	1.000
+534	Band 24 Shape	9	0	Bell
+535	Band 24 Slope	0	0.2	12 dB/oct
+536	Band 24 Stereo Placement	4	0.5	Stereo
+537	Band 24 Speakers	14	0.071429	All (excl. LFE)
+538	Band 24 Dynamic Range	0	0.5	0.00 dB
+539	Band 24 Dynamics Enabled	1	1	Dynamics Enabled
+540	Band 24 Dynamics Auto	1	1	Dynamics Manual
+541	Band 24 Threshold	0	0.666667	-20.0 dB
+542	Band 24 Attack	0	0.5	50.0%
+543	Band 24 Release	0	0.5	50.0%
+544	Band 24 External Side Chain	1	0	Off
+545	Band 24 Side Chain Filtering	1	0	Band
+546	Band 24 Side Chain Low Frequency	0	0	10.000 Hz
+547	Band 24 Side Chain High Frequency	0	1	20000 Hz
+548	Band 24 Side Chain Audition	1	0	Disabled
+549	Band 24 Spectral Enabled	1	0	Disabled
+550	Band 24 Spectral Density	0	0.5	50.0%
+551	Band 24 Solo	1	0	Disabled
+552	Processing Mode	2	0	Zero Latency
+553	Processing Resolution	4	0.25	Medium
+554	Character	2	0	Clean
+555	Gain Scale	0	0.5	100.0%
+556	Output Level	0	0.5	0.00 dB
+557	Output Pan	0	0.5	Left: 0 dB / Right: 0 dB
+558	Output Pan Mode	1	0	Left/Right
+559	Bypass	1	0	Not Bypassed
+560	Output Invert Phase	1	0	Normal
+561	Auto Gain	1	0	Off
+562	Analyzer Show Pre-Processing	1	1	Enabled
+563	Analyzer Show Post-Processing	1	1	Enabled
+564	Analyzer Show External Spectrum	1	0	Disabled
+565	Analyzer External Spectrum	65537	0	-1
+566	Analyzer Range	2	0.5	90 dB
+567	Analyzer Resolution	3	0.666667	High
+568	Analyzer Speed	4	0.5	Medium
+569	Analyzer Tilt	4	0.75	4.5 dB/oct
+570	Analyzer Freeze	1	0	Off
+571	Analyzer Show Collisions	1	1	Enabled
+572	Spectrum Grab	1	1	Enabled
+573	Display Range	3	0.666667	12 dB
+574	Receive Midi	1	0	Enabled
+575	Solo Gain	0	0.5	0.000
+576	Band 1 Spectral Tilt	1	0	Off
+577	Band 2 Spectral Tilt	1	0	Off
+578	Band 3 Spectral Tilt	1	0	Off
+579	Band 4 Spectral Tilt	1	0	Off
+580	Band 5 Spectral Tilt	1	0	Off
+581	Band 6 Spectral Tilt	1	0	Off
+582	Band 7 Spectral Tilt	1	0	Off
+583	Band 8 Spectral Tilt	1	0	Off
+584	Band 9 Spectral Tilt	1	0	Off
+585	Band 10 Spectral Tilt	1	0	Off
+586	Band 11 Spectral Tilt	1	0	Off
+587	Band 12 Spectral Tilt	1	0	Off
+588	Band 13 Spectral Tilt	1	0	Off
+589	Band 14 Spectral Tilt	1	0	Off
+590	Band 15 Spectral Tilt	1	0	Off
+591	Band 16 Spectral Tilt	1	0	Off
+592	Band 17 Spectral Tilt	1	0	Off
+593	Band 18 Spectral Tilt	1	0	Off
+594	Band 19 Spectral Tilt	1	0	Off
+595	Band 20 Spectral Tilt	1	0	Off
+596	Band 21 Spectral Tilt	1	0	Off
+597	Band 22 Spectral Tilt	1	0	Off
+598	Band 23 Spectral Tilt	1	0	Off
+599	Band 24 Spectral Tilt	1	0	Off
+1073741824	Host Bypass	1	0	Not Bypassed
+1073741825	Internal	0	0	-
+1073741826	Internal	0	0	-
+1073741827	Internal	0	0	-
+1073741828	MIDI CC	0	0	-
+1073741829	Pitch Bend	0	0	-
+1073741830	Channel Pressure	0	0	-
+1073741831	MIDI CC	0	0	-
+1073741832	MIDI CC	0	0	-
+1073741833	MIDI CC	0	0	-
+1073741834	MIDI CC	0	0	-
+1073741835	MIDI CC	0	0	-
+1073741836	MIDI CC	0	0	-
+1073741837	MIDI CC	0	0	-
+1073741838	MIDI CC	0	0	-
+1073741839	MIDI CC	0	0	-
+1073741840	MIDI CC	0	0	-
+1073741841	MIDI CC	0	0	-
+1073741842	MIDI CC	0	0	-
+1073741843	MIDI CC	0	0	-
+1073741844	MIDI CC	0	0	-
+1073741845	MIDI CC	0	0	-
+1073741846	MIDI CC	0	0	-
+1073741847	MIDI CC	0	0	-
+1073741848	MIDI CC	0	0	-
+1073741849	MIDI CC	0	0	-
+1073741850	MIDI CC	0	0	-
+1073741851	MIDI CC	0	0	-
+1073741852	MIDI CC	0	0	-
+1073741853	MIDI CC	0	0	-
+1073741854	MIDI CC	0	0	-
+1073741855	MIDI CC	0	0	-
+1073741856	MIDI CC	0	0	-
+1073741857	MIDI CC	0	0	-
+1073741858	MIDI CC	0	0	-
+1073741859	MIDI CC	0	0	-
+1073741860	MIDI CC	0	0	-
+1073741861	MIDI CC	0	0	-
+1073741862	MIDI CC	0	0	-
+1073741863	MIDI CC	0	0	-
+1073741864	MIDI CC	0	0	-
+1073741865	MIDI CC	0	0	-
+1073741866	MIDI CC	0	0	-
+1073741867	MIDI CC	0	0	-
+1073741868	MIDI CC	0	0	-
+1073741869	MIDI CC	0	0	-
+1073741870	MIDI CC	0	0	-
+1073741871	MIDI CC	0	0	-
+1073741872	MIDI CC	0	0	-
+1073741873	MIDI CC	0	0	-
+1073741874	MIDI CC	0	0	-
+1073741875	MIDI CC	0	0	-
+1073741876	MIDI CC	0	0	-
+1073741877	MIDI CC	0	0	-
+1073741878	MIDI CC	0	0	-
+1073741879	MIDI CC	0	0	-
+1073741880	MIDI CC	0	0	-
+1073741881	MIDI CC	0	0	-
+1073741882	MIDI CC	0	0	-
+1073741883	MIDI CC	0	0	-
+1073741884	MIDI CC	0	0	-
+1073741885	MIDI CC	0	0	-
+1073741886	MIDI CC	0	0	-
+1073741887	MIDI CC	0	0	-
+1073741888	MIDI CC	0	0	-
+1073741889	MIDI CC	0	0	-
+1073741890	MIDI CC	0	0	-
+1073741891	MIDI CC	0	0	-
+1073741892	MIDI CC	0	0	-
+1073741893	MIDI CC	0	0	-
+1073741894	MIDI CC	0	0	-
+1073741895	MIDI CC	0	0	-
+1073741896	MIDI CC	0	0	-
+1073741897	MIDI CC	0	0	-
+1073741898	MIDI CC	0	0	-
+1073741899	MIDI CC	0	0	-
+1073741900	MIDI CC	0	0	-
+1073741901	MIDI CC	0	0	-
+1073741902	MIDI CC	0	0	-
+1073741903	MIDI CC	0	0	-
+1073741904	MIDI CC	0	0	-
+1073741905	MIDI CC	0	0	-
+1073741906	MIDI CC	0	0	-
+1073741907	MIDI CC	0	0	-
+1073741908	MIDI CC	0	0	-
+1073741909	MIDI CC	0	0	-
+1073741910	MIDI CC	0	0	-
+1073741911	MIDI CC	0	0	-
+1073741912	MIDI CC	0	0	-
+1073741913	MIDI CC	0	0	-
+1073741914	MIDI CC	0	0	-
+1073741915	MIDI CC	0	0	-
+1073741916	MIDI CC	0	0	-
+1073741917	MIDI CC	0	0	-
+1073741918	MIDI CC	0	0	-
+1073741919	MIDI CC	0	0	-
+1073741920	MIDI CC	0	0	-
+1073741921	MIDI CC	0	0	-
+1073741922	MIDI CC	0	0	-
+1073741923	MIDI CC	0	0	-
+1073741924	MIDI CC	0	0	-
+1073741925	MIDI CC	0	0	-
+1073741926	MIDI CC	0	0	-
+1073741927	MIDI CC	0	0	-
+1073741928	MIDI CC	0	0	-
+1073741929	MIDI CC	0	0	-
+1073741930	MIDI CC	0	0	-
+1073741931	MIDI CC	0	0	-
+1073741932	MIDI CC	0	0	-
+1073741933	MIDI CC	0	0	-
+1073741934	MIDI CC	0	0	-
+1073741935	MIDI CC	0	0	-
+1073741936	MIDI CC	0	0	-
+1073741937	MIDI CC	0	0	-
+1073741938	MIDI CC	0	0	-
+1073741939	MIDI CC	0	0	-
+1073741940	MIDI CC	0	0	-
+1073741941	MIDI CC	0	0	-
+1073741942	MIDI CC	0	0	-
+1073741943	MIDI CC	0	0	-
+1073741944	MIDI CC	0	0	-
+1073741945	MIDI CC	0	0	-
+1073741946	MIDI CC	0	0	-
+1073741947	MIDI CC	0	0	-
+1073741948	MIDI CC	0	0	-
+1073741949	MIDI CC	0	0	-
+1073741950	MIDI CC	0	0	-
+1073741951	MIDI CC	0	0	-
+1073741952	MIDI CC	0	0	-
+1073741953	MIDI CC	0	0	-
+1073741954	MIDI CC	0	0	-
+1073741955	MIDI CC	0	0	-
+1073741956	MIDI CC	0	0	-
+1073741957	MIDI CC	0	0	-
+1073741958	MIDI CC	0	0	-
+1073741959	MIDI CC	127	0	-

@@ -149,6 +149,14 @@ pub trait MainSide {
     fn params(&mut self) -> Vec<serde_json::Value> {
         Vec::new()
     }
+    /// Anzeige für den normierten Wert `value` (0…1), ohne den Parameter zu ändern
+    fn param_text(&mut self, _id: u32, _value: f64) -> Result<String, String> {
+        Err("keine Parameter".into())
+    }
+    /// Anzeigetext in einen normierten Wert umrechnen, ohne den Parameter zu ändern
+    fn param_value(&mut self, _id: u32, _text: &str) -> Result<f64, String> {
+        Err("keine Parameter".into())
+    }
     /// Neu aktivieren anstoßen (wie CLAP `request_restart`); erledigt sich in `idle`
     fn reactivate(&mut self) -> Result<(), String> {
         Err("nur für CLAP".into())
@@ -400,6 +408,14 @@ fn main() {
                 }
                 Ok(Request::Reactivate) => match main_side.reactivate() {
                     Ok(()) => Reply::ok(),
+                    Err(e) => Reply::err(e),
+                },
+                Ok(Request::ParamText { id, value }) => match main_side.param_text(id, value) {
+                    Ok(t) => Reply { ok: true, info: Some(serde_json::json!({ "text": t })), ..Default::default() },
+                    Err(e) => Reply::err(e),
+                },
+                Ok(Request::ParamValue { id, text }) => match main_side.param_value(id, &text) {
+                    Ok(v) => Reply { ok: true, info: Some(serde_json::json!({ "value": v })), ..Default::default() },
                     Err(e) => Reply::err(e),
                 },
                 Ok(Request::CloseGui) => {
