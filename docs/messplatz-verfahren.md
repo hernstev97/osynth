@@ -270,8 +270,11 @@ gelten für Rust und Python gleich.
 - Ton: Verhältnisse in dB sind auf ±400 begrenzt; bei A[k0] = 0 steht −400, wenn auch der Zähler
   0 ist, sonst +400.
 - Anpassung der Kennlinie: T liegt im Bereich der gemessenen Eingangspegel, 0 ≤ W ≤ 4 · Spanne,
-  0,001 ≤ s ≤ 1000. Ist der RMS-Rest des besten harten Knies höchstens 10⁻⁵ dB größer als der
-  des besten Modells, gilt W = 0. Bei weniger als 4 Punkten null.
+  0,001 ≤ s ≤ 1 (Ratio 1 bis 1000). Ist der RMS-Rest des besten harten Knies höchstens 10⁻⁵ dB größer als der
+  des besten Modells, gilt W = 0. Die Anpassung ist null bei weniger als 5 Punkten oder wenn
+  `verstaerkung_db` über alle Punkte um weniger als 0,01 dB schwankt. Alle Segmente zählen
+  ungewichtet. `rest_rms_db` ist die Wurzel aus dem Mittel der Quadrate von `aus_dbfs` − Modell,
+  `rest_max_db` der größte Betrag.
 - Sprung, Stützstellen: x[n] ist das Sample aus `stimulus.wav` (32 Bit). Die letzten 10 % eines
   Abschnitts sind n ≥ Ende − ⌊laenge/10⌋.
 - Sprung, Träger: Fenster beginnen bei start + i · P/4; Zeitpunkt ist (n₀ + P/2) / fs.
@@ -281,6 +284,14 @@ gelten für Rust und Python gleich.
   erster Stützstelle gilt (t0, p = 0) als Stützstelle.
 - Sprung, tau: Stützstellen vom ersten p ≥ 0,1 bis zum ersten p ≥ 0,9, beide eingeschlossen;
   Stützstellen mit g = Ende entfallen; ist die Steigung nicht negativ, null.
+  `tau_r2` = 1 − Σ Rest² / Σ (y − ȳ)².
+- Sprung, Überschwingen: läuft über alle Stützstellen des neuen Abschnitts und steht auch bei
+  |Δ| < 0,1 dB; bei Δ = 0 ist es 0.
+- Ton: Obertöne sind die Ordnungen h = 2 … ⌊(M/2 − 1)/k0⌋. Die Alias-Ordnungen beginnen bei der
+  letzten Oberton-Ordnung + 1, ohne Obertöne bei 2. `spitzen` wird nach der Amplitude sortiert.
+- Frequenzgang: Für die Phase wird der Exponent ganzzahlig gebildet, e^(+j2π·((k·L) mod N)/N).
+- Differenzen von dB-Werten (`verstaerkung_db`, `pegel_dbc`, `drift_db`) entstehen aus den schon
+  auf −400 begrenzten Werten.
 - CPU-Last: Median bei gerader Anzahl = Mittel der beiden mittleren Werte. 99-%-Wert = Wert mit
   Rang ⌈0,99 · n⌉. Ein letzter, kürzerer Block zählt nicht.
 

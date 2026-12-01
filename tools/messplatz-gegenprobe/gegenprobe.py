@@ -112,8 +112,8 @@ def zweierpotenz(n):
 
 
 def letztes_zehntel(laenge):
-    """Anzahl Samples, die als „letzte 10 %“ von `laenge` zählen: ⌊laenge/10 + 0,5⌋."""
-    return (laenge + 5) // 10
+    """Anzahl Samples, die als „letzte 10 %“ von `laenge` zählen: ⌊laenge/10⌋."""
+    return laenge // 10
 
 
 def drehung(ks, samples, n):
@@ -438,7 +438,7 @@ STEIGUNG_MAX = 1.0  # Ratio mindestens 1
 # So viel größer darf der Rest (RMS) mit hartem Knie sein als mit freiem, und das harte Knie gilt
 # trotzdem. 10⁻⁶ dB ist die Größe der 32-Bit-Rundung in den Messpunkten: Liegt ein einzelner
 # Punkt im Knie, kann ein freies W dessen Rundungsfehler wegfitten und wäre sonst zufällig.
-GLEICHSTAND_DB = 1e-6
+GLEICHSTAND_DB = 1e-5
 
 
 def kennlinie_startwert(x, y):
@@ -639,8 +639,9 @@ def zeitverhalten(fall, stimulus, antwort):
         if verfahren == "punktweise":
             n, g = punktweise[i]
             return n, n.astype(np.float64), g
+        # Beim Träger zählt für Auswahl und Zeit die Fenstermitte
         n, g = getragen[i]
-        return n, n + periode / 2.0, g
+        return n + periode / 2.0, n + periode / 2.0, g
 
     spruenge = []
     for i in range(1, len(abschnitte)):
@@ -651,8 +652,7 @@ def zeitverhalten(fall, stimulus, antwort):
         ende_neu = neu["start"] + neu["laenge"]
         ort_alt, _, g_alt = stuetzstellen(i - 1)
         ort_neu, zeit_neu, g_neu = stuetzstellen(i)
-        # Punktweise: Stützstellen in den letzten 2P Samples. Träger: Fenster, die ganz darin liegen
-        # (der Ort eines Fensters ist sein Anfang, und kein Fenster reicht über das Abschnittsende).
+        # Stützstellen mit Zeitpunkt in den letzten 2P Samples (beim Träger zählt die Fenstermitte).
         vorher = g_alt[ort_alt >= grenze - 2 * periode]
         nachher = g_neu[ort_neu >= ende_neu - 2 * periode]
         if len(vorher) == 0 or len(nachher) == 0:
@@ -672,11 +672,13 @@ def zeitverhalten(fall, stimulus, antwort):
                 t63 = (zeit_63 - t0) / fs
             if zeit_10 is not None and zeit_90 is not None:
                 t10_90 = (zeit_90 - zeit_10) / fs
-                # Gerade durch ln|g − Ende|: ab der ersten Stützstelle mit p ≥ 0,1 bis vor die
-                # erste mit p ≥ 0,9. Dort ist |g − Ende| > 0,1·|Δ|, der Logarithmus existiert.
-                if i90 - i10 >= 3:
-                    t = (zeit_neu[i10:i90] - t0) / fs
-                    lg = np.log(np.abs(g_neu[i10:i90] - g_ende))
+                # Gerade durch ln|g − Ende|: von der ersten Stützstelle mit p ≥ 0,1 bis zur ersten
+                # mit p ≥ 0,9, beide eingeschlossen; Stützstellen mit g = Ende entfallen.
+                wahl = np.arange(i10, i90 + 1)
+                wahl = wahl[g_neu[wahl] != g_ende]
+                if len(wahl) >= 3:
+                    t = (zeit_neu[wahl] - t0) / fs
+                    lg = np.log(np.abs(g_neu[wahl] - g_ende))
                     tm, lm = float(np.mean(t)), float(np.mean(lg))
                     sxx = float(np.sum((t - tm) ** 2))
                     sxy = float(np.sum((t - tm) * (lg - lm)))
@@ -687,7 +689,7 @@ def zeitverhalten(fall, stimulus, antwort):
                         tau = -1.0 / steigung
                         tau_r2 = 1.0 - rest / syy
 
-        richtung = 1.0 if delta >= 0.0 else -1.0
+        richtung = 1.0 if delta > 0.0 else (-1.0 if delta < 0.0 else 0.0)
         ueber = max(0.0, float(np.max(richtung * (g_neu - g_ende)))) if len(g_neu) > 0 else 0.0
         spruenge.append(
             {

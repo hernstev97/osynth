@@ -27,11 +27,11 @@ use crate::ergebnis::{Anpassung, KennPunkt, Kennlinie};
 
 /// Kleinste und größte Steigung s = 1/Ratio (Ratio höchstens 1000, mindestens 1/1000).
 const S_MIN: f64 = 1e-3;
-const S_MAX: f64 = 1e3;
+const S_MAX: f64 = 1.0;
 /// Das harte Knie gewinnt, wenn sein RMS-Rest höchstens so viel über dem besten liegt.
 const HARTES_KNIE_VORZUG_DB: f64 = 1e-5;
 /// Mindestens so viele Punkte braucht die Anpassung (vier Unbekannte).
-const MIN_PUNKTE: usize = 4;
+const MIN_PUNKTE: usize = 5;
 
 pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, segmente: &[PegelSegment]) -> Kennlinie {
     let fall = &aufnahme.fall;
@@ -351,7 +351,8 @@ fn nelder_mead(f: impl Fn([f64; 2]) -> f64, start: [f64; 2], schritt: f64) -> [f
 }
 
 /// Kompressor-Modell an die Punkte (Eingangs- und Ausgangspegel in dB) anpassen, kleinste
-/// Quadrate. `None` bei weniger als vier Punkten oder wenn alle Eingangspegel gleich sind.
+/// Quadrate. `None` bei weniger als fünf Punkten, wenn alle Eingangspegel gleich sind oder wenn
+/// die Verstärkung über alle Punkte um weniger als 0,01 dB schwankt (dann gibt es nichts anzupassen).
 pub fn anpassen(ein_db: &[f64], aus_db: &[f64]) -> Option<Anpassung> {
     if ein_db.len() != aus_db.len() || ein_db.len() < MIN_PUNKTE {
         return None;
@@ -363,6 +364,10 @@ pub fn anpassen(ein_db: &[f64], aus_db: &[f64]) -> Option<Anpassung> {
     let x_max = ein_db.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let spanne = x_max - x_min;
     if spanne <= 0.0 {
+        return None;
+    }
+    let (g_min, g_max) = ein_db.iter().zip(aus_db).map(|(x, y)| y - x).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), g| (lo.min(g), hi.max(g)));
+    if g_max - g_min < 0.01 {
         return None;
     }
     let aufgabe = Aufgabe { x: ein_db.to_vec(), d: ein_db.iter().zip(aus_db).map(|(x, y)| y - x).collect(), x_min, x_max, w_max: 4.0 * spanne };

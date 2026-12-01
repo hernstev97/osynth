@@ -722,7 +722,7 @@ def pruefe_abklingen(p, t, datei):
     e, name = datei["ergebnis"], t["name"]
     h = t["h"]
     laenge = len(h)
-    schluss = math.floor(laenge / 10 + 0.5)
+    schluss = laenge // 10
     erwartet = 10.0 * math.log10(float(np.sum(h[laenge - schluss :] ** 2)) / float(np.sum(h**2)))
     p.messen("0 Aufbau", "Abklingen einer noch klingenden Antwort [dB]", abs(e["abkling_db"] - erwartet), 1e-9, name, eigene_grenze=True)
     p.pruefen("0 Aufbau", "Abklingen: Fall klingt wirklich noch (> −140 dB)", erwartet > -140.0, name)

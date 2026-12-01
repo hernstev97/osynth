@@ -115,15 +115,16 @@ bleiben die Fälle liegen; so kann auch der Messplatz sie rechnen.
 
 ## Wo das Verfahren etwas offen lässt
 
-Die Gegenprobe musste an einigen Stellen genauer festlegen, was das Verfahren meint. Die Liste
-steht im Abschlussbericht zu OSY-63 und gehört in `docs/messplatz-verfahren.md`. Die wichtigsten
-Punkte, weil der Messplatz genauso entscheiden muss:
+Wo das Verfahren beim Bau genauer gefasst werden musste, steht jetzt in
+`docs/messplatz-verfahren.md` unter „Präzisierungen aus dem Bau“. Die Gegenprobe hält sich
+daran, zum Beispiel:
 
 - THD+N und Rest werden als Summe über alle Frequenzpunkte außer dem Grundton gebildet, nicht
   als Differenz P − A[k0]². Bei einem reinen Ton verliert die Differenz alle Stellen.
-- Die letzten 10 % von n Samples sind die letzten ⌊n/10 + 0,5⌋ Samples.
+- Die letzten 10 % von n Samples sind die letzten ⌊n/10⌋ Samples.
 - `anpassung` ist `null` bei weniger als 5 Punkten oder wenn die Verstärkung über alle Punkte um
-  weniger als 0,01 dB schwankt. Passt ein hartes Knie auf 10⁻⁶ dB (RMS) so gut wie ein freies,
+  weniger als 0,01 dB schwankt. Passt ein hartes Knie auf 10⁻⁵ dB (RMS) so gut wie ein freies,
   gilt W = 0.
 - Sprung: Vor der ersten Stützstelle des neuen Abschnitts gilt der Punkt (t0, p = 0). Die Gerade
-  für `tau_s` läuft von der ersten Stützstelle mit p ≥ 0,1 bis vor die erste mit p ≥ 0,9.
+  für `tau_s` läuft von der ersten Stützstelle mit p ≥ 0,1 bis zur ersten mit p ≥ 0,9, beide
+  eingeschlossen.
