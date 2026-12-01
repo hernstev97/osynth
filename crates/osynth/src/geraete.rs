@@ -581,10 +581,13 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
                     SpurArt::Midi => "MIDI",
                     SpurArt::Audio => "Audio",
                 };
-                let unter = match crate::spurkopf::instrument_name(s) {
+                let mut unter = match crate::spurkopf::instrument_name(s) {
                     Some(i) => format!("{art} · {i}"),
                     None => art.to_string(),
                 };
+                if let Some(ef) = &s.eingefroren {
+                    unter.push_str(if ef.mit_effekten { " · Eingefroren" } else { " · Eingefroren (Inst.)" });
+                }
                 let g = crate::eingangswahl::geraete(ui.ctx(), engine);
                 let ersatz = crate::eingangswahl::ersatz_fuer(s.art, &s.eingang, &g);
                 (s.name.clone(), unter, Some(((crate::eingangswahl::text(s.art, &s.eingang, &g), ersatz), s.art, s.eingang.clone(), g)), summen_eltern)
@@ -622,6 +625,10 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     let sc_wahl: HashMap<String, Vec<SidechainWahl>> = mixer::kanal(projekt, &k)
         .map(|kn| kn.geraete.iter().map(|g| (g.id.clone(), osynth_engine::sidechain_quellen(projekt, &g.id))).collect())
         .unwrap_or_default();
+    let spur_eingefroren = match &k {
+        KanalId::Spur(id) => projekt.spur(id).and_then(|s| s.eingefroren.as_ref().map(|e| e.mit_effekten)),
+        _ => None,
+    };
     let kanal = mixer::kanal_mut(projekt, &k).expect("geprüft");
 
     let innen = gesamt.shrink(8.0);
@@ -663,8 +670,20 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(b, inhalt.height()));
             rects.push(r);
             let wahl = sc_wahl.get(&kanal.geraete[i].id).map(Vec::as_slice).unwrap_or(&[]);
-            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, ziehen.map(|z| z.von) == Some(i)) {
+            let eingefroren = spur_eingefroren.is_some_and(|mit_fx| mit_fx || kanal.geraete[i].instrument);
+            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, ziehen.map(|z| z.von) == Some(i))
+                && !eingefroren
+            {
                 aktion = Some(a);
+            }
+            if eingefroren {
+                let eis = egui::Color32::from_rgb(0x52, 0xB8, 0xEC);
+                let p = ui.painter();
+                p.rect_filled(r, 4.0, egui::Color32::from_rgba_unmultiplied(0x14, 0x19, 0x20, 145));
+                p.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), 0.0, eis);
+                let pill = Rect::from_min_size(pos2(r.right() - 78.0, r.top() + 7.0), vec2(70.0, 17.0));
+                p.rect_filled(pill, 3.0, egui::Color32::from_rgb(0x16, 0x28, 0x36));
+                p.text(pill.center(), Align2::CENTER_CENTER, "Eingefroren", theme::schrift_medium(10.5), eis);
             }
             x += b + 6.0;
         }

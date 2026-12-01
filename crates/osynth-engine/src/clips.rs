@@ -142,6 +142,17 @@ pub(crate) struct ClipListe {
     pub regler: crate::regler::ReglerListe,
 }
 
+/// Render-Schlüssel für das vorgerenderte Sample einer eingefrorenen Spur (OSY-32).
+pub(crate) fn freeze_schluessel(ef: &osynth_modell::Eingefroren, bezug: &crate::tempoclips::Bezug, sr: u32) -> crate::samples::RenderSchluessel {
+    let a = osynth_modell::AudioClip::neu(ef.sample.clone());
+    let (zf, band) = match bezug.lauf {
+        crate::tempoclips::Tempolauf::Normal => (1.0, None),
+        crate::tempoclips::Tempolauf::Tempo(v) => (1.0 / v, None),
+        crate::tempoclips::Tempolauf::Band(v) => (1.0, Some(v)),
+    };
+    crate::samples::RenderSchluessel::fest(&a, zf, band, sr)
+}
+
 impl ClipListe {
     /// Clips einer Spur bei festem Tempo übersetzen. `holen` liefert das gerenderte Sample
     /// eines Audioclips (oder `None`, solange es noch rendert). `muster` = Muster des Projekts
@@ -170,6 +181,33 @@ impl ClipListe {
         dauer: &dyn Fn(&osynth_modell::Inhalt) -> Option<f64>,
     ) -> ClipListe {
         let mut liste = ClipListe::default();
+        // OSY-32: Eingefrorene Spur spielt ihr vorgerendertes 32-Bit-WAV exakt 1:1 (ohne
+        // Kantenblende) statt Clips/MIDI/Drum-Kit; Fader, Pan, Sends und Automation bleiben live.
+        if let Some(ef) = &spur.eingefroren {
+            if ef.ende_schlaege > ef.start_schlaege && ef.start_schlaege.is_finite() && ef.ende_schlaege.is_finite() {
+                let a = osynth_modell::AudioClip::neu(ef.sample.clone());
+                let schl = freeze_schluessel(ef, bezug, abtastrate);
+                let daten = holen(&a, &schl);
+                liste.audio.push(RtAudioClip {
+                    start: ef.start_schlaege,
+                    ende: ef.ende_schlaege,
+                    daten,
+                    versatz: 0,
+                    wiederholen: false,
+                    pegel: 1.0,
+                    ein: 0.0,
+                    aus: 0.0,
+                    ein_exp: 1.0,
+                    aus_exp: 1.0,
+                    kante: 0.0,
+                    schleife: 0.0,
+                    schleife_anker: ef.start_schlaege,
+                    kopf: ef.start_schlaege,
+                    fuss: ef.ende_schlaege,
+                });
+            }
+            return liste;
+        }
         // „Varispeed und MIDI“ (OSY-22) versetzt Noten um Halbtöne. Auf einer Spur mit Drum-Kit
         // wählt die Note den Klang, dort bleibt sie stehen (Logic nimmt Drums ebenfalls aus).
         let kit = spur.drumkit_aktiv().is_some();

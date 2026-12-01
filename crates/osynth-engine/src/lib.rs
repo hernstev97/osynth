@@ -909,6 +909,22 @@ impl Engine {
     ) -> Result<ExportErgebnis, String> {
         export::exportieren_erweitert(projekt, samples, opt, fortschritt)
     }
+
+    /// Spur offline als 32-Bit-Float-WAV einfrieren (OSY-32, vor Fader/Pan/Sends).
+    /// Liefert `(start_schlaege, ende_schlaege)` inkl. Ausklang.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spur_einfrieren(
+        projekt: &Projekt,
+        spur_id: &str,
+        samples: &dyn SampleQuelle,
+        ziel_wav: &Path,
+        abtastrate: u32,
+        mit_effekten: bool,
+        ausklang_s: f64,
+        fortschritt: &mut dyn FnMut(f32),
+    ) -> Result<(f64, f64), String> {
+        export::spur_einfrieren(projekt, spur_id, samples, ziel_wav, abtastrate, mit_effekten, ausklang_s, fortschritt)
+    }
 }
 
 /// Pflege-Thread: alle 10 ms Hintergrundarbeit, jede Sekunde Gerätelatenz lesen und, wenn

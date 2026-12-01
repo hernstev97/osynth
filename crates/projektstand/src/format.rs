@@ -144,6 +144,7 @@ fn anheben(p: Projekt1) -> Projekt {
             skala: None,
             ordner: None,
             eltern_id: None,
+            eingefroren: None,
         });
     }
     neu

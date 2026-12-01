@@ -496,14 +496,14 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     continue;
                 }
                 let kit_aktiv = spur.art == osynth_modell::SpurArt::Midi && !spur.kanal.geraete.iter().any(|g| g.instrument);
-                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, ordner, .. } = spur;
+                let osynth_modell::Spur { id, name, farbe, art, kanal, mithoeren, drumkit, ordner, eingefroren, .. } = spur;
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;
                 let war_aufgeklappt = kit_aktiv && drumkit.as_ref().is_some_and(|k| k.aufgeklappt && !k.klaenge.is_empty());
                 if r.intersects(sicht) {
                     let k = KanalId::Spur(id.clone());
                     let sel = k.ist_ausgewaehlt(auswahl);
-                    let mithoeren = (*art == osynth_modell::SpurArt::Audio && ordner.is_none()).then_some(mithoeren);
+                    let mithoeren = (*art == osynth_modell::SpurArt::Audio && ordner.is_none() && eingefroren.is_none()).then_some(mithoeren);
                     let zusatz = if let Some(info) = ordner.as_mut() {
                         ZugZusatz::Ordner {
                             eingeklappt: &mut info.eingeklappt,
@@ -521,6 +521,13 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                         ZugZusatz::Keine
                     };
                     kanalzug(ui, r, ZugArt::Spur, k, kanal, name, farbe, mithoeren, zusatz, sel, &umfeld, &mut aktionen);
+                    if eingefroren.is_some() {
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(r.min, vec2(r.width() - 1.0, 2.0)),
+                            0.0,
+                            egui::Color32::from_rgb(0x52, 0xB8, 0xEC),
+                        );
+                    }
                 }
                 if kit_aktiv
                     && let Some(kit) = drumkit.as_mut()
