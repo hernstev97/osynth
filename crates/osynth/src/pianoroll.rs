@@ -625,7 +625,8 @@ impl Pianoroll {
             } else {
                 let (dx, dy) = if mods.shift { (scroll.y + scroll.x, 0.0) } else { (scroll.x, scroll.y) };
                 self.achse.links = (self.achse.links - dx as f64 / self.achse.px_pro_schlag).max(0.0);
-                self.oben = (self.oben + dy / self.zeile_h).clamp(gitter_r.height() / self.zeile_h, 128.0);
+                // (OSY-78: passen alle 128 Zeilen ins Gitter, läge die untere Grenze über der oberen)
+                self.oben = (self.oben + dy / self.zeile_h).clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
             }
         }
         self.oben = self.oben.clamp((gitter_r.height() / self.zeile_h).min(128.0), 128.0);
