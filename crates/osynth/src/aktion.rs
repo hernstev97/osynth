@@ -54,6 +54,10 @@ pub enum Aktion {
     Kit(crate::werkskit::KitAktion),
     /// Presets und Geräte-Ketten sichern/laden (OSY-41)
     Preset(crate::presets::PresetAktion),
+    /// Ordner- oder Summen-Stapel aus gewählten Spuren anlegen (OSY-31)
+    OrdnerAnlegen { spuren: Vec<String>, art: osynth_modell::OrdnerArt },
+    /// Ordner-Spur auflösen (Kinder werden wieder eigenständig, OSY-31)
+    OrdnerAufloesen(String),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

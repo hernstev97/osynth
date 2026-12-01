@@ -779,6 +779,78 @@ fn main() {
                 hh.step();
             }
         }
+        "ordner-spuren" => {
+            let (sum_id, ord_id) = {
+                let s = hh.state_mut().sitzung_mut();
+                s.projekt.spuren.clear();
+                s.projekt.busse.clear();
+                let hall = s.projekt.bus_hinzufuegen("Hall");
+                hall.ist_return = true;
+                hall.farbe = 7;
+                let hall_id = hall.id.clone();
+
+                let lead = s.projekt.spur_hinzufuegen("Lead Synth", osynth_modell::SpurArt::Midi);
+                lead.farbe = 5;
+                lead.kanal.lautstaerke_db = -2.0;
+                lead.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+                lead.clip_hinzufuegen("Melodie", 0.0, 16.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                let id_lead = lead.id.clone();
+
+                let pad = s.projekt.spur_hinzufuegen("Warm Pad", osynth_modell::SpurArt::Midi);
+                pad.farbe = 6;
+                pad.kanal.lautstaerke_db = -5.0;
+                pad.kanal.sends.push(osynth_modell::Send { id: osynth_modell::neue_id("send"), ziel: hall_id.clone(), pegel_db: -6.0, vor_fader: false, aus: false });
+                pad.clip_hinzufuegen("Fläche", 4.0, 16.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                let id_pad = pad.id.clone();
+
+                let arp = s.projekt.spur_hinzufuegen("Arp", osynth_modell::SpurArt::Midi);
+                arp.farbe = 4;
+                arp.kanal.lautstaerke_db = -6.5;
+                arp.clip_hinzufuegen("Arpeggio", 8.0, 8.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                let id_arp = arp.id.clone();
+
+                let sum_id = s.projekt.ordner_anlegen(&[id_lead, id_pad, id_arp], osynth_modell::OrdnerArt::SummenStapel).unwrap();
+                {
+                    let f = s.projekt.spur_mut(&sum_id).unwrap();
+                    f.name = "Synths".into();
+                    f.farbe = 5;
+                    f.kanal.lautstaerke_db = -1.5;
+                    f.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Kompressor);
+                    f.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+                }
+
+                let vox1 = s.projekt.spur_hinzufuegen("Vox Main", osynth_modell::SpurArt::Audio);
+                vox1.farbe = 8;
+                vox1.clip_hinzufuegen("Strophe", 0.0, 12.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                let id_v1 = vox1.id.clone();
+                let vox2 = s.projekt.spur_hinzufuegen("Vox Dopplung", osynth_modell::SpurArt::Audio);
+                vox2.farbe = 9;
+                vox2.clip_hinzufuegen("Refrain", 8.0, 8.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                let id_v2 = vox2.id.clone();
+                let ord_id = s.projekt.ordner_anlegen(&[id_v1, id_v2], osynth_modell::OrdnerArt::OrdnerStapel).unwrap();
+                {
+                    let f = s.projekt.spur_mut(&ord_id).unwrap();
+                    f.name = "Vocals".into();
+                    f.farbe = 8;
+                    f.ordner.as_mut().unwrap().eingeklappt = true;
+                }
+
+                let bass = s.projekt.spur_hinzufuegen("Bass", osynth_modell::SpurArt::Midi);
+                bass.farbe = 2;
+                bass.kanal.lautstaerke_db = -3.0;
+                bass.clip_hinzufuegen("Bassline", 0.0, 16.0, osynth_modell::ClipInhalt::Midi(osynth_modell::MidiClip::default()));
+                (sum_id, ord_id)
+            };
+            let _ = ord_id;
+            hh.state_mut().einstellen(|_, auswahl, reiter| {
+                auswahl.spur_setzen(sum_id);
+                *reiter = osynth::zustand::UntenReiter::Mixer;
+            });
+            hh.event(Event::PointerMoved(egui::pos2(-10.0, -10.0)));
+            for _ in 0..8 {
+                hh.step();
+            }
+        }
         s if s.starts_with("steps") => steps_szenen::szene(&mut hh, s, &aus),
         s if s.starts_with("tempo") => tempo_szene(&mut hh, s),
         s if s.starts_with("varispeed") => {

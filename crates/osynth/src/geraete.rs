@@ -556,21 +556,39 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         return;
     };
 
+    if let KanalId::Spur(id) = &k
+        && projekt.spur(id).is_some_and(|s| s.ist_ordner_stapel())
+    {
+        ui.painter().text(
+            gesamt.center(),
+            Align2::CENTER_CENTER,
+            "Ordner-Stapel hat keinen eigenen Audiokanal (für Effekte in Summen-Stapel umwandeln)",
+            theme::schrift(13.0),
+            theme::T_3,
+        );
+        return;
+    }
+
     // Kurzinfos und Routing-Daten, bevor der Kanal veränderlich geliehen wird
     let (name, unterzeile, eingang, kit_eltern_name) = match &k {
         KanalId::Spur(id) => {
             let s = projekt.spur(id).expect("geprüft");
-            let art = match s.art {
-                SpurArt::Midi => "MIDI",
-                SpurArt::Audio => "Audio",
-            };
-            let unter = match crate::spurkopf::instrument_name(s) {
-                Some(i) => format!("{art} · {i}"),
-                None => art.to_string(),
-            };
-            let g = crate::eingangswahl::geraete(ui.ctx(), engine);
-            let ersatz = crate::eingangswahl::ersatz_fuer(s.art, &s.eingang, &g);
-            (s.name.clone(), unter, Some(((crate::eingangswahl::text(s.art, &s.eingang, &g), ersatz), s.art, s.eingang.clone(), g)), None)
+            let summen_eltern = projekt.summen_eltern(s).map(|e| e.name.clone());
+            if s.ist_summen_stapel() {
+                (s.name.clone(), "Summen-Stapel".to_string(), None, None)
+            } else {
+                let art = match s.art {
+                    SpurArt::Midi => "MIDI",
+                    SpurArt::Audio => "Audio",
+                };
+                let unter = match crate::spurkopf::instrument_name(s) {
+                    Some(i) => format!("{art} · {i}"),
+                    None => art.to_string(),
+                };
+                let g = crate::eingangswahl::geraete(ui.ctx(), engine);
+                let ersatz = crate::eingangswahl::ersatz_fuer(s.art, &s.eingang, &g);
+                (s.name.clone(), unter, Some(((crate::eingangswahl::text(s.art, &s.eingang, &g), ersatz), s.art, s.eingang.clone(), g)), summen_eltern)
+            }
         }
         KanalId::KitZeile { spur, klang } => {
             let sp = projekt.spur(spur).expect("geprüft");
@@ -586,7 +604,10 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         .map(|b| osynth_modell::Bus { id: b.id.clone(), name: b.name.clone(), farbe: b.farbe, kanal: Kanal::default(), ist_return: b.ist_return })
         .collect();
     let kanten = mixer::bus_kanten(projekt);
-    let mit_instrumenten = matches!(&k, KanalId::Spur(_));
+    let mit_instrumenten = match &k {
+        KanalId::Spur(id) => !projekt.spur(id).is_some_and(|s| s.ist_ordner()),
+        _ => false,
+    };
     let eingang_wahl = eingang.as_ref().map(|(_, art, e, g)| (*art, e.clone(), g.clone()));
     let eingang = eingang.map(|(t, ..)| t);
     let mut neuer_eingang: Option<osynth_modell::Eingang> = None;

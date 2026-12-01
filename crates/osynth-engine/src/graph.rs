@@ -503,27 +503,51 @@ pub struct SidechainWahl {
 pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
     let Some((ziel, _)) = p.plugins().find(|(_, g)| g.id == plugin_id) else { return Vec::new() };
     let ziel = ziel.to_string();
-    // Kanten zwischen Kanälen (IDs): Ausgang, Drum-Kit-Zeilen → Spur, Sends, Sidechains
+    // Kanten zwischen Kanälen (IDs): Ausgang (oder Summen-Stapel), Drum-Kit-Zeilen → Spur, Sends, Sidechains
     let mut kanten: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (id, k) in p.kanaele_mit_id() {
-        let v = kanten.entry(id).or_default();
-        if let Ausgang::Bus(z) = &k.ausgang
-            && id != MASTER_ID
+    for s in &p.spuren {
+        let v = kanten.entry(s.id.as_str()).or_default();
+        if let Some(eltern) = p.summen_eltern(s) {
+            v.push(eltern.id.as_str());
+        } else if !s.ist_ordner_stapel()
+            && let Ausgang::Bus(z) = &s.kanal.ausgang
         {
             v.push(z.as_str());
         }
-        v.extend(k.sends.iter().map(|s| s.ziel.as_str()));
-        for g in &k.geraete {
+        v.extend(s.kanal.sends.iter().map(|x| x.ziel.as_str()));
+        for g in &s.kanal.geraete {
             for q in &g.sidechain {
-                kanten.entry(q.kanal.as_str()).or_default().push(id);
+                kanten.entry(q.kanal.as_str()).or_default().push(s.id.as_str());
+            }
+        }
+        if let Some(kit) = s.drumkit_aktiv() {
+            for kl in crate::drumkit::aktive_klaenge(kit) {
+                let kv = kanten.entry(kl.id.as_str()).or_default();
+                kv.push(s.id.as_str());
+                kv.extend(kl.kanal.sends.iter().map(|x| x.ziel.as_str()));
+                for g in &kl.kanal.geraete {
+                    for q in &g.sidechain {
+                        kanten.entry(q.kanal.as_str()).or_default().push(kl.id.as_str());
+                    }
+                }
             }
         }
     }
-    for s in &p.spuren {
-        if let Some(kit) = s.drumkit_aktiv() {
-            for kl in crate::drumkit::aktive_klaenge(kit) {
-                kanten.entry(kl.id.as_str()).or_default().push(s.id.as_str());
+    for b in &p.busse {
+        let v = kanten.entry(b.id.as_str()).or_default();
+        if let Ausgang::Bus(z) = &b.kanal.ausgang {
+            v.push(z.as_str());
+        }
+        v.extend(b.kanal.sends.iter().map(|x| x.ziel.as_str()));
+        for g in &b.kanal.geraete {
+            for q in &g.sidechain {
+                kanten.entry(q.kanal.as_str()).or_default().push(b.id.as_str());
             }
+        }
+    }
+    for g in &p.master.geraete {
+        for q in &g.sidechain {
+            kanten.entry(q.kanal.as_str()).or_default().push(MASTER_ID);
         }
     }
     let erreicht = |von: &str, nach: &str| {
@@ -554,7 +578,9 @@ pub fn sidechain_quellen(p: &Projekt, plugin_id: &str) -> Vec<SidechainWahl> {
         .unwrap_or_else(|| "Master".into());
     let mut eintraege: Vec<(String, String, bool)> = Vec::new();
     for s in &p.spuren {
-        eintraege.push((s.id.clone(), s.name.clone(), false));
+        if !s.ist_ordner_stapel() {
+            eintraege.push((s.id.clone(), s.name.clone(), false));
+        }
         if let Some(kit) = s.drumkit_aktiv() {
             for kl in crate::drumkit::aktive_klaenge(kit) {
                 eintraege.push((kl.id.clone(), format!("{} · {}", s.name, kl.name), false));
@@ -610,12 +636,12 @@ impl Stummschaltung {
     /// Wie [`Stummschaltung::neu`], die Stumm-Taste je Kanal kommt aus `stumm` (Kanal-ID, Kanal).
     /// Die Automation (OSY-21) nimmt damit Kanäle heraus, deren Stumm eine Kurve bestimmt.
     pub fn neu_mit(p: &Projekt, stumm: &dyn Fn(&str, &Kanal) -> bool) -> Stummschaltung {
-        // (id, kanal, ziel_override, eltern_stumm_kanal, ist_summe)
+        // (id, kanal, ziel_override, eltern_stumm_kanaele, ist_summe)
         struct K<'a> {
             id: &'a str,
             kanal: &'a Kanal,
             ziel_override: Option<&'a str>,
-            eltern: Option<(&'a str, &'a Kanal)>,
+            eltern: [Option<(&'a str, &'a Kanal)>; 2],
             ist_summe: bool,
         }
         impl<'a> K<'a> {
@@ -626,30 +652,47 @@ impl Stummschaltung {
                 })
             }
             fn stumm(&self, f: &dyn Fn(&str, &Kanal) -> bool) -> bool {
-                f(self.id, self.kanal) || self.eltern.is_some_and(|(pid, pk)| f(pid, pk))
+                f(self.id, self.kanal) || self.eltern.into_iter().flatten().any(|(pid, pk)| f(pid, pk))
             }
         }
         let mut alle: Vec<K> = Vec::new();
         for s in &p.spuren {
             let kit = s.drumkit_aktiv();
             let hat_zeilen = kit.is_some_and(|k| !crate::drumkit::aktive_klaenge(k).is_empty());
-            alle.push(K { id: s.id.as_str(), kanal: &s.kanal, ziel_override: None, eltern: None, ist_summe: hat_zeilen });
+            let ordner_eltern = p.ordner_eltern(s);
+            let summen_eltern = ordner_eltern.filter(|e| e.ist_summen_stapel());
+            let eltern_ref = ordner_eltern.map(|e| (e.id.as_str(), &e.kanal));
+            alle.push(K {
+                id: s.id.as_str(),
+                kanal: &s.kanal,
+                ziel_override: summen_eltern.map(|e| e.id.as_str()),
+                eltern: [eltern_ref, None],
+                ist_summe: hat_zeilen || s.ist_summen_stapel(),
+            });
             if let Some(kit) = kit {
                 for kl in crate::drumkit::aktive_klaenge(kit) {
                     alle.push(K {
                         id: kl.id.as_str(),
                         kanal: &kl.kanal,
                         ziel_override: Some(s.id.as_str()),
-                        eltern: Some((s.id.as_str(), &s.kanal)),
+                        eltern: [Some((s.id.as_str(), &s.kanal)), eltern_ref],
                         ist_summe: false,
                     });
                 }
             }
         }
         for b in &p.busse {
-            alle.push(K { id: b.id.as_str(), kanal: &b.kanal, ziel_override: None, eltern: None, ist_summe: true });
+            alle.push(K { id: b.id.as_str(), kanal: &b.kanal, ziel_override: None, eltern: [None, None], ist_summe: true });
         }
-        let solo: HashSet<&str> = alle.iter().filter(|k| k.kanal.solo).map(|k| k.id).collect();
+        let mut solo: HashSet<&str> = alle.iter().filter(|k| k.kanal.solo).map(|k| k.id).collect();
+        // OSY-31 Ordner-Stapel: Solo auf dem Ordner schaltet alle Kinder gemeinsam auf Solo
+        for s in &p.spuren {
+            if s.ist_ordner_stapel() && s.kanal.solo {
+                for kind in p.ordner_kinder(&s.id) {
+                    solo.insert(kind.id.as_str());
+                }
+            }
+        }
         let mut haupt = HashMap::new();
         let mut sends = HashMap::new();
         if solo.is_empty() {
@@ -759,6 +802,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
     for (k, &b) in routing.reihenfolge.iter().enumerate() {
         bus_pos.insert(p.busse[b].id.as_str(), ns + k);
     }
+    let spur_pos: HashMap<&str, usize> = p.spuren.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
     let master = ns + p.busse.len();
     let ziel_von = |a: &Ausgang| -> usize {
         match a {
@@ -854,10 +898,20 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         let ziel = match e.art {
             KanalArt::Master => None,
             KanalArt::KitZeile => e.eltern_spur,
+            _ if e.spur.is_some_and(|s| s.ist_ordner_stapel()) => None,
             _ => {
-                let z = ziel_von(&e.kanal.ausgang);
-                let ok = e.bus.map(|b| routing.ausgang_ok(b)).unwrap_or(true);
-                (ok && z > i).then_some(z)
+                // OSY-31: Kinder eines Summen-Stapels summieren direkt in die Ordner-Spur
+                if let Some(s) = e.spur
+                    && let Some(eltern) = p.summen_eltern(s)
+                    && let Some(&ei) = spur_pos.get(eltern.id.as_str())
+                    && ei != i
+                {
+                    Some(ei)
+                } else {
+                    let z = ziel_von(&e.kanal.ausgang);
+                    let ok = e.bus.map(|b| routing.ausgang_ok(b)).unwrap_or(true);
+                    (ok && z > i).then_some(z)
+                }
             }
         };
         let mut sends = Vec::new();
@@ -912,6 +966,15 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
         layout.kanal_namen.push(e.name.to_string());
         layout.geraete.push(namen);
         layout.index.insert(e.id.to_string(), i);
+    }
+    // OSY-31 / OSY-91: Alle Spuren, in die andere Kanäle summieren (Summen-Stapel, Drum-Kits),
+    // als `hat_eingaenge` markieren, damit `vorab_anstossen` ihre Plugins nicht vor Ebene 0 startet.
+    for i in 0..kanaele.len() {
+        if let Some(z) = kanaele[i].ziel
+            && z < ns
+        {
+            kanaele[z].hat_eingaenge = true;
+        }
     }
     // Sidechain-Kanten (Quelle → Kanal des Geräts). Eine Kante, die eine Schleife schließen
     // würde, wird verworfen (mit Klartext); die übrigen bestimmen mit Ausgängen und Sends den Plan.

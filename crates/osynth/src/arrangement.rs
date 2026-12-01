@@ -273,9 +273,17 @@ impl Arrangement {
         }
         let grund = theme::SPUR_H * self.v_zoom;
         // eigene Höhe je Spur steht im Projekt (`Spur.hoehe`, Ziehen am unteren Rand)
+        // OSY-31: Kinder eines eingeklappten Ordners bekommen Höhe 0 (Indizes bleiben stabil)
         // Unterspuren der Automation (OSY-21) stehen unter den Clips jeder Spur
         let (auto, vz, gewaehlt) = (&self.auto, self.v_zoom, d.auswahl.spur.as_deref());
-        self.zeilen = Zeilen::mit_unterspuren(d.projekt.spuren.iter().map(|s| (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())))));
+        self.zeilen = Zeilen::mit_unterspuren(d.projekt.spuren.iter().map(|s| {
+            if !d.projekt.spur_sichtbar(&s.id) {
+                (0.0, 0.0)
+            } else {
+                let uh = if s.ist_ordner_stapel() { 0.0 } else { auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())) };
+                (s.hoehe.map(|h| h * vz).unwrap_or(grund).max(SPUR_H_MIN), uh)
+            }
+        }));
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
@@ -851,21 +859,40 @@ impl Arrangement {
         kind.set_clip_rect(zeilen.intersect(ui.clip_rect()));
         let anzahl = p.spuren.len();
         let zl = self.zeilen.clone();
+        // OSY-31: Ordner-Kontext und sichtbare IDs vor dem veränderlichen Ausleihen von `p.spuren` sammeln
+        let ordner_infos: Vec<(usize, Option<(String, u8, bool)>)> = p
+            .spuren
+            .iter()
+            .map(|s| {
+                let kinder = if s.ist_ordner() { p.ordner_kinder(&s.id).len() } else { 0 };
+                let eltern = p.ordner_eltern(s).map(|e| (e.name.clone(), e.farbe, e.ist_summen_stapel()));
+                (kinder, eltern)
+            })
+            .collect();
+        let sichtbare_ids: Vec<String> = p.spuren.iter().filter(|s| p.spur_sichtbar(&s.id)).map(|s| s.id.clone()).collect();
+        let mods = ui.input(|i| i.modifiers);
         {
             let Projekt { spuren, busse, .. } = p;
             for (i, spur) in spuren.iter_mut().enumerate() {
                 let y = zeilen.min.y + zl.y(i) - self.scroll_y;
                 let h = zl.h(i);
-                if y > zeilen.max.y || y + h < zeilen.min.y {
+                if h <= 0.0 || y > zeilen.max.y || y + h < zeilen.min.y {
                     continue;
                 }
                 let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
-                let gewaehlt = auswahl.spur.as_deref() == Some(spur.id.as_str());
-                let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_griff(&mut kind, zr, spur, busse, st, gewaehlt);
+                let gewaehlt = auswahl.ist_spur_gewaehlt(&spur.id);
+                let (kinder, ref eltern) = ordner_infos[i];
+                let octx = crate::spurkopf::OrdnerKontext {
+                    kinder,
+                    eltern: eltern.as_ref().map(|(n, f, sum)| (n.as_str(), *f, *sum)),
+                };
+                let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_ordner(&mut kind, zr, spur, busse, st, gewaehlt, octx);
             // OSY-8: Ziehen auf freier Fläche des Kopfs verschiebt die Spur
             if resp.drag_started_by(PointerButton::Primary) && !auf_bedienung && self.hoehe_ziehen.is_none() {
                 self.spur_ziehen = Some(spur.id.clone());
-                auswahl.spur = Some(spur.id.clone());
+                if !auswahl.ist_spur_gewaehlt(&spur.id) {
+                    auswahl.spur_setzen(spur.id.clone());
+                }
                 self.kopf_geklickt = Some(spur.id.clone());
             }
             malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
@@ -888,8 +915,19 @@ impl Arrangement {
             if rr.double_clicked() {
                 spur.hoehe = None;
             }
-            if resp.clicked() || resp.secondary_clicked() {
-                auswahl.spur = Some(spur.id.clone());
+            if resp.clicked() {
+                if mods.ctrl || mods.command {
+                    auswahl.spur_umschalten(spur.id.clone());
+                } else if mods.shift {
+                    auswahl.spur_bereich(&sichtbare_ids, &spur.id);
+                } else {
+                    auswahl.spur_setzen(spur.id.clone());
+                }
+                self.kopf_geklickt = Some(spur.id.clone());
+            } else if resp.secondary_clicked() {
+                if !auswahl.ist_spur_gewaehlt(&spur.id) {
+                    auswahl.spur_setzen(spur.id.clone());
+                }
                 self.kopf_geklickt = Some(spur.id.clone());
             }
             // Klick in den Spurkopf wählt die Spur statt der Clips (OSY-53: danach löscht Entf
@@ -897,32 +935,76 @@ impl Arrangement {
             if resp.clicked() && KOPF_KLICK_HEBT_CLIPAUSWAHL_AUF {
                 auswahl.clips.clear();
             }
+            let stapel_ids = if auswahl.ist_spur_gewaehlt(&spur.id) {
+                auswahl.gewaehlte_spuren()
+            } else {
+                vec![spur.id.clone()]
+            };
             resp.context_menu(|ui| {
-                ui.set_min_width(200.0);
+                ui.set_min_width(220.0);
                 // feste Breite: ohne Obergrenze wird das Menü so breit wie der Platz daneben
-                ui.set_max_width(260.0);
-                malen::menue_titel(ui, "Spur");
+                ui.set_max_width(280.0);
+                malen::menue_titel(ui, if spur.ist_ordner() { "Stapel" } else { "Spur" });
+                if let Some(info) = spur.ordner.as_mut() {
+                    let klapp = if info.eingeklappt { "Stapel aufklappen" } else { "Stapel einklappen" };
+                    if malen::menue_eintrag(ui, klapp, "", true).clicked() {
+                        info.eingeklappt = !info.eingeklappt;
+                        ui.close();
+                    }
+                    let wechseln = if info.art == osynth_modell::OrdnerArt::SummenStapel {
+                        "In Ordner-Stapel umwandeln"
+                    } else {
+                        "In Summen-Stapel umwandeln"
+                    };
+                    if malen::menue_eintrag(ui, wechseln, "", true).clicked() {
+                        info.art = if info.art == osynth_modell::OrdnerArt::SummenStapel {
+                            osynth_modell::OrdnerArt::OrdnerStapel
+                        } else {
+                            osynth_modell::OrdnerArt::SummenStapel
+                        };
+                        ui.close();
+                    }
+                    if malen::menue_eintrag(ui, "Stapel auflösen", "", true).clicked() {
+                        aktionen.push(Aktion::OrdnerAufloesen(spur.id.clone()));
+                        ui.close();
+                    }
+                    malen::menue_trenner(ui);
+                } else {
+                    if malen::menue_eintrag(ui, "Summen-Stapel anlegen", &crate::tasten::text(Taste::SpurStapel), true).clicked() {
+                        aktionen.push(Aktion::OrdnerAnlegen { spuren: stapel_ids.clone(), art: osynth_modell::OrdnerArt::SummenStapel });
+                        ui.close();
+                    }
+                    if malen::menue_eintrag(ui, "Ordner-Stapel anlegen", "", true).clicked() {
+                        aktionen.push(Aktion::OrdnerAnlegen { spuren: stapel_ids.clone(), art: osynth_modell::OrdnerArt::OrdnerStapel });
+                        ui.close();
+                    }
+                    malen::menue_trenner(ui);
+                }
                 if malen::menue_eintrag(ui, "Höhe zurücksetzen", "", spur.hoehe.is_some()).clicked() {
                     spur.hoehe = None;
                     ui.close();
                 }
                 // OSY-9: wie Logic „Neue Spur mit gleichen Einstellungen“ (Strg+D), auf Wunsch mit Clips
-                if malen::menue_eintrag(ui, "Spur duplizieren", &crate::tasten::text(Taste::SpurDuplizieren), true).clicked() {
-                    aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: false });
-                    ui.close();
-                }
-                if malen::menue_eintrag(ui, "Spur mit Clips duplizieren", "", true).clicked() {
-                    aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: true });
-                    ui.close();
+                if !spur.ist_ordner() {
+                    if malen::menue_eintrag(ui, "Spur duplizieren", &crate::tasten::text(Taste::SpurDuplizieren), true).clicked() {
+                        aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: false });
+                        ui.close();
+                    }
+                    if malen::menue_eintrag(ui, "Spur mit Clips duplizieren", "", true).clicked() {
+                        aktionen.push(Aktion::SpurDuplizieren { spur: Some(spur.id.clone()), mit_clips: true });
+                        ui.close();
+                    }
                 }
                 malen::menue_trenner(ui);
                 // OSY-53: wie Strg+Rücktaste, Plugins mit ihrem Zustand, Strg+Z holt sie zurück
-                if malen::menue_eintrag(ui, "Spur löschen", &crate::tasten::text(Taste::SpurLoeschen), true).clicked() {
+                if malen::menue_eintrag(ui, if spur.ist_ordner() { "Stapel löschen" } else { "Spur löschen" }, &crate::tasten::text(Taste::SpurLoeschen), true).clicked() {
                     aktionen.push(Aktion::SpurLoeschen { spur: Some(spur.id.clone()) });
                     ui.close();
                 }
                 // OSY-27: Werks-Kit laden bzw. wechseln
-                crate::werkskit::kopf_menue(ui, spur, aktionen);
+                if !spur.ist_ordner() {
+                    crate::werkskit::kopf_menue(ui, spur, aktionen);
+                }
             });
             }
         }
@@ -990,29 +1072,65 @@ impl Arrangement {
 
         // gewählte Spur hinterlegen
         for (i, s) in p.spuren.iter().enumerate() {
-            if auswahl.spur.as_deref() == Some(s.id.as_str()) {
+            let h = zl.h(i);
+            if h <= 0.0 {
+                continue;
+            }
+            if auswahl.ist_spur_gewaehlt(&s.id) {
                 let y = r.min.y + zl.y(i) - self.scroll_y;
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zl.h(i) - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
+            } else if s.ist_ordner() {
+                let y = r.min.y + zl.y(i) - self.scroll_y;
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, Color32::from_rgb(0x1D, 0x1E, 0x24));
             }
         }
         // Raster: Takt-Streifen (20 breit, wie F) und Linien (OSY-4)
         malen::raster(&pa, r, &self.achse, t, self.raster.wert, malen::RasterFlaeche::Arrangement);
         // Zeilenlinien
         for i in 0..p.spuren.len() {
+            if zl.h(i) <= 0.0 {
+                continue;
+            }
             let y = r.min.y + zl.y(i + 1) - self.scroll_y - 1.0;
             if y >= r.min.y - 1.0 && y <= r.max.y {
                 malen::hstrich(&pa, r.min.x, r.max.x, y, theme::LINE);
             }
         }
 
-        // Clips
+        // Clips (und Übersichtsbalken auf Ordner-Spuren, OSY-31)
         let maus = ui.ctx().pointer_hover_pos().filter(|m| r.contains(*m));
         let mut treffer: Vec<(String, Rect, usize)> = Vec::new();
         let px = self.achse.px_pro_schlag;
         for (si, spur) in p.spuren.iter().enumerate() {
             let y = r.min.y + zl.y(si) - self.scroll_y;
             let zh = zl.h(si);
-            if y > r.max.y || y + zh < r.min.y {
+            if zh <= 0.0 || y > r.max.y || y + zh < r.min.y {
+                continue;
+            }
+            if spur.ist_ordner() {
+                let kinder = p.ordner_kinder(&spur.id);
+                if !kinder.is_empty() {
+                    let innen_h = (zh - 10.0).max(8.0);
+                    let bahn_h = (innen_h / kinder.len() as f32).clamp(4.0, 14.0);
+                    let ges_h = bahn_h * kinder.len() as f32;
+                    let start_y = y + (zh - ges_h) / 2.0;
+                    for (ki, kind) in kinder.iter().enumerate() {
+                        let ky = start_y + ki as f32 * bahn_h;
+                        for c in &kind.clips {
+                            if c.position + c.laenge < sichtbar_a || c.position > sichtbar_e {
+                                continue;
+                            }
+                            let cr = Rect::from_min_max(
+                                pos2(x0 + self.achse.x(c.position) + 1.0, ky + 1.0),
+                                pos2(x0 + self.achse.x(c.position + c.laenge) - 1.0, ky + bahn_h - 1.0),
+                            );
+                            if cr.width() >= 1.5 {
+                                let cf = theme::spurfarbe(c.farbe.unwrap_or(kind.farbe));
+                                pa.rect_filled(cr, CornerRadius::same(2), cf.gamma_multiply(0.55));
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let spur_farbe = spur.farbe;

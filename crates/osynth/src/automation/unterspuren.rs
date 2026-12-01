@@ -188,6 +188,9 @@ impl Unterspuren {
         let mut neu: Option<(usize, AutomationsZiel, Option<String>)> = None;
         for si in 0..p.spuren.len() {
             let Some(&y0) = u.unten.get(si) else { break };
+            if !p.spur_sichtbar(&p.spuren[si].id) || p.spuren[si].ist_ordner_stapel() {
+                continue;
+            }
             let n = p.spuren[si].kanal.automation.kurven.len();
             let gesamt = self.hoehe(&p.spuren[si].kanal, u.v_zoom, u.gewaehlt == Some(p.spuren[si].id.as_str()));
             if gesamt <= 0.0 || y0 > sicht.max.y || y0 + gesamt < sicht.min.y {
