@@ -171,7 +171,7 @@ fn falten(soll: &mut [f64], bin: usize, fenster: usize, m: usize, b: f64) {
 /// Der Ausgang im Messfenster ist damit Σ_j soll[j] · sin(2π · j · n / fenster); Cosinus-Anteile
 /// gibt es nicht, weil alle Kennlinien ungerade sind.
 pub fn spektrum(geraet: &Referenz, amplitude: f64, bin: usize, fenster: usize) -> Option<Vec<f64>> {
-    if fenster < 2 || fenster % 2 != 0 || !amplitude.is_finite() {
+    if fenster < 2 || !fenster.is_multiple_of(2) || !amplitude.is_finite() {
         return None;
     }
     geraet.pruefen(1).ok()?;
@@ -260,8 +260,8 @@ mod tests {
     /// Die auslöschungsfreie Form des Clip-Koeffizienten ist die Formel aus dem Verfahren.
     #[test]
     fn clip_koeffizient_ist_die_formel_des_verfahrens() {
-        for (a, s) in [(0.75, 0.5), (1.0, 0.5), (2.0, 0.1), (0.50001, 0.5)] {
-            let t = (s / a as f64).asin();
+        for (a, s) in [(0.75f64, 0.5f64), (1.0, 0.5), (2.0, 0.1), (0.50001, 0.5)] {
+            let t = (s / a).asin();
             let b1 = 2.0 * a / PI * (t + t.sin() * t.cos());
             assert!((clip_koeffizient(a, s, 1) - b1).abs() < 1e-15, "b1 bei a={a}");
             for m in (3..2000usize).step_by(2) {

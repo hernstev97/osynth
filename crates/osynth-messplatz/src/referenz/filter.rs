@@ -106,9 +106,9 @@ pub fn cookbook(art: CookbookArt, f0: f64, q: f64, gain_db: f64, abtastrate: f64
 /// (s + 1) dazu. Bilineare Transformation mit Vorverzerrung auf f0: K = tan(π·f0/fs), für den
 /// Tiefpass s = (1/K)·(1 − z⁻¹)/(1 + z⁻¹), für den Hochpass s = K·(1 + z⁻¹)/(1 − z⁻¹). Daraus
 ///
-/// * 2. Ordnung: a0 = 1 + d·K + K², a1 = 2(K² − 1)/a0, a2 = (1 − d·K + K²)/a0;
+/// * zweite Ordnung: a0 = 1 + d·K + K², a1 = 2(K² − 1)/a0, a2 = (1 − d·K + K²)/a0;
 ///   Tiefpass b = (K², 2K², K²)/a0, Hochpass b = (1, −2, 1)/a0
-/// * 1. Ordnung: a1 = (K − 1)/(K + 1); Tiefpass b = (K, K)/(K + 1), Hochpass b = (1, −1)/(K + 1)
+/// * erste Ordnung: a1 = (K − 1)/(K + 1); Tiefpass b = (K, K)/(K + 1), Hochpass b = (1, −1)/(K + 1)
 ///
 /// Das ist dasselbe Filter wie `scipy.signal.butter(ordnung, f0, btype, fs=fs)`. Die Abschnitte
 /// stehen in der Reihenfolge k = 0, 1, … (höchste Güte zuerst).

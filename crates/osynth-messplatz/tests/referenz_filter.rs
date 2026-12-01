@@ -11,6 +11,7 @@
 //! Pole und Nullstellen, wie `scipy.signal.butter` sie macht.
 use osynth_messplatz::aufnahme::Stereo;
 use osynth_messplatz::kandidat::Kandidat;
+use osynth_messplatz::referenz::filter::kette;
 use osynth_messplatz::referenz::{Referenz, ReferenzKandidat};
 use osynth_messplatz::soll;
 use rustfft::num_complex::Complex;
@@ -132,7 +133,7 @@ fn durchleitung_und_verzoegerung() {
 fn glocke() {
     let mut gesamt = Abweichung::default();
     for fs in RATEN {
-        for (f0, q, gain_db) in [(1000.0, 0.7071, 6.0), (100.0, 4.0, -12.0), (8000.0, 2.0, 12.0), (30.0, 1.0, 3.0), (15000.0, 8.0, -18.0)] {
+        for (f0, q, gain_db) in [(1000.0, 0.71, 6.0), (100.0, 4.0, -12.0), (8000.0, 2.0, 12.0), (30.0, 1.0, 3.0), (15000.0, 8.0, -18.0)] {
             gesamt.dazu(vergleichen(&Referenz::Glocke { f0, q, gain_db }, fs));
         }
     }
@@ -143,7 +144,7 @@ fn glocke() {
 fn tiefen_shelf() {
     let mut gesamt = Abweichung::default();
     for fs in RATEN {
-        for (f0, q, gain_db) in [(200.0, 0.7071, 6.0), (1000.0, 1.0, -9.0), (5000.0, 0.5, 12.0), (60.0, 1.2, -15.0)] {
+        for (f0, q, gain_db) in [(200.0, 0.71, 6.0), (1000.0, 1.0, -9.0), (5000.0, 0.5, 12.0), (60.0, 1.2, -15.0)] {
             gesamt.dazu(vergleichen(&Referenz::TiefenShelf { f0, q, gain_db }, fs));
         }
     }
@@ -154,7 +155,7 @@ fn tiefen_shelf() {
 fn hoehen_shelf() {
     let mut gesamt = Abweichung::default();
     for fs in RATEN {
-        for (f0, q, gain_db) in [(200.0, 0.7071, 6.0), (1000.0, 1.0, -9.0), (5000.0, 0.5, 12.0), (12000.0, 1.2, -15.0)] {
+        for (f0, q, gain_db) in [(200.0, 0.71, 6.0), (1000.0, 1.0, -9.0), (5000.0, 0.5, 12.0), (12000.0, 1.2, -15.0)] {
             gesamt.dazu(vergleichen(&Referenz::HoehenShelf { f0, q, gain_db }, fs));
         }
     }
@@ -307,7 +308,7 @@ fn butterworth_gegen_pole_und_nullstellen() {
 #[test]
 fn cookbook_eckwerte() {
     for fs in RATEN {
-        for (f0, q, gain_db) in [(1000.0, 0.7071, 6.0), (300.0, 2.0, -12.0)] {
+        for (f0, q, gain_db) in [(1000.0, 0.71, 6.0), (300.0, 2.0, -12.0)] {
             let bei = |g: &Referenz, f: f64| {
                 let h = soll::frequenzgang(g, fs, &[f]).unwrap()[0];
                 db(h.0.hypot(h.1))
@@ -336,4 +337,30 @@ fn frequenzgang_nur_fuer_lineare_geraete() {
     assert!(soll::frequenzgang(&Referenz::Tiefpass { f0: 30000.0, ordnung: 2 }, 48000, &f).is_none());
     assert!(soll::frequenzgang(&Referenz::Tiefpass { f0: 1000.0, ordnung: 3 }, 48000, &f).is_none());
     assert_eq!(soll::frequenzgang(&Referenz::Durch, 48000, &f), Some(vec![(1.0, 0.0)]));
+}
+
+/// Bekannte Zahlen aus der Dokumentation von scipy: `butter(2, 0.5)` (Grenzfrequenz fs/4) ergibt
+/// b = [0.29289322, 0.58578644, 0.29289322], a = [1, 0, 0.17157288]; als Hochpass dieselben
+/// Zahlen mit b1 negativ; `butter(1, 0.5)` ergibt b = [0.5, 0.5], a = [1, 0].
+#[test]
+fn butterworth_koeffizienten_wie_scipy() {
+    let b0 = 1.0 / (2.0 + 2f64.sqrt());
+    let a2 = (2.0 - 2f64.sqrt()) / (2.0 + 2f64.sqrt());
+    assert!((b0 - 0.29289322).abs() < 5e-9 && (a2 - 0.17157288).abs() < 5e-9);
+    let nah = |x: f64, y: f64| (x - y).abs() < 1e-15;
+    let k = kette(&Referenz::Tiefpass { f0: 12000.0, ordnung: 2 }, 48000).unwrap().unwrap();
+    let [a] = k.abschnitte() else { panic!("ein Abschnitt") };
+    assert!(nah(a.b0, b0) && nah(a.b1, 2.0 * b0) && nah(a.b2, b0) && nah(a.a1, 0.0) && nah(a.a2, a2), "{a:?}");
+    let k = kette(&Referenz::Hochpass { f0: 12000.0, ordnung: 2 }, 48000).unwrap().unwrap();
+    let [a] = k.abschnitte() else { panic!("ein Abschnitt") };
+    assert!(nah(a.b0, b0) && nah(a.b1, -2.0 * b0) && nah(a.b2, b0) && nah(a.a1, 0.0) && nah(a.a2, a2), "{a:?}");
+    let k = kette(&Referenz::Tiefpass { f0: 12000.0, ordnung: 1 }, 48000).unwrap().unwrap();
+    let [a] = k.abschnitte() else { panic!("ein Abschnitt") };
+    assert!(nah(a.b0, 0.5) && nah(a.b1, 0.5) && a.b2 == 0.0 && nah(a.a1, 0.0) && a.a2 == 0.0, "{a:?}");
+    // Anzahl der Abschnitte je Ordnung; kein Filter, keine Kette
+    for (ordnung, n) in [(1, 1), (2, 1), (4, 2), (8, 4)] {
+        assert_eq!(kette(&Referenz::Hochpass { f0: 1000.0, ordnung }, 48000).unwrap().unwrap().abschnitte().len(), n);
+    }
+    assert_eq!(kette(&Referenz::Kubik, 48000), Ok(None));
+    assert!(kette(&Referenz::Hochpass { f0: 1000.0, ordnung: 3 }, 48000).is_err());
 }

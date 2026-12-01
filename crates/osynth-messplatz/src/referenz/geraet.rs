@@ -162,9 +162,8 @@ impl Geraet {
                 let ring = &mut self.ring[c][..n];
                 let mut pos = self.pos[c];
                 for x in puffer.iter_mut() {
-                    let alt = ring[pos];
-                    ring[pos] = *x;
-                    *x = alt;
+                    // heraus kommt, was vor N Samples hineinging
+                    std::mem::swap(&mut ring[pos], x);
                     pos += 1;
                     if pos == n {
                         pos = 0;

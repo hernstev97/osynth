@@ -14,8 +14,8 @@ fn alle() -> Vec<Referenz> {
         Referenz::Verzoegerung { samples: 64 },
         Referenz::Verzoegerung { samples: 4097 },
         Referenz::Glocke { f0: 1000.0, q: 2.0, gain_db: 9.0 },
-        Referenz::TiefenShelf { f0: 200.0, q: 0.7071, gain_db: -6.0 },
-        Referenz::HoehenShelf { f0: 6000.0, q: 0.7071, gain_db: 6.0 },
+        Referenz::TiefenShelf { f0: 200.0, q: 0.71, gain_db: -6.0 },
+        Referenz::HoehenShelf { f0: 6000.0, q: 0.71, gain_db: 6.0 },
         Referenz::Hochpass { f0: 300.0, ordnung: 1 },
         Referenz::Hochpass { f0: 300.0, ordnung: 8 },
         Referenz::Tiefpass { f0: 3000.0, ordnung: 2 },
@@ -217,8 +217,8 @@ fn umstellen_im_vorrat() {
 /// Die Beschreibung steht als JSON mit dem Feld `geraet` in `fall.json` und im Zustand.
 #[test]
 fn beschreibung_als_json_und_zustand() {
-    let glocke = Referenz::Glocke { f0: 1000.0, q: 0.7071, gain_db: 6.0 };
-    assert_eq!(serde_json::to_string(&glocke).unwrap(), r#"{"geraet":"glocke","f0":1000.0,"q":0.7071,"gain_db":6.0}"#);
+    let glocke = Referenz::Glocke { f0: 1000.0, q: 0.71, gain_db: 6.0 };
+    assert_eq!(serde_json::to_string(&glocke).unwrap(), r#"{"geraet":"glocke","f0":1000.0,"q":0.71,"gain_db":6.0}"#);
     assert_eq!(serde_json::to_string(&Referenz::Durch).unwrap(), r#"{"geraet":"durch"}"#);
     assert_eq!(serde_json::from_str::<Referenz>(r#"{"geraet":"tiefen_shelf","f0":200,"q":1,"gain_db":-3}"#).unwrap(), Referenz::TiefenShelf { f0: 200.0, q: 1.0, gain_db: -3.0 });
     for geraet in alle() {
