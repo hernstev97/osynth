@@ -53,6 +53,10 @@ pub(crate) struct RtAudioClip {
     /// Ein-/Ausblenden in Schlägen
     pub ein: f64,
     pub aus: f64,
+    /// Exponent der Blendenkurve (OSY-88, `osynth_modell::blende_exponent`): 1 = gerade Linie.
+    /// Gilt nur für die eigenen Blenden, die Kantenblende bleibt gerade.
+    pub ein_exp: f64,
+    pub aus_exp: f64,
     /// Kantenblende in Samples (2 ms), wo keine eigene Blende eingestellt ist; 0 = aus
     pub kante: f64,
     /// Loop (OSY-11): Länge eines Durchgangs in Schlägen, 0 = kein Loop
@@ -251,16 +255,18 @@ impl ClipListe {
                     }
                 }
                 let mut g = c.pegel;
-                // eigene Blenden gehen vor, sonst die kurze Kantenblende (Anfang auch bei Versatz)
-                let ein_s = if ein > 0.0 { ein } else { c.kante };
+                // eigene Blenden gehen vor, sonst die kurze Kantenblende (Anfang auch bei Versatz).
+                // Die eigene Blende folgt der Blendenkurve (OSY-88); der Exponent 1 (gerade)
+                // liefert den Fortschritt unverändert, bitgleich wie zuvor.
+                let (ein_s, ein_x) = if ein > 0.0 { (ein, c.ein_exp) } else { (c.kante, 1.0) };
                 if ein_s > 0.0 && (t as f64) < ein_s {
-                    g *= (t as f64 / ein_s) as f32;
+                    g *= osynth_modell::blende_wert(t as f64 / ein_s, ein_x) as f32;
                 }
-                let aus_s = if aus > 0.0 { aus } else { c.kante };
+                let (aus_s, aus_x) = if aus > 0.0 { (aus, c.aus_exp) } else { (c.kante, 1.0) };
                 if aus_s > 0.0 {
                     let rest = (fe - 1 - s) as f64;
                     if rest < aus_s {
-                        g *= (rest / aus_s) as f32;
+                        g *= osynth_modell::blende_wert(rest / aus_s, aus_x) as f32;
                     }
                 }
                 let o = (s - s0) as usize;

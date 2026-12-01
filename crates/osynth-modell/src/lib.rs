@@ -503,6 +503,14 @@ pub struct AudioClip {
     /// Audioclip derselben Spur endet, und nur so weit, wie das Sample vor dem Versatz Ton hat.
     #[serde(default, skip_serializing_if = "ist_null")]
     pub ueber_anfang: f64,
+    /// Biegung der Einblende (OSY-88, wie Logics Kurve): −1 hohl … +1 bauchig, 0 = gerade
+    /// Linie. Siehe [`blendenkurve`]. Wirkt nur mit einer eigenen Blende (`einblenden` > 0, mit
+    /// Überblendung über deren ganze Länge), nicht auf die 2-ms-Kantenblende.
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub einblenden_biegung: f64,
+    /// Biegung der Ausblende, wie [`einblenden_biegung`](Self::einblenden_biegung).
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub ausblenden_biegung: f64,
     /// Flex Time (OSY-55) an. Je Clip wie der Stretch-Modus (Logic: Flex-Modus je Spur; bei
     /// OSYNTH sitzt der Modus schon am Clip). Aus = die Marker bleiben, wirken aber nicht.
     #[serde(default, skip_serializing_if = "nein")]
@@ -514,6 +522,50 @@ pub struct AudioClip {
 
 fn nein(b: &bool) -> bool {
     !*b
+}
+
+// ---------------------------------------------------------------------------
+// Blendenkurve (OSY-88): die eine Formel für Engine und Oberfläche
+// ---------------------------------------------------------------------------
+
+/// Stärkste Biegung einer Blende: Bei Biegung ±1 ist der Exponent der Kurve `1/BASIS` bzw.
+/// `BASIS`. Mit 4 liegt die Wurzelkurve (gleiche Leistung) genau bei +0,5.
+pub const BLENDE_BIEGUNG_BASIS: f64 = 4.0;
+
+/// Biegung, bei der eine Überblendung mit gleicher Biegung auf beiden Seiten überall dieselbe
+/// Leistung hat (ein² + aus² = 1, Pegel in der Mitte je −3 dB).
+pub const BLENDE_GLEICHE_LEISTUNG: f64 = 0.5;
+
+/// Biegung einer Blende auf den erlaubten Bereich bringen (−1 … +1, Unsinn = 0).
+pub fn blende_biegung_begrenzen(biegung: f64) -> f64 {
+    if biegung.is_finite() { biegung.clamp(-1.0, 1.0) } else { 0.0 }
+}
+
+/// Exponent der Blendenkurve zur Biegung: 1 = gerade Linie. Die Engine rechnet ihn einmal je
+/// Clip aus, nicht je Sample.
+pub fn blende_exponent(biegung: f64) -> f64 {
+    let b = blende_biegung_begrenzen(biegung);
+    if b == 0.0 { 1.0 } else { BLENDE_BIEGUNG_BASIS.powf(-b) }
+}
+
+/// Pegel einer Blende (0 … 1) beim Fortschritt `x` (0 = still, 1 = voller Pegel) mit dem
+/// Exponenten aus [`blende_exponent`]. Exponent 1 liefert `x` unverändert: Gerade Blenden
+/// klingen bitgleich wie vor OSY-88. Ohne Speicher, für den Audio-Thread.
+#[inline]
+pub fn blende_wert(x: f64, exponent: f64) -> f64 {
+    if exponent == 1.0 { x } else { x.clamp(0.0, 1.0).powf(exponent) }
+}
+
+/// Verlauf einer Blende (OSY-88, eine Biegung je Blende wie in Logic): Pegel (0 … 1) beim
+/// Fortschritt `x` der Blende (0 = still, 1 = voller Pegel; eine Ausblende läuft von 1 nach 0).
+///
+/// `biegung` 0 = gerade Linie, +1 bauchig (steigt erst steil, dann flach), −1 hohl (erst flach,
+/// dann steil): die Potenzkurve `x^(4^−biegung)`. Bei +0,5 ist das `√x`.
+///
+/// **Die eine Formel** für die Engine (`osynth-engine`, `clips.rs`) und die Oberfläche
+/// (Zeichnung der Blende und der Wellenform im Clip).
+pub fn blendenkurve(x: f64, biegung: f64) -> f64 {
+    blende_wert(x, blende_exponent(biegung))
 }
 
 /// Ein Flex-Marker (OSY-55): Die Stelle `quelle_s` des Originals (Sekunden ab Sample-Anfang)
@@ -1000,6 +1052,8 @@ impl AudioClip {
             ohne_kantenblende: false,
             ueber_ende: 0.0,
             ueber_anfang: 0.0,
+            einblenden_biegung: 0.0,
+            ausblenden_biegung: 0.0,
             flex: false,
             flex_marker: Vec::new(),
         }
@@ -1156,6 +1210,71 @@ mod tests {
         p.spuren[0].clips[0].schleife = Some(Schleife { laenge: 2.0, versatz: 0.5 });
         let q = Projekt::aus_json(&p.als_json()).unwrap();
         assert_eq!(p, q);
+    }
+
+    // ------------------------------------------------------------ Blendenkurve (OSY-88)
+
+    #[test]
+    fn blendenkurve_formel() {
+        // gerade: genau x, bitgleich, auch außerhalb von 0…1 (wie die Rechnung vor OSY-88)
+        for x in [0.0, 1e-9, 0.123456789, 0.5, 0.999999, 1.0, 1.5, -0.25] {
+            assert_eq!(blendenkurve(x, 0.0).to_bits(), x.to_bits());
+            assert_eq!(blende_wert(x, blende_exponent(0.0)).to_bits(), x.to_bits());
+        }
+        assert_eq!(blende_exponent(0.0), 1.0);
+        assert_eq!(blende_exponent(f64::NAN), 1.0, "Unsinn = gerade");
+        // Enden bleiben, bauchig liegt über der Geraden, hohl darunter, überall steigend
+        for b in [-1.0, -0.5, -0.01, 0.01, 0.5, 1.0] {
+            assert_eq!(blendenkurve(0.0, b), 0.0);
+            assert_eq!(blendenkurve(1.0, b), 1.0);
+            let mut vor = 0.0;
+            for i in 1..100 {
+                let x = i as f64 / 100.0;
+                let y = blendenkurve(x, b);
+                assert!(y > vor && y < 1.0, "steigend: b {b}, x {x}");
+                assert!(if b > 0.0 { y > x } else { y < x }, "b {b}, x {x}, y {y}");
+                vor = y;
+            }
+        }
+        // ±1: vierte Wurzel bzw. vierte Potenz; außerhalb des Bereichs begrenzt
+        assert!((blendenkurve(0.5, 1.0) - 0.5f64.powf(0.25)).abs() < 1e-15);
+        assert!((blendenkurve(0.5, -1.0) - 0.0625).abs() < 1e-15);
+        assert_eq!(blendenkurve(0.3, 7.0), blendenkurve(0.3, 1.0));
+        assert_eq!(blendenkurve(0.3, -7.0), blendenkurve(0.3, -1.0));
+        // gleiche Leistung bei +0,5: ein² + aus² = 1 über die ganze Überblendung
+        for i in 0..=100 {
+            let x = i as f64 / 100.0;
+            let (ein, aus) = (blendenkurve(x, BLENDE_GLEICHE_LEISTUNG), blendenkurve(1.0 - x, BLENDE_GLEICHE_LEISTUNG));
+            assert!((ein * ein + aus * aus - 1.0).abs() < 1e-12, "x {x}");
+        }
+        // gerade: gleiche Summe der Pegel
+        assert_eq!(blendenkurve(0.25, 0.0) + blendenkurve(0.75, 0.0), 1.0);
+    }
+
+    /// Alte Projekte bleiben bytegleich: Ohne Biegung wird nichts Neues geschrieben, und eine
+    /// Datei ohne die Felder lädt mit geraden Blenden.
+    #[test]
+    fn blenden_biegung_additiv() {
+        let mut p = Projekt::neu("Test", 120.0);
+        let mut a = AudioClip::neu(SampleVerweis { datei: "x.wav".into(), inhalt: Inhalt::von_bytes(b"x"), bytes: 1 });
+        a.einblenden = 1.0;
+        a.ausblenden = 2.0;
+        a.ueber_ende = 0.5;
+        p.spur_hinzufuegen("A", SpurArt::Audio).clip_hinzufuegen("A", 0.0, 8.0, ClipInhalt::Audio(a));
+        let alt = p.als_json();
+        assert!(!alt.contains("biegung"), "ohne Biegung steht nichts Neues in der Datei");
+        let q = Projekt::aus_json(&alt).unwrap();
+        assert_eq!(q.als_json(), alt, "geladen und gesichert: bytegleich");
+        let ClipInhalt::Audio(x) = &q.spuren[0].clips[0].inhalt else { panic!() };
+        assert_eq!((x.einblenden_biegung, x.ausblenden_biegung), (0.0, 0.0));
+        // mit Biegung: Rundlauf
+        if let ClipInhalt::Audio(x) = &mut p.spuren[0].clips[0].inhalt {
+            x.einblenden_biegung = 0.5;
+            x.ausblenden_biegung = -0.37;
+        }
+        let neu = p.als_json();
+        assert!(neu.contains("einblenden_biegung") && neu.contains("ausblenden_biegung"));
+        assert_eq!(Projekt::aus_json(&neu).unwrap(), p);
     }
 
     // ------------------------------------------------------------ Flex Time (OSY-55)
