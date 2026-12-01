@@ -213,7 +213,8 @@ pub fn bus_loeschen(p: &mut Projekt, auswahl: &mut Auswahl, bus_id: &str) -> boo
     weg
 }
 
-/// Entf im Mixer: den ausgewählten Bus löschen (nicht den Master). `true` = gelöscht.
+/// Den ausgewählten Bus sofort löschen (nicht den Master). `true` = gelöscht. Die Taste Entf
+/// geht seit af-41 über `bus_frage::entf` (mit Rückfrage, solange etwas auf den Bus geleitet ist).
 pub fn ausgewaehlten_bus_loeschen(p: &mut Projekt, auswahl: &mut Auswahl) -> bool {
     if !ENTF_LOESCHT_BUS || auswahl.spur.is_some() {
         return false;

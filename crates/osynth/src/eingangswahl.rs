@@ -5,6 +5,9 @@
 //!   Stereopaare und einzeln. Die Zählung („Eingang 1–2“) ist die von OSYNTH: zuerst das
 //!   Eingangsgerät (Einstellungen, sonst das Gerät, das wie der Ausgang heißt), dann die übrigen.
 //! * MIDI-Spur: alle MIDI-Eingänge (Standard) oder ein Port, dazu wahlweise ein Kanal 1–16.
+//!   Fehlt der gewählte Port (Keyboard abgezogen), hört die Spur solange auf alle MIDI-Eingänge;
+//!   das Feld zeigt dann „Alle MIDI“ mit einem Bernstein-Punkt, die Wahl im Projekt bleibt
+//!   ([`ersatz_fuer`], af-32).
 //! * Ohne Audio-Server zeigt das Feld „Kein Audio“ statt leerer Listen.
 //!
 //! Die Geräteliste fragt den Audio-Server höchstens einmal je Sekunde ([`geraete`]).

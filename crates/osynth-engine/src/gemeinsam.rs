@@ -87,7 +87,8 @@ pub(crate) struct KanalSteuerung {
     /// MIDI-Kanal-Filter für live gespielte Noten: 0 = alle, 1…16
     pub midi_kanal: AtomicU32,
     /// MIDI-Port-Filter: 0 = alle Quellen, q + 1 = nur Quelle q, `u32::MAX` = keine
-    /// (gewählter Port ist nicht da)
+    /// (gewählter Port ist da, aber nicht verbunden). Fehlt der gewählte Port ganz, steht hier
+    /// 0: Die Spur hört solange alle Quellen (af-32, `steuerung::midi_quelle_filter`).
     pub midi_quelle: AtomicU32,
     /// ausgewählte Spur: bekommt das Live-MIDI vom Keyboard
     pub ausgewaehlt: AtomicBool,
