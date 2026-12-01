@@ -11,6 +11,9 @@
 //! Arrangement), `kette` (Geräte-Kette mit Kurzfassung), `mixer` (EQ-Vorschau im Kanalzug),
 //! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `leiste` (Leiste
 //! „Plugins“).
+//! Mit `OSYNTH_BILD_DEMO=1` laufen die App-Szenen (außer `mixer-viele`) im Demo-Projekt
+//! „Nachtfahrt“ statt in einem Projekt ohne Clips: Kanal-EQs und Kompressoren kommen auf dessen
+//! Spuren, „Bass“ hört auf „Kick“.
 //! Ergebnis: `<ordner>/<szene>-<breite>x<hoehe>@<ppp>.png` (physische Pixel).
 use eframe::egui::{self, Event, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
@@ -310,7 +313,9 @@ fn main() {
     }
     let tmp = std::env::temp_dir().join(format!("osynth-eq-bild-{}-{szene}-{b}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    let app = App::aufbauen(&egui::Context::default(), None, Start::Vorfuehrung { ordner: tmp.join("Projekt"), mitschnitt: tmp.join("leer.wav") });
+    let demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && szene != "mixer-viele";
+    let start = if demo { Start::Demo(None) } else { Start::Vorfuehrung { ordner: tmp.join("Projekt"), mitschnitt: tmp.join("leer.wav") } };
+    let app = App::aufbauen(&egui::Context::default(), None, start);
     let mut hh = Harness::builder()
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
@@ -325,6 +330,34 @@ fn main() {
     let viele = szene == "mixer-viele";
     let mut eq_id = String::new();
     hh.state_mut().einstellen(|p, auswahl, reiter| {
+        if demo {
+            // Demo „Nachtfahrt“: Geräte auf die vorhandenen Spuren, Busse und den Master
+            for (i, s) in p.spuren.iter_mut().enumerate() {
+                if i % 3 != 1 {
+                    let g = s.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+                    g.eigen = Some(EigenGeraet::KanalEq(if s.name == "Bass" { beispiel() } else { kurve(i) }));
+                    g.umgangen = s.name == "Lead";
+                    if s.name == "Bass" {
+                        eq_id = g.id.clone();
+                    }
+                }
+                if s.name == "Bass" || s.name == "Vocal Chop" {
+                    s.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor);
+                }
+            }
+            if let Some(bus) = p.busse.first_mut() {
+                bus.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(kurve(1)));
+            }
+            p.master.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(kurve(2)));
+            let kick = p.spuren[0].id.clone();
+            let bass = p.spuren.iter_mut().find(|s| s.name == "Bass").unwrap();
+            auswahl.spur = Some(bass.id.clone());
+            if let Some(g) = bass.kanal.geraete.iter_mut().find(|g| g.id == eq_id) {
+                g.sidechain.push(SidechainQuelle { kanal: kick, abgriff: Abgriff::VorFader });
+            }
+            *reiter = if matches!(szene.as_str(), "kette" | "menue") { UntenReiter::Geraete } else { UntenReiter::Mixer };
+            return;
+        }
         let namen: Vec<String> = if viele {
             (1..=17).map(|i| ["Kick", "Snare", "Hats", "Toms", "Bass", "Sub", "Pad", "Keys", "Lead", "Pluck", "Vox", "Chor", "Gitarre", "FX", "Perc", "Stab", "Atmo"][i - 1].to_string()).collect()
         } else {
