@@ -85,6 +85,12 @@ pub fn dateiname(art: KitArt, rolle: Rolle) -> String {
     format!("{} {}.wav", name(art), rolle.name())
 }
 
+/// Trägt ein Klang noch den Namen, den ihm ein Werks-Kit gegeben hat („Kick“ mit dem Sample
+/// „Hart Kick.wav“)? Dann hat ihn niemand von Hand benannt (`steps::klang_ersetzen`).
+pub fn ist_werksname(klang_name: &str, datei: &str) -> bool {
+    KitArt::ALLE.into_iter().any(|a| Rolle::ALLE.into_iter().any(|r| r.name() == klang_name && dateiname(a, r) == datei))
+}
+
 /// Was [`Sitzung::werkskit_laden`] mit Klängen macht, die schon auf einem Ton liegen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KitModus {

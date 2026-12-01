@@ -478,6 +478,8 @@ mod tests {
         assert!(a.iter().all(|x| (*x - 0.75).abs() < 1e-6));
     }
 
+    /// `stopp` blendet alles aus: Das löst seit st-m-04 nur noch der Ausgangsschutz aus (Stop und
+    /// Springen des Transports lassen die Klänge ausklingen, siehe `tests/steps.rs`).
     #[test]
     fn stopp_blendet_alles_aus() {
         let (k, lang, kurz) = kit();
@@ -488,7 +490,7 @@ mod tests {
         assert!(a[0] > 0.99 && a[aus / 2] > 0.4 && a[aus / 2] < 0.6);
         assert!(a[aus + 1..].iter().all(|x| *x == 0.0));
         assert_eq!(rt.klingend(), 0);
-        // ein Anschlag im selben Block wie der Stopp klingt (Springen während der Wiedergabe)
+        // ein Anschlag im selben Block wie der Stopp klingt
         lauf(&mut rt, &[midi_ev(0, 0x90, 36, 127)], 256, false);
         let a = lauf(&mut rt, &[midi_ev(0, 0x90, 46, 127)], 2048, true);
         assert!(a[aus + 1..].iter().all(|x| *x == 0.5));

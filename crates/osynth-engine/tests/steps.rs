@@ -774,6 +774,11 @@ fn echtzeit_ohne_reservierung() {
         if b % 900 == 450 {
             ps.befehl(Befehl::Stop);
         }
+        // im Stillstand klingen die One-Shots aus (st-m-04), dazu eine angespielte Zeile (st-m-05)
+        if b % 900 == 453 || b % 900 == 456 {
+            let spur_id = p.spuren[0].id.clone();
+            ps.befehl(Befehl::NoteVorhoeren { spur_id, tonhoehe: 46, anschlag: 100, an: b % 900 == 453 });
+        }
         if b % 900 == 460 {
             ps.befehl(Befehl::Springen(((b / 900) % 4) as f64 * 3.0));
             ps.befehl(Befehl::Abspielen);

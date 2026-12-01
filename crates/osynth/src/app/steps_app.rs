@@ -27,14 +27,11 @@ impl App {
 
     pub(super) fn steps_aktion(&mut self, a: StepsAktion) {
         match a {
-            StepsAktion::Sample { clip, sample } => {
+            StepsAktion::Sample { clip, sample, zeile } => {
                 let name = stamm(&sample.datei);
-                match steps::klang_als_zeile(&mut self.sitzung.projekt, &clip, &name, sample) {
-                    Ok(z) => self.steps.zeile = Some(z),
-                    Err(e) => self.melden(e, true),
-                }
+                self.steps_klang(&clip, zeile.as_deref(), &name, sample);
             }
-            StepsAktion::Datei { clip, pfad } => {
+            StepsAktion::Datei { clip, pfad, zeile } => {
                 // erst prüfen, dann importieren: sonst läge ein Sample ohne Zweck im Projekt
                 if let Err(e) = steps::kit_moeglich(&self.sitzung.projekt, &clip) {
                     return self.melden(e, true);
@@ -44,10 +41,7 @@ impl App {
                     Err(e) => return self.melden(format!("Import: {e}"), true),
                 };
                 let name = pfad.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| stamm(&info.sample.datei));
-                match steps::klang_als_zeile(&mut self.sitzung.projekt, &clip, &name, info.sample) {
-                    Ok(z) => self.steps.zeile = Some(z),
-                    Err(e) => self.melden(e, true),
-                }
+                self.steps_klang(&clip, zeile.as_deref(), &name, info.sample);
             }
             StepsAktion::MusterNeu => {
                 let p = &mut self.sitzung.projekt;
@@ -61,18 +55,35 @@ impl App {
                     self.leiste.steps.gewaehlt = Some(neu);
                 }
             }
-            StepsAktion::MusterLoeschen(id) => {
-                self.sitzung.projekt.muster_entfernen(&id);
-                self.auswahl_bereinigen();
-            }
+            StepsAktion::MusterLoeschen(id) => match steps::muster_loeschen(&mut self.sitzung.projekt, &id) {
+                Ok(()) => self.auswahl_bereinigen(),
+                // st-o-03: nur ohne Clips (der Menüeintrag ist dann schon gesperrt)
+                Err(e) => self.melden(e, true),
+            },
         }
     }
 
-    /// Dateien von außen (Dolphin) auf den Step-Sequencer abgelegt? Dann je Datei eine Zeile.
+    /// Sample des Projekts in den Step-Sequencer: auf der Zeile `zeile` ersetzt es deren Klang
+    /// (st-m-07), sonst entsteht eine neue Zeile. Ein Schritt im Verlauf.
+    fn steps_klang(&mut self, clip: &str, zeile: Option<&str>, name: &str, sample: osynth_modell::SampleVerweis) {
+        let p = &mut self.sitzung.projekt;
+        let ergebnis = match zeile {
+            Some(z) => steps::klang_ersetzen(p, clip, z, name, sample),
+            None => steps::klang_als_zeile(p, clip, name, sample),
+        };
+        match ergebnis {
+            Ok(z) => self.steps.zeile = Some(z),
+            Err(e) => self.melden(e, true),
+        }
+    }
+
+    /// Dateien von außen (Dolphin) auf den Step-Sequencer abgelegt? Auf einer Zeile ersetzt die
+    /// erste Datei deren Klang (st-m-07), jede weitere und alles im leeren Bereich wird eine
+    /// neue Zeile.
     pub(super) fn steps_ablegen(&mut self, pfade: &[PathBuf], pos: Pos2) -> bool {
-        let Some(clip) = self.steps.ablage_bei(pos) else { return false };
+        let Some((clip, mut zeile)) = self.steps.ablage_bei(pos) else { return false };
         for pfad in pfade {
-            self.steps_aktion(StepsAktion::Datei { clip: clip.clone(), pfad: pfad.clone() });
+            self.steps_aktion(StepsAktion::Datei { clip: clip.clone(), pfad: pfad.clone(), zeile: zeile.take() });
         }
         true
     }

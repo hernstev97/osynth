@@ -141,9 +141,6 @@ pub struct Arrangement {
     /// Zuletzt wurde in den Kopf dieser Spur geklickt (OSY-53): Dann löscht Entf die Spur,
     /// solange keine Clips gewählt sind. Jeder neue Mausdruck setzt es zurück.
     pub kopf_geklickt: Option<String>,
-    /// Der Stift zeichnet auf MIDI-Spuren Muster statt MIDI-Clips (OSY-26): Die App setzt es,
-    /// solange die Leiste „Steps“ offen ist. Auf Spuren mit Drum-Kit zeichnet er immer Muster.
-    pub stift_muster: bool,
     /// Globale Spur über den Spuren: Taktart-Zeile und Tempo-Spur (OSY-23, G)
     pub tempospur: crate::tempospur::Tempospur,
 }
@@ -195,7 +192,6 @@ impl Default for Arrangement {
             mitlaufen: true,
             zoom_vorher: None,
             kopf_geklickt: None,
-            stift_muster: false,
             tempospur: Default::default(),
         }
     }
@@ -1203,8 +1199,8 @@ impl Arrangement {
                         let a = self.raster.abrunden(s, t);
                         let takt = zk.takt_bei(a).laenge();
                         let laenge = self.raster.schritt_bei(a, t).unwrap_or(takt).max(takt);
-                        // OSY-26: auf Spuren mit Drum-Kit (oder mit offener Leiste „Steps“) ein Muster
-                        if let Some(id) = crate::steps::stift_anlegen(p, si, a, laenge, self.stift_muster) {
+                        // st-m-02: der Stift zeichnet immer einen MIDI-Clip (Muster: Leiste „Steps“, Rechtsklick)
+                        if let Some(id) = b::midi_clip_anlegen(p, si, a, laenge) {
                             auswahl.clips = vec![id.clone()];
                             auswahl.spur = Some(p.spuren[si].id.clone());
                             self.ziehen = Some(Ziehen::Neu { id, anfang: a });
@@ -1349,7 +1345,7 @@ impl Arrangement {
                         // Logic: neuer Clip ist einen Takt lang
                         let hier = zk.takt_bei(a);
                         let (a, takt) = (hier.anfang, hier.laenge());
-                        if let Some(id) = crate::steps::stift_anlegen(p, si, a, takt, self.stift_muster) {
+                        if let Some(id) = b::midi_clip_anlegen(p, si, a, takt) {
                             auswahl.clips = vec![id];
                         }
                     }
@@ -1377,8 +1373,15 @@ impl Arrangement {
                 auswahl.spur = Some(p.spuren[*si].id.clone());
             }
             ui.memory_mut(|mem| mem.data.insert_temp(Id::unique("arr-clip-menue"), ueber_clip.as_ref().map(|u| u.0.clone())));
+            // st-m-02: Stelle des Rechtsklicks für „Leeres Muster hier anlegen“ (gerastert, ein Takt lang wie beim Stift)
+            let ort = resp.interact_pointer_pos().map(|m| {
+                let a = self.raster.abrunden(schlag_bei(m), t);
+                crate::steps::MenueOrt { spur: spur_bei(m), schlag: a, takt: zk.takt_bei(a).laenge() }
+            });
+            ui.memory_mut(|mem| mem.data.insert_temp(Id::unique("arr-menue-ort"), ort));
         }
         let menue_clip: Option<String> = ui.memory(|mem| mem.data.get_temp(Id::unique("arr-clip-menue"))).flatten();
+        let menue_ort: Option<crate::steps::MenueOrt> = ui.memory(|mem| mem.data.get_temp(Id::unique("arr-menue-ort"))).flatten();
         let kontext = if menue_aus { None } else { Some(&resp) };
         kontext.map(|resp| egui::Popup::context_menu(resp).frame(malen::menue_rahmen()).show(|ui| {
             ui.set_min_width(220.0);
@@ -1388,6 +1391,8 @@ impl Arrangement {
                     aktionen.push(Aktion::AudioImportieren { spur: ziel, position: st.position });
                     ui.close();
                 }
+                // st-m-02: Muster kommen aus der Leiste „Steps“ oder von hier, nicht vom Stift
+                crate::steps::flaechen_menue(ui, p, auswahl, menue_ort);
                 return;
             };
             let Some(c) = b::clip_mut(p, &id) else { return };

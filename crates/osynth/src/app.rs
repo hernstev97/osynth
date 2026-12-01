@@ -1660,6 +1660,8 @@ impl App {
 
         let inhalt = Rect::from_min_max(pos2(innen.min.x, kopf.max.y), innen.max);
         self.steps.ausgeblendet();
+        // st-m-05: Note-Aus einer angespielten Zeile, auch wenn der Step-Sequencer nicht zu sehen ist
+        self.steps.anhoeren_pflegen(ui.ctx(), aktionen);
         if !self.unten_zu && inhalt.height() > 4.0 {
             let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).id_salt(("unten", self.reiter as u8)));
             kind.set_clip_rect(inhalt.intersect(ui.clip_rect()));
@@ -1672,11 +1674,9 @@ impl App {
                     if muster {
                         // OSY-26: Step-Sequencer für Muster-Clips
                         let mut projekt = std::mem::replace(&mut self.sitzung.projekt, Projekt::neu("", 120.0));
-                        let sitzung = &self.sitzung;
-                        let pfad = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
                         // OSY-27: links der Drummer, wenn er das Muster schreibt; rechts die Steps
                         let inhalt = self.drummer.zeichnen(&mut kind, inhalt, &mut projekt, &self.status, id.as_deref().unwrap(), &mut self.steps, aktionen);
-                        let d = crate::steps::StepDaten { projekt: &mut projekt, status: &self.status, aktionen, sample_pfad: &pfad, extern_ziehen: self.dnd_pos };
+                        let d = crate::steps::StepDaten { projekt: &mut projekt, status: &self.status, aktionen, extern_ziehen: self.dnd_pos };
                         self.steps.zeichnen(&mut kind, inhalt, d, id.as_deref().unwrap());
                         self.sitzung.projekt = projekt;
                     } else if audio {
@@ -1970,8 +1970,6 @@ impl App {
             let pfad2 = |s: &osynth_modell::SampleVerweis| sitzung.sample_pfad(s);
             // rechte Maustaste als drittes Werkzeug (OSY-54, Einstellung)
             self.arr.werkzeug_rechts = self.einst.rechte_maustaste;
-            // OSY-26: mit offener Leiste „Steps“ zeichnet der Stift Muster
-            self.arr.stift_muster = self.leiste.offen == Some(crate::leiste::Liste::Steps);
             self.arr.zeichnen(
                 ui,
                 arr_r,

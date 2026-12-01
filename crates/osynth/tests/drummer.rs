@@ -472,16 +472,22 @@ fn werkskits_und_schalter_drummer() {
     pr.rueckgaengig();
     assert_eq!(pr.app().projekt().spuren[0].drumkit.as_ref().unwrap().werk, Some(KitArt::Rund), "Strg+Z holt das alte Kit zurück");
 
-    // 2. leeres Kit, Muster mit dem Stift, „+ Zeile“ → Werks-Klang
+    // 2. leeres Kit, Muster über das Rechtsklick-Menü der Spurfläche (st-m-02: der Stift
+    //    zeichnet MIDI-Clips), Clip am rechten Rand auf vier Takte gezogen, „+ Zeile“ → Werks-Klang
     pr.klick_auf("Spur hinzufügen");
     pr.klick_auf("Spur mit Drum-Kit");
     assert_eq!(pr.app().projekt().spuren.len(), 2);
     pr.klick_auf("Linksklick-Werkzeug");
-    pr.klick_auf("Stift");
-    let (a, e) = (pr.in_spur(1, 0.05), pr.in_spur(1, 15.9));
-    pr.ziehen(a, e);
-    pr.klick_auf("Linksklick-Werkzeug");
     pr.klick_auf("Zeiger");
+    pr.rechtsklick(pr.in_spur(1, 0.05));
+    pr.klick_auf(osynth::steps::MENUE_LEERES_MUSTER);
+    let (a, e) = (pr.in_spur(1, 4.0) - vec2(3.0, 0.0), pr.in_spur(1, 15.9));
+    pr.ziehen(a, e);
+    {
+        let c = &pr.app().projekt().spuren[1].clips[0];
+        assert!(matches!(c.inhalt, ClipInhalt::Muster(_)));
+        assert_eq!((c.position, c.laenge), (0.0, 16.0), "Muster-Clip über vier Takte");
+    }
     pr.doppelklick(pr.in_spur(1, 3.0));
     assert!(pr.muster().zeilen.is_empty());
     pr.klick_auf("+ Zeile");

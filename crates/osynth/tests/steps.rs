@@ -1,5 +1,6 @@
 //! Step-Sequencer (OSY-26) durch die echte App mit simulierter Maus und Tastatur: Spur mit
-//! Drum-Kit anlegen, Muster mit dem Stift zeichnen, Doppelklick öffnet den Step-Sequencer,
+//! Drum-Kit anlegen, Muster über das Rechtsklick-Menü der Spurfläche anlegen (der Stift
+//! zeichnet seit Stevens Antwort st-m-02 immer MIDI-Clips), Doppelklick öffnet den Step-Sequencer,
 //! Sample aus der Bibliothek und von außen hineinziehen, Steps malen und löschen, Rückgängig,
 //! Muster aus der Leiste ins Arrangement ziehen, „Eigenständig machen“, Leiste des Editors
 //! (Schritt, Länge, Swing, Anschlag) und das Zeilenmenü.
@@ -162,7 +163,7 @@ impl Pr {
 
 const STRG: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
-/// Der ganze Weg von Hand: Spur mit Drum-Kit, Muster mit dem Stift, Doppelklick, Sample aus
+/// Der ganze Weg von Hand: Spur mit Drum-Kit, Muster über das Rechtsklick-Menü, Doppelklick, Sample aus
 /// der Bibliothek und von außen in den Step-Sequencer ziehen, Steps malen und löschen,
 /// Rückgängig, Stumm; am Ende klingt das Muster in der Engine.
 #[test]
@@ -178,22 +179,37 @@ fn stift_doppelklick_sample_ziehen_steps_malen() {
         assert!(p.spuren[0].drumkit.is_some(), "Spur hat das eingebaute Drum-Kit");
         assert_eq!(osynth::spurkopf::instrument_name(&p.spuren[0]), Some("Drum-Kit"));
     }
-    // 2. Stift: auf der Drum-Kit-Spur entsteht ein Muster-Clip über zwei Takte
+    // 2. Der Stift zeichnet auch auf der Drum-Kit-Spur einen MIDI-Clip (st-m-02) …
     pr.werkzeug("Stift");
     let (a, e) = (pr.in_spur(0, 0.05), pr.in_spur(0, 7.95));
     pr.ziehen(a, e);
-    let clip = {
+    {
         let p = pr.app().projekt();
         assert_eq!(p.spuren[0].clips.len(), 1, "ein Clip gezeichnet");
+        assert!(matches!(p.spuren[0].clips[0].inhalt, ClipInhalt::Midi(_)), "der Stift zeichnet immer MIDI-Clips");
+        assert!(p.muster.is_empty());
+    }
+    pr.taste(Key::Z, STRG);
+    assert!(pr.app().projekt().spuren[0].clips.is_empty());
+    // … das Muster kommt über das Rechtsklick-Menü der Spurfläche: ein Takt an der Klickstelle,
+    // am rechten Rand auf zwei Takte gezogen wiederholt es sich
+    pr.werkzeug("Zeiger");
+    let ziel = pr.in_spur(0, 0.05);
+    pr.rechtsklick(ziel);
+    pr.klick_auf(osynth::steps::MENUE_LEERES_MUSTER);
+    let (a, e) = (pr.in_spur(0, 4.0) - vec2(3.0, 0.0), pr.in_spur(0, 7.95));
+    pr.ziehen(a, e);
+    let clip = {
+        let p = pr.app().projekt();
+        assert_eq!(p.spuren[0].clips.len(), 1, "ein Clip angelegt");
         let c = &p.spuren[0].clips[0];
-        assert!(matches!(c.inhalt, ClipInhalt::Muster(_)), "der Stift zeichnet auf der Drum-Kit-Spur ein Muster");
+        assert!(matches!(c.inhalt, ClipInhalt::Muster(_)), "„Leeres Muster hier anlegen“ legt einen Muster-Clip an");
         assert_eq!((c.position, c.laenge, c.name.as_str()), (0.0, 8.0, "Muster 1"));
         assert_eq!(c.schleife, Some(Schleife { laenge: 4.0, versatz: 0.0 }), "das Muster (1 Takt) wiederholt sich im Clip");
         assert_eq!(p.muster.len(), 1);
         c.id.clone()
     };
-    // 3. Zeiger, Doppelklick: der Step-Sequencer öffnet sich unten im Reiter „Editor“
-    pr.werkzeug("Zeiger");
+    // 3. Doppelklick: der Step-Sequencer öffnet sich unten im Reiter „Editor“
     let m = pr.in_spur(0, 3.0);
     pr.doppelklick(m);
     assert_eq!(pr.app().pianoroll().clip.as_deref(), Some(clip.as_str()), "Editor zeigt den Clip");
@@ -301,8 +317,9 @@ fn stift_doppelklick_sample_ziehen_steps_malen() {
 }
 
 /// Leiste „Steps“: leeres Muster anlegen, Muster ins Arrangement ziehen (neue Spur mit
-/// Drum-Kit bzw. auf eine Spur), dasselbe Muster mehrfach, „Eigenständig machen“, und der
-/// Stift zeichnet mit offener Leiste auch auf einer gewöhnlichen MIDI-Spur ein Muster.
+/// Drum-Kit bzw. auf eine Spur), dasselbe Muster mehrfach, „Eigenständig machen“. Der Stift
+/// zeichnet auch mit offener Leiste MIDI-Clips (st-m-02); auf einer gewöhnlichen MIDI-Spur
+/// kommt das Muster aus dem Rechtsklick-Menü.
 #[test]
 fn muster_aus_der_leiste_ins_arrangement() {
     let mut pr = aufbauen();
@@ -368,7 +385,7 @@ fn muster_aus_der_leiste_ins_arrangement() {
         assert_eq!(p.muster.len(), 3, "eine Kopie des Musters");
         let ClipInhalt::Muster(mc) = &b::clip(p, &c2).unwrap().inhalt else { panic!("kein Muster-Clip") };
         assert_ne!(mc.muster, m1, "der Clip benutzt jetzt die Kopie");
-        assert_eq!(p.muster(&mc.muster).unwrap().name, "Muster 3", "nächster freier Name");
+        assert_eq!(p.muster(&mc.muster).unwrap().name, "Muster 1 (Kopie)", "Name wie bei duplizierten Spuren (st-o-04)");
         assert_eq!(p.muster(&mc.muster).unwrap().noten(), p.muster(&m1).unwrap().noten(), "mit demselben Inhalt");
         assert_eq!(p.muster_clips(&m1), 1);
         mc.muster.clone()
@@ -376,24 +393,31 @@ fn muster_aus_der_leiste_ins_arrangement() {
     pr.h.state_mut().einstellen(|p, _, _| p.muster_mut(&m3).unwrap().zeilen[0].leeren());
     pr.schritte(2);
     assert_eq!(pr.app().projekt().muster(&m1).unwrap().noten().len(), 1, "das Original bleibt, wie es war");
-    // Stift auf einer gewöhnlichen MIDI-Spur: mit offener Leiste „Steps“ ein Muster, sonst ein MIDI-Clip
+    // Gewöhnliche MIDI-Spur: Muster über das Rechtsklick-Menü; die Spur ohne Instrument bekommt das Drum-Kit
     pr.klick_auf("Spur hinzufügen");
     pr.klick_auf("MIDI-Spur");
     let i = pr.app().projekt().spuren.iter().position(|s| s.name == "MIDI 2").expect("MIDI-Spur");
-    pr.werkzeug("Stift");
-    let (a, e) = (pr.in_spur(i, 0.05), pr.in_spur(i, 3.95));
-    pr.ziehen(a, e);
-    assert!(matches!(pr.app().projekt().spuren[i].clips[0].inhalt, ClipInhalt::Muster(_)), "Leiste „Steps“ offen: Muster");
+    let ziel = pr.in_spur(i, 0.05);
+    pr.rechtsklick(ziel);
+    pr.klick_auf(osynth::steps::MENUE_LEERES_MUSTER);
+    assert!(matches!(pr.app().projekt().spuren[i].clips[0].inhalt, ClipInhalt::Muster(_)), "Rechtsklick-Menü: Muster");
     assert!(pr.app().projekt().spuren[i].drumkit.is_some(), "Spur ohne Instrument bekommt das Drum-Kit");
     // Strg+Z nimmt Clip, Muster und Kit zurück
     pr.taste(Key::Z, STRG);
     assert!(pr.app().projekt().spuren[i].clips.is_empty() && pr.app().projekt().spuren[i].drumkit.is_none());
     assert_eq!(pr.app().projekt().muster.len(), 3);
-    pr.klick_auf("Steps");
-    assert_eq!(pr.app().leiste().offen, None);
+    // der Stift zeichnet dort einen MIDI-Clip, mit offener Leiste „Steps“ genauso wie ohne (st-m-02)
+    assert_eq!(pr.app().leiste().offen, Some(osynth::leiste::Liste::Steps));
+    pr.werkzeug("Stift");
     let (a, e) = (pr.in_spur(i, 0.05), pr.in_spur(i, 3.95));
     pr.ziehen(a, e);
-    assert!(matches!(pr.app().projekt().spuren[i].clips[0].inhalt, ClipInhalt::Midi(_)), "Leiste zu: MIDI-Clip wie bisher");
+    assert!(matches!(pr.app().projekt().spuren[i].clips[0].inhalt, ClipInhalt::Midi(_)), "Leiste „Steps“ offen: MIDI-Clip");
+    assert!(pr.app().projekt().spuren[i].drumkit.is_none() && pr.app().projekt().muster.len() == 3);
+    pr.klick_auf("Steps");
+    assert_eq!(pr.app().leiste().offen, None);
+    let (a, e) = (pr.in_spur(i, 4.05), pr.in_spur(i, 7.95));
+    pr.ziehen(a, e);
+    assert!(matches!(pr.app().projekt().spuren[i].clips[1].inhalt, ClipInhalt::Midi(_)), "Leiste zu: MIDI-Clip");
     // Muster-Clip wie jeder Clip: teilen (Schere) lässt den rechten Teil mitten im Muster weiterspielen
     pr.werkzeug("Schere");
     let ziel = pr.in_spur(0, 6.0);
@@ -523,20 +547,29 @@ fn leiste_anschlag_und_zeilenmenue() {
     pr.ziehen(r, r + vec2(0.0, 30.0));
     let db = pr.app().projekt().spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().lautstaerke_db;
     assert!(db < -3.0 && db > -40.0, "leiser gedreht: {db} dB");
-    // Klick auf den Namen wählt die Zeile und spielt den Klang über das Vorhören an
+    // Klick auf den Namen wählt die Zeile und spielt sie als Note über die Spur an (st-m-05):
+    // Die Spur zeigt Pegel, das Vorhören bleibt unbenutzt
     let name = pr.lage().name_rect(0).center();
+    let spur_id = pr.app().projekt().spuren[0].id.clone();
     pr.klick(name);
     assert_eq!(pr.app().steps().zeile, Some(pr.muster().zeilen[0].id.clone()));
-    let mut gehoert = false;
+    let (mut spitze, mut vorhoeren) = (0f32, false);
     for _ in 0..200 {
         pr.h.step();
-        gehoert |= pr.app().status().vorhoeren.is_some();
-        if gehoert {
+        let st = pr.app().status();
+        vorhoeren |= st.vorhoeren.is_some();
+        if let Some((_, pg)) = st.pegel.iter().find(|(id, _)| id == &spur_id) {
+            spitze = spitze.max(pg.spitze[0]);
+        }
+        if spitze > 0.05 {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(gehoert, "Vorhören des Klangs gestartet");
+    assert!(spitze > 0.05, "die Zeile klingt auf der Spur: Spitze {spitze}");
+    assert!(!vorhoeren, "nicht über das Vorhören");
+    pr.schritte(30);
+    assert_eq!(pr.app().steps().angespielt(), None, "Note-Aus ist geschickt");
     // Entf im Step-Sequencer leert die gewählte Zeile und löscht nicht den Clip im Arrangement
     let s = pr.step(0, 3);
     pr.klick(s);
