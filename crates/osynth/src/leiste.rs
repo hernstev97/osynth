@@ -502,12 +502,23 @@ impl Leiste {
 
     fn zeilen_plugins(&self, suche: &str) -> Vec<ZSpec> {
         let mut v = Vec::new();
+        let passt = |i: &PluginInfo| suche.is_empty() || i.name.to_lowercase().contains(suche) || i.hersteller.to_lowercase().contains(suche);
+        // eigene Geräte von OSYNTH stehen immer oben, auch ohne Plugin-Suche auf der Platte
+        let eigene = crate::eigen::plugin_infos();
+        if eigene.iter().any(&passt) {
+            v.push(ZSpec { tiefe: 0, art: ZArt::Abschnitt(osynth_modell::EIGEN_HERSTELLER) });
+            for i in eigene.iter().filter(|i| passt(i)) {
+                v.push(ZSpec { tiefe: 0, art: ZArt::Plugin { info: Some(i.clone()), id: i.plugin_id.clone(), ordner: None } });
+            }
+        }
         let alle = match &self.plugins {
-            None => return vec![ZSpec { tiefe: 0, art: ZArt::Hinweis("Plugins werden gesucht …".into()) }],
+            None => {
+                v.push(ZSpec { tiefe: 0, art: ZArt::Hinweis("Plugins werden gesucht …".into()) });
+                return v;
+            }
             Some(a) => a,
         };
-        let passt = |i: &PluginInfo| suche.is_empty() || i.name.to_lowercase().contains(suche) || i.hersteller.to_lowercase().contains(suche);
-        let finden = |id: &str| alle.iter().find(|i| i.plugin_id == id).cloned();
+        let finden = |id: &str| alle.iter().chain(eigene.iter()).find(|i| i.plugin_id == id).cloned();
         if self.bib.is_some() {
             v.push(ZSpec { tiefe: 0, art: ZArt::Abschnitt("Bibliothek") });
             if self.plugin_ordner.is_empty() {
@@ -704,7 +715,14 @@ impl Leiste {
                             osynth_modell::PluginFormat::Vst3 => "VST3",
                             osynth_modell::PluginFormat::Eigen => "OSYNTH",
                         };
-                        let neben = if i.yabridge { format!("{} · {fmt} · Wine", i.hersteller) } else { format!("{} · {fmt}", i.hersteller) };
+                        let neben = if i.format == osynth_modell::PluginFormat::Eigen {
+                            // eigene Geräte: Hersteller und Format sind dasselbe Wort
+                            fmt.to_string()
+                        } else if i.yabridge {
+                            format!("{} · {fmt} · Wine", i.hersteller)
+                        } else {
+                            format!("{} · {fmt}", i.hersteller)
+                        };
                         (if i.instrument { Icon::Keys } else { Icon::Dots }, neben)
                     }
                     None => (Icon::Dots, "nicht gefunden".into()),

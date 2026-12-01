@@ -1804,6 +1804,8 @@ impl App {
         if self.werkzeug_lauf.bereich_pruefen(&self.status) {
             aktionen.push(Aktion::Engine(Befehl::Stop));
         }
+        // Fenster der eigenen Geräte (OSY-29), vor den Kürzeln: Entf und Esc gehören dort dem Gerät
+        crate::eigen::fenster_zeigen(&ctx, &mut self.sitzung.projekt, &self.status, self.engine.as_ref());
         self.tasten(&ctx, &mut aktionen);
 
         // Aufbau nach F: Kopf 56, Leiste 60, rechts/unten 6 Rand, 6 Abstand
@@ -1921,11 +1923,13 @@ impl App {
         }
         // OSY-26: Muster-Clips wiederholen ihr Muster (Länge des Durchgangs folgt dem Muster)
         self.sitzung.projekt.muster_clips_abgleichen();
+        // eigene Geräte, die in diesem Bild in eine Kette kamen, bekommen ihre Einstellungen
+        crate::eigen::pflegen(&mut self.sitzung.projekt);
         // Engine abgleichen, Undo festhalten
         if let Some(e) = &self.engine {
             e.projekt(&self.sitzung.projekt);
         }
-        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused();
+        let haelt = ctx.input(|i| i.pointer.any_down()) || ctx.text_edit_focused() || crate::eigen::haelt(&ctx);
         self.verlauf.bild_ende(&self.sitzung.projekt, haelt);
         self.fenstertitel(&ctx);
 
