@@ -54,6 +54,9 @@ pub(crate) struct RtGeraet {
     /// ausstehende Parameteränderungen (gehen mit dem nächsten Block raus)
     pub parameter: Vec<Ev>,
     pub anfrage: Option<Anfrage>,
+    /// In diesem Block schon vor dem Rechenplan angestoßen (`Kern::vorab_anstossen`, OSY-90):
+    /// Die Ebene des Kanals überspringt das Anstoßen und sammelt nur ein
+    pub vorab: bool,
     /// Zeitpunkt des Anstoßens (ns), für die Frist
     pub gesendet: u64,
     /// Index desselben Geräts im vorigen Graphen
@@ -746,6 +749,7 @@ pub(crate) fn bauen(p: &Projekt, u: &mut BauUmgebung) -> (Box<Graph>, Layout, Ve
                 instrument: g.instrument,
                 parameter: Vec::with_capacity(MAX_PARAMETER),
                 anfrage: None,
+                vorab: false,
                 gesendet: 0,
                 alt,
                 latenz,

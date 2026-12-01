@@ -53,3 +53,13 @@ Dieses Dokument definiert die **verbindlichen Ziele und Invarianten** von OSYNTH
 - **Deterministische, reproduzierbare 64-Bit-Analyse:** Kohärente Testsignale, analytische Soll-Referenzen und unabhängige Gegenprobe (`tools/messplatz-gegenprobe/gegenprobe.py`) müssen bei jeder Verfahrensänderung synchron mit `docs/messplatz-verfahren.md` gehalten werden.
 - **Echte Tests statt Scheinabdeckung:** Tests dürfen bei fehlenden lokalen Drittanbieter-Plugins nicht still als `passed` durchgehen; neue Fixes erhalten gezielte Regressionstests im jeweiligen Crate.
 - **Kein hörbares Audio in Tests:** Alle automatisierten Tests laufen offline und stumm.
+
+## 8. Leistung & Aussetzer (`osynth-engine`, `osynth-plugin-host`, `osynth`)
+
+Beleg und Messwerte: [leistung-knistern-2026-12-01.md](leistung-knistern-2026-12-01.md) (OSY-90).
+
+- **Budget je Block:** Ein Block ist gerechnet, bevor seine Dauer um ist. Plugin-Prozesse haben bis 85 % der Blockdauer (`Konfig::frist_anteil`); danach spielt die Spur diesen Block ohne das Plugin. Jeder solche Block wird gezählt (`Status::plugin_verpasst`) und in der Kopfzeile gezeigt, ebenso Blöcke über 100 % (`ueberlast`) und Aussetzer des Audio-Servers (`aussetzer`).
+- **Plugin-Prozesse rechnen gleichzeitig:** Alle fremden Plugins einer Stufe werden angestoßen, bevor der Audio-Thread eigene Geräte rechnet oder wartet. Das erste Plugin einer Spur in einer späteren Ebene des Rechenplans wird vorab angestoßen (`Kern::vorab_anstossen`). Rechenzeiten unabhängiger Plugins dürfen sich nie addieren.
+- **Erst messen, dann ändern:** `osynth --leistung ORDNER` ist der Messlauf (stumm, Kopie des Projekts, echte Engine über JACK/PipeWire). Höchstwerte und Zähler entscheiden, nicht Mittelwerte. Jede Leistungsänderung bekommt einen Lauf vorher und nachher.
+- **Prozessortakt:** OSYNTH hält das Leistungsprofil des Systems, solange es läuft (abschaltbar). Nichts wird dauerhaft verstellt; Demo, Vorführung und Tests halten nichts.
+- **CPU-Anzeige:** Mittel über 0,3 s und eine Spitze, die 2 s stehen bleibt, beide aus der Engine. Die Oberfläche fordert dafür kein Neuzeichnen an.

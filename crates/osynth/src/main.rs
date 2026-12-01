@@ -2,7 +2,8 @@
 //!
 //! Aufruf: `osynth` (letzte Sitzung oder neues Projekt), `osynth --demo [ANSICHT]` (Demo wie
 //! Version F; ANSICHT für Screenshots: editor, audio, geraete, export, schutz, versionen,
-//! projekt, samples), `osynth --selbsttest [ORDNER] [--plugin NAME]` (Rauchtest ohne Fenster und Ton), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10).
+//! projekt, samples), `osynth --selbsttest [ORDNER] [--plugin NAME]` (Rauchtest ohne Fenster und Ton), `osynth --gross [SPUREN] [CLIPS]` (Leistungsprobe, Standard 30 × 10),
+//! `osynth --leistung ORDNER …` (Messlauf der Engine ohne Fenster und Ton, siehe `leistung.rs`).
 use eframe::egui;
 use osynth::app::{App, Start};
 
@@ -12,6 +13,15 @@ fn main() -> eframe::Result {
         let ordner = args.get(i + 1).filter(|a| !a.starts_with("--")).map(std::path::PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("osynth-selbsttest-{}", std::process::id())));
         let plugin = args.iter().position(|a| a == "--plugin").and_then(|j| args.get(j + 1)).map(|x| x.as_str());
         std::process::exit(osynth::selbsttest::ausfuehren(&ordner, plugin));
+    }
+    if let Some(i) = args.iter().position(|a| a == "--leistung") {
+        match osynth::leistung::Auftrag::aus(&args[i + 1..]) {
+            Ok(a) => std::process::exit(osynth::leistung::ausfuehren(&a)),
+            Err(e) => {
+                eprintln!("osynth --leistung: {e}");
+                std::process::exit(2);
+            }
+        }
     }
     let start = if let Some(i) = args.iter().position(|a| a == "--demo") {
         Start::Demo(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned())

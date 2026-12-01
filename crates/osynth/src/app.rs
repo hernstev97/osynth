@@ -152,6 +152,11 @@ pub struct App {
     /// Kopfhörer und Puffer aus den Einstellungen schon an Oberfläche und Engine gegeben
     einst_angewandt: bool,
     einst_dialog: crate::einstellungen_dialog::Dialog,
+    /// Leistungsprofil des Systems darf gehalten werden: nur beim normalen Programmstart, nie in
+    /// Demo, Vorführung oder Tests (OSY-90)
+    leistungsprofil_erlaubt: bool,
+    /// gehaltenes Leistungsprofil (`leistungsprofil.rs`), solange die Einstellung an ist
+    leistungsprofil: Option<crate::leistungsprofil::Halter>,
     /// Übersicht aller Tastenkürzel als Overlay (OSY-93)
     kuerzel_overlay: crate::kuerzel_overlay::KuerzelOverlay,
     /// Werkzeuge (OSY-54): Wiedergabe eines Marquee-Bereichs stoppt hier; Solo-Werkzeug läuft
@@ -474,6 +479,8 @@ impl App {
             beenden_fehlgeschlagen: false,
             einst,
             einst_datei,
+            leistungsprofil_erlaubt: start_art == 0,
+            leistungsprofil: None,
             einst_offen: None,
             einst_angewandt: false,
             einst_dialog: Default::default(),
@@ -1136,6 +1143,7 @@ impl App {
         if self.einst.werkzeuge_merken(self.arr.werkzeug, self.arr.werkzeug_strg) {
             self.einst_offen.get_or_insert_with(Instant::now);
         }
+        self.leistungsprofil_abgleichen();
         let Some(e) = &self.engine else { return };
         if !self.einst_angewandt {
             self.einst_angewandt = true;
@@ -1195,6 +1203,17 @@ impl App {
         self.export.ziel().map(PathBuf::as_path)
     }
 
+    /// Leistungsprofil halten oder freigeben, je nach Einstellung (OSY-90). Nur beim normalen
+    /// Programmstart; Demo, Vorführung und Tests fassen das System nie an.
+    fn leistungsprofil_abgleichen(&mut self) {
+        let soll = self.leistungsprofil_erlaubt && self.einst.audio.leistungsprofil;
+        match (soll, self.leistungsprofil.is_some()) {
+            (true, false) => self.leistungsprofil = Some(crate::leistungsprofil::Halter::starten()),
+            (false, true) => self.leistungsprofil = None,
+            _ => {}
+        }
+    }
+
     fn einstellungen_dialog_zeigen(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
         if !self.einst_dialog.offen {
             return;
@@ -1203,6 +1222,14 @@ impl App {
             Some(e) => crate::eingangswahl::geraete(ctx, e),
             None => Default::default(),
         };
+        use crate::leistungsprofil::Stand;
+        let profil = match self.leistungsprofil.as_mut().map(|h| h.stand()) {
+            _ if !self.einst.audio.leistungsprofil => "aus: das System bestimmt den Prozessortakt".to_string(),
+            Some(Stand::Gehalten) => "„Leistung“ gehalten, solange OSYNTH läuft".to_string(),
+            Some(Stand::NichtVerfuegbar(warum)) => format!("nicht verfügbar: {warum}"),
+            None if !self.leistungsprofil_erlaubt => "gilt beim normalen Programmstart".to_string(),
+            None => String::new(),
+        };
         let d = crate::einstellungen_dialog::Daten {
             einst: &mut self.einst,
             engine: self.engine.as_ref(),
@@ -1210,6 +1237,7 @@ impl App {
             geraete: &geraete,
             datei: self.einst_datei.as_deref(),
             aktionen,
+            leistungsprofil: &profil,
         };
         if self.einst_dialog.zeichnen(ctx, d) {
             self.einst_offen.get_or_insert_with(Instant::now);

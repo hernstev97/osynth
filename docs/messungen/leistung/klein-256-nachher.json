@@ -1,0 +1,133 @@
+{
+  "abtastrate": 48000,
+  "anzeige_wechsel_je_sekunde": 4.166648848826195,
+  "auslastung_max_prozent": 34.826683044433594,
+  "auslastung_mittel_prozent": 19.492321014404297,
+  "block_max_ms": 1.857422947883606,
+  "bloecke": 5625,
+  "bloecke_ueber_100_prozent": 0,
+  "eigene": [
+    {
+      "cpu_mittel_prozent": 0.3491806290938326,
+      "name": "MIDI 1 · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.030830771311291687,
+      "name": "MIDI 1 · Kanal-EQ"
+    }
+  ],
+  "eigene_geraete": 2,
+  "frist_anteil": 0.85,
+  "leistungsprofil": "gehalten",
+  "plugin_bloecke_verpasst": 0,
+  "plugin_prozesse": 2,
+  "plugins": [
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6070,
+      "cpu_mittel_prozent": 3.4365479674541723,
+      "name": "MIDI 1 · Serum 2",
+      "rechnen_max_ms": 0.39575299620628357,
+      "rundlauf_max_ms": 1.807695984840393,
+      "wecken_max_ms": 0.040137000381946564
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6066,
+      "cpu_mittel_prozent": 18.519422378180163,
+      "name": "Serum 2 · Serum 2",
+      "rechnen_max_ms": 1.7712210416793823,
+      "rundlauf_max_ms": 1.7909369468688965,
+      "wecken_max_ms": 0.060460999608039856
+    }
+  ],
+  "plugins_vorab_anstossen": true,
+  "projekt": "firstsong_osynth",
+  "puffer": 256,
+  "sekunden": 30.000128289,
+  "spielt": true,
+  "spuren": 3,
+  "takt_max_ms": 0.08124099671840668,
+  "takt_spaet": 0,
+  "threads_prozent_eines_kerns": [
+    {
+      "name": "data-loop.0",
+      "prozent": 1.2999944408337727
+    },
+    {
+      "name": "osynth",
+      "prozent": 0.33333190790609557
+    },
+    {
+      "name": "osynth-pflege",
+      "prozent": 0.16666595395304779
+    },
+    {
+      "name": "osynth-aufnahme",
+      "prozent": 0.06666638158121913
+    }
+  ],
+  "verteilung": [
+    {
+      "bis_prozent": 1.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 2.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 3.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 5.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 7.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 10.0,
+      "bloecke": 238
+    },
+    {
+      "bis_prozent": 15.0,
+      "bloecke": 1775
+    },
+    {
+      "bis_prozent": 20.0,
+      "bloecke": 209
+    },
+    {
+      "bis_prozent": 30.0,
+      "bloecke": 3305
+    },
+    {
+      "bis_prozent": 40.0,
+      "bloecke": 98
+    },
+    {
+      "bis_prozent": 50.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 60.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 80.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 100.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": null,
+      "bloecke": 0
+    }
+  ],
+  "xruns": 0
+}

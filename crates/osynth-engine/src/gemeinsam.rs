@@ -189,8 +189,8 @@ pub(crate) struct Anzeige {
     pub position: AtomicF64,
     pub spielt: AtomicBool,
     pub nimmt_auf: AtomicBool,
-    /// Höchste Auslastung seit der letzten Abfrage, Prozent der Blockdauer
-    pub cpu: AtomicF32,
+    /// Auslastung des Audio-Threads: Mittel, gehaltene Spitze, Diagnose (OSY-90)
+    pub last: crate::last::LastAnzeige,
     pub puffer: AtomicU32,
     /// Generation des Graphen, den der Audio-Thread gerade benutzt
     pub generation: AtomicU64,

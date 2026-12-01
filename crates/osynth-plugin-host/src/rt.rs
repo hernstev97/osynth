@@ -54,6 +54,12 @@ pub struct PluginPlatz {
     pub bloecke_ohne: AtomicU64,
     /// Rechenzeit des Plugins im letzten Block, ns
     pub rechenzeit_ns: AtomicU64,
+    /// Höchstwerte seit [`PluginPlatz::spitzen_holen`] (OSY-90), ns: Rechenzeit des Plugins,
+    /// Weckzeit des Plugin-Prozesses (Anstoßen bis Rechenbeginn), Rundlauf aus Sicht der Engine
+    /// (Anstoßen bis das Ergebnis abgeholt ist)
+    rechenzeit_max_ns: AtomicU64,
+    weckzeit_max_ns: AtomicU64,
+    rundlauf_max_ns: AtomicU64,
     /// Speicherreservierungen im Host-Code des Plugin-Prozesses (assert_no_alloc), über Neustarts summiert
     worker_allocs_basis: AtomicU32,
     worker_allocs_aktuell: AtomicU32,
@@ -77,6 +83,9 @@ impl PluginPlatz {
             bloecke_ok: AtomicU64::new(0),
             bloecke_ohne: AtomicU64::new(0),
             rechenzeit_ns: AtomicU64::new(0),
+            rechenzeit_max_ns: AtomicU64::new(0),
+            weckzeit_max_ns: AtomicU64::new(0),
+            rundlauf_max_ns: AtomicU64::new(0),
             worker_allocs_basis: AtomicU32::new(0),
             worker_allocs_aktuell: AtomicU32::new(0),
             einhaengungen: AtomicU32::new(0),
@@ -138,6 +147,12 @@ impl PluginPlatz {
     /// Speicherreservierungen im Host-Code der Plugin-Prozesse dieses Platzes (sollte 0 sein).
     pub fn worker_host_allocs(&self) -> u32 {
         self.worker_allocs_basis.load(Ordering::Relaxed) + self.worker_allocs_aktuell.load(Ordering::Relaxed)
+    }
+
+    /// Höchstwerte seit dem letzten Aufruf holen und zurücksetzen, ns:
+    /// (Rechenzeit des Plugins, Weckzeit des Plugin-Prozesses, Rundlauf). Nicht im Audio-Thread.
+    pub fn spitzen_holen(&self) -> (u64, u64, u64) {
+        (self.rechenzeit_max_ns.swap(0, Ordering::Relaxed), self.weckzeit_max_ns.swap(0, Ordering::Relaxed), self.rundlauf_max_ns.swap(0, Ordering::Relaxed))
     }
 
     #[inline]
@@ -228,8 +243,9 @@ impl PluginPlatz {
     /// `true` = `ausgang` enthält das Plugin-Ergebnis. `false` = nichts geschrieben.
     pub fn abholen(&self, a: Anfrage, ausgang: [&mut [f32]; 2], frist_ns: u64) -> bool {
         let h = unsafe { (*a.shm).header() };
-        let (o, _) = osynth_ipc::engine_wait_solange(h, a.seq, a.t0, frist_ns, &self.lebt);
+        let (o, rundlauf) = osynth_ipc::engine_wait_solange(h, a.seq, a.t0, frist_ns, &self.lebt);
         let ok = o == Outcome::Ok;
+        self.rundlauf_max_ns.fetch_max(rundlauf, Ordering::Relaxed);
         if ok {
             let n = a.n as usize;
             let [l, r] = ausgang;
@@ -237,7 +253,10 @@ impl PluginPlatz {
                 l[..n].copy_from_slice(h.output_slice(0, n));
                 r[..n].copy_from_slice(h.output_slice(1, n));
             }
-            self.rechenzeit_ns.store(h.plugin_ns.load(Ordering::Relaxed), Ordering::Relaxed);
+            let rechenzeit = h.plugin_ns.load(Ordering::Relaxed);
+            self.rechenzeit_ns.store(rechenzeit, Ordering::Relaxed);
+            self.rechenzeit_max_ns.fetch_max(rechenzeit, Ordering::Relaxed);
+            self.weckzeit_max_ns.fetch_max(h.wach_ns.load(Ordering::Relaxed), Ordering::Relaxed);
             self.bloecke_ok.fetch_add(1, Ordering::Relaxed);
         } else {
             self.bloecke_ohne.fetch_add(1, Ordering::Relaxed);

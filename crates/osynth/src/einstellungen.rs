@@ -70,7 +70,7 @@ fn werkzeug_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option
     Ok(serde_json::from_value(wert).ok())
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioEinstellungen {
     /// Wiedergabe-Ports links, rechts (JACK-Namen). `None` = die ersten beiden des Systems.
@@ -79,6 +79,16 @@ pub struct AudioEinstellungen {
     pub eingangsgeraet: Option<String>,
     /// Puffergröße in Frames. `None` = Vorgabe von PipeWire.
     pub puffer: Option<u32>,
+    /// Leistungsprofil des Systems halten, solange OSYNTH läuft (OSY-90, `leistungsprofil.rs`).
+    /// Standard an: Ohne das taktet der Prozessor bei Audio-Last nicht hoch, und Plugins rechnen
+    /// mehr als doppelt so lange.
+    pub leistungsprofil: bool,
+}
+
+impl Default for AudioEinstellungen {
+    fn default() -> Self {
+        AudioEinstellungen { ausgang: None, eingangsgeraet: None, puffer: None, leistungsprofil: true }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -225,6 +235,20 @@ pub fn speichern(datei: &Path, e: &Einstellungen) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OSY-90: Das Leistungsprofil ist an, auch bei einer Datei aus einer älteren Fassung
+    /// (ohne den Eintrag), und lässt sich abschalten.
+    #[test]
+    fn leistungsprofil_ist_standard_an() {
+        assert!(Einstellungen::default().audio.leistungsprofil);
+        let alt: Einstellungen = serde_json::from_str(r#"{"audio":{"puffer":256}}"#).unwrap();
+        assert!(alt.audio.leistungsprofil);
+        assert_eq!(alt.audio.puffer, Some(256));
+        let aus: Einstellungen = serde_json::from_str(r#"{"audio":{"leistungsprofil":false}}"#).unwrap();
+        assert!(!aus.audio.leistungsprofil);
+        let wieder: Einstellungen = serde_json::from_str(&serde_json::to_string(&aus).unwrap()).unwrap();
+        assert!(!wieder.audio.leistungsprofil);
+    }
 
     #[test]
     fn standard_laden_speichern() {

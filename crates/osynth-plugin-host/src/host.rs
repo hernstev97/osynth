@@ -430,11 +430,37 @@ fn spec_fuer(plugin: &Plugin) -> PluginSpec {
     }
 }
 
+/// Schon gemeldet, dass sich ein Speicherblock nicht sperren ließ (einmal je Programmlauf).
+static UNGESPERRT_GEMELDET: AtomicBool = AtomicBool::new(false);
+
+/// Klartext, wenn `mlock` für den Speicherblock eines Plugins scheitert (OSY-90). `grenze` =
+/// `RLIMIT_MEMLOCK` des Prozesses in Bytes.
+pub fn sperr_hinweis(name: &str, grenze: Option<u64>) -> String {
+    let grenze = match grenze {
+        Some(g) => format!("{} MB je Programm", g / (1024 * 1024)),
+        None => "unbekannt".into(),
+    };
+    format!(
+        "Der Speicher für {name} lässt sich nicht im Arbeitsspeicher festhalten (Grenze des Systems: {grenze}). \
+         OSYNTH läuft weiter; lagert das System Speicher aus, kann es Aussetzer geben. \
+         Abhilfe: den Benutzer in die Gruppe „realtime“ aufnehmen (Paket realtime-privileges) und neu anmelden."
+    )
+}
+
+fn sperrgrenze() -> Option<u64> {
+    let mut r = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    (unsafe { libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut r) } == 0).then_some(r.rlim_cur as u64)
+}
+
 impl Instanz {
     /// Prozess starten, gesicherten Zustand setzen, Block einhängen. Blockiert.
     fn starten(&self) -> Result<u32, String> {
         let t0 = Instant::now();
         let mut w = Worker::spawn(&self.spec, self.abtastrate)?;
+        // OSY-90: nicht still ungesperrt weiterlaufen (die Grenze reicht für etwa 35 Plugins)
+        if !w.shm.gesperrt() && !UNGESPERRT_GEMELDET.swap(true, Ordering::Relaxed) {
+            self.geteilt.melden(HostEreignis::Fehler { plugin_id: self.id.clone(), text: sperr_hinweis(&self.plugin.name, sperrgrenze()) });
+        }
         if let Some(z) = self.gesichert.lock().unwrap().clone() {
             let b64 = base64::engine::general_purpose::STANDARD.encode(&z);
             if let Err(e) = w.set_state(&b64) {
@@ -665,5 +691,18 @@ fn beenden(i: &Instanz) {
     *i.kanal.lock().unwrap() = None;
     if let Some(mut w) = i.worker.lock().unwrap().take() {
         w.beenden_sanft();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// OSY-90: Der Hinweis nennt das Plugin, die Grenze und die Abhilfe.
+    #[test]
+    fn sperr_hinweis_nennt_grenze_und_abhilfe() {
+        let t = sperr_hinweis("Serum 2", Some(8 * 1024 * 1024));
+        assert!(t.contains("Serum 2") && t.contains("8 MB") && t.contains("realtime") && t.contains("neu anmelden"), "{t}");
+        assert!(!t.contains("  "), "keine Lücken aus dem Zeilenumbruch: {t}");
     }
 }

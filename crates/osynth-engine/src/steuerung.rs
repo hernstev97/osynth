@@ -1470,8 +1470,11 @@ impl Steuerung {
             spielt: a.spielt.load(Ordering::Relaxed),
             nimmt_auf: a.nimmt_auf.load(Ordering::Relaxed),
             position: a.position.lesen(),
-            cpu: a.cpu.tauschen(0.0),
+            cpu: a.last.mittel.lesen(),
+            cpu_spitze: a.last.spitze.lesen(),
             aussetzer: a.aussetzer.load(Ordering::Relaxed),
+            ueberlast: a.last.ueberlast.load(Ordering::Relaxed),
+            plugin_verpasst: a.last.plugin_verpasst.load(Ordering::Relaxed),
             schutz,
             pegel,
             lufs_kurz: self.lufs.0,
@@ -1493,6 +1496,28 @@ impl Steuerung {
     pub fn ereignisse(&mut self) -> Vec<Ereignis> {
         self.pflegen();
         std::mem::take(&mut self.ereignisse)
+    }
+
+    /// Höchstwerte je Plugin-Prozess seit dem letzten Aufruf (OSY-90, Messläufe).
+    pub fn plugin_spitzen(&mut self) -> Vec<crate::PluginSpitze> {
+        let mut v: Vec<crate::PluginSpitze> = self
+            .plugins
+            .iter()
+            .filter_map(|(id, e)| {
+                let pl = e.platz.as_ref()?;
+                let (rechnen, wecken, rundlauf) = pl.spitzen_holen();
+                Some(crate::PluginSpitze {
+                    plugin_id: id.clone(),
+                    rechnen_max_ms: rechnen as f32 / 1e6,
+                    wecken_max_ms: wecken as f32 / 1e6,
+                    rundlauf_max_ms: rundlauf as f32 / 1e6,
+                    bloecke_ok: pl.bloecke_ok.load(Ordering::Relaxed),
+                    bloecke_ohne: pl.bloecke_ohne.load(Ordering::Relaxed),
+                })
+            })
+            .collect();
+        v.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+        v
     }
 
     pub fn schutz(&self) -> &Schutz {

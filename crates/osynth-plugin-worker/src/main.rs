@@ -292,6 +292,8 @@ fn audio_thread(shm: &'static Shm, mut proc_: Box<dyn AudioProc>) {
         }
         let n = (h.nframes.load(Ordering::Relaxed) as usize).min(osynth_ipc::MAX_FRAMES);
         let t0 = now_ns();
+        // Weckzeit (OSY-90): vom Anstoßen der Engine bis hier
+        h.wach_ns.store(t0.saturating_sub(h.send_ns.load(Ordering::Relaxed)), Ordering::Relaxed);
         rt_abschnitt(h, |h| proc_.process(h, n));
         letzter_block = now_ns();
         h.plugin_ns.store(letzter_block - t0, Ordering::Relaxed);

@@ -1,0 +1,275 @@
+{
+  "abtastrate": 48000,
+  "anzeige_wechsel_je_sekunde": 4.332558660002598,
+  "auslastung_max_prozent": 43.97499465942383,
+  "auslastung_mittel_prozent": 25.566959381103516,
+  "block_max_ms": 2.3453330993652344,
+  "bloecke": 5626,
+  "bloecke_ueber_100_prozent": 0,
+  "eigene": [
+    {
+      "cpu_mittel_prozent": 0.31416993387189707,
+      "name": "MIDI 1 · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.021841893958306165,
+      "name": "Serum 2 · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.30343548295683376,
+      "name": "Drums (Kopie 3) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.026416426524960367,
+      "name": "Drums (Kopie 2) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.020360609883833196,
+      "name": "Serum 2 (Kopie) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.020597099222385538,
+      "name": "Serum 2 (Kopie 3) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.34704693987680174,
+      "name": "Serum 2 · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.020494559947132614,
+      "name": "MIDI 1 (Kopie) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.28978122962468283,
+      "name": "Drums (Kopie 2) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.2847865188226093,
+      "name": "Drums (Kopie) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.02044831276852545,
+      "name": "Serum 2 (Kopie 2) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.29986672010030496,
+      "name": "Serum 2 (Kopie) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.2886997743345203,
+      "name": "MIDI 1 (Kopie) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.021038876540763325,
+      "name": "MIDI 1 · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.29195900527431373,
+      "name": "MIDI 1 (Kopie 2) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.03045733859526911,
+      "name": "Drums · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.02640159323689968,
+      "name": "Drums (Kopie) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.29913490135059706,
+      "name": "MIDI 1 (Kopie 3) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.02111827158235889,
+      "name": "MIDI 1 (Kopie 3) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.02643014542488912,
+      "name": "Drums (Kopie 3) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.31945177766131744,
+      "name": "Serum 2 (Kopie 3) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.30554991112403146,
+      "name": "Serum 2 (Kopie 2) · Kompressor"
+    },
+    {
+      "cpu_mittel_prozent": 0.020707288080001447,
+      "name": "MIDI 1 (Kopie 2) · Kanal-EQ"
+    },
+    {
+      "cpu_mittel_prozent": 0.3660747673698113,
+      "name": "Drums · Kompressor"
+    }
+  ],
+  "eigene_geraete": 24,
+  "frist_anteil": 0.85,
+  "leistungsprofil": "gehalten",
+  "plugin_bloecke_verpasst": 0,
+  "plugin_prozesse": 8,
+  "plugins": [
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6071,
+      "cpu_mittel_prozent": 4.446049066659941,
+      "name": "MIDI 1 (Kopie 2) · Serum 2",
+      "rechnen_max_ms": 0.5772340297698975,
+      "rundlauf_max_ms": 2.1876280307769775,
+      "wecken_max_ms": 0.07622899860143661
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6071,
+      "cpu_mittel_prozent": 3.8941649746235223,
+      "name": "MIDI 1 · Serum 2",
+      "rechnen_max_ms": 0.48433101177215576,
+      "rundlauf_max_ms": 2.1943519115448,
+      "wecken_max_ms": 0.0860150009393692
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6047,
+      "cpu_mittel_prozent": 12.960348424688245,
+      "name": "Serum 2 (Kopie 3) · Serum 2",
+      "rechnen_max_ms": 1.8027640581130981,
+      "rundlauf_max_ms": 1.9197059869766235,
+      "wecken_max_ms": 0.040679000318050385
+    },
+    {
+      "bloecke_ohne": 1,
+      "bloecke_ok": 6044,
+      "cpu_mittel_prozent": 17.388975063602704,
+      "name": "Serum 2 · Serum 2",
+      "rechnen_max_ms": 1.8425029516220093,
+      "rundlauf_max_ms": 1.9208049774169922,
+      "wecken_max_ms": 0.13800500333309174
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6022,
+      "cpu_mittel_prozent": 11.288700286646943,
+      "name": "Serum 2 (Kopie) · Serum 2",
+      "rechnen_max_ms": 1.2462769746780396,
+      "rundlauf_max_ms": 1.9169939756393433,
+      "wecken_max_ms": 0.026209000498056412
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6071,
+      "cpu_mittel_prozent": 3.7970131256530175,
+      "name": "MIDI 1 (Kopie 3) · Serum 2",
+      "rechnen_max_ms": 0.4896000027656555,
+      "rundlauf_max_ms": 2.191119909286499,
+      "wecken_max_ms": 0.03783100098371506
+    },
+    {
+      "bloecke_ohne": 0,
+      "bloecke_ok": 6051,
+      "cpu_mittel_prozent": 4.012161048091763,
+      "name": "MIDI 1 (Kopie) · Serum 2",
+      "rechnen_max_ms": 0.436693012714386,
+      "rundlauf_max_ms": 2.185710906982422,
+      "wecken_max_ms": 0.21062800288200378
+    },
+    {
+      "bloecke_ohne": 1,
+      "bloecke_ok": 6025,
+      "cpu_mittel_prozent": 15.58905541764334,
+      "name": "Serum 2 (Kopie 2) · Serum 2",
+      "rechnen_max_ms": 1.8306050300598145,
+      "rundlauf_max_ms": 1.9189870357513428,
+      "wecken_max_ms": 0.08012700080871582
+    }
+  ],
+  "plugins_vorab_anstossen": true,
+  "projekt": "firstsong_osynth",
+  "puffer": 256,
+  "sekunden": 30.005364082,
+  "spielt": true,
+  "spuren": 12,
+  "takt_max_ms": 0.08219099789857864,
+  "takt_spaet": 0,
+  "threads_prozent_eines_kerns": [
+    {
+      "name": "data-loop.0",
+      "prozent": 5.9656000010805
+    },
+    {
+      "name": "osynth",
+      "prozent": 0.6332201118465336
+    },
+    {
+      "name": "osynth-pflege",
+      "prozent": 0.16663687153856147
+    },
+    {
+      "name": "osynth-aufnahme",
+      "prozent": 0.06665474861542459
+    }
+  ],
+  "verteilung": [
+    {
+      "bis_prozent": 1.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 2.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 3.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 5.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 7.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 10.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 15.0,
+      "bloecke": 75
+    },
+    {
+      "bis_prozent": 20.0,
+      "bloecke": 1218
+    },
+    {
+      "bis_prozent": 30.0,
+      "bloecke": 2775
+    },
+    {
+      "bis_prozent": 40.0,
+      "bloecke": 1554
+    },
+    {
+      "bis_prozent": 50.0,
+      "bloecke": 4
+    },
+    {
+      "bis_prozent": 60.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 80.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": 100.0,
+      "bloecke": 0
+    },
+    {
+      "bis_prozent": null,
+      "bloecke": 0
+    }
+  ],
+  "xruns": 0
+}

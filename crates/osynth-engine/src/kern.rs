@@ -22,6 +22,10 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// Schalter nur für Messläufe (Gegenprobe zu OSY-90, [`crate::plugins_vorab_anstossen`]):
+/// `false` = wie vor OSY-90, Plugins späterer Ebenen erst in ihrer Ebene anstoßen.
+pub(crate) static VORAB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Wie lange der Kern auf Plugin-Prozesse wartet.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Frist {
@@ -109,6 +113,8 @@ pub(crate) struct Kern {
     auto_zeit: crate::automation::Zeitspur,
     /// Varispeed wie eine Bandmaschine (OSY-22); `None` nur, solange `prozess` es ausgeliehen hat
     band: Option<Box<crate::band::Bandlauf>>,
+    /// Auslastung je Block (OSY-90)
+    lastmesser: crate::last::Lastmesser,
 }
 
 fn ausgang_ziel(o: &KernOptionen) -> f32 {
@@ -207,6 +213,7 @@ impl Kern {
             kit_stopp: false,
             auto_zeit: crate::automation::Zeitspur::neu(),
             band: Some(Box::new(crate::band::Bandlauf::neu())),
+            lastmesser: crate::last::Lastmesser::default(),
         }
     }
 
@@ -372,6 +379,10 @@ impl Kern {
                 let aus = &mut self.aus;
                 kit.rendern(&k.midi.ev, &mut l[..n], &mut r[..n], kit_stopp, &mut |d| melden(aus, VonKern::Muell(Muell::Kit(d))));
             }
+        }
+        // Plugins späterer Ebenen, die von keinem anderen Kanal abhängen, schon jetzt anstoßen
+        if VORAB.load(Ordering::Relaxed) {
+            self.vorab_anstossen(&mut g, n, &transport, frist_ende);
         }
         // Rechenplan: Ebene für Ebene (ohne Sidechain: alle Spuren, Bus-Ebenen, Master)
         for e in 0..g.ebenen.len() {
@@ -908,112 +919,167 @@ impl Kern {
         self.kit_stopp = true;
     }
 
+    /// Stufe `stufe` des Kanals `i` beginnen: Abgriff, Latenzausgleich und Sidechain vor dem
+    /// Gerät, dann ein eigenes Gerät an Ort und Stelle rechnen bzw. ein fremdes Plugin anstoßen
+    /// (`RtGeraet::anfrage`; eingesammelt wird in [`Self::ketten`]).
+    fn stufe_beginnen(&mut self, g: &mut Graph, i: usize, stufe: usize, n: usize, tr: &Transport, frist_ende: Option<u64>) {
+        // Abgriff „vor den Effekten“ an dieser Stelle (hinter den Instrumenten)
+        if let Some(a) = g.kanaele[i].abgriff_vor_fx
+            && g.abgriffe[a].stufe == stufe
+        {
+            abgriff_fuellen(g, i, n, Some(a));
+        }
+        let Graph { kanaele, abgriffe, ev, .. } = &mut *g;
+        let k = &mut kanaele[i];
+        let d = &mut k.geraete[stufe];
+        d.anfrage = None;
+        // Latenzausgleich vor dem Gerät (eine Sidechain-Quelle kommt später an)
+        if let Some(v) = d.vor_verz.as_mut() {
+            let [l, r] = &mut k.buf;
+            v.durch(&mut l[..n], &mut r[..n]);
+        }
+        // Sidechain: Quellen summieren, je Quelle auf die gemeinsame Zeit verzögert
+        if let Some(sc) = d.sc.as_mut() {
+            let [zl, zr] = &mut sc.buf;
+            zl[..n].fill(0.0);
+            zr[..n].fill(0.0);
+            for q in sc.quellen.iter_mut() {
+                let [ql, qr] = &abgriffe[q.abgriff].buf;
+                match q.verz.as_mut() {
+                    Some(v) => v.durch_addieren(&ql[..n], &qr[..n], &mut zl[..n], &mut zr[..n]),
+                    None => {
+                        for i in 0..n {
+                            zl[i] += ql[i];
+                            zr[i] += qr[i];
+                        }
+                    }
+                }
+            }
+        }
+        let t = jetzt_ns();
+        // eigenes Gerät (OSY-29): rechnet synchron an Ort und Stelle, auch nach der Frist;
+        // geprüft wird unten wie bei fremden Plugins
+        if let GeraetArt::Eigen(instanz) = &mut d.art {
+            // Parameter-Ereignisse dieses Blocks sammeln wie bei fremden Plugins (die
+            // Automation, OSY-21, hängt ihre hier an `ev` an)
+            ev.clear();
+            for e in &d.parameter {
+                let _ = schieben(ev, *e);
+            }
+            d.parameter.clear();
+            // Automation (OSY-21): Parameter dieses Geräts; ein eigenes Gerät nimmt sie immer an
+            if let Some(a) = k.auto.as_deref_mut() {
+                a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
+            }
+            crate::eigen::stufe_rechnen(instanz, ev, &mut k.buf, d.sc.as_ref(), n);
+            if let Some(z) = &d.rechenzeit {
+                z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
+            }
+            return;
+        }
+        let GeraetArt::Extern(pl) = &d.art else {
+            if let Some(u) = d.umweg.as_mut() {
+                let [l, r] = &mut k.buf;
+                u.durch(&mut l[..n], &mut r[..n]);
+            }
+            return;
+        };
+        if frist_ende.map(|f| t >= f).unwrap_or(false) {
+            if let Some(u) = d.umweg.as_mut() {
+                let [l, r] = &mut k.buf;
+                u.durch(&mut l[..n], &mut r[..n]);
+            }
+            return;
+        }
+        ev.clear();
+        for e in &d.parameter {
+            let _ = schieben(ev, *e);
+        }
+        if d.instrument {
+            for e in &k.midi.ev {
+                let _ = schieben(ev, *e);
+            }
+        }
+        // Automation (OSY-21): Parameter dieses Geräts, zeitgenau im Block
+        if let Some(a) = k.auto.as_deref_mut() {
+            a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
+        }
+        d.anfrage = match d.sc.as_ref() {
+            Some(sc) => pl.anstossen_neben([&k.buf[0][..n], &k.buf[1][..n]], &[[&sc.buf[0][..n], &sc.buf[1][..n]]], ev, tr, n),
+            None => pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], ev, tr, n),
+        };
+        if d.anfrage.is_some() {
+            d.parameter.clear();
+            d.gesendet = t;
+        } else if let Some(a) = k.auto.as_deref_mut() {
+            a.parameter_verworfen(stufe);
+        }
+        // Umweg immer mitführen (das Plugin hat den Eingang schon kopiert): fehlt das Plugin in
+        // diesem Block, steht im Puffer das um seine Latenz verzögerte trockene Signal
+        if let Some(u) = d.umweg.as_mut() {
+            let [l, r] = &mut k.buf;
+            u.durch(&mut l[..n], &mut r[..n]);
+        }
+    }
+
+    /// Fremde Plugins, deren Eingang schon feststeht, **vor** dem Rechenplan anstoßen (OSY-90):
+    /// das erste Gerät jeder Spur in einer späteren Ebene, wenn es ein fremdes Plugin ohne
+    /// Sidechain ist. Der Puffer einer Spur hängt vor ihrem ersten Gerät von keinem anderen
+    /// Kanal ab (Quellen, Mithören, MIDI und Drum-Kit sind gerechnet; Ausgänge und Sends gehen
+    /// nur in Busse und den Master).
+    ///
+    /// Ohne das liefen z. B. zwei Instrumente nacheinander, sobald eine der beiden Spuren per
+    /// Sidechain auf eine andere hört und deshalb in einer späteren Ebene liegt: Die Rechenzeiten
+    /// addierten sich, statt dass die Plugin-Prozesse gleichzeitig auf verschiedenen Kernen rechnen.
+    ///
+    /// Am Klang ändert das nichts: Es ist derselbe Schritt ([`Self::stufe_beginnen`]) mit
+    /// demselben Eingang, nur früher. [`Self::ketten`] überspringt ihn dann (`RtGeraet::vorab`)
+    /// und sammelt das Ergebnis an der gewohnten Stelle ein.
+    fn vorab_anstossen(&mut self, g: &mut Graph, n: usize, tr: &Transport, frist_ende: Option<u64>) {
+        for e in 1..g.ebenen.len() {
+            for j in g.ebenen[e].clone() {
+                let i = g.plan[j];
+                if i >= g.n_spuren {
+                    continue;
+                }
+                let k = &g.kanaele[i];
+                let Some(d) = k.geraete.first() else { continue };
+                if !matches!(d.art, GeraetArt::Extern(_)) || d.sc.is_some() {
+                    continue;
+                }
+                // wie vor jeder Ebene: kaputte Quellen abfangen, bevor sie ein Gerät erreichen
+                self.kanal_pruefen(g, i, n);
+                if g.kanaele[i].defekt {
+                    continue;
+                }
+                self.stufe_beginnen(g, i, 0, n, tr, frist_ende);
+                g.kanaele[i].geraete[0].vorab = true;
+            }
+        }
+    }
+
     /// Geräte-Ketten der Kanäle `plan[bereich]`: Stufe für Stufe alle anstoßen, dann einsammeln.
     fn ketten(&mut self, g: &mut Graph, bereich: Range<usize>, n: usize, tr: &Transport, frist_ende: Option<u64>) {
         let stufen = bereich.clone().map(|j| g.kanaele[g.plan[j]].geraete.len()).max().unwrap_or(0);
         let generation = g.generation;
         for stufe in 0..stufen {
-            for j in bereich.clone() {
-                let i = g.plan[j];
-                if g.kanaele[i].defekt || stufe >= g.kanaele[i].geraete.len() {
-                    continue;
-                }
-                // Abgriff „vor den Effekten“ an dieser Stelle (hinter den Instrumenten)
-                if let Some(a) = g.kanaele[i].abgriff_vor_fx
-                    && g.abgriffe[a].stufe == stufe
-                {
-                    abgriff_fuellen(g, i, n, Some(a));
-                }
-                let Graph { kanaele, abgriffe, ev, .. } = &mut *g;
-                let k = &mut kanaele[i];
-                let d = &mut k.geraete[stufe];
-                d.anfrage = None;
-                // Latenzausgleich vor dem Gerät (eine Sidechain-Quelle kommt später an)
-                if let Some(v) = d.vor_verz.as_mut() {
-                    let [l, r] = &mut k.buf;
-                    v.durch(&mut l[..n], &mut r[..n]);
-                }
-                // Sidechain: Quellen summieren, je Quelle auf die gemeinsame Zeit verzögert
-                if let Some(sc) = d.sc.as_mut() {
-                    let [zl, zr] = &mut sc.buf;
-                    zl[..n].fill(0.0);
-                    zr[..n].fill(0.0);
-                    for q in sc.quellen.iter_mut() {
-                        let [ql, qr] = &abgriffe[q.abgriff].buf;
-                        match q.verz.as_mut() {
-                            Some(v) => v.durch_addieren(&ql[..n], &qr[..n], &mut zl[..n], &mut zr[..n]),
-                            None => {
-                                for i in 0..n {
-                                    zl[i] += ql[i];
-                                    zr[i] += qr[i];
-                                }
-                            }
-                        }
+            // Erst alle fremden Plugins dieser Stufe anstoßen, dann die eigenen Geräte rechnen:
+            // So rechnen die Plugin-Prozesse schon, während der Audio-Thread EQ und Kompressor
+            // der anderen Kanäle rechnet (OSY-90).
+            for fremd in [true, false] {
+                for j in bereich.clone() {
+                    let i = g.plan[j];
+                    let k = &mut g.kanaele[i];
+                    if stufe >= k.geraete.len() || matches!(k.geraete[stufe].art, GeraetArt::Extern(_)) != fremd {
+                        continue;
                     }
-                }
-                let t = jetzt_ns();
-                // eigenes Gerät (OSY-29): rechnet synchron an Ort und Stelle, auch nach der Frist;
-                // geprüft wird unten wie bei fremden Plugins
-                if let GeraetArt::Eigen(instanz) = &mut d.art {
-                    // Parameter-Ereignisse dieses Blocks sammeln wie bei fremden Plugins (die
-                    // Automation, OSY-21, hängt ihre hier an `ev` an)
-                    ev.clear();
-                    for e in &d.parameter {
-                        let _ = schieben(ev, *e);
+                    // schon vor den Ebenen angestoßen ([`Self::vorab_anstossen`]); die Marke gilt
+                    // nur für diesen Block, auch wenn der Kanal inzwischen als defekt gilt
+                    let vorab = std::mem::take(&mut k.geraete[stufe].vorab);
+                    if k.defekt || vorab {
+                        continue;
                     }
-                    d.parameter.clear();
-                    // Automation (OSY-21): Parameter dieses Geräts; ein eigenes Gerät nimmt sie immer an
-                    if let Some(a) = k.auto.as_deref_mut() {
-                        a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
-                    }
-                    crate::eigen::stufe_rechnen(instanz, ev, &mut k.buf, d.sc.as_ref(), n);
-                    if let Some(z) = &d.rechenzeit {
-                        z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
-                    }
-                    continue;
-                }
-                let GeraetArt::Extern(pl) = &d.art else {
-                    if let Some(u) = d.umweg.as_mut() {
-                        let [l, r] = &mut k.buf;
-                        u.durch(&mut l[..n], &mut r[..n]);
-                    }
-                    continue;
-                };
-                if frist_ende.map(|f| t >= f).unwrap_or(false) {
-                    if let Some(u) = d.umweg.as_mut() {
-                        let [l, r] = &mut k.buf;
-                        u.durch(&mut l[..n], &mut r[..n]);
-                    }
-                    continue;
-                }
-                ev.clear();
-                for e in &d.parameter {
-                    let _ = schieben(ev, *e);
-                }
-                if d.instrument {
-                    for e in &k.midi.ev {
-                        let _ = schieben(ev, *e);
-                    }
-                }
-                // Automation (OSY-21): Parameter dieses Geräts, zeitgenau im Block
-                if let Some(a) = k.auto.as_deref_mut() {
-                    a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
-                }
-                d.anfrage = match d.sc.as_ref() {
-                    Some(sc) => pl.anstossen_neben([&k.buf[0][..n], &k.buf[1][..n]], &[[&sc.buf[0][..n], &sc.buf[1][..n]]], ev, tr, n),
-                    None => pl.anstossen([&k.buf[0][..n], &k.buf[1][..n]], ev, tr, n),
-                };
-                if d.anfrage.is_some() {
-                    d.parameter.clear();
-                    d.gesendet = t;
-                } else if let Some(a) = k.auto.as_deref_mut() {
-                    a.parameter_verworfen(stufe);
-                }
-                // Umweg immer mitführen (das Plugin hat den Eingang schon kopiert): fehlt das Plugin in
-                // diesem Block, steht im Puffer das um seine Latenz verzögerte trockene Signal
-                if let Some(u) = d.umweg.as_mut() {
-                    let [l, r] = &mut k.buf;
-                    u.durch(&mut l[..n], &mut r[..n]);
+                    self.stufe_beginnen(g, i, stufe, n, tr, frist_ende);
                 }
             }
             for j in bereich.clone() {
@@ -1046,6 +1112,14 @@ impl Kern {
                     _ => false,
                 };
                 if !ok {
+                    // OSY-90: Das Plugin läuft und ist nicht umgangen, hat für diesen Block aber
+                    // nichts geliefert (Frist, oder es hing noch am vorigen Block): zählen.
+                    if let GeraetArt::Extern(pl) = &d.art
+                        && pl.lebt()
+                        && !pl.umgangen.load(Ordering::Relaxed)
+                    {
+                        self.anzeige.last.plugin_verpasst.fetch_add(1, Ordering::Relaxed);
+                    }
                     if d.instrument {
                         k.buf[0][..n].fill(0.0);
                         k.buf[1][..n].fill(0.0);
@@ -1157,13 +1231,7 @@ impl Kern {
         a.nimmt_auf.store(self.aufnahme_an, Ordering::Relaxed);
         a.puffer.store(n as u32, Ordering::Relaxed);
         a.bloecke.fetch_add(1, Ordering::Relaxed);
-        let dauer = n as f64 / self.sr * 1e9;
-        if dauer > 0.0 {
-            let cpu = ((jetzt_ns() - t0) as f64 / dauer * 100.0) as f32;
-            if cpu > a.cpu.lesen() {
-                a.cpu.setzen(cpu);
-            }
-        }
+        self.lastmesser.block(&a.last, self.sr, n, t0, jetzt_ns().saturating_sub(t0));
     }
 }
 
