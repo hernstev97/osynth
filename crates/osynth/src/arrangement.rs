@@ -119,6 +119,9 @@ pub struct Arrangement {
     /// am Playhead (Lücke vorne bleibt), die oberste Spur auf der gewählten; `None` = Clips, der
     /// erste landet am Playhead
     ablage_anfang: Option<(f64, usize)>,
+    /// Länge und Spurenzahl des Marquee-Bereichs der Ablage (af-51: Beim Einfügen wird dieser
+    /// Bereich am Ziel erst geleert); gilt nur zusammen mit `ablage_anfang`
+    ablage_spanne: Option<marquee::Spanne>,
     umbenennen: Option<(String, String)>,
     abschnitt_umbenennen: Option<(String, String)>,
     /// Bereich der Spuren im letzten Bild (für Drag & Drop von außen)
@@ -183,6 +186,7 @@ impl Default for Arrangement {
             angepasst_b: 0.0,
             ablage: Vec::new(),
             ablage_anfang: None,
+            ablage_spanne: None,
             umbenennen: None,
             abschnitt_umbenennen: None,
             spuren_rect: Rect::NOTHING,
@@ -384,6 +388,8 @@ impl Arrangement {
                 // auf die gewählte Spur (wenn die Art passt), sonst auf die Ursprungsspur
                 let ziel = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
                 let erste = self.ablage_anfang.map(|a| a.1).or(self.ablage.first().map(|(s, _)| *s)).unwrap_or(0);
+                // af-51: Eine Marquee-Kopie leert erst ihren Zielbereich (`marquee.rs`)
+                self.marquee_ziel_leeren(p, ziel, position);
                 auswahl.clips.clear();
                 for (s, c) in self.ablage.clone() {
                     let mut c = c;

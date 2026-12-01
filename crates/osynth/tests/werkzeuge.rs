@@ -219,6 +219,8 @@ fn marquee_entf_loescht_inhalt_und_strg_z() {
     for s in 0..3 {
         assert_eq!(lagen(&a, s), vec![(0.0, 2.0), (6.0, 2.0)], "Spur {s}");
     }
+    // af-52 (Stevens Antwort vom 1.12.): Entf hebt den Bereich mit auf
+    assert_eq!(marquee(&a), None, "nach Entf steht kein Bereich mehr");
     // Noten im rechten Stück: 6 und 7 (relativ 0 und 1)
     let r = a.app().projekt().spuren[0].clips.iter().find(|c| c.position == 6.0).unwrap();
     let ClipInhalt::Midi(m) = &r.inhalt else { panic!() };
@@ -227,6 +229,27 @@ fn marquee_entf_loescht_inhalt_und_strg_z() {
     for s in 0..3 {
         assert_eq!(lagen(&a, s), vec![(0.0, 8.0)], "Strg+Z, Spur {s}");
     }
+    // noch ein Entf ohne Bereich und ohne Auswahl löscht nichts (auch keine Spur)
+    a.taste(Key::Delete, Modifiers::NONE);
+    assert_eq!(a.app().projekt().spuren.len(), 3);
+    for s in 0..3 {
+        assert_eq!(lagen(&a, s), vec![(0.0, 8.0)], "zweites Entf, Spur {s}");
+    }
+}
+
+/// af-52: Die Rücktaste ist dieselbe Aktion wie Entf, auch sie hebt den Bereich auf.
+#[test]
+fn marquee_ruecktaste_loescht_und_hebt_auf() {
+    let mut a = drei_spuren();
+    a.werkzeug("Marquee");
+    let (p0, p1) = (a.in_spur(0, 2.0), a.in_spur(1, 6.0));
+    ziehen_mit(&mut a, p0, p1, Modifiers::NONE, PointerButton::Primary);
+    assert_eq!(marquee(&a), Some((2.0, 6.0, 2)));
+    a.taste(Key::Backspace, Modifiers::NONE);
+    assert_eq!(lagen(&a, 0), vec![(0.0, 2.0), (6.0, 2.0)]);
+    assert_eq!(lagen(&a, 1), vec![(0.0, 2.0), (6.0, 2.0)]);
+    assert_eq!(lagen(&a, 2), vec![(0.0, 8.0)], "die dritte Spur lag nicht im Bereich");
+    assert_eq!(marquee(&a), None, "nach der Rücktaste steht kein Bereich mehr");
 }
 
 #[test]
@@ -263,6 +286,113 @@ fn marquee_kopieren_einfuegen_ausschneiden_teilen() {
     bereich(&mut a, 1.0, 3.0);
     a.ereignis(Event::Cut);
     assert!(lagen(&a, 0).starts_with(&[(0.0, 1.0), (3.0, 5.0)]), "{:?}", lagen(&a, 0));
+    // af-52 deckt nur Entf: Nach Strg+X bleibt der Bereich stehen (Einfügen an derselben Stelle
+    // oder ein neuer Schnitt gehen ohne neues Ziehen)
+    assert_eq!(marquee(&a), Some((1.0, 3.0, 3)), "Strg+X lässt den Bereich stehen");
+}
+
+/// Sechs Clips: je Spur 0..8 und 16..24, Spur 1 hat bei 2..4 eine Lücke.
+fn mit_ziel() -> Probe {
+    let mut a = drei_spuren();
+    {
+        let p = &mut a.h.state_mut().sitzung_mut().projekt;
+        p.spuren[1].clips[0].laenge = 2.0;
+        let vorlage = p.spuren[1].clips[0].clone();
+        p.spuren[1].clips.push(Clip { id: osynth_modell::neue_id("clip"), position: 4.0, laenge: 4.0, ..vorlage });
+        for s in &mut p.spuren {
+            let noten = (0..8).map(|i| note(i as f64)).collect();
+            s.clip_hinzufuegen("Ziel", 16.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
+        }
+    }
+    a.schritte(2);
+    a
+}
+
+/// af-51 (Stevens Antwort vom 1.12.): Strg+V nach einer Marquee-Kopie leert erst den Zielbereich
+/// (dieselben Spuren, dieselbe Zeitspanne, Clips an den Grenzen geteilt), dann wird eingefügt.
+/// Ein Rückgängig-Schritt.
+#[test]
+fn marquee_einfuegen_leert_das_ziel() {
+    let mut a = mit_ziel();
+    a.werkzeug("Marquee");
+    bereich(&mut a, 2.0, 6.0);
+    a.ereignis(Event::Copy);
+    // Startmarker auf 18, mitten in den Clips am Ziel (der Klick wählt Spur 0)
+    let p = a.in_spur(0, 18.0);
+    a.klick(p);
+    let vorher: Vec<_> = (0..3).map(|s| lagen(&a, s)).collect();
+    assert_eq!(vorher[0], vec![(0.0, 8.0), (16.0, 8.0)]);
+    a.ereignis(Event::Paste("OSYNTH: Bereich".into()));
+    // Spur 0 und 2: Der Clip am Ziel ist bei 18 und 22 geteilt, dazwischen liegt nur die Kopie
+    for s in [0, 2] {
+        assert_eq!(lagen(&a, s), vec![(0.0, 8.0), (16.0, 2.0), (18.0, 4.0), (22.0, 2.0)], "Spur {s}");
+    }
+    // Spur 1: Die Lücke der Kopie (2..4) ist am Ziel auch leer (18..20), nichts liegt übereinander
+    assert_eq!(lagen(&a, 1), vec![(0.0, 2.0), (4.0, 4.0), (16.0, 2.0), (20.0, 2.0), (22.0, 2.0)]);
+    // die Reste des Zielclips spielen an ihrer Stelle weiter: rechts die Noten 6 und 7
+    let rechts = a.app().projekt().spuren[0].clips.iter().find(|c| c.position == 22.0).unwrap();
+    let ClipInhalt::Midi(m) = &rechts.inhalt else { panic!() };
+    assert_eq!(m.noten.iter().map(|n| n.start).collect::<Vec<_>>(), vec![0.0, 1.0]);
+    assert_eq!(rechts.name, "Ziel");
+    // die Kopie ist gewählt, das Original unverändert
+    let gewaehlt: Vec<(f64, f64)> = a.app().auswahl().clips.iter().map(|id| (clip(&a, id).position, clip(&a, id).laenge)).collect();
+    assert_eq!(gewaehlt.len(), 3, "{gewaehlt:?}");
+    assert!(gewaehlt.contains(&(18.0, 4.0)) && gewaehlt.contains(&(20.0, 2.0)), "{gewaehlt:?}");
+    // ein einziger Rückgängig-Schritt holt alles zurück, Wiederholen stellt es wieder her
+    a.taste(Key::Z, STRG);
+    for (s, v) in vorher.iter().enumerate() {
+        assert_eq!(&lagen(&a, s), v, "Strg+Z, Spur {s}");
+    }
+    a.taste(Key::Z, Modifiers { shift: true, ..STRG });
+    assert_eq!(lagen(&a, 0), vec![(0.0, 8.0), (16.0, 2.0), (18.0, 4.0), (22.0, 2.0)], "Strg+Umschalt+Z");
+}
+
+/// af-51: Der Zielbereich liegt auf den Spuren, auf denen die Kopie landet: Eine Kopie von Spur 0
+/// landet auf der gewählten Spur 2, nur dort wird geleert.
+#[test]
+fn marquee_einfuegen_leert_nur_die_zielspuren() {
+    let mut a = mit_ziel();
+    a.werkzeug("Marquee");
+    let (p0, p1) = (a.in_spur(0, 2.0), a.in_spur(0, 6.0));
+    ziehen_mit(&mut a, p0, p1, Modifiers::NONE, PointerButton::Primary);
+    assert_eq!(marquee(&a), Some((2.0, 6.0, 1)));
+    a.ereignis(Event::Copy);
+    let p = a.in_spur(2, 18.0);
+    a.klick(p);
+    a.ereignis(Event::Paste("OSYNTH: Bereich".into()));
+    assert_eq!(lagen(&a, 2), vec![(0.0, 8.0), (16.0, 2.0), (18.0, 4.0), (22.0, 2.0)]);
+    assert_eq!(lagen(&a, 0), vec![(0.0, 8.0), (16.0, 8.0)], "Spur 0 bleibt, wie sie war");
+    assert_eq!(lagen(&a, 1), vec![(0.0, 2.0), (4.0, 4.0), (16.0, 8.0)], "Spur 1 bleibt, wie sie war");
+}
+
+/// af-51 gilt nur für die Marquee-Kopie: Normal kopierte Clips liegen nach dem Einfügen weiter
+/// über dem, was am Ziel liegt.
+#[test]
+fn clips_einfuegen_leert_das_ziel_nicht() {
+    let mut a = mit_ziel();
+    let p = a.in_spur(0, 3.0);
+    a.klick(p);
+    assert_eq!(a.app().auswahl().clips.len(), 1);
+    a.ereignis(Event::Copy);
+    // Startmarker auf 18 über das Marquee-Werkzeug (Klick), dann einfügen
+    a.werkzeug("Marquee");
+    let p = a.in_spur(0, 18.0);
+    a.klick(p);
+    a.ereignis(Event::Paste("OSYNTH: 1 Clip".into()));
+    assert_eq!(lagen(&a, 0), vec![(0.0, 8.0), (16.0, 8.0), (18.0, 8.0)], "der Zielclip bleibt ganz");
+    // auch nach einer früheren Marquee-Kopie: Die neuere Clip-Kopie zählt
+    bereich(&mut a, 2.0, 6.0);
+    a.ereignis(Event::Copy);
+    a.taste(Key::Escape, Modifiers::NONE);
+    a.werkzeug("Zeiger");
+    let p = a.in_spur(1, 5.0);
+    a.klick(p);
+    a.ereignis(Event::Copy);
+    a.werkzeug("Marquee");
+    let p = a.in_spur(1, 18.0);
+    a.klick(p);
+    a.ereignis(Event::Paste("OSYNTH: 1 Clip".into()));
+    assert_eq!(lagen(&a, 1), vec![(0.0, 2.0), (4.0, 4.0), (16.0, 8.0), (18.0, 4.0)], "Clip-Kopie leert nichts");
 }
 
 #[test]
@@ -347,6 +477,42 @@ fn kleben_midi() {
     assert_eq!(m.noten.len(), 8, "alle Noten im geklebten Clip");
     a.taste(Key::Z, STRG);
     assert_eq!(lagen(&a, 0), vec![(0.0, 4.0), (4.0, 4.0)], "Strg+Z");
+}
+
+/// af-53 (Stevens Antwort vom 1.12.): Stumme Clips der Gruppe klingen im geklebten Clip wieder
+/// mit, der geklebte Clip ist nicht stumm. Auch wenn alle Clips der Gruppe stumm sind.
+#[test]
+fn kleben_midi_nimmt_stumme_clips_mit() {
+    for alle_stumm in [false, true] {
+        let mut a = drei_spuren();
+        a.werkzeug("Schere");
+        let p = a.in_spur(0, 4.0);
+        a.klick(p);
+        assert_eq!(lagen(&a, 0), vec![(0.0, 4.0), (4.0, 4.0)]);
+        let (x, y) = (a.in_spur(0, 2.0), a.in_spur(0, 6.0));
+        // das rechte Stück (und im zweiten Durchgang auch das linke) mit dem Stumm-Werkzeug stumm
+        a.werkzeug("Stumm");
+        a.klick(y);
+        if alle_stumm {
+            a.klick(x);
+        }
+        let stumm: Vec<bool> = a.app().projekt().spuren[0].clips.iter().map(|c| c.stumm).collect();
+        assert_eq!(stumm.iter().filter(|s| **s).count(), if alle_stumm { 2 } else { 1 });
+        a.werkzeug("Kleben");
+        a.klick(x);
+        klick_mit(&mut a, y, Modifiers::SHIFT, PointerButton::Primary);
+        assert_eq!(a.app().auswahl().clips.len(), 2);
+        a.klick(y);
+        assert_eq!(lagen(&a, 0), vec![(0.0, 8.0)]);
+        let c = &a.app().projekt().spuren[0].clips[0];
+        assert!(!c.stumm, "der geklebte Clip ist nicht stumm (alle stumm: {alle_stumm})");
+        let ClipInhalt::Midi(m) = &c.inhalt else { panic!() };
+        let starts: Vec<f64> = m.noten.iter().map(|n| n.start).collect();
+        assert_eq!(starts, (0..8).map(|i| i as f64).collect::<Vec<_>>(), "die Noten der stummen Clips sind dabei (alle stumm: {alle_stumm})");
+        a.taste(Key::Z, STRG);
+        assert_eq!(lagen(&a, 0), vec![(0.0, 4.0), (4.0, 4.0)], "Strg+Z");
+        assert_eq!(a.app().projekt().spuren[0].clips.iter().filter(|c| c.stumm).count(), if alle_stumm { 2 } else { 1 }, "Strg+Z bringt die stummen Clips stumm zurück");
+    }
 }
 
 #[test]
