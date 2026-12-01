@@ -158,7 +158,8 @@ pub fn stuetzen(a: &Achsen, schritt: f32, zusatz: &[f64]) -> Vec<f64> {
 
 /// Kurve aus dB-Werten an den Stützfrequenzen. Werte weit außerhalb der Fläche werden begrenzt.
 pub fn punkte(a: &Achsen, frequenzen: &[f64], db: &[f32]) -> Vec<Pos2> {
-    let (lo, hi) = (a.rect.top() - 40.0, a.rect.bottom() + 40.0);
+    let lo = a.rect.top() - 40.0;
+    let hi = (a.rect.bottom() + 40.0).max(lo);
     frequenzen.iter().zip(db).map(|(f, d)| pos2(a.x_von(*f), a.y_von(*d as f64).clamp(lo, hi))).collect()
 }
 

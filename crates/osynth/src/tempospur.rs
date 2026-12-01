@@ -73,7 +73,8 @@ pub fn punkt_verschieben(p: &mut Projekt, punkt: Punkt, schlag: f64, bpm: f64) {
             let von = if i > 0 { p.tempo_punkte.get(i - 1).map(|x| x.schlag).unwrap_or(0.0) } else { MIN_SCHLAG };
             let bis = p.tempo_punkte.get(i + 1).map(|x| x.schlag).unwrap_or(f64::MAX);
             if let Some(x) = p.tempo_punkte.get_mut(i) {
-                x.schlag = schlag.clamp(von.max(MIN_SCHLAG), bis.max(von));
+                let unten = von.max(MIN_SCHLAG);
+                x.schlag = schlag.clamp(unten, bis.max(unten));
                 x.bpm = bpm;
             }
         }

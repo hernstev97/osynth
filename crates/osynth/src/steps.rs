@@ -392,7 +392,8 @@ pub fn clip_vorschau(pa: &Painter, cr: Rect, c: &Clip, m: &Muster, px_pro_schlag
     let ppp = pa.pixels_per_point();
     let zh = ((koerper.height() - 4.0) / n as f32).min(9.0);
     let oben = koerper.center().y - zh * n as f32 / 2.0;
-    let h = (zh * 0.55).clamp(1.0 / ppp, 4.0);
+    // (OSY-79: bei stark verkleinerter Oberfläche ist ein Bildpunkt größer als 4 Punkte)
+    let h = (zh * 0.55).min(4.0).max(1.0 / ppp);
     let schritt = m.schritt.schlaege();
     let b = ((schritt * px_pro_schlag) as f32 * 0.7).max(1.5);
     let steps = m.steps();
@@ -1114,7 +1115,7 @@ impl StepEditor {
             match (&self.malen, unten_l || unten_r, pos) {
                 (Some(ma), true, Some(pos)) => {
                     // Malen bleibt in der Zeile, in der es begonnen hat
-                    if let Some(nr) = lage.step_bei(pos.x.clamp(gitter.min.x, gitter.max.x - 1.0))
+                    if let Some(nr) = lage.step_bei(pos.x.clamp(gitter.min.x, (gitter.max.x - 1.0).max(gitter.min.x)))
                         && let Some(z) = m.zeile(&ma.zeile)
                         && z.anschlag(nr).is_some() != ma.wert.is_some()
                     {

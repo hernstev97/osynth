@@ -491,7 +491,7 @@ fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bo
                     let waagerecht = zi.nur_waagerecht != Some(false) && !mods.command;
                     let senkrecht = zi.nur_waagerecht != Some(true);
                     if waagerecht {
-                        let f = a.f_von(zi.roh.x.clamp(rect.left(), rect.right()));
+                        let f = a.f_von(zi.roh.x.clamp(rect.left(), rect.right().max(rect.left())));
                         aendern(&ctx, e, u, resp, eq_param::band(platz, eq_param::FREQUENZ), gueltig(f, if mods.shift { 4 } else { 3 }));
                     }
                     if senkrecht && (mods.command || !b.typ.hat_gain()) {

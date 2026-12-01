@@ -423,7 +423,7 @@ impl Arrangement {
             }
             Taste::ZoomRein | Taste::ZoomRaus => {
                 self.angepasst = true;
-                let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width());
+                let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width().max(0.0));
                 self.achse.zoomen(if t == Taste::ZoomRein { 1.25 } else { 0.8 }, x);
             }
             Taste::ZoomSenkrechtRein | Taste::ZoomSenkrechtRaus => {
