@@ -24,7 +24,7 @@ Antworten auf die Punkte unter „Für Steven morgen früh“ in `docs/geraete-z
 **Geändert, Steven hat die Alternative gewählt:**
 
 - **ge-06 Klick auf den Insert:** Ein einfacher Klick öffnet das Fenster von Kanal-EQ und Kompressor, wie bei fremden Plugins. **Das ersetzt die Vorgabe vom 30.11.** („geöffnet per Doppelklick im Insert“, siehe oben).
-- **ge-16 Automatische Schwelle (OSY-29):** Sie liegt einige dB unter dem Durchschnittspegel im Band, damit das Band schon bei gleichmäßigem Material arbeitet. Der Abstand ist nach Gehör zu stimmen; Steven hört den Startwert an.
+- **ge-16 Automatische Schwelle (OSY-29):** Sie liegt einige dB unter dem Durchschnittspegel im Band, damit das Band schon bei gleichmäßigem Material arbeitet. Der Abstand ist nach Gehör zu stimmen; Steven hört den Startwert von 6 dB an (`AUTO_SCHWELLE_ABSTAND_DB` in `crates/osynth-geraete/src/eq/dynamik.rs`).
 - **ge-17 Umbau eines Bands (OSY-29):** Altes und neues Filter werden über 10 ms überblendet, ohne Lücke.
 
 **Bestätigt, bleibt wie gebaut:**

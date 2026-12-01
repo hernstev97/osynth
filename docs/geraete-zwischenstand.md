@@ -24,7 +24,7 @@ Plan und Regeln: `docs/geraete-plan.md`. Berichte der Pakete: `docs/geraete-beri
 - Bis zu 24 Bänder: Glocke, Tiefen-Shelf, Höhen-Shelf, Hochpass, Tiefpass, Kerbe, Bandpass, Kippe. Flanken von 6 bis 96 dB je Oktave. Jedes Band wirkt auf Stereo, Links, Rechts, Mitte oder Seite.
 - Dynamische Bänder (Glocke und Shelf) mit Bereich, Schwelle (auch automatisch), Attack und Release. Sie hören auf das eigene Signal oder auf die Sidechain.
 - Analyzer mit drei Spektren: vor dem EQ, nach dem EQ und Sidechain.
-- Großes Fenster per Doppelklick, frei skalierbar. In der Geräte-Kette steht die Kurve in klein, im Mixer oben im Kanalzug die EQ-Vorschau. Ein Klick auf das leere Feld „EQ“ fügt den Kanal-EQ ein.
+- Großes Fenster, frei skalierbar: ein Klick auf den Insert im Mixer (seit 1.12.), sonst per Doppelklick. In der Geräte-Kette steht die Kurve in klein, im Mixer oben im Kanalzug die EQ-Vorschau. Ein Klick auf das leere Feld „EQ“ fügt den Kanal-EQ ein.
 
 **Kompressor**
 - Aufteilung und Regler wie im Logic-Kompressor: sieben Schaltungstypen, Schwelle, Ratio, Make-up, Knie, Attack, Release mit Auto, Auto Gain (Aus, 0 dB, −12 dB), Limiter, Verzerrung (Aus, Weich, Hart, Clip), Mix, Ein- und Ausgang, Zeiger oder Kurve.
@@ -53,13 +53,13 @@ Immer beide bauen.
 ### Kanal-EQ (OSY-29)
 
 1. **Einfügen:** Audiospur mit einem Loop. Im Mixer steht oben im Kanalzug das Feld „EQ“. Klick darauf: Im Insert steht „Kanal-EQ“, das Feld zeigt eine flache Linie.
-2. **Fenster:** Doppelklick auf das Feld oder den Insert. Es öffnet sich ein eigenes Fenster „Kanal-EQ – <Spur>“. Größe ändern: Das Display wächst mit, Regler und Schrift bleiben gleich groß.
+2. **Fenster:** Ein Klick auf den Insert im Mixer (seit 1.12., wie bei fremden Plugins) oder ein Doppelklick auf das EQ-Feld darüber. Es öffnet sich ein eigenes Fenster „Kanal-EQ – <Spur>“. Größe ändern: Das Display wächst mit, Regler und Schrift bleiben gleich groß.
 3. **Band anlegen:** Doppelklick ins Display bei 1 kHz, etwas über der Mitte. Es entsteht eine Glocke mit Punkt „1“, unten erscheint das Bedienfeld. Punkt ziehen, Mausrad über dem Punkt für Q, Umschalt für fein.
 4. **Arten:** Doppelklick ganz links und ganz rechts ergibt Hochpass und Tiefpass, bei 30 Hz und 15 kHz Shelfs. Rechtsklick auf einen Punkt: Art, Flanke, Kanal, „Dynamisch machen“, Löschen.
 5. **Zahl eintippen:** Doppelklick auf einen Punkt, „250“ tippen, Tab, „−3“, Enter.
 6. **Abspielen (leise):** Im Fenster laufen die Spektren vor und nach dem EQ. Hörst du die Bänder so, wie die Kurve sie zeigt? Achte auf Höhen-Shelf und Glocken über 10 kHz: Dort stauchen einfache digitale EQs die Kurve, dieser laut Messung nicht.
-7. **Fahrten:** Bei laufendem Ton einen Punkt schnell hin und her ziehen, auch mit hohem Q. Es darf nicht knistern.
-8. **Dynamisches Band:** Glocke bei etwa 200 Hz, „Dynamik“ an, Bereich −9 dB. Die bewegte Kurve senkt sich, wenn es dort laut wird.
+7. **Fahrten:** Bei laufendem Ton einen Punkt schnell hin und her ziehen, auch mit hohem Q. Es darf nicht knistern. Art oder Flanke eines Bands bei laufendem Ton umschalten: Altes und neues Filter blenden in 10 ms über, ohne Loch (seit 1.12.).
+8. **Dynamisches Band:** Glocke bei etwa 200 Hz, „Dynamik“ an, Bereich −9 dB. Die bewegte Kurve senkt sich, wenn es dort laut wird. Mit Schwelle „Auto“ arbeitet das Band seit dem 1.12. schon bei gleichmäßigem Material: Die Schwelle liegt 6 dB unter dem Durchschnittspegel, der helle Punkt steht im Mittel etwa auf halber Höhe des Bereichs. **Bitte anhören:** Wirkt das Band zu ständig, sag „Richtung 4 dB“, wirkt es zu selten, „Richtung 8 dB“ (`AUTO_SCHWELLE_ABSTAND_DB`).
 9. **Sidechain:** Oben im Fenster „Sidechain“ auf die Kick stellen. Ihr Spektrum erscheint als blaugrüne Linie. Im Bedienfeld des dynamischen Bands die Quelle auf „Sidechain“ stellen: Das Band duckt jetzt im Takt der Kick.
 10. **Umgehen:** Ein/Aus oben links im Fenster. Der Wechsel blendet in 10 ms über, ohne Knacken.
 11. **Fenster-Ebene (ungeprüft):** Bleibt das EQ-Fenster über dem OSYNTH-Fenster, auch nach einem Klick ins Hauptfenster? Bleibt ein Plugin-Fenster wie Pro-Q 4 über beiden? Das Skript dafür konnte in der Nacht niemand auf einem echten Monitor ansehen.
@@ -67,7 +67,7 @@ Immer beide bauen.
 ### Kompressor (OSY-58)
 
 1. **Einfügen:** Reiter „Geräte“, „+“ am Ende der Kette, „Kompressor“. In der Kette steht die Kurzfassung mit Pegelminderung, Schwelle, Ratio und Make-up.
-2. **Fenster:** Doppelklick auf den Gerätekopf. Fenster größer und kleiner ziehen: Die Frontplatte skaliert als Ganzes und bleibt scharf.
+2. **Fenster:** Ein Klick auf den Insert im Mixer (seit 1.12.) oder Doppelklick auf den Gerätekopf in der Kette. Fenster größer und kleiner ziehen: Die Frontplatte skaliert als Ganzes und bleibt scharf.
 3. **Komprimieren (leise):** Schwelle herunterdrehen, bis der Zeiger ausschlägt. Ratio, Attack und Release ausprobieren. Stimmt der Zeiger mit dem überein, was du hörst?
 4. **Schaltungstypen:** der Reihe nach durchschalten, bei gleicher Einstellung. „Klar Digital“ soll neutral sein, die anderen färben erst, wenn sie komprimieren. Bei „VCA Klassik“ sind Knie, Attack, Release und Auto gedimmt (feste Zeiten wie beim Vorbild). Die Typen sind nach Recherche gebaut, nicht nach dem Original gemessen: Sag, welche dir falsch vorkommen.
 5. **Kurve:** Umschalter „Zeiger | Kurve“. Links die Kennlinie mit Arbeitspunkt, rechts der Verlauf der Pegelminderung.

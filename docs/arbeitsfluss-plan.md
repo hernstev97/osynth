@@ -31,15 +31,15 @@ Antworten auf die offenen Fragen aus `docs/arbeitsfluss-zwischenstand.md`. Die K
 
 - **af-02 Quantisieren (OSY-14):** Jede Änderung im Quantisieren-Feld wirkt sofort auf die Noten, wie in Logic. „Anwenden“ entfällt.
 - **af-08 Zweites Z (OSY-3):** In der Pianoroll holt ein zweites Z den vorigen Ausschnitt zurück, wie in Logic.
-- **af-09 Bildlaufleisten (OSY-3):** Sie liegen über der Fläche und blenden sich aus, wenn nicht gescrollt wird, wie in macOS.
+- **af-09 Bildlaufleisten (OSY-3):** Sie liegen über der Fläche und blenden sich aus, wenn nicht gescrollt wird, wie in macOS. Gilt überall, wo die gemeinsame Leiste sitzt: Arrangement, Pianoroll, Step-Sequencer.
 - **af-11 Spurname beim Ablegen eines Plugins (OSY-2):** Die neue Spur heißt nach dem Gerät („Serum 2“), wie in Ableton. Der Plus-Knopf legt weiter „MIDI 2“ bzw. „Audio 3“ an.
 - **af-30 Beenden im Menü (OSY-16):** „OSYNTH beenden  Strg+Q“ steht ganz unten im Projektmenü.
-- **af-32 Abgezogenes Keyboard (OSY-16):** Eine MIDI-Spur, deren Keyboard fehlt, hört automatisch auf alle MIDI-Eingänge.
-- **af-41 Bus löschen (OSY-12):** Rückfrage, solange noch Spuren auf den Bus geleitet sind. Sonst löscht OSYNTH weiter sofort, Strg+Z holt alles zurück.
+- **af-32 Abgezogenes Keyboard (OSY-16):** Eine MIDI-Spur, deren Keyboard fehlt, hört automatisch auf alle MIDI-Eingänge. Gebaut: Die Wahl bleibt im Projekt gespeichert; steckt das Keyboard wieder, gilt wieder nur dieses.
+- **af-41 Bus löschen (OSY-12):** Rückfrage, solange noch Spuren auf den Bus geleitet sind. Sonst löscht OSYNTH weiter sofort, Strg+Z holt alles zurück. Gebaut: Auch Sends mit Pegel zählen als „geleitet“.
 - **af-51 Marquee-Kopie einfügen (OSY-54):** Der Zielbereich wird erst geleert, dann wird eingefügt.
 - **af-52 Entf mit Marquee (OSY-54):** Entf löscht den Inhalt und hebt den Bereich mit auf.
 - **af-53 Kleben mit stummen Clips (OSY-54):** Stumme Clips klingen im geklebten Clip wieder mit.
-- **af-57 Blendenkurven:** Biegbare Kurven wie in Logic, als eigenes Issue (OSY-88).
+- **af-57 Blendenkurven:** Biegbare Kurven wie in Logic, als eigenes Issue (OSY-88). Im Auftrag 0282 mitgebaut: Senkrechtes Ziehen in der Blende mit dem Blende-Werkzeug biegt.
 - **af-58 Überblendung (OSY-54):** Sie liegt immer mittig auf der Clipgrenze, wie Logics Vorgabe.
 - **af-60 Werkzeuge merken (OSY-54):** Linksklick- und Strg+Klick-Werkzeug stehen in den Programmeinstellungen und überdauern den Neustart.
 
