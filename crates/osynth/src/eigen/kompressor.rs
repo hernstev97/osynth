@@ -131,8 +131,16 @@ pub const TYP_REGLER: [(KompTyp, TypRegler); 7] = [
     (KompTyp::Opto, TypRegler { knie: true, zeiten: true, auto_release: true, messart: false }),
 ];
 
+/// Maßgeblich ist das Gerät selbst (`osynth_geraete::kompressor::regler_verfuegbar`, Tabelle
+/// der Schaltungen); [`TYP_REGLER`] ist die lesbare Übersicht dazu, ein Test hält beide gleich.
 pub fn typ_regler(typ: KompTyp) -> TypRegler {
-    TYP_REGLER.iter().find(|(t, _)| *t == typ).map(|(_, r)| *r).unwrap_or(TYP_REGLER[0].1)
+    use osynth_geraete::kompressor::regler_verfuegbar as v;
+    TypRegler {
+        knie: v(typ, komp_param::KNEE),
+        zeiten: v(typ, komp_param::ATTACK) && v(typ, komp_param::RELEASE),
+        auto_release: v(typ, komp_param::AUTO_RELEASE),
+        messart: v(typ, komp_param::MESSART),
+    }
 }
 
 /// Ist der Regler `id` bei diesen Einstellungen bedienbar? Sonst der Grund als Text.
@@ -1207,6 +1215,7 @@ mod tests {
         // jeder Typ steht genau einmal in der Tabelle, in der Reihenfolge der Tasten
         for (i, t) in KompTyp::ALLE.into_iter().enumerate() {
             assert_eq!(TYP_REGLER[i].0, t);
+            assert_eq!(typ_regler(t), TYP_REGLER[i].1, "{t:?}: Übersicht und Gerät sind sich uneins");
         }
         let mut e = KompEinstellung::default();
         for id in 0..komp_param::ANZAHL {
