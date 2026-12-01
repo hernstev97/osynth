@@ -361,3 +361,28 @@ impl Band {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eq::soll;
+    use osynth_modell::EqBand;
+
+    #[test]
+    fn vorgabe_der_bausteine_ist_die_soll_kurve() {
+        // Die Filter-Bausteine entwerfen nach ihrer eigenen Fassung der Soll-Formeln; sie muss
+        // mit `eq::soll` (dem Vertrag für die Oberfläche) übereinstimmen.
+        for typ in EqTyp::ALLE {
+            for flanke in EQ_FLANKEN {
+                for (gain, q) in [(7.5, 0.4), (-11.0, 3.0), (0.0, 0.71)] {
+                    let b = EqBand { typ, gain_db: gain, q, flanke, ..EqBand::neu(0, 730.0) };
+                    for f in [20.0, 300.0, 729.0, 1500.0, 19_000.0] {
+                        let (a, s) = (vorgabe(&b, gain).soll(f), soll::band_antwort(&b, gain, f));
+                        let d = ((a.re - s.re).powi(2) + (a.im - s.im).powi(2)).sqrt();
+                        assert!(d < 1e-9 * (1.0 + s.betrag()), "{typ:?} {flanke} {gain} {q} bei {f}: {a:?} statt {s:?}");
+                    }
+                }
+            }
+        }
+    }
+}
