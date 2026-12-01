@@ -1,0 +1,8 @@
+typ,bezug,schwelle_db,ratio,formel_db,gebaut_db,gemessen_db,ausgang_am_bezug_dbfs
+digital,0 dB,-10,2,5.000,5.000,5.000,-0.000
+digital,−12 dB,-15,3,2.000,2.000,2.000,-12.000
+digital,0 dB,-24,4,18.000,18.000,18.000,-0.000
+digital,−12 dB,-6,4,0.000,0.000,0.000,-12.000
+studio_vca,0 dB,-30,8,26.250,26.250,26.250,0.768
+vintage_fet,0 dB,-50,30,48.333,19.000,19.000,0.159
+opto,−12 dB,-30,4,13.500,13.500,13.500,-11.759

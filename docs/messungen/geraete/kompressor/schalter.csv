@@ -1,0 +1,25 @@
+schalter,knack_db
+Typ → digital,-0.00
+Typ → studio_vca,-0.00
+Typ → studio_fet,0.00
+Typ → klassik_vca,0.21
+Typ → bus_vca,-0.02
+Typ → vintage_fet,0.00
+Typ → opto,-0.01
+Limiter an,-0.13
+Limiter aus,-0.00
+Verzerrung Weich,-0.00
+Verzerrung Hart,-0.00
+Verzerrung Clip,-0.00
+Verzerrung aus,0.08
+Messart RMS,-0.86
+Messart Peak,0.00
+Auto Gain 0 dB,-0.00
+Auto Gain aus,-0.05
+Release automatisch an,-0.00
+Erkennung Summe,-0.00
+Sidechain-Filter an,-0.83
+Sidechain-Filter Tiefpass,-0.13
+Abhören an,0.00
+Abhören aus,-1.30
+Sidechain-Filter aus,0.00

@@ -280,6 +280,12 @@ impl Kompressor {
     }
 }
 
+/// Liegt der ganze Block unter −300 dB?
+#[inline]
+fn still(x: &[f64]) -> bool {
+    x.iter().all(|v| v.abs() < 1.0e-15)
+}
+
 impl Geraet for Kompressor {
     fn parameter(&mut self, id: u32, wert: f64) {
         if self.ziel.wert(id).is_some_and(|alt| alt.to_bits() != wert.to_bits()) && self.ziel.setzen(id, wert) {
@@ -351,6 +357,11 @@ impl Geraet for Kompressor {
             }
             if self.filter.aktiv() {
                 self.filter.prozess(&mut self.dl[..m], &mut self.dr[..m]);
+                // ausgeklungen (unter −300 dB): Zustand löschen, damit das Filter bei Stille
+                // nicht in denormale Zahlen läuft, auch wenn der Aufrufer kein FTZ/DAZ setzt
+                if still(&self.dl[..m]) && still(&self.dr[..m]) {
+                    self.filter.zuruecksetzen();
+                }
             }
             // Bassgewichtung des Typs (nur für den Detektor, nicht fürs Abhören)
             let bass = self.bass.aktiv();
@@ -358,6 +369,9 @@ impl Geraet for Kompressor {
                 self.bl[..m].copy_from_slice(&self.dl[..m]);
                 self.br[..m].copy_from_slice(&self.dr[..m]);
                 self.bass.prozess(&mut self.bl[..m], &mut self.br[..m]);
+                if still(&self.bl[..m]) && still(&self.br[..m]) {
+                    self.bass.zuruecksetzen();
+                }
             }
             for k in 0..m {
             let i = pos + k;

@@ -1,0 +1,16 @@
+art,fall,wert_a_db,wert_b_db
+extern,ohne Sidechain,-0.000,0
+extern,stille Sidechain,-0.000,0
+extern,Sidechain −6 dBFS,-10.500,-10.500
+filter,aus,11.119,
+abhoeren,aus,-27.736,-0.029
+filter,Hochpass 300 Hz,-0.000,
+abhoeren,Hochpass 300 Hz,-27.736,-0.029
+filter,Tiefpass 300 Hz,10.553,
+abhoeren,Tiefpass 300 Hz,-0.004,-20.940
+filter,Bandpass 1 kHz,-0.000,
+abhoeren,Bandpass 1 kHz,-30.315,0.001
+filter,Glocke 1 kHz +12 dB,12.713,
+abhoeren,Glocke 1 kHz +12 dB,0.060,12.000
+filter,Höhen-Shelf 500 Hz +12 dB,12.501,
+abhoeren,Höhen-Shelf 500 Hz +12 dB,0.002,11.121

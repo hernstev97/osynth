@@ -13,8 +13,8 @@ use hilfe::*;
 use osynth_geraete::bausteine::denormal::Schutz;
 use osynth_geraete::bausteine::ueberabtastung::laufzeit_rundweg_8x;
 use osynth_geraete::kompressor::{Schaltung, auto_gain_db, kennlinie_db, regler_verfuegbar};
+use osynth_geraete::messung::{Json, zipper_db};
 use osynth_modell::*;
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -27,7 +27,7 @@ fn kurz(t: KompTyp) -> &'static str {
 
 struct Ablage {
     ordner: PathBuf,
-    json: Vec<(String, String)>,
+    json: Json,
 }
 
 impl Ablage {
@@ -43,28 +43,22 @@ impl Ablage {
     }
 
     fn zahl(&mut self, name: &str, wert: f64) {
-        let w = if wert.is_finite() { format!("{wert:.4}") } else { "null".to_string() };
-        self.json.push((name.to_string(), w));
+        self.json.dazu(name, if wert.is_finite() { Json::Zahl((wert * 1.0e4).round() / 1.0e4) } else { Json::Null });
     }
 
     fn text(&mut self, name: &str, wert: &str) {
-        self.json.push((name.to_string(), format!("\"{wert}\"")));
+        self.json.dazu(name, wert.into());
     }
 
     fn json_schreiben(&self) {
-        let mut text = String::from("{\n");
-        for (i, (k, v)) in self.json.iter().enumerate() {
-            let _ = writeln!(text, "  \"{k}\": {v}{}", if i + 1 < self.json.len() { "," } else { "" });
-        }
-        text.push_str("}\n");
-        std::fs::write(self.ordner.join("ergebnisse.json"), text).expect("JSON schreiben");
+        self.json.schreiben(&self.ordner.join("ergebnisse.json")).expect("JSON schreiben");
     }
 }
 
 fn main() {
     let ordner = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("docs/messungen/geraete/kompressor"));
     std::fs::create_dir_all(&ordner).expect("Ordner anlegen");
-    let mut a = Ablage { ordner, json: Vec::new() };
+    let mut a = Ablage { ordner, json: Json::Objekt(Vec::new()) };
     a.text("abtastrate", "48000");
     println!("Messung Kompressor → {}", a.ordner.display());
     kennlinie(&mut a);
@@ -649,6 +643,25 @@ pub fn fahrt(id: u32, e: &KompEinstellung, dauer_s: f64) -> (f64, f64, Vec<f64>)
     (groesster, gesamt / bloecke as f64, faktor)
 }
 
+/// Dieselbe Fahrt mit einem 1-kHz-Sinus: Zipper-Maß des Messhelfers (Energie weiter als
+/// 300 Hz vom Ton entfernt, bezogen auf die ganze Energie, in dB).
+fn fahrt_zipper(id: u32, e: &KompEinstellung, dauer_s: f64) -> f64 {
+    let b = komp_param::bereich(id).unwrap();
+    let mut p = Pruefling::neu(e);
+    p.block = 64;
+    let bloecke = (dauer_s * SR / 64.0) as usize;
+    let x = sinus(1000.0, -12.0, (bloecke + 1500) * 64);
+    p.setzen(id, b.wert(0.0));
+    let mut y = Vec::with_capacity(x.len());
+    for (i, block) in x.chunks(64).enumerate() {
+        if i >= 750 {
+            p.setzen(id, b.wert(((i - 750) as f64 / bloecke as f64).min(1.0)));
+        }
+        y.extend(p.lauf(block));
+    }
+    zipper_db(&y[700 * 64..], 1000.0, SR, 300.0)
+}
+
 fn fahrten(a: &mut Ablage) {
     println!("Parameterfahrten");
     let mut zeilen = Vec::new();
@@ -673,7 +686,7 @@ fn fahrten(a: &mut Ablage) {
                 e.schwelle_db = -12.0;
             }
             let (groesster, je_block, faktor) = fahrt(id, &e, dauer);
-            zeilen.push(format!("{name},{dauer},{groesster:.5},{je_block:.5}"));
+            zeilen.push(format!("{name},{dauer},{groesster:.5},{je_block:.5},{:.1}", fahrt_zipper(id, &e, dauer)));
             if dauer == 0.5 {
                 a.zahl(&format!("fahrt_groesster_sprung_db_{}", name.to_lowercase().replace('-', "")), groesster);
                 for (i, f) in faktor.iter().enumerate().step_by(16) {
@@ -682,7 +695,12 @@ fn fahrten(a: &mut Ablage) {
             }
         }
     }
-    a.csv("fahrten.csv", "parameter,dauer_s,groesster_sprung_je_sample_db,sprung_je_block_ohne_glaettung_db", &zeilen);
+    a.csv("fahrten.csv", "parameter,dauer_s,groesster_sprung_je_sample_db,sprung_je_block_ohne_glaettung_db,zipper_db", &zeilen);
+    // Messgrenze des Zipper-Maßes: derselbe Ton ohne Fahrt
+    let mut e = einstellung(KompTyp::Digital);
+    (e.schwelle_db, e.ratio) = (-30.0, 4.0);
+    let y = Pruefling::neu(&e).lauf(&sinus(1000.0, -12.0, 96_000));
+    a.zahl("zipper_messgrenze_db", zipper_db(&y[48_000..], 1000.0, SR, 300.0));
     a.csv("fahrten_verlauf.csv", "parameter,t_ms,faktor_db", &verlauf);
 
     // Typwechsel und Schalter während laufender Kompression. Knack-Maß: die größte Änderung

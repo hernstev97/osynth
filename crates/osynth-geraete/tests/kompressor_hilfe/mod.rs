@@ -301,7 +301,11 @@ pub fn sprung_messen(e: &KompEinstellung, unten_db: f64, oben_db: f64, dauer_s: 
     let mut letzter = 0.0;
     for i in 0..n {
         let a = if i >= hoch && i < runter { a1 } else { a0 };
-        if (x[i] as f64).abs() > 0.6 * a {
+        // In den ersten Samples nach dem Sprung nach unten nicht ablesen: Der Zusatz der
+        // Färbung (kommt wenige Samples verspätet) gehört dort noch zum lauten Ton und wäre
+        // gegen den leisen Eingang riesig.
+        let frisch = i >= runter && i < runter + 48;
+        if !frisch && (x[i] as f64).abs() > 0.6 * a {
             letzter = -db((y[i] as f64 / x[i] as f64).abs());
         }
         gr[i] = letzter;
