@@ -32,6 +32,8 @@ pub mod muster;
 pub mod drummer;
 pub use drummer::MusterDrummer;
 pub use muster::{DrumKit, Klang, Muster, MusterClip, Schrittweite, Step, Zeile};
+// st-o-04: eine Namensregel für Kopien (Spuren, Muster)
+pub mod namen;
 pub mod automation;
 pub use automation::{Automation, AutomationsModus, AutomationsZiel, Kurve, Kurvenform, Punkt, Skala};
 pub mod tempo;

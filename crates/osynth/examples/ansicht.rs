@@ -40,7 +40,8 @@
 //! `regler-modulation` (mit dem Stift gezeichnet), `regler-sustain` (Pedal an/aus als Blöcke),
 //! `regler-menue` (Auswahl des Bereichs offen, Regler im Clip zuerst).
 //! Step-Sequencer (OSY-26, `ansicht_teile/steps.rs`): `steps`, `steps-anschlag`, `steps-ziehen`,
-//! `steps-menue`, `steps-leer`, `steps-drei-regler`, `steps-lang`.
+//! `steps-menue`, `steps-leer`, `steps-drei-regler`, `steps-lang`; Stevens Antworten vom 1.12.:
+//! `steps-flaeche-menue`, `steps-ziehen-ersetzen`, `steps-loeschen-gesperrt`, `steps-kopie`.
 //! Automation (OSY-21, Demo „Nachtfahrt“): `automation` (Unterspuren unter „Bass“ mit Lautstärke
 //! und einem Plugin-Parameter, „Pad“ auf Touch), `automation-parameter` (Menü „+ Parameter“
 //! offen), `automation-modus` (Modus-Menü im Spurkopf offen), `automation-mixer` (Mixer mit dem

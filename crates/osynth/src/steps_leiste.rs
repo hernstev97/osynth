@@ -7,7 +7,8 @@
 //! * Ziehen auf eine MIDI-Spur legt einen Clip an, unter die Spuren eine neue Spur mit
 //!   Drum-Kit. Dasselbe Muster mehrfach = dasselbe Muster.
 //! * Klick wählt, Doppelklick öffnet den ersten Clip des Musters im Step-Sequencer.
-//! * Rechtsklick: umbenennen, duplizieren, löschen.
+//! * Rechtsklick: umbenennen, duplizieren, löschen. Löschen geht nur, solange kein Clip das
+//!   Muster benutzt (Stevens Antwort st-o-03); sonst ist der Eintrag gesperrt und nennt den Grund.
 use crate::aktion::{Aktion, Ziehgut};
 use crate::leiste::ZEILE_H;
 use crate::malen;
@@ -15,6 +16,9 @@ use crate::steps::StepsAktion;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_modell::{ClipInhalt, Muster, Projekt};
+
+/// Breite des Rechtsklick-Menüs eines Musters: Platz für „Löschen“ mit dem Grund der Sperre
+const MENUE_B: f32 = 256.0;
 
 #[derive(Default)]
 pub struct StepsListe {
@@ -65,7 +69,7 @@ impl StepsListe {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             abschnitt(ui, "Muster im Projekt");
             if p.muster.is_empty() {
-                hinweis(ui, "Noch keine Muster. Der Stift zeichnet eins auf eine Spur mit Drum-Kit.");
+                hinweis(ui, "Noch keine Muster. „+ Leeres Muster“ legt eins an, ein Rechtsklick in eine MIDI-Spur auch.");
             }
             for m in &p.muster {
                 self.muster_zeile(ui, p, m, inhalt, aktionen);
@@ -145,10 +149,10 @@ impl StepsListe {
         if resp.clicked() {
             self.gewaehlt = Some(m.id.clone());
         }
-        let clips = p.muster_clips(&m.id);
+        let sperre = crate::steps::loesch_sperre(p, &m.id);
         resp.context_menu(|ui| {
-            ui.set_min_width(220.0);
-            ui.set_max_width(220.0);
+            ui.set_min_width(MENUE_B);
+            ui.set_max_width(MENUE_B);
             malen::menue_titel(ui, "Muster");
             if malen::menue_eintrag(ui, "Umbenennen", "", true).clicked() {
                 self.umbenennen = Some((m.id.clone(), m.name.clone(), true));
@@ -159,12 +163,11 @@ impl StepsListe {
                 ui.close();
             }
             malen::menue_trenner(ui);
-            let text = match clips {
-                0 => "Löschen".to_string(),
-                1 => "Mit seinem Clip löschen".to_string(),
-                n => format!("Mit seinen {n} Clips löschen"),
-            };
-            if malen::menue_eintrag(ui, &text, "", true).clicked() {
+            // st-o-03: gesperrt, solange Clips das Muster benutzen; der Grund steht daneben
+            let resp = malen::menue_eintrag(ui, "Löschen", sperre.as_deref().unwrap_or(""), sperre.is_none());
+            if sperre.is_some() {
+                resp.on_hover_text("Erst die Clips im Arrangement löschen, dann lässt sich das Muster löschen");
+            } else if resp.clicked() {
                 aktionen.push(Aktion::Steps(StepsAktion::MusterLoeschen(m.id.clone())));
                 ui.close();
             }

@@ -111,7 +111,7 @@ fn klartext_muster_clips() {
     c.muster_eigenstaendig(&c2).unwrap();
     assert_eq!(
         texte(&vergleiche(&b, &c)),
-        ["Muster ‚Beat A 2‘ neu", "Clip ‚Beat A‘ auf ‚Drums‘ umbenannt in ‚Beat A 2‘", "Clip ‚Beat A 2‘ auf ‚Drums‘ spielt jetzt Muster ‚Beat A 2‘"]
+        ["Muster ‚Beat A (Kopie)‘ neu", "Clip ‚Beat A‘ auf ‚Drums‘ umbenannt in ‚Beat A (Kopie)‘", "Clip ‚Beat A (Kopie)‘ auf ‚Drums‘ spielt jetzt Muster ‚Beat A (Kopie)‘"]
     );
     // verschieben, kürzen, löschen wie jeder Clip
     let mut c = b.clone();

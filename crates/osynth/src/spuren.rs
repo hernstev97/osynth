@@ -19,17 +19,9 @@ use std::time::{Duration, Instant};
 
 /// Name der Kopie: „Bass“ → „Bass (Kopie)“, gibt es den schon: „Bass (Kopie 2)“ …
 /// Aus einer Kopie wird keine Kopie der Kopie („Bass (Kopie)“ → „Bass (Kopie 2)“).
+/// Die Regel selbst steht im Modell (`osynth_modell::namen::kopie_name`), Muster benutzen sie auch.
 pub fn kopie_name(p: &Projekt, name: &str) -> String {
-    let basis = match name.rfind(" (Kopie") {
-        Some(i) if name.ends_with(')') => &name[..i],
-        _ => name,
-    };
-    let frei = |n: &str| !p.spuren.iter().any(|s| s.name == n);
-    let erst = format!("{basis} (Kopie)");
-    if frei(&erst) {
-        return erst;
-    }
-    (2..).map(|k| format!("{basis} (Kopie {k})")).find(|n| frei(n)).expect("unendlich viele Namen")
+    osynth_modell::namen::kopie_name(name, |n| p.spuren.iter().any(|s| s.name == n))
 }
 
 /// Kopie einer Spur mit neuen IDs für Spur, Plugins und Sends (Logic „Neue Spur mit gleichen
@@ -288,7 +280,7 @@ pub fn ablageflaeche(pa: &Painter, r: Rect, text: &str) {
 }
 
 /// Getönte Fläche der Ablage (Bernstein, sehr zurückhaltend)
-const ABLAGE_TOENUNG: Color32 = Color32::from_rgba_premultiplied(0x11, 0x0c, 0x04, 18);
+pub const ABLAGE_TOENUNG: Color32 = Color32::from_rgba_premultiplied(0x11, 0x0c, 0x04, 18);
 
 fn ablage_text(pa: &Painter, r: Rect, text: &str) {
     if r.height() > 14.0 {

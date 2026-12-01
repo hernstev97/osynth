@@ -19,8 +19,17 @@
 //! * Samples sind One-Shots (wie in FL): Note-Aus beendet nichts, der Klang spielt aus.
 //! * Neuanschlag desselben Klangs und ein Anschlag in derselben Choke-Gruppe blenden die
 //!   klingende Stimme in [`AUS_S`] aus (kein Knacken), die neue beginnt sofort.
-//! * Stop und Springen blenden alles in [`STOPP_S`] aus. Am Cycle-Sprung klingen die Schläge
-//!   aus (ein Becken am Ende des Cycles läuft in den Anfang hinein).
+//! * **Stop und Springen schneiden nichts ab** (Stevens Antwort st-m-04 vom 1.12.2026, wie
+//!   Ableton): Die Klänge spielen aus, eine lange 808 läuft nach dem Stop weiter, bis ihr Sample
+//!   zu Ende ist. Ebenso am Cycle-Sprung (ein Becken am Ende des Cycles läuft in den Anfang
+//!   hinein). Choke-Gruppen und Neuanschlag wirken dabei wie immer.
+//! * Stimmen stapeln sich dadurch nicht: Jeder Anschlag blendet die klingende Stimme desselben
+//!   Klangs aus, es klingt also je Klang höchstens eine Stimme voll (dazu für [`AUS_S`] die
+//!   ausblendenden), und mehr als [`STIMMEN`] gibt es nie.
+//! * Sicher beendet werden die Klänge weiter: Löst der Ausgangsschutz aus, blendet alles in
+//!   [`STOPP_S`] aus. Verschwindet der Klang aus dem Kit, blendet seine Stimme in [`AUS_S`]
+//!   aus. Verschwindet das Kit aus dem Graphen (Spur gelöscht, anderes Projekt), blendet der
+//!   Kern den Tausch der Graphen aus (`Graph::kit_verwaist`).
 //! * Anschlag: Pegel = (Anschlag / 127)². Tonhöhe wie ein Sampler (höher ist kürzer), mit
 //!   kubischer Interpolation; ohne Tonhöhenänderung wird das Sample unverändert gelesen.
 use crate::clips::Gerendert;
@@ -33,7 +42,7 @@ use std::sync::Arc;
 pub(crate) const STIMMEN: usize = 32;
 /// Ausblenden bei Neuanschlag, Choke und ersetztem Klang.
 pub(crate) const AUS_S: f64 = 0.004;
-/// Ausblenden bei Stop und Springen.
+/// Ausblenden, wenn der Ausgangsschutz auslöst. (Bis st-m-04 auch bei Stop und Springen.)
 pub(crate) const STOPP_S: f64 = 0.012;
 
 /// Ein Klang, fertig für den Audio-Thread.
@@ -210,7 +219,12 @@ impl RtKit {
         alt.stimmen = [STILL; STIMMEN];
     }
 
-    /// Alles ausblenden (Stop, Springen).
+    /// Klingt gerade eine Stimme?
+    pub fn klingt(&self) -> bool {
+        self.stimmen.iter().any(|v| v.an)
+    }
+
+    /// Alles ausblenden (Ausgangsschutz).
     fn alle_aus(&mut self) {
         let s = self.stopp_schritt;
         for v in self.stimmen.iter_mut().filter(|v| v.an) {
@@ -258,7 +272,8 @@ impl RtKit {
     }
 
     /// Einen Block rechnen: die Ereignisse der Spur (nach Zeit geordnet) anschlagen und alle
-    /// Stimmen auf `l`/`r` addieren. `stopp` = der Transport hat angehalten oder ist gesprungen.
+    /// Stimmen auf `l`/`r` addieren. `stopp` = alles ausblenden (der Ausgangsschutz hat
+    /// ausgelöst); Stop und Springen des Transports gehören seit st-m-04 nicht mehr dazu.
     /// `muell` bekommt eine ausgediente Definition.
     pub fn rendern(&mut self, ev: &[Ev], l: &mut [f32], r: &mut [f32], stopp: bool, muell: &mut impl FnMut(Box<KitDef>)) {
         let n = l.len().min(r.len());
@@ -463,6 +478,8 @@ mod tests {
         assert!(a.iter().all(|x| (*x - 0.75).abs() < 1e-6));
     }
 
+    /// `stopp` blendet alles aus: Das löst seit st-m-04 nur noch der Ausgangsschutz aus (Stop und
+    /// Springen des Transports lassen die Klänge ausklingen, siehe `tests/steps.rs`).
     #[test]
     fn stopp_blendet_alles_aus() {
         let (k, lang, kurz) = kit();
@@ -473,7 +490,7 @@ mod tests {
         assert!(a[0] > 0.99 && a[aus / 2] > 0.4 && a[aus / 2] < 0.6);
         assert!(a[aus + 1..].iter().all(|x| *x == 0.0));
         assert_eq!(rt.klingend(), 0);
-        // ein Anschlag im selben Block wie der Stopp klingt (Springen während der Wiedergabe)
+        // ein Anschlag im selben Block wie der Stopp klingt
         lauf(&mut rt, &[midi_ev(0, 0x90, 36, 127)], 256, false);
         let a = lauf(&mut rt, &[midi_ev(0, 0x90, 46, 127)], 2048, true);
         assert!(a[aus + 1..].iter().all(|x| *x == 0.5));

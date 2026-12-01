@@ -8,19 +8,26 @@
 //!   rechte Maustaste löscht wie in FL).
 //! * „Anschlag“ blendet unter den Zeilen den Anschlag der gewählten Zeile als Balken ein (FL:
 //!   Graph-Editor); Ziehen ändert, auch als Linie über mehrere Steps.
-//! * Der Zeilenname: Klick wählt die Zeile und spielt den Klang leise an (über das Vorhören,
-//!   also durch Ausgangsschutz und Kopfhörer-Deckel), Doppelklick benennt um, senkrecht ziehen
-//!   sortiert um, Rechtsklick: duplizieren, löschen, füllen, schieben, leeren und die Werte des
-//!   Klangs (Pan, Tonhöhe, Choke-Gruppe) bzw. den Ton der Zeile.
-//! * Ein Sample aus der Leiste oder von außen auf den Editor ziehen legt eine Zeile an (und den
-//!   Klang im Drum-Kit der Spur).
+//! * Der Zeilenname: Klick wählt die Zeile und spielt sie als Note über die Spur an (Stevens
+//!   Antwort st-m-05): so, wie sie im Mix klingt, mit Lautstärke, Pan und Tonhöhe des Klangs,
+//!   Effekten und Fader der Spur; auf Spuren mit Plugin-Instrument die Note der Zeile. Derselbe
+//!   Weg wie das Anspielen in der Pianoroll (`Befehl::NoteVorhoeren`), also durch den Master mit
+//!   Ausgangsschutz und Kopfhörer-Deckel. Doppelklick benennt um, senkrecht ziehen sortiert um,
+//!   Rechtsklick: duplizieren, löschen, füllen, schieben, leeren und die Werte des Klangs (Pan,
+//!   Tonhöhe, Choke-Gruppe) bzw. den Ton der Zeile.
+//! * Ein Sample aus der Leiste oder von außen auf eine Zeile ziehen ersetzt den Klang dieser
+//!   Zeile (wie Abletons Drum Rack, Stevens Antwort st-m-07); im leeren Bereich unter den Zeilen
+//!   abgelegt, entsteht eine neue Zeile (und der Klang im Drum-Kit der Spur). Beim Ziehen zeigt
+//!   die Markierung, was passiert: Zeile umrandet = ersetzen, Einfügelinie = neue Zeile.
 //! * Der laufende Step leuchtet bei Wiedergabe.
 //!
 //! Alles ändert nur das Projekt; Rückgängig läuft über den Verlauf wie überall.
 //!
 //! Dieses Modul enthält auch, was Arrangement und Leiste vom Step-Sequencer brauchen: Muster
-//! mit dem Stift anlegen ([`stift_anlegen`]), aus der Leiste ablegen ([`muster_ablegen`]), die
-//! Vorschau im Clip ([`clip_vorschau`]) und ein Sample als Zeile ([`klang_als_zeile`]).
+//! über das Rechtsklick-Menü der Spurfläche anlegen ([`flaechen_menue`]; der Stift zeichnet
+//! immer MIDI-Clips, Stevens Antwort st-m-02), aus der Leiste ablegen ([`muster_ablegen`]), die
+//! Vorschau im Clip ([`clip_vorschau`]) und ein Sample als Zeile ([`klang_als_zeile`]) bzw. als
+//! neuer Klang einer vorhandenen Zeile ([`klang_ersetzen`]).
 use crate::aktion::{Aktion, Ziehgut};
 use crate::bearbeiten as b;
 use crate::malen::{self, GrpArt, Segment};
@@ -33,6 +40,7 @@ use osynth_engine::{Befehl, Status};
 use osynth_modell::muster::{self, CHOKE_MAX, HALBTOENE_MAX, MAX_STEPS, PEGEL_MAX_DB, PEGEL_MIN_DB, STANDARD_ANSCHLAG};
 use osynth_modell::{Clip, ClipInhalt, DrumKit, Muster, Projekt, SampleVerweis, Schrittweite, Spur, SpurArt, Step, Taktart};
 use std::path::PathBuf;
+use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Maße (Entwurf `frage.css`: .srow, .steps)
@@ -128,9 +136,18 @@ pub enum ZeilenRegler {
 /// Vorgabe für [`StepEditor::regler`].
 pub const REGLER_JE_ZEILE: ZeilenRegler = ZeilenRegler::Lautstaerke;
 
-/// Zeichnet der Stift auf einer Spur mit Drum-Kit ein Muster (statt eines MIDI-Clips)?
-/// Auf anderen MIDI-Spuren zeichnet er ein Muster, solange die Leiste „Steps“ offen ist.
-pub const STIFT_MUSTER_AUF_KIT_SPUR: bool = true;
+/// Eintrag im Rechtsklick-Menü der Spurfläche, der an der Klickstelle ein leeres Muster
+/// anlegt (Stevens Antwort st-m-02: Der Stift zeichnet immer MIDI-Clips, Muster kommen aus der
+/// Leiste „Steps“ oder aus diesem Menü). Wortlaut wie „+ Leeres Muster“ in der Leiste.
+pub const MENUE_LEERES_MUSTER: &str = "Leeres Muster hier anlegen";
+
+/// Heißt ein dupliziertes Muster (Leiste „Steps“ → „Duplizieren“) wie ein eigenständig
+/// gemachtes, also „Beat A (Kopie)“? Sonst wie bisher „Beat A 2“. Frage an Steven im Bericht.
+pub const DUPLIKAT_HEISST_KOPIE: bool = true;
+
+/// Kürzeste Note beim Anspielen einer Zeile über ihren Namen, in Sekunden. Sonst ist sie so
+/// lang wie ein Step des Musters (so lang wie im Mix); ein One-Shot des Drum-Kits klingt ohnehin aus.
+pub const ANSPIEL_MIN_S: f64 = 0.05;
 
 /// Zeilen eines neuen Musters auf einer Spur mit Plugin-Instrument: General-MIDI-Lage der
 /// vier wichtigsten Schlagzeugklänge (C1 Kick, D1 Snare, F#1 Hat zu, A#1 Hat offen). Der Ton
@@ -198,16 +215,40 @@ pub fn leeres_muster(p: &mut Projekt, spur: usize) -> Option<String> {
     Some(id)
 }
 
-/// Stift im Arrangement: Auf einer Spur mit Drum-Kit (oder mit `muster_modus`, wenn die Leiste
-/// „Steps“ offen ist) entsteht ein leeres Muster mit Clip, sonst ein MIDI-Clip wie bisher.
-pub fn stift_anlegen(p: &mut Projekt, spur: usize, position: f64, laenge: f64, muster_modus: bool) -> Option<String> {
-    let s = p.spuren.get(spur)?;
-    let muster = s.art == SpurArt::Midi && (muster_modus || (STIFT_MUSTER_AUF_KIT_SPUR && s.drumkit_aktiv().is_some()));
-    if !muster {
-        return b::midi_clip_anlegen(p, spur, position, laenge);
-    }
+/// Stelle in der Spurfläche, an der das Rechtsklick-Menü aufging: Spur (`None` = unter den
+/// Spuren), gerasterter Schlag und die Länge eines Takts dort (so lang zeichnet der Stift
+/// einen neuen Clip).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenueOrt {
+    pub spur: Option<usize>,
+    pub schlag: f64,
+    pub takt: f64,
+}
+
+/// Leeres Muster mit Clip an einer Stelle der Spur anlegen (Rechtsklick-Menü der Spurfläche):
+/// neues Muster (ein Takt, Zeilen passend zur Spur), der Clip ist `laenge` Schläge lang.
+/// Liefert die ID des Clips; `None`, wenn die Spur keine MIDI-Spur ist.
+pub fn muster_hier_anlegen(p: &mut Projekt, spur: usize, position: f64, laenge: f64) -> Option<String> {
     let id = leeres_muster(p, spur)?;
     p.muster_clip_anlegen(spur, &id, position, laenge.max(b::MIN_CLIP))
+}
+
+/// Eintrag [`MENUE_LEERES_MUSTER`] im Rechtsklick-Menü der leeren Spurfläche. Gesperrt, wenn
+/// die Stelle nicht auf einer MIDI-Spur liegt.
+pub fn flaechen_menue(ui: &mut egui::Ui, p: &mut Projekt, auswahl: &mut Auswahl, ort: Option<MenueOrt>) {
+    let ziel = ort.and_then(|o| o.spur.filter(|&si| p.spuren.get(si).is_some_and(|s| s.art == SpurArt::Midi)).map(|si| (si, o)));
+    let resp = malen::menue_eintrag(ui, MENUE_LEERES_MUSTER, "", ziel.is_some());
+    let Some((si, o)) = ziel else {
+        resp.on_hover_text("Muster liegen auf MIDI-Spuren");
+        return;
+    };
+    if resp.clicked() {
+        if let Some(id) = muster_hier_anlegen(p, si, o.schlag, o.takt) {
+            auswahl.clips = vec![id];
+            auswahl.spur = Some(p.spuren[si].id.clone());
+        }
+        ui.close();
+    }
 }
 
 /// Muster aus der Leiste „Steps“ auf eine Spur ablegen. `muster` = `None`: neues leeres
@@ -254,6 +295,50 @@ pub fn klang_als_zeile(p: &mut Projekt, clip_id: &str, name: &str, sample: Sampl
     Ok(m.zeile_hinzufuegen(name, ton, farbe))
 }
 
+/// Stammt der Name eines Klangs noch von seinem Sample (Dateiname ohne Endung, bei einem
+/// Werks-Klang der Name der Rolle)? Dann folgt er einem neuen Sample; sonst hat ihn jemand von
+/// Hand vergeben, und er bleibt ([`klang_ersetzen`]).
+pub fn name_vom_sample(k: &osynth_modell::Klang) -> bool {
+    let stamm = std::path::Path::new(&k.sample.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    k.name == stamm || crate::werkskit::ist_werksname(&k.name, &k.sample.datei)
+}
+
+/// **Sample auf eine vorhandene Zeile** (Stevens Antwort st-m-07, wie Abletons Drum Rack): Das
+/// Sample ersetzt den Klang, den die Zeile `zeile_id` im Muster des Clips `clip_id` spielt.
+/// Steps, Stumm und Solo der Zeile und Lautstärke, Pan, Tonhöhe, Choke-Gruppe und Farbe des
+/// Klangs bleiben. Der Name folgt dem neuen Sample, außer er wurde von Hand vergeben
+/// ([`name_vom_sample`]). Der Klang gehört dem Kit der Spur: Er klingt danach in allen Mustern
+/// der Spur neu. Hat die Zeile noch keinen Klang im Kit, bekommt ihr Ton einen. `Err` mit
+/// Klartext, wenn die Spur über ein Plugin spielt.
+pub fn klang_ersetzen(p: &mut Projekt, clip_id: &str, zeile_id: &str, name: &str, sample: SampleVerweis) -> Result<String, String> {
+    let (si, ci) = b::clip_finden(p, clip_id).ok_or("Den Clip gibt es nicht mehr")?;
+    let ClipInhalt::Muster(mc) = &p.spuren[si].clips[ci].inhalt else { return Err("Kein Muster-Clip".into()) };
+    let muster_id = mc.muster.clone();
+    let Projekt { muster, spuren, .. } = p;
+    let spur = &mut spuren[si];
+    if let Some(g) = spur.kanal.geraete.iter().find(|g| g.instrument) {
+        return Err(format!("„{}“ spielt über {}. Samples kommen nur ins eingebaute Drum-Kit.", spur.name, g.name));
+    }
+    let z = muster.iter_mut().find(|m| m.id == muster_id).and_then(|m| m.zeile_mut(zeile_id)).ok_or("Die Zeile gibt es nicht mehr")?;
+    let kit = spur.drumkit_mut().ok_or("Samples passen nur auf eine MIDI-Spur")?;
+    match kit.klang_mut(z.ton) {
+        Some(k) => {
+            if name_vom_sample(k) {
+                k.name = name.to_string();
+                z.name = name.to_string();
+            }
+            k.sample = sample;
+        }
+        None => {
+            let mut k = osynth_modell::Klang::neu(name, z.ton, sample);
+            k.farbe = z.farbe;
+            kit.klang_setzen(k);
+            z.name = name.to_string();
+        }
+    }
+    Ok(zeile_id.to_string())
+}
+
 /// Muster umbenennen. Clips, die wie das Muster hießen, heißen danach wie das Muster.
 pub fn muster_umbenennen(p: &mut Projekt, id: &str, neu: &str) {
     let neu = neu.trim();
@@ -293,15 +378,16 @@ pub fn laufender_step(p: &Projekt, m: &Muster, status: &Status) -> Option<u16> {
 /// Aktionen des Step-Sequencers, die die Sitzung brauchen (Sample importieren).
 #[derive(Clone, Debug)]
 pub enum StepsAktion {
-    /// Sample des Projekts als neue Zeile
-    Sample { clip: String, sample: SampleVerweis },
-    /// Datei (Bibliothek oder von außen) importieren und als neue Zeile
-    Datei { clip: String, pfad: PathBuf },
+    /// Sample des Projekts als neue Zeile; mit `zeile` ersetzt es den Klang dieser Zeile (st-m-07)
+    Sample { clip: String, sample: SampleVerweis, zeile: Option<String> },
+    /// Datei (Bibliothek oder von außen) importieren und als neue Zeile bzw. als neuer Klang
+    /// der Zeile `zeile`
+    Datei { clip: String, pfad: PathBuf, zeile: Option<String> },
     /// Liste „Steps“: neues leeres Muster im Projekt (ohne Clip)
     MusterNeu,
     MusterUmbenennen(String, String),
     MusterDuplizieren(String),
-    /// Muster aus dem Projekt nehmen, mit seinen Clips
+    /// Muster aus dem Projekt nehmen. Nur ohne Clips ([`loesch_sperre`], st-o-03).
     MusterLoeschen(String),
 }
 
@@ -319,7 +405,29 @@ pub fn kit_moeglich(p: &Projekt, clip_id: &str) -> Result<(), String> {
     }
 }
 
-/// Muster duplizieren (eigene IDs, Name „Beat A 2“), ohne Clip. Liefert die ID der Kopie.
+/// Warum sich ein Muster nicht löschen lässt (Stevens Antwort st-o-03: Löschen nur, wenn kein
+/// Clip das Muster benutzt): „Wird von 3 Clips benutzt“. `None` = es lässt sich löschen.
+pub fn loesch_sperre(p: &Projekt, id: &str) -> Option<String> {
+    match p.muster_clips(id) {
+        0 => None,
+        1 => Some("Wird von einem Clip benutzt".into()),
+        n => Some(format!("Wird von {n} Clips benutzt")),
+    }
+}
+
+/// Muster aus dem Projekt nehmen, wenn kein Clip es benutzt. Sonst bleibt alles, wie es ist,
+/// und der Grund kommt als Klartext zurück.
+pub fn muster_loeschen(p: &mut Projekt, id: &str) -> Result<(), String> {
+    if let Some(grund) = loesch_sperre(p, id) {
+        let name = p.muster(id).map(|m| m.name.clone()).unwrap_or_default();
+        return Err(format!("„{name}“ bleibt: {grund}. Erst die Clips löschen."));
+    }
+    p.muster_entfernen(id);
+    Ok(())
+}
+
+/// Muster duplizieren (eigene IDs, Name „Beat A (Kopie)“ wie beim Eigenständig-Machen, siehe
+/// [`DUPLIKAT_HEISST_KOPIE`]), ohne Clip. Liefert die ID der Kopie.
 pub fn muster_duplizieren(p: &mut Projekt, id: &str) -> Option<String> {
     let i = p.muster.iter().position(|m| m.id == id)?;
     let mut kopie = p.muster[i].clone();
@@ -327,11 +435,15 @@ pub fn muster_duplizieren(p: &mut Projekt, id: &str) -> Option<String> {
     for z in &mut kopie.zeilen {
         z.id = osynth_modell::neue_id("zeile");
     }
-    let basis = match kopie.name.rsplit_once(' ') {
-        Some((b, nr)) if !b.is_empty() && nr.parse::<u32>().is_ok() => b.to_string(),
-        _ => kopie.name.clone(),
+    kopie.name = if DUPLIKAT_HEISST_KOPIE {
+        p.muster_kopie_name(&kopie.name)
+    } else {
+        let basis = match kopie.name.rsplit_once(' ') {
+            Some((b, nr)) if !b.is_empty() && nr.parse::<u32>().is_ok() => b.to_string(),
+            _ => kopie.name.clone(),
+        };
+        (2..).map(|n| format!("{basis} {n}")).find(|n| !p.muster.iter().any(|m| &m.name == n)).expect("endlos viele Namen")
     };
-    kopie.name = (2..).map(|n| format!("{basis} {n}")).find(|n| !p.muster.iter().any(|m| &m.name == n)).expect("endlos viele Namen");
     let neu = kopie.id.clone();
     p.muster.insert(i + 1, kopie);
     Some(neu)
@@ -537,7 +649,6 @@ pub struct StepDaten<'a> {
     pub projekt: &'a mut Projekt,
     pub status: &'a Status,
     pub aktionen: &'a mut Vec<Aktion>,
-    pub sample_pfad: &'a dyn Fn(&SampleVerweis) -> PathBuf,
     /// Position einer Datei, die gerade von außen über das Fenster gezogen wird
     pub extern_ziehen: Option<Pos2>,
 }
@@ -604,13 +715,16 @@ pub struct StepEditor {
     umbenennen: Option<(String, String, bool)>,
     /// Strg+C: Steps einer Zeile
     ablage: Vec<Step>,
-    /// Note, die gerade über das Instrument der Spur vorgehört wird (Spur-ID, Ton)
-    klingt: Option<(String, u8)>,
+    /// Note, die gerade über die Spur angespielt wird (Klick auf einen Zeilennamen)
+    klingt: Option<Angespielt>,
     swing_rest: f32,
     laenge_rest: f32,
     lage: Lage,
     /// Fläche des Editors im letzten Bild und der Clip darin (Ablegen von außen)
     ablage_ziel: Option<(Rect, String)>,
+    /// Zeilen des letzten Bilds (IDs in der Reihenfolge der Anzeige), deren Klang ein
+    /// abgelegtes Sample ersetzen kann; leer auf Spuren mit Plugin-Instrument (st-m-07)
+    ablage_zeilen: Vec<String>,
     /// Darstellung dieses Bilds (OSY-27); die Vorgabe ist der gewöhnliche Step-Sequencer
     pub ansicht: Ansicht,
     /// Jemand hat Steps oder Zeilen von Hand geändert bzw. es bei gesperrter Ansicht versucht
@@ -638,11 +752,21 @@ impl Default for StepEditor {
             laenge_rest: 0.0,
             lage: Lage::default(),
             ablage_ziel: None,
+            ablage_zeilen: Vec::new(),
             ansicht: Ansicht::default(),
             hand: false,
             werk: osynth_modell::drummer::KitArt::Druck,
         }
     }
+}
+
+/// Eine Note, die der Klick auf einen Zeilennamen über die Spur angespielt hat.
+#[derive(Clone, Debug, PartialEq)]
+struct Angespielt {
+    spur: String,
+    ton: u8,
+    /// Zeit der Oberfläche (`egui::InputState::time`), zu der das Note-Aus fällig ist
+    bis: f64,
 }
 
 /// Wem die Werte einer Zeile gehören: dem Klang im Drum-Kit oder (Plugin-Instrument) der Zeile.
@@ -672,9 +796,20 @@ impl StepEditor {
         self.lage
     }
 
-    /// Fläche im letzten Bild, auf der ein Sample abgelegt eine Zeile anlegt, mit dem Clip.
-    pub fn ablage_bei(&self, pos: Pos2) -> Option<String> {
-        self.ablage_ziel.as_ref().filter(|(r, _)| r.contains(pos)).map(|(_, c)| c.clone())
+    /// Was ein Sample macht, das im letzten Bild an `pos` abgelegt wird: der Clip des Editors
+    /// und, wenn `pos` auf einer Zeile liegt, deren ID (ihr Klang wird ersetzt, st-m-07). Ohne
+    /// Zeile entsteht eine neue. `None` = außerhalb des Step-Sequencers.
+    pub fn ablage_bei(&self, pos: Pos2) -> Option<(String, Option<String>)> {
+        let (_, clip) = self.ablage_ziel.as_ref().filter(|(r, _)| r.contains(pos))?;
+        Some((clip.clone(), self.ersetzen_bei(&self.lage, pos).and_then(|i| self.ablage_zeilen.get(i).cloned())))
+    }
+
+    /// Zeile unter `pos`, deren Klang ein abgelegtes Sample ersetzt (Index in der Anzeige).
+    fn ersetzen_bei(&self, lage: &Lage, pos: Pos2) -> Option<usize> {
+        if self.ablage_zeilen.is_empty() || !lage.flaeche.contains(pos) {
+            return None;
+        }
+        lage.zeile_bei(pos.y)
     }
 
     /// Hat seit dem letzten Aufruf jemand Steps oder Zeilen von Hand geändert (oder es bei
@@ -697,6 +832,7 @@ impl StepEditor {
     /// dort kein Ablageziel.
     pub fn ausgeblendet(&mut self) {
         self.ablage_ziel = None;
+        self.ablage_zeilen.clear();
     }
 
     fn muster_von(p: &Projekt, clip_id: &str) -> Option<(usize, String)> {
@@ -863,7 +999,7 @@ impl StepEditor {
     // ------------------------------------------------------------ Zeilen
 
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, d: StepDaten, clip_id: &str) {
-        let StepDaten { projekt: p, status, aktionen, sample_pfad, extern_ziehen } = d;
+        let StepDaten { projekt: p, status, aktionen, extern_ziehen } = d;
         let pa = ui.painter().with_clip_rect(rect);
         let ppp = ui.ctx().pixels_per_point();
         pa.rect_filled(rect, 0.0, theme::PANEL);
@@ -884,7 +1020,6 @@ impl StepEditor {
             self.ablage_ziel = Some((rect, clip_id.to_string()));
         }
         let spur = &p.spuren[si];
-        let spur_id = spur.id.clone();
         let kit = spur.drumkit_aktiv().cloned();
         let plugin = spur.kanal.geraete.iter().find(|g| g.instrument).map(|g| g.name.clone());
         let gruppe = m.schritt.gruppe();
@@ -925,6 +1060,17 @@ impl StepEditor {
         };
         let lage = Lage { flaeche, steps_x, scroll_x: self.scroll_x, scroll_y: self.scroll_y, gruppe, zeilen: m.zeilen.len(), steps, anschlag: anschlag_r, masse: ma };
         self.lage = lage;
+
+        // Wird gerade ein Sample über den Editor gezogen (aus der Leiste oder von außen)? Auf
+        // einer Zeile ersetzt es deren Klang, sonst entsteht eine neue Zeile (st-m-07).
+        self.ablage_zeilen = if gesperrt || plugin.is_some() { Vec::new() } else { m.zeilen.iter().map(|z| z.id.clone()).collect() };
+        let gezogen = crate::spuren::gezogen(ui.ctx()).filter(|g| matches!(g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
+        let maus = ui.ctx().pointer_latest_pos();
+        let ziel_leiste = gezogen.is_some() && maus.is_some_and(|m| rect.contains(m)) && ui.ctx().layer_id_at(maus.unwrap_or_default()).is_none_or(|l| l == ui.layer_id());
+        let ziel_extern = extern_ziehen.is_some_and(|m| rect.contains(m));
+        let ziel = (ziel_leiste || ziel_extern) && !gesperrt;
+        let ziel_pos = if ziel_leiste { maus } else { extern_ziehen };
+        let ersetzen = ziel_pos.filter(|_| ziel).and_then(|pos| self.ersetzen_bei(&lage, pos));
 
         // Mausrad: Zeilen senkrecht, mit Umschalt die Steps waagrecht
         if let Some(maus) = ui.ctx().pointer_hover_pos()
@@ -1053,27 +1199,40 @@ impl StepEditor {
             }
         }
 
+        // Markierung der Ablage (st-m-07): Zeile umrandet = ihr Klang wird ersetzt;
+        // Einfügelinie unter den Zeilen = neue Zeile. Im Stil der Ablage im Arrangement.
+        let neue_zeile = ziel && plugin.is_none() && ersetzen.is_none();
+        if let Some(i) = ersetzen {
+            let zr = Rect::from_min_size(pos2(flaeche.min.x, lage.zeile_y(i)), vec2(flaeche.width(), ma.zeile_h - 1.0));
+            zp.rect_stroke(malen::px_rect(zr, ppp), 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+        }
+        let ersetzt_name = ersetzen.and_then(|i| m.zeilen.get(i)).map(|z| zeile_info(z, kit.as_ref()).name);
+
         // Zeile „+ Zeile“ mit Hinweis
-        let gezogen = crate::spuren::gezogen(ui.ctx()).filter(|g| matches!(g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
-        let maus = ui.ctx().pointer_latest_pos();
-        let ziel_leiste = gezogen.is_some() && maus.is_some_and(|m| rect.contains(m)) && ui.ctx().layer_id_at(maus.unwrap_or_default()).is_none_or(|l| l == ui.layer_id());
-        let ziel_extern = extern_ziehen.is_some_and(|m| rect.contains(m));
-        let ziel = ziel_leiste || ziel_extern;
-        let ziel = ziel && !gesperrt;
         let pr = lage.plus_rect();
+        if neue_zeile {
+            let y = pr.min.y.min(flaeche.max.y - 1.0);
+            if pr.min.y < flaeche.max.y {
+                zp.rect_filled(Rect::from_min_max(pos2(pr.min.x, y), pos2(pr.max.x, pr.max.y.min(flaeche.max.y))), 0.0, crate::spuren::ABLAGE_TOENUNG);
+            }
+            crate::spuren::einfuegelinie(&zp, flaeche.min.x, flaeche.max.x, y);
+        }
         if !gesperrt && pr.min.y < flaeche.max.y {
             let cy = pr.center().y;
             let plus_r = Rect::from_min_size(pos2(pr.min.x + RAND, pr.min.y), vec2(ma.name_b, ma.zeile_h));
             let resp = kind.interact(plus_r, Id::unique(("steps-plus", clip_id)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ Zeile"));
-            let farbe = if ziel { theme::AMBER } else if resp.hovered() { theme::T } else { theme::T_3 };
+            let farbe = if neue_zeile { theme::AMBER } else if resp.hovered() { theme::T } else { theme::T_3 };
             zp.text(pos2(plus_r.min.x, cy), Align2::LEFT_CENTER, "+ Zeile", theme::schrift(12.0), farbe);
-            let hinweis = match (&gezogen, ziel, &plugin) {
-                (Some(g), true, None) => format!("Neue Zeile: {}", ziehgut_name(g)),
+            let was = gezogen.as_ref().map(ziehgut_name).filter(|n| !n.is_empty());
+            let hinweis = match (&was, ziel, &plugin) {
+                (Some(n), true, None) if ersetzt_name.is_some() => format!("Ersetzt den Klang von „{}“: {n}", ersetzt_name.as_deref().unwrap_or_default()),
+                (None, true, None) if ersetzt_name.is_some() => format!("Ersetzt den Klang von „{}“", ersetzt_name.as_deref().unwrap_or_default()),
+                (Some(n), true, None) => format!("Neue Zeile: {n}"),
                 (_, true, None) => "Neue Zeile mit diesem Sample".to_string(),
                 (_, true, Some(n)) => format!("Die Spur spielt über {n}: Samples kommen nur ins Drum-Kit"),
                 (_, false, Some(n)) => format!("Eine Zeile ist eine Note für {n}"),
-                (_, false, None) => "Sample aus der Bibliothek hierher ziehen".to_string(),
+                (_, false, None) => "Sample hierher ziehen: neue Zeile · auf eine Zeile: ersetzt ihren Klang".to_string(),
             };
             zp.text(pos2(steps_x, cy), Align2::LEFT_CENTER, hinweis, theme::schrift(11.5), if ziel { theme::AMBER } else { theme::T_3 });
             // Klick: Klang aus dem Kit, der in diesem Muster noch fehlt, bzw. eine weitere Note
@@ -1171,28 +1330,27 @@ impl StepEditor {
             self.anschlag_bereich(ui, ar, &lage, &m, kit.as_ref(), &mut taten);
         }
 
-        // Ablegen eines Samples: Rahmen, beim Loslassen als neue Zeile
-        if ziel {
-            pa.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(2.0, if plugin.is_some() { theme::T_3 } else { theme::AMBER }), StrokeKind::Inside);
+        // Spur mit Plugin-Instrument: Samples passen hier nicht, grauer Rahmen (wie bisher)
+        if ziel && plugin.is_some() {
+            pa.rect_stroke(rect.shrink(1.0), 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
         }
+        // Loslassen: auf einer Zeile ihren Klang ersetzen, sonst neue Zeile
         if ziel_leiste && !gesperrt && crate::spuren::losgelassen(ui.ctx()) {
             egui::DragAndDrop::clear_payload(ui.ctx());
+            let zeile = ersetzen.and_then(|i| m.zeilen.get(i)).map(|z| z.id.clone());
             match gezogen {
-                Some(Ziehgut::Sample(sample)) => aktionen.push(Aktion::Steps(StepsAktion::Sample { clip: clip_id.to_string(), sample })),
-                Some(Ziehgut::Datei(pfad)) => aktionen.push(Aktion::Steps(StepsAktion::Datei { clip: clip_id.to_string(), pfad })),
+                Some(Ziehgut::Sample(sample)) => aktionen.push(Aktion::Steps(StepsAktion::Sample { clip: clip_id.to_string(), sample, zeile })),
+                Some(Ziehgut::Datei(pfad)) => aktionen.push(Aktion::Steps(StepsAktion::Datei { clip: clip_id.to_string(), pfad, zeile })),
                 _ => {}
             }
         }
 
-        // loslassen: eine über das Instrument vorgehörte Note beenden
-        if let Some((spur, ton)) = self.klingt.clone()
-            && !ui.input(|i| i.pointer.any_down())
-        {
-            aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: spur, tonhoehe: ton, anschlag: 0, an: false }));
-            self.klingt = None;
-        }
-
         for t in taten {
+            // st-m-05: Klick auf den Zeilennamen spielt die Zeile als Note über die Spur
+            if let Tat::Anhoeren(id) = &t {
+                self.anspielen(ui.ctx(), p, si, &mid, clip_id, id, aktionen);
+                continue;
+            }
             // OSY-27: Änderungen von Hand merken; neben dem Drummer sind sie gesperrt
             if t.schreibt() {
                 self.hand = true;
@@ -1200,8 +1358,52 @@ impl StepEditor {
                     continue;
                 }
             }
-            self.anwenden(t, p, si, &mid, &spur_id, aktionen, sample_pfad);
+            self.anwenden(t, p, si, &mid);
         }
+    }
+
+    /// **Zeile anspielen** (Stevens Antwort st-m-05): die Note der Zeile über die Spur, auf dem
+    /// Weg der Pianoroll (`Befehl::NoteVorhoeren`). Das Instrument der Spur spielt sie, das
+    /// Drum-Kit also mit Lautstärke, Pan und Tonhöhe des Klangs, danach Effekte, Fader und Pan
+    /// der Spur, Busse und Master mit Ausgangsschutz und Kopfhörer-Deckel. Der Anschlag ist der
+    /// eines neu gesetzten Steps (mit der Lautstärke der Zeile), die Länge ein Step: so, wie die
+    /// Zeile im Mix klingt. Das Note-Aus schickt [`StepEditor::anhoeren_pflegen`].
+    #[allow(clippy::too_many_arguments)]
+    fn anspielen(&mut self, ctx: &egui::Context, p: &Projekt, si: usize, mid: &str, clip_id: &str, zeile_id: &str, aktionen: &mut Vec<Aktion>) {
+        let (Some(m), Some(spur)) = (p.muster(mid), p.spuren.get(si)) else { return };
+        let Some(z) = m.zeile(zeile_id) else { return };
+        // eine noch klingende Note zuerst beenden (wie in der Pianoroll)
+        self.anhoeren_beenden(aktionen);
+        let anschlag = muster::anschlag_mit_pegel(self.anschlag_neu, z.lautstaerke_db);
+        let ab = b::clip(p, clip_id).map(|c| c.position.max(0.0)).unwrap_or(0.0);
+        let dauer = p.zeitkarte().dauer(ab, ab + m.schritt.schlaege()).max(ANSPIEL_MIN_S);
+        aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: spur.id.clone(), tonhoehe: z.ton, anschlag, an: true }));
+        self.klingt = Some(Angespielt { spur: spur.id.clone(), ton: z.ton, bis: ctx.input(|i| i.time) + dauer });
+        ctx.request_repaint_after(Duration::from_secs_f64(dauer));
+    }
+
+    fn anhoeren_beenden(&mut self, aktionen: &mut Vec<Aktion>) {
+        if let Some(a) = self.klingt.take() {
+            aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: a.spur, tonhoehe: a.ton, anschlag: 0, an: false }));
+        }
+    }
+
+    /// Note-Aus für eine angespielte Zeile, sobald ihre Länge um ist. Die App ruft das in jedem
+    /// Bild auf, auch wenn der Step-Sequencer gerade nicht zu sehen ist: Auf einer Spur mit
+    /// Plugin-Instrument bliebe die Note sonst hängen, wenn man gleich den Reiter wechselt.
+    pub fn anhoeren_pflegen(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
+        let Some(a) = &self.klingt else { return };
+        let rest = a.bis - ctx.input(|i| i.time);
+        if rest <= 0.0 {
+            self.anhoeren_beenden(aktionen);
+        } else {
+            ctx.request_repaint_after(Duration::from_secs_f64(rest));
+        }
+    }
+
+    /// Klingt gerade eine angespielte Zeile? (Spur-ID und Ton; für Tests)
+    pub fn angespielt(&self) -> Option<(&str, u8)> {
+        self.klingt.as_ref().map(|a| (a.spur.as_str(), a.ton))
     }
 
     fn umbenennen_feld(&mut self, ui: &mut egui::Ui, r: Rect, taten: &mut Vec<Tat>) {
@@ -1355,8 +1557,7 @@ impl StepEditor {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn anwenden(&mut self, t: Tat, p: &mut Projekt, si: usize, mid: &str, spur_id: &str, aktionen: &mut Vec<Aktion>, sample_pfad: &dyn Fn(&SampleVerweis) -> PathBuf) {
+    fn anwenden(&mut self, t: Tat, p: &mut Projekt, si: usize, mid: &str) {
         let Projekt { muster, spuren, .. } = p;
         let Some(m) = muster.iter_mut().find(|m| m.id == mid) else { return };
         let Some(spur) = spuren.get_mut(si) else { return };
@@ -1426,18 +1627,8 @@ impl StepEditor {
                 }
             }
             Tat::Waehlen(id) => self.zeile = Some(id),
-            Tat::Anhoeren(id) => {
-                let Some(z) = m.zeile(&id) else { return };
-                match spur.drumkit_aktiv().and_then(|k| k.klang(z.ton)) {
-                    // Klang des Kits: über das Vorhören (leise, durch Schutz und Kopfhörer-Deckel)
-                    Some(k) => aktionen.push(Aktion::Engine(Befehl::SampleVorhoeren { pfad: sample_pfad(&k.sample), quell_tempo: None })),
-                    // sonst die Note über das Instrument der Spur, bis die Maus loslässt
-                    None => {
-                        aktionen.push(Aktion::Engine(Befehl::NoteVorhoeren { spur_id: spur_id.to_string(), tonhoehe: z.ton, anschlag: 70, an: true }));
-                        self.klingt = Some((spur_id.to_string(), z.ton));
-                    }
-                }
-            }
+            // läuft über [`StepEditor::anspielen`], bevor die Taten angewandt werden
+            Tat::Anhoeren(_) => {}
             Tat::Umbenennen(id, name) => {
                 let name = name.trim();
                 if name.is_empty() {
@@ -1665,33 +1856,62 @@ mod tests {
         assert_eq!(step_versatz(3, 3), 3.0 * 29.0 + 5.0);
     }
 
+    /// st-m-02: Muster entstehen nicht mehr mit dem Stift, sondern (außer aus der Leiste) über
+    /// den Eintrag im Rechtsklick-Menü der Spurfläche.
     #[test]
-    fn stift_zeichnet_muster_oder_midi() {
+    fn leeres_muster_an_der_klickstelle() {
         let mut p = Projekt::neu("T", 120.0);
         p.spur_hinzufuegen("MIDI 1", SpurArt::Midi);
         p.spur_hinzufuegen("Audio 1", SpurArt::Audio);
-        // MIDI-Spur ohne Kit, Leiste „Steps“ zu: MIDI-Clip wie bisher
-        let id = stift_anlegen(&mut p, 0, 0.0, 4.0, false).unwrap();
-        assert!(matches!(b::clip(&p, &id).unwrap().inhalt, ClipInhalt::Midi(_)));
-        assert!(p.muster.is_empty() && p.spuren[0].drumkit.is_none());
-        // Leiste „Steps“ offen: Muster; die Spur ohne Instrument bekommt das Drum-Kit
-        let id = stift_anlegen(&mut p, 0, 4.0, 8.0, true).unwrap();
+        // MIDI-Spur ohne Instrument: Muster mit Clip, die Spur bekommt das Drum-Kit
+        let id = muster_hier_anlegen(&mut p, 0, 4.0, 4.0).unwrap();
         let c = b::clip(&p, &id).unwrap().clone();
         assert!(matches!(c.inhalt, ClipInhalt::Muster(_)));
-        assert_eq!((c.name.as_str(), c.laenge), ("Muster 1", 8.0));
+        assert_eq!((c.name.as_str(), c.position, c.laenge), ("Muster 1", 4.0, 4.0));
         assert_eq!(p.muster[0].steps(), 16, "ein Takt in 4/4");
         assert!(p.spuren[0].drumkit.is_some());
-        // jetzt hat die Spur ein Kit: der Stift zeichnet dort immer Muster
-        let id = stift_anlegen(&mut p, 0, 12.0, 4.0, false).unwrap();
-        assert!(matches!(b::clip(&p, &id).unwrap().inhalt, ClipInhalt::Muster(_)));
-        assert_eq!(p.muster.len(), 2);
-        assert_eq!(p.muster[1].name, "Muster 2");
+        // jedes Mal ein neues Muster
+        muster_hier_anlegen(&mut p, 0, 12.0, 4.0).unwrap();
+        assert_eq!(p.muster.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Muster 1", "Muster 2"]);
         // Audiospur: nichts
-        assert!(stift_anlegen(&mut p, 1, 0.0, 4.0, true).is_none());
+        assert!(muster_hier_anlegen(&mut p, 1, 0.0, 4.0).is_none());
+        assert_eq!(p.muster.len(), 2);
         // 3/4-Takt: ein Takt sind 12 Steps
         p.taktart = Taktart { zaehler: 3, nenner: 4 };
-        stift_anlegen(&mut p, 0, 16.0, 3.0, false).unwrap();
+        muster_hier_anlegen(&mut p, 0, 16.0, 3.0).unwrap();
         assert_eq!(p.muster[2].steps(), 12);
+    }
+
+    /// st-o-03: Löschen nur ohne Clips. st-o-04: Kopien heißen „(Kopie)“.
+    #[test]
+    fn loeschen_nur_ohne_clips_und_kopie_namen() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c1 = muster_ablegen(&mut p, &mut a, None, 0.0, None).unwrap();
+        let mid = p.muster[0].id.clone();
+        muster_umbenennen(&mut p, &mid, "Beat A");
+        assert_eq!(loesch_sperre(&p, &mid).as_deref(), Some("Wird von einem Clip benutzt"));
+        let c2 = muster_ablegen(&mut p, &mut a, Some(0), 4.0, Some(&mid)).unwrap();
+        let c3 = muster_ablegen(&mut p, &mut a, Some(0), 8.0, Some(&mid)).unwrap();
+        assert_eq!(loesch_sperre(&p, &mid).as_deref(), Some("Wird von 3 Clips benutzt"));
+        let e = muster_loeschen(&mut p, &mid).unwrap_err();
+        assert!(e.contains("Beat A") && e.contains("3 Clips"), "{e}");
+        assert_eq!((p.muster.len(), p.spuren[0].clips.len()), (1, 3), "nichts gelöscht");
+        // Duplizieren in der Leiste und „Eigenständig machen“: dieselbe Namensregel
+        let d = muster_duplizieren(&mut p, &mid).unwrap();
+        assert_eq!(p.muster(&d).unwrap().name, "Beat A (Kopie)");
+        let e = p.muster_eigenstaendig(&c3).unwrap();
+        assert_eq!(p.muster(&e).unwrap().name, "Beat A (Kopie 2)");
+        let d2 = muster_duplizieren(&mut p, &d).unwrap();
+        assert_eq!(p.muster(&d2).unwrap().name, "Beat A (Kopie 3)", "keine Kopie der Kopie");
+        // die Kopie ohne Clip lässt sich löschen, das Original erst ohne seine Clips
+        assert_eq!(loesch_sperre(&p, &d), None);
+        muster_loeschen(&mut p, &d).unwrap();
+        assert!(p.muster(&d).is_none());
+        b::clips_loeschen(&mut p, &[c1, c2]);
+        assert_eq!(loesch_sperre(&p, &mid), None);
+        muster_loeschen(&mut p, &mid).unwrap();
+        assert!(p.muster(&mid).is_none());
     }
 
     #[test]
@@ -1761,6 +1981,59 @@ mod tests {
         // kein Muster-Clip
         let mc = p.spuren[0].clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip::default())).id.clone();
         assert!(klang_als_zeile(&mut p, &mc, "Snare", sample("sn")).is_err());
+    }
+
+    /// st-m-07: Ein Sample auf einer vorhandenen Zeile ersetzt deren Klang; der Name folgt dem
+    /// Sample, solange ihn niemand von Hand vergeben hat.
+    #[test]
+    fn sample_ersetzt_den_klang_einer_zeile() {
+        let mut p = Projekt::neu("T", 120.0);
+        let mut a = Auswahl::default();
+        let c = muster_ablegen(&mut p, &mut a, None, 0.0, None).unwrap();
+        let z = klang_als_zeile(&mut p, &c, "Kick 909", sample("Kick 909")).unwrap();
+        let hat = klang_als_zeile(&mut p, &c, "Hat offen", sample("Hat offen")).unwrap();
+        {
+            let k = p.spuren[0].drumkit.as_mut().unwrap().klang_mut(36).unwrap();
+            (k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.farbe) = (-3.0, -0.5, 7.0, 2, 5);
+            let zeile = p.muster[0].zeile_mut(&z).unwrap();
+            zeile.setzen(4, Some(77));
+            zeile.solo = true;
+        }
+        let id = p.spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().id.clone();
+        assert_eq!(klang_ersetzen(&mut p, &c, &z, "Kick Sub", sample("Kick Sub")).unwrap(), z);
+        let k = p.spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().clone();
+        assert_eq!((k.sample.datei.as_str(), k.name.as_str(), k.id.as_str()), ("Kick Sub.wav", "Kick Sub", id.as_str()));
+        assert_eq!((k.lautstaerke_db, k.pan, k.halbtoene, k.choke, k.farbe), (-3.0, -0.5, 7.0, 2, 5), "Werte des Klangs bleiben");
+        let zeile = p.muster[0].zeile(&z).unwrap();
+        assert_eq!((zeile.name.as_str(), zeile.ton, zeile.solo, zeile.anschlag(4)), ("Kick Sub", 36, true, Some(77)));
+        assert_eq!((p.muster[0].zeilen.len(), p.spuren[0].drumkit.as_ref().unwrap().klaenge.len()), (2, 2), "nichts kommt dazu");
+        // von Hand benannt: der Name bleibt (im Kit und in der Zeile)
+        p.spuren[0].drumkit.as_mut().unwrap().klang_mut(46).unwrap().name = "Zisch".into();
+        p.muster[0].zeile_mut(&hat).unwrap().name = "Zisch".into();
+        assert!(!name_vom_sample(p.spuren[0].drumkit.as_ref().unwrap().klang(46).unwrap()));
+        klang_ersetzen(&mut p, &c, &hat, "Ride", sample("Ride")).unwrap();
+        let k = p.spuren[0].drumkit.as_ref().unwrap().klang(46).unwrap();
+        assert_eq!((k.sample.datei.as_str(), k.name.as_str(), k.choke), ("Ride.wav", "Zisch", 1));
+        assert_eq!(p.muster[0].zeile(&hat).unwrap().name, "Zisch");
+        // Werks-Klang: „Kick“ mit „Hart Kick.wav“ ist kein Name von Hand
+        let mut werk = osynth_modell::Klang::neu("Kick", 36, sample("Hart Kick"));
+        assert!(name_vom_sample(&werk));
+        werk.name = "Kick Hart".into();
+        assert!(name_vom_sample(&werk), "zweiter Klang derselben Rolle");
+        werk.name = "Meine Kick".into();
+        assert!(!name_vom_sample(&werk));
+        // Zeile ohne Klang im Kit (Ton 50): ihr Ton bekommt den Klang, mit der Farbe der Zeile
+        let leer = p.muster[0].zeile_hinzufuegen("D2", 50, 7);
+        klang_ersetzen(&mut p, &c, &leer, "Tom", sample("Tom")).unwrap();
+        let k = p.spuren[0].drumkit.as_ref().unwrap().klang(50).unwrap();
+        assert_eq!((k.name.as_str(), k.sample.datei.as_str(), k.farbe), ("Tom", "Tom.wav", 7));
+        assert_eq!(p.muster[0].zeile(&leer).unwrap().name, "Tom");
+        // unbekannte Zeile, Spur mit Plugin-Instrument: Klartext, nichts ändert sich
+        assert!(klang_ersetzen(&mut p, &c, "fehlt", "X", sample("X")).is_err());
+        p.spuren[0].kanal.plugin_hinzufuegen(PluginFormat::Clap, "", "s", "Serum 2").instrument = true;
+        let e = klang_ersetzen(&mut p, &c, &z, "X", sample("X")).unwrap_err();
+        assert!(e.contains("Serum 2"), "{e}");
+        assert_eq!(p.spuren[0].drumkit.as_ref().unwrap().klang(36).unwrap().name, "Kick Sub");
     }
 
     /// Muster-Clips verhalten sich wie jeder Clip: kürzen, links kürzen, mit dem Loop-Griff
