@@ -1386,6 +1386,8 @@ impl Arrangement {
         kontext.map(|resp| egui::Popup::context_menu(resp).frame(malen::menue_rahmen()).show(|ui| {
             ui.set_min_width(220.0);
             let Some(id) = menue_clip.clone() else {
+                // feste Breite: ohne Obergrenze wächst das Menü mit jedem Eintrag, der die ganze Breite nimmt
+                ui.set_max_width(220.0);
                 if malen::menue_eintrag(ui, "Audiodatei importieren …", "", true).clicked() {
                     let ziel = ui.ctx().pointer_interact_pos().and_then(&spur_bei);
                     aktionen.push(Aktion::AudioImportieren { spur: ziel, position: st.position });

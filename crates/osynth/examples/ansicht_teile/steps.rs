@@ -5,6 +5,12 @@
 //! `steps-menue` (Rechtsklick-Menü einer Zeile), `steps-leer` (neues Muster ohne Zeilen),
 //! `steps-drei-regler` (Alternative zur Frage an Steven: Lautstärke, Pan und Tonhöhe je Zeile),
 //! `steps-lang` (32 Steps in 1/16 und Swing, Triolen-Muster daneben).
+//!
+//! Stevens Antworten vom 1.12.2026: `steps-flaeche-menue` (Rechtsklick-Menü der Spurfläche mit
+//! „Leeres Muster hier anlegen“, st-m-02), `steps-ziehen-ersetzen` (ein Sample über einer Zeile:
+//! ihr Klang wird ersetzt, st-m-07; `steps-ziehen` zeigt daneben den leeren Bereich = neue
+//! Zeile), `steps-loeschen-gesperrt` (Leiste „Steps“, „Löschen“ gesperrt, st-o-03),
+//! `steps-kopie` (nach „Eigenständig machen“: „Beat A (Kopie)“, st-o-04).
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use osynth::app::App;
@@ -39,7 +45,7 @@ fn zeile(m: &mut Muster, ton: u8, bild: &str) {
 pub fn szene(hh: &mut Harness<App>, szene: &str, aus: &std::path::Path) {
     let klaenge = aus.join(format!("steps-klaenge-{szene}"));
     std::fs::create_dir_all(&klaenge).unwrap();
-    let erster;
+    let mut erster;
     {
         let s = hh.state_mut().sitzung_mut();
         s.projekt.spuren.clear();
@@ -86,7 +92,16 @@ pub fn szene(hh: &mut Harness<App>, szene: &str, aus: &std::path::Path) {
             p.muster_setzen(fill);
             p.muster_setzen(b);
             erster = p.muster_clip_anlegen(0, &ia, 0.0, 8.0).unwrap();
-            p.muster_clip_anlegen(0, &ia, 8.0, 4.0).unwrap();
+            let zweiter = p.muster_clip_anlegen(0, &ia, 8.0, 4.0).unwrap();
+            if szene == "steps-loeschen-gesperrt" {
+                // ein dritter Clip von „Beat A“ hinter „Beat B“
+                p.muster_clip_anlegen(0, &ia, 24.0, 4.0).unwrap();
+            }
+            if szene == "steps-kopie" {
+                // st-o-04: der zweite Clip bekommt seine eigene Kopie des Musters
+                p.muster_eigenstaendig(&zweiter);
+                erster = zweiter;
+            }
             p.muster_clip_anlegen(0, &ifi, 12.0, 4.0).unwrap();
             p.muster_clip_anlegen(0, &ib, 16.0, 8.0).unwrap();
         }
@@ -114,7 +129,8 @@ pub fn szene(hh: &mut Harness<App>, szene: &str, aus: &std::path::Path) {
         *reiter = osynth::zustand::UntenReiter::Editor;
     });
     hh.state_mut().editor_oeffnen(&erster);
-    if let Some(m) = hh.state().projekt().muster.first().map(|m| m.id.clone()) {
+    let im_editor = hh.state().projekt().spuren.iter().flat_map(|s| s.clips.iter()).find(|c| c.id == erster).and_then(|c| hh.state().projekt().muster_von(c)).map(|m| m.id.clone());
+    if let Some(m) = im_editor.or_else(|| hh.state().projekt().muster.first().map(|m| m.id.clone())) {
         hh.state_mut().leiste_mut().steps.gewaehlt = Some(m);
     }
     for _ in 0..6 {
@@ -162,15 +178,30 @@ pub fn szene(hh: &mut Harness<App>, szene: &str, aus: &std::path::Path) {
                 hh.step();
             }
         }
-        "steps-ziehen" => {
-            // Sample des Projekts aus der Leiste „Samples“ über den Step-Sequencer halten
+        "steps-flaeche-menue" => {
+            // st-m-02: Rechtsklick in die leere Fläche der Drums-Spur, Zeiger auf dem neuen Eintrag
+            let a = hh.state().arrangement();
+            let p = egui::pos2(a.x_von(26.3), a.spur_lage(0).expect("Drums").center().y - 6.0);
+            rechtsklick(hh, p);
+            zeigen_auf(hh, osynth::steps::MENUE_LEERES_MUSTER);
+        }
+        "steps-loeschen-gesperrt" => {
+            // st-o-03: Rechtsklick auf „Beat A“ in der Leiste „Steps“ (drei Clips benutzen es)
+            let id = hh.state().projekt().muster[0].id.clone();
+            let p = hh.state().leiste().steps.zeile_lage(Some(&id)).expect("Beat A in der Liste").center();
+            rechtsklick(hh, p);
+            zeigen_auf(hh, "Löschen");
+        }
+        "steps-ziehen" | "steps-ziehen-ersetzen" => {
+            // Sample des Projekts aus der Leiste „Samples“ über den Step-Sequencer halten: im
+            // leeren Bereich (neue Zeile) bzw. über der Zeile „Clap Tight“ (ihr Klang wird ersetzt)
             hh.state_mut().leiste_mut().offen = Some(osynth::leiste::Liste::Samples);
             for _ in 0..4 {
                 hh.step();
             }
             let sample = hh.state().projekt().samples().next().map(|(_, s)| s.clone()).expect("Sample");
             let l = hh.state().steps().lage();
-            let ziel = egui::pos2(l.flaeche.center().x, l.plus_rect().center().y + 30.0);
+            let ziel = if szene == "steps-ziehen" { egui::pos2(l.flaeche.center().x, l.plus_rect().center().y + 30.0) } else { l.step_rect(1, 6).center() + egui::vec2(4.0, 3.0) };
             let ctx = hh.ctx.clone();
             egui::DragAndDrop::set_payload(&ctx, osynth::aktion::Ziehgut::Sample(osynth_modell::SampleVerweis { datei: "Snare Crisp.wav".into(), ..sample }));
             hh.event(Event::PointerMoved(ziel));
@@ -187,5 +218,29 @@ pub fn szene(hh: &mut Harness<App>, szene: &str, aus: &std::path::Path) {
                 hh.step();
             }
         }
+    }
+}
+
+fn rechtsklick(hh: &mut Harness<App>, p: egui::Pos2) {
+    hh.event(Event::PointerMoved(p));
+    hh.step();
+    hh.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE });
+    hh.step();
+    hh.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+    for _ in 0..4 {
+        hh.step();
+    }
+}
+
+/// Zeiger auf den Menüeintrag mit dieser Beschriftung stellen.
+fn zeigen_auf(hh: &mut Harness<App>, name: &str) {
+    use egui_kittest::kittest::Queryable;
+    hh.step();
+    let r = hh.query_all_by_label(name).last().map(|n| n.rect()).unwrap_or_else(|| panic!("„{name}“ fehlt"));
+    // unten in der Zeile und rechts vom Text, damit der Zeiger nichts verdeckt
+    let breite = r.width().min(64.0 + 8.0 * name.chars().count() as f32);
+    hh.event(Event::PointerMoved(egui::pos2(r.min.x + breite, r.max.y - 5.0)));
+    for _ in 0..3 {
+        hh.step();
     }
 }
