@@ -49,6 +49,10 @@
 //! Rundgang (Demo „Nachtfahrt“ mit offenem Editor): `regler-demo` (Pitchbend-Punkte im Clip
 //! „Bass Drop“), `raster-demo` (Arrangement und Pianoroll hineingezoomt: Raster B mit Takt-,
 //! Schlag- und feinen Linien, Magnet-Knopf).
+//! Antworten vom 1.12., Paket Projekt (`ansicht_teile/antworten_projekt.rs`): `projekt-menue-beenden`,
+//! `projekt-bus-loeschen`, `projekt-export-varispeed`, `projekt-eingang-fehlt`,
+//! `projekt-eingang-fehlt-menue`, `projekt-spur-nach-geraet`.
+//!
 //! `demo-<ansicht>` zeigt die Demo wie `osynth --demo <ansicht>` (z. B. `demo-projekt`: Projektmenü
 //! offen, `demo-export`: Export-Dialog).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die Szenen `einstellungen-*` und `bibliothek*` über dem
@@ -65,6 +69,8 @@ use std::path::PathBuf;
 mod steps_szenen;
 #[path = "ansicht_teile/drummer.rs"]
 mod drummer_szenen;
+#[path = "ansicht_teile/antworten_projekt.rs"]
+mod antworten_projekt;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -79,9 +85,10 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
+        s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
         "arrangement" | "mixer-demo" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
@@ -96,7 +103,7 @@ fn main() {
         .with_size(vec2(b, h))
         .with_pixels_per_point(ppp)
         .with_step_dt(1.0 / 60.0)
-        .with_accessibility_check(!szene.starts_with("demo-"))
+        .with_accessibility_check(!szene.starts_with("demo-") && szene != "projekt-menue-beenden")
         .with_context_setup(|ctx| theme::einrichten(ctx))
         .wgpu()
         .build_ui_state(|ui, app: &mut App| app.zeichnen(ui, None), app);
@@ -446,6 +453,7 @@ fn main() {
             }
         }
         s if s.starts_with("drummer") => drummer_szenen::szene(&mut hh, s),
+        s if s.starts_with("projekt-") => antworten_projekt::szene(&mut hh, s),
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
