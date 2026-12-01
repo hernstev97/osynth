@@ -1184,8 +1184,9 @@ pub(crate) fn mischen(g: &mut Graph, i: usize, a: usize, b: usize, schlag: Optio
     k.glatt = ziel;
     k.steuer.messen(&k.buf[0][a..b], &k.buf[1][a..b]);
     // Sidechain-Abgriff „nach dem Fader“ (hinter Fader, Pan und Stumm, vor dem Latenzausgleich)
-    if let Some(a) = k.abgriff_nach_fader {
-        let z = &mut abgriffe[a].buf;
+    // (OSY-75: Der Index des Abgriffs hieß hier wie der Anfang `a` des Stücks und überdeckte ihn.)
+    if let Some(ai) = k.abgriff_nach_fader {
+        let z = &mut abgriffe[ai].buf;
         z[0][a..b].copy_from_slice(&k.buf[0][a..b]);
         z[1][a..b].copy_from_slice(&k.buf[1][a..b]);
     }
