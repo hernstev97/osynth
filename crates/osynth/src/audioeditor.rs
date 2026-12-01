@@ -60,13 +60,30 @@ impl AudioEditor {
         // „Projekttempo“ für diesen Clip: das Tempo der Karte an seinem Anfang (OSY-23)
         let tempo = b::tempo_bei(p, p.spuren[si].clips[ci].position);
         let spur_name = p.spuren[si].name.clone();
+        let spur_farbe = p.spuren[si].farbe;
         let c = &mut p.spuren[si].clips[ci];
         let pa = ui.painter().with_clip_rect(r);
         let cy = r.center().y;
+        // OSY-48: Farbpunkt vor dem Clipnamen öffnet die Clip-Farbwahl
+        let fp = Rect::from_center_size(pos2(r.min.x + 6.0, cy), vec2(12.0, 12.0));
+        let fresp = ui.interact(fp.expand(4.0), Id::unique(("ae-clip-farbe", clip_id)), Sense::click()).on_hover_text("Clip-Farbe wählen");
+        fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
+        pa.rect_filled(fp, CornerRadius::same(3), theme::spurfarbe(c.farbe.unwrap_or(spur_farbe)));
+        if fresp.hovered() {
+            pa.rect_stroke(fp.expand(1.0), CornerRadius::same(4), egui::Stroke::new(1.2, theme::T_HI), egui::StrokeKind::Middle);
+        }
+        egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            malen::menue_titel(ui, "Clip-Farbe");
+            if let Some(neu) = crate::widgets::clip_farbwahl(ui, c.farbe, spur_farbe) {
+                c.farbe = neu;
+                ui.close();
+            }
+        });
+        let tx = fp.max.x + 8.0;
         let nb = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
-        pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
+        pa.text(pos2(tx, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
         let ClipInhalt::Audio(a) = &mut c.inhalt else { return };
-        pa.text(pos2(r.min.x + nb, cy), Align2::LEFT_CENTER, format!(" · {spur_name} · {}", a.sample.datei), theme::schrift(13.0), theme::T_2);
+        pa.text(pos2(tx + nb, cy), Align2::LEFT_CENTER, format!(" · {spur_name} · {}", a.sample.datei), theme::schrift(13.0), theme::T_2);
 
         // Leiste rechts: Modus, Halbtöne, Originaltempo, folgt Tempo (von rechts nach links)
         let folgt = Segment::text("folgt Tempo").an(a.folgt_tempo && a.quell_tempo.is_some()).tipp("Clip folgt dem Projekttempo (braucht das Originaltempo)");

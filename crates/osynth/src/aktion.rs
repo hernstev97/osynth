@@ -36,6 +36,8 @@ pub enum Aktion {
     Beenden,
     /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
     Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
+    /// Übersicht aller Tastenkürzel als Overlay öffnen (OSY-93)
+    KuerzelUebersicht,
     /// Solo-Werkzeug (OSY-54): `Some` = nur diesen Clip ab `schlag` abspielen, solange die Maus
     /// gedrückt ist; `None` = loslassen, stoppen, alles wie vorher
     ClipSolo { clip: Option<String>, schlag: f64 },
@@ -50,6 +52,8 @@ pub enum Aktion {
     Drummer(crate::drummer::DrummerAktion),
     /// Werks-Kits (OSY-27): neue Spur mit Kit, Kit wechseln, Werks-Klang als Zeile
     Kit(crate::werkskit::KitAktion),
+    /// Presets und Geräte-Ketten sichern/laden (OSY-41)
+    Preset(crate::presets::PresetAktion),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

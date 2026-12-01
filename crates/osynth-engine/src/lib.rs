@@ -80,6 +80,7 @@ mod clips;
 mod drumkit;
 mod eigen;
 mod export;
+mod export_kodierer;
 mod gemeinsam;
 mod graph;
 mod kern;
@@ -500,11 +501,82 @@ pub struct Export {
     pub ausklang_s: f64,
 }
 
+/// Zielformat beim Export (OSY-35).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Unkomprimiertes WAV (16, 24 oder 32 Bit Float)
+    Wav { bits: u16 },
+    /// Verlustfreies FLAC (16 oder 24 Bit)
+    Flac { bits: u16 },
+    /// MP3 (CBR-Bitrate in kbit/s: 128, 192, 256 oder 320)
+    Mp3 { kbps: u16 },
+}
+
+impl ExportFormat {
+    pub fn endung(self) -> &'static str {
+        match self {
+            ExportFormat::Wav { .. } => "wav",
+            ExportFormat::Flac { .. } => "flac",
+            ExportFormat::Mp3 { .. } => "mp3",
+        }
+    }
+}
+
+/// Normalisierung beim Export (OSY-35).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Normalisieren {
+    Aus,
+    /// Immer auf `ziel_db` (z. B. −1,0 dBFS) skalieren
+    Spitze { ziel_db: f64 },
+    /// Nur absenken, wenn die Spitze über `ziel_db` liegt (Übersteuerungsschutz)
+    Uebersteuerung { ziel_db: f64 },
+}
+
+/// Einzelner Kanal für Stem-Export (OSY-35).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StemZiel {
+    Spur(String),
+    Bus(String),
+}
+
+/// Welche Signale exportiert werden (OSY-35).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportQuelle {
+    /// Gesamtmix (Master) als eine Datei
+    Master,
+    /// Einzelne Stems in den Zielordner
+    Stems {
+        ziele: Vec<StemZiel>,
+        /// Master-Geräte und Master-Fader mitrechnen (Standard für Stems: false)
+        mit_master_fx: bool,
+    },
+}
+
+/// Erweiterte Export-Einstellungen (OSY-35: WAV/FLAC/MP3, Normalisieren, Stems).
+#[derive(Clone, Debug)]
+pub struct ExportOptionen {
+    /// Zieldatei bei Master-Export bzw. Zielordner bei Stem-Export
+    pub ziel: PathBuf,
+    pub bereich: Option<(f64, f64)>,
+    pub abtastrate: u32,
+    pub format: ExportFormat,
+    pub ausklang_s: f64,
+    pub normalisieren: Normalisieren,
+    pub quelle: ExportQuelle,
+}
+
+/// Ergebnis eines erweiterten Exports: geschriebene Dateien mit ihrem Spitzenpegel (dBFS).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportErgebnis {
+    pub dateien: Vec<(PathBuf, f32)>,
+}
+
 /// Fortschritt eines Exports, 0…1, oder Ergebnis.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportStand {
     Laeuft(f32),
     Fertig { datei: PathBuf, spitze_db: f32 },
+    FertigMehrere { ordner: PathBuf, dateien: Vec<(PathBuf, f32)> },
     Fehler(String),
 }
 
@@ -825,6 +897,17 @@ impl Engine {
         fortschritt: &mut dyn FnMut(f32),
     ) -> Result<PathBuf, String> {
         export::exportieren(projekt, samples, export, fortschritt)
+    }
+
+    /// Erweiterter Offline-Export (OSY-35): Master oder Stems je Spur/Bus, WAV/FLAC/MP3,
+    /// optionales Normalisieren. Läuft durch denselben `Kern::prozess` wie die Wiedergabe.
+    pub fn exportieren_erweitert(
+        projekt: &Projekt,
+        samples: &dyn SampleQuelle,
+        opt: &ExportOptionen,
+        fortschritt: &mut dyn FnMut(f32),
+    ) -> Result<ExportErgebnis, String> {
+        export::exportieren_erweitert(projekt, samples, opt, fortschritt)
     }
 }
 

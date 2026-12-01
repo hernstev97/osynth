@@ -53,6 +53,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::SpurLoeschen, "Spur löschen", "Bearbeiten"),
     (Taste::Abbrechen, "Auswahl aufheben", "Bearbeiten"),
     (Taste::Werkzeugmenue, "Werkzeugmenü an der Maus", "Bearbeiten"),
+    (Taste::StrgWerkzeugmenue, "Strg+Klick-Werkzeugmenü", "Bearbeiten"),
     (Taste::Mixer, "Mixer ein/aus", "Ansicht"),
     (Taste::GlobaleSpuren, "Tempo-Spur ein/aus", "Ansicht"),
     (Taste::Pianoroll, "Editor ein/aus", "Ansicht"),
@@ -69,11 +70,12 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::OktaveHoch, "Noten eine Oktave hoch", "Navigation"),
     (Taste::OktaveRunter, "Noten eine Oktave runter", "Navigation"),
     (Taste::Sichern, "Sichern (Version)", "Projekt"),
-    (Taste::Export, "Als WAV exportieren", "Projekt"),
+    (Taste::Export, "Exportieren", "Projekt"),
     (Taste::AudioImportieren, "Audiodatei importieren", "Projekt"),
     (Taste::Neu, "Neues Projekt", "Projekt"),
     (Taste::Oeffnen, "Projekt öffnen", "Projekt"),
     (Taste::Einstellungen, "Einstellungen", "Projekt"),
+    (Taste::KuerzelUebersicht, "Tastenkürzel-Übersicht", "Projekt"),
     (Taste::Beenden, "OSYNTH beenden", "Projekt"),
 ];
 

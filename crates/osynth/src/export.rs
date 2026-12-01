@@ -1,11 +1,13 @@
-//! WAV-Export wie Logics „Bounce“: Projektmenü oder Strg+B → Dialog mit Bereich,
-//! Bittiefe, Abtastrate, Ziel → Fortschritt. Gerechnet wird mit `Engine::exportieren`
-//! in einem Hintergrund-Thread.
+//! Audio-Export wie Logics „Bounce“ & Stem-Export (OSY-35):
+//! Projektmenü oder Strg+B → Dialog mit Quelle (Master / Stems je Spur oder Bus), Bereich,
+//! Format (WAV / FLAC / MP3), Qualität, Abtastrate, Normalisieren, Ausklang, Ziel → Fortschritt.
+//! Gerechnet wird mit `Engine::exportieren_erweitert` in einem Hintergrund-Thread.
 use crate::malen;
 use crate::theme;
 use eframe::egui::{self, Align2, CornerRadius, Id, Rect, Sense, pos2, vec2};
-use osynth_engine::{Engine, Export, ExportStand, SampleQuelle};
+use osynth_engine::{Engine, ExportFormat, ExportOptionen, ExportQuelle, ExportStand, Normalisieren, SampleQuelle, StemZiel};
 use osynth_modell::Projekt;
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -16,13 +18,44 @@ pub enum Bereich {
     Cycle,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatWahl {
+    Wav,
+    Flac,
+    Mp3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuelleWahl {
+    Master,
+    Spuren,
+    Busse,
+    Alle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NormWahl {
+    Aus,
+    Uebersteuerung,
+    Spitze,
+}
+
 pub struct ExportDialog {
     pub offen: bool,
+    quelle: QuelleWahl,
+    /// Abgewählte Stem-IDs (Standard: alle der gewählten Gruppe aktiv)
+    abgewaehlt: BTreeSet<String>,
+    stems_mit_master_fx: bool,
     bereich: Bereich,
+    format: FormatWahl,
     bits: u16,
+    mp3_kbps: u16,
     abtastrate: u32,
+    norm: NormWahl,
+    norm_db: f64,
     ausklang_s: f64,
     ziel: Option<PathBuf>,
+    stem_ordner: Option<PathBuf>,
     stand: Option<Arc<Mutex<ExportStand>>>,
     datei_rx: Option<Receiver<Option<PathBuf>>>,
     /// Nutzer hat „Exportieren“ geklickt, während noch frische Plugin-Zustände geholt werden (W2)
@@ -31,7 +64,25 @@ pub struct ExportDialog {
 
 impl Default for ExportDialog {
     fn default() -> Self {
-        ExportDialog { offen: false, bereich: Bereich::Projekt, bits: 24, abtastrate: 48000, ausklang_s: 2.0, ziel: None, stand: None, datei_rx: None, start_wartet: false }
+        ExportDialog {
+            offen: false,
+            quelle: QuelleWahl::Master,
+            abgewaehlt: BTreeSet::new(),
+            stems_mit_master_fx: false,
+            bereich: Bereich::Projekt,
+            format: FormatWahl::Wav,
+            bits: 24,
+            mp3_kbps: 320,
+            abtastrate: 48000,
+            norm: NormWahl::Aus,
+            norm_db: -1.0,
+            ausklang_s: 2.0,
+            ziel: None,
+            stem_ordner: None,
+            stand: None,
+            datei_rx: None,
+            start_wartet: false,
+        }
     }
 }
 
@@ -65,18 +116,64 @@ impl ExportDialog {
         self.offen = true;
         self.stand = None;
         self.start_wartet = false;
+        let ext = self.export_format().endung();
         if self.ziel.is_none() {
-            self.ziel = Some(ordner.join("Bounces").join(format!("{}.wav", dateiname(&projekt.titel))));
+            self.ziel = Some(ordner.join("Bounces").join(format!("{}.{ext}", dateiname(&projekt.titel))));
+        }
+        if self.stem_ordner.is_none() {
+            self.stem_ordner = Some(ordner.join("Bounces").join(format!("{} Stems", dateiname(&projekt.titel))));
         }
         self.bereich = if projekt.loop_bereich.an { Bereich::Cycle } else { Bereich::Projekt };
     }
 
     pub fn ziel(&self) -> Option<&PathBuf> {
-        self.ziel.as_ref()
+        if self.quelle == QuelleWahl::Master { self.ziel.as_ref() } else { self.stem_ordner.as_ref() }
     }
 
     pub fn laeuft(&self) -> bool {
         self.start_wartet || self.stand.as_ref().is_some_and(|s| matches!(*s.lock().unwrap(), ExportStand::Laeuft(_)))
+    }
+
+    pub fn export_format(&self) -> ExportFormat {
+        match self.format {
+            FormatWahl::Wav => ExportFormat::Wav { bits: self.bits },
+            FormatWahl::Flac => ExportFormat::Flac { bits: if self.bits == 16 { 16 } else { 24 } },
+            FormatWahl::Mp3 => ExportFormat::Mp3 { kbps: self.mp3_kbps },
+        }
+    }
+
+    pub fn normalisieren(&self) -> Normalisieren {
+        match self.norm {
+            NormWahl::Aus => Normalisieren::Aus,
+            NormWahl::Uebersteuerung => Normalisieren::Uebersteuerung { ziel_db: self.norm_db },
+            NormWahl::Spitze => Normalisieren::Spitze { ziel_db: self.norm_db },
+        }
+    }
+
+    fn endung_anpassen(&mut self) {
+        let ext = self.export_format().endung();
+        if let Some(z) = &mut self.ziel {
+            z.set_extension(ext);
+        }
+    }
+
+    fn gewaehlte_stems(&self, projekt: &Projekt) -> Vec<StemZiel> {
+        let mut out = Vec::new();
+        if matches!(self.quelle, QuelleWahl::Spuren | QuelleWahl::Alle) {
+            for s in &projekt.spuren {
+                if !self.abgewaehlt.contains(&s.id) {
+                    out.push(StemZiel::Spur(s.id.clone()));
+                }
+            }
+        }
+        if matches!(self.quelle, QuelleWahl::Busse | QuelleWahl::Alle) {
+            for b in &projekt.busse {
+                if !self.abgewaehlt.contains(&b.id) {
+                    out.push(StemZiel::Bus(b.id.clone()));
+                }
+            }
+        }
+        out
     }
 
     pub fn zeichnen(&mut self, ctx: &egui::Context, projekt: &Projekt, zustaende_bereit: bool, samples: impl FnOnce() -> Box<dyn SampleQuelle>) {
@@ -87,7 +184,7 @@ impl ExportDialog {
         let mut samples = Some(samples);
         if self.start_wartet && zustaende_bereit {
             self.start_wartet = false;
-            if let Some(ziel) = self.ziel.clone() {
+            if let Some(ziel) = self.ziel().cloned() {
                 self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
             }
         }
@@ -95,22 +192,28 @@ impl ExportDialog {
             && let Ok(r) = rx.try_recv()
         {
             if let Some(mut p) = r {
-                if p.extension().is_none() {
-                    p.set_extension("wav");
+                if self.quelle == QuelleWahl::Master {
+                    if p.extension().is_none() {
+                        p.set_extension(self.export_format().endung());
+                    }
+                    self.ziel = Some(p);
+                } else {
+                    self.stem_ordner = Some(p);
                 }
-                self.ziel = Some(p);
             }
             self.datei_rx = None;
         }
-        let modal = egui::Modal::new(Id::unique("export-dialog")).frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18))).backdrop_color(egui::Color32::from_black_alpha(110));
+        let modal = egui::Modal::new(Id::unique("export-dialog"))
+            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18)))
+            .backdrop_color(egui::Color32::from_black_alpha(110));
         let antwort = modal.show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            ui.label(egui::RichText::new("Als WAV exportieren").font(theme::schrift_semibold(15.0)).color(theme::T_HI));
+            ui.set_width(500.0);
+            ui.spacing_mut().item_spacing = vec2(8.0, 9.0);
+            ui.label(egui::RichText::new("Exportieren").font(theme::schrift_semibold(15.0)).color(theme::T_HI));
             let gesperrt = self.laeuft();
             let zeile = |ui: &mut egui::Ui, name: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)| {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(110.0, 26.0), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(vec2(114.0, 26.0), Sense::hover());
                     ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(13.0), theme::T_2);
                     inhalt(ui);
                 });
@@ -124,6 +227,78 @@ impl ExportDialog {
                 }
                 rs.iter().position(|x| x.clicked())
             };
+
+            // Quelle: Master vs Stems (OSY-35)
+            zeile(ui, "Quelle", &mut |ui| {
+                let opt = [QuelleWahl::Master, QuelleWahl::Spuren, QuelleWahl::Busse, QuelleWahl::Alle];
+                let g = opt.iter().position(|&q| q == self.quelle).unwrap_or(0);
+                if let Some(i) = auswahl(ui, "quelle", &["Master".into(), "Spuren".into(), "Busse".into(), "Spuren & Busse".into()], g) {
+                    self.quelle = opt[i];
+                }
+            });
+
+            // Stem-Auswahl (wenn Stems aktiv)
+            if self.quelle != QuelleWahl::Master {
+                let mut eintr: Vec<(String, String, bool)> = Vec::new();
+                if matches!(self.quelle, QuelleWahl::Spuren | QuelleWahl::Alle) {
+                    for s in &projekt.spuren {
+                        eintr.push((s.id.clone(), s.name.clone(), false));
+                    }
+                }
+                if matches!(self.quelle, QuelleWahl::Busse | QuelleWahl::Alle) {
+                    for b in &projekt.busse {
+                        eintr.push((b.id.clone(), format!("Bus: {}", b.name), true));
+                    }
+                }
+                ui.horizontal_top(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(114.0, 24.0), Sense::hover());
+                    ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, "Kanäle", theme::schrift(13.0), theme::T_2);
+                    ui.vertical(|ui| {
+                        ui.set_width(376.0);
+                        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                        if eintr.is_empty() {
+                            ui.label(egui::RichText::new("Keine Kanäle vorhanden").font(theme::schrift(12.0)).color(theme::T_3));
+                        } else {
+                            let mut zeilen_inhalt = |ui: &mut egui::Ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                                    for (id, name, _bus) in &eintr {
+                                        let an = !self.abgewaehlt.contains(id);
+                                        let tb = malen::textbreite(ui.painter(), name, theme::schrift_medium(11.5));
+                                        let (r, resp) = ui.allocate_exact_size(vec2((tb + 16.0).min(160.0), 22.0), Sense::click());
+                                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !gesperrt, an, format!("Stem {name}")));
+                                        ui.painter().rect_filled(r, CornerRadius::same(4), if an { theme::CTL_HI } else { theme::WELL });
+                                        malen::text_in(ui.painter(), r.shrink2(vec2(6.0, 0.0)), name, theme::schrift_medium(11.5), if an { theme::T_HI } else { theme::T_3 });
+                                        if resp.clicked() && !gesperrt {
+                                            if an {
+                                                self.abgewaehlt.insert(id.clone());
+                                            } else {
+                                                self.abgewaehlt.remove(id);
+                                            }
+                                        }
+                                    }
+                                });
+                            };
+                            if eintr.len() > 16 {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("export-stems-liste")
+                                    .min_scrolled_height(104.0)
+                                    .max_height(112.0)
+                                    .show(ui, zeilen_inhalt);
+                            } else {
+                                zeilen_inhalt(ui);
+                            }
+                        }
+                    });
+                });
+                zeile(ui, "Master-Effekte", &mut |ui| {
+                    let g = usize::from(self.stems_mit_master_fx);
+                    if let Some(i) = auswahl(ui, "master-fx", &["Aus (trocken)".into(), "Mitrechnen".into()], g) {
+                        self.stems_mit_master_fx = i == 1;
+                    }
+                });
+            }
+
             let zk = projekt.zeitkarte();
             let cycle_text = format!(
                 "Cycle (Takt {}–{})",
@@ -136,20 +311,87 @@ impl ExportDialog {
                     self.bereich = if i == 0 { Bereich::Projekt } else { Bereich::Cycle };
                 }
             });
-            zeile(ui, "Bittiefe", &mut |ui| {
-                let opt = [16u16, 24, 32];
-                let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
-                if let Some(i) = auswahl(ui, "bits", &["16 Bit".into(), "24 Bit".into(), "32 Bit Float".into()], g) {
-                    self.bits = opt[i];
+
+            // Format: WAV / FLAC / MP3 (OSY-35)
+            zeile(ui, "Format", &mut |ui| {
+                let opt = [FormatWahl::Wav, FormatWahl::Flac, FormatWahl::Mp3];
+                let g = opt.iter().position(|&f| f == self.format).unwrap_or(0);
+                if let Some(i) = auswahl(ui, "format", &["WAV".into(), "FLAC".into(), "MP3".into()], g) {
+                    self.format = opt[i];
+                    if self.format == FormatWahl::Flac && self.bits == 32 {
+                        self.bits = 24;
+                    }
+                    if self.format == FormatWahl::Mp3 && self.abtastrate > 48_000 {
+                        self.abtastrate = 48_000;
+                    }
+                    self.endung_anpassen();
                 }
             });
+
+            match self.format {
+                FormatWahl::Wav => {
+                    zeile(ui, "Bittiefe", &mut |ui| {
+                        let opt = [16u16, 24, 32];
+                        let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
+                        if let Some(i) = auswahl(ui, "bits", &["16 Bit".into(), "24 Bit".into(), "32 Bit Float".into()], g) {
+                            self.bits = opt[i];
+                        }
+                    });
+                }
+                FormatWahl::Flac => {
+                    zeile(ui, "Bittiefe", &mut |ui| {
+                        let opt = [16u16, 24];
+                        let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
+                        if let Some(i) = auswahl(ui, "flac-bits", &["16 Bit".into(), "24 Bit".into()], g) {
+                            self.bits = opt[i];
+                        }
+                    });
+                }
+                FormatWahl::Mp3 => {
+                    zeile(ui, "Bitrate", &mut |ui| {
+                        let opt = [128u16, 192, 256, 320];
+                        let g = opt.iter().position(|&b| b == self.mp3_kbps).unwrap_or(3);
+                        if let Some(i) = auswahl(ui, "mp3-kbps", &["128".into(), "192".into(), "256".into(), "320 kbit/s".into()], g) {
+                            self.mp3_kbps = opt[i];
+                        }
+                    });
+                }
+            }
+
             zeile(ui, "Abtastrate", &mut |ui| {
-                let opt = [44100u32, 48000, 96000];
-                let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
-                if let Some(i) = auswahl(ui, "rate", &["44,1 kHz".into(), "48 kHz".into(), "96 kHz".into()], g) {
-                    self.abtastrate = opt[i];
+                if self.format == FormatWahl::Mp3 {
+                    let opt = [44100u32, 48000];
+                    let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
+                    if let Some(i) = auswahl(ui, "rate-mp3", &["44,1 kHz".into(), "48 kHz".into()], g) {
+                        self.abtastrate = opt[i];
+                    }
+                } else {
+                    let opt = [44100u32, 48000, 96000];
+                    let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
+                    if let Some(i) = auswahl(ui, "rate", &["44,1 kHz".into(), "48 kHz".into(), "96 kHz".into()], g) {
+                        self.abtastrate = opt[i];
+                    }
                 }
             });
+
+            // Normalisieren (OSY-35)
+            zeile(ui, "Normalisieren", &mut |ui| {
+                let opt = [NormWahl::Aus, NormWahl::Uebersteuerung, NormWahl::Spitze];
+                let g = opt.iter().position(|&n| n == self.norm).unwrap_or(0);
+                if let Some(i) = auswahl(ui, "norm", &["Aus".into(), "Übersteuerung".into(), "Spitze".into()], g) {
+                    self.norm = opt[i];
+                }
+            });
+            if self.norm != NormWahl::Aus {
+                zeile(ui, "Zielpegel", &mut |ui| {
+                    let opt = [-0.1f64, -1.0, -3.0];
+                    let g = opt.iter().position(|&d| (d - self.norm_db).abs() < 0.05).unwrap_or(1);
+                    if let Some(i) = auswahl(ui, "norm-db", &["−0,1 dB".into(), "−1,0 dB".into(), "−3,0 dB".into()], g) {
+                        self.norm_db = opt[i];
+                    }
+                });
+            }
+
             zeile(ui, "Ausklang", &mut |ui| {
                 let opt = [0.0, 2.0, 5.0];
                 let g = opt.iter().position(|&b| b == self.ausklang_s).unwrap_or(1);
@@ -157,31 +399,54 @@ impl ExportDialog {
                     self.ausklang_s = opt[i];
                 }
             });
-            let ziel_text = self.ziel.as_ref().map(|z| z.display().to_string()).unwrap_or_default();
-            zeile(ui, "Ziel", &mut |ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(230.0, 26.0), Sense::hover());
+
+            let akt_ziel = self.ziel().cloned();
+            let ziel_text = akt_ziel.as_ref().map(|z| z.display().to_string()).unwrap_or_default();
+            let ziel_label = if self.quelle == QuelleWahl::Master { "Ziel" } else { "Zielordner" };
+            zeile(ui, ziel_label, &mut |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(280.0, 26.0), Sense::hover());
                 ui.painter().rect_filled(r, CornerRadius::same(4), theme::WELL);
-                let name = self.ziel.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let name = akt_ziel.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 malen::text_in(ui.painter(), r.shrink2(vec2(8.0, 0.0)), &name, theme::schrift(12.5), theme::T);
                 ui.interact(r, Id::unique("export-ziel"), Sense::hover()).on_hover_text(&ziel_text);
                 if malen::knopf(ui, "Ändern …", false).clicked() && !gesperrt && self.datei_rx.is_none() {
                     let (tx, rx) = channel();
-                    let start = self.ziel.clone();
+                    let start = akt_ziel.clone();
+                    let ist_stems = self.quelle != QuelleWahl::Master;
+                    let fmt = self.export_format();
                     std::thread::spawn(move || {
-                        let mut d = rfd::FileDialog::new().set_title("WAV exportieren").add_filter("WAV", &["wav"]);
-                        if let Some(s) = &start {
-                            if let Some(dir) = s.parent().filter(|d| d.exists()) {
-                                d = d.set_directory(dir);
+                        let res = if ist_stems {
+                            let mut d = rfd::FileDialog::new().set_title("Zielordner für Stems");
+                            if let Some(s) = &start {
+                                let dir = if s.exists() { Some(s.as_path()) } else { s.parent().filter(|p| p.exists()) };
+                                if let Some(dir) = dir {
+                                    d = d.set_directory(dir);
+                                }
                             }
-                            if let Some(n) = s.file_name() {
-                                d = d.set_file_name(n.to_string_lossy());
+                            d.pick_folder()
+                        } else {
+                            let (fname, ext) = match fmt {
+                                ExportFormat::Wav { .. } => ("WAV", "wav"),
+                                ExportFormat::Flac { .. } => ("FLAC", "flac"),
+                                ExportFormat::Mp3 { .. } => ("MP3", "mp3"),
+                            };
+                            let mut d = rfd::FileDialog::new().set_title(format!("{fname} exportieren")).add_filter(fname, &[ext]);
+                            if let Some(s) = &start {
+                                if let Some(dir) = s.parent().filter(|d| d.exists()) {
+                                    d = d.set_directory(dir);
+                                }
+                                if let Some(n) = s.file_name() {
+                                    d = d.set_file_name(n.to_string_lossy());
+                                }
                             }
-                        }
-                        let _ = tx.send(d.save_file());
+                            d.save_file()
+                        };
+                        let _ = tx.send(res);
                     });
                     self.datei_rx = Some(rx);
                 }
             });
+
             // zt-o-06: Varispeed steckt in der Datei, der Dialog sagt es (kein Schalter)
             if let Some(wert) = varispeed_hinweis(projekt) {
                 zeile(ui, "Varispeed", &mut |ui| {
@@ -196,6 +461,7 @@ impl ExportDialog {
                     resp.on_hover_text(format!("Modus: {}. Ändern im Varispeed-Feld der Kopfzeile.", projekt.varispeed.modus.text()));
                 });
             }
+
             // Fortschritt / Ergebnis
             let stand = self.stand.as_ref().map(|s| s.lock().unwrap().clone());
             match &stand {
@@ -209,6 +475,9 @@ impl ExportDialog {
                 Some(ExportStand::Fertig { datei, spitze_db }) => {
                     ui.label(egui::RichText::new(format!("Fertig: {} (Spitze {})", datei.display(), theme::db(*spitze_db as f64))).font(theme::schrift(12.0)).color(theme::GREEN));
                 }
+                Some(ExportStand::FertigMehrere { ordner, dateien }) => {
+                    ui.label(egui::RichText::new(format!("Fertig: {} Stems in {}", dateien.len(), ordner.display())).font(theme::schrift(12.0)).color(theme::GREEN));
+                }
                 Some(ExportStand::Fehler(e)) => {
                     ui.label(egui::RichText::new(format!("Export fehlgeschlagen: {e}")).font(theme::schrift(12.0)).color(theme::RED));
                 }
@@ -216,13 +485,15 @@ impl ExportDialog {
             }
             ui.add_space(4.0);
             let mut schliessen = false;
+            let fertig = matches!(stand, Some(ExportStand::Fertig { .. } | ExportStand::FertigMehrere { .. }));
+            let kann_starten = !gesperrt && (self.quelle == QuelleWahl::Master || !self.gewaehlte_stems(projekt).is_empty());
             ui.horizontal(|ui| {
                 let breite = ui.available_width();
-                ui.add_space(breite - 200.0);
-                if malen::knopf(ui, if matches!(stand, Some(ExportStand::Fertig { .. })) { "Schließen" } else { "Abbrechen" }, false).clicked() && !gesperrt {
+                ui.add_space((breite - 208.0).max(0.0));
+                if malen::knopf(ui, if fertig { "Schließen" } else { "Abbrechen" }, false).clicked() && !gesperrt {
                     schliessen = true;
                 }
-                if malen::knopf(ui, "Exportieren", true).clicked() && !gesperrt && let Some(ziel) = self.ziel.clone() {
+                if malen::knopf(ui, "Exportieren", kann_starten).clicked() && kann_starten && let Some(ziel) = self.ziel().cloned() {
                     if zustaende_bereit {
                         self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
                     } else {
@@ -241,37 +512,44 @@ impl ExportDialog {
     fn starten(&mut self, projekt: &Projekt, samples: Box<dyn SampleQuelle>, ziel: PathBuf, ctx: egui::Context) {
         let stand = Arc::new(Mutex::new(ExportStand::Laeuft(0.0)));
         self.stand = Some(stand.clone());
-        let export = Export { ziel: ziel.clone(), bereich: bereich_schlaege(self.bereich, projekt), abtastrate: self.abtastrate, bits: self.bits, ausklang_s: self.ausklang_s };
+        let quelle = if self.quelle == QuelleWahl::Master {
+            ExportQuelle::Master
+        } else {
+            ExportQuelle::Stems { ziele: self.gewaehlte_stems(projekt), mit_master_fx: self.stems_mit_master_fx }
+        };
+        let ist_master = matches!(quelle, ExportQuelle::Master);
+        let opt = ExportOptionen {
+            ziel: ziel.clone(),
+            bereich: bereich_schlaege(self.bereich, projekt),
+            abtastrate: self.abtastrate,
+            format: self.export_format(),
+            ausklang_s: self.ausklang_s,
+            normalisieren: self.normalisieren(),
+            quelle,
+        };
         let projekt = projekt.clone();
         std::thread::Builder::new()
             .name("osynth-export".into())
             .spawn(move || {
-                if let Some(d) = ziel.parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
                 let s2 = stand.clone();
                 let c2 = ctx.clone();
                 let mut fortschritt = move |f: f32| {
                     *s2.lock().unwrap() = ExportStand::Laeuft(f);
                     c2.request_repaint();
                 };
-                let r = Engine::exportieren(&projekt, samples.as_ref(), &export, &mut fortschritt);
+                let r = Engine::exportieren_erweitert(&projekt, samples.as_ref(), &opt, &mut fortschritt);
                 *stand.lock().unwrap() = match r {
-                    Ok(datei) => ExportStand::Fertig { spitze_db: spitze(&datei).unwrap_or(f32::NEG_INFINITY), datei },
+                    Ok(erg) if ist_master => {
+                        let (datei, spitze_db) = erg.dateien.into_iter().next().unwrap_or((ziel, f32::NEG_INFINITY));
+                        ExportStand::Fertig { datei, spitze_db }
+                    }
+                    Ok(erg) => ExportStand::FertigMehrere { ordner: ziel, dateien: erg.dateien },
                     Err(e) => ExportStand::Fehler(e),
                 };
                 ctx.request_repaint();
             })
             .ok();
     }
-}
-
-/// Spitzenpegel einer fertigen WAV-Datei in dBFS (für die Meldung).
-fn spitze(datei: &std::path::Path) -> Option<f32> {
-    let u = crate::wellenform::berechnen(datei).ok()?;
-    let s = u.stufen.last()?;
-    let m = s.min.iter().map(|v| v.abs()).chain(s.max.iter().map(|v| v.abs())).fold(0.0f32, f32::max);
-    Some(if m > 0.0 { 20.0 * m.log10() } else { f32::NEG_INFINITY })
 }
 
 #[cfg(test)]
@@ -298,8 +576,8 @@ mod tests {
         p.varispeed.an = false;
         assert_eq!(varispeed_hinweis(&p), None);
         p.varispeed = Varispeed { an: true, modus: VarispeedModus::Band, prozent: 0.0, anzeige: VarispeedAnzeige::Verstimmung };
-        assert_eq!(varispeed_hinweis(&p), None, "0 % verändert nichts");
-        p.varispeed.halbtoene_setzen(-2.0);
-        assert_eq!(varispeed_hinweis(&p).as_deref(), Some("−2 HT"));
+        assert_eq!(varispeed_hinweis(&p), None);
+        p.varispeed.prozent = -5.6126;
+        assert_eq!(varispeed_hinweis(&p).as_deref(), Some("−1 HT"));
     }
 }

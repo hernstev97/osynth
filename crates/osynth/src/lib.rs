@@ -65,6 +65,10 @@ pub mod eingangswahl;
 pub mod einstellungen;
 pub mod einstellungen_dialog;
 pub mod kuerzel;
+// OSY-93: Übersicht aller Tastenkürzel als Overlay (liest live aus `kuerzel`)
+pub mod kuerzel_overlay;
+// OSY-41: Presets für Geräte und komplette Geräte-Ketten sichern und laden
+pub mod presets;
 // OSY-26: Step-Sequencer (Editor, Muster anlegen und ablegen) und die Liste „Steps“
 pub mod steps;
 pub mod steps_leiste;

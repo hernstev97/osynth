@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "name": "promb-sprung",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 960,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 State", "normiert": 0.5, "text": "Enabled"},
+      {"id": 1, "name": "Band 1 Low Crossover", "normiert": 0.27463623881340027, "text": "200.00 Hz"},
+      {"id": 3, "name": "Band 1 High Crossover", "normiert": 0.6079695820808411, "text": "2000.0 Hz"},
+      {"id": 6, "name": "Band 1 Threshold", "normiert": 0.7000000476837158, "text": "-18.00 dB"},
+      {"id": 7, "name": "Band 1 Range", "normiert": 0.30000001192092896, "text": "-12.00 dB"},
+      {"id": 8, "name": "Band 1 Ratio", "normiert": 0.6000000238418579, "text": "4.00:1"},
+      {"id": 11, "name": "Band 1 Knee", "normiert": 0.0, "text": "0.00 dB"}
+    ]
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 48,
+    "abschnitte": [
+      {"start": 0, "laenge": 9600, "amplitude": 0.015848931924611134},
+      {"start": 9600, "laenge": 28800, "amplitude": 0.5011872336272722},
+      {"start": 38400, "laenge": 38400, "amplitude": 0.015848931924611134}
+    ]
+  }
+}

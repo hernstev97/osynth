@@ -102,12 +102,12 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -166,7 +166,91 @@ fn main() {
         klick(&mut hh, "Nein"); // Tempo-Frage nach dem ersten Import
     }
     match szene.as_str() {
-        "werkzeugmenue" | "werkzeugmenue-t" | "marquee" | "blende" | "werkzeuge-gemerkt" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
+        "werkzeugmenue" | "werkzeugmenue-t" | "werkzeugmenue-strg-t" | "marquee" | "blende" | "werkzeuge-gemerkt" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
+        "kuerzel-overlay" => {
+            taste(&mut hh, Key::F1, Modifiers::NONE);
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
+        "clip-farben" => {
+            // Mehrere Clips individuell einfärben und Clip-Kontextmenü mit Farbwahl öffnen
+            {
+                let p = &mut hh.state_mut().sitzung_mut().projekt;
+                if let Some(c) = p.spuren.get_mut(0).and_then(|s| s.clips.get_mut(1)) {
+                    c.farbe = Some(7); // Türkis auf roter Kick-Spur
+                }
+                if let Some(c) = p.spuren.get_mut(1).and_then(|s| s.clips.get_mut(0)) {
+                    c.farbe = Some(5); // Rosa auf oranger Snare-Spur
+                }
+                if let Some(c) = p.spuren.get_mut(3).and_then(|s| s.clips.get_mut(0)) {
+                    c.farbe = Some(2); // Gelb auf blauer Bass-Spur
+                }
+            }
+            for _ in 0..3 {
+                hh.step();
+            }
+            let r = hh.state().arrangement().spur_lage(0).unwrap();
+            let pos = egui::pos2(hh.state().arrangement().x_von(40.0), r.center().y);
+            hh.event(Event::PointerMoved(pos));
+            hh.event(Event::PointerButton { pos, button: PointerButton::Secondary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos, button: PointerButton::Secondary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
+        "presets-ketten" => {
+            // Isolierter Temp-Preset-Ordner mit Beispiel-Presets & -Ketten
+            let pdir = aus.join(format!("presets-demo-{b}x{h}"));
+            let _ = std::fs::remove_dir_all(&pdir);
+            osynth::presets::ordner_vorgeben(Some(pdir));
+            let eq_id = {
+                let s = &mut hh.state_mut().sitzung_mut().projekt.spuren[0];
+                let eq = s.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq);
+                if let Some(osynth_modell::EigenGeraet::KanalEq(e)) = &mut eq.eigen {
+                    e.ausgang_db = -2.0;
+                }
+                let eq_clone = eq.clone();
+                let eq_id = eq.id.clone();
+                let _ = s.kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Kompressor);
+                let _ = osynth::presets::geraet_sichern(&eq_clone, "Kick Punch", None);
+                let _ = osynth::presets::geraet_sichern(&eq_clone, "Low Cut 30 Hz", None);
+                let _ = osynth::presets::kette_sichern("Drum Bus Glue", &s.kanal, |_| None);
+                let _ = osynth::presets::kette_sichern("Vocal Strip", &s.kanal, |_| None);
+                eq_id
+            };
+            hh.step();
+            let kopf0 = hh.state().arrangement().kopf_lage(0).unwrap().center();
+            hh.event(Event::PointerMoved(kopf0));
+            hh.event(Event::PointerButton { pos: kopf0, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: kopf0, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            for _ in 0..3 {
+                hh.step();
+            }
+            klick(&mut hh, "Geräte");
+            osynth::eigen::oeffnen(&hh.ctx, &eq_id);
+            for _ in 0..4 {
+                hh.step();
+            }
+            klick(&mut hh, "Geräte-Ketten");
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
+        "export-stems" => {
+            taste(&mut hh, Key::B, ctrl());
+            for _ in 0..3 {
+                hh.step();
+            }
+            klick(&mut hh, "Spuren & Busse");
+            klick(&mut hh, "FLAC");
+            klick(&mut hh, "Spitze");
+            for _ in 0..3 {
+                hh.step();
+            }
+        }
         s if s.starts_with("marquee-einfuegen") || s.starts_with("marquee-entf") || s.starts_with("kleben-stumm") => werkzeug_szene(&mut hh, s, &klick),
         "blende-kurven" | "blende-biegen" => kurven_szene(&mut hh, &szene, &klick),
         "einstellungen-rechte-maus" => {
@@ -605,6 +689,15 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
             hh.event(Event::Key { key: Key::T, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
             hh.step();
             hh.event(Event::Key { key: Key::T, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+        }
+        "werkzeugmenue-strg-t" => {
+            let p = lage(hh, 1, 18.0);
+            hh.event(Event::PointerMoved(p));
+            hh.step();
+            let umschalt = Modifiers { shift: true, ..Modifiers::NONE };
+            hh.event(Event::Key { key: Key::T, physical_key: None, pressed: true, repeat: false, modifiers: umschalt });
+            hh.step();
+            hh.event(Event::Key { key: Key::T, physical_key: None, pressed: false, repeat: false, modifiers: umschalt });
         }
         "marquee" => {
             klick(hh, "Linksklick-Werkzeug");

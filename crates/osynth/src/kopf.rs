@@ -373,13 +373,17 @@ impl Kopf {
                     aktionen.push(Aktion::AudioImportieren { spur: None, position: 0.0 });
                     ui.close();
                 }
-                if malen::menue_eintrag(ui, "Als WAV exportieren …", &tasten::text(Taste::Export), true).clicked() {
+                if malen::menue_eintrag(ui, "Exportieren …", &tasten::text(Taste::Export), true).clicked() {
                     aktionen.push(Aktion::ExportDialog);
                     ui.close();
                 }
                 malen::menue_trenner(ui);
                 if malen::menue_eintrag(ui, "Einstellungen …", &tasten::text(Taste::Einstellungen), true).clicked() {
                     aktionen.push(Aktion::Einstellungen(None));
+                    ui.close();
+                }
+                if malen::menue_eintrag(ui, "Tastenkürzel …", &tasten::text(Taste::KuerzelUebersicht), true).clicked() {
+                    aktionen.push(Aktion::KuerzelUebersicht);
                     ui.close();
                 }
                 malen::menue_trenner(ui);

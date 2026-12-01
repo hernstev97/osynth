@@ -1,0 +1,289 @@
+Latenz: 960 Samples
+        ID  Name                                          Wert  Standard Stufen  Anzeige
+         0  Band 1 State                              1.000000  1.000000      2  Unused
+         1  Band 1 Low Crossover                      0.000000  0.000000      0  30.000 Hz
+         2  Band 1 Low Slope                          0.500000  0.500000      0  24.0 dB/oct
+         3  Band 1 High Crossover                     1.000000  1.000000      0  30000 Hz
+         4  Band 1 High Slope                         0.500000  0.500000      0  24.0 dB/oct
+         5  Band 1 Dynamics Mode                      0.000000  0.000000      1  Compression
+         6  Band 1 Threshold                          0.700000  0.700000      0  -18.00 dB
+         7  Band 1 Range                              0.500000  0.500000      0  0.00 dB
+         8  Band 1 Ratio                              0.600000  0.600000      0  4.00:1
+         9  Band 1 Attack                             0.200000  0.200000      0  20.0%
+        10  Band 1 Release                            0.200000  0.200000      0  20.0%
+        11  Band 1 Knee                               0.500000  0.500000      0  24.00 dB
+        12  Band 1 Lookahead                          0.050000  0.050000      0  1.000 ms
+        13  Band 1 Level                              0.500000  0.500000      0  0.00 dB
+        14  Band 1 Pan                                0.500000  0.500000      0  Mid: 0 dB / Side: 0 dB
+        15  Band 1 Side Chain Filtering               0.000000  0.000000      1  Band
+        16  Band 1 Side Chain Low Frequency           0.000000  0.000000      0  30.000 Hz
+        17  Band 1 Side Chain High Frequency          1.000000  1.000000      0  30000 Hz
+        18  Band 1 Side Chain Input                   0.000000  0.000000      1  Plug-in Input
+        19  Band 1 Stereo Link                        0.500000  0.500000      0  100%
+        20  Band 1 Stereo Link Mode                   0.000000  0.000000      1  Mid
+        21  Band 1 Solo/Mute State                    0.000000  0.000000      3  Normal
+        22  Band 2 State                              1.000000  1.000000      2  Unused
+        23  Band 2 Low Crossover                      0.000000  0.000000      0  30.000 Hz
+        24  Band 2 Low Slope                          0.500000  0.500000      0  24.0 dB/oct
+        25  Band 2 High Crossover                     1.000000  1.000000      0  30000 Hz
+        26  Band 2 High Slope                         0.500000  0.500000      0  24.0 dB/oct
+        27  Band 2 Dynamics Mode                      0.000000  0.000000      1  Compression
+        28  Band 2 Threshold                          0.700000  0.700000      0  -18.00 dB
+        29  Band 2 Range                              0.500000  0.500000      0  0.00 dB
+        30  Band 2 Ratio                              0.600000  0.600000      0  4.00:1
+        31  Band 2 Attack                             0.200000  0.200000      0  20.0%
+        32  Band 2 Release                            0.200000  0.200000      0  20.0%
+        33  Band 2 Knee                               0.500000  0.500000      0  24.00 dB
+        34  Band 2 Lookahead                          0.050000  0.050000      0  1.000 ms
+        35  Band 2 Level                              0.500000  0.500000      0  0.00 dB
+        36  Band 2 Pan                                0.500000  0.500000      0  Mid: 0 dB / Side: 0 dB
+        37  Band 2 Side Chain Filtering               0.000000  0.000000      1  Band
+        38  Band 2 Side Chain Low Frequency           0.000000  0.000000      0  30.000 Hz
+        39  Band 2 Side Chain High Frequency          1.000000  1.000000      0  30000 Hz
+        40  Band 2 Side Chain Input                   0.000000  0.000000      1  Plug-in Input
+        41  Band 2 Stereo Link                        0.500000  0.500000      0  100%
+        42  Band 2 Stereo Link Mode                   0.000000  0.000000      1  Mid
+        43  Band 2 Solo/Mute State                    0.000000  0.000000      3  Normal
+        44  Band 3 State                              1.000000  1.000000      2  Unused
+        45  Band 3 Low Crossover                      0.000000  0.000000      0  30.000 Hz
+        46  Band 3 Low Slope                          0.500000  0.500000      0  24.0 dB/oct
+        47  Band 3 High Crossover                     1.000000  1.000000      0  30000 Hz
+        48  Band 3 High Slope                         0.500000  0.500000      0  24.0 dB/oct
+        49  Band 3 Dynamics Mode                      0.000000  0.000000      1  Compression
+        50  Band 3 Threshold                          0.700000  0.700000      0  -18.00 dB
+        51  Band 3 Range                              0.500000  0.500000      0  0.00 dB
+        52  Band 3 Ratio                              0.600000  0.600000      0  4.00:1
+        53  Band 3 Attack                             0.200000  0.200000      0  20.0%
+        54  Band 3 Release                            0.200000  0.200000      0  20.0%
+        55  Band 3 Knee                               0.500000  0.500000      0  24.00 dB
+        56  Band 3 Lookahead                          0.050000  0.050000      0  1.000 ms
+        57  Band 3 Level                              0.500000  0.500000      0  0.00 dB
+        58  Band 3 Pan                                0.500000  0.500000      0  Mid: 0 dB / Side: 0 dB
+        59  Band 3 Side Chain Filtering               0.000000  0.000000      1  Band
+        60  Band 3 Side Chain Low Frequency           0.000000  0.000000      0  30.000 Hz
+        61  Band 3 Side Chain High Frequency          1.000000  1.000000      0  30000 Hz
+        62  Band 3 Side Chain Input                   0.000000  0.000000      1  Plug-in Input
+        63  Band 3 Stereo Link                        0.500000  0.500000      0  100%
+        64  Band 3 Stereo Link Mode                   0.000000  0.000000      1  Mid
+        65  Band 3 Solo/Mute State                    0.000000  0.000000      3  Normal
+        66  Band 4 State                              1.000000  1.000000      2  Unused
+        67  Band 4 Low Crossover                      0.000000  0.000000      0  30.000 Hz
+        68  Band 4 Low Slope                          0.500000  0.500000      0  24.0 dB/oct
+        69  Band 4 High Crossover                     1.000000  1.000000      0  30000 Hz
+        70  Band 4 High Slope                         0.500000  0.500000      0  24.0 dB/oct
+        71  Band 4 Dynamics Mode                      0.000000  0.000000      1  Compression
+        72  Band 4 Threshold                          0.700000  0.700000      0  -18.00 dB
+        73  Band 4 Range                              0.500000  0.500000      0  0.00 dB
+        74  Band 4 Ratio                              0.600000  0.600000      0  4.00:1
+        75  Band 4 Attack                             0.200000  0.200000      0  20.0%
+        76  Band 4 Release                            0.200000  0.200000      0  20.0%
+        77  Band 4 Knee                               0.500000  0.500000      0  24.00 dB
+        78  Band 4 Lookahead                          0.050000  0.050000      0  1.000 ms
+        79  Band 4 Level                              0.500000  0.500000      0  0.00 dB
+        80  Band 4 Pan                                0.500000  0.500000      0  Mid: 0 dB / Side: 0 dB
+        81  Band 4 Side Chain Filtering               0.000000  0.000000      1  Band
+        82  Band 4 Side Chain Low Frequency           0.000000  0.000000      0  30.000 Hz
+        83  Band 4 Side Chain High Frequency          1.000000  1.000000      0  30000 Hz
+        84  Band 4 Side Chain Input                   0.000000  0.000000      1  Plug-in Input
+        85  Band 4 Stereo Link                        0.500000  0.500000      0  100%
+        86  Band 4 Stereo Link Mode                   0.000000  0.000000      1  Mid
+        87  Band 4 Solo/Mute State                    0.000000  0.000000      3  Normal
+        88  Band 5 State                              1.000000  1.000000      2  Unused
+        89  Band 5 Low Crossover                      0.000000  0.000000      0  30.000 Hz
+        90  Band 5 Low Slope                          0.500000  0.500000      0  24.0 dB/oct
+        91  Band 5 High Crossover                     1.000000  1.000000      0  30000 Hz
+        92  Band 5 High Slope                         0.500000  0.500000      0  24.0 dB/oct
+        93  Band 5 Dynamics Mode                      0.000000  0.000000      1  Compression
+        94  Band 5 Threshold                          0.700000  0.700000      0  -18.00 dB
+        95  Band 5 Range                              0.500000  0.500000      0  0.00 dB
+        96  Band 5 Ratio                              0.600000  0.600000      0  4.00:1
+        97  Band 5 Attack                             0.200000  0.200000      0  20.0%
+        98  Band 5 Release                            0.200000  0.200000      0  20.0%
+        99  Band 5 Knee                               0.500000  0.500000      0  24.00 dB
+       100  Band 5 Lookahead                          0.050000  0.050000      0  1.000 ms
+       101  Band 5 Level                              0.500000  0.500000      0  0.00 dB
+       102  Band 5 Pan                                0.500000  0.500000      0  Mid: 0 dB / Side: 0 dB
+       103  Band 5 Side Chain Filtering               0.000000  0.000000      1  Band
+       104  Band 5 Side Chain Low Frequency           0.000000  0.000000      0  30.000 Hz
+       105  Band 5 Side Chain High Frequency          1.000000  1.000000      0  30000 Hz
+       106  Band 5 Side Chain Input                   0.000000  0.000000      1  Plug-in Input
+       107  Band 5 Stereo Link                        0.500000  0.500000      0  100%
+       108  Band 5 Stereo Link Mode                   0.000000  0.000000      1  Mid
+       109  Band 5 Solo/Mute State                    0.000000  0.000000      3  Normal
+       110  Band 6 State                              1.000000  1.000000      2  Unused
+       111  Band 6 Low Crossover                      0.000000  0.000000      0  30.000 Hz
+       112  Band 6 Low Slope                          0.500000  0.500000      0  24.0 dB/oct
+       113  Band 6 High Crossover                     1.000000  1.000000      0  30000 Hz
+       114  Band 6 High Slope                         0.500000  0.500000      0  24.0 dB/oct
+       115  Band 6 Dynamics Mode                      0.000000  0.000000      1  Compression
+       116  Band 6 Threshold                          0.700000  0.700000      0  -18.00 dB
+       117  Band 6 Range                              0.500000  0.500000      0  0.00 dB
+       118  Band 6 Ratio                              0.600000  0.600000      0  4.00:1
+       119  Band 6 Attack                             0.200000  0.200000      0  20.0%
+       120  Band 6 Release                            0.200000  0.200000      0  20.0%
+       121  Band 6 Knee                               0.500000  0.500000      0  24.00 dB
+       122  Band 6 Lookahead                          0.050000  0.050000      0  1.000 ms
+       123  Band 6 Level                              0.500000  0.500000      0  0.00 dB
+       124  Band 6 Pan                                0.500000  0.500000      0  Mid: 0 dB / Side: 0 dB
+       125  Band 6 Side Chain Filtering               0.000000  0.000000      1  Band
+       126  Band 6 Side Chain Low Frequency           0.000000  0.000000      0  30.000 Hz
+       127  Band 6 Side Chain High Frequency          1.000000  1.000000      0  30000 Hz
+       128  Band 6 Side Chain Input                   0.000000  0.000000      1  Plug-in Input
+       129  Band 6 Stereo Link                        0.500000  0.500000      0  100%
+       130  Band 6 Stereo Link Mode                   0.000000  0.000000      1  Mid
+       131  Band 6 Solo/Mute State                    0.000000  0.000000      3  Normal
+       132  Audition Side Chain                       0.000000  0.000000      6  Off
+       133  Mix                                       0.500000  0.500000      0  100.0%
+       134  Input Level                               0.500000  0.500000      0  0.00 dB
+       135  Input Pan                                 0.500000  0.500000      0  Left: 0 dB / Right: 0 dB
+       136  Output Level                              0.500000  0.500000      0  0.00 dB
+       137  Output Pan                                0.500000  0.500000      0  Left: 0 dB / Right: 0 dB
+       138  Bypass                                    0.000000  0.000000      1  Not Bypassed
+       139  Processing Mode                           0.500000  0.500000      2  Dynamic Phase
+       140  Oversampling                              0.000000  0.000000      2  Off
+       141  Lookahead Enabled                         1.000000  1.000000      1  On
+       142  Expert Mode                               0.000000  0.000000      1  Disabled
+       143  Midi State                                0.000000  0.000000      1  Enabled
+       144  Display Range                             0.666667  0.666667      3  12 dB
+       145  Analyzer                                  1.000000  1.000000      3  Pre+Post
+       146  Analyzer Resolution                       0.333333  0.333333      3  Medium
+       147  Analyzer Speed                            0.500000  0.500000      4  Medium
+       148  Analyzer Tilt                             0.750000  0.750000      4  4.5 dB/octave
+       149  Analyzer Freeze                           0.000000  0.000000      1  Off
+       150  Analyzer Side Chain                       0.000000  0.000000      1  Disabled
+1073741824  Host Bypass                               0.000000  0.000000      1  Not Bypassed
+1073741825  Internal                                  0.000000  0.000000      0  -
+1073741826  Internal                                  0.000000  0.000000      0  -
+1073741827  Internal                                  0.000000  0.000000      0  -
+1073741828  MIDI CC                                   0.000000  0.000000      0  -
+1073741829  Pitch Bend                                0.000000  0.000000      0  -
+1073741830  Channel Pressure                          0.000000  0.000000      0  -
+1073741831  MIDI CC                                   0.000000  0.000000      0  -
+1073741832  MIDI CC                                   0.000000  0.000000      0  -
+1073741833  MIDI CC                                   0.000000  0.000000      0  -
+1073741834  MIDI CC                                   0.000000  0.000000      0  -
+1073741835  MIDI CC                                   0.000000  0.000000      0  -
+1073741836  MIDI CC                                   0.000000  0.000000      0  -
+1073741837  MIDI CC                                   0.000000  0.000000      0  -
+1073741838  MIDI CC                                   0.000000  0.000000      0  -
+1073741839  MIDI CC                                   0.000000  0.000000      0  -
+1073741840  MIDI CC                                   0.000000  0.000000      0  -
+1073741841  MIDI CC                                   0.000000  0.000000      0  -
+1073741842  MIDI CC                                   0.000000  0.000000      0  -
+1073741843  MIDI CC                                   0.000000  0.000000      0  -
+1073741844  MIDI CC                                   0.000000  0.000000      0  -
+1073741845  MIDI CC                                   0.000000  0.000000      0  -
+1073741846  MIDI CC                                   0.000000  0.000000      0  -
+1073741847  MIDI CC                                   0.000000  0.000000      0  -
+1073741848  MIDI CC                                   0.000000  0.000000      0  -
+1073741849  MIDI CC                                   0.000000  0.000000      0  -
+1073741850  MIDI CC                                   0.000000  0.000000      0  -
+1073741851  MIDI CC                                   0.000000  0.000000      0  -
+1073741852  MIDI CC                                   0.000000  0.000000      0  -
+1073741853  MIDI CC                                   0.000000  0.000000      0  -
+1073741854  MIDI CC                                   0.000000  0.000000      0  -
+1073741855  MIDI CC                                   0.000000  0.000000      0  -
+1073741856  MIDI CC                                   0.000000  0.000000      0  -
+1073741857  MIDI CC                                   0.000000  0.000000      0  -
+1073741858  MIDI CC                                   0.000000  0.000000      0  -
+1073741859  MIDI CC                                   0.000000  0.000000      0  -
+1073741860  MIDI CC                                   0.000000  0.000000      0  -
+1073741861  MIDI CC                                   0.000000  0.000000      0  -
+1073741862  MIDI CC                                   0.000000  0.000000      0  -
+1073741863  MIDI CC                                   0.000000  0.000000      0  -
+1073741864  MIDI CC                                   0.000000  0.000000      0  -
+1073741865  MIDI CC                                   0.000000  0.000000      0  -
+1073741866  MIDI CC                                   0.000000  0.000000      0  -
+1073741867  MIDI CC                                   0.000000  0.000000      0  -
+1073741868  MIDI CC                                   0.000000  0.000000      0  -
+1073741869  MIDI CC                                   0.000000  0.000000      0  -
+1073741870  MIDI CC                                   0.000000  0.000000      0  -
+1073741871  MIDI CC                                   0.000000  0.000000      0  -
+1073741872  MIDI CC                                   0.000000  0.000000      0  -
+1073741873  MIDI CC                                   0.000000  0.000000      0  -
+1073741874  MIDI CC                                   0.000000  0.000000      0  -
+1073741875  MIDI CC                                   0.000000  0.000000      0  -
+1073741876  MIDI CC                                   0.000000  0.000000      0  -
+1073741877  MIDI CC                                   0.000000  0.000000      0  -
+1073741878  MIDI CC                                   0.000000  0.000000      0  -
+1073741879  MIDI CC                                   0.000000  0.000000      0  -
+1073741880  MIDI CC                                   0.000000  0.000000      0  -
+1073741881  MIDI CC                                   0.000000  0.000000      0  -
+1073741882  MIDI CC                                   0.000000  0.000000      0  -
+1073741883  MIDI CC                                   0.000000  0.000000      0  -
+1073741884  MIDI CC                                   0.000000  0.000000      0  -
+1073741885  MIDI CC                                   0.000000  0.000000      0  -
+1073741886  MIDI CC                                   0.000000  0.000000      0  -
+1073741887  MIDI CC                                   0.000000  0.000000      0  -
+1073741888  MIDI CC                                   0.000000  0.000000      0  -
+1073741889  MIDI CC                                   0.000000  0.000000      0  -
+1073741890  MIDI CC                                   0.000000  0.000000      0  -
+1073741891  MIDI CC                                   0.000000  0.000000      0  -
+1073741892  MIDI CC                                   0.000000  0.000000      0  -
+1073741893  MIDI CC                                   0.000000  0.000000      0  -
+1073741894  MIDI CC                                   0.000000  0.000000      0  -
+1073741895  MIDI CC                                   0.000000  0.000000      0  -
+1073741896  MIDI CC                                   0.000000  0.000000      0  -
+1073741897  MIDI CC                                   0.000000  0.000000      0  -
+1073741898  MIDI CC                                   0.000000  0.000000      0  -
+1073741899  MIDI CC                                   0.000000  0.000000      0  -
+1073741900  MIDI CC                                   0.000000  0.000000      0  -
+1073741901  MIDI CC                                   0.000000  0.000000      0  -
+1073741902  MIDI CC                                   0.000000  0.000000      0  -
+1073741903  MIDI CC                                   0.000000  0.000000      0  -
+1073741904  MIDI CC                                   0.000000  0.000000      0  -
+1073741905  MIDI CC                                   0.000000  0.000000      0  -
+1073741906  MIDI CC                                   0.000000  0.000000      0  -
+1073741907  MIDI CC                                   0.000000  0.000000      0  -
+1073741908  MIDI CC                                   0.000000  0.000000      0  -
+1073741909  MIDI CC                                   0.000000  0.000000      0  -
+1073741910  MIDI CC                                   0.000000  0.000000      0  -
+1073741911  MIDI CC                                   0.000000  0.000000      0  -
+1073741912  MIDI CC                                   0.000000  0.000000      0  -
+1073741913  MIDI CC                                   0.000000  0.000000      0  -
+1073741914  MIDI CC                                   0.000000  0.000000      0  -
+1073741915  MIDI CC                                   0.000000  0.000000      0  -
+1073741916  MIDI CC                                   0.000000  0.000000      0  -
+1073741917  MIDI CC                                   0.000000  0.000000      0  -
+1073741918  MIDI CC                                   0.000000  0.000000      0  -
+1073741919  MIDI CC                                   0.000000  0.000000      0  -
+1073741920  MIDI CC                                   0.000000  0.000000      0  -
+1073741921  MIDI CC                                   0.000000  0.000000      0  -
+1073741922  MIDI CC                                   0.000000  0.000000      0  -
+1073741923  MIDI CC                                   0.000000  0.000000      0  -
+1073741924  MIDI CC                                   0.000000  0.000000      0  -
+1073741925  MIDI CC                                   0.000000  0.000000      0  -
+1073741926  MIDI CC                                   0.000000  0.000000      0  -
+1073741927  MIDI CC                                   0.000000  0.000000      0  -
+1073741928  MIDI CC                                   0.000000  0.000000      0  -
+1073741929  MIDI CC                                   0.000000  0.000000      0  -
+1073741930  MIDI CC                                   0.000000  0.000000      0  -
+1073741931  MIDI CC                                   0.000000  0.000000      0  -
+1073741932  MIDI CC                                   0.000000  0.000000      0  -
+1073741933  MIDI CC                                   0.000000  0.000000      0  -
+1073741934  MIDI CC                                   0.000000  0.000000      0  -
+1073741935  MIDI CC                                   0.000000  0.000000      0  -
+1073741936  MIDI CC                                   0.000000  0.000000      0  -
+1073741937  MIDI CC                                   0.000000  0.000000      0  -
+1073741938  MIDI CC                                   0.000000  0.000000      0  -
+1073741939  MIDI CC                                   0.000000  0.000000      0  -
+1073741940  MIDI CC                                   0.000000  0.000000      0  -
+1073741941  MIDI CC                                   0.000000  0.000000      0  -
+1073741942  MIDI CC                                   0.000000  0.000000      0  -
+1073741943  MIDI CC                                   0.000000  0.000000      0  -
+1073741944  MIDI CC                                   0.000000  0.000000      0  -
+1073741945  MIDI CC                                   0.000000  0.000000      0  -
+1073741946  MIDI CC                                   0.000000  0.000000      0  -
+1073741947  MIDI CC                                   0.000000  0.000000      0  -
+1073741948  MIDI CC                                   0.000000  0.000000      0  -
+1073741949  MIDI CC                                   0.000000  0.000000      0  -
+1073741950  MIDI CC                                   0.000000  0.000000      0  -
+1073741951  MIDI CC                                   0.000000  0.000000      0  -
+1073741952  MIDI CC                                   0.000000  0.000000      0  -
+1073741953  MIDI CC                                   0.000000  0.000000      0  -
+1073741954  MIDI CC                                   0.000000  0.000000      0  -
+1073741955  MIDI CC                                   0.000000  0.000000      0  -
+1073741956  MIDI CC                                   0.000000  0.000000      0  -
+1073741957  MIDI CC                                   0.000000  0.000000      0  -
+1073741958  MIDI CC                                   0.000000  0.000000      0  -
+1073741959  MIDI CC                                   0.000000  0.000000    127  -

@@ -342,7 +342,11 @@ impl Arrangement {
         match t {
             Taste::Werkzeugmenue => {
                 let mitte = self.spuren_rect.center();
-                self.wz.t_menue = Some(self.wz.maus.unwrap_or(mitte));
+                self.wz.t_menue = Some((self.wz.maus.unwrap_or(mitte), werkzeuge::MenueZiel::Links));
+            }
+            Taste::StrgWerkzeugmenue => {
+                let mitte = self.spuren_rect.center();
+                self.wz.t_menue = Some((self.wz.maus.unwrap_or(mitte), werkzeuge::MenueZiel::Strg));
             }
             Taste::Einrasten => self.raster.umschalten(),
             Taste::Loeschen => {
@@ -1405,24 +1409,30 @@ impl Arrangement {
                 crate::steps::flaechen_menue(ui, p, auswahl, menue_ort);
                 return;
             };
-            let Some(c) = b::clip_mut(p, &id) else { return };
+            let Some((si, ci)) = b::clip_finden(p, &id) else { return };
+            let spur_farbe = p.spuren[si].farbe;
+            let clip_farbe = p.spuren[si].clips[ci].farbe;
+            let clip_stumm = p.spuren[si].clips[ci].stumm;
+            let clip_name = p.spuren[si].clips[ci].name.clone();
             malen::menue_titel(ui, "Clip");
             let puffer = &mut self.umbenennen;
             if puffer.as_ref().is_none_or(|(i, _)| i != &id) {
-                *puffer = Some((id.clone(), c.name.clone()));
+                *puffer = Some((id.clone(), clip_name));
             }
             if let Some((_, name)) = puffer {
                 let te = ui.add(egui::TextEdit::singleline(name).font(theme::schrift(13.0)).margin(egui::Margin::symmetric(8, 5)));
                 if te.changed() && !name.trim().is_empty() {
-                    c.name = name.trim().to_string();
+                    if let Some(c) = b::clip_mut(p, &id) {
+                        c.name = name.trim().to_string();
+                    }
                 }
             }
             if malen::menue_eintrag(ui, "Im Editor öffnen", "", true).clicked() {
                 aktionen.push(Aktion::EditorOeffnen(id.clone()));
                 ui.close();
             }
-            if malen::menue_eintrag(ui, if c.stumm { "Stummschaltung aufheben" } else { "Stummschalten" }, "", true).clicked() {
-                let an = !c.stumm;
+            if malen::menue_eintrag(ui, if clip_stumm { "Stummschaltung aufheben" } else { "Stummschalten" }, "", true).clicked() {
+                let an = !clip_stumm;
                 for cid in auswahl.clips.clone() {
                     if let Some(c) = b::clip_mut(p, &cid) {
                         c.stumm = an;
@@ -1440,6 +1450,25 @@ impl Arrangement {
             }
             // OSY-26: Muster-Clip „Eigenständig machen“
             crate::steps::clip_menue(ui, p, &id);
+            // OSY-48: Eigene Farbe für gewählte Clips (oder zurück auf Spurfarbe)
+            malen::menue_trenner(ui);
+            malen::menue_titel(ui, "Clip-Farbe");
+            let mut farbe_wahl = None;
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    farbe_wahl = crate::widgets::clip_farbwahl(ui, clip_farbe, spur_farbe);
+                });
+            });
+            if let Some(neu_farbe) = farbe_wahl {
+                let ziele: Vec<String> = if auswahl.clips.contains(&id) { auswahl.clips.clone() } else { vec![id.clone()] };
+                for cid in ziele {
+                    if let Some(c) = b::clip_mut(p, &cid) {
+                        c.farbe = neu_farbe;
+                    }
+                }
+                ui.close();
+            }
             malen::menue_trenner(ui);
             if malen::menue_eintrag(ui, "Löschen", "Entf", true).clicked() {
                 self.taste(Taste::Loeschen, p, auswahl, st.position);

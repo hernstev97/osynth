@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "name": "promb-kennlinie-hart_0db",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 960,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 State", "normiert": 0.5, "text": "Enabled"},
+      {"id": 1, "name": "Band 1 Low Crossover", "normiert": 0.27463623881340027, "text": "200.00 Hz"},
+      {"id": 3, "name": "Band 1 High Crossover", "normiert": 0.6079695820808411, "text": "2000.0 Hz"},
+      {"id": 6, "name": "Band 1 Threshold", "normiert": 0.7000000476837158, "text": "-18.00 dB"},
+      {"id": 7, "name": "Band 1 Range", "normiert": 0.30000001192092896, "text": "-12.00 dB"},
+      {"id": 8, "name": "Band 1 Ratio", "normiert": 0.6000000238418579, "text": "4.00:1"},
+      {"id": 11, "name": "Band 1 Knee", "normiert": 0.0, "text": "0.00 dB"}
+    ]
+  },
+  "plan": {
+    "art": "kennlinie",
+    "periode": 48,
+    "segmente": [
+      {"start": 0, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.01},
+      {"start": 33600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.012589254117941675},
+      {"start": 67200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.015848931924611134},
+      {"start": 100800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.0199526231496888},
+      {"start": 134400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.025118864315095794},
+      {"start": 168000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.03162277660168379},
+      {"start": 201600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.039810717055349734},
+      {"start": 235200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.05011872336272722},
+      {"start": 268800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.06309573444801933},
+      {"start": 302400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.07943282347242814},
+      {"start": 336000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.1},
+      {"start": 369600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.12589254117941673},
+      {"start": 403200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.15848931924611134},
+      {"start": 436800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.19952623149688797},
+      {"start": 470400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.251188643150958},
+      {"start": 504000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.31622776601683794},
+      {"start": 537600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.3981071705534972},
+      {"start": 571200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.5011872336272722},
+      {"start": 604800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.6309573444801932},
+      {"start": 638400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.7943282347242815},
+      {"start": 672000, "einschwingen": 28800, "fenster": 4800, "amplitude": 1.0}
+    ]
+  }
+}

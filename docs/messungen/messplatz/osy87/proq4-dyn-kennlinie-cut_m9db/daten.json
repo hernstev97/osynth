@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "fall": {
+    "schema": 1,
+    "name": "proq4-dyn-kennlinie-cut_m9db",
+    "abtastrate": 48000,
+    "blockgroesse": 512,
+    "latenz_gemeldet": 0,
+    "kandidat": {
+      "name": "Pro-Q 4",
+      "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+      "parameter": [
+        {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+        {"id": 2, "name": "Band 1 Frequency", "normiert": 0.5751884579658508, "text": "1000.0 Hz"},
+        {"id": 3, "name": "Band 1 Gain", "normiert": 0.5, "text": "0.00 dB"},
+        {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+        {"id": 9, "name": "Band 1 Dynamic Range", "normiert": 0.3499999940395355, "text": "-9.00 dB"},
+        {"id": 10, "name": "Band 1 Dynamics Enabled", "normiert": 1.0, "text": "Dynamics Enabled"},
+        {"id": 11, "name": "Band 1 Dynamics Auto", "normiert": 0.0, "text": "Dynamics Auto"},
+        {"id": 12, "name": "Band 1 Threshold", "normiert": 0.6666666865348816, "text": "-20.0 dB"}
+      ]
+    },
+    "plan": {
+      "art": "kennlinie",
+      "periode": 48,
+      "segmente": [
+        {"start": 0, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.01},
+        {"start": 33600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.012589254117941675},
+        {"start": 67200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.015848931924611134},
+        {"start": 100800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.0199526231496888},
+        {"start": 134400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.025118864315095794},
+        {"start": 168000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.03162277660168379},
+        {"start": 201600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.039810717055349734},
+        {"start": 235200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.05011872336272722},
+        {"start": 268800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.06309573444801933},
+        {"start": 302400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.07943282347242814},
+        {"start": 336000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.1},
+        {"start": 369600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.12589254117941673},
+        {"start": 403200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.15848931924611134},
+        {"start": 436800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.19952623149688797},
+        {"start": 470400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.251188643150958},
+        {"start": 504000, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.31622776601683794},
+        {"start": 537600, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.3981071705534972},
+        {"start": 571200, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.5011872336272722},
+        {"start": 604800, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.6309573444801932},
+        {"start": 638400, "einschwingen": 28800, "fenster": 4800, "amplitude": 0.7943282347242815},
+        {"start": 672000, "einschwingen": 28800, "fenster": 4800, "amplitude": 1.0}
+      ]
+    }
+  },
+  "ergebnis": {
+    "art": "kennlinie",
+    "periode": 48,
+    "frequenz_hz": 1000.0,
+    "punkte": [
+      {"ein_dbfs": -40.0, "aus_dbfs": -39.99999997318698, "verstaerkung_db": 2.6813019360361068e-8, "drift_db": 0.0},
+      {"ein_dbfs": -38.0, "aus_dbfs": -37.99999989118701, "verstaerkung_db": 1.088129906179347e-7, "drift_db": 0.0},
+      {"ein_dbfs": -36.0, "aus_dbfs": -35.999999953936104, "verstaerkung_db": 4.6063895808856614e-8, "drift_db": 0.0},
+      {"ein_dbfs": -34.0, "aus_dbfs": -34.00000012497192, "verstaerkung_db": -1.249719190354881e-7, "drift_db": 0.0},
+      {"ein_dbfs": -32.0, "aus_dbfs": -32.000000058572795, "verstaerkung_db": -5.857279461451981e-8, "drift_db": 0.0},
+      {"ein_dbfs": -30.0, "aus_dbfs": -30.000000055292446, "verstaerkung_db": -5.529244617719087e-8, "drift_db": 0.0},
+      {"ein_dbfs": -28.0, "aus_dbfs": -27.99999997863738, "verstaerkung_db": 2.13626201173156e-8, "drift_db": 0.0},
+      {"ein_dbfs": -26.0, "aus_dbfs": -25.999999928329565, "verstaerkung_db": 7.16704349201791e-8, "drift_db": 0.0},
+      {"ein_dbfs": -24.0, "aus_dbfs": -24.000000105561952, "verstaerkung_db": -1.0556195206845587e-7, "drift_db": 0.0},
+      {"ein_dbfs": -22.0, "aus_dbfs": -22.22161044003522, "verstaerkung_db": -0.2216104400352208, "drift_db": -0.000011933686415943612},
+      {"ein_dbfs": -20.0, "aus_dbfs": -20.96011167751742, "verstaerkung_db": -0.9601116775174212, "drift_db": -0.00003335131534498714},
+      {"ein_dbfs": -18.0, "aus_dbfs": -20.217504225034357, "verstaerkung_db": -2.2175042250343573, "drift_db": -0.00006225298959350312},
+      {"ein_dbfs": -16.0, "aus_dbfs": -19.992489646098875, "verstaerkung_db": -3.992489646098875, "drift_db": -0.00009438497679781221},
+      {"ein_dbfs": -14.0, "aus_dbfs": -19.990678643686596, "verstaerkung_db": -5.990678643686596, "drift_db": -0.00011388536927370296},
+      {"ein_dbfs": -12.0, "aus_dbfs": -19.989574282543664, "verstaerkung_db": -7.989574282543664, "drift_db": -0.00010320599579927148},
+      {"ein_dbfs": -10.0, "aus_dbfs": -18.99694475361649, "verstaerkung_db": -8.99694475361649, "drift_db": -0.000022366164497356067},
+      {"ein_dbfs": -8.0, "aus_dbfs": -16.99926971265085, "verstaerkung_db": -8.99926971265085, "drift_db": -1.4580513507667092e-7},
+      {"ein_dbfs": -6.000000000000001, "aus_dbfs": -14.999735204781594, "verstaerkung_db": -8.999735204781594, "drift_db": -9.778851506325736e-8},
+      {"ein_dbfs": -3.9999999999999996, "aus_dbfs": -12.999887091451194, "verstaerkung_db": -8.999887091451194, "drift_db": 0.0},
+      {"ein_dbfs": -2.0, "aus_dbfs": -10.99995800956654, "verstaerkung_db": -8.99995800956654, "drift_db": -1.3661992426250436e-8},
+      {"ein_dbfs": 0.0, "aus_dbfs": -8.999968364358468, "verstaerkung_db": -8.999968364358468, "drift_db": 0.0}
+    ],
+    "anpassung": {
+      "schwelle_db": -24.913554549816187,
+      "ratio": 1.8147116367235896,
+      "knie_db": 0.0,
+      "aufholung_db": 1.5957533072707974e-8,
+      "rest_rms_db": 1.064492215225586,
+      "rest_max_db": 2.3015303628067807
+    },
+    "rechts_abweichung_dbfs": -400.0
+  }
+}

@@ -128,6 +128,8 @@ pub struct App {
     /// Autosicherung wartet auf die aktuellen Plugin-Zustände (OSY-51)
     autosichern_wartet: Option<crate::plugin_zustaende::Warten<()>>,
     export_wartet: Option<crate::plugin_zustaende::Warten<()>>,
+    /// OSY-41: Preset/Kette sichern wartet auf frische Zustände laufender Fremd-Plugins
+    preset_wartet: Option<crate::plugin_zustaende::Warten<crate::presets::PresetAktion>>,
     /// Wiederherstellen einer Version wartet auf die aktuellen Plugin-Zustände, damit der
     /// Stand davor vollständig als Version bleibt (OSY-51)
     wiederherstellen_wartet: Option<crate::plugin_zustaende::Warten<u32>>,
@@ -155,6 +157,8 @@ pub struct App {
     leistungsprofil_erlaubt: bool,
     /// gehaltenes Leistungsprofil (`leistungsprofil.rs`), solange die Einstellung an ist
     leistungsprofil: Option<crate::leistungsprofil::Halter>,
+    /// Übersicht aller Tastenkürzel als Overlay (OSY-93)
+    kuerzel_overlay: crate::kuerzel_overlay::KuerzelOverlay,
     /// Werkzeuge (OSY-54): Wiedergabe eines Marquee-Bereichs stoppt hier; Solo-Werkzeug läuft
     werkzeug_lauf: crate::arrangement::werkzeuge::Lauf,
     /// Automation (OSY-21): Anzeigewerte der Regler, Aufzeichnung (Touch, Latch, Write)
@@ -467,6 +471,7 @@ impl App {
             beenden: None,
             autosichern_wartet: None,
             export_wartet: None,
+            preset_wartet: None,
             wiederherstellen_wartet: None,
             beenden_stoppt: None,
             wechsel_stoppt: None,
@@ -479,6 +484,7 @@ impl App {
             einst_offen: None,
             einst_angewandt: false,
             einst_dialog: Default::default(),
+            kuerzel_overlay: Default::default(),
             werkzeug_lauf: Default::default(),
             automation: Default::default(),
         };
@@ -666,6 +672,9 @@ impl App {
                         w.da(&plugin_id);
                     }
                     if let Some(w) = &mut self.export_wartet {
+                        w.da(&plugin_id);
+                    }
+                    if let Some(w) = &mut self.preset_wartet {
                         w.da(&plugin_id);
                     }
                     if let Some(w) = &mut self.wiederherstellen_wartet {
@@ -862,6 +871,7 @@ impl App {
         self.autosichern_wartet = None;
         self.wiederherstellen_wartet = None;
         self.export_wartet = None;
+        self.preset_wartet = None;
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -1181,6 +1191,11 @@ impl App {
     /// Für Tests und Bilder: Ist der Einstellungen-Dialog offen, auf welchem Reiter?
     pub fn einstellungen_dialog(&self) -> Option<crate::einstellungen_dialog::Reiter> {
         self.einst_dialog.offen.then_some(self.einst_dialog.reiter)
+    }
+
+    /// Für Tests und Bilder: Ist die Tastenkürzel-Übersicht (OSY-93) offen?
+    pub fn kuerzel_overlay_offen(&self) -> bool {
+        self.kuerzel_overlay.offen
     }
 
     /// Für Tests: aktuelles Export-Ziel im Export-Dialog.
@@ -1515,6 +1530,7 @@ impl App {
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
             Aktion::SpurLoeschen { spur } => self.spur_loeschen_anstossen(spur),
             Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
+            Aktion::KuerzelUebersicht => self.kuerzel_overlay.oeffnen(),
             Aktion::Beenden => self.beenden_anstossen(),
             Aktion::ClipSolo { clip, schlag } => self.clip_solo(clip, schlag),
             Aktion::ClipSoloSpringen(s) => self.befehl(Befehl::Springen(s)),
@@ -1528,7 +1544,166 @@ impl App {
             Aktion::Steps(a) => self.steps_aktion(a),
             Aktion::Drummer(a) => self.drummer_aktion(a),
             Aktion::Kit(a) => self.kit_aktion(a),
+            Aktion::Preset(a) => self.preset_aktion_anstossen(a, ctx),
         }
+    }
+
+    /// OSY-41: Beim Sichern laufender Fremd-Plugins erst frische Zustände holen (wie Strg+S).
+    fn preset_aktion_anstossen(&mut self, a: crate::presets::PresetAktion, ctx: &egui::Context) {
+        use crate::presets::PresetAktion;
+        let offen: Vec<String> = match &a {
+            PresetAktion::GeraetSichern { plugin_id, .. } => self
+                .sitzung
+                .projekt
+                .plugins()
+                .filter(|(_, g)| g.id == *plugin_id && g.eigen.is_none())
+                .filter(|(_, g)| self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
+                .map(|(_, g)| g.id.clone())
+                .collect(),
+            PresetAktion::KetteSichern { kanal, .. } => crate::mixer::kanal(&self.sitzung.projekt, kanal)
+                .map(|k| {
+                    k.geraete
+                        .iter()
+                        .filter(|g| g.eigen.is_none() && self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft))
+                        .map(|g| g.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        if !offen.is_empty() && self.engine.is_some() {
+            self.befehl(Befehl::PluginZustaendeHolen);
+            self.preset_wartet = Some(crate::plugin_zustaende::Warten::neu(a, offen));
+        } else {
+            self.preset_aktion(a, ctx);
+        }
+    }
+
+    fn preset_pruefen(&mut self, ctx: &egui::Context) {
+        if !self.preset_wartet.as_ref().is_some_and(|w| w.fertig()) {
+            return;
+        }
+        if let Some(w) = self.preset_wartet.take() {
+            self.preset_aktion(w.danach, ctx);
+        }
+    }
+
+    /// OSY-41: Presets einzelner Geräte und kompletter Geräte-Ketten sichern, laden, löschen.
+    fn preset_aktion(&mut self, a: crate::presets::PresetAktion, ctx: &egui::Context) {
+        use crate::presets::{self, PresetAktion};
+        match a {
+            PresetAktion::GeraetSichern { plugin_id, name } => {
+                let Some(pl) = self.sitzung.projekt.plugins().find(|(_, p)| p.id == plugin_id).map(|(_, p)| p.clone()) else {
+                    return;
+                };
+                let bytes = pl.zustand.as_ref().and_then(|z| self.sitzung.zustand_laden(z).ok());
+                match presets::geraet_sichern(&pl, &name, bytes.as_deref()) {
+                    Ok(_) => {
+                        presets::aktives_preset_setzen(ctx, &plugin_id, Some(name.clone()));
+                        self.melden(format!("Preset „{name}“ gesichert"), false);
+                    }
+                    Err(e) => self.melden(format!("Preset: {e}"), true),
+                }
+            }
+            PresetAktion::GeraetLaden { plugin_id, name } => {
+                let Some(pl_snap) = self.sitzung.projekt.plugins().find(|(_, p)| p.id == plugin_id).map(|(_, p)| p.clone()) else {
+                    return;
+                };
+                match presets::geraet_laden(&pl_snap, &name) {
+                    Ok(preset) => {
+                        let mut zustand_bytes: Option<Vec<u8>> = None;
+                        if let Some(b64) = &preset.zustand_b64 {
+                            match presets::base64_dekodieren(b64) {
+                                Ok(b) => zustand_bytes = Some(b),
+                                Err(e) => {
+                                    self.melden(format!("Preset: {e}"), true);
+                                    return;
+                                }
+                            }
+                        }
+                        if let Some(pl) = self.plugin_mut(&plugin_id) {
+                            if let Some(eigen) = &preset.eigen {
+                                pl.eigen = Some(eigen.clone());
+                            }
+                            if !preset.makros.is_empty() {
+                                pl.makros = preset.makros.clone();
+                            }
+                        }
+                        if let Some(bytes) = zustand_bytes {
+                            if let Err(e) = self.sitzung.zustand_ablegen(&plugin_id, &bytes) {
+                                self.melden(format!("Preset: {e}"), true);
+                                return;
+                            }
+                        }
+                        presets::aktives_preset_setzen(ctx, &plugin_id, Some(name.clone()));
+                        self.melden(format!("Preset „{name}“ geladen"), false);
+                    }
+                    Err(e) => self.melden(format!("Preset: {e}"), true),
+                }
+            }
+            PresetAktion::GeraetLoeschen { plugin_id, name } => {
+                let Some(pl) = self.sitzung.projekt.plugins().find(|(_, p)| p.id == plugin_id).map(|(_, p)| p.clone()) else {
+                    return;
+                };
+                match presets::geraet_loeschen(&pl, &name) {
+                    Ok(()) => {
+                        if presets::aktives_preset(ctx, &plugin_id).as_deref() == Some(name.as_str()) {
+                            presets::aktives_preset_setzen(ctx, &plugin_id, None);
+                        }
+                        self.melden(format!("Preset „{name}“ gelöscht"), false);
+                    }
+                    Err(e) => self.melden(format!("Preset: {e}"), true),
+                }
+            }
+            PresetAktion::KetteSichern { kanal, name } => {
+                let Some(k) = crate::mixer::kanal(&self.sitzung.projekt, &kanal).cloned() else { return };
+                match presets::kette_sichern(&name, &k, |pl| pl.zustand.as_ref().and_then(|z| self.sitzung.zustand_laden(z).ok())) {
+                    Ok(_) => self.melden(format!("Geräte-Kette „{name}“ gesichert"), false),
+                    Err(e) => self.melden(format!("Geräte-Kette: {e}"), true),
+                }
+            }
+            PresetAktion::KetteLaden { kanal, name, anhaengen } => match presets::kette_laden(&name) {
+                Ok(kette) => {
+                    let mut abzulegen: Vec<(String, Vec<u8>)> = Vec::new();
+                    let ergebnis = if let Some(k) = crate::mixer::kanal_mut(&mut self.sitzung.projekt, &kanal) {
+                        presets::kette_anwenden(&kette, k, anhaengen, |id, bytes| {
+                            abzulegen.push((id.to_string(), bytes.to_vec()));
+                            Ok(())
+                        })
+                    } else {
+                        Err("Kanal nicht gefunden".into())
+                    };
+                    match ergebnis {
+                        Ok(n) => {
+                            for (id, bytes) in abzulegen {
+                                if let Err(e) = self.sitzung.zustand_ablegen(&id, &bytes) {
+                                    self.melden(format!("Geräte-Kette: {e}"), true);
+                                    return;
+                                }
+                            }
+                            self.melden(format!("Geräte-Kette „{name}“ geladen ({n} Geräte)"), false);
+                        }
+                        Err(e) => self.melden(format!("Geräte-Kette: {e}"), true),
+                    }
+                }
+                Err(e) => self.melden(format!("Geräte-Kette: {e}"), true),
+            },
+            PresetAktion::KetteLoeschen { name } => match presets::kette_loeschen(&name) {
+                Ok(()) => self.melden(format!("Geräte-Kette „{name}“ gelöscht"), false),
+                Err(e) => self.melden(format!("Geräte-Kette: {e}"), true),
+            },
+        }
+    }
+
+    fn plugin_mut(&mut self, plugin_id: &str) -> Option<&mut osynth_modell::Plugin> {
+        let p = &mut self.sitzung.projekt;
+        p.spuren
+            .iter_mut()
+            .map(|s| &mut s.kanal)
+            .chain(p.busse.iter_mut().map(|b| &mut b.kanal))
+            .chain(std::iter::once(&mut p.master))
+            .flat_map(|k| k.geraete.iter_mut())
+            .find(|g| g.id == plugin_id)
     }
 
     fn auswahl_bereinigen(&mut self) {
@@ -1565,7 +1740,7 @@ impl App {
 
     fn tasten(&mut self, ctx: &egui::Context, aktionen: &mut Vec<Aktion>) {
         // offener Dialog: keine Kürzel (Leertaste soll dort nicht abspielen)
-        if self.einst_dialog.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
+        if self.einst_dialog.offen || self.kuerzel_overlay.offen || self.export.offen || self.tempo_frage.is_some() || self.oeffnen_fehler.is_some() || self.sitzung.wiederherstellbar().is_some() {
             return;
         }
         // Rückfrage „Bus löschen“ (af-41): Eingabe und Esc gehören dem Dialog
@@ -1611,6 +1786,7 @@ impl App {
                 Taste::Neu => aktionen.push(Aktion::NeuesProjekt),
                 Taste::Beenden => self.beenden_anstossen(),
                 Taste::Einstellungen => aktionen.push(Aktion::Einstellungen(None)),
+                Taste::KuerzelUebersicht => self.kuerzel_overlay.umschalten(),
                 Taste::Mixer | Taste::Pianoroll => {
                     let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
                     // wie Logic: X bzw. P blendet ein und aus
@@ -1730,6 +1906,9 @@ impl App {
                     p.text(pos2(info_x, cy), Align2::LEFT_CENTER, &name, theme::schrift_semibold(13.0), theme::T_HI);
                     p.text(pos2(info_x + nb, cy), Align2::LEFT_CENTER, format!(" · {rest}"), theme::schrift(13.0), theme::T_2);
                 }
+                let rechts = Rect::from_min_max(pos2(info_x, kopf.min.y), pos2(kopf.max.x - 10.0, kopf.max.y));
+                let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(rechts).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                crate::presets::ketten_knopf(&mut kind, projekt, &self.auswahl);
             }
             UntenReiter::Editor => {
                 let audio = self.roll.clip.as_deref().and_then(|id| b::clip(projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Audio(_)));
@@ -2098,12 +2277,16 @@ impl App {
         self.wiederherstellen_frage(&ctx);
         self.oeffnen_fehler_zeigen(&ctx);
         self.einstellungen_dialog_zeigen(&ctx, &mut aktionen);
+        self.kuerzel_overlay.zeichnen(&ctx, &self.einst, &mut aktionen);
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar
             p.rect_stroke(voll, 0.0, Stroke::new(3.0, theme::RED), StrokeKind::Inside);
         }
 
+        for pa in crate::presets::abholen(&ctx) {
+            aktionen.push(Aktion::Preset(pa));
+        }
         for a in aktionen {
             self.aktion(a, &ctx);
         }
@@ -2113,6 +2296,7 @@ impl App {
         self.loeschen_pruefen();
         self.wechsel_pruefen(&ctx);
         self.wiederherstellen_pruefen();
+        self.preset_pruefen(&ctx);
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {
             self.autosichern_schritt();
