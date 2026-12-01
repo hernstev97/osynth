@@ -1,0 +1,36 @@
+{
+  "faelle": [
+    {
+      "fall": "ohne Bänder, Ausgang 0 dB",
+      "bitgleich": true,
+      "groesste_abweichung_db": null
+    },
+    {
+      "fall": "sechs Bänder mit 0 dB Gain (Glocke, Shelf, Kippe; Stereo, Mitte, Links)",
+      "bitgleich": true,
+      "groesste_abweichung_db": null
+    },
+    {
+      "fall": "Bänder angelegt, aber ausgeschaltet",
+      "bitgleich": true,
+      "groesste_abweichung_db": null
+    },
+    {
+      "fall": "Gain-Skalierung 0 %",
+      "bitgleich": true,
+      "groesste_abweichung_db": null
+    },
+    {
+      "fall": "Glocke +9 dB nur auf der Mitte, Signal nur in der Seite",
+      "bitgleich": true,
+      "groesste_abweichung_db": null
+    },
+    {
+      "fall": "Glocke +9 dB nur links: rechter Kanal",
+      "bitgleich": true,
+      "groesste_abweichung_db": null
+    }
+  ],
+  "latenz_samples": 0,
+  "latenz_laut_modell": 0
+}

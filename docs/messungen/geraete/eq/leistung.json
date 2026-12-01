@@ -1,0 +1,130 @@
+{
+  "lauf": [
+    {
+      "fall": "ohne Bänder",
+      "abtastrate": 48000,
+      "baender": 0,
+      "abschnitte_zweiter_ordnung": 0,
+      "ns_je_sample": 3.3,
+      "anteil_eines_kerns_prozent": 0.016
+    },
+    {
+      "fall": "24 Bänder angelegt, alle ausgeschaltet",
+      "abtastrate": 48000,
+      "baender": 24,
+      "abschnitte_zweiter_ordnung": 0,
+      "ns_je_sample": 3.3,
+      "anteil_eines_kerns_prozent": 0.016
+    },
+    {
+      "fall": "8 Glocken (60 Hz … 12 kHz), ruhend",
+      "abtastrate": 48000,
+      "baender": 8,
+      "abschnitte_zweiter_ordnung": 12,
+      "ns_je_sample": 58.3,
+      "anteil_eines_kerns_prozent": 0.28
+    },
+    {
+      "fall": "8 Glocken, Gain und Frequenz aller Bänder fahren in jedem Block",
+      "abtastrate": 48000,
+      "baender": 8,
+      "abschnitte_zweiter_ordnung": 12,
+      "ns_je_sample": 426.1,
+      "anteil_eines_kerns_prozent": 2.045
+    },
+    {
+      "fall": "typisch (Hochpass, Shelves, 4 Glocken, Tiefpass)",
+      "abtastrate": 48000,
+      "baender": 8,
+      "abschnitte_zweiter_ordnung": 13,
+      "ns_je_sample": 61.5,
+      "anteil_eines_kerns_prozent": 0.295
+    },
+    {
+      "fall": "24 Bänder mit 96 dB/Okt (Hoch-, Tiefpass, Shelves)",
+      "abtastrate": 48000,
+      "baender": 24,
+      "abschnitte_zweiter_ordnung": 251,
+      "ns_je_sample": 914.7,
+      "anteil_eines_kerns_prozent": 4.39
+    },
+    {
+      "fall": "24 dynamische Glocken auf Rauschen",
+      "abtastrate": 48000,
+      "baender": 24,
+      "abschnitte_zweiter_ordnung": 33,
+      "ns_je_sample": 446.6,
+      "anteil_eines_kerns_prozent": 2.144
+    },
+    {
+      "fall": "ohne Bänder",
+      "abtastrate": 96000,
+      "baender": 0,
+      "abschnitte_zweiter_ordnung": 0,
+      "ns_je_sample": 3.3,
+      "anteil_eines_kerns_prozent": 0.032
+    },
+    {
+      "fall": "24 Bänder angelegt, alle ausgeschaltet",
+      "abtastrate": 96000,
+      "baender": 24,
+      "abschnitte_zweiter_ordnung": 0,
+      "ns_je_sample": 3.3,
+      "anteil_eines_kerns_prozent": 0.032
+    },
+    {
+      "fall": "8 Glocken (60 Hz … 12 kHz), ruhend",
+      "abtastrate": 96000,
+      "baender": 8,
+      "abschnitte_zweiter_ordnung": 11,
+      "ns_je_sample": 53.4,
+      "anteil_eines_kerns_prozent": 0.512
+    },
+    {
+      "fall": "8 Glocken, Gain und Frequenz aller Bänder fahren in jedem Block",
+      "abtastrate": 96000,
+      "baender": 8,
+      "abschnitte_zweiter_ordnung": 11,
+      "ns_je_sample": 320.8,
+      "anteil_eines_kerns_prozent": 3.08
+    },
+    {
+      "fall": "typisch (Hochpass, Shelves, 4 Glocken, Tiefpass)",
+      "abtastrate": 96000,
+      "baender": 8,
+      "abschnitte_zweiter_ordnung": 11,
+      "ns_je_sample": 53.7,
+      "anteil_eines_kerns_prozent": 0.515
+    },
+    {
+      "fall": "24 Bänder mit 96 dB/Okt (Hoch-, Tiefpass, Shelves)",
+      "abtastrate": 96000,
+      "baender": 24,
+      "abschnitte_zweiter_ordnung": 215,
+      "ns_je_sample": 782.7,
+      "anteil_eines_kerns_prozent": 7.514
+    },
+    {
+      "fall": "24 dynamische Glocken auf Rauschen",
+      "abtastrate": 96000,
+      "baender": 24,
+      "abschnitte_zweiter_ordnung": 28,
+      "ns_je_sample": 425.9,
+      "anteil_eines_kerns_prozent": 4.089
+    }
+  ],
+  "entwurf": [
+    {
+      "fall": "Glocke 200 Hz (ein Abschnitt)",
+      "ns_je_entwurf": 281
+    },
+    {
+      "fall": "Glocke 8 kHz (mit Korrektur)",
+      "ns_je_entwurf": 897
+    },
+    {
+      "fall": "Höhen-Shelf 8 kHz 96 dB/Okt (16 Abschnitte)",
+      "ns_je_entwurf": 6521
+    }
+  ]
+}
