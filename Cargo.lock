@@ -3831,6 +3831,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "osynth-messplatz-pruefplugin"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "base64 0.22.1",
+ "clack-extensions",
+ "clack-plugin",
+ "clap-sys",
+ "osynth-ipc",
+ "osynth-messplatz",
+ "osynth-plugin-host",
+ "serde_json",
+]
+
+[[package]]
 name = "osynth-modell"
 version = "0.1.0"
 dependencies = [
