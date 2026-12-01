@@ -308,7 +308,7 @@ fn stil_ziehen_feld_schalter_wuerfeln_von_hand() {
     // 8. Takte blättern: acht Takte, zu sehen sind ganze Takte
     let (a, e, n) = pr.lage().takte;
     assert_eq!((a, n), (1, 8));
-    assert!(e >= 1 && e < 8, "nicht alle Takte passen nebeneinander: {a}–{e}");
+    assert!((1..8).contains(&e), "nicht alle Takte passen nebeneinander: {a}–{e}");
     pr.klick(pr.lage().blaettern[1].center());
     assert_eq!(pr.lage().takte, (e + 1, 2 * e, 8), "weitergeblättert");
     pr.klick(pr.lage().blaettern[0].center());

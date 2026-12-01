@@ -93,10 +93,7 @@ pub fn muster(l: &mut Liste, alt: &Muster, neu: &Muster, takt: f64) -> bool {
             l.push((Art::Geaendert, format!("Muster ‚{name}‘: Drummer abgeschaltet, von Hand weiter")));
             // danach von Hand geänderte Steps beschreibt der Aufrufer; leere Zeilen, die mit dem
             // Abschalten wegfallen, sind keine Nachricht
-            if alt.noten() == neu.noten() && alt.name == neu.name {
-                return true;
-            }
-            false
+            alt.noten() == neu.noten() && alt.name == neu.name
         }
         (Some(a), Some(n)) => {
             let was = bewegungen(a, n);

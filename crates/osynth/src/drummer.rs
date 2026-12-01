@@ -525,6 +525,7 @@ impl DrummerEditor {
     /// Kopfzeile rechts neben den Reitern für einen Muster-Clip: bei eingeschaltetem Drummer
     /// Name, Spur und Länge, rechts „Drummer“, „Neu würfeln“, „Von Hand weiter“; sonst die
     /// Leiste des Step-Sequencers und rechts daneben der Schalter „Drummer“.
+    #[allow(clippy::too_many_arguments)]
     pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, clip_id: &str, steps: &mut StepEditor, stil: Stil, aktionen: &mut Vec<Aktion>) {
         let Some(mid) = muster_id(p, clip_id) else { return };
         let an = p.muster(&mid).is_some_and(|m| m.drummer_an().is_some());
@@ -795,7 +796,7 @@ impl DrummerEditor {
         // Ganze Takte zeigen und blättern; der laufende Step bleibt sichtbar
         let sicht_b = (rect.max.x - x2 - masse.steps_ab(0) - 10.0).max(1.0);
         let passt = |k: u16| masse.breite(k.min(n), gruppe) <= sicht_b;
-        let seite = if passt(je_takt) { je_takt } else if je_takt % 2 == 0 && passt(je_takt / 2) { je_takt / 2 } else { gruppe as u16 }.clamp(1, n);
+        let seite = if passt(je_takt) { je_takt } else if je_takt.is_multiple_of(2) && passt(je_takt / 2) { je_takt / 2 } else { gruppe as u16 }.clamp(1, n);
         let mut anzahl = seite;
         while anzahl + seite <= n && passt(anzahl + seite) {
             anzahl += seite;
