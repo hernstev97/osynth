@@ -14,7 +14,7 @@ Stand 27.11.2026. Steven hat den Plan freigegeben. Dieses Dokument ist die gemei
 - Mixer mit Fadern, Pan, Sends und Bussen.
 - Audioclips folgen dem Projekttempo, zwei Stretch-Modi: „Rhythmisch“ (Signalsmith Stretch), „Tonal“ (Rubber Band R3). Pitch je Clip in Halbtönen.
 - Speichern und Laden mit Versionierung (`projektstand`), WAV-Export.
-- **Ausgangsschutz:** schaltet bei extremen Pegeln (über +6 dBFS), NaN oder Inf sofort stumm und zeigt eine Warnung. Hintergrund: Steven hatte in Logic Ausreißer mit „700+ dB“.
+- **Ausgangsschutz:** schaltet bei extremen Pegeln (Standard **+18 dBFS**, in den Einstellungen änderbar; vorher +6 dBFS), NaN oder Inf sofort stumm und zeigt eine Warnung. Hintergrund: Steven hatte in Logic Ausreißer mit „700+ dB“.
 - Plugin-Absturz kostet nichts: Spur spielt ohne Plugin weiter, Plugin startet mit seinem Zustand neu, Projekt bleibt unberührt.
 
 Spätere Meilensteine, **nicht bauen, aber nicht verbauen:** Automation wie in Logic, Step-Sequencer wie in FL plus Drummer, Notenansicht, Varispeed, eigene native Plugins tief im Mixer (Channel-EQ).
@@ -103,7 +103,7 @@ Zu Punkten, die Version F nicht zeigt:
 3. **Tastenkürzel:** Logic-Standard mit Strg statt Cmd, später in einer Einstellung änderbar. Leertaste Play/Stop, R Aufnahme, C Cycle, K Metronom, Strg+S Sichern, Strg+Z / Strg+Umschalt+Z, Strg+B Export, X Mixer, P Pianoroll, Entf Löschen, Strg+T Teilen am Playhead, Eingabe = an den Anfang.
 4. **Plugin einfügen:** beides. Klick auf einen leeren Insert oder das „+“ am Ende der Kette öffnet ein kleines Suchmenü nach Hersteller und Art (Logic). Zusätzlich öffnet „Plugins“ in der Leiste links eine Liste mit Suche, aus der man Plugins auf Spuren zieht (Ableton).
 5. **Sends:** ein Regler je Return-Bus wie in Ableton. Busse lassen sich als Return markieren (z. B. „Hall Return“, „Delay Return“); jeder Kanal bekommt dann automatisch einen Send-Regler für jeden Return. Keine Zielwahl.
-6. **Kopfhörer-Modus** (Zeile im Feld Ausgangsschutz, standardmäßig an): Der Ausgang hat einen festen, einstellbaren Lautstärkedeckel (Standard −12 dB). Gilt für das Programm, nicht für das Projekt. **Geändert 28.11.:** Die Schutzgrenze bleibt auch im Kopfhörer-Modus bei +6 dBFS im Mix. Mit 0 dBFS schaltete schon ein normaler Mix (Drums und Serum-Akkord, Fader auf 0 dB, etwa +2 dBFS) stumm, obwohl am Ohr nur etwa −10 dBFS ankamen.
+6. **Kopfhörer-Modus & Ausgangsschutz** (Zeile im Feld Ausgangsschutz, standardmäßig an): Der Ausgang hat einen festen, einstellbaren Lautstärkedeckel (Standard −12 dB). Gilt für das Programm, nicht für das Projekt. **Geändert 1.12.2026 (ersetzt die Entscheidung vom 28.11.):** Die Schutzgrenze des Ausgangsschutzes liegt standardmäßig bei **+18 dBFS** im Mix (vorher +6 dBFS) und ist in den Einstellungen unter Audio › Schutz frei einstellbar (0 bis +36 dBFS, Doppelklick setzt auf +18 dBFS zurück). NaN- und Inf-Schutz, die sanfte Blende und der Kopfhörer-Deckel (−12 dB) bleiben unverändert.
 7. Kleinere Vorschläge aus Paket C2 gelten wie gebaut, bis Steven etwas anderes sagt: neuer Send startet bei −12 dB, Vor-Fader-Send mit bernsteinfarbenem Bogen, M aktiv in Bernstein, Umgehen per Knopf beim Überfahren, Doppelklick benennt um, Rechtsklick öffnet die Farbe, Master bleibt beim Scrollen rechts stehen, Makro zuordnen per Parametersuche oder „Lernen“.
 8. **Live-MIDI** spielt auf der ausgewählten Spur (Logic), auch ohne R. Aufgenommen wird auf allen Spuren mit R.
 9. **Mithören** über eine Taste „I“ im Spurkopf neben M S R, nur auf Audiospuren, Standard aus (`Spur.mithoeren`).

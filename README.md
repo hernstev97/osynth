@@ -2,7 +2,7 @@
 
 Stevens eigene DAW für Linux (Wayland, PipeWire). Der Name kommt von OSINT und Synth. Der Repo-Ordner heißt weiter `daw`.
 
-**Stand:** Meilenstein 1 in Arbeit, Etappe 1 (erste spielbare Fassung) läuft. Zwischenstand und Testliste: [docs/m1-zwischenstand.md](docs/m1-zwischenstand.md), Plan und Entscheidungen: [docs/m1-plan.md](docs/m1-plan.md). Der Durchstich davor: [docs/durchstich-bericht.md](docs/durchstich-bericht.md).
+**Stand:** Meilenstein 1 in Arbeit, Etappe 1 (erste spielbare Fassung) läuft. Zwischenstand und Testliste: [docs/m1-zwischenstand.md](docs/m1-zwischenstand.md), Plan und Entscheidungen: [docs/m1-plan.md](docs/m1-plan.md), unverhandelbare Qualitätsziele für Entwicklung und Agenten: [docs/standards.md](docs/standards.md) (Kurzfassung: [AGENTS.md](AGENTS.md)). Der Durchstich davor: [docs/durchstich-bericht.md](docs/durchstich-bericht.md).
 
 ```sh
 cargo build --release -p osynth -p osynth-plugin-worker

@@ -66,9 +66,9 @@ Auswertung:
 6. `gruppenlaufzeit_samples` = Re( G[k] / H[k] ) mit G = FFT von n · h[n]. Ohne Abzug von L. Wo
    |H[k]| < 10⁻¹⁰ ist, steht 0.
 7. `latenz_spitze` = kleinstes n mit größtem |h[n]|.
-8. `abkling_db` = 10 · log10( Σ h[n]² über die letzten 10 % von `laenge` / Σ h[n]² über alles ),
-   gerechnet auf n < `laenge`.
-9. `impulsantwort` = die ersten 2048 Werte von h (für das Bild).
+8. `abkling_db` = 10 · log10( Σ h[L + n]² über die letzten 10 % von `laenge` / Σ h[L + n]² über alles ),
+   gerechnet auf dem Fenster ab der gemeldeten Latenz L (0 ≤ n < `laenge`).
+9. `impulsantwort` = die ersten 2048 Werte von h ab der gemeldeten Latenz L (h[L … L + 2048), für das Bild).
 
 ## 2. Frequenzgang aus einem Sweep (`art: sweep`)
 
