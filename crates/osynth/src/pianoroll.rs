@@ -357,14 +357,34 @@ impl Pianoroll {
         let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(p, id)) else { return };
         let pa = ui.painter().with_clip_rect(r);
         let cy = r.center().y;
-        let spur = &p.spuren[si];
-        let c = &spur.clips[ci];
-        let takte = crate::raster::takte_zwischen(c.position, c.position + c.laenge, &p.zeitkarte());
+        let spur_farbe = p.spuren[si].farbe;
+        let spur_name = p.spuren[si].name.clone();
+        let zk = p.zeitkarte();
+        let clip_id = p.spuren[si].clips[ci].id.clone();
+        let c = &mut p.spuren[si].clips[ci];
+        let takte = crate::raster::takte_zwischen(c.position, c.position + c.laenge, &zk);
         let takte = (takte * 1000.0).round() / 1000.0;
+        // OSY-48: Farbpunkt vor dem Clipnamen öffnet die Clip-Farbwahl
+        let fp = Rect::from_center_size(pos2(r.min.x + 6.0, cy), vec2(12.0, 12.0));
+        let fresp = ui.interact(fp.expand(4.0), Id::unique(("roll-clip-farbe", clip_id.as_str())), Sense::click()).on_hover_text("Clip-Farbe wählen");
+        fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
+        pa.rect_filled(fp, CornerRadius::same(3), theme::spurfarbe(c.farbe.unwrap_or(spur_farbe)));
+        if fresp.hovered() {
+            pa.rect_stroke(fp.expand(1.0), CornerRadius::same(4), egui::Stroke::new(1.2, theme::T_HI), egui::StrokeKind::Middle);
+        }
+        egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            malen::menue_titel(ui, "Clip-Farbe");
+            if let Some(neu) = crate::widgets::clip_farbwahl(ui, c.farbe, spur_farbe) {
+                c.farbe = neu;
+                ui.close();
+            }
+        });
+        let tx = fp.max.x + 8.0;
         let info_b = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
-        pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
-        let neben = format!(" · {} · {} {}", spur.name, theme::zahl(takte, if takte.fract() == 0.0 { 0 } else { 1 }), if takte == 1.0 { "Takt" } else { "Takte" });
-        pa.text(pos2(r.min.x + info_b, cy), Align2::LEFT_CENTER, neben, theme::schrift(13.0), theme::T_2);
+        pa.text(pos2(tx, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
+        let neben = format!(" · {spur_name} · {} {}", theme::zahl(takte, if takte.fract() == 0.0 { 0 } else { 1 }), if takte == 1.0 { "Takt" } else { "Takte" });
+        pa.text(pos2(tx + info_b, cy), Align2::LEFT_CENTER, neben, theme::schrift(13.0), theme::T_2);
+        let c = &p.spuren[si].clips[ci];
 
         // rechts nach links
         let mut x = r.max.x;
