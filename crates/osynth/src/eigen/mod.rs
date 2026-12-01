@@ -553,10 +553,18 @@ pub fn eq_feld_hoehe(zug_hoehe: f32) -> f32 {
     if zug_hoehe >= 440.0 { 34.0 } else { 26.0 }
 }
 
-/// Insert-Plätze im Kanalzug: vier wie in F; auf niedrigen Kanalzügen (kleiner Monitor) drei,
-/// weil das EQ-Feld sonst dem Fader den Weg nähme. Mehr Geräte liegen hinter „+N weitere“.
+/// Insert-Plätze im Kanalzug: vier wie in F; auf niedrigen Kanalzügen (kleiner Monitor) drei
+/// bzw. zwei, weil EQ-Feld und Automationsmodus (OSY-21) sonst dem Fader den Weg nähmen (auf
+/// HDMI-A-1 ist der Kanalzug im Ausgangszustand 384 Punkte hoch). Mehr Geräte liegen hinter
+/// „+N weitere“. Frage an Steven im Zwischenstand; die Grenzen stehen nur hier.
 pub fn insert_plaetze(zug_hoehe: f32) -> usize {
-    if !EQ_FELD_IMMER || zug_hoehe >= 440.0 { 4 } else { 3 }
+    if !EQ_FELD_IMMER || zug_hoehe >= 440.0 {
+        4
+    } else if zug_hoehe >= 400.0 {
+        3
+    } else {
+        2
+    }
 }
 
 /// Zeigt dieser Kanalzug das EQ-Feld ([`EQ_FELD_IMMER`])?
@@ -662,6 +670,6 @@ mod tests {
         assert!(!ist_offen(&ctx, &id) && ist_offen(&ctx, &m));
         assert_eq!(eq_feld_hoehe(466.0), 34.0);
         assert_eq!(eq_feld_hoehe(384.0), 26.0);
-        assert_eq!((insert_plaetze(466.0), insert_plaetze(384.0)), (4, 3));
+        assert_eq!((insert_plaetze(466.0), insert_plaetze(420.0), insert_plaetze(384.0)), (4, 3, 2));
     }
 }
