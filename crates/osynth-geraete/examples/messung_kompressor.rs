@@ -101,6 +101,18 @@ fn kennlinie(a: &mut Ablage) {
         }
     }
     a.csv("kennlinie.csv", "typ,fall,ein_db,soll_db,ist_db", &zeilen);
+    // Reduktionsgrenzen: tiefste Schwelle, 30:1, Eingangspegel +30 dB, Ton −10 dBFS (also
+    // 20 dB über Vollaussteuerung am Detektor); beim Studio-VCA zusätzlich 1,3:1
+    let mut zeilen = Vec::new();
+    for typ in KompTyp::ALLE {
+        for ratio in [30.0, 1.3] {
+            let mut e = einstellung(typ);
+            (e.schwelle_db, e.ratio, e.knee, e.eingang_db, e.release_ms) = (-50.0, ratio, 0.0, 30.0, 200.0);
+            let minderung = 20.0 - kennlinie_messen(&e, -10.0);
+            zeilen.push(format!("{},{ratio},{:.3},{minderung:.3}", kurz(typ), Schaltung::von(typ).grenze_db(ratio)));
+        }
+    }
+    a.csv("reduktionsgrenze.csv", "typ,ratio,grenze_db,gemessen_db", &zeilen);
     a.zahl("kennlinie_groesste_abweichung_db", groesste);
 }
 

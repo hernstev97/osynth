@@ -1,30 +1,30 @@
 typ,fall,ns_je_stereo_sample,prozent_eines_kerns_bei_48k
-digital,nur Kompression,64.3,0.31
-digital,mit Sidechain-Filter,68.6,0.33
-digital,mit Limiter,106.6,0.51
-digital,mit Verzerrung und Mix 50 %,336.0,1.61
-digital,RMS,52.2,0.25
-studio_vca,nur Kompression,149.2,0.72
-studio_vca,mit Sidechain-Filter,153.9,0.74
-studio_vca,mit Limiter,192.0,0.92
-studio_vca,mit Verzerrung und Mix 50 %,418.9,2.01
-studio_fet,nur Kompression,148.7,0.71
-studio_fet,mit Sidechain-Filter,153.6,0.74
-studio_fet,mit Limiter,191.4,0.92
-studio_fet,mit Verzerrung und Mix 50 %,418.1,2.01
-klassik_vca,nur Kompression,126.2,0.61
-klassik_vca,mit Sidechain-Filter,130.1,0.62
-klassik_vca,mit Limiter,171.5,0.82
-klassik_vca,mit Verzerrung und Mix 50 %,387.6,1.86
-bus_vca,nur Kompression,139.0,0.67
-bus_vca,mit Sidechain-Filter,143.7,0.69
-bus_vca,mit Limiter,181.5,0.87
-bus_vca,mit Verzerrung und Mix 50 %,408.3,1.96
-vintage_fet,nur Kompression,164.3,0.79
-vintage_fet,mit Sidechain-Filter,159.0,0.76
-vintage_fet,mit Limiter,207.3,0.99
-vintage_fet,mit Verzerrung und Mix 50 %,433.4,2.08
-opto,nur Kompression,148.8,0.71
-opto,mit Sidechain-Filter,154.1,0.74
-opto,mit Limiter,192.0,0.92
-opto,mit Verzerrung und Mix 50 %,418.1,2.01
+digital,nur Kompression,63.7,0.31
+digital,mit Sidechain-Filter,68.1,0.33
+digital,mit Limiter,106.4,0.51
+digital,mit Verzerrung und Mix 50 %,335.4,1.61
+digital,RMS,51.8,0.25
+studio_vca,nur Kompression,148.9,0.71
+studio_vca,mit Sidechain-Filter,153.4,0.74
+studio_vca,mit Limiter,191.4,0.92
+studio_vca,mit Verzerrung und Mix 50 %,418.4,2.01
+studio_fet,nur Kompression,148.3,0.71
+studio_fet,mit Sidechain-Filter,153.2,0.74
+studio_fet,mit Limiter,190.9,0.92
+studio_fet,mit Verzerrung und Mix 50 %,417.6,2.00
+klassik_vca,nur Kompression,126.1,0.61
+klassik_vca,mit Sidechain-Filter,129.9,0.62
+klassik_vca,mit Limiter,171.0,0.82
+klassik_vca,mit Verzerrung und Mix 50 %,387.5,1.86
+bus_vca,nur Kompression,138.5,0.67
+bus_vca,mit Sidechain-Filter,143.4,0.69
+bus_vca,mit Limiter,181.1,0.87
+bus_vca,mit Verzerrung und Mix 50 %,407.8,1.96
+vintage_fet,nur Kompression,163.9,0.79
+vintage_fet,mit Sidechain-Filter,158.7,0.76
+vintage_fet,mit Limiter,207.0,0.99
+vintage_fet,mit Verzerrung und Mix 50 %,432.8,2.08
+opto,nur Kompression,148.4,0.71
+opto,mit Sidechain-Filter,153.7,0.74
+opto,mit Limiter,191.4,0.92
+opto,mit Verzerrung und Mix 50 %,417.6,2.00
