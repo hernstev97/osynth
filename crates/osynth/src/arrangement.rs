@@ -1096,7 +1096,9 @@ impl Arrangement {
                     self.wz.marquee = None;
                 }
                 if w.ueber_geste() {
-                    self.geste_druecken(w, m, &mods, ueber_clip.as_ref(), p, auswahl, aktionen);
+                    // af-58: Länge der Samples für die Überblendung (aus den Wellenform-Übersichten)
+                    let mut dauer = |a: &osynth_modell::AudioClip| wellen.holen(&a.sample.inhalt, || sample_pfad(&a.sample), ui.ctx()).map(|u| u.dauer_s());
+                    self.geste_druecken(w, m, &mods, ueber_clip.as_ref(), p, auswahl, aktionen, &mut dauer);
                 }
             }
         }
@@ -1187,7 +1189,8 @@ impl Arrangement {
                         auswahl.clips.push(id.clone());
                     }
                     let griff = b::clip(p, id).filter(|_| wz == Werkzeug::Zeiger).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px));
-                    if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m)) {
+                    let mut dauer = |a: &osynth_modell::AudioClip| wellen.holen(&a.sample.inhalt, || sample_pfad(&a.sample), ui.ctx()).map(|u| u.dauer_s());
+                    if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m, &mut dauer)) {
                         self.ziehen = Some(Ziehen::Griff(z));
                     } else if let Some(re) = rand(m, *cr) {
                         if let Some(c) = b::clip(p, id) {
@@ -1771,19 +1774,10 @@ pub fn wellenform_zeichnen(
     pa.add(egui::Shape::mesh(mesh));
 }
 
-/// Verstärkung der Blenden an der Clipzeit `t` (Schläge), linear wie in der Engine.
+/// Verstärkung der Blenden an der Clipzeit `t` (Schläge), mit derselben Kurve wie in der
+/// Engine (OSY-88).
 fn blenden_faktor(c: &Clip, a: &osynth_modell::AudioClip, t: f64) -> f32 {
-    // mit Überblendung (OSY-54) ist die Blende länger und reicht über die Clipgrenze
-    let mut g = 1.0;
-    if a.einblenden > 0.0 && t < a.einblenden {
-        let u = a.ueber_anfang.max(0.0);
-        g *= ((t + u) / (a.einblenden + u)).max(0.0);
-    }
-    if a.ausblenden > 0.0 && c.laenge - t < a.ausblenden {
-        let u = a.ueber_ende.max(0.0);
-        g *= ((c.laenge - t + u) / (a.ausblenden + u)).max(0.0);
-    }
-    g as f32
+    crate::clipgriffe::blenden_faktor(c, a, t)
 }
 
 pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, noten: &[osynth_modell::Note], px_pro_schlag: f64, farbe: Color32) {

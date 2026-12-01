@@ -169,6 +169,8 @@ fn kaputt_einlegen(kern: &mut Kern, kanal: usize, wert_bei: (usize, f32)) {
             pegel: 1.0,
             ein: 0.0,
             aus: 0.0,
+            ein_exp: 1.0,
+            aus_exp: 1.0,
             kante: 0.0,
             schleife: 0.0,
             schleife_anker: 0.0,
