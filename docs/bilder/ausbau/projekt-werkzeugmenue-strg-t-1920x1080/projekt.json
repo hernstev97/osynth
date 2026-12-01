@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "titel": "Vorführung",
+  "tempo": 120.0,
+  "taktart": {
+    "zaehler": 4,
+    "nenner": 4
+  },
+  "loop_bereich": {
+    "an": false,
+    "start": 0.0,
+    "ende": 16.0
+  },
+  "metronom": {
+    "an": false,
+    "pegel_db": -12.0,
+    "einzaehler_takte": 1
+  },
+  "marker": [],
+  "spuren": [],
+  "busse": [],
+  "master": {
+    "lautstaerke_db": 0.0,
+    "pan": 0.0,
+    "stumm": false,
+    "solo": false,
+    "geraete": [],
+    "sends": [],
+    "ausgang": {
+      "art": "master"
+    }
+  }
+}

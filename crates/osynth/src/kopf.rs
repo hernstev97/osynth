@@ -354,6 +354,10 @@ impl Kopf {
                     aktionen.push(Aktion::Einstellungen(None));
                     ui.close();
                 }
+                if malen::menue_eintrag(ui, "Tastenkürzel …", &tasten::text(Taste::KuerzelUebersicht), true).clicked() {
+                    aktionen.push(Aktion::KuerzelUebersicht);
+                    ui.close();
+                }
                 malen::menue_trenner(ui);
                 malen::menue_titel(ui, "Projektname");
                 let t = self.titel.get_or_insert_with(|| titel.clone());
