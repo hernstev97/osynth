@@ -403,3 +403,20 @@ Daraus (M): Der Detektor hört bei „nur Mitte“ mit dem Anteil `p` die Mischu
 die Pegeländerung linear anteilig, `(1 − p)·g + p`.
 
 ![Kopplung](bilder/kopplung.png)
+
+## 10. Prüfungen zum Stand der dritten Reihe
+
+Alle offline und stumm, mit `nice -n 19`, drei Build-Jobs und vier Test-Threads.
+
+| Prüfung | Ergebnis |
+|---|---|
+| `cargo test -p osynth-modell -p osynth-geraete -p osynth-engine -p osynth-messplatz -p projektstand` | 790 bestanden, 0 fehlgeschlagen, 4 schon vorher mit `#[ignore]` markiert |
+| ausgelassen | `sidechain_vst3::pro_c3_mit_sidechain` (osynth-engine): Der Test lädt Pro-C 3 über yabridge und zählte damit als FabFilter-Lauf |
+| `cargo test -p osynth --lib --test eigen_multiband --test eigen_limiter --test eigen_kompressor --test eigen_werkzeug --test mixer_inserts` (Sandbox, eigener `OSYNTH_DEMO_ORDNER`) | 243 bestanden, 0 fehlgeschlagen |
+| ohne Speicherreservierung im Audio-Pfad (`crates/osynth-geraete/tests/multiband_echtzeit.rs`) | bestanden |
+| Blockgrößen 1 bis 4096, `NaN`/`Inf` auf einem und beiden Kanälen und der Sidechain (`tests/multiband.rs`) | bestanden |
+| `cargo tree -p osynth -e normal \| grep -iE "x11\|xcb\|xlib"` | leer |
+
+Rechenlast, sechs regelnde Bänder bei 48 kHz, ohne Überabtastung: 7 bis 10 % eines Kerns im
+Modus „Dynamisch“, wie vor dem Umbau (grobe Messung; der Rechner war währenddessen durch
+andere Builds ausgelastet, die Einzelwerte streuen um ein Drittel).
