@@ -12,8 +12,8 @@ Original gemessen.
 
 | Paket | Branch | Inhalt | Stand |
 |---|---|---|---|
-| M | `feat/osy-63-messarten` | Messplatz: Vor-Echo, Zeitverhalten dynamischer Bänder (auch über die Sidechain), Summe der Crossover, True Peak, Aliasing über die Frequenz, Lautheit | läuft |
-| Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen (Tilt, Brickwall, Allpass), Phasenmodi, Charakter, Auto Gain, Q-Zählung | läuft |
+| M | `feat/osy-63-messarten` | Messplatz: Vor-Echo, Zeitverhalten dynamischer Bänder (auch über die Sidechain), Summe der Crossover, True Peak, Aliasing über die Frequenz, Lautheit, kanalgetrennte Auswertung | fertig, zusammengeführt; Prüfreihe bestanden (462 Fälle, 6030 Prüfungen), `docs/messplatz-pruefung.md` |
+| Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen (Tilt, Brickwall, Allpass), Phasenmodi, Charakter, Auto Gain, Q-Zählung | erster Schritt zusammengeführt, Bericht `docs/messungen/messplatz/q1-eq-filter-phase/bericht.md`; Nacharbeit läuft (Charakter in den Höhen, Zwischenflanken, Steilwand nahe Nyquist) |
 | Q2 | `feat/osy-59-eq-dynamik` | Kanal-EQ: dynamische Bänder nach Messung, spektrale Dynamik, EQ-Match | läuft |
 | L | `feat/osy-60-limiter-dsp` | Limiter: acht Stile nach Messung, Oversampling bis 32×, True Peak, Lautheit mit Zielen, Dither mit Noise Shaping, Audition | läuft |
 | MB | `feat/osy-61-multiband-dsp` | Multiband-Dynamik: neues Gerät, Rechenkern, Modell, Engine, Messplatz-Kandidat | läuft |
