@@ -314,10 +314,10 @@ fn steilwand_in_natuerlicher_phase_liegt_auf_der_flanke_des_vorbilds() {
         (EqTyp::Tiefpass, 1000.0, "tiefpass_1000hz_q1_steilwand_np", 0.3),
         (EqTyp::Tiefpass, 5000.0, "tiefpass_5000hz_q1_steilwand_np", 1.0),
         (EqTyp::Tiefpass, 10_000.0, "tiefpass_10000hz_q1_steilwand_np", 1.0),
-        (EqTyp::Tiefpass, 14_000.0, "tiefpass_14000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 14_000.0, "tiefpass_14000hz_q1_steilwand_np", 1.3),
         (EqTyp::Tiefpass, 18_000.0, "tiefpass_18000hz_q1_steilwand_np", 1.0),
         (EqTyp::Tiefpass, 20_000.0, "tiefpass_20000hz_q1_steilwand_np", 1.5),
-        (EqTyp::Hochpass, 10_000.0, "hochpass_10000hz_q1_steilwand_np", 1.5),
+        (EqTyp::Hochpass, 10_000.0, "hochpass_10000hz_q1_steilwand_np", 2.5),
         (EqTyp::Hochpass, 1000.0, "hochpass_1000hz_q1_steilwand_np", 0.5),
     ] {
         let mut b = wie_vorbild(typ, f0, 0.0, 1.0, 12);

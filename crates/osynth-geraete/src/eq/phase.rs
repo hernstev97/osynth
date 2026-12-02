@@ -16,8 +16,9 @@
 //! Samples Latenz. Hier rechnen die Bänder wie ohne Latenz (minimalphasig, Betrag schon wie
 //! das Vorbild), und der Kern ist die **Korrektur** `C = H_analog / H_digital`: fast nur Phase,
 //! nur nahe der halben Abtastrate von 1 verschieden und deshalb kurz (halbe Länge 256, Block
-//! 64, zusammen 320 Samples). Zwischen 0,96 und 1,0 · halbe Abtastrate läuft die Korrektur
-//! weich auf 1 aus (ein reelles Filter hat dort die Phase 0), wie beim Vorbild.
+//! 64, zusammen 320 Samples). Zur halben Abtastrate hin läuft die Korrektur weich auf 1 aus
+//! (ein reelles Filter hat dort die Phase 0), mit dem Verlauf des Vorbilds
+//! ([`NATUERLICH_AUSLAUF`]).
 //! (A) Die Korrektur klammert Stellen aus, an denen das Vorbild unter −160 dB liegt, und ist
 //! auf ±18 dB begrenzt. Bei der Steilwand folgt sie dem Verhältnis wie das Vorbild bis zu
 //! einem Haltewert und hält ihn bis zur ersten Sperrnullstelle ([`STEILWAND_HALT_DB`]).
@@ -56,8 +57,16 @@ pub const BUDGET: i64 = 4096;
 pub const NATUERLICH_BLOCK: usize = 64;
 /// Natürliche Phase: halbe Länge des Korrekturkerns
 pub const NATUERLICH_HALB: usize = 256;
-/// Natürliche Phase: bis zu diesem Anteil der halben Abtastrate gilt die volle Korrektur (M)
+/// Natürliche Phase: bis zu diesem Anteil der halben Abtastrate ist die Korrektur praktisch voll
+/// (98 %) (M)
 pub const NATUERLICH_BIS: f64 = 0.96;
+/// Natürliche Phase: Zur halben Abtastrate hin läuft die Korrektur mit
+/// `tanh(Abstand / (NATUERLICH_AUSLAUF · halbe Abtastrate))` auf 1 aus (400 Hz bei 48 kHz).
+/// (M) So verläuft die Korrektur des Vorbilds (Phase bei 48 kHz, Anteil des vollen Werts:
+/// 0,77 bei 23,6 kHz, 0,45 bei 23,8 kHz, 0,24 bei 23,9 kHz, 0,12 bei 23,95 kHz). Der erste Bau
+/// blendete mit einem Kosinus zwischen 0,96 und 1,0 aus; dessen Kanten gaben dem Kern ein
+/// Vorschwingen 16 bis 64 Samples vor der Mitte (−45 statt −63 dB).
+pub const NATUERLICH_AUSLAUF: f64 = 1.0 / 60.0;
 /// Steilwand in der natürlichen Phase: Bis zu diesem Betrag in dB folgt die Korrektur dem
 /// Verhältnis „analoges Vorbild durch digitales Filter“, als (Bandfrequenz durch halbe
 /// Abtastrate, dB), dazwischen geradlinig. Darüber hält sie ihren Wert bis zur ersten
@@ -426,8 +435,7 @@ impl Phase {
         let mut m = [[(1.0f64, 0.0f64), (0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)]];
         let mal = |a: (f64, f64), b: (f64, f64)| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
         let gewicht = if self.natuerlich {
-            let x = ((f / ny - NATUERLICH_BIS) / (1.0 - NATUERLICH_BIS)).clamp(0.0, 1.0);
-            0.5 * (1.0 + (PI * x).cos())
+            ((1.0 - f / ny).max(0.0) / NATUERLICH_AUSLAUF).tanh()
         } else {
             1.0
         };
