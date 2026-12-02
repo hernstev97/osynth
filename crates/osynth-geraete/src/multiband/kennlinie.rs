@@ -130,8 +130,9 @@ pub const RELEASE_WEG_1: [(f64, f64); 7] = [(0.0, 112.0), (0.1, 115.0), (0.2, 12
 /// Release: zweiter Pol (M; bei 0 % ist er nicht messbar, (A) 0,5 ms)
 pub const RELEASE_WEG_2: [(f64, f64); 7] = [(0.0, 0.5), (0.1, 3.0), (0.2, 41.0), (0.35, 122.0), (0.5, 120.0), (0.75, 250.0), (1.0, 600.0)];
 /// Der Attack ist nie schneller als dieser Anteil einer Periode der Bandmitte (M: 3,7 ms im
-/// Band 30–200 Hz gegenüber 0,15 ms im Band 3–20 kHz bei 0 %; (A) die Formel).
-pub const ATTACK_PERIODEN_MIN: f64 = 0.35;
+/// Band 30–200 Hz gegenüber 0,15 ms im Band 3–20 kHz bei 0 %; (A) die Formel. Bandfilter und
+/// Hüllkurve des Detektors brauchen selbst rund eine halbe Periode der unteren Bandgrenze).
+pub const ATTACK_PERIODEN_MIN: f64 = 0.1;
 
 /// Zeitkonstante des Attack in Sekunden. `mitte_hz`: geometrische Mitte des Bereichs, auf den
 /// das Band hört.
@@ -247,7 +248,7 @@ mod tests {
         assert!((attack_s(1.0, 632.0) - 0.252).abs() < 1e-9);
         assert!((attack_s(0.75, 632.0) - 0.080).abs() < 1e-9);
         // tiefe Bänder: nicht schneller als ein Drittel der Periode
-        assert!((attack_s(0.0, 77.0) - 0.35 / 77.0).abs() < 1e-12);
+        assert!((attack_s(0.0, 77.0) - 0.1 / 77.0).abs() < 1e-12);
         let (a, b) = release_s(0.2);
         assert!((a - 0.121).abs() < 1e-9 && (b - 0.041).abs() < 1e-9);
         // monoton über den Reglerweg

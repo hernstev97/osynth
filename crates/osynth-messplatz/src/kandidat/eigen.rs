@@ -65,6 +65,18 @@
 //! Für ein anderes Filter zusätzlich Art (18), Q (21) und bei Shelf, Hoch- und Tiefpass die
 //! Flanke (22). Gain wirkt nur bei Glocke, Shelf und Kippe. Die Gain-Skalierung (ID 1, 0…2,
 //! Vorgabe 1) multipliziert die Gains aller Bänder.
+//!
+//! ## Ein Band in der Multiband-Dynamik anlegen (`eigen:multiband`)
+//! Sechs Plätze (0…5), in der Werkseinstellung ist keiner belegt. Die ID eines Band-Parameters
+//! ist `16 + 32 · platz + k` ([`osynth_modell::multiband_param::band`]): k = 0 angelegt, 1 an,
+//! 2 von (Hz), 3 bis (Hz), 4 Flanke unten, 5 Flanke oben (dB/Okt), 6 Art (Kompression,
+//! Expansion), 7 Schwelle, 8 Bereich, 9 Ratio, 10 Knie, 11 Attack, 12 Release (0…1),
+//! 13 Lookahead (ms), 14 Pegel, 15 Balance Mitte/Seite, 16 Kopplung (0…2), 17 Kanal, 18 Quelle,
+//! 19 Erkennung frei, 20 und 21 ihr Bereich, 22 Solo, 23 Stumm, 24 Abhören. Global: 0 Modus
+//! (Dynamisch, Linear, Minimal), 1 Überabtastung (Aus, 2×, 4×), 2 Lookahead, 3 Mix (0…2),
+//! 4 Eingang, 5 Ausgang. Wie beim Kanal-EQ legt das Setzen eines Band-Parameters das Band an;
+//! ein neues Band ist neutral (Bereich 0 dB). Modus, Überabtastung und Lookahead-Schalter
+//! bestimmen die Latenz und gelten ab dem nächsten [`Kandidat::neu_starten`].
 use super::anzeige::{Einheit, gleich_machen, zahl_lesen};
 use super::{Kandidat, Parameter};
 use crate::aufnahme::{KandidatInfo, ParamStand, Stereo};

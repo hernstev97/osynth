@@ -704,7 +704,7 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter"]);
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband"]);
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty() && !i.instrument));
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
     }

@@ -51,8 +51,9 @@ pub fn lookahead_samples(abtastrate: f64) -> usize {
 
 /// Zwei Grenzen gelten als dieselbe, wenn sie um weniger als diesen Faktor auseinander liegen
 const GLEICH: f64 = 1.0005;
-/// Mindestbreite eines Bands als Frequenzverhältnis (ein Zwölftelton)
-const MIN_BREITE: f64 = 1.004_824;
+/// Mindestbreite eines Bands als Frequenzverhältnis: 0,8 Oktaven (M: Ein am Vorbild auf
+/// 1000–1500 Hz gestelltes Band rechnet von 1000 bis 1741 Hz; die obere Grenze weicht)
+pub const MIN_BREITE: f64 = 1.741_101;
 
 /// Einstellungen eines Bands, wie die Parameter sie setzen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,8 +248,17 @@ pub fn ordnen(w: &[BandWerte; MB_BAENDER], nyquist: f64) -> ([Option<Geordnet>; 
     (aus, folge, n)
 }
 
-/// Attack/Release auf dem Betrag der Pegeländerung (dB): ein Glied mit Attack und erstem
-/// Release-Pol, dahinter der zweite Release-Pol (steigt sofort).
+/// Attack/Release auf der Regelgröße `u` (dB): die Pegeländerung mit dem Vorzeichen, bei dem
+/// „Pegel am Detektor steigt“ immer „`u` steigt“ heißt (über der Schwelle der Betrag, darunter
+/// sein Negatives). So gilt der Attack, wenn das Signal lauter wird, und das Release, wenn es
+/// leiser wird (M: Ein Gate öffnet mit der Attack-Zeit und schließt mit der Release-Zeit).
+///
+/// Zwei Glieder: `y1` folgt mit Attack und erstem Release-Pol. `y2` glättet `y1` mit dem
+/// zweiten Release-Pol und lädt sich doppelt so langsam auf (höchstens 250 ms); der Ausgang ist der größere von
+/// beiden. Nach anhaltendem Pegel ist `y2` geladen und das Release hat zwei Pole (M); nach
+/// einer kurzen Spitze ist es das kaum, und das Release folgt nur dem ersten Pol (M: nach
+/// 20 ms Dauer 240 ms statt 361 ms bis 63 % bei Release 50 %; (A) die Ladezeit: nach 1 s ist
+/// das Vorbild voll geladen).
 #[derive(Clone, Copy, Debug, Default)]
 struct Ballistik {
     y1: f64,
@@ -257,17 +267,18 @@ struct Ballistik {
 
 impl Ballistik {
     #[inline]
-    fn schritt(&mut self, ziel: f64, a_att: f64, a_rel1: f64, a_rel2: f64) -> f64 {
+    fn schritt(&mut self, ziel: f64, a_att: f64, a_rel1: f64, a_rel2: f64, a_lade: f64) -> f64 {
         let a = if ziel > self.y1 { a_att } else { a_rel1 };
         self.y1 = ziel + a * (self.y1 - ziel);
-        if self.y1 < 1.0e-9 {
+        if self.y1.abs() < 1.0e-9 {
             self.y1 = 0.0;
         }
-        self.y2 = if self.y1 >= self.y2 { self.y1 } else { self.y1 + a_rel2 * (self.y2 - self.y1) };
-        if self.y2 < 1.0e-9 {
+        let b = if self.y1 > self.y2 { a_lade } else { a_rel2 };
+        self.y2 = self.y1 + b * (self.y2 - self.y1);
+        if self.y2.abs() < 1.0e-9 {
             self.y2 = 0.0;
         }
-        self.y2
+        self.y1.max(self.y2)
     }
 }
 
@@ -277,9 +288,11 @@ impl Ballistik {
 /// 92 %, hier 62 % und 94 %).
 const VORLAUF_FENSTER: f64 = 0.8;
 
-/// Mittelung über das Lookahead-Fenster und Verzögerung auf den Signalweg in einem Ring: Der
-/// Ausgang ist das Mittel der rohen Werte von `n − gesamt + vorhalt` bis
-/// `n − gesamt + vorhalt + fenster`.
+/// Mittelung über das Lookahead-Fenster und Verzögerung auf den Signalweg in einem Ring: das
+/// Mittel der rohen Werte von `n − gesamt + vorhalt` bis `n − gesamt + vorhalt + fenster`,
+/// mindestens aber der Wert, der zeitgleich mit dem Signal liegt (`n − gesamt`). So beginnt
+/// der Attack vor dem Einsatz, das Release aber erst, wenn das Signal wirklich leiser wird
+/// (M: mit 20 ms Lookahead beginnt das Release am Vorbild nicht früher).
 #[derive(Clone, Debug)]
 struct Vorlauf {
     ring: Box<[f64]>,
@@ -341,13 +354,14 @@ impl Vorlauf {
             let ende = self.gesamt - self.vorhalt;
             self.summe += self.alt(ende - self.fenster) - self.alt(ende + 1);
         }
-        self.summe / (self.fenster + 1) as f64
+        (self.summe / (self.fenster + 1) as f64).max(self.alt(self.gesamt))
     }
 
-    fn zuruecksetzen(&mut self) {
-        self.ring.fill(0.0);
-        self.summe = 0.0;
+    /// Zustand löschen: der Ring steht überall auf `wert`.
+    fn fuellen(&mut self, wert: f64) {
+        self.ring.fill(wert);
         self.pos = 0;
+        self.nachsummieren();
     }
 }
 
@@ -421,6 +435,7 @@ struct Band {
     a_att: f64,
     a_rel1: f64,
     a_rel2: f64,
+    a_lade: f64,
     /// 1 = normal; fährt für einen Umbau auf 0 (Band neutral) und wieder auf 1
     blende: Rampe,
     /// Modus „Linear“: so viele Samples bleibt das Band nach einem Umbau noch neutral (bis die
@@ -496,6 +511,7 @@ impl Band {
             a_att: 0.0,
             a_rel1: 0.0,
             a_rel2: 0.0,
+            a_lade: 0.0,
             blende: Rampe::neu(1.0, UMBAU_S, fs),
             sperre: 0,
             det_bauart: offen,
@@ -530,9 +546,12 @@ impl Band {
             }
         }
         self.huell = [Huellkurve::default(); 2];
-        self.ballistik = [Ballistik::default(); 2];
-        self.vorlauf[0].zuruecksetzen();
-        self.vorlauf[1].zuruecksetzen();
+        // Stille am Eingang ist der Ausgangspunkt: Ein Band, das unter der Schwelle arbeitet
+        // (Gate, Kompression aufwärts), beginnt mit seiner vollen Pegeländerung (M)
+        let ruhe = if self.kennlinie.ueber_schwelle() { 0.0 } else { -self.kennlinie.gain_db(-200.0).abs() };
+        self.ballistik = [Ballistik { y1: ruhe, y2: ruhe }; 2];
+        self.vorlauf[0].fuellen(ruhe);
+        self.vorlauf[1].fuellen(ruhe);
         self.det_aus = [0.0; 2];
         self.dyn_db = [0.0; 2];
         self.pegel_det = -200.0;
@@ -814,6 +833,7 @@ impl Kern {
                 r.einrasten();
             }
             b.blende.setzen(1.0);
+            b.kennlinie = Kennlinie { art: b.kennlinie.art, schwelle: b.schwelle.wert(), bereich: b.bereich.wert(), ratio: b.ratio.wert(), knie: b.knie.wert() };
             b.det_bauart = Bauart { unten: None, oben: None };
             b.det_n = 0;
             // Gain in Ruhe (ohne Regelung), damit die Filter nicht erst hingleiten müssen
@@ -942,6 +962,8 @@ impl Kern {
             let (r1, r2) = release_s(w.release);
             b.a_rel1 = koeff(r1, fs);
             b.a_rel2 = koeff(r2, fs);
+            // doppelt so langsam laden wie entladen, höchstens 250 ms (M: nach 1 s voll geladen)
+            b.a_lade = koeff((2.0 * r2).min(0.25), fs);
             // Solo-Bandpass auf dem Signalweg (nur „Dynamisch“ braucht ihn)
             if self.modus == MbModus::Dynamisch {
                 let n = bandpass(&b.bauart, von, bis, fs, &mut ab);
@@ -1061,11 +1083,12 @@ impl Kern {
             let laut = b.laut.weiter();
             let blende = b.blende.weiter();
             let balance = b.balance.weiter();
+            // Regelgröße mit dem Vorzeichen „lauter = größer“ (siehe `Ballistik`)
+            let richtung = if b.kennlinie.ueber_schwelle() { 1.0 } else { -1.0 };
             for c in 0..2 {
-                let ziel = b.kennlinie.gain_db(pegel[c]);
-                let betrag = b.ballistik[c].schritt(ziel.abs(), b.a_att, b.a_rel1, b.a_rel2);
-                let roh = betrag.copysign(b.kennlinie.bereich);
-                let mut dyn_db = b.vorlauf[c].schritt(roh);
+                let ziel = richtung * b.kennlinie.gain_db(pegel[c]).abs();
+                let u = b.ballistik[c].schritt(ziel, b.a_att, b.a_rel1, b.a_rel2, b.a_lade);
+                let mut dyn_db = b.vorlauf[c].schritt(u).abs().copysign(b.kennlinie.bereich);
                 if b.ms && kopplung > 1.0 {
                     // nur Mitte bzw. nur Seite: der andere Anteil wird entsprechend weniger geregelt
                     let gewaehlt = (c == 1) == w.seite;

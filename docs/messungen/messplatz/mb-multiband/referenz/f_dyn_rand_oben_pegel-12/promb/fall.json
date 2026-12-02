@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "f_dyn_rand_oben_pegel-12_promb",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 960,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 139, "name": "Processing Mode", "normiert": 0.5, "text": "Dynamic Phase"},
+      {"id": 140, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+      {"id": 141, "name": "Lookahead Enabled", "normiert": 1.0, "text": "On"},
+      {"id": 1, "name": "Band 1 Low Crossover", "normiert": 0.7406162498721188, "text": "5000.0 Hz"},
+      {"id": 3, "name": "Band 1 High Crossover", "normiert": 1.0, "text": "30000 Hz"},
+      {"id": 0, "name": "Band 1 State", "normiert": 0.5, "text": "Enabled"},
+      {"id": 13, "name": "Band 1 Level", "normiert": 0.30000001192092896, "text": "-12.00 dB"}
+    ],
+    "zustand_sha256": "d9bde85e8b0a30cd075fb267dfd696daa1a18ccffd62dd88901a3a28c7ecfa65"
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 48000
+  }
+}

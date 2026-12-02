@@ -1,0 +1,2968 @@
+{
+ "n_dyn_1band": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 65.18555,
+  "phase_grad": 3.1805547258540673e-15
+ },
+ "n_dyn_2nebeneinander": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.928655e-15,
+  "bei_hz": 65.18555,
+  "phase_grad": 5.684342e-14
+ },
+ "n_dyn_2luecke": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.350058453174601e-14,
+  "bei_hz": 21.97266,
+  "phase_grad": 7.592674886080801e-14
+ },
+ "n_dyn_4ganz": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 8.678947232426294e-15,
+  "bei_hz": 306.1523,
+  "phase_grad": 6.638508286080802e-14
+ },
+ "n_dyn_6gemischt": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.639356696485258e-14,
+  "bei_hz": 30.0293,
+  "phase_grad": 7.274618886080802e-14
+ },
+ "n_lin_1band": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.3378685259918301e-22,
+  "bei_hz": 1683.838,
+  "phase_grad": 4.792439887541744e-21
+ },
+ "n_lin_2nebeneinander": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.3378685259918301e-22,
+  "bei_hz": 1683.838,
+  "phase_grad": 4.792439887541744e-21
+ },
+ "n_lin_2luecke": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.3378685259918301e-22,
+  "bei_hz": 1683.838,
+  "phase_grad": 4.792439887541744e-21
+ },
+ "n_lin_4ganz": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.3378685259918301e-22,
+  "bei_hz": 1683.838,
+  "phase_grad": 4.792439887541744e-21
+ },
+ "n_lin_6gemischt": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.3378685259918301e-22,
+  "bei_hz": 1683.838,
+  "phase_grad": 4.792439887541744e-21
+ },
+ "n_min_1band": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.2750829818537564e-05,
+  "bei_hz": 333.9844,
+  "phase_grad": 0.0004826851732104842
+ },
+ "n_min_2nebeneinander": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0006473528953303345,
+  "bei_hz": 166.9922,
+  "phase_grad": 0.008950173710218223
+ },
+ "n_min_2luecke": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0006303430707219997,
+  "bei_hz": 164.7949,
+  "phase_grad": 0.00888079408144904
+ },
+ "n_min_4ganz": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 8.180325525738384e-05,
+  "bei_hz": 201.416,
+  "phase_grad": 0.0011758684877349879
+ },
+ "n_min_6gemischt": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.00010961239519762368,
+  "bei_hz": 364.7461,
+  "phase_grad": 0.0019318363562206287
+ },
+ "n_min_1band_flanke6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 2.406851e-06,
+  "bei_hz": 20.50781,
+  "phase_grad": 1.6124009987277783e-05
+ },
+ "n_min_1band_flanke12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 4.923828947433342e-06,
+  "bei_hz": 20.50781,
+  "phase_grad": 6.393725911379988e-05
+ },
+ "n_min_1band_flanke18": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.2750829818537564e-05,
+  "bei_hz": 333.9844,
+  "phase_grad": 0.0004826851732104842
+ },
+ "n_min_1band_flanke36": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 5.305910665298786e-05,
+  "bei_hz": 293.7012,
+  "phase_grad": 0.0006519779358313826
+ },
+ "n_min_1band_flanke48": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 9.813909240498361e-05,
+  "bei_hz": 284.9121,
+  "phase_grad": 0.001317460999132436
+ },
+ "n_min_1band_flanke12_48": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.0496856041772618e-05,
+  "bei_hz": 20.50781,
+  "phase_grad": 7.042344998353656e-05
+ },
+ "n_dyn_1band_flanke48": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 9.643275e-16,
+  "bei_hz": 2751.709,
+  "phase_grad": 5.684341886080802e-14
+ },
+ "n_lin_1band_flanke48": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.3378685259918301e-22,
+  "bei_hz": 1683.838,
+  "phase_grad": 4.792439887541744e-21
+ },
+ "f_dyn_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.00857841900045031,
+  "bei_hz": 630.6152,
+  "phase_grad": 0.030085578890655995
+ },
+ "f_dyn_pegel-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0012477530874868137,
+  "bei_hz": 640.1367,
+  "phase_grad": 0.00364808070789735
+ },
+ "f_dyn_pegel+6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0004884607468595981,
+  "bei_hz": 121.582,
+  "phase_grad": 0.003597259223827365
+ },
+ "f_dyn_pegel+12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0009057375783048105,
+  "bei_hz": 106.9336,
+  "phase_grad": 0.007917582170392734
+ },
+ "f_dyn_pegel_min": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.6988594005643378,
+  "bei_hz": 1437.012,
+  "phase_grad": 2.7793786150757427
+ },
+ "f_dyn_flanke6_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.539238094272756,
+  "bei_hz": 630.6152,
+  "phase_grad": 5.270037086622679
+ },
+ "f_dyn_flanke12_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.3172808667127809,
+  "bei_hz": 1946.045,
+  "phase_grad": 1.0499208910171696
+ },
+ "f_dyn_flanke18_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.4358796817099897,
+  "bei_hz": 640.1367,
+  "phase_grad": 2.4870055586080326
+ },
+ "f_dyn_flanke36_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.012345900197960002,
+  "bei_hz": 2152.588,
+  "phase_grad": 0.04254304688205224
+ },
+ "f_dyn_flanke48_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.004490669520402335,
+  "bei_hz": 276.8555,
+  "phase_grad": 0.04550464831230272
+ },
+ "f_dyn_flanke12_48_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.200894748977383,
+  "bei_hz": 353.7598,
+  "phase_grad": 21.298766834422423
+ },
+ "f_dyn_schmal_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.32709597614633656,
+  "bei_hz": 2091.064,
+  "phase_grad": 1.2190989207738525
+ },
+ "f_dyn_solostumm1": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.041711516283982064,
+  "bei_hz": 19330.81,
+  "phase_grad": 0.0009859077642602188
+ },
+ "f_dyn_solostumm2": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 4.135884190999647,
+  "bei_hz": 1375.488,
+  "phase_grad": 16.42155292349564
+ },
+ "f_dyn_solostumm3": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.041711516283982064,
+  "bei_hz": 19330.81,
+  "phase_grad": 0.0009859077642602188
+ },
+ "f_dyn_2neben_-6_-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.024084081356497755,
+  "bei_hz": 2121.826,
+  "phase_grad": 0.10691500130860376
+ },
+ "f_dyn_2neben_-6_+6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.022391174413638915,
+  "bei_hz": 433.5938,
+  "phase_grad": 0.09639778888985262
+ },
+ "f_lin_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.004685191811824474,
+  "bei_hz": 254.1504,
+  "phase_grad": 2.129935005684342e-05
+ },
+ "f_lin_pegel-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0025717740134081346,
+  "bei_hz": 116.4551,
+  "phase_grad": 7.63346e-06
+ },
+ "f_lin_pegel+6": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0044739642311926175,
+  "bei_hz": 109.8633,
+  "phase_grad": 5.16544e-06
+ },
+ "f_lin_pegel+12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.011749239106134457,
+  "bei_hz": 104.0039,
+  "phase_grad": 1.2902910043573827e-05
+ },
+ "f_lin_pegel_min": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.009749959565050759,
+  "bei_hz": 281.25,
+  "phase_grad": 9.561636005684342e-05
+ },
+ "f_lin_flanke6_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.003698887263231865,
+  "bei_hz": 20.50781,
+  "phase_grad": 4.588486e-05
+ },
+ "f_lin_flanke12_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0029410575685233364,
+  "bei_hz": 20.50781,
+  "phase_grad": 9.123085056843419e-06
+ },
+ "f_lin_flanke18_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.002827397478201543,
+  "bei_hz": 83.49609,
+  "phase_grad": 1.3004330005296989e-05
+ },
+ "f_lin_flanke36_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.010990393776712182,
+  "bei_hz": 243.1641,
+  "phase_grad": 2.301367005684342e-05
+ },
+ "f_lin_flanke48_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.020098669142312175,
+  "bei_hz": 236.5723,
+  "phase_grad": 2.086568005684342e-05
+ },
+ "f_lin_flanke12_48_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0029435045802324866,
+  "bei_hz": 20.50781,
+  "phase_grad": 2.060317005684342e-05
+ },
+ "f_lin_schmal_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0002520745696372728,
+  "bei_hz": 1157.227,
+  "phase_grad": 5.804734015095227e-06
+ },
+ "f_lin_solostumm1": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.4563014261061937,
+  "bei_hz": 20.50781,
+  "phase_grad": 0.0028984479992041922
+ },
+ "f_lin_solostumm2": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.011398286973097527,
+  "bei_hz": 293.7012,
+  "phase_grad": 0.00022849460017053026
+ },
+ "f_lin_solostumm3": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 1.4563014261061937,
+  "bei_hz": 20.50781,
+  "phase_grad": 0.0028984479992041922
+ },
+ "f_lin_2neben_-6_-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0025756868929618926,
+  "bei_hz": 116.4551,
+  "phase_grad": 9.204645958839092e-06
+ },
+ "f_lin_2neben_-6_+6": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 0.0025534406256843,
+  "bei_hz": 116.4551,
+  "phase_grad": 8.0335540444253e-06
+ },
+ "f_min_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.0435573831866236e-05,
+  "bei_hz": 364.7461,
+  "phase_grad": 0.0002896487013117621
+ },
+ "f_min_pegel-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.079749111911667e-05,
+  "bei_hz": 339.1113,
+  "phase_grad": 0.00038301292235587425
+ },
+ "f_min_pegel+6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.5492141198467664e-05,
+  "bei_hz": 329.5898,
+  "phase_grad": 0.0006110945713828642
+ },
+ "f_min_pegel+12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 4.069745318169282e-05,
+  "bei_hz": 320.0684,
+  "phase_grad": 0.0007079338500091126
+ },
+ "f_min_pegel_min": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.9674287283777403e-05,
+  "bei_hz": 493.6523,
+  "phase_grad": 0.00010883827314955852
+ },
+ "f_min_flanke6_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 4.536193848991843e-06,
+  "bei_hz": 750.0,
+  "phase_grad": 2.333939860577061e-05
+ },
+ "f_min_flanke12_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 5.606153107962086e-06,
+  "bei_hz": 771.9727,
+  "phase_grad": 6.337030666259125e-05
+ },
+ "f_min_flanke18_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.0435573831866236e-05,
+  "bei_hz": 364.7461,
+  "phase_grad": 0.0002896487013117621
+ },
+ "f_min_flanke36_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 4.888867029251287e-05,
+  "bei_hz": 320.0684,
+  "phase_grad": 0.0003757497496508222
+ },
+ "f_min_flanke48_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 9.147060614900226e-05,
+  "bei_hz": 310.5469,
+  "phase_grad": 0.0008992592303798119
+ },
+ "f_min_flanke12_48_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.0612794615602605e-05,
+  "bei_hz": 20.50781,
+  "phase_grad": 7.731026187229872e-05
+ },
+ "f_min_schmal_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.9366895385175553e-06,
+  "bei_hz": 1174.072,
+  "phase_grad": 6.61809611415265e-05
+ },
+ "f_min_solostumm1": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.041711516283982064,
+  "bei_hz": 19330.81,
+  "phase_grad": 0.0009859077642602188
+ },
+ "f_min_solostumm2": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 9.18811972994149e-06,
+  "bei_hz": 324.4629,
+  "phase_grad": 6.477037186414236e-05
+ },
+ "f_min_solostumm3": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.041711516283982064,
+  "bei_hz": 19330.81,
+  "phase_grad": 0.0009859077642602188
+ },
+ "f_min_2neben_-6_-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.012356623761390573,
+  "bei_hz": 486.3281,
+  "phase_grad": 0.00036676789105172247
+ },
+ "f_min_2neben_-6_+6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.022296648378681283,
+  "bei_hz": 408.6914,
+  "phase_grad": 0.0003666869909295656
+ },
+ "f_dyn_2neben_-12_-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.2324348716535205,
+  "bei_hz": 987.3047,
+  "phase_grad": 1.002094838258905
+ },
+ "f_dyn_3neben_-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.05595784172145546,
+  "bei_hz": 4005.615,
+  "phase_grad": 0.24963269696918644
+ },
+ "f_dyn_2neben_flanke12_48_-6": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.840041649176051,
+  "bei_hz": 1659.668,
+  "phase_grad": 7.242873099036292
+ },
+ "f_dyn_pegel_max": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0018683499666707348,
+  "bei_hz": 229.248,
+  "phase_grad": 0.016466854271754983
+ },
+ "f_dyn_pegel-12_mix50": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0012477530874868137,
+  "bei_hz": 640.1367,
+  "phase_grad": 0.00364808070789735
+ },
+ "f_dyn_pegel-12_mix200": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.3363309597295796,
+  "bei_hz": 265.1367,
+  "phase_grad": 1.3301684428064817
+ },
+ "f_dyn_rand_unten_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.0008732415043350983,
+  "bei_hz": 268.7988,
+  "phase_grad": 0.008000682695218586
+ },
+ "f_dyn_rand_oben_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.000875296097174072,
+  "bei_hz": 8863.037,
+  "phase_grad": 0.007998380536328398
+ },
+ "f_min_rand_unten_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.1988281352515173e-05,
+  "bei_hz": 257.8125,
+  "phase_grad": 0.0002109966981151956
+ },
+ "f_min_rand_oben_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 6.4748365229405636e-06,
+  "bei_hz": 9948.486,
+  "phase_grad": 8.420146448884225e-05
+ },
+ "f_dyn_band_aus_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 65.18555,
+  "phase_grad": 3.1805547258540673e-15
+ },
+ "f_dyn_flanke_n0_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.539238094272756,
+  "bei_hz": 630.6152,
+  "phase_grad": 5.270037086622679
+ },
+ "f_dyn_flanke_n1_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 1.656707758415977,
+  "bei_hz": 630.6152,
+  "phase_grad": 5.9091097707375795
+ },
+ "f_dyn_flanke_n2_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.3172808667127809,
+  "bei_hz": 1946.045,
+  "phase_grad": 1.0499208910171696
+ },
+ "f_dyn_flanke_n3_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.4358796817099897,
+  "bei_hz": 640.1367,
+  "phase_grad": 2.4870055586080326
+ },
+ "f_dyn_flanke_n4_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.00857841900045031,
+  "bei_hz": 630.6152,
+  "phase_grad": 0.030085578890655995
+ },
+ "f_dyn_flanke_n5_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.1453677473065813,
+  "bei_hz": 718.5059,
+  "phase_grad": 0.734341127137661
+ },
+ "f_dyn_flanke_n6_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.012345900197960002,
+  "bei_hz": 2152.588,
+  "phase_grad": 0.04254304688205224
+ },
+ "f_dyn_flanke_n7_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.1035794686124678,
+  "bei_hz": 1317.627,
+  "phase_grad": 0.6961925129978113
+ },
+ "f_dyn_flanke_n8_pegel-12": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 0.004490669520402335,
+  "bei_hz": 276.8555,
+  "phase_grad": 0.04550464831230272
+ },
+ "k_komp_ratio_n0": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 1.8525365419463924e-07,
+  "bei_dbfs": -60.0
+ },
+ "k_komp_ratio_n1": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.006261707325427857,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_ratio_n2": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.025421887374417196,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_ratio_n3": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.08891941563911843,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_ratio_n4": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.22366023625566456,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_ratio_n5": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.4004394950288166,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_knie_n1": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.08622882524880637,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_knie_n2": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.06501432049794786,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_knie_n3": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.052165788850501826,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_knie_n4": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.052165788850501826,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_bereich-6": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.017168305368851833,
+  "bei_dbfs": -28.0
+ },
+ "k_komp_bereich-12": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.018998007698947106,
+  "bei_dbfs": -22.0
+ },
+ "k_komp_bereich-20": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.030339718562174767,
+  "bei_dbfs": -8.0
+ },
+ "k_komp_bereich-12_knie24": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.2004216977528941,
+  "bei_dbfs": -28.0
+ },
+ "k_komp_bereich-12_ratio_max": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.03788356925668168,
+  "bei_dbfs": -20.0
+ },
+ "k_komp_aufwaerts_bereich+6": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.013430582544316394,
+  "bei_dbfs": -30.0
+ },
+ "k_komp_aufwaerts_bereich+12": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.026944219840824957,
+  "bei_dbfs": -30.0
+ },
+ "k_komp_aufwaerts_bereich+12_knie24": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.02026898140282185,
+  "bei_dbfs": -48.0
+ },
+ "k_exp_abwaerts_bereich-12": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.026723054355937137,
+  "bei_dbfs": -30.0
+ },
+ "k_exp_abwaerts_bereich-30": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.4406526232974386,
+  "bei_dbfs": -58.0
+ },
+ "k_exp_abwaerts_ratio_n1": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.005542235753082991,
+  "bei_dbfs": -30.0
+ },
+ "k_exp_abwaerts_ratio_n5": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.440362623297446,
+  "bei_dbfs": -58.0
+ },
+ "k_exp_abwaerts_knie24": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.44008256127870027,
+  "bei_dbfs": -60.0
+ },
+ "k_exp_aufwaerts_bereich+12": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.01903235501341527,
+  "bei_dbfs": -22.0
+ },
+ "k_exp_aufwaerts_ratio_n1": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.005671706299046342,
+  "bei_dbfs": 0.0
+ },
+ "k_exp_aufwaerts_ratio_n5": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.04804541229666093,
+  "bei_dbfs": -20.0
+ },
+ "k_lin_komp_ratio4": {
+  "art": "kennlinie",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "gain_db": 0.018888618104941912,
+  "bei_dbfs": -28.0
+ },
+ "k_min_komp_ratio4": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.01731253642338615,
+  "bei_dbfs": -28.0
+ },
+ "k_komp_ratio4_mix50": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.014630150659336039,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_ratio4_mix200": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 1.9880495815171741,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_schmal_800_1250": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.15443050119421287,
+  "bei_dbfs": -22.0
+ },
+ "k_komp_breit_30_30000": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.02185378354255718,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_rand_periode24": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.2749766602691306,
+  "bei_dbfs": 0.0
+ },
+ "k_komp_rand_periode16": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.007602499639970617,
+  "bei_dbfs": -14.0
+ },
+ "k_komp_rand_periode12": {
+  "art": "kennlinie",
+  "latenz": [
+   960,
+   960
+  ],
+  "gain_db": 0.0027269321787439516,
+  "bei_dbfs": 0.0
+ },
+ "s_attack000_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.4801323,
+    0.9983119329033722
+   ],
+   "ende_db": [
+    -7.766614,
+    -7.788965307178055
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    158.3549,
+    172.62291493766256
+   ],
+   "ende_db": [
+    -1.938804e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.36509373582092763,
+  "bei_s": 0.35725
+ },
+ "s_attack005_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.4811211,
+    0.9983119329033722
+   ],
+   "ende_db": [
+    -7.766587,
+    -7.788965307178055
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    162.0807,
+    172.62291493766256
+   ],
+   "ende_db": [
+    -1.573847e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.335065766341919,
+  "bei_s": 0.35925
+ },
+ "s_attack010_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.4963538,
+    1.044745442657207
+   ],
+   "ende_db": [
+    -7.766499,
+    -7.78888134765865
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    165.0036,
+    172.62289188802455
+   ],
+   "ende_db": [
+    -1.573847e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.26341212950647375,
+  "bei_s": 0.36525
+ },
+ "s_attack020_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8269183999999999,
+    1.3100882263693545
+   ],
+   "ende_db": [
+    -7.766564,
+    -7.788474769592276
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    168.9352,
+    172.62270130965467
+   ],
+   "ende_db": [
+    -3.098675e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.0989213757471612,
+  "bei_s": 1.428
+ },
+ "s_attack035_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    3.9351380000000002,
+    4.437290316443106
+   ],
+   "ende_db": [
+    -7.766356,
+    -7.785687545125711
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    168.93810000000002,
+    172.620568575343
+   ],
+   "ende_db": [
+    -3.098675e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.09743597410630622,
+  "bei_s": 1.43
+ },
+ "s_attack050_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    15.92385,
+    16.200251351564628
+   ],
+   "ende_db": [
+    -7.766421,
+    -7.781081253206906
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    168.93720000000002,
+    172.61700844183633
+   ],
+   "ende_db": [
+    -3.098675e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.09501412990390712,
+  "bei_s": 1.43
+ },
+ "s_attack075_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    80.01446,
+    78.24515832906438
+   ],
+   "ende_db": [
+    -7.766397,
+    -7.772327263401169
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    168.9375,
+    172.6098627325285
+   ],
+   "ende_db": [
+    -3.098675e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.0904612817596786,
+  "bei_s": 1.434
+ },
+ "s_attack100_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    243.8005,
+    237.39654225431028
+   ],
+   "ende_db": [
+    -7.607018,
+    -7.629610430738077
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    171.45270000000002,
+    172.47041587228554
+   ],
+   "ende_db": [
+    -1.163907e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.09025024595414965,
+  "bei_s": 0.56925
+ },
+ "s_attack020_release000": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8269154000000001,
+    1.3100847455974267
+   ],
+   "ende_db": [
+    -7.766537,
+    -7.7884386807906
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    115.4149,
+    116.3865122063165
+   ],
+   "ende_db": [
+    -5.830691e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.11322273336621258,
+  "bei_s": 0.31525
+ },
+ "s_attack020_release005": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8269205000000001,
+    1.3100855044347857
+   ],
+   "ende_db": [
+    -7.766562,
+    -7.788446548450769
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    116.90559999999999,
+    118.65677968547546
+   ],
+   "ende_db": [
+    4.606391e-08,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.10854986039892989,
+  "bei_s": 0.31725
+ },
+ "s_attack020_release010": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8269215,
+    1.3100862967823634
+   ],
+   "ende_db": [
+    -7.766603,
+    -7.788454763546494
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    118.4007,
+    121.99405441553215
+   ],
+   "ende_db": [
+    -3.904183e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.10478751673256959,
+  "bei_s": 0.32125
+ },
+ "s_attack020_release035": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8269296,
+    1.3100886986810565
+   ],
+   "ende_db": [
+    -7.766662,
+    -7.788479666541314
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    262.44960000000003,
+    266.71706452399485
+   ],
+   "ende_db": [
+    -1.573847e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.09051258459980538,
+  "bei_s": 1.312
+ },
+ "s_attack020_release050": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8270199,
+    1.310113972305847
+   ],
+   "ende_db": [
+    -7.767559,
+    -7.788741704631028
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    360.5932,
+    360.75448469947634
+   ],
+   "ende_db": [
+    -1.573847e-05,
+    -1.4154467146358817e-05
+   ]
+  },
+  "verlauf_db": 0.08440073299595507,
+  "bei_s": 1.312
+ },
+ "s_attack020_release075": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8301113,
+    1.3104372703971499
+   ],
+   "ende_db": [
+    -7.797846,
+    -7.7920936739269075
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    844.6439,
+    889.5835556764556
+   ],
+   "ende_db": [
+    -0.000510334,
+    -0.0004601534459098262
+   ]
+  },
+  "verlauf_db": 0.20525089100408378,
+  "bei_s": 2.138
+ },
+ "s_attack020_release100": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8381782,
+    1.3160912241016074
+   ],
+   "ende_db": [
+    -7.876889,
+    -7.850714122750267
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    0.9839446000000001,
+    0.978274280130942
+   ],
+   "ende_db": [
+    -0.7565064,
+    -0.8455469138636721
+   ]
+  },
+  "verlauf_db": 0.13911883547791604,
+  "bei_s": 1.34
+ },
+ "s_stufe_-30_-12": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.9335173999999999,
+    1.397500702243633
+   ],
+   "ende_db": [
+    -3.794349,
+    -3.8152648929257817
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    167.7228,
+    170.22564776772438
+   ],
+   "ende_db": [
+    -2.341913e-05,
+    -5.529234904913299e-08
+   ]
+  },
+  "verlauf_db": 0.05081693472289395,
+  "bei_s": 0.38325
+ },
+ "s_stufe_-36_0": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.7345885,
+    1.1840962899140473
+   ],
+   "ende_db": [
+    -11.44324,
+    -11.47025762307986
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    0.3716548,
+    0.3721937632775128
+   ],
+   "ende_db": [
+    -4.289216e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.16663687666642346,
+  "bei_s": 1.432
+ },
+ "s_dauer_kurz_release050": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8427877,
+    1.3193937034589756
+   ],
+   "ende_db": [
+    -7.922026,
+    -7.88495437873385
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    240.22979999999998,
+    267.84230931773806
+   ],
+   "ende_db": [
+    -4.289216e-05,
+    -1.451502231591645e-05
+   ]
+  },
+  "verlauf_db": 0.6768981479064649,
+  "bei_s": 0.714
+ },
+ "s_dauer_lang_release050": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.8269275,
+    1.310113972305847
+   ],
+   "ende_db": [
+    -7.766639,
+    -7.788741704631028
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    360.615,
+    361.28034454351473
+   ],
+   "ende_db": [
+    -7.846913e-06,
+    -1.4154467146358817e-05
+   ]
+  },
+  "verlauf_db": 0.040181996579290225,
+  "bei_s": 3.874
+ },
+ "s_tief_100hz_a020_r020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    3.876351,
+    8.42108607670347
+   ],
+   "ende_db": [
+    -7.781143,
+    -7.788816118268614
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    173.1298,
+    177.86963882498668
+   ],
+   "ende_db": [
+    -4.48749e-05,
+    -2.1263820032860048e-08
+   ]
+  },
+  "verlauf_db": 0.6014912341204228,
+  "bei_s": 0.3325
+ },
+ "s_hoch_6khz_a020_r020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.545171,
+    0.598000536303554
+   ],
+   "ende_db": [
+    -7.591957,
+    -7.960095329071435
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    0.03289479,
+    0.03309092436090092
+   ],
+   "ende_db": [
+    -5.777665e-05,
+    4.008182528178821e-07
+   ]
+  },
+  "verlauf_db": 0.3681383290714342,
+  "bei_s": 0.314875
+ },
+ "s_tief_100hz_a000_r000": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    3.659758,
+    8.421046655393146
+   ],
+   "ende_db": [
+    -7.78115,
+    -7.788755605190772
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    117.55319999999999,
+    121.58766351826307
+   ],
+   "ende_db": [
+    -5.653233e-05,
+    -2.1263820032860048e-08
+   ]
+  },
+  "verlauf_db": 0.596494034061422,
+  "bei_s": 0.3325
+ },
+ "s_hoch_6khz_a000_r000": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.1529086,
+    0.23624469416510388
+   ],
+   "ende_db": [
+    -7.592218,
+    -7.960123304658099
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    0.03289502,
+    0.03309098969248225
+   ],
+   "ende_db": [
+    -3.079142e-05,
+    4.008182528178821e-07
+   ]
+  },
+  "verlauf_db": 0.3866712483116661,
+  "bei_s": 1.312
+ },
+ "s_breit_30_30000": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.4373583,
+    0.7853314209354874
+   ],
+   "ende_db": [
+    -9.000006,
+    -9.0219102091042
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    164.61509999999998,
+    168.73719127370106
+   ],
+   "ende_db": [
+    4.606391e-08,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.17713425102926905,
+  "bei_s": 0.31325
+ },
+ "s_schmal_800_1250": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    1.929245,
+    1.8325744315142174
+   ],
+   "ende_db": [
+    -2.55318,
+    -2.5689971454236598
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    0.13557439999999998,
+    0.1186620806179235
+   ],
+   "ende_db": [
+    -2.705369e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.17086850220790306,
+  "bei_s": 1.446
+ },
+ "s_lookahead01p0ms": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.42151200000000005,
+    0.6946088272392597
+   ],
+   "ende_db": [
+    -7.766646,
+    -7.7884915604564515
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    169.39170000000001,
+    172.62237179132563
+   ],
+   "ende_db": [
+    -1.573847e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.19507164498377527,
+  "bei_s": 0.31325
+ },
+ "s_lookahead05p0ms": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.27402299999999996,
+    0.35638424456647044
+   ],
+   "ende_db": [
+    -7.76658,
+    -7.788474749200844
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    171.1853,
+    172.62270170983356
+   ],
+   "ende_db": [
+    -4.289216e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.43781656148199577,
+  "bei_s": 0.31325
+ },
+ "s_lookahead20p0ms": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    64.86332,
+    null
+   ],
+   "ende_db": [
+    -7.766499,
+    -7.788474769592276
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    177.4934,
+    172.62270130965467
+   ],
+   "ende_db": [
+    -2.326243e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.552506581288454,
+  "bei_s": 0.31325
+ },
+ "s_lookahead20p0ms_attack000": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    46.16533,
+    125.64292734892038
+   ],
+   "ende_db": [
+    -7.766537,
+    -7.788965307178055
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    167.2128,
+    172.62291493766256
+   ],
+   "ende_db": [
+    -1.938804e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.5385453514430711,
+  "bei_s": 1.344
+ },
+ "s_lookahead_abgeschaltet": {
+  "art": "zeitverhalten",
+  "latenz": [
+   0,
+   0
+  ],
+  "attack": {
+   "t63_ms": [
+    1.4238339999999998,
+    1.443508285200475
+   ],
+   "ende_db": [
+    -7.753895,
+    -7.788501671141682
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    153.88479999999998,
+    172.8012540010168
+   ],
+   "ende_db": [
+    -1.573847e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.6226197551296551,
+  "bei_s": 1.376
+ },
+ "s_exp_abwaerts": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.4962526,
+    0.902355136701317
+   ],
+   "ende_db": [
+    -5.854474e-05,
+    -5.7506790155951245e-08
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    198.6816,
+    163.54254445055875
+   ],
+   "ende_db": [
+    -10.57736,
+    -10.58466724759774
+   ]
+  },
+  "verlauf_db": 1.6536339481577258,
+  "bei_s": 1.414
+ },
+ "s_komp_aufwaerts": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.4527391,
+    0.98775230048246
+   ],
+   "ende_db": [
+    5.841823e-05,
+    -5.7506790155951245e-08
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    206.2809,
+    171.8754292146635
+   ],
+   "ende_db": [
+    11.60549,
+    11.604981060349717
+   ]
+  },
+  "verlauf_db": 1.7561362917675285,
+  "bei_s": 1.418
+ },
+ "s_lin_attack020_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "attack": {
+   "t63_ms": [
+    0.42570420000000003,
+    1.3402893545576642
+   ],
+   "ende_db": [
+    -7.840594,
+    -7.755434698909932
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    167.2012,
+    173.02791746271245
+   ],
+   "ende_db": [
+    4.606391e-08,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.13223573864689175,
+  "bei_s": 1.312
+ },
+ "s_min_attack020_release020": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.2909234,
+    1.3855396958374513
+   ],
+   "ende_db": [
+    -7.769067,
+    -7.788392386480777
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    0.11860889999999999,
+    0.11890708977883453
+   ],
+   "ende_db": [
+    -6.645858e-06,
+    1.2383453200802912e-07
+   ]
+  },
+  "verlauf_db": 0.10400474926838754,
+  "bei_s": 1.426
+ },
+ "s_knie24": {
+  "art": "zeitverhalten",
+  "latenz": [
+   960,
+   960
+  ],
+  "attack": {
+   "t63_ms": [
+    0.7868978,
+    1.256911320772891
+   ],
+   "ende_db": [
+    -7.770331,
+    -7.791848328298719
+   ]
+  },
+  "release": {
+   "t63_ms": [
+    169.0325,
+    172.81362870400062
+   ],
+   "ende_db": [
+    -2.326243e-05,
+    4.606391026592131e-08
+   ]
+  },
+  "verlauf_db": 0.10107956203725399,
+  "bei_s": 1.428
+ },
+ "h_a020_r020_os1": {
+  "art": "harmonische",
+  "latenz": [
+   960,
+   960
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -60.80782,
+     -103.28243253507566
+    ],
+    "alias_db": [
+     -108.3817,
+     -107.38771166663349
+    ],
+    "gain_db": [
+     -7.585943,
+     -7.558065247200035
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -147.9243,
+     -126.67513927490663
+    ],
+    "alias_db": [
+     -83.95946,
+     -116.82210010364521
+    ],
+    "gain_db": [
+     -8.623201,
+     -8.640157266448643
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -159.0097,
+     -159.19837389333878
+    ],
+    "alias_db": [
+     -83.69813,
+     -115.06370953486991
+    ],
+    "gain_db": [
+     -7.927808,
+     -7.947446776724864
+    ]
+   }
+  ]
+ },
+ "h_a020_r020_os2": {
+  "art": "harmonische",
+  "latenz": [
+   994,
+   999
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -60.88471,
+     -97.66132121367961
+    ],
+    "alias_db": [
+     -113.5156,
+     -107.61674426036498
+    ],
+    "gain_db": [
+     -7.58608,
+     -7.567848187295849
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -115.2971,
+     -115.40713350694827
+    ],
+    "alias_db": [
+     -99.12328,
+     -102.64271151772519
+    ],
+    "gain_db": [
+     -8.62328,
+     -8.624228012684952
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -114.1511,
+     -114.4819436057383
+    ],
+    "alias_db": [
+     -89.52179,
+     -89.64282209321482
+    ],
+    "gain_db": [
+     -7.640208,
+     -7.648594020456394
+    ]
+   }
+  ]
+ },
+ "h_a020_r020_os4": {
+  "art": "harmonische",
+  "latenz": [
+   1000,
+   1005
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -60.92792,
+     -100.41600156069555
+    ],
+    "alias_db": [
+     -113.1741,
+     -107.83877253829375
+    ],
+    "gain_db": [
+     -7.569064,
+     -7.561800128169218
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -114.6121,
+     -113.43715915945455
+    ],
+    "alias_db": [
+     -102.0976,
+     -102.01741452365212
+    ],
+    "gain_db": [
+     -8.623031,
+     -8.6375927248701
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -113.3279,
+     -113.5543497057954
+    ],
+    "alias_db": [
+     -88.91078,
+     -89.00249875349287
+    ],
+    "gain_db": [
+     -7.564456,
+     -7.568562470462019
+    ]
+   }
+  ]
+ },
+ "h_a000_r000_os1": {
+  "art": "harmonische",
+  "latenz": [
+   960,
+   960
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -56.87363,
+     -100.7791044423928
+    ],
+    "alias_db": [
+     -100.0739,
+     -102.08083609620721
+    ],
+    "gain_db": [
+     -7.539192,
+     -7.558260373442862
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -140.8389,
+     -124.44476587227321
+    ],
+    "alias_db": [
+     -71.33595,
+     -103.05557410276334
+    ],
+    "gain_db": [
+     -8.621172,
+     -8.64067317029869
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -151.273,
+     -156.76301506784225
+    ],
+    "alias_db": [
+     -70.85746,
+     -104.85351053505343
+    ],
+    "gain_db": [
+     -7.925918,
+     -7.948056937660959
+    ]
+   }
+  ]
+ },
+ "h_a000_r000_os2": {
+  "art": "harmonische",
+  "latenz": [
+   994,
+   999
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -56.9409,
+     -98.67469651633515
+    ],
+    "alias_db": [
+     -101.5822,
+     -102.29582263519652
+    ],
+    "gain_db": [
+     -7.539448,
+     -7.568349110658658
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -115.294,
+     -115.34957340251147
+    ],
+    "alias_db": [
+     -83.25453,
+     -99.32994906743102
+    ],
+    "gain_db": [
+     -8.622735,
+     -8.624270999618222
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -114.1401,
+     -114.48469685738777
+    ],
+    "alias_db": [
+     -82.22537,
+     -89.64174047043643
+    ],
+    "gain_db": [
+     -7.639752,
+     -7.648873292254065
+    ]
+   }
+  ]
+ },
+ "h_a000_r000_os4": {
+  "art": "harmonische",
+  "latenz": [
+   1000,
+   1005
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -56.99304,
+     -98.86538209505255
+    ],
+    "alias_db": [
+     -101.6497,
+     -102.59644809764039
+    ],
+    "gain_db": [
+     -7.522447,
+     -7.562126290608906
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -114.6139,
+     -113.10341357039754
+    ],
+    "alias_db": [
+     -98.55222,
+     -99.8483317082099
+    ],
+    "gain_db": [
+     -8.622791,
+     -8.638062181839711
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -113.3278,
+     -113.55107386964632
+    ],
+    "alias_db": [
+     -88.26889,
+     -89.00104049439832
+    ],
+    "gain_db": [
+     -7.564389,
+     -7.568727689940549
+    ]
+   }
+  ]
+ },
+ "h_a000_r000_os1_lookahead0": {
+  "art": "harmonische",
+  "latenz": [
+   960,
+   960
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -39.20611,
+     -104.30910144332697
+    ],
+    "alias_db": [
+     -102.9608,
+     -152.40772312359087
+    ],
+    "gain_db": [
+     -7.450856,
+     -7.55824154425103
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -138.301,
+     -120.28126588500456
+    ],
+    "alias_db": [
+     -71.12777,
+     -107.26796124664091
+    ],
+    "gain_db": [
+     -8.621052,
+     -8.640652654380474
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -157.793,
+     -153.8870180560026
+    ],
+    "alias_db": [
+     -70.67476,
+     -104.58565140940152
+    ],
+    "gain_db": [
+     -7.925802,
+     -7.948050121326694
+    ]
+   }
+  ]
+ },
+ "h_lin_a000_r000_os1": {
+  "art": "harmonische",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -57.44123,
+     -64.72702097962276
+    ],
+    "alias_db": [
+     -52.73633,
+     -52.76507072778436
+    ],
+    "gain_db": [
+     -7.483178,
+     -7.523324995623903
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -102.8361,
+     -102.97478225794916
+    ],
+    "alias_db": [
+     -64.93104,
+     -66.56886211585126
+    ],
+    "gain_db": [
+     -8.620451,
+     -8.639916369540558
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -113.914,
+     -113.3848493101331
+    ],
+    "alias_db": [
+     -71.4859,
+     -80.78235174912658
+    ],
+    "gain_db": [
+     -7.535223,
+     -7.656784637946356
+    ]
+   }
+  ]
+ },
+ "h_min_a000_r000_os1": {
+  "art": "harmonische",
+  "latenz": [
+   960,
+   960
+  ],
+  "toene": [
+   {
+    "hz": 100.3418,
+    "thd_db": [
+     -58.69311,
+     -89.20655666491074
+    ],
+    "alias_db": [
+     -102.5263,
+     -86.42947628158625
+    ],
+    "gain_db": [
+     -7.544338,
+     -7.558463108213183
+    ]
+   },
+   {
+    "hz": 999.7559,
+    "thd_db": [
+     -156.6638,
+     -117.98351152820334
+    ],
+    "alias_db": [
+     -71.25273,
+     -102.97513533744703
+    ],
+    "gain_db": [
+     -8.621095,
+     -8.640672748894197
+    ]
+   },
+   {
+    "hz": 5000.244,
+    "thd_db": [
+     -193.4755,
+     -129.33952251289477
+    ],
+    "alias_db": [
+     -71.80988,
+     -105.71913069050356
+    ],
+    "gain_db": [
+     -7.925383,
+     -7.948056925731868
+    ]
+   }
+  ]
+ },
+ "l_dyn_os1_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 90.82031,
+  "phase_grad": 3.180555022195275e-15
+ },
+ "l_dyn_os1_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   0,
+   0
+  ],
+  "betrag_db": 0.0,
+  "bei_hz": 20.50781,
+  "phase_grad": 2.1929459999990398e-15
+ },
+ "l_dyn_os2_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   994,
+   999
+  ],
+  "betrag_db": 0.0005641896720123374,
+  "bei_hz": 19053.22,
+  "phase_grad": 4.114935254445106e-07
+ },
+ "l_dyn_os2_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   34,
+   39
+  ],
+  "betrag_db": 0.0005641896720152303,
+  "bei_hz": 19053.22,
+  "phase_grad": 4.114935127222553e-07
+ },
+ "l_dyn_os4_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   1000,
+   1005
+  ],
+  "betrag_db": 0.0018395413111517843,
+  "bei_hz": 19053.22,
+  "phase_grad": 1.348163e-06
+ },
+ "l_dyn_os4_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   40,
+   45
+  ],
+  "betrag_db": 0.0018395413111498555,
+  "bei_hz": 19053.22,
+  "phase_grad": 1.348163e-06
+ },
+ "l_lin_os1_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 21.97266,
+  "phase_grad": 4.820183983583404e-21
+ },
+ "l_lin_os1_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   3072,
+   3072
+  ],
+  "betrag_db": 3.344671295258053e-23,
+  "bei_hz": 27.83203,
+  "phase_grad": 3.4073175835852166e-21
+ },
+ "l_lin_os2_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   4066,
+   4071
+  ],
+  "betrag_db": 0.0005641645720152303,
+  "bei_hz": 19053.22,
+  "phase_grad": 1.129768965013782e-06
+ },
+ "l_lin_os2_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   3106,
+   3111
+  ],
+  "betrag_db": 0.0005641645720152303,
+  "bei_hz": 19053.22,
+  "phase_grad": 1.129769e-06
+ },
+ "l_lin_os4_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   4072,
+   4077
+  ],
+  "betrag_db": 0.0018391473111498556,
+  "bei_hz": 19053.22,
+  "phase_grad": 8.772126365756966e-07
+ },
+ "l_lin_os4_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   3112,
+   3117
+  ],
+  "betrag_db": 0.0018391473111498556,
+  "bei_hz": 19053.22,
+  "phase_grad": 8.772126095414861e-07
+ },
+ "l_min_os1_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 3.2750829818537564e-05,
+  "bei_hz": 333.9844,
+  "phase_grad": 0.00048212898011001926
+ },
+ "l_min_os1_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   0,
+   0
+  ],
+  "betrag_db": 3.2750829818537564e-05,
+  "bei_hz": 333.9844,
+  "phase_grad": 0.00048212898008159755
+ },
+ "l_min_os2_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   994,
+   999
+  ],
+  "betrag_db": 0.0006215922420872464,
+  "bei_hz": 329.5898,
+  "phase_grad": 0.00893604413840876
+ },
+ "l_min_os2_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   34,
+   39
+  ],
+  "betrag_db": 0.000621592242089175,
+  "bei_hz": 329.5898,
+  "phase_grad": 0.008936044138465604
+ },
+ "l_min_os4_lookahead_an": {
+  "art": "frequenzgang",
+  "latenz": [
+   1000,
+   1005
+  ],
+  "betrag_db": 0.0028315081618478302,
+  "bei_hz": 333.9844,
+  "phase_grad": 0.03941407047392431
+ },
+ "l_min_os4_lookahead_aus": {
+  "art": "frequenzgang",
+  "latenz": [
+   40,
+   45
+  ],
+  "betrag_db": 0.0028315081618478302,
+  "bei_hz": 333.9844,
+  "phase_grad": 0.03941407047389589
+ },
+ "l_dyn_band_lookahead0": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 90.82031,
+  "phase_grad": 3.180555022195275e-15
+ },
+ "l_dyn_ohne_band": {
+  "art": "frequenzgang",
+  "latenz": [
+   960,
+   960
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 90.82031,
+  "phase_grad": 4.736951704924755e-21
+ },
+ "l_lin_ohne_band": {
+  "art": "frequenzgang",
+  "latenz": [
+   4032,
+   4032
+  ],
+  "betrag_db": 6.689342629959151e-23,
+  "bei_hz": 21.97266,
+  "phase_grad": 4.820183983583404e-21
+ }
+}

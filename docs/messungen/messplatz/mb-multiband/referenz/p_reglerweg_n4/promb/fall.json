@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "name": "p_reglerweg_n4_promb",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 960,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 139, "name": "Processing Mode", "normiert": 0.5, "text": "Dynamic Phase"},
+      {"id": 140, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+      {"id": 141, "name": "Lookahead Enabled", "normiert": 1.0, "text": "On"},
+      {"id": 112, "name": "Band 6 Low Slope", "normiert": 0.5, "text": "24.0 dB/oct"},
+      {"id": 114, "name": "Band 6 High Slope", "normiert": 0.5, "text": "24.0 dB/oct"},
+      {"id": 116, "name": "Band 6 Threshold", "normiert": 0.5, "text": "-30.00 dB"},
+      {"id": 117, "name": "Band 6 Range", "normiert": 0.5, "text": "0.00 dB"},
+      {"id": 118, "name": "Band 6 Ratio", "normiert": 0.5, "text": "2.75:1"},
+      {"id": 119, "name": "Band 6 Attack", "normiert": 0.5, "text": "50.0%"},
+      {"id": 120, "name": "Band 6 Release", "normiert": 0.5, "text": "50.0%"},
+      {"id": 121, "name": "Band 6 Knee", "normiert": 0.5, "text": "24.00 dB"},
+      {"id": 122, "name": "Band 6 Lookahead", "normiert": 0.5, "text": "10.00 ms"},
+      {"id": 123, "name": "Band 6 Level", "normiert": 0.5, "text": "0.00 dB"},
+      {"id": 124, "name": "Band 6 Pan", "normiert": 0.5, "text": "Mid: 0 dB / Side: 0 dB"},
+      {"id": 126, "name": "Band 6 Side Chain Low Frequency", "normiert": 0.5, "text": "948.68 Hz"},
+      {"id": 127, "name": "Band 6 Side Chain High Frequency", "normiert": 0.5, "text": "948.68 Hz"},
+      {"id": 129, "name": "Band 6 Stereo Link", "normiert": 0.5, "text": "100%"},
+      {"id": 133, "name": "Mix", "normiert": 0.5, "text": "100.0%"},
+      {"id": 134, "name": "Input Level", "normiert": 0.5, "text": "0.00 dB"},
+      {"id": 136, "name": "Output Level", "normiert": 0.5, "text": "0.00 dB"}
+    ],
+    "zustand_sha256": "d9bde85e8b0a30cd075fb267dfd696daa1a18ccffd62dd88901a3a28c7ecfa65"
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 12000
+  }
+}
