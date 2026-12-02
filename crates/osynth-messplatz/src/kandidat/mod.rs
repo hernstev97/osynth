@@ -14,11 +14,13 @@
 //! | `echo[:<µs>]` | Plugin-Prozess ohne Plugin, optional mit künstlicher Last je Block |
 //! | `eigen:kanal-eq`, `eigen:kompressor` | eigenes Gerät, Werkseinstellung |
 //! | `referenz:<json>` | Prüfgerät, `<json>` ist ein [`crate::referenz::Referenz`] |
+//! | `zusatz+<beschreibung>` | der Kandidat `<beschreibung>` mit Zusatztönen auf dem Eingang ([`zusatz`]) |
 use crate::aufnahme::{KandidatInfo, Stereo};
 
 pub mod anzeige;
 pub mod eigen;
 pub mod plugin;
+pub mod zusatz;
 
 /// Ein Parameter, wie der Kandidat ihn meldet.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -78,6 +80,9 @@ pub trait Kandidat {
 
 /// Kandidat nach Beschreibung öffnen (Tabelle oben).
 pub fn oeffnen(spec: &str, abtastrate: u32, blockgroesse: usize) -> Result<Box<dyn Kandidat>, String> {
+    if let Some(innen) = spec.strip_prefix("zusatz+") {
+        return Ok(Box::new(zusatz::ZusatzKandidat::neu(oeffnen(innen, abtastrate, blockgroesse)?)));
+    }
     if let Some(json) = spec.strip_prefix("referenz:") {
         let r: crate::referenz::Referenz = serde_json::from_str(json).map_err(|e| format!("referenz: {e}"))?;
         return Ok(Box::new(crate::referenz::ReferenzKandidat::neu(r, abtastrate, blockgroesse)));

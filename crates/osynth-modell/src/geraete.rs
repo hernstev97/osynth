@@ -155,8 +155,8 @@ impl EigenGeraet {
         let art = self.art();
         (0..art.param_anzahl())
             .filter(|&id| match self {
-                EigenGeraet::KanalEq(e) => match eq_param::zerlegen(id) {
-                    Some((band, _)) => e.band(band).is_some(),
+                EigenGeraet::KanalEq(e) => match eq_param::platz(id) {
+                    Some(band) => e.band(band).is_some(),
                     None => true,
                 },
                 EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) => true,
@@ -474,6 +474,67 @@ impl DynQuelle {
     pub const NAMEN: [&'static str; 2] = ["Eigenes Signal", "Sidechain"];
 }
 
+/// Wie die Dynamik eines Bands rechnet (OSY-59, Paket Q2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DynModus {
+    /// wie vor OSY-59: eigener Entwurf, Attack und Release in Millisekunden (`attack_ms`,
+    /// `release_ms`). Bänder aus alten Projekten stehen hier und klingen unverändert.
+    #[default]
+    Klassisch,
+    /// der Gain des ganzen Bands folgt dem Pegel, Kennlinie und Zeiten nach Messung am Vorbild;
+    /// Attack und Release in Prozent (`dyn_attack`, `dyn_release`)
+    Band,
+    /// spektral: Im Band werden nur die Frequenzen geregelt, die über der Schwelle liegen
+    Spektral,
+}
+
+impl DynModus {
+    pub const ALLE: [DynModus; 3] = [DynModus::Klassisch, DynModus::Band, DynModus::Spektral];
+    pub const NAMEN: [&'static str; 3] = ["Klassisch", "Band", "Spektral"];
+}
+
+/// Welchen Frequenzbereich der Auslöser eines dynamischen Bands hört.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DynAusloeser {
+    /// den Frequenzbereich des Bands
+    #[default]
+    Band,
+    /// den Bereich zwischen `ausloeser_tief` und `ausloeser_hoch`
+    Frei,
+}
+
+impl DynAusloeser {
+    pub const NAMEN: [&'static str; 2] = ["Band", "Frei"];
+}
+
+/// Auflösung der spektralen Dynamik (Länge des Analysefensters, bestimmt die Latenz).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpektralAufloesung {
+    Niedrig,
+    #[default]
+    Mittel,
+    Hoch,
+}
+
+impl SpektralAufloesung {
+    pub const ALLE: [SpektralAufloesung; 3] = [SpektralAufloesung::Niedrig, SpektralAufloesung::Mittel, SpektralAufloesung::Hoch];
+    pub const NAMEN: [&'static str; 3] = ["Niedrig", "Mittel", "Hoch"];
+
+    /// Länge des Analysefensters in Samples bei der Abtastrate `abtastrate`: 2048, 4096 oder
+    /// 8192 bis 50 kHz, darüber das Doppelte bzw. Vierfache (gleiche Dauer).
+    pub fn fenster(self, abtastrate: f64) -> usize {
+        let basis = match self {
+            SpektralAufloesung::Niedrig => 2048,
+            SpektralAufloesung::Mittel => 4096,
+            SpektralAufloesung::Hoch => 8192,
+        };
+        basis * if abtastrate > 100_000.0 { 4 } else if abtastrate > 50_000.0 { 2 } else { 1 }
+    }
+}
+
 /// Ein Band des Kanal-EQ.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EqBand {
@@ -517,6 +578,51 @@ pub struct EqBand {
     pub release_ms: f64,
     #[serde(default, skip_serializing_if = "ist_standard")]
     pub dyn_quelle: DynQuelle,
+    /// Wie die Dynamik rechnet. Fehlt das Feld (Projekte vor OSY-59), gilt
+    /// [`DynModus::Klassisch`]; neu angelegte Bänder bekommen [`DynModus::Band`].
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub dyn_modus: DynModus,
+    /// Ansprechen der Dynamik, 0 … 1 (0,5 = wie von selbst, darunter schneller, darüber
+    /// langsamer). Gilt in den Modi Band und Spektral.
+    #[serde(default = "halb", skip_serializing_if = "ist_halb")]
+    pub dyn_attack: f64,
+    /// Rücklauf der Dynamik, 0 … 1 (wie `dyn_attack`)
+    #[serde(default = "halb", skip_serializing_if = "ist_halb")]
+    pub dyn_release: f64,
+    /// Frequenzbereich des Auslösers (Modi Band und Spektral)
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub dyn_ausloeser: DynAusloeser,
+    /// untere Grenze des freien Auslösers in Hz
+    #[serde(default = "ausloeser_tief_standard", skip_serializing_if = "ist_ausloeser_tief_standard")]
+    pub ausloeser_tief: f64,
+    /// obere Grenze des freien Auslösers in Hz
+    #[serde(default = "ausloeser_hoch_standard", skip_serializing_if = "ist_ausloeser_hoch_standard")]
+    pub ausloeser_hoch: f64,
+    /// Spektral: wie eng geregelt wird, 0 (breite Bereiche) … 1 (sehr schmale)
+    #[serde(default = "halb", skip_serializing_if = "ist_halb")]
+    pub spektral_dichte: f64,
+    /// Spektral: das Auslöse-Spektrum um 3 dB je Oktave neigen (Höhen lösen eher aus)
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub spektral_neigung: bool,
+}
+
+fn halb() -> f64 {
+    0.5
+}
+fn ist_halb(x: &f64) -> bool {
+    *x == 0.5
+}
+fn ausloeser_tief_standard() -> f64 {
+    eq_param::AUSLOESER_MIN
+}
+fn ist_ausloeser_tief_standard(x: &f64) -> bool {
+    *x == eq_param::AUSLOESER_MIN
+}
+fn ausloeser_hoch_standard() -> f64 {
+    eq_param::AUSLOESER_MAX
+}
+fn ist_ausloeser_hoch_standard(x: &f64) -> bool {
+    *x == eq_param::AUSLOESER_MAX
 }
 
 fn q_standard() -> f64 {
@@ -565,6 +671,14 @@ impl EqBand {
             attack_ms: dyn_attack_standard(),
             release_ms: dyn_release_standard(),
             dyn_quelle: DynQuelle::Eigen,
+            dyn_modus: DynModus::Band,
+            dyn_attack: 0.5,
+            dyn_release: 0.5,
+            dyn_ausloeser: DynAusloeser::Band,
+            ausloeser_tief: ausloeser_tief_standard(),
+            ausloeser_hoch: ausloeser_hoch_standard(),
+            spektral_dichte: 0.5,
+            spektral_neigung: true,
         }
     }
 
@@ -576,6 +690,11 @@ impl EqBand {
     /// Ist das Band dynamisch (Dynamik gesetzt und die Art kann es)?
     pub fn dynamisch(&self) -> bool {
         self.dynamik_db != 0.0 && self.typ.kann_dynamik()
+    }
+
+    /// Regelt das Band spektral (dynamisch, an, im Modus Spektral)? Dann meldet der EQ Latenz.
+    pub fn spektral(&self) -> bool {
+        self.an && self.dynamisch() && self.dyn_modus == DynModus::Spektral
     }
 }
 
@@ -613,6 +732,9 @@ pub struct EqEinstellung {
     /// Anzeigebereich der Kurve in dB (±3, ±6, ±12, ±30); nur Ansicht
     #[serde(default = "eq_bereich_standard", skip_serializing_if = "ist_eq_bereich_standard")]
     pub bereich_db: f64,
+    /// Auflösung der spektralen Dynamik (gilt für alle spektralen Bänder)
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub spektral_aufloesung: SpektralAufloesung,
 }
 
 fn eins() -> f64 {
@@ -627,7 +749,14 @@ fn ist_eq_bereich_standard(x: &f64) -> bool {
 
 impl Default for EqEinstellung {
     fn default() -> Self {
-        EqEinstellung { baender: Vec::new(), ausgang_db: 0.0, skalierung: 1.0, analyzer: EqAnalyzer::default(), bereich_db: eq_bereich_standard() }
+        EqEinstellung {
+            baender: Vec::new(),
+            ausgang_db: 0.0,
+            skalierung: 1.0,
+            analyzer: EqAnalyzer::default(),
+            bereich_db: eq_bereich_standard(),
+            spektral_aufloesung: SpektralAufloesung::default(),
+        }
     }
 }
 
@@ -666,8 +795,29 @@ impl EqEinstellung {
         self.band_mut(platz).expect("gerade angelegt")
     }
 
+    /// Meldet der EQ mit diesen Einstellungen Latenz (mindestens ein spektrales Band)?
+    pub fn spektral(&self) -> bool {
+        self.baender.iter().any(|b| b.spektral())
+    }
+
     fn wert(&self, id: u32) -> Option<f64> {
         use eq_param::*;
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            bereich(id)?;
+            let standard = EqBand::neu(platz, 1000.0);
+            let b = self.band(platz).unwrap_or(&standard);
+            return Some(match k {
+                DYN_MODUS => b.dyn_modus as u8 as f64,
+                DYN_ATTACK => b.dyn_attack,
+                DYN_RELEASE => b.dyn_release,
+                DYN_AUSLOESER => b.dyn_ausloeser as u8 as f64,
+                AUSLOESER_TIEF => b.ausloeser_tief,
+                AUSLOESER_HOCH => b.ausloeser_hoch,
+                SPEKTRAL_DICHTE => b.spektral_dichte,
+                SPEKTRAL_NEIGUNG => b.spektral_neigung as u8 as f64,
+                _ => return None,
+            });
+        }
         if let Some((platz, k)) = zerlegen(id) {
             bereich(id)?;
             let standard = EqBand::neu(platz, 1000.0);
@@ -696,6 +846,7 @@ impl EqEinstellung {
         match id {
             AUSGANG => Some(self.ausgang_db),
             SKALIERUNG => Some(self.skalierung),
+            SPEKTRAL_AUFLOESUNG => Some(self.spektral_aufloesung as u8 as f64),
             _ => None,
         }
     }
@@ -703,6 +854,21 @@ impl EqEinstellung {
     /// `w` ist schon begrenzt und gerundet.
     fn setzen(&mut self, id: u32, w: f64) {
         use eq_param::*;
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            let b = self.band_oder_anlegen(platz);
+            match k {
+                DYN_MODUS => b.dyn_modus = DynModus::ALLE[(w as usize).min(DynModus::ALLE.len() - 1)],
+                DYN_ATTACK => b.dyn_attack = w,
+                DYN_RELEASE => b.dyn_release = w,
+                DYN_AUSLOESER => b.dyn_ausloeser = if w >= 0.5 { DynAusloeser::Frei } else { DynAusloeser::Band },
+                AUSLOESER_TIEF => b.ausloeser_tief = w,
+                AUSLOESER_HOCH => b.ausloeser_hoch = w,
+                SPEKTRAL_DICHTE => b.spektral_dichte = w,
+                SPEKTRAL_NEIGUNG => b.spektral_neigung = w >= 0.5,
+                _ => {}
+            }
+            return;
+        }
         if let Some((platz, k)) = zerlegen(id) {
             if k == BENUTZT {
                 if w >= 0.5 {
@@ -734,23 +900,63 @@ impl EqEinstellung {
         match id {
             AUSGANG => self.ausgang_db = w,
             SKALIERUNG => self.skalierung = w,
+            SPEKTRAL_AUFLOESUNG => self.spektral_aufloesung = SpektralAufloesung::ALLE[(w as usize).min(SpektralAufloesung::ALLE.len() - 1)],
             _ => {}
         }
     }
 }
 
 /// Parameter-IDs des Kanal-EQ. Global: `0..16`. Band auf Platz `p`: `16 + p·16 + k` mit den
-/// Konstanten `k` unten ([`eq_param::band`]).
+/// Konstanten `k` unten ([`eq_param::band`]). Zweiter Block je Band ab [`eq_param::EXT_BASIS`]:
+/// `400 + p·16 + k` ([`eq_param::band_ext`]); `k` 0 … 7 gehören dem Paket Q1, 8 … 15 dem Paket
+/// Q2 (OSY-59).
 pub mod eq_param {
     use super::*;
 
     pub const AUSGANG: u32 = 0;
     pub const SKALIERUNG: u32 = 1;
+    /// Auflösung der spektralen Dynamik (Q2: globale IDs 10 … 15)
+    pub const SPEKTRAL_AUFLOESUNG: u32 = 10;
     /// erste Band-ID
     pub const BAND_BASIS: u32 = 16;
     /// IDs je Band (nicht alle belegt)
     pub const JE_BAND: u32 = 16;
-    pub const ANZAHL: u32 = BAND_BASIS + JE_BAND * EQ_BAENDER as u32;
+    /// erste ID des zweiten Blocks je Band
+    pub const EXT_BASIS: u32 = BAND_BASIS + JE_BAND * EQ_BAENDER as u32;
+    pub const ANZAHL: u32 = EXT_BASIS + JE_BAND * EQ_BAENDER as u32;
+
+    // zweiter Block, Q2: Dynamik
+    pub const DYN_MODUS: u32 = 8;
+    pub const DYN_ATTACK: u32 = 9;
+    pub const DYN_RELEASE: u32 = 10;
+    pub const DYN_AUSLOESER: u32 = 11;
+    pub const AUSLOESER_TIEF: u32 = 12;
+    pub const AUSLOESER_HOCH: u32 = 13;
+    pub const SPEKTRAL_DICHTE: u32 = 14;
+    pub const SPEKTRAL_NEIGUNG: u32 = 15;
+    /// Grenzen des freien Auslösers in Hz
+    pub const AUSLOESER_MIN: f64 = 10.0;
+    pub const AUSLOESER_MAX: f64 = 20_000.0;
+
+    /// Parameter-ID des Parameters `k` im zweiten Block von Band `platz`.
+    pub const fn band_ext(platz: u8, k: u32) -> u32 {
+        EXT_BASIS + platz as u32 * JE_BAND + k
+    }
+
+    /// ID im zweiten Block → (Platz, Parameter im Block); sonst `None`.
+    pub fn zerlegen_ext(id: u32) -> Option<(u8, u32)> {
+        if (EXT_BASIS..ANZAHL).contains(&id) {
+            let r = id - EXT_BASIS;
+            Some(((r / JE_BAND) as u8, r % JE_BAND))
+        } else {
+            None
+        }
+    }
+
+    /// Platz des Bands, zu dem die ID gehört (erster oder zweiter Block).
+    pub fn platz(id: u32) -> Option<u8> {
+        zerlegen(id).or_else(|| zerlegen_ext(id)).map(|(p, _)| p)
+    }
 
     /// 1 = Band angelegt
     pub const BENUTZT: u32 = 0;
@@ -783,7 +989,7 @@ pub mod eq_param {
 
     /// ID → (Platz, Parameter im Band); `None` für globale IDs und außerhalb.
     pub fn zerlegen(id: u32) -> Option<(u8, u32)> {
-        if (BAND_BASIS..ANZAHL).contains(&id) {
+        if (BAND_BASIS..EXT_BASIS).contains(&id) {
             let r = id - BAND_BASIS;
             Some(((r / JE_BAND) as u8, r % JE_BAND))
         } else {
@@ -793,6 +999,18 @@ pub mod eq_param {
 
     pub fn bereich(id: u32) -> Option<ParamBereich> {
         use ParamEinheit::*;
+        if let Some((_, k)) = zerlegen_ext(id) {
+            return Some(match k {
+                // Vorgabe „Band“: Ein Band, das über seine Parameter entsteht, ist neu
+                DYN_MODUS => ParamBereich::auswahl(&DynModus::NAMEN, 1),
+                DYN_ATTACK | DYN_RELEASE | SPEKTRAL_DICHTE => ParamBereich::linear(0.0, 1.0, 0.5, Prozent),
+                DYN_AUSLOESER => ParamBereich::auswahl(&DynAusloeser::NAMEN, 0),
+                AUSLOESER_TIEF => ParamBereich::log(AUSLOESER_MIN, AUSLOESER_MAX, AUSLOESER_MIN, Hz),
+                AUSLOESER_HOCH => ParamBereich::log(AUSLOESER_MIN, AUSLOESER_MAX, AUSLOESER_MAX, Hz),
+                SPEKTRAL_NEIGUNG => ParamBereich::schalter(true),
+                _ => return None,
+            });
+        }
         if let Some((_, k)) = zerlegen(id) {
             return Some(match k {
                 BENUTZT => ParamBereich::schalter(false),
@@ -815,11 +1033,26 @@ pub mod eq_param {
         match id {
             AUSGANG => Some(ParamBereich::linear(-36.0, 36.0, 0.0, Db)),
             SKALIERUNG => Some(ParamBereich::linear(0.0, 2.0, 1.0, Prozent)),
+            SPEKTRAL_AUFLOESUNG => Some(ParamBereich::auswahl(&SpektralAufloesung::NAMEN, 1)),
             _ => None,
         }
     }
 
     pub fn name(id: u32) -> Option<String> {
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            let n = match k {
+                DYN_MODUS => "Dynamik-Modus",
+                DYN_ATTACK => "Dynamik Attack",
+                DYN_RELEASE => "Dynamik Release",
+                DYN_AUSLOESER => "Auslöser",
+                AUSLOESER_TIEF => "Auslöser von",
+                AUSLOESER_HOCH => "Auslöser bis",
+                SPEKTRAL_DICHTE => "Spektral Dichte",
+                SPEKTRAL_NEIGUNG => "Spektral Neigung",
+                _ => return None,
+            };
+            return Some(format!("Band {} {n}", platz + 1));
+        }
         if let Some((platz, k)) = zerlegen(id) {
             let n = match k {
                 BENUTZT => "angelegt",
@@ -843,6 +1076,7 @@ pub mod eq_param {
         match id {
             AUSGANG => Some("Ausgang".into()),
             SKALIERUNG => Some("Gain-Skalierung".into()),
+            SPEKTRAL_AUFLOESUNG => Some("Spektral Auflösung".into()),
             _ => None,
         }
     }
@@ -1755,8 +1989,11 @@ mod tests {
         assert!(e.band(7).is_none());
         // Parameterliste: nur globale und angelegte Bänder
         let liste = g.parameter();
-        assert_eq!(liste.len(), 2 + 3 * eq_param::BELEGT as usize);
-        assert_eq!(liste[2].name, "Band 1 angelegt");
+        // drei globale (Ausgang, Skalierung, Spektral-Auflösung), je Band 14 und 8 im zweiten Block
+        assert_eq!(liste.len(), 3 + 3 * (eq_param::BELEGT as usize + 8));
+        assert_eq!(liste[2].name, "Spektral Auflösung");
+        assert_eq!(liste[3].name, "Band 1 angelegt");
+        assert_eq!(liste.last().unwrap().name, "Band 3 Spektral Neigung");
         // voll: kein Platz mehr
         let mut voll = EqEinstellung::default();
         for _ in 0..EQ_BAENDER {
@@ -1766,12 +2003,58 @@ mod tests {
     }
 
     #[test]
+    fn eq_dynamik_alte_projekte_bleiben_klassisch_neue_baender_sind_neu() {
+        // Projekt vor OSY-59: kein `dyn_modus` → klassische Dynamik mit ihren Millisekunden
+        let alt = r#"{"art":"kanal_eq","baender":[{"platz":2,"frequenz":800.0,"q":2.0,"dynamik_db":-6.0,"schwelle_auto":false,"attack_ms":5.0}]}"#;
+        let g: EigenGeraet = serde_json::from_str(alt).unwrap();
+        let EigenGeraet::KanalEq(e) = &g else { unreachable!() };
+        let b = e.band(2).unwrap();
+        assert_eq!((b.dyn_modus, b.attack_ms, b.release_ms), (DynModus::Klassisch, 5.0, 150.0));
+        assert_eq!((b.dyn_attack, b.dyn_release, b.dyn_ausloeser, b.spektral_dichte, b.spektral_neigung), (0.5, 0.5, DynAusloeser::Band, 0.5, true));
+        assert_eq!(g.wert(eq_param::band_ext(2, eq_param::DYN_MODUS)), Some(0.0));
+        // unverändert zurückgeschrieben: kein neues Feld
+        assert_eq!(serde_json::to_string(&g).unwrap(), alt);
+        assert!(!e.spektral());
+        assert_eq!(e.spektral_aufloesung, SpektralAufloesung::Mittel);
+        // neu angelegt: Modus „Band“; über Parameter gesetzt und zurückgelesen
+        let mut neu = EigenGeraet::KanalEq(EqEinstellung::default());
+        let id = |k| eq_param::band_ext(4, k);
+        assert_eq!(neu.wert(id(eq_param::DYN_MODUS)), Some(1.0), "Werkseinstellung eines Bands, das es noch nicht gibt");
+        assert!(neu.setzen(id(eq_param::DYN_ATTACK), 0.25));
+        assert!(neu.setzen(id(eq_param::DYN_AUSLOESER), 1.0));
+        assert!(neu.setzen(id(eq_param::AUSLOESER_TIEF), 400.0));
+        assert!(neu.setzen(id(eq_param::AUSLOESER_HOCH), 99_000.0));
+        assert!(neu.setzen(id(eq_param::SPEKTRAL_NEIGUNG), 0.0));
+        assert!(neu.setzen(eq_param::SPEKTRAL_AUFLOESUNG, 2.0));
+        let EigenGeraet::KanalEq(e) = &neu else { unreachable!() };
+        let b = e.band(4).unwrap();
+        assert_eq!((b.dyn_modus, b.dyn_attack, b.dyn_ausloeser, b.ausloeser_tief, b.ausloeser_hoch, b.spektral_neigung), (DynModus::Band, 0.25, DynAusloeser::Frei, 400.0, 20_000.0, false));
+        assert_eq!(e.spektral_aufloesung, SpektralAufloesung::Hoch);
+        // spektral zählt nur ein dynamisches, eingeschaltetes Band einer Art, die Dynamik kann
+        assert!(neu.setzen(id(eq_param::DYN_MODUS), 2.0));
+        let spektral = |g: &EigenGeraet| matches!(g, EigenGeraet::KanalEq(e) if e.spektral());
+        assert!(!spektral(&neu), "ohne Dynamik kein spektrales Band");
+        assert!(neu.setzen(eq_param::band(4, eq_param::DYNAMIK), -9.0));
+        assert!(spektral(&neu));
+        assert!(neu.setzen(eq_param::band(4, eq_param::AN), 0.0));
+        assert!(!spektral(&neu));
+        // IDs: zweiter Block ab 400, 16 je Band; die Blöcke überschneiden sich nicht
+        assert_eq!((eq_param::EXT_BASIS, eq_param::band_ext(0, 8), eq_param::band_ext(23, 15), eq_param::ANZAHL), (400, 408, 783, 784));
+        assert_eq!((eq_param::zerlegen(399), eq_param::zerlegen(400), eq_param::zerlegen_ext(400), eq_param::zerlegen_ext(399)), (Some((23, 15)), None, Some((0, 0)), None));
+        assert_eq!(eq_param::name(id(eq_param::SPEKTRAL_DICHTE)).unwrap(), "Band 5 Spektral Dichte");
+        assert_eq!(SpektralAufloesung::Mittel.fenster(48_000.0), 4096);
+        assert_eq!(SpektralAufloesung::Hoch.fenster(96_000.0), 16_384);
+        assert_eq!(SpektralAufloesung::Niedrig.fenster(192_000.0), 8192);
+    }
+
+    #[test]
     fn json_schlank_und_rundlauf() {
         let mut e = EqEinstellung::default();
         e.band_anlegen(120.0);
         let g = EigenGeraet::KanalEq(e);
         let j = serde_json::to_string(&g).unwrap();
-        assert_eq!(j, r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":1.0}]}"#);
+        // ein neues Band rechnet seine Dynamik im Modus „Band“ (OSY-59)
+        assert_eq!(j, r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":1.0,"dyn_modus":"band"}]}"#);
         assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
         let k = EigenGeraet::Kompressor(KompEinstellung { typ: KompTyp::Opto, ratio: 4.0, ..Default::default() });
         let j = serde_json::to_string(&k).unwrap();
