@@ -90,6 +90,14 @@ fn projekt(szene: &str) -> (Projekt, Status) {
             spuren.push((format!("Spur {}", n + 8), if n % 3 == 0 { SpurArt::Midi } else { SpurArt::Audio }, (n % 11) as u8, -6.0 - n as f64, 0.0, [-12.0 - n as f32, -13.0 - n as f32], vec![]));
         }
     }
+    if matches!(szene, "m-inserts-scroll" | "m-inserts-drag" | "m-inserts-alt-kopie") {
+        spuren = vec![
+            ("Kick".into(), SpurArt::Audio, 0, -3.2, 0.0, [-4.0, -4.5], vec!["Kanal-EQ", "Saturator"]),
+            ("Bass".into(), SpurArt::Midi, 3, -1.5, 0.0, [-5.0, -5.5], vec!["Serum 2", "Kompressor", "Kanal-EQ", "Saturator", "Delay", "Limiter"]),
+            ("Lead".into(), SpurArt::Midi, 5, -6.4, 0.05, [-11.0, -10.5], vec!["Vital", "Hall", "Kanal-EQ", "Chorus", "Delay", "Limiter"]),
+            ("Vocals".into(), SpurArt::Audio, 6, -4.8, 0.0, [-8.0, -8.5], vec!["De-Esser", "Kanal-EQ", "Kompressor", "Saturator", "Hall", "Limiter"]),
+        ];
+    }
     for (i, (name, art, farbe, db, pan, pegel, ins)) in spuren.into_iter().enumerate() {
         let s = p.spur_hinzufuegen(&name, art);
         s.farbe = farbe;
@@ -132,6 +140,48 @@ fn projekt(szene: &str) -> (Projekt, Status) {
             }
         }
         st.pegel.push((s.id.clone(), Pegel { spitze: [lin(pegel[0]), lin(pegel[1])], rms: [lin(pegel[0] - 6.0), lin(pegel[1] - 6.0)] }));
+    }
+    if matches!(szene, "m-inserts-scroll" | "m-inserts-drag" | "m-inserts-alt-kopie") {
+        // Aufgeklapptes Drum-Kit mit eigenen Zeilen-Kanälen (OSY-91 + OSY-95/96)
+        let d = p.spur_hinzufuegen("Drums", SpurArt::Midi);
+        d.farbe = 1;
+        d.kanal.lautstaerke_db = -2.0;
+        let sample = osynth_modell::SampleVerweis {
+            datei: "drum.wav".into(),
+            inhalt: osynth_modell::Inhalt::von_bytes(b"drum"),
+            bytes: 4,
+        };
+        let did = d.id.clone();
+        let (kick_id, snare_id) = {
+            let kit = d.drumkit_mut().unwrap();
+            kit.aufgeklappt = true;
+            kit.klang_hinzufuegen("Kick", sample.clone());
+            kit.klang_hinzufuegen("Snare", sample);
+            for n in ["Kanal-EQ", "Transient", "Kompressor", "Saturator", "Limiter"] {
+                let pl = if n == "Kanal-EQ" {
+                    let g = kit.klaenge[0].kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq).clone();
+                    kit.klaenge[0].kanal.geraete.pop();
+                    g
+                } else {
+                    plugin(n, PluginFormat::Clap, false)
+                };
+                kit.klaenge[0].kanal.geraete.push(pl);
+            }
+            for n in ["Kanal-EQ", "Kompressor"] {
+                let pl = if n == "Kanal-EQ" {
+                    let g = kit.klaenge[1].kanal.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::KanalEq).clone();
+                    kit.klaenge[1].kanal.geraete.pop();
+                    g
+                } else {
+                    plugin(n, PluginFormat::Clap, false)
+                };
+                kit.klaenge[1].kanal.geraete.push(pl);
+            }
+            (kit.klaenge[0].id.clone(), kit.klaenge[1].id.clone())
+        };
+        st.pegel.push((did, Pegel { spitze: [lin(-5.0), lin(-5.4)], rms: [lin(-11.0), lin(-11.4)] }));
+        st.pegel.push((kick_id, Pegel { spitze: [lin(-6.0), lin(-6.0)], rms: [lin(-12.0), lin(-12.0)] }));
+        st.pegel.push((snare_id, Pegel { spitze: [lin(-9.0), lin(-9.5)], rms: [lin(-15.0), lin(-15.5)] }));
     }
     // Bass: acht Makros (breite Karte), Lead: zwei
     for (name, n) in [("Bass", 8), ("Lead", 2)] {
@@ -267,6 +317,88 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
     let fl = hh.state().flaeche;
     let zug = |i: usize| fl.min.x + theme::KANAL_B * (i as f32 + 0.5);
     match szene {
+        "m-inserts-scroll" => {
+            // Bass: oben (unten mehr), Lead: Mitte (oben & unten mehr), Vocals: ganz unten (+ sichtbar),
+            // Drum-Kit-Zeile Kick: Mitte (oben & unten mehr)
+            let sichtbar = osynth::eigen::insert_plaetze(fl.height());
+            let id_von = |name: &str| hh.state().projekt.spuren.iter().find(|s| s.name == name).unwrap().id.clone();
+            let lead_id = id_von("Lead");
+            let vocals_id = id_von("Vocals");
+            let kick_kit_id = hh
+                .state()
+                .projekt
+                .spuren
+                .iter()
+                .find(|s| s.name == "Drums")
+                .unwrap()
+                .drumkit
+                .as_ref()
+                .unwrap()
+                .klaenge[0]
+                .id
+                .clone();
+            mixer::insert_scroll_setzen_fuer(&hh.ctx, &lead_id, 2);
+            mixer::insert_scroll_setzen_fuer(&hh.ctx, &vocals_id, 7usize.saturating_sub(sichtbar));
+            mixer::insert_scroll_setzen_fuer(&hh.ctx, &kick_kit_id, 1);
+            hh.step();
+            // Maus über dem leeren „+“-Platz auf Vocals, damit das „+“-Symbol sichtbar wird
+            if let Some(n) = hh.query_all_by_label("Insert hinzufügen (Vocals)").last() {
+                let c = n.rect().center();
+                hh.event(Event::PointerMoved(c));
+                hh.step();
+            }
+        }
+        "m-inserts-drag" => {
+            // Kompressor auf Bass wird gerade zwischen Kanal-EQ und Transient der Drum-Kit-Zeile Kick gezogen
+            let src = hh
+                .query_all_by_label("Insert Bass: Kompressor")
+                .last()
+                .expect("Insert Bass: Kompressor")
+                .rect()
+                .center();
+            let dst_r = hh
+                .query_all_by_label("Insert Kick: Transient")
+                .last()
+                .expect("Insert Kick: Transient")
+                .rect();
+            let dst = pos2(dst_r.center().x, dst_r.top() + 3.0);
+            hh.event(Event::PointerMoved(src));
+            hh.step();
+            hh.event(Event::PointerButton { pos: src, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            for i in 1..=6 {
+                let p = src + (dst - src) * (i as f32 / 6.0);
+                hh.event(Event::PointerMoved(p));
+                hh.step();
+            }
+        }
+        "m-inserts-alt-kopie" => {
+            // Alt+Ziehen: Hall von Lead wird als Kopie unter Kompressor auf Snare (Drum-Kit-Zeile) gezogen
+            let alt = Modifiers { alt: true, ..Modifiers::NONE };
+            let src = hh
+                .query_all_by_label("Insert Lead: Hall")
+                .last()
+                .expect("Insert Lead: Hall")
+                .rect()
+                .center();
+            let dst_r = hh
+                .query_all_by_label("Insert Snare: Kompressor")
+                .last()
+                .expect("Insert Snare: Kompressor")
+                .rect();
+            let dst = pos2(dst_r.center().x, dst_r.bottom() - 2.0);
+            hh.event(Event::ModifiersChanged(alt));
+            hh.event(Event::PointerMoved(src));
+            hh.step();
+            hh.event(Event::PointerButton { pos: src, button: PointerButton::Primary, pressed: true, modifiers: alt });
+            hh.step();
+            for i in 1..=6 {
+                let p = src + (dst - src) * (i as f32 / 6.0);
+                hh.event(Event::ModifiersChanged(alt));
+                hh.event(Event::PointerMoved(p));
+                hh.step();
+            }
+        }
         "m-hover-insert" => maus(&mut hh, pos2(zug(2), fl.min.y + 8.0 + 34.0 + 5.0 + 24.0 + 9.0), None),
         // Bus „Hall“ ist der zweite Bus: hinter den sieben Spuren
         "m-menue-name" => maus(&mut hh, pos2(zug(8), fl.max.y - 13.0), Some(PointerButton::Secondary)),

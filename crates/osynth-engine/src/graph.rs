@@ -343,6 +343,30 @@ impl Graph {
         }
         false
     }
+
+    /// Hat sich die Geräte-Kette eines bestehenden Kanals geändert (Gerät umgesortiert,
+    /// verschoben, eingefügt, entfernt oder gerade geladen)? Dann blendet der Kern den Tausch
+    /// über einen Block aus und wieder ein, damit kein hörbarer Sprung entsteht – auch bei
+    /// unveränderter Latenz (OSY-96). Ohne Reservierung (Audio-Thread).
+    pub fn kette_anders(&self, alt: &Graph) -> bool {
+        for k in &self.kanaele {
+            let Some(a) = k.alt.and_then(|j| alt.kanaele.get(j)) else {
+                continue;
+            };
+            if k.geraete.len() != a.geraete.len() {
+                return true;
+            }
+            for (gi, g) in k.geraete.iter().enumerate() {
+                if g.alt != Some(gi) {
+                    return true;
+                }
+                if matches!(g.art, GeraetArt::Fehlt) != matches!(a.geraete[gi].art, GeraetArt::Fehlt) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 /// Haben sich die Verzögerungen am Sidechain eines Geräts geändert (vor dem Gerät, je Quelle)?

@@ -749,20 +749,56 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             plugin_einfuegen(kanal, &info, None);
         }
 
-        // Lücke unter dem Mauszeiger (für Ziehen und Ablegen)
+        // Lücke unter dem Mauszeiger (für Ziehen, Alt+Kopieren und Ablegen)
         let luecke = |px: f32| rects.iter().filter(|r| r.center().x < px).count();
         let zeiger = ui.ctx().pointer_latest_pos();
+        let kopieren = ui.input(|i| i.modifiers.alt);
         let mut markierung = None;
         let rack = Rect::from_x_y_ranges(inhalt.left() + 176.0..=plus.right(), inhalt.y_range());
         let rack_resp = ui.interact(rack, Id::unique(("geraete-rack", k.pegel_id())), Sense::hover());
-        if let (Some(z), Some(pos)) = (ziehen, zeiger) {
-            let l = luecke(pos.x);
-            if l != z.von && l != z.von + 1 {
-                markierung = Some(l);
-            }
-            if ui.input(|i| i.pointer.any_released()) {
-                verschieben(&mut kanal.geraete, z.von, l);
+        if let Some(z) = ziehen {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) || z.von >= kanal.geraete.len() {
                 ui.data_mut(|d| d.remove::<Ziehen>(zid));
+            } else if let Some(pos) = zeiger {
+                let ist_inst = kanal.geraete[z.von].instrument;
+                let darf_ziel = !(kopieren && ist_inst) && !spur_eingefroren.is_some_and(|mit_fx| mit_fx || ist_inst);
+                let min_l = mixer::insert_min_vor(kanal, ist_inst);
+                let l = if ist_inst { 0 } else { luecke(pos.x).clamp(min_l, kanal.geraete.len()) };
+                let gueltig = darf_ziel && (kopieren || (l != z.von && l != z.von + 1));
+                if gueltig {
+                    markierung = Some(l);
+                    ui.ctx().set_cursor_icon(if kopieren { egui::CursorIcon::Copy } else { egui::CursorIcon::Grabbing });
+                } else if !darf_ziel {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                }
+                if ui.input(|i| i.pointer.any_released()) {
+                    if gueltig {
+                        if kopieren {
+                            let pl = &kanal.geraete[z.von];
+                            let fremd_laeuft = pl.eigen.is_none()
+                                && status.plugins.iter().any(|(pid, st)| pid == &pl.id && *st == PluginZustand::Laeuft);
+                            if fremd_laeuft {
+                                mixer::insert_kopie_anfordern(
+                                    ui.ctx(),
+                                    mixer::InsertKopieAuftrag {
+                                        quelle: k.clone(),
+                                        plugin_id: pl.id.clone(),
+                                        ziel: k.clone(),
+                                        vor: l,
+                                        sichtbar: 0,
+                                    },
+                                );
+                            } else {
+                                let mut kopie = pl.clone();
+                                kopie.id = osynth_modell::neue_id("plugin");
+                                kanal.geraete.insert(l, kopie);
+                            }
+                        } else {
+                            verschieben(&mut kanal.geraete, z.von, l);
+                        }
+                    }
+                    ui.data_mut(|d| d.remove::<Ziehen>(zid));
+                }
             }
         } else if let (Some(_), Some(pos)) = (crate::spuren::plugin_hover(&rack_resp), zeiger) {
             markierung = Some(luecke(pos.x));

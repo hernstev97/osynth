@@ -107,12 +107,19 @@ fn ge06_umgehen_rechtsklick_und_ziehen_oeffnen_nichts() {
     a.h.state_mut().einstellen(|p, _, _| p.spuren[0].kanal.geraete[1].umgangen = false);
     a.schritte(4);
 
-    // Ziehen: auf dem Insert drücken, wegziehen (im Insert, auf den Nachbar-Insert und aus dem
-    // Kanalzug hinaus) und loslassen ist kein Klick
-    for ziel in [insert_eq + vec2(-30.0, 0.0), insert_komp, insert_eq + vec2(260.0, 90.0)] {
+    // Ziehen: auf dem Insert drücken, wegziehen (im Insert und aus dem Kanalzug hinaus) ist kein
+    // Klick, öffnet nichts und lässt die Kette unverändert
+    for ziel in [insert_eq + vec2(-30.0, 0.0), insert_eq + vec2(260.0, 90.0)] {
         a.ziehen(insert_eq, ziel);
         assert!(zu(&a), "Ziehen vom Insert nach {ziel:?} öffnet das Fenster");
     }
+    let g = &a.projekt().spuren[0].kanal.geraete;
+    assert_eq!((g.len(), g[0].eigen_art(), g[1].eigen_art()), (2, Some(EigenArt::KanalEq), Some(EigenArt::Kompressor)), "Ziehen neben den Kanal hat die Kette verändert");
+    // Auf den Nachbar-Insert ziehen sortiert um (OSY-96), öffnet aber ebenfalls kein Fenster
+    a.ziehen(insert_eq, insert_komp);
+    assert!(zu(&a), "Umsortieren per Ziehen öffnet das Fenster");
+    let g = &a.projekt().spuren[0].kanal.geraete;
+    assert_eq!((g.len(), g[0].eigen_art(), g[1].eigen_art()), (2, Some(EigenArt::Kompressor), Some(EigenArt::KanalEq)), "Ziehen auf den Nachbar-Insert sortiert nicht um (OSY-96)");
     // lange gehalten und dann losgelassen (kein Klick mehr): nichts
     a.hin(insert_komp);
     a.maus(insert_komp, PointerButton::Primary, true, Modifiers::NONE);
@@ -121,7 +128,7 @@ fn ge06_umgehen_rechtsklick_und_ziehen_oeffnen_nichts() {
     a.schritte(24);
     assert!(zu(&a), "langes Halten auf dem Insert öffnet das Fenster");
     let g = &a.projekt().spuren[0].kanal.geraete;
-    assert_eq!((g.len(), g[0].eigen_art(), g[1].eigen_art()), (2, Some(EigenArt::KanalEq), Some(EigenArt::Kompressor)), "Ziehen hat die Kette verändert");
+    assert_eq!((g.len(), g[0].eigen_art(), g[1].eigen_art()), (2, Some(EigenArt::Kompressor), Some(EigenArt::KanalEq)), "langes Halten hat die Kette verändert");
 }
 
 // ---------------------------------------------------------------------------

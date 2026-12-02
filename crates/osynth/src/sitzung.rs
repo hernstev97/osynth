@@ -444,13 +444,9 @@ impl Sitzung {
     /// `plugin_id` ist die ID der Instanz (`Plugin::id`, „plugin-3f9a…“), nicht die CLAP-
     /// oder VST3-Klassen-ID.
     pub fn zustand_ablegen(&mut self, plugin_id: &str, bytes: &[u8]) -> Result<(), String> {
-        let p = &mut self.projekt;
-        let plugin = p
-            .spuren
-            .iter_mut()
-            .map(|s| &mut s.kanal)
-            .chain(p.busse.iter_mut().map(|b| &mut b.kanal))
-            .chain(std::iter::once(&mut p.master))
+        let plugin = self
+            .projekt
+            .kanaele_mut()
             .flat_map(|k| k.geraete.iter_mut())
             .find(|g| g.id == plugin_id)
             .ok_or_else(|| format!("Ein Plugin ‚{plugin_id}‘ gibt es in diesem Projekt nicht"))?;

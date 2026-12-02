@@ -33,7 +33,7 @@ OSYNTH_VORSCHLAG=kopf-kompakt,spurkopf-kompakt,mixer-sends-balken,eq-band-leiste
   target/release/osynth --demo
 ```
 
-> **Ohren schützen:** Der Branch ändert nichts am Audio-Pfad. Ausgangsschutz (Standard `+18 dBFS`, einstellbar) und Kopfhörer-Deckel (`−12 dB`) laufen unverändert als letzte Stufe.
+> **Ohren schützen:** Ausgangsschutz (Standard `+18 dBFS`, einstellbar) und Kopfhörer-Deckel (`−12 dB`) laufen unverändert als letzte Stufe. Die einzige Änderung am Audio-Pfad betrifft das knackfreie Überblenden beim Umsortieren/Verschieben von Inserts (OSY-96, mit `assert_no_alloc` und PDC-Tests belegt).
 
 ---
 
@@ -236,14 +236,55 @@ HDMI-A-1 (`1,0`): [eq-band-leiste@1.png](bilder/ui-feinschliff/vorschlaege/eq-ba
 
 ---
 
+## Erweiterung (Auftrag 0288): OSY-95 Mehr Insert-Plätze & OSY-96 Plugin-Reihenfolge per Drag & Drop
+
+Auf Stevens Rückmeldung zum Branch hin wurden beide Features direkt nach Logic-Vorbild umgesetzt — auf Spuren, aufgeklappten Drum-Kit-Zeilen (`KanalId::KitZeile`), Multi-Out-Neben-Ausgängen, Bussen und dem Master.
+
+### OSY-95: Unbegrenzte Insert-Plätze mit Scrollen (Fader behält seinen Weg)
+
+- **Keine feste Obergrenze, kein „+N weitere“:** Unter dem letzten Gerät steht immer ein leerer `+`-Platz. Die sichtbare Anzahl passt sich der Kanalzug-Höhe an (`eigen::insert_plaetze`: **4 Plätze** auf DP-2, **2 Plätze** auf HDMI-A-1; zieht man den Mixer höher, wachsen sichtbare Plätze ab `512 px` automatisch auf 5, 6 …).
+- **Faderweg unverändert:** Durch gestraffte Slot-Geometrie (`H_XS = 18 px`, `abstand::XS = 4 px`, je `6 px` Hinweisstreifen oben/unten) behält der Fader seinen vollen Hub — auf DP-2 sogar `+3 px` mehr, auf HDMI-A-1 ohne Kollision der Skala (`+6` … `−40`).
+- **Mausrad & dezente Hinweise:** Passen nicht alle Geräte samt leerem `+`-Platz in den Kanalzug, scrollt das Mausrad über dem Insert-Bereich genau diesen Kanal senkrecht (ohne den Mixer waagerecht wegzudrehen; über Fader, Sends oder kurzen Ketten bleibt das waagerechte Mixer-Scrollen wie gewohnt erhalten). Dezente Winkelpfeile oben/unten (`^` / `v`, auch klickbar, mit Tooltip zur Anzahl) und ein `2 px` breiter Scroll-Strich im rechten Rand zeigen ruhig an, wo man in der Kette steht.
+
+![OSY-95 Scrollbare Inserts und leerer +-Platz auf DP-2](bilder/ui-feinschliff/m/inserts-scroll@1.7.png)  
+HDMI-A-1 (`1,0`, niedriger Kanalzug mit 2 sichtbaren Plätzen und vollem Faderweg): [inserts-scroll@1.png](bilder/ui-feinschliff/m/inserts-scroll@1.png)
+
+### OSY-96: Plugin-Reihenfolge, Kanalwechsel & Alt+Kopie per Drag & Drop
+
+- **Verschieben im Mixer (`mixer.rs`):** Ziehen ab `4 px` Mindestweg (normale Klicks und langes Halten bleiben unberührt; Start auf dem Power-Symbol bleibt Umgehen; `Esc` bricht ab) sortiert ein Gerät innerhalb desselben Kanals um oder verschiebt es auf einen anderen Kanal (Spur, aufgeklappte Drum-Kit-Zeile, Neben-Ausgang, Bus, Master). Eine `2 px` starke Bernstein-Einfügelinie zeigt die genaue Lücke, die Quelle wird abgedunkelt (`ZIEH_SCHLEIER`), und ein flacher Zieh-Chip folgt dem Zeiger. Am oberen/unteren Rand eines scrollbaren Kanals scrollt die Liste nach kurzer Verweilzeit (`0,22 s`) mit; am linken/rechten Mixer-Rand scrollt der Mixer waagerecht mit.
+- **Kopieren mit `Alt` (inkl. Zustand fremder Plugins):** Wird beim Ziehen `Alt` gehalten, entsteht eine Kopie mit eigener ID und identischen Einstellungen (Bernstein-Rahmen an der Quelle und `+`-Chip am Zeiger). Bei laufenden fremden CLAP-/VST3-Plugins holt `App` vor dem Anlegen automatisch den aktuellen Live-Zustand über `Befehl::PluginZustaendeHolen`, auch wenn noch nie mit `Strg+S` gespeichert wurde — inklusive Drum-Kit-Zeilen (`Projekt::kanaele_mut` in `sitzung.rs`, `verlauf.rs`, `app.rs`, `automation/mod.rs`). Auch in der **Geräte-Kette** (`geraete.rs`) erzeugt `Alt`+Ziehen am Gerätekopf konsistent eine Kopie.
+- **Audio-Engine knackfrei, Zero-Alloc & PDC (`osynth-engine`):** `Graph::kette_anders` erkennt geänderte Reihenfolge oder gewechselte Kanäle allokationsfrei; `Kern::nachrichten` blendet über einen Block weich aus und ein (ohne unnötige Stille-Wartezeit, wenn die Latenz gleich bleibt). Der Latenzausgleich (PDC) wird sofort nachgeführt und laufende Plugin-Prozesse beim Kanalwechsel ohne Neustart weiterverwendet (`crates/osynth-engine/tests/umsortieren.rs` mit `assert_no_alloc` und CLAP-Verzögerungs-Plugin).
+- **Rückgängig/Wiederholen & Regeln:** Jeder Schritt (Umsortieren, Kanalwechsel, Alt-Kopie — auch asynchron bei fremden Plugins) ist genau ein `Strg+Z`-Schritt. Instrumente lassen sich nur auf freie MIDI-Spuren verschieben/kopieren; eingefrorene Spuren sperren Quelle und Ziel; ungültige Sidechain-Schleifen werden beim Kanalwechsel sauber bereinigt.
+
+![OSY-96 Insert verschieben auf Drum-Kit-Zeile DP-2](bilder/ui-feinschliff/m/inserts-drag@1.7.png)  
+HDMI-A-1 (`1,0`): [inserts-drag@1.png](bilder/ui-feinschliff/m/inserts-drag@1.png)
+
+![OSY-96 Alt+Ziehen Kopie auf Drum-Kit-Zeile DP-2](bilder/ui-feinschliff/m/inserts-alt-kopie@1.7.png)  
+HDMI-A-1 (`1,0`, inkl. Auto-Scroll in die Lücke unter Kompressor): [inserts-alt-kopie@1.png](bilder/ui-feinschliff/m/inserts-alt-kopie@1.png)
+
+### Bedienfragen zu OSY-95 / OSY-96 (leicht änderbar nach Logic gebaut)
+
+1. **Auto-Scroll beim Einfügen (`mixer::INSERT_AUTO_SCROLL = true`):** Fügt man über den untersten sichtbaren `+`-Platz ein neues Gerät ein, scrollt der Kanalzug einen Platz weiter, damit darunter sofort wieder der leere `+`-Platz sichtbar bleibt (wie in Logic). Lieber stehen lassen (`false`)?
+2. **Effekte immer hinter dem Instrument (`mixer::EFFEKTE_HINTER_INSTRUMENT = true`):** Audio-Effekte lassen sich nicht vor das Instrument an Platz 0 ziehen (wie in Logic, wo der Instrument-Slot über den Audio-FX liegt). Soll das so bleiben?
+3. **Scroll-Hinweise (Pfeile `^`/`v` + `2 px`-Randstrich):** Siehe `inserts-scroll@1.7.png` und `inserts-scroll@1.png`. Reichen die beiden Winkelpfeile allein ohne Randstrich, oder ist die Kombination genau richtig?
+4. **`Alt`+Ziehen auch in der Geräte-Kette:** Wurde analog zum Mixer in `geraete.rs` mitgebaut, damit beide Ansichten gleich reagieren. Beibehalten?
+
+---
+
 ## Prüfungen und Tests
 
 - **Quelltext-Wächter:** `cargo test -p osynth --test designsystem` — grün, `designsystem_offen.txt` leer (0 Verstöße).
-- **Neue Regressionstests (in `crates/osynth/src/kopf.rs`):**
-  - `kopf::tests_ruhig::kopfzeile_springt_nicht` (kein Wackeln bei wechselnden LCD-/CPU-Zahlen und Varispeed-Zuständen)
-  - `kopf::tests_ruhig::kopfzeile_ohne_ueberlappung_bei_schutz_und_hdmi` (Schutz-Banner und rechte Kopfzeile überlappen auf DP-2 und HDMI-A-1 nicht mit Transport/Cycle/Metronom oder Pegel)
-- **Anpassung an zwei bestehenden Tests (transparent vermerkt):** In `crates/osynth/tests/bus_loeschen.rs:192` und `crates/osynth/tests/pruefung_absturzwege.rs:117` wurde der Klickpunkt zum Auswählen des Busses im Mixer-Kanalzug von `zug.top() - 100.0` auf `zug.top() - 115.0` korrigiert, weil die Behebung des `17 px`-Überlaufs der Fader-Kappe nach oben (`widgets::fader_zone`) die Fader-Trefferfläche exakt auf `zone` begrenzt und die leere Send-Fläche über dem Ausgang damit wieder an der wahren Geometrie liegt.
-- **Gesamt-Testlauf:** `OSYNTH_DEMO_ORDNER=$(mktemp -d) DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/x cargo test -p osynth` — **454 bestanden, 0 fehlgeschlagen** (78 Suiten, offline und stumm; 2 vorbestehende ignorierte Einträge: `probe` für Live-PipeWire und 1 Doc-Beispiel).
+- **Neue Tests (Auftrag 0287 & 0288):**
+  - `kopf::tests_ruhig::kopfzeile_springt_nicht` & `kopfzeile_ohne_ueberlappung_bei_schutz_und_hdmi`
+  - `crates/osynth-engine/tests/umsortieren.rs` (3 Tests: knackfreies Umsortieren/Verschieben + `assert_no_alloc`, PDC über Spuren/Busse/Drum-Kit-Zeilen, echtes CLAP-Verzögerungs-Plugin ohne Worker-Neustart)
+  - `crates/osynth/src/mixer.rs` (`insert_verschieben_und_kopieren_ueber_alle_kanaele`)
+  - `crates/osynth/tests/mixer_inserts.rs` (4 echte App-Bedientests über `pruefhilfe` auf DP-2 und HDMI-A-1: unbegrenzte Inserts + Mausrad + Faderweg + Master/Drum-Kit, Drag & Drop + Kanalwechsel + Drum-Kit-Zeilen + Esc + Undo/Redo, Alt+Kopie eines laufenden `Dragonfly Room Reverb` CLAP-Plugins mit Live-Parameterzustand auf eine Drum-Kit-Zeile, Trennung Insert-/Mixer-Mausrad + Geräte-Kette Alt-Kopie)
+- **Anpassungen an bestehenden Tests (transparent vermerkt):**
+  - `crates/osynth/tests/bus_loeschen.rs:192` und `crates/osynth/tests/pruefung_absturzwege.rs:117`: Klickpunkt zum Auswählen des Busses von `zug.top() - 100.0` auf `zug.top() - 115.0` (Behebung des `17 px`-Fader-Kappen-Überlaufs).
+  - `crates/osynth/tests/antworten_geraete.rs:110-126` (`ge06_umgehen_rechtsklick_und_ziehen_oeffnen_nichts`): Prüft weiter, dass kein Ziehen (und kein langes Halten) das Fenster öffnet und Ziehen neben den Kanal die Kette unverändert lässt; Ziehen direkt auf den Nachbar-Insert prüft nun das neue Umsortieren aus OSY-96 (weiterhin ohne Fenster zu öffnen).
+- **Gesamt-Testlauf (offline und stumm):**
+  - `osynth-modell` + `osynth-engine` (`--skip jack_geraete`, inkl. `echtzeit`, `latenz`, `leistung`, `umsortieren`): **50 Suiten, 329 bestanden, 0 fehlgeschlagen** (3 vorbestehend ignoriert).
+  - `osynth` (`OSYNTH_DEMO_ORDNER=$(mktemp -d) DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/x cargo test -p osynth`): **79 Suiten, 459 bestanden, 0 fehlgeschlagen** (2 vorbestehend ignoriert: Live-PipeWire-`probe` und 1 Doc-Beispiel).
 - **Wayland-only-Prüfung:** `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"` — leer.
 - **Release-Bau:** `cargo build --release -p osynth -p osynth-plugin-worker` — sauber gebaut.
 
@@ -251,6 +292,6 @@ HDMI-A-1 (`1,0`): [eq-band-leiste@1.png](bilder/ui-feinschliff/vorschlaege/eq-ba
 
 ## Offen
 
-- **Entscheidung von Steven über die 4 Bedienvorschläge:** `kopf-kompakt`, `spurkopf-kompakt`, `mixer-sends-balken`, `eq-band-leiste` (einzeln annehmen, anpassen oder verwerfen).
+- **Entscheidung von Steven über die 4 Bedienvorschläge (`OSYNTH_VORSCHLAG`)** und die **4 Detailfragen zu OSY-95/OSY-96** oben.
 - **Offene Bedienfragen aus `docs/ausbau-zwischenstand.md`:** Unberührt gelassen (nicht vorweggenommen).
-- **Selfbound `OSY-94`:** Issue-Tracker war aus dieser Umgebung nicht direkt angebunden; bitte nach Durchsicht auf *In Review* / erledigt setzen.
+- **Selfbound `OSY-94`, `OSY-95`, `OSY-96`:** Issue-Tracker war aus dieser Umgebung nicht angebunden (`Project ... has no issue tracker`); bitte nach Durchsicht auf *In Review* setzen.

@@ -619,17 +619,21 @@ pub fn eq_feld_hoehe(zug_hoehe: f32) -> f32 {
     if zug_hoehe >= 440.0 { 34.0 } else { 26.0 }
 }
 
-/// Insert-Plätze im Kanalzug: vier wie in F; auf niedrigen Kanalzügen (kleiner Monitor) drei
-/// bzw. zwei, weil EQ-Feld und Automationsmodus (OSY-21) sonst dem Fader den Weg nähmen (auf
-/// HDMI-A-1 ist der Kanalzug im Ausgangszustand 384 Punkte hoch). Mehr Geräte liegen hinter
-/// „+N weitere“. Frage an Steven im Zwischenstand; die Grenzen stehen nur hier.
+/// Sichtbare Insert-Plätze im Kanalzug (OSY-95): vier auf DP-2 (466 pt), drei auf mittleren
+/// Höhen (400…439 pt), zwei auf HDMI-A-1 (384 pt), damit EQ-Feld und Automationsmodus dem Fader
+/// seinen Weg lassen. Wird der Mixer höher gezogen, wachsen die sichtbaren Plätze mit. Es gibt
+/// keine feste Obergrenze an Geräten – überzählige Plätze scrollen im Insert-Bereich mit dem
+/// Mausrad, unter dem letzten Gerät steht immer ein leerer Platz. Leicht änderbare Stelle.
 pub fn insert_plaetze(zug_hoehe: f32) -> usize {
-    if !EQ_FELD_IMMER || zug_hoehe >= 440.0 {
-        4
-    } else if zug_hoehe >= 400.0 {
-        3
+    let basis = usize::from(!EQ_FELD_IMMER);
+    if zug_hoehe < 400.0 {
+        2 + basis
+    } else if zug_hoehe < 440.0 {
+        3 + basis
+    } else if zug_hoehe < 512.0 {
+        4 + basis
     } else {
-        2
+        4 + basis + ((zug_hoehe - 476.0) / 36.0).floor() as usize
     }
 }
 

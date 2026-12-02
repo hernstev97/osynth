@@ -130,6 +130,8 @@ pub struct App {
     export_wartet: Option<crate::plugin_zustaende::Warten<()>>,
     /// OSY-41: Preset/Kette sichern wartet auf frische Zustände laufender Fremd-Plugins
     preset_wartet: Option<crate::plugin_zustaende::Warten<crate::presets::PresetAktion>>,
+    /// OSY-96: Alt+Ziehen eines laufenden Fremd-Plugins wartet auf dessen aktuellen Zustand
+    insert_kopie_wartet: Vec<crate::plugin_zustaende::Warten<crate::mixer::InsertKopieAuftrag>>,
     /// Wiederherstellen einer Version wartet auf die aktuellen Plugin-Zustände, damit der
     /// Stand davor vollständig als Version bleibt (OSY-51)
     wiederherstellen_wartet: Option<crate::plugin_zustaende::Warten<u32>>,
@@ -472,6 +474,7 @@ impl App {
             autosichern_wartet: None,
             export_wartet: None,
             preset_wartet: None,
+            insert_kopie_wartet: Vec::new(),
             wiederherstellen_wartet: None,
             beenden_stoppt: None,
             wechsel_stoppt: None,
@@ -680,9 +683,7 @@ impl App {
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
                     // Automation (OSY-21): ein Dreh im Plugin-Fenster kann aufgezeichnet werden
                     self.automation.plugin_wert(&self.sitzung.projekt, self.status.position, &plugin_id, param_id, wert);
-                    let p = &mut self.sitzung.projekt;
-                    let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
-                    for k in kanaele {
+                    for k in self.sitzung.projekt.kanaele_mut() {
                         for g in k.geraete.iter_mut().filter(|g| g.id == plugin_id) {
                             match g.parameter.iter_mut().find(|x| x.id == param_id) {
                                 Some(x) => x.wert = wert,
@@ -704,6 +705,9 @@ impl App {
                         w.da(&plugin_id);
                     }
                     if let Some(w) = &mut self.preset_wartet {
+                        w.da(&plugin_id);
+                    }
+                    for w in &mut self.insert_kopie_wartet {
                         w.da(&plugin_id);
                     }
                     if let Some(w) = &mut self.wiederherstellen_wartet {
@@ -736,19 +740,26 @@ impl App {
                 }
                 Ereignis::PluginAbgestuerzt { name, .. } => self.melden(format!("{name} ist abgestürzt und startet neu. Die Spur spielt ohne das Plugin weiter."), true),
                 Ereignis::PluginNeuGestartet { name, ms, .. } => self.melden(format!("{name} läuft wieder ({ms} ms)"), false),
-                Ereignis::Fehler(e) => self.melden(e, true),
+                Ereignis::Fehler(e) => {
+                    if let Some((pid, _)) = e.strip_prefix("Zustand von ").and_then(|r| r.split_once(": ")) {
+                        for w in &mut self.insert_kopie_wartet {
+                            w.da(pid);
+                        }
+                    }
+                    self.melden(e, true);
+                }
             }
         }
     }
 
-    fn dialoge(&mut self) {
+    fn dialoge(&mut self, ctx: &egui::Context) {
         while let Ok(d) = self.dialog_rx.try_recv() {
             match d {
                 Dialog::Audio { pfade, spur, position } => self.dateien_einfuegen(pfade, spur, position, true),
-                Dialog::Oeffnen(p) => self.projekt_oeffnen(p),
+                Dialog::Oeffnen(p) => self.projekt_oeffnen(ctx, p),
                 Dialog::Neu(p) => {
                     let titel = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Unbenannt".into());
-                    self.projekt_wechseln(Sitzung::neu(&p, &titel), Some(p))
+                    self.projekt_wechseln(ctx, Sitzung::neu(&p, &titel), Some(p))
                 }
             }
         }
@@ -801,15 +812,15 @@ impl App {
     /// Projekt öffnen. Ist es schon das offene Projekt, nichts tun (sonst meldete die
     /// eigene Sperre „gerade in OSYNTH geöffnet“, weil die neue Sitzung vor dem Loslassen
     /// der alten öffnet).
-    fn projekt_oeffnen(&mut self, p: PathBuf) {
+    fn projekt_oeffnen(&mut self, ctx: &egui::Context, p: PathBuf) {
         if !self.demo && gleicher_ordner(&p, self.sitzung.ordner()) {
             self.melden(format!("„{}“ ist schon geöffnet", self.sitzung.projekt.titel), false);
             return;
         }
-        self.projekt_wechseln(Sitzung::oeffnen(&p), Some(p));
+        self.projekt_wechseln(ctx, Sitzung::oeffnen(&p), Some(p));
     }
 
-    fn projekt_wechseln(&mut self, s: Result<Sitzung, String>, ordner: Option<PathBuf>) {
+    fn projekt_wechseln(&mut self, ctx: &egui::Context, s: Result<Sitzung, String>, ordner: Option<PathBuf>) {
         let neu = match s {
             Ok(s) => s,
             Err(e) => {
@@ -840,7 +851,7 @@ impl App {
             self.wechsel_wartet = Some((neu, ordner, laufend, Instant::now()));
             return;
         }
-        self.projekt_wechseln_jetzt(neu, ordner);
+        self.projekt_wechseln_jetzt(ctx, neu, ordner);
     }
 
     fn wechsel_pruefen(&mut self, ctx: &egui::Context) {
@@ -850,7 +861,7 @@ impl App {
             if (!laeuft || seit.elapsed() > crate::beenden::STOP_FRIST)
                 && let Some((neu, ordner, _)) = self.wechsel_stoppt.take()
             {
-                self.projekt_wechseln(Ok(neu), ordner);
+                self.projekt_wechseln(ctx, Ok(neu), ordner);
             }
         }
         let fertig = match &self.wechsel_wartet {
@@ -858,11 +869,11 @@ impl App {
             None => false,
         };
         if fertig && let Some((neu, ordner, _, _)) = self.wechsel_wartet.take() {
-            self.projekt_wechseln_jetzt(neu, ordner);
+            self.projekt_wechseln_jetzt(ctx, neu, ordner);
         }
     }
 
-    fn projekt_wechseln_jetzt(&mut self, neu: Sitzung, ordner: Option<PathBuf>) {
+    fn projekt_wechseln_jetzt(&mut self, ctx: &egui::Context, neu: Sitzung, ordner: Option<PathBuf>) {
         // ungesicherte Änderungen als Version behalten, nichts geht verloren
         if !self.demo && self.sitzung.ungespeichert() {
             match self.sitzung.speichern(Some("Automatisch vor Projektwechsel")) {
@@ -901,6 +912,8 @@ impl App {
         self.wiederherstellen_wartet = None;
         self.export_wartet = None;
         self.preset_wartet = None;
+        self.insert_kopie_wartet.clear();
+        crate::mixer::insert_zustand_zuruecksetzen(ctx);
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
         match &self.engine {
@@ -1503,7 +1516,7 @@ impl App {
                 );
             }
             Aktion::ProjektOeffnen => self.dialog_starten(|| rfd::FileDialog::new().set_title("Projekt öffnen").pick_folder().map(Dialog::Oeffnen), ctx),
-            Aktion::ZuletztOeffnen(p) => self.projekt_oeffnen(p),
+            Aktion::ZuletztOeffnen(p) => self.projekt_oeffnen(ctx, p),
             Aktion::ExportDialog => {
                 // Export rechnet mit den Zuständen im Projekt: die aktuellen holen (OSY-51) und
                 // den Export-Start warten lassen, bis sie da sind (W2)
@@ -1684,6 +1697,51 @@ impl App {
         }
         if let Some(w) = self.preset_wartet.take() {
             self.preset_aktion(w.danach, ctx);
+        }
+    }
+
+    /// OSY-96: Alt+Ziehen eines laufenden Fremd-Plugins holt erst seinen aktuellen Zustand
+    /// (`Befehl::PluginZustaendeHolen`), bevor die Kopie angelegt wird.
+    fn insert_kopie_anstossen(&mut self, a: crate::mixer::InsertKopieAuftrag, ctx: &egui::Context) {
+        let fremd_laeuft = !self.demo
+            && self.engine.is_some()
+            && crate::mixer::kanal(&self.sitzung.projekt, &a.quelle)
+                .and_then(|k| k.geraete.iter().find(|g| g.id == a.plugin_id))
+                .is_some_and(|g| {
+                    g.eigen.is_none()
+                        && self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft)
+                });
+        if fremd_laeuft {
+            let pid = a.plugin_id.clone();
+            self.befehl(Befehl::PluginZustaendeHolen);
+            self.insert_kopie_wartet.push(crate::plugin_zustaende::Warten::neu(a, vec![pid]));
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if let Some((_, idx)) = crate::mixer::insert_kopieren(&mut self.sitzung.projekt, &a.quelle, &a.plugin_id, &a.ziel, a.vor) {
+            crate::mixer::insert_scroll_zeigen(ctx, a.ziel.pegel_id(), idx, a.sichtbar);
+        }
+    }
+
+    fn insert_kopie_pruefen(&mut self, ctx: &egui::Context) {
+        if self.insert_kopie_wartet.is_empty() {
+            return;
+        }
+        let mut fertig = Vec::new();
+        let mut rest = Vec::new();
+        for w in self.insert_kopie_wartet.drain(..) {
+            if w.fertig() {
+                fertig.push(w.danach);
+            } else {
+                rest.push(w);
+            }
+        }
+        self.insert_kopie_wartet = rest;
+        if !self.insert_kopie_wartet.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        for a in fertig {
+            if let Some((_, idx)) = crate::mixer::insert_kopieren(&mut self.sitzung.projekt, &a.quelle, &a.plugin_id, &a.ziel, a.vor) {
+                crate::mixer::insert_scroll_zeigen(ctx, a.ziel.pegel_id(), idx, a.sichtbar);
+            }
         }
     }
 
@@ -1954,6 +2012,8 @@ impl App {
                     let muster = self.roll.clip.clone().filter(|id| editor && b::clip(&self.sitzung.projekt, id).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Muster(_))));
                     if let Some(id) = muster {
                         self.steps.taste(andere, &mut self.sitzung.projekt, &id);
+                    } else if andere == Taste::Abbrechen && crate::mixer::insert_ziehen_abbrechen(ctx) {
+                        // laufenden Insert-Zug im Mixer abbrechen, Clip-Auswahl bleibt erhalten
                     } else if tasten::weiche(editor, midi) == tasten::Weiche::Editor {
                         // wie im Arrangement: Text in die System-Zwischenablage, sonst liefert
                         // egui-winit Strg+V nicht als Ereignis
@@ -2307,7 +2367,7 @@ impl App {
         self.beenden_schritt(&ctx);
 
         // Eingänge
-        self.dialoge();
+        self.dialoge(&ctx);
         self.dnd();
         self.ereignisse();
         if self.wellen.abholen() {
@@ -2442,6 +2502,9 @@ impl App {
         for pa in crate::presets::abholen(&ctx) {
             aktionen.push(Aktion::Preset(pa));
         }
+        for ka in crate::mixer::insert_kopien_abholen(&ctx) {
+            self.insert_kopie_anstossen(ka, &ctx);
+        }
         for a in aktionen {
             self.aktion(a, &ctx);
         }
@@ -2452,6 +2515,7 @@ impl App {
         self.wechsel_pruefen(&ctx);
         self.wiederherstellen_pruefen();
         self.preset_pruefen(&ctx);
+        self.insert_kopie_pruefen(&ctx);
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {
             self.autosichern_schritt();

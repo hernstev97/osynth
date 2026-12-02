@@ -440,7 +440,7 @@ impl Zustand {
         let mut ereignisse = std::mem::take(&mut tafel(ctx).lock().unwrap().ereignisse);
         ereignisse.append(&mut self.plugin);
         // Kurven, deren Send oder Plugin es nicht mehr gibt, fallen weg
-        for k in p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master)) {
+        for k in p.kanaele_mut() {
             if k.automation.kurven.iter().any(|c| !ziel_vorhanden(k, &c.ziel)) {
                 let (sends, geraete) = (&k.sends, &k.geraete);
                 k.automation.kurven.retain(|c| match &c.ziel {

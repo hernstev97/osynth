@@ -90,8 +90,9 @@ pub(crate) struct Kern {
     latenz: usize,
     /// wo die Quellen zuletzt angefangen haben (Start, Sprung, Loop): früher kann das Gehörte nicht liegen
     spiel_start: i64,
-    /// Graph, der nach dem Ausblenden kommt
-    wartend: Option<Box<Graph>>,
+    /// Graph, der nach dem Ausblenden kommt, und ob sich Verzögerungen geändert haben
+    /// (`true` = neue Verzögerungen erst füllen, `false` = sofort wieder einblenden).
+    wartend: Option<(Box<Graph>, bool)>,
     /// −1 = diesen Block ausblenden, +1 = einblenden
     blende: i8,
     /// nach einem Latenz-Tausch still, bis die neuen Verzögerungen gefüllt sind (Samples)
@@ -461,25 +462,39 @@ impl Kern {
     }
 
     fn nachrichten(&mut self) {
-        // ein wartender Graph (Latenz geändert) kommt nach dem Ausblend-Block, dann einblenden
-        if let Some(neu) = self.wartend.take() {
+        // ein wartender Graph kommt nach dem Ausblend-Block, dann einblenden
+        let mut gerade_ausgeblendet = false;
+        if let Some((neu, warte_verz)) = self.wartend.take() {
             // neue Verzögerungen sind leer: so lange still, dann einblenden
-            self.stumm_rest = neu.max_verz();
+            self.stumm_rest = if warte_verz { neu.max_verz() } else { 0 };
             self.graph_tauschen(neu);
             self.blende = if self.stumm_rest == 0 { 1 } else { 0 };
+            gerade_ausgeblendet = true;
         }
         while let Ok(m) = self.ein.pop() {
             match m {
                 ZuKern::Graph(neu) => {
                     // … ebenso, wenn im alten Graphen noch ein Drum-Kit klingt, das der neue nicht
-                    // übernimmt (Spur gelöscht, Kit weg, anderes Projekt): Der Ausklang würde sonst
-                    // hart abgeschnitten (st-m-04: nach Stop klingen One-Shots weiter).
-                    let blenden = self.graph.as_deref().is_some_and(|alt| !alt.ohne_rampe && (neu.latenz_anders(alt) || neu.kit_verwaist(alt)));
+                    // übernimmt (Spur gelöscht, Kit weg, anderes Projekt), oder sich eine
+                    // Geräte-Kette geändert hat (OSY-96: Umsortieren/Verschieben ohne Knacken).
+                    let latenz_anders = self.graph.as_deref().is_some_and(|alt| !alt.ohne_rampe && neu.latenz_anders(alt));
+                    let blenden = latenz_anders
+                        || self.graph.as_deref().is_some_and(|alt| !alt.ohne_rampe && (neu.kit_verwaist(alt) || neu.kette_anders(alt)));
                     if blenden {
-                        // Wege verschieben sich in der Zeit: diesen Block mit dem alten Graphen
-                        // ausblenden, nächsten Block mit dem neuen einblenden (kein Knacken).
-                        // Weitere Nachrichten erst danach, sie gehören zum neuen Graphen.
-                        self.wartend = Some(neu);
+                        if gerade_ausgeblendet || self.stumm_rest > 0 {
+                            // Ausgang ist bereits auf 0 (eben ausgeblendet oder in Latenz-Stille):
+                            // direkt tauschen, statt erneut von 1 auf 0 auszublenden.
+                            if latenz_anders {
+                                self.stumm_rest = self.stumm_rest.max(neu.max_verz());
+                            }
+                            self.graph_tauschen(neu);
+                            self.blende = if self.stumm_rest == 0 { 1 } else { 0 };
+                            continue;
+                        }
+                        // Wege verschieben sich in der Zeit oder Geräte-Ketten wurden umgebaut:
+                        // diesen Block mit dem alten Graphen ausblenden, nächsten Block mit dem neuen
+                        // einblenden (kein Knacken). Weitere Nachrichten erst danach, sie gehören zum neuen Graphen.
+                        self.wartend = Some((neu, latenz_anders));
                         self.blende = -1;
                         break;
                     }

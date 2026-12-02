@@ -1131,6 +1131,19 @@ impl Projekt {
             .chain(std::iter::once(("master", &self.master)))
     }
 
+    /// Alle Kanäle veränderlich: Spuren, Drum-Kit-Zeilen (OSY-91), Multi-Out-Kanäle (OSY-34),
+    /// Busse und Master.
+    pub fn kanaele_mut(&mut self) -> impl Iterator<Item = &mut Kanal> {
+        let spuren = self.spuren.iter_mut().flat_map(|s| {
+            let kit = s.drumkit.iter_mut().flat_map(|k| k.klaenge.iter_mut().map(|kl| &mut kl.kanal));
+            let neben = s.neben_ausgaenge.iter_mut().map(|a| &mut a.kanal);
+            std::iter::once(&mut s.kanal).chain(kit).chain(neben)
+        });
+        spuren
+            .chain(self.busse.iter_mut().map(|b| &mut b.kanal))
+            .chain(std::iter::once(&mut self.master))
+    }
+
     /// Alle abgelegten Plugin-Zustände des Projekts (Kanalname, Plugin, Inhalt).
     pub fn zustaende(&self) -> impl Iterator<Item = (&str, &Plugin, &Inhalt)> {
         self.kanaele().flat_map(|(name, k)| {

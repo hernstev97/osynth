@@ -1,14 +1,19 @@
 //! Reiter „Mixer“ (Version F, `.mixer`): Kanalzüge aller Spuren, dann Busse, dann Master;
 //! rechts die Felder „Lautheit“ und „Ausgangsschutz“.
 //!
-//! Kanalzug von oben nach unten (Maße aus F): 4 Insert-Slots, 2 Sends, Ausgang, Pan,
+//! Kanalzug von oben nach unten (Maße aus F): EQ-Vorschau, scrollbare Insert-Plätze (OSY-95,
+//! ohne Obergrenze, darunter immer ein leerer Platz), Sends, Ausgang, Automation, Pan,
 //! Fader-/Spitzenwert, Fader mit Skala und Pegel, M/S, Name in Spurfarbe.
 //!
 //! Bedienung (was F nicht zeigt, ist Logic nachgebaut und hier gesammelt änderbar):
 //! * Insert: Klick öffnet das Fenster des Plugins bzw. des eigenen Geräts
 //!   (`eigen::INSERT_EINFACHKLICK_OEFFNET`); beim Überfahren erscheint links der
-//!   Umgehen-Knopf; Rechtsklick: Fenster, Umgehen, Entfernen. Leerer Slot: Klick öffnet das
-//!   Plugin-Suchmenü. Plugins (`PluginInfo`) lassen sich auf Slots ziehen.
+//!   Umgehen-Knopf; Rechtsklick: Fenster, Umgehen, Entfernen. Ziehen verschiebt das Gerät in
+//!   der Kette oder auf einen anderen Kanal (auch aufgeklappte Drum-Zeilen); mit Alt gezogen
+//!   entsteht eine Kopie mit denselben Einstellungen inkl. fremdem Plugin-Zustand (OSY-96).
+//!   Unter dem letzten Gerät steht immer ein leerer Platz (`+`, öffnet die Plugin-Suche);
+//!   passen nicht alle in den Kanalzug, scrollt der Insert-Bereich mit dem Mausrad (OSY-95).
+//!   Plugins (`PluginInfo`) lassen sich aus der Leiste auf Slots ziehen.
 //! * Sends wie in Ableton (Stevens Entscheidung): je Return-Bus (`Bus.ist_return`) ein Regler
 //!   auf jeder Spur und jedem Gruppen-Bus, beschriftet mit dem Busnamen. Ein `Send` im Modell
 //!   entsteht erst, wenn der Regler bewegt wird (vorher −∞). Rechtsklick: vor/nach Fader, Aus,
@@ -30,9 +35,10 @@ use crate::theme;
 use crate::widgets::{self, ReglerStil, Schalter};
 use crate::zustand::Auswahl;
 use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
-use osynth_engine::{Engine, Status};
-use osynth_modell::{Ausgang, Bus, Kanal, Projekt, Send};
+use osynth_engine::{Engine, PluginZustand, Status};
+use osynth_modell::{Ausgang, Bus, Kanal, Projekt, Send, SpurArt};
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 /// Welcher Kanal gemeint ist.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -388,6 +394,284 @@ pub fn zuege_breite(breite: f32, n: usize) -> f32 {
     ((roh / ZUG_B).floor() * ZUG_B).clamp(ZUG_B.min(zuege_b), zuege_b.max(ZUG_B))
 }
 
+// ---------------------------------------------------------------------------
+// Inserts: Plätze, Scrollen (OSY-95), Verschieben und Alt-Kopieren (OSY-96)
+// ---------------------------------------------------------------------------
+
+/// Maße der Insert-Plätze im Kanalzug (Designsystem: `H_XS` + `abstand::XS`).
+const SLOT_H: f32 = theme::H_XS;
+const SLOT_LUECKE: f32 = theme::abstand::XS;
+const SLOT_SCHRITT: f32 = SLOT_H + SLOT_LUECKE;
+/// Dezente Hinweisstreifen über und unter den sichtbaren Plätzen, wenn mehr oben/unten liegt.
+const HINWEIS_OBEN_H: f32 = theme::abstand::S;
+const HINWEIS_UNTEN_H: f32 = theme::abstand::S;
+/// Abstand beim Auto-Scrollen während des Ziehens am oberen/unteren Rand (Sekunden).
+const AUTO_SCROLL_S: f64 = 0.22;
+/// Mindestweg in Punkten, bevor ein Druck auf einen Insert als Ziehen gilt (sonst normaler Klick).
+const ZIEH_SCHWELLE: f32 = 4.0;
+
+/// OSY-95: Beim Einfügen in den untersten sichtbaren leeren Platz automatisch einen Platz weiter
+/// scrollen, damit der neue leere Platz darunter sofort sichtbar bleibt (wie in Logic).
+/// Leicht änderbare Stelle (Frage an Steven im Bericht).
+pub const INSERT_AUTO_SCROLL: bool = true;
+
+/// OSY-96: Audio-Effekte bleiben hinter dem Instrument am Anfang der Kette (wie in Logic, wo
+/// der Instrument-Platz über den Audio-FX liegt). Leicht änderbare Stelle.
+pub const EFFEKTE_HINTER_INSTRUMENT: bool = true;
+
+fn slots_hoehe(sichtbar: usize) -> f32 {
+    let s = sichtbar.max(1);
+    s as f32 * SLOT_H + (s - 1) as f32 * SLOT_LUECKE
+}
+
+/// Gesamtzahl logischer Insert-Plätze eines Kanals (alle Geräte plus immer ein leerer „+“-Platz
+/// darunter, außer der Kanal ist komplett eingefroren; mindestens `sichtbar`).
+fn insert_gesamt(kanal: &Kanal, eingefroren_voll: bool, sichtbar: usize) -> usize {
+    let bedarf = if eingefroren_voll { kanal.geraete.len() } else { kanal.geraete.len() + 1 };
+    bedarf.max(sichtbar)
+}
+
+/// Auftrag zum Kopieren eines laufenden fremden Plugins (Alt+Ziehen, OSY-96): `App` holt erst
+/// den aktuellen Zustand aus dem Plugin-Prozess und legt danach die Kopie an.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InsertKopieAuftrag {
+    pub quelle: KanalId,
+    pub plugin_id: String,
+    pub ziel: KanalId,
+    pub vor: usize,
+    /// Sichtbare Insert-Plätze im Mixer (0 = Scroll-Versatz nicht anpassen, z. B. aus Geräte-Kette).
+    pub sichtbar: usize,
+}
+
+fn insert_kopien_id() -> Id {
+    Id::unique("osynth-mixer-insert-kopien")
+}
+
+fn insert_ziehen_id() -> Id {
+    Id::unique("osynth-mixer-insert-ziehen")
+}
+
+fn insert_scroll_id(pegel_id: &str) -> Id {
+    Id::unique(("osynth-mixer-insert-scroll", pegel_id))
+}
+
+/// Kopier-Auftrag für ein laufendes fremdes Plugin vormerken (`App` holt ihn nach dem Zeichnen ab).
+pub fn insert_kopie_anfordern(ctx: &egui::Context, a: InsertKopieAuftrag) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<InsertKopieAuftrag>>(insert_kopien_id()).push(a);
+    });
+}
+
+/// Vorgemerkte Kopier-Aufträge abholen.
+pub fn insert_kopien_abholen(ctx: &egui::Context) -> Vec<InsertKopieAuftrag> {
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<InsertKopieAuftrag>>(insert_kopien_id())))
+}
+
+/// Laufenden Insert-Zug und vorgemerkte Kopien verwerfen (Projektwechsel, OSY-96).
+pub fn insert_zustand_zuruecksetzen(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove::<InsertZiehen>(insert_ziehen_id());
+        d.remove::<Vec<InsertKopieAuftrag>>(insert_kopien_id());
+    });
+}
+
+/// Laufenden Insert-Zug per Esc abbrechen (OSY-96). Gibt `true` zurück, wenn gerade gezogen wurde.
+pub fn insert_ziehen_abbrechen(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| {
+        let Some(mut z) = d.get_temp::<InsertZiehen>(insert_ziehen_id()) else {
+            return false;
+        };
+        if z.abgebrochen {
+            return false;
+        }
+        z.abgebrochen = true;
+        d.insert_temp(insert_ziehen_id(), z);
+        true
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct InsertScroll {
+    erster: usize,
+    rest: f32,
+    auto_zeit: f64,
+}
+
+fn insert_scroll_lesen(ctx: &egui::Context, pegel_id: &str) -> InsertScroll {
+    ctx.data(|d| d.get_temp(insert_scroll_id(pegel_id))).unwrap_or_default()
+}
+
+fn insert_scroll_setzen(ctx: &egui::Context, pegel_id: &str, z: InsertScroll) {
+    ctx.data_mut(|d| d.insert_temp(insert_scroll_id(pegel_id), z));
+}
+
+/// Aktueller Scroll-Versatz (Index des obersten sichtbaren Insert-Platzes) eines Kanals.
+pub fn insert_scroll_versatz(ctx: &egui::Context, pegel_id: &str) -> usize {
+    insert_scroll_lesen(ctx, pegel_id).erster
+}
+
+/// Scroll-Versatz eines Kanals vorgeben (Tests, Bildvorschau).
+pub fn insert_scroll_setzen_fuer(ctx: &egui::Context, pegel_id: &str, erster: usize) {
+    insert_scroll_setzen(ctx, pegel_id, InsertScroll { erster, rest: 0.0, auto_zeit: 0.0 });
+}
+
+/// Scroll-Versatz eines Kanals so anpassen, dass der Platz `index` sichtbar liegt.
+pub fn insert_scroll_zeigen(ctx: &egui::Context, pegel_id: &str, index: usize, sichtbar: usize) {
+    if sichtbar == 0 {
+        return;
+    }
+    let mut z = insert_scroll_lesen(ctx, pegel_id);
+    if index < z.erster {
+        z.erster = index;
+        z.rest = 0.0;
+    } else if index >= z.erster + sichtbar {
+        z.erster = (index + 1).saturating_sub(sichtbar);
+        z.rest = 0.0;
+    }
+    insert_scroll_setzen(ctx, pegel_id, z);
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct InsertZiehen {
+    quelle: KanalId,
+    von: usize,
+    plugin_id: String,
+    name: String,
+    instrument: bool,
+    /// Mit Esc abgebrochen: erst bei Maustaste los endgültig verwerfen, damit Ziehen nicht neu anläuft.
+    abgebrochen: bool,
+}
+
+#[derive(Clone, Debug)]
+struct InsertAblage {
+    ziel: KanalId,
+    vor: usize,
+    linie_x0: f32,
+    linie_x1: f32,
+    linie_y: f32,
+}
+
+/// Ist das Gerät `von` in `quelle` wegen Einfrieren (OSY-32) gesperrt?
+fn insert_quelle_eingefroren(p: &Projekt, quelle: &KanalId, von: usize) -> bool {
+    match quelle {
+        KanalId::Spur(id) => p
+            .spur(id)
+            .is_some_and(|s| s.kanal.geraete.get(von).is_some_and(|g| s.geraet_eingefroren(g))),
+        KanalId::KitZeile { spur, .. } | KanalId::NebenAusgang { spur, .. } => p.spur(spur).is_some_and(|s| s.ist_eingefroren()),
+        KanalId::Bus(_) | KanalId::Master => false,
+    }
+}
+
+/// Darf ein Gerät (`instrument`) auf dem Ziel-Kanal abgelegt werden?
+/// `ignoriere_plugin`: beim Verschieben die eigene ID, damit ein Instrument auf seiner Spur
+/// nicht mit sich selbst kollidiert; beim Kopieren `None`.
+pub fn insert_ziel_erlaubt(p: &Projekt, ziel: &KanalId, instrument: bool, ignoriere_plugin: Option<&str>) -> bool {
+    match ziel {
+        KanalId::Spur(id) => {
+            let Some(s) = p.spur(id) else { return false };
+            if s.ist_ordner_stapel() {
+                return false;
+            }
+            if s.eingefroren.as_ref().is_some_and(|ef| ef.mit_effekten || instrument) {
+                return false;
+            }
+            if instrument {
+                s.art == SpurArt::Midi
+                    && !s.ist_ordner()
+                    && s.drumkit_aktiv().is_none()
+                    && !s.kanal.geraete.iter().any(|g| g.instrument && Some(g.id.as_str()) != ignoriere_plugin)
+            } else {
+                true
+            }
+        }
+        KanalId::KitZeile { spur, klang } => {
+            !instrument && p.kit_klang(spur, klang).is_some() && !p.spur(spur).is_some_and(|s| s.ist_eingefroren())
+        }
+        KanalId::NebenAusgang { spur, ausgang } => {
+            !instrument && p.neben_ausgang(spur, ausgang).is_some() && !p.spur(spur).is_some_and(|s| s.ist_eingefroren())
+        }
+        KanalId::Bus(id) => !instrument && p.bus(id).is_some(),
+        KanalId::Master => !instrument,
+    }
+}
+
+/// Früheste zulässige Einfügelücke in `kanal` für ein Gerät (`instrument`).
+pub fn insert_min_vor(kanal: &Kanal, instrument: bool) -> usize {
+    if instrument || !EFFEKTE_HINTER_INSTRUMENT {
+        0
+    } else {
+        kanal.geraete.iter().take_while(|g| g.instrument).count()
+    }
+}
+
+/// Sidechain-Quellen eines Geräts nach Kanalwechsel bereinigen: eigene Spur und Schleifen
+/// fallen weg, gültige Quellen (z. B. Kick-Sidechain) bleiben erhalten.
+fn sidechain_bereinigen(p: &mut Projekt, ziel: &KanalId, plugin_id: &str) {
+    let wahl = osynth_engine::sidechain_quellen(p, plugin_id);
+    if let Some(k) = kanal_mut(p, ziel)
+        && let Some(g) = k.geraete.iter_mut().find(|g| g.id == plugin_id)
+    {
+        g.sidechain.retain(|q| wahl.iter().any(|w| w.kanal == q.kanal && w.gesperrt.is_none()));
+    }
+}
+
+/// Insert von `(quelle, von)` vor die Lücke `vor` im Kanal `ziel` verschieben (OSY-96).
+/// Gibt `Some(ziel_index)` zurück, wenn sich etwas geändert hat.
+pub fn insert_verschieben(p: &mut Projekt, quelle: &KanalId, von: usize, ziel: &KanalId, vor: usize) -> Option<usize> {
+    if insert_quelle_eingefroren(p, quelle, von) {
+        return None;
+    }
+    let (pl_id, instrument) = {
+        let g = kanal(p, quelle)?.geraete.get(von)?;
+        (g.id.clone(), g.instrument)
+    };
+    if !insert_ziel_erlaubt(p, ziel, instrument, Some(&pl_id)) {
+        return None;
+    }
+    if quelle == ziel {
+        let k = kanal_mut(p, ziel)?;
+        let ziel_vor = if instrument { 0 } else { vor.clamp(insert_min_vor(k, false), k.geraete.len()) };
+        if ziel_vor == von || ziel_vor == von + 1 {
+            return None;
+        }
+        let g = k.geraete.remove(von);
+        let idx = if ziel_vor > von { ziel_vor - 1 } else { ziel_vor };
+        k.geraete.insert(idx, g);
+        return Some(idx);
+    }
+    let g = kanal_mut(p, quelle)?.geraete.remove(von);
+    let idx = {
+        let zk = kanal_mut(p, ziel)?;
+        let idx = if instrument { 0 } else { vor.clamp(insert_min_vor(zk, false), zk.geraete.len()) };
+        zk.geraete.insert(idx, g);
+        idx
+    };
+    sidechain_bereinigen(p, ziel, &pl_id);
+    Some(idx)
+}
+
+/// Kopie des Geräts `plugin_id` aus `quelle` mit neuer ID und denselben Einstellungen (inkl.
+/// abgelegtem Plugin-Zustand, Makros, Parametern, Umgehen, gültiger Sidechain) vor `vor` in
+/// `ziel` einfügen (Alt+Ziehen, OSY-96). Liefert `(neue_id, ziel_index)`.
+pub fn insert_kopieren(p: &mut Projekt, quelle: &KanalId, plugin_id: &str, ziel: &KanalId, vor: usize) -> Option<(String, usize)> {
+    let mut kopie = kanal(p, quelle)?.geraete.iter().find(|g| g.id == plugin_id)?.clone();
+    if !insert_ziel_erlaubt(p, ziel, kopie.instrument, None) {
+        return None;
+    }
+    kopie.id = osynth_modell::neue_id("plugin");
+    let neu_id = kopie.id.clone();
+    let idx = {
+        let zk = kanal_mut(p, ziel)?;
+        let idx = if kopie.instrument { 0 } else { vor.clamp(insert_min_vor(zk, false), zk.geraete.len()) };
+        zk.geraete.insert(idx, kopie);
+        idx
+    };
+    if ziel != quelle {
+        sidechain_bereinigen(p, ziel, &neu_id);
+    }
+    Some((neu_id, idx))
+}
+
 /// Was beim Zeichnen eines Kanalzugs passiert ist und das ganze Projekt betrifft.
 enum Aktion {
     Auswahl(KanalId),
@@ -398,6 +682,12 @@ enum Aktion {
     NebenAusgangHinzu(String),
     /// OSY-34: Bestimmten (oder den letzten bei `None`) Neben-Ausgang entfernen
     NebenAusgangEntfernen { spur: String, ausgang: Option<String> },
+    /// OSY-96: Insert-Ziehen gestartet
+    InsertZiehenStart(InsertZiehen),
+    /// OSY-96: gültige Einfügelücke unter dem Mauszeiger
+    InsertZiel(InsertAblage),
+    /// OSY-96: Mauszeiger liegt über einem gesperrten Ziel (z. B. Instrument auf Bus/Master)
+    InsertVerboten,
 }
 
 /// Was alle Kanalzüge eines Bildes teilen.
@@ -408,8 +698,26 @@ struct Umfeld<'a> {
     returns: &'a [(String, String)],
     /// Höhe des Send-Bereichs (für alle Kanalzüge gleich, damit die Fader fluchten)
     sends_h: f32,
+    /// Sichtbare Insert-Plätze je Kanalzug (OSY-95, für alle Züge gleich)
+    sichtbar_plaetze: usize,
+    /// Laufender Insert-Zug (OSY-96)
+    ziehen: Option<&'a InsertZiehen>,
+    /// Alt gedrückt: Kopie statt Verschieben (OSY-96)
+    kopieren: bool,
+    /// Aktuelle Zeigerposition (für Einfügelinie)
+    zeiger: Option<egui::Pos2>,
     status: &'a Status,
     engine: &'a Engine,
+}
+
+#[derive(Clone, Copy, Default)]
+struct ZugRechte {
+    /// Darf ein Instrument aufnehmen (freie MIDI-Spur ohne Ordner, Einfrieren, Drum-Kit)
+    kann_instrument: bool,
+    /// Alle Effekte eingefroren (kein Umsortieren/Einfügen/Entfernen)
+    eingefroren_voll: bool,
+    /// Instrument am Anfang eingefroren
+    inst_eingefroren: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -517,11 +825,130 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         let (_, reihen, _) = send_raster(rets.len());
         reihen as f32 * 42.0 + (reihen - 1) as f32 * 5.0
     };
-    let umfeld = Umfeld { busse: &busse, kanten: &kanten, returns: &rets, sends_h, status, engine };
+    let sichtbar_plaetze = crate::eigen::insert_plaetze(scroll_rect.height());
+
+    // OSY-96: laufenden Insert-Zug prüfen (Esc bricht ab; verlorene Quelle räumt auf)
+    let (zeiger, gedrueckt, losgelassen, kopieren, esc) = ui.ctx().input(|i| {
+        (
+            i.pointer.latest_pos(),
+            i.pointer.primary_down(),
+            i.pointer.primary_released() || i.pointer.any_released(),
+            i.modifiers.alt,
+            i.key_pressed(egui::Key::Escape),
+        )
+    });
+    let mut ziehen_roh: Option<InsertZiehen> = ui.ctx().data(|d| d.get_temp(insert_ziehen_id()));
+    if let Some(ref mut z) = ziehen_roh {
+        let quelle_da = kanal(projekt, &z.quelle)
+            .and_then(|k| k.geraete.get(z.von))
+            .is_some_and(|g| g.id == z.plugin_id);
+        if !quelle_da || (!gedrueckt && !losgelassen) {
+            ui.ctx().data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
+            ziehen_roh = None;
+        } else if esc {
+            z.abgebrochen = true;
+            ui.ctx().data_mut(|d| d.insert_temp(insert_ziehen_id(), z.clone()));
+        } else if z.abgebrochen && losgelassen {
+            ui.ctx().data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
+            ziehen_roh = None;
+        }
+    }
+    let ziehen_aktiv = ziehen_roh.as_ref().filter(|z| !z.abgebrochen);
+
+    // OSY-95: prüfen, ob die Maus über einem scrollbaren Insert-Bereich liegt – dann scrollt das
+    // Mausrad dort senkrecht durch die Inserts und dreht den Mixer nicht waagerecht weg.
+    let insert_y_bereich = |k: &Kanal| -> (f32, f32) {
+        let eq_h = if crate::eigen::eq_feld_sichtbar(k) { crate::eigen::eq_feld_hoehe(scroll_rect.height()) } else { 0.0 };
+        let y0 = scroll_rect.top() + 8.0 + eq_h;
+        (y0, y0 + HINWEIS_OBEN_H + slots_hoehe(sichtbar_plaetze) + HINWEIS_UNTEN_H)
+    };
+    let mut zug_scrollbar: Vec<(bool, f32, f32)> = Vec::with_capacity(n);
+    for (si, spur) in projekt.spuren.iter().enumerate() {
+        if !spur_meta[si].0 {
+            continue;
+        }
+        if spur.ist_ordner_stapel() {
+            zug_scrollbar.push((false, 0.0, 0.0));
+        } else {
+            let ef_voll = spur.eingefroren.as_ref().is_some_and(|e| e.mit_effekten);
+            let (y0, y1) = insert_y_bereich(&spur.kanal);
+            zug_scrollbar.push((insert_gesamt(&spur.kanal, ef_voll, sichtbar_plaetze) > sichtbar_plaetze, y0, y1));
+        }
+        let spur_ef = spur.ist_eingefroren();
+        for na in &spur.neben_ausgaenge {
+            let (y0, y1) = insert_y_bereich(&na.kanal);
+            zug_scrollbar.push((insert_gesamt(&na.kanal, spur_ef, sichtbar_plaetze) > sichtbar_plaetze, y0, y1));
+        }
+        if let Some(kit) = spur.drumkit_aktiv()
+            && kit.aufgeklappt
+            && !kit.klaenge.is_empty()
+        {
+            for kl in &kit.klaenge {
+                let (y0, y1) = insert_y_bereich(&kl.kanal);
+                zug_scrollbar.push((insert_gesamt(&kl.kanal, spur_ef, sichtbar_plaetze) > sichtbar_plaetze, y0, y1));
+            }
+        }
+    }
+    for bus in &projekt.busse {
+        let (y0, y1) = insert_y_bereich(&bus.kanal);
+        zug_scrollbar.push((insert_gesamt(&bus.kanal, false, sichtbar_plaetze) > sichtbar_plaetze, y0, y1));
+    }
+
+    let scroll_id_key = Id::unique("osynth-mixer-zuege-scroll-id");
+    let scroll_x = ui
+        .ctx()
+        .data(|d| d.get_temp::<Id>(scroll_id_key))
+        .and_then(|sid| egui::scroll_area::State::load(ui.ctx(), sid))
+        .map(|st| st.clamped_offset().x)
+        .unwrap_or(0.0);
+    let ueber_insert_scroll = ui.rect_contains_pointer(scroll_rect)
+        && zeiger.is_some_and(|pos| {
+            let rel_x = pos.x - scroll_rect.left() + scroll_x;
+            if rel_x < 0.0 {
+                return false;
+            }
+            let idx = (rel_x / ZUG_B).floor() as usize;
+            zug_scrollbar.get(idx).is_some_and(|&(s, y0, y1)| s && pos.y >= y0 && pos.y <= y1)
+        });
+
+    // OSY-96: Beim Ziehen eines Inserts am linken/rechten Rand waagerecht mitscrollen
+    let mut auto_scroll_x: Option<f32> = None;
+    if ziehen_aktiv.is_some()
+        && zuege_b > scroll_b
+        && let Some(pos) = zeiger
+        && pos.y >= scroll_rect.top()
+        && pos.y <= scroll_rect.bottom()
+    {
+        let dt = ui.ctx().input(|i| i.stable_dt).clamp(0.0, 0.05);
+        let rand = 24.0;
+        let tempo = 320.0;
+        let max_x = (zuege_b - scroll_b).max(0.0);
+        if pos.x >= scroll_rect.left() && pos.x < scroll_rect.left() + rand && scroll_x > 0.0 {
+            auto_scroll_x = Some((scroll_x - tempo * dt).max(0.0));
+            ui.ctx().request_repaint();
+        } else if pos.x <= scroll_rect.right() && pos.x > scroll_rect.right() - rand && scroll_x < max_x {
+            auto_scroll_x = Some((scroll_x + tempo * dt).min(max_x));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    let umfeld = Umfeld {
+        busse: &busse,
+        kanten: &kanten,
+        returns: &rets,
+        sends_h,
+        sichtbar_plaetze,
+        ziehen: ziehen_aktiv,
+        kopieren,
+        zeiger,
+        status,
+        engine,
+    };
     let mut aktionen: Vec<Aktion> = Vec::new();
 
-    // Mausrad senkrecht über den Kanalzügen scrollt waagerecht (wie in Logic)
-    if ui.rect_contains_pointer(scroll_rect) && zuege_b > scroll_b {
+    // Mausrad senkrecht über den Kanalzügen scrollt waagerecht (wie in Logic),
+    // außer über einem scrollbaren Insert-Bereich (OSY-95)
+    if ui.rect_contains_pointer(scroll_rect) && zuege_b > scroll_b && !ueber_insert_scroll {
         ui.ctx().input_mut(|i| {
             if i.smooth_scroll_delta.x == 0.0 {
                 i.smooth_scroll_delta.x = i.smooth_scroll_delta.y;
@@ -533,10 +960,13 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
     // OSY-2: hier erscheint ein neuer Kanal (hinter der letzten Spur)
     let mut neu_x = scroll_rect.min.x;
     let mut zug_ui = ui.new_child(egui::UiBuilder::new().max_rect(scroll_rect));
-    egui::ScrollArea::horizontal()
+    let mut scroll_area = egui::ScrollArea::horizontal()
         .id_salt("osynth-mixer-zuege")
-        .auto_shrink([false, false])
-        .show(&mut zug_ui, |ui| {
+        .auto_shrink([false, false]);
+    if let Some(sx) = auto_scroll_x {
+        scroll_area = scroll_area.horizontal_scroll_offset(sx);
+    }
+    let scroll_out = scroll_area.show(&mut zug_ui, |ui| {
             let (inhalt, _) = ui.allocate_exact_size(vec2(zuege_b, scroll_rect.height()), Sense::hover());
             let sicht = ui.clip_rect();
             let mut x = inhalt.left();
@@ -557,6 +987,13 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                 let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(ZUG_B, inhalt.height()));
                 x += ZUG_B;
                 let war_aufgeklappt = kit_aktiv && drumkit.as_ref().is_some_and(|k| k.aufgeklappt && !k.klaenge.is_empty());
+                let spur_ef = eingefroren.is_some();
+                let spur_rechte = ZugRechte {
+                    kann_instrument: *art == SpurArt::Midi && ordner.is_none() && eingefroren.is_none() && !(kit_aktiv && drumkit.is_some()),
+                    eingefroren_voll: eingefroren.as_ref().is_some_and(|e| e.mit_effekten),
+                    inst_eingefroren: spur_ef,
+                };
+                let unter_rechte = ZugRechte { kann_instrument: false, eingefroren_voll: spur_ef, inst_eingefroren: spur_ef };
                 if r.intersects(sicht) {
                     let k = KanalId::Spur(id.clone());
                     let sel = k.ist_ausgewaehlt(auswahl);
@@ -579,7 +1016,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     } else {
                         ZugZusatz::Keine
                     };
-                    kanalzug(ui, r, ZugArt::Spur, k, kanal, name, farbe, mithoeren, zusatz, sel, &umfeld, &mut aktionen);
+                    kanalzug(ui, r, ZugArt::Spur, k, kanal, name, farbe, mithoeren, zusatz, spur_rechte, sel, &umfeld, &mut aktionen);
                     if eingefroren.is_some() {
                         ui.painter().rect_filled(
                             Rect::from_min_size(r.min, vec2(r.width() - 1.0, 2.0)),
@@ -600,7 +1037,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                         let k = KanalId::NebenAusgang { spur: id.clone(), ausgang: na.id.clone() };
                         let sel = k.ist_ausgewaehlt(auswahl);
                         let zusatz = ZugZusatz::NebenAusgang { eltern_farbe, erster: ni == 0 };
-                        kanalzug(ui, nr, ZugArt::NebenAusgang, k, &mut na.kanal, &mut na.name, &mut na.farbe, None, zusatz, sel, &umfeld, &mut aktionen);
+                        kanalzug(ui, nr, ZugArt::NebenAusgang, k, &mut na.kanal, &mut na.name, &mut na.farbe, None, zusatz, unter_rechte, sel, &umfeld, &mut aktionen);
                     }
                 }
                 if kit_aktiv
@@ -622,7 +1059,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                             let k = KanalId::KitZeile { spur: id.clone(), klang: kl.id.clone() };
                             let sel = k.ist_ausgewaehlt(auswahl);
                             let zusatz = ZugZusatz::KitZeile { eltern_name: name.as_str(), eltern_farbe, erste_zeile: zi == 0 };
-                            kanalzug(ui, kr, ZugArt::KitZeile, k, &mut kl.kanal, &mut kl.name, &mut kl.farbe, None, zusatz, sel, &umfeld, &mut aktionen);
+                            kanalzug(ui, kr, ZugArt::KitZeile, k, &mut kl.kanal, &mut kl.name, &mut kl.farbe, None, zusatz, unter_rechte, sel, &umfeld, &mut aktionen);
                         }
                     }
                 }
@@ -646,12 +1083,14 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     &mut bus.farbe,
                     None,
                     ZugZusatz::ImArrangement(&mut bus.im_arrangement),
+                    ZugRechte::default(),
                     sel,
                     &umfeld,
                     &mut aktionen,
                 );
             }
         });
+    ui.ctx().data_mut(|d| d.insert_temp(scroll_id_key, scroll_out.id));
 
     let mut master_name = "Master".to_string();
     let mut master_farbe = 10u8;
@@ -666,6 +1105,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         &mut master_farbe,
         None,
         ZugZusatz::ImArrangement(&mut projekt.master_im_arrangement),
+        ZugRechte::default(),
         sel,
         &umfeld,
         &mut aktionen,
@@ -684,6 +1124,9 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
     // OSY-2: Plugin im leeren Bereich neben den Kanälen ablegen legt eine Spur an
     crate::spuren::mixer_ablage(ui, felder_rect, neu_x, scroll_rect, projekt, auswahl);
 
+    let mut insert_ziel: Option<InsertAblage> = None;
+    let mut insert_verboten = false;
+    let mut neuer_zug: Option<InsertZiehen> = None;
     for a in aktionen {
         match a {
             Aktion::Auswahl(k) => k.auswaehlen(auswahl),
@@ -743,8 +1186,89 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     }
                 }
             }
+            Aktion::InsertZiehenStart(z) => neuer_zug = Some(z),
+            Aktion::InsertZiel(abl) => insert_ziel = Some(abl),
+            Aktion::InsertVerboten => insert_verboten = true,
         }
     }
+
+    // OSY-96: laufenden Insert-Zug zeichnen oder beim Loslassen ausführen
+    if let Some(z) = ziehen_aktiv {
+        if losgelassen {
+            ui.ctx().data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
+            if let Some(abl) = insert_ziel {
+                if kopieren {
+                    let fremd_laeuft = kanal(projekt, &z.quelle)
+                        .and_then(|k| k.geraete.get(z.von))
+                        .is_some_and(|g| {
+                            g.eigen.is_none()
+                                && status.plugins.iter().any(|(pid, st)| pid == &g.id && *st == PluginZustand::Laeuft)
+                        });
+                    if fremd_laeuft {
+                        insert_kopie_anfordern(
+                            ui.ctx(),
+                            InsertKopieAuftrag {
+                                quelle: z.quelle.clone(),
+                                plugin_id: z.plugin_id.clone(),
+                                ziel: abl.ziel.clone(),
+                                vor: abl.vor,
+                                sichtbar: sichtbar_plaetze,
+                            },
+                        );
+                    } else if let Some((_, idx)) = insert_kopieren(projekt, &z.quelle, &z.plugin_id, &abl.ziel, abl.vor) {
+                        insert_scroll_zeigen(ui.ctx(), abl.ziel.pegel_id(), idx, sichtbar_plaetze);
+                    }
+                } else if let Some(idx) = insert_verschieben(projekt, &z.quelle, z.von, &abl.ziel, abl.vor) {
+                    insert_scroll_zeigen(ui.ctx(), abl.ziel.pegel_id(), idx, sichtbar_plaetze);
+                }
+            }
+        } else {
+            let cursor = if insert_verboten && insert_ziel.is_none() {
+                egui::CursorIcon::NotAllowed
+            } else if kopieren {
+                egui::CursorIcon::Copy
+            } else {
+                egui::CursorIcon::Grabbing
+            };
+            ui.ctx().set_cursor_icon(cursor);
+            let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("osynth-mixer-insert-drag")));
+            if let Some(abl) = &insert_ziel {
+                crate::spuren::einfuegelinie(&fg, abl.linie_x0, abl.linie_x1, abl.linie_y);
+            }
+            if let Some(pos) = zeiger {
+                let ppp = ui.pixels_per_point();
+                let font = theme::schrift_medium(theme::FS_NEBEN);
+                let plus_b = if kopieren { widgets::textbreite(ui, "+ ", font.clone()) } else { 0.0 };
+                let name_b = widgets::textbreite(ui, &z.name, font.clone());
+                let chip_b = (plus_b + name_b + theme::abstand::M * 2.0).clamp(56.0, 148.0);
+                let cr = ui.ctx().content_rect();
+                let cx = (pos.x + 12.0).clamp(cr.left() + 4.0, (cr.right() - chip_b - 4.0).max(cr.left() + 4.0));
+                let cy = (pos.y - SLOT_H * 0.5).clamp(cr.top() + 4.0, (cr.bottom() - SLOT_H - 4.0).max(cr.top() + 4.0));
+                let chip = Rect::from_min_size(pos2(cx, cy), vec2(chip_b, SLOT_H));
+                fg.rect_filled(chip, theme::ecke_m(), theme::HEAD);
+                let rand = if kopieren { theme::AKZENT } else { theme::FENSTER_RAND };
+                fg.rect_stroke(chip, theme::ecke_m(), theme::strich(ppp, rand), egui::StrokeKind::Inside);
+                let mut tx = chip.left() + theme::abstand::M;
+                if kopieren {
+                    fg.text(pos2(tx, chip.center().y), Align2::LEFT_CENTER, "+", font.clone(), theme::AKZENT);
+                    tx += plus_b;
+                }
+                widgets::text_gekuerzt(
+                    &fg,
+                    Rect::from_x_y_ranges(tx..=(chip.right() - theme::abstand::M).max(tx), chip.y_range()),
+                    Align2::LEFT_CENTER,
+                    &z.name,
+                    font,
+                    theme::T_HI,
+                );
+            }
+        }
+    } else if ziehen_roh.is_none()
+        && let Some(nz) = neuer_zug
+    {
+        ui.ctx().data_mut(|d| d.insert_temp(insert_ziehen_id(), nz));
+    }
+
     crate::bus_frage::zeigen(ui.ctx(), projekt, auswahl);
 }
 
@@ -768,6 +1292,7 @@ fn kanalzug(
     farbe: &mut u8,
     mithoeren: Option<&mut bool>,
     mut zusatz: ZugZusatz<'_>,
+    rechte: ZugRechte,
     ausgewaehlt: bool,
     u: &Umfeld,
     aktionen: &mut Vec<Aktion>,
@@ -833,16 +1358,227 @@ fn kanalzug(
         if crate::eigen::eq_feld_sichtbar(kanal) {
             let h = crate::eigen::eq_feld_hoehe(rect.height());
             crate::eigen::eq_feld(ui, zeile(y, h), id.with("eq"), kanal);
-            y += h + 5.0;
+            y += h;
         }
 
-        // --- Inserts (auf niedrigen Kanalzügen einer weniger, damit der Fader seinen Weg behält)
-        let plaetze = crate::eigen::insert_plaetze(rect.height());
-        let insert_art = if matches!(zusatz, ZugZusatz::Ordner { .. }) { ZugArt::Bus } else { art };
-        for i in 0..plaetze {
-            insert_slot(ui, zeile(y, 19.0), id.with(("slot", i)), i, plaetze, kanal, u, insert_art);
-            y += 19.0 + 5.0;
+        // --- Inserts (OSY-95: kein festes Limit, immer ein leerer „+“-Platz unter dem letzten
+        // Gerät, Mausrad-Scrollen und dezente Hinweise oben/unten; OSY-96: Ziehen & Alt+Kopieren)
+        let sichtbar = u.sichtbar_plaetze;
+        let gesamt_plaetze = insert_gesamt(kanal, rechte.eingefroren_voll, sichtbar);
+        let max_erster = gesamt_plaetze.saturating_sub(sichtbar);
+        let mut sc = insert_scroll_lesen(ui.ctx(), k.pegel_id());
+        let sc_alt = sc;
+        sc.erster = sc.erster.min(max_erster);
+
+        let oben_r = zeile(y, HINWEIS_OBEN_H);
+        let slots_y = oben_r.bottom();
+        let slots_rect = zeile(slots_y, slots_hoehe(sichtbar));
+        let unten_r = zeile(slots_rect.bottom(), HINWEIS_UNTEN_H);
+        let inserts_rect = Rect::from_x_y_ranges(rect.left()..=rect.right() - lb, oben_r.top()..=unten_r.bottom());
+        let inserts_sicht = inserts_rect.intersect(ui.clip_rect());
+        let ueber_inserts = ui.rect_contains_pointer(inserts_sicht);
+
+        // Mausrad über einem scrollbaren Insert-Bereich scrollt diesen Kanal senkrecht
+        if max_erster > 0 && ueber_inserts {
+            let (delta_plaetze, hatte_rad) = ui.input(|i| {
+                let mut d = 0.0f32;
+                let mut rad = false;
+                for e in &i.events {
+                    if let egui::Event::MouseWheel { unit, delta, .. } = e
+                        && delta.y != 0.0
+                    {
+                        rad = true;
+                        d += match unit {
+                            egui::MouseWheelUnit::Line => -delta.y,
+                            egui::MouseWheelUnit::Page => -delta.y * sichtbar as f32,
+                            egui::MouseWheelUnit::Point => -delta.y / SLOT_SCHRITT,
+                        };
+                    }
+                }
+                (d, rad)
+            });
+            if hatte_rad {
+                sc.rest += delta_plaetze;
+                let schritte = sc.rest.trunc() as isize;
+                if schritte != 0 {
+                    sc.rest -= schritte as f32;
+                    sc.erster = (sc.erster as isize + schritte).clamp(0, max_erster as isize) as usize;
+                }
+                if (sc.erster == 0 && sc.rest < 0.0) || (sc.erster == max_erster && sc.rest > 0.0) {
+                    sc.rest = 0.0;
+                }
+                ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+            }
         }
+
+        // OSY-96: Beim Ziehen über diesem Insert-Bereich Auto-Scroll und Einfügelücke melden
+        let mut am_auto_rand = false;
+        if let Some(z) = u.ziehen
+            && let Some(pos) = u.zeiger
+            && inserts_sicht.contains(pos)
+        {
+            let ziel_erlaubt_hier = if rechte.eingefroren_voll || (z.instrument && rechte.inst_eingefroren) {
+                false
+            } else if z.instrument {
+                art == ZugArt::Spur
+                    && rechte.kann_instrument
+                    && !kanal.geraete.iter().any(|g| g.instrument && (u.kopieren || g.id != z.plugin_id))
+            } else {
+                true
+            };
+            if ziel_erlaubt_hier {
+                let jetzt = ui.input(|i| i.time);
+                let am_oberen_rand = sc.erster > 0 && pos.y <= slots_rect.top() + 5.0;
+                let am_unteren_rand = sc.erster < max_erster && pos.y >= slots_rect.bottom() - 5.0;
+                if am_oberen_rand || am_unteren_rand {
+                    am_auto_rand = true;
+                    if sc.auto_zeit == 0.0 {
+                        // erst kurz am Rand verweilen, damit bloßes Überqueren eines Kanals nicht scrollt
+                        sc.auto_zeit = jetzt;
+                    } else if jetzt - sc.auto_zeit >= AUTO_SCROLL_S {
+                        if am_oberen_rand {
+                            sc.erster = sc.erster.saturating_sub(1);
+                        } else {
+                            sc.erster = (sc.erster + 1).min(max_erster);
+                        }
+                        sc.auto_zeit = jetzt;
+                        sc.rest = 0.0;
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_millis(60));
+                }
+                let anzahl = kanal.geraete.len();
+                let vor = if z.instrument {
+                    0
+                } else {
+                    let unter_mitte = (0..sichtbar)
+                        .filter(|&rel| {
+                            let idx = sc.erster + rel;
+                            idx < anzahl && slots_y + rel as f32 * SLOT_SCHRITT + SLOT_H * 0.5 < pos.y
+                        })
+                        .count();
+                    let roh = sc.erster.min(anzahl) + unter_mitte;
+                    roh.clamp(insert_min_vor(kanal, false), anzahl)
+                };
+                let identisch = !u.kopieren && z.quelle == k && (vor == z.von || (!z.instrument && vor == z.von + 1));
+                if !identisch {
+                    let rel = vor as isize - sc.erster as isize;
+                    let linie_y = if rel <= 0 {
+                        slots_rect.top() - SLOT_LUECKE * 0.5
+                    } else if rel as usize >= sichtbar {
+                        slots_rect.bottom() + SLOT_LUECKE * 0.5
+                    } else {
+                        slots_y + rel as f32 * SLOT_SCHRITT - SLOT_LUECKE * 0.5
+                    };
+                    aktionen.push(Aktion::InsertZiel(InsertAblage {
+                        ziel: k.clone(),
+                        vor,
+                        linie_x0: l,
+                        linie_x1: rr,
+                        linie_y,
+                    }));
+                }
+            } else {
+                aktionen.push(Aktion::InsertVerboten);
+            }
+        }
+        if !am_auto_rand {
+            sc.auto_zeit = 0.0;
+        }
+
+        let oben_mehr = sc.erster;
+        let unten_mehr = gesamt_plaetze.saturating_sub(sc.erster + sichtbar);
+        if oben_mehr > 0 {
+            let resp = ui.interact(oben_r, id.with("inserts-oben"), Sense::click());
+            let label = format!("Weitere Inserts oben ({name})");
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+            let aktiv = resp.hovered() && u.ziehen.is_none();
+            if aktiv {
+                p.rect_filled(oben_r, theme::ecke_s(), theme::CTL);
+            }
+            scroll_pfeil(&p, oben_r, true, if aktiv { theme::T_HI } else { theme::T_3 });
+            let tipp = if oben_mehr == 1 {
+                "1 weiteres Gerät oben (Mausrad oder Klick)".to_string()
+            } else {
+                format!("{oben_mehr} weitere Geräte oben (Mausrad oder Klick)")
+            };
+            let clicked = if u.ziehen.is_none() { resp.on_hover_text(tipp).clicked() } else { false };
+            if clicked {
+                sc.erster = sc.erster.saturating_sub(1);
+                sc.rest = 0.0;
+            }
+        }
+
+        let insert_art = if matches!(zusatz, ZugZusatz::Ordner { .. }) { ZugArt::Bus } else { art };
+        let mut entfernen_idx: Option<usize> = None;
+        let mut eingefuegt: Option<bool> = None;
+        for rel in 0..sichtbar {
+            let idx = sc.erster + rel;
+            let sr = zeile(slots_y + rel as f32 * SLOT_SCHRITT, SLOT_H);
+            match insert_slot(ui, sr, id, &k, name.as_str(), idx, kanal, rechte, u, insert_art, aktionen) {
+                Some(SlotAktion::Entfernen(e)) => entfernen_idx = Some(e),
+                Some(SlotAktion::Eingefuegt { instrument }) => eingefuegt = Some(instrument),
+                None => {}
+            }
+        }
+        if let Some(e) = entfernen_idx
+            && e < kanal.geraete.len()
+        {
+            kanal.geraete.remove(e);
+            let neu_max = insert_gesamt(kanal, rechte.eingefroren_voll, sichtbar).saturating_sub(sichtbar);
+            sc.erster = sc.erster.min(neu_max);
+        }
+        if let Some(inst) = eingefuegt {
+            let neu_gesamt = insert_gesamt(kanal, rechte.eingefroren_voll, sichtbar);
+            let neu_max = neu_gesamt.saturating_sub(sichtbar);
+            if inst {
+                sc.erster = 0;
+                sc.rest = 0.0;
+            } else if INSERT_AUTO_SCROLL {
+                let leer_idx = kanal.geraete.len();
+                if leer_idx >= sc.erster + sichtbar {
+                    sc.erster = (leer_idx + 1).saturating_sub(sichtbar).min(neu_max);
+                    sc.rest = 0.0;
+                }
+            }
+        }
+
+        if unten_mehr > 0 {
+            let resp = ui.interact(unten_r, id.with("inserts-unten"), Sense::click());
+            let label = format!("Weitere Inserts unten ({name})");
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+            let aktiv = resp.hovered() && u.ziehen.is_none();
+            if aktiv {
+                p.rect_filled(unten_r, theme::ecke_s(), theme::CTL);
+            }
+            scroll_pfeil(&p, unten_r, false, if aktiv { theme::T_HI } else { theme::T_3 });
+            let geraete_unten = kanal.geraete.len().saturating_sub(sc.erster + sichtbar);
+            let tipp = match geraete_unten {
+                0 => "Leerer Insert-Platz unten (Mausrad oder Klick)".to_string(),
+                1 => "1 weiteres Gerät unten (Mausrad oder Klick)".to_string(),
+                n => format!("{n} weitere Geräte unten (Mausrad oder Klick)"),
+            };
+            let clicked = if u.ziehen.is_none() { resp.on_hover_text(tipp).clicked() } else { false };
+            if clicked {
+                sc.erster = (sc.erster + 1).min(max_erster);
+                sc.rest = 0.0;
+            }
+        }
+
+        // Dezenter Scroll-Strich im rechten 7-pt-Rand, wenn mehr Plätze da sind als sichtbar
+        if max_erster > 0 {
+            let h = slots_rect.height();
+            let griff_h = (h * (sichtbar as f32 / gesamt_plaetze as f32)).clamp(10.0, h);
+            let anteil = sc.erster as f32 / max_erster as f32;
+            let griff_y = slots_rect.top() + (h - griff_h) * anteil;
+            let griff_r = Rect::from_x_y_ranges((rr + 2.5)..=(rr + 4.5), griff_y..=(griff_y + griff_h));
+            let griff_farbe = if ueber_inserts { theme::BILDLAUF_GRIFF } else { theme::T_3 };
+            p.rect_filled(griff_r, theme::ecke_s(), griff_farbe);
+        }
+
+        if sc.erster != sc_alt.erster || (sc.rest - sc_alt.rest).abs() > f32::EPSILON || sc.auto_zeit != sc_alt.auto_zeit {
+            insert_scroll_setzen(ui.ctx(), k.pegel_id(), sc);
+        }
+        y = unten_r.bottom() + theme::abstand::XXS;
 
         // --- Sends: je Return ein Regler (Master und Returns selbst ohne, wie in F)
         // Vorschlag `mixer-sends-balken`: waagerechte Send-Balken wie in Logic (Busname + Pegel)
@@ -1240,49 +1976,91 @@ fn kanalzug(
     }
 }
 
-/// Ein Insert-Slot. Bei mehr Geräten als Plätzen zeigt der letzte „+N weitere“.
+/// Dezenter Winkelpfeil (oben/unten) für scrollbare Insert-Plätze (OSY-95).
+fn scroll_pfeil(p: &egui::Painter, rect: Rect, nach_oben: bool, farbe: egui::Color32) {
+    let m = rect.center();
+    let dy = if nach_oben { 1.5 } else { -1.5 };
+    let pts = vec![pos2(m.x - 3.5, m.y + dy), pos2(m.x, m.y - dy), pos2(m.x + 3.5, m.y + dy)];
+    p.add(egui::Shape::line(pts, egui::Stroke::new(1.3, farbe)));
+}
+
+enum SlotAktion {
+    Entfernen(usize),
+    Eingefuegt { instrument: bool },
+}
+
+/// Ein Insert-Platz (belegt, aktiver leerer „+“-Platz darunter oder ruhend leer).
 #[allow(clippy::too_many_arguments)]
-fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal: &mut Kanal, u: &Umfeld, art: ZugArt) {
+fn insert_slot(
+    ui: &mut Ui,
+    rect: Rect,
+    kanal_ui_id: Id,
+    k: &KanalId,
+    kanal_name: &str,
+    i: usize,
+    kanal: &mut Kanal,
+    rechte: ZugRechte,
+    u: &Umfeld,
+    art: ZugArt,
+    aktionen: &mut Vec<Aktion>,
+) -> Option<SlotAktion> {
     let anzahl = kanal.geraete.len();
-    let ueberlauf = anzahl > plaetze && i + 1 == plaetze;
-    let resp = ui.interact(rect, id, Sense::click());
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
-
-    // Plugin aus der Liste hierher gezogen?
-    let ablage = crate::spuren::plugin_hover(&resp).is_some();
-    if let Some(info) = crate::spuren::plugin_release(&resp) {
-        let ziel = i.min(anzahl);
-        geraete::plugin_einfuegen(kanal, &info, Some(ziel));
-    }
-
-    if ueberlauf {
-        let (ubg, ufg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
-        p.rect_filled(rect, theme::ecke_m(), ubg.unwrap_or(theme::CTL));
-        p.text(rect.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, format!("+{} weitere", anzahl + 1 - plaetze), theme::schrift(theme::FS_NEBEN), if resp.hovered() { ufg } else { theme::T_2 });
-        egui::Popup::menu(&resp)
-            .frame(malen::menue_rahmen())
-            .gap(theme::abstand::XS)
-            .show(|ui| {
-                malen::menue_buendig(ui);
-                for pl in kanal.geraete.iter().skip(plaetze - 1) {
-                    if malen::menue_eintrag(ui, &pl.name, "", true).clicked() {
-                        geraete::fenster_oeffnen_von(u.engine, ui.ctx(), pl);
-                        ui.close();
-                    }
-                }
-            });
-        return;
-    }
+    let zieht_insert = u.ziehen.is_some();
 
     if i < anzahl {
-        let pl = &kanal.geraete[i];
-        let zustand = geraete::plugin_zustand(u.status, &pl.id);
-        let inst = pl.instrument && i == 0;
-        let z = theme::Zustand::von(&resp).an(inst);
+        let pl_id = kanal.geraete[i].id.clone();
+        let pl_name = kanal.geraete[i].name.clone();
+        let pl_inst = kanal.geraete[i].instrument;
+        let pl_umgangen = kanal.geraete[i].umgangen;
+        let pl_eigen = kanal.geraete[i].eigen.is_some();
+        let geraet_eingefroren = rechte.eingefroren_voll || (rechte.inst_eingefroren && pl_inst);
+        let slot_id = kanal_ui_id.with(("slot-pl", pl_id.as_str()));
+        let sense = if geraet_eingefroren { Sense::click() } else { Sense::click_and_drag() };
+        let resp = ui.interact(rect, slot_id, sense);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !geraet_eingefroren, format!("Insert {kanal_name}: {pl_name}")));
+
+        // Plugin aus der Leiste hierher gezogen?
+        let ablage = !zieht_insert && !rechte.eingefroren_voll && crate::spuren::plugin_hover(&resp).is_some();
+        if !zieht_insert
+            && !rechte.eingefroren_voll
+            && let Some(info) = crate::spuren::plugin_release(&resp)
+        {
+            geraete::plugin_einfuegen(kanal, &info, Some(i.min(anzahl)));
+            return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
+        }
+
+        let knopf = Rect::from_min_size(rect.min, vec2(17.0, rect.height()));
+        if !geraet_eingefroren
+            && !zieht_insert
+            && resp.dragged_by(egui::PointerButton::Primary)
+            && ui.input(|inp| match (inp.pointer.press_origin(), inp.pointer.interact_pos()) {
+                (Some(a), Some(b)) => !knopf.contains(a) && a.distance(b) >= ZIEH_SCHWELLE,
+                _ => false,
+            })
+        {
+            aktionen.push(Aktion::InsertZiehenStart(InsertZiehen {
+                quelle: k.clone(),
+                von: i,
+                plugin_id: pl_id.clone(),
+                name: pl_name.clone(),
+                instrument: pl_inst,
+                abgebrochen: false,
+            }));
+        }
+
+        let zustand = geraete::plugin_zustand(u.status, &pl_id);
+        let inst = pl_inst && i == 0;
+        let ist_quelle = u.ziehen.is_some_and(|z| z.quelle == *k && z.plugin_id == pl_id);
+        let z = if zieht_insert {
+            theme::Zustand::default().an(inst)
+        } else {
+            theme::Zustand::von(&resp).an(inst)
+        };
         let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, z);
         p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
-        let text_farbe = if pl.umgangen {
+        let text_farbe = if pl_umgangen {
             theme::T_3
         } else if inst || z.hover {
             theme::T_HI
@@ -1290,31 +2068,43 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
             theme::T
         };
         // Umgehen-Knopf links beim Überfahren (wie in Logic)
-        let knopf = Rect::from_min_size(rect.min, vec2(17.0, rect.height()));
         let mut text_l = rect.left() + 7.0;
-        if z.hover || pl.umgangen {
-            let farbe = if pl.umgangen { theme::T_3 } else { theme::AKZENT };
+        if z.hover || pl_umgangen {
+            let farbe = if pl_umgangen { theme::T_3 } else { theme::AKZENT };
             widgets::icon(&p, Rect::from_center_size(knopf.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)), widgets::Icon::Power, farbe);
             text_l = rect.left() + 17.0;
         }
         let punkt = geraete::zustand_farbe(zustand);
         let text_r = if punkt.is_some() { rect.right() - 12.0 } else { rect.right() - 5.0 };
-        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(text_l..=text_r, rect.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift(theme::FS_NEBEN), text_farbe);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(text_l..=text_r, rect.y_range()), Align2::LEFT_CENTER, &pl_name, theme::schrift(theme::FS_NEBEN), text_farbe);
         if let Some(f) = punkt {
             p.circle_filled(pos2(rect.right() - 7.0, rect.center().y), 2.5, f);
         }
-        let resp = match zustand {
-            Some(z) => resp.on_hover_text(geraete::zustand_text(z)),
-            None => resp,
+        if ist_quelle {
+            if u.kopieren {
+                p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
+            } else {
+                p.rect_filled(rect, theme::ecke_m(), theme::ZIEH_SCHLEIER);
+            }
+        }
+        if ablage {
+            p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
+        }
+
+        let resp = if zieht_insert {
+            resp
+        } else if let Some(zs) = zustand {
+            resp.on_hover_text(geraete::zustand_text(zs))
+        } else {
+            resp
         };
         // ein Klick öffnet das Fenster, bei eigenen Geräten wie bei fremden Plugins (Steven,
         // 1.12.; Schalter: `eigen::INSERT_EINFACHKLICK_OEFFNET`)
-        let eigen = kanal.geraete[i].eigen.is_some();
-        if resp.clicked() {
+        if !zieht_insert && resp.clicked() {
             let ueber_knopf = resp.interact_pointer_pos().is_some_and(|q| knopf.contains(q));
             if ueber_knopf {
                 kanal.geraete[i].umgangen = !kanal.geraete[i].umgangen;
-            } else if !eigen || crate::eigen::INSERT_EINFACHKLICK_OEFFNET || resp.double_clicked() {
+            } else if !pl_eigen || crate::eigen::INSERT_EINFACHKLICK_OEFFNET || resp.double_clicked() {
                 geraete::fenster_oeffnen_von(u.engine, ui.ctx(), &kanal.geraete[i]);
             }
         }
@@ -1334,35 +2124,53 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
                 ui.close();
             }
             let umg = kanal.geraete[i].umgangen;
-            if malen::menue_eintrag(ui, "Umgehen", if umg { malen::HAKEN } else { "" }, true).clicked() {
+            if malen::menue_eintrag(ui, "Umgehen", if umg { malen::HAKEN } else { "" }, !geraet_eingefroren).clicked() {
                 kanal.geraete[i].umgangen = !umg;
                 ui.close();
             }
             malen::menue_trenner(ui);
-            if malen::menue_eintrag(ui, "Entfernen", "", true).clicked() {
+            if malen::menue_eintrag(ui, "Entfernen", "", !geraet_eingefroren).clicked() {
                 entfernen = true;
                 ui.close();
             }
         });
-        if entfernen {
-            kanal.geraete.remove(i);
-        }
+        return entfernen.then_some(SlotAktion::Entfernen(i));
+    }
+
+    // Leerer Platz (bei `i == anzahl` und nicht voll eingefroren der aktive „+“-Platz)
+    let slot_id = kanal_ui_id.with(("slot-leer", i));
+    let aktiv_leer = i == anzahl && !rechte.eingefroren_voll;
+    let resp = ui.interact(rect, slot_id, if aktiv_leer { Sense::click() } else { Sense::hover() });
+    if aktiv_leer {
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Insert hinzufügen ({kanal_name})")));
+    }
+    let ablage = !zieht_insert && !rechte.eingefroren_voll && crate::spuren::plugin_hover(&resp).is_some();
+    if !zieht_insert
+        && !rechte.eingefroren_voll
+        && let Some(info) = crate::spuren::plugin_release(&resp)
+    {
+        geraete::plugin_einfuegen(kanal, &info, None);
+        return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
+    }
+    let bg = if !zieht_insert && aktiv_leer && resp.hovered() {
+        theme::mischen(theme::WELL, theme::WEISS, 0.04)
     } else {
-        let bg = if resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.04) } else { theme::WELL };
-        p.rect_filled(rect, theme::ecke_m(), bg);
-        // Nur der erste leere Slot bietet Plugins an; Instrumente nur auf Spuren sinnvoll
-        if i == anzahl {
-            if resp.hovered() {
-                widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_2);
-            }
-            if let Some(info) = geraete::plugin_auswahl(&resp, art == ZugArt::Spur) {
-                geraete::plugin_einfuegen(kanal, &info, None);
-            }
+        theme::WELL
+    };
+    p.rect_filled(rect, theme::ecke_m(), bg);
+    if aktiv_leer {
+        if !zieht_insert && resp.hovered() {
+            widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_2);
+        }
+        if let Some(info) = geraete::plugin_auswahl(&resp, art == ZugArt::Spur) {
+            geraete::plugin_einfuegen(kanal, &info, None);
+            return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
         }
     }
     if ablage {
         p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
     }
+    None
 }
 
 /// Send-Regler für einen Return-Bus. Ohne `Send` im Modell steht er auf −∞; beim ersten
@@ -1678,5 +2486,108 @@ mod tests {
         assert_eq!(kopf_info(&p), "1 Kanal · 1 Bus · Master");
         assert_eq!(send_name("Hall Return"), "Hall");
         assert_eq!(send_name("Delay"), "Delay");
+    }
+
+    #[test]
+    fn insert_verschieben_und_kopieren_ueber_alle_kanaele() {
+        use osynth_modell::{Abgriff, EigenArt, Inhalt, PluginFormat, SidechainQuelle};
+
+        let mut p = Projekt::neu("T", 120.0);
+        let a_id = p.spur_hinzufuegen("Audio", SpurArt::Audio).id.clone();
+        let m_id = p.spur_hinzufuegen("Synth", SpurArt::Midi).id.clone();
+        let m2_id = p.spur_hinzufuegen("Lead", SpurArt::Midi).id.clone();
+        let d_id = p.spur_hinzufuegen("Drums", SpurArt::Midi).id.clone();
+        let bus_id = p.bus_hinzufuegen("Bus 1").id.clone();
+
+        // Drum-Kit mit Kick- und Snare-Zeile
+        let dummy_sample = osynth_modell::SampleVerweis {
+            datei: "s.wav".into(),
+            inhalt: Inhalt::von_bytes(b"s"),
+            bytes: 1,
+        };
+        let (kick_id, snare_id) = {
+            let kit = p.spur_mut(&d_id).unwrap().drumkit_mut().unwrap();
+            kit.klang_hinzufuegen("Kick", dummy_sample.clone());
+            kit.klang_hinzufuegen("Snare", dummy_sample.clone());
+            (kit.klaenge[0].id.clone(), kit.klaenge[1].id.clone())
+        };
+
+        // Audio-Spur: EQ, Kompressor (mit Sidechain von Audio -> auf anderem Kanal gültig, auf Audio selbst ungültig), Limiter
+        let eq_id = p.spur_mut(&a_id).unwrap().kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).id.clone();
+        let komp_id = p.spur_mut(&a_id).unwrap().kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).id.clone();
+        let lim_id = p.spur_mut(&a_id).unwrap().kanal.eigenes_geraet_hinzufuegen(EigenArt::Limiter).id.clone();
+        p.spur_mut(&a_id).unwrap().kanal.geraete[1]
+            .sidechain
+            .push(SidechainQuelle { kanal: m_id.clone(), abgriff: Abgriff::NachFader });
+        // Midi-Spur: Instrument + fremdes Effekt-Plugin mit Zustand
+        let inst_id = {
+            let g = p.spur_mut(&m_id).unwrap().kanal.plugin_hinzufuegen(PluginFormat::Clap, "/s.clap", "s", "Synth");
+            g.instrument = true;
+            g.id.clone()
+        };
+        let rev_id = {
+            let g = p.spur_mut(&m_id).unwrap().kanal.plugin_hinzufuegen(PluginFormat::Clap, "/r.clap", "r", "Reverb");
+            g.zustand = Some(Inhalt::von_bytes(b"live-state"));
+            g.umgangen = true;
+            g.id.clone()
+        };
+
+        // 1) Im selben Kanal umsortieren: EQ hinter Limiter (vor = 3)
+        let ka = KanalId::Spur(a_id.clone());
+        let km = KanalId::Spur(m_id.clone());
+        let km2 = KanalId::Spur(m2_id.clone());
+        let kk = KanalId::KitZeile { spur: d_id.clone(), klang: kick_id.clone() };
+        let ks = KanalId::KitZeile { spur: d_id.clone(), klang: snare_id.clone() };
+        let kb = KanalId::Bus(bus_id.clone());
+
+        assert_eq!(insert_verschieben(&mut p, &ka, 0, &ka, 0), None);
+        assert_eq!(insert_verschieben(&mut p, &ka, 0, &ka, 1), None);
+        assert_eq!(insert_verschieben(&mut p, &ka, 0, &ka, 3), Some(2));
+        assert_eq!(
+            p.spur(&a_id).unwrap().kanal.geraete.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(),
+            [komp_id.as_str(), lim_id.as_str(), eq_id.as_str()]
+        );
+
+        // 2) Effekte bleiben hinter dem Instrument (`EFFEKTE_HINTER_INSTRUMENT`)
+        assert_eq!(insert_min_vor(&p.spur(&m_id).unwrap().kanal, false), 1);
+        assert_eq!(insert_verschieben(&mut p, &ka, 0, &km, 0), Some(1)); // Kompressor auf MIDI-Spur: hinter Instrument!
+        assert_eq!(p.spur(&m_id).unwrap().kanal.geraete[0].id, inst_id);
+        assert_eq!(p.spur(&m_id).unwrap().kanal.geraete[1].id, komp_id);
+        // Sidechain auf sich selbst (`m_id`) wurde beim Verschieben auf `m_id` bereinigt
+        assert!(p.spur(&m_id).unwrap().kanal.geraete[1].sidechain.is_empty());
+
+        // 3) Instrument darf nicht auf Audio, Bus, Master oder Drum-Kit-Zeile, aber auf freie MIDI-Spur
+        assert!(!insert_ziel_erlaubt(&p, &ka, true, Some(&inst_id)));
+        assert!(!insert_ziel_erlaubt(&p, &kb, true, Some(&inst_id)));
+        assert!(!insert_ziel_erlaubt(&p, &KanalId::Master, true, Some(&inst_id)));
+        assert!(!insert_ziel_erlaubt(&p, &kk, true, Some(&inst_id)));
+        assert!(insert_ziel_erlaubt(&p, &km2, true, Some(&inst_id)));
+        assert_eq!(insert_verschieben(&mut p, &km, 0, &km2, 0), Some(0));
+        assert_eq!(p.spur(&m2_id).unwrap().kanal.geraete[0].id, inst_id);
+
+        // 4) Alt-Kopie mit fremdem Plugin-Zustand auf Drum-Kit-Zeile (Kick) und weiter auf Snare
+        let (kopie_id, idx) = insert_kopieren(&mut p, &km, &rev_id, &kk, 0).expect("Kopie auf Kick-Zeile");
+        assert_eq!(idx, 0);
+        assert_ne!(kopie_id, rev_id);
+        let kopie = &p.kit_klang(&d_id, &kick_id).unwrap().kanal.geraete[0];
+        assert_eq!(kopie.zustand, Some(Inhalt::von_bytes(b"live-state")));
+        assert!(kopie.umgangen);
+
+        // Verschieben zwischen zwei Drum-Kit-Zeilen
+        assert_eq!(insert_verschieben(&mut p, &kk, 0, &ks, 0), Some(0));
+        assert!(p.kit_klang(&d_id, &kick_id).unwrap().kanal.geraete.is_empty());
+        assert_eq!(p.kit_klang(&d_id, &snare_id).unwrap().kanal.geraete[0].id, kopie_id);
+
+        // 5) Eingefrorene Spur sperrt Quelle und Ziel
+        p.spur_mut(&a_id).unwrap().eingefroren = Some(osynth_modell::Eingefroren {
+            sample: dummy_sample,
+            start_schlaege: 0.0,
+            ende_schlaege: 4.0,
+            mit_effekten: true,
+        });
+        assert!(!insert_ziel_erlaubt(&p, &ka, false, None));
+        assert_eq!(insert_verschieben(&mut p, &ka, 0, &kb, 0), None);
+        assert_eq!(insert_gesamt(&p.spur(&a_id).unwrap().kanal, true, 4), 4);
+        assert_eq!(insert_gesamt(&p.spur(&a_id).unwrap().kanal, false, 2), 3); // 2 Geräte + 1 leerer Platz
     }
 }

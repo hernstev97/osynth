@@ -57,8 +57,7 @@ impl Verlauf {
     /// füllt den Verlauf nicht mit leeren Schritten.
     pub fn zustand_uebernehmen(&mut self, plugin_id: &str, inhalt: &Inhalt) {
         for p in std::iter::once(&mut self.stand).chain(self.zurueck.iter_mut()).chain(self.vor.iter_mut()) {
-            let kanaele = p.spuren.iter_mut().map(|s| &mut s.kanal).chain(p.busse.iter_mut().map(|b| &mut b.kanal)).chain(std::iter::once(&mut p.master));
-            for g in kanaele.flat_map(|k| k.geraete.iter_mut()).filter(|g| g.id == plugin_id) {
+            for g in p.kanaele_mut().flat_map(|k| k.geraete.iter_mut()).filter(|g| g.id == plugin_id) {
                 g.zustand = Some(inhalt.clone());
             }
         }
