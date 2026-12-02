@@ -75,11 +75,22 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
 
     // --- Rückgängig, Wiederholen: die Aktionen des Hauptfensters
     let knopf = |x: f32| Rect::from_center_size(pos2(x, cy), Vec2::splat(22.0));
-    if vorbild::symbolknopf(ui, &PAL, id.with("rueck"), knopf(plan.x(K_RUECK)), Symbol::Rueckgaengig, "Rückgängig", Some(PAL.text), false).clicked() {
-        crate::eigen::auftrag(&ctx, Auftrag::Aktion(crate::tasten::Taste::Rueckgaengig));
-    }
-    if vorbild::symbolknopf(ui, &PAL, id.with("wieder"), knopf(plan.x(K_WIEDER)), Symbol::Wiederholen, "Wiederholen", Some(PAL.text), false).clicked() {
-        crate::eigen::auftrag(&ctx, Auftrag::Aktion(crate::tasten::Taste::Wiederholen));
+    // grau, wenn es nichts zurückzunehmen bzw. zu wiederholen gibt
+    let (kann_zurueck, kann_vor) = crate::eigen::verlauf_stand(&ctx);
+    for (x, s, name, kann, aktion) in [
+        (K_RUECK, Symbol::Rueckgaengig, "Rückgängig", kann_zurueck, crate::tasten::Taste::Rueckgaengig),
+        (K_WIEDER, Symbol::Wiederholen, "Wiederholen", kann_vor, crate::tasten::Taste::Wiederholen),
+    ] {
+        if kann {
+            if vorbild::symbolknopf(ui, &PAL, id.with(name), knopf(plan.x(x)), s, name, Some(PAL.text), false).clicked() {
+                crate::eigen::auftrag(&ctx, Auftrag::Aktion(aktion));
+            }
+        } else {
+            let r = knopf(plan.x(x));
+            let resp = ui.interact(r, id.with(name), Sense::hover());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, name));
+            vorbild::symbol(&p, s, r.center(), 12.0, PAL.text_aus);
+        }
     }
 
     // --- A/B: zwei Zustände vergleichen; Kopieren legt den hörbaren in den anderen
@@ -371,7 +382,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     // senkrecht ziehen ändert den Ausgangspegel
     if oresp.dragged() {
         let fein = ui.input(|i| i.modifiers.shift);
-        let neu = e.ausgang_db - oresp.drag_delta().y as f64 * if fein { 0.01 } else { 0.1 };
+        let neu = e.ausgang_db - vorbild::zieh_weg(ui, &oresp).y as f64 * if fein { 0.01 } else { 0.1 };
         aendern(&ctx, e, u, &oresp, eq_param::AUSGANG, (neu * 100.0).round() / 100.0);
     }
     p.text(pos2(sx, cy), Align2::CENTER_CENTER, &skal_text, font.clone(), PAL.text);

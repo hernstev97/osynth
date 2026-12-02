@@ -16,6 +16,7 @@
 //! * [`leisten`]: Kopfzone, Fußleiste, Ausgangs- und Analyzer-Feld, Pegelanzeige.
 //! * [`analyzer`]: Spektren, Spitzen greifen, Kollisionsanzeige.
 //! * [`instanzen`]: Liste aller Kanal-EQs des Projekts.
+//! * [`angleich`]: EQ-Angleich (Bezug wählen, aufnehmen, Bänder vorschlagen, übernehmen).
 //! * [`klavier`]: Klaviatur am unteren Rand, Notennamen.
 //! * [`klein`]: Kurzfassung und Mixer-Vorschau.
 //!
@@ -55,9 +56,10 @@ use crate::malen;
 use crate::widgets::Spitzenhaltung;
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Response, Sense, Ui, pos2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EQ_FLANKEN, EigenGeraet, EqBand, EqEinstellung, EqGueteZaehlung, EqKanal, EqTyp, ParamBereich, ParamEinheit, eq_param};
+use osynth_modell::{DynModus, EQ_FLANKEN, EigenGeraet, EqBand, EqEinstellung, EqGueteZaehlung, EqKanal, EqTyp, ParamBereich, ParamEinheit, eq_param};
 
 pub mod analyzer;
+pub mod angleich;
 pub mod anzeige;
 mod feld;
 mod instanzen;
@@ -221,10 +223,22 @@ pub fn guete_zaehlung(ctx: &egui::Context) -> EqGueteZaehlung {
     ctx.data(|d| d.get_temp(guete_id())).unwrap_or(GUETE_VORGABE)
 }
 
-/// Bereich des angezeigten Q in dieser Zählung (für Texteingabe und Wertanzeige).
-pub(crate) fn guete_bereich(z: EqGueteZaehlung) -> ParamBereich {
-    let (min, max) = z.bereich();
-    ParamBereich::log(min, max, z.anzeige(1.0), ParamEinheit::Keine)
+/// Bereich des angezeigten Q dieses Bands in der Zählung `z` (für Texteingabe und
+/// Wertanzeige). Art und Rechenstand zählen mit: Ein Shelf aus einem alten Projekt hat in der
+/// Zählung des Vorbilds andere Zahlen als alle anderen Bänder ([`EqGueteZaehlung::anzeige_band`]).
+pub(crate) fn guete_bereich(z: EqGueteZaehlung, b: &EqBand) -> ParamBereich {
+    let zeigen = |q: f64| z.anzeige_band(b.typ, b.stand, q);
+    ParamBereich::log(zeigen(eq_param::Q_MIN), zeigen(eq_param::Q_MAX), zeigen(1.0), ParamEinheit::Keine)
+}
+
+/// Inneres Q dieses Bands → angezeigtes Q in der Zählung `z`.
+pub(crate) fn guete_zeigen(z: EqGueteZaehlung, b: &EqBand, q_innen: f64) -> f64 {
+    z.anzeige_band(b.typ, b.stand, q_innen)
+}
+
+/// Angezeigtes Q dieses Bands → inneres Q (auf den Bereich des Parameters begrenzt).
+pub(crate) fn guete_innen(z: EqGueteZaehlung, b: &EqBand, q_anzeige: f64) -> f64 {
+    z.innen_band(b.typ, b.stand, q_anzeige)
 }
 
 /// Auf welchem Anteil seines Gains der Punkt eines Bands liegt: beim Shelf auf dem halben (dort
@@ -309,6 +323,14 @@ pub(crate) struct Zustand {
     pub fremd: Option<String>,
     /// Analyzer eingefroren (hält das Maximum; nicht im Projekt)
     pub eingefroren: bool,
+    /// Leiste mit den Formsymbolen unter der Parameteranzeige ist ausgeklappt
+    pub formleiste: bool,
+    /// was im letzten Bild abgehört wurde ([`osynth_geraete::eq::abhoeren_code`], 0 = nichts):
+    /// Das Display hebt das Band hervor
+    pub abhoert: u32,
+    /// die Einstellungen am Ende des letzten Bilds, solange es einen zweiten A/B-Zustand gibt
+    /// (daran erkennt die Kopfzone, dass Rückgängig den Wechsel zurückgenommen hat)
+    pub ab_stand: Option<EqEinstellung>,
     /// Parameteranzeige am Punkt zeigen (Hilfe-Menü)
     pub ohne_parameteranzeige: bool,
     /// Anzeigebereich wächst nicht von selbst (Hilfe-Menü)
@@ -393,12 +415,37 @@ pub fn fremd(ctx: &egui::Context, plugin_id: &str) -> Option<String> {
     zustand_von(ctx, plugin_id).fremd
 }
 
+/// Die andere Instanz, deren Analyzer für dieses Fenster mitlaufen muss: der Bezug eines
+/// laufenden Angleichs, sonst das gewählte externe Spektrum.
+pub fn fremde_instanz(ctx: &egui::Context, plugin_id: &str) -> Option<String> {
+    angleich::bezug_instanz(ctx, plugin_id).or_else(|| fremd(ctx, plugin_id))
+}
+
 /// IDs der beiden Aufklappfelder über der Fußleiste ([`vorbild::klappe_setzen`]).
 pub fn analyzer_feld_id(plugin_id: &str) -> Id {
     Id::unique(("osynth-eq-klappe-analyzer", plugin_id))
 }
 pub fn ausgang_feld_id(plugin_id: &str) -> Id {
     Id::unique(("osynth-eq-klappe-ausgang", plugin_id))
+}
+
+// ---------------------------------------------------------------------------
+// Abhören (Solo), solange ein Kopfhörer-Knopf gehalten wird
+// ---------------------------------------------------------------------------
+
+fn abhoer_id(plugin_id: &str) -> Id {
+    Id::unique(("osynth-eq-abhoeren", plugin_id))
+}
+
+/// Ein Kopfhörer-Knopf wird in diesem Bild gehalten: `code` aus
+/// [`osynth_geraete::eq::abhoeren_code`]. [`fenster`] reicht ihn am Ende des Bilds an die Engine.
+pub(crate) fn abhoeren_wuenschen(ctx: &egui::Context, plugin_id: &str, code: u32) {
+    ctx.data_mut(|d| d.insert_temp(abhoer_id(plugin_id), code));
+}
+
+/// Was dieses Fenster gerade abhören lässt (0 = nichts). Für Tests.
+pub fn abhoert(ctx: &egui::Context, plugin_id: &str) -> u32 {
+    zustand_von(ctx, plugin_id).abhoert
 }
 
 // ---------------------------------------------------------------------------
@@ -450,9 +497,26 @@ pub(crate) fn aendern(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, re
     if neu == alt {
         return;
     }
+    if !eq_param::automatisierbar(id) {
+        // ändert die Latenz (Phasenmodus, Charakter, Dynamik-Modus): Die Engine baut neu, die
+        // Automation kennt diese Parameter nicht
+        setzen(e, id, neu);
+        return;
+    }
     let gezeigt = super::zeigen(ctx, u.plugin_id, id, b.normiert(alt));
     super::bedient(ctx, resp, u.plugin_id, id, gezeigt, b.normiert(neu));
     setzen(e, id, neu);
+}
+
+/// Dynamik-Bereich eines Bands setzen. Wird ein statisches Band dabei dynamisch, bekommt es den
+/// Modus „Band“ (Kennlinie und Zeiten nach dem Vorbild), auch wenn es aus einem alten Projekt
+/// als „Klassisch“ geladen ist. Ein Band, das schon dynamisch und „Klassisch“ ist, bleibt es.
+pub(crate) fn dynamik_setzen(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &Response, platz: u8, db: f64) {
+    let war_statisch = e.band(platz).is_some_and(|b| b.dynamik_db == 0.0);
+    if war_statisch && db != 0.0 {
+        setzen(e, eq_param::band_ext(platz, eq_param::DYN_MODUS), DynModus::Band as u8 as f64);
+    }
+    aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::DYNAMIK), db);
 }
 
 /// Auf `stellen` gültige Stellen runden (Frequenz und Q aus der Maus: glatte Zahlen).
@@ -573,6 +637,8 @@ pub(crate) enum Tat {
     Flanke(u32, bool),
     /// Parameter im Band (`eq_param::…`), natürlicher Wert
     Param(u32, f64),
+    /// Dynamik-Bereich in dB (0 = statisch), über [`dynamik_setzen`]
+    Dynamik(f64),
     Teilen,
     Kopieren,
     Einfuegen,
@@ -618,7 +684,7 @@ pub(crate) fn band_menue(ui: &mut Ui, b: &EqBand, gross: bool, ablage: bool) -> 
     if b.typ.kann_dynamik() {
         let text = if b.dynamisch() { "Statisch machen" } else { "Dynamisch machen" };
         if malen::menue_eintrag(ui, text, "", true).clicked() {
-            tat = Some(Tat::Param(eq_param::DYNAMIK, if b.dynamisch() { 0.0 } else { DYNAMIK_START_DB }));
+            tat = Some(Tat::Dynamik(if b.dynamisch() { 0.0 } else { DYNAMIK_START_DB }));
             ui.close();
         }
     }
@@ -682,8 +748,22 @@ pub fn fenster(ui: &mut Ui, d: &mut super::Inhalt) -> bool {
                 zustand_setzen(&ctx, &u, z);
             }
         }
-        anzeige::zeichnen(ui, &plan, e, &u, &rahmen, !liste);
-        if !liste {
+        // A/B: Hat Rückgängig (oder Wiederholen) den Wechsel zurückgenommen, stehen die
+        // Einstellungen wieder auf dem anderen Zustand; dann folgt der Buchstabe
+        let mut z = zustand(&ctx, &u);
+        if let (Some(anderer), Some(stand)) = (&z.ab, &z.ab_stand)
+            && *e != *stand
+            && *e == *anderer
+        {
+            z.ab = Some(stand.clone());
+            z.ab_b = !z.ab_b;
+            zustand_setzen(&ctx, &u, z);
+        }
+        let angleichen = angleich::offen(&ctx, u.plugin_id);
+        anzeige::zeichnen(ui, &plan, e, &u, &rahmen, !liste && !angleichen);
+        if angleichen && !liste {
+            angleich::zeichnen(ui, &plan, e, &u, &rahmen);
+        } else if !liste {
             feld::bedienfeld(ui, &plan, e, &u);
         }
     }
@@ -696,6 +776,23 @@ pub fn fenster(ui: &mut Ui, d: &mut super::Inhalt) -> bool {
     {
         d.pl.umgangen = !d.pl.umgangen;
     }
+    // Abhören: nur solange ein Kopfhörer-Knopf gehalten wird und das Fenster die Eingabe hat
+    let wunsch: u32 = ctx.data_mut(|d| d.remove_temp(abhoer_id(u.plugin_id))).unwrap_or(0);
+    let code = if ctx.input(|i| i.focused) { wunsch } else { 0 };
+    if let Some(t) = u.geteilt {
+        t.abhoeren.store(code, std::sync::atomic::Ordering::Relaxed);
+    }
+    let mut z = zustand(&ctx, &u);
+    if z.abhoert != code {
+        z.abhoert = code;
+        ctx.request_repaint();
+    }
+    // A/B: Stand merken, solange es den zweiten Zustand gibt
+    z.ab_stand = match (&z.ab, &d.pl.eigen) {
+        (Some(_), Some(EigenGeraet::KanalEq(e))) => Some(e.clone()),
+        _ => None,
+    };
+    zustand_setzen(&ctx, &u, z);
     zu
 }
 
@@ -730,6 +827,28 @@ pub(crate) fn kanal_zeichen(k: EqKanal) -> vorbild::Symbol {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+
+    #[test]
+    fn guete_je_band_in_der_zaehlung_des_vorbilds() {
+        let mut b = EqBand::neu(0, 1000.0);
+        b.typ = EqTyp::Glocke;
+        // alle Bänder im aktuellen Rechenstand: Q · √2
+        let v = EqGueteZaehlung::Vorbild;
+        assert!((guete_zeigen(v, &b, 1.0) - std::f64::consts::SQRT_2).abs() < 1e-12);
+        assert!((guete_innen(v, &b, 1.0) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert_eq!(guete_bereich(v, &b).text(guete_zeigen(v, &b, std::f64::consts::FRAC_1_SQRT_2)), "1,00");
+        // Shelf aus einem alten Projekt: eigene Zahlen, hin und zurück dasselbe, und der
+        // Bereich reicht so weit wie der Parameter (sonst kappt die Anzeige große Werte)
+        (b.typ, b.stand) = (EqTyp::HoehenRegal, osynth_modell::EQ_STAND_R521);
+        let gezeigt = guete_zeigen(v, &b, 2.0);
+        assert!((gezeigt - (2.0f64 / std::f64::consts::FRAC_1_SQRT_2).powf(1.0 / osynth_modell::EQ_GUETE_SHELF)).abs() < 1e-9 && gezeigt > 2.0 * std::f64::consts::SQRT_2 * 2.0);
+        assert!((guete_innen(v, &b, gezeigt) - 2.0).abs() < 1e-9);
+        let bereich = guete_bereich(v, &b);
+        assert!((bereich.max - guete_zeigen(v, &b, eq_param::Q_MAX)).abs() < 1e-6 && (bereich.begrenzen(gezeigt) - gezeigt).abs() < 1e-9);
+        // eigene Zählung: immer das innere Q
+        assert_eq!(guete_zeigen(EqGueteZaehlung::Eigen, &b, 2.0), 2.0);
+        assert_eq!(guete_innen(EqGueteZaehlung::Eigen, &b, 2.0), 2.0);
+    }
 
     #[test]
     fn art_nach_frequenz() {

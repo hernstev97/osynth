@@ -254,6 +254,7 @@ struct Offen {
     ebene_eingerichtet: bool,
     auftraege: Vec<Auftrag>,
     zaehler: u64,
+    verlauf: Option<(bool, bool)>,
 }
 
 fn offen_id() -> Id {
@@ -320,6 +321,22 @@ fn abmelden(f: &Fenster) {
     for g in [&f.geteilt, &f.fremd].into_iter().flatten() {
         g.anzeige.analyzer_an.store(false, Ordering::Relaxed);
     }
+    // was das Fenster abhören ließ, endet mit ihm
+    if let Some(g) = &f.geteilt {
+        g.abhoeren.store(0, Ordering::Relaxed);
+    }
+}
+
+/// Stand des Rückgängig-Verlaufs im Hauptfenster: (es gibt etwas zurückzunehmen, es gibt etwas
+/// zu wiederholen). Die App meldet ihn je Bild, damit die Knöpfe in den Geräte-Fenstern grau
+/// werden, wenn nichts da ist.
+pub fn verlauf_melden(ctx: &egui::Context, zurueck: bool, vor: bool) {
+    offen(ctx, |o| o.verlauf = Some((zurueck, vor)));
+}
+
+/// Was [`verlauf_melden`] zuletzt gemeldet hat; ohne Meldung (Bilder, Fenster allein) gilt beides.
+pub fn verlauf_stand(ctx: &egui::Context) -> (bool, bool) {
+    offen(ctx, |o| o.verlauf).unwrap_or((true, true))
 }
 
 /// Wird in einem Geräte-Fenster gerade gezogen oder getippt? Die App hält damit den
@@ -475,7 +492,7 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
         f.nach_vorn = false;
         // externes Spektrum: Der Analyzer der gewählten Instanz läuft mit, solange dieses Fenster
         // sie zeigt; danach schaltet er ab, wenn sie kein eigenes Fenster offen hat
-        let fremd = if art == EigenArt::KanalEq { eq::fremd(ctx, &f.plugin_id).and_then(|id| alle_eqs.iter().find(|i| i.plugin_id == id).and_then(|i| i.geteilt.clone())) } else { None };
+        let fremd = if art == EigenArt::KanalEq { eq::fremde_instanz(ctx, &f.plugin_id).and_then(|id| alle_eqs.iter().find(|i| i.plugin_id == id).and_then(|i| i.geteilt.clone())) } else { None };
         if let Some(alt) = &f.fremd
             && fremd.as_ref().is_none_or(|n| !Arc::ptr_eq(alt, n))
             && !offen(ctx, |o| o.fenster.iter().any(|x| x.geteilt.as_ref().is_some_and(|g| Arc::ptr_eq(g, alt))))

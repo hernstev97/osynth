@@ -1153,6 +1153,31 @@ pub struct EqEinstellung {
     /// Polarität am Ausgang drehen
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub phase_drehen: bool,
+    /// Gespeicherte Bezugsspektren für den EQ-Angleich (kein Klang; die Oberfläche legt sie an
+    /// und liest sie, auch aus den anderen Kanal-EQs des Projekts)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bezugsspektren: Vec<EqBezugsspektrum>,
+}
+
+/// Ein gespeichertes Langzeitspektrum als Bezug für den EQ-Angleich: Pegel in dB je Punkt des
+/// Rasters aus `osynth_geraete::eq::angleich` (24 Punkte je Oktave ab 20 Hz).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EqBezugsspektrum {
+    pub name: String,
+    pub db: Vec<f64>,
+}
+
+impl EqBezugsspektrum {
+    /// Tiefster und höchster Pegel, der gespeichert wird
+    pub const BODEN_DB: f64 = -200.0;
+    pub const DECKEL_DB: f64 = 60.0;
+
+    /// Aus Pegeln in dB: nicht endliche Werte werden zum Boden, alles auf Hundertstel gerundet
+    /// und begrenzt (im Projekt steht nie `NaN` oder `Inf`).
+    pub fn neu(name: &str, db: &[f64]) -> EqBezugsspektrum {
+        let sauber = |v: f64| if v.is_finite() { (v.clamp(Self::BODEN_DB, Self::DECKEL_DB) * 100.0).round() / 100.0 } else { Self::BODEN_DB };
+        EqBezugsspektrum { name: name.to_string(), db: db.iter().copied().map(sauber).collect() }
+    }
 }
 
 fn eins() -> f64 {
@@ -1180,6 +1205,7 @@ impl Default for EqEinstellung {
             balance: 0.0,
             balance_art: EqBalanceArt::LinksRechts,
             phase_drehen: false,
+            bezugsspektren: Vec::new(),
         }
     }
 }
@@ -3512,6 +3538,25 @@ mod tests {
         // Reglerweg der Ratio: Mitte = 5:1
         assert!((komp_param::bereich(komp_param::RATIO).unwrap().wert(0.5) - 5.0).abs() < 1e-12);
     }
+    #[test]
+    fn bezugsspektren_ohne_nan_und_alte_projekte_laden() {
+        // nicht endliche Pegel werden zum Boden, alles andere begrenzt und auf Hundertstel gerundet
+        let b = EqBezugsspektrum::neu("Stimme 1", &[f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -300.0, 99.0, -12.3456]);
+        assert_eq!(b.db, [-200.0, -200.0, -200.0, -200.0, 60.0, -12.35]);
+        // im Projekt: beim Gerät, ohne NaN/Inf, und es kommt gleich wieder heraus
+        let mut e = EqEinstellung::default();
+        e.bezugsspektren.push(b);
+        let g = EigenGeraet::KanalEq(e);
+        let j = serde_json::to_string(&g).unwrap();
+        assert!(j.contains("bezugsspektren") && !j.contains("null"), "{j}");
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
+        // ohne gespeichertes Spektrum steht das Feld nicht im Projekt; alte Projekte laden leer
+        let j = serde_json::to_string(&EigenGeraet::KanalEq(EqEinstellung::default())).unwrap();
+        assert!(!j.contains("bezugsspektren"), "{j}");
+        let EigenGeraet::KanalEq(alt) = serde_json::from_str::<EigenGeraet>(r#"{"art":"kanal_eq","baender":[]}"#).unwrap() else { panic!("Kanal-EQ") };
+        assert!(alt.bezugsspektren.is_empty());
+    }
+
     #[test]
     fn alte_projekte_behalten_ihren_rechenstand() {
         // Ein Band aus r521 hat kein Feld „stand“: Es rechnet wie bisher, bis man Art oder Flanke ändert.

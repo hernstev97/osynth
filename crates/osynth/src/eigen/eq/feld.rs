@@ -7,23 +7,24 @@
 //! sich der Dynamikteil zwischen GAIN und Q: Schwelle (oben „A“ für automatisch), Quelle,
 //! Attack, Release. Zuklappen stellt Schwelle, Attack und Release auf Automatik zurück.
 //!
-//! **Vorbereitete Stellen** (im Vorbild vorhanden, hier noch ohne Rechenkern und deshalb nicht
-//! gezeichnet; Lage in Punkten ab der linken oberen Ecke des Felds):
 //! Form und Flanke kommen aus dem Modell (`EqTyp::flanken`, Steilwand als letzte Stufe bei
 //! Hoch- und Tiefpass); Q wird in der Zählung der Programmeinstellung gezeigt und getippt
 //! ([`super::guete_zaehlung`]).
 //!
-//! * Kopplung von Gain und Q: Schalter bei (275, 16) → [`KOPPLUNG`]
-//! * Dynamik umgehen: Symbol im Buckel bei x 192; spektrale Dynamik: Symbol im Buckel bei x 220
-//!   → [`BUCKEL_X`]
-//! * Dynamikteil: Abhören des Auslösesignals bei (342, −12), Auslösebereich „Band/Frei“ bei
-//!   (309 … 366, 10 … 27), Pegel des Auslösesignals im Schwellen-Schieber
-//!   ([`vorbild::schieber_senkrecht`] nimmt ihn schon entgegen)
-//! * Band abhören (Solo): Kopfhörer in der Parameteranzeige am Punkt
+//! **Dynamik nach Q2:** Ein Band, das dynamisch wird, bekommt den Modus „Band“. Im Buckel
+//! schaltet das Balkensymbol auf „Spektral“; ein Band im alten Modus „Klassisch“ zeigt dort die
+//! Wahl des Modus. Im Dynamikteil stehen Attack und Release in Prozent (50 % = von selbst;
+//! „Klassisch“: Millisekunden), der Auslöser „Band/Frei“ mit der Linie über dem Feld
+//! ([`ausloeser_linie`]), die Quelle, der Kopfhörer zum Abhören des Auslösers und im spektralen
+//! Modus Dichte und Neigung.
+//!
+//! **Weggelassen, weil der Rechenkern es nicht hergibt:** Kopplung von Gain und Q (im Vorbild
+//! der Schalter bei (275, 16)), Dynamik umgehen (Symbol im Buckel bei x 192), laufender Pegel
+//! des Auslösesignals im Schwellen-Schieber ([`vorbild::schieber_senkrecht`] nimmt ihn entgegen).
 use super::anzeige::Plan;
 use super::{
-    PAL, Zustand, aendern, art_setzen, band_teilen, bandfarbe, flanke_setzen, flanke_stelle, flanke_text, flanken_stufen, form_zeichen, formen_fuer, gueltig, guete_bereich, guete_zaehlung, kanal_zeichen,
-    kanalfarbe, lesen, zehntel, zustand, zustand_setzen,
+    PAL, Zustand, abhoeren_wuenschen, aendern, art_setzen, band_teilen, bandfarbe, dynamik_setzen, flanke_setzen, flanke_stelle, flanke_text, flanken_stufen, form_zeichen, formen_fuer, gueltig, guete_bereich,
+    guete_innen, guete_zaehlung, guete_zeigen, kanal_zeichen, kanalfarbe, lesen, setzen, zehntel, zustand, zustand_setzen,
 };
 use crate::eigen::bedien;
 use crate::eigen::vorbild::{self, Buckelfeld, ReglerBild, Symbol, Vorsatz, deck, hex};
@@ -31,7 +32,8 @@ use crate::eigen::Umfeld;
 use crate::malen;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use osynth_modell::{DynQuelle, EqBand, EqEinstellung, EqKanal, eq_param};
+use osynth_geraete::eq::{Abhoeren, abhoeren_code};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EqBand, EqEinstellung, EqKanal, eq_param};
 
 /// Größe des Felds ohne Buckel
 pub(crate) const BREITE: f32 = 441.0;
@@ -44,19 +46,39 @@ const UEBER_FUSS: f32 = 39.0;
 const MEHRERE: Color32 = hex(0xc09112);
 /// Lage der vier Symbole im Buckel (x ab linker Feldkante): Dynamik löschen, umgehen, spektral, aufklappen
 pub(crate) const BUCKEL_X: [f32; 4] = [168.0, 192.0, 220.0, 248.0];
-/// Lage des Schalters für die Kopplung von Gain und Q (noch ohne Rechenkern)
-#[allow(dead_code)]
-pub(crate) const KOPPLUNG: Pos2 = pos2(275.0, 16.0);
 
 fn feld_id(u: &Umfeld) -> Id {
     Id::unique(("osynth-eq-feld", u.plugin_id))
 }
 
-/// Ist der Dynamikteil für dieses Band aufgeklappt? Auch dann, wenn Schwelle, Attack oder
-/// Release nicht auf Automatik stehen (sonst wären wirksame Einstellungen unsichtbar).
-fn dynamik_offen(z: &Zustand, b: &EqBand) -> bool {
+/// Steht alles im Dynamikteil auf Automatik? Schwelle automatisch, Attack und Release in der
+/// Mitte (im Modus „Klassisch“: auf den Werkswerten in Millisekunden), Auslöser „Band“ am
+/// eigenen Signal, Dichte in der Mitte, Neigung an.
+pub(crate) fn dynamik_automatisch(b: &EqBand) -> bool {
     let standard = EqBand::neu(0, 1000.0);
-    b.dynamisch() && (z.dyn_offen & (1 << b.platz) != 0 || !b.schwelle_auto || b.attack_ms != standard.attack_ms || b.release_ms != standard.release_ms)
+    let zeiten = if b.dyn_modus == DynModus::Klassisch { b.attack_ms == standard.attack_ms && b.release_ms == standard.release_ms } else { b.dyn_attack == 0.5 && b.dyn_release == 0.5 };
+    b.schwelle_auto && zeiten && b.dyn_ausloeser == DynAusloeser::Band && b.dyn_quelle == DynQuelle::Eigen && b.spektral_dichte == 0.5 && b.spektral_neigung
+}
+
+/// Dynamikteil auf Automatik stellen (Zuklappen): Was man nicht sieht, wirkt nicht.
+fn dynamik_auf_automatik(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &egui::Response, platz: u8) {
+    use eq_param::*;
+    let standard = EqBand::neu(0, 1000.0);
+    aendern(ctx, e, u, resp, band(platz, SCHWELLE_AUTO), 1.0);
+    aendern(ctx, e, u, resp, band(platz, ATTACK), standard.attack_ms);
+    aendern(ctx, e, u, resp, band(platz, RELEASE), standard.release_ms);
+    aendern(ctx, e, u, resp, band(platz, DYN_QUELLE), 0.0);
+    aendern(ctx, e, u, resp, band_ext(platz, DYN_ATTACK), 0.5);
+    aendern(ctx, e, u, resp, band_ext(platz, DYN_RELEASE), 0.5);
+    aendern(ctx, e, u, resp, band_ext(platz, DYN_AUSLOESER), 0.0);
+    aendern(ctx, e, u, resp, band_ext(platz, SPEKTRAL_DICHTE), 0.5);
+    aendern(ctx, e, u, resp, band_ext(platz, SPEKTRAL_NEIGUNG), 1.0);
+}
+
+/// Ist der Dynamikteil für dieses Band aufgeklappt? Auch dann, wenn etwas darin nicht auf
+/// Automatik steht (sonst wären wirksame Einstellungen unsichtbar).
+fn dynamik_offen(z: &Zustand, b: &EqBand) -> bool {
+    b.dynamisch() && (z.dyn_offen & (1 << b.platz) != 0 || !dynamik_automatisch(b))
 }
 
 /// Fläche des Felds für die gewählten Bänder (für Bilder und Tests: Wo liegt es?).
@@ -157,15 +179,19 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
 
     // --- Regler: FREQ, GAIN mit Ring, Q
     let mut tab_von: Option<u32> = None;
-    let mut regler = |ui: &mut Ui, e: &mut EqEinstellung, k: u32, mitte: Pos2, d: f32, titel: &str, titel_y: f32, ab_mitte: bool, gedimmt: bool| {
-        let pid = band(platz, k);
+    // `ext`: Parameter aus dem zweiten Block ([`eq_param::band_ext`])
+    let mut regler = |ui: &mut Ui, e: &mut EqEinstellung, ext: bool, k: u32, mitte: Pos2, d: f32, titel: &str, titel_y: f32, ab_mitte: bool, gedimmt: bool| {
+        let id_von = |p: u8| if ext { band_ext(p, k) } else { band(p, k) };
+        let pid = id_von(platz);
+        // Sonderfälle (Rundung, Q-Zählung, Tab) gelten nur für die Regler des ersten Blocks
+        let k = if ext { u32::MAX } else { k };
         let bereich = eq_param::bereich(pid).expect("Band-Parameter");
         let modell = lesen(e, pid);
         let gezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, pid, bereich.normiert(modell));
         let name = eq_param::name(pid).unwrap_or_default();
         let mut bild = ReglerBild::neu(mitte, d, farbe).gedimmt(gedimmt);
         bild.ab_mitte = ab_mitte;
-        let rid = kid.with(("regler", k));
+        let rid = if ext { kid.with(("regler-ext", pid)) } else { kid.with(("regler", k)) };
         let zahl = rid.with("zahl");
         let (resp, neu) = vorbild::regler_flach(ui, &PAL, rid, &bild, &name, modell, gezeigt, bereich.normiert(bereich.standard));
         ui.painter().text(pos2(mitte.x, o.y + titel_y), Align2::CENTER_CENTER, titel, theme::schrift_medium(theme::FS_NEBEN), if gedimmt { PAL.text_aus } else { PAL.text_hell });
@@ -182,11 +208,17 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
                     }
                 }
                 Q => gueltig(bereich.wert(neu), 3),
+                ATTACK | RELEASE => gueltig(bereich.wert(neu), 3),
+                // Prozent-Regler: ganze Prozent; nahe der Mitte rasten sie auf 50 % (Automatik)
+                _ if ext => {
+                    let w = (bereich.wert(neu) * 100.0).round() / 100.0;
+                    if (w - 0.5).abs() < 0.015 && !fein { 0.5 } else { w }
+                }
                 _ => bereich.wert(neu),
             };
             // mehrere Bänder: Frequenz und Q im Verhältnis, Gain um denselben Betrag
             for zp in &ziele {
-                let zid = band(*zp, k);
+                let zid = id_von(*zp);
                 let alt = lesen(e, zid);
                 let ziel = if *zp == platz {
                     w
@@ -199,31 +231,34 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             }
         }
         // Q wird in der gewählten Zählung gezeigt und getippt, innen gilt die eigene
+        // (Art und Rechenstand des Bands zählen mit: Shelf aus einem alten Projekt)
         let zaehlung = guete_zaehlung(&ctx);
-        let (anzeige_bereich, faktor) = if k == Q { (guete_bereich(zaehlung), zaehlung.faktor()) } else { (bereich, 1.0) };
+        let jb = e.band(platz).cloned().unwrap_or_else(|| b.clone());
+        let anzeige_bereich = if k == Q { guete_bereich(zaehlung, &jb) } else { bereich };
+        let zeigen = |w: f64| if k == Q { guete_zeigen(zaehlung, &jb, w) } else { w };
         // Doppelklick: Wert eintippen; das Feld liegt auf dem Regler
         if resp.double_clicked() && !gedimmt {
-            bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(modell * faktor, &anzeige_bereich));
+            bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(zeigen(modell), &anzeige_bereich));
         }
         if bedien::eingabe_bei(&ctx, zahl) {
             let fr = Rect::from_center_size(mitte, vec2(60.0, 20.0));
-            let fa = bedien::zahlenfeld(ui, fr, zahl, &name, &anzeige_bereich.text(modell * faktor), modell * faktor, &anzeige_bereich, PAL.text_hell);
+            let fa = bedien::zahlenfeld(ui, fr, zahl, &name, &anzeige_bereich.text(zeigen(modell)), zeigen(modell), &anzeige_bereich, PAL.text_hell);
             if let Some(w) = fa.wert {
-                aendern(&ctx, e, u, &resp, pid, w / faktor);
+                aendern(&ctx, e, u, &resp, pid, if k == Q { guete_innen(zaehlung, &jb, w) } else { w });
             }
             if fa.tab {
                 tab_von = Some(k);
             }
         } else if (resp.hovered() || resp.dragged()) && !gedimmt {
             let wert = lesen(e, pid);
-            let text = anzeige_bereich.text(wert * faktor);
+            let text = anzeige_bereich.text(zeigen(wert));
             let note = super::klavier::notenname(wert);
             let zeilen: Vec<&str> = if k == FREQUENZ { vec![&name, &text, &note] } else { vec![&name, &text] };
             vorbild::wertfeld(ui, &PAL, pos2(mitte.x, feld.rect.bottom() + 14.0), &zeilen);
         }
         resp
     };
-    regler(ui, e, FREQUENZ, at(132.0, 40.0), 54.0, "FREQ", 81.0, false, false);
+    regler(ui, e, false, FREQUENZ, at(132.0, 40.0), 54.0, "FREQ", 81.0, false, false);
 
     // Ring für den dynamischen Bereich (unter dem Gain-Regler, damit dessen Kappe oben liegt)
     let gain_m = at(221.0, 37.0);
@@ -236,12 +271,12 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             let fein = ui.input(|i| i.modifiers.shift);
             let rid = kid.with("ring-roh");
             let mut roh: f64 = if rr.drag_started() { b.dynamik_db } else { ctx.data(|d| d.get_temp(rid)).unwrap_or(b.dynamik_db) };
-            roh = (roh - rr.drag_delta().y as f64 * if fein { 0.03 } else { 0.3 }).clamp(-GAIN_MAX, GAIN_MAX);
+            roh = (roh - vorbild::zieh_weg(ui, &rr).y as f64 * if fein { 0.03 } else { 0.3 }).clamp(-GAIN_MAX, GAIN_MAX);
             ctx.data_mut(|d| d.insert_temp(rid, roh));
-            aendern(&ctx, e, u, &rr, band(platz, DYNAMIK), zehntel(roh));
+            dynamik_setzen(&ctx, e, u, &rr, platz, zehntel(roh));
         }
         if rr.clicked() && ui.input(|i| i.modifiers.command) {
-            aendern(&ctx, e, u, &rr, band(platz, DYNAMIK), 0.0);
+            dynamik_setzen(&ctx, e, u, &rr, platz, 0.0);
         }
         if rr.hovered() || rr.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -259,15 +294,58 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         (None, None)
     };
     vorbild::bereichsring(&p, &PAL, gain_m, 86.0, 9.0, ring, jetzt);
-    regler(ui, e, GAIN, gain_m, 64.0, "GAIN", 85.0, true, !b.typ.hat_gain());
+    regler(ui, e, false, GAIN, gain_m, 64.0, "GAIN", 85.0, true, !b.typ.hat_gain());
 
     // --- Buckel: Mittenmarke oder die Symbole der Dynamik
     let klein = theme::schrift(theme::FS_MIKRO);
+    let modus = jetzt_b.dyn_modus;
+    let spektral = modus == DynModus::Spektral;
     if jetzt_b.dynamisch() {
         if vorbild::symbolknopf(ui, &PAL, kid.with("dyn-weg"), Rect::from_center_size(at(BUCKEL_X[0], -9.0), Vec2::splat(17.0)), Symbol::Kreuz, "Dynamik löschen: Das Band wird wieder statisch", None, false).clicked() {
             for zp in &ziele {
-                aendern(&ctx, e, u, &naht, band(*zp, DYNAMIK), 0.0);
+                dynamik_setzen(&ctx, e, u, &naht, *zp, 0.0);
                 z.dyn_offen &= !(1 << *zp);
+            }
+        }
+        if !mehrere {
+            // Spektral: Im Band werden nur die Frequenzen geregelt, die über der Schwelle liegen.
+            // Ein Band im alten Modus „Klassisch“ zeigt stattdessen die Wahl des Modus.
+            let rate = u.geteilt.map(|t| t.anzeige.abtastrate.load(std::sync::atomic::Ordering::Relaxed)).filter(|r| *r > 0).unwrap_or(48_000) as f64;
+            let sr = Rect::from_center_size(at(BUCKEL_X[2], -11.0), vec2(20.0, 17.0));
+            if modus == DynModus::Klassisch {
+                let mr = vorbild::symbolknopf(ui, &PAL, kid.with("dyn-modus"), sr, Symbol::Balken, "Dynamik-Modus: Klassisch (alt)", Some(PAL.text_matt), false);
+                let mut wahl = None;
+                egui::Popup::menu(&mr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(190.0).show(|ui| {
+                    malen::menue_buendig(ui);
+                    ui.set_min_width(190.0 - theme::abstand::L);
+                    malen::menue_titel(ui, "Dynamik-Modus");
+                    for (m, name) in [(DynModus::Klassisch, "Klassisch (alt)"), (DynModus::Band, "Band"), (DynModus::Spektral, "Spektral")] {
+                        if bedien::eintrag(ui, name, m == modus).clicked() {
+                            wahl = Some(m);
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(m) = wahl {
+                    setzen(e, band_ext(platz, DYN_MODUS), m as u8 as f64);
+                }
+            } else {
+                let hilfe = if spektral { "Spektral: an" } else { "Spektral: aus" };
+                let mr = vorbild::symbolknopf(ui, &PAL, kid.with("dyn-spektral"), sr, Symbol::Balken, hilfe, Some(if spektral { PAL.akzent } else { PAL.zeichen }), false);
+                if mr.clicked() {
+                    setzen(e, band_ext(platz, DYN_MODUS), if spektral { DynModus::Band } else { DynModus::Spektral } as u8 as f64);
+                }
+                // die Latenz, wie sie mit dem spektralen Modus wäre bzw. ist
+                let mut probe = e.clone();
+                if let Some(pb) = probe.band_mut(platz) {
+                    pb.dyn_modus = DynModus::Spektral;
+                }
+                let (jetzt, dann) = (e.latenz(rate), probe.latenz(rate));
+                mr.on_hover_text(if spektral {
+                    format!("Spektral: Im Band werden nur die Frequenzen geregelt, die über der Schwelle liegen. Das Band rechnet dafür linearphasig; der Kanal-EQ hat {jetzt} Samples Latenz ({} ms).", theme::zahl(jetzt as f64 / rate * 1000.0, 1))
+                } else {
+                    format!("Spektral einschalten: regelt im Band nur die Frequenzen über der Schwelle. Die Latenz des Kanal-EQ wächst dabei von {jetzt} auf {dann} Samples.")
+                });
             }
         }
         if !offen && !mehrere {
@@ -286,10 +364,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         let teil = Rect::from_min_max(at(270.0, 1.0), at(270.0 + DYN_BREITE - 20.0, HOEHE - 1.0));
         p.rect_filled(teil, 8.0, deck(hex(0xffffff), 0.022));
         if vorbild::symbolknopf(ui, &PAL, kid.with("dyn-zu"), Rect::from_center_size(at(257.0, -9.0), Vec2::splat(17.0)), Symbol::DoppelLinks, "Dynamik zuklappen: Schwelle, Attack und Release wieder automatisch", None, false).clicked() {
-            let standard = EqBand::neu(0, 1000.0);
-            aendern(&ctx, e, u, &naht, band(platz, SCHWELLE_AUTO), 1.0);
-            aendern(&ctx, e, u, &naht, band(platz, ATTACK), standard.attack_ms);
-            aendern(&ctx, e, u, &naht, band(platz, RELEASE), standard.release_ms);
+            dynamik_auf_automatik(&ctx, e, u, &naht, platz);
             z.dyn_offen &= !(1 << platz);
         }
         // Schwelle: senkrechter Schieber, oben „A“ für automatisch
@@ -315,29 +390,93 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         if aresp.clicked() {
             aendern(&ctx, e, u, &aresp, band(platz, SCHWELLE_AUTO), if auto { 0.0 } else { 1.0 });
         }
-        aresp.on_hover_text(format!("Schwelle automatisch: {} dB unter dem Durchschnittspegel im Band", theme::zahl(osynth_geraete::eq::dynamik::AUTO_SCHWELLE_ABSTAND_DB, 0)));
+        aresp.on_hover_text("Schwelle automatisch: Sie folgt dem Pegel des Auslösesignals");
         // Quelle: eigenes Signal oder Sidechain
         let sc = jetzt_b.dyn_quelle == DynQuelle::Sidechain;
         let hilfe = if sc { "Dynamik hört auf die Sidechain" } else { "Dynamik hört auf das eigene Signal" };
-        let qr = vorbild::symbolknopf(ui, &PAL, kid.with("quelle"), Rect::from_center_size(at(312.0, -11.0), Vec2::splat(17.0)), Symbol::Extern, hilfe, sc.then_some(PAL.akzent), false);
+        let qr = vorbild::symbolknopf(ui, &PAL, kid.with("quelle"), Rect::from_center_size(at(309.0, -11.0), Vec2::splat(17.0)), Symbol::Extern, hilfe, sc.then_some(PAL.akzent), false);
         if qr.clicked() {
             aendern(&ctx, e, u, &qr, band(platz, DYN_QUELLE), if sc { 0.0 } else { 1.0 });
         }
         if sc && !u.sidechain_gewaehlt {
-            qr.on_hover_text("Am Gerät ist keine Sidechain-Quelle gewählt (oben „Sidechain“): Das Band hört auf das eigene Signal.");
+            qr.on_hover_text("Am Gerät ist keine Sidechain-Quelle gewählt (oben „SC“): Das Band hört auf das eigene Signal.");
         }
-        regler(ui, e, ATTACK, at(320.0, 50.0), 33.0, "A", 80.0, false, false);
-        regler(ui, e, RELEASE, at(366.0, 50.0), 33.0, "R", 80.0, false, false);
+        // Auslöser abhören: solange der Knopf gehalten wird
+        let hr = Rect::from_center_size(at(334.0, -11.0), Vec2::splat(17.0));
+        let hresp = vorbild::symbolknopf(ui, &PAL, kid.with("abhoeren"), hr, Symbol::Kopfhoerer, "Auslöser abhören", None, false);
+        if hresp.is_pointer_button_down_on() {
+            abhoeren_wuenschen(&ctx, u.plugin_id, abhoeren_code(platz, Abhoeren::Ausloeser));
+            p.rect_filled(hr, 4.0, deck(PAL.rot_hell, 0.85));
+            vorbild::symbol(&p, Symbol::Kopfhoerer, hr.center(), 9.5, hex(0xffffff));
+        }
+        let klassisch = modus == DynModus::Klassisch;
+        if spektral {
+            // Neigung: das Auslöse-Spektrum um 3 dB je Oktave neigen
+            let an = jetzt_b.spektral_neigung;
+            let nr = vorbild::symbolknopf(ui, &PAL, kid.with("neigung"), Rect::from_center_size(at(359.0, -11.0), Vec2::splat(17.0)), Symbol::Neigung, "Spektral: Neigung", an.then_some(PAL.akzent), false);
+            if nr.clicked() {
+                aendern(&ctx, e, u, &nr, band_ext(platz, SPEKTRAL_NEIGUNG), if an { 0.0 } else { 1.0 });
+            }
+        }
+        if !klassisch {
+            // Auslöser: Frequenzbereich des Bands oder frei gewählt
+            let frei = jetzt_b.dyn_ausloeser == DynAusloeser::Frei;
+            let br = Rect::from_min_max(at(304.0, 6.0), at(366.0, 23.0));
+            let bname = format!("Auslöser: {}", DynAusloeser::NAMEN[frei as usize]);
+            let bresp = ui.interact(br, kid.with("ausloeser"), Sense::click());
+            bresp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, frei, &bname));
+            let grund = if bresp.hovered() { vorbild::heller(PAL.knopf_hell, 12) } else { PAL.knopf_hell };
+            p.rect_filled(br, 5.0, grund);
+            let tf = if frei || bresp.hovered() { PAL.text_hell } else { PAL.text };
+            vorbild::symbol(&p, Symbol::Bereich, pos2(br.left() + 14.0, br.center().y), 10.0, tf);
+            p.text(pos2(br.left() + 27.0, br.center().y), Align2::LEFT_CENTER, DynAusloeser::NAMEN[frei as usize], theme::schrift_medium(theme::FS_NEBEN), tf);
+            if bresp.clicked() {
+                aendern(&ctx, e, u, &bresp, band_ext(platz, DYN_AUSLOESER), if frei { 0.0 } else { 1.0 });
+            }
+            bresp.on_hover_text("Worauf die Dynamik hört: auf den Frequenzbereich des Bands oder auf einen frei gewählten (die Linie über dem Feld)");
+        }
+        if spektral {
+            // Dichte: wie eng geregelt wird; links wenige breite, rechts viele schmale Linien
+            let did = band_ext(platz, SPEKTRAL_DICHTE);
+            let db = eq_param::bereich(did).expect("Dichte");
+            let dname = eq_param::name(did).unwrap_or_default();
+            let dmodell = lesen(e, did);
+            let dgezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, did, db.normiert(dmodell));
+            let dr = Rect::from_min_max(at(310.0, 29.0), at(360.0, 34.0));
+            let (dresp, dneu) = vorbild::schieber(ui, &PAL, kid.with("dichte"), dr, &dname, dmodell, dgezeigt, 0.5);
+            if dresp.changed() {
+                crate::eigen::bedient(&ctx, &dresp, u.plugin_id, did, dgezeigt, dneu);
+                setzen(e, did, (db.wert(dneu) * 100.0).round() / 100.0);
+            }
+            for (x, n) in [(304.0, 2), (366.0, 4)] {
+                for i in 0..n {
+                    let xx = x + (i as f32 - (n - 1) as f32 * 0.5) * 2.0;
+                    p.line_segment([at(xx, 28.0), at(xx, 35.0)], Stroke::new(1.0, PAL.mikro));
+                }
+            }
+            if dresp.hovered() || dresp.dragged() {
+                vorbild::wertfeld(ui, &PAL, pos2(dr.center().x, feld.rect.bottom() + 14.0), &[&dname, &db.text(lesen(e, did))]);
+            }
+        }
+        // Attack und Release: im alten Modus in Millisekunden, sonst in Prozent (50 % = von selbst)
+        let ry = if spektral { 56.0 } else { 52.0 };
+        if klassisch {
+            regler(ui, e, false, ATTACK, at(320.0, ry), 33.0, "A", 82.0, false, false);
+            regler(ui, e, false, RELEASE, at(366.0 - 6.0, ry), 33.0, "R", 82.0, false, false);
+        } else {
+            regler(ui, e, true, DYN_ATTACK, at(320.0, ry), 31.0, "A", 83.0, true, false);
+            regler(ui, e, true, DYN_RELEASE, at(360.0, ry), 31.0, "R", 83.0, true, false);
+        }
     }
 
     // --- Q mit Mittenmarke (der Wert in der Mitte des Reglerwegs, in der gewählten Zählung).
     // Ohne Wirkung: Kippe und flache Kippe, und Filter erster Ordnung (6 dB/Okt).
     let ohne_q = !b.typ.hat_guete() || (b.typ.hat_flanke() && b.wirksame_flanke() == 6) || b.ist_steilwand();
     let zaehlung = guete_zaehlung(&ctx);
-    let marke = theme::zahl(zaehlung.anzeige(1.0), 2);
+    let marke = theme::zahl(guete_zeigen(zaehlung, &jetzt_b, 1.0), 2);
     let marke = marke.trim_end_matches('0').trim_end_matches(',');
     p.text(at(310.0 + s, 5.0), Align2::CENTER_CENTER, marke, klein, PAL.mikro);
-    regler(ui, e, Q, at(310.0 + s, 40.0), 54.0, "Q", 81.0, true, ohne_q);
+    regler(ui, e, false, Q, at(310.0 + s, 40.0), 54.0, "Q", 81.0, true, ohne_q);
     if let Some(k) = tab_von {
         // Tab im Zahlenfeld: reihum zum nächsten Regler
         let mut kette = vec![FREQUENZ];
@@ -349,7 +488,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         }
         let naechster = kette[(kette.iter().position(|x| *x == k).map(|i| i + 1).unwrap_or(0)) % kette.len()];
         let pid = band(platz, naechster);
-        let (wert, bereich) = if naechster == Q { (zaehlung.anzeige(lesen(e, pid)), guete_bereich(zaehlung)) } else { (lesen(e, pid), eq_param::bereich(pid).expect("Band-Parameter")) };
+        let (wert, bereich) = if naechster == Q { (guete_zeigen(zaehlung, &jetzt_b, lesen(e, pid)), guete_bereich(zaehlung, &jetzt_b)) } else { (lesen(e, pid), eq_param::bereich(pid).expect("Band-Parameter")) };
         bedien::eingabe_starten(&ctx, kid.with(("regler", naechster)).with("zahl"), &bedien::eingabe_text(wert, &bereich));
     }
 
@@ -417,9 +556,85 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         }
         z.gewaehlt.clear();
     }
+    // freier Auslöser: Linie mit zwei Griffen über dem Feld
+    if offen
+        && let Some(jb) = e.band(platz).cloned()
+        && jb.dynamisch()
+        && jb.dyn_modus != DynModus::Klassisch
+        && jb.dyn_ausloeser == DynAusloeser::Frei
+    {
+        ausloeser_linie(ui, plan, e, u, &feld, &jb);
+    }
     // nicht dynamische Bänder haben nichts aufgeklappt (sonst klappt es beim nächsten Mal von selbst auf)
     if !e.band(platz).is_some_and(|x| x.dynamisch()) {
         z.dyn_offen &= !(1 << platz);
     }
     zustand_setzen(&ctx, u, z);
+}
+
+/// Lage der Linie des freien Auslösers: so weit über der flachen Oberkante des Felds
+const AUSLOESER_UEBER: f32 = 43.0;
+
+/// Freier Auslöser: waagerechte Linie über dem Feld mit zwei halbrunden Griffen. Das Stück
+/// dazwischen ist der Frequenzbereich, auf den die Dynamik des Bands hört; die Griffe ziehen
+/// die Grenzen, das Stück selbst verschiebt beide.
+fn ausloeser_linie(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, feld: &Buckelfeld, b: &EqBand) {
+    use eq_param::*;
+    let ctx = ui.ctx().clone();
+    let platz = b.platz;
+    let id = feld_id(u).with("ausloeser-linie");
+    let y = feld.rect.top() - AUSLOESER_UEBER;
+    let farbe = bandfarbe(platz);
+    let (links, rechts) = (plan.display.left(), plan.kurven_rechts);
+    let (x0, x1) = (plan.a.x_von(b.ausloeser_tief).clamp(links + 6.0, rechts - 6.0), plan.a.x_von(b.ausloeser_hoch).clamp(links + 6.0, rechts - 6.0));
+    let p = ui.painter().clone();
+    // der Bereich schimmert im Display darüber, eine dünne Linie läuft über die ganze Breite
+    p.rect_filled(Rect::from_min_max(pos2(x0, plan.a.oben), pos2(x1, y)), 0.0, deck(farbe, 0.05));
+    p.line_segment([pos2(links, y), pos2(rechts, y)], Stroke::new(1.0, deck(hex(0x797681), 0.5)));
+    let anker_x = feld.rect.left() + 335.0;
+    p.line_segment([pos2(anker_x, y), pos2(anker_x, feld.y_oben(anker_x))], Stroke::new(1.0, deck(hex(0x797681), 0.8)));
+    p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(3.0, farbe));
+
+    let (tid, hid) = (band_ext(platz, AUSLOESER_TIEF), band_ext(platz, AUSLOESER_HOCH));
+    let f_von = |x: f32| gueltig(plan.a.f_von(x.clamp(links, rechts)).clamp(AUSLOESER_MIN, AUSLOESER_MAX), 3);
+    let bereich = eq_param::bereich(tid).expect("Auslöser");
+    // Stück zwischen den Griffen: verschiebt beide Grenzen (auf der logarithmischen Achse)
+    if x1 - x0 > 24.0 {
+        let mr = ui.interact(Rect::from_min_max(pos2(x0 + 8.0, y - 7.0), pos2(x1 - 8.0, y + 7.0)), id.with("mitte"), Sense::drag());
+        let name = format!("Band {} Auslöser-Bereich", platz + 1);
+        mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
+        if mr.dragged() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let faktor = plan.a.f_von(x0 + vorbild::zieh_weg(ui, &mr).x) / plan.a.f_von(x0);
+            let faktor = faktor.clamp(AUSLOESER_MIN / b.ausloeser_tief, AUSLOESER_MAX / b.ausloeser_hoch);
+            aendern(&ctx, e, u, &mr, tid, b.ausloeser_tief * faktor);
+            aendern(&ctx, e, u, &mr, hid, b.ausloeser_hoch * faktor);
+        } else if mr.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+        }
+    }
+    for (k, (x, pid, text)) in [(x0, tid, "tief"), (x1, hid, "hoch")].into_iter().enumerate() {
+        let gr = Rect::from_center_size(pos2(x, y), vec2(14.0, 19.0));
+        let resp = ui.interact(gr, id.with(k), Sense::drag());
+        let name = format!("Band {} Auslöser {text}", platz + 1);
+        resp.widget_info(|| egui::WidgetInfo::slider(true, lesen(e, pid), &name));
+        let aktiv = resp.hovered() || resp.dragged();
+        // halbrunder Griff: links nach links gewölbt, rechts nach rechts
+        let griff = Rect::from_min_max(pos2(if k == 0 { x - 10.0 } else { x }, y - 7.5), pos2(if k == 0 { x } else { x + 10.0 }, y + 7.5));
+        let r = 7;
+        let ecken = if k == 0 { egui::CornerRadius { nw: r, sw: r, ne: 1, se: 1 } } else { egui::CornerRadius { nw: 1, sw: 1, ne: r, se: r } };
+        p.rect_filled(griff, ecken, if aktiv { hex(0xa6a3ae) } else { hex(0x797681) });
+        if resp.dragged()
+            && let Some(m) = resp.interact_pointer_pos()
+        {
+            // die Grenzen kreuzen sich nicht: mindestens eine Sechstel-Oktave Abstand
+            let f = f_von(m.x);
+            let ziel = if k == 0 { f.min(lesen(e, hid) / 1.122) } else { f.max(lesen(e, tid) * 1.122) };
+            aendern(&ctx, e, u, &resp, pid, ziel);
+        }
+        if aktiv {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            vorbild::wertfeld(ui, &PAL, pos2(x, y + 14.0), &[&name, &bereich.text(lesen(e, pid))]);
+        }
+    }
 }
