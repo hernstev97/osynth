@@ -130,6 +130,8 @@ mod kanal_eq;
 mod multiband;
 #[path = "ansicht_teile/limiter.rs"]
 mod limiter;
+#[path = "ansicht_teile/bedienung.rs"]
+mod bedienung;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -157,6 +159,10 @@ fn main() {
     // Paket M (UI-Feinschliff): Zustände von Mixer und Geräte-Kette mit ausgedachtem Status
     if szene.starts_with("m-") {
         return mixer_zustaende::bild(&aus, b, h, ppp, &szene);
+    }
+    // OSY-118 bis OSY-123: Geräte-Bereich inline, Inspektor und Insert-Menü
+    if bedienung::dabei(&szene) {
+        return bedienung::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));

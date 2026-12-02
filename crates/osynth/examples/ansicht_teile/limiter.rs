@@ -151,7 +151,7 @@ impl Material {
     }
 }
 
-fn einstellung(szene: &str) -> LimiterEinstellung {
+pub fn einstellung(szene: &str) -> LimiterEinstellung {
     let mut l = LimiterEinstellung { verstaerkung_db: 10.5, deckel_db: 0.0, stil: LimiterStil::Klar, lookahead_ms: 0.36, attack_ms: 256.0, release_ms: 300.0, kopplung_transienten: 0.6, kopplung_release: 1.0, ueberabtastung: LimiterUeberabtastung::X8, dither: LimiterDither::Bit16, ..Default::default() };
     match szene {
         "lim-leer" => l = LimiterEinstellung::default(),
