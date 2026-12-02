@@ -98,6 +98,14 @@ steht oben in `crates/osynth-messplatz/src/messreihe.rs`, ein Beispiel ist
 target/release/osynth-messplatz reihe docs/messungen/messplatz/proq4-kanal-eq/reihe.json
 ```
 
+Ohne weitere Angabe startet jeder Fall seinen Plugin-Prozess zweimal (Öffnen, Neustart vor der
+Aufnahme). Bei Plugins über yabridge ist das je Start ein Wine-Prozess und eine Meldung auf dem
+Bildschirm. Mit `"halten": true` am Kandidaten startet die Reihe das Plugin **einmal** und setzt
+es vor jedem Fall auf den Stand nach dem Öffnen zurück (Zustand, sonst die gesetzten Parameter).
+Für Reihen mit fremden Plugins ist das die Regel; Fälle mit eigener Abtastrate öffnen weiterhin
+neu. Dazu beim Aufruf `DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/x` setzen, dann erreicht
+yabridge den Benachrichtigungsdienst nicht.
+
 ## Prüfreihe
 
 ```

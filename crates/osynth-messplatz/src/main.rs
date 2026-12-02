@@ -136,7 +136,7 @@ fn mess_angabe(art: &str, a: &Args) -> Result<MessAngabe, String> {
 }
 
 fn kandidat_angabe(a: &Args) -> Result<KandidatAngabe, String> {
-    Ok(KandidatAngabe { spec: a.pflicht("--kandidat")?.to_string(), zustand: a.wert("--zustand").map(PathBuf::from), grundeinstellung: schritte(a)? })
+    Ok(KandidatAngabe { spec: a.pflicht("--kandidat")?.to_string(), zustand: a.wert("--zustand").map(PathBuf::from), grundeinstellung: schritte(a)?, halten: false })
 }
 
 fn cmd_parameter(a: &Args) -> Result<(), String> {

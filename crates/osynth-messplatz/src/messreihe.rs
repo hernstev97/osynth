@@ -27,6 +27,19 @@
 //! Parameter (`p`) nennt man mit ihrer ID oder ihrem genauen Namen. `text` setzt nach Anzeige,
 //! `normiert` setzt 0…1. Die Reihenfolge in der Datei ist die Reihenfolge des Setzens. Jeder Fall
 //! öffnet seine Kandidaten neu, Einstellungen wandern also nicht von Fall zu Fall.
+//!
+//! ## Geladen halten (`"halten": true` am Kandidaten)
+//! Ein Plugin über yabridge kostet je Start einen Wine-Prozess und zeigt dem Nutzer je Start
+//! eine Meldung. Mit `"halten": true` öffnet die Reihe den Kandidaten **einmal** und misst alle
+//! Fälle mit demselben Prozess (schnelle Betriebsart, siehe `kandidat::plugin`). Vor jedem Fall
+//! setzt sie den Zustand zurück, den der Kandidat direkt nach dem Öffnen hatte (nach `zustand`,
+//! vor `grundeinstellung`); Einstellungen wandern also auch hier nicht von Fall zu Fall. Gibt
+//! der Kandidat keinen Zustand her, setzt sie stattdessen jeden bisher gesetzten Parameter auf
+//! seinen Wert nach dem Öffnen (er steht dann weiter in der Liste der gesetzten Parameter). Was
+//! nicht im Zustand steckt (nachklingende Filter, innere Zähler), bleibt, wie die schnelle
+//! Betriebsart es lässt. Ein Fall mit eigener Abtastrate öffnet seinen Kandidaten wie bisher
+//! neu. Scheitert ein Fall, wird der gehaltene Kandidat verworfen und beim nächsten Fall neu
+//! geöffnet.
 //! Ergebnis: `<aus>/<fall>/<kandidat>/` je Messung, `<aus>/<fall>/vergleich/`, `<aus>/uebersicht.md`.
 use crate::aufnahme::Plan;
 use crate::ergebnis::Messdatei;
@@ -71,6 +84,9 @@ pub struct KandidatAngabe {
     /// Einstellungen, die für jeden Fall gelten (vor denen des Falls gesetzt)
     #[serde(default)]
     pub grundeinstellung: Einstellung,
+    /// über alle Fälle der Reihe geladen halten (siehe die Doku des Moduls)
+    #[serde(default)]
+    pub halten: bool,
 }
 
 /// Parameter eines Kandidaten für einen Fall: Schritte in der Reihenfolge des Setzens.
@@ -207,12 +223,16 @@ pub fn messen(angabe: &KandidatAngabe, einstellung: Option<&Einstellung>, fs: u3
         let daten = std::fs::read(z).map_err(|e| format!("{}: {e}", z.display()))?;
         k.zustand_setzen(&daten)?;
     }
-    einstellen(k.as_mut(), &angabe.grundeinstellung)?;
+    messen_mit(k.as_mut(), angabe, einstellung, name, plan, ordner, rohdaten)
+}
+
+/// Wie [`messen`], aber mit einem schon geöffneten Kandidaten (Zustand ist gesetzt).
+pub fn messen_mit(k: &mut dyn Kandidat, angabe: &KandidatAngabe, einstellung: Option<&Einstellung>, name: &str, plan: Plan, ordner: &Path, rohdaten: bool) -> Result<Messdatei, String> {
+    einstellen(k, &angabe.grundeinstellung)?;
     if let Some(e) = einstellung {
-        einstellen(k.as_mut(), e)?;
+        einstellen(k, e)?;
     }
-    let aufnahme = messung::aufnehmen(k.as_mut(), name, plan, None)?;
-    drop(k);
+    let aufnahme = messung::aufnehmen(k, name, plan, None)?;
     let ergebnis = analyse::auswerten(&aufnahme)?;
     ausgabe::fall_schreiben(ordner, &aufnahme, &ergebnis)?;
     if !rohdaten {
@@ -221,6 +241,43 @@ pub fn messen(angabe: &KandidatAngabe, einstellung: Option<&Einstellung>, fs: u3
         }
     }
     Ok(Messdatei { schema: crate::aufnahme::SCHEMA, fall: aufnahme.fall, ergebnis })
+}
+
+/// Ein Kandidat, der über die Reihe geladen bleibt, samt dem Stand direkt nach dem Öffnen.
+struct Gehalten {
+    k: Box<dyn Kandidat>,
+    /// Zustand nach dem Öffnen; `None`, wenn der Kandidat keinen Zustand hergibt
+    grundzustand: Option<Vec<u8>>,
+    /// Wert je Parameter-ID nach dem Öffnen (Rückweg ohne Zustand)
+    grundwerte: BTreeMap<u32, f64>,
+}
+
+impl Gehalten {
+    fn oeffnen(angabe: &KandidatAngabe, fs: u32, block: usize) -> Result<Gehalten, String> {
+        let mut k = oeffnen(&angabe.spec, fs, block)?;
+        if let Some(z) = &angabe.zustand {
+            let daten = std::fs::read(z).map_err(|e| format!("{}: {e}", z.display()))?;
+            k.zustand_setzen(&daten)?;
+        }
+        let grundwerte = k.parameter()?.into_iter().map(|p| (p.id, p.wert)).collect();
+        let grundzustand = k.zustand_holen().ok();
+        k.halten(true);
+        Ok(Gehalten { k, grundzustand, grundwerte })
+    }
+
+    /// Zurück auf den Stand nach dem Öffnen: über den Zustand, wenn es einen gibt, sonst jeden
+    /// bisher gesetzten Parameter auf seinen Wert nach dem Öffnen.
+    fn zuruecksetzen(&mut self) -> Result<(), String> {
+        if let Some(z) = &self.grundzustand {
+            return self.k.zustand_setzen(z);
+        }
+        for p in self.k.info().parameter {
+            if let Some(w) = self.grundwerte.get(&p.id) {
+                self.k.parameter_setzen(p.id, *w)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Zeile der Übersicht: Fall, die wichtigsten Kennzahlen des Vergleichs.
@@ -234,6 +291,7 @@ pub struct Zeile {
 pub fn laufen(reihe: &Messreihe, nur: Option<&str>) -> Result<Vec<Zeile>, String> {
     std::fs::create_dir_all(&reihe.aus).map_err(|e| format!("{}: {e}", reihe.aus.display()))?;
     let mut zeilen = Vec::new();
+    let mut gehalten: BTreeMap<String, Gehalten> = BTreeMap::new();
     for (i, fall) in reihe.faelle.iter().enumerate() {
         if let Some(n) = nur
             && !fall.name.contains(n)
@@ -252,7 +310,25 @@ pub fn laufen(reihe: &Messreihe, nur: Option<&str>) -> Result<Vec<Zeile>, String
                 continue;
             }
             let ordner = reihe.aus.join(&fall.name).join(kname);
-            match messen(angabe, fall.einstellung.get(kname), fs, reihe.blockgroesse, &format!("{}_{kname}", fall.name), plan.clone(), &ordner, reihe.rohdaten) {
+            let fallname = format!("{}_{kname}", fall.name);
+            let ergebnis = if angabe.halten && fs == reihe.abtastrate {
+                // einmal öffnen, vor jedem Fall auf den Zustand nach dem Öffnen zurück
+                let r = (|| {
+                    if !gehalten.contains_key(kname) {
+                        gehalten.insert(kname.clone(), Gehalten::oeffnen(angabe, fs, reihe.blockgroesse)?);
+                    }
+                    let g = gehalten.get_mut(kname).expect("eben eingetragen");
+                    g.zuruecksetzen()?;
+                    messen_mit(g.k.as_mut(), angabe, fall.einstellung.get(kname), &fallname, plan.clone(), &ordner, reihe.rohdaten)
+                })();
+                if r.is_err() {
+                    gehalten.remove(kname);
+                }
+                r
+            } else {
+                messen(angabe, fall.einstellung.get(kname), fs, reihe.blockgroesse, &fallname, plan.clone(), &ordner, reihe.rohdaten)
+            };
+            match ergebnis {
                 Ok(m) => {
                     dateien.insert(kname.clone(), m);
                 }

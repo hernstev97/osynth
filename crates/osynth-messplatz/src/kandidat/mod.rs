@@ -70,6 +70,10 @@ pub trait Kandidat {
     fn zustand_holen(&mut self) -> Result<Vec<u8>, String>;
     /// Zustand setzen. Bleibt über `neu_starten` erhalten; danach gesetzte Parameter gelten zusätzlich.
     fn zustand_setzen(&mut self, daten: &[u8]) -> Result<(), String>;
+    /// Den Kandidaten über viele Messungen geladen halten: `neu_starten` behält dann, wo das
+    /// etwas kostet, den laufenden Prozess (Plugins: schnelle Betriebsart, siehe
+    /// [`plugin::PluginKandidat::schnell_setzen`]). Vorgabe: nichts zu tun.
+    fn halten(&mut self, _an: bool) {}
 }
 
 /// Kandidat nach Beschreibung öffnen (Tabelle oben).

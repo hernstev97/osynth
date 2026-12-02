@@ -98,6 +98,16 @@ const ENDE_FRIST: Duration = Duration::from_secs(2);
 /// So oft darf sich ein Plugin beim Einlaufen hintereinander neu aktivieren.
 const RUNDEN_MAX: usize = 20;
 
+/// Zählt alle Plugin-Prozesse, die dieses Programm über [`PluginKandidat`] gestartet hat.
+static PROZESS_STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Wie viele Plugin-Prozesse dieses Programm bisher gestartet hat (jeder Start eines Plugins
+/// über yabridge zeigt dem Nutzer eine Meldung; Messreihen mit `"halten": true` halten die Zahl
+/// klein).
+pub fn prozess_starts() -> u64 {
+    PROZESS_STARTS.load(Ordering::Relaxed)
+}
+
 /// Beschreibung eines Plugins lesen: `clap:<pfad>[#<plugin-id>]`, `vst3:<pfad>[#<klassen-id>]`,
 /// `echo[:<µs>]`. `~/` am Anfang des Pfads ist das Heimatverzeichnis. Die ID steht hinter dem
 /// letzten `#`, wenn danach kein `/` mehr folgt (ein `#` in einem Ordnernamen bleibt Pfad).
@@ -277,6 +287,7 @@ impl PluginKandidat {
         self.latenz = w.shm.header().plugin_latency.load(Ordering::Acquire);
         self.worker = Some(w);
         self.starts += 1;
+        PROZESS_STARTS.fetch_add(1, Ordering::Relaxed);
         self.position = 0;
         if self.name.is_empty() {
             let r = self.anfrage(&Request::Info, self.frist)?;
@@ -662,6 +673,10 @@ impl Kandidat for PluginKandidat {
         self.wartend.clear();
         self.liste = None;
         Ok(())
+    }
+
+    fn halten(&mut self, an: bool) {
+        self.schnell_setzen(an);
     }
 }
 
