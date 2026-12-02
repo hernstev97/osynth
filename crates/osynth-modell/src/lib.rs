@@ -813,8 +813,8 @@ pub use geraete::{
     EQ_CHARAKTER_LATENZ, EQ_FLANKEN, EQ_KENNUNG, EQ_LINEAR_BLOCK, EQ_NATUERLICH_LATENZ, EQ_STAND, EQ_STAND_R521, EigenArt, EigenGeraet, EqAnalyzer, EqAufloesung, EqBezugsspektrum,
     EqBalanceArt, EqBand, EqCharakter, EqEinstellung, EqGueteZaehlung, EqKanal, EqPhasenmodus, EqTyp, eq_latenz, eq_raten_faktor, eq_spektral_fenster,
     eq_wirksame_flanke,
-    Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterEinstellung, LimiterStil,
-    LimiterUeberabtastung, MB_BAENDER, MB_NAME, MULTIBAND_KENNUNG, MbArt, MbBand, MbEinstellung, MbKanal, MbModus, MbUeberabtastung, Messart, ParamBereich,
+    Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterDitherForm, LimiterEinstellung, LimiterLautheit,
+    LimiterLautheitsSkala, LimiterLautheitsZeit, LimiterLautheitsZiel, LimiterStil, LimiterUeberabtastung, MB_BAENDER, MB_NAME, MULTIBAND_KENNUNG, MbArt, MbBand, MbEinstellung, MbKanal, MbModus, MbUeberabtastung, Messart, ParamBereich,
     ParamBeschreibung, ParamEinheit, ParamSkala, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, limiter_param,
     multiband_param, param_automatisierbar, param_bereich, param_name, werkzeug_param,
 };

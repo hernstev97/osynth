@@ -210,7 +210,7 @@ fn pdc_und_echtzeit_ohne_alloc() {
         s.id.clone()
     };
     let kick_id = p.spur(&drums_id).unwrap().drumkit.as_ref().unwrap().klaenge[0].id.clone();
-    // Kick bekommt OSYNTH Limiter (feste 5 ms = 240 Samples Latenz), Snare hat kein Gerät
+    // Kick bekommt OSYNTH Limiter (feste Latenz, 380 Samples bei 48 kHz), Snare hat kein Gerät
     p.kit_klang_mut(&drums_id, &kick_id).unwrap().kanal.eigenes_geraet_hinzufuegen(EigenArt::Limiter);
 
     // Beide gleichzeitig auf Step 0 (Schlag 0)

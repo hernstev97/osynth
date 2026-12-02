@@ -334,6 +334,10 @@ fn ge16_automatische_schwelle_bearbeitet_den_gleichmaessigen_ton() {
         assert!(e.setzen(eq_param::band(0, eq_param::BENUTZT), 1.0) && e.setzen(eq_param::band(0, eq_param::FREQUENZ), 1000.0));
         assert!(e.setzen(eq_param::band_ext(0, eq_param::DYN_MODUS), DynModus::Klassisch as u8 as f64));
         assert!(e.setzen(eq_param::band(0, eq_param::DYNAMIK), -8.0) && e.setzen(eq_param::band(0, eq_param::SCHWELLE_AUTO), 1.0));
+        // ge-16 gilt dem klassischen Dynamik-Entwurf (Bänder aus Projekten vor OSY-59). Neue
+        // Bänder rechnen im Modus „Band“ wie am Vorbild gemessen: Dort bekommt ein gleichmäßiger
+        // Ton die volle Dynamik (`docs/messungen/messplatz/q2-eq-dynamik/bericht.md`).
+        assert!(e.setzen(eq_param::band_ext(0, eq_param::DYN_MODUS), 0.0));
     });
     a.sichern();
     let projekt = a.projekt().clone();

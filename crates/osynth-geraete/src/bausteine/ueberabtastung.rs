@@ -434,17 +434,24 @@ pub fn laufzeit_rundweg_8x(f_basis: f64) -> f64 {
 // linearphasig
 // ---------------------------------------------------------------------------
 
+/// Länge des Filters, das [`halbband_fir`] zu diesen Angaben entwirft (`4 · m + 3`), ohne es zu
+/// berechnen. Reserviert nichts.
+pub fn halbband_fir_laenge(sperr_db: f64, uebergang: f64) -> usize {
+    let a = sperr_db.max(30.0);
+    let dw = 2.0 * PI * uebergang.clamp(1.0e-3, 0.49);
+    let roh = ((a - 8.0) / (2.285 * dw)).ceil() as usize + 1;
+    // auf 4m + 3 aufrunden
+    let m = roh.saturating_sub(3).div_ceil(4);
+    4 * m + 3
+}
+
 /// Halbband-FIR mit Kaiser-Fenster: `sperr_db` Sperrdämpfung, `uebergang` wie bei
 /// [`Halbband::neu`]. Die Länge ist `4 · m + 3`; jeder zweite Koeffizient außer dem mittleren
 /// ist 0. Liefert die Koeffizienten (Summe 1).
 pub fn halbband_fir(sperr_db: f64, uebergang: f64) -> Vec<f64> {
     let a = sperr_db.max(30.0);
     let beta = if a > 50.0 { 0.1102 * (a - 8.7) } else { 0.5842 * (a - 21.0).powf(0.4) + 0.07886 * (a - 21.0) };
-    let dw = 2.0 * PI * uebergang.clamp(1.0e-3, 0.49);
-    let roh = ((a - 8.0) / (2.285 * dw)).ceil() as usize + 1;
-    // auf 4m + 3 aufrunden
-    let m = roh.saturating_sub(3).div_ceil(4);
-    let n = 4 * m + 3;
+    let n = halbband_fir_laenge(sperr_db, uebergang);
     let mitte = (n - 1) as f64 / 2.0;
     let i0 = |x: f64| {
         let (mut s, mut t, mut k) = (1.0, 1.0, 1.0);
@@ -602,6 +609,126 @@ impl Runter2Fir {
         self.mitte.fill(0.0);
     }
 }
+
+// ---------------------------------------------------------------------------
+// linearphasige Kaskade 2× … 32×
+// ---------------------------------------------------------------------------
+
+/// Höchste Zahl von Halbband-Stufen der Kaskade (2⁵ = 32×).
+pub const KASKADE_STUFEN: usize = 5;
+/// Höchster Faktor der Kaskade.
+pub const KASKADE_FAKTOR: usize = 1 << KASKADE_STUFEN;
+/// Sperrdämpfung jeder Stufe der Kaskade in dB (Entwurfswert des Kaiser-Fensters; gemessen
+/// im Test `kaskade_sperrt_und_laesst_durch`).
+pub const KASKADE_SPERR_DB: f64 = 110.0;
+
+/// Übergangsbreite der Stufe `stufe` (1 = 1× ↔ 2×, 2 = 2× ↔ 4× …) bezogen auf ihre hohe Rate.
+/// Das Durchlassband reicht bis 20 kHz (bei Abtastraten unter 44,1 kHz bis 0,4535 · fs), das
+/// Sperrband beginnt beim Spiegel davon. Höhere Stufen dürfen deshalb immer breiter und kürzer
+/// werden.
+pub fn kaskade_uebergang(stufe: usize, abtastrate: f64) -> f64 {
+    let durchlass = 20_000.0f64.min(0.4535 * abtastrate);
+    (0.5 - 2.0 * durchlass / ((1u64 << stufe) as f64 * abtastrate)).clamp(0.02, 0.49)
+}
+
+/// Laufzeit des Rundwegs hoch und wieder herunter über die ersten `stufen` Stufen, in Samples
+/// der **obersten** Rate (2^stufen · fs). Ohne Speicherreservierung.
+pub fn kaskade_laufzeit_oben(stufen: usize, abtastrate: f64) -> usize {
+    (1..=stufen.min(KASKADE_STUFEN)).map(|i| (halbband_fir_laenge(KASKADE_SPERR_DB, kaskade_uebergang(i, abtastrate)) - 1) << (stufen - i)).sum()
+}
+
+/// Laufzeit nur des Aufwärtswegs über `stufen` Stufen in Samples der obersten Rate (die Hälfte
+/// des Rundwegs).
+pub fn kaskade_laufzeit_hoch(stufen: usize, abtastrate: f64) -> usize {
+    kaskade_laufzeit_oben(stufen, abtastrate) / 2
+}
+
+/// So viele Samples der obersten Rate fehlen dem Rundweg über `stufen` Stufen bis zur nächsten
+/// ganzen Zahl von Samples der Basisrate. Wer diese Verzögerung bei der hohen Rate zufügt,
+/// bekommt einen Rundweg mit ganzzahliger Latenz.
+pub fn kaskade_auffuellen(stufen: usize, abtastrate: f64) -> usize {
+    let n = 1usize << stufen;
+    (n - kaskade_laufzeit_oben(stufen, abtastrate) % n) % n
+}
+
+/// Latenz des aufgefüllten Rundwegs über `stufen` Stufen in Samples der Basisrate.
+pub fn kaskade_latenz(stufen: usize, abtastrate: f64) -> usize {
+    (kaskade_laufzeit_oben(stufen, abtastrate) + kaskade_auffuellen(stufen, abtastrate)) >> stufen
+}
+
+/// Linearphasiger Aufwärtstaster 1× → 2^k (k = 1 … 5) aus Halbband-FIR-Stufen. Alle fünf
+/// Stufen werden beim Anlegen reserviert; `schritt` nutzt die ersten `stufen` davon, der Faktor
+/// lässt sich also im Betrieb wechseln ([`KaskadeHoch::zuruecksetzen`] danach aufrufen).
+#[derive(Clone, Debug)]
+pub struct KaskadeHoch {
+    stufen: [Hoch2Fir; KASKADE_STUFEN],
+}
+
+impl KaskadeHoch {
+    pub fn neu(abtastrate: f64) -> KaskadeHoch {
+        KaskadeHoch { stufen: std::array::from_fn(|i| Hoch2Fir::neu(KASKADE_SPERR_DB, kaskade_uebergang(i + 1, abtastrate))) }
+    }
+
+    /// Ein Sample der Basisrate → `2^stufen` Samples in `aus[..2^stufen]` (zeitlich geordnet).
+    #[inline]
+    pub fn schritt(&mut self, x: f64, stufen: usize, aus: &mut [f64; KASKADE_FAKTOR]) {
+        let k = stufen.min(KASKADE_STUFEN);
+        aus[0] = x;
+        let mut anzahl = 1;
+        for stufe in self.stufen.iter_mut().take(k) {
+            // von hinten nach vorn schreiben geht nicht (Reihenfolge der Filterzustände), also
+            // erst rechnen, dann spreizen
+            let mut tmp = [0.0f64; KASKADE_FAKTOR];
+            for i in 0..anzahl {
+                let [a, b] = stufe.schritt(aus[i]);
+                tmp[2 * i] = a;
+                tmp[2 * i + 1] = b;
+            }
+            anzahl *= 2;
+            aus[..anzahl].copy_from_slice(&tmp[..anzahl]);
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for s in self.stufen.iter_mut() {
+            s.zuruecksetzen();
+        }
+    }
+}
+
+/// Linearphasiger Abwärtstaster 2^k → 1×, Gegenstück zu [`KaskadeHoch`].
+#[derive(Clone, Debug)]
+pub struct KaskadeRunter {
+    stufen: [Runter2Fir; KASKADE_STUFEN],
+}
+
+impl KaskadeRunter {
+    pub fn neu(abtastrate: f64) -> KaskadeRunter {
+        KaskadeRunter { stufen: std::array::from_fn(|i| Runter2Fir::neu(KASKADE_SPERR_DB, kaskade_uebergang(i + 1, abtastrate))) }
+    }
+
+    /// `2^stufen` Samples der hohen Rate (zeitlich geordnet) → ein Sample der Basisrate.
+    #[inline]
+    pub fn schritt(&mut self, ein: &[f64; KASKADE_FAKTOR], stufen: usize) -> f64 {
+        let k = stufen.min(KASKADE_STUFEN);
+        let mut buf = *ein;
+        let mut anzahl = 1usize << k;
+        for stufe in self.stufen[..k].iter_mut().rev() {
+            anzahl /= 2;
+            for i in 0..anzahl {
+                buf[i] = stufe.schritt([buf[2 * i], buf[2 * i + 1]]);
+            }
+        }
+        buf[0]
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        for s in self.stufen.iter_mut() {
+            s.zuruecksetzen();
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -789,6 +916,89 @@ mod tests {
         for i in 2000..2100 {
             let soll = (2.0 * PI * f * (i - latenz) as f64).sin();
             assert!((aus[i] - soll).abs() < 1.0e-4, "Sample {i}: {} statt {soll}", aus[i]);
+        }
+    }
+    #[test]
+    fn laenge_ohne_entwurf_stimmt() {
+        for (a, u) in [(100.0, 0.046), (110.0, 0.0833), (110.0, 0.2917), (110.0, 0.474), (60.0, 0.2)] {
+            assert_eq!(halbband_fir_laenge(a, u), halbband_fir(a, u).len(), "{a} dB, {u}");
+        }
+    }
+
+    #[test]
+    fn kaskade_hat_ganzzahlige_latenz_und_verstaerkung_eins() {
+        for fs in [44_100.0, 48_000.0, 96_000.0] {
+            for stufen in 1..=KASKADE_STUFEN {
+                let n = 1usize << stufen;
+                let auffuellen = kaskade_auffuellen(stufen, fs);
+                let latenz = kaskade_latenz(stufen, fs);
+                assert_eq!((kaskade_laufzeit_oben(stufen, fs) + auffuellen) % n, 0);
+                let (mut hoch, mut runter) = (KaskadeHoch::neu(fs), KaskadeRunter::neu(fs));
+                // Verzögerung bei der hohen Rate
+                let mut ring = vec![0.0f64; auffuellen.max(1)];
+                let mut pos = 0;
+                let lang = 4 * latenz + 64;
+                let mut antwort = Vec::with_capacity(lang);
+                for i in 0..lang {
+                    let mut oben = [0.0; KASKADE_FAKTOR];
+                    hoch.schritt(if i == 0 { 1.0 } else { 0.0 }, stufen, &mut oben);
+                    if auffuellen > 0 {
+                        for v in oben[..n].iter_mut() {
+                            std::mem::swap(v, &mut ring[pos]);
+                            pos = (pos + 1) % auffuellen;
+                        }
+                    }
+                    antwort.push(runter.schritt(&oben, stufen));
+                }
+                let (wo, spitze) = antwort.iter().enumerate().fold((0, 0.0f64), |(wi, wv), (i, v)| if v.abs() > wv { (i, v.abs()) } else { (wi, wv) });
+                assert_eq!(wo, latenz, "{fs} Hz, {n}×: Spitze der Impulsantwort");
+                assert!(spitze > 0.9 && spitze < 1.01, "{fs} Hz, {n}×: Spitze {spitze}");
+                for k in 1..latenz.min(40) {
+                    assert!((antwort[latenz - k] - antwort[latenz + k]).abs() < 1.0e-9, "{fs} Hz, {n}×: symmetrisch um die Latenz");
+                }
+                assert!((antwort.iter().sum::<f64>() - 1.0).abs() < 1.0e-6, "{fs} Hz, {n}×: Gleichanteil");
+            }
+        }
+        // die Latenz aller Faktoren liegt eng beisammen (die erste Stufe bestimmt sie)
+        let l: Vec<usize> = (1..=KASKADE_STUFEN).map(|s| kaskade_latenz(s, 48_000.0)).collect();
+        assert!(l.windows(2).all(|w| w[0] <= w[1]) && l[4] - l[0] <= 12, "{l:?}");
+    }
+
+    #[test]
+    fn kaskade_sperrt_und_laesst_durch() {
+        let fs = 48_000.0;
+        for stufen in [1usize, 3, 5] {
+            let n = 1usize << stufen;
+            // Durchlass: 1 kHz und 20 kHz kommen mit Amplitude 1 zurück
+            for hz in [1000.0, 20_000.0] {
+                let (mut hoch, mut runter) = (KaskadeHoch::neu(fs), KaskadeRunter::neu(fs));
+                let aus: Vec<f64> = (0..8192)
+                    .map(|i| {
+                        let mut oben = [0.0; KASKADE_FAKTOR];
+                        hoch.schritt((2.0 * PI * hz / fs * i as f64).sin(), stufen, &mut oben);
+                        runter.schritt(&oben, stufen)
+                    })
+                    .collect();
+                let f = hz / fs;
+                let lang = ((4000.0 * f).floor().max(1.0) / f).round() as usize;
+                let (a, _) = anteil(&aus[8192 - lang..], f);
+                assert!((20.0 * a.log10()).abs() < 0.01, "{n}×, {hz} Hz: {} dB", 20.0 * a.log10());
+            }
+            // Sperren: ein Ton bei 30 kHz, erst bei der hohen Rate erzeugt (wie ein Oberton einer
+            // Kennlinie), darf nach dem Heruntertasten nicht als Alias bei 18 kHz erscheinen
+            let mut runter = KaskadeRunter::neu(fs);
+            let oben_rate = fs * n as f64;
+            let aus: Vec<f64> = (0..8192)
+                .map(|i| {
+                    let mut oben = [0.0; KASKADE_FAKTOR];
+                    for (j, v) in oben[..n].iter_mut().enumerate() {
+                        *v = (2.0 * PI * 30_000.0 / oben_rate * (i * n + j) as f64).sin();
+                    }
+                    runter.schritt(&oben, stufen)
+                })
+                .collect();
+            let (alias, _) = anteil(&aus[2192..2192 + 6000], 18_000.0 / fs);
+            assert!(20.0 * alias.max(1e-12).log10() < -100.0, "{n}×: Alias {} dB", 20.0 * alias.max(1e-12).log10());
         }
     }
 }
