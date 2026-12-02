@@ -56,7 +56,7 @@ macht Aleister.
 ### Clipper (OSY-108)
 
 1. Einfügen: Insert-Menü › OSYNTH › Clipper. Mit der Werkseinstellung (Decke 0 dB, Eingang
-   0 dB) ändert er nichts, solange nichts über 0 dBFS geht.
+   0 dB) ändert er nichts Hörbares, solange nichts über 0 dBFS geht.
 2. **Eingang** aufdrehen, bis im Verlauf rote Spitzen über der gelben Linie erscheinen. Rot
    ist, was abgeschnitten wird. Unten rechts steht, wie viel (dB) und die wahre Spitze am
    Ausgang (dBTP).
@@ -132,17 +132,19 @@ Dazu:
 
 - `cargo tree -p osynth -e normal | grep -iE "x11|xcb|xlib"`: leer (keine `Cargo.toml` geändert).
 - `assert_no_alloc`: neuer Test `klein_echtzeit` für alle drei Geräte in allen Stufen der
-  Überabtastung, mit Reglerfahrten, Automation, Umgehen und Blockgrößen 1 bis 512; dazu der
-  vorhandene Engine-Test `eigene_geraete_reservieren_nichts`, der jetzt auch sie rechnet.
+  Überabtastung, mit Reglerfahrten, Automation, Umgehen und Blockgrößen 1 bis 512.
+- Latenz: Der Engine-Test `gemeldete_latenz_passt_zum_geraet` prüft jetzt auch die drei neuen
+  Geräte bei 44,1, 48 und 96 kHz. Im Export liegt das Ergebnis hinter Clipper und
+  Transient-Shaper Sample für Sample auf dem Original (`eigen_klein`).
 - Blockgrößen 1 bis 4096: Clipper, Transient-Shaper und Überdreht liefern bitgleich dasselbe.
 - NaN und Inf auf einem oder beiden Kanälen: alle drei heilen sich selbst.
 - Der Limiter rechnet unverändert, obwohl seine Wachstufe einen zweiten Konstruktor bekommen
   hat: alle Limiter-Tests grün.
 
-**Nicht gelaufen:** `osynth --leistung` (verboten, hängt einen Client an dein Audiogerät und
-lädt Plugins) und der Test `leistung` der Engine als eigener Punkt; er ist Teil des
-Engine-Laufs oben. Die Prüfreihe des Messplatzes (462 Fälle) lief nicht neu: Am Messplatz
-habe ich nur drei Kandidaten-Namen ergänzt.
+**Nicht gelaufen:** `osynth --leistung`. Der Lauf hängt einen Client an dein Audiogerät und
+lädt Plugins, beides war untersagt, und Rechenplan, Plugin-Übergabe und Frist sind
+unberührt. Auch die Prüfreihe des Messplatzes (462 Fälle) lief nicht neu: Am Messplatz habe
+ich nur drei Kandidaten-Namen ergänzt.
 
 ## Messwerte
 
@@ -167,8 +169,8 @@ Alle Zahlen stehen mit Herkunft in
 | Aliasing gesamt, also mit dem Bereich 20 bis 24 kHz, Ton 5 kHz | −30 dB bei jeder Stufe (unhörbar, siehe unten) |
 | Rechenzeit je 512er-Block | Aus 0,05 %, 4× 1,0 %, 32× 3,3 % eines Kerns (Median) |
 
-Ab 8× bringt mehr Überabtastung nichts mehr: Was dann bleibt, kommt von der Wachstufe. 4× ist
-der sinnvolle Wert, 8× für den letzten Rest.
+Mehr als 4× bringt kaum noch etwas (bei 1 kHz −83 gegen −84 dB): Was dann bleibt, kommt von
+der Wachstufe.
 
 ### Transient-Shaper
 
@@ -260,7 +262,7 @@ Bis du antwortest, gilt die genannte Vorgabe; jede ist an einer Stelle änderbar
    die 2,3 ms Latenz der Wachstufe, aber die Spitzen liegen dann bis rund 1,5 dB über der
    Decke. In die andere Richtung ginge auch ein Schalter „True Peak“, mit dem die Decke
    zwischen den Samples gilt (jetzt gemessen: 0,35 dB darüber). Willst du einen davon?
-6. **Überabtastung ab Werk.** Vorgabe: 4× (3,3 ms Latenz, rund 1,1 % eines Kerns). Ohne
+6. **Überabtastung ab Werk.** Vorgabe: 4× (3,3 ms Latenz, rund 1 % eines Kerns). Ohne
    Überabtastung hat der Clipper keine Latenz und kostet fast nichts, klingt bei starkem
    Abschneiden aber rau.
 7. **Decke und Eingang** reichen bis ±24 dB. Reicht das?
@@ -304,8 +306,8 @@ Bis du antwortest, gilt die genannte Vorgabe; jede ist an einer Stelle änderbar
   bei einem hart abgeschnittenen Ton von 5 kHz mit −30 dB. Hören kann man das nicht. Wer die
   Spur danach tiefer stimmt (Varispeed), holt es herunter. Der Limiter benutzt dieselbe
   Kaskade. Ein steileres erstes Filter wäre ein eigener kleiner Auftrag.
-- **Die Anzeige der Projektzeit tickt nur, wenn das Menü offen ist**, weil die Oberfläche ohnehin
-  fünfmal je Sekunde zeichnet. Sie fordert dafür kein Neuzeichnen an.
+- **Die Projektzeit fordert kein Neuzeichnen an.** Die Oberfläche zeichnet ohnehin fünfmal je
+  Sekunde; das reicht, damit die Sekunden im offenen Menü laufen.
 - **Geschrieben wird die Projektzeit** mit jeder Autosicherung (alle 30 s), jeder Version und
   beim Schließen. Nach einem Absturz fehlen höchstens 30 Sekunden.
 - **Zwei Bildszenen sind neu:** `eq_bild … klein-kette` und `ansicht … projekt-menue-zeit`. Beide
