@@ -1433,25 +1433,57 @@ pub mod werkzeug_param {
 // ---------------------------------------------------------------------------
 
 /// Charakter-Stil des Limiters (OSY-60, eigene Namen).
+///
+/// Die Reihenfolge der Varianten ist die Stufe des Parameters [`limiter_param::STIL`] und
+/// bleibt: Neue Stile kommen hinten dazu. Die ersten fünf gab es schon vor dem Ausbau; sie
+/// laden aus alten Projekten unter demselben Namen. Für die Anzeige gibt es
+/// [`LimiterStil::REIHENFOLGE`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LimiterStil {
-    /// Sehr sauber, extrem klirrarm (< −115 dB THD), ausgewogene Programm-Release
+    /// Der Allzweck-Stil: sehr sauber, sehr laut, auch mit fast keinem Lookahead
     #[default]
     Klar,
-    /// Transienten-treu mit flotter Erholung und milder Peak-Glättung
+    /// Bleibt dem Klang treu, vermeidet Pumpen und Färbung
     Transparent,
-    /// Straff und druckvoll für Drums und elektronische Master
+    /// Hebt Transienten vor der Begrenzung an: erhält Druck und Klarheit
     Druckvoll,
-    /// Hohe Lautheitsdichte mit sanfter ADAA1-Sättigungskante vor dem Deckel
+    /// Begrenzt angriffslustig, nah am Clipping
     Laut,
-    /// Besonders weiche, konservative Begrenzung für akustische Mischungen und Busse
+    /// Nie Verzerrung: für leise, akustische Musik und einzelne Instrumente
     Sanft,
+    /// Deutlich hörbar: kernig, pumpt etwas, für einzelne Spuren und Beats
+    Wuchtig,
+    /// Guter Mittelweg zwischen Lautheit und Durchsichtigkeit
+    Ausgewogen,
+    /// Für Gruppen und einzelne Spuren: klebt, pumpt, drückt zusammen
+    Gruppe,
 }
 
 impl LimiterStil {
-    pub const ALLE: [LimiterStil; 5] = [LimiterStil::Klar, LimiterStil::Transparent, LimiterStil::Druckvoll, LimiterStil::Laut, LimiterStil::Sanft];
-    pub const NAMEN: [&'static str; 5] = ["Klar", "Transparent", "Druckvoll", "Laut", "Sanft"];
+    pub const ALLE: [LimiterStil; 8] = [
+        LimiterStil::Klar,
+        LimiterStil::Transparent,
+        LimiterStil::Druckvoll,
+        LimiterStil::Laut,
+        LimiterStil::Sanft,
+        LimiterStil::Wuchtig,
+        LimiterStil::Ausgewogen,
+        LimiterStil::Gruppe,
+    ];
+    pub const NAMEN: [&'static str; 8] = ["Klar", "Transparent", "Druckvoll", "Laut", "Sanft", "Wuchtig", "Ausgewogen", "Gruppe"];
+    /// Reihenfolge für die Auswahl in der Oberfläche: erst die vier klassischen Stile (die
+    /// Transientenstufe regelt jede Halbwelle), dann die vier klirrarmen.
+    pub const REIHENFOLGE: [LimiterStil; 8] = [
+        LimiterStil::Transparent,
+        LimiterStil::Wuchtig,
+        LimiterStil::Druckvoll,
+        LimiterStil::Ausgewogen,
+        LimiterStil::Laut,
+        LimiterStil::Klar,
+        LimiterStil::Gruppe,
+        LimiterStil::Sanft,
+    ];
 
     pub fn name(self) -> &'static str {
         LimiterStil::NAMEN[self as usize]
@@ -1460,9 +1492,29 @@ impl LimiterStil {
     pub fn aus_index(i: usize) -> LimiterStil {
         LimiterStil::ALLE[i.min(LimiterStil::ALLE.len() - 1)]
     }
+
+    /// Ein Satz für die Oberfläche (Tooltip, Auswahlliste).
+    pub fn beschreibung(self) -> &'static str {
+        match self {
+            LimiterStil::Klar => "Allzweck: sehr sauber und laut, auch mit fast keinem Lookahead",
+            LimiterStil::Transparent => "Bleibt dem Klang treu, ohne Pumpen und Färbung",
+            LimiterStil::Druckvoll => "Hebt Transienten vor der Begrenzung an, erhält Druck und Klarheit",
+            LimiterStil::Laut => "Angriffslustig, nah am Clipping, für dichte Master",
+            LimiterStil::Sanft => "Nie Verzerrung: für akustische Musik und einzelne Instrumente",
+            LimiterStil::Wuchtig => "Kernig und hörbar, pumpt etwas: für Spuren und Beats",
+            LimiterStil::Ausgewogen => "Mittelweg zwischen Lautheit und Durchsichtigkeit",
+            LimiterStil::Gruppe => "Für Gruppen: klebt, pumpt, drückt zusammen",
+        }
+    }
+
+    /// Klirrarme Stile: Die Minderung bleibt über die Schwingung eines Tons konstant, auch im
+    /// Bass. Die anderen vier regeln jede Halbwelle (lauter, kantiger, mehr Klirr bei tiefen Tönen).
+    pub fn klirrarm(self) -> bool {
+        matches!(self, LimiterStil::Klar | LimiterStil::Laut | LimiterStil::Sanft | LimiterStil::Gruppe)
+    }
 }
 
-/// Überabtastung im Limiter.
+/// Überabtastung im Limiter. Neue Stufen kommen hinten dazu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LimiterUeberabtastung {
@@ -1471,19 +1523,17 @@ pub enum LimiterUeberabtastung {
     X2,
     X4,
     X8,
+    X16,
+    X32,
 }
 
 impl LimiterUeberabtastung {
-    pub const ALLE: [LimiterUeberabtastung; 4] = [LimiterUeberabtastung::Aus, LimiterUeberabtastung::X2, LimiterUeberabtastung::X4, LimiterUeberabtastung::X8];
-    pub const NAMEN: [&'static str; 4] = ["Aus", "2×", "4×", "8×"];
+    pub const ALLE: [LimiterUeberabtastung; 6] =
+        [LimiterUeberabtastung::Aus, LimiterUeberabtastung::X2, LimiterUeberabtastung::X4, LimiterUeberabtastung::X8, LimiterUeberabtastung::X16, LimiterUeberabtastung::X32];
+    pub const NAMEN: [&'static str; 6] = ["Aus", "2×", "4×", "8×", "16×", "32×"];
 
     pub fn faktor(self) -> usize {
-        match self {
-            LimiterUeberabtastung::Aus => 1,
-            LimiterUeberabtastung::X2 => 2,
-            LimiterUeberabtastung::X4 => 4,
-            LimiterUeberabtastung::X8 => 8,
-        }
+        1 << (self as usize)
     }
 
     pub fn aus_index(i: usize) -> Self {
@@ -1491,7 +1541,9 @@ impl LimiterUeberabtastung {
     }
 }
 
-/// Dithering-Stufe am Limiter-Ausgang (TPDF).
+/// Wortbreite, auf die der Ausgang gerundet wird (mit TPDF-Dither). Die Reihenfolge der
+/// Varianten ist die Stufe des Parameters und bleibt; für die Anzeige gibt es
+/// [`LimiterDither::REIHENFOLGE`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LimiterDither {
@@ -1499,14 +1551,208 @@ pub enum LimiterDither {
     Aus,
     Bit16,
     Bit24,
+    Bit18,
+    Bit20,
+    Bit22,
 }
 
 impl LimiterDither {
-    pub const ALLE: [LimiterDither; 3] = [LimiterDither::Aus, LimiterDither::Bit16, LimiterDither::Bit24];
-    pub const NAMEN: [&'static str; 3] = ["Aus", "16 Bit", "24 Bit"];
+    pub const ALLE: [LimiterDither; 6] = [LimiterDither::Aus, LimiterDither::Bit16, LimiterDither::Bit24, LimiterDither::Bit18, LimiterDither::Bit20, LimiterDither::Bit22];
+    pub const NAMEN: [&'static str; 6] = ["Aus", "16 Bit", "24 Bit", "18 Bit", "20 Bit", "22 Bit"];
+    /// Reihenfolge für die Auswahl in der Oberfläche
+    pub const REIHENFOLGE: [LimiterDither; 6] = [LimiterDither::Aus, LimiterDither::Bit24, LimiterDither::Bit22, LimiterDither::Bit20, LimiterDither::Bit18, LimiterDither::Bit16];
 
     pub fn aus_index(i: usize) -> Self {
         Self::ALLE[i.min(Self::ALLE.len() - 1)]
+    }
+
+    /// Wortbreite in Bit; `None` = kein Dither, kein Runden.
+    pub fn bits(self) -> Option<u32> {
+        match self {
+            LimiterDither::Aus => None,
+            LimiterDither::Bit16 => Some(16),
+            LimiterDither::Bit18 => Some(18),
+            LimiterDither::Bit20 => Some(20),
+            LimiterDither::Bit22 => Some(22),
+            LimiterDither::Bit24 => Some(24),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+}
+
+/// Rauschformung des Dithers: verschiebt das Rundungsrauschen dorthin, wo das Ohr es weniger hört.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterDitherForm {
+    /// keine Formung: weißes Rauschen
+    Flach,
+    /// senkt das Rauschen im Ganzen um ein paar dB, hebt es über etwa 6 kHz
+    Einfach,
+    /// stärker: noch weniger Rauschen im Ganzen, über etwa 10 kHz deutlich mehr
+    #[default]
+    Optimiert,
+    /// nach der Empfindlichkeit des Ohrs bei leisem Hören gewichtet (gedacht für 44,1 kHz)
+    Gewichtet,
+}
+
+impl LimiterDitherForm {
+    pub const ALLE: [LimiterDitherForm; 4] = [LimiterDitherForm::Flach, LimiterDitherForm::Einfach, LimiterDitherForm::Optimiert, LimiterDitherForm::Gewichtet];
+    pub const NAMEN: [&'static str; 4] = ["Flach", "Einfach", "Optimiert", "Gewichtet"];
+    /// Kennbuchstabe neben der Wortbreite („16 Bit (O)“)
+    pub const KUERZEL: [&'static str; 4] = ["F", "E", "O", "G"];
+
+    pub fn aus_index(i: usize) -> Self {
+        Self::ALLE[i.min(Self::ALLE.len() - 1)]
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+}
+
+/// Ziel der Lautheitsanzeige (integrierte Lautheit in LUFS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterLautheitsZiel {
+    /// −9 LUFS: üblich für Audio-CDs
+    Cd,
+    /// −14 LUFS: etwa das Ziel der Streaming-Dienste
+    #[default]
+    Streaming,
+    /// −23 LUFS: EBU R 128 (Rundfunk)
+    Ebu,
+    /// −24 LUFS: ATSC A/85, TR-B32
+    Atsc,
+    /// freier Wert, siehe [`LimiterLautheit::ziel_eigen_lufs`]
+    Eigen,
+}
+
+impl LimiterLautheitsZiel {
+    pub const ALLE: [LimiterLautheitsZiel; 5] = [LimiterLautheitsZiel::Cd, LimiterLautheitsZiel::Streaming, LimiterLautheitsZiel::Ebu, LimiterLautheitsZiel::Atsc, LimiterLautheitsZiel::Eigen];
+    pub const NAMEN: [&'static str; 5] = ["−9 (CD)", "−14 (Streaming)", "−23 (EBU R 128)", "−24 (ATSC A/85)", "Eigenes Ziel"];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+
+    /// Fester Zielwert in LUFS; `None` bei [`LimiterLautheitsZiel::Eigen`].
+    pub fn lufs(self) -> Option<f64> {
+        match self {
+            LimiterLautheitsZiel::Cd => Some(-9.0),
+            LimiterLautheitsZiel::Streaming => Some(-14.0),
+            LimiterLautheitsZiel::Ebu => Some(-23.0),
+            LimiterLautheitsZiel::Atsc => Some(-24.0),
+            LimiterLautheitsZiel::Eigen => None,
+        }
+    }
+
+    /// Deckel in dBTP, den die Norm oder der Dienst zu diesem Ziel verlangt oder empfiehlt
+    /// (CD −0,1, Streaming und EBU R 128 −1, ATSC A/85 −2); `None` beim eigenen Ziel.
+    pub fn deckel_dbtp(self) -> Option<f64> {
+        match self {
+            LimiterLautheitsZiel::Cd => Some(-0.1),
+            LimiterLautheitsZiel::Streaming | LimiterLautheitsZiel::Ebu => Some(-1.0),
+            LimiterLautheitsZiel::Atsc => Some(-2.0),
+            LimiterLautheitsZiel::Eigen => None,
+        }
+    }
+}
+
+/// Skala der Lautheitsanzeige: so viele LU über dem Ziel reicht sie (nach unten das Doppelte,
+/// wie die Skalen „EBU +9“ und „EBU +18“ aus EBU Tech 3341).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterLautheitsSkala {
+    #[default]
+    Plus9,
+    Plus18,
+}
+
+impl LimiterLautheitsSkala {
+    pub const ALLE: [LimiterLautheitsSkala; 2] = [LimiterLautheitsSkala::Plus9, LimiterLautheitsSkala::Plus18];
+    pub const NAMEN: [&'static str; 2] = ["Ziel +9", "Ziel +18"];
+
+    /// (LU unter dem Ziel, LU über dem Ziel)
+    pub fn bereich_lu(self) -> (f64, f64) {
+        match self {
+            LimiterLautheitsSkala::Plus9 => (-18.0, 9.0),
+            LimiterLautheitsSkala::Plus18 => (-36.0, 18.0),
+        }
+    }
+}
+
+/// Welche Lautheit die Anzeige groß zeigt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterLautheitsZeit {
+    /// 400 ms
+    Momentan,
+    /// 3 s
+    #[default]
+    Kurzzeit,
+    /// alles seit dem Zurücksetzen, mit beiden Toren
+    Integriert,
+}
+
+impl LimiterLautheitsZeit {
+    pub const ALLE: [LimiterLautheitsZeit; 3] = [LimiterLautheitsZeit::Momentan, LimiterLautheitsZeit::Kurzzeit, LimiterLautheitsZeit::Integriert];
+    pub const NAMEN: [&'static str; 3] = ["Momentan", "Kurzzeit", "Integriert"];
+}
+
+fn lim_ziel_eigen_std() -> f64 {
+    -16.0
+}
+fn ist_lim_ziel_eigen_std(x: &f64) -> bool {
+    *x == -16.0
+}
+
+/// Einstellungen der Lautheitsanzeige des Limiters. Reine Anzeige: ändert den Klang nicht und
+/// hat keine Parameter-ID. Gemessen wird immer alles (siehe `osynth_geraete::limiter::LimiterAnzeige`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LimiterLautheit {
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ziel: LimiterLautheitsZiel,
+    /// Zielwert in LUFS bei [`LimiterLautheitsZiel::Eigen`] (−60…0)
+    #[serde(default = "lim_ziel_eigen_std", skip_serializing_if = "ist_lim_ziel_eigen_std")]
+    pub ziel_eigen_lufs: f64,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub skala: LimiterLautheitsSkala,
+    /// Werte bezogen auf das Ziel zeigen (LU, das Ziel ist 0) statt in LUFS
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub relativ: bool,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub zeit: LimiterLautheitsZeit,
+    /// Bei „Integriert“: als Höchstwert den der Kurzzeit-Lautheit zeigen (sonst den momentanen)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub hoechstwert_kurzzeit: bool,
+}
+
+impl Default for LimiterLautheit {
+    fn default() -> Self {
+        LimiterLautheit { ziel: LimiterLautheitsZiel::default(), ziel_eigen_lufs: -16.0, skala: LimiterLautheitsSkala::default(), relativ: false, zeit: LimiterLautheitsZeit::default(), hoechstwert_kurzzeit: false }
+    }
+}
+
+impl LimiterLautheit {
+    /// Zielwert in LUFS
+    pub fn ziel_lufs(&self) -> f64 {
+        self.ziel.lufs().unwrap_or(self.ziel_eigen_lufs.clamp(-60.0, 0.0))
+    }
+
+    /// Bereich der Skala in LUFS (unten, oben)
+    pub fn bereich_lufs(&self) -> (f64, f64) {
+        let (u, o) = self.skala.bereich_lu();
+        (self.ziel_lufs() + u, self.ziel_lufs() + o)
+    }
+
+    /// Gibt es zur Messung eine Toleranz der Norm? EBU R 128: ±1 LU um das Ziel (für
+    /// Live-Programm; ±0,5 LU sonst).
+    pub fn toleranz_lu(&self) -> f64 {
+        1.0
     }
 }
 
@@ -1526,42 +1772,54 @@ pub struct LimiterEinstellung {
     /// Eingangsverstärkung in dB (0…+30 dB)
     #[serde(skip_serializing_if = "ist_null")]
     pub verstaerkung_db: f64,
-    /// Ausgangsdeckel in dBTP (−12…0 dB, Standard −1,0 dBTP)
+    /// Ausgangsdeckel in dBTP (−30…0 dB, Standard −1,0 dBTP)
     #[serde(default = "lim_deckel_std", skip_serializing_if = "ist_lim_deckel_std")]
     pub deckel_db: f64,
     /// Charakter-Stil
     #[serde(skip_serializing_if = "ist_standard")]
     pub stil: LimiterStil,
-    /// Vorausschau-Fenster in ms (0…5 ms, feste Gesamtlatenz 5 ms ohne Knackser beim Verstellen)
+    /// Vorausschau der Transientenstufe in ms (0…5 ms). Ändert die Latenz nicht.
     #[serde(default = "lim_lookahead_std", skip_serializing_if = "ist_lim_lookahead_std")]
     pub lookahead_ms: f64,
-    /// Attack / Übergangszeit zur Haltestufe in ms (10…1000 ms)
+    /// Attack der Hüllstufe in ms (0…10 s): wie schnell sie nach einer Überschreitung einsetzt
     #[serde(default = "lim_attack_std", skip_serializing_if = "ist_lim_attack_std")]
     pub attack_ms: f64,
-    /// Basis-Release-Zeit in ms (10…1000 ms)
+    /// Release der Hüllstufe in ms (0…10 s)
     #[serde(default = "lim_release_std", skip_serializing_if = "ist_lim_release_std")]
     pub release_ms: f64,
-    /// Stereo-Kopplung für Transienten (0 = getrennt, 1 = 100 % gekoppelt)
+    /// Stereo-Kopplung der Transientenstufe (0 = getrennt, 1 = 100 % gekoppelt)
     #[serde(default = "breite_std", skip_serializing_if = "ist_eins")]
     pub kopplung_transienten: f64,
-    /// Stereo-Kopplung für Release (0 = getrennt, 1 = 100 % gekoppelt)
+    /// Stereo-Kopplung der Hüllstufe (0 = getrennt, 1 = 100 % gekoppelt)
     #[serde(default = "breite_std", skip_serializing_if = "ist_eins")]
     pub kopplung_release: f64,
-    /// Interne Überabtastung (Aus, 2×, 4×, 8×)
+    /// Interne Überabtastung (Aus, 2× … 32×)
     #[serde(skip_serializing_if = "ist_standard")]
     pub ueberabtastung: LimiterUeberabtastung,
-    /// True-Peak-Begrenzung (4× Intersample-Peak-Detektor, Standard An)
+    /// True-Peak-Begrenzung: der Deckel gilt auch zwischen den Samples (Standard An)
     #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
     pub true_peak: bool,
-    /// DC-Filter (1,5 Hz Hochpass 1. Ordnung)
+    /// DC-Filter (1,46 Hz Hochpass 1. Ordnung)
     #[serde(skip_serializing_if = "ist_falsch")]
     pub dc_filter: bool,
-    /// TPDF-Dithering am Ausgang
+    /// Wortbreite des Ausgangs (TPDF-Dither und Runden)
     #[serde(skip_serializing_if = "ist_standard")]
     pub dither: LimiterDither,
-    /// 1:1 Abhören (Unity Gain): hebt die Lautheitsänderung zum sauberen Vergleich auf
+    /// 1:1 Abhören: nimmt die Verstärkung am Ausgang wieder weg, zum Vergleich bei gleicher Lautstärke
     #[serde(skip_serializing_if = "ist_falsch")]
     pub einheit_abhoeren: bool,
+    /// Differenz abhören: nur das, was der Limiter wegnimmt
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub differenz_abhoeren: bool,
+    /// Rauschformung des Dithers
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub dither_form: LimiterDitherForm,
+    /// Die externe Sidechain löst die Begrenzung aus (statt des eigenen Signals), z. B. für Stems
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub sidechain_ausloeser: bool,
+    /// Lautheitsanzeige: Ziel, Skala, Zeitmaß (ohne Einfluss auf den Klang)
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub lautheit: LimiterLautheit,
 }
 
 impl Default for LimiterEinstellung {
@@ -1580,6 +1838,10 @@ impl Default for LimiterEinstellung {
             dc_filter: false,
             dither: LimiterDither::Aus,
             einheit_abhoeren: false,
+            differenz_abhoeren: false,
+            dither_form: LimiterDitherForm::default(),
+            sidechain_ausloeser: false,
+            lautheit: LimiterLautheit::default(),
         }
     }
 }
@@ -1601,6 +1863,9 @@ impl LimiterEinstellung {
             DC_FILTER => self.dc_filter as u8 as f64,
             DITHER => self.dither as u8 as f64,
             EINHEIT => self.einheit_abhoeren as u8 as f64,
+            DIFFERENZ => self.differenz_abhoeren as u8 as f64,
+            DITHER_FORM => self.dither_form as u8 as f64,
+            SIDECHAIN => self.sidechain_ausloeser as u8 as f64,
             _ => return None,
         })
     }
@@ -1622,12 +1887,15 @@ impl LimiterEinstellung {
             DC_FILTER => self.dc_filter = w >= 0.5,
             DITHER => self.dither = LimiterDither::aus_index(i),
             EINHEIT => self.einheit_abhoeren = w >= 0.5,
+            DIFFERENZ => self.differenz_abhoeren = w >= 0.5,
+            DITHER_FORM => self.dither_form = LimiterDitherForm::aus_index(i),
+            SIDECHAIN => self.sidechain_ausloeser = w >= 0.5,
             _ => {}
         }
     }
 }
 
-/// Parameter-IDs des Limiters (OSY-60).
+/// Parameter-IDs des Limiters (OSY-60). IDs 0 bis 12 gab es schon vor dem Ausbau.
 pub mod limiter_param {
     use super::*;
 
@@ -1644,18 +1912,33 @@ pub mod limiter_param {
     pub const DC_FILTER: u32 = 10;
     pub const DITHER: u32 = 11;
     pub const EINHEIT: u32 = 12;
-    pub const ANZAHL: u32 = 13;
+    /// Differenz abhören (nur was der Limiter wegnimmt)
+    pub const DIFFERENZ: u32 = 13;
+    /// Rauschformung des Dithers
+    pub const DITHER_FORM: u32 = 14;
+    /// Die externe Sidechain löst aus
+    pub const SIDECHAIN: u32 = 15;
+    pub const ANZAHL: u32 = 16;
+
+    /// Reglerweg von Attack: `10 s · n⁴` an den Stützstellen (0 ms, 1 ms, 16 ms, 81 ms, 256 ms,
+    /// 625 ms, 1,3 s, 2,4 s, 4,1 s, 6,6 s, 10 s), dazwischen gerade.
+    pub static ATTACK_WEG: [(f64, f64); 11] =
+        [(0.0, 0.0), (0.1, 1.0), (0.2, 16.0), (0.3, 81.0), (0.4, 256.0), (0.5, 625.0), (0.6, 1296.0), (0.7, 2401.0), (0.8, 4096.0), (0.9, 6561.0), (1.0, 10000.0)];
+    /// Reglerweg von Release: `(19 · n)³ ms` an den Stützstellen bis n = 0,9 (5 s), dann gerade
+    /// bis 10 s.
+    pub static RELEASE_WEG: [(f64, f64); 11] =
+        [(0.0, 0.0), (0.1, 6.859), (0.2, 54.872), (0.3, 185.193), (0.4, 438.976), (0.5, 857.375), (0.6, 1481.544), (0.7, 2352.637), (0.8, 3511.808), (0.9, 5000.211), (1.0, 10000.0)];
 
     pub fn bereich(id: u32) -> Option<ParamBereich> {
         use ParamEinheit::*;
         let d = LimiterEinstellung::default();
         Some(match id {
             VERSTAERKUNG => ParamBereich::linear(0.0, 30.0, d.verstaerkung_db, Db),
-            DECKEL => ParamBereich::linear(-12.0, 0.0, d.deckel_db, Db),
+            DECKEL => ParamBereich::linear(-30.0, 0.0, d.deckel_db, Db),
             STIL => ParamBereich::auswahl(&LimiterStil::NAMEN, 0),
             LOOKAHEAD => ParamBereich::linear(0.0, 5.0, d.lookahead_ms, Ms),
-            ATTACK => ParamBereich::log(10.0, 1000.0, d.attack_ms, Ms),
-            RELEASE => ParamBereich::log(10.0, 1000.0, d.release_ms, Ms),
+            ATTACK => ParamBereich::stuetzen(&ATTACK_WEG, d.attack_ms, Ms),
+            RELEASE => ParamBereich::stuetzen(&RELEASE_WEG, d.release_ms, Ms),
             KOPPLUNG_TRANSIENTEN => ParamBereich::linear(0.0, 1.0, d.kopplung_transienten, Prozent),
             KOPPLUNG_RELEASE => ParamBereich::linear(0.0, 1.0, d.kopplung_release, Prozent),
             UEBERABTASTUNG => ParamBereich::auswahl(&LimiterUeberabtastung::NAMEN, 0),
@@ -1663,6 +1946,9 @@ pub mod limiter_param {
             DC_FILTER => ParamBereich::schalter(d.dc_filter),
             DITHER => ParamBereich::auswahl(&LimiterDither::NAMEN, 0),
             EINHEIT => ParamBereich::schalter(d.einheit_abhoeren),
+            DIFFERENZ => ParamBereich::schalter(d.differenz_abhoeren),
+            DITHER_FORM => ParamBereich::auswahl(&LimiterDitherForm::NAMEN, LimiterDitherForm::Optimiert as usize),
+            SIDECHAIN => ParamBereich::schalter(d.sidechain_ausloeser),
             _ => return None,
         })
     }
@@ -1682,6 +1968,9 @@ pub mod limiter_param {
             DC_FILTER => "DC-Filter",
             DITHER => "Dithering",
             EINHEIT => "1:1 Abhören",
+            DIFFERENZ => "Differenz abhören",
+            DITHER_FORM => "Rauschformung",
+            SIDECHAIN => "Sidechain löst aus",
             _ => return None,
         })
     }
