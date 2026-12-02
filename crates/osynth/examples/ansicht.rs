@@ -69,6 +69,12 @@
 //! Antworten vom 1.12., Paket Projekt (`ansicht_teile/antworten_projekt.rs`): `projekt-menue-beenden`,
 //! `projekt-bus-loeschen`, `projekt-export-varispeed`, `projekt-eingang-fehlt`,
 //! `projekt-eingang-fehlt-menue`, `projekt-spur-nach-geraet`.
+//! Dialoge und Meldungen (UI-Feinschliff K2, `ansicht_teile/dialoge.rs`): `k2-wiederherstellen`,
+//! `k2-kuerzel-konflikt`, `k2-kuerzel-eigen`, `k2-overlay-eigen`, `k2-overlay-suche`,
+//! `k2-overlay-leer`, `k2-export-viele-stems`, `k2-einstellungen-maus`; dazu über die Vorschau der
+//! Demo `demo-export-laeuft`, `demo-export-fertig`, `demo-export-stems-fertig`,
+//! `demo-export-fehler`, `demo-tempo-frage`, `demo-oeffnen-gesperrt`, `demo-oeffnen-fehler`,
+//! `demo-meldungen`.
 //!
 //! UI-Feinschliff, Paket M (`ansicht_teile/mixer_zustaende.rs`, nur der untere Bereich mit
 //! ausgedachtem Status): `m-zustaende`, `m-schutz`, `m-wenige`, `m-viele`, `m-ohne-returns`,
@@ -95,6 +101,8 @@ mod drummer_szenen;
 mod antworten_projekt;
 #[path = "ansicht_teile/mixer_zustaende.rs"]
 mod mixer_zustaende;
+#[path = "ansicht_teile/dialoge.rs"]
+mod dialoge;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -113,9 +121,10 @@ fn main() {
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || dialoge::dabei(&szene) || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
+        s if dialoge::dabei(s) => dialoge::start(s, &projekt, &aus),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
         "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer" => Start::Demo(None),
@@ -1032,6 +1041,7 @@ fn main() {
         }
         s if s.starts_with("drummer") => drummer_szenen::szene(&mut hh, s),
         s if s.starts_with("projekt-") => antworten_projekt::szene(&mut hh, s),
+        s if dialoge::dabei(s) => dialoge::szene(&mut hh, s),
         "flex" | "flex-ziehen" => flex_szene(&mut hh, szene == "flex-ziehen"),
         _ => {
             hh.event(Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });

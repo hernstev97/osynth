@@ -532,6 +532,35 @@ impl App {
             Some("geraete") => self.reiter = UntenReiter::Geraete,
             Some("export") => self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner()),
             Some("schutz") => self.vorschau_schutz = true,
+            // UI-Feinschliff K2: Zustände der Dialoge und Meldungen, die sonst nur über einen
+            // echten Export, einen Absturz oder ein gesperrtes Projekt zu sehen sind
+            Some(v @ ("export-laeuft" | "export-fertig" | "export-stems-fertig" | "export-fehler")) => {
+                use osynth_engine::ExportStand;
+                self.export.oeffnen(&self.sitzung.projekt, self.sitzung.ordner());
+                let ziel = PathBuf::from("/home/steven/Musik/OSYNTH/Nachtfahrt/Bounces");
+                self.export.stand_vorgeben(match v {
+                    "export-laeuft" => ExportStand::Laeuft(0.42),
+                    "export-fertig" => ExportStand::Fertig { datei: ziel.join("Nachtfahrt.wav"), spitze_db: -0.3 },
+                    "export-stems-fertig" => ExportStand::FertigMehrere { ordner: ziel.join("Nachtfahrt Stems"), dateien: (0..12).map(|i| (ziel.join(format!("{i}.wav")), -3.0)).collect() },
+                    _ => ExportStand::Fehler("Zieldatei /home/steven/Musik/OSYNTH/Nachtfahrt/Bounces/Nachtfahrt.wav lässt sich nicht schreiben: Keine Berechtigung (os error 13)".into()),
+                });
+            }
+            Some("tempo-frage") => self.tempo_frage = Some((128.0, "Drums 128bpm.wav".into())),
+            Some("oeffnen-gesperrt") => {
+                self.oeffnen_fehler = Some((
+                    PathBuf::from("/home/steven/Musik/OSYNTH/Nachtfahrt"),
+                    "Das Projekt ist gerade in „OSYNTH“ geöffnet (Prozess 48211, seit heute 21:14) – dort speichern oder das Programm schließen".into(),
+                ));
+            }
+            Some("oeffnen-fehler") => {
+                self.oeffnen_fehler = Some((PathBuf::from("/home/steven/Musik/OSYNTH/Alte Skizze"), "projekt.json ist beschädigt (Zeile 212: unerwartetes Dateiende) und es gibt keine gesicherte Version".into()));
+            }
+            Some("meldungen") => {
+                self.melden("v15 gesichert", false);
+                self.melden("Serum 2 ist abgestürzt und startet neu. Die Spur spielt ohne das Plugin weiter.", true);
+                self.melden("Serum 2 läuft wieder (412 ms)", false);
+                self.melden("Import: Lange Aufnahme vom Proberaum 2026-11-28 (zweiter Versuch).flac lässt sich nicht lesen: unbekanntes Format", true);
+            }
             Some("versionen") => {
                 self.sitzung.projekt.tempo = 130.0;
                 self.kopf.oeffnen = Some("versionen");

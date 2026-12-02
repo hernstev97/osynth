@@ -126,6 +126,11 @@ impl ExportDialog {
         self.bereich = if projekt.loop_bereich.an { Bereich::Cycle } else { Bereich::Projekt };
     }
 
+    /// Für Bilder und Tests: Stand eines Exports vorgeben, ohne zu rechnen (läuft, fertig, Fehler).
+    pub fn stand_vorgeben(&mut self, stand: ExportStand) {
+        self.stand = Some(Arc::new(Mutex::new(stand)));
+    }
+
     pub fn ziel(&self) -> Option<&PathBuf> {
         if self.quelle == QuelleWahl::Master { self.ziel.as_ref() } else { self.stem_ordner.as_ref() }
     }
