@@ -36,6 +36,15 @@
 //! Bewusst **nicht** nachgebaut: das Rauschen, die 3 Samples Latenz (hier 0; die Halbbänder
 //! verzögern nur den Zusatz) und dass beim Vorbild einzelne Bänder früher sättigen als der
 //! Ausgang.
+//!
+//! # Bekannte Grenze
+//! Der Zusatz kommt um die Laufzeit der Halbbänder (rund 3 Samples) später als das trockene
+//! Signal. Für Obertöne ist das belanglos. Begrenzt der Sättiger aber kräftig **in den Höhen**
+//! (Ton über etwa 2 kHz, mehrere dB über der Vollaussteuerung), addiert sich der Anteil, der
+//! den Grundton absenken soll, mit falscher Phase: gemessen bei 5 kHz und +6 dBFS +0,65 dB
+//! statt −0,3 dB wie beim Vorbild. Ausweg: den trockenen Weg um 3 Samples verzögern und sie
+//! als Latenz melden (so macht es das Vorbild); dann ändert der Wechsel von und zu „Sauber“
+//! die Latenz.
 use crate::bausteine::glaettung::Rampe;
 use crate::bausteine::saettigung::{Adaa1, Kennlinie, KnieClip};
 use crate::bausteine::ueberabtastung::{Hoch4, Runter4};
@@ -54,6 +63,10 @@ pub const WARM_PEGEL_DB: f64 = 0.55;
 /// Das Vorzeichen ist aus der gemessenen Phasenlage der 2. Harmonischen bestimmt (im Bass +83°
 /// zum Grundton; mit positivem Anteil läge sie bei −105°).
 pub const WARM_QUADRAT: f64 = -0.0749;
+/// Warm: Das Signal vor dem Quadrat ist auf diesen Betrag begrenzt (Knie ab dem 0,8-fachen),
+/// bis zur Vollaussteuerung also unberührt (A)
+pub const WARM_QUADRAT_DECKE: f64 = 2.0;
+const WARM_QUADRAT_KNIE: KnieClip = KnieClip { knie: 0.2 };
 /// Warm: Tiefen-Shelf vor dem Quadrat, Pol und Nullstelle in Hz (+3 dB im Bass) (M/A)
 pub const WARM_BASS_HZ: (f64, f64) = (300.0, 424.264_068_711_928_5);
 /// Warm: Hochpass hinter dem Quadrat in Hz (M)
@@ -240,7 +253,10 @@ impl Charakter {
                     // zweite Harmonische: Quadrat des Signals mit angehobenem Bass
                     let mut q = kanal.hoch2.schritt(self.bass.vor(&mut kanal.bass, xg));
                     for w in &mut q {
-                        *w = WARM_QUADRAT * *w * *w;
+                        // (A) über der Vollaussteuerung begrenzt, damit die 2. Harmonische dort
+                        // nicht weiter mit dem Pegel wächst (am Vorbild bleibt sie bei −20 … −26 dBc)
+                        let b = WARM_QUADRAT_DECKE * WARM_QUADRAT_KNIE.f(*w / WARM_QUADRAT_DECKE);
+                        *w = WARM_QUADRAT * b * b;
                     }
                     let q = kanal.runter2.schritt(q);
                     let aus = q - kanal.dc.0 + self.dc_r * kanal.dc.1;
