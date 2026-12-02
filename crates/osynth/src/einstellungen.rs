@@ -60,6 +60,14 @@ pub struct Einstellungen {
     /// Strg+Klick-Werkzeug (af-60). `None` = Marquee. Lesen über [`Einstellungen::werkzeug_strg`].
     #[serde(deserialize_with = "werkzeug_nachsichtig")]
     pub werkzeug_strg: Option<crate::arrangement::Werkzeug>,
+    /// Wie der Kanal-EQ Q zählt (OSY-83): Anzeige und Eingabe; innen gilt immer die eigene
+    /// Zählung. Vorgabe bis zu Stevens Entscheidung: wie das Vorbild.
+    #[serde(default = "eq_guete_vorgabe")]
+    pub eq_guete: osynth_modell::EqGueteZaehlung,
+}
+
+fn eq_guete_vorgabe() -> osynth_modell::EqGueteZaehlung {
+    crate::eigen::eq::GUETE_VORGABE
 }
 
 /// Ein gemerktes Werkzeug nachsichtig lesen: Ein unbekannter Name (Datei einer anderen Fassung)
@@ -111,6 +119,7 @@ impl Default for Einstellungen {
             rechte_maustaste: None,
             werkzeug_links: None,
             werkzeug_strg: None,
+            eq_guete: eq_guete_vorgabe(),
         }
     }
 }

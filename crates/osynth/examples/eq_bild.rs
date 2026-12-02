@@ -277,7 +277,7 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
                 let r = ui.ctx().content_rect();
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 kind.set_clip_rect(r);
-                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", kanal_farbe: theme::spurfarbe(3), sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false, instanzen: &[] };
                 eigen::inhalt(&mut kind, &mut d);
             },
             zustand,
@@ -408,7 +408,7 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 let r = ui.ctx().content_rect();
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 kind.set_clip_rect(r);
-                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", kanal_farbe: theme::T_2, sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false, instanzen: &[] };
                 eigen::inhalt(&mut kind, &mut d);
             },
             zustand,

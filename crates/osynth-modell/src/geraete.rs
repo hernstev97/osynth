@@ -873,20 +873,91 @@ impl EqGueteZaehlung {
     }
 }
 
-/// Was der Analyzer des EQ zeigt (Ansicht, kein Klang; wird mit dem Projekt gespeichert).
+/// Was der Analyzer des EQ zeigt, dazu die übrige Ansicht des großen Fensters (Ansicht, kein
+/// Klang; wird mit dem Projekt gespeichert und wechselt nicht mit dem Preset).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EqAnalyzer {
     /// Spektrum vor dem EQ
     pub vor: bool,
     /// Spektrum nach dem EQ
     pub nach: bool,
-    /// Spektrum der externen Sidechain
+    /// Spektrum der externen Sidechain bzw. der gewählten anderen Instanz
     pub sidechain: bool,
+    /// Bereich der Pegelskala in dB (60, 90 oder 120)
+    #[serde(default = "analyzer_bereich_standard", skip_serializing_if = "ist_analyzer_bereich_standard")]
+    pub bereich_db: f64,
+    /// Auflösung: 0 = 1024, 1 = 2048, 2 = 4096, 3 = 8192 Punkte
+    #[serde(default = "analyzer_aufloesung_standard", skip_serializing_if = "ist_analyzer_aufloesung_standard")]
+    pub aufloesung: u8,
+    /// Abfallgeschwindigkeit: 0 = sehr langsam … 4 = sehr schnell
+    #[serde(default = "analyzer_tempo_standard", skip_serializing_if = "ist_analyzer_tempo_standard")]
+    pub tempo: u8,
+    /// Neigung der Anzeige um 1 kHz in dB je Oktave
+    #[serde(default = "analyzer_neigung_standard", skip_serializing_if = "ist_analyzer_neigung_standard")]
+    pub neigung: f64,
+    /// Spitzen im Spektrum greifen: Ruht die Maus über dem Spektrum, friert es ein
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub greifen: bool,
+    /// Kollisionen mit dem externen Spektrum anzeigen
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub kollision: bool,
+    /// Klaviatur statt der Frequenzzahlen
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub klaviatur: bool,
+    /// Pegelanzeige des Ausgangs rechts im Fenster
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub pegel: bool,
+}
+
+/// Bereiche der Pegelskala des Analyzers in dB
+pub const EQ_ANALYZER_BEREICHE: [f64; 3] = [60.0, 90.0, 120.0];
+/// FFT-Längen des Analyzers je Stufe von [`EqAnalyzer::aufloesung`]
+pub const EQ_ANALYZER_PUNKTE: [usize; 4] = [1024, 2048, 4096, 8192];
+/// Abfall der Anzeige in dB je Sekunde je Stufe von [`EqAnalyzer::tempo`]
+pub const EQ_ANALYZER_ABFALL: [f64; 5] = [6.0, 12.0, 24.0, 48.0, 96.0];
+/// Neigungen des Analyzers in dB je Oktave
+pub const EQ_ANALYZER_NEIGUNGEN: [f64; 5] = [0.0, 1.5, 3.0, 4.5, 6.0];
+
+fn analyzer_bereich_standard() -> f64 {
+    90.0
+}
+fn ist_analyzer_bereich_standard(x: &f64) -> bool {
+    *x == 90.0
+}
+fn analyzer_aufloesung_standard() -> u8 {
+    3
+}
+fn ist_analyzer_aufloesung_standard(x: &u8) -> bool {
+    *x == 3
+}
+fn analyzer_tempo_standard() -> u8 {
+    2
+}
+fn ist_analyzer_tempo_standard(x: &u8) -> bool {
+    *x == 2
+}
+fn analyzer_neigung_standard() -> f64 {
+    4.5
+}
+fn ist_analyzer_neigung_standard(x: &f64) -> bool {
+    *x == 4.5
 }
 
 impl Default for EqAnalyzer {
     fn default() -> Self {
-        EqAnalyzer { vor: true, nach: true, sidechain: true }
+        EqAnalyzer {
+            vor: true,
+            nach: true,
+            sidechain: true,
+            bereich_db: analyzer_bereich_standard(),
+            aufloesung: analyzer_aufloesung_standard(),
+            tempo: analyzer_tempo_standard(),
+            neigung: analyzer_neigung_standard(),
+            greifen: true,
+            kollision: false,
+            klaviatur: false,
+            pegel: true,
+        }
     }
 }
 
