@@ -190,6 +190,10 @@ pub struct Lautheitswerte {
     pub integriert: f32,
     /// Lautheitsbereich (LRA) in LU
     pub bereich_lu: f32,
+    /// seine untere und obere Grenze in LUFS (10. und 95. Perzentil der Kurzzeitwerte über dem
+    /// Tor, EBU Tech 3342); [`KEINE`], solange es keinen Bereich gibt
+    pub bereich_von: f32,
+    pub bereich_bis: f32,
     /// höchster momentaner Wert seit dem Zurücksetzen
     pub momentan_max: f32,
     /// höchster Kurzzeitwert seit dem Zurücksetzen
@@ -202,7 +206,7 @@ pub struct Lautheitswerte {
 
 impl Default for Lautheitswerte {
     fn default() -> Self {
-        Lautheitswerte { momentan: KEINE, kurzzeit: KEINE, integriert: KEINE, bereich_lu: 0.0, momentan_max: KEINE, kurzzeit_max: KEINE, kanal_momentan: [KEINE; 2], sekunden: 0.0 }
+        Lautheitswerte { momentan: KEINE, kurzzeit: KEINE, integriert: KEINE, bereich_lu: 0.0, bereich_von: KEINE, bereich_bis: KEINE, momentan_max: KEINE, kurzzeit_max: KEINE, kanal_momentan: [KEINE; 2], sekunden: 0.0 }
     }
 }
 
@@ -341,7 +345,10 @@ impl Lautheitsmesser {
                 self.bereich.eintragen(leistung_k);
                 let (_, ab) = self.bereich.mit_relativem_tor(20.0);
                 let (tief, hoch) = (self.bereich.perzentil(ab, 0.10), self.bereich.perzentil(ab, 0.95));
-                self.werte.bereich_lu = if tief > KEINE as f64 && hoch > KEINE as f64 { (hoch - tief).max(0.0) as f32 } else { 0.0 };
+                let gibt = tief > KEINE as f64 && hoch > KEINE as f64;
+                self.werte.bereich_lu = if gibt { (hoch - tief).max(0.0) as f32 } else { 0.0 };
+                self.werte.bereich_von = if gibt { tief.min(hoch) as f32 } else { KEINE };
+                self.werte.bereich_bis = if gibt { hoch as f32 } else { KEINE };
             }
         }
     }

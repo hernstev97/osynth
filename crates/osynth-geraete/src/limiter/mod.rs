@@ -47,7 +47,7 @@
 //! ## Latenz
 //! Fest [`latenz_samples`] bei einer Abtastrate, **unabhängig von jeder Einstellung**:
 //! 5 ms Vorausschau der Transientenstufe + 8 Samples Spitzenerkennung + Laufzeit der
-//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 380 Samples (7,9 ms).
+//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 412 Samples (8,6 ms).
 //! Kein Regler und kein Schalter ändert sie, der Graph der Engine muss also nie neu gebaut
 //! werden. Das Vorbild meldet je nach Stil 496 bis 3142 Samples: Die vier klirrarmen Stile
 //! brauchen dort 60 ms; hier liefert der Phasenteiler die Hüllkurve ohne Vorausschau.
@@ -58,6 +58,7 @@ pub mod anzeige;
 pub mod dither;
 pub mod huellstufe;
 pub mod lautheit;
+pub mod nachbetonung;
 pub mod spaltensumme;
 pub mod spitzen;
 pub mod stil;
@@ -75,6 +76,7 @@ use crate::{Anzeige, Geraet};
 use dither::Dither;
 use huellstufe::Huellstufe;
 use lautheit::Lautheitsmesser;
+use nachbetonung::Nachbetonung;
 use osynth_modell::{LimiterDither, LimiterDitherForm, LimiterEinstellung, LimiterStil, LimiterUeberabtastung, limiter_param};
 use spitzen::{Hauptspitze, VERZUG_HAUPT as VERZUG};
 use std::f64::consts::PI;
@@ -249,6 +251,11 @@ pub struct Limiter {
     neu_rechnen: bool,
     /// Faktor der Überabtastung, mit dem die Zustände gerade laufen
     stufen_aktiv: usize,
+    /// So viel höher als sie sind liest BS.1770-4 Anhang 2 tiefe Töne ([`spitzen::anhang2_tief`]).
+    /// Die Hauptstufe rechnet das bei True Peak mit ein: Sonst müsste die Wachstufe jeden
+    /// tiefen Ton um 0,014 dB nachregeln, und was davon im Takt der Halbwellen schwankt, ist
+    /// Klirr (gemessen: −99 dB bei 50 Hz in den klirrarmen Stilen).
+    anhang2_tief: f64,
     // DC-Filter (Signal und Sidechain)
     dc_g: f64,
     dc: [DcHp; 2],
@@ -268,6 +275,9 @@ pub struct Limiter {
     huell: Huellstufe,
     /// Verstärkung der Hüllstufe (linear), zeitgleich mit der Spitze
     huell_ring_g: [Ring; 2],
+    /// Nachbetonung (Stil Druckvoll): Anhebung vor dem Limiter, als Faktor für das nächste Sample
+    nach: Nachbetonung,
+    nach_faktor: [f64; 2],
     // Überabtastung
     hoch: [KaskadeHoch; 2],
     runter: [KaskadeRunter; 2],
@@ -281,6 +291,8 @@ pub struct Limiter {
     wache: [Wache; 2],
     // Eingang nach der Verstärkung, um die Latenz verzögert (Differenz abhören, Anzeige)
     ein_ring: [Ring; 2],
+    /// größter Betrag beider Kanäle vor der Verstärkung, ebenso verzögert (Anzeige)
+    roh_ring: Ring,
     // Dither
     dither_z: [Dither; 2],
     // Messung
@@ -293,6 +305,7 @@ pub struct Limiter {
     eimer_laenge: usize,
     eimer_zaehler: usize,
     eimer: [f32; 3],
+    eimer_roh: f32,
     alt_eimer_laenge: usize,
     alt_eimer_zaehler: usize,
     alt_eimer: [f32; 3],
@@ -359,6 +372,7 @@ impl Limiter {
             deckel_db_soll: d.deckel_db,
             neu_rechnen: true,
             stufen_aktiv: 0,
+            anhang2_tief: spitzen::anhang2_tief(),
             dc_g: g / (1.0 + g),
             dc: [DcHp::default(); 2],
             dc_sc: [DcHp::default(); 2],
@@ -372,6 +386,8 @@ impl Limiter {
             huell_halten: halten(la_max + 1),
             huell: Huellstufe::neu(),
             huell_ring_g: ringe(basis_lang),
+            nach: Nachbetonung::neu(sr),
+            nach_faktor: [1.0; 2],
             hoch: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
             runter: [KaskadeRunter::neu(sr), KaskadeRunter::neu(sr)],
             hoch_sc: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
@@ -381,6 +397,7 @@ impl Limiter {
             trans_glatt: [Dreieck::neu(KASKADE_FAKTOR * la_max), Dreieck::neu(KASKADE_FAKTOR * la_max)],
             wache: [Wache::neu(sr), Wache::neu(sr)],
             ein_ring: ringe(latenz + 1),
+            roh_ring: Ring::neu(latenz + 1),
             dither_z: [Dither::neu(0), Dither::neu(1)],
             lautheit: Lautheitsmesser::neu(sr),
             ruecksetz_gesehen: 0,
@@ -390,6 +407,7 @@ impl Limiter {
             eimer_laenge: (sr * Verlauf::PUNKT_S).round().max(1.0) as usize,
             eimer_zaehler: 0,
             eimer: [0.0; 3],
+            eimer_roh: 0.0,
             alt_eimer_laenge: (sr / 60.0).round().max(1.0) as usize,
             alt_eimer_zaehler: 0,
             alt_eimer: [0.0; 3],
@@ -407,6 +425,10 @@ impl Limiter {
         self.neu_rechnen = false;
         self.profil = StilProfil::von(self.stil);
         self.huell.einstellen(&self.profil.huell, self.attack_ms, self.release_ms, self.sr);
+        self.nach.einstellen(nachbetonung::staerke(self.profil.nachbetonung, self.attack_ms));
+        if !self.nach.aktiv() {
+            self.nach_faktor = [1.0; 2];
+        }
         let stufen = self.ueber as usize;
         if stufen != self.stufen_aktiv {
             // andere Rate: Filter und alles bei der hohen Rate leeren
@@ -485,12 +507,13 @@ impl Geraet for Limiter {
                 self.gain.ziel(db_zu_faktor(self.gain_db_soll));
                 self.einheit_mix.ziel(self.einheit_ziel());
             }
-            DECKEL => {
+            DECKEL | DECKEL_VOLL => {
                 self.deckel_db_soll = wert.clamp(-30.0, 0.0);
                 self.deckel.ziel(db_zu_faktor(self.deckel_db_soll));
                 self.einheit_mix.ziel(self.einheit_ziel());
             }
-            STIL => {
+            // (die alten IDs liefern nur ihre alten Stufen und Bereiche, siehe `limiter_param`)
+            STIL | STIL_VOLL => {
                 let neu = LimiterStil::aus_index(wert as usize);
                 if neu != self.stil {
                     self.stil = neu;
@@ -501,17 +524,17 @@ impl Geraet for Limiter {
                 self.lookahead_ms = wert.clamp(0.0, LOOKAHEAD_MAX_MS);
                 self.neu_rechnen = true;
             }
-            ATTACK => {
+            ATTACK | ATTACK_VOLL => {
                 self.attack_ms = wert.clamp(0.0, 10_000.0);
                 self.neu_rechnen = true;
             }
-            RELEASE => {
+            RELEASE | RELEASE_VOLL => {
                 self.release_ms = wert.clamp(0.0, 10_000.0);
                 self.neu_rechnen = true;
             }
             KOPPLUNG_TRANSIENTEN => self.link_trans.ziel(wert.clamp(0.0, 1.0)),
             KOPPLUNG_RELEASE => self.link_rel.ziel(wert.clamp(0.0, 1.0)),
-            UEBERABTASTUNG => {
+            UEBERABTASTUNG | UEBERABTASTUNG_VOLL => {
                 let neu = LimiterUeberabtastung::aus_index(wert as usize);
                 if neu != self.ueber {
                     self.ueber = neu;
@@ -520,7 +543,7 @@ impl Geraet for Limiter {
             }
             TRUE_PEAK => self.true_peak = wert >= 0.5,
             DC_FILTER => self.dc_mix.ziel(if wert >= 0.5 { 1.0 } else { 0.0 }),
-            DITHER => self.dither = LimiterDither::aus_index(wert as usize),
+            DITHER | DITHER_VOLL => self.dither = LimiterDither::aus_index(wert as usize),
             EINHEIT => {
                 self.einheit_an = wert >= 0.5;
                 self.einheit_mix.ziel(self.einheit_ziel());
@@ -571,7 +594,8 @@ impl Geraet for Limiter {
         let tp = self.true_peak;
         let huellkurve = self.profil.huellkurve;
         let ziel = self.ziel();
-        let ziel_kehrwert = 1.0 / ziel;
+        // (bezogen auf das Ziel und, bei True Peak, auf das, was Anhang 2 bei tiefen Tönen mehr liest)
+        let ziel_kehrwert = if tp { self.anhang2_tief / ziel } else { 1.0 / ziel };
         let wachart = if tp { Wachart::WahreSpitze } else { Wachart::Sample };
         let dither_skala = self.dither.bits().map(|b| (1u64 << (b - 1)) as f64);
         // Abgriffe
@@ -584,6 +608,7 @@ impl Geraet for Limiter {
         // mindestens zwei Samples der Basisrate glättet (sonst wäre sie eine Treppe im Signal).
         let ohne_basis = stufen > 0 && (!tp || la_trans < 2 * n);
         let kopplung_nur_rest = self.profil.kopplung_nur_rest();
+        let nach_an = self.nach.aktiv();
 
         let mut block_minderung = 0.0f64;
         let mut letzte_minderung = [0.0f64; 2];
@@ -596,9 +621,13 @@ impl Geraet for Limiter {
             let mut x = [if l[i].is_finite() { l[i] as f64 } else { 0.0 }, if r[i].is_finite() { r[i] as f64 } else { 0.0 }];
             let dc = self.dc_mix.weiter();
             let g_ein = self.gain.weiter();
+            let mut roh = 0.0f64;
             for k in 0..2 {
                 let hp = self.dc[k].schritt(x[k], self.dc_g);
-                x[k] = (x[k] + (hp - x[k]) * dc) * g_ein;
+                let ohne_dc = x[k] + (hp - x[k]) * dc;
+                roh = roh.max(ohne_dc.abs());
+                // (Nachbetonung: gehört zum Signal vor dem Limiter, er begrenzt auch sie)
+                x[k] = ohne_dc * g_ein * self.nach_faktor[k];
             }
             // Schlüssel: das Signal selbst oder die Sidechain (gleich behandelt)
             let mut key = x;
@@ -646,6 +675,11 @@ impl Geraet for Limiter {
                 let v = v_db[k] + (v_max - v_db[k]) * link_r;
                 let s = self.huell.schritt(k, v);
                 self.huell_ring_g[k].schreiben(if s > 0.0 { (-s * (std::f64::consts::LN_10 / 20.0)).exp() } else { 1.0 });
+                if nach_an {
+                    // was die Transientenstufe allein trägt: Anforderung minus Hüllstufe
+                    let b = self.nach.schritt(k, v - s);
+                    self.nach_faktor[k] = if b > 0.0 { (b * (std::f64::consts::LN_10 / 20.0)).exp() } else { 1.0 };
+                }
             }
 
             // 4. hoch tasten
@@ -742,6 +776,8 @@ impl Geraet for Limiter {
                 ein[k] = self.ein_ring[k].alt(self.latenz - 1);
                 self.ein_ring[k].schreiben(x[k]);
             }
+            let ein_roh = self.roh_ring.alt(self.latenz - 1) as f32;
+            self.roh_ring.schreiben(roh);
             // 7. Ausgang: Deckel wie eingestellt, 1:1 Abhören, Differenz abhören
             let aus = [
                 (y[0] + (ein[0] * deckel - 2.0 * y[0]) * differenz) * einheit,
@@ -771,12 +807,14 @@ impl Geraet for Limiter {
             self.eimer[0] = self.eimer[0].max(ein_beide);
             self.eimer[1] = self.eimer[1].max(aus_beide);
             self.eimer[2] = self.eimer[2].max(m_beide as f32);
+            self.eimer_roh = self.eimer_roh.max(ein_roh);
             self.eimer_zaehler += 1;
             if self.eimer_zaehler >= self.eimer_laenge {
                 let w = self.lautheit.werte();
-                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert });
+                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert, ein_roh: self.eimer_roh });
                 self.eimer_zaehler = 0;
                 self.eimer = [0.0; 3];
+                self.eimer_roh = 0.0;
             }
             self.alt_eimer[0] = self.alt_eimer[0].max(ein_beide);
             self.alt_eimer[1] = self.alt_eimer[1].max(aus_beide);
@@ -808,6 +846,8 @@ impl Geraet for Limiter {
         az.lufs_kurzzeit.setzen(w.kurzzeit);
         az.lufs_integriert.setzen(w.integriert);
         az.lautheitsbereich_lu.setzen(w.bereich_lu);
+        az.lautheitsbereich_von_lufs.setzen(w.bereich_von);
+        az.lautheitsbereich_bis_lufs.setzen(w.bereich_bis);
         az.lufs_momentan_hoechst.setzen(w.momentan_max);
         az.lufs_kurzzeit_hoechst.setzen(w.kurzzeit_max);
         az.kanal_momentan[0].setzen(w.kanal_momentan[0]);
@@ -839,6 +879,7 @@ impl Geraet for Limiter {
             self.anf_ring[k].fuellen(0.0);
             self.huell_halten[k].zuruecksetzen();
             self.huell_ring_g[k].fuellen(1.0);
+            self.nach_faktor[k] = 1.0;
             self.hoch[k].zuruecksetzen();
             self.runter[k].zuruecksetzen();
             self.hoch_sc[k].zuruecksetzen();
@@ -850,7 +891,10 @@ impl Geraet for Limiter {
             self.ein_ring[k].fuellen(0.0);
             self.dither_z[k].zuruecksetzen();
         }
+        self.roh_ring.fuellen(0.0);
+        self.eimer_roh = 0.0;
         self.huell.zuruecksetzen();
+        self.nach.zuruecksetzen();
         self.lautheit.alles_zuruecksetzen();
         self.wahre_spitze_hoechst = 0.0;
         self.spitze_hoechst = 0.0;

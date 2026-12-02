@@ -221,7 +221,7 @@ fn pdc_nach_verschieben_zwischen_kanaelen_und_drum_zeilen() {
     psd.warten(std::time::Duration::from_secs(10)).unwrap();
     psd.befehl(Befehl::Abspielen);
     let [ld, _] = psd.rendern(2048, 256);
-    // Der Limiter meldet seine Latenz selbst (OSY-60: 380 Samples bei 48 kHz): Kick (Ausgleich) und
+    // Der Limiter meldet seine Latenz selbst (OSY-60: 412 Samples bei 48 kHz): Kick (Ausgleich) und
     // Snare (Limiter) addieren sich genau dort
     let latenz = osynth_geraete::latenz(&EigenGeraet::Limiter(LimiterEinstellung::default()), SR as f64) as isize;
     let (spitze_i, spitze_w) = ld.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap();

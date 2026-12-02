@@ -9,7 +9,7 @@
 //! ## Rechenweg je Durchgang (B: Vorausschau-Limiter mit gehaltenem Minimum und FIR-Glättung)
 //! 1. Spitze `p[n]` des Stücks ab `x[n − 6]` (True Peak: Sample und sieben Punkte dahinter;
 //!    Sample-Deckel: nur das Sample). Der erste Durchgang nimmt dazu den langen Detektor
-//!    ([`Langspitze`], 32 Stützstellen) und setzt statt 12 überall 32.
+//!    ([`Langspitze`], 64 Stützstellen) und setzt statt 12 überall 64.
 //! 2. Nötige Minderung `m[n] = 1 − min(1, ziel / p[n])`.
 //! 3. Gleitendes Maximum von `m` über `12 + spanne` Werte, im ersten Durchgang danach ein
 //!    Release von 10 ms, dahinter das Dreieckfenster über `spanne + 1` Werte ([`Dreieck`]).
@@ -25,7 +25,7 @@
 //! Der Maßstab ist BS.1770-4 Anhang 2: Daran hält die Wachstufe das Ziel in allen Prüfsignalen
 //! genau (Test), wie das Vorbild (−1,000 dBTP, gemessen). Ein Messgerät mit längerem Filter
 //! liest bei Signalen, die bis zur halben Abtastrate gefüllt sind, mehr als Anhang 2: Zwölf
-//! Stützstellen können das nicht sehen. Der erste Durchgang liest deshalb zusätzlich mit 32
+//! Stützstellen können das nicht sehen. Der erste Durchgang liest deshalb zusätzlich mit 64
 //! Stützstellen. Gegen einen 64-Punkte-Sinc bleibt danach ein Rest (Zahlen im Test und im
 //! Bericht des Pakets); eine obere Schranke gibt es für solche Folgen bei keinem endlichen
 //! Filter.
@@ -115,7 +115,7 @@ impl Durchgang {
             (s, s)
         };
         if let Some(lang) = self.lang.as_mut() {
-            // Der kurze Detektor ist 10 Samples früher dran als der lange: seine Werte warten,
+            // Der kurze Detektor ist 26 Samples früher dran als der lange: seine Werte warten,
             // bis beide dasselbe Stück beurteilen. Es zählt der größere.
             let alt = self.kurz_ring[self.kurz_pos];
             self.kurz_ring[self.kurz_pos] = p;

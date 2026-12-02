@@ -102,7 +102,8 @@ fn material(t: &Geteilt, von: usize, n: usize, spitze: f32, abstand: usize) {
         let im_schlag = i % abstand;
         let ein = spitze * (-(im_schlag as f32) / 25.0).exp() + 0.05;
         let minderung = if ein > 1.0 { 20.0 * ein.log10() } else { 0.0 };
-        t.anzeige.limiter.verlauf.schieben(VerlaufPunkt { ein, aus: ein.min(1.0), minderung_db: minderung, lufs: -13.0, lufs_kurzzeit: -13.5, lufs_integriert: -14.0 });
+        // (ein_roh: vor der Verstärkung; die Vorgabe ist 0 dB, also derselbe Wert)
+        t.anzeige.limiter.verlauf.schieben(VerlaufPunkt { ein, aus: ein.min(1.0), minderung_db: minderung, lufs: -13.0, lufs_kurzzeit: -13.5, lufs_integriert: -14.0, ein_roh: ein });
     }
 }
 
@@ -285,6 +286,76 @@ fn osy60_limiter_einfuegen_bedienen_undo_sichern_und_wieder_oeffnen() {
     assert_eq!(neu.projekt.master.geraete.iter().find_map(|g| g.eigen.clone()), Some(EigenGeraet::Limiter(vorher)));
 }
 
+/// Ansicht (Anzeigeart, Maßstab, TP-Messung) kommt aus dem Projekt: Ein Projekt, das sie anders
+/// gespeichert hat, zeigt sie so; sie hat keine Parameter-ID und ändert keinen Parameter.
+#[test]
+fn ansicht_kommt_aus_dem_projekt() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, id) = mit_limiter(tmp.path());
+    assert_eq!(lesen(&a).ansicht, LimiterAnsicht::default());
+    assert_eq!((limiter::anzeigeart(&a.h.ctx, &id), limiter::massstab(&a.h.ctx, &id), limiter::tp_messung(&a.h.ctx, &id)), (LimiterAnzeigeart::Schnell, LimiterMassstab::Lautheit, true));
+    let vorher = EigenGeraet::Limiter(lesen(&a));
+    // wie nach dem Öffnen eines Projekts oder nach Rückgängig: Das Modell hat eine andere Ansicht
+    a.h.state_mut().einstellen(|p, _, _| {
+        if let Some(EigenGeraet::Limiter(l)) = &mut p.master.geraete[0].eigen {
+            l.ansicht = LimiterAnsicht { anzeigeart: LimiterAnzeigeart::Langsam, massstab: LimiterMassstab::K14, tp_messen: false };
+        }
+    });
+    a.schritte(4);
+    assert_eq!((limiter::anzeigeart(&a.h.ctx, &id), limiter::massstab(&a.h.ctx, &id), limiter::tp_messung(&a.h.ctx, &id)), (LimiterAnzeigeart::Langsam, LimiterMassstab::K14, false));
+    assert!(a.gibt_es("Maßstab: K-14") && a.gibt_es("Anzeigeart: Langsam"));
+    assert!(!a.gibt_es("Zeitskala: Kurzzeit"), "beim Maßstab K-14 steht das Lautheitsfeld nicht da");
+    // kein Parameter hat sich geändert
+    let jetzt = EigenGeraet::Limiter(lesen(&a));
+    for pid in 0..lp::ANZAHL {
+        assert_eq!(jetzt.wert(pid), vorher.wert(pid), "Parameter {pid}");
+    }
+    // Bilder und Tests dürfen eine Ansicht verlangen: Sie landet im Projekt
+    limiter::massstab_setzen(&a.h.ctx, &id, limiter::Massstab::Db48);
+    limiter::anzeigeart_setzen(&a.h.ctx, &id, limiter::Anzeigeart::Alles);
+    a.schritte(3);
+    assert_eq!(lesen(&a).ansicht, LimiterAnsicht { anzeigeart: LimiterAnzeigeart::Alles, massstab: LimiterMassstab::Db48, tp_messen: false });
+}
+
+/// Die Lautheitsmessung beginnt mit der Wiedergabe neu, außer es ist am Limiter abgeschaltet.
+#[test]
+fn wiedergabe_start_setzt_die_lautheitsmessung_zurueck() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, id) = mit_limiter(tmp.path());
+    a.schritte(6);
+    let g = a.app().engine().expect("Engine").geraet(&id).expect("der Limiter ist in der Engine");
+    let stand = || g.anzeige.limiter.ruecksetz_stand();
+    let vor = stand();
+    a.taste(Key::Space, Modifiers::NONE);
+    a.schritte(4);
+    assert_eq!(stand(), vor + 1, "Start der Wiedergabe setzt die Messung nicht zurück");
+    // Stop setzt nicht zurück
+    a.taste(Key::Space, Modifiers::NONE);
+    a.schritte(4);
+    assert_eq!(stand(), vor + 1);
+    // abgeschaltet: der nächste Start lässt die Messung stehen
+    a.h.state_mut().einstellen(|p, _, _| {
+        if let Some(EigenGeraet::Limiter(l)) = &mut p.master.geraete[0].eigen {
+            l.lautheit.auto_reset = false;
+        }
+    });
+    a.schritte(4);
+    a.taste(Key::Space, Modifiers::NONE);
+    a.schritte(4);
+    assert_eq!(stand(), vor + 1, "abgeschaltet, und die Messung wurde doch zurückgesetzt");
+    a.taste(Key::Space, Modifiers::NONE);
+    a.schritte(4);
+    // zwei Limiter, einer abgeschaltet: nur der andere wird zurückgesetzt
+    let projekt = a.projekt().clone();
+    assert_eq!(limiter::messungen_bei_start_zuruecksetzen(&projekt, |_| Some(g.clone())), 0);
+    let mut beide = projekt.clone();
+    beide.master.eigenes_geraet_hinzufuegen(EigenArt::Limiter);
+    assert_eq!(limiter::messungen_bei_start_zuruecksetzen(&beide, |_| Some(g.clone())), 1);
+    assert_eq!(stand(), vor + 2);
+}
+
 #[test]
 fn lautheit_massstab_anzeigeart_und_sidechain_quelle() {
     sandkasten();
@@ -325,6 +396,8 @@ fn lautheit_massstab_anzeigeart_und_sidechain_quelle() {
     assert!(limiter::tp_messung(&a.h.ctx, &id));
     a.klick_auf("True-Peak-Messung");
     assert!(!limiter::tp_messung(&a.h.ctx, &id) && a.gibt_es("Höchster Pegel am Ausgang: −0,9"));
+    // die Messart steht als Ansicht im Projekt (ohne Parameter-ID)
+    assert!(!lesen(&a).ansicht.tp_messen);
     // Klick auf die Zahl setzt sie zurück
     a.klick_auf("Höchster Pegel am Ausgang: −0,9");
     assert!(a.gibt_es("Höchster Pegel am Ausgang: −∞"));
@@ -360,6 +433,30 @@ fn lautheit_massstab_anzeigeart_und_sidechain_quelle() {
     assert!(a.gibt_es("Höchste Lautheit: +0,1"));
     a.klick_auf("Höchste Lautheit: +0,1");
     assert!(lesen_l(&a).hoechstwert_kurzzeit && a.gibt_es("Höchste Lautheit: −1,1"));
+    // Messung beim Start der Wiedergabe neu beginnen: Vorgabe an, im Menü der Zeitskala abschaltbar
+    assert!(lesen_l(&a).auto_reset);
+    a.klick_auf("Zeitskala: Integriert");
+    a.klick_auf("Beim Start der Wiedergabe zurücksetzen");
+    assert!(!lesen_l(&a).auto_reset);
+    a.klick_auf("Zeitskala: Integriert");
+    a.klick_auf("Beim Start der Wiedergabe zurücksetzen");
+    assert!(lesen_l(&a).auto_reset);
+
+    // Lautheitsbereich: die Klammer nennt seine Grenzen (10. und 95. Perzentil der Kurzzeitwerte)
+    az.lautheitsbereich_lu.setzen(6.5);
+    az.lautheitsbereich_von_lufs.setzen(-18.5);
+    az.lautheitsbereich_bis_lufs.setzen(-12.0);
+    a.schritte(3);
+    assert!(a.gibt_es("Lautheitsbereich 6,5 LU: −18,5 bis −12,0 LUFS"));
+    let klammer = flaeche(&mut a, "Lautheitsbereich 6,5 LU: −18,5 bis −12,0 LUFS");
+    // enger Bereich weiter oben: die Klammer wandert mit und wird kürzer
+    az.lautheitsbereich_lu.setzen(2.0);
+    az.lautheitsbereich_von_lufs.setzen(-13.0);
+    az.lautheitsbereich_bis_lufs.setzen(-11.0);
+    a.schritte(3);
+    let eng = flaeche(&mut a, "Lautheitsbereich 2,0 LU: −13,0 bis −11,0 LUFS");
+    assert!(eng.height() < klammer.height() * 0.5 && eng.bottom() < klammer.bottom() - 10.0 && eng.top() < klammer.top() + 1.0 + klammer.height(), "Klammer {klammer:?} → {eng:?}");
+    assert!((klammer.height() / eng.height() - 6.5 / 2.0).abs() < 0.4, "Höhe der Klammer folgt dem Bereich: {} und {}", klammer.height(), eng.height());
 
     // Anhalten und Zurücksetzen gehen an den Rechenkern
     a.klick_auf("Lautheitsmessung anhalten");
@@ -377,6 +474,7 @@ fn lautheit_massstab_anzeigeart_und_sidechain_quelle() {
     a.klick_auf("Maßstab: Lautheit");
     a.klick_auf("32 dB");
     assert_eq!(limiter::massstab(&a.h.ctx, &id), limiter::Massstab::Db32);
+    assert_eq!(lesen(&a).ansicht.massstab, LimiterMassstab::Db32, "der Maßstab steht nicht im Projekt");
     assert_eq!(flaeche(&mut a, "Limiter Verlauf").width().round(), 884.0);
     assert!(!a.gibt_es("Zeitskala: Integriert"), "das Lautheitsfeld steht noch da");
     a.klick_auf("Maßstab: 32 dB");
@@ -390,6 +488,7 @@ fn lautheit_massstab_anzeigeart_und_sidechain_quelle() {
         a.klick_auf(&knopf);
         a.klick_auf(&format!("Anzeige: {name}"));
         assert_eq!(limiter::anzeigeart(&a.h.ctx, &id), *art);
+        assert_eq!(lesen(&a).ansicht.anzeigeart, *art, "die Anzeigeart steht nicht im Projekt");
         assert!(!a.gibt_es("Anzeige: Aus"), "die Reihe schließt sich nach der Wahl nicht");
         // die Reihe liegt über der Fußleiste (wie im Vorbild): Maus wegnehmen, sonst klappt
         // das Dither-Feld darunter auf und verdeckt die Knopfgruppe

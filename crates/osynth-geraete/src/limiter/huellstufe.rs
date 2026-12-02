@@ -23,6 +23,13 @@
 //! den Reglern Attack und Release. Die Haltezeit wächst mit der Dauer der Begrenzung bis zu
 //! ihrem Höchstwert ([`Folger::halt_lade_ms`]).
 //!
+//! Zwei Zusätze, beide am Vorbild gemessen (M, `bericht.md` Abschnitt „Zweiter Schritt“):
+//! * [`Folger::zweipolig`]: Der Folger lädt über zwei Pole hintereinander. Sein Anstieg beginnt
+//!   dann flach und wird steiler (S-Form): Nach einer kurzen Spitze hat er fast nichts
+//!   geladen, nach einer langen alles.
+//! * [`HuellProfil::attack_aus_ms`]: Bei langem Attack blendet die Stufe aus; die
+//!   Transientenstufe arbeitet dann allein.
+//!
 //! ## Echtzeit
 //! Keine Speicherreservierung. [`Huellstufe::einstellen`] rechnet die Koeffizienten (mit `exp`),
 //! [`Huellstufe::schritt`] nur noch Additionen und Multiplikationen.
@@ -45,10 +52,18 @@ pub struct Folger {
     pub halt: [f64; 3],
     /// so lange muss begrenzt werden, bis die Haltezeit voll ist (0 = sofort)
     pub halt_lade_ms: f64,
+    /// Laden über zwei Pole hintereinander (jeder mit der Attack-Zeitkonstante): S-förmiger Anstieg
+    pub zweipolig: bool,
 }
 
 impl Folger {
-    pub const AUS: Folger = Folger { anteil: 0.0, an: [1.0, 0.0, 1.0], ab: [1.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
+    pub const AUS: Folger = Folger { anteil: 0.0, an: [1.0, 0.0, 1.0], ab: [1.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0, zweipolig: false };
+
+    /// Derselbe Folger, der über zwei Pole lädt
+    pub const fn zweipolig(mut self) -> Folger {
+        self.zweipolig = true;
+        self
+    }
 }
 
 /// `fest + faktor · regler^hoch`, nie negativ
@@ -70,6 +85,18 @@ pub struct HuellProfil {
     /// die Schwingung, und die Transientenstufe regelt jede Halbwelle (lauter, mehr Klirr im
     /// Bass). Haltezeit und Release gelten erst, wenn die Anforderung ganz weg ist.
     pub mittelt: bool,
+    /// Ab diesem Stand des Attack-Reglers (ms) blendet die Stufe aus: Ihr Anteil ist hier
+    /// halbiert, beim Doppelten fast null (`1 / (1 + (Attack / attack_aus_ms)⁸)`). 0 = nie.
+    /// (M: Bei Attack 2 s nimmt die langsame Stufe von Transparent und Dynamic auch nach 3 s
+    /// nichts; bei 275 ms arbeitet sie voll. A: wo dazwischen sie ausblendet.)
+    pub attack_aus_ms: f64,
+}
+
+impl HuellProfil {
+    /// Anteil der Stufe beim Stand `attack_ms` des Attack-Reglers gegenüber kurzem Attack (0 … 1)
+    pub fn attack_anteil(&self, attack_ms: f64) -> f64 {
+        if self.attack_aus_ms > 0.0 { 1.0 / (1.0 + (attack_ms.max(0.0) / self.attack_aus_ms).powi(8)) } else { 1.0 }
+    }
 }
 
 /// Fertig gerechnete Koeffizienten eines Folgers.
@@ -83,12 +110,15 @@ struct Koeff {
     halt_max: f64,
     /// Zuwachs des Haltevorrats je Sample Begrenzung
     halt_zuwachs: f64,
+    zweipolig: bool,
 }
 
 /// Zustand eines Folgers in einem Kanal.
 #[derive(Clone, Copy, Debug, Default)]
 struct Zustand {
     s: f64,
+    /// Stand des ersten Pols (nur bei zweipoligem Laden)
+    vor: f64,
     /// Haltevorrat in Samples
     vorrat: f64,
     /// Rest der laufenden Haltezeit in Samples
@@ -124,7 +154,7 @@ impl Huellstufe {
     pub fn einstellen(&mut self, p: &HuellProfil, attack_ms: f64, release_ms: f64, abtastrate: f64) {
         let fs = abtastrate.max(1.0);
         self.mittelt = p.mittelt;
-        let gesamt = 1.0 - p.mangel / (1.0 + release_ms.max(0.0) / p.mangel_ms.max(1e-3));
+        let gesamt = (1.0 - p.mangel / (1.0 + release_ms.max(0.0) / p.mangel_ms.max(1e-3))) * p.attack_anteil(attack_ms);
         for (k, f) in self.k.iter_mut().zip(&p.folger) {
             let halt_max = zeit_ms(&f.halt, release_ms) * 0.001 * fs;
             *k = Koeff {
@@ -133,6 +163,7 @@ impl Huellstufe {
                 ab: pol(zeit_ms(&f.ab, release_ms), fs),
                 halt_max,
                 halt_zuwachs: if f.halt_lade_ms > 0.0 { halt_max / (f.halt_lade_ms * 0.001 * fs) } else { halt_max },
+                zweipolig: f.zweipolig,
             };
         }
     }
@@ -143,13 +174,22 @@ impl Huellstufe {
         let mut aus = 0.0f64;
         for (k, z) in self.k.iter().zip(self.z[kanal].iter_mut()) {
             if k.anteil <= 0.0 {
+                // (ein ausgeblendeter Folger behält nichts: sonst stünde sein alter Stand wieder
+                // da, sobald der Attack-Regler ihn zurückholt)
+                z.s = 0.0;
+                z.vor = 0.0;
                 continue;
             }
             let ziel = k.anteil * v;
             if ziel > z.s || (self.mittelt && ziel > 0.0) {
                 // laden; mit `mittelt` auch nach unten, solange die Anforderung ansteht (der
                 // Folger steht dann beim Mittel der Anforderung statt bei ihrer Spitze)
-                z.s = ziel + k.an * (z.s - ziel);
+                if k.zweipolig {
+                    z.vor = ziel + k.an * (z.vor - ziel);
+                    z.s = z.vor + k.an * (z.s - z.vor);
+                } else {
+                    z.s = ziel + k.an * (z.s - ziel);
+                }
                 z.vorrat = (z.vorrat + k.halt_zuwachs).min(k.halt_max);
                 z.rest = z.vorrat;
             } else if ziel >= z.s - 1.0e-3 && ziel > 0.0 {
@@ -157,12 +197,17 @@ impl Huellstufe {
                 z.vorrat = (z.vorrat + k.halt_zuwachs).min(k.halt_max);
                 z.rest = z.vorrat;
             } else if z.rest >= 1.0 {
+                // (der erste Pol behält während der Haltezeit seinen Stand: Schwankt die
+                // Anforderung nur, etwa zwischen den Halbwellen eines Tons, geht das Laden danach
+                // weiter, statt jedes Mal neu zu beginnen)
                 z.rest -= 1.0;
             } else {
                 z.s = ziel + k.ab * (z.s - ziel);
+                z.vor = z.s;
                 z.vorrat = 0.0;
                 if z.s < RUHE {
                     z.s = 0.0;
+                    z.vor = 0.0;
                 }
             }
             aus = aus.max(z.s);
@@ -187,8 +232,8 @@ mod tests {
     const FS: f64 = 48_000.0;
 
     fn ein_folger(an_ms: f64, ab_ms: f64, halt_ms: f64) -> HuellProfil {
-        let f = Folger { anteil: 1.0, an: [an_ms, 0.0, 1.0], ab: [ab_ms, 0.0, 1.0], halt: [halt_ms, 0.0, 1.0], halt_lade_ms: 0.0 };
-        HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.0, mangel_ms: 100.0, mittelt: false }
+        let f = Folger { anteil: 1.0, an: [an_ms, 0.0, 1.0], ab: [ab_ms, 0.0, 1.0], halt: [halt_ms, 0.0, 1.0], halt_lade_ms: 0.0, zweipolig: false };
+        HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.0, mangel_ms: 100.0, mittelt: false, attack_aus_ms: 0.0 }
     }
 
     /// `dauer_ms` lang 10 dB Anforderung, dann 0; liefert den Verlauf danach
@@ -227,8 +272,8 @@ mod tests {
 
     #[test]
     fn regler_stellen_die_zeiten_und_der_mangel_haengt_am_release() {
-        let f = Folger { anteil: 1.0, an: [0.0, 0.3, 1.0], ab: [17.5, 0.33, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
-        let p = HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.2, mangel_ms: 215.0, mittelt: false };
+        let f = Folger { anteil: 1.0, an: [0.0, 0.3, 1.0], ab: [17.5, 0.33, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0, zweipolig: false };
+        let p = HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.2, mangel_ms: 215.0, mittelt: false, attack_aus_ms: 0.0 };
         // Attack 275 ms → tau 82,5 ms: nach 82,5 ms 63 % des erreichbaren Anteils
         let anteil_400 = 1.0 - 0.2 / (1.0 + 400.0 / 215.0);
         let (ende, _) = nach_burst(&p, 82.5, 275.0, 400.0, 1.0);
@@ -245,9 +290,9 @@ mod tests {
 
     #[test]
     fn maximum_der_folger_gibt_ein_release_das_vom_programm_abhaengt() {
-        let schnell = Folger { anteil: 1.0, an: [1.0, 0.0, 1.0], ab: [10.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
-        let langsam = Folger { anteil: 1.0, an: [200.0, 0.0, 1.0], ab: [400.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
-        let p = HuellProfil { folger: [schnell, langsam, Folger::AUS], mangel: 0.0, mangel_ms: 100.0, mittelt: false };
+        let schnell = Folger { anteil: 1.0, an: [1.0, 0.0, 1.0], ab: [10.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0, zweipolig: false };
+        let langsam = Folger { anteil: 1.0, an: [200.0, 0.0, 1.0], ab: [400.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0, zweipolig: false };
+        let p = HuellProfil { folger: [schnell, langsam, Folger::AUS], mangel: 0.0, mangel_ms: 100.0, mittelt: false, attack_aus_ms: 0.0 };
         let zeit_bis_halb = |dauer: f64| {
             let (ende, danach) = nach_burst(&p, dauer, 0.0, 0.0, 3000.0);
             danach.iter().position(|v| *v < ende / 2.0).unwrap() as f64 / 48.0
@@ -272,6 +317,58 @@ mod tests {
         assert!((halt(10.0) - 20.0).abs() < 2.0, "nach 10 ms: {} ms", halt(10.0));
         assert!((halt(50.0) - 100.0).abs() < 3.0, "nach 50 ms: {} ms", halt(50.0));
         assert!((halt(500.0) - 200.0).abs() < 3.0, "nach 500 ms: {} ms", halt(500.0));
+    }
+
+    #[test]
+    fn zweipolig_steigt_der_folger_in_s_form() {
+        // zwei Pole von je 20 ms: nach 10 ms erst 9 % (ein Pol: 39 %), nach 100 ms 96 %
+        let mut p = ein_folger(20.0, 100.0, 0.0);
+        let (ein_pol, _) = nach_burst(&p, 10.0, 0.0, 0.0, 1.0);
+        p.folger[0] = p.folger[0].zweipolig();
+        let (kurz, _) = nach_burst(&p, 10.0, 0.0, 0.0, 1.0);
+        let (lang, danach) = nach_burst(&p, 100.0, 0.0, 0.0, 400.0);
+        assert!((ein_pol - 3.93).abs() < 0.05 && (kurz - 0.90).abs() < 0.05, "nach 10 ms: ein Pol {ein_pol}, zwei Pole {kurz}");
+        assert!((lang - 9.60).abs() < 0.05, "nach 100 ms: {lang}");
+        // das Release beginnt beim erreichten Stand und fällt ohne Sprung
+        assert!(danach[0] <= lang && danach.windows(2).all(|w| w[1] <= w[0] + 1e-12));
+        // eine Anforderung, die jede vierte Probe aussetzt (6-kHz-Ton ohne gehaltene Anforderung),
+        // lädt mit Haltezeit fast so weit wie eine stetige; ohne den Stand des ersten Pols zu
+        // behalten, käme der Folger nicht vom Fleck
+        let mut q = p;
+        q.folger[0].halt = [5.0, 0.0, 1.0];
+        let mut h = Huellstufe::neu();
+        h.einstellen(&q, 0.0, 0.0, FS);
+        let mut ende = 0.0;
+        for n in 0..4800 {
+            ende = h.schritt(0, if n % 4 == 3 { 0.0 } else { 10.0 });
+        }
+        assert!(ende > 8.5 && ende < lang, "mit Lücken: {ende} dB nach 100 ms (stetig {lang})");
+        assert!((danach[(100.0 * 48.0) as usize] / lang - (-1.0f64).exp()).abs() < 0.01);
+        // ein neuer Anstieg aus dem Release beginnt beim Stand, nicht bei null
+        let mut h = Huellstufe::neu();
+        h.einstellen(&p, 0.0, 0.0, FS);
+        for _ in 0..9600 {
+            h.schritt(0, 10.0);
+        }
+        for _ in 0..480 {
+            h.schritt(0, 0.0);
+        }
+        let stand = h.wert(0);
+        let weiter = h.schritt(0, 10.0);
+        assert!(weiter >= stand && weiter < stand + 0.01, "{stand} → {weiter}");
+    }
+
+    #[test]
+    fn langer_attack_blendet_die_stufe_aus() {
+        let mut p = ein_folger(10.0, 100.0, 0.0);
+        p.attack_aus_ms = 650.0;
+        assert!((p.attack_anteil(275.0) - 1.0).abs() < 0.002 && (p.attack_anteil(650.0) - 0.5).abs() < 1e-12 && p.attack_anteil(2000.0) < 0.001);
+        let (voll, _) = nach_burst(&p, 1000.0, 275.0, 0.0, 1.0);
+        let (aus, _) = nach_burst(&p, 1000.0, 2000.0, 0.0, 1.0);
+        assert!(voll > 9.9 && aus < 0.01, "Attack 275 ms: {voll}, 2 s: {aus}");
+        // ohne die Angabe hängt der Anteil nicht am Attack
+        p.attack_aus_ms = 0.0;
+        assert_eq!(p.attack_anteil(10_000.0), 1.0);
     }
 
     #[test]

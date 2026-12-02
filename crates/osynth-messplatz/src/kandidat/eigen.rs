@@ -119,26 +119,32 @@
 //!
 //! ## Limiter (`eigen:limiter`)
 //! IDs und Bereiche aus [`osynth_modell::limiter_param`]. Die gemeldete Latenz hängt nur an der
-//! Abtastrate (48 kHz: 380 Samples), an keiner Einstellung.
+//! Abtastrate (48 kHz: 412 Samples), an keiner Einstellung.
 //!
 //! | ID | Parameter | Bereich | Werkseinstellung |
 //! |---|---|---|---|
 //! | 0 | Verstärkung | 0 … +30 dB | 0 dB |
-//! | 1 | Deckel | −30 … 0 dB (dBTP, wenn True Peak an ist) | −1 dB |
-//! | 2 | Stil | 0 Klar, 1 Transparent, 2 Druckvoll, 3 Laut, 4 Sanft, 5 Wuchtig, 6 Ausgewogen, 7 Gruppe | Klar |
 //! | 3 | Lookahead | 0 … 5 ms | 1,5 ms |
-//! | 4 | Attack | 0 … 10 000 ms (Reglerweg 10 s · n⁴) | 250 ms |
-//! | 5 | Release | 0 … 10 000 ms (Reglerweg (19 · n)³ ms, Ende 10 s) | 200 ms |
 //! | 6 | Kopplung Transienten | 0 … 1 (auch „50 %“) | 1 |
 //! | 7 | Kopplung Release | 0 … 1 | 1 |
-//! | 8 | Überabtastung | 0 Aus, 1 = 2×, 2 = 4×, 3 = 8×, 4 = 16×, 5 = 32× | Aus |
 //! | 9 | True Peak | Aus/An | An |
 //! | 10 | DC-Filter | Aus/An | Aus |
-//! | 11 | Dithering | 0 Aus, 1 = 16 Bit, 2 = 24 Bit, 3 = 18 Bit, 4 = 20 Bit, 5 = 22 Bit | Aus |
 //! | 12 | 1:1 Abhören | Aus/An | Aus |
 //! | 13 | Differenz abhören | Aus/An | Aus |
 //! | 14 | Rauschformung | 0 Flach, 1 Einfach, 2 Optimiert, 3 Gewichtet | Optimiert |
 //! | 15 | Sidechain löst aus | Aus/An (der Messplatz legt keine Sidechain an: ohne Wirkung) | Aus |
+//! | 16 | Stil | 0 Klar, 1 Transparent, 2 Druckvoll, 3 Laut, 4 Sanft, 5 Wuchtig, 6 Ausgewogen, 7 Gruppe | Klar |
+//! | 17 | Überabtastung | 0 Aus, 1 = 2×, 2 = 4×, 3 = 8×, 4 = 16×, 5 = 32× | Aus |
+//! | 18 | Dithering | 0 Aus, 1 = 16 Bit, 2 = 24 Bit, 3 = 18 Bit, 4 = 20 Bit, 5 = 22 Bit | Aus |
+//! | 19 | Deckel | −30 … 0 dB (dBTP, wenn True Peak an ist) | −1 dB |
+//! | 20 | Attack | 0 … 10 000 ms (Reglerweg 10 s · n⁴) | 250 ms |
+//! | 21 | Release | 0 … 10 000 ms (Reglerweg (19 · n)³ ms, Ende 10 s) | 200 ms |
+//!
+//! Die IDs 1, 2, 4, 5, 8 und 11 (Deckel, Stil, Attack, Release, Überabtastung, Dithering) gibt
+//! es weiter, mit Stufenzahl und Bereich von vor OSY-60 (Deckel −12 … 0 dB, fünf Stile,
+//! Attack und Release 10 … 1000 ms logarithmisch, Überabtastung bis 8×, Dither 16 und 24 Bit):
+//! Automation aus alten Projekten liegt normiert vor und trifft so dieselben Werte wie damals.
+//! Messreihen benutzen die IDs 16 bis 21.
 //!
 //! Die Stile entsprechen denen von Pro-L 2 so: Transparent → Transparent (1), Punchy → Wuchtig
 //! (5), Dynamic → Druckvoll (2), Allround → Ausgewogen (6), Aggressive → Laut (3), Modern →

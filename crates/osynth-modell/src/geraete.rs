@@ -2249,6 +2249,8 @@ impl LimiterStil {
         LimiterStil::Gruppe,
     ];
     pub const NAMEN: [&'static str; 8] = ["Klar", "Transparent", "Druckvoll", "Laut", "Sanft", "Wuchtig", "Ausgewogen", "Gruppe"];
+    /// Die fünf Stile vor OSY-60 (Stufen des alten Parameters [`limiter_param::STIL`])
+    pub const NAMEN_ALT: [&'static str; 5] = ["Klar", "Transparent", "Druckvoll", "Laut", "Sanft"];
     /// Reihenfolge für die Auswahl in der Oberfläche: erst die vier klassischen Stile (die
     /// Transientenstufe regelt jede Halbwelle), dann die vier klirrarmen.
     pub const REIHENFOLGE: [LimiterStil; 8] = [
@@ -2308,6 +2310,8 @@ impl LimiterUeberabtastung {
     pub const ALLE: [LimiterUeberabtastung; 6] =
         [LimiterUeberabtastung::Aus, LimiterUeberabtastung::X2, LimiterUeberabtastung::X4, LimiterUeberabtastung::X8, LimiterUeberabtastung::X16, LimiterUeberabtastung::X32];
     pub const NAMEN: [&'static str; 6] = ["Aus", "2×", "4×", "8×", "16×", "32×"];
+    /// Die vier Stufen vor OSY-60 (alter Parameter [`limiter_param::UEBERABTASTUNG`])
+    pub const NAMEN_ALT: [&'static str; 4] = ["Aus", "2×", "4×", "8×"];
 
     pub fn faktor(self) -> usize {
         1 << (self as usize)
@@ -2336,6 +2340,8 @@ pub enum LimiterDither {
 impl LimiterDither {
     pub const ALLE: [LimiterDither; 6] = [LimiterDither::Aus, LimiterDither::Bit16, LimiterDither::Bit24, LimiterDither::Bit18, LimiterDither::Bit20, LimiterDither::Bit22];
     pub const NAMEN: [&'static str; 6] = ["Aus", "16 Bit", "24 Bit", "18 Bit", "20 Bit", "22 Bit"];
+    /// Die drei Stufen vor OSY-60 (alter Parameter [`limiter_param::DITHER`])
+    pub const NAMEN_ALT: [&'static str; 3] = ["Aus", "16 Bit", "24 Bit"];
     /// Reihenfolge für die Auswahl in der Oberfläche
     pub const REIHENFOLGE: [LimiterDither; 6] = [LimiterDither::Aus, LimiterDither::Bit24, LimiterDither::Bit22, LimiterDither::Bit20, LimiterDither::Bit18, LimiterDither::Bit16];
 
@@ -2479,6 +2485,92 @@ impl LimiterLautheitsZeit {
     pub const NAMEN: [&'static str; 3] = ["Momentan", "Kurzzeit", "Integriert"];
 }
 
+/// Wie die laufende Pegelanzeige des Limiters läuft (Vorbild: Slow Down, Fast, Slow, Infinite,
+/// Off). Ansicht, kein Klang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterAnzeigeart {
+    /// Das Bild läuft langsam; das Signal schreibt sich nach rechts vor, am Rand springt das
+    /// Bild zurück
+    LangsamBisVoll,
+    /// gleichmäßig schnell
+    #[default]
+    Schnell,
+    /// gleichmäßig langsam (passt zur Kurzzeit-Lautheit)
+    Langsam,
+    /// alles seit dem Einschalten dieser Art; verdichtet sich bei jedem Füllen
+    Alles,
+    Aus,
+}
+
+impl LimiterAnzeigeart {
+    pub const ALLE: [LimiterAnzeigeart; 5] = [LimiterAnzeigeart::LangsamBisVoll, LimiterAnzeigeart::Schnell, LimiterAnzeigeart::Langsam, LimiterAnzeigeart::Alles, LimiterAnzeigeart::Aus];
+    pub const NAMEN: [&'static str; 5] = ["Langsam bis voll", "Schnell", "Langsam", "Alles", "Aus"];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+}
+
+/// Maßstab von Verlauf und Metern des Limiters (Vorbild: 16 dB, 32 dB, 48 dB, K-12, K-14, K-20,
+/// Loudness). Ansicht, kein Klang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterMassstab {
+    Db16,
+    Db32,
+    Db48,
+    K12,
+    K14,
+    K20,
+    /// mit dem Lautheitsfeld rechts
+    #[default]
+    Lautheit,
+}
+
+impl LimiterMassstab {
+    pub const ALLE: [LimiterMassstab; 7] = [LimiterMassstab::Db16, LimiterMassstab::Db32, LimiterMassstab::Db48, LimiterMassstab::K12, LimiterMassstab::K14, LimiterMassstab::K20, LimiterMassstab::Lautheit];
+    pub const NAMEN: [&'static str; 7] = ["16 dB", "32 dB", "48 dB", "K-12", "K-14", "K-20", "Lautheit"];
+    /// Text im Knopf
+    pub const KURZ: [&'static str; 7] = ["−16 dB", "−32 dB", "−48 dB", "K-12", "K-14", "K-20", "Lautheit"];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+
+    /// Bei den K-Maßstäben: so viele dB unter Vollaussteuerung liegt ihre 0.
+    pub fn k_db(self) -> Option<f64> {
+        match self {
+            LimiterMassstab::K12 => Some(12.0),
+            LimiterMassstab::K14 => Some(14.0),
+            LimiterMassstab::K20 => Some(20.0),
+            _ => None,
+        }
+    }
+}
+
+/// Ansicht des großen Fensters des Limiters: Anzeigeart der laufenden Pegelanzeige, Maßstab,
+/// Messart des Ausgangsmeters. Kein Klang; wird mit dem Projekt gespeichert, hat keine
+/// Parameter-ID und wechselt nicht mit dem Preset (wie [`MbAnsicht`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LimiterAnsicht {
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub anzeigeart: LimiterAnzeigeart,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub massstab: LimiterMassstab,
+    /// Das Ausgangsmeter misst wahre Spitzen (Knopf „TP“); begrenzt wird davon unabhängig
+    /// ([`LimiterEinstellung::true_peak`]).
+    #[serde(skip_serializing_if = "ist_wahr")]
+    pub tp_messen: bool,
+}
+
+impl Default for LimiterAnsicht {
+    fn default() -> Self {
+        LimiterAnsicht { anzeigeart: LimiterAnzeigeart::default(), massstab: LimiterMassstab::default(), tp_messen: true }
+    }
+}
+
 fn lim_ziel_eigen_std() -> f64 {
     -16.0
 }
@@ -2506,11 +2598,15 @@ pub struct LimiterLautheit {
     /// Bei „Integriert“: als Höchstwert den der Kurzzeit-Lautheit zeigen (sonst den momentanen)
     #[serde(skip_serializing_if = "ist_falsch")]
     pub hoechstwert_kurzzeit: bool,
+    /// Die Messung beginnt bei jedem Start der Wiedergabe neu (wie im Vorbild, abschaltbar).
+    /// Die Anwendung setzt sie dann zurück; der Rechenkern selbst sieht den Transport nicht.
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub auto_reset: bool,
 }
 
 impl Default for LimiterLautheit {
     fn default() -> Self {
-        LimiterLautheit { ziel: LimiterLautheitsZiel::default(), ziel_eigen_lufs: -16.0, skala: LimiterLautheitsSkala::default(), relativ: false, zeit: LimiterLautheitsZeit::default(), hoechstwert_kurzzeit: false }
+        LimiterLautheit { ziel: LimiterLautheitsZiel::default(), ziel_eigen_lufs: -16.0, skala: LimiterLautheitsSkala::default(), relativ: false, zeit: LimiterLautheitsZeit::default(), hoechstwert_kurzzeit: false, auto_reset: true }
     }
 }
 
@@ -2597,6 +2693,9 @@ pub struct LimiterEinstellung {
     /// Lautheitsanzeige: Ziel, Skala, Zeitmaß (ohne Einfluss auf den Klang)
     #[serde(skip_serializing_if = "ist_standard")]
     pub lautheit: LimiterLautheit,
+    /// Ansicht des großen Fensters (Anzeigeart, Maßstab, Messart des Ausgangsmeters); kein Klang
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ansicht: LimiterAnsicht,
 }
 
 impl Default for LimiterEinstellung {
@@ -2619,6 +2718,7 @@ impl Default for LimiterEinstellung {
             dither_form: LimiterDitherForm::default(),
             sidechain_ausloeser: false,
             lautheit: LimiterLautheit::default(),
+            ansicht: LimiterAnsicht::default(),
         }
     }
 }
@@ -2628,21 +2728,34 @@ impl LimiterEinstellung {
         use limiter_param::*;
         Some(match id {
             VERSTAERKUNG => self.verstaerkung_db,
-            DECKEL => self.deckel_db,
-            STIL => self.stil as u8 as f64,
+            // Die alten Parameter kennen nur ihren alten Bereich; der Wert selbst steht in den
+            // neuen (`…_VOLL`), siehe `limiter_param`
+            DECKEL => self.deckel_db.max(DECKEL_ALT_MIN_DB),
+            STIL => (self.stil as u8 as f64).min((LimiterStil::NAMEN_ALT.len() - 1) as f64),
             LOOKAHEAD => self.lookahead_ms,
-            ATTACK => self.attack_ms,
-            RELEASE => self.release_ms,
+            ATTACK => self.attack_ms.clamp(ZEIT_ALT_MS.0, ZEIT_ALT_MS.1),
+            RELEASE => self.release_ms.clamp(ZEIT_ALT_MS.0, ZEIT_ALT_MS.1),
             KOPPLUNG_TRANSIENTEN => self.kopplung_transienten,
             KOPPLUNG_RELEASE => self.kopplung_release,
-            UEBERABTASTUNG => self.ueberabtastung as u8 as f64,
+            UEBERABTASTUNG => (self.ueberabtastung as u8 as f64).min((LimiterUeberabtastung::NAMEN_ALT.len() - 1) as f64),
             TRUE_PEAK => self.true_peak as u8 as f64,
             DC_FILTER => self.dc_filter as u8 as f64,
-            DITHER => self.dither as u8 as f64,
+            // 18, 20 und 22 Bit kennt der alte Parameter nicht: Er zeigt dann die nächste alte Stufe
+            DITHER => match self.dither {
+                LimiterDither::Aus => 0.0,
+                LimiterDither::Bit16 | LimiterDither::Bit18 => 1.0,
+                LimiterDither::Bit24 | LimiterDither::Bit20 | LimiterDither::Bit22 => 2.0,
+            },
             EINHEIT => self.einheit_abhoeren as u8 as f64,
             DIFFERENZ => self.differenz_abhoeren as u8 as f64,
             DITHER_FORM => self.dither_form as u8 as f64,
             SIDECHAIN => self.sidechain_ausloeser as u8 as f64,
+            STIL_VOLL => self.stil as u8 as f64,
+            UEBERABTASTUNG_VOLL => self.ueberabtastung as u8 as f64,
+            DITHER_VOLL => self.dither as u8 as f64,
+            DECKEL_VOLL => self.deckel_db,
+            ATTACK_VOLL => self.attack_ms,
+            RELEASE_VOLL => self.release_ms,
             _ => return None,
         })
     }
@@ -2652,17 +2765,17 @@ impl LimiterEinstellung {
         let i = w as usize;
         match id {
             VERSTAERKUNG => self.verstaerkung_db = w,
-            DECKEL => self.deckel_db = w,
-            STIL => self.stil = LimiterStil::aus_index(i),
+            DECKEL | DECKEL_VOLL => self.deckel_db = w,
+            STIL | STIL_VOLL => self.stil = LimiterStil::aus_index(i),
             LOOKAHEAD => self.lookahead_ms = w,
-            ATTACK => self.attack_ms = w,
-            RELEASE => self.release_ms = w,
+            ATTACK | ATTACK_VOLL => self.attack_ms = w,
+            RELEASE | RELEASE_VOLL => self.release_ms = w,
             KOPPLUNG_TRANSIENTEN => self.kopplung_transienten = w,
             KOPPLUNG_RELEASE => self.kopplung_release = w,
-            UEBERABTASTUNG => self.ueberabtastung = LimiterUeberabtastung::aus_index(i),
+            UEBERABTASTUNG | UEBERABTASTUNG_VOLL => self.ueberabtastung = LimiterUeberabtastung::aus_index(i),
             TRUE_PEAK => self.true_peak = w >= 0.5,
             DC_FILTER => self.dc_filter = w >= 0.5,
-            DITHER => self.dither = LimiterDither::aus_index(i),
+            DITHER | DITHER_VOLL => self.dither = LimiterDither::aus_index(i),
             EINHEIT => self.einheit_abhoeren = w >= 0.5,
             DIFFERENZ => self.differenz_abhoeren = w >= 0.5,
             DITHER_FORM => self.dither_form = LimiterDitherForm::aus_index(i),
@@ -2672,7 +2785,8 @@ impl LimiterEinstellung {
     }
 }
 
-/// Parameter-IDs des Limiters (OSY-60). IDs 0 bis 12 gab es schon vor dem Ausbau.
+/// Parameter-IDs des Limiters (OSY-60). IDs 0 bis 12 gab es schon vor dem Ausbau; sie behalten
+/// Stufenzahl und Bereich von damals. Die vollen Listen und Bereiche tragen die IDs ab 16.
 pub mod limiter_param {
     use super::*;
 
@@ -2695,7 +2809,33 @@ pub mod limiter_param {
     pub const DITHER_FORM: u32 = 14;
     /// Die externe Sidechain löst aus
     pub const SIDECHAIN: u32 = 15;
-    pub const ANZAHL: u32 = 16;
+    // --- Parameter mit den vollen Listen und Bereichen (OSY-60) ---------------------------------
+    // Automation liegt normiert (0 … 1) im Projekt. Die alten Parameter 1, 2, 4, 5, 8 und 11
+    // behalten deshalb Stufenzahl und Bereich von vor OSY-60: Eine Spur aus einem alten Projekt
+    // trifft dieselben Stufen und Werte wie damals. Die Oberfläche und neue Automation benutzen
+    // die folgenden; beide schreiben dasselbe Feld der Einstellung.
+    /// Stil, alle acht ([`LimiterStil::ALLE`]); statt [`STIL`]
+    pub const STIL_VOLL: u32 = 16;
+    /// Überabtastung Aus bis 32×; statt [`UEBERABTASTUNG`]
+    pub const UEBERABTASTUNG_VOLL: u32 = 17;
+    /// Dither mit allen Wortbreiten ([`LimiterDither::ALLE`]); statt [`DITHER`]
+    pub const DITHER_VOLL: u32 = 18;
+    /// Deckel −30 … 0 dB; statt [`DECKEL`] (−12 … 0 dB)
+    pub const DECKEL_VOLL: u32 = 19;
+    /// Attack 0 … 10 s auf dem Reglerweg [`ATTACK_WEG`]; statt [`ATTACK`] (10 … 1000 ms, logarithmisch)
+    pub const ATTACK_VOLL: u32 = 20;
+    /// Release 0 … 10 s auf dem Reglerweg [`RELEASE_WEG`]; statt [`RELEASE`] (10 … 1000 ms, logarithmisch)
+    pub const RELEASE_VOLL: u32 = 21;
+    pub const ANZAHL: u32 = 22;
+
+    /// Unteres Ende des alten Parameters [`DECKEL`] in dB
+    pub const DECKEL_ALT_MIN_DB: f64 = -12.0;
+    /// Bereich der alten Parameter [`ATTACK`] und [`RELEASE`] in ms
+    pub const ZEIT_ALT_MS: (f64, f64) = (10.0, 1000.0);
+
+    /// Die alten Parameter mit ihrem Nachfolger: `(alt, voll)`.
+    pub const NACHFOLGER: [(u32, u32); 6] =
+        [(DECKEL, DECKEL_VOLL), (STIL, STIL_VOLL), (ATTACK, ATTACK_VOLL), (RELEASE, RELEASE_VOLL), (UEBERABTASTUNG, UEBERABTASTUNG_VOLL), (DITHER, DITHER_VOLL)];
 
     /// Reglerweg von Attack: `10 s · n⁴` an den Stützstellen (0 ms, 1 ms, 16 ms, 81 ms, 256 ms,
     /// 625 ms, 1,3 s, 2,4 s, 4,1 s, 6,6 s, 10 s), dazwischen gerade.
@@ -2711,21 +2851,27 @@ pub mod limiter_param {
         let d = LimiterEinstellung::default();
         Some(match id {
             VERSTAERKUNG => ParamBereich::linear(0.0, 30.0, d.verstaerkung_db, Db),
-            DECKEL => ParamBereich::linear(-30.0, 0.0, d.deckel_db, Db),
-            STIL => ParamBereich::auswahl(&LimiterStil::NAMEN, 0),
+            DECKEL => ParamBereich::linear(DECKEL_ALT_MIN_DB, 0.0, d.deckel_db, Db),
+            STIL => ParamBereich::auswahl(&LimiterStil::NAMEN_ALT, 0),
             LOOKAHEAD => ParamBereich::linear(0.0, 5.0, d.lookahead_ms, Ms),
-            ATTACK => ParamBereich::stuetzen(&ATTACK_WEG, d.attack_ms, Ms),
-            RELEASE => ParamBereich::stuetzen(&RELEASE_WEG, d.release_ms, Ms),
+            ATTACK => ParamBereich::log(ZEIT_ALT_MS.0, ZEIT_ALT_MS.1, d.attack_ms, Ms),
+            RELEASE => ParamBereich::log(ZEIT_ALT_MS.0, ZEIT_ALT_MS.1, d.release_ms, Ms),
             KOPPLUNG_TRANSIENTEN => ParamBereich::linear(0.0, 1.0, d.kopplung_transienten, Prozent),
             KOPPLUNG_RELEASE => ParamBereich::linear(0.0, 1.0, d.kopplung_release, Prozent),
-            UEBERABTASTUNG => ParamBereich::auswahl(&LimiterUeberabtastung::NAMEN, 0),
+            UEBERABTASTUNG => ParamBereich::auswahl(&LimiterUeberabtastung::NAMEN_ALT, 0),
             TRUE_PEAK => ParamBereich::schalter(d.true_peak),
             DC_FILTER => ParamBereich::schalter(d.dc_filter),
-            DITHER => ParamBereich::auswahl(&LimiterDither::NAMEN, 0),
+            DITHER => ParamBereich::auswahl(&LimiterDither::NAMEN_ALT, 0),
             EINHEIT => ParamBereich::schalter(d.einheit_abhoeren),
             DIFFERENZ => ParamBereich::schalter(d.differenz_abhoeren),
             DITHER_FORM => ParamBereich::auswahl(&LimiterDitherForm::NAMEN, LimiterDitherForm::Optimiert as usize),
             SIDECHAIN => ParamBereich::schalter(d.sidechain_ausloeser),
+            STIL_VOLL => ParamBereich::auswahl(&LimiterStil::NAMEN, 0),
+            UEBERABTASTUNG_VOLL => ParamBereich::auswahl(&LimiterUeberabtastung::NAMEN, 0),
+            DITHER_VOLL => ParamBereich::auswahl(&LimiterDither::NAMEN, 0),
+            DECKEL_VOLL => ParamBereich::linear(-30.0, 0.0, d.deckel_db, Db),
+            ATTACK_VOLL => ParamBereich::stuetzen(&ATTACK_WEG, d.attack_ms, Ms),
+            RELEASE_VOLL => ParamBereich::stuetzen(&RELEASE_WEG, d.release_ms, Ms),
             _ => return None,
         })
     }
@@ -2733,21 +2879,27 @@ pub mod limiter_param {
     pub fn name(id: u32) -> Option<&'static str> {
         Some(match id {
             VERSTAERKUNG => "Verstärkung",
-            DECKEL => "Deckel",
-            STIL => "Stil",
+            DECKEL => "Deckel (alt, bis −12 dB)",
+            STIL => "Stil (alt, fünf Stile)",
             LOOKAHEAD => "Lookahead",
-            ATTACK => "Attack",
-            RELEASE => "Release",
+            ATTACK => "Attack (alt, 10 ms bis 1 s)",
+            RELEASE => "Release (alt, 10 ms bis 1 s)",
             KOPPLUNG_TRANSIENTEN => "Kopplung Transienten",
             KOPPLUNG_RELEASE => "Kopplung Release",
-            UEBERABTASTUNG => "Überabtastung",
+            UEBERABTASTUNG => "Überabtastung (alt, bis 8×)",
             TRUE_PEAK => "True Peak",
             DC_FILTER => "DC-Filter",
-            DITHER => "Dithering",
+            DITHER => "Dithering (alt, 16 und 24 Bit)",
             EINHEIT => "1:1 Abhören",
             DIFFERENZ => "Differenz abhören",
             DITHER_FORM => "Rauschformung",
             SIDECHAIN => "Sidechain löst aus",
+            STIL_VOLL => "Stil",
+            UEBERABTASTUNG_VOLL => "Überabtastung",
+            DITHER_VOLL => "Dithering",
+            DECKEL_VOLL => "Deckel",
+            ATTACK_VOLL => "Attack",
+            RELEASE_VOLL => "Release",
             _ => return None,
         })
     }
@@ -3747,7 +3899,8 @@ mod tests {
         // die Parameter-IDs 0 bis 12 bedeuten dasselbe wie vorher, neue stehen dahinter
         use limiter_param::*;
         assert_eq!([VERSTAERKUNG, DECKEL, STIL, LOOKAHEAD, ATTACK, RELEASE, KOPPLUNG_TRANSIENTEN, KOPPLUNG_RELEASE, UEBERABTASTUNG, TRUE_PEAK, DC_FILTER, DITHER, EINHEIT], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-        assert_eq!([DIFFERENZ, DITHER_FORM, SIDECHAIN, ANZAHL], [13, 14, 15, 16]);
+        assert_eq!([DIFFERENZ, DITHER_FORM, SIDECHAIN], [13, 14, 15]);
+        assert_eq!([STIL_VOLL, UEBERABTASTUNG_VOLL, DITHER_VOLL, DECKEL_VOLL, ATTACK_VOLL, RELEASE_VOLL, ANZAHL], [16, 17, 18, 19, 20, 21, 22]);
         let g = EigenGeraet::Limiter(l);
         assert_eq!(g.wert(STIL), Some(3.0));
         assert_eq!(g.wert(UEBERABTASTUNG), Some(3.0));
@@ -3761,12 +3914,91 @@ mod tests {
             dither_form: LimiterDitherForm::Gewichtet,
             differenz_abhoeren: true,
             sidechain_ausloeser: true,
-            lautheit: LimiterLautheit { ziel: LimiterLautheitsZiel::Eigen, ziel_eigen_lufs: -11.5, skala: LimiterLautheitsSkala::Plus18, relativ: true, zeit: LimiterLautheitsZeit::Integriert, hoechstwert_kurzzeit: true },
+            lautheit: LimiterLautheit { ziel: LimiterLautheitsZiel::Eigen, ziel_eigen_lufs: -11.5, skala: LimiterLautheitsSkala::Plus18, relativ: true, zeit: LimiterLautheitsZeit::Integriert, hoechstwert_kurzzeit: true, auto_reset: false },
+            ansicht: LimiterAnsicht { anzeigeart: LimiterAnzeigeart::Alles, massstab: LimiterMassstab::K14, tp_messen: false },
             ..Default::default()
         });
         let j = serde_json::to_string(&neu).unwrap();
         assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), neu);
         assert!(j.contains(r#""stil":"gruppe""#) && j.contains(r#""ueberabtastung":"x32""#) && j.contains(r#""dither":"bit20""#) && j.contains(r#""dither_form":"gewichtet""#));
+        // Ansicht und Auto-Reset: stehen im Projekt, haben keine Parameter-ID, und was fehlt, hat
+        // seine Vorgabe (Schnell, Lautheit, TP-Messung an, Auto-Reset an)
+        assert!(j.contains(r#""ansicht":{"anzeigeart":"alles","massstab":"k14","tp_messen":false}"#) && j.contains(r#""auto_reset":false"#), "{j}");
+        let nur_art = r#"{"art":"limiter","ansicht":{"anzeigeart":"langsam_bis_voll"}}"#;
+        let EigenGeraet::Limiter(l) = serde_json::from_str::<EigenGeraet>(nur_art).unwrap() else { panic!("kein Limiter") };
+        assert_eq!(l.ansicht, LimiterAnsicht { anzeigeart: LimiterAnzeigeart::LangsamBisVoll, massstab: LimiterMassstab::Lautheit, tp_messen: true });
+        assert!(l.lautheit.auto_reset);
+        let ohne = EigenGeraet::Limiter(LimiterEinstellung { ansicht: LimiterAnsicht::default(), lautheit: LimiterLautheit::default(), ..l.clone() });
+        for id in 0..limiter_param::ANZAHL {
+            assert_eq!(EigenGeraet::Limiter(l.clone()).wert(id), ohne.wert(id), "Parameter {id} hängt an der Ansicht");
+        }
+        assert_eq!(LimiterMassstab::ALLE.map(|m| m.k_db()), [None, None, None, Some(12.0), Some(14.0), Some(20.0), None]);
+        assert_eq!(LimiterAnzeigeart::Alles.name(), "Alles");
+    }
+
+    #[test]
+    fn limiter_alte_automation_trifft_die_alten_stufen_und_werte() {
+        // Automation liegt normiert im Projekt. So bildeten die Parameter vor OSY-60 ab (Stand
+        // r521): Stil fünf Stufen, Überabtastung vier, Dither drei, Deckel −12 … 0 dB linear,
+        // Attack und Release 10 … 1000 ms logarithmisch. Dieselben normierten Werte treffen
+        // heute dieselben Stufen und Werte.
+        use limiter_param::*;
+        let mut g = EigenArt::Limiter.standard();
+        let limiter = |g: &EigenGeraet| -> LimiterEinstellung {
+            let EigenGeraet::Limiter(l) = g else { panic!("kein Limiter") };
+            l.clone()
+        };
+        for (n, stil) in [(0.0, LimiterStil::Klar), (0.25, LimiterStil::Transparent), (0.5, LimiterStil::Druckvoll), (0.75, LimiterStil::Laut), (1.0, LimiterStil::Sanft)] {
+            assert!(g.setzen_normiert(STIL, n));
+            assert_eq!(limiter(&g).stil, stil, "Stil bei {n}");
+            assert_eq!(g.normiert(STIL), Some(n));
+        }
+        for (n, stufe) in [(0.0, LimiterUeberabtastung::Aus), (1.0 / 3.0, LimiterUeberabtastung::X2), (2.0 / 3.0, LimiterUeberabtastung::X4), (1.0, LimiterUeberabtastung::X8)] {
+            g.setzen_normiert(UEBERABTASTUNG, n);
+            assert_eq!(limiter(&g).ueberabtastung, stufe, "Überabtastung bei {n}");
+        }
+        for (n, d) in [(0.0, LimiterDither::Aus), (0.5, LimiterDither::Bit16), (1.0, LimiterDither::Bit24)] {
+            g.setzen_normiert(DITHER, n);
+            assert_eq!(limiter(&g).dither, d, "Dither bei {n}");
+        }
+        for (n, db) in [(0.0, -12.0), (0.5, -6.0), (0.75, -3.0), (1.0, 0.0)] {
+            g.setzen_normiert(DECKEL, n);
+            assert!((limiter(&g).deckel_db - db).abs() < 1e-9, "Deckel bei {n}: {}", limiter(&g).deckel_db);
+        }
+        for (n, ms) in [(0.0, 10.0), (0.25, 31.622_776_6), (0.5, 100.0), (1.0, 1000.0)] {
+            g.setzen_normiert(ATTACK, n);
+            g.setzen_normiert(RELEASE, n);
+            let l = limiter(&g);
+            assert!((l.attack_ms - ms).abs() < 1e-6 && (l.release_ms - ms).abs() < 1e-6, "Zeiten bei {n}: {} und {}", l.attack_ms, l.release_ms);
+        }
+        // die alten Bereiche stehen unverändert da
+        let b = |id| bereich(id).unwrap();
+        assert_eq!((b(STIL).stufen(), b(UEBERABTASTUNG).stufen(), b(DITHER).stufen()), (5, 4, 3));
+        assert_eq!((b(DECKEL).min, b(DECKEL).max, b(DECKEL).skala), (-12.0, 0.0, ParamSkala::Linear));
+        assert_eq!((b(ATTACK).min, b(ATTACK).max, b(ATTACK).skala), (10.0, 1000.0, ParamSkala::Log));
+        assert_eq!((b(RELEASE).min, b(RELEASE).max, b(RELEASE).skala), (10.0, 1000.0, ParamSkala::Log));
+        // Jeder alte Parameter hat einen Nachfolger mit dem vollen Bereich; beide schreiben
+        // dasselbe Feld, und der alte zeigt Werte außerhalb seines Bereichs an dessen Rand
+        for (alt, voll) in NACHFOLGER {
+            assert!(b(voll).stufen() >= b(alt).stufen() && b(voll).min <= b(alt).min && b(voll).max >= b(alt).max, "{alt} → {voll}");
+            assert_ne!(name(alt), name(voll));
+            assert!(name(alt).unwrap().contains("(alt"), "{:?}", name(alt));
+        }
+        g.setzen(STIL_VOLL, LimiterStil::Gruppe as u8 as f64);
+        g.setzen(UEBERABTASTUNG_VOLL, 5.0);
+        g.setzen(DITHER_VOLL, LimiterDither::Bit20 as u8 as f64);
+        g.setzen(DECKEL_VOLL, -24.0);
+        g.setzen(ATTACK_VOLL, 0.0);
+        g.setzen(RELEASE_VOLL, 10_000.0);
+        let l = limiter(&g);
+        assert_eq!((l.stil, l.ueberabtastung, l.dither), (LimiterStil::Gruppe, LimiterUeberabtastung::X32, LimiterDither::Bit20));
+        assert_eq!((l.deckel_db, l.attack_ms, l.release_ms), (-24.0, 0.0, 10_000.0));
+        assert_eq!([g.wert(STIL), g.wert(UEBERABTASTUNG), g.wert(DITHER)], [Some(4.0), Some(3.0), Some(2.0)]);
+        assert_eq!([g.wert(DECKEL), g.wert(ATTACK), g.wert(RELEASE)], [Some(-12.0), Some(10.0), Some(1000.0)]);
+        assert_eq!([g.wert(STIL_VOLL), g.wert(UEBERABTASTUNG_VOLL), g.wert(DITHER_VOLL)], [Some(7.0), Some(5.0), Some(4.0)]);
+        assert_eq!([g.wert(DECKEL_VOLL), g.wert(ATTACK_VOLL), g.wert(RELEASE_VOLL)], [Some(-24.0), Some(0.0), Some(10_000.0)]);
+        // alle Parameter bleiben automatisierbar (keiner ändert die Latenz)
+        assert!((0..ANZAHL).all(|id| param_automatisierbar(EigenArt::Limiter, id)));
     }
 
     #[test]
@@ -3791,22 +4023,22 @@ mod tests {
         use limiter_param::*;
         let b = |id| bereich(id).unwrap();
         assert_eq!((b(LOOKAHEAD).min, b(LOOKAHEAD).max), (0.0, 5.0));
-        assert_eq!((b(ATTACK).min, b(ATTACK).max, b(ATTACK).standard), (0.0, 10_000.0, 250.0));
-        assert_eq!((b(RELEASE).min, b(RELEASE).max, b(RELEASE).standard), (0.0, 10_000.0, 200.0));
-        assert_eq!((b(DECKEL).min, b(DECKEL).max, b(DECKEL).standard), (-30.0, 0.0, -1.0));
+        assert_eq!((b(ATTACK_VOLL).min, b(ATTACK_VOLL).max, b(ATTACK_VOLL).standard), (0.0, 10_000.0, 250.0));
+        assert_eq!((b(RELEASE_VOLL).min, b(RELEASE_VOLL).max, b(RELEASE_VOLL).standard), (0.0, 10_000.0, 200.0));
+        assert_eq!((b(DECKEL_VOLL).min, b(DECKEL_VOLL).max, b(DECKEL_VOLL).standard), (-30.0, 0.0, -1.0));
         assert_eq!((b(VERSTAERKUNG).min, b(VERSTAERKUNG).max), (0.0, 30.0));
         // Reglerweg von Attack: 10 s · n⁴ (Mitte 625 ms, Viertel 39 ms wie am Vorbild abgelesen)
-        assert!((b(ATTACK).wert(0.5) - 625.0).abs() < 1e-9);
-        assert!((b(ATTACK).wert(0.25) - 48.5).abs() < 0.01, "zwischen den Stützstellen gerade: {}", b(ATTACK).wert(0.25));
-        assert!((b(ATTACK).normiert(250.0) - 0.3976).abs() < 0.003);
+        assert!((b(ATTACK_VOLL).wert(0.5) - 625.0).abs() < 1e-9);
+        assert!((b(ATTACK_VOLL).wert(0.25) - 48.5).abs() < 0.01, "zwischen den Stützstellen gerade: {}", b(ATTACK_VOLL).wert(0.25));
+        assert!((b(ATTACK_VOLL).normiert(250.0) - 0.3976).abs() < 0.003);
         // Reglerweg von Release: (19 · n)³ ms (Mitte 857 ms), Ende 10 s
-        assert!((b(RELEASE).wert(0.5) - 857.375).abs() < 1e-9);
-        assert_eq!(b(RELEASE).wert(1.0), 10_000.0);
-        assert_eq!(b(ATTACK).text(0.0), "0,0 ms");
-        assert_eq!(b(RELEASE).text(10_000.0), "10,00 s");
-        assert_eq!(b(STIL).stufen(), 8);
-        assert_eq!(b(UEBERABTASTUNG).stufen(), 6);
-        assert_eq!(b(DITHER).stufen(), 6);
+        assert!((b(RELEASE_VOLL).wert(0.5) - 857.375).abs() < 1e-9);
+        assert_eq!(b(RELEASE_VOLL).wert(1.0), 10_000.0);
+        assert_eq!(b(ATTACK_VOLL).text(0.0), "0,0 ms");
+        assert_eq!(b(RELEASE_VOLL).text(10_000.0), "10,00 s");
+        assert_eq!(b(STIL_VOLL).stufen(), 8);
+        assert_eq!(b(UEBERABTASTUNG_VOLL).stufen(), 6);
+        assert_eq!(b(DITHER_VOLL).stufen(), 6);
         assert_eq!(b(DITHER_FORM).standard, 2.0);
         // Lautheitsziele: −9, −14, −23, −24 LUFS und ein eigenes
         assert_eq!(LimiterLautheitsZiel::ALLE.map(|z| z.lufs()), [Some(-9.0), Some(-14.0), Some(-23.0), Some(-24.0), None]);

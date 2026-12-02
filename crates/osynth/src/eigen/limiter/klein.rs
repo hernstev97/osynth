@@ -28,7 +28,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
     }
     let mut z = zustand(&ctx, u.plugin_id);
     let verstaerkung = gezeigt(&ctx, u, l, lp::VERSTAERKUNG);
-    auffrischen(&ctx, u, &mut z, verstaerkung);
+    auffrischen(&ctx, u, &mut z);
     let farbe = if u.umgangen { theme::T_3 } else { theme::T_HI };
     let zeile = r.top() + theme::FS_NEBEN * 0.5 + 1.0;
     let mut zusatz = l.stil.name().to_string();
@@ -87,7 +87,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
         }
     }
     // Deckel-Linie
-    let y_deckel = theme::snap(y_von(gezeigt(&ctx, u, l, lp::DECKEL) as f32), ppp);
+    let y_deckel = theme::snap(y_von(gezeigt(&ctx, u, l, lp::DECKEL_VOLL) as f32), ppp);
     pc.line_segment([pos2(feld.left(), y_deckel), pos2(feld.right(), y_deckel)], theme::strich(ppp, theme::deckend(theme::AKZENT, 0.55)));
     // Pegelminderung im Augenblick als Zahl
     let gr_jetzt = z.messung.minderung();

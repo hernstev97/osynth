@@ -155,8 +155,8 @@ pub(crate) fn param_regler(ui: &mut Ui, id: Id, mitte: Pos2, d: f32, ring_d: f32
 /// der Reihenfolge des Vorbilds ([`LimiterStil::REIHENFOLGE`]).
 fn stil_knopf(ui: &mut Ui, rect: Rect, id: Id, l: &mut LimiterEinstellung, u: &Umfeld) {
     let ctx = ui.ctx().clone();
-    let b = lp::bereich(lp::STIL).expect("Stil");
-    let stufe = b.wert(crate::eigen::zeigen(&ctx, u.plugin_id, lp::STIL, b.normiert(l.stil as u8 as f64))).round() as usize;
+    let b = lp::bereich(lp::STIL_VOLL).expect("Stil");
+    let stufe = b.wert(crate::eigen::zeigen(&ctx, u.plugin_id, lp::STIL_VOLL, b.normiert(l.stil as u8 as f64))).round() as usize;
     let stil = LimiterStil::aus_index(stufe);
     let resp = ui.interact(rect, id, Sense::click());
     let name = format!("Stil: {}", stil.name());
@@ -182,7 +182,7 @@ fn stil_knopf(ui: &mut Ui, rect: Rect, id: Id, l: &mut LimiterEinstellung, u: &U
         }
     });
     if let Some(s) = wahl {
-        aendern(&ctx, l, u, &resp, lp::STIL, s as u8 as f64);
+        aendern(&ctx, l, u, &resp, lp::STIL_VOLL, s as u8 as f64);
     }
     resp.on_hover_text(stil.beschreibung());
 }
@@ -269,11 +269,11 @@ pub(crate) fn erweitert(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung, u:
     enden(&p, 160.0, 21.0 * g, "0 ms", "5 ms");
 
     titel(&p, 252.0, "ATTACK");
-    param_regler(ui, id.with("attack"), at(252.0, 57.5), 54.0 * g, 67.0 * g, l, u, lp::ATTACK, None, anker);
+    param_regler(ui, id.with("attack"), at(252.0, 57.5), 54.0 * g, 67.0 * g, l, u, lp::ATTACK_VOLL, None, anker);
     enden(&p, 252.0, 21.0 * g, "0 s", "10 s");
 
     titel(&p, 331.5, "RELEASE");
-    param_regler(ui, id.with("release"), at(331.5, 57.5), 54.0 * g, 67.0 * g, l, u, lp::RELEASE, None, anker);
+    param_regler(ui, id.with("release"), at(331.5, 57.5), 54.0 * g, 67.0 * g, l, u, lp::RELEASE_VOLL, None, anker);
     enden(&p, 331.5, 21.0 * g, "0 s", "10 s");
 
     titel(&p, 446.0, "KOPPLUNG");

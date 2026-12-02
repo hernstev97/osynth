@@ -281,7 +281,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
     let mut sc_zeile: Option<Rect> = None;
     if let Some(EigenGeraet::Limiter(l)) = &mut d.pl.eigen {
         // --- Latenz (an der Stelle, an der das Vorbild MIDI Learn hat)
-        let (latenz, rate) = u.geteilt.map(|g| (g.anzeige.limiter.latenz_samples.load(Ordering::Relaxed), g.anzeige.abtastrate.load(Ordering::Relaxed))).filter(|(_, r)| *r > 0).unwrap_or((380, 48_000));
+        let (latenz, rate) = u.geteilt.map(|g| (g.anzeige.limiter.latenz_samples.load(Ordering::Relaxed), g.anzeige.abtastrate.load(Ordering::Relaxed))).filter(|(_, r)| *r > 0).unwrap_or((412, 48_000));
         let text = format!("Latenz {} ms", theme::zahl(latenz as f64 * 1000.0 / rate as f64, 1));
         let r = Rect::from_min_max(pos2(plan.x(F_LATENZ), fuss.top() + 2.0), pos2(plan.x(F_TP) - 76.0, fuss.bottom() - 1.0));
         if r.width() > 60.0 {
@@ -323,7 +323,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
             let name = format!("Überabtastung: {}", LimiterUeberabtastung::NAMEN[i]);
             let resp = vorbild::textlink(ui, &PAL, id.with("os"), pos2(plan.x(F_OS.1), cy), Align2::LEFT_CENTER, LimiterUeberabtastung::NAMEN[i], &name, PAL.text, true);
             if let Some(w) = menue(&resp, "Überabtastung", &LimiterUeberabtastung::NAMEN, i) {
-                aendern(&ctx, l, u, &resp, lp::UEBERABTASTUNG, w as f64);
+                aendern(&ctx, l, u, &resp, lp::UEBERABTASTUNG_VOLL, w as f64);
             }
             resp.on_hover_text("Überabtastung: weniger Aliasing und genauere Spitzen, kostet Rechenzeit. Die Latenz bleibt gleich.");
         }
@@ -353,9 +353,9 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
         }
 
         // --- Deckel: Wert in der Leiste (senkrecht ziehen stellt, Doppelklick tippt), darüber das Ausgangsfeld
-        let bereich = lp::bereich(lp::DECKEL).expect("Deckel");
-        let modell = lesen(l, lp::DECKEL);
-        let wert = gezeigt(&ctx, u, l, lp::DECKEL);
+        let bereich = lp::bereich(lp::DECKEL_VOLL).expect("Deckel");
+        let modell = lesen(l, lp::DECKEL_VOLL);
+        let wert = gezeigt(&ctx, u, l, lp::DECKEL_VOLL);
         let einheit = if l.true_peak { "dBTP" } else { "dB" };
         let text = format!("Deckel: {} {einheit}", theme::zahl(wert, 1));
         let ob = malen::textbreite(&p, &text, font.clone()) + 16.0;
@@ -375,10 +375,10 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
             zi.weg -= delta.y as f64 * if fein { 0.01 } else { 0.1 };
             let neu = bereich.begrenzen(zi.deckel + zi.weg);
             let (start_v, start_d) = (zi.verstaerkung, zi.deckel);
-            aendern(&ctx, l, u, &oresp, lp::DECKEL, if fein { hundertstel(neu) } else { zehntel(neu) });
+            aendern(&ctx, l, u, &oresp, lp::DECKEL_VOLL, if fein { hundertstel(neu) } else { zehntel(neu) });
             if alt {
                 // gekoppelt: so viel leiser heraus, so viel lauter hinein
-                aendern(&ctx, l, u, &oresp, lp::VERSTAERKUNG, hundertstel(start_v - (lesen(l, lp::DECKEL) - start_d)));
+                aendern(&ctx, l, u, &oresp, lp::VERSTAERKUNG, hundertstel(start_v - (lesen(l, lp::DECKEL_VOLL) - start_d)));
             }
         }
         if oresp.drag_stopped() {
@@ -390,7 +390,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
         let tippt = bedien::eingabe_bei(&ctx, zahl);
         if tippt {
             if let Some(w) = bedien::zahlenfeld(ui, or, zahl, "Deckel", "", modell, &bereich, PAL.text_hell).wert {
-                aendern(&ctx, l, u, &oresp, lp::DECKEL, w);
+                aendern(&ctx, l, u, &oresp, lp::DECKEL_VOLL, w);
             }
         }
         let ofeld_b = 96.0;
@@ -459,7 +459,7 @@ fn ditherfeld(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
     let akt = reihenfolge.iter().position(|d| *d == l.dither).unwrap_or(0);
     let resp = ui.interact(Rect::NOTHING, id.with("naht"), Sense::hover());
     if let Some(w) = wahlzeile(ui, zeile(0), id.with("bits"), "Dither", "Dither Wortbreite", &namen, akt) {
-        aendern(&ctx, l, u, &resp, lp::DITHER, reihenfolge[w] as u8 as f64);
+        aendern(&ctx, l, u, &resp, lp::DITHER_VOLL, reihenfolge[w] as u8 as f64);
     }
     if let Some(w) = wahlzeile(ui, zeile(1), id.with("form"), "Rauschformung", "Rauschformung", &LimiterDitherForm::NAMEN, l.dither_form as usize) {
         aendern(&ctx, l, u, &resp, lp::DITHER_FORM, w as f64);
@@ -501,11 +501,11 @@ fn ausgangsfeld(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld)
     vorbild::aufklappfeld(ui, &PAL, id, rect, 40.0);
     let mitte = pos2(rect.center().x, rect.top() + 46.0);
     let anker = pos2(rect.center().x, rect.top() - 44.0);
-    let vorher = (lesen(l, lp::VERSTAERKUNG), lesen(l, lp::DECKEL));
-    let resp = param_regler(ui, id.with("deckel"), mitte, 54.0, 67.0, l, u, lp::DECKEL, None, anker);
+    let vorher = (lesen(l, lp::VERSTAERKUNG), lesen(l, lp::DECKEL_VOLL));
+    let resp = param_regler(ui, id.with("deckel"), mitte, 54.0, 67.0, l, u, lp::DECKEL_VOLL, None, anker);
     if resp.changed() && ui.input(|i| i.modifiers.alt) {
         // gekoppelt: so viel leiser heraus, so viel lauter hinein
-        let d = lesen(l, lp::DECKEL) - vorher.1;
+        let d = lesen(l, lp::DECKEL_VOLL) - vorher.1;
         aendern(&ctx, l, u, &resp, lp::VERSTAERKUNG, hundertstel(vorher.0 - d));
     }
     resp.on_hover_text("Deckel: höchster Pegel am Ausgang. Alt beim Ziehen: Die Verstärkung steigt um denselben Betrag.");
