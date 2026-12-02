@@ -82,6 +82,42 @@ pub fn kennlinie(b: &MbBand) -> Kennlinie {
     Kennlinie { art: b.art, schwelle: b.schwelle_db, bereich: b.bereich_db, ratio: b.ratio, knie: b.knie_db }
 }
 
+/// Einstellungen der Bänder aus dem Modell, wie der Rechenkern sie bekommt (je Platz).
+pub fn band_werte(e: &MbEinstellung) -> [BandWerte; MB_BAENDER] {
+    let mut w = [BandWerte::default(); MB_BAENDER];
+    for b in &e.baender {
+        if let Some(z) = w.get_mut(b.platz as usize) {
+            *z = BandWerte { benutzt: true, an: b.an, von: b.von_hz, bis: b.bis_hz, flanke_unten: b.flanke_unten, flanke_oben: b.flanke_oben, pegel: b.pegel_db, stumm: b.stumm, ..BandWerte::default() };
+        }
+    }
+    w
+}
+
+/// Die Bänder, wie der Rechenkern sie legt (je Platz; `None` = nicht angelegt oder ohne
+/// Platz): Überlappungen aufgelöst, mindestens 0,8 Oktaven breit, Grenzen am Rand offen,
+/// aneinanderstoßende Bänder teilen sich die Kante (`unten_geteilt`). Für die Oberfläche:
+/// Flächen der Bänder, Griffe an den Grenzen, Teilen und Lösen.
+pub fn geordnet(e: &MbEinstellung) -> [Option<kern::Geordnet>; MB_BAENDER] {
+    kern::ordnen(&band_werte(e), 24_000.0).0
+}
+
+/// Pegeländerung des ganzen Geräts in dB bei `f` Hz für die Gains `gain_db` je Platz (Bandpegel
+/// plus Regelung, mit Mix). Dieselben Bandgewichte wie im Rechenkern: im Modus „Dynamisch“
+/// wirken die Bänder nacheinander, sonst nebeneinander. Für die Kurven der Oberfläche
+/// (Pegelkurve, Bereichskurve, Summenkurve im Augenblick).
+pub fn kurve_db(e: &MbEinstellung, gain_db: &[f64; MB_BAENDER], f: f64) -> f64 {
+    let mut produkt = 1.0;
+    let mut summe = 1.0;
+    for (i, g) in geordnet(e).iter().enumerate() {
+        let Some(g) = g else { continue };
+        let form = linear::Bandform { unten: g.bauart.unten.map(|k| (k, g.von)), oben: g.bauart.oben.map(|k| (k, g.bis)) };
+        let beitrag = (10f64.powf(gain_db[i] / 20.0) - 1.0) * form.soll(f);
+        produkt *= 1.0 + beitrag;
+        summe += beitrag;
+    }
+    20.0 * if e.modus == MbModus::Dynamisch { produkt } else { summe }.max(1.0e-5).log10()
+}
+
 // ---------------------------------------------------------------------------
 // Überabtastung
 // ---------------------------------------------------------------------------

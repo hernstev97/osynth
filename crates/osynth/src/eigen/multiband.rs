@@ -5,8 +5,9 @@
 //! diese Datei durch das Fenster im Aussehen des Vorbilds (Bänder direkt im Spektrum ziehen).
 //! Was es dafür braucht, steht hier schon an einer Stelle: jeder Regler über seine
 //! Parameter-ID (`osynth_modell::multiband_param`), die Anzeige je Band
-//! (`osynth_geraete::multiband::MbAnzeige`), die Kurve aus den Bandgewichten
-//! ([`kurve_db`]) und die Analyzer-Abgriffe (`Anzeige::abgriff`).
+//! (`osynth_geraete::multiband::MbAnzeige`), die Lage der Bänder und die Kurve aus den
+//! Bandgewichten (`osynth_geraete::multiband::{geordnet, kurve_db}`) und die Analyzer-Abgriffe
+//! (`Anzeige::abgriff`).
 //!
 //! Aufbau von oben nach unten:
 //! - Übersicht: Frequenzachse mit den Bändern als Flächen, der Kurve der Pegeländerung (Bandpegel
@@ -21,8 +22,7 @@ use crate::malen;
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
-use osynth_geraete::multiband::kern::{BandWerte, ordnen};
-use osynth_geraete::multiband::linear::Bandform;
+use osynth_geraete::multiband::{geordnet, kurve_db};
 use osynth_modell::multiband_param as mp;
 use osynth_modell::{DynQuelle, MB_BAENDER, MbArt, MbEinstellung, MbKanal, MbModus, MbUeberabtastung};
 use std::sync::atomic::Ordering;
@@ -53,35 +53,6 @@ pub fn band_waehlen(ctx: &egui::Context, plugin_id: &str, platz: u8) {
 fn gewaehlt(ctx: &egui::Context, plugin_id: &str, m: &MbEinstellung) -> Option<u8> {
     let w: Option<u8> = ctx.data(|d| d.get_temp(wahl_id(plugin_id)));
     w.filter(|p| m.band(*p).is_some()).or_else(|| m.baender.first().map(|b| b.platz))
-}
-
-/// Werte eines Bands, wie der Rechenkern sie ordnet.
-fn band_werte(m: &MbEinstellung) -> [BandWerte; MB_BAENDER] {
-    let mut w = [BandWerte::default(); MB_BAENDER];
-    for b in &m.baender {
-        if let Some(z) = w.get_mut(b.platz as usize) {
-            *z = BandWerte { benutzt: true, an: b.an, von: b.von_hz, bis: b.bis_hz, flanke_unten: b.flanke_unten, flanke_oben: b.flanke_oben, pegel: b.pegel_db, stumm: b.stumm, ..BandWerte::default() };
-        }
-    }
-    w
-}
-
-/// Pegeländerung des ganzen Geräts in dB bei `f` Hz für die Gains `gain_db` je Platz (Bandpegel
-/// plus Regelung). Dieselben Bandgewichte wie im Rechenkern: im Modus „Dynamisch“ wirken die
-/// Bänder nacheinander, sonst nebeneinander.
-pub fn kurve_db(m: &MbEinstellung, gain_db: &[f64; MB_BAENDER], f: f64) -> f64 {
-    let (geordnet, _, _) = ordnen(&band_werte(m), 24_000.0);
-    let mut produkt = 1.0;
-    let mut summe = 1.0;
-    for (i, g) in geordnet.iter().enumerate() {
-        let Some(g) = g else { continue };
-        let form = Bandform { unten: g.bauart.unten.map(|k| (k, g.von)), oben: g.bauart.oben.map(|k| (k, g.bis)) };
-        let gain = 10f64.powf(gain_db[i] / 20.0);
-        let beitrag = (gain - 1.0) * form.soll(f);
-        produkt *= 1.0 + beitrag;
-        summe += beitrag;
-    }
-    20.0 * if m.modus == MbModus::Dynamisch { produkt } else { summe }.max(1.0e-5).log10()
 }
 
 /// Gain je Platz für die Kurve: Bandpegel plus Regelung im Augenblick, mit Mix.
@@ -164,7 +135,7 @@ fn uebersicht(ui: &mut Ui, rect: Rect, id: Id, m: &MbEinstellung, u: &Umfeld, wa
         pc.text(pos2(innen.right() - 3.0, y - 1.0), Align2::RIGHT_BOTTOM, format!("{} dB", theme::zahl(db as f64, 0)), theme::schrift(theme::FS_MIKRO), theme::T_3);
     }
     // Bänder als Flächen (geordnet, wie der Rechenkern sie legt)
-    let (geordnet, _, _) = ordnen(&band_werte(m), 24_000.0);
+    let geordnet = geordnet(m);
     let mut geklickt = None;
     for b in &m.baender {
         let i = b.platz as usize;

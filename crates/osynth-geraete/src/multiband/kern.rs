@@ -454,9 +454,6 @@ struct Band {
     faktor: [[Svf; MAX_ABSCHNITTE]; 2],
     faktor_n: usize,
     entworfen: [f64; 2],
-    /// Bandpass des Bands auf dem Signalweg (Solo im Modus „Dynamisch“)
-    solo: [[Svf; 2]; MAX_ABSCHNITTE],
-    solo_n: usize,
     // Ergebnis je Sample
     /// dynamische Pegeländerung in dB je Kanal (ohne Bandpegel)
     dyn_db: [f64; 2],
@@ -524,8 +521,6 @@ impl Band {
             faktor: [[Svf::neu(); MAX_ABSCHNITTE]; 2],
             faktor_n: 0,
             entworfen: [f64::NAN; 2],
-            solo: [[Svf::neu(); 2]; MAX_ABSCHNITTE],
-            solo_n: 0,
             dyn_db: [0.0; 2],
             gain: [1.0; 2],
             pegel_det: -200.0,
@@ -536,7 +531,7 @@ impl Band {
     }
 
     fn zuruecksetzen(&mut self) {
-        for s in self.det.iter_mut().chain(&mut self.solo) {
+        for s in self.det.iter_mut() {
             s[0].zuruecksetzen();
             s[1].zuruecksetzen();
         }
@@ -776,9 +771,6 @@ impl Kern {
                 *s = Svf::neu();
             }
         }
-        for s in b.solo.iter_mut() {
-            *s = [Svf::neu(); 2];
-        }
         b.entworfen = [f64::NAN; 2];
         b.faktor_n = b.bauart.dynamisch().abschnitte();
         if neu {
@@ -964,18 +956,13 @@ impl Kern {
             b.a_rel2 = koeff(r2, fs);
             // doppelt so langsam laden wie entladen, höchstens 250 ms (M: nach 1 s voll geladen)
             b.a_lade = koeff((2.0 * r2).min(0.25), fs);
-            // Solo-Bandpass auf dem Signalweg (nur „Dynamisch“ braucht ihn)
-            if self.modus == MbModus::Dynamisch {
-                let n = bandpass(&b.bauart, von, bis, fs, &mut ab);
-                b.solo_n = n;
-                for (s, c) in b.solo.iter_mut().zip(&ab[..n]) {
-                    s[0].ziel(c, schritte);
-                    s[1].ziel(c, schritte);
-                }
-            }
         }
         match self.modus {
-            MbModus::Dynamisch => self.takt_dynamisch(schritte),
+            MbModus::Dynamisch => {
+                self.takt_dynamisch(schritte);
+                // die Weiche läuft für das Solo mit
+                self.takt_minimal(schritte);
+            }
             MbModus::Minimal => self.takt_minimal(schritte),
             MbModus::Linear => {}
         }
@@ -1026,6 +1013,37 @@ impl Kern {
             // gleitende Grenzen
             let n = self.weichen_plan(|i| (self.baender[i].von.wert(), self.baender[i].bis.wert()), &mut plan, &mut bereiche);
             self.weichen[a].setzen(&plan[..n], self.fs, schritte);
+        }
+    }
+
+    /// Ein Sample durch die Weiche: jeder Bereich mit dem Gain seines Bands, Lücken unverändert.
+    /// `solo` (0 … 1) blendet auf die solo geschalteten Bänder allein über.
+    #[inline]
+    fn weiche_schritt(&mut self, xd: [f64; 2], solo: f64) -> [f64; 2] {
+        let blende = self.weichen_blende.weiter();
+        let (werte, baender) = (&self.werte, &self.baender);
+        let rechne = |weiche: &mut Weiche, bereiche: &[usize; MAX_KANTEN + 1]| {
+            weiche.schritt(xd, |r, s| {
+                let i = bereiche[r];
+                if i == usize::MAX {
+                    // Lücke: unbearbeitet, im Solo stumm
+                    [s[0] * (1.0 - solo), s[1] * (1.0 - solo)]
+                } else {
+                    let b = &baender[i];
+                    let anteil = if werte.baender[i].solo { 1.0 } else { 1.0 - solo };
+                    b.anwenden(s, [b.gain[0] * anteil, b.gain[1] * anteil])
+                }
+            })
+        };
+        let a = self.weiche_aktiv;
+        let (erste, zweite) = self.weichen.split_at_mut(1);
+        let (aktiv, andere) = if a == 0 { (&mut erste[0], &mut zweite[0]) } else { (&mut zweite[0], &mut erste[0]) };
+        let neu = rechne(aktiv, &self.bereiche[a]);
+        if blende < 1.0 {
+            let alt = rechne(andere, &self.bereiche[1 - a]);
+            [alt[0] + blende * (neu[0] - alt[0]), alt[1] + blende * (neu[1] - alt[1])]
+        } else {
+            neu
         }
     }
 
@@ -1115,7 +1133,6 @@ impl Kern {
         let mut y = match self.modus {
             MbModus::Dynamisch => {
                 let mut y = xd;
-                let mut allein = [0.0; 2];
                 for b in self.baender.iter_mut().filter(|b| b.benutzt) {
                     let mut v = if b.ms { zu_ms(y) } else { y };
                     if b.faktor_n == 0 {
@@ -1130,48 +1147,14 @@ impl Kern {
                     y = if b.ms { zu_lr(v) } else { v };
                 }
                 if solo > 0.0 {
-                    for (i, b) in self.baender.iter_mut().enumerate() {
-                        if !b.benutzt || !self.werte.baender[i].solo {
-                            continue;
-                        }
-                        let mut v = xd;
-                        for s in b.solo[..b.solo_n].iter_mut() {
-                            v = [s[0].schritt(v[0]), s[1].schritt(v[1])];
-                        }
-                        let v = b.anwenden(v, b.gain);
-                        allein = [allein[0] + v[0], allein[1] + v[1]];
-                    }
+                    // Solo: die Bänder aus der Weiche (wie im Modus „Minimal“), damit sich solo
+                    // gehörte Bänder zum Ganzen ergänzen (M: am Vorbild auf 0,000 dB)
+                    let allein = self.weiche_schritt(xd, 1.0);
                     y = [y[0] + solo * (allein[0] - y[0]), y[1] + solo * (allein[1] - y[1])];
                 }
                 y
             }
-            MbModus::Minimal => {
-                let blende = self.weichen_blende.weiter();
-                let (werte, baender) = (&self.werte, &self.baender);
-                let rechne = |weiche: &mut Weiche, bereiche: &[usize; MAX_KANTEN + 1]| {
-                    weiche.schritt(xd, |r, s| {
-                        let i = bereiche[r];
-                        if i == usize::MAX {
-                            // Lücke: unbearbeitet, im Solo stumm
-                            [s[0] * (1.0 - solo), s[1] * (1.0 - solo)]
-                        } else {
-                            let b = &baender[i];
-                            let anteil = if werte.baender[i].solo { 1.0 } else { 1.0 - solo };
-                            b.anwenden(s, [b.gain[0] * anteil, b.gain[1] * anteil])
-                        }
-                    })
-                };
-                let a = self.weiche_aktiv;
-                let (erste, zweite) = self.weichen.split_at_mut(1);
-                let (aktiv, andere) = if a == 0 { (&mut erste[0], &mut zweite[0]) } else { (&mut zweite[0], &mut erste[0]) };
-                let neu = rechne(aktiv, &self.bereiche[a]);
-                if blende < 1.0 {
-                    let alt = rechne(andere, &self.bereiche[1 - a]);
-                    [alt[0] + blende * (neu[0] - alt[0]), alt[1] + blende * (neu[1] - alt[1])]
-                } else {
-                    neu
-                }
-            }
+            MbModus::Minimal => self.weiche_schritt(xd, solo),
             MbModus::Linear => {
                 let f = self.faltung.as_mut().expect("Modus Linear hat eine Faltung");
                 let trocken = f.schritt(xd);

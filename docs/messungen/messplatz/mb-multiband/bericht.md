@@ -4,9 +4,10 @@ Stand: 02.12.2026. Vorbild: FabFilter Pro-MB als Windows-VST3 über yabridge, ge
 `osynth-messplatz` (48 kHz, Blockgröße 512), offline und stumm. Eigenes Gerät: `eigen:multiband`
 auf dem Branch `feat/osy-61-multiband-dsp`.
 
-**Das Vorbild wurde einmal geladen:** eine Messreihe mit 203 Fällen und `"halten": true`,
-ohne Fehler. Sie war zuvor mit `echo` trocken geprobt. Alles Weitere rechnet aus den
-gespeicherten Daten.
+**Das Vorbild wurde zweimal geladen**, je ein Prozessstart mit `"halten": true`, beide Reihen
+ohne Fehler: Reihe 1 mit 203 Fällen (zuvor mit `echo` trocken geprobt), Reihe 2 mit 22 Fällen
+für die Messarten aus Paket M (zuvor mit dem eigenen Gerät geprobt, Abschnitt 8). Damit ist
+das Budget von zwei Läufen aufgebraucht. Alles Weitere rechnet aus den gespeicherten Daten.
 
 ## Wie man es nachrechnet
 
@@ -23,6 +24,7 @@ python3 tools/messplatz/mb_multiband_abgleich.py abgleich        # Tabelle und B
   `target/messplatz/mb-eigen` und nicht im Repo.
 - [`abgleich.md`](abgleich.md): je Fall die größte Abweichung (194 Fälle), `abgleich.json`
   dasselbe als Daten.
+- `referenz2/` und `eigen2/reihe.json`: die zweite Reihe (`tools/messplatz/reihe_mb_multiband2.py`).
 
 Die Fälle: `n_` neutral (Summe der Bänder), `f_` Flanken über den Bandpegel, `k_` statische
 Kennlinie, `s_` Sprungantwort, `h_` Obertöne, `l_` Latenz, `p_` Reglerwege (nur Vorbild).
@@ -194,13 +196,48 @@ sind andere Abtastraten nicht gemessen (jede hätte es neu geladen).
 | THD bei 1 kHz ohne Überabtastung | −141 / −124 dB | Welligkeit der Hüllkurve (±0,04 dB); unhörbar. |
 | Latenz der Überabtastung | 34 / 39 und 40 / 45 Samples | eigene Halbbandfilter (100 dB Sperrdämpfung, Durchlass bis 20 kHz). |
 
-Nicht gemessen, weil der Messplatz es noch nicht kann (Paket M baut die Messarten): externe
-Sidechain am Vorbild, Stereo-Kopplung und Mitte/Seite (das Testsignal ist auf beiden Kanälen
-gleich), die Summe der Weiche als eigene Messart, Vor-Echo im Modus „Linear“. Diese Funktionen
-sind im eigenen Gerät gebaut und in `crates/osynth-geraete/tests/multiband.rs` gegen ihre
-Beschreibung im Handbuch geprüft, aber nicht gegen das Vorbild.
+**Am Vorbild nicht gemessen** (Abschnitt 8): externe Sidechain, freier Bereich der Erkennung,
+Stereo-Kopplung und „nur Mitte“ bzw. „nur Seite“. Die zweite Reihe hat diese Regler gesetzt,
+das Vorbild hat nicht darauf reagiert, weil sein Schalter „Expert Mode“ (ID 142) aus war; das
+war ein Fehler in meiner Planung, den die Trockenprobe mit dem eigenen Gerät nicht zeigen
+konnte. Diese Funktionen sind im eigenen Gerät gebaut und in
+`crates/osynth-geraete/tests/multiband.rs` gegen ihre Beschreibung im Handbuch geprüft, aber
+nicht gegen das Vorbild. Ein dritter Lauf (mit ID 142 = Enabled, sonst die Fälle der Reihe 2)
+würde das nachholen; den muss Steven freigeben.
 
 **Offen:** Im Modus „Dynamisch“ fehlt eine exakte Lösung für Bänder mit zwei verschieden
 steilen Kanten. Sie braucht die Nullstellen eines Polynoms bis zum achten Grad im Takt der
 Regelung, stetig verfolgt, damit die Filterabschnitte beim Regeln nicht springen. Das ist
 machbar, war in diesem Paket aber nicht sauber zu Ende zu bringen.
+
+## 8. Zweite Reihe: Summe der Weiche, Vor-Echo, Aliasing, Nachbarband, Mitte/Seite
+
+Mit den Messarten aus Paket M (`"summe"`, `"neutral"`, `vorecho`, `aliasprofil`, `band`,
+`"kanaele"`). Je Zeile Vorbild / eigen.
+
+| Messung | Vorbild | eigen |
+|---|---|---|
+| Summe der Weiche, drei Bänder über alles, jedes solo gemessen und komplex addiert, gegen das Ganze: Dynamisch | 0,0000 dB | 0,0000 dB |
+| dasselbe, Linear | 0,0000 dB | 0,0009 dB |
+| dasselbe, Minimal | 0,0000 dB | 0,0000 dB |
+| Vor-Echo, Linear, Band 200–2000 Hz mit −12 dB, 24 dB/Okt: Energie vor der Latenz | −18,03 dB | −18,03 dB |
+| dasselbe mit 48 dB/Okt | −17,44 dB | −17,44 dB |
+| Vor-Echo, Dynamisch | keines | keines |
+| Aliasing über die Frequenz, schnellste Regelung, ohne Überabtastung (schlechtester Wert) | −31,7 dB | −66,8 dB |
+| dasselbe mit 2× / 4× | −44,8 / −57,9 dB | −61,7 / −61,6 dB |
+| Nachbarband: Auslöser 300 Hz im Band 100–1000 Hz (12 dB Regelung), Messton 4 kHz im Band darüber, alle drei Modi | −0,02 dB | −0,02 dB |
+| Messton 600 Hz im selben Band | −9,19 dB | −9,19 dB |
+| Balance Mitte/Seite (Seite −6 dB), Signal nur links, Band 200–2000 Hz: Mitte / Seite bei 632 Hz | −6,02 / −11,87 dB | −6,02 / −11,87 dB (über die Frequenz 0,00 dB Abweichung) |
+| externe Sidechain, Auslöser 1 kHz | reagiert nicht (Expert Mode aus) | −10,2 dB, Attack 1,2 ms, Release 175 ms bis 63 % |
+| freier Bereich 3–8 kHz, Auslöser 5 kHz / 700 Hz an der Sidechain | reagiert nicht | −9,8 dB / 0,0 dB |
+| nur Mitte, Signal nur links: Mitte / Seite | −18,0 / −18,0 dB (wie voll gekoppelt) | −18,0 / −6,0 dB |
+| nur Seite, Signal nur links: Mitte / Seite | −18,0 / −18,0 dB | −6,0 / −18,0 dB |
+
+Ein Band regelt das Nachbarband nicht mit: 0,02 dB bei 12 dB Regelung, in allen drei Modi und
+am Vorbild wie hier. Die Summe der solo gehörten Bänder ergibt in jedem Modus das Ganze; im
+Modus „Dynamisch“ kommen die Solo-Bänder dafür aus der Weiche des Modus „Minimal“ (vorher
+aus einzelnen Bandpässen: 0,115 dB Abweichung).
+
+Die drei Fälle zur Stereo-Kopplung (Auslöser nur links, Messton auf beiden Kanälen) sagen
+nichts aus: Die Messart wertet den Verlauf nur links aus, und ihre Kennzahl „rechts gegen
+links“ enthält den Auslöser selbst. Sie stehen der Vollständigkeit halber in den Daten.

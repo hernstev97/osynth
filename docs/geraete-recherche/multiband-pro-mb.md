@@ -4,7 +4,7 @@ Stand: 02.12.2026, für OSY-61. Quellen sind das öffentliche Handbuch (alle 28 
 `https://www.fabfilter.com/help/pro-mb/`), die Produktseite
 (`https://www.fabfilter.com/products/pro-mb-multiband-compressor-plug-in`), die Parameterliste,
 die das Plugin dem Host meldet (`docs/messungen/messplatz/osy87/promb-parameter.txt`) und
-Messungen am Messplatz (`docs/messungen/messplatz/mb-multiband/`). Keine Plugin-Datei wurde
+Messungen am Messplatz (`docs/messungen/messplatz/mb-multiband/`, zwei Läufe). Keine Plugin-Datei wurde
 gelesen oder zerlegt.
 
 Kennzeichnung: **(B)** belegt durch Handbuch oder Parameterliste, **(M)** am Messplatz
