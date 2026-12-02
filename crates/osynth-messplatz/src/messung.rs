@@ -1,6 +1,6 @@
 //! Messen: Kandidat und Plan ergeben eine Rohaufnahme. Dazu Standardpläne und die CPU-Messung.
 //! Paket Analyse.
-use crate::aufnahme::{Abschnitt, Aufnahme, Fall, PegelSegment, Plan, SCHEMA, Stereo, TonSegment};
+use crate::aufnahme::{Abschnitt, Aufnahme, Fall, Kanaele, PegelSegment, Plan, SCHEMA, Stereo, TonSegment};
 use crate::ergebnis::Leistung;
 use crate::kandidat::Kandidat;
 use crate::referenz::Referenz;
@@ -18,6 +18,25 @@ pub const STANDARD_AMPLITUDE: f64 = 0.25;
 /// Fehler: ungültiger Plan oder Name, Fehler des Kandidaten, Antwort mit anderer Länge als das
 /// Testsignal, oder eine gemeldete Latenz, die sich während der Aufnahme ändert.
 pub fn aufnehmen(kandidat: &mut dyn Kandidat, name: &str, plan: Plan, soll: Option<Referenz>) -> Result<Aufnahme, String> {
+    aufnehmen_mit(kandidat, name, plan, soll, &Zusatz::default())
+}
+
+/// Was eine Aufnahme über Plan und Kandidat hinaus bestimmt. Die Vorgabe ist das Verhalten von
+/// [`aufnehmen`]: beide Kanäle gleich, ausgewertet wird links.
+#[derive(Clone, Debug, Default)]
+pub struct Zusatz {
+    /// Kanal-Weg des Testsignals und Paar der Ausgänge (Verfahren, Abschnitt „Kanäle“)
+    pub kanaele: Option<Kanaele>,
+    /// Samples des Testsignals, wenn die Quelle des Plans eine Datei ist
+    pub stimulus: Option<Stereo>,
+    /// Frequenzgang: Abweichung von 0 dB und von der reinen Verzögerung melden
+    pub neutral: bool,
+}
+
+/// Wie [`aufnehmen`], mit Kanal-Weg und (für Dateien) fertigem Testsignal. Verlangt der Plan ein
+/// Signal am Neben-Eingang (Band-Messung mit Auslöser an der Sidechain), bekommt der Kandidat es
+/// über [`Kandidat::rechnen_mit`]; hat er keinen Neben-Eingang, ist das ein Fehler.
+pub fn aufnehmen_mit(kandidat: &mut dyn Kandidat, name: &str, plan: Plan, soll: Option<Referenz>, zusatz: &Zusatz) -> Result<Aufnahme, String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_+-.".contains(c)) {
         return Err(format!("Name des Falls „{name}“: erlaubt sind nur a–z, 0–9 und _ + - ."));
     }
@@ -28,8 +47,33 @@ pub fn aufnehmen(kandidat: &mut dyn Kandidat, name: &str, plan: Plan, soll: Opti
     }
     kandidat.neu_starten()?;
     let latenz = kandidat.latenz();
-    let stimulus = Stereo::doppelt(crate::signal::erzeugen(&plan, abtastrate, latenz));
-    let antwort = kandidat.rechnen(&stimulus)?;
+    let ist_datei = matches!(&plan, Plan::Spitzen { quelle: crate::aufnahme::Quelle::Datei { .. }, .. } | Plan::Lautheit { quelle: crate::aufnahme::Quelle::Datei { .. }, .. });
+    let mut stimulus = match (&zusatz.stimulus, ist_datei) {
+        (Some(s), true) => {
+            let soll_laenge = crate::signal::laenge(&plan);
+            if s.l.len() != soll_laenge || s.r.len() != soll_laenge {
+                return Err(format!("Testsignal aus der Datei hat {} Samples, der Plan nennt {soll_laenge}", s.l.len()));
+            }
+            let mut s = s.clone();
+            s.l.resize(soll_laenge + latenz as usize, 0.0);
+            s.r.resize(soll_laenge + latenz as usize, 0.0);
+            s
+        }
+        (None, true) => return Err("Die Quelle des Plans ist eine Datei, aber ihre Samples fehlen".into()),
+        (Some(_), false) => return Err("Ein fertiges Testsignal gibt es nur für Pläne mit einer Datei als Quelle".into()),
+        (None, false) => crate::signal::erzeugen_stereo(&plan, abtastrate, latenz),
+    };
+    if let Some(k) = zusatz.kanaele {
+        let [fl, fr] = k.ein.faktoren();
+        // Faktoren 0, 1 und −1: exakt in 32 Bit
+        stimulus.l.iter_mut().for_each(|v| *v *= fl);
+        stimulus.r.iter_mut().for_each(|v| *v *= fr);
+    }
+    let sidechain = crate::signal::sidechain(&plan, latenz);
+    if sidechain.is_some() && !kandidat.hat_sidechain() {
+        return Err(format!("{}: Der Plan legt den Auslöser an den Neben-Eingang (Sidechain), der Kandidat hat keinen", kandidat.info().name));
+    }
+    let antwort = kandidat.rechnen_mit(&stimulus, sidechain.as_ref())?;
     if antwort.l.len() != stimulus.len() || antwort.r.len() != stimulus.len() {
         return Err(format!("Antwort hat {} / {} Samples (links / rechts), das Testsignal {}", antwort.l.len(), antwort.r.len(), stimulus.len()));
     }
@@ -37,8 +81,56 @@ pub fn aufnehmen(kandidat: &mut dyn Kandidat, name: &str, plan: Plan, soll: Opti
     if latenz_danach != latenz {
         return Err(format!("gemeldete Latenz hat sich während der Aufnahme geändert: {latenz} → {latenz_danach} Samples"));
     }
-    let fall = Fall { schema: SCHEMA, name: name.into(), abtastrate, blockgroesse: kandidat.blockgroesse() as u32, latenz_gemeldet: latenz, kandidat: kandidat.info(), plan, soll };
+    let fall = Fall {
+        schema: SCHEMA,
+        name: name.into(),
+        abtastrate,
+        blockgroesse: kandidat.blockgroesse() as u32,
+        latenz_gemeldet: latenz,
+        kandidat: kandidat.info(),
+        plan,
+        soll,
+        kanaele: zusatz.kanaele,
+        ausgang: None,
+        neutral: zusatz.neutral,
+        teile: Vec::new(),
+    };
     Ok(Aufnahme { fall, stimulus, antwort })
+}
+
+/// Summe mehrerer Messungen desselben Kandidaten (Verfahren 14): Die Antworten der Teile werden
+/// Sample für Sample in 64 Bit addiert und auf 32 Bit gerundet. Das Ergebnis ist eine Aufnahme
+/// wie jede andere (Impuls oder Sweep) und wird genauso ausgewertet.
+///
+/// Alle Teile brauchen denselben Plan, dieselbe Abtastrate und denselben Kanal-Weg. Melden sie
+/// verschiedene Latenzen, gilt die größte; kürzere Aufnahmen werden mit Stille aufgefüllt.
+pub fn summieren(name: &str, teile: &[&Aufnahme]) -> Result<Aufnahme, String> {
+    let erste = teile.first().ok_or("Summe: keine Teile")?;
+    if !matches!(erste.fall.plan, Plan::Impuls { .. } | Plan::Sweep { .. }) {
+        return Err(format!("Summe: nur für Frequenzgänge (Impuls oder Sweep), nicht für „{}“", erste.fall.plan.art()));
+    }
+    for t in teile {
+        if t.fall.plan != erste.fall.plan || t.fall.abtastrate != erste.fall.abtastrate || t.fall.kanaele != erste.fall.kanaele {
+            return Err(format!("Summe: „{}“ und „{}“ sind mit verschiedenem Testsignal, verschiedener Abtastrate oder verschiedenem Kanal-Weg gemessen", erste.fall.name, t.fall.name));
+        }
+    }
+    let latenz = teile.iter().map(|t| t.fall.latenz_gemeldet).max().unwrap_or(0);
+    let laenge = crate::signal::laenge(&erste.fall.plan) + latenz as usize;
+    let addieren = |kanal: fn(&Stereo) -> &Vec<f32>| -> Vec<f32> { (0..laenge).map(|n| teile.iter().map(|t| kanal(&t.antwort).get(n).copied().unwrap_or(0.0) as f64).sum::<f64>() as f32).collect() };
+    let mut stimulus = teile.iter().max_by_key(|t| t.fall.latenz_gemeldet).map(|t| t.stimulus.clone()).unwrap_or_default();
+    stimulus.l.resize(laenge, 0.0);
+    stimulus.r.resize(laenge, 0.0);
+    let mut fall = erste.fall.clone();
+    fall.name = name.into();
+    fall.latenz_gemeldet = latenz;
+    fall.kandidat.name = format!("Summe von {} Messungen: {}", teile.len(), erste.fall.kandidat.name);
+    fall.kandidat.spec = "summe".into();
+    fall.kandidat.parameter = Vec::new();
+    fall.kandidat.zustand_sha256 = None;
+    fall.soll = None;
+    fall.neutral = true;
+    fall.teile = teile.iter().map(|t| t.fall.name.clone()).collect();
+    Ok(Aufnahme { fall, stimulus, antwort: Stereo { l: addieren(|s| &s.l), r: addieren(|s| &s.r) } })
 }
 
 /// Erste Blöcke, die bei der CPU-Messung nicht zählen.

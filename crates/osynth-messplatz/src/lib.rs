@@ -19,6 +19,8 @@
 //! | [`signal`] | Testsignale aus einem Plan erzeugen |
 //! | [`analyse`] | Aus einer Rohaufnahme ein Ergebnis rechnen |
 //! | [`messung`] | Kandidat + Plan → Rohaufnahme; Standardpläne; CPU-Messung |
+//! | [`programm`] | das deterministische Programmsignal |
+//! | [`tafel`] | Kennzahlen und Kurven der neuen Ergebnisarten für Bericht, Bilder, Vergleich |
 //! | [`referenz`] | Prüfgeräte mit geschlossener Formel (Zeitbereich) |
 //! | [`soll`] | Sollwerte der Prüfgeräte (aus den Formeln, nicht aus dem Zeitbereich) |
 //! | [`ausgabe`] | WAV, JSON, Bilder (SVG), Berichte (Markdown), Vergleich zweier Kandidaten |
@@ -33,10 +35,12 @@ pub mod ergebnis;
 pub mod kandidat;
 pub mod messreihe;
 pub mod messung;
+pub mod programm;
 pub mod pruefreihe;
 pub mod referenz;
 pub mod signal;
 pub mod soll;
+pub mod tafel;
 
 /// Untergrenze für dB-Werte (0 wird als −400 geschrieben).
 pub const DB_BODEN: f64 = -400.0;

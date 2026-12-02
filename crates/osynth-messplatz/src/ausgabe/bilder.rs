@@ -838,6 +838,79 @@ pub(crate) fn fall(name: &str, ergebnis: &Ergebnis, bezug: Option<(&str, &Ergebn
             }
             zeitverhalten_bilder(&namen[..reihen.len()], &reihen, zweit, v)
         }
+        (e, b) => {
+            let Some(t) = e.tafel() else { return Vec::new() };
+            match b.filter(|b| b.art() == e.art()).and_then(|b| b.tafel()) {
+                Some(tb) => tafel_bilder(&namen, &[&t, &tb], v),
+                None => tafel_bilder(&namen[..1], &[&t], None),
+            }
+        }
+    }
+}
+
+/// Bilder einer Tafel. Eine Reihe: jede Kurve des Bilds in eigener Farbe. Zwei Reihen (Bezug
+/// oder Vergleich): je Kurve des Bilds ein eigenes Bild mit beiden Reihen und, wenn es den
+/// Vergleich gibt, der Differenz darunter.
+fn tafel_bilder(namen: &[&str], reihen: &[&crate::ergebnis::Tafel], v: Option<&Vergleich>) -> Vec<Datei> {
+    let mut aus = Vec::new();
+    let achsen = |kurven: &[&Kurve], x_log: bool| -> (Achse, Achse) {
+        let (xlo, xhi) = bereich(kurven.iter().flat_map(|k| k.x.iter().copied()).filter(|x| !x_log || *x > 0.0));
+        let x_einheit = kurven.first().map(|k| k.x_einheit.as_str()).unwrap_or("");
+        let y_einheit = kurven.first().map(|k| k.y_einheit.as_str()).unwrap_or("");
+        let xa = if x_log { Achse::frequenz(xlo.max(1.0), xhi.max(xlo.max(1.0) * 2.0)) } else { Achse::fest(xlo, if xhi > xlo { xhi } else { xlo + 1.0 }, 8, &achsen_titel(x_einheit)) };
+        let (lo, hi) = bereich(kurven.iter().flat_map(|k| k.x.iter().zip(&k.y).filter(|(x, _)| xa.enthaelt(**x)).map(|(_, y)| *y)));
+        // tiefe Böden abschneiden, sonst drückt „digital null“ die Kurve an den Rand
+        let schnitt = (hi - 140.0).min(-140.0f64.max(lo));
+        let ya = Achse::linear(lo.max(schnitt.min(hi - 1.0)), hi, 1.0, 6, &achsen_titel(y_einheit));
+        (xa, ya)
+    };
+    let marke = |k: &Kurve, farbe: &'static str, strich: Option<&'static str>, stiele: bool| -> Marke {
+        if stiele {
+            Marke::Stiele { x: k.x.clone(), y: k.y.clone(), farbe, breite: 2.0, versatz: 0.0, kopf: Kopf::Voll, basis: None }
+        } else {
+            Marke::Linie { x: k.x.clone(), y: k.y.clone(), farbe, breite: 2.0, strich, punkte: k.x.len() <= 40 }
+        }
+    };
+    for bild in &reihen[0].bilder {
+        if reihen.len() == 1 {
+            let kurven: Vec<&Kurve> = bild.kurven.iter().collect();
+            let (xa, ya) = achsen(&kurven, bild.x_log);
+            let marken = kurven.iter().enumerate().map(|(i, k)| marke(k, FARBEN[i % FARBEN.len()], None, bild.stiele)).collect();
+            let legende = if kurven.len() > 1 { kurven.iter().enumerate().map(|(i, k)| Eintrag::linie(&k.name, FARBEN[i % FARBEN.len()], None)).collect() } else { Vec::new() };
+            aus.push(datei(format!("{}.svg", bild.datei), Bild { titel: titel(&bild.titel, namen), legende, felder: vec![Feld { xa, ya, marken }] }));
+            continue;
+        }
+        let Some(bild_b) = reihen[1].bilder.iter().find(|b| b.datei == bild.datei) else { continue };
+        for (nr, ka) in bild.kurven.iter().enumerate() {
+            let Some(kb) = bild_b.kurven.iter().find(|k| k.name == ka.name) else { continue };
+            let (xa, ya) = achsen(&[ka, kb], bild.x_log);
+            let oben = Feld { xa: xa.clone(), ya, marken: vec![marke(ka, STIL[0].0, STIL[0].1, bild.stiele), marke(kb, STIL[1].0, STIL[1].1, bild.stiele)] };
+            let mut felder = vec![oben];
+            let mut legende = legende(namen);
+            if let Some(v) = v {
+                let d = kurve(v, &super::vergleich::tafel_kurve_name(&bild.datei, &ka.name));
+                felder.push(feld_differenz(d, xa, &format!("Differenz in {}", ka.y_einheit), 0.01));
+                legende.push(differenz_eintrag(v));
+            }
+            let name = if bild.kurven.len() > 1 { format!("{}_{:02}.svg", bild.datei, nr + 1) } else { format!("{}.svg", bild.datei) };
+            let was = if bild.kurven.len() > 1 { format!("{} ({})", bild.titel, ka.name) } else { bild.titel.clone() };
+            aus.push(datei(name, Bild { titel: was, legende, felder }));
+        }
+    }
+    aus
+}
+
+fn achsen_titel(einheit: &str) -> String {
+    match einheit {
+        "s" => "Zeit in s".into(),
+        "ms" => "Zeit in ms".into(),
+        "Hz" => "Frequenz in Hz".into(),
+        "dB" => "Pegel in dB".into(),
+        "dBc" => "Pegel in dBc (bezogen auf den Ton)".into(),
+        "dBFS" => "Pegel in dBFS".into(),
+        "dBTP" => "True Peak in dBTP".into(),
+        "LUFS" => "Lautheit in LUFS".into(),
+        andere => andere.into(),
     }
 }
 
@@ -849,6 +922,10 @@ pub(crate) fn vergleich(a: &Ergebnis, b: &Ergebnis, v: &Vergleich) -> Vec<Datei>
         (Ergebnis::Harmonische(a), Ergebnis::Harmonische(b)) => harmonische_bilder(&namen, &[a, b], Zweit::Kandidat, Some(v)),
         (Ergebnis::Kennlinie(a), Ergebnis::Kennlinie(b)) => kennlinie_bilder(&namen, &[a, b], Zweit::Kandidat, Some(v)),
         (Ergebnis::Zeitverhalten(a), Ergebnis::Zeitverhalten(b)) => zeitverhalten_bilder(&namen, &[a, b], Zweit::Kandidat, Some(v)),
+        (a, b) if a.art() == b.art() => match (a.tafel(), b.tafel()) {
+            (Some(ta), Some(tb)) => tafel_bilder(&namen, &[&ta, &tb], Some(v)),
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     }
 }

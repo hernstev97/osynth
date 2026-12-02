@@ -1,8 +1,8 @@
 //! Die einzelnen Prüfungen: Ergebnis gegen Sollwert, mit den Grenzen aus
 //! `docs/messplatz-toleranzen.md`.
 use super::faelle::Pruefall;
-use crate::aufnahme::{Aufnahme, Plan};
-use crate::ergebnis::{Ergebnis, Frequenzgang, Harmonische, Kennlinie, Zeitverhalten};
+use crate::aufnahme::{Aufnahme, Ausgaenge, Eingang, Plan, Quelle};
+use crate::ergebnis::{Aliasprofil, Ergebnis, Frequenzgang, Harmonische, Kennlinie, Lautheit, Spitzen, Vorecho, Zeitverhalten, Zweiton};
 use crate::referenz::Referenz;
 use crate::{db, soll, wickeln};
 
@@ -275,13 +275,394 @@ fn zeitverhalten(l: &mut Liste, fall: &Pruefall, erg: &Zeitverhalten) {
     }
 }
 
-/// Alle Prüfungen eines Falls gegen die Sollwerte.
-pub fn fall_pruefen(l: &mut Liste, fall: &Pruefall, aufnahme: &Aufnahme, ergebnis: &Ergebnis) {
+/// Zeitverhalten eines Bands am Bandkompressor: Endwert gegen die Kennlinie, Zeitkonstante,
+/// Zeit bis 63 %. `regelt` = false: Dieser Ausgang darf sich nicht bewegen (Auslöser liegt nur
+/// auf dem anderen Kanal).
+fn band(l: &mut Liste, fall: &Pruefall, erg: &Zeitverhalten, regelt: bool) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let (Referenz::Bandkompressor { attack_s, release_s, periode, kamm, .. }, Plan::Band { fenster, .. }) = (&fall.referenz, &fall.plan) else { return };
+    let fs = fall.abtastrate as f64;
+    l.genau(g, n, "Verfahren Demodulation", if erg.verfahren == "demodulation" { 0.0 } else { 1.0 }, "");
+    if !regelt {
+        let groesste = erg.spruenge.iter().map(|s| s.g_start_db.abs().max(s.g_ende_db.abs())).fold(0.0, f64::max);
+        l.grenze(g, n, "Kanal ohne Auslöser: Verstärkung bleibt 0 dB", groesste, 1e-6, "dB");
+        l.genau(g, n, "Kanal ohne Auslöser: keine Zeiten", erg.spruenge.iter().filter(|s| s.t63_s.is_some()).count() as f64, "");
+        return;
+    }
+    // bis der Detektor den neuen Pegel sieht: Kammfilter und Viertelperiode; dazu das halbe Fenster
+    let totzeit = (*kamm as f64 + *periode as f64 / 4.0 + *fenster as f64 / 2.0 + 2.0) / fs;
+    for (i, s) in erg.spruenge.iter().enumerate() {
+        let soll_ende = soll::sollminderung(&fall.referenz, s.nach_dbfs).unwrap_or(f64::NAN);
+        l.grenze(g, n, &format!("Sprung {}: Verstärkung des Messtons am Ende gegen Kennlinie", i + 1), (s.g_ende_db - soll_ende).abs(), 1e-3, "dB");
+        if (s.g_ende_db - s.g_start_db).abs() < 0.1 {
+            continue;
+        }
+        let (tau, art) = if s.g_ende_db < s.g_start_db { (*attack_s, "Attack") } else { (*release_s, "Release") };
+        match s.tau_s {
+            Some(t) => l.grenze(g, n, &format!("Sprung {}: Zeitkonstante {art} (Exponential-Anpassung)", i + 1), (t / tau - 1.0).abs() * 100.0, 0.5, "%"),
+            None => l.genau(g, n, &format!("Sprung {}: Zeitkonstante vorhanden", i + 1), 1.0, ""),
+        }
+        match s.t63_s {
+            Some(t) => l.grenze(g, n, &format!("Sprung {}: Zeit bis 63 % ({art})", i + 1), (t - tau).abs() * 1000.0, (totzeit + 0.01 * tau) * 1000.0, "ms"),
+            None => l.genau(g, n, &format!("Sprung {}: Zeit bis 63 % vorhanden", i + 1), 1.0, ""),
+        }
+    }
+}
+
+/// Größter Betrag des Kerns der genauen Interpolation ohne Fenster (Whittaker-Shannon) um die
+/// gemeldete Lage herum: ±1 Sample in Schritten von 1/64.
+fn shannon_spitze(x: &[f32], lage_samples: f64) -> f64 {
+    let mitte = (lage_samples * 64.0).round() as i64;
+    (-64..=64).map(|j| soll::shannon(x, (mitte + j) as f64 / 64.0).abs()).fold(0.0, f64::max)
+}
+
+fn spitzen(l: &mut Liste, fall: &Pruefall, a: &Aufnahme, erg: &Spitzen) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let Plan::Spitzen { quelle, .. } = &fall.plan else { return };
+    let fs = fall.abtastrate as f64;
+    // Genauer Wert gegen die Interpolation ohne Fenster an derselben Stelle (jeder Kanal der Antwort)
+    let mut d = 0f64;
+    for (k, x) in erg.aus.iter().zip([&a.antwort.l, &a.antwort.r]) {
+        if k.genau_dbtp > crate::DB_BODEN {
+            d = d.max((k.genau_dbtp - db(shannon_spitze(x, k.genau_lage_s * fs))).abs());
+        }
+    }
+    l.grenze(g, n, "genauer True Peak gegen die Interpolation ohne Fenster an derselben Stelle", d, 1e-3, "dB");
+    l.grenze(g, n, "genauer True Peak nicht unter der Sample-Spitze", (erg.aus_gesamt.sample_dbfs - erg.aus_gesamt.genau_dbtp).max(0.0), 1e-9, "dB");
+    if let (Some(u), Some(deckel)) = (&erg.ueber, erg.deckel_dbtp) {
+        let ueber = erg.aus_gesamt.true_peak_dbtp > deckel;
+        l.genau(g, n, "Stellen über dem Deckel genau dann, wenn der True Peak (BS.1770) darüber liegt", if ueber == (u.anzahl > 0) { 0.0 } else { 1.0 }, "");
+    }
+    match (quelle, &fall.referenz) {
+        (Quelle::Sinus { zaehler, nenner, phase_grad, abschnitte, .. }, Referenz::Durch) => {
+            let amp = abschnitte.iter().map(|x| x.amplitude_l).fold(0.0, f64::max);
+            // Sample-Spitze: größter Abtastwert des Sinus auf seinem Raster
+            let raster = (0..*nenner).map(|r| (2.0 * std::f64::consts::PI * ((r * zaehler) % nenner) as f64 / *nenner as f64 + phase_grad.to_radians()).sin().abs()).fold(0.0, f64::max);
+            l.grenze(g, n, "Sample-Spitze gegen Soll (größter Abtastwert des Sinus)", (erg.aus_gesamt.sample_dbfs - db(amp * raster)).abs(), 1e-6, "dB");
+            l.grenze(g, n, "genauer True Peak gegen Soll (Amplitude des Sinus)", (erg.aus_gesamt.genau_dbtp - db(amp)).abs(), 1e-3, "dB");
+            // Toleranz aus EBU Tech 3341 für die Fälle 15 bis 19: +0,2 / −0,4 dB um den Nennwert
+            if n.contains("ebu") {
+                let nenn = (db(amp) * 10.0).round() / 10.0;
+                let daneben = (erg.aus_gesamt.true_peak_dbtp - nenn - 0.2).max(nenn - 0.4 - erg.aus_gesamt.true_peak_dbtp).max(0.0);
+                l.genau(g, n, "True Peak nach BS.1770 in der Toleranz aus EBU Tech 3341 (+0,2 / −0,4 dB)", daneben, "dB");
+            }
+        }
+        (Quelle::Wechsel { halb, amplitude, .. }, Referenz::Durch) => {
+            l.grenze(g, n, "genauer True Peak gegen Soll (Summe der Interpolation in der Mitte)", (erg.aus_gesamt.genau_dbtp - db(soll::wechsel_spitze(*halb, *amplitude))).abs(), 1e-3, "dB");
+        }
+        (_, Referenz::Clip { schwelle }) => {
+            l.grenze(g, n, "Clip: Sample-Spitze gleich der Clip-Grenze", (erg.aus_gesamt.sample_dbfs - db(*schwelle)).abs(), 1e-6, "dB");
+            l.genau(g, n, "Clip: genauer True Peak liegt über der Clip-Grenze", if erg.aus_gesamt.genau_dbtp > db(*schwelle) + 0.1 { 0.0 } else { 1.0 }, "");
+        }
+        _ => {}
+    }
+    if matches!(fall.referenz, Referenz::Durch) {
+        let d = (erg.aus_gesamt.genau_dbtp - erg.ein_gesamt.genau_dbtp).abs().max((erg.aus_gesamt.true_peak_dbtp - erg.ein_gesamt.true_peak_dbtp).abs());
+        l.genau(g, n, "Durchleitung: Ausgang gleich Eingang", d, "dB");
+    }
+}
+
+fn lautheit(l: &mut Liste, fall: &Pruefall, erg: &Lautheit) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let fehlt = f64::INFINITY;
+    let nah = |wert: Option<f64>, soll: f64| wert.map(|w| (w - soll).abs()).unwrap_or(fehlt);
+    // (Name, I, M und S, LRA) aus EBU Tech 3341 und Tech 3342
+    let ebu: &[(&str, Option<f64>, bool, Option<f64>)] = &[
+        ("ebu3341_1_", Some(-23.0), true, None),
+        ("ebu3341_2_", Some(-33.0), true, None),
+        ("ebu3341_3_", Some(-23.0), false, None),
+        ("ebu3341_4_", Some(-23.0), false, None),
+        ("ebu3341_5_", Some(-23.0), false, None),
+        ("ebu3342_1_", None, false, Some(10.0)),
+        ("ebu3342_2_", None, false, Some(5.0)),
+        ("ebu3342_3_", None, false, Some(20.0)),
+        ("ebu3342_4_", None, false, Some(15.0)),
+    ];
+    for (wer, w) in [("Eingang", &erg.ein), ("Ausgang", &erg.aus)] {
+        for &(name, i, ms, lra) in ebu {
+            if !n.contains(name) {
+                continue;
+            }
+            if let Some(i) = i {
+                l.grenze(g, n, &format!("{wer}: integrierte Lautheit gegen EBU Tech 3341"), nah(w.integriert_lufs, i), 0.1, "LU");
+                if ms {
+                    l.grenze(g, n, &format!("{wer}: Momentan-Lautheit gegen EBU Tech 3341"), nah(w.momentan_max_lufs, i), 0.1, "LU");
+                    l.grenze(g, n, &format!("{wer}: Kurzzeit-Lautheit gegen EBU Tech 3341"), nah(w.kurzzeit_max_lufs, i), 0.1, "LU");
+                }
+            }
+            if let Some(lra) = lra {
+                l.grenze(g, n, &format!("{wer}: Lautheitsbereich gegen EBU Tech 3342"), nah(w.lra_lu, lra), 1.0, "LU");
+            }
+        }
+    }
+    let v = &erg.verlauf;
+    if n.contains("ebu3341_9_") {
+        // S = −23 LUFS, konstant nach 3 s: jedes Fenster von 3 s
+        for (wer, s) in [("Eingang", &v.ein_kurzzeit_lufs), ("Ausgang", &v.aus_kurzzeit_lufs)] {
+            let d = if s.is_empty() { fehlt } else { s.iter().map(|x| (x + 23.0).abs()).fold(0.0, f64::max) };
+            l.grenze(g, n, &format!("{wer}: Kurzzeit-Lautheit gegen EBU Tech 3341 (jedes Fenster)"), d, 0.1, "LU");
+        }
+    }
+    if n.contains("ebu3341_12_") {
+        // M = −23 LUFS, konstant nach 1 s
+        for (wer, m) in [("Eingang", &v.ein_momentan_lufs), ("Ausgang", &v.aus_momentan_lufs)] {
+            let werte: Vec<f64> = v.momentan_zeit_s.iter().zip(m).filter(|(t, _)| **t >= 1.0).map(|(_, x)| (x + 23.0).abs()).collect();
+            let d = if werte.is_empty() { fehlt } else { werte.into_iter().fold(0.0, f64::max) };
+            l.grenze(g, n, &format!("{wer}: Momentan-Lautheit gegen EBU Tech 3341 (jedes Fenster ab 1 s)"), d, 0.1, "LU");
+        }
+    }
+    // Ein Sinus mit festem Pegel: Lautheit aus der Formel (Pegel plus Verstärkung der K-Bewertung)
+    if let Plan::Lautheit { quelle: Quelle::Sinus { zaehler, nenner, abschnitte, .. }, .. } = &fall.plan
+        && abschnitte.len() == 1
+    {
+        let f = fall.abtastrate as f64 * *zaehler as f64 / *nenner as f64;
+        let s = soll::lautheit_sinus(fall.abtastrate, f, abschnitte[0].amplitude_l, abschnitte[0].amplitude_r);
+        l.grenze(g, n, "integrierte Lautheit eines Sinus gegen die Formel", nah(erg.aus.integriert_lufs, s), 0.01, "LU");
+    }
+    if matches!(fall.referenz, Referenz::Durch | Referenz::Verzoegerung { .. }) {
+        let d = match (erg.ein.integriert_lufs, erg.aus.integriert_lufs) {
+            (Some(a), Some(b)) => (a - b).abs(),
+            _ => fehlt,
+        };
+        let dm = v.ein_momentan_lufs.iter().zip(&v.aus_momentan_lufs).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        l.grenze(g, n, "Ausgang gleich Eingang (integriert und jedes Fenster, nach Abzug der Latenz)", d.max(dm), 1e-9, "LU");
+    }
+    if let (Some(z), Some(u)) = (&erg.ziel, &erg.urteil) {
+        let erwartet = erg.aus.integriert_lufs.is_some_and(|i| (i - z.lufs).abs() <= z.toleranz_lu) && erg.aus.true_peak_dbtp <= z.deckel_dbtp;
+        l.genau(g, n, "Urteil zum Lautheitsziel passt zu den Zahlen", if u.eingehalten == erwartet { 0.0 } else { 1.0 }, "");
+        if n.contains("getroffen") {
+            l.genau(g, n, "Ziel −23 LUFS: eingehalten", if u.eingehalten { 0.0 } else { 1.0 }, "");
+        }
+        if n.contains("verfehlt") {
+            l.genau(g, n, "Ziel −14 LUFS: nicht eingehalten", if u.eingehalten { 1.0 } else { 0.0 }, "");
+            l.grenze(g, n, "Abstand zum Ziel −14 LUFS (Soll −9 LU)", (u.lautheit_abstand_lu + 9.0).abs(), 0.1, "LU");
+        }
+    }
+    if n.contains("programm") {
+        l.genau(g, n, "Programmsignal: Lautheit wechselt (Lautheitsbereich über 3 LU)", if erg.ein.lra_lu.is_some_and(|x| x > 3.0) { 0.0 } else { 1.0 }, "");
+    }
+}
+
+fn vorecho(l: &mut Liste, fall: &Pruefall, erg: &Vorecho) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let fs = fall.abtastrate as f64;
+    let in_samples = |s: f64| s * fs;
+    match fall.referenz {
+        Referenz::LinFir { samples, .. } => {
+            l.genau(g, n, "Lage der Hauptspitze = halbe Länge des Filters", (erg.spitze as f64 - samples as f64).abs(), "Samples");
+            l.genau(g, n, "gemeldete Latenz", (erg.latenz_bezug as f64 - samples as f64).abs(), "Samples");
+            if let Some((vor, dauern)) = soll::vorecho_linfir(&fall.referenz, fall.abtastrate, &erg.schwellen_db) {
+                l.grenze(g, n, "Energie vor der Spitze gegen Soll ((E − h_mitte²)/2)", (erg.breit.vor_energie_db - vor).abs(), 1e-4, "dB");
+                l.grenze(g, n, "Energie nach der Spitze gegen Soll (gleich der davor)", (erg.breit.nach_energie_db - vor).abs(), 1e-4, "dB");
+                l.grenze(g, n, "Energie vor der gemeldeten Latenz gegen Soll", (erg.vor_latenz_energie_db - vor).abs(), 1e-4, "dB");
+                let d = erg.breit.vor_s.iter().zip(&dauern).map(|(a, b)| (in_samples(*a) - *b as f64).abs()).fold(0.0, f64::max);
+                l.grenze(g, n, "Vorschwingen bis −60 / −80 / −100 dB gegen Soll aus den Koeffizienten", d, 1.0, "Samples");
+            }
+            let d = erg.breit.vor_s.iter().zip(&erg.breit.nach_s).map(|(a, b)| in_samples((a - b).abs())).fold(0.0, f64::max);
+            l.grenze(g, n, "Vor- und Nachschwingen gleich lang (Symmetrie)", d, 1.0, "Samples");
+            // Bänder, in denen der Tiefpass Energie hat: Spitze in der Mitte, Hüllkurve symmetrisch
+            let Referenz::LinFir { f0, .. } = fall.referenz else { unreachable!() };
+            for b in erg.baender.iter().filter(|b| b.mitte_hz <= 1.3 * f0) {
+                l.genau(g, n, "Band: Spitze der Hüllkurve auf der Hauptspitze", b.spitze_versatz.abs() as f64, "Samples");
+                let d = b.schwingen.vor_s.iter().zip(&b.schwingen.nach_s).map(|(x, y)| in_samples((x - y).abs())).fold(0.0, f64::max);
+                l.grenze(g, n, "Band: Vor- und Nachschwingen gleich lang", d, 1.0, "Samples");
+                l.grenze(g, n, "Band: Energie vor und nach der Spitze gleich", (b.schwingen.vor_energie_db - b.schwingen.nach_energie_db).abs(), 1e-6, "dB");
+            }
+        }
+        Referenz::Glocke { .. } => {
+            l.genau(g, n, "minimalphasig: Hauptspitze im ersten Sample", erg.spitze as f64, "Samples");
+            l.genau(g, n, "minimalphasig: keine Energie vor der Spitze (digital null)", (erg.breit.vor_energie_db - crate::DB_BODEN).abs(), "dB");
+            l.genau(g, n, "minimalphasig: kein Vorschwingen", erg.breit.vor_s.iter().map(|s| s.abs()).fold(0.0, f64::max), "s");
+        }
+        Referenz::Verzoegerung { samples } => {
+            l.genau(g, n, "Lage der Hauptspitze = Verzögerung", (erg.spitze as f64 - samples as f64).abs(), "Samples");
+            l.genau(g, n, "Verzögerung: keine Energie vor und nach der Spitze", (erg.breit.vor_energie_db - crate::DB_BODEN).abs().max((erg.breit.nach_energie_db - crate::DB_BODEN).abs()), "dB");
+            l.genau(g, n, "Verzögerung: kein Vor- und Nachschwingen", erg.breit.vor_s.iter().chain(&erg.breit.nach_s).map(|s| s.abs()).fold(0.0, f64::max), "s");
+            for b in &erg.baender {
+                let d = b.schwingen.vor_s.iter().zip(&b.eigen_s).map(|(x, y)| in_samples((x - y).abs())).fold(0.0, f64::max);
+                l.grenze(g, n, "Band: Vorschwingen gleich dem des Bandfilters allein", d, 1.0, "Samples");
+                l.genau(g, n, "Band: Spitze der Hüllkurve auf der Hauptspitze", b.spitze_versatz.abs() as f64, "Samples");
+                l.grenze(g, n, "Band: Energie vor der Spitze außerhalb des Bandfilters", b.schwingen.vor_energie_db, -60.0, "dB");
+            }
+        }
+        _ => {}
+    }
+    if fall.referenz.latenz() == 0 {
+        l.genau(g, n, "Latenz 0: keine Energie vor der gemeldeten Latenz", (erg.vor_latenz_energie_db - crate::DB_BODEN).abs(), "dB");
+    }
+}
+
+/// Kennzahlen „neutral“ der Messung gegen dieselben Kennzahlen der Sollkurve.
+fn neutral(l: &mut Liste, fall: &Pruefall, fg: &Frequenzgang) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let (Some(ist), Some(s)) = (&fg.neutral, soll_frequenzgang(&fall.referenz, fall.abtastrate, fg)) else {
+        l.genau(g, n, "Kennzahlen zur Abweichung von 0 dB vorhanden", 1.0, "");
+        return;
+    };
+    let soll_n = crate::analyse::neutral(&s);
+    if soll_n.betrag_max_db >= 100.0 {
+        // Kerbe: die Sollkurve geht auf null, die Messung so tief, wie 32 Bit es lassen
+        l.genau(g, n, "Kerbe: Betrag fällt um mindestens 100 dB", if ist.betrag_max_db >= 100.0 { 0.0 } else { 1.0 }, "");
+    } else {
+        l.grenze(g, n, "größte Abweichung des Betrags von 0 dB gegen Soll", (ist.betrag_max_db - soll_n.betrag_max_db).abs(), 1e-3, "dB");
+    }
+    if soll_n.betrag_max_db > 1e-3 {
+        l.genau(g, n, "Frequenz der größten Abweichung des Betrags", (ist.betrag_bei_hz - soll_n.betrag_bei_hz).abs(), "Hz");
+    }
+    l.grenze(g, n, "größte Abweichung der Phase von der reinen Verzögerung gegen Soll", (ist.phase_max_grad - soll_n.phase_max_grad).abs(), 1e-2, "°");
+}
+
+fn aliasprofil(l: &mut Liste, fall: &Pruefall, erg: &Aliasprofil) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let Plan::Aliasprofil { fenster, segmente } = &fall.plan else { return };
+    let (mut d_alias, mut d_linie, mut d_thd, mut d_grund) = (0f64, 0f64, 0f64, 0f64);
+    let mut stelle = vec![0usize; erg.pegel.len()];
+    for seg in segmente {
+        let Some(p) = erg.pegel.iter().position(|p| (p.pegel_ein_dbfs - db(seg.amplitude)).abs() < 1e-9) else {
+            l.genau(g, n, "Pegel des Plans im Ergebnis", 1.0, "");
+            return;
+        };
+        let i = stelle[p];
+        stelle[p] += 1;
+        let Some(s) = ton_soll(&fall.referenz, seg.amplitude, seg.bin, *fenster) else { return };
+        let pegel = &erg.pegel[p];
+        if i >= pegel.alias_db.len() {
+            l.genau(g, n, "ein Wert je Ton", 1.0, "");
+            return;
+        }
+        d_grund = d_grund.max((pegel.grundton_dbfs[i] - s.grundton_dbfs).abs());
+        if s.alias_db >= -100.0 {
+            d_alias = d_alias.max((pegel.alias_db[i] - s.alias_db).abs());
+        }
+        if s.thd_db >= -100.0 {
+            d_thd = d_thd.max((pegel.thd_db[i] - s.thd_db).abs());
+        }
+        let staerkste = s.alias.iter().map(|&(_, j)| s.amplitude[j]).fold(0.0, f64::max);
+        if db(staerkste) >= -100.0 {
+            d_linie = d_linie.max((pegel.staerkste_dbc[i] - (db(staerkste) - s.grundton_dbfs)).abs());
+        }
+    }
+    l.grenze(g, n, "Grundton gegen Soll", d_grund, 1e-3, "dB");
+    l.grenze(g, n, "Alias-Summe gegen Soll (jeder Ton)", d_alias, 1e-2, "dB");
+    l.grenze(g, n, "stärkste Alias-Linie gegen Soll (jeder Ton)", d_linie, 1e-3, "dB");
+    l.grenze(g, n, "THD gegen Soll (jeder Ton)", d_thd, 1e-3, "dB");
+}
+
+fn zweiton(l: &mut Liste, fall: &Pruefall, erg: &Zweiton) {
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let Plan::Zweiton { fenster, bin_a, bin_b, amplitude_a, amplitude_b, .. } = fall.plan else { return };
+    let s: Vec<f64> = match fall.referenz {
+        Referenz::Kubik => soll::spektrum_zweiton_kubik(amplitude_a, amplitude_b, bin_a, bin_b, fenster),
+        Referenz::Durch => {
+            let mut s = vec![0.0; fenster / 2 + 1];
+            s[bin_a] = amplitude_a;
+            s[bin_b] = amplitude_b;
+            s
+        }
+        _ => return,
+    }
+    .iter()
+    .map(|x| x.abs())
+    .collect();
+    let d_ton = (erg.ton_a_dbfs - db(s[bin_a])).abs().max((erg.ton_b_dbfs - db(s[bin_b])).abs());
+    l.grenze(g, n, "beide Töne gegen Soll", d_ton, 1e-3, "dB");
+    let bezug = s[bin_a].max(s[bin_b]);
+    let liste = crate::analyse::zweiton::produkte(bin_a, bin_b, fenster);
+    let mut d_abs = 0f64;
+    for &(_, _, j, _) in &liste {
+        let ist = erg.produkte.iter().find(|p| p.bin as usize == j).map(|p| lin(p.pegel_dbfs)).unwrap_or(0.0);
+        // Produkte unter −160 dBFS stehen nicht in der Liste
+        if ist > 0.0 || s[j] > 1e-8 {
+            d_abs = d_abs.max((ist - s[j]).abs());
+        }
+    }
+    l.grenze(g, n, "alle Mischprodukte, absoluter Fehler", d_abs, 1e-8, "");
+    let summe = |gefaltet: bool| liste.iter().filter(|p| p.3 == gefaltet).map(|p| s[p.2] * s[p.2]).sum::<f64>().sqrt();
+    let (soll_falt, soll_unter) = (db(summe(true) / bezug), db(summe(false) / bezug));
+    if soll_falt >= -100.0 {
+        l.grenze(g, n, "Summe der Faltprodukte gegen Soll", (erg.falt_summe_dbc - soll_falt).abs(), 1e-2, "dB");
+    } else {
+        l.grenze(g, n, "keine Faltprodukte erwartet: Summe", erg.falt_summe_dbc, -140.0, "dBc");
+    }
+    if soll_unter >= -100.0 {
+        l.grenze(g, n, "Summe der Produkte unter fs/2 gegen Soll", (erg.produkt_summe_dbc - soll_unter).abs(), 1e-2, "dB");
+    } else {
+        l.grenze(g, n, "keine Produkte unter fs/2 erwartet: Summe", erg.produkt_summe_dbc, -140.0, "dBc");
+    }
+    l.grenze(g, n, "Rest (weder Ton noch Produkt)", erg.rest_dbc, -140.0, "dBc");
+}
+
+/// Die Prüfungen zu einem Ergebnis, je nach Art.
+fn art_pruefen(l: &mut Liste, fall: &Pruefall, aufnahme: &Aufnahme, ergebnis: &Ergebnis) {
     match ergebnis {
-        Ergebnis::Frequenzgang(fg) => frequenzgang(l, fall, aufnahme, fg),
+        Ergebnis::Frequenzgang(fg) => {
+            frequenzgang(l, fall, aufnahme, fg);
+            if fall.neutral {
+                neutral(l, fall, fg);
+            }
+        }
         Ergebnis::Harmonische(h) => harmonische(l, fall, h),
         Ergebnis::Kennlinie(k) => kennlinie(l, fall, k),
+        Ergebnis::Zeitverhalten(z) if matches!(fall.plan, Plan::Band { .. }) => band(l, fall, z, true),
         Ergebnis::Zeitverhalten(z) => zeitverhalten(l, fall, z),
+        Ergebnis::Vorecho(v) => vorecho(l, fall, v),
+        Ergebnis::Spitzen(s) => spitzen(l, fall, aufnahme, s),
+        Ergebnis::Lautheit(x) => lautheit(l, fall, x),
+        Ergebnis::Aliasprofil(a) => aliasprofil(l, fall, a),
+        Ergebnis::Zweiton(z) => zweiton(l, fall, z),
+    }
+}
+
+/// Alle Prüfungen eines Falls gegen die Sollwerte.
+pub fn fall_pruefen(l: &mut Liste, fall: &Pruefall, aufnahme: &Aufnahme, ergebnis: &Ergebnis) {
+    fall_pruefen_mit(l, fall, aufnahme, ergebnis, None);
+}
+
+/// Wie [`fall_pruefen`], bei einem Fall mit Kanal-Weg mit dem Ergebnis des zweiten Ausgangs.
+/// Der Ausgang, an dem das Prüfgerät etwas zu rechnen bekommt, wird gegen den Sollwert geprüft;
+/// der andere muss still sein (oder, bei gleichem Signal auf beiden Kanälen, dasselbe zeigen).
+pub fn fall_pruefen_mit(l: &mut Liste, fall: &Pruefall, aufnahme: &Aufnahme, ergebnis: &Ergebnis, zweit: Option<&Ergebnis>) {
+    let Some(k) = fall.kanaele else {
+        art_pruefen(l, fall, aufnahme, ergebnis);
+        return;
+    };
+    let (g, n) = (fall.gruppe, fall.name.as_str());
+    let namen = k.aus.namen();
+    let aktiv = match (k.ein, k.aus) {
+        (Eingang::Links, Ausgaenge::Lr) => [true, false],
+        (Eingang::Rechts, Ausgaenge::Lr) => [false, true],
+        (Eingang::Mitte, Ausgaenge::Lr) => [true, true],
+        (Eingang::Mitte, Ausgaenge::Ms) => [true, false],
+        (Eingang::Seite, Ausgaenge::Ms) => [false, true],
+        // gegenphasig in zwei gleiche Kanäle: links das Gerät, rechts dasselbe mit umgekehrtem Vorzeichen
+        (Eingang::Seite, Ausgaenge::Lr) | (Eingang::Links | Eingang::Rechts, Ausgaenge::Ms) => [false, false],
+    };
+    let Some(zweit) = zweit else {
+        l.genau(g, n, "Ergebnis des zweiten Ausgangs vorhanden", 1.0, "");
+        return;
+    };
+    for (nr, erg) in [ergebnis, zweit].into_iter().enumerate() {
+        if aktiv[nr] {
+            let mut eigene = Liste::default();
+            // Band-Messung mit Auslöser nur auf einem Kanal: der andere Kanal regelt nicht
+            let regelt = match (&fall.plan, nr) {
+                (Plan::Band { ausloeser, .. }, 0) => ausloeser.kanal != crate::aufnahme::AusloeserKanal::Rechts,
+                (Plan::Band { ausloeser, .. }, _) => ausloeser.kanal != crate::aufnahme::AusloeserKanal::Links,
+                _ => true,
+            };
+            match erg {
+                Ergebnis::Zeitverhalten(z) if matches!(fall.plan, Plan::Band { .. }) => band(&mut eigene, fall, z, regelt),
+                _ => art_pruefen(&mut eigene, fall, aufnahme, erg),
+            }
+            for mut p in eigene.0 {
+                p.groesse = format!("Ausgang {}: {}", namen[nr], p.groesse);
+                l.0.push(p);
+            }
+        } else {
+            let (abgeleitet, _) = crate::analyse::ausgang(aufnahme, k, nr);
+            let laut = abgeleitet.antwort.l.iter().filter(|v| **v != 0.0).count();
+            l.genau(g, n, &format!("Ausgang {}: still (Samples ungleich 0)", namen[nr]), laut as f64, "Samples");
+        }
     }
 }
 
@@ -328,6 +709,15 @@ pub fn gegen_python(l: &mut Liste, fall: &str, rust: &Ergebnis, python: &Ergebni
             l.genau(G, fall, "Python: Latenz", if a.latenz_spitze == b.latenz_spitze && a.latenz_bezug == b.latenz_bezug { 0.0 } else { 1.0 }, "");
             if let (Some(x), Some(y)) = (a.abkling_db, b.abkling_db) {
                 l.grenze(G, fall, "Python: Abklingen", (x - y).abs(), 1e-6, "dB");
+            }
+            match (&a.neutral, &b.neutral) {
+                (Some(x), Some(y)) => {
+                    let d = db_abw(-x.betrag_max_db, -y.betrag_max_db).max((x.phase_max_grad - y.phase_max_grad).abs());
+                    l.grenze(G, fall, "Python: Abweichung von 0 dB und von der reinen Verzögerung", d, 1e-6, "dB bzw. °");
+                    l.genau(G, fall, "Python: Frequenzen der größten Abweichung", if x.betrag_bei_hz == y.betrag_bei_hz && x.phase_bei_hz == y.phase_bei_hz { 0.0 } else { 1.0 }, "");
+                }
+                (None, None) => {}
+                _ => l.genau(G, fall, "Python: Kennzahlen „neutral“ auf beiden Seiten", 1.0, ""),
             }
         }
         (Ergebnis::Harmonische(a), Ergebnis::Harmonische(b)) => {
@@ -405,6 +795,41 @@ pub fn gegen_python(l: &mut Liste, fall: &str, rust: &Ergebnis, python: &Ergebni
             };
             l.grenze(G, fall, "Python: Träger-Verlauf", d_v, 1e-6, "dB");
         }
+        (a, b) if a.art() == b.art() => match (a.tafel(), b.tafel()) {
+            (Some(ta), Some(tb)) => tafeln_gegen_python(l, fall, &ta, &tb),
+            _ => l.genau(G, fall, "Python: gleiche Art des Ergebnisses", 1.0, ""),
+        },
         _ => l.genau(G, fall, "Python: gleiche Art des Ergebnisses", 1.0, ""),
     }
+}
+
+/// Neue Ergebnisarten: Kennzahl für Kennzahl und Kurve für Kurve über die Tafel.
+fn tafeln_gegen_python(l: &mut Liste, fall: &str, a: &crate::ergebnis::Tafel, b: &crate::ergebnis::Tafel) {
+    const G: u8 = 6;
+    let namen_gleich = a.kennzahlen.len() == b.kennzahlen.len() && a.kennzahlen.iter().zip(&b.kennzahlen).all(|(x, y)| x.name == y.name && x.einheit == y.einheit);
+    let kurven_gleich = a.bilder.len() == b.bilder.len() && a.bilder.iter().zip(&b.bilder).all(|(x, y)| x.kurven.len() == y.kurven.len() && x.kurven.iter().zip(&y.kurven).all(|(p, q)| p.name == q.name && p.x.len() == q.x.len() && p.y.len() == q.y.len()));
+    if !namen_gleich || !kurven_gleich {
+        l.genau(G, fall, "Python: gleiche Kennzahlen und Kurven", 1.0, "");
+        return;
+    }
+    let (mut d_pegel, mut d_zeit, mut d_zahl) = (0f64, 0f64, 0f64);
+    for (x, y) in a.kennzahlen.iter().zip(&b.kennzahlen) {
+        match x.einheit.as_str() {
+            "Samples" | "Stellen" | "Blöcke" => d_zahl = d_zahl.max((x.wert - y.wert).abs()),
+            "ms" => d_zeit = d_zeit.max(if (x.wert - y.wert).abs() <= 1e-9 { 0.0 } else { rel(x.wert, y.wert) }),
+            _ => d_pegel = d_pegel.max(db_abw(x.wert, y.wert)),
+        }
+    }
+    let (mut d_x, mut d_y) = (0f64, 0f64);
+    for (x, y) in a.bilder.iter().zip(&b.bilder).flat_map(|(x, y)| x.kurven.iter().zip(&y.kurven)) {
+        for i in 0..x.x.len() {
+            d_x = d_x.max(if (x.x[i] - y.x[i]).abs() <= 1e-9 { 0.0 } else { rel(x.x[i], y.x[i]) });
+            d_y = d_y.max(db_abw(x.y[i], y.y[i]));
+        }
+    }
+    l.grenze(G, fall, "Python: Kennzahlen (Pegel, Lautheit, Verhältnisse)", d_pegel, 1e-6, "dB");
+    l.grenze(G, fall, "Python: Kennzahlen (Zeiten), relativ", d_zeit, 1e-6, "");
+    l.genau(G, fall, "Python: Kennzahlen (Zählwerte, Lagen in Samples)", d_zahl, "");
+    l.grenze(G, fall, "Python: Kurven, Stützstellen relativ", d_x, 1e-6, "");
+    l.grenze(G, fall, "Python: Kurven, Werte", d_y, 1e-6, "dB");
 }

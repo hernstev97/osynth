@@ -30,7 +30,7 @@ pub fn kandidat(name: &str, spec: &str, parameter: &[(&str, f64, &str)]) -> Kand
 }
 
 fn fall(name: &str, kandidat: KandidatInfo, latenz: u32, plan: Plan, soll: Option<Referenz>) -> Fall {
-    Fall { schema: SCHEMA, name: name.into(), abtastrate: FS, blockgroesse: 512, latenz_gemeldet: latenz, kandidat, plan, soll }
+    Fall { schema: SCHEMA, name: name.into(), abtastrate: FS, blockgroesse: 512, latenz_gemeldet: latenz, kandidat, plan, soll, kanaele: None, ausgang: None, neutral: false, teile: Vec::new() }
 }
 
 /// Aufnahme mit beliebigem Plan und einem kurzen Testsignal, für Ergebnisse, die von Hand

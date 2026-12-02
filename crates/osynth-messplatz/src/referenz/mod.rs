@@ -38,6 +38,28 @@ pub enum Referenz {
     Clip { schwelle: f64 },
     Tanh { drive: f64 },
     Kompressor { schwelle_db: f64, ratio: f64, knie_db: f64, attack_s: f64, release_s: f64, aufholung_db: f64, periode: u32 },
+    /// Kompressor für die Band-Messung: Der Detektor hört nur auf den Ton der Periode `periode`,
+    /// am Haupt-Eingang oder (`sidechain`) am Neben-Eingang. `kamm` > 0 zieht vorher das um
+    /// `kamm` Samples verzögerte Signal ab und löscht so einen Messton dieser Periode.
+    Bandkompressor { schwelle_db: f64, ratio: f64, knie_db: f64, attack_s: f64, release_s: f64, periode: u32, kamm: u32, sidechain: bool },
+    /// Linearphasiger FIR-Tiefpass mit 2·`samples` + 1 Koeffizienten, meldet `samples` Latenz
+    LinFir { f0: f64, samples: u32 },
+    /// Zweig einer Frequenzweiche. `typ` 0: Butterworth 2. Ordnung, 1: Linkwitz-Riley 2.,
+    /// 2: Linkwitz-Riley 4. Ordnung. `zweig` 0: tief, 1: hoch, 2: hoch mit gedrehter Polarität,
+    /// 3: Summe tief + hoch, 4: Summe tief − hoch.
+    Weiche { f0: f64, typ: u32, zweig: u32 },
+}
+
+/// Anteile von Tief- und Hochpass am Ausgang der Weiche je `zweig` (0 tief, 1 hoch, 2 hoch
+/// gedreht, 3 Summe, 4 Summe mit gedrehtem Hochpass).
+pub fn weichen_anteile(zweig: u32) -> (f64, f64) {
+    match zweig {
+        0 => (1.0, 0.0),
+        1 => (0.0, 1.0),
+        2 => (0.0, -1.0),
+        3 => (1.0, 1.0),
+        _ => (1.0, -1.0),
+    }
 }
 
 /// Warum sich ein Prüfgerät nicht anlegen lässt. Ohne Speicher auf dem Heap, damit auch der
@@ -60,6 +82,10 @@ pub enum ReferenzFehler {
     Release { release_s: f64 },
     Aufholung { aufholung_db: f64 },
     Periode { periode: u32 },
+    /// Kammfilter: 0 oder kein Vielfaches der Periode des Auslösers (sonst löscht es auch ihn)
+    Kamm { kamm: u32 },
+    WeichenTyp { typ: u32 },
+    WeichenZweig { zweig: u32 },
     /// Umstellen ohne Reservierung: der Vorrat des Geräts reicht nicht
     Vorrat { noetig: usize, vorhanden: usize },
 }
@@ -82,6 +108,9 @@ impl fmt::Display for ReferenzFehler {
             ReferenzFehler::Release { release_s } => write!(f, "release_s = {release_s} ist ungültig: muss größer 0 sein"),
             ReferenzFehler::Aufholung { aufholung_db } => write!(f, "aufholung_db = {aufholung_db} ist ungültig: muss eine endliche Zahl sein"),
             ReferenzFehler::Periode { periode } => write!(f, "periode = {periode} ist ungültig: muss durch 4 teilbar sein, mindestens 4, höchstens {MAX_PERIODE}"),
+            ReferenzFehler::Kamm { kamm } => write!(f, "kamm = {kamm} ist ungültig: 0 oder eine Verzögerung, die kein Vielfaches der Periode des Auslösers ist, höchstens {MAX_VERZOEGERUNG}"),
+            ReferenzFehler::WeichenTyp { typ } => write!(f, "typ = {typ} ist ungültig: 0 (Butterworth 2.), 1 (Linkwitz-Riley 2.) oder 2 (Linkwitz-Riley 4. Ordnung)"),
+            ReferenzFehler::WeichenZweig { zweig } => write!(f, "zweig = {zweig} ist ungültig: 0 tief, 1 hoch, 2 hoch gedreht, 3 Summe, 4 Summe mit gedrehtem Hochpass"),
             ReferenzFehler::Vorrat { noetig, vorhanden } => write!(f, "das Gerät braucht {noetig} Samples Speicher je Kanal, vorgehalten sind {vorhanden}"),
         }
     }
@@ -163,24 +192,57 @@ impl Referenz {
                 }
                 Ok(())
             }
+            Referenz::Bandkompressor { schwelle_db, ratio, knie_db, attack_s, release_s, periode, kamm, .. } => {
+                Referenz::Kompressor { schwelle_db, ratio, knie_db, attack_s, release_s, aufholung_db: 0.0, periode }.pruefen(abtastrate)?;
+                if kamm > MAX_VERZOEGERUNG || (kamm > 0 && kamm % periode == 0) {
+                    return Err(ReferenzFehler::Kamm { kamm });
+                }
+                Ok(())
+            }
+            Referenz::LinFir { f0, samples } => {
+                frequenz(f0)?;
+                if samples > MAX_VERZOEGERUNG / 2 {
+                    return Err(ReferenzFehler::Verzoegerung { samples });
+                }
+                Ok(())
+            }
+            Referenz::Weiche { f0, typ, zweig } => {
+                frequenz(f0)?;
+                if typ > 2 {
+                    return Err(ReferenzFehler::WeichenTyp { typ });
+                }
+                if zweig > 4 {
+                    return Err(ReferenzFehler::WeichenZweig { zweig });
+                }
+                Ok(())
+            }
         }
     }
 
-    /// Latenz in Samples, die das Gerät meldet: N bei der Verzögerung, sonst 0.
+    /// Latenz in Samples, die das Gerät meldet: N bei der Verzögerung und beim linearphasigen
+    /// FIR, sonst 0.
     pub fn latenz(&self) -> u32 {
         match *self {
-            Referenz::Verzoegerung { samples } => samples,
+            Referenz::Verzoegerung { samples } | Referenz::LinFir { samples, .. } => samples,
             _ => 0,
         }
     }
 
-    /// Speicher in Samples je Kanal, den das Gerät braucht (Verzögerung: N, Kompressor: P/4).
+    /// Speicher in Samples je Kanal, den das Gerät braucht (Verzögerung: N, Kompressor: P/4,
+    /// Bandkompressor: Kamm + P/4, FIR: 2N + 1).
     pub fn speicher(&self) -> usize {
         match *self {
             Referenz::Verzoegerung { samples } => samples as usize,
             Referenz::Kompressor { periode, .. } => (periode / 4) as usize,
+            Referenz::Bandkompressor { periode, kamm, .. } => (kamm + periode / 4) as usize,
+            Referenz::LinFir { samples, .. } => 2 * samples as usize + 1,
             _ => 0,
         }
+    }
+
+    /// Ob das Gerät den Neben-Eingang (Sidechain) auswertet.
+    pub fn sidechain(&self) -> bool {
+        matches!(self, Referenz::Bandkompressor { sidechain: true, .. })
     }
 
     /// Name der Geräteart für Anzeigen („Glocke“, „Tiefen-Shelf“ …).
@@ -197,6 +259,9 @@ impl Referenz {
             Referenz::Clip { .. } => "Clip",
             Referenz::Tanh { .. } => "Tanh",
             Referenz::Kompressor { .. } => "Kompressor",
+            Referenz::Bandkompressor { .. } => "Bandkompressor",
+            Referenz::LinFir { .. } => "Linearphasiger Tiefpass",
+            Referenz::Weiche { .. } => "Frequenzweiche",
         }
     }
 }
@@ -262,16 +327,35 @@ impl Kandidat for ReferenzKandidat {
         self.pruefen()
     }
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
+        self.rechnen_mit(ein, None)
+    }
+    fn hat_sidechain(&mut self) -> bool {
+        true
+    }
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
         self.pruefen()?;
         if ein.l.len() != ein.r.len() {
             return Err(format!("Prüfgerät: Kanäle ungleich lang ({} und {} Samples)", ein.l.len(), ein.r.len()));
         }
+        if let Some(sc) = sidechain
+            && (sc.l.len() != ein.len() || sc.r.len() != ein.len())
+        {
+            return Err(format!("Prüfgerät: Sidechain hat {} Samples, das Hauptsignal {}", sc.l.len(), ein.len()));
+        }
         let Ok(geraet) = self.geraet.as_mut() else { unreachable!("pruefen war erfolgreich") };
         let mut aus = ein.clone();
         self.zeiten.clear();
-        for (l, r) in aus.l.chunks_mut(self.blockgroesse).zip(aus.r.chunks_mut(self.blockgroesse)) {
+        let b = self.blockgroesse;
+        for (i, (l, r)) in aus.l.chunks_mut(b).zip(aus.r.chunks_mut(b)).enumerate() {
             let t0 = std::time::Instant::now();
-            geraet.rechnen(l, r);
+            let von = i * b;
+            match sidechain {
+                Some(sc) => {
+                    geraet.kanal_mit(0, l, Some(&sc.l[von..von + l.len()]));
+                    geraet.kanal_mit(1, r, Some(&sc.r[von..von + r.len()]));
+                }
+                None => geraet.rechnen(l, r),
+            }
             self.zeiten.push(t0.elapsed().as_nanos() as u64);
         }
         Ok(aus)

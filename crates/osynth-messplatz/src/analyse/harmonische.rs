@@ -25,7 +25,7 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, fenster: usize, segmente: &[TonSegm
     Harmonische { fenster, toene, rechts_abweichung_dbfs: rechts_abweichung(&aufnahme.antwort) }
 }
 
-fn ton(antwort: &[f32], m: usize, segment: &TonSegment, fs: f64, latenz: usize) -> Ton {
+pub(super) fn ton(antwort: &[f32], m: usize, segment: &TonSegment, fs: f64, latenz: usize) -> Ton {
     let k0 = segment.bin;
     let anfang = segment.start + segment.einschwingen + latenz;
     let w = fft_reell(antwort[anfang..anfang + m].iter().map(|v| *v as f64), m);
