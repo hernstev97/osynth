@@ -954,6 +954,14 @@ impl EqBalanceArt {
 ///   Tiefpass: 0,707 = Butterworth.
 /// * `Vorbild`: wie Pro-Q 4, angezeigtes Q = inneres Q · √2 (M: am Vorbild gemessen, gilt für
 ///   alle Arten gleich). Q 1 ist dort die Standardbreite und der Butterworth-Verlauf.
+///
+/// „Für alle Arten gleich“ gilt im aktuellen Rechenstand ([`EQ_STAND`]): Dort steckt die
+/// Eigenheit des Shelfs im Filter selbst (seine Güte wirkt mit dem Exponenten
+/// [`EQ_GUETE_SHELF`]; Kurve bei Q 0,5, 1 und 4 auf 0,0001 dB am Vorbild). Ein Shelf aus einem
+/// alten Projekt ([`EQ_STAND_R521`]) ist dagegen der klassische Shelf, dessen Q unmittelbar die
+/// Güte des Teilfilters ist; dieselbe Kurve heißt beim Vorbild `(Q / 0,7071)^(1/0,47)`, also
+/// rund `(Q / 0,7071)²`. Wer die Zählung des Vorbilds für ein bestimmtes Band braucht, nimmt
+/// deshalb [`EqGueteZaehlung::anzeige_band`] und [`EqGueteZaehlung::innen_band`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EqGueteZaehlung {
@@ -961,6 +969,10 @@ pub enum EqGueteZaehlung {
     Eigen,
     Vorbild,
 }
+
+/// Exponent, mit dem die Güte auf dem schärfsten Teilfilter eines Shelfs wirkt (aktueller
+/// Rechenstand): `Q_teil = Q_Butterworth · (Q · √2)^EQ_GUETE_SHELF`. (M) Am Vorbild bestimmt.
+pub const EQ_GUETE_SHELF: f64 = 0.469_757_151_453_728_4;
 
 impl EqGueteZaehlung {
     pub const NAMEN: [&'static str; 2] = ["Eigene Zählung", "Wie das Vorbild (Q · √2)"];
@@ -981,6 +993,27 @@ impl EqGueteZaehlung {
     /// Angezeigtes Q → inneres Q, auf den Bereich des Parameters begrenzt.
     pub fn innen(self, q_anzeige: f64) -> f64 {
         (q_anzeige / self.faktor()).clamp(eq_param::Q_MIN, eq_param::Q_MAX)
+    }
+
+    /// Inneres Q → angezeigtes Q für ein Band der Art `typ` im Rechenstand `stand`
+    /// ([`EqBand::stand`]). Unterscheidet sich von [`EqGueteZaehlung::anzeige`] nur beim Shelf
+    /// aus einem alten Projekt.
+    pub fn anzeige_band(self, typ: EqTyp, stand: u8, q_innen: f64) -> f64 {
+        if self == EqGueteZaehlung::Vorbild && stand == EQ_STAND_R521 && matches!(typ, EqTyp::TiefenRegal | EqTyp::HoehenRegal) {
+            (q_innen.max(0.0) / std::f64::consts::FRAC_1_SQRT_2).powf(1.0 / EQ_GUETE_SHELF)
+        } else {
+            self.anzeige(q_innen)
+        }
+    }
+
+    /// Angezeigtes Q → inneres Q für ein Band der Art `typ` im Rechenstand `stand`, auf den
+    /// Bereich des Parameters begrenzt. Kehrwert von [`EqGueteZaehlung::anzeige_band`].
+    pub fn innen_band(self, typ: EqTyp, stand: u8, q_anzeige: f64) -> f64 {
+        if self == EqGueteZaehlung::Vorbild && stand == EQ_STAND_R521 && matches!(typ, EqTyp::TiefenRegal | EqTyp::HoehenRegal) {
+            (std::f64::consts::FRAC_1_SQRT_2 * q_anzeige.max(0.0).powf(EQ_GUETE_SHELF)).clamp(eq_param::Q_MIN, eq_param::Q_MAX)
+        } else {
+            self.innen(q_anzeige)
+        }
     }
 
     /// Kleinstes und größtes angezeigtes Q.
