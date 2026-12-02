@@ -8,15 +8,6 @@
 # Paket A: Arrangement, Spurköpfe, Automation, Tempo
 
 # Paket E: Pianoroll, Reglerspuren, Step-Sequencer, Drummer, Audio-Editor
-pianoroll.rs
-reglerspur.rs
-steps.rs
-steps_leiste.rs
-drummer.rs
-drummer_leiste.rs
-audioeditor.rs
-flex.rs
-werkskit.rs
 
 # Paket M: Mixer, Geräte-Kette, Presets, Lautheit
 mixer.rs

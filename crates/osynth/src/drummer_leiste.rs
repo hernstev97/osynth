@@ -13,7 +13,7 @@ use crate::drummer::{self, DrummerAktion};
 use crate::leiste::ZEILE_H;
 use crate::malen;
 use crate::theme;
-use eframe::egui::{self, Align2, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, CornerRadius, CursorIcon, Id, Rect, Sense, pos2, vec2};
 use osynth_modell::drummer::Stil;
 use osynth_modell::{ClipInhalt, Projekt};
 
@@ -53,8 +53,10 @@ impl DrummerListe {
         let pa = ui.painter().with_clip_rect(rect);
         pa.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
         let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), theme::WERKZEUG_H));
-        pa.text(pos2(rect.min.x + 12.0, kopf.center().y), Align2::LEFT_CENTER, "Drummer", theme::schrift_semibold(13.0), theme::T_HI);
-        let inhalt = Rect::from_min_max(pos2(rect.min.x + 1.0, kopf.max.y), pos2(rect.max.x - 1.0, rect.max.y - 6.0));
+        pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::HEAD);
+        malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::LINE);
+        pa.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, "Drummer", theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        let inhalt = Rect::from_min_max(pos2(rect.min.x + 1.0, kopf.max.y), pos2(rect.max.x - 1.0, rect.max.y - theme::abstand::S));
         self.zeilen.clear();
         // Muster des offenen Drummer-Clips: Sein Stil ist markiert, ein Klick wechselt ihn
         let offenes = self.offen.as_deref().and_then(|id| crate::bearbeiten::clip(p, id)).and_then(|c| match &c.inhalt {
@@ -80,15 +82,14 @@ impl DrummerListe {
                 }
                 let an = stil == markiert;
                 let pa = ui.painter().clone();
-                if an {
-                    pa.rect_filled(r, CornerRadius::ZERO, theme::CTL);
-                } else if resp.hovered() || resp.dragged() {
-                    pa.rect_filled(r, CornerRadius::ZERO, malen::schattieren(theme::PANEL, 0.05));
+                let z = theme::Zustand::von(&resp).an(an);
+                if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
+                    pa.rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if an || z.gedrueckt { bg } else { theme::CTL_HOVER });
                 }
                 let tempo = tempo_text(stil);
-                let tb = malen::textbreite(&pa, &tempo, theme::schrift(11.0));
-                malen::text_in(&pa, Rect::from_min_max(pos2(r.min.x + 12.0, r.min.y), pos2(r.max.x - tb - 20.0, r.max.y)), stil.name(), theme::schrift(12.5), if an { theme::T_HI } else { theme::T });
-                pa.text(pos2(r.max.x - 12.0, r.center().y), Align2::RIGHT_CENTER, tempo, theme::schrift(11.0), theme::T_3);
+                let tb = malen::textbreite(&pa, &tempo, theme::schrift(theme::FS_NEBEN));
+                crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.min.x + theme::abstand::L, r.min.y), pos2(r.max.x - tb - 20.0, r.max.y)), Align2::LEFT_CENTER, stil.name(), theme::schrift(theme::FS_TEXT), if an || z.hover { theme::T_HI } else { theme::T });
+                pa.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, tempo, theme::schrift(theme::FS_NEBEN), theme::T_3);
                 resp.dnd_set_drag_payload(Ziehgut::Stil(stil));
                 if resp.clicked() {
                     self.gewaehlt = stil;
@@ -99,15 +100,16 @@ impl DrummerListe {
                     && let Some((_, e)) = offen_e.as_ref().filter(|(_, e)| e.stil == stil)
                 {
                     for (i, name) in stil.grundmuster_namen().into_iter().enumerate() {
-                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H - 3.0), Sense::click());
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_S), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
                         let gewaehlt = e.grundmuster_index() == i;
-                        if resp.hovered() {
-                            ui.painter().rect_filled(r, CornerRadius::ZERO, malen::schattieren(theme::PANEL, 0.05));
+                        let z = theme::Zustand::von(&resp);
+                        if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
+                            ui.painter().rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if z.gedrueckt { bg } else { theme::CTL_HOVER });
                         }
-                        ui.painter().text(pos2(r.min.x + 28.0, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(12.0), if gewaehlt { theme::T_HI } else { theme::T_2 });
+                        ui.painter().text(pos2(r.min.x + 28.0, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if gewaehlt || z.hover { theme::T_HI } else { theme::T_2 });
                         if gewaehlt {
-                            ui.painter().text(pos2(r.max.x - 12.0, r.center().y), Align2::RIGHT_CENTER, malen::HAKEN, theme::schrift_semibold(12.0), theme::AMBER);
+                            ui.painter().text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, malen::HAKEN, theme::schrift_semibold(theme::FS_TEXT), theme::AMBER);
                         }
                         if resp.clicked() {
                             grundmuster = Some(i as u8);
@@ -115,12 +117,12 @@ impl DrummerListe {
                     }
                 }
             }
-            ui.add_space(4.0);
+            ui.add_space(theme::abstand::XS);
             hinweis(ui, "Stil auf eine Spur ziehen legt einen Drummer-Clip an.");
             if offen_e.is_some() {
                 hinweis(ui, "Klick wechselt den Stil des offenen Clips.");
             }
-            ui.add_space(8.0);
+            ui.add_space(theme::abstand::M);
         });
         if let Some((mid, _)) = &offen_e {
             match (wechsel, grundmuster) {
@@ -136,24 +138,24 @@ impl DrummerListe {
         {
             let name = format!("\u{25c6} {}", stil.name());
             let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("leiste-drummer-ziehen")));
-            let b = malen::textbreite(&lp, &name, theme::schrift(12.0)) + 16.0;
-            let r = Rect::from_min_size(maus + vec2(12.0, 8.0), vec2(b, 24.0));
-            lp.rect_filled(r, CornerRadius::same(4), theme::CTL_HI);
-            lp.text(pos2(r.min.x + 8.0, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(12.0), theme::T_HI);
+            let b = malen::textbreite(&lp, &name, theme::schrift(theme::FS_TEXT)) + 2.0 * theme::abstand::M;
+            let r = Rect::from_min_size(maus + vec2(theme::abstand::L, theme::abstand::M), vec2(b, theme::H_M));
+            lp.rect_filled(r, theme::ecke_m(), theme::HEAD);
+            malen::rahmen(&lp, r, theme::RADIUS_M, theme::FENSTER_RAND);
+            lp.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::T_HI);
         }
-        malen::ecken_runden(&pa, rect, theme::PANEL_RADIUS, theme::APP);
-        pa.rect_stroke(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+        malen::panel_rand(&pa, rect);
     }
 }
 
 fn abschnitt(ui: &mut egui::Ui, text: &str) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    malen::text_gesperrt(ui.painter(), pos2(r.min.x + 12.0, r.max.y - 9.0), Align2::LEFT_CENTER, &text.to_uppercase(), theme::schrift_semibold(10.5), theme::T_3, 0.7);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_M), Sense::hover());
+    malen::abschnittstitel(ui.painter(), pos2(r.min.x + theme::abstand::L, r.max.y - theme::abstand::M), Align2::LEFT_CENTER, text);
 }
 
 fn hinweis(ui: &mut egui::Ui, text: &str) {
     let breite = ui.available_width();
-    let g = ui.painter().layout(text.to_string(), theme::schrift(12.0), theme::T_3, (breite - 24.0).max(40.0));
-    let (r, _) = ui.allocate_exact_size(vec2(breite, g.size().y + 10.0), Sense::hover());
-    ui.painter().galley(pos2(r.min.x + 12.0, r.min.y + 4.0), g, theme::T_3);
+    let g = ui.painter().layout(text.to_string(), theme::schrift(theme::FS_TEXT), theme::T_3, (breite - 2.0 * theme::abstand::L).max(40.0));
+    let (r, _) = ui.allocate_exact_size(vec2(breite, g.size().y + theme::abstand::M), Sense::hover());
+    ui.painter().galley(pos2(r.min.x + theme::abstand::L, r.min.y + theme::abstand::XS), g, theme::T_3);
 }

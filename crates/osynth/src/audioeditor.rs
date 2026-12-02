@@ -11,7 +11,7 @@ use crate::pianoroll::{LINEAL_H, editor_lineal, editor_raster};
 use crate::raster::{RasterWahl, Zeitachse};
 use crate::theme;
 use crate::wellenform::Wellenformen;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align2, CursorIcon, Id, Rect, Sense, pos2, vec2};
 use osynth_engine::{Befehl, Status};
 use osynth_modell::{ClipInhalt, Projekt, SampleVerweis, StretchModus};
 use std::path::PathBuf;
@@ -32,10 +32,10 @@ impl Default for AudioEditor {
     }
 }
 
-/// Ziehbarer Zahlenwert in einer Knopfgruppe („Halbtöne −2“). Liefert die Änderung in
-/// Schritten seit dem letzten Bild.
-fn ziehwert(ui: &mut egui::Ui, id: Id, links: egui::Pos2, etikett: &str, wert: &str, rest: &mut f32, px_pro_schritt: f32) -> (i32, egui::Response, Rect) {
-    let seg = Segment { text: Some(wert.to_string()), klein: Some(etikett.to_string()), ..Default::default() };
+/// Ziehbarer Zahlenwert in einer Knopfgruppe („Halbtöne −2“) mit fester Mindestbreite, damit
+/// die Leiste beim Ziehen nie springt. Liefert die Änderung in Schritten seit dem letzten Bild.
+fn ziehwert(ui: &mut egui::Ui, id: Id, links: egui::Pos2, etikett: &str, wert: &str, min_b: f32, rest: &mut f32, px_pro_schritt: f32) -> (i32, egui::Response, Rect) {
+    let seg = Segment { text: Some(wert.to_string()), klein: Some(etikett.to_string()), min_b: Some(min_b), ..Default::default() };
     let (rs, r) = malen::grp(ui, id, links, GrpArt::Klein, &[seg]);
     let resp = rs[0].clone().interact(Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
     let mut schritte = 0;
@@ -61,31 +61,18 @@ impl AudioEditor {
         let tempo = b::tempo_bei(p, p.spuren[si].clips[ci].position);
         let spur_name = p.spuren[si].name.clone();
         let spur_farbe = p.spuren[si].farbe;
-        let c = &mut p.spuren[si].clips[ci];
+        let clip_name = p.spuren[si].clips[ci].name.clone();
+        let clip_farbe = p.spuren[si].clips[ci].farbe;
+        let datei = match &p.spuren[si].clips[ci].inhalt {
+            ClipInhalt::Audio(a) => a.sample.datei.clone(),
+            _ => return,
+        };
         let pa = ui.painter().with_clip_rect(r);
+        let ppp = ui.ctx().pixels_per_point();
         let cy = r.center().y;
-        // OSY-48: Farbpunkt vor dem Clipnamen öffnet die Clip-Farbwahl
-        let fp = Rect::from_center_size(pos2(r.min.x + 6.0, cy), vec2(12.0, 12.0));
-        let fresp = ui.interact(fp.expand(4.0), Id::unique(("ae-clip-farbe", clip_id)), Sense::click()).on_hover_text("Clip-Farbe wählen");
-        fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
-        pa.rect_filled(fp, CornerRadius::same(3), theme::spurfarbe(c.farbe.unwrap_or(spur_farbe)));
-        if fresp.hovered() {
-            pa.rect_stroke(fp.expand(1.0), CornerRadius::same(4), egui::Stroke::new(1.2, theme::T_HI), egui::StrokeKind::Middle);
-        }
-        egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            malen::menue_titel(ui, "Clip-Farbe");
-            if let Some(neu) = crate::widgets::clip_farbwahl(ui, c.farbe, spur_farbe) {
-                c.farbe = neu;
-                ui.close();
-            }
-        });
-        let tx = fp.max.x + 8.0;
-        let nb = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
-        pa.text(pos2(tx, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
+        // Leiste rechts: Flex | Lautstärke · Stretch: Modus | Halbtöne | Originaltempo | folgt Tempo
+        let c = &mut p.spuren[si].clips[ci];
         let ClipInhalt::Audio(a) = &mut c.inhalt else { return };
-        pa.text(pos2(tx + nb, cy), Align2::LEFT_CENTER, format!(" · {spur_name} · {}", a.sample.datei), theme::schrift(13.0), theme::T_2);
-
-        // Leiste rechts: Modus, Halbtöne, Originaltempo, folgt Tempo (von rechts nach links)
         let folgt = Segment::text("folgt Tempo").an(a.folgt_tempo && a.quell_tempo.is_some()).tipp("Clip folgt dem Projekttempo (braucht das Originaltempo)");
         let mut x = r.max.x - malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&folgt));
         let (rs, _) = malen::grp(ui, Id::unique("ae-folgt"), pos2(x, cy), GrpArt::Klein, &[folgt]);
@@ -95,25 +82,27 @@ impl AudioEditor {
                 a.quell_tempo = Some(tempo);
             }
         }
-        // Originaltempo
+        // Originaltempo (feste Breite für „120,00“, damit beim Ziehen nichts wackelt)
         let qt = match a.quell_tempo {
             Some(q) => theme::zahl(q, if q.fract() == 0.0 { 0 } else { 2 }),
             None => "–".into(),
         };
-        let probe = Segment { text: Some(qt.clone()), klein: Some("Originaltempo".into()), ..Default::default() };
-        x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&probe));
-        let (d, resp, _) = ziehwert(ui, Id::unique("ae-tempo"), pos2(x, cy), "Originaltempo", &qt, &mut self.zieh_rest, 3.0);
+        let qt_probe = Segment { text: Some("120,00".into()), klein: Some("Originaltempo".into()), ..Default::default() };
+        let qt_b = malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&qt_probe));
+        x -= theme::abstand::M + qt_b;
+        let (d, resp, _) = ziehwert(ui, Id::unique("ae-tempo"), pos2(x, cy), "Originaltempo", &qt, qt_b, &mut self.zieh_rest, 3.0);
         if d != 0 {
             let fein = ui.input(|i| i.modifiers.shift);
             let q = a.quell_tempo.unwrap_or(tempo) + d as f64 * if fein { 0.1 } else { 1.0 };
             a.quell_tempo = Some((q * 100.0).round().clamp(2000.0, 40000.0) / 100.0);
         }
         resp.on_hover_text("Ziehen: ändern (Umschalt fein), Doppelklick: auf Projekttempo setzen").double_clicked().then(|| a.quell_tempo = Some(tempo));
-        // Halbtöne
+        // Halbtöne (feste Breite für „−24“, damit beim Ziehen nichts wackelt)
         let ht = if a.halbtoene == 0.0 { "0".to_string() } else if a.halbtoene > 0.0 { format!("+{}", theme::zahl(a.halbtoene, 0)) } else { theme::zahl(a.halbtoene, 0) };
-        let probe = Segment { text: Some(ht.clone()), klein: Some("Halbtöne".into()), ..Default::default() };
-        x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&probe));
-        let (d, resp, _) = ziehwert(ui, Id::unique("ae-ht"), pos2(x, cy), "Halbtöne", &ht, &mut self.zieh_rest, 6.0);
+        let ht_probe = Segment { text: Some("−24".into()), klein: Some("Halbtöne".into()), ..Default::default() };
+        let ht_b = malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&ht_probe));
+        x -= theme::abstand::M + ht_b;
+        let (d, resp, _) = ziehwert(ui, Id::unique("ae-ht"), pos2(x, cy), "Halbtöne", &ht, ht_b, &mut self.zieh_rest, 6.0);
         if d != 0 {
             // beide Modi können transponieren (Entscheidung 21), der Modus bleibt
             a.halbtoene = (a.halbtoene + d as f64).clamp(-24.0, 24.0);
@@ -126,7 +115,7 @@ impl AudioEditor {
             Segment::text("Rhythmisch").an(a.modus == StretchModus::Rhythmisch).tipp("Signalsmith Stretch: Drums und Perkussives"),
             Segment::text("Tonal").an(a.modus == StretchModus::Tonal).tipp("Rubber Band R3: Melodisches und jede Tonhöhenänderung"),
         ];
-        x -= 10.0 + malen::grp_breite(&pa, GrpArt::Klein, &segs);
+        x -= theme::abstand::M + malen::grp_breite(&pa, GrpArt::Klein, &segs);
         let (rs, _) = malen::grp(ui, Id::unique("ae-modus"), pos2(x, cy), GrpArt::Klein, &segs);
         if rs[0].clicked() {
             a.modus = StretchModus::Rhythmisch;
@@ -134,11 +123,44 @@ impl AudioEditor {
         if rs[1].clicked() {
             a.modus = StretchModus::Tonal;
         }
-        x -= 8.0;
-        let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(12.0), theme::T_3);
-        x = st.min.x - 16.0;
+        x -= theme::abstand::S;
+        let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(theme::FS_TEXT), theme::T_3);
+        x = st.min.x - theme::abstand::L;
         let x = self.pegel_feld(ui, &pa, x, cy, p, clip_id, auswahl);
-        flex_schalter(ui, &pa, x - 10.0, cy, p, clip_id);
+        let rechts_kante = flex_schalter(ui, &pa, x - theme::abstand::M, cy, p, clip_id);
+
+        // Links: Farbpunkt, Clipname, Spur und Dateiname (sauber gekürzt vor den Werkzeugen)
+        let fp = Rect::from_center_size(pos2(r.min.x + theme::abstand::S, cy), vec2(theme::ICON_S, theme::ICON_S));
+        let fresp = ui.interact(fp.expand(theme::abstand::XS), Id::unique(("ae-clip-farbe", clip_id)), Sense::click()).on_hover_text("Clip-Farbe wählen");
+        fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
+        pa.rect_filled(fp, theme::ecke_s(), theme::spurfarbe(clip_farbe.unwrap_or(spur_farbe)));
+        if fresp.hovered() {
+            pa.rect_stroke(fp.expand(1.0), theme::ecke_m(), theme::strich(ppp, theme::T_HI), egui::StrokeKind::Middle);
+        }
+        egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            malen::menue_titel(ui, "Clip-Farbe");
+            if let Some(neu) = crate::widgets::clip_farbwahl(ui, clip_farbe, spur_farbe) {
+                if let Some(c) = b::clip_mut(p, clip_id) {
+                    c.farbe = neu;
+                }
+                ui.close();
+            }
+        });
+        let tx = fp.max.x + theme::abstand::M;
+        let text_ende = (rechts_kante - theme::abstand::L).max(tx);
+        if text_ende > tx + 16.0 {
+            let nb = crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &clip_name, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+            if tx + nb + 16.0 < text_ende {
+                crate::widgets::text_gekuerzt(
+                    &pa,
+                    Rect::from_x_y_ranges(tx + nb..=text_ende, r.min.y..=r.max.y),
+                    Align2::LEFT_CENTER,
+                    &format!(" · {spur_name} · {datei}"),
+                    theme::schrift(theme::FS_BASIS),
+                    theme::T_2,
+                );
+            }
+        }
     }
 
     /// Clip-Lautstärke (OSY-10) als ziehbarer Wert wie Halbtöne: senkrecht ziehen 0,5 dB je
@@ -150,8 +172,9 @@ impl AudioEditor {
         let text = crate::clipgriffe::pegel_text(a.pegel_db);
         // feste Breite (wie „−60,0 dB“), damit die Leiste beim Ziehen nicht springt
         let probe = Segment { text: Some("−60,0 dB".into()), klein: Some("Lautstärke".into()), ..Default::default() };
-        let x = rechts - malen::grp_breite(pa, GrpArt::Klein, std::slice::from_ref(&probe));
-        let (d, resp, _) = ziehwert(ui, Id::unique("ae-pegel"), pos2(x, cy), "Lautstärke", &text, &mut self.zieh_rest, 2.0);
+        let b = malen::grp_breite(pa, GrpArt::Klein, std::slice::from_ref(&probe));
+        let x = rechts - b;
+        let (d, resp, _) = ziehwert(ui, Id::unique("ae-pegel"), pos2(x, cy), "Lautstärke", &text, b, &mut self.zieh_rest, 2.0);
         let mut ids: Vec<String> = auswahl.to_vec();
         if !ids.iter().any(|i| i == clip_id) {
             ids = vec![clip_id.to_string()];
@@ -226,7 +249,7 @@ impl AudioEditor {
         let cr = self.clip_rect(rect, c.position, c.laenge);
         let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
         let cp = pa.with_clip_rect(flaeche);
-        cp.rect_filled(cr, CornerRadius::same(3), koerper_f.gamma_multiply(0.75));
+        cp.rect_filled(cr, theme::ecke_s(), koerper_f.gamma_multiply(0.75));
         cp.rect_filled(Rect::from_min_size(cr.min, vec2(cr.width(), 2.0)), 0.0, kopf_f);
         if let ClipInhalt::Audio(a) = &c.inhalt {
             let pfad = || sample_pfad(&a.sample);
@@ -243,15 +266,15 @@ impl AudioEditor {
                         theme::zahl(u.abtastrate as f64 / 1000.0, 1),
                         theme::zahl(faktor * 100.0, 1)
                     );
-                    cp.text(pos2(flaeche.max.x - 12.0, flaeche.max.y - 4.0), Align2::RIGHT_BOTTOM, info, theme::schrift(11.0), theme::T_3);
+                    cp.text(pos2(flaeche.max.x - theme::abstand::L, flaeche.max.y - theme::abstand::XS), Align2::RIGHT_BOTTOM, info, theme::schrift(theme::FS_NEBEN), theme::T_3);
                 }
                 None => {
                     let text = wellen.fehler(&a.sample.inhalt).map(|e| format!("Wellenform fehlt: {e}")).unwrap_or_else(|| "Wellenform wird berechnet …".into());
-                    cp.text(cr.center(), Align2::CENTER_CENTER, text, theme::schrift(12.0), theme::T_2);
+                    cp.text(cr.center(), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_TEXT), theme::T_2);
                 }
             }
         }
-        malen::hlinie(&cp, flaeche.min.x, flaeche.max.x, cr.center().y, Color32::from_white_alpha(18));
+        malen::hlinie(&cp, flaeche.min.x, flaeche.max.x, cr.center().y, theme::deckend(theme::WEISS, 0.07));
         editor_lineal(&pa, lineal_r, &self.achse, t, Some((c.position, c.position + c.laenge, farbe)));
         let resp = ui.interact(rect, Id::unique("ae-flaeche"), Sense::click_and_drag());
         if (resp.clicked() || resp.dragged())
@@ -282,12 +305,13 @@ impl AudioEditor {
 
 /// Schalter „Flex“ in der Leiste (OSY-55), links neben der Lautstärke. Logic: Flex an/aus im
 /// Audio-Spur-Editor; der Modus (Rhythmisch/Tonal) bleibt der Stretch-Modus des Clips.
-fn flex_schalter(ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str) {
-    let Some(ClipInhalt::Audio(a)) = b::clip_mut(p, clip_id).map(|c| &mut c.inhalt) else { return };
+fn flex_schalter(ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str) -> f32 {
+    let Some(ClipInhalt::Audio(a)) = b::clip_mut(p, clip_id).map(|c| &mut c.inhalt) else { return rechts };
     let seg = Segment::text("Flex").an(a.flex).tipp("Flex Time: Marker an Transienten setzen und ziehen (obere Hälfte mit Ankern, untere einzeln, Doppelklick entfernt)");
     let x = rechts - malen::grp_breite(pa, GrpArt::Klein, std::slice::from_ref(&seg));
     let (rs, _) = malen::grp(ui, Id::unique("ae-flex"), pos2(x, cy), GrpArt::Klein, &[seg]);
     if rs[0].clicked() {
         a.flex = !a.flex;
     }
+    x
 }

@@ -460,8 +460,18 @@ pub const TEMPO_KURVE: Color32 = rgb(0x6ea3e6);
 // --- Ende Paket A ---
 
 // --- Rollen: Pianoroll, Reglerspuren, Step-Sequencer, Drummer, Audio-Editor (Paket E) ---
-
-
+/// Pianoroll-Klaviatur: weiße Tasten, schwarze Tasten, Trennlinien und Oktavbeschriftung
+pub const KLAVIATUR_WEISS: Color32 = rgb(0xc9c9cd);
+pub const KLAVIATUR_SCHWARZ: Color32 = rgb(0x1a1a1c);
+pub const KLAVIATUR_LINIE: Color32 = rgb(0xa0a0a5);
+pub const KLAVIATUR_OKTAVE: Color32 = rgb(0x8a8a90);
+pub const KLAVIATUR_TEXT: Color32 = rgb(0x3a3a3e);
+/// Griff auf dem Trenner zwischen Notengitter und Anschlag-Spur
+pub const TRENNER_GRIFF: Color32 = rgb(0x4a4a50);
+/// Gewählte Zeile im Step-Sequencer (dezent, damit leere Steps sichtbar bleiben)
+pub const STEP_ZEILE_AKTIV: Color32 = rgb(0x28282b);
+/// Hilfslinien im XY-Feld des Drummers
+pub const DRUMMER_GITTER: Color32 = rgb(0x252528);
 // --- Ende Paket E ---
 
 // --- Rollen: Mixer, Geräte-Kette, Presets (Paket M) ---

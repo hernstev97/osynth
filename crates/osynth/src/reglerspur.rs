@@ -395,10 +395,10 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
     let (pa, fl, art) = (b.pa, &b.fl, b.fl.art);
     // Skala
     let [oben, mitte, unten] = skala_texte(art);
-    let x = b.skala.max.x - 7.0;
-    pa.text(pos2(x, fl.rect.min.y - 2.0), Align2::RIGHT_TOP, oben, theme::schrift(10.0), theme::T_3);
-    pa.text(pos2(x, fl.rect.center().y), Align2::RIGHT_CENTER, mitte, theme::schrift(10.0), theme::T_3);
-    pa.text(pos2(x, fl.rect.max.y + 2.0), Align2::RIGHT_BOTTOM, unten, theme::schrift(10.0), theme::T_3);
+    let x = b.skala.max.x - theme::abstand::S;
+    pa.text(pos2(x, fl.rect.min.y - theme::abstand::XXS), Align2::RIGHT_TOP, oben, theme::schrift(theme::FS_KLEIN), theme::T_3);
+    pa.text(pos2(x, fl.rect.center().y), Align2::RIGHT_CENTER, mitte, theme::schrift(theme::FS_KLEIN), theme::T_3);
+    pa.text(pos2(x, fl.rect.max.y + theme::abstand::XXS), Align2::RIGHT_BOTTOM, unten, theme::schrift(theme::FS_KLEIN), theme::T_3);
 
     let sp = pa.with_clip_rect(b.bereich);
     // Mittellinie beim Pitchbend
@@ -487,15 +487,15 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
         letzter_x = q.x;
         let ausserhalb = p.zeit < -GLEICH || p.zeit > b.clip_len + GLEICH;
         let (radius, fl_farbe) = match (gew, schwebt) {
-            (true, _) => (3.5, Color32::WHITE),
+            (true, _) => (3.5, theme::WEISS),
             (false, true) => (3.5, schattieren(b.farbe, 0.6)),
             _ => (3.0, schattieren(b.farbe, 0.35)),
         };
         let fl_farbe = if ausserhalb { fl_farbe.gamma_multiply(0.4) } else { fl_farbe };
-        sp.circle(q, radius, fl_farbe, Stroke::new(1.0, theme::WELL));
+        sp.circle(q, radius, fl_farbe, theme::strich(b.ppp, theme::WELL));
     }
     // außerhalb des Clips abdunkeln wie im Notengitter
-    let dunkel = Color32::from_black_alpha(70);
+    let dunkel = theme::deckend(theme::SCHWARZ, 0.27);
     if xa > b.bereich.min.x {
         sp.rect_filled(Rect::from_min_max(b.bereich.min, pos2(xa, b.bereich.max.y)), 0.0, dunkel);
     }
@@ -505,8 +505,8 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
     // Gummiband
     if let Some(Ziehen::Gummiband { start, jetzt, .. }) = &z.ziehen {
         let g = Rect::from_two_pos(*start, *jetzt);
-        sp.rect_filled(g, 0.0, Color32::from_white_alpha(14));
-        sp.rect_stroke(g, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+        sp.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
+        sp.rect_stroke(g, 0.0, theme::strich(b.ppp, theme::deckend(theme::WEISS, 0.35)), StrokeKind::Inside);
     }
 }
 

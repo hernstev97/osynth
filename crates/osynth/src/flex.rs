@@ -346,13 +346,13 @@ pub fn bedienen(ui: &mut Ui, koerper: Rect, d: &FlexDaten) -> Option<Aenderung> 
         && !unten
     {
         let (neu, anker) = anlegen(&lage_neu, tr.as_deref(), &marker, m.x, obere_haelfte(m.y));
-        let farbe = Color32::from_white_alpha(130);
+        let farbe = theme::deckend(theme::WEISS, 0.51);
         let ppp = pa.pixels_per_point();
         for q in anker.iter().chain(neu.iter()) {
             lage_neu.xs(lage_neu.flex.ziel(*q), |x| {
                 crate::malen::vstrich(&pa, x, koerper.min.y, koerper.max.y, farbe);
                 let g = Rect::from_center_size(pos2(x, koerper.min.y + GRIFF.1 / 2.0), vec2(GRIFF.0, GRIFF.1));
-                pa.rect_stroke(crate::malen::px_rect(g, ppp), egui::CornerRadius::same(1), egui::Stroke::new(1.0, farbe), egui::StrokeKind::Inside);
+                pa.rect_stroke(crate::malen::px_rect(g, ppp), theme::ecke_s(), theme::strich(ppp, farbe), egui::StrokeKind::Inside);
             });
         }
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
@@ -460,7 +460,7 @@ fn zeichnen_mit(pa: &Painter, lage: &Lage, tr: Option<&SampleTransienten>, hell:
     // Transienten: feine graue Linien, kräftigere heller
     if let Some(t) = tr {
         for &(q, staerke) in &t.stellen {
-            let farbe = Color32::from_white_alpha((34.0 + 60.0 * staerke.clamp(0.0, 1.0)) as u8);
+            let farbe = theme::deckend(theme::WEISS, 0.13 + 0.24 * staerke.clamp(0.0, 1.0));
             lage.xs(lage.flex.ziel(q), |x| crate::malen::vstrich(pa, x, r.min.y, r.max.y - streifen, farbe));
         }
     }
@@ -473,7 +473,7 @@ fn zeichnen_mit(pa: &Painter, lage: &Lage, tr: Option<&SampleTransienten>, hell:
             let x0 = crate::malen::px(x - b / 2.0, ppp);
             pa.rect_filled(Rect::from_min_max(pos2(x0, r.min.y), pos2(x0 + b, r.max.y)), 0.0, farbe.gamma_multiply(0.9));
             let g = Rect::from_center_size(pos2(x0 + b / 2.0, r.min.y + GRIFF.1 / 2.0), vec2(GRIFF.0, GRIFF.1));
-            pa.rect_filled(crate::malen::px_rect(g, ppp), egui::CornerRadius::same(1), farbe);
+            pa.rect_filled(crate::malen::px_rect(g, ppp), theme::ecke_s(), farbe);
         });
     }
 }

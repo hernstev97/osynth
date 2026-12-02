@@ -225,15 +225,17 @@ pub fn zeilen_menue(ui: &mut egui::Ui, wahl: &mut KitArt, clip_id: &str, aktione
     // zwei Spalten, damit das Menü nicht höher wird als das Fenster
     let breite = ui.available_width().max(220.0);
     for paar in Rolle::ALLE.chunks(2) {
-        let (zeile, _) = ui.allocate_exact_size(egui::vec2(breite, 26.0), egui::Sense::hover());
+        let (zeile, _) = ui.allocate_exact_size(egui::vec2(breite, crate::theme::H_M), egui::Sense::hover());
         for (i, rolle) in paar.iter().enumerate() {
-            let r = egui::Rect::from_min_size(egui::pos2(zeile.min.x + i as f32 * breite / 2.0, zeile.min.y), egui::vec2(breite / 2.0, 26.0));
+            let r = egui::Rect::from_min_size(egui::pos2(zeile.min.x + i as f32 * breite / 2.0, zeile.min.y), egui::vec2(breite / 2.0, crate::theme::H_M));
             let resp = ui.interact(r, Id::unique(("werksklang", rolle.kennung())), egui::Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Werks-Klang {}", rolle.name())));
-            if resp.hovered() {
-                ui.painter().rect_filled(r, egui::CornerRadius::same(4), crate::theme::CTL_HI);
+            let z = crate::theme::Zustand::von(&resp);
+            let (bg, fg) = crate::theme::knopf_farben(crate::theme::Knopf::Still, z);
+            if let Some(bg) = bg {
+                ui.painter().rect_filled(r, crate::theme::ecke_m(), if z.gedrueckt { bg } else { crate::theme::CTL_HOVER });
             }
-            ui.painter().text(egui::pos2(r.min.x + 8.0, r.center().y), egui::Align2::LEFT_CENTER, rolle.name(), crate::theme::schrift(13.0), crate::theme::T);
+            ui.painter().text(egui::pos2(r.min.x + crate::theme::abstand::M, r.center().y), egui::Align2::LEFT_CENTER, rolle.name(), crate::theme::schrift(crate::theme::FS_BASIS), if z.hover || z.gedrueckt { fg } else { crate::theme::T });
             if resp.on_hover_text(format!("{} aus dem Kit „{}“ als neue Zeile ({})", rolle.name(), name(*wahl), crate::bearbeiten::notenname(ton(*rolle)))).clicked() {
                 aktionen.push(Aktion::Kit(KitAktion::Zeile { clip: clip_id.to_string(), art: *wahl, rolle: *rolle }));
                 ui.close();

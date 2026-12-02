@@ -35,7 +35,7 @@ use crate::tasten::Taste;
 use crate::theme;
 use crate::widgets::{self, Schalter};
 use crate::zustand::Auswahl;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
 use osynth_modell::muster::{
     self, CHOKE_MAX, HALBTOENE_MAX, HUELL_ATTACK_MAX_MS, HUELL_DECAY_MAX_MS, HUELL_DECAY_MIN_MS, HUELL_HOLD_MAX_MS, MAX_STEPS, NOTENLAENGE_MAX,
@@ -535,7 +535,7 @@ pub fn clip_vorschau(pa: &Painter, cr: Rect, c: &Clip, m: &Muster, px_pro_schlag
                 }
                 let deck = if hoerbar { 0.45 + 0.5 * s.anschlag as f32 / 127.0 } else { 0.25 };
                 let r = malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b.min((xe - x).max(1.0)), h)), ppp);
-                pa.rect_filled(r, 0.0, Color32::WHITE.gamma_multiply(deck));
+                pa.rect_filled(r, 0.0, theme::WEISS.gamma_multiply(deck));
             }
         }
     }
@@ -818,8 +818,7 @@ fn zeile_info(z: &osynth_modell::Zeile, kit: Option<&DrumKit>) -> ZeileInfo {
 fn step_farbe(farbe: Color32, anschlag: u8, grund: Color32) -> Color32 {
     // leiser Anschlag = blasser (Entwurf: `.lo` mit 55 % Deckkraft)
     let t = 0.5 + 0.5 * (anschlag.clamp(1, 127) as f32 - 1.0) / 126.0;
-    let m = |a: u8, b: u8| (b as f32 + (a as f32 - b as f32) * t).round() as u8;
-    Color32::from_rgb(m(farbe.r(), grund.r()), m(farbe.g(), grund.g()), m(farbe.b(), grund.b()))
+    theme::mischen(grund, farbe, t)
 }
 
 impl StepEditor {
@@ -883,149 +882,152 @@ impl StepEditor {
         let pa = ui.painter().with_clip_rect(r);
         let cy = r.center().y;
         let Some(m) = p.muster(&mid).cloned() else {
-            pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, "Das Muster dieses Clips fehlt", theme::schrift(13.0), theme::T_3);
+            pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, "Das Muster dieses Clips fehlt", theme::schrift(theme::FS_BASIS), theme::T_3);
             return;
         };
-        // Name (Doppelklick benennt um), daneben Spur und Länge
-        let font = theme::schrift_semibold(13.0);
-        let nb = malen::textbreite(&pa, &m.name, font.clone());
-        let nr = Rect::from_min_size(pos2(r.min.x, cy - 12.0), vec2(nb.max(40.0), 24.0));
+        let mut rechts_ende = r.max.x;
+        // OSY-27: neben dem Drummer stehen rechts dessen Knöpfe, Schritt und Länge gibt er vor
+        if !self.ansicht.ohne_werte {
+            // rechts nach links: Anschlag, Swing, Länge, Schritt
+            let beschriftung = |pa: &Painter, x: f32, text: &str| -> f32 {
+                let b = malen::textbreite(pa, text, theme::schrift(theme::FS_TEXT));
+                pa.text(pos2(x - theme::abstand::M - b, cy), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), theme::T_2);
+                x - theme::abstand::M - b
+            };
+            let mut x = r.max.x;
+            let seg = Segment { text: Some("Anschlag".into()), chevron: true, an: self.anschlag_an, tipp: Some("Anschlag der gewählten Zeile als Balken zeigen und bearbeiten".into()), ..Default::default() };
+            x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+            let (rs, _) = malen::grp(ui, Id::unique("steps-anschlag"), pos2(x, cy), GrpArt::Klein, &[seg]);
+            if rs[0].clicked() {
+                self.anschlag_an = !self.anschlag_an;
+            }
+            x -= theme::abstand::L;
+
+            // Swing: senkrecht ziehen, Doppelklick = 0; bei Triolen ohne Wirkung
+            let triole = m.schritt.triole();
+            let swing = (m.swing_wert() * 100.0).round();
+            let text = if triole { "–".to_string() } else { format!("{} %", theme::zahl(swing, 0)) };
+            let seg = Segment { text: Some(text), min_b: Some(56.0), aus: triole, tipp: Some("Swing: 0 % gerade, 100 % triolisch (jeder zweite Step bei zwei Dritteln). Senkrecht ziehen, Doppelklick = 0 %".into()), ..Default::default() };
+            x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+            let (rs, _) = malen::grp(ui, Id::unique("steps-swing"), pos2(x, cy), GrpArt::Klein, &[seg]);
+            if !triole {
+                let zr = rs[0].clone().interact(Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
+                let mut neu = swing;
+                if zr.dragged() {
+                    self.swing_rest -= zr.drag_delta().y;
+                    let d = (self.swing_rest / 2.0).trunc();
+                    self.swing_rest -= d * 2.0;
+                    neu += d as f64;
+                }
+                if zr.hovered() {
+                    neu += widgets::mausrad(ui, &zr).round() as f64;
+                }
+                if zr.double_clicked() {
+                    neu = 0.0;
+                }
+                if zr.drag_stopped() {
+                    self.swing_rest = 0.0;
+                }
+                let neu = neu.clamp(0.0, 100.0);
+                if neu != swing
+                    && let Some(m) = p.muster_mut(&mid)
+                {
+                    m.swing = neu / 100.0;
+                }
+            }
+            x = beschriftung(&pa, x, "Swing") - theme::abstand::L;
+
+            // Länge in Steps: Menü mit üblichen Werten, senkrecht ziehen in einzelnen Steps
+            let seg = Segment { text: Some(m.steps().to_string()), chevron: true, min_b: Some(56.0), tipp: Some("Länge in Steps: klicken für übliche Werte, senkrecht ziehen für einzelne Steps".into()), ..Default::default() };
+            x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+            let (rs, _) = malen::grp(ui, Id::unique("steps-laenge"), pos2(x, cy), GrpArt::Klein, &[seg]);
+            let mut laenge = m.steps();
+            let zr = rs[0].clone().interact(Sense::drag());
+            if zr.dragged() {
+                self.laenge_rest -= zr.drag_delta().y;
+                let d = (self.laenge_rest / 6.0).trunc();
+                self.laenge_rest -= d * 6.0;
+                laenge = (laenge as i32 + d as i32).clamp(1, MAX_STEPS as i32) as u16;
+            }
+            if zr.drag_stopped() {
+                self.laenge_rest = 0.0;
+            }
+            egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ui.set_min_width(170.0);
+                ui.set_max_width(170.0);
+                let g = m.schritt.gruppe() as u16;
+                let werte: &[u16] = if g == 3 { &[3, 6, 12, 24, 48, 96] } else { &[4, 8, 12, 16, 24, 32, 48, 64] };
+                for &w in werte {
+                    let takte = laenge_text(w as f64 * m.schritt.schlaege(), p.taktart);
+                    let neben = if w == laenge { malen::HAKEN.to_string() } else { takte };
+                    if malen::menue_eintrag(ui, &format!("{w} Steps"), &neben, true).clicked() {
+                        laenge = w;
+                        ui.close();
+                    }
+                }
+                malen::menue_trenner(ui);
+                if malen::menue_eintrag(ui, "Ein Step mehr", "", laenge < MAX_STEPS).clicked() {
+                    laenge += 1;
+                }
+                if malen::menue_eintrag(ui, "Ein Step weniger", "", laenge > 1).clicked() {
+                    laenge -= 1;
+                }
+            });
+            if laenge != m.steps()
+                && let Some(m) = p.muster_mut(&mid)
+            {
+                m.laenge = laenge;
+                p.muster_clips_abgleichen();
+            }
+            x = beschriftung(&pa, x, "Länge") - theme::abstand::L;
+
+            // Schrittweite
+            let breit = Schrittweite::ALLE.iter().map(|s| malen::grp_breite(&pa, GrpArt::Klein, &[Segment { text: Some(s.name().into()), chevron: true, ..Default::default() }])).fold(0.0, f32::max);
+            let seg = Segment { text: Some(m.schritt.name().into()), chevron: true, min_b: Some(breit), tipp: Some("Schrittweite eines Steps".into()), ..Default::default() };
+            x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
+            let (rs, _) = malen::grp(ui, Id::unique("steps-schritt"), pos2(x, cy), GrpArt::Klein, &[seg]);
+            let mut schritt = m.schritt;
+            egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(theme::abstand::XS).show(|ui| {
+                ui.set_min_width(140.0);
+                for s in Schrittweite::ALLE {
+                    if malen::menue_eintrag(ui, s.name(), if s == schritt { malen::HAKEN } else { "" }, true).clicked() {
+                        schritt = s;
+                        ui.close();
+                    }
+                }
+            });
+            if schritt != m.schritt
+                && let Some(m) = p.muster_mut(&mid)
+            {
+                m.schritt = schritt;
+                p.muster_clips_abgleichen();
+            }
+            rechts_ende = beschriftung(&pa, x, "Schritt") - theme::abstand::L;
+        }
+
+        // Links: Name (Doppelklick benennt um), daneben Spur und Länge (sauber gekürzt vor rechts)
+        let font = theme::schrift_semibold(theme::FS_BASIS);
+        let max_b = (rechts_ende - r.min.x).max(0.0);
+        let nb = malen::textbreite(&pa, &m.name, font.clone()).min(max_b);
+        let nr = Rect::from_min_size(pos2(r.min.x, cy - theme::H_M / 2.0), vec2(nb.max(40.0).min(max_b.max(40.0)), theme::H_M));
         let feld = Id::unique("steps-muster-name");
         let mut neu_name = m.name.clone();
-        if !widgets::umbenennen_feld(ui, nr.expand2(vec2(4.0, 0.0)).translate(vec2(-4.0, 0.0)), feld, &mut neu_name, font.clone()) {
-            pa.text(pos2(r.min.x, cy), Align2::LEFT_CENTER, &m.name, font, theme::T_HI);
+        if !widgets::umbenennen_feld(ui, nr.expand2(vec2(theme::abstand::XS, 0.0)).translate(vec2(-theme::abstand::XS, 0.0)), feld, &mut neu_name, font.clone()) {
+            let w = widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(r.min.x..=rechts_ende.max(r.min.x), r.min.y..=r.max.y), Align2::LEFT_CENTER, &m.name, font, theme::T_HI);
             let resp = ui.interact(nr, Id::unique("steps-muster-name-klick"), Sense::click()).on_hover_text("Doppelklick: Muster umbenennen");
             if resp.double_clicked() {
                 widgets::umbenennen_starten(ui.ctx(), feld, &m.name);
             }
-            let anzahl = p.muster_clips(&mid);
-            let mehrfach = if anzahl > 1 { format!(" · {anzahl} Clips") } else { String::new() };
-            let neben = format!(" · {} · {}{mehrfach}", p.spuren[si].name, laenge_text(m.dauer(), p.taktart));
-            pa.text(pos2(r.min.x + nb, cy), Align2::LEFT_CENTER, neben, theme::schrift(13.0), theme::T_2);
+            if r.min.x + w + 16.0 < rechts_ende {
+                let anzahl = p.muster_clips(&mid);
+                let mehrfach = if anzahl > 1 { format!(" · {anzahl} Clips") } else { String::new() };
+                let neben = format!(" · {} · {}{mehrfach}", p.spuren[si].name, laenge_text(m.dauer(), p.taktart));
+                widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(r.min.x + w..=rechts_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &neben, theme::schrift(theme::FS_BASIS), theme::T_2);
+            }
         }
         if neu_name != m.name {
             muster_umbenennen(p, &mid, &neu_name);
         }
-        // OSY-27: neben dem Drummer stehen rechts dessen Knöpfe, Schritt und Länge gibt er vor
-        if self.ansicht.ohne_werte {
-            return;
-        }
-
-        // rechts nach links: Anschlag, Swing, Länge, Schritt
-        let beschriftung = |pa: &Painter, x: f32, text: &str| -> f32 {
-            let b = malen::textbreite(pa, text, theme::schrift(12.0));
-            pa.text(pos2(x - 8.0 - b, cy), Align2::LEFT_CENTER, text, theme::schrift(12.0), theme::T_2);
-            x - 8.0 - b
-        };
-        let mut x = r.max.x;
-        let seg = Segment { text: Some("Anschlag".into()), chevron: true, an: self.anschlag_an, tipp: Some("Anschlag der gewählten Zeile als Balken zeigen und bearbeiten".into()), ..Default::default() };
-        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
-        let (rs, _) = malen::grp(ui, Id::unique("steps-anschlag"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        if rs[0].clicked() {
-            self.anschlag_an = !self.anschlag_an;
-        }
-        x -= 14.0;
-
-        // Swing: senkrecht ziehen, Doppelklick = 0; bei Triolen ohne Wirkung
-        let triole = m.schritt.triole();
-        let swing = (m.swing_wert() * 100.0).round();
-        let text = if triole { "–".to_string() } else { format!("{} %", theme::zahl(swing, 0)) };
-        let seg = Segment { text: Some(text), min_b: Some(56.0), aus: triole, tipp: Some("Swing: 0 % gerade, 100 % triolisch (jeder zweite Step bei zwei Dritteln). Senkrecht ziehen, Doppelklick = 0 %".into()), ..Default::default() };
-        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
-        let (rs, _) = malen::grp(ui, Id::unique("steps-swing"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        if !triole {
-            let zr = rs[0].clone().interact(Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
-            let mut neu = swing;
-            if zr.dragged() {
-                self.swing_rest -= zr.drag_delta().y;
-                let d = (self.swing_rest / 2.0).trunc();
-                self.swing_rest -= d * 2.0;
-                neu += d as f64;
-            }
-            if zr.hovered() {
-                neu += widgets::mausrad(ui, &zr).round() as f64;
-            }
-            if zr.double_clicked() {
-                neu = 0.0;
-            }
-            if zr.drag_stopped() {
-                self.swing_rest = 0.0;
-            }
-            let neu = neu.clamp(0.0, 100.0);
-            if neu != swing
-                && let Some(m) = p.muster_mut(&mid)
-            {
-                m.swing = neu / 100.0;
-            }
-        }
-        x = beschriftung(&pa, x, "Swing") - 14.0;
-
-        // Länge in Steps: Menü mit üblichen Werten, senkrecht ziehen in einzelnen Steps
-        let seg = Segment { text: Some(m.steps().to_string()), chevron: true, min_b: Some(56.0), tipp: Some("Länge in Steps: klicken für übliche Werte, senkrecht ziehen für einzelne Steps".into()), ..Default::default() };
-        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
-        let (rs, _) = malen::grp(ui, Id::unique("steps-laenge"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        let mut laenge = m.steps();
-        let zr = rs[0].clone().interact(Sense::drag());
-        if zr.dragged() {
-            self.laenge_rest -= zr.drag_delta().y;
-            let d = (self.laenge_rest / 6.0).trunc();
-            self.laenge_rest -= d * 6.0;
-            laenge = (laenge as i32 + d as i32).clamp(1, MAX_STEPS as i32) as u16;
-        }
-        if zr.drag_stopped() {
-            self.laenge_rest = 0.0;
-        }
-        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.set_min_width(170.0);
-            ui.set_max_width(170.0);
-            let g = m.schritt.gruppe() as u16;
-            let werte: &[u16] = if g == 3 { &[3, 6, 12, 24, 48, 96] } else { &[4, 8, 12, 16, 24, 32, 48, 64] };
-            for &w in werte {
-                let takte = laenge_text(w as f64 * m.schritt.schlaege(), p.taktart);
-                let neben = if w == laenge { malen::HAKEN.to_string() } else { takte };
-                if malen::menue_eintrag(ui, &format!("{w} Steps"), &neben, true).clicked() {
-                    laenge = w;
-                    ui.close();
-                }
-            }
-            malen::menue_trenner(ui);
-            if malen::menue_eintrag(ui, "Ein Step mehr", "", laenge < MAX_STEPS).clicked() {
-                laenge += 1;
-            }
-            if malen::menue_eintrag(ui, "Ein Step weniger", "", laenge > 1).clicked() {
-                laenge -= 1;
-            }
-        });
-        if laenge != m.steps()
-            && let Some(m) = p.muster_mut(&mid)
-        {
-            m.laenge = laenge;
-            p.muster_clips_abgleichen();
-        }
-        x = beschriftung(&pa, x, "Länge") - 14.0;
-
-        // Schrittweite
-        let breit = Schrittweite::ALLE.iter().map(|s| malen::grp_breite(&pa, GrpArt::Klein, &[Segment { text: Some(s.name().into()), chevron: true, ..Default::default() }])).fold(0.0, f32::max);
-        let seg = Segment { text: Some(m.schritt.name().into()), chevron: true, min_b: Some(breit), tipp: Some("Schrittweite eines Steps".into()), ..Default::default() };
-        x -= malen::grp_breite(&pa, GrpArt::Klein, std::slice::from_ref(&seg));
-        let (rs, _) = malen::grp(ui, Id::unique("steps-schritt"), pos2(x, cy), GrpArt::Klein, &[seg]);
-        let mut schritt = m.schritt;
-        egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
-            ui.set_min_width(140.0);
-            for s in Schrittweite::ALLE {
-                if malen::menue_eintrag(ui, s.name(), if s == schritt { malen::HAKEN } else { "" }, true).clicked() {
-                    schritt = s;
-                    ui.close();
-                }
-            }
-        });
-        if schritt != m.schritt
-            && let Some(m) = p.muster_mut(&mid)
-        {
-            m.schritt = schritt;
-            p.muster_clips_abgleichen();
-        }
-        beschriftung(&pa, x, "Schritt");
     }
 
     // ------------------------------------------------------------ Zeilen
@@ -1038,7 +1040,7 @@ impl StepEditor {
         self.ablage_ziel = None;
         let Some((si, mid)) = Self::muster_von(p, clip_id) else { return };
         let Some(mut m) = p.muster(&mid).cloned() else {
-            pa.text(rect.center(), Align2::CENTER_CENTER, "Das Muster dieses Clips fehlt im Projekt", theme::schrift(13.0), theme::T_3);
+            pa.text(rect.center(), Align2::CENTER_CENTER, "Das Muster dieses Clips fehlt im Projekt", theme::schrift(theme::FS_BASIS), theme::T_3);
             return;
         };
         // OSY-27: Darstellung dieses Bilds (neben dem Drummer kompakt, gesperrt, nur Zeilen mit Schlägen)
@@ -1138,7 +1140,7 @@ impl StepEditor {
             let hoerbar = m.hoerbar(z);
             if gewaehlt {
                 // dezent, damit die leeren Step-Knöpfe (0x303034) darauf sichtbar bleiben
-                zp.rect_filled(zr, 0.0, Color32::from_rgb(0x28, 0x28, 0x2b));
+                zp.rect_filled(zr, 0.0, theme::STEP_ZEILE_AKTIV);
             }
             malen::hstrich(&zp, zr.min.x, zr.max.x, zr.max.y - 1.0, theme::DIV);
             let farbe = theme::spurfarbe(z.farbe);
@@ -1152,7 +1154,7 @@ impl StepEditor {
                 self.umbenennen_feld(&mut kind, Rect::from_min_max(pos2(nr.min.x + 12.0, nr.min.y + 4.0), pos2(nr.max.x, nr.max.y - 4.0)), &mut taten);
             } else {
                 let tr = Rect::from_min_max(pos2(nr.min.x + 15.0, nr.min.y), nr.max);
-                malen::text_in(&zp, tr, &info.name, theme::schrift_medium(12.0), if hoerbar { theme::T_HI } else { theme::T_3 });
+                widgets::text_gekuerzt(&zp, tr, Align2::LEFT_CENTER, &info.name, theme::schrift_medium(theme::FS_TEXT), if hoerbar { theme::T_HI } else { theme::T_3 });
                 let resp = kind.interact(nr, Id::unique(("steps-name", z.id.as_str())), Sense::click_and_drag());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &info.name));
                 let resp = resp.on_hover_text(if gesperrt { "Klick: anhören" } else { "Klick: wählen und anhören · Doppelklick: umbenennen · ziehen: umsortieren" });
@@ -1228,13 +1230,13 @@ impl StepEditor {
                     None if laeuft => malen::schattieren(grund, 0.16),
                     None => grund,
                 };
-                sp.rect_filled(sr, CornerRadius::same(3), c);
+                sp.rect_filled(sr, theme::ecke_s(), c);
                 // Dezente Markierung, wenn der Step eigenen Pan- oder Tonhöhen-Versatz trägt (OSY-69)
                 if let Some(s) = st
                     && (s.pan != 0 || s.halbtoene != 0)
                 {
                     let dot = Rect::from_center_size(pos2(sr.center().x, sr.max.y - 3.5), vec2(4.0, 2.0));
-                    sp.rect_filled(dot, 1.0, theme::T_HI);
+                    sp.rect_filled(dot, theme::ecke_s(), theme::T_HI);
                 }
             }
         }
@@ -1262,8 +1264,8 @@ impl StepEditor {
             let plus_r = Rect::from_min_size(pos2(pr.min.x + RAND, pr.min.y), vec2(ma.name_b, ma.zeile_h));
             let resp = kind.interact(plus_r, Id::unique(("steps-plus", clip_id)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ Zeile"));
-            let farbe = if neue_zeile { theme::AMBER } else if resp.hovered() { theme::T } else { theme::T_3 };
-            zp.text(pos2(plus_r.min.x, cy), Align2::LEFT_CENTER, "+ Zeile", theme::schrift(12.0), farbe);
+            let farbe = if neue_zeile { theme::AMBER } else if resp.hovered() { theme::T_HI } else { theme::T_3 };
+            zp.text(pos2(plus_r.min.x, cy), Align2::LEFT_CENTER, "+ Zeile", theme::schrift(theme::FS_TEXT), farbe);
             let was = gezogen.as_ref().map(ziehgut_name).filter(|n| !n.is_empty());
             let hinweis = match (&was, ziel, &plugin) {
                 (Some(n), true, None) if ersetzt_name.is_some() => format!("Ersetzt den Klang von „{}“: {n}", ersetzt_name.as_deref().unwrap_or_default()),
@@ -1274,7 +1276,7 @@ impl StepEditor {
                 (_, false, Some(n)) => format!("Eine Zeile ist eine Note für {n}"),
                 (_, false, None) => "Sample hierher ziehen: neue Zeile · auf eine Zeile: ersetzt ihren Klang".to_string(),
             };
-            zp.text(pos2(steps_x, cy), Align2::LEFT_CENTER, hinweis, theme::schrift(11.5), if ziel { theme::AMBER } else { theme::T_3 });
+            zp.text(pos2(steps_x, cy), Align2::LEFT_CENTER, hinweis, theme::schrift(theme::FS_NEBEN), if ziel { theme::AMBER } else { theme::T_3 });
             // Klick: Klang aus dem Kit, der in diesem Muster noch fehlt, bzw. eine weitere Note
             let fehlend: Vec<(u8, String)> = kit.iter().flat_map(|k| k.klaenge.iter()).filter(|k| m.zeile_fuer_ton(k.ton).is_none()).map(|k| (k.ton, k.name.clone())).collect();
             if kit.is_some() && plugin.is_none() {
@@ -1448,10 +1450,11 @@ impl StepEditor {
 
     fn umbenennen_feld(&mut self, ui: &mut egui::Ui, r: Rect, taten: &mut Vec<Tat>) {
         let Some((id, text, fokus)) = &mut self.umbenennen else { return };
-        ui.painter().rect_filled(r, CornerRadius::same(3), theme::WELL);
+        ui.painter().rect_filled(r, theme::ecke_m(), theme::WELL);
+        malen::rahmen(ui.painter(), r, theme::RADIUS_M, theme::AKZENT);
         let te = egui::TextEdit::singleline(text)
             .id(Id::unique("steps-umbenennen"))
-            .font(theme::schrift_medium(12.0))
+            .font(theme::schrift_medium(theme::FS_TEXT))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::symmetric(5, 0))
             .align(egui::Align2::LEFT_CENTER)
@@ -1583,20 +1586,20 @@ impl StepEditor {
         // Modus-Umschalter links: Anschlag | Pan | Tonhöhe (OSY-69)
         let modi = [(StepSpur::Anschlag, "Anschlag"), (StepSpur::Pan, "Pan"), (StepSpur::Tonhoehe, "Tonhöhe")];
         let mut bx = r.min.x + RAND;
-        let by = r.min.y + 8.0;
+        let by = r.min.y + theme::abstand::M;
         for (modus, titel) in modi {
-            let b = (malen::textbreite(&pa, titel, theme::schrift_medium(10.5)) + 10.0).max(34.0);
-            let br = Rect::from_min_size(pos2(bx, by), vec2(b, 20.0));
+            let b = (malen::textbreite(&pa, titel, theme::schrift_medium(theme::FS_KLEIN)) + 2.0 * theme::abstand::S).max(34.0);
+            let br = Rect::from_min_size(pos2(bx, by), vec2(b, theme::H_S));
             let resp = ui.interact(br, Id::unique(("steps-graph-modus", titel)), Sense::click());
             let aktiv = self.spur_modus == modus;
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, aktiv, format!("Graph {titel}")));
-            let bg = if aktiv { theme::CTL_HI } else if resp.hovered() { theme::CTL } else { theme::PANEL };
-            pa.rect_filled(br, CornerRadius::same(3), bg);
-            pa.text(br.center(), Align2::CENTER_CENTER, titel, theme::schrift_medium(10.5), if aktiv { theme::T_HI } else { theme::T_2 });
+            let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(aktiv));
+            pa.rect_filled(br, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+            pa.text(br.center(), Align2::CENTER_CENTER, titel, theme::schrift_medium(theme::FS_KLEIN), fg);
             if resp.clicked() {
                 self.spur_modus = modus;
             }
-            bx = br.max.x + 4.0;
+            bx = br.max.x + theme::abstand::XS;
         }
 
         // Skala rechts neben der Sidebar
@@ -1604,37 +1607,37 @@ impl StepEditor {
             StepSpur::Anschlag => {
                 for (wert, text) in [(127.0, "127"), (64.0, "64"), (1.0, "1")] {
                     let y = balken.max.y - (wert - 1.0) / 126.0 * balken.height();
-                    pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
-                    malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, theme::HAIR);
+                    pa.text(pos2(lage.steps_x - theme::abstand::L, y), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), theme::T_3);
+                    malen::hstrich(&pa, lage.steps_x - theme::abstand::S, r.max.x, y, theme::HAIR);
                 }
             }
             StepSpur::Pan => {
                 for (frac, text) in [(1.0f32, "R"), (0.5, "C"), (0.0, "L")] {
                     let y = balken.max.y - frac * balken.height();
-                    pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
-                    malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, if frac == 0.5 { theme::SECTION } else { theme::HAIR });
+                    pa.text(pos2(lage.steps_x - theme::abstand::L, y), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), theme::T_3);
+                    malen::hstrich(&pa, lage.steps_x - theme::abstand::S, r.max.x, y, if frac == 0.5 { theme::SECTION } else { theme::HAIR });
                 }
             }
             StepSpur::Tonhoehe => {
                 for (frac, text) in [(1.0f32, "+24"), (0.5, "0"), (0.0, "−24")] {
                     let y = balken.max.y - frac * balken.height();
-                    pa.text(pos2(lage.steps_x - 12.0, y), Align2::RIGHT_CENTER, text, theme::schrift(10.0), theme::T_3);
-                    malen::hstrich(&pa, lage.steps_x - 6.0, r.max.x, y, if frac == 0.5 { theme::SECTION } else { theme::HAIR });
+                    pa.text(pos2(lage.steps_x - theme::abstand::L, y), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), theme::T_3);
+                    malen::hstrich(&pa, lage.steps_x - theme::abstand::S, r.max.x, y, if frac == 0.5 { theme::SECTION } else { theme::HAIR });
                 }
             }
         }
 
         let Some(z) = self.zeile.as_deref().and_then(|id| m.zeile(id)) else {
-            pa.text(pos2(lage.steps_x, r.center().y), Align2::LEFT_CENTER, "Zeile anklicken, um Anschlag, Pan oder Tonhöhe zu bearbeiten", theme::schrift(11.5), theme::T_3);
+            pa.text(pos2(lage.steps_x, r.center().y), Align2::LEFT_CENTER, "Zeile anklicken, um Anschlag, Pan oder Tonhöhe zu bearbeiten", theme::schrift(theme::FS_NEBEN), theme::T_3);
             return;
         };
         let info = zeile_info(z, kit);
-        malen::text_in(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 34.0), vec2(NAME_B + 32.0, 18.0)), &info.name, theme::schrift(11.5), theme::T_2);
+        widgets::text_gekuerzt(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 36.0), vec2(NAME_B + 32.0, theme::H_XS)), Align2::LEFT_CENTER, &info.name, theme::schrift(theme::FS_NEBEN), theme::T_2);
         let mut zusatz = format!("Länge {}", notenlaenge_text(z.notenlaenge_wert()));
         if info.klang.as_ref().is_some_and(|k| k.5.an) {
             zusatz.push_str(" · Hüllk.");
         }
-        malen::text_in(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 52.0), vec2(NAME_B + 32.0, 16.0)), &zusatz, theme::schrift(10.5), theme::T_3);
+        widgets::text_gekuerzt(&pa, Rect::from_min_size(pos2(r.min.x + RAND, r.min.y + 54.0), vec2(NAME_B + 32.0, theme::H_XS)), Align2::LEFT_CENTER, &zusatz, theme::schrift(theme::FS_KLEIN), theme::T_3);
 
         let farbe = theme::spurfarbe(z.farbe);
         let bp = pa.with_clip_rect(Rect::from_min_max(pos2(lage.steps_x - 2.0, r.min.y), r.max).intersect(pa.clip_rect()));
@@ -2018,15 +2021,16 @@ fn kleiner_regler(ui: &mut egui::Ui, r: Rect, id: Id, wert: &mut f64, standard: 
 /// das Zurücksetzen.
 fn menue_wert(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, name: &str, wert: &str, schritt_px: f32) -> Option<Option<f64>> {
     let b = ui.available_width().max(220.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(b, 28.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(b, theme::H_M), Sense::hover());
     let p = ui.painter().clone();
-    p.text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(13.0), theme::T);
-    let fr = Rect::from_min_max(pos2(rect.max.x - 78.0, rect.min.y + 3.0), pos2(rect.max.x - 6.0, rect.max.y - 3.0));
+    p.text(pos2(rect.min.x + theme::abstand::M, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_BASIS), theme::T);
+    let fr = Rect::from_min_size(pos2(rect.max.x - 76.0 - theme::abstand::S, rect.center().y - theme::H_S / 2.0), vec2(76.0, theme::H_S));
     let id = Id::unique(id);
     let resp = ui.interact(fr, id, Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("{name} {wert}")));
-    p.rect_filled(fr, CornerRadius::same(theme::CTL_RADIUS as u8), if resp.hovered() || resp.dragged() { theme::CTL_HI } else { theme::CTL });
-    p.text(fr.center(), Align2::CENTER_CENTER, wert, theme::schrift_medium(12.0), theme::T_HI);
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(resp.dragged()));
+    p.rect_filled(fr, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.text(fr.center(), Align2::CENTER_CENTER, wert, theme::schrift_medium(theme::FS_TEXT), fg);
     if resp.double_clicked() {
         return Some(None);
     }

@@ -29,7 +29,7 @@ use crate::steps::{self, Ansicht, Masse, StepEditor};
 use crate::theme;
 use crate::widgets::{self, ReglerStil};
 use crate::zustand::Auswahl;
-use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use osynth_drummer::erzeuge;
 use osynth_engine::Status;
 use osynth_modell::drummer::{DrummerEinstellungen, Gruppe, MusterDrummer, Rolle, Stil};
@@ -443,12 +443,12 @@ const FELD_H: f32 = 150.0;
 const PUNKT_R: f32 = 9.0;
 const ZEILE_H: f32 = 27.0;
 const NAME_B: f32 = 74.0;
-const SCHALTER_B: f32 = 26.0;
-const SCHALTER_H: f32 = 15.0;
+const SCHALTER_B: f32 = 30.0;
+const SCHALTER_H: f32 = 16.0;
 const KNOPF: f32 = 30.0;
 const KNOPF_ABSTAND: f32 = 26.0;
 /// Linien im Feld (Entwurf: #252528)
-const FELD_GITTER: Color32 = Color32::from_rgb(0x25, 0x25, 0x28);
+const FELD_GITTER: Color32 = theme::DRUMMER_GITTER;
 /// Schiene der Schieberegler (Entwurf: #3a3a3e)
 const SCHIENE: Color32 = theme::KNOB_TRACK;
 
@@ -513,7 +513,7 @@ fn woerter(v: f32, w: [&'static str; 4]) -> &'static str {
 }
 
 fn ueberschrift(pa: &egui::Painter, pos: Pos2, text: &str) {
-    malen::text_gesperrt(pa, pos, Align2::LEFT_CENTER, &text.to_uppercase(), theme::schrift_semibold(10.0), theme::T_3, 0.6);
+    malen::abschnittstitel(pa, pos, Align2::LEFT_CENTER, text);
 }
 
 impl DrummerEditor {
@@ -613,12 +613,12 @@ impl DrummerEditor {
         // ---------------------------------------------------------------- Feld laut × komplex
         ueberschrift(&pa, pos2(x0 + SPALTE_RAND, kopf_y), "Laut \u{2191}  \u{00b7}  Komplex \u{2192}");
         let feld = malen::px_rect(Rect::from_min_size(pos2(x0 + SPALTE_RAND, oben), vec2(FELD_B, FELD_H)), ppp);
-        pa.rect_filled(feld, CornerRadius::same(6), theme::WELL);
+        pa.rect_filled(feld, theme::ecke_l(), theme::WELL);
         for i in 1..4 {
             malen::vstrich(&pa, feld.min.x + feld.width() * i as f32 / 4.0, feld.min.y + 1.0, feld.max.y - 1.0, FELD_GITTER);
             malen::hstrich(&pa, feld.min.x + 1.0, feld.max.x - 1.0, feld.min.y + feld.height() * i as f32 / 4.0, FELD_GITTER);
         }
-        pa.rect_stroke(feld, CornerRadius::same(6), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+        malen::rahmen(&pa, feld, theme::RADIUS_L, theme::LINE);
         // der Punkt bleibt ganz im Feld
         let innen = feld.shrink(PUNKT_R + 3.0);
         let resp = kind.interact(feld, Id::unique(("drummer-feld", clip_id)), Sense::click_and_drag());
@@ -635,13 +635,13 @@ impl DrummerEditor {
             neu.laut = (neu.laut * 100.0).round() / 100.0;
         }
         let punkt = pos2(innen.min.x + neu.komplex * innen.width(), innen.max.y - neu.laut * innen.height());
-        let aktiv = resp.hovered() || resp.dragged();
-        pa.circle_filled(punkt, PUNKT_R, if aktiv { malen::schattieren(theme::AMBER, 0.12) } else { theme::AMBER });
+        let z_feld = theme::Zustand::von(&resp);
+        pa.circle_filled(punkt, PUNKT_R, theme::farbe_im_zustand(theme::AMBER, z_feld));
         pa.circle_stroke(punkt, PUNKT_R - 1.0, Stroke::new(2.0, theme::AMBER_TEXT));
         resp.on_hover_text(format!("laut {} % \u{00b7} komplex {} %\nZiehen: nach oben lauter, nach rechts komplexer. Doppelklick: Mitte", theme::zahl(neu.laut as f64 * 100.0, 0), theme::zahl(neu.komplex as f64 * 100.0, 0)));
-        let achse_y = feld.max.y + 5.0 + 7.0;
-        pa.text(pos2(feld.min.x, achse_y), Align2::LEFT_CENTER, "einfach", theme::schrift(10.5), theme::T_3);
-        pa.text(pos2(feld.max.x, achse_y), Align2::RIGHT_CENTER, "komplex", theme::schrift(10.5), theme::T_3);
+        let achse_y = feld.max.y + theme::abstand::L;
+        pa.text(pos2(feld.min.x, achse_y), Align2::LEFT_CENTER, "einfach", theme::schrift(theme::FS_KLEIN), theme::T_3);
+        pa.text(pos2(feld.max.x, achse_y), Align2::RIGHT_CENTER, "komplex", theme::schrift(theme::FS_KLEIN), theme::T_3);
         self.lage.feld = feld;
         self.lage.punkt = punkt;
         malen::vstrich(&pa, x1 - 1.0, y0, rect.max.y, theme::LINE);
@@ -653,21 +653,19 @@ impl DrummerEditor {
         for (i, g) in Gruppe::ALLE.into_iter().enumerate() {
             let cy = oben + i as f32 * ZEILE_H + ZEILE_H / 2.0;
             let mut r = neu.gruppe(g);
-            pa.text(pos2(links, cy), Align2::LEFT_CENTER, g.name(), theme::schrift_medium(12.0), if r.an { theme::T_HI } else { theme::T_3 });
-            // Schalter
+            pa.text(pos2(links, cy), Align2::LEFT_CENTER, g.name(), theme::schrift_medium(theme::FS_TEXT), if r.an { theme::T_HI } else { theme::T_3 });
+            // Schalter (einheitlicher Kippschalter des Designsystems)
             let sr = malen::px_rect(Rect::from_min_size(pos2(rechts - SCHALTER_B, cy - SCHALTER_H / 2.0), vec2(SCHALTER_B, SCHALTER_H)), ppp);
             let sresp = kind.interact(sr.expand(3.0), Id::unique(("drummer-schalter", i)), Sense::click());
             sresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} an/aus", g.name())));
             if sresp.clicked() {
                 r.an = !r.an;
             }
-            let (grund, kappe, kx) = if r.an { (theme::AMBER, theme::AMBER_TEXT, sr.max.x - 2.0 - 5.5) } else { (if sresp.hovered() { theme::CTL_HI } else { theme::CTL }, theme::T_2, sr.min.x + 2.0 + 5.5) };
-            pa.rect_filled(sr, CornerRadius::same(8), grund);
-            pa.circle_filled(pos2(kx, sr.center().y), 5.5, kappe);
+            widgets::kippschalter_zeichnen(&pa, sr, theme::Zustand::von(&sresp).an(r.an));
             sresp.on_hover_text(format!("{} {}", g.name(), if r.an { "ausschalten" } else { "einschalten" }));
             // Schieberegler: Menge und Variation der Gruppe
-            let schiene = Rect::from_min_max(pos2(links + NAME_B + 8.0, cy - 1.5), pos2(sr.min.x - 8.0, cy + 1.5));
-            let rr = Rect::from_min_max(pos2(schiene.min.x - 6.0, cy - 10.0), pos2(schiene.max.x + 6.0, cy + 10.0));
+            let schiene = Rect::from_min_max(pos2(links + NAME_B + theme::abstand::M, cy - 1.5), pos2(sr.min.x - theme::abstand::M, cy + 1.5));
+            let rr = Rect::from_min_max(pos2(schiene.min.x - theme::abstand::S, cy - 10.0), pos2(schiene.max.x + theme::abstand::S, cy + 10.0));
             let rresp = kind.interact(rr, Id::unique(("drummer-regler", i)), Sense::click_and_drag());
             rresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, g.name()));
             if rresp.double_clicked() || (rresp.clicked() && kind.input(|i| i.modifiers.command)) {
@@ -682,19 +680,19 @@ impl DrummerEditor {
                 r.menge = ((r.menge + rad * 0.02).clamp(0.0, 1.0) * 100.0).round() / 100.0;
             }
             let wx = schiene.min.x + schiene.width() * r.menge;
-            pa.rect_filled(schiene, CornerRadius::same(2), SCHIENE);
-            pa.rect_filled(Rect::from_min_max(schiene.min, pos2(wx, schiene.max.y)), CornerRadius::same(2), if r.an { theme::AMBER } else { theme::T_3 });
+            pa.rect_filled(schiene, theme::ecke_s(), SCHIENE);
+            pa.rect_filled(Rect::from_min_max(schiene.min, pos2(wx, schiene.max.y)), theme::ecke_s(), if r.an { theme::AMBER } else { theme::T_3 });
             let griff_aktiv = rresp.hovered() || rresp.dragged();
-            pa.circle_filled(pos2(wx, cy), 5.5, if !r.an { theme::T_2 } else if griff_aktiv { Color32::WHITE } else { theme::T_HI });
+            pa.circle_filled(pos2(wx, cy), 5.5, if !r.an { theme::T_2 } else if griff_aktiv { theme::WEISS } else { theme::T_HI });
             rresp.on_hover_text(format!("{}: {} %. Mitte folgt genau dem Feld, rechts dichter, links sparsamer. Doppelklick: Mitte", g.name(), theme::zahl(r.menge as f64 * 100.0, 0)));
             *neu.gruppe_mut(g) = r;
             self.lage.regler[i] = rr;
             self.lage.schalter[i] = sr;
         }
         // Drehregler Fills, Swing, Ghosts
-        let trenn_y = oben + 4.0 * ZEILE_H + 8.0;
+        let trenn_y = oben + 4.0 * ZEILE_H + theme::abstand::M;
         malen::hstrich(&pa, links, rechts, trenn_y, theme::DIV);
-        let ky = trenn_y + 1.0 + 9.0 + KNOPF / 2.0;
+        let ky = trenn_y + 1.0 + theme::abstand::M + KNOPF / 2.0;
         let stil = ReglerStil { groesse: 35.0, breite: 3.0, wert_farbe: theme::AMBER, kappe: false, zweipolig: false, gedimmt: false };
         self.lage.knoepfe = [Rect::NOTHING; 4];
         let swing_an = swing_wirkt(neu.stil);
@@ -703,7 +701,7 @@ impl DrummerEditor {
         // liefert den neuen Wert (auf Hundertstel), wenn jemand am Regler gedreht hat
         let mut dreh = |kind: &mut egui::Ui, nr: &mut usize, name: &str, wert: f32, standard: f32, text: String, an: bool, tipp: String| -> Option<f32> {
             let mitte = pos2(links + KNOPF / 2.0 + *nr as f32 * (KNOPF + KNOPF_ABSTAND), ky);
-            let fl = Rect::from_center_size(mitte, vec2(KNOPF + 6.0, KNOPF + 6.0));
+            let fl = Rect::from_center_size(mitte, vec2(KNOPF + theme::abstand::S, KNOPF + theme::abstand::S));
             let s = ReglerStil { gedimmt: !an, ..stil };
             let mut w = wert as f64;
             let mut bewegt = false;
@@ -716,8 +714,8 @@ impl DrummerEditor {
                 widgets::regler_zeichnen(kind.painter(), mitte, 0.0, &s);
                 kind.interact(fl, Id::unique(("drummer-knopf", name)), Sense::hover()).on_hover_text(tipp);
             }
-            kind.painter().text(pos2(mitte.x, ky + KNOPF / 2.0 + 4.0 + 7.0), Align2::CENTER_CENTER, name, theme::schrift_medium(11.5), if an { theme::T_HI } else { theme::T_3 });
-            kind.painter().text(pos2(mitte.x, ky + KNOPF / 2.0 + 4.0 + 21.0), Align2::CENTER_CENTER, text, theme::schrift(11.0), if an { theme::T_2 } else { theme::T_3 });
+            kind.painter().text(pos2(mitte.x, ky + KNOPF / 2.0 + theme::abstand::XS + 7.0), Align2::CENTER_CENTER, name, theme::schrift_medium(theme::FS_NEBEN), if an { theme::T_HI } else { theme::T_3 });
+            kind.painter().text(pos2(mitte.x, ky + KNOPF / 2.0 + theme::abstand::XS + 21.0), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_NEBEN), if an { theme::T_2 } else { theme::T_3 });
             self.lage.knoepfe[*nr] = fl;
             *nr += 1;
             bewegt.then(|| ((w * 100.0).round() / 100.0) as f32)

@@ -305,7 +305,7 @@ pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_mo
     }
     let kuerzester = takte.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
     let mut schritt = 1i64;
-    let breit = malen::textbreite(pa, &(takte.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string(), theme::schrift(11.0)) as f64 + 14.0;
+    let breit = malen::textbreite(pa, &(takte.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string(), theme::schrift(theme::FS_NEBEN)) as f64 + 14.0;
     while schritt as f64 * kuerzester * achse.px_pro_schlag < breit {
         schritt *= 2;
     }
@@ -319,8 +319,8 @@ pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_mo
     for tk in &takte {
         let x = r.min.x + achse.x(tk.anfang);
         if (tk.nummer - 1) % schritt == 0 {
-            malen::vstrich(pa, x, r.min.y + 4.0, r.max.y - 1.0, theme::CTL_HI);
-            pa.text(pos2(x + 5.0, r.min.y + 10.0), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(11.0), theme::T_2);
+            malen::vstrich(pa, x, r.min.y + theme::abstand::XS, r.max.y - 1.0, theme::CTL_HI);
+            pa.text(pos2(x + theme::abstand::S, r.min.y + 10.0), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(theme::FS_NEBEN), theme::T_2);
         }
     }
     malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
@@ -356,35 +356,18 @@ impl Pianoroll {
     pub fn kopfleiste(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt) {
         let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(p, id)) else { return };
         let pa = ui.painter().with_clip_rect(r);
+        let ppp = ui.ctx().pixels_per_point();
         let cy = r.center().y;
         let spur_farbe = p.spuren[si].farbe;
         let spur_name = p.spuren[si].name.clone();
         let zk = p.zeitkarte();
         let clip_id = p.spuren[si].clips[ci].id.clone();
-        let c = &mut p.spuren[si].clips[ci];
+        let clip_name = p.spuren[si].clips[ci].name.clone();
+        let clip_farbe = p.spuren[si].clips[ci].farbe;
+        let c = &p.spuren[si].clips[ci];
         let takte = crate::raster::takte_zwischen(c.position, c.position + c.laenge, &zk);
         let takte = (takte * 1000.0).round() / 1000.0;
-        // OSY-48: Farbpunkt vor dem Clipnamen öffnet die Clip-Farbwahl
-        let fp = Rect::from_center_size(pos2(r.min.x + 6.0, cy), vec2(12.0, 12.0));
-        let fresp = ui.interact(fp.expand(4.0), Id::unique(("roll-clip-farbe", clip_id.as_str())), Sense::click()).on_hover_text("Clip-Farbe wählen");
-        fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
-        pa.rect_filled(fp, CornerRadius::same(3), theme::spurfarbe(c.farbe.unwrap_or(spur_farbe)));
-        if fresp.hovered() {
-            pa.rect_stroke(fp.expand(1.0), CornerRadius::same(4), egui::Stroke::new(1.2, theme::T_HI), egui::StrokeKind::Middle);
-        }
-        egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            malen::menue_titel(ui, "Clip-Farbe");
-            if let Some(neu) = crate::widgets::clip_farbwahl(ui, c.farbe, spur_farbe) {
-                c.farbe = neu;
-                ui.close();
-            }
-        });
-        let tx = fp.max.x + 8.0;
-        let info_b = malen::textbreite(&pa, &c.name, theme::schrift_semibold(13.0));
-        pa.text(pos2(tx, cy), Align2::LEFT_CENTER, &c.name, theme::schrift_semibold(13.0), theme::T_HI);
         let neben = format!(" · {spur_name} · {} {}", theme::zahl(takte, if takte.fract() == 0.0 { 0 } else { 1 }), if takte == 1.0 { "Takt" } else { "Takte" });
-        pa.text(pos2(tx + info_b, cy), Align2::LEFT_CENTER, neben, theme::schrift(13.0), theme::T_2);
-        let c = &p.spuren[si].clips[ci];
 
         // rechts nach links
         let mut x = r.max.x;
@@ -419,7 +402,7 @@ impl Pianoroll {
             ClipInhalt::Midi(m) => m.regler_arten(),
             ClipInhalt::Audio(_) | ClipInhalt::Muster(_) => Vec::new(),
         };
-        egui::Popup::menu(&rs[1]).frame(malen::menue_rahmen()).gap(4.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        egui::Popup::menu(&rs[1]).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             if reglerspur::menue(ui, &mut self.regler, &vorhanden) {
                 self.anschlag_an = true;
                 ui.close();
@@ -443,7 +426,7 @@ impl Pianoroll {
                 }
             }
         }
-        x -= 10.0;
+        x -= theme::abstand::M;
         // Quantisieren und daneben das Aufklappfeld (OSY-14, Logic-nah, F zeigt nur den Knopf)
         let segs = [
             Segment { text: Some("Quantisieren".into()), tipp: Some(format!("Auswahl quantisieren: {} ({})", self.quant.text(self.raster.wert), crate::tasten::text(Taste::Quantisieren))), ..Default::default() },
@@ -457,12 +440,12 @@ impl Pianoroll {
         // af-02: Solange das Feld offen ist, wirkt jede Änderung darin sofort auf die Noten
         let offen = egui::Popup::menu(&rs[1])
             .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(QUANT_FELD_RAND as i8)))
-            .gap(4.0)
+            .gap(theme::abstand::XS)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| quant_feld(ui, &mut self.quant, self.raster.wert))
             .is_some();
         self.quant_sofort(ui.ctx(), p, offen);
-        x -= 10.0;
+        x -= theme::abstand::M;
         // Notenskalaquantisierung (Entscheidung E, 1.12.2026, Logic-nah, leicht änderbare Stelle):
         // 1. Knopf „Skala“: Einrasten beim Bewegen/Zeichnen umschalten
         // 2. Knopf „In Skala“: alle gewählten (sonst alle) Noten sofort in die aktive Skala bewegen
@@ -519,15 +502,15 @@ impl Pianoroll {
         let mut skala_ziel = self.skala_ziel;
         egui::Popup::menu(&rs[2])
             .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(QUANT_FELD_RAND as i8)))
-            .gap(4.0)
+            .gap(theme::abstand::XS)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 skala_feld(ui, p, si, ci, &mut skala_ziel);
             });
         self.skala_ziel = skala_ziel;
-        x -= 10.0;
+        x -= theme::abstand::M;
         x = malen::raster_knopf(ui, "roll-raster", pos2(x, cy), true, &mut self.raster).min.x;
-        x -= 10.0;
+        x -= theme::abstand::M;
         let segs = [
             Segment::icon(Icon::Pointer).an(self.werkzeug == RollWerkzeug::Zeiger).tipp("Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an"),
             Segment::icon(Icon::Pencil).an(self.werkzeug == RollWerkzeug::Stift).tipp("Stift: Noten zeichnen"),
@@ -538,6 +521,32 @@ impl Pianoroll {
         for (i, w) in [RollWerkzeug::Zeiger, RollWerkzeug::Stift, RollWerkzeug::Anschlag].into_iter().enumerate() {
             if rs[i].clicked() {
                 self.werkzeug = w;
+            }
+        }
+
+        // Links: OSY-48 Farbpunkt, Clipname, Spur und Takte (sauber gekürzt vor den Werkzeugen)
+        let fp = Rect::from_center_size(pos2(r.min.x + theme::abstand::S, cy), vec2(theme::ICON_S, theme::ICON_S));
+        let fresp = ui.interact(fp.expand(theme::abstand::XS), Id::unique(("roll-clip-farbe", clip_id.as_str())), Sense::click()).on_hover_text("Clip-Farbe wählen");
+        fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
+        pa.rect_filled(fp, theme::ecke_s(), theme::spurfarbe(clip_farbe.unwrap_or(spur_farbe)));
+        if fresp.hovered() {
+            pa.rect_stroke(fp.expand(1.0), theme::ecke_m(), theme::strich(ppp, theme::T_HI), egui::StrokeKind::Middle);
+        }
+        egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            malen::menue_titel(ui, "Clip-Farbe");
+            if let Some(neu) = crate::widgets::clip_farbwahl(ui, clip_farbe, spur_farbe) {
+                if let Some(c) = p.spuren.get_mut(si).and_then(|s| s.clips.get_mut(ci)) {
+                    c.farbe = neu;
+                }
+                ui.close();
+            }
+        });
+        let tx = fp.max.x + theme::abstand::M;
+        let text_ende = (x - theme::abstand::L).max(tx);
+        if text_ende > tx + 16.0 {
+            let info_b = crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &clip_name, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+            if tx + info_b + 16.0 < text_ende {
+                crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx + info_b..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &neben, theme::schrift(theme::FS_BASIS), theme::T_2);
             }
         }
     }
@@ -830,7 +839,7 @@ impl Pianoroll {
         let ppp = ui.ctx().pixels_per_point();
         let pa = ui.painter().with_clip_rect(rect);
         let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(d.projekt, id)) else {
-            pa.text(rect.center(), Align2::CENTER_CENTER, "Doppelklick auf einen Clip öffnet ihn hier", theme::schrift(13.0), theme::T_3);
+            pa.text(rect.center(), Align2::CENTER_CENTER, "Doppelklick auf einen Clip öffnet ihn hier", theme::schrift(theme::FS_BASIS), theme::T_3);
             return;
         };
         // Takte über die Zeitkarte (OSY-23); feste Schrittweiten in der Taktart am Clipanfang
@@ -930,7 +939,7 @@ impl Pianoroll {
             // Dezente Markierung bei aktivem Skalen-Einrasten: Töne außerhalb abgedunkelt, Grundton warm
             if let Some(sk) = skala_fang {
                 if !sk.enthaelt(ton as u8) {
-                    gp.rect_filled(zr, 0.0, Color32::from_black_alpha(36));
+                    gp.rect_filled(zr, 0.0, theme::deckend(theme::SCHWARZ, 0.14));
                 } else if (ton as u8) % 12 == sk.grundton {
                     gp.rect_filled(zr, 0.0, theme::AMBER.gamma_multiply(0.06));
                 }
@@ -940,7 +949,7 @@ impl Pianoroll {
         let ca = x0 + self.achse.x(clip_pos);
         let ce = x0 + self.achse.x(clip_pos + clip_len);
         malen::raster(&gp, gitter_r, &self.achse, t, self.raster.wert, malen::RasterFlaeche::Editor);
-        let dunkel = Color32::from_black_alpha(70);
+        let dunkel = theme::deckend(theme::SCHWARZ, 0.27);
         if ca > gitter_r.min.x {
             gp.rect_filled(Rect::from_min_max(gitter_r.min, pos2(ca, gitter_r.max.y)), 0.0, dunkel);
         }
@@ -971,20 +980,20 @@ impl Pianoroll {
             let f = if gewaehlt { schattieren(farbe, 0.45) } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
             let ausserhalb = n.start >= clip_len || n.start + n.laenge <= 0.0;
             let f = if ausserhalb { f.gamma_multiply(0.4) } else { f };
-            gp.rect_filled(nr, CornerRadius::same(2), f);
+            gp.rect_filled(nr, theme::ecke_s(), f);
             // Anschlag als Strich in der Note (Logic zeigt ihn als Helligkeit)
             if nr.width() > 10.0 && zh >= 9.0 {
                 let ar = Rect::from_min_size(pos2(nr.min.x + 3.0, nr.center().y - 0.75), vec2((nr.width() - 6.0) * anteil, 1.5));
-                gp.rect_filled(ar, 0.0, Color32::from_black_alpha(if gewaehlt { 120 } else { 80 }));
+                gp.rect_filled(ar, 0.0, theme::deckend(theme::SCHWARZ, if gewaehlt { 0.47 } else { 0.31 }));
             }
             if gewaehlt {
-                gp.rect_stroke(nr, CornerRadius::same(2), Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+                gp.rect_stroke(nr, theme::ecke_s(), theme::strich(ppp, theme::WEISS), StrokeKind::Inside);
             }
         }
 
         // Klaviatur
         let kp = pa.with_clip_rect(tasten_r);
-        kp.rect_filled(tasten_r, 0.0, Color32::from_rgb(0xc9, 0xc9, 0xcd));
+        kp.rect_filled(tasten_r, 0.0, theme::KLAVIATUR_WEISS);
         let gedrueckt = self.klingt.as_ref().map(|k| k.1);
         for ton in unten_ton..=oben_ton {
             let y = y_von(ton as f32);
@@ -993,14 +1002,16 @@ impl Pianoroll {
             if Some(ton as u8) == gedrueckt {
                 kp.rect_filled(malen::px_rect(zr, ppp), 0.0, theme::AMBER);
             } else if schwarz {
-                kp.rect_filled(malen::px_rect(Rect::from_min_size(zr.min, vec2(KLAVIATUR_B * 0.62, zh)), ppp), CornerRadius { nw: 0, sw: 0, ne: 2, se: 2 }, Color32::from_rgb(0x1a, 0x1a, 0x1c));
-                malen::hstrich(&kp, zr.min.x + KLAVIATUR_B * 0.62, zr.max.x, zr.center().y, Color32::from_rgb(0xa0, 0xa0, 0xa5));
+                let rad_s = theme::RADIUS_S as u8;
+                kp.rect_filled(malen::px_rect(Rect::from_min_size(zr.min, vec2(KLAVIATUR_B * 0.62, zh)), ppp), CornerRadius { nw: 0, sw: 0, ne: rad_s, se: rad_s }, theme::KLAVIATUR_SCHWARZ);
+                malen::hstrich(&kp, zr.min.x + KLAVIATUR_B * 0.62, zr.max.x, zr.center().y, theme::KLAVIATUR_LINIE);
             } else if matches!(ton % 12, 4 | 11) {
-                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.min.y, Color32::from_rgb(0xa0, 0xa0, 0xa5));
+                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.min.y, theme::KLAVIATUR_LINIE);
             }
             if ton % 12 == 0 {
-                kp.text(pos2(zr.max.x - 5.0, zr.center().y), Align2::RIGHT_CENTER, b::notenname(ton as u8), theme::schrift_medium(9.5f32.min(zh - 1.0).max(7.0)), Color32::from_rgb(0x3a, 0x3a, 0x3e));
-                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.max.y - 1.0, Color32::from_rgb(0x8a, 0x8a, 0x90));
+                let ts = theme::FS_MIKRO.min(zh - 1.0).max(7.0);
+                kp.text(pos2(zr.max.x - theme::abstand::XS, zr.center().y), Align2::RIGHT_CENTER, b::notenname(ton as u8), theme::schrift_medium(ts), theme::KLAVIATUR_TEXT);
+                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.max.y - 1.0, theme::KLAVIATUR_OKTAVE);
             }
             if let Some(sk) = skala_fang
                 && sk.enthaelt(ton as u8)
@@ -1052,17 +1063,17 @@ impl Pianoroll {
             malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.min.y, theme::LINE);
             malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.max.y - 1.0, theme::LINE);
             let griff = Rect::from_center_size(pos2(gitter_r.center().x, trenner_r.center().y), vec2(28.0, 2.0));
-            pa.rect_filled(malen::px_rect(griff, ppp), CornerRadius::same(1), if tresp.hovered() || tresp.dragged() { theme::T_3 } else { Color32::from_rgb(0x4a, 0x4a, 0x50) });
+            pa.rect_filled(malen::px_rect(griff, ppp), theme::ecke_s(), if tresp.hovered() || tresp.dragged() { theme::T_2 } else { theme::TRENNER_GRIFF });
             // Skala links (statt Klaviatur)
             pa.rect_filled(skala_r, 0.0, theme::WELL);
             malen::vstrich(&pa, skala_r.max.x - 1.0, skala_r.min.y, skala_r.max.y, theme::LINE);
             for (v, a) in [(127u8, Align2::RIGHT_TOP), (64, Align2::RIGHT_CENTER), (1, Align2::RIGHT_BOTTOM)].into_iter().filter(|_| regler_art.is_none()) {
                 let y = match v {
-                    127 => sp.rect.min.y - 2.0,
-                    1 => sp.rect.max.y + 2.0,
+                    127 => sp.rect.min.y - theme::abstand::XXS,
+                    1 => sp.rect.max.y + theme::abstand::XXS,
                     _ => sp.y(v),
                 };
-                pa.text(pos2(skala_r.max.x - 7.0, y), a, v.to_string(), theme::schrift(10.0), theme::T_3);
+                pa.text(pos2(skala_r.max.x - theme::abstand::S, y), a, v.to_string(), theme::schrift(theme::FS_KLEIN), theme::T_3);
             }
             // Fläche und Balken
             let sp_pa = pa.with_clip_rect(spur_r);
@@ -1339,8 +1350,8 @@ impl Pianoroll {
                 }
                 Some(Ziehen::Gummiband { start, vorher }) => {
                     let g = Rect::from_two_pos(start, m);
-                    gp.rect_filled(g, 0.0, Color32::from_white_alpha(14));
-                    gp.rect_stroke(g, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+                    gp.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
+                    gp.rect_stroke(g, 0.0, theme::strich(ppp, theme::deckend(theme::WEISS, 0.35)), StrokeKind::Inside);
                     let mut neu = vorher.clone();
                     for (i, n) in midi.noten.iter().enumerate() {
                         if note_rect(n).intersects(g) && !neu.contains(&i) {
@@ -1483,12 +1494,12 @@ impl Pianoroll {
 // ---------------------------------------------------------------------------------------
 
 /// Innenrand des Aufklappfelds: rundum gleich, die Bedienelemente fluchten mit dem Titel.
-const QUANT_FELD_RAND: f32 = 10.0;
+const QUANT_FELD_RAND: f32 = theme::abstand::L;
 /// Breite der Bedienelemente im Aufklappfeld (mindestens; die Rastergruppe gibt sie vor,
 /// wenn ihre Beschriftungen mehr brauchen)
 const QUANT_FELD_B: f32 = 320.0;
 /// Abstand zwischen zwei Zeilen des Aufklappfelds
-const QUANT_FELD_ABSTAND: f32 = 6.0;
+const QUANT_FELD_ABSTAND: f32 = theme::abstand::S;
 
 /// Inhalt des Aufklappfelds: Raster, Stärke, Swing, Enden. Jede Änderung wirkt sofort auf
 /// die Noten ([`Pianoroll::quant_sofort`]) und gilt auch für Q und den Knopf.
@@ -1511,8 +1522,8 @@ fn quant_feld(ui: &mut egui::Ui, q: &mut QuantWerte, editor: Raster) {
     ui.set_width(b);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     // Titel: Versalien bündig mit der linken Kante der Bedienelemente
-    let (tr, _) = ui.allocate_exact_size(vec2(b, 16.0), Sense::hover());
-    malen::text_gesperrt(ui.painter(), pos2(tr.min.x, tr.min.y + 6.0), Align2::LEFT_CENTER, "QUANTISIEREN", theme::schrift_semibold(9.5), theme::T_3, 0.8);
+    let (tr, _) = ui.allocate_exact_size(vec2(b, theme::H_XS), Sense::hover());
+    malen::abschnittstitel(ui.painter(), pos2(tr.min.x, tr.center().y), Align2::LEFT_CENTER, "Quantisieren");
     ui.add_space(QUANT_FELD_ABSTAND);
     let (r, _) = ui.allocate_exact_size(vec2(b, theme::GRP_SM_H), Sense::hover());
     let (rs, _) = malen::grp(ui, Id::unique("quant-raster"), pos2(r.min.x, r.center().y), GrpArt::Klein, &segs);
@@ -1555,17 +1566,20 @@ fn wertleiste(ui: &mut egui::Ui, id: Id, breite: f32, name: &str, wert: &mut f64
         }
     }
     let pa = ui.painter();
-    let rad = CornerRadius::same(theme::CTL_RADIUS as u8);
-    pa.rect_filled(r, rad, if resp.hovered() && aktiv { schattieren(theme::CTL, 0.06) } else { theme::CTL });
+    let rad = theme::ecke_m();
+    let z = theme::Zustand::von(&resp).aus(!aktiv);
+    let bg = theme::knopf_farben(theme::Knopf::Normal, z).0.unwrap_or(theme::CTL);
+    pa.rect_filled(r, rad, bg);
     let anteil = ((*wert - min) / (max - min)).clamp(0.0, 1.0) as f32;
     if anteil > 0.0 {
         let fr = malen::px_rect(Rect::from_min_size(r.min, vec2(r.width() * anteil, r.height())), ppp);
-        pa.rect_filled(fr, CornerRadius { nw: rad.nw, sw: rad.sw, ne: if anteil >= 1.0 { rad.ne } else { 0 }, se: if anteil >= 1.0 { rad.se } else { 0 } }, theme::CTL_HI);
+        let fuell = if !aktiv { theme::CTL } else if z.hover || resp.dragged() { theme::CTL_HI_HOVER } else { theme::CTL_HI };
+        pa.rect_filled(fr, CornerRadius { nw: rad.nw, sw: rad.sw, ne: if anteil >= 1.0 { rad.ne } else { 0 }, se: if anteil >= 1.0 { rad.se } else { 0 } }, fuell);
     }
-    let (f1, f2) = if aktiv { (theme::T_2, theme::T) } else { (theme::T_3, theme::T_3) };
-    pa.text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(12.0), f1);
+    let (f1, f2) = if aktiv { (theme::T_2, theme::T_HI) } else { (theme::T_AUS, theme::T_AUS) };
+    pa.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(theme::FS_TEXT), f1);
     let w = if aktiv { format!("{} %", (*wert * 100.0).round()) } else { "–".into() };
-    pa.text(pos2(r.max.x - 10.0, r.center().y), Align2::RIGHT_CENTER, w, theme::schrift_medium(12.0), f2);
+    pa.text(pos2(r.max.x - theme::abstand::M, r.center().y), Align2::RIGHT_CENTER, w, theme::schrift_medium(theme::FS_TEXT), f2);
     resp
 }
 
@@ -1581,8 +1595,8 @@ fn skala_feld(ui: &mut egui::Ui, p: &mut Projekt, si: usize, ci: usize, ziel: &m
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
     // Titel
-    let (tr, _) = ui.allocate_exact_size(vec2(b, 16.0), Sense::hover());
-    malen::text_gesperrt(ui.painter(), pos2(tr.min.x, tr.min.y + 6.0), Align2::LEFT_CENTER, "NOTENSKALA", theme::schrift_semibold(9.5), theme::T_3, 0.8);
+    let (tr, _) = ui.allocate_exact_size(vec2(b, theme::H_XS), Sense::hover());
+    malen::abschnittstitel(ui.painter(), pos2(tr.min.x, tr.center().y), Align2::LEFT_CENTER, "Notenskala");
     ui.add_space(QUANT_FELD_ABSTAND);
 
     // Ebene wählen: Projekt / Spur / Clip
@@ -1650,13 +1664,14 @@ fn skala_feld(ui: &mut egui::Ui, p: &mut Projekt, si: usize, ci: usize, ziel: &m
             for spalte in 0..6 {
                 let g = (reihe * 6 + spalte) as u8;
                 let name = namen[g as usize];
-                let (rr, rs) = ui.allocate_exact_size(vec2(zelle_b, 24.0), Sense::click());
+                let (rr, rs) = ui.allocate_exact_size(vec2(zelle_b, theme::H_M), Sense::click());
                 rs.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Grundton {name}")));
                 let an = eigene.is_some_and(|s| s.grundton == g);
-                if an || rs.hovered() {
-                    ui.painter().rect_filled(rr, CornerRadius::same(3), if an { theme::CTL_HI } else { theme::CTL });
+                let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&rs).an(an));
+                if let Some(bg) = bg {
+                    ui.painter().rect_filled(rr, theme::ecke_m(), bg);
                 }
-                ui.painter().text(rr.center(), Align2::CENTER_CENTER, name, theme::schrift_medium(12.0), if an { theme::T_HI } else { theme::T });
+                ui.painter().text(rr.center(), Align2::CENTER_CENTER, name, theme::schrift_medium(theme::FS_TEXT), fg);
                 if rs.clicked() {
                     setzen(p, Some(Notenskala::neu(g, basis.art)));
                 }
