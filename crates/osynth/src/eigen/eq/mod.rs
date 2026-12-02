@@ -62,6 +62,7 @@ pub mod analyzer;
 pub mod angleich;
 pub mod anzeige;
 mod feld;
+pub use feld::schwellen_anzeige;
 mod instanzen;
 pub mod klavier;
 mod klein;
@@ -229,6 +230,16 @@ pub fn guete_zaehlung(ctx: &egui::Context) -> EqGueteZaehlung {
 pub(crate) fn guete_bereich(z: EqGueteZaehlung, b: &EqBand) -> ParamBereich {
     let zeigen = |q: f64| z.anzeige_band(b.typ, b.stand, q);
     ParamBereich::log(zeigen(eq_param::Q_MIN), zeigen(eq_param::Q_MAX), zeigen(1.0), ParamEinheit::Keine)
+}
+
+/// Bereich, in dem der Parameter `param` dieses Kanal-EQ außerhalb seines Fensters gezeigt
+/// wird (Wert in der Unterspur der Automation). `Some` nur für das Q eines Bands: Es steht
+/// überall in der Zählung der Programmeinstellung, wie im Fenster. Die normierte Stellung
+/// bleibt dieselbe, nur die Zahl ändert sich (beide Zählungen sind auf der logarithmischen
+/// Achse gegeneinander verschoben bzw. gestreckt).
+pub fn bereich_gezeigt(ctx: &egui::Context, e: &EqEinstellung, param: u32) -> Option<ParamBereich> {
+    let (platz, k) = eq_param::zerlegen(param)?;
+    (k == eq_param::Q).then(|| e.band(platz).map(|b| guete_bereich(guete_zaehlung(ctx), b)))?
 }
 
 /// Inneres Q dieses Bands → angezeigtes Q in der Zählung `z`.
@@ -514,6 +525,8 @@ pub(crate) fn aendern(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, re
 pub(crate) fn dynamik_setzen(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &Response, platz: u8, db: f64) {
     let war_statisch = e.band(platz).is_some_and(|b| b.dynamik_db == 0.0);
     if war_statisch && db != 0.0 {
+        // ein Band, das dynamisch wird, regelt auch: „Dynamik umgehen“ bleibt nicht von früher stehen
+        setzen(e, eq_param::band_ext(platz, eq_param::DYN_UMGEHEN), 0.0);
         setzen(e, eq_param::band_ext(platz, eq_param::DYN_MODUS), DynModus::Band as u8 as f64);
     }
     aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::DYNAMIK), db);
@@ -827,6 +840,36 @@ pub(crate) fn kanal_zeichen(k: EqKanal) -> vorbild::Symbol {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+
+    #[test]
+    fn regelung_je_frequenz_ohne_kurve_ist_null() {
+        // ein Band, das nicht spektral regelt, meldet keine Kurve (`von == 0`): überall 0
+        let az = osynth_geraete::eq::anzeige::EqAnzeige::neu(true);
+        let k = az.spektral(3).expect("Platz 3");
+        assert_eq!(k.bereich_hz(), (0.0, 0.0));
+        assert_eq!(anzeige::spektral_regelung(k, &[100.0, 1000.0, 10_000.0]), [0.0, 0.0, 0.0]);
+        // ein anderes Gerät als der Kanal-EQ hat keine Plätze
+        assert!(osynth_geraete::eq::anzeige::EqAnzeige::neu(false).spektral(0).is_none());
+    }
+
+    #[test]
+    fn q_ausserhalb_des_fensters() {
+        let ctx = egui::Context::default();
+        let mut e = EqEinstellung::default();
+        e.band_anlegen(500.0);
+        guete_zaehlung_setzen(&ctx, EqGueteZaehlung::Vorbild);
+        let b = bereich_gezeigt(&ctx, &e, eq_param::band(0, eq_param::Q)).expect("Q");
+        let innen = eq_param::bereich(eq_param::band(0, eq_param::Q)).unwrap();
+        // dieselbe normierte Stellung, andere Zahl
+        for q in [0.1, 1.0, 7.5] {
+            assert!((b.wert(innen.normiert(q)) - q * std::f64::consts::SQRT_2).abs() < 1e-9, "Q {q}");
+        }
+        // nur das Q: Frequenz, Gain, der zweite Block und ein Platz ohne Band nicht
+        assert!(bereich_gezeigt(&ctx, &e, eq_param::band(0, eq_param::FREQUENZ)).is_none());
+        assert!(bereich_gezeigt(&ctx, &e, eq_param::band_ext(0, eq_param::DYN_ATTACK)).is_none());
+        assert!(bereich_gezeigt(&ctx, &e, eq_param::band(5, eq_param::Q)).is_none());
+        assert!(bereich_gezeigt(&ctx, &e, eq_param::AUSGANG).is_none());
+    }
 
     #[test]
     fn guete_je_band_in_der_zaehlung_des_vorbilds() {

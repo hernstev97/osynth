@@ -71,6 +71,18 @@ pub fn eigen_bereich(k: &Kanal, ziel: &AutomationsZiel) -> Option<osynth_modell:
     osynth_modell::param_bereich(art, *param)
 }
 
+/// Wie [`eigen_bereich`], für die Anzeige: Das Q eines Kanal-EQ-Bands steht in der Zählung
+/// der Programmeinstellung, wie im Fenster des Geräts (`eigen::eq::bereich_gezeigt`).
+pub fn eigen_bereich_gezeigt(ctx: &egui::Context, k: &Kanal, ziel: &AutomationsZiel) -> Option<osynth_modell::ParamBereich> {
+    if let AutomationsZiel::Parameter { plugin, param } = ziel
+        && let Some(osynth_modell::EigenGeraet::KanalEq(e)) = k.geraete.iter().find(|g| &g.id == plugin).and_then(|g| g.eigen.as_ref())
+        && let Some(b) = crate::eigen::eq::bereich_gezeigt(ctx, e, *param)
+    {
+        return Some(b);
+    }
+    eigen_bereich(k, ziel)
+}
+
 /// Wie [`wert_text`], bei Parametern eigener Geräte (`bereich` aus [`eigen_bereich`]) in der
 /// Einheit des Parameters.
 pub fn wert_text_mit(ziel: &AutomationsZiel, wert: f64, bereich: Option<osynth_modell::ParamBereich>) -> String {
@@ -522,5 +534,38 @@ mod tests {
         assert_eq!(wert_text(&par, 0.62), "62 %");
         assert_eq!(wert_text(&AutomationsZiel::Stumm, 1.0), "stumm");
         assert!(kanal(&p, MASTER).is_some());
+    }
+
+    #[test]
+    fn q_des_kanal_eq_steht_in_der_zaehlung_des_programms() {
+        use osynth_modell::{EQ_STAND_R521, EigenArt, EigenGeraet, EqGueteZaehlung, EqTyp, eq_param};
+        let ctx = egui::Context::default();
+        let mut k = Kanal::default();
+        let pl = k.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+        let Some(EigenGeraet::KanalEq(e)) = &mut pl.eigen else { unreachable!() };
+        e.band_anlegen(1000.0);
+        e.band_anlegen(8000.0);
+        let b = e.band_mut(1).unwrap();
+        (b.typ, b.stand) = (EqTyp::HoehenRegal, EQ_STAND_R521);
+        let plugin = pl.id.clone();
+        let ziel = |platz: u8, k: u32| AutomationsZiel::Parameter { plugin: plugin.clone(), param: eq_param::band(platz, k) };
+        let text = |ctx: &egui::Context, k: &Kanal, z: &AutomationsZiel, innen: f64| {
+            let norm = eigen_bereich(k, z).unwrap().normiert(innen);
+            wert_text_mit(z, norm, eigen_bereich_gezeigt(ctx, k, z))
+        };
+        // wie das Vorbild (Vorgabe): inneres Q 1/√2 heißt „1,00“
+        crate::eigen::eq::guete_zaehlung_setzen(&ctx, EqGueteZaehlung::Vorbild);
+        assert_eq!(text(&ctx, &k, &ziel(0, eq_param::Q), std::f64::consts::FRAC_1_SQRT_2), "1,00");
+        assert_eq!(text(&ctx, &k, &ziel(0, eq_param::Q), 2.0), "2,83");
+        // Shelf aus einem alten Projekt: die Zahl aus `anzeige_band`
+        let alt = EqGueteZaehlung::Vorbild.anzeige_band(EqTyp::HoehenRegal, EQ_STAND_R521, 2.0);
+        assert_eq!(text(&ctx, &k, &ziel(1, eq_param::Q), 2.0), format!("{alt:.2}").replace('.', ","));
+        // eigene Zählung: die innere Zahl
+        crate::eigen::eq::guete_zaehlung_setzen(&ctx, EqGueteZaehlung::Eigen);
+        assert_eq!(text(&ctx, &k, &ziel(0, eq_param::Q), 2.0), "2,00");
+        // andere Parameter bleiben, wie sie sind
+        crate::eigen::eq::guete_zaehlung_setzen(&ctx, EqGueteZaehlung::Vorbild);
+        assert_eq!(text(&ctx, &k, &ziel(0, eq_param::FREQUENZ), 1800.0), "1,80 kHz");
+        assert_eq!(eigen_bereich_gezeigt(&ctx, &k, &ziel(0, eq_param::GAIN)), eigen_bereich(&k, &ziel(0, eq_param::GAIN)));
     }
 }

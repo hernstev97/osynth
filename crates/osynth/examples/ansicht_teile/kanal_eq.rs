@@ -212,6 +212,32 @@ pub fn form_zweite(f: f32) -> f32 {
     db
 }
 
+/// Sidechain: Kick mit Grundton bei 55 Hz und etwas Anschlag.
+pub fn form_kick(f: f32) -> f32 {
+    let mut db = -30.0 - 13.0 * ((f / 55.0).log2()).abs().powf(1.15);
+    db = db.max(-78.0 + 14.0 * (-((f / 3500.0).log2()).powi(2) / 1.5).exp());
+    if f > 12_000.0 {
+        db -= 30.0 * (f / 12_000.0).log2();
+    }
+    db
+}
+
+/// Ein Bild lang „Ton“ durch den echten Rechenkern des Kanal-EQ (offline, nie hörbar): Er
+/// füllt die Abgriffe, die Bewegung der Bänder, den Pegel am Auslöser, die wirksame Schwelle
+/// und die Regelung je Frequenz selbst. Für die Szenen mit Dynamik.
+pub fn material_echt(kern: &mut osynth_geraete::Instanz, e: &EqEinstellung, z: &mut Zufall, rauh: f32, form: fn(f32) -> f32) {
+    let t = kern.geteilt().clone();
+    t.abgleichen(&EigenGeraet::KanalEq(e.clone()));
+    t.anzeige.analyzer_an.store(true, Ordering::Relaxed);
+    let (vor, sc) = (signal(z, rauh, form), signal(z, rauh, form_kick));
+    // (das erzeugte Signal ist für den Analyzer gebaut und sehr laut: auf einen üblichen Pegel bringen)
+    for (a, b) in vor.chunks(512).zip(sc.chunks(512)) {
+        let leiser = |x: &[f32]| x.iter().map(|v| v * 0.1).collect::<Vec<f32>>();
+        let (mut l, mut r, b) = (leiser(a), leiser(a), leiser(b));
+        kern.prozess(&mut l, &mut r, Some([&b, &b]));
+    }
+}
+
 /// Ein Bild lang „Ton“: Abgriffe vor und nach dem EQ und der Sidechain füllen, Pegel setzen.
 pub fn material(t: &Geteilt, e: &EqEinstellung, z: &mut Zufall, rauh: f32, form: fn(f32) -> f32, sidechain: bool) {
     let az = &t.anzeige;
@@ -229,15 +255,7 @@ pub fn material(t: &Geteilt, e: &EqEinstellung, z: &mut Zufall, rauh: f32, form:
         }
         db
     });
-    // Sidechain: Kick mit Grundton bei 55 Hz und etwas Anschlag
-    let sc = signal(z, rauh, |f| {
-        let mut db = -30.0 - 13.0 * ((f / 55.0).log2()).abs().powf(1.15);
-        db = db.max(-78.0 + 14.0 * (-((f / 3500.0).log2()).powi(2) / 1.5).exp());
-        if f > 12_000.0 {
-            db -= 30.0 * (f / 12_000.0).log2();
-        }
-        db
-    });
+    let sc = signal(z, rauh, form_kick);
     az.abgriff(AbgriffOrt::Vor).schreiben(&vor, &vor);
     az.abgriff(AbgriffOrt::Nach).schreiben(&nach, &nach);
     az.abgriff(AbgriffOrt::Sidechain).schreiben(&sc, &sc);
@@ -417,6 +435,8 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
     let rauh = if saite { 5.0 } else { 14.0 };
     let mut z = Zufall(0x9E37_79B9_7F4A_7C15);
     let mut zf = Zufall(0x1234_5678_9ABC_DEF1);
+    // Szenen mit Dynamik rechnet der echte Kern: Pegel, Schwelle und gezackte Kurve sind dann echt
+    let mut kern = matches!(szene, "eq-dynamik" | "eq-spektral" | "eq-ausloeser" | "eq-klassisch").then(|| osynth_geraete::Instanz::neu(hh.state().geteilt.clone().expect("Anzeige"), 48_000.0, 512));
     let mut schritt = |hh: &mut Harness<Allein>, n: usize| {
         for _ in 0..n {
             if let Some(t) = hh.state().geteilt.clone() {
@@ -424,7 +444,10 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
                     Some(EigenGeraet::KanalEq(e)) => e.clone(),
                     _ => unreachable!(),
                 };
-                material(&t, &e, &mut z, rauh, form, !saite);
+                match &mut kern {
+                    Some(k) => material_echt(k, &e, &mut z, rauh, form),
+                    None => material(&t, &e, &mut z, rauh, form, !saite),
+                }
             }
             if szene == "eq-kollision" {
                 fremd.anzeige.abtastrate.store(48_000, Ordering::Relaxed);
@@ -441,6 +464,19 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         }
     };
     schritt(&mut hh, 14);
+    if matches!(szene, "eq-dynamik" | "eq-spektral") {
+        // Schwelle von Hand knapp unter den Pegel am Auslöser, den der Kern gerade meldet:
+        // So regelt das Band im Bild sichtbar, aber nicht am Anschlag
+        let pegel = hh.state().geteilt.as_ref().map(|t| t.anzeige.eq.ausloeser_db(2)).unwrap_or(-200.0) as f64;
+        if pegel > -150.0
+            && let Some(EigenGeraet::KanalEq(e)) = &mut hh.state_mut().pl.eigen
+            && let Some(band) = e.band_mut(2)
+        {
+            band.schwelle_auto = false;
+            band.schwelle_db = (pegel - if szene == "eq-spektral" { 10.0 } else { 5.0 }).round();
+        }
+        schritt(&mut hh, 14);
+    }
     match szene {
         "eq-punkt" | "eq-klaviatur" => {
             let p = wo(&mut hh, "Band 3");

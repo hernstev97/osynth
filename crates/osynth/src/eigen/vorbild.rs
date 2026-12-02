@@ -1011,6 +1011,56 @@ pub fn schieber(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, name: &str, info
     (resp, neu)
 }
 
+/// Knauf eines waagerechten [`schieber`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Knauf {
+    /// kleines Dreieck unter der Bahn, Spitze an der Bahn
+    Dreieck,
+    /// abgerundeter Griff auf der Bahn mit zwei Rillen
+    Griff,
+}
+
+/// Lage des Knaufs eines waagerechten Schiebers auf der Bahn `rect` beim Wert `wert` (0…1).
+pub fn knauf_x(rect: Rect, wert: f64) -> f32 {
+    rect.left() + rect.width() * wert.clamp(0.0, 1.0) as f32
+}
+
+/// Knauf zu einem [`schieber`] zeichnen (nach dem Schieber aufrufen, mit derselben Bahn und
+/// dem Wert, den er geliefert hat). `betont`: überfahren oder gezogen.
+pub fn schieber_knauf(p: &Painter, pal: &Palette, rect: Rect, wert: f64, art: Knauf, betont: bool) {
+    let x = knauf_x(rect, wert);
+    let farbe = if betont { hex(0xffffff) } else { pal.zeichen };
+    match art {
+        Knauf::Dreieck => {
+            let y = rect.bottom() + 1.5;
+            p.add(egui::Shape::convex_polygon(vec![pos2(x, y), pos2(x + 4.5, y + 5.5), pos2(x - 4.5, y + 5.5)], farbe, Stroke::NONE));
+        }
+        Knauf::Griff => {
+            let griff = Rect::from_center_size(pos2(x, rect.center().y), vec2(16.0, 14.0));
+            schatten(p, griff, 4.0, vec2(0.0, 1.0), 4.0, Color32::from_black_alpha(90));
+            p.rect_filled(griff, 4.0, heller(pal.schaltfeld_aus, if betont { 12 } else { -6 }));
+            p.rect_stroke(griff, 4.0, Stroke::new(1.0, heller(pal.schaltfeld_aus, 30)), egui::StrokeKind::Inside);
+            for dx in [-2.0, 2.0] {
+                p.line_segment([pos2(x + dx, griff.top() + 4.0), pos2(x + dx, griff.bottom() - 4.0)], Stroke::new(1.0, pal.text_hell));
+            }
+        }
+    }
+}
+
+/// Bildzeichen für Anstieg (`steigend`) oder Abfall auf der Kappe eines Reglers: eine kleine
+/// gefüllte Form, die schnell ansteigt und oben bleibt, bzw. oben beginnt und abfällt.
+pub fn zeitzeichen(p: &Painter, mitte: Pos2, groesse: f32, steigend: bool, farbe: Color32) {
+    let h = groesse * 0.5;
+    let s = if steigend { 1.0 } else { -1.0 };
+    let pts = [(-1.0, 0.8), (-1.0, 0.15), (-0.55, -0.45), (0.0, -0.8), (1.0, -0.8), (1.0, 0.8)];
+    let mut ecken: Vec<Pos2> = pts.iter().map(|(x, y)| pos2(mitte.x + s * x * h, mitte.y + y * h)).collect();
+    if !steigend {
+        // gleiche Umlaufrichtung wie beim steigenden Zeichen
+        ecken.reverse();
+    }
+    p.add(egui::Shape::convex_polygon(ecken, farbe, Stroke::NONE));
+}
+
 /// Senkrechter Schieber mit Verlauf (Schwelle): Bahn von `unten` nach `oben` gefärbt, eine helle
 /// Marke bei `wert` (0 unten … 1 oben), dahinter optional ein Pegel `pegel` (0…1), der die
 /// Bahn bis dorthin aufhellt. Klicken und Ziehen setzen die Marke an die Maus (Umschalt: fein,
@@ -1333,6 +1383,17 @@ mod tests {
         assert_eq!(regler_winkel(0.0), -135.0);
         assert_eq!(regler_winkel(0.5), 0.0);
         assert_eq!(regler_winkel(1.0), 135.0);
+    }
+
+    #[test]
+    fn knauf_liegt_beim_wert() {
+        let bahn = Rect::from_min_size(pos2(100.0, 50.0), vec2(150.0, 8.0));
+        assert_eq!(knauf_x(bahn, 0.0), 100.0);
+        assert_eq!(knauf_x(bahn, 0.5), 175.0);
+        assert_eq!(knauf_x(bahn, 1.0), 250.0);
+        // außerhalb des Bereichs bleibt er an den Enden der Bahn
+        assert_eq!(knauf_x(bahn, 1.7), 250.0);
+        assert_eq!(knauf_x(bahn, -0.2), 100.0);
     }
 
     #[test]
