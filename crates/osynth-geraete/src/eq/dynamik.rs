@@ -485,8 +485,11 @@ pub const RELEASE_KURZ_FAKTOR: [(f64, f64); 4] = [(30.0, 1.5), (100.0, 1.4), (30
 pub const RELEASE_TIEF_FAKTOR: (f64, f64) = (1.07, 1.12);
 /// Haltezustand: Zeit in ms, mit der das Ziel der Regelung nach einem Pegelabfall nachgibt, über
 /// der Bandfrequenz (M aus dem Rücklauf bei Release 0 %; unabhängig von Sprunghöhe, Dynamik,
-/// Attack und Release: 9,2 … 12,1 ms bei 1 kHz)
-pub const HALTEN_MS: [(f64, f64); 7] = [(30.0, 45.0), (40.0, 39.0), (100.0, 27.7), (300.0, 16.7), (1000.0, 11.5), (3000.0, 10.4), (12_000.0, 9.75)];
+/// Attack und Release: 9,2 … 12,1 ms bei 1 kHz). Am Vorbild hält das Ziel bei tiefen Frequenzen
+/// länger (aus dem Rücklauf allein: 16,7 ms bei 300 Hz, 27,7 ms bei 100 Hz, 45 ms bei 30 Hz); den
+/// größten Teil davon bringt hier das Ausklingen des Detektorfilters selbst mit, die Tabelle
+/// nennt nur den Rest (am Gerät gegen die Rückläufe bei 30 … 300 Hz abgeglichen).
+pub const HALTEN_MS: [(f64, f64); 7] = [(30.0, 17.0), (40.0, 15.0), (100.0, 16.0), (300.0, 13.5), (1000.0, 11.3), (3000.0, 10.4), (12_000.0, 9.75)];
 /// Ladezeit des langsamen Zustands in ms über dem Reglerstand des Attack `p`:
 /// `a + b · (1 − p)^c`. (M aus Stößen von 2 bis 250 ms bei Attack 0 / 50 / 100 %:
 /// 127 / 56,5 / 50,5 ms; A: der Verlauf dazwischen)
@@ -958,9 +961,9 @@ mod tests {
             assert!((l * 1e3 / lang - 1.0).abs() < 0.01 && (k * 1e3 - kurz).abs() < 1.0, "Release {p} %: {:.1}/{:.1} ms statt {lang}/{kurz}", l * 1e3, k * 1e3);
         }
         // unter 1 kHz ist der schnelle Pol länger (Referenz `z_rel_f_100_100`: 260 ms), und das
-        // Ziel hält länger (27,7 ms statt 11,5 ms)
+        // Ziel hält länger
         assert!((release_s(EqTyp::Glocke, 100.0, 1.0).1 * 1e3 - 260.0).abs() < 8.0);
-        for (f, q_v, soll) in [(1000.0, 1.0, 11.5), (100.0, 1.0, 27.7), (300.0, 1.0, 16.7), (12_000.0, 1.0, 9.75), (1000.0, 0.3, 16.4), (1000.0, 10.0, 11.5)] {
+        for (f, q_v, soll) in [(1000.0, 1.0, 11.3), (100.0, 1.0, 16.0), (300.0, 1.0, 13.5), (12_000.0, 1.0, 9.75), (1000.0, 0.3, 13.5), (1000.0, 10.0, 11.3)] {
             let ist = halten_s(EqTyp::Glocke, f, q_v) * 1e3;
             assert!((ist - soll).abs() < 0.5, "Halten {f} Hz, Q {q_v}: {ist:.1} ms statt {soll}");
         }

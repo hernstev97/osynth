@@ -32,11 +32,18 @@
 //! # Regelung je Band und Frequenz
 //! Alle `Fenster / 8` Samples ein neues Spektrum. Je Band:
 //!
-//! 1. **Pegel je Frequenz:** Leistung der Quelle je Linie, darüber das Maximum in der Umgebung
-//!    von ± `(20 Hz + 5 % der Frequenz)` mal einem Faktor der Dichte: 1,7 bei 0 %, 1 bei 50 %,
-//!    0,68 bei 100 % (M: Nebentöne 12 dB unter der Schwelle neben einem Ton 30 dB darüber
-//!    werden bis etwa ±150, ±85 und ±60 Hz um 1 kHz mit abgesenkt, dahinter nicht; bei 250 Hz
-//!    ±50 Hz, bei 4 kHz ±250 Hz). Auflösung „Niedrig“: 1,7-mal so breit (M).
+//! 1. **Pegel je Frequenz:** Leistung der Quelle je Linie, darüber das Maximum in der Umgebung.
+//!    Die Umgebung hat zwei Teile (M: Nebentöne 12 dB unter der Schwelle neben einem lauten
+//!    Ton, in 20 Abständen, bei fünf Dichten und vier Pegeln):
+//!    * außen: bis zum Rand [`RAND_HZ`] zählt ein lauter Ton mit [`AUSSEN_DB`] Abschlag. Ist er
+//!      weit über der Schwelle, wird alles bis zum Rand voll mitgeregelt und dahinter abrupt
+//!      nichts; ist er nur 10 dB darüber, bekommt der äußere Teil rund 3,5 dB weniger.
+//!    * innen (ein Viertel des unteren Rands): der Ton zählt voll.
+//!
+//!    Der Rand hängt von der Dichte ab und liegt nicht immer gleich weit unter und über dem
+//!    Ton (bei 1 kHz und Dichte 0 / 25 / 50 / 75 / 100 %: −135/+162, −120/+120, −92/+90,
+//!    −76/+120, −55/+73 Hz); er wächst mit der Frequenz wie `f + 850 Hz` (M: bei 250 Hz
+//!    −45/+65 Hz, bei 4 kHz ±250 Hz). Auflösung „Niedrig“: 1,47- bzw. 1,6-mal so weit.
 //!    Ein Sinus liest sich mit seiner Spitze (bis −1,4 dB, wenn er zwischen zwei Linien liegt;
 //!    am Vorbild −0,65 dB bei 1 kHz (M)).
 //! 2. **Gewicht des Auslösers:** wie der Detektor im Modus „Band“ (Bandpass, Tief- oder
@@ -46,8 +53,10 @@
 //! 3. **Kennlinie:** Betrag = Pegel über der Schwelle, 1 dB je dB ohne Knie, höchstens die
 //!    Dynamik (M: `s1_kennlinie_*`). Automatische Schwelle wie im Modus „Band“, bezogen auf die
 //!    lauteste Frequenz im Band (A).
-//! 4. **Zeiten:** Attack und Release je Frequenz, ein Pol in dB:
-//!    Attack `40 ms · p + 120 ms · p³`, Release `30 ms + 720 ms · p²` (M: grob, siehe Bericht).
+//! 4. **Zeiten:** Attack und Release je Frequenz, ein Pol in dB: Attack
+//!    `6,6 ms + 143 ms · p⁴`, Release `40 ms + 660 ms · p^1,65` (M: Ausläufe ab 100 ms nach dem
+//!    Sprung bei 0 / 50 / 100 %: Attack rund 16 ms und 150 ms, Release 40 / 250 / 700 ms; in den
+//!    ersten 85 ms nach einem Sprung überlagern sich die Fenster, dort ist der Verlauf kein Maß).
 //! 5. **Gewicht des Bands:** Der Betrag wird mit dem Gewicht `w` der Frequenz im Band
 //!    multipliziert. `w` hängt nur davon ab, welcher Anteil `b` der vollen Dynamik die Kurve
 //!    des Bands dort hat ([`GEWICHT`], M für Q 0,3, 1 und 4 und das Tiefen-Shelf: dieselbe
@@ -69,16 +78,26 @@ use std::sync::Arc;
 
 /// Spektren je Fenster (Überlappung 87,5 %)
 pub const UEBERLAPPUNG: usize = 8;
-/// Halbe Breite der Umgebung in Hz bei Dichte 50 %: fester Teil und Anteil der Frequenz.
-/// Dazu kommen rund 18 Hz aus der Hauptkeule des Fensters und der Glättung der Gains; zusammen
-/// ergibt das die gemessene Breite (M: ±50 Hz bei 250 Hz, ±85 Hz bei 1 kHz, ±250 Hz bei 4 kHz).
-pub const BREITE_HZ: (f64, f64) = (20.0, 0.05);
-/// Faktor auf die Breite über der Dichte (0 … 1) (M bei 1 kHz: ±150 / ±125 / ±85 / ±75 / ±60 Hz)
-pub const BREITE_FAKTOR: [(f64, f64); 5] = [(0.0, 1.7), (0.25, 1.45), (0.5, 1.0), (0.75, 0.85), (1.0, 0.68)];
-/// Faktor auf die Breite bei der Auflösung „Niedrig“ (M: ±150 statt ±85 Hz; „Hoch“ wie „Mittel“)
-pub const BREITE_NIEDRIG: f64 = 1.7;
-/// kleinste halbe Breite in Linien (deckt die Hauptkeule des Fensters)
-pub const BREITE_MIN_LINIEN: usize = 3;
+/// Rand des mitgeregelten Bereichs um einen lauten Ton bei 1 kHz, Auflösung „Mittel“ und
+/// „Hoch“: (Dichte, Hz unter dem Ton, Hz über dem Ton). (M: zwischen dem letzten mitgeregelten
+/// und dem ersten freien Nebenton, am Gerät gegen alle Nebentöne abgeglichen; die Nebentöne
+/// liegen 20 bis 50 Hz auseinander. Bei Dichte 0 % und 75 % liegt der Rand über dem Ton
+/// deutlich weiter als darunter. A: dass das bei anderen Frequenzen genauso ist.)
+pub const RAND_HZ: [(f64, f64, f64); 5] = [(0.0, 135.0, 162.0), (0.25, 120.0, 120.0), (0.5, 92.0, 90.0), (0.75, 76.0, 120.0), (1.0, 55.0, 73.0)];
+/// Faktoren auf den Rand (unter, über dem Ton) bei der Auflösung „Niedrig“ (M: −125/+175 Hz)
+pub const RAND_NIEDRIG: (f64, f64) = (1.47, 1.6);
+/// Der Rand wächst mit der Frequenz wie `f + RAND_BEZUG_HZ` (M: 250 Hz, 1 kHz, 4 kHz)
+pub const RAND_BEZUG_HZ: f64 = 850.0;
+/// Abschlag in dB, mit dem ein lauter Ton im äußeren Teil der Umgebung zählt (M: 2,5 … 4 dB)
+pub const AUSSEN_DB: f64 = 3.5;
+/// Anteil des unteren Rands, bis zu dem ein Ton voll zählt (M: ±40 / ±20 / ±12 Hz bei Dichte
+/// 0 / 50 / 100 %)
+pub const INNEN_ANTEIL: f64 = 0.25;
+/// kleinste halbe Breite des inneren Teils in Linien (deckt die Hauptkeule des Fensters)
+pub const INNEN_MIN_LINIEN: usize = 2;
+/// eigene Unschärfe in Linien (Hauptkeule des Fensters und Glättung der Gains): Um so viel
+/// reicht die Regelung über die Umgebung hinaus, um so viel wird der Rand enger gerechnet
+const UNSCHAERFE_LINIEN: f64 = 1.5;
 /// Automatische Schwelle: Boden des Bezugspegels in dBFS (M: aus der Stille bei −50 dBFS
 /// regelt das spektrale Band 5,4 dB, das im Modus „Band“ 2,5 dB)
 pub const AUTO_BODEN_DB: f64 = -44.0;
@@ -103,10 +122,11 @@ pub const GEWICHT: [(f64, f64); 16] = [
 ];
 /// Neigung des Auslöse-Spektrums in dB je Oktave um 1 kHz (B, M)
 pub const NEIGUNG_DB_OKT: f64 = 3.0;
-/// Attack in Sekunden: `a · p + b · p³` (M, grob: 0 % sofort, 50 % rund 35 ms, 100 % rund 160 ms)
-pub const ATTACK_S: (f64, f64) = (0.040, 0.120);
-/// Release: kürzeste Zeit und Zuwachs bis 100 % in Sekunden, wächst mit dem Quadrat (M, grob)
-pub const RELEASE_S: (f64, f64) = (0.030, 0.720);
+/// Attack in Sekunden: `a + b · p⁴` (M: 50 % rund 16 ms, 100 % rund 150 ms; 0 % in einem
+/// Spektrum fast da)
+pub const ATTACK_S: (f64, f64) = (0.0066, 0.143);
+/// Release in Sekunden: `a + b · p^c` (M: 40 / 250 / 700 ms bei 0 / 50 / 100 %)
+pub const RELEASE_S: (f64, f64, f64) = (0.040, 0.660, 1.65);
 /// tiefste Frequenz, die die Stufe regelt
 const FREQ_MIN: f64 = 20.0;
 
@@ -128,9 +148,20 @@ pub fn gewicht(b: f64) -> f64 {
     linear(b, &GEWICHT)
 }
 
-/// Halbe Breite der Umgebung in Hz bei der Frequenz `f` und der Dichte `dichte` (0 … 1).
-pub fn breite_hz(dichte: f64, f: f64) -> f64 {
-    linear(dichte.clamp(0.0, 1.0), &BREITE_FAKTOR) * (BREITE_HZ.0 + BREITE_HZ.1 * f)
+/// Rand des mitgeregelten Bereichs um einen lauten Ton der Frequenz `f` bei der Dichte
+/// `dichte` (0 … 1): Hz unter und über dem Ton. `niedrig`: Auflösung „Niedrig“.
+pub fn rand_hz(dichte: f64, f: f64, niedrig: bool) -> (f64, f64) {
+    let d = dichte.clamp(0.0, 1.0);
+    let (mut unter, mut ueber) = (RAND_HZ[RAND_HZ.len() - 1].1, RAND_HZ[RAND_HZ.len() - 1].2);
+    for w in RAND_HZ.windows(2) {
+        if d <= w[1].0 {
+            let t = (d - w[0].0) / (w[1].0 - w[0].0);
+            (unter, ueber) = (w[0].1 + t * (w[1].1 - w[0].1), w[0].2 + t * (w[1].2 - w[0].2));
+            break;
+        }
+    }
+    let mal = (f.max(0.0) + RAND_BEZUG_HZ) / (1000.0 + RAND_BEZUG_HZ);
+    if niedrig { (unter * mal * RAND_NIEDRIG.0, ueber * mal * RAND_NIEDRIG.1) } else { (unter * mal, ueber * mal) }
 }
 
 /// Dämpfung eines Filters zweiter Ordnung in dB bei `f`: Bandpass (Spitze 0 dB), Tief- oder
@@ -445,13 +476,21 @@ impl Kern {
             }
             // --- Pegel je Linie ---
             let q = if e.quelle == DynQuelle::Sidechain && self.seite_da { &self.q_seite } else { &self.q_eigen };
-            // halbe Breite der Umgebung der Linie k in Linien (wächst mit k)
+            // Umgebung der Linie k in Linien: Ein lauter Ton regelt Nebentöne bis `unter` Hz
+            // unter und `ueber` Hz über sich mit; die Linie k sieht also Töne bis `unter` Hz über
+            // und `ueber` Hz unter sich. Alle Grenzen wachsen mit k.
             let je_hz = n as f64 / abtastrate;
-            let mal = self.breite_mal;
-            let halb = |k: usize| ((breite_hz(e.dichte, k as f64 / je_hz) * mal * je_hz).round() as usize).max(BREITE_MIN_LINIEN);
-            // Umgebung der Linien von … bis: Linien a … z
-            let a = b.von.saturating_sub(halb(b.von)).max(1);
-            let z = (b.bis + halb(b.bis)).min(linien - 1);
+            let niedrig = self.breite_mal > 1.0;
+            let rand = |k: usize| {
+                let (unter, ueber) = rand_hz(e.dichte, k as f64 / je_hz, niedrig);
+                let linien = |hz: f64| ((hz * je_hz - UNSCHAERFE_LINIEN).round().max(1.0)) as usize;
+                (linien(ueber), linien(unter), ((INNEN_ANTEIL * unter * je_hz).round() as usize).max(INNEN_MIN_LINIEN))
+            };
+            // Linien a … z decken die Umgebung aller Linien von … bis
+            let (tief_von, _, innen_von) = rand(b.von);
+            let (_, hoch_bis, innen_bis) = rand(b.bis);
+            let a = b.von.saturating_sub(tief_von.max(innen_von)).max(1);
+            let z = (b.bis + hoch_bis.max(innen_bis)).min(linien - 1);
             for k in a..=z {
                 let (l, r) = (q[0][k], q[1][k]);
                 self.leistung[k] = eichung
@@ -463,24 +502,30 @@ impl Kern {
                         EqKanal::Seite => (0.5 * (l - r)).norm_sqr(),
                     };
             }
-            // Maximum in der Umgebung mit einer Schlange fallender Werte (Grenzen wachsen mit k)
-            let (mut kopf, mut ende, mut naechste) = (0usize, 0usize, a);
-            for k in b.von..=b.bis {
-                let h = halb(k);
-                let unten = k.saturating_sub(h).clamp(a, k);
-                let oben = (k + h).clamp(k, z);
-                while naechste <= oben {
-                    while ende > kopf && self.leistung[self.schlange[ende - 1] as usize] <= self.leistung[naechste] {
-                        ende -= 1;
+            // Maximum in der Umgebung mit einer Schlange fallender Werte: erst außen (mit
+            // Abschlag), dann innen (voll); das größere zählt
+            let aussen = 10f64.powf(-AUSSEN_DB / 10.0);
+            for innen in [false, true] {
+                let (mut kopf, mut ende, mut naechste) = (0usize, 0usize, a);
+                for k in b.von..=b.bis {
+                    let (tief, hoch, eng) = rand(k);
+                    let (tief, hoch) = if innen { (eng, eng) } else { (tief, hoch) };
+                    let unten = k.saturating_sub(tief).clamp(a, k);
+                    let oben = (k + hoch).clamp(k, z);
+                    while naechste <= oben {
+                        while ende > kopf && self.leistung[self.schlange[ende - 1] as usize] <= self.leistung[naechste] {
+                            ende -= 1;
+                        }
+                        self.schlange[ende] = naechste as u32;
+                        ende += 1;
+                        naechste += 1;
                     }
-                    self.schlange[ende] = naechste as u32;
-                    ende += 1;
-                    naechste += 1;
+                    while (self.schlange[kopf] as usize) < unten {
+                        kopf += 1;
+                    }
+                    let groesste = self.leistung[self.schlange[kopf] as usize];
+                    self.umgebung[k] = if innen { self.umgebung[k].max(groesste) } else { groesste * aussen };
                 }
-                while (self.schlange[kopf] as usize) < unten {
-                    kopf += 1;
-                }
-                self.umgebung[k] = self.leistung[self.schlange[kopf] as usize];
             }
             // --- Schwelle ---
             let betrag_max = e.dynamik_db.abs();
@@ -497,8 +542,8 @@ impl Kern {
             };
             // --- Kennlinie und Zeiten je Linie ---
             let p = e.attack.clamp(0.0, 1.0);
-            let attack = Einpol::koeffizient(ATTACK_S.0 * p + ATTACK_S.1 * p * p * p, rate);
-            let release = Einpol::koeffizient(RELEASE_S.0 + RELEASE_S.1 * e.release.clamp(0.0, 1.0).powi(2), rate);
+            let attack = Einpol::koeffizient(ATTACK_S.0 + ATTACK_S.1 * p.powi(4), rate);
+            let release = Einpol::koeffizient(RELEASE_S.0 + RELEASE_S.1 * e.release.clamp(0.0, 1.0).powf(RELEASE_S.2), rate);
             let vorzeichen = if e.dynamik_db < 0.0 { -1.0 } else { 1.0 };
             let weg = match e.kanal {
                 EqKanal::Stereo => 0,
@@ -664,7 +709,7 @@ impl Stufe {
             _ => self.kern = Some(Box::new(Kern::neu(n))),
         }
         if let Some(k) = &mut self.kern {
-            k.breite_mal = if self.aufloesung == EqAufloesung::Niedrig { BREITE_NIEDRIG } else { 1.0 };
+            k.breite_mal = if self.aufloesung == EqAufloesung::Niedrig { 2.0 } else { 1.0 };
         }
     }
 
@@ -873,7 +918,18 @@ mod tests {
         assert!(mit_nebenton(100.0, 0.0).1 < -8.0, "Dichte 0 %: {:?}", mit_nebenton(100.0, 0.0));
         assert!(mit_nebenton(100.0, 1.0).1.abs() < 1.5, "Dichte 100 %: {:?}", mit_nebenton(100.0, 1.0));
         assert!(mit_nebenton(-30.0, 1.0).1 < -8.0);
-        assert!((breite_hz(0.5, 1000.0) - 70.0).abs() < 1e-9 && (breite_hz(0.0, 1000.0) - 119.0).abs() < 1e-9 && (breite_hz(1.0, 250.0) - 22.1).abs() < 1e-9);
+        // der Rand liegt unter dem Ton näher als darüber (Referenz `s_neben_dichte_*_pegel_m10`):
+        // Dichte 0 %: −100 Hz und +150 Hz noch mit, −150 Hz und +200 Hz nicht mehr; Dichte 75 %:
+        // +100 Hz noch mit, −100 Hz nicht mehr; Dichte 50 %: ±70 Hz mit, −100 Hz nicht mehr
+        for (dichte, abstand, mit) in [(0.0, -100.0, true), (0.0, 150.0, true), (0.0, -150.0, false), (0.0, 200.0, false), (0.75, 100.0, true), (0.75, -100.0, false), (0.5, -70.0, true), (0.5, 70.0, true), (0.5, -100.0, false), (1.0, 50.0, true), (1.0, -70.0, false)] {
+            let nah = mit_nebenton(abstand, dichte).1;
+            assert_eq!(nah < -6.0, mit, "Dichte {dichte}, {abstand} Hz daneben: {nah:.2} dB");
+        }
+        assert_eq!(rand_hz(0.5, 1000.0, false), (92.0, 90.0));
+        assert_eq!(rand_hz(0.0, 1000.0, false), (135.0, 162.0));
+        let (unter, ueber) = rand_hz(0.5, 250.0, false);
+        assert!((unter - 54.7).abs() < 0.5 && (ueber - 53.5).abs() < 0.5);
+        assert!((rand_hz(0.5, 1000.0, true).1 - 144.0).abs() < 0.5);
     }
 
     #[test]
