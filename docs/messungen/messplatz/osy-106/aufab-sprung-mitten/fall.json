@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "aufab-sprung-mitten",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Überdreht",
+    "spec": "eigen:auf-ab",
+    "parameter": [
+      {"id": 0, "name": "Tiefe", "normiert": 1.0, "text": "100 %"}
+    ]
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 96,
+    "abschnitte": [
+      {"start": 0, "laenge": 48000, "amplitude": 0.015848931924611134},
+      {"start": 48000, "laenge": 48000, "amplitude": 0.5011872336272722},
+      {"start": 96000, "laenge": 96000, "amplitude": 0.015848931924611134}
+    ]
+  }
+}

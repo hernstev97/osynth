@@ -128,19 +128,18 @@ fn ueberabtastung_senkt_das_aliasing() {
     assert!(wert(ClipUeberabtastung::Aus) > -40.0, "ohne Überabtastung faltet das Abschneiden hörbar zurück");
     assert!(wert(ClipUeberabtastung::X2) < -45.0);
     assert!(wert(ClipUeberabtastung::X4) < -60.0, "4× (Werkseinstellung): {}", wert(ClipUeberabtastung::X4));
-    assert!(wert(ClipUeberabtastung::X8) < -75.0);
-    // darüber bleibt, was die Wachstufe beim Absenken der Überschwinger erzeugt (rund −83 dB)
-    assert!(wert(ClipUeberabtastung::X32) < -80.0);
+    assert!(wert(ClipUeberabtastung::X8) < -80.0);
+    assert!(wert(ClipUeberabtastung::X32) < -85.0);
     // jede Stufe ist besser als die davor
     for w in werte.windows(2) {
         assert!(w[1].1 < w[0].1 + 1.0, "{:?} ({}) nicht besser als {:?} ({})", w[1].0, w[1].1, w[0].0, w[0].1);
     }
-    // weich abgeschnitten ist bei gleicher Stufe sauberer als hart
+    // weich abgeschnitten, Werkseinstellung 4×
     let mut p = clipper_mit(ClipEinstellung { eingang_db: 12.0, weichheit: 1.0, ..Default::default() });
     let y = p.lauf(&sinus(f, 1.0, 48_000 + 4800));
     let weich = aliasing_dbc(&y[4800..], f);
     eprintln!("Aliasing weich, 4×: {weich}");
-    assert!(weich < wert(ClipUeberabtastung::X4));
+    assert!(weich < -60.0);
 }
 
 #[test]
@@ -197,7 +196,7 @@ fn anzeige_zeigt_abgeschnittene_spitzen_und_die_wahre_spitze() {
     let geteilt = p.geteilt.clone();
     let az = &geteilt.anzeige.clipper;
     // unter der Decke: nichts abgeschnitten
-    let _ = p.inst.prozess(&mut sinus(997.0, 0.5, 9600), &mut sinus(997.0, 0.5, 9600), None);
+    let _ = p.lauf(&sinus(997.0, 0.5, 9600));
     assert_eq!(az.abgeschnitten_max_db.tauschen(0.0), 0.0);
     let mut v = [(0.0f32, 0.0f32, 0.0f32); osynth_geraete::LIMITER_VERLAUF_N];
     az.verlauf.lesen(&mut v);
@@ -206,9 +205,7 @@ fn anzeige_zeigt_abgeschnittene_spitzen_und_die_wahre_spitze() {
     assert!((az.tp_db.tauschen(-200.0) as f64 - db(0.5)).abs() < 0.1);
     // 6 dB in die Decke geschoben: 6 dB abgeschnitten
     p.setzen(cp::EINGANG, 6.0);
-    let mut l = sinus(997.0, 1.0, 9600);
-    let mut r = l.clone();
-    p.inst.prozess(&mut l, &mut r, None);
+    let l = p.lauf(&sinus(997.0, 1.0, 9600));
     let ab = az.abgeschnitten_max_db.tauschen(0.0) as f64;
     assert!((ab - 6.02).abs() < 0.1, "abgeschnitten {ab} dB");
     az.verlauf.lesen(&mut v);

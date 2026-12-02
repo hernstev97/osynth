@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Spektrum, Ton 3 (6,0 kHz, −12,0 dBFS) · OSYNTH Überdreht</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Spektrum, Ton 3 (6,0 kHz, −12,0 dBFS) · OSYNTH Überdreht</text>
+<line x1="89.00" y1="49.00" x2="89.00" y2="37.00" stroke="#257de0" stroke-width="2.00"/>
+<circle cx="89.00" cy="37.00" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<text x="110.00" y="46.00" text-anchor="start" font-size="12" fill="#191919">Grundton und Obertöne</text>
+<line x1="286.12" y1="49.00" x2="286.12" y2="37.00" stroke="#f47230" stroke-width="2.00"/>
+<circle cx="286.12" cy="37.00" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<text x="307.12" y="46.00" text-anchor="start" font-size="12" fill="#191919">Alias-Anteile</text>
+<text x="416.48" y="46.00" text-anchor="start" font-size="12" fill="#666666">Zahlen: Ordnung</text>
+<line x1="125.18" y1="62.00" x2="125.18" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="160.08" y1="62.00" x2="160.08" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="209.26" y1="62.00" x2="209.26" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="227.96" y1="62.00" x2="227.96" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="244.15" y1="62.00" x2="244.15" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="258.44" y1="62.00" x2="258.44" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="404.48" y1="62.00" x2="404.48" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="439.37" y1="62.00" x2="439.37" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="488.55" y1="62.00" x2="488.55" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="507.25" y1="62.00" x2="507.25" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="523.45" y1="62.00" x2="523.45" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="537.73" y1="62.00" x2="537.73" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="683.77" y1="62.00" x2="683.77" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="718.67" y1="62.00" x2="718.67" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="767.85" y1="62.00" x2="767.85" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="786.55" y1="62.00" x2="786.55" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="802.74" y1="62.00" x2="802.74" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="817.03" y1="62.00" x2="817.03" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="187.14" y1="62.00" x2="187.14" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="271.22" y1="62.00" x2="271.22" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="355.30" y1="62.00" x2="355.30" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="466.44" y1="62.00" x2="466.44" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="550.51" y1="62.00" x2="550.51" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="634.59" y1="62.00" x2="634.59" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="745.73" y1="62.00" x2="745.73" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="829.81" y1="62.00" x2="829.81" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="913.89" y1="62.00" x2="913.89" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="326.25" x2="936.00" y2="326.25" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="288.50" x2="936.00" y2="288.50" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="250.75" x2="936.00" y2="250.75" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="213.00" x2="936.00" y2="213.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="175.25" x2="936.00" y2="175.25" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="137.50" x2="936.00" y2="137.50" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="99.75" x2="936.00" y2="99.75" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="936.00" y2="62.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="62.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="62.00" width="860.00" height="302.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<line x1="901.08" y1="364.00" x2="901.08" y2="314.47" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="901.08" cy="314.47" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.74" y1="364.00" x2="767.74" y2="245.81" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.74" cy="245.81" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.98" y1="364.00" x2="767.98" y2="245.71" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.98" cy="245.71" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.63" y1="364.00" x2="767.63" y2="296.50" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.63" cy="296.50" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.10" y1="364.00" x2="768.10" y2="295.86" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.10" cy="295.86" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.51" y1="364.00" x2="767.51" y2="290.18" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.51" cy="290.18" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.22" y1="364.00" x2="768.22" y2="290.30" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.22" cy="290.30" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.39" y1="364.00" x2="767.39" y2="291.09" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.39" cy="291.09" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.34" y1="364.00" x2="768.34" y2="291.09" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.34" cy="291.09" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.27" y1="364.00" x2="767.27" y2="300.13" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.27" cy="300.13" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.45" y1="364.00" x2="768.45" y2="300.05" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.45" cy="300.05" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="767.15" y1="364.00" x2="767.15" y2="318.78" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="767.15" cy="318.78" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.57" y1="364.00" x2="768.57" y2="318.55" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.57" cy="318.55" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="766.91" y1="364.00" x2="766.91" y2="322.09" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="766.91" cy="322.09" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.81" y1="364.00" x2="768.81" y2="322.10" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.81" cy="322.10" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="766.79" y1="364.00" x2="766.79" y2="323.69" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="766.79" cy="323.69" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="768.92" y1="364.00" x2="768.92" y2="323.60" stroke="#f47230" stroke-width="1.50"/>
+<circle cx="768.92" cy="323.60" r="3.00" fill="#ffffff" stroke="#f47230" stroke-width="1.50"/>
+<line x1="901.12" y1="364.00" x2="901.12" y2="297.73" stroke="#257de0" stroke-width="1.50"/>
+<circle cx="901.12" cy="297.73" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<line x1="767.86" y1="364.00" x2="767.86" y2="67.94" stroke="#257de0" stroke-width="2.50"/>
+<circle cx="767.86" cy="67.94" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−180</text>
+<text x="68.00" y="330.25" text-anchor="end" font-size="11" fill="#666666">−160</text>
+<text x="68.00" y="292.50" text-anchor="end" font-size="11" fill="#666666">−140</text>
+<text x="68.00" y="254.75" text-anchor="end" font-size="11" fill="#666666">−120</text>
+<text x="68.00" y="217.00" text-anchor="end" font-size="11" fill="#666666">−100</text>
+<text x="68.00" y="179.25" text-anchor="end" font-size="11" fill="#666666">−80</text>
+<text x="68.00" y="141.50" text-anchor="end" font-size="11" fill="#666666">−60</text>
+<text x="68.00" y="103.75" text-anchor="end" font-size="11" fill="#666666">−40</text>
+<text x="68.00" y="66.00" text-anchor="end" font-size="11" fill="#666666">−20</text>
+<text x="18.00" y="213.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 213.00)">Pegel in dBFS</text>
+<text x="76.00" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20</text>
+<text x="187.14" y="382.00" text-anchor="middle" font-size="11" fill="#666666">50</text>
+<text x="271.22" y="382.00" text-anchor="middle" font-size="11" fill="#666666">100</text>
+<text x="355.30" y="382.00" text-anchor="middle" font-size="11" fill="#666666">200</text>
+<text x="466.44" y="382.00" text-anchor="middle" font-size="11" fill="#666666">500</text>
+<text x="550.51" y="382.00" text-anchor="middle" font-size="11" fill="#666666">1k</text>
+<text x="634.59" y="382.00" text-anchor="middle" font-size="11" fill="#666666">2k</text>
+<text x="745.73" y="382.00" text-anchor="middle" font-size="11" fill="#666666">5k</text>
+<text x="829.81" y="382.00" text-anchor="middle" font-size="11" fill="#666666">10k</text>
+<text x="913.89" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20k</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Frequenz in Hz</text>
+<text x="775.86" y="83.94" text-anchor="start" font-size="11" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">Grundton</text>
+<text x="909.12" y="289.73" text-anchor="start" font-size="11" fill="#191919" stroke="#ffffff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">3</text>
+</svg>

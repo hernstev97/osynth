@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "aufab-harm-12",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Überdreht",
+    "spec": "eigen:auf-ab",
+    "parameter": [
+      {"id": 0, "name": "Tiefe", "normiert": 1.0, "text": "100 %"}
+    ]
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 137, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 683, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 8193, "amplitude": 0.251188643150958, "blende": 480}
+    ]
+  }
+}

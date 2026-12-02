@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "name": "aufab-kennlinie-mitten",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Überdreht",
+    "spec": "eigen:auf-ab",
+    "parameter": [
+      {"id": 0, "name": "Tiefe", "normiert": 1.0, "text": "100 %"}
+    ]
+  },
+  "plan": {
+    "art": "kennlinie",
+    "periode": 96,
+    "segmente": [
+      {"start": 0, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.00031622776601683794},
+      {"start": 100800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.00039810717055349735},
+      {"start": 201600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.0005011872336272725},
+      {"start": 302400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.000630957344480193},
+      {"start": 403200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.0007943282347242813},
+      {"start": 504000, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.001},
+      {"start": 604800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.0012589254117941675},
+      {"start": 705600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.001584893192461114},
+      {"start": 806400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.001995262314968879},
+      {"start": 907200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.0025118864315095794},
+      {"start": 1008000, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.0031622776601683794},
+      {"start": 1108800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.003981071705534973},
+      {"start": 1209600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.005011872336272725},
+      {"start": 1310400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.00630957344480193},
+      {"start": 1411200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.007943282347242814},
+      {"start": 1512000, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.01},
+      {"start": 1612800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.012589254117941675},
+      {"start": 1713600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.015848931924611134},
+      {"start": 1814400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.0199526231496888},
+      {"start": 1915200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.025118864315095794},
+      {"start": 2016000, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.03162277660168379},
+      {"start": 2116800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.039810717055349734},
+      {"start": 2217600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.05011872336272722},
+      {"start": 2318400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.06309573444801933},
+      {"start": 2419200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.07943282347242814},
+      {"start": 2520000, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.1},
+      {"start": 2620800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.12589254117941673},
+      {"start": 2721600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.15848931924611134},
+      {"start": 2822400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.19952623149688797},
+      {"start": 2923200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.251188643150958},
+      {"start": 3024000, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.31622776601683794},
+      {"start": 3124800, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.3981071705534972},
+      {"start": 3225600, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.5011872336272722},
+      {"start": 3326400, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.6309573444801932},
+      {"start": 3427200, "einschwingen": 96000, "fenster": 4800, "amplitude": 0.7943282347242815},
+      {"start": 3528000, "einschwingen": 96000, "fenster": 4800, "amplitude": 1.0}
+    ]
+  }
+}

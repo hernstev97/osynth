@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "transient-harm-voll-20",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 72,
+  "kandidat": {
+    "name": "OSYNTH Transient-Shaper",
+    "spec": "eigen:transient",
+    "parameter": [
+      {"id": 0, "name": "Anschlag", "normiert": 1.0, "text": "100 %"},
+      {"id": 1, "name": "Ausklang", "normiert": 1.0, "text": "100 %"}
+    ]
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 69, "amplitude": 0.1, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 137, "amplitude": 0.1, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 1365, "amplitude": 0.1, "blende": 480},
+      {"start": 491520, "einschwingen": 65536, "bin": 6827, "amplitude": 0.1, "blende": 480}
+    ]
+  }
+}

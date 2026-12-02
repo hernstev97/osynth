@@ -61,9 +61,11 @@ struct Durchgang {
     /// gehaltene Minderung mit Release (Pol 0 = ohne)
     huelle: f64,
     release: f64,
-    /// kleiner Teil der Minderung (bis [`Wache::KLEIN`]) mit langem Release
+    /// kleiner Teil der Minderung (bis `klein`) mit langem Release
     sockel: f64,
     release_sockel: f64,
+    /// bis zu dieser Minderung zählt sie zum Sockel (Limiter: [`Wache::KLEIN`])
+    klein: f64,
     glatt: Dreieck,
     /// Signal, um `KERN − 1 + spanne` verzögert
     ring: Box<[f64]>,
@@ -76,7 +78,7 @@ struct Durchgang {
 impl Durchgang {
     /// `release`, `release_sockel`: Pole je Sample (0 = die Minderung endet mit der Haltezeit).
     /// `lang`: zusätzlich den langen Detektor rechnen.
-    fn neu(spanne: usize, release: f64, release_sockel: f64, lang: bool) -> Durchgang {
+    fn neu(spanne: usize, release: f64, release_sockel: f64, klein: f64, lang: bool) -> Durchgang {
         let (kern, verzug) = if lang { (KERN_LANG, VERZUG_LANG) } else { (KERN, VERZUG) };
         let mut halten = GleitMaximum::neu(kern + spanne);
         halten.fenster(kern + spanne);
@@ -93,6 +95,7 @@ impl Durchgang {
             release,
             sockel: 0.0,
             release_sockel,
+            klein,
             glatt,
             ring: vec![0.0; lang_ring].into_boxed_slice(),
             pos: 0,
@@ -139,7 +142,7 @@ impl Durchgang {
         // Sockel: der kleine Teil der Minderung klingt sehr langsam aus. Eine stehende kleine
         // Absenkung (ein Ton, den Anhang 2 zu hoch liest) wird so zu einer festen Verstärkung
         // statt zu einem Muster im Takt der Schwingung.
-        self.sockel = gehalten.min(Wache::KLEIN).max(self.sockel * self.release_sockel);
+        self.sockel = gehalten.min(self.klein).max(self.sockel * self.release_sockel);
         if self.sockel < 1.0e-12 {
             self.sockel = 0.0;
         }
@@ -206,10 +209,20 @@ impl Wache {
 
     /// `abtastrate`: für die Release-Zeit des ersten Durchgangs ([`Wache::RELEASE_S`])
     pub fn neu(abtastrate: f64) -> Wache {
+        Wache::mit_sockel(abtastrate, Self::KLEIN, Self::RELEASE_SOCKEL_S)
+    }
+
+    /// Wie [`Wache::neu`], aber die Minderung klingt bis zur Größe `klein` (linear, 0 … 1) mit
+    /// dem langen Release `release_sockel_s` aus. Mit `klein = 1` gilt das für die ganze
+    /// Minderung: Die Absenkung steht dann über die Schwingung eines Tons fast still (der
+    /// Clipper nutzt das, OSY-108: Seine Überschwinger sind mit rund 1 dB größer als die des
+    /// Limiters, und eine Absenkung, die jedem einzelnen folgt, erzeugt Nebenlinien).
+    pub fn mit_sockel(abtastrate: f64, klein: f64, release_sockel_s: f64) -> Wache {
         let fs = abtastrate.max(1000.0);
         let release = (-1.0 / (Self::RELEASE_S * fs)).exp();
-        let sockel = (-1.0 / (Self::RELEASE_SOCKEL_S * fs)).exp();
-        Wache { a: Durchgang::neu(Self::SPANNE_A, release, sockel, true), b: Durchgang::neu(Self::SPANNE_B, 0.0, 0.0, false) }
+        let sockel = (-1.0 / (release_sockel_s.max(1.0e-4) * fs)).exp();
+        let klein = klein.clamp(0.0, 1.0);
+        Wache { a: Durchgang::neu(Self::SPANNE_A, release, sockel, klein, true), b: Durchgang::neu(Self::SPANNE_B, 0.0, 0.0, klein, false) }
     }
 
     /// Ein Sample. Liefert das Sample, das [`Wache::LATENZ`] zurückliegt, abgesenkt, und die

@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "name": "transient-sprung-anschlag-minus",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 72,
+  "kandidat": {
+    "name": "OSYNTH Transient-Shaper",
+    "spec": "eigen:transient",
+    "parameter": [
+      {"id": 0, "name": "Anschlag", "normiert": 0.0, "text": "−100 %"}
+    ]
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 48,
+    "abschnitte": [
+      {"start": 0, "laenge": 24000, "amplitude": 0.01},
+      {"start": 24000, "laenge": 24000, "amplitude": 0.5011872336272722},
+      {"start": 48000, "laenge": 72000, "amplitude": 0.01}
+    ]
+  }
+}

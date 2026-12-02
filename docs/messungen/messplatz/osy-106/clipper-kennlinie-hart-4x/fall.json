@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "name": "clipper-kennlinie-hart-4x",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 160,
+  "kandidat": {
+    "name": "OSYNTH Clipper",
+    "spec": "eigen:clipper",
+    "parameter": [
+      {"id": 4, "name": "Überabtastung", "normiert": 0.4, "text": "4×"},
+      {"id": 1, "name": "Decke", "normiert": 0.5, "text": "−12,0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "kennlinie",
+    "periode": 48,
+    "segmente": [
+      {"start": 0, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.01},
+      {"start": 14400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.011220184543019636},
+      {"start": 28800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.012589254117941675},
+      {"start": 43200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.01412537544622754},
+      {"start": 57600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.015848931924611134},
+      {"start": 72000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.01778279410038923},
+      {"start": 86400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.0199526231496888},
+      {"start": 100800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.0223872113856834},
+      {"start": 115200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.025118864315095794},
+      {"start": 129600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.028183829312644536},
+      {"start": 144000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.03162277660168379},
+      {"start": 158400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.03548133892335755},
+      {"start": 172800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.039810717055349734},
+      {"start": 187200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.0446683592150963},
+      {"start": 201600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.05011872336272722},
+      {"start": 216000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.05623413251903491},
+      {"start": 230400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.06309573444801933},
+      {"start": 244800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.0707945784384138},
+      {"start": 259200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.07943282347242814},
+      {"start": 273600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.08912509381337455},
+      {"start": 288000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.1},
+      {"start": 302400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.11220184543019636},
+      {"start": 316800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.12589254117941673},
+      {"start": 331200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.14125375446227545},
+      {"start": 345600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.15848931924611134},
+      {"start": 360000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.1778279410038923},
+      {"start": 374400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.19952623149688797},
+      {"start": 388800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.22387211385683395},
+      {"start": 403200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.251188643150958},
+      {"start": 417600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.28183829312644537},
+      {"start": 432000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.31622776601683794},
+      {"start": 446400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.35481338923357547},
+      {"start": 460800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.3981071705534972},
+      {"start": 475200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.44668359215096315},
+      {"start": 489600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.5011872336272722},
+      {"start": 504000, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.5623413251903491},
+      {"start": 518400, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.6309573444801932},
+      {"start": 532800, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.7079457843841379},
+      {"start": 547200, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.7943282347242815},
+      {"start": 561600, "einschwingen": 9600, "fenster": 4800, "amplitude": 0.8912509381337456},
+      {"start": 576000, "einschwingen": 9600, "fenster": 4800, "amplitude": 1.0}
+    ]
+  }
+}

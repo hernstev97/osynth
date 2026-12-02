@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<title>Alias-Summe relativ zum Grundton · OSYNTH Clipper</title>
+<rect x="0" y="0" width="960" height="420" fill="#ffffff"/>
+<text x="76.00" y="26.00" text-anchor="start" font-size="15" fill="#191919" font-weight="600">Alias-Summe relativ zum Grundton · OSYNTH Clipper</text>
+<line x1="375.36" y1="46.00" x2="375.36" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="453.68" y1="46.00" x2="453.68" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="564.06" y1="46.00" x2="564.06" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="606.03" y1="46.00" x2="606.03" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="642.38" y1="46.00" x2="642.38" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="674.45" y1="46.00" x2="674.45" y2="364.00" stroke="#f3f3f3" stroke-width="1"/>
+<line x1="76.27" y1="46.00" x2="76.27" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="264.97" y1="46.00" x2="264.97" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="514.43" y1="46.00" x2="514.43" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="703.13" y1="46.00" x2="703.13" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="891.84" y1="46.00" x2="891.84" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="300.40" x2="936.00" y2="300.40" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="236.80" x2="936.00" y2="236.80" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="173.20" x2="936.00" y2="173.20" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="109.60" x2="936.00" y2="109.60" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="76.00" y1="46.00" x2="936.00" y2="46.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="46.00" x2="76.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<line x1="76.00" y1="364.00" x2="936.00" y2="364.00" stroke="#c2c2c2" stroke-width="1"/>
+<clipPath id="feld0"><rect x="76.00" y="46.00" width="860.00" height="318.00"/></clipPath>
+<g clip-path="url(#feld0)">
+<polyline fill="none" stroke="#257de0" stroke-width="2.00" stroke-linejoin="round" stroke-linecap="round" points="76.00,304.89 107.62,279.58 139.77,292.02 170.78,186.00 201.65,297.60 233.88,296.68 265.10,283.82 296.68,202.90 328.16,282.81 359.20,195.78 390.61,276.27 422.37,157.25 453.61,250.24 485.21,272.06 516.70,148.12 548.05,261.76 579.44,253.88 610.96,266.96 642.41,96.69 673.83,220.46 705.33,221.99 736.68,219.75 768.21,236.68 799.61,231.29 831.07,215.70 862.58,227.21 893.99,250.49 924.64,120.84 936.00,80.14"/>
+<circle cx="76.00" cy="304.89" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="107.62" cy="279.58" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="139.77" cy="292.02" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="170.78" cy="186.00" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="201.65" cy="297.60" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="233.88" cy="296.68" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="265.10" cy="283.82" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="296.68" cy="202.90" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="328.16" cy="282.81" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="359.20" cy="195.78" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="390.61" cy="276.27" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="422.37" cy="157.25" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="453.61" cy="250.24" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="485.21" cy="272.06" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="516.70" cy="148.12" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="548.05" cy="261.76" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="579.44" cy="253.88" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="610.96" cy="266.96" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="642.41" cy="96.69" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="673.83" cy="220.46" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="705.33" cy="221.99" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="736.68" cy="219.75" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="768.21" cy="236.68" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="799.61" cy="231.29" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="831.07" cy="215.70" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="862.58" cy="227.21" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="893.99" cy="250.49" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="924.64" cy="120.84" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+<circle cx="936.00" cy="80.14" r="3.00" fill="#257de0" stroke="#ffffff" stroke-width="1.00"/>
+</g>
+<text x="68.00" y="368.00" text-anchor="end" font-size="11" fill="#666666">−100</text>
+<text x="68.00" y="304.40" text-anchor="end" font-size="11" fill="#666666">−80</text>
+<text x="68.00" y="240.80" text-anchor="end" font-size="11" fill="#666666">−60</text>
+<text x="68.00" y="177.20" text-anchor="end" font-size="11" fill="#666666">−40</text>
+<text x="68.00" y="113.60" text-anchor="end" font-size="11" fill="#666666">−20</text>
+<text x="68.00" y="50.00" text-anchor="end" font-size="11" fill="#666666">0</text>
+<text x="18.00" y="205.00" text-anchor="middle" font-size="12" fill="#666666" transform="rotate(-90 18.00 205.00)">Pegel in dB</text>
+<text x="76.27" y="382.00" text-anchor="middle" font-size="11" fill="#666666">1k</text>
+<text x="264.97" y="382.00" text-anchor="middle" font-size="11" fill="#666666">2k</text>
+<text x="514.43" y="382.00" text-anchor="middle" font-size="11" fill="#666666">5k</text>
+<text x="703.13" y="382.00" text-anchor="middle" font-size="11" fill="#666666">10k</text>
+<text x="891.84" y="382.00" text-anchor="middle" font-size="11" fill="#666666">20k</text>
+<text x="506.00" y="404.00" text-anchor="middle" font-size="12" fill="#666666">Frequenz in Hz</text>
+</svg>

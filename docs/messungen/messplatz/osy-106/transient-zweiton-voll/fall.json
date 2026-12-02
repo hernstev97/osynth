@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "transient-zweiton-voll",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 72,
+  "kandidat": {
+    "name": "OSYNTH Transient-Shaper",
+    "spec": "eigen:transient",
+    "parameter": [
+      {"id": 0, "name": "Anschlag", "normiert": 1.0, "text": "100 %"},
+      {"id": 1, "name": "Ausklang", "normiert": 1.0, "text": "100 %"}
+    ]
+  },
+  "plan": {
+    "art": "zweiton",
+    "fenster": 65536,
+    "einschwingen": 65536,
+    "blende": 480,
+    "bin_a": 24576,
+    "bin_b": 25941,
+    "amplitude_a": 0.5011872336272722,
+    "amplitude_b": 0.5011872336272722
+  }
+}

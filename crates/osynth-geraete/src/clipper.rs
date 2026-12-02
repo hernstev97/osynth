@@ -24,10 +24,15 @@
 //! * **Wachstufe** (B, M): Das Filter beim Heruntertasten schwingt an abgeschnittenen Kanten
 //!   über (bis rund 1 dB). Damit trotzdem kein Sample des Ausgangs über der Decke liegt, setzt
 //!   die Wachstufe des Limiters ([`Wache`]) die Decke am fertigen Signal durch: Sie senkt um
-//!   einen Überschwinger herum kurz und weich ab, statt ihn abzuschneiden. Ein hartes
-//!   Abschneiden an dieser Stelle wäre ein zweiter Clipper ohne Überabtastung und brächte das
-//!   Aliasing zurück (gemessen: −28 dB statt unter −80 dB, Test
-//!   `ueberabtastung_senkt_das_aliasing`). Nebenbei misst sie die wahre Spitze.
+//!   einen Überschwinger herum weich ab, statt ihn abzuschneiden, und lässt die Absenkung sehr
+//!   langsam ausklingen ([`WACHE_RELEASE_S`]). Solange abgeschnitten wird, liegt der Ausgang
+//!   deshalb etwas tiefer, als die Kennlinie allein ergäbe (gemessen bis 0,2 dB, im
+//!   ungünstigsten Fall rund 1 dB); seine Spitzen liegen auf der Decke. Zwei einfachere Wege
+//!   sind gemessen schlechter: Ein hartes Abschneiden an dieser Stelle wäre ein zweiter
+//!   Clipper ohne Überabtastung (Aliasing −28 dB), und eine Absenkung, die jedem einzelnen
+//!   Überschwinger folgt (10 ms Release wie im Limiter), erzeugt Nebenlinien bei −60 dB: Wie
+//!   hoch ein Überschwinger an den Samples liegt, hängt davon ab, wie sie gerade zur
+//!   Schwingung stehen. Nebenbei misst die Wachstufe die wahre Spitze.
 //! * **Ohne Überabtastung** rechnet die Kennlinie Punkt für Punkt: keine Latenz, unter dem Knie
 //!   bitgenau der Eingang, dafür Aliasing, sobald abgeschnitten wird.
 //!
@@ -55,6 +60,11 @@ use std::sync::atomic::Ordering;
 
 /// Dauer, in der Eingang, Decke, Weichheit und Ausgang gleiten
 const RAMPE_S: f64 = 0.010;
+/// So langsam klingt die Absenkung der Wachstufe aus (A, am Messplatz gewählt): Zwischen zwei
+/// Überschwingern ändert sie sich dann praktisch nicht. Gemessen an einem Ton von 1 kHz, 12 dB
+/// in die Decke, 4×: Nebenlinien neben dem Grundton bei −60 dB mit 10 ms und mit 0,4 s, −76 dB
+/// mit 3 s, −82 dB mit 6 s.
+pub const WACHE_RELEASE_S: f64 = 6.0;
 /// Punkte des Verlaufs je Sekunde
 const VERLAUF_JE_S: f64 = 60.0;
 /// Unter diesem Abstand zweier Samples rechnet die ADAA-Stufe mit dem Ersatzzweig.
@@ -208,7 +218,8 @@ impl Clipper {
             adaa: [Adaa::default(); 2],
             ausgleich: [AdaaAusgleich::default(); 2],
             auffuellen: [Auffuellen::neu(kaskade_auffuellen(stufen, sr)); 2],
-            wache: [Wache::neu(sr), Wache::neu(sr)],
+            // die ganze Absenkung klingt langsam aus: Sie steht über die Schwingung eines Tons still
+            wache: [Wache::mit_sockel(sr, 1.0, WACHE_RELEASE_S), Wache::mit_sockel(sr, 1.0, WACHE_RELEASE_S)],
             tp: [Zwischenspitze::neu(); 2],
             // für die längste Latenz reserviert: Ein Wechsel der Stufe reserviert nichts
             ein_ring: vec![0.0; latenz_stufen(KASKADE_STUFEN, sr) + 1].into_boxed_slice(),
@@ -441,7 +452,7 @@ mod tests {
             e.ueberabtastung = *u;
             let lat = latenz_samples(&e, 48_000.0);
             assert!(lat > vorher, "{u:?}: {lat} nach {vorher}");
-            assert_eq!(lat, kaskade_latenz(*u as usize, 48_000.0));
+            assert_eq!(lat, kaskade_latenz(*u as usize, 48_000.0) + Wache::LATENZ);
             vorher = lat;
         }
     }
