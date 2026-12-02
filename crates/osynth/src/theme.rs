@@ -81,9 +81,12 @@ pub const SCHLEIER: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 112);
 // Drehregler
 pub const KNOB_TRACK: Color32 = rgb(0x3a3a3e);
 pub const KNOB_CAP: Color32 = rgb(0x2c2c2f);
+pub const KNOB_CAP_HOVER: Color32 = rgb(0x38383d);
 pub const KNOB_POINTER: Color32 = rgb(0xf4f4f5);
 pub const KNOB_VALUE: Color32 = rgb(0xcfcfd3);
 pub const FADER_CAP: Color32 = rgb(0x515156);
+pub const FADER_CAP_HOVER: Color32 = rgb(0x5e5e64);
+pub const FADER_CAP_DRUCK: Color32 = rgb(0x696970);
 pub const MAKRO_TEXT: Color32 = rgb(0x18181a);
 // Flächen, die Mixer, Spurkopf und Geräte-Kette teilen (aus F)
 /// `.th.act`: ausgewählter Spurkopf
@@ -424,8 +427,10 @@ pub fn vorschlag(name: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 // --- Rollen: Kopfzeile, linke Leiste, Dialoge, Meldungen (Paket K) ---
-
-
+/// Nebentext auf dem roten Ausgangsschutz-Banner („NaN von Serum 2 auf Bass“)
+pub const SCHUTZ_TEXT: Color32 = rgb(0xffe4e1);
+/// Knopf „Freigeben“ auf dem roten Ausgangsschutz-Banner
+pub const SCHUTZ_KNOPF: Color32 = rgb(0xa82c24);
 // --- Ende Paket K ---
 
 // --- Rollen: Arrangement, Spurköpfe, Automation, Tempo (Paket A) ---
@@ -496,7 +501,6 @@ pub fn einrichten(ctx: &egui::Context) {
 
     let mut v = egui::Visuals::dark();
     v.panel_fill = APP;
-    v.window_fill = PANEL;
     v.extreme_bg_color = WELL;
     v.faint_bg_color = HEAD;
     v.override_text_color = Some(T);
@@ -509,7 +513,7 @@ pub fn einrichten(ctx: &egui::Context) {
     v.window_corner_radius = ecke_l();
     v.menu_corner_radius = ecke_l();
     v.selection.bg_fill = CTL_HI;
-    v.selection.stroke = egui::Stroke::new(1.0, T_HI);
+    v.selection.stroke = egui::Stroke::new(1.0, deckend(AKZENT, 0.85));
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = egui::CornerRadius::same(CTL_RADIUS as u8);
         w.bg_stroke = egui::Stroke::NONE;

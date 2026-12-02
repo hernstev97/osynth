@@ -513,7 +513,7 @@ const GRP_LUECKE: f32 = theme::abstand::S;
 fn grp_mass(art: GrpArt) -> (f32, f32, f32, f32, f32) {
     // Höhe, min. Breite, Innenabstand, Schrift, Icon
     match art {
-        GrpArt::Normal => (theme::H_L, 36.0, 10.0, theme::FS_BASIS, theme::ICON_L),
+        GrpArt::Normal => (theme::H_L, 36.0, theme::abstand::L, theme::FS_BASIS, theme::ICON_L),
         GrpArt::Transport => (theme::H_L, 40.0, 0.0, theme::FS_BASIS, theme::ICON_L),
         GrpArt::Klein => (theme::H_M, 30.0, theme::abstand::M, theme::FS_TEXT, theme::ICON_M),
     }
@@ -654,15 +654,109 @@ pub const TITEL_H: f32 = 40.0;
 /// `schliessen` ist der Name des Kreuzes für Bedienhilfen und Tests („Einstellungen schließen“);
 /// ohne Namen gibt es kein Kreuz.
 pub fn dialog_kopf(ui: &mut Ui, titel: &str, schliessen: Option<&str>) -> bool {
+    dialog_kopf_mit_platz(ui, titel, schliessen).1
+}
+
+/// Wie [`dialog_kopf`], liefert zusätzlich den freien Bereich zwischen Titel und Schließen-Kreuz
+/// (z. B. für ein Suchfeld rechts in der Titelzeile).
+pub fn dialog_kopf_mit_platz(ui: &mut Ui, titel: &str, schliessen: Option<&str>) -> (Rect, bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITEL_H), Sense::hover());
+    let p = ui.painter().clone();
+    let ppp = p.pixels_per_point();
+    let r = theme::RADIUS_L as u8;
+    p.rect_filled(rect, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::HEAD);
+    hstrich(&p, rect.min.x, rect.max.x, rect.max.y - theme::linie(ppp), theme::LINE);
+    let tr = p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TITEL), theme::T_HI);
+    let (platz_rechts, zu) = if let Some(name) = schliessen {
+        let x = Rect::from_center_size(pos2(rect.max.x - theme::abstand::M - theme::H_M / 2.0, rect.center().y), vec2(theme::H_M, theme::H_M));
+        let geklickt = kreuz_knopf(ui, x, egui::Id::unique(("dialog-zu", name.to_string())), name).clicked();
+        (x.min.x - theme::abstand::L, geklickt)
+    } else {
+        (rect.max.x - theme::abstand::XL, false)
+    };
+    let platz = Rect::from_min_max(pos2((tr.max.x + theme::abstand::L).min(platz_rechts), rect.min.y), pos2(platz_rechts, rect.max.y));
+    (platz, zu)
+}
+
+/// Einheitliche Fußzeile eines Dialogs: Fläche HEAD, obere Trennlinie, optionaler Hinweis links,
+/// Bedienelemente rechtsbündig (über `inhalt`).
+pub fn dialog_fuss(ui: &mut Ui, hinweis: Option<&str>, inhalt: impl FnOnce(&mut Ui)) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITEL_H), Sense::hover());
     let p = ui.painter().clone();
     let r = theme::RADIUS_L as u8;
-    p.rect_filled(rect, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::HEAD);
-    hstrich(&p, rect.min.x, rect.max.x, rect.max.y - theme::linie(p.pixels_per_point()), theme::LINE);
-    p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TITEL), theme::T_HI);
-    let Some(name) = schliessen else { return false };
-    let x = Rect::from_center_size(pos2(rect.max.x - theme::abstand::M - theme::H_M / 2.0, rect.center().y), vec2(theme::H_M, theme::H_M));
-    kreuz_knopf(ui, x, egui::Id::unique(("dialog-zu", name.to_string())), name).clicked()
+    p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: r, se: r }, theme::HEAD);
+    hstrich(&p, rect.min.x, rect.max.x, rect.min.y, theme::LINE);
+    if let Some(t) = hinweis {
+        p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, t, theme::schrift(theme::FS_NEBEN), theme::T_3);
+    }
+    let innen = Rect::from_min_max(pos2(rect.min.x + theme::abstand::XL, rect.min.y), pos2(rect.max.x - theme::abstand::XL, rect.max.y));
+    let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(innen).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    kind.spacing_mut().item_spacing.x = theme::abstand::M;
+    inhalt(&mut kind);
+}
+
+/// Einheitliches einzeiliges Eingabefeld (Suche, Name): Fläche WELL, feiner Rand (im Fokus
+/// Bernstein), Radius M, optionales Löschen-Kreuz bei nicht leerem Text.
+pub fn eingabefeld(ui: &mut Ui, rect: Rect, id: egui::Id, text: &mut String, hinweis: &str, font: FontId, loeschbar: bool) -> Response {
+    let ppp = ui.ctx().pixels_per_point();
+    let r = px_rect(rect, ppp);
+    let fokus = ui.ctx().memory(|m| m.has_focus(id));
+    let p = ui.painter().clone();
+    p.rect_filled(r, theme::ecke_m(), theme::WELL);
+    rahmen(&p, r, theme::RADIUS_M, if fokus { theme::AKZENT } else { theme::HAIR });
+    let zeigen_x = loeschbar && !text.is_empty();
+    let rechts = if zeigen_x { r.max.x - theme::H_S } else { r.max.x - theme::abstand::M };
+    let innen = Rect::from_min_max(pos2(r.min.x + theme::abstand::M, r.min.y), pos2(rechts.max(r.min.x + theme::abstand::M), r.max.y));
+    let te = egui::TextEdit::singleline(text)
+        .id(id)
+        .hint_text(hinweis)
+        .font(font)
+        .frame(egui::Frame::NONE)
+        .align(Align2::LEFT_CENTER)
+        .text_color(theme::T_HI)
+        .min_size(innen.size())
+        .desired_width(innen.width());
+    let mut resp = ui.put(innen, te);
+    if zeigen_x {
+        let xr = Rect::from_center_size(pos2(r.max.x - theme::H_S / 2.0, r.center().y), vec2(theme::H_XS, theme::H_XS));
+        let xresp = ui.interact(xr, id.with("leeren"), Sense::click());
+        xresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Eingabe leeren"));
+        let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&xresp));
+        if let Some(bg) = bg {
+            p.rect_filled(xr, theme::ecke_s(), bg);
+        }
+        let (m, d) = (xr.center(), 3.5);
+        p.line_segment([m + vec2(-d, -d), m + vec2(d, d)], Stroke::new(1.4, fg));
+        p.line_segment([m + vec2(-d, d), m + vec2(d, -d)], Stroke::new(1.4, fg));
+        if xresp.clicked() {
+            text.clear();
+            resp.mark_changed();
+        }
+    }
+    resp
+}
+
+/// Kompaktes Abzeichen (Höhe `H_XS`, Radius S, Schrift KLEIN halbfett), z. B. „Eingefroren“,
+/// „Summen · 3“, „Bus“, „Master“.
+pub fn abzeichen(p: &Painter, pos: Pos2, anker: Align2, text: &str, flaeche: Color32, textfarbe: Color32) -> Rect {
+    let font = theme::schrift_semibold(theme::FS_KLEIN);
+    let b = (textbreite(p, text, font.clone()) + 2.0 * theme::abstand::S).round();
+    let r = px_rect(anker.anchor_size(pos, vec2(b, theme::H_XS)), p.pixels_per_point());
+    p.rect_filled(r, theme::ecke_s(), flaeche);
+    p.text(r.center(), Align2::CENTER_CENTER, text, font, textfarbe);
+    r
+}
+
+/// Tastenkappe für Kürzel-Übersicht und Hinweise (Höhe `H_XS`, Radius M, 1-px-Rand).
+/// `rechts_mitte` = rechte Mitte der Kappe; liefert ihr Rechteck.
+pub fn taste_chip(p: &Painter, rechts_mitte: Pos2, text: &str, hervorgehoben: bool) -> Rect {
+    let font = theme::schrift_medium(theme::FS_NEBEN);
+    let b = (textbreite(p, text, font.clone()) + 2.0 * theme::abstand::S).max(theme::H_S).round();
+    let r = px_rect(Rect::from_min_size(pos2(rechts_mitte.x - b, rechts_mitte.y - theme::H_XS / 2.0), vec2(b, theme::H_XS)), p.pixels_per_point());
+    p.rect_filled(r, theme::ecke_m(), theme::CTL);
+    rahmen(p, r, theme::RADIUS_M, if hervorgehoben { theme::AKZENT } else { theme::HAIR });
+    p.text(r.center(), Align2::CENTER_CENTER, text, font, if hervorgehoben { theme::AKZENT } else { theme::T_HI });
+    r
 }
 
 /// Schließen-Kreuz als stiller Knopf (H_M × H_M). ✕ fehlt in den Inter-Schnitten, deshalb
@@ -691,13 +785,22 @@ pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Res
     let (rect, resp) = ui.allocate_exact_size(vec2(b, theme::H_M), if aktiv { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, aktiv, text));
     let p = ui.painter();
-    let (bg, _) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&resp).aus(!aktiv));
+    let z = theme::Zustand::von(&resp).aus(!aktiv);
+    let (bg, _) = theme::knopf_farben(theme::Knopf::Still, z);
     if let Some(bg) = bg {
-        p.rect_filled(rect, theme::ecke_m(), if resp.is_pointer_button_down_on() { bg } else { theme::CTL_HOVER });
+        p.rect_filled(rect, theme::ecke_m(), if z.gedrueckt { bg } else { theme::CTL_HOVER });
     }
-    let farbe = if !aktiv { theme::T_AUS } else if resp.hovered() { theme::T_HI } else { theme::T };
+    let farbe = if !aktiv { theme::T_AUS } else if z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
     let rand = theme::abstand::M;
-    p.text(pos2(rect.min.x + rand, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), farbe);
+    let rechts_b = if kuerzel == HAKEN {
+        textbreite(p, HAKEN, theme::schrift_semibold(theme::FS_BASIS)) + theme::abstand::M
+    } else if !kuerzel.is_empty() {
+        textbreite(p, kuerzel, theme::schrift(theme::FS_TEXT)) + theme::abstand::L
+    } else {
+        0.0
+    };
+    let text_r = Rect::from_min_max(pos2(rect.min.x + rand, rect.min.y), pos2((rect.max.x - rand - rechts_b).max(rect.min.x + rand + 16.0), rect.max.y));
+    crate::widgets::text_gekuerzt(p, text_r, Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), farbe);
     if kuerzel == HAKEN {
         p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, HAKEN, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
     } else if !kuerzel.is_empty() {
