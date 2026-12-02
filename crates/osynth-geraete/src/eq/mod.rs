@@ -190,6 +190,28 @@ pub fn auto_gain_db(e: &osynth_modell::EqEinstellung) -> f64 {
     if mittel.is_finite() && mittel > 1e-6 { (-20.0 * mittel.log10()).clamp(-36.0, 36.0) } else { 36.0 }
 }
 
+/// Was die Oberfläche am Kanal-EQ abhören kann ([`crate::Geteilt::abhoeren`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Abhoeren {
+    /// den Frequenzbereich, auf den das Band wirkt (Solo des Bands)
+    Band,
+    /// das gefilterte Signal, auf das die Dynamik des Bands hört (Auslöser)
+    Ausloeser,
+}
+
+/// Code für [`crate::Geteilt::abhoeren`]: Band `platz` (0…23) abhören. 0 heißt „aus“ und ist
+/// kein Code eines Bands.
+pub const fn abhoeren_code(platz: u8, art: Abhoeren) -> u32 {
+    1 + 2 * platz as u32 + art as u32
+}
+
+/// Umkehrung von [`abhoeren_code`]; `None` = aus oder kein gültiges Band.
+pub fn abhoeren_zerlegen(code: u32) -> Option<(u8, Abhoeren)> {
+    let c = code.checked_sub(1)?;
+    let platz = c / 2;
+    (platz < EQ_BAENDER as u32).then_some((platz as u8, if c % 2 == 0 { Abhoeren::Band } else { Abhoeren::Ausloeser }))
+}
+
 pub struct KanalEq {
     abtastrate: f64,
     modus: Rechenmodus,

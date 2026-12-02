@@ -209,6 +209,11 @@ pub struct Geteilt {
     version: AtomicU64,
     /// Gerät umgangen (`Plugin::umgangen`); die Instanz blendet knackfrei über
     pub umgangen: AtomicBool,
+    /// Abhören (Solo) auf Wunsch der Oberfläche: 0 = aus, sonst ein Code des Geräts (Kanal-EQ:
+    /// [`eq::abhoeren_code`]). Steht **nicht** im Projekt: Die Oberfläche setzt den Wert,
+    /// solange die Maus hält, und danach wieder 0. Die Instanz reicht Änderungen über
+    /// [`Geraet::abhoeren`] an das Gerät.
+    pub abhoeren: AtomicU32,
     pub anzeige: Anzeige,
 }
 
@@ -220,6 +225,7 @@ impl Geteilt {
             soll: (0..art.param_anzahl()).map(|_| AtomicU64::new(f64::NAN.to_bits())).collect(),
             version: AtomicU64::new(0),
             umgangen: AtomicBool::new(false),
+            abhoeren: AtomicU32::new(0),
             anzeige: Anzeige::neu(),
         };
         geteilt.abgleichen(g);
@@ -281,6 +287,10 @@ pub trait Geraet: Send {
     fn latenz(&self) -> usize {
         0
     }
+
+    /// Abhören (Solo) umschalten: `code` aus [`Geteilt::abhoeren`], 0 = aus. Das Gerät blendet
+    /// knackfrei um und ändert seine Latenz dabei nicht. Vorgabe: Das Gerät kennt kein Abhören.
+    fn abhoeren(&mut self, _code: u32) {}
 }
 
 /// Gerät der passenden Art anlegen (Werkseinstellungen; die Werte setzt [`Instanz::neu`]).
@@ -318,6 +328,8 @@ pub struct Instanz {
     /// zuletzt übernommener Soll-Wert je ID (damit die Automation nicht überschrieben wird,
     /// solange sich im Modell nichts ändert)
     werte: Box<[f64]>,
+    /// zuletzt an das Gerät gereichter Wert von [`Geteilt::abhoeren`]
+    abhoeren: u32,
     /// 0 = Gerät an, 1 = umgangen; gleitet
     umgehen: f32,
     umgehen_schritt: f32,
@@ -348,6 +360,7 @@ impl Instanz {
             geteilt,
             gesehen,
             werte,
+            abhoeren: 0,
             umgehen: if umgangen { 1.0 } else { 0.0 },
             umgehen_schritt: (1.0 / (UMGEHEN_BLENDE_S * abtastrate)) as f32,
             trocken: [vec![0.0; max_block].into_boxed_slice(), vec![0.0; max_block].into_boxed_slice()],
@@ -393,6 +406,11 @@ impl Instanz {
         let sidechain = sidechain.map(|[a, b]| [&a[..n.min(a.len())], &b[..n.min(b.len())]]).filter(|[a, b]| a.len() == n && b.len() == n);
         let geteilt = &*self.geteilt;
         let az = &geteilt.anzeige;
+        let abhoeren = geteilt.abhoeren.load(Ordering::Relaxed);
+        if abhoeren != self.abhoeren {
+            self.abhoeren = abhoeren;
+            self.geraet.abhoeren(abhoeren);
+        }
         // Parameter aus dem Modell: nur was sich dort geändert hat
         let version = geteilt.version();
         if version != self.gesehen {
@@ -513,6 +531,27 @@ mod tests {
         assert_eq!(t.soll(eq_param::band(23, eq_param::BENUTZT)), Some(1.0));
         assert_eq!(t.soll(eq_param::band(23, eq_param::GAIN)), Some(3.0));
         assert_eq!(t.soll(eq_param::band(0, eq_param::BENUTZT)), Some(0.0));
+    }
+
+    /// Der Abhör-Wunsch der Oberfläche kommt beim Gerät an, einmal je Änderung.
+    #[test]
+    fn abhoeren_wird_an_das_geraet_gereicht() {
+        let g = EigenArt::KanalEq.standard();
+        let t = Geteilt::neu(&g);
+        let mut inst = Instanz::neu(t.clone(), 48_000.0, 64);
+        let (mut l, mut r) = ([0.1f32; 64], [0.1f32; 64]);
+        inst.prozess(&mut l, &mut r, None);
+        assert_eq!(inst.abhoeren, 0);
+        let code = eq::abhoeren_code(3, eq::Abhoeren::Ausloeser);
+        assert_eq!(eq::abhoeren_zerlegen(code), Some((3, eq::Abhoeren::Ausloeser)));
+        assert_eq!(eq::abhoeren_zerlegen(eq::abhoeren_code(0, eq::Abhoeren::Band)), Some((0, eq::Abhoeren::Band)));
+        assert_eq!(eq::abhoeren_zerlegen(0), None);
+        t.abhoeren.store(code, Ordering::Relaxed);
+        inst.prozess(&mut l, &mut r, None);
+        assert_eq!(inst.abhoeren, code);
+        t.abhoeren.store(0, Ordering::Relaxed);
+        inst.prozess(&mut l, &mut r, None);
+        assert_eq!(inst.abhoeren, 0);
     }
 
     #[test]
