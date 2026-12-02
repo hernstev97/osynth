@@ -50,13 +50,15 @@ Textknopf, Wertfeld, Bedienung der Regler) und aus `eigen/multiband/teile.rs`
 ## Laufende Pegelanzeige
 
 Quelle ist `osynth_geraete::limiter::LimiterAnzeige`: ein Ring mit 400 Punkten je Sekunde
-(Eingangsspitze, Ausgangsspitze, Pegelminderung, Lautheit momentan, Kurzzeit, integriert). Die
+(Eingangsspitze nach und vor der Verstärkung, Ausgangsspitze, Pegelminderung, Lautheit momentan,
+Kurzzeit, integriert). Die
 Oberfläche liest je Bild nur das Neue und hält 120 s selbst vor, weil die langsamen Arten auf
 einem breiten Fenster weiter zurückreichen als der Ring.
 
 - **Eingang** (hell, vorn) steht wie im Vorbild **vor** der Verstärkung, also um sie tiefer als
-  der **Ausgang** (dunkelblau, hinten). Der Rechenkern meldet den Eingang nach der Verstärkung;
-  die Oberfläche zieht sie beim Lesen ab.
+  der **Ausgang** (dunkelblau, hinten). Der Rechenkern liefert diesen Wert je Punkt mit
+  (`VerlaufPunkt::ein_roh`), zeitgleich zum Ausgang. Dreht man an der Verstärkung, bleibt der
+  schon gezeichnete Eingang stehen.
 - **Pegelminderung** hängt rot von der 0-dB-Linie, auf derselben Skala.
 - **Lautheitslinie**: die Lautheit der gewählten Zeitskala, auf der dB-Skala bei ihrem Wert.
   Unter dem Ziel gelb, darüber innerhalb von 1 LU orange bis rot (wie das Lautheitsmeter).
@@ -125,10 +127,22 @@ Rechter Knopf der Gruppe (Menü). Der Maßstab gilt für Verlauf und Meter.
   Höhe des Ziels (−9 CD, −14 Streaming, −23 EBU R 128, −24 ATSC A/85, eigener Wert); über dem
   Ziel wird das Meter orange bis rot. Verbindungslinien führen jede Zahl der dB-Skala auf
   dieselbe Zahl der Lautheitsskala. Bei „Integriert“ steht links die Klammer des
-  Lautheitsbereichs (LRA) und über dem Meter wählbar die höchste momentane oder die höchste
-  Kurzzeit-Lautheit. Darunter die große Zahl, Anhalten, Zeitskala, Zurücksetzen.
-- Ziel, Skala und Zeitskala stehen im Projekt (`LimiterLautheit`). Anzeigeart, Maßstab und
-  True-Peak-Messung gelten für die Sitzung (siehe „Offen“).
+  Lautheitsbereichs (LRA): Sie reicht von seiner unteren zu seiner oberen Grenze (10. und 95.
+  Perzentil der Kurzzeitwerte, `LimiterAnzeige::lautheitsbereich_von_lufs` und `_bis_lufs`).
+  Über dem Meter wählbar die höchste momentane oder die höchste Kurzzeit-Lautheit. Darunter die
+  große Zahl, Anhalten, Zeitskala, Zurücksetzen.
+- Die Messung beginnt mit jedem Start der Wiedergabe neu (im Menü der Zeitskala abschaltbar:
+  „Beim Start der Wiedergabe zurücksetzen“, `LimiterLautheit::auto_reset`). Der Rechenkern
+  sieht den Transport nicht; die Anwendung setzt beim Start den Zähler, den sein Audio-Thread
+  je Block liest (`limiter::messungen_bei_start_zuruecksetzen`).
+- Alles davon steht im Projekt: Ziel, Skala, Zeitskala und Auto-Reset in `LimiterLautheit`;
+  Anzeigeart, Maßstab und True-Peak-Messung als Ansicht in `LimiterEinstellung::ansicht`
+  (ohne Parameter-ID, wie die Ansicht der Multiband-Dynamik; der Projektvergleich nennt eine
+  Änderung „Ansicht geändert“).
+- Stil, Überabtastung, Dithering, Deckel, Attack und Release laufen über die Parameter 16 bis
+  21 (volle Listen und Bereiche). Die Parameter 1, 2, 4, 5, 8 und 11 gibt es weiter mit
+  Stufenzahl und Bereich von vor OSY-60, damit Automation aus alten Projekten dieselben Werte
+  trifft; das Fenster benutzt sie nicht.
 
 ## Bedienung
 
@@ -186,18 +200,12 @@ Speicher wie das Fenster und ruht ohne Signal.
 | Fußleiste rechts | Fenstergröße (Compact, Small, Medium, Large) | fehlt | das Fenster ist frei ziehbar; die kompakte Ansicht ohne Verlauf gibt es nicht |
 | Menüs | Menüs des Betriebssystems, hell | dunkle Menüs von OSYNTH | Auftrag |
 | Beschriftung | englisch | deutsch (STIL, KOPPLUNG, VERSTÄRKUNG, Deckel) | wie die anderen eigenen Geräte |
-| Zeitskala-Menü | „Auto-Reset“ beim Start der Wiedergabe | fehlt | braucht den Transport im Rechenkern |
 | Surround (+C, +LFE, Meter je Kanal) | vorhanden | fehlt | OSYNTH rechnet Stereo |
 | Verstärkung langsam ziehen = feiner | vorhanden | Umschalt = fein | einheitlich mit den anderen Reglern |
 | Anzeigeart „Alles“ | sammelt immer | ruht nach 2 s Stille | sonst zeichnete das Fenster bei stehender Wiedergabe ohne Ende neu |
 
 ## Offen
 
-- **Anzeigeart, Maßstab und True-Peak-Messung** stehen im Zustand der Oberfläche, nicht im
-  Projekt (das Vorbild speichert sie mit der Sitzung). Dafür braucht `LimiterLautheit` drei
-  Felder; das Modell gehört Paket L.
-- **Lautheitsbereich**: Der Rechenkern meldet die Breite (LU), nicht die beiden Grenzen. Die
-  Klammer steht deshalb mittig um die integrierte Lautheit.
 - **Spitze und RMS je Punkt**: Der Verlauf kennt nur Spitzen. Für einen Verlauf mit zweiter
   Hüllkurve bräuchte es einen weiteren Wert je Punkt.
 
@@ -208,7 +216,9 @@ Speicher wie das Fenster und ruht ohne Signal.
   der Reihenfolge des Vorbilds, Erweitert-Feld und seine Regler (auch im Kreis geführt),
   Fußleiste, Dither- und Ausgangsfeld, Umgehen, A/B, Rückgängig nach jedem Schritt, Sichern und
   Wieder-Öffnen; Lautheit (Ziel, eigenes Ziel, Skala, relativ, Zeitskala, Höchstwert, Anhalten,
-  Zurücksetzen), Maßstab, alle Anzeigearten, True-Peak-Messung, Sidechain-Quelle; Automation
+  Zurücksetzen, Auto-Reset, Klammer des Lautheitsbereichs an seinen Grenzen), Maßstab, alle
+  Anzeigearten, True-Peak-Messung (alle drei stehen danach im Projekt), Ansicht aus dem Projekt,
+  Start der Wiedergabe setzt die Messung zurück, Sidechain-Quelle; Automation
   Read; Ruhe ohne Neuzeichnen, laufende Anzeige und Auslaufen bei Stille; jede Anzeigeart;
   Kurzfassung; Export hält den Deckel.
 - Unit-Tests in `eigen/limiter/`: Speicher, Spalten, Kopf, Zacken, Schilder, „Alles“, Lage der
