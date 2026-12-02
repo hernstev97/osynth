@@ -5,13 +5,18 @@
 //! Wiederholen (lösen die Aktionen des Hauptfensters aus), A/B und Kopieren, Presets (voriges,
 //! Name mit Menü, nächstes), Hilfe, Sidechain-Quelle des Geräts, rechts Vollbild bzw. Schließen.
 //!
-//! **Fußleiste:** Instanzknopf als Lasche in der Mitte, Analyzer (überfahren klappt das Feld
-//! auf, Klick hält es), Umgehen, Gain-Skalierung und Ausgangspegel (klappen das Ausgangsfeld auf).
+//! **Fußleiste:** links Phasenmodus, bei linearer Phase die Auflösung, dahinter die Latenz;
+//! Instanzknopf als Lasche in der Mitte; Analyzer (überfahren klappt das Feld auf, Klick hält
+//! es); Charakter; Umgehen; Gain-Skalierung und Ausgangspegel (klappen das Ausgangsfeld auf).
+//! Phasenmodus und Auflösung sind nicht automatisierbar (ein Wechsel baut den Graphen neu) und
+//! gehen deshalb nicht durch die Automation-Naht.
 //!
-//! **Vorbereitete Stellen** (im Vorbild vorhanden, hier noch ohne Rechenkern und deshalb nicht
-//! gezeichnet): [`F_MODUS`] Verarbeitungsmodus und [`F_AUFLOESUNG`] Auflösung der linearen
-//! Phase, [`F_CHARAKTER`] Charakter; im Ausgangsfeld die Schaltfelder Phase und Auto Gain
-//! (links neben „Pegelanzeige“, [`ausgangsfeld`]) und der Pan-Ring um den Ausgangsregler.
+//! **Ausgangsfeld:** Ausgangspegel mit dem Ring für die Balance und dem Knopf für ihre Art,
+//! Gain-Skalierung, darunter Phase drehen, Auto Gain und Pegelanzeige.
+//!
+//! **Vorbereitete Stellen** (im Vorbild vorhanden, hier ohne Entsprechung und deshalb nicht
+//! gezeichnet): MIDI Learn links in der Fußleiste (13,4 % der Breite; OSYNTH automatisiert über
+//! die Spur), Fenstergröße ganz rechts (99 %).
 use super::anzeige::Plan;
 use super::{BEREICH_NAMEN, BEREICHE, KOPF_ZONE_H, PAL, Rahmen, aendern, analyzer, lesen, setzen, zehntel, zustand, zustand_setzen};
 use crate::eigen::bedien;
@@ -21,7 +26,8 @@ use crate::malen;
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use osynth_modell::{EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EigenGeraet, EqEinstellung, eq_param};
+use osynth_modell::{EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EigenGeraet, EqAufloesung, EqBalanceArt, EqCharakter, EqEinstellung, EqPhasenmodus, eq_param};
+use std::sync::atomic::Ordering;
 
 /// Lagen der Kopfzone in Anteilen der Fensterbreite
 const K_RUECK: f32 = 0.409;
@@ -33,14 +39,10 @@ const K_PRESET: f32 = 0.662;
 const K_PRESET_NACH: f32 = 0.768;
 const K_HILFE: f32 = 0.831;
 /// Lagen der Fußleiste
-#[allow(dead_code)]
-pub(crate) const F_MODUS: f32 = 0.264;
-#[allow(dead_code)]
-pub(crate) const F_AUFLOESUNG: f32 = 0.327;
+const F_MODUS: f32 = 0.235;
 const F_INSTANZ: (f32, f32) = (0.425, 0.532);
 const F_ANALYZER: f32 = 0.604;
-#[allow(dead_code)]
-pub(crate) const F_CHARAKTER: f32 = 0.762;
+const F_CHARAKTER: f32 = 0.762;
 const F_UMGEHEN: f32 = 0.792;
 const F_SKALIERUNG: f32 = 0.826;
 const F_AUSGANG: f32 = 0.866;
@@ -211,9 +213,70 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     vorbild::fussleiste(&p, &PAL, fuss);
     ui.interact(fuss, id.with("flaeche"), Sense::click_and_drag());
 
-    // --- Instanzknopf: Lasche in der Mitte mit Farbpunkt und Spurname
     let auslauf = 22.0;
     let lr = Rect::from_min_max(pos2(plan.x(F_INSTANZ.0), fuss.top() - 1.0), pos2(plan.x(F_INSTANZ.1), fuss.bottom()));
+
+    // --- Phasenmodus, Auflösung (nur lineare Phase), Latenz
+    {
+        let font = theme::schrift(theme::FS_TEXT);
+        let rate = u.geteilt.map(|t| t.anzeige.abtastrate.load(Ordering::Relaxed)).filter(|r| *r > 0).unwrap_or(48_000) as f64;
+        let latenz = e.latenz(rate);
+        let linear = e.phasenmodus == EqPhasenmodus::Linear;
+        let latenz_text = if latenz > 0 { format!("{} ms", theme::zahl(latenz as f64 / rate * 1000.0, if (latenz as f64 / rate) < 0.02 { 1 } else { 0 })) } else { String::new() };
+        let breite = malen::textbreite(&p, e.phasenmodus.name(), font.clone()) + 14.0 + if linear { 24.0 + malen::textbreite(&p, e.aufloesung.name(), font.clone()) + 14.0 } else { 0.0 } + malen::textbreite(&p, &latenz_text, font.clone());
+        // an der Stelle des Vorbilds; ist das Fenster schmal, rückt es vor der Lasche nach links
+        let x0 = plan.x(F_MODUS).min(lr.left() - auslauf - 8.0 - breite).max(plan.display.left() + 8.0);
+        let name = format!("Phasenmodus: {}", e.phasenmodus.name());
+        let mr = vorbild::textlink(ui, &PAL, id.with("modus"), pos2(x0 + 7.0, cy), Align2::LEFT_CENTER, e.phasenmodus.name(), &name, PAL.text, true);
+        let mut wahl = None;
+        egui::Popup::menu(&mr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(190.0).show(|ui| {
+            malen::menue_buendig(ui);
+            ui.set_min_width(190.0 - theme::abstand::L);
+            malen::menue_titel(ui, "Phasenmodus");
+            for (i, m) in EqPhasenmodus::ALLE.iter().enumerate() {
+                if bedien::eintrag(ui, m.name(), *m == e.phasenmodus).clicked() {
+                    wahl = Some(i);
+                    ui.close();
+                }
+            }
+        });
+        if let Some(i) = wahl {
+            setzen(e, eq_param::PHASENMODUS, i as f64);
+        }
+        let mut x = mr.rect.right() + 4.0;
+        if linear {
+            vorbild::symbol(&p, Symbol::Balken, pos2(x + 8.0, cy), 11.0, PAL.text_matt);
+            let name = format!("Auflösung: {}", e.aufloesung.name());
+            let ar = vorbild::textlink(ui, &PAL, id.with("aufloesung"), pos2(x + 24.0, cy), Align2::LEFT_CENTER, e.aufloesung.name(), &name, PAL.text, true);
+            let mut wahl = None;
+            egui::Popup::menu(&ar).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(190.0).show(|ui| {
+                malen::menue_buendig(ui);
+                ui.set_min_width(190.0 - theme::abstand::L);
+                malen::menue_titel(ui, "Auflösung");
+                for (i, a) in EqAufloesung::ALLE.iter().enumerate() {
+                    if bedien::eintrag(ui, a.name(), *a == e.aufloesung).clicked() {
+                        wahl = Some(i);
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(i) = wahl {
+                setzen(e, eq_param::AUFLOESUNG, i as f64);
+            }
+            x = ar.rect.right() + 4.0;
+            ar.on_hover_text("Auflösung der linearen Phase: Mehr Auflösung trifft tiefe, schmale Kurven genauer, kostet Latenz und schwingt länger vor");
+        }
+        if !latenz_text.is_empty() && x + malen::textbreite(&p, &latenz_text, font.clone()) < lr.left() - auslauf {
+            p.text(pos2(x + 4.0, cy), Align2::LEFT_CENTER, &latenz_text, font, PAL.text_schwach);
+        }
+        mr.on_hover_text(match e.phasenmodus {
+            EqPhasenmodus::OhneLatenz => "Ohne Latenz: minimalphasig".to_string(),
+            EqPhasenmodus::Natuerlich => format!("Natürliche Phase: Betrag und Phase wie das analoge Vorbild, {latenz} Samples Latenz"),
+            EqPhasenmodus::Linear => format!("Lineare Phase: ändert nur den Betrag, {latenz} Samples Latenz"),
+        });
+    }
+
+    // --- Instanzknopf: Lasche in der Mitte mit Farbpunkt und Spurname
     vorbild::lasche(&p, &PAL, lr, LaschenArt::Stehend, auslauf);
     let ir = ui.interact(lr, id.with("instanz"), Sense::click());
     ir.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, liste, "Instanzen"));
@@ -252,6 +315,29 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
         vorbild::strich_ueber(&p, ax + vorsatz_b + 6.0, ar.right() - 4.0, fuss.top() - 2.0, hex(0x049dfb));
     }
 
+    // --- Charakter: Klangfärbung; oranger Strich, wenn nicht „Sauber“
+    let cr = Rect::from_center_size(pos2(plan.x(F_CHARAKTER), cy), vec2(22.0, 19.0));
+    let cname = format!("Charakter: {}", e.charakter.name());
+    let cresp = vorbild::symbolknopf(ui, &PAL, id.with("charakter"), cr, Symbol::Welle, &cname, Some(if e.charakter == EqCharakter::Sauber { PAL.text } else { PAL.orange }), false);
+    let mut wahl = None;
+    egui::Popup::menu(&cresp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(150.0).show(|ui| {
+        malen::menue_buendig(ui);
+        ui.set_min_width(150.0 - theme::abstand::L);
+        malen::menue_titel(ui, "Charakter");
+        for (i, c) in EqCharakter::ALLE.iter().enumerate() {
+            if bedien::eintrag(ui, c.name(), *c == e.charakter).clicked() {
+                wahl = Some(i);
+                ui.close();
+            }
+        }
+    });
+    if let Some(i) = wahl {
+        aendern(&ctx, e, u, &cresp, eq_param::CHARAKTER, i as f64);
+    }
+    if e.charakter != EqCharakter::Sauber {
+        vorbild::strich_ueber(&p, cr.left(), cr.right(), fuss.top() - 2.0, PAL.orange);
+    }
+
     // --- Umgehen
     let ur = Rect::from_center_size(pos2(plan.x(F_UMGEHEN), cy), vec2(22.0, 19.0));
     let umgehen = vorbild::symbolknopf(ui, &PAL, id.with("umgehen"), ur, Symbol::Umgehen, if u.umgangen { "Einschalten" } else { "Umgehen" }, Some(if u.umgangen { PAL.rot_hell } else { PAL.text }), false).clicked();
@@ -281,6 +367,13 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     }
     p.text(pos2(sx, cy), Align2::CENTER_CENTER, &skal_text, font.clone(), PAL.text);
     p.text(pos2(ox, cy), Align2::CENTER_CENTER, &aus_text, font, PAL.text);
+    // blauer Strich: Phase gedreht; gelber Strich: Auto Gain
+    if e.phase_drehen {
+        vorbild::strich_ueber(&p, sx - 18.0, sx + 18.0, fuss.top() - 2.0, hex(0x049dfb));
+    }
+    if e.auto_gain {
+        vorbild::strich_ueber(&p, ox - 20.0, ox + 20.0, fuss.top() - 2.0, PAL.akzent);
+    }
 
     // --- Aufklappfelder (liegen über allem anderen im Fenster)
     if a_offen {
@@ -438,9 +531,9 @@ fn analyzerfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, rahm
     let _ = analyzer::GREIF_VERZUG_S;
 }
 
-/// Ausgangsfeld: Ausgangspegel, Gain-Skalierung, Pegelanzeige an/aus. Links neben
-/// „Pegelanzeige“ ist Platz für die Schaltfelder Phase und Auto Gain (je 19 × 14 Punkte), um
-/// den Regler für den Pan-Ring.
+/// Ausgangsfeld: Ausgangspegel, darum der Ring für die Balance (der Punkt zeigt die Stellung)
+/// mit dem Knopf für ihre Art (Links/Rechts oder Mitte/Seite), Gain-Skalierung, darunter die
+/// Schaltfelder Phase drehen, Auto Gain und Pegelanzeige.
 pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let id = Id::unique(("osynth-eq-ausgangsfeld", u.plugin_id));
@@ -454,9 +547,32 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     let modell = lesen(e, pid);
     let gezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, pid, bereich.normiert(modell));
     let rid = id.with("regler");
-    let (resp, neu) = vorbild::regler_bedienen(ui, rid, Rect::from_center_size(mitte, Vec2::splat(56.0)), "Ausgang", modell, gezeigt, bereich.normiert(bereich.standard));
+    // Ring für die Balance (liegt unter dem Regler: zuerst anmelden)
+    let bid = eq_param::BALANCE;
+    let bb = eq_param::bereich(bid).expect("Balance");
+    let bmodell = lesen(e, bid);
+    let bgezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, bid, bb.normiert(bmodell));
+    let (bresp, bneu) = vorbild::regler_bedienen(ui, id.with("balance"), Rect::from_center_size(mitte, Vec2::splat(62.0)), "Balance", bmodell, bgezeigt, 0.5);
+    if bresp.changed() {
+        crate::eigen::bedient(&ctx, &bresp, u.plugin_id, bid, bgezeigt, bneu);
+        setzen(e, bid, (bb.wert(bneu) * 100.0).round() / 100.0);
+    }
+    let (resp, neu) = vorbild::regler_bedienen(ui, rid, Rect::from_center_size(mitte, Vec2::splat(40.0)), "Ausgang", modell, gezeigt, bereich.normiert(bereich.standard));
     let betont = resp.hovered() || resp.dragged();
     vorbild::bereichsring(&p, &PAL, mitte, 54.0, 6.0, None, None);
+    let balance = lesen(e, bid);
+    let bw = (balance as f32 * 135.0 - 90.0).to_radians();
+    let ring_betont = bresp.hovered() || bresp.dragged();
+    p.circle_filled(mitte + vec2(bw.cos(), bw.sin()) * 24.0, if ring_betont { 2.6 } else { 2.0 }, if balance.abs() > 0.004 || ring_betont { hex(0xebae04) } else { heller(PAL.kappe_rand, 30) });
+    if ring_betont && !betont {
+        let ms = e.balance_art == EqBalanceArt::MitteSeite;
+        let text = if balance.abs() < 0.005 {
+            "Mitte".to_string()
+        } else {
+            format!("{} {} %", if balance < 0.0 { if ms { "M" } else { "L" } } else if ms { "S" } else { "R" }, theme::zahl(balance.abs() * 100.0, 0))
+        };
+        vorbild::wertfeld(ui, &PAL, pos2(mitte.x, rect.top() - 44.0), &["Balance", &text]);
+    }
     crate::eigen::rack::verlauf_kreis(&p, mitte, 19.0, 1, |q| vorbild::misch(heller(PAL.kappe[0], if betont { 12 } else { 4 }), heller(PAL.kappe[1], if betont { 12 } else { 4 }), (q.y + 1.0) * 0.5));
     p.circle_stroke(mitte, 18.5, Stroke::new(1.0, if betont { heller(PAL.kappe_rand, 30) } else { PAL.kappe_rand }));
     let winkel = (vorbild::regler_winkel(neu as f32) - 90.0).to_radians();
@@ -483,7 +599,20 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     let sb = eq_param::bereich(sid).expect("Gain-Skalierung");
     let smodell = lesen(e, sid);
     let sgezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, sid, sb.normiert(smodell));
-    let sr = Rect::from_center_size(pos2(rect.center().x, rect.top() + 90.0), vec2(58.0, 8.0));
+    // Art der Balance: kleiner Knopf rechts unten am Regler
+    let ms = e.balance_art == EqBalanceArt::MitteSeite;
+    let ar = Rect::from_center_size(mitte + vec2(22.0, 27.0), vec2(26.0, 13.0));
+    let aresp = ui.interact(ar, id.with("balance-art"), Sense::click());
+    let aname = format!("Balance-Art: {}", EqBalanceArt::NAMEN[ms as usize]);
+    aresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &aname));
+    p.rect_filled(ar, 6.0, if aresp.hovered() { heller(PAL.knopf_hell, 14) } else { PAL.knopf_hell });
+    p.text(ar.center(), Align2::CENTER_CENTER, if ms { "M/S" } else { "L/R" }, theme::schrift(theme::FS_MIKRO), if aresp.hovered() { PAL.text_hell } else { PAL.text_matt });
+    if aresp.clicked() {
+        aendern(&ctx, e, u, &aresp, eq_param::BALANCE_ART, if ms { 0.0 } else { 1.0 });
+    }
+    aresp.on_hover_text("Worauf die Balance wirkt: Links/Rechts oder Mitte/Seite");
+
+    let sr = Rect::from_center_size(pos2(rect.center().x, rect.top() + 94.0), vec2(58.0, 8.0));
     let (sresp, sneu) = vorbild::schieber(ui, &PAL, id.with("skalierung"), sr, "Gain-Skalierung", smodell, sgezeigt, sb.normiert(sb.standard));
     if sresp.changed() {
         crate::eigen::bedient(&ctx, &sresp, u.plugin_id, sid, sgezeigt, sneu);
@@ -493,9 +622,24 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
         vorbild::wertfeld(ui, &PAL, pos2(mitte.x, rect.top() - 44.0), &["Gain-Skalierung", &sb.text(lesen(e, sid))]);
     }
 
-    // Schaltfelder: Phase, Auto Gain (vorbereitet), Pegelanzeige
-    let feld = |k: usize| Rect::from_min_size(pos2(rect.center().x - 28.5 + 19.0 * k as f32, rect.top() + 108.0), vec2(19.0, 14.0));
-    let pr = vorbild::schaltfeld(ui, &PAL, id.with("pegel"), feld(2), Some(Symbol::Punkte), "", "Pegelanzeige", e.analyzer.pegel, hex(0x8f8a96), (true, true));
+    // Schaltfelder: Phase drehen, Auto Gain, Pegelanzeige
+    let feld = |k: usize| Rect::from_min_size(pos2(rect.center().x - 29.5 + 20.0 * k as f32, rect.top() + 110.0), vec2(19.0, 14.0));
+    let phr = vorbild::schaltfeld(ui, &PAL, id.with("phase"), feld(0), Some(Symbol::Phase), "", "Phase drehen", e.phase_drehen, PAL.blau, (true, false));
+    if phr.clicked() {
+        aendern(&ctx, e, u, &phr, eq_param::PHASE_DREHEN, if e.phase_drehen { 0.0 } else { 1.0 });
+    }
+    phr.on_hover_text("Phase am Ausgang drehen");
+    let agr = vorbild::schaltfeld(ui, &PAL, id.with("auto-gain"), feld(1), None, "A", "Auto Gain", e.auto_gain, hex(0xe1c16e), (false, false));
+    if agr.clicked() {
+        aendern(&ctx, e, u, &agr, eq_param::AUTO_GAIN, if e.auto_gain { 0.0 } else { 1.0 });
+    }
+    if agr.hovered() {
+        // der Ausgleich, den Auto Gain für diese Einstellungen wählt (Schätzung aus den Kurven)
+        let db = osynth_geraete::eq::auto_gain_db(e);
+        let text = format!("{}{} dB{}", if db > 0.0 { "+" } else { "" }, theme::zahl(db, 1), if e.auto_gain { "" } else { " (aus)" });
+        vorbild::wertfeld(ui, &PAL, pos2(mitte.x, rect.top() - 44.0), &["Auto Gain", &text]);
+    }
+    let pr = vorbild::schaltfeld(ui, &PAL, id.with("pegel"), feld(2), Some(Symbol::Punkte), "", "Pegelanzeige", e.analyzer.pegel, hex(0x8f8a96), (false, true));
     if pr.clicked() {
         e.analyzer.pegel = !e.analyzer.pegel;
     }

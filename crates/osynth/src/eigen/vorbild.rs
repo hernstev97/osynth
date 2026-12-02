@@ -608,6 +608,8 @@ pub enum Symbol {
     Groesse,
     /// Liste (Instanzen)
     Liste,
+    /// Welle mit abgeflachter Kuppe (Klangfärbung)
+    Welle,
 }
 
 /// Linienzug aus Punkten im Einheitsquadrat (0…1) in ein Feld der Kantenlänge `g` um `c`.
@@ -784,6 +786,10 @@ pub fn symbol(p: &Painter, s: Symbol, c: Pos2, g: f32, farbe: Color32) {
                 let y = 0.2 + 0.3 * z as f32;
                 l(&[(0.1, y), (0.9, y)]);
             }
+        }
+        Symbol::Welle => {
+            // eine Periode: oben abgeflacht (gesättigt), unten rund
+            l(&[(0.0, 0.5), (0.1, 0.24), (0.2, 0.16), (0.36, 0.16), (0.46, 0.34), (0.56, 0.62), (0.66, 0.82), (0.76, 0.86), (0.88, 0.74), (1.0, 0.5)]);
         }
     }
 }

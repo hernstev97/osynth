@@ -22,8 +22,9 @@
 //! ## Parameter
 //! IDs, Bereiche und Namen kommen aus `osynth_modell::geraete` (`eq_param`, `komp_param`).
 //! [`Kandidat::parameter`] nennt, was [`EigenGeraet::parameter`] nennt: beim Kompressor alles,
-//! beim Kanal-EQ „Ausgang“ (0), „Gain-Skalierung“ (1) und die Parameter der angelegten Bänder.
-//! Setzen kann man jede belegte ID, auch die eines Bands, das es noch nicht gibt.
+//! beim Kanal-EQ die globalen Parameter (IDs 0 bis 8, siehe unten) und die Parameter der
+//! angelegten Bänder. Setzen kann man jede belegte ID, auch die eines Bands, das es noch nicht
+//! gibt.
 //!
 //! `stufen` zählt wie bei fremden Plugins die Schritte, also Werte − 1 (Schalter: 1); Stufe `i`
 //! liegt bei `i / stufen`.
@@ -62,9 +63,46 @@
 //! parameter_setzen_text(20, "6")      // 16 + 4: Band 1 Gain
 //! ```
 //!
-//! Für ein anderes Filter zusätzlich Art (18), Q (21) und bei Shelf, Hoch- und Tiefpass die
-//! Flanke (22). Gain wirkt nur bei Glocke, Shelf und Kippe. Die Gain-Skalierung (ID 1, 0…2,
-//! Vorgabe 1) multipliziert die Gains aller Bänder.
+//! Für ein anderes Filter zusätzlich Art (18), Q (21) und die Flanke (22). Gain wirkt nur bei
+//! Glocke, Shelf und den Kippen. Die Gain-Skalierung (ID 1, 0…2, Vorgabe 1) multipliziert die
+//! Gains aller Bänder.
+//!
+//! ## Seit OSY-59: zweiter Block je Band und globale Parameter
+//! Je Band liegt ein zweiter Block bei `400 + 16 · platz + k`
+//! ([`osynth_modell::eq_param::band_ext`]):
+//!
+//! | k | Parameter | Bereich | neu angelegt |
+//! |---|---|---|---|
+//! | 0 | Form (`FORM`) | die acht Arten von oben, dazu Kipp-Shelf, Flache Kippe, Allpass | Glocke |
+//! | 1 | Steilwand (`STEILWAND`) | Aus/An; nur Hoch- und Tiefpass (Brickwall statt der Flanke) | Aus |
+//! | 2 | Rechenstand (`STAND`) | 0 = wie bis r521, 1 = aktuell; steht nicht in der Liste | 1 |
+//!
+//! „Art“ (k = 2 im ersten Block) kennt weiter nur die acht alten Arten (so trifft Automation
+//! aus alten Projekten dieselbe Art); für die neuen Formen „Form“ setzen. Die Flanke gilt jetzt
+//! auch für Glocke, Kerbe und Bandpass (12, 24, 36, 48, 72, 96 dB/Okt; 6 und 18 rechnen wie die
+//! nächste Stufe darunter), für Kipp-Shelf und Allpass (alle acht Stufen).
+//!
+//! Q zählt wie im Projekt (eigene Zählung): Glocke, Kerbe, Bandpass Mittenfrequenz durch
+//! Bandbreite; Shelf, Kipp-Shelf, Hoch-, Tiefpass, Allpass 0,7071 = Butterworth. Pro-Q 4 zeigt
+//! bei jeder Art das √2-fache: Für dieselbe Kurve also **Q des Vorbilds · 0,7071** setzen.
+//!
+//! Globale Parameter:
+//!
+//! | ID | Parameter | Bereich | Vorgabe |
+//! |---|---|---|---|
+//! | 0 | Ausgang | −36 … +36 dB | 0 dB |
+//! | 1 | Gain-Skalierung | 0 … 2 (0 … 200 %) | 1 |
+//! | 2 | Phasenmodus | Ohne Latenz, Natürliche Phase, Lineare Phase | Ohne Latenz |
+//! | 3 | Auflösung (nur Lineare Phase) | Niedrig, Mittel, Hoch, Sehr hoch, Maximal | Mittel |
+//! | 4 | Charakter | Sauber, Dezent, Warm | Sauber |
+//! | 5 | Auto Gain | Aus/An | Aus |
+//! | 6 | Balance | −1 … +1 | 0 |
+//! | 7 | Balance-Art | Links/Rechts, Mitte/Seite | Links/Rechts |
+//! | 8 | Phase drehen | Aus/An | Aus |
+//!
+//! Phasenmodus und Auflösung bestimmen die Latenz (0 / 320 / 3072 … 66 560 Samples bei 48 kHz)
+//! und gelten für ein laufendes Gerät nicht mehr: erst setzen, dann `neu_starten` (das legt
+//! das Gerät mit dem neuen Modus an; `latenz()` stimmt danach).
 use super::anzeige::{Einheit, gleich_machen, zahl_lesen};
 use super::{Kandidat, Parameter};
 use crate::aufnahme::{KandidatInfo, ParamStand, Stereo};
@@ -207,16 +245,34 @@ impl Kandidat for EigenKandidat {
     }
 
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
+        self.rechnen_mit(ein, None)
+    }
+
+    fn hat_sidechain(&mut self) -> bool {
+        true
+    }
+
+    /// Das Sidechain-Signal geht je Block an `Instanz::prozess`, so wie die Engine es übergibt.
+    /// Ob das Gerät darauf hört, entscheidet seine Einstellung (z. B. die Dynamik-Quelle).
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
         if ein.l.len() != ein.r.len() {
             return Err(format!("Eingang: links {} Samples, rechts {}", ein.l.len(), ein.r.len()));
         }
+        if let Some(sc) = sidechain
+            && (sc.l.len() != ein.len() || sc.r.len() != ein.len())
+        {
+            return Err(format!("Sidechain: {} / {} Samples, das Hauptsignal hat {}", sc.l.len(), sc.r.len(), ein.len()));
+        }
         let mut aus = ein.clone();
         self.zeiten.clear();
-        for (l, r) in aus.l.chunks_mut(self.blockgroesse).zip(aus.r.chunks_mut(self.blockgroesse)) {
+        let b = self.blockgroesse;
+        for (i, (l, r)) in aus.l.chunks_mut(b).zip(aus.r.chunks_mut(b)).enumerate() {
             // wie `Kern::prozess` der Engine: FTZ/DAZ für die Dauer des Blocks
             let _schutz = Schutz::an();
+            let von = i * b;
+            let neben = sidechain.map(|sc| [&sc.l[von..von + l.len()], &sc.r[von..von + l.len()]]);
             let t0 = Instant::now();
-            self.instanz.prozess(l, r, None);
+            self.instanz.prozess(l, r, neben);
             self.zeiten.push(t0.elapsed().as_nanos() as u64);
         }
         Ok(aus)

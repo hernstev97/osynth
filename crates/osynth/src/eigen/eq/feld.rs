@@ -9,6 +9,10 @@
 //!
 //! **Vorbereitete Stellen** (im Vorbild vorhanden, hier noch ohne Rechenkern und deshalb nicht
 //! gezeichnet; Lage in Punkten ab der linken oberen Ecke des Felds):
+//! Form und Flanke kommen aus dem Modell (`EqTyp::flanken`, Steilwand als letzte Stufe bei
+//! Hoch- und Tiefpass); Q wird in der Zählung der Programmeinstellung gezeigt und getippt
+//! ([`super::guete_zaehlung`]).
+//!
 //! * Kopplung von Gain und Q: Schalter bei (275, 16) → [`KOPPLUNG`]
 //! * Dynamik umgehen: Symbol im Buckel bei x 192; spektrale Dynamik: Symbol im Buckel bei x 220
 //!   → [`BUCKEL_X`]
@@ -17,14 +21,17 @@
 //!   ([`vorbild::schieber_senkrecht`] nimmt ihn schon entgegen)
 //! * Band abhören (Solo): Kopfhörer in der Parameteranzeige am Punkt
 use super::anzeige::Plan;
-use super::{DYNAMIK_START_DB, PAL, Zustand, aendern, art_setzen, band_teilen, bandfarbe, form_zeichen, gueltig, kanal_zeichen, kanalfarbe, lesen, zehntel, zustand, zustand_setzen};
+use super::{
+    PAL, Zustand, aendern, art_setzen, band_teilen, bandfarbe, flanke_setzen, flanke_stelle, flanke_text, flanken_stufen, form_zeichen, formen_fuer, gueltig, guete_bereich, guete_zaehlung, kanal_zeichen,
+    kanalfarbe, lesen, zehntel, zustand, zustand_setzen,
+};
 use crate::eigen::bedien;
 use crate::eigen::vorbild::{self, Buckelfeld, ReglerBild, Symbol, Vorsatz, deck, hex};
 use crate::eigen::Umfeld;
 use crate::malen;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use osynth_modell::{DynQuelle, EQ_FLANKEN, EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
+use osynth_modell::{DynQuelle, EqBand, EqEinstellung, EqKanal, eq_param};
 
 /// Größe des Felds ohne Buckel
 pub(crate) const BREITE: f32 = 441.0;
@@ -108,7 +115,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         malen::menue_buendig(ui);
         ui.set_min_width(170.0 - theme::abstand::L);
         malen::menue_titel(ui, "Art");
-        for t in EqTyp::ALLE {
+        for t in formen_fuer(&b) {
             if bedien::eintrag(ui, t.name(), t == b.typ).clicked() {
                 neue_art = Some(t);
                 ui.close();
@@ -120,19 +127,22 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             art_setzen(&ctx, e, u, &fr, *zp, t);
         }
     }
-    if mehrere && ziele.iter().filter_map(|zp| e.band(*zp)).any(|x| x.typ != b.typ || x.flanke != b.flanke) {
+    let stufen = flanken_stufen(b.typ);
+    if mehrere && ziele.iter().filter_map(|zp| e.band(*zp)).any(|x| x.typ != b.typ || flanke_text(x) != flanke_text(&b)) {
         p.text(at(45.0, 71.0), Align2::CENTER_CENTER, "(mehrere)", theme::schrift_medium(theme::FS_NEBEN), hex(0x908e92));
-    } else if b.typ.hat_flanke() {
-        let text = format!("{} dB/Okt", b.flanke);
+    } else if !stufen.is_empty() {
+        // Flanke als Text unter der Form; Hoch- und Tiefpass haben als letzte Stufe die Steilwand
+        let text = flanke_text(&b);
         let name = format!("Flanke: {text}");
+        let jetzt = flanke_stelle(&b);
         let fl = vorbild::textlink(ui, &PAL, kid.with("flanke"), at(45.0, 71.0), Align2::CENTER_CENTER, &text, &name, hex(0x908e92), true);
         let mut neu = None;
         egui::Popup::menu(&fl).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(150.0).show(|ui| {
             malen::menue_buendig(ui);
             ui.set_min_width(150.0 - theme::abstand::L);
             malen::menue_titel(ui, "Flanke");
-            for (i, f) in EQ_FLANKEN.iter().enumerate() {
-                if bedien::eintrag(ui, &format!("{f} dB/Okt"), *f == b.flanke).clicked() {
+            for (i, (stufe, _, _)) in stufen.iter().enumerate() {
+                if bedien::eintrag(ui, stufe, i == jetzt).clicked() {
                     neu = Some(i);
                     ui.close();
                 }
@@ -140,7 +150,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         });
         if let Some(i) = neu {
             for zp in &ziele {
-                aendern(&ctx, e, u, &fl, band(*zp, FLANKE), i as f64);
+                flanke_setzen(&ctx, e, u, &fl, *zp, stufen[i].1, stufen[i].2);
             }
         }
     }
@@ -188,22 +198,25 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
                 aendern(&ctx, e, u, &resp, zid, ziel);
             }
         }
+        // Q wird in der gewählten Zählung gezeigt und getippt, innen gilt die eigene
+        let zaehlung = guete_zaehlung(&ctx);
+        let (anzeige_bereich, faktor) = if k == Q { (guete_bereich(zaehlung), zaehlung.faktor()) } else { (bereich, 1.0) };
         // Doppelklick: Wert eintippen; das Feld liegt auf dem Regler
-        if resp.double_clicked() {
-            bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(modell, &bereich));
+        if resp.double_clicked() && !gedimmt {
+            bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(modell * faktor, &anzeige_bereich));
         }
         if bedien::eingabe_bei(&ctx, zahl) {
             let fr = Rect::from_center_size(mitte, vec2(60.0, 20.0));
-            let fa = bedien::zahlenfeld(ui, fr, zahl, &name, &bereich.text(modell), modell, &bereich, PAL.text_hell);
+            let fa = bedien::zahlenfeld(ui, fr, zahl, &name, &anzeige_bereich.text(modell * faktor), modell * faktor, &anzeige_bereich, PAL.text_hell);
             if let Some(w) = fa.wert {
-                aendern(&ctx, e, u, &resp, pid, w);
+                aendern(&ctx, e, u, &resp, pid, w / faktor);
             }
             if fa.tab {
                 tab_von = Some(k);
             }
         } else if (resp.hovered() || resp.dragged()) && !gedimmt {
             let wert = lesen(e, pid);
-            let text = bereich.text(wert);
+            let text = anzeige_bereich.text(wert * faktor);
             let note = super::klavier::notenname(wert);
             let zeilen: Vec<&str> = if k == FREQUENZ { vec![&name, &text, &note] } else { vec![&name, &text] };
             vorbild::wertfeld(ui, &PAL, pos2(mitte.x, feld.rect.bottom() + 14.0), &zeilen);
@@ -318,20 +331,27 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         let _ = (r1, r2);
     }
 
-    // --- Q mit Mittenmarke
-    let flach = b.typ.hat_flanke() && b.flanke == 6;
-    p.text(at(310.0 + s, 5.0), Align2::CENTER_CENTER, "1", klein, PAL.mikro);
-    regler(ui, e, Q, at(310.0 + s, 40.0), 54.0, "Q", 81.0, true, flach);
+    // --- Q mit Mittenmarke (der Wert in der Mitte des Reglerwegs, in der gewählten Zählung).
+    // Ohne Wirkung: Kippe und flache Kippe, und Filter erster Ordnung (6 dB/Okt).
+    let ohne_q = !b.typ.hat_guete() || (b.typ.hat_flanke() && b.wirksame_flanke() == 6) || b.ist_steilwand();
+    let zaehlung = guete_zaehlung(&ctx);
+    let marke = theme::zahl(zaehlung.anzeige(1.0), 2);
+    let marke = marke.trim_end_matches('0').trim_end_matches(',');
+    p.text(at(310.0 + s, 5.0), Align2::CENTER_CENTER, marke, klein, PAL.mikro);
+    regler(ui, e, Q, at(310.0 + s, 40.0), 54.0, "Q", 81.0, true, ohne_q);
     if let Some(k) = tab_von {
         // Tab im Zahlenfeld: reihum zum nächsten Regler
         let mut kette = vec![FREQUENZ];
         if b.typ.hat_gain() {
             kette.push(GAIN);
         }
-        kette.push(Q);
+        if !ohne_q {
+            kette.push(Q);
+        }
         let naechster = kette[(kette.iter().position(|x| *x == k).map(|i| i + 1).unwrap_or(0)) % kette.len()];
         let pid = band(platz, naechster);
-        bedien::eingabe_starten(&ctx, kid.with(("regler", naechster)).with("zahl"), &bedien::eingabe_text(lesen(e, pid), &eq_param::bereich(pid).expect("Band-Parameter")));
+        let (wert, bereich) = if naechster == Q { (zaehlung.anzeige(lesen(e, pid)), guete_bereich(zaehlung)) } else { (lesen(e, pid), eq_param::bereich(pid).expect("Band-Parameter")) };
+        bedien::eingabe_starten(&ctx, kid.with(("regler", naechster)).with("zahl"), &bedien::eingabe_text(wert, &bereich));
     }
 
     // --- voriges und nächstes Band, Nummer, Löschen
@@ -402,6 +422,5 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
     if !e.band(platz).is_some_and(|x| x.dynamisch()) {
         z.dyn_offen &= !(1 << platz);
     }
-    let _ = DYNAMIK_START_DB;
     zustand_setzen(&ctx, u, z);
 }

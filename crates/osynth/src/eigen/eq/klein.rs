@@ -1,14 +1,14 @@
 //! Die zwei kleinen Orte des Kanal-EQ im Designsystem von OSYNTH (`theme.rs`): die Kurzfassung
 //! in der Geräte-Kette ([`kurz`]) und die Vorschau im Kanalzug des Mixers ([`vorschau`]). Das
 //! große Fenster im Aussehen des Vorbilds zeichnen die Nachbarmodule; hier bleibt alles flach.
-use super::{Tat, Zieh, ZiehArt, aendern, art_setzen, band_menue, gezeigt, gueltig, zehntel, zustand, zustand_setzen};
+use super::{Tat, Zieh, ZiehArt, aendern, art_setzen, band_menue, flanke_setzen, gezeigt, gueltig, zehntel, zustand, zustand_setzen};
 use crate::eigen::Umfeld;
 use crate::eigen::kurve::{self, Achsen, RasterArt};
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EQ_FLANKEN, EqBand, EqEinstellung, EqTyp, eq_param};
+use osynth_modell::{EqBand, EqEinstellung, EqTyp, eq_param};
 
 /// Farbe eines Bands in der Kurzfassung: die Reihe der Makrofarben aus `theme.rs`, nach Platz.
 pub fn bandfarbe(platz: u8) -> Color32 {
@@ -205,8 +205,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
             } else if mods.alt && b.typ.kann_dynamik() {
                 aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::DYNAMIK), zehntel(b.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
             } else if matches!(b.typ, EqTyp::Hochpass | EqTyp::Tiefpass) && !mods.command && !mods.alt {
-                let i = EQ_FLANKEN.iter().position(|f| *f == b.flanke).unwrap_or(1) as f64;
-                aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::FLANKE), i + rasten.signum());
+                super::flanke_schritt(&ctx, e, u, &pr, &b, rasten.signum() as i32);
             } else if !mods.command && !mods.alt {
                 let q = b.q * 2f64.powf(rasten * if fein { 0.025 } else { 0.125 });
                 aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::Q), gueltig(q, 3));
@@ -223,6 +222,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
             match t {
                 Tat::Art(typ) => art_setzen(&ctx, e, u, &pr, platz, typ),
                 Tat::Param(k, w) => aendern(&ctx, e, u, &pr, eq_param::band(platz, k), w),
+                Tat::Flanke(f, steil) => flanke_setzen(&ctx, e, u, &pr, platz, f, steil),
                 Tat::Loeschen => {
                     e.band_entfernen(platz);
                     z.gewaehlt.retain(|p| *p != platz);

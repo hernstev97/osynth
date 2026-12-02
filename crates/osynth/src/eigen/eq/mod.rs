@@ -55,7 +55,7 @@ use crate::malen;
 use crate::widgets::Spitzenhaltung;
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Response, Sense, Ui, pos2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EQ_FLANKEN, EigenGeraet, EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
+use osynth_modell::{EQ_FLANKEN, EigenGeraet, EqBand, EqEinstellung, EqGueteZaehlung, EqKanal, EqTyp, ParamBereich, ParamEinheit, eq_param};
 
 pub mod analyzer;
 pub mod anzeige;
@@ -145,6 +145,86 @@ pub fn art_fuer_stelle(f: f64, db: f64, bereich_db: f64) -> EqTyp {
         EqTyp::Glocke if db < -bereich_db * 1.08 => EqTyp::Kerbe,
         t => t,
     }
+}
+
+/// Die Arten, die das Formmenü für dieses Band anbietet: alle außer der alten „Kippe“ (sie ist
+/// das Kipp-Shelf mit 6 dB/Okt und bleibt nur für alte Projekte; ein Band, das sie hat, zeigt
+/// sie weiter).
+pub(crate) fn formen_fuer(b: &EqBand) -> Vec<EqTyp> {
+    EqTyp::ALLE.into_iter().filter(|t| *t != EqTyp::Kippe || b.typ == EqTyp::Kippe).collect()
+}
+
+/// Stufen des Flankenmenüs einer Art: (Name, Flanke in dB/Okt, Steilwand). Hoch- und Tiefpass
+/// haben als letzte Stufe die Steilwand. Leer: Die Art hat keine Wahl.
+pub(crate) fn flanken_stufen(t: EqTyp) -> Vec<(String, u32, bool)> {
+    let mut v: Vec<(String, u32, bool)> = t.flanken().iter().map(|f| (format!("{f} dB/Okt"), *f, false)).collect();
+    if t.hat_steilwand() {
+        v.push(("Steilwand".to_string(), *t.flanken().last().unwrap_or(&96), true));
+    }
+    v
+}
+
+/// Flanke eines Bands als Text, wie es rechnet: „24 dB/Okt“ oder „Steilwand“.
+pub(crate) fn flanke_text(b: &EqBand) -> String {
+    if b.ist_steilwand() { "Steilwand".to_string() } else { format!("{} dB/Okt", b.wirksame_flanke()) }
+}
+
+/// Stelle des Bands in [`flanken_stufen`].
+pub(crate) fn flanke_stelle(b: &EqBand) -> usize {
+    let stufen = flanken_stufen(b.typ);
+    stufen.iter().position(|s| if b.ist_steilwand() { s.2 } else { !s.2 && s.1 == b.wirksame_flanke() }).unwrap_or(0)
+}
+
+/// Flanke eines Bands eine Stufe steiler (`+1`) oder flacher (`−1`) stellen (Mausrad).
+pub(crate) fn flanke_schritt(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &Response, b: &EqBand, schritt: i32) {
+    let stufen = flanken_stufen(b.typ);
+    if stufen.is_empty() {
+        return;
+    }
+    let i = (flanke_stelle(b) as i32 + schritt).clamp(0, stufen.len() as i32 - 1) as usize;
+    flanke_setzen(ctx, e, u, resp, b.platz, stufen[i].1, stufen[i].2);
+}
+
+/// Flanke eines Bands setzen (eine Stufe aus [`flanken_stufen`]).
+pub(crate) fn flanke_setzen(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &Response, platz: u8, db_okt: u32, steilwand: bool) {
+    aendern(ctx, e, u, resp, eq_param::band_ext(platz, eq_param::STEILWAND), steilwand as u8 as f64);
+    if !steilwand {
+        let i = EQ_FLANKEN.iter().position(|f| *f == db_okt).unwrap_or(1);
+        // ein Band im alten Rechenstand (Glocke, Kerbe, Bandpass: immer 12 dB/Okt) kann auf
+        // seiner gespeicherten Flanke stehen; dann ändert erst das Setzen den Stand
+        if e.band(platz).is_some_and(|b| b.flanke == db_okt && b.wirksame_flanke() != db_okt) {
+            setzen(e, eq_param::band(platz, eq_param::FLANKE), i as f64);
+        }
+        aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::FLANKE), i as f64);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Q-Zählung (Programmeinstellung, OSY-83)
+// ---------------------------------------------------------------------------
+
+/// Zählung von Q in Anzeige und Eingabe, solange die Einstellungen nichts anderes sagen: wie
+/// das Vorbild (angezeigtes Q = inneres Q · √2), weil Steven dessen Werte kennt. Innen
+/// (Projekt, Parameter, DSP) gilt immer die eigene Zählung.
+pub const GUETE_VORGABE: EqGueteZaehlung = EqGueteZaehlung::Vorbild;
+
+fn guete_id() -> Id {
+    Id::unique("osynth-eq-guete-zaehlung")
+}
+
+/// Q-Zählung für alle Fenster des Kanal-EQ vorgeben (die App reicht die Programmeinstellung durch).
+pub fn guete_zaehlung_setzen(ctx: &egui::Context, z: EqGueteZaehlung) {
+    ctx.data_mut(|d| d.insert_temp(guete_id(), z));
+}
+
+pub fn guete_zaehlung(ctx: &egui::Context) -> EqGueteZaehlung {
+    ctx.data(|d| d.get_temp(guete_id())).unwrap_or(GUETE_VORGABE)
+}
+
+/// Bereich des angezeigten Q in dieser Zählung (für Texteingabe und Wertanzeige).
+pub(crate) fn guete_bereich(z: EqGueteZaehlung) -> ParamBereich {
+    let (min, max) = z.bereich();
+    ParamBereich::log(min, max, z.anzeige(1.0), ParamEinheit::Keine)
 }
 
 /// Auf welchem Anteil seines Gains der Punkt eines Bands liegt: beim Shelf auf dem halben (dort
@@ -396,7 +476,8 @@ pub(crate) fn art_setzen(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld,
     if alt == neu {
         return;
     }
-    aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::TYP), neu as u8 as f64);
+    // der Parameter „Form“ kennt alle Arten (der alte „Art“ nur die acht bis r521, OSY-59)
+    aendern(ctx, e, u, resp, eq_param::band_ext(platz, eq_param::FORM), neu as u8 as f64);
     if alt.hat_flanke() != neu.hat_flanke() {
         aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::Q), if neu.hat_flanke() { soll::Q0 } else { 1.0 });
     }
@@ -488,6 +569,8 @@ pub(crate) fn einfuegen(ctx: &egui::Context, e: &mut EqEinstellung) -> Vec<u8> {
 
 pub(crate) enum Tat {
     Art(EqTyp),
+    /// Flanke in dB/Okt, Steilwand
+    Flanke(u32, bool),
     /// Parameter im Band (`eq_param::…`), natürlicher Wert
     Param(u32, f64),
     Teilen,
@@ -502,19 +585,21 @@ pub(crate) fn band_menue(ui: &mut Ui, b: &EqBand, gross: bool, ablage: bool) -> 
     malen::menue_buendig(ui);
     ui.menu_button("Art", |ui| {
         malen::menue_buendig(ui);
-        for t in EqTyp::ALLE {
+        for t in formen_fuer(b) {
             if malen::menue_eintrag(ui, t.name(), if b.typ == t { malen::HAKEN } else { "" }, true).clicked() {
                 tat = Some(Tat::Art(t));
                 ui.close();
             }
         }
     });
-    if b.typ.hat_flanke() {
+    let stufen = flanken_stufen(b.typ);
+    if !stufen.is_empty() {
+        let jetzt = flanke_stelle(b);
         ui.menu_button("Flanke", |ui| {
             malen::menue_buendig(ui);
-            for (i, f) in EQ_FLANKEN.iter().enumerate() {
-                if malen::menue_eintrag(ui, &format!("{f} dB/Okt"), if b.flanke == *f { malen::HAKEN } else { "" }, true).clicked() {
-                    tat = Some(Tat::Param(eq_param::FLANKE, i as f64));
+            for (i, (name, f, steil)) in stufen.iter().enumerate() {
+                if malen::menue_eintrag(ui, name, if i == jetzt { malen::HAKEN } else { "" }, true).clicked() {
+                    tat = Some(Tat::Flanke(*f, *steil));
                     ui.close();
                 }
             }
@@ -624,7 +709,9 @@ pub(crate) fn form_zeichen(t: EqTyp) -> &'static [(f32, f32)] {
         EqTyp::Tiefpass => &[(0.0, 0.25), (0.4, 0.25), (0.64, 0.3), (0.8, 0.5), (0.92, 0.95)],
         EqTyp::Kerbe => &[(0.0, 0.22), (0.26, 0.26), (0.42, 0.5), (0.5, 0.92), (0.58, 0.5), (0.74, 0.26), (1.0, 0.22)],
         EqTyp::Bandpass => &[(0.02, 0.9), (0.24, 0.5), (0.4, 0.26), (0.5, 0.2), (0.6, 0.26), (0.76, 0.5), (0.98, 0.9)],
-        EqTyp::Kippe => &[(0.0, 0.8), (0.28, 0.74), (0.5, 0.5), (0.72, 0.26), (1.0, 0.2)],
+        EqTyp::Kippe | EqTyp::KippRegal => &[(0.0, 0.8), (0.28, 0.74), (0.5, 0.5), (0.72, 0.26), (1.0, 0.2)],
+        EqTyp::FlachKippe => &[(0.0, 0.82), (1.0, 0.18)],
+        EqTyp::Allpass => &[(0.0, 0.5), (0.3, 0.5), (0.42, 0.2), (0.58, 0.8), (0.7, 0.5), (1.0, 0.5)],
     }
 }
 

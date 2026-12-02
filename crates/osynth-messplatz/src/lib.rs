@@ -1,7 +1,9 @@
 //! # osynth-messplatz – Messplatz für Plugins und eigene Geräte (OSY-63)
 //!
 //! Misst offline, was ein Gerät mit einem Testsignal macht: Frequenzgang und Phase, Latenz,
-//! Obertöne und Aliasing, Kennlinie und Zeitverhalten von Dynamik, CPU-Last. Kandidaten sind
+//! Obertöne und Aliasing, Kennlinie und Zeitverhalten von Dynamik, CPU-Last; dazu das
+//! Zeitverhalten dynamischer Bänder (auch mit externer Sidechain), Vor-Echo, True Peak,
+//! Lautheit, Summe von Frequenzweichen und beide Kanäle einzeln. Kandidaten sind
 //! fremde Plugins über `osynth-plugin-worker` (CLAP, VST3, VST3 über yabridge), die eigenen
 //! Geräte aus `osynth-geraete` und Prüfgeräte mit bekannter Antwort.
 //!
@@ -19,6 +21,8 @@
 //! | [`signal`] | Testsignale aus einem Plan erzeugen |
 //! | [`analyse`] | Aus einer Rohaufnahme ein Ergebnis rechnen |
 //! | [`messung`] | Kandidat + Plan → Rohaufnahme; Standardpläne; CPU-Messung |
+//! | [`programm`] | das deterministische Programmsignal |
+//! | [`tafel`] | Kennzahlen und Kurven der neuen Ergebnisarten für Bericht, Bilder, Vergleich |
 //! | [`referenz`] | Prüfgeräte mit geschlossener Formel (Zeitbereich) |
 //! | [`soll`] | Sollwerte der Prüfgeräte (aus den Formeln, nicht aus dem Zeitbereich) |
 //! | [`ausgabe`] | WAV, JSON, Bilder (SVG), Berichte (Markdown), Vergleich zweier Kandidaten |
@@ -33,10 +37,12 @@ pub mod ergebnis;
 pub mod kandidat;
 pub mod messreihe;
 pub mod messung;
+pub mod programm;
 pub mod pruefreihe;
 pub mod referenz;
 pub mod signal;
 pub mod soll;
+pub mod tafel;
 
 /// Untergrenze für dB-Werte (0 wird als −400 geschrieben).
 pub const DB_BODEN: f64 = -400.0;

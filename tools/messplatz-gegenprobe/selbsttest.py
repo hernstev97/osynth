@@ -161,7 +161,7 @@ def wav_schreiben(pfad, links, rechts, fs, extensible=False):
     Path(pfad).write_bytes(b"RIFF" + struct.pack("<I", len(rumpf)) + rumpf)
 
 
-def fall_schreiben(wurzel, name, fs, latenz, plan, soll, stimulus, antwort, antwort_rechts=None, extensible=False):
+def fall_schreiben(wurzel, name, fs, latenz, plan, soll, stimulus, antwort, antwort_rechts=None, extensible=False, stimulus_rechts=None, kanaele=None):
     """Legt den Ordner eines Falls an. `stimulus` und `antwort` sind Mono-Felder in 32 Bit."""
     ordner = Path(wurzel) / name
     ordner.mkdir(parents=True)
@@ -176,8 +176,10 @@ def fall_schreiben(wurzel, name, fs, latenz, plan, soll, stimulus, antwort, antw
     }
     if soll is not None:
         fall["soll"] = soll
+    if kanaele is not None:
+        fall["kanaele"] = kanaele
     (ordner / "fall.json").write_text(json.dumps(fall, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    wav_schreiben(ordner / "stimulus.wav", stimulus, stimulus, fs, extensible)
+    wav_schreiben(ordner / "stimulus.wav", stimulus, stimulus if stimulus_rechts is None else stimulus_rechts, fs, extensible)
     wav_schreiben(ordner / "antwort.wav", antwort, antwort if antwort_rechts is None else antwort_rechts, fs, extensible)
     return ordner
 
@@ -958,6 +960,197 @@ def faelle_kompressor(wurzel):
 # --------------------------------------------------------------------------------------------
 
 
+# --------------------------------------------------------------------------------------------
+# Messarten 8 bis 14 (Auftrag 0291): Fälle mit bekannter Antwort, ohne den Messplatz erzeugt
+# --------------------------------------------------------------------------------------------
+
+NEU = "8 Neue Messarten"
+
+
+def ton_1k(fs, pegel_dauer):
+    """1 kHz, beide Kanäle, Phase durchgehend: je (Pegel in dBFS, Dauer in s) ein Abschnitt."""
+    amplitude = np.concatenate([np.full(round(d * fs), 10.0 ** (p / 20.0)) for p, d in pegel_dauer])
+    n = np.arange(len(amplitude))
+    return (amplitude * np.sin(2.0 * np.pi * 1000.0 * n / fs)).astype(np.float32)
+
+
+def quelle_sinus(pegel_dauer, fs):
+    return {"form": "sinus", "vorlauf": 0, "zaehler": 1, "nenner": fs // 1000 if fs % 1000 == 0 else 441, "phase_grad": 0.0, "blende": 0, "abschnitte": [{"laenge": round(d * fs), "amplitude_l": 10.0 ** (p / 20.0), "amplitude_r": 10.0 ** (p / 20.0)} for p, d in pegel_dauer], "nachlauf": 0}
+
+
+def faelle_neu(wurzel):
+    faelle = []
+
+    def dazu(name, pruefung, **mehr):
+        faelle.append({"name": name, "pruefung": pruefung, **mehr})
+
+    # Lautheit: EBU Tech 3341 Fall 1 (verkürzt) bei drei Abtastraten, relatives Tor, Lautheitsbereich
+    def laut(name, fs, pegel_dauer, i_soll=None, lra_soll=None, ziel=None):
+        x = ton_1k(fs, pegel_dauer)
+        plan = {"art": "lautheit", "quelle": quelle_sinus(pegel_dauer, fs)}
+        if ziel is not None:
+            plan["ziel"] = ziel
+        fall_schreiben(wurzel, name, fs, 0, plan, None, x, x)
+
+        def pruefung(p, t, datei):
+            e = datei["ergebnis"]
+            for seite in ("ein", "aus"):
+                if i_soll is not None:
+                    p.messen(NEU, "Lautheit: integriert gegen EBU Tech 3341 [LU]", abs(e[seite]["integriert_lufs"] - i_soll), 0.1, t["name"])
+                if lra_soll is not None:
+                    p.messen(NEU, "Lautheit: LRA gegen EBU Tech 3342 [LU]", abs(e[seite]["lra_lu"] - lra_soll), 1.0, t["name"])
+            if len(pegel_dauer) == 1:
+                p.messen(NEU, "Lautheit: M und S gegen EBU Tech 3341 [LU]", max(abs(e["aus"]["momentan_max_lufs"] - i_soll), abs(e["aus"]["kurzzeit_max_lufs"] - i_soll)), 0.1, t["name"])
+                p.messen(NEU, "Lautheit: True Peak eines 1-kHz-Tons [dB]", abs(e["aus"]["true_peak_dbtp"] - pegel_dauer[0][0]), 0.05, t["name"], True)
+            if ziel is not None:
+                u = e["urteil"]
+                p.pruefen(NEU, "Lautheit: Urteil zum Ziel", u["eingehalten"] is False and u["true_peak_ok"] is True and abs(u["lautheit_abstand_lu"] + 9.0) < 0.1, t["name"])
+
+        dazu(name, pruefung)
+
+    for fs in (44100, 48000, 96000):
+        laut(f"laut_ebu1_{khz(fs)}", fs, [(-23.0, 6.0)], i_soll=-23.0)
+    laut("laut_ebu2_48k", 48000, [(-33.0, 6.0)], i_soll=-33.0)
+    laut("laut_tor_48k", 48000, [(-36.0, 2.0), (-23.0, 24.0), (-36.0, 2.0)], i_soll=-23.0)
+    laut("laut_lra_48k", 48000, [(-20.0, 10.0), (-30.0, 10.0)], lra_soll=10.0)
+    laut("laut_ziel_48k", 48000, [(-23.0, 4.0)], i_soll=-23.0, ziel={"lufs": -14.0, "toleranz_lu": 1.0, "deckel_dbtp": -1.0})
+
+    # True Peak: Sinus fs/4 mit 45° (Samples 3,01 dB unter der Amplitude), fs/6 mit 60°, Wechselfolge
+    def sinus_spitze(name, fs, teiler, phase, a):
+        n = np.arange(round(0.3 * fs))
+        blende = np.minimum(1.0, np.minimum(n, n[::-1]) / (0.01 * fs))
+        ton = a * 0.5 * (1.0 - np.cos(np.pi * blende)) * np.sin(2.0 * np.pi * (n % teiler) / teiler + math.radians(phase))
+        x = np.concatenate([np.zeros(fs // 10), ton, np.zeros(fs // 10)]).astype(np.float32)
+        fall_schreiben(wurzel, name, fs, 0, {"art": "spitzen", "quelle": {"form": "datei", "name": "selbsttest", "laenge": len(x), "sha256": ""}, "deckel_dbtp": -3.0}, {"geraet": "durch"}, x, x)
+        raster = max(abs(math.sin(2.0 * math.pi * r / teiler + math.radians(phase))) for r in range(teiler))
+
+        def pruefung(p, t, datei):
+            e = datei["ergebnis"]["aus_gesamt"]
+            p.messen(NEU, "True Peak: Sample-Spitze eines Sinus [dB]", abs(e["sample_dbfs"] - pegel(a * raster)), 1e-4, t["name"], True)
+            p.messen(NEU, "True Peak: genauer Wert gegen die Amplitude [dB]", abs(e["genau_dbtp"] - pegel(a)), 1e-3, t["name"])
+            p.messen(NEU, "True Peak: Suche über die FFT gegen die Amplitude [dB]", abs(datei["soll"]["aus_genau_dbtp"] - pegel(a)), 1e-3, t["name"])
+            p.pruefen(NEU, "True Peak: BS.1770 in der Toleranz aus EBU Tech 3341", pegel(a) - 0.4 <= e["true_peak_dbtp"] <= pegel(a) + 0.2, t["name"])
+            p.pruefen(NEU, "True Peak: keine Stelle über dem Deckel −3 dBTP", datei["ergebnis"]["ueber"]["anzahl"] == 0, t["name"])
+
+        dazu(name, pruefung)
+
+    for fs in (44100, 48000, 96000):
+        sinus_spitze(f"spitze_fs4_45_{khz(fs)}", fs, 4, 45.0, 0.5)
+    sinus_spitze("spitze_fs6_60_48k", 48000, 6, 60.0, 0.5)
+    sinus_spitze("spitze_fs8_67_48k", 48000, 8, 67.5, 0.5)
+
+    halb, a = 8, 0.25
+    folge = np.array([a if (i % 2 == 0) == (i < halb) else -a for i in range(2 * halb)])
+    x = np.concatenate([np.zeros(300), folge, np.zeros(300)]).astype(np.float32)
+    fall_schreiben(wurzel, "spitze_wechsel", 48000, 0, {"art": "spitzen", "quelle": {"form": "wechsel", "vorlauf": 300, "halb": halb, "amplitude": a, "nachlauf": 300}, "deckel_dbtp": -12.5}, None, x, x)
+    wechsel_soll = 4.0 * a / math.pi * sum(1.0 / (2 * k + 1) for k in range(halb))
+
+    def pruefe_wechsel(p, t, datei):
+        e = datei["ergebnis"]
+        p.messen(NEU, "True Peak: Wechselfolge gegen die Formel [dB]", abs(e["aus_gesamt"]["genau_dbtp"] - pegel(wechsel_soll)), 1e-6, t["name"], True)
+        p.messen(NEU, "True Peak: Lage der Spitze der Wechselfolge [Samples]", abs(e["aus"][0]["genau_lage_s"] * 48000 - 307.5), 1e-3, t["name"], True)
+        p.pruefen(NEU, "True Peak: je Kanal eine Stelle über dem Deckel", e["ueber"]["anzahl"] == 2, t["name"])
+
+    dazu("spitze_wechsel", pruefe_wechsel)
+
+    # Band: Messton mit vorgegebener Verstärkung, die exponentiell (in dB) auf ihren Endwert läuft
+    fs, periode, w = 48000, 48, 48
+    laengen = [9600, 14400, 48000]
+    ziele, taus = [0.0, -12.0, 0.0], [None, 0.01, 0.1]
+    g = np.zeros(sum(laengen))
+    start, davor = 0, 0.0
+    for laenge, ziel, tau in zip(laengen, ziele, taus):
+        if tau is not None:
+            g[start : start + laenge] = ziel + (davor - ziel) * np.exp(-np.arange(laenge) / (tau * fs))
+        davor = g[start + laenge - 1]
+        start += laenge
+    n = np.arange(len(g))
+    x = (0.1 * np.sin(2.0 * np.pi * (n % periode) / periode)).astype(np.float32)
+    y = (x.astype(np.float64) * 10.0 ** (g / 20.0)).astype(np.float32)
+    starts = np.concatenate([[0], np.cumsum(laengen)[:-1]])
+    plan = {"art": "band", "periode": periode, "amplitude": 0.1, "ausloeser": {"periode": periode, "ziel": "sidechain", "kanal": "beide"}, "fenster": w, "abschnitte": [{"start": int(s0), "laenge": int(l), "amplitude": am} for s0, l, am in zip(starts, laengen, (0.003, 0.3, 0.003))]}
+    fall_schreiben(wurzel, "band_exponentiell", fs, 0, plan, None, x, y)
+
+    def pruefe_band(p, t, datei):
+        e = datei["ergebnis"]
+        p.pruefen(NEU, "Band: Verfahren Demodulation, zwei Sprünge", e["verfahren"] == "demodulation" and len(e["spruenge"]) == 2, t["name"])
+        for sprung, ziel, tau in zip(e["spruenge"], ziele[1:], taus[1:]):
+            p.messen(NEU, "Band: Endwert der Verstärkung [dB]", abs(sprung["g_ende_db"] - ziel), 1e-3, t["name"])
+            p.messen(NEU, "Band: Zeitkonstante, relativ", abs(sprung["tau_s"] / tau - 1.0), 5e-3, t["name"])
+            p.messen(NEU, "Band: Zeit bis 63 % gegen die Zeitkonstante, in Fenstern", abs(sprung["t63_s"] - tau) * fs / w, 0.5 + 0.01 * tau * fs / w + 2.0 / w, t["name"])
+        p.pruefen(NEU, "Band: Pegel des Auslösers je Sprung", abs(e["spruenge"][0]["nach_dbfs"] - pegel(0.3)) < 1e-9 and abs(e["spruenge"][1]["nach_dbfs"] - pegel(0.003)) < 1e-9, t["name"])
+
+    dazu("band_exponentiell", pruefe_band)
+
+    # Vor-Echo: symmetrisches FIR, Energie vor der Spitze (E − h_mitte²)/2
+    halb = 200
+    tt = np.arange(2 * halb + 1) - halb
+    h = 0.5 * (1.0 + np.cos(np.pi * tt / (halb + 1.0))) * np.sinc(2.0 * 0.02 * tt)
+    h /= np.sum(h)
+    vorlauf, laenge, hoehe = 64, 4800, 0.25
+    x = np.zeros(vorlauf + laenge + halb, dtype=np.float32)
+    x[vorlauf] = hoehe
+    y = np.zeros(len(x))
+    y[vorlauf : vorlauf + len(h)] = hoehe * h
+    fall_schreiben(wurzel, "vorecho_symmetrisch", 48000, halb, {"art": "vorecho", "vorlauf": vorlauf, "hoehe": hoehe, "laenge": laenge}, None, x, y.astype(np.float32))
+    energie = float(np.sum(h**2))
+    vor_soll = 10.0 * math.log10((energie - h[halb] ** 2) / 2.0 / energie)
+
+    def pruefe_vorecho(p, t, datei):
+        e = datei["ergebnis"]
+        p.pruefen(NEU, "Vor-Echo: Spitze in der Mitte des Filters", e["spitze"] == halb and e["latenz_bezug"] == halb, t["name"])
+        p.messen(NEU, "Vor-Echo: Energie vor der Spitze gegen (E − h²)/2 [dB]", max(abs(e["breit"]["vor_energie_db"] - vor_soll), abs(e["breit"]["nach_energie_db"] - vor_soll), abs(e["vor_latenz_energie_db"] - vor_soll)), 1e-5, t["name"])
+        p.pruefen(NEU, "Vor-Echo: Vor- und Nachschwingen gleich lang", e["breit"]["vor_s"] == e["breit"]["nach_s"] and e["breit"]["vor_s"][2] > 0.0, t["name"])
+        p.pruefen(NEU, "Vor-Echo: Bänder mit Signal, Spitze in der Mitte", len(e["baender"]) > 0 and all(b["spitze_versatz"] == 0 for b in e["baender"] if b["mitte_hz"] <= 1000.0), t["name"])
+
+    dazu("vorecho_symmetrisch", pruefe_vorecho)
+
+    # Zweiton durch x − x³/3: Produkte dritter Ordnung, zum Teil gefaltet
+    m, ka, kb, a = 4096, 1536, 1621, 0.5
+    n = np.arange(2 * m)
+    x = (a * np.sin(2.0 * np.pi * ((ka * n) % m) / m) + a * np.sin(2.0 * np.pi * ((kb * n) % m) / m)).astype(np.float32)
+    y = (x.astype(np.float64) - x.astype(np.float64) ** 3 / 3.0).astype(np.float32)
+    fall_schreiben(wurzel, "zweiton_kubik", 48000, 0, {"art": "zweiton", "fenster": m, "einschwingen": m, "blende": 0, "bin_a": ka, "bin_b": kb, "amplitude_a": a, "amplitude_b": a}, {"geraet": "kubik"}, x, y)
+    ton = a - a**3 / 4.0 - a**3 / 2.0
+
+    def pruefe_zweiton(p, t, datei):
+        e = datei["ergebnis"]
+        p.messen(NEU, "Zweiton: Töne gegen die Formel [dB]", max(abs(e["ton_a_dbfs"] - pegel(ton)), abs(e["ton_b_dbfs"] - pegel(ton))), 1e-5, t["name"])
+        p.messen(NEU, "Zweiton: Produkte 2f_A − f_B, 2f_B − f_A gegen a²b/4 [dB]", abs(e["imd3_dbc"] - pegel(a**3 / 4.0 / ton)), 1e-5, t["name"])
+        falt = math.sqrt(2.0 * (a**3 / 12.0) ** 2 + 2.0 * (a**3 / 4.0) ** 2)
+        p.messen(NEU, "Zweiton: Summe der Faltprodukte gegen die Formel [dB]", abs(e["falt_summe_dbc"] - pegel(falt / ton)), 1e-5, t["name"])
+        p.pruefen(NEU, "Zweiton: vier Faltprodukte, kein Differenzton", sum(1 for x in e["produkte"] if x["gefaltet"]) == 4 and e["differenz_dbc"] < -140.0, t["name"])
+        soll = np.array(datei["soll"]["amplitude"])
+        p.messen(NEU, "Zweiton: Soll der Gegenprobe gegen die Formel, absolut", max(abs(soll[ka] - ton), abs(soll[2 * kb - ka] - a**3 / 4.0)), 1e-12, t["name"], True)
+
+    dazu("zweiton_kubik", pruefe_zweiton)
+
+    # Kanal-Weg „links“: Der rechte Ausgang einer Durchleitung ist still
+    _, x = signal_impuls(64, 0.25, 4096, 0)
+    still = np.zeros(len(x), dtype=np.float32)
+    fall_schreiben(wurzel, "kanal_links", 48000, 0, {"art": "impuls", "vorlauf": 64, "hoehe": 0.25, "laenge": 4096}, None, x, x, antwort_rechts=still, stimulus_rechts=still, kanaele={"ein": "links", "aus": "lr"})
+
+    def pruefe_kanal(p, t, datei):
+        erste, zweite = datei["ergebnis"], datei.get("ergebnis_zweit")
+        p.pruefen(NEU, "Kanäle: zweites Ergebnis vorhanden", zweite is not None, t["name"])
+        if zweite is not None:
+            p.messen(NEU, "Kanäle: linker Ausgang der Durchleitung [dB]", float(np.max(np.abs(erste["betrag_db"]))), 1e-9, t["name"], True)
+            p.pruefen(NEU, "Kanäle: rechter Ausgang still", max(zweite["betrag_db"]) == -400.0, t["name"])
+
+    dazu("kanal_links", pruefe_kanal)
+
+    # Kanal-Weg „seite“ mit Mitte und Seite: eine Durchleitung lässt die Mitte still
+    fall_schreiben(wurzel, "kanal_seite", 48000, 0, {"art": "impuls", "vorlauf": 64, "hoehe": 0.25, "laenge": 4096}, None, x, x, antwort_rechts=-x, stimulus_rechts=-x, kanaele={"ein": "seite", "aus": "ms"})
+
+    def pruefe_seite(p, t, datei):
+        erste, zweite = datei["ergebnis"], datei.get("ergebnis_zweit")
+        p.pruefen(NEU, "Kanäle: Mitte still, Seite ist die Durchleitung", zweite is not None and max(erste["betrag_db"]) == -400.0 and float(np.max(np.abs(zweite["betrag_db"]))) < 1e-9, t["name"])
+
+    dazu("kanal_seite", pruefe_seite)
+    return faelle
+
+
+
 def gegenprobe_starten(ordner, jobs):
     anfang = time.perf_counter()
     lauf = subprocess.run([sys.executable, str(GEGENPROBE), "--jobs", str(jobs), str(ordner)], capture_output=True, text=True)
@@ -1028,7 +1221,7 @@ def main():
         print(f"Selbsttest der Gegenprobe: Python {sys.version.split()[0]}, numpy {np.__version__}, scipy {scipy.__version__}")
         anfang = time.perf_counter()
         hauptordner = wurzel / "faelle"
-        faelle = faelle_frequenzgang(hauptordner) + faelle_ton(hauptordner) + faelle_kompressor(hauptordner)
+        faelle = faelle_frequenzgang(hauptordner) + faelle_ton(hauptordner) + faelle_kompressor(hauptordner) + faelle_neu(hauptordner)
         print(f"{len(faelle)} Fälle erzeugt in {time.perf_counter() - anfang:.1f} s")
 
         p = Protokoll()

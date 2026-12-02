@@ -245,7 +245,10 @@ fn kanal_eq_im_fenster_bedienen() {
     p.text("2,5");
     p.taste_roh(Key::Enter);
     p.schritte(4);
-    assert_eq!(p.eq().baender[0].q, 2.5);
+    // Q wird gezählt wie im Vorbild (Vorgabe der Programmeinstellung, OSY-83): getippt 2,5,
+    // innen 2,5 / √2
+    let q = p.eq().baender[0].q;
+    assert!((q - 2.5 / std::f64::consts::SQRT_2).abs() < 1e-9, "Q nach der Eingabe {q}");
 
     // 5. Hochpass ganz links, per Doppelklick; sein Punkt liegt auf der 0-dB-Linie
     p.doppelklick(pos2(a.x_von(15.0), a.y_von(-6.0)));

@@ -7,8 +7,8 @@
 use super::analyzer::{self, Stand};
 use super::klavier;
 use super::{
-    FUSS_H, KURVE, PAL, RAND_UNTEN, Rahmen, Tat, Zieh, ZiehArt, Zustand, achsen_gross, aendern, art_setzen, band_anlegen, band_fuer_stelle, band_menue, band_teilen, bandfarbe, display_flaeche, form_zeichen,
-    gezeigt, gueltig, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
+    FUSS_H, KURVE, PAL, RAND_UNTEN, Rahmen, Tat, Zieh, ZiehArt, Zustand, achsen_gross, aendern, art_setzen, band_anlegen, band_fuer_stelle, band_menue, band_teilen, bandfarbe, display_flaeche, flanke_schritt,
+    flanke_setzen, form_zeichen, formen_fuer, gezeigt, gueltig, guete_bereich, guete_zaehlung, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
 };
 use crate::eigen::bedien;
 use crate::eigen::kurve::{self, Achsen};
@@ -19,7 +19,7 @@ use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EQ_FLANKEN, EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
+use osynth_modell::{EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
 use std::sync::Arc;
 
 /// Aufteilung des Fensters (alle Maße in Punkten, siehe `aussehen-eq.md`, Abschnitt 1).
@@ -534,9 +534,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 let naechste = EqTyp::ALLE[(b.typ as usize + 1) % EqTyp::ALLE.len()];
                 art_setzen(&ctx, e, u, &pr, platz, naechste);
             } else if mods.alt && mods.shift {
-                if b.typ.hat_flanke() {
-                    let i = EQ_FLANKEN.iter().position(|f| *f == b.flanke).unwrap_or(1);
-                    aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::FLANKE), ((i + 1) % EQ_FLANKEN.len()) as f64);
+                // nächste Flanke, reihum
+                let stufen = super::flanken_stufen(b.typ);
+                if !stufen.is_empty() {
+                    let (_, f, steil) = stufen[(super::flanke_stelle(&b) + 1) % stufen.len()].clone();
+                    flanke_setzen(&ctx, e, u, &pr, platz, f, steil);
                 }
             } else if mods.alt {
                 aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::AN), if b.an { 0.0 } else { 1.0 });
@@ -563,8 +565,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
         if pr.double_clicked() && !eben_neu && !mods.alt && !mods.command {
             z.gewaehlt = vec![platz];
             z.anzeige = Some(platz);
-            let fid = eq_param::band(platz, eq_param::FREQUENZ);
-            bedien::eingabe_starten(&ctx, feld_id(u, eq_param::FREQUENZ), &bedien::eingabe_text(b.frequenz, &eq_param::bereich(fid).expect("Frequenz")));
+            eingabe_beginnen(&ctx, u, e, platz, eq_param::FREQUENZ);
         }
 
         // --- Mausrad
@@ -579,8 +580,8 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 } else if mods.alt && zb.typ.kann_dynamik() {
                     aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::DYNAMIK), zehntel(zb.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
                 } else if matches!(zb.typ, EqTyp::Hochpass | EqTyp::Tiefpass) && !mods.command && !mods.alt {
-                    let i = EQ_FLANKEN.iter().position(|f| *f == zb.flanke).unwrap_or(1) as f64;
-                    aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::FLANKE), i + rasten.signum());
+                    // Hoch- und Tiefpass: Flanke in Stufen, zuletzt die Steilwand
+                    flanke_schritt(&ctx, e, u, &pr, zb, rasten.signum() as i32);
                 } else if !mods.command && !mods.alt {
                     let q = zb.q * 2f64.powf(rasten * if fein { 0.025 } else { 0.125 });
                     aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::Q), gueltig(q, 3));
@@ -741,6 +742,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                     aendern(&ctx, e, u, &hinter, eq_param::band(zp, k), w);
                 }
             }
+            Tat::Flanke(f, steil) => {
+                for zp in ziele {
+                    flanke_setzen(&ctx, e, u, &hinter, zp, f, steil);
+                }
+            }
             Tat::Teilen => {
                 let mut neu = Vec::new();
                 for zp in ziele {
@@ -797,11 +803,26 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 }
                 Tat::Art(typ) => art_setzen(&ctx, e, u, &hinter, platz, typ),
                 Tat::Param(k, w) => aendern(&ctx, e, u, &hinter, eq_param::band(platz, k), w),
+                Tat::Flanke(f, steil) => flanke_setzen(&ctx, e, u, &hinter, platz, f, steil),
                 _ => {}
             }
         }
     }
     zustand_setzen(&ctx, u, z);
+}
+
+/// Werteingabe in der Parameteranzeige für den Band-Parameter `k` beginnen (Q in der
+/// gewählten Zählung).
+fn eingabe_beginnen(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung, platz: u8, k: u32) {
+    let pid = eq_param::band(platz, k);
+    let wert = lesen(e, pid);
+    let text = if k == eq_param::Q {
+        let z = guete_zaehlung(ctx);
+        bedien::eingabe_text(z.anzeige(wert), &guete_bereich(z))
+    } else {
+        bedien::eingabe_text(wert, &eq_param::bereich(pid).expect("Band-Parameter"))
+    };
+    bedien::eingabe_starten(ctx, feld_id(u, k), &text);
 }
 
 /// „281 Hz“, „1,5 kHz“ für das Schild einer Spitze.
@@ -850,7 +871,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     egui::Popup::menu(&fr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).show(|ui| {
         malen::menue_buendig(ui);
         malen::menue_titel(ui, "Art");
-        for t in EqTyp::ALLE {
+        for t in formen_fuer(b) {
             if bedien::eintrag(ui, t.name(), t == b.typ).clicked() {
                 tat = Some(Tat::Art(t));
                 ui.close();
@@ -874,7 +895,8 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     let mut zeilen: Vec<(u32, String, bool)> = vec![(FREQUENZ, if klaviatur { super::klavier::notenname(b.frequenz) } else { eq_param::bereich(band(platz, FREQUENZ)).map(|x| x.text(b.frequenz)).unwrap_or_default() }, true)];
     let gain_text = if b.typ.hat_gain() { format!("{}{} dB", if b.gain_db > 0.0 { "+" } else { "" }, theme::zahl(b.gain_db, 1)) } else { "—".to_string() };
     zeilen.push((GAIN, gain_text, b.typ.hat_gain()));
-    zeilen.push((Q, format!("Q: {}", theme::zahl(b.q, 2)), true));
+    let zaehlung = guete_zaehlung(&ctx);
+    zeilen.push((Q, if b.typ.hat_guete() { format!("Q: {}", zaehlung.text(b.q)) } else { "Q: —".to_string() }, b.typ.hat_guete()));
     let kette: Vec<u32> = zeilen.iter().filter(|z| z.2).map(|z| z.0).collect();
     for (i, (k, text, bedienbar)) in zeilen.into_iter().enumerate() {
         let zr = Rect::from_min_size(pos2(mitte.left(), mitte.top() + zh * i as f32), vec2(mitte.width(), zh));
@@ -884,14 +906,16 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
         let wert = lesen(e, pid);
         if bedien::eingabe_bei(&ctx, fid) {
             let name = eq_param::name(pid).unwrap_or_default();
-            let fa = bedien::zahlenfeld(ui, zr.shrink2(vec2(2.0, 0.0)), fid, &name, &text, wert, &bereich, PAL.text_hell);
+            // Q wird in der gewählten Zählung getippt und innen in der eigenen gespeichert
+            let (anzeige_wert, anzeige_bereich) = if k == Q { (zaehlung.anzeige(wert), guete_bereich(zaehlung)) } else { (wert, bereich) };
+            let fa = bedien::zahlenfeld(ui, zr.shrink2(vec2(2.0, 0.0)), fid, &name, &text, anzeige_wert, &anzeige_bereich, PAL.text_hell);
             if let Some(w) = fa.wert {
-                aendern(&ctx, e, u, &ui.interact(zr, fid.with("naht"), Sense::hover()), pid, w);
+                let innen = if k == Q { zaehlung.innen(w) } else { w };
+                aendern(&ctx, e, u, &ui.interact(zr, fid.with("naht"), Sense::hover()), pid, innen);
             }
             if fa.tab {
                 let naechster = kette[(kette.iter().position(|x| *x == k).unwrap_or(0) + 1) % kette.len()];
-                let npid = band(platz, naechster);
-                bedien::eingabe_starten(&ctx, feld_id(u, naechster), &bedien::eingabe_text(lesen(e, npid), &eq_param::bereich(npid).expect("Band-Parameter")));
+                eingabe_beginnen(&ctx, u, e, platz, naechster);
             }
             continue;
         }
@@ -911,7 +935,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
             });
         }
         if resp.double_clicked() {
-            bedien::eingabe_starten(&ctx, fid, &bedien::eingabe_text(wert, &bereich));
+            eingabe_beginnen(&ctx, u, e, platz, k);
         }
         if resp.hovered() || resp.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
