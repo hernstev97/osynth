@@ -39,6 +39,7 @@ Platte einfach den ganzen Projektordner kopieren (oder ‚projektstand sichern�
   objekte/     Samples, Plugin-Zustände, alte Projektstände (Name = Prüfsumme)
   versionen/   ein kleiner Eintrag pro Version (lesbar)
   varianten.json  welche Varianten es gibt
+  arbeitszeit.json  wie lange das Projekt offen war und wie lange daran gearbeitet wurde
 ";
 
 /// Ein gespeicherter Stand.

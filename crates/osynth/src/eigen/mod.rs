@@ -249,6 +249,8 @@ struct Offen {
     groessen: HashMap<EigenArt, egui::Vec2>,
     /// in einem Geräte-Fenster wird gerade gezogen oder getippt (für den Undo-Verlauf)
     haelt: bool,
+    /// in einem echten Geräte-Fenster gab es in diesem Bild eine Eingabe (für die Projektzeit)
+    eingabe: bool,
     /// dieses Fenster hat in diesem Bild die Tastatur
     tastatur: Option<String>,
     /// Test-Naht: Anzeige je Gerät vorgeben ([`anzeige_vorgeben`])
@@ -348,6 +350,12 @@ pub fn verlauf_stand(ctx: &egui::Context) -> (bool, bool) {
 /// ein eigener Viewport mit eigener Maus ist.
 pub fn haelt(ctx: &egui::Context) -> bool {
     offen(ctx, |o| o.haelt)
+}
+
+/// Gab es in diesem Bild in einem echten Geräte-Fenster (eigener Viewport) eine Eingabe? Maus,
+/// Mausrad und Tasten dort sieht das Hauptfenster nicht; die Projektzeit (OSY-107) zählt sie mit.
+pub fn eingabe(ctx: &egui::Context) -> bool {
+    offen(ctx, |o| o.eingabe)
 }
 
 /// Hat das Fenster dieses Geräts in diesem Bild die Tastatur (Entf löscht dann dort)?
@@ -450,6 +458,7 @@ pub fn titel(pl: &Plugin, kanal_name: &str) -> String {
 pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Status, engine: Option<&Engine>) {
     let liste: Vec<Fenster> = offen(ctx, |o| {
         o.haelt = false;
+        o.eingabe = false;
         o.tastatur = None;
         o.fenster.clone()
     });
@@ -646,9 +655,10 @@ fn fenster_viewport(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: 
         offen(&c, |o| o.tastatur = Some(plugin_id.clone()));
         let mut zu = inhalt(ui, daten);
         let tippt = c.text_edit_focused() || bedien::eingabe_laeuft(&c);
-        let (schliessen, esc, haelt, groesse) = c.input_mut(|i| {
+        let (schliessen, esc, haelt, groesse, eingabe) = c.input_mut(|i| {
+            let eingabe = !i.events.is_empty();
             let esc = !tippt && i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
-            (i.viewport().close_requested(), esc, i.pointer.any_down(), i.viewport().inner_rect.map(|r| r.size()))
+            (i.viewport().close_requested(), esc, i.pointer.any_down(), i.viewport().inner_rect.map(|r| r.size()), eingabe)
         });
         zu |= schliessen || (esc && !egui::Popup::is_any_open(&c));
         // Kürzel des Hauptfensters weiterreichen (nicht beim Tippen), nach der aktiven Belegung (L4)
@@ -674,6 +684,7 @@ fn fenster_viewport(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: 
         }
         offen(&c, |o| {
             o.haelt |= haelt || tippt;
+            o.eingabe |= eingabe || haelt;
             o.tastatur = None;
             if let Some(g) = groesse {
                 o.groessen.insert(art, g);

@@ -15,6 +15,7 @@
 //!                           abgelegt nach Inhalt (BLAKE3), schreibgeschützt
 //!     versionen/000001.json ein kleiner Eintrag pro Version
 //!     varianten.json        welche Varianten es gibt und welche gerade aktiv ist
+//!     arbeitszeit.json      Projektzeit: wie lange geöffnet, wie lange gearbeitet (OSY-107)
 //!     sperre                wer das Projekt gerade zum Schreiben offen hat
 //!     tmp/                  halbfertige Dateien (werden erst umbenannt, wenn fertig)
 //! ```
@@ -25,6 +26,8 @@
 //! * **Wiederherstellen** – alter Stand wird als *neue* Version übernommen, nichts geht verloren.
 //! * **Gesichert ✓** – alle Samples und Zustände aller Versionen sind da und unbeschädigt.
 
+// OSY-107: Projektzeit neben den Versionen
+pub mod arbeitszeit;
 pub mod bearbeiten;
 mod datei;
 mod fehler;
@@ -50,6 +53,7 @@ pub use osynth_modell::{
     PluginFormat, Projekt, SampleVerweis, Send, Spur, SpurArt, StretchModus,
 };
 
+pub use arbeitszeit::Arbeitszeit;
 pub use bearbeiten::{KanalBearbeiten, PluginBearbeiten, ProjektBearbeiten, SpurBearbeiten};
 pub use fehler::{Ergebnis, Fehler};
 pub use pruefung::{Pruefbericht, Reparaturbericht};

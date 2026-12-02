@@ -17,6 +17,12 @@
 //! [`Sitzung::aenderungen_verwerfen`] auf, sonst gilt der letzte Arbeitsstand beim nächsten
 //! Öffnen als wiederherstellbar.
 //!
+//! ## Projektzeit
+//! Die Sitzung zählt, wie lange das Projekt offen ist und wie lange daran gearbeitet wird
+//! (OSY-107, [`Sitzung::zeit_tick`], [`Sitzung::projektzeit`]). Der Stand liegt neben den
+//! Versionen im Projektordner und wird mit jeder Autosicherung, jeder Version und beim
+//! Schließen geschrieben; er gehört nicht zum Projektstand.
+//!
 //! ## Sperre
 //! Die Sitzung hält die Sperre des Projekts (`verlauf/sperre`) vom Öffnen bis zum Ende.
 //! Ein zweites OSYNTH oder `projektstand speichern` bekommt solange eine klare Meldung.
@@ -53,6 +59,8 @@ pub struct Sitzung {
     ausstehend: Option<Ausstehend>,
     /// Zeitleiste der aktiven Variante (ohne Datei-Zugriff bei jedem Bild)
     verlauf: Mutex<Option<Vec<VersionInfoRoh>>>,
+    /// Projektzeit (OSY-107): geöffnet und gearbeitet, zählt über Versionen fort
+    zeit: crate::projektzeit::Projektzeit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -194,7 +202,9 @@ impl Sitzung {
     }
 
     fn mit(speicher: Projektspeicher, projekt: Projekt, basis: Projekt, ausstehend: Option<Ausstehend>) -> Sitzung {
+        let zeit = crate::projektzeit::Projektzeit::neu(speicher.arbeitszeit());
         Sitzung {
+            zeit,
             auf_platte: projekt.clone(),
             projekt,
             speicher,
@@ -273,6 +283,7 @@ impl Sitzung {
     }
 
     fn nach_schreiben(&mut self) {
+        self.zeit_sichern();
         self.basis = self.projekt.clone();
         self.auf_platte = self.projekt.clone();
         self.letzte_autosicherung = Instant::now();
@@ -324,6 +335,9 @@ impl Sitzung {
     /// überschrieben (`Ok(false)`).
     pub fn autosichern(&mut self) -> Result<bool, String> {
         self.letzte_autosicherung = Instant::now();
+        // die Projektzeit geht mit jedem Takt der Autosicherung auf die Platte, auch wenn sich
+        // am Projekt nichts geändert hat
+        self.zeit_sichern();
         if self.ausstehend.is_some() || self.projekt == self.auf_platte {
             return Ok(false);
         }
@@ -399,6 +413,33 @@ impl Sitzung {
             .map_err(fehler)?;
         *self.verlauf.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(())
+    }
+
+    // ------------------------------------------------------------ Projektzeit
+
+    /// Einmal je Bild: Projektzeit weiterzählen (OSY-107). `taetig`: In diesem Bild gab es eine
+    /// Eingabe, oder es läuft oder klingt etwas (siehe `projektzeit.rs`).
+    pub fn zeit_tick(&mut self, jetzt: Instant, taetig: bool) {
+        self.zeit.tick(jetzt, taetig);
+    }
+
+    /// Projektzeit in ganzen Sekunden: geöffnet und gearbeitet.
+    pub fn projektzeit(&self) -> projektstand::Arbeitszeit {
+        self.zeit.stand()
+    }
+
+    /// Zählt „Gearbeitet“ gerade weiter?
+    pub fn zeit_arbeitet(&self, jetzt: Instant) -> bool {
+        self.zeit.arbeitet(jetzt)
+    }
+
+    /// Projektzeit in den Projektordner schreiben (nur wenn sich die Sekunden geändert haben).
+    /// Ein Fehler hier darf kein Speichern aufhalten: Er wird gemeldet und beim nächsten Mal
+    /// wieder versucht.
+    pub fn zeit_sichern(&self) {
+        if let Err(e) = self.speicher.arbeitszeit_schreiben(self.zeit.stand()) {
+            eprintln!("osynth: Projektzeit nicht geschrieben: {e}");
+        }
     }
 
     // ------------------------------------------------------------ Samples
@@ -485,6 +526,8 @@ impl osynth_engine::SampleQuelle for ProjektQuelle {
 
 impl Drop for Sitzung {
     fn drop(&mut self) {
+        // Projektzeit bis zum Schließen festhalten, solange die Sperre noch gilt
+        self.zeit_sichern();
         self.speicher.freigeben();
     }
 }

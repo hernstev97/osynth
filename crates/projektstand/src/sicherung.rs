@@ -206,6 +206,11 @@ impl Projektspeicher {
             .mit_pfad(ziel.projektdatei())?;
         datei::schreiben_falls_anders(&ziel.tmp(), &ziel.variantendatei(), &varianten)
             .mit_pfad(ziel.variantendatei())?;
+        // Projektzeit (OSY-107): klein, kein Zeiger; fehlt sie in der Quelle, bleibt das Ziel wie es ist
+        if let Ok(zeit) = fs::read(self.arbeitszeit_datei()) {
+            datei::schreiben_falls_anders(&ziel.tmp(), &ziel.arbeitszeit_datei(), &zeit)
+                .mit_pfad(ziel.arbeitszeit_datei())?;
+        }
 
         // 4. Sicherung prüfen
         bericht.pruefung = ziel.pruefen(gruendlich)?;
