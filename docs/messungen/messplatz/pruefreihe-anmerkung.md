@@ -14,9 +14,28 @@ unverändert. Der Bericht oben ist der Lauf nach dieser Änderung.
 Für echte Messungen heißt das: Bei schmalen, tiefen Filtern muss das Fenster lang genug sein.
 Der Bericht jeder Messung warnt, wenn die Antwort im Fenster nicht abgeklungen ist.
 
+**Erweiterung, 02.12.2026 (Auftrag 0291).** Sieben Messarten sind dazugekommen: Zeitverhalten
+dynamischer Bänder (auch mit Auslöser an der Sidechain), Kanäle, True Peak, Lautheit, Vor- und
+Nachschwingen, Summe der Frequenzweichen, Aliasing-Profil mit Zweiton (Abschnitte 10 bis 16
+oben). Die Fälle der Abschnitte 1 bis 5 sind unverändert: Alle 3932 Dateien, die der Lauf vom
+01.12. dafür schrieb (Rohaufnahmen, JSON, Bilder, Berichte, Ergebnisse der Python-Rechnung),
+sind nach dem Umbau Byte für Byte dieselben.
+
+Der erste Probelauf der neuen Fälle (kleine Auswahl, ohne Python) bestand 589 von 598
+Prüfungen. Die neun Ausreißer hatten vier Ursachen im Verfahren, keine in den Grenzen; was
+geändert wurde, steht in `messplatz-verfahren.md` unter „Präzisierungen aus dem Bau der
+Messarten 8 bis 14“ und in `messplatz-toleranzen.md` unter „Änderungen“.
+
+Was es nicht gibt: ein Prüfgerät „dieselbe Kennlinie, ideal bandbegrenzt“ (ohne Aliasing). Dafür
+bräuchte das Prüfgerät eine eigene Überabtastung, deren Filter selbst Grenzen hat; die
+Aliasing-Messung ist stattdessen an Kubik und Clip gegen die Formel und an der Durchleitung
+(keine Produkte) geprüft. Schmalbandiges Rauschen als Auslöser der Band-Messung gibt es ebenfalls
+nicht, nur Töne. Von den Fällen aus EBU Tech 3341 fehlen 6 (5.0), 7 und 8 (Aufnahmen der EBU),
+10, 11, 13, 14 und 20 bis 23.
+
 ## Beispiele
 
-Sechs Bilder aus dem Lauf, jeweils Messung und Sollwert übereinander.
+Bilder aus dem Lauf. Die ersten sechs zeigen Messung und Sollwert übereinander.
 
 Glocke 1 kHz, Q 4, +18 dB bei 48 kHz, und die Abweichung vom Soll:
 
@@ -43,6 +62,24 @@ Vergleich zweier Glocken mit 6,0 und 6,5 dB:
 
 ![Vergleich](messungen/messplatz/pruefreihe/vergleich_betrag.svg)
 
+Aus den Messarten von Auftrag 0291. Bandkompressor, Auslöser an der Sidechain: Verstärkung des
+Messtons über der Zeit.
+
+![Band, Verlauf](messungen/messplatz/pruefreihe/band_verlauf.svg)
+
+Linearphasiger Tiefpass 200 Hz: Hüllkurve je Oktavband, Zeit 0 ist die Hauptspitze. Das
+Vorschwingen liegt links davon.
+
+![Vor-Echo je Band](messungen/messplatz/pruefreihe/vorecho_baender.svg)
+
+Programmsignal: Momentan-Lautheit (Testsignal und Antwort der Durchleitung liegen übereinander).
+
+![Lautheit](messungen/messplatz/pruefreihe/lautheit_momentan.svg)
+
+Harter Clip bei ±0,5: True Peak je 20 ms; der Ausgang liegt über der Clip-Grenze von −6,02 dBFS.
+
+![True Peak](messungen/messplatz/pruefreihe/spitzen_clip.svg)
+
 ## Nachstellen
 
 ```
@@ -54,6 +91,6 @@ target/release/osynth-messplatz pruefreihe --aus target/messplatz/pruefreihe \
     --anmerkung docs/messungen/messplatz/pruefreihe-anmerkung.md
 ```
 
-Der Lauf dauert etwa anderthalb Minuten und legt je Lauf rund 2 GB Rohaufnahmen unter
+Der Lauf dauert etwa drei Minuten (zwei Läufe mit Vergleich) und legt je Lauf rund 3 GB Rohaufnahmen unter
 `target/` ab (nicht im Repo). Jeder Fall hat dort seinen Ordner mit Bericht, Bildern,
 `daten.json` und `gegenprobe.json`.

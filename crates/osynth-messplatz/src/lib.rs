@@ -1,7 +1,9 @@
 //! # osynth-messplatz – Messplatz für Plugins und eigene Geräte (OSY-63)
 //!
 //! Misst offline, was ein Gerät mit einem Testsignal macht: Frequenzgang und Phase, Latenz,
-//! Obertöne und Aliasing, Kennlinie und Zeitverhalten von Dynamik, CPU-Last. Kandidaten sind
+//! Obertöne und Aliasing, Kennlinie und Zeitverhalten von Dynamik, CPU-Last; dazu das
+//! Zeitverhalten dynamischer Bänder (auch mit externer Sidechain), Vor-Echo, True Peak,
+//! Lautheit, Summe von Frequenzweichen und beide Kanäle einzeln. Kandidaten sind
 //! fremde Plugins über `osynth-plugin-worker` (CLAP, VST3, VST3 über yabridge), die eigenen
 //! Geräte aus `osynth-geraete` und Prüfgeräte mit bekannter Antwort.
 //!

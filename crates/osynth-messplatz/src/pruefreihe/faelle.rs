@@ -407,7 +407,9 @@ fn neue(f: &mut Vec<Pruefall>, schnell: bool, raten: &[u32]) {
 
     // 13. Lautheit: Fälle aus EBU Tech 3341 (1 bis 5, 9, 12) und Tech 3342 (1 bis 4)
     {
-        let ebu: Vec<(&str, Vec<(f64, f64)>, usize)> = vec![
+        // (Name, Töne als (Pegel in dBFS, Dauer in s), Wiederholungen)
+        type EbuFall = (&'static str, Vec<(f64, f64)>, usize);
+        let ebu: Vec<EbuFall> = vec![
             ("ebu3341_1", vec![(-23.0, 20.0)], 1),
             ("ebu3341_2", vec![(-33.0, 20.0)], 1),
             ("ebu3341_3", vec![(-36.0, 10.0), (-23.0, 60.0), (-36.0, 10.0)], 1),

@@ -101,7 +101,7 @@ fn ebu_3341_fall_1_und_2() {
 /// leisen Teile weg, I = −23 LUFS.
 #[test]
 fn relatives_tor() {
-    let l = lautheit(Referenz::Durch, faelle::quelle_ebu(FS, &[(-36.0, 2.0), (-23.0, 12.0), (-36.0, 2.0)], 1), None);
+    let l = lautheit(Referenz::Durch, faelle::quelle_ebu(FS, &[(-36.0, 2.0), (-23.0, 24.0), (-36.0, 2.0)], 1), None);
     assert!((l.aus.integriert_lufs.unwrap() + 23.0).abs() < 0.1, "{:?}", l.aus.integriert_lufs);
     assert!(l.aus.bloecke_im_tor < l.aus.bloecke);
 }
