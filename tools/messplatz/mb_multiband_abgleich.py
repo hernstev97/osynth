@@ -7,8 +7,9 @@
         mit normiert gesetzten Reglern).
 
     python3 tools/messplatz/mb_multiband_abgleich.py abgleich [--eigen target/messplatz/mb-eigen]
-        vergleicht jeden Fall der Referenz mit der Messung des eigenen Geräts und schreibt
-        `abgleich.json`, `abgleich.md` (Tabelle je Fall) und Bilder nach `bilder/`.
+        vergleicht jeden Fall der drei Referenzreihen (`referenz`, `referenz2`, `referenz3`) mit
+        der Messung des eigenen Geräts (`target/messplatz/mb-eigen`, `-eigen2`, `-eigen3`) und
+        schreibt `abgleich.json`, `abgleich.md` (Tabelle je Fall) und Bilder nach `bilder/`.
 
 Das Vorbild wird hier nicht geladen; alles kommt aus `daten.json` und `fall.json`.
 """
@@ -163,48 +164,83 @@ def bild(pfad, titel, kurven, xlabel, ylabel, logx=False, xlim=None, ylim=None):
     plt.close(fig)
 
 
+REIHEN = [("referenz", "eigen", "target/messplatz/mb-eigen", "Erste Reihe"), ("referenz2", "eigen2", "target/messplatz/mb-eigen2", "Zweite Reihe (Messarten aus Paket M)"), ("referenz3", "eigen3", "target/messplatz/mb-eigen3", "Dritte Reihe (Expert Mode, gebrochene Flanken, Sonderfälle, Zeitverhalten)")]
+
+
+def gain_punkte(e):
+    """Verstärkung je Punkt einer Kennlinie; ein stiller Kanal zählt als −120 dB."""
+    return [max(p.get("verstaerkung_db", p["aus_dbfs"] - p["ein_dbfs"]), -120.0) for p in e["punkte"]]
+
+
+def vergleich_fall(a, b, fa, fb):
+    art = a["art"]
+    e = {"art": art, "latenz": [fa["latenz_gemeldet"], fb["latenz_gemeldet"]]}
+    if art == "frequenzgang":
+        e.update(vergleich_frequenzgang(a, b))
+        kurz = f"Betrag {e['betrag_db']:.2f} dB bei {e['bei_hz']:.0f} Hz, Phase {e['phase_grad']:.1f}°"
+    elif art == "kennlinie":
+        ga, gb = gain_punkte(a), gain_punkte(b)
+        d = [abs(x - y) for x, y in zip(ga, gb)]
+        i = max(range(len(d)), key=lambda k: d[k])
+        e.update({"gain_db": d[i], "bei_dbfs": a["punkte"][i]["ein_dbfs"], "gain": [ga, gb]})
+        kurz = f"{e['gain_db']:.2f} dB bei {e['bei_dbfs']:.0f} dBFS (lautester Punkt {ga[-1]:.2f} / {gb[-1]:.2f} dB)"
+    elif art == "zeitverhalten":
+        e.update(vergleich_sprung(a, b))
+        t = lambda v: "–" if v is None else f"{v:.2f}" if v < 10 else f"{v:.0f}"
+        kurz = f"Attack 63 % {t(e['attack']['t63_ms'][0])} / {t(e['attack']['t63_ms'][1])} ms, Release {t(e['release']['t63_ms'][0])} / {t(e['release']['t63_ms'][1])} ms, eingeschwungen {e['attack']['ende_db'][0]:.2f} / {e['attack']['ende_db'][1]:.2f} dB"
+    elif art == "aliasprofil":
+        ma, mb = max(a["pegel"][0]["alias_db"]), max(b["pegel"][0]["alias_db"])
+        e["alias_db"] = [ma, mb]
+        kurz = f"stärkster Alias {ma:.0f} / {mb:.0f} dB"
+    elif art == "vorecho":
+        e["vor_latenz_energie_db"] = [a["vor_latenz_energie_db"], b["vor_latenz_energie_db"]]
+        kurz = f"Energie vor der Latenz {a['vor_latenz_energie_db']:.2f} / {b['vor_latenz_energie_db']:.2f} dB"
+    else:
+        e["toene"] = vergleich_harmonische(a, b)
+        kurz = "; ".join(f"{t['hz']:.0f} Hz THD {t['thd_db'][0]:.0f} / {t['thd_db'][1]:.0f} dB, Alias {t['alias_db'][0]:.0f} / {t['alias_db'][1]:.0f} dB" for t in e["toene"])
+    return e, kurz
+
+
 def abgleich(eigen_ordner):
-    reihe = json.loads((ZIEL / "eigen/reihe.json").read_text(encoding="utf-8"))
     ergebnis = {}
-    zeilen = []
-    for f in reihe["faelle"]:
-        name = f["name"]
-        try:
-            fa, a = lade(REF, name, "promb")
-            fb, b = lade(eigen_ordner, name, "multiband")
-        except FileNotFoundError as e:
-            print("fehlt:", name, e)
-            continue
-        art = a["art"]
-        e = {"art": art, "latenz": [fa["latenz_gemeldet"], fb["latenz_gemeldet"]]}
-        if art == "frequenzgang":
-            e.update(vergleich_frequenzgang(a, b))
-            kurz = f"Betrag {e['betrag_db']:.2f} dB bei {e['bei_hz']:.0f} Hz, Phase {e['phase_grad']:.1f}°"
-        elif art == "kennlinie":
-            e.update(vergleich_kennlinie(a, b))
-            kurz = f"{e['gain_db']:.2f} dB bei {e['bei_dbfs']:.0f} dBFS"
-        elif art == "zeitverhalten":
-            e.update(vergleich_sprung(a, b))
-            t = lambda v: "–" if v is None else f"{v:.1f}"
-            kurz = f"Attack 63 % {t(e['attack']['t63_ms'][0])} / {t(e['attack']['t63_ms'][1])} ms, Release {t(e['release']['t63_ms'][0])} / {t(e['release']['t63_ms'][1])} ms, Verlauf {e['verlauf_db']:.2f} dB"
-        else:
-            e["toene"] = vergleich_harmonische(a, b)
-            kurz = "; ".join(f"{t['hz']:.0f} Hz THD {t['thd_db'][0]:.0f} / {t['thd_db'][1]:.0f} dB, Alias {t['alias_db'][0]:.0f} / {t['alias_db'][1]:.0f} dB" for t in e["toene"])
-        ergebnis[name] = e
-        zeilen.append(f"| `{name}` | {e['latenz'][0]} / {e['latenz'][1]} | {kurz} |")
+    text = ["# Abgleich je Fall (erzeugt von tools/messplatz/mb_multiband_abgleich.py)\n", "Je Zeile: Vorbild / eigenes Gerät. Das Vorbild kommt aus den gespeicherten Messdaten.\n"]
+    kopf = "| Fall | Latenz | größte Abweichung (bei Sprung, Obertönen und Vor-Echo: Vorbild / eigen) |\n|---|---|---|"
+    for ref_name, reihe_name, ordner, titel in REIHEN:
+        ref = ZIEL / ref_name
+        ordner = eigen_ordner if ref_name == "referenz" else ROOT / ordner
+        reihe = json.loads((ZIEL / reihe_name / "reihe.json").read_text(encoding="utf-8"))
+        zeilen = []
+        for f in reihe["faelle"]:
+            name = f["name"]
+            try:
+                fa, a = lade(ref, name, "promb")
+                fb, b = lade(ordner, name, "multiband")
+            except FileNotFoundError as e:
+                print("fehlt:", name, e)
+                continue
+            e, kurz = vergleich_fall(a, b, fa, fb)
+            ergebnis[name] = e
+            zeilen.append(f"| `{name}` | {e['latenz'][0]} / {e['latenz'][1]} | {kurz} |")
+        text += [f"\n## {titel}\n", kopf] + zeilen
+        print(ref_name, len(zeilen), "Fälle verglichen")
     (ZIEL / "abgleich.json").write_text(json.dumps(ergebnis, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    kopf = "| Fall | Latenz Vorbild / eigen | größte Abweichung (bei Sprung und Obertönen: Vorbild / eigen) |\n|---|---|---|\n"
-    (ZIEL / "abgleich.md").write_text("# Abgleich je Fall (erzeugt von tools/messplatz/mb_multiband_abgleich.py)\n\n" + kopf + "\n".join(zeilen) + "\n", encoding="utf-8")
-    print(len(zeilen), "Fälle verglichen")
+    (ZIEL / "abgleich.md").write_text("\n".join(text) + "\n", encoding="utf-8")
 
     # Bilder: je Gruppe einige Fälle übereinander
     b = ZIEL / "bilder"
 
+    def wo(n):
+        """Referenzordner und Ordner des eigenen Geräts zu einem Fall."""
+        for ref_name, _, ordner, _ in REIHEN:
+            if (ZIEL / ref_name / n).is_dir():
+                return ZIEL / ref_name, (eigen_ordner if ref_name == "referenz" else ROOT / ordner)
+        raise FileNotFoundError(n)
+
     def fg(namen, datei, titel, ylim):
         kurven = []
         for n in namen:
-            _, a = lade(REF, n, "promb")
-            _, e = lade(eigen_ordner, n, "multiband")
+            _, a = lade(wo(n)[0], n, "promb")
+            _, e = lade(wo(n)[1], n, "multiband")
             kurven.append((f"Vorbild {n}", a["frequenz_hz"], a["betrag_db"], "-"))
             kurven.append((f"eigen {n}", e["frequenz_hz"], e["betrag_db"], "--"))
         bild(b / datei, titel, kurven, "Hz", "dB", logx=True, xlim=(20, 20000), ylim=ylim)
@@ -212,14 +248,18 @@ def abgleich(eigen_ordner):
     fg(["f_dyn_pegel-12", "f_dyn_pegel+12", "f_dyn_pegel_min"], "flanken-dynamisch.png", "Dynamisch: Band 200–2000 Hz, 24 dB/Okt, Bandpegel −12 / +12 / −30 dB", (-32, 14))
     fg(["f_lin_flanke6_pegel-12", "f_lin_flanke12_pegel-12", "f_lin_flanke48_pegel-12"], "flanken-linear.png", "Linear: Flanken 6 / 12 / 48 dB/Okt, Bandpegel −12 dB", (-13, 1))
     fg(["f_min_flanke6_pegel-12", "f_min_flanke18_pegel-12", "f_min_flanke48_pegel-12"], "flanken-minimal.png", "Minimal: Flanken 6 / 18 / 48 dB/Okt, Bandpegel −12 dB", (-13, 1))
-    fg(["f_dyn_flanke6_pegel-12", "f_dyn_flanke18_pegel-12", "f_dyn_schmal_pegel-12"], "flanken-dynamisch-abweichung.png", "Dynamisch, wo es abweicht: 6 und 18 dB/Okt, schmales Band 1–1,5 kHz", (-13, 1))
+    fg(["f_dyn_flanke6_pegel-12", "f_dyn_flanke18_pegel-12", "f_dyn_schmal_pegel-12"], "flanken-dynamisch-abweichung.png", "Dynamisch: 6 und 18 dB/Okt, schmales Band 1–1,5 kHz", (-13, 1))
+    fg(["d_m1_stumm", "d_m2_stumm", "f_dyn_solostumm2", "d_m8_stumm", "d_schmal_stumm"], "dynamisch-stumm.png", "Dynamisch, stumm: 6 / 12 / 24 / 48 dB/Okt und schmales Band", (-62, 2))
+    fg(["f_dyn_flanke12_48_pegel-12", "d_kanten_2_4_pegel-12", "d_kanten_2_8_pegel-24", "d_kanten_2_8_stumm"], "dynamisch-verschiedene-flanken.png", "Dynamisch, verschieden steile Kanten: 12/48 und 12/24 dB/Okt bei −12 dB, 12/48 bei −24 dB und stumm", (-30, 2))
+    fg(["d_m1p5_pegel-24", "d_m2p5_pegel-12", "d_m3p5_pegel-12", "d_m5p5_pegel-12", "d_m7p5_pegel-12"], "dynamisch-gebrochene-flanken.png", "Dynamisch, gebrochene Flanken: 9 (−24 dB), 15, 21, 33 und 45 dB/Okt (−12 dB)", (-16, 1))
+    fg(["lin_m1p5_pegel-12", "lin_m4p5_pegel-12", "min_m2p5_pegel-12", "min_m3p5_pegel-12"], "gebrochene-flanken-linear-minimal.png", "Linear 9 und 27 dB/Okt (stufenlos), Minimal 15 und 21 dB/Okt (wie 12 und 24)", (-13, 1))
     fg(["f_dyn_2neben_-6_-6", "f_lin_2neben_-6_-6", "f_dyn_solostumm2"], "nebeneinander-und-stumm.png", "Zwei Bänder nebeneinander (−6/−6 dB) und Stumm", (-36, 1))
 
     def phase(namen, datei, titel):
         kurven = []
         for n in namen:
-            _, a = lade(REF, n, "promb")
-            _, e = lade(eigen_ordner, n, "multiband")
+            _, a = lade(wo(n)[0], n, "promb")
+            _, e = lade(wo(n)[1], n, "multiband")
             kurven.append((f"Vorbild {n}", a["frequenz_hz"], abwickeln(a["phase_grad"]), "-"))
             kurven.append((f"eigen {n}", e["frequenz_hz"], abwickeln(e["phase_grad"]), "--"))
         bild(b / datei, titel, kurven, "Hz", "Grad", logx=True, xlim=(20, 20000))
@@ -229,8 +269,8 @@ def abgleich(eigen_ordner):
     def kl(namen, datei, titel):
         kurven = []
         for n in namen:
-            _, a = lade(REF, n, "promb")
-            _, e = lade(eigen_ordner, n, "multiband")
+            _, a = lade(wo(n)[0], n, "promb")
+            _, e = lade(wo(n)[1], n, "multiband")
             kurven.append((f"Vorbild {n}", [p["ein_dbfs"] for p in a["punkte"]], [p["aus_dbfs"] - p["ein_dbfs"] for p in a["punkte"]], "-"))
             kurven.append((f"eigen {n}", [p["ein_dbfs"] for p in e["punkte"]], [p["aus_dbfs"] - p["ein_dbfs"] for p in e["punkte"]], "--"))
         bild(b / datei, titel, kurven, "Eingang dBFS (1 kHz)", "Verstärkung dB")
@@ -241,8 +281,8 @@ def abgleich(eigen_ordner):
     def sp(namen, datei, titel, xlim):
         kurven = []
         for n in namen:
-            _, a = lade(REF, n, "promb")
-            _, e = lade(eigen_ordner, n, "multiband")
+            _, a = lade(wo(n)[0], n, "promb")
+            _, e = lade(wo(n)[1], n, "multiband")
             kurven.append((f"Vorbild {n}", a["verlauf"]["zeit_s"], a["verlauf"]["verstaerkung_db"], "-"))
             kurven.append((f"eigen {n}", e["verlauf"]["zeit_s"], e["verlauf"]["verstaerkung_db"], "--"))
         bild(b / datei, titel, kurven, "s", "Verstärkung dB", xlim=xlim)
@@ -250,6 +290,9 @@ def abgleich(eigen_ordner):
     sp(["s_attack020_release020", "s_attack050_release020", "s_attack075_release020"], "sprung-attack.png", "Attack 20 / 50 / 75 %", (0.28, 0.6))
     sp(["s_attack020_release000", "s_attack020_release020", "s_attack020_release050", "s_attack020_release075"], "sprung-release.png", "Release 0 / 20 / 50 / 75 %", (1.25, 3.3))
     sp(["s_lookahead05p0ms", "s_lookahead20p0ms", "s_lookahead_abgeschaltet"], "sprung-lookahead.png", "Lookahead 5 ms, 20 ms, abgeschaltet", (0.27, 0.32))
+    sp(["t_attack015", "t_attack025", "t_ohne_la_attack020", "t_breit_attack000"], "sprung-attack-schnell.png", "Attack am schnellen Ende: 15 und 25 %, 20 % ohne Lookahead, 0 % im ganzen Bereich", (0.298, 0.306))
+    sp(["t_exp_release000", "t_exp_attack050", "t_exp_release050", "t_auf_release000"], "sprung-unter-der-schwelle.png", "Unter der Schwelle: Expansion Release 0 / 20 / 50 %, Kompression aufwärts Release 0 %", (1.25, 2.4))
+    sp(["e_kopplung025_ausloeser_rechts", "e_kopplung050_ausloeser_rechts", "e_kopplung100_ausloeser_rechts"], "kopplung.png", "Stereo-Kopplung 25 / 50 / 100 %: Auslöser rechts, Pegeländerung links", (0.25, 0.6))
 
 
 if __name__ == "__main__":
