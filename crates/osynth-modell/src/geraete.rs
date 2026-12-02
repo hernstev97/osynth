@@ -445,7 +445,7 @@ impl EqTyp {
     /// Die Arten, die es bis r521 gab: Stufen des alten Parameters [`eq_param::TYP`] (seine
     /// Stufenzahl bleibt, damit Automation aus alten Projekten dieselbe Art trifft).
     pub const NAMEN_ALT: [&'static str; 8] = ["Glocke", "Tiefen-Shelf", "Höhen-Shelf", "Hochpass", "Tiefpass", "Kerbe", "Bandpass", "Kippe"];
-    const FLANKEN_BAND: [u32; 6] = [12, 24, 36, 48, 72, 96];
+    const FLANKEN_BAND: [u32; 7] = [12, 18, 24, 36, 48, 72, 96];
 
     pub fn name(self) -> &'static str {
         EqTyp::NAMEN[self as usize]
@@ -472,13 +472,13 @@ impl EqTyp {
         !matches!(self, EqTyp::Kippe | EqTyp::FlachKippe)
     }
 
-    /// Die wählbaren Flanken in dB je Oktave (leer: die Art hat keine Wahl). Glocke, Kerbe und
-    /// Bandpass gibt es in Schritten von 12 dB/Okt (ihr Vorbild ist ein Shelf bzw. Tiefpass der
-    /// halben Ordnung, auf die Bandfrequenz transformiert); die übrigen in allen Stufen aus
+    /// Die wählbaren Flanken in dB je Oktave (leer: die Art hat keine Wahl). Glocke und Kerbe
+    /// beginnen bei 12 dB/Okt (ihr Vorbild ist ein Shelf bzw. Tiefpass der halben Ordnung, auf
+    /// die Bandfrequenz transformiert); Bandpass und die übrigen haben alle Stufen aus
     /// [`EQ_FLANKEN`].
     pub fn flanken(self) -> &'static [u32] {
         match self {
-            EqTyp::Glocke | EqTyp::Kerbe | EqTyp::Bandpass => &EqTyp::FLANKEN_BAND,
+            EqTyp::Glocke | EqTyp::Kerbe => &EqTyp::FLANKEN_BAND,
             EqTyp::Kippe | EqTyp::FlachKippe => &[],
             _ => &EQ_FLANKEN,
         }
@@ -2293,8 +2293,11 @@ mod tests {
         assert_eq!(eq_param::ANZAHL, 784);
         // wirksame Flanke je Art
         let mut b = EqBand::neu(0, 1000.0);
+        b.flanke = 6;
+        assert_eq!(b.wirksame_flanke(), 12, "Glocke: ab 12 dB/Okt");
         b.flanke = 18;
-        assert_eq!(b.wirksame_flanke(), 12, "Glocke: 12er-Schritte");
+        assert_eq!((b.wirksame_flanke(), b.ordnung()), (18, 3));
+        assert_eq!(EqTyp::Bandpass.flanken(), &EQ_FLANKEN);
         b.flanke = 96;
         assert_eq!((b.wirksame_flanke(), b.ordnung()), (96, 16));
         b.typ = EqTyp::KippRegal;
@@ -2310,7 +2313,7 @@ mod tests {
         b.typ = EqTyp::Tiefpass;
         assert!(b.ist_steilwand());
         assert!(EqTyp::FlachKippe.hat_gain() && EqTyp::KippRegal.hat_gain() && !EqTyp::Allpass.hat_gain() && !EqTyp::FlachKippe.hat_guete());
-        assert_eq!(EqTyp::Glocke.flanken(), &[12, 24, 36, 48, 72, 96]);
+        assert_eq!(EqTyp::Glocke.flanken(), &[12, 18, 24, 36, 48, 72, 96]);
         assert_eq!(serde_json::to_string(&EqTyp::KippRegal).unwrap(), r#""kipp_regal""#);
         assert_eq!(serde_json::to_string(&EqTyp::Kippe).unwrap(), r#""kippe""#);
     }

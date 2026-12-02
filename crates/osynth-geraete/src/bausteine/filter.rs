@@ -294,6 +294,11 @@ pub const STEILWAND: [(f64, f64, f64); 6] = [
     (1.013006118821, 33.751892975193, 1.141179688357),
 ];
 
+/// Bandpass mit 6 dB/Okt: Zahl der Pole der Leiter (M)
+pub const BANDPASS_HALB_POLE: usize = 6;
+/// Bandpass mit 6 dB/Okt: Nullstelle je Pol, als Vielfaches der Polfrequenz (M: am Vorbild 2,3714)
+pub const BANDPASS_HALB_NULL: f64 = 2.3714;
+
 /// Flache Kippe: Mittenfrequenz des ersten der sechs Pol-Nullstellen-Paare in Hz; die weiteren
 /// liegen je 2,5 Oktaven höher (8,4 Hz … 48,7 kHz). (M) Am Vorbild abgelesen: fest in Hz,
 /// unabhängig von der Bandfrequenz, die nur den Pegel verschiebt.
@@ -391,6 +396,10 @@ impl Vorgabe {
             Art::Kippe => 1,
             Art::FlachKippe => 6,
             Art::Glocke | Art::Kerbe | Art::Bandpass if self.alt => 2,
+            // 12 dB/Okt je Stufe (gerade Ordnungen), dazu 18 dB/Okt (Ordnung 3) und beim Bandpass
+            // 6 dB/Okt (Ordnung 1) mit eigenen Vorbildern
+            Art::Bandpass if self.ordnung <= 1 => 1,
+            Art::Glocke | Art::Kerbe | Art::Bandpass if self.ordnung == 3 => 3,
             Art::Glocke | Art::Kerbe | Art::Bandpass => 2 * (self.ordnung / 2).clamp(1, MAX_ORDNUNG / 2),
             Art::Hochpass | Art::Tiefpass if self.ist_steilwand() => 12,
             _ => self.ordnung.clamp(1, MAX_ORDNUNG),
@@ -446,6 +455,57 @@ impl Vorgabe {
             (-0.5 * dk, (1.0 - 0.25 * dk * dk).max(0.0).sqrt())
         };
         match self.art {
+            // (M) Glocke mit 18 dB/Okt (M = 1,5): ein Shelf zweiter Ordnung in p = Q·(s + 1/s) mit
+            // den Radien g^(±1/4), dessen Dämpfung vom Gain abhängt: d² = 2·√2·cosh(ln(g)/4).
+            // Am Vorbild an 17 Gains von −24 bis +30 dB gemessen, Abweichung unter 0,001 dB.
+            // (Allgemein für M zwischen 1 und 2: d² = 2^(3−M)·cosh(ln(g)·√((2−M)/8)).)
+            Art::Glocke if n == 3 => {
+                let g = 10f64.powf(gain / 20.0);
+                let a = g.powf(0.25);
+                let dd = (2.0 * std::f64::consts::SQRT_2 * (0.25 * g.ln()).cosh()).sqrt();
+                if dd < 2.0 {
+                    let (re, im) = (-0.5 * dd, (1.0 - 0.25 * dd * dd).sqrt());
+                    let zn = bandpaar((a * re / q, a * im / q));
+                    let nn = bandpaar((re / (a * q), im / (a * q)));
+                    for i in 0..2 {
+                        dazu(zwei([zn[i][0], zn[i][1], 1.0], nn[i], 0));
+                    }
+                } else {
+                    // über etwa 30 dB zwei reelle Pole: je einer wird ein Teilfilter bei f0
+                    let w = (0.25 * dd * dd - 1.0).sqrt();
+                    for r in [0.5 * dd + w, 0.5 * dd - w] {
+                        dazu(zwei([1.0, r * a / q, 1.0], [1.0, r / (a * q)], 0));
+                    }
+                }
+            }
+            // (M) Kerbe mit 18 dB/Okt: Tiefpass der Ordnung 1,5, (1 + p/√2) / (p² + √3·p + 1), in
+            // p = 1/(Q·(s + 1/s)): zwei Teilfilter, eines mit der Nullstelle bei f0.
+            Art::Kerbe if n == 3 => {
+                let nn = bandpaar((-0.5 * 3f64.sqrt() / q, -0.5 / q));
+                dazu(kerbe([1.0, 0.0, 1.0], nn[0]));
+                dazu(zwei([1.0, 1.0 / (std::f64::consts::SQRT_2 * q), 1.0], nn[1], 0));
+            }
+            // (M) Bandpass mit 18 dB/Okt: derselbe Tiefpass in p = Q·(s + 1/s).
+            Art::Bandpass if n == 3 => {
+                let nn = bandpaar((-0.5 * 3f64.sqrt() / q, 0.5 / q));
+                dazu(zwei([0.0, 1.0 / (std::f64::consts::SQRT_2 * q), 0.0], nn[0], 1));
+                dazu(zwei([1.0, std::f64::consts::SQRT_2 / q, 1.0], nn[1], 0));
+            }
+            // (M) Bandpass mit 6 dB/Okt: Tiefpass der Ordnung 0,5 (3 dB/Okt) als Leiter aus Polen
+            // im Abstand von 2,5 Oktaven (1, 5,66, 32 … mal der Eckfrequenz) und Nullstellen
+            // dazwischen (das 2,3714-fache des Pols), in p = Q·(s + 1/s). Sechs Pole, fünf
+            // Nullstellen: Jeder Pol wird ein Teilfilter bei f0.
+            Art::Bandpass if n == 1 => {
+                for k in 0..BANDPASS_HALB_POLE {
+                    let pol = 2f64.powf(2.5 * k as f64);
+                    if k + 1 < BANDPASS_HALB_POLE {
+                        let null = pol * BANDPASS_HALB_NULL;
+                        dazu(zwei([pol / null, pol / q, pol / null], [1.0, pol / q], 0));
+                    } else {
+                        dazu(zwei([0.0, pol / q, 0.0], [1.0, pol / q], 1));
+                    }
+                }
+            }
             // (M) Glocke der Ordnung 2·M: Butterworth-Shelf der Ordnung M in p = Q·(s + 1/s).
             // M = 1 ist die gewohnte Glocke.
             Art::Glocke => {
@@ -1839,8 +1899,22 @@ mod tests {
         let v = Vorgabe::form(Art::Glocke, 300.0, 6.0, 1.0, 8, false);
         assert_eq!((v.ordnung(), e.satz(&v).n), (8, 4));
         assert!((db(v.soll(300.0)) - 6.0).abs() < 1e-9);
-        // ungerade Ordnung rundet bei Glocke, Kerbe und Bandpass auf die gerade darunter
-        assert_eq!(Vorgabe::form(Art::Kerbe, 300.0, 0.0, 1.0, 3, false).ordnung(), 2);
+        // Glocke, Kerbe, Bandpass: gerade Ordnungen, dazu 3 (18 dB/Okt) und beim Bandpass 1 (6 dB/Okt)
+        assert_eq!(Vorgabe::form(Art::Kerbe, 300.0, 0.0, 1.0, 5, false).ordnung(), 4);
+        assert_eq!([Art::Glocke, Art::Kerbe, Art::Bandpass].map(|a| Vorgabe::form(a, 300.0, 6.0, 1.0, 3, false).ordnung()), [3, 3, 3]);
+        assert_eq!([Art::Glocke, Art::Kerbe, Art::Bandpass].map(|a| Vorgabe::form(a, 300.0, 6.0, 1.0, 1, false).ordnung()), [2, 2, 1]);
+        // 18 dB/Okt: Spitze der Glocke genau der Gain, Kerbe mit Nullstelle bei f0, Bandpass mit 0 dB
+        for g in [-30.0, -6.0, 3.0, 12.0, 30.0, 45.0] {
+            let v = Vorgabe::form(Art::Glocke, 300.0, g, 1.0, 3, false);
+            assert!((db(v.soll(300.0)) - g).abs() < 1e-9 && db(v.soll(0.003)).abs() < 0.01 && e.satz(&v).n == 2, "{g}");
+        }
+        assert!(db(e.satz(&Vorgabe::form(Art::Kerbe, 1000.0, 0.0, 1.0, 3, false)).antwort(1000.0, fs)) < -300.0);
+        assert!(db(Vorgabe::form(Art::Bandpass, 1000.0, 0.0, 2.0, 3, false).soll(1000.0)).abs() < 1e-9);
+        // Bandpass 6 dB/Okt: 0 dB bei f0, eine Dekade daneben rund halb so viel Dämpfung (in dB) wie mit 12 dB/Okt
+        let (b6, b12) = (Vorgabe::form(Art::Bandpass, 1000.0, 0.0, 1.0, 1, false), Vorgabe::form(Art::Bandpass, 1000.0, 0.0, 1.0, 2, false));
+        assert!(db(b6.soll(1000.0)).abs() < 1e-9 && e.satz(&b6).n == 6);
+        let anteil = db(b6.soll(100.0)) / db(b12.soll(100.0));
+        assert!((0.45..0.7).contains(&anteil), "{} {}", db(b6.soll(100.0)), db(b12.soll(100.0)));
         // Kerbe höherer Ordnung: Nullstelle genau bei f0, in jedem Teilfilter
         let s = e.satz(&Vorgabe::form(Art::Kerbe, 1000.0, 0.0, 1.0, 8, false));
         assert_eq!(s.n, 4);
