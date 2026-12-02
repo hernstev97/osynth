@@ -33,7 +33,11 @@
 //! * Shelf: Tief- bzw. Hochpass zweiter Ordnung bei der Shelf-Frequenz, gleiche Güte, bei
 //!   jeder Flanke des Shelfs.
 //! * Auslöser „Frei“: Hochpass an der unteren und Tiefpass an der oberen Grenze, beide zweiter
-//!   Ordnung mit Güte 0,81; das Bandfilter entfällt.
+//!   Ordnung mit Güte 0,81; das Bandfilter entfällt. Zwischen den Grenzen heben die beiden
+//!   Filter zusammen leicht an (0,45 dB bei 400 … 2500 Hz), das Vorbild bleibt dort flach und
+//!   stimmt an Ecken und Flanken trotzdem mit ihnen überein (M: 13 Frequenzen). Ein flacher
+//!   Ausgleich in der Mitte des Bereichs ([`Detektor::frei_ausgleich`]) nimmt die Anhebung
+//!   heraus: größte Abweichung danach 0,15 dB statt 0,5 dB.
 //!
 //! Die Hüllkurve von Tief- und Hochpass (A, eigenes Verfahren): Das Filter liefert neben
 //! seinem Ausgang den um 90° gedrehten Bandpass `v` und den Gegenausgang. `v² − tp·hp` ist
@@ -42,7 +46,7 @@
 //! und Hochpass. Für einen Ton ist auch das ohne Welligkeit.
 //!
 //! Der Pegel ist der Spitzenwert: Ein Sinus mit der Spitze −20 dBFS im Durchlass ergibt −20 dBFS.
-use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeitglied, attack_s, detektor_guete, kennlinie2_betrag, knie_breite, release_s};
+use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeiten, Zeitglied, detektor_guete, kennlinie2_betrag, knie_breite};
 use super::{BLENDE_S, GLEITZEIT_S, TAKT};
 use crate::bausteine::filter::{Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{Einpol, LogRampe, Rampe};
@@ -119,6 +123,10 @@ pub struct Detektor {
     haupt: Svf,
     /// freier Auslöser: Hochpass an der unteren Grenze
     vor: Svf,
+    /// freier Auslöser: Ausgleich in der Mitte des Bereichs (Bandpass, dessen Ausgang mit
+    /// `mitte_anteil` dazukommt; 0 = kein Ausgleich)
+    mitte: Svf,
+    mitte_anteil: f64,
     /// geglättete Leistung von Tief- und Hochpass je Kanal (für das Frequenzverhältnis)
     e_tief: [f64; 2],
     e_hoch: [f64; 2],
@@ -132,6 +140,8 @@ impl Detektor {
             art: DetektorArt::Bandpass,
             haupt: Svf::default(),
             vor: Svf::default(),
+            mitte: Svf::default(),
+            mitte_anteil: 0.0,
             e_tief: [0.0; 2],
             e_hoch: [0.0; 2],
             glatt: Einpol::koeffizient(VERHAELTNIS_ZEIT_S, abtastrate),
@@ -170,14 +180,42 @@ impl Detektor {
         if art == DetektorArt::Frei {
             self.vor.setzen(a, FREI_Q, abtastrate);
             self.haupt.setzen(b, FREI_Q, abtastrate);
+            let (mitte, guete, anteil) = Detektor::frei_ausgleich(a, b, abtastrate);
+            self.mitte.setzen(mitte, guete, abtastrate);
+            self.mitte_anteil = anteil;
         } else {
             self.haupt.setzen(frequenz, Detektor::guete(art, q), abtastrate);
         }
     }
 
+    /// Ausgleich des freien Auslösers für die Grenzen `tief` < `hoch`: (Frequenz, Güte, Anteil).
+    /// Hoch- und Tiefpass heben in der Mitte zwischen den Grenzen zusammen um `G` an (wenn die
+    /// Grenzen einige Oktaven auseinanderliegen und nicht zu weit); ein Bandpass in der
+    /// geometrischen Mitte, mit dem Anteil `1/G − 1` dazugemischt, nimmt genau das heraus. Seine
+    /// Güte ist so gewählt, dass er an den Grenzen selbst kaum noch wirkt (15 % seiner Tiefe).
+    pub fn frei_ausgleich(tief: f64, hoch: f64, abtastrate: f64) -> (f64, f64, f64) {
+        let grenze = |f: f64| (std::f64::consts::PI * f.clamp(1.0, 0.45 * abtastrate) / abtastrate).tan();
+        let (gt, gh) = (grenze(tief), grenze(hoch));
+        let mitte = (tief.max(1.0) * hoch.max(1.0)).sqrt();
+        if !(gh > gt) {
+            return (mitte, 1.0, 0.0);
+        }
+        let gm = grenze(mitte);
+        // Betrag von Hochpass (bei gm/gt) und Tiefpass (bei gm/gh), beide mit der Güte FREI_Q
+        let nenner = |w: f64| ((1.0 - w * w).powi(2) + (w / FREI_Q).powi(2)).sqrt();
+        let (wt, wh) = (gm / gt, gm / gh);
+        let anhebung = wt * wt / nenner(wt) / nenner(wh);
+        if anhebung <= 1.0 {
+            return (mitte, 1.0, 0.0);
+        }
+        let weite = (gh / gt).sqrt();
+        (mitte, (2.25 / (weite - 1.0 / weite)).clamp(0.3, 8.0), 1.0 / anhebung - 1.0)
+    }
+
     pub fn zuruecksetzen(&mut self) {
         self.haupt.zuruecksetzen();
         self.vor.zuruecksetzen();
+        self.mitte.zuruecksetzen();
         self.e_tief = [0.0; 2];
         self.e_hoch = [0.0; 2];
     }
@@ -185,6 +223,7 @@ impl Detektor {
     pub fn ohne_winzig(&mut self) {
         self.haupt.ohne_winzig();
         self.vor.ohne_winzig();
+        self.mitte.ohne_winzig();
         for v in self.e_tief.iter_mut().chain(&mut self.e_hoch) {
             if *v < 1e-60 {
                 *v = 0.0;
@@ -197,7 +236,11 @@ impl Detektor {
     pub fn schritt(&mut self, c: usize, x: f64) -> f64 {
         let (v, tp, hp) = match self.art {
             DetektorArt::Frei => {
-                let (_, _, h) = self.vor.schritt(c, x);
+                let (_, _, mut h) = self.vor.schritt(c, x);
+                if self.mitte_anteil != 0.0 {
+                    let (b, _, _) = self.mitte.schritt(c, h);
+                    h += self.mitte_anteil * self.mitte.k * b;
+                }
                 self.haupt.schritt(c, h)
             }
             _ => self.haupt.schritt(c, x),
@@ -327,7 +370,7 @@ impl Bandregler {
             detektor: Detektor::neu(abtastrate),
             zeit: Zeitglied::default(),
             auto: AutoBezug::default(),
-            koeff: ZeitKoeffizienten::neu(0.003, 0.236, 0.065, abtastrate / UNTERTAKT as f64),
+            koeff: ZeitKoeffizienten::neu(&Zeiten::neu(EqTyp::Glocke, 1000.0, 1.0, 0.5, 0.5), abtastrate / UNTERTAKT as f64),
             anstieg: Einpol::koeffizient(AUTO_ANSTIEG_S, abtastrate / UNTERTAKT as f64),
             knie_db: 4.0,
             a0: 1.0,
@@ -472,8 +515,7 @@ impl Bandregler {
         let (f, q) = (self.frequenz.wert(), self.q.wert());
         self.detektor.einstellen(Detektor::art_fuer(a.typ, self.ausloeser), f, q, self.tief, self.hoch, self.abtastrate);
         let rate = self.abtastrate / UNTERTAKT as f64;
-        let (lang, kurz) = release_s(a.typ, f, q, self.release);
-        self.koeff = ZeitKoeffizienten::neu(attack_s(a.typ, f, q, self.attack), lang, kurz, rate);
+        self.koeff = ZeitKoeffizienten::neu(&Zeiten::neu(a.typ, f, q, self.attack, self.release), rate);
         self.knie_db = knie_breite(a.typ, q, self.dynamik_db.wert());
     }
 
@@ -742,19 +784,30 @@ mod tests {
             assert!((db + 20.0 - soll).abs() < 0.6, "{art:?} {f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 0.01, "{art:?} {f} Hz: Welligkeit {welligkeit} dB");
         }
-        // frei 400 … 2500 Hz (Referenz `f_400_2500_*`)
-        for (f, soll) in [(100.0, -23.9), (200.0, -11.7), (400.0, -1.79), (1000.0, 0.0), (2400.0, -1.46), (4000.0, -8.12), (6000.0, -15.85)] {
+        // frei 400 … 2500 Hz (Referenz `f_400_2500_*`: Pegel, bei dem die halbe Dynamik
+        // erreicht ist, gegen den bei Auslöser „Band“ in der Bandmitte)
+        for (f, soll) in [(100.0, -23.93), (200.0, -11.67), (300.0, -5.06), (400.0, -1.79), (500.0, -0.55), (800.0, -0.07), (1000.0, 0.03), (1500.0, -0.08), (2400.0, -1.46), (3000.0, -3.74), (4000.0, -8.12), (6000.0, -15.85), (12_000.0, -31.49)] {
             let mut d = Detektor::neu(fs);
             d.einstellen(DetektorArt::Frei, 0.0, 0.0, 400.0, 2500.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
-            assert!((db + 20.0 - soll).abs() < 0.5, "frei {f} Hz: {:.2} statt {soll}", db + 20.0);
+            assert!((db + 20.0 - soll).abs() < 0.3, "frei {f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 0.01, "frei {f} Hz: Welligkeit {welligkeit} dB");
         }
+        // frei 2000 … 8000 Hz: in der Mitte flach (Referenz `f_2000_8000_p12`); ganz offen
+        // (10 Hz … 20 kHz) überall (Referenz `f_voll_*` bis 4 kHz)
+        for (tief, hoch, f) in [(2000.0, 8000.0, 4000.0), (10.0, 20_000.0, 50.0), (10.0, 20_000.0, 1000.0), (10.0, 20_000.0, 4000.0)] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(DetektorArt::Frei, 0.0, 0.0, tief, hoch, fs);
+            let (db, _) = pegel(&mut d, f, 0.1, fs);
+            assert!((db + 20.0).abs() < 0.15, "frei {tief} … {hoch}, {f} Hz: {:.2}", db + 20.0);
+        }
+        // liegen die Grenzen eng beieinander, gibt es nichts auszugleichen
+        assert_eq!(Detektor::frei_ausgleich(900.0, 1100.0, fs).2, 0.0);
+        assert_eq!(Detektor::frei_ausgleich(1100.0, 900.0, fs).2, 0.0);
         // vertauschte Grenzen schaden nicht, Stille bleibt Stille
         let mut d = Detektor::neu(fs);
         d.einstellen(DetektorArt::Frei, 0.0, 0.0, 2500.0, 400.0, fs);
-        // (mitten im Durchlass heben die beiden Filter mit Güte 0,81 zusammen um 0,45 dB an)
-        assert!((pegel(&mut d, 1000.0, 0.1, fs).0 + 20.0 - 0.45).abs() < 0.1);
+        assert!((pegel(&mut d, 1000.0, 0.1, fs).0 + 20.0).abs() < 0.1);
         let mut d = Detektor::neu(fs);
         d.einstellen(DetektorArt::Tiefpass, 1000.0, 0.5, 0.0, 0.0, fs);
         assert_eq!(d.schritt(0, 0.0), 0.0);

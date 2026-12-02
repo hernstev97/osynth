@@ -417,7 +417,7 @@ impl Dynamik {
 // ```text
 // Quelle → Detektorfilter → Hüllkurve (Spitze) → Pegel in dBFS
 //   → Kennlinie: Betrag = min(Knie(Pegel − Schwelle), |Dynamik|)        [dB]
-//   → Zeitglied (Attack ein Pol, Release zwei Zustände)                 [dB]
+//   → Zeitglied (Halten, Attack ein Pol, Release zwei Zustände)         [dB]
 //   → Mischung zwischen dem Filter mit Gain und dem Filter mit Gain + Dynamik
 // ```
 
@@ -462,15 +462,23 @@ pub const ATTACK_MIN_MS: [(f64, f64); 5] = [(0.1, 4.45), (0.3, 3.38), (1.0, 1.07
 /// Shelf: kürzeste Attack-Zeit in ms und Faktor zur wirksamen Frequenz (M bei 1 kHz, A sonst)
 pub const ATTACK_TIEF: (f64, f64) = (2.73, 0.04);
 pub const ATTACK_HOCH: (f64, f64) = (2.17, 3.0);
-/// Release: langsamer Pol in ms bei 0 % und der Zuwachs bis 100 % (wächst mit dem Quadrat) (M)
-pub const RELEASE_LANG_MS: (f64, f64) = (110.0, 478.0);
-/// Release: schneller Pol in ms bei 0 % und der Zuwachs bis 100 % (M)
-pub const RELEASE_KURZ_MS: (f64, f64) = (11.0, 202.0);
-/// Faktor auf den schnellen Pol über der wirksamen Frequenz (M: grob, unter 1 kHz länger)
-pub const RELEASE_KURZ_FAKTOR: [(f64, f64); 4] = [(30.0, 2.0), (100.0, 1.6), (300.0, 1.2), (1000.0, 1.0)];
-/// Zeit, in der sich der langsame Zustand des Zeitglieds lädt (M aus Stößen von 2 bis 250 ms:
-/// 50 ms trifft den Rücklauf bei Attack ab 50 % auf 0,5 dB; bei Attack 0 % bis 2,4 dB daneben)
-pub const LADEZEIT_S: f64 = 0.050;
+/// Release über dem Reglerstand: (Anteil, langsamer Pol in ms, schneller Pol in ms), dazwischen
+/// linear. (M bei 1 kHz, Q 1 in 5-%-Schritten: Die Zeiten wachsen stückweise linear mit Knicken
+/// bei 1/7, 5/14 und 5/7 des Reglerwegs; mit dem Haltezustand davor trifft das den Rücklauf nach
+/// langem Halten bei jedem Stand auf 0,03 dB.)
+pub const RELEASE_STUETZEN: [(f64, f64, f64); 5] = [(0.0, 110.4, 0.4), (1.0 / 7.0, 113.4, 1.4), (5.0 / 14.0, 181.6, 25.4), (5.0 / 7.0, 336.0, 81.5), (1.0, 616.2, 183.3)];
+/// Faktor auf den schnellen Pol über der Bandfrequenz (M: unter 1 kHz länger; 30 Hz … 12 kHz)
+pub const RELEASE_KURZ_FAKTOR: [(f64, f64); 4] = [(30.0, 1.5), (100.0, 1.4), (300.0, 1.1), (1000.0, 1.0)];
+/// Tiefen-Shelf: Faktoren auf den langsamen und den schnellen Pol (M bei 1 kHz)
+pub const RELEASE_TIEF_FAKTOR: (f64, f64) = (1.07, 1.12);
+/// Haltezustand: Zeit in ms, mit der das Ziel der Regelung nach einem Pegelabfall nachgibt, über
+/// der Bandfrequenz (M aus dem Rücklauf bei Release 0 %; unabhängig von Sprunghöhe, Dynamik,
+/// Attack und Release: 9,2 … 12,1 ms bei 1 kHz)
+pub const HALTEN_MS: [(f64, f64); 7] = [(30.0, 45.0), (40.0, 39.0), (100.0, 27.7), (300.0, 16.7), (1000.0, 11.5), (3000.0, 10.4), (12_000.0, 9.75)];
+/// Ladezeit des langsamen Zustands in ms über dem Reglerstand des Attack `p`:
+/// `a + b · (1 − p)^c`. (M aus Stößen von 2 bis 250 ms bei Attack 0 / 50 / 100 %:
+/// 127 / 56,5 / 50,5 ms; A: der Verlauf dazwischen)
+pub const LADEN_MS: (f64, f64, f64) = (50.5, 76.5, 3.7);
 /// Automatische Schwelle: Der Bezugspegel zählt nie tiefer als dieser Pegel in dBFS (M)
 pub const AUTO_BODEN_DB: f64 = -40.0;
 /// Automatische Schwelle: Zeit, in der der Bezugspegel einem lauteren Pegel folgt (A: am
@@ -542,65 +550,140 @@ pub fn attack_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> f64 {
 }
 
 /// Die beiden Zeitkonstanten des Release in Sekunden (langsam, schnell) beim Reglerstand
-/// `anteil` (0 … 1); beide wachsen mit dem Quadrat. (M)
+/// `anteil` (0 … 1), siehe [`RELEASE_STUETZEN`]. (M)
 pub fn release_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> (f64, f64) {
-    let p2 = anteil.clamp(0.0, 1.0).powi(2);
-    // Shelf: gemessen bei 1 kHz wie eine Glocke um 100 Hz
-    let f = if typ == EqTyp::TiefenRegal { 0.1 * frequenz } else { wirksame_frequenz(typ, frequenz, q) };
-    let faktor = tabelle(f, &RELEASE_KURZ_FAKTOR);
-    ((RELEASE_LANG_MS.0 + p2 * RELEASE_LANG_MS.1) * 1e-3, (RELEASE_KURZ_MS.0 + p2 * RELEASE_KURZ_MS.1) * faktor * 1e-3)
+    let p = anteil.clamp(0.0, 1.0);
+    let (mut lang, mut kurz) = (RELEASE_STUETZEN[4].1, RELEASE_STUETZEN[4].2);
+    for w in RELEASE_STUETZEN.windows(2) {
+        if p <= w[1].0 {
+            let t = (p - w[0].0) / (w[1].0 - w[0].0);
+            (lang, kurz) = (w[0].1 + t * (w[1].1 - w[0].1), w[0].2 + t * (w[1].2 - w[0].2));
+            break;
+        }
+    }
+    let _ = q;
+    kurz *= tabelle(frequenz, &RELEASE_KURZ_FAKTOR);
+    if typ == EqTyp::TiefenRegal {
+        lang *= RELEASE_TIEF_FAKTOR.0;
+        kurz *= RELEASE_TIEF_FAKTOR.1;
+    }
+    (lang * 1e-3, kurz * 1e-3)
 }
 
-/// Zeitverhalten des Versatzes (Beträge in dB). Zwei Zustände:
+/// Zeitkonstante des Haltezustands in Sekunden, siehe [`HALTEN_MS`]. Breite Glocken (Güte unter
+/// 1 am Vorbild) halten wie ein Band entsprechend tieferer Frequenz (M: Q 0,3 bei 1 kHz wie
+/// 300 Hz; darunter nicht weiter). Schmale Bänder halten wie Q 1: Was am Vorbild dazukommt
+/// (rund 2 ms bei Q 10 und 40), bringt hier das Ausklingen des Detektorfilters selbst mit.
+pub fn halten_s(typ: EqTyp, frequenz: f64, q: f64) -> f64 {
+    let f = match typ {
+        EqTyp::TiefenRegal | EqTyp::HoehenRegal => frequenz,
+        _ => frequenz * guete_vorbild(typ, q).clamp(0.3, 1.0),
+    };
+    tabelle(f, &HALTEN_MS) * 1e-3
+}
+
+/// Ladezeit des langsamen Zustands in Sekunden beim Reglerstand `attack` (0 … 1), siehe
+/// [`LADEN_MS`].
+pub fn laden_s(attack: f64) -> f64 {
+    (LADEN_MS.0 + LADEN_MS.1 * (1.0 - attack.clamp(0.0, 1.0)).powf(LADEN_MS.2)) * 1e-3
+}
+
+/// Zeitverhalten des Versatzes (Beträge in dB). Vier Zustände hintereinander, so am Vorbild
+/// gemessen (Stöße von 2 bis 250 ms bei Attack 0 / 50 / 100 % und Release 0 / 50 / 100 %:
+/// Effektivwert der Abweichung 0,16 dB; Rücklauf nach langem Halten: unter 0,03 dB):
 ///
-/// * `schnell` ist der Ausgang. Steigt das Ziel, läuft er mit dem Attack dorthin (ein Pol;
-///   M: unabhängig von der Sprunghöhe). Fällt es, läuft er mit dem schnellen Release-Pol zum
-///   größeren aus Ziel und `langsam`.
-/// * `langsam` lädt sich mit [`LADEZEIT_S`] zum Ziel und fällt mit dem langsamen Pol.
+/// * `halten`: das Ziel der Regelung. Es springt sofort nach oben und gibt nach einem
+///   Pegelabfall mit einer festen, kurzen Zeit nach ([`halten_s`], rund 11 ms bei 1 kHz).
+/// * `anstieg`: läuft mit dem Attack zu `halten` hinauf (ein Pol; M: unabhängig von der
+///   Sprunghöhe) und fällt mit ihm sofort. Nach einem kurzen Stoß steigt der Versatz deshalb
+///   noch einige Millisekunden weiter, bis er `halten` trifft.
+/// * `langsam`: lädt sich aus `halten` mit der Ladezeit ([`laden_s`], je nach Attack 50 bis
+///   127 ms) und fällt mit dem langsamen Release-Pol zu `halten`.
+/// * `schnell` ist der Ausgang: folgt `anstieg` nach oben sofort und fällt mit dem schnellen
+///   Release-Pol zum größeren aus `anstieg` und `langsam`.
 ///
-/// Nach langem Halten sind beide gleich, und der Rücklauf ist die Antwort zweier Pole
-/// hintereinander (M: Restfehler unter 0,6 % des Wegs). Nach einem kurzen Stoß ist `langsam`
-/// kaum geladen, der Rücklauf beginnt schnell und läuft langsam aus (M).
+/// Nach langem Halten sind alle gleich, und der Rücklauf ist die Antwort dreier Pole
+/// hintereinander (Halten, langsam, schnell; S-förmig). Nach einem kurzen Stoß ist `langsam`
+/// kaum geladen: Der Rücklauf beginnt schnell und läuft langsam aus.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Zeitglied {
-    pub schnell: f64,
+    pub halten: f64,
+    pub anstieg: f64,
     pub langsam: f64,
+    pub schnell: f64,
 }
 
 /// Koeffizienten des Zeitglieds für eine feste Schrittweite.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ZeitKoeffizienten {
     pub attack: f64,
+    pub halten: f64,
+    pub laden: f64,
     pub lang: f64,
     pub kurz: f64,
-    pub laden: f64,
+}
+
+/// Zeiten des Zeitglieds in Sekunden.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zeiten {
+    pub attack_s: f64,
+    pub halten_s: f64,
+    pub laden_s: f64,
+    pub lang_s: f64,
+    pub kurz_s: f64,
+}
+
+impl Zeiten {
+    /// Zeiten eines Bands der Art `typ` bei den Reglerständen `attack` und `release` (0 … 1).
+    pub fn neu(typ: EqTyp, frequenz: f64, q: f64, attack: f64, release: f64) -> Zeiten {
+        let (lang_s, kurz_s) = release_s(typ, frequenz, q, release);
+        Zeiten { attack_s: attack_s(typ, frequenz, q, attack), halten_s: halten_s(typ, frequenz, q), laden_s: laden_s(attack), lang_s, kurz_s }
+    }
 }
 
 impl ZeitKoeffizienten {
     /// `rate`: Schritte je Sekunde.
-    pub fn neu(attack_s: f64, release_lang_s: f64, release_kurz_s: f64, rate: f64) -> ZeitKoeffizienten {
+    pub fn neu(z: &Zeiten, rate: f64) -> ZeitKoeffizienten {
         ZeitKoeffizienten {
-            attack: Einpol::koeffizient(attack_s, rate),
-            lang: Einpol::koeffizient(release_lang_s, rate),
-            kurz: Einpol::koeffizient(release_kurz_s, rate),
-            laden: Einpol::koeffizient(LADEZEIT_S, rate),
+            attack: Einpol::koeffizient(z.attack_s, rate),
+            halten: Einpol::koeffizient(z.halten_s, rate),
+            laden: Einpol::koeffizient(z.laden_s, rate),
+            lang: Einpol::koeffizient(z.lang_s, rate),
+            kurz: Einpol::koeffizient(z.kurz_s, rate),
         }
     }
 }
 
 impl Zeitglied {
+    /// Alle Zustände auf denselben Wert (wie nach langem Halten).
+    pub fn auf(wert: f64) -> Zeitglied {
+        Zeitglied { halten: wert, anstieg: wert, langsam: wert, schnell: wert }
+    }
+
     /// Ein Schritt zum Ziel `ziel` (Betrag in dB, ≥ 0); liefert den Ausgang.
     #[inline]
     pub fn schritt(&mut self, ziel: f64, k: &ZeitKoeffizienten) -> f64 {
-        self.langsam += (ziel - self.langsam) * if ziel > self.langsam { k.laden } else { k.lang };
-        if ziel > self.schnell {
-            self.schnell += (ziel - self.schnell) * k.attack;
+        if ziel > self.halten {
+            self.halten = ziel;
         } else {
-            self.schnell += (self.langsam.max(ziel) - self.schnell) * k.kurz;
+            self.halten += (ziel - self.halten) * k.halten;
+        }
+        if self.halten > self.anstieg {
+            self.anstieg += (self.halten - self.anstieg) * k.attack;
+        } else {
+            self.anstieg = self.halten;
+        }
+        self.langsam += (self.halten - self.langsam) * if self.halten > self.langsam { k.laden } else { k.lang };
+        if self.anstieg > self.schnell {
+            self.schnell = self.anstieg;
+        } else {
+            self.schnell += (self.anstieg.max(self.langsam) - self.schnell) * k.kurz;
         }
         // in der Ruhe genau 0 (keine denormalen Zahlen, das Band kann abschalten)
-        if self.schnell < 1e-7 && ziel == 0.0 {
+        if ziel == 0.0 && self.schnell < 1e-7 && self.halten < 1e-7 {
             self.schnell = 0.0;
+            self.halten = 0.0;
+            self.anstieg = 0.0;
             if self.langsam < 1e-7 {
                 self.langsam = 0.0;
             }
@@ -824,13 +907,23 @@ mod tests {
             let ist = attack_s(typ, 1000.0, 0.5, p / 100.0) * 1e3;
             assert!((ist / soll - 1.0).abs() < 0.05, "{typ:?} {p} %: {ist:.2} ms statt {soll:.2} ms");
         }
-        // Release: (Prozent, langsamer Pol, schneller Pol in ms), Referenz `z2_release_*`, `z_rel_fein_*`
-        for (p, lang, kurz) in [(0.0, 110.0, 11.0), (50.0, 236.5, 65.0), (100.0, 588.0, 213.0), (30.0, 161.0, 32.0), (70.0, 315.0, 102.0), (90.0, 509.0, 166.0)] {
+        // Release: (Prozent, langsamer Pol, schneller Pol in ms) aus der Anpassung mit dem
+        // Haltezustand davor, Referenz `z2_release_*`, `z_rel_fein_*`
+        for (p, lang, kurz) in [(5.0, 111.2, 1.0), (20.0, 131.6, 7.8), (30.0, 163.5, 18.9), (40.0, 200.2, 32.1), (50.0, 243.9, 47.1), (60.0, 286.6, 63.5), (70.0, 329.8, 79.2), (80.0, 420.3, 112.2), (90.0, 518.3, 148.2), (100.0, 616.2, 183.3)] {
             let (l, k) = release_s(EqTyp::Glocke, 1000.0, 1.0 / Q_ZAEHLUNG, p / 100.0);
-            assert!((l * 1e3 / lang - 1.0).abs() < 0.12 && (k * 1e3 / kurz - 1.0).abs() < 0.15, "Release {p} %: {:.0}/{:.0} ms statt {lang}/{kurz}", l * 1e3, k * 1e3);
+            assert!((l * 1e3 / lang - 1.0).abs() < 0.01 && (k * 1e3 - kurz).abs() < 1.0, "Release {p} %: {:.1}/{:.1} ms statt {lang}/{kurz}", l * 1e3, k * 1e3);
         }
-        // unter 1 kHz ist der schnelle Pol länger
-        assert!(release_s(EqTyp::Glocke, 100.0, 1.0 / Q_ZAEHLUNG, 1.0).1 > 0.300);
+        // unter 1 kHz ist der schnelle Pol länger (Referenz `z_rel_f_100_100`: 260 ms), und das
+        // Ziel hält länger (27,7 ms statt 11,5 ms)
+        assert!((release_s(EqTyp::Glocke, 100.0, 1.0 / Q_ZAEHLUNG, 1.0).1 * 1e3 - 260.0).abs() < 8.0);
+        for (f, q_v, soll) in [(1000.0, 1.0, 11.5), (100.0, 1.0, 27.7), (300.0, 1.0, 16.7), (12_000.0, 1.0, 9.75), (1000.0, 0.3, 16.4), (1000.0, 10.0, 11.5)] {
+            let ist = halten_s(EqTyp::Glocke, f, q_v / Q_ZAEHLUNG) * 1e3;
+            assert!((ist - soll).abs() < 0.5, "Halten {f} Hz, Q {q_v}: {ist:.1} ms statt {soll}");
+        }
+        // Ladezeit des langsamen Zustands bei Attack 0 / 50 / 100 %
+        for (p, soll) in [(0.0, 127.0), (0.5, 56.5), (1.0, 50.5)] {
+            assert!((laden_s(p) * 1e3 - soll).abs() < 0.5, "Laden {p}: {:.1} ms statt {soll}", laden_s(p) * 1e3);
+        }
         // Reglerstand außerhalb von 0 … 1 wird begrenzt
         assert_eq!(attack_s(EqTyp::Glocke, 1000.0, 0.7, 5.0), attack_s(EqTyp::Glocke, 1000.0, 0.7, 1.0));
         assert_eq!(attack_s(EqTyp::Glocke, 1000.0, 0.7, -5.0), attack_s(EqTyp::Glocke, 1000.0, 0.7, 0.0));
@@ -841,8 +934,7 @@ mod tests {
     fn verlauf(abschnitte: &[(f64, f64)], attack: f64, release: f64, wann: &[f64]) -> Vec<f64> {
         let rate = 12_000.0;
         let q = 1.0 / Q_ZAEHLUNG;
-        let (lang, kurz) = release_s(EqTyp::Glocke, 1000.0, q, release);
-        let k = ZeitKoeffizienten::neu(attack_s(EqTyp::Glocke, 1000.0, q, attack), lang, kurz, rate);
+        let k = ZeitKoeffizienten::neu(&Zeiten::neu(EqTyp::Glocke, 1000.0, q, attack, release), rate);
         let mut z = Zeitglied::default();
         let mut aus = vec![f64::NAN; wann.len()];
         let mut schritt = 0u64;
@@ -867,29 +959,50 @@ mod tests {
             let v = verlauf(&[(hoehe, 0.1)], 0.5, 0.5, &[0.00338, 0.0078]);
             assert!((v[0] / hoehe - 0.632).abs() < 0.02 && (v[1] / hoehe - 0.9).abs() < 0.02, "Höhe {hoehe}: {v:?}");
         }
-        // Release 50 % nach langem Halten von 12 dB: gemessen −11,38 / −9,91 / −6,76 / −4,54 / −1,99 / −0,27 dB
-        let v = verlauf(&[(12.0, 3.0), (0.0, 2.0)], 0.5, 0.5, &[3.05, 3.1, 3.2, 3.3, 3.5, 4.0]);
-        for (ist, soll) in v.iter().zip([11.38, 9.91, 6.76, 4.54, 1.99, 0.27]) {
-            assert!((ist - soll).abs() < 0.25, "Release 50 %: {v:?}");
+        // Release nach langem Halten von 12 dB (Referenz `z2_release_0`, `z1_attack_50`,
+        // `z2_release_100`): Zeit nach dem Abfall in ms und Minderung in dB
+        let nach = |release: f64, zeiten: &[f64]| {
+            let wann: Vec<f64> = zeiten.iter().map(|t| 3.0 + t * 1e-3).collect();
+            verlauf(&[(12.0, 3.0), (0.0, 5.0)], 0.5, release, &wann)
+        };
+        for (release, zeiten, soll) in [
+            (0.0, [10.0, 20.0, 40.0, 100.0, 200.0, 500.0], [11.70, 10.95, 9.27, 5.41, 2.21, 0.15]),
+            (0.5, [10.0, 20.0, 50.0, 100.0, 200.0, 500.0], [11.96, 11.88, 11.38, 9.91, 6.76, 1.99]),
+            (1.0, [20.0, 100.0, 200.0, 500.0, 1000.0, 2000.0], [11.98, 11.61, 10.73, 7.36, 3.46, 0.66]),
+        ] {
+            let v = nach(release, &zeiten);
+            for (ist, soll) in v.iter().zip(soll) {
+                assert!((ist - soll).abs() < 0.12, "Release {release}: {v:?} statt {soll:?}");
+            }
         }
-        // Release 0 % und 100 % (Referenz `z2_release_0`, `z2_release_100`)
-        let v = verlauf(&[(12.0, 3.0), (0.0, 2.0)], 0.5, 0.0, &[3.05, 3.1, 3.2, 3.5]);
-        for (ist, soll) in v.iter().zip([8.44, 5.43, 2.16, 0.15]) {
-            assert!((ist - soll).abs() < 0.3, "Release 0 %: {v:?}");
-        }
-        let v = verlauf(&[(12.0, 4.0), (0.0, 4.5)], 0.5, 1.0, &[4.2, 4.5, 5.0, 6.0]);
-        for (ist, soll) in v.iter().zip([10.73, 7.36, 3.46, 0.66]) {
-            assert!((ist - soll).abs() < 0.4, "Release 100 %: {v:?}");
-        }
-        // kurzer Stoß (10 ms, Attack und Release 50 %): schneller Rücklauf, dann langsames
-        // Auslaufen; gemessen 6,37 / 3,82 / 1,91 / 0,52 dB nach 50 / 100 / 200 / 500 ms
-        let v = verlauf(&[(12.0, 0.0115), (0.0, 1.0)], 0.5, 0.5, &[0.0615, 0.1115, 0.2115, 0.5115]);
-        for (ist, soll) in v.iter().zip([6.37, 3.82, 1.91, 0.52]) {
-            assert!((ist - soll).abs() < 0.5, "Stoß 10 ms: {v:?}");
+        // Stöße (Referenz `z_stoesse_a*_r*`): Länge des Stoßes in ms, Attack, Release, Zeiten
+        // nach dem Stoß in ms und Minderung in dB. Wie lange die Minderung anlag und wie der
+        // Attack steht, bestimmt den Rücklauf.
+        for (laenge, attack, release, zeiten, soll) in [
+            (2.0, 0.0, 0.0, [5.0, 10.0, 20.0, 50.0, 100.0], [8.32, 4.96, 1.69, 0.80, 0.52]),
+            (10.0, 0.0, 0.0, [5.0, 10.0, 20.0, 50.0, 100.0], [8.33, 4.96, 1.71, 1.28, 0.82]),
+            (50.0, 0.0, 0.0, [5.0, 10.0, 20.0, 50.0, 100.0], [8.33, 4.96, 4.09, 3.24, 2.07]),
+            (250.0, 0.0, 0.0, [5.0, 10.0, 20.0, 50.0, 100.0], [10.37, 10.15, 9.53, 7.39, 4.73]),
+            (10.0, 0.0, 0.5, [10.0, 20.0, 50.0, 100.0, 200.0], [11.22, 9.65, 5.93, 2.95, 1.15]),
+            (50.0, 0.0, 0.5, [10.0, 20.0, 50.0, 100.0, 200.0], [11.22, 9.94, 7.20, 4.72, 2.64]),
+            (2.0, 0.5, 0.0, [5.0, 10.0, 20.0, 50.0, 100.0], [8.07, 4.96, 1.83, 1.46, 0.94]),
+            (50.0, 0.5, 0.0, [5.0, 10.0, 20.0, 50.0, 100.0], [8.33, 7.21, 6.84, 5.33, 3.41]),
+            (10.0, 0.5, 0.5, [10.0, 20.0, 50.0, 100.0, 200.0], [10.82, 9.41, 6.38, 3.80, 1.92]),
+            (10.0, 0.5, 1.0, [10.0, 50.0, 100.0, 200.0, 400.0], [11.32, 9.70, 8.05, 5.69, 3.14]),
+            (2.0, 1.0, 0.5, [10.0, 20.0, 50.0, 100.0, 200.0], [2.25, 2.36, 2.11, 1.75, 1.17]),
+            (10.0, 1.0, 0.5, [10.0, 20.0, 50.0, 100.0, 200.0], [3.90, 3.79, 3.40, 2.82, 1.88]),
+            (50.0, 1.0, 0.5, [10.0, 20.0, 50.0, 100.0, 200.0], [8.77, 8.54, 7.82, 6.57, 4.44]),
+        ] {
+            let ende = 0.5 + laenge * 1e-3;
+            let wann: Vec<f64> = zeiten.iter().map(|t| ende + t * 1e-3).collect();
+            let v = verlauf(&[(0.0, 0.5), (12.0, laenge * 1e-3), (0.0, 2.0)], attack, release, &wann);
+            for (ist, soll) in v.iter().zip(soll) {
+                assert!((ist - soll).abs() < 0.6, "Stoß {laenge} ms, Attack {attack}, Release {release}: {v:?} statt {soll:?}");
+            }
         }
         // und kommt in der Ruhe genau bei 0 an
-        let mut z = Zeitglied { schnell: 12.0, langsam: 12.0 };
-        let k = ZeitKoeffizienten::neu(0.003, 0.236, 0.065, 12_000.0);
+        let mut z = Zeitglied::auf(12.0);
+        let k = ZeitKoeffizienten::neu(&Zeiten::neu(EqTyp::Glocke, 1000.0, 1.0, 0.5, 0.5), 12_000.0);
         for _ in 0..200_000 {
             z.schritt(0.0, &k);
         }
