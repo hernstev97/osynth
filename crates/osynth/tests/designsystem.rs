@@ -10,8 +10,9 @@
 //! - `eigen/vorbild.rs` und das große Fenster des Kanal-EQ (`eigen/eq/`, außer `klein.rs`):
 //!   im Aussehen der Vorbilder (Stevens Entscheidung vom 02.12.2026, `AGENTS.md`). Kurzfassung
 //!   und Mixer-Vorschau des Kanal-EQ (`eigen/eq/klein.rs`) bleiben im Designsystem und werden
-//!   geprüft. Die Fenster von Limiter und Multiband-Dynamik kommen hier dazu, sobald sie im
-//!   Aussehen ihrer Vorbilder gebaut sind.
+//!   geprüft. Dasselbe gilt für das große Fenster der Multiband-Dynamik (`eigen/multiband/`,
+//!   außer ihrer Kurzfassung `klein.rs`). Das Fenster des Limiters kommt hier dazu, sobald es im
+//!   Aussehen seines Vorbilds gebaut ist.
 //! - eine Zeile mit `// ds:ok <Grund>`: begründete Einzelfälle.
 //! - Dateien in `tests/designsystem_offen.txt` (noch nicht umgestellt; am Ende leer).
 //!
@@ -23,8 +24,8 @@ const AUSNAHMEN: [&str; 4] = ["theme.rs", "eigen/kompressor.rs", "eigen/rack.rs"
 
 /// Ganze Ordner im Aussehen eines Vorbilds; `AUSSER` nennt die Dateien darin, die trotzdem
 /// zum Designsystem gehören.
-const AUSNAHME_ORDNER: [&str; 1] = ["eigen/eq/"];
-const AUSSER: [&str; 1] = ["eigen/eq/klein.rs"];
+const AUSNAHME_ORDNER: [&str; 2] = ["eigen/eq/", "eigen/multiband/"];
+const AUSSER: [&str; 2] = ["eigen/eq/klein.rs", "eigen/multiband/klein.rs"];
 
 fn ausgenommen(rel: &str) -> bool {
     AUSNAHMEN.contains(&rel) || (AUSNAHME_ORDNER.iter().any(|o| rel.starts_with(o)) && !AUSSER.contains(&rel))
@@ -261,6 +262,7 @@ fn ausnahmen_sind_eng_gefasst() {
     // das große Fenster des Kanal-EQ ist ausgenommen, seine zwei kleinen Orte nicht
     assert!(ausgenommen("eigen/vorbild.rs") && ausgenommen("eigen/eq/anzeige.rs") && ausgenommen("eigen/eq/mod.rs"));
     assert!(!ausgenommen("eigen/eq/klein.rs") && !ausgenommen("eigen/limiter.rs") && !ausgenommen("eigen/mod.rs") && !ausgenommen("mixer.rs"));
+    assert!(ausgenommen("eigen/multiband/anzeige.rs") && ausgenommen("eigen/multiband/feld.rs") && !ausgenommen("eigen/multiband/klein.rs"));
     for d in AUSNAHMEN.iter().chain(&AUSSER) {
         assert!(wurzel().join(d).exists(), "Ausnahme nennt eine Datei, die es nicht gibt: {d}");
     }
