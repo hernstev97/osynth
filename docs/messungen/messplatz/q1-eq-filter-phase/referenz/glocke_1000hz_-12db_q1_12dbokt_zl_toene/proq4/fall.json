@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "name": "glocke_1000hz_-12db_q1_12dbokt_zl_toene_proq4",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+      {"id": 5, "name": "Band 1 Shape", "normiert": 0.0, "text": "Bell"},
+      {"id": 2, "name": "Band 1 Frequency", "normiert": 0.5751884579658508, "text": "1000.0 Hz"},
+      {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+      {"id": 3, "name": "Band 1 Gain", "normiert": 0.30000001192092896, "text": "-12.00 dB"},
+      {"id": 6, "name": "Band 1 Slope", "normiert": 0.20000000298023224, "text": "12 dB/oct"}
+    ],
+    "zustand_sha256": "31548d1111015ef02a768e5668f3538988786b967f243cf0309d99c68066edab"
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 69, "amplitude": 0.015848931924611134, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 69, "amplitude": 0.06309573444801933, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 69, "amplitude": 0.12589254117941673, "blende": 480},
+      {"start": 491520, "einschwingen": 65536, "bin": 69, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 655360, "einschwingen": 65536, "bin": 69, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 819200, "einschwingen": 65536, "bin": 69, "amplitude": 1.0, "blende": 480},
+      {"start": 983040, "einschwingen": 65536, "bin": 137, "amplitude": 0.015848931924611134, "blende": 480},
+      {"start": 1146880, "einschwingen": 65536, "bin": 137, "amplitude": 0.06309573444801933, "blende": 480},
+      {"start": 1310720, "einschwingen": 65536, "bin": 137, "amplitude": 0.12589254117941673, "blende": 480},
+      {"start": 1474560, "einschwingen": 65536, "bin": 137, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 1638400, "einschwingen": 65536, "bin": 137, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 1802240, "einschwingen": 65536, "bin": 137, "amplitude": 1.0, "blende": 480},
+      {"start": 1966080, "einschwingen": 65536, "bin": 1365, "amplitude": 0.015848931924611134, "blende": 480},
+      {"start": 2129920, "einschwingen": 65536, "bin": 1365, "amplitude": 0.06309573444801933, "blende": 480},
+      {"start": 2293760, "einschwingen": 65536, "bin": 1365, "amplitude": 0.12589254117941673, "blende": 480},
+      {"start": 2457600, "einschwingen": 65536, "bin": 1365, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 2621440, "einschwingen": 65536, "bin": 1365, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 2785280, "einschwingen": 65536, "bin": 1365, "amplitude": 1.0, "blende": 480},
+      {"start": 2949120, "einschwingen": 65536, "bin": 6827, "amplitude": 0.015848931924611134, "blende": 480},
+      {"start": 3112960, "einschwingen": 65536, "bin": 6827, "amplitude": 0.06309573444801933, "blende": 480},
+      {"start": 3276800, "einschwingen": 65536, "bin": 6827, "amplitude": 0.12589254117941673, "blende": 480},
+      {"start": 3440640, "einschwingen": 65536, "bin": 6827, "amplitude": 0.251188643150958, "blende": 480},
+      {"start": 3604480, "einschwingen": 65536, "bin": 6827, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 3768320, "einschwingen": 65536, "bin": 6827, "amplitude": 1.0, "blende": 480}
+    ]
+  }
+}

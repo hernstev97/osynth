@@ -244,6 +244,16 @@ impl Geraet for KanalEq {
         if !wert.is_finite() {
             return;
         }
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            let Some(b) = self.baender.get_mut(platz as usize) else { return };
+            match k {
+                FORM => b.typ(EqTyp::aus_index(wert.round().max(0.0) as usize)),
+                STEILWAND => b.steilwand(wert >= 0.5),
+                STAND => b.stand(wert.round().max(0.0) as u8),
+                _ => {}
+            }
+            return;
+        }
         let Some((platz, k)) = zerlegen(id) else {
             match id {
                 AUSGANG => self.ausgang_db.ziel(wert),
@@ -258,7 +268,8 @@ impl Geraet for KanalEq {
         match k {
             BENUTZT => b.benutzt = an,
             AN => b.an = an,
-            TYP => b.typ(EqTyp::aus_index(stufe)),
+            // der alte Parameter kennt nur die acht alten Arten
+            TYP => b.typ(EqTyp::aus_index(stufe.min(EqTyp::NAMEN_ALT.len() - 1))),
             FREQUENZ => b.frequenz(wert),
             GAIN => b.gain(wert),
             Q => b.q(wert),

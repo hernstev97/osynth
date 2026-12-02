@@ -27,7 +27,7 @@
 //!
 //! und bei ungeradem N dazu `(s + g^(1/2N)) / (s + g^(−1/2N))`. Für N = 2 ist das genau das
 //! Shelf aus dem „Audio EQ Cookbook“ (RBJ) vor der bilinearen Transformation.
-use osynth_modell::{EqBand, EqEinstellung, EqTyp};
+use osynth_modell::{EQ_STAND_R521, EqBand, EqEinstellung, EqTyp};
 
 /// Güte ohne Überhöhung (Butterworth)
 pub const Q0: f64 = std::f64::consts::FRAC_1_SQRT_2;
@@ -119,6 +119,13 @@ fn tiefen_regal(s: Komplex, n: usize, g: f64, q: f64) -> Komplex {
 /// `band.gain_db`: so lässt sich die Kurve mit Skalierung und Dynamik-Versatz zeichnen).
 /// `band.an` wird nicht beachtet.
 pub fn band_antwort(band: &EqBand, gain_db: f64, f: f64) -> Komplex {
+    // Alles, was es seit OSY-59 gibt (neue Arten, Flanken für Glocke, Kerbe und Bandpass,
+    // Steilwand, die Güte wie am Vorbild), steht als analoges Vorbild in den Filter-Bausteinen
+    // ([`crate::bausteine::filter::Vorgabe::analog`]); die Formeln unten sind der Rechenstand
+    // bis r521.
+    if band.stand != EQ_STAND_R521 || matches!(band.typ, EqTyp::KippRegal | EqTyp::FlachKippe | EqTyp::Allpass) {
+        return super::band::vorgabe(band, gain_db).soll(f.max(1e-9));
+    }
     let f0 = band.frequenz.max(1e-3);
     let q = band.q.max(1e-3);
     let s = Komplex::neu(0.0, f / f0);
@@ -139,6 +146,7 @@ pub fn band_antwort(band: &EqBand, gain_db: f64, f: f64) -> Komplex {
         EqTyp::Hochpass => tiefpass(Komplex::EINS.durch(if f > 0.0 { s } else { Komplex::neu(0.0, 1e-12) }), n, q),
         EqTyp::TiefenRegal => tiefen_regal(s, n, 10f64.powf(gain_db / 20.0), q),
         EqTyp::HoehenRegal => tiefen_regal(Komplex::EINS.durch(if f > 0.0 { s } else { Komplex::neu(0.0, 1e-12) }), n, 10f64.powf(gain_db / 20.0), q),
+        EqTyp::KippRegal | EqTyp::FlachKippe | EqTyp::Allpass => Komplex::EINS,
     }
 }
 
@@ -168,8 +176,9 @@ mod tests {
     use super::*;
     use osynth_modell::EQ_FLANKEN;
 
+    /// Band im Rechenstand bis r521 (die Formeln dieses Moduls)
     fn band(typ: EqTyp, f: f64, gain: f64, q: f64, flanke: u32) -> EqBand {
-        EqBand { typ, gain_db: gain, q, flanke, ..EqBand::neu(0, f) }
+        EqBand { typ, gain_db: gain, q, flanke, stand: EQ_STAND_R521, ..EqBand::neu(0, f) }
     }
 
     fn nah(a: f64, b: f64, tol: f64) -> bool {
