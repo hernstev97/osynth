@@ -133,6 +133,37 @@ pub fn butterworth(hochpass: bool, f0: f64, ordnung: u32, abtastrate: f64) -> Ke
     Kette::aus(&liste[..n])
 }
 
+/// Zweig einer Frequenzweiche bei `f0`. `typ` 0: Butterworth 2. Ordnung; 1: Linkwitz-Riley
+/// 2. Ordnung (zwei Butterworth-Abschnitte 1. Ordnung hintereinander); 2: Linkwitz-Riley
+/// 4. Ordnung (zweimal Butterworth 2. Ordnung hintereinander).
+pub fn weiche(hochpass: bool, typ: u32, f0: f64, abtastrate: f64) -> Kette {
+    let ordnung = if typ == 1 { 1 } else { 2 };
+    let einer = butterworth(hochpass, f0, ordnung, abtastrate).abschnitte()[0];
+    if typ == 0 { Kette::aus(&[einer]) } else { Kette::aus(&[einer, einer]) }
+}
+
+/// Koeffizienten des linearphasigen FIR-Tiefpasses mit 2·`halb` + 1 Werten nach `aus`
+/// (mindestens so lang): Spaltfunktion mal Hann-Fenster, auf Summe 1 normiert.
+///
+/// t = i − halb, x = f0/fs: roh[i] = 0,5·(1 + cos(π·t/(halb + 1))) · 2x · si(2x·t) mit
+/// si(u) = sin(πu)/(πu), si(0) = 1. h[i] = roh[i] / Σ roh (Summe über i aufsteigend).
+pub fn linfir(f0: f64, halb: usize, abtastrate: f64, aus: &mut [f64]) {
+    let x = f0 / abtastrate;
+    let n = 2 * halb + 1;
+    let mut summe = 0.0;
+    for (i, platz) in aus[..n].iter_mut().enumerate() {
+        let t = i as f64 - halb as f64;
+        let u = 2.0 * x * t;
+        let si = if t == 0.0 { 1.0 } else { (PI * u).sin() / (PI * u) };
+        let fenster = 0.5 * (1.0 + (PI * t / (halb as f64 + 1.0)).cos());
+        *platz = fenster * 2.0 * x * si;
+        summe += *platz;
+    }
+    for platz in aus[..n].iter_mut() {
+        *platz /= summe;
+    }
+}
+
 /// Abschnitte eines Filter-Prüfgeräts. `Ok(None)` für Geräte, die kein Filter aus Biquads sind
 /// (Durchleitung, Verzögerung, Verzerrer, Kompressor); `Err` für ungültige Werte.
 pub fn kette(geraet: &Referenz, abtastrate: u32) -> Result<Option<Kette>, ReferenzFehler> {

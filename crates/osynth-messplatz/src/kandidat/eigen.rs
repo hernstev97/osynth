@@ -245,16 +245,34 @@ impl Kandidat for EigenKandidat {
     }
 
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
+        self.rechnen_mit(ein, None)
+    }
+
+    fn hat_sidechain(&mut self) -> bool {
+        true
+    }
+
+    /// Das Sidechain-Signal geht je Block an `Instanz::prozess`, so wie die Engine es übergibt.
+    /// Ob das Gerät darauf hört, entscheidet seine Einstellung (z. B. die Dynamik-Quelle).
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
         if ein.l.len() != ein.r.len() {
             return Err(format!("Eingang: links {} Samples, rechts {}", ein.l.len(), ein.r.len()));
         }
+        if let Some(sc) = sidechain
+            && (sc.l.len() != ein.len() || sc.r.len() != ein.len())
+        {
+            return Err(format!("Sidechain: {} / {} Samples, das Hauptsignal hat {}", sc.l.len(), sc.r.len(), ein.len()));
+        }
         let mut aus = ein.clone();
         self.zeiten.clear();
-        for (l, r) in aus.l.chunks_mut(self.blockgroesse).zip(aus.r.chunks_mut(self.blockgroesse)) {
+        let b = self.blockgroesse;
+        for (i, (l, r)) in aus.l.chunks_mut(b).zip(aus.r.chunks_mut(b)).enumerate() {
             // wie `Kern::prozess` der Engine: FTZ/DAZ für die Dauer des Blocks
             let _schutz = Schutz::an();
+            let von = i * b;
+            let neben = sidechain.map(|sc| [&sc.l[von..von + l.len()], &sc.r[von..von + l.len()]]);
             let t0 = Instant::now();
-            self.instanz.prozess(l, r, None);
+            self.instanz.prozess(l, r, neben);
             self.zeiten.push(t0.elapsed().as_nanos() as u64);
         }
         Ok(aus)

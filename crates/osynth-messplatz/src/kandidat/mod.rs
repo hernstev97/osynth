@@ -53,6 +53,19 @@ pub trait Kandidat {
     fn latenz(&mut self) -> u32;
     fn neu_starten(&mut self) -> Result<(), String>;
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String>;
+    /// Ob der Kandidat einen Neben-Eingang (externe Sidechain) hat.
+    fn hat_sidechain(&mut self) -> bool {
+        false
+    }
+    /// Wie [`Kandidat::rechnen`], dazu ein Signal am Neben-Eingang (externe Sidechain), gleich
+    /// lang wie `ein`. Ohne Sidechain-Signal dasselbe wie `rechnen`. Ein Kandidat ohne
+    /// Neben-Eingang meldet einen Fehler, wenn er eines bekommt.
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
+        match sidechain {
+            None => self.rechnen(ein),
+            Some(_) => Err(format!("{}: Der Kandidat hat keinen Neben-Eingang (Sidechain)", self.info().name)),
+        }
+    }
     /// Rechenzeit je Block des letzten `rechnen`, in Nanosekunden
     fn blockzeiten_ns(&self) -> &[u64];
     /// CPU-Zeit des Plugin-Prozesses seit seinem Start (nur Plugins)

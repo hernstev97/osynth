@@ -3,7 +3,7 @@
 //! Gerechnet wird in 64 Bit, erst das fertige Sample wird auf 32 Bit gerundet. Die Phase jedes
 //! periodischen Signals entsteht aus einem ganzzahligen Rest (`n mod M`), damit gleiche Phasen
 //! bitgleiche Samples ergeben und ein Ton im Messfenster wirklich periodisch ist.
-use crate::aufnahme::Plan;
+use crate::aufnahme::{AusloeserZiel, Plan, Quelle, Stereo, TonSegment};
 use std::f64::consts::PI;
 
 /// Länge des Testsignals laut Plan in Samples, ohne die angehängte Stille für die Latenz.
@@ -13,8 +13,95 @@ pub fn laenge(plan: &Plan) -> usize {
         Plan::Sweep { vorlauf, dauer, nachlauf, .. } => vorlauf + dauer + nachlauf,
         Plan::Ton { fenster, segmente } => segmente.iter().map(|s| s.start + s.einschwingen + fenster).max().unwrap_or(0),
         Plan::Kennlinie { segmente, .. } => segmente.iter().map(|s| s.start + s.einschwingen + s.fenster).max().unwrap_or(0),
-        Plan::Sprung { abschnitte, .. } => abschnitte.iter().map(|a| a.start + a.laenge).max().unwrap_or(0),
+        Plan::Sprung { abschnitte, .. } | Plan::Band { abschnitte, .. } => abschnitte.iter().map(|a| a.start + a.laenge).max().unwrap_or(0),
+        Plan::Vorecho { vorlauf, laenge, .. } => vorlauf + laenge,
+        Plan::Spitzen { quelle, .. } | Plan::Lautheit { quelle, .. } => quelle.laenge(),
+        Plan::Aliasprofil { fenster, segmente } => segmente.iter().map(|s| s.start + s.einschwingen + fenster).max().unwrap_or(0),
+        Plan::Zweiton { fenster, einschwingen, .. } => einschwingen + fenster,
     }
+}
+
+/// Größter gemeinsamer Teiler.
+pub fn ggt(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { ggt(b, a % b) }
+}
+
+/// Kleinstes gemeinsames Vielfaches.
+pub fn kgv(a: usize, b: usize) -> usize {
+    if a == 0 || b == 0 { 0 } else { a / ggt(a, b) * b }
+}
+
+fn pruefen_toene(name: &str, m: usize, segmente: &[TonSegment]) -> Result<(), String> {
+    let endlich_positiv = |x: f64| x.is_finite() && x > 0.0;
+    if m < 8 || !m.is_power_of_two() {
+        return Err(format!("{name}: fenster muss eine Zweierpotenz ≥ 8 sein (ist {m})"));
+    }
+    if segmente.is_empty() {
+        return Err(format!("{name}: keine Segmente"));
+    }
+    let mut ende_davor = 0usize;
+    for (i, s) in segmente.iter().enumerate() {
+        if s.einschwingen % m != 0 {
+            return Err(format!("{name}, Segment {i}: einschwingen {} ist kein Vielfaches des Fensters {m}", s.einschwingen));
+        }
+        if s.bin % 2 == 0 {
+            return Err(format!("{name}, Segment {i}: bin {} ist nicht ungerade", s.bin));
+        }
+        if s.bin >= m / 2 {
+            return Err(format!("{name}, Segment {i}: bin {} liegt nicht unter fenster/2 = {}", s.bin, m / 2));
+        }
+        if !endlich_positiv(s.amplitude) {
+            return Err(format!("{name}, Segment {i}: amplitude muss positiv sein (ist {})", s.amplitude));
+        }
+        if s.blende > s.einschwingen {
+            return Err(format!("{name}, Segment {i}: blende {} reicht ins Messfenster (einschwingen {})", s.blende, s.einschwingen));
+        }
+        if i > 0 && s.start < ende_davor {
+            return Err(format!("{name}, Segment {i}: start {} liegt vor dem Ende {ende_davor} des Segments davor", s.start));
+        }
+        ende_davor = s.start + s.einschwingen + m;
+    }
+    Ok(())
+}
+
+fn pruefen_quelle(q: &Quelle) -> Result<(), String> {
+    match q {
+        Quelle::Sinus { zaehler, nenner, phase_grad, blende, abschnitte, .. } => {
+            if *nenner < 2 || *zaehler == 0 || 2 * zaehler > *nenner {
+                return Err(format!("Sinus: Frequenz fs · {zaehler}/{nenner} liegt nicht zwischen 0 und fs/2"));
+            }
+            if !phase_grad.is_finite() {
+                return Err("Sinus: phase_grad muss endlich sein".into());
+            }
+            if abschnitte.is_empty() {
+                return Err("Sinus: keine Abschnitte".into());
+            }
+            for (i, a) in abschnitte.iter().enumerate() {
+                if a.laenge == 0 || !a.amplitude_l.is_finite() || !a.amplitude_r.is_finite() || a.amplitude_l < 0.0 || a.amplitude_r < 0.0 {
+                    return Err(format!("Sinus, Abschnitt {i}: laenge > 0 und Amplituden ≥ 0 verlangt"));
+                }
+            }
+            if *blende > abschnitte[0].laenge || *blende > abschnitte[abschnitte.len() - 1].laenge {
+                return Err(format!("Sinus: blende {blende} ist länger als der erste oder letzte Abschnitt"));
+            }
+        }
+        Quelle::Wechsel { halb, amplitude, .. } => {
+            if *halb == 0 || !amplitude.is_finite() || *amplitude <= 0.0 {
+                return Err("Wechsel: halb ≥ 1 und amplitude > 0 verlangt".into());
+            }
+        }
+        Quelle::Programm { laenge, pegel_db, .. } => {
+            if *laenge == 0 || !pegel_db.is_finite() {
+                return Err("Programm: laenge ≥ 1 und endlicher Pegel verlangt".into());
+            }
+        }
+        Quelle::Datei { laenge, .. } => {
+            if *laenge == 0 {
+                return Err("Datei: laenge ≥ 1 verlangt".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Prüft, ob der Plan die Bedingungen des Verfahrens einhält (Vielfache, ungerade Punkte,
@@ -122,6 +209,83 @@ pub fn pruefen(plan: &Plan) -> Result<(), String> {
                 ende_davor = a.start + a.laenge;
             }
         }
+        Plan::Band { periode, amplitude, ausloeser, fenster, abschnitte } => {
+            let (p, pa, w) = (*periode, ausloeser.periode, *fenster);
+            if p < 2 || pa < 2 {
+                return Err(format!("Band: Perioden müssen mindestens 2 Samples sein (Messton {p}, Auslöser {pa})"));
+            }
+            if !amplitude.is_finite() || *amplitude < 0.0 {
+                return Err(format!("Band: amplitude des Messtons muss ≥ 0 sein (ist {amplitude})"));
+            }
+            let gleich = ausloeser.ziel == AusloeserZiel::Haupt && pa == p;
+            if *amplitude == 0.0 && !gleich {
+                return Err("Band: ohne Messton (amplitude 0) muss der Auslöser im Hauptsignal liegen und dieselbe Periode haben".into());
+            }
+            if w == 0 || (2 * w) % p != 0 {
+                return Err(format!("Band: fenster {w} ist kein Vielfaches der halben Periode des Messtons ({p}/2)"));
+            }
+            if ausloeser.ziel == AusloeserZiel::Haupt && pa != p && (w % p != 0 || w % pa != 0) {
+                return Err(format!("Band: fenster {w} muss ein Vielfaches beider Perioden sein ({p} und {pa}), damit der Auslöser im Hauptsignal herausfällt"));
+            }
+            if abschnitte.is_empty() {
+                return Err("Band: keine Abschnitte".into());
+            }
+            let raster = kgv(p, pa);
+            let mut ende_davor = abschnitte[0].start;
+            for (i, a) in abschnitte.iter().enumerate() {
+                if a.start != ende_davor {
+                    return Err(format!("Band, Abschnitt {i}: start {} schließt nicht an das Ende {ende_davor} des Abschnitts davor an", a.start));
+                }
+                if a.laenge < 2 * w || a.laenge % raster != 0 {
+                    return Err(format!("Band, Abschnitt {i}: laenge {} muss ein Vielfaches von {raster} Samples sein (beide Perioden) und mindestens zwei Fenster ({}) lang", a.laenge, 2 * w));
+                }
+                if !a.amplitude.is_finite() || a.amplitude < 0.0 {
+                    return Err(format!("Band, Abschnitt {i}: amplitude des Auslösers muss ≥ 0 sein (ist {})", a.amplitude));
+                }
+                if gleich && *amplitude + a.amplitude <= 0.0 {
+                    return Err(format!("Band, Abschnitt {i}: Messton und Auslöser sind beide 0"));
+                }
+                ende_davor = a.start + a.laenge;
+            }
+        }
+        Plan::Vorecho { hoehe, laenge, .. } => {
+            if !hoehe.is_finite() || *hoehe == 0.0 {
+                return Err(format!("Vorecho: hoehe muss endlich und ungleich 0 sein (ist {hoehe})"));
+            }
+            if *laenge == 0 {
+                return Err("Vorecho: laenge muss mindestens 1 sein".into());
+            }
+        }
+        Plan::Spitzen { quelle, deckel_dbtp } => {
+            pruefen_quelle(quelle)?;
+            if deckel_dbtp.is_some_and(|d| !d.is_finite()) {
+                return Err("Spitzen: deckel_dbtp muss endlich sein".into());
+            }
+        }
+        Plan::Lautheit { quelle, ziel } => {
+            pruefen_quelle(quelle)?;
+            if let Some(z) = ziel
+                && !(z.lufs.is_finite() && z.toleranz_lu.is_finite() && z.toleranz_lu >= 0.0 && z.deckel_dbtp.is_finite())
+            {
+                return Err("Lautheit: Ziel braucht endliche Werte und eine Toleranz ≥ 0".into());
+            }
+        }
+        Plan::Aliasprofil { fenster, segmente } => pruefen_toene("Aliasprofil", *fenster, segmente)?,
+        Plan::Zweiton { fenster, einschwingen, blende, bin_a, bin_b, amplitude_a, amplitude_b } => {
+            let m = *fenster;
+            if m < 8 || !m.is_power_of_two() {
+                return Err(format!("Zweiton: fenster muss eine Zweierpotenz ≥ 8 sein (ist {m})"));
+            }
+            if einschwingen % m != 0 || blende > einschwingen {
+                return Err(format!("Zweiton: einschwingen {einschwingen} muss ein Vielfaches des Fensters sein und die Blende {blende} fassen"));
+            }
+            if *bin_a == 0 || *bin_b == 0 || bin_a == bin_b || *bin_a >= m / 2 || *bin_b >= m / 2 {
+                return Err(format!("Zweiton: bin_a {bin_a} und bin_b {bin_b} müssen verschieden sein und zwischen 1 und fenster/2 − 1 liegen"));
+            }
+            if !endlich_positiv(*amplitude_a) || !endlich_positiv(*amplitude_b) {
+                return Err("Zweiton: beide Amplituden müssen positiv sein".into());
+            }
+        }
     }
     Ok(())
 }
@@ -201,8 +365,178 @@ pub fn erzeugen(plan: &Plan, abtastrate: u32, latenz: u32) -> Vec<f32> {
                 }
             }
         }
+        // Die Messarten ab Verfahren 8 entstehen in `erzeugen_stereo`; hier bleibt ihr linker Kanal.
+        Plan::Band { .. } | Plan::Spitzen { .. } | Plan::Lautheit { .. } => return erzeugen_stereo(plan, abtastrate, latenz).l,
+        Plan::Vorecho { vorlauf, hoehe, .. } => {
+            x[*vorlauf] = *hoehe;
+        }
+        Plan::Aliasprofil { fenster, segmente } => toene(&mut x, *fenster, segmente),
+        Plan::Zweiton { fenster, einschwingen, blende, bin_a, bin_b, amplitude_a, amplitude_b } => {
+            let m = *fenster;
+            let tabelle = sinus_tabelle(m);
+            let (mut ra, mut rb) = (0usize, 0usize);
+            for (n, platz) in x.iter_mut().enumerate().take(einschwingen + m) {
+                let mut wert = amplitude_a * tabelle[ra] + amplitude_b * tabelle[rb];
+                if n < *blende {
+                    wert *= glocke(n, *blende);
+                }
+                *platz = wert;
+                ra = (ra + bin_a) % m;
+                rb = (rb + bin_b) % m;
+            }
+        }
     }
     x.into_iter().map(|v| v as f32).collect()
+}
+
+fn toene(x: &mut [f64], m: usize, segmente: &[TonSegment]) {
+    let tabelle = sinus_tabelle(m);
+    for s in segmente {
+        let mut rest = 0usize;
+        for n in 0..s.einschwingen + m {
+            let mut wert = s.amplitude * tabelle[rest];
+            if n < s.blende {
+                wert *= glocke(n, s.blende);
+            }
+            x[s.start + n] = wert;
+            rest = (rest + s.bin) % m;
+        }
+    }
+}
+
+fn als_f32(x: Vec<f64>) -> Vec<f32> {
+    x.into_iter().map(|v| v as f32).collect()
+}
+
+/// Testsignal beider Kanäle laut Plan, dahinter `latenz` Samples Stille. Bei den Plänen der
+/// Verfahren 1 bis 5, 9, 12 und 13 sind beide Kanäle gleich.
+///
+/// Bricht ab, wenn der Plan ungültig ist oder die Quelle eine Datei ist (deren Samples liefert
+/// der Aufrufer, siehe [`crate::messung::Zusatz`]).
+pub fn erzeugen_stereo(plan: &Plan, abtastrate: u32, latenz: u32) -> Stereo {
+    if let Err(e) = pruefen(plan) {
+        panic!("ungültiger Plan: {e}");
+    }
+    let gesamt = laenge(plan) + latenz as usize;
+    match plan {
+        Plan::Band { periode, amplitude, ausloeser, abschnitte, .. } => {
+            let mess = sinus_tabelle(*periode);
+            let ausl = sinus_tabelle(ausloeser.periode);
+            let anteile = if ausloeser.ziel == AusloeserZiel::Haupt { ausloeser.kanal.anteile() } else { [0.0, 0.0] };
+            let anfang = abschnitte[0].start;
+            let (mut l, mut r) = (vec![0.0f64; gesamt], vec![0.0f64; gesamt]);
+            for a in abschnitte {
+                for n in a.start..a.start + a.laenge {
+                    let m = amplitude * mess[(n - anfang) % periode];
+                    let t = a.amplitude * ausl[(n - anfang) % ausloeser.periode];
+                    l[n] = m + anteile[0] * t;
+                    r[n] = m + anteile[1] * t;
+                }
+            }
+            Stereo { l: als_f32(l), r: als_f32(r) }
+        }
+        Plan::Spitzen { quelle, .. } | Plan::Lautheit { quelle, .. } => {
+            let mut s = quelle_erzeugen(quelle, abtastrate);
+            s.l.resize(gesamt, 0.0);
+            s.r.resize(gesamt, 0.0);
+            s
+        }
+        _ => Stereo::doppelt(erzeugen(plan, abtastrate, latenz)),
+    }
+}
+
+/// Signal für den Neben-Eingang (externe Sidechain), wenn der Plan eines verlangt: der Auslöser
+/// der Band-Messung mit Ziel „sidechain“. Gleich lang wie das Testsignal.
+pub fn sidechain(plan: &Plan, latenz: u32) -> Option<Stereo> {
+    let Plan::Band { ausloeser, abschnitte, .. } = plan else { return None };
+    if ausloeser.ziel != AusloeserZiel::Sidechain || pruefen(plan).is_err() {
+        return None;
+    }
+    let gesamt = laenge(plan) + latenz as usize;
+    let ausl = sinus_tabelle(ausloeser.periode);
+    let anteile = ausloeser.kanal.anteile();
+    let anfang = abschnitte[0].start;
+    let (mut l, mut r) = (vec![0.0f64; gesamt], vec![0.0f64; gesamt]);
+    for a in abschnitte {
+        for n in a.start..a.start + a.laenge {
+            let t = a.amplitude * ausl[(n - anfang) % ausloeser.periode];
+            l[n] = anteile[0] * t;
+            r[n] = anteile[1] * t;
+        }
+    }
+    Some(Stereo { l: als_f32(l), r: als_f32(r) })
+}
+
+/// Signal einer Quelle (ohne angehängte Stille). Für `Quelle::Datei` bricht es ab.
+pub fn quelle_erzeugen(quelle: &Quelle, abtastrate: u32) -> Stereo {
+    match quelle {
+        Quelle::Sinus { vorlauf, zaehler, nenner, phase_grad, blende, abschnitte, nachlauf } => {
+            let phase = phase_grad.to_radians();
+            let tabelle: Vec<f64> = (0..*nenner).map(|r| (2.0 * PI * r as f64 / *nenner as f64 + phase).sin()).collect();
+            let ton: usize = abschnitte.iter().map(|a| a.laenge).sum();
+            let n_gesamt = vorlauf + ton + nachlauf;
+            let (mut l, mut r) = (vec![0.0f64; n_gesamt], vec![0.0f64; n_gesamt]);
+            let mut i = 0usize; // Sample ab Beginn des Tons
+            let mut rest = 0usize;
+            for a in abschnitte {
+                for _ in 0..a.laenge {
+                    let mut wert = tabelle[rest];
+                    if i < *blende {
+                        wert *= glocke(i, *blende);
+                    }
+                    let bis_ende = ton - 1 - i;
+                    if bis_ende < *blende {
+                        wert *= glocke(bis_ende, *blende);
+                    }
+                    l[vorlauf + i] = a.amplitude_l * wert;
+                    r[vorlauf + i] = a.amplitude_r * wert;
+                    i += 1;
+                    rest = (rest + zaehler) % nenner;
+                }
+            }
+            Stereo { l: als_f32(l), r: als_f32(r) }
+        }
+        Quelle::Wechsel { vorlauf, halb, amplitude, nachlauf } => {
+            let mut x = vec![0.0f32; vorlauf + 2 * halb + nachlauf];
+            for i in 0..2 * halb {
+                // zweite Hälfte mit umgekehrter Phase: die Samples halb − 1 und halb sind gleich
+                let gerade = if i < *halb { i % 2 == 0 } else { i % 2 == 1 };
+                x[vorlauf + i] = if gerade { *amplitude as f32 } else { -(*amplitude as f32) };
+            }
+            Stereo::doppelt(x)
+        }
+        Quelle::Programm { laenge, pegel_db, saat } => crate::programm::erzeugen(abtastrate, *laenge, *pegel_db, *saat),
+        Quelle::Datei { name, .. } => panic!("Quelle „{name}“ ist eine Datei: ihre Samples kommen aus der Datei, nicht aus dem Plan"),
+    }
+}
+
+/// WAV-Datei als Testsignal lesen: Mono (auf beide Kanäle) oder Stereo, 16/24/32 Bit ganzzahlig
+/// oder 32 Bit Gleitkomma. Liefert Signal, Abtastrate und SHA-256 der Datei.
+pub fn wav_lesen(pfad: &std::path::Path) -> Result<(Stereo, u32, String), String> {
+    use sha2::Digest;
+    let fehler = |e: &dyn std::fmt::Display| format!("{}: {e}", pfad.display());
+    let bytes = std::fs::read(pfad).map_err(|e| fehler(&e))?;
+    let sha: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let mut leser = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|e| fehler(&e))?;
+    let spec = leser.spec();
+    if spec.channels == 0 || spec.channels > 2 {
+        return Err(fehler(&format!("{} Kanäle; erlaubt sind Mono und Stereo", spec.channels)));
+    }
+    let werte: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => leser.samples::<f32>().collect::<Result<_, _>>().map_err(|e| fehler(&e))?,
+        hound::SampleFormat::Int => {
+            let teiler = (1i64 << (spec.bits_per_sample - 1)) as f64;
+            leser.samples::<i32>().map(|s| s.map(|v| (v as f64 / teiler) as f32)).collect::<Result<_, _>>().map_err(|e| fehler(&e))?
+        }
+    };
+    if let Some(n) = werte.iter().position(|v| !v.is_finite()) {
+        return Err(fehler(&format!("Sample {n} ist NaN oder unendlich")));
+    }
+    let signal = if spec.channels == 1 { Stereo::doppelt(werte) } else { Stereo { l: werte.iter().step_by(2).copied().collect(), r: werte.iter().skip(1).step_by(2).copied().collect() } };
+    if signal.is_empty() {
+        return Err(fehler(&"die Datei enthält keine Samples"));
+    }
+    Ok((signal, spec.sample_rate, sha))
 }
 
 #[cfg(test)]

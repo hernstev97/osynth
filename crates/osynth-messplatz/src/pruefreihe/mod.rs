@@ -58,7 +58,7 @@ impl Lauf {
     }
 }
 
-pub const GRUPPEN: [(u8, &str); 9] = [
+pub const GRUPPEN: [(u8, &str); 16] = [
     (1, "Durchleitung"),
     (2, "Reine Verzögerung"),
     (3, "Filter mit geschlossener Formel"),
@@ -68,6 +68,13 @@ pub const GRUPPEN: [(u8, &str); 9] = [
     (7, "Wiederholbarkeit"),
     (8, "CPU-Last und Vergleich"),
     (9, "Gegenkontrolle: verstimmte Geräte fallen durch"),
+    (10, "Zeitverhalten dynamischer Bänder (Auslöser im Hauptsignal und an der Sidechain)"),
+    (11, "Kanäle (links, rechts, Mitte, Seite)"),
+    (12, "True Peak"),
+    (13, "Lautheit (EBU Tech 3341 und 3342)"),
+    (14, "Vor- und Nachschwingen"),
+    (15, "Summe der Frequenzweichen"),
+    (16, "Aliasing-Profil und Zweiton"),
 ];
 
 fn gruppen_ordner(g: u8) -> &'static str {
@@ -77,6 +84,13 @@ fn gruppen_ordner(g: u8) -> &'static str {
         3 => "3-filter",
         4 => "4-verzerrer",
         5 => "5-kompressor",
+        10 => "10-band",
+        11 => "11-kanaele",
+        12 => "12-true-peak",
+        13 => "13-lautheit",
+        14 => "14-vorecho",
+        15 => "15-weichen",
+        16 => "16-aliasing",
         _ => "8-sonstiges",
     }
 }
@@ -88,11 +102,22 @@ fn blockgroesse(index: usize) -> usize {
 
 /// Kandidat für einen Fall öffnen.
 pub fn kandidat(fall: &Pruefall, block: usize, pruefplugin: &Path) -> Result<Box<dyn Kandidat>, String> {
-    let json = serde_json::to_string(&fall.referenz).map_err(|e| e.to_string())?;
+    kandidat_fuer(&fall.referenz, fall.weg, fall.abtastrate, block, pruefplugin)
+}
+
+/// Kandidat für ein Prüfgerät auf dem verlangten Weg.
+pub fn kandidat_fuer(referenz: &Referenz, weg: Weg, abtastrate: u32, block: usize, pruefplugin: &Path) -> Result<Box<dyn Kandidat>, String> {
+    struct F<'a> {
+        referenz: &'a Referenz,
+        weg: Weg,
+        abtastrate: u32,
+    }
+    let fall = F { referenz, weg, abtastrate };
+    let json = serde_json::to_string(fall.referenz).map_err(|e| e.to_string())?;
     match fall.weg {
         Weg::Echo => oeffnen("echo", fall.abtastrate, block),
         Weg::Programm => oeffnen(&format!("referenz:{json}"), fall.abtastrate, block),
-        Weg::Plugin => match fall.referenz {
+        Weg::Plugin => match *fall.referenz {
             // Verzögerungen sind feste Plugins: der Plugin-Prozess liest die Latenz nur beim Laden
             Referenz::Verzoegerung { samples } => oeffnen(&format!("clap:{}#osynth.messplatz.verzoegerung-{samples}", pruefplugin.display()), fall.abtastrate, block),
             _ => {
@@ -132,14 +157,35 @@ fn bezug(fall: &Pruefall, e: &Ergebnis) -> Option<Ergebnis> {
 }
 
 fn ein_fall(fall: &Pruefall, index: usize, opt: &Optionen, l: &mut Liste, boden: &mut Vec<Boden>) -> Result<(), String> {
-    let mut k = kandidat(fall, blockgroesse(index), &opt.pruefplugin)?;
-    let aufnahme: Aufnahme = messung::aufnehmen(k.as_mut(), &fall.name, fall.plan.clone(), Some(fall.referenz.clone()))?;
-    drop(k);
+    let zusatz = messung::Zusatz { kanaele: fall.kanaele, stimulus: None, neutral: fall.neutral };
+    let aufnahme: Aufnahme = if fall.summe.is_empty() {
+        let mut k = kandidat(fall, blockgroesse(index), &opt.pruefplugin)?;
+        messung::aufnehmen_mit(k.as_mut(), &fall.name, fall.plan.clone(), Some(fall.referenz.clone()), &zusatz)?
+    } else {
+        // Jedes Teil einzeln messen (eigener Ordner unter dem Fall), dann die Antworten addieren
+        let mut teile = Vec::new();
+        for (nr, teil) in fall.summe.iter().enumerate() {
+            let mut k = kandidat_fuer(teil, fall.weg, fall.abtastrate, blockgroesse(index + nr), &opt.pruefplugin)?;
+            let name = format!("{}_teil{}", fall.name, nr + 1);
+            let a = messung::aufnehmen_mit(k.as_mut(), &name, fall.plan.clone(), Some(teil.clone()), &messung::Zusatz::default())?;
+            let e = analyse::auswerten(&a)?;
+            let ordner = opt.aus.join(gruppen_ordner(fall.gruppe)).join(&name);
+            ausgabe::fall_schreiben(&ordner, &a, &e)?;
+            teile.push(a);
+        }
+        let mut a = messung::summieren(&fall.name, &teile.iter().collect::<Vec<_>>())?;
+        a.fall.soll = Some(fall.referenz.clone());
+        a
+    };
     let ergebnis = analyse::auswerten(&aufnahme)?;
+    let zweit = analyse::auswerten_zweit(&aufnahme)?;
     let ordner = opt.aus.join(gruppen_ordner(fall.gruppe)).join(&fall.name);
     let b = bezug(fall, &ergebnis);
     ausgabe::fall_schreiben_mit_bezug(&ordner, &aufnahme, &ergebnis, b.as_ref().map(|b| ("Soll (Formel)", b)))?;
-    pruefen::fall_pruefen(l, fall, &aufnahme, &ergebnis);
+    if let Some((name, e)) = &zweit {
+        ausgabe::zweiten_ausgang_schreiben(&ordner.join(name), &aufnahme.fall, name, e)?;
+    }
+    pruefen::fall_pruefen_mit(l, fall, &aufnahme, &ergebnis, zweit.as_ref().map(|z| &z.1));
     if let (Referenz::Durch, Ergebnis::Harmonische(h), Plan::Ton { segmente, .. }) = (&fall.referenz, &ergebnis, &fall.plan) {
         for (seg, ton) in segmente.iter().zip(&h.toene) {
             boden.push(Boden {
@@ -156,6 +202,8 @@ fn ein_fall(fall: &Pruefall, index: usize, opt: &Optionen, l: &mut Liste, boden:
 #[derive(serde::Deserialize)]
 struct Gegenprobe {
     ergebnis: Ergebnis,
+    #[serde(default)]
+    ergebnis_zweit: Option<Ergebnis>,
     #[serde(default)]
     soll: Option<serde_json::Value>,
 }
@@ -221,6 +269,37 @@ fn soll_gegen_python(l: &mut Liste, fall: &Pruefall, rust: &Ergebnis, soll: &ser
             l.grenze(6, n, "Sollkennlinie Rust gegen Python", d, 1e-9, "dB");
         }
         Ergebnis::Zeitverhalten(_) => {}
+        Ergebnis::Spitzen(s) => {
+            // Python rechnet den wahren Höchstwert der Antwort auf eigenem Weg (ganze Aufnahme über die FFT)
+            if let Some(py) = soll.get("aus_genau_dbtp").and_then(|x| x.as_f64()) {
+                l.grenze(6, n, "genauer True Peak (Rust) gegen die Interpolation der ganzen Aufnahme über die FFT (Python)", (s.aus_gesamt.genau_dbtp - py).abs(), 1e-3, "dB");
+            }
+        }
+        Ergebnis::Vorecho(v) => {
+            if let (Some(py), Some((rust, _))) = (soll.get("vor_energie_db").and_then(|x| x.as_f64()), crate::soll::vorecho_linfir(&fall.referenz, fall.abtastrate, &v.schwellen_db)) {
+                l.grenze(6, n, "Soll der Energie vor der Spitze: Rust gegen Python", (rust - py).abs(), 1e-9, "dB");
+            }
+        }
+        Ergebnis::Zweiton(_) => {
+            if let (Plan::Zweiton { fenster, bin_a, bin_b, amplitude_a, amplitude_b, .. }, Some(py), Referenz::Kubik) = (&fall.plan, zahlen(soll, "amplitude"), &fall.referenz) {
+                let rust = crate::soll::spektrum_zweiton_kubik(*amplitude_a, *amplitude_b, *bin_a, *bin_b, *fenster);
+                let d = if py.len() == rust.len() { rust.iter().zip(&py).map(|(a, b)| (a.abs() - b).abs()).fold(0.0, f64::max) } else { f64::INFINITY };
+                l.grenze(6, n, "Sollspektrum zweier Töne: Formel (Rust) gegen FFT der Kennlinie (Python), absolut", d, 1e-9, "");
+            }
+        }
+        Ergebnis::Aliasprofil(_) => {
+            let (Plan::Aliasprofil { fenster, segmente }, Some(py)) = (&fall.plan, zahlen(soll, "alias_db")) else { return };
+            let mut d = 0f64;
+            for (seg, p) in segmente.iter().zip(&py) {
+                if let Some(s) = pruefen::ton_soll(&fall.referenz, seg.amplitude, seg.bin, *fenster)
+                    && s.alias_db >= -100.0
+                {
+                    d = d.max((s.alias_db - p).abs());
+                }
+            }
+            l.grenze(6, n, "Soll der Alias-Summe: Formel (Rust) gegen numerische Fourier-Reihe (Python)", d, 1e-7, "dB");
+        }
+        Ergebnis::Lautheit(_) => {}
     }
 }
 
@@ -279,6 +358,13 @@ pub fn laufen(opt: &Optionen) -> Result<Lauf, String> {
             match serde_json::from_str::<Gegenprobe>(&text) {
                 Ok(g) => {
                     pruefen::gegen_python(&mut l, &fall.name, &rust.ergebnis, &g.ergebnis);
+                    if let Some(k) = fall.kanaele.filter(|_| analyse::hat_ausgaenge(&fall.plan)) {
+                        let name = k.aus.namen()[1];
+                        match (ausgabe::messdatei_lesen(&ordner.join(name)), &g.ergebnis_zweit) {
+                            (Ok(r), Some(py)) => pruefen::gegen_python(&mut l, &format!("{} ({name})", fall.name), &r.ergebnis, py),
+                            _ => l.genau(6, &fall.name, "Python: Ergebnis des zweiten Ausgangs vorhanden", 1.0, ""),
+                        }
+                    }
                     if let Some(s) = &g.soll {
                         soll_gegen_python(&mut l, fall, &rust.ergebnis, s);
                     }
@@ -309,6 +395,23 @@ pub fn laufen(opt: &Optionen) -> Result<Lauf, String> {
     }
     if let Err(e) = vergleich_pruefen(opt, &mut l) {
         lauf.fehler.push(format!("Vergleich: {e}"));
+    }
+    // 15. Summe der Teile gegen das ganze Gerät
+    for fall in faelle.iter().filter(|f| !f.summe.is_empty()) {
+        let gruppe = opt.aus.join(gruppen_ordner(fall.gruppe));
+        let ganz = fall.name.replace("_summe_", "_gesamt_");
+        match (ausgabe::messdatei_lesen(&gruppe.join(&ganz)), ausgabe::messdatei_lesen(&gruppe.join(&fall.name))) {
+            (Ok(a), Ok(b)) => match ausgabe::vergleich_schreiben(&gruppe.join(format!("{}_vergleich", fall.name)), &a, &b) {
+                Ok(v) => {
+                    // Betrag nur, wo beide Seiten mindestens −60 dB haben (in einer Kerbe steht dort Rundung)
+                    let zahl = |ende: &str| v.kennzahlen.iter().find(|k| k.name.ends_with(ende)).map(|k| k.wert.abs()).unwrap_or(f64::INFINITY);
+                    l.grenze(15, &fall.name, "Summe der Teile gegen das ganze Gerät: Betrag (wo beide ≥ −60 dB)", zahl("Betrag, wo beide über −60 dB liegen: größte Abweichung"), 1e-4, "dB");
+                    l.grenze(15, &fall.name, "Summe der Teile gegen das ganze Gerät: Phase", zahl("Phase: größte Abweichung"), 1e-3, "°");
+                }
+                Err(e) => lauf.fehler.push(format!("{}: Vergleich mit dem ganzen Gerät: {e}", fall.name)),
+            },
+            _ => lauf.fehler.push(format!("{}: Messung des ganzen Geräts ({ganz}) fehlt", fall.name)),
+        }
     }
     if let Err(e) = verstimmt_pruefen(&mut l) {
         lauf.fehler.push(format!("Gegenkontrolle: {e}"));
@@ -368,12 +471,36 @@ fn verstimmt_pruefen(l: &mut Liste) -> Result<(), String> {
         ("Kompressor mit Ratio 4,01 statt 4", komp(-30.0, 4.0, 0.01), komp(-30.0, 4.01, 0.01), kennlinie(), "Ratio aus der Anpassung"),
         ("Kompressor mit Schwelle −30,02 statt −30 dB", komp(-30.0, 4.0, 0.01), komp(-30.02, 4.0, 0.01), kennlinie(), "Schwelle aus der Anpassung"),
         ("Kompressor mit Attack 10,05 statt 10 ms", komp(-30.0, 4.0, 0.01), komp(-30.0, 4.0, 0.01005), faelle::plan_sprung(fs, p, &[-40.0, -6.0, -40.0], &[0.1, 0.3, 1.0]), "Zeitkonstante Attack"),
+        // Messarten ab Verfahren 8
+        (
+            "Bandkompressor mit Attack 10,1 statt 10 ms (Auslöser an der Sidechain)",
+            faelle::bandkompressor(0.01, 0.1, p, 0, true),
+            faelle::bandkompressor(0.0101, 0.1, p, 0, true),
+            faelle::plan_band(fs, p, 0.1, crate::aufnahme::Ausloeser { periode: p, ziel: crate::aufnahme::AusloeserZiel::Sidechain, kanal: Default::default() }, None, &[-50.0, -10.0, -50.0], &[0.2, 0.3, 2.0]),
+            "Zeitkonstante Attack",
+        ),
+        (
+            "Bandkompressor mit Schwelle −30,02 statt −30 dB (Auslöser im Hauptsignal)",
+            faelle::bandkompressor(0.05, 0.2, 4 * p, p, false),
+            Referenz::Bandkompressor { schwelle_db: -30.02, ratio: 4.0, knie_db: 6.0, attack_s: 0.05, release_s: 0.2, periode: 4 * p as u32, kamm: p as u32, sidechain: false },
+            faelle::plan_band(fs, p, 0.5, crate::aufnahme::Ausloeser { periode: 4 * p, ziel: crate::aufnahme::AusloeserZiel::Haupt, kanal: Default::default() }, None, &[-50.0, -16.0, -50.0], &[2.0, 1.0, 4.0]),
+            "Verstärkung des Messtons am Ende",
+        ),
+        ("Linearphasiger Tiefpass bei 201 statt 200 Hz", Referenz::LinFir { f0: 200.0, samples: 1500 }, Referenz::LinFir { f0: 201.0, samples: 1500 }, Plan::Vorecho { vorlauf: 64, hoehe: 0.25, laenge: fs as usize }, "Energie vor der Spitze gegen Soll"),
+        ("Linearphasiger Tiefpass mit 1499 statt 1500 Samples Latenz", Referenz::LinFir { f0: 200.0, samples: 1500 }, Referenz::LinFir { f0: 200.0, samples: 1499 }, Plan::Vorecho { vorlauf: 64, hoehe: 0.25, laenge: fs as usize }, "Lage der Hauptspitze"),
+        ("Weiche (Linkwitz-Riley 4.) bei 1005 statt 1000 Hz", Referenz::Weiche { f0: 1000.0, typ: 2, zweig: 3 }, Referenz::Weiche { f0: 1005.0, typ: 2, zweig: 3 }, faelle::plan_impuls(fs), "größte Abweichung der Phase von der reinen Verzögerung"),
+        ("Weiche: Butterworth 2. statt Linkwitz-Riley 4. Ordnung", Referenz::Weiche { f0: 1000.0, typ: 2, zweig: 3 }, Referenz::Weiche { f0: 1000.0, typ: 0, zweig: 4 }, faelle::plan_impuls(fs), "größte Abweichung des Betrags von 0 dB"),
+        ("True Peak: Clip bei 0,5002 statt 0,5", Referenz::Clip { schwelle: 0.5 }, Referenz::Clip { schwelle: 0.5002 }, Plan::Spitzen { quelle: faelle::quelle_sinus(fs, 5, 32, 10.0, 1.0, 0.5), deckel_dbtp: Some(-6.0) }, "Sample-Spitze gleich der Clip-Grenze"),
+        ("Lautheit: +0,2 dB bei 1 kHz statt Durchleitung", Referenz::Durch, Referenz::Glocke { f0: 1000.0, q: 1.0, gain_db: 0.2 }, Plan::Lautheit { quelle: faelle::quelle_ebu(fs, &[(-23.0, 20.0)], 1), ziel: None }, "Ausgang gleich Eingang"),
+        ("Aliasing-Profil: Clip bei 0,502 statt 0,5", Referenz::Clip { schwelle: 0.5 }, Referenz::Clip { schwelle: 0.502 }, faelle::plan_aliasprofil(fs, 16_384, &faelle::alias_frequenzen(fs), &[0.0]), "stärkste Alias-Linie"),
+        ("Zweiton: Tanh statt Kubik", Referenz::Kubik, Referenz::Tanh { drive: 1.0 }, faelle::plan_zweiton(fs, faelle::TON_FENSTER, 18_000.0, 19_000.0, 0.5, 0.5), "alle Mischprodukte"),
     ];
     for (name, angeblich, wirklich, plan, muss_scheitern) in proben {
         let mut k = oeffnen(&format!("referenz:{}", serde_json::to_string(&wirklich).unwrap()), fs, 512)?;
-        let a = messung::aufnehmen(k.as_mut(), "verstimmt", plan.clone(), Some(angeblich.clone()))?;
+        let neutral = matches!(angeblich, Referenz::Weiche { .. });
+        let a = messung::aufnehmen_mit(k.as_mut(), "verstimmt", plan.clone(), Some(angeblich.clone()), &messung::Zusatz { neutral, ..Default::default() })?;
         let e = analyse::auswerten(&a)?;
-        let fall = Pruefall { gruppe: 9, name: name.to_string(), referenz: angeblich, weg: Weg::Programm, abtastrate: fs, plan };
+        let fall = Pruefall { gruppe: 9, name: name.to_string(), referenz: angeblich, weg: Weg::Programm, abtastrate: fs, plan, neutral, ..Pruefall::leer() };
         let mut probe = Liste::default();
         pruefen::fall_pruefen(&mut probe, &fall, &a, &e);
         let passend: Vec<&Pruefung> = probe.0.iter().filter(|x| x.groesse.contains(muss_scheitern)).collect();
