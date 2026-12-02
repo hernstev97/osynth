@@ -1,6 +1,8 @@
 //! # osynth-geraete – die eigenen Geräte von OSYNTH
 //!
-//! Kanal-EQ (OSY-29) und Kompressor (OSY-58) samt ihren DSP-Bausteinen ([`bausteine`]). Die
+//! Kanal-EQ (OSY-29), Kompressor (OSY-58), Kanal-Werkzeug (OSY-30), Limiter (OSY-60),
+//! Multiband-Dynamik (OSY-61), Sampler (OSY-99), Clipper (OSY-108), Transient-Shaper (OSY-109)
+//! und Dreiband-Kompressor (OSY-110) samt ihren DSP-Bausteinen ([`bausteine`]). Die
 //! Einstellungen sind reine Daten im Projektmodell (`osynth_modell::geraete`); dieses Crate
 //! rechnet den Klang. Kein I/O, keine Oberfläche.
 //!
@@ -32,13 +34,19 @@ use osynth_modell::{EQ_BAENDER, EigenArt, EigenGeraet, param_bereich};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+// OSY-110: Dreiband-Kompressor auf- und abwärts
+pub mod aufab;
 pub mod bausteine;
+// OSY-108: Clipper
+pub mod clipper;
 pub mod eq;
 pub mod kompressor;
 pub mod limiter;
 pub mod messung;
 pub mod multiband;
 pub mod sampler;
+// OSY-109: Transient-Shaper
+pub mod transient;
 pub mod werkzeug;
 
 pub use bausteine::abgriff::Abgriff;
@@ -179,6 +187,12 @@ pub struct Anzeige {
     pub multiband: multiband::MbAnzeige,
     /// Sampler: aktive Stimmen, Abspielköpfe, LFOs, Recorder-Pegel (OSY-99)
     pub sampler: SamplerAnzeige,
+    /// Clipper: Verlauf der abgeschnittenen Spitzen, wahre Spitze am Ausgang (OSY-108)
+    pub clipper: clipper::ClipAnzeige,
+    /// Transient-Shaper: Verlauf der Pegeländerung (OSY-109)
+    pub transient: transient::TransientAnzeige,
+    /// Dreiband-Kompressor: Pegel und Pegeländerung je Band (OSY-110)
+    pub aufab: aufab::AufAbAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -204,6 +218,9 @@ impl Anzeige {
             sidechain_da: AtomicBool::new(false),
             multiband: multiband::MbAnzeige::neu(),
             sampler: SamplerAnzeige::neu(),
+            clipper: clipper::ClipAnzeige::neu(),
+            transient: transient::TransientAnzeige::neu(),
+            aufab: aufab::AufAbAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -331,6 +348,9 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Limiter => Box::new(limiter::Limiter::neu(abtastrate, max_block)),
         EigenArt::Multiband => Box::new(multiband::Multiband::neu(abtastrate, max_block)),
         EigenArt::Sampler => Box::new(sampler::Sampler::neu(abtastrate, None)),
+        EigenArt::Clipper => Box::new(clipper::Clipper::neu(abtastrate, max_block)),
+        EigenArt::Transient => Box::new(transient::TransientShaper::neu(abtastrate, max_block)),
+        EigenArt::AufAb => Box::new(aufab::AufAb::neu(abtastrate, max_block)),
     }
 }
 
@@ -343,6 +363,9 @@ pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
         // Kanal-EQ: je nach Phasenmodus und Auflösung (OSY-59)
         EigenGeraet::KanalEq(e) => e.latenz(abtastrate),
         EigenGeraet::Multiband(e) => multiband::latenz_samples(e, abtastrate),
+        // Clipper: nur mit Überabtastung; Transient-Shaper: feste Vorausschau
+        EigenGeraet::Clipper(e) => clipper::latenz_samples(e, abtastrate),
+        EigenGeraet::Transient(_) => transient::latenz_samples(abtastrate),
         _ => 0,
     }
 }
