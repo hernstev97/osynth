@@ -26,6 +26,13 @@ fn alle() -> Vec<Referenz> {
         Referenz::Clip { schwelle: 0.3 },
         Referenz::Tanh { drive: 3.7 },
         Referenz::Kompressor { schwelle_db: -18.0, ratio: 3.3, knie_db: 6.6, attack_s: 0.0013, release_s: 0.047, aufholung_db: 3.5, periode: 48 },
+        Referenz::Bandkompressor { schwelle_db: -18.0, ratio: 3.3, knie_db: 6.6, attack_s: 0.0013, release_s: 0.047, periode: 48, kamm: 12, sidechain: false },
+        Referenz::Bandkompressor { schwelle_db: -18.0, ratio: 3.3, knie_db: 6.6, attack_s: 0.0013, release_s: 0.047, periode: 192, kamm: 0, sidechain: true },
+        Referenz::LinFir { f0: 500.0, samples: 100 },
+        Referenz::LinFir { f0: 200.0, samples: 1500 },
+        Referenz::Weiche { f0: 1234.5, typ: 2, zweig: 3 },
+        Referenz::Weiche { f0: 800.0, typ: 1, zweig: 2 },
+        Referenz::Weiche { f0: 2000.0, typ: 0, zweig: 4 },
     ]
 }
 
@@ -53,7 +60,10 @@ fn parameter_tabelle() {
         assert!(b.min < b.max && b.standard >= b.min && b.standard <= b.max, "{}", b.name);
     }
     assert_eq!(beschreibung(0), None);
-    assert_eq!(beschreibung(16), None);
+    assert_eq!(beschreibung(ANZAHL as u32 + 1), None);
+    for (id, name) in [(PARAM_KAMM, "kamm"), (PARAM_SIDECHAIN, "sidechain"), (PARAM_TYP, "typ"), (PARAM_ZWEIG, "zweig")] {
+        assert_eq!(beschreibung(id).unwrap().name, name);
+    }
     let ids = [PARAM_GERAET, PARAM_F0, PARAM_Q, PARAM_GAIN_DB, PARAM_ORDNUNG, PARAM_SAMPLES, PARAM_SCHWELLE, PARAM_DRIVE, PARAM_SCHWELLE_DB, PARAM_RATIO, PARAM_KNIE_DB, PARAM_ATTACK_S, PARAM_RELEASE_S, PARAM_AUFHOLUNG_DB, PARAM_PERIODE];
     let namen = ["geraet", "f0", "q", "gain_db", "ordnung", "samples", "schwelle", "drive", "schwelle_db", "ratio", "knie_db", "attack_s", "release_s", "aufholung_db", "periode"];
     for (id, name) in ids.iter().zip(namen) {
@@ -124,7 +134,7 @@ fn normierte_werte_sind_exakt() {
     }
     assert_eq!(normiert(PARAM_F0, 1000.0), Some(1000.0 / 65536.0));
     assert_eq!(normiert(99, 0.5), None);
-    assert_eq!(natuerlich(PARAM_GERAET, 0.2), Some(GERAET_GLOCKE));
+    assert_eq!(natuerlich(PARAM_GERAET, 2.0 / 13.0), Some(GERAET_GLOCKE));
     // außerhalb des Bereichs wird begrenzt
     assert_eq!(begrenzen(PARAM_ORDNUNG, 3.4), Some(3.0));
     assert_eq!(begrenzen(PARAM_ORDNUNG, 99.0), Some(8.0));

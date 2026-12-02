@@ -51,6 +51,11 @@ impl Platz {
 
     /// Einen Block rechnen (höchstens 4096 Samples), mit Parameter-Ereignissen.
     fn block(&mut self, l: &[f32], r: &[f32], ereignisse: &[Ev]) -> (Vec<f32>, Vec<f32>) {
+        self.block_mit(l, r, ereignisse, 0)
+    }
+
+    /// Wie `block`; `neben_gefuellt` sagt dem Plugin-Prozess, welche Neben-Eingänge gefüllt sind.
+    fn block_mit(&mut self, l: &[f32], r: &[f32], ereignisse: &[Ev], neben_gefuellt: u32) -> (Vec<f32>, Vec<f32>) {
         let n = l.len();
         let h = self.w.shm.header();
         let nev = unsafe {
@@ -59,6 +64,7 @@ impl Platz {
             h.events_copy_from(ereignisse)
         };
         h.n_events.store(nev as u32, Ordering::Release);
+        h.neben_ein_gefuellt.store(neben_gefuellt, Ordering::Release);
         let (ergebnis, _) = engine_roundtrip(h, n as u32, 5_000_000_000);
         assert_eq!(ergebnis, Outcome::Ok, "Block ist ausgefallen");
         unsafe { (h.output_slice(0, n).to_vec(), h.output_slice(1, n).to_vec()) }
@@ -134,6 +140,11 @@ fn alle() -> Vec<Referenz> {
         Referenz::Clip { schwelle: 0.3 },
         Referenz::Tanh { drive: 3.7 },
         Referenz::Kompressor { schwelle_db: -18.1, ratio: 3.3, knie_db: 6.6, attack_s: 0.0013, release_s: 0.047, aufholung_db: 3.7, periode: 48 },
+        Referenz::Bandkompressor { schwelle_db: -18.1, ratio: 3.3, knie_db: 6.6, attack_s: 0.0013, release_s: 0.047, periode: 48, kamm: 12, sidechain: false },
+        Referenz::LinFir { f0: 500.0, samples: 0 },
+        Referenz::Weiche { f0: 1234.5, typ: 2, zweig: 3 },
+        Referenz::Weiche { f0: 800.0, typ: 1, zweig: 2 },
+        Referenz::Weiche { f0: 2000.0, typ: 0, zweig: 4 },
     ]
 }
 
@@ -163,6 +174,48 @@ fn referenz(r: &Referenz, abtastrate: u32, ein: &Stereo) -> Stereo {
     ReferenzKandidat::versuchen(r.clone(), abtastrate, 512).unwrap().rechnen(ein).unwrap()
 }
 
+/// Der Neben-Eingang (Sidechain) kommt beim Gerät an: Der Bandkompressor regelt nach dem Ton an
+/// der Sidechain, bitgleich zum Gerät im selben Programm. Ohne gefüllten Neben-Eingang sieht
+/// sein Detektor Stille und lässt das Hauptsignal unverändert.
+#[test]
+fn sidechain_erreicht_das_geraet() {
+    use osynth_messplatz::referenz::Geraet;
+    let fs = 48000;
+    let n = 20_000usize;
+    let ton = |amplitude: f32| -> Vec<f32> { (0..n).map(|i| amplitude * (2.0 * std::f32::consts::PI * (i % 48) as f32 / 48.0).sin()).collect() };
+    let haupt = Stereo::doppelt(ton(0.1));
+    let neben = Stereo::doppelt(ton(0.3));
+    let r = Referenz::Bandkompressor { schwelle_db: -30.0, ratio: 4.0, knie_db: 6.0, attack_s: 0.01, release_s: 0.1, periode: 48, kamm: 0, sidechain: true };
+    let mut p = Platz::starten(ID_PRUEFGERAET, fs);
+    p.zustand_setzen(&r).unwrap();
+    let h = p.w.shm.header();
+    let bus = h.neben_ein_bus(0).expect("das Prüf-Plugin meldet einen Neben-Eingang");
+    assert_eq!((bus.kanaele, bus.im_vorrat), (2, 2));
+    let block = 512;
+    let mut aus = Stereo::default();
+    let mut geraet = Geraet::neu(&r, fs).unwrap();
+    let mut soll = haupt.clone();
+    for start in (0..n).step_by(block) {
+        let ende = (start + block).min(n);
+        for (c, kanal) in [&neben.l, &neben.r].into_iter().enumerate() {
+            p.w.shm.neben_kanal(bus.erster as usize + c).unwrap()[..ende - start].copy_from_slice(&kanal[start..ende]);
+        }
+        let (l, r_aus) = p.block_mit(&haupt.l[start..ende], &haupt.r[start..ende], &[], 1);
+        aus.l.extend(l);
+        aus.r.extend(r_aus);
+        geraet.kanal_mit(0, &mut soll.l[start..ende], Some(&neben.l[start..ende]));
+        geraet.kanal_mit(1, &mut soll.r[start..ende], Some(&neben.r[start..ende]));
+    }
+    gleich(&aus, &soll, "Bandkompressor mit Sidechain");
+    // eingeschwungen: Auslöser bei −10,46 dBFS, Schwelle −30, Ratio 4 → Minderung 0,75 · 19,54 dB
+    let verstaerkung = 20.0 * (aus.l[n - 12].abs() as f64 / haupt.l[n - 12].abs() as f64).log10();
+    let erwartet = -0.75 * (20.0 * 0.3f64.log10() + 30.0);
+    assert!((verstaerkung - erwartet).abs() < 1e-3, "{verstaerkung} dB statt {erwartet} dB");
+    // ohne Neben-Eingang: frisches Gerät, Hauptsignal bleibt
+    p.zustand_setzen(&r).unwrap();
+    gleich(&p.rechnen(&haupt, block, &[]), &haupt, "Bandkompressor ohne Sidechain-Signal");
+}
+
 /// Werkseinstellung: Durchleitung, bitgleich, Latenz 0.
 #[test]
 fn werkseinstellung_ist_durchleitung() {
@@ -173,7 +226,8 @@ fn werkseinstellung_ist_durchleitung() {
     gleich(&p.rechnen(&ein, 4096, &[]), &ein, "Durchleitung");
     let info = p.w.info().unwrap();
     assert_eq!(info["id"], ID_PRUEFGERAET);
-    assert_eq!(info["audio_ports_in"], serde_json::json!([2]));
+    // Haupt-Eingang und Neben-Eingang (Sidechain)
+    assert_eq!(info["audio_ports_in"], serde_json::json!([2, 2]));
     assert_eq!(info["audio_ports_out"], serde_json::json!([2]));
     assert_eq!(info["latency_samples"], 0);
 }

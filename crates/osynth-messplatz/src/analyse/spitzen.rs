@@ -348,9 +348,9 @@ mod tests {
             for j in 0..12 {
                 assert_eq!(BS1770_PHASEN[p][j], BS1770_PHASEN[3 - p][11 - j]);
             }
-            // Gleichanteil je Phase nahe 1
+            // Gleichanteil je Phase nahe 1 (die Tabelle der Empfehlung hat 1,0016 und 0,9730)
             let summe: f64 = BS1770_PHASEN[p].iter().sum();
-            assert!((summe - 1.0).abs() < 2e-3, "Phase {p}: {summe}");
+            assert!((summe - 1.0).abs() < 0.03, "Phase {p}: {summe}");
         }
     }
 

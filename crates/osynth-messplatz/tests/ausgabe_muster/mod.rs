@@ -150,6 +150,7 @@ pub fn impulsfall(name: &str, kandidat: KandidatInfo, stufen: &[Biquad], latenz:
         abkling_db: None,
         rechts_abweichung_dbfs: -400.0,
         impulsantwort: h.iter().take(2048).copied().collect(),
+        neutral: None,
     };
     for (k, _) in &punkte {
         let k = *k as usize;

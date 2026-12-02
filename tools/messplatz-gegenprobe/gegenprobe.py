@@ -907,6 +907,11 @@ def leistung_db(teil, gesamt):
     return DB_BODEN
 
 
+def spitze_von(e):
+    """Lage der Spitze: die erste Stelle, die den größten Wert bis auf 10⁻⁹ erreicht."""
+    return int(np.nonzero(e >= np.max(e) * (1.0 - 1e-9))[0][0]) if len(e) else 0
+
+
 def schwing_dauern(e, spitze):
     """Abstand der ersten und der letzten Stelle ≥ Schwelle zur Spitze, in Samples, je Schwelle."""
     vor, nach = [], []
@@ -938,7 +943,7 @@ def vorecho(fall, stimulus, antwort):
         raise Fehler("antwort.wav ist kürzer als vorlauf + laenge + Latenz")
     h = antwort[vorlauf : vorlauf + t, 0] / hoehe
     betrag = np.abs(h)
-    spitze = int(np.argmax(betrag))
+    spitze = spitze_von(betrag)
     gesamt = float(np.sum(h**2))
     vor, nach = schwing_dauern(betrag, spitze)
     breit = {
@@ -967,7 +972,7 @@ def vorecho(fall, stimulus, antwort):
         eigen, _ = schwing_dauern(allein, n // 2)
         # geordnete Zeit τ = −vorn … t + hinten − 1
         e = np.abs(np.roll(np.fft.ifft(spektrum * gewicht), vorn))
-        nb = int(np.argmax(e))
+        nb = spitze_von(e)
         if e[nb] < 1e-6 * betrag[spitze]:
             continue  # unter −120 dB der Hauptspitze steht in dem Band nur Rundung
         gesamt_b = float(np.sum(e**2))
@@ -1651,9 +1656,9 @@ _ANTWORT = {}
 
 
 def soll_spitzen(fall):
-    """Wahrer Höchstwert der Antwort auf eigenem Weg: die ganze Aufnahme über die FFT 16-fach
-    interpolieren (mit Stille aufgefüllt), der höchste Punkt mit einer Parabel verfeinert. Nur
-    für Aufnahmen bis 2²⁰ Samples."""
+    """Wahrer Höchstwert der Antwort mit eigener Suche: die ganze Aufnahme über die FFT 16-fach
+    interpolieren (mit Stille aufgefüllt), am höchsten Punkt den Gipfel der Interpolation ohne
+    Fenster suchen. Nur für Aufnahmen bis 2²⁰ Samples."""
     antwort = _ANTWORT.get("antwort")
     if antwort is None or len(antwort) > 1 << 20:
         return None
@@ -1663,10 +1668,9 @@ def soll_spitzen(fall):
         n = zweierpotenz(2 * len(x))
         spektrum = np.fft.rfft(x, n)
         fein = np.abs(np.fft.irfft(spektrum, 16 * n) * 16.0)
-        i = int(np.argmax(fein))
-        a, b, d = fein[i - 1], fein[i], fein[(i + 1) % len(fein)]
-        nenner = a - 2.0 * b + d
-        hoechst = max(hoechst, b - 0.25 * (a - d) * (0.5 * (a - d) / nenner) if nenner < 0.0 else b)
+        # höchster Punkt des feinen Rasters, dort der Gipfel der Interpolation ohne Fenster
+        i = int(np.argmax(fein[: 16 * len(x)]))
+        hoechst = max(hoechst, gipfel(x, 4 * i)[0])
     return {"aus_genau_dbtp": db(hoechst)}
 
 

@@ -38,15 +38,14 @@ fn dauern(e: &[f64], spitze: usize, fs: f64) -> (Vec<f64>, Vec<f64>) {
     (vor, nach)
 }
 
-/// Lage des ersten größten Werts.
+/// Zwei Spitzen gelten als gleich hoch, wenn sie sich um weniger als diesen Anteil unterscheiden;
+/// dann zählt die frühere. Ohne diese Regel entschiede bei symmetrischen Antworten die Rundung.
+pub const SPITZEN_GLEICH: f64 = 1e-9;
+
+/// Lage der Spitze: die erste Stelle, die den größten Wert bis auf [`SPITZEN_GLEICH`] erreicht.
 fn spitze_von(e: &[f64]) -> usize {
-    let mut i = 0;
-    for (n, v) in e.iter().enumerate() {
-        if *v > e[i] {
-            i = n;
-        }
-    }
-    i
+    let hoechst = e.iter().copied().fold(0.0f64, f64::max);
+    e.iter().position(|v| *v >= hoechst * (1.0 - SPITZEN_GLEICH)).unwrap_or(0)
 }
 
 /// Gewicht des Bands mit Mitte `fc` bei der Frequenz `f`: Gauß-Glocke über log2(f/fc).

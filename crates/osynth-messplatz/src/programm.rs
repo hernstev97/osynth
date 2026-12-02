@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 
 /// Gesamtverstärkung bei `pegel_db` = 0. Damit liegt die Sample-Spitze des Signals bei etwa
 /// −3 dBFS (gemessen, siehe Test `spitze_bei_minus_3_dbfs`).
-pub const GRUNDPEGEL: f64 = 0.36;
+pub const GRUNDPEGEL: f64 = 0.44;
 
 /// Verstärkung je Takt in dB, wiederholt alle acht Takte: leise Strophe, Aufbau, laut, fast
 /// Stille, laut.

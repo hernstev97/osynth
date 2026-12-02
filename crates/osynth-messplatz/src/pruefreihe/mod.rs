@@ -483,7 +483,7 @@ fn verstimmt_pruefen(l: &mut Liste) -> Result<(), String> {
             "Bandkompressor mit Schwelle −30,02 statt −30 dB (Auslöser im Hauptsignal)",
             faelle::bandkompressor(0.05, 0.2, 4 * p, p, false),
             Referenz::Bandkompressor { schwelle_db: -30.02, ratio: 4.0, knie_db: 6.0, attack_s: 0.05, release_s: 0.2, periode: 4 * p as u32, kamm: p as u32, sidechain: false },
-            faelle::plan_band(fs, p, 0.5, crate::aufnahme::Ausloeser { periode: 4 * p, ziel: crate::aufnahme::AusloeserZiel::Haupt, kanal: Default::default() }, None, &[-50.0, -16.0, -50.0], &[0.3, 1.0, 4.0]),
+            faelle::plan_band(fs, p, 0.5, crate::aufnahme::Ausloeser { periode: 4 * p, ziel: crate::aufnahme::AusloeserZiel::Haupt, kanal: Default::default() }, None, &[-50.0, -16.0, -50.0], &[2.0, 1.0, 4.0]),
             "Verstärkung des Messtons am Ende",
         ),
         ("Linearphasiger Tiefpass bei 201 statt 200 Hz", Referenz::LinFir { f0: 200.0, samples: 1500 }, Referenz::LinFir { f0: 201.0, samples: 1500 }, Plan::Vorecho { vorlauf: 64, hoehe: 0.25, laenge: fs as usize }, "Energie vor der Spitze gegen Soll"),
