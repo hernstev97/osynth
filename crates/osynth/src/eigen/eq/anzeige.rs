@@ -1,0 +1,950 @@
+//! Das Display des Kanal-EQ im Aussehen des Vorbilds: Hintergrund mit Verlauf über die ganze
+//! Fläche, Raster, gelbe dB-Skala und graue Pegelskala, Frequenzachse, Analyzer, Bandkurven mit
+//! Flächen, gelbe Summenkurve, Bandpunkte, Parameteranzeige am Punkt und alle Gesten.
+//!
+//! Kurven werden nicht je Bild neu gerechnet: [`Kurven`] merkt sich die Stützstellen, solange
+//! sich weder Einstellungen noch Fenster noch die Dynamik im Augenblick ändern.
+use super::analyzer::{self, Stand};
+use super::klavier;
+use super::{
+    FUSS_H, KURVE, PAL, RAND_UNTEN, Rahmen, Tat, Zieh, ZiehArt, Zustand, achsen_gross, aendern, art_setzen, band_anlegen, band_fuer_stelle, band_menue, band_teilen, bandfarbe, display_flaeche, flanke_schritt,
+    flanke_setzen, form_zeichen, formen_fuer, gezeigt, gueltig, guete_bereich, guete_zaehlung, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
+};
+use crate::eigen::bedien;
+use crate::eigen::kurve::{self, Achsen};
+use crate::eigen::vorbild::{self, Symbol, deck, heller, hex, misch};
+use crate::eigen::Umfeld;
+use crate::malen;
+use crate::theme;
+use crate::widgets;
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use osynth_geraete::eq::soll;
+use osynth_modell::{EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
+use std::sync::Arc;
+
+/// Aufteilung des Fensters (alle Maße in Punkten, siehe `aussehen-eq.md`, Abschnitt 1).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plan {
+    pub gesamt: Rect,
+    /// alles über der Fußleiste; das Display füllt es ganz
+    pub display: Rect,
+    pub fuss: Rect,
+    pub a: Achsen,
+    /// rechter Rand der Kurven: dort beginnt der Schacht der Pegelanzeige
+    pub kurven_rechts: f32,
+    /// Unterkante des Kurvenfelds (darunter Frequenzzahlen oder Klaviatur)
+    pub feld_unten: f32,
+}
+
+impl Plan {
+    pub fn neu(gesamt: Rect, bereich_db: f64, ppp: f32) -> Plan {
+        let gesamt = kurve::auf_pixel(gesamt, ppp);
+        let display = display_flaeche(gesamt);
+        Plan { gesamt, display, fuss: Rect::from_min_max(pos2(gesamt.left(), gesamt.bottom() - FUSS_H), gesamt.max), a: achsen_gross(display, bereich_db), kurven_rechts: display.right() - 31.0, feld_unten: display.bottom() - RAND_UNTEN }
+    }
+
+    /// x bei einem Anteil der Fensterbreite (Lagen der Kopfzone und der Fußleiste)
+    pub fn x(&self, anteil: f32) -> f32 {
+        self.gesamt.left() + self.gesamt.width() * anteil
+    }
+
+    /// rechte Kante der gelben und der grauen Skalenzahlen
+    pub fn skala_gelb(&self) -> f32 {
+        self.display.right() - 54.0
+    }
+    pub fn skala_grau(&self) -> f32 {
+        self.display.right() - 29.0
+    }
+
+    /// Die zwei Balken der Pegelanzeige ganz rechts
+    pub fn meter(&self) -> [Rect; 2] {
+        let (oben, unten) = (self.display.top() + 85.0, self.display.bottom() - 17.0);
+        let r = self.display.right();
+        [Rect::from_min_max(pos2(r - 24.0, oben), pos2(r - 18.0, unten)), Rect::from_min_max(pos2(r - 12.0, oben), pos2(r - 6.0, unten))]
+    }
+}
+
+/// Lage des Punkts eines Bands: bei Glocke und Kippe auf (Frequenz, Gain), beim Shelf auf der
+/// Kurve (halber Gain), sonst auf der Nulllinie.
+pub(crate) fn punkt_lage(a: &Achsen, g: &EqEinstellung, b: &EqBand) -> Pos2 {
+    let db = if b.typ.hat_gain() { soll::band_gain(g, b) * punkt_anteil(b.typ) } else { 0.0 };
+    pos2(a.x_von(b.frequenz), a.y_von(db).clamp(a.oben - 24.0, a.rect.bottom() - RAND_UNTEN))
+}
+
+// ---------------------------------------------------------------------------
+// Kurven (gemerkt, solange sich nichts ändert)
+// ---------------------------------------------------------------------------
+
+struct BandKurve {
+    platz: u8,
+    punkte: Vec<Pos2>,
+    /// zweite Kurve eines dynamischen Bands: Gain plus Bereich
+    bereich: Option<Vec<Pos2>>,
+}
+
+pub(crate) struct Kurven {
+    g: EqEinstellung,
+    a: Achsen,
+    dynamik: Vec<i32>,
+    baender: Vec<BandKurve>,
+    /// Summenkurve je Kanalgruppe; „Stereo“ (alle Kanäle) steht immer da und zuletzt
+    summen: Vec<(EqKanal, Vec<Pos2>)>,
+}
+
+impl Kurven {
+    /// y der gelben Summenkurve bei `x`.
+    pub fn summe_y(&self, x: f32) -> Option<f32> {
+        let pts = &self.summen.last()?.1;
+        let i = pts.partition_point(|q| q.x < x).min(pts.len().saturating_sub(1));
+        pts.get(i).map(|q| q.y)
+    }
+}
+
+fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Kurven {
+    let zusatz: Vec<f64> = g.baender.iter().map(|b| b.frequenz).collect();
+    let fr = kurve::stuetzen(a, 1.0, &zusatz);
+    let mut baender = Vec::with_capacity(g.baender.len());
+    let mut summen_db: Vec<(EqKanal, Vec<f32>)> = Vec::new();
+    for b in &g.baender {
+        let gain = soll::band_gain(g, b);
+        let db: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain, *f) as f32).collect();
+        let bereich = b.dynamisch().then(|| {
+            let d2: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain + b.dynamik_db, *f) as f32).collect();
+            kurve::punkte(a, &fr, &d2)
+        });
+        if b.an {
+            let dj = dyn_jetzt.iter().find(|(p, _)| *p == b.platz).map(|(_, d)| *d).unwrap_or(0.0);
+            let i = match summen_db.iter().position(|(k, _)| *k == b.kanal) {
+                Some(i) => i,
+                None => {
+                    summen_db.push((b.kanal, vec![0.0; fr.len()]));
+                    summen_db.len() - 1
+                }
+            };
+            let ziel = &mut summen_db[i].1;
+            if dj == 0.0 {
+                for (s, d) in ziel.iter_mut().zip(&db) {
+                    *s += *d;
+                }
+            } else {
+                for (s, f) in ziel.iter_mut().zip(&fr) {
+                    *s += soll::band_db(b, gain + dj, *f) as f32;
+                }
+            }
+        }
+        baender.push(BandKurve { platz: b.platz, punkte: kurve::punkte(a, &fr, &db), bereich });
+    }
+    // „alle Kanäle“ gibt es immer (ohne Band: die Nulllinie) und liegt oben
+    let stereo = match summen_db.iter().position(|(k, _)| *k == EqKanal::Stereo) {
+        Some(i) => summen_db.remove(i).1,
+        None => vec![0.0; fr.len()],
+    };
+    let mut summen: Vec<(EqKanal, Vec<Pos2>)> = summen_db.into_iter().map(|(k, db)| (k, kurve::punkte(a, &fr, &db))).collect();
+    summen.push((EqKanal::Stereo, kurve::punkte(a, &fr, &stereo)));
+    Kurven { g: g.clone(), a: *a, dynamik: dyn_schluessel(dyn_jetzt), baender, summen }
+}
+
+fn dyn_schluessel(dyn_jetzt: &[(u8, f64)]) -> Vec<i32> {
+    dyn_jetzt.iter().map(|(p, d)| (*p as i32) << 16 | ((d * 20.0).round() as i32 & 0xffff)).collect()
+}
+
+fn kurven_holen(ctx: &egui::Context, u: &Umfeld, g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Arc<Kurven> {
+    let id = Id::unique(("osynth-eq-kurven", u.plugin_id));
+    if let Some(k) = ctx.data(|d| d.get_temp::<Arc<Kurven>>(id))
+        && k.a == *a
+        && k.dynamik == dyn_schluessel(dyn_jetzt)
+        && k.g == *g
+    {
+        return k;
+    }
+    let k = Arc::new(kurven_rechnen(g, a, dyn_jetzt));
+    ctx.data_mut(|d| d.insert_temp(id, k.clone()));
+    k
+}
+
+// ---------------------------------------------------------------------------
+// Raster und Skalen
+// ---------------------------------------------------------------------------
+
+/// Frequenzen mit Rasterlinie: 15, 20 … 90, 100 … 900, 1k … 10k, 20k
+fn raster_frequenzen() -> impl Iterator<Item = f64> {
+    std::iter::once(15.0).chain((1..=4).flat_map(|d| (1..10).map(move |k| k as f64 * 10f64.powi(d)))).filter(|f| *f >= 15.0 && *f <= 20_000.0 && (*f <= 10_000.0 || *f == 20_000.0))
+}
+
+fn raster(p: &egui::Painter, plan: &Plan) {
+    let a = &plan.a;
+    for f in raster_frequenzen() {
+        widgets::linie_v(p, a.x_von(f), plan.display.top(), plan.display.bottom(), PAL.raster);
+    }
+    // dB: alle Stufen des Anzeigebereichs, darunter mit gleicher Teilung weiter
+    let schritt = kurve::db_schritt(a.bereich_db);
+    let n = (a.bereich_db / schritt).floor() as i32;
+    let mut i = n;
+    loop {
+        let y = a.y_von(i as f64 * schritt);
+        if y > plan.feld_unten {
+            break;
+        }
+        if i != 0 {
+            widgets::linie_h(p, plan.display.left(), plan.kurven_rechts, y, deck(PAL.raster, if i >= -n { 1.0 } else { 0.55 }));
+        }
+        i -= 1;
+    }
+}
+
+fn skalen(p: &egui::Painter, plan: &Plan, e: &EqEinstellung, maus_x: Option<f32>, klaviatur: bool) {
+    let a = &plan.a;
+    // gelbe Skala: Vorzeichen, die Null ohne
+    let schritt = kurve::db_schritt(a.bereich_db);
+    let n = (a.bereich_db / schritt).floor() as i32;
+    let gelb = theme::schrift_medium(theme::FS_NEBEN);
+    for i in -n..n {
+        // der oberste Wert steht nicht da: dort sitzt der Bereichsknopf
+        p.text(pos2(plan.skala_gelb(), a.y_von(i as f64 * schritt)), Align2::RIGHT_CENTER, kurve::db_kurz(i as f64 * schritt), gelb.clone(), hex(0xf6bf19));
+    }
+    // graue Skala: 0 dB oben, −Bereich des Analyzers am unteren Rand des Anzeigebereichs, weiter bis zur Achse
+    let grau = theme::schrift(theme::FS_NEBEN);
+    let bereich = e.analyzer.bereich_db;
+    let je_10 = (a.unten - a.oben) * 10.0 / bereich as f32;
+    let stufe = if je_10 < 16.0 { 20 } else { 10 };
+    let mut db = 0;
+    loop {
+        let y = analyzer::y_grau(plan, bereich, -(db as f32));
+        if y > plan.feld_unten - 4.0 {
+            break;
+        }
+        p.text(pos2(plan.skala_grau(), y), Align2::RIGHT_CENTER, if db == 0 { "0".to_string() } else { format!("−{db}") }, grau.clone(), PAL.skala);
+        db += stufe;
+    }
+    if klaviatur {
+        return;
+    }
+    // Frequenzzahlen: links an ihrer Linie, 4 Punkte daneben; an der Maus die Frequenz in Weiß
+    let y = plan.display.bottom() - 7.0;
+    for f in kurve::BESCHRIFTET {
+        let x = a.x_von(f) + 4.0;
+        if x > plan.kurven_rechts - 20.0 || maus_x.is_some_and(|m| (m - x - 8.0).abs() < 46.0) {
+            continue;
+        }
+        p.text(pos2(x, y), Align2::LEFT_CENTER, kurve::frequenz_kurz(f), grau.clone(), PAL.skala);
+    }
+    if let Some(m) = maus_x {
+        let f = a.f_von(m).clamp(eq_param::FREQ_MIN, eq_param::FREQ_MAX);
+        let text = eq_param::bereich(eq_param::band(0, eq_param::FREQUENZ)).map(|b| b.text(f)).unwrap_or_default();
+        p.text(pos2(m.clamp(plan.display.left() + 60.0, plan.kurven_rechts - 30.0), y), Align2::CENTER_CENTER, text, grau, hex(0xffffff));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ziehen
+// ---------------------------------------------------------------------------
+
+/// Ziehen beginnen: Ist das Band Teil der Auswahl, ziehen alle gewählten mit.
+fn zieh_beginnen(z: &mut Zustand, g: &EqEinstellung, platz: u8, art: ZiehArt, anfang: Pos2, vor: Vec2, strg: bool) {
+    if !z.gewaehlt.contains(&platz) {
+        if strg {
+            z.gewaehlt.push(platz);
+        } else {
+            z.gewaehlt = vec![platz];
+        }
+    } else {
+        // das gezogene Band bestimmt das Bedienfeld
+        z.gewaehlt.retain(|p| *p != platz);
+        z.gewaehlt.push(platz);
+    }
+    let werte: Vec<(u8, f64, f64, f64)> = z.gewaehlt.iter().filter_map(|p| g.band(*p)).map(|b| (b.platz, b.frequenz, b.gain_db, b.q)).collect();
+    let q0 = g.band(platz).map(|b| b.q).unwrap_or(1.0);
+    z.zieh = Some(Zieh { platz, art, roh: anfang + vor, start: anfang, q0, nur_waagerecht: None, anfang: werte });
+}
+
+/// Ein Schritt des Ziehens: `delta` ist der Weg der Maus in diesem Bild.
+fn zieh_schritt(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &Response, plan: &Plan, g: &EqEinstellung, zi: &mut Zieh, delta: Vec2, mods: egui::Modifiers) {
+    use eq_param::*;
+    let a = &plan.a;
+    let Some(b) = g.band(zi.platz).cloned() else { return };
+    zi.roh += delta * if mods.shift { 0.2 } else { 1.0 };
+    let weg = zi.roh - zi.start;
+    if mods.alt && zi.nur_waagerecht.is_none() && weg.length() > 4.0 {
+        zi.nur_waagerecht = Some(weg.x.abs() >= weg.y.abs());
+    }
+    if !mods.alt {
+        zi.nur_waagerecht = None;
+    }
+    let y = zi.roh.y.clamp(a.oben - 24.0, plan.feld_unten);
+    if zi.art == ZiehArt::Dynamik {
+        aendern(ctx, e, u, resp, band(zi.platz, DYNAMIK), zehntel(a.db_von(y) / punkt_anteil(b.typ) - soll::band_gain(g, &b)));
+        return;
+    }
+    let (f0, g0, q0) = zi.anfang.iter().find(|w| w.0 == zi.platz).map(|w| (w.1, w.2, w.3)).unwrap_or((b.frequenz, b.gain_db, b.q));
+    let skal = g.skalierung;
+    let waagerecht = zi.nur_waagerecht != Some(false) && !mods.command;
+    let senkrecht = zi.nur_waagerecht != Some(true);
+    let mut f_neu = None;
+    let mut gain_neu = None;
+    let mut q_neu = None;
+    if waagerecht {
+        let f = a.f_von(zi.roh.x.clamp(plan.display.left(), plan.kurven_rechts));
+        f_neu = Some(gueltig(f, if mods.shift { 4 } else { 3 }).clamp(FREQ_MIN, FREQ_MAX));
+    }
+    if senkrecht && (mods.command || !b.typ.hat_gain()) {
+        // Q: 40 Punkte nach oben verdoppeln
+        q_neu = Some(gueltig(zi.q0 * 2f64.powf(((zi.start.y - zi.roh.y) / 40.0) as f64), 3));
+    } else if senkrecht && skal > 0.05 {
+        gain_neu = Some(zehntel(a.db_von(y) / skal / punkt_anteil(b.typ)));
+    }
+    for (platz, fa, ga, qa) in zi.anfang.clone() {
+        let selbst = platz == zi.platz;
+        if let Some(f) = f_neu {
+            let ziel = if selbst { f } else { gueltig(fa * f / f0.max(1e-9), 4) };
+            aendern(ctx, e, u, resp, band(platz, FREQUENZ), ziel);
+        }
+        if let Some(gn) = gain_neu {
+            // mehrere Bänder: Gain im Verhältnis; steht das gezogene bei 0 dB, um denselben Betrag
+            let ziel = if selbst {
+                gn
+            } else if g0.abs() > 0.05 {
+                zehntel(ga * gn / g0)
+            } else {
+                zehntel(ga + gn - g0)
+            };
+            if g.band(platz).is_some_and(|x| x.typ.hat_gain()) {
+                aendern(ctx, e, u, resp, band(platz, GAIN), ziel);
+            }
+        }
+        if let Some(q) = q_neu {
+            let ziel = if selbst { q } else { gueltig(qa * q / q0.max(1e-9), 3) };
+            aendern(ctx, e, u, resp, band(platz, Q), ziel);
+        }
+    }
+}
+
+/// Nach dem Ziehen: Ragt eine Kurve über den Anzeigebereich, wächst er auf die nächste Stufe.
+fn bereich_anpassen(e: &mut EqEinstellung) {
+    let hoch = e.baender.iter().filter(|b| b.an && b.typ.hat_gain()).map(|b| (b.gain_db * e.skalierung).abs().max(if b.dynamisch() { ((b.gain_db + b.dynamik_db) * e.skalierung).abs() } else { 0.0 })).fold(0.0, f64::max);
+    if hoch > e.bereich_db + 0.05
+        && let Some(neu) = super::BEREICHE.iter().find(|b| **b + 0.05 >= hoch).or(super::BEREICHE.last())
+    {
+        e.bereich_db = *neu;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zeichnen und bedienen
+// ---------------------------------------------------------------------------
+
+/// ID des Zahlenfelds eines Band-Parameters in der Parameteranzeige (Doppelklick auf einen Punkt).
+fn feld_id(u: &Umfeld, k: u32) -> Id {
+    Id::unique(("osynth-eq-karte", u.plugin_id)).with(("regler", k)).with("zahl")
+}
+
+fn bandpunkt(p: &egui::Painter, lage: Pos2, farbe: Color32, gewaehlt: bool, betont: bool, an: bool, dimm: f32) {
+    let f = deck(farbe, dimm * if an { 1.0 } else { 0.35 });
+    if gewaehlt {
+        vorbild::gluehen(p, lage, 9.5, 5.5, deck(farbe, 0.45 * dimm));
+        p.circle_filled(lage, 10.25, hex(0x0d0d0f));
+        p.circle_filled(lage, 9.25, deck(hex(0xffffff), dimm.max(0.5)));
+        p.circle_filled(lage, 7.0, hex(0x7b7b7b));
+        p.circle_filled(lage, 6.0, misch(hex(0x0d0d0f), f, 1.0));
+        p.circle_filled(lage, 6.0, f);
+        p.circle_filled(lage, 3.2, deck(heller(farbe, 46), dimm * if an { 0.85 } else { 0.3 }));
+    } else {
+        let r = if betont { 6.5 } else { 5.5 };
+        p.circle_filled(lage, r + 1.0, hex(0x0d0d0f));
+        p.circle_filled(lage, r, f);
+        p.circle_filled(lage, r * 0.55, deck(heller(farbe, 40), dimm * if an { 0.8 } else { 0.25 }));
+    }
+}
+
+/// Zwei kleine Dreiecke übereinander: Marke des dynamischen Bereichs.
+fn dynamik_marke(p: &egui::Painter, c: Pos2, farbe: Color32) {
+    let f = misch(farbe, hex(0xffffff), 0.35);
+    p.add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, -1.5), c + vec2(3.5, -1.5), c + vec2(0.0, -6.5)], f, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(vec![c + vec2(-3.5, 1.5), c + vec2(3.5, 1.5), c + vec2(0.0, 6.5)], f, Stroke::NONE));
+}
+
+pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, rahmen: &Rahmen, bedienbar: bool) {
+    let ctx = ui.ctx().clone();
+    let a = plan.a;
+    let display = plan.display;
+    let did = Id::unique(("osynth-eq-display", u.plugin_id, true));
+    let mut z = zustand(&ctx, u);
+    z.gewaehlt.retain(|p| e.band(*p).is_some());
+    if z.anzeige.is_some_and(|p| e.band(p).is_none()) {
+        z.anzeige = None;
+    }
+    let p_alle = kurve::beschnitten(ui, display);
+    vorbild::grund(&p_alle, &PAL, display, a.y_von(0.0));
+    if !bedienbar {
+        zustand_setzen(&ctx, u, z);
+        return;
+    }
+
+    // --- Fläche: Klick, Doppelklick, Ziehen (Rahmen oder Band aus der Summenkurve)
+    let hinter = ui.interact(display, did, Sense::click_and_drag());
+    hinter.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kanal-EQ Display"));
+    raster(&p_alle, plan);
+    let p = ui.painter().with_clip_rect(Rect::from_min_max(display.min, pos2(plan.kurven_rechts, display.bottom())).intersect(ui.clip_rect()));
+    let mods = ui.input(|i| i.modifiers);
+    let jetzt = ui.input(|i| i.time);
+
+    // --- Analyzer (darf die Bänder zurücktreten lassen: Spitzen greifen)
+    let war_gefroren = analyzer::gefroren(&ctx, u.plugin_id);
+    let maus_frei = hinter.hover_pos().filter(|m| hinter.hovered() && m.y < plan.feld_unten && m.x < plan.kurven_rechts);
+    let gehalten = hinter.is_pointer_button_down_on() && !hinter.dragged();
+    let stand: Stand = analyzer::zeichnen(ui, &p, plan, e, u, rahmen.instanzen, maus_frei, hinter.clicked(), gehalten);
+
+    // --- Kurven aus den gezeigten Werten
+    let g = gezeigt(&ctx, u, e);
+    let dyn_jetzt: Vec<(u8, f64)> = match u.geteilt {
+        Some(t) => g.baender.iter().filter(|b| b.dynamisch()).map(|b| (b.platz, t.anzeige.band_dyn_db[b.platz as usize % t.anzeige.band_dyn_db.len()].lesen() as f64)).collect(),
+        None => Vec::new(),
+    };
+    if dyn_jetzt.iter().any(|(_, d)| d.abs() > 0.02) {
+        ctx.request_repaint();
+    }
+    let kurven = kurven_holen(&ctx, u, &g, &a, &dyn_jetzt);
+    let y0 = a.y_von(0.0);
+    let dimm = if stand.gefroren { 0.22 } else if u.umgangen { 0.45 } else { 1.0 };
+    let erster = z.gewaehlt.last().copied();
+    let mut reihenfolge: Vec<u8> = g.baender.iter().map(|b| b.platz).filter(|p| !z.gewaehlt.contains(p)).collect();
+    reihenfolge.extend(z.gewaehlt.iter().copied());
+    for platz in &reihenfolge {
+        let (Some(b), Some(bk)) = (g.band(*platz), kurven.baender.iter().find(|k| k.platz == *platz)) else { continue };
+        let farbe = bandfarbe(*platz);
+        let sel = z.gewaehlt.contains(platz);
+        let nah = z.anzeige == Some(*platz);
+        let an = if b.an { 1.0 } else { 0.35 };
+        if b.an && (sel || nah) {
+            kurve::flaeche(&p, &bk.punkte, y0, deck(farbe, dimm * if sel { 0.14 } else { 0.07 }));
+        }
+        if b.an && matches!(b.typ, EqTyp::Hochpass | EqTyp::Tiefpass) {
+            // was ein Schnitt wegnimmt, ist immer gelblich getönt (wie im Vorbild)
+            kurve::flaeche(&p, &bk.punkte, y0, deck(KURVE, dimm * 0.07));
+        }
+        if let Some(bereich) = &bk.bereich {
+            let f = deck(farbe, dimm * an * if sel { 0.5 } else { 0.26 });
+            vorbild::flaeche_zwischen(&p, &bk.punkte, bereich, |_| f, |_| f);
+            kurve::linie(&p, bereich, 1.0, deck(farbe, dimm * an * 0.7));
+        }
+        kurve::linie(&p, &bk.punkte, 1.0, deck(farbe, dimm * an * if sel { 1.0 } else { 0.6 }));
+        if sel && !b.typ.hat_gain() {
+            // Schnitt, Kerbe, Bandpass: senkrechte Hilfslinie vom Punkt nach unten
+            let x = a.x_von(b.frequenz);
+            p.line_segment([pos2(x, y0), pos2(x, plan.feld_unten + 30.0)], Stroke::new(1.0, deck(farbe, dimm)));
+        }
+    }
+    // Summenkurven: je Kanalgruppe ihre Farbe, „alle Kanäle“ gelb und zuoberst
+    for (kanal, punkte) in &kurven.summen {
+        let stereo = *kanal == EqKanal::Stereo;
+        let farbe = if u.umgangen { PAL.text_schwach } else if stereo { KURVE } else { kanalfarbe(*kanal) };
+        kurve::linie(&p, punkte, if stereo { 2.5 } else { 2.0 }, deck(farbe, if stand.gefroren { 0.3 } else { 1.0 }));
+    }
+    if stand.gefroren {
+        analyzer::nulllinie_gefroren(&p, plan);
+    }
+
+    // --- Vorschau des Bands, das ein Klick hier anlegt
+    if let Some(m) = maus_frei
+        && !stand.gefroren
+        && z.zieh.is_none()
+        && z.rahmen.is_none()
+        && e.freier_platz().is_some()
+    {
+        let v = band_fuer_stelle(e, &a, m, mods.alt);
+        let gain = v.gain_db * g.skalierung;
+        let n = ((plan.kurven_rechts - display.left()) / 3.0) as usize;
+        let pts: Vec<Pos2> = (0..=n)
+            .map(|i| {
+                let x = display.left() + 3.0 * i as f32;
+                pos2(x, a.y_von(soll::band_db(&v, gain, a.f_von(x))).clamp(display.top() - 20.0, display.bottom() + 20.0))
+            })
+            .collect();
+        let farbe = deck(KURVE, 0.28);
+        if z.gewaehlt.is_empty() {
+            kurve::linie(&p, &pts, 1.0, farbe);
+        } else {
+            vorbild::gestrichelt(&p, &pts, 1.0, farbe, 5.0, 4.0);
+        }
+        let ort = pos2(m.x, if v.typ.hat_gain() { a.y_von(gain * punkt_anteil(v.typ)) } else { y0 });
+        p.circle_filled(ort, 3.5, deck(KURVE, 0.5));
+    }
+
+    // --- Skalen, Frequenzachse oder Klaviatur
+    let klaviatur = e.analyzer.klaviatur;
+    skalen(&p_alle, plan, e, hinter.hover_pos().filter(|_| hinter.hovered() || z.zieh.is_some()).map(|m| m.x), klaviatur);
+
+    // --- Punkte (die gewählten zuletzt, damit sie oben liegen)
+    let mut tat: Option<(u8, Tat)> = None;
+    let mut ueber: Option<u8> = None;
+    let mut zieh_ende = false;
+    let multi = z.gewaehlt.len() > 1;
+    for platz in reihenfolge {
+        let Some(b) = g.band(platz).cloned() else { continue };
+        let farbe = bandfarbe(platz);
+        let lage = punkt_lage(&a, &g, &b);
+        let sel = z.gewaehlt.contains(&platz);
+
+        // Marke des dynamischen Bereichs auf der zweiten Kurve
+        let mut marke_resp = None;
+        if b.dynamisch() {
+            let ziel = pos2(lage.x, a.y_von((soll::band_gain(&g, &b) + b.dynamik_db) * punkt_anteil(b.typ)).clamp(a.oben - 24.0, plan.feld_unten));
+            dynamik_marke(&p, ziel, deck(farbe, dimm * if b.an { 1.0 } else { 0.4 }));
+            if !stand.gefroren && (ziel.y - lage.y).abs() > 13.0 {
+                let mr = ui.interact(Rect::from_center_size(ziel, vec2(16.0, 14.0)), did.with(("marke", platz)), Sense::drag());
+                let name = format!("Band {} Dynamik-Bereich", platz + 1);
+                mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
+                if mr.hovered() || mr.dragged() {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                }
+                marke_resp = Some(mr);
+            }
+        }
+
+        let pr = ui.interact(Rect::from_center_size(lage, Vec2::splat(22.0)), did.with(("punkt", platz)), if stand.gefroren { Sense::hover() } else { Sense::click_and_drag() });
+        let name = format!("Band {}", platz + 1);
+        pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
+        let aktiv = !stand.gefroren && (pr.hovered() || pr.dragged());
+        bandpunkt(&p_alle, lage, farbe, sel, aktiv, b.an, dimm);
+        if aktiv {
+            ueber = Some(platz);
+            ctx.set_cursor_icon(if pr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+        }
+
+        // --- ziehen
+        let marke_start = marke_resp.as_ref().is_some_and(|m| m.drag_started());
+        if pr.drag_started() || marke_start {
+            let druck = ui.input(|i| i.pointer.press_origin()).unwrap_or(lage);
+            let maus = ui.input(|i| i.pointer.interact_pos()).unwrap_or(druck);
+            let anfang = if marke_start { pos2(lage.x, a.y_von((soll::band_gain(&g, &b) + b.dynamik_db) * punkt_anteil(b.typ))) } else { lage };
+            // der Weg bis zum Erkennen des Ziehens zählt mit, sonst hinkt der Punkt der Maus nach
+            let vor = maus - druck - pr.drag_delta() - marke_resp.as_ref().map(|m| m.drag_delta()).unwrap_or_default();
+            zieh_beginnen(&mut z, &g, platz, if marke_start { ZiehArt::Dynamik } else { ZiehArt::Punkt }, anfang, vor, mods.command && !marke_start);
+        }
+        let zieht = pr.dragged() || marke_resp.as_ref().is_some_and(|m| m.dragged());
+        if zieht && let Some(mut zi) = z.zieh.clone().filter(|zi| zi.platz == platz) {
+            let delta = pr.drag_delta() + marke_resp.as_ref().map(|m| m.drag_delta()).unwrap_or_default();
+            let resp = marke_resp.as_ref().filter(|m| m.dragged()).unwrap_or(&pr);
+            zieh_schritt(&ctx, e, u, resp, plan, &g, &mut zi, delta, mods);
+            z.zieh = Some(zi);
+        }
+        if pr.drag_stopped() || marke_resp.as_ref().is_some_and(|m| m.drag_stopped()) {
+            z.zieh = None;
+            zieh_ende = true;
+        }
+
+        // --- klicken
+        if pr.clicked() {
+            if mods.alt && mods.command {
+                let naechste = EqTyp::ALLE[(b.typ as usize + 1) % EqTyp::ALLE.len()];
+                art_setzen(&ctx, e, u, &pr, platz, naechste);
+            } else if mods.alt && mods.shift {
+                // nächste Flanke, reihum
+                let stufen = super::flanken_stufen(b.typ);
+                if !stufen.is_empty() {
+                    let (_, f, steil) = stufen[(super::flanke_stelle(&b) + 1) % stufen.len()].clone();
+                    flanke_setzen(&ctx, e, u, &pr, platz, f, steil);
+                }
+            } else if mods.alt {
+                aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::AN), if b.an { 0.0 } else { 1.0 });
+            } else if mods.command {
+                // dazunehmen oder herausnehmen
+                if sel {
+                    z.gewaehlt.retain(|p| *p != platz);
+                } else {
+                    z.gewaehlt.push(platz);
+                }
+            } else if mods.shift && erster.is_some() {
+                // Reihe: alle Bänder zwischen dem zuletzt gewählten und diesem (nach Frequenz)
+                let f_a = erster.and_then(|p| g.band(p)).map(|x| x.frequenz).unwrap_or(b.frequenz);
+                let (lo, hi) = (f_a.min(b.frequenz), f_a.max(b.frequenz));
+                let mut reihe: Vec<(f64, u8)> = g.baender.iter().filter(|x| x.frequenz >= lo && x.frequenz <= hi).map(|x| (x.frequenz, x.platz)).collect();
+                reihe.sort_by(|x, y| x.0.total_cmp(&y.0));
+                z.gewaehlt = reihe.into_iter().map(|x| x.1).filter(|p| *p != platz).collect();
+                z.gewaehlt.push(platz);
+            } else {
+                z.gewaehlt = vec![platz];
+            }
+        }
+        let eben_neu = z.neu.is_some_and(|(p, t)| p == platz && jetzt - t < 0.6);
+        if pr.double_clicked() && !eben_neu && !mods.alt && !mods.command {
+            z.gewaehlt = vec![platz];
+            z.anzeige = Some(platz);
+            eingabe_beginnen(&ctx, u, e, platz, eq_param::FREQUENZ);
+        }
+
+        // --- Mausrad
+        let rasten = widgets::mausrad(ui, &pr) as f64;
+        if rasten != 0.0 {
+            let fein = mods.shift;
+            let ziele: Vec<u8> = if sel { z.gewaehlt.clone() } else { vec![platz] };
+            for ziel in ziele {
+                let Some(zb) = g.band(ziel) else { continue };
+                if mods.command && zb.typ.hat_gain() {
+                    aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::GAIN), zehntel(zb.gain_db + rasten * if fein { 0.1 } else { 0.5 }));
+                } else if mods.alt && zb.typ.kann_dynamik() {
+                    aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::DYNAMIK), zehntel(zb.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
+                } else if matches!(zb.typ, EqTyp::Hochpass | EqTyp::Tiefpass) && !mods.command && !mods.alt {
+                    // Hoch- und Tiefpass: Flanke in Stufen, zuletzt die Steilwand
+                    flanke_schritt(&ctx, e, u, &pr, zb, rasten.signum() as i32);
+                } else if !mods.command && !mods.alt {
+                    let q = zb.q * 2f64.powf(rasten * if fein { 0.025 } else { 0.125 });
+                    aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::Q), gueltig(q, 3));
+                }
+            }
+        }
+        let ablage = super::ablage_voll(&ctx);
+        pr.context_menu(|ui| {
+            if let Some(t) = band_menue(ui, &b, true, ablage) {
+                tat = Some((platz, t));
+            }
+        });
+    }
+    if zieh_ende && !z.ohne_bereich_auto {
+        bereich_anpassen(e);
+    }
+
+    // --- Spitzen greifen: Schilder an den Spitzen; Ziehen legt dort eine Glocke an
+    if stand.gefroren {
+        let mut ende = false;
+        for (i, sp) in stand.spitzen.iter().enumerate() {
+            let sr = ui.interact(Rect::from_min_max(pos2(sp.pos.x - 22.0, sp.pos.y - 34.0), pos2(sp.pos.x + 22.0, sp.pos.y + 10.0)), did.with(("spitze", i)), Sense::click_and_drag());
+            let text = if klaviatur { klavier::tonname(klavier::ton_von(sp.f).round() as i32) } else { frequenz_schild(sp.f) };
+            let name = format!("Spitze {text}");
+            sr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
+            vorbild::schild(&p_alle, &PAL, sp.pos - vec2(0.0, 9.0), &text, sr.hovered() || sr.dragged());
+            if sr.hovered() || sr.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            }
+            if sr.drag_started() {
+                // Glocke mit der Breite der Spitze, Gain aus dem Weg der Maus
+                if let Some(platz) = e.band_anlegen(gueltig(sp.f, 3).clamp(eq_param::FREQ_MIN, eq_param::FREQ_MAX)) {
+                    setzen(e, eq_param::band(platz, eq_param::Q), sp.q);
+                    let neu = gezeigt(&ctx, u, e);
+                    let anfang = pos2(sp.pos.x, y0);
+                    z.gewaehlt = vec![platz];
+                    zieh_beginnen(&mut z, &neu, platz, ZiehArt::Punkt, anfang, Vec2::ZERO, false);
+                }
+            }
+            if sr.dragged() && let Some(mut zi) = z.zieh.clone() {
+                // nur der Gain folgt der Maus: Die Frequenz ist die der Spitze
+                zi.nur_waagerecht = Some(false);
+                let neu = gezeigt(&ctx, u, e);
+                let delta = vec2(0.0, sr.drag_delta().y);
+                let ohne_alt = egui::Modifiers { alt: true, ..mods };
+                zieh_schritt(&ctx, e, u, &sr, plan, &neu, &mut zi, delta, ohne_alt);
+                z.zieh = Some(zi);
+            }
+            if sr.drag_stopped() {
+                z.zieh = None;
+                ende = true;
+            }
+        }
+        if ende {
+            analyzer::greifen_beenden(&ctx, u.plugin_id);
+            if !z.ohne_bereich_auto {
+                bereich_anpassen(e);
+            }
+        }
+    }
+
+    // --- Hintergrund: anlegen, abwählen, Rahmen, Band aus der Summenkurve ziehen
+    if !war_gefroren && !stand.gefroren {
+        if hinter.drag_started() {
+            let druck = ui.input(|i| i.pointer.press_origin()).unwrap_or_default();
+            let an_kurve = kurven.summe_y(druck.x).is_some_and(|y| (y - druck.y).abs() <= 7.0) && druck.x < plan.kurven_rechts;
+            if an_kurve {
+                // Band auf der Kurve anlegen und gleich ziehen; es beginnt bei 0 dB
+                if let Some(platz) = band_anlegen(e, &a, pos2(druck.x, y0), mods.alt) {
+                    let neu = gezeigt(&ctx, u, e);
+                    z.gewaehlt.clear();
+                    let maus = ui.input(|i| i.pointer.interact_pos()).unwrap_or(druck);
+                    zieh_beginnen(&mut z, &neu, platz, ZiehArt::Punkt, pos2(druck.x, y0), maus - druck - hinter.drag_delta(), false);
+                }
+            } else {
+                z.rahmen = Some((druck, druck));
+            }
+        }
+        if hinter.dragged() {
+            if let Some(mut zi) = z.zieh.clone() {
+                let neu = gezeigt(&ctx, u, e);
+                zieh_schritt(&ctx, e, u, &hinter, plan, &neu, &mut zi, hinter.drag_delta(), mods);
+                z.zieh = Some(zi);
+            } else if let (Some((anfang, _)), Some(m)) = (z.rahmen, hinter.interact_pointer_pos()) {
+                z.rahmen = Some((anfang, m));
+                let r = Rect::from_two_pos(anfang, m);
+                z.gewaehlt = g.baender.iter().filter(|b| r.contains(punkt_lage(&a, &g, b))).map(|b| b.platz).collect();
+            }
+        }
+        if hinter.drag_stopped() {
+            if z.zieh.take().is_some() && !z.ohne_bereich_auto {
+                bereich_anpassen(e);
+            }
+            z.rahmen = None;
+        }
+        let stelle = hinter.interact_pointer_pos().filter(|m| m.y < plan.feld_unten + 6.0 && m.x < plan.kurven_rechts);
+        if let Some(pos) = stelle {
+            let eben_neu = z.neu.is_some_and(|(_, t)| jetzt - t < 0.6);
+            let anlegen = if hinter.double_clicked() {
+                !eben_neu
+            } else if hinter.clicked() {
+                // einfacher Klick: legt an, wenn nichts gewählt ist; sonst wählt er nur ab
+                mods.command || z.gewaehlt.is_empty()
+            } else {
+                false
+            };
+            if anlegen {
+                if let Some(platz) = band_anlegen(e, &a, pos, mods.alt) {
+                    z.gewaehlt = vec![platz];
+                    z.neu = Some((platz, jetzt));
+                }
+            } else if hinter.clicked() && !hinter.double_clicked() {
+                z.gewaehlt.clear();
+            }
+        }
+        let ablage = super::ablage_voll(&ctx);
+        let alle = !e.baender.is_empty();
+        let mut hinter_tat = None;
+        hinter.context_menu(|ui| {
+            malen::menue_buendig(ui);
+            if malen::menue_eintrag(ui, "Einfügen", "", ablage).clicked() {
+                hinter_tat = Some(Tat::Einfuegen);
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Alle Bänder kopieren", "", alle).clicked() {
+                hinter_tat = Some(Tat::Kopieren);
+                ui.close();
+            }
+        });
+        match hinter_tat {
+            Some(Tat::Einfuegen) => {
+                let neu = super::einfuegen(&ctx, e);
+                if !neu.is_empty() {
+                    z.gewaehlt = neu;
+                }
+            }
+            Some(Tat::Kopieren) => super::kopieren(&ctx, e.baender.clone()),
+            _ => {}
+        }
+    }
+    if let Some((anfang, ecke)) = z.rahmen {
+        let r = Rect::from_two_pos(anfang, ecke);
+        p_alle.rect_filled(r, 2.0, deck(hex(0xffffff), 0.06));
+        p_alle.rect_stroke(r, 2.0, Stroke::new(1.0, deck(hex(0xffffff), 0.55)), egui::StrokeKind::Inside);
+    }
+
+    // --- Rechtsklick-Menü eines Bands: wirkt auf die ganze Auswahl, wenn das Band dazugehört
+    if let Some((platz, t)) = tat {
+        let ziele: Vec<u8> = if z.gewaehlt.contains(&platz) { z.gewaehlt.clone() } else { vec![platz] };
+        match t {
+            Tat::Art(typ) => {
+                for zp in ziele {
+                    art_setzen(&ctx, e, u, &hinter, zp, typ);
+                }
+            }
+            Tat::Param(k, w) => {
+                for zp in ziele {
+                    aendern(&ctx, e, u, &hinter, eq_param::band(zp, k), w);
+                }
+            }
+            Tat::Flanke(f, steil) => {
+                for zp in ziele {
+                    flanke_setzen(&ctx, e, u, &hinter, zp, f, steil);
+                }
+            }
+            Tat::Teilen => {
+                let mut neu = Vec::new();
+                for zp in ziele {
+                    neu.push(zp);
+                    neu.extend(band_teilen(e, zp));
+                }
+                z.gewaehlt = neu;
+            }
+            Tat::Kopieren => super::kopieren(&ctx, ziele.iter().filter_map(|zp| e.band(*zp).cloned()).collect()),
+            Tat::Einfuegen => {
+                let neu = super::einfuegen(&ctx, e);
+                if !neu.is_empty() {
+                    z.gewaehlt = neu;
+                }
+            }
+            Tat::Loeschen => {
+                for zp in ziele {
+                    e.band_entfernen(zp);
+                    z.gewaehlt.retain(|p| *p != zp);
+                }
+            }
+        }
+    }
+
+    // --- Klaviatur
+    if klaviatur {
+        klavier::leiste(ui, plan, e, u, &z.gewaehlt);
+    }
+
+    // --- Parameteranzeige am Punkt: beim Überfahren, beim Ziehen und solange getippt wird
+    let tippt = [eq_param::FREQUENZ, eq_param::GAIN, eq_param::Q].iter().any(|k| bedien::eingabe_bei(&ctx, feld_id(u, *k)));
+    let ziehend = z.zieh.as_ref().map(|zi| zi.platz);
+    let maus = ui.input(|i| i.pointer.hover_pos());
+    let kandidat = ziehend.or(ueber).or_else(|| {
+        // die Anzeige bleibt, solange die Maus über ihr oder zwischen ihr und dem Punkt ist
+        z.anzeige.filter(|platz| {
+            tippt || g.band(*platz).is_some_and(|b| {
+                let lage = punkt_lage(&a, &g, b);
+                maus.is_some_and(|m| anzeige_rect(plan, lage).union(Rect::from_center_size(lage, Vec2::splat(22.0))).expand(3.0).contains(m))
+            })
+        })
+    });
+    z.anzeige = kandidat.filter(|_| !stand.gefroren && (!z.ohne_parameteranzeige || tippt) && (!multi || ziehend.is_none()));
+    if let Some(platz) = z.anzeige
+        && let Some(b) = e.band(platz).cloned()
+    {
+        let lage = punkt_lage(&a, &gezeigt(&ctx, u, e), &b);
+        if let Some(t) = parameteranzeige(ui, plan, e, u, &b, lage, klaviatur) {
+            match t {
+                Tat::Loeschen => {
+                    e.band_entfernen(platz);
+                    z.gewaehlt.retain(|p| *p != platz);
+                    z.anzeige = None;
+                }
+                Tat::Art(typ) => art_setzen(&ctx, e, u, &hinter, platz, typ),
+                Tat::Param(k, w) => aendern(&ctx, e, u, &hinter, eq_param::band(platz, k), w),
+                Tat::Flanke(f, steil) => flanke_setzen(&ctx, e, u, &hinter, platz, f, steil),
+                _ => {}
+            }
+        }
+    }
+    zustand_setzen(&ctx, u, z);
+}
+
+/// Werteingabe in der Parameteranzeige für den Band-Parameter `k` beginnen (Q in der
+/// gewählten Zählung).
+fn eingabe_beginnen(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung, platz: u8, k: u32) {
+    let pid = eq_param::band(platz, k);
+    let wert = lesen(e, pid);
+    let text = if k == eq_param::Q {
+        let z = guete_zaehlung(ctx);
+        bedien::eingabe_text(z.anzeige(wert), &guete_bereich(z))
+    } else {
+        bedien::eingabe_text(wert, &eq_param::bereich(pid).expect("Band-Parameter"))
+    };
+    bedien::eingabe_starten(ctx, feld_id(u, k), &text);
+}
+
+/// „281 Hz“, „1,5 kHz“ für das Schild einer Spitze.
+fn frequenz_schild(f: f64) -> String {
+    if f >= 1000.0 { format!("{} kHz", theme::zahl(f / 1000.0, 1)) } else { format!("{} Hz", theme::zahl(f, 0)) }
+}
+
+const ANZEIGE_B: f32 = 120.0;
+const ANZEIGE_H: f32 = 46.0;
+
+/// Fläche der Parameteranzeige zum Punkt bei `lage`: darüber, wenn Platz ist, sonst darunter.
+fn anzeige_rect(plan: &Plan, lage: Pos2) -> Rect {
+    let x = (lage.x - ANZEIGE_B * 0.5).clamp(plan.display.left() + 6.0, plan.kurven_rechts - ANZEIGE_B - 6.0);
+    let oben = lage.y - 14.0 - ANZEIGE_H;
+    let y = if oben < plan.display.top() + super::KOPF_ZONE_H + 4.0 { lage.y + 14.0 } else { oben };
+    Rect::from_min_size(pos2(x, y), vec2(ANZEIGE_B, ANZEIGE_H))
+}
+
+/// Kleines dunkles Feld am Punkt: Frequenz, Gain und Güte (ziehen, Mausrad, Doppelklick zum
+/// Tippen), links Ein/Aus und Form, rechts Löschen und das Bandmenü.
+fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, b: &EqBand, lage: Pos2, klaviatur: bool) -> Option<Tat> {
+    use eq_param::*;
+    let ctx = ui.ctx().clone();
+    let rect = anzeige_rect(plan, lage);
+    let id = Id::unique(("osynth-eq-anzeige", u.plugin_id));
+    ui.interact(rect, id, Sense::click_and_drag());
+    let p = ui.painter().clone();
+    vorbild::schatten(&p, rect, 5.0, vec2(0.0, 2.0), 10.0, Color32::from_black_alpha(110));
+    p.rect_filled(rect, 5.0, deck(hex(0x26242d), 0.94));
+    p.rect_stroke(rect, 5.0, Stroke::new(1.0, hex(0x37363c)), egui::StrokeKind::Inside);
+    let platz = b.platz;
+    let mut tat = None;
+
+    // links: Ein/Aus, Form; rechts: Löschen, Menü
+    let knopf = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), Vec2::splat(16.0));
+    let (xl, xr) = (rect.left() + 12.0, rect.right() - 12.0);
+    let (yo, yu) = (rect.top() + 12.0, rect.bottom() - 12.0);
+    let hilfe = if b.an { "Band ausschalten" } else { "Band einschalten" };
+    if vorbild::symbolknopf(ui, &PAL, id.with("an"), knopf(xl, yo), Symbol::Ein, hilfe, Some(if b.an { PAL.akzent } else { PAL.rot_hell }), false).clicked() {
+        tat = Some(Tat::Param(AN, if b.an { 0.0 } else { 1.0 }));
+    }
+    let fr = ui.interact(knopf(xl, yu), id.with("form"), Sense::click());
+    fr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Form wählen"));
+    p.rect_filled(fr.rect, 3.0, if fr.hovered() { heller(hex(0x332d35), 16) } else { hex(0x332d35) });
+    vorbild::linienzug(&p, fr.rect.center(), 10.0, form_zeichen(b.typ), 1.3, PAL.akzent);
+    egui::Popup::menu(&fr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).show(|ui| {
+        malen::menue_buendig(ui);
+        malen::menue_titel(ui, "Art");
+        for t in formen_fuer(b) {
+            if bedien::eintrag(ui, t.name(), t == b.typ).clicked() {
+                tat = Some(Tat::Art(t));
+                ui.close();
+            }
+        }
+    });
+    if vorbild::symbolknopf(ui, &PAL, id.with("loeschen"), knopf(xr, yo), Symbol::Kreuz, "Band löschen", None, false).clicked() {
+        tat = Some(Tat::Loeschen);
+    }
+    let mr = vorbild::symbolknopf(ui, &PAL, id.with("menue"), knopf(xr, yu), Symbol::PfeilUnten, "Bandmenü", None, false);
+    let ablage = super::ablage_voll(&ctx);
+    egui::Popup::menu(&mr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).show(|ui| {
+        if let Some(t) = band_menue(ui, b, false, ablage) {
+            tat = Some(t);
+        }
+    });
+
+    // Mitte: drei Zeilen
+    let mitte = Rect::from_min_max(pos2(rect.left() + 22.0, rect.top() + 3.0), pos2(rect.right() - 22.0, rect.bottom() - 3.0));
+    let zh = mitte.height() / 3.0;
+    let mut zeilen: Vec<(u32, String, bool)> = vec![(FREQUENZ, if klaviatur { super::klavier::notenname(b.frequenz) } else { eq_param::bereich(band(platz, FREQUENZ)).map(|x| x.text(b.frequenz)).unwrap_or_default() }, true)];
+    let gain_text = if b.typ.hat_gain() { format!("{}{} dB", if b.gain_db > 0.0 { "+" } else { "" }, theme::zahl(b.gain_db, 1)) } else { "—".to_string() };
+    zeilen.push((GAIN, gain_text, b.typ.hat_gain()));
+    let zaehlung = guete_zaehlung(&ctx);
+    zeilen.push((Q, if b.typ.hat_guete() { format!("Q: {}", zaehlung.text(b.q)) } else { "Q: —".to_string() }, b.typ.hat_guete()));
+    let kette: Vec<u32> = zeilen.iter().filter(|z| z.2).map(|z| z.0).collect();
+    for (i, (k, text, bedienbar)) in zeilen.into_iter().enumerate() {
+        let zr = Rect::from_min_size(pos2(mitte.left(), mitte.top() + zh * i as f32), vec2(mitte.width(), zh));
+        let pid = band(platz, k);
+        let bereich = eq_param::bereich(pid).expect("Band-Parameter");
+        let fid = feld_id(u, k);
+        let wert = lesen(e, pid);
+        if bedien::eingabe_bei(&ctx, fid) {
+            let name = eq_param::name(pid).unwrap_or_default();
+            // Q wird in der gewählten Zählung getippt und innen in der eigenen gespeichert
+            let (anzeige_wert, anzeige_bereich) = if k == Q { (zaehlung.anzeige(wert), guete_bereich(zaehlung)) } else { (wert, bereich) };
+            let fa = bedien::zahlenfeld(ui, zr.shrink2(vec2(2.0, 0.0)), fid, &name, &text, anzeige_wert, &anzeige_bereich, PAL.text_hell);
+            if let Some(w) = fa.wert {
+                let innen = if k == Q { zaehlung.innen(w) } else { w };
+                aendern(&ctx, e, u, &ui.interact(zr, fid.with("naht"), Sense::hover()), pid, innen);
+            }
+            if fa.tab {
+                let naechster = kette[(kette.iter().position(|x| *x == k).unwrap_or(0) + 1) % kette.len()];
+                eingabe_beginnen(&ctx, u, e, platz, naechster);
+            }
+            continue;
+        }
+        if !bedienbar {
+            p.text(zr.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_NEBEN), PAL.text_aus);
+            continue;
+        }
+        let name = format!("{} am Punkt", eq_param::name(pid).unwrap_or_default());
+        let gezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, pid, bereich.normiert(wert));
+        let (resp, neu) = vorbild::regler_bedienen(ui, fid.with("zeile"), zr, &name, wert, gezeigt, bereich.normiert(bereich.standard));
+        if resp.changed() {
+            crate::eigen::bedient(&ctx, &resp, u.plugin_id, pid, gezeigt, neu);
+            let w = bereich.wert(neu);
+            setzen(e, pid, match k {
+                GAIN => zehntel(w),
+                _ => gueltig(w, 4),
+            });
+        }
+        if resp.double_clicked() {
+            eingabe_beginnen(&ctx, u, e, platz, k);
+        }
+        if resp.hovered() || resp.dragged() {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        p.text(zr.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_NEBEN), if resp.hovered() || resp.dragged() { hex(0xffffff) } else { hex(0xd2cfd8) });
+    }
+    tat
+}

@@ -60,6 +60,14 @@ pub struct Einstellungen {
     /// Strg+Klick-Werkzeug (af-60). `None` = Marquee. Lesen über [`Einstellungen::werkzeug_strg`].
     #[serde(deserialize_with = "werkzeug_nachsichtig")]
     pub werkzeug_strg: Option<crate::arrangement::Werkzeug>,
+    /// Wie der Kanal-EQ Q zählt (OSY-83): Anzeige und Eingabe; innen gilt immer die eigene
+    /// Zählung. Vorgabe bis zu Stevens Entscheidung: wie das Vorbild.
+    #[serde(default = "eq_guete_vorgabe")]
+    pub eq_guete: osynth_modell::EqGueteZaehlung,
+}
+
+fn eq_guete_vorgabe() -> osynth_modell::EqGueteZaehlung {
+    crate::eigen::eq::GUETE_VORGABE
 }
 
 /// Ein gemerktes Werkzeug nachsichtig lesen: Ein unbekannter Name (Datei einer anderen Fassung)
@@ -111,6 +119,7 @@ impl Default for Einstellungen {
             rechte_maustaste: None,
             werkzeug_links: None,
             werkzeug_strg: None,
+            eq_guete: eq_guete_vorgabe(),
         }
     }
 }
@@ -238,6 +247,19 @@ mod tests {
 
     /// OSY-90: Das Leistungsprofil ist an, auch bei einer Datei aus einer älteren Fassung
     /// (ohne den Eintrag), und lässt sich abschalten.
+    #[test]
+    fn eq_guete_zaehlt_wie_das_vorbild_bis_anders_gewaehlt() {
+        use osynth_modell::EqGueteZaehlung;
+        assert_eq!(Einstellungen::default().eq_guete, EqGueteZaehlung::Vorbild);
+        // eine Datei von früher ohne den Eintrag
+        let alt: Einstellungen = serde_json::from_str(r#"{"kopfhoerer":true}"#).unwrap();
+        assert_eq!(alt.eq_guete, EqGueteZaehlung::Vorbild);
+        let eigen: Einstellungen = serde_json::from_str(r#"{"eq_guete":"eigen"}"#).unwrap();
+        assert_eq!(eigen.eq_guete, EqGueteZaehlung::Eigen);
+        let wieder: Einstellungen = serde_json::from_str(&serde_json::to_string(&eigen).unwrap()).unwrap();
+        assert_eq!(wieder.eq_guete, EqGueteZaehlung::Eigen);
+    }
+
     #[test]
     fn leistungsprofil_ist_standard_an() {
         assert!(Einstellungen::default().audio.leistungsprofil);
