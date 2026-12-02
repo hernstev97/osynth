@@ -41,7 +41,7 @@ const K_HILFE: f32 = 0.92;
 const F_MODUS: f32 = 0.22;
 const F_OS: (f32, f32) = (0.394, 0.406);
 const F_LOOKAHEAD: (f32, f32) = (0.54, 0.551);
-const F_ANALYZER: (f32, f32) = (0.668, 0.719);
+const F_ANALYZER: f32 = 0.668;
 const F_MIX: f32 = 0.828;
 const F_EINGANG: f32 = 0.882;
 const F_AUSGANG: f32 = 0.937;
@@ -88,6 +88,9 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
 
     // --- A/B: zwei Zustände vergleichen; Kopieren legt den hörbaren in den anderen
     let mut z = zustand(&ctx, u);
+    // in einem schmalen Fenster rückt „voriges Preset“ hinter „Kopieren“
+    let kopie_ende = plan.x(K_KOPIE) + malen::textbreite(&p, "Kopieren", theme::schrift(theme::FS_TEXT));
+    let x_preset_vor = plan.x(K_PRESET_VOR).max(kopie_ende + 20.0);
     if let Some(EigenGeraet::Multiband(m)) = &mut d.pl.eigen {
         let ar = Rect::from_center_size(pos2(plan.x(K_AB), cy), vec2(34.0, 22.0));
         let resp = ui.interact(ar, id.with("ab"), Sense::click());
@@ -122,7 +125,7 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
     let aktiv = crate::presets::aktives_preset(&ctx, &d.pl.id);
     let label = aktiv.clone().unwrap_or_else(|| "Grundeinstellung".to_string());
     let mut schritt = 0i32;
-    if vorbild::symbolknopf(ui, &PAL, id.with("preset-vor"), knopf(plan.x(K_PRESET_VOR)), Symbol::PfeilLinks, "Voriges Preset", Some(PAL.text), false).clicked() {
+    if vorbild::symbolknopf(ui, &PAL, id.with("preset-vor"), knopf(x_preset_vor), Symbol::PfeilLinks, "Voriges Preset", Some(PAL.text), false).clicked() {
         schritt = -1;
     }
     if vorbild::symbolknopf(ui, &PAL, id.with("preset-nach"), knopf(plan.x(K_PRESET_NACH)), Symbol::PfeilRechts, "Nächstes Preset", Some(PAL.text), false).clicked() {
@@ -196,6 +199,22 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
     zu
 }
 
+/// Wo die Einträge der Fußleiste liegen (x in Punkten).
+struct Lagen {
+    /// Mitte des Modus
+    modus: f32,
+    /// Ende des Vorsatzes, Anfang des Werts
+    os: (f32, f32),
+    lookahead: (f32, f32),
+    /// Ende des Vorsatzes; der Wert steht dahinter
+    analyzer: f32,
+    /// Mitten der drei Werte und ihre Breite
+    mix: f32,
+    eingang: f32,
+    ausgang: f32,
+    wert_b: f32,
+}
+
 /// „Vor+Nach+SC“ bzw. „Aus“
 fn analyzer_text(m: &MbEinstellung) -> String {
     let teile: Vec<&str> = [(m.analyzer.vor, "Vor"), (m.analyzer.nach, "Nach"), (m.analyzer.sidechain, "SC")].iter().filter(|t| t.0).map(|t| t.1).collect();
@@ -233,6 +252,14 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     let fuss = plan.fuss;
     let cy = fuss.center().y + 0.5;
     let breit = plan.gesamt.width() >= 800.0;
+    // Lagen der Einträge: an den Stellen des Vorbilds; in einem schmalen Fenster der Reihe nach
+    // von links, die drei Werte rechts in festem Abstand vom Rand
+    let (li, re) = (fuss.left(), plan.display.right());
+    let lage = if breit {
+        Lagen { modus: plan.x(F_MODUS), os: (plan.x(F_OS.0), plan.x(F_OS.1)), lookahead: (plan.x(F_LOOKAHEAD.0), plan.x(F_LOOKAHEAD.1)), analyzer: plan.x(F_ANALYZER), mix: plan.x(F_MIX), eingang: plan.x(F_EINGANG), ausgang: plan.x(F_AUSGANG), wert_b: plan.gesamt.width() * 0.046 }
+    } else {
+        Lagen { modus: li + 46.0, os: (li + 150.0, li + 156.0), lookahead: (li + 262.0, li + 268.0), analyzer: li + 356.0, mix: re - 112.0, eingang: re - 68.0, ausgang: re - 22.0, wert_b: 42.0 }
+    };
 
     bereichsknopf(ui, plan, u, id);
     pegel(ui, plan, u, id.with("pegel"));
@@ -247,7 +274,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     if breit {
         let ms = latenz as f64 / rate * 1000.0;
         let text = if latenz == 0 { "Latenz 0 ms".to_string() } else { format!("Latenz {} ms", theme::zahl(ms, if ms < 10.0 { 1 } else { 0 })) };
-        let r = Rect::from_min_max(pos2(plan.x(0.014), fuss.top() + 2.0), pos2(plan.x(F_MODUS) - 50.0, fuss.bottom() - 1.0));
+        let r = Rect::from_min_max(pos2(plan.x(0.014), fuss.top() + 2.0), pos2(lage.modus - 50.0, fuss.bottom() - 1.0));
         let resp = ui.interact(r, id.with("latenz"), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
         widgets::text_gekuerzt(&p, r, Align2::LEFT_CENTER, &text, font.clone(), PAL.text_schwach);
@@ -257,7 +284,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     // --- Modus
     {
         let name = format!("Modus: {}", m.modus.name());
-        let mr = vorbild::textlink(ui, &PAL, id.with("modus"), pos2(plan.x(F_MODUS), cy), Align2::CENTER_CENTER, m.modus.name(), &name, PAL.text, true);
+        let mr = vorbild::textlink(ui, &PAL, id.with("modus"), pos2(lage.modus, cy), Align2::CENTER_CENTER, m.modus.name(), &name, PAL.text, true);
         let mut wahl = None;
         egui::Popup::menu(&mr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(180.0).show(|ui| {
             malen::menue_buendig(ui);
@@ -281,14 +308,14 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     }
 
     // --- Überabtastung, Lookahead
-    if let Some(i) = wahl_eintrag(ui, id.with("os"), plan.x(F_OS.0), plan.x(F_OS.1), cy, if breit { "Überabtastung" } else { "Überabt." }, &MbUeberabtastung::NAMEN, m.ueberabtastung as usize) {
+    if let Some(i) = wahl_eintrag(ui, id.with("os"), lage.os.0, lage.os.1, cy, if breit { "Überabtastung" } else { "Überabt." }, &MbUeberabtastung::NAMEN, m.ueberabtastung as usize) {
         m.ueberabtastung = MbUeberabtastung::aus_index(i);
     }
     {
-        p.text(pos2(plan.x(F_LOOKAHEAD.0), cy), Align2::RIGHT_CENTER, "Lookahead:", font.clone(), PAL.text_schwach);
+        p.text(pos2(lage.lookahead.0, cy), Align2::RIGHT_CENTER, "Lookahead:", font.clone(), PAL.text_schwach);
         let wert = if m.lookahead_an { "An" } else { "Aus" };
         let name = format!("Lookahead: {wert}");
-        let lr = vorbild::textlink(ui, &PAL, id.with("lookahead"), pos2(plan.x(F_LOOKAHEAD.1), cy), Align2::LEFT_CENTER, wert, &name, PAL.text, true);
+        let lr = vorbild::textlink(ui, &PAL, id.with("lookahead"), pos2(lage.lookahead.1, cy), Align2::LEFT_CENTER, wert, &name, PAL.text, true);
         if lr.clicked() {
             m.lookahead_an = !m.lookahead_an;
         }
@@ -298,13 +325,13 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     // --- Analyzer: Vorsatz grau, Wert in einem Feld; überfahren klappt das Feld auf
     let wert = analyzer_text(m);
     let wert_b = malen::textbreite(&p, &wert, font.clone()).max(54.0);
-    let ar = Rect::from_center_size(pos2(plan.x(F_ANALYZER.1), cy - 0.5), vec2(wert_b + 22.0, fuss.height() - 5.0));
+    let ar = Rect::from_min_size(pos2(lage.analyzer + 5.0, fuss.top() + 2.5), vec2(wert_b + 18.0, fuss.height() - 5.0));
     let aresp = ui.interact(ar, id.with("analyzer"), Sense::click());
     let aname = format!("Analyzer: {wert}");
     aresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &aname));
     let afeld = Rect::from_min_max(pos2(ar.center().x - 88.0, fuss.top() - 112.0), pos2(ar.center().x + 88.0, fuss.top()));
     let a_offen = vorbild::aufklappen(ui, super::analyzer_feld_id(u.plugin_id), &aresp, afeld);
-    p.text(pos2(plan.x(F_ANALYZER.0), cy), Align2::RIGHT_CENTER, "Analyzer:", font.clone(), PAL.text_schwach);
+    p.text(pos2(lage.analyzer, cy), Align2::RIGHT_CENTER, "Analyzer:", font.clone(), PAL.text_schwach);
     if aresp.hovered() || a_offen {
         p.rect_filled(ar, 4.0, heller(PAL.leiste, 22));
         p.rect_stroke(ar, 4.0, Stroke::new(1.0, hex(0x161616)), egui::StrokeKind::Outside);
@@ -317,12 +344,12 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     // --- Mix, Eingang, Ausgang: Werte in der Leiste (senkrecht ziehen stellt, Doppelklick tippt), darüber das Ausgangsfeld
     let mut antwort: Option<egui::Response> = None;
     let mut tipp_offen = false;
-    for (k, anteil, name) in [(mp::MIX, F_MIX, "Mix"), (mp::EINGANG, F_EINGANG, "Eingang"), (mp::AUSGANG, F_AUSGANG, "Ausgang")] {
+    for (k, x, name) in [(mp::MIX, lage.mix, "Mix"), (mp::EINGANG, lage.eingang, "Eingang"), (mp::AUSGANG, lage.ausgang, "Ausgang")] {
         let bereich = mp::bereich(k).expect("globaler Parameter");
         let modell = lesen(m, k);
         let gez = crate::eigen::zeigen(&ctx, u.plugin_id, k, bereich.normiert(modell));
         let text = bereich.text(bereich.wert(gez));
-        let r = Rect::from_center_size(pos2(plan.x(anteil), cy - 0.5), vec2(plan.gesamt.width() * 0.046, fuss.height() - 5.0));
+        let r = Rect::from_center_size(pos2(x, cy - 0.5), vec2(lage.wert_b, fuss.height() - 5.0));
         let wid = id.with(("wert", k));
         let zahl = wid.with("zahl");
         let resp = ui.interact(r, wid, Sense::click_and_drag());
@@ -359,7 +386,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
     let o_offen = !tipp_offen && vorbild::aufklappen(ui, super::ausgang_feld_id(u.plugin_id), &oresp, ofeld);
     if u.umgangen {
         // roter Strich über dem Ausgang: Das Gerät ist umgangen
-        vorbild::strich_ueber(&p, plan.x(F_MIX) - 22.0, plan.x(F_AUSGANG) + 26.0, fuss.top() - 1.0, PAL.rot_hell);
+        vorbild::strich_ueber(&p, lage.mix - 22.0, lage.ausgang + 22.0, fuss.top() - 1.0, PAL.rot_hell);
     }
 
     // --- Aufklappfelder (liegen über allem anderen im Fenster)

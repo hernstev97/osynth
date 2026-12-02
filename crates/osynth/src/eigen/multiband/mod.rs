@@ -523,6 +523,7 @@ pub(crate) fn band_menue(ui: &mut Ui, m: &MbEinstellung, b: &MbBand) -> Option<T
     let mut tat = None;
     let l = logik::lagen(m);
     malen::menue_buendig(ui);
+    ui.set_max_width(230.0);
     malen::menue_titel(ui, &format!("Band {}", b.platz + 1));
     for (i, name) in MbArt::NAMEN.iter().enumerate() {
         if malen::menue_eintrag(ui, name, if b.art as usize == i { malen::HAKEN } else { "" }, true).clicked() {

@@ -819,3 +819,30 @@ fn ruhe_ohne_neuzeichnen_und_laufende_regelung() {
     }
     assert!(ruhig, "nach dem Ausklingen kommt das Fenster nicht zur Ruhe");
 }
+
+#[test]
+fn kurzfassung_zeigt_baender_und_ruht() {
+    // die Kurzfassung in der Geräte-Kette allein: Bänder und Regelung in klein, im Designsystem
+    let mut m = MbEinstellung::default();
+    m.band_anlegen(100.0, 400.0);
+    m.band_anlegen(1600.0, 6400.0);
+    let t = Geteilt::neu(&EigenGeraet::Multiband(m.clone()));
+    t.anzeige.abtastrate.store(48_000, Ordering::Relaxed);
+    let mut h = Harness::builder().with_size(vec2(multiband::KURZ_BREITE, 180.0)).with_step_dt(1.0 / 60.0).with_max_steps(20).with_context_setup(osynth::theme::einrichten).build_ui_state(
+        |ui, z: &mut (MbEinstellung, std::sync::Arc<Geteilt>)| {
+            let r = ui.ctx().content_rect();
+            let u = eigen::Umfeld { plugin_id: "kurz", geteilt: Some(&z.1), sidechain_gewaehlt: false, umgangen: false };
+            multiband::kurz(ui, r, &mut z.0, &u);
+        },
+        (m, t.clone()),
+    );
+    assert!(h.try_run().is_ok(), "die Kurzfassung fordert in Ruhe dauernd neue Bilder an");
+    assert!(h.query_all_by_label("Multiband Bänder").next().is_some());
+    // regelt ein Band, zeichnet sie weiter (der Balken bewegt sich)
+    let b = &t.anzeige.multiband.band[1];
+    b.aktiv.store(true, Ordering::Relaxed);
+    b.gain_db[0].setzen(-4.0);
+    b.gain_db[1].setzen(-4.0);
+    h.step();
+    assert!(h.try_run().is_err(), "solange ein Band regelt, muss die Kurzfassung weiterzeichnen");
+}

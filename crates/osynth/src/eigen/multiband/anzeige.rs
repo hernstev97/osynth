@@ -590,7 +590,9 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
                 let xs = theme::snap(x, p.pixels_per_point());
                 p.line_segment([pos2(xs, oben_y), pos2(xs, display.bottom())], Stroke::new(1.0, deck(Color32::WHITE, 0.55)));
                 let text = frequenz_bereich().text(logik::hz(okt));
-                teile::schild_zeilen(&p, &PAL, pos2(x, a.y_von(0.0) + 14.0), &[&text], display);
+                // Schild neben der Linie auf Höhe der Maus, damit es Punkt und Flankenknöpfe nicht verdeckt
+                let ort = maus.map_or(pos2(x, a.y_von(0.0) + 14.0), |q| pos2(x + 34.0, (q.y - 10.0).max(oben_y + 46.0)));
+                teile::schild_zeilen(&p, &PAL, ort, &[&text], display);
             }
             if resp.drag_started() {
                 zieh_beginnen(&mut z, &g, &l, b.platz, ZiehArt::Grenze { obere }, false, (0.0, 0.0));
@@ -731,7 +733,9 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
         }
 
         // S und M oben links im Streifen: beim Überfahren, und solange einer von beiden an ist
-        if hier || band.solo || band.stumm {
+        // (und solange einer gerade gehalten wird: Sonst ginge das Loslassen verloren)
+        let gehalten = z.gehalten.is_some_and(|h| h.param == mp::band(b.platz, mp::SOLO) || h.param == mp::band(b.platz, mp::STUMM));
+        if hier || band.solo || band.stumm || gehalten {
             let (sx0, _) = plan.streifen(b);
             for (k, (param, text, an, an_farbe, hilfe)) in [(mp::SOLO, "S", band.solo, PAL.akzent, "Solo"), (mp::STUMM, "M", band.stumm, PAL.rot_hell, "Stumm")].into_iter().enumerate() {
                 let r = Rect::from_min_size(pos2(sx0.max(display.left()) + 10.0, oben_y + 9.0 + 13.0 * k as f32), Vec2::splat(11.0));
@@ -1005,6 +1009,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
             Some(b) => tat = band_menue(ui, m, &b),
             None => {
                 malen::menue_buendig(ui);
+                ui.set_max_width(230.0);
                 if malen::menue_eintrag(ui, "Band hier anlegen", "", super::anlegbar(m, a.f_von(x))).clicked() {
                     anlegen = true;
                     ui.close();

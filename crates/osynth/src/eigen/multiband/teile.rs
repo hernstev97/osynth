@@ -168,26 +168,55 @@ pub fn regler_grau_zeichnen(p: &Painter, pal: &Palette, b: &vorbild::ReglerBild,
         heller(misch(hell, dunkel, t), -(rand * rand * 16.0) as i16)
     });
     p.circle_stroke(b.mitte, r - 0.5, Stroke::new(1.0, deck(Color32::WHITE, 0.10)));
-    // Tropfen: Kreis nahe am Kappenrand, zur Mitte hin spitz zulaufend
+    // Tropfen: runde Hülle um drei Kreise (eine kleine Spitze zur Mitte, zwei Ecken am Kappenrand)
+    // und den Bogen des Kappenrands dazwischen
     let av = vorbild::regler_winkel(wert);
-    let rho = 0.42 * r;
-    let c = polar(b.mitte, r - rho + 0.5, av);
-    let spitze = polar(b.mitte, r * 0.14, av);
-    let dc = (c - spitze).length().max(rho + 0.01);
-    let alpha = (rho / dc).asin().to_degrees();
-    // Richtung von der Kreismitte zur Spitze ist `av + 180`; die Tangentenpunkte liegen ±(90 − alpha) daneben
-    let von = av + 180.0 + (90.0 - alpha);
-    let bogen = 180.0 + 2.0 * alpha;
-    let n = 18;
-    let mut umriss = vec![spitze];
-    for i in 0..=n {
-        umriss.push(polar(c, rho, von + bogen * i as f32 / n as f32));
+    let aussen = r - 1.5;
+    let spitze = polar(b.mitte, r * 0.1, av);
+    let (rs, re) = (0.05 * r, 0.27 * r);
+    let mut wolke = Vec::with_capacity(64);
+    let kreis = |wolke: &mut Vec<Pos2>, c: Pos2, radius: f32| {
+        for i in 0..16 {
+            wolke.push(polar(c, radius, 22.5 * i as f32));
+        }
+    };
+    kreis(&mut wolke, polar(b.mitte, r * 0.1 + rs, av), rs);
+    for seite in [-1.0f32, 1.0] {
+        kreis(&mut wolke, polar(b.mitte, aussen - re, av + seite * 11.0), re);
     }
+    for i in 0..=12 {
+        wolke.push(polar(b.mitte, aussen, av - 11.0 + 22.0 * i as f32 / 12.0));
+    }
+    let umriss = huelle(wolke);
     let keil = if b.gedimmt { misch(pal.keil, pal.kuppe[1], 0.45) } else { pal.keil };
-    let lang = (polar(c, rho, av) - spitze).length().max(1.0);
+    let lang = (polar(b.mitte, aussen, av) - spitze).length().max(1.0);
     p.add(Shape::convex_polygon(umriss.iter().map(|q| *q + vec2(0.0, 1.0)).collect(), Color32::from_black_alpha(70), Stroke::NONE));
     rack::verlauf_flaeche(p, &umriss, 1, |q| misch(heller(keil, -14), keil, ((q - spitze).length() / lang).clamp(0.0, 1.0)));
-    p.line_segment([polar(b.mitte, r * 0.44, av), polar(b.mitte, r * 0.76, av)], Stroke::new(1.3, pal.keil_strich));
+    p.line_segment([polar(b.mitte, r * 0.48, av), polar(b.mitte, r * 0.78, av)], Stroke::new(1.3, pal.keil_strich));
+}
+
+/// Konvexe Hülle einer Punktwolke (Andrew, monotone Kette), gegen den Uhrzeigersinn im
+/// Bildschirm-Koordinatensystem; für runde Formen aus mehreren Kreisen.
+pub fn huelle(mut punkte: Vec<Pos2>) -> Vec<Pos2> {
+    punkte.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    punkte.dedup();
+    if punkte.len() < 3 {
+        return punkte;
+    }
+    let kreuz = |o: Pos2, a: Pos2, b: Pos2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    let mut h: Vec<Pos2> = Vec::with_capacity(punkte.len() + 1);
+    for durchgang in 0..2 {
+        let start = h.len();
+        let folge: Box<dyn Iterator<Item = &Pos2>> = if durchgang == 0 { Box::new(punkte.iter()) } else { Box::new(punkte.iter().rev()) };
+        for q in folge {
+            while h.len() >= start + 2 && kreuz(h[h.len() - 2], h[h.len() - 1], *q) <= 0.0 {
+                h.pop();
+            }
+            h.push(*q);
+        }
+        h.pop();
+    }
+    h
 }
 
 /// Nur der dunkle Ring eines grauen Reglers mit Teilstrichen und Nullmarke (für den Doppelregler).
@@ -361,6 +390,18 @@ pub fn schild_zeilen(p: &Painter, pal: &Palette, anker: Pos2, zeilen: &[&str], g
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huelle_ist_konvex() {
+        // Quadrat mit Punkten im Inneren und auf den Kanten: Es bleiben die vier Ecken
+        let mut wolke = vec![pos2(0.0, 0.0), pos2(4.0, 0.0), pos2(4.0, 4.0), pos2(0.0, 4.0), pos2(2.0, 2.0), pos2(2.0, 0.0), pos2(1.0, 3.0)];
+        wolke.push(pos2(4.0, 4.0));
+        let h = huelle(wolke);
+        assert_eq!(h.len(), 4);
+        for e in [pos2(0.0, 0.0), pos2(4.0, 0.0), pos2(4.0, 4.0), pos2(0.0, 4.0)] {
+            assert!(h.contains(&e));
+        }
+    }
 
     #[test]
     fn polar_ab_zwoelf_uhr() {
