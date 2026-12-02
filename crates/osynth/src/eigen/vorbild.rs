@@ -610,6 +610,8 @@ pub enum Symbol {
     Liste,
     /// Welle mit abgeflachter Kuppe (Klangfärbung)
     Welle,
+    /// geneigte Linie über einer Grundlinie (Neigung des Spektrums)
+    Neigung,
 }
 
 /// Linienzug aus Punkten im Einheitsquadrat (0…1) in ein Feld der Kantenlänge `g` um `c`.
@@ -786,6 +788,11 @@ pub fn symbol(p: &Painter, s: Symbol, c: Pos2, g: f32, farbe: Color32) {
                 let y = 0.2 + 0.3 * z as f32;
                 l(&[(0.1, y), (0.9, y)]);
             }
+        }
+        Symbol::Neigung => {
+            l(&[(0.05, 0.85), (0.95, 0.85)]);
+            l(&[(0.1, 0.7), (0.9, 0.15)]);
+            l(&[(0.62, 0.15), (0.9, 0.15), (0.9, 0.42)]);
         }
         Symbol::Welle => {
             // eine Periode: oben abgeflacht (gesättigt), unten rund
