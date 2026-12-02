@@ -39,9 +39,12 @@ use crate::{Anzeige, Geraet};
 use band::{Band, Stueck};
 use osynth_modell::{DynQuelle, EQ_BAENDER, EqKanal, EqTyp, eq_param};
 
+pub mod angleich;
 pub mod band;
+pub mod bandregler;
 pub mod dynamik;
 pub mod soll;
+pub mod spektral;
 
 /// Abstand in Samples, in dem Einstellungen fortschreiten und Koeffizienten neu entstehen
 pub const TAKT: usize = 16;
@@ -68,6 +71,10 @@ pub struct KanalEq {
     /// für die Detektorfilter der dynamischen Bänder (ohne Korrekturabschnitt)
     detektor: Entwerfer,
     baender: Box<[Band]>,
+    /// Q2: Dynamik je Band im Modus „Band“ (rechnet hinter dem Band dazu)
+    regler: Box<[bandregler::Bandregler]>,
+    /// Q2: spektrale Dynamik aller Bänder im Modus „Spektral“ (eine Stufe hinter den Bändern)
+    spektral: spektral::Stufe,
     skalierung: Rampe,
     ausgang_db: Rampe,
     /// Ausgangsfaktor im Augenblick, gleitet je Sample
@@ -94,6 +101,8 @@ impl KanalEq {
             entwerfer: Entwerfer::neu(abtastrate),
             detektor: Entwerfer::ohne_korrektur(abtastrate),
             baender: (0..EQ_BAENDER).map(|_| Band::neu(abtastrate)).collect(),
+            regler: (0..EQ_BAENDER).map(|_| bandregler::Bandregler::neu(abtastrate)).collect(),
+            spektral: spektral::Stufe::neu(abtastrate),
             skalierung: Rampe::neu(1.0, GLEITZEIT_S, takt_rate),
             ausgang_db: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
             ausgang: 1.0,
@@ -119,7 +128,13 @@ impl KanalEq {
 
     /// Tut der EQ gerade gar nichts (kein Band wirkt, Ausgang 0 dB)?
     fn ruht(&self) -> bool {
-        self.ausgang == 1.0 && self.ausgang_rest == 0 && !self.ausgang_db.laeuft() && self.ausgang_db.wert() == 0.0 && self.baender.iter().all(|b| b.ruht())
+        self.ausgang == 1.0
+            && self.ausgang_rest == 0
+            && !self.ausgang_db.laeuft()
+            && self.ausgang_db.wert() == 0.0
+            && self.baender.iter().all(|b| b.ruht())
+            && self.regler.iter().all(|z| z.ruht())
+            && self.spektral.ruht()
     }
 
     fn takt(&mut self, anzeige: &Anzeige) {
@@ -130,13 +145,18 @@ impl KanalEq {
             self.ausgang_delta = (ziel - self.ausgang) / TAKT as f64;
             self.ausgang_rest = TAKT as u32;
         }
-        for (b, az) in self.baender.iter_mut().zip(&anzeige.band_dyn_db) {
-            if b.ruht() {
+        for (platz, ((b, z), az)) in self.baender.iter_mut().zip(self.regler.iter_mut()).zip(&anzeige.band_dyn_db).enumerate() {
+            let spektral = self.spektral.versatz_db(platz);
+            if b.ruht() && z.ruht() && spektral == 0.0 {
                 continue;
             }
-            b.takt(&self.entwerfer, &self.detektor, skalierung, self.abtastrate);
-            az.setzen(b.versatz_db() as f32);
+            if !b.ruht() {
+                b.takt(&self.entwerfer, &self.detektor, skalierung, self.abtastrate);
+            }
+            z.takt(&self.entwerfer, skalierung);
+            az.setzen((b.versatz_db() + z.versatz_db() + spektral) as f32);
         }
+        self.spektral.takt(skalierung);
     }
 
     fn rechne_minimalphasig(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
@@ -161,8 +181,8 @@ impl KanalEq {
         }
         // Quellen der Detektoren
         let (mut mit_eigen, mut mit_sidechain) = (false, false);
-        for b in self.baender.iter() {
-            match b.braucht_quelle() {
+        for quelle in self.baender.iter().map(|b| b.braucht_quelle()).chain(self.regler.iter().map(|z| z.braucht_quelle())).chain(self.spektral.braucht_quellen()) {
+            match quelle {
                 Some(DynQuelle::Sidechain) if sidechain.is_some() => mit_sidechain = true,
                 Some(_) => mit_eigen = true,
                 None => {}
@@ -189,12 +209,15 @@ impl KanalEq {
             let (pl, pr) = (&mut self.l[pos..bis], &mut self.r[pos..bis]);
             let eigen = mit_eigen.then(|| (&self.eigen[0][pos..bis], &self.eigen[1][pos..bis]));
             let sc = mit_sidechain.then(|| (&self.sidechain[0][pos..bis], &self.sidechain[1][pos..bis]));
-            for b in self.baender.iter_mut() {
-                if b.ruht() {
+            for (b, z) in self.baender.iter_mut().zip(self.regler.iter_mut()) {
+                if b.ruht() && z.ruht() {
                     continue;
                 }
+                z.merken(pl, pr);
                 b.rechnen(&mut Stueck { l: pl, r: pr, eigen, sidechain: sc });
+                z.rechnen(pl, pr, eigen, sc);
             }
+            self.spektral.rechnen(pl, pr, eigen, sc);
             // Ausgangspegel
             if self.ausgang_rest > 0 {
                 let m = (self.ausgang_rest as usize).min(len);
@@ -244,14 +267,30 @@ impl Geraet for KanalEq {
         if !wert.is_finite() {
             return;
         }
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            // Q2: zweiter Block (Dynamik-Modus, Zeiten in Prozent, Auslöser, Spektral)
+            if let (Some(b), Some(z)) = (self.baender.get_mut(platz as usize), self.regler.get_mut(platz as usize)) {
+                if k == DYN_MODUS {
+                    b.dyn_fremd = wert >= 0.5;
+                }
+                z.parameter_ext(k, wert);
+                self.spektral.parameter_ext(platz as usize, k, wert);
+            }
+            return;
+        }
         let Some((platz, k)) = zerlegen(id) else {
             match id {
                 AUSGANG => self.ausgang_db.ziel(wert),
                 SKALIERUNG => self.skalierung.ziel(wert),
+                SPEKTRAL_AUFLOESUNG => self.spektral.aufloesung(wert),
                 _ => {}
             }
             return;
         };
+        if let Some(z) = self.regler.get_mut(platz as usize) {
+            z.parameter(k, wert);
+            self.spektral.parameter(platz as usize, k, wert);
+        }
         let Some(b) = self.baender.get_mut(platz as usize) else { return };
         let an = wert >= 0.5;
         let stufe = wert.round().max(0.0) as usize;
@@ -285,6 +324,10 @@ impl Geraet for KanalEq {
         for b in self.baender.iter_mut() {
             b.einrasten(&self.entwerfer, &self.detektor, s, self.abtastrate);
         }
+        for z in self.regler.iter_mut() {
+            z.einrasten(&self.entwerfer, s);
+        }
+        self.spektral.einrasten(s, self.l.len());
     }
 
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
@@ -297,11 +340,15 @@ impl Geraet for KanalEq {
         for b in self.baender.iter_mut() {
             b.zuruecksetzen();
         }
+        for z in self.regler.iter_mut() {
+            z.zuruecksetzen();
+        }
+        self.spektral.zuruecksetzen();
     }
 
     fn latenz(&self) -> usize {
         match self.modus {
-            Rechenmodus::MinimalPhase => 0,
+            Rechenmodus::MinimalPhase => self.spektral.latenz(),
         }
     }
 }

@@ -155,7 +155,7 @@ impl EigenGeraet {
         let art = self.art();
         (0..art.param_anzahl())
             .filter(|&id| match self {
-                EigenGeraet::KanalEq(e) => match eq_param::platz(id) {
+                EigenGeraet::KanalEq(e) => match eq_param::platz_von(id) {
                     Some(band) => e.band(band).is_some(),
                     None => true,
                 },
@@ -954,7 +954,7 @@ pub mod eq_param {
     }
 
     /// Platz des Bands, zu dem die ID gehört (erster oder zweiter Block).
-    pub fn platz(id: u32) -> Option<u8> {
+    pub fn platz_von(id: u32) -> Option<u8> {
         zerlegen(id).or_else(|| zerlegen_ext(id)).map(|(p, _)| p)
     }
 

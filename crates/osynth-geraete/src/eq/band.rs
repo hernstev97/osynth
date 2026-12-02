@@ -148,6 +148,9 @@ pub struct Band {
     dynamik_db: Rampe,
     pub dyn_e: DynEinstellung,
     pub dyn_quelle: DynQuelle,
+    /// Q2 (OSY-59): Die Dynamik dieses Bands rechnet ein anderer Baustein (`eq::bandregler`,
+    /// `eq::spektral`); das Band selbst bleibt statisch.
+    pub dyn_fremd: bool,
     // --- Lauf ---
     /// Aufbau, mit dem das Band gerade rechnet (`None` = Band ruht)
     lauf: Option<Aufbau>,
@@ -185,6 +188,7 @@ impl Band {
             dynamik_db: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
             dyn_e: DynEinstellung { dynamik_db: 0.0, schwelle_db: -30.0, schwelle_auto: true, attack_ms: 20.0, release_ms: 150.0 },
             dyn_quelle: DynQuelle::Eigen,
+            dyn_fremd: false,
             lauf: None,
             mix: Rampe::neu(0.0, BLENDE_S, abtastrate),
             kaskade: Kaskade::neu(),
@@ -247,13 +251,13 @@ impl Band {
     /// Ist das Band dynamisch (mit dem Aufbau, der gerade rechnet)?
     #[inline]
     fn dynamisch(&self) -> bool {
-        (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0) && self.lauf.is_some_and(|a| a.typ.kann_dynamik())
+        !self.dyn_fremd && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0) && self.lauf.is_some_and(|a| a.typ.kann_dynamik())
     }
 
     /// Braucht das Band in diesem Block eine Quelle für seinen Detektor, und welche? (Großzügig:
     /// auch wenn die Dynamik erst in diesem Block anläuft.)
     pub fn braucht_quelle(&self) -> Option<DynQuelle> {
-        let dyn_an = self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0;
+        let dyn_an = !self.dyn_fremd && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0);
         (dyn_an && (self.typ.kann_dynamik() || self.lauf.is_some_and(|a| a.typ.kann_dynamik()))).then_some(self.dyn_quelle)
     }
 

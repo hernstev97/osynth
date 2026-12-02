@@ -291,6 +291,8 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
 pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
     match g {
         EigenGeraet::Limiter(_) => limiter::latenz_samples(abtastrate),
+        // Q2 (OSY-59): spektrale Dynamik rechnet mit einem Fenster Verzögerung
+        EigenGeraet::KanalEq(e) if e.spektral() => e.spektral_aufloesung.fenster(abtastrate),
         _ => 0,
     }
 }

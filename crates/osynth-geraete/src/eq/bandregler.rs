@@ -1,0 +1,731 @@
+//! Dynamik eines Bands im Modus „Band“ (OSY-59, Paket Q2): Detektor, Regelung und die
+//! Mischung, mit der das Band seinen Gain bewegt.
+//!
+//! # Wie das Vorbild ein dynamisches Band bewegt (M)
+//! Am Vorbild gemessen (Fälle `n_form_*`, `f_voll_*`): Das Band entwirft sein Filter nicht mit
+//! einem wandernden Gain neu, sondern **mischt zwischen zwei festen Filtern**, dem mit dem
+//! eingestellten Gain (`H0`) und dem mit Gain + Dynamik (`H1`):
+//!
+//! ```text
+//! H = H0 + m · (H1 − H0)        m = 0 … 1
+//! ```
+//!
+//! `m` ist so gewählt, dass der Gain in der Mitte des Bands (beim Shelf: auf dem Plateau) in dB
+//! der Kennlinie folgt. Neben der Mitte ist die Kurve bei halber Regelung deshalb schmaler als
+//! eine Glocke mit halbem Gain (gemessen bis 1,0 dB Unterschied, die Mischung trifft es auf
+//! 0,2 dB). Die Filter selbst stehen still; es bewegt sich nur ein Faktor je Sample. Das ist
+//! auch der Grund für die geringe Verzerrung.
+//!
+//! # Einbau
+//! Der [`Bandregler`] rechnet nur die Differenz `m · (H1 − H0)` auf dem Eingang des Bands und
+//! addiert sie hinter dem Band ([`Bandregler::merken`] vor, [`Bandregler::rechnen`] nach
+//! `Band::rechnen`). Das Band selbst bleibt dabei statisch (`H0`), mit allem, was es kann
+//! (Blenden, Umbau). `H0` rechnet der Regler ein zweites Mal selbst, damit er von den
+//! Übergängen des Bands unabhängig ist; ein dynamisches Band kostet so drei Filter statt einem.
+//! Die Einstellungen bekommt er wie das Band über die Parameter und glättet sie genauso.
+//!
+//! # Detektor (M)
+//! * Glocke: Bandpass zweiter Ordnung bei der Bandfrequenz, Güte 1,073 · Q (Zählung des
+//!   Vorbilds). Hüllkurve aus Bandpass und seinen beiden um 90° gedrehten Ausgängen
+//!   (`b² − t·h`): für einen Ton ohne Welligkeit.
+//! * Shelf: Tief- bzw. Hochpass zweiter Ordnung bei der Shelf-Frequenz, gleiche Güte, bei
+//!   jeder Flanke des Shelfs.
+//! * Auslöser „Frei“: Hochpass an der unteren und Tiefpass an der oberen Grenze, beide zweiter
+//!   Ordnung mit Güte 0,81; das Bandfilter entfällt.
+//!
+//! Die Hüllkurve von Tief- und Hochpass (A, eigenes Verfahren): Das Filter liefert neben
+//! seinem Ausgang den um 90° gedrehten Bandpass `v` und den Gegenausgang. `v² − tp·hp` ist
+//! die Hüllkurve des Bandpasses ohne Welligkeit; sie unterscheidet sich von der gesuchten um
+//! das Frequenzverhältnis, und das steckt im Verhältnis der geglätteten Leistungen von Tief-
+//! und Hochpass. Für einen Ton ist auch das ohne Welligkeit.
+//!
+//! Der Pegel ist der Spitzenwert: Ein Sinus mit der Spitze −20 dBFS im Durchlass ergibt −20 dBFS.
+use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, DETEKTOR_Q_FAKTOR, FREI_Q, Q_ZAEHLUNG, ZeitKoeffizienten, Zeitglied, attack_s, kennlinie2_betrag, knie_breite, release_s};
+use super::{BLENDE_S, GLEITZEIT_S, TAKT};
+use crate::bausteine::filter::{Entwerfer, Kaskade, Satz, Vorgabe};
+use crate::bausteine::glaettung::{Einpol, LogRampe, Rampe};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_FLANKEN, EqKanal, EqTyp, eq_param};
+
+/// Abstand in Samples, in dem die Regelung einen neuen Wert bestimmt; dazwischen gleitet die
+/// Mischung linear. Vier Samples sind bei 48 kHz 83 µs, die kürzeste Zeitkonstante ist 100 µs.
+pub const UNTERTAKT: usize = 4;
+/// Glättung der Leistungen für die Hüllkurve von Tief- und Hochpass in Sekunden
+const VERHAELTNIS_ZEIT_S: f64 = 0.005;
+/// Grenzen der Detektorgüte
+const DETEKTOR_Q_GRENZEN: (f64, f64) = (0.05, 80.0);
+
+/// Zustandsvariablenfilter zweiter Ordnung (TPT), zwei Kanäle.
+#[derive(Clone, Copy, Debug, Default)]
+struct Svf {
+    k: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    ic1: [f64; 2],
+    ic2: [f64; 2],
+}
+
+impl Svf {
+    fn setzen(&mut self, frequenz: f64, q: f64, abtastrate: f64) {
+        let g = (std::f64::consts::PI * frequenz.clamp(1.0, 0.45 * abtastrate) / abtastrate).tan();
+        self.k = 1.0 / q.max(1e-3);
+        self.a1 = 1.0 / (1.0 + g * (g + self.k));
+        self.a2 = g * self.a1;
+        self.a3 = g * self.a2;
+    }
+
+    /// Ein Sample auf Kanal `c`: (Bandpass ohne Normierung, Tiefpass, Hochpass). Für einen Ton
+    /// sind Tief- und Hochpass gegenphasig und gegen den Bandpass um 90° gedreht, und
+    /// `bp² − tp·hp` ist das Quadrat der Spitze des Bandpasses.
+    #[inline]
+    fn schritt(&mut self, c: usize, v0: f64) -> (f64, f64, f64) {
+        let v3 = v0 - self.ic2[c];
+        let v1 = self.a1 * self.ic1[c] + self.a2 * v3;
+        let v2 = self.ic2[c] + self.a2 * self.ic1[c] + self.a3 * v3;
+        self.ic1[c] = 2.0 * v1 - self.ic1[c];
+        self.ic2[c] = 2.0 * v2 - self.ic2[c];
+        (v1, v2, v0 - self.k * v1 - v2)
+    }
+
+    fn zuruecksetzen(&mut self) {
+        self.ic1 = [0.0; 2];
+        self.ic2 = [0.0; 2];
+    }
+
+    fn ohne_winzig(&mut self) {
+        for v in self.ic1.iter_mut().chain(&mut self.ic2) {
+            if v.abs() < 1e-30 {
+                *v = 0.0;
+            }
+        }
+    }
+}
+
+/// Welches Filter der Detektor benutzt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetektorArt {
+    Bandpass,
+    Tiefpass,
+    Hochpass,
+    /// Hochpass an der unteren, Tiefpass an der oberen Grenze
+    Frei,
+}
+
+/// Detektor: Filter und Hüllkurve, liefert das Quadrat der Spitze.
+#[derive(Clone, Copy, Debug)]
+pub struct Detektor {
+    art: DetektorArt,
+    /// Bandfilter bzw. beim freien Auslöser der Tiefpass an der oberen Grenze
+    haupt: Svf,
+    /// freier Auslöser: Hochpass an der unteren Grenze
+    vor: Svf,
+    /// geglättete Leistung von Tief- und Hochpass je Kanal (für das Frequenzverhältnis)
+    e_tief: [f64; 2],
+    e_hoch: [f64; 2],
+    glatt: f64,
+    entworfen: (DetektorArt, f64, f64, f64),
+}
+
+impl Detektor {
+    pub fn neu(abtastrate: f64) -> Detektor {
+        Detektor {
+            art: DetektorArt::Bandpass,
+            haupt: Svf::default(),
+            vor: Svf::default(),
+            e_tief: [0.0; 2],
+            e_hoch: [0.0; 2],
+            glatt: Einpol::koeffizient(VERHAELTNIS_ZEIT_S, abtastrate),
+            entworfen: (DetektorArt::Bandpass, 0.0, 0.0, 0.0),
+        }
+    }
+
+    /// Filterart für die Art des Bands und den Auslöser.
+    pub fn art_fuer(typ: EqTyp, ausloeser: DynAusloeser) -> DetektorArt {
+        match (ausloeser, typ) {
+            (DynAusloeser::Frei, _) => DetektorArt::Frei,
+            (_, EqTyp::TiefenRegal) => DetektorArt::Tiefpass,
+            (_, EqTyp::HoehenRegal) => DetektorArt::Hochpass,
+            _ => DetektorArt::Bandpass,
+        }
+    }
+
+    /// Güte des Detektorfilters für die Güte `q` des Bands (Modell).
+    pub fn guete(q: f64) -> f64 {
+        (DETEKTOR_Q_FAKTOR * Q_ZAEHLUNG * q).clamp(DETEKTOR_Q_GRENZEN.0, DETEKTOR_Q_GRENZEN.1)
+    }
+
+    /// Filter einstellen. Band: `frequenz` und `q` des Bands. Frei: `tief` und `hoch` in Hz.
+    /// Billig, wenn sich nichts geändert hat. Wechselt die Filterart, beginnt der Zustand leer.
+    pub fn einstellen(&mut self, art: DetektorArt, frequenz: f64, q: f64, tief: f64, hoch: f64, abtastrate: f64) {
+        let (a, b) = if art == DetektorArt::Frei { (tief.min(hoch), hoch.max(tief)) } else { (frequenz, 0.0) };
+        let neu = (art, a, b, q);
+        if neu == self.entworfen {
+            return;
+        }
+        if art != self.art {
+            self.zuruecksetzen();
+        }
+        self.art = art;
+        self.entworfen = neu;
+        if art == DetektorArt::Frei {
+            self.vor.setzen(a, FREI_Q, abtastrate);
+            self.haupt.setzen(b, FREI_Q, abtastrate);
+        } else {
+            self.haupt.setzen(frequenz, Detektor::guete(q), abtastrate);
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.haupt.zuruecksetzen();
+        self.vor.zuruecksetzen();
+        self.e_tief = [0.0; 2];
+        self.e_hoch = [0.0; 2];
+    }
+
+    pub fn ohne_winzig(&mut self) {
+        self.haupt.ohne_winzig();
+        self.vor.ohne_winzig();
+        for v in self.e_tief.iter_mut().chain(&mut self.e_hoch) {
+            if *v < 1e-60 {
+                *v = 0.0;
+            }
+        }
+    }
+
+    /// Ein Sample auf Kanal `c`: Quadrat der Spitze des Detektorsignals.
+    #[inline]
+    pub fn schritt(&mut self, c: usize, x: f64) -> f64 {
+        let (v, tp, hp) = match self.art {
+            DetektorArt::Frei => {
+                let (_, _, h) = self.vor.schritt(c, x);
+                self.haupt.schritt(c, h)
+            }
+            _ => self.haupt.schritt(c, x),
+        };
+        // Quadrat der Spitze des Bandpasses ohne Normierung
+        let p = (v * v - tp * hp).max(0.0);
+        if self.art == DetektorArt::Bandpass {
+            // Spitze 0 dB in der Mitte: mal 1/Q
+            return self.haupt.k * self.haupt.k * p;
+        }
+        self.e_tief[c] += (tp * tp - self.e_tief[c]) * self.glatt;
+        self.e_hoch[c] += (hp * hp - self.e_hoch[c]) * self.glatt;
+        let (et, eh) = (self.e_tief[c], self.e_hoch[c]);
+        let hochpass = self.art == DetektorArt::Hochpass;
+        if et > 1e-60 && eh > 1e-60 {
+            // Verhältnis der Spitzen von Tief- und Hochpass zum Bandpass: √(et/eh) bzw. √(eh/et)
+            p * if hochpass { (eh / et).sqrt() } else { (et / eh).sqrt() }
+        } else if hochpass {
+            hp * hp
+        } else {
+            tp * tp
+        }
+    }
+}
+
+/// Aufbau, mit dem der Regler gerade rechnet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Aufbau {
+    typ: EqTyp,
+    ordnung: usize,
+    kanal: EqKanal,
+}
+
+/// Dynamik eines Bands im Modus „Band“. Siehe den Modulkopf.
+pub struct Bandregler {
+    // --- Einstellungen (Ziel) ---
+    benutzt: bool,
+    an: bool,
+    modus: DynModus,
+    typ: EqTyp,
+    ordnung: usize,
+    kanal: EqKanal,
+    frequenz: LogRampe,
+    gain: Rampe,
+    q: LogRampe,
+    dynamik_db: Rampe,
+    schwelle_db: f64,
+    schwelle_auto: bool,
+    attack: f64,
+    release: f64,
+    ausloeser: DynAusloeser,
+    tief: f64,
+    hoch: f64,
+    quelle: DynQuelle,
+    // --- Lauf ---
+    lauf: Option<Aufbau>,
+    /// Anteil der Dynamik, 0 … 1 (Blende beim Ein- und Ausschalten und beim Umbau), je Sample
+    blende: Rampe,
+    h0: Kaskade,
+    h1: Kaskade,
+    satz: Satz,
+    /// zuletzt entworfen für (Frequenz, Gain von H0, Gain von H1, Q)
+    entworfen: (f64, f64, f64, f64),
+    detektor: Detektor,
+    zeit: Zeitglied,
+    auto: AutoBezug,
+    koeff: ZeitKoeffizienten,
+    anstieg: f64,
+    knie_db: f64,
+    /// lineare Verstärkung in der Mitte von H0 und H1 (für die Mischung)
+    a0: f64,
+    a1: f64,
+    /// Gain von H0 mal Skalierung in dB und die Skalierung
+    g0: f64,
+    skalierung: f64,
+    /// Mischung im Augenblick, ihr Schritt je Sample und die Samples bis zum nächsten Untertakt
+    m: f64,
+    m_schritt: f64,
+    unter_rest: usize,
+    /// größtes Quadrat der Spitze seit dem letzten Untertakt
+    spitze2: f64,
+    /// Betrag des Versatzes im Augenblick, dB (ohne Skalierung), und der Pegel am Detektor
+    betrag_db: f64,
+    pegel_db: f64,
+    /// Eingang des Bands im laufenden Stück
+    vor_l: [f64; TAKT],
+    vor_r: [f64; TAKT],
+    abtastrate: f64,
+}
+
+impl Bandregler {
+    pub fn neu(abtastrate: f64) -> Bandregler {
+        let takt_rate = abtastrate / TAKT as f64;
+        Bandregler {
+            benutzt: false,
+            an: true,
+            modus: DynModus::Klassisch,
+            typ: EqTyp::Glocke,
+            ordnung: 2,
+            kanal: EqKanal::Stereo,
+            frequenz: LogRampe::neu(1000.0, GLEITZEIT_S, takt_rate),
+            gain: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
+            q: LogRampe::neu(1.0, GLEITZEIT_S, takt_rate),
+            dynamik_db: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
+            schwelle_db: -30.0,
+            schwelle_auto: true,
+            attack: 0.5,
+            release: 0.5,
+            ausloeser: DynAusloeser::Band,
+            tief: eq_param::AUSLOESER_MIN,
+            hoch: eq_param::AUSLOESER_MAX,
+            quelle: DynQuelle::Eigen,
+            lauf: None,
+            blende: Rampe::neu(0.0, BLENDE_S, abtastrate),
+            h0: Kaskade::neu(),
+            h1: Kaskade::neu(),
+            satz: Satz::DURCHLASS,
+            entworfen: (0.0, 0.0, 0.0, 0.0),
+            detektor: Detektor::neu(abtastrate),
+            zeit: Zeitglied::default(),
+            auto: AutoBezug::default(),
+            koeff: ZeitKoeffizienten::neu(0.003, 0.236, 0.065, abtastrate / UNTERTAKT as f64),
+            anstieg: Einpol::koeffizient(AUTO_ANSTIEG_S, abtastrate / UNTERTAKT as f64),
+            knie_db: 4.0,
+            a0: 1.0,
+            a1: 1.0,
+            g0: 0.0,
+            skalierung: 1.0,
+            m: 0.0,
+            m_schritt: 0.0,
+            unter_rest: 0,
+            spitze2: 0.0,
+            betrag_db: 0.0,
+            pegel_db: -200.0,
+            vor_l: [0.0; TAKT],
+            vor_r: [0.0; TAKT],
+            abtastrate,
+        }
+    }
+
+    /// Parameter des ersten Blocks eines Bands (`eq_param`, k 0 … 15); was den Regler nicht
+    /// betrifft, übergeht er.
+    pub fn parameter(&mut self, k: u32, wert: f64) {
+        use eq_param::*;
+        let an = wert >= 0.5;
+        let stufe = wert.round().max(0.0) as usize;
+        match k {
+            BENUTZT => self.benutzt = an,
+            AN => self.an = an,
+            TYP => self.typ = EqTyp::aus_index(stufe),
+            FREQUENZ => self.frequenz.ziel(wert),
+            GAIN => self.gain.ziel(wert),
+            Q => self.q.ziel(wert),
+            FLANKE => self.ordnung = ((EQ_FLANKEN[stufe.min(EQ_FLANKEN.len() - 1)] as usize + 3) / 6).clamp(1, 16),
+            KANAL => self.kanal = EqKanal::ALLE[stufe.min(EqKanal::ALLE.len() - 1)],
+            DYNAMIK => self.dynamik_db.ziel(wert),
+            SCHWELLE => self.schwelle_db = wert,
+            SCHWELLE_AUTO => self.schwelle_auto = an,
+            DYN_QUELLE => self.quelle = if an { DynQuelle::Sidechain } else { DynQuelle::Eigen },
+            _ => {}
+        }
+    }
+
+    /// Parameter des zweiten Blocks eines Bands (`eq_param`, k 8 … 15).
+    pub fn parameter_ext(&mut self, k: u32, wert: f64) {
+        use eq_param::*;
+        match k {
+            DYN_MODUS => self.modus = DynModus::ALLE[(wert.round().max(0.0) as usize).min(DynModus::ALLE.len() - 1)],
+            DYN_ATTACK => self.attack = wert.clamp(0.0, 1.0),
+            DYN_RELEASE => self.release = wert.clamp(0.0, 1.0),
+            DYN_AUSLOESER => self.ausloeser = if wert >= 0.5 { DynAusloeser::Frei } else { DynAusloeser::Band },
+            AUSLOESER_TIEF => self.tief = wert,
+            AUSLOESER_HOCH => self.hoch = wert,
+            _ => {}
+        }
+    }
+
+    /// Soll der Regler wirken?
+    fn soll(&self) -> bool {
+        self.benutzt && self.an && self.modus == DynModus::Band && self.typ.kann_dynamik() && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0)
+    }
+
+    fn aufbau(&self) -> Aufbau {
+        Aufbau { typ: self.typ, ordnung: self.ordnung, kanal: self.kanal }
+    }
+
+    /// Ruht der Regler ganz (kein Takt, keine Rechenzeit)?
+    #[inline]
+    pub fn ruht(&self) -> bool {
+        self.lauf.is_none() && !self.soll()
+    }
+
+    /// Braucht der Regler in diesem Block eine Quelle für seinen Detektor, und welche?
+    pub fn braucht_quelle(&self) -> Option<DynQuelle> {
+        (!self.ruht()).then_some(self.quelle)
+    }
+
+    /// Versatz des Gains durch die Dynamik im Augenblick in dB (mit Skalierung und Blende).
+    pub fn versatz_db(&self) -> f64 {
+        if self.lauf.is_none() {
+            return 0.0;
+        }
+        self.betrag_db.copysign(self.dynamik_db.wert()) * self.skalierung * self.blende.wert()
+    }
+
+    /// Pegel am Detektor im Augenblick in dBFS (für Tests und Anzeige).
+    pub fn pegel_db(&self) -> f64 {
+        self.pegel_db
+    }
+
+    /// Schwelle im Augenblick in dBFS (die eingestellte oder die automatische).
+    pub fn schwelle_db(&self) -> f64 {
+        if self.schwelle_auto { self.auto.schwelle_db(self.dynamik_db.wert()) } else { self.schwelle_db }
+    }
+
+    /// Zahl der Filterabschnitte zweiter Ordnung, die gerade rechnen.
+    pub fn abschnitte(&self) -> usize {
+        self.h0.abschnitte() + self.h1.abschnitte()
+    }
+
+    /// Beide Filter entwerfen (im Takt gleitend oder sofort).
+    fn entwerfen(&mut self, e: &Entwerfer, a: Aufbau, skalierung: f64, sofort: bool) {
+        let (f, q) = (self.frequenz.wert(), self.q.wert());
+        let g0 = (self.gain.wert() * skalierung).clamp(-90.0, 90.0);
+        let g1 = ((self.gain.wert() + self.dynamik_db.wert()) * skalierung).clamp(-90.0, 90.0);
+        self.g0 = g0;
+        self.skalierung = skalierung;
+        self.a0 = 10f64.powf(g0 / 20.0);
+        self.a1 = 10f64.powf(g1 / 20.0);
+        if (f, g0, g1, q) == self.entworfen && !sofort {
+            return;
+        }
+        self.entworfen = (f, g0, g1, q);
+        let art = super::band::art(a.typ);
+        for (kaskade, gain) in [(&mut self.h0, g0), (&mut self.h1, g1)] {
+            e.entwerfen(&Vorgabe::neu(art, f, gain, q, a.ordnung), &mut self.satz);
+            if sofort {
+                kaskade.setzen(&Satz::DURCHLASS);
+                kaskade.setzen(&self.satz);
+            } else {
+                kaskade.ziel(&self.satz, TAKT as u32);
+            }
+        }
+    }
+
+    /// Detektor und Zeiten an die Einstellungen anpassen.
+    fn regelung_einstellen(&mut self, a: Aufbau) {
+        let (f, q) = (self.frequenz.wert(), self.q.wert());
+        self.detektor.einstellen(Detektor::art_fuer(a.typ, self.ausloeser), f, q, self.tief, self.hoch, self.abtastrate);
+        let rate = self.abtastrate / UNTERTAKT as f64;
+        let (lang, kurz) = release_s(a.typ, f, q, self.release);
+        self.koeff = ZeitKoeffizienten::neu(attack_s(a.typ, f, q, self.attack), lang, kurz, rate);
+        self.knie_db = knie_breite(a.typ, q, self.dynamik_db.wert());
+    }
+
+    /// Mit dem Ziel-Aufbau neu aufsetzen: Filter und Regelung leer, Blende von 0.
+    fn aufsetzen(&mut self, e: &Entwerfer, skalierung: f64) {
+        let a = self.aufbau();
+        self.lauf = Some(a);
+        self.frequenz.einrasten();
+        self.gain.einrasten();
+        self.q.einrasten();
+        self.dynamik_db.einrasten();
+        self.entwerfen(e, a, skalierung, true);
+        self.detektor.zuruecksetzen();
+        self.regelung_einstellen(a);
+        self.zeit = Zeitglied::default();
+        self.auto = AutoBezug::default();
+        self.m = 0.0;
+        self.m_schritt = 0.0;
+        self.unter_rest = 0;
+        self.spitze2 = 0.0;
+        self.betrag_db = 0.0;
+        self.pegel_db = -200.0;
+    }
+
+    /// Alles sofort auf die Einstellungen setzen (ohne Gleiten und Blenden).
+    pub fn einrasten(&mut self, e: &Entwerfer, skalierung: f64) {
+        if self.soll() {
+            self.aufsetzen(e, skalierung);
+            self.blende.setzen(1.0);
+        } else {
+            self.lauf = None;
+            self.blende.setzen(0.0);
+            self.betrag_db = 0.0;
+        }
+    }
+
+    /// Filter- und Detektorzustand löschen, Einstellungen bleiben.
+    pub fn zuruecksetzen(&mut self) {
+        self.h0.zuruecksetzen();
+        self.h1.zuruecksetzen();
+        self.detektor.zuruecksetzen();
+        self.zeit = Zeitglied::default();
+        self.auto = AutoBezug::default();
+        self.m = 0.0;
+        self.m_schritt = 0.0;
+        self.spitze2 = 0.0;
+        self.betrag_db = 0.0;
+    }
+
+    /// Im Takt (alle [`TAKT`] Samples): Ein- und Ausschalten, Umbau, Glättung, Koeffizienten.
+    pub fn takt(&mut self, e: &Entwerfer, skalierung: f64) {
+        let soll = self.soll();
+        let Some(a) = self.lauf else {
+            if soll {
+                self.aufsetzen(e, skalierung);
+                self.blende.setzen(0.0);
+                self.blende.ziel(1.0);
+            }
+            return;
+        };
+        if !soll || a != self.aufbau() {
+            // ausblenden; danach ruhen oder mit dem neuen Aufbau von vorn
+            self.blende.ziel(0.0);
+            if self.blende.wert() == 0.0 && !self.blende.laeuft() {
+                self.lauf = None;
+                self.betrag_db = 0.0;
+                if soll {
+                    self.aufsetzen(e, skalierung);
+                    self.blende.ziel(1.0);
+                }
+            }
+            return;
+        }
+        self.blende.ziel(1.0);
+        self.frequenz.weiter();
+        self.q.weiter();
+        self.gain.weiter();
+        self.dynamik_db.weiter();
+        self.entwerfen(e, a, skalierung, false);
+        self.regelung_einstellen(a);
+        self.detektor.ohne_winzig();
+    }
+
+    /// Den Eingang des Bands für dieses Stück merken (vor `Band::rechnen`).
+    #[inline]
+    pub fn merken(&mut self, l: &[f64], r: &[f64]) {
+        if self.lauf.is_none() {
+            return;
+        }
+        let n = l.len().min(r.len()).min(TAKT);
+        self.vor_l[..n].copy_from_slice(&l[..n]);
+        self.vor_r[..n].copy_from_slice(&r[..n]);
+    }
+
+    /// Ein Schritt der Regelung: aus der Spitze seit dem letzten Untertakt die neue Mischung.
+    #[inline]
+    fn regeln(&mut self) {
+        let dynamik = self.dynamik_db.wert();
+        let spitze2 = if self.spitze2.is_finite() { self.spitze2 } else { 0.0 };
+        self.spitze2 = 0.0;
+        self.pegel_db = 10.0 * spitze2.max(1e-30).log10();
+        let schwelle = if self.schwelle_auto {
+            self.auto.schritt(self.pegel_db, UNTERTAKT as f64 / self.abtastrate, self.anstieg);
+            self.auto.schwelle_db(dynamik)
+        } else {
+            self.schwelle_db
+        };
+        let ziel = kennlinie2_betrag(self.pegel_db - schwelle, dynamik, self.knie_db);
+        self.betrag_db = self.zeit.schritt(ziel, &self.koeff);
+        // Mischung, mit der die Mitte des Bands den Gain g0 + Versatz hat
+        let spanne = self.a1 - self.a0;
+        let m_ziel = if self.betrag_db == 0.0 || spanne.abs() < 1e-12 {
+            0.0
+        } else {
+            ((10f64.powf((self.g0 + self.betrag_db.copysign(dynamik) * self.skalierung) / 20.0) - self.a0) / spanne).clamp(0.0, 1.0)
+        };
+        self.m_schritt = (m_ziel - self.m) / UNTERTAKT as f64;
+        self.unter_rest = UNTERTAKT;
+    }
+
+    /// Ein Stück (höchstens [`TAKT`] Samples) rechnen, nach `Band::rechnen`: Die Dynamik kommt
+    /// auf `l`, `r` dazu. `eigen`: Eingang des EQ vor allen Bändern; `sidechain`: externe
+    /// Quelle, wenn eine anliegt.
+    #[inline]
+    pub fn rechnen(&mut self, l: &mut [f64], r: &mut [f64], eigen: Option<(&[f64], &[f64])>, sidechain: Option<(&[f64], &[f64])>) {
+        let Some(a) = self.lauf else { return };
+        let n = l.len().min(r.len()).min(TAKT);
+        let quelle = match (self.quelle, sidechain, eigen) {
+            (DynQuelle::Sidechain, Some(sc), _) => Some(sc),
+            (_, _, Some(e)) => Some(e),
+            _ => None,
+        };
+        // --- Detektor und Regelung: Mischung je Sample ---
+        let mut mm = [0.0; TAKT];
+        let stereo = a.kanal == EqKanal::Stereo;
+        for i in 0..n {
+            if let Some((ql, qr)) = quelle {
+                let p = match a.kanal {
+                    EqKanal::Stereo => 0.5 * (self.detektor.schritt(0, ql[i]) + self.detektor.schritt(1, qr[i])),
+                    EqKanal::Links => self.detektor.schritt(0, ql[i]),
+                    EqKanal::Rechts => self.detektor.schritt(0, qr[i]),
+                    EqKanal::Mitte => self.detektor.schritt(0, 0.5 * (ql[i] + qr[i])),
+                    EqKanal::Seite => self.detektor.schritt(0, 0.5 * (ql[i] - qr[i])),
+                };
+                if p > self.spitze2 || !p.is_finite() {
+                    self.spitze2 = p;
+                }
+            }
+            if self.unter_rest == 0 {
+                self.regeln();
+            }
+            self.unter_rest -= 1;
+            self.m = (self.m + self.m_schritt).clamp(0.0, 1.0);
+            mm[i] = self.m * self.blende.weiter();
+        }
+        if !self.detektor.haupt.ic1[0].is_finite() || (stereo && !self.detektor.haupt.ic1[1].is_finite()) {
+            self.detektor.zuruecksetzen();
+        }
+        // --- beide Filter auf dem Eingang des Bands, ihre Differenz kommt dazu ---
+        let (mut y0l, mut y0r, mut y1l, mut y1r) = ([0.0; TAKT], [0.0; TAKT], [0.0; TAKT], [0.0; TAKT]);
+        match a.kanal {
+            EqKanal::Stereo => {
+                y0l[..n].copy_from_slice(&self.vor_l[..n]);
+                y0r[..n].copy_from_slice(&self.vor_r[..n]);
+                y1l[..n].copy_from_slice(&self.vor_l[..n]);
+                y1r[..n].copy_from_slice(&self.vor_r[..n]);
+                self.h0.prozess_stereo(&mut y0l[..n], &mut y0r[..n]);
+                self.h1.prozess_stereo(&mut y1l[..n], &mut y1r[..n]);
+                for i in 0..n {
+                    l[i] += mm[i] * (y1l[i] - y0l[i]);
+                    r[i] += mm[i] * (y1r[i] - y0r[i]);
+                }
+            }
+            EqKanal::Links | EqKanal::Rechts => {
+                let (vor, ziel) = if a.kanal == EqKanal::Links { (&self.vor_l, &mut *l) } else { (&self.vor_r, &mut *r) };
+                y0l[..n].copy_from_slice(&vor[..n]);
+                y1l[..n].copy_from_slice(&vor[..n]);
+                self.h0.prozess_mono(&mut y0l[..n]);
+                self.h1.prozess_mono(&mut y1l[..n]);
+                for i in 0..n {
+                    ziel[i] += mm[i] * (y1l[i] - y0l[i]);
+                }
+            }
+            EqKanal::Mitte | EqKanal::Seite => {
+                let vz = if a.kanal == EqKanal::Mitte { 1.0 } else { -1.0 };
+                for i in 0..n {
+                    y0l[i] = 0.5 * (self.vor_l[i] + vz * self.vor_r[i]);
+                    y1l[i] = y0l[i];
+                }
+                self.h0.prozess_mono(&mut y0l[..n]);
+                self.h1.prozess_mono(&mut y1l[..n]);
+                for i in 0..n {
+                    let d = mm[i] * (y1l[i] - y0l[i]);
+                    l[i] += d;
+                    r[i] += vz * d;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::TAU;
+
+    /// Spitze, die der Detektor für einen Ton der Frequenz `f` mit der Spitze `a` meldet, in dB.
+    fn pegel(d: &mut Detektor, f: f64, a: f64, fs: f64) -> (f64, f64) {
+        let (mut kleinste, mut groesste) = (f64::INFINITY, 0.0f64);
+        for i in 0..(fs as usize) {
+            let p = d.schritt(0, a * (TAU * f * i as f64 / fs).sin());
+            if i > fs as usize / 2 {
+                kleinste = kleinste.min(p);
+                groesste = groesste.max(p);
+            }
+        }
+        (10.0 * (0.5 * (kleinste + groesste)).log10(), 10.0 * (groesste / kleinste).log10())
+    }
+
+    #[test]
+    fn detektor_bandpass_hoert_wie_am_vorbild_gemessen() {
+        let fs = 48_000.0;
+        // Glocke 1 kHz, Q 1 am Vorbild: Dämpfung des Detektors (Referenz `d_q1_*`)
+        for (f, soll) in [(50.0, -26.63), (100.0, -20.54), (200.0, -14.45), (500.0, -5.55), (800.0, -0.96), (1000.0, 0.0), (1500.0, -2.57), (2000.0, -5.54), (4000.0, -12.69), (12_000.0, -24.12)] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(DetektorArt::Bandpass, 1000.0, 1.0 / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
+            assert!((db + 20.0 - soll).abs() < 0.25, "{f} Hz: {:.2} statt {soll}", db + 20.0);
+            assert!(welligkeit < 1e-6, "{f} Hz: Welligkeit {welligkeit} dB");
+        }
+        // Q 4 und Q 0,3 (Referenz `d_q4_*`, `d_q0p3_*`)
+        for (q_v, f, soll) in [(4.0, 750.0, -8.62), (4.0, 1500.0, -11.42), (0.3, 200.0, -5.27), (0.3, 4000.0, -4.04)] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(DetektorArt::Bandpass, 1000.0, q_v / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            let (db, _) = pegel(&mut d, f, 0.1, fs);
+            assert!((db + 20.0 - soll).abs() < 0.3, "Q {q_v}, {f} Hz: {:.2} statt {soll}", db + 20.0);
+        }
+    }
+
+    #[test]
+    fn detektor_shelf_und_frei_ohne_welligkeit() {
+        let fs = 48_000.0;
+        // Tiefen-Shelf 1 kHz, Q 0,71 am Vorbild: Tiefpass (Referenz `d_tief_*`); Durchlass 0 dB
+        for (art, f, soll) in [
+            (DetektorArt::Tiefpass, 50.0, 0.0),
+            (DetektorArt::Tiefpass, 1000.0, -2.43),
+            (DetektorArt::Tiefpass, 2000.0, -12.1),
+            (DetektorArt::Tiefpass, 4000.0, -24.5),
+            (DetektorArt::Hochpass, 12_000.0, 0.0),
+            (DetektorArt::Hochpass, 1000.0, -2.4),
+            (DetektorArt::Hochpass, 500.0, -12.2),
+            (DetektorArt::Hochpass, 200.0, -28.0),
+        ] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(art, 1000.0, 0.71 / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
+            assert!((db + 20.0 - soll).abs() < 0.6, "{art:?} {f} Hz: {:.2} statt {soll}", db + 20.0);
+            assert!(welligkeit < 0.01, "{art:?} {f} Hz: Welligkeit {welligkeit} dB");
+        }
+        // frei 400 … 2500 Hz (Referenz `f_400_2500_*`)
+        for (f, soll) in [(100.0, -23.9), (200.0, -11.7), (400.0, -1.79), (1000.0, 0.0), (2400.0, -1.46), (4000.0, -8.12), (6000.0, -15.85)] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(DetektorArt::Frei, 0.0, 0.0, 400.0, 2500.0, fs);
+            let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
+            assert!((db + 20.0 - soll).abs() < 0.5, "frei {f} Hz: {:.2} statt {soll}", db + 20.0);
+            assert!(welligkeit < 0.01, "frei {f} Hz: Welligkeit {welligkeit} dB");
+        }
+        // vertauschte Grenzen schaden nicht, Stille bleibt Stille
+        let mut d = Detektor::neu(fs);
+        d.einstellen(DetektorArt::Frei, 0.0, 0.0, 2500.0, 400.0, fs);
+        // (mitten im Durchlass heben die beiden Filter mit Güte 0,81 zusammen um 0,45 dB an)
+        assert!((pegel(&mut d, 1000.0, 0.1, fs).0 + 20.0 - 0.45).abs() < 0.1);
+        let mut d = Detektor::neu(fs);
+        d.einstellen(DetektorArt::Tiefpass, 1000.0, 0.5, 0.0, 0.0, fs);
+        assert_eq!(d.schritt(0, 0.0), 0.0);
+        assert_eq!(Detektor::art_fuer(EqTyp::Glocke, DynAusloeser::Frei), DetektorArt::Frei);
+        assert_eq!(Detektor::art_fuer(EqTyp::HoehenRegal, DynAusloeser::Band), DetektorArt::Hochpass);
+    }
+}
