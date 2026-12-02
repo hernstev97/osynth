@@ -5,7 +5,8 @@ Stand 02.12.2026, Auftrag 0291, Paket Q1 (OSY-59, OSY-83, OSY-84). Branch
 Latenz, Zwischenflanken, Steilwand ohne Latenz, Vor-Echo mit der neuen Messart, zweiter und
 letzter Messlauf am Original) und nach dem **dritten Schritt** (Charakter sauber, Steilwand in
 Natürlicher Phase, Vor-Echo der Natürlichen Phase; ohne weiteren Lauf am Original, nur gegen
-die gespeicherten Daten).
+die gespeicherten Daten) und nach dem **vierten Schritt** (viele Bänder auf gemischten
+Kanalwegen in Natürlicher Phase, Abschnitt 7).
 
 Gemessen mit dem Messplatz: FabFilter Pro-Q 4 (Windows-VST3 über yabridge) in **zwei**
 Messreihen mit gehaltenem Plugin (234 Fälle, dazu sechs mit anderer Abtastrate; im zweiten
@@ -440,6 +441,118 @@ Balance wie das Original (die abgewandte Seite fällt linear: halb nach links is
 −6,02 dB), wahlweise Links/Rechts oder Mitte/Seite; Polarität drehen. Der Ausgangspegel
 bleibt bei −36 … +36 dB (das Original geht bis −∞).
 
+## 7. Viele Bänder
+
+**Befund aus Paket Q2 (vierter Schritt):** In Natürlicher Phase wurde der Ausgang mit vielen
+Bändern aller Formen extrem laut. Statisch nachgestellt (ohne Dynamik, Rauschen mit Spitze
+0,3 am Eingang, Spitze am Ausgang):
+
+| Bänder | Ohne Latenz | Natürliche Phase vorher | Natürliche Phase jetzt | Lineare Phase |
+|---:|---:|---:|---:|---:|
+| 8 | 0,374 | 0,773 | 0,377 | 0,349 |
+| 12 | 0,487 | 323 | 0,484 | 0,396 |
+| 16 | 0,186 | 6352 | 0,185 | 0,196 |
+| 20 | 0,130 | 288 877 | 0,128 | 0,111 |
+| 24 | 0,088 | 264 427 | 0,087 | 0,073 |
+
+**Ursache:** Dieselben Bänder alle auf Stereo waren unauffällig; es lag an den Kanalwegen.
+Bänder auf Links/Rechts und Bänder auf Mitte/Seite vertauschen nicht. Dafür rechnete der Kern
+die mathematisch genaue Korrektur `C = A_n ⋯ A_1 · D_1⁻¹ ⋯ D_n⁻¹` (A analog, D digital). Sie
+nimmt die Dämpfung jedes Bands auf seinem Kanalweg als Verstärkung zurück (ein Tiefpass nur
+auf der Seite: Faktor 1e9 in seinem Sperrbereich), und der kurze Kern (513 Abgriffe) gibt so
+steile, riesige Einträge nicht wieder: Was sich genau aufheben müsste, blieb als Verstärkung
+stehen. In der Aufstellung des Befunds waren es der Tiefpass auf der Seite und der Bandpass
+auf Links (ohne einen der beiden: Spitze 0,72).
+
+Zwei naheliegende Auswege reichen nicht: Den Kehrwert zu begrenzen lässt je nach Grenze
+weiter +6 bis +26 dB über dem Soll zu. Das einfache Produkt der Korrekturen der einzelnen
+Bänder wird ebenfalls laut (+40 dB), denn die Korrektur eines Bands darf in seinem
+Sperrbereich verstärken, weil das Band dort selbst dämpft; ein späteres Band auf einem anderen
+Kanalweg bringt aber ungedämpftes Signal vom anderen Kanal dazu.
+
+**Gebaut** (`phase::NATUERLICH_NIE_LAUTER`): Sobald Bänder auf Links/Rechts **und** auf
+Mitte/Seite zusammenkommen,
+
+- ist die Korrektur jedes Bands im Betrag auf 1 begrenzt (die Phase bleibt), und
+- die Korrektur der Bänder davor wird durch jedes Band mit dessen Phase hindurchgetragen;
+  sein Betrag dämpft dabei das Übersprechen zwischen seinem Kanalweg und dem anderen in beide
+  Richtungen, statt es in einer zu verstärken.
+
+Jeder dieser Schritte hat Norm ≤ 1. Damit ist es eine Eigenschaft des Baus und keine Frage
+der Abstimmung: **Die Leistung beider Kanäle zusammen kann in Natürlicher Phase bei keiner
+Frequenz über die ohne Latenz steigen.** Bleiben die Bänder in einer Familie von Kanalwegen
+(Stereo mit Links/Rechts oder Stereo mit Mitte/Seite), vertauschen sie, und die Korrektur ist
+unverändert das genaue Produkt. Zusätzlich ist die Korrektur aller Bänder zusammen auf 40 dB
+begrenzt (das Produkt vieler einzeln begrenzter Korrekturen wäre es sonst nicht).
+
+**Der Preis:** Mit gemischten Kanalwegen ist die Natürliche Phase nur noch genähert das
+analoge Vorbild. Die frühere Korrektur war dort bei milden Einstellungen genauer:
+
+| Abstand der Matrix vom Soll (linear, bezogen auf 1; 20 Hz bis 22 kHz) | Ohne Latenz | Natürlich vorher | Natürlich jetzt |
+|---|---:|---:|---:|
+| 4 Glocken und Shelf auf Links, Rechts, Mitte, Seite (Test `kanalwege_in_beiden_modi`) | | 0,004 | 0,010 |
+| feste Aufstellung, 8 Bänder | 2,00 | 0,0013 | 0,0013 |
+| feste Aufstellung, 12 Bänder | 2,16 | 0,0012 | 0,19 (bei 22 kHz) |
+| feste Aufstellung, 24 Bänder | 1,99 | 1022 | 0,83 (bei 8,7 kHz) |
+
+(Der große Abstand ohne Latenz ist die Phase: Ohne Latenz stimmt der Betrag, die Phase ist
+die des digitalen Filters.) In keinem Fall liegt die Natürliche Phase weiter vom Soll als
+ohne Latenz. Die gemessenen Einzelfälle mit Kanalwegen (ein Band auf Mitte, Seite oder Links)
+sind eine Familie und unverändert: Beide Messreihen des Kanal-EQ (234 und 102 Fälle) geben
+nach der Änderung Zahl für Zahl dieselben Tabellen (`abgleich.tsv`, `abgleich2.tsv`,
+`vorecho.tsv`, `aliasprofil.tsv`, `obertoene2.tsv`).
+
+**Alle Bänder auf Stereo** (feste Aufstellung: alle elf Formen, Flanken 6 bis 96 dB/Okt,
+Steilwand, Güte 0,2 bis 10, Eckfrequenzen 25 Hz bis 22 kHz) gegen `soll::gesamt_antwort`, wo
+das Soll über −40 dB liegt:
+
+| Bänder | Ohne Latenz, Betrag | Natürliche Phase, Betrag / Phase | Pegel mit Rauschen, alle Modi |
+|---:|---:|---:|---:|
+| 8 | 0,007 dB | 0,0008 dB / 0,003° | unter 0,3 dB |
+| 12 | 0,005 dB | 0,0009 dB / 0,003° | unter 0,3 dB |
+| 24 (mit Steilwand bei 8 kHz) | 3,0 dB (bilineare Flanke der Steilwand) | 0,06 dB / 1,7° (an dieser Flanke) | unter 0,3 dB |
+
+**Lineare Phase mit 24 Bändern** (alle auf Stereo), größte Abweichung des Betrags vom Soll:
+
+| Auflösung | 20 Hz bis 20 kHz | über 1 kHz |
+|---|---:|---:|
+| Niedrig | 11,5 dB (bei 240 Hz) | 0,020 dB |
+| Mittel | 6,2 dB (bei 240 Hz) | 0,005 dB |
+| Hoch | 3,6 dB (bei 40 Hz) | 0,001 dB |
+| Sehr hoch | 1,5 dB (bei 40 Hz) | 0,000 dB |
+| Maximal | 0,10 dB (bei 40 Hz) | 0,000 dB |
+
+Die großen Zahlen stehen an einer Kerbe bei 250 Hz mit Güte 6 und einem Steilwand-Hochpass
+bei 40 Hz: Das ist die Auflösung des Kerns im Bass, dieselbe wie beim einzelnen Band (und
+beim Original, siehe 3.), kein Fehler der Summe. Mit gemischten Kanalwegen liegt die Lineare
+Phase 0,11 bis 0,35 von der Soll-Matrix (im Bass, aus demselben Grund); ihr Pegel stimmt.
+
+**Zufallstest** (`zufall_der_pegel_bleibt_in_jedem_phasenmodus_beim_soll`): 60 Aufstellungen
+mit festem Startwert, 5 bis 24 Bänder, alle Formen, Flanken, Kanalwege, Steilwand, Güte 0,2
+bis 8, Gain ±18 dB, 20 Hz bis 22 kHz; Rauschen bis 18 kHz, Effektivwert je Kanal.
+
+| Prüfung | Grenze | gemessen |
+|---|---:|---:|
+| Eine Familie von Kanalwegen: Ohne Latenz / Natürlich / Linear über dem Soll | 1,5 dB | +0,59 / +0,59 / +0,52 dB |
+| Gemischt: Natürlich über Ohne Latenz, beide Kanäle zusammen | 0,2 dB | +0,01 dB |
+| Gemischt: Natürlich über Ohne Latenz, je Kanal | 1,0 dB | +0,04 dB |
+| Gemischt: Linear über dem Soll (Matrix aus den Beträgen) | 1,5 dB | +0,73 dB |
+| Gemischt: Ohne Latenz über dem, was die Kurven bei keiner Phasenlage übersteigen können | 0,5 dB | −3,3 dB |
+
+Begründung der Grenzen: 1,5 dB decken schmale Überhöhungen im Bass, die anderthalb Sekunden
+Rauschen nicht gleichmäßig treffen (gemessen bis 0,7 dB). Für die Natürliche Phase mit
+gemischten Kanalwegen ist die Grenze die Garantie des Baus plus 0,2 dB für das Fenster des
+Kerns. Für „Ohne Latenz“ mit gemischten Kanalwegen kann das analoge Soll nicht die Grenze
+sein: Wo sich zwei Wege im Soll auslöschen, hängt das Ergebnis an der Phase, und die ist ohne
+Latenz in den Höhen die des digitalen Filters (eine Aufstellung mit Hochpass bei 20,5 kHz
+und zwei Kippen mit +15 dB: beide Kanäle 8,5 dB über dem analogen Soll; die Lineare Phase
+liegt dort genauso hoch, die Natürliche 1,4 dB darunter). Das ist keine Eigenschaft dieses
+Fehlers und nicht geändert.
+
+Mit dem Code vor der Änderung scheitern drei dieser Tests: der Befund (8 Bänder: Spitze 0,77
+statt 0,37), die feste Aufstellung mit 24 Bändern (Abstand 1022) und der Zufallstest
+(Aufstellung 6: +82,5 dB über Ohne Latenz).
+
 ## Rechenzeit
 
 Acht Bänder, 48 kHz, Blöcke von 512 Samples, Median je Block (Rechner nebenher belastet):
@@ -472,6 +585,9 @@ bei 96 kHz das Doppelte), beim Anlegen reserviert.
 2. **Charakter:** „Dezent“ bei 51 Hz und hohem Antrieb (2. Harmonische bis 7 dB zu stark);
    „Warm“ mit Bändern mit viel Gain (Sättigung des Originals bis 1,7 dB früher, keine Regel
    ableitbar); Hochpass 5 Hz auf dem ganzen Signal und das Rauschen fehlen mit Absicht (siehe 4.).
+   Dazu: Mit Bändern auf Links/Rechts **und** auf Mitte/Seite nähert die Natürliche Phase
+   das analoge Vorbild nur noch (Abschnitt 7); sie ist dort nie lauter und nie weiter vom
+   Soll als ohne Latenz.
 3. **Flanken außerhalb der Stufen des Modells** (15, 21, 30 dB/Okt …): Das Original kann
    jede Flanke. Für die Glocke zwischen 12 und 36 dB/Okt ist die Regel gemessen, für Hoch-
    und Tiefpass ist jede ganze Ordnung ein Butterworth-Filter; das Modell bietet die acht

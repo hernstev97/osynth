@@ -226,6 +226,8 @@ fn kanalwege_in_beiden_modi() {
             }
             (re, im)
         };
+        const GRENZE_NP: f64 = 0.015;
+        let mut groesster = 0.0f64;
         for f in [200.0, 500.0, 1200.0, 3000.0, 9000.0, 16_000.0] {
             // m[zeile][spalte]: Zeile = Ausgang, Spalte = Eingang
             let mut m: [[Z; 2]; 2] = [[(1.0, 0.0), (0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)]];
@@ -249,9 +251,16 @@ fn kanalwege_in_beiden_modi() {
             for (name, h, s) in [("LL", &ll, m[0][0]), ("RL", &rl, m[1][0]), ("LR", &lr, m[0][1]), ("RR", &rr, m[1][1])] {
                 let x = wert(h, f);
                 let d = (x.0 - s.0).hypot(x.1 - s.1);
-                assert!(d < 0.004, "{modus:?} {name} bei {f}: {x:?} statt {s:?}");
+                // Natürliche Phase: Bänder auf Links/Rechts und auf Mitte/Seite vertauschen
+                // nicht; die Korrektur ist dort seit dem vierten Schritt eine Näherung, die
+                // nie verstärkt (`phase::NATUERLICH_NIE_LAUTER`). Mit der früheren, genauen
+                // Korrektur waren es hier 0,004; die wurde mit vielen Bändern beliebig laut.
+                let grenze = if modus == EqPhasenmodus::Natuerlich { GRENZE_NP } else { 0.004 };
+                groesster = groesster.max(d);
+                assert!(d < grenze, "{modus:?} {name} bei {f}: {x:?} statt {s:?} ({d:.4})");
             }
         }
+        println!("{modus:?}: größter Abstand {groesster:.4}");
     }
 }
 

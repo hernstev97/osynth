@@ -85,6 +85,40 @@ pub const STEILWAND_HALT_DB: [(f64, f64); 7] = [(0.0, 17.1), (0.363, 17.1), (0.4
 /// über dieses Vielfache der Strecke „Haltepunkt bis Nullstelle“ auf 1 aus. (A) Das Vorbild
 /// hält weiter und hebt damit seinen Sperrbereich auf −56 … −59 dB; hier bleibt er tiefer.
 pub const STEILWAND_AUSLAUF: f64 = 0.7;
+/// Natürliche Phase mit Bändern auf Links/Rechts **und** auf Mitte/Seite (in der Beschreibung
+/// von `Phase::stelle` „gemischt“). Solche Bänder vertauschen nicht. Die genaue Korrektur wäre
+/// `C = A_n ⋯ A_1 · D_1⁻¹ ⋯ D_n⁻¹` (A analog, D digital, in der Reihenfolge der Plätze), anders
+/// geschrieben `C_i = K_i · D_i · C_(i−1) · D_i⁻¹` mit der Korrektur `K_i = A_i · D_i⁻¹` des
+/// einzelnen Bands: Die Korrektur der Bänder davor wird durch jedes Band hindurchgetragen.
+///
+/// Das verlangt, die Dämpfung jedes Bands auf seinem Kanalweg als Verstärkung zurückzunehmen
+/// (ein Tiefpass nur auf der Seite: Faktor 1e9 im Sperrbereich), und der kurze Kern gibt so
+/// etwas nicht wieder: Der Ausgang wurde mit 12 Bändern rund 60 dB, mit 24 Bändern rund 120 dB
+/// zu laut (Befund aus Paket Q2). Auch das einfache Produkt der `K_i` ist dort nicht harmlos:
+/// Die Korrektur eines Bands darf in seinem Sperrbereich verstärken, weil das Band dort selbst
+/// dämpft; ein späteres Band auf einem anderen Kanalweg bringt aber ungedämpftes Signal vom
+/// anderen Kanal dazu.
+///
+/// Deshalb gilt mit gemischten Kanalwegen:
+///
+/// * Die Korrektur jedes Bands **verstärkt nie**: Ihr Betrag ist auf 1 begrenzt, die Phase
+///   bleibt.
+/// * Hindurchgetragen wird mit der Phase des Bands; sein Betrag **dämpft** die beiden
+///   Nebenglieder (Übersprechen zwischen seinem Kanalweg und dem anderen) mit
+///   `min(|d|, 1/|d|)`, statt eines davon zu verstärken.
+///
+/// Beides sind Abbildungen mit Norm ≤ 1 (die zweite ist ein Schur-Produkt mit einer positiv
+/// semidefiniten Matrix mit Einsen auf der Diagonale), also auch ihre Verkettung: Die Leistung
+/// beider Kanäle zusammen kann in der natürlichen Phase bei keiner Frequenz größer sein als
+/// ohne Latenz. Der Preis: Mit gemischten Kanalwegen ist die natürliche Phase nur noch
+/// genähert das analoge Vorbild. Wo die Bänder auf einer Familie von Kanalwegen bleiben
+/// (Stereo mit Links/Rechts oder Stereo mit Mitte/Seite), vertauschen sie, und die Korrektur
+/// ist wie bisher das genaue Produkt.
+pub const NATUERLICH_NIE_LAUTER: f64 = 1.0;
+/// Natürliche Phase: größter Betrag der Korrektur aller Bänder zusammen (40 dB). Die Korrektur
+/// eines Bands ist begrenzt (18 dB, Steilwand bis 34 dB); das Produkt vieler Bänder wäre es
+/// ohne diese Grenze nicht.
+pub const NATUERLICH_GRENZE: f64 = 100.0;
 /// Lineare Phase: Überblendung beim Kernwechsel in Blöcken
 const LINEAR_BLENDE: usize = 1;
 /// Natürliche Phase: Überblendung beim Kernwechsel in Blöcken (256 Samples)
@@ -313,6 +347,8 @@ pub struct Phase {
     bilder: [Bild; EQ_BAENDER],
     belegt: [bool; EQ_BAENDER],
     art: KernArt,
+    /// Bänder auf Links/Rechts und auf Mitte/Seite zugleich ([`NATUERLICH_NIE_LAUTER`])
+    gemischt: bool,
     spek_re: [Box<[f64]>; 4],
     spek_im: [Box<[f64]>; 4],
     zeit_re: Box<[f64]>,
@@ -365,6 +401,7 @@ impl Phase {
             bilder: [Bild::LEER; EQ_BAENDER],
             belegt: [false; EQ_BAENDER],
             art: KernArt::Einheit,
+            gemischt: false,
             spek_re: [feld(stellen), feld(stellen), feld(stellen), feld(stellen)],
             spek_im: [feld(stellen), feld(stellen), feld(stellen), feld(stellen)],
             zeit_re: feld(n),
@@ -413,6 +450,7 @@ impl Phase {
                 EqKanal::Stereo => {}
             }
         }
+        self.gemischt = seite && einzeln;
         self.art = if !irgendeins {
             KernArt::Einheit
         } else if seite {
@@ -460,40 +498,58 @@ impl Phase {
                 }
             }
         };
-        // Band von rechts an die Matrix: M ← M · M_Band(c)
-        let rechts = |m: &mut [[(f64, f64); 2]; 2], kanal: EqKanal, c: (f64, f64)| match kanal {
-            EqKanal::Stereo => {
-                for z in m.iter_mut() {
-                    z[0] = mal(z[0], c);
-                    z[1] = mal(z[1], c);
-                }
-            }
-            EqKanal::Links => (m[0][0], m[1][0]) = (mal(m[0][0], c), mal(m[1][0], c)),
-            EqKanal::Rechts => (m[0][1], m[1][1]) = (mal(m[0][1], c), mal(m[1][1], c)),
-            EqKanal::Mitte | EqKanal::Seite => {
-                let vz = if kanal == EqKanal::Mitte { 1.0 } else { -1.0 };
-                let h = (0.5 * (c.0 - 1.0), 0.5 * c.1);
-                for z in m.iter_mut() {
-                    let d = mal(h, (z[0].0 + vz * z[1].0, z[0].1 + vz * z[1].1));
-                    z[0] = (z[0].0 + d.0, z[0].1 + d.1);
-                    z[1] = (z[1].0 + vz * d.0, z[1].1 + vz * d.1);
-                }
-            }
-        };
-        if self.natuerlich && self.art != KernArt::Gleich {
-            // Kanalwege gemischt: Die Matrizen der Bänder vertauschen nicht. Korrektur genau:
-            // C = A_n ⋯ A_1 · D_1⁻¹ ⋯ D_n⁻¹ (A analog, D digital, in der Reihenfolge der Plätze).
+        if self.natuerlich && self.gemischt {
+            // Bänder auf Links/Rechts **und** auf Mitte/Seite: Ihre Matrizen vertauschen nicht.
+            // Siehe [`NATUERLICH_NIE_LAUTER`]: Die Korrektur jedes Bands verstärkt hier nie,
+            // und die der Bänder davor wird gedämpft hindurchgetragen.
             for i in 0..EQ_BAENDER {
-                if self.belegt[i] {
-                    let b = &self.bilder[i];
-                    links(&mut m, b.kanal, b.paar(f, self.tan[k], gewicht).0);
+                if !self.belegt[i] {
+                    continue;
                 }
-            }
-            for i in 0..EQ_BAENDER {
-                if self.belegt[i] {
-                    let b = &self.bilder[i];
-                    rechts(&mut m, b.kanal, b.paar(f, self.tan[k], gewicht).1);
+                let b = &self.bilder[i];
+                let (a, kehr) = b.paar(f, self.tan[k], gewicht);
+                if b.kanal != EqKanal::Stereo {
+                    // Hindurchtragen: In der Basis des Bands (sein Kanalweg, der andere) ist
+                    // D · C · D⁻¹ die Matrix C mit dem einen Nebenglied mal d, dem anderen durch
+                    // d (d = Antwort des digitalen Bands, hier ohne Auslauf und Grenzen der
+                    // Korrektur). Die Phase von d bleibt; der Betrag dämpft **beide**
+                    // Nebenglieder mit min(|d|, 1/|d|).
+                    let (_, d) = b.roh(f, self.tan[k]);
+                    let betrag = d.0.hypot(d.1);
+                    let t = if betrag.is_finite() && betrag > 1e-150 {
+                        let rho = betrag.min(1.0 / betrag);
+                        (d.0 / betrag * rho, d.1 / betrag * rho)
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    let tk = (t.0, -t.1);
+                    let halb = |a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64), vb: f64, vc: f64, vd: f64| {
+                        (0.5 * (a.0 + vb * b.0 + vc * c.0 + vd * d.0), 0.5 * (a.1 + vb * b.1 + vc * c.1 + vd * d.1))
+                    };
+                    match b.kanal {
+                        EqKanal::Links => (m[0][1], m[1][0]) = (mal(m[0][1], t), mal(m[1][0], tk)),
+                        EqKanal::Rechts => (m[0][1], m[1][0]) = (mal(m[0][1], tk), mal(m[1][0], t)),
+                        _ => {
+                            // in die Basis Mitte/Seite und zurück
+                            let (a, b01, c10, d) = (m[0][0], m[0][1], m[1][0], m[1][1]);
+                            let mm = halb(a, b01, c10, d, 1.0, 1.0, 1.0);
+                            let mut ms = halb(a, b01, c10, d, -1.0, 1.0, -1.0);
+                            let mut sm = halb(a, b01, c10, d, 1.0, -1.0, -1.0);
+                            let ss = halb(a, b01, c10, d, -1.0, -1.0, 1.0);
+                            (ms, sm) = if b.kanal == EqKanal::Mitte { (mal(ms, t), mal(sm, tk)) } else { (mal(ms, tk), mal(sm, t)) };
+                            m[0][0] = halb(mm, ms, sm, ss, 1.0, 1.0, 1.0);
+                            m[0][1] = halb(mm, ms, sm, ss, -1.0, 1.0, -1.0);
+                            m[1][0] = halb(mm, ms, sm, ss, 1.0, -1.0, -1.0);
+                            m[1][1] = halb(mm, ms, sm, ss, -1.0, -1.0, 1.0);
+                        }
+                    }
                 }
+                let c = mal(a, kehr);
+                let betrag = c.0.hypot(c.1);
+                if !betrag.is_finite() {
+                    continue;
+                }
+                links(&mut m, b.kanal, if betrag > NATUERLICH_NIE_LAUTER { (c.0 * NATUERLICH_NIE_LAUTER / betrag, c.1 * NATUERLICH_NIE_LAUTER / betrag) } else { c });
             }
         } else {
             for i in 0..EQ_BAENDER {
@@ -508,6 +564,18 @@ impl Phase {
                     (b.betrag(f), 0.0)
                 };
                 links(&mut m, b.kanal, c);
+            }
+        }
+        if self.natuerlich {
+            // Die Korrektur als Ganzes bleibt begrenzt, gleich wie viele Bänder zusammenkommen
+            let groesster = m.iter().flatten().fold(0.0f64, |g, w| g.max(w.0.hypot(w.1)));
+            if !groesster.is_finite() {
+                m = [[(1.0, 0.0), (0.0, 0.0)], [(0.0, 0.0), (1.0, 0.0)]];
+            } else if groesster > NATUERLICH_GRENZE {
+                let s = NATUERLICH_GRENZE / groesster;
+                for w in m.iter_mut().flatten() {
+                    *w = (w.0 * s, w.1 * s);
+                }
             }
         }
         for (e, w) in [m[0][0], m[1][1], m[0][1], m[1][0]].into_iter().enumerate() {
