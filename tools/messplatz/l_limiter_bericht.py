@@ -35,10 +35,11 @@ def ton(zus, fall, hz, pegel):
     f = zus["faelle"].get(fall)
     if not f:
         return None
-    for t in f["toene"]:
-        if abs(t["frequenz_hz"] - hz) < max(60, hz * 0.02) and abs(t["pegel_ein_dbfs"] - pegel) < 0.1:
-            return t
-    return None
+    # der nächste Ton bei diesem Pegel (die Töne liegen auf dem Raster der Analyse: 50,5 Hz statt
+    # 50 Hz, 11 999 Hz statt 12 kHz); nicht der erste in Reichweite, sonst stünde bei 100 Hz der
+    # Ton bei 50 Hz
+    passend = [t for t in f["toene"] if abs(t["pegel_ein_dbfs"] - pegel) < 0.1 and abs(t["frequenz_hz"] - hz) < max(60, hz * 0.02)]
+    return min(passend, key=lambda t: abs(t["frequenz_hz"] - hz)) if passend else None
 
 
 def main():
