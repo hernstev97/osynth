@@ -6,16 +6,6 @@
 # Paket K2: Dialoge und Meldungen
 
 # Paket A: Arrangement, Spurköpfe, Automation, Tempo
-arrangement.rs
-arrangement/werkzeuge.rs
-arrangement/marquee.rs
-spurkopf.rs
-spuren.rs
-clipgriffe.rs
-tempospur.rs
-automation/mod.rs
-automation/unterspuren.rs
-automation/kurvenpunkte.rs
 
 # Paket E: Pianoroll, Reglerspuren, Step-Sequencer, Drummer, Audio-Editor
 pianoroll.rs

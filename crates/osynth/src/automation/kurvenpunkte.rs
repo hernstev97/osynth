@@ -500,13 +500,14 @@ impl Editor {
 
     fn zeichnen(&self, ui: &Ui, f: &Flaeche, punkte: &[Punkt], unter_maus: Option<Treffer>, band: Option<Rect>, linie: Option<(Pos2, Pos2)>) {
         let p = ui.painter().with_clip_rect(f.rect.intersect(ui.clip_rect()));
+        let ppp = p.pixels_per_point();
         let farbe = if f.gedimmt { f.farbe.gamma_multiply(0.45) } else { f.farbe };
         // gewählter Zeitbereich
         if f.aktiv
             && let Some((a, e)) = self.bereich
         {
             let r = Rect::from_min_max(pos2(f.x(a), f.rect.min.y), pos2(f.x(e), f.rect.max.y));
-            p.rect_filled(r, 0.0, Color32::from_white_alpha(14));
+            p.rect_filled(r, 0.0, theme::deckend(theme::WEISS, 0.06));
         }
         if punkte.is_empty() {
             // ohne Punkte gilt der feste Wert: gestrichelte Linie
@@ -552,8 +553,8 @@ impl Editor {
             p.circle(l, r, fuell, Stroke::new(1.5, theme::APP));
         }
         if let Some(g) = band {
-            p.rect_filled(g, 0.0, Color32::from_white_alpha(14));
-            p.rect_stroke(g, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+            p.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
+            p.rect_stroke(g, 0.0, theme::strich(ppp, theme::deckend(theme::WEISS, 0.35)), StrokeKind::Inside);
         }
         // Marke mit dem Wert am gegriffenen oder überfahrenen Punkt
         let marke = match (&self.ziehen, unter_maus) {
@@ -564,16 +565,16 @@ impl Editor {
         if let Some(q) = marke.and_then(|i| punkte.get(i)) {
             let l = f.lage(q);
             let text = (f.wert_text)(q.wert);
-            let font = theme::schrift_medium(10.5);
-            let b = crate::malen::textbreite(&p, &text, font.clone()) + 10.0;
+            let font = theme::schrift_medium(theme::FS_KLEIN);
+            let b = crate::malen::textbreite(&p, &text, font.clone()) + 2.0 * theme::abstand::S;
             // über dem Punkt, am oberen Rand darunter; nie über die Fläche hinaus
-            let oben = l.y - 9.0 - 16.0 >= f.rect.min.y;
-            let y = if oben { l.y - 9.0 - 16.0 } else { l.y + 9.0 };
-            let x = (l.x - b / 2.0).clamp(f.rect.min.x + 2.0, (f.rect.max.x - b - 2.0).max(f.rect.min.x + 2.0));
-            let r = Rect::from_min_size(pos2(x, y), vec2(b, 16.0));
+            let oben = l.y - theme::abstand::M - theme::H_XS >= f.rect.min.y;
+            let y = if oben { l.y - theme::abstand::M - theme::H_XS } else { l.y + theme::abstand::M };
+            let x = (l.x - b / 2.0).clamp(f.rect.min.x + theme::abstand::XXS, (f.rect.max.x - b - theme::abstand::XXS).max(f.rect.min.x + theme::abstand::XXS));
+            let r = crate::malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b, theme::H_XS)), ppp);
             let pp = ui.painter();
-            pp.rect_filled(r, 3.0, theme::HEAD);
-            pp.rect_stroke(r, 3.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+            pp.rect_filled(r, theme::ecke_s(), theme::HEAD);
+            crate::malen::rahmen(pp, r, theme::RADIUS_S, theme::FENSTER_RAND);
             pp.text(r.center(), Align2::CENTER_CENTER, text, font, theme::T_HI);
         }
     }

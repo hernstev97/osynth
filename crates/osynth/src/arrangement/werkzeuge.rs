@@ -22,7 +22,7 @@ use crate::bearbeiten as b;
 use crate::malen::{self, GrpArt, Icon, Segment};
 use crate::theme;
 use crate::zustand::Auswahl;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Key, Modifiers, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, CursorIcon, Id, Key, Modifiers, Painter, Pos2, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 use osynth_engine::Befehl;
 use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, neue_id};
 use serde::{Deserialize, Serialize};
@@ -193,7 +193,7 @@ pub fn werkzeug_fuer(links: Werkzeug, strg: Werkzeug, rechts: Option<Werkzeug>, 
 
 /// Breite der Werkzeugliste
 const LISTE_B: f32 = 300.0;
-const ZEILE_H: f32 = 26.0;
+const ZEILE_H: f32 = theme::H_M;
 
 /// Flache Liste aller Werkzeuge (Symbol, Name, Ziffer 1–9 und Buchstabe; gesperrte grau mit Hinweis).
 /// Ein Klick, eine Ziffer (1–9, OSY-92) oder der Buchstabe wählt. Liefert das gewählte Werkzeug.
@@ -207,22 +207,24 @@ pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, gesperrt.is_none(), w == aktuell, w.name()));
         let p = ui.painter();
         let an = w == aktuell;
-        if gesperrt.is_none() && (resp.hovered() || an) {
-            p.rect_filled(rect, CornerRadius::same(4), if resp.hovered() { theme::CTL_HI } else { theme::CTL });
+        let z = theme::Zustand::von(&resp).an(an).aus(gesperrt.is_some());
+        let (bg, farbe) = theme::knopf_farben(theme::Knopf::Still, z);
+        if let Some(bg) = bg {
+            p.rect_filled(rect, theme::ecke_m(), bg);
         }
-        let farbe = if gesperrt.is_some() { theme::T_3 } else if an { theme::T_HI } else { theme::T };
-        malen::icon(p, w.icon(), pos2(rect.min.x + 17.0, rect.center().y), 15.0, farbe);
-        p.text(pos2(rect.min.x + 34.0, rect.center().y), Align2::LEFT_CENTER, w.name(), theme::schrift(13.0), farbe);
+        let farbe = if gesperrt.is_some() { theme::T_AUS } else if an || z.hover || z.gedrueckt { theme::T_HI } else { farbe };
+        malen::icon(p, w.icon(), pos2(rect.min.x + 16.0, rect.center().y), theme::ICON_M, farbe);
+        p.text(pos2(rect.min.x + 34.0, rect.center().y), Align2::LEFT_CENTER, w.name(), theme::schrift(theme::FS_BASIS), farbe);
         match gesperrt {
             Some(h) => {
-                p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, h, theme::schrift(11.0), theme::T_3);
+                p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, h, theme::schrift(theme::FS_NEBEN), theme::T_AUS);
             }
             None => {
                 let kuerzel = match w.ziffer() {
                     Some(z) => format!("{z} · {}", w.buchstabe().name()),
                     None => w.buchstabe().name().to_string(),
                 };
-                p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift_medium(12.0), theme::T_3);
+                p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift_medium(theme::FS_TEXT), theme::T_3);
             }
         }
         if resp.clicked() {
@@ -518,9 +520,10 @@ impl Arrangement {
             Geste::Zoom { start } => {
                 let g = Rect::from_two_pos(start, m);
                 if m.distance(start) > 6.0 {
-                    let gp = malen::px_rect(g, pa.pixels_per_point());
-                    pa.rect_filled(gp, 0.0, Color32::from_white_alpha(18));
-                    pa.rect_stroke(gp, 0.0, Stroke::new(1.0, Color32::from_white_alpha(160)), StrokeKind::Inside);
+                    let ppp = pa.pixels_per_point();
+                    let gp = malen::px_rect(g, ppp);
+                    pa.rect_filled(gp, 0.0, theme::deckend(theme::WEISS, 0.07));
+                    pa.rect_stroke(gp, 0.0, theme::strich(ppp, theme::deckend(theme::WEISS, 0.63)), StrokeKind::Inside);
                 }
                 if los {
                     if m.distance(start) > 6.0 && n > 0 {

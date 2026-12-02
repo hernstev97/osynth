@@ -91,13 +91,12 @@ pub fn spurkopf_mit_ordner(
     let ist_ordner_stapel = spur.ist_ordner_stapel();
     let ist_summen_stapel = spur.ist_summen_stapel();
     let ist_eingefroren = spur.ist_eingefroren();
-    const EIS_BLAU: egui::Color32 = egui::Color32::from_rgb(0x52, 0xB8, 0xEC);
 
     // Fläche, Einrückung (bei Kindern), Farbbalken, untere Linie
     let bg = if ausgewaehlt {
         widgets::KOPF_AKTIV
     } else if ist_ordner {
-        egui::Color32::from_rgb(0x1E, 0x1F, 0x26)
+        theme::ORDNER_KOPF
     } else {
         theme::PANEL
     };
@@ -109,35 +108,35 @@ pub fn spurkopf_mit_ordner(
         let ef = theme::spurfarbe(eltern_farbe);
         painter.rect_filled(Rect::from_x_y_ranges(rect.left()..=rect.left() + 3.0, rect.top()..=rect.bottom()), 0.0, ef.gamma_multiply(0.7));
         painter.rect_filled(
-            Rect::from_x_y_ranges(rect.left() + 3.0..=rect.left() + 12.0, rect.top()..=rect.bottom()),
+            Rect::from_x_y_ranges(rect.left() + 3.0..=rect.left() + theme::abstand::L, rect.top()..=rect.bottom()),
             0.0,
-            egui::Color32::from_rgb(0x14, 0x15, 0x1A),
+            theme::ORDNER_EINZUG,
         );
-        12.0
+        theme::abstand::L
     } else {
         0.0
     };
-    let balken = Rect::from_x_y_ranges(rect.left() + einzug..=rect.left() + einzug + 4.0, rect.top()..=rect.bottom());
+    let balken = Rect::from_x_y_ranges(rect.left() + einzug..=rect.left() + einzug + theme::abstand::XS, rect.top()..=rect.bottom());
     painter.rect_filled(balken, 0.0, farbe);
     if ist_eingefroren {
-        let eis = Rect::from_x_y_ranges(balken.right()..=balken.right() + 2.0, rect.top()..=rect.bottom());
-        painter.rect_filled(eis, 0.0, EIS_BLAU);
+        let eis = Rect::from_x_y_ranges(balken.right()..=balken.right() + theme::abstand::XXS, rect.top()..=rect.bottom());
+        painter.rect_filled(eis, 0.0, theme::EIS);
     }
     widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
 
-    let innen_l = rect.left() + einzug + 4.0 + 12.0;
-    let innen_r = rect.right() - 12.0;
-    // zwei Zeilen (19 + 9 + 18) senkrecht mittig
-    let oben = (rect.top() + (rect.height() - lb - 46.0) / 2.0).round();
-    let z1 = oben + 9.5;
-    let z2 = oben + 19.0 + 9.0 + 9.0;
+    let innen_l = rect.left() + einzug + theme::abstand::XS + theme::abstand::L;
+    let innen_r = rect.right() - theme::abstand::L;
+    // zwei Zeilen (H_XS + M + H_XS = 44) senkrecht mittig
+    let oben = (rect.top() + (rect.height() - lb - (2.0 * theme::H_XS + theme::abstand::M)) / 2.0).round();
+    let z1 = oben + theme::H_XS / 2.0;
+    let z2 = oben + theme::H_XS + theme::abstand::M + theme::H_XS / 2.0;
 
     // --- Zeile 1: M S R rechts (Ordner- und eingefrorene Spuren haben M/S, aber kein R/I)
-    let knopf = vec2(22.0, 19.0);
+    let knopf = vec2(theme::H_S, theme::H_XS);
     let i_x = innen_r - knopf.x;
-    let r_x = i_x - 8.0 - knopf.x;
-    let s_x = r_x - 8.0 - knopf.x;
-    let m_x = s_x - 8.0 - knopf.x;
+    let r_x = i_x - theme::abstand::M - knopf.x;
+    let s_x = r_x - theme::abstand::M - knopf.x;
+    let m_x = s_x - theme::abstand::M - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     bedien.extend([kr(m_x), kr(s_x)]);
     if !ist_ordner && !ist_eingefroren {
@@ -166,36 +165,37 @@ pub fn spurkopf_mit_ordner(
     }
 
     // --- Zeile 1: Aufklapp-Knopf (bei Ordnern), Name, Badge / Instrument, Ausgang
-    let text_ende = m_x - 8.0;
+    let text_ende = m_x - theme::abstand::M;
     let mut x = innen_l;
     if let Some(info) = spur.ordner.as_mut() {
-        let kl_r = Rect::from_center_size(pos2(x + 7.0, z1), vec2(18.0, 18.0));
+        let kl_r = Rect::from_center_size(pos2(x + 7.0, z1), vec2(theme::H_XS, theme::H_XS));
         let label = if info.eingeklappt { "Ordner aufklappen" } else { "Ordner einklappen" };
         let kr = ui.interact(kl_r, id.with("ordner-klapp"), Sense::click());
         kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-        if kr.hovered() {
-            painter.rect_filled(kl_r, 3.0, theme::CTL_HI);
+        let (kbg, kfg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&kr));
+        if let Some(kbg) = kbg {
+            painter.rect_filled(kl_r, theme::ecke_m(), kbg);
         }
-        klapp_dreieck(&painter, kl_r.center(), !info.eingeklappt, theme::T_HI);
+        klapp_dreieck(&painter, kl_r.center(), !info.eingeklappt, if kr.hovered() { kfg } else { theme::T });
         if kr.on_hover_text(label).clicked() {
             info.eingeklappt = !info.eingeklappt;
         }
         bedien.push(kl_r);
-        x = kl_r.right() + 5.0;
+        x = kl_r.right() + theme::abstand::XS;
     }
     let name_id = id.with("name");
-    let name_font = theme::schrift_semibold(13.0);
+    let name_font = theme::schrift_semibold(theme::FS_BASIS);
     let name_b = widgets::textbreite(ui, &spur.name, name_font.clone()).min((text_ende - x).max(0.0));
     let name_rect = Rect::from_x_y_ranges(x..=x + name_b.max(40.0), (z1 - 10.0)..=(z1 + 10.0));
     let bearbeitet = widgets::umbenennen_feld(
         ui,
-        Rect::from_x_y_ranges(x - 4.0..=(text_ende).max(x + 80.0), (z1 - 11.0)..=(z1 + 11.0)),
+        Rect::from_x_y_ranges(x - theme::abstand::XS..=(text_ende).max(x + 80.0), (z1 - theme::H_S / 2.0)..=(z1 + theme::H_S / 2.0)),
         name_id,
         &mut spur.name,
         name_font.clone(),
     );
     if bearbeitet {
-        bedien.push(Rect::from_x_y_ranges(x - 4.0..=(text_ende).max(x + 80.0), (z1 - 11.0)..=(z1 + 11.0)));
+        bedien.push(Rect::from_x_y_ranges(x - theme::abstand::XS..=(text_ende).max(x + 80.0), (z1 - theme::H_S / 2.0)..=(z1 + theme::H_S / 2.0)));
     } else {
         let w = widgets::text_gekuerzt(
             &painter,
@@ -205,15 +205,13 @@ pub fn spurkopf_mit_ordner(
             name_font,
             theme::T_HI,
         );
-        x += w + 8.0;
+        x += w + theme::abstand::M;
         if let Some(ef) = &spur.eingefroren {
             let badge = if ef.mit_effekten { "Eingefroren" } else { "Eingefr. · Inst." };
-            let bb = widgets::textbreite(ui, badge, theme::schrift_medium(10.5)) + 10.0;
+            let bb = widgets::textbreite(ui, badge, theme::schrift_semibold(theme::FS_KLEIN)) + 2.0 * theme::abstand::S;
             if x + bb <= text_ende {
-                let br = Rect::from_min_size(pos2(x, z1 - 8.0), vec2(bb, 16.0));
-                painter.rect_filled(br, 3.0, EIS_BLAU.gamma_multiply(0.18));
-                painter.text(br.center(), Align2::CENTER_CENTER, badge, theme::schrift_medium(10.5), EIS_BLAU);
-                x = br.right() + 6.0;
+                let br = crate::malen::abzeichen(&painter, pos2(x, z1), Align2::LEFT_CENTER, badge, theme::deckend(theme::EIS, 0.18), theme::EIS);
+                x = br.right() + theme::abstand::S;
             }
         }
         if ist_ordner {
@@ -222,17 +220,15 @@ pub fn spurkopf_mit_ordner(
             } else {
                 format!("Ordner · {}", ordner_ctx.kinder)
             };
-            let bb = widgets::textbreite(ui, &badge, theme::schrift_medium(10.5)) + 10.0;
+            let bb = widgets::textbreite(ui, &badge, theme::schrift_semibold(theme::FS_KLEIN)) + 2.0 * theme::abstand::S;
             if x + bb <= text_ende {
-                let br = Rect::from_min_size(pos2(x, z1 - 8.0), vec2(bb, 16.0));
                 let (bg_b, fg_b) = if ist_summen_stapel {
-                    (theme::AMBER.gamma_multiply(0.18), theme::AMBER)
+                    (theme::deckend(theme::AMBER, 0.18), theme::AMBER)
                 } else {
                     (theme::CTL, theme::T_2)
                 };
-                painter.rect_filled(br, 3.0, bg_b);
-                painter.text(br.center(), Align2::CENTER_CENTER, badge, theme::schrift_medium(10.5), fg_b);
-                x = br.right() + 6.0;
+                let br = crate::malen::abzeichen(&painter, pos2(x, z1), Align2::LEFT_CENTER, &badge, bg_b, fg_b);
+                x = br.right() + theme::abstand::S;
             }
         } else if let Some(instr) = crate::werkskit::instrument_text(spur)
             && x + 30.0 < text_ende
@@ -242,21 +238,21 @@ pub fn spurkopf_mit_ordner(
                 Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
                 Align2::LEFT_CENTER,
                 &instr,
-                theme::schrift(12.0),
+                theme::schrift(theme::FS_TEXT),
                 theme::T_2,
             );
-            x += w + 8.0;
+            x += w + theme::abstand::M;
         }
         // Ausgangsanzeige: Summen-Stapel-Kinder zeigen „→ <Stapel>“, sonst wie bisher Bus-Ausgang
         if let Some((eltern_name, _, true)) = ordner_ctx.eltern {
             if x + 30.0 < text_ende {
-                widgets::icon(&painter, Rect::from_min_size(pos2(x, z1 - 6.5), vec2(13.0, 13.0)), widgets::Icon::NachRechts, theme::T_3);
+                widgets::icon(&painter, Rect::from_min_size(pos2(x, z1 - theme::ICON_S / 2.0), vec2(theme::ICON_S, theme::ICON_S)), widgets::Icon::NachRechts, theme::T_3);
                 let _ = widgets::text_gekuerzt(
                     &painter,
-                    Rect::from_x_y_ranges(x + 17.0..=text_ende, z1 - 10.0..=z1 + 10.0),
+                    Rect::from_x_y_ranges(x + theme::ICON_S + theme::abstand::XS..=text_ende, z1 - 10.0..=z1 + 10.0),
                     Align2::LEFT_CENTER,
                     eltern_name,
-                    theme::schrift(12.0),
+                    theme::schrift(theme::FS_TEXT),
                     theme::T_3,
                 );
             }
@@ -265,24 +261,27 @@ pub fn spurkopf_mit_ordner(
         {
             let ziel = busse.iter().find(|b| &b.id == bus_id).map(|b| bus_kurzname(&b.name)).unwrap_or("?");
             if x + 30.0 < text_ende {
-                // Pfeil gezeichnet: „→“ fehlt in den Inter-Schnitten
-                widgets::icon(&painter, Rect::from_min_size(pos2(x, z1 - 6.5), vec2(13.0, 13.0)), widgets::Icon::NachRechts, theme::T_3);
-                let w = 17.0
-                    + widgets::text_gekuerzt(
-                        &painter,
-                        Rect::from_x_y_ranges(x + 17.0..=text_ende, z1 - 10.0..=z1 + 10.0),
-                        Align2::LEFT_CENTER,
-                        ziel,
-                        theme::schrift(12.0),
-                        theme::T_3,
-                    );
-                let rr = Rect::from_x_y_ranges(x..=x + w, z1 - 10.0..=z1 + 10.0);
+                let text_l = x + theme::ICON_S + theme::abstand::XS;
+                let max_w = (text_ende - text_l).max(0.0);
+                let tw = widgets::textbreite(ui, ziel, theme::schrift(theme::FS_TEXT)).min(max_w);
+                let rr = Rect::from_x_y_ranges(x..=(text_l + tw).min(text_ende), z1 - theme::H_XS / 2.0..=z1 + theme::H_XS / 2.0);
                 let route = ui.interact(rr, id.with("ausgang"), Sense::click());
                 bedien.push(rr);
+                let rf = if route.hovered() { theme::T } else { theme::T_3 };
+                // Pfeil gezeichnet: „→“ fehlt in den Inter-Schnitten
+                widgets::icon(&painter, Rect::from_min_size(pos2(x, z1 - theme::ICON_S / 2.0), vec2(theme::ICON_S, theme::ICON_S)), widgets::Icon::NachRechts, rf);
+                let _ = widgets::text_gekuerzt(
+                    &painter,
+                    Rect::from_x_y_ranges(text_l..=text_ende, z1 - 10.0..=z1 + 10.0),
+                    Align2::LEFT_CENTER,
+                    ziel,
+                    theme::schrift(theme::FS_TEXT),
+                    rf,
+                );
                 if route.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                egui::Popup::menu(&route).show(|ui| {
+                egui::Popup::menu(&route).frame(crate::malen::menue_rahmen()).gap(theme::abstand::XS).show(|ui| {
                     mixer::ausgang_menue(ui, &mut spur.kanal.ausgang, busse, &|_| true);
                 });
             }
@@ -293,14 +292,19 @@ pub fn spurkopf_mit_ordner(
     }
 
     // Farbe: Rechtsklick auf den Balken
-    let balken_klick = ui.interact(balken.expand2(vec2(3.0, 0.0)), id.with("farbe"), Sense::click());
-    balken_klick.context_menu(|ui| {
-        ui.label(egui::RichText::new("Farbe").font(theme::schrift_semibold(12.0)).color(theme::T_2));
-        if let Some(f) = widgets::farbwahl(ui, spur.farbe) {
-            spur.farbe = f;
-            ui.close();
-        }
-        if ui.button("Umbenennen").clicked() {
+    let balken_klick = ui.interact(balken.expand2(vec2(theme::abstand::XS, 0.0)), id.with("farbe"), Sense::click());
+    egui::Popup::context_menu(&balken_klick).frame(crate::malen::menue_rahmen()).show(|ui| {
+        ui.set_min_width(220.0);
+        crate::malen::menue_titel(ui, "Spurfarbe");
+        ui.horizontal(|ui| {
+            ui.add_space(theme::abstand::S);
+            if let Some(f) = widgets::farbwahl(ui, spur.farbe) {
+                spur.farbe = f;
+                ui.close();
+            }
+        });
+        crate::malen::menue_trenner(ui);
+        if crate::malen::menue_eintrag(ui, "Umbenennen", "", true).clicked() {
             widgets::umbenennen_starten(ui.ctx(), name_id, &spur.name);
             ui.close();
         }
@@ -310,15 +314,15 @@ pub fn spurkopf_mit_ordner(
     if ist_ordner_stapel {
         widgets::text_gekuerzt(
             &painter,
-            Rect::from_x_y_ranges(innen_l..=innen_r, (z2 - 9.0)..=(z2 + 9.0)),
+            Rect::from_x_y_ranges(innen_l..=innen_r, (z2 - theme::H_XS / 2.0)..=(z2 + theme::H_XS / 2.0)),
             Align2::LEFT_CENTER,
             "Ordner-Stapel · Stumm & Solo gemeinsam",
-            theme::schrift(11.0),
+            theme::schrift(theme::FS_NEBEN),
             theme::T_3,
         );
     } else {
-        let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
-        let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
+        let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - theme::H_XS / 2.0)..=(z2 + theme::H_XS / 2.0));
+        let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - theme::H_XS / 2.0), vec2(theme::H_XS, theme::H_XS));
         use crate::automation::regler;
         use osynth_modell::AutomationsZiel;
         let pan_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Pan, spur.kanal.pan);
@@ -332,21 +336,21 @@ pub fn spurkopf_mit_ordner(
         }
         regler::bedient(ui.ctx(), &pan_resp, &spur.id, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut spur.kanal.pan);
         painter.text(
-            pos2(knopf_rect.right() + 5.0, z2),
+            pos2(knopf_rect.right() + theme::abstand::S, z2),
             Align2::LEFT_CENTER,
             widgets::pan_text(pan),
-            theme::schrift(11.0),
+            theme::schrift(theme::FS_NEBEN),
             theme::T_3,
         );
 
         // Automationsmodus als kleines Auswahlfeld ganz rechts (Entscheidung 36)
-        let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - 9.0)..=(z2 + 9.0));
+        let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - theme::H_XS / 2.0)..=(z2 + theme::H_XS / 2.0));
         crate::automation::modusfeld(ui, modus_rect, id.with("automation"), &mut spur.kanal.automation.modus);
         bedien.push(modus_rect);
-        let innen_r = modus_rect.left() - 8.0;
+        let innen_r = modus_rect.left() - theme::abstand::M;
 
-        let hf_l = innen_l + 52.0 + 10.0;
-        let hf_r = innen_r - 52.0 - 10.0;
+        let hf_l = innen_l + 52.0 + theme::abstand::M;
+        let hf_r = innen_r - 52.0 - theme::abstand::M;
         let pegel = widgets::pegel_lesen(ui.ctx(), status, &spur.id);
         let db_gezeigt = regler::zeigen(ui.ctx(), &spur.id, &AutomationsZiel::Lautstaerke, spur.kanal.lautstaerke_db);
         let mut db = db_gezeigt;
@@ -360,7 +364,7 @@ pub fn spurkopf_mit_ordner(
             pos2(innen_r, z2),
             Align2::RIGHT_CENTER,
             widgets::db_text(db),
-            theme::schrift(11.5),
+            theme::schrift(theme::FS_NEBEN),
             theme::T_2,
         );
     }
@@ -403,18 +407,18 @@ pub fn kanalkopf(
     painter.rect_filled(balken, 0.0, balken_farbe);
     widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
 
-    let innen_l = rect.left() + 4.0 + 12.0;
-    let innen_r = rect.right() - 12.0;
-    let oben = (rect.top() + (rect.height() - lb - 46.0) / 2.0).round();
-    let z1 = oben + 9.5;
-    let z2 = oben + 19.0 + 9.0 + 9.0;
+    let innen_l = rect.left() + theme::abstand::XS + theme::abstand::L;
+    let innen_r = rect.right() - theme::abstand::L;
+    let oben = (rect.top() + (rect.height() - lb - (2.0 * theme::H_XS + theme::abstand::M)) / 2.0).round();
+    let z1 = oben + theme::H_XS / 2.0;
+    let z2 = oben + theme::H_XS + theme::abstand::M + theme::H_XS / 2.0;
 
     // --- Zeile 1: M / S rechts (Master nur M)
-    let knopf = vec2(22.0, 19.0);
+    let knopf = vec2(theme::H_S, theme::H_XS);
     let i_x = innen_r - knopf.x;
-    let r_x = i_x - 8.0 - knopf.x;
-    let s_x = r_x - 8.0 - knopf.x;
-    let m_x = s_x - 8.0 - knopf.x;
+    let r_x = i_x - theme::abstand::M - knopf.x;
+    let s_x = r_x - theme::abstand::M - knopf.x;
+    let m_x = s_x - theme::abstand::M - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), kanal_id, kanal.stumm);
     if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, stumm).clicked() {
@@ -426,34 +430,32 @@ pub fn kanalkopf(
     }
 
     // --- Zeile 1: Name + Badge („Bus“ / „Return“ / „Master“)
-    let text_ende = m_x - 8.0;
+    let text_ende = m_x - theme::abstand::M;
     let mut x = innen_l;
     let w = widgets::text_gekuerzt(
         &painter,
         Rect::from_x_y_ranges(x..=text_ende, z1 - 10.0..=z1 + 10.0),
         Align2::LEFT_CENTER,
         name,
-        theme::schrift_semibold(13.0),
+        theme::schrift_semibold(theme::FS_BASIS),
         theme::T_HI,
     );
-    x += w + 8.0;
-    let bb = widgets::textbreite(ui, badge, theme::schrift_medium(10.5)) + 10.0;
+    x += w + theme::abstand::M;
+    let bb = widgets::textbreite(ui, badge, theme::schrift_semibold(theme::FS_KLEIN)) + 2.0 * theme::abstand::S;
     if x + bb <= text_ende {
-        let br = Rect::from_min_size(pos2(x, z1 - 8.0), vec2(bb, 16.0));
         let (bg_b, fg_b) = if ist_master {
             (theme::CTL_HI, theme::T_HI)
         } else {
             (theme::CTL, theme::T_2)
         };
-        painter.rect_filled(br, 3.0, bg_b);
-        painter.text(br.center(), Align2::CENTER_CENTER, badge, theme::schrift_medium(10.5), fg_b);
+        crate::malen::abzeichen(&painter, pos2(x, z1), Align2::LEFT_CENTER, badge, bg_b, fg_b);
     }
 
     // --- Zeile 2: Pan, Mini-Fader, dB & Automationsmodus
     use crate::automation::regler;
     use osynth_modell::AutomationsZiel;
-    let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - 9.0)..=(z2 + 9.0));
-    let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - 9.0), vec2(18.0, 18.0));
+    let pan_rect = Rect::from_x_y_ranges(innen_l..=innen_l + 52.0, (z2 - theme::H_XS / 2.0)..=(z2 + theme::H_XS / 2.0));
+    let knopf_rect = Rect::from_min_size(pos2(innen_l, z2 - theme::H_XS / 2.0), vec2(theme::H_XS, theme::H_XS));
     let pan_gezeigt = regler::zeigen(ui.ctx(), kanal_id, &AutomationsZiel::Pan, kanal.pan);
     let mut pan = pan_gezeigt;
     let mut v = widgets::pan_zu_regler(pan);
@@ -462,14 +464,14 @@ pub fn kanalkopf(
         pan = widgets::regler_zu_pan(v);
     }
     regler::bedient(ui.ctx(), &pan_resp, kanal_id, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
-    painter.text(pos2(knopf_rect.right() + 5.0, z2), Align2::LEFT_CENTER, widgets::pan_text(pan), theme::schrift(11.0), theme::T_3);
+    painter.text(pos2(knopf_rect.right() + theme::abstand::S, z2), Align2::LEFT_CENTER, widgets::pan_text(pan), theme::schrift(theme::FS_NEBEN), theme::T_3);
 
-    let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - 9.0)..=(z2 + 9.0));
+    let modus_rect = Rect::from_x_y_ranges((innen_r - crate::automation::MODUSFELD_B)..=innen_r, (z2 - theme::H_XS / 2.0)..=(z2 + theme::H_XS / 2.0));
     crate::automation::modusfeld(ui, modus_rect, id.with("automation"), &mut kanal.automation.modus);
-    let innen_r = modus_rect.left() - 8.0;
+    let innen_r = modus_rect.left() - theme::abstand::M;
 
-    let hf_l = innen_l + 52.0 + 10.0;
-    let hf_r = innen_r - 52.0 - 10.0;
+    let hf_l = innen_l + 52.0 + theme::abstand::M;
+    let hf_r = innen_r - 52.0 - theme::abstand::M;
     let pegel = widgets::pegel_lesen(ui.ctx(), status, kanal_id);
     let db_gezeigt = regler::zeigen(ui.ctx(), kanal_id, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
     let mut db = db_gezeigt;
@@ -478,7 +480,7 @@ pub fn kanalkopf(
         let f = widgets::fader_waagerecht(ui, hf, id.with("fader"), &mut db, pegel.mono());
         regler::bedient(ui.ctx(), &f, kanal_id, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut kanal.lautstaerke_db);
     }
-    painter.text(pos2(innen_r, z2), Align2::RIGHT_CENTER, widgets::db_text(db), theme::schrift(11.5), theme::T_2);
+    painter.text(pos2(innen_r, z2), Align2::RIGHT_CENTER, widgets::db_text(db), theme::schrift(theme::FS_NEBEN), theme::T_2);
     resp
 }
 

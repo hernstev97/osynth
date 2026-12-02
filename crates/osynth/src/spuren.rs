@@ -7,7 +7,7 @@ use crate::aktion::Ziehgut;
 use crate::tasten::Taste;
 use crate::theme;
 use crate::zustand::Auswahl;
-use eframe::egui::{self, Color32, Painter, Rect};
+use eframe::egui::{self, Painter, Rect};
 use osynth_modell::{AutomationsZiel, Projekt, Spur, SpurArt, neue_id};
 use osynth_plugin_host::PluginInfo;
 use std::sync::Arc;
@@ -310,11 +310,11 @@ pub fn ablageflaeche(pa: &Painter, r: Rect, text: &str) {
 }
 
 /// Getönte Fläche der Ablage (Bernstein, sehr zurückhaltend)
-pub const ABLAGE_TOENUNG: Color32 = Color32::from_rgba_premultiplied(0x11, 0x0c, 0x04, 18);
+pub use theme::ABLAGE_TOENUNG;
 
 fn ablage_text(pa: &Painter, r: Rect, text: &str) {
     if r.height() > 14.0 {
-        pa.with_clip_rect(r.intersect(pa.clip_rect())).text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift_medium(12.0), theme::AMBER);
+        pa.with_clip_rect(r.intersect(pa.clip_rect())).text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_TEXT), theme::AMBER);
     }
 }
 
@@ -351,7 +351,7 @@ pub fn mixer_ablage(ui: &egui::Ui, leer: Rect, linie_x: f32, spuren: Rect, p: &m
     let r = crate::malen::px_rect(leer.shrink(6.0), pa.pixels_per_point());
     pa.rect_filled(leer, 0.0, theme::PANEL);
     pa.rect_filled(r, 0.0, ABLAGE_TOENUNG);
-    pa.rect_stroke(r, 0.0, egui::Stroke::new(2.0, theme::AMBER), egui::StrokeKind::Inside);
+    pa.rect_stroke(r, 0.0, theme::strich_stark(pa.pixels_per_point(), theme::AMBER), egui::StrokeKind::Inside);
     ablage_text(&pa, r, &neue_spur_text(&info));
     einfuegelinie_senkrecht(&pa, linie_x, spuren.min.y, spuren.max.y);
     if losgelassen(ctx) {

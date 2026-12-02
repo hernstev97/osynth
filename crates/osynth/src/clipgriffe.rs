@@ -21,7 +21,7 @@
 use crate::bearbeiten as b;
 use crate::malen;
 use crate::theme;
-use eframe::egui::{Align2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{Align2, Color32, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
 use osynth_modell::{AudioClip, Clip, ClipInhalt, Projekt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,8 +156,8 @@ pub fn ueberlagerung_mit_kopf(pa: &Painter, cr: Rect, c: &Clip, px: f64, kopf: f
     let sicht = pa.clip_rect();
     if let Some(s) = c.loop_werte() {
         let breit = (s.laenge * px) as f32 >= 4.0;
-        let hell = Color32::from_white_alpha(14);
-        let kante = Color32::from_black_alpha(150);
+        let hell = theme::deckend(theme::WEISS, 0.055);
+        let kante = theme::deckend(theme::SCHWARZ, 0.59);
         let mut erste_wdh: Option<f32> = None;
         for ab in c.abschnitte().filter(|a| a.anfang > 0.0) {
             let x = cr.min.x + (ab.anfang * px) as f32;
@@ -246,7 +246,7 @@ fn blende_zeichnen(pa: &Painter, cr: Rect, oben: f32, c: &Clip, a: &AudioClip, p
     }
     let pts: Vec<Pos2> = fs.iter().map(|f| punkt(*f)).collect();
     // Fläche über der Kurve
-    let schatten = Color32::from_black_alpha(80);
+    let schatten = theme::deckend(theme::SCHWARZ, 0.31);
     let mut mesh = eframe::egui::Mesh::default();
     for q in &pts {
         mesh.colored_vertex(pos2(q.x, oben), schatten);
@@ -257,7 +257,7 @@ fn blende_zeichnen(pa: &Painter, cr: Rect, oben: f32, c: &Clip, a: &AudioClip, p
         mesh.add_triangle(2 * k, 2 * k + 3, 2 * k + 1);
     }
     pa.add(eframe::egui::Shape::mesh(mesh));
-    pa.add(eframe::egui::Shape::line(pts, Stroke::new(1.25, Color32::from_white_alpha(190))));
+    pa.add(eframe::egui::Shape::line(pts, Stroke::new(1.25, theme::deckend(theme::WEISS, 0.75))));
 }
 
 /// Abstand der Stützstellen einer gebogenen Blendenlinie (Punkte)
@@ -300,7 +300,8 @@ pub fn biegung_zeigen(pa: &Painter, cr: Rect, c: &Clip, px: f64, anfang: bool) {
 
 /// Beim Überfahren und Ziehen: die Griffe des Clips; `aktiv` = Griff unter der Maus bzw. in der Hand.
 pub fn griffe_zeichnen(pa: &Painter, cr: Rect, c: &Clip, px: f64, aktiv: Option<Griff>) {
-    let rand = Stroke::new(1.0, Color32::from_black_alpha(160));
+    let ppp = pa.pixels_per_point();
+    let rand = theme::strich(ppp, theme::deckend(theme::SCHWARZ, 0.63));
     if let Some(pk) = punkte(cr, c, px) {
         for (g, p) in pk {
             let an = aktiv == Some(g);
@@ -308,8 +309,8 @@ pub fn griffe_zeichnen(pa: &Painter, cr: Rect, c: &Clip, px: f64, aktiv: Option<
             match g {
                 Griff::Pegel => {
                     let r = Rect::from_center_size(p, vec2(if an { 18.0 } else { 14.0 }, 4.0));
-                    pa.rect_filled(r, CornerRadius::same(2), farbe);
-                    pa.rect_stroke(r, CornerRadius::same(2), rand, StrokeKind::Outside);
+                    pa.rect_filled(r, theme::ecke_s(), farbe);
+                    pa.rect_stroke(r, theme::ecke_s(), rand, StrokeKind::Outside);
                 }
                 _ => {
                     pa.circle(p, if an { 4.5 } else { 3.5 }, farbe, rand);
@@ -322,16 +323,16 @@ pub fn griffe_zeichnen(pa: &Painter, cr: Rect, c: &Clip, px: f64, aktiv: Option<
             wert_zeigen(pa, cr, pk[1].1, &pegel_text(a.pegel_db));
         }
     }
-    let hi = Color32::from_white_alpha(220);
+    let hi = theme::deckend(theme::WEISS, 0.86);
     match aktiv {
         Some(Griff::Schleife) => {
             let x = cr.max.x - 1.0;
-            pa.rect_filled(Rect::from_min_max(pos2(x - 1.0, cr.min.y + 2.0), pos2(x + 1.0, cr.center().y)), 1.0, hi);
+            pa.rect_filled(Rect::from_min_max(pos2(x - 1.0, cr.min.y + 2.0), pos2(x + 1.0, cr.center().y)), theme::ecke_s(), hi);
             schleifen_zeichen(pa, pos2(cr.max.x - 12.0, cr.min.y + kopf_h(cr) + 9.0), hi);
         }
         Some(Griff::Durchgang) => {
             if let Some(x) = erste_grenze(cr, c, px) {
-                pa.rect_filled(Rect::from_min_max(pos2(x - 1.0, cr.center().y), pos2(x + 1.0, cr.max.y - 2.0)), 1.0, hi);
+                pa.rect_filled(Rect::from_min_max(pos2(x - 1.0, cr.center().y), pos2(x + 1.0, cr.max.y - 2.0)), theme::ecke_s(), hi);
             }
         }
         _ => {}
@@ -345,16 +346,18 @@ pub fn pegel_text(db: f64) -> String {
 
 /// Kleines Wertfeld unter einem Griff, im Clip gehalten.
 fn wert_zeigen(pa: &Painter, cr: Rect, unter: Pos2, text: &str) {
-    let font = theme::schrift_medium(11.0);
-    let b = malen::textbreite(pa, text, font.clone()) + 12.0;
-    let mut r = Rect::from_center_size(pos2(unter.x, unter.y + 15.0), vec2(b, 17.0));
-    if r.max.x > cr.max.x - 2.0 {
-        r = r.translate(vec2(cr.max.x - 2.0 - r.max.x, 0.0));
+    let font = theme::schrift_medium(theme::FS_NEBEN);
+    let b = malen::textbreite(pa, text, font.clone()) + 2.0 * theme::abstand::S;
+    let mut r = Rect::from_center_size(pos2(unter.x, unter.y + 15.0), vec2(b, theme::H_XS));
+    if r.max.x > cr.max.x - theme::abstand::XXS {
+        r = r.translate(vec2(cr.max.x - theme::abstand::XXS - r.max.x, 0.0));
     }
-    if r.min.x < cr.min.x + 2.0 {
-        r = r.translate(vec2(cr.min.x + 2.0 - r.min.x, 0.0));
+    if r.min.x < cr.min.x + theme::abstand::XXS {
+        r = r.translate(vec2(cr.min.x + theme::abstand::XXS - r.min.x, 0.0));
     }
-    pa.rect_filled(r, CornerRadius::same(3), Color32::from_black_alpha(200));
+    let r = malen::px_rect(r, pa.pixels_per_point());
+    pa.rect_filled(r, theme::ecke_s(), theme::HEAD);
+    malen::rahmen(pa, r, theme::RADIUS_S, theme::FENSTER_RAND);
     pa.text(r.center(), Align2::CENTER_CENTER, text, font, theme::T_HI);
 }
 

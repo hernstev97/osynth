@@ -220,7 +220,7 @@ pub struct ArrDaten<'a> {
 
 /// Farben eines Clips wie in F (Kopf, Körper, Inhalt).
 pub fn clip_farben(c: Color32, stumm: bool) -> (Color32, Color32, Color32) {
-    let c = if stumm { Color32::from_rgb(0x6b, 0x6b, 0x71) } else { c };
+    let c = if stumm { theme::T_3 } else { c };
     (schattieren(c, -0.18), schattieren(c, -0.45), schattieren(c, 0.6))
 }
 
@@ -579,17 +579,17 @@ impl Arrangement {
 
     fn werkzeugleiste(&mut self, ui: &mut egui::Ui, r: Rect, ppp: f32) {
         let p = ui.painter().with_clip_rect(r);
-        p.rect_filled(r, CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 }, theme::HEAD);
+        p.rect_filled(r, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::HEAD);
         let cy = r.center().y;
-        let mut x = r.min.x + 10.0;
-        let t = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(13.0), theme::T_HI);
-        x = t.max.x + 6.0 + 10.0;
+        let mut x = r.min.x + theme::abstand::L;
+        let t = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        x = t.max.x + theme::abstand::XL;
         // zwei Werkzeugmenüs wie Logic (OSY-54): Linksklick und Strg+Klick
-        x = self.werkzeug_knoepfe(ui, x, cy) + 10.0;
+        x = self.werkzeug_knoepfe(ui, x, cy) + theme::abstand::M;
         // Automation ein- und ausblenden (OSY-21, Entscheidung 36)
-        x = self.auto.knopf(ui, pos2(x, cy)).max.x + 10.0;
+        x = self.auto.knopf(ui, pos2(x, cy)).max.x + theme::abstand::M;
         let gr = malen::raster_knopf(ui, "arr-raster", pos2(x, cy), false, &mut self.raster);
-        x = gr.max.x + 10.0;
+        x = gr.max.x + theme::abstand::M;
         // Mitlaufen (OSY-3, Logic „Catch“): Ansicht folgt dem Playhead beim Abspielen
         let seg = Segment::text("Mitlaufen").an(self.mitlaufen).tipp("Mitlaufen: Ansicht folgt dem Playhead beim Abspielen");
         let (rs, gr) = malen::grp(ui, Id::unique("arr-mitlaufen"), pos2(x, cy), GrpArt::Klein, &[seg]);
@@ -601,18 +601,14 @@ impl Arrangement {
         // wie der Knopf „A Automation“ (Entscheidung 36): Kürzel und Name, an = Bernstein
         let mut seg = Segment::text(format!("{}  Tempo", crate::tasten::text(Taste::GlobaleSpuren))).an(self.tempospur.sichtbar).tipp(tipp);
         seg.an_flaeche = Some((theme::AMBER, theme::AMBER_TEXT));
-        let (rs, _) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + 10.0, cy), GrpArt::Klein, &[seg]);
+        let (rs, _) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + theme::abstand::M, cy), GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
             self.tempospur.umschalten();
         }
 
         // Zoom rechts
-        let tr = malen::px_rect(Rect::from_min_size(pos2(r.max.x - 10.0 - 110.0, cy - 1.5), vec2(110.0, 3.0)), ppp);
-        p.rect_filled(tr, CornerRadius::same(2), theme::CTL_HI);
-        p.text(pos2(tr.min.x - 8.0, cy), Align2::RIGHT_CENTER, "Zoom", theme::schrift(12.0), theme::T_3);
-        let kx = tr.min.x + 110.0 * self.achse.regler();
-        p.circle_filled(pos2(kx, cy), 5.5, theme::T);
-        let zr = tr.expand2(vec2(6.0, 8.0));
+        let tr = malen::px_rect(Rect::from_min_size(pos2(r.max.x - theme::abstand::L - 110.0, cy - 1.5), vec2(110.0, 3.0)), ppp);
+        let zr = tr.expand2(vec2(theme::abstand::S, theme::abstand::M));
         let resp = ui.interact(zr, Id::unique("arr-zoom"), Sense::click_and_drag());
         if resp.drag_started() {
             self.ziehen = Some(Ziehen::Zoom);
@@ -625,6 +621,17 @@ impl Arrangement {
         if resp.drag_stopped() {
             self.ziehen = None;
         }
+        p.rect_filled(tr, theme::ecke_s(), theme::CTL_HI);
+        p.text(pos2(tr.min.x - theme::abstand::M, cy), Align2::RIGHT_CENTER, "Zoom", theme::schrift(theme::FS_TEXT), theme::T_3);
+        let kx = tr.min.x + 110.0 * self.achse.regler();
+        let knopf_farbe = if resp.dragged() || resp.is_pointer_button_down_on() {
+            theme::AKZENT
+        } else if resp.hovered() {
+            theme::T_HI
+        } else {
+            theme::T
+        };
+        p.circle_filled(pos2(kx, cy), 5.5, knopf_farbe);
     }
 
     fn eingabe_scrollen(&mut self, ui: &mut egui::Ui, r: Rect, spuren_r: Rect, p: &Projekt) {
@@ -697,14 +704,14 @@ impl Arrangement {
             if self.abschnitt_umbenennen.as_ref().is_some_and(|(id, _)| id == &m.id) {
                 continue;
             }
-            malen::text_in(&pa, Rect::from_min_max(pos2(sr.min.x + 7.0, sr.min.y), pos2(sr.max.x - 7.0, sr.max.y)), &m.name, theme::schrift_semibold(11.0), theme::T);
+            malen::text_in(&pa, Rect::from_min_max(pos2(sr.min.x + theme::abstand::S, sr.min.y), pos2(sr.max.x - theme::abstand::S, sr.max.y)), &m.name, theme::schrift_semibold(theme::FS_NEBEN), theme::T);
         }
 
         // Taktzahlen und Schlagstriche
         // Abstand nach der breitesten sichtbaren Taktzahl, damit nichts überlappt
         let sichtbare: Vec<osynth_modell::Takt> = zk.takte(sichtbar_a.max(0.0), sichtbar_e + 1e-9).collect();
         let letzte_zahl = (sichtbare.last().map(|t| t.nummer).unwrap_or(1) + 1).to_string();
-        let min_abstand = (malen::textbreite(&pa, &letzte_zahl, theme::schrift(11.0)) + 14.0) as f64;
+        let min_abstand = (malen::textbreite(&pa, &letzte_zahl, theme::schrift(theme::FS_NEBEN)) + 14.0) as f64;
         let kuerzester = sichtbare.iter().map(|t| t.laenge()).fold(f64::MAX, f64::min).min(64.0);
         let mut takt_schritt = 1i64;
         while takt_schritt as f64 * kuerzester * self.achse.px_pro_schlag < min_abstand {
@@ -723,7 +730,7 @@ impl Arrangement {
             // ein Takt mit Taktartwechsel bekommt immer seine Zahl
             if (tk.nummer - 1) % takt_schritt == 0 {
                 malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::CTL_HI);
-                pa.text(pos2(x + 5.0, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(11.0), theme::T_2);
+                pa.text(pos2(x + theme::abstand::S, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(theme::FS_NEBEN), theme::T_2);
             }
         }
         // Loop-Bereich (nur wenn Cycle an, wie Logic)
@@ -848,8 +855,8 @@ impl Arrangement {
                 return;
             };
             let er = Rect::from_min_size(pos2(bx(m.position) + 2.0, r.min.y + 1.0), vec2(160.0, 16.0));
-            let te = egui::TextEdit::singleline(puffer).font(theme::schrift_semibold(11.0)).frame(egui::Frame::NONE).margin(egui::Margin::symmetric(5, 1)).text_color(theme::T_HI);
-            pa.rect_filled(er, 2.0, theme::CTL_HI);
+            let te = egui::TextEdit::singleline(puffer).font(theme::schrift_semibold(theme::FS_NEBEN)).frame(egui::Frame::NONE).margin(egui::Margin::symmetric(5, 1)).text_color(theme::T_HI);
+            pa.rect_filled(er, theme::ecke_s(), theme::CTL_HI);
             let r2 = ui.put(er, te);
             r2.request_focus();
             if r2.lost_focus() {
@@ -1104,8 +1111,8 @@ impl Arrangement {
         pa.rect_filled(kopf, 0.0, theme::HEAD);
         malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::LINE);
         let text = if anzahl == 1 { "1 Spur".to_string() } else { format!("{anzahl} Spuren") };
-        pa.text(pos2(kopf.min.x + 14.0, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(12.0), theme::T_3);
-        let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - 10.0 - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
+        pa.text(pos2(kopf.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), theme::T_3);
+        let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - theme::abstand::L - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
         egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
             ui.set_min_width(220.0);
             ui.set_max_width(280.0);
@@ -1186,10 +1193,10 @@ impl Arrangement {
             }
             if auswahl.ist_spur_gewaehlt(&s.id) {
                 let y = r.min.y + zl.y(i) - self.scroll_y;
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, Color32::from_rgb(0x27, 0x27, 0x2a));
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, theme::SPUR_AKTIV);
             } else if s.ist_ordner() {
                 let y = r.min.y + zl.y(i) - self.scroll_y;
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, Color32::from_rgb(0x1D, 0x1E, 0x24));
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, theme::ORDNER_SPUR);
             }
         }
         {
@@ -1205,7 +1212,7 @@ impl Arrangement {
                     continue;
                 }
                 let bg = if crate::mixer::KanalId::Bus(b.id.clone()).ist_ausgewaehlt(auswahl) {
-                    Color32::from_rgb(0x27, 0x27, 0x2a)
+                    theme::SPUR_AKTIV
                 } else {
                     crate::widgets::ZUG_BUS
                 };
@@ -1216,7 +1223,7 @@ impl Arrangement {
                 let h = zl.h(zi);
                 if h > 0.0 && y <= r.max.y && y + h >= r.min.y {
                     let bg = if crate::mixer::KanalId::Master.ist_ausgewaehlt(auswahl) {
-                        Color32::from_rgb(0x27, 0x27, 0x2a)
+                        theme::SPUR_AKTIV
                     } else {
                         crate::widgets::ZUG_MASTER
                     };
@@ -1243,10 +1250,10 @@ impl Arrangement {
                 let h = zl.h(zi);
                 if h > 0.0 && y <= r.max.y && y + h >= r.min.y {
                     pa.text(
-                        pos2(r.min.x + 14.0, y + h * 0.5),
+                        pos2(r.min.x + theme::abstand::L, y + h * 0.5),
                         Align2::LEFT_CENTER,
                         "Automation mit A einblenden",
-                        theme::schrift(11.5),
+                        theme::schrift(theme::FS_NEBEN),
                         theme::T_3.gamma_multiply(0.75),
                     );
                 }
@@ -1282,7 +1289,7 @@ impl Arrangement {
                             );
                             if cr.width() >= 1.5 {
                                 let cf = theme::spurfarbe(c.farbe.unwrap_or(kind.farbe));
-                                pa.rect_filled(cr, CornerRadius::same(2), cf.gamma_multiply(0.55));
+                                pa.rect_filled(cr, theme::ecke_s(), cf.gamma_multiply(0.55));
                             }
                         }
                     }
@@ -1292,8 +1299,7 @@ impl Arrangement {
             let spur_farbe = spur.farbe;
             let ist_eingefroren = spur.ist_eingefroren();
             if ist_eingefroren {
-                let eis = Color32::from_rgb(0x52, 0xB8, 0xEC);
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, eis.gamma_multiply(0.05));
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, theme::EIS.gamma_multiply(0.05));
             }
             for c in &spur.clips {
                 if c.position + c.laenge < sichtbar_a || c.position > sichtbar_e {
@@ -1315,12 +1321,11 @@ impl Arrangement {
                     crate::steps::clip_vorschau(&pa, cr, c, m, px);
                 }
                 if ist_eingefroren {
-                    let eis = Color32::from_rgb(0x52, 0xB8, 0xEC);
-                    pa.rect_filled(cr, CornerRadius::same(3), Color32::from_rgba_unmultiplied(0x16, 0x20, 0x2A, 95));
+                    pa.rect_filled(cr, theme::ecke_s(), theme::EIS_SCHLEIER);
                     pa.rect_filled(
                         Rect::from_min_size(cr.min, vec2(cr.width(), 2.0)),
-                        CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 },
-                        eis,
+                        CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 },
+                        theme::EIS,
                     );
                 }
             }
@@ -1337,10 +1342,10 @@ impl Arrangement {
                     continue;
                 }
                 let cr = malen::px_rect(cr, ppp);
-                pa.rect_filled(cr, CornerRadius::same(3), schattieren(theme::RED, -0.45));
+                pa.rect_filled(cr, theme::ecke_s(), schattieren(theme::RED, -0.45));
                 let kopf = Rect::from_min_size(cr.min, vec2(cr.width(), 17.0f32.min(cr.height())));
-                pa.rect_filled(kopf, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, theme::RED);
-                malen::text_in(&pa.with_clip_rect(cr.intersect(pa.clip_rect())), Rect::from_min_max(pos2(kopf.min.x + 6.0, kopf.min.y), kopf.max), &format!("{} (Aufnahme)", spur.name), theme::schrift_semibold(11.0), Color32::WHITE);
+                pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 }, theme::RED);
+                malen::text_in(&pa.with_clip_rect(cr.intersect(pa.clip_rect())), Rect::from_min_max(pos2(kopf.min.x + theme::abstand::S, kopf.min.y), kopf.max), &format!("{} (Aufnahme)", spur.name), theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
             }
         }
 
@@ -1455,7 +1460,7 @@ impl Arrangement {
             let s = self.raster.einrasten(schlag_bei(m), t);
             let x = x0 + self.achse.x(s);
             if x > cr.min.x && x < cr.max.x {
-                malen::vlinie(&pa, x, cr.min.y, cr.max.y, Color32::WHITE);
+                malen::vlinie(&pa, x, cr.min.y, cr.max.y, theme::WEISS);
             }
         }
 
@@ -1577,8 +1582,8 @@ impl Arrangement {
                 }
                 Some(Ziehen::Gummiband { start, vorher }) => {
                     let g = Rect::from_two_pos(start, m);
-                    pa.rect_filled(g, 0.0, Color32::from_white_alpha(14));
-                    pa.rect_stroke(g, 0.0, Stroke::new(1.0, Color32::from_white_alpha(90)), StrokeKind::Inside);
+                    pa.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
+                    pa.rect_stroke(g, 0.0, theme::strich(ppp, theme::deckend(theme::WEISS, 0.35)), StrokeKind::Inside);
                     let a = schlag_bei(g.left_top());
                     let e = schlag_bei(g.right_bottom());
                     let mut neu = vorher.clone();
@@ -1719,7 +1724,9 @@ impl Arrangement {
                 *puffer = Some((id.clone(), clip_name));
             }
             if let Some((_, name)) = puffer {
-                let te = ui.add(egui::TextEdit::singleline(name).font(theme::schrift(13.0)).margin(egui::Margin::symmetric(8, 5)));
+                let (er, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_M), Sense::hover());
+                let te = malen::eingabefeld(ui, er, Id::unique(("arr-clip-name", id.as_str())), name, "Clip-Name", theme::schrift(theme::FS_BASIS), false);
+                ui.add_space(theme::abstand::XS);
                 if te.changed() && !name.trim().is_empty() {
                     if let Some(c) = b::clip_mut(p, &id) {
                         c.name = name.trim().to_string();
@@ -1912,7 +1919,7 @@ impl Arrangement {
         let flaeche = self.koepfe_rect.union(self.spuren_rect);
         let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
         if let Some(r) = self.kopf_lage(von) {
-            pa.rect_filled(Rect::from_min_max(r.min, pos2(self.spuren_rect.max.x, r.max.y - 1.0)), 0.0, Color32::from_white_alpha(10));
+            pa.rect_filled(Rect::from_min_max(r.min, pos2(self.spuren_rect.max.x, r.max.y - 1.0)), 0.0, theme::deckend(theme::WEISS, 0.04));
         }
         if l != von && l != von + 1 {
             let y = self.spuren_rect.min.y + self.zeilen.y(l) - self.scroll_y;
@@ -2015,12 +2022,12 @@ pub fn clip_zeichnen(
 ) {
     let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
     let pa = pa.with_clip_rect(cr.intersect(pa.clip_rect()));
-    pa.rect_filled(cr, CornerRadius::same(3), koerper_f);
+    pa.rect_filled(cr, theme::ecke_s(), koerper_f);
     let kopf = Rect::from_min_size(cr.min, vec2(cr.width(), 17.0f32.min(cr.height())));
-    pa.rect_filled(kopf, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, kopf_f);
+    pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 }, kopf_f);
     if cr.width() > 12.0 {
-        let tr = Rect::from_min_max(pos2(cr.min.x.max(pa.clip_rect().min.x) + 6.0, kopf.min.y), pos2(cr.max.x - 4.0, kopf.max.y));
-        malen::text_in(&pa, tr, &c.name, theme::schrift_semibold(11.0), Color32::WHITE);
+        let tr = Rect::from_min_max(pos2(cr.min.x.max(pa.clip_rect().min.x) + theme::abstand::S, kopf.min.y), pos2(cr.max.x - theme::abstand::XS, kopf.max.y));
+        malen::text_in(&pa, tr, &c.name, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
     }
     let koerper = Rect::from_min_max(pos2(cr.min.x, kopf.max.y), cr.max);
     if koerper.height() > 3.0 {
@@ -2041,7 +2048,7 @@ pub fn clip_zeichnen(
     }
     crate::clipgriffe::ueberlagerung(&pa, cr, c, px_pro_schlag);
     if gewaehlt {
-        pa.rect_stroke(cr, CornerRadius::same(3), Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
+        pa.rect_stroke(cr, theme::ecke_s(), Stroke::new(1.5, theme::WEISS), StrokeKind::Inside);
     }
 }
 

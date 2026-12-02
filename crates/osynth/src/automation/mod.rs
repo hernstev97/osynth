@@ -156,8 +156,8 @@ pub fn wert_text(ziel: &AutomationsZiel, wert: f64) -> String {
 pub fn modus_farben(m: AutomationsModus) -> (Color32, Color32) {
     match m {
         AutomationsModus::Aus => (crate::theme::CTL, crate::theme::T_3),
-        AutomationsModus::Read => (Color32::from_rgb(0x2c, 0x4a, 0x31), Color32::from_rgb(0x9b, 0xe0, 0xa5)),
-        _ => (Color32::from_rgb(0x5a, 0x2a, 0x26), Color32::from_rgb(0xf0, 0xa3, 0x9c)),
+        AutomationsModus::Read => (crate::theme::AUTO_READ_BG, crate::theme::AUTO_READ_FG),
+        _ => (crate::theme::AUTO_SCHREIB_BG, crate::theme::AUTO_SCHREIB_FG),
     }
 }
 
@@ -182,19 +182,24 @@ fn modusfeld_mit(ui: &mut Ui, rect: Rect, id: Id, modus: &mut AutomationsModus, 
     let resp = ui.interact(rect, id, egui::Sense::click());
     let m = *modus;
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Automation: {}", m.name())));
-    let (mut flaeche, text) = modus_farben(m);
-    if resp.hovered() {
-        flaeche = crate::malen::schattieren(flaeche, 0.08);
-    }
+    let (flaeche, text) = modus_farben(m);
+    let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let z = crate::theme::Zustand::von(&resp).an(offen);
+    let flaeche = if m == AutomationsModus::Aus {
+        crate::theme::knopf_farben(crate::theme::Knopf::Normal, z).0.unwrap_or(flaeche)
+    } else {
+        crate::theme::farbe_im_zustand(flaeche, z)
+    };
+    let text = if m == AutomationsModus::Aus && (z.hover || z.an) { crate::theme::T } else { text };
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, flaeche);
+    p.rect_filled(rect, crate::theme::ecke_m(), flaeche);
     // Text und Pfeil zusammen mittig
-    let font = crate::theme::schrift_medium(10.5);
+    let font = crate::theme::schrift_medium(crate::theme::FS_KLEIN);
     let tb = crate::widgets::textbreite(ui, m.name(), font.clone());
-    let gesamt = tb + 5.0 + 6.0;
+    let gesamt = tb + crate::theme::abstand::XS + 6.0;
     let x = (rect.center().x - gesamt / 2.0).round();
     p.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, m.name(), font, text);
-    chevron(p, pos2(x + tb + 5.0 + 3.0, rect.center().y + 0.5), text);
+    chevron(p, pos2(x + tb + crate::theme::abstand::XS + 3.0, rect.center().y + 0.5), text);
     let resp = resp.on_hover_text("Automationsmodus des Kanals");
     egui::Popup::menu(&resp).frame(crate::malen::menue_rahmen()).gap(4.0).show(|ui| {
         ui.set_width(190.0);

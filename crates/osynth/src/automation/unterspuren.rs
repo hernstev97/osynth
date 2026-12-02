@@ -45,8 +45,8 @@ pub const PLUS_ZEILE: PlusZeile = PlusZeile::MitUnterspurOderGewaehlt;
 /// Beschriftung des Knopfs in der Arrangement-Leiste (Entwurf: „A  Automation“)
 pub const KNOPF_NAME: &str = "A  Automation";
 
-const KOPF_FLAECHE: Color32 = Color32::from_rgb(0x20, 0x20, 0x22);
-const SPUR_FLAECHE: Color32 = Color32::from_rgb(0x19, 0x19, 0x1b);
+const KOPF_FLAECHE: Color32 = theme::AUTO_KOPF;
+const SPUR_FLAECHE: Color32 = theme::AUTO_FLAECHE;
 
 /// Lage einer Unterspur im letzten Bild (für Tests und Bilder).
 #[derive(Clone, Debug, PartialEq)]
@@ -227,10 +227,10 @@ impl Unterspuren {
                 kopf_grund(&pa_k, kopf, farbe);
                 let eigen_b = super::eigen_bereich(k, &ziel);
                 let wt = wert.map(|w| super::wert_text_mit(&ziel, w, eigen_b)).unwrap_or_else(|| "—".into());
-                let wb = malen::textbreite(&pa_k, &wt, theme::schrift(11.5));
-                pa_k.text(pos2(kopf.max.x - 12.0, kopf.center().y), Align2::RIGHT_CENTER, &wt, theme::schrift(11.5), theme::T_2);
-                let feld_l = kopf.min.x + 4.0 + EINZUG - 4.0;
-                let max_b = (kopf.max.x - 12.0 - wb - 10.0 - feld_l).max(60.0);
+                let wb = malen::textbreite(&pa_k, &wt, theme::schrift(theme::FS_NEBEN));
+                pa_k.text(pos2(kopf.max.x - theme::abstand::L, kopf.center().y), Align2::RIGHT_CENTER, &wt, theme::schrift(theme::FS_NEBEN), theme::T_2);
+                let feld_l = kopf.min.x + theme::abstand::XS + EINZUG - theme::abstand::XS;
+                let max_b = (kopf.max.x - theme::abstand::L - wb - theme::abstand::M - feld_l).max(60.0);
                 let feld = wahlfeld(ui, u.koepfe_r, pos2(feld_l, kopf.center().y), max_b, Id::unique(("unterspur-ziel", kid.as_str(), ki)), &name, &format!("Unterspur: {name}"));
                 if let Some(w) = ziel_menue(&feld, p, &kid, Some(&ziel), &listen) {
                     aenderung = Some((kid.clone(), ki, w));
@@ -289,8 +289,12 @@ impl Unterspuren {
                 let klick = kopf.intersect(u.koepfe_r);
                 let resp = ui.interact(klick, Id::unique(("unterspur-plus", kid.as_str())), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ Parameter"));
-                let tf = if resp.hovered() { theme::T } else { theme::T_3 };
-                pa_k.text(pos2(kopf.min.x + 4.0 + EINZUG, kopf.center().y), Align2::LEFT_CENTER, "+ Parameter", theme::schrift(11.5), tf);
+                let z = theme::Zustand::von(&resp);
+                if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
+                    pa_k.rect_filled(Rect::from_min_max(pos2(kopf.min.x + theme::abstand::XS, kopf.min.y), pos2(kopf.max.x, kopf.max.y - 1.0)), 0.0, bg);
+                }
+                let tf = if z.hover || z.gedrueckt { theme::T_HI } else { theme::T_3 };
+                pa_k.text(pos2(kopf.min.x + theme::abstand::XS + EINZUG, kopf.center().y), Align2::LEFT_CENTER, "+ Parameter", theme::schrift(theme::FS_NEBEN), tf);
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -370,17 +374,19 @@ fn kopf_grund(p: &egui::Painter, r: Rect, farbe: Color32) {
 
 /// Auswahlfeld im Kopf einer Unterspur: „Lautstärke ⌄“, links bei `links`, höchstens `max_b` breit.
 fn wahlfeld(ui: &mut Ui, clip: Rect, links: Pos2, max_b: f32, id: Id, text: &str, name: &str) -> egui::Response {
-    let font = theme::schrift(11.0);
+    let font = theme::schrift(theme::FS_NEBEN);
     let tb = crate::widgets::textbreite(ui, text, font.clone());
-    let b = (tb + 8.0 + 6.0 + 6.0 + 8.0).min(max_b);
-    let rect = Rect::from_min_size(pos2(links.x, (links.y - 10.0).round()), vec2(b, 20.0));
+    let b = (tb + theme::abstand::M + theme::abstand::S + theme::abstand::S + theme::abstand::M).min(max_b);
+    let rect = Rect::from_min_size(pos2(links.x, (links.y - theme::H_S / 2.0).round()), vec2(b, theme::H_S));
     let resp = ui.interact(rect.intersect(clip), id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let z = theme::Zustand::von(&resp).an(offen);
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
     let p = ui.painter().with_clip_rect(clip);
-    p.rect_filled(rect, 3.0, if resp.hovered() || offen { theme::CTL_HI } else { theme::CTL });
-    crate::widgets::text_gekuerzt(&p, Rect::from_min_max(pos2(rect.min.x + 8.0, rect.min.y), pos2(rect.max.x - 8.0 - 6.0 - 4.0, rect.max.y)), Align2::LEFT_CENTER, text, font, theme::T);
-    super::chevron(&p, pos2(rect.max.x - 8.0 - 3.0, rect.center().y + 0.5), theme::T_2);
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    crate::widgets::text_gekuerzt(&p, Rect::from_min_max(pos2(rect.min.x + theme::abstand::M, rect.min.y), pos2(rect.max.x - theme::abstand::M - theme::abstand::S - theme::abstand::XS, rect.max.y)), Align2::LEFT_CENTER, text, font, fg);
+    super::chevron(&p, pos2(rect.max.x - theme::abstand::M - 3.0, rect.center().y + 0.5), if z.hover || offen { theme::T } else { theme::T_2 });
     resp
 }
 
@@ -416,7 +422,9 @@ fn ziel_menue(anker: &egui::Response, p: &Projekt, kid: &str, aktuell: Option<&A
         if !k.geraete.is_empty() {
             let mut such: String = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
             malen::menue_titel(ui, "Plugin-Parameter");
-            ui.add(egui::TextEdit::singleline(&mut such).hint_text("Parameter suchen").font(theme::schrift(12.0)).margin(egui::Margin::symmetric(8, 5)).desired_width(f32::INFINITY));
+            let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_M), Sense::hover());
+            malen::eingabefeld(ui, sr, sid.with("feld"), &mut such, "Parameter suchen", theme::schrift(theme::FS_TEXT), true);
+            ui.add_space(theme::abstand::XS);
             let s = such.to_lowercase();
             // feste Höhe: die Liste eines Synthesizers ist lang, das Menü soll nicht springen
             egui::ScrollArea::vertical().max_height(220.0).min_scrolled_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -447,11 +455,14 @@ fn ziel_menue(anker: &egui::Response, p: &Projekt, kid: &str, aktuell: Option<&A
                         continue;
                     }
                     ui.horizontal(|ui| {
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new(&g.name).font(theme::schrift_semibold(11.5)).color(theme::T_2));
+                        ui.add_space(theme::abstand::M);
+                        ui.label(egui::RichText::new(&g.name).font(theme::schrift_semibold(theme::FS_NEBEN)).color(theme::T_2));
                     });
                     if liste.is_empty() {
-                        ui.label(egui::RichText::new("Parameter werden geladen …").font(theme::schrift(11.5)).color(theme::T_3));
+                        ui.horizontal(|ui| {
+                            ui.add_space(theme::abstand::M);
+                            ui.label(egui::RichText::new("Parameter werden geladen …").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+                        });
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
                     }
                     for (id, name) in treffer {

@@ -20,7 +20,8 @@ use crate::bearbeiten as b;
 use crate::malen;
 use crate::tasten::Taste;
 use crate::zustand::Auswahl;
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, pos2};
+use crate::theme;
+use eframe::egui::{Painter, Pos2, Rect, StrokeKind, pos2};
 use osynth_modell::{Clip, Projekt, neue_id};
 
 /// Ein Marquee-Bereich: Schläge `a..e` auf den Spuren `spuren` (IDs, zusammenhängend).
@@ -295,8 +296,8 @@ impl Arrangement {
         let ppp = pa.pixels_per_point();
         let mr = malen::px_rect(Rect::from_min_max(pos2(x0, y0), pos2(x1.max(x0 + 1.0), y1)), ppp);
         let pa = pa.with_clip_rect(r.intersect(pa.clip_rect()));
-        pa.rect_filled(mr, 0.0, Color32::from_white_alpha(34));
-        pa.rect_stroke(mr, 0.0, Stroke::new(1.0 / ppp * ppp.round().max(1.0), Color32::from_white_alpha(170)), StrokeKind::Inside);
+        pa.rect_filled(mr, 0.0, theme::deckend(theme::WEISS, 0.13));
+        pa.rect_stroke(mr, 0.0, theme::strich(ppp, theme::deckend(theme::WEISS, 0.67)), StrokeKind::Inside);
     }
 
     /// Marquee unter der Maus? (für Zeiger und Schere)

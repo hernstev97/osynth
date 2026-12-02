@@ -434,8 +434,29 @@ pub const SCHUTZ_KNOPF: Color32 = rgb(0xa82c24);
 // --- Ende Paket K ---
 
 // --- Rollen: Arrangement, Spurköpfe, Automation, Tempo (Paket A) ---
-
-
+/// Ausgewählte Spur in der Spurfläche des Arrangements
+pub const SPUR_AKTIV: Color32 = rgb(0x27272a);
+/// Spurkopf eines Ordner- oder Summen-Stapels
+pub const ORDNER_KOPF: Color32 = rgb(0x1e1f26);
+/// Spurfläche eines Ordner- oder Summen-Stapels
+pub const ORDNER_SPUR: Color32 = rgb(0x1d1e24);
+/// Einzugsstreifen für Kinder eines Stapels
+pub const ORDNER_EINZUG: Color32 = rgb(0x14151a);
+/// Leichte Frost-Überlagerung auf eingefrorenen Clips
+pub const EIS_SCHLEIER: Color32 = Color32::from_rgba_premultiplied(8, 12, 16, 95);
+/// Getönte Ablagefläche für „Neue Spur mit …“ (Bernstein, zurückhaltend)
+pub const ABLAGE_TOENUNG: Color32 = Color32::from_rgba_premultiplied(0x11, 0x0c, 0x04, 18);
+/// Automationsmodus Read (Fläche und Text)
+pub const AUTO_READ_BG: Color32 = rgb(0x2c4a31);
+pub const AUTO_READ_FG: Color32 = rgb(0x9be0a5);
+/// Automationsmodi Touch, Latch, Write (Fläche und Text)
+pub const AUTO_SCHREIB_BG: Color32 = rgb(0x5a2a26);
+pub const AUTO_SCHREIB_FG: Color32 = rgb(0xf0a39c);
+/// Unterspur der Automation: Kopf und Kurvenfläche
+pub const AUTO_KOPF: Color32 = rgb(0x202022);
+pub const AUTO_FLAECHE: Color32 = rgb(0x19191b);
+/// Tempo-Kurve in der globalen Tempo-Spur
+pub const TEMPO_KURVE: Color32 = rgb(0x6ea3e6);
 // --- Ende Paket A ---
 
 // --- Rollen: Pianoroll, Reglerspuren, Step-Sequencer, Drummer, Audio-Editor (Paket E) ---
