@@ -125,7 +125,7 @@ pub fn spurkopf_mit_ordner(
     }
     widgets::linie_h(&painter, rect.left(), rect.right(), unten, theme::LINE);
 
-    let innen_l = rect.left() + einzug + 4.0 + 10.0;
+    let innen_l = rect.left() + einzug + 4.0 + 12.0;
     let innen_r = rect.right() - 12.0;
     // zwei Zeilen (19 + 9 + 18) senkrecht mittig
     let oben = (rect.top() + (rect.height() - lb - 46.0) / 2.0).round();
