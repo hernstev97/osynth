@@ -343,7 +343,10 @@ impl Dynamik {
                 }
             }
         }
-        let mut s = 0.0;
+        // Summe im Takt fortführen (nicht je Stück neu beginnen): So hängt die Reihenfolge der
+        // Additionen nicht davon ab, wie die Blockgrenzen den Takt teilen. Für ein ganzes Stück
+        // von 16 Samples ist das dieselbe Rechnung wie zuvor.
+        let mut s = self.summe;
         if self.entworfen.0 == Art::Bandpass {
             for i in 0..n {
                 s += if stereo { 0.5 * (self.huellkurve(0, a[i]) + self.huellkurve(1, b[i])) } else { self.huellkurve(0, a[i]) };
@@ -359,7 +362,7 @@ impl Dynamik {
                 s += v * v;
             }
         }
-        self.summe += s;
+        self.summe = s;
         self.anzahl += n as u32;
     }
 

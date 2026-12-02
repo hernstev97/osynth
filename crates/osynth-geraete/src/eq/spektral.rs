@@ -33,7 +33,7 @@
 //! Alle `Fenster / 8` Samples ein neues Spektrum. Je Band:
 //!
 //! 1. **Pegel je Frequenz:** Leistung der Quelle je Linie, darüber das Maximum in der Umgebung
-//!    von ± `(38 Hz + 5 % der Frequenz)` mal einem Faktor der Dichte: 1,7 bei 0 %, 1 bei 50 %,
+//!    von ± `(20 Hz + 5 % der Frequenz)` mal einem Faktor der Dichte: 1,7 bei 0 %, 1 bei 50 %,
 //!    0,68 bei 100 % (M: Nebentöne 12 dB unter der Schwelle neben einem Ton 30 dB darüber
 //!    werden bis etwa ±150, ±85 und ±60 Hz um 1 kHz mit abgesenkt, dahinter nicht; bei 250 Hz
 //!    ±50 Hz, bei 4 kHz ±250 Hz). Auflösung „Niedrig“: 1,7-mal so breit (M).
@@ -69,9 +69,10 @@ use std::sync::Arc;
 
 /// Spektren je Fenster (Überlappung 87,5 %)
 pub const UEBERLAPPUNG: usize = 8;
-/// Halbe Breite der Umgebung in Hz bei Dichte 50 %: fester Teil und Anteil der Frequenz
-/// (M: ±50 Hz bei 250 Hz, ±85 Hz bei 1 kHz, ±250 Hz bei 4 kHz)
-pub const BREITE_HZ: (f64, f64) = (38.0, 0.05);
+/// Halbe Breite der Umgebung in Hz bei Dichte 50 %: fester Teil und Anteil der Frequenz.
+/// Dazu kommen rund 18 Hz aus der Hauptkeule des Fensters und der Glättung der Gains; zusammen
+/// ergibt das die gemessene Breite (M: ±50 Hz bei 250 Hz, ±85 Hz bei 1 kHz, ±250 Hz bei 4 kHz).
+pub const BREITE_HZ: (f64, f64) = (20.0, 0.05);
 /// Faktor auf die Breite über der Dichte (0 … 1) (M bei 1 kHz: ±150 / ±125 / ±85 / ±75 / ±60 Hz)
 pub const BREITE_FAKTOR: [(f64, f64); 5] = [(0.0, 1.7), (0.25, 1.45), (0.5, 1.0), (0.75, 0.85), (1.0, 0.68)];
 /// Faktor auf die Breite bei der Auflösung „Niedrig“ (M: ±150 statt ±85 Hz; „Hoch“ wie „Mittel“)
@@ -872,7 +873,7 @@ mod tests {
         assert!(mit_nebenton(100.0, 0.0).1 < -8.0, "Dichte 0 %: {:?}", mit_nebenton(100.0, 0.0));
         assert!(mit_nebenton(100.0, 1.0).1.abs() < 1.5, "Dichte 100 %: {:?}", mit_nebenton(100.0, 1.0));
         assert!(mit_nebenton(-30.0, 1.0).1 < -8.0);
-        assert!((breite_hz(0.5, 1000.0) - 88.0).abs() < 1e-9 && (breite_hz(0.0, 1000.0) - 149.6).abs() < 1e-9 && (breite_hz(1.0, 250.0) - 34.34).abs() < 1e-9);
+        assert!((breite_hz(0.5, 1000.0) - 70.0).abs() < 1e-9 && (breite_hz(0.0, 1000.0) - 119.0).abs() < 1e-9 && (breite_hz(1.0, 250.0) - 22.1).abs() < 1e-9);
     }
 
     #[test]

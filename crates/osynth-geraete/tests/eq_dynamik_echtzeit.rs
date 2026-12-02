@@ -119,7 +119,10 @@ fn blockgroesse_aendert_das_ergebnis_nicht() {
     let (bl, br, latenz) = rechnen(&e, &l, &r, &sc, BLOCK);
     assert_eq!(latenz, 4096);
     assert!(bl.iter().zip(&l).any(|(a, b)| a != b), "die Geräte tun etwas");
-    for block in [1, 2, 15, 16, 17, 64, 100, 511] {
+    // (17 und 33 teilen den Takt des EQ an immer anderen Stellen: Daran fiel auf, dass der
+    // klassische Detektor seine Summe je Teilstück bildete und in der letzten Stelle von den
+    // Blockgrenzen abhing; hinter der spektralen Stufe wurde das in einem Sample sichtbar.)
+    for block in [1, 2, 15, 16, 17, 33, 64, 100, 511] {
         let (a, b, _) = rechnen(&e, &l, &r, &sc, block);
         assert!(a == bl && b == br, "Blockgröße {block}: anderes Ergebnis als bei {BLOCK}");
     }

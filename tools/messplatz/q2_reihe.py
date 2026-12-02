@@ -413,8 +413,11 @@ def eigen(fl):
             s += [t(411, 1), t(412, b["tief"]), t(413, b["hoch"])]
         if b["spektral"]:
             s += [t(414, b["dichte"] / 100.0), t(415, 1 if b["neigung"] else 0)]
+            # Auflösung des EQ (ID 3, dieselbe wie in linearer Phase) und Phasenmodus (ID 2)
             if b["aufloesung"] is not None:
-                s.append(t(10, round(b["aufloesung"] * 4)))
+                s.append(t(3, round(b["aufloesung"] * 4)))
+            if b["modus"] is not None:
+                s.append(t(2, round(b["modus"] * 2)))
     return s + zusatz_schritte(fl)
 
 

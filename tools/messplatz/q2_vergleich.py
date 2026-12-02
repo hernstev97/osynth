@@ -17,6 +17,9 @@ Abweichung heißt immer Kanal-EQ minus Vorbild.
 * Sprung: größter Unterschied des Verlaufs (dB) ab 3 Perioden bzw. 3 ms nach jedem Sprung
   (davor klingt das Filter aus und der Verlauf ist kein Maß der Regelung), dazu die Zeit bis
   63 % beim Sprung nach oben und bis 50 % beim Sprung nach unten.
+  Spektrale Bänder: größter Unterschied am Ende des lauten Abschnitts (Ton des Plans und
+  Nebentöne, eingeschwungen); der Verlauf im Übergang steht daneben, ist dort aber kein Maß
+  (verschiedene Latenz, Vorgriff aus dem Fenster).
 * Obertöne: Verstärkung und THD je Pegel.
 * Frequenzgang: gemeldete Latenz.
 """
@@ -58,6 +61,8 @@ def vergleiche(ref, eig):
         periode_s = 1.0 / ref["frequenz_plan_hz"]
         tmin = max(3 * periode_s, 0.003)
         groesste, zeiten = 0.0, []
+        spektral = ref["band"]["spektral"]
+        lautester = max(a["pegel_dbfs"] for a in ref["abschnitte"])
         for ar, ae in zip(ref["abschnitte"], eig["abschnitte"]):
             if "verlauf" in ar and "verlauf" in ae:
                 t = np.array(ar["verlauf"]["t_s"])
@@ -72,6 +77,10 @@ def vergleiche(ref, eig):
                 if sr.get(schluessel) is not None and se.get(schluessel) is not None and abs(sr["g_ende_db"] - sr["g_start_db"]) > 0.5:
                     zeiten.append(["attack_t63_ms" if hoch else "release_t50_ms", 1000 * sr[schluessel], 1000 * se[schluessel]])
             er, ee = ar["ende"], ae["ende"]
+            if spektral and ar["pegel_dbfs"] < lautester:
+                # spektral: nur der laute Abschnitt ist eingeschwungen (im leisen davor steckt
+                # schon der Vorgriff auf den Sprung, im leisen danach der Rücklauf)
+                continue
             if er.get("g_db") is not None and ar["pegel_dbfs"] > -100:
                 aus["ende_db"] = max(aus.get("ende_db", 0.0), abs(ee["g_db"] - er["g_db"]))
             if "zusatz_db" in er and "zusatz_db" in ee:
@@ -80,6 +89,12 @@ def vergleiche(ref, eig):
                     aus["zusatz_db"] = max(aus.get("zusatz_db", 0.0), float(np.nanmax(np.abs(ze - zr))))
         aus["abweichung_db"] = groesste
         aus["zeiten"] = zeiten
+        if ref["band"]["spektral"]:
+            # Spektral: Im Übergang zählt der Verlauf nicht als Maß (verschiedene Latenz, Vorgriff
+            # aus dem Fenster, Ausklingen); verglichen wird der eingeschwungene Zustand am Ende
+            # jedes Abschnitts (Ton des Plans und Nebentöne). Der Verlauf steht daneben.
+            aus["uebergang_db"] = groesste
+            aus["abweichung_db"] = max(aus.get("ende_db", 0.0), aus.get("zusatz_db", 0.0))
     elif "obertoene" in ref:
         aus["art"] = "obertoene"
         aus["abweichung_db"] = max(abs(a["verstaerkung_db"] - b["verstaerkung_db"]) for a, b in zip(ref["obertoene"], eig["obertoene"]))
@@ -218,7 +233,7 @@ def bilder(ref, eig, ziel):
                 xs = sorted(neben)
                 ax2.plot(xs, [neben[x] for x in xs], color=farbe, lw=breite, alpha=alpha, ls=stil, label=f"{marke}, Dichte {dichte} %")
     ax1.set(xlabel="Frequenz des Tons (0 dBFS), Hz", ylabel="Verstärkung des Tons, dB", title="Spektral: lauter Ton neben der Bandmitte")
-    ax2.set(xlabel="Abstand des Nebentons zu 1 kHz, Hz", ylabel="Verstärkung des Nebentons, dB", title="Spektral: Nebentöne (−52 dBFS) neben einem Ton mit −10 dBFS")
+    ax2.set(xlabel="Abstand des Nebentons zu 1 kHz, Hz", ylabel="Verstärkung des Nebentons, dB", title="Spektral: Nebentöne neben einem Ton mit −10 dBFS")
     for ax in (ax1, ax2):
         ax.grid(alpha=0.3, which="both")
         ax.legend(fontsize=7)
@@ -273,6 +288,8 @@ def main():
         zeiten = "; ".join(f"{'Attack 63 %' if z[0].startswith('attack') else 'Release 50 %'}: {zahl(z[1])} → {zahl(z[2])}" for z in f.get("zeiten", []))
         if f["art"] == "obertoene":
             zeiten = "; ".join(f"THD bei {p:.0f} dBFS: {zahl(a, 1)} → {zahl(b, 1)} dB" for p, a, b, _, _ in f["thd"])
+        if "uebergang_db" in f:
+            zeiten = (zeiten + "; " if zeiten else "") + f"Verlauf im Übergang bis {zahl(f['uebergang_db'], 1)} dB"
         zeilen.append(f"| {f['name']} | {f['art']} | {zahl(f['abweichung_db'])} | {zahl(neben)} | {zeiten} | {f['latenz'][0]} / {f['latenz'][1]} |")
     if fehlt:
         zeilen += ["", f"Ohne Gegenstück im Kanal-EQ: {', '.join(fehlt)}"]
