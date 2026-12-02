@@ -50,7 +50,8 @@ wächst mit.
 
 Alles geht durch die Automation-Naht (`eigen::zeigen`, `eigen::bedient`) und ist über den
 Verlauf rückgängig zu machen (ein Ziehen ist ein Schritt). Modus, Überabtastung und der
-Lookahead-Schalter ändern die Latenz und gehen nicht durch die Naht.
+Lookahead-Schalter ändern die Latenz, gehen nicht durch die Naht und stehen in der Parameterliste
+der Engine als nicht automatisierbar.
 
 ## Eigene Namen
 
@@ -88,8 +89,6 @@ vorübergehend), `streifenknopf`, `schild_zeilen`, `verlauf_stufen`, `huelle`.
 - **Band-Preset** (kleines Dreieck): kopiert, fügt ein und setzt zurück; ein Speichern als
   benannte Vorlage und „Standard überschreiben“ gibt es nicht.
 - **Sidechain-Spektrum:** Farbe ohne Vorlage gewählt (helles Türkis).
-- Die Parameterliste der Engine nennt Modus, Überabtastung und Lookahead-Schalter als
-  automatisierbar (`osynth-engine/src/eigen.rs`); die Oberfläche schreibt dafür keine Automation.
 
 ## Bilder
 

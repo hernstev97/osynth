@@ -752,6 +752,10 @@ fn automation_read_bewegt_punkt_und_regler() {
     let s = liste.iter().find(|q| q.id == mp::band(0, mp::SCHWELLE)).expect("Schwelle in der Parameterliste");
     assert_eq!(s.name, "Band 1 Schwelle");
     assert!(s.automatisierbar);
+    // Modus, Überabtastung und der Lookahead-Schalter ändern die Latenz: in der Liste, aber nicht automatisierbar
+    for k in [mp::MODUS, mp::UEBERABTASTUNG, mp::LOOKAHEAD_AN] {
+        assert!(!liste.iter().find(|q| q.id == k).expect("Parameter in der Liste").automatisierbar, "Parameter {k} darf nicht automatisierbar sein");
+    }
 }
 
 struct Allein {
