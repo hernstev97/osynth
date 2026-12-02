@@ -1,9 +1,22 @@
 //! Die acht Stile des Limiters als Daten: Einstellung der Hüllstufe und der Transientenstufe.
 //!
 //! Die Zahlen sind an den Messungen des Vorbilds ausgeglichen (Paket L,
-//! `docs/messungen/messplatz/l-limiter/bericht.md`): je Stil die Pegelminderung nach
-//! Überschreitungen von 1 ms bis 3 s bei mehreren Stellungen von Attack und Release (M für das
-//! Ziel, A für das Modell).
+//! `docs/messungen/messplatz/l-limiter/bericht.md`). Ziele (M) sind je Stil
+//! * die Pegelminderung nach Überschreitungen von 1 ms bis 3 s (Träger 6 kHz) bei mehreren
+//!   Stellungen von Attack, Release und Lookahead, und
+//! * bei den vier klassischen Stilen der Stand der langsamen Stufe **während** der Begrenzung,
+//!   abgelesen an den Nulldurchgängen von Tönen bei 50, 100 und 200 Hz.
+//!
+//! Das Modell (A) ist die Hüllstufe aus [`super::huellstufe`]. Die Suche macht das Beispiel
+//! `limiter_ausgleich` mit der echten Hüllstufe; die Ziele stehen in
+//! `docs/messungen/messplatz/l-limiter/referenz/ausgleich.txt`.
+//!
+//! Eigenheiten, die am Vorbild gemessen und hier als Daten gesetzt sind:
+//! * Transparent und Druckvoll: Bei langem Attack arbeitet die langsame Stufe nicht
+//!   (`attack_aus_ms`).
+//! * Druckvoll: Nachbetonung ([`super::nachbetonung`]).
+//! * Laut: Der Hauptfolger lädt in S-Form (`zweipolig`): nach 10 ms fast nichts, nach 100 ms
+//!   fast alles.
 //!
 //! | eigener Stil | gemessen an | Detektor | Transientenstufe |
 //! |---|---|---|---|
@@ -59,7 +72,7 @@ impl StilProfil {
                 nachbetonung: 0.0,
             },
             LimiterStil::Wuchtig => StilProfil {
-                huell: HuellProfil { folger: [f(1.0, [0.4692, 0.03222, 0.9789], [5.098, 0.01089, 0.9727], [0.0, 0.000311, 1.0], 0.0), f(1.0, [0.7644, 0.4765, 0.83], [28.82, 5.319, 0.4583], [0.00089, 0.005314, 1.0], 0.01271), f(1.0, [69.95, 0.03449, 1.27], [0.002085, 1.374, 0.9194], [1.796, 0.000441, 1.0], 0.0)], mangel: 0.2625, mangel_ms: 0.001, mittelt: false, attack_aus_ms: 0.0 },
+                huell: HuellProfil { folger: [f(1.0, [0.8814, 0.05351, 0.9068], [6.067, 0.008666, 0.9681], [0.0, 0.001772, 1.0], 0.00095), f(0.9966, [1.471, 0.4371, 0.8269], [26.34, 5.904, 0.4407], [0.000323, 0.005236, 1.0], 0.01801), f(1.0, [39.88, 0.1053, 1.131], [14.72, 1.294, 0.9226], [1.715, 0.000269, 1.0], 0.0)], mangel: 0.2521, mangel_ms: 0.001541, mittelt: false, attack_aus_ms: 0.0 },
                 la_fest_ms: 0.0,
                 la_faktor: 1.0,
                 huellkurve: false,
@@ -86,7 +99,7 @@ impl StilProfil {
                 nachbetonung: 0.0,
             },
             LimiterStil::Laut => StilProfil {
-                huell: HuellProfil { folger: [f(1.0, [6.507, 0.3107, 0.9407], [0.8483, 5.363, 0.5911], [29.35, 0.2413, 1.0], 16.2), f(0.1986, [2.826, 0.01039, 1.217], [33.15, 0.0, 0.805], [0.0, 0.0, 1.0], 0.0002649), f(0.08754, [22.34, 0.007729, 0.3651], [0.04183, 13.96, 0.6244], [0.0002152, 0.03746, 1.0], 0.0004718)], mangel: 0.04267, mangel_ms: 0.003458, mittelt: false, attack_aus_ms: 0.0 },
+                huell: HuellProfil { folger: [f(1.0, [3.925, 0.01578, 1.3], [0.3541, 13.4, 0.479], [48.91, 0.08126, 1.0], 9.263).zweipolig(), f(0.0491, [4.742, 0.03837, 1.026], [37.12, 0.01471, 1.344], [0.0, 0.0, 1.0], 0.0), f(0.1251, [0.00301, 0.6016, 0.4868], [0.06512, 9.777, 0.567], [0.0, 0.0, 1.0], 0.000602)], mangel: 0.09363, mangel_ms: 0.001619, mittelt: false, attack_aus_ms: 0.0 },
                 la_fest_ms: 0.0,
                 la_faktor: 1.0,
                 huellkurve: true,
