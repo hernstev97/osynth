@@ -103,7 +103,9 @@ pub(crate) fn parameter_infos(e: &EigenGeraet) -> Vec<ParamInfo> {
                 standard: p.bereich.normiert(p.bereich.standard),
                 text: p.bereich.text(wert),
                 stufen: p.bereich.stufen(),
-                automatisierbar: true,
+                // was die Latenz ändert (Phasenmodus, Auflösung, Charakter des Kanal-EQ), nimmt ein
+                // laufendes Gerät nicht an: nicht zur Automation anbieten
+                automatisierbar: osynth_modell::param_automatisierbar(e.art(), p.id),
             }
         })
         .collect()
@@ -248,6 +250,12 @@ mod tests {
         let b = param_bereich(EigenArt::KanalEq, f.id).unwrap();
         assert_eq!(f.text, "1,80 kHz");
         assert!((b.wert(f.wert) - 1800.0).abs() < 1e-6 && (0.0..=1.0).contains(&f.standard) && f.automatisierbar);
+        // Phasenmodus, Auflösung und Charakter ändern die Latenz: in der Liste, aber nicht automatisierbar
+        for id in [eq_param::PHASENMODUS, eq_param::AUFLOESUNG, eq_param::CHARAKTER] {
+            assert!(!liste.iter().find(|q| q.id == id).unwrap().automatisierbar, "{id}");
+        }
+        assert!(liste.iter().find(|q| q.id == eq_param::AUTO_GAIN).unwrap().automatisierbar);
+        assert!(parameter_infos(&EigenArt::Kompressor.standard()).iter().all(|q| q.automatisierbar));
         // Bänder, die nicht angelegt sind, stehen nicht in der Liste
         assert!(!liste.iter().any(|q| q.id == eq_param::band(7, eq_param::GAIN)));
         // Parameter-Ereignisse: nur Art 1 (Parameter) zählt, MIDI wird übergangen

@@ -347,6 +347,15 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
     }
 }
 
+/// Lässt sich der Parameter automatisieren? Nicht, wenn er die Latenz des Geräts ändert
+/// ([`eq_param::automatisierbar`]).
+pub fn param_automatisierbar(art: EigenArt, id: u32) -> bool {
+    match art {
+        EigenArt::KanalEq => eq_param::automatisierbar(id),
+        _ => true,
+    }
+}
+
 /// Name eines Parameters („Band 3 Frequenz“, „Schwelle“); `None` = ID nicht belegt.
 pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
     match art {
@@ -774,7 +783,12 @@ pub fn eq_latenz(modus: EqPhasenmodus, aufloesung: EqAufloesung, abtastrate: f64
     }
 }
 
+/// Latenz der Klangfärbung in Samples: „Dezent“ und „Warm“ rechnen überabgetastet und melden
+/// wie das Vorbild 3 Samples; „Sauber“ hat keine. (M)
+pub const EQ_CHARAKTER_LATENZ: usize = 3;
+
 /// Klangfärbung des Kanal-EQ (OSY-59). Eigene Namen; die Vorbilder heißen Clean, Subtle, Warm.
+/// Der Wechsel von und zu „Sauber“ ändert die Latenz ([`EqCharakter::latenz`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EqCharakter {
@@ -793,6 +807,11 @@ impl EqCharakter {
 
     pub fn name(self) -> &'static str {
         EqCharakter::NAMEN[self as usize]
+    }
+
+    /// Latenz der Färbung in Samples (bei jeder Abtastrate).
+    pub fn latenz(self) -> usize {
+        if self == EqCharakter::Sauber { 0 } else { EQ_CHARAKTER_LATENZ }
     }
 }
 
@@ -976,9 +995,10 @@ impl EqEinstellung {
         self.band_mut(platz).expect("gerade angelegt")
     }
 
-    /// Latenz in Samples bei dieser Abtastrate ([`eq_latenz`]).
+    /// Latenz in Samples bei dieser Abtastrate: Phasenmodus ([`eq_latenz`]) plus Klangfärbung
+    /// ([`EqCharakter::latenz`]).
     pub fn latenz(&self, abtastrate: f64) -> usize {
-        eq_latenz(self.phasenmodus, self.aufloesung, abtastrate)
+        eq_latenz(self.phasenmodus, self.aufloesung, abtastrate) + self.charakter.latenz()
     }
 
     fn wert(&self, id: u32) -> Option<f64> {
@@ -1106,7 +1126,8 @@ pub mod eq_param {
     pub const PHASENMODUS: u32 = 2;
     /// Auflösung der linearen Phase ([`EqAufloesung`]); wie der Phasenmodus nicht automatisierbar
     pub const AUFLOESUNG: u32 = 3;
-    /// Klangfärbung ([`EqCharakter`])
+    /// Klangfärbung ([`EqCharakter`]). Von und zu „Sauber“ ändert sich die Latenz: wie der
+    /// Phasenmodus nicht automatisierbar
     pub const CHARAKTER: u32 = 4;
     pub const AUTO_GAIN: u32 = 5;
     /// Balance am Ausgang, −1 … +1
@@ -1225,6 +1246,13 @@ pub mod eq_param {
             PHASE_DREHEN => Some(ParamBereich::schalter(false)),
             _ => None,
         }
+    }
+
+    /// Lässt sich der Parameter im Lauf ändern (Automation, zeitgenaue Änderung)? Phasenmodus,
+    /// Auflösung und Charakter nicht: Sie bestimmen die Latenz, und die steht für ein Gerät
+    /// fest; ändert man sie im Projekt, baut die Engine den Graphen neu.
+    pub fn automatisierbar(id: u32) -> bool {
+        !matches!(id, PHASENMODUS | AUFLOESUNG | CHARAKTER)
     }
 
     /// Text des Parameters Q in der gewählten Zählung (OSY-83): `wert` ist das innere Q.
@@ -2306,7 +2334,15 @@ mod tests {
         }
         let EigenGeraet::KanalEq(e) = &g else { unreachable!() };
         assert_eq!((e.phasenmodus, e.aufloesung, e.charakter, e.balance_art), (EqPhasenmodus::Linear, EqAufloesung::Maximal, EqCharakter::Dezent, EqBalanceArt::MitteSeite));
-        assert_eq!(e.latenz(48_000.0), 66_560);
+        // Lineare Phase, Maximal, dazu die Färbung „Dezent“ mit 3 Samples
+        assert_eq!(e.latenz(48_000.0), 66_560 + 3);
+        assert_eq!([EqCharakter::Sauber, EqCharakter::Dezent, EqCharakter::Warm].map(|c| EqEinstellung { charakter: c, ..Default::default() }.latenz(44_100.0)), [0, 3, 3]);
+        // was die Latenz ändert, ist nicht automatisierbar
+        for id in [eq_param::PHASENMODUS, eq_param::AUFLOESUNG, eq_param::CHARAKTER] {
+            assert!(!param_automatisierbar(EigenArt::KanalEq, id));
+        }
+        assert!(param_automatisierbar(EigenArt::KanalEq, eq_param::AUTO_GAIN) && param_automatisierbar(EigenArt::KanalEq, eq_param::band(3, eq_param::GAIN)));
+        assert!(param_automatisierbar(EigenArt::Kompressor, 4));
         let j = serde_json::to_string(&g).unwrap();
         assert!(j.contains(r#""phasenmodus":"linear""#) && j.contains(r#""aufloesung":"maximal""#) && j.contains(r#""charakter":"dezent""#), "{j}");
         assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);

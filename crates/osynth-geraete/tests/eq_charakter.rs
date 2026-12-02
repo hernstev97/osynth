@@ -38,15 +38,68 @@ fn dbc(x: &[f32], fs: f64, f: f64, ordnung: f64) -> f64 {
 }
 
 #[test]
-fn sauber_ist_bitgleich_und_dezent_bis_kurz_unter_die_vollaussteuerung_auch() {
+fn sauber_ist_bitgleich_und_ohne_latenz_die_faerbung_meldet_drei_samples() {
     let fs = 48_000.0;
     let x = rauschen(48_000, 0.9, 5);
-    for charakter in [EqCharakter::Sauber, EqCharakter::Dezent] {
-        let (_g, mut inst) = instanz(&mit(charakter, &[]), fs);
-        let (mut l, mut r) = (x.clone(), x.clone());
-        durchlauf(&mut inst, &mut l, &mut r, None, 512);
-        assert_eq!(l, x, "{charakter:?}: bis 0,9 der Vollaussteuerung kommt das Signal unverändert heraus");
-        assert_eq!(inst.latenz(), 0);
+    let (_g, mut inst) = instanz(&mit(EqCharakter::Sauber, &[]), fs);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    durchlauf(&mut inst, &mut l, &mut r, None, 512);
+    assert_eq!(l, x, "Sauber: das Signal kommt Bit für Bit heraus");
+    assert_eq!(inst.latenz(), 0);
+    // (M) wie das Vorbild: Dezent und Warm melden 3 Samples, bei jeder Abtastrate und mit jedem Phasenmodus obendrauf
+    for charakter in [EqCharakter::Dezent, EqCharakter::Warm] {
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            let e = mit(charakter, &[]);
+            let (_g, inst) = instanz(&e, rate);
+            assert_eq!((inst.latenz(), osynth_geraete::latenz(&EigenGeraet::KanalEq(e), rate)), (3, 3), "{charakter:?} bei {rate}");
+        }
+        let e = EqEinstellung { phasenmodus: osynth_modell::EqPhasenmodus::Natuerlich, ..mit(charakter, &[]) };
+        let (_g, inst) = instanz(&e, fs);
+        assert_eq!((inst.latenz(), osynth_geraete::latenz(&EigenGeraet::KanalEq(e), fs)), (323, 323));
+    }
+}
+
+#[test]
+fn unter_dem_knie_ist_die_faerbung_linear_und_um_drei_samples_verzoegert() {
+    // Dezent bis kurz unter die Vollaussteuerung: kein Oberton, Betrag flach, und das Signal
+    // liegt um die gemeldeten 3 Samples später (die Halbbänder brauchen 2,9 bis 3,0 Samples
+    // bis 5 kHz); in den Höhen dreht die Phase weiter wie beim Vorbild.
+    let fs = 48_000.0;
+    let e = mit(EqCharakter::Dezent, &[]);
+    for (f, grenze_grad) in [(50.0, 0.1), (1000.0, 1.0), (5000.0, 3.0), (10_000.0, 35.0)] {
+        let y = ton(&e, fs, f, 0.9);
+        assert!((20.0 * (pegel(&y, fs, f) / 0.9).log10()).abs() < 0.001, "{f} Hz: Pegel");
+        assert!(dbc(&y, fs, f, 2.0) < -140.0 && dbc(&y, fs, f, 3.0) < -140.0, "{f} Hz: Obertöne");
+        // Phase gegen den um 3 Samples verzögerten Eingang
+        let w = 2.0 * PI * f / fs;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, v) in y.iter().enumerate() {
+            let t = (i + fs as usize) as f64 - 3.0;
+            re += *v as f64 * (w * t).sin();
+            im += *v as f64 * (w * t).cos();
+        }
+        let grad = im.atan2(re).to_degrees().abs();
+        assert!(grad < grenze_grad, "{f} Hz: {grad:.2}° neben 3 Samples Laufzeit");
+    }
+}
+
+#[test]
+fn saettigung_in_den_hoehen_senkt_den_pegel_wie_beim_vorbild() {
+    // Der Fehler des ersten Baus: Der Zusatz der Sättigung kam 3 Samples nach dem trockenen
+    // Signal, bei 5 kHz also mit 130° Phase, und der Grundton wurde lauter (+0,65 dB) statt
+    // leiser. (M) Vorbild „Subtle“, Höhen-Shelf 5 kHz +12 dB, Ton 5 kHz bei 0 dBFS (am Ausgang
+    // +6 dBFS): Pegel −0,32 dB gegen linear, H3 −32,8 dBc, H2 −36,9 dBc.
+    let fs = 48_000.0;
+    let baender = [band(EqTyp::HoehenRegal, 5000.0, 12.0, std::f64::consts::FRAC_1_SQRT_2, 12)];
+    let linear = pegel(&ton(&mit(EqCharakter::Sauber, &baender), fs, 5000.0, 1.0), fs, 5000.0);
+    let y = ton(&mit(EqCharakter::Dezent, &baender), fs, 5000.0, 1.0);
+    let aenderung = 20.0 * (pegel(&y, fs, 5000.0) / linear).log10();
+    assert!((-1.2..-0.05).contains(&aenderung), "Dezent bei 5 kHz und +6 dBFS: Pegel {aenderung:+.3} dB gegen linear (Vorbild −0,32 dB)");
+    // auch bei 10 kHz und in „Warm“ wird der Grundton durch die Begrenzung nie lauter
+    for (charakter, f, amp) in [(EqCharakter::Dezent, 10_000.0, 1.6), (EqCharakter::Warm, 5000.0, 1.0), (EqCharakter::Warm, 8000.0, 2.0)] {
+        let ohne = pegel(&ton(&mit(EqCharakter::Sauber, &baender), fs, f, amp), fs, f) * if charakter == EqCharakter::Warm { 10f64.powf(0.55 / 20.0) } else { 1.0 };
+        let mit_c = pegel(&ton(&mit(charakter, &baender), fs, f, amp), fs, f);
+        assert!(mit_c <= ohne * 1.002, "{charakter:?} {f} Hz: {:+.3} dB", 20.0 * (mit_c / ohne).log10());
     }
 }
 
@@ -127,7 +180,7 @@ fn umschalten_des_charakters_knackt_nicht_und_ist_blockunabhaengig() {
     let n = 48_000;
     let mut erster: Option<Vec<f32>> = None;
     for block in [1usize, 64, 333] {
-        let mut e = mit(EqCharakter::Sauber, &[band(EqTyp::Glocke, 300.0, 4.0, 1.0, 12)]);
+        let mut e = mit(EqCharakter::Dezent, &[band(EqTyp::Glocke, 300.0, 4.0, 1.0, 12)]);
         let (g, mut inst) = instanz(&e, fs);
         let mut l: Vec<f32> = (0..n).map(|i| (0.8 * (2.0 * PI * 200.0 * i as f64 / fs).sin()) as f32).collect();
         let mut r = l.clone();
@@ -136,7 +189,8 @@ fn umschalten_des_charakters_knackt_nicht_und_ist_blockunabhaengig() {
             let naechste = ((pos / 6000) + 1) * 6000;
             let bis = (pos + block).min(n).min(naechste);
             if pos % 6000 == 0 {
-                e.charakter = [EqCharakter::Sauber, EqCharakter::Warm, EqCharakter::Dezent, EqCharakter::Warm][(pos / 6000) % 4];
+                // „Sauber“ nimmt ein laufendes Gerät nicht an (das ändert die Latenz): Es bleibt, wie es ist.
+                e.charakter = [EqCharakter::Dezent, EqCharakter::Warm, EqCharakter::Dezent, EqCharakter::Sauber, EqCharakter::Warm][(pos / 6000) % 5];
                 g.abgleichen(&EigenGeraet::KanalEq(e.clone()));
             }
             inst.prozess(&mut l[pos..bis], &mut r[pos..bis], None);
@@ -147,10 +201,37 @@ fn umschalten_des_charakters_knackt_nicht_und_ist_blockunabhaengig() {
         for i in 2000..n {
             assert!(((l[i] - l[i - 1]).abs() as f64) < grenze, "Block {block}: Sprung bei {i}: {}", l[i] - l[i - 1]);
         }
+        assert_eq!(inst.latenz(), 3, "die Latenz bleibt, was auch immer im Lauf gewählt wird");
         match &erster {
             None => erster = Some(l),
             Some(e) => assert!(*e == l, "Block {block} rechnet anders"),
         }
+    }
+    // Ein Gerät, das „Sauber“ angelegt wurde, bleibt sauber und ohne Latenz, auch wenn im Lauf
+    // „Warm“ kommt; das Modell meldet die neue Latenz, und die Engine legt ein neues Gerät an.
+    let mut e = mit(EqCharakter::Sauber, &[]);
+    let (g, mut inst) = instanz(&e, fs);
+    e.charakter = EqCharakter::Warm;
+    let geraet = EigenGeraet::KanalEq(e);
+    g.abgleichen(&geraet);
+    let x = rauschen(4096, 0.5, 77);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    durchlauf(&mut inst, &mut l, &mut r, None, 256);
+    assert_eq!((l, inst.latenz()), (x, 0));
+    assert_eq!(osynth_geraete::latenz(&geraet, fs), 3);
+    assert_eq!(osynth_geraete::Instanz::neu(g.clone(), fs, BLOCK).latenz(), 3);
+}
+
+#[test]
+fn umgehen_bleibt_mit_faerbung_latenzgleich() {
+    use std::sync::atomic::Ordering;
+    let (g, mut inst) = instanz(&mit(EqCharakter::Warm, &[]), 48_000.0);
+    g.umgangen.store(true, Ordering::Relaxed);
+    let x = rauschen(6000, 0.5, 8);
+    let (mut l, mut r) = (x.clone(), x.clone());
+    durchlauf(&mut inst, &mut l, &mut r, None, 64);
+    for i in 2000..6000 {
+        assert_eq!(l[i], x[i - 3], "umgangen: das Signal ist um die 3 Samples verzögert, Sample {i}");
     }
 }
 

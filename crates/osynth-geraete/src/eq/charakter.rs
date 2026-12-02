@@ -5,7 +5,7 @@
 //! Obertöne bei 50, 100, 1000 und 5000 Hz, −36 … 0 dBFS, ohne Band und mit Bändern
 //! (`docs/messungen/messplatz/q1-eq-filter-phase/bericht.md`):
 //!
-//! * **Clean:** nichts (Klirr unter −170 dB).
+//! * **Clean:** nichts (Klirr unter −170 dB), Latenz 0.
 //! * **Subtle:** bis −6 dBFS nichts Messbares (unter −110 dBc). Bei 0 dBFS im Bass (50 und
 //!   100 Hz) setzen 2. bis 5. Harmonische gemeinsam bei rund −45 dBc ein, bei 1 kHz erst bei
 //!   −92 dBc, bei 5 kHz gar nicht; mit +6 dBFS bei 5 kHz dann −33 dBc. Gerade und ungerade etwa
@@ -15,44 +15,43 @@
 //! * **Warm:** eine 2. Harmonische, die genau mit dem Pegel wächst (bei 1 kHz −27,9 dBc bei
 //!   0 dBFS, −39,9 dBc bei −12 dBFS), unter 100 Hz 6 dB stärker; dazu +0,55 dB Pegel, ein
 //!   Hochpass bei 5 Hz und dieselbe Art Begrenzung, aber erst deutlich über 0 dBFS.
-//! * Beide Modi des Vorbilds rauschen (rund −105 dBFS) und melden 3 Samples Latenz.
+//! * Subtle und Warm melden **3 Samples Latenz**, und das ganze Signal läuft dort durch die
+//!   Filter der Überabtastung: Die Phase dreht zu den Höhen hin weg (gegen 3 Samples −14° bei
+//!   10 kHz, −188° bei 20 kHz), der Betrag bleibt flach. Beide rauschen (rund −105 dBFS).
 //!
 //! # Was hier gebaut ist
-//! Gerechnet wird nur der **Zusatz**, den die Färbung erzeugt, und zum unveränderten Signal
-//! addiert. Solange die Kennlinie im linearen Teil bleibt, ist der Zusatz genau 0: „Dezent“
-//! ist bis kurz unter die Vollaussteuerung Bit für Bit das Eingangssignal.
+//! Wie beim Vorbild läuft in „Dezent“ und „Warm“ das **ganze Signal** vierfach überabgetastet
+//! durch die Stufe, und sie meldet [`osynth_modell::EQ_CHARAKTER_LATENZ`] = 3 Samples:
 //!
+//! * **Überabtastung:** elliptische Polyphasen-Halbbänder ([`crate::bausteine::ueberabtastung`]),
+//!   so entworfen, dass der Rundweg bei tiefen Frequenzen 2,9 Samples braucht (3,0 bei 5 kHz,
+//!   3,4 bei 10 kHz; [`halbbaender`]) bei über 100 dB Sperrdämpfung.
 //! * **Sättiger** (beide Modi): Fluss-Filter (Höhen abgesenkt), Knie-Clipper mit versetztem
 //!   Arbeitspunkt (trifft eine Polarität früher: gerade und ungerade Harmonische), das
-//!   umgekehrte Filter. Vierfach überabgetastet (elliptische Polyphasen-Halbbänder,
-//!   [`crate::bausteine::ueberabtastung`]) mit ADAA erster Ordnung
-//!   ([`crate::bausteine::saettigung::Adaa1`]) auf der Differenz „Kennlinie minus Gerade“.
+//!   umgekehrte Filter. ADAA erster Ordnung ([`crate::bausteine::saettigung::Adaa1`]) auf der
+//!   Differenz „Kennlinie minus Gerade“: Unter dem Knie ist sie genau 0, die Stufe ist dort
+//!   linear.
 //! * **Warm** zusätzlich: Quadrat des Signals (2. Harmonische), davor ein Tiefen-Shelf von
-//!   +3 dB, dahinter ein Hochpass bei 5 Hz gegen den Gleichanteil; ebenfalls vierfach
-//!   überabgetastet (ein Polynom zweiter Ordnung faltet dann nicht zurück). Dazu +0,55 dB.
+//!   +3 dB, dahinter ein Hochpass bei 5 Hz gegen den Gleichanteil; durch dieselben Halbbänder,
+//!   also zeitgleich. Dazu +0,55 dB.
+//!
+//! „Sauber“ hat keine Stufe und keine Latenz. Ob ein Gerät färbt, steht deshalb für seine
+//! Lebensdauer fest ([`Charakter::einrichten`]); der Wechsel von und zu „Sauber“ ändert die
+//! Latenz, und die Engine baut den Graphen neu. Zwischen „Dezent“ und „Warm“ gleitet die Stufe
+//! im Lauf.
 //!
 //! (A) Angenommen, nicht gemessen: die Eckfrequenzen der beiden Filter, das Knie. Die Zahlen
 //! der Kennlinien sind an die Messpunkte oben angepasst (Abweichung einige dB).
-//! Bewusst **nicht** nachgebaut: das Rauschen, die 3 Samples Latenz (hier 0; die Halbbänder
-//! verzögern nur den Zusatz) und dass beim Vorbild einzelne Bänder früher sättigen als der
-//! Ausgang.
-//!
-//! # Bekannte Grenze
-//! Der Zusatz kommt um die Laufzeit der Halbbänder (rund 3 Samples) später als das trockene
-//! Signal. Für Obertöne ist das belanglos. Begrenzt der Sättiger aber kräftig **in den Höhen**
-//! (Ton über etwa 2 kHz, mehrere dB über der Vollaussteuerung), addiert sich der Anteil, der
-//! den Grundton absenken soll, mit falscher Phase: gemessen bei 5 kHz und +6 dBFS +0,65 dB
-//! statt −0,3 dB wie beim Vorbild. Ausweg: den trockenen Weg um 3 Samples verzögern und sie
-//! als Latenz melden (so macht es das Vorbild); dann ändert der Wechsel von und zu „Sauber“
-//! die Latenz.
+//! Bewusst **nicht** nachgebaut: das Rauschen und dass beim Vorbild einzelne Bänder früher
+//! sättigen als der Ausgang.
 use crate::bausteine::glaettung::Rampe;
 use crate::bausteine::saettigung::{Adaa1, Kennlinie, KnieClip};
-use crate::bausteine::ueberabtastung::{Hoch4, Runter4};
+use crate::bausteine::ueberabtastung::{Halbband, Hoch2, Runter2};
 use osynth_modell::EqCharakter;
 use std::f64::consts::PI;
 
-/// Dauer der Blende beim Wechsel des Modus (aus und wieder ein)
-pub const BLENDE_S: f64 = 0.005;
+/// Zeit, in der die Stufe zwischen „Dezent“ und „Warm“ gleitet
+pub const BLENDE_S: f64 = 0.010;
 /// Fluss-Filter: Eckfrequenz in Hz, ab der der Sättiger die Höhen schwächer sieht (A)
 pub const FLUSS_HZ: f64 = 3900.0;
 /// Fluss-Filter: Die Absenkung endet bei `FLUSS_HZ · FLUSS_STUFE` (dort −12 dB) (A)
@@ -71,6 +70,15 @@ const WARM_QUADRAT_KNIE: KnieClip = KnieClip { knie: 0.2 };
 pub const WARM_BASS_HZ: (f64, f64) = (300.0, 424.264_068_711_928_5);
 /// Warm: Hochpass hinter dem Quadrat in Hz (M)
 pub const WARM_HOCHPASS_HZ: f64 = 5.0;
+
+/// Die beiden Halbbänder der Stufe (1× ↔ 2× und 2× ↔ 4×). Gewählt, damit der Rundweg die
+/// gemeldeten 3 Samples trifft: 2,90 Samples bei tiefen Frequenzen, 3,02 bei 5 kHz, 3,44 bei
+/// 10 kHz, 7,3 bei 20 kHz (48 kHz Abtastrate), Sperrdämpfung 106 und 134 dB, Durchlass flach
+/// bis 20 kHz (−0,0001 dB). Die Halbbänder der anderen Geräte
+/// ([`Halbband::stufe1`]) brauchen 4,3 Samples.
+pub fn halbbaender() -> (Halbband, Halbband) {
+    (Halbband::neu(4, 0.1), Halbband::neu(4, 0.25))
+}
 
 /// Knie-Clipper mit versetztem Arbeitspunkt, als Differenz zur Geraden:
 /// `h(v) = T·clip((v + b)/T) − T·clip(b/T) − v`. Im linearen Teil genau 0.
@@ -153,28 +161,78 @@ impl Glied {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+/// Vierfache Überabtastung hin und zurück mit den Halbbändern der Stufe.
+#[derive(Clone, Copy, Debug)]
+struct Vierfach {
+    hoch_a: Hoch2,
+    hoch_b: Hoch2,
+    runter_b: Runter2,
+    runter_a: Runter2,
+}
+
+impl Vierfach {
+    fn neu() -> Vierfach {
+        let (a, b) = halbbaender();
+        Vierfach { hoch_a: Hoch2::neu(a), hoch_b: Hoch2::neu(b), runter_b: Runter2::neu(b), runter_a: Runter2::neu(a) }
+    }
+
+    #[inline(always)]
+    fn hoch(&mut self, x: f64) -> [f64; 4] {
+        let [u0, u1] = self.hoch_a.schritt(x);
+        let [v0, v1] = self.hoch_b.schritt(u0);
+        let [v2, v3] = self.hoch_b.schritt(u1);
+        [v0, v1, v2, v3]
+    }
+
+    #[inline(always)]
+    fn runter(&mut self, x: [f64; 4]) -> f64 {
+        let u0 = self.runter_b.schritt([x[0], x[1]]);
+        let u1 = self.runter_b.schritt([x[2], x[3]]);
+        self.runter_a.schritt([u0, u1])
+    }
+
+    fn beruhigen(&mut self) {
+        self.hoch_a.beruhigen();
+        self.hoch_b.beruhigen();
+        self.runter_b.beruhigen();
+        self.runter_a.beruhigen();
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 struct Kanal {
     fluss: (f64, f64),
     rueck: (f64, f64),
-    hoch: Hoch4,
-    runter: Runter4,
-    adaa: Adaa1,
+    haupt: Vierfach,
+    adaa_dezent: Adaa1,
+    adaa_warm: Adaa1,
     bass: (f64, f64),
-    hoch2: Hoch4,
-    runter2: Runter4,
+    quadrat: Vierfach,
     /// Hochpass hinter dem Quadrat: (letzter Eingang, letzter Ausgang)
     dc: (f64, f64),
 }
 
+impl Kanal {
+    fn neu() -> Kanal {
+        Kanal {
+            fluss: (0.0, 0.0),
+            rueck: (0.0, 0.0),
+            haupt: Vierfach::neu(),
+            adaa_dezent: Adaa1::default(),
+            adaa_warm: Adaa1::default(),
+            bass: (0.0, 0.0),
+            quadrat: Vierfach::neu(),
+            dc: (0.0, 0.0),
+        }
+    }
+}
+
 /// Die Färbungsstufe für zwei Kanäle.
 pub struct Charakter {
-    /// Modus, der gerade rechnet
-    art: EqCharakter,
-    /// gewünschter Modus
-    ziel: EqCharakter,
-    /// Anteil des Zusatzes 0 … 1 (Blende beim Wechsel), je Sample
-    mix: Rampe,
+    /// Das Gerät färbt („Dezent“ oder „Warm“); steht nach [`Charakter::einrichten`] fest
+    aktiv: bool,
+    /// 0 = „Dezent“, 1 = „Warm“; gleitet beim Umschalten, je Sample
+    warm: Rampe,
     fluss: Glied,
     bass: Glied,
     dc_r: f64,
@@ -184,94 +242,93 @@ pub struct Charakter {
 impl Charakter {
     pub fn neu(abtastrate: f64) -> Charakter {
         Charakter {
-            art: EqCharakter::Sauber,
-            ziel: EqCharakter::Sauber,
-            mix: Rampe::neu(0.0, BLENDE_S, abtastrate),
+            aktiv: false,
+            warm: Rampe::neu(0.0, BLENDE_S, abtastrate),
             fluss: Glied::neu(FLUSS_HZ, FLUSS_HZ * FLUSS_STUFE, 1.0, abtastrate),
             bass: Glied::neu(WARM_BASS_HZ.0, WARM_BASS_HZ.1, WARM_BASS_HZ.1 / WARM_BASS_HZ.0, abtastrate),
             dc_r: 1.0 - 2.0 * PI * WARM_HOCHPASS_HZ / abtastrate,
-            kanaele: [Kanal::default(); 2],
+            kanaele: [Kanal::neu(); 2],
         }
     }
 
-    /// Gewünschten Modus setzen; die Stufe blendet knackfrei um.
-    pub fn ziel(&mut self, art: EqCharakter) {
-        self.ziel = art;
+    /// Einmal vor dem ersten Block: Färbt dieses Gerät? Danach steht es (und die Latenz) fest.
+    pub fn einrichten(&mut self, art: EqCharakter) {
+        self.aktiv = art != EqCharakter::Sauber;
+        self.warm.setzen(if art == EqCharakter::Warm { 1.0 } else { 0.0 });
     }
 
-    /// Sofort im gewünschten Modus, ohne Blende.
+    /// Gewünschten Modus setzen. Zwischen „Dezent“ und „Warm“ gleitet die Stufe; den Wechsel
+    /// von und zu „Sauber“ nimmt ein laufendes Gerät nicht an (er ändert die Latenz).
+    pub fn ziel(&mut self, art: EqCharakter) {
+        if self.aktiv && art != EqCharakter::Sauber {
+            self.warm.ziel(if art == EqCharakter::Warm { 1.0 } else { 0.0 });
+        }
+    }
+
+    /// Sofort im gewünschten Modus, ohne Gleiten.
     pub fn einrasten(&mut self) {
-        self.art = self.ziel;
-        self.mix.setzen(if self.art == EqCharakter::Sauber { 0.0 } else { 1.0 });
+        self.warm.einrasten();
         self.zuruecksetzen();
     }
 
     pub fn zuruecksetzen(&mut self) {
-        self.kanaele = [Kanal::default(); 2];
+        self.kanaele = [Kanal::neu(); 2];
     }
 
-    /// Tut die Stufe gar nichts (Modus „Sauber“, keine Blende läuft)?
+    /// Latenz der Stufe in Samples.
+    pub fn latenz(&self) -> usize {
+        if self.aktiv { osynth_modell::EQ_CHARAKTER_LATENZ } else { 0 }
+    }
+
+    /// Tut die Stufe gar nichts (Gerät im Modus „Sauber“)?
     #[inline]
     pub fn ruht(&self) -> bool {
-        self.art == EqCharakter::Sauber && self.ziel == EqCharakter::Sauber && self.mix.wert() == 0.0 && !self.mix.laeuft()
+        !self.aktiv
     }
 
     /// Zwei Kanäle an Ort und Stelle rechnen.
     pub fn rechnen(&mut self, l: &mut [f64], r: &mut [f64]) {
-        if self.ruht() {
+        if !self.aktiv {
             return;
         }
         let n = l.len().min(r.len());
+        let warm_pegel = 10f64.powf(WARM_PEGEL_DB / 20.0);
         for i in 0..n {
-            // Wechsel des Modus: ausblenden, umschalten, einblenden
-            if self.art != self.ziel {
-                self.mix.ziel(0.0);
-                if self.mix.wert() == 0.0 && !self.mix.laeuft() {
-                    self.art = self.ziel;
-                    self.zuruecksetzen();
-                }
-            } else {
-                self.mix.ziel(if self.art == EqCharakter::Sauber { 0.0 } else { 1.0 });
-            }
-            let m = self.mix.weiter();
-            if self.art == EqCharakter::Sauber {
-                continue;
-            }
-            let warm = self.art == EqCharakter::Warm;
-            let kenn = if warm { Saettiger::WARM } else { Saettiger::DEZENT };
-            let pegel = if warm { 10f64.powf(WARM_PEGEL_DB / 20.0) } else { 1.0 };
+            let w = self.warm.weiter();
+            let pegel = 1.0 + (warm_pegel - 1.0) * w;
             for (kanal, x) in self.kanaele.iter_mut().zip([&mut l[i], &mut r[i]]) {
                 let xg = *x * pegel;
-                // Sättiger: nur die Differenz zur Geraden, vierfach überabgetastet
+                // Sättiger: das ganze Signal vierfach überabgetastet; ADAA nur auf der
+                // Differenz zur Geraden (unter dem Knie genau 0)
                 let v = self.fluss.vor(&mut kanal.fluss, xg);
-                let mut z = kanal.hoch.schritt(v);
-                for w in &mut z {
-                    *w = kanal.adaa.schritt(&kenn, *w);
+                let mut z = kanal.haupt.hoch(v);
+                for s in &mut z {
+                    let dezent = if w < 1.0 { kanal.adaa_dezent.schritt(&Saettiger::DEZENT, *s) } else { 0.0 };
+                    let warm = if w > 0.0 { kanal.adaa_warm.schritt(&Saettiger::WARM, *s) } else { 0.0 };
+                    *s += dezent + (warm - dezent) * w;
                 }
-                let mut y = xg + self.fluss.zurueck(&mut kanal.rueck, kanal.runter.schritt(z));
-                if warm {
+                let mut y = self.fluss.zurueck(&mut kanal.rueck, kanal.haupt.runter(z));
+                if w > 0.0 {
                     // zweite Harmonische: Quadrat des Signals mit angehobenem Bass
-                    let mut q = kanal.hoch2.schritt(self.bass.vor(&mut kanal.bass, xg));
-                    for w in &mut q {
+                    let mut q = kanal.quadrat.hoch(self.bass.vor(&mut kanal.bass, xg));
+                    for s in &mut q {
                         // (A) über der Vollaussteuerung begrenzt, damit die 2. Harmonische dort
                         // nicht weiter mit dem Pegel wächst (am Vorbild bleibt sie bei −20 … −26 dBc)
-                        let b = WARM_QUADRAT_DECKE * WARM_QUADRAT_KNIE.f(*w / WARM_QUADRAT_DECKE);
-                        *w = WARM_QUADRAT * b * b;
+                        let b = WARM_QUADRAT_DECKE * WARM_QUADRAT_KNIE.f(*s / WARM_QUADRAT_DECKE);
+                        *s = WARM_QUADRAT * b * b;
                     }
-                    let q = kanal.runter2.schritt(q);
+                    let q = kanal.quadrat.runter(q);
                     let aus = q - kanal.dc.0 + self.dc_r * kanal.dc.1;
                     kanal.dc = (q, aus);
-                    y += aus;
+                    y += aus * w;
                 }
-                *x += (y - *x) * m;
+                *x = y;
             }
         }
         // winzige Zustände der Halbbänder nicht ewig ausklingen lassen
         for kanal in &mut self.kanaele {
-            kanal.hoch.beruhigen();
-            kanal.runter.beruhigen();
-            kanal.hoch2.beruhigen();
-            kanal.runter2.beruhigen();
+            kanal.haupt.beruhigen();
+            kanal.quadrat.beruhigen();
         }
     }
 }
@@ -279,6 +336,7 @@ impl Charakter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bausteine::ueberabtastung::gruppenlaufzeit_iir;
 
     #[test]
     fn saettiger_ist_im_linearen_teil_genau_null_und_stetig() {
@@ -317,9 +375,25 @@ mod tests {
             let y = g.zurueck(&mut b, g.vor(&mut a, x));
             assert!((y - x).abs() < 1e-12);
         }
-        // Gleichanteil 1, Höhen −12 dB
+        // Gleichanteil 1, Höhen abgesenkt
         assert!(((g.b0 + g.b1) / (1.0 + g.a1) - 1.0).abs() < 1e-12);
         let hoehen = ((g.b0 - g.b1) / (1.0 - g.a1)).abs();
         assert!(hoehen > 0.1 && hoehen < 0.3, "{hoehen}");
+    }
+
+    #[test]
+    fn rundweg_der_halbbaender_braucht_die_gemeldeten_drei_samples() {
+        // Laufzeit des Rundwegs 1× → 4× → 1× in Samples der Basisrate (wie
+        // `ueberabtastung::laufzeit_rundweg_4x`, mit den Halbbändern dieser Stufe)
+        let (a, b) = halbbaender();
+        let laufzeit = |f: f64| (2.0 * gruppenlaufzeit_iir(&a, f / 2.0) - 1.0) / 2.0 + (2.0 * gruppenlaufzeit_iir(&b, f / 4.0) - 1.0) / 4.0;
+        let soll = osynth_modell::EQ_CHARAKTER_LATENZ as f64;
+        for (hz, grenze) in [(20.0, 0.15), (1000.0, 0.15), (5000.0, 0.15), (10_000.0, 0.5)] {
+            let lz = laufzeit(hz / 48_000.0);
+            assert!((lz - soll).abs() < grenze, "{hz} Hz: {lz:.3} Samples");
+        }
+        // Sperrdämpfung über 100 dB, Durchlass flach
+        assert!(a.betrag_db(0.25 + 0.05 + 0.002) < -100.0 && b.betrag_db(0.25 + 0.125 + 0.002) < -100.0);
+        assert!(a.betrag_db(20_000.0 / 96_000.0).abs() < 0.001);
     }
 }
