@@ -83,8 +83,9 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
     crate::eigen::multiband::teile::verlauf_stufen(&p, kopf, &[(0.0, hex(0x2d282f)), (1.0, PAL.grund[0])]);
 
     // --- Lasche: Zeichen von OSYNTH in Grau, Gerätename in der Kennfarbe
+    // (beide Flanken sind zu sehen: Die linke beginnt knapp außerhalb des Fensters)
     let auslauf = 26.0;
-    let lasche = Rect::from_min_max(pos2(kopf.left() - 2.0 * auslauf, kopf.top()), pos2(plan.x(K_LASCHE) - auslauf, kopf.bottom() + 4.0));
+    let lasche = Rect::from_min_max(pos2(kopf.left() + auslauf - 8.0, kopf.top()), pos2(plan.x(K_LASCHE) - auslauf, kopf.bottom() + 4.0));
     vorbild::lasche(&p, &PAL, lasche, LaschenArt::Haengend, auslauf);
     let name = d.pl.name.clone();
     let schrift_name = theme::schrift_medium(theme::FS_ZAHL);
@@ -108,7 +109,8 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
     }
 
     // --- A/B: zwei Zustände vergleichen; Kopieren legt den hörbaren in den anderen
-    let kopie_ende = plan.x(K_KOPIE) + malen::textbreite(&p, "Kopieren", theme::schrift(theme::FS_TEXT));
+    let x_kopie = plan.x(K_KOPIE).max(plan.x(K_AB) + 21.0);
+    let kopie_ende = x_kopie + malen::textbreite(&p, "Kopieren", theme::schrift(theme::FS_TEXT));
     let x_preset_vor = plan.x(K_PRESET_VOR).max(kopie_ende + 20.0);
     if let Some(EigenGeraet::Limiter(l)) = &mut d.pl.eigen {
         let ar = Rect::from_center_size(pos2(plan.x(K_AB), cy), vec2(34.0, 22.0));
@@ -131,7 +133,7 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld, z: &mut
         }
         resp.on_hover_text("Zwei Einstellungen vergleichen: Klick wechselt zwischen A und B");
         let gleich = z.ab.as_ref().is_none_or(|x| x == l);
-        let kr = vorbild::textlink(ui, &PAL, id.with("kopie"), pos2(plan.x(K_KOPIE), cy), Align2::LEFT_CENTER, "Kopieren", "A/B kopieren", PAL.text, !gleich || z.ab.is_none());
+        let kr = vorbild::textlink(ui, &PAL, id.with("kopie"), pos2(x_kopie, cy), Align2::LEFT_CENTER, "Kopieren", "A/B kopieren", PAL.text, !gleich || z.ab.is_none());
         if kr.clicked() {
             z.ab = Some(l.clone());
         }

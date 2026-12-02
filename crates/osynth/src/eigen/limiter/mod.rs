@@ -239,7 +239,7 @@ impl Massstab {
 /// 32 dB (0 bis −9 dB in gleichen Abständen, −12 dB bei 72 %, −16 dB bei 81 %, −24 dB bei 93 %
 /// der Höhe); für 16 und 48 dB angenommen (S).
 const DEHNUNG_ANTEIL: f32 = 0.65;
-const STAUCHUNG: f32 = 1.9;
+const STAUCHUNG: f32 = 1.6;
 
 /// Senkrechte Skala von Verlauf und Metern: 0 dBFS bei `oben`, `boden_db` bei `unten`.
 #[derive(Clone, Copy, Debug, PartialEq)]

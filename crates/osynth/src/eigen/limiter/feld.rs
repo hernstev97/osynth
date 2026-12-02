@@ -48,7 +48,7 @@ pub(crate) fn regler_zeichnen(p: &Painter, mitte: Pos2, d: f32, ring_d: f32, wer
     if let Some(bis) = rot_bis {
         bogen_flach(p, mitte, rm, -135.0, vorbild::regler_winkel(bis), breite, hex(0x6a3741));
     }
-    let strich = Stroke::new(1.0, if betont { heller(PAL.ring_strich, 24) } else { PAL.ring_strich });
+    let strich = Stroke::new(1.0, if betont { heller(PAL.ring_strich, 34) } else { heller(PAL.ring_strich, 10) });
     bogen_flach(p, mitte, rr, -135.0, 135.0, strich.width, strich.color);
     for k in 0..=9 {
         let grad = -135.0 + 30.0 * k as f32;
@@ -70,15 +70,15 @@ pub(crate) fn regler_zeichnen(p: &Painter, mitte: Pos2, d: f32, ring_d: f32, wer
     let aussen = r - 0.8;
     let mut wolke = Vec::with_capacity(40);
     for i in 0..=14 {
-        wolke.push(polar(mitte, aussen, av - 29.0 + 58.0 * i as f32 / 14.0));
+        wolke.push(polar(mitte, aussen, av - 32.0 + 64.0 * i as f32 / 14.0));
     }
-    let innen = polar(mitte, r * 0.5, av);
+    let innen = polar(mitte, r * 0.49, av);
     for i in 0..20 {
-        wolke.push(polar(innen, r * 0.2, 18.0 * i as f32));
+        wolke.push(polar(innen, r * 0.23, 18.0 * i as f32));
     }
     let umriss = teile::huelle(wolke);
     p.add(Shape::convex_polygon(umriss.iter().map(|q| *q + vec2(0.0, 0.8)).collect(), Color32::from_black_alpha(60), Stroke::NONE));
-    let spitze = polar(mitte, r * 0.3, av);
+    let spitze = polar(mitte, r * 0.26, av);
     let lang = (polar(mitte, aussen, av) - spitze).length().max(1.0);
     rack::verlauf_flaeche(p, &umriss, 1, |q| misch(heller(PAL.keil, -22), PAL.keil, ((q - spitze).length() / lang).clamp(0.0, 1.0)));
     p.add(Shape::closed_line(umriss, Stroke::new(1.0, deck(hex(0x4a4f68), 0.7))));
@@ -260,26 +260,34 @@ pub(crate) fn erweitert(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung, u:
     let kb = (89.0 * f).max(64.0);
     stil_knopf(ui, Rect::from_center_size(at(66.5, 56.5), vec2(kb, 21.0)), id.with("stil"), l, u);
 
+    // bei schmalem Fenster rücken die Regler zusammen und werden etwas kleiner
+    let g = f.clamp(0.8, 1.0);
+    let eng = f < 0.93;
     titel(&p, 160.0, "LOOKAHEAD");
     let b_la = lp::bereich(lp::LOOKAHEAD).expect("Lookahead");
-    param_regler(ui, id.with("lookahead"), at(160.0, 57.5), 54.0, 67.0, l, u, lp::LOOKAHEAD, Some(b_la.normiert(LOOKAHEAD_ROT_MS) as f32), anker);
-    enden(&p, 160.0, 21.0, "0 ms", "5 ms");
+    param_regler(ui, id.with("lookahead"), at(160.0, 57.5), 54.0 * g, 67.0 * g, l, u, lp::LOOKAHEAD, Some(b_la.normiert(LOOKAHEAD_ROT_MS) as f32), anker);
+    enden(&p, 160.0, 21.0 * g, "0 ms", "5 ms");
 
     titel(&p, 252.0, "ATTACK");
-    param_regler(ui, id.with("attack"), at(252.0, 57.5), 54.0, 67.0, l, u, lp::ATTACK, None, anker);
-    enden(&p, 252.0, 21.0, "0 s", "10 s");
+    param_regler(ui, id.with("attack"), at(252.0, 57.5), 54.0 * g, 67.0 * g, l, u, lp::ATTACK, None, anker);
+    enden(&p, 252.0, 21.0 * g, "0 s", "10 s");
 
     titel(&p, 331.5, "RELEASE");
-    param_regler(ui, id.with("release"), at(331.5, 57.5), 54.0, 67.0, l, u, lp::RELEASE, None, anker);
-    enden(&p, 331.5, 21.0, "0 s", "10 s");
+    param_regler(ui, id.with("release"), at(331.5, 57.5), 54.0 * g, 67.0 * g, l, u, lp::RELEASE, None, anker);
+    enden(&p, 331.5, 21.0 * g, "0 s", "10 s");
 
     titel(&p, 446.0, "KOPPLUNG");
-    unter(&p, 415.5, "TRANSIENTEN");
-    param_regler(ui, id.with("kopplung-t"), at(415.5, 64.0), 38.0, 49.0, l, u, lp::KOPPLUNG_TRANSIENTEN, None, anker);
-    enden(&p, 415.5, 17.0, "0 %", "100 %");
-    unter(&p, 476.5, "RELEASE");
-    param_regler(ui, id.with("kopplung-r"), at(476.5, 64.0), 38.0, 49.0, l, u, lp::KOPPLUNG_RELEASE, None, anker);
-    enden(&p, 476.5, 17.0, "0 %", "100 %");
+    unter(&p, 415.5, if eng { "TRANS." } else { "TRANSIENTEN" });
+    param_regler(ui, id.with("kopplung-t"), at(415.5, 64.0), 38.0 * g, 49.0 * g, l, u, lp::KOPPLUNG_TRANSIENTEN, None, anker);
+    unter(&p, 476.5, if eng { "REL." } else { "RELEASE" });
+    param_regler(ui, id.with("kopplung-r"), at(476.5, 64.0), 38.0 * g, 49.0 * g, l, u, lp::KOPPLUNG_RELEASE, None, anker);
+    if eng {
+        // ein gemeinsames Paar Skalenenden unter beiden Reglern
+        enden(&p, 446.0, 40.0 * f, "0 %", "100 %");
+    } else {
+        enden(&p, 415.5, 17.0, "0 %", "100 %");
+        enden(&p, 476.5, 17.0, "0 %", "100 %");
+    }
 }
 
 #[cfg(test)]

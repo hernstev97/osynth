@@ -88,7 +88,7 @@ impl Material {
                 _ => 0.0,
             };
             // ab und zu ein Schlag, der deutlich herausragt
-            let stark = if self.z.f() < 0.07 { stark * 1.16 } else { stark };
+            let stark = if self.z.f() < 0.1 { stark * 1.16 } else { stark };
             self.huelle = self.huelle.max(stark);
             self.ausklang = 0.05 + 0.10 * self.z.f();
         }
@@ -177,7 +177,7 @@ fn stueck(szene: &str) -> (f32, f32) {
         "lim-vorbild-stark" | "lim-ueber" => (-6.0, 0.75),
         "lim-ziel" => (-9.2, 0.62),
         "lim-integriert" | "lim-vorbild-ebu" => (-9.0, 0.25),
-        _ => (-9.6, 0.5),
+        _ => (-9.3, 0.5),
     }
 }
 

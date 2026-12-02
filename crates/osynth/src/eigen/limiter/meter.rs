@@ -70,13 +70,13 @@ fn raster(ppp: f32) -> (f32, f32) {
 }
 
 /// Segmente einer Spalte zeichnen: `farbe` bekommt die Mitte des Segments (y) und liefert seine
-/// Farbe.
-fn segmente(p: &Painter, spalte: Rect, ppp: f32, farbe: impl Fn(f32) -> Color32) {
+/// Farbe. `rund`: Eckenradius (die Segmente des Lautheitsmeters laufen rund aus).
+fn segmente(p: &Painter, spalte: Rect, ppp: f32, rund: f32, farbe: impl Fn(f32) -> Color32) {
     let (hoehe, schritt) = raster(ppp);
     let n = ((spalte.height() + 0.01) / schritt).floor() as usize;
     for i in 0..n {
         let y = spalte.top() + i as f32 * schritt;
-        p.rect_filled(Rect::from_min_max(pos2(spalte.left(), y), pos2(spalte.right(), y + hoehe)), 0.0, farbe(y + hoehe * 0.5));
+        p.rect_filled(Rect::from_min_max(pos2(spalte.left(), y), pos2(spalte.right(), y + hoehe)), rund, farbe(y + hoehe * 0.5));
     }
 }
 
@@ -114,7 +114,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung, u: 
         let y_halt = sk.y(ms.aus_halt[art][k].db);
         let leuchtet = ms.aus_db[art][k] > sk.boden_db;
         let leer = PAL.segment_aus;
-        segmente(&p, aus[k], ppp, |y| {
+        segmente(&p, aus[k], ppp, 0.0, |y| {
             if leuchtet && y >= y_rms {
                 // heller Teil: oben am hellsten, nach unten dunkler
                 misch(hell, dunkel, ((y - y_rms) / (sk.unten - y_rms).max(1.0)).clamp(0.0, 1.0))
@@ -144,7 +144,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung, u: 
     for k in 0..2 {
         let y_m = sk.y(-ms.minderung_db[k]);
         let an = ms.minderung_db[k] > 0.02;
-        segmente(&p, gr[k], ppp, |y| if an && y - seg_h * 0.5 < y_m { PAL.rot } else { hex(0x2d1c22) });
+        segmente(&p, gr[k], ppp, 0.0, |y| if an && y - seg_h * 0.5 < y_m { PAL.rot } else { hex(0x2d1c22) });
         let halt = ms.minderung_gehalten(k);
         if halt > 0.05 {
             let (_, schritt) = raster(ppp);
@@ -278,7 +278,7 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
         let w = werte[i];
         let y_w = y_lu(w);
         let an = hat_wert(w) && w > unten_lufs;
-        segmente(p, *b, ppp, |y| {
+        segmente(p, *b, ppp, 1.5, |y| {
             let lu = lu_oben as f32 - (y - y0) / (y1 - y0) * (lu_oben - lu_unten) as f32;
             if an && y >= y_w - 0.5 {
                 laut_farbe(lu)
@@ -426,7 +426,7 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
         p.add(Shape::convex_polygon(vec![pr.center() + vec2(-4.0, -6.0), pr.center() + vec2(-4.0, 6.0), pr.center() + vec2(6.0, 0.0)], fp, Stroke::NONE));
     } else {
         for dx in [-3.0, 3.0] {
-            p.rect_filled(Rect::from_center_size(pr.center() + vec2(dx, 0.0), vec2(2.5, 13.0)), 0.5, fp);
+            p.rect_filled(Rect::from_center_size(pr.center() + vec2(dx, 0.0), vec2(2.0, 11.0)), 0.5, fp);
         }
     }
     if resp.clicked()
@@ -455,18 +455,16 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
     let resp = ui.interact(rr, id.with("laut-zurueck"), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Messung zurücksetzen"));
     let fr = if resp.hovered() { PAL.text_hell } else { PAL.text };
-    // Kreis mit Pfeilspitze
-    let c = rr.center();
-    let n = 16;
-    let bogen: Vec<Pos2> = (0..=n)
-        .map(|i| {
-            let a = (-60.0 + 300.0 * i as f32 / n as f32 - 90.0).to_radians();
-            pos2(c.x + 6.0 * a.cos(), c.y + 6.0 * a.sin())
-        })
-        .collect();
-    let ende = bogen[0];
-    p.add(Shape::line(bogen, Stroke::new(1.4, fr)));
-    p.add(Shape::line(vec![ende + vec2(-4.5, -0.5), ende, ende + vec2(0.5, 4.5)], Stroke::new(1.4, fr)));
+    // Kreispfeil im Uhrzeigersinn: von 2 Uhr herum bis 12 Uhr, dort die Spitze
+    let c = rr.center() + vec2(0.0, 0.5);
+    let ort = |grad: f32, radius: f32| {
+        let a = (grad - 90.0).to_radians();
+        pos2(c.x + radius * a.cos(), c.y + radius * a.sin())
+    };
+    let n = 18;
+    p.add(Shape::line((0..=n).map(|i| ort(55.0 + 305.0 * i as f32 / n as f32, 5.5)).collect(), Stroke::new(1.3, fr)));
+    let ende = ort(0.0, 5.5);
+    p.add(Shape::convex_polygon(vec![ende + vec2(3.2, 0.0), ende + vec2(-1.2, -3.0), ende + vec2(-1.2, 3.0)], fr, Stroke::NONE));
     if resp.clicked() {
         if let Some(g) = u.geteilt {
             g.anzeige.limiter.zuruecksetzen();

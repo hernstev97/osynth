@@ -236,7 +236,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, l: &LimiterEinstellung, u: &Umf
     let schrift = theme::schrift(theme::FS_NEBEN);
     for (db, text) in &marken {
         let y = sk.y(*db);
-        if y < plan.fuss.top() - 36.0 {
+        if y < plan.fuss.top() - 33.0 {
             p.text(pos2(v.right() - 3.0, y), Align2::RIGHT_CENTER, text, schrift.clone(), PAL.skala);
         }
     }
@@ -314,12 +314,13 @@ fn schichten(p: &Painter, plan: &Plan, kurve: &[(f32, Punkt)], unten: f32, zeit:
 /// Gelbes Schild an einer Zacke der Pegelminderung: `spitze` ist das Ende der Zacke.
 fn schild(p: &Painter, spitze: Pos2, db: f32) {
     let text = format!("−{} dB", theme::zahl(db as f64, 1));
-    let g = p.layout_no_wrap(text, theme::schrift_medium(theme::FS_TEXT), PAL.schild_text);
-    let rect = Rect::from_center_size(pos2(spitze.x.round(), (spitze.y + 24.5).round()), vec2(g.size().x + 12.0, 19.0));
+    let g = p.layout_no_wrap(text, theme::schrift_medium(theme::FS_NEBEN), PAL.schild_text);
+    let rect = Rect::from_center_size(pos2(spitze.x.round(), (spitze.y + 24.5).round()), vec2(g.size().x + 9.0, 19.0));
     vorbild::schatten(p, rect, 4.0, vec2(0.0, 1.5), 5.0, Color32::from_black_alpha(120));
     // kleine Spitze nach oben zur Zacke
     p.add(Shape::convex_polygon(vec![pos2(rect.center().x - 4.0, rect.top() + 0.5), pos2(rect.center().x, rect.top() - 4.0), pos2(rect.center().x + 4.0, rect.top() + 0.5)], PAL.schild[0], Stroke::NONE));
     rack::flaeche_senkrecht(p, rect, 4.0, PAL.schild[0], PAL.schild[1]);
+    p.rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::from_black_alpha(70)), egui::StrokeKind::Outside);
     p.galley(pos2((rect.center().x - g.size().x * 0.5).round(), rect.center().y - g.size().y * 0.5), g, PAL.schild_text);
 }
 
@@ -387,7 +388,7 @@ pub(crate) fn verstaerkung(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung,
         for (ty, a) in [(0.0f32, 1.0f32), (0.3, 0.75), (0.65, 0.3), (1.0, 0.0)] {
             let y = oben.top() + oben.height() * ty;
             mesh.colored_vertex(pos2(oben.left(), y), deck(hex(0x8a2433), staerke * a));
-            mesh.colored_vertex(pos2(oben.right(), y), deck(hex(0x5a1c28), staerke * a * 0.6));
+            mesh.colored_vertex(pos2(oben.right(), y), deck(hex(0x5a1c28), staerke * a * 0.2));
         }
         for i in 0..3u32 {
             let k = 2 * i;
@@ -397,7 +398,7 @@ pub(crate) fn verstaerkung(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung,
         p.add(Shape::mesh(mesh));
     }
     let ecken = egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 };
-    p.rect_filled(Rect::from_min_max(pos2(s.left(), griff_y), s.max), ecken, deck(hex(0x2a2832), 0.42));
+    p.rect_filled(Rect::from_min_max(pos2(s.left(), griff_y), s.max), ecken, deck(hex(0x9a9ab4), 0.16));
     // heller Rand links, unten und rechts, mit runden Ecken unten
     let r = 6.0;
     let mut rand = vec![pos2(s.left() + 0.5, s.top())];
@@ -440,9 +441,14 @@ pub(crate) fn verstaerkung(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung,
 
 const GRUPPE: (f32, f32, f32) = (26.0, 27.0, 63.0);
 
-fn gruppe_rect(plan: &Plan) -> Rect {
+/// Lage der Knopfgruppe: unten rechts im Verlauf. Reicht das offene Erweitert-Feld in einem
+/// schmalen Fenster bis dorthin, sitzt sie über dem Feld.
+fn gruppe_rect(plan: &Plan, erweitert: bool) -> Rect {
     let rechts = plan.verlauf.right() - 1.0;
-    Rect::from_min_max(pos2(rechts - GRUPPE.0 - GRUPPE.1 - GRUPPE.2, plan.fuss.top() - 28.0), pos2(rechts, plan.fuss.top() - 10.0))
+    let links = rechts - GRUPPE.0 - GRUPPE.1 - GRUPPE.2;
+    let feld = plan.feld();
+    let unten = if erweitert && feld.right() > links - 6.0 { feld.top() - 8.0 } else { plan.fuss.top() - 10.0 };
+    Rect::from_min_max(pos2(links, unten - 18.0), pos2(rechts, unten))
 }
 
 /// Symbol einer Anzeigeart in einem Feld um `c`.
@@ -495,7 +501,7 @@ fn art_symbol(p: &Painter, art: Anzeigeart, c: Pos2, f: Color32) {
 /// (klappt die Reihe der fünf Arten auf, [`art_reihe`]), Maßstab (Menü).
 pub(crate) fn knopfgruppe(ui: &mut Ui, plan: &Plan, u: &Umfeld, z: &mut Zustand) {
     let id = Id::unique(("osynth-limiter-gruppe", u.plugin_id));
-    let g = gruppe_rect(plan);
+    let g = gruppe_rect(plan, z.erweitert);
     let felder = [
         Rect::from_min_max(g.min, pos2(g.left() + GRUPPE.0, g.bottom())),
         Rect::from_min_max(pos2(g.left() + GRUPPE.0, g.top()), pos2(g.left() + GRUPPE.0 + GRUPPE.1, g.bottom())),
@@ -574,7 +580,7 @@ pub(crate) fn art_reihe(ui: &mut Ui, plan: &Plan, u: &Umfeld, z: &mut Zustand) {
         return;
     }
     let id = Id::unique(("osynth-limiter-artreihe", u.plugin_id));
-    let g = gruppe_rect(plan);
+    let g = gruppe_rect(plan, z.erweitert);
     let (fb, fh) = (25.0, 19.0);
     let links = (g.left() + GRUPPE.0).min(plan.gesamt.right() - 5.0 * fb - 4.0);
     let reihe = Rect::from_min_size(pos2(links, g.bottom() + 3.0), vec2(5.0 * fb, fh));
