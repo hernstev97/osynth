@@ -323,3 +323,38 @@ fn umbau_am_regelnden_band_behaelt_den_versatz() {
         assert!((versatz(&g, 0) + 12.0).abs() < 0.05, "{name}: 33 ms nach dem Umbau {} dB statt −12 (die Regelung hat neu begonnen?)", versatz(&g, 0));
     }
 }
+
+#[test]
+fn dynamik_in_den_drei_phasenmodi() {
+    // Modus „Band“ in „Ohne Latenz“, „Natürliche Phase“ und „Lineare Phase“ (Q1): dieselbe
+    // Kennlinie in der Bandmitte, die Latenz des Phasenmodus, und die Regelung folgt dem Pegel
+    // in allen dreien ohne zusätzlichen Verzug (in linearer Phase mischt der Regler vor der
+    // Faltung gegen den Durchlass, statt auf einen neuen Kern zu warten).
+    use osynth_modell::EqPhasenmodus;
+    let fs = 48_000.0;
+    for (modus, latenz) in [(EqPhasenmodus::OhneLatenz, 0usize), (EqPhasenmodus::Natuerlich, 320), (EqPhasenmodus::Linear, 5120)] {
+        for (gain, ueber, soll) in [(0.0, 6.0, -5.991), (0.0, 30.0, -12.0), (6.0, 6.0, 0.009), (6.0, 30.0, -6.0)] {
+            let mut e = eq(&[dyn_band(EqTyp::Glocke, 1000.0, 1.0, gain, -12.0, -40.0)]);
+            e.phasenmodus = modus;
+            let (g, mut inst) = instanz(&e, fs);
+            assert_eq!(inst.latenz(), latenz, "{modus:?}");
+            let n = 2 * fs as usize;
+            let ein = messung::sinus(1000.0, fs, 10f64.powf((-40.0 + ueber) / 20.0), n);
+            let (mut l, mut r) = (ein.clone(), ein.clone());
+            durchlauf(&mut inst, &mut l, &mut r, None, 64);
+            // der Ton hat ganze Perioden je 48 Samples: die Verstärkung in der zweiten Hälfte
+            let gemessen = messung::uebertragung(&ein[n / 2..n - latenz], &l[n / 2 + latenz..], 1000.0, fs).db();
+            assert!((gemessen - soll).abs() < 0.15, "{modus:?}, Gain {gain}, {ueber} dB über der Schwelle: {gemessen:.3} statt {soll}");
+            assert!((versatz(&g, 0) - (soll - gain)).abs() < 0.1, "{modus:?}: Anzeige {}", versatz(&g, 0));
+        }
+        // Zeit der Regelung: 63 % des Versatzes nach 3,3 ms, in jedem Modus (die Anzeige zeigt
+        // den Versatz ohne die Latenz des Ausgangs)
+        let mut e = eq(&[dyn_band(EqTyp::Glocke, 1000.0, 1.0, 0.0, -12.0, -40.0)]);
+        e.phasenmodus = modus;
+        let (g, mut inst) = instanz(&e, fs);
+        let mut s = messung::Sinus::neu(1000.0, fs, 0.0);
+        ton(&mut inst, &mut s, -60.0, 0.3, fs);
+        let t = zeit_bis(&g, &mut inst, &mut s, -10.0, 0.0, -12.0, 0.632, fs);
+        assert!((t - 3.33).abs() < 0.8, "{modus:?}: Attack {t:.2} ms");
+    }
+}
