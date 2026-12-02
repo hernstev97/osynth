@@ -33,8 +33,10 @@
 //! * Grenzen an den gestrichelten Linien ziehen; an einer gemeinsamen Grenze erscheinen oben
 //!   „Teilen“ (neues Band dazwischen) und „Lösen“ (kleine Lücke).
 //! * Im überfahrenen Band: S und M (Klick schaltet, gedrückt halten wirkt nur so lange,
-//!   Strg-Klick ausschließlich), die Flankenknöpfe an beiden Grenzen (ziehen, Mausrad), die
-//!   Bereichslinie (ziehen).
+//!   Strg-Klick ausschließlich), die Flankenknöpfe an beiden Grenzen (ziehen stellt stufenlos,
+//!   Umschalt fein; Klick öffnet die üblichen Stufen; Mausrad geht zur nächsten Stufe), die
+//!   Bereichslinie (ziehen). Im Modus „Minimal“ zeigen Knopf und Kurve die Flanke, die
+//!   wirklich gerechnet wird (Stufen von 12 dB/Okt).
 //! * Klick wählt, Strg-Klick nimmt dazu oder heraus, Umschalt-Klick wählt die Reihe, ein Rahmen
 //!   auf dem Hintergrund wählt die Bänder darin. Entf löscht die Auswahl.
 //! * Doppelklick auf Punkt, Grenze, Flankenknopf oder Bereichslinie: Wert eintippen (am Punkt
@@ -49,7 +51,8 @@ use crate::malen;
 use crate::widgets::Spitzenhaltung;
 use eframe::egui::{self, Color32, Id, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 use logik::Lage;
-use osynth_modell::{EigenGeraet, MB_BAENDER, MbArt, MbBand, MbEinstellung, multiband_param as mp};
+use osynth_geraete::multiband::filter::Kante;
+use osynth_modell::{EigenGeraet, MB_BAENDER, MbArt, MbBand, MbEinstellung, MbModus, multiband_param as mp};
 
 pub mod analyzer;
 pub mod anzeige;
@@ -85,10 +88,8 @@ const BEREICH_ANTEIL: f32 = 0.6;
 pub const FANG_PX: f32 = 7.0;
 
 /// Anzeigebereiche der Kurven in dB
-pub const BEREICHE: [f64; 4] = [3.0, 6.0, 12.0, 30.0];
+pub const BEREICHE: [f64; 4] = osynth_modell::MB_ANZEIGEBEREICHE;
 pub(crate) const BEREICH_NAMEN: [&str; 4] = ["±3 dB", "±6 dB", "±12 dB", "±30 dB"];
-/// Anzeigebereich beim Öffnen
-pub const BEREICH_START: f64 = 12.0;
 
 /// Farbwelt des Fensters (Vorbild Pro-MB): neutral grau, Akzent Gelb. Werte aus
 /// `aussehen-multiband.md`, Abschnitt 2.
@@ -238,14 +239,6 @@ pub(crate) struct Zustand {
     pub rahmen: Option<(egui::Pos2, egui::Pos2)>,
     /// eben angelegt (Platz, Zeit): Der zweite Klick eines Doppelklicks tippt nicht
     pub neu: Option<(u8, f64)>,
-    /// Expertenteil des Bedienfelds offen (für alle Bänder gemeinsam)
-    pub experte: bool,
-    /// Anzeigebereich der gelben Skala in dB
-    pub bereich_db: f64,
-    /// der Anzeigebereich wächst nicht von selbst (Hilfe-Menü)
-    pub ohne_bereich_auto: bool,
-    /// gezoomter Ausschnitt der Frequenzachse
-    pub zoom: Option<(f64, f64)>,
     /// Analyzer eingefroren (hält das Maximum)
     pub eingefroren: bool,
     pub gehalten: Option<Gehalten>,
@@ -267,10 +260,6 @@ impl Default for Zustand {
             zieh: None,
             rahmen: None,
             neu: None,
-            experte: false,
-            bereich_db: BEREICH_START,
-            ohne_bereich_auto: false,
-            zoom: None,
             eingefroren: false,
             gehalten: None,
             ab: None,
@@ -319,29 +308,6 @@ pub fn auswahl_setzen(ctx: &egui::Context, plugin_id: &str, plaetze: &[u8]) {
 /// Ein Band auswählen (Bilder, Tests).
 pub fn band_waehlen(ctx: &egui::Context, plugin_id: &str, platz: u8) {
     auswahl_setzen(ctx, plugin_id, &[platz]);
-}
-
-/// Expertenteil des Bedienfelds auf- oder zuklappen (Bilder; in der Oberfläche die Lasche).
-pub fn experte_setzen(ctx: &egui::Context, plugin_id: &str, offen: bool) {
-    zustand_aendern(ctx, plugin_id, |z| z.experte = offen);
-}
-
-pub fn experte_offen(ctx: &egui::Context, plugin_id: &str) -> bool {
-    zustand_von(ctx, plugin_id).experte
-}
-
-/// Anzeigebereich der gelben Skala (Bilder, Tests; in der Oberfläche der Knopf oben rechts).
-pub fn bereich_setzen(ctx: &egui::Context, plugin_id: &str, db: f64) {
-    zustand_aendern(ctx, plugin_id, |z| z.bereich_db = db);
-}
-
-pub fn bereich(ctx: &egui::Context, plugin_id: &str) -> f64 {
-    zustand_von(ctx, plugin_id).bereich_db
-}
-
-/// Gezoomter Ausschnitt der Frequenzachse (`None`: ganz).
-pub fn zoom(ctx: &egui::Context, plugin_id: &str) -> Option<(f64, f64)> {
-    zustand_von(ctx, plugin_id).zoom
 }
 
 /// IDs der beiden Aufklappfelder über der Fußleiste ([`super::vorbild::klappe_setzen`]).
@@ -405,6 +371,19 @@ pub(crate) fn aendern(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfeld, re
     setzen(m, id, neu);
 }
 
+/// `f` darf die Einstellungen ersetzen (Preset laden, A/B wechseln, Werkseinstellung); die
+/// Ansicht des Fensters (Anzeigebereich, Expertenteil, Zoom, Analyzer) bleibt dabei, wie sie ist.
+pub(crate) fn ansicht_behalten(pl: &mut osynth_modell::Plugin, f: impl FnOnce(&mut osynth_modell::Plugin)) {
+    let vorher = match &pl.eigen {
+        Some(EigenGeraet::Multiband(m)) => Some((m.ansicht, m.analyzer)),
+        _ => None,
+    };
+    f(pl);
+    if let (Some((ansicht, analyzer)), Some(EigenGeraet::Multiband(m))) = (vorher, &mut pl.eigen) {
+        (m.ansicht, m.analyzer) = (ansicht, analyzer);
+    }
+}
+
 pub(crate) fn zehntel(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
@@ -427,9 +406,37 @@ pub(crate) fn lagen_schreiben(ctx: &egui::Context, m: &mut MbEinstellung, u: &Um
     }
 }
 
-/// Neues Band mit den Grenzen `von`…`bis` (Oktaven) anlegen. Liefert den Platz.
+/// Einstellungen eines Bands auf ein anderes übertragen: alles außer Platz und Grenzen.
+pub(crate) fn vorlage_anwenden(ziel: &mut MbBand, v: &MbBand) {
+    let (platz, von, bis) = (ziel.platz, ziel.von_hz, ziel.bis_hz);
+    *ziel = MbBand { platz, von_hz: von, bis_hz: bis, ..v.clone() };
+}
+
+/// Neues Band mit den Grenzen `von`…`bis` (Oktaven) anlegen. Gibt es die Band-Vorlage
+/// „Standard“ (`presets::BAND_STANDARD`), beginnt es mit deren Einstellungen, sonst mit der
+/// Werkseinstellung. Liefert den Platz.
 pub(crate) fn band_anlegen(m: &mut MbEinstellung, von: f64, bis: f64) -> Option<u8> {
-    m.band_anlegen(logik::hz(von), logik::hz(bis))
+    let platz = m.band_anlegen(logik::hz(von), logik::hz(bis))?;
+    if let (Ok(v), Some(b)) = (crate::presets::band_laden(crate::presets::BAND_STANDARD), m.band_mut(platz)) {
+        vorlage_anwenden(b, &v);
+        // eine Vorlage soll kein neues Band stumm, solo oder abgehört anlegen
+        (b.an, b.solo, b.stumm, b.abhoeren) = (true, false, false, false);
+    }
+    Some(platz)
+}
+
+/// Balance zwischen Mitte und Seite, die zum Pegel `pegel_db` eines Bands gehört, das nur die
+/// Mitte oder nur die Seite bearbeitet (Kopplung über 100 %): Der andere Anteil bekommt den
+/// Pegel nur anteilig, so wie er auch die Regelung nur anteilig bekommt; bei 200 % bleibt er
+/// unverändert. Wie Alt am OUTPUT-Regler des Vorbilds. Die Balance kann nur absenken, deshalb
+/// wirkt das bei positivem Pegel; bei negativem bleibt sie in der Mitte.
+pub fn balance_gekoppelt(pegel_db: f64, kopplung: f64, kanal: osynth_modell::MbKanal) -> f64 {
+    let p = (kopplung - 1.0).clamp(0.0, 1.0);
+    let lin = 10f64.powf(pegel_db / 20.0);
+    // Faktor des anderen Anteils gegenüber dem vollen Pegel
+    let f = (((1.0 - p) * lin + p) / lin).clamp(0.0, 1.0);
+    let b = 1.0 - f;
+    if kanal == osynth_modell::MbKanal::Seite { b } else { -b }
 }
 
 /// Neues Band an der Frequenz `f`: in einer Lücke mit Standardbreite, in einem Band durch
@@ -482,6 +489,17 @@ pub(crate) fn grenze_loesen(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfe
     true
 }
 
+/// Einem Band, das beim Ordnen keinen Platz bekommen hat ([`logik::ohne_platz`]), an seiner
+/// Stelle Platz schaffen: Das Band darunter endet dort, Bänder darüber weichen. Liefert, ob es
+/// danach einen Platz hat.
+pub(crate) fn platz_schaffen(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfeld, resp: &Response, platz: u8) -> bool {
+    let l = logik::lagen(m);
+    let Some(o) = logik::ohne_platz(m).into_iter().find(|x| x.platz == platz) else { return false };
+    let Some(neu) = logik::einfuegen(&l, o) else { return false };
+    lagen_schreiben(ctx, m, u, resp, &neu);
+    logik::lagen(m).iter().any(|x| x.platz == platz)
+}
+
 /// Flanke einer Grenze des Bands `platz` setzen. An einer gemeinsamen Grenze gilt im Rechenkern
 /// die Flanke des unteren Bands; der Nachbar bekommt denselben Wert, damit nach dem Lösen
 /// nichts springt.
@@ -504,6 +522,30 @@ pub(crate) fn flanke_wirksam(m: &MbEinstellung, l: &[Lage], platz: u8, obere: bo
     if !obere && i > 0 && logik::geteilt(l, i - 1) { m.band(l[i - 1].platz).map_or(eigen, |b| b.flanke_oben) } else { eigen }
 }
 
+/// Flanke, mit der eine Grenze in diesem Modus gerechnet wird: „Minimal“ rechnet wie das
+/// Vorbild in Stufen von 12 dB/Okt (unter 9 dB/Okt: 6), die anderen Modi stufenlos.
+pub fn flanke_gerechnet(modus: MbModus, db_okt: f64) -> f64 {
+    if modus == MbModus::Minimal { 6.0 * Kante::aus_flanke(db_okt).weichen_m() as f64 } else { db_okt.clamp(mp::FLANKE_MIN, mp::FLANKE_MAX) }
+}
+
+/// Die Einstellungen, wie die Kurven sie zeichnen: mit den Flanken, die der Modus wirklich rechnet.
+pub(crate) fn fuer_kurve(m: &MbEinstellung) -> std::borrow::Cow<'_, MbEinstellung> {
+    if m.modus != MbModus::Minimal {
+        return std::borrow::Cow::Borrowed(m);
+    }
+    let mut g = m.clone();
+    for b in &mut g.baender {
+        b.flanke_unten = flanke_gerechnet(m.modus, b.flanke_unten);
+        b.flanke_oben = flanke_gerechnet(m.modus, b.flanke_oben);
+    }
+    std::borrow::Cow::Owned(g)
+}
+
+/// „24 dB/Okt“, „19,5 dB/Okt“
+pub(crate) fn flanke_text(db_okt: f64) -> String {
+    mp::bereich(mp::band(0, mp::FLANKE_OBEN)).map(|b| b.text(db_okt)).unwrap_or_default()
+}
+
 // ---------------------------------------------------------------------------
 // Rechtsklick-Menü eines Bands
 // ---------------------------------------------------------------------------
@@ -517,7 +559,8 @@ pub(crate) enum Tat {
     Loeschen,
 }
 
-const FLANKEN_STUFEN: [f64; 8] = [6.0, 12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0];
+/// Die üblichen Stufen der Flanke in dB/Okt (Menü, Mausrad); dazwischen stellt Ziehen stufenlos.
+pub(crate) const FLANKEN_STUFEN: [f64; 8] = [6.0, 12.0, 18.0, 24.0, 30.0, 36.0, 42.0, 48.0];
 
 pub(crate) fn band_menue(ui: &mut Ui, m: &MbEinstellung, b: &MbBand) -> Option<Tat> {
     let mut tat = None;
@@ -537,7 +580,7 @@ pub(crate) fn band_menue(ui: &mut Ui, m: &MbEinstellung, b: &MbBand) -> Option<T
         ui.menu_button(titel, |ui| {
             malen::menue_buendig(ui);
             for f in FLANKEN_STUFEN {
-                if malen::menue_eintrag(ui, &format!("{f} dB/Okt"), if (jetzt - f).abs() < 3.0 { malen::HAKEN } else { "" }, true).clicked() {
+                if malen::menue_eintrag(ui, &format!("{f} dB/Okt"), if (jetzt - f).abs() < 0.05 { malen::HAKEN } else { "" }, true).clicked() {
                     tat = Some(Tat::Flanke(obere, f));
                     ui.close();
                 }
@@ -577,8 +620,12 @@ pub fn fenster(ui: &mut Ui, d: &mut super::Inhalt) -> bool {
     let ctx = ui.ctx().clone();
     let plugin_id = d.pl.id.clone();
     let u = Umfeld { plugin_id: &plugin_id, geteilt: d.geteilt, sidechain_gewaehlt: !d.pl.sidechain.is_empty(), umgangen: d.pl.umgangen };
-    let z = zustand(&ctx, &u);
-    let plan = anzeige::Plan::neu(gesamt, z.bereich_db, z.zoom, ui.pixels_per_point());
+    // Anzeigebereich und Zoom stehen im Projekt (`MbEinstellung::ansicht`)
+    let ansicht = match &d.pl.eigen {
+        Some(EigenGeraet::Multiband(m)) => m.ansicht.gueltig(),
+        _ => return false,
+    };
+    let plan = anzeige::Plan::neu(gesamt, ansicht.bereich_db, ansicht.zoom, ui.pixels_per_point());
 
     if let Some(EigenGeraet::Multiband(m)) = &mut d.pl.eigen {
         // Entf löscht die gewählten Bänder (nur wenn dieses Fenster die Tastatur hat)
@@ -652,6 +699,42 @@ mod tests {
     }
 
     #[test]
+    fn balance_folgt_dem_pegel_bei_nur_mitte() {
+        use osynth_modell::MbKanal;
+        // 200 % (nur Mitte), +6 dB: Die Seite wird um 6 dB zurückgenommen und bleibt damit unverändert
+        let b = balance_gekoppelt(6.0, 2.0, MbKanal::Mitte);
+        assert!((b + (1.0 - 10f64.powf(-6.0 / 20.0))).abs() < 1e-12, "{b}");
+        assert!((20.0 * (10f64.powf(6.0 / 20.0) * (1.0 + b)).log10()).abs() < 1e-9, "Seite netto 0 dB");
+        // nur Seite: andere Richtung
+        assert!((balance_gekoppelt(6.0, 2.0, MbKanal::Seite) + b).abs() < 1e-12);
+        // gekoppelt bis 100 %: keine Balance; negativer Pegel: keine (sie kann nur absenken)
+        assert_eq!(balance_gekoppelt(6.0, 1.0, MbKanal::Mitte), 0.0);
+        assert_eq!(balance_gekoppelt(-6.0, 2.0, MbKanal::Mitte), 0.0);
+        // 150 %: der andere Anteil bekommt den Pegel halb (linear gemischt)
+        let h = balance_gekoppelt(6.0, 1.5, MbKanal::Mitte);
+        assert!(h < 0.0 && h > b);
+    }
+
+    #[test]
+    fn flanken_je_modus() {
+        // Minimal rechnet in Stufen von 12 dB/Okt (unter 9: 6), die anderen stufenlos
+        for (gestellt, gerechnet) in [(6.0, 6.0), (7.5, 6.0), (9.0, 12.0), (15.0, 12.0), (18.0, 24.0), (21.0, 24.0), (27.0, 24.0), (30.0, 36.0), (39.0, 36.0), (42.0, 48.0), (48.0, 48.0)] {
+            assert_eq!(flanke_gerechnet(MbModus::Minimal, gestellt), gerechnet, "{gestellt} dB/Okt");
+            assert_eq!(flanke_gerechnet(MbModus::Dynamisch, gestellt), gestellt);
+            assert_eq!(flanke_gerechnet(MbModus::Linear, gestellt), gestellt);
+        }
+        assert_eq!(flanke_text(19.5), "19,5 dB/Okt");
+        assert_eq!(flanke_text(24.0), "24 dB/Okt");
+        let mut m = MbEinstellung::default();
+        m.band_anlegen(200.0, 2000.0);
+        m.baender[0].flanke_unten = 21.0;
+        assert!(matches!(fuer_kurve(&m), std::borrow::Cow::Borrowed(_)));
+        m.modus = MbModus::Minimal;
+        assert_eq!(fuer_kurve(&m).baender[0].flanke_unten, 24.0);
+        assert_eq!(m.baender[0].flanke_unten, 21.0, "das Modell behält den gestellten Wert");
+    }
+
+    #[test]
     fn modell_lesen_und_setzen() {
         let mut m = MbEinstellung::default();
         m.band_anlegen(200.0, 2000.0);
@@ -666,6 +749,8 @@ mod tests {
     fn anlegen_teilen_loesen_am_modell() {
         let ctx = egui::Context::default();
         let u = Umfeld { plugin_id: "t", geteilt: None, sidechain_gewaehlt: false, umgangen: false };
+        // nie die Band-Vorlage „Standard“ aus dem echten Zuhause
+        crate::presets::ordner_vorgeben(Some(std::env::temp_dir().join(format!("osynth-mb-test-{}", std::process::id()))));
         let mut m = MbEinstellung::default();
         let mut aus = None;
         let mut ausgabe = ctx.run_ui(Default::default(), |ui| {

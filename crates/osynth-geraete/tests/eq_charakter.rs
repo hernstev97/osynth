@@ -176,6 +176,83 @@ fn kein_aliasing_durch_die_obertoene() {
 }
 
 #[test]
+fn ein_ton_knapp_unter_der_nyquist_frequenz_bleibt_sauber() {
+    // Der Fehler bis zum zweiten Schritt: Ein Halbband ist bei der halben Abtastrate erst 3 dB
+    // unten. Ein Ton bei 23,5 kHz schwebte hinter dem Hochtasten mit seinem Spiegelbild bei
+    // 24,5 kHz, die Summe traf den Sättiger schon bei 0 dBFS, und es entstand ein Differenzton
+    // bei 1 kHz (−56 dBc im Aliasprofil; Vorbild −111 dBc). Die Kerbe vor dem Sättiger nimmt
+    // beide weg.
+    let fs = 48_000.0;
+    for (f, amp) in [(23_500.0, 1.0), (22_560.0, 1.0), (23_500.0, 1.4), (23_900.0, 1.0)] {
+        let y = ton(&mit(EqCharakter::Dezent, &[]), fs, f, amp);
+        let grund = pegel(&y, fs, f);
+        let rand = fs - 2.0 * f;
+        for stoer in [rand, 2.0 * rand, 3.0 * rand, f - rand, f - 2.0 * rand] {
+            let db = 20.0 * (pegel(&y, fs, stoer).max(1e-12) / grund).log10();
+            assert!(db < -110.0, "Dezent, {f} Hz mit Spitze {amp}: {db:.1} dBc bei {stoer} Hz");
+        }
+    }
+    // „Warm“: Dort bildet das Quadrat denselben Differenzton; mit Kerbe bleibt er unter −70 dBc
+    // (ohne Kerbe −28 dBc)
+    let y = ton(&mit(EqCharakter::Warm, &[]), fs, 23_500.0, 1.0);
+    let db = 20.0 * (pegel(&y, fs, 1000.0).max(1e-12) / pegel(&y, fs, 23_500.0)).log10();
+    assert!(db < -70.0, "Warm, 23,5 kHz: Differenzton {db:.1} dBc");
+}
+
+#[test]
+fn in_den_hoehen_setzt_die_saettigung_spaeter_ein_wie_beim_vorbild() {
+    // (M) „Subtle“: Obertöne beginnen bei 1 kHz an der Vollaussteuerung, bei 5 kHz 1 dB, bei
+    // 10 kHz 1,7 dB darüber, im Bass 3 dB darunter. Bis zum zweiten Schritt setzte die Stufe
+    // bei 10 kHz 1,3 dB zu früh ein und hob die Obertöne in den Höhen wieder an (bei 10 kHz
+    // und +6 dBFS −33 statt −44,6 dBc).
+    let fs = 48_000.0;
+    let e = mit(EqCharakter::Dezent, &[]);
+    let db = |x: f64| 10f64.powf(x / 20.0);
+    // knapp unter dem Einsatz nichts, 1 dB darüber deutlich
+    for (f, einsatz) in [(100.0, -3.0), (1000.0, 0.0), (5000.0, 1.0), (10_000.0, 1.7)] {
+        let h2 = dbc(&ton(&e, fs, f, db(einsatz - 0.3)), fs, f, 2.0);
+        assert!(h2 < -120.0, "{f} Hz, 0,3 dB unter dem Einsatz: H2 {h2:.1} dBc");
+        let h2 = dbc(&ton(&e, fs, f, db(einsatz + 1.0)), fs, f, 2.0);
+        assert!((-74.0..-60.0).contains(&h2), "{f} Hz, 1 dB über dem Einsatz: H2 {h2:.1} dBc (Vorbild rund −67)");
+    }
+    // (M) Pegelreihe mit +6 dB davor, Ausgang +6 dBFS: (Frequenz, Pegeländerung, H2, H3)
+    for (f, v, h2, h3) in [(100.0, -1.74, -31.7, -17.6), (1000.0, -0.38, -31.7, -31.7), (5000.0, -0.32, -36.9, -32.8), (10_000.0, -0.31, -44.6, f64::NAN)] {
+        let y = ton(&e, fs, f, db(6.0));
+        let aenderung = 20.0 * (pegel(&y, fs, f) / db(6.0)).log10();
+        assert!((aenderung - v).abs() < 0.2, "{f} Hz bei +6 dBFS: Pegel {aenderung:+.3} statt {v} dB");
+        let ist = dbc(&y, fs, f, 2.0);
+        assert!((ist - h2).abs() < 5.5, "{f} Hz bei +6 dBFS: H2 {ist:.1} statt {h2} dBc");
+        if h3.is_finite() {
+            let ist = dbc(&y, fs, f, 3.0);
+            assert!((ist - h3).abs() < 4.0, "{f} Hz bei +6 dBFS: H3 {ist:.1} statt {h3} dBc");
+        }
+    }
+}
+
+#[test]
+fn warm_ueber_der_vollaussteuerung_wie_das_vorbild() {
+    // (M) „Warm“ mit +6 dB davor, Eingang 0 dBFS: Bei 100 Hz bleibt die 2. Harmonische bei
+    // −22,2 dBc stehen (bis zum zweiten Schritt wuchs sie hier auf −14 dBc), H3 −21,9 dBc, Pegel
+    // −1,0 dB; bei 1 kHz wächst H2 weiter mit dem Pegel (−21,7 dBc), die Begrenzung beginnt erst.
+    let fs = 48_000.0;
+    let e = mit(EqCharakter::Warm, &[]);
+    let amp = 10f64.powf(5.93 / 20.0);
+    let y = ton(&e, fs, 100.0, amp);
+    let (v, h2, h3) = (20.0 * (pegel(&y, fs, 100.0) / amp).log10() - 0.55, dbc(&y, fs, 100.0, 2.0), dbc(&y, fs, 100.0, 3.0));
+    assert!((v + 1.0).abs() < 0.2, "100 Hz: Pegel {v:+.3} statt −1,0 dB");
+    assert!((h2 + 22.2).abs() < 2.5 && (h3 + 21.9).abs() < 1.5, "100 Hz: H2 {h2:.1} (−22,2), H3 {h3:.1} (−21,9) dBc");
+    // darunter, wo der Sättiger eben einsetzt: H2 −20,3 dBc
+    let y = ton(&e, fs, 100.0, 10f64.powf(1.93 / 20.0));
+    let h2 = dbc(&y, fs, 100.0, 2.0);
+    assert!((h2 + 20.3).abs() < 1.5, "100 Hz bei +2 dBFS: H2 {h2:.1} statt −20,3 dBc");
+    for (f, soll) in [(1000.0, -21.7), (5000.0, -22.2), (10_000.0, -22.2)] {
+        let y = ton(&e, fs, f, amp);
+        let h2 = dbc(&y, fs, f, 2.0);
+        assert!((h2 - soll).abs() < 1.2, "{f} Hz: H2 {h2:.1} statt {soll} dBc");
+    }
+}
+
+#[test]
 fn umschalten_des_charakters_knackt_nicht_und_ist_blockunabhaengig() {
     let fs = 48_000.0;
     let n = 48_000;

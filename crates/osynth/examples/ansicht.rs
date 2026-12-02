@@ -90,6 +90,7 @@
 //! Multiband-Dynamik im Aussehen ihres Vorbilds (OSY-61, `ansicht_teile/multiband.rs`): `mb-leer`,
 //! `mb-drei`, `mb-band`, `mb-experte`, `mb-luecke`, `mb-regelung`, `mb-ueber`, `mb-teilen`,
 //! `mb-mehrere`, `mb-analyzer`, `mb-ausgang`, `mb-kontext`, `mb-umgangen`, `mb-sechs`,
+//! `mb-ohne-platz`, `mb-minimal`, `mb-vorlage`,
 //! `mb-vorbild`, `mb-vorbild-band` (Breite × Höhe ist die Fenstergröße, Vorgabe 900 × 584); mit
 //! der ganzen App `mb-app`, `mb-app-kette`.
 //!
