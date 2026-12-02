@@ -9,6 +9,14 @@
 //! Bedienfelds), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
 //! `fenster-auto` (dynamisches Band mit automatischer Schwelle auf gleichmäßigem Material: Das
 //! Band arbeitet mit der halben Dynamik, ge-16).
+//! `fenster-preset` (Preset-Menü im Fensterkopf offen), `fenster-kontext` (Rechtsklick-Menü eines
+//! Bands), `fenster-art` (Auswahlfeld „Art“ im Bedienfeld offen), `fenster-maus-power` (Maus über
+//! dem Ein/Aus-Knopf im Kopf).
+//! Die anderen eigenen Geräte allein (UI-Feinschliff, Paket G): `limiter-fenster`,
+//! `limiter-fenster-erweitert`, `limiter-fenster-leer` (ohne Signal), `limiter-fenster-stark`
+//! (starke Pegelminderung), `limiter-fenster-umgangen`, `werkzeug-fenster`,
+//! `werkzeug-fenster-mono` (Mono und Phase an, Korrelation negativ), `werkzeug-fenster-umgangen`,
+//! `werkzeug-fenster-leer`, `komp-fenster` (Kompressor: derselbe Fensterkopf).
 //! Szenen mit der ganzen App (Breite × Höhe ist der Monitor): `app-fenster` (Fenster über dem
 //! Arrangement), `kette` (Geräte-Kette mit Kurzfassung), `mixer` (EQ-Vorschau im Kanalzug),
 //! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `leiste` (Leiste
@@ -279,10 +287,138 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
         "fenster-dynamik" | "fenster-auto" => eigen::eq::waehlen(&hh.ctx, &id, Some(3)),
         _ => {}
     }
+    if matches!(szene, "fenster-art" | "fenster-kontext") {
+        eigen::eq::waehlen(&hh.ctx, &id, Some(2));
+    }
     let mut z = Zufall(0x9E37_79B9_7F4A_7C15);
     for _ in 0..14 {
         if let Some(t) = hh.state().geteilt.clone() {
             material(&t, &e, &mut z);
+        }
+        hh.step();
+    }
+    let ziel: Option<(&str, PointerButton, bool)> = match szene {
+        "fenster-preset" => Some(("Preset: Standard", PointerButton::Primary, true)),
+        "fenster-art" => Some(("Art: Glocke", PointerButton::Primary, true)),
+        "fenster-kontext" => Some(("Band 3", PointerButton::Secondary, true)),
+        "fenster-maus-power" => Some(("Umgehen", PointerButton::Primary, false)),
+        _ => None,
+    };
+    if let Some((name, taste, klicken)) = ziel {
+        let p = hh.query_all_by_label(name).last().map(|n| n.rect().center()).unwrap_or_else(|| panic!("{name} fehlt"));
+        hh.event(Event::PointerMoved(p));
+        if klicken {
+            hh.event(Event::PointerButton { pos: p, button: taste, pressed: true, modifiers: Modifiers::NONE });
+            hh.step();
+            hh.event(Event::PointerButton { pos: p, button: taste, pressed: false, modifiers: Modifiers::NONE });
+        }
+        for _ in 0..4 {
+            if let Some(t) = hh.state().geteilt.clone() {
+                material(&t, &e, &mut z);
+            }
+            hh.step();
+        }
+    }
+    speichern(&mut hh, aus, szene, b, h, ppp);
+}
+
+/// Limiter, Kanal-Werkzeug und Kompressor allein in einem Fenster (UI-Feinschliff, Paket G).
+fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
+    let mut kanal = Kanal::default();
+    let art = if szene.starts_with("limiter") {
+        EigenArt::Limiter
+    } else if szene.starts_with("werkzeug") {
+        EigenArt::Werkzeug
+    } else {
+        EigenArt::Kompressor
+    };
+    let pl = kanal.eigenes_geraet_hinzufuegen(art);
+    pl.umgangen = szene.ends_with("-umgangen");
+    let leer = szene.ends_with("-leer");
+    match &mut pl.eigen {
+        Some(EigenGeraet::Limiter(e)) if !leer => {
+            e.verstaerkung_db = if szene.ends_with("-stark") { 21.5 } else { 8.5 };
+            e.deckel_db = -1.0;
+            e.ueberabtastung = LimiterUeberabtastung::X4;
+            e.true_peak = true;
+        }
+        Some(EigenGeraet::Werkzeug(e)) if !leer => {
+            e.gain_db = -1.5;
+            e.breite = 1.25;
+            e.bass_mono = true;
+            e.bass_mono_hz = 130.0;
+            e.dc_filter = true;
+            if szene.ends_with("-mono") {
+                e.mono = true;
+                e.phase_l = true;
+                e.gain_db = -20.0;
+                e.balance = -0.35;
+            }
+        }
+        _ => {}
+    }
+    let t = Geteilt::neu(pl.eigen.as_ref().unwrap());
+    match art {
+        EigenArt::Limiter if !leer => {
+            let stark = szene.ends_with("-stark");
+            let hub = if stark { 4.2 } else { 1.0 };
+            for i in 0..osynth_geraete::LIMITER_VERLAUF_N {
+                let phase = (i % 32) as f32 / 32.0;
+                let kick = (-phase * 9.0).exp();
+                let snare = if (i % 64) >= 32 { (-(((i % 64) - 32) as f32 / 32.0) * 11.0).exp() * 0.85 } else { 0.0 };
+                let basis = 0.34 + 0.14 * (i as f32 * 0.21).sin().abs();
+                let ein = ((basis + 0.88 * kick + 0.72 * snare) * hub).min(1.65 * hub);
+                let deck = 0.891f32;
+                let ausg = ein.min(deck);
+                let gr = if ein > deck { 20.0 * (ein / deck).log10() } else { 0.0 };
+                t.anzeige.limiter_verlauf.schieben(ein, ausg, gr);
+            }
+        }
+        _ => {}
+    }
+    // Pegel und Kennzahlen: vor jedem Bild neu, wie von der Engine (die Anzeige liest und leert sie)
+    let stark = szene.ends_with("-stark");
+    let mono = szene.ends_with("-mono");
+    let pegel = move |t: &Geteilt| match art {
+        EigenArt::Limiter if !leer => {
+            t.anzeige.aus_spitze[0].setzen(0.87);
+            t.anzeige.aus_spitze[1].setzen(0.84);
+            t.anzeige.limiter_tp_db.setzen(-1.0);
+            t.anzeige.limiter_lufs_kurz.setzen(if stark { -5.2 } else { -8.6 });
+            t.anzeige.minderung_db.setzen(if stark { 12.6 } else { 3.8 });
+            t.anzeige.minderung_max_db.setzen(if stark { 17.3 } else { 5.4 });
+        }
+        EigenArt::Werkzeug if !leer => {
+            t.anzeige.aus_spitze[0].setzen(0.62);
+            t.anzeige.aus_spitze[1].setzen(0.55);
+            t.anzeige.korrelation.setzen(if mono { -0.42 } else { 0.76 });
+        }
+        _ => {}
+    };
+    let zustand = Allein { pl: pl.clone(), status: osynth_engine::Status::default(), wahl: Vec::new(), geteilt: Some(t) };
+    let id = zustand.pl.id.clone();
+    let mut hh = Harness::builder()
+        .with_size(vec2(b, h))
+        .with_pixels_per_point(ppp)
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(theme::einrichten)
+        .wgpu()
+        .build_ui_state(
+            |ui, z: &mut Allein| {
+                let r = ui.ctx().content_rect();
+                let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                kind.set_clip_rect(r);
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                eigen::inhalt(&mut kind, &mut d);
+            },
+            zustand,
+        );
+    if szene.ends_with("-erweitert") {
+        eigen::limiter::erweitert_setzen(&hh.ctx, &id, true);
+    }
+    for _ in 0..6 {
+        if let Some(t) = hh.state().geteilt.clone() {
+            pegel(&t);
         }
         hh.step();
     }
@@ -323,7 +459,12 @@ fn main() {
     let szene = a[5].clone();
     std::fs::create_dir_all(&aus).unwrap();
     if szene.starts_with("fenster") {
+        // Presets nie aus dem echten Ordner des Benutzers
+        osynth::presets::ordner_vorgeben(Some(aus.join(format!("presets-{szene}-{b}"))));
         return fenster_allein(&aus, b, h, ppp, &szene);
+    }
+    if ["limiter-fenster", "werkzeug-fenster", "komp-fenster"].iter().any(|v| szene.starts_with(v)) {
+        return geraet_allein(&aus, b, h, ppp, &szene);
     }
     let tmp = std::env::temp_dir().join(format!("osynth-eq-bild-{}-{szene}-{b}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
