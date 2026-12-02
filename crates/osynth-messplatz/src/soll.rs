@@ -156,23 +156,6 @@ pub fn vorecho_linfir(geraet: &Referenz, abtastrate: u32, schwellen_db: &[f64]) 
     Some((vor, dauern))
 }
 
-/// Wert der idealen bandbegrenzten Interpolation (Whittaker-Shannon) eines endlichen Signals
-/// an der Stelle `t` (in Samples): Σ x[n] · si(t − n) über alle Samples, ohne Fenster.
-pub fn shannon(x: &[f32], t: f64) -> f64 {
-    if t == t.floor() {
-        return if t >= 0.0 && (t as usize) < x.len() { x[t as usize] as f64 } else { 0.0 };
-    }
-    // sin(π(t − n)) = sin(πt) · (−1)^n
-    let mut summe = 0.0f64;
-    for (n, v) in x.iter().enumerate() {
-        if *v != 0.0 {
-            let glied = *v as f64 / (t - n as f64);
-            summe += if n % 2 == 0 { glied } else { -glied };
-        }
-    }
-    (PI * t).sin() / PI * summe
-}
-
 /// Höchster Wert zwischen den Samples der Folge „Wechsel“ (+a, −a … mit Phasensprung nach
 /// `halb` Samples): in der Mitte zwischen den beiden gleichen Samples addieren sich alle
 /// Glieder der Interpolation, (4a/π) · Σ_{k<halb} 1/(2k + 1).

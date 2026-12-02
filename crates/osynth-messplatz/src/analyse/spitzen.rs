@@ -19,8 +19,8 @@ pub const BS1770_MITTE: f64 = 23.5;
 
 /// Grobe Suche: Kaiser-Spaltfunktion mit dieser halben Breite (in Samples) und diesem Beta,
 /// auf dem 8-fachen Raster.
-pub const SUCH_HALB: usize = 16;
-pub const SUCH_BETA: f64 = 9.0;
+pub const SUCH_HALB: usize = 32;
+pub const SUCH_BETA: f64 = 10.0;
 pub const SUCH_FAKTOR: usize = 8;
 /// Verfeinerung: halbe Breite und Beta des Kerns, Teilung des feinen Rasters je Sample.
 pub const FEIN_HALB: usize = 4096;
@@ -30,6 +30,10 @@ pub const FEIN_TEILE: usize = 64;
 /// höchstens so viele.
 pub const KANDIDATEN_AB: f64 = 0.9;
 pub const KANDIDATEN_MAX: usize = 1024;
+/// So viele der höchsten verfeinerten Stellen werden zum Schluss ohne Fenster nachgerechnet.
+pub const SHANNON_STELLEN: usize = 8;
+/// Verfeinerung: so oft darf der Ausschnitt dem Anstieg nachrücken.
+pub const NACHRUECKEN_MAX: usize = 8;
 /// So viele Stellen über dem Deckel nennt das Ergebnis.
 const STELLEN_MAX: usize = 32;
 
@@ -137,7 +141,53 @@ fn fein_wert(x: &[f32], q: i64) -> f64 {
     summe
 }
 
-/// Genauer True Peak eines Kanals: (linearer Wert, Lage in Samples, verfeinerte Stellen,
+/// Wert der idealen bandbegrenzten Interpolation (Whittaker-Shannon) eines endlichen Signals
+/// an der Stelle `t` (in Samples): Σ x[n] · si(t − n) über alle Samples, ohne Fenster.
+/// Gerechnet als sin(πt)/π · Σ (−1)^n · x[n] / (t − n); auf einem Sample ist es das Sample.
+pub fn shannon(x: &[f32], t: f64) -> f64 {
+    if t == t.floor() {
+        return if t >= 0.0 && (t as usize) < x.len() { x[t as usize] as f64 } else { 0.0 };
+    }
+    let mut summe = 0.0f64;
+    for (n, v) in x.iter().enumerate() {
+        if *v != 0.0 {
+            let glied = *v as f64 / (t - n as f64);
+            summe += if n % 2 == 0 { glied } else { -glied };
+        }
+    }
+    (PI * t).sin() / PI * summe
+}
+
+/// Höchster Betrag einer Funktion auf dem Raster q/64 in der Nähe von `q0`: Ausschnitt von
+/// ±`weite` Punkten; liegt der höchste am Rand, rückt der Ausschnitt nach (höchstens
+/// [`NACHRUECKEN_MAX`]-mal). Dann Parabel durch den höchsten Punkt und seine Nachbarn.
+/// Liefert (Wert, Lage in 1/64 Samples).
+fn gipfel(f: impl Fn(i64) -> f64, mut q0: i64, weite: i64) -> (f64, f64) {
+    let (mut wert, mut lage) = (0.0f64, q0 as f64);
+    for _ in 0..=NACHRUECKEN_MAX {
+        let werte: Vec<f64> = (-weite..=weite).map(|j| f(q0 + j).abs()).collect();
+        let (v, i) = groesster(werte.iter().copied());
+        (wert, lage) = (v, (q0 + i as i64 - weite) as f64);
+        if i == 0 || i + 1 == werte.len() {
+            q0 += i as i64 - weite;
+            continue;
+        }
+        let (a, b, c) = (werte[i - 1], werte[i], werte[i + 1]);
+        let nenner = a - 2.0 * b + c;
+        if nenner < 0.0 {
+            let p = 0.5 * (a - c) / nenner;
+            wert = b - 0.25 * (a - c) * p;
+            lage += p;
+        }
+        break;
+    }
+    (wert, lage)
+}
+
+/// Genauer True Peak eines Kanals in drei Schritten: grobe Suche auf dem 8-fachen Raster,
+/// Verfeinerung der höchsten Stellen mit dem langen Fensterkern, zum Schluss die höchsten
+/// [`SHANNON_STELLEN`] davon mit der Interpolation ohne Fenster ([`shannon`]).
+/// (linearer Wert, Lage in Samples, verfeinerte Stellen,
 /// Obergrenze erreicht).
 pub fn genau(x: &[f32]) -> (f64, f64, u32, bool) {
     let n_ein = x.len() as i64;
@@ -171,27 +221,16 @@ pub fn genau(x: &[f32]) -> (f64, f64, u32, bool) {
     let begrenzt = stellen.len() > KANDIDATEN_MAX;
     stellen.truncate(KANDIDATEN_MAX);
     let schritt = (FEIN_TEILE / SUCH_FAKTOR) as i64; // feine Punkte je grobem Punkt
-    let weite = schritt + 1;
+    // Schritt 2: jede Stelle mit dem Fensterkern verfeinern
+    let mut fein: Vec<(f64, f64)> = stellen.iter().map(|&m| gipfel(|q| fein_wert(x, q), (m as i64 - halb * faktor) * schritt, schritt)).collect();
+    fein.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+    // Schritt 3: die höchsten ohne Fenster nachrechnen
     let (mut bester, mut beste_lage) = (hoechst, lage_hoechst as f64 / faktor as f64 - halb as f64);
-    for &m in &stellen {
-        // Lage der Stelle auf dem feinen Raster (in 1/64 Samples)
-        let q0 = (m as i64 - halb * faktor) * schritt;
-        let werte: Vec<f64> = (-weite..=weite).map(|j| fein_wert(x, q0 + j).abs()).collect();
-        let (v, i) = groesster(werte.iter().copied());
-        let (mut wert, mut lage) = (v, (q0 + i as i64 - weite) as f64);
-        if i > 0 && i + 1 < werte.len() {
-            // Parabel durch den höchsten Punkt und seine Nachbarn
-            let (a, b, c) = (werte[i - 1], werte[i], werte[i + 1]);
-            let nenner = a - 2.0 * b + c;
-            if nenner < 0.0 {
-                let p = 0.5 * (a - c) / nenner;
-                wert = b - 0.25 * (a - c) * p;
-                lage += p;
-            }
-        }
+    for &(_, lage) in fein.iter().take(SHANNON_STELLEN) {
+        let (wert, q) = gipfel(|q| shannon(x, q as f64 / FEIN_TEILE as f64), crate::runden(lage) as i64, 4);
         if wert > bester {
             bester = wert;
-            beste_lage = lage / FEIN_TEILE as f64;
+            beste_lage = q / FEIN_TEILE as f64;
         }
     }
     (bester, beste_lage, stellen.len() as u32, begrenzt)

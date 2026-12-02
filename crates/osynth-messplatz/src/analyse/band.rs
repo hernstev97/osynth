@@ -78,7 +78,11 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, amplitude: f64, aus
 
     let bezuege: Vec<f64> = abschnitte.iter().map(|a| bezug(amplitude, ausloeser, periode, a, sicht)).collect();
     let abschnitt_von = |n: usize| abschnitte.iter().position(|a| n < a.start + a.laenge).unwrap_or(abschnitte.len() - 1);
+    // Stützstellen je Abschnitt: Fenstermitte im Abschnitt und Fensterende nicht hinter seinem
+    // Ende. Fenster, die in den nächsten Abschnitt reichen, sehen schon dessen Regelung; sie
+    // stehen nur im Verlauf (`zwischen`).
     let mut stellen: Vec<Vec<Stelle>> = vec![Vec::new(); abschnitte.len()];
+    let mut alle: Vec<Stelle> = Vec::new();
     for i in 0..=anzahl.saturating_sub(w) {
         if i + w > anzahl {
             break;
@@ -92,7 +96,11 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, amplitude: f64, aus
         }
         let (dre, dim) = (s_re[i + w] - s_re[i], s_im[i + w] - s_im[i]);
         let c = 2.0 / w as f64 * (dre * dre + dim * dim).sqrt();
-        stellen[mitte].push(Stelle { lage: n0 as f64 + w as f64 / 2.0, g_db: db(c / b) });
+        let stelle = Stelle { lage: n0 as f64 + w as f64 / 2.0, g_db: db(c / b) };
+        alle.push(stelle);
+        if letzter == mitte {
+            stellen[mitte].push(stelle);
+        }
     }
 
     let mut streuung_db = 0.0f64;
@@ -113,7 +121,6 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, amplitude: f64, aus
         spruenge.push(sprung(&abschnitte[i - 1], &abschnitte[i], &stellen[i - 1], &stellen[i], w as f64, "im letzten Fenster", fs)?);
     }
 
-    let alle: Vec<Stelle> = stellen.iter().flatten().copied().collect();
     let raster = alle.len().div_ceil(VERLAUF_PUNKTE).max(1);
     let verlauf = Verlauf { zeit_s: alle.iter().step_by(raster).map(|s| s.lage / fs).collect(), verstaerkung_db: alle.iter().step_by(raster).map(|s| s.g_db).collect() };
     Ok(Zeitverhalten {

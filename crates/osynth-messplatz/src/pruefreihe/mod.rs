@@ -405,8 +405,8 @@ pub fn laufen(opt: &Optionen) -> Result<Lauf, String> {
                 Ok(v) => {
                     // Betrag nur, wo beide Seiten mindestens −60 dB haben (in einer Kerbe steht dort Rundung)
                     let zahl = |ende: &str| v.kennzahlen.iter().find(|k| k.name.ends_with(ende)).map(|k| k.wert.abs()).unwrap_or(f64::INFINITY);
-                    l.grenze(15, &fall.name, "Summe der Teile gegen das ganze Gerät: Betrag (wo beide ≥ −60 dB)", zahl("(beide ≥ −60 dB): größte Abweichung"), 1e-4, "dB");
-                    l.grenze(15, &fall.name, "Summe der Teile gegen das ganze Gerät: Phase", v.kennzahlen.iter().filter(|k| k.name.starts_with("Phase") && k.name.ends_with("größte Abweichung")).map(|k| k.wert.abs()).fold(0.0, f64::max), 1e-3, "°");
+                    l.grenze(15, &fall.name, "Summe der Teile gegen das ganze Gerät: Betrag (wo beide ≥ −60 dB)", zahl("Betrag, wo beide über −60 dB liegen: größte Abweichung"), 1e-4, "dB");
+                    l.grenze(15, &fall.name, "Summe der Teile gegen das ganze Gerät: Phase", zahl("Phase: größte Abweichung"), 1e-3, "°");
                 }
                 Err(e) => lauf.fehler.push(format!("{}: Vergleich mit dem ganzen Gerät: {e}", fall.name)),
             },

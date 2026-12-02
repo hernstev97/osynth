@@ -8,7 +8,8 @@ use rustfft::FftPlanner;
 
 /// Schwellen relativ zur Spitze, zu denen Dauern gemeldet werden.
 pub const SCHWELLEN_DB: [f64; 3] = [-60.0, -80.0, -100.0];
-/// Mittenfrequenzen der Oktavbänder; benutzt werden die mit fc · √2 < fs/2.
+/// Mittenfrequenzen der Oktavbänder; benutzt werden die mit fc · 2^1,5 < fs/2 (dort ist das
+/// Bandfilter auf −88 dB gefallen und wird von der halben Abtastrate nicht abgeschnitten).
 pub const BAND_MITTEN_HZ: [f64; 10] = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 /// Breite des Bandfilters: Standardabweichung der Gauß-Glocke über log2(f), in Oktaven.
 pub const BAND_SIGMA_OKTAVEN: f64 = 1.0 / 3.0;
@@ -88,7 +89,7 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, vorlauf: usize, hoehe: f64, laenge:
     let geordnet = |puffer: &[Komplex]| -> Vec<f64> { (0..n).map(|i| puffer[(i + n - vorn) % n].norm() / n as f64).collect() };
     let mut baender = Vec::new();
     for fc in BAND_MITTEN_HZ {
-        if fc * std::f64::consts::SQRT_2 >= fs / 2.0 {
+        if fc * 2f64.powf(1.5) >= fs / 2.0 {
             continue;
         }
         let gewicht: Vec<f64> = (0..n / 2).map(|k| if k == 0 { 0.0 } else { 2.0 * bandgewicht(k as f64 * fs / n as f64, fc) }).collect();

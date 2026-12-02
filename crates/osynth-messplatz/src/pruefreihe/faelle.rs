@@ -355,7 +355,7 @@ fn neue(f: &mut Vec<Pruefall>, schnell: bool, raten: &[u32]) {
         let p = komp_periode(fs);
         // Auslöser bei einem Viertel der Messfrequenz im Hauptsignal; das Kammfilter des Geräts löscht den Messton
         let haupt = Ausloeser { periode: 4 * p, ziel: AusloeserZiel::Haupt, kanal: AusloeserKanal::Beide };
-        f.push(Pruefall { gruppe: 10, name: format!("band_haupt_{fs}"), referenz: bandkompressor(0.05, 0.2, 4 * p, p, false), weg: Weg::Plugin, abtastrate: fs, plan: plan_band(fs, p, 0.2, haupt, None, &[-50.0, -10.0, -50.0], &[0.3, 1.0, 4.0]), ..Pruefall::leer() });
+        f.push(Pruefall { gruppe: 10, name: format!("band_haupt_{fs}"), referenz: bandkompressor(0.05, 0.2, 4 * p, p, false), weg: Weg::Plugin, abtastrate: fs, plan: plan_band(fs, p, 0.5, haupt, None, &[-50.0, -16.0, -50.0], &[0.3, 1.0, 4.0]), ..Pruefall::leer() });
         // Auslöser an der Sidechain, gleiche Frequenz wie der Messton
         let neben = Ausloeser { periode: p, ziel: AusloeserZiel::Sidechain, kanal: AusloeserKanal::Beide };
         for weg in [Weg::Plugin, Weg::Programm] {

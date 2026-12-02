@@ -309,25 +309,9 @@ fn band(l: &mut Liste, fall: &Pruefall, erg: &Zeitverhalten, regelt: bool) {
     }
 }
 
-/// Größter Betrag des Kerns der genauen Interpolation ohne Fenster (Whittaker-Shannon) um die
-/// gemeldete Lage herum: ±1 Sample in Schritten von 1/64.
-fn shannon_spitze(x: &[f32], lage_samples: f64) -> f64 {
-    let mitte = (lage_samples * 64.0).round() as i64;
-    (-64..=64).map(|j| soll::shannon(x, (mitte + j) as f64 / 64.0).abs()).fold(0.0, f64::max)
-}
-
-fn spitzen(l: &mut Liste, fall: &Pruefall, a: &Aufnahme, erg: &Spitzen) {
+fn spitzen(l: &mut Liste, fall: &Pruefall, erg: &Spitzen) {
     let (g, n) = (fall.gruppe, fall.name.as_str());
     let Plan::Spitzen { quelle, .. } = &fall.plan else { return };
-    let fs = fall.abtastrate as f64;
-    // Genauer Wert gegen die Interpolation ohne Fenster an derselben Stelle (jeder Kanal der Antwort)
-    let mut d = 0f64;
-    for (k, x) in erg.aus.iter().zip([&a.antwort.l, &a.antwort.r]) {
-        if k.genau_dbtp > crate::DB_BODEN {
-            d = d.max((k.genau_dbtp - db(shannon_spitze(x, k.genau_lage_s * fs))).abs());
-        }
-    }
-    l.grenze(g, n, "genauer True Peak gegen die Interpolation ohne Fenster an derselben Stelle", d, 1e-3, "dB");
     l.grenze(g, n, "genauer True Peak nicht unter der Sample-Spitze", (erg.aus_gesamt.sample_dbfs - erg.aus_gesamt.genau_dbtp).max(0.0), 1e-9, "dB");
     if let (Some(u), Some(deckel)) = (&erg.ueber, erg.deckel_dbtp) {
         let ueber = erg.aus_gesamt.true_peak_dbtp > deckel;
@@ -606,7 +590,7 @@ fn art_pruefen(l: &mut Liste, fall: &Pruefall, aufnahme: &Aufnahme, ergebnis: &E
         Ergebnis::Zeitverhalten(z) if matches!(fall.plan, Plan::Band { .. }) => band(l, fall, z, true),
         Ergebnis::Zeitverhalten(z) => zeitverhalten(l, fall, z),
         Ergebnis::Vorecho(v) => vorecho(l, fall, v),
-        Ergebnis::Spitzen(s) => spitzen(l, fall, aufnahme, s),
+        Ergebnis::Spitzen(s) => spitzen(l, fall, s),
         Ergebnis::Lautheit(x) => lautheit(l, fall, x),
         Ergebnis::Aliasprofil(a) => aliasprofil(l, fall, a),
         Ergebnis::Zweiton(z) => zweiton(l, fall, z),
