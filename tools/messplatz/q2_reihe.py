@@ -394,14 +394,19 @@ def proq4(fl):
 def eigen(fl):
     """Kanal-EQ, Band 1 (Platz 0): IDs 16 + k und 400 + k."""
     b = fl["band"]
-    s = [t(18, {"glocke": 0, "tief": 1, "hoch": 2}[b["typ"]]), t(19, b["f"]), t(20, b["gain"]), t(21, b["q"]),
+    # Güte: Bei der Glocke zählt das Vorbild √2-mal so hoch wie das Modell (Q 1 dort = 0,7071
+    # hier); beim Shelf ist sein Q das Quadrat unseres q / 0,7071 (`eq::dynamik::guete_vorbild`)
+    q = b["q"] / math.sqrt(2.0) if b["typ"] == "glocke" else math.sqrt(b["q"] / 2.0)
+    s = [t(18, {"glocke": 0, "tief": 1, "hoch": 2}[b["typ"]]), t(19, b["f"]), t(20, b["gain"]), t(21, round(q, 9)),
          t(24, b["dyn"] if b["dyn_an"] else 0.0)]
     if b["flanke"] != 12:
         s.append(t(22, {6: 0, 24: 3, 48: 5}[b["flanke"]]))
     auto = b["feld_auto"] or b["schwelle"] == "auto"
     s.append(t(26, 1 if auto else 0))
     if not auto:
-        s.append(t(25, b["schwelle"]))
+        # −60 dB: Das Vorbild stand in diesem Fall in Wahrheit auf −56 dB (seine Skala ist
+        # unter −45 dB nicht linear; Anzeige im Messbericht)
+        s.append(t(25, -56.0 if b["schwelle"] == -60 else b["schwelle"]))
     if EIGEN_NEU:
         s += [t(408, 2 if b["spektral"] else 1), t(409, (50.0 if b["feld_auto"] else b["attack"]) / 100.0), t(410, (50.0 if b["feld_auto"] else b["release"]) / 100.0)]
         if b["ausloeser"] == "frei":

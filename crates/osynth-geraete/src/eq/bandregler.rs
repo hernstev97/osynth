@@ -26,7 +26,7 @@
 //!
 //! # Detektor (M)
 //! * Glocke: Bandpass zweiter Ordnung bei der Bandfrequenz, Güte 1,073 · Q (Zählung des
-//!   Vorbilds). Hüllkurve aus Bandpass und seinen beiden um 90° gedrehten Ausgängen
+//!   Vorbilds, siehe `dynamik::guete_vorbild`). Hüllkurve aus Bandpass und seinen beiden um 90° gedrehten Ausgängen
 //!   (`b² − t·h`): für einen Ton ohne Welligkeit.
 //! * Shelf: Tief- bzw. Hochpass zweiter Ordnung bei der Shelf-Frequenz, gleiche Güte, bei
 //!   jeder Flanke des Shelfs.
@@ -40,7 +40,7 @@
 //! und Hochpass. Für einen Ton ist auch das ohne Welligkeit.
 //!
 //! Der Pegel ist der Spitzenwert: Ein Sinus mit der Spitze −20 dBFS im Durchlass ergibt −20 dBFS.
-use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, DETEKTOR_Q_FAKTOR, FREI_Q, Q_ZAEHLUNG, ZeitKoeffizienten, Zeitglied, attack_s, kennlinie2_betrag, knie_breite, release_s};
+use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeitglied, attack_s, detektor_guete, kennlinie2_betrag, knie_breite, release_s};
 use super::{BLENDE_S, GLEITZEIT_S, TAKT};
 use crate::bausteine::filter::{Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{Einpol, LogRampe, Rampe};
@@ -51,8 +51,6 @@ use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_FLANKEN, EqKanal, EqTy
 pub const UNTERTAKT: usize = 4;
 /// Glättung der Leistungen für die Hüllkurve von Tief- und Hochpass in Sekunden
 const VERHAELTNIS_ZEIT_S: f64 = 0.005;
-/// Grenzen der Detektorgüte
-const DETEKTOR_Q_GRENZEN: (f64, f64) = (0.05, 80.0);
 
 /// Zustandsvariablenfilter zweiter Ordnung (TPT), zwei Kanäle.
 #[derive(Clone, Copy, Debug, Default)]
@@ -149,9 +147,9 @@ impl Detektor {
         }
     }
 
-    /// Güte des Detektorfilters für die Güte `q` des Bands (Modell).
-    pub fn guete(q: f64) -> f64 {
-        (DETEKTOR_Q_FAKTOR * Q_ZAEHLUNG * q).clamp(DETEKTOR_Q_GRENZEN.0, DETEKTOR_Q_GRENZEN.1)
+    /// Güte des Detektorfilters der Art `art` für die Güte `q` des Bands (Modell).
+    pub fn guete(art: DetektorArt, q: f64) -> f64 {
+        detektor_guete(if art == DetektorArt::Bandpass { EqTyp::Glocke } else { EqTyp::TiefenRegal }, q)
     }
 
     /// Filter einstellen. Band: `frequenz` und `q` des Bands. Frei: `tief` und `hoch` in Hz.
@@ -171,7 +169,7 @@ impl Detektor {
             self.vor.setzen(a, FREI_Q, abtastrate);
             self.haupt.setzen(b, FREI_Q, abtastrate);
         } else {
-            self.haupt.setzen(frequenz, Detektor::guete(q), abtastrate);
+            self.haupt.setzen(frequenz, Detektor::guete(art, q), abtastrate);
         }
     }
 
@@ -654,6 +652,7 @@ impl Bandregler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eq::dynamik::Q_ZAEHLUNG;
     use std::f64::consts::TAU;
 
     /// Spitze, die der Detektor für einen Ton der Frequenz `f` mit der Spitze `a` meldet, in dB.
@@ -704,7 +703,8 @@ mod tests {
             (DetektorArt::Hochpass, 200.0, -28.0),
         ] {
             let mut d = Detektor::neu(fs);
-            d.einstellen(art, 1000.0, 0.71 / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            // Q 0,71 am Vorbild ist beim Shelf q 0,5958 im Modell
+            d.einstellen(art, 1000.0, 0.5958, 0.0, 0.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.6, "{art:?} {f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 0.01, "{art:?} {f} Hz: Welligkeit {welligkeit} dB");

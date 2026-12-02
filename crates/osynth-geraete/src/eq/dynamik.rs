@@ -424,6 +424,23 @@ pub const Q_ZAEHLUNG: f64 = std::f64::consts::SQRT_2;
 /// Güte des Detektorfilters je Güte des Bands in der Zählung des Vorbilds (M: Bandpass,
 /// Tief- und Hochpass zweiter Ordnung; 50 Hz … 6 kHz auf 0,1 dB).
 pub const DETEKTOR_Q_FAKTOR: f64 = 1.073;
+/// Grenzen der Detektorgüte
+pub const DETEKTOR_Q_GRENZEN: (f64, f64) = (0.05, 80.0);
+
+/// Güte eines Bands in der Zählung des Vorbilds. Glocke: √2 · q. Shelf: (q / Q0)², denn die
+/// Kurve seines Shelfs mit Q 0,4 / 0,71 / 1,2 ist die unseres Shelfs mit q 0,46 / 0,60 / 0,77
+/// (M: Plateau neben der Eckfrequenz, `k_knie_tief_*`; sein Q 1 ist unser Butterworth).
+pub fn guete_vorbild(typ: EqTyp, q: f64) -> f64 {
+    match typ {
+        EqTyp::TiefenRegal | EqTyp::HoehenRegal => (q / crate::bausteine::filter::Q0).powi(2),
+        _ => q * Q_ZAEHLUNG,
+    }
+}
+
+/// Güte des Detektorfilters für ein Band der Art `typ` mit der Güte `q` (Modell). (M)
+pub fn detektor_guete(typ: EqTyp, q: f64) -> f64 {
+    (DETEKTOR_Q_FAKTOR * guete_vorbild(typ, q)).clamp(DETEKTOR_Q_GRENZEN.0, DETEKTOR_Q_GRENZEN.1)
+}
 /// Güte der beiden Filter des freien Auslösers, Hoch- und Tiefpass zweiter Ordnung (M)
 pub const FREI_Q: f64 = 0.81;
 /// Knie: Anteil, der mit der Dynamik wächst, in dB je dB² (M: 1 … 30 dB auf 0,25 dB)
@@ -482,7 +499,7 @@ pub fn knie_breite(typ: EqTyp, q: f64, dynamik_db: f64) -> f64 {
     let grund = match typ {
         EqTyp::TiefenRegal => KNIE_TIEF_DB,
         EqTyp::HoehenRegal => KNIE_HOCH_DB,
-        _ => tabelle(q * Q_ZAEHLUNG, &KNIE_GLOCKE),
+        _ => tabelle(guete_vorbild(typ, q), &KNIE_GLOCKE),
     };
     grund + KNIE_JE_DB2 * dynamik_db * dynamik_db
 }
@@ -504,7 +521,7 @@ fn wirksame_frequenz(typ: EqTyp, frequenz: f64, q: f64) -> f64 {
     match typ {
         EqTyp::TiefenRegal => frequenz * ATTACK_TIEF.1,
         EqTyp::HoehenRegal => frequenz * ATTACK_HOCH.1,
-        _ => frequenz * tabelle(q * Q_ZAEHLUNG, &ATTACK_FREQ_FAKTOR),
+        _ => frequenz * tabelle(guete_vorbild(typ, q), &ATTACK_FREQ_FAKTOR),
     }
 }
 
@@ -514,7 +531,7 @@ pub fn attack_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> f64 {
     let kurz = match typ {
         EqTyp::TiefenRegal => ATTACK_TIEF.0,
         EqTyp::HoehenRegal => ATTACK_HOCH.0,
-        _ => tabelle(q * Q_ZAEHLUNG, &ATTACK_MIN_MS),
+        _ => tabelle(guete_vorbild(typ, q), &ATTACK_MIN_MS),
     };
     let lang = tabelle(wirksame_frequenz(typ, frequenz, q), &ATTACK_MAX_MS).max(kurz);
     let p = anteil.clamp(0.0, 1.0);
@@ -626,6 +643,12 @@ impl AutoBezug {
     #[inline]
     pub fn schwelle_db(&self, dynamik_db: f64) -> f64 {
         self.pegel_db.max(AUTO_BODEN_DB) - dynamik_db.abs()
+    }
+
+    /// Wie [`AutoBezug::schwelle_db`] mit einem anderen Boden (spektrale Dynamik).
+    #[inline]
+    pub fn schwelle_mit_boden_db(&self, dynamik_db: f64, boden_db: f64) -> f64 {
+        self.pegel_db.max(boden_db) - dynamik_db.abs()
     }
 }
 
@@ -755,6 +778,13 @@ mod tests {
             let ist = knie_breite(EqTyp::Glocke, q_v / Q_ZAEHLUNG, r);
             assert!((ist - soll).abs() < 0.3, "Q {q_v}, Dynamik {r}: {ist:.2} statt {soll:.2}");
         }
+        // Güte in der Zählung des Vorbilds: Glocke √2 · q, Shelf (q / Q0)²
+        assert!((guete_vorbild(EqTyp::Glocke, 0.7071) - 1.0).abs() < 1e-4);
+        for (q, soll) in [(0.46, 0.4), (0.603, 0.71), (0.7071, 1.0), (0.7716, 1.2)] {
+            assert!((guete_vorbild(EqTyp::TiefenRegal, q) / soll - 1.0).abs() < 0.07, "Shelf q {q}: {}", guete_vorbild(EqTyp::TiefenRegal, q));
+        }
+        assert!((detektor_guete(EqTyp::HoehenRegal, 0.5958) - 0.762).abs() < 0.005);
+        assert_eq!((detektor_guete(EqTyp::Glocke, 1e-9), detektor_guete(EqTyp::Glocke, 1e9)), DETEKTOR_Q_GRENZEN);
         assert!((knie_breite(EqTyp::TiefenRegal, 0.5, -9.0) - 14.8).abs() < 0.2);
         assert!((knie_breite(EqTyp::HoehenRegal, 0.5, -9.0) - 12.55).abs() < 0.2);
         // Tabelle: außerhalb der letzte Wert, dazwischen linear über log x

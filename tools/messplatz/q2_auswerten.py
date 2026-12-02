@@ -173,6 +173,11 @@ def auswerten(ordner, fall):
         return aus
 
     # Sprung
+    # Ein dichter, sehr leiser Kamm taugt neben einem lauten Ton im spektralen Band nicht als
+    # Sonde (die Regelung mischt den Ton auf die Kammfrequenzen, siehe Bericht): nicht ablegen.
+    k = fall.get("kamm")
+    sonde_unbrauchbar = bool(k) and k["anzahl"] > 130 and k["pegel"] <= -95 and fall["band"]["spektral"]
+    aus["kamm_als_sonde_unbrauchbar"] = sonde_unbrauchbar
     ab = plan["abschnitte"]
     aus["abschnitte"] = []
     hoerbar = max(a["amplitude"] for a in ab) > 1e-5
@@ -203,16 +208,17 @@ def auswerten(ordner, fall):
         eintrag = {"start_s": r(start / fs, 6), "dauer_s": r(laenge / fs, 6), "pegel_dbfs": r(20 * math.log10(a["amplitude"]), 3)}
         gp, gz, fl = gewinne(start + laenge, min(laenge // 2, 2 * fs))
         eintrag["ende"] = {"g_db": r(db(gp)), "fenster": fl}
-        if gz is not None:
+        if gz is not None and not sonde_unbrauchbar:
             eintrag["ende"]["zusatz_db"] = r(db(np.array(gz)), 3)
             eintrag["ende"]["zusatz_phase_grad"] = r(np.degrees(np.angle(np.array(gz))), 1)
         if hoerbar:
             rand = 2 * periode
-            dicht = np.arange(0, min(480, laenge))
-            weit = np.unique(np.geomspace(480, max(laenge - rand - 1, 481), 220).astype(int)) if laenge > 480 + rand else np.array([], dtype=int)
+            # die ersten 2 ms jedes zweite Sample, danach 110 Punkte in gleichen Verhältnissen
+            dicht = np.arange(0, min(96, laenge), 2)
+            weit = np.unique(np.geomspace(96, max(laenge - rand - 1, 97), 110).astype(int)) if laenge > 96 + rand else np.array([], dtype=int)
             idx = np.concatenate([dicht, weit[weit < laenge - rand]])
             eintrag["verlauf"] = {"t_s": r(idx / fs, 6), "g_db": r(g_db[start + idx], 3)}
-            if glatt_db is not None:
+            if glatt_db is not None and not sonde_unbrauchbar:
                 # Wert zur Zeit t: Mittel über [t, t + Fenster); nur ganz im Abschnitt liegende Fenster
                 gi = idx[idx + glatt_n0 <= laenge]
                 eintrag["verlauf_glatt"] = {"fenster": glatt_n0, "t_s": r((gi + glatt_n0 / 2) / fs, 6), "g_db": r(glatt_db[start + gi], 3)}
@@ -231,7 +237,7 @@ def auswerten(ordner, fall):
                     eintrag["sprung"][name] = r(durchgang(tt, glatt, g0, g1, anteil), 6) if abs(g1 - g0) >= 0.05 else None
         aus["abschnitte"].append(eintrag)
     # Verlauf der Zusatztöne in Fenstern (nur wenn das kleinste passende Fenster kurz ist)
-    if toene:
+    if toene and len(toene) <= 8:
         _, n0 = fenster_laenge(periode, toene, fs, n)
         if n0 <= 4800:
             fl = n0 * max(1, 2400 // n0)

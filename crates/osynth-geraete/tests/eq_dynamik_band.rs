@@ -10,7 +10,9 @@ use std::sync::Arc;
 /// Glocke mit der Güte `q_vorbild` in der Zählung des Vorbilds, Dynamik im Modus „Band“,
 /// Schwelle von Hand.
 fn dyn_band(typ: EqTyp, f: f64, q_vorbild: f64, gain: f64, dynamik_db: f64, schwelle: f64) -> EqBand {
-    EqBand { dyn_modus: DynModus::Band, dynamik_db, schwelle_db: schwelle, schwelle_auto: false, ..band(typ, f, gain, q_vorbild / Q_ZAEHLUNG, 12) }
+    // Glocke: q = Q / √2; Shelf: q = Q0 · √Q (`dynamik::guete_vorbild`)
+    let q = if typ == EqTyp::Glocke { q_vorbild / Q_ZAEHLUNG } else { std::f64::consts::FRAC_1_SQRT_2 * q_vorbild.sqrt() };
+    EqBand { dyn_modus: DynModus::Band, dynamik_db, schwelle_db: schwelle, schwelle_auto: false, ..band(typ, f, gain, q, 12) }
 }
 
 /// Ton der Spitze `pegel_db` für `sekunden` durch das Gerät; liefert (Eingang, Ausgang links).
