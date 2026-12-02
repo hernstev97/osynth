@@ -49,8 +49,15 @@ Etwa 150 Fälle mit zusammen 500 MB Aufnahmen brauchen 20 s in einem Prozess und
 
 `ergebnis` hat dieselben Felder wie `ergebnis` in `daten.json` des Messplatzes (Typ `Ergebnis`
 in `crates/osynth-messplatz/src/ergebnis.rs`): `art` ist `frequenzgang`, `harmonische`,
-`kennlinie` oder `zeitverhalten`, danach die Felder des jeweiligen Typs mit denselben Namen,
-Einheiten und Reihenfolgen. Was im Verfahren entfällt, ist `null` (bzw. eine leere Liste bei
+`kennlinie`, `zeitverhalten` (auch für den Plan `band`), `vorecho`, `spitzen`, `lautheit`,
+`aliasprofil` oder `zweiton`, danach die Felder des jeweiligen Typs mit denselben Namen,
+Einheiten und Reihenfolgen.
+
+Hat der Fall einen Kanal-Weg (`kanaele` in `fall.json`), ist `ergebnis` das des ersten Ausgangs
+(links oder Mitte), und `ergebnis_zweit` steht daneben mit dem des zweiten (rechts oder Seite).
+Ordner, deren `fall.json` einen `ausgang` nennt, sind die Ergebnis-Ordner des zweiten Ausgangs:
+Sie haben keine Aufnahmen und werden übersprungen. Bei `spitzen` und `lautheit` gibt es kein
+zweites Ergebnis. Mit `neutral: true` bekommt ein Frequenzgang das Feld `neutral`. Was im Verfahren entfällt, ist `null` (bzw. eine leere Liste bei
 `impulsantwort`).
 
 `soll` gibt es nur, wenn `fall.json` ein Prüfgerät nennt (`soll`). Die Gegenprobe rechnet den
@@ -62,6 +69,11 @@ Sollwert selbst aus der Beschreibung des Geräts:
 | `ton` | `durch`, `verzoegerung`, `kubik`, `clip`, `tanh` | `{"toene": [ … ]}`, je Segment `{"bin", "amplitude", "grundton_dbfs", "harmonische": [{"ordnung", "pegel_dbfs"}], "thd_db", "thd_n_db", "alias_db", "alias": [{"ordnung", "bin", "pegel_dbfs"}]}`. Obertöne und Alias-Anteile nach denselben Regeln wie im Ergebnis (Alias-Liste ab −160 dBFS). `thd_n_db` enthält alle berechneten Anteile außer dem Grundton, also Obertöne und Aliasing, kein Rauschen. |
 | `kennlinie` | `kompressor` | `{"aus_dbfs": […]}`, ein Wert je Segment |
 | `sprung` | `kompressor` | `{"spruenge": [{"g_ende_db", "tau_s"}]}`, ein Eintrag je Sprung. `tau_s` ist die Attack-Zeit, wenn die Minderung zunimmt, die Release-Zeit, wenn sie abnimmt, und `null`, wenn sie gleich bleibt. |
+| `impuls`, `sweep` | `lin_fir`, `weiche` | wie oben; `lin_fir` aus den eigenen Koeffizienten mit `freqz`, `weiche` aus `scipy.signal.butter` (Pole und Nullstellen), ein- oder zweimal, als Summe der Zweige |
+| `spitzen` | jedes | `{"aus_genau_dbtp": …}`: wahrer Höchstwert der Antwort mit eigener Suche (ganze Aufnahme über die FFT 16-fach, am höchsten Punkt der Gipfel der Interpolation ohne Fenster); nur bis 2²⁰ Samples, sonst `null` |
+| `vorecho` | `lin_fir` | `{"vor_energie_db": …}` = (E − h_mitte²)/2 gegen E aus den eigenen Koeffizienten |
+| `zweiton` | `kubik` | `{"amplitude": […]}`: Amplituden je Frequenzpunkt 0 … M/2 aus der FFT der idealen Antwort im Messfenster (64 Bit) |
+| `aliasprofil` | `durch`, `verzoegerung`, `kubik`, `clip`, `tanh` | `{"alias_db": […]}`, ein Wert je Ton, aus den Fourier-Koeffizienten wie bei `ton` |
 | jede andere Paarung | | `null` |
 
 So entstehen die Sollwerte:
@@ -76,6 +88,18 @@ So entstehen die Sollwerte:
   aus dem Verfahren benutzt die Gegenprobe absichtlich nicht; der Selbsttest vergleicht damit.
 - Kompressor: Kennlinie nach der Formel.
 
+Was die Gegenprobe bei den neuen Messarten anders macht als der Messplatz (gleiche Vorschrift,
+anderer Weg):
+
+- Band: gleitendes Fenster über `numpy.cumsum` der gemischten Antwort.
+- True Peak nach BS.1770: `scipy.signal.upfirdn` mit den 48 Koeffizienten. Genauer Wert: eigene
+  Suche (`scipy.signal.resample_poly` 8-fach, die 16 höchsten Stellen mit der Interpolation ohne
+  Fenster nachgerechnet); deshalb gilt dort 0,001 dB statt 10⁻⁶ dB.
+- Lautheit: K-Bewertung mit `scipy.signal.lfilter`, Blöcke über `numpy.cumsum`.
+- Vor-Echo: Hüllkurven der Bänder über `numpy.fft`.
+- Das Testsignal von `spitzen` und `lautheit` (auch das Programmsignal) kommt immer aus
+  `stimulus.wav`.
+
 ## Selbsttest
 
 ```sh
@@ -83,7 +107,7 @@ tools/messplatz-gegenprobe/selbsttest.py [--jobs N] [--ordner ORDNER] [--ausfueh
 ```
 
 Der Selbsttest zeigt, dass die Python-Seite stimmt, auch ohne Aufnahmen aus dem Messplatz. Er
-erzeugt etwa 150 eigene Fälle nach den Plänen des Verfahrens (Testsignal, Prüfgerät im
+erzeugt etwa 170 eigene Fälle nach den Plänen des Verfahrens (Testsignal, Prüfgerät im
 Zeitbereich in 64 Bit, Ausgabe in 32 Bit, `fall.json` nach `aufnahme.rs`), lässt `gegenprobe.py`
 darüber laufen und prüft das Ergebnis gegen die Theorie. Die Grenzen sind die aus
 `docs/messplatz-toleranzen.md`, Abschnitte 1 bis 5. Wo dort keine Grenze steht, hat der
@@ -102,6 +126,11 @@ Geprüft wird:
   Träger-Verlauf).
 - Ein vorgegebener Verlauf der Verstärkung mit Überschwingen.
 - Fälle mit gemeldeter Latenz für jede Art (Fenster um L verschoben).
+- Die Messarten 8 bis 14 (Gruppe „8 Neue Messarten“): Lautheit an Tonfolgen nach EBU Tech 3341
+  und 3342 bei drei Abtastraten, mit relativem Tor, Lautheitsbereich und Urteil zum Ziel; True
+  Peak an Sinustönen zwischen den Samples und an der Wechselfolge; Band-Messung an einem Messton
+  mit vorgegebenem exponentiellem Verlauf der Verstärkung; Vor-Echo an einem symmetrischen FIR;
+  Zweiton durch die kubische Kennlinie; Kanal-Wege „links“ und „seite“.
 - Die Sollwerte der Gegenprobe gegen eine zweite Herleitung: Filter über den analogen Prototyp,
   Kubik und Clip über die geschlossenen Formeln, Tanh über eine Sinus-Transformation.
 - Ablauf: zweiter Lauf mit `--jobs 1` schreibt dieselben Bytes, kaputte Fälle werden gemeldet

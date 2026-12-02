@@ -466,6 +466,7 @@ fn leere_und_sehr_kleine_ergebnisse_stuerzen_nicht_ab() {
         abkling_db: None,
         rechts_abweichung_dbfs: -400.0,
         impulsantwort,
+        neutral: None,
     };
     let kennlinie = |punkte: Vec<KennPunkt>| Kennlinie { periode: 48, frequenz_hz: 1000.0, punkte, anpassung: None, rechts_abweichung_dbfs: -400.0 };
     let punkt = |ein: f64| KennPunkt { ein_dbfs: ein, aus_dbfs: ein, verstaerkung_db: 0.0, drift_db: 0.0 };

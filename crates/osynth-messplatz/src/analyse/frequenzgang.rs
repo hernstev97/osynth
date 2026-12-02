@@ -79,7 +79,31 @@ pub(super) fn impuls(aufnahme: &Aufnahme, vorlauf: usize, hoehe: f64, laenge: us
     let ende = energie(&fenster[fenster.len() - schluss..]);
     ergebnis.abkling_db = Some(if gesamt > 0.0 { db_leistung(ende / gesamt) } else { crate::DB_BODEN });
     ergebnis.impulsantwort = nach.iter().take(2048).copied().collect();
+    if fall.neutral {
+        ergebnis.neutral = Some(neutral(&ergebnis));
+    }
     ergebnis
+}
+
+/// Abweichung von „neutral“ im Hörbereich: größter |Betrag| und größte |Phase nach Abzug der
+/// Latenz| (nur wo der Betrag ≥ −60 dB ist), jeweils der erste Punkt mit dem größten Wert.
+pub fn neutral(f: &Frequenzgang) -> crate::ergebnis::Neutral {
+    let mut n = crate::ergebnis::Neutral { betrag_max_db: 0.0, betrag_bei_hz: 0.0, phase_max_grad: 0.0, phase_bei_hz: 0.0 };
+    for i in 0..f.frequenz_hz.len() {
+        let hz = f.frequenz_hz[i];
+        if !(20.0..=20_000.0).contains(&hz) {
+            continue;
+        }
+        if f.betrag_db[i].abs() > n.betrag_max_db {
+            n.betrag_max_db = f.betrag_db[i].abs();
+            n.betrag_bei_hz = hz;
+        }
+        if f.betrag_db[i] >= -60.0 && f.phase_grad[i].abs() > n.phase_max_grad {
+            n.phase_max_grad = f.phase_grad[i].abs();
+            n.phase_bei_hz = hz;
+        }
+    }
+    n
 }
 
 pub(super) fn sweep(aufnahme: &Aufnahme) -> Frequenzgang {
@@ -110,6 +134,9 @@ pub(super) fn sweep(aufnahme: &Aufnahme) -> Frequenzgang {
         let laufzeit_gesamt = if h.norm() < H_BODEN { 0.0 } else { (yn[k] / yy[k]).re - (xn[k] / xx[k]).re };
         ergebnis.gruppenlaufzeit_samples.push(laufzeit_gesamt);
     }
+    if fall.neutral {
+        ergebnis.neutral = Some(neutral(&ergebnis));
+    }
     ergebnis
 }
 
@@ -127,6 +154,7 @@ fn leer(verfahren: &str, n: usize, latenz: u32, rechts_abweichung_dbfs: f64) -> 
         abkling_db: None,
         rechts_abweichung_dbfs,
         impulsantwort: Vec::new(),
+        neutral: None,
     }
 }
 

@@ -84,10 +84,15 @@ impl Rechner {
 
     /// Einen Block eines Kanals rechnen (0 = links, 1 = rechts).
     pub fn kanal(&mut self, kanal: usize, puffer: &mut [f32]) {
+        self.kanal_mit(kanal, puffer, None);
+    }
+
+    /// Wie [`Rechner::kanal`], dazu derselbe Kanal des Neben-Eingangs (Sidechain).
+    pub fn kanal_mit(&mut self, kanal: usize, puffer: &mut [f32], neben: Option<&[f32]>) {
         if self.fehler.is_some() {
             puffer.fill(0.0);
         } else {
-            self.geraet.kanal(kanal, puffer);
+            self.geraet.kanal_mit(kanal, puffer, neben);
         }
     }
 
