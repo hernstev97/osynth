@@ -810,7 +810,7 @@ pub struct Note {
 pub mod geraete;
 pub use geraete::{
     AutoGain, DynAusloeser, DynModus, DynQuelle, EIGEN_HERSTELLER, EQ_ANALYZER_ABFALL, EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EQ_ANALYZER_PUNKTE, EQ_BAENDER,
-    EQ_CHARAKTER_LATENZ, EQ_FLANKEN, EQ_KENNUNG, EQ_LINEAR_BLOCK, EQ_NATUERLICH_LATENZ, EQ_STAND, EQ_STAND_R521, EigenArt, EigenGeraet, EqAnalyzer, EqAufloesung,
+    EQ_CHARAKTER_LATENZ, EQ_FLANKEN, EQ_KENNUNG, EQ_LINEAR_BLOCK, EQ_NATUERLICH_LATENZ, EQ_STAND, EQ_STAND_R521, EigenArt, EigenGeraet, EqAnalyzer, EqAufloesung, EqBezugsspektrum,
     EqBalanceArt, EqBand, EqCharakter, EqEinstellung, EqGueteZaehlung, EqKanal, EqPhasenmodus, EqTyp, eq_latenz, eq_raten_faktor, eq_spektral_fenster,
     eq_wirksame_flanke,
     Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterEinstellung, LimiterStil,

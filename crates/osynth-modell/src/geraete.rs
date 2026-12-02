@@ -1119,6 +1119,31 @@ pub struct EqEinstellung {
     /// Polarität am Ausgang drehen
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub phase_drehen: bool,
+    /// Gespeicherte Bezugsspektren für den EQ-Angleich (kein Klang; die Oberfläche legt sie an
+    /// und liest sie, auch aus den anderen Kanal-EQs des Projekts)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bezugsspektren: Vec<EqBezugsspektrum>,
+}
+
+/// Ein gespeichertes Langzeitspektrum als Bezug für den EQ-Angleich: Pegel in dB je Punkt des
+/// Rasters aus `osynth_geraete::eq::angleich` (24 Punkte je Oktave ab 20 Hz).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EqBezugsspektrum {
+    pub name: String,
+    pub db: Vec<f64>,
+}
+
+impl EqBezugsspektrum {
+    /// Tiefster und höchster Pegel, der gespeichert wird
+    pub const BODEN_DB: f64 = -200.0;
+    pub const DECKEL_DB: f64 = 60.0;
+
+    /// Aus Pegeln in dB: nicht endliche Werte werden zum Boden, alles auf Hundertstel gerundet
+    /// und begrenzt (im Projekt steht nie `NaN` oder `Inf`).
+    pub fn neu(name: &str, db: &[f64]) -> EqBezugsspektrum {
+        let sauber = |v: f64| if v.is_finite() { (v.clamp(Self::BODEN_DB, Self::DECKEL_DB) * 100.0).round() / 100.0 } else { Self::BODEN_DB };
+        EqBezugsspektrum { name: name.to_string(), db: db.iter().copied().map(sauber).collect() }
+    }
 }
 
 fn eins() -> f64 {
@@ -1146,6 +1171,7 @@ impl Default for EqEinstellung {
             balance: 0.0,
             balance_art: EqBalanceArt::LinksRechts,
             phase_drehen: false,
+            bezugsspektren: Vec::new(),
         }
     }
 }
