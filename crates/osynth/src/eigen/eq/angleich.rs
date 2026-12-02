@@ -80,6 +80,9 @@ struct Stand {
     eingang_kurve: Option<Kurve>,
     bezug_kurve: Option<Kurve>,
     anzahl: usize,
+    /// Zahl der Bänder, die der Schieber zuletzt verlangt hat (0 = nichts verlangt). Läuft
+    /// gerade eine Rechnung, wird der Wunsch danach erfüllt.
+    wunsch: usize,
     ergebnis: Option<Angleich>,
     /// laufende Nummer der letzten angestoßenen Rechnung
     auftrag: u64,
@@ -103,6 +106,7 @@ impl Stand {
             eingang_kurve: None,
             bezug_kurve: None,
             anzahl: 0,
+            wunsch: 0,
             ergebnis: None,
             auftrag: 0,
             rechnet: false,
@@ -553,6 +557,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
             if textfeldknopf(ui, fid.with("angleichen"), mr, "Angleichen ›", es && bs && s.differenz.is_some()).clicked() {
                 s.schritt = Schritt::Anpassen;
                 s.ergebnis = None;
+                s.wunsch = 0;
                 rechnen(&ctx, &mut s, 0);
             }
         }
@@ -564,17 +569,31 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 s.schritt = Schritt::Aufnehmen;
                 s.ergebnis = None;
                 s.rechnet = false;
+                s.wunsch = 0;
                 s.auftrag += 1;
             }
             // Zahl der Bänder: 1 … so viele, wie Plätze frei sind
             let frei = (0..EQ_BAENDER as u8).filter(|pl| e.band(*pl).is_none()).count().max(1);
             let sr = Rect::from_min_size(pos2(zr.right() + 18.0, reihe_y + 7.0), vec2(150.0, 8.0));
-            let n = s.anzahl.clamp(1, frei);
+            let n = if s.wunsch != 0 { s.wunsch } else { s.anzahl }.clamp(1, frei);
             let wert = if frei > 1 { (n - 1) as f64 / (frei - 1) as f64 } else { 0.0 };
-            let (sresp, neu) = vorbild::schieber(ui, &PAL, fid.with("anzahl"), sr, "Zahl der Bänder", n as f64, wert, wert);
-            if sresp.changed() && frei > 1 && !s.rechnet {
-                let ziel = 1 + (neu * (frei - 1) as f64).round() as usize;
-                if ziel != n {
+            // beim Ziehen gilt die rohe Stellung des Schiebers: Sonst rundet jedes Bild auf die
+            // alte Zahl zurück, und langsames Ziehen käme nie beim nächsten Band an
+            let (sid, rid) = (fid.with("anzahl"), fid.with("anzahl-roh"));
+            let zieht = ctx.dragged_id() == Some(sid);
+            let gezeigt = if zieht { ctx.data(|d| d.get_temp::<f64>(rid)).unwrap_or(wert) } else { wert };
+            let (sresp, neu) = vorbild::schieber(ui, &PAL, sid, sr, "Zahl der Bänder", n as f64, gezeigt, wert);
+            if sresp.changed() && frei > 1 {
+                ctx.data_mut(|d| d.insert_temp(rid, neu));
+                s.wunsch = 1 + (neu * (frei - 1) as f64).round() as usize;
+            } else if !zieht {
+                ctx.data_mut(|d| d.insert_temp(rid, wert));
+            }
+            // die Rechnung läuft im Hintergrund; ein Wunsch, der währenddessen kommt, ist danach dran
+            if !s.rechnet && s.wunsch != 0 {
+                let ziel = s.wunsch;
+                s.wunsch = 0;
+                if ziel != s.anzahl {
                     s.anzahl = ziel;
                     rechnen(&ctx, &mut s, ziel);
                 }
