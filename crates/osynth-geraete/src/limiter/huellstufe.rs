@@ -196,10 +196,11 @@ impl Huellstufe {
                 // die Anforderung steht noch an: Haltezeit bleibt aufgezogen
                 z.vorrat = (z.vorrat + k.halt_zuwachs).min(k.halt_max);
                 z.rest = z.vorrat;
-                z.vor = z.s;
             } else if z.rest >= 1.0 {
+                // (der erste Pol behält während der Haltezeit seinen Stand: Schwankt die
+                // Anforderung nur, etwa zwischen den Halbwellen eines Tons, geht das Laden danach
+                // weiter, statt jedes Mal neu zu beginnen)
                 z.rest -= 1.0;
-                z.vor = z.s;
             } else {
                 z.s = ziel + k.ab * (z.s - ziel);
                 z.vor = z.s;
@@ -330,6 +331,18 @@ mod tests {
         assert!((lang - 9.60).abs() < 0.05, "nach 100 ms: {lang}");
         // das Release beginnt beim erreichten Stand und fällt ohne Sprung
         assert!(danach[0] <= lang && danach.windows(2).all(|w| w[1] <= w[0] + 1e-12));
+        // eine Anforderung, die jede vierte Probe aussetzt (6-kHz-Ton ohne gehaltene Anforderung),
+        // lädt mit Haltezeit fast so weit wie eine stetige; ohne den Stand des ersten Pols zu
+        // behalten, käme der Folger nicht vom Fleck
+        let mut q = p;
+        q.folger[0].halt = [5.0, 0.0, 1.0];
+        let mut h = Huellstufe::neu();
+        h.einstellen(&q, 0.0, 0.0, FS);
+        let mut ende = 0.0;
+        for n in 0..4800 {
+            ende = h.schritt(0, if n % 4 == 3 { 0.0 } else { 10.0 });
+        }
+        assert!(ende > 8.5 && ende < lang, "mit Lücken: {ende} dB nach 100 ms (stetig {lang})");
         assert!((danach[(100.0 * 48.0) as usize] / lang - (-1.0f64).exp()).abs() < 0.01);
         // ein neuer Anstieg aus dem Release beginnt beim Stand, nicht bei null
         let mut h = Huellstufe::neu();

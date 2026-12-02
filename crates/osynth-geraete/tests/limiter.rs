@@ -199,9 +199,11 @@ fn deckel_haelt_bei_jedem_stil_jeder_ueberabtastung_und_boshaften_signalen() {
         }
     }
     eprintln!("größte wahre Spitze über dem Deckel: Anhang 2 {schlimmste_tp:+.5} dB; 64-Punkte-Sinc 8×: {schlimmste_genau:+.3} dB, bei weißem Rauschen {schlimmstes_rauschen:+.3} dB");
-    // gegen ein langes Messfilter: bis 0,25 dB (Rechteck), bei weißem Rauschen am Deckel bis 1,5 dB
-    assert!(schlimmste_genau < 0.25, "64-Punkte-Sinc: {schlimmste_genau:+.3} dB über dem Deckel");
-    assert!(schlimmstes_rauschen < 1.5, "64-Punkte-Sinc bei Rauschen: {schlimmstes_rauschen:+.3} dB über dem Deckel");
+    // gegen ein langes Messfilter (64 Punkte): nichts darüber, bei weißem Rauschen am Deckel
+    // 0,04 dB. Mit 32 Stützstellen in der Wachstufe waren es 0,09 und 0,50 dB, nur mit Anhang 2
+    // 0,2 und 2 dB.
+    assert!(schlimmste_genau < 0.02, "64-Punkte-Sinc: {schlimmste_genau:+.3} dB über dem Deckel");
+    assert!(schlimmstes_rauschen < 0.1, "64-Punkte-Sinc bei Rauschen: {schlimmstes_rauschen:+.3} dB über dem Deckel");
 }
 
 #[test]
@@ -256,7 +258,11 @@ fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
             eprintln!("{stil:?} {hz} Hz: Spitze {pegel:.3} dBFS, THD+N {thd:.1} dB");
             assert!(pegel <= -1.0 && pegel > -1.6, "{stil:?} {hz} Hz: Pegel {pegel:.3}");
             if stil.klirrarm() {
-                assert!(thd < -90.0, "{stil:?} {hz} Hz: THD+N {thd:.1} dB");
+                // Bis 600 Hz füllt die Hüllkurve die Lücken: dort regelt nichts mehr im Takt des
+                // Tons (Vorbild im Stil Safe: −120 dB bei 100 Hz). Vor dem Abgleich der Hauptstufe
+                // mit Anhang 2 (`anhang2_tief`) lagen 30 bis 100 Hz bei −94 bis −107 dB.
+                let grenze = if hz <= 600.0 { -140.0 } else { -95.0 };
+                assert!(thd < grenze, "{stil:?} {hz} Hz: THD+N {thd:.1} dB");
             }
         }
     }
@@ -294,6 +300,44 @@ fn alte_automation_trifft_am_geraet_die_alten_stufen() {
     inst.parameter_normiert(limiter_param::UEBERABTASTUNG_VOLL, 1.0);
     laufen(&mut inst);
     assert_eq!(g.anzeige.limiter.faktor.load(Ordering::Relaxed), 32);
+}
+
+/// Verstärkung des Limiters in dB an den Scheiteln eines 6-kHz-Trägers (Periode 8 Samples)
+fn verstaerkung_am_traeger(ein: &[f32], aus: &[f32], ab: usize, bis: usize) -> Vec<f64> {
+    (ab..bis).filter(|i| i % 4 == 2).map(|i| db((aus[i + LATENZ] as f64 / ein[i] as f64).abs())).collect()
+}
+
+#[test]
+fn druckvoll_hebt_nach_einer_spitze_kurz_an_und_haelt_den_deckel() {
+    // Träger 6 kHz bei −24 dBFS, darin 10 ms bei −2 dBFS: mit +12 dB Verstärkung 10 dB über dem
+    // Deckel. Wie in der Messreihe am Vorbild (Fall attack_a2000).
+    let stoss = 14_400..14_880;
+    let sig: Vec<f32> = (0..48_000).map(|i| (if stoss.contains(&i) { linear(-2.0) } else { linear(-24.0) } * (std::f64::consts::TAU * i as f64 / 8.0).sin()) as f32).collect();
+    let lauf = |stil, attack_ms| {
+        let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, stil, lookahead_ms: 0.18, attack_ms, release_ms: 400.0, ..Default::default() };
+        let (ol, _, _) = rechnen(&e, sig.clone(), sig.clone());
+        assert!(spitze_db(&ol) <= -1.0, "{stil:?} Attack {attack_ms}: Deckel, Spitze {}", spitze_db(&ol));
+        // Ruhe: +12 dB Verstärkung, −1 dB Deckel
+        let vor = verstaerkung_am_traeger(&sig, &ol, 9600, 14_300);
+        assert!(vor.iter().all(|g| (g - 11.0).abs() < 0.02), "{stil:?}: vor der Spitze {:?}", vor.iter().cloned().fold(f64::MIN, f64::max));
+        let kurz_danach = verstaerkung_am_traeger(&sig, &ol, stoss.end + 48, stoss.end + 240);
+        let spaeter = verstaerkung_am_traeger(&sig, &ol, stoss.end + 720, stoss.end + 960);
+        (kurz_danach.iter().cloned().fold(f64::MIN, f64::max) - 11.0, kurz_danach.iter().cloned().fold(f64::MAX, f64::min) - 11.0, spaeter.iter().cloned().fold(f64::MIN, f64::max) - 11.0)
+    };
+    // Attack 2 s: 1 bis 5 ms nach der Spitze 4,3 dB über der Ruhe (Vorbild 4,15 bis 4,45), nach
+    // 15 ms vorbei (Vorbild 0,3 dB)
+    let (hoch, tief, spaeter) = lauf(LimiterStil::Druckvoll, 2000.0);
+    eprintln!("Druckvoll, Attack 2 s: Anhebung {tief:.2} bis {hoch:.2} dB, nach 15 ms {spaeter:.2} dB");
+    assert!(hoch < 4.8 && tief > 3.5, "Anhebung {tief:.2} bis {hoch:.2} dB");
+    assert!(spaeter.abs() < 0.3, "nach 15 ms: {spaeter:.2} dB");
+    // Attack 20 ms: nichts Sichtbares (Vorbild: die Minderung fällt ohne Buckel)
+    let (hoch, _, _) = lauf(LimiterStil::Druckvoll, 20.0);
+    assert!(hoch < 0.0, "Attack 20 ms: {hoch:.2} dB über der Ruhe");
+    // andere Stile heben nie an
+    for stil in [LimiterStil::Transparent, LimiterStil::Wuchtig, LimiterStil::Klar] {
+        let (hoch, _, _) = lauf(stil, 2000.0);
+        assert!(hoch < 0.02, "{stil:?}: {hoch:.3} dB über der Ruhe");
+    }
 }
 
 #[test]
@@ -622,6 +666,9 @@ fn anzeige_liefert_verlauf_spitzen_und_lautheit() {
     assert_eq!(az.verlauf.laenge(), VERLAUF_PUNKTE);
     let p = punkte[2000];
     assert!((db(p.ein as f64) - 6.0).abs() < 0.05, "Eingang im Verlauf: {} dB", db(p.ein as f64));
+    // … und vor der Verstärkung (+12 dB): −6 dBFS, zeitgleich
+    assert!((db(p.ein_roh as f64) + 6.0).abs() < 0.05, "Eingang vor der Verstärkung: {} dB", db(p.ein_roh as f64));
+    assert!(punkte.iter().all(|q| (q.ein_roh > 0.0) == (q.ein > 0.0)), "Eingang vor und nach der Verstärkung beginnen im selben Punkt");
     assert!((db(p.aus as f64) + 1.0).abs() < 0.02, "Ausgang im Verlauf: {} dB", db(p.aus as f64));
     assert!((p.minderung_db - 6.0).abs() < 0.05, "Minderung im Verlauf: {}", p.minderung_db);
     // Lautheit: Stereo-Ton mit Spitze −1 dBFS hat −1,0 LUFS (bis auf die 0,007 dB unter dem Deckel)
@@ -630,6 +677,9 @@ fn anzeige_liefert_verlauf_spitzen_und_lautheit() {
     assert!((az.lufs_momentan.lesen() + 1.0).abs() < 0.1 && (az.lufs_kurzzeit.lesen() + 1.0).abs() < 0.1 && (az.lufs_integriert.lesen() + 1.0).abs() < 0.1);
     assert!((az.kanal_momentan[0].lesen() + 4.01).abs() < 0.1);
     assert!(az.lautheitsbereich_lu.lesen() < 0.5);
+    // Grenzen des Lautheitsbereichs: bei einem Dauerton beide an seiner Lautheit
+    let (von, bis) = (az.lautheitsbereich_von_lufs.lesen(), az.lautheitsbereich_bis_lufs.lesen());
+    assert!((von + 1.0).abs() < 0.3 && (bis + 1.0).abs() < 0.3 && bis >= von, "Lautheitsbereich {von} … {bis} LUFS");
     assert!((az.mess_sekunden.lesen() - 6.0).abs() < 0.05);
     assert!((az.lufs_kurzzeit_hoechst.lesen() + 1.0).abs() < 0.1 && (az.lufs_momentan_hoechst.lesen() + 1.0).abs() < 0.1);
     // Spitzen: wahre Spitze genau am Deckel, Sample-Spitze knapp darunter, Eingang +6 dBFS
