@@ -3,7 +3,7 @@
 //!
 //! Ein Detektor rechnet je Sample für jede seiner Lagen zwischen zwei Samples
 //! `Σ_j tab[j][p] · h[j]` (`p`: Lage, `j`: Stützstelle) und nimmt den größten Betrag. Das sind
-//! je Kanal und Sample 96 bis 256 Produkte, viermal im Signalweg: gemessen der größte Posten
+//! je Kanal und Sample 96 bis 512 Produkte, viermal im Signalweg: gemessen der größte Posten
 //! der Rechenzeit des Limiters (`docs/messungen/messplatz/l-limiter/bericht.md`, Abschnitt
 //! Rechenzeit).
 //!
@@ -11,10 +11,14 @@
 //! * x86-64: SSE2 (Grundumfang) oder, wenn der Rechner es hat, AVX (halb so viele Schritte).
 //! * sonst: gewöhnliche Schleife.
 //!
-//! Alle Fassungen addieren in derselben Reihenfolge (Stützstelle für Stützstelle, eine Summe
-//! je Lage) und ohne zusammengezogenes Multiplizieren-Addieren (kein FMA). Das Ergebnis ist
-//! damit auf jedem Rechner **bitgleich** (Test `alle_fassungen_sind_bitgleich`): Ein Projekt
-//! klingt und exportiert überall gleich.
+//! Alle Fassungen addieren in derselben Reihenfolge und ohne zusammengezogenes
+//! Multiplizieren-Addieren (kein FMA). Das Ergebnis ist damit auf jedem Rechner **bitgleich**
+//! (Test `alle_fassungen_sind_bitgleich`): Ein Projekt klingt und exportiert überall gleich.
+//!
+//! * 64 Bit: eine Summe je Lage, Stützstelle für Stützstelle.
+//! * 32 Bit (der lange Detektor mit 64 Stützstellen): vier Teilsummen je Lage, die Stützstelle
+//!   `j` zählt zur Teilsumme `j mod 4`; am Ende `(t0 + t1) + (t2 + t3)`. Eine einzige Summe
+//!   über 64 Glieder müsste auf jede Addition warten und kostete das Vierfache.
 //!
 //! Spalte 7 der Tabellen ist leer (Null) und trägt zum Maximum nichts bei.
 //!
@@ -152,15 +156,16 @@ pub(super) fn allgemein_f64<const N: usize>(tab: &[[f64; 8]; N], h: &[f64; N]) -
 #[cfg_attr(target_arch = "x86_64", allow(dead_code))]
 #[inline]
 pub(super) fn allgemein_f32<const N: usize>(tab: &[[f32; 8]; N], h: &[f32; N]) -> f32 {
-    let mut summe = [0.0f32; 8];
+    let mut teil = [[0.0f32; 8]; 4];
     for j in 0..N {
         let v = h[j];
         let zeile = &tab[j];
+        let s = &mut teil[j % 4];
         for p in 0..8 {
-            summe[p] += zeile[p] * v;
+            s[p] += zeile[p] * v;
         }
     }
-    summe.iter().fold(0.0, |m, s| m.max(s.abs()))
+    (0..8).fold(0.0, |m, p| m.max(((teil[0][p] + teil[1][p]) + (teil[2][p] + teil[3][p])).abs()))
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -217,15 +222,48 @@ mod x86 {
         // SAFETY: SSE gehört auf x86-64 zum Grundumfang. Jede Zeile hat acht Werte; gelesen
         // werden je vier ab den Stellen 0 und 4.
         unsafe {
-            let mut a = [_mm_setzero_ps(); 2];
-            for j in 0..N {
+            // vier Teilsummen (Stützstelle j zählt zu j mod 4), jede in zwei Hälften
+            // (die Teilsummen als einzelne Variablen: so bleiben sie in Registern)
+            let (mut a0, mut a1, mut a2, mut a3) = (_mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps());
+            let (mut b0, mut b1, mut b2, mut b3) = (_mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps());
+            let glied = |j: usize| {
                 let v = _mm_set1_ps(h[j]);
                 let z = tab[j].as_ptr();
-                a[0] = _mm_add_ps(a[0], _mm_mul_ps(_mm_loadu_ps(z), v));
-                a[1] = _mm_add_ps(a[1], _mm_mul_ps(_mm_loadu_ps(z.add(4)), v));
+                (_mm_mul_ps(_mm_loadu_ps(z), v), _mm_mul_ps(_mm_loadu_ps(z.add(4)), v))
+            };
+            let mut j = 0;
+            while j + 4 <= N {
+                let (p0, p1, p2, p3) = (glied(j), glied(j + 1), glied(j + 2), glied(j + 3));
+                a0 = _mm_add_ps(a0, p0.0);
+                b0 = _mm_add_ps(b0, p0.1);
+                a1 = _mm_add_ps(a1, p1.0);
+                b1 = _mm_add_ps(b1, p1.1);
+                a2 = _mm_add_ps(a2, p2.0);
+                b2 = _mm_add_ps(b2, p2.1);
+                a3 = _mm_add_ps(a3, p3.0);
+                b3 = _mm_add_ps(b3, p3.1);
+                j += 4;
             }
+            // Rest (wenn die Zahl der Stützstellen kein Vielfaches von 4 ist)
+            if j < N {
+                let p = glied(j);
+                a0 = _mm_add_ps(a0, p.0);
+                b0 = _mm_add_ps(b0, p.1);
+            }
+            if j + 1 < N {
+                let p = glied(j + 1);
+                a1 = _mm_add_ps(a1, p.0);
+                b1 = _mm_add_ps(b1, p.1);
+            }
+            if j + 2 < N {
+                let p = glied(j + 2);
+                a2 = _mm_add_ps(a2, p.0);
+                b2 = _mm_add_ps(b2, p.1);
+            }
+            let s0 = _mm_add_ps(_mm_add_ps(a0, a1), _mm_add_ps(a2, a3));
+            let s1 = _mm_add_ps(_mm_add_ps(b0, b1), _mm_add_ps(b2, b3));
             let betrag = _mm_castsi128_ps(_mm_set1_epi32(i32::MAX));
-            let m = _mm_max_ps(_mm_and_ps(a[0], betrag), _mm_and_ps(a[1], betrag));
+            let m = _mm_max_ps(_mm_and_ps(s0, betrag), _mm_and_ps(s1, betrag));
             let m = _mm_max_ps(m, _mm_movehl_ps(m, m));
             _mm_cvtss_f32(_mm_max_ss(m, _mm_shuffle_ps(m, m, 1)))
         }
@@ -237,13 +275,29 @@ mod x86 {
     pub unsafe fn f32_avx<const N: usize>(tab: &[[f32; 8]; N], h: &[f32; N]) -> f32 {
         // SAFETY: AVX sichert der Aufrufer zu. Jede Zeile hat acht Werte, alle werden gelesen.
         unsafe {
-            let mut a = _mm256_setzero_ps();
-            for j in 0..N {
-                let v = _mm256_set1_ps(h[j]);
-                a = _mm256_add_ps(a, _mm256_mul_ps(_mm256_loadu_ps(tab[j].as_ptr()), v));
+            // vier Teilsummen (Stützstelle j zählt zu j mod 4)
+            let (mut a0, mut a1, mut a2, mut a3) = (_mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps(), _mm256_setzero_ps());
+            let glied = |j: usize| _mm256_mul_ps(_mm256_loadu_ps(tab[j].as_ptr()), _mm256_set1_ps(h[j]));
+            let mut j = 0;
+            while j + 4 <= N {
+                a0 = _mm256_add_ps(a0, glied(j));
+                a1 = _mm256_add_ps(a1, glied(j + 1));
+                a2 = _mm256_add_ps(a2, glied(j + 2));
+                a3 = _mm256_add_ps(a3, glied(j + 3));
+                j += 4;
             }
+            if j < N {
+                a0 = _mm256_add_ps(a0, glied(j));
+            }
+            if j + 1 < N {
+                a1 = _mm256_add_ps(a1, glied(j + 1));
+            }
+            if j + 2 < N {
+                a2 = _mm256_add_ps(a2, glied(j + 2));
+            }
+            let summe = _mm256_add_ps(_mm256_add_ps(a0, a1), _mm256_add_ps(a2, a3));
             let betrag = _mm256_castsi256_ps(_mm256_set1_epi32(i32::MAX));
-            let m = _mm256_and_ps(a, betrag);
+            let m = _mm256_and_ps(summe, betrag);
             let m = _mm_max_ps(_mm256_castps256_ps128(m), _mm256_extractf128_ps(m, 1));
             let m = _mm_max_ps(m, _mm_movehl_ps(m, m));
             _mm_cvtss_f32(_mm_max_ss(m, _mm_shuffle_ps(m, m, 1)))
@@ -269,9 +323,9 @@ mod tests {
         for lauf in 0..2000 {
             let skala = [1.0, 1.0e-12, 1.0e9, 0.0][lauf % 4];
             let mut tab64 = [[0.0f64; 8]; 16];
-            let mut tab32 = [[0.0f32; 8]; 32];
+            let mut tab32 = [[0.0f32; 8]; 64];
             let mut h64 = [0.0f64; 16];
-            let mut h32 = [0.0f32; 32];
+            let mut h32 = [0.0f32; 64];
             for zeile in tab64.iter_mut() {
                 for w in zeile[..7].iter_mut() {
                     *w = zufall(&mut z);

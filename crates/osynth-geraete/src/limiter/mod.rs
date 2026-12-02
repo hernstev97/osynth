@@ -47,7 +47,7 @@
 //! ## Latenz
 //! Fest [`latenz_samples`] bei einer Abtastrate, **unabhängig von jeder Einstellung**:
 //! 5 ms Vorausschau der Transientenstufe + 8 Samples Spitzenerkennung + Laufzeit der
-//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 380 Samples (7,9 ms).
+//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 412 Samples (8,6 ms).
 //! Kein Regler und kein Schalter ändert sie, der Graph der Engine muss also nie neu gebaut
 //! werden. Das Vorbild meldet je nach Stil 496 bis 3142 Samples: Die vier klirrarmen Stile
 //! brauchen dort 60 ms; hier liefert der Phasenteiler die Hüllkurve ohne Vorausschau.
@@ -58,6 +58,7 @@ pub mod anzeige;
 pub mod dither;
 pub mod huellstufe;
 pub mod lautheit;
+pub mod nachbetonung;
 pub mod spaltensumme;
 pub mod spitzen;
 pub mod stil;
@@ -75,6 +76,7 @@ use crate::{Anzeige, Geraet};
 use dither::Dither;
 use huellstufe::Huellstufe;
 use lautheit::Lautheitsmesser;
+use nachbetonung::Nachbetonung;
 use osynth_modell::{LimiterDither, LimiterDitherForm, LimiterEinstellung, LimiterStil, LimiterUeberabtastung, limiter_param};
 use spitzen::{Hauptspitze, VERZUG_HAUPT as VERZUG};
 use std::f64::consts::PI;
@@ -268,6 +270,9 @@ pub struct Limiter {
     huell: Huellstufe,
     /// Verstärkung der Hüllstufe (linear), zeitgleich mit der Spitze
     huell_ring_g: [Ring; 2],
+    /// Nachbetonung (Stil Druckvoll): Anhebung vor dem Limiter, als Faktor für das nächste Sample
+    nach: Nachbetonung,
+    nach_faktor: [f64; 2],
     // Überabtastung
     hoch: [KaskadeHoch; 2],
     runter: [KaskadeRunter; 2],
@@ -372,6 +377,8 @@ impl Limiter {
             huell_halten: halten(la_max + 1),
             huell: Huellstufe::neu(),
             huell_ring_g: ringe(basis_lang),
+            nach: Nachbetonung::neu(sr),
+            nach_faktor: [1.0; 2],
             hoch: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
             runter: [KaskadeRunter::neu(sr), KaskadeRunter::neu(sr)],
             hoch_sc: [KaskadeHoch::neu(sr), KaskadeHoch::neu(sr)],
@@ -407,6 +414,10 @@ impl Limiter {
         self.neu_rechnen = false;
         self.profil = StilProfil::von(self.stil);
         self.huell.einstellen(&self.profil.huell, self.attack_ms, self.release_ms, self.sr);
+        self.nach.einstellen(nachbetonung::staerke(self.profil.nachbetonung, self.attack_ms));
+        if !self.nach.aktiv() {
+            self.nach_faktor = [1.0; 2];
+        }
         let stufen = self.ueber as usize;
         if stufen != self.stufen_aktiv {
             // andere Rate: Filter und alles bei der hohen Rate leeren
@@ -585,6 +596,7 @@ impl Geraet for Limiter {
         // mindestens zwei Samples der Basisrate glättet (sonst wäre sie eine Treppe im Signal).
         let ohne_basis = stufen > 0 && (!tp || la_trans < 2 * n);
         let kopplung_nur_rest = self.profil.kopplung_nur_rest();
+        let nach_an = self.nach.aktiv();
 
         let mut block_minderung = 0.0f64;
         let mut letzte_minderung = [0.0f64; 2];
@@ -599,7 +611,8 @@ impl Geraet for Limiter {
             let g_ein = self.gain.weiter();
             for k in 0..2 {
                 let hp = self.dc[k].schritt(x[k], self.dc_g);
-                x[k] = (x[k] + (hp - x[k]) * dc) * g_ein;
+                // (Nachbetonung: gehört zum Signal vor dem Limiter, er begrenzt auch sie)
+                x[k] = (x[k] + (hp - x[k]) * dc) * g_ein * self.nach_faktor[k];
             }
             // Schlüssel: das Signal selbst oder die Sidechain (gleich behandelt)
             let mut key = x;
@@ -647,6 +660,11 @@ impl Geraet for Limiter {
                 let v = v_db[k] + (v_max - v_db[k]) * link_r;
                 let s = self.huell.schritt(k, v);
                 self.huell_ring_g[k].schreiben(if s > 0.0 { (-s * (std::f64::consts::LN_10 / 20.0)).exp() } else { 1.0 });
+                if nach_an {
+                    // was die Transientenstufe allein trägt: Anforderung minus Hüllstufe
+                    let b = self.nach.schritt(k, v - s);
+                    self.nach_faktor[k] = if b > 0.0 { (b * (std::f64::consts::LN_10 / 20.0)).exp() } else { 1.0 };
+                }
             }
 
             // 4. hoch tasten
@@ -840,6 +858,7 @@ impl Geraet for Limiter {
             self.anf_ring[k].fuellen(0.0);
             self.huell_halten[k].zuruecksetzen();
             self.huell_ring_g[k].fuellen(1.0);
+            self.nach_faktor[k] = 1.0;
             self.hoch[k].zuruecksetzen();
             self.runter[k].zuruecksetzen();
             self.hoch_sc[k].zuruecksetzen();
@@ -852,6 +871,7 @@ impl Geraet for Limiter {
             self.dither_z[k].zuruecksetzen();
         }
         self.huell.zuruecksetzen();
+        self.nach.zuruecksetzen();
         self.lautheit.alles_zuruecksetzen();
         self.wahre_spitze_hoechst = 0.0;
         self.spitze_hoechst = 0.0;

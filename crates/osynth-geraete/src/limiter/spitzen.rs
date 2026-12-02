@@ -279,12 +279,12 @@ impl Hauptspitze {
 }
 
 /// Stützstellen je Phase im langen Detektor
-pub const KERN_LANG: usize = 32;
+pub const KERN_LANG: usize = 64;
 /// So viele Samples liegt das von [`Langspitze`] beurteilte Stück hinter dem jüngsten Sample
-pub const VERZUG_LANG: usize = 16;
+pub const VERZUG_LANG: usize = 32;
 
 /// Langer Spitzendetektor für die Wachstufe: sieben Punkte zwischen zwei Samples (Raster
-/// ⅛ Sample), jeder mit 32 Stützstellen (gefensterter Sinc, Kaiser β = 8; bis 20 kHz bei
+/// ⅛ Sample), jeder mit 64 Stützstellen (gefensterter Sinc, Kaiser β = 8; bis 20 kHz bei
 /// 48 kHz auf 0,002 dB genau).
 ///
 /// Wozu neben Anhang 2: Dessen zwölf Stützstellen sehen bei Signalen, die bis zur halben
@@ -294,8 +294,12 @@ pub const VERZUG_LANG: usize = 16;
 /// Anhang 2 hält, liegt dort am genauen Maß 2 dB über dem Deckel; das Vorbild liegt 0,6 dB
 /// darüber, es liest also ebenfalls länger mit.
 ///
-/// Rechnet in 32 Bit (die Tabelle hat 224 Produkte je Sample; ein Detektor braucht nicht mehr
-/// als sieben Stellen). Der Wert nach dem Sample `x[n]` gilt für das Stück ab `x[n − 16]`.
+/// Warum 64 und nicht 32 Stützstellen (M, zweiter Schritt des Pakets): Bei Programm lagen die
+/// klassischen Stile mit 32 am genauen Maß des Messplatzes bei +0,59 bis +0,71 dBTP, das
+/// Vorbild bei +0,38 bis +0,47. Mit 64 sind es +0,02 bis +0,18 dBTP.
+///
+/// Rechnet in 32 Bit (die Tabelle hat 448 Produkte je Sample; ein Detektor braucht nicht mehr
+/// als sieben Stellen). Der Wert nach dem Sample `x[n]` gilt für das Stück ab `x[n − 32]`.
 #[derive(Clone, Copy, Debug)]
 pub struct Langspitze {
     tab: [[f32; 8]; KERN_LANG],
@@ -333,7 +337,7 @@ impl Langspitze {
         Langspitze { tab, h: Letzte::neu(), satz: Befehlssatz::erkennen() }
     }
 
-    /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 16]`: das Sample
+    /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 32]`: das Sample
     /// selbst und die sieben Punkte bis zum nächsten.
     #[inline]
     pub fn schritt(&mut self, x: f64) -> f64 {
@@ -481,10 +485,12 @@ mod tests {
         let kurz = wahre_spitze_anhang2(&x);
         let genau = wahre_spitze_genau(&x, 8);
         assert!(lang > kurz * 1.1, "lang {lang}, Anhang 2 {kurz}");
-        assert!(lang > genau * 0.93 && lang < genau * 1.02, "lang {lang}, 64-Punkte-Sinc {genau}");
+        // … und mindestens so viel wie die Gegenprobe (64 Punkte, breiteres Fenster β = 12);
+        // mit dem schmaleren Fenster β = 8 sind es bei dieser Folge 5 % mehr
+        assert!(lang > genau * 0.99 && lang < genau * 1.08, "lang {lang}, 64-Punkte-Sinc {genau}");
         // Lage: ein einzelnes Sample erscheint VERZUG_LANG Samples später
         let mut z = Langspitze::neu();
-        let antwort: Vec<f64> = (0..70).map(|n| z.schritt(if n == 0 { 1.0 } else { 0.0 })).collect();
+        let antwort: Vec<f64> = (0..140).map(|n| z.schritt(if n == 0 { 1.0 } else { 0.0 })).collect();
         assert!((antwort[VERZUG_LANG] - 1.0).abs() < 1e-5);
         assert!(antwort[KERN_LANG + 1..].iter().all(|v| *v == 0.0));
     }

@@ -16,7 +16,7 @@ static A: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 const SR: f64 = 48_000.0;
 /// Latenz bei 48 kHz: 240 (Vorausschau) + 8 (Spitze) + 54 (Überabtastung) + 78 (Wachstufe)
-const LATENZ: usize = 380;
+const LATENZ: usize = 412;
 
 fn rechnen_mit(e: &LimiterEinstellung, mut l: Vec<f32>, mut r: Vec<f32>, sidechain: Option<(&[f32], &[f32])>, block: usize) -> (Vec<f32>, Vec<f32>, Arc<Geteilt>) {
     let g = Geteilt::neu(&EigenGeraet::Limiter(e.clone()));
@@ -92,7 +92,7 @@ fn boshaft() -> Vec<(&'static str, Vec<f32>, Vec<f32>)> {
 fn latenz_haengt_an_keiner_einstellung_und_umgehen_ist_latenzgleich() {
     let d = LimiterEinstellung::default();
     assert_eq!(osynth_geraete::latenz(&EigenGeraet::Limiter(d.clone()), SR), LATENZ);
-    assert_eq!(osynth_geraete::limiter::latenz_samples(44_100.0), 221 + 8 + 89 + 78);
+    assert_eq!(osynth_geraete::limiter::latenz_samples(44_100.0), 221 + 8 + 89 + 110);
     for fs in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0] {
         let n = osynth_geraete::limiter::latenz_samples(fs);
         eprintln!("Latenz bei {fs} Hz: {n} Samples = {:.2} ms", n as f64 / fs * 1000.0);
