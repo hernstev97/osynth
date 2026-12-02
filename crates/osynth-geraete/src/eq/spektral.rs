@@ -18,9 +18,11 @@
 //! die Stufe dreht also keine Phase (lineare Phase, wie am Vorbild (B)).
 //!
 //! # Latenz
-//! Ein Fenster: 2048, 4096 oder 8192 Samples (Niedrig, Mittel, Hoch) bis 50 kHz, darüber das
-//! Doppelte bzw. Vierfache. Das Vorbild meldet bei 48 kHz 3072, 5120 und 9216 Samples (M),
-//! also je 1024 mehr. Die Latenz steht für die Lebensdauer des Geräts fest: Die Stufe entsteht
+//! Ein Fenster: 2048, 4096 oder 8192 Samples bei der Auflösung Niedrig, Mittel, Hoch des EQ
+//! (dieselbe Einstellung wie im Modus „Lineare Phase“; darüber bleibt es bei 8192) bis 50 kHz,
+//! darüber das Doppelte bzw. Vierfache. Das Vorbild meldet bei 48 kHz 3072, 5120 und 9216
+//! Samples (M), also je 1024 mehr. Die Latenz kommt zu der des Phasenmodus dazu (am Vorbild
+//! nicht: dort teilt sich das spektrale Band die Verzögerung der linearen Phase). Die Latenz steht für die Lebensdauer des Geräts fest: Die Stufe entsteht
 //! in [`Stufe::einrasten`] (beim Anlegen des Geräts, außerhalb des Audio-Threads), wenn
 //! mindestens ein Band spektral regelt, sonst gibt es sie nicht und der EQ hat keine Latenz.
 //! Ändert das Modell daran etwas, legt die Engine das Gerät neu an (`osynth_geraete::latenz`).
@@ -60,7 +62,7 @@
 use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, detektor_guete};
 use super::soll;
 use crate::bausteine::glaettung::Einpol;
-use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_FLANKEN, EqBand, EqKanal, EqTyp, SpektralAufloesung, eq_param};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_FLANKEN, EqAufloesung, EqBand, EqKanal, EqTyp, eq_param, eq_spektral_fenster};
 use rustfft::num_complex::Complex64;
 use rustfft::{Fft, FftPlanner};
 use std::sync::Arc;
@@ -151,6 +153,7 @@ struct Einstellung {
     modus: DynModus,
     typ: EqTyp,
     flanke: u32,
+    stand: u8,
     kanal: EqKanal,
     frequenz: f64,
     q: f64,
@@ -175,6 +178,7 @@ impl Default for Einstellung {
             modus: DynModus::Klassisch,
             typ: EqTyp::Glocke,
             flanke: 12,
+            stand: osynth_modell::EQ_STAND,
             kanal: EqKanal::Stereo,
             frequenz: 1000.0,
             q: 1.0,
@@ -201,7 +205,7 @@ impl Einstellung {
 
     /// Was die Kurven je Frequenz bestimmt (ändert sich das, werden sie neu gerechnet).
     fn kurven_schluessel(&self) -> (EqTyp, u32, f64, f64, f64, DynAusloeser, f64, f64, bool, f64) {
-        (self.typ, self.flanke, self.frequenz, self.q, self.dynamik_db, self.ausloeser, self.tief, self.hoch, self.neigung, self.dichte)
+        (self.typ, self.flanke + 1000 * self.stand as u32, self.frequenz, self.q, self.dynamik_db, self.ausloeser, self.tief, self.hoch, self.neigung, self.dichte)
     }
 }
 
@@ -337,7 +341,7 @@ impl Kern {
         let linien = self.n / 2 + 1;
         let b = &mut self.baender[platz];
         b.schluessel = Some(e.kurven_schluessel());
-        let band = EqBand { typ: e.typ, q: e.q, flanke: e.flanke, ..EqBand::neu(0, e.frequenz) };
+        let band = EqBand { typ: e.typ, q: e.q, flanke: e.flanke, stand: e.stand, ..EqBand::neu(0, e.frequenz) };
         let voll = e.dynamik_db;
         let q_detektor = detektor_guete(e.typ, e.q);
         let (mut von, mut bis) = (linien, 0);
@@ -587,7 +591,7 @@ impl Kern {
 /// Die spektrale Dynamik des EQ. Siehe den Modulkopf.
 pub struct Stufe {
     abtastrate: f64,
-    aufloesung: SpektralAufloesung,
+    aufloesung: EqAufloesung,
     einstellungen: [Einstellung; EQ_BAENDER],
     skalierung: f64,
     kern: Option<Box<Kern>>,
@@ -595,7 +599,7 @@ pub struct Stufe {
 
 impl Stufe {
     pub fn neu(abtastrate: f64) -> Stufe {
-        Stufe { abtastrate, aufloesung: SpektralAufloesung::default(), einstellungen: [Einstellung::default(); EQ_BAENDER], skalierung: 1.0, kern: None }
+        Stufe { abtastrate, aufloesung: EqAufloesung::Mittel, einstellungen: [Einstellung::default(); EQ_BAENDER], skalierung: 1.0, kern: None }
     }
 
     /// Parameter des ersten Blocks eines Bands (`eq_param`).
@@ -607,7 +611,7 @@ impl Stufe {
         match k {
             BENUTZT => e.benutzt = an,
             AN => e.an = an,
-            TYP => e.typ = EqTyp::aus_index(stufe),
+            TYP => e.typ = EqTyp::aus_index(stufe.min(EqTyp::NAMEN_ALT.len() - 1)),
             FREQUENZ => e.frequenz = wert,
             Q => e.q = wert,
             FLANKE => e.flanke = EQ_FLANKEN[stufe.min(EQ_FLANKEN.len() - 1)],
@@ -625,6 +629,8 @@ impl Stufe {
         use eq_param::*;
         let Some(e) = self.einstellungen.get_mut(platz) else { return };
         match k {
+            FORM => e.typ = EqTyp::aus_index(wert.round().max(0.0) as usize),
+            STAND => e.stand = wert.round().max(0.0) as u8,
             DYN_MODUS => e.modus = DynModus::ALLE[(wert.round().max(0.0) as usize).min(DynModus::ALLE.len() - 1)],
             DYN_ATTACK => e.attack = wert,
             DYN_RELEASE => e.release = wert,
@@ -637,26 +643,27 @@ impl Stufe {
         }
     }
 
-    /// Auflösung (Stufe des Parameters). Wirkt erst beim nächsten [`Stufe::einrasten`].
-    pub fn aufloesung(&mut self, wert: f64) {
-        self.aufloesung = SpektralAufloesung::ALLE[(wert.round().max(0.0) as usize).min(SpektralAufloesung::ALLE.len() - 1)];
+    /// Auflösung des EQ (dieselbe wie im Modus „Lineare Phase“; über „Hoch“ rechnet die Stufe
+    /// mit „Hoch“). Wirkt erst beim nächsten [`Stufe::einrasten`].
+    pub fn aufloesung(&mut self, aufloesung: EqAufloesung) {
+        self.aufloesung = aufloesung;
     }
 
     /// Beim Anlegen des Geräts (nicht im Audio-Thread): Die Stufe entsteht, wenn mindestens ein
     /// Band spektral regelt, mit der eingestellten Auflösung; sonst verschwindet sie.
-    pub fn einrasten(&mut self, skalierung: f64, _max_block: usize) {
+    pub fn einrasten(&mut self, skalierung: f64) {
         self.skalierung = skalierung;
         if !self.einstellungen.iter().any(|e| e.aktiv()) {
             self.kern = None;
             return;
         }
-        let n = self.aufloesung.fenster(self.abtastrate);
+        let n = eq_spektral_fenster(self.aufloesung, self.abtastrate);
         match &mut self.kern {
             Some(k) if k.n == n => k.zuruecksetzen(),
             _ => self.kern = Some(Box::new(Kern::neu(n))),
         }
         if let Some(k) = &mut self.kern {
-            k.breite_mal = if self.aufloesung == SpektralAufloesung::Niedrig { BREITE_NIEDRIG } else { 1.0 };
+            k.breite_mal = if self.aufloesung == EqAufloesung::Niedrig { BREITE_NIEDRIG } else { 1.0 };
         }
     }
 
@@ -750,7 +757,7 @@ mod tests {
         s.parameter_ext(0, DYN_MODUS, 2.0);
         s.parameter_ext(0, SPEKTRAL_NEIGUNG, 0.0);
         mehr(&mut s);
-        s.einrasten(1.0, 512);
+        s.einrasten(1.0);
         s
     }
 
@@ -785,7 +792,7 @@ mod tests {
     #[test]
     fn ohne_spektrales_band_gibt_es_die_stufe_nicht() {
         let mut s = Stufe::neu(48_000.0);
-        s.einrasten(1.0, 512);
+        s.einrasten(1.0);
         assert!(s.ruht());
         assert_eq!(s.latenz(), 0);
         let x = ton(1000.0, -6.0, 1000, 48_000.0);
@@ -800,9 +807,10 @@ mod tests {
 
     #[test]
     fn latenz_ist_ein_fenster_und_unter_der_schwelle_bleibt_alles_bit_fuer_bit() {
-        for (fs, wahl, soll) in [(48_000.0, 0.0, 2048), (48_000.0, 1.0, 4096), (44_100.0, 2.0, 8192), (96_000.0, 1.0, 8192), (192_000.0, 0.0, 8192)] {
+        use EqAufloesung::*;
+        for (fs, wahl, soll) in [(48_000.0, Niedrig, 2048), (48_000.0, Mittel, 4096), (44_100.0, Hoch, 8192), (48_000.0, Maximal, 8192), (96_000.0, Mittel, 8192), (192_000.0, Niedrig, 8192)] {
             let mut s = stufe(fs, -12.0, -40.0, |s| s.aufloesung(wahl));
-            assert_eq!(s.latenz(), soll, "{fs} Hz, Auflösung {wahl}");
+            assert_eq!(s.latenz(), soll, "{fs} Hz, Auflösung {wahl:?}");
             // Rauschen weit unter der Schwelle: der Ausgang ist der Eingang, um die Latenz verzögert
             let mut z = 12345u64;
             let x: Vec<f64> = (0..3 * soll)
@@ -915,7 +923,7 @@ mod tests {
         s.parameter(99, eq_param::GAIN, 1.0);
         s.parameter_ext(99, eq_param::DYN_MODUS, 2.0);
         s.parameter(0, 15, 3.0);
-        s.aufloesung(99.0);
+        s.aufloesung(EqAufloesung::Hoch);
         assert_eq!(s.latenz(), 4096, "die Auflösung wirkt erst beim nächsten Anlegen");
     }
 

@@ -6,7 +6,7 @@ use assert_no_alloc::assert_no_alloc;
 use eq_hilfe::*;
 use osynth_geraete::bausteine::denormal::Schutz;
 use osynth_geraete::{Geteilt, Instanz, messung};
-use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_FLANKEN, EigenArt, EigenGeraet, EqBand, EqEinstellung, EqKanal, EqTyp, SpektralAufloesung, eq_param, param_bereich};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_FLANKEN, EigenArt, EigenGeraet, EqAufloesung, EqBand, EqEinstellung, EqKanal, EqPhasenmodus, EqTyp, eq_param, param_bereich};
 
 #[global_allocator]
 static A: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
@@ -132,10 +132,10 @@ fn latenz_gemeldet_und_gemessen() {
         let mut b = EqBand { dyn_modus: DynModus::Spektral, dynamik_db: -12.0, schwelle_auto: false, schwelle_db: -40.0, ..band(EqTyp::Glocke, 1000.0, 0.0, 0.7, 12) };
         b.spektral_neigung = false;
         let mut e = eq(&[b, band(EqTyp::HoehenRegal, 8000.0, 3.0, 0.7, 12)]);
-        e.spektral_aufloesung = aufloesung;
+        e.aufloesung = aufloesung;
         e
     };
-    for (aufloesung, soll) in [(SpektralAufloesung::Niedrig, 2048), (SpektralAufloesung::Mittel, 4096), (SpektralAufloesung::Hoch, 8192)] {
+    for (aufloesung, soll) in [(EqAufloesung::Niedrig, 2048), (EqAufloesung::Mittel, 4096), (EqAufloesung::Hoch, 8192), (EqAufloesung::Maximal, 8192)] {
         let e = spektral(aufloesung);
         // die Engine fragt das Modell, das Gerät meldet dasselbe
         assert_eq!(osynth_geraete::latenz(&EigenGeraet::KanalEq(e.clone()), fs), soll);
@@ -151,14 +151,29 @@ fn latenz_gemeldet_und_gemessen() {
         assert!(l[..soll].iter().all(|v| *v == 0.0));
     }
     // 96 kHz: doppeltes Fenster, gleiche Dauer
-    assert_eq!(osynth_geraete::latenz(&EigenGeraet::KanalEq(spektral(SpektralAufloesung::Mittel)), 96_000.0), 8192);
+    assert_eq!(osynth_geraete::latenz(&EigenGeraet::KanalEq(spektral(EqAufloesung::Mittel)), 96_000.0), 8192);
+    // mit den Phasenmodi von Q1 addiert sich die Latenz: natürliche Phase 320, lineare Phase
+    // (Mittel) 5120, dazu das Fenster der spektralen Stufe; die Spitze eines leisen Impulses
+    // liegt genau dort
+    for (modus, soll) in [(EqPhasenmodus::Natuerlich, 320 + 4096), (EqPhasenmodus::Linear, 5120 + 4096)] {
+        let mut e = spektral(EqAufloesung::Mittel);
+        e.phasenmodus = modus;
+        assert_eq!(osynth_geraete::latenz(&EigenGeraet::KanalEq(e.clone()), fs), soll);
+        let (_g, mut inst) = instanz(&e, fs);
+        assert_eq!(inst.latenz(), soll, "{modus:?}");
+        let mut l = messung::impuls(0.001, 3 * soll);
+        let mut r = l.clone();
+        durchlauf(&mut inst, &mut l, &mut r, None, 256);
+        let spitze = l.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0;
+        assert_eq!(spitze, soll, "{modus:?}: Spitze der Impulsantwort");
+    }
     // ohne spektrales Band keine Latenz (auch nicht mit dynamischen Bändern im Modus „Band“)
-    let mut ohne = spektral(SpektralAufloesung::Mittel);
+    let mut ohne = spektral(EqAufloesung::Mittel);
     ohne.baender[0].dyn_modus = DynModus::Band;
     assert_eq!(osynth_geraete::latenz(&EigenGeraet::KanalEq(ohne.clone()), fs), 0);
     assert_eq!(instanz(&ohne, fs).1.latenz(), 0);
     // Umgehen bleibt bei spektralem Band zeitgleich: der trockene Weg ist ebenso verzögert
-    let e = spektral(SpektralAufloesung::Mittel);
+    let e = spektral(EqAufloesung::Mittel);
     let g = Geteilt::neu(&EigenGeraet::KanalEq(e));
     g.umgangen.store(true, std::sync::atomic::Ordering::Relaxed);
     let mut inst = Instanz::neu(g, fs, BLOCK);

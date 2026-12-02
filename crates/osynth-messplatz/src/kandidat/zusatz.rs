@@ -191,11 +191,18 @@ impl Kandidat for ZusatzKandidat {
         self.innen.neu_starten()
     }
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
+        self.rechnen_mit(ein, None)
+    }
+    fn hat_sidechain(&mut self) -> bool {
+        self.innen.hat_sidechain()
+    }
+    /// Die Zusatztöne liegen auf dem Hauptsignal; die Sidechain geht unverändert durch.
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
         let toene = self.werte.toene();
         let start = self.position;
         self.position += ein.len() as u64;
         if toene.is_empty() {
-            return self.innen.rechnen(ein);
+            return self.innen.rechnen_mit(ein, sidechain);
         }
         let fs = self.innen.abtastrate().max(1) as u64;
         let mut mit = ein.clone();
@@ -208,7 +215,7 @@ impl Kandidat for ZusatzKandidat {
             mit.l[i] = (mit.l[i] as f64 + s) as f32;
             mit.r[i] = (mit.r[i] as f64 + s) as f32;
         }
-        self.innen.rechnen(&mit)
+        self.innen.rechnen_mit(&mit, sidechain)
     }
     fn blockzeiten_ns(&self) -> &[u64] {
         self.innen.blockzeiten_ns()

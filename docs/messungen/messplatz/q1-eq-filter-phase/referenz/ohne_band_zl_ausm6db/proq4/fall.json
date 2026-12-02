@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "ohne_band_zl_ausm6db_proq4",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 556, "name": "Output Level", "normiert": 0.4166666666666667, "text": "-6.00 dB"}
+    ],
+    "zustand_sha256": "31548d1111015ef02a768e5668f3538988786b967f243cf0309d99c68066edab"
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 96000
+  }
+}

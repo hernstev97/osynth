@@ -12,13 +12,14 @@ Original gemessen.
 
 | Paket | Branch | Inhalt | Stand |
 |---|---|---|---|
-| M | `feat/osy-63-messarten` | Messplatz: Vor-Echo, Zeitverhalten dynamischer Bänder (auch über die Sidechain), Summe der Crossover, True Peak, Aliasing über die Frequenz, Lautheit | läuft |
-| Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen (Tilt, Brickwall, Allpass), Phasenmodi, Charakter, Auto Gain, Q-Zählung | läuft |
+| M | `feat/osy-63-messarten` | Messplatz: Vor-Echo, Zeitverhalten dynamischer Bänder (auch über die Sidechain), Summe der Crossover, True Peak, Aliasing über die Frequenz, Lautheit, kanalgetrennte Auswertung | fertig, zusammengeführt; Prüfreihe bestanden (462 Fälle, 6030 Prüfungen), `docs/messplatz-pruefung.md` |
+| Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen (Tilt, Brickwall, Allpass), Phasenmodi, Charakter, Auto Gain, Q-Zählung | erster Schritt zusammengeführt, Bericht `docs/messungen/messplatz/q1-eq-filter-phase/bericht.md`; Nacharbeit läuft (Charakter in den Höhen, Zwischenflanken, Steilwand nahe Nyquist) |
 | Q2 | `feat/osy-59-eq-dynamik` | Kanal-EQ: dynamische Bänder nach Messung, spektrale Dynamik, EQ-Match | läuft |
 | L | `feat/osy-60-limiter-dsp` | Limiter: acht Stile nach Messung, Oversampling bis 32×, True Peak, Lautheit mit Zielen, Dither mit Noise Shaping, Audition | läuft |
 | MB | `feat/osy-61-multiband-dsp` | Multiband-Dynamik: neues Gerät, Rechenkern, Modell, Engine, Messplatz-Kandidat | läuft |
-| D | `docs/osy-59-aussehen` | Aussehen der drei Vorbilder als Beschreibung (Maße, Farben, Verhalten) für die Oberflächen | läuft |
-| UI-Q, UI-L, UI-MB | folgen | Oberflächen der drei Geräte im Aussehen der Vorbilder | wartet auf Q, L, MB, D |
+| D | `docs/osy-59-aussehen` | Aussehen der drei Vorbilder als Beschreibung (Maße, Farben, Verhalten) für die Oberflächen | fertig, zusammengeführt (`2c9475b`): `docs/geraete-recherche/aussehen-{eq,limiter,multiband,aufnahmeweg}.md` |
+| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ im Aussehen des Vorbilds, gemeinsame Bausteine, Analyzer mit Kollisionsanzeige und Spectrum Grab, Instanzliste, Klaviatur | läuft |
+| UI-L, UI-MB | folgen | Oberflächen von Limiter und Multiband | warten auf L, MB und die Bausteine aus UI-Q |
 
 ## Startbefehl, Testliste, Abgleichsberichte, Bilder
 
@@ -26,7 +27,27 @@ Folgen, sobald die ersten Pakete zusammengeführt sind.
 
 ## Offene Fragen an Steven
 
-Folgen.
+Bis Steven antwortet, gilt jeweils die genannte Vorgabe; jede ist an einer Stelle änderbar.
+
+1. **Namen von Stilen und Modi.** Vorgabe: eigene deutsche Namen (der Auftrag verlangt eigene
+   Namen). Die Stilnamen des Limiter-Vorbilds (Transparent, Punchy, Modern …) sind allgemeine
+   Wörter; „Natural Phase“ und „Dynamic Phase“ sind Namen des Herstellers für seine Verfahren.
+   Sollen Stile die englischen Wörter tragen, damit du sie wiedererkennst?
+2. **Kennfarbe des Gerätenamens** oben links wie im Vorbild (EQ `#f5af2b`, Limiter `#d4283b`,
+   Multiband `#fdcc25`), daneben das Zeichen von OSYNTH. Vorgabe: ja.
+3. **Menüs.** Die Vorbilder nutzen die hellen Menüs des Betriebssystems. Vorgabe: die dunklen
+   Menüs von OSYNTH.
+4. **Fenstergrößen.** Vorgabe: frei ziehbar, Startgröße wie die mittlere Größe des Vorbilds;
+   keine festen Größenstufen, keine kompakte Ansicht des Limiters.
+5. **Eigene Bilder der laufenden Vorbilder.** Der unsichtbare Aufnahmeweg steht
+   (`docs/geraete-recherche/aussehen-aufnahmeweg.md`, verschachtelter KWin ohne Verbindung zu
+   deinem Bildschirm, mit einem Testfenster geprüft). Mit den Plugins selbst ist er nicht
+   gelaufen: Ist bei dir gerade ein yabridge-Plugin offen, hängt sich der Lauf an denselben
+   `wineserver`. Wann darf das einmal gebündelt laufen?
+6. **Q-Zählung (OSY-83).** Umschaltbar gebaut; welche soll die Vorgabe sein?
+
+Die Vergleichsbilder Vorbild/Nachbau liegen außerhalb des Repos unter
+`~/.cache/osynth-vorlagen/vergleich/`, weil die Vorlagen nicht ins Repo sollen.
 
 ---
 

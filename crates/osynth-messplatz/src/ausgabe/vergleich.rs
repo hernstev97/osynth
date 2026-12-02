@@ -65,6 +65,10 @@ pub(crate) fn ergebnisse(name_a: &str, a: &Ergebnis, name_b: &str, b: &Ergebnis)
         (Ergebnis::Harmonische(a), Ergebnis::Harmonische(b)) => harmonische(&mut s, a, b)?,
         (Ergebnis::Kennlinie(a), Ergebnis::Kennlinie(b)) => kennlinie(&mut s, a, b)?,
         (Ergebnis::Zeitverhalten(a), Ergebnis::Zeitverhalten(b)) => zeitverhalten(&mut s, a, b)?,
+        (a, b) if a.art() == b.art() && a.tafel().is_some() => {
+            let (ta, tb) = (a.tafel().expect("eben geprüft"), b.tafel().ok_or("Ergebnis ohne Tafel")?);
+            tafeln(&mut s, &ta, &tb);
+        }
         _ => {
             return Err(format!("Vergleich nicht möglich: „{name_a}“ ist ein Ergebnis der Art {}, „{name_b}“ der Art {}", a.art(), b.art()));
         }
@@ -260,6 +264,50 @@ fn zeitverhalten(s: &mut Sammler, a: &Zeitverhalten, b: &Zeitverhalten) -> Resul
     Ok(())
 }
 
+/// Name der Differenzkurve zu einer Kurve eines Tafel-Bilds.
+pub(crate) fn tafel_kurve_name(datei: &str, kurve: &str) -> String {
+    format!("{datei}: {kurve} B − A")
+}
+
+/// Zwei Tafeln derselben Art: Kennzahlen mit gleichem Namen als Differenz B − A, Kurven mit
+/// gleichem Bild und Namen an gemeinsamen x-Werten.
+fn tafeln(s: &mut Sammler, a: &crate::ergebnis::Tafel, b: &crate::ergebnis::Tafel) {
+    for bild_a in &a.bilder {
+        let Some(bild_b) = b.bilder.iter().find(|x| x.datei == bild_a.datei) else { continue };
+        for ka in &bild_a.kurven {
+            let Some(kb) = bild_b.kurven.iter().find(|x| x.name == ka.name) else { continue };
+            let (mut x, mut d) = (Vec::new(), Vec::new());
+            let (mut i, mut j) = (0, 0);
+            while i < ka.x.len().min(ka.y.len()) && j < kb.x.len().min(kb.y.len()) {
+                if ka.x[i] == kb.x[j] {
+                    x.push(ka.x[i]);
+                    d.push(kb.y[j] - ka.y[i]);
+                    i += 1;
+                    j += 1;
+                } else if ka.x[i] < kb.x[j] {
+                    i += 1;
+                } else if ka.x[i] > kb.x[j] {
+                    j += 1;
+                } else {
+                    i += 1;
+                    j += 1;
+                }
+            }
+            if x.len() != ka.x.len() || x.len() != kb.x.len() {
+                s.hinweise.push(format!("{} ({}): A hat {} Punkte, B hat {}. Verglichen sind nur die {} gemeinsamen.", bild_a.titel, ka.name, ka.x.len(), kb.x.len(), x.len()));
+            }
+            let einheit = ka.x_einheit.clone();
+            s.abweichung(&format!("{} ({})", bild_a.titel, ka.name), &ka.y_einheit, &x, &d, |v| format!("{} {einheit}", dez(v, if v.abs() >= 100.0 { 0 } else { 3 })));
+            s.kurve(tafel_kurve_name(&bild_a.datei, &ka.name), &ka.x_einheit, &ka.y_einheit, x, d);
+        }
+    }
+    for za in &a.kennzahlen {
+        if let Some(zb) = b.kennzahlen.iter().find(|x| x.name == za.name && x.einheit == za.einheit) {
+            s.zahl(format!("{} B − A", za.name), zb.wert - za.wert, &za.einheit, "");
+        }
+    }
+}
+
 /// Die Kennzahl, die das Fazit trägt: die größte Abweichung der wichtigsten Kurve.
 pub(crate) fn leitzahl(v: &Vergleich) -> Option<(&'static str, &Kennzahl)> {
     let (was, ende) = match v.art.as_str() {
@@ -267,7 +315,8 @@ pub(crate) fn leitzahl(v: &Vergleich) -> Option<(&'static str, &Kennzahl)> {
         "harmonische" => ("eines Obertons", "größter Unterschied eines Obertons"),
         "kennlinie" => ("des Ausgangspegels", "Ausgangspegel: größte Abweichung"),
         "zeitverhalten" => ("im Verlauf der Verstärkung", "Verlauf: größte Abweichung"),
-        _ => return None,
+        // Tafel-Arten: die erste Kurve trägt das Fazit
+        _ => return v.kennzahlen.iter().find(|kz| kz.name.ends_with(": größte Abweichung")).map(|kz| ("der ersten Kurve", kz)),
     };
     let mut beste: Option<&Kennzahl> = None;
     for kz in v.kennzahlen.iter().filter(|kz| kz.name.ends_with(ende)) {

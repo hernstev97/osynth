@@ -172,7 +172,9 @@ fn dynamisches_band_behaelt_seinen_versatz() {
     // Dynamische Glocke, voll angesprochen (−12 dB). Früher setzte der Umbau die Dynamik zurück:
     // Das Band sprang für die Attack-Zeit auf 0 dB zurück (+12 dB am Ausgang).
     let ein = messung::sinus(1000.0, FS, 0.1, VORLAUF + 24_000);
-    let d = EqBand { dynamik_db: -12.0, schwelle_db: -40.0, schwelle_auto: false, attack_ms: 20.0, release_ms: 150.0, ..band(EqTyp::Glocke, 1000.0, 0.0, 1.0, 12) };
+    // (Dynamik im Modus „Klassisch“, um die es bei ge-17 ging; der Modus „Band“ steht in
+    // `eq_dynamik_band.rs`)
+    let d = EqBand { dyn_modus: osynth_modell::DynModus::Klassisch, dynamik_db: -12.0, schwelle_db: -40.0, schwelle_auto: false, attack_ms: 20.0, release_ms: 150.0, ..band(EqTyp::Glocke, 1000.0, 0.0, 1.0, 12) };
     let faelle: [(&str, EqBand, f64); 3] = [
         ("Kanal Stereo → Mitte", EqBand { kanal: EqKanal::Mitte, ..d.clone() }, -12.0),
         // der Detektor des Shelfs (Hochpass bei 1 kHz) hört den Ton 3 dB leiser, immer noch weit
@@ -325,6 +327,11 @@ fn fahrten_ohne_umbau_rechnen_bitgleich_wie_vor_ge17() {
         .map(|i| {
             let mut b = band(EqTyp::ALLE[i], 60.0 * 2.3f64.powi(i as i32), if i % 2 == 0 { 5.0 } else { -7.0 }, 0.6 + 0.4 * i as f64, [12, 24, 48, 96][i % 4]);
             b.kanal = EqKanal::ALLE[i % 5];
+            // Rechenstand der Bänder von damals (so lädt ein altes Projekt): Auch nach OSY-59
+            // darf sich an ihnen kein Bit ändern.
+            b.stand = osynth_modell::EQ_STAND_R521;
+            // … und ihre Dynamik rechnet klassisch (Q2: `dyn_modus` fehlt in alten Projekten)
+            b.dyn_modus = osynth_modell::DynModus::Klassisch;
             b
         })
         .collect();

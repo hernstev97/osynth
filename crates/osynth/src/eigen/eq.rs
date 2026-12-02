@@ -240,7 +240,8 @@ fn art_setzen(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &Res
     if alt == neu {
         return;
     }
-    aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::TYP), neu as u8 as f64);
+    // der Parameter „Form“ kennt alle Arten (der alte „Art“ nur die acht bis r521, OSY-59)
+    aendern(ctx, e, u, resp, eq_param::band_ext(platz, eq_param::FORM), neu as u8 as f64);
     if alt.hat_flanke() != neu.hat_flanke() {
         aendern(ctx, e, u, resp, eq_param::band(platz, eq_param::Q), if neu.hat_flanke() { soll::Q0 } else { 1.0 });
     }

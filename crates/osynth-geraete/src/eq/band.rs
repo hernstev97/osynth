@@ -34,7 +34,7 @@ use super::dynamik::{DynEinstellung, Dynamik};
 use super::{BLENDE_S, GLEITZEIT_S, TAKT, UEBERBLENDE_S};
 use crate::bausteine::filter::{Art, Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{LogRampe, Rampe};
-use osynth_modell::{DynQuelle, EQ_FLANKEN, EqKanal, EqTyp};
+use osynth_modell::{DynQuelle, EQ_FLANKEN, EQ_STAND, EQ_STAND_R521, EqKanal, EqTyp, eq_wirksame_flanke};
 
 /// Filterart des Modells → Filterart der Bausteine.
 pub fn art(typ: EqTyp) -> Art {
@@ -47,13 +47,20 @@ pub fn art(typ: EqTyp) -> Art {
         EqTyp::Kerbe => Art::Kerbe,
         EqTyp::Bandpass => Art::Bandpass,
         EqTyp::Kippe => Art::Kippe,
+        EqTyp::KippRegal => Art::KippShelf,
+        EqTyp::FlachKippe => Art::FlachKippe,
+        EqTyp::Allpass => Art::Allpass,
     }
 }
 
 /// Was die Filter-Bausteine für ein Band des Modells entwerfen sollen, mit dem Gain `gain_db`
 /// (statt `band.gain_db`, wie in [`super::soll::band_antwort`]). Für Messungen und Werkzeuge.
 pub fn vorgabe(band: &osynth_modell::EqBand, gain_db: f64) -> Vorgabe {
-    Vorgabe::neu(art(band.typ), band.frequenz, gain_db, band.q, band.ordnung())
+    if band.stand == EQ_STAND_R521 {
+        Vorgabe::neu(art(band.typ), band.frequenz, gain_db, band.q, band.ordnung())
+    } else {
+        Vorgabe::form(art(band.typ), band.frequenz, gain_db, band.q, band.ordnung(), band.ist_steilwand())
+    }
 }
 
 /// Aufbau eines Bands: Ändert er sich, überblendet das Band vom alten auf das neue Filter.
@@ -62,6 +69,9 @@ struct Aufbau {
     typ: EqTyp,
     ordnung: usize,
     kanal: EqKanal,
+    steilwand: bool,
+    /// Rechenstand bis r521 ([`osynth_modell::EqBand::stand`])
+    alt: bool,
 }
 
 /// Gewicht des neuen Filters beim Stand `u` (0 … 1) der Überblendung; das alte hat `1 − w`.
@@ -139,7 +149,11 @@ pub struct Band {
     pub benutzt: bool,
     pub an: bool,
     typ: EqTyp,
-    ordnung: usize,
+    /// eingestellte Flanke in dB je Oktave
+    flanke_db: u32,
+    steilwand: bool,
+    /// Rechenstand ([`osynth_modell::EqBand::stand`]); ein neu angelegtes Band hat den aktuellen
+    stand: u8,
     kanal: EqKanal,
     frequenz: LogRampe,
     gain: Rampe,
@@ -171,6 +185,14 @@ pub struct Band {
     versatz_db: f64,
     /// Der Detektor läuft
     dynamik_aktiv: bool,
+    /// Die Filter des Bands rechnen nicht (Modus „Lineare Phase“: dort wirkt das Band über den
+    /// Filterkern, siehe [`super::phase`]); Glättung und Dynamik laufen weiter
+    ohne_filter: bool,
+    /// zählt jede Änderung an dem, was das Band tut (Entwurf, Aufbau, an/aus); daran erkennt
+    /// der Kernbau der Phasenmodi, dass ein neuer Kern fällig ist
+    aenderungen: u32,
+    /// `soll_an()` beim letzten Takt
+    soll_zuletzt: bool,
 }
 
 impl Band {
@@ -180,7 +202,9 @@ impl Band {
             benutzt: false,
             an: true,
             typ: EqTyp::Glocke,
-            ordnung: 2,
+            flanke_db: 12,
+            steilwand: false,
+            stand: EQ_STAND,
             kanal: EqKanal::Stereo,
             frequenz: LogRampe::neu(1000.0, GLEITZEIT_S, takt_rate),
             gain: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
@@ -200,7 +224,44 @@ impl Band {
             entworfen: (0.0, 0.0, 0.0),
             versatz_db: 0.0,
             dynamik_aktiv: false,
+            ohne_filter: false,
+            aenderungen: 0,
+            soll_zuletzt: false,
         }
+    }
+
+    /// Die Filter des Bands rechnen nicht mehr selbst (Modus „Lineare Phase“). Vor dem ersten
+    /// Block setzen.
+    pub fn ohne_filter(&mut self, an: bool) {
+        self.ohne_filter = an;
+    }
+
+    /// Zähler aller Änderungen an dem, was das Band tut.
+    pub fn aenderungen(&self) -> u32 {
+        self.aenderungen
+    }
+
+    /// Was das Band gerade tun soll, für den Kernbau der Phasenmodi: das analoge Vorbild mit dem
+    /// wirksamen Gain (eingestellter Gain plus Versatz der Dynamik, mal Skalierung), wie es
+    /// zuletzt entworfen wurde, und der Kanalweg. `None`, wenn das Band nicht wirkt.
+    pub fn bild(&self) -> Option<(Vorgabe, EqKanal)> {
+        let a = self.lauf.filter(|_| self.soll_an())?;
+        let (f, g, q) = self.entworfen;
+        Some((Vorgabe { art: art(a.typ), frequenz: f, gain_db: g, q, ordnung: a.ordnung, steilwand: a.steilwand, alt: a.alt }, a.kanal))
+    }
+
+    /// Die digitalen Abschnitte, zu denen das Band gleitet oder auf denen es steht.
+    pub fn satz(&self) -> &Satz {
+        &self.satz
+    }
+
+    /// Das analoge Vorbild mit dem eingestellten Gain mal `skalierung`, ohne Dynamik (für Auto
+    /// Gain). `None`, wenn das Band nicht wirken soll.
+    pub fn vorgabe_statisch(&self, skalierung: f64) -> Option<Vorgabe> {
+        if !self.soll_an() {
+            return None;
+        }
+        Some(self.vorgabe(self.aufbau(), (self.gain.wert() * skalierung).clamp(-90.0, 90.0)))
     }
 
     pub fn typ(&mut self, typ: EqTyp) {
@@ -209,8 +270,17 @@ impl Band {
 
     /// Flanke als Stufe des Parameters (Index in `EQ_FLANKEN`).
     pub fn flanke(&mut self, stufe: usize) {
-        let db = EQ_FLANKEN[stufe.min(EQ_FLANKEN.len() - 1)];
-        self.ordnung = ((db as usize + 3) / 6).clamp(1, 16);
+        self.flanke_db = EQ_FLANKEN[stufe.min(EQ_FLANKEN.len() - 1)];
+    }
+
+    /// Steilwand (Brickwall) statt der Flanke; wirkt nur bei Hoch- und Tiefpass.
+    pub fn steilwand(&mut self, an: bool) {
+        self.steilwand = an;
+    }
+
+    /// Rechenstand des Bands (0 = wie bis r521).
+    pub fn stand(&mut self, stand: u8) {
+        self.stand = stand;
     }
 
     pub fn kanal(&mut self, kanal: EqKanal) {
@@ -239,7 +309,9 @@ impl Band {
     }
 
     fn aufbau(&self) -> Aufbau {
-        Aufbau { typ: self.typ, ordnung: self.ordnung, kanal: self.kanal }
+        let alt = self.stand == EQ_STAND_R521;
+        let flanke = eq_wirksame_flanke(self.typ, self.flanke_db, self.stand);
+        Aufbau { typ: self.typ, ordnung: ((flanke as usize + 3) / 6).clamp(1, 16), kanal: self.kanal, steilwand: self.steilwand && self.typ.hat_steilwand() && !alt, alt }
     }
 
     /// Ruht das Band ganz (kein Takt, keine Rechenzeit)?
@@ -278,7 +350,7 @@ impl Band {
     }
 
     fn vorgabe(&self, a: Aufbau, gain_db: f64) -> Vorgabe {
-        Vorgabe::neu(art(a.typ), self.frequenz.wert(), gain_db, self.q.wert(), a.ordnung)
+        Vorgabe { art: art(a.typ), frequenz: self.frequenz.wert(), gain_db, q: self.q.wert(), ordnung: a.ordnung, steilwand: a.steilwand, alt: a.alt }
     }
 
     /// Wirksamer Gain: (eingestellter Gain + Dynamik) · Skalierung.
@@ -329,6 +401,7 @@ impl Band {
         self.kaskade.setzen(&self.satz);
         self.ueber.setzen(0.0);
         self.ueber.ziel(1.0);
+        self.aenderungen = self.aenderungen.wrapping_add(1);
     }
 
     /// Band mit dem Ziel-Aufbau neu aufsetzen (Zustände leer).
@@ -348,6 +421,7 @@ impl Band {
             self.dynamik.filter_anpassen(detektor, a.typ, self.frequenz.wert(), self.q.wert(), TAKT as u32, abtastrate / TAKT as f64, true);
             self.dynamik_aktiv = true;
         }
+        self.aenderungen = self.aenderungen.wrapping_add(1);
     }
 
     /// Alles sofort auf die Einstellungen setzen (ohne Gleiten und Blenden).
@@ -365,7 +439,9 @@ impl Band {
             self.ueberblendung_beenden();
             self.mix.setzen(0.0);
             self.versatz_db = 0.0;
+            self.aenderungen = self.aenderungen.wrapping_add(1);
         }
+        self.soll_zuletzt = self.soll_an();
     }
 
     /// Filter- und Detektorzustand löschen, Einstellungen bleiben.
@@ -381,6 +457,10 @@ impl Band {
         let takt_rate = abtastrate / TAKT as f64;
         // --- Umbau ---
         let soll = self.soll_an();
+        if soll != self.soll_zuletzt {
+            self.soll_zuletzt = soll;
+            self.aenderungen = self.aenderungen.wrapping_add(1);
+        }
         match self.lauf {
             None => {
                 if !soll {
@@ -405,6 +485,7 @@ impl Band {
                         self.kaskade.setzen(&Satz::DURCHLASS);
                         self.ueberblendung_beenden();
                         self.versatz_db = 0.0;
+                        self.aenderungen = self.aenderungen.wrapping_add(1);
                         return;
                     }
                 } else {
@@ -450,8 +531,31 @@ impl Band {
         let g = self.gain_wirksam(skalierung, versatz_roh);
         if (f, g, q) != self.entworfen {
             self.entworfen = (f, g, q);
-            e.entwerfen(&self.vorgabe(a, g), &mut self.satz);
-            self.kaskade.ziel(&self.satz, TAKT as u32);
+            self.aenderungen = self.aenderungen.wrapping_add(1);
+            if !self.ohne_filter {
+                e.entwerfen(&self.vorgabe(a, g), &mut self.satz);
+                self.kaskade.ziel(&self.satz, TAKT as u32);
+            }
+        }
+    }
+
+    /// Ein Stück (höchstens [`TAKT`] Samples) ohne die Filter: Der Detektor der Dynamik hört
+    /// zu, die Blenden laufen weiter (Modus „Lineare Phase“).
+    pub fn leerlauf(&mut self, s: &Stueck) {
+        let Some(a) = self.lauf else { return };
+        if self.dynamisch() {
+            let quelle = match (self.dyn_quelle, s.sidechain, s.eigen) {
+                (DynQuelle::Sidechain, Some(sc), _) => Some(sc),
+                (_, _, Some(e)) => Some(e),
+                _ => None,
+            };
+            if let Some((ql, qr)) = quelle {
+                self.dynamik.hoeren(ql, qr, a.kanal);
+            }
+        }
+        for _ in 0..s.l.len() {
+            self.mix.weiter();
+            self.ueber.weiter();
         }
     }
 

@@ -559,7 +559,8 @@ def kennlinie(fall, stimulus, antwort):
 
     anpassung = None
     verstaerkung = [p["verstaerkung_db"] for p in punkte]
-    if len(punkte) >= 5 and max(verstaerkung) - min(verstaerkung) >= 0.01:
+    still = all(p["aus_dbfs"] <= DB_BODEN for p in punkte)  # stiller Ausgang: keine Kennlinie
+    if len(punkte) >= 5 and max(verstaerkung) - min(verstaerkung) >= 0.01 and not still:
         anpassung = kennlinie_anpassen([p["ein_dbfs"] for p in punkte], [p["aus_dbfs"] for p in punkte])
     return {
         "art": "kennlinie",
@@ -724,13 +725,685 @@ def zeitverhalten(fall, stimulus, antwort):
     }
 
 
+
+# --------------------------------------------------------------------------------------------
+# Kanäle: Sicht eines Ausgangs (Verfahren, Abschnitt „Kanäle“)
+# --------------------------------------------------------------------------------------------
+
+AUSGAENGE = {"lr": ("links", "rechts"), "ms": ("mitte", "seite")}
+EINGANG_FAKTOREN = {"mitte": (1.0, 1.0), "links": (1.0, 0.0), "rechts": (0.0, 1.0), "seite": (1.0, -1.0)}
+
+
+def auf_32_bit(x):
+    """Rundet auf 32 Bit Gleitkomma und gibt wieder 64 Bit zurück."""
+    return np.asarray(x, dtype=np.float64).astype(np.float32).astype(np.float64)
+
+
+def ausgang_sicht(fall, stimulus, antwort, nr):
+    """Fall, Testsignal und Antwort, wie der Ausgang `nr` (0 oder 1) des Paars sie sieht.
+
+    Bezugssignal ist der linke Kanal des Testsignals, beim Weg „rechts“ der rechte. Mitte und
+    Seite sind (L + R)/2 und (L − R)/2, auf 32 Bit gerundet.
+    """
+    kanaele = fall["kanaele"]
+    x = stimulus[:, 1] if kanaele["ein"] == "rechts" else stimulus[:, 0]
+    links, rechts = antwort[:, 0], antwort[:, 1]
+    if kanaele["aus"] == "lr":
+        y = links if nr == 0 else rechts
+    else:
+        y = auf_32_bit((links + rechts) / 2.0) if nr == 0 else auf_32_bit((links - rechts) / 2.0)
+    sicht = dict(fall)
+    sicht["_sicht"] = {"ein": EINGANG_FAKTOREN[kanaele["ein"]], "aus": AUSGAENGE[kanaele["aus"]][nr]}
+    return sicht, np.column_stack([x, x]), np.column_stack([y, y])
+
+
+def neutral(ergebnis):
+    """Abweichung eines Frequenzgangs von 0 dB und von der reinen Verzögerung im Hörbereich."""
+    aus = {"betrag_max_db": 0.0, "betrag_bei_hz": 0.0, "phase_max_grad": 0.0, "phase_bei_hz": 0.0}
+    for hz, betrag, phase in zip(ergebnis["frequenz_hz"], ergebnis["betrag_db"], ergebnis["phase_grad"]):
+        if not 20.0 <= hz <= 20000.0:
+            continue
+        if abs(betrag) > aus["betrag_max_db"]:
+            aus["betrag_max_db"], aus["betrag_bei_hz"] = abs(betrag), hz
+        if betrag >= -60.0 and abs(phase) > aus["phase_max_grad"]:
+            aus["phase_max_grad"], aus["phase_bei_hz"] = abs(phase), hz
+    return aus
+
+
+# --------------------------------------------------------------------------------------------
+# Verfahren 8: Zeitverhalten eines dynamischen Bands
+# --------------------------------------------------------------------------------------------
+
+
+def band_bezug(plan, abschnitt, sicht):
+    """Amplitude des Tons mit der Periode des Messtons am Eingang des ausgewerteten Ausgangs."""
+    ausloeser = plan["ausloeser"]
+    gleich = ausloeser["ziel"] == "haupt" and ausloeser["periode"] == plan["periode"]
+    anteil = {"beide": (1.0, 1.0), "links": (1.0, 0.0), "rechts": (0.0, 1.0)}[ausloeser.get("kanal", "beide")]
+    c = 1.0 if gleich else 0.0
+    el = sicht["ein"][0] * (plan["amplitude"] + c * anteil[0] * abschnitt["amplitude"])
+    er = sicht["ein"][1] * (plan["amplitude"] + c * anteil[1] * abschnitt["amplitude"])
+    eigen = abs({"links": el, "rechts": er, "mitte": (el + er) / 2.0, "seite": (el - er) / 2.0}[sicht["aus"]])
+    return eigen if eigen > 0.0 else max(abs(el), abs(er))
+
+
+def sprung_kennzahlen(t0, ende, lage_alt, g_alt, lage_neu, g_neu, spanne, fs, von, nach):
+    """Kennzahlen eines Sprungs aus Stützstellen (Lage in Samples, Verstärkung in dB)."""
+    vorher = g_alt[lage_alt >= t0 - spanne]
+    nachher = g_neu[lage_neu >= ende - spanne]
+    if len(vorher) == 0 or len(nachher) == 0:
+        raise Fehler(f"Sprung bei Sample {int(t0)}: keine Stützstelle für Anfangs- oder Endwert")
+    g_start, g_ende = float(np.mean(vorher)), float(np.mean(nachher))
+    delta = g_ende - g_start
+    t63 = t10_90 = tau = tau_r2 = None
+    if abs(delta) >= 0.1:
+        fortschritt = (g_neu - g_start) / delta
+        zeit_63, _ = schwellen_zeit(lage_neu, fortschritt, 1.0 - 1.0 / math.e, t0)
+        zeit_10, i10 = schwellen_zeit(lage_neu, fortschritt, 0.1, t0)
+        zeit_90, i90 = schwellen_zeit(lage_neu, fortschritt, 0.9, t0)
+        if zeit_63 is not None:
+            t63 = (zeit_63 - t0) / fs
+        if zeit_10 is not None and zeit_90 is not None:
+            t10_90 = (zeit_90 - zeit_10) / fs
+            wahl = np.arange(i10, i90 + 1)
+            wahl = wahl[g_neu[wahl] != g_ende]
+            if len(wahl) >= 3:
+                t = (lage_neu[wahl] - t0) / fs
+                lg = np.log(np.abs(g_neu[wahl] - g_ende))
+                tm, lm = float(np.mean(t)), float(np.mean(lg))
+                sxx = float(np.sum((t - tm) ** 2))
+                sxy = float(np.sum((t - tm) * (lg - lm)))
+                syy = float(np.sum((lg - lm) ** 2))
+                if sxx > 0.0 and syy > 0.0 and sxy < 0.0:
+                    steigung = sxy / sxx
+                    tau = -1.0 / steigung
+                    tau_r2 = 1.0 - float(np.sum((lg - lm - steigung * (t - tm)) ** 2)) / syy
+    richtung = 1.0 if delta > 0.0 else (-1.0 if delta < 0.0 else 0.0)
+    ueber = max(0.0, float(np.max(richtung * (g_neu - g_ende)))) if len(g_neu) > 0 else 0.0
+    return {
+        "zeit_s": t0 / fs,
+        "von_dbfs": db(von),
+        "nach_dbfs": db(nach),
+        "g_start_db": g_start,
+        "g_ende_db": g_ende,
+        "t63_s": t63,
+        "t10_90_s": t10_90,
+        "tau_s": tau,
+        "tau_r2": tau_r2,
+        "ueberschwingen_db": ueber,
+    }
+
+
+def band(fall, stimulus, antwort):
+    plan = fall["plan"]
+    fs = fall["abtastrate"]
+    latenz = fall["latenz_gemeldet"]
+    periode, w = plan["periode"], plan["fenster"]
+    abschnitte = plan["abschnitte"]
+    sicht = fall.get("_sicht", {"ein": (1.0, 1.0), "aus": "links"})
+    y = antwort[:, 0]
+    anfang = abschnitte[0]["start"]
+    ende = abschnitte[-1]["start"] + abschnitte[-1]["laenge"]
+    if ende + latenz > len(y):
+        raise Fehler("Aufnahme ist kürzer als der Plan der Band-Messung")
+    n = np.arange(anfang, ende)
+    gemischt = y[n + latenz] * np.exp(-2j * np.pi * ((n - anfang) % periode) / periode)
+    summe = np.concatenate([[0.0], np.cumsum(gemischt)])
+    c = (2.0 / w) * np.abs(summe[w:] - summe[:-w])
+    n0 = anfang + np.arange(len(c))
+    enden = np.array([a["start"] + a["laenge"] for a in abschnitte])
+
+    def abschnitt_von(m):
+        return np.minimum(np.searchsorted(enden, m, side="right"), len(abschnitte) - 1)
+
+    erster, mitte, letzter = abschnitt_von(n0), abschnitt_von(n0 + w // 2), abschnitt_von(n0 + w - 1)
+    bezuege = np.array([band_bezug(plan, a, sicht) for a in abschnitte])
+    b = bezuege[mitte]
+    gilt = (b > 0.0) & (bezuege[erster] == b) & (bezuege[letzter] == b)
+    lage = (n0 + w / 2.0)[gilt]
+    g = db_feld(c[gilt] / b[gilt])
+    in_abschnitt = mitte[gilt]
+    ganz_innen = letzter[gilt] == in_abschnitt
+
+    stellen = []
+    streuung = 0.0
+    for i, a in enumerate(abschnitte):
+        wahl = (in_abschnitt == i) & ganz_innen
+        stellen.append((lage[wahl], g[wahl]))
+        am_ende = g[wahl][lage[wahl] >= a["start"] + a["laenge"] - a["laenge"] // 10]
+        if len(am_ende) > 0:
+            streuung = max(streuung, float(np.max(am_ende) - np.min(am_ende)))
+    spruenge = []
+    for i in range(1, len(abschnitte)):
+        alt, neu = abschnitte[i - 1], abschnitte[i]
+        spruenge.append(
+            sprung_kennzahlen(float(neu["start"]), float(neu["start"] + neu["laenge"]), stellen[i - 1][0], stellen[i - 1][1], stellen[i][0], stellen[i][1], float(w), fs, alt["amplitude"], neu["amplitude"])
+        )
+    raster_v = max(1, -(-len(lage) // 4000))
+    return {
+        "art": "zeitverhalten",
+        "periode": periode,
+        "frequenz_hz": fs / periode,
+        "verfahren": "demodulation",
+        "streuung_db": streuung,
+        "verlauf": {"zeit_s": (lage[::raster_v] / fs).tolist(), "verstaerkung_db": g[::raster_v].tolist()},
+        "spruenge": spruenge,
+        "rechts_abweichung_dbfs": rechts_abweichung(antwort),
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# Verfahren 9: Vor- und Nachschwingen
+# --------------------------------------------------------------------------------------------
+
+SCHWELLEN_DB = (-60.0, -80.0, -100.0)
+BAND_MITTEN_HZ = (31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+BAND_SIGMA_OKTAVEN = 1.0 / 3.0
+
+
+def leistung_db(teil, gesamt):
+    if gesamt > 0.0 and teil > 0.0:
+        return max(10.0 * math.log10(teil / gesamt), DB_BODEN)
+    return DB_BODEN
+
+
+def spitze_von(e):
+    """Lage der Spitze: die erste Stelle, die den größten Wert bis auf 10⁻⁹ erreicht."""
+    return int(np.nonzero(e >= np.max(e) * (1.0 - 1e-9))[0][0]) if len(e) else 0
+
+
+def schwing_dauern(e, spitze):
+    """Abstand der ersten und der letzten Stelle ≥ Schwelle zur Spitze, in Samples, je Schwelle."""
+    vor, nach = [], []
+    for s in SCHWELLEN_DB:
+        ueber = np.nonzero(e >= e[spitze] * 10.0 ** (s / 20.0))[0]
+        erste = min(int(ueber[0]), spitze) if len(ueber) else spitze
+        letzte = max(int(ueber[-1]), spitze) if len(ueber) else spitze
+        vor.append(spitze - erste)
+        nach.append(letzte - spitze)
+    return vor, nach
+
+
+def block_hoechstwerte(e, block, bezug):
+    """Größter Wert je Block von `block` Samples, in dB relativ zu `bezug`."""
+    bloecke = -(-len(e) // block)
+    voll = np.zeros(bloecke * block)
+    voll[: len(e)] = e
+    hoechst = voll.reshape(bloecke, block).max(axis=1)
+    return db_feld(hoechst / bezug).tolist() if bezug > 0.0 else [DB_BODEN] * bloecke
+
+
+def vorecho(fall, stimulus, antwort):
+    plan = fall["plan"]
+    fs = fall["abtastrate"]
+    latenz = fall["latenz_gemeldet"]
+    vorlauf, hoehe, laenge = plan["vorlauf"], plan["hoehe"], plan["laenge"]
+    t = laenge + latenz
+    if vorlauf + t > len(antwort):
+        raise Fehler("antwort.wav ist kürzer als vorlauf + laenge + Latenz")
+    h = antwort[vorlauf : vorlauf + t, 0] / hoehe
+    betrag = np.abs(h)
+    spitze = spitze_von(betrag)
+    gesamt = float(np.sum(h**2))
+    vor, nach = schwing_dauern(betrag, spitze)
+    breit = {
+        "vor_energie_db": leistung_db(float(np.sum(h[:spitze] ** 2)), gesamt),
+        "nach_energie_db": leistung_db(float(np.sum(h[spitze + 1 :] ** 2)), gesamt),
+        "vor_s": [v / fs for v in vor],
+        "nach_s": [v / fs for v in nach],
+    }
+    block = max(1, -(-t // 2048))
+    bloecke = -(-t // block)
+    huellkurve = {"zeit_s": [(b * block - spitze) / fs for b in range(bloecke)], "pegel_db": block_hoechstwerte(betrag, block, betrag[spitze])}
+
+    n = zweierpotenz(2 * t)
+    spektrum = np.fft.fft(h, n)
+    hinten = (n - t) // 2
+    vorn = (n - t) - hinten
+    frequenz = np.arange(n // 2) * fs / n
+    baender = []
+    for fc in BAND_MITTEN_HZ:
+        if fc * 2.0**1.5 >= fs / 2.0:
+            continue
+        gewicht = np.zeros(n)
+        gewicht[1 : n // 2] = 2.0 * np.exp(-0.5 * (np.log2(frequenz[1:] / fc) / BAND_SIGMA_OKTAVEN) ** 2)
+        # Bandfilter allein: Hüllkurve eines einzelnen Impulses, Mitte des Puffers ist τ = 0
+        allein = np.abs(np.roll(np.fft.ifft(gewicht), n // 2))
+        eigen, _ = schwing_dauern(allein, n // 2)
+        # geordnete Zeit τ = −vorn … t + hinten − 1
+        e = np.abs(np.roll(np.fft.ifft(spektrum * gewicht), vorn))
+        nb = spitze_von(e)
+        if e[nb] < 1e-6 * betrag[spitze]:
+            continue  # unter −120 dB der Hauptspitze steht in dem Band nur Rundung
+        gesamt_b = float(np.sum(e**2))
+        vor_b, nach_b = schwing_dauern(e, nb)
+        vor_bis = max(nb - eigen[0], 0)
+        nach_ab = min(nb + eigen[0] + 1, n)
+        baender.append(
+            {
+                "mitte_hz": fc,
+                "spitze_versatz": nb - vorn - spitze,
+                "eigen_s": [v / fs for v in eigen],
+                "schwingen": {
+                    "vor_energie_db": leistung_db(float(np.sum(e[:vor_bis] ** 2)), gesamt_b),
+                    "nach_energie_db": leistung_db(float(np.sum(e[nach_ab:] ** 2)), gesamt_b),
+                    "vor_s": [v / fs for v in vor_b],
+                    "nach_s": [v / fs for v in nach_b],
+                },
+                "pegel_db": block_hoechstwerte(e[vorn : vorn + t], block, e[nb]),
+            }
+        )
+    return {
+        "art": "vorecho",
+        "latenz_bezug": latenz,
+        "spitze": spitze,
+        "spitze_wert": float(h[spitze]),
+        "vor_latenz_energie_db": leistung_db(float(np.sum(h[: min(latenz, t)] ** 2)), gesamt),
+        "schwellen_db": list(SCHWELLEN_DB),
+        "breit": breit,
+        "baender": baender,
+        "huellkurve": huellkurve,
+        "rechts_abweichung_dbfs": rechts_abweichung(antwort),
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# Verfahren 10: Sample-Spitze und True Peak
+# --------------------------------------------------------------------------------------------
+
+# ITU-R BS.1770-5, Anhang 2: 48 Koeffizienten in 4 Phasen zu je 12
+BS1770_PHASEN = np.array(
+    [
+        [0.0017089843750, 0.0109863281250, -0.0196533203125, 0.0332031250000, -0.0594482421875, 0.1373291015625, 0.9721679687500, -0.1022949218750, 0.0476074218750, -0.0266113281250, 0.0148925781250, -0.0083007812500],
+        [-0.0291748046875, 0.0292968750000, -0.0517578125000, 0.0891113281250, -0.1665039062500, 0.4650878906250, 0.7797851562500, -0.2003173828125, 0.1015625000000, -0.0582275390625, 0.0330810546875, -0.0189208984375],
+        [-0.0189208984375, 0.0330810546875, -0.0582275390625, 0.1015625000000, -0.2003173828125, 0.7797851562500, 0.4650878906250, -0.1665039062500, 0.0891113281250, -0.0517578125000, 0.0292968750000, -0.0291748046875],
+        [-0.0083007812500, 0.0148925781250, -0.0266113281250, 0.0476074218750, -0.1022949218750, 0.9721679687500, 0.1373291015625, -0.0594482421875, 0.0332031250000, -0.0196533203125, 0.0109863281250, 0.0017089843750],
+    ]
+)
+BS1770_MITTE = 23.5
+
+
+def bs1770_ueberabtasten(x):
+    """4-fach überabgetastetes Signal nach BS.1770, Länge 4·(N + 12)."""
+    h = BS1770_PHASEN.T.reshape(-1)  # h[4j + p] = c[p][j]
+    y = signal.upfirdn(h, x, up=4)
+    aus = np.zeros(4 * (len(x) + 12))
+    aus[: len(y)] = y
+    return aus
+
+
+def shannon(x, t):
+    """Whittaker-Shannon-Interpolation eines endlichen Signals an der Stelle t (in Samples)."""
+    if t == math.floor(t):
+        i = int(t)
+        return float(x[i]) if 0 <= i < len(x) else 0.0
+    n = np.arange(len(x))
+    vorzeichen = 1.0 - 2.0 * (n % 2)
+    return math.sin(math.pi * t) / math.pi * float(np.sum(vorzeichen * x / (t - n)))
+
+
+def gipfel(x, q0, weite=4, teile=64):
+    """Höchster Betrag der Interpolation ohne Fenster nahe q0/teile: (Wert, Lage in Samples)."""
+    wert, lage = 0.0, float(q0)
+    for _ in range(9):
+        werte = [abs(shannon(x, (q0 + j) / teile)) for j in range(-weite, weite + 1)]
+        i = int(np.argmax(werte))
+        wert, lage = werte[i], float(q0 + i - weite)
+        if i == 0 or i == len(werte) - 1:
+            q0 += i - weite
+            continue
+        a, b, c = werte[i - 1], werte[i], werte[i + 1]
+        nenner = a - 2.0 * b + c
+        if nenner < 0.0:
+            p = 0.5 * (a - c) / nenner
+            wert, lage = b - 0.25 * (a - c) * p, lage + p
+        break
+    return wert, lage / teile
+
+
+def genauer_true_peak(x):
+    """Genauer True Peak eines Kanals: (linearer Wert, Lage in Samples).
+
+    Eigener Weg der Gegenprobe: 8-fach überabtasten (scipy.signal.resample_poly), die höchsten
+    örtlichen Höchstwerte nehmen und dort mit der Interpolation ohne Fenster den Gipfel suchen.
+    """
+    if len(x) == 0 or not np.any(x):
+        return 0.0, 0.0
+    rand = 64
+    lang = np.concatenate([np.zeros(rand), x, np.zeros(rand)])
+    grob = np.abs(signal.resample_poly(lang, 8, 1, window=("kaiser", 10.0)))
+    hoechst = float(np.max(grob))
+    innen = grob[1:-1]
+    oertlich = np.nonzero((innen > grob[:-2]) & (innen >= grob[2:]) & (innen >= 0.9 * hoechst))[0] + 1
+    oertlich = oertlich[np.argsort(-grob[oertlich], kind="stable")][:16]
+    bester, lage = float(np.max(np.abs(x))), float(np.argmax(np.abs(x)))
+    for m in oertlich:
+        wert, wo = gipfel(x, int(round((m / 8.0 - rand) * 64)))
+        if wert > bester:
+            bester, lage = wert, wo
+    return bester, lage
+
+
+def kanal_spitzen(x, y4, fs):
+    sample_lage = int(np.argmax(np.abs(x))) if len(x) else 0
+    tp_lage = int(np.argmax(np.abs(y4)))
+    genau, genau_lage = genauer_true_peak(x)
+    return {
+        "sample_dbfs": db(np.max(np.abs(x))) if len(x) else DB_BODEN,
+        "sample_lage_s": sample_lage / fs,
+        "true_peak_dbtp": db(np.max(np.abs(y4))),
+        "true_peak_lage_s": (tp_lage - BS1770_MITTE) / 4.0 / fs,
+        "genau_dbtp": db(genau),
+        "genau_lage_s": genau_lage / fs,
+        "kandidaten": 0,
+        "begrenzt": False,
+    }
+
+
+def stellen_ueber(y4, grenze, luecke):
+    """Läufe mit |y4| > grenze; Läufe mit höchstens `luecke` Punkten Abstand zählen als einer."""
+    ueber = np.nonzero(np.abs(y4) > grenze)[0]
+    if len(ueber) == 0:
+        return []
+    schnitte = np.nonzero(np.diff(ueber) - 1 > luecke)[0]
+    anfaenge = np.concatenate([[0], schnitte + 1])
+    enden = np.concatenate([schnitte, [len(ueber) - 1]])
+    return [(int(ueber[a]), int(ueber[e]), float(np.max(np.abs(y4[ueber[a] : ueber[e] + 1])))) for a, e in zip(anfaenge, enden)]
+
+
+def spitzen(fall, stimulus, antwort):
+    fs = fall["abtastrate"]
+    deckel = fall["plan"].get("deckel_dbtp")
+
+    def seite(s):
+        y4 = [bs1770_ueberabtasten(s[:, 0]), bs1770_ueberabtasten(s[:, 1])]
+        return y4, [kanal_spitzen(s[:, 0], y4[0], fs), kanal_spitzen(s[:, 1], y4[1], fs)]
+
+    def gesamt(kanaele):
+        return {k: max(c[k] for c in kanaele) for k in ("sample_dbfs", "true_peak_dbtp", "genau_dbtp")}
+
+    y4_ein, ein = seite(stimulus)
+    y4_aus, aus = seite(antwort)
+    block = fs // 50
+    je = 4 * max(block, 1)
+
+    def verlauf(y4):
+        beide = np.maximum(np.abs(y4[0]), np.abs(y4[1]))
+        bloecke = -(-len(beide) // je)
+        voll = np.zeros(bloecke * je)
+        voll[: len(beide)] = beide
+        return db_feld(voll.reshape(bloecke, je).max(axis=1)).tolist()
+
+    v_ein, v_aus = verlauf(y4_ein), verlauf(y4_aus)
+    aus_gesamt = gesamt(aus)
+    ueber = None
+    if deckel is not None:
+        grenze = 10.0 ** (deckel / 20.0)
+        alle = []
+        for c in (0, 1):
+            alle.extend((von, c, bis, hoechst) for von, bis, hoechst in stellen_ueber(y4_aus[c], grenze, 4 * (fs // 1000)))
+        alle.sort(key=lambda s: (s[0], s[1]))
+        ueber = {
+            "ueberschreitung_db": aus_gesamt["true_peak_dbtp"] - deckel,
+            "ueberschreitung_genau_db": aus_gesamt["genau_dbtp"] - deckel,
+            "anzahl": len(alle),
+            "dauer_s": sum((bis - von + 1) / (4.0 * fs) for von, _, bis, _ in alle),
+            "stellen": [{"kanal": c, "zeit_s": (von - BS1770_MITTE) / 4.0 / fs, "dauer_s": (bis - von + 1) / (4.0 * fs), "spitze_dbtp": db(hoechst)} for von, c, bis, hoechst in alle[:32]],
+        }
+    return {
+        "art": "spitzen",
+        "ein": ein,
+        "aus": aus,
+        "ein_gesamt": gesamt(ein),
+        "aus_gesamt": aus_gesamt,
+        "deckel_dbtp": deckel,
+        "ueber": ueber,
+        "verlauf": {"zeit_s": [b * max(block, 1) / fs for b in range(len(v_aus))], "ein_dbtp": v_ein, "aus_dbtp": v_aus},
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# Verfahren 11: Lautheit
+# --------------------------------------------------------------------------------------------
+
+LAUT_VERSATZ = -0.691
+
+
+def k_bewertung(fs):
+    """Zwei Stufen der K-Bewertung als (b, a): bei 48 kHz die Tabelle aus BS.1770, sonst aus den
+    analogen Kennwerten über die bilineare Transformation."""
+    if fs == 48000:
+        return [
+            ([1.53512485958697, -2.69169618940638, 1.19839281085285], [1.0, -1.69065929318241, 0.73248077421585]),
+            ([1.0, -2.0, 1.0], [1.0, -1.99004745483398, 0.99007225036621]),
+        ]
+    f0, g_db, q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
+    k = math.tan(math.pi * f0 / fs)
+    vh = 10.0 ** (g_db / 20.0)
+    vb = vh**0.4996667741545416
+    a0 = 1.0 + k / q + k * k
+    stufe1 = ([(vh + vb * k / q + k * k) / a0, 2.0 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0], [1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0])
+    f0, q = 38.13547087602444, 0.5003270373238773
+    k = math.tan(math.pi * f0 / fs)
+    a0 = 1.0 + k / q + k * k
+    stufe2 = ([1.0, -2.0, 1.0], [1.0, 2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0])
+    return [stufe1, stufe2]
+
+
+def lufs_feld(z):
+    z = np.asarray(z, dtype=np.float64)
+    aus = np.full(z.shape, DB_BODEN)
+    positiv = z > 0.0
+    aus[positiv] = np.maximum(LAUT_VERSATZ + 10.0 * np.log10(z[positiv]), DB_BODEN)
+    return aus
+
+
+def laut_seite(links, rechts, fs):
+    summen = []
+    for x in (links, rechts):
+        y = x
+        for b, a in k_bewertung(fs):
+            y = signal.lfilter(b, a, y)
+        summen.append(np.concatenate([[0.0], np.cumsum(y * y)]))
+    n = len(links)
+    block, schritt, lang = math.floor(0.4 * fs + 0.5), math.floor(0.1 * fs + 0.5), math.floor(3.0 * fs + 0.5)
+
+    def bloecke(fenster):
+        if n < fenster:
+            return np.zeros(0)
+        j = np.arange((n - fenster) // schritt + 1) * schritt
+        return sum((s[j + fenster] - s[j]) / fenster for s in summen)
+
+    z = bloecke(block)
+    momentan = lufs_feld(z)
+    kurzzeit = lufs_feld(bloecke(lang))
+    integriert, im_tor = None, 0
+    ueber = z[momentan > -70.0]
+    if len(ueber) > 0:
+        schwelle = float(lufs_feld(np.mean(ueber))) - 10.0
+        tor = ueber[lufs_feld(ueber) > schwelle]
+        if len(tor) > 0:
+            integriert, im_tor = float(lufs_feld(np.mean(tor))), len(tor)
+    lra = None
+    ueber = kurzzeit[kurzzeit >= -70.0]
+    if len(ueber) > 0:
+        schwelle = 10.0 * math.log10(float(np.mean(10.0 ** (ueber / 10.0)))) - 20.0
+        tor = np.sort(ueber[ueber >= schwelle])
+        if len(tor) > 0:
+            m = len(tor)
+            stelle = lambda prozent: min(math.floor((m - 1) * prozent / 100.0 + 0.5), m - 1)  # noqa: E731
+            lra = float(tor[stelle(95.0)] - tor[stelle(10.0)])
+    true_peak = max(float(np.max(np.abs(bs1770_ueberabtasten(links)))), float(np.max(np.abs(bs1770_ueberabtasten(rechts)))))
+    werte = {
+        "integriert_lufs": integriert,
+        "momentan_max_lufs": float(np.max(momentan)) if len(momentan) else None,
+        "kurzzeit_max_lufs": float(np.max(kurzzeit)) if len(kurzzeit) else None,
+        "lra_lu": lra,
+        "true_peak_dbtp": db(true_peak),
+        "bloecke": len(z),
+        "bloecke_im_tor": im_tor,
+    }
+    return werte, momentan, kurzzeit
+
+
+def lautheit(fall, stimulus, antwort):
+    fs = fall["abtastrate"]
+    latenz = fall["latenz_gemeldet"]
+    ziel = fall["plan"].get("ziel")
+    n = len(stimulus) - latenz
+    ein, ein_m, ein_s = laut_seite(stimulus[:n, 0], stimulus[:n, 1], fs)
+    aus, aus_m, aus_s = laut_seite(antwort[latenz:, 0], antwort[latenz:, 1], fs)
+    urteil = None
+    if ziel is not None:
+        abstand = (aus["integriert_lufs"] if aus["integriert_lufs"] is not None else DB_BODEN) - ziel["lufs"]
+        spitze = aus["true_peak_dbtp"] - ziel["deckel_dbtp"]
+        laut_ok = aus["integriert_lufs"] is not None and abs(abstand) <= ziel["toleranz_lu"]
+        urteil = {"lautheit_abstand_lu": abstand, "lautheit_ok": laut_ok, "true_peak_abstand_db": spitze, "true_peak_ok": spitze <= 0.0, "eingehalten": laut_ok and spitze <= 0.0}
+    block, schritt, lang = math.floor(0.4 * fs + 0.5), math.floor(0.1 * fs + 0.5), math.floor(3.0 * fs + 0.5)
+    return {
+        "art": "lautheit",
+        "ein": ein,
+        "aus": aus,
+        "ziel": ziel,
+        "urteil": urteil,
+        "verlauf": {
+            "momentan_zeit_s": [(j * schritt + block) / fs for j in range(len(ein_m))],
+            "ein_momentan_lufs": ein_m.tolist(),
+            "aus_momentan_lufs": aus_m.tolist(),
+            "kurzzeit_zeit_s": [(j * schritt + lang) / fs for j in range(len(ein_s))],
+            "ein_kurzzeit_lufs": ein_s.tolist(),
+            "aus_kurzzeit_lufs": aus_s.tolist(),
+        },
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# Verfahren 12 und 13: Aliasing-Profil und Zweiton
+# --------------------------------------------------------------------------------------------
+
+
+def als_ton_fall(fall):
+    """Derselbe Fall mit dem Plan der Obertonmessung (gleiche Töne)."""
+    kopie = dict(fall)
+    kopie["plan"] = {"art": "ton", "fenster": fall["plan"]["fenster"], "segmente": fall["plan"]["segmente"]}
+    return kopie
+
+
+def aliasprofil(fall, stimulus, antwort):
+    toene = harmonische(als_ton_fall(fall), stimulus, antwort)["toene"]
+    pegel = []
+    for segment, ton in zip(fall["plan"]["segmente"], toene):
+        eintrag = next((p for a, p in pegel if a == segment["amplitude"]), None)
+        if eintrag is None:
+            eintrag = {"pegel_ein_dbfs": db(segment["amplitude"]), "frequenz_hz": [], "grundton_dbfs": [], "thd_db": [], "alias_db": [], "staerkste_dbc": [], "staerkste_hz": []}
+            pegel.append((segment["amplitude"], eintrag))
+        staerkste = None
+        for anteil in ton["alias"]:
+            if staerkste is None or anteil["pegel_dbfs"] > staerkste["pegel_dbfs"]:
+                staerkste = anteil
+        eintrag["frequenz_hz"].append(ton["frequenz_hz"])
+        eintrag["grundton_dbfs"].append(ton["grundton_dbfs"])
+        eintrag["thd_db"].append(ton["thd_db"])
+        eintrag["alias_db"].append(ton["alias_db"])
+        eintrag["staerkste_dbc"].append(staerkste["pegel_dbfs"] - ton["grundton_dbfs"] if staerkste else DB_BODEN)
+        eintrag["staerkste_hz"].append(staerkste["frequenz_hz"] if staerkste else 0.0)
+    return {"art": "aliasprofil", "fenster": fall["plan"]["fenster"], "pegel": [p for _, p in pegel], "rechts_abweichung_dbfs": rechts_abweichung(antwort)}
+
+
+ZWEITON_ORDNUNG_MAX = 9
+
+
+def zweiton_produkte(bin_a, bin_b, m):
+    """Mischprodukte (p, q, Punkt, gefaltet): Ordnung aufsteigend, p absteigend, q erst +, dann −."""
+    belegt = {0, bin_a, bin_b}
+    aus = []
+    for ordnung in range(2, ZWEITON_ORDNUNG_MAX + 1):
+        for p in range(ordnung, -1, -1):
+            betrag = ordnung - p
+            for vorzeichen in ((1,) if p == 0 or betrag == 0 else (1, -1)):
+                q = vorzeichen * betrag
+                roh = abs(p * bin_a + q * bin_b)
+                j = roh % m
+                if 2 * j > m:
+                    j = m - j
+                if j not in belegt:
+                    belegt.add(j)
+                    aus.append((p, q, j, 2 * roh > m))
+    return aus
+
+
+def zweiton_punkt(p, q, bin_a, bin_b, m):
+    j = abs(p * bin_a + q * bin_b) % m
+    return m - j if 2 * j > m else j
+
+
+def zweiton(fall, stimulus, antwort):
+    plan = fall["plan"]
+    fs = fall["abtastrate"]
+    m, ka, kb = plan["fenster"], plan["bin_a"], plan["bin_b"]
+    anfang = plan["einschwingen"] + fall["latenz_gemeldet"]
+    if anfang + m > len(antwort):
+        raise Fehler("antwort.wav ist kürzer als einschwingen + fenster + Latenz")
+    w = np.fft.rfft(antwort[anfang : anfang + m, 0])
+    a = 2.0 * np.abs(w) / m
+    a[0] /= 2.0
+    a[m // 2] /= 2.0
+    bezug = max(a[ka], a[kb])
+    ist_produkt = np.zeros(m // 2 + 1, dtype=bool)
+    unter = gefaltet = 0.0
+    produkte = []
+    for p, q, j, falt in zweiton_produkte(ka, kb, m):
+        ist_produkt[j] = True
+        if falt:
+            gefaltet += a[j] ** 2
+        else:
+            unter += a[j] ** 2
+        pegel = db(a[j])
+        if pegel >= -160.0:
+            produkte.append({"p": p, "q": q, "bin": j, "frequenz_hz": j * fs / m, "gefaltet": bool(falt), "pegel_dbfs": pegel, "pegel_dbc": pegel - db(bezug)})
+    sonst = np.ones(m // 2 + 1, dtype=bool)
+    sonst[[0, ka, kb]] = False
+    sonst &= ~ist_produkt
+    rest = float(np.sum(a[sonst] ** 2))
+    imd3 = max(a[zweiton_punkt(2, -1, ka, kb, m)], a[zweiton_punkt(-1, 2, ka, kb, m)])
+    return {
+        "art": "zweiton",
+        "fenster": m,
+        "frequenz_a_hz": ka * fs / m,
+        "frequenz_b_hz": kb * fs / m,
+        "ein_a_dbfs": db(plan["amplitude_a"]),
+        "ein_b_dbfs": db(plan["amplitude_b"]),
+        "ton_a_dbfs": db(a[ka]),
+        "ton_b_dbfs": db(a[kb]),
+        "differenz_dbc": db_verhaeltnis(a[zweiton_punkt(1, -1, ka, kb, m)], bezug),
+        "imd3_dbc": db_verhaeltnis(imd3, bezug),
+        "falt_summe_dbc": db_verhaeltnis(math.sqrt(gefaltet), bezug),
+        "produkt_summe_dbc": db_verhaeltnis(math.sqrt(unter), bezug),
+        "rest_dbc": db_verhaeltnis(math.sqrt(rest), bezug),
+        "produkte": produkte,
+        "rechts_abweichung_dbfs": rechts_abweichung(antwort),
+    }
+
+
 # --------------------------------------------------------------------------------------------
 # Sollwerte der Prüfgeräte
 # --------------------------------------------------------------------------------------------
 
-LINEAR = ("durch", "verzoegerung", "glocke", "tiefen_shelf", "hoehen_shelf", "hochpass", "tiefpass")
+LINEAR = ("durch", "verzoegerung", "glocke", "tiefen_shelf", "hoehen_shelf", "hochpass", "tiefpass", "lin_fir", "weiche")
 STATISCH = ("durch", "verzoegerung", "kubik", "clip", "tanh")
-GERAETE = LINEAR + ("kubik", "clip", "tanh", "kompressor")
+GERAETE = LINEAR + ("kubik", "clip", "tanh", "kompressor", "bandkompressor")
+
+
+def lin_fir_koeffizienten(geraet, fs):
+    """Koeffizienten des linearphasigen Tiefpasses: Spaltfunktion mal Hann-Fenster, Summe 1."""
+    halb = geraet["samples"]
+    t = np.arange(2 * halb + 1) - halb
+    x = geraet["f0"] / fs
+    roh = 0.5 * (1.0 + np.cos(np.pi * t / (halb + 1.0))) * 2.0 * x * np.sinc(2.0 * x * t)
+    return roh / np.sum(roh)
+
+
+WEICHEN_ANTEILE = {0: (1.0, 0.0), 1: (0.0, 1.0), 2: (0.0, -1.0), 3: (1.0, 1.0), 4: (1.0, -1.0)}
 
 
 def biquad_cookbook(geraet, fs):
@@ -790,6 +1463,17 @@ def uebertragung(geraet, fs, ks, n):
         # auf etwa 10⁻⁸ dB genau, freqz_zpk auf 10⁻¹¹ dB (gemessen gegen den analogen Prototyp).
         z, p, k = signal.butter(geraet["ordnung"], geraet["f0"], btype=typ, fs=fs, output="zpk")
         return signal.freqz_zpk(z, p, k, worN=w)[1]
+    if art == "lin_fir":
+        return signal.freqz(lin_fir_koeffizienten(geraet, fs), [1.0], worN=w)[1]
+    if art == "weiche":
+        # Butterworth 2. Ordnung, oder zweimal Butterworth 1. bzw. 2. Ordnung (Linkwitz-Riley)
+        ordnung, mal = {0: (2, 1), 1: (1, 2), 2: (2, 2)}[geraet["typ"]]
+        zweige = []
+        for typ in ("lowpass", "highpass"):
+            z, p, k = signal.butter(ordnung, geraet["f0"], btype=typ, fs=fs, output="zpk")
+            zweige.append(signal.freqz_zpk(z, p, k, worN=w)[1] ** mal)
+        tief, hoch = WEICHEN_ANTEILE[geraet["zweig"]]
+        return tief * zweige[0] + hoch * zweige[1]
     raise Fehler(f"kein lineares Prüfgerät: {art}")
 
 
@@ -947,7 +1631,47 @@ def soll_rechnen(fall, ergebnis):
         return soll_kennlinie(fall)
     if plan == "sprung" and art == "kompressor":
         return soll_sprung(fall)
+    if plan == "spitzen":
+        return soll_spitzen(fall)
+    if plan == "vorecho" and art == "lin_fir":
+        h = lin_fir_koeffizienten(geraet, fall["abtastrate"])
+        gesamt = float(np.sum(h**2))
+        return {"vor_energie_db": leistung_db((gesamt - float(h[geraet["samples"]]) ** 2) / 2.0, gesamt)}
+    if plan == "zweiton" and art == "kubik":
+        # Die ideale Antwort im Messfenster in 64 Bit, transformiert: gefaltete Anteile inbegriffen
+        p = fall["plan"]
+        m = p["fenster"]
+        n = np.arange(m)
+        x = p["amplitude_a"] * np.sin(2.0 * np.pi * ((p["bin_a"] * n) % m) / m) + p["amplitude_b"] * np.sin(2.0 * np.pi * ((p["bin_b"] * n) % m) / m)
+        a = 2.0 * np.abs(np.fft.rfft(x - x**3 / 3.0)) / m
+        a[0] /= 2.0
+        a[m // 2] /= 2.0
+        return {"amplitude": a.tolist()}
+    if plan == "aliasprofil" and art in STATISCH:
+        return {"alias_db": [t["alias_db"] for t in soll_ton(als_ton_fall(fall))["toene"]]}
     return None
+
+
+_ANTWORT = {}
+
+
+def soll_spitzen(fall):
+    """Wahrer Höchstwert der Antwort mit eigener Suche: die ganze Aufnahme über die FFT 16-fach
+    interpolieren (mit Stille aufgefüllt), am höchsten Punkt den Gipfel der Interpolation ohne
+    Fenster suchen. Nur für Aufnahmen bis 2²⁰ Samples."""
+    antwort = _ANTWORT.get("antwort")
+    if antwort is None or len(antwort) > 1 << 20:
+        return None
+    hoechst = 0.0
+    for c in (0, 1):
+        x = antwort[:, c]
+        n = zweierpotenz(2 * len(x))
+        spektrum = np.fft.rfft(x, n)
+        fein = np.abs(np.fft.irfft(spektrum, 16 * n) * 16.0)
+        # höchster Punkt des feinen Rasters, dort der Gipfel der Interpolation ohne Fenster
+        i = int(np.argmax(fein[: 16 * len(x)]))
+        hoechst = max(hoechst, gipfel(x, 4 * i)[0])
+    return {"aus_genau_dbtp": db(hoechst)}
 
 
 # --------------------------------------------------------------------------------------------
@@ -960,7 +1684,23 @@ VERFAHREN = {
     "ton": harmonische,
     "kennlinie": kennlinie,
     "sprung": zeitverhalten,
+    "band": band,
+    "vorecho": vorecho,
+    "spitzen": spitzen,
+    "lautheit": lautheit,
+    "aliasprofil": aliasprofil,
+    "zweiton": zweiton,
 }
+# Messarten, die immer beide Kanäle gemeinsam bewerten (kein zweites Ergebnis je Ausgang)
+OHNE_AUSGAENGE = ("spitzen", "lautheit")
+
+
+def auswerten(fall, stimulus, antwort):
+    """Ergebnis eines Falls; beim Frequenzgang mit `neutral` dazu die Abweichung von 0 dB."""
+    ergebnis = VERFAHREN[fall["plan"]["art"]](fall, stimulus, antwort)
+    if ergebnis["art"] == "frequenzgang" and fall.get("neutral"):
+        ergebnis["neutral"] = neutral(ergebnis)
+    return ergebnis
 
 
 def fall_rechnen(ordner):
@@ -982,10 +1722,17 @@ def fall_rechnen(ordner):
         antwort = lies_wav(ordner / "antwort.wav", fall["abtastrate"])
         if len(stimulus) != len(antwort):
             raise Fehler("stimulus.wav und antwort.wav sind verschieden lang")
-        ergebnis = VERFAHREN[art](fall, stimulus, antwort)
-        inhalt = {"schema": SCHEMA, "name": fall["name"], "ergebnis": ergebnis}
+        if fall.get("kanaele") is not None and art not in OHNE_AUSGAENGE:
+            # Kanal-Weg: beide Ausgänge des Paars einzeln
+            ergebnis = auswerten(*ausgang_sicht(fall, stimulus, antwort, 0))
+            inhalt = {"schema": SCHEMA, "name": fall["name"], "ergebnis": ergebnis, "ergebnis_zweit": auswerten(*ausgang_sicht(fall, stimulus, antwort, 1))}
+        else:
+            ergebnis = auswerten(fall, stimulus, antwort)
+            inhalt = {"schema": SCHEMA, "name": fall["name"], "ergebnis": ergebnis}
         if fall.get("soll") is not None:
+            _ANTWORT["antwort"] = antwort
             inhalt["soll"] = soll_rechnen(fall, ergebnis)
+            _ANTWORT.clear()
     except (KeyError, TypeError) as e:
         raise Fehler(f"fall.json passt nicht zum Schema: {type(e).__name__} {e}") from None
     return art, inhalt
@@ -1010,13 +1757,23 @@ def fall_bearbeiten(ordner_text):
         return ordner_text, None, text
 
 
+def ist_zweiter_ausgang(pfad):
+    """Ordner des zweiten Ausgangs eines Falls mit Kanal-Weg (`ausgang` in fall.json): Er hat
+    keine eigenen Aufnahmen; sein Ergebnis steht als `ergebnis_zweit` beim Fall darüber."""
+    try:
+        with open(pfad, encoding="utf-8") as datei:
+            return json.load(datei).get("ausgang") is not None
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def faelle_suchen(wurzeln):
     """Alle Ordner unter den Wurzeln, die eine fall.json enthalten, sortiert und ohne Doppelte."""
     gefunden = {}
     for wurzel in wurzeln:
         for verzeichnis, unterordner, dateien in os.walk(wurzel):
             unterordner.sort()
-            if "fall.json" in dateien:
+            if "fall.json" in dateien and not ist_zweiter_ausgang(os.path.join(verzeichnis, "fall.json")):
                 gefunden.setdefault(os.path.realpath(verzeichnis), verzeichnis)
     return sorted(gefunden.values())
 

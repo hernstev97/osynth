@@ -301,3 +301,25 @@ fn klassisch_bleibt_wie_es_war_und_band_ist_anders() {
     verstellt.dyn_release = 0.0;
     assert_eq!(messen(&verstellt), messen(&alt));
 }
+
+#[test]
+fn umbau_am_regelnden_band_behaelt_den_versatz() {
+    // Voll angesprochene Glocke (−12 dB): Art, Flanke oder Kanal wechseln. Die Dynamik blendet
+    // kurz aus und wieder ein (zusammen 10 ms); die Regelung beginnt dabei nicht von vorn.
+    let fs = 48_000.0;
+    let d = dyn_band(EqTyp::Glocke, 1000.0, 1.0, 0.0, -12.0, -40.0);
+    for (name, nachher) in [("Kanal Stereo → Mitte", EqBand { kanal: EqKanal::Mitte, ..d.clone() }), ("Art Glocke → Tiefen-Shelf", EqBand { typ: EqTyp::TiefenRegal, ..d.clone() })] {
+        let (g, mut inst) = instanz(&eq(&[d.clone()]), fs);
+        let mut s = messung::Sinus::neu(500.0, fs, 0.0);
+        // 500 Hz, 30 dB über der Schwelle: Glocke und Shelf hören ihn laut genug
+        ton(&mut inst, &mut s, -4.0, 1.0, fs);
+        assert!((versatz(&g, 0) + 12.0).abs() < 0.05, "{name}: vorher {}", versatz(&g, 0));
+        g.abgleichen(&osynth_modell::EigenGeraet::KanalEq(eq(&[nachher])));
+        // 2 ms später ist die Dynamik am Ausblenden, nach 30 ms steht sie wieder voll
+        ton(&mut inst, &mut s, -4.0, 0.003, fs);
+        let mitten = versatz(&g, 0);
+        ton(&mut inst, &mut s, -4.0, 0.030, fs);
+        assert!(mitten > -12.0 && mitten < 0.0, "{name}: beim Umbau {mitten}");
+        assert!((versatz(&g, 0) + 12.0).abs() < 0.05, "{name}: 33 ms nach dem Umbau {} dB statt −12 (die Regelung hat neu begonnen?)", versatz(&g, 0));
+    }
+}

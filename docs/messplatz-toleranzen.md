@@ -1,6 +1,8 @@
 # Messplatz: Toleranzen der Prüfreihe
 
-Stand 01.12.2026, festgelegt vor dem Bau (OSY-63). Der Messplatz gilt erst als brauchbar, wenn die
+Stand 02.12.2026. Die Abschnitte 1 bis 9 sind vom 01.12.2026, festgelegt vor dem Bau (OSY-63).
+Die Abschnitte 10 bis 16 gehören zu den Messarten aus Auftrag 0291; wie ihre Grenzen entstanden
+sind, steht ehrlich unter „Änderungen“. Der Messplatz gilt erst als brauchbar, wenn die
 Prüfreihe diese Grenzen einhält. Wer eine Grenze später ändert, schreibt Datum und Grund hier dazu.
 Die Verfahren, auf die sich die Zahlen beziehen, stehen in `docs/messplatz-verfahren.md`.
 
@@ -159,6 +161,138 @@ Prüfung scheitern: Glocke mit 6,002 statt 6 dB, Glocke bei 1000,5 statt 1000 Hz
 Attack 10,05 statt 10 ms. Wird eines davon nicht erkannt, gilt die Prüfreihe als nicht
 bestanden. (Ergänzt am 01.12.2026 vor dem ersten vollen Lauf.)
 
+Für die Messarten 8 bis 14 kommen elf dazu (02.12.2026): Bandkompressor mit Attack 10,1 statt
+10 ms (Auslöser an der Sidechain) und mit Schwelle −30,02 statt −30 dB (Auslöser im
+Hauptsignal), linearphasiger Tiefpass bei 201 statt 200 Hz und mit 1499 statt 1500 Samples,
+Weiche bei 1005 statt 1000 Hz und Butterworth statt Linkwitz-Riley, Clip bei 0,5002 statt 0,5
+(True Peak) und bei 0,502 statt 0,5 (Aliasing-Profil), +0,2 dB bei 1 kHz statt Durchleitung
+(Lautheit), Tanh statt Kubik (Zweiton).
+
+## 10. Zeitverhalten dynamischer Bänder
+
+Prüfgerät ist der Bandkompressor (Schwelle −30 dB, Ratio 4, Knie 6 dB): Sein Detektor hört nur
+auf den Auslöser, am Haupt- oder am Neben-Eingang, und regelt die Verstärkung des ganzen
+Signals. Gemessen wird bei 44,1, 48 und 96 kHz: Auslöser mit anderer Frequenz im Hauptsignal
+(Messton rund 1 kHz, Auslöser ein Viertel davon), Auslöser mit gleicher Frequenz an der
+Sidechain (durch das Prüf-Plugin und im selben Programm), ein einzelner Ton bei 50 Hz, der springt.
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| Verstärkung des Messtons am Ende eines Abschnitts gegen die Kennlinie | ≤ 0,001 dB | wie beim Kompressor; das Fenster löscht den Auslöser im eingeschwungenen Zustand exakt |
+| Zeitkonstante Attack und Release (Exponential-Anpassung) | ± 0,5 % | Das Fenster mittelt die Verstärkung über W Samples. Das verschiebt die Anpassung um etwa (W/(τ·fs))²/24, bei W = 20 ms und τ = 100 ms sind das 0,17 %. Dazu kommt bei einem Auslöser im Hauptsignal der Rest, den das Fenster von ihm lässt, solange das Gerät regelt. |
+| Zeit bis 63 % | ± (Kammfilter + ¼ Periode des Auslösers + ½ Fenster + 2 Samples + 1 % der Zeitkonstante) | Totzeit des Detektors und halbe Breite des Fensters |
+| Kanal ohne Auslöser | Verstärkung ≤ 10⁻⁶ dB von 0, keine Zeiten | Das Gerät regelt je Kanal. |
+
+## 11. Kanäle
+
+Glocke (Impuls) mit den Wegen links, rechts, Mitte und Seite und beiden Paaren von Ausgängen,
+Kompressor (Kennlinie und Sprung) nur rechts, Bandkompressor mit Auslöser nur links. Für den
+Ausgang, an dem das Gerät rechnet, gelten die Grenzen der Abschnitte 3, 5 und 10 unverändert.
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| der andere Ausgang | exakt still (kein Sample ungleich 0) | Das Prüfgerät rechnet beide Kanäle gleich und getrennt; aus x und −x wird exakt y und −y, die Mitte davon ist 0. |
+
+## 12. True Peak
+
+Sinustöne aus EBU Tech 3341 (Fälle 15 bis 19: fs/4 mit 0° und 45°, fs/6 mit 60°, fs/8 mit 67,5°,
+Amplitude 0,5 und 1,41) und zwei weitere (fs · 3/16 mit 30°, fs · 5/12 mit 17°), die Folge
+„Wechsel“, ein hart begrenzter Sinus und das Programmsignal, bei 44,1, 48 und 96 kHz.
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| Sample-Spitze eines Sinus gegen den größten Abtastwert | ≤ 10⁻⁶ dB | Rundung auf 32 Bit |
+| genauer True Peak eines Sinus gegen seine Amplitude | ≤ 0,001 dB | Ziel aus dem Auftrag. Die Interpolation ohne Fenster ist für ein endliches Signal exakt; es bleiben die Ein- und Ausblendung (10 ms) und das Raster 1/64 mit Parabel. |
+| genauer True Peak der Folge „Wechsel“ gegen die Formel | ≤ 0,001 dB | dieselbe Summe, einmal gerechnet und einmal hingeschrieben |
+| True Peak nach BS.1770 der Fälle 15 bis 19 | +0,2 / −0,4 dB um den Nennwert (−6,0 bzw. +3,0 dBTP) | Toleranz aus EBU Tech 3341 |
+| Clip: Sample-Spitze gleich der Clip-Grenze; genauer True Peak mindestens 0,1 dB darüber | ≤ 10⁻⁶ dB; ja | Das Gerät begrenzt Samples, nicht das Signal dazwischen. |
+| Stellen über dem Deckel | genau dann, wenn der True Peak nach BS.1770 über dem Deckel liegt | beide stammen aus demselben überabgetasteten Signal |
+
+## 13. Lautheit
+
+Die Fälle 1 bis 5, 9 und 12 aus EBU Tech 3341 und 1 bis 4 aus EBU Tech 3342 (Ausgabe 2023), als
+Sinusfolgen im Messplatz erzeugt und durch das Prüf-Plugin „Durchleitung“ gemessen; geprüft
+werden Testsignal und Antwort. Alle Fälle bei 48 kHz, Fall 1 beider Dokumente auch bei 44,1 und
+96 kHz (dort gilt die K-Bewertung aus den analogen Kennwerten).
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| M, S, I (Tech 3341, Fälle 1 und 2); I (Fälle 3 bis 5); S in jedem Fenster (Fall 9); M in jedem Fenster ab 1 s (Fall 12) | ± 0,1 LU um −23 bzw. −33 LUFS | Toleranz aus EBU Tech 3341 |
+| LRA (Tech 3342, Fälle 1 bis 4) | ± 1 LU um 10, 5, 20, 15 LU | Toleranz aus EBU Tech 3342 |
+| integrierte Lautheit eines Sinus gegen die Formel (Pegel + K-Bewertung bei der Frequenz) | ≤ 0,01 LU | Der Anfang des ersten Blocks enthält das Einschwingen der K-Bewertung. |
+| Durchleitung und Verzögerung: Antwort gegen Testsignal | ≤ 10⁻⁹ LU | dieselben Samples, um die Latenz verschoben |
+| Urteil zum Ziel | passt zu den Zahlen; Abstand zum Ziel −14 LUFS: −9 ± 0,1 LU | folgt aus der Lautheit |
+
+Die Fälle 6 (5.0-Kanäle), 7 und 8 (Programm-Aufnahmen der EBU), 10, 11, 13, 14 (je 20 Teile für
+Datei- und Echtzeit-Messer) und 20 bis 23 (bei 4 · fs erzeugte und heruntergerechnete Signale)
+sind nicht dabei.
+
+## 14. Vor- und Nachschwingen
+
+Linearphasiger Tiefpass (200 Hz, 3001 Koeffizienten; durch das Prüf-Plugin und im selben
+Programm), Glocke 100 Hz (minimalphasig), Verzögerung um 1000 Samples, Butterworth-Tiefpass
+100 Hz, bei 44,1, 48 und 96 kHz.
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| Lage der Hauptspitze, gemeldete Latenz | genau | ganzzahlig |
+| Energie vor und nach der Spitze des linearphasigen Filters gegen (E − h_mitte²)/2 | ≤ 10⁻⁴ dB | Rundung der Koeffizienten auf 32 Bit |
+| Vorschwingen bis −60 / −80 / −100 dB gegen die Koeffizienten; Vor- gegen Nachschwingen | ± 1 Sample | Ein Wert genau auf der Schwelle kann durch die Rundung kippen. |
+| Bänder im Durchlassbereich: Spitze auf der Hauptspitze, Vor- gleich Nachschwingen, Energie davor gleich Energie danach | 0 Samples, ± 1 Sample, ≤ 10⁻⁶ dB | Symmetrie |
+| Glocke, Verzögerung: Energie vor der Spitze | digital null | Vor der Spitze steht kein Sample ungleich 0. |
+| Verzögerung, je Band: Vorschwingen gegen das des Bandfilters allein | ± 1 Sample | dieselbe Hüllkurve, verschoben |
+| Verzögerung, je Band: Energie vor der Spitze außerhalb des Bandfilters | ≤ −60 dB | gemessen −66,9 dB; das ist der Boden dieser Kennzahl |
+| Latenz 0: Energie vor der gemeldeten Latenz | digital null | |
+
+## 15. Summe der Frequenzweichen
+
+Linkwitz-Riley 4. Ordnung (alle drei Abtastraten), Linkwitz-Riley 2. Ordnung mit und ohne
+gedrehten Hochpass, Butterworth 2. Ordnung mit und ohne gedrehten Hochpass (48 kHz). Jede Weiche
+einmal als ein Gerät („ganz“) und einmal als Summe von Tief- und Hochpass, die einzeln gemessen
+sind. Für beide gelten die Grenzen aus Abschnitt 3 gegen die Sollkurve der Summe.
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| größte Abweichung des Betrags von 0 dB gegen dieselbe Zahl der Sollkurve | ≤ 0,001 dB | Allpass: Soll 0 dB; Butterworth gedreht: Soll 3,0103 dB bei f0 |
+| Kerbe | Betrag fällt um mindestens 100 dB, bei f0 | Die Sollkurve geht auf null; die Messung kommt so tief, wie 32 Bit es lassen. |
+| größte Abweichung der Phase von der reinen Verzögerung gegen die Sollkurve | ≤ 0,01 ° | wie Abschnitt 3 |
+| Summe der Teile gegen das ganze Gerät: Betrag (wo beide ≥ −60 dB), Phase | ≤ 10⁻⁴ dB, ≤ 0,001 ° | zweimal auf 32 Bit gerundet (je Teil und nach der Summe) |
+
+## 16. Aliasing-Profil und Zweiton
+
+Kubik und Clip über Sechstel-Oktaven von 1 kHz bis 0,49 · fs bei −12 und 0 dBFS; zwei Töne bei
+18 und 19 kHz durch Kubik und durch die Durchleitung; drei Abtastraten.
+
+| Größe | Grenze | Begründung |
+|---|---|---|
+| Grundton, THD, stärkste Alias-Linie je Ton gegen Soll | ≤ 0,001 dB (Soll ≥ −100 dB) | wie Abschnitt 4 |
+| Alias-Summe je Ton gegen Soll | ≤ 0,01 dB (Soll ≥ −100 dB) | wie Abschnitt 4 |
+| Zweiton: beide Töne gegen Soll | ≤ 0,001 dB | |
+| Zweiton: jedes Mischprodukt | absoluter Fehler ≤ 10⁻⁸ | wie Abschnitt 4 |
+| Zweiton: Summe der Faltprodukte und der Produkte unter fs/2 gegen Soll | ≤ 0,01 dB | |
+| Zweiton: was die Formel nicht erwartet (Rest; alle Produkte der Durchleitung) | ≤ −140 dBc | Rundung des Testsignals: zwei Töne mit je 0,5 |
+
+Ein Prüfgerät mit derselben Kennlinie ohne Aliasing („ideal bandbegrenzt“) gibt es nicht; siehe
+`docs/messplatz-pruefung.md`.
+
+## 17. Zweite Rechnung in Python für die Messarten 8 bis 14
+
+Die Band-Messung hat die Form des Zeitverhaltens; für sie gelten die Grenzen aus Abschnitt 6.
+Für die übrigen neuen Arten vergleicht die Prüfreihe Kennzahl für Kennzahl und Kurve für Kurve.
+
+| Größe | Grenze Rust gegen Python | Begründung |
+|---|---|---|
+| Kennzahlen in dB, dBFS, dBTP, dBc, LUFS, LU | ≤ 10⁻⁶ (unter −100 dB: absoluter Unterschied ≤ 10⁻¹²) | wie Abschnitt 6 |
+| Zeiten | ≤ 10⁻⁶ relativ | Lagen sind ganze Samples |
+| Zählwerte, Lagen in Samples | gleich | |
+| Kurven | ≤ 10⁻⁶ dB; wo der Unterschied linear unter 10⁻⁹ der Spitze der Kurve liegt, zählt er nicht | Tief unter der Spitze bestimmt die Rundung der FFT den Wert (Hüllkurven der Bänder). |
+| genauer True Peak | ≤ 0,001 dB | Beide Seiten suchen auf eigenem Weg (Abschnitt 10 des Verfahrens); bei vielen gleich hohen Spitzen finden sie verschiedene, die sich um die Ein- und Ausblendung unterscheiden. |
+| genauer True Peak (Rust) gegen die Suche über die FFT der ganzen Aufnahme (Python) | ≤ 0,001 dB | dritter Weg zur selben Zahl |
+| Sollwerte: Energie vor der Spitze des linearphasigen Filters | ≤ 10⁻⁹ dB | dieselbe Formel, zweimal hingeschrieben |
+| Sollwerte: Spektrum zweier Töne (Formel gegen FFT der Kennlinie) | absoluter Unterschied ≤ 10⁻⁹ | |
+| Sollwerte: Alias-Summe (Formel gegen numerische Fourier-Reihe) | ≤ 10⁻⁷ dB | |
+| Sollkurven der Weichen und des linearphasigen Filters (Rust gegen scipy) | wie Abschnitt 6 | |
+
 ## Änderungen
 
 **01.12.2026, vor dem ersten Lauf der Prüfreihe.** Sollkurven Rust gegen scipy von 10⁻⁹ auf
@@ -169,3 +303,26 @@ verschiedene Herleitungen runden verschieden. Die neue Grenze liegt immer noch v
 Größenordnungen unter der Grenze für die Messung (0,001 dB). Die zwei Zeilen zu den
 Sollspektren der Verzerrer und zur Sollkennlinie sind neu; die Fassung davor nannte nur die
 Filter.
+
+**02.12.2026, Messarten aus Auftrag 0291 (Abschnitte 10 bis 17).** Diese Grenzen standen nicht
+alle vor dem ersten Lauf fest; so sind sie entstanden:
+
+- Vor dem ersten Probelauf festgelegt und gehalten: alle Grenzen, die aus EBU Tech 3341 und 3342
+  stammen; 0,001 dB für den genauen True Peak und für die Verstärkung des Messtons; 0,5 % und die
+  Totzeit für die Zeiten der Band-Messung; alle Grenzen, die aus den Abschnitten 3 bis 5
+  übernommen sind; „exakt still“ und „digital null“.
+- Nach dem ersten Probelauf geändert wurde nicht eine Grenze, sondern viermal das Verfahren
+  (siehe „Präzisierungen aus dem Bau der Messarten 8 bis 14“ in `messplatz-verfahren.md`): die
+  Zuordnung der Stützstellen am Ende eines Abschnitts, der dritte Schritt des genauen True Peak,
+  die Auswahl der Oktavbänder, die Regel für gleich hohe Spitzen.
+- Erst nach dem Probelauf festgelegt (vorher gab es keine Zahl): „Energie vor der Spitze
+  außerhalb des Bandfilters“ ≤ −60 dB (gemessen −66,9 dB) und der ganze Abschnitt 17. Dort
+  stand zuerst 10⁻⁶ dB für alles. Für den genauen True Peak sind es 0,001 dB geworden, weil
+  beide Seiten bei gleich hohen Spitzen verschiedene finden (gemessen bis 1,8 · 10⁻⁴ dB); für
+  Kurven zählt tief unter ihrer Spitze der lineare Unterschied (gemessen bis 7 · 10⁻⁴ dB bei
+  −150 dB unter der Spitze, das ist die Rundung der FFT).
+- Im Prüfgerät geändert: Der Messton der Band-Messung mit Auslöser im Hauptsignal ist 0,5
+  (erst 0,2) und der Auslöser höchstens −16 dBFS (erst −10). Mit dem leiseren Messton lag die
+  Zeitkonstante um 1,1 % daneben, weil das Fenster den Auslöser nicht ganz löscht, solange das
+  Gerät regelt. Das ist eine Grenze des Verfahrens, keine der Rechnung; sie steht im Verfahren
+  (Abschnitt 8, letzter Absatz).

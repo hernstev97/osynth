@@ -20,7 +20,9 @@
 //! Der [`Bandregler`] rechnet nur die Differenz `m · (H1 − H0)` auf dem Eingang des Bands und
 //! addiert sie hinter dem Band ([`Bandregler::merken`] vor, [`Bandregler::rechnen`] nach
 //! `Band::rechnen`). Das Band selbst bleibt dabei statisch (`H0`), mit allem, was es kann
-//! (Blenden, Umbau). `H0` rechnet der Regler ein zweites Mal selbst, damit er von den
+//! (Blenden, Umbau). Wechselt Art, Flanke oder Kanal eines regelnden Bands, blendet der Regler
+//! seine Dynamik in 5 ms aus, baut seine Filter neu und blendet in 5 ms wieder ein; Versatz
+//! und Bezugspegel bleiben dabei stehen (das Band selbst überblendet wie immer ohne Lücke). `H0` rechnet der Regler ein zweites Mal selbst, damit er von den
 //! Übergängen des Bands unabhängig ist; ein dynamisches Band kostet so drei Filter statt einem.
 //! Die Einstellungen bekommt er wie das Band über die Parameter und glättet sie genauso.
 //!
@@ -44,7 +46,7 @@ use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeitg
 use super::{BLENDE_S, GLEITZEIT_S, TAKT};
 use crate::bausteine::filter::{Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{Einpol, LogRampe, Rampe};
-use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_FLANKEN, EqKanal, EqTyp, eq_param};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_FLANKEN, EQ_STAND, EQ_STAND_R521, EqKanal, EqTyp, eq_param, eq_wirksame_flanke};
 
 /// Abstand in Samples, in dem die Regelung einen neuen Wert bestimmt; dazwischen gleitet die
 /// Mischung linear. Vier Samples sind bei 48 kHz 83 µs, die kürzeste Zeitkonstante ist 100 µs.
@@ -227,6 +229,8 @@ struct Aufbau {
     typ: EqTyp,
     ordnung: usize,
     kanal: EqKanal,
+    /// Rechenstand bis r521 (wie `Band`: bestimmt Flanke und Entwurf)
+    alt: bool,
 }
 
 /// Dynamik eines Bands im Modus „Band“. Siehe den Modulkopf.
@@ -236,7 +240,8 @@ pub struct Bandregler {
     an: bool,
     modus: DynModus,
     typ: EqTyp,
-    ordnung: usize,
+    flanke_db: u32,
+    stand: u8,
     kanal: EqKanal,
     frequenz: LogRampe,
     gain: Rampe,
@@ -250,6 +255,9 @@ pub struct Bandregler {
     tief: f64,
     hoch: f64,
     quelle: DynQuelle,
+    /// Der EQ rechnet in linearer Phase: Die Bänder filtern nicht selbst (ihre Kurve steckt im
+    /// Kern der Faltung), der Regler mischt deshalb gegen den Durchlass (siehe [`Bandregler::linear`])
+    linear: bool,
     // --- Lauf ---
     lauf: Option<Aufbau>,
     /// Anteil der Dynamik, 0 … 1 (Blende beim Ein- und Ausschalten und beim Umbau), je Sample
@@ -294,7 +302,8 @@ impl Bandregler {
             an: true,
             modus: DynModus::Klassisch,
             typ: EqTyp::Glocke,
-            ordnung: 2,
+            flanke_db: 12,
+            stand: EQ_STAND,
             kanal: EqKanal::Stereo,
             frequenz: LogRampe::neu(1000.0, GLEITZEIT_S, takt_rate),
             gain: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
@@ -308,6 +317,7 @@ impl Bandregler {
             tief: eq_param::AUSLOESER_MIN,
             hoch: eq_param::AUSLOESER_MAX,
             quelle: DynQuelle::Eigen,
+            linear: false,
             lauf: None,
             blende: Rampe::neu(0.0, BLENDE_S, abtastrate),
             h0: Kaskade::neu(),
@@ -345,11 +355,12 @@ impl Bandregler {
         match k {
             BENUTZT => self.benutzt = an,
             AN => self.an = an,
-            TYP => self.typ = EqTyp::aus_index(stufe),
+            // der alte Parameter kennt nur die acht alten Arten (wie im Gerät)
+            TYP => self.typ = EqTyp::aus_index(stufe.min(EqTyp::NAMEN_ALT.len() - 1)),
             FREQUENZ => self.frequenz.ziel(wert),
             GAIN => self.gain.ziel(wert),
             Q => self.q.ziel(wert),
-            FLANKE => self.ordnung = ((EQ_FLANKEN[stufe.min(EQ_FLANKEN.len() - 1)] as usize + 3) / 6).clamp(1, 16),
+            FLANKE => self.flanke_db = EQ_FLANKEN[stufe.min(EQ_FLANKEN.len() - 1)],
             KANAL => self.kanal = EqKanal::ALLE[stufe.min(EqKanal::ALLE.len() - 1)],
             DYNAMIK => self.dynamik_db.ziel(wert),
             SCHWELLE => self.schwelle_db = wert,
@@ -359,10 +370,13 @@ impl Bandregler {
         }
     }
 
-    /// Parameter des zweiten Blocks eines Bands (`eq_param`, k 8 … 15).
+    /// Parameter des zweiten Blocks eines Bands (`eq_param`): Form und Rechenstand von Q1,
+    /// k 8 … 15 von Q2.
     pub fn parameter_ext(&mut self, k: u32, wert: f64) {
         use eq_param::*;
         match k {
+            FORM => self.typ = EqTyp::aus_index(wert.round().max(0.0) as usize),
+            STAND => self.stand = wert.round().max(0.0) as u8,
             DYN_MODUS => self.modus = DynModus::ALLE[(wert.round().max(0.0) as usize).min(DynModus::ALLE.len() - 1)],
             DYN_ATTACK => self.attack = wert.clamp(0.0, 1.0),
             DYN_RELEASE => self.release = wert.clamp(0.0, 1.0),
@@ -373,13 +387,24 @@ impl Bandregler {
         }
     }
 
+    /// Lineare Phase (beim Einrichten des Geräts): Die Kurve des Bands mit seinem eingestellten
+    /// Gain rechnet dann der Kern der Faltung hinter den Bändern. Der Regler mischt hier
+    /// zwischen dem Durchlass und einem Filter, das nur die Dynamik als Gain hat; in der Mitte
+    /// des Bands kommt so derselbe Gain heraus (Gain + Versatz, in dB genau). Die Dynamik
+    /// selbst bleibt minimalphasig und wirkt ohne Verzug.
+    pub fn linear(&mut self, an: bool) {
+        self.linear = an;
+    }
+
     /// Soll der Regler wirken?
     fn soll(&self) -> bool {
         self.benutzt && self.an && self.modus == DynModus::Band && self.typ.kann_dynamik() && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0)
     }
 
     fn aufbau(&self) -> Aufbau {
-        Aufbau { typ: self.typ, ordnung: self.ordnung, kanal: self.kanal }
+        // Ordnung aus der wirksamen Flanke, wie `Band`
+        let ordnung = ((eq_wirksame_flanke(self.typ, self.flanke_db, self.stand) as usize + 3) / 6).clamp(1, 16);
+        Aufbau { typ: self.typ, ordnung, kanal: self.kanal, alt: self.stand == EQ_STAND_R521 }
     }
 
     /// Ruht der Regler ganz (kein Takt, keine Rechenzeit)?
@@ -419,8 +444,9 @@ impl Bandregler {
     /// Beide Filter entwerfen (im Takt gleitend oder sofort).
     fn entwerfen(&mut self, e: &Entwerfer, a: Aufbau, skalierung: f64, sofort: bool) {
         let (f, q) = (self.frequenz.wert(), self.q.wert());
-        let g0 = (self.gain.wert() * skalierung).clamp(-90.0, 90.0);
-        let g1 = ((self.gain.wert() + self.dynamik_db.wert()) * skalierung).clamp(-90.0, 90.0);
+        let gain = if self.linear { 0.0 } else { self.gain.wert() };
+        let g0 = (gain * skalierung).clamp(-90.0, 90.0);
+        let g1 = ((gain + self.dynamik_db.wert()) * skalierung).clamp(-90.0, 90.0);
         self.g0 = g0;
         self.skalierung = skalierung;
         self.a0 = 10f64.powf(g0 / 20.0);
@@ -431,7 +457,7 @@ impl Bandregler {
         self.entworfen = (f, g0, g1, q);
         let art = super::band::art(a.typ);
         for (kaskade, gain) in [(&mut self.h0, g0), (&mut self.h1, g1)] {
-            e.entwerfen(&Vorgabe::neu(art, f, gain, q, a.ordnung), &mut self.satz);
+            e.entwerfen(&Vorgabe { art, frequenz: f, gain_db: gain, q, ordnung: a.ordnung, steilwand: false, alt: a.alt }, &mut self.satz);
             if sofort {
                 kaskade.setzen(&Satz::DURCHLASS);
                 kaskade.setzen(&self.satz);
@@ -451,8 +477,10 @@ impl Bandregler {
         self.knie_db = knie_breite(a.typ, q, self.dynamik_db.wert());
     }
 
-    /// Mit dem Ziel-Aufbau neu aufsetzen: Filter und Regelung leer, Blende von 0.
-    fn aufsetzen(&mut self, e: &Entwerfer, skalierung: f64) {
+    /// Mit dem Ziel-Aufbau neu aufsetzen: Filter leer, Blende von 0. `behalten`: Die Regelung
+    /// (Versatz, Bezugspegel der automatischen Schwelle) läuft weiter, wo sie war (Umbau am
+    /// laufenden Band); sonst beginnt auch sie von vorn.
+    fn aufsetzen(&mut self, e: &Entwerfer, skalierung: f64, behalten: bool) {
         let a = self.aufbau();
         self.lauf = Some(a);
         self.frequenz.einrasten();
@@ -460,13 +488,16 @@ impl Bandregler {
         self.q.einrasten();
         self.dynamik_db.einrasten();
         self.entwerfen(e, a, skalierung, true);
-        self.detektor.zuruecksetzen();
         self.regelung_einstellen(a);
+        self.unter_rest = 0;
+        if behalten {
+            return;
+        }
+        self.detektor.zuruecksetzen();
         self.zeit = Zeitglied::default();
         self.auto = AutoBezug::default();
         self.m = 0.0;
         self.m_schritt = 0.0;
-        self.unter_rest = 0;
         self.spitze2 = 0.0;
         self.betrag_db = 0.0;
         self.pegel_db = -200.0;
@@ -475,7 +506,7 @@ impl Bandregler {
     /// Alles sofort auf die Einstellungen setzen (ohne Gleiten und Blenden).
     pub fn einrasten(&mut self, e: &Entwerfer, skalierung: f64) {
         if self.soll() {
-            self.aufsetzen(e, skalierung);
+            self.aufsetzen(e, skalierung, false);
             self.blende.setzen(1.0);
         } else {
             self.lauf = None;
@@ -502,7 +533,7 @@ impl Bandregler {
         let soll = self.soll();
         let Some(a) = self.lauf else {
             if soll {
-                self.aufsetzen(e, skalierung);
+                self.aufsetzen(e, skalierung, false);
                 self.blende.setzen(0.0);
                 self.blende.ziel(1.0);
             }
@@ -513,10 +544,12 @@ impl Bandregler {
             self.blende.ziel(0.0);
             if self.blende.wert() == 0.0 && !self.blende.laeuft() {
                 self.lauf = None;
-                self.betrag_db = 0.0;
                 if soll {
-                    self.aufsetzen(e, skalierung);
+                    // Umbau: neue Filter, die Regelung läuft weiter
+                    self.aufsetzen(e, skalierung, true);
                     self.blende.ziel(1.0);
+                } else {
+                    self.betrag_db = 0.0;
                 }
             }
             return;

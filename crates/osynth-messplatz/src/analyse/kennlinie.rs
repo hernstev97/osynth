@@ -54,7 +54,8 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, segmente: &[PegelSe
     Kennlinie {
         periode: periode as u32,
         frequenz_hz: fall.abtastrate as f64 / periode as f64,
-        anpassung: anpassen(&ein, &aus),
+        // Ein stiller Ausgang (alle Pegel am Boden) hat keine Kennlinie, also keine Anpassung
+        anpassung: if aus.iter().all(|a| *a <= crate::DB_BODEN) { None } else { anpassen(&ein, &aus) },
         punkte,
         rechts_abweichung_dbfs: rechts_abweichung(&aufnahme.antwort),
     }
