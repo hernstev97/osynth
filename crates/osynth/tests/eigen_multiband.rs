@@ -15,11 +15,21 @@
 //! * Automation: Read bewegt Punkt und Regler, das Modell bleibt stehen.
 //! * Ruhe: Ohne Signal fordert das Fenster kein neues Bild an.
 //! * Jede Bearbeitung geht mit Strg+Z in einem Schritt zurück.
+//!
+//! Zweiter Schritt:
+//! * Flanken stufenlos (ziehen, Umschalt fein), übliche Stufen per Klick und Mausrad; im Modus
+//!   „Minimal“ zeigt der Knopf die Flanke, die gerechnet wird.
+//! * Ansicht (Anzeigebereich, Expertenteil, Zoom, „wächst von selbst“) steht im Projekt und
+//!   übersteht Sichern und Wieder-Öffnen; A/B und Presets lassen sie stehen.
+//! * Ein Band ohne Platz ist als Punkt mit Hinweis zu sehen, wählbar, löschbar und bekommt
+//!   durch Ziehen, Doppelklick oder das Menü einen Platz.
+//! * Alt am Pegel-Regler koppelt die Balance, Alt an Ein- und Ausgang stellt gegenläufig.
+//! * Band-Vorlagen mit Namen; „Standard“ gilt für neue Bänder.
 mod pruefhilfe;
 
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use osynth::eigen::{self, multiband};
 use osynth::eigen::kurve::Achsen;
 use osynth_geraete::Geteilt;
@@ -102,7 +112,9 @@ fn mit_baendern(wurzel: &std::path::Path, liste: &[(f64, f64)]) -> (Pr, String) 
 
 fn achsen(a: &mut Pr, id: &str) -> Achsen {
     let d = flaeche(a, "Multiband Display");
-    multiband::achsen_gross(d, multiband::bereich(&a.h.ctx, id), multiband::zoom(&a.h.ctx, id))
+    let _ = id;
+    let ansicht = lesen(a).ansicht;
+    multiband::achsen_gross(d, ansicht.bereich_db, ansicht.zoom)
 }
 
 fn nah(ist: f64, soll: f64, anteil: f64) -> bool {
@@ -477,7 +489,7 @@ fn bedienfeld_regler_schalter_und_expertenteil() {
     // Expertenteil: Erkennung frei mit Linie und Griffen, Quelle, Abhören, Kopplung, Mitte/Seite
     assert!(!a.gibt_es("Band 1 Erkennung: frei"));
     a.klick_auf("Expertenteil");
-    assert!(multiband::experte_offen(&a.h.ctx, &id));
+    assert!(lesen(&a).ansicht.experte, "der Expertenteil steht als Ansicht im Projekt");
     assert!(!a.gibt_es("Band 1 Erkennung von"), "die Linie des freien Bereichs gibt es nur bei „Frei“");
     a.klick_auf("Band 1 Erkennung: frei");
     let b = band(&a, 0);
@@ -626,27 +638,27 @@ fn im_display_bereich_flanke_solo_mausrad_und_tippen() {
     assert_eq!(band(&a, 1).von_hz, 5000.0);
 
     // Anzeigebereich: Knopf oben rechts; wächst von selbst, wenn eine Kurve hinausreicht
-    assert_eq!(multiband::bereich(&a.h.ctx, &id), 12.0);
+    assert_eq!(lesen(&a).ansicht.bereich_db, 12.0);
     a.klick_auf("Anzeigebereich: ±12 dB");
     a.klick_auf("±6 dB");
-    assert_eq!(multiband::bereich(&a.h.ctx, &id), 6.0);
+    assert_eq!(lesen(&a).ansicht.bereich_db, 6.0);
     let ax6 = achsen(&mut a, &id);
     let p = flaeche(&mut a, "Band 1").center();
     assert!((p.y - ax6.y_von(4.5)).abs() < 1.5, "der Punkt folgt der neuen Skala");
     a.ziehen(p, p + vec2(0.0, -60.0));
     assert!(band(&a, 0).pegel_db > 6.0);
-    assert!(multiband::bereich(&a.h.ctx, &id) >= 12.0, "der Anzeigebereich wächst nicht mit");
+    assert!(lesen(&a).ansicht.bereich_db >= 12.0, "der Anzeigebereich wächst nicht mit");
 
     // Frequenzachse: senkrecht ziehen zoomt, Doppelklick stellt zurück
     let achse = flaeche(&mut a, "Frequenzachse");
     let q = pos2(ax.x_von(1000.0), achse.center().y);
     a.ziehen(q, q + vec2(0.0, -60.0));
-    let (f0, f1) = multiband::zoom(&a.h.ctx, &id).expect("gezoomt");
+    let (f0, f1) = lesen(&a).ansicht.zoom.expect("gezoomt");
     assert!(f0 > 60.0 && f1 < 16_000.0 && f0 < 1000.0 && f1 > 1000.0, "Zoom {f0} … {f1}");
     let az = achsen(&mut a, &id);
     assert!((az.x_von(1000.0) - q.x).abs() < 3.0, "die gegriffene Frequenz bleibt unter der Maus");
     a.doppelklick(q);
-    assert!(multiband::zoom(&a.h.ctx, &id).is_none());
+    assert!(lesen(&a).ansicht.zoom.is_none());
 }
 
 #[test]
@@ -771,6 +783,7 @@ fn ruhe_ohne_neuzeichnen_und_laufende_regelung() {
     let mut m = MbEinstellung::default();
     m.band_anlegen(200.0, 2000.0);
     m.baender[0].bereich_db = -9.0;
+    m.ansicht.experte = true;
     pl.eigen = Some(EigenGeraet::Multiband(m.clone()));
     // mit Anzeige aus der Engine, aber ohne Ton: Abgriffe, Pegel und Regelung stehen still
     let t = Geteilt::neu(&EigenGeraet::Multiband(m));
@@ -787,7 +800,6 @@ fn ruhe_ohne_neuzeichnen_und_laufende_regelung() {
         Allein { pl: pl.clone(), status: osynth_engine::Status::default(), geteilt: t.clone() },
     );
     multiband::band_waehlen(&h.ctx, &id, 0);
-    multiband::experte_setzen(&h.ctx, &id, true);
     // `try_run` läuft, bis kein neues Bild mehr angefordert wird; scheitert es, zeichnet das
     // Fenster ohne Anlass dauernd neu
     assert!(h.try_run().is_ok(), "das Fenster fordert in Ruhe dauernd neue Bilder an");
@@ -849,4 +861,286 @@ fn kurzfassung_zeigt_baender_und_ruht() {
     b.gain_db[1].setzen(-4.0);
     h.step();
     assert!(h.try_run().is_err(), "solange ein Band regelt, muss die Kurzfassung weiterzeichnen");
+}
+
+const UMSCHALT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: false };
+
+/// Wert, den ein Bedienelement den Bedienhilfen meldet (bei den Flankenknöpfen die Flanke, die
+/// gerechnet wird).
+fn gemeldet(a: &mut Pr, name: &str) -> f64 {
+    a.h.step();
+    a.h.query_all_by_label(name).last().and_then(|n| n.accesskit_node().numeric_value()).unwrap_or_else(|| panic!("„{name}“ meldet keinen Wert"))
+}
+
+fn einstellen(a: &mut Pr, f: impl FnOnce(&mut MbEinstellung)) {
+    a.h.state_mut().einstellen(|p, _, _| {
+        if let Some(EigenGeraet::Multiband(m)) = &mut p.master.geraete[0].eigen {
+            f(m);
+        }
+    });
+    a.schritte(3);
+}
+
+#[test]
+fn flanken_stufenlos_und_minimal() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, id) = mit_baendern(tmp.path(), &[(200.0, 2000.0)]);
+    let ax = achsen(&mut a, &id);
+    let im_band = pos2(ax.x_von(900.0), ax.y_von(8.0));
+    let start = lesen(&a);
+    a.hin(im_band);
+    let f = flaeche(&mut a, "Band 1 Flanke unten").center();
+
+    // ziehen stellt stufenlos (2 Punkte je dB/Okt, ganze Werte), mit Umschalt zehnmal feiner (Zehntel)
+    a.ziehen(f, f + vec2(0.0, -10.0));
+    assert_eq!(band(&a, 0).flanke_unten, 29.0, "Ziehen stellt nicht stufenlos");
+    assert_eq!(gemeldet(&mut a, "Band 1 Flanke unten"), 29.0);
+    rueck(&mut a);
+    assert_eq!(lesen(&a), start, "Strg+Z nimmt das Ziehen an der Flanke nicht in einem Schritt zurück");
+    a.hin(im_band);
+    ziehen_mit(&mut a, f, f + vec2(0.0, -10.0), UMSCHALT);
+    assert_eq!(band(&a, 0).flanke_unten, 24.5, "mit Umschalt fein");
+    // Mausrad: zur nächsten üblichen Stufe
+    a.hin(im_band);
+    a.mausrad(f, 1.0, Modifiers::NONE);
+    assert_eq!(band(&a, 0).flanke_unten, 30.0);
+    a.hin(im_band);
+    a.mausrad(f, -1.0, Modifiers::NONE);
+    assert_eq!(band(&a, 0).flanke_unten, 24.0);
+    einstellen(&mut a, |m| m.baender[0].flanke_unten = 27.5);
+    a.hin(im_band);
+    a.mausrad(f, -1.0, Modifiers::NONE);
+    assert_eq!(band(&a, 0).flanke_unten, 24.0, "von einem Zwischenwert zur Stufe darunter");
+    // Klick: Menü mit den üblichen Stufen
+    a.hin(im_band);
+    a.klick(f);
+    assert!(a.gibt_es("6 dB/Okt") && a.gibt_es("48 dB/Okt"));
+    a.klick_auf("36 dB/Okt");
+    assert_eq!(band(&a, 0).flanke_unten, 36.0);
+    assert_eq!(band(&a, 0).flanke_oben, 24.0, "die andere Flanke bleibt");
+    // eintippen mit Nachkommastelle
+    a.hin(im_band);
+    a.doppelklick(f);
+    tippen(&mut a, "19,5", Key::Enter);
+    assert_eq!(band(&a, 0).flanke_unten, 19.5);
+
+    // Modus „Minimal“ rechnet in Stufen von 12 dB/Okt: Der Knopf meldet die Flanke, die gilt;
+    // das Modell behält den gestellten Wert
+    a.hin(im_band);
+    assert_eq!(gemeldet(&mut a, "Band 1 Flanke unten"), 19.5);
+    einstellen(&mut a, |m| m.modus = MbModus::Minimal);
+    a.hin(im_band);
+    assert_eq!(gemeldet(&mut a, "Band 1 Flanke unten"), 24.0, "Minimal zeigt nicht die wirksame Stufe");
+    assert_eq!(band(&a, 0).flanke_unten, 19.5);
+    einstellen(&mut a, |m| m.baender[0].flanke_unten = 15.0);
+    a.hin(im_band);
+    assert_eq!(gemeldet(&mut a, "Band 1 Flanke unten"), 12.0);
+    einstellen(&mut a, |m| m.modus = MbModus::Linear);
+    a.hin(im_band);
+    assert_eq!(gemeldet(&mut a, "Band 1 Flanke unten"), 15.0);
+}
+
+#[test]
+fn ansicht_steht_im_projekt() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, id) = mit_baendern(tmp.path(), &[(200.0, 2000.0)]);
+    let ax = achsen(&mut a, &id);
+    assert_eq!(lesen(&a).ansicht, MbAnsicht::default());
+
+    // Anzeigebereich, Expertenteil, Zoom, „wächst von selbst“
+    a.klick_auf("Anzeigebereich: ±12 dB");
+    a.klick_auf("±30 dB");
+    a.klick(pos2(ax.x_von(600.0), ax.y_von(7.0)));
+    a.klick_auf("Expertenteil");
+    let achse = flaeche(&mut a, "Frequenzachse");
+    let q = pos2(ax.x_von(1000.0), achse.center().y);
+    a.ziehen(q, q + vec2(0.0, -60.0));
+    a.klick_auf("Hilfe");
+    a.klick_auf("Anzeigebereich wächst von selbst");
+    let ansicht = lesen(&a).ansicht;
+    assert!(ansicht.bereich_db == 30.0 && ansicht.experte && ansicht.bereich_fest && ansicht.zoom.is_some(), "{ansicht:?}");
+    // die Ansicht hat keine Parameter-ID: Kein Parameter des Geräts hat sich bewegt
+    let (jetzt, vorher) = (EigenGeraet::Multiband(lesen(&a)), EigenGeraet::Multiband(MbEinstellung { ansicht: MbAnsicht::default(), ..lesen(&a) }));
+    assert!((0..mp::ANZAHL).all(|k| jetzt.wert(k) == vorher.wert(k)));
+
+    // A/B und ein Preset ändern den Klang, nicht die Ansicht
+    a.klick_auf("A/B: zu B wechseln");
+    assert_eq!(lesen(&a).ansicht, ansicht, "A/B verstellt die Ansicht");
+    a.klick_auf("Preset: Grundeinstellung");
+    a.klick_auf("Standard (Werkseinstellung)");
+    let m = lesen(&a);
+    assert!(m.baender.is_empty(), "die Werkseinstellung ist nicht geladen");
+    assert_eq!(m.ansicht, ansicht, "ein Preset verstellt die Ansicht");
+    rueck(&mut a);
+    assert_eq!(lesen(&a).baender.len(), 1);
+
+    // Sichern, beenden, wieder öffnen: Die Ansicht ist da
+    let vorher = lesen(&a);
+    a.sichern();
+    let wurzel = a.beenden();
+    let neu = osynth::sitzung::Sitzung::oeffnen(&wurzel.join("Projekt")).unwrap();
+    let Some(EigenGeraet::Multiband(nach)) = neu.projekt.master.geraete.iter().find_map(|g| g.eigen.clone()) else { panic!("Gerät fehlt") };
+    assert_eq!(nach.ansicht, ansicht);
+    assert_eq!(nach, vorher);
+}
+
+#[test]
+fn band_ohne_platz_sichtbar_und_bedienbar() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    // Band 1 reicht bis ganz oben, Band 2 liegt darin: Der Rechenkern gibt ihm keinen Platz
+    let (mut a, id) = mit_baendern(tmp.path(), &[(1000.0, 30_000.0), (5000.0, 10_000.0)]);
+    let ax = achsen(&mut a, &id);
+    let start = lesen(&a);
+    assert!(a.gibt_es("Band 2 ohne Platz"), "das Band ohne Platz ist nicht zu sehen");
+    assert!(a.gibt_es("Band 1") && !a.gibt_es("Band 2"));
+    let geist = flaeche(&mut a, "Band 2 ohne Platz").center();
+    assert!((geist.x - ax.x_von(7071.0)).abs() < 1.5, "der Punkt steht an der Stelle des Bands im Modell");
+
+    // Klick wählt: Das Bedienfeld gehört dem Band; Entf löscht es, Strg+Z holt es zurück
+    a.klick(geist);
+    assert_eq!(multiband::auswahl(&a.h.ctx, &id), [1]);
+    assert!(a.gibt_es("Band 2 Schwelle") && a.gibt_es("Band 2 löschen"));
+    a.hin(pos2(ax.x_von(200.0), ax.y_von(8.0)));
+    a.taste(Key::Delete, Modifiers::NONE);
+    assert_eq!(lesen(&a).baender.iter().map(|b| b.platz).collect::<Vec<_>>(), [0]);
+    a.schritte(24);
+    rueck(&mut a);
+    assert_eq!(lesen(&a), start);
+
+    // Rechtsklick → Platz schaffen: Band 1 endet an der unteren Grenze von Band 2
+    a.rechtsklick(geist);
+    a.klick_auf("Platz schaffen");
+    let (b0, b1) = (band(&a, 0), band(&a, 1));
+    assert_eq!((b0.von_hz, b0.bis_hz, b1.von_hz, b1.bis_hz), (1000.0, 5000.0, 5000.0, 10_000.0));
+    assert!(a.gibt_es("Band 2") && !a.gibt_es("Band 2 ohne Platz"), "nach „Platz schaffen“ ist es ein gewöhnliches Band");
+    rueck(&mut a);
+    assert_eq!(lesen(&a), start, "Strg+Z nimmt „Platz schaffen“ nicht in einem Schritt zurück");
+
+    // Ziehen am Punkt schafft Platz und verschiebt gleich
+    let geist = flaeche(&mut a, "Band 2 ohne Platz").center();
+    a.ziehen(geist, geist + vec2(-0.5 * OKTAVE, 0.0));
+    let (b0, b1) = (band(&a, 0), band(&a, 1));
+    assert!(nah(b1.von_hz, 3536.0, 0.02) && nah(b1.bis_hz, 7071.0, 0.02), "gezogen: {} … {}", b1.von_hz, b1.bis_hz);
+    assert_eq!(b0.bis_hz, b1.von_hz, "das untere Band endet am neuen");
+    assert!(!a.gibt_es("Band 2 ohne Platz"));
+    rueck(&mut a);
+    assert_eq!(lesen(&a), start);
+
+    // Doppelklick schafft Platz
+    let geist = flaeche(&mut a, "Band 2 ohne Platz").center();
+    a.doppelklick(geist);
+    assert_eq!((band(&a, 0).bis_hz, band(&a, 1).von_hz), (5000.0, 5000.0));
+}
+
+#[test]
+fn alt_koppelt_balance_und_stellt_ein_und_ausgang_gegenlaeufig() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, id) = mit_baendern(tmp.path(), &[(200.0, 2000.0)]);
+    // das Band bearbeitet nur die Mitte (Kopplung 200 %)
+    einstellen(&mut a, |m| {
+        m.baender[0].kopplung = 2.0;
+        m.baender[0].kanal = MbKanal::Mitte;
+    });
+    let ax = achsen(&mut a, &id);
+    a.klick(pos2(ax.x_von(600.0), ax.y_von(7.0)));
+    // Alt am Pegel-Regler: Die Balance folgt, sodass die Seite unverändert bleibt
+    let r = flaeche(&mut a, "Band 1 Pegel").center();
+    ziehen_mit(&mut a, r, r + vec2(0.0, -24.0), ALT);
+    let b = band(&a, 0);
+    assert!(b.pegel_db > 4.0, "Pegel {}", b.pegel_db);
+    let soll = multiband::balance_gekoppelt(b.pegel_db, 2.0, MbKanal::Mitte);
+    assert!((b.balance - soll).abs() <= 0.006 && b.balance < -0.3, "Balance {} statt {soll}", b.balance);
+    let seite_db = 20.0 * (10f64.powf(b.pegel_db / 20.0) * (1.0 + b.balance)).log10();
+    assert!(seite_db.abs() < 0.2, "die Seite bleibt nicht unverändert: {seite_db} dB");
+    // ein Schritt für Pegel und Balance
+    rueck(&mut a);
+    assert_eq!((band(&a, 0).pegel_db, band(&a, 0).balance), (0.0, 0.0));
+
+    // Alt an den Werten der Fußleiste: Eingang und Ausgang gegenläufig
+    let aus = flaeche(&mut a, "Ausgang: 0,0 dB").center();
+    ziehen_mit(&mut a, aus, aus + vec2(0.0, -30.0), ALT);
+    let m = lesen(&a);
+    assert!((m.ausgang_db - 3.0).abs() <= 0.11 && (m.eingang_db + m.ausgang_db).abs() < 1e-9, "Ausgang {} Eingang {}", m.ausgang_db, m.eingang_db);
+    // ohne Alt bleibt der Eingang stehen
+    let ein = lesen(&a).eingang_db;
+    let aus = flaeche(&mut a, &format!("Ausgang: {}", mp::bereich(mp::AUSGANG).unwrap().text(m.ausgang_db))).center();
+    a.ziehen(aus, aus + vec2(0.0, -20.0));
+    assert!(lesen(&a).ausgang_db > m.ausgang_db + 1.5 && lesen(&a).eingang_db == ein);
+}
+
+#[test]
+fn band_vorlagen_mit_namen_und_standard_fuer_neue_baender() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    // eigener Preset-Ordner für diesen Test (die Vorlage „Standard“ gälte sonst auch nebenan)
+    osynth::presets::ordner_vorgeben(Some(tmp.path().join("presets")));
+    let (mut a, id) = mit_baendern(tmp.path(), &[(200.0, 800.0)]);
+    let ax = achsen(&mut a, &id);
+    let d = flaeche(&mut a, "Multiband Display");
+    a.klick(pos2(ax.x_von(400.0), ax.y_von(7.0)));
+    einstellen(&mut a, |m| {
+        m.baender[0].schwelle_db = -40.0;
+        m.baender[0].ratio = 8.0;
+    });
+
+    // unter einem Namen sichern
+    a.klick_auf("Band-Vorlage");
+    assert!(!a.gibt_es("Vorlage laden: Weich"));
+    a.klick_auf("Vorlagen-Name");
+    tippen(&mut a, "Weich", Key::Enter);
+    assert_eq!(osynth::presets::band_listen(), ["Weich"]);
+    // auf ein zweites Band laden: Einstellungen kommen, Platz und Grenzen bleiben
+    a.hin(pos2(ax.x_von(5000.0), d.top() + 80.0));
+    a.klick_auf("Band hinzufügen");
+    assert_eq!(multiband::auswahl(&a.h.ctx, &id), [1]);
+    assert_eq!(band(&a, 1).schwelle_db, -18.0, "ohne Vorlage „Standard“ beginnt ein Band mit der Werkseinstellung");
+    let vor = band(&a, 1);
+    a.klick_auf("Band-Vorlage");
+    a.klick_auf("Vorlage laden: Weich");
+    let b1 = band(&a, 1);
+    assert!(b1.schwelle_db == -40.0 && b1.ratio == 8.0, "Vorlage nicht geladen: {b1:?}");
+    assert_eq!((b1.platz, b1.von_hz, b1.bis_hz), (vor.platz, vor.von_hz, vor.bis_hz));
+    rueck(&mut a);
+    assert_eq!(band(&a, 1), vor, "Strg+Z nimmt das Laden der Vorlage nicht zurück");
+
+    // „Standard“ gilt für neue Bänder
+    a.klick(pos2(ax.x_von(400.0), ax.y_von(7.0)));
+    a.klick_auf("Band-Vorlage");
+    a.klick_auf("Vorlagen-Name");
+    tippen(&mut a, "Standard", Key::Enter);
+    a.klick(pos2(ax.x_von(60.0), ax.y_von(8.0)));
+    a.hin(pos2(ax.x_von(60.0), d.top() + 80.0));
+    a.klick_auf("Band hinzufügen");
+    let neu = lesen(&a).baender.last().cloned().unwrap();
+    assert!(neu.schwelle_db == -40.0 && neu.ratio == 8.0 && neu.an && !neu.solo, "das neue Band beginnt nicht mit der Vorlage: {neu:?}");
+    // löschen: wieder die Werkseinstellung
+    a.klick_auf("Band-Vorlage");
+    a.klick_auf("Vorlage löschen: Standard");
+    a.schritte(4);
+    assert_eq!(osynth::presets::band_listen(), ["Weich"]);
+    osynth::presets::ordner_vorgeben(None);
+}
+
+#[test]
+fn solo_und_stumm_stehen_nicht_unter_teilen_und_loesen() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut a, id) = mit_baendern(tmp.path(), &[(100.0, 800.0), (800.0, 6400.0)]);
+    let ax = achsen(&mut a, &id);
+    let d = flaeche(&mut a, "Multiband Display");
+    a.hin(pos2(ax.x_von(800.0) + 2.0, d.top() + 90.0));
+    let knoepfe = [flaeche(&mut a, "Teilen zwischen Band 1 und Band 2"), flaeche(&mut a, "Lösen zwischen Band 1 und Band 2")];
+    for name in ["Band 2 Solo", "Band 2 Stumm"] {
+        let r = flaeche(&mut a, name);
+        assert!(knoepfe.iter().all(|k| !k.expand(3.0).intersects(r)), "{name} liegt zu dicht an Teilen/Lösen: {r:?}");
+    }
+    // ohne die beiden Knöpfe stehen S und M an ihrer gewohnten Stelle (10 Punkte neben der Grenze)
+    a.hin(pos2(ax.x_von(3000.0), d.top() + 90.0));
+    let s = flaeche(&mut a, "Band 2 Solo");
+    // (die Klickfläche ist ringsum einen Punkt größer als der Knopf)
+    assert!((s.left() + 1.0 - ax.x_von(800.0) - 10.0).abs() < 1.5, "S steht bei {} statt bei {}", s.left() + 1.0, ax.x_von(800.0) + 10.0);
 }

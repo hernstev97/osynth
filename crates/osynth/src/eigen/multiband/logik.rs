@@ -65,6 +65,63 @@ pub fn lagen(m: &MbEinstellung) -> Vec<Lage> {
     v
 }
 
+/// Bänder, die im Modell stehen, beim Ordnen aber keinen Platz bekommen haben (sie liegen über
+/// einem Band, das bis ganz oben reicht; das entsteht über Automation oder in alten Projekten).
+/// Mit den Grenzen aus dem Modell, in den Bereich gebracht und mindestens [`MIN_OKT`] breit.
+pub fn ohne_platz(m: &MbEinstellung) -> Vec<Lage> {
+    let ordnung = geordnet(m);
+    m.baender
+        .iter()
+        .filter(|b| ordnung.get(b.platz as usize).copied().flatten().is_none())
+        .map(|b| {
+            let (lo, hi) = (b.von_hz.min(b.bis_hz).max(mp::FREQ_MIN).log2(), b.von_hz.max(b.bis_hz).min(mp::FREQ_MAX).log2());
+            let von = lo.clamp(unten(), oben() - MIN_OKT);
+            Lage { platz: b.platz, von, bis: hi.clamp(von + MIN_OKT, oben()) }
+        })
+        .collect()
+}
+
+/// Dem Band `neu` an seiner Stelle Platz schaffen: Das Band darunter gibt den Bereich ab (es
+/// endet an der unteren Grenze von `neu`, behält aber seine Mindestbreite; dann rückt `neu`
+/// entsprechend hinauf), Bänder darüber werden gestaucht und geschoben wie beim Verschieben.
+/// `None`, wenn es bis zum oberen Rand nicht reicht.
+pub fn einfuegen(l: &[Lage], neu: Lage) -> Option<Vec<Lage>> {
+    let mut aus: Vec<Lage> = l.iter().copied().filter(|x| x.platz != neu.platz).collect();
+    let mut von = neu.von.clamp(unten(), oben() - MIN_OKT);
+    let mut bis = neu.bis.clamp(von + MIN_OKT, oben());
+    // das letzte Band, das unter `von` beginnt: Es endet jetzt spätestens dort
+    let stelle = match aus.iter().rposition(|x| x.von < von - GLEICH_OKT) {
+        Some(i) => {
+            if aus[i].bis > von {
+                let min = aus[i].von + kleinste(&aus[i]);
+                if min > von {
+                    von = min;
+                    bis = bis.max(von + MIN_OKT);
+                }
+                aus[i].bis = von;
+            }
+            i + 1
+        }
+        None => 0,
+    };
+    if bis > oben() + 1.0e-9 {
+        return None;
+    }
+    aus.insert(stelle, Lage { platz: neu.platz, von, bis });
+    let mut grenze = bis;
+    for x in aus.iter_mut().skip(stelle + 1) {
+        if x.von < grenze {
+            let min = kleinste(x);
+            x.von = grenze;
+            if x.bis - x.von < min {
+                x.bis = x.von + min;
+            }
+        }
+        grenze = x.bis;
+    }
+    (grenze <= oben() + 1.0e-9).then_some(aus)
+}
+
 /// Frequenz einer Grenze in Hz: auf vier Stellen gerundet, an den Rändern genau der Rand.
 pub fn hz(okt: f64) -> f64 {
     if okt <= unten() + GLEICH_OKT {
@@ -323,6 +380,41 @@ mod tests {
         assert_eq!(hz(oben()), 30_000.0);
         assert_eq!(hz(okt(1234.56)), 1235.0);
         assert_eq!(hz(okt(87.654)), 87.65);
+    }
+
+    #[test]
+    fn baender_ohne_platz_finden_und_einfuegen() {
+        // Band 1 reicht bis ganz oben, Band 2 beginnt darin: Der Rechenkern lässt es weg
+        let mut m = MbEinstellung::default();
+        m.band_anlegen(1000.0, 30_000.0);
+        m.band_anlegen(5000.0, 10_000.0);
+        let da = lagen(&m);
+        assert_eq!(da.iter().map(|x| x.platz).collect::<Vec<_>>(), [0], "nur Band 1 hat einen Platz");
+        let ohne = ohne_platz(&m);
+        assert_eq!(ohne.len(), 1);
+        assert!(ohne[0].platz == 1 && (ohne[0].von - okt(5000.0)).abs() < 1e-9 && (ohne[0].bis - okt(10_000.0)).abs() < 1e-9);
+        // Platz schaffen: Band 1 endet an der unteren Grenze von Band 2, darüber ist frei
+        let v = einfuegen(&da, ohne[0]).unwrap();
+        assert_eq!(v.iter().map(|x| x.platz).collect::<Vec<_>>(), [0, 1]);
+        assert!(geteilt(&v, 0) && (v[0].bis - okt(5000.0)).abs() < 1e-9 && (v[1].bis - okt(10_000.0)).abs() < 1e-9);
+        gueltig(&v);
+        // zu nah am Anfang des unteren Bands: Es behält seine Mindestbreite, das neue rückt hinauf
+        let eng = einfuegen(&da, Lage { platz: 1, von: okt(1100.0), bis: okt(4000.0) }).unwrap();
+        assert!((eng[0].breite() - MIN_OKT).abs() < 1e-9 && geteilt(&eng, 0) && (eng[1].bis - okt(4000.0)).abs() < 1e-9);
+        gueltig(&eng);
+        // Bänder darüber werden gestaucht
+        let oben_voll = l(&[(0, 100.0, 4000.0), (2, 4000.0, 30_000.0)]);
+        let v = einfuegen(&oben_voll, Lage { platz: 1, von: okt(2000.0), bis: okt(8000.0) }).unwrap();
+        assert_eq!(v.iter().map(|x| x.platz).collect::<Vec<_>>(), [0, 1, 2]);
+        assert!((v[0].bis - okt(2000.0)).abs() < 1e-9 && (v[2].von - okt(8000.0)).abs() < 1e-9 && (v[2].bis - oben()).abs() < 1e-9);
+        gueltig(&v);
+        // kein Platz bis zum oberen Rand: nichts
+        let voll = l(&[(0, 30.0, 9000.0), (2, 9000.0, 16_000.0), (3, 16_000.0, 30_000.0)]);
+        assert!(einfuegen(&voll, Lage { platz: 1, von: okt(8900.0), bis: okt(20_000.0) }).is_none());
+        // ohne Bänder ohne Platz ist die Liste leer
+        let mut m = MbEinstellung::default();
+        m.band_anlegen(100.0, 400.0);
+        assert!(ohne_platz(&m).is_empty());
     }
 
     #[test]

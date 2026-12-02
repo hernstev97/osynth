@@ -106,13 +106,16 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
         p.text(ar.center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, "B", font, fb);
         if resp.clicked() {
             // der andere Zustand beginnt als Kopie des jetzigen
+            // (die Ansicht des Fensters wechselt nicht mit)
+            let (ansicht, analyzer) = (m.ansicht, m.analyzer);
             let anderer = z.ab.take().unwrap_or_else(|| m.clone());
             z.ab = Some(std::mem::replace(m, anderer));
+            (m.ansicht, m.analyzer) = (ansicht, analyzer);
             z.ab_b = !z.ab_b;
             z.gewaehlt.clear();
         }
         resp.on_hover_text("Zwei Einstellungen vergleichen: Klick wechselt zwischen A und B");
-        let gleich = z.ab.as_ref().is_none_or(|x| x == m);
+        let gleich = z.ab.as_ref().is_none_or(|x| MbEinstellung { ansicht: m.ansicht, analyzer: m.analyzer, ..x.clone() } == *m);
         let kr = vorbild::textlink(ui, &PAL, id.with("kopie"), pos2(plan.x(K_KOPIE), cy), Align2::LEFT_CENTER, "Kopieren", "A/B kopieren", PAL.text, !gleich || z.ab.is_none());
         if kr.clicked() {
             z.ab = Some(m.clone());
@@ -149,28 +152,32 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
                 None if schritt > 0 => 0,
                 None => n - 1,
             } as usize;
-            if let Ok(preset) = crate::presets::geraet_laden(d.pl, &liste[ziel])
-                && crate::presets::preset_anwenden(&preset, d.pl, |_, _| Ok(())).is_ok()
-            {
-                crate::presets::aktives_preset_setzen(&ctx, &d.pl.id, Some(liste[ziel].clone()));
+            if let Ok(preset) = crate::presets::geraet_laden(d.pl, &liste[ziel]) {
+                let mut ok = false;
+                super::ansicht_behalten(d.pl, |pl| ok = crate::presets::preset_anwenden(&preset, pl, |_, _| Ok(())).is_ok());
+                if ok {
+                    crate::presets::aktives_preset_setzen(&ctx, &d.pl.id, Some(liste[ziel].clone()));
+                }
             }
         }
     }
     let pname = format!("Preset: {label}");
     let pr = vorbild::textlink(ui, &PAL, id.with("preset"), pos2(plan.x(K_PRESET), cy), Align2::CENTER_CENTER, &label, &pname, PAL.text, true);
     egui::Popup::menu(&pr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(264.0).show(|ui| {
-        crate::presets::geraet_preset_popup(ui, d.pl, id.with("preset-eingabe"));
+        // ein Preset ändert den Klang, nicht die Ansicht des Fensters
+        super::ansicht_behalten(d.pl, |pl| crate::presets::geraet_preset_popup(ui, pl, id.with("preset-eingabe")));
     });
 
     // --- Hilfe
     let hr = vorbild::textlink(ui, &PAL, id.with("hilfe"), pos2(plan.x(K_HILFE), cy), Align2::CENTER_CENTER, "Hilfe", "Hilfe", PAL.text, true);
-    let mut z = zustand(&ctx, u);
+    let fest = matches!(&d.pl.eigen, Some(EigenGeraet::Multiband(m)) if m.ansicht.bereich_fest);
+    let mut fest_umschalten = false;
     egui::Popup::menu(&hr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(330.0).show(|ui| {
         malen::menue_buendig(ui);
         ui.set_min_width(330.0 - theme::abstand::L);
         malen::menue_titel(ui, "Anzeige");
-        if malen::menue_eintrag(ui, "Anzeigebereich wächst von selbst", if z.ohne_bereich_auto { "" } else { malen::HAKEN }, true).clicked() {
-            z.ohne_bereich_auto = !z.ohne_bereich_auto;
+        if malen::menue_eintrag(ui, "Anzeigebereich wächst von selbst", if fest { "" } else { malen::HAKEN }, true).clicked() {
+            fest_umschalten = true;
         }
         malen::menue_trenner(ui);
         malen::menue_titel(ui, "Bedienung");
@@ -186,7 +193,9 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
             malen::menue_eintrag(ui, zeile, "", false);
         }
     });
-    zustand_setzen(&ctx, u, z);
+    if fest_umschalten && let Some(EigenGeraet::Multiband(m)) = &mut d.pl.eigen {
+        m.ansicht.bereich_fest = !fest;
+    }
 
     // --- rechts: Schließen (eingebettet) bzw. Vollbild (echtes Fenster); bei breitem Fenster davor die Sidechain
     let rechts = Rect::from_center_size(pos2(plan.gesamt.right() - 19.0, cy), Vec2::splat(22.0));
@@ -269,7 +278,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
         Lagen { modus: li + 46.0, os: (li + 150.0, li + 156.0), lookahead: (li + 262.0, li + 268.0), analyzer: li + 356.0, mix: re - 112.0, eingang: re - 68.0, ausgang: re - 22.0, wert_b: 42.0 }
     };
 
-    bereichsknopf(ui, plan, u, id);
+    bereichsknopf(ui, plan, m, id);
     pegel(ui, plan, u, id.with("pegel"));
 
     vorbild::fussleiste(&p, &PAL, fuss);
@@ -372,6 +381,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
             roh = bereich.begrenzen(roh - delta.y as f64 * schritt);
             ctx.data_mut(|d| d.insert_temp(rid, roh));
             aendern(&ctx, m, u, &resp, k, if k == mp::MIX { hundertstel(roh) } else if fein { hundertstel(roh) } else { zehntel(roh) });
+            gegenlaeufig(&ctx, m, u, &resp, k, modell);
         }
         if resp.double_clicked() {
             bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(modell, &bereich));
@@ -409,19 +419,19 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld) 
 }
 
 /// Bereichsknopf oben rechts über der gelben Skala: „12 dB“, Auswahl ±3, ±6, ±12, ±30 dB.
-fn bereichsknopf(ui: &mut Ui, plan: &Plan, u: &Umfeld, id: Id) {
+fn bereichsknopf(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, id: Id) {
     let ctx = ui.ctx().clone();
-    let mut z = zustand(&ctx, u);
+    let bereich_db = m.ansicht.gueltig().bereich_db;
     let r = Rect::from_min_max(pos2(plan.display.right() - 66.0, plan.display.top() + 8.5), pos2(plan.display.right() - 22.0, plan.display.top() + 26.5));
     let resp = ui.interact(r, id.with("bereich"), Sense::click());
-    let i = BEREICHE.iter().position(|v| *v == z.bereich_db).unwrap_or(2);
+    let i = BEREICHE.iter().position(|v| *v == bereich_db).unwrap_or(2);
     let name = format!("Anzeigebereich: {}", BEREICH_NAMEN[i]);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &name));
     let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
     let p = ui.painter();
     vorbild::schatten(p, r, 4.0, vec2(0.0, 1.0), 4.0, egui::Color32::from_black_alpha(90));
     p.rect_filled(r, 4.0, if resp.hovered() || offen { heller(PAL.feld, 14) } else { PAL.feld });
-    p.text(r.center(), Align2::CENTER_CENTER, format!("{} dB", theme::zahl(z.bereich_db, 0)), theme::schrift_medium(theme::FS_NEBEN), hex(0xfacb2a));
+    p.text(r.center(), Align2::CENTER_CENTER, format!("{} dB", theme::zahl(bereich_db, 0)), theme::schrift_medium(theme::FS_NEBEN), hex(0xfacb2a));
     let mut wahl = None;
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(150.0).show(|ui| {
         malen::menue_buendig(ui);
@@ -435,8 +445,7 @@ fn bereichsknopf(ui: &mut Ui, plan: &Plan, u: &Umfeld, id: Id) {
         }
     });
     if let Some(k) = wahl {
-        z.bereich_db = BEREICHE[k];
-        zustand_setzen(&ctx, u, z);
+        m.ansicht.bereich_db = BEREICHE[k];
     }
 }
 
@@ -512,12 +521,66 @@ fn analyzerfeld(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     }
 }
 
+/// Mit Alt stellen sich Eingang und Ausgang gegenläufig (wie im Vorbild): Hat sich der eine
+/// von `vorher` auf seinen jetzigen Wert bewegt, geht der andere um denselben Betrag zurück.
+fn gegenlaeufig(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfeld, resp: &egui::Response, k: u32, vorher: f64) {
+    let anderer = match k {
+        mp::EINGANG => mp::AUSGANG,
+        mp::AUSGANG => mp::EINGANG,
+        _ => return,
+    };
+    if !ctx.input(|i| i.modifiers.alt) {
+        return;
+    }
+    let d = lesen(m, k) - vorher;
+    if d != 0.0 {
+        aendern(ctx, m, u, resp, anderer, hundertstel(lesen(m, anderer) - d));
+    }
+}
+
+/// Fläche des Ausgangsfelds wie im Vorbild: unten bündig mit der Fußleiste, oben zwei Bögen
+/// um die beiden Regler (`mitten`, `radius`), dazwischen und außen eine niedrigere Schulter.
+fn bogenfeld(ui: &mut Ui, id: Id, rect: Rect, mitten: [egui::Pos2; 2], radius: f32) {
+    // auch Ziehen abfangen: egui reicht es sonst an eine ziehbare Fläche darunter durch
+    ui.interact(rect, id.with("flaeche"), Sense::click_and_drag());
+    let p = ui.painter();
+    let schulter = rect.top() + 26.0;
+    let ecke = 6.0f32;
+    let n = (rect.width() / 1.5).ceil().max(8.0) as usize;
+    let oben: Vec<egui::Pos2> = (0..=n)
+        .map(|i| {
+            let x = rect.left() + rect.width() * i as f32 / n as f32;
+            let mut y = schulter;
+            for c in mitten {
+                let dx = (x - c.x).abs();
+                if dx < radius {
+                    y = y.min(c.y - (radius * radius - dx * dx).sqrt());
+                }
+            }
+            // runde Ecken an den Schultern
+            let d = (rect.left() + ecke - x).max(x - (rect.right() - ecke)).clamp(0.0, ecke);
+            if d > 0.0 && y >= schulter - 0.01 {
+                y += ecke - (ecke * ecke - d * d).sqrt();
+            }
+            pos2(x, y)
+        })
+        .collect();
+    let unten: Vec<egui::Pos2> = oben.iter().map(|q| pos2(q.x, rect.bottom())).collect();
+    vorbild::schatten(p, Rect::from_min_max(pos2(rect.left(), schulter), rect.max), 8.0, vec2(0.0, 3.0), 16.0, egui::Color32::from_black_alpha(150));
+    vorbild::flaeche_zwischen(p, &oben, &unten, |_| PAL.klappe, |_| PAL.klappe);
+    let (erster, letzter) = (oben[0], oben[n]);
+    p.line_segment([erster, pos2(rect.left(), rect.bottom())], Stroke::new(1.0, PAL.leiste_kante));
+    p.line_segment([letzter, pos2(rect.right(), rect.bottom())], Stroke::new(1.0, PAL.leiste_kante));
+    p.add(egui::Shape::line(oben, Stroke::new(1.0, PAL.leiste_kante)));
+}
+
 /// Ausgangsfeld: Eingangs- und Ausgangspegel als Regler, darunter „Gerät umgehen“ und der
 /// Mix-Schieber (0 bis 200 %). Liefert `true`, wenn „Umgehen“ geklickt wurde.
 fn ausgangsfeld(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) -> bool {
     let ctx = ui.ctx().clone();
     let id = Id::unique(("osynth-mb-ausgangsfeld", u.plugin_id));
-    vorbild::aufklappfeld(ui, &PAL, id, rect, 10.0);
+    let regler_y = rect.top() + 36.0;
+    bogenfeld(ui, id, rect, [pos2(rect.left() + 37.0, regler_y), pos2(rect.left() + 101.0, regler_y)], 34.0);
     let p = ui.painter().clone();
     let anker = pos2(rect.center().x, rect.top() - 44.0);
     for (k, x, name, kurz) in [(mp::EINGANG, 37.0, "Eingang", "EIN"), (mp::AUSGANG, 101.0, "Ausgang", "AUS")] {
@@ -533,6 +596,7 @@ fn ausgangsfeld(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) -> b
             crate::eigen::bedient(&ctx, &resp, u.plugin_id, k, gez, neu);
             let fein = ui.input(|i| i.modifiers.shift);
             setzen(m, k, if fein { hundertstel(bereich.wert(neu)) } else { zehntel(bereich.wert(neu)) });
+            gegenlaeufig(&ctx, m, u, &resp, k, modell);
         }
         if resp.double_clicked() {
             bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(modell, &bereich));
