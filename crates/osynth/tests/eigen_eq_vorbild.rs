@@ -308,7 +308,7 @@ fn kontextmenue_kanal_und_dynamik() {
     a.ziehen(pos2(schieber.center().x, schieber.top() + 20.0), pos2(schieber.center().x, schieber.center().y));
     let b = band(&a);
     assert!(!b.schwelle_auto && b.schwelle_db < -20.0 && b.schwelle_db > -60.0, "Schwelle von Hand: auto {}, {} dB", b.schwelle_auto, b.schwelle_db);
-    assert!(a.gibt_es("Band 2 Attack") && a.gibt_es("Band 2 Release"));
+    assert!(a.gibt_es("Band 2 Dynamik Attack") && a.gibt_es("Band 2 Dynamik Release"));
     a.hin(pos2(ax.x_von(5000.0), ax.y_von(9.0)));
     a.schritte(30);
     a.klick_auf("Dynamik zuklappen: Schwelle, Attack und Release wieder automatisch");
