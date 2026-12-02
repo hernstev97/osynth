@@ -35,6 +35,11 @@ pub const LIMITER_KENNUNG: &str = "osynth.limiter";
 pub const MULTIBAND_KENNUNG: &str = "osynth.multiband";
 /// `Plugin::plugin_id` des OSYNTH Samplers (OSY-99)
 pub use crate::sampler::{SAMPLER_KENNUNG, SamplerEinstellung, sampler_param};
+/// Clipper (OSY-108), Transient-Shaper (OSY-109), Dreiband-Kompressor auf- und abwärts (OSY-110)
+pub use crate::klein::{
+    AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
+    TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -48,6 +53,9 @@ pub enum EigenGeraet {
     Limiter(LimiterEinstellung),
     Multiband(MbEinstellung),
     Sampler(Box<SamplerEinstellung>),
+    Clipper(ClipEinstellung),
+    Transient(TransientEinstellung),
+    AufAb(AufAbEinstellung),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -59,10 +67,26 @@ pub enum EigenArt {
     Limiter,
     Multiband,
     Sampler,
+    /// Clipper (OSY-108)
+    Clipper,
+    /// Transient-Shaper (OSY-109)
+    Transient,
+    /// Dreiband-Kompressor auf- und abwärts (OSY-110)
+    AufAb,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 6] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter, EigenArt::Multiband, EigenArt::Sampler];
+    pub const ALLE: [EigenArt; 9] = [
+        EigenArt::KanalEq,
+        EigenArt::Kompressor,
+        EigenArt::Werkzeug,
+        EigenArt::Limiter,
+        EigenArt::Multiband,
+        EigenArt::Sampler,
+        EigenArt::Clipper,
+        EigenArt::Transient,
+        EigenArt::AufAb,
+    ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
     pub const fn ist_instrument(self) -> bool {
@@ -77,6 +101,9 @@ impl EigenArt {
             EigenArt::Limiter => LIMITER_KENNUNG,
             EigenArt::Multiband => MULTIBAND_KENNUNG,
             EigenArt::Sampler => SAMPLER_KENNUNG,
+            EigenArt::Clipper => CLIPPER_KENNUNG,
+            EigenArt::Transient => TRANSIENT_KENNUNG,
+            EigenArt::AufAb => AUFAB_KENNUNG,
         }
     }
 
@@ -93,6 +120,9 @@ impl EigenArt {
             EigenArt::Limiter => "Limiter",
             EigenArt::Multiband => MB_NAME,
             EigenArt::Sampler => "OSYNTH Sampler",
+            EigenArt::Clipper => "Clipper",
+            EigenArt::Transient => "Transient-Shaper",
+            EigenArt::AufAb => AUFAB_NAME,
         }
     }
 
@@ -105,6 +135,9 @@ impl EigenArt {
             EigenArt::Limiter => EigenGeraet::Limiter(LimiterEinstellung::default()),
             EigenArt::Multiband => EigenGeraet::Multiband(MbEinstellung::default()),
             EigenArt::Sampler => EigenGeraet::Sampler(Box::new(SamplerEinstellung::default())),
+            EigenArt::Clipper => EigenGeraet::Clipper(ClipEinstellung::default()),
+            EigenArt::Transient => EigenGeraet::Transient(TransientEinstellung::default()),
+            EigenArt::AufAb => EigenGeraet::AufAb(AufAbEinstellung::default()),
         }
     }
 
@@ -117,6 +150,9 @@ impl EigenArt {
             EigenArt::Limiter => limiter_param::ANZAHL,
             EigenArt::Multiband => multiband_param::ANZAHL,
             EigenArt::Sampler => sampler_param::ANZAHL,
+            EigenArt::Clipper => clip_param::ANZAHL,
+            EigenArt::Transient => transient_param::ANZAHL,
+            EigenArt::AufAb => aufab_param::ANZAHL,
         }
     }
 }
@@ -130,6 +166,9 @@ impl EigenGeraet {
             EigenGeraet::Limiter(_) => EigenArt::Limiter,
             EigenGeraet::Multiband(_) => EigenArt::Multiband,
             EigenGeraet::Sampler(_) => EigenArt::Sampler,
+            EigenGeraet::Clipper(_) => EigenArt::Clipper,
+            EigenGeraet::Transient(_) => EigenArt::Transient,
+            EigenGeraet::AufAb(_) => EigenArt::AufAb,
         }
     }
 
@@ -143,6 +182,9 @@ impl EigenGeraet {
             EigenGeraet::Limiter(l) => l.wert(id),
             EigenGeraet::Multiband(m) => m.wert(id),
             EigenGeraet::Sampler(s) => s.wert(id),
+            EigenGeraet::Clipper(c) => c.wert(id),
+            EigenGeraet::Transient(t) => t.wert(id),
+            EigenGeraet::AufAb(a) => a.wert(id),
         }
     }
 
@@ -159,6 +201,9 @@ impl EigenGeraet {
             EigenGeraet::Limiter(l) => l.setzen(id, w),
             EigenGeraet::Multiband(m) => m.setzen(id, w),
             EigenGeraet::Sampler(s) => s.setzen(id, w),
+            EigenGeraet::Clipper(c) => c.setzen(id, w),
+            EigenGeraet::Transient(t) => t.setzen(id, w),
+            EigenGeraet::AufAb(a) => a.setzen(id, w),
         }
         true
     }
@@ -192,7 +237,13 @@ impl EigenGeraet {
                     Some((band, _)) => m.band(band).is_some(),
                     None => true,
                 },
-                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) | EigenGeraet::Sampler(_) => true,
+                EigenGeraet::Kompressor(_)
+                | EigenGeraet::Werkzeug(_)
+                | EigenGeraet::Limiter(_)
+                | EigenGeraet::Sampler(_)
+                | EigenGeraet::Clipper(_)
+                | EigenGeraet::Transient(_)
+                | EigenGeraet::AufAb(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -378,6 +429,9 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Limiter => limiter_param::bereich(id),
         EigenArt::Multiband => multiband_param::bereich(id),
         EigenArt::Sampler => sampler_param::bereich(id),
+        EigenArt::Clipper => clip_param::bereich(id),
+        EigenArt::Transient => transient_param::bereich(id),
+        EigenArt::AufAb => aufab_param::bereich(id),
     }
 }
 
@@ -389,6 +443,8 @@ pub fn param_automatisierbar(art: EigenArt, id: u32) -> bool {
         // Modus, Überabtastung und der Lookahead-Schalter ändern die Latenz; eine laufende
         // Instanz übernimmt sie nicht (die Engine baut neu)
         EigenArt::Multiband => !matches!(id, multiband_param::MODUS | multiband_param::UEBERABTASTUNG | multiband_param::LOOKAHEAD_AN),
+        // die Überabtastung des Clippers bestimmt seine Latenz
+        EigenArt::Clipper => id != clip_param::UEBERABTASTUNG,
         _ => true,
     }
 }
@@ -402,6 +458,9 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Limiter => limiter_param::name(id).map(str::to_string),
         EigenArt::Multiband => multiband_param::name(id),
         EigenArt::Sampler => sampler_param::name(id),
+        EigenArt::Clipper => clip_param::name(id).map(str::to_string),
+        EigenArt::Transient => transient_param::name(id).map(str::to_string),
+        EigenArt::AufAb => aufab_param::name(id),
     }
 }
 

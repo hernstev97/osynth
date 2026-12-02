@@ -809,6 +809,12 @@ pub struct Note {
 // Eigene Geräte von OSYNTH (OSY-29, OSY-58, OSY-99): Einstellungen und Parameter
 pub mod geraete;
 pub mod sampler;
+// OSY-106: Clipper, Transient-Shaper, Dreiband-Kompressor auf- und abwärts
+pub mod klein;
+pub use klein::{
+    AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
+    TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
+};
 pub use geraete::{
     AutoGain, DynAusloeser, DynModus, DynQuelle, EIGEN_HERSTELLER, EQ_ANALYZER_ABFALL, EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EQ_ANALYZER_PUNKTE, EQ_BAENDER,
     EQ_CHARAKTER_LATENZ, EQ_FLANKEN, EQ_KENNUNG, EQ_LINEAR_BLOCK, EQ_NATUERLICH_LATENZ, EQ_STAND, EQ_STAND_R521, EigenArt, EigenGeraet, EqAnalyzer, EqAufloesung, EqBezugsspektrum,
