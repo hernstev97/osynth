@@ -428,7 +428,10 @@ enum Seite {
 fn abschnitt_bei(zeile: &[f64; 4], partner: &[f64; 4], ln_rho: f64) -> [f64; 4] {
     let [a, b, ea, eb] = *zeile;
     if a > EPS_ABSCHNITT {
-        [a, b, a * (-ea * ln_rho).exp(), b * (-eb * ln_rho).exp()]
+        let r = (-eb * ln_rho).exp();
+        // verschobene Pole (Linkwitz-Riley): der Radius geht quadratisch ein
+        let r2 = if ea == 2.0 * eb { r * r } else { (-ea * ln_rho).exp() };
+        [a, b, a * r2, b * r]
     } else if b > EPS_ABSCHNITT {
         let r = (-eb * ln_rho).exp();
         if partner[0] > EPS_ABSCHNITT { [b * b, 2.0 * b, b * b * r, b * (1.0 + r)] } else { [0.0, b, 0.0, b * r] }
@@ -471,6 +474,8 @@ impl Kantenbau {
         for (j, k) in aus[..self.n].iter_mut().enumerate() {
             let [a, b, az, bz] = match self.flach {
                 Some((w1, w2)) => [1.0, 2.0, (-(w1 + w2) * ln_rho).exp(), (-w1 * ln_rho).exp() + (-w2 * ln_rho).exp()],
+                None if self.t <= 0.0 => abschnitt_bei(&self.unten[j], &self.oben[j], ln_rho),
+                None if self.t >= 1.0 => abschnitt_bei(&self.oben[j], &self.unten[j], ln_rho),
                 None => {
                     let x = abschnitt_bei(&self.unten[j], &self.oben[j], ln_rho);
                     let y = abschnitt_bei(&self.oben[j], &self.unten[j], ln_rho);

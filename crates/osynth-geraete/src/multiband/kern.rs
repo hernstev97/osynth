@@ -1072,13 +1072,18 @@ impl Kern {
                 }
             }
             let (nu, no) = b.faktor_n;
+            // gekoppelte Kanäle haben denselben Gain: ein Entwurf für beide
+            let mut im_feld = f64::NAN;
             for c in 0..2 {
                 let g = b.gain[c];
                 if g == b.entworfen[c] && !neu && schritte != 0 {
                     continue;
                 }
                 b.entworfen[c] = g;
-                b.entwurf.entwerfen(g, &mut ab);
+                if g != im_feld {
+                    b.entwurf.entwerfen(g, &mut ab);
+                    im_feld = g;
+                }
                 for j in (0..nu).chain(MAX_JE_KANTE..MAX_JE_KANTE + no) {
                     b.faktor[c][j].ziel(&ab[j], schritte);
                 }
