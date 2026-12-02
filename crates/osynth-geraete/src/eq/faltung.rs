@@ -637,7 +637,7 @@ mod tests {
         kern_setzen(&mut f, KernArt::Gleich, &[&alt]);
         f.sofort_uebernehmen();
         let mut aus = Vec::new();
-        let mut block = |f: &mut Faltung, n: usize, aus: &mut Vec<f64>| {
+        let block = |f: &mut Faltung, n: usize, aus: &mut Vec<f64>| {
             let (mut l, mut r) = (vec![1.0; n], vec![1.0; n]);
             f.rechnen(&mut l, &mut r);
             aus.extend(l);

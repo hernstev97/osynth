@@ -140,6 +140,7 @@ fn phasenmodi_und_neue_formen_reservieren_im_audio_weg_nichts() {
                 e.balance = 0.5 * (0.004 * t).sin();
                 e.balance_art = if (nr / 300) % 2 == 0 { osynth_modell::EqBalanceArt::LinksRechts } else { osynth_modell::EqBalanceArt::MitteSeite };
                 e.phase_drehen = (nr / 400) % 2 == 1;
+                e.charakter = osynth_modell::EqCharakter::ALLE[(nr / 150) % 3];
                 g.abgleichen(&EigenGeraet::KanalEq(e.clone()));
             }
             let n = [BLOCK, 1, 64, 17, 300][nr % 5];

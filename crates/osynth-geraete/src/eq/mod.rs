@@ -43,17 +43,23 @@
 //! Latenz, und die Engine baut den Graphen mit einem neuen Gerät neu (sie blendet dabei aus
 //! und wieder ein).
 //!
+//! # Charakter
+//! Hinter den Bändern (und dem Kern) die Klangfärbung ([`charakter`]): „Sauber“ rechnet
+//! nichts, „Dezent“ und „Warm“ addieren den Zusatz einer überabgetasteten Sättigung.
+//!
 //! # Ausgang
-//! Hinter den Bändern (und dem Kern): Ausgangspegel, Auto Gain ([`AutoGain`]), Balance
+//! Danach: Ausgangspegel, Auto Gain ([`AutoGain`]), Balance
 //! (Links/Rechts oder Mitte/Seite) und Polarität. Alles gleitet in [`GLEITZEIT_S`].
 use crate::bausteine::filter::Entwerfer;
 use crate::bausteine::glaettung::{Rampe, db_zu_faktor};
 use crate::{Anzeige, Geraet};
 use band::{Band, Stueck};
+use charakter::Charakter;
 use osynth_modell::{DynQuelle, EQ_BAENDER, EqAufloesung, EqCharakter, EqKanal, EqPhasenmodus, EqTyp, eq_param};
 use phase::Phase;
 
 pub mod band;
+pub mod charakter;
 pub mod dynamik;
 pub mod faltung;
 pub mod phase;
@@ -203,7 +209,8 @@ pub struct KanalEq {
     balance_ms: Rampe,
     /// +1 = normal, −1 = Polarität gedreht; gleitet beim Umschalten durch 0
     polung: Rampe,
-    charakter: EqCharakter,
+    /// Klangfärbung hinter den Bändern, vor dem Ausgang
+    charakter: Charakter,
     /// Ausgangsmatrix im Augenblick (links aus links, links aus rechts, rechts aus links,
     /// rechts aus rechts), gleitet je Sample
     aus: [f64; 4],
@@ -220,6 +227,11 @@ pub struct KanalEq {
 }
 
 const AUS_EINS: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
+
+/// Steht die Rampe auf `wert` und will auch nirgends anders hin?
+fn steht(r: &Rampe, wert: f64) -> bool {
+    r.wert() == wert && r.ziel_wert() == wert && !r.laeuft()
+}
 
 impl KanalEq {
     pub fn neu(abtastrate: f64, max_block: usize) -> KanalEq {
@@ -242,7 +254,7 @@ impl KanalEq {
             balance: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
             balance_ms: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
             polung: Rampe::neu(1.0, GLEITZEIT_S, takt_rate),
-            charakter: EqCharakter::Sauber,
+            charakter: Charakter::neu(abtastrate),
             aus: AUS_EINS,
             aus_ziel: AUS_EINS,
             aus_delta: [0.0; 4],
@@ -322,7 +334,17 @@ impl KanalEq {
 
     /// Tut der EQ gerade gar nichts (kein Band wirkt, Ausgang 0 dB)?
     fn ruht(&self) -> bool {
-        self.aus == AUS_EINS && self.aus_ziel == AUS_EINS && self.aus_rest == 0 && !self.ausgang_db.laeuft() && self.ausgang_db.wert() == 0.0 && self.baender.iter().all(|b| b.ruht())
+        self.aus == AUS_EINS
+            && self.aus_ziel == AUS_EINS
+            && self.aus_rest == 0
+            && !self.ausgang_db.laeuft()
+            && self.ausgang_db.wert() == 0.0
+            && self.charakter.ruht()
+            && steht(&self.balance, 0.0)
+            && steht(&self.balance_ms, 0.0)
+            && steht(&self.polung, 1.0)
+            && steht(&self.auto_db, 0.0)
+            && self.baender.iter().all(|b| b.ruht())
     }
 
     fn takt(&mut self, anzeige: &Anzeige) {
@@ -474,6 +496,7 @@ impl KanalEq {
                 if let Some(ph) = &mut self.phase {
                     ph.faltung.rechnen(pl, pr);
                 }
+                self.charakter.rechnen(pl, pr);
             }
             let (mut pl, mut pr) = (std::mem::take(&mut self.l), std::mem::take(&mut self.r));
             self.ausgang(&mut pl[pos..bis], &mut pr[pos..bis]);
@@ -525,7 +548,7 @@ impl Geraet for KanalEq {
                 // und bleiben dann für dieses Gerät stehen.
                 PHASENMODUS if !self.eingerichtet => self.wunsch.0 = EqPhasenmodus::ALLE[stufe.min(2)],
                 AUFLOESUNG if !self.eingerichtet => self.wunsch.1 = EqAufloesung::ALLE[stufe.min(4)],
-                CHARAKTER => self.charakter = EqCharakter::ALLE[stufe.min(2)],
+                CHARAKTER => self.charakter.ziel(EqCharakter::ALLE[stufe.min(2)]),
                 AUTO_GAIN => self.auto_gain = an,
                 BALANCE => self.balance.ziel(wert.clamp(-1.0, 1.0)),
                 BALANCE_ART => self.balance_ms.ziel(if an { 1.0 } else { 0.0 }),
@@ -564,6 +587,7 @@ impl Geraet for KanalEq {
         self.balance.einrasten();
         self.balance_ms.einrasten();
         self.polung.einrasten();
+        self.charakter.einrasten();
         self.takt_rest = 0;
         let s = self.skalierung.wert();
         for b in self.baender.iter_mut() {
@@ -595,6 +619,7 @@ impl Geraet for KanalEq {
         if let Some(ph) = &mut self.phase {
             ph.zuruecksetzen();
         }
+        self.charakter.zuruecksetzen();
     }
 
     fn latenz(&self) -> usize {
