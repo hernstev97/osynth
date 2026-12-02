@@ -18,7 +18,7 @@ Original gemessen.
 | L | `feat/osy-60-limiter-dsp` | Limiter: acht Stile nach Messung, Oversampling bis 32×, True Peak, Lautheit mit Zielen, Dither mit Noise Shaping, Audition | läuft |
 | MB | `feat/osy-61-multiband-dsp` | Multiband-Dynamik: neues Gerät, Rechenkern, Modell, Engine, Messplatz-Kandidat | erster Schritt zusammengeführt, Bericht `docs/messungen/messplatz/mb-multiband/bericht.md`; Nacharbeit läuft (Sidechain und Kopplung am Original messen, schneller Attack, Sonderfälle im Modus „Dynamisch“, stufenlose Flanken) |
 | D | `docs/osy-59-aussehen` | Aussehen der drei Vorbilder als Beschreibung (Maße, Farben, Verhalten) für die Oberflächen | fertig, zusammengeführt (`2c9475b`): `docs/geraete-recherche/aussehen-{eq,limiter,multiband,aufnahmeweg}.md` |
-| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ im Aussehen des Vorbilds, gemeinsame Bausteine, Analyzer mit Kollisionsanzeige und Spectrum Grab, Instanzliste, Klaviatur | läuft |
+| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ im Aussehen des Vorbilds, gemeinsame Bausteine, Analyzer mit Kollisionsanzeige und Spectrum Grab, Instanzliste, Klaviatur | erster Schritt zusammengeführt (`8ecc996`): Bilder `docs/bilder/fabfilter-nachbau/eq/`, Beschreibung `docs/kanal-eq-oberflaeche.md`; zweiter Schritt (spektrale Dynamik, EQ-Match, Band abhören) wartet auf Q2 |
 | UI-MB | `feat/osy-61-multiband-oberflaeche` | Fenster der Multiband-Dynamik im Aussehen des Vorbilds, Bänder im Spektrum ziehen | läuft |
 | UI-L | folgt | Oberfläche des Limiters | wartet auf L |
 
