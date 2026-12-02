@@ -51,6 +51,14 @@ pub(crate) struct KernOptionen {
     pub auto_mithoeren: bool,
 }
 
+/// Laufender Recorder-Zustand eines Samplers im Audio-Thread (`Copy`, null Allokationen).
+#[derive(Clone, Copy, Debug)]
+struct SamplerRecLauf {
+    befehl: SamplerAufnahmeBefehl,
+    laeuft: bool,
+    frames: u64,
+}
+
 pub(crate) struct Kern {
     sr: f64,
     opt: KernOptionen,
@@ -69,6 +77,9 @@ pub(crate) struct Kern {
     einzaehlen_bis: Option<i64>,
     rec_frames: u64,
     rec_daten: Option<Producer<f32>>,
+    /// Sampler-Recorder (OSY-99 / OSY-74): schreibt nur während laufender Aufnahme in eigenen Ring
+    sampler_rec: Option<SamplerRecLauf>,
+    sampler_rec_daten: Option<Producer<f32>>,
     lautheit: Option<Producer<f32>>,
     metronom: Metronom,
     schutz: bool,
@@ -154,6 +165,7 @@ fn pruefen(l: &[f32], r: &[f32], grenze: f32) -> Option<(SchutzArt, f32)> {
 }
 
 impl Kern {
+    #[allow(clippy::too_many_arguments)]
     pub fn neu(
         sr: u32,
         opt: KernOptionen,
@@ -161,6 +173,7 @@ impl Kern {
         aus: Producer<VonKern>,
         anzeige: Arc<Anzeige>,
         rec_daten: Option<Producer<f32>>,
+        sampler_rec_daten: Option<Producer<f32>>,
         lautheit: Option<Producer<f32>>,
     ) -> Kern {
         let srf = sr as f64;
@@ -193,6 +206,8 @@ impl Kern {
             einzaehlen_bis: None,
             rec_frames: 0,
             rec_daten,
+            sampler_rec: None,
+            sampler_rec_daten,
             lautheit,
             metronom: Metronom::neu(srf),
             schutz: false,
@@ -370,6 +385,7 @@ impl Kern {
             melden(&mut self.aus, VonKern::Muell(Muell::Clips(alt)));
         }
         self.mithoeren(&mut g, n, eingang);
+        self.sampler_aufnahme(&mut g, n, eingang);
         self.midi_eingang(&mut g, n, midi);
         let kit_stopp = std::mem::take(&mut self.kit_stopp);
         for si in 0..g.n_spuren {
@@ -415,6 +431,24 @@ impl Kern {
                 self.kanal_pruefen(&mut g, i, n);
             }
             self.ketten(&mut g, b.clone(), n, &transport, frist_ende);
+            if let Some(sr) = self.sampler_rec
+                && sr.befehl.mithoeren
+                && g.generation == sr.befehl.generation
+                && b.clone().any(|j| g.plan[j] == sr.befehl.kanal)
+                && let Some(k) = g.kanaele.get_mut(sr.befehl.kanal)
+            {
+                let e = sr.befehl.erster as usize;
+                let ch = sr.befehl.anzahl.clamp(1, 2) as usize;
+                let q0 = eingang.get(e).map(|x| &x[..n.min(x.len())]);
+                let q1 = if ch == 2 { eingang.get(e + 1).map(|x| &x[..n.min(x.len())]) } else { q0 };
+                for (c, q) in [q0, q1].into_iter().enumerate() {
+                    if let Some(q) = q {
+                        for (z, x) in k.buf[c][..q.len()].iter_mut().zip(q) {
+                            *z += *x;
+                        }
+                    }
+                }
+            }
             for j in b {
                 let i = g.plan[j];
                 self.kanal_pruefen(&mut g, i, n);
@@ -579,6 +613,27 @@ impl Kern {
                     if gen_ok && self.n_vorhoeren < MAX_VORHOEREN {
                         self.vorhoeren[self.n_vorhoeren] = (kanal, status, d1, d2);
                         self.n_vorhoeren += 1;
+                    }
+                }
+                ZuKern::SamplerAufnahme(neu) => {
+                    // Vorher laufende Aufnahme sauber beenden
+                    if let Some(alt) = self.sampler_rec.take() {
+                        if let Some(g) = self.graph.as_deref()
+                            && g.generation == alt.befehl.generation
+                            && let Some(GeraetArt::Eigen(inst)) = g.kanaele.get(alt.befehl.kanal).and_then(|k| k.geraete.get(alt.befehl.geraet)).map(|d| &d.art)
+                        {
+                            let s = &inst.geteilt().anzeige.sampler;
+                            s.rec_zustand.store(0, Ordering::Relaxed);
+                            s.rec_pegel[0].setzen(0.0);
+                            s.rec_pegel[1].setzen(0.0);
+                        }
+                        if alt.befehl.aufnahme {
+                            melden(&mut self.aus, VonKern::SamplerAufnahmeStop { frames: alt.frames });
+                        }
+                    }
+                    if let Some(b) = neu {
+                        let sofort = b.aufnahme && b.schwelle_lin.is_none();
+                        self.sampler_rec = Some(SamplerRecLauf { befehl: b, laeuft: sofort, frames: 0 });
                     }
                 }
             }
@@ -943,6 +998,81 @@ impl Kern {
         }
     }
 
+    /// Sampler-Recorder (OSY-99 / OSY-74): liest die gewählten Eingänge nur, solange Aufnahme
+    /// oder Mithören aktiv ist. Prüft ggf. die Auslöseschwelle und schiebt Frames in den Ring.
+    fn sampler_aufnahme(&mut self, g: &mut Graph, n: usize, eingang: &[&[f32]]) {
+        let Some(mut sr) = self.sampler_rec else { return };
+        if g.generation != sr.befehl.generation {
+            return;
+        }
+        let e = sr.befehl.erster as usize;
+        let ch = sr.befehl.anzahl.clamp(1, 2) as usize;
+        let q0 = eingang.get(e).map(|x| &x[..n.min(x.len())]);
+        let q1 = if ch == 2 { eingang.get(e + 1).map(|x| &x[..n.min(x.len())]) } else { q0 };
+        let mut sp0 = 0.0f32;
+        let mut sp1 = 0.0f32;
+        if let Some(s) = q0 {
+            for &x in s {
+                let a = if x.is_finite() { x.abs() } else { 0.0 };
+                if a > sp0 {
+                    sp0 = a;
+                }
+            }
+        }
+        if let Some(s) = q1 {
+            for &x in s {
+                let a = if x.is_finite() { x.abs() } else { 0.0 };
+                if a > sp1 {
+                    sp1 = a;
+                }
+            }
+        }
+        if sr.befehl.aufnahme && !sr.laeuft {
+            let schw = sr.befehl.schwelle_lin.unwrap_or(0.0);
+            if sp0.max(sp1) >= schw {
+                sr.laeuft = true;
+            }
+        }
+        // Sicherheitsgrenze: 120 s je Sampler-Take
+        let max_frames = (self.sr * 120.0) as u64;
+        if sr.befehl.aufnahme && sr.laeuft && sr.frames < max_frames {
+            if let Some(rd) = self.sampler_rec_daten.as_mut() {
+                let m = q0.map(|s| s.len()).unwrap_or(0);
+                let rest = (max_frames - sr.frames) as usize;
+                let m = m.min(rest);
+                if m > 0 && rd.slots() >= m * ch {
+                    for i in 0..m {
+                        let a = q0.and_then(|s| s.get(i)).copied().unwrap_or(0.0);
+                        let a = if a.is_finite() { a } else { 0.0 };
+                        let _ = rd.push(a);
+                        if ch == 2 {
+                            let b = q1.and_then(|s| s.get(i)).copied().unwrap_or(a);
+                            let b = if b.is_finite() { b } else { 0.0 };
+                            let _ = rd.push(b);
+                        }
+                    }
+                    sr.frames += m as u64;
+                }
+            }
+        }
+        // Anzeige aktualisieren
+        if let Some(GeraetArt::Eigen(inst)) = g.kanaele.get(sr.befehl.kanal).and_then(|k| k.geraete.get(sr.befehl.geraet)).map(|d| &d.art) {
+            let az = &inst.geteilt().anzeige.sampler;
+            az.rec_pegel[0].setzen(sp0);
+            az.rec_pegel[1].setzen(sp1);
+            let zustand = if !sr.befehl.aufnahme { 0 } else if sr.laeuft { 2 } else { 1 };
+            az.rec_zustand.store(zustand, Ordering::Relaxed);
+            az.rec_frames.store(sr.frames.min(u32::MAX as u64) as u32, Ordering::Relaxed);
+        }
+        // Bei Erreichen der Sicherheitsgrenze automatisch beenden
+        if sr.befehl.aufnahme && sr.frames >= max_frames {
+            self.sampler_rec = None;
+            melden(&mut self.aus, VonKern::SamplerAufnahmeStop { frames: sr.frames });
+            return;
+        }
+        self.sampler_rec = Some(sr);
+    }
+
     fn schutz_ausloesen(&mut self) {
         if !self.schutz {
             self.anzeige.ausloesungen.fetch_add(1, Ordering::Relaxed);
@@ -994,21 +1124,27 @@ impl Kern {
             }
         }
         let t = jetzt_ns();
-        // eigenes Gerät (OSY-29): rechnet synchron an Ort und Stelle, auch nach der Frist;
-        // geprüft wird unten wie bei fremden Plugins
+        // eigenes Gerät (OSY-29, OSY-99): rechnet synchron an Ort und Stelle, auch nach der Frist;
+        // Instrumente bekommen die MIDI-Ereignisse der Spur genau wie fremde Instrumente.
         if let GeraetArt::Eigen(instanz) = &mut d.art {
-            // Parameter-Ereignisse dieses Blocks sammeln wie bei fremden Plugins (die
-            // Automation, OSY-21, hängt ihre hier an `ev` an)
             ev.clear();
             for e in &d.parameter {
                 let _ = schieben(ev, *e);
             }
             d.parameter.clear();
+            if d.instrument {
+                for e in &k.midi.ev {
+                    let _ = schieben(ev, *e);
+                }
+            }
             // Automation (OSY-21): Parameter dieses Geräts; ein eigenes Gerät nimmt sie immer an
             if let Some(a) = k.auto.as_deref_mut() {
                 a.parameter(stufe, d.auto_verz, n, &self.auto_zeit, &self.zeit, ev);
             }
-            crate::eigen::stufe_rechnen(instanz, ev, &mut k.buf, d.sc.as_ref(), n);
+            crate::eigen::stufe_rechnen(instanz, ev, tr, &mut k.buf, d.sc.as_ref(), n);
+            while let Some(m) = instanz.muell_abholen() {
+                melden(&mut self.aus, VonKern::Muell(Muell::Any(m)));
+            }
             if let Some(z) = &d.rechenzeit {
                 z.store(jetzt_ns().saturating_sub(t).min(u32::MAX as u64) as u32, Ordering::Relaxed);
             }

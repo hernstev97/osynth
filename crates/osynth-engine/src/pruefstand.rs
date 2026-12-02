@@ -194,4 +194,9 @@ impl Pruefstand {
     pub fn ereignisse(&mut self) -> Vec<Ereignis> {
         self.st.ereignisse()
     }
+
+    /// Welche Audio-Eingänge das Projekt gerade offen hält (OSY-74; Bit i = Eingang i+1).
+    pub fn eingaenge_gebraucht(&self) -> u32 {
+        self.st.eingaenge_gebraucht()
+    }
 }

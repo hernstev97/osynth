@@ -4,6 +4,7 @@
 //! Graph), lädt Plugins im Hintergrund, sammelt gerenderte Samples ein, gibt den Müll des
 //! Audio-Threads frei und übersetzt seine Meldungen in [`Ereignis`]se.
 use crate::aufnahme::{AufnahmeSpur, SchreibBefehl, Schreiber};
+use crate::sampler_aufnahme::{SamplerCache, SamplerSchreibBefehl, SamplerSchreiber};
 use crate::clips::ClipListe;
 use crate::gemeinsam::*;
 use crate::graph::{self, BauUmgebung, Layout, MASTER_ID, Stummschaltung, send_schluessel};
@@ -309,6 +310,17 @@ pub(crate) fn eingang_maske(erster: usize, anzahl: usize) -> u32 {
     (erster..erster + anzahl).filter(|&i| i < MAX_EINGAENGE).fold(0, |m, i| m | 1 << i)
 }
 
+/// Aktiver Sampler-Recorder auf Steuerungs-Seite (OSY-99 / OSY-74).
+#[derive(Clone, Debug)]
+struct SamplerRecZustand {
+    plugin_id: String,
+    erster: u16,
+    anzahl: u8,
+    aufnahme: bool,
+    mithoeren: bool,
+    schwelle_lin: Option<f32>,
+}
+
 pub(crate) struct Steuerung {
     pub sr: u32,
     n_ein: usize,
@@ -394,6 +406,12 @@ pub(crate) struct Steuerung {
     vorhoerer: crate::vorhoeren::Vorhoerer,
     /// Automation (OSY-21): was beim Kern liegt und was gerade von Hand gehalten wird
     auto: crate::automation::AutoSteuerung,
+    /// OSY-99: vorbereitete Sample-/Mipmap-/Slice-Caches für eigene Sampler
+    sampler_cache: SamplerCache,
+    /// OSY-99 / OSY-74: aktiver Recorder-Zustand eines Samplers (`None` = Eingang zu!)
+    sampler_rec: Option<SamplerRecZustand>,
+    sampler_schreiber: Option<SamplerSchreiber>,
+    sampler_takes_offen: usize,
 }
 
 fn plugin_latenz(plugins: &HashMap<String, PluginEintrag>, vorgabe: &HashMap<String, usize>, id: &str) -> usize {
@@ -438,13 +456,19 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
     } else {
         (None, None)
     };
+    let (srec_p, sampler_schreiber) = if n_ein > 0 {
+        let (p, c) = RingBuffer::new(sr as usize * 2 * 4);
+        (Some(p), Some(SamplerSchreiber::neu(c, sr)))
+    } else {
+        (None, None)
+    };
     let (l_p, lautheit) = if opt.lautheit {
         let (p, c) = RingBuffer::new(sr as usize * 2);
         (Some(p), Some((c, Lautheit::neu(sr))))
     } else {
         (None, None)
     };
-    let kern = Kern::neu(sr, kopt, zu_c, von_p, anzeige.clone(), rec_p, l_p);
+    let kern = Kern::neu(sr, kopt, zu_c, von_p, anzeige.clone(), rec_p, srec_p, l_p);
     let st = Steuerung {
         sr,
         n_ein,
@@ -506,6 +530,10 @@ pub(crate) fn paar(sr: u32, opt: SteuerOptionen) -> (Steuerung, Kern) {
         auto_mithoeren: opt.kern.auto_mithoeren,
         vorhoerer: crate::vorhoeren::Vorhoerer::neu(sr),
         auto: Default::default(),
+        sampler_cache: SamplerCache::default(),
+        sampler_rec: None,
+        sampler_schreiber,
+        sampler_takes_offen: 0,
     };
     let mut st = st;
     st.aufnahme_latenz_senden();
@@ -702,6 +730,7 @@ impl Steuerung {
                 _ => Vec::new(),
             })
             .chain(kit_schluessel(p, self.sr).map(|(_, k)| k))
+            .chain(crate::sampler_aufnahme::alle_schluessel(p, self.sr))
             .chain(freeze_schl)
             .collect();
         self.samples.aufraeumen(&gebraucht);
@@ -797,6 +826,14 @@ impl Steuerung {
     fn werte_setzen(&mut self, p: &Projekt) {
         // eigene Geräte: anlegen, Einstellungen und Umgehen abgleichen (ohne Neuaufbau)
         self.eigene.abgleichen(p);
+        // OSY-99: Sample-Daten (Mipmaps, Stretch, Slices) für alle aktiven Sampler abgleichen
+        self.sampler_cache.abgleichen(p, self.sr, &mut self.samples, &self.eigene);
+        if let Some(sr) = &self.sampler_rec
+            && !self.eigene.hat(&sr.plugin_id)
+        {
+            self.sampler_rec = None;
+            self.senden(ZuKern::SamplerAufnahme(None));
+        }
         let auto = &self.auto;
         let stumm = Stummschaltung::neu_mit(p, &|id, k| auto.stumm_fest(id, k));
         for (id, k) in p.kanaele_mit_id() {
@@ -864,6 +901,17 @@ impl Steuerung {
             };
             st.mono.store(mono, Ordering::Relaxed);
         }
+        // OSY-99 / OSY-74: Eingänge für den Sampler-Recorder NUR öffnen, solange Aufnahme oder
+        // ausdrückliches Mithören aktiv ist (niemals im Ruhezustand oder beim bloßen Öffnen).
+        if let Some(sr) = &self.sampler_rec
+            && (sr.aufnahme || sr.mithoeren)
+        {
+            let e = sr.erster as usize;
+            let a = sr.anzahl as usize;
+            if e + a <= self.n_ein {
+                gebraucht |= eingang_maske(e, a);
+            }
+        }
         self.ein_gebraucht = gebraucht;
     }
 
@@ -927,7 +975,25 @@ impl Steuerung {
         let ids: HashSet<&String> = self.layout.kanal_ids.iter().collect();
         self.kanal_steuer.retain(|k, _| ids.contains(k));
         self.neu_bauen = false;
+        self.sampler_rec_an_kern();
         self.letztes = Some(p);
+    }
+
+    fn sampler_rec_an_kern(&mut self) {
+        let bef = self.sampler_rec.as_ref().and_then(|sr| {
+            let &(kanal, geraet) = self.layout.plugin_ort.get(&sr.plugin_id)?;
+            Some(SamplerAufnahmeBefehl {
+                generation: self.generation,
+                kanal,
+                geraet,
+                erster: sr.erster,
+                anzahl: sr.anzahl,
+                aufnahme: sr.aufnahme,
+                mithoeren: sr.mithoeren,
+                schwelle_lin: sr.schwelle_lin,
+            })
+        });
+        self.senden(ZuKern::SamplerAufnahme(bef));
     }
 
     pub fn befehl(&mut self, b: Befehl) {
@@ -1081,6 +1147,81 @@ impl Steuerung {
                         }
                     }
                 });
+            }
+            Befehl::SamplerAufnahmeStart { plugin_id, erster, stereo, mithoeren, schwelle_db } => {
+                if self.n_ein == 0 {
+                    self.ereignisse.push(Ereignis::Fehler("Kein Audio-Eingang verfügbar".into()));
+                    return;
+                }
+                let anzahl = if stereo && (erster as usize) + 2 <= self.n_ein { 2 } else { 1 };
+                let schwelle_lin = schwelle_db.map(|db| osynth_modell::db_zu_faktor(db.clamp(-60.0, 0.0)) as f32);
+                if let Some(w) = &self.sampler_schreiber {
+                    w.senden(SamplerSchreibBefehl::Start {
+                        plugin_id: plugin_id.clone(),
+                        ordner: self.aufnahme_ordner.clone(),
+                        kanaele: anzahl as u16,
+                    });
+                    self.sampler_takes_offen += 1;
+                }
+                self.sampler_rec = Some(SamplerRecZustand {
+                    plugin_id,
+                    erster,
+                    anzahl,
+                    aufnahme: true,
+                    mithoeren,
+                    schwelle_lin,
+                });
+                self.sampler_rec_an_kern();
+                if let Some(p) = self.letztes.take() {
+                    self.werte_setzen(&p);
+                    self.letztes = Some(p);
+                }
+            }
+            Befehl::SamplerAufnahmeStop { plugin_id } => {
+                if self.sampler_rec.as_ref().is_some_and(|r| r.plugin_id == plugin_id) {
+                    self.sampler_rec = None;
+                    self.senden(ZuKern::SamplerAufnahme(None));
+                    if let Some(p) = self.letztes.take() {
+                        self.werte_setzen(&p);
+                        self.letztes = Some(p);
+                    }
+                }
+            }
+            Befehl::SamplerMithoeren { plugin_id, erster, stereo, an } => {
+                if an {
+                    if self.n_ein == 0 {
+                        return;
+                    }
+                    let anzahl = if stereo && (erster as usize) + 2 <= self.n_ein { 2 } else { 1 };
+                    let laeuft_rec = self.sampler_rec.as_ref().is_some_and(|r| r.plugin_id == plugin_id && r.aufnahme);
+                    if laeuft_rec {
+                        if let Some(r) = self.sampler_rec.as_mut() {
+                            r.mithoeren = true;
+                        }
+                    } else {
+                        self.sampler_rec = Some(SamplerRecZustand {
+                            plugin_id,
+                            erster,
+                            anzahl,
+                            aufnahme: false,
+                            mithoeren: true,
+                            schwelle_lin: None,
+                        });
+                    }
+                } else if let Some(r) = self.sampler_rec.as_mut()
+                    && r.plugin_id == plugin_id
+                {
+                    if r.aufnahme {
+                        r.mithoeren = false;
+                    } else {
+                        self.sampler_rec = None;
+                    }
+                }
+                self.sampler_rec_an_kern();
+                if let Some(p) = self.letztes.take() {
+                    self.werte_setzen(&p);
+                    self.letztes = Some(p);
+                }
             }
         }
     }
@@ -1343,6 +1484,23 @@ impl Steuerung {
                         t.regler.naechster_durchgang();
                     }
                 }
+                VonKern::SamplerAufnahmeStop { frames } => {
+                    if let Some(w) = &self.sampler_schreiber {
+                        if frames > 0 {
+                            w.senden(SamplerSchreibBefehl::Stop { frames });
+                        } else {
+                            w.senden(SamplerSchreibBefehl::Abbrechen);
+                            self.sampler_takes_offen = self.sampler_takes_offen.saturating_sub(1);
+                        }
+                    }
+                    if self.sampler_rec.as_ref().is_some_and(|r| r.aufnahme) {
+                        self.sampler_rec = None;
+                        if let Some(p) = self.letztes.take() {
+                            self.werte_setzen(&p);
+                            self.letztes = Some(p);
+                        }
+                    }
+                }
                 VonKern::MidiEin { schlag, daten, quelle } => self.midi_ein(schlag, daten, quelle),
             }
         }
@@ -1479,6 +1637,15 @@ impl Steuerung {
                 });
             }
         }
+        if let Some(w) = &self.sampler_schreiber {
+            while let Ok(r) = w.fertig.try_recv() {
+                self.sampler_takes_offen = self.sampler_takes_offen.saturating_sub(1);
+                self.ereignisse.push(match r {
+                    Ok(f) => Ereignis::SamplerAufgenommen { plugin_id: f.plugin_id, datei: f.datei },
+                    Err(e) => Ereignis::Fehler(e),
+                });
+            }
+        }
         let verloren = self.anzeige.aufnahme_verloren.load(Ordering::Relaxed);
         if verloren > self.verloren_gemeldet {
             self.verloren_gemeldet = verloren;
@@ -1582,7 +1749,11 @@ impl Steuerung {
             vorhoer_wartet: self.vorhoerer.zustand(&self.anzeige).1,
             neben_eingaenge,
             neben_ausgaenge,
-            aufnahme_offen: a.nimmt_auf.load(Ordering::Relaxed) || self.takes_offen > 0 || self.midi_take.is_some(),
+            aufnahme_offen: a.nimmt_auf.load(Ordering::Relaxed)
+                || self.takes_offen > 0
+                || self.midi_take.is_some()
+                || self.sampler_takes_offen > 0
+                || self.sampler_rec.as_ref().is_some_and(|r| r.aufnahme),
         }
     }
 

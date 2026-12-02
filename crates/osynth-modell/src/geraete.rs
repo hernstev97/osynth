@@ -31,6 +31,8 @@ pub const KOMP_KENNUNG: &str = "osynth.kompressor";
 pub const WERKZEUG_KENNUNG: &str = "osynth.werkzeug";
 /// `Plugin::plugin_id` des Limiters (OSY-60)
 pub const LIMITER_KENNUNG: &str = "osynth.limiter";
+/// `Plugin::plugin_id` des OSYNTH Samplers (OSY-99)
+pub use crate::sampler::{SAMPLER_KENNUNG, SamplerEinstellung, sampler_param};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -42,6 +44,7 @@ pub enum EigenGeraet {
     Kompressor(KompEinstellung),
     Werkzeug(WerkzeugEinstellung),
     Limiter(LimiterEinstellung),
+    Sampler(Box<SamplerEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -51,10 +54,16 @@ pub enum EigenArt {
     Kompressor,
     Werkzeug,
     Limiter,
+    Sampler,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 4] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter];
+    pub const ALLE: [EigenArt; 5] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter, EigenArt::Sampler];
+
+    /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
+    pub const fn ist_instrument(self) -> bool {
+        matches!(self, EigenArt::Sampler)
+    }
 
     pub fn kennung(self) -> &'static str {
         match self {
@@ -62,6 +71,7 @@ impl EigenArt {
             EigenArt::Kompressor => KOMP_KENNUNG,
             EigenArt::Werkzeug => WERKZEUG_KENNUNG,
             EigenArt::Limiter => LIMITER_KENNUNG,
+            EigenArt::Sampler => SAMPLER_KENNUNG,
         }
     }
 
@@ -76,6 +86,7 @@ impl EigenArt {
             EigenArt::Kompressor => "Kompressor",
             EigenArt::Werkzeug => "Kanal-Werkzeug",
             EigenArt::Limiter => "Limiter",
+            EigenArt::Sampler => "OSYNTH Sampler",
         }
     }
 
@@ -86,6 +97,7 @@ impl EigenArt {
             EigenArt::Kompressor => EigenGeraet::Kompressor(KompEinstellung::default()),
             EigenArt::Werkzeug => EigenGeraet::Werkzeug(WerkzeugEinstellung::default()),
             EigenArt::Limiter => EigenGeraet::Limiter(LimiterEinstellung::default()),
+            EigenArt::Sampler => EigenGeraet::Sampler(Box::new(SamplerEinstellung::default())),
         }
     }
 
@@ -96,6 +108,7 @@ impl EigenArt {
             EigenArt::Kompressor => komp_param::ANZAHL,
             EigenArt::Werkzeug => werkzeug_param::ANZAHL,
             EigenArt::Limiter => limiter_param::ANZAHL,
+            EigenArt::Sampler => sampler_param::ANZAHL,
         }
     }
 }
@@ -107,6 +120,7 @@ impl EigenGeraet {
             EigenGeraet::Kompressor(_) => EigenArt::Kompressor,
             EigenGeraet::Werkzeug(_) => EigenArt::Werkzeug,
             EigenGeraet::Limiter(_) => EigenArt::Limiter,
+            EigenGeraet::Sampler(_) => EigenArt::Sampler,
         }
     }
 
@@ -118,6 +132,7 @@ impl EigenGeraet {
             EigenGeraet::Kompressor(k) => k.wert(id),
             EigenGeraet::Werkzeug(w) => w.wert(id),
             EigenGeraet::Limiter(l) => l.wert(id),
+            EigenGeraet::Sampler(s) => s.wert(id),
         }
     }
 
@@ -132,6 +147,7 @@ impl EigenGeraet {
             EigenGeraet::Kompressor(k) => k.setzen(id, w),
             EigenGeraet::Werkzeug(g) => g.setzen(id, w),
             EigenGeraet::Limiter(l) => l.setzen(id, w),
+            EigenGeraet::Sampler(s) => s.setzen(id, w),
         }
         true
     }
@@ -159,7 +175,7 @@ impl EigenGeraet {
                     Some((band, _)) => e.band(band).is_some(),
                     None => true,
                 },
-                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) => true,
+                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) | EigenGeraet::Sampler(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -342,6 +358,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Kompressor => komp_param::bereich(id),
         EigenArt::Werkzeug => werkzeug_param::bereich(id),
         EigenArt::Limiter => limiter_param::bereich(id),
+        EigenArt::Sampler => sampler_param::bereich(id),
     }
 }
 
@@ -352,6 +369,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Kompressor => komp_param::name(id).map(str::to_string),
         EigenArt::Werkzeug => werkzeug_param::name(id).map(str::to_string),
         EigenArt::Limiter => limiter_param::name(id).map(str::to_string),
+        EigenArt::Sampler => sampler_param::name(id),
     }
 }
 

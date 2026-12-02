@@ -1139,6 +1139,11 @@ impl Arrangement {
                 auswahl.spur = Some(p.spuren[i].id.clone());
                 ui.close();
             }
+            // OSY-99: MIDI-Spur mit dem eingebauten OSYNTH Sampler
+            if malen::menue_eintrag(ui, "Spur mit OSYNTH Sampler", "", true).clicked() {
+                aktionen.push(Aktion::Sampler(crate::eigen::sampler::SamplerAktion::NeueSpurLeer));
+                ui.close();
+            }
             // OSY-27: dasselbe mit einem der drei Werks-Kits
             crate::werkskit::spur_menue(ui, aktionen);
             // OSY-64: Busse und Master als Spuren im Arrangement ein-/ausblenden
@@ -1530,31 +1535,51 @@ impl Arrangement {
             let s = schlag_bei(m);
             match self.ziehen.clone() {
                 Some(Ziehen::Clips { start_schlag, start_spur, urspruenge, .. }) => {
-                    let d = s - start_schlag;
-                    let ds = spur_bei(m).map(|x| x as i32).unwrap_or(start_spur) - start_spur;
-                    // Spurwechsel nur, wenn alle Clips auf eine passende, nicht eingefrorene Spur kommen
-                    let ds_ok = urspruenge.iter().all(|(id, sp, _)| {
-                        let z = *sp as i32 + ds;
-                        z >= 0
-                            && (z as usize) < p.spuren.len()
-                            && !p.spuren[z as usize].ist_ordner()
-                            && !p.spuren[z as usize].ist_eingefroren()
-                            && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
-                    });
-                    let ds = if ds_ok { ds } else { 0 };
-                    // Raster: der erste Clip rastet ein, die anderen behalten ihren Abstand
-                    let erst = urspruenge.iter().map(|u| u.2).fold(f64::MAX, f64::min);
-                    let ziel = if crate::raster::einrasten_aus(&mods) { erst + d } else { self.raster.einrasten(erst + d, t) }.max(0.0);
-                    let d = ziel - erst;
-                    for (id, sp, pos) in &urspruenge {
-                        let z = (*sp as i32 + ds) as usize;
-                        b::clip_umhaengen(p, id, z);
-                        if let Some(c) = b::clip_mut(p, id) {
-                            c.position = (pos + d).max(0.0);
+                    // OSY-99: Wird ein einzelner Audioclip über ein offenes Sampler-Fenster gezogen,
+                    // zeigt der Sampler seine Ablagezonen und der Clip bleibt im Arrangement an Ort und Stelle.
+                    let audio_sample = if urspruenge.len() == 1 {
+                        b::clip(p, &urspruenge[0].0).and_then(|c| match &c.inhalt {
+                            ClipInhalt::Audio(a) => Some(a.sample.clone()),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    };
+                    crate::eigen::sampler::clip_ziehen_setzen(ui.ctx(), audio_sample.clone());
+                    if audio_sample.is_some() && crate::eigen::sampler::ablage_bei(ui.ctx(), m).is_some() {
+                        for (id, sp, pos) in &urspruenge {
+                            b::clip_umhaengen(p, id, *sp);
+                            if let Some(c) = b::clip_mut(p, id) {
+                                c.position = *pos;
+                            }
                         }
-                    }
-                    if let Some(Ziehen::Clips { bewegt, .. }) = &mut self.ziehen {
-                        *bewegt = true;
+                    } else {
+                        let d = s - start_schlag;
+                        let ds = spur_bei(m).map(|x| x as i32).unwrap_or(start_spur) - start_spur;
+                        // Spurwechsel nur, wenn alle Clips auf eine passende, nicht eingefrorene Spur kommen
+                        let ds_ok = urspruenge.iter().all(|(id, sp, _)| {
+                            let z = *sp as i32 + ds;
+                            z >= 0
+                                && (z as usize) < p.spuren.len()
+                                && !p.spuren[z as usize].ist_ordner()
+                                && !p.spuren[z as usize].ist_eingefroren()
+                                && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
+                        });
+                        let ds = if ds_ok { ds } else { 0 };
+                        // Raster: der erste Clip rastet ein, die anderen behalten ihren Abstand
+                        let erst = urspruenge.iter().map(|u| u.2).fold(f64::MAX, f64::min);
+                        let ziel = if crate::raster::einrasten_aus(&mods) { erst + d } else { self.raster.einrasten(erst + d, t) }.max(0.0);
+                        let d = ziel - erst;
+                        for (id, sp, pos) in &urspruenge {
+                            let z = (*sp as i32 + ds) as usize;
+                            b::clip_umhaengen(p, id, z);
+                            if let Some(c) = b::clip_mut(p, id) {
+                                c.position = (pos + d).max(0.0);
+                            }
+                        }
+                        if let Some(Ziehen::Clips { bewegt, .. }) = &mut self.ziehen {
+                            *bewegt = true;
+                        }
                     }
                 }
                 Some(Ziehen::Rand { id, rechts, ursprung }) => {
@@ -1611,10 +1636,32 @@ impl Arrangement {
             }
         }
         if resp.drag_stopped() {
+            let mut in_sampler = false;
+            if let Some(Ziehen::Clips { urspruenge, .. }) = &self.ziehen
+                && urspruenge.len() == 1
+                && let Some(pos) = ui.ctx().pointer_latest_pos()
+                && let Some((plugin_id, art)) = crate::eigen::sampler::ablage_bei(ui.ctx(), pos)
+                && let Some(sample) = b::clip(p, &urspruenge[0].0).and_then(|c| match &c.inhalt {
+                    ClipInhalt::Audio(a) => Some(a.sample.clone()),
+                    _ => None,
+                })
+            {
+                for (id, sp, old_pos) in urspruenge {
+                    b::clip_umhaengen(p, id, *sp);
+                    if let Some(c) = b::clip_mut(p, id) {
+                        c.position = *old_pos;
+                    }
+                }
+                aktionen.push(Aktion::Sampler(crate::eigen::sampler::SamplerAktion::SampleLaden { plugin_id, sample, art }));
+                in_sampler = true;
+            }
             // Automation mit Clips bewegen (OSY-21, Logic-Vorgabe in `automation::mitnehmen`)
-            if let Some(Ziehen::Clips { urspruenge, bewegt: true, .. }) = &self.ziehen {
+            if !in_sampler
+                && let Some(Ziehen::Clips { urspruenge, bewegt: true, .. }) = &self.ziehen
+            {
                 crate::automation::mitnehmen::clips_bewegt(p, urspruenge);
             }
+            crate::eigen::sampler::clip_ziehen_setzen(ui.ctx(), None);
             self.ziehen = None;
         }
         let klick = if sekundaer { resp.secondary_clicked() } else { resp.clicked() };
@@ -1738,6 +1785,16 @@ impl Arrangement {
                 aktionen.push(Aktion::EditorOeffnen(id.clone()));
                 ui.close();
             }
+            if let ClipInhalt::Audio(a) = &p.spuren[si].clips[ci].inhalt {
+                let sample = a.sample.clone();
+                if malen::menue_eintrag(ui, "In OSYNTH Sampler öffnen", "", true).clicked() {
+                    aktionen.push(Aktion::Sampler(crate::eigen::sampler::SamplerAktion::NeueSpurMitSample {
+                        sample,
+                        art: osynth_modell::ImportArt::Original,
+                    }));
+                    ui.close();
+                }
+            }
             if malen::menue_eintrag(ui, if clip_stumm { "Stummschaltung aufheben" } else { "Stummschalten" }, "", true).clicked() {
                 let an = !clip_stumm;
                 for cid in auswahl.clips.clone() {
@@ -1786,7 +1843,8 @@ impl Arrangement {
         // Drag & Drop aus der Leiste (Samples, Plugins, Bibliotheksdateien): `ablage_leiste` nach den Spurköpfen
         // Datei von außen (Wayland-DnD)
         if let Some(m) = extern_ziehen {
-            self.ablage_zeigen(&pa, r, m, p, false);
+            let sampler_alt = crate::eigen::sampler::SAMPLER_ABLAGE_TASTE_ALT && ui.ctx().input(|i| i.modifiers.alt);
+            self.ablage_zeigen(&pa, r, m, p, false, sampler_alt);
         }
         // Geste zu Ende: das nächste Drücken bestimmt das Werkzeug neu
         if !ui.input(|i| i.pointer.any_down()) {
@@ -1814,6 +1872,7 @@ impl Arrangement {
         let flaeche = self.koepfe_rect.union(self.spuren_rect);
         let pa = pa.with_clip_rect(flaeche.intersect(pa.clip_rect()));
         let ppp = pa.pixels_per_point();
+        let sampler_alt = crate::eigen::sampler::SAMPLER_ABLAGE_TASTE_ALT && ctx.input(|i| i.modifiers.alt);
         match spur {
             Some(i) => {
                 let zr = self.kopf_lage(i).unwrap_or(Rect::NOTHING);
@@ -1842,7 +1901,8 @@ impl Arrangement {
                 let r = Rect::from_min_max(pos2(flaeche.min.x, y), pos2(flaeche.max.x, (y + theme::SPUR_H * self.v_zoom).min(flaeche.max.y)));
                 let text = match &gut {
                     Ziehgut::Plugin(info) => crate::spuren::neue_spur_text(info),
-                    Ziehgut::Sample(_) | Ziehgut::Datei(_) => "Neue Audiospur".to_string(),
+                    Ziehgut::Sample(_) | Ziehgut::Datei(_) if sampler_alt => "Neue MIDI-Spur mit OSYNTH Sampler".to_string(),
+                    Ziehgut::Sample(_) | Ziehgut::Datei(_) => "Neue Audiospur (Alt: OSYNTH Sampler)".to_string(),
                     Ziehgut::Muster(_) | Ziehgut::Stil(_) => "Neue Spur mit Drum-Kit".to_string(),
                 };
                 crate::spuren::ablageflaeche(&pa, r, &text);
@@ -1866,6 +1926,10 @@ impl Arrangement {
             Ziehgut::Sample(sample) => match spur {
                 Some(si) if p.spuren[si].art == SpurArt::Audio => aktionen.push(Aktion::SampleEinfuegen { sample, spur: si, position: schlag }),
                 Some(_) => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                None if sampler_alt => aktionen.push(Aktion::Sampler(crate::eigen::sampler::SamplerAktion::NeueSpurMitSample {
+                    sample,
+                    art: osynth_modell::ImportArt::Original,
+                })),
                 None => {
                     let name = crate::spuren::neuer_spurname(p, SpurArt::Audio);
                     p.spur_hinzufuegen(&name, SpurArt::Audio);
@@ -1875,6 +1939,10 @@ impl Arrangement {
             // Bibliothek (OSY-5): wie eine Datei aus dem Dateimanager
             Ziehgut::Datei(pfad) => match spur {
                 Some(si) if p.spuren[si].art != SpurArt::Audio => aktionen.push(Aktion::Fehler("Audio passt nur auf eine Audiospur".into())),
+                None if sampler_alt => aktionen.push(Aktion::Sampler(crate::eigen::sampler::SamplerAktion::NeueSpurMitDatei {
+                    pfad,
+                    art: osynth_modell::ImportArt::Original,
+                })),
                 _ => aktionen.push(Aktion::DateienEinfuegen { pfade: vec![pfad], spur, position: schlag }),
             },
             // Leiste „Steps“ (OSY-26): Clip mit diesem Muster, unter den Spuren eine neue Spur mit Drum-Kit
@@ -1941,7 +2009,7 @@ impl Arrangement {
     }
 
     /// Ziel einer Ablage hervorheben (Spur oder „neue Spur“ unter den Spuren).
-    fn ablage_zeigen(&self, pa: &Painter, r: Rect, m: Pos2, p: &Projekt, nur_spur: bool) {
+    fn ablage_zeigen(&self, pa: &Painter, r: Rect, m: Pos2, p: &Projekt, nur_spur: bool, sampler_alt: bool) {
         if !r.contains(m) {
             return;
         }
@@ -1957,7 +2025,8 @@ impl Arrangement {
                 malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::AMBER);
             }
         } else if !nur_spur {
-            crate::spuren::ablageflaeche(pa, zr, "Neue Audiospur");
+            let text = if sampler_alt { "Neue MIDI-Spur mit OSYNTH Sampler" } else { "Neue Audiospur (Alt: OSYNTH Sampler)" };
+            crate::spuren::ablageflaeche(pa, zr, text);
         }
     }
 

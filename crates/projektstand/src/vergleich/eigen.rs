@@ -47,6 +47,16 @@ pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
             }
         }
     }
+    if let (EigenGeraet::Sampler(a), EigenGeraet::Sampler(n)) = (alt, neu) {
+        if a.sample != n.sample {
+            match (&a.sample, &n.sample) {
+                (None, Some(s)) => t.neu.push(format!("Sample „{}“ geladen", s.datei)),
+                (Some(s), None) => t.geloescht.push(format!("Sample „{}“ entfernt", s.datei)),
+                (Some(sa), Some(sn)) => t.geaendert.push(format!("Sample „{}“ → „{}“", sa.datei, sn.datei)),
+                (None, None) => {}
+            }
+        }
+    }
     for id in 0..art.param_anzahl() {
         if let Some((platz, _)) = eq_param::zerlegen(id).filter(|_| matches!(neu, EigenGeraet::KanalEq(_)))
             && uebersprungen.contains(&platz)

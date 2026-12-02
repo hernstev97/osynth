@@ -806,13 +806,19 @@ pub struct Note {
 // Plugins
 // ---------------------------------------------------------------------------
 
-// Eigene Geräte von OSYNTH (OSY-29, OSY-58): Einstellungen und Parameter
+// Eigene Geräte von OSYNTH (OSY-29, OSY-58, OSY-99): Einstellungen und Parameter
 pub mod geraete;
+pub mod sampler;
 pub use geraete::{
     AutoGain, DynQuelle, EIGEN_HERSTELLER, EQ_BAENDER, EQ_FLANKEN, EQ_KENNUNG, EigenArt, EigenGeraet, EqAnalyzer, EqBand, EqEinstellung, EqKanal, EqTyp,
     Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterEinstellung, LimiterStil,
-    LimiterUeberabtastung, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG,
-    WerkzeugEinstellung, eq_param, komp_param, limiter_param, param_bereich, param_name, werkzeug_param,
+    LimiterUeberabtastung, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala, SAMPLER_KENNUNG, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG,
+    WerkzeugEinstellung, eq_param, komp_param, limiter_param, param_bereich, param_name, sampler_param, werkzeug_param,
+};
+pub use sampler::{
+    AufnahmeStart, FlexSpeed, HuellkurvenModus, ImportArt, LfoModus, LfoSyncRate, LfoWelle, LoopModus, ModQuelle, ModSlot, ModZiel, PolyphonieWahl,
+    SAMPLER_MAX_STIMMEN, SAMPLER_MOD_SLOTS, SamplerEinstellung, SamplerFilterTyp, SamplerHuellkurve, SamplerLfo, SamplerModus, SliceArt, SliceRaster,
+    SnapModus, WiedergabeRichtung, notenname,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1086,7 +1092,8 @@ impl Projekt {
             .fold(0.0, f64::max)
     }
 
-    /// Alle Sample-Verweise des Projekts: Audioclips, Drum-Kits (OSY-26) und eingefrorene Spuren (OSY-32).
+    /// Alle Sample-Verweise des Projekts: Audioclips, Drum-Kits (OSY-26), eingefrorene Spuren
+    /// (OSY-32) und eigene Sampler-Instrumente (OSY-99).
     pub fn samples(&self) -> impl Iterator<Item = (&Spur, &SampleVerweis)> {
         self.spuren.iter().flat_map(|s| {
             let clips = s.clips.iter().filter_map(move |c| match &c.inhalt {
@@ -1095,7 +1102,11 @@ impl Projekt {
             });
             let kit = s.drumkit.iter().flat_map(move |k| k.klaenge.iter().map(move |k| (s, &k.sample)));
             let freeze = s.eingefroren.iter().map(move |e| (s, &e.sample));
-            clips.chain(kit).chain(freeze)
+            let sampler = s.kanal.geraete.iter().filter_map(move |g| match &g.eigen {
+                Some(EigenGeraet::Sampler(sm)) => sm.sample.as_ref().map(|sv| (s, sv)),
+                _ => None,
+            });
+            clips.chain(kit).chain(freeze).chain(sampler)
         })
     }
 
@@ -1417,12 +1428,21 @@ impl Kanal {
         self.geraete.last_mut().expect("gerade angelegt")
     }
 
-    /// Eigenes Gerät mit Werkseinstellungen ans Ende der Kette setzen (OSY-29).
+    /// Eigenes Gerät mit Werkseinstellungen in die Kette setzen (OSY-29, OSY-99).
+    /// Eigene Instrumente sitzen vorn in der Kette (`instrument = true`), Effekte am Ende.
     pub fn eigenes_geraet_hinzufuegen(&mut self, art: EigenArt) -> &mut Plugin {
         let p = self.plugin_hinzufuegen(PluginFormat::Eigen, "", art.kennung(), art.name());
         p.hersteller = EIGEN_HERSTELLER.to_string();
+        p.instrument = art.ist_instrument();
         p.eigen = Some(art.standard());
-        p
+        if art.ist_instrument() {
+            let neu = self.geraete.pop().expect("gerade angelegt");
+            self.geraete.retain(|x| !x.instrument);
+            self.geraete.insert(0, neu);
+            &mut self.geraete[0]
+        } else {
+            self.geraete.last_mut().expect("gerade angelegt")
+        }
     }
 }
 

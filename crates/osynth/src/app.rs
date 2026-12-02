@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 mod steps_app;
 // OSY-27: Drummer und Werks-Kits
 mod drummer_app;
+// OSY-99: OSYNTH Sampler (Import, Analyse, Recorder, MIDI-Muster)
+mod sampler_app;
 
 /// Womit das Programm startet.
 pub enum Start {
@@ -53,6 +55,7 @@ enum Bereich {
 
 enum Dialog {
     Audio { pfade: Vec<PathBuf>, spur: Option<usize>, position: f64 },
+    SamplerAudio { plugin_id: String, pfad: PathBuf, art: osynth_modell::ImportArt },
     Oeffnen(PathBuf),
     Neu(PathBuf),
 }
@@ -673,11 +676,12 @@ impl App {
     // Eingänge: Engine-Ereignisse, Dialoge, Drag & Drop
     // -------------------------------------------------------------------------------------
 
-    fn ereignisse(&mut self) {
+    fn ereignisse(&mut self, ctx: &egui::Context) {
         let Some(e) = &self.engine else { return };
         for ev in e.ereignisse() {
             match ev {
                 Ereignis::AudioAufgenommen { spur_id, datei, position } => self.audio_aufnahme_uebernehmen(&spur_id, &datei, position),
+                Ereignis::SamplerAufgenommen { plugin_id, datei } => self.sampler_aufnahme_uebernehmen(&plugin_id, &datei, ctx),
                 Ereignis::MidiAufgenommen { spur_id, noten, regler, position } => {
                     midi_aufnahme_uebernehmen(&mut self.sitzung.projekt, &spur_id, noten, regler, position, &mut self.aufnahme_lauf);
                 }
@@ -757,6 +761,7 @@ impl App {
         while let Ok(d) = self.dialog_rx.try_recv() {
             match d {
                 Dialog::Audio { pfade, spur, position } => self.dateien_einfuegen(pfade, spur, position, true),
+                Dialog::SamplerAudio { plugin_id, pfad, art } => self.sampler_datei_laden(&plugin_id, &pfad, art, ctx),
                 Dialog::Oeffnen(p) => self.projekt_oeffnen(ctx, p),
                 Dialog::Neu(p) => {
                     let titel = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Unbenannt".into());
@@ -766,15 +771,20 @@ impl App {
         }
     }
 
-    fn dnd(&mut self) {
+    fn dnd(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.dnd_rx else { return };
         let ereignisse: Vec<DndEreignis> = rx.try_iter().collect();
+        let sampler_alt = crate::eigen::sampler::SAMPLER_ABLAGE_TASTE_ALT && ctx.input(|i| i.modifiers.alt);
         for e in ereignisse {
             match e {
                 DndEreignis::Ueber(p) => self.dnd_pos = Some(p),
                 DndEreignis::Weg => self.dnd_pos = None,
                 DndEreignis::Abgelegt(pfade, pos) => {
                     self.dnd_pos = None;
+                    // auf ein offenes OSYNTH-Sampler-Fenster (Original / Optimiert, OSY-99)
+                    if self.sampler_ablegen(&pfade, pos, ctx) {
+                        continue;
+                    }
                     // auf einen Ordner der Bibliothek (OSY-5): nur dorthin kopieren
                     if self.bibliothek_ablegen(&pfade, pos) {
                         continue;
@@ -784,6 +794,17 @@ impl App {
                         continue;
                     }
                     match self.arr.ziel_bei(pos, &self.sitzung.projekt) {
+                        Some((None, _)) if sampler_alt && !pfade.is_empty() => {
+                            for pfad in &pfade {
+                                self.sampler_aktion(
+                                    crate::eigen::sampler::SamplerAktion::NeueSpurMitDatei {
+                                        pfad: pfad.clone(),
+                                        art: osynth_modell::ImportArt::Original,
+                                    },
+                                    ctx,
+                                );
+                            }
+                        }
                         Some((spur, schlag)) => self.dateien_einfuegen(pfade.clone(), spur, schlag, true),
                         None => self.dateien_einfuegen(pfade.clone(), None, self.status.position, true),
                     }
@@ -885,6 +906,7 @@ impl App {
         }
         self.befehl(Befehl::Stop);
         self.befehl(Befehl::VorhoerenStopp);
+        self.sampler_aufnahmen_stoppen(ctx);
         self.leiste.vorhoeren_gestoppt();
         self.befehl(Befehl::Springen(0.0));
         self.startmarker = 0.0;
@@ -1090,7 +1112,7 @@ impl App {
     /// Was ein Stop hinterlässt, ins Projekt holen: fertige Aufnahmen und den Durchgang der
     /// Automation (ausdünnen, Write wird Touch). Braucht einen frischen `status`.
     fn stop_abschliessen(&mut self, ctx: &egui::Context) {
-        self.ereignisse();
+        self.ereignisse(ctx);
         if let Some(ziele) = self.automation.bild_ende(ctx, &mut self.sitzung.projekt, &self.status) {
             self.befehl(Befehl::AutomationHalten { ziele });
         }
@@ -1127,6 +1149,7 @@ impl App {
             if fenster_zu {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
+            self.sampler_aufnahmen_stoppen(ctx);
             self.beenden_anstossen();
         }
         // erst muss der Transport stehen und die Aufnahme im Projekt sein (OSY-77)
@@ -1143,7 +1166,7 @@ impl App {
         let Some((seit, offen)) = &self.beenden else { return };
         if !offen.is_empty() && seit.elapsed() < crate::beenden::PLUGIN_FRIST {
             // Plugin-Zustände abholen (auch wenn das Fenster gerade nicht gezeichnet wird)
-            self.ereignisse();
+            self.ereignisse(ctx);
             ctx.request_repaint_after(Duration::from_millis(16));
             return;
         }
@@ -1615,6 +1638,7 @@ impl App {
                     self.melden(format!("Spur „{name}“ aufgetaut"), false);
                 }
             }
+            Aktion::Sampler(a) => self.sampler_aktion(a, ctx),
         }
     }
 
@@ -2377,8 +2401,8 @@ impl App {
 
         // Eingänge
         self.dialoge(&ctx);
-        self.dnd();
-        self.ereignisse();
+        self.dnd(&ctx);
+        self.ereignisse(&ctx);
         if self.wellen.abholen() {
             ctx.request_repaint();
         }
@@ -2404,7 +2428,8 @@ impl App {
         if self.werkzeug_lauf.bereich_pruefen(&self.status) {
             aktionen.push(Aktion::Engine(Befehl::Stop));
         }
-        // Fenster der eigenen Geräte (OSY-29), vor den Kürzeln: Entf und Esc gehören dort dem Gerät
+        // Fenster der eigenen Geräte (OSY-29 / OSY-99), vor den Kürzeln: Entf und Esc gehören dort dem Gerät
+        self.sampler_kontext_vorbereiten(&ctx);
         crate::eigen::fenster_zeigen(&ctx, &mut self.sitzung.projekt, &self.status, self.engine.as_ref());
         self.tasten(&ctx, &mut aktionen);
 
@@ -2512,6 +2537,9 @@ impl App {
 
         for pa in crate::presets::abholen(&ctx) {
             aktionen.push(Aktion::Preset(pa));
+        }
+        for sa in crate::eigen::sampler::aktionen_abholen(&ctx) {
+            aktionen.push(Aktion::Sampler(sa));
         }
         for ka in crate::mixer::insert_kopien_abholen(&ctx) {
             self.insert_kopie_anstossen(ka, &ctx);

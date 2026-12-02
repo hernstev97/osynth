@@ -193,7 +193,7 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
             let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(theme::abstand::S);
             // eigene Geräte stehen immer oben (Gruppe „OSYNTH“), auch während der Suche auf der Platte
-            let eigene: Vec<PluginInfo> = crate::eigen::plugin_infos().into_iter().filter(|p| passt(p, &z.text)).collect();
+            let eigene: Vec<PluginInfo> = crate::eigen::plugin_infos().into_iter().filter(|p| (mit_instrumenten || !p.instrument) && passt(p, &z.text)).collect();
             let liste = plugin_liste(ui.ctx());
             let treffer: Vec<&PluginInfo> =
                 liste.as_deref().map(|l| l.iter().filter(|p| (mit_instrumenten || !p.instrument) && passt(p, &z.text)).collect()).unwrap_or_default();
