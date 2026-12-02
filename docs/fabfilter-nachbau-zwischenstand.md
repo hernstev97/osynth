@@ -1,6 +1,6 @@
 # Nachbau von Pro-Q 4, Pro-L 2 und Pro-MB: Zwischenstand (Auftrag 0291)
 
-Stand: 02.12.2026, abends. Branch `feat/osy-59-fabfilter-nachbau`, abgezweigt vom UI-Branch
+Stand: 02.12.2026, 20 Uhr. Branch `feat/osy-59-fabfilter-nachbau`, abgezweigt vom UI-Branch
 `feat/ui-feinschliff-2026-12-02` (r521). Nichts ist nach `main` oder in den UI-Branch
 zusammengeführt.
 
@@ -9,15 +9,49 @@ OSY-59), der **Limiter** (Pro-L 2, OSY-60) und neu die **Multiband-Dynamik** (Pr
 Jedes ist am Messplatz gegen sein Original gemessen, und jedes hat ein Fenster im Aussehen
 seines Vorbilds, alles selbst gezeichnet und mit eigenen Namen.
 
-**Noch nicht fertig:** siehe „Was noch läuft“ gleich unten. Solange dort der Fehler in der
-Natürlichen Phase steht, gibt es kein Paket.
+Alle Unterpakete sind abgeschlossen und zusammengeführt, der UI-Branch mit dem Sampler
+(Auftrag 0290, `041cfd2`) ist hereingeholt.
 
-## Was noch läuft
+## Tests auf dem Endstand
 
-| Was | Stand |
+| Was | Ergebnis |
 |---|---|
-| **Fehler im Kanal-EQ:** In „Natürlicher Phase“ wird der Ausgang mit zwölf und mehr Bändern extrem laut (Rauschen mit Spitze 0,3 am Eingang: 272 bei 12 Bändern, 230 829 bei 24). „Ohne Latenz“ und „Lineare Phase“ sind nicht betroffen. | Paket Q1 behebt es (vierter Schritt), mit einem Test über viele Aufstellungen in allen drei Phasenmodi |
-| Gesamttestlauf über alle Crates, Leistungs-Kontrolllauf, Paket | danach |
+| `cargo test` für `osynth-modell`, `osynth-geraete`, `osynth-engine`, `osynth-messplatz`, `osynth-messplatz-pruefplugin`, `projektstand`, `osynth-ipc`, `osynth-plugin-host`, `osynth` | 203 Testprogramme, 1562 Tests bestanden, 0 gescheitert, 8 ausgelassen (alle schon vorher `#[ignore]`: PipeWire/JACK, Hardware-Probe, yabridge-Kontakt, zwei Übersichten, zwei Doc-Beispiele) |
+| darin der Engine-Test `pro_c3_mit_sidechain` (lädt Pro-C 3 über yabridge) | bestanden, einmal gelaufen |
+| `cargo tree -p osynth -e normal \| grep -iE "x11\|xcb\|xlib"` | leer |
+| Prüfreihe des Messplatzes mit Python-Gegenprobe | bestanden: 462 Fälle, 6030 Prüfungen |
+| `assert_no_alloc` | in den Echtzeit-Tests aller drei Geräte, in allen Modi |
+
+Ein Test der Liste der eigenen Geräte war nach dem Hereinholen des Samplers rot (er erwartete
+fünf Geräte) und ist angepasst. Ein Test ist wackelig und gehört nicht zu diesem Auftrag:
+`pruefung_wiedergabe_export::app_wiedergabe_gleicht_dem_export_als_bandmaschine` scheiterte in
+einem von sechs Läufen um ein Sample Versatz (OSY-Issue angelegt).
+
+**Nicht gelaufen:** ein Leistungs-Messlauf über die echte Engine (`osynth --leistung`). Er hängt
+einen stummen Client an Stevens Audiogerät und startet fünf Serum-2-Prozesse; Rechenplan,
+Plugin-Übergabe und Frist sind in diesem Auftrag unberührt. Der hereingeholte Sampler ändert
+`kern.rs` und `steuerung.rs` und bringt seine eigenen Läufe mit
+(`docs/messungen/leistung/sampler-64-stimmen*.json`). Vor dem Zusammenführen nach `main`
+sollte ein Kontrolllauf stehen, wenn Steven gerade nicht aufnimmt.
+
+## Rechenzeit der Geräte
+
+Offline am Messplatz, 48 kHz, Blöcke von 512 Samples, Anteil eines Kerns (Median / 99 % /
+Höchstwert):
+
+| Gerät und Einstellung | Median | 99 % | Höchstwert |
+|---|---:|---:|---:|
+| Kanal-EQ, 8 Bänder, Ohne Latenz | 0,28 % | 0,30 % | 0,34 % |
+| Kanal-EQ, 8 Bänder, Natürliche Phase | 0,59 % | 0,79 % | 1,42 % |
+| Kanal-EQ, 8 Bänder, Lineare Phase (Mittel) | 0,84 % | 0,96 % | 1,75 % |
+| Kanal-EQ, 8 dynamische Bänder (Paketmessung auf belastetem Rechner) | 2,0 % | 3,5 % | |
+| Kanal-EQ, 1 spektrales Band, Auflösung Mittel (Paketmessung) | 2,0 % | 4,4 % | |
+| Limiter, Werkseinstellung | 1,19 % | 1,70 % | 4,24 % |
+| Multiband, 6 Bänder, Dynamisch / Linear / Minimal | 4,27 % / 3,71 % / 4,26 % | 5,70 % / 4,48 % / 4,74 % | 8,84 % / 6,93 % / 5,38 % |
+
+Zum Vergleich aus OSY-87: Pro-L 2 1,44 %, Pro-MB mit einem Band 0,44 %, Pro-Q 4 mit einem
+Band 0,24 %. **Die Multiband-Dynamik ist mit sechs Bändern teuer** (rund 0,7 % je Band); das
+ist als eigenes Issue notiert.
 
 ## Startbefehl
 
@@ -34,7 +68,7 @@ macht Aleister.
 > **Leise anfangen.** Kopfhörer oder Interface vor dem ersten Abspielen leise drehen. Der
 > Kopfhörer-Deckel (−12 dB) und der Ausgangsschutz (+18 dBFS) laufen wie immer als letzte
 > Stufe. Den Limiter zuerst mit Verstärkung 0 dB öffnen, die Multiband-Dynamik zuerst ohne
-> Bänder; „Natürliche Phase“ im EQ erst benutzen, wenn der Fehler oben behoben ist.
+> Bänder.
 
 ## Testliste für Steven
 
@@ -168,7 +202,13 @@ Bericht: [Multiband](messungen/messplatz/mb-multiband/bericht.md), 349 Fälle in
 Ehrlich und mit Zahl; die Berichte nennen mehr.
 
 **Kanal-EQ**
-- Natürliche Phase mit vielen Bändern: Fehler, siehe oben.
+- Natürliche Phase mit Bändern auf gemischten Kanalwegen (Links/Rechts zusammen mit
+  Mitte/Seite): Hier ist sie nur eine Näherung an das analoge Vorbild und nie lauter als
+  „Ohne Latenz“. Ein Fehler, bei dem sie in diesem Fall extrem laut wurde, ist behoben und
+  mit einem Zufallstest über 60 Aufstellungen abgesichert.
+- Lineare Phase mit vielen Bändern: im Bass so genau, wie die Auflösung es hergibt (24 Bänder
+  mit Kerbe bei 250 Hz: 11,5 dB daneben in „Niedrig“, 0,10 dB in „Maximal“), über 1 kHz
+  höchstens 0,02 dB. Das ist beim Original genauso.
 - Steilwand in Natürlicher Phase bleibt stetig; das Original springt beim Durchfahren
   vermutlich auf einem Raster von 93,75 Hz.
 - Charakter: Das Rauschen des Originals (−105 dBFS) fehlt mit Absicht. „Dezent“ hat bei
@@ -327,7 +367,7 @@ Bis du antwortest, gilt die genannte Vorgabe; jede ist an einer Stelle änderbar
 | Paket | Branch | Inhalt | Stand |
 |---|---|---|---|
 | M | `feat/osy-63-messarten` | Messplatz: neue Messarten | fertig |
-| Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen, Phasenmodi, Charakter, Auto Gain, Q-Zählung | drei Schritte zusammengeführt; vierter Schritt (Fehler Natürliche Phase) läuft |
+| Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen, Phasenmodi, Charakter, Auto Gain, Q-Zählung | fertig, vier Schritte zusammengeführt (`b36a8a5`) |
 | Q2 | `feat/osy-59-eq-dynamik` | Kanal-EQ: dynamische und spektrale Bänder, EQ-Angleich, Abhören | fertig |
 | L | `feat/osy-60-limiter-dsp` | Limiter: Rechenkern | fertig |
 | MB | `feat/osy-61-multiband-dsp` | Multiband: Rechenkern, Modell, Einbindung | fertig |
