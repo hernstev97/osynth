@@ -809,11 +809,21 @@ pub struct Note {
 // Eigene Geräte von OSYNTH (OSY-29, OSY-58, OSY-99): Einstellungen und Parameter
 pub mod geraete;
 pub mod sampler;
+// OSY-106: Clipper, Transient-Shaper, Dreiband-Kompressor auf- und abwärts
+pub mod klein;
+pub use klein::{
+    AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
+    TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
+};
 pub use geraete::{
-    AutoGain, DynQuelle, EIGEN_HERSTELLER, EQ_BAENDER, EQ_FLANKEN, EQ_KENNUNG, EigenArt, EigenGeraet, EqAnalyzer, EqBand, EqEinstellung, EqKanal, EqTyp,
-    Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterEinstellung, LimiterStil,
-    LimiterUeberabtastung, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala, SAMPLER_KENNUNG, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG,
-    WerkzeugEinstellung, eq_param, komp_param, limiter_param, param_bereich, param_name, sampler_param, werkzeug_param,
+    AutoGain, DynAusloeser, DynModus, DynQuelle, EIGEN_HERSTELLER, EQ_ANALYZER_ABFALL, EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EQ_ANALYZER_PUNKTE, EQ_BAENDER,
+    EQ_CHARAKTER_LATENZ, EQ_FLANKEN, EQ_KENNUNG, EQ_LINEAR_BLOCK, EQ_NATUERLICH_LATENZ, EQ_STAND, EQ_STAND_R521, EigenArt, EigenGeraet, EqAnalyzer, EqAufloesung, EqBezugsspektrum,
+    EQ_GUETE_SHELF, EqBalanceArt, EqBand, EqCharakter, EqEinstellung, EqGueteZaehlung, EqKanal, EqPhasenmodus, EqTyp, eq_latenz, eq_raten_faktor, eq_spektral_fenster,
+    eq_wirksame_flanke,
+    Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterAnsicht, LimiterAnzeigeart, LimiterDither, LimiterDitherForm, LimiterEinstellung, LimiterLautheit, LimiterMassstab,
+    LimiterLautheitsSkala, LimiterLautheitsZeit, LimiterLautheitsZiel, LimiterStil, LimiterUeberabtastung, MB_BAENDER, MB_NAME, MULTIBAND_KENNUNG, MbArt, MbBand, MB_ANZEIGEBEREICHE, MbAnsicht, MbEinstellung, MbKanal, MbModus, MbUeberabtastung, Messart, ParamBereich,
+    ParamBeschreibung, ParamEinheit, ParamSkala, SAMPLER_KENNUNG, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, limiter_param,
+    multiband_param, param_automatisierbar, param_bereich, param_name, sampler_param, werkzeug_param,
 };
 pub use sampler::{
     AufnahmeStart, FlexSpeed, HuellkurvenModus, ImportArt, LfoModus, LfoSyncRate, LfoWelle, LoopModus, ModQuelle, ModSlot, ModZiel, PolyphonieWahl,

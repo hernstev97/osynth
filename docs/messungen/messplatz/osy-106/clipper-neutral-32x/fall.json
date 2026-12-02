@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "clipper-neutral-32x",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 164,
+  "kandidat": {
+    "name": "OSYNTH Clipper",
+    "spec": "eigen:clipper",
+    "parameter": [
+      {"id": 4, "name": "Überabtastung", "normiert": 1.0, "text": "32×"}
+    ]
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 48000
+  },
+  "neutral": true
+}

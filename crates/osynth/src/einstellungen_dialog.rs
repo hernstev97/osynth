@@ -299,7 +299,9 @@ impl Dialog {
 // ---------------------------------------------------------------------------
 
 fn allgemein(ui: &mut Ui, d: &mut Daten) -> bool {
-    let geaendert = bearbeiten(ui, d.einst);
+    let mut geaendert = bearbeiten(ui, d.einst);
+    trenner(ui);
+    geaendert |= kanal_eq(ui, d.einst);
     trenner(ui);
     abschnitt(ui, "Projekte");
     zeile_text(ui, "Neue Projekte", &crate::sitzung::standard_ordner().display().to_string(), "");
@@ -311,6 +313,29 @@ fn allgemein(ui: &mut Ui, d: &mut Daten) -> bool {
         Some(p) => zeile_text(ui, "Datei", &p.display().to_string(), ""),
         None => zeile_text(ui, "Datei", "nur für diese Sitzung", "Demo"),
     }
+    geaendert
+}
+
+/// Abschnitt „Kanal-EQ“: wie Q gezählt wird (OSY-83). Gilt für Anzeige und Eingabe in allen
+/// Fenstern des Kanal-EQ; Projekte und Automation speichern immer die eigene Zählung.
+fn kanal_eq(ui: &mut Ui, einst: &mut Einstellungen) -> bool {
+    use osynth_modell::EqGueteZaehlung;
+    let mut geaendert = false;
+    abschnitt(ui, "Kanal-EQ");
+    let wahl = [EqGueteZaehlung::Eigen, EqGueteZaehlung::Vorbild];
+    let jetzt = EqGueteZaehlung::NAMEN[einst.eq_guete as usize];
+    let r = zeile_auswahl(ui, "Q-Zählung", jetzt, 200.0, "Anzeige und Eingabe");
+    egui::Popup::menu(&r).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
+        ui.set_width(260.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for z in wahl {
+            if malen::menue_eintrag(ui, EqGueteZaehlung::NAMEN[z as usize], if einst.eq_guete == z { malen::HAKEN } else { "" }, true).clicked() {
+                einst.eq_guete = z;
+                geaendert = true;
+                ui.close();
+            }
+        }
+    });
     geaendert
 }
 

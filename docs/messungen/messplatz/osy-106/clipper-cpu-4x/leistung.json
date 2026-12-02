@@ -1,0 +1,14 @@
+{
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "bloecke": 927,
+  "block_dauer_ns": 10666666.666666666,
+  "median_ns": 110342.0,
+  "mittel_ns": 110635.70334412082,
+  "p99_ns": 179058.0,
+  "max_ns": 186703.0,
+  "last_median_prozent": 1.03445625,
+  "last_p99_prozent": 1.6786687500000002,
+  "last_max_prozent": 1.7503406250000002,
+  "cpu_sekunden": null
+}

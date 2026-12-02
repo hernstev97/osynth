@@ -326,10 +326,18 @@ fn ge16_automatische_schwelle_bearbeitet_den_gleichmaessigen_ton() {
     sandkasten();
     let tmp = tempfile::tempdir().unwrap();
     let mut a = starten(tmp.path());
-    // dynamische Glocke bei 1 kHz, Dynamik −8 dB, Schwelle automatisch, auf einem ausgehaltenen Ton
+    // dynamische Glocke bei 1 kHz, Dynamik −8 dB, Schwelle automatisch, auf einem ausgehaltenen Ton.
+    // ge-16 gilt dem Detektor von vor OSY-59: Das Band steht deshalb ausdrücklich im Modus
+    // „Klassisch“ (neue Bänder haben seit Paket Q2 den Modus „Band“ mit der Kennlinie des
+    // Vorbilds; dort regelt ein gleichmäßiger Ton mit der vollen Dynamik).
     ton_mit_eq(&mut a, |e| {
         assert!(e.setzen(eq_param::band(0, eq_param::BENUTZT), 1.0) && e.setzen(eq_param::band(0, eq_param::FREQUENZ), 1000.0));
+        assert!(e.setzen(eq_param::band_ext(0, eq_param::DYN_MODUS), DynModus::Klassisch as u8 as f64));
         assert!(e.setzen(eq_param::band(0, eq_param::DYNAMIK), -8.0) && e.setzen(eq_param::band(0, eq_param::SCHWELLE_AUTO), 1.0));
+        // ge-16 gilt dem klassischen Dynamik-Entwurf (Bänder aus Projekten vor OSY-59). Neue
+        // Bänder rechnen im Modus „Band“ wie am Vorbild gemessen: Dort bekommt ein gleichmäßiger
+        // Ton die volle Dynamik (`docs/messungen/messplatz/q2-eq-dynamik/bericht.md`).
+        assert!(e.setzen(eq_param::band_ext(0, eq_param::DYN_MODUS), 0.0));
     });
     a.sichern();
     let projekt = a.projekt().clone();

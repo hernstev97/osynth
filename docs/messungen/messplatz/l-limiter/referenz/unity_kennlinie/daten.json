@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "fall": {
+    "schema": 1,
+    "name": "unity_kennlinie_prol2",
+    "abtastrate": 48000,
+    "blockgroesse": 512,
+    "latenz_gemeldet": 3115,
+    "kandidat": {
+      "name": "Pro-L 2",
+      "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-L 2.vst3",
+      "parameter": [
+        {"id": 1, "name": "Style", "normiert": 0.714286, "text": "Modern"},
+        {"id": 2, "name": "Lookahead", "normiert": 0.036, "text": "0.180 ms"},
+        {"id": 3, "name": "Attack", "normiert": 0.407224, "text": "275.0 ms"},
+        {"id": 4, "name": "Release", "normiert": 0.387798, "text": "400.0 ms"},
+        {"id": 5, "name": "Channel Link Transients", "normiert": 0.375, "text": "75%"},
+        {"id": 6, "name": "Channel Link Release", "normiert": 0.5, "text": "100%"},
+        {"id": 9, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+        {"id": 10, "name": "True Peak Limiting", "normiert": 1.0, "text": "On"},
+        {"id": 11, "name": "Dithering", "normiert": 0.0, "text": "Off"},
+        {"id": 12, "name": "Noise Shaping", "normiert": 0.666667, "text": "Optimized"},
+        {"id": 13, "name": "Filter DC Offset", "normiert": 0.0, "text": "Off"},
+        {"id": 14, "name": "Side Chain Triggering", "normiert": 0.0, "text": "Off"},
+        {"id": 15, "name": "Unity Gain", "normiert": 1.0, "text": "On"},
+        {"id": 16, "name": "Audition Limiting", "normiert": 0.0, "text": "Off"},
+        {"id": 0, "name": "Gain", "normiert": 0.4, "text": "+12.00 dB"},
+        {"id": 18, "name": "Output Level", "normiert": 0.966667, "text": "-1.00 dBTP"}
+      ],
+      "zustand_sha256": "b6c084a00ee57816bcad0bd097b795425bd0be11ce6690fb87a190ef49aaec75"
+    },
+    "plan": {
+      "art": "kennlinie",
+      "periode": 48,
+      "segmente": [
+        {"start": 0, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.03162277660168379},
+        {"start": 28800, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.0446683592150963},
+        {"start": 57600, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.06309573444801933},
+        {"start": 86400, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.08912509381337455},
+        {"start": 115200, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.12589254117941673},
+        {"start": 144000, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.1778279410038923},
+        {"start": 172800, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.251188643150958},
+        {"start": 201600, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.35481338923357547},
+        {"start": 230400, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.5011872336272722},
+        {"start": 259200, "einschwingen": 24000, "fenster": 4800, "amplitude": 0.7079457843841379},
+        {"start": 288000, "einschwingen": 24000, "fenster": 4800, "amplitude": 1.0}
+      ]
+    }
+  },
+  "ergebnis": {
+    "art": "kennlinie",
+    "periode": 48,
+    "frequenz_hz": 1000.0,
+    "punkte": [
+      {"ein_dbfs": -30.0, "aus_dbfs": -30.136990551418496, "verstaerkung_db": -0.1369905514184957, "drift_db": 0.018279139030148883},
+      {"ein_dbfs": -27.0, "aus_dbfs": -27.027996050096903, "verstaerkung_db": -0.027996050096902536, "drift_db": 0.00363233406888952},
+      {"ein_dbfs": -24.0, "aus_dbfs": -24.006358618055188, "verstaerkung_db": -0.006358618055188003, "drift_db": 0.0007209247454760259},
+      {"ein_dbfs": -21.0, "aus_dbfs": -21.002063774146265, "verstaerkung_db": -0.0020637741462650183, "drift_db": 0.0001430849872186002},
+      {"ein_dbfs": -18.0, "aus_dbfs": -18.001211660900328, "verstaerkung_db": -0.001211660900327871, "drift_db": 0.000028431099735826137},
+      {"ein_dbfs": -15.0, "aus_dbfs": -15.001088898177857, "verstaerkung_db": -0.0010888981778567342, "drift_db": -0.00008735473663001869},
+      {"ein_dbfs": -12.0, "aus_dbfs": -12.030459132007845, "verstaerkung_db": -0.030459132007845113, "drift_db": -0.0027823691473951584},
+      {"ein_dbfs": -9.0, "aus_dbfs": -12.012933897926485, "verstaerkung_db": -3.0129338979264855, "drift_db": -0.0024223481484817455},
+      {"ein_dbfs": -6.000000000000001, "aus_dbfs": -12.01292982841121, "verstaerkung_db": -6.012929828411209, "drift_db": -0.0024223327280967766},
+      {"ein_dbfs": -3.0, "aus_dbfs": -12.012927850092643, "verstaerkung_db": -9.012927850092643, "drift_db": -0.002421262375655431},
+      {"ein_dbfs": 0.0, "aus_dbfs": -12.011719980489248, "verstaerkung_db": -12.011719980489248, "drift_db": -7.965259776199218e-6}
+    ],
+    "anpassung": {
+      "schwelle_db": -11.990665886040969,
+      "ratio": 1000.0,
+      "knie_db": 0.0,
+      "aufholung_db": -0.02945266919115941,
+      "rest_rms_db": 0.03629205214400861,
+      "rest_max_db": 0.10753788222733629
+    },
+    "rechts_abweichung_dbfs": -400.0
+  }
+}

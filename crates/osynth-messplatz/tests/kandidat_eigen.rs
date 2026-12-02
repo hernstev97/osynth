@@ -45,14 +45,18 @@ fn kanal_eq_glocke_hebt_1_khz_um_6_db() {
 fn kanal_eq_parameter_und_info() {
     let mut k = oeffnen("eigen:kanal-eq", FS, 512).unwrap();
     let ids = |k: &mut Box<dyn Kandidat>| k.parameter().unwrap().iter().map(|p| p.id).collect::<Vec<_>>();
-    assert_eq!(ids(&mut k), [eq_param::AUSGANG, eq_param::SKALIERUNG], "Werkseinstellung: kein Band");
+    // global: Ausgang, Gain-Skalierung und seit OSY-59 Phasenmodus, Auflösung, Charakter, Auto Gain,
+    // Balance, Balance-Art, Phase drehen (IDs 0 bis 8)
+    assert_eq!(ids(&mut k), (0..=eq_param::PHASE_DREHEN).collect::<Vec<u32>>(), "Werkseinstellung: kein Band");
     let frequenz = eq_param::band(0, eq_param::FREQUENZ);
     let gain = eq_param::band(0, eq_param::GAIN);
     assert_eq!((frequenz, gain), (19, 20));
     // Ein Band-Parameter legt das Band an
     k.parameter_setzen_text(frequenz, "1 kHz").unwrap();
     let liste = k.parameter().unwrap();
-    assert_eq!(liste.len(), 2 + eq_param::BELEGT as usize);
+    // je Band die 14 Parameter des ersten Blocks, dazu Form und Steilwand im zweiten (ab ID 400)
+    // neun globale, 14 im ersten Block des Bands, im zweiten 2 von Q1 und 8 von Q2 (Dynamik)
+    assert_eq!(liste.len(), 9 + eq_param::BELEGT as usize + 2 + 9);
     let p = |id: u32| liste.iter().find(|p| p.id == id).unwrap();
     assert_eq!((p(eq_param::band(0, eq_param::BENUTZT)).text.as_str(), p(eq_param::band(0, eq_param::AN)).text.as_str()), ("An", "An"));
     assert_eq!((p(frequenz).name.as_str(), p(frequenz).text.as_str(), p(frequenz).stufen), ("Band 1 Frequenz", "1,00 kHz", 0));
@@ -72,7 +76,7 @@ fn kanal_eq_parameter_und_info() {
     // Fehler: außerhalb, falsche Einheit, unbekannte ID, unbekannte Stufe
     assert!(k.parameter_setzen_text(gain, "40").unwrap_err().contains("außerhalb"));
     assert!(k.parameter_setzen_text(gain, "6 Hz").unwrap_err().contains("Einheit"));
-    assert!(k.parameter_setzen(5, 0.5).unwrap_err().contains("gibt es nicht"));
+    assert!(k.parameter_setzen(9, 0.5).unwrap_err().contains("gibt es nicht"));
     assert!(k.parameter_setzen_text(eq_param::band(0, eq_param::TYP), "Hupe").unwrap_err().contains("Stufen"));
     assert_eq!(k.info().parameter.len(), 4, "Fehler ändern nichts");
 }

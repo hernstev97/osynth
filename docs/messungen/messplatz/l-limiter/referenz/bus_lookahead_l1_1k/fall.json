@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "name": "bus_lookahead_l1_1k_prol2",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 3131,
+  "kandidat": {
+    "name": "Pro-L 2",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-L 2.vst3",
+    "parameter": [
+      {"id": 1, "name": "Style", "normiert": 0.857143, "text": "Bus"},
+      {"id": 2, "name": "Lookahead", "normiert": 0.2, "text": "1.000 ms"},
+      {"id": 3, "name": "Attack", "normiert": 0.407224, "text": "275.0 ms"},
+      {"id": 4, "name": "Release", "normiert": 0.387798, "text": "400.0 ms"},
+      {"id": 5, "name": "Channel Link Transients", "normiert": 0.375, "text": "75%"},
+      {"id": 6, "name": "Channel Link Release", "normiert": 0.5, "text": "100%"},
+      {"id": 9, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+      {"id": 10, "name": "True Peak Limiting", "normiert": 1.0, "text": "On"},
+      {"id": 11, "name": "Dithering", "normiert": 0.0, "text": "Off"},
+      {"id": 12, "name": "Noise Shaping", "normiert": 0.666667, "text": "Optimized"},
+      {"id": 13, "name": "Filter DC Offset", "normiert": 0.0, "text": "Off"},
+      {"id": 14, "name": "Side Chain Triggering", "normiert": 0.0, "text": "Off"},
+      {"id": 15, "name": "Unity Gain", "normiert": 0.0, "text": "Off"},
+      {"id": 16, "name": "Audition Limiting", "normiert": 0.0, "text": "Off"},
+      {"id": 0, "name": "Gain", "normiert": 0.4, "text": "+12.00 dB"},
+      {"id": 18, "name": "Output Level", "normiert": 0.966667, "text": "-1.00 dBTP"}
+    ],
+    "zustand_sha256": "b6c084a00ee57816bcad0bd097b795425bd0be11ce6690fb87a190ef49aaec75"
+  },
+  "plan": {
+    "art": "sprung",
+    "periode": 48,
+    "abschnitte": [
+      {"start": 0, "laenge": 14400, "amplitude": 0.06309573444801933},
+      {"start": 14400, "laenge": 24000, "amplitude": 0.7943282347242815},
+      {"start": 38400, "laenge": 72000, "amplitude": 0.06309573444801933}
+    ]
+  }
+}

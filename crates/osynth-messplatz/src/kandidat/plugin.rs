@@ -98,6 +98,16 @@ const ENDE_FRIST: Duration = Duration::from_secs(2);
 /// So oft darf sich ein Plugin beim Einlaufen hintereinander neu aktivieren.
 const RUNDEN_MAX: usize = 20;
 
+/// Zählt alle Plugin-Prozesse, die dieses Programm über [`PluginKandidat`] gestartet hat.
+static PROZESS_STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Wie viele Plugin-Prozesse dieses Programm bisher gestartet hat (jeder Start eines Plugins
+/// über yabridge zeigt dem Nutzer eine Meldung; Messreihen mit `"halten": true` halten die Zahl
+/// klein).
+pub fn prozess_starts() -> u64 {
+    PROZESS_STARTS.load(Ordering::Relaxed)
+}
+
 /// Beschreibung eines Plugins lesen: `clap:<pfad>[#<plugin-id>]`, `vst3:<pfad>[#<klassen-id>]`,
 /// `echo[:<µs>]`. `~/` am Anfang des Pfads ist das Heimatverzeichnis. Die ID steht hinter dem
 /// letzten `#`, wenn danach kein `/` mehr folgt (ein `#` in einem Ordnernamen bleibt Pfad).
@@ -277,6 +287,7 @@ impl PluginKandidat {
         self.latenz = w.shm.header().plugin_latency.load(Ordering::Acquire);
         self.worker = Some(w);
         self.starts += 1;
+        PROZESS_STARTS.fetch_add(1, Ordering::Relaxed);
         self.position = 0;
         if self.name.is_empty() {
             let r = self.anfrage(&Request::Info, self.frist)?;
@@ -362,6 +373,13 @@ impl PluginKandidat {
     /// Einen Block rechnen und die Rechenzeit des Plugins liefern. `streng`: Eine Neuaktivierung
     /// des Plugins ist ein Fehler (Messung); sonst wird sie abgewartet (Einlauf).
     fn block(&mut self, ein: [&[f32]; 2], aus: Option<[&mut [f32]; 2]>, streng: bool) -> Result<u64, String> {
+        self.block_mit(ein, None, aus, streng)
+    }
+
+    /// Wie `block`, dazu ein Stereo-Signal für den ersten Neben-Eingang des Plugins (Sidechain).
+    /// Mono-Busse bekommen die Mitte aus links und rechts, weitere Kanäle Stille, wie in
+    /// `PluginPlatz::anstossen_neben` der Engine.
+    fn block_mit(&mut self, ein: [&[f32]; 2], neben: Option<[&[f32]; 2]>, aus: Option<[&mut [f32]; 2]>, streng: bool) -> Result<u64, String> {
         const MITTEN_DRIN: &str = "Plugin aktiviert sich mitten in der Messung neu (meist geänderte Latenz). Der Block wäre ohne Plugin durchgelaufen. Parameter vor neu_starten() setzen, nicht danach";
         let n = ein[0].len();
         debug_assert!(n == ein[1].len() && n <= MAX_FRAMES);
@@ -384,7 +402,29 @@ impl PluginKandidat {
             }
         }
         h.n_events.store(ne as u32, Ordering::Release);
-        h.neben_ein_gefuellt.store(0, Ordering::Release);
+        let mut gefuellt = 0u32;
+        if let Some(q) = neben {
+            let Some(d) = h.neben_ein_bus(0) else {
+                return Err(format!("{}: Das Plugin hat keinen Neben-Eingang (Sidechain)", self.spec_text));
+            };
+            // Grenzen prüft `Shm::neben_kanal` gegen die eigene Mapping-Größe, nicht gegen den Header.
+            for c in 0..d.im_vorrat as usize {
+                let Some(idx) = (d.erster as usize).checked_add(c) else { break };
+                let Some(k) = shm.neben_kanal(idx) else { break };
+                let k = &mut k[..n];
+                match (d.kanaele, c) {
+                    (1, 0) => {
+                        for (i, z) in k.iter_mut().enumerate() {
+                            *z = 0.5 * (q[0][i] + q[1][i]);
+                        }
+                    }
+                    (_, 0 | 1) => k.copy_from_slice(&q[c][..n]),
+                    _ => k.fill(0.0),
+                }
+            }
+            gefuellt = 1;
+        }
+        h.neben_ein_gefuellt.store(gefuellt, Ordering::Release);
         unsafe { h.set_transport(self.transport()) };
         let Some((seq, t0)) = engine_send(h, n as u32) else {
             return Err(self.ausfallen("Plugin-Prozess hängt noch am vorigen Block".into()));
@@ -548,14 +588,29 @@ impl Kandidat for PluginKandidat {
     }
 
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
+        self.rechnen_mit(ein, None)
+    }
+
+    fn hat_sidechain(&mut self) -> bool {
+        self.worker.as_ref().is_some_and(|w| w.shm.header().neben_ein_bus(0).is_some())
+    }
+
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
         if ein.l.len() != ein.r.len() {
             return Err(format!("Eingang: links {} Samples, rechts {}", ein.l.len(), ein.r.len()));
+        }
+        if let Some(sc) = sidechain
+            && (sc.l.len() != ein.len() || sc.r.len() != ein.len())
+        {
+            return Err(format!("Sidechain: {} / {} Samples, das Hauptsignal hat {}", sc.l.len(), sc.r.len(), ein.len()));
         }
         self.zeiten.clear();
         let mut aus = Stereo::stille(ein.len());
         let b = self.blockgroesse;
-        for (((el, er), al), ar) in ein.l.chunks(b).zip(ein.r.chunks(b)).zip(aus.l.chunks_mut(b)).zip(aus.r.chunks_mut(b)) {
-            let ns = self.block([el, er], Some([al, ar]), true)?;
+        for (i, (((el, er), al), ar)) in ein.l.chunks(b).zip(ein.r.chunks(b)).zip(aus.l.chunks_mut(b)).zip(aus.r.chunks_mut(b)).enumerate() {
+            let von = i * b;
+            let neben = sidechain.map(|sc| [&sc.l[von..von + el.len()], &sc.r[von..von + el.len()]]);
+            let ns = self.block_mit([el, er], neben, Some([al, ar]), true)?;
             self.zeiten.push(ns);
         }
         Ok(aus)
@@ -662,6 +717,10 @@ impl Kandidat for PluginKandidat {
         self.wartend.clear();
         self.liste = None;
         Ok(())
+    }
+
+    fn halten(&mut self, an: bool) {
+        self.schnell_setzen(an);
     }
 }
 

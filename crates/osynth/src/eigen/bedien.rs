@@ -37,10 +37,27 @@ pub fn eingabe_laeuft(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Eingabe>(eingabe_id())).is_some_and(|e| e.feld.is_some())
 }
 
+/// Läuft die Werteingabe gerade in diesem Feld?
+pub fn eingabe_bei(ctx: &egui::Context, feld: Id) -> bool {
+    ctx.data(|d| d.get_temp::<Eingabe>(eingabe_id())).is_some_and(|e| e.feld == Some(feld))
+}
+
 /// Text → natürlicher Wert. Versteht deutsches Komma, echtes Minus und Einheiten: „1,2k“,
-/// „1200 Hz“, „−3,5 dB“, „120 ms“, „2 s“, „80 %“. `None`, wenn keine Zahl darin steht.
+/// „1200 Hz“, „−3,5 dB“, „120 ms“, „2 s“, „80 %“. Bei Frequenzen auch Noten („A4“, „C#2+13“),
+/// bei Pegeln ein Faktor („2x“ = +6 dB). `None`, wenn keine Zahl darin steht.
 pub fn wert_lesen(text: &str, b: &ParamBereich) -> Option<f64> {
+    if b.einheit == ParamEinheit::Hz
+        && let Some(f) = super::eq::klavier::note_lesen(text)
+    {
+        return Some(b.begrenzen(f));
+    }
     let t = text.trim().to_lowercase().replace('−', "-").replace(',', ".").replace(' ', "");
+    if b.einheit == ParamEinheit::Db
+        && let Some(faktor) = t.strip_suffix('x').and_then(|z| z.parse::<f64>().ok())
+        && faktor > 0.0
+    {
+        return Some(b.begrenzen(20.0 * faktor.log10()));
+    }
     let (zahl, faktor) = match b.einheit {
         ParamEinheit::Hz => {
             if let Some(z) = t.strip_suffix("khz").or_else(|| t.strip_suffix('k')) {
@@ -352,10 +369,16 @@ mod tests {
         assert_eq!(wert_lesen("80 Hz", &f), Some(80.0));
         assert_eq!(wert_lesen("5", &f), Some(10.0), "auf den Bereich begrenzt");
         assert_eq!(wert_lesen("abc", &f), None);
+        // Noten und Faktoren, wie im Vorbild
+        assert_eq!(wert_lesen("A4", &f), Some(440.0));
+        assert!((wert_lesen("c#2+13", &f).unwrap() - 69.82).abs() < 0.01);
+        assert_eq!(wert_lesen("2k", &f), Some(2000.0));
         let g = b(eq_param::GAIN);
         assert_eq!(wert_lesen("−3,5 dB", &g), Some(-3.5));
         assert_eq!(wert_lesen("+4", &g), Some(4.0));
         assert_eq!(wert_lesen("-99", &g), Some(-30.0));
+        assert!((wert_lesen("2x", &g).unwrap() - 6.0206).abs() < 1e-3);
+        assert!((wert_lesen("0,5x", &g).unwrap() + 6.0206).abs() < 1e-3);
         let a = b(eq_param::ATTACK);
         assert_eq!(wert_lesen("120 ms", &a), Some(120.0));
         assert_eq!(wert_lesen("0,2 s", &a), Some(200.0));

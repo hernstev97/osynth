@@ -154,3 +154,49 @@ fn faerbung_kein_pegelfehler_auf_leisem_ton_nach_transient() {
         }
     }
 }
+
+/// OSY-106: Clipper, Transient-Shaper und Dreiband-Kompressor heilen sich nach NaN und Inf auf
+/// einem oder beiden Kanälen selbst, in jeder Betriebsart.
+#[test]
+fn kleine_geraete_ueberleben_nan_und_inf() {
+    let mut geraete: Vec<(String, EigenGeraet)> = Vec::new();
+    for u in ClipUeberabtastung::ALLE {
+        geraete.push((format!("Clipper {u:?}"), EigenGeraet::Clipper(ClipEinstellung { ueberabtastung: u, eingang_db: 6.0, weichheit: 0.5, ..Default::default() })));
+    }
+    geraete.push(("Transient-Shaper".into(), EigenGeraet::Transient(TransientEinstellung { attack: 1.0, sustain: 1.0, ..Default::default() })));
+    geraete.push(("Dreiband-Kompressor".into(), EigenGeraet::AufAb(AufAbEinstellung { tiefe: 1.0, zeit: 0.1, ..Default::default() })));
+    for (name, g) in geraete {
+        let mut inst = Instanz::neu(Geteilt::neu(&g), SR, 256);
+        let ton = |n: usize| -> Vec<f32> { (0..n).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR).sin() as f32 * 0.3).collect() };
+        // einschwingen
+        let (mut l, mut r) = (ton(256), ton(256));
+        inst.prozess(&mut l, &mut r, None);
+        // 1) einseitig NaN, auf der anderen Seite Inf, dazu ein Block nur aus NaN
+        for fall in 0..3 {
+            let (mut l, mut r) = (ton(256), ton(256));
+            match fall {
+                0 => l[10] = f32::NAN,
+                1 => {
+                    l[3] = f32::INFINITY;
+                    r[200] = f32::NEG_INFINITY;
+                }
+                _ => {
+                    l.fill(f32::NAN);
+                    r.fill(f32::NAN);
+                }
+            }
+            inst.prozess(&mut l, &mut r, None);
+            assert!(l.iter().chain(&r).all(|x| x.is_finite()), "{name}: NaN/Inf durchgelassen (Fall {fall})");
+        }
+        // 2) danach ein sauberer Ton: endlich, hörbar, nicht übersteuert. Lang genug für die
+        //    längste Latenz (Clipper 32×) und das Abklingen der Regelung.
+        let mut letzter = Vec::new();
+        for _ in 0..40 {
+            let (mut l, mut r) = (ton(256), ton(256));
+            inst.prozess(&mut l, &mut r, None);
+            assert!(l.iter().chain(&r).all(|x| x.is_finite() && x.abs() < 8.0), "{name}: nach NaN vergiftet");
+            letzter = l;
+        }
+        assert!(letzter.iter().any(|x| x.abs() > 0.05), "{name}: nach NaN dauerhaft stumm");
+    }
+}

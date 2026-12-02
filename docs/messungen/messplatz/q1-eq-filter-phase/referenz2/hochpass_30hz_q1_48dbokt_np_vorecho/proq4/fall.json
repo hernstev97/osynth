@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "hochpass_30hz_q1_48dbokt_np_vorecho_proq4",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 320,
+  "kandidat": {
+    "name": "Pro-Q 4",
+    "spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3",
+    "parameter": [
+      {"id": 0, "name": "Band 1 Used", "normiert": 1.0, "text": "Used"},
+      {"id": 5, "name": "Band 1 Shape", "normiert": 0.2222222238779068, "text": "Low Cut"},
+      {"id": 2, "name": "Band 1 Frequency", "normiert": 0.13721735775470734, "text": "30.000 Hz"},
+      {"id": 4, "name": "Band 1 Q", "normiert": 0.5, "text": "1.000"},
+      {"id": 6, "name": "Band 1 Slope", "normiert": 0.699999988079071, "text": "48 dB/oct"},
+      {"id": 552, "name": "Processing Mode", "normiert": 0.5, "text": "Natural Phase"}
+    ],
+    "zustand_sha256": "31548d1111015ef02a768e5668f3538988786b967f243cf0309d99c68066edab"
+  },
+  "plan": {
+    "art": "vorecho",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 192000
+  }
+}

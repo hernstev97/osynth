@@ -1,6 +1,6 @@
 //! `osynth-messplatz`: Kommandozeile des Messplatzes (OSY-63).
 use osynth_messplatz::kandidat::oeffnen;
-use osynth_messplatz::messreihe::{self, KandidatAngabe, MessAngabe, Messreihe, Schritt};
+use osynth_messplatz::messreihe::{self, KandidatAngabe, MessAngabe, Messreihe, QuellAngabe, Schritt};
 use osynth_messplatz::{ausgabe, messung, pruefreihe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,8 +12,13 @@ Aufruf:
       Parameter des Kandidaten auflisten (ID, Name, Wert, Anzeige).
 
   osynth-messplatz messen <art> --kandidat <kandidat> --aus <ordner> [Optionen]
-      Eine Messung. <art>: frequenzgang | sweep | harmonische | kennlinie | sprung
+      Eine Messung. <art>: frequenzgang | sweep | harmonische | kennlinie | sprung |
+                           band | vorecho | spitzen | lautheit | aliasprofil | zweiton
       --rate 48000  --block 512  --name <name>  --rohdaten (WAV behalten)  --leistung (CPU dazu)
+      --kanaele links|rechts|mitte|seite   Testsignal nur auf einen Kanal, gleich oder gegenphasig;
+                                   beide Ausgänge werden einzeln ausgewertet (zweiter im Unterordner)
+      --ausgaenge lr|ms            welches Paar: links/rechts oder Mitte/Seite
+      --neutral                    Frequenzgang: Abweichung von 0 dB und der reinen Verzögerung
       --zustand <datei>            gespeicherten Plugin-Zustand laden
       --setze '<p>=<anzeige>'      Parameter nach Anzeige setzen, z. B. --setze 'Band 1 Gain=+6 dB'
       --normiert '<p>=<0…1>'       Parameter normiert setzen; <p> ist ID oder genauer Name
@@ -21,6 +26,21 @@ Aufruf:
       harmonische:  --frequenzen 100,1000,5000  --pegel -20,-10,0
       kennlinie:    --von -60 --bis 0 --schritt 1 --einschwingen 1.0 [--fenster 0.1] [--periode 48]
       sprung:       --pegel -40,-6,-40  --dauer 0.2,1,2 [--periode 48]
+      band:         --f-mess 1000 [--pegel-mess -20] [--f-ausloeser 250] [--ziel haupt|sidechain]
+                    [--ausloeser-kanal beide|links|rechts] --pegel -60,-10,-60 --dauer 0.3,1,2 [--fenster N]
+      vorecho:      --laenge 2 (Sekunden)
+      spitzen:      <quelle> [--deckel -1]
+      lautheit:     <quelle> [--ziel -14 [--toleranz 1] [--deckel -1]]
+        <quelle>:   --quelle sinus --frequenz 12000 [--phase 45] --pegel -6 --dauer 1
+                    --quelle programm --dauer 30 [--pegel 0] [--saat 1]
+                    --quelle wechsel --pegel -12
+                    --stimulus <datei.wav>      (Mono oder Stereo, Abtastrate wie --rate)
+      aliasprofil:  --pegel -12,0 [--frequenzen 1000,5000,…] [--fenster 16384]
+      zweiton:      --f-a 18000 --f-b 19000 --pegel -6 [--fenster 65536]
+
+  osynth-messplatz summe <ordner Teil 1> <ordner Teil 2> … --aus <ordner> [--ganz <ordner>]
+      Antworten mehrerer Frequenzgang-Messungen addieren (jede mit --rohdaten gemessen) und als
+      eigene Messung auswerten; mit --ganz dazu der Vergleich Summe − ganzes Gerät.
 
   osynth-messplatz leistung --kandidat <kandidat> [--rate 48000] [--block 512] [--aus <ordner>]
       CPU-Last je Block (schwankt von Lauf zu Lauf).
@@ -39,7 +59,9 @@ Aufruf:
 
 Kandidaten:
   clap:<pfad>[#<plugin-id>]    vst3:<pfad>[#<klassen-id>]    echo[:<µs>]
-  eigen:kanal-eq    eigen:kompressor    referenz:<json>
+  eigen:kanal-eq    eigen:kompressor    eigen:limiter    eigen:werkzeug    eigen:multiband
+  eigen:sampler     eigen:clipper       eigen:transient  eigen:auf-ab
+  referenz:<json>
 ";
 
 struct Args {
@@ -47,7 +69,7 @@ struct Args {
     opt: Vec<(String, Option<String>)>,
 }
 
-const SCHALTER: [&str; 6] = ["--rohdaten", "--leistung", "--schnell", "--einmal", "--ohne-python", "--hilfe"];
+const SCHALTER: [&str; 7] = ["--rohdaten", "--leistung", "--schnell", "--einmal", "--ohne-python", "--hilfe", "--neutral"];
 
 impl Args {
     fn lesen(roh: &[String]) -> Result<Args, String> {
@@ -107,7 +129,31 @@ fn schritte(a: &Args) -> Result<Vec<Schritt>, String> {
     Ok(v)
 }
 
+/// Testsignal für `spitzen` und `lautheit` aus den Optionen.
+fn quell_angabe(a: &Args) -> Result<QuellAngabe, String> {
+    if let Some(datei) = a.wert("--stimulus") {
+        return Ok(QuellAngabe::Datei { pfad: PathBuf::from(datei) });
+    }
+    Ok(match a.wert("--quelle") {
+        Some("sinus") => QuellAngabe::Sinus { frequenz_hz: a.zahl("--frequenz", 1000.0)?, phase_grad: a.zahl("--phase", 0.0)?, pegel_dbfs: a.zahl("--pegel", -6.0)?, dauer_s: a.zahl("--dauer", 1.0)? },
+        Some("programm") => QuellAngabe::Programm { dauer_s: a.zahl("--dauer", 30.0)?, pegel_db: a.zahl("--pegel", 0.0)?, saat: a.zahl("--saat", 1u64)? },
+        Some("wechsel") => QuellAngabe::Wechsel { halb: None, pegel_dbfs: a.zahl("--pegel", -12.0)? },
+        Some(andere) => return Err(format!("--quelle „{andere}“: erlaubt sind sinus, programm, wechsel (oder --stimulus <datei.wav>)")),
+        None => return Err("Testsignal fehlt: --quelle sinus|programm|wechsel oder --stimulus <datei.wav>".into()),
+    })
+}
+
 fn mess_angabe(art: &str, a: &Args) -> Result<MessAngabe, String> {
+    let wahl = |name: &str| -> Result<Option<f64>, String> {
+        match a.wert(name) {
+            Some(w) => w.parse().map(Some).map_err(|_| format!("{name}: „{w}“ ist keine gültige Zahl")),
+            None => Ok(None),
+        }
+    };
+    let fenster = match a.wert("--fenster") {
+        Some(_) if matches!(art, "band" | "aliasprofil" | "zweiton") => Some(a.zahl("--fenster", 0usize)?),
+        _ => None,
+    };
     let periode = match a.wert("--periode") {
         Some(_) => Some(a.zahl("--periode", 48usize)?),
         None => None,
@@ -131,12 +177,27 @@ fn mess_angabe(art: &str, a: &Args) -> Result<MessAngabe, String> {
             }
             MessAngabe::Sprung { periode, pegel_dbfs: pegel, dauer_s: dauer }
         }
-        andere => return Err(format!("unbekannte Art „{andere}“ (frequenzgang, sweep, harmonische, kennlinie, sprung)")),
+        "band" => MessAngabe::Band {
+            f_mess_hz: a.zahl("--f-mess", 1000.0)?,
+            pegel_mess_dbfs: wahl("--pegel-mess")?,
+            f_ausloeser_hz: wahl("--f-ausloeser")?,
+            ziel: a.wert("--ziel").map(str::to_string),
+            kanal: a.wert("--ausloeser-kanal").map(str::to_string),
+            pegel_dbfs: a.liste("--pegel")?,
+            dauer_s: a.liste("--dauer")?,
+            fenster,
+        },
+        "vorecho" => MessAngabe::Vorecho { laenge_s: Some(a.zahl("--laenge", 2.0)?), hoehe: None },
+        "spitzen" => MessAngabe::Spitzen { quelle: quell_angabe(a)?, deckel_dbtp: wahl("--deckel")? },
+        "lautheit" => MessAngabe::Lautheit { quelle: quell_angabe(a)?, ziel_lufs: wahl("--ziel")?, toleranz_lu: wahl("--toleranz")?, deckel_dbtp: wahl("--deckel")? },
+        "aliasprofil" => MessAngabe::Aliasprofil { frequenzen_hz: if a.wert("--frequenzen").is_some() { Some(a.liste("--frequenzen")?) } else { None }, pegel_dbfs: a.liste("--pegel")?, fenster },
+        "zweiton" => MessAngabe::Zweiton { f_a_hz: a.zahl("--f-a", 18_000.0)?, f_b_hz: a.zahl("--f-b", 19_000.0)?, pegel_dbfs: a.zahl("--pegel", -6.0)?, pegel_b_dbfs: wahl("--pegel-b")?, fenster },
+        andere => return Err(format!("unbekannte Art „{andere}“ (frequenzgang, sweep, harmonische, kennlinie, sprung, band, vorecho, spitzen, lautheit, aliasprofil, zweiton)")),
     })
 }
 
 fn kandidat_angabe(a: &Args) -> Result<KandidatAngabe, String> {
-    Ok(KandidatAngabe { spec: a.pflicht("--kandidat")?.to_string(), zustand: a.wert("--zustand").map(PathBuf::from), grundeinstellung: schritte(a)? })
+    Ok(KandidatAngabe { spec: a.pflicht("--kandidat")?.to_string(), zustand: a.wert("--zustand").map(PathBuf::from), grundeinstellung: schritte(a)?, halten: false })
 }
 
 fn cmd_parameter(a: &Args) -> Result<(), String> {
@@ -170,10 +231,25 @@ fn cmd_messen(a: &Args) -> Result<(), String> {
     let angabe = kandidat_angabe(a)?;
     let aus = PathBuf::from(a.pflicht("--aus")?);
     let (fs, block) = (a.zahl("--rate", 48_000u32)?, a.zahl("--block", 512usize)?);
-    let plan = mess_angabe(art, a)?.plan(fs);
+    let (plan, stimulus) = mess_angabe(art, a)?.vorbereiten(fs)?;
+    let zusatz = messung::Zusatz { kanaele: messreihe::kanaele_lesen(a.wert("--kanaele"), a.wert("--ausgaenge"))?, stimulus, neutral: a.hat("--neutral") };
     let name = a.wert("--name").map(str::to_string).unwrap_or_else(|| aus.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| art.to_string()));
-    let m = messreihe::messen(&angabe, None, fs, block, &name, plan, &aus, a.hat("--rohdaten"))?;
+    let mut k = messreihe::kandidat_oeffnen(&angabe, fs, block)?;
+    let g = messreihe::messen_voll(k.as_mut(), &angabe, &[], &name, plan, &zusatz, &aus, a.hat("--rohdaten"))?;
+    drop(k);
+    let m = g.erste;
     println!("{}: {} gemessen, Latenz {} Samples. Bericht: {}", m.fall.kandidat.name, m.ergebnis.art(), m.fall.latenz_gemeldet, aus.join("bericht.md").display());
+    if let Some(z) = &g.zweite {
+        let ausgang = z.fall.ausgang.clone().unwrap_or_default();
+        println!("Zweiter Ausgang ({ausgang}): {}", aus.join(&ausgang).join("bericht.md").display());
+    }
+    if let Some(t) = m.ergebnis.tafel() {
+        for satz in &t.saetze {
+            if satz.contains("**") {
+                println!("{}", satz.replace("**", ""));
+            }
+        }
+    }
     if a.hat("--leistung") {
         let mut k = oeffnen(&angabe.spec, fs, block)?;
         if let Some(z) = &angabe.zustand {
@@ -213,6 +289,33 @@ fn cmd_vergleichen(a: &Args) -> Result<(), String> {
         println!("  {:<50} {:>12.6} {} {}", k.name, k.wert, k.einheit, if k.bei.is_empty() { String::new() } else { format!("bei {}", k.bei) });
     }
     println!("Bericht: {}", aus.join("vergleich.md").display());
+    Ok(())
+}
+
+fn cmd_summe(a: &Args) -> Result<(), String> {
+    if a.frei.len() < 2 {
+        return Err("mindestens ein Ordner mit einer Messung erwartet".into());
+    }
+    let mut teile = Vec::new();
+    for ordner in &a.frei[1..] {
+        teile.push(ausgabe::aufnahme_lesen(Path::new(ordner)).map_err(|e| format!("{e} (Teile für die Summe mit --rohdaten messen)"))?);
+    }
+    let aus = PathBuf::from(a.pflicht("--aus")?);
+    let name = a.wert("--name").map(str::to_string).unwrap_or_else(|| aus.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "summe".to_string()));
+    let ganz = match a.wert("--ganz") {
+        Some(o) => Some(ausgabe::messdatei_lesen(Path::new(o))?),
+        None => None,
+    };
+    let (m, kennzahlen) = messreihe::summe_schreiben(&name, &teile.iter().collect::<Vec<_>>(), ganz.as_ref(), &aus, &aus.join("gegen_ganz"), a.hat("--rohdaten"))?;
+    if let osynth_messplatz::ergebnis::Ergebnis::Frequenzgang(f) = &m.ergebnis
+        && let Some(n) = &f.neutral
+    {
+        println!("Summe von {} Messungen: Betrag höchstens {:.6} dB von 0 dB entfernt (bei {:.1} Hz), Phase höchstens {:.4}° von der reinen Verzögerung (bei {:.1} Hz).", teile.len(), n.betrag_max_db, n.betrag_bei_hz, n.phase_max_grad, n.phase_bei_hz);
+    }
+    for k in &kennzahlen {
+        println!("  Summe − Ganzes: {:<50} {:>12.6} {} {}", k.name, k.wert, k.einheit, if k.bei.is_empty() { String::new() } else { format!("bei {}", k.bei) });
+    }
+    println!("Bericht: {}", aus.join("bericht.md").display());
     Ok(())
 }
 
@@ -302,6 +405,7 @@ fn main() -> ExitCode {
         "messen" => cmd_messen(&a).map(|_| true),
         "leistung" => cmd_leistung(&a).map(|_| true),
         "vergleichen" => cmd_vergleichen(&a).map(|_| true),
+        "summe" => cmd_summe(&a).map(|_| true),
         "reihe" => cmd_reihe(&a),
         "pruefreihe" => cmd_pruefreihe(&a),
         andere => Err(format!("unbekannter Befehl „{andere}“ (--hilfe zeigt die Befehle)")),

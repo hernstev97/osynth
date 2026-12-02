@@ -12,6 +12,7 @@ Dieses Dokument gilt für **jeden Agenten** (Claude, Codex, Antigravity usw.). D
 - **Jedes fremde Plugin im eigenen Prozess:** CLAP- und VST3-Plugins laufen immer isoliert in `osynth-plugin-worker`. Ein Plugin-Absturz oder -Hänger darf niemals die DAW oder andere Spuren mitreißen.
 - **Keine fremden Plugin-Dateien in die KI:** Keine fremden Plugin-Binärdateien ins Repo legen, lesen oder dekompilieren.
 - **Bedienung entscheidet Steven:** Wo die Gestaltung nicht vorgegeben ist, die naheliegende Logic-Lösung sauber getrennt und leicht änderbar bauen und im Bericht zur Entscheidung stellen.
+- **Bewusste Ausnahme vom Designsystem (Steven, 02.12.2026):** Die Fenster von Kanal-EQ, Limiter und Multiband-Dynamik (OSY-59, OSY-60, OSY-61) sehen so nah wie möglich aus wie ihre Vorbilder Pro-Q 4, Pro-L 2 und Pro-MB: Aufteilung, Proportionen, Farbstimmung, Kurven- und Analyzer-Darstellung, Regler, Knöpfe, Schriftgrößen, Abstände, Verhalten beim Überfahren und Ziehen. Das ist gewollt, wie der Kompressor im Rack-Stil, und kein Verstoß gegen `theme.rs`. Dabei gilt: alles selbst gezeichnet; keine Grafik-, Schrift- oder Ressourcendateien der Vorbilder; eigene Namen und Logos, kein „FabFilter“, „Pro-Q“ usw. in der Oberfläche; Vorlagen (Screenshots, Videos) nur ansehen, nie ins Repo legen.
 - **Systempakete nicht installieren.** Kein Remote, nichts pushen.
 
 ---

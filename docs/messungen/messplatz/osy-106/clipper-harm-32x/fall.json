@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "name": "clipper-harm-32x",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 164,
+  "kandidat": {
+    "name": "OSYNTH Clipper",
+    "spec": "eigen:clipper",
+    "parameter": [
+      {"id": 4, "name": "Überabtastung", "normiert": 1.0, "text": "32×"},
+      {"id": 0, "name": "Eingang", "normiert": 0.75, "text": "12,0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 137, "amplitude": 1.0, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 1365, "amplitude": 1.0, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 6827, "amplitude": 1.0, "blende": 480}
+    ]
+  }
+}

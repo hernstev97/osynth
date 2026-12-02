@@ -78,3 +78,49 @@ fn kompressor_haengt_nicht_an_der_blockgroesse() {
         }
     }
 }
+
+/// Signal wie [`signal`], aber so laut, dass der Clipper etwas zu tun hat.
+fn rechnen_laut(g: &EigenGeraet, n: usize, block: usize) -> (Vec<f32>, Vec<f32>) {
+    let (l, r) = signal(n);
+    let (mut l, mut r): (Vec<f32>, Vec<f32>) = (l.iter().map(|x| x * 3.0).collect(), r.iter().map(|x| x * 3.0).collect());
+    let mut inst = Instanz::neu(Geteilt::neu(g), SR, 4096);
+    let mut a = 0;
+    while a < n {
+        let b = (a + block).min(n);
+        inst.prozess(&mut l[a..b], &mut r[a..b], None);
+        a = b;
+    }
+    (l, r)
+}
+
+#[test]
+fn clipper_haengt_nicht_an_der_blockgroesse() {
+    for u in [ClipUeberabtastung::Aus, ClipUeberabtastung::X2, ClipUeberabtastung::X4, ClipUeberabtastung::X16] {
+        for weichheit in [0.0, 0.6] {
+            let g = EigenGeraet::Clipper(ClipEinstellung { ueberabtastung: u, weichheit, eingang_db: 3.0, decke_db: -1.0, ..Default::default() });
+            let n = 12_000;
+            let (l0, r0) = rechnen_laut(&g, n, 1024);
+            assert!(l0.iter().any(|x| x.abs() > 0.5));
+            for block in [1, 7, 64, 480, 4096] {
+                let (l, r) = rechnen_laut(&g, n, block);
+                // bitgleich: Der Clipper rechnet Sample für Sample
+                assert!(l == l0 && r == r0, "{u:?}, Weichheit {weichheit}: Blockgröße {block} weicht ab");
+            }
+        }
+    }
+}
+
+#[test]
+fn transient_shaper_haengt_nicht_an_der_blockgroesse() {
+    let g = EigenGeraet::Transient(TransientEinstellung { attack: 0.8, sustain: -0.6, ausgang_db: -2.0, mix: 0.9 });
+    let d = abweichung(&g, 48_000, &[1, 7, 64, 256, 480, 4096], false);
+    assert_eq!(d, 0.0, "Transient-Shaper: Abweichung zwischen Blockgrößen {d}");
+}
+
+#[test]
+fn dreiband_kompressor_haengt_nicht_an_der_blockgroesse() {
+    let mut e = AufAbEinstellung { tiefe: 1.0, zeit: 0.3, eingang_db: 3.0, ..Default::default() };
+    e.mitten = AufAbBand { auf: 0.5, ab: 0.8, pegel_db: -2.0 };
+    let d = abweichung(&EigenGeraet::AufAb(e), 48_000, &[1, 7, 64, 256, 480, 4096], false);
+    assert_eq!(d, 0.0, "Dreiband-Kompressor: Abweichung zwischen Blockgrößen {d}");
+}

@@ -1,6 +1,8 @@
 //! # osynth-geraete – die eigenen Geräte von OSYNTH
 //!
-//! Kanal-EQ (OSY-29) und Kompressor (OSY-58) samt ihren DSP-Bausteinen ([`bausteine`]). Die
+//! Kanal-EQ (OSY-29), Kompressor (OSY-58), Kanal-Werkzeug (OSY-30), Limiter (OSY-60),
+//! Multiband-Dynamik (OSY-61), Sampler (OSY-99), Clipper (OSY-108), Transient-Shaper (OSY-109)
+//! und Dreiband-Kompressor (OSY-110) samt ihren DSP-Bausteinen ([`bausteine`]). Die
 //! Einstellungen sind reine Daten im Projektmodell (`osynth_modell::geraete`); dieses Crate
 //! rechnet den Klang. Kein I/O, keine Oberfläche.
 //!
@@ -32,12 +34,19 @@ use osynth_modell::{EQ_BAENDER, EigenArt, EigenGeraet, param_bereich};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+// OSY-110: Dreiband-Kompressor auf- und abwärts
+pub mod aufab;
 pub mod bausteine;
+// OSY-108: Clipper
+pub mod clipper;
 pub mod eq;
 pub mod kompressor;
 pub mod limiter;
 pub mod messung;
+pub mod multiband;
 pub mod sampler;
+// OSY-109: Transient-Shaper
+pub mod transient;
 pub mod werkzeug;
 
 pub use bausteine::abgriff::Abgriff;
@@ -159,8 +168,14 @@ pub struct Anzeige {
     pub limiter_lufs_kurz: AtomF32,
     /// Limiter: Echtzeit-Wellenform- und GR-Verlauf
     pub limiter_verlauf: LimiterVerlauf,
+    /// Limiter: alles, was seine Oberfläche zeigt (Verlauf in hoher Auflösung, Spitzen, wahre
+    /// Spitzen, Lautheit). Bei anderen Geräten leer.
+    pub limiter: limiter::LimiterAnzeige,
     /// EQ: Versatz des Gains je Band durch die Dynamik im Augenblick, dB (0 = statisch)
     pub band_dyn_db: [AtomF32; EQ_BAENDER],
+    /// EQ: Pegel am Auslöser, wirksame Schwelle und Regelung je Frequenz der spektralen Bänder
+    /// (gefüllt, solange `analyzer_an`). Bei anderen Geräten leer.
+    pub eq: eq::anzeige::EqAnzeige,
     /// Kanal-Werkzeug: Phasenkorrelation im Augenblick (−1 = gegenphasig, 0 = unkorreliert, +1 = mono)
     pub korrelation: AtomF32,
     /// Die Oberfläche zeigt das Gerät groß: Analyzer-Abgriffe füllen. Sonst spart der
@@ -168,13 +183,21 @@ pub struct Anzeige {
     pub analyzer_an: AtomicBool,
     /// An der Sidechain liegt in diesem Block eine externe Quelle an
     pub sidechain_da: AtomicBool,
+    /// Multiband-Dynamik: Pegeländerung und Detektorpegel je Band
+    pub multiband: multiband::MbAnzeige,
     /// Sampler: aktive Stimmen, Abspielköpfe, LFOs, Recorder-Pegel (OSY-99)
     pub sampler: SamplerAnzeige,
+    /// Clipper: Verlauf der abgeschnittenen Spitzen, wahre Spitze am Ausgang (OSY-108)
+    pub clipper: clipper::ClipAnzeige,
+    /// Transient-Shaper: Verlauf der Pegeländerung (OSY-109)
+    pub transient: transient::TransientAnzeige,
+    /// Dreiband-Kompressor: Pegel und Pegeländerung je Band (OSY-110)
+    pub aufab: aufab::AufAbAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
 impl Anzeige {
-    fn neu() -> Anzeige {
+    fn neu(art: EigenArt) -> Anzeige {
         Anzeige {
             abtastrate: AtomicU32::new(0),
             bloecke: AtomicU64::new(0),
@@ -187,11 +210,17 @@ impl Anzeige {
             limiter_tp_db: AtomF32::neu(-200.0),
             limiter_lufs_kurz: AtomF32::neu(-200.0),
             limiter_verlauf: LimiterVerlauf::neu(),
+            limiter: limiter::LimiterAnzeige::neu(art == EigenArt::Limiter),
             band_dyn_db: std::array::from_fn(|_| AtomF32::neu(0.0)),
+            eq: eq::anzeige::EqAnzeige::neu(art == EigenArt::KanalEq),
             korrelation: AtomF32::neu(0.0),
             analyzer_an: AtomicBool::new(false),
             sidechain_da: AtomicBool::new(false),
+            multiband: multiband::MbAnzeige::neu(),
             sampler: SamplerAnzeige::neu(),
+            clipper: clipper::ClipAnzeige::neu(),
+            transient: transient::TransientAnzeige::neu(),
+            aufab: aufab::AufAbAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -210,6 +239,11 @@ pub struct Geteilt {
     version: AtomicU64,
     /// Gerät umgangen (`Plugin::umgangen`); die Instanz blendet knackfrei über
     pub umgangen: AtomicBool,
+    /// Abhören (Solo) auf Wunsch der Oberfläche: 0 = aus, sonst ein Code des Geräts (Kanal-EQ:
+    /// [`eq::abhoeren_code`]). Steht **nicht** im Projekt: Die Oberfläche setzt den Wert,
+    /// solange die Maus hält, und danach wieder 0. Die Instanz reicht Änderungen über
+    /// [`Geraet::abhoeren`] an das Gerät.
+    pub abhoeren: AtomicU32,
     /// Nur beim Sampler: lockfreie Übergabe vorbereiteter Sample-/Slice-Daten an den Audio-Thread
     pub sampler_bruecke: Option<Arc<SamplerBruecke>>,
     pub anzeige: Anzeige,
@@ -223,8 +257,9 @@ impl Geteilt {
             soll: (0..art.param_anzahl()).map(|_| AtomicU64::new(f64::NAN.to_bits())).collect(),
             version: AtomicU64::new(0),
             umgangen: AtomicBool::new(false),
+            abhoeren: AtomicU32::new(0),
             sampler_bruecke: (art == EigenArt::Sampler).then(|| Arc::new(SamplerBruecke::neu())),
-            anzeige: Anzeige::neu(),
+            anzeige: Anzeige::neu(art),
         };
         geteilt.abgleichen(g);
         Arc::new(geteilt)
@@ -267,6 +302,9 @@ pub trait Geraet: Send {
     fn parameter(&mut self, id: u32, wert: f64);
 
     /// Alle Gleitwerte sofort auf ihr Ziel setzen (nach dem Anlegen, vor dem ersten Block).
+    /// Der erste Aufruf kommt aus [`Instanz::neu`], außerhalb des Audio-Threads: Ein Gerät darf
+    /// dabei noch Speicher reservieren und festlegen, was für seine Lebensdauer feststeht
+    /// (der Kanal-EQ seinen Phasenmodus und damit die Latenz).
     fn einrasten(&mut self);
 
     /// Einen Block an Ort und Stelle rechnen. `l.len() == r.len()`, höchstens `max_block` aus
@@ -283,6 +321,9 @@ pub trait Geraet: Send {
         0
     }
 
+    /// Abhören (Solo) umschalten: `code` aus [`Geteilt::abhoeren`], 0 = aus. Das Gerät blendet
+    /// knackfrei um und ändert seine Latenz dabei nicht. Vorgabe: Das Gerät kennt kein Abhören.
+    fn abhoeren(&mut self, _code: u32) {}
     /// MIDI-Ereignis (3 rohe MIDI-Bytes), zeitgenau im Block (nur Instrumente).
     fn midi(&mut self, _daten: [u8; 3]) {}
 
@@ -305,7 +346,11 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Kompressor => Box::new(kompressor::Kompressor::neu(abtastrate, max_block)),
         EigenArt::Werkzeug => Box::new(werkzeug::KanalWerkzeug::neu(abtastrate, max_block)),
         EigenArt::Limiter => Box::new(limiter::Limiter::neu(abtastrate, max_block)),
+        EigenArt::Multiband => Box::new(multiband::Multiband::neu(abtastrate, max_block)),
         EigenArt::Sampler => Box::new(sampler::Sampler::neu(abtastrate, None)),
+        EigenArt::Clipper => Box::new(clipper::Clipper::neu(abtastrate, max_block)),
+        EigenArt::Transient => Box::new(transient::TransientShaper::neu(abtastrate, max_block)),
+        EigenArt::AufAb => Box::new(aufab::AufAb::neu(abtastrate, max_block)),
     }
 }
 
@@ -313,7 +358,14 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
 /// Engine baut den Graphen neu, wenn sich der Wert ändert (Latenzausgleich).
 pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
     match g {
+        // hängt beim Limiter nur an der Abtastrate, an keiner Einstellung
         EigenGeraet::Limiter(_) => limiter::latenz_samples(abtastrate),
+        // Kanal-EQ: je nach Phasenmodus und Auflösung (OSY-59)
+        EigenGeraet::KanalEq(e) => e.latenz(abtastrate),
+        EigenGeraet::Multiband(e) => multiband::latenz_samples(e, abtastrate),
+        // Clipper: nur mit Überabtastung; Transient-Shaper: feste Vorausschau
+        EigenGeraet::Clipper(e) => clipper::latenz_samples(e, abtastrate),
+        EigenGeraet::Transient(_) => transient::latenz_samples(abtastrate),
         _ => 0,
     }
 }
@@ -330,6 +382,8 @@ pub struct Instanz {
     /// zuletzt übernommener Soll-Wert je ID (damit die Automation nicht überschrieben wird,
     /// solange sich im Modell nichts ändert)
     werte: Box<[f64]>,
+    /// zuletzt an das Gerät gereichter Wert von [`Geteilt::abhoeren`]
+    abhoeren: u32,
     /// 0 = Gerät an, 1 = umgangen; gleitet
     umgehen: f32,
     umgehen_schritt: f32,
@@ -364,6 +418,7 @@ impl Instanz {
             geteilt,
             gesehen,
             werte,
+            abhoeren: 0,
             umgehen: if umgangen { 1.0 } else { 0.0 },
             umgehen_schritt: (1.0 / (UMGEHEN_BLENDE_S * abtastrate)) as f32,
             trocken: [vec![0.0; max_block].into_boxed_slice(), vec![0.0; max_block].into_boxed_slice()],
@@ -433,6 +488,11 @@ impl Instanz {
         let sidechain = sidechain.map(|[a, b]| [&a[..n.min(a.len())], &b[..n.min(b.len())]]).filter(|[a, b]| a.len() == n && b.len() == n);
         let geteilt = &*self.geteilt;
         let az = &geteilt.anzeige;
+        let abhoeren = geteilt.abhoeren.load(Ordering::Relaxed);
+        if abhoeren != self.abhoeren {
+            self.abhoeren = abhoeren;
+            self.geraet.abhoeren(abhoeren);
+        }
         // Parameter aus dem Modell: nur was sich dort geändert hat
         let version = geteilt.version();
         if version != self.gesehen {
@@ -553,6 +613,27 @@ mod tests {
         assert_eq!(t.soll(eq_param::band(23, eq_param::BENUTZT)), Some(1.0));
         assert_eq!(t.soll(eq_param::band(23, eq_param::GAIN)), Some(3.0));
         assert_eq!(t.soll(eq_param::band(0, eq_param::BENUTZT)), Some(0.0));
+    }
+
+    /// Der Abhör-Wunsch der Oberfläche kommt beim Gerät an, einmal je Änderung.
+    #[test]
+    fn abhoeren_wird_an_das_geraet_gereicht() {
+        let g = EigenArt::KanalEq.standard();
+        let t = Geteilt::neu(&g);
+        let mut inst = Instanz::neu(t.clone(), 48_000.0, 64);
+        let (mut l, mut r) = ([0.1f32; 64], [0.1f32; 64]);
+        inst.prozess(&mut l, &mut r, None);
+        assert_eq!(inst.abhoeren, 0);
+        let code = eq::abhoeren_code(3, eq::Abhoeren::Ausloeser);
+        assert_eq!(eq::abhoeren_zerlegen(code), Some((3, eq::Abhoeren::Ausloeser)));
+        assert_eq!(eq::abhoeren_zerlegen(eq::abhoeren_code(0, eq::Abhoeren::Band)), Some((0, eq::Abhoeren::Band)));
+        assert_eq!(eq::abhoeren_zerlegen(0), None);
+        t.abhoeren.store(code, Ordering::Relaxed);
+        inst.prozess(&mut l, &mut r, None);
+        assert_eq!(inst.abhoeren, code);
+        t.abhoeren.store(0, Ordering::Relaxed);
+        inst.prozess(&mut l, &mut r, None);
+        assert_eq!(inst.abhoeren, 0);
     }
 
     #[test]

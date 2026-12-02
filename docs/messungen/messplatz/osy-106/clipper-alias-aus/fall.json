@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "name": "clipper-alias-aus",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 0,
+  "kandidat": {
+    "name": "OSYNTH Clipper",
+    "spec": "eigen:clipper",
+    "parameter": [
+      {"id": 4, "name": "Überabtastung", "normiert": 0.0, "text": "Aus"},
+      {"id": 0, "name": "Eingang", "normiert": 0.75, "text": "12,0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "aliasprofil",
+    "fenster": 16384,
+    "segmente": [
+      {"start": 0, "einschwingen": 16384, "bin": 341, "amplitude": 1.0, "blende": 480},
+      {"start": 40960, "einschwingen": 16384, "bin": 383, "amplitude": 1.0, "blende": 480},
+      {"start": 81920, "einschwingen": 16384, "bin": 431, "amplitude": 1.0, "blende": 480},
+      {"start": 122880, "einschwingen": 16384, "bin": 483, "amplitude": 1.0, "blende": 480},
+      {"start": 163840, "einschwingen": 16384, "bin": 541, "amplitude": 1.0, "blende": 480},
+      {"start": 204800, "einschwingen": 16384, "bin": 609, "amplitude": 1.0, "blende": 480},
+      {"start": 245760, "einschwingen": 16384, "bin": 683, "amplitude": 1.0, "blende": 480},
+      {"start": 286720, "einschwingen": 16384, "bin": 767, "amplitude": 1.0, "blende": 480},
+      {"start": 327680, "einschwingen": 16384, "bin": 861, "amplitude": 1.0, "blende": 480},
+      {"start": 368640, "einschwingen": 16384, "bin": 965, "amplitude": 1.0, "blende": 480},
+      {"start": 409600, "einschwingen": 16384, "bin": 1083, "amplitude": 1.0, "blende": 480},
+      {"start": 450560, "einschwingen": 16384, "bin": 1217, "amplitude": 1.0, "blende": 480},
+      {"start": 491520, "einschwingen": 16384, "bin": 1365, "amplitude": 1.0, "blende": 480},
+      {"start": 532480, "einschwingen": 16384, "bin": 1533, "amplitude": 1.0, "blende": 480},
+      {"start": 573440, "einschwingen": 16384, "bin": 1721, "amplitude": 1.0, "blende": 480},
+      {"start": 614400, "einschwingen": 16384, "bin": 1931, "amplitude": 1.0, "blende": 480},
+      {"start": 655360, "einschwingen": 16384, "bin": 2167, "amplitude": 1.0, "blende": 480},
+      {"start": 696320, "einschwingen": 16384, "bin": 2433, "amplitude": 1.0, "blende": 480},
+      {"start": 737280, "einschwingen": 16384, "bin": 2731, "amplitude": 1.0, "blende": 480},
+      {"start": 778240, "einschwingen": 16384, "bin": 3065, "amplitude": 1.0, "blende": 480},
+      {"start": 819200, "einschwingen": 16384, "bin": 3441, "amplitude": 1.0, "blende": 480},
+      {"start": 860160, "einschwingen": 16384, "bin": 3861, "amplitude": 1.0, "blende": 480},
+      {"start": 901120, "einschwingen": 16384, "bin": 4335, "amplitude": 1.0, "blende": 480},
+      {"start": 942080, "einschwingen": 16384, "bin": 4865, "amplitude": 1.0, "blende": 480},
+      {"start": 983040, "einschwingen": 16384, "bin": 5461, "amplitude": 1.0, "blende": 480},
+      {"start": 1024000, "einschwingen": 16384, "bin": 6131, "amplitude": 1.0, "blende": 480},
+      {"start": 1064960, "einschwingen": 16384, "bin": 6881, "amplitude": 1.0, "blende": 480},
+      {"start": 1105920, "einschwingen": 16384, "bin": 7701, "amplitude": 1.0, "blende": 480},
+      {"start": 1146880, "einschwingen": 16384, "bin": 8029, "amplitude": 1.0, "blende": 480}
+    ]
+  }
+}

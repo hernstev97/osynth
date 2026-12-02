@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "name": "transient-neutral",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 72,
+  "kandidat": {
+    "name": "OSYNTH Transient-Shaper",
+    "spec": "eigen:transient",
+    "parameter": []
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 48000
+  },
+  "neutral": true
+}

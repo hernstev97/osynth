@@ -3,10 +3,14 @@
 //!
 //! `cargo run -p osynth --example eq_bild -- <ordner> <breite> <hoehe> <ppp> <szene>`
 //!
+//! Seit OSY-59 sieht das Fenster des Kanal-EQ aus wie sein Vorbild; die Bilder dazu (alle
+//! Zustände, Vergleich, Musterblatt der Bausteine) macht das Beispiel `ansicht` mit den Szenen
+//! `eq-…` (`ansicht_teile/kanal_eq.rs`). Die Szenen hier bleiben für die Verankerung in Kette,
+//! Mixer und Menü und für die anderen eigenen Geräte.
+//!
 //! Szenen mit dem Fenster allein (Breite × Höhe ist die Fenstergröße):
 //! `fenster` (mehrere Bänder, Spektrum, nichts gewählt), `fenster-band` (Glocke gewählt,
-//! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt, zweite Zeile des
-//! Bedienfelds), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
+//! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
 //! `fenster-auto` (dynamisches Band mit automatischer Schwelle auf gleichmäßigem Material: Das
 //! Band arbeitet mit der halben Dynamik, ge-16).
 //! `fenster-preset` (Preset-Menü im Fensterkopf offen), `fenster-kontext` (Rechtsklick-Menü eines
@@ -17,9 +21,14 @@
 //! (starke Pegelminderung), `limiter-fenster-umgangen`, `werkzeug-fenster`,
 //! `werkzeug-fenster-mono` (Mono und Phase an, Korrelation negativ), `werkzeug-fenster-umgangen`,
 //! `werkzeug-fenster-leer`, `komp-fenster` (Kompressor: derselbe Fensterkopf).
+//! OSY-106 (die Geräte rechnen dabei wirklich, offline über ein erzeugtes Schlagzeug-Muster):
+//! `clipper-fenster` (hart, 7 dB in die Decke), `clipper-fenster-weich`, `transient-fenster`
+//! (Anschlag +70 %, Ausklang −50 %), `aufab-fenster` (Tiefe 80 %), je auch `-leer` und
+//! `-umgangen`.
 //! Szenen mit der ganzen App (Breite × Höhe ist der Monitor): `app-fenster` (Fenster über dem
 //! Arrangement), `kette` (Geräte-Kette mit Kurzfassung), `mixer` (EQ-Vorschau im Kanalzug),
-//! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `leiste` (Leiste
+//! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `klein-kette`
+//! (OSY-106: Clipper, Transient-Shaper und „Überdreht“ in der Geräte-Kette), `leiste` (Leiste
 //! „Plugins“), `insert-klick` und `insert-klick-kompressor` (Mixer nach einem einfachen Klick
 //! auf den Insert des Kanal-EQ bzw. des Kompressors von „Bass“: Das Fenster ist offen, ge-06).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die App-Szenen (außer `mixer-viele`) im Demo-Projekt
@@ -277,7 +286,7 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
                 let r = ui.ctx().content_rect();
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 kind.set_clip_rect(r);
-                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", kanal_farbe: theme::spurfarbe(3), sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false, instanzen: &[] };
                 eigen::inhalt(&mut kind, &mut d);
             },
             zustand,
@@ -327,6 +336,12 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
     let mut kanal = Kanal::default();
     let art = if szene.starts_with("limiter") {
         EigenArt::Limiter
+    } else if szene.starts_with("clipper") {
+        EigenArt::Clipper
+    } else if szene.starts_with("transient") {
+        EigenArt::Transient
+    } else if szene.starts_with("aufab") {
+        EigenArt::AufAb
     } else if szene.starts_with("werkzeug") {
         EigenArt::Werkzeug
     } else {
@@ -341,6 +356,22 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
             e.deckel_db = -1.0;
             e.ueberabtastung = LimiterUeberabtastung::X4;
             e.true_peak = true;
+        }
+        // OSY-106: die drei kleinen Geräte mit Einstellungen, bei denen man etwas sieht
+        Some(EigenGeraet::Clipper(e)) if !leer => {
+            e.eingang_db = 7.0;
+            e.decke_db = -1.0;
+            e.weichheit = if szene.contains("-weich") { 0.6 } else { 0.0 };
+            e.angleichen = szene.contains("-weich");
+        }
+        Some(EigenGeraet::Transient(e)) if !leer => {
+            e.attack = 0.7;
+            e.sustain = -0.5;
+        }
+        Some(EigenGeraet::AufAb(e)) if !leer => {
+            e.tiefe = 0.8;
+            e.hoehen.pegel_db = -3.0;
+            e.tiefen.auf = 0.6;
         }
         Some(EigenGeraet::Werkzeug(e)) if !leer => {
             e.gain_db = -1.5;
@@ -376,6 +407,22 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         }
         _ => {}
     }
+    // OSY-106: Clipper, Transient-Shaper und Dreiband-Kompressor rechnen hier wirklich, offline
+    // und stumm, über ein erzeugtes Schlagzeug-Muster. Die Anzeige zeigt, was das Gerät meldet.
+    let mut rechner = (!leer && matches!(art, EigenArt::Clipper | EigenArt::Transient | EigenArt::AufAb)).then(|| {
+        t.anzeige.analyzer_an.store(true, Ordering::Relaxed);
+        (osynth_geraete::Instanz::neu(t.clone(), 48_000.0, 800), 0usize)
+    });
+    let mut rechnen = |bloecke: usize| {
+        let Some((inst, pos)) = rechner.as_mut() else { return };
+        for _ in 0..bloecke {
+            let (mut l, mut r): (Vec<f32>, Vec<f32>) = (0..800).map(|i| schlagzeug(*pos + i)).unzip();
+            inst.prozess(&mut l, &mut r, None);
+            *pos += 800;
+        }
+    };
+    // 4,5 s Vorlauf: der Verlauf ist gefüllt
+    rechnen(270);
     // Pegel und Kennzahlen: vor jedem Bild neu, wie von der Engine (die Anzeige liest und leert sie)
     let stark = szene.ends_with("-stark");
     let mono = szene.ends_with("-mono");
@@ -408,7 +455,7 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 let r = ui.ctx().content_rect();
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 kind.set_clip_rect(r);
-                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", kanal_farbe: theme::T_2, sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false, instanzen: &[] };
                 eigen::inhalt(&mut kind, &mut d);
             },
             zustand,
@@ -420,9 +467,32 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         if let Some(t) = hh.state().geteilt.clone() {
             pegel(&t);
         }
+        // ein Bild lang weiterrechnen (800 Samples sind 1/60 s)
+        rechnen(1);
         hh.step();
     }
     speichern(&mut hh, aus, szene, b, h, ppp);
+}
+
+/// Erzeugtes Schlagzeug-Muster bei 48 kHz und 120 BPM (links, rechts): Kick auf jedem Schlag,
+/// Snare auf zwei und vier, Hi-Hat in Achteln, darunter ein leiser Bass. Nur für Bilder.
+fn schlagzeug(i: usize) -> (f32, f32) {
+    let t = i as f64 / 48_000.0;
+    let schlag = 0.5;
+    let im_schlag = t % schlag;
+    let nr = (t / schlag) as usize;
+    let kick = (-im_schlag * 18.0).exp() * (std::f64::consts::TAU * (48.0 + 90.0 * (-im_schlag * 40.0).exp()) * im_schlag).sin() * 0.85;
+    // Rauschen aus dem Zähler (immer gleich)
+    let rausch = |saat: u64| {
+        let z = (i as u64 ^ saat).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((z >> 33) as f64 / (1u64 << 31) as f64) - 0.5
+    };
+    let snare = if nr % 2 == 1 { (-im_schlag * 22.0).exp() * (rausch(17) * 1.1 + (std::f64::consts::TAU * 190.0 * im_schlag).sin() * 0.35) } else { 0.0 };
+    let im_achtel = t % (schlag / 2.0);
+    let hat = (-im_achtel * 70.0).exp() * rausch(99) * 0.28;
+    let bass = (std::f64::consts::TAU * 55.0 * t).sin() * 0.12 * (0.6 + 0.4 * (std::f64::consts::TAU * 0.5 * t).sin());
+    let m = kick + snare + bass;
+    ((m + hat * 0.8) as f32, (m + hat * 1.1) as f32)
 }
 
 fn speichern<S>(hh: &mut Harness<S>, aus: &std::path::Path, szene: &str, b: f32, h: f32, ppp: f32) {
@@ -463,7 +533,7 @@ fn main() {
         osynth::presets::ordner_vorgeben(Some(aus.join(format!("presets-{szene}-{b}"))));
         return fenster_allein(&aus, b, h, ppp, &szene);
     }
-    if ["limiter-fenster", "werkzeug-fenster", "komp-fenster"].iter().any(|v| szene.starts_with(v)) {
+    if ["limiter-fenster", "werkzeug-fenster", "komp-fenster", "clipper-fenster", "transient-fenster", "aufab-fenster"].iter().any(|v| szene.starts_with(v)) {
         return geraet_allein(&aus, b, h, ppp, &szene);
     }
     let tmp = std::env::temp_dir().join(format!("osynth-eq-bild-{}-{szene}-{b}", std::process::id()));
@@ -484,6 +554,8 @@ fn main() {
     // Projekt: ein paar Spuren und Busse, Kanal-EQs mit verschiedenen Kurven
     let viele = szene == "mixer-viele";
     let mut eq_id = String::new();
+    // OSY-106, Szene `klein-kette`: die drei kleinen Geräte auf „Kick“, mit ihren Einstellungen
+    let mut kleine: Vec<(String, EigenGeraet)> = Vec::new();
     hh.state_mut().einstellen(|p, auswahl, reiter| {
         if demo {
             // Demo „Nachtfahrt“: Geräte auf die vorhandenen Spuren, Busse und den Master
@@ -543,10 +615,23 @@ fn main() {
             s.kanal.ausgang = Ausgang::Bus(drums.clone());
         }
         p.master.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(kurve(2)));
+        if szene == "klein-kette" {
+            let k = &mut p.spuren[0].kanal;
+            k.geraete.clear();
+            for g in [
+                EigenGeraet::Clipper(ClipEinstellung { eingang_db: 7.0, decke_db: -1.0, weichheit: 0.3, ..Default::default() }),
+                EigenGeraet::Transient(TransientEinstellung { attack: 0.7, sustain: -0.5, ..Default::default() }),
+                EigenGeraet::AufAb(AufAbEinstellung { tiefe: 0.8, ..Default::default() }),
+            ] {
+                let pl = k.eigenes_geraet_hinzufuegen(g.art());
+                pl.eigen = Some(g.clone());
+                kleine.push((pl.id.clone(), g));
+            }
+        }
         let bass = p.spuren.iter().find(|s| s.name == "Bass").unwrap();
         let kick = p.spuren[0].id.clone();
-        auswahl.spur = Some(bass.id.clone());
-        *reiter = if matches!(szene.as_str(), "kette" | "menue") { UntenReiter::Geraete } else { UntenReiter::Mixer };
+        auswahl.spur = Some(if szene == "klein-kette" { kick.clone() } else { bass.id.clone() });
+        *reiter = if matches!(szene.as_str(), "kette" | "menue" | "klein-kette") { UntenReiter::Geraete } else { UntenReiter::Mixer };
         let bass_id = bass.id.clone();
         if let Some(g) = p.spur_mut(&bass_id).and_then(|s| s.kanal.geraete.first_mut()) {
             g.sidechain.push(SidechainQuelle { kanal: kick, abgriff: Abgriff::VorFader });
@@ -558,6 +643,16 @@ fn main() {
     let e = beispiel();
     let t = geteilt_fuer(&e);
     eigen::anzeige_vorgeben(&hh.ctx, &eq_id, t.clone());
+    // die kleinen Geräte rechnen offline über das Schlagzeug-Muster; die Kette zeigt ihre Anzeige
+    for (id, g) in &kleine {
+        let geteilt = Geteilt::neu(g);
+        let mut inst = osynth_geraete::Instanz::neu(geteilt.clone(), 48_000.0, 800);
+        for b in 0..270 {
+            let (mut l, mut r): (Vec<f32>, Vec<f32>) = (0..800).map(|i| schlagzeug(b * 800 + i)).unzip();
+            inst.prozess(&mut l, &mut r, None);
+        }
+        eigen::anzeige_vorgeben(&hh.ctx, id, geteilt);
+    }
     match szene.as_str() {
         "app-fenster" => {
             eigen::oeffnen(&hh.ctx, &eq_id);

@@ -4,11 +4,12 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "OSYNTH: eigene Geräte (Kanal-EQ, Kompressor) und ihre DSP-Bausteine. Kein I/O, keine Oberfläche; im Audio-Thread ohne Speicherreservierung."
+description = "OSYNTH: eigene Geräte (Kanal-EQ, Kompressor, Limiter, Multiband) und ihre DSP-Bausteine. Kein I/O, keine Oberfläche; im Audio-Thread ohne Speicherreservierung."
 
 [dependencies]
 osynth-modell = { path = "../osynth-modell" }
-# Spektrum für den Analyzer (nur auf der Seite der Oberfläche, nie im Audio-Thread)
+# Spektrum für den Analyzer (auf der Seite der Oberfläche) und die linearphasigen Bandfilter der
+# Multiband-Dynamik (im Audio-Thread, mit vorab reserviertem Arbeitsspeicher: `process_with_scratch`)
 rustfft = "6.4"
 
 [dev-dependencies]

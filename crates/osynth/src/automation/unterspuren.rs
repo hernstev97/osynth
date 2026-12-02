@@ -225,7 +225,7 @@ impl Unterspuren {
                 let wert = k.automation.kurven[ki].wert_bei(u.position).filter(|_| liest).or_else(|| modellwert(k, &ziel));
                 let name = ziel_name(p, k, &ziel, &listen);
                 kopf_grund(&pa_k, kopf, farbe);
-                let eigen_b = super::eigen_bereich(k, &ziel);
+                let eigen_b = super::eigen_bereich_gezeigt(ui.ctx(), k, &ziel);
                 let wt = wert.map(|w| super::wert_text_mit(&ziel, w, eigen_b)).unwrap_or_else(|| "—".into());
                 let wb = malen::textbreite(&pa_k, &wt, theme::schrift(theme::FS_NEBEN));
                 pa_k.text(pos2(kopf.max.x - theme::abstand::L, kopf.center().y), Align2::RIGHT_CENTER, &wt, theme::schrift(theme::FS_NEBEN), theme::T_2);

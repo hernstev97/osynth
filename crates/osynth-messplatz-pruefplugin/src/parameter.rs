@@ -29,9 +29,17 @@ pub const PARAM_ATTACK_S: u32 = 12;
 pub const PARAM_RELEASE_S: u32 = 13;
 pub const PARAM_AUFHOLUNG_DB: u32 = 14;
 pub const PARAM_PERIODE: u32 = 15;
+/// Bandkompressor: Verzögerung des Kammfilters in Samples (0 = ohne)
+pub const PARAM_KAMM: u32 = 16;
+/// Bandkompressor: 1 = der Detektor hört auf den Neben-Eingang (Sidechain)
+pub const PARAM_SIDECHAIN: u32 = 17;
+/// Frequenzweiche: 0 Butterworth 2., 1 Linkwitz-Riley 2., 2 Linkwitz-Riley 4. Ordnung
+pub const PARAM_TYP: u32 = 18;
+/// Frequenzweiche: 0 tief, 1 hoch, 2 hoch gedreht, 3 Summe, 4 Summe mit gedrehtem Hochpass
+pub const PARAM_ZWEIG: u32 = 19;
 
 /// Anzahl der Parameter.
-pub const ANZAHL: usize = 15;
+pub const ANZAHL: usize = 19;
 
 /// Längste Verzögerung in Samples und längste Periode des Kompressors, die das Plugin annimmt
 /// (Obergrenze der Parameter `samples` und `periode`). So viel Speicher je Kanal hält es vor.
@@ -49,9 +57,12 @@ pub const GERAET_KUBIK: f64 = 7.0;
 pub const GERAET_CLIP: f64 = 8.0;
 pub const GERAET_TANH: f64 = 9.0;
 pub const GERAET_KOMPRESSOR: f64 = 10.0;
+pub const GERAET_BANDKOMPRESSOR: f64 = 11.0;
+pub const GERAET_LIN_FIR: f64 = 12.0;
+pub const GERAET_WEICHE: f64 = 13.0;
 
 /// Anzeigename und JSON-Name (`geraet`) je Geräteart, Index = Wert des Parameters.
-pub const GERAETE: [(&str, &str); 11] = [
+pub const GERAETE: [(&str, &str); 14] = [
     ("Durchleitung", "durch"),
     ("Verzögerung", "verzoegerung"),
     ("Glocke", "glocke"),
@@ -63,6 +74,9 @@ pub const GERAETE: [(&str, &str); 11] = [
     ("Clip", "clip"),
     ("Tanh", "tanh"),
     ("Kompressor", "kompressor"),
+    ("Bandkompressor", "bandkompressor"),
+    ("Linearphasiger Tiefpass", "lin_fir"),
+    ("Frequenzweiche", "weiche"),
 ];
 
 /// Beschreibung eines Parameters.
@@ -86,7 +100,7 @@ const fn p(id: u32, name: &'static str, min: f64, max: f64, standard: f64, gestu
 
 /// Alle Parameter, Index = ID − 1.
 pub const PARAMETER: [ParamBeschreibung; ANZAHL] = [
-    p(PARAM_GERAET, "geraet", 0.0, 10.0, GERAET_DURCH, true, ""),
+    p(PARAM_GERAET, "geraet", 0.0, 13.0, GERAET_DURCH, true, ""),
     p(PARAM_F0, "f0", 0.0, 65536.0, 1000.0, false, "Hz"),
     p(PARAM_Q, "q", 0.0, 64.0, std::f64::consts::FRAC_1_SQRT_2, false, ""),
     p(PARAM_GAIN_DB, "gain_db", -64.0, 64.0, 0.0, false, "dB"),
@@ -101,6 +115,10 @@ pub const PARAMETER: [ParamBeschreibung; ANZAHL] = [
     p(PARAM_RELEASE_S, "release_s", 0.0, 16.0, 0.1, false, "s"),
     p(PARAM_AUFHOLUNG_DB, "aufholung_db", -64.0, 64.0, 0.0, false, "dB"),
     p(PARAM_PERIODE, "periode", 0.0, MAX_SAMPLES as f64, 48.0, true, "Samples"),
+    p(PARAM_KAMM, "kamm", 0.0, MAX_SAMPLES as f64, 0.0, true, "Samples"),
+    p(PARAM_SIDECHAIN, "sidechain", 0.0, 1.0, 0.0, true, ""),
+    p(PARAM_TYP, "typ", 0.0, 2.0, 2.0, true, ""),
+    p(PARAM_ZWEIG, "zweig", 0.0, 4.0, 0.0, true, ""),
 ];
 
 /// Die Werte aller Parameter (natürliche Werte, nicht normiert), Index = ID − 1.
@@ -192,6 +210,18 @@ pub fn referenz_aus_werten(w: &Werte) -> Referenz {
             aufholung_db: v(PARAM_AUFHOLUNG_DB),
             periode: ganz(PARAM_PERIODE),
         },
+        11 => Referenz::Bandkompressor {
+            schwelle_db: v(PARAM_SCHWELLE_DB),
+            ratio: v(PARAM_RATIO),
+            knie_db: v(PARAM_KNIE_DB),
+            attack_s: v(PARAM_ATTACK_S),
+            release_s: v(PARAM_RELEASE_S),
+            periode: ganz(PARAM_PERIODE),
+            kamm: ganz(PARAM_KAMM),
+            sidechain: ganz(PARAM_SIDECHAIN) == 1,
+        },
+        12 => Referenz::LinFir { f0, samples: ganz(PARAM_SAMPLES) },
+        13 => Referenz::Weiche { f0, typ: ganz(PARAM_TYP), zweig: ganz(PARAM_ZWEIG) },
         _ => Referenz::Durch,
     }
 }
@@ -221,6 +251,19 @@ pub fn einstellung(r: &Referenz) -> Vec<(u32, f64)> {
             (PARAM_AUFHOLUNG_DB, aufholung_db),
             (PARAM_PERIODE, periode as f64),
         ],
+        Referenz::Bandkompressor { schwelle_db, ratio, knie_db, attack_s, release_s, periode, kamm, sidechain } => vec![
+            (PARAM_GERAET, GERAET_BANDKOMPRESSOR),
+            (PARAM_SCHWELLE_DB, schwelle_db),
+            (PARAM_RATIO, ratio),
+            (PARAM_KNIE_DB, knie_db),
+            (PARAM_ATTACK_S, attack_s),
+            (PARAM_RELEASE_S, release_s),
+            (PARAM_PERIODE, periode as f64),
+            (PARAM_KAMM, kamm as f64),
+            (PARAM_SIDECHAIN, if sidechain { 1.0 } else { 0.0 }),
+        ],
+        Referenz::LinFir { f0, samples } => vec![(PARAM_GERAET, GERAET_LIN_FIR), (PARAM_F0, f0), (PARAM_SAMPLES, samples as f64)],
+        Referenz::Weiche { f0, typ, zweig } => vec![(PARAM_GERAET, GERAET_WEICHE), (PARAM_F0, f0), (PARAM_TYP, typ as f64), (PARAM_ZWEIG, zweig as f64)],
     }
 }
 

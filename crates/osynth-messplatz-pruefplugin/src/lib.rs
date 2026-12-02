@@ -283,22 +283,24 @@ impl<const FEST: u32> PluginMainThreadParams for Haupt<'_, FEST> {
 }
 
 impl<const FEST: u32> PluginAudioPortsImpl for Haupt<'_, FEST> {
-    fn count(&self, _is_input: bool) -> u32 {
-        1
+    /// Zwei Eingänge (Haupt-Eingang und Neben-Eingang „Sidechain“), ein Ausgang.
+    fn count(&self, is_input: bool) -> u32 {
+        if is_input { 2 } else { 1 }
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
-        if index != 0 {
-            return;
+        match (index, is_input) {
+            (0, _) => writer.set(&AudioPortInfo {
+                id: ClapId::new(0),
+                name: if is_input { b"Eingang" } else { b"Ausgang" },
+                channel_count: 2,
+                flags: AudioPortFlags::IS_MAIN,
+                port_type: Some(AudioPortType::STEREO),
+                in_place_pair: None,
+            }),
+            (1, true) => writer.set(&AudioPortInfo { id: ClapId::new(1), name: b"Sidechain", channel_count: 2, flags: AudioPortFlags::empty(), port_type: Some(AudioPortType::STEREO), in_place_pair: None }),
+            _ => {}
         }
-        writer.set(&AudioPortInfo {
-            id: ClapId::new(0),
-            name: if is_input { b"Eingang" } else { b"Ausgang" },
-            channel_count: 2,
-            flags: AudioPortFlags::IS_MAIN,
-            port_type: Some(AudioPortType::STEREO),
-            in_place_pair: None,
-        });
     }
 }
 
@@ -389,11 +391,17 @@ impl<'a, const FEST: u32> PluginAudioProcessor<'a, Geteilt, Haupt<'a, FEST>> for
             }
             *z = Some(o);
         }
+        // Neben-Eingang (Sidechain): zweiter Eingangs-Port, wenn der Host ihn füllt
+        let mut neben: [Option<*mut f32>; 2] = [None; 2];
+        for (c, z) in neben.iter_mut().enumerate() {
+            *z = ein.get(1).and_then(|b| kanal(b, c));
+        }
         // Stück für Stück zwischen den Parameter-Ereignissen: jedes wirkt ab seinem Sample
         let stueck = |rechner: &mut Rechner, von: usize, bis: usize| {
             for (c, z) in zeiger.iter().enumerate() {
                 if let Some(o) = z {
-                    rechner.kanal(c, unsafe { std::slice::from_raw_parts_mut(o.add(von), bis - von) });
+                    let sc = neben[c].map(|p| unsafe { std::slice::from_raw_parts(p.add(von) as *const f32, bis - von) });
+                    rechner.kanal_mit(c, unsafe { std::slice::from_raw_parts_mut(o.add(von), bis - von) }, sc);
                 }
             }
         };

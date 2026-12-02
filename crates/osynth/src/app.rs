@@ -117,6 +117,8 @@ pub struct App {
     /// Projekt ließ sich nicht öffnen (z. B. gesperrt): Ordner, Grund
     oeffnen_fehler: Option<(PathBuf, String)>,
     autosicherung_fehler: bool,
+    /// Projektzeit (OSY-107): In diesem Bild meldete ein fremdes Plugin-Fenster eine Bedienung
+    zeit_plugin_bedient: bool,
     /// Startmarker in Schlägen: Hier beginnt Play, hierhin kehrt Stop zurück (nicht im Projekt
     /// gespeichert, wie Logics Playhead-Position)
     startmarker: f64,
@@ -470,6 +472,7 @@ impl App {
             aufnahme_lauf: Vec::new(),
             oeffnen_fehler,
             autosicherung_fehler: false,
+            zeit_plugin_bedient: false,
             startmarker: 0.0,
             duplizieren_wartet: None,
             loeschen_wartet: None,
@@ -616,6 +619,12 @@ impl App {
             Befehl::Abspielen | Befehl::Aufnahme => {
                 if !self.status.spielt {
                     self.befehl(Befehl::Springen(self.startmarker));
+                    // Lautheitsmessung der Limiter beginnt mit der Wiedergabe neu (wo nicht
+                    // abgeschaltet). Der Rechenkern eines Geräts sieht den Transport nicht;
+                    // die Anwendung setzt den Zähler, den sein Audio-Thread je Block liest.
+                    if let Some(e) = &self.engine {
+                        crate::eigen::limiter::messungen_bei_start_zuruecksetzen(&self.sitzung.projekt, |id| e.geraet(id));
+                    }
                 }
                 self.befehl(b);
             }
@@ -686,6 +695,8 @@ impl App {
                     midi_aufnahme_uebernehmen(&mut self.sitzung.projekt, &spur_id, noten, regler, position, &mut self.aufnahme_lauf);
                 }
                 Ereignis::ParameterGeaendert { plugin_id, param_id, wert } => {
+                    // Projektzeit (OSY-107): Drehen im Fenster eines fremden Plugins ist Arbeit
+                    self.zeit_plugin_bedient = true;
                     // Automation (OSY-21): ein Dreh im Plugin-Fenster kann aufgezeichnet werden
                     self.automation.plugin_wert(&self.sitzung.projekt, self.status.position, &plugin_id, param_id, wert);
                     for k in self.sitzung.projekt.kanaele_mut() {
@@ -737,7 +748,10 @@ impl App {
                     }
                 }
                 // OSY-21: Regler im Plugin-Fenster angefasst bzw. losgelassen (Touch, Latch)
-                Ereignis::ParameterGeste { plugin_id, param_id, beginn } => self.automation.plugin_geste(&self.sitzung.projekt, &plugin_id, param_id, beginn),
+                Ereignis::ParameterGeste { plugin_id, param_id, beginn } => {
+                    self.zeit_plugin_bedient = true;
+                    self.automation.plugin_geste(&self.sitzung.projekt, &plugin_id, param_id, beginn)
+                }
                 Ereignis::PluginFensterGeschlossen { .. } => {}
                 Ereignis::SchutzAusgeloest { grund } => {
                     self.schutz_zaehler += 1;
@@ -2397,6 +2411,8 @@ impl App {
         let t0 = Instant::now();
         let ctx = ui.ctx().clone();
         let mut aktionen = Vec::new();
+        // Projektzeit (OSY-107): Eingabe im Hauptfenster, bevor Dialoge und Kürzel sie verbrauchen
+        let eingabe = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
         self.beenden_schritt(&ctx);
 
         // Eingänge
@@ -2428,9 +2444,16 @@ impl App {
         if self.werkzeug_lauf.bereich_pruefen(&self.status) {
             aktionen.push(Aktion::Engine(Befehl::Stop));
         }
-        // Fenster der eigenen Geräte (OSY-29 / OSY-99), vor den Kürzeln: Entf und Esc gehören dort dem Gerät
+        // Fenster der eigenen Geräte (OSY-29), vor den Kürzeln: Entf und Esc gehören dort dem Gerät
+        // Q-Zählung des Kanal-EQ ist eine Programmeinstellung (OSY-83)
+        crate::eigen::eq::guete_zaehlung_setzen(&ctx, self.einst.eq_guete);
+        crate::eigen::verlauf_melden(&ctx, self.verlauf.kann_zurueck(), self.verlauf.kann_vor());
+        // Sampler (OSY-99): Kontext für sein Fenster
         self.sampler_kontext_vorbereiten(&ctx);
         crate::eigen::fenster_zeigen(&ctx, &mut self.sitzung.projekt, &self.status, self.engine.as_ref());
+        // Projektzeit (OSY-107) weiterzählen, vor der Kopfzeile, die sie im Projektmenü zeigt
+        let taetig = eingabe || crate::eigen::eingabe(&ctx) || std::mem::take(&mut self.zeit_plugin_bedient) || es_laeuft_etwas(&self.status);
+        self.sitzung.zeit_tick(Instant::now(), taetig);
         self.tasten(&ctx, &mut aktionen);
 
         // Aufbau nach F: Kopf 56, Leiste 60, rechts/unten 6 Rand, 6 Abstand
@@ -2607,6 +2630,16 @@ impl App {
             ctx.request_repaint();
         }
     }
+}
+
+/// Projektzeit (OSY-107): Läuft oder klingt gerade etwas? Wiedergabe, Aufnahme, Vorhören aus
+/// der Bibliothek oder Ton am Master (jemand spielt ein Instrument oder sucht im Fenster eines
+/// Plugins nach einem Klang). Dann zählt die Zeit als gearbeitet, auch ohne Eingabe.
+pub fn es_laeuft_etwas(st: &Status) -> bool {
+    st.spielt
+        || st.nimmt_auf
+        || st.vorhoeren.is_some()
+        || st.pegel.iter().any(|(id, p)| id == "master" && p.spitze.iter().any(|s| *s >= crate::projektzeit::TON_SCHWELLE))
 }
 
 // ---------------------------------------------------------------------------

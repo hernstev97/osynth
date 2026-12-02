@@ -92,6 +92,35 @@ fn projektmenue_beenden(ui: &mut egui::Ui, aktionen: &mut Vec<Aktion>) {
     }
 }
 
+/// Projektzeit (OSY-107, wie der Projekttimer in FL Studio) im Projektmenü: zwei stille Zeilen
+/// unter dem Projektnamen, „Geöffnet“ und „Gearbeitet“. Nur Anzeige, nichts zu klicken. Solange
+/// „Gearbeitet“ weiterzählt, steht die Zahl in heller Schrift, im Leerlauf gedämpft. Die
+/// Kopfzeile selbst bleibt unverändert (Stevens Entscheidung vom 2.12.).
+fn projektmenue_zeit(ui: &mut egui::Ui, zeit: projektstand::Arbeitszeit, arbeitet: bool) {
+    ui.add_space(4.0);
+    malen::menue_trenner(ui);
+    malen::menue_titel(ui, "Projektzeit");
+    let schwelle = crate::projektzeit::LEERLAUF_SCHWELLE.as_secs();
+    let zeilen = [
+        ("Geöffnet", zeit.geoeffnet_s, theme::T_2, "So lange war dieses Projekt insgesamt in OSYNTH geöffnet.".to_string()),
+        (
+            "Gearbeitet",
+            zeit.aktiv_s,
+            if arbeitet { theme::T_HI } else { theme::T_2 },
+            format!("So lange wurde an diesem Projekt gearbeitet: Wiedergabe, Aufnahme und alles, was klingt, zählt; dazu jede Eingabe und die {schwelle} Sekunden danach. Leerlauf zählt nicht."),
+        ),
+    ];
+    for (name, sekunden, farbe, hilfe) in zeilen {
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width().max(220.0), theme::H_S), Sense::hover());
+        let wert = crate::projektzeit::text(sekunden);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name}: {wert}")));
+        let p = ui.painter();
+        p.text(pos2(rect.min.x + theme::abstand::M, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::T_2);
+        p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, &wert, theme::schrift(theme::FS_TEXT), farbe);
+        resp.on_hover_text(hilfe);
+    }
+}
+
 impl Kopf {
     /// Varispeed-Feld (OSY-22), wie in Logics Anzeige: Klick öffnet das Menü mit An/Aus, Modus
     /// und Anzeige; senkrecht ziehen ändert den Wert (und schaltet ein), Doppelklick: eingeben.
@@ -176,7 +205,8 @@ impl Kopf {
         let tx = pr.min.x + theme::abstand::M;
         p.text(pos2(tx, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(theme::FS_BASIS), if pz.hover || pz.an { theme::WEISS } else { theme::T_HI });
         malen::icon(&p, Icon::Chevron, pos2(tx + tb + theme::abstand::XS + theme::ICON_S / 2.0, cy), theme::ICON_S, if pz.hover || pz.an { theme::T_2 } else { theme::T_3 });
-        self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen);
+        let (zeit, arbeitet) = (d.sitzung.projektzeit(), d.sitzung.zeit_arbeitet(std::time::Instant::now()));
+        self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen, zeit, arbeitet);
         x = pr.max.x + theme::abstand::S;
 
         let kopf_kompakt = theme::vorschlag("kopf-kompakt");
@@ -377,7 +407,8 @@ impl Kopf {
         let _ = ppp;
     }
 
-    fn projektmenue(&mut self, resp: &egui::Response, titel: &mut String, zuletzt: &[PathBuf], aktionen: &mut Vec<Aktion>) {
+    #[allow(clippy::too_many_arguments)]
+    fn projektmenue(&mut self, resp: &egui::Response, titel: &mut String, zuletzt: &[PathBuf], aktionen: &mut Vec<Aktion>, zeit: projektstand::Arbeitszeit, arbeitet: bool) {
         if self.oeffnen == Some("projekt") {
             self.oeffnen = None;
             egui::Popup::open_id(&resp.ctx, egui::Popup::default_response_id(resp));
@@ -439,6 +470,7 @@ impl Kopf {
                 if r.lost_focus() {
                     self.titel = None;
                 }
+                projektmenue_zeit(ui, zeit, arbeitet);
                 projektmenue_beenden(ui, aktionen);
             });
     }

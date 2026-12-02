@@ -45,6 +45,8 @@ pub mod tasten;
 pub mod verlauf;
 pub mod wellenform;
 pub mod sitzung;
+// OSY-107: Projektzeit (geöffnet, gearbeitet), Anzeige im Projektmenü
+pub mod projektzeit;
 // Paket P (Arbeitsfluss): Bildlaufleiste der Pianoroll, Hülle um `widgets::bildlaufleiste`
 pub mod bildlauf;
 // Paket P: Anschlag-Spur (OSY-13), Logik ohne Zeichnung

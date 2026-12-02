@@ -1,4 +1,5 @@
-//! Eigenes Gerät aus `osynth-geraete` als Kandidat: `eigen:kanal-eq`, `eigen:kompressor`.
+//! Eigenes Gerät aus `osynth-geraete` als Kandidat: `eigen:kanal-eq`, `eigen:kompressor`,
+//! `eigen:werkzeug`, `eigen:limiter`.
 //!
 //! ## Was der Kandidat tut
 //! Er hält die Einstellungen als [`EigenGeraet`] (wie das Projektmodell) und daneben das
@@ -22,8 +23,9 @@
 //! ## Parameter
 //! IDs, Bereiche und Namen kommen aus `osynth_modell::geraete` (`eq_param`, `komp_param`).
 //! [`Kandidat::parameter`] nennt, was [`EigenGeraet::parameter`] nennt: beim Kompressor alles,
-//! beim Kanal-EQ „Ausgang“ (0), „Gain-Skalierung“ (1) und die Parameter der angelegten Bänder.
-//! Setzen kann man jede belegte ID, auch die eines Bands, das es noch nicht gibt.
+//! beim Kanal-EQ die globalen Parameter (IDs 0 bis 8, siehe unten) und die Parameter der
+//! angelegten Bänder. Setzen kann man jede belegte ID, auch die eines Bands, das es noch nicht
+//! gibt.
 //!
 //! `stufen` zählt wie bei fremden Plugins die Schritte, also Werte − 1 (Schalter: 1); Stufe `i`
 //! liegt bei `i / stufen`.
@@ -62,9 +64,93 @@
 //! parameter_setzen_text(20, "6")      // 16 + 4: Band 1 Gain
 //! ```
 //!
-//! Für ein anderes Filter zusätzlich Art (18), Q (21) und bei Shelf, Hoch- und Tiefpass die
-//! Flanke (22). Gain wirkt nur bei Glocke, Shelf und Kippe. Die Gain-Skalierung (ID 1, 0…2,
-//! Vorgabe 1) multipliziert die Gains aller Bänder.
+//! Für ein anderes Filter zusätzlich Art (18), Q (21) und die Flanke (22). Gain wirkt nur bei
+//! Glocke, Shelf und den Kippen. Die Gain-Skalierung (ID 1, 0…2, Vorgabe 1) multipliziert die
+//! Gains aller Bänder.
+//!
+//! ## Seit OSY-59: zweiter Block je Band und globale Parameter
+//! Je Band liegt ein zweiter Block bei `400 + 16 · platz + k`
+//! ([`osynth_modell::eq_param::band_ext`]):
+//!
+//! | k | Parameter | Bereich | neu angelegt |
+//! |---|---|---|---|
+//! | 0 | Form (`FORM`) | die acht Arten von oben, dazu Kipp-Shelf, Flache Kippe, Allpass | Glocke |
+//! | 1 | Steilwand (`STEILWAND`) | Aus/An; nur Hoch- und Tiefpass (Brickwall statt der Flanke) | Aus |
+//! | 2 | Rechenstand (`STAND`) | 0 = wie bis r521, 1 = aktuell; steht nicht in der Liste | 1 |
+//!
+//! „Art“ (k = 2 im ersten Block) kennt weiter nur die acht alten Arten (so trifft Automation
+//! aus alten Projekten dieselbe Art); für die neuen Formen „Form“ setzen. Die Flanke gilt jetzt
+//! auch für Glocke, Kerbe und Bandpass (12, 24, 36, 48, 72, 96 dB/Okt; 6 und 18 rechnen wie die
+//! nächste Stufe darunter), für Kipp-Shelf und Allpass (alle acht Stufen).
+//!
+//! Q zählt wie im Projekt (eigene Zählung): Glocke, Kerbe, Bandpass Mittenfrequenz durch
+//! Bandbreite; Shelf, Kipp-Shelf, Hoch-, Tiefpass, Allpass 0,7071 = Butterworth. Pro-Q 4 zeigt
+//! bei jeder Art das √2-fache: Für dieselbe Kurve also **Q des Vorbilds · 0,7071** setzen.
+//!
+//! Globale Parameter:
+//!
+//! | ID | Parameter | Bereich | Vorgabe |
+//! |---|---|---|---|
+//! | 0 | Ausgang | −36 … +36 dB | 0 dB |
+//! | 1 | Gain-Skalierung | 0 … 2 (0 … 200 %) | 1 |
+//! | 2 | Phasenmodus | Ohne Latenz, Natürliche Phase, Lineare Phase | Ohne Latenz |
+//! | 3 | Auflösung (nur Lineare Phase) | Niedrig, Mittel, Hoch, Sehr hoch, Maximal | Mittel |
+//! | 4 | Charakter | Sauber, Dezent, Warm | Sauber |
+//! | 5 | Auto Gain | Aus/An | Aus |
+//! | 6 | Balance | −1 … +1 | 0 |
+//! | 7 | Balance-Art | Links/Rechts, Mitte/Seite | Links/Rechts |
+//! | 8 | Phase drehen | Aus/An | Aus |
+//!
+//! Phasenmodus und Auflösung bestimmen die Latenz (0 / 320 / 3072 … 66 560 Samples bei 48 kHz)
+//! und gelten für ein laufendes Gerät nicht mehr: erst setzen, dann `neu_starten` (das legt
+//! das Gerät mit dem neuen Modus an; `latenz()` stimmt danach).
+//!
+//! ## Ein Band in der Multiband-Dynamik anlegen (`eigen:multiband`)
+//! Sechs Plätze (0…5), in der Werkseinstellung ist keiner belegt. Die ID eines Band-Parameters
+//! ist `16 + 32 · platz + k` ([`osynth_modell::multiband_param::band`]): k = 0 angelegt, 1 an,
+//! 2 von (Hz), 3 bis (Hz), 4 Flanke unten, 5 Flanke oben (dB/Okt), 6 Art (Kompression,
+//! Expansion), 7 Schwelle, 8 Bereich, 9 Ratio, 10 Knie, 11 Attack, 12 Release (0…1),
+//! 13 Lookahead (ms), 14 Pegel, 15 Balance Mitte/Seite, 16 Kopplung (0…2), 17 Kanal, 18 Quelle,
+//! 19 Erkennung frei, 20 und 21 ihr Bereich, 22 Solo, 23 Stumm, 24 Abhören. Global: 0 Modus
+//! (Dynamisch, Linear, Minimal), 1 Überabtastung (Aus, 2×, 4×), 2 Lookahead, 3 Mix (0…2),
+//! 4 Eingang, 5 Ausgang. Wie beim Kanal-EQ legt das Setzen eines Band-Parameters das Band an;
+//! ein neues Band ist neutral (Bereich 0 dB). Modus, Überabtastung und Lookahead-Schalter
+//! bestimmen die Latenz und gelten ab dem nächsten [`Kandidat::neu_starten`].
+//!
+//! ## Limiter (`eigen:limiter`)
+//! IDs und Bereiche aus [`osynth_modell::limiter_param`]. Die gemeldete Latenz hängt nur an der
+//! Abtastrate (48 kHz: 412 Samples), an keiner Einstellung.
+//!
+//! | ID | Parameter | Bereich | Werkseinstellung |
+//! |---|---|---|---|
+//! | 0 | Verstärkung | 0 … +30 dB | 0 dB |
+//! | 3 | Lookahead | 0 … 5 ms | 1,5 ms |
+//! | 6 | Kopplung Transienten | 0 … 1 (auch „50 %“) | 1 |
+//! | 7 | Kopplung Release | 0 … 1 | 1 |
+//! | 9 | True Peak | Aus/An | An |
+//! | 10 | DC-Filter | Aus/An | Aus |
+//! | 12 | 1:1 Abhören | Aus/An | Aus |
+//! | 13 | Differenz abhören | Aus/An | Aus |
+//! | 14 | Rauschformung | 0 Flach, 1 Einfach, 2 Optimiert, 3 Gewichtet | Optimiert |
+//! | 15 | Sidechain löst aus | Aus/An (der Messplatz legt keine Sidechain an: ohne Wirkung) | Aus |
+//! | 16 | Stil | 0 Klar, 1 Transparent, 2 Druckvoll, 3 Laut, 4 Sanft, 5 Wuchtig, 6 Ausgewogen, 7 Gruppe | Klar |
+//! | 17 | Überabtastung | 0 Aus, 1 = 2×, 2 = 4×, 3 = 8×, 4 = 16×, 5 = 32× | Aus |
+//! | 18 | Dithering | 0 Aus, 1 = 16 Bit, 2 = 24 Bit, 3 = 18 Bit, 4 = 20 Bit, 5 = 22 Bit | Aus |
+//! | 19 | Deckel | −30 … 0 dB (dBTP, wenn True Peak an ist) | −1 dB |
+//! | 20 | Attack | 0 … 10 000 ms (Reglerweg 10 s · n⁴) | 250 ms |
+//! | 21 | Release | 0 … 10 000 ms (Reglerweg (19 · n)³ ms, Ende 10 s) | 200 ms |
+//!
+//! Die IDs 1, 2, 4, 5, 8 und 11 (Deckel, Stil, Attack, Release, Überabtastung, Dithering) gibt
+//! es weiter, mit Stufenzahl und Bereich von vor OSY-60 (Deckel −12 … 0 dB, fünf Stile,
+//! Attack und Release 10 … 1000 ms logarithmisch, Überabtastung bis 8×, Dither 16 und 24 Bit):
+//! Automation aus alten Projekten liegt normiert vor und trifft so dieselben Werte wie damals.
+//! Messreihen benutzen die IDs 16 bis 21.
+//!
+//! Die Stile entsprechen denen von Pro-L 2 so: Transparent → Transparent (1), Punchy → Wuchtig
+//! (5), Dynamic → Druckvoll (2), Allround → Ausgewogen (6), Aggressive → Laut (3), Modern →
+//! Klar (0), Bus → Gruppe (7), Safe → Sanft (4). Dieselbe Fallliste für beide erzeugt
+//! `tools/messplatz/reihe_l_limiter.py`; der Abgleich steht in
+//! `docs/messungen/messplatz/l-limiter/bericht.md`.
 use super::anzeige::{Einheit, gleich_machen, zahl_lesen};
 use super::{Kandidat, Parameter};
 use crate::aufnahme::{KandidatInfo, ParamStand, Stereo};
@@ -89,15 +175,22 @@ pub struct EigenKandidat {
     zustand_sha: Option<String>,
 }
 
-/// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`, `eigen:sampler`.
+/// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`,
+/// `eigen:multiband`, `eigen:sampler`, `eigen:clipper`, `eigen:transient`, `eigen:auf-ab`.
 pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
     match spec.strip_prefix("eigen:") {
         Some("kanal-eq") => Ok(EigenArt::KanalEq),
         Some("kompressor") => Ok(EigenArt::Kompressor),
         Some("werkzeug") => Ok(EigenArt::Werkzeug),
         Some("limiter") => Ok(EigenArt::Limiter),
+        Some("multiband") => Ok(EigenArt::Multiband),
         Some("sampler") => Ok(EigenArt::Sampler),
-        _ => Err(format!("„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“ und „eigen:sampler“")),
+        Some("clipper") => Ok(EigenArt::Clipper),
+        Some("transient") => Ok(EigenArt::Transient),
+        Some("auf-ab") => Ok(EigenArt::AufAb),
+        _ => Err(format!(
+            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“ und „eigen:auf-ab“"
+        )),
     }
 }
 
@@ -208,16 +301,34 @@ impl Kandidat for EigenKandidat {
     }
 
     fn rechnen(&mut self, ein: &Stereo) -> Result<Stereo, String> {
+        self.rechnen_mit(ein, None)
+    }
+
+    fn hat_sidechain(&mut self) -> bool {
+        true
+    }
+
+    /// Das Sidechain-Signal geht je Block an `Instanz::prozess`, so wie die Engine es übergibt.
+    /// Ob das Gerät darauf hört, entscheidet seine Einstellung (z. B. die Dynamik-Quelle).
+    fn rechnen_mit(&mut self, ein: &Stereo, sidechain: Option<&Stereo>) -> Result<Stereo, String> {
         if ein.l.len() != ein.r.len() {
             return Err(format!("Eingang: links {} Samples, rechts {}", ein.l.len(), ein.r.len()));
         }
+        if let Some(sc) = sidechain
+            && (sc.l.len() != ein.len() || sc.r.len() != ein.len())
+        {
+            return Err(format!("Sidechain: {} / {} Samples, das Hauptsignal hat {}", sc.l.len(), sc.r.len(), ein.len()));
+        }
         let mut aus = ein.clone();
         self.zeiten.clear();
-        for (l, r) in aus.l.chunks_mut(self.blockgroesse).zip(aus.r.chunks_mut(self.blockgroesse)) {
+        let b = self.blockgroesse;
+        for (i, (l, r)) in aus.l.chunks_mut(b).zip(aus.r.chunks_mut(b)).enumerate() {
             // wie `Kern::prozess` der Engine: FTZ/DAZ für die Dauer des Blocks
             let _schutz = Schutz::an();
+            let von = i * b;
+            let neben = sidechain.map(|sc| [&sc.l[von..von + l.len()], &sc.r[von..von + l.len()]]);
             let t0 = Instant::now();
-            self.instanz.prozess(l, r, None);
+            self.instanz.prozess(l, r, neben);
             self.zeiten.push(t0.elapsed().as_nanos() as u64);
         }
         Ok(aus)

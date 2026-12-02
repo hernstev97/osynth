@@ -19,10 +19,12 @@ impl eframe::App for Schau {
         let mut d = eigen::Inhalt {
             pl: &mut self.pl,
             kanal_name: "Sampler",
+            kanal_farbe: osynth::theme::spurfarbe(3),
             sc_wahl: &[],
             status: &self.status,
             geteilt: Some(&self.geteilt),
             schliessbar: false,
+            instanzen: &[],
         };
         eigen::inhalt(ui, &mut d);
     }

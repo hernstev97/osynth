@@ -58,9 +58,26 @@ pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
         }
     }
     for id in 0..art.param_anzahl() {
-        if let Some((platz, _)) = eq_param::zerlegen(id).filter(|_| matches!(neu, EigenGeraet::KanalEq(_)))
-            && uebersprungen.contains(&platz)
-        {
+        if matches!(neu, EigenGeraet::KanalEq(_)) {
+            // beide Parameterblöcke eines Bands (ab ID 16 und ab `EXT_BASIS`)
+            if let Some((platz, _)) = eq_param::zerlegen(id).or_else(|| eq_param::zerlegen_ext(id))
+                && uebersprungen.contains(&platz)
+            {
+                continue;
+            }
+            // „Form“ (alle elf Arten) nennt die Änderung; „Art“ (die acht alten Stufen, für alte
+            // Automation) wäre dieselbe Änderung ein zweites Mal
+            if let Some((platz, eq_param::TYP)) = eq_param::zerlegen(id) {
+                let form_id = eq_param::band_ext(platz, eq_param::FORM);
+                if alt.wert(form_id) != neu.wert(form_id) {
+                    continue;
+                }
+            }
+        }
+        // Limiter: Die alten Parameter (Stufenzahl und Bereich von vor OSY-60, für alte
+        // Automation) schreiben dasselbe Feld wie ihre Nachfolger; die Nachfolger nennen die
+        // Änderung, sonst stünde sie zweimal da
+        if matches!(neu, EigenGeraet::Limiter(_)) && osynth_modell::limiter_param::NACHFOLGER.iter().any(|(alt_id, _)| *alt_id == id) {
             continue;
         }
         let (Some(a), Some(n), Some(b), Some(name)) = (alt.wert(id), neu.wert(id), param_bereich(art, id), param_name(art, id)) else { continue };
@@ -98,6 +115,28 @@ mod tests {
         assert_eq!(vergleiche(&alt, &alt), Texte::default());
     }
 
+    /// Der zweite Parameterblock eines Bands (Form, Steilwand; OSY-59) zählt wie der erste:
+    /// Ein neues Band wird als Ganzes genannt, eine neue Form genau einmal.
+    #[test]
+    fn eq_zweiter_block() {
+        let mut alt = EigenArt::KanalEq.standard();
+        alt.setzen(eq_param::band(0, eq_param::FREQUENZ), 200.0);
+        // alte Art: eine Zeile, nicht „Art“ und „Form“
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band(0, eq_param::TYP), 2.0);
+        assert_eq!(vergleiche(&alt, &neu).geaendert.len(), 1, "{:?}", vergleiche(&alt, &neu).geaendert);
+        // neue Form (Allpass): steht im Text
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band_ext(0, eq_param::FORM), 10.0);
+        let t = vergleiche(&alt, &neu);
+        assert!(!t.geaendert.is_empty() && t.geaendert.iter().any(|z| z.contains("Allpass")), "{:?}", t.geaendert);
+        // neues Band mit neuer Form: nur „hinzugefügt“
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band_ext(3, eq_param::FORM), 10.0);
+        let t = vergleiche(&alt, &neu);
+        assert_eq!((t.neu.len(), t.geaendert.len()), (1, 0), "{t:?}");
+    }
+
     #[test]
     fn kompressor_und_ansicht() {
         let alt = EigenArt::Kompressor.standard();
@@ -111,5 +150,77 @@ mod tests {
             k.anzeige = osynth_modell::KompAnzeige::Kurve;
         }
         assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
+    }
+
+    /// Limiter (OSY-60): Jede Änderung steht einmal da (nicht beim alten und beim neuen
+    /// Parameter), auch Werte außerhalb des alten Bereichs; die Ansicht des Fensters und die
+    /// Einstellungen der Lautheitsanzeige als „Ansicht geändert“.
+    #[test]
+    fn limiter_werte_und_ansicht() {
+        use osynth_modell::limiter_param as lp;
+        let alt = EigenArt::Limiter.standard();
+        let mut neu = alt.clone();
+        neu.setzen(lp::STIL_VOLL, osynth_modell::LimiterStil::Gruppe as u8 as f64);
+        neu.setzen(lp::DECKEL_VOLL, -20.0);
+        neu.setzen(lp::ATTACK_VOLL, 2.0);
+        neu.setzen(lp::UEBERABTASTUNG_VOLL, 5.0);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Stil Klar → Gruppe", "Überabtastung Aus → 32×", "Deckel −1,0 dB → −20,0 dB", "Attack 250 ms → 2,0 ms"]);
+        // auch über den alten Parameter gesetzt (Automation aus einem alten Projekt): eine Zeile
+        let mut ueber_alt = alt.clone();
+        ueber_alt.setzen(lp::STIL, 3.0);
+        assert_eq!(vergleiche(&alt, &ueber_alt).geaendert, vec!["Stil Klar → Laut"]);
+        let mut ansicht = alt.clone();
+        if let EigenGeraet::Limiter(l) = &mut ansicht {
+            l.ansicht.massstab = osynth_modell::LimiterMassstab::Db32;
+            l.ansicht.tp_messen = false;
+            l.lautheit.auto_reset = false;
+        }
+        assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
+    }
+
+    /// Multiband-Dynamik (OSY-61): Werte beim Namen, stufenlose Flanken mit Nachkommastelle,
+    /// die Ansicht des Fensters (Anzeigebereich, Expertenteil, Zoom) als „Ansicht geändert“.
+    #[test]
+    fn multiband_werte_und_ansicht() {
+        use osynth_modell::multiband_param as mp;
+        let mut alt = EigenArt::Multiband.standard();
+        alt.setzen(mp::band(0, mp::BENUTZT), 1.0);
+        let mut neu = alt.clone();
+        neu.setzen(mp::band(0, mp::FLANKE_UNTEN), 19.5);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Band 1 Flanke unten 24 dB/Okt → 19,5 dB/Okt"]);
+        let mut ansicht = alt.clone();
+        if let EigenGeraet::Multiband(m) = &mut ansicht {
+            m.ansicht.bereich_db = 30.0;
+            m.ansicht.experte = true;
+            m.ansicht.zoom = Some((200.0, 2000.0));
+        }
+        assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
+    }
+    /// Clipper, Transient-Shaper und Dreiband-Kompressor (OSY-108 bis OSY-110): jeder geänderte
+    /// Wert beim Namen, mit Einheit.
+    #[test]
+    fn kleine_geraete_werte() {
+        use osynth_modell::{aufab_param as ap, clip_param as cp, transient_param as tp};
+        let alt = EigenArt::Clipper.standard();
+        let mut neu = alt.clone();
+        neu.setzen(cp::EINGANG, 6.0);
+        neu.setzen(cp::DECKE, -1.0);
+        neu.setzen(cp::WEICHHEIT, 0.4);
+        neu.setzen(cp::UEBERABTASTUNG, 0.0);
+        neu.setzen(cp::ANGLEICHEN, 1.0);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Eingang 0,0 dB → 6,0 dB", "Decke 0,0 dB → −1,0 dB", "Weichheit 0 % → 40 %", "Überabtastung 4× → Aus", "Pegel angleichen Aus → An"]);
+        let alt = EigenArt::Transient.standard();
+        let mut neu = alt.clone();
+        neu.setzen(tp::ATTACK, 0.5);
+        neu.setzen(tp::SUSTAIN, -0.25);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Anschlag 0 % → 50 %", "Ausklang 0 % → −25 %"]);
+        let alt = EigenArt::AufAb.standard();
+        let mut neu = alt.clone();
+        neu.setzen(ap::TIEFE, 1.0);
+        neu.setzen(ap::ZEIT, 2.0);
+        neu.setzen(ap::band(2, ap::PEGEL), -3.0);
+        neu.setzen(ap::band(0, ap::AUF), 0.5);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Tiefe 50 % → 100 %", "Zeit 100 % → 200 %", "Tiefen Aufwärts 100 % → 50 %", "Höhen Pegel 0,0 dB → −3,0 dB"]);
+        assert_eq!(vergleiche(&alt, &alt), Texte::default());
     }
 }
