@@ -3443,6 +3443,25 @@ mod tests {
         assert!((komp_param::bereich(komp_param::RATIO).unwrap().wert(0.5) - 5.0).abs() < 1e-12);
     }
     #[test]
+    fn bezugsspektren_ohne_nan_und_alte_projekte_laden() {
+        // nicht endliche Pegel werden zum Boden, alles andere begrenzt und auf Hundertstel gerundet
+        let b = EqBezugsspektrum::neu("Stimme 1", &[f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -300.0, 99.0, -12.3456]);
+        assert_eq!(b.db, [-200.0, -200.0, -200.0, -200.0, 60.0, -12.35]);
+        // im Projekt: beim Gerät, ohne NaN/Inf, und es kommt gleich wieder heraus
+        let mut e = EqEinstellung::default();
+        e.bezugsspektren.push(b);
+        let g = EigenGeraet::KanalEq(e);
+        let j = serde_json::to_string(&g).unwrap();
+        assert!(j.contains("bezugsspektren") && !j.contains("null"), "{j}");
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
+        // ohne gespeichertes Spektrum steht das Feld nicht im Projekt; alte Projekte laden leer
+        let j = serde_json::to_string(&EigenGeraet::KanalEq(EqEinstellung::default())).unwrap();
+        assert!(!j.contains("bezugsspektren"), "{j}");
+        let EigenGeraet::KanalEq(alt) = serde_json::from_str::<EigenGeraet>(r#"{"art":"kanal_eq","baender":[]}"#).unwrap() else { panic!("Kanal-EQ") };
+        assert!(alt.bezugsspektren.is_empty());
+    }
+
+    #[test]
     fn alte_projekte_behalten_ihren_rechenstand() {
         // Ein Band aus r521 hat kein Feld „stand“: Es rechnet wie bisher, bis man Art oder Flanke ändert.
         let j = r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":2.0,"flanke":24},{"platz":1,"typ":"kippe","frequenz":900.0,"gain_db":3.0,"q":1.0}]}"#;

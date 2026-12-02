@@ -14,10 +14,19 @@
 //! * Analyzer- und Ausgangsfeld, Kopfzone (Rückgängig, A/B), Umgehen.
 //! * Ruhe: Ohne Signal fordert das Fenster kein neues Bild an.
 //! * Jede Bearbeitung geht mit Strg+Z in einem Schritt zurück.
+//!
+//! Zweiter Schritt (nach Paket Q2):
+//! * Dynamik-Modi: Ein Band, das dynamisch wird, bekommt „Band“; „Klassisch“ bleibt, bis man
+//!   umschaltet, und zeigt die alten Regler in Millisekunden; sonst Attack/Release in Prozent.
+//! * Spektrales Band: Schalter am Buckel, Dichte, Neigung, Latenz.
+//! * Freier Auslöser: zwei Griffe und der Bereich dazwischen.
+//! * Abhören: Der Wunsch steht nur, solange der Kopfhörer gehalten wird.
+//! * EQ-Angleich: aufnehmen, Differenz, Zahl der Bänder, Fertig; Bezugsspektrum sichern und wählen.
+//! * Formleiste, graue Rückgängig-Knöpfe, A/B folgt Strg+Z, Instanzliste mit großer eigener Kachel.
 mod pruefhilfe;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use osynth::eigen;
 use osynth::eigen::eq::{analyzer, klavier};
 use osynth::eigen::kurve::Achsen;
@@ -801,6 +810,15 @@ fn ruhe_ohne_neuzeichnen() {
     // `try_run` läuft, bis kein neues Bild mehr angefordert wird; scheitert es, zeichnet das
     // Fenster ohne Anlass dauernd neu
     assert!(h.try_run().is_ok(), "das Fenster fordert in Ruhe dauernd neue Bilder an");
+    // auch mit spektralem Band, aufgeklapptem Dynamikteil und freiem Auslöser
+    if let Some(EigenGeraet::KanalEq(e)) = &mut h.state_mut().pl.eigen {
+        let b = e.band_mut(0).unwrap();
+        (b.dynamik_db, b.dyn_modus, b.dyn_ausloeser) = (-6.0, DynModus::Spektral, DynAusloeser::Frei);
+    }
+    eigen::eq::dynamik_aufklappen(&h.ctx, &id, 0, true);
+    h.step();
+    assert!(h.query_all_by_label("Band 1 Auslöser tief").next().is_some() && h.query_all_by_label("Band 1 Spektral Dichte").next().is_some());
+    assert!(h.try_run().is_ok(), "das Fenster mit aufgeklapptem Dynamikteil fordert in Ruhe dauernd neue Bilder an");
     // kurz Ton, dann wieder Stille: Spektrum und Pegel fallen ab, danach ist wieder Ruhe
     let ton = material(&[(300.0, 0.2)]);
     for _ in 0..5 {
@@ -818,4 +836,467 @@ fn ruhe_ohne_neuzeichnen() {
         }
     }
     assert!(ruhig, "nach dem Ausklingen des Signals kommt das Fenster nicht zur Ruhe");
+}
+
+// ---------------------------------------------------------------------------
+// Zweiter Schritt: Dynamik-Modi, spektrales Band, freier Auslöser, Abhören, EQ-Angleich
+// ---------------------------------------------------------------------------
+
+/// Ein Band im Modell ändern.
+fn band_aendern(a: &mut Pr, id: &str, platz: u8, f: impl Fn(&mut EqBand) + 'static) {
+    let id = id.to_string();
+    a.h.state_mut().einstellen(move |p, _, _| {
+        let g = p.spuren.iter_mut().flat_map(|s| &mut s.kanal.geraete).find(|g| g.id == id).unwrap();
+        let Some(EigenGeraet::KanalEq(e)) = &mut g.eigen else { unreachable!() };
+        f(e.band_mut(platz).unwrap());
+    });
+    a.schritte(4);
+}
+
+/// Maus weg vom Bedienfeld und warten, bis Hinweise und aufgeklappte Felder zu sind.
+fn maus_weg(a: &mut Pr, ax: &Achsen) {
+    a.hin(pos2(ax.x_von(60.0), ax.y_von(11.0)));
+    a.schritte(30);
+}
+
+#[test]
+fn dynamik_modi_klassisch_band_und_prozent() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let id = spuren_mit_eq(&mut a, &["Bass"]).remove(0);
+    baender(&mut a, &id, &[(300.0, EqTyp::Glocke, 4.0), (3000.0, EqTyp::Glocke, 3.0)]);
+    // wie aus einem alten Projekt: Band 1 statisch und „Klassisch“, Band 2 dynamisch und „Klassisch“
+    band_aendern(&mut a, &id, 0, |b| b.dyn_modus = DynModus::Klassisch);
+    band_aendern(&mut a, &id, 1, |b| (b.dyn_modus, b.dynamik_db) = (DynModus::Klassisch, -6.0));
+    let ax = oeffnen(&mut a, &id);
+    let band = |a: &Pr, platz: u8| eq_von(a, &id).band(platz).cloned().unwrap();
+
+    // Band 1 wird dynamisch: Es bekommt den Modus „Band“, obwohl es als „Klassisch“ geladen ist
+    a.klick_auf("Band 1");
+    let ring = flaeche(&mut a, "Band 1 Dynamik");
+    let am_ring = pos2(ring.center().x, ring.top() + 3.0);
+    a.ziehen(am_ring, am_ring + vec2(0.0, 30.0));
+    let b = band(&a, 0);
+    assert!(b.dynamisch(), "Ziehen am Ring macht das Band nicht dynamisch");
+    assert_eq!(b.dyn_modus, DynModus::Band, "ein Band, das dynamisch wird, bekommt den Modus „Band“");
+    assert!(a.gibt_es("Spektral: aus") && !a.gibt_es("Dynamik-Modus: Klassisch (alt)"), "ein Band im Modus „Band“ zeigt den Spektral-Schalter");
+    // ein Schritt zurück: wieder statisch und wieder „Klassisch“
+    a.taste(Key::Z, STRG);
+    let b = band(&a, 0);
+    assert!(!b.dynamisch() && b.dyn_modus == DynModus::Klassisch, "Strg+Z nimmt Dynamik und Modus nicht in einem Schritt zurück: {} dB, {:?}", b.dynamik_db, b.dyn_modus);
+
+    // Band 2 ist schon dynamisch und „Klassisch“: Es bleibt es, auch wenn man die Dynamik ändert
+    maus_weg(&mut a, &ax);
+    a.klick_auf("Band 2");
+    let ring = flaeche(&mut a, "Band 2 Dynamik");
+    let am_ring = pos2(ring.center().x, ring.top() + 3.0);
+    a.ziehen(am_ring, am_ring + vec2(0.0, 12.0));
+    let b = band(&a, 1);
+    assert!(b.dynamik_db < -6.5, "Ziehen am Ring ändert die Dynamik nicht: {} dB", b.dynamik_db);
+    assert_eq!(b.dyn_modus, DynModus::Klassisch, "ein dynamisches Band im Modus „Klassisch“ behält ihn");
+    assert!(a.gibt_es("Dynamik-Modus: Klassisch (alt)") && !a.gibt_es("Spektral: aus"), "„Klassisch“ zeigt die Wahl des Modus statt des Spektral-Schalters");
+    // aufgeklappt: die alten Regler in Millisekunden, kein Auslöser-Knopf
+    a.klick_auf("Dynamik aufklappen");
+    assert!(a.gibt_es("Band 2 Attack") && a.gibt_es("Band 2 Release"), "„Klassisch“ zeigt Attack und Release in Millisekunden");
+    assert!(!a.gibt_es("Band 2 Dynamik Attack") && !a.gibt_es("Auslöser: Band"), "„Klassisch“ zeigt Regler der neuen Modi");
+
+    // umschalten auf „Band“: im Menü steht der alte Modus als „Klassisch (alt)“
+    maus_weg(&mut a, &ax);
+    a.klick_auf("Dynamik-Modus: Klassisch (alt)");
+    assert!(a.gibt_es("Klassisch (alt)") && a.gibt_es("Spektral"), "Menü des Dynamik-Modus");
+    a.klick_auf("Band");
+    assert_eq!(band(&a, 1).dyn_modus, DynModus::Band);
+    assert!(a.gibt_es("Band 2 Dynamik Attack") && a.gibt_es("Band 2 Dynamik Release") && a.gibt_es("Auslöser: Band"), "Regler des Modus „Band“ fehlen");
+    assert!(!a.gibt_es("Band 2 Attack") && !a.gibt_es("Dynamik-Modus: Klassisch (alt)"), "die Regler in Millisekunden gibt es nur für „Klassisch“");
+    a.taste(Key::Z, STRG);
+    assert_eq!(band(&a, 1).dyn_modus, DynModus::Klassisch, "Strg+Z nimmt den Wechsel des Modus nicht zurück");
+    a.klick_auf("Wiederholen");
+    assert_eq!(band(&a, 1).dyn_modus, DynModus::Band);
+
+    // Attack und Release in Prozent: 50 % = von selbst
+    let b = band(&a, 1);
+    assert_eq!((b.dyn_attack, b.dyn_release), (0.5, 0.5));
+    maus_weg(&mut a, &ax);
+    let attack = flaeche(&mut a, "Band 2 Dynamik Attack").center();
+    a.ziehen(attack, attack - vec2(0.0, 40.0));
+    let release = flaeche(&mut a, "Band 2 Dynamik Release").center();
+    a.ziehen(release, release + vec2(0.0, 40.0));
+    let b = band(&a, 1);
+    assert!(b.dyn_attack > 0.6 && b.dyn_attack <= 1.0, "Attack in Prozent: {}", b.dyn_attack);
+    assert!(b.dyn_release < 0.4 && b.dyn_release >= 0.0, "Release in Prozent: {}", b.dyn_release);
+    a.taste(Key::Z, STRG);
+    assert_eq!(band(&a, 1).dyn_release, 0.5, "Strg+Z nimmt das Ziehen am Release-Regler nicht in einem Schritt zurück");
+    // zuklappen: Attack und Release wieder 50 %, Schwelle automatisch
+    let schieber = flaeche(&mut a, "Band 2 Schwelle");
+    a.ziehen(pos2(schieber.center().x, schieber.top() + 20.0), schieber.center());
+    assert!(!band(&a, 1).schwelle_auto);
+    maus_weg(&mut a, &ax);
+    a.klick_auf("Dynamik zuklappen: Schwelle, Attack und Release wieder automatisch");
+    let b = band(&a, 1);
+    assert!(b.schwelle_auto && b.dyn_attack == 0.5 && b.dyn_release == 0.5, "zugeklappt gilt die Automatik: auto {}, Attack {}, Release {}", b.schwelle_auto, b.dyn_attack, b.dyn_release);
+    assert_eq!(b.dyn_modus, DynModus::Band, "Zuklappen ändert den Modus");
+    assert!(!a.gibt_es("Band 2 Dynamik Attack"));
+}
+
+#[test]
+fn spektrales_band_dichte_neigung_und_latenz() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let id = spuren_mit_eq(&mut a, &["Stimme"]).remove(0);
+    baender(&mut a, &id, &[(3000.0, EqTyp::Glocke, 0.0)]);
+    band_aendern(&mut a, &id, 0, |b| b.dynamik_db = -8.0);
+    let ax = oeffnen(&mut a, &id);
+    let band = |a: &Pr| eq_von(a, &id).band(0).cloned().unwrap();
+    a.klick_auf("Band 1");
+    let ohne = eq_von(&a, &id).latenz(SR as f64);
+    assert_eq!(band(&a).dyn_modus, DynModus::Band);
+    assert!(!a.gibt_es("Band 1 Spektral Dichte"));
+
+    // Schalter am Buckel: das Band regelt spektral, die Latenz des Geräts wächst
+    a.klick_auf("Spektral: aus");
+    assert_eq!(band(&a).dyn_modus, DynModus::Spektral, "der Schalter am Buckel stellt nicht auf „Spektral“");
+    let mit = eq_von(&a, &id).latenz(SR as f64);
+    assert!(mit > ohne, "das spektrale Band kostet Latenz: {ohne} → {mit} Samples");
+    // der Hinweis am Schalter nennt die Latenz
+    let schalter = flaeche(&mut a, "Spektral: an").center();
+    a.hin(schalter);
+    a.schritte(60);
+    let hinweis = format!("{mit} Samples Latenz");
+    assert!(a.h.query_all_by_label_contains(&hinweis).next().is_some(), "der Hinweis am Spektral-Schalter nennt die Latenz ({hinweis}) nicht");
+    maus_weg(&mut a, &ax);
+
+    // aufgeklappt: Dichte und Neigung
+    a.klick_auf("Dynamik aufklappen");
+    assert!(a.gibt_es("Band 1 Spektral Dichte") && a.gibt_es("Spektral: Neigung") && a.gibt_es("Band 1 Dynamik Attack"), "Regler des spektralen Bands fehlen");
+    let dichte = flaeche(&mut a, "Band 1 Spektral Dichte").center();
+    let vorher = band(&a).spektral_dichte;
+    a.ziehen(dichte, dichte + vec2(20.0, 0.0));
+    let nachher = band(&a).spektral_dichte;
+    assert!(nachher > vorher, "Dichte: {vorher} → {nachher}");
+    a.taste(Key::Z, STRG);
+    assert_eq!(band(&a).spektral_dichte, vorher, "Strg+Z nimmt das Ziehen an der Dichte nicht in einem Schritt zurück");
+    maus_weg(&mut a, &ax);
+    let neigung = band(&a).spektral_neigung;
+    a.klick_auf("Spektral: Neigung");
+    assert_eq!(band(&a).spektral_neigung, !neigung, "der Schalter „Neigung“ wirkt nicht");
+
+    // wieder aus: Modus „Band“, Dichte und Neigung verschwinden, die Latenz ist zurück
+    maus_weg(&mut a, &ax);
+    a.klick_auf("Spektral: an");
+    assert_eq!(band(&a).dyn_modus, DynModus::Band);
+    assert_eq!(eq_von(&a, &id).latenz(SR as f64), ohne);
+    assert!(!a.gibt_es("Band 1 Spektral Dichte") && !a.gibt_es("Spektral: Neigung"));
+}
+
+#[test]
+fn ausloeser_frei_mit_zwei_grenzen() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let id = spuren_mit_eq(&mut a, &["Stimme"]).remove(0);
+    baender(&mut a, &id, &[(1000.0, EqTyp::Glocke, 0.0)]);
+    band_aendern(&mut a, &id, 0, |b| b.dynamik_db = -8.0);
+    let ax = oeffnen(&mut a, &id);
+    let band = |a: &Pr| eq_von(a, &id).band(0).cloned().unwrap();
+    a.klick_auf("Band 1");
+    a.klick_auf("Dynamik aufklappen");
+    assert!(!a.gibt_es("Band 1 Auslöser tief"), "die Linie des freien Auslösers steht, obwohl der Auslöser dem Band folgt");
+    maus_weg(&mut a, &ax);
+    a.klick_auf("Auslöser: Band");
+    assert_eq!(band(&a).dyn_ausloeser, DynAusloeser::Frei);
+    assert!(a.gibt_es("Auslöser: Frei") && a.gibt_es("Band 1 Auslöser tief") && a.gibt_es("Band 1 Auslöser hoch"), "Griffe des freien Auslösers fehlen");
+
+    // die beiden Griffe ziehen die Grenzen
+    maus_weg(&mut a, &ax);
+    let tief = flaeche(&mut a, "Band 1 Auslöser tief").center();
+    a.ziehen(tief, pos2(ax.x_von(200.0), tief.y));
+    let hoch = flaeche(&mut a, "Band 1 Auslöser hoch").center();
+    let hoch_vorher = band(&a).ausloeser_hoch;
+    a.ziehen(hoch, pos2(ax.x_von(5000.0), hoch.y));
+    let b = band(&a);
+    assert!((b.ausloeser_tief / 200.0).log2().abs() < 0.08, "untere Grenze: {} Hz", b.ausloeser_tief);
+    assert!((b.ausloeser_hoch / 5000.0).log2().abs() < 0.08, "obere Grenze: {} Hz", b.ausloeser_hoch);
+    a.taste(Key::Z, STRG);
+    assert_eq!(band(&a).ausloeser_hoch, hoch_vorher, "Strg+Z nimmt das Ziehen der oberen Grenze nicht in einem Schritt zurück");
+    a.klick_auf("Wiederholen");
+    // das Stück dazwischen verschiebt beide: Das Verhältnis bleibt
+    let b = band(&a);
+    let verhaeltnis = b.ausloeser_hoch / b.ausloeser_tief;
+    let mitte = flaeche(&mut a, "Band 1 Auslöser-Bereich").center();
+    a.ziehen(mitte, mitte + vec2(60.0, 0.0));
+    let c = band(&a);
+    assert!(c.ausloeser_tief > b.ausloeser_tief * 1.2 && c.ausloeser_hoch > b.ausloeser_hoch * 1.2, "der Bereich verschiebt sich nicht: {} … {} Hz", c.ausloeser_tief, c.ausloeser_hoch);
+    assert!((c.ausloeser_hoch / c.ausloeser_tief / verhaeltnis - 1.0).abs() < 0.02, "beim Verschieben ändert sich die Breite");
+    // die Grenzen kreuzen sich nicht
+    let tief = flaeche(&mut a, "Band 1 Auslöser tief").center();
+    a.ziehen(tief, pos2(ax.x_von(15_000.0), tief.y));
+    let c = band(&a);
+    assert!(c.ausloeser_tief < c.ausloeser_hoch, "die untere Grenze liegt über der oberen: {} … {} Hz", c.ausloeser_tief, c.ausloeser_hoch);
+
+    // zurück auf „Band“: Die Linie verschwindet, die Grenzen bleiben für das nächste Mal
+    maus_weg(&mut a, &ax);
+    a.klick_auf("Auslöser: Frei");
+    assert_eq!(band(&a).dyn_ausloeser, DynAusloeser::Band);
+    assert!(!a.gibt_es("Band 1 Auslöser tief"));
+    assert_eq!(band(&a).ausloeser_hoch, c.ausloeser_hoch);
+}
+
+#[test]
+fn abhoeren_nur_solange_gehalten() {
+    use osynth_geraete::eq::{Abhoeren, abhoeren_code};
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let id = spuren_mit_eq(&mut a, &["Stimme"]).remove(0);
+    baender(&mut a, &id, &[(500.0, EqTyp::Glocke, 3.0), (2000.0, EqTyp::Glocke, 0.0)]);
+    band_aendern(&mut a, &id, 1, |b| b.dynamik_db = -8.0);
+    let t = geteilt();
+    eigen::anzeige_vorgeben(&a.h.ctx, &id, t.clone());
+    let ax = oeffnen(&mut a, &id);
+    let wunsch = |t: &Arc<Geteilt>| t.abhoeren.load(Ordering::Relaxed);
+    assert_eq!(wunsch(&t), 0);
+
+    // Kopfhörer in der Parameteranzeige: Der Wert steht, solange die Maustaste gehalten wird
+    a.klick_auf("Band 2");
+    let knopf = flaeche(&mut a, "Band abhören").center();
+    a.hin(knopf);
+    a.maus(knopf, PointerButton::Primary, true, Modifiers::NONE);
+    a.schritte(20);
+    assert_eq!(wunsch(&t), abhoeren_code(1, Abhoeren::Band), "während des Haltens steht der Wunsch nicht");
+    assert_eq!(eigen::eq::abhoert(&a.h.ctx, &id), abhoeren_code(1, Abhoeren::Band));
+    a.maus(knopf, PointerButton::Primary, false, Modifiers::NONE);
+    a.schritte(3);
+    assert_eq!(wunsch(&t), 0, "nach dem Loslassen wird weiter abgehört");
+    assert_eq!(eq_von(&a, &id).baender.len(), 2, "Abhören ändert das Projekt");
+
+    // Kopfhörer im Dynamikteil: der Auslöser des Bands
+    a.klick_auf("Dynamik aufklappen");
+    maus_weg(&mut a, &ax);
+    let knopf = flaeche(&mut a, "Auslöser abhören").center();
+    a.hin(knopf);
+    a.maus(knopf, PointerButton::Primary, true, Modifiers::NONE);
+    a.schritte(5);
+    assert_eq!(wunsch(&t), abhoeren_code(1, Abhoeren::Ausloeser));
+    // das Fenster verliert die Eingabe: Abhören endet, auch wenn die Taste noch gehalten wird
+    a.h.input_mut().focused = false;
+    a.schritte(3);
+    assert_eq!(wunsch(&t), 0, "ohne Eingabe hört das Fenster weiter ab");
+    a.h.input_mut().focused = true;
+    a.schritte(3);
+    assert_eq!(wunsch(&t), abhoeren_code(1, Abhoeren::Ausloeser));
+    // das Fenster schließt, während gehalten wird: 0
+    eigen::schliessen(&a.h.ctx, &id);
+    a.schritte(3);
+    assert_eq!(wunsch(&t), 0, "nach dem Schließen des Fensters wird weiter abgehört");
+    a.maus(knopf, PointerButton::Primary, false, Modifiers::NONE);
+    assert!(!eq_von(&a, &id).band(1).unwrap().schwelle_auto || eq_von(&a, &id).band(1).unwrap().dynamisch());
+}
+
+/// Weißes Rauschen (fester Zufall); `hoehen` < 1 senkt die Höhen ab etwa 1 kHz auf diesen Faktor.
+fn rauschen(hoehen: f64) -> Vec<f32> {
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let k = 1.0 - (-std::f64::consts::TAU * 1000.0 / SR as f64).exp();
+    let mut tief = 0.0;
+    (0..16_384)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let w = ((x >> 40) as f64 / (1u64 << 24) as f64 - 0.5) * 0.4;
+            tief += k * (w - tief);
+            (tief + (w - tief) * hoehen) as f32
+        })
+        .collect()
+}
+
+/// Spielen, bis der Angleich von Eingang und Bezug mindestens `s` Sekunden hat.
+fn aufnehmen(a: &mut Pr, id: &str, quellen: &[(&Arc<Geteilt>, &[f32])], s: f64, bezug: bool) {
+    for _ in 0..400 {
+        spielen(a, quellen, 1);
+        let (e, b) = eigen::eq::angleich::dauer(&a.h.ctx, id);
+        if e >= s && (b >= s || !bezug) {
+            return;
+        }
+    }
+    panic!("der Angleich nimmt nicht auf: {:?}", eigen::eq::angleich::dauer(&a.h.ctx, id));
+}
+
+#[test]
+fn angleich_von_der_aufnahme_bis_zu_den_baendern() {
+    use eigen::eq::angleich;
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let ids = spuren_mit_eq(&mut a, &["Stimme", "Vorlage"]);
+    let (stimme, vorlage) = (geteilt(), geteilt());
+    eigen::anzeige_vorgeben(&a.h.ctx, &ids[0], stimme.clone());
+    eigen::anzeige_vorgeben(&a.h.ctx, &ids[1], vorlage.clone());
+    let ax = oeffnen(&mut a, &ids[0]);
+    // die Vorlage hat rund 9 dB weniger Höhen
+    let (hell, dunkel) = (rauschen(1.0), rauschen(0.355));
+    let quellen = [(&stimme, hell.as_slice()), (&vorlage, dunkel.as_slice())];
+
+    // Start über das Menü der eigenen Kachel in der Instanzliste
+    a.klick_auf("Instanzen");
+    let kachel = flaeche(&mut a, "Instanz Stimme").center();
+    a.hin(kachel);
+    a.klick_auf("Instanz Stimme Menü");
+    a.klick_auf("Angleichen …");
+    assert!(angleich::offen(&a.h.ctx, &ids[0]) && !eigen::eq::instanzliste_offen(&a.h.ctx, &ids[0]), "„Angleichen …“ öffnet den Angleich nicht");
+    assert!(a.gibt_es("Eingang aufnehmen") && a.gibt_es("Bezug aufnehmen") && a.gibt_es("Bezug: Vorlage"), "Schritt 1 des Angleichs fehlt");
+    assert!(angleich::differenz_bei(&a.h.ctx, &ids[0], 1000.0).is_none(), "Differenz ohne Aufnahme");
+    // „Angleichen“ ist gesperrt, solange nichts aufgenommen ist
+    assert!(a.h.query_all_by_label("Angleichen ›").all(|n| n.accesskit_node().is_disabled()));
+
+    // 1. aufnehmen: Eingang und der Ausgang der anderen Instanz
+    aufnehmen(&mut a, &ids[0], &quellen, 1.5, true);
+    assert!(vorlage.anzeige.analyzer_an.load(Ordering::Relaxed), "der Analyzer der Bezugs-Instanz läuft nicht mit");
+    let d = |a: &Pr, f: f64| angleich::differenz_bei(&a.h.ctx, &ids[0], f).expect("Differenz steht");
+    let gefaelle = d(&a, 10_000.0) - d(&a, 100.0);
+    assert!((gefaelle + 9.0).abs() < 2.0, "Differenz Höhen gegen Tiefen: {gefaelle} dB statt −9");
+    // anhalten: Die Aufnahme des Eingangs bleibt stehen
+    a.klick_auf("Eingang aufnehmen");
+    let vorher = angleich::dauer(&a.h.ctx, &ids[0]);
+    spielen(&mut a, &quellen, 6);
+    let nachher = angleich::dauer(&a.h.ctx, &ids[0]);
+    assert!(nachher.0 == vorher.0 && nachher.1 > vorher.1, "angehalten läuft der Eingang weiter: {vorher:?} → {nachher:?}");
+
+    // 2. anpassen: Die Rechnung läuft im Hintergrund, der Schieber beginnt beim Vorschlag
+    assert!(eq_von(&a, &ids[0]).baender.is_empty());
+    a.klick_auf("Angleichen ›");
+    let ctx = a.h.ctx.clone();
+    a.bis(30.0, "Vorschlag des Angleichs", |_| angleich::vorschlag(&ctx, &ids[0]).is_some());
+    let vorschlag = angleich::vorschlag(&a.h.ctx, &ids[0]).unwrap();
+    assert!(!vorschlag.is_empty() && vorschlag.len() <= EQ_BAENDER, "Vorschlag: {} Bänder", vorschlag.len());
+    assert!(eq_von(&a, &ids[0]).baender.is_empty(), "die Vorschau legt schon Bänder an");
+    assert!(a.gibt_es("Zahl der Bänder") && a.gibt_es("Fertig") && a.gibt_es("‹ Aufnehmen"));
+    // Schieber nach rechts: mehr Bänder
+    let schieber = flaeche(&mut a, "Zahl der Bänder").center();
+    a.ziehen(schieber, schieber + vec2(26.0, 0.0));
+    a.bis(30.0, "Angleich mit mehr Bändern", |_| angleich::vorschlag(&ctx, &ids[0]).is_some_and(|v| v.len() > vorschlag.len()));
+    let mehr = angleich::vorschlag(&a.h.ctx, &ids[0]).unwrap();
+    assert!(mehr.len() >= 2, "{} Bänder", mehr.len());
+
+    // 3. Fertig: Die Bänder liegen an, sind gewählt, und ein Strg+Z nimmt alle zurück
+    a.klick_auf("Fertig");
+    let e = eq_von(&a, &ids[0]);
+    assert_eq!(e.baender.len(), mehr.len(), "„Fertig“ legt die vorgeschlagenen Bänder nicht an");
+    assert!(!angleich::offen(&a.h.ctx, &ids[0]) && a.gibt_es("Band 1"), "nach „Fertig“ zeigt das Fenster wieder die Bänder");
+    assert_eq!(eigen::eq::auswahl(&a.h.ctx, &ids[0]).len(), mehr.len());
+    // die angelegten Bänder senken die Höhen
+    let kurve = |f: f64| osynth_geraete::eq::soll::gesamt_db(&e, f);
+    assert!(kurve(10_000.0) - kurve(100.0) < -5.0, "die Bänder bilden die Differenz nicht nach: {} dB", kurve(10_000.0) - kurve(100.0));
+    a.taste(Key::Z, STRG);
+    assert!(eq_von(&a, &ids[0]).baender.is_empty(), "Strg+Z nimmt den Angleich nicht in einem Schritt zurück");
+
+    // Start über das Rechtsklick-Menü; der Eingang lässt sich als Bezugsspektrum sichern
+    a.rechtsklick(pos2(ax.x_von(5000.0), ax.y_von(-9.0)));
+    a.klick_auf("Angleichen …");
+    assert!(angleich::offen(&a.h.ctx, &ids[0]));
+    aufnehmen(&mut a, &ids[0], &quellen, 1.5, true);
+    a.klick_auf("Bezug: Vorlage");
+    a.klick_auf("Eingang als Bezugsspektrum sichern");
+    let e = eq_von(&a, &ids[0]);
+    assert_eq!(e.bezugsspektren.len(), 1, "das Bezugsspektrum liegt nicht beim Gerät im Projekt");
+    assert_eq!(e.bezugsspektren[0].name, "Stimme 1");
+    assert!(e.bezugsspektren[0].db.iter().all(|v| v.is_finite()) && e.bezugsspektren[0].db.len() == osynth_geraete::eq::angleich::RASTER_PUNKTE);
+    // … und als Bezug wählen: Gegen das eigene Spektrum ist die Differenz null
+    a.klick_auf("Bezug: Vorlage");
+    a.klick_auf("Stimme 1");
+    spielen(&mut a, &quellen, 4);
+    assert!(a.gibt_es("Bezug: Stimme 1") && !a.gibt_es("Bezug aufnehmen"), "ein gespeichertes Spektrum wird nicht aufgenommen");
+    for f in [100.0, 1000.0, 10_000.0] {
+        assert!(d(&a, f).abs() < 1.0, "Differenz gegen das eigene Spektrum bei {f} Hz: {} dB", d(&a, f));
+    }
+    // schließen übernimmt nichts
+    a.klick_auf("Angleich schließen");
+    assert!(!angleich::offen(&a.h.ctx, &ids[0]) && eq_von(&a, &ids[0]).baender.is_empty());
+
+    // das Bezugsspektrum übersteht Sichern und neu Öffnen und steht auch der anderen Instanz zur Wahl
+    a.sichern();
+    let wurzel = a.beenden();
+    let mut a = starten(&wurzel);
+    let e = eq_von(&a, &ids[0]);
+    assert_eq!((e.bezugsspektren.len(), e.bezugsspektren[0].name.as_str()), (1, "Stimme 1"), "das Bezugsspektrum geht beim Sichern verloren");
+    eigen::anzeige_vorgeben(&a.h.ctx, &ids[1], vorlage.clone());
+    let ax = oeffnen(&mut a, &ids[1]);
+    a.rechtsklick(pos2(ax.x_von(5000.0), ax.y_von(-9.0)));
+    a.klick_auf("Angleichen …");
+    a.klick_auf("Bezug: Stimme");
+    assert!(a.gibt_es("Stimme 1"), "das Bezugsspektrum der anderen Instanz steht nicht zur Wahl");
+}
+
+#[test]
+fn formleiste_verlauf_grau_ab_und_instanzliste() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let ids = spuren_mit_eq(&mut a, &["Bass", "Keys"]);
+    let id = ids[0].clone();
+    let ax = oeffnen(&mut a, &id);
+    let gesperrt = |a: &mut Pr, name: &str| {
+        a.h.step();
+        a.h.query_all_by_label(name).any(|n| n.accesskit_node().is_disabled())
+    };
+
+    // Rückgängig und Wiederholen sind grau, wenn es nichts gibt
+    assert!(gesperrt(&mut a, "Wiederholen"), "„Wiederholen“ ist bedienbar, obwohl nichts zurückgenommen ist");
+    a.klick(pos2(ax.x_von(1000.0), ax.y_von(6.0)));
+    assert_eq!(eq_von(&a, &id).baender.len(), 1);
+    assert!(!gesperrt(&mut a, "Rückgängig") && gesperrt(&mut a, "Wiederholen"));
+    a.klick_auf("Rückgängig");
+    assert!(eq_von(&a, &id).baender.is_empty());
+    assert!(!gesperrt(&mut a, "Wiederholen"), "nach „Rückgängig“ bleibt „Wiederholen“ grau");
+    a.klick_auf("Wiederholen");
+    assert!(gesperrt(&mut a, "Wiederholen"));
+    assert_eq!(eq_von(&a, &id).baender.len(), 1);
+
+    // Formleiste in der Parameteranzeige: Symbole statt Menü
+    a.klick_auf("Band 1");
+    assert!(!a.gibt_es("Form Höhen-Shelf"));
+    a.klick_auf("Form wählen");
+    for t in [EqTyp::Glocke, EqTyp::TiefenRegal, EqTyp::HoehenRegal, EqTyp::Kerbe, EqTyp::Bandpass] {
+        assert!(a.gibt_es(&format!("Form {}", t.name())), "Form {} fehlt in der Leiste", t.name());
+    }
+    a.klick_auf(&format!("Form {}", EqTyp::HoehenRegal.name()));
+    assert_eq!(eq_von(&a, &id).baender[0].typ, EqTyp::HoehenRegal, "die Formleiste stellt die Form nicht");
+    a.taste(Key::Z, STRG);
+    assert_eq!(eq_von(&a, &id).baender[0].typ, EqTyp::Glocke);
+
+    // A/B: Der Buchstabe folgt Strg+Z. A hat ein Band, B bekommt keins.
+    maus_weg(&mut a, &ax);
+    a.klick_auf("A/B: zu B wechseln");
+    a.klick_auf("Band 1");
+    a.taste(Key::Delete, Modifiers::NONE);
+    a.schritte(24);
+    assert!(eq_von(&a, &id).baender.is_empty());
+    a.klick_auf("A/B: zu A wechseln");
+    assert_eq!(eq_von(&a, &id).baender.len(), 1);
+    assert!(a.gibt_es("A/B: zu B wechseln"), "nach dem Wechsel steht A");
+    // Strg+Z nimmt den Wechsel zurück: zu hören ist wieder B, also zeigt der Knopf B
+    a.taste(Key::Z, STRG);
+    assert!(eq_von(&a, &id).baender.is_empty());
+    assert!(a.gibt_es("A/B: zu A wechseln"), "Strg+Z stellt B wieder her, der Knopf zeigt aber A");
+    // … und der andere Zustand ist weiter A mit seinem Band
+    a.klick_auf("A/B: zu A wechseln");
+    assert_eq!(eq_von(&a, &id).baender.len(), 1, "nach Strg+Z ist A verloren");
+
+    // Instanzliste: die eigene Instanz groß, die anderen klein
+    a.klick_auf("Instanzen");
+    let (eigene, andere) = (flaeche(&mut a, "Instanz Bass"), flaeche(&mut a, "Instanz Keys"));
+    assert!(eigene.height() > andere.height() * 2.0, "die gewählte Instanz ist nicht groß: {} gegen {}", eigene.height(), andere.height());
+    assert_eq!(eigene.left(), andere.left(), "die Kacheln stehen nicht bündig rechts neben den Namen");
+    let liste = flaeche(&mut a, "Instanzen des Kanal-EQ");
+    assert!(eigene.left() > liste.left() + 100.0, "links neben der Kachel ist kein Platz für den Spurnamen");
+    // Bänder der eigenen Instanz kopieren und in die andere einfügen
+    a.hin(eigene.center());
+    a.klick_auf("Instanz Bass Menü");
+    a.klick_auf("Bänder kopieren");
+    a.klick_auf("Instanz Keys");
+    assert!(eigen::ist_offen(&a.h.ctx, &ids[1]));
+    a.rechtsklick(pos2(ax.x_von(5000.0), ax.y_von(-9.0)));
+    a.klick_auf("Einfügen");
+    assert_eq!(eq_von(&a, &ids[1]).baender.len(), 1, "„Bänder kopieren“ aus der Instanzliste");
 }
