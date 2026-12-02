@@ -70,6 +70,11 @@
 //! `projekt-bus-loeschen`, `projekt-export-varispeed`, `projekt-eingang-fehlt`,
 //! `projekt-eingang-fehlt-menue`, `projekt-spur-nach-geraet`.
 //!
+//! UI-Feinschliff, Paket M (`ansicht_teile/mixer_zustaende.rs`, nur der untere Bereich mit
+//! ausgedachtem Status): `m-zustaende`, `m-schutz`, `m-wenige`, `m-viele`, `m-ohne-returns`,
+//! `m-hover-insert`, `m-menue-name`, `m-menue-ausgang`, `m-menue-insert`, `m-menue-send`,
+//! `m-menue-bus-neu`, `m-kette`, `m-kette-menue`, `m-kette-makro`, `m-kette-eingefroren`.
+//!
 //! `demo-<ansicht>` zeigt die Demo wie `osynth --demo <ansicht>` (z. B. `demo-projekt`: Projektmenü
 //! offen, `demo-export`: Export-Dialog).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die Szenen `einstellungen-*` und `bibliothek*` über dem
@@ -88,6 +93,8 @@ mod steps_szenen;
 mod drummer_szenen;
 #[path = "ansicht_teile/antworten_projekt.rs"]
 mod antworten_projekt;
+#[path = "ansicht_teile/mixer_zustaende.rs"]
+mod mixer_zustaende;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -99,6 +106,10 @@ fn main() {
     let _ = std::fs::remove_dir_all(&projekt);
     if szene == "magnet" {
         return magnet(&aus, b, h, ppp);
+    }
+    // Paket M (UI-Feinschliff): Zustände von Mixer und Geräte-Kette mit ausgedachtem Status
+    if szene.starts_with("m-") {
+        return mixer_zustaende::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
