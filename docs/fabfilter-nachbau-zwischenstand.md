@@ -17,7 +17,6 @@ Natürlichen Phase steht, gibt es kein Paket.
 | Was | Stand |
 |---|---|
 | **Fehler im Kanal-EQ:** In „Natürlicher Phase“ wird der Ausgang mit zwölf und mehr Bändern extrem laut (Rauschen mit Spitze 0,3 am Eingang: 272 bei 12 Bändern, 230 829 bei 24). „Ohne Latenz“ und „Lineare Phase“ sind nicht betroffen. | Paket Q1 behebt es (vierter Schritt), mit einem Test über viele Aufstellungen in allen drei Phasenmodi |
-| EQ-Fenster: gezackte Kurve des spektralen Bands, laufender Pegel im Schwellen-Schieber, „Dynamik umgehen“ | Paket UI-Q, dritter Schritt |
 | Gesamttestlauf über alle Crates, Leistungs-Kontrolllauf, Paket | danach |
 
 ## Startbefehl
@@ -52,10 +51,12 @@ abweicht“.
 2. **Mehrere Bänder:** Rahmen ziehen oder Strg-Klick, gemeinsam ziehen; Rechtsklick für
    Kopieren, Einfügen (auch in eine andere Instanz), Teilen, Löschen.
 3. **Dynamisches Band:** am Ring um den Gain-Regler ziehen oder im Menü „dynamisch“. Schwelle
-   automatisch, aufgeklappt Attack und Release in Prozent, Auslöser „Band/Frei“ (bei „Frei“
-   die Linie mit zwei Griffen über dem Feld), Sidechain als Quelle. Kopfhörer-Knopf: Band
-   bzw. Auslöser abhören, solange gehalten.
-4. **Spektrale Dynamik:** Schalter im Buckel des Felds. Kostet Latenz (Fußleiste zeigt sie).
+   automatisch (der Schieber zeigt den laufenden Pegel und die wirksame Schwelle),
+   aufgeklappt Attack und Release in Prozent, Auslöser „Band/Frei“ (bei „Frei“ die Linie
+   mit zwei Griffen über dem Feld), Sidechain als Quelle. Kopfhörer-Knopf: Band bzw.
+   Auslöser abhören, solange gehalten. Das Ein/Aus-Zeichen im Buckel umgeht nur die Dynamik.
+4. **Spektrale Dynamik:** Schalter im Buckel des Felds; die gelbe Kurve zackt dann je
+   Frequenz mit. Kostet Latenz (Fußleiste zeigt sie).
 5. **Phasenmodus** in der Fußleiste: Ohne Latenz, Natürliche Phase, Lineare Phase (mit
    Auflösung). Die Latenz steht daneben; die Spur wird ausgeglichen.
 6. **Charakter** (Sauber, Dezent, Warm), **Auto Gain**, Gain-Skalierung, Balance und Phase
@@ -331,7 +332,7 @@ Bis du antwortest, gilt die genannte Vorgabe; jede ist an einer Stelle änderbar
 | L | `feat/osy-60-limiter-dsp` | Limiter: Rechenkern | fertig |
 | MB | `feat/osy-61-multiband-dsp` | Multiband: Rechenkern, Modell, Einbindung | fertig |
 | D | `docs/osy-59-aussehen` | Aussehen der Vorbilder als Beschreibung | fertig |
-| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ, gemeinsame Bausteine | zwei Schritte zusammengeführt; dritter Schritt läuft |
+| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ, gemeinsame Bausteine | fertig, drei Schritte zusammengeführt (`a053114`) |
 | UI-L | `feat/osy-60-limiter-oberflaeche` | Fenster des Limiters | fertig |
 | UI-MB | `feat/osy-61-multiband-oberflaeche` | Fenster der Multiband-Dynamik | fertig |
 
