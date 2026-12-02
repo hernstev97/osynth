@@ -267,6 +267,22 @@ pub(crate) enum KernBefehl {
     SchutzZuruecksetzen,
 }
 
+/// Befehl für den Recorder-Modus des Samplers im Audio-Thread (`Copy`, keine Allokation).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SamplerAufnahmeBefehl {
+    pub generation: u64,
+    pub kanal: usize,
+    pub geraet: usize,
+    pub erster: u16,
+    /// 1 = mono, 2 = stereo
+    pub anzahl: u8,
+    /// `true` = Audio in den Ring aufnehmen, `false` = nur Mithören / Pegel
+    pub aufnahme: bool,
+    pub mithoeren: bool,
+    /// `None` = sofort aufnehmen, `Some(lin)` = erst starten, sobald Spitze ≥ `lin`
+    pub schwelle_lin: Option<f32>,
+}
+
 /// Steuerung → Audio-Thread.
 pub(crate) enum ZuKern {
     Graph(Box<crate::graph::Graph>),
@@ -298,6 +314,8 @@ pub(crate) enum ZuKern {
     Kit { generation: u64, kanal: usize, kit: Box<crate::drumkit::KitDef> },
     /// Automation eines Kanals (OSY-21): neue Liste, `None` = keine wirksame Kurve mehr
     Automation { generation: u64, kanal: usize, liste: Option<Box<crate::automation::AutoKanal>> },
+    /// Sampler-Recorder (OSY-99 / OSY-74): `None` = aus (Eingang zu)
+    SamplerAufnahme(Option<SamplerAufnahmeBefehl>),
 }
 
 /// Was der Audio-Thread zurückgibt, damit es außerhalb freigegeben wird.
@@ -308,6 +326,8 @@ pub(crate) enum Muell {
     Kit(#[allow(dead_code)] Box<crate::drumkit::KitDef>),
     Automation(#[allow(dead_code)] Box<crate::automation::AutoKanal>),
     Zeit(#[allow(dead_code)] Box<crate::zeit::Zeitachse>),
+    /// Beliebiger abgelöster Speicher aus eigenen Geräten (z. B. `SamplerDaten`)
+    Any(#[allow(dead_code)] Box<dyn std::any::Any + Send>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -338,6 +358,8 @@ pub(crate) enum VonKern {
     AufnahmeStart { schlag: f64, midi_schlag: f64, frame: u64 },
     /// `ende` = Aufnahme vorbei (sonst nur Ende eines Durchgangs, z. B. Loop-Sprung)
     AufnahmeStop { schlag: f64, frame: u64, ende: bool },
+    /// Sampler-Recorder beendet: so viele Frames wurden in den Ring geschrieben
+    SamplerAufnahmeStop { frames: u64 },
     /// live gespielt während der Aufnahme
     MidiEin { schlag: f64, daten: [u8; 3], quelle: u8 },
 }

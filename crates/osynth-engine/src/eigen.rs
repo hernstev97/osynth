@@ -142,33 +142,46 @@ pub(crate) fn alle_zuruecksetzen(g: &mut Graph) {
 /// Reserviert nichts.
 ///
 /// **Zeitgenau:** Der Block wird an den Zeitpunkten der Ereignisse (`Ev::offset`) geteilt, jedes
-/// Ereignis wirkt ab seinem Sample. So klingt eine Automationsfahrt bei jeder Blockgröße gleich
-/// (Wiedergabe mit dem Puffer des Audio-Geräts, Export mit seinem eigenen); das Gerät glättet
+/// Parameter- und MIDI-Ereignis wirkt ab seinem Sample. So klingt eine Automationsfahrt und
+/// jede MIDI-Note bei jeder Blockgröße gleich (Wiedergabe, Export und Tests); das Gerät glättet
 /// zusätzlich selbst, damit kein Sprung knackt.
 #[inline]
-pub(crate) fn stufe_rechnen(instanz: &mut Instanz, ereignisse: &[Ev], buf: &mut [Box<[f32]>; 2], sidechain: Option<&RtSidechain>, n: usize) {
+pub(crate) fn stufe_rechnen(
+    instanz: &mut Instanz,
+    ereignisse: &[Ev],
+    tr: &osynth_ipc::Transport,
+    buf: &mut [Box<[f32]>; 2],
+    sidechain: Option<&RtSidechain>,
+    n: usize,
+) {
     let [l, r] = buf;
-    let ist_param = |e: &&Ev| e.kind == osynth_ipc::EV_PARAM;
+    instanz.transport(tr.tempo, tr.playing != 0, tr.song_pos_beats);
+    let wirksam = |e: &&Ev| e.kind == osynth_ipc::EV_PARAM || e.kind == osynth_ipc::EV_MIDI;
+    let anwenden = |inst: &mut Instanz, e: &Ev| match e.kind {
+        osynth_ipc::EV_PARAM => inst.parameter_normiert(e.param_id, e.value),
+        osynth_ipc::EV_MIDI => inst.midi([e.status, e.d1, e.d2]),
+        _ => {}
+    };
     let mut a = 0usize;
     loop {
         // was an dieser Stelle fällig ist (am Blockanfang alles mit Offset 0)
-        for e in ereignisse.iter().filter(ist_param) {
+        for e in ereignisse.iter().filter(wirksam) {
             if e.offset as usize == a {
-                instanz.parameter_normiert(e.param_id, e.value);
+                anwenden(instanz, e);
             }
         }
         if a >= n {
             break;
         }
         // nächste Teilung: das früheste spätere Ereignis im Block
-        let b = ereignisse.iter().filter(ist_param).map(|e| e.offset as usize).filter(|&o| o > a && o < n).min().unwrap_or(n);
+        let b = ereignisse.iter().filter(wirksam).map(|e| e.offset as usize).filter(|&o| o > a && o < n).min().unwrap_or(n);
         instanz.prozess(&mut l[a..b], &mut r[a..b], sidechain.map(|sc| [&sc.buf[0][a..b], &sc.buf[1][a..b]]));
         a = b;
     }
     // Ereignisse hinter dem Block gehen nicht verloren (gelten ab dem nächsten)
-    for e in ereignisse.iter().filter(ist_param) {
+    for e in ereignisse.iter().filter(wirksam) {
         if e.offset as usize > n {
-            instanz.parameter_normiert(e.param_id, e.value);
+            anwenden(instanz, e);
         }
     }
 }
@@ -281,12 +294,13 @@ mod tests {
             Ev { kind: 1, param_id: eq_param::AUSGANG, value: aus.normiert(-12.0), ..Default::default() },
             Ev { kind: 1, param_id: 999_999, value: 0.5, ..Default::default() },
         ];
+        let tr = osynth_ipc::Transport::default();
         let neu_puffer = || [vec![0.5f32; 64].into_boxed_slice(), vec![0.5f32; 64].into_boxed_slice()];
         let mut buf = neu_puffer();
-        stufe_rechnen(&mut inst, &ev, &mut buf, None, 64);
+        stufe_rechnen(&mut inst, &ev, &tr, &mut buf, None, 64);
         for _ in 0..400 {
             buf = neu_puffer();
-            stufe_rechnen(&mut inst, &[], &mut buf, None, 64);
+            stufe_rechnen(&mut inst, &[], &tr, &mut buf, None, 64);
         }
         let (l, r) = (&buf[0], &buf[1]);
         assert!((20.0 * (l[63] as f64 / 0.5).log10() + 12.0).abs() < 0.05, "{}", l[63]);

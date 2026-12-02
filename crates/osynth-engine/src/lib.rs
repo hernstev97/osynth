@@ -89,6 +89,7 @@ mod messung;
 mod metronom;
 mod pruefstand;
 mod regler;
+mod sampler_aufnahme;
 mod samples;
 mod steuerung;
 mod tempoclips;
@@ -326,6 +327,24 @@ pub enum Befehl {
     /// Latch, Write). Ihre Kurven wirken so lange nicht, es gilt der Wert aus dem Modell bzw.
     /// das, was am Plugin gedreht wird. Die Liste ersetzt die vorige; leer = alle Kurven wirken.
     AutomationHalten { ziele: Vec<(String, osynth_modell::AutomationsZiel)> },
+    /// Sampler-Recorder starten (OSY-99 / OSY-74): öffnet den gewählten Eingang nur für die Dauer
+    /// dieser Aufnahme. `schwelle_db = Some(..)` wartet, bis der Eingangspegel die Schwelle erreicht.
+    SamplerAufnahmeStart {
+        plugin_id: String,
+        erster: u16,
+        stereo: bool,
+        mithoeren: bool,
+        schwelle_db: Option<f64>,
+    },
+    /// Sampler-Recorder stoppen (schließt die WAV-Datei und den Eingang wieder, OSY-74).
+    SamplerAufnahmeStop { plugin_id: String },
+    /// Sampler-Recorder Mithören ein-/ausschalten ohne Aufnahme (OSY-74: Eingang nur offen, solange `an`).
+    SamplerMithoeren {
+        plugin_id: String,
+        erster: u16,
+        stereo: bool,
+        an: bool,
+    },
 }
 
 /// Zustand des Ausgangsschutzes.
@@ -506,6 +525,8 @@ pub enum Ereignis {
     Fehler(String),
     /// Plugin-Fenster wurde vom Nutzer geschlossen
     PluginFensterGeschlossen { plugin_id: String },
+    /// Sampler-Recorder fertig: aufgenommene WAV-Datei für diese Sampler-Instanz (OSY-99)
+    SamplerAufgenommen { plugin_id: String, datei: PathBuf },
 }
 
 /// Einstellungen für den Export.

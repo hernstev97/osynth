@@ -349,6 +349,131 @@ fn main() {
                 hh.step();
             }
         }
+        "sampler-leer" | "sampler-classic" | "sampler-slice" | "sampler-recorder" => {
+            use osynth_modell::{EigenArt, EigenGeraet, LoopModus, ModZiel, SamplerFilterTyp, SamplerModus, SliceArt};
+            use std::sync::atomic::Ordering;
+            let sr = 48_000u32;
+            let n = sr as usize * 2;
+            let mut l = vec![0.0f32; n];
+            let mut r = vec![0.0f32; n];
+            if szene == "sampler-slice" {
+                let schlag = sr as usize / 2;
+                for i in 0..n {
+                    let lokal = i % schlag;
+                    let t = lokal as f64 / sr as f64;
+                    let env = (-t * 22.0).exp() as f32;
+                    let f = if (i / schlag) % 2 == 0 { 110.0 } else { 260.0 };
+                    l[i] = (std::f64::consts::TAU * f * t).sin() as f32 * env * 0.92;
+                    r[i] = (std::f64::consts::TAU * (f * 1.01) * t).sin() as f32 * env * 0.86;
+                }
+            } else {
+                for i in 0..n {
+                    let t = i as f64 / sr as f64;
+                    let env = if t < 0.04 { (t / 0.04) as f32 } else { (-(t - 0.04) * 0.55).exp().max(0.28) as f32 };
+                    let w = (std::f64::consts::TAU * 261.63 * t).sin() * 0.65
+                        + (std::f64::consts::TAU * 523.25 * t).sin() * 0.25
+                        + (std::f64::consts::TAU * 784.88 * t).sin() * 0.10;
+                    l[i] = w as f32 * env * 0.88;
+                    r[i] = (w * 0.94 + (std::f64::consts::TAU * 262.4 * t).sin() * 0.08) as f32 * env * 0.84;
+                }
+            }
+            let sample_verweis = if matches!(szene.as_str(), "sampler-classic" | "sampler-slice") {
+                let fname = if szene == "sampler-slice" { "Breakbeat 120.wav" } else { "Analog Pad C3.wav" };
+                let tmp = aus.join(fname);
+                let spec = hound::WavSpec { channels: 2, sample_rate: sr, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+                let mut wr = hound::WavWriter::create(&tmp, spec).unwrap();
+                for i in 0..n {
+                    wr.write_sample(l[i]).unwrap();
+                    wr.write_sample(r[i]).unwrap();
+                }
+                wr.finalize().unwrap();
+                let imp = hh.state_mut().sitzung_mut().sample_importieren(&tmp).unwrap();
+                let _ = std::fs::remove_file(&tmp);
+                osynth::eigen::sampler::uebersicht_eintragen(&hh.ctx, imp.sample.inhalt.clone(), &l, &r, sr);
+                Some(imp.sample)
+            } else {
+                None
+            };
+            let (sid, t) = {
+                let sp = hh.state_mut().sitzung_mut().projekt.spur_hinzufuegen("Sampler", osynth_modell::SpurArt::Midi);
+                let pl = sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Sampler);
+                if let Some(EigenGeraet::Sampler(e)) = &mut pl.eigen {
+                    match szene.as_str() {
+                        "sampler-leer" => {}
+                        "sampler-classic" => {
+                            e.sample = sample_verweis;
+                            e.sample_frames = n as u64;
+                            e.sample_rate = sr;
+                            e.start = 0.03;
+                            e.ende = 0.96;
+                            e.fade_in = 0.05;
+                            e.fade_out = 0.08;
+                            e.loop_modus = LoopModus::Vorwaerts;
+                            e.loop_start = 0.28;
+                            e.loop_ende = 0.78;
+                            e.loop_xfade = 0.12;
+                            e.filter_an = true;
+                            e.filter_typ = SamplerFilterTyp::Lp24Warm;
+                            e.filter_cutoff_hz = 3_200.0;
+                            e.filter_reso = 0.24;
+                            e.filter_drive = 0.18;
+                            e.filter_env_tiefe = 0.45;
+                            e.lfo[0].an = true;
+                            e.lfo[0].rate_hz = 2.4;
+                            e.lfo[0].tiefe = 0.35;
+                            e.lfo[0].ziel = ModZiel::FilterCutoff;
+                        }
+                        "sampler-slice" => {
+                            e.sample = sample_verweis;
+                            e.sample_frames = n as u64;
+                            e.sample_rate = sr;
+                            e.quell_tempo = Some(120.0);
+                            e.modus = SamplerModus::Slice;
+                            e.slice_art = SliceArt::Transienten;
+                            e.slices = vec![0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875];
+                            e.folgt_tempo = true;
+                            e.filter_an = true;
+                            e.filter_typ = SamplerFilterTyp::Lp12Sanft;
+                            e.filter_cutoff_hz = 8_400.0;
+                        }
+                        _ => {
+                            e.modus = SamplerModus::Recorder;
+                            e.rec_start = osynth_modell::AufnahmeStart::Schwellwert;
+                            e.rec_schwelle_db = -28.0;
+                        }
+                    }
+                }
+                let t = osynth_geraete::Geteilt::neu(pl.eigen.as_ref().unwrap());
+                if szene == "sampler-classic" {
+                    t.anzeige.sampler.stimmen_aktiv.store(3, Ordering::Relaxed);
+                    t.anzeige.sampler.abspielkoepfe[0].setzen(0.41);
+                    t.anzeige.sampler.abspielkoepfe[1].setzen(0.56);
+                    t.anzeige.sampler.abspielkoepfe[2].setzen(0.68);
+                    t.anzeige.sampler.lfo_wert[0].setzen(0.62);
+                } else if szene == "sampler-recorder" {
+                    t.anzeige.sampler.rec_zustand.store(1, Ordering::Relaxed);
+                    t.anzeige.sampler.rec_pegel[0].setzen(0.28);
+                    t.anzeige.sampler.rec_pegel[1].setzen(0.24);
+                }
+                (pl.id.clone(), t)
+            };
+            osynth::eigen::anzeige_vorgeben(&hh.ctx, &sid, t);
+            osynth::eingangswahl::vorgeben(&hh.ctx, osynth::eingangswahl::beispiel_geraete());
+            hh.step();
+            if let Some(kopf) = hh.state().arrangement().kopf_lage(1) {
+                let c = kopf.center();
+                hh.event(Event::PointerMoved(c));
+                hh.event(Event::PointerButton { pos: c, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                hh.event(Event::PointerButton { pos: c, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                hh.step();
+            }
+            klick(&mut hh, "Geräte");
+            osynth::eigen::oeffnen(&hh.ctx, &sid);
+            for _ in 0..4 {
+                hh.step();
+            }
+        }
         s if s.starts_with("marquee-einfuegen") || s.starts_with("marquee-entf") || s.starts_with("kleben-stumm") => werkzeug_szene(&mut hh, s, &klick),
         "blende-kurven" | "blende-biegen" => kurven_szene(&mut hh, &szene, &klick),
         "einstellungen-rechte-maus" => {

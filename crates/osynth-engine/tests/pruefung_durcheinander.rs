@@ -201,6 +201,8 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             None if id == osynth_modell::multiband_param::EINGANG || id == osynth_modell::multiband_param::AUSGANG => n * 0.5,
             _ => n,
         },
+        // Der Sampler (OSY-99) ist ein Instrument und steht in diesem Lauf auf keinem Kanal
+        EigenArt::Sampler => n,
     }
 }
 

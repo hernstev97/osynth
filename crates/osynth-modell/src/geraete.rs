@@ -33,6 +33,8 @@ pub const WERKZEUG_KENNUNG: &str = "osynth.werkzeug";
 pub const LIMITER_KENNUNG: &str = "osynth.limiter";
 /// `Plugin::plugin_id` der Multiband-Dynamik (OSY-61)
 pub const MULTIBAND_KENNUNG: &str = "osynth.multiband";
+/// `Plugin::plugin_id` des OSYNTH Samplers (OSY-99)
+pub use crate::sampler::{SAMPLER_KENNUNG, SamplerEinstellung, sampler_param};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -45,6 +47,7 @@ pub enum EigenGeraet {
     Werkzeug(WerkzeugEinstellung),
     Limiter(LimiterEinstellung),
     Multiband(MbEinstellung),
+    Sampler(Box<SamplerEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -55,10 +58,16 @@ pub enum EigenArt {
     Werkzeug,
     Limiter,
     Multiband,
+    Sampler,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 5] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter, EigenArt::Multiband];
+    pub const ALLE: [EigenArt; 6] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter, EigenArt::Multiband, EigenArt::Sampler];
+
+    /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
+    pub const fn ist_instrument(self) -> bool {
+        matches!(self, EigenArt::Sampler)
+    }
 
     pub fn kennung(self) -> &'static str {
         match self {
@@ -67,6 +76,7 @@ impl EigenArt {
             EigenArt::Werkzeug => WERKZEUG_KENNUNG,
             EigenArt::Limiter => LIMITER_KENNUNG,
             EigenArt::Multiband => MULTIBAND_KENNUNG,
+            EigenArt::Sampler => SAMPLER_KENNUNG,
         }
     }
 
@@ -82,6 +92,7 @@ impl EigenArt {
             EigenArt::Werkzeug => "Kanal-Werkzeug",
             EigenArt::Limiter => "Limiter",
             EigenArt::Multiband => MB_NAME,
+            EigenArt::Sampler => "OSYNTH Sampler",
         }
     }
 
@@ -93,6 +104,7 @@ impl EigenArt {
             EigenArt::Werkzeug => EigenGeraet::Werkzeug(WerkzeugEinstellung::default()),
             EigenArt::Limiter => EigenGeraet::Limiter(LimiterEinstellung::default()),
             EigenArt::Multiband => EigenGeraet::Multiband(MbEinstellung::default()),
+            EigenArt::Sampler => EigenGeraet::Sampler(Box::new(SamplerEinstellung::default())),
         }
     }
 
@@ -104,6 +116,7 @@ impl EigenArt {
             EigenArt::Werkzeug => werkzeug_param::ANZAHL,
             EigenArt::Limiter => limiter_param::ANZAHL,
             EigenArt::Multiband => multiband_param::ANZAHL,
+            EigenArt::Sampler => sampler_param::ANZAHL,
         }
     }
 }
@@ -116,6 +129,7 @@ impl EigenGeraet {
             EigenGeraet::Werkzeug(_) => EigenArt::Werkzeug,
             EigenGeraet::Limiter(_) => EigenArt::Limiter,
             EigenGeraet::Multiband(_) => EigenArt::Multiband,
+            EigenGeraet::Sampler(_) => EigenArt::Sampler,
         }
     }
 
@@ -128,6 +142,7 @@ impl EigenGeraet {
             EigenGeraet::Werkzeug(w) => w.wert(id),
             EigenGeraet::Limiter(l) => l.wert(id),
             EigenGeraet::Multiband(m) => m.wert(id),
+            EigenGeraet::Sampler(s) => s.wert(id),
         }
     }
 
@@ -143,6 +158,7 @@ impl EigenGeraet {
             EigenGeraet::Werkzeug(g) => g.setzen(id, w),
             EigenGeraet::Limiter(l) => l.setzen(id, w),
             EigenGeraet::Multiband(m) => m.setzen(id, w),
+            EigenGeraet::Sampler(s) => s.setzen(id, w),
         }
         true
     }
@@ -176,7 +192,7 @@ impl EigenGeraet {
                     Some((band, _)) => m.band(band).is_some(),
                     None => true,
                 },
-                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) => true,
+                EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) | EigenGeraet::Sampler(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -361,6 +377,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Werkzeug => werkzeug_param::bereich(id),
         EigenArt::Limiter => limiter_param::bereich(id),
         EigenArt::Multiband => multiband_param::bereich(id),
+        EigenArt::Sampler => sampler_param::bereich(id),
     }
 }
 
@@ -384,6 +401,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Werkzeug => werkzeug_param::name(id).map(str::to_string),
         EigenArt::Limiter => limiter_param::name(id).map(str::to_string),
         EigenArt::Multiband => multiband_param::name(id),
+        EigenArt::Sampler => sampler_param::name(id),
     }
 }
 

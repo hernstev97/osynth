@@ -58,6 +58,7 @@ pub mod multiband;
 pub mod rack;
 // Bausteine im Aussehen der Vorbilder (Kanal-EQ, Limiter, Multiband-Dynamik)
 pub mod vorbild;
+pub mod sampler;
 pub mod werkzeug;
 
 /// Ein Kanal-EQ des Projekts, wie ihn die Instanzliste und die Kollisionsanzeige eines anderen
@@ -165,7 +166,7 @@ pub fn plugin_infos() -> Vec<PluginInfo> {
             format: PluginFormat::Eigen,
             pfad: String::new(),
             plugin_id: a.kennung().to_string(),
-            instrument: false,
+            instrument: a.ist_instrument(),
             yabridge: false,
         })
         .collect()
@@ -185,7 +186,7 @@ pub fn einrichten(p: &mut Plugin) {
     {
         p.eigen = Some(art.standard());
         p.hersteller = EIGEN_HERSTELLER.to_string();
-        p.instrument = false;
+        p.instrument = art.ist_instrument();
     }
 }
 
@@ -275,6 +276,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         // Limiter und Multiband-Dynamik zeichnen ihre Kopfleiste selbst
         EigenArt::Limiter => return limiter::GRUNDGROESSE,
         EigenArt::Multiband => return multiband::GRUNDGROESSE,
+        EigenArt::Sampler => sampler::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -286,6 +288,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Werkzeug => werkzeug::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Limiter => limiter::MINDESTGROESSE,
         EigenArt::Multiband => multiband::MINDESTGROESSE,
+        EigenArt::Sampler => sampler::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -503,6 +506,11 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
         f.fremd = fremd;
         if zu {
             abmelden(&f);
+            if art == EigenArt::Sampler {
+                sampler::mithoeren_setzen(ctx, &f.plugin_id, false);
+                sampler::aktion_melden(ctx, sampler::SamplerAktion::AufnahmeStop { plugin_id: f.plugin_id.clone() });
+                sampler::aktion_melden(ctx, sampler::SamplerAktion::Mithoeren { plugin_id: f.plugin_id.clone(), an: false });
+            }
         } else {
             bleiben.push(f);
         }
@@ -730,6 +738,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::KanalEq(_) | EigenGeraet::Limiter(_) | EigenGeraet::Multiband(_)) => {}
         Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::fenster(&mut kind, w, &u),
+        Some(EigenGeraet::Sampler(s)) => sampler::fenster(&mut kind, s, &u),
         None => {}
     }
     zu
@@ -792,6 +801,7 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Werkzeug => werkzeug::KURZ_BREITE,
         EigenArt::Limiter => limiter::KURZ_BREITE,
         EigenArt::Multiband => multiband::KURZ_BREITE,
+        EigenArt::Sampler => sampler::KURZ_BREITE,
     })
 }
 
@@ -809,6 +819,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::kurz(ui, rect, w, &u),
         Some(EigenGeraet::Limiter(l)) => limiter::kurz(ui, rect, l, &u),
         Some(EigenGeraet::Multiband(m)) => multiband::kurz(ui, rect, m, &u),
+        Some(EigenGeraet::Sampler(s)) => sampler::kurz(ui, rect, s, &u),
         None => {}
     }
 }
@@ -896,9 +907,12 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband"]);
-        assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty() && !i.instrument));
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler"]);
+        assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
+        assert!(l[..5].iter().all(|i| !i.instrument));
+        assert!(l[5].instrument);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
+        assert_eq!(l[4].plugin_id, osynth_modell::SAMPLER_KENNUNG);
     }
 
     #[test]

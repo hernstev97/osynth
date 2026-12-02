@@ -496,6 +496,13 @@ pub const EQ_SIDECHAIN: Color32 = rgb(0x3ea5b4);
 /// Wellenform im Limiter: Eingang und Ausgang (mit Deckkraft gezeichnet)
 pub const LIMITER_EIN: Color32 = rgb(0x96969e);
 pub const LIMITER_AUS: Color32 = rgb(0xd2d4dc);
+/// OSYNTH Sampler (OSY-99): Wellenform aktiv / außerhalb Start–Ende, Loop, Slices, Hüllkurven
+pub const SAMPLER_WELLE: Color32 = rgb(0xcfcfd6);
+pub const SAMPLER_WELLE_AUS: Color32 = rgb(0x4b4b52);
+pub const SAMPLER_LOOP_BG: Color32 = Color32::from_rgba_premultiplied(0x2e, 0x22, 0x0b, 46);
+pub const SAMPLER_SLICE: Color32 = AMBER;
+pub const SAMPLER_KURVE_BG: Color32 = Color32::from_rgba_premultiplied(0x28, 0x1e, 0x0a, 42);
+pub const SAMPLER_FADE_BG: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 96);
 // --- Ende Paket G ---
 
 /// Schriftfamilien: Proportional = Inter Regular; dazu benannte Schnitte.

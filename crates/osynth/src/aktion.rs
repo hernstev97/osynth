@@ -63,6 +63,8 @@ pub enum Aktion {
     SpurEinfrieren { spur: String, mit_effekten: bool },
     /// Eingefrorene Spur wieder auftauen (OSY-32)
     SpurAuftauen(String),
+    /// OSYNTH Sampler (OSY-99): Sample laden/analysieren, Recorder, MIDI-Muster, neue Spur
+    Sampler(crate::eigen::sampler::SamplerAktion),
 }
 
 /// Was man aus der Leiste auf eine Spur ziehen kann (egui-Drag-and-Drop-Nutzlast).

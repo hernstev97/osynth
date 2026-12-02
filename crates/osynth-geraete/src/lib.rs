@@ -38,9 +38,11 @@ pub mod kompressor;
 pub mod limiter;
 pub mod messung;
 pub mod multiband;
+pub mod sampler;
 pub mod werkzeug;
 
 pub use bausteine::abgriff::Abgriff;
+pub use sampler::{SamplerAnzeige, SamplerAudio, SamplerBruecke, SamplerDaten};
 
 /// f32 als Atomic.
 #[derive(Debug, Default)]
@@ -175,6 +177,8 @@ pub struct Anzeige {
     pub sidechain_da: AtomicBool,
     /// Multiband-Dynamik: Pegeländerung und Detektorpegel je Band
     pub multiband: multiband::MbAnzeige,
+    /// Sampler: aktive Stimmen, Abspielköpfe, LFOs, Recorder-Pegel (OSY-99)
+    pub sampler: SamplerAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -199,6 +203,7 @@ impl Anzeige {
             analyzer_an: AtomicBool::new(false),
             sidechain_da: AtomicBool::new(false),
             multiband: multiband::MbAnzeige::neu(),
+            sampler: SamplerAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -222,6 +227,8 @@ pub struct Geteilt {
     /// solange die Maus hält, und danach wieder 0. Die Instanz reicht Änderungen über
     /// [`Geraet::abhoeren`] an das Gerät.
     pub abhoeren: AtomicU32,
+    /// Nur beim Sampler: lockfreie Übergabe vorbereiteter Sample-/Slice-Daten an den Audio-Thread
+    pub sampler_bruecke: Option<Arc<SamplerBruecke>>,
     pub anzeige: Anzeige,
 }
 
@@ -234,6 +241,7 @@ impl Geteilt {
             version: AtomicU64::new(0),
             umgangen: AtomicBool::new(false),
             abhoeren: AtomicU32::new(0),
+            sampler_bruecke: (art == EigenArt::Sampler).then(|| Arc::new(SamplerBruecke::neu())),
             anzeige: Anzeige::neu(art),
         };
         geteilt.abgleichen(g);
@@ -299,6 +307,19 @@ pub trait Geraet: Send {
     /// Abhören (Solo) umschalten: `code` aus [`Geteilt::abhoeren`], 0 = aus. Das Gerät blendet
     /// knackfrei um und ändert seine Latenz dabei nicht. Vorgabe: Das Gerät kennt kein Abhören.
     fn abhoeren(&mut self, _code: u32) {}
+    /// MIDI-Ereignis (3 rohe MIDI-Bytes), zeitgenau im Block (nur Instrumente).
+    fn midi(&mut self, _daten: [u8; 3]) {}
+
+    /// Transport-Kontext vor einem Block (Tempo in BPM, spielt, Position in Schlägen).
+    fn transport(&mut self, _bpm: f64, _spielt: bool, _schlag: f64) {}
+
+    /// Alle laufenden Noten weich abbrechen (z. B. Stopp / All Notes Off).
+    fn alle_noten_aus(&mut self) {}
+
+    /// Abgelöste Heap-Objekte für die Freigabe außerhalb des Audio-Threads (`VonKern::Muell`).
+    fn muell_abholen(&mut self) -> Option<Box<dyn std::any::Any + Send>> {
+        None
+    }
 }
 
 /// Gerät der passenden Art anlegen (Werkseinstellungen; die Werte setzt [`Instanz::neu`]).
@@ -309,6 +330,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Werkzeug => Box::new(werkzeug::KanalWerkzeug::neu(abtastrate, max_block)),
         EigenArt::Limiter => Box::new(limiter::Limiter::neu(abtastrate, max_block)),
         EigenArt::Multiband => Box::new(multiband::Multiband::neu(abtastrate, max_block)),
+        EigenArt::Sampler => Box::new(sampler::Sampler::neu(abtastrate, None)),
     }
 }
 
@@ -352,7 +374,11 @@ pub struct Instanz {
 impl Instanz {
     /// Anlegen und alle Werte aus `geteilt` übernehmen. Außerhalb des Audio-Threads aufrufen.
     pub fn neu(geteilt: Arc<Geteilt>, abtastrate: f64, max_block: usize) -> Instanz {
-        let mut geraet = geraet_bauen(geteilt.art, abtastrate, max_block);
+        let mut geraet: Box<dyn Geraet> = if geteilt.art == EigenArt::Sampler {
+            Box::new(sampler::Sampler::neu(abtastrate, geteilt.sampler_bruecke.clone()))
+        } else {
+            geraet_bauen(geteilt.art, abtastrate, max_block)
+        };
         let gesehen = geteilt.version();
         let werte: Box<[f64]> = (0..geteilt.art.param_anzahl()).map(|id| geteilt.soll(id).unwrap_or(f64::NAN)).collect();
         for (id, w) in werte.iter().enumerate() {
@@ -406,6 +432,30 @@ impl Instanz {
         self.umgehen_ring[0].fill(0.0);
         self.umgehen_ring[1].fill(0.0);
         self.umgehen_pos = 0;
+    }
+
+    /// Audio-Thread: MIDI-Ereignis zeitgenau zustellen (Instrumente).
+    #[inline]
+    pub fn midi(&mut self, daten: [u8; 3]) {
+        self.geraet.midi(daten);
+    }
+
+    /// Audio-Thread: Transport-Kontext setzen (Tempo für LFO-Sync).
+    #[inline]
+    pub fn transport(&mut self, bpm: f64, spielt: bool, schlag: f64) {
+        self.geraet.transport(bpm, spielt, schlag);
+    }
+
+    /// Audio-Thread: alle laufenden Noten weich ausklingen lassen.
+    #[inline]
+    pub fn alle_noten_aus(&mut self) {
+        self.geraet.alle_noten_aus();
+    }
+
+    /// Audio-Thread: abgelöste Heap-Daten zur Freigabe im Nicht-Audio-Thread abholen.
+    #[inline]
+    pub fn muell_abholen(&mut self) -> Option<Box<dyn std::any::Any + Send>> {
+        self.geraet.muell_abholen()
     }
 
     /// Audio-Thread: einen Block an Ort und Stelle rechnen (höchstens `max_block` Samples).
