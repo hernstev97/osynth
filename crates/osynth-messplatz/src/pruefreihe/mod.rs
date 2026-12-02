@@ -471,12 +471,36 @@ fn verstimmt_pruefen(l: &mut Liste) -> Result<(), String> {
         ("Kompressor mit Ratio 4,01 statt 4", komp(-30.0, 4.0, 0.01), komp(-30.0, 4.01, 0.01), kennlinie(), "Ratio aus der Anpassung"),
         ("Kompressor mit Schwelle −30,02 statt −30 dB", komp(-30.0, 4.0, 0.01), komp(-30.02, 4.0, 0.01), kennlinie(), "Schwelle aus der Anpassung"),
         ("Kompressor mit Attack 10,05 statt 10 ms", komp(-30.0, 4.0, 0.01), komp(-30.0, 4.0, 0.01005), faelle::plan_sprung(fs, p, &[-40.0, -6.0, -40.0], &[0.1, 0.3, 1.0]), "Zeitkonstante Attack"),
+        // Messarten ab Verfahren 8
+        (
+            "Bandkompressor mit Attack 10,1 statt 10 ms (Auslöser an der Sidechain)",
+            faelle::bandkompressor(0.01, 0.1, p, 0, true),
+            faelle::bandkompressor(0.0101, 0.1, p, 0, true),
+            faelle::plan_band(fs, p, 0.1, crate::aufnahme::Ausloeser { periode: p, ziel: crate::aufnahme::AusloeserZiel::Sidechain, kanal: Default::default() }, None, &[-50.0, -10.0, -50.0], &[0.2, 0.3, 2.0]),
+            "Zeitkonstante Attack",
+        ),
+        (
+            "Bandkompressor mit Schwelle −30,02 statt −30 dB (Auslöser im Hauptsignal)",
+            faelle::bandkompressor(0.05, 0.2, 4 * p, p, false),
+            Referenz::Bandkompressor { schwelle_db: -30.02, ratio: 4.0, knie_db: 6.0, attack_s: 0.05, release_s: 0.2, periode: 4 * p as u32, kamm: p as u32, sidechain: false },
+            faelle::plan_band(fs, p, 0.5, crate::aufnahme::Ausloeser { periode: 4 * p, ziel: crate::aufnahme::AusloeserZiel::Haupt, kanal: Default::default() }, None, &[-50.0, -16.0, -50.0], &[0.3, 1.0, 4.0]),
+            "Verstärkung des Messtons am Ende",
+        ),
+        ("Linearphasiger Tiefpass bei 201 statt 200 Hz", Referenz::LinFir { f0: 200.0, samples: 1500 }, Referenz::LinFir { f0: 201.0, samples: 1500 }, Plan::Vorecho { vorlauf: 64, hoehe: 0.25, laenge: fs as usize }, "Energie vor der Spitze gegen Soll"),
+        ("Linearphasiger Tiefpass mit 1499 statt 1500 Samples Latenz", Referenz::LinFir { f0: 200.0, samples: 1500 }, Referenz::LinFir { f0: 200.0, samples: 1499 }, Plan::Vorecho { vorlauf: 64, hoehe: 0.25, laenge: fs as usize }, "Lage der Hauptspitze"),
+        ("Weiche (Linkwitz-Riley 4.) bei 1005 statt 1000 Hz", Referenz::Weiche { f0: 1000.0, typ: 2, zweig: 3 }, Referenz::Weiche { f0: 1005.0, typ: 2, zweig: 3 }, faelle::plan_impuls(fs), "größte Abweichung der Phase von der reinen Verzögerung"),
+        ("Weiche: Butterworth 2. statt Linkwitz-Riley 4. Ordnung", Referenz::Weiche { f0: 1000.0, typ: 2, zweig: 3 }, Referenz::Weiche { f0: 1000.0, typ: 0, zweig: 4 }, faelle::plan_impuls(fs), "größte Abweichung des Betrags von 0 dB"),
+        ("True Peak: Clip bei 0,5002 statt 0,5", Referenz::Clip { schwelle: 0.5 }, Referenz::Clip { schwelle: 0.5002 }, Plan::Spitzen { quelle: faelle::quelle_sinus(fs, 5, 32, 10.0, 1.0, 0.5), deckel_dbtp: Some(-6.0) }, "Sample-Spitze gleich der Clip-Grenze"),
+        ("Lautheit: +0,2 dB bei 1 kHz statt Durchleitung", Referenz::Durch, Referenz::Glocke { f0: 1000.0, q: 1.0, gain_db: 0.2 }, Plan::Lautheit { quelle: faelle::quelle_ebu(fs, &[(-23.0, 20.0)], 1), ziel: None }, "Ausgang gleich Eingang"),
+        ("Aliasing-Profil: Clip bei 0,502 statt 0,5", Referenz::Clip { schwelle: 0.5 }, Referenz::Clip { schwelle: 0.502 }, faelle::plan_aliasprofil(fs, 16_384, &faelle::alias_frequenzen(fs), &[0.0]), "stärkste Alias-Linie"),
+        ("Zweiton: Tanh statt Kubik", Referenz::Kubik, Referenz::Tanh { drive: 1.0 }, faelle::plan_zweiton(fs, faelle::TON_FENSTER, 18_000.0, 19_000.0, 0.5, 0.5), "alle Mischprodukte"),
     ];
     for (name, angeblich, wirklich, plan, muss_scheitern) in proben {
         let mut k = oeffnen(&format!("referenz:{}", serde_json::to_string(&wirklich).unwrap()), fs, 512)?;
-        let a = messung::aufnehmen(k.as_mut(), "verstimmt", plan.clone(), Some(angeblich.clone()))?;
+        let neutral = matches!(angeblich, Referenz::Weiche { .. });
+        let a = messung::aufnehmen_mit(k.as_mut(), "verstimmt", plan.clone(), Some(angeblich.clone()), &messung::Zusatz { neutral, ..Default::default() })?;
         let e = analyse::auswerten(&a)?;
-        let fall = Pruefall { gruppe: 9, name: name.to_string(), referenz: angeblich, weg: Weg::Programm, abtastrate: fs, plan, ..Pruefall::leer() };
+        let fall = Pruefall { gruppe: 9, name: name.to_string(), referenz: angeblich, weg: Weg::Programm, abtastrate: fs, plan, neutral, ..Pruefall::leer() };
         let mut probe = Liste::default();
         pruefen::fall_pruefen(&mut probe, &fall, &a, &e);
         let passend: Vec<&Pruefung> = probe.0.iter().filter(|x| x.groesse.contains(muss_scheitern)).collect();

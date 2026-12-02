@@ -815,8 +815,9 @@ fn tafeln_gegen_python(l: &mut Liste, fall: &str, a: &crate::ergebnis::Tafel, b:
     for (x, y) in a.bilder.iter().zip(&b.bilder).flat_map(|(x, y)| x.kurven.iter().zip(&y.kurven)) {
         for i in 0..x.x.len() {
             d_x = d_x.max(if (x.x[i] - y.x[i]).abs() <= 1e-9 { 0.0 } else { rel(x.x[i], y.x[i]) });
-            // Kurvenwerte unter −160 dB (relativ zur Spitze der Kurve) sind Rundung der FFT
-            if x.y[i].max(y.y[i]) >= -160.0 {
+            // Tief unter der Spitze der Kurve bestimmt die Rundung der FFT den Wert: Dort zählt der
+            // lineare Unterschied (bis 10⁻⁹ der Spitze gilt er als 0).
+            if (lin(x.y[i]) - lin(y.y[i])).abs() > 1e-9 {
                 d_y = d_y.max((x.y[i] - y.y[i]).abs());
             }
         }
