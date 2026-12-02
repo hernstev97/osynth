@@ -48,10 +48,21 @@ pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
         }
     }
     for id in 0..art.param_anzahl() {
-        if let Some((platz, _)) = eq_param::zerlegen(id).filter(|_| matches!(neu, EigenGeraet::KanalEq(_)))
-            && uebersprungen.contains(&platz)
-        {
-            continue;
+        if matches!(neu, EigenGeraet::KanalEq(_)) {
+            // beide Parameterblöcke eines Bands (ab ID 16 und ab `EXT_BASIS`)
+            if let Some((platz, _)) = eq_param::zerlegen(id).or_else(|| eq_param::zerlegen_ext(id))
+                && uebersprungen.contains(&platz)
+            {
+                continue;
+            }
+            // „Form“ (alle elf Arten) nennt die Änderung; „Art“ (die acht alten Stufen, für alte
+            // Automation) wäre dieselbe Änderung ein zweites Mal
+            if let Some((platz, eq_param::TYP)) = eq_param::zerlegen(id) {
+                let form_id = eq_param::band_ext(platz, eq_param::FORM);
+                if alt.wert(form_id) != neu.wert(form_id) {
+                    continue;
+                }
+            }
         }
         let (Some(a), Some(n), Some(b), Some(name)) = (alt.wert(id), neu.wert(id), param_bereich(art, id), param_name(art, id)) else { continue };
         if a != n {
@@ -86,6 +97,28 @@ mod tests {
         assert_eq!(t.neu, vec!["Band 3 (Höhen-Shelf, 8,00 kHz, 0,0 dB) hinzugefügt"]);
         assert_eq!(t.geloescht, vec!["Band 2 (Glocke, 3,00 kHz, 0,0 dB) gelöscht"]);
         assert_eq!(vergleiche(&alt, &alt), Texte::default());
+    }
+
+    /// Der zweite Parameterblock eines Bands (Form, Steilwand; OSY-59) zählt wie der erste:
+    /// Ein neues Band wird als Ganzes genannt, eine neue Form genau einmal.
+    #[test]
+    fn eq_zweiter_block() {
+        let mut alt = EigenArt::KanalEq.standard();
+        alt.setzen(eq_param::band(0, eq_param::FREQUENZ), 200.0);
+        // alte Art: eine Zeile, nicht „Art“ und „Form“
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band(0, eq_param::TYP), 2.0);
+        assert_eq!(vergleiche(&alt, &neu).geaendert.len(), 1, "{:?}", vergleiche(&alt, &neu).geaendert);
+        // neue Form (Allpass): steht im Text
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band_ext(0, eq_param::FORM), 10.0);
+        let t = vergleiche(&alt, &neu);
+        assert!(!t.geaendert.is_empty() && t.geaendert.iter().any(|z| z.contains("Allpass")), "{:?}", t.geaendert);
+        // neues Band mit neuer Form: nur „hinzugefügt“
+        let mut neu = alt.clone();
+        neu.setzen(eq_param::band_ext(3, eq_param::FORM), 10.0);
+        let t = vergleiche(&alt, &neu);
+        assert_eq!((t.neu.len(), t.geaendert.len()), (1, 0), "{t:?}");
     }
 
     #[test]
