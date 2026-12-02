@@ -761,7 +761,10 @@ fn guete_zaehlung() {
             }
         }
         h.step();
-        h.event(Event::Text(text.to_string()));
+        // (leerer Text: nur bestätigen, was das Feld vorschlägt)
+        if !text.is_empty() {
+            h.event(Event::Text(text.to_string()));
+        }
         h.step();
         for an in [true, false] {
             h.event(Event::Key { key: Key::Enter, physical_key: None, pressed: an, repeat: false, modifiers: Modifiers::NONE });
@@ -776,6 +779,27 @@ fn guete_zaehlung() {
     eigen::eq::guete_zaehlung_setzen(&h.ctx, EqGueteZaehlung::Eigen);
     tippen(&mut h, "2,5");
     assert_eq!(q(&h), 2.5, "eigene Zählung");
+
+    // Shelf aus einem alten Projekt (Rechenstand r521): In der Zählung des Vorbilds hängt das
+    // angezeigte Q von Art und Rechenstand ab (`anzeige_band`, `innen_band`), nicht nur von √2
+    if let Some(EigenGeraet::KanalEq(e)) = &mut h.state_mut().pl.eigen {
+        let b = e.band_mut(0).unwrap();
+        (b.typ, b.stand, b.q) = (EqTyp::HoehenRegal, EQ_STAND_R521, 1.0);
+    }
+    eigen::eq::guete_zaehlung_setzen(&h.ctx, EqGueteZaehlung::Vorbild);
+    tippen(&mut h, "4");
+    let soll = EqGueteZaehlung::Vorbild.innen_band(EqTyp::HoehenRegal, EQ_STAND_R521, 4.0);
+    assert!((soll - std::f64::consts::FRAC_1_SQRT_2 * 4f64.powf(EQ_GUETE_SHELF)).abs() < 1e-12 && (soll - 4.0 / std::f64::consts::SQRT_2).abs() > 1.0);
+    assert!((q(&h) - soll).abs() < 1e-9, "altes Shelf, getippt 4: Q innen {} statt {soll}", q(&h));
+    // das Feld schlägt beim nächsten Öffnen wieder 4 vor: Bestätigen ändert nichts
+    tippen(&mut h, "");
+    assert!((q(&h) - soll).abs() < 2e-3, "altes Shelf: Anzeige und Eingabe zählen verschieden ({} gegen {soll})", q(&h));
+    // dasselbe Shelf im aktuellen Rechenstand zählt wie alle anderen Bänder
+    if let Some(EigenGeraet::KanalEq(e)) = &mut h.state_mut().pl.eigen {
+        e.band_mut(0).unwrap().stand = EQ_STAND;
+    }
+    tippen(&mut h, "4");
+    assert!((q(&h) - 4.0 / std::f64::consts::SQRT_2).abs() < 1e-9, "Shelf im aktuellen Rechenstand: Q innen {}", q(&h));
 }
 
 /// Fenster allein (ohne App), wie im Beispiel `ansicht`.
@@ -1299,4 +1323,40 @@ fn formleiste_verlauf_grau_ab_und_instanzliste() {
     a.rechtsklick(pos2(ax.x_von(5000.0), ax.y_von(-9.0)));
     a.klick_auf("Einfügen");
     assert_eq!(eq_von(&a, &ids[1]).baender.len(), 1, "„Bänder kopieren“ aus der Instanzliste");
+}
+
+/// Gemeinsame Bausteine (`eigen/vorbild.rs`): Regler und Schieber folgen der Maus ab dem
+/// Drücken. egui erkennt das Ziehen erst nach rund 6 Punkten; die gingen früher verloren.
+#[test]
+fn regler_und_schieber_verlieren_keinen_ziehweg() {
+    use osynth::eigen::vorbild;
+    let mut h = Harness::builder().with_size(vec2(400.0, 300.0)).with_step_dt(1.0 / 60.0).with_context_setup(osynth::theme::einrichten).build_ui_state(
+        |ui, werte: &mut (f64, f64)| {
+            let (_, neu) = vorbild::regler_bedienen(ui, egui::Id::unique("probe-regler"), Rect::from_center_size(pos2(100.0, 150.0), vec2(60.0, 60.0)), "Probe Regler", werte.0, werte.0, 0.5);
+            werte.0 = neu;
+            let (_, neu) = vorbild::schieber(ui, &vorbild::Palette::EQ, egui::Id::unique("probe-schieber"), Rect::from_min_size(pos2(200.0, 146.0), vec2(150.0, 8.0)), "Probe Schieber", werte.1, werte.1, 0.5);
+            werte.1 = neu;
+        },
+        (0.5, 0.5),
+    );
+    let ziehen = |h: &mut Harness<(f64, f64)>, von: Pos2, um: egui::Vec2| {
+        h.event(Event::PointerMoved(von));
+        h.event(Event::PointerButton { pos: von, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+        h.step();
+        for i in 1..=20 {
+            h.event(Event::PointerMoved(von + um * (i as f32 / 20.0)));
+            h.step();
+        }
+        h.event(Event::PointerButton { pos: von + um, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+        h.step();
+    };
+    // 40 Punkte nach oben von 200 Punkten Reglerweg: genau 0,2
+    ziehen(&mut h, pos2(100.0, 150.0), vec2(0.0, -40.0));
+    assert!((h.state().0 - (0.5 + 40.0 / vorbild::REGLER_WEG)).abs() < 1e-6, "Regler nach 40 Punkten: {}", h.state().0);
+    // 30 Punkte nach rechts auf 150 Punkten Bahn: genau 0,2
+    ziehen(&mut h, pos2(275.0, 150.0), vec2(30.0, 0.0));
+    assert!((h.state().1 - 0.7).abs() < 1e-6, "Schieber nach 30 Punkten: {}", h.state().1);
+    // ein Klick ohne Weg ändert nichts
+    ziehen(&mut h, pos2(100.0, 150.0), vec2(0.0, 0.0));
+    assert!((h.state().0 - 0.7).abs() < 1e-6);
 }

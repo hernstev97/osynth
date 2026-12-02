@@ -24,7 +24,7 @@
 use super::anzeige::Plan;
 use super::{
     PAL, Zustand, abhoeren_wuenschen, aendern, art_setzen, band_teilen, bandfarbe, dynamik_setzen, flanke_setzen, flanke_stelle, flanke_text, flanken_stufen, form_zeichen, formen_fuer, gueltig, guete_bereich,
-    guete_zaehlung, kanal_zeichen, kanalfarbe, lesen, setzen, zehntel, zustand, zustand_setzen,
+    guete_innen, guete_zaehlung, guete_zeigen, kanal_zeichen, kanalfarbe, lesen, setzen, zehntel, zustand, zustand_setzen,
 };
 use crate::eigen::bedien;
 use crate::eigen::vorbild::{self, Buckelfeld, ReglerBild, Symbol, Vorsatz, deck, hex};
@@ -231,24 +231,27 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             }
         }
         // Q wird in der gewählten Zählung gezeigt und getippt, innen gilt die eigene
+        // (Art und Rechenstand des Bands zählen mit: Shelf aus einem alten Projekt)
         let zaehlung = guete_zaehlung(&ctx);
-        let (anzeige_bereich, faktor) = if k == Q { (guete_bereich(zaehlung), zaehlung.faktor()) } else { (bereich, 1.0) };
+        let jb = e.band(platz).cloned().unwrap_or_else(|| b.clone());
+        let anzeige_bereich = if k == Q { guete_bereich(zaehlung, &jb) } else { bereich };
+        let zeigen = |w: f64| if k == Q { guete_zeigen(zaehlung, &jb, w) } else { w };
         // Doppelklick: Wert eintippen; das Feld liegt auf dem Regler
         if resp.double_clicked() && !gedimmt {
-            bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(modell * faktor, &anzeige_bereich));
+            bedien::eingabe_starten(&ctx, zahl, &bedien::eingabe_text(zeigen(modell), &anzeige_bereich));
         }
         if bedien::eingabe_bei(&ctx, zahl) {
             let fr = Rect::from_center_size(mitte, vec2(60.0, 20.0));
-            let fa = bedien::zahlenfeld(ui, fr, zahl, &name, &anzeige_bereich.text(modell * faktor), modell * faktor, &anzeige_bereich, PAL.text_hell);
+            let fa = bedien::zahlenfeld(ui, fr, zahl, &name, &anzeige_bereich.text(zeigen(modell)), zeigen(modell), &anzeige_bereich, PAL.text_hell);
             if let Some(w) = fa.wert {
-                aendern(&ctx, e, u, &resp, pid, w / faktor);
+                aendern(&ctx, e, u, &resp, pid, if k == Q { guete_innen(zaehlung, &jb, w) } else { w });
             }
             if fa.tab {
                 tab_von = Some(k);
             }
         } else if (resp.hovered() || resp.dragged()) && !gedimmt {
             let wert = lesen(e, pid);
-            let text = anzeige_bereich.text(wert * faktor);
+            let text = anzeige_bereich.text(zeigen(wert));
             let note = super::klavier::notenname(wert);
             let zeilen: Vec<&str> = if k == FREQUENZ { vec![&name, &text, &note] } else { vec![&name, &text] };
             vorbild::wertfeld(ui, &PAL, pos2(mitte.x, feld.rect.bottom() + 14.0), &zeilen);
@@ -268,7 +271,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
             let fein = ui.input(|i| i.modifiers.shift);
             let rid = kid.with("ring-roh");
             let mut roh: f64 = if rr.drag_started() { b.dynamik_db } else { ctx.data(|d| d.get_temp(rid)).unwrap_or(b.dynamik_db) };
-            roh = (roh - rr.drag_delta().y as f64 * if fein { 0.03 } else { 0.3 }).clamp(-GAIN_MAX, GAIN_MAX);
+            roh = (roh - vorbild::zieh_weg(ui, &rr).y as f64 * if fein { 0.03 } else { 0.3 }).clamp(-GAIN_MAX, GAIN_MAX);
             ctx.data_mut(|d| d.insert_temp(rid, roh));
             dynamik_setzen(&ctx, e, u, &rr, platz, zehntel(roh));
         }
@@ -470,7 +473,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
     // Ohne Wirkung: Kippe und flache Kippe, und Filter erster Ordnung (6 dB/Okt).
     let ohne_q = !b.typ.hat_guete() || (b.typ.hat_flanke() && b.wirksame_flanke() == 6) || b.ist_steilwand();
     let zaehlung = guete_zaehlung(&ctx);
-    let marke = theme::zahl(zaehlung.anzeige(1.0), 2);
+    let marke = theme::zahl(guete_zeigen(zaehlung, &jetzt_b, 1.0), 2);
     let marke = marke.trim_end_matches('0').trim_end_matches(',');
     p.text(at(310.0 + s, 5.0), Align2::CENTER_CENTER, marke, klein, PAL.mikro);
     regler(ui, e, false, Q, at(310.0 + s, 40.0), 54.0, "Q", 81.0, true, ohne_q);
@@ -485,7 +488,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         }
         let naechster = kette[(kette.iter().position(|x| *x == k).map(|i| i + 1).unwrap_or(0)) % kette.len()];
         let pid = band(platz, naechster);
-        let (wert, bereich) = if naechster == Q { (zaehlung.anzeige(lesen(e, pid)), guete_bereich(zaehlung)) } else { (lesen(e, pid), eq_param::bereich(pid).expect("Band-Parameter")) };
+        let (wert, bereich) = if naechster == Q { (guete_zeigen(zaehlung, &jetzt_b, lesen(e, pid)), guete_bereich(zaehlung, &jetzt_b)) } else { (lesen(e, pid), eq_param::bereich(pid).expect("Band-Parameter")) };
         bedien::eingabe_starten(&ctx, kid.with(("regler", naechster)).with("zahl"), &bedien::eingabe_text(wert, &bereich));
     }
 
@@ -602,7 +605,7 @@ fn ausloeser_linie(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
         mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
         if mr.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-            let faktor = plan.a.f_von(x0 + mr.drag_delta().x) / plan.a.f_von(x0);
+            let faktor = plan.a.f_von(x0 + vorbild::zieh_weg(ui, &mr).x) / plan.a.f_von(x0);
             let faktor = faktor.clamp(AUSLOESER_MIN / b.ausloeser_tief, AUSLOESER_MAX / b.ausloeser_hoch);
             aendern(&ctx, e, u, &mr, tid, b.ausloeser_tief * faktor);
             aendern(&ctx, e, u, &mr, hid, b.ausloeser_hoch * faktor);

@@ -223,10 +223,22 @@ pub fn guete_zaehlung(ctx: &egui::Context) -> EqGueteZaehlung {
     ctx.data(|d| d.get_temp(guete_id())).unwrap_or(GUETE_VORGABE)
 }
 
-/// Bereich des angezeigten Q in dieser Zählung (für Texteingabe und Wertanzeige).
-pub(crate) fn guete_bereich(z: EqGueteZaehlung) -> ParamBereich {
-    let (min, max) = z.bereich();
-    ParamBereich::log(min, max, z.anzeige(1.0), ParamEinheit::Keine)
+/// Bereich des angezeigten Q dieses Bands in der Zählung `z` (für Texteingabe und
+/// Wertanzeige). Art und Rechenstand zählen mit: Ein Shelf aus einem alten Projekt hat in der
+/// Zählung des Vorbilds andere Zahlen als alle anderen Bänder ([`EqGueteZaehlung::anzeige_band`]).
+pub(crate) fn guete_bereich(z: EqGueteZaehlung, b: &EqBand) -> ParamBereich {
+    let zeigen = |q: f64| z.anzeige_band(b.typ, b.stand, q);
+    ParamBereich::log(zeigen(eq_param::Q_MIN), zeigen(eq_param::Q_MAX), zeigen(1.0), ParamEinheit::Keine)
+}
+
+/// Inneres Q dieses Bands → angezeigtes Q in der Zählung `z`.
+pub(crate) fn guete_zeigen(z: EqGueteZaehlung, b: &EqBand, q_innen: f64) -> f64 {
+    z.anzeige_band(b.typ, b.stand, q_innen)
+}
+
+/// Angezeigtes Q dieses Bands → inneres Q (auf den Bereich des Parameters begrenzt).
+pub(crate) fn guete_innen(z: EqGueteZaehlung, b: &EqBand, q_anzeige: f64) -> f64 {
+    z.innen_band(b.typ, b.stand, q_anzeige)
 }
 
 /// Auf welchem Anteil seines Gains der Punkt eines Bands liegt: beim Shelf auf dem halben (dort
@@ -815,6 +827,28 @@ pub(crate) fn kanal_zeichen(k: EqKanal) -> vorbild::Symbol {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+
+    #[test]
+    fn guete_je_band_in_der_zaehlung_des_vorbilds() {
+        let mut b = EqBand::neu(0, 1000.0);
+        b.typ = EqTyp::Glocke;
+        // alle Bänder im aktuellen Rechenstand: Q · √2
+        let v = EqGueteZaehlung::Vorbild;
+        assert!((guete_zeigen(v, &b, 1.0) - std::f64::consts::SQRT_2).abs() < 1e-12);
+        assert!((guete_innen(v, &b, 1.0) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        assert_eq!(guete_bereich(v, &b).text(guete_zeigen(v, &b, std::f64::consts::FRAC_1_SQRT_2)), "1,00");
+        // Shelf aus einem alten Projekt: eigene Zahlen, hin und zurück dasselbe, und der
+        // Bereich reicht so weit wie der Parameter (sonst kappt die Anzeige große Werte)
+        (b.typ, b.stand) = (EqTyp::HoehenRegal, osynth_modell::EQ_STAND_R521);
+        let gezeigt = guete_zeigen(v, &b, 2.0);
+        assert!((gezeigt - (2.0f64 / std::f64::consts::FRAC_1_SQRT_2).powf(1.0 / osynth_modell::EQ_GUETE_SHELF)).abs() < 1e-9 && gezeigt > 2.0 * std::f64::consts::SQRT_2 * 2.0);
+        assert!((guete_innen(v, &b, gezeigt) - 2.0).abs() < 1e-9);
+        let bereich = guete_bereich(v, &b);
+        assert!((bereich.max - guete_zeigen(v, &b, eq_param::Q_MAX)).abs() < 1e-6 && (bereich.begrenzen(gezeigt) - gezeigt).abs() < 1e-9);
+        // eigene Zählung: immer das innere Q
+        assert_eq!(guete_zeigen(EqGueteZaehlung::Eigen, &b, 2.0), 2.0);
+        assert_eq!(guete_innen(EqGueteZaehlung::Eigen, &b, 2.0), 2.0);
+    }
 
     #[test]
     fn art_nach_frequenz() {

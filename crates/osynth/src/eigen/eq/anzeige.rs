@@ -8,7 +8,7 @@ use super::analyzer::{self, Stand};
 use super::klavier;
 use super::{
     FUSS_H, KURVE, PAL, RAND_UNTEN, Rahmen, Tat, Zieh, ZiehArt, Zustand, achsen_gross, aendern, art_setzen, band_anlegen, band_fuer_stelle, band_menue, band_teilen, bandfarbe, display_flaeche, flanke_schritt,
-    flanke_setzen, form_zeichen, formen_fuer, gezeigt, gueltig, guete_bereich, guete_zaehlung, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
+    flanke_setzen, form_zeichen, formen_fuer, gezeigt, gueltig, guete_bereich, guete_innen, guete_zaehlung, guete_zeigen, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
 };
 use crate::eigen::bedien;
 use crate::eigen::kurve::{self, Achsen};
@@ -843,9 +843,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
 fn eingabe_beginnen(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung, platz: u8, k: u32) {
     let pid = eq_param::band(platz, k);
     let wert = lesen(e, pid);
-    let text = if k == eq_param::Q {
+    let text = if k == eq_param::Q
+        && let Some(b) = e.band(platz)
+    {
         let z = guete_zaehlung(ctx);
-        bedien::eingabe_text(z.anzeige(wert), &guete_bereich(z))
+        bedien::eingabe_text(guete_zeigen(z, b, wert), &guete_bereich(z, b))
     } else {
         bedien::eingabe_text(wert, &eq_param::bereich(pid).expect("Band-Parameter"))
     };
@@ -961,7 +963,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     let gain_text = if b.typ.hat_gain() { format!("{}{} dB", if b.gain_db > 0.0 { "+" } else { "" }, theme::zahl(b.gain_db, 1)) } else { "—".to_string() };
     zeilen.push((GAIN, gain_text, b.typ.hat_gain()));
     let zaehlung = guete_zaehlung(&ctx);
-    zeilen.push((Q, if b.typ.hat_guete() { format!("Q: {}", zaehlung.text(b.q)) } else { "Q: —".to_string() }, b.typ.hat_guete()));
+    zeilen.push((Q, if b.typ.hat_guete() { format!("Q: {}", guete_bereich(zaehlung, b).text(guete_zeigen(zaehlung, b, b.q))) } else { "Q: —".to_string() }, b.typ.hat_guete()));
     let kette: Vec<u32> = zeilen.iter().filter(|z| z.2).map(|z| z.0).collect();
     for (i, (k, text, bedienbar)) in zeilen.into_iter().enumerate() {
         let zr = Rect::from_min_size(pos2(mitte.left(), mitte.top() + zh * i as f32), vec2(mitte.width(), zh));
@@ -972,10 +974,10 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
         if bedien::eingabe_bei(&ctx, fid) {
             let name = eq_param::name(pid).unwrap_or_default();
             // Q wird in der gewählten Zählung getippt und innen in der eigenen gespeichert
-            let (anzeige_wert, anzeige_bereich) = if k == Q { (zaehlung.anzeige(wert), guete_bereich(zaehlung)) } else { (wert, bereich) };
+            let (anzeige_wert, anzeige_bereich) = if k == Q { (guete_zeigen(zaehlung, b, wert), guete_bereich(zaehlung, b)) } else { (wert, bereich) };
             let fa = bedien::zahlenfeld(ui, zr.shrink2(vec2(2.0, 0.0)), fid, &name, &text, anzeige_wert, &anzeige_bereich, PAL.text_hell);
             if let Some(w) = fa.wert {
-                let innen = if k == Q { zaehlung.innen(w) } else { w };
+                let innen = if k == Q { guete_innen(zaehlung, b, w) } else { w };
                 aendern(&ctx, e, u, &ui.interact(zr, fid.with("naht"), Sense::hover()), pid, innen);
             }
             if fa.tab {
