@@ -912,7 +912,8 @@ mod tests {
         assert!(l[..5].iter().all(|i| !i.instrument));
         assert!(l[5].instrument);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
-        assert_eq!(l[4].plugin_id, osynth_modell::SAMPLER_KENNUNG);
+        assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
+        assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);
     }
 
     #[test]
