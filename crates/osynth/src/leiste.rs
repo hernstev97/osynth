@@ -17,6 +17,7 @@ use crate::bibliothek::{self, Bibliothek, Ordner, PluginOrdner};
 use crate::malen::{self, Icon};
 use crate::sitzung::Sitzung;
 use crate::theme;
+use crate::widgets;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use osynth_engine::{Befehl, Status};
 use osynth_modell::{ClipInhalt, SampleVerweis};
@@ -28,12 +29,12 @@ use std::time::{Duration, Instant};
 
 /// Breite der ausklappbaren Liste.
 pub const LISTE_B: f32 = 280.0;
-/// Zeilenhöhe der Listen (Entwurf: 29).
-pub const ZEILE_H: f32 = 29.0;
+/// Zeilenhöhe der Listen (einheitlich wie Menüzeilen).
+pub const ZEILE_H: f32 = theme::H_M;
 /// Einrückung je Ebene.
-const EINZUG: f32 = 28.0;
+const EINZUG: f32 = theme::abstand::XXL;
 /// Fußzeile fürs Vorhören.
-const FUSS_H: f32 = 40.0;
+const FUSS_H: f32 = theme::WERKZEUG_H;
 /// So oft wird die Bibliothek neu gelesen, solange die Liste offen ist (Änderungen in Dolphin).
 const NEU_LESEN: Duration = Duration::from_millis(1500);
 /// Vorhör-Lautstärke: Bereich und Standard (Entwurf: −12 dB).
@@ -159,7 +160,8 @@ impl Leiste {
     /// Die schmale Leiste (60 breit).
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let p = ui.painter().with_clip_rect(rect);
-        let mut y = rect.min.y + 4.0;
+        let ppp = p.pixels_per_point();
+        let mut y = rect.min.y + theme::abstand::XS;
         let cx = rect.center().x;
         let eintraege: [(Icon, &str, Option<Option<Liste>>, bool); 6] = [
             (Icon::Bars, "Arrange", Some(None), false),
@@ -171,28 +173,33 @@ impl Leiste {
         ];
         for (i, (ic, name, ziel, bald)) in eintraege.into_iter().enumerate() {
             if i == 4 {
-                malen::hstrich(&p, cx - 12.0, cx + 12.0, y + 2.0, theme::HAIR);
-                y += 2.0 + 1.0 + 10.0;
+                malen::hstrich(&p, cx - theme::abstand::L, cx + theme::abstand::L, y + theme::abstand::XXS, theme::HAIR);
+                y += theme::abstand::L;
             }
-            let r = Rect::from_center_size(pos2(cx, y + 18.0), vec2(40.0, 36.0));
+            let r = malen::px_rect(Rect::from_center_size(pos2(cx, y + 18.0), vec2(40.0, 36.0)), ppp);
             let resp = ui.interact(r, Id::unique(("leiste", i)), if bald { Sense::hover() } else { Sense::click() });
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !bald, name));
             let an = match ziel {
-                Some(None) => true, // Arrange ist die einzige Hauptansicht in M1
+                Some(None) => self.offen.is_none(),
                 Some(Some(l)) => self.offen == Some(l),
                 None => false,
             };
-            if an {
-                p.rect_filled(r, CornerRadius::same(theme::CTL_RADIUS as u8), theme::CTL);
-            } else if resp.hovered() && !bald {
-                p.rect_filled(r, CornerRadius::same(theme::CTL_RADIUS as u8), malen::schattieren(theme::APP, 0.04));
+            let z = theme::Zustand::von(&resp).an(an).aus(bald);
+            let (bg, fg) = if an {
+                (Some(if z.gedrueckt { theme::CTL_DRUCK } else if z.hover { theme::CTL_HOVER } else { theme::CTL }), theme::T_HI)
+            } else if bald {
+                (None, theme::T_AUS)
+            } else {
+                theme::knopf_farben(theme::Knopf::Still, z)
+            };
+            if let Some(bg) = bg {
+                p.rect_filled(r, theme::ecke_m(), bg);
             }
-            let farbe = if an { theme::T_HI } else if bald { theme::T_3 } else { theme::T_2 };
-            malen::icon(&p, ic, r.center(), 18.0, farbe);
-            y += 36.0 + 1.0;
-            let lb = if an && ziel == Some(None) { theme::T } else { theme::T_3 };
-            p.text(pos2(cx, y + 6.0), Align2::CENTER_CENTER, name, theme::schrift(9.5), lb);
-            y += 12.0 + 8.0 + 2.0;
+            malen::icon(&p, ic, r.center(), theme::ICON_L, fg);
+            y += 36.0 + theme::abstand::XXS;
+            let lb = if an { theme::T } else if bald { theme::T_AUS } else if z.hover { theme::T_2 } else { theme::T_3 };
+            p.text(pos2(cx, y + theme::abstand::S), Align2::CENTER_CENTER, name, theme::schrift(theme::FS_KLEIN), lb);
+            y += theme::abstand::L + theme::abstand::M;
             if bald {
                 resp.on_hover_text(format!("{name}: kommt in einem späteren Meilenstein"));
             } else if resp.clicked() {
@@ -331,40 +338,34 @@ impl Leiste {
         self.neu_lesen(false);
         self.ziele.clear();
         let p = ui.painter().with_clip_rect(rect);
-        p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
+        let ppp = p.pixels_per_point();
+        p.rect_filled(rect, theme::ecke_l(), theme::PANEL);
         let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), theme::WERKZEUG_H));
+        p.rect_filled(kopf, 0.0, theme::HEAD);
+        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::LINE);
         let titel = match l {
             Liste::Samples => "Samples",
             Liste::Plugins => "Plugins",
             Liste::Steps => "Steps",
             Liste::Drummer => "Drummer",
         };
-        p.text(pos2(rect.min.x + 12.0, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(13.0), theme::T_HI);
+        p.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
         let mut taten = Vec::new();
         if self.bib.is_some() {
             let seg = malen::Segment { icon: Some(Icon::Plus), text: Some("Ordner".into()), tipp: Some("Neuer Ordner".into()), ..Default::default() };
             let b = malen::grp_breite(&p, malen::GrpArt::Klein, std::slice::from_ref(&seg));
-            let (rs, _) = malen::grp(ui, Id::unique(("leiste-ordner-neu", titel)), pos2(rect.max.x - 10.0 - b, kopf.center().y), malen::GrpArt::Klein, &[seg]);
+            let (rs, _) = malen::grp(ui, Id::unique(("leiste-ordner-neu", titel)), pos2(rect.max.x - theme::abstand::L - b, kopf.center().y), malen::GrpArt::Klein, &[seg]);
             if rs[0].clicked() {
                 taten.push(Tat::OrdnerNeu(None));
             }
         }
-        // Suche
-        let sr = Rect::from_min_size(pos2(rect.min.x + 10.0, kopf.max.y), vec2(rect.width() - 20.0, 28.0));
-        p.rect_filled(sr, CornerRadius::same(4), theme::WELL);
-        let te = egui::TextEdit::singleline(&mut self.suche)
-            .id(Id::unique(("leiste-suche", titel)))
-            .hint_text("Suchen")
-            .font(theme::schrift(13.0))
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 0)))
-            .align(egui::Align2::LEFT_CENTER)
-            .min_size(sr.size())
-            .desired_width(sr.width());
-        ui.put(sr, te);
+        // Suche (einheitliches Eingabefeld mit Löschen-Kreuz)
+        let sr = Rect::from_min_size(pos2(rect.min.x + theme::abstand::L, kopf.max.y + theme::abstand::M), vec2(rect.width() - 2.0 * theme::abstand::L, theme::H_M));
+        malen::eingabefeld(ui, sr, Id::unique(("leiste-suche", titel)), &mut self.suche, "Suchen …", theme::schrift(theme::FS_TEXT), true);
         let suche = self.suche.trim().to_lowercase();
         let fuss = (l == Liste::Samples).then(|| Rect::from_min_max(pos2(rect.min.x, rect.max.y - FUSS_H), rect.max));
-        let unten = fuss.map(|f| f.min.y).unwrap_or(rect.max.y - 6.0);
-        let inhalt = Rect::from_min_max(pos2(rect.min.x + 1.0, sr.max.y + 6.0), pos2(rect.max.x - 1.0, unten));
+        let unten = fuss.map(|f| f.min.y).unwrap_or(rect.max.y - theme::abstand::S);
+        let inhalt = Rect::from_min_max(pos2(rect.min.x + theme::linie(ppp), sr.max.y + theme::abstand::S), pos2(rect.max.x - theme::linie(ppp), unten));
 
         // Plugins im Hintergrund suchen
         if l == Liste::Plugins {
@@ -398,7 +399,7 @@ impl Leiste {
             for z in &zeilen {
                 self.zeile(ui, z, status, gezogen.as_deref(), extern_pos, inhalt, &mut taten);
             }
-            ui.add_space(8.0);
+            ui.add_space(theme::abstand::M);
         });
         // Ziehen aus der Liste: Name am Zeiger (wie im Entwurf)
         if let Some(g) = &gezogen
@@ -411,10 +412,11 @@ impl Leiste {
                 Ziehgut::Muster(_) | Ziehgut::Stil(_) => String::new(),
             };
             let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("leiste-ziehen")));
-            let b = malen::textbreite(&lp, &name, theme::schrift(12.0)) + 16.0;
-            let r = Rect::from_min_size(m + vec2(12.0, 8.0), vec2(b, 24.0));
-            lp.rect_filled(r, CornerRadius::same(4), theme::CTL_HI);
-            lp.text(pos2(r.min.x + 8.0, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(12.0), theme::T_HI);
+            let b = malen::textbreite(&lp, &name, theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::M;
+            let r = malen::px_rect(Rect::from_min_size(m + vec2(theme::abstand::L, theme::abstand::M), vec2(b, theme::H_M)), ppp);
+            lp.rect_filled(r, theme::ecke_m(), theme::HEAD);
+            malen::rahmen(&lp, r, theme::RADIUS_M, theme::FENSTER_RAND);
+            lp.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(theme::FS_TEXT), theme::T_HI);
         }
         if gezogen.is_none() && !ctx.input(|i| i.pointer.any_down()) {
             self.plugin_aus = None;
@@ -422,8 +424,7 @@ impl Leiste {
         if let Some(f) = fuss {
             self.fuss(ui, f, status, sitzung, aktionen);
         }
-        malen::ecken_runden(&p, rect, theme::PANEL_RADIUS, theme::APP);
-        p.rect_stroke(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+        malen::panel_rand(&p, rect);
         for t in taten {
             self.ausfuehren(t, sitzung, status, aktionen);
         }
@@ -586,11 +587,12 @@ impl Leiste {
     #[allow(clippy::too_many_arguments)]
     fn zeile(&mut self, ui: &mut egui::Ui, z: &ZSpec, status: &Status, gezogen: Option<&Ziehgut>, extern_pos: Option<Pos2>, sichtbar: Rect, taten: &mut Vec<Tat>) {
         let breite = ui.available_width();
-        let x_einzug = 12.0 + z.tiefe as f32 * EINZUG;
+        let x_einzug = theme::abstand::L + z.tiefe as f32 * EINZUG;
+        let ppp = ui.ctx().pixels_per_point();
         match &z.art {
             ZArt::Abschnitt(t) => {
-                let (r, resp) = ui.allocate_exact_size(vec2(breite, 30.0), Sense::click());
-                malen::text_gesperrt(ui.painter(), pos2(r.min.x + 12.0, r.max.y - 9.0), Align2::LEFT_CENTER, &t.to_uppercase(), theme::schrift_semibold(10.5), theme::T_3, 0.7);
+                let (r, resp) = ui.allocate_exact_size(vec2(breite, theme::H_M), Sense::click());
+                malen::abschnittstitel(ui.painter(), pos2(r.min.x + theme::abstand::L, r.max.y - theme::abstand::M), Align2::LEFT_CENTER, t);
                 if *t == "Bibliothek" && self.bib.is_some() {
                     resp.context_menu(|ui| {
                         if malen::menue_eintrag(ui, "Neuer Ordner", "", true).clicked() {
@@ -601,13 +603,13 @@ impl Leiste {
                 }
             }
             ZArt::Hinweis(t) => {
-                ui.add_space(4.0);
+                ui.add_space(theme::abstand::XS);
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(x_einzug);
-                    ui.set_max_width(breite - x_einzug - 12.0);
-                    ui.label(egui::RichText::new(t).font(theme::schrift(12.0)).color(theme::T_3));
+                    ui.set_max_width(breite - x_einzug - theme::abstand::L);
+                    ui.label(egui::RichText::new(t).font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::abstand::S);
             }
             ZArt::Ordner { schluessel, ziel, offen, name, anzahl, vorgefertigt } => {
                 let (r, resp) = ui.allocate_exact_size(vec2(breite, ZEILE_H), Sense::click());
@@ -634,27 +636,29 @@ impl Leiste {
                     }
                 }
                 let p = ui.painter();
+                let zst = theme::Zustand::von(&resp);
+                let pill = r.shrink2(vec2(theme::abstand::XS, 0.0));
                 if hinweis.is_some() {
-                    let rr = r.shrink(1.0);
-                    p.rect_filled(rr, CornerRadius::same(4), Color32::from_rgba_unmultiplied(0xef, 0xb0, 0x3a, 31));
-                    p.rect_stroke(rr, CornerRadius::same(4), Stroke::new(1.5, theme::AMBER), StrokeKind::Inside);
-                } else if resp.hovered() {
-                    p.rect_filled(r, CornerRadius::ZERO, theme::CTL);
+                    let rr = malen::px_rect(pill, ppp);
+                    p.rect_filled(rr, theme::ecke_m(), theme::deckend(theme::AKZENT, 0.14));
+                    p.rect_stroke(rr, theme::ecke_m(), theme::strich_stark(ppp, theme::AKZENT), StrokeKind::Inside);
+                } else if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
+                    p.rect_filled(pill, theme::ecke_m(), bg);
                 }
-                dreieck(p, pos2(r.min.x + x_einzug + 4.0, r.center().y), *offen, theme::T_2);
-                ordner_icon(p, pos2(r.min.x + x_einzug + 17.0, r.center().y), if hinweis.is_some() { theme::AMBER } else { theme::T_3 });
-                let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + 41.0, r.min.y), pos2(r.max.x - 44.0, r.max.y));
+                dreieck(p, pos2(r.min.x + x_einzug + theme::abstand::XS, r.center().y), *offen, theme::T_2);
+                ordner_icon(p, pos2(r.min.x + x_einzug + 16.0, r.center().y), if hinweis.is_some() { theme::AKZENT } else { theme::T_3 });
+                let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + 38.0, r.min.y), pos2(r.max.x - 44.0, r.max.y));
                 let umbenennen = match (&self.umbenennen, ziel) {
                     (Some((zu, _, _)), Some(zl)) => zu == zl,
                     _ => false,
                 };
                 if umbenennen {
-                    self.umbenennen_feld(ui, name_r.expand2(vec2(6.0, -3.0)), taten);
+                    self.umbenennen_feld(ui, name_r.expand2(vec2(theme::abstand::S, -theme::abstand::XXS)), taten);
                 } else {
                     let p = ui.painter();
-                    malen::text_in(p, name_r, name, theme::schrift(12.5), theme::T);
+                    widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if zst.hover { theme::T_HI } else { theme::T });
                     let neben = hinweis.map(String::from).unwrap_or_else(|| if *anzahl > 0 { anzahl.to_string() } else { String::new() });
-                    p.text(pos2(r.max.x - 12.0, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(11.0), theme::T_3);
+                    p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), if hinweis.is_some() { theme::AKZENT } else { theme::T_3 });
                 }
                 if resp.clicked() && !umbenennen {
                     taten.push(Tat::Umschalten(schluessel.clone()));
@@ -683,20 +687,20 @@ impl Leiste {
                 let gewaehlt = self.gewaehlt.as_deref() == Some(schluessel.as_str());
                 let spielt = status.vorhoeren.as_deref() == Some(pfad.as_path());
                 let p = ui.painter();
-                if gewaehlt {
-                    p.rect_filled(r, CornerRadius::ZERO, theme::CTL_HI);
-                } else if resp.hovered() || resp.dragged() {
-                    p.rect_filled(r, CornerRadius::ZERO, theme::CTL);
+                let zst = theme::Zustand::von(&resp).an(gewaehlt);
+                let pill = r.shrink2(vec2(theme::abstand::XS, 0.0));
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
+                    p.rect_filled(pill, theme::ecke_m(), bg);
                 }
-                welle(p, pos2(r.min.x + x_einzug + 7.5, r.center().y), if spielt { theme::GREEN } else { theme::T_2 });
+                welle(p, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), if spielt { theme::GREEN } else { theme::T_2 });
                 let neben = match self.dauern.get(pfad).copied().flatten() {
                     Some(d) => dauer_text(d),
                     None => String::new(),
                 };
-                let nb = malen::textbreite(p, &neben, theme::schrift(11.0));
-                let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + 24.0, r.min.y), pos2(r.max.x - nb - 20.0, r.max.y));
-                malen::text_in(p, name_r, name, theme::schrift(12.5), if gewaehlt { theme::T_HI } else { theme::T });
-                p.text(pos2(r.max.x - 12.0, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(11.0), theme::T_3);
+                let nb = malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN));
+                let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + theme::abstand::XXL, r.min.y), pos2(r.max.x - nb - theme::abstand::L - theme::abstand::M, r.max.y));
+                widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if gewaehlt || zst.hover { theme::T_HI } else { theme::T });
+                p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), theme::T_3);
                 match quelle {
                     Quelle::Projekt(s) => resp.dnd_set_drag_payload(Ziehgut::Sample(s.clone())),
                     Quelle::Bibliothek(p) => resp.dnd_set_drag_payload(Ziehgut::Datei(p.clone())),
@@ -713,10 +717,10 @@ impl Leiste {
                 let schluessel = format!("pl:{}:{id}", ordner.as_deref().unwrap_or(""));
                 let gewaehlt = self.gewaehlt.as_deref() == Some(schluessel.as_str());
                 let p = ui.painter();
-                if gewaehlt {
-                    p.rect_filled(r, CornerRadius::ZERO, theme::CTL_HI);
-                } else if resp.hovered() || resp.dragged() {
-                    p.rect_filled(r, CornerRadius::ZERO, theme::CTL);
+                let zst = theme::Zustand::von(&resp).an(gewaehlt);
+                let pill = r.shrink2(vec2(theme::abstand::XS, 0.0));
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
+                    p.rect_filled(pill, theme::ecke_m(), bg);
                 }
                 let (ic, neben) = match info {
                     Some(i) => {
@@ -737,19 +741,20 @@ impl Leiste {
                     }
                     None => (Icon::Dots, "nicht gefunden".into()),
                 };
-                malen::icon(p, ic, pos2(r.min.x + x_einzug + 7.5, r.center().y), 14.0, if info.is_some() { theme::T_2 } else { theme::T_3 });
+                malen::icon(p, ic, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), theme::ICON_M, if info.is_some() { theme::T_2 } else { theme::T_3 });
                 // zu lang („Native Instruments · VST3“): nur das Format
                 let neben = match info {
-                    Some(i) if malen::textbreite(p, &neben, theme::schrift(11.0)) > 110.0 => {
+                    Some(i) if malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN)) > 110.0 => {
                         let fmt = if i.format == osynth_modell::PluginFormat::Clap { "CLAP" } else { "VST3" };
                         if i.yabridge { format!("{fmt} · Wine") } else { fmt.to_string() }
                     }
                     _ => neben,
                 };
-                let nb = malen::textbreite(p, &neben, theme::schrift(11.0)).min(110.0);
-                let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + 24.0, r.min.y), pos2(r.max.x - nb - 20.0, r.max.y));
-                malen::text_in(p, name_r, &name, theme::schrift(12.5), if info.is_some() { theme::T } else { theme::T_3 });
-                malen::text_in(p, Rect::from_min_max(pos2(r.max.x - nb - 12.0, r.min.y), pos2(r.max.x - 12.0, r.max.y)), &neben, theme::schrift(11.0), theme::T_3);
+                let nb = malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN)).min(110.0);
+                let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + theme::abstand::XXL, r.min.y), pos2(r.max.x - nb - theme::abstand::L - theme::abstand::M, r.max.y));
+                let text_f = if info.is_none() { theme::T_3 } else if gewaehlt || zst.hover { theme::T_HI } else { theme::T };
+                widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_TEXT), text_f);
+                widgets::text_gekuerzt(p, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::T_3);
                 if let Some(i) = info {
                     resp.dnd_set_drag_payload(Ziehgut::Plugin(i.clone()));
                     if resp.drag_started() {
@@ -799,17 +804,7 @@ impl Leiste {
     fn umbenennen_feld(&mut self, ui: &mut egui::Ui, r: Rect, taten: &mut Vec<Tat>) {
         let Some((ziel, text, fokus)) = &mut self.umbenennen else { return };
         let id = Id::unique("leiste-umbenennen");
-        ui.painter().rect_filled(r, CornerRadius::same(3), theme::WELL);
-        let te = egui::TextEdit::singleline(text)
-            .id(id)
-            .font(theme::schrift(12.5))
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(6, 0))
-            .align(egui::Align2::LEFT_CENTER)
-            .text_color(theme::T_HI)
-            .min_size(r.size())
-            .desired_width(r.width());
-        let resp = ui.put(r, te);
+        let resp = malen::eingabefeld(ui, r, id, text, "", theme::schrift(theme::FS_TEXT), false);
         if *fokus {
             resp.request_focus();
             *fokus = false;
@@ -827,20 +822,21 @@ impl Leiste {
     /// Fußzeile: „im Projekttempo vorhören“ und die Vorhör-Lautstärke (Entwurf B).
     fn fuss(&mut self, ui: &mut egui::Ui, f: Rect, status: &Status, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) {
         let p = ui.painter().with_clip_rect(f);
+        let ppp = p.pixels_per_point();
+        p.rect_filled(f, 0.0, theme::HEAD);
         malen::hstrich(&p, f.min.x, f.max.x, f.min.y, theme::LINE);
         let cy = f.center().y;
-        // Schalter (30 × 17 · 0,8) mit Beschriftung, beides klickbar
-        let sw = Rect::from_min_size(pos2(f.min.x + 12.0, cy - 7.0), vec2(24.0, 14.0));
+        // Einheitlicher Kippschalter (30 × 16) mit Beschriftung, beides klickbar
+        let sw = Rect::from_min_size(pos2(f.min.x + theme::abstand::L, cy - 8.0), vec2(30.0, 16.0));
         let text = "im Projekttempo vorhören";
-        let tb = malen::textbreite(&p, text, theme::schrift(11.5));
-        let klick_r = Rect::from_min_max(sw.min - vec2(4.0, 6.0), pos2(sw.max.x + 8.0 + tb + 4.0, sw.max.y + 6.0));
+        let tb = malen::textbreite(&p, text, theme::schrift(theme::FS_NEBEN));
+        let klick_r = Rect::from_min_max(sw.min - vec2(theme::abstand::XS, theme::abstand::S), pos2(sw.max.x + theme::abstand::M + tb + theme::abstand::XS, sw.max.y + theme::abstand::S));
         let resp = ui.interact(klick_r, Id::unique("leiste-vorhoeren-tempo"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, self.vorhoer_tempo, text));
         let resp = resp.on_hover_text("Loops mit erkanntem Tempo im Projekttempo vorhören (Ableton); kurze Samples spielen wie sie sind");
-        p.rect_filled(sw, CornerRadius::same(7), if self.vorhoer_tempo { theme::AMBER } else { theme::CTL });
-        let kx = if self.vorhoer_tempo { sw.max.x - 7.0 } else { sw.min.x + 7.0 };
-        p.circle_filled(pos2(kx, cy), 5.2, if self.vorhoer_tempo { theme::AMBER_TEXT } else { theme::T_2 });
-        p.text(pos2(sw.max.x + 8.0, cy), Align2::LEFT_CENTER, text, theme::schrift(11.5), theme::T_2);
+        let z = theme::Zustand::von(&resp).an(self.vorhoer_tempo);
+        widgets::kippschalter_zeichnen(&p, sw, z);
+        p.text(pos2(sw.max.x + theme::abstand::M, cy), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_NEBEN), if z.hover || z.an { theme::T } else { theme::T_2 });
         if resp.clicked() {
             self.vorhoer_tempo = !self.vorhoer_tempo;
             // läuft gerade etwas, mit der neuen Einstellung neu anspielen
@@ -851,15 +847,17 @@ impl Leiste {
                 aktionen.push(Aktion::Engine(Befehl::SampleVorhoeren { pfad, quell_tempo }));
             }
         }
-        // Lautstärke: ziehen (hoch/rechts = lauter), Mausrad, Doppelklick = −12 dB
+        // Lautstärke: feste Breite für „−48 dB“, damit das Feld beim Ziehen nicht wackelt
         let wert = format!("{} dB", theme::zahl(self.vorhoer_db.round(), 0));
-        let wb = malen::textbreite(&p, &wert, theme::schrift_medium(12.0)) + 20.0;
-        let wr = Rect::from_min_size(pos2(f.max.x - 10.0 - wb.max(56.0), cy - 11.0), vec2(wb.max(56.0), 22.0));
+        let wb = (malen::textbreite(&p, "−48 dB", theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::M).round().max(56.0);
+        let wr = malen::px_rect(Rect::from_min_size(pos2(f.max.x - theme::abstand::L - wb, cy - theme::H_S / 2.0), vec2(wb, theme::H_S)), ppp);
         let resp = ui.interact(wr, Id::unique("leiste-vorhoeren-pegel"), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("Vorhör-Lautstärke {wert}")));
         let resp = resp.on_hover_text("Vorhör-Lautstärke: ziehen oder Mausrad, Doppelklick = −12 dB").on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        p.rect_filled(wr, CornerRadius::same(theme::CTL_RADIUS as u8), if resp.hovered() || resp.dragged() { theme::CTL_HI } else { theme::CTL });
-        p.text(wr.center(), Align2::CENTER_CENTER, &wert, theme::schrift_medium(12.0), theme::T);
+        let wz = theme::Zustand::von(&resp).an(resp.dragged());
+        let (wbg, wfg) = theme::knopf_farben(theme::Knopf::Normal, wz);
+        p.rect_filled(wr, theme::ecke_m(), wbg.unwrap_or(theme::CTL));
+        p.text(wr.center(), Align2::CENTER_CENTER, &wert, theme::schrift_medium(theme::FS_TEXT), wfg);
         let vorher = self.vorhoer_db;
         if resp.dragged() {
             let d = resp.drag_delta();
@@ -1082,8 +1080,9 @@ fn dreieck(p: &egui::Painter, m: Pos2, offen: bool, farbe: Color32) {
 /// Gefüllter Ordner (15 × 11 mit Reiter) wie im Entwurf; `links_mitte` = linke Kante, Mitte.
 fn ordner_icon(p: &egui::Painter, links_mitte: Pos2, farbe: Color32) {
     let r = Rect::from_min_size(links_mitte + vec2(0.0, -4.5), vec2(15.0, 11.0));
-    p.rect_filled(r, CornerRadius::same(2), farbe);
-    p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, -3.0), vec2(7.0, 4.0)), CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, farbe);
+    let rs = theme::RADIUS_S as u8;
+    p.rect_filled(r, theme::ecke_s(), farbe);
+    p.rect_filled(Rect::from_min_size(r.min + vec2(0.0, -3.0), vec2(7.0, 4.0)), CornerRadius { nw: rs, ne: rs, sw: 0, se: 0 }, farbe);
 }
 
 /// Kleine Wellenform (15 × 11, senkrechte Striche) wie im Entwurf; grün = spielt gerade.

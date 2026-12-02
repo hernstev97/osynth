@@ -2,8 +2,6 @@
 # Jedes Paket streicht seine Zeilen; am Ende ist die Liste leer.
 
 # Paket K1: Kopfzeile, Projekt- und Versionsmenü, linke Leiste, Bibliothek
-kopf.rs
-leiste.rs
 
 # Paket K2: Dialoge und Meldungen
 einstellungen_dialog.rs
