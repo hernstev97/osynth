@@ -26,8 +26,8 @@
 //!   die Wachstufe des Limiters ([`Wache`]) die Decke am fertigen Signal durch: Sie senkt um
 //!   einen Überschwinger herum weich ab, statt ihn abzuschneiden, und lässt die Absenkung sehr
 //!   langsam ausklingen ([`WACHE_RELEASE_S`]). Solange abgeschnitten wird, liegt der Ausgang
-//!   deshalb etwas tiefer, als die Kennlinie allein ergäbe (gemessen bis 0,2 dB, im
-//!   ungünstigsten Fall rund 1 dB); seine Spitzen liegen auf der Decke. Zwei einfachere Wege
+//!   deshalb tiefer, als die Kennlinie allein ergäbe (M: an einem Ton 0,14 dB, an dichtem
+//!   Programm mit 12 dB in der Decke 1,4 LU); seine Spitzen liegen auf der Decke. Zwei einfachere Wege
 //!   sind gemessen schlechter: Ein hartes Abschneiden an dieser Stelle wäre ein zweiter
 //!   Clipper ohne Überabtastung (Aliasing −28 dB), und eine Absenkung, die jedem einzelnen
 //!   Überschwinger folgt (10 ms Release wie im Limiter), erzeugt Nebenlinien bei −60 dB: Wie
@@ -72,8 +72,10 @@ const ADAA_GRENZE: f64 = 1.0e-6;
 
 /// Was der Clipper der Oberfläche zeigt. Der Audio-Thread schreibt, die Oberfläche liest.
 pub struct ClipAnzeige {
-    /// je Punkt: Spitze am Eingang nach „Eingang“ (linear), Spitze nach dem Abschneiden
-    /// (linear, vor „Ausgang“), abgeschnittener Pegel in dB (≥ 0)
+    /// je Punkt: Spitze am Eingang nach „Eingang“ (linear), was die Kennlinie aus dieser Spitze
+    /// macht (linear, vor „Ausgang“), abgeschnittener Pegel in dB (≥ 0). Der mittlere Wert ist
+    /// gerechnet, nicht am Ausgang gemessen: Mit Überabtastung liegt der Ausgang um die
+    /// Absenkung der Wachstufe tiefer, und das ist nicht „abgeschnitten“.
     pub verlauf: LimiterVerlauf,
     /// Decke im Augenblick, linear (für die Linie im Verlauf)
     pub decke: AtomF32,
@@ -190,7 +192,6 @@ pub struct Clipper {
     spalte: usize,
     spalte_i: usize,
     ein_max: f64,
-    aus_max: f64,
     /// größter Eingangspegel der Spalte bezogen auf die Decke
     norm_max: f64,
     norm_weich: f64,
@@ -227,7 +228,6 @@ impl Clipper {
             spalte: (sr / VERLAUF_JE_S).round().max(1.0) as usize,
             spalte_i: 0,
             ein_max: 0.0,
-            aus_max: 0.0,
             norm_max: 0.0,
             norm_weich: 0.0,
         }
@@ -360,7 +360,6 @@ impl Geraet for Clipper {
                     y = 0.0;
                     tp = 0.0;
                 }
-                self.aus_max = self.aus_max.max(y.abs());
                 aus[k] = y * g_aus;
                 tp_max = tp_max.max(if self.stufen > 0 {
                     tp
@@ -380,11 +379,10 @@ impl Geraet for Clipper {
                 // Kennlinie aus ihr macht
                 let soll = KnieClip { knie: self.norm_weich }.f(self.norm_max);
                 let ab_db = if self.norm_max > soll && soll > 0.0 { 20.0 * (self.norm_max / soll).log10() } else { 0.0 };
-                az.verlauf.schieben(self.ein_max as f32, self.aus_max as f32, ab_db as f32);
+                az.verlauf.schieben(self.ein_max as f32, (soll * decke) as f32, ab_db as f32);
                 az.abgeschnitten_max_db.anheben(ab_db as f32);
                 az.decke.setzen(decke as f32);
                 self.ein_max = 0.0;
-                self.aus_max = 0.0;
                 self.norm_max = 0.0;
             }
         }
@@ -400,7 +398,6 @@ impl Geraet for Clipper {
         }
         self.spalte_i = 0;
         self.ein_max = 0.0;
-        self.aus_max = 0.0;
         self.norm_max = 0.0;
     }
 }

@@ -4,7 +4,7 @@ Rechenzeit je Block von 512 Samples bei 48000 Hz. Ein Block dauert in Echtzeit 1
 
 | Kennzahl | Zeit je Block | Last |
 |---|---:|---:|
-| Median | 95,0 µs | 0,89 % |
-| Mittel | 96,6 µs | 0,91 % |
-| 99 % der Blöcke brauchen höchstens | 126,3 µs | 1,18 % |
-| Maximum | 679,8 µs | 6,37 % |
+| Median | 95,1 µs | 0,89 % |
+| Mittel | 95,6 µs | 0,90 % |
+| 99 % der Blöcke brauchen höchstens | 102,0 µs | 0,96 % |
+| Maximum | 173,0 µs | 1,62 % |

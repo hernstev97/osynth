@@ -68,6 +68,9 @@ done
 # Decke und wahre Spitze an Programm-Material: 12 dB in die Decke bei −1 dBFS
 messen spitzen clipper-spitzen-aus $C --setze 'Überabtastung=Aus' --setze 'Eingang=12 dB' --setze 'Decke=-1 dB' --quelle programm --dauer 20 --deckel -1
 messen spitzen clipper-spitzen-4x $C --setze 'Überabtastung=4×' --setze 'Eingang=12 dB' --setze 'Decke=-1 dB' --quelle programm --dauer 20 --deckel -1
+# Lautheit desselben Materials: Was kostet die Wachstufe (mit Überabtastung) an Pegel?
+messen lautheit clipper-lautheit-aus $C --setze 'Überabtastung=Aus' --setze 'Eingang=12 dB' --setze 'Decke=-1 dB' --quelle programm --dauer 20
+messen lautheit clipper-lautheit-4x $C --setze 'Überabtastung=4×' --setze 'Eingang=12 dB' --setze 'Decke=-1 dB' --quelle programm --dauer 20
 for u in Aus 4× 32×; do
     n=$(echo "$u" | sed 's/×/x/; s/Aus/aus/')
     leistung "clipper-cpu-$n" $C --setze "Überabtastung=$u" --setze 'Eingang=12 dB'

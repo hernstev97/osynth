@@ -1,6 +1,8 @@
 //! Szenen zu Stevens Antworten vom 1.12.2026, Paket „Projekt“ (Auftrag 0282):
 //!
 //! * `projekt-menue-beenden`: Projektmenü mit „OSYNTH beenden“ (af-30)
+//! * `projekt-menue-zeit`: Projektmenü mit dem Abschnitt „Projektzeit“ (OSY-107), ohne Demo:
+//!   6:41:27 geöffnet, 4:12:09 gearbeitet, die Uhr läuft
 //! * `projekt-bus-loeschen`: Rückfrage beim Löschen eines Busses, auf den Spuren gehen (af-41)
 //! * `projekt-export-varispeed`: Export-Dialog mit der Varispeed-Zeile (zt-o-06)
 //! * `projekt-eingang-fehlt`, `projekt-eingang-fehlt-menue`: Eingangsfeld einer MIDI-Spur,
@@ -75,6 +77,28 @@ pub fn szene(hh: &mut Harness<App>, szene: &str) {
             hh.step();
             let p = hh.query_all_by_label("OSYNTH beenden").last().map(|n| n.rect().center()).expect("OSYNTH beenden");
             hh.event(Event::PointerMoved(p));
+            schritte(hh, 4);
+        }
+        "projekt-menue-zeit" => {
+            // die Uhr vorstellen statt warten: gut vier Stunden Arbeit mit einem Handgriff alle
+            // 30 s, danach Leerlauf bis 6:41:27 (alles in der Zukunft der echten Uhr: Die
+            // Bilder danach zählen nichts dazu)
+            let t0 = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            let s = |n: u64| std::time::Duration::from_secs(n);
+            let sitzung = hh.state_mut().sitzung_mut();
+            sitzung.projekt.titel = "Nachtfahrt".into();
+            sitzung.zeit_tick(t0, true);
+            let mut t = 0;
+            while t + 30 <= 15_069 {
+                t += 30;
+                sitzung.zeit_tick(t0 + s(t), true);
+            }
+            sitzung.zeit_tick(t0 + s(24_087), true);
+            schritte(hh, 2);
+            klick_bei(hh, egui::pos2(142.0, theme::KOPF_H / 2.0));
+            hh.step();
+            let p = hh.query_all_by_label_contains("Gearbeitet").last().map(|n| n.rect().center()).expect("Projektzeit im Projektmenü");
+            hh.event(Event::PointerMoved(p + egui::vec2(60.0, 0.0)));
             schritte(hh, 4);
         }
         "projekt-bus-loeschen" => {

@@ -174,6 +174,12 @@ p("")
 p("Kein Sample liegt über der Decke. Zwischen den Samples liegt ein abgeschnittenes Signal höher; das zeigt")
 p("das Fenster als „Spitze“ in dBTP.")
 p("")
+la = daten("clipper-lautheit-aus")["ergebnis"]["aus"]["integriert_lufs"]
+l4 = daten("clipper-lautheit-4x")["ergebnis"]["aus"]["integriert_lufs"]
+p(f"Lautheit desselben Materials am Ausgang: ohne Überabtastung {z(la, 2)} LUFS, mit 4× {z(l4, 2)} LUFS")
+p(f"(`clipper-lautheit-aus`, `clipper-lautheit-4x`). Der Unterschied von {z(la - l4, 2)} LU ist die Absenkung der Wachstufe:")
+p("Mit Überabtastung liegen die Überschwinger des Filters auf der Decke und der Rest entsprechend darunter.")
+p("")
 
 
 def cpu_zeile(text, name):

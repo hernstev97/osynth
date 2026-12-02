@@ -93,17 +93,21 @@ Programm-Material, 20 s, 12 dB in die Decke bei −1 dBFS, hart. „Genau“ mis
 Kein Sample liegt über der Decke. Zwischen den Samples liegt ein abgeschnittenes Signal höher; das zeigt
 das Fenster als „Spitze“ in dBTP.
 
+Lautheit desselben Materials am Ausgang: ohne Überabtastung −10,88 LUFS, mit 4× −12,31 LUFS
+(`clipper-lautheit-aus`, `clipper-lautheit-4x`). Der Unterschied von 1,43 LU ist die Absenkung der Wachstufe:
+Mit Überabtastung liegen die Überschwinger des Filters auf der Decke und der Rest entsprechend darunter.
+
 ### Rechenzeit
 
 Je Block von 512 Samples (10,67 ms); in Klammern der Anteil eines Kerns. Gemessen auf belastetem Rechner.
 
 | Einstellung | Median | 99 % der Blöcke | Ordner |
 |---|---:|---:|---|
-| Clipper, ohne Überabtastung | 5,7 µs (0,05 %) | 6,6 µs (0,06 %) | `clipper-cpu-aus` |
-| Clipper, 4× (Werkseinstellung) | 103,0 µs (0,97 %) | 116,8 µs (1,09 %) | `clipper-cpu-4x` |
-| Clipper, 32× | 356,2 µs (3,34 %) | 489,4 µs (4,59 %) | `clipper-cpu-32x` |
-| Transient-Shaper | 24,5 µs (0,23 %) | 43,8 µs (0,41 %) | `transient-cpu` |
-| Überdreht, Tiefe 100 % | 95,0 µs (0,89 %) | 126,3 µs (1,18 %) | `aufab-cpu` |
+| Clipper, ohne Überabtastung | 5,3 µs (0,05 %) | 6,6 µs (0,06 %) | `clipper-cpu-aus` |
+| Clipper, 4× (Werkseinstellung) | 110,3 µs (1,03 %) | 179,1 µs (1,68 %) | `clipper-cpu-4x` |
+| Clipper, 32× | 363,5 µs (3,41 %) | 414,6 µs (3,89 %) | `clipper-cpu-32x` |
+| Transient-Shaper | 24,6 µs (0,23 %) | 33,4 µs (0,31 %) | `transient-cpu` |
+| Überdreht, Tiefe 100 % | 95,1 µs (0,89 %) | 102,0 µs (0,96 %) | `aufab-cpu` |
 
 ## Transient-Shaper (OSY-109)
 

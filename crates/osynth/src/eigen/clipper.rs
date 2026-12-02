@@ -69,8 +69,8 @@ fn form_text(weichheit: f64) -> String {
     if weichheit < 0.005 { "Hart".to_string() } else { format!("Weich {} %", theme::zahl(weichheit * 100.0, 0)) }
 }
 
-/// Verlauf: Spitzen am Eingang (rot, wo sie über dem liegen, was herauskommt), Spitzen nach dem
-/// Abschneiden davor, die Decke als Linie.
+/// Verlauf: Spitzen am Eingang (rot, wo sie über dem liegen, was die Kennlinie daraus macht),
+/// davor die Spitzen nach der Kennlinie, die Decke als Linie.
 fn verlauf_zeichnen(ui: &mut Ui, feld: Rect, id: Id, punkte: &[Punkt], decke_db: f32, u: &Umfeld, beschriften: bool) {
     let ppp = ui.pixels_per_point();
     let feld = kurve::auf_pixel(feld, ppp);

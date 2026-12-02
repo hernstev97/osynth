@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "name": "clipper-lautheit-4x",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 160,
+  "kandidat": {
+    "name": "OSYNTH Clipper",
+    "spec": "eigen:clipper",
+    "parameter": [
+      {"id": 4, "name": "Überabtastung", "normiert": 0.4, "text": "4×"},
+      {"id": 0, "name": "Eingang", "normiert": 0.75, "text": "12,0 dB"},
+      {"id": 1, "name": "Decke", "normiert": 0.9583333333333334, "text": "−1,0 dB"}
+    ]
+  },
+  "plan": {
+    "art": "lautheit",
+    "quelle": {
+      "form": "programm",
+      "laenge": 960000,
+      "pegel_db": 0.0,
+      "saat": 1
+    }
+  }
+}

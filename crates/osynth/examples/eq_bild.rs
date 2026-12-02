@@ -27,7 +27,8 @@
 //! `-umgangen`.
 //! Szenen mit der ganzen App (Breite × Höhe ist der Monitor): `app-fenster` (Fenster über dem
 //! Arrangement), `kette` (Geräte-Kette mit Kurzfassung), `mixer` (EQ-Vorschau im Kanalzug),
-//! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `leiste` (Leiste
+//! `mixer-viele` (20 Kanäle), `menue` (Plugin-Menü mit der Gruppe „OSYNTH“), `klein-kette`
+//! (OSY-106: Clipper, Transient-Shaper und „Überdreht“ in der Geräte-Kette), `leiste` (Leiste
 //! „Plugins“), `insert-klick` und `insert-klick-kompressor` (Mixer nach einem einfachen Klick
 //! auf den Insert des Kanal-EQ bzw. des Kompressors von „Bass“: Das Fenster ist offen, ge-06).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die App-Szenen (außer `mixer-viele`) im Demo-Projekt
@@ -553,6 +554,8 @@ fn main() {
     // Projekt: ein paar Spuren und Busse, Kanal-EQs mit verschiedenen Kurven
     let viele = szene == "mixer-viele";
     let mut eq_id = String::new();
+    // OSY-106, Szene `klein-kette`: die drei kleinen Geräte auf „Kick“, mit ihren Einstellungen
+    let mut kleine: Vec<(String, EigenGeraet)> = Vec::new();
     hh.state_mut().einstellen(|p, auswahl, reiter| {
         if demo {
             // Demo „Nachtfahrt“: Geräte auf die vorhandenen Spuren, Busse und den Master
@@ -612,10 +615,23 @@ fn main() {
             s.kanal.ausgang = Ausgang::Bus(drums.clone());
         }
         p.master.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(kurve(2)));
+        if szene == "klein-kette" {
+            let k = &mut p.spuren[0].kanal;
+            k.geraete.clear();
+            for g in [
+                EigenGeraet::Clipper(ClipEinstellung { eingang_db: 7.0, decke_db: -1.0, weichheit: 0.3, ..Default::default() }),
+                EigenGeraet::Transient(TransientEinstellung { attack: 0.7, sustain: -0.5, ..Default::default() }),
+                EigenGeraet::AufAb(AufAbEinstellung { tiefe: 0.8, ..Default::default() }),
+            ] {
+                let pl = k.eigenes_geraet_hinzufuegen(g.art());
+                pl.eigen = Some(g.clone());
+                kleine.push((pl.id.clone(), g));
+            }
+        }
         let bass = p.spuren.iter().find(|s| s.name == "Bass").unwrap();
         let kick = p.spuren[0].id.clone();
-        auswahl.spur = Some(bass.id.clone());
-        *reiter = if matches!(szene.as_str(), "kette" | "menue") { UntenReiter::Geraete } else { UntenReiter::Mixer };
+        auswahl.spur = Some(if szene == "klein-kette" { kick.clone() } else { bass.id.clone() });
+        *reiter = if matches!(szene.as_str(), "kette" | "menue" | "klein-kette") { UntenReiter::Geraete } else { UntenReiter::Mixer };
         let bass_id = bass.id.clone();
         if let Some(g) = p.spur_mut(&bass_id).and_then(|s| s.kanal.geraete.first_mut()) {
             g.sidechain.push(SidechainQuelle { kanal: kick, abgriff: Abgriff::VorFader });
@@ -627,6 +643,16 @@ fn main() {
     let e = beispiel();
     let t = geteilt_fuer(&e);
     eigen::anzeige_vorgeben(&hh.ctx, &eq_id, t.clone());
+    // die kleinen Geräte rechnen offline über das Schlagzeug-Muster; die Kette zeigt ihre Anzeige
+    for (id, g) in &kleine {
+        let geteilt = Geteilt::neu(g);
+        let mut inst = osynth_geraete::Instanz::neu(geteilt.clone(), 48_000.0, 800);
+        for b in 0..270 {
+            let (mut l, mut r): (Vec<f32>, Vec<f32>) = (0..800).map(|i| schlagzeug(b * 800 + i)).unzip();
+            inst.prozess(&mut l, &mut r, None);
+        }
+        eigen::anzeige_vorgeben(&hh.ctx, id, geteilt);
+    }
     match szene.as_str() {
         "app-fenster" => {
             eigen::oeffnen(&hh.ctx, &eq_id);
