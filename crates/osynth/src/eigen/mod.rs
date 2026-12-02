@@ -7,8 +7,9 @@
 //! * **Kurzfassung** unten in der Geräte-Kette ([`kurz`]): EQ-Kurve bzw. Pegelminderung.
 //! * **EQ-Vorschau** im Kanalzug des Mixers ([`eq_feld`], [`eq::vorschau`]).
 //!
-//! Kanal-EQ und Multiband-Dynamik zeichnen ihr großes Fenster im Aussehen ihrer Vorbilder samt
-//! eigener Kopfzone ([`eq::fenster`], [`multiband::fenster`], Bausteine in [`vorbild`]); die
+//! Kanal-EQ, Limiter und Multiband-Dynamik zeichnen ihr großes Fenster im Aussehen ihrer
+//! Vorbilder samt eigener Kopfzone ([`eq::fenster`], [`limiter::fenster`],
+//! [`multiband::fenster`], Bausteine in [`vorbild`]); die
 //! anderen Geräte bekommen den gemeinsamen Fensterkopf. Aus dem Fenster heraus lassen sich Dinge anstoßen, die über das Gerät
 //! hinausgehen ([`Auftrag`]): zu einer anderen Instanz wechseln, eine andere Instanz umgehen,
 //! eine Aktion des Hauptfensters auslösen.
@@ -51,7 +52,7 @@ pub mod eq;
 pub mod kompressor;
 pub mod kurve;
 pub mod limiter;
-// Multiband-Dynamik (OSY-61) im Aussehen ihres Vorbilds
+// Limiter (OSY-60) und Multiband-Dynamik (OSY-61) im Aussehen ihrer Vorbilder
 pub mod multiband;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
@@ -270,8 +271,8 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::KanalEq => return eq::GRUNDGROESSE,
         EigenArt::Kompressor => kompressor::GRUNDGROESSE,
         EigenArt::Werkzeug => werkzeug::GRUNDGROESSE,
-        EigenArt::Limiter => limiter::GRUNDGROESSE,
-        // die Multiband-Dynamik zeichnet ihre Kopfleiste selbst
+        // Limiter und Multiband-Dynamik zeichnen ihre Kopfleiste selbst
+        EigenArt::Limiter => return limiter::GRUNDGROESSE,
         EigenArt::Multiband => return multiband::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
@@ -282,7 +283,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::KanalEq => eq::MINDESTGROESSE,
         EigenArt::Kompressor => kompressor::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Werkzeug => werkzeug::MINDESTGROESSE + vec2(0.0, KOPF_H),
-        EigenArt::Limiter => limiter::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Limiter => limiter::MINDESTGROESSE,
         EigenArt::Multiband => multiband::MINDESTGROESSE,
     }
 }
@@ -550,9 +551,9 @@ fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, tite
     let mut zu = false;
     let rahmen = egui::Frame::new().fill(theme::PANEL).stroke(theme::strich(ctx.pixels_per_point(), theme::FENSTER_RAND)).corner_radius(theme::ecke_l());
     let schirm = ctx.content_rect();
-    // der Rahmen liegt innen: Bei Kanal-EQ und Multiband-Dynamik kommt er obendrauf, damit ihr
-    // Inhalt die Größe des Vorbilds hat (die anderen Geräte behalten ihre Maße)
-    let rand = if matches!(art, EigenArt::KanalEq | EigenArt::Multiband) { egui::Vec2::splat(2.0 * theme::linie(ctx.pixels_per_point())) } else { egui::Vec2::ZERO };
+    // der Rahmen liegt innen: Bei Kanal-EQ, Limiter und Multiband-Dynamik kommt er obendrauf,
+    // damit ihr Inhalt die Größe des Vorbilds hat (die anderen Geräte behalten ihre Maße)
+    let rand = if matches!(art, EigenArt::KanalEq | EigenArt::Limiter | EigenArt::Multiband) { egui::Vec2::splat(2.0 * theme::linie(ctx.pixels_per_point())) } else { egui::Vec2::ZERO };
     let groesse = (f.start + rand).min(schirm.size() - vec2(40.0, 40.0));
     let antwort = egui::Window::new(titel)
         .id(Id::unique(("osynth-eigen-fenster", f.schluessel)))
@@ -682,12 +683,16 @@ pub struct Inhalt<'a> {
 /// Schließen-Knopf geklickt wurde. Öffentlich, damit Bilder den Inhalt ohne App zeigen können.
 pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
     let gesamt = ui.max_rect();
-    if matches!(d.pl.eigen, Some(EigenGeraet::KanalEq(_) | EigenGeraet::Multiband(_))) {
-        // Kanal-EQ und Multiband-Dynamik füllen das ganze Fenster und zeichnen ihre Kopfzone selbst
+    if matches!(d.pl.eigen, Some(EigenGeraet::KanalEq(_) | EigenGeraet::Limiter(_) | EigenGeraet::Multiband(_))) {
+        // Kanal-EQ, Limiter und Multiband-Dynamik füllen das ganze Fenster und zeichnen ihre Kopfzone selbst
         let salz = d.pl.id.clone();
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(gesamt).id_salt(("eigen-geraet", salz.as_str())));
         kind.set_clip_rect(gesamt.intersect(ui.clip_rect()));
-        let zu = if matches!(d.pl.eigen, Some(EigenGeraet::Multiband(_))) { multiband::fenster(&mut kind, d) } else { eq::fenster(&mut kind, d) };
+        let zu = match d.pl.eigen {
+            Some(EigenGeraet::Multiband(_)) => multiband::fenster(&mut kind, d),
+            Some(EigenGeraet::Limiter(_)) => limiter::fenster(&mut kind, d),
+            _ => eq::fenster(&mut kind, d),
+        };
         ui.allocate_rect(gesamt, Sense::hover());
         return zu;
     }
@@ -705,10 +710,9 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
     kind.set_clip_rect(koerper.intersect(ui.clip_rect()));
     match eigen {
         // oben abgezweigt
-        Some(EigenGeraet::KanalEq(_) | EigenGeraet::Multiband(_)) => {}
+        Some(EigenGeraet::KanalEq(_) | EigenGeraet::Limiter(_) | EigenGeraet::Multiband(_)) => {}
         Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::fenster(&mut kind, w, &u),
-        Some(EigenGeraet::Limiter(l)) => limiter::fenster(&mut kind, l, &u),
         None => {}
     }
     zu

@@ -93,6 +93,14 @@
 //! `mb-vorbild`, `mb-vorbild-band` (Breite × Höhe ist die Fenstergröße, Vorgabe 900 × 584); mit
 //! der ganzen App `mb-app`, `mb-app-kette`.
 //!
+//! Limiter im Aussehen seines Vorbilds (OSY-60, `ansicht_teile/limiter.rs`): `lim-leer`,
+//! `lim-lauf`, `lim-erweitert`, `lim-stil`, `lim-ziel`, `lim-ueber`, `lim-integriert`,
+//! `lim-art-langsam-bis-voll`, `lim-art-schnell`, `lim-art-langsam`, `lim-art-alles`,
+//! `lim-art-aus`, `lim-art-reihe`, `lim-db16`, `lim-db32`, `lim-db48`, `lim-k14`, `lim-massstab`,
+//! `lim-differenz`, `lim-einheit`, `lim-dither`, `lim-umgangen`, `lim-klein`, `lim-vorbild`,
+//! `lim-vorbild-stark`, `lim-vorbild-ebu` (Breite × Höhe ist die Fenstergröße, Vorgabe
+//! 950 × 570); mit der ganzen App `lim-app`, `lim-app-kette`.
+//!
 //! `demo-<ansicht>` zeigt die Demo wie `osynth --demo <ansicht>` (z. B. `demo-projekt`: Projektmenü
 //! offen, `demo-export`: Export-Dialog).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die Szenen `einstellungen-*` und `bibliothek*` über dem
@@ -119,6 +127,8 @@ mod dialoge;
 mod kanal_eq;
 #[path = "ansicht_teile/multiband.rs"]
 mod multiband;
+#[path = "ansicht_teile/limiter.rs"]
+mod limiter;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -139,21 +149,26 @@ fn main() {
     if multiband::dabei(&szene) && !multiband::app_szene(&szene) {
         return multiband::bild(&aus, b, h, ppp, &szene);
     }
+    // Limiter im Aussehen des Vorbilds (OSY-60): das Fenster allein
+    if limiter::dabei(&szene) && !limiter::app_szene(&szene) {
+        return limiter::bild(&aus, b, h, ppp, &szene);
+    }
     // Paket M (UI-Feinschliff): Zustände von Mixer und Geräte-Kette mit ausgedachtem Status
     if szene.starts_with("m-") {
         return mixer_zustaende::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || kanal_eq::app_szene(&szene) || multiband::app_szene(&szene) || dialoge::dabei(&szene) || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || kanal_eq::app_szene(&szene) || multiband::app_szene(&szene) || limiter::app_szene(&szene) || dialoge::dabei(&szene) || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if kanal_eq::app_szene(s) => Start::Demo(Some(if s == "eq-app-mixer" { "mixer".into() } else { "arrangement".into() })),
         s if multiband::app_szene(s) => Start::Demo(Some("arrangement".into())),
+        s if limiter::app_szene(s) => Start::Demo(Some("arrangement".into())),
         s if dialoge::dabei(s) => dialoge::start(s, &projekt, &aus),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
-        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer" => Start::Demo(None),
+        "arrangement" | "mixer-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "spur-einfrieren" | "multi-out-mixer" => Start::Demo(None),
         s if s.starts_with("sidechain") || s.starts_with("automation") || (s.starts_with("tempo") && s != "tempo-editor") || s.starts_with("varispeed") => Start::Demo(None),
         "pianoroll-demo" | "tempo-editor" | "regler-demo" | "raster-demo" => Start::Demo(Some("editor".into())),
         _ => Start::Vorfuehrung { ordner: projekt, mitschnitt: aus.join("leer.wav") },
@@ -215,6 +230,7 @@ fn main() {
         "werkzeugmenue" | "werkzeugmenue-t" | "werkzeugmenue-strg-t" | "marquee" | "blende" | "werkzeuge-gemerkt" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
         s if kanal_eq::app_szene(s) => kanal_eq::app(&mut hh, s, &klick),
         s if multiband::app_szene(s) => multiband::app(&mut hh, s, &klick),
+        s if limiter::app_szene(s) => limiter::app(&mut hh, s, &klick),
         "kuerzel-overlay" => {
             taste(&mut hh, Key::F1, Modifiers::NONE);
             for _ in 0..3 {
@@ -328,48 +344,6 @@ fn main() {
             }
             klick(&mut hh, "Geräte");
             osynth::eigen::oeffnen(&hh.ctx, &wid);
-            for _ in 0..4 {
-                hh.step();
-            }
-        }
-        "limiter" | "limiter-erweitert" => {
-            let (lid, t) = {
-                let m = &mut hh.state_mut().sitzung_mut().projekt.master;
-                let pl = m.eigenes_geraet_hinzufuegen(osynth_modell::EigenArt::Limiter);
-                if let Some(osynth_modell::EigenGeraet::Limiter(e)) = &mut pl.eigen {
-                    e.verstaerkung_db = 8.5;
-                    e.deckel_db = -1.0;
-                    e.stil = osynth_modell::LimiterStil::Klar;
-                    e.ueberabtastung = osynth_modell::LimiterUeberabtastung::X4;
-                    e.true_peak = true;
-                }
-                let t = osynth_geraete::Geteilt::neu(pl.eigen.as_ref().unwrap());
-                // Realistischen Echtzeit-Wellenform- & GR-Verlauf vorfüllen (Drum-Groove-Hüllkurve)
-                for i in 0..osynth_geraete::LIMITER_VERLAUF_N {
-                    let phase = (i % 32) as f32 / 32.0;
-                    let kick = (-phase * 9.0).exp();
-                    let snare = if (i % 64) >= 32 { (-(((i % 64) - 32) as f32 / 32.0) * 11.0).exp() * 0.85 } else { 0.0 };
-                    let basis = 0.34 + 0.14 * (i as f32 * 0.21).sin().abs();
-                    let ein = (basis + 0.88 * kick + 0.72 * snare).min(1.65);
-                    let deck = 0.891f32; // -1.0 dBTP
-                    let aus = ein.min(deck);
-                    let gr = if ein > deck { 20.0 * (ein / deck).log10() } else { 0.0 };
-                    t.anzeige.limiter_verlauf.schieben(ein, aus, gr);
-                }
-                t.anzeige.aus_spitze[0].setzen(0.87);
-                t.anzeige.aus_spitze[1].setzen(0.84);
-                t.anzeige.limiter_tp_db.setzen(-1.0);
-                t.anzeige.limiter_lufs_kurz.setzen(-8.6);
-                t.anzeige.minderung_db.setzen(3.8);
-                t.anzeige.minderung_max_db.setzen(5.4);
-                (pl.id.clone(), t)
-            };
-            osynth::eigen::anzeige_vorgeben(&hh.ctx, &lid, t);
-            if szene == "limiter-erweitert" {
-                osynth::eigen::limiter::erweitert_setzen(&hh.ctx, &lid, true);
-            }
-            hh.step();
-            osynth::eigen::oeffnen(&hh.ctx, &lid);
             for _ in 0..4 {
                 hh.step();
             }
