@@ -73,7 +73,12 @@ fn passt(plan: &Plan, ergebnis: &Ergebnis) -> bool {
         (Plan::Impuls { .. } | Plan::Sweep { .. }, Ergebnis::Frequenzgang(_))
             | (Plan::Ton { .. }, Ergebnis::Harmonische(_))
             | (Plan::Kennlinie { .. }, Ergebnis::Kennlinie(_))
-            | (Plan::Sprung { .. }, Ergebnis::Zeitverhalten(_))
+            | (Plan::Sprung { .. } | Plan::Band { .. }, Ergebnis::Zeitverhalten(_))
+            | (Plan::Vorecho { .. }, Ergebnis::Vorecho(_))
+            | (Plan::Spitzen { .. }, Ergebnis::Spitzen(_))
+            | (Plan::Lautheit { .. }, Ergebnis::Lautheit(_))
+            | (Plan::Aliasprofil { .. }, Ergebnis::Aliasprofil(_))
+            | (Plan::Zweiton { .. }, Ergebnis::Zweiton(_))
     )
 }
 
@@ -117,10 +122,48 @@ pub fn fall_schreiben_mit_bezug(ordner: &Path, aufnahme: &Aufnahme, ergebnis: &E
     wav::schreiben(&ordner.join("stimulus.wav"), &aufnahme.stimulus, fall.abtastrate)?;
     wav::schreiben(&ordner.join("antwort.wav"), &aufnahme.antwort, fall.abtastrate)?;
     schreiben(&ordner.join("daten.json"), &daten_text)?;
+    if let Some(sc) = crate::signal::sidechain(&fall.plan, fall.latenz_gemeldet) {
+        wav::schreiben(&ordner.join("sidechain.wav"), &sc, fall.abtastrate)?;
+    }
     for bild in &bilder {
         schreiben(&ordner.join(&bild.name), &bild.svg)?;
     }
     schreiben(&ordner.join("bericht.md"), &bericht)
+}
+
+/// Auswerten und schreiben in einem: das Ergebnis des ersten Ausgangs nach `ordner` wie
+/// [`fall_schreiben`], bei einem Fall mit Kanal-Weg zusätzlich das Ergebnis des zweiten Ausgangs
+/// in den Unterordner mit seinem Namen (`rechts` oder `seite`; dort `fall.json`, `daten.json`,
+/// Bericht und Bilder, keine Rohaufnahmen). Liefert beide Ergebnisse als [`Messdatei`].
+pub fn fall_auswerten_und_schreiben(ordner: &Path, aufnahme: &Aufnahme) -> Result<(Messdatei, Option<Messdatei>), String> {
+    let ergebnis = crate::analyse::auswerten(aufnahme)?;
+    fall_schreiben(ordner, aufnahme, &ergebnis)?;
+    let erste = Messdatei { schema: SCHEMA, fall: aufnahme.fall.clone(), ergebnis };
+    let zweite = match crate::analyse::auswerten_zweit(aufnahme)? {
+        Some((name, e)) => Some(zweiten_ausgang_schreiben(&ordner.join(name), &aufnahme.fall, name, &e)?),
+        None => None,
+    };
+    Ok((erste, zweite))
+}
+
+/// Ergebnis des zweiten Ausgangs in seinen Unterordner schreiben.
+pub fn zweiten_ausgang_schreiben(ordner: &Path, fall: &Fall, name: &str, ergebnis: &Ergebnis) -> Result<Messdatei, String> {
+    let mut fall = fall.clone();
+    fall.ausgang = Some(name.to_string());
+    fall.name = format!("{}_{name}", fall.name);
+    let messdatei = Messdatei { schema: SCHEMA, fall: fall.clone(), ergebnis: ergebnis.clone() };
+    let fall_text = json_text(&fall, "fall.json")?;
+    let daten_text = json_text(&messdatei, "daten.json")?;
+    let bilder = bilder::fall(&fall.kandidat.name, ergebnis, None);
+    let bericht = bericht::fall(&fall, ergebnis, &bilder, None, false);
+    std::fs::create_dir_all(ordner).map_err(|e| format!("{}: {e}", ordner.display()))?;
+    schreiben(&ordner.join("fall.json"), &fall_text)?;
+    schreiben(&ordner.join("daten.json"), &daten_text)?;
+    for bild in &bilder {
+        schreiben(&ordner.join(&bild.name), &bild.svg)?;
+    }
+    schreiben(&ordner.join("bericht.md"), &bericht)?;
+    Ok(messdatei)
 }
 
 /// Rohaufnahme eines Falls lesen (`fall.json`, `stimulus.wav`, `antwort.wav`).

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Abgleich Q1 (OSY-59): Kanal-EQ gegen die gespeicherten Messdaten des Originals.
+
+  python3 tools/messplatz/reihe_q1_referenz.py eigen
+  target/release/osynth-messplatz reihe target/messplatz/q1/eigen/reihe.json
+  python3 tools/messplatz/q1_auswerten.py
+
+Je Fall der Referenzreihe (`docs/messungen/messplatz/q1-eq-filter-phase/referenz/`) ruft das
+Skript `osynth-messplatz vergleichen` auf (Original gegen Kanal-EQ, kein Plugin wird geladen)
+und sammelt die Kennzahlen:
+
+  docs/messungen/messplatz/q1-eq-filter-phase/abgleich.tsv     alle Fälle
+  docs/messungen/messplatz/q1-eq-filter-phase/bilder/          Vergleichsbilder ausgewählter Fälle
+  docs/messungen/messplatz/q1-eq-filter-phase/obertoene.tsv    Charakter: Obertöne beider Geräte
+
+Die vollständigen Vergleiche (je Fall `vergleich.md` mit drei Bildern) liegen unter
+`target/messplatz/q1/vergleich/`.
+"""
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+ZIEL = Path("docs/messungen/messplatz/q1-eq-filter-phase")
+REF = ZIEL / "referenz"
+EIGEN = Path("target/messplatz/q1/eigen")
+VERGL = Path("target/messplatz/q1/vergleich")
+PROGRAMM = "target/release/osynth-messplatz"
+
+# Fälle, deren Bilder in den Bericht kommen
+BILDER = [
+    "glocke_1000hz_+6db_q1_24dbokt_np", "glocke_1000hz_+6db_q4_96dbokt_np", "kerbe_1000hz_q1_48dbokt_np", "bandpass_1000hz_q1_96dbokt_np",
+    "tiefenshelf_1000hz_+6db_q4_24dbokt_np", "hochpass_1000hz_q4_48dbokt_np", "kippshelf_1000hz_+6db_q1_12dbokt_np", "kippshelf_1000hz_+6db_q1_96dbokt_np",
+    "flachkippe_1000hz_+6db_q1_12dbokt_np", "allpass_1000hz_q1_24dbokt_np", "tiefpass_1000hz_q1_steilwand_np", "hochpass_1000hz_q1_steilwand_np",
+    "tiefpass_10000hz_q1_steilwand_np", "glocke_10000hz_+6db_q1_12dbokt_zl", "glocke_10000hz_+6db_q1_12dbokt_np", "glocke_18000hz_+6db_q1_12dbokt_np",
+    "tiefpass_8000hz_q1_24dbokt_np", "tiefpass_8000hz_q1_24dbokt_zl", "glocke_100hz_+12db_q4_12dbokt_lp_low", "glocke_100hz_+12db_q4_12dbokt_lp_maximum",
+    "hochpass_30hz_q1_48dbokt_lp_medium", "tiefpass_10000hz_q1_steilwand_lp_medium", "glocke_1000hz_+12db_q1_12dbokt_zl_autogain",
+    "hochpass_1000hz_q1_24dbokt_zl_autogain", "glocke_1000hz_+6db_q1_18dbokt_np", "bandpass_1000hz_q1_6dbokt_np",
+]
+
+
+def kennzahl(v, name):
+    for k in v["kennzahlen"]:
+        if k["name"] == name:
+            return k["wert"], k["bei"]
+    return None, ""
+
+
+def main():
+    VERGL.mkdir(parents=True, exist_ok=True)
+    (ZIEL / "bilder").mkdir(parents=True, exist_ok=True)
+    zeilen = ["fall\tlatenz_original\tlatenz_eigen\tbetrag_max_db\tbei\tbetrag_rms_db\tphase_max_grad\tbei_phase"]
+    toene = ["fall\tfrequenz_hz\tpegel_dbfs\tgeraet\tverstaerkung_db\th2_dbc\th3_dbc\th4_dbc\th5_dbc\trest_db"]
+    fehlt = []
+    for ref in sorted(p for p in REF.iterdir() if p.is_dir()):
+        fall = ref.name
+        a, b = ref / "proq4", EIGEN / fall / "kanal_eq"
+        if not (b / "daten.json").exists():
+            fehlt.append(fall)
+            continue
+        da, db = json.loads((a / "daten.json").read_text()), json.loads((b / "daten.json").read_text())
+        if da["ergebnis"]["art"] == "harmonische":
+            for name, d in (("original", da), ("eigen", db)):
+                for t in d["ergebnis"]["toene"]:
+                    h = {x["ordnung"]: x["pegel_dbc"] for x in t["harmonische"]}
+                    toene.append(
+                        f"{fall}\t{t['frequenz_hz']:.0f}\t{t['pegel_ein_dbfs']:.0f}\t{name}\t{t['verstaerkung_db']:.3f}\t"
+                        + "\t".join(f"{h.get(n, -400.0):.1f}" for n in (2, 3, 4, 5)) + f"\t{t['rest_db']:.1f}"
+                    )
+            continue
+        aus = VERGL / fall
+        r = subprocess.run([PROGRAMM, "vergleichen", str(a), str(b), "--aus", str(aus)], capture_output=True, text=True)
+        if r.returncode != 0:
+            fehlt.append(f"{fall}: {r.stderr.strip()[:200]}")
+            continue
+        v = json.loads((aus / "vergleich.json").read_text())
+        bmax, bei = kennzahl(v, "Betrag, wo beide über −60 dB liegen: größte Abweichung")
+        brms, _ = kennzahl(v, "Betrag, wo beide über −60 dB liegen: mittlere Abweichung (RMS)")
+        pmax, pbei = kennzahl(v, "Phase: größte Abweichung")
+        zeilen.append(
+            f"{fall}\t{da['fall']['latenz_gemeldet']}\t{db['fall']['latenz_gemeldet']}\t{bmax:.4f}\t{bei}\t{brms:.4f}\t{pmax:.3f}\t{pbei}"
+        )
+        if fall in BILDER:
+            for bild in ("betrag", "phase"):
+                shutil.copy(aus / f"{bild}.svg", ZIEL / "bilder" / f"{fall}_{bild}.svg")
+    (ZIEL / "abgleich.tsv").write_text("\n".join(zeilen) + "\n", encoding="utf-8")
+    (ZIEL / "obertoene.tsv").write_text("\n".join(toene) + "\n", encoding="utf-8")
+    print(f"{len(zeilen) - 1} Fälle verglichen, {len(toene) - 1} Töne; ohne Messung am Kanal-EQ: {fehlt}")
+
+
+if __name__ == "__main__":
+    main()

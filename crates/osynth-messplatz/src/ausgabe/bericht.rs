@@ -33,7 +33,13 @@ pub(crate) fn art_name(e: &Ergebnis) -> &'static str {
         Ergebnis::Frequenzgang(_) => "Frequenzgang",
         Ergebnis::Harmonische(_) => "Obertöne",
         Ergebnis::Kennlinie(_) => "Kennlinie",
+        Ergebnis::Zeitverhalten(z) if z.verfahren == "demodulation" => "Zeitverhalten eines Bands",
         Ergebnis::Zeitverhalten(_) => "Zeitverhalten",
+        Ergebnis::Vorecho(_) => "Vor- und Nachschwingen",
+        Ergebnis::Spitzen(_) => "Spitzenpegel und True Peak",
+        Ergebnis::Lautheit(_) => "Lautheit",
+        Ergebnis::Aliasprofil(_) => "Aliasing-Profil",
+        Ergebnis::Zweiton(_) => "Zweiton",
     }
 }
 
@@ -43,6 +49,11 @@ fn art_name_kurz(art: &str) -> &'static str {
         "harmonische" => "Obertöne",
         "kennlinie" => "Kennlinie",
         "zeitverhalten" => "Zeitverhalten",
+        "vorecho" => "Vor- und Nachschwingen",
+        "spitzen" => "Spitzenpegel und True Peak",
+        "lautheit" => "Lautheit",
+        "aliasprofil" => "Aliasing-Profil",
+        "zweiton" => "Zweiton",
         _ => "Ergebnis",
     }
 }
@@ -90,6 +101,58 @@ fn plan_text(fall: &Fall) -> String {
         Plan::Sprung { periode, abschnitte } => {
             format!("Sinus {} in {} Abschnitten mit festem Pegel", hz(fs / (*periode).max(1) as f64), abschnitte.len())
         }
+        Plan::Band { periode, amplitude, ausloeser, fenster, abschnitte } => {
+            let wo = match (ausloeser.ziel, ausloeser.kanal) {
+                (crate::aufnahme::AusloeserZiel::Haupt, _) if ausloeser.periode == *periode => "im Hauptsignal (der Messton selbst springt)".to_string(),
+                (crate::aufnahme::AusloeserZiel::Haupt, _) => "im Hauptsignal".to_string(),
+                (crate::aufnahme::AusloeserZiel::Sidechain, _) => "am Neben-Eingang (Sidechain)".to_string(),
+            };
+            let kanal = match ausloeser.kanal {
+                crate::aufnahme::AusloeserKanal::Beide => "",
+                crate::aufnahme::AusloeserKanal::Links => ", nur links",
+                crate::aufnahme::AusloeserKanal::Rechts => ", nur rechts",
+            };
+            format!(
+                "Messton {} mit {}, Auslöser {} {wo}{kanal} in {} Abschnitten, Fenster der Demodulation {} Samples ({})",
+                hz(fs / (*periode).max(1) as f64),
+                dbfs(crate::db(*amplitude)),
+                hz(fs / ausloeser.periode.max(1) as f64),
+                abschnitte.len(),
+                fenster,
+                zeit(*fenster as f64 / fs)
+            )
+        }
+        Plan::Vorecho { hoehe, laenge, .. } => format!("Impuls der Höhe {}, Fenster {} Samples ({})", dez(*hoehe, 3), laenge, zeit(*laenge as f64 / fs)),
+        Plan::Spitzen { quelle, .. } | Plan::Lautheit { quelle, .. } => quelle_text(quelle, fs),
+        Plan::Aliasprofil { fenster, segmente } => format!("{} Töne, Messfenster je {} Samples ({})", segmente.len(), fenster, zeit(*fenster as f64 / fs)),
+        Plan::Zweiton { fenster, bin_a, bin_b, amplitude_a, amplitude_b, .. } => format!(
+            "zwei Töne: {} mit {} und {} mit {}, Messfenster {} Samples",
+            hz(*bin_a as f64 * fs / (*fenster).max(1) as f64),
+            dbfs(crate::db(*amplitude_a)),
+            hz(*bin_b as f64 * fs / (*fenster).max(1) as f64),
+            dbfs(crate::db(*amplitude_b)),
+            fenster
+        ),
+    }
+}
+
+fn quelle_text(q: &crate::aufnahme::Quelle, fs: f64) -> String {
+    use crate::aufnahme::Quelle;
+    match q {
+        Quelle::Sinus { zaehler, nenner, phase_grad, abschnitte, .. } => {
+            let pegel: Vec<String> = abschnitte.iter().take(6).map(|a| format!("{} für {}", dbfs(crate::db(a.amplitude_l.max(a.amplitude_r))), zeit(a.laenge as f64 / fs))).collect();
+            format!(
+                "Sinus {} (fs · {zaehler}/{nenner}), Anfangsphase {}°, {} Abschnitte: {}{}",
+                hz(fs * *zaehler as f64 / (*nenner).max(1) as f64),
+                dez(*phase_grad, 1),
+                abschnitte.len(),
+                pegel.join(", "),
+                if abschnitte.len() > 6 { " …" } else { "" }
+            )
+        }
+        Quelle::Wechsel { halb, amplitude, .. } => format!("Folge +a, −a … mit Phasensprung, a = {}, zweimal {} Samples", dez(*amplitude, 4), halb),
+        Quelle::Programm { laenge, pegel_db, saat } => format!("Programmsignal, {}, Pegel {} dB, Saat {saat}", zeit(*laenge as f64 / fs), dez_vz(*pegel_db, 1)),
+        Quelle::Datei { name, laenge, sha256 } => format!("Datei „{name}“, {} (SHA-256 `{}`)", zeit(*laenge as f64 / fs), sha256),
     }
 }
 
@@ -118,6 +181,22 @@ fn tabelle_gemessen(s: &mut String, fall: &Fall) {
     zeile(s, "Blockgröße", &format!("{} Samples", fall.blockgroesse));
     zeile(s, "Gemeldete Latenz", &format!("{} Samples ({})", fall.latenz_gemeldet, zeit(fall.latenz_gemeldet as f64 / fall.abtastrate.max(1) as f64)));
     zeile(s, "Testsignal", &plan_text(fall));
+    if let Some(k) = fall.kanaele {
+        let ein = match k.ein {
+            crate::aufnahme::Eingang::Mitte => "links und rechts gleich (Mitte)",
+            crate::aufnahme::Eingang::Links => "nur links",
+            crate::aufnahme::Eingang::Rechts => "nur rechts",
+            crate::aufnahme::Eingang::Seite => "links und rechts gegenphasig (Seite)",
+        };
+        zeile(s, "Kanäle des Testsignals", ein);
+        if crate::analyse::hat_ausgaenge(&fall.plan) {
+            let namen = k.aus.namen();
+            zeile(s, "Ausgewerteter Ausgang", fall.ausgang.as_deref().unwrap_or(namen[0]));
+        }
+    }
+    if !fall.teile.is_empty() {
+        zeile(s, "Summe der Antworten von", &fall.teile.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", "));
+    }
     if let Some(soll) = &fall.soll
         && let Ok(text) = serde_json::to_string(soll)
     {
@@ -187,6 +266,10 @@ pub(crate) fn warnungen(e: &Ergebnis) -> Vec<String> {
             }
             kanaele(&mut w, z.rechts_abweichung_dbfs);
         }
+        Ergebnis::Vorecho(v) => kanaele(&mut w, v.rechts_abweichung_dbfs),
+        Ergebnis::Aliasprofil(a) => kanaele(&mut w, a.rechts_abweichung_dbfs),
+        Ergebnis::Zweiton(z) => kanaele(&mut w, z.rechts_abweichung_dbfs),
+        Ergebnis::Spitzen(_) | Ergebnis::Lautheit(_) => {}
     }
     w
 }
@@ -231,6 +314,10 @@ fn kennzahlen_frequenzgang(s: &mut String, fall: &Fall, f: &Frequenzgang) {
         zeile(s, "Abklingen (Energie in den letzten 10 % des Fensters)", &db_mit(a, 1));
     }
     zeile(s, "Unterschied links/rechts", &dbfs(f.rechts_abweichung_dbfs));
+    if let Some(n) = &f.neutral {
+        zeile(s, "Größte Abweichung des Betrags von 0 dB (20 Hz bis 20 kHz)", &format!("{} dB bei {}", fein(n.betrag_max_db), hz(n.betrag_bei_hz)));
+        zeile(s, "Größte Abweichung der Phase von der reinen Verzögerung (gemeldete Latenz)", &format!("{}° bei {}", fein(n.phase_max_grad), hz(n.phase_bei_hz)));
+    }
     zeile(s, "Frequenzpunkte", &format!("{} (FFT-Länge {}, Abtastrate {} Hz)", n, f.fft_laenge, fall.abtastrate));
     s.push('\n');
 }
@@ -313,6 +400,9 @@ fn kennzahlen_zeitverhalten(s: &mut String, z: &Zeitverhalten) {
     if z.spruenge.is_empty() {
         s.push_str("Die Aufnahme enthält keinen Sprung.\n\n");
     } else {
+        if z.verfahren == "demodulation" {
+            s.push_str("„Pegel am Eingang“ ist hier der Pegel des Auslösers; die Verstärkung ist die des Messtons.\n\n");
+        }
         s.push_str("| Sprung | Zeitpunkt | Pegel am Eingang | Verstärkung vorher | nachher | t63 | t10–90 | tau | Überschwingen |\n|---:|---:|---|---:|---:|---:|---:|---:|---:|\n");
         for (nr, sp) in z.spruenge.iter().enumerate() {
             let _ = writeln!(
@@ -340,11 +430,32 @@ fn kennzahlen_zeitverhalten(s: &mut String, z: &Zeitverhalten) {
     let verfahren = match z.verfahren.as_str() {
         "punktweise" => "punktweise (Sample für Sample)",
         "traeger" => "Träger (über eine Periode gemittelt)",
+        "demodulation" => "Demodulation des Messtons (gleitendes Fenster, Sample für Sample)",
         anderes => anderes,
     };
     zeile(s, "Verlauf für die Zeiten", verfahren);
     zeile(s, "Schwankung am Ende der Abschnitte", &format!("{} dB", fein(z.streuung_db)));
     zeile(s, "Unterschied links/rechts", &dbfs(z.rechts_abweichung_dbfs));
+    s.push('\n');
+}
+
+/// Sätze und Tabelle einer Tafel (neue Ergebnisarten).
+fn kennzahlen_tafel(s: &mut String, t: &crate::ergebnis::Tafel) {
+    for satz in &t.saetze {
+        let _ = writeln!(s, "{satz}\n");
+    }
+    s.push_str("| Kennzahl | Wert | Wo |\n|---|---:|---|\n");
+    for kz in &t.kennzahlen {
+        let ganz = matches!(kz.einheit.as_str(), "Samples" | "Stellen" | "Blöcke");
+        let wert = if kz.einheit.starts_with("dB") && kz.wert <= crate::DB_BODEN + 1e-9 {
+            "digital null".to_string()
+        } else if ganz {
+            format!("{} {}", dez(kz.wert, 0), kz.einheit)
+        } else {
+            format!("{} {}", dez(kz.wert, if kz.einheit == "ms" { 3 } else { 2 }), kz.einheit)
+        };
+        let _ = writeln!(s, "| {} | {} | {} |", md(&kz.name), wert, md(&kz.bei));
+    }
     s.push('\n');
 }
 
@@ -401,6 +512,15 @@ pub(crate) fn fall(fall: &Fall, e: &Ergebnis, bilder: &[Datei], bezug: Option<(&
         Ergebnis::Harmonische(h) => kennzahlen_harmonische(&mut s, h),
         Ergebnis::Kennlinie(k) => kennzahlen_kennlinie(&mut s, k),
         Ergebnis::Zeitverhalten(z) => kennzahlen_zeitverhalten(&mut s, z),
+        andere => {
+            if let Some(t) = andere.tafel() {
+                kennzahlen_tafel(&mut s, &t);
+            }
+        }
+    }
+    if fall.kanaele.is_some() && fall.ausgang.is_none() && crate::analyse::hat_ausgaenge(&fall.plan) {
+        let zweiter = fall.kanaele.map(|k| k.aus.namen()[1]).unwrap_or("rechts");
+        let _ = writeln!(s, "Der zweite Ausgang ({zweiter}) ist getrennt ausgewertet: [{zweiter}/bericht.md]({zweiter}/bericht.md).\n");
     }
 
     let (abweichung, kurven): (Vec<&Datei>, Vec<&Datei>) = bilder.iter().partition(|b| b.name.starts_with("abweichung"));
@@ -554,6 +674,24 @@ pub(crate) fn kurzfassung(e: &Ergebnis) -> String {
                 .collect();
             if zeiten.is_empty() { format!("{} Sprünge, keine Zeiten", z.spruenge.len()) } else { zeiten.join("; ") }
         }
+        andere => match andere.tafel() {
+            Some(t) => {
+                let wichtig: Vec<String> = match andere {
+                    Ergebnis::Vorecho(_) => vec!["Energie vor der Spitze".into(), "Vorschwingen bis −60 dB".into(), "Nachschwingen bis −60 dB".into()],
+                    Ergebnis::Spitzen(_) => vec!["Ausgang: Sample-Spitze".into(), "Ausgang: True Peak nach BS.1770".into(), "Ausgang: True Peak genau".into()],
+                    Ergebnis::Lautheit(_) => vec!["Ausgang: integrierte Lautheit".into(), "Ausgang: Lautheitsbereich (LRA)".into(), "Ausgang: True Peak nach BS.1770".into()],
+                    Ergebnis::Zweiton(_) => vec!["Differenzton f_B − f_A".into(), "Summe der Faltprodukte (Aliasing)".into()],
+                    _ => t.kennzahlen.iter().take(3).map(|k| k.name.clone()).collect(),
+                };
+                let teile: Vec<String> = wichtig
+                    .iter()
+                    .filter_map(|name| t.kennzahlen.iter().find(|k| &k.name == name))
+                    .map(|k| if k.einheit.starts_with("dB") && k.wert <= crate::DB_BODEN + 1e-9 { format!("{}: digital null", k.name) } else { format!("{}: {} {}", k.name, dez(k.wert, 2), k.einheit) })
+                    .collect();
+                teile.join("; ")
+            }
+            None => String::new(),
+        },
     }
 }
 

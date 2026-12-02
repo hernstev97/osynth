@@ -325,6 +325,9 @@ fn fahrten_ohne_umbau_rechnen_bitgleich_wie_vor_ge17() {
         .map(|i| {
             let mut b = band(EqTyp::ALLE[i], 60.0 * 2.3f64.powi(i as i32), if i % 2 == 0 { 5.0 } else { -7.0 }, 0.6 + 0.4 * i as f64, [12, 24, 48, 96][i % 4]);
             b.kanal = EqKanal::ALLE[i % 5];
+            // Rechenstand der Bänder von damals (so lädt ein altes Projekt): Auch nach OSY-59
+            // darf sich an ihnen kein Bit ändern.
+            b.stand = osynth_modell::EQ_STAND_R521;
             b
         })
         .collect();
