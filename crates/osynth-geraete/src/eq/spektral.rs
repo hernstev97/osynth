@@ -78,6 +78,13 @@ use std::sync::Arc;
 
 /// Spektren je Fenster (Überlappung 87,5 %)
 pub const UEBERLAPPUNG: usize = 8;
+/// Das Fenster des Detektors ist um diesen Faktor kürzer als das der Bearbeitung und liegt
+/// mittig darin. Mit gleich langem Fenster sähe der Detektor einen Einsatz 15 bis 25 ms zu
+/// früh und ein Ende 30 ms zu spät (M: `s_zeiten_*`); mit dem halben liegt er auf 10 ms am
+/// Vorbild. Preis: Der Detektor löst die Frequenz nur halb so fein auf wie die Bearbeitung.
+pub const DETEKTOR_FENSTER: usize = 2;
+/// Ein Sinus liest sich um so viel unter seiner Spitze (M: am Vorbild −0,6 dB bei 1 kHz)
+pub const LESEN_DB: f64 = -0.5;
 /// Rand des mitgeregelten Bereichs um einen lauten Ton bei 1 kHz, Auflösung „Mittel“ und
 /// „Hoch“: (Dichte, Hz unter dem Ton, Hz über dem Ton). (M: zwischen dem letzten mitgeregelten
 /// und dem ersten freien Nebenton, am Gerät gegen alle Nebentöne abgeglichen; die Nebentöne
@@ -97,7 +104,7 @@ pub const INNEN_ANTEIL: f64 = 0.25;
 pub const INNEN_MIN_LINIEN: usize = 2;
 /// eigene Unschärfe in Linien (Hauptkeule des Fensters und Glättung der Gains): Um so viel
 /// reicht die Regelung über die Umgebung hinaus, um so viel wird der Rand enger gerechnet
-const UNSCHAERFE_LINIEN: f64 = 1.5;
+const UNSCHAERFE_LINIEN: f64 = 3.5;
 /// Automatische Schwelle: Boden des Bezugspegels in dBFS (M: aus der Stille bei −50 dBFS
 /// regelt das spektrale Band 5,4 dB, das im Modus „Band“ 2,5 dB)
 pub const AUTO_BODEN_DB: f64 = -44.0;
@@ -269,6 +276,10 @@ struct Kern {
     ifft: Arc<dyn Fft<f64>>,
     arbeit: Vec<Complex64>,
     fenster: Vec<f64>,
+    /// Fenster des Detektors: kürzer als das der Bearbeitung und mittig darin (siehe [`DETEKTOR_FENSTER`])
+    fenster_quelle: Vec<f64>,
+    /// Länge des Detektorfensters in Samples
+    m: usize,
     /// Faktor für die überlappte Addition (Fenster zweimal, Summe über die Rahmen, 1/n der IFFT)
     norm: f64,
     /// Frequenz je Linie in Hz
@@ -309,6 +320,8 @@ impl Kern {
         let arbeit = vec![Complex64::default(); fft.get_inplace_scratch_len().max(ifft.get_inplace_scratch_len())];
         let fenster: Vec<f64> = (0..n).map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos()).collect();
         let schritt = n / UEBERLAPPUNG;
+        let m = n / DETEKTOR_FENSTER;
+        let fenster_quelle: Vec<f64> = (0..n).map(|i| if i >= (n - m) / 2 && i < (n + m) / 2 { 0.5 - 0.5 * (std::f64::consts::TAU * (i - (n - m) / 2) as f64 / m as f64).cos() } else { 0.0 }).collect();
         let quadrate: f64 = fenster.iter().map(|w| w * w).sum();
         let ring = || [vec![0.0; n], vec![0.0; n]];
         let spektrum = || [vec![Complex64::default(); n], vec![Complex64::default(); n]];
@@ -319,6 +332,8 @@ impl Kern {
             ifft,
             arbeit,
             fenster,
+            fenster_quelle,
+            m,
             norm: schritt as f64 / quadrate / n as f64,
             frequenz: vec![0.0; linien],
             ein: ring(),
@@ -440,12 +455,12 @@ impl Kern {
         }
         if braucht_eigen {
             for c in 0..2 {
-                Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster, &self.eigen[c], self.pos, &mut self.q_eigen[c]);
+                Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster_quelle, &self.eigen[c], self.pos, &mut self.q_eigen[c]);
             }
         }
         if braucht_seite {
             for c in 0..2 {
-                Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster, &self.seite[c], self.pos, &mut self.q_seite[c]);
+                Kern::spektrum(&*self.fft, &mut self.arbeit, &self.fenster_quelle, &self.seite[c], self.pos, &mut self.q_seite[c]);
             }
         }
         for (w, aktiv) in self.weg_db.iter_mut().zip(&mut self.weg_aktiv) {
@@ -458,7 +473,7 @@ impl Kern {
         let rate = 1.0 / dt;
         let anstieg = Einpol::koeffizient(AUTO_ANSTIEG_S, rate);
         // Sinus mit Spitze 1 genau auf einer Linie → Leistung 1
-        let eichung = (4.0 / n as f64).powi(2);
+        let eichung = (4.0 / self.m as f64).powi(2) * 10f64.powf(LESEN_DB / 10.0);
         for (platz, e) in einstellungen.iter().enumerate() {
             let b = &mut self.baender[platz];
             if !e.aktiv() {
