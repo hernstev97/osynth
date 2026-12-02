@@ -1,4 +1,6 @@
-//! Oberfläche der eigenen Geräte von OSYNTH (OSY-29 Kanal-EQ, OSY-58 Kompressor).
+//! Oberfläche der eigenen Geräte von OSYNTH (OSY-29 Kanal-EQ, OSY-58 Kompressor, OSY-30
+//! Kanal-Werkzeug, OSY-60 Limiter, OSY-61 Multiband-Dynamik, OSY-99 Sampler, OSY-108 Clipper,
+//! OSY-109 Transient-Shaper, OSY-110 Dreiband-Kompressor).
 //!
 //! Drei Orte (Stevens Entscheidung vom 30.11.):
 //! * **Großes Fenster**, frei skalierbar, geöffnet per Klick auf den Insert im Mixer (Stevens
@@ -46,7 +48,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+// OSY-110: Dreiband-Kompressor auf- und abwärts
+pub mod aufab;
 pub mod bedien;
+// OSY-108: Clipper
+pub mod clipper;
 mod ebene;
 pub mod eq;
 pub mod kompressor;
@@ -59,6 +65,10 @@ pub mod rack;
 // Bausteine im Aussehen der Vorbilder (Kanal-EQ, Limiter, Multiband-Dynamik)
 pub mod vorbild;
 pub mod sampler;
+// gemeinsame Bausteine von Clipper, Transient-Shaper und Dreiband-Kompressor
+pub mod klein;
+// OSY-109: Transient-Shaper
+pub mod transient;
 pub mod werkzeug;
 
 /// Ein Kanal-EQ des Projekts, wie ihn die Instanzliste und die Kollisionsanzeige eines anderen
@@ -279,6 +289,9 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Limiter => return limiter::GRUNDGROESSE,
         EigenArt::Multiband => return multiband::GRUNDGROESSE,
         EigenArt::Sampler => sampler::GRUNDGROESSE,
+        EigenArt::Clipper => clipper::GRUNDGROESSE,
+        EigenArt::Transient => transient::GRUNDGROESSE,
+        EigenArt::AufAb => aufab::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -291,6 +304,9 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Limiter => limiter::MINDESTGROESSE,
         EigenArt::Multiband => multiband::MINDESTGROESSE,
         EigenArt::Sampler => sampler::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Clipper => clipper::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Transient => transient::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::AufAb => aufab::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -750,6 +766,9 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::fenster(&mut kind, w, &u),
         Some(EigenGeraet::Sampler(s)) => sampler::fenster(&mut kind, s, &u),
+        Some(EigenGeraet::Clipper(c)) => clipper::fenster(&mut kind, c, &u),
+        Some(EigenGeraet::Transient(t)) => transient::fenster(&mut kind, t, &u),
+        Some(EigenGeraet::AufAb(a)) => aufab::fenster(&mut kind, a, &u),
         None => {}
     }
     zu
@@ -813,6 +832,9 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Limiter => limiter::KURZ_BREITE,
         EigenArt::Multiband => multiband::KURZ_BREITE,
         EigenArt::Sampler => sampler::KURZ_BREITE,
+        EigenArt::Clipper => clipper::KURZ_BREITE,
+        EigenArt::Transient => transient::KURZ_BREITE,
+        EigenArt::AufAb => aufab::KURZ_BREITE,
     })
 }
 
@@ -831,6 +853,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Limiter(l)) => limiter::kurz(ui, rect, l, &u),
         Some(EigenGeraet::Multiband(m)) => multiband::kurz(ui, rect, m, &u),
         Some(EigenGeraet::Sampler(s)) => sampler::kurz(ui, rect, s, &u),
+        Some(EigenGeraet::Clipper(c)) => clipper::kurz(ui, rect, c, &u),
+        Some(EigenGeraet::Transient(t)) => transient::kurz(ui, rect, t, &u),
+        Some(EigenGeraet::AufAb(a)) => aufab::kurz(ui, rect, a, &u),
         None => {}
     }
 }
@@ -918,10 +943,13 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler"]);
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht"]);
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
-        assert!(l[..5].iter().all(|i| !i.instrument));
+        assert!(l[..5].iter().chain(&l[6..]).all(|i| !i.instrument));
         assert!(l[5].instrument);
+        assert_eq!(l[6].plugin_id, osynth_modell::CLIPPER_KENNUNG);
+        assert_eq!(l[7].plugin_id, osynth_modell::TRANSIENT_KENNUNG);
+        assert_eq!(l[8].plugin_id, osynth_modell::AUFAB_KENNUNG);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
         assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
         assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);

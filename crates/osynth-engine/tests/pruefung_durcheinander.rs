@@ -203,6 +203,21 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
         },
         // Der Sampler (OSY-99) ist ein Instrument und steht in diesem Lauf auf keinem Kanal
         EigenArt::Sampler => n,
+        // OSY-106: Ein- und Ausgang höchstens 0 dB; der Dreiband-Kompressor hebt mit Tiefe an
+        EigenArt::Clipper => match id {
+            osynth_modell::clip_param::EINGANG | osynth_modell::clip_param::AUSGANG => n * 0.5,
+            _ => n,
+        },
+        EigenArt::Transient => match id {
+            osynth_modell::transient_param::ATTACK | osynth_modell::transient_param::SUSTAIN | osynth_modell::transient_param::AUSGANG => n * 0.5,
+            _ => n,
+        },
+        EigenArt::AufAb => match (id, osynth_modell::aufab_param::zerlegen(id)) {
+            (osynth_modell::aufab_param::TIEFE, _) => 0.0,
+            (osynth_modell::aufab_param::EINGANG | osynth_modell::aufab_param::AUSGANG, _) => n * 0.5,
+            (_, Some((_, osynth_modell::aufab_param::PEGEL))) => n * 0.5,
+            _ => n,
+        },
     }
 }
 

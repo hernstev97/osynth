@@ -196,4 +196,31 @@ mod tests {
         }
         assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
     }
+    /// Clipper, Transient-Shaper und Dreiband-Kompressor (OSY-108 bis OSY-110): jeder geänderte
+    /// Wert beim Namen, mit Einheit.
+    #[test]
+    fn kleine_geraete_werte() {
+        use osynth_modell::{aufab_param as ap, clip_param as cp, transient_param as tp};
+        let alt = EigenArt::Clipper.standard();
+        let mut neu = alt.clone();
+        neu.setzen(cp::EINGANG, 6.0);
+        neu.setzen(cp::DECKE, -1.0);
+        neu.setzen(cp::WEICHHEIT, 0.4);
+        neu.setzen(cp::UEBERABTASTUNG, 0.0);
+        neu.setzen(cp::ANGLEICHEN, 1.0);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Eingang 0,0 dB → 6,0 dB", "Decke 0,0 dB → −1,0 dB", "Weichheit 0 % → 40 %", "Überabtastung 4× → Aus", "Pegel angleichen Aus → An"]);
+        let alt = EigenArt::Transient.standard();
+        let mut neu = alt.clone();
+        neu.setzen(tp::ATTACK, 0.5);
+        neu.setzen(tp::SUSTAIN, -0.25);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Anschlag 0 % → 50 %", "Ausklang 0 % → −25 %"]);
+        let alt = EigenArt::AufAb.standard();
+        let mut neu = alt.clone();
+        neu.setzen(ap::TIEFE, 1.0);
+        neu.setzen(ap::ZEIT, 2.0);
+        neu.setzen(ap::band(2, ap::PEGEL), -3.0);
+        neu.setzen(ap::band(0, ap::AUF), 0.5);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Tiefe 50 % → 100 %", "Zeit 100 % → 200 %", "Tiefen Aufwärts 100 % → 50 %", "Höhen Pegel 0,0 dB → −3,0 dB"]);
+        assert_eq!(vergleiche(&alt, &alt), Texte::default());
+    }
 }

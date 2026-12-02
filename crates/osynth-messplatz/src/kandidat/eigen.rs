@@ -176,7 +176,7 @@ pub struct EigenKandidat {
 }
 
 /// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`,
-/// `eigen:multiband`, `eigen:sampler`.
+/// `eigen:multiband`, `eigen:sampler`, `eigen:clipper`, `eigen:transient`, `eigen:auf-ab`.
 pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
     match spec.strip_prefix("eigen:") {
         Some("kanal-eq") => Ok(EigenArt::KanalEq),
@@ -185,7 +185,12 @@ pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
         Some("limiter") => Ok(EigenArt::Limiter),
         Some("multiband") => Ok(EigenArt::Multiband),
         Some("sampler") => Ok(EigenArt::Sampler),
-        _ => Err(format!("„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“ und „eigen:sampler“")),
+        Some("clipper") => Ok(EigenArt::Clipper),
+        Some("transient") => Ok(EigenArt::Transient),
+        Some("auf-ab") => Ok(EigenArt::AufAb),
+        _ => Err(format!(
+            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“ und „eigen:auf-ab“"
+        )),
     }
 }
 
