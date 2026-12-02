@@ -14,7 +14,7 @@
 use super::anzeige::{Plan, zieh_beginnen, zieh_delta, zieh_schritt};
 use super::logik;
 use super::teile::{self, Halten};
-use super::{MEHRERE, PAL, ZiehArt, Zustand, aendern, bandfarbe, gezeigt, hundertstel, lesen, zehntel, zustand, zustand_setzen};
+use super::{MEHRERE, PAL, ZiehArt, Zustand, aendern, balance_gekoppelt, bandfarbe, gezeigt, hundertstel, lesen, vorlage_anwenden, zehntel, zustand, zustand_setzen};
 use crate::eigen::bedien;
 use crate::eigen::rack;
 use crate::eigen::vorbild::{self, ReglerBild, Symbol, deck, heller, hex, misch};
@@ -47,13 +47,15 @@ fn feld_id(u: &Umfeld) -> Id {
 pub(crate) fn lage(plan: &Plan, m: &MbEinstellung, z: &Zustand) -> Option<(Rect, f32)> {
     let platz = *z.gewaehlt.last()?;
     m.band(platz)?;
+    // auch ein Band ohne Platz hat ein Bedienfeld (unter seiner Stelle im Modell)
     let l = logik::lagen(m);
-    let xs: Vec<f32> = l.iter().filter(|b| z.gewaehlt.contains(&b.platz)).map(|b| plan.x_mitte(b)).collect();
+    let ohne = logik::ohne_platz(m);
+    let xs: Vec<f32> = l.iter().chain(&ohne).filter(|b| z.gewaehlt.contains(&b.platz)).map(|b| plan.x_mitte(b).clamp(plan.display.left(), plan.display.right())).collect();
     if xs.is_empty() {
         return None;
     }
     let mitte = xs.iter().sum::<f32>() / xs.len() as f32;
-    let breite = BREITE + if z.experte { EXPERTE_B } else { 0.0 };
+    let breite = BREITE + if m.ansicht.experte { EXPERTE_B } else { 0.0 };
     let (lo, hi) = (plan.display.left() + 6.0, plan.display.right() - 10.0 - breite);
     let links = (mitte - breite * 0.5).clamp(lo, hi.max(lo));
     let oben = plan.display.bottom() - UEBER_FUSS - HOEHE;
@@ -86,12 +88,6 @@ fn vorlage_id() -> Id {
     Id::unique("osynth-mb-bandvorlage")
 }
 
-/// Einstellungen eines Bands auf ein anderes übertragen: alles außer Platz und Grenzen.
-fn vorlage_anwenden(ziel: &mut MbBand, v: &MbBand) {
-    let (platz, von, bis) = (ziel.platz, ziel.von_hz, ziel.bis_hz);
-    *ziel = MbBand { platz, von_hz: von, bis_hz: bis, ..v.clone() };
-}
-
 pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let mut z = zustand(&ctx, u);
@@ -99,6 +95,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
     let Some(platz) = z.gewaehlt.last().copied() else { return };
     let Some(b) = m.band(platz).cloned() else { return };
     let Some((rect, pfeil_x)) = lage(plan, m, &z) else { return };
+    // der Expertenteil ist Ansicht und steht im Projekt
+    let experte = m.ansicht.experte;
+    let mut experte_umschalten = false;
     let mehrere = z.gewaehlt.len() > 1;
     let ziele = z.gewaehlt.clone();
     let kid = feld_id(u);
@@ -121,7 +120,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
     vorbild::schatten(&p, rect, 8.0, vec2(0.0, 6.0), 24.0, Color32::from_black_alpha(150));
     p.rect_filled(rect.expand(1.0), 9.0, hex(0x151515));
     rack::flaeche_senkrecht(&p, rect, 8.0, PAL.tafel[0], PAL.tafel[1]);
-    if z.experte {
+    if experte {
         // Expertenteil: etwas dunkler, mit feiner Fuge zum Hauptteil
         let er = Rect::from_min_max(at(BREITE, 1.0), pos2(rect.right() - 1.0, rect.bottom() - 1.0));
         p.rect_filled(er, egui::CornerRadius { nw: 0, sw: 0, ne: 7, se: 7 }, Color32::from_black_alpha(46));
@@ -261,6 +260,15 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
             }
         }
         let resp = regler(ui, m, mp::PEGEL, mitte, 38.0, 0.0);
+        // Alt: Die Balance folgt dem Pegel, sodass bei „nur Mitte“ bzw. „nur Seite“ der andere
+        // Anteil unverändert bleibt (wie Alt am OUTPUT-Regler des Vorbilds)
+        if resp.changed() && mods.alt {
+            for zp in &ziele {
+                if let Some(x) = m.band(*zp).cloned() {
+                    aendern(&ctx, m, u, &resp, mp::band(*zp, mp::BALANCE), hundertstel(balance_gekoppelt(x.pegel_db, x.kopplung, x.kanal)));
+                }
+            }
+        }
         if (bresp.hovered() || bresp.dragged()) && !resp.hovered() && !resp.dragged() {
             let wert = lesen(m, bid);
             let text = if wert.abs() < 0.005 { "Mitte und Seite gleich".to_string() } else { format!("{} {} %", if wert < 0.0 { "Mitte" } else { "Seite" }, theme::zahl(wert.abs() * 100.0, 0)) };
@@ -349,7 +357,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
 
     // --- Band-Vorlage: Einstellungen des Bands kopieren, einfügen, zurücksetzen
     {
-        let r = Rect::from_center_size(at(if z.experte { 439.0 } else { 420.0 }, 11.0), vec2(16.0, 14.0));
+        let r = Rect::from_center_size(at(if experte { 439.0 } else { 420.0 }, 11.0), vec2(16.0, 14.0));
         let resp = ui.interact(r, kid.with("vorlage"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Band-Vorlage"));
         let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
@@ -357,9 +365,10 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
         p.add(egui::Shape::convex_polygon(vec![r.center() + vec2(-4.5, -2.5), r.center() + vec2(4.5, -2.5), r.center() + vec2(0.0, 3.0)], f, Stroke::NONE));
         let ablage: Option<Vorlage> = ctx.data(|x| x.get_temp(vorlage_id()));
         let mut tat = 0;
-        egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(240.0).show(|ui| {
+        let mut geladen: Option<MbBand> = None;
+        egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(250.0).show(|ui| {
             malen::menue_buendig(ui);
-            ui.set_min_width(240.0 - theme::abstand::L);
+            ui.set_min_width(250.0 - theme::abstand::L);
             malen::menue_titel(ui, "Bandeinstellungen");
             if malen::menue_eintrag(ui, "Kopieren", "", true).clicked() {
                 tat = 1;
@@ -374,7 +383,17 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
                 tat = 3;
                 ui.close();
             }
+            malen::menue_trenner(ui);
+            // benannte Vorlagen (liegen bei den Presets von OSYNTH und gelten für alle Projekte)
+            geladen = crate::presets::band_vorlagen_popup(ui, &b, kid.with("vorlage-name"));
         });
+        if let Some(v) = &geladen {
+            for zp in &ziele {
+                if let Some(ziel) = m.band_mut(*zp) {
+                    vorlage_anwenden(ziel, v);
+                }
+            }
+        }
         match tat {
             1 => {
                 ctx.data_mut(|x| x.insert_temp(vorlage_id(), Vorlage(b.clone())));
@@ -391,12 +410,12 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
             }
             _ => {}
         }
-        resp.on_hover_text("Einstellungen des Bands kopieren, einfügen oder zurücksetzen (Grenzen bleiben)");
+        resp.on_hover_text("Einstellungen des Bands kopieren, einfügen, zurücksetzen oder als Vorlage sichern (Grenzen bleiben)");
     }
 
     // --- Expertenteil
     let mut sc_link: Option<Pos2> = None;
-    if z.experte {
+    if experte {
         let (x0, x1) = (465.0, 555.0);
         let schrift = theme::schrift(theme::FS_NEBEN);
         // Erkennung: im Band oder frei
@@ -490,13 +509,13 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
 
     // --- Lasche „EXPERTE“ am rechten Rand: klappt den Expertenteil auf und zu
     {
-        let r = if z.experte { Rect::from_min_max(at(w - 16.0, 38.0), at(w, 122.0)) } else { Rect::from_min_max(at(w - 11.0, 38.0), at(w + 3.0, 122.0)) };
+        let r = if experte { Rect::from_min_max(at(w - 16.0, 38.0), at(w, 122.0)) } else { Rect::from_min_max(at(w - 11.0, 38.0), at(w + 3.0, 122.0)) };
         let resp = ui.interact(r, kid.with("experte"), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, z.experte, "Expertenteil"));
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, experte, "Expertenteil"));
         let aktiv = resp.hovered();
         p.rect_filled(r.expand(1.0), 6.0, hex(0x101010));
         rack::flaeche_senkrecht(&p, r, 5.0, heller(hex(0x4a4a4a), if aktiv { 14 } else { 0 }), heller(hex(0x303030), if aktiv { 14 } else { 0 }));
-        vorbild::symbol(&p, if z.experte { Symbol::DoppelLinks } else { Symbol::DoppelRechts }, pos2(r.center().x, r.top() + 11.0), 8.0, if aktiv { PAL.text_hell } else { PAL.text_matt });
+        vorbild::symbol(&p, if experte { Symbol::DoppelLinks } else { Symbol::DoppelRechts }, pos2(r.center().x, r.top() + 11.0), 8.0, if aktiv { PAL.text_hell } else { PAL.text_matt });
         // senkrechter Text, von unten nach oben zu lesen
         let mut job = egui::text::LayoutJob::default();
         job.append("EXPERTE", 0.0, egui::TextFormat { font_id: theme::schrift_medium(theme::FS_MIKRO), color: if aktiv { PAL.text_hell } else { hex(0x8a8a8a) }, extra_letter_spacing: 0.7, ..Default::default() });
@@ -505,11 +524,14 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
         let ort = pos2(r.center().x - gs.y * 0.5, r.bottom() - 8.0 - (r.height() - 26.0 - gs.x) * 0.5);
         p.add(egui::epaint::TextShape::new(ort, g, PAL.text_matt).with_angle(-std::f32::consts::FRAC_PI_2));
         if resp.clicked() {
-            z.experte = !z.experte;
+            experte_umschalten = true;
         }
         resp.on_hover_text("Expertenteil: Erkennung, Sidechain, Abhören, Stereo-Kopplung (gilt für alle Bänder)");
     }
 
+    if experte_umschalten {
+        m.ansicht.experte = !experte;
+    }
     zustand_setzen(&ctx, u, z);
 
     // --- Sidechain-Quelle des Geräts (braucht das ganze Gerät, deshalb nach den Bandreglern)
@@ -550,7 +572,7 @@ fn freie_linie(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld, z: &
     let mods = ctx.input(|i| i.modifiers);
     p.line_segment([pos2(plan.display.left() + 20.0, y), pos2(plan.display.right() - 13.0, y)], Stroke::new(2.0, hex(0x525252)));
     // dünner Strich hinunter zum Schalter Band/Frei
-    if z.experte {
+    if m.ansicht.experte {
         let xs = feld.left() + 510.0;
         p.line_segment([pos2(xs, y), pos2(xs, feld.top() + 12.0)], Stroke::new(1.0, hex(0x525252)));
     }
@@ -639,7 +661,7 @@ mod tests {
         let mitte = plan.a.x_von((500.0f64 * 1000.0).sqrt());
         assert!((pfeil - mitte).abs() < 0.5 && (r.center().x - mitte).abs() < 1.0);
         // mit Expertenteil 583 breit, wie im Vorbild x 78,5 … 661,5 um ein Band bei 370
-        z.experte = true;
+        m.ansicht.experte = true;
         assert_eq!(lage(&plan, &m, &z).unwrap().0.width(), 583.0);
         // ein Band am Rand: Das Feld bleibt im Display, der Pfeil zeigt weiter auf das Band
         z.gewaehlt = vec![1];
@@ -655,7 +677,7 @@ mod tests {
         let mut v = MbBand::neu(0, 2000.0, 8000.0);
         v.schwelle_db = -30.0;
         v.art = MbArt::Expansion;
-        vorlage_anwenden(&mut ziel, &v);
+        super::super::vorlage_anwenden(&mut ziel, &v);
         assert_eq!((ziel.platz, ziel.von_hz, ziel.bis_hz, ziel.schwelle_db, ziel.art), (3, 100.0, 400.0, -30.0, MbArt::Expansion));
     }
 }

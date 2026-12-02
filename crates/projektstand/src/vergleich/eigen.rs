@@ -135,4 +135,23 @@ mod tests {
         }
         assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
     }
+
+    /// Multiband-Dynamik (OSY-61): Werte beim Namen, stufenlose Flanken mit Nachkommastelle,
+    /// die Ansicht des Fensters (Anzeigebereich, Expertenteil, Zoom) als „Ansicht geändert“.
+    #[test]
+    fn multiband_werte_und_ansicht() {
+        use osynth_modell::multiband_param as mp;
+        let mut alt = EigenArt::Multiband.standard();
+        alt.setzen(mp::band(0, mp::BENUTZT), 1.0);
+        let mut neu = alt.clone();
+        neu.setzen(mp::band(0, mp::FLANKE_UNTEN), 19.5);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Band 1 Flanke unten 24 dB/Okt → 19,5 dB/Okt"]);
+        let mut ansicht = alt.clone();
+        if let EigenGeraet::Multiband(m) = &mut ansicht {
+            m.ansicht.bereich_db = 30.0;
+            m.ansicht.experte = true;
+            m.ansicht.zoom = Some((200.0, 2000.0));
+        }
+        assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
+    }
 }
