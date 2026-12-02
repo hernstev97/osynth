@@ -30,7 +30,7 @@ use super::vorbild::{Palette, hex};
 use crate::widgets::Spitzenhaltung;
 use eframe::egui::{self, Color32, Id, Rect, Response, Sense, Ui, pos2, vec2};
 use osynth_geraete::limiter::VerlaufPunkt;
-use osynth_modell::{EigenGeraet, LimiterEinstellung, LimiterLautheit, LimiterLautheitsZeit, limiter_param as lp};
+use osynth_modell::{EigenGeraet, LimiterAnsicht, LimiterEinstellung, LimiterLautheit, LimiterLautheitsZeit, limiter_param as lp};
 use std::sync::Arc;
 
 pub mod anzeige;
@@ -165,73 +165,22 @@ pub(crate) mod farbe {
 // Anzeigeart und Maßstab
 // ---------------------------------------------------------------------------
 
-/// Wie die laufende Pegelanzeige läuft (Vorbild: Slow Down, Fast, Slow, Infinite, Off).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
-pub enum Anzeigeart {
-    /// Das Bild läuft langsam; das Signal schreibt sich nach rechts vor, am Rand springt das
-    /// Bild zurück
-    LangsamBisVoll,
-    /// gleichmäßig schnell
-    #[default]
-    Schnell,
-    /// gleichmäßig langsam (passt zur Kurzzeit-Lautheit)
-    Langsam,
-    /// alles seit dem Einschalten dieser Art; verdichtet sich bei jedem Füllen
-    Alles,
-    Aus,
-}
+/// Wie die laufende Pegelanzeige läuft und in welchem Maßstab: Beides ist Ansicht und steht
+/// im Projekt ([`LimiterEinstellung::ansicht`]), hier nur unter kürzerem Namen.
+pub use osynth_modell::{LimiterAnzeigeart as Anzeigeart, LimiterMassstab as Massstab};
 
-impl Anzeigeart {
-    pub const ALLE: [Anzeigeart; 5] = [Anzeigeart::LangsamBisVoll, Anzeigeart::Schnell, Anzeigeart::Langsam, Anzeigeart::Alles, Anzeigeart::Aus];
-    pub const NAMEN: [&'static str; 5] = ["Langsam bis voll", "Schnell", "Langsam", "Alles", "Aus"];
-
-    pub fn name(self) -> &'static str {
-        Self::NAMEN[self as usize]
-    }
-
-    /// Punkte der Anzeige je Sekunde Signal (`None`: läuft nicht).
-    pub fn tempo(self) -> Option<f32> {
-        match self {
-            Anzeigeart::LangsamBisVoll | Anzeigeart::Schnell => Some(TEMPO_SCHNELL),
-            Anzeigeart::Langsam => Some(TEMPO_LANGSAM),
-            Anzeigeart::Alles | Anzeigeart::Aus => None,
-        }
+/// Punkte der Anzeige je Sekunde Signal (`None`: läuft nicht).
+pub fn tempo(art: Anzeigeart) -> Option<f32> {
+    match art {
+        Anzeigeart::LangsamBisVoll | Anzeigeart::Schnell => Some(TEMPO_SCHNELL),
+        Anzeigeart::Langsam => Some(TEMPO_LANGSAM),
+        Anzeigeart::Alles | Anzeigeart::Aus => None,
     }
 }
 
-/// Maßstab von Verlauf und Metern (Vorbild: 16 dB, 32 dB, 48 dB, K-12, K-14, K-20, Loudness).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
-pub enum Massstab {
-    Db16,
-    Db32,
-    Db48,
-    K12,
-    K14,
-    K20,
-    /// mit dem Lautheitsfeld rechts
-    #[default]
-    Lautheit,
-}
-
-impl Massstab {
-    pub const ALLE: [Massstab; 7] = [Massstab::Db16, Massstab::Db32, Massstab::Db48, Massstab::K12, Massstab::K14, Massstab::K20, Massstab::Lautheit];
-    pub const NAMEN: [&'static str; 7] = ["16 dB", "32 dB", "48 dB", "K-12", "K-14", "K-20", "Lautheit"];
-    /// Text im Knopf
-    pub const KURZ: [&'static str; 7] = ["−16 dB", "−32 dB", "−48 dB", "K-12", "K-14", "K-20", "Lautheit"];
-
-    pub fn name(self) -> &'static str {
-        Self::NAMEN[self as usize]
-    }
-
-    /// Bei den K-Maßstäben: so viele dB unter Vollaussteuerung liegt ihre 0.
-    pub fn k(self) -> Option<f32> {
-        match self {
-            Massstab::K12 => Some(12.0),
-            Massstab::K14 => Some(14.0),
-            Massstab::K20 => Some(20.0),
-            _ => None,
-        }
-    }
+/// Bei den K-Maßstäben: so viele dB unter Vollaussteuerung liegt ihre 0.
+pub(crate) fn massstab_k(m: Massstab) -> Option<f32> {
+    m.k_db().map(|k| k as f32)
 }
 
 /// Anteil der Höhe, den der gedehnte obere Teil der Maßstäbe 16, 32 und 48 dB belegt, und die
@@ -265,7 +214,7 @@ impl Skala {
             Massstab::Db32 => (-32.0, 10.0),
             Massstab::Db48 => (-48.0, 15.0),
             // K-Maßstäbe: linear, 40 dB unter ihre 0 (S)
-            Massstab::K12 | Massstab::K14 | Massstab::K20 => (-(art.k().unwrap_or(0.0) + 40.0), 0.0),
+            Massstab::K12 | Massstab::K14 | Massstab::K20 => (-(massstab_k(art).unwrap_or(0.0) + 40.0), 0.0),
             // Lautheit: linear bis 6 dB unter das Ende der Lautheitsskala (am Vorbild: Ziel −14,
             // Skala +9, unterer Rand etwa −38 dB)
             Massstab::Lautheit => ((ziel + lu_unten as f32 - 6.0).min(-12.0), 0.0),
@@ -301,7 +250,7 @@ impl Skala {
             Massstab::Db48 => [0.0, -3.0, -6.0, -9.0, -12.0, -15.0, -18.0, -24.0, -32.0, -40.0].iter().map(|d| (*d, format!("{} dB", zahl(*d)))).collect(),
             Massstab::K12 | Massstab::K14 | Massstab::K20 => {
                 // in Einheiten des K-Systems: oben die Aussteuerungsreserve, 0 bei −K dBFS
-                let k = self.art.k().unwrap_or(0.0);
+                let k = massstab_k(self.art).unwrap_or(0.0);
                 let mut v = Vec::new();
                 let mut d = 0.0;
                 while d > self.boden_db + 2.0 {
@@ -412,6 +361,8 @@ pub(crate) struct Messung {
     pub lufs: [f32; 3],
     pub lufs_hoechst: [f32; 2],
     pub bereich_lu: f32,
+    /// untere und obere Grenze des Lautheitsbereichs in LUFS (unter −100: keine)
+    pub bereich_grenzen: [f32; 2],
     /// irgendetwas bewegt sich noch (dann braucht es ein weiteres Bild)
     pub aktiv: bool,
 }
@@ -430,6 +381,7 @@ impl Default for Messung {
             lufs: [-200.0; 3],
             lufs_hoechst: [-200.0; 2],
             bereich_lu: 0.0,
+            bereich_grenzen: [-200.0; 2],
             aktiv: false,
         }
     }
@@ -469,8 +421,9 @@ impl Messung {
         self.lufs = [a.lufs_momentan.lesen(), a.lufs_kurzzeit.lesen(), a.lufs_integriert.lesen()];
         self.lufs_hoechst = [a.lufs_momentan_hoechst.lesen(), a.lufs_kurzzeit_hoechst.lesen()];
         self.bereich_lu = a.lautheitsbereich_lu.lesen();
+        self.bereich_grenzen = [a.lautheitsbereich_von_lufs.lesen(), a.lautheitsbereich_bis_lufs.lesen()];
         let klingt = self.aus_db.iter().flatten().any(|d| *d > BODEN_DB) || self.aus_halt.iter().flatten().any(|h| h.db > BODEN_DB) || self.minderung_db.iter().any(|m| *m > 0.02) || self.minderung_halt.iter().any(|h| h.db > 0.02);
-        let aendert = self.lufs != vorher.lufs || self.kanal_db != vorher.kanal_db || self.bereich_lu != vorher.bereich_lu;
+        let aendert = self.lufs != vorher.lufs || self.kanal_db != vorher.kanal_db || self.bereich_lu != vorher.bereich_lu || self.bereich_grenzen != vorher.bereich_grenzen;
         self.aktiv = klingt || aendert;
     }
 
@@ -502,10 +455,16 @@ pub(crate) struct Zieh {
 pub(crate) struct Zustand {
     /// Erweitert-Feld herausgefahren
     pub erweitert: bool,
+    /// Anzeigeart, Maßstab und True-Peak-Messung des Ausgangsmeters (der Knopf „TP“; begrenzt
+    /// wird davon unabhängig): Spiegel der Ansicht im Projekt ([`LimiterEinstellung::ansicht`]).
+    /// Das Fenster holt sie vor dem Zeichnen aus dem Modell und legt Änderungen danach dort ab
+    /// ([`ansicht_holen`], [`ansicht_ablegen`]).
     pub anzeigeart: Anzeigeart,
     pub massstab: Massstab,
-    /// True-Peak-Messung im Ausgangsmeter (der Knopf „TP“; begrenzt wird davon unabhängig)
     pub tp_messen: bool,
+    /// Bilder und Tests haben über `…_setzen` eine Ansicht verlangt: Sie geht beim nächsten
+    /// Zeichnen ins Modell, statt von dort überschrieben zu werden.
+    pub ansicht_wunsch: bool,
     /// die Reihe der Anzeigearten ist aufgeklappt
     pub art_offen: bool,
     /// der andere Zustand des A/B-Vergleichs und ob gerade B zu hören ist
@@ -525,6 +484,7 @@ impl Default for Zustand {
             anzeigeart: Anzeigeart::default(),
             massstab: Massstab::default(),
             tp_messen: true,
+            ansicht_wunsch: false,
             art_offen: false,
             ab: None,
             ab_b: false,
@@ -567,7 +527,10 @@ pub fn erweitert_offen(ctx: &egui::Context, plugin_id: &str) -> bool {
 
 /// Anzeigeart wählen (Bilder, Tests; in der Oberfläche der Knopf unten rechts im Verlauf).
 pub fn anzeigeart_setzen(ctx: &egui::Context, plugin_id: &str, art: Anzeigeart) {
-    zustand_aendern(ctx, plugin_id, |z| art_waehlen(z, art));
+    zustand_aendern(ctx, plugin_id, |z| {
+        art_waehlen(z, art);
+        z.ansicht_wunsch = true;
+    });
 }
 
 pub fn anzeigeart(ctx: &egui::Context, plugin_id: &str) -> Anzeigeart {
@@ -575,7 +538,10 @@ pub fn anzeigeart(ctx: &egui::Context, plugin_id: &str) -> Anzeigeart {
 }
 
 pub fn massstab_setzen(ctx: &egui::Context, plugin_id: &str, m: Massstab) {
-    zustand_aendern(ctx, plugin_id, |z| z.massstab = m);
+    zustand_aendern(ctx, plugin_id, |z| {
+        z.massstab = m;
+        z.ansicht_wunsch = true;
+    });
 }
 
 pub fn massstab(ctx: &egui::Context, plugin_id: &str) -> Massstab {
@@ -623,10 +589,53 @@ pub(crate) fn art_waehlen(z: &mut Zustand, art: Anzeigeart) {
     }
 }
 
+/// Ansicht vor dem Zeichnen aus dem Projekt holen. Was Bilder und Tests verlangt haben
+/// ([`Zustand::ansicht_wunsch`]), geht stattdessen ins Projekt.
+pub(crate) fn ansicht_holen(z: &mut Zustand, l: &mut LimiterEinstellung) {
+    if std::mem::take(&mut z.ansicht_wunsch) {
+        ansicht_ablegen(z, l);
+        return;
+    }
+    if z.anzeigeart != l.ansicht.anzeigeart {
+        // (auch nach Rückgängig oder dem Öffnen eines Projekts: die Sammlung für „Alles“ beginnt)
+        art_waehlen(z, l.ansicht.anzeigeart);
+    }
+    z.massstab = l.ansicht.massstab;
+    z.tp_messen = l.ansicht.tp_messen;
+}
+
+/// Ansicht nach dem Zeichnen im Projekt ablegen, wenn ein Knopf sie geändert hat.
+pub(crate) fn ansicht_ablegen(z: &Zustand, l: &mut LimiterEinstellung) {
+    let ansicht = LimiterAnsicht { anzeigeart: z.anzeigeart, massstab: z.massstab, tp_messen: z.tp_messen };
+    if l.ansicht != ansicht {
+        l.ansicht = ansicht;
+    }
+}
+
+/// Die Wiedergabe beginnt: bei jedem Limiter des Projekts, dessen Lautheitsmessung dann neu
+/// anfangen soll ([`LimiterLautheit::auto_reset`], wie im Vorbild abschaltbar), integrierte
+/// Lautheit, Lautheitsbereich und Höchstwerte zurücksetzen. `geteilt` liefert den Zustand eines
+/// Geräts (in der Anwendung `Engine::geraet`). Der Rechenkern selbst sieht den
+/// Transport nicht; die Anwendung ruft das, bevor sie den Start an die Engine gibt. Liefert die
+/// Zahl der zurückgesetzten Limiter.
+pub fn messungen_bei_start_zuruecksetzen(projekt: &osynth_modell::Projekt, geteilt: impl Fn(&str) -> Option<Arc<osynth_geraete::Geteilt>>) -> usize {
+    let mut anzahl = 0;
+    for (_, pl) in projekt.plugins() {
+        if let Some(EigenGeraet::Limiter(l)) = &pl.eigen
+            && l.lautheit.auto_reset
+            && let Some(g) = geteilt(&pl.id)
+        {
+            g.anzeige.limiter.zuruecksetzen();
+            anzahl += 1;
+        }
+    }
+    anzahl
+}
+
 /// Messwerte und Verlauf dieses Limiters auf den Stand des Rechenkerns bringen. Höchstens
 /// einmal je Bild, gleich wer zuerst fragt (Fenster oder Kurzfassung): Die Spitzen „seit dem
 /// letzten Lesen“ gibt der Rechenkern nur einmal her.
-pub(crate) fn auffrischen(ctx: &egui::Context, u: &Umfeld, z: &mut Zustand, verstaerkung_db: f64) {
+pub(crate) fn auffrischen(ctx: &egui::Context, u: &Umfeld, z: &mut Zustand) {
     let jetzt = ctx.input(|i| i.time);
     let dt = jetzt - z.messung.zeit;
     if dt.abs() < 0.004 {
@@ -638,7 +647,7 @@ pub(crate) fn auffrischen(ctx: &egui::Context, u: &Umfeld, z: &mut Zustand, vers
         Some(g) => {
             z.messung.lesen(&g.anzeige.limiter, dt);
             let mut puffer: Vec<VerlaufPunkt> = Vec::new();
-            z.speicher.lock().lesen(&g.anzeige.limiter.verlauf, verstaerkung_db as f32, &mut puffer);
+            z.speicher.lock().lesen(&g.anzeige.limiter.verlauf, &mut puffer);
         }
         None => z.messung.aktiv = false,
     }
@@ -729,7 +738,8 @@ pub fn fenster(ui: &mut Ui, d: &mut super::Inhalt) -> bool {
     let mut umgehen = false;
     let mut plan = None;
     if let Some(EigenGeraet::Limiter(l)) = &mut d.pl.eigen {
-        auffrischen(&ctx, &u, &mut z, gezeigt(&ctx, &u, l, lp::VERSTAERKUNG));
+        ansicht_holen(&mut z, l);
+        auffrischen(&ctx, &u, &mut z);
         let pl = Plan::neu(gesamt, z.massstab, &l.lautheit, ui.pixels_per_point());
         let laeuft = anzeige::zeichnen(ui, &pl, l, &u, &mut z);
         meter::zeichnen(ui, &pl, l, &u, &mut z);
@@ -753,7 +763,10 @@ pub fn fenster(ui: &mut Ui, d: &mut super::Inhalt) -> bool {
     if umgehen {
         d.pl.umgangen = !d.pl.umgangen;
     }
-    zustand_setzen(&ctx, u.plugin_id, z);
+    if let Some(EigenGeraet::Limiter(l)) = &mut d.pl.eigen {
+        ansicht_ablegen(&z, l);
+    }
+    zustand_setzen(&ctx, &plugin_id, z);
     zu
 }
 
@@ -845,9 +858,9 @@ mod tests {
         let mut l = LimiterEinstellung::default();
         setzen(&mut l, lp::VERSTAERKUNG, 99.0);
         assert_eq!(l.verstaerkung_db, 30.0, "auf den Bereich begrenzt");
-        setzen(&mut l, lp::STIL, 3.0);
+        setzen(&mut l, lp::STIL_VOLL, 3.0);
         assert_eq!(l.stil, osynth_modell::LimiterStil::Laut);
-        assert_eq!(lesen(&l, lp::DECKEL), -1.0);
+        assert_eq!(lesen(&l, lp::DECKEL_VOLL), -1.0);
         assert_eq!((mit_vorzeichen(10.5), mit_vorzeichen(0.0), mit_vorzeichen(-1.0)), ("+10,5".to_string(), "+0,0".to_string(), "−1,0".to_string()));
         assert_eq!((pegel_text(-1.04), pegel_text(-200.0)), ("−1,0".to_string(), "−∞".to_string()));
     }

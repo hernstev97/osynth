@@ -2473,6 +2473,92 @@ impl LimiterLautheitsZeit {
     pub const NAMEN: [&'static str; 3] = ["Momentan", "Kurzzeit", "Integriert"];
 }
 
+/// Wie die laufende Pegelanzeige des Limiters läuft (Vorbild: Slow Down, Fast, Slow, Infinite,
+/// Off). Ansicht, kein Klang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterAnzeigeart {
+    /// Das Bild läuft langsam; das Signal schreibt sich nach rechts vor, am Rand springt das
+    /// Bild zurück
+    LangsamBisVoll,
+    /// gleichmäßig schnell
+    #[default]
+    Schnell,
+    /// gleichmäßig langsam (passt zur Kurzzeit-Lautheit)
+    Langsam,
+    /// alles seit dem Einschalten dieser Art; verdichtet sich bei jedem Füllen
+    Alles,
+    Aus,
+}
+
+impl LimiterAnzeigeart {
+    pub const ALLE: [LimiterAnzeigeart; 5] = [LimiterAnzeigeart::LangsamBisVoll, LimiterAnzeigeart::Schnell, LimiterAnzeigeart::Langsam, LimiterAnzeigeart::Alles, LimiterAnzeigeart::Aus];
+    pub const NAMEN: [&'static str; 5] = ["Langsam bis voll", "Schnell", "Langsam", "Alles", "Aus"];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+}
+
+/// Maßstab von Verlauf und Metern des Limiters (Vorbild: 16 dB, 32 dB, 48 dB, K-12, K-14, K-20,
+/// Loudness). Ansicht, kein Klang.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LimiterMassstab {
+    Db16,
+    Db32,
+    Db48,
+    K12,
+    K14,
+    K20,
+    /// mit dem Lautheitsfeld rechts
+    #[default]
+    Lautheit,
+}
+
+impl LimiterMassstab {
+    pub const ALLE: [LimiterMassstab; 7] = [LimiterMassstab::Db16, LimiterMassstab::Db32, LimiterMassstab::Db48, LimiterMassstab::K12, LimiterMassstab::K14, LimiterMassstab::K20, LimiterMassstab::Lautheit];
+    pub const NAMEN: [&'static str; 7] = ["16 dB", "32 dB", "48 dB", "K-12", "K-14", "K-20", "Lautheit"];
+    /// Text im Knopf
+    pub const KURZ: [&'static str; 7] = ["−16 dB", "−32 dB", "−48 dB", "K-12", "K-14", "K-20", "Lautheit"];
+
+    pub fn name(self) -> &'static str {
+        Self::NAMEN[self as usize]
+    }
+
+    /// Bei den K-Maßstäben: so viele dB unter Vollaussteuerung liegt ihre 0.
+    pub fn k_db(self) -> Option<f64> {
+        match self {
+            LimiterMassstab::K12 => Some(12.0),
+            LimiterMassstab::K14 => Some(14.0),
+            LimiterMassstab::K20 => Some(20.0),
+            _ => None,
+        }
+    }
+}
+
+/// Ansicht des großen Fensters des Limiters: Anzeigeart der laufenden Pegelanzeige, Maßstab,
+/// Messart des Ausgangsmeters. Kein Klang; wird mit dem Projekt gespeichert, hat keine
+/// Parameter-ID und wechselt nicht mit dem Preset (wie [`MbAnsicht`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LimiterAnsicht {
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub anzeigeart: LimiterAnzeigeart,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub massstab: LimiterMassstab,
+    /// Das Ausgangsmeter misst wahre Spitzen (Knopf „TP“); begrenzt wird davon unabhängig
+    /// ([`LimiterEinstellung::true_peak`]).
+    #[serde(skip_serializing_if = "ist_wahr")]
+    pub tp_messen: bool,
+}
+
+impl Default for LimiterAnsicht {
+    fn default() -> Self {
+        LimiterAnsicht { anzeigeart: LimiterAnzeigeart::default(), massstab: LimiterMassstab::default(), tp_messen: true }
+    }
+}
+
 fn lim_ziel_eigen_std() -> f64 {
     -16.0
 }
@@ -2500,11 +2586,15 @@ pub struct LimiterLautheit {
     /// Bei „Integriert“: als Höchstwert den der Kurzzeit-Lautheit zeigen (sonst den momentanen)
     #[serde(skip_serializing_if = "ist_falsch")]
     pub hoechstwert_kurzzeit: bool,
+    /// Die Messung beginnt bei jedem Start der Wiedergabe neu (wie im Vorbild, abschaltbar).
+    /// Die Anwendung setzt sie dann zurück; der Rechenkern selbst sieht den Transport nicht.
+    #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
+    pub auto_reset: bool,
 }
 
 impl Default for LimiterLautheit {
     fn default() -> Self {
-        LimiterLautheit { ziel: LimiterLautheitsZiel::default(), ziel_eigen_lufs: -16.0, skala: LimiterLautheitsSkala::default(), relativ: false, zeit: LimiterLautheitsZeit::default(), hoechstwert_kurzzeit: false }
+        LimiterLautheit { ziel: LimiterLautheitsZiel::default(), ziel_eigen_lufs: -16.0, skala: LimiterLautheitsSkala::default(), relativ: false, zeit: LimiterLautheitsZeit::default(), hoechstwert_kurzzeit: false, auto_reset: true }
     }
 }
 
@@ -2591,6 +2681,9 @@ pub struct LimiterEinstellung {
     /// Lautheitsanzeige: Ziel, Skala, Zeitmaß (ohne Einfluss auf den Klang)
     #[serde(skip_serializing_if = "ist_standard")]
     pub lautheit: LimiterLautheit,
+    /// Ansicht des großen Fensters (Anzeigeart, Maßstab, Messart des Ausgangsmeters); kein Klang
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ansicht: LimiterAnsicht,
 }
 
 impl Default for LimiterEinstellung {
@@ -2613,6 +2706,7 @@ impl Default for LimiterEinstellung {
             dither_form: LimiterDitherForm::default(),
             sidechain_ausloeser: false,
             lautheit: LimiterLautheit::default(),
+            ansicht: LimiterAnsicht::default(),
         }
     }
 }
@@ -3779,12 +3873,26 @@ mod tests {
             dither_form: LimiterDitherForm::Gewichtet,
             differenz_abhoeren: true,
             sidechain_ausloeser: true,
-            lautheit: LimiterLautheit { ziel: LimiterLautheitsZiel::Eigen, ziel_eigen_lufs: -11.5, skala: LimiterLautheitsSkala::Plus18, relativ: true, zeit: LimiterLautheitsZeit::Integriert, hoechstwert_kurzzeit: true },
+            lautheit: LimiterLautheit { ziel: LimiterLautheitsZiel::Eigen, ziel_eigen_lufs: -11.5, skala: LimiterLautheitsSkala::Plus18, relativ: true, zeit: LimiterLautheitsZeit::Integriert, hoechstwert_kurzzeit: true, auto_reset: false },
+            ansicht: LimiterAnsicht { anzeigeart: LimiterAnzeigeart::Alles, massstab: LimiterMassstab::K14, tp_messen: false },
             ..Default::default()
         });
         let j = serde_json::to_string(&neu).unwrap();
         assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), neu);
         assert!(j.contains(r#""stil":"gruppe""#) && j.contains(r#""ueberabtastung":"x32""#) && j.contains(r#""dither":"bit20""#) && j.contains(r#""dither_form":"gewichtet""#));
+        // Ansicht und Auto-Reset: stehen im Projekt, haben keine Parameter-ID, und was fehlt, hat
+        // seine Vorgabe (Schnell, Lautheit, TP-Messung an, Auto-Reset an)
+        assert!(j.contains(r#""ansicht":{"anzeigeart":"alles","massstab":"k14","tp_messen":false}"#) && j.contains(r#""auto_reset":false"#), "{j}");
+        let nur_art = r#"{"art":"limiter","ansicht":{"anzeigeart":"langsam_bis_voll"}}"#;
+        let EigenGeraet::Limiter(l) = serde_json::from_str::<EigenGeraet>(nur_art).unwrap() else { panic!("kein Limiter") };
+        assert_eq!(l.ansicht, LimiterAnsicht { anzeigeart: LimiterAnzeigeart::LangsamBisVoll, massstab: LimiterMassstab::Lautheit, tp_messen: true });
+        assert!(l.lautheit.auto_reset);
+        let ohne = EigenGeraet::Limiter(LimiterEinstellung { ansicht: LimiterAnsicht::default(), lautheit: LimiterLautheit::default(), ..l.clone() });
+        for id in 0..limiter_param::ANZAHL {
+            assert_eq!(EigenGeraet::Limiter(l.clone()).wert(id), ohne.wert(id), "Parameter {id} hängt an der Ansicht");
+        }
+        assert_eq!(LimiterMassstab::ALLE.map(|m| m.k_db()), [None, None, None, Some(12.0), Some(14.0), Some(20.0), None]);
+        assert_eq!(LimiterAnzeigeart::Alles.name(), "Alles");
     }
 
     #[test]

@@ -194,7 +194,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung, u: 
 /// K-Maßstäbe: so viele dB unter Vollaussteuerung beginnt die laute Zone (4 dB über ihrer 0);
 /// bei den anderen Maßstäben gibt es keine.
 fn ms_lage_k(art: Massstab) -> f32 {
-    art.k().map(|k| k - 4.0).unwrap_or(-1000.0)
+    super::massstab_k(art).map(|k| k - 4.0).unwrap_or(-1000.0)
 }
 
 /// S-Bogen von (`x0`, `y0`) nach (`x1`, `y1`): waagerecht hinaus, waagerecht hinein.
@@ -305,14 +305,21 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
     }
 
     // --- Lautheitsbereich (LRA): Klammer links am Meter, nur bei „Integriert“
-    if laut.zeit == LimiterLautheitsZeit::Integriert && hat_wert(ms.lufs[2]) && ms.bereich_lu > 0.05 {
-        let halb = (ms.bereich_lu * 0.5 * (y1 - y0) / (lu_oben - lu_unten) as f32).max(4.0);
-        let ym = y_lu(ms.lufs[2]).clamp(y0 + halb, y1 - halb);
+    // Die Klammer reicht von der unteren zur oberen Grenze des Bereichs (10. und 95. Perzentil
+    // der Kurzzeitwerte), nicht symmetrisch um die integrierte Lautheit.
+    if laut.zeit == LimiterLautheitsZeit::Integriert && hat_wert(ms.lufs[2]) && ms.bereich_lu > 0.05 && hat_wert(ms.bereich_grenzen[0]) && hat_wert(ms.bereich_grenzen[1]) {
+        let (yo, yu) = klammer_lage(y_lu(ms.bereich_grenzen[1]), y_lu(ms.bereich_grenzen[0]), y0, y1);
+        let ym = 0.5 * (yo + yu);
         let x = balken[0].left() - 6.0;
         let orange = hex(0xf0a23a);
-        p.add(Shape::line(vec![pos2(x + 4.0, ym - halb), pos2(x, ym - halb), pos2(x, ym + halb), pos2(x + 4.0, ym + halb)], Stroke::new(1.5, orange)));
+        p.add(Shape::line(vec![pos2(x + 4.0, yo), pos2(x, yo), pos2(x, yu), pos2(x + 4.0, yu)], Stroke::new(1.5, orange)));
         p.text(pos2(x - 5.0, ym - 6.0), Align2::RIGHT_CENTER, "LRA", theme::schrift(theme::FS_KLEIN), orange);
         p.text(pos2(x - 5.0, ym + 6.0), Align2::RIGHT_CENTER, theme::zahl(ms.bereich_lu as f64, 1), theme::schrift(theme::FS_KLEIN), orange);
+        let klammer = Rect::from_min_max(pos2(x - 2.0, yo), pos2(x + 5.0, yu));
+        let text = format!("Lautheitsbereich {} LU: {} bis {} LUFS", theme::zahl(ms.bereich_lu as f64, 1), theme::zahl(ms.bereich_grenzen[0] as f64, 1), theme::zahl(ms.bereich_grenzen[1] as f64, 1));
+        let resp = ui.interact(klammer, id.with("laut-bereich"), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+        resp.on_hover_text(text.clone());
     }
 
     // --- Höchstwert über dem Meter (bei „Integriert“ wählbar: momentan oder Kurzzeit)
@@ -449,6 +456,12 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
                 ui.close();
             }
         }
+        malen::menue_trenner(ui);
+        // wie im Vorbild: Die Messung beginnt mit der Wiedergabe neu, abschaltbar
+        if bedien::eintrag(ui, "Beim Start der Wiedergabe zurücksetzen", laut.auto_reset).clicked() {
+            l.lautheit.auto_reset = !laut.auto_reset;
+            ui.close();
+        }
     });
 
     let rr = Rect::from_center_size(pos2(r - 55.0, y_k), vec2(20.0, 20.0));
@@ -480,9 +493,34 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
     resp.on_hover_text("Integrierte Lautheit, Lautheitsbereich und alle Höchstwerte zurücksetzen");
 }
 
+/// Lage der Klammer des Lautheitsbereichs: oberes und unteres Ende (y), begrenzt auf die Höhe
+/// des Meters `y0 … y1` und mindestens 8 Punkte hoch (sonst wäre ein schmaler Bereich nur ein Strich).
+pub(crate) fn klammer_lage(y_oben: f32, y_unten: f32, y0: f32, y1: f32) -> (f32, f32) {
+    let (mut o, mut u) = (y_oben.min(y_unten).clamp(y0, y1), y_oben.max(y_unten).clamp(y0, y1));
+    if u - o < 8.0 {
+        let m = (0.5 * (o + u)).clamp(y0 + 4.0, (y1 - 4.0).max(y0 + 4.0));
+        o = m - 4.0;
+        u = m + 4.0;
+    }
+    (o, u)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn klammer_liegt_an_den_grenzen_des_lautheitsbereichs() {
+        // Meter von y 100 (oben) bis 400: die Klammer reicht von der oberen zur unteren Grenze
+        assert_eq!(klammer_lage(150.0, 260.0, 100.0, 400.0), (150.0, 260.0));
+        // vertauscht übergeben: dasselbe
+        assert_eq!(klammer_lage(260.0, 150.0, 100.0, 400.0), (150.0, 260.0));
+        // außerhalb der Skala: am Rand abgeschnitten
+        assert_eq!(klammer_lage(40.0, 520.0, 100.0, 400.0), (100.0, 400.0));
+        // sehr schmaler Bereich: mindestens 8 Punkte, um seine Mitte, im Meter
+        assert_eq!(klammer_lage(200.0, 202.0, 100.0, 400.0), (197.0, 205.0));
+        assert_eq!(klammer_lage(399.0, 400.0, 100.0, 400.0), (392.0, 400.0));
+    }
 
     #[test]
     fn farbe_des_lautheitsmeters() {

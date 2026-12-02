@@ -92,7 +92,7 @@ fn sanft(t: f32) -> f32 {
 
 /// Lage der laufenden Anzeige in diesem Bild und ob sie sich bewegt. Führt Kopf und Anker.
 fn lage_bestimmen(s: &mut Speicher, art: Anzeigeart, v: Rect, jetzt: f64) -> Option<(Lage, bool)> {
-    let tempo = art.tempo()?;
+    let tempo = super::tempo(art)?;
     let weite = tempo / PUNKTE_JE_S as f32;
     let fenster = (v.width() / weite) as f64;
     let bewegt = s.kopf_bis(jetzt);
@@ -343,7 +343,7 @@ pub(crate) fn verstaerkung(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung,
     resp.widget_info(|| egui::WidgetInfo::slider(true, wert, "Verstärkung"));
     let (fein, alt, strg) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.modifiers.command));
     if resp.drag_started() {
-        z.zieh = Some(Zieh { verstaerkung: lesen(l, lp::VERSTAERKUNG), deckel: lesen(l, lp::DECKEL), weg: 0.0 });
+        z.zieh = Some(Zieh { verstaerkung: lesen(l, lp::VERSTAERKUNG), deckel: lesen(l, lp::DECKEL_VOLL), weg: 0.0 });
     }
     if resp.dragged()
         && let Some(zi) = &mut z.zieh
@@ -357,7 +357,7 @@ pub(crate) fn verstaerkung(ui: &mut Ui, plan: &Plan, l: &mut LimiterEinstellung,
         if alt {
             // gekoppelt wie im Vorbild: so viel lauter hinein, so viel leiser heraus
             let d = lesen(l, lp::VERSTAERKUNG) - start_v;
-            aendern(&ctx, l, u, &resp, lp::DECKEL, hundertstel(start_d - d));
+            aendern(&ctx, l, u, &resp, lp::DECKEL_VOLL, hundertstel(start_d - d));
         }
     }
     if resp.drag_stopped() {

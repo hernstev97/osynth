@@ -164,6 +164,13 @@ fn tech3342_fall_1_bis_4_lautheitsbereich() {
     for (fall, stuecke, soll) in faelle {
         let l = messen(&folge(stuecke));
         nah(l.m.werte().bereich_lu, soll, 1.0, &format!("Tech 3342 Fall {fall}: Lautheitsbereich"));
+        // die Grenzen des Bereichs: bei diesen Folgen der leiseste und der lauteste Pegel über
+        // dem Tor (20 LU unter dem Mittel); ihre Differenz ist der Bereich
+        let w = l.m.werte();
+        let laut = stuecke.iter().map(|s| s.0).fold(f64::MIN, f64::max);
+        nah(w.bereich_bis, laut, 0.5, &format!("Tech 3342 Fall {fall}: obere Grenze"));
+        nah(w.bereich_von, laut - soll, 1.0, &format!("Tech 3342 Fall {fall}: untere Grenze"));
+        assert!((w.bereich_bis - w.bereich_von - w.bereich_lu).abs() < 1e-4);
     }
 }
 
@@ -174,6 +181,7 @@ fn stille_zuruecksetzen_und_andere_abtastraten() {
     assert_eq!(l.m.werte().momentan, KEINE);
     assert_eq!(l.m.werte().integriert, KEINE);
     assert_eq!(l.m.werte().bereich_lu, 0.0);
+    assert_eq!((l.m.werte().bereich_von, l.m.werte().bereich_bis), (KEINE, KEINE));
     // Zurücksetzen beginnt die integrierte Messung neu
     let mut m = Lautheitsmesser::neu(FS);
     for v in folge(&[(-10.0, 5.0)]) {

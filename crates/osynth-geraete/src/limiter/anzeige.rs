@@ -1,5 +1,5 @@
 //! Was der Limiter der Oberfläche zeigt: laufender Verlauf (Eingang, Ausgang, Pegelminderung,
-//! Lautheit), Spitzen, wahre Spitzen, Lautheit nach BS.1770-4.
+//! Lautheit, Eingang vor der Verstärkung), Spitzen, wahre Spitzen, Lautheit nach BS.1770-4.
 //!
 //! Der Audio-Thread schreibt, die Oberfläche liest; alles sind Atomics, niemand wartet.
 //!
@@ -35,6 +35,10 @@ pub struct VerlaufPunkt {
     pub lufs_kurzzeit: f32,
     /// integrierte Lautheit seit dem Zurücksetzen in LUFS am Ende des Punkts
     pub lufs_integriert: f32,
+    /// größter Betrag am Eingang **vor** der Verstärkung, linear (wie das Signal ankommt, nach
+    /// dem DC-Filter). So zeigt das Vorbild den Eingang; [`VerlaufPunkt::ein`] bleibt der Pegel
+    /// nach der Verstärkung.
+    pub ein_roh: f32,
 }
 
 /// Laufender Verlauf. Siehe die Doku des Moduls.
@@ -45,6 +49,7 @@ pub struct Verlauf {
     lufs: Box<[AtomF32]>,
     lufs_kurzzeit: Box<[AtomF32]>,
     lufs_integriert: Box<[AtomF32]>,
+    ein_roh: Box<[AtomF32]>,
     zeiger: AtomicU64,
 }
 
@@ -54,7 +59,7 @@ impl Verlauf {
 
     fn neu(punkte: usize) -> Verlauf {
         let feld = |v: f32| -> Box<[AtomF32]> { (0..punkte).map(|_| AtomF32::neu(v)).collect() };
-        Verlauf { ein: feld(0.0), aus: feld(0.0), minderung_db: feld(0.0), lufs: feld(-200.0), lufs_kurzzeit: feld(-200.0), lufs_integriert: feld(-200.0), zeiger: AtomicU64::new(0) }
+        Verlauf { ein: feld(0.0), aus: feld(0.0), minderung_db: feld(0.0), lufs: feld(-200.0), lufs_kurzzeit: feld(-200.0), lufs_integriert: feld(-200.0), ein_roh: feld(0.0), zeiger: AtomicU64::new(0) }
     }
 
     /// Anzahl der Punkte im Ring (0 bei Geräten, die kein Limiter sind)
@@ -77,6 +82,7 @@ impl Verlauf {
         self.lufs[platz].setzen(p.lufs);
         self.lufs_kurzzeit[platz].setzen(p.lufs_kurzzeit);
         self.lufs_integriert[platz].setzen(p.lufs_integriert);
+        self.ein_roh[platz].setzen(p.ein_roh);
         self.zeiger.store(n.wrapping_add(1), Ordering::Release);
     }
 
@@ -94,6 +100,7 @@ impl Verlauf {
             lufs: self.lufs[platz].lesen(),
             lufs_kurzzeit: self.lufs_kurzzeit[platz].lesen(),
             lufs_integriert: self.lufs_integriert[platz].lesen(),
+            ein_roh: self.ein_roh[platz].lesen(),
         }
     }
 
@@ -158,6 +165,10 @@ pub struct LimiterAnzeige {
     pub lufs_integriert: AtomF32,
     /// Lautheitsbereich (LRA) seit dem Zurücksetzen, LU
     pub lautheitsbereich_lu: AtomF32,
+    /// untere und obere Grenze des Lautheitsbereichs in LUFS (10. und 95. Perzentil der
+    /// Kurzzeitwerte); unter −100: es gibt noch keinen Bereich
+    pub lautheitsbereich_von_lufs: AtomF32,
+    pub lautheitsbereich_bis_lufs: AtomF32,
     /// höchste momentane Lautheit seit dem Zurücksetzen, LUFS
     pub lufs_momentan_hoechst: AtomF32,
     /// höchste Kurzzeit-Lautheit seit dem Zurücksetzen, LUFS
@@ -196,6 +207,8 @@ impl LimiterAnzeige {
             lufs_kurzzeit: leer(),
             lufs_integriert: leer(),
             lautheitsbereich_lu: AtomF32::neu(0.0),
+            lautheitsbereich_von_lufs: leer(),
+            lautheitsbereich_bis_lufs: leer(),
             lufs_momentan_hoechst: leer(),
             lufs_kurzzeit_hoechst: leer(),
             kanal_momentan: [leer(), leer()],
@@ -214,9 +227,10 @@ impl LimiterAnzeige {
         self.ruecksetzen.fetch_add(1, Ordering::Release);
     }
 
-    /// Audio-Thread: Stand des Rücksetz-Zählers.
+    /// Stand des Rücksetz-Zählers: wächst mit jedem [`LimiterAnzeige::zuruecksetzen`]. Der
+    /// Audio-Thread vergleicht ihn je Block; Tests lesen daran ab, ob zurückgesetzt wurde.
     #[inline]
-    pub(crate) fn ruecksetz_stand(&self) -> u32 {
+    pub fn ruecksetz_stand(&self) -> u32 {
         self.ruecksetzen.load(Ordering::Acquire)
     }
 }

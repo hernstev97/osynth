@@ -613,6 +613,12 @@ impl App {
             Befehl::Abspielen | Befehl::Aufnahme => {
                 if !self.status.spielt {
                     self.befehl(Befehl::Springen(self.startmarker));
+                    // Lautheitsmessung der Limiter beginnt mit der Wiedergabe neu (wo nicht
+                    // abgeschaltet). Der Rechenkern eines Geräts sieht den Transport nicht;
+                    // die Anwendung setzt den Zähler, den sein Audio-Thread je Block liest.
+                    if let Some(e) = &self.engine {
+                        crate::eigen::limiter::messungen_bei_start_zuruecksetzen(&self.sitzung.projekt, |id| e.geraet(id));
+                    }
                 }
                 self.befehl(b);
             }

@@ -64,6 +64,12 @@ pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
                 }
             }
         }
+        // Limiter: Die alten Parameter (Stufenzahl und Bereich von vor OSY-60, für alte
+        // Automation) schreiben dasselbe Feld wie ihre Nachfolger; die Nachfolger nennen die
+        // Änderung, sonst stünde sie zweimal da
+        if matches!(neu, EigenGeraet::Limiter(_)) && osynth_modell::limiter_param::NACHFOLGER.iter().any(|(alt_id, _)| *alt_id == id) {
+            continue;
+        }
         let (Some(a), Some(n), Some(b), Some(name)) = (alt.wert(id), neu.wert(id), param_bereich(art, id), param_name(art, id)) else { continue };
         if a != n {
             t.geaendert.push(format!("{name} {} → {}", b.text(a), b.text(n)));
@@ -132,6 +138,32 @@ mod tests {
         let mut ansicht = alt.clone();
         if let EigenGeraet::Kompressor(k) = &mut ansicht {
             k.anzeige = osynth_modell::KompAnzeige::Kurve;
+        }
+        assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
+    }
+
+    /// Limiter (OSY-60): Jede Änderung steht einmal da (nicht beim alten und beim neuen
+    /// Parameter), auch Werte außerhalb des alten Bereichs; die Ansicht des Fensters und die
+    /// Einstellungen der Lautheitsanzeige als „Ansicht geändert“.
+    #[test]
+    fn limiter_werte_und_ansicht() {
+        use osynth_modell::limiter_param as lp;
+        let alt = EigenArt::Limiter.standard();
+        let mut neu = alt.clone();
+        neu.setzen(lp::STIL_VOLL, osynth_modell::LimiterStil::Gruppe as u8 as f64);
+        neu.setzen(lp::DECKEL_VOLL, -20.0);
+        neu.setzen(lp::ATTACK_VOLL, 2.0);
+        neu.setzen(lp::UEBERABTASTUNG_VOLL, 5.0);
+        assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Stil Klar → Gruppe", "Überabtastung Aus → 32×", "Deckel −1,0 dB → −20,0 dB", "Attack 250 ms → 2,0 ms"]);
+        // auch über den alten Parameter gesetzt (Automation aus einem alten Projekt): eine Zeile
+        let mut ueber_alt = alt.clone();
+        ueber_alt.setzen(lp::STIL, 3.0);
+        assert_eq!(vergleiche(&alt, &ueber_alt).geaendert, vec!["Stil Klar → Laut"]);
+        let mut ansicht = alt.clone();
+        if let EigenGeraet::Limiter(l) = &mut ansicht {
+            l.ansicht.massstab = osynth_modell::LimiterMassstab::Db32;
+            l.ansicht.tp_messen = false;
+            l.lautheit.auto_reset = false;
         }
         assert_eq!(vergleiche(&alt, &ansicht).geaendert, vec!["Ansicht geändert"]);
     }

@@ -291,6 +291,8 @@ pub struct Limiter {
     wache: [Wache; 2],
     // Eingang nach der Verstärkung, um die Latenz verzögert (Differenz abhören, Anzeige)
     ein_ring: [Ring; 2],
+    /// größter Betrag beider Kanäle vor der Verstärkung, ebenso verzögert (Anzeige)
+    roh_ring: Ring,
     // Dither
     dither_z: [Dither; 2],
     // Messung
@@ -303,6 +305,7 @@ pub struct Limiter {
     eimer_laenge: usize,
     eimer_zaehler: usize,
     eimer: [f32; 3],
+    eimer_roh: f32,
     alt_eimer_laenge: usize,
     alt_eimer_zaehler: usize,
     alt_eimer: [f32; 3],
@@ -394,6 +397,7 @@ impl Limiter {
             trans_glatt: [Dreieck::neu(KASKADE_FAKTOR * la_max), Dreieck::neu(KASKADE_FAKTOR * la_max)],
             wache: [Wache::neu(sr), Wache::neu(sr)],
             ein_ring: ringe(latenz + 1),
+            roh_ring: Ring::neu(latenz + 1),
             dither_z: [Dither::neu(0), Dither::neu(1)],
             lautheit: Lautheitsmesser::neu(sr),
             ruecksetz_gesehen: 0,
@@ -403,6 +407,7 @@ impl Limiter {
             eimer_laenge: (sr * Verlauf::PUNKT_S).round().max(1.0) as usize,
             eimer_zaehler: 0,
             eimer: [0.0; 3],
+            eimer_roh: 0.0,
             alt_eimer_laenge: (sr / 60.0).round().max(1.0) as usize,
             alt_eimer_zaehler: 0,
             alt_eimer: [0.0; 3],
@@ -616,10 +621,13 @@ impl Geraet for Limiter {
             let mut x = [if l[i].is_finite() { l[i] as f64 } else { 0.0 }, if r[i].is_finite() { r[i] as f64 } else { 0.0 }];
             let dc = self.dc_mix.weiter();
             let g_ein = self.gain.weiter();
+            let mut roh = 0.0f64;
             for k in 0..2 {
                 let hp = self.dc[k].schritt(x[k], self.dc_g);
+                let ohne_dc = x[k] + (hp - x[k]) * dc;
+                roh = roh.max(ohne_dc.abs());
                 // (Nachbetonung: gehört zum Signal vor dem Limiter, er begrenzt auch sie)
-                x[k] = (x[k] + (hp - x[k]) * dc) * g_ein * self.nach_faktor[k];
+                x[k] = ohne_dc * g_ein * self.nach_faktor[k];
             }
             // Schlüssel: das Signal selbst oder die Sidechain (gleich behandelt)
             let mut key = x;
@@ -768,6 +776,8 @@ impl Geraet for Limiter {
                 ein[k] = self.ein_ring[k].alt(self.latenz - 1);
                 self.ein_ring[k].schreiben(x[k]);
             }
+            let ein_roh = self.roh_ring.alt(self.latenz - 1) as f32;
+            self.roh_ring.schreiben(roh);
             // 7. Ausgang: Deckel wie eingestellt, 1:1 Abhören, Differenz abhören
             let aus = [
                 (y[0] + (ein[0] * deckel - 2.0 * y[0]) * differenz) * einheit,
@@ -797,12 +807,14 @@ impl Geraet for Limiter {
             self.eimer[0] = self.eimer[0].max(ein_beide);
             self.eimer[1] = self.eimer[1].max(aus_beide);
             self.eimer[2] = self.eimer[2].max(m_beide as f32);
+            self.eimer_roh = self.eimer_roh.max(ein_roh);
             self.eimer_zaehler += 1;
             if self.eimer_zaehler >= self.eimer_laenge {
                 let w = self.lautheit.werte();
-                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert });
+                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert, ein_roh: self.eimer_roh });
                 self.eimer_zaehler = 0;
                 self.eimer = [0.0; 3];
+                self.eimer_roh = 0.0;
             }
             self.alt_eimer[0] = self.alt_eimer[0].max(ein_beide);
             self.alt_eimer[1] = self.alt_eimer[1].max(aus_beide);
@@ -834,6 +846,8 @@ impl Geraet for Limiter {
         az.lufs_kurzzeit.setzen(w.kurzzeit);
         az.lufs_integriert.setzen(w.integriert);
         az.lautheitsbereich_lu.setzen(w.bereich_lu);
+        az.lautheitsbereich_von_lufs.setzen(w.bereich_von);
+        az.lautheitsbereich_bis_lufs.setzen(w.bereich_bis);
         az.lufs_momentan_hoechst.setzen(w.momentan_max);
         az.lufs_kurzzeit_hoechst.setzen(w.kurzzeit_max);
         az.kanal_momentan[0].setzen(w.kanal_momentan[0]);
@@ -877,6 +891,8 @@ impl Geraet for Limiter {
             self.ein_ring[k].fuellen(0.0);
             self.dither_z[k].zuruecksetzen();
         }
+        self.roh_ring.fuellen(0.0);
+        self.eimer_roh = 0.0;
         self.huell.zuruecksetzen();
         self.nach.zuruecksetzen();
         self.lautheit.alles_zuruecksetzen();

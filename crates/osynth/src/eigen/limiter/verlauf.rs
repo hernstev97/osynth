@@ -64,11 +64,12 @@ pub struct Punkt {
 impl Punkt {
     pub const LEER: Punkt = Punkt { ein_db: -200.0, aus_db: -200.0, minderung_db: 0.0, lufs: [-200.0; 3] };
 
-    /// Aus einem Punkt des Rechenkerns. Der liefert den Eingang **nach** der Verstärkung; die
-    /// Anzeige zeigt ihn wie das Vorbild davor, also um `verstaerkung_db` tiefer.
-    pub fn von(p: &VerlaufPunkt, verstaerkung_db: f32) -> Punkt {
-        let ein = db(p.ein);
-        Punkt { ein_db: if ein > -199.0 { ein - verstaerkung_db } else { ein }, aus_db: db(p.aus), minderung_db: if p.minderung_db.is_finite() { p.minderung_db.max(0.0) } else { 0.0 }, lufs: [p.lufs, p.lufs_kurzzeit, p.lufs_integriert] }
+    /// Aus einem Punkt des Rechenkerns. Die Anzeige zeigt den Eingang wie das Vorbild **vor**
+    /// der Verstärkung; der Rechenkern liefert ihn so mit ([`VerlaufPunkt::ein_roh`]), zeitgleich
+    /// zum Ausgang. (Früher zog die Oberfläche die Verstärkung des Augenblicks ab: Beim Drehen
+    /// am Regler rutschte damit auch der schon gezeichnete Eingang.)
+    pub fn von(p: &VerlaufPunkt) -> Punkt {
+        Punkt { ein_db: db(p.ein_roh), aus_db: db(p.aus), minderung_db: if p.minderung_db.is_finite() { p.minderung_db.max(0.0) } else { 0.0 }, lufs: [p.lufs, p.lufs_kurzzeit, p.lufs_integriert] }
     }
 
     /// Hat der Punkt etwas zu zeigen (Signal oder Pegelminderung)?
@@ -279,9 +280,8 @@ impl Speicher {
         }
     }
 
-    /// Neues aus dem Verlauf des Rechenkerns holen. `verstaerkung_db`: die Verstärkung im
-    /// Augenblick (der Eingang wird um sie tiefer gezeigt). Liefert die Zahl der neuen Punkte.
-    pub fn lesen(&mut self, v: &Verlauf, verstaerkung_db: f32, puffer: &mut Vec<VerlaufPunkt>) -> usize {
+    /// Neues aus dem Verlauf des Rechenkerns holen. Liefert die Zahl der neuen Punkte.
+    pub fn lesen(&mut self, v: &Verlauf, puffer: &mut Vec<VerlaufPunkt>) -> usize {
         let stand = v.stand();
         if stand < self.gelesen {
             // der Rechenkern hat neu begonnen (Gerät neu angelegt): weiter ab seinem Anfang
@@ -293,7 +293,7 @@ impl Speicher {
         puffer.clear();
         self.gelesen = v.lesen_ab(self.gelesen, puffer);
         for p in puffer.iter() {
-            self.schieben(Punkt::von(p, verstaerkung_db));
+            self.schieben(Punkt::von(p));
         }
         puffer.len()
     }
@@ -383,12 +383,14 @@ mod tests {
 
     #[test]
     fn eingang_steht_vor_der_verstaerkung() {
-        let roh = VerlaufPunkt { ein: 2.0, aus: 0.5, minderung_db: 6.0, lufs: -12.0, lufs_kurzzeit: -13.0, lufs_integriert: -14.0 };
-        let q = Punkt::von(&roh, 10.0);
-        assert!((q.ein_db - (6.0206 - 10.0)).abs() < 1e-3 && (q.aus_db + 6.0206).abs() < 1e-3);
+        // nach der Verstärkung +6 dBFS, davor −4 dBFS: gezeigt wird der Wert davor, den der
+        // Rechenkern mitliefert
+        let roh = VerlaufPunkt { ein: 2.0, aus: 0.5, minderung_db: 6.0, lufs: -12.0, lufs_kurzzeit: -13.0, lufs_integriert: -14.0, ein_roh: 0.630_957 };
+        let q = Punkt::von(&roh);
+        assert!((q.ein_db + 4.0).abs() < 1e-3 && (q.aus_db + 6.0206).abs() < 1e-3);
         assert_eq!((q.minderung_db, q.lufs), (6.0, [-12.0, -13.0, -14.0]));
         // Stille bleibt Stille, NaN wird keine Minderung
-        let still = Punkt::von(&VerlaufPunkt { minderung_db: f32::NAN, ..Default::default() }, 10.0);
+        let still = Punkt::von(&VerlaufPunkt { minderung_db: f32::NAN, ..Default::default() });
         assert!(!still.inhalt() && still.ein_db < -190.0 && still.minderung_db == 0.0);
     }
 
@@ -445,22 +447,23 @@ mod tests {
         let v = &t.anzeige.limiter.verlauf;
         let mut s = Speicher::default();
         let mut puffer = Vec::new();
-        assert_eq!(s.lesen(v, 0.0, &mut puffer), 0);
+        assert_eq!(s.lesen(v, &mut puffer), 0);
         for _ in 0..40 {
-            v.schieben(VerlaufPunkt { ein: 0.5, aus: 0.5, ..Default::default() });
+            v.schieben(VerlaufPunkt { ein: 0.5, ein_roh: 0.5, aus: 0.5, ..Default::default() });
         }
-        assert_eq!(s.lesen(v, 0.0, &mut puffer), 40);
-        assert_eq!(s.lesen(v, 0.0, &mut puffer), 0);
-        v.schieben(VerlaufPunkt { ein: 1.0, aus: 1.0, ..Default::default() });
-        assert_eq!(s.lesen(v, 6.0, &mut puffer), 1);
+        assert_eq!(s.lesen(v, &mut puffer), 40);
+        assert_eq!(s.lesen(v, &mut puffer), 0);
+        // nach der Verstärkung 0 dBFS, davor −6 dBFS: gezeigt wird der Wert davor
+        v.schieben(VerlaufPunkt { ein: 1.0, ein_roh: 0.501_187, aus: 1.0, ..Default::default() });
+        assert_eq!(s.lesen(v, &mut puffer), 1);
         assert_eq!(s.ende(), 41);
         assert!((s.punkt(40).unwrap().ein_db + 6.0).abs() < 1e-4);
         // ein neu angelegtes Gerät zählt wieder ab null: Der Speicher läuft weiter
         let t2 = osynth_geraete::Geteilt::neu(&osynth_modell::EigenArt::Limiter.standard());
         for _ in 0..5 {
-            t2.anzeige.limiter.verlauf.schieben(VerlaufPunkt { ein: 0.25, aus: 0.25, ..Default::default() });
+            t2.anzeige.limiter.verlauf.schieben(VerlaufPunkt { ein: 0.25, ein_roh: 0.25, aus: 0.25, ..Default::default() });
         }
-        assert_eq!(s.lesen(&t2.anzeige.limiter.verlauf, 0.0, &mut puffer), 5);
+        assert_eq!(s.lesen(&t2.anzeige.limiter.verlauf, &mut puffer), 5);
         assert_eq!(s.ende(), 46);
     }
 

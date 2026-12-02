@@ -111,7 +111,7 @@ impl Material {
         self.zahl_i += 1;
         let lufs = |x: f32| 10.0 * x.max(1.0e-12).log10() + 3.0;
         let (m, s, i) = (lufs(self.quadrat_m), lufs(self.quadrat_s.max(self.quadrat_m * 0.2)), lufs((self.summe_i / self.zahl_i as f64) as f32));
-        az.verlauf.schieben(VerlaufPunkt { ein, aus, minderung_db: self.minderung, lufs: m, lufs_kurzzeit: s, lufs_integriert: i });
+        az.verlauf.schieben(VerlaufPunkt { ein, aus, minderung_db: self.minderung, lufs: m, lufs_kurzzeit: s, lufs_integriert: i, ein_roh: vor });
         self.n += 1;
         // Meter
         let db = |x: f32| 20.0 * x.max(1.0e-9).log10();
@@ -136,7 +136,11 @@ impl Material {
         az.lufs_momentan_hoechst.setzen(self.max_m);
         az.lufs_kurzzeit_hoechst.setzen(self.max_s);
         az.lautheitsbereich_lu.setzen(3.4);
-        az.latenz_samples.store(380, Ordering::Relaxed);
+        // Grenzen des Bereichs: unsymmetrisch um die integrierte Lautheit, wie bei Musik üblich
+        let integriert = az.lufs_integriert.lesen();
+        az.lautheitsbereich_von_lufs.setzen(integriert - 2.3);
+        az.lautheitsbereich_bis_lufs.setzen(integriert + 1.1);
+        az.latenz_samples.store(412, Ordering::Relaxed);
         t.anzeige.abtastrate.store(48_000, Ordering::Relaxed);
     }
 
