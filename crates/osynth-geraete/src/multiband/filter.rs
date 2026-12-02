@@ -14,7 +14,7 @@
 //! Im Modus „Dynamisch“ wird das Signal nicht aufgeteilt. Jedes Band ist ein minimalphasiges
 //! Filter aus zwei Stufen (untere Kante 1 → Plateau, obere Plateau → 1), dessen Pole mit dem
 //! Gain nach außen wandern, damit die Bandmitte den Wert einer Weiche hat. Aufbau und Regeln
-//! sind am Vorbild gemessen und stehen bei [`Bandfaktor`] und [`STUETZEN`]. Bei Gain 1 ist
+//! sind am Vorbild gemessen und stehen bei [`Bandfaktor`] und der Tabelle `STUETZEN`. Bei Gain 1 ist
 //! Zähler gleich Nenner: Das Filter ist exakt neutral in Betrag und Phase.
 use std::f64::consts::PI;
 
@@ -364,7 +364,7 @@ fn abschnitte_dynamisch(m: f64) -> usize {
 /// sind am Vorbild gemessen: Pole und Nullstellen aus der Anpassung einer rationalen Funktion
 /// an Betrag und Phase eines Bands 200 Hz – 2 kHz mit −12 dB (30 dB/Okt: +12 dB), Fehler der
 /// Anpassung unter 0,001 dB (Abschnitt „Dynamisch“ im Bericht). Zwischen den Stützstellen
-/// mischt [`Kantenbau::koeff`] die Abschnitte.
+/// mischt `Kantenbau::koeff` die Abschnitte.
 const W2: f64 = std::f64::consts::SQRT_2;
 #[rustfmt::skip]
 const STUETZEN: [(f64, [[f64; 4]; MAX_JE_KANTE]); 17] = [

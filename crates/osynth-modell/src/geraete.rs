@@ -2236,7 +2236,8 @@ pub struct MbBand {
     pub von_hz: f64,
     /// obere Bandgrenze in Hz; an der oberen Bereichsgrenze (30 kHz) reicht es bis ganz oben
     pub bis_hz: f64,
-    /// Flankensteilheit der unteren Grenze in dB je Oktave (6 … 48; gerechnet in Schritten von 6)
+    /// Flankensteilheit der unteren Grenze in dB je Oktave (6 … 48, stufenlos; der Modus
+    /// „Minimal“ rechnet wie das Vorbild in Stufen von 12 dB/Okt)
     pub flanke_unten: f64,
     /// Flankensteilheit der oberen Grenze in dB je Oktave
     pub flanke_oben: f64,

@@ -9,15 +9,18 @@
 //! ```
 //!
 //! * **Detektor** (A, mit Messwerten des Vorbilds gestimmt): Das Band hört auf sein
-//!   bandgefiltertes Signal (M: ein Ton am Bandrand regelt entsprechend schwächer). Die
-//!   Hüllkurve ist der Betrag des analytischen Signals ([`Huellkurve`]): ein Sinus mit Spitze
-//!   0 dBFS misst 0 dBFS (M), ohne Welligkeit.
+//!   bandgefiltertes Signal (M: ein Ton am Bandrand regelt entsprechend schwächer); an der
+//!   externen Sidechain und mit eigenem Erkennungsbereich hat das Filter Butterworth-Kanten
+//!   (`bandpass`). Die Hüllkurve ist der Betrag des analytischen Signals ([`Huellkurve`]): ein
+//!   Sinus mit Spitze 0 dBFS misst 0 dBFS (M), ohne Welligkeit. Die Kopplung mischt die
+//!   Amplituden der Kanäle; „nur Mitte“ / „nur Seite“ hört anteilig den gewählten Anteil (M).
 //! * **Regelung:** Kennlinie in dB ([`Kennlinie`]), dann der Betrag der Pegeländerung durch
 //!   zwei Glieder: Attack/Release, dahinter ein zweites Release-Glied (M: das Release des
-//!   Vorbilds hat zwei Pole, der Attack einen).
+//!   Vorbilds hat zwei Pole, der Attack einen). Unter der Schwelle folgt beim Schließen ein
+//!   drittes (`SCHLIESSEN_S`).
 //! * **Lookahead:** Die Pegeländerung wird über die Lookahead-Zeit des Bands gemittelt und so
-//!   verzögert, dass sie genau mit dem Signal ankommt, das sie ausgelöst hat ((A): das Vorbild
-//!   erreicht die Hälfte des Wegs etwas früher).
+//!   verzögert, dass sie mit dem Signal ankommt, das sie ausgelöst hat, vorgehalten um die
+//!   Laufzeit der Hüllkurve ((A): das Vorbild erreicht die Hälfte des Wegs etwas früher).
 //! * **Bänder:** siehe [`super::filter`] (Dynamisch), [`super::weiche`] (Minimal),
 //!   [`super::linear`] (Linear).
 //!
