@@ -10,11 +10,6 @@
 # Paket E: Pianoroll, Reglerspuren, Step-Sequencer, Drummer, Audio-Editor
 
 # Paket M: Mixer, Geräte-Kette, Presets, Lautheit
-mixer.rs
-geraete.rs
-presets.rs
-lautheit.rs
-eingangswahl.rs
 
 # Paket G: Fenster der eigenen Geräte (ohne Kompressor)
 eigen/mod.rs

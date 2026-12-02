@@ -195,7 +195,7 @@ pub fn menue(ui: &mut Ui, art: SpurArt, e: &Eingang, g: &Geraete) -> Option<Eing
     ui.spacing_mut().item_spacing.y = 0.0;
     if !g.verbunden {
         malen::menue_titel(ui, "Kein Audio");
-        ui.add(egui::Label::new(egui::RichText::new("OSYNTH ist nicht mit dem Audio-Server (PipeWire) verbunden. Die Eingänge erscheinen hier, sobald die Verbindung steht.").font(theme::schrift(12.0)).color(theme::T_2)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new("OSYNTH ist nicht mit dem Audio-Server (PipeWire) verbunden. Die Eingänge erscheinen hier, sobald die Verbindung steht.").font(theme::schrift(theme::FS_TEXT)).color(theme::T_2)).wrap());
         return None;
     }
     match art {
@@ -277,7 +277,7 @@ fn midi_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
     malen::menue_titel(ui, "Kanal");
     // Alle, 1–16 als kleines Raster
     // zwei Reihen zu je 9 gleichen Feldern: „Alle“ (doppelt breit) 1–7, dann 8–16
-    let (b, luecke) = (31.0, 2.0);
+    let (b, luecke) = (31.0, theme::abstand::XXS);
     let mut wahl: Option<Option<u8>> = None;
     let reihen: [Vec<Option<u8>>; 2] = [std::iter::once(None).chain((1..=7).map(Some)).collect(), (8..=16).map(Some).collect()];
     for (ri, reihe) in reihen.iter().enumerate() {
@@ -289,7 +289,7 @@ fn midi_menue(ui: &mut Ui, e: &Eingang, g: &Geraete) -> Option<Eingang> {
             for w in reihe {
                 let t = w.map(|k| k.to_string()).unwrap_or_else(|| "Alle".into());
                 let breite = if w.is_none() { 2.0 * b + luecke } else { b };
-                if kanal_knopf(ui, &t, kanal == *w, egui::vec2(breite, 24.0)).clicked() {
+                if kanal_knopf(ui, &t, kanal == *w, egui::vec2(breite, theme::H_S)).clicked() {
                     wahl = Some(*w);
                 }
             }
@@ -306,7 +306,7 @@ fn menue_hinweis(ui: &mut Ui, text: &str) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 5 }).show(ui, |ui| {
         // linksbündig: im Menü (Blocksatz-Layout) zöge egui die Wörter sonst auseinander
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(11.5)).color(theme::T_2)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(theme::FS_NEBEN)).color(theme::T_2)).wrap());
         });
     });
 }
@@ -314,9 +314,15 @@ fn menue_hinweis(ui: &mut Ui, text: &str) {
 fn kanal_knopf(ui: &mut Ui, text: &str, an: bool, groesse: egui::Vec2) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(groesse, egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, text));
-    let bg = if an { theme::AMBER } else if resp.hovered() { theme::CTL_HI } else { theme::CTL };
-    ui.painter().rect_filled(r, egui::CornerRadius::same(3), bg);
-    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift(12.0), if an { theme::AMBER_TEXT } else { theme::T });
+    let z = theme::Zustand::von(&resp).an(an);
+    let (bg, fg) = if an {
+        (theme::farbe_im_zustand(theme::AKZENT, z), theme::AKZENT_TEXT)
+    } else {
+        let (b, f) = theme::knopf_farben(theme::Knopf::Normal, z);
+        (b.unwrap_or(theme::CTL), f)
+    };
+    ui.painter().rect_filled(r, theme::ecke_m(), bg);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift(theme::FS_TEXT), fg);
     resp
 }
 

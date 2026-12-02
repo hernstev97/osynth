@@ -475,8 +475,14 @@ pub const DRUMMER_GITTER: Color32 = rgb(0x252528);
 // --- Ende Paket E ---
 
 // --- Rollen: Mixer, Geräte-Kette, Presets (Paket M) ---
-
-
+/// Kanalzug eines Unterkanals (Drum-Kit-Zeile oder Multi-Out-Neben-Ausgang)
+pub const ZUG_UNTERKANAL: Color32 = rgb(0x16171c);
+/// Fläche der Marke „Eingefroren“ auf einer eingefrorenen Gerätekarte
+pub const EIS_MARKE_BG: Color32 = rgb(0x162836);
+/// Frost-Überlagerung auf einer eingefrorenen Gerätekarte
+pub const EIS_SCHLEIER_KARTE: Color32 = Color32::from_rgba_premultiplied(11, 14, 18, 145);
+/// Abdunklung einer Gerätekarte, während sie verschoben wird
+pub const ZIEH_SCHLEIER: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 90);
 // --- Ende Paket M ---
 
 // --- Rollen: Fenster der eigenen Geräte (Paket G) ---

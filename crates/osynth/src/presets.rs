@@ -14,7 +14,7 @@ use crate::mixer::{self, KanalId};
 use crate::theme;
 use crate::widgets;
 use crate::zustand::Auswahl;
-use eframe::egui::{self, Align2, CornerRadius, Id, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
 use osynth_modell::{EigenGeraet, Inhalt, Kanal, Makro, Parameter, Plugin, PluginFormat, Projekt, neue_id};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -448,24 +448,35 @@ pub fn eigen_preset_knopf(ui: &mut Ui, rect: Rect, id: Id, pl: &mut Plugin) {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Preset: {label}")));
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, if resp.hovered() || offen { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
-    p.text(rect.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(12.0), theme::T_3);
-    let pfeil = Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(14.0, 14.0));
+    let z = theme::Zustand::von(&resp).an(offen);
+    let bg = if z.gedrueckt {
+        theme::WELL
+    } else if z.hover || offen {
+        theme::mischen(theme::WELL, theme::WEISS, 0.05)
+    } else {
+        theme::WELL
+    };
+    p.rect_filled(rect, theme::ecke_m(), bg);
+    if offen || z.hover {
+        malen::rahmen(p, rect, theme::RADIUS_M, if offen { theme::AKZENT } else { theme::HAIR });
+    }
+    p.text(rect.left_center() + vec2(theme::abstand::M, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(theme::FS_TEXT), theme::T_3);
+    let pfeil = Rect::from_center_size(pos2(rect.right() - theme::abstand::L, rect.center().y), vec2(theme::ICON_M, theme::ICON_M));
     widgets::text_gekuerzt(
         p,
-        Rect::from_x_y_ranges(rect.left() + 58.0..=pfeil.left() - 4.0, rect.y_range()),
+        Rect::from_x_y_ranges(rect.left() + 56.0..=pfeil.left() - theme::abstand::XS, rect.y_range()),
         Align2::LEFT_CENTER,
         label,
-        theme::schrift(12.0),
+        theme::schrift(theme::FS_TEXT),
         if aktiv.is_some() { theme::T } else { theme::T_2 },
     );
-    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::T_HI } else { theme::T_2 });
 
     egui::Popup::menu(&resp)
         .frame(malen::menue_rahmen())
-        .gap(4.0)
+        .gap(theme::abstand::XS)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(260.0)
+        .width(264.0)
         .show(|ui| {
             geraet_preset_popup(ui, pl, id.with("eingabe"));
         });
@@ -479,7 +490,7 @@ pub fn geraet_preset_zeile(ui: &mut Ui, rect: Rect, id: Id, pl: &mut Plugin) {
 /// Inhalt eines Geräte-Preset-Menüs: Werkseinstellung (bei eigenen Geräten), gespeicherte
 /// Presets laden/löschen, aktuelles Gerät als Preset sichern.
 pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
-    ui.spacing_mut().item_spacing.y = 0.0;
+    malen::menue_buendig(ui);
     malen::menue_titel(ui, &format!("Presets · {}", pl.name));
     if let Some(art) = pl.eigen_art() {
         if malen::menue_eintrag(ui, "Standard (Werkseinstellung)", "", true).clicked() {
@@ -495,14 +506,16 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
         for name in &liste {
             let ist_aktiv = aktiv.as_deref() == Some(name.as_str());
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let w = (ui.available_width() - 26.0).max(120.0);
-                let (zr, r) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
+                ui.spacing_mut().item_spacing.x = theme::abstand::XS;
+                let w = (ui.available_width() - theme::H_M - theme::abstand::XS).max(120.0);
+                let (zr, r) = ui.allocate_exact_size(vec2(w, theme::H_M), Sense::click());
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, ist_aktiv, format!("Preset laden: {name}")));
-                if r.hovered() {
-                    ui.painter().rect_filled(zr, CornerRadius::same(4), theme::CTL_HI);
+                let z = theme::Zustand::von(&r);
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
+                    ui.painter().rect_filled(zr, theme::ecke_m(), bg);
                 }
-                malen::text_in(ui.painter(), zr.shrink2(vec2(8.0, 0.0)), name, theme::schrift(12.5), if ist_aktiv { theme::AMBER } else { theme::T });
+                let fg = if ist_aktiv { theme::AKZENT } else if z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
+                malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), fg);
                 if r.clicked() {
                     if pl.eigen.is_some() {
                         if let Ok(preset) = geraet_laden(pl, name) {
@@ -514,13 +527,14 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
                     }
                     ui.close();
                 }
-                let (dr, dr_resp) = ui.allocate_exact_size(vec2(22.0, 24.0), Sense::click());
+                let (dr, dr_resp) = ui.allocate_exact_size(vec2(theme::H_M, theme::H_M), Sense::click());
                 dr_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Preset löschen: {name}")));
-                if dr_resp.hovered() {
-                    ui.painter().rect_filled(dr, CornerRadius::same(4), theme::CTL);
+                let dz = theme::Zustand::von(&dr_resp);
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, dz) {
+                    ui.painter().rect_filled(dr, theme::ecke_m(), bg);
                 }
                 let (m, s) = (dr.center(), 3.5);
-                let f = if dr_resp.hovered() { theme::RED } else { theme::T_3 };
+                let f = if dz.hover || dz.gedrueckt { theme::RED } else { theme::T_3 };
                 ui.painter().line_segment([m + vec2(-s, -s), m + vec2(s, s)], egui::Stroke::new(1.4, f));
                 ui.painter().line_segment([m + vec2(-s, s), m + vec2(s, -s)], egui::Stroke::new(1.4, f));
                 if dr_resp.clicked() {
@@ -529,29 +543,27 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
             });
         }
     } else {
-        ui.add_space(4.0);
+        ui.add_space(theme::abstand::XS);
         ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("Noch keine eigenen Presets").font(theme::schrift(11.5)).color(theme::T_3));
+            ui.add_space(theme::abstand::M);
+            ui.label(egui::RichText::new("Noch keine eigenen Presets").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
         });
+        ui.add_space(theme::abstand::XS);
     }
     malen::menue_trenner(ui);
     malen::menue_titel(ui, "Als Preset sichern");
     let mut name: String = ui.data(|d| d.get_temp(eingabe_id)).unwrap_or_default();
     let mut sichern = false;
     ui.horizontal(|ui| {
-        ui.add_space(6.0);
-        let te = ui.add(
-            egui::TextEdit::singleline(&mut name)
-                .hint_text("Preset-Name …")
-                .font(theme::schrift(12.5))
-                .desired_width(154.0)
-                .margin(egui::Margin::symmetric(8, 4)),
-        );
+        ui.spacing_mut().item_spacing.x = theme::abstand::S;
+        ui.add_space(theme::abstand::XS);
+        let (feld_r, _) = ui.allocate_exact_size(vec2(160.0, theme::H_M), Sense::hover());
+        let te = malen::eingabefeld(ui, feld_r, eingabe_id.with("feld"), &mut name, "Preset-Name …", theme::schrift(theme::FS_TEXT), false);
         te.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Preset-Name"));
         let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let gueltig = sicherer_dateiname(&name).is_some();
-        if (malen::knopf(ui, "Sichern", gueltig).clicked() || enter) && gueltig {
+        let art = if gueltig { theme::Knopf::Akzent } else { theme::Knopf::Normal };
+        if (malen::knopf_art(ui, "Sichern", art, gueltig).clicked() || enter) && gueltig {
             sichern = true;
         }
     });
@@ -588,53 +600,58 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
     rs[0].widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Geräte-Ketten"));
     egui::Popup::menu(&rs[0])
         .frame(malen::menue_rahmen())
-        .gap(4.0)
+        .gap(theme::abstand::XS)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(280.0)
+        .width(284.0)
         .show(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+            malen::menue_buendig(ui);
             malen::menue_titel(ui, "Geräte-Ketten");
             let liste = kette_listen();
             if liste.is_empty() {
-                ui.add_space(4.0);
+                ui.add_space(theme::abstand::XS);
                 ui.horizontal(|ui| {
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Noch keine Ketten gesichert").font(theme::schrift(11.5)).color(theme::T_3));
+                    ui.add_space(theme::abstand::M);
+                    ui.label(egui::RichText::new("Noch keine Ketten gesichert").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
                 });
+                ui.add_space(theme::abstand::XS);
             } else {
                 for name in &liste {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let w = (ui.available_width() - 56.0).max(110.0);
-                        let (zr, resp) = ui.allocate_exact_size(vec2(w, 24.0), Sense::click());
+                        ui.spacing_mut().item_spacing.x = theme::abstand::XS;
+                        let w = (ui.available_width() - 2.0 * theme::H_M - 2.0 * theme::abstand::XS).max(110.0);
+                        let (zr, resp) = ui.allocate_exact_size(vec2(w, theme::H_M), Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Kette laden: {name}")));
-                        if resp.hovered() {
-                            ui.painter().rect_filled(zr, CornerRadius::same(4), theme::CTL_HI);
+                        let z = theme::Zustand::von(&resp);
+                        if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
+                            ui.painter().rect_filled(zr, theme::ecke_m(), bg);
                         }
-                        malen::text_in(ui.painter(), zr.shrink2(vec2(8.0, 0.0)), name, theme::schrift(12.5), theme::T);
+                        malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), if z.hover || z.gedrueckt { theme::T_HI } else { theme::T });
                         if resp.on_hover_text("Klick ersetzt die Geräte-Kette dieses Kanals").clicked() {
                             melden(ui.ctx(), PresetAktion::KetteLaden { kanal: kanal_id.clone(), name: name.clone(), anhaengen: false });
                             ui.close();
                         }
                         // „+“ hängt die Kette hinten an
-                        let (ar, ar_resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+                        let (ar, ar_resp) = ui.allocate_exact_size(vec2(theme::H_M, theme::H_M), Sense::click());
                         ar_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Kette anhängen: {name}")));
-                        if ar_resp.hovered() {
-                            ui.painter().rect_filled(ar, CornerRadius::same(4), theme::CTL);
+                        let az = theme::Zustand::von(&ar_resp);
+                        let (abg, afg) = theme::knopf_farben(theme::Knopf::Still, az);
+                        if let Some(bg) = abg {
+                            ui.painter().rect_filled(ar, theme::ecke_m(), bg);
                         }
-                        ui.painter().text(ar.center(), Align2::CENTER_CENTER, "+", theme::schrift_semibold(13.0), if ar_resp.hovered() { theme::T_HI } else { theme::T_2 });
+                        widgets::icon(ui.painter(), Rect::from_center_size(ar.center(), vec2(theme::ICON_S, theme::ICON_S)), widgets::Icon::Plus, afg);
                         if ar_resp.on_hover_text("An bestehende Kette anhängen").clicked() {
                             melden(ui.ctx(), PresetAktion::KetteLaden { kanal: kanal_id.clone(), name: name.clone(), anhaengen: true });
                             ui.close();
                         }
                         // ✕ löscht
-                        let (dr, dr_resp) = ui.allocate_exact_size(vec2(22.0, 24.0), Sense::click());
+                        let (dr, dr_resp) = ui.allocate_exact_size(vec2(theme::H_M, theme::H_M), Sense::click());
                         dr_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Kette löschen: {name}")));
-                        if dr_resp.hovered() {
-                            ui.painter().rect_filled(dr, CornerRadius::same(4), theme::CTL);
+                        let dz = theme::Zustand::von(&dr_resp);
+                        if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, dz) {
+                            ui.painter().rect_filled(dr, theme::ecke_m(), bg);
                         }
                         let (m, s) = (dr.center(), 3.5);
-                        let f = if dr_resp.hovered() { theme::RED } else { theme::T_3 };
+                        let f = if dz.hover || dz.gedrueckt { theme::RED } else { theme::T_3 };
                         ui.painter().line_segment([m + vec2(-s, -s), m + vec2(s, s)], egui::Stroke::new(1.4, f));
                         ui.painter().line_segment([m + vec2(-s, s), m + vec2(s, -s)], egui::Stroke::new(1.4, f));
                         if dr_resp.on_hover_text("Gespeicherte Kette löschen").clicked() {
@@ -649,19 +666,27 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
             let mut kname: String = ui.data(|d| d.get_temp(eid)).unwrap_or_default();
             let mut sichern = false;
             ui.horizontal(|ui| {
-                ui.add_space(6.0);
-                let te = ui.add_enabled(
-                    hat_geraete,
-                    egui::TextEdit::singleline(&mut kname)
-                        .hint_text(if hat_geraete { "Ketten-Name …" } else { "Kette ist leer" })
-                        .font(theme::schrift(12.5))
-                        .desired_width(172.0)
-                        .margin(egui::Margin::symmetric(8, 4)),
-                );
+                ui.spacing_mut().item_spacing.x = theme::abstand::S;
+                ui.add_space(theme::abstand::XS);
+                let (feld_r, _) = ui.allocate_exact_size(vec2(178.0, theme::H_M), Sense::hover());
+                let te = ui
+                    .add_enabled_ui(hat_geraete, |ui| {
+                        malen::eingabefeld(
+                            ui,
+                            feld_r,
+                            eid.with("feld"),
+                            &mut kname,
+                            if hat_geraete { "Ketten-Name …" } else { "Kette ist leer" },
+                            theme::schrift(theme::FS_TEXT),
+                            false,
+                        )
+                    })
+                    .inner;
                 te.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, hat_geraete, "Ketten-Name"));
                 let enter = hat_geraete && te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let ok = hat_geraete && sicherer_dateiname(&kname).is_some();
-                if (malen::knopf(ui, "Sichern", ok).clicked() || enter) && ok {
+                let art = if ok { theme::Knopf::Akzent } else { theme::Knopf::Normal };
+                if (malen::knopf_art(ui, "Sichern", art, ok).clicked() || enter) && ok {
                     sichern = true;
                 }
             });

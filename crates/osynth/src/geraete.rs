@@ -17,6 +17,7 @@
 //!   ein Klick auf eine Quelle schaltet sie an oder aus (mehrere gleichzeitig, Anzeige
 //!   „Kick + 2“), rechts daneben der Abgriff je Quelle (vor den Effekten, vor dem Fader, nach dem
 //!   Fader). Quellen, die eine Schleife bilden würden, sind ausgegraut, mit Grund beim Überfahren.
+use crate::malen;
 use crate::mixer::{self, KanalId};
 use crate::theme;
 use crate::widgets::{self, FaderStil, ReglerStil};
@@ -171,7 +172,11 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
     // wachsen nach oben. Unter bzw. über einem so hohen Feld bliebe sonst kaum Platz, und die
     // Liste wäre auf eine Zeile abgeschnitten (gefunden beim Vorführvideo).
     const HOCH: [egui::RectAlign; 4] = [egui::RectAlign::RIGHT_END, egui::RectAlign::LEFT_END, egui::RectAlign::TOP_START, egui::RectAlign::BOTTOM_START];
-    let mut popup = egui::Popup::menu(anker).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(300.0);
+    let mut popup = egui::Popup::menu(anker)
+        .frame(malen::menue_rahmen())
+        .gap(theme::abstand::XS)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(304.0);
     if anker.rect.height() > 60.0 {
         popup = popup.align(HOCH[0]).align_alternatives(&HOCH[1..]);
     }
@@ -179,13 +184,14 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
     let offen = popup
         .show(|ui| {
             let mut z: SuchZustand = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
-            let te = ui.add(egui::TextEdit::singleline(&mut z.text).hint_text("Plugin suchen").desired_width(f32::INFINITY));
+            let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_M), Sense::hover());
+            let te = malen::eingabefeld(ui, sr, sid.with("feld"), &mut z.text, "Plugin suchen", theme::schrift(theme::FS_TEXT), true);
             if !z.fokus_gesetzt {
                 te.request_focus();
                 z.fokus_gesetzt = true;
             }
             let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(4.0);
+            ui.add_space(theme::abstand::S);
             // eigene Geräte stehen immer oben (Gruppe „OSYNTH“), auch während der Suche auf der Platte
             let eigene: Vec<PluginInfo> = crate::eigen::plugin_infos().into_iter().filter(|p| passt(p, &z.text)).collect();
             let liste = plugin_liste(ui.ctx());
@@ -195,9 +201,9 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
                 wahl = eigene.first().cloned().or_else(|| treffer.first().map(|p| (*p).clone()));
             }
             egui::ScrollArea::vertical().max_height(listen_h).min_scrolled_height(listen_h).show(ui, |ui| {
+                malen::menue_buendig(ui);
                 if !eigene.is_empty() {
-                    ui.add_space(2.0);
-                    ui.label(egui::RichText::new(osynth_modell::EIGEN_HERSTELLER).font(theme::schrift_semibold(12.0)).color(theme::T_HI));
+                    malen::menue_titel(ui, osynth_modell::EIGEN_HERSTELLER);
                     for p in &eigene {
                         if crate::eigen::menue_zeile(ui, &p.name).clicked() {
                             wahl = Some(p.clone());
@@ -206,39 +212,49 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
                 }
                 match &liste {
                     None => {
-                        ui.add_space(2.0);
+                        ui.add_space(theme::abstand::XS);
                         ui.horizontal(|ui| {
+                            ui.add_space(theme::abstand::M);
                             ui.spinner();
-                            ui.label(egui::RichText::new("Suche Plugins …").color(theme::T_2));
+                            ui.label(egui::RichText::new("Suche Plugins …").font(theme::schrift(theme::FS_TEXT)).color(theme::T_2));
                         });
                     }
                     Some(l) => {
                         if l.is_empty() {
-                            ui.add_space(2.0);
-                            ui.label(egui::RichText::new("Keine Plugins gefunden").color(theme::T_3));
+                            ui.add_space(theme::abstand::XS);
+                            ui.horizontal(|ui| {
+                                ui.add_space(theme::abstand::M);
+                                ui.label(egui::RichText::new("Keine Plugins gefunden").font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                            });
                         } else if treffer.is_empty() && eigene.is_empty() {
-                            ui.label(egui::RichText::new("Kein Treffer").color(theme::T_3));
+                            ui.add_space(theme::abstand::XS);
+                            ui.horizontal(|ui| {
+                                ui.add_space(theme::abstand::M);
+                                ui.label(egui::RichText::new("Kein Treffer").font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                            });
                         }
+                        let mut vorher_inhalt = !eigene.is_empty();
                         for (titel, instr) in [("Instrumente", true), ("Effekte", false)] {
                             let gruppe: Vec<&&PluginInfo> = treffer.iter().filter(|p| p.instrument == instr).collect();
                             if gruppe.is_empty() {
                                 continue;
                             }
-                            ui.add_space(2.0);
-                            ui.label(egui::RichText::new(titel).font(theme::schrift_semibold(12.0)).color(theme::T_HI));
+                            if vorher_inhalt {
+                                malen::menue_trenner(ui);
+                            }
+                            vorher_inhalt = true;
+                            malen::menue_titel(ui, titel);
                             let mut nach_hersteller: BTreeMap<&str, Vec<&PluginInfo>> = BTreeMap::new();
                             for p in gruppe {
                                 let h = if p.hersteller.is_empty() { "Unbekannt" } else { p.hersteller.as_str() };
                                 nach_hersteller.entry(h).or_default().push(p);
                             }
                             for (h, ps) in nach_hersteller {
-                                ui.label(egui::RichText::new(h).font(theme::schrift(11.0)).color(theme::T_3));
+                                let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_XS), Sense::hover());
+                                ui.painter().text(pos2(hr.left() + theme::abstand::M, hr.center().y), Align2::LEFT_CENTER, h, theme::schrift_medium(theme::FS_NEBEN), theme::T_3);
                                 for p in ps {
                                     let rechts = if p.yabridge { format!("{} · Wine", format_text(p.format)) } else { format_text(p.format).to_string() };
-                                    let b = egui::Button::new(egui::RichText::new(&p.name).color(theme::T))
-                                        .right_text(egui::RichText::new(rechts).font(theme::schrift(11.0)).color(theme::T_3))
-                                        .frame_when_inactive(false);
-                                    if ui.add_sized([ui.available_width(), 22.0], b).clicked() {
+                                    if malen::menue_eintrag(ui, &p.name, &rechts, true).clicked() {
                                         wahl = Some(p.clone());
                                     }
                                 }
@@ -437,58 +453,74 @@ pub(crate) fn sidechain_zeile(ui: &mut Ui, r: Rect, id: Id, pl: &mut Plugin, wah
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, bedienbar, "Sidechain"));
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let p = ui.painter();
-    p.rect_filled(r, 3.0, if bedienbar && (resp.hovered() || offen) { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
-    p.text(r.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Sidechain", theme::schrift(12.0), theme::T_3);
+    let z = theme::Zustand::von(&resp).an(offen).aus(!bedienbar);
+    let bg = if bedienbar && !z.gedrueckt && (z.hover || offen) {
+        theme::mischen(theme::WELL, theme::WEISS, 0.05)
+    } else {
+        theme::WELL
+    };
+    p.rect_filled(r, theme::ecke_m(), bg);
+    if bedienbar && (offen || z.hover) {
+        malen::rahmen(p, r, theme::RADIUS_M, if offen { theme::AKZENT } else { theme::HAIR });
+    }
+    p.text(r.left_center() + vec2(theme::abstand::M, 0.0), Align2::LEFT_CENTER, "Sidechain", theme::schrift(theme::FS_TEXT), theme::T_3);
     let (text, farbe) = if !bedienbar {
-        ("Kein Sidechain-Eingang".to_string(), theme::T_3)
+        ("Kein Sidechain-Eingang".to_string(), theme::T_AUS)
     } else if pl.sidechain.is_empty() {
         ("Keine".to_string(), theme::T_3)
     } else {
         (sidechain_text(pl, wahl), theme::T)
     };
-    let pfeil = Rect::from_center_size(pos2(r.right() - 14.0, r.center().y), vec2(14.0, 14.0));
-    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(r.left() + 78.0..=pfeil.left() - 4.0, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(12.0), farbe);
+    let pfeil = Rect::from_center_size(pos2(r.right() - theme::abstand::L, r.center().y), vec2(theme::ICON_M, theme::ICON_M));
+    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(r.left() + 74.0..=pfeil.left() - theme::abstand::XS, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(theme::FS_TEXT), farbe);
     if bedienbar {
-        widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
+        widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::T_HI } else { theme::T_2 });
     }
     if !bedienbar {
         return;
     }
-    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).width(r.width().max(250.0)).show(|ui| {
-        sidechain_menue(ui, pl, wahl);
-    });
+    egui::Popup::menu(&resp)
+        .frame(malen::menue_rahmen())
+        .gap(theme::abstand::XS)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(r.width().max(260.0))
+        .show(|ui| {
+            sidechain_menue(ui, pl, wahl);
+        });
 }
 
 /// Inhalt des Sidechain-Menüs: Spuren und Busse; Klick schaltet eine Quelle an/aus,
 /// rechts der Abgriff der gewählten Quellen.
 fn sidechain_menue(ui: &mut Ui, pl: &mut Plugin, wahl: &[SidechainWahl]) {
-    ui.label(egui::RichText::new("Sidechain").font(theme::schrift_semibold(12.0)).color(theme::T_HI));
+    malen::menue_buendig(ui);
+    malen::menue_titel(ui, "Sidechain");
     for (titel, bus) in [("Spuren", false), ("Busse", true)] {
         let gruppe: Vec<&SidechainWahl> = wahl.iter().filter(|w| w.bus == bus).collect();
         if gruppe.is_empty() {
             continue;
         }
-        ui.add_space(2.0);
-        ui.label(egui::RichText::new(titel).font(theme::schrift(11.0)).color(theme::T_3));
+        let (tr, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_XS), Sense::hover());
+        ui.painter().text(pos2(tr.left() + theme::abstand::M, tr.center().y), Align2::LEFT_CENTER, titel, theme::schrift_medium(theme::FS_NEBEN), theme::T_3);
         for w in gruppe {
             let idx = pl.sidechain.iter().position(|q| q.kanal == w.kanal);
             let an = idx.is_some();
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let name_b = (ui.available_width() - if an { 96.0 } else { 0.0 }).max(80.0);
+                ui.spacing_mut().item_spacing.x = theme::abstand::XS;
+                let name_b = (ui.available_width() - if an { 98.0 } else { 0.0 }).max(80.0);
                 // eigene Zeile: Haken links in fester Spalte, Name linksbündig (wie Logics Menüs)
                 let frei = w.gesperrt.is_none();
-                let (zr, r) = ui.allocate_exact_size(vec2(name_b, 22.0), if frei { Sense::click() } else { Sense::hover() });
+                let (zr, r) = ui.allocate_exact_size(vec2(name_b, theme::H_M), if frei { Sense::click() } else { Sense::hover() });
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, frei, an, &w.name));
-                if frei && r.hovered() {
-                    ui.painter().rect_filled(zr, 3.0, theme::CTL_HI);
+                let z = theme::Zustand::von(&r).aus(!frei);
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
+                    ui.painter().rect_filled(zr, theme::ecke_m(), bg);
                 }
                 if an {
                     let c = pos2(zr.left() + 10.0, zr.center().y);
-                    ui.painter().add(egui::Shape::line(vec![c + vec2(-3.5, 0.0), c + vec2(-1.0, 2.5), c + vec2(4.0, -3.0)], egui::Stroke::new(1.6, theme::AMBER)));
+                    ui.painter().add(egui::Shape::line(vec![c + vec2(-3.5, 0.0), c + vec2(-1.0, 2.5), c + vec2(4.0, -3.0)], egui::Stroke::new(1.6, theme::AKZENT)));
                 }
-                let farbe = if !frei { theme::T_3 } else if an { theme::T_HI } else { theme::T };
-                widgets::text_gekuerzt(ui.painter(), Rect::from_x_y_ranges(zr.left() + 22.0..=zr.right() - 4.0, zr.y_range()), Align2::LEFT_CENTER, &w.name, theme::schrift(13.0), farbe);
+                let farbe = if !frei { theme::T_AUS } else if an || z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
+                widgets::text_gekuerzt(ui.painter(), Rect::from_x_y_ranges(zr.left() + 22.0..=zr.right() - theme::abstand::XS, zr.y_range()), Align2::LEFT_CENTER, &w.name, theme::schrift(theme::FS_BASIS), farbe);
                 let r = match &w.gesperrt {
                     Some(g) => r.on_hover_text(g),
                     None => r,
@@ -499,33 +531,38 @@ fn sidechain_menue(ui: &mut Ui, pl: &mut Plugin, wahl: &[SidechainWahl]) {
                 if let Some(i) = idx.filter(|_| pl.sidechain.iter().any(|q| q.kanal == w.kanal)) {
                     let jetzt = pl.sidechain[i].abgriff;
                     // feste Spalte, rechtsbündig: die Pfeile stehen untereinander
-                    ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button(egui::RichText::new(abgriff_kurz(jetzt)).font(theme::schrift(11.0)).color(theme::T_2), |ui| {
-                        for a in Abgriff::ALLE {
-                            let hilfe = match a {
-                                Abgriff::VorEffekten => "Signal vor der Geräte-Kette der Quelle (bei MIDI-Spuren hinter dem Instrument)",
-                                Abgriff::VorFader => "Hinter den Effekten, vor Fader und Stumm (Geisterspur möglich)",
-                                Abgriff::NachFader => "Hinter Fader, Pan und Stumm",
-                            };
-                            if ui.selectable_label(jetzt == a, a.text()).on_hover_text(hilfe).clicked() {
-                                pl.sidechain[i].abgriff = a;
-                                ui.close();
+                    ui.allocate_ui_with_layout(vec2(ui.available_width(), theme::H_M), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.menu_button(egui::RichText::new(abgriff_kurz(jetzt)).font(theme::schrift(theme::FS_NEBEN)).color(theme::T_2), |ui| {
+                            malen::menue_buendig(ui);
+                            for a in Abgriff::ALLE {
+                                let hilfe = match a {
+                                    Abgriff::VorEffekten => "Signal vor der Geräte-Kette der Quelle (bei MIDI-Spuren hinter dem Instrument)",
+                                    Abgriff::VorFader => "Hinter den Effekten, vor Fader und Stumm (Geisterspur möglich)",
+                                    Abgriff::NachFader => "Hinter Fader, Pan und Stumm",
+                                };
+                                let haken = if jetzt == a { malen::HAKEN } else { "" };
+                                if malen::menue_eintrag(ui, a.text(), haken, true).on_hover_text(hilfe).clicked() {
+                                    pl.sidechain[i].abgriff = a;
+                                    ui.close();
+                                }
                             }
-                        }
-                    })
-                    .response
-                    .on_hover_text(format!("Abgriff: {}", jetzt.text()));
+                        })
+                        .response
+                        .on_hover_text(format!("Abgriff: {}", jetzt.text()));
                     });
                 }
             });
         }
     }
     if wahl.is_empty() {
-        ui.label(egui::RichText::new("Keine Spuren oder Busse").color(theme::T_3));
+        ui.horizontal(|ui| {
+            ui.add_space(theme::abstand::M);
+            ui.label(egui::RichText::new("Keine Spuren oder Busse").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+        });
     }
     if !pl.sidechain.is_empty() {
-        ui.separator();
-        if ui.button("Kein Sidechain").clicked() {
+        malen::menue_trenner(ui);
+        if malen::menue_eintrag(ui, "Kein Sidechain", "", true).clicked() {
             pl.sidechain.clear();
             ui.close();
         }
@@ -557,7 +594,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
     ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
 
     let Some(k) = KanalId::aus_auswahl(auswahl).filter(|k| mixer::kanal(projekt, k).is_some()) else {
-        ui.painter().text(gesamt.center(), Align2::CENTER_CENTER, "Keine Spur ausgewählt", theme::schrift(13.0), theme::T_3);
+        ui.painter().text(gesamt.center(), Align2::CENTER_CENTER, "Keine Spur ausgewählt", theme::schrift(theme::FS_BASIS), theme::T_3);
         return;
     };
 
@@ -568,7 +605,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             gesamt.center(),
             Align2::CENTER_CENTER,
             "Ordner-Stapel hat keinen eigenen Audiokanal (für Effekte in Summen-Stapel umwandeln)",
-            theme::schrift(13.0),
+            theme::schrift(theme::FS_BASIS),
             theme::T_3,
         );
         return;
@@ -687,22 +724,27 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
                 aktion = Some(a);
             }
             if eingefroren {
-                let eis = egui::Color32::from_rgb(0x52, 0xB8, 0xEC);
                 let p = ui.painter();
-                p.rect_filled(r, 4.0, egui::Color32::from_rgba_unmultiplied(0x14, 0x19, 0x20, 145));
-                p.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), 0.0, eis);
-                let pill = Rect::from_min_size(pos2(r.right() - 78.0, r.top() + 7.0), vec2(70.0, 17.0));
-                p.rect_filled(pill, 3.0, egui::Color32::from_rgb(0x16, 0x28, 0x36));
-                p.text(pill.center(), Align2::CENTER_CENTER, "Eingefroren", theme::schrift_medium(10.5), eis);
+                p.rect_filled(r, theme::ecke_l(), theme::EIS_SCHLEIER_KARTE);
+                p.rect_filled(Rect::from_min_size(r.min, vec2(r.width(), 2.0)), 0.0, theme::EIS);
+                malen::abzeichen(p, pos2(r.right() - theme::abstand::M, r.top() + 15.0), Align2::RIGHT_CENTER, "Eingefroren", theme::EIS_MARKE_BG, theme::EIS);
             }
-            x += b + 6.0;
+            x += b + theme::abstand::S;
         }
         let plus = Rect::from_min_size(pos2(x, inhalt.top()), vec2(34.0, inhalt.height()));
         let plus_resp = ui.interact(plus, Id::unique(("geraete-plus", k.pegel_id())), Sense::click());
         plus_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Gerät hinzufügen"));
         let p = ui.painter();
-        p.rect_filled(plus, 4.0, if plus_resp.hovered() { theme::CTL } else { theme::HEAD });
-        widgets::icon(p, Rect::from_center_size(plus.center(), vec2(16.0, 16.0)), widgets::Icon::Plus, theme::T_2);
+        let pz = theme::Zustand::von(&plus_resp);
+        let plus_bg = if pz.gedrueckt {
+            theme::CTL_DRUCK
+        } else if pz.hover {
+            theme::CTL_HOVER
+        } else {
+            theme::HEAD
+        };
+        p.rect_filled(plus, theme::ecke_l(), plus_bg);
+        widgets::icon(p, Rect::from_center_size(plus.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Plus, if pz.hover || pz.gedrueckt { theme::T_HI } else { theme::T_2 });
         if let Some(info) = plugin_auswahl(&plus_resp, mit_instrumenten) {
             plugin_einfuegen(kanal, &info, None);
         }
@@ -730,7 +772,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         }
         if let Some(l) = markierung {
             let mx = if l == 0 { rects.first().map(|r| r.left() - 3.0).unwrap_or(plus.left() - 3.0) } else { rects[l - 1].right() + 3.0 };
-            ui.painter().rect_filled(Rect::from_center_size(pos2(mx, inhalt.center().y), vec2(2.0, inhalt.height())), 1.0, theme::AMBER);
+            ui.painter().rect_filled(Rect::from_center_size(pos2(mx, inhalt.center().y), vec2(2.0, inhalt.height())), theme::ecke_s(), theme::AKZENT);
         }
 
         match aktion {
@@ -797,38 +839,39 @@ fn kanal_kurz(
     let id = Id::unique(("kanal-kurz", k.pegel_id()));
     let mut eingang_resp = None;
     let p = ui.painter().clone();
-    p.rect_filled(rect, 4.0, theme::HEAD);
-    let innen = rect.shrink(10.0);
+    p.rect_filled(rect, theme::ecke_l(), theme::HEAD);
+    let innen = rect.shrink(theme::abstand::L);
     let mut y = innen.top();
-    widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 18.0)), Align2::LEFT_CENTER, name, theme::schrift_bold(13.5), theme::T_HI);
-    y += 18.0;
-    widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 15.0)), Align2::LEFT_CENTER, unterzeile, theme::schrift(11.5), theme::T_3);
-    y += 15.0 + 6.0;
-    let zeile = |y: f32| Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 23.0));
-    let reihe = |r: Rect, links: &str, rechts: &str, hover: bool| -> f32 {
-        p.rect_filled(r, 3.0, if hover { theme::CTL_HI } else { theme::CTL });
-        p.text(r.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, links, theme::schrift(11.5), theme::T_2);
-        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 60.0..=r.right() - 8.0, r.y_range()), Align2::RIGHT_CENTER, rechts, theme::schrift(11.5), theme::T)
+    widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), theme::H_XS)), Align2::LEFT_CENTER, name, theme::schrift_bold(theme::FS_BASIS), theme::T_HI);
+    y += theme::H_XS;
+    widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), theme::FS_TITEL)), Align2::LEFT_CENTER, unterzeile, theme::schrift(theme::FS_NEBEN), theme::T_3);
+    y += theme::FS_TITEL + theme::abstand::S;
+    let zeile = |y: f32| Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), theme::H_S));
+    let reihe = |r: Rect, links: &str, rechts: &str, z: theme::Zustand| -> f32 {
+        let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
+        p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+        p.text(r.left_center() + vec2(theme::abstand::M, 0.0), Align2::LEFT_CENTER, links, theme::schrift(theme::FS_NEBEN), theme::T_2);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 58.0..=r.right() - theme::abstand::M, r.y_range()), Align2::RIGHT_CENTER, rechts, theme::schrift(theme::FS_NEBEN), fg)
     };
     if let Some((e, ersatz)) = eingang {
         let r = zeile(y);
         let mut resp = ui.interact(r, id.with("eingang"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::eingangswahl::beschriftung(e, ersatz)));
-        let breite = reihe(r, "Eingang", e, resp.hovered());
+        let breite = reihe(r, "Eingang", e, theme::Zustand::von(&resp));
         // af-32: gewähltes Keyboard fehlt, die Spur hört solange auf alle MIDI-Eingänge
         if let Some(name) = ersatz {
-            crate::eingangswahl::ersatz_punkt(&p, r.right() - 8.0 - breite, r.center().y);
+            crate::eingangswahl::ersatz_punkt(&p, r.right() - theme::abstand::M - breite, r.center().y);
             if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
                 resp = resp.on_hover_text(crate::eingangswahl::ersatz_tipp(name));
             }
         }
         eingang_resp = Some(resp);
-        y += 23.0 + 6.0;
+        y += theme::H_S + theme::abstand::S;
     }
     if let Some(eltern) = kit_eltern_name {
         let r = zeile(y);
-        let _ = reihe(r, "Ausgang", eltern, false);
-        y += 23.0 + 6.0;
+        let _ = reihe(r, "Ausgang", eltern, theme::Zustand::default());
+        y += theme::H_S + theme::abstand::S;
     } else if *k != KanalId::Master {
         let r = zeile(y);
         let resp = ui.interact(r, id.with("ausgang"), Sense::click());
@@ -836,22 +879,25 @@ fn kanal_kurz(
             Ausgang::Master => "Master".to_string(),
             Ausgang::Bus(b) => busse.iter().find(|x| &x.id == b).map(|x| x.name.clone()).unwrap_or_else(|| "?".into()),
         };
-        let _ = reihe(r, "Ausgang", &ziel, resp.hovered());
-        egui::Popup::menu(&resp).show(|ui| {
-            mixer::ausgang_menue(ui, &mut kanal.ausgang, busse, &|z| mixer::ziel_erlaubt(kanten, k, z));
-        });
-        y += 23.0 + 6.0;
+        let _ = reihe(r, "Ausgang", &ziel, theme::Zustand::von(&resp));
+        egui::Popup::menu(&resp)
+            .frame(malen::menue_rahmen())
+            .gap(theme::abstand::XS)
+            .show(|ui| {
+                mixer::ausgang_menue(ui, &mut kanal.ausgang, busse, &|z| mixer::ziel_erlaubt(kanten, k, z));
+            });
+        y += theme::H_S + theme::abstand::S;
     }
 
     // Fader mit Pegeln (F: .vf), unten der dB-Wert
-    let wert_r = Rect::from_min_size(pos2(innen.left(), innen.bottom() - 23.0), vec2(innen.width(), 23.0));
-    p.rect_filled(wert_r, 3.0, theme::CTL);
+    let wert_r = Rect::from_min_size(pos2(innen.left(), innen.bottom() - theme::H_S), vec2(innen.width(), theme::H_S));
+    p.rect_filled(wert_r, theme::ecke_m(), theme::WELL);
     // Automation (OSY-21): bei Read den Kurvenwert zeigen, Bewegungen melden
     let auto_ziel = osynth_modell::AutomationsZiel::Lautstaerke;
     let db_gezeigt = crate::automation::regler::zeigen(ui.ctx(), k.pegel_id(), &auto_ziel, kanal.lautstaerke_db);
     let mut db = db_gezeigt;
     let wert_text_pos = wert_r.center();
-    let vf = Rect::from_x_y_ranges(innen.x_range(), (y + 6.0)..=(wert_r.top() - 6.0 - 6.0));
+    let vf = Rect::from_x_y_ranges(innen.x_range(), (y + theme::abstand::S)..=(wert_r.top() - theme::abstand::L));
     if vf.height() > 30.0 {
         let gesamt_b = 3.0 + 7.0 + 5.0 + 7.0 + 5.0;
         let x0 = (vf.center().x - gesamt_b / 2.0).round();
@@ -866,7 +912,7 @@ fn kanal_kurz(
         let fy = vf.bottom() - vf.height() * widgets::db_zu_weg(db);
         widgets::fader_kappe(&p, bahn.center().x, fy, &FaderStil::kette(), theme::KNOB_POINTER);
     }
-    p.text(wert_text_pos, Align2::CENTER_CENTER, widgets::db_text(db), theme::schrift(11.5), theme::T);
+    p.text(wert_text_pos, Align2::CENTER_CENTER, widgets::db_text(db), theme::schrift(theme::FS_NEBEN), theme::T);
     eingang_resp
 }
 
@@ -880,80 +926,99 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     let id = Id::unique(("geraet", pl.id.as_str()));
     let mut aktion = None;
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 4.0, theme::HEAD);
+    p.rect_filled(rect, theme::ecke_l(), theme::HEAD);
 
     // --- Kopf
     let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
     let kopf_resp = ui.interact(kopf, id.with("kopf"), Sense::click_and_drag());
-    p.rect_filled(kopf, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, widgets::GERAET_KOPF);
+    let kr = theme::RADIUS_L as u8;
+    p.rect_filled(kopf, egui::CornerRadius { nw: kr, ne: kr, sw: 0, se: 0 }, widgets::GERAET_KOPF);
+    malen::hlinie(&p, kopf.left(), kopf.right(), kopf.bottom(), theme::LINE);
     if kopf_resp.drag_started() {
         aktion = Some(GeraetAktion::ZiehenStart(i));
     }
     if kopf_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
-    let mut x = kopf.left() + 10.0;
+    let mut x = kopf.left() + theme::abstand::M;
     let cy = kopf.center().y;
-    let power_r = Rect::from_center_size(pos2(x + 7.0, cy), vec2(18.0, 18.0));
+    let power_r = Rect::from_center_size(pos2(x + theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
     let power = ui.interact(power_r, id.with("power"), Sense::click());
     if power.clicked() {
         pl.umgangen = !pl.umgangen;
     }
-    widgets::icon(&p, Rect::from_center_size(power_r.center(), vec2(14.0, 14.0)), widgets::Icon::Power, if pl.umgangen { theme::T_3 } else { theme::AMBER });
-    let power = power.on_hover_text(if pl.umgangen { "Einschalten" } else { "Umgehen" });
-    let _ = power;
-    x += 14.0 + 8.0;
+    let pw_z = theme::Zustand::von(&power);
+    if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, pw_z) {
+        p.rect_filled(power_r, theme::ecke_s(), bg);
+    }
+    widgets::icon(&p, Rect::from_center_size(power_r.center(), vec2(theme::ICON_M, theme::ICON_M)), widgets::Icon::Power, if pl.umgangen { theme::T_3 } else { theme::AKZENT });
+    let _ = power.on_hover_text(if pl.umgangen { "Einschalten" } else { "Umgehen" });
+    x = power_r.right() + theme::abstand::S;
 
-    let fenster_r = Rect::from_center_size(pos2(kopf.right() - 10.0 - 8.0, cy), vec2(20.0, 20.0));
+    let fenster_r = Rect::from_center_size(pos2(kopf.right() - theme::abstand::M - theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
     let fenster = ui.interact(fenster_r, id.with("fenster"), Sense::click());
-    widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(16.0, 16.0)), widgets::Icon::Fenster, if fenster.hovered() { theme::T_HI } else { theme::T_2 });
+    let fz = theme::Zustand::von(&fenster);
+    let (fbg, ffg) = theme::knopf_farben(theme::Knopf::Still, fz);
+    if let Some(bg) = fbg {
+        p.rect_filled(fenster_r, theme::ecke_s(), bg);
+    }
+    widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Fenster, ffg);
     if fenster.on_hover_text(if pl.eigen.is_some() { "Fenster öffnen" } else { "Plugin-Fenster öffnen" }).clicked() || kopf_resp.double_clicked() {
         fenster_oeffnen_von(engine, ui.ctx(), pl);
     }
 
     let zustand = plugin_zustand(status, &pl.id);
-    let mut rechts = fenster_r.left() - 8.0;
+    let mut rechts = fenster_r.left() - theme::abstand::S;
     if let Some(c) = plugin_cpu(status, &pl.id) {
-        let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, cpu_text(c), theme::schrift(11.0), theme::T_3);
-        rechts = r.left() - 8.0;
+        let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, cpu_text(c), theme::schrift(theme::FS_NEBEN), theme::T_3);
+        rechts = r.left() - theme::abstand::M;
     }
     if let Some(z) = zustand {
         let (t, f) = match z {
             PluginZustand::Laeuft => ("", theme::T_3),
             PluginZustand::Laedt => ("lädt …", theme::T_3),
-            PluginZustand::Neustart => ("Neustart", theme::AMBER),
+            PluginZustand::Neustart => ("Neustart", theme::AKZENT),
             PluginZustand::Fehler(_) => ("Fehler", theme::RED),
         };
         if !t.is_empty() {
-            let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, t, theme::schrift_medium(11.0), f);
-            rechts = r.left() - 8.0;
+            let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_NEBEN), f);
+            rechts = r.left() - theme::abstand::M;
         }
     }
-    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=(rechts - 40.0).max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift_semibold(12.5), if pl.umgangen { theme::T_2 } else { theme::T_HI });
-    x += nb + 8.0;
-    if x + 24.0 < rechts {
-        p.text(pos2(x, cy), Align2::LEFT_CENTER, format_text(pl.format), theme::schrift(11.0), theme::T_3);
+    // Format-Kürzel nur zeigen, wenn Name + Abstand + Format sauber vor CPU/Status passen
+    let fmt = format_text(pl.format);
+    let fmt_b = widgets::textbreite(ui, fmt, theme::schrift(theme::FS_NEBEN));
+    let zeige_fmt = rechts - x >= fmt_b + theme::abstand::M + 64.0;
+    let name_rechts = if zeige_fmt { rechts - fmt_b - theme::abstand::M } else { rechts };
+    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=name_rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift_semibold(theme::FS_TEXT), if pl.umgangen { theme::T_2 } else { theme::T_HI });
+    x += nb + theme::abstand::M;
+    if zeige_fmt && x + fmt_b <= rechts {
+        p.text(pos2(x, cy), Align2::LEFT_CENTER, fmt, theme::schrift(theme::FS_NEBEN), theme::T_3);
     }
     kopf_resp.context_menu(|ui| {
+        malen::menue_buendig(ui);
         if matches!(zustand, Some(PluginZustand::Fehler(_))) {
-            if ui.button("Neu starten").clicked() {
+            if malen::menue_eintrag(ui, "Neu starten", "", true).clicked() {
                 neu_starten(engine, &pl.id);
                 ui.close();
             }
-            ui.separator();
+            malen::menue_trenner(ui);
         }
-        if ui.button("Fenster öffnen").clicked() {
+        if malen::menue_eintrag(ui, "Fenster öffnen", "", true).clicked() {
             fenster_oeffnen_von(engine, ui.ctx(), pl);
             ui.close();
         }
-        ui.checkbox(&mut pl.umgangen, "Umgehen");
-        ui.separator();
+        if malen::menue_eintrag(ui, "Umgehen", if pl.umgangen { malen::HAKEN } else { "" }, true).clicked() {
+            pl.umgangen = !pl.umgangen;
+            ui.close();
+        }
+        malen::menue_trenner(ui);
         ui.menu_button("Preset", |ui| {
-            ui.set_min_width(240.0);
+            ui.set_min_width(248.0);
             crate::presets::geraet_preset_popup(ui, pl, id.with("kontext-preset"));
         });
-        ui.separator();
-        if ui.button("Entfernen").clicked() {
+        malen::menue_trenner(ui);
+        if malen::menue_eintrag(ui, "Entfernen", "", true).clicked() {
             aktion = Some(GeraetAktion::Entfernen(i));
             ui.close();
         }
@@ -965,43 +1030,44 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     // Sidechain oben im Gerät (Logic: Menü im Kopf des Plugins)
     let (sc_sichtbar, sc_bedienbar) = sidechain_feld(pl, status);
     if sc_sichtbar {
-        let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
+        let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), theme::H_M));
         sidechain_zeile(ui, r, id.with("sidechain"), pl, sc_wahl, sc_bedienbar);
-        y += 26.0 + 10.0;
+        y += theme::H_M + 10.0;
     }
     match zustand {
         Some(z @ (PluginZustand::Neustart | PluginZustand::Fehler(_))) => {
-            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
-            p.rect_filled(r, 3.0, theme::WELL);
-            let farbe = if matches!(z, PluginZustand::Neustart) { theme::AMBER } else { theme::RED };
-            widgets::icon(&p, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(13.0, 13.0)), widgets::Icon::Warnung, farbe);
+            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), theme::H_M));
+            p.rect_filled(r, theme::ecke_m(), theme::WELL);
+            let farbe = if matches!(z, PluginZustand::Neustart) { theme::AKZENT } else { theme::RED };
+            widgets::icon(&p, Rect::from_center_size(pos2(r.left() + theme::abstand::XL, r.center().y), vec2(theme::ICON_M, theme::ICON_M)), widgets::Icon::Warnung, farbe);
             let text = match z {
                 PluginZustand::Neustart => "Abgestürzt, startet neu. Spur spielt ohne.".to_string(),
                 PluginZustand::Fehler(t) => t.clone(),
                 _ => String::new(),
             };
-            let mut text_r = r.right() - 8.0;
+            let mut text_r = r.right() - theme::abstand::M;
             if matches!(z, PluginZustand::Fehler(_)) {
                 // „Neu starten“ rechts in der Zeile (Entscheidung 18)
                 let t = "Neu starten";
-                let tb = widgets::textbreite(ui, t, theme::schrift_medium(12.0));
-                let knopf = Rect::from_x_y_ranges((r.right() - 3.0 - tb - 20.0)..=(r.right() - 3.0), (r.top() + 3.0)..=(r.bottom() - 3.0));
+                let tb = widgets::textbreite(ui, t, theme::schrift_medium(theme::FS_TEXT));
+                let knopf = Rect::from_x_y_ranges((r.right() - theme::abstand::XXS - tb - 20.0)..=(r.right() - theme::abstand::XXS), (r.top() + theme::abstand::XXS)..=(r.bottom() - theme::abstand::XXS));
                 let k = ui.interact(knopf, id.with("neu-starten"), Sense::click()).on_hover_text("Plugin mit dem letzten Zustand neu starten");
-                p.rect_filled(knopf, 3.0, if k.hovered() { theme::CTL_HI } else { theme::CTL });
-                p.text(knopf.center(), Align2::CENTER_CENTER, t, theme::schrift_medium(12.0), theme::T_HI);
+                let (kbg, kfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&k));
+                p.rect_filled(knopf, theme::ecke_m(), kbg.unwrap_or(theme::CTL));
+                p.text(knopf.center(), Align2::CENTER_CENTER, t, theme::schrift_medium(theme::FS_TEXT), kfg);
                 if k.clicked() {
                     neu_starten(engine, &pl.id);
                 }
-                text_r = knopf.left() - 8.0;
+                text_r = knopf.left() - theme::abstand::M;
             }
-            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 30.0..=text_r, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(12.0), theme::T);
-            y += 26.0 + 10.0;
+            widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(r.left() + 30.0..=text_r, r.y_range()), Align2::LEFT_CENTER, &text, theme::schrift(theme::FS_TEXT), theme::T);
+            y += theme::H_M + 10.0;
         }
         _ if pl.instrument => {
             // Preset-Zeile (F, OSY-41): interaktive Preset-Wahl & Sichern
-            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), 26.0));
+            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), theme::H_M));
             crate::presets::geraet_preset_zeile(ui, r, id.with("preset"), pl);
-            y += 26.0 + 10.0;
+            y += theme::H_M + 10.0;
         }
         _ => {}
     }
@@ -1010,7 +1076,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     if pl.eigen.is_some() {
         crate::eigen::kurz(ui, Rect::from_min_max(pos2(koerper.left(), y), koerper.max), pl, engine);
         if wird_gezogen {
-            p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
+            p.rect_filled(rect, theme::ecke_l(), theme::ZIEH_SCHLEIER);
         }
         return aktion;
     }
@@ -1040,31 +1106,32 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             break;
         }
         let farbe = theme::MAKROFARBEN[f % theme::MAKROFARBEN.len()];
-        let label = Rect::from_min_size(pos2(sx, sy), vec2(84.0, 22.0));
-        let knopf_m = pos2(sx + 42.0, sy + 22.0 + 6.0 + 21.0);
-        let wert_pos = pos2(sx + 42.0, sy + 22.0 + 6.0 + 42.0 + 6.0 + 7.0);
+        let label = Rect::from_min_size(pos2(sx, sy), vec2(84.0, theme::H_S));
+        let knopf_m = pos2(sx + 42.0, sy + theme::H_S + theme::abstand::S + 21.0);
+        let wert_pos = pos2(sx + 42.0, sy + theme::H_S + theme::abstand::S + 42.0 + theme::abstand::S + 7.0);
         let mid = id.with(("makro", f));
         if f < pl.makros.len() {
             let pid = pl.makros[f].param_id;
             let label_resp = ui.interact(label, mid.with("label"), Sense::click());
             let bg = if pl.umgangen { widgets::schattieren(farbe, -0.45) } else { farbe };
-            p.rect_filled(label, 3.0, bg);
+            p.rect_filled(label, theme::ecke_m(), bg);
             let name_id = mid.with("name");
             let mut name = pl.makros[f].name.clone();
-            if widgets::umbenennen_feld(ui, label, name_id, &mut name, theme::schrift_semibold(11.5)) {
+            if widgets::umbenennen_feld(ui, label, name_id, &mut name, theme::schrift_semibold(theme::FS_NEBEN)) {
             } else {
-                widgets::text_gekuerzt(&p, label.shrink2(vec2(4.0, 0.0)), Align2::CENTER_CENTER, &name, theme::schrift_semibold(11.5), theme::MAKRO_TEXT);
+                widgets::text_gekuerzt(&p, label.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::CENTER_CENTER, &name, theme::schrift_semibold(theme::FS_NEBEN), theme::MAKRO_TEXT);
             }
             pl.makros[f].name = name;
             if label_resp.double_clicked() {
                 widgets::umbenennen_starten(ui.ctx(), name_id, &pl.makros[f].name);
             }
             label_resp.context_menu(|ui| {
-                if ui.button("Umbenennen").clicked() {
+                malen::menue_buendig(ui);
+                if malen::menue_eintrag(ui, "Umbenennen", "", true).clicked() {
                     widgets::umbenennen_starten(ui.ctx(), name_id, &pl.makros[f].name);
                     ui.close();
                 }
-                if ui.button("Zuordnung lösen").clicked() {
+                if malen::menue_eintrag(ui, "Zuordnung lösen", "", true).clicked() {
                     entfernen = Some(f);
                     ui.close();
                 }
@@ -1095,14 +1162,23 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             // Text des Plugins nur, solange er zum Wert passt (beim Ziehen: Prozent)
             let passt = info.is_some_and(|q| (q.wert - v).abs() < 1e-3);
             let text = if !bekannt { "—".into() } else { makro_text(if passt && !geaendert && !resp.dragged() { info } else { None }, v) };
-            p.text(wert_pos, Align2::CENTER_CENTER, text, theme::schrift(11.0), theme::T_2);
+            p.text(wert_pos, Align2::CENTER_CENTER, text, theme::schrift(theme::FS_NEBEN), theme::T_2);
         } else {
             // leeres Feld: zuordnen
             let resp = ui.interact(label.union(Rect::from_center_size(knopf_m, vec2(84.0, 48.0))), mid, Sense::click());
-            let bg = if lernt_hier { theme::AMBER } else if resp.hovered() { theme::CTL } else { theme::WELL };
-            p.rect_filled(label, 3.0, bg);
-            let (t, tf) = if lernt_hier { ("Regler bewegen …", theme::AMBER_TEXT) } else { ("+ Makro", theme::T_3) };
-            p.text(label.center(), Align2::CENTER_CENTER, t, theme::schrift_semibold(11.5), tf);
+            let lz = theme::Zustand::von(&resp).an(lernt_hier);
+            let bg = if lernt_hier {
+                theme::farbe_im_zustand(theme::AKZENT, lz)
+            } else if lz.gedrueckt {
+                theme::CTL_DRUCK
+            } else if lz.hover {
+                theme::CTL_HOVER
+            } else {
+                theme::WELL
+            };
+            p.rect_filled(label, theme::ecke_m(), bg);
+            let (t, tf) = if lernt_hier { ("Regler bewegen …", theme::AKZENT_TEXT) } else { ("+ Makro", if lz.hover { theme::T } else { theme::T_3 }) };
+            p.text(label.center(), Align2::CENTER_CENTER, t, theme::schrift_semibold(theme::FS_NEBEN), tf);
             let mut stil = ReglerStil::makro(farbe);
             stil.gedimmt = true;
             widgets::regler_zeichnen(&p, knopf_m, 0.0, &stil);
@@ -1123,7 +1199,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
         pl.makros.remove(f);
     }
     if wird_gezogen {
-        p.rect_filled(rect, 4.0, Color32::from_black_alpha(90));
+        p.rect_filled(rect, theme::ecke_l(), theme::ZIEH_SCHLEIER);
     }
     aktion
 }
@@ -1143,15 +1219,20 @@ fn makro_zuordnen(anker: &egui::Response, pl: &Plugin, ctx: &egui::Context, engi
     let mut wahl = None;
     let sid = anker.id.with("param-suche");
     let offen = egui::Popup::menu(anker)
+        .frame(malen::menue_rahmen())
+        .gap(theme::abstand::XS)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(280.0)
+        .width(288.0)
         .show(|ui| {
-            if ui.button("Lernen: im Plugin-Fenster einen Regler bewegen").clicked() {
+            malen::menue_buendig(ui);
+            if malen::menue_eintrag(ui, "Lernen: im Plugin-Fenster einen Regler bewegen", "", true).clicked() {
                 wahl = Some(Zuordnung::Lernen);
             }
-            ui.separator();
+            malen::menue_trenner(ui);
             let mut such: String = ui.data(|d| d.get_temp(sid)).unwrap_or_default();
-            ui.add(egui::TextEdit::singleline(&mut such).hint_text("Parameter suchen").desired_width(f32::INFINITY));
+            let (sr, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_M), Sense::hover());
+            malen::eingabefeld(ui, sr, sid.with("feld"), &mut such, "Parameter suchen", theme::schrift(theme::FS_TEXT), true);
+            ui.add_space(theme::abstand::XS);
             // Liste vom Plugin (mit allen Parametern), sonst der Stand im Modell
             let infos = param_infos(ctx, engine, &pl.id);
             let liste: Vec<(u32, &str)> = if infos.is_empty() {
@@ -1160,13 +1241,17 @@ fn makro_zuordnen(anker: &egui::Response, pl: &Plugin, ctx: &egui::Context, engi
                 infos.iter().map(|q| (q.id, q.name.as_str())).collect()
             };
             if liste.is_empty() {
-                ui.label(egui::RichText::new("Das Plugin hat noch keine Parameter gemeldet.").color(theme::T_3));
+                ui.horizontal(|ui| {
+                    ui.add_space(theme::abstand::M);
+                    ui.label(egui::RichText::new("Das Plugin hat noch keine Parameter gemeldet.").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+                });
             }
             let s = such.to_lowercase();
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                malen::menue_buendig(ui);
                 for q in liste.iter().map(|(id, name)| ParamZeile { id: *id, name }).filter(|q| s.is_empty() || q.name.to_lowercase().contains(&s)).take(400) {
                     let belegt = pl.makros.iter().any(|m| m.param_id == q.id);
-                    if ui.add_enabled(!belegt, egui::Button::new(q.name).frame_when_inactive(false)).clicked() {
+                    if malen::menue_eintrag(ui, q.name, if belegt { malen::HAKEN } else { "" }, !belegt).clicked() {
                         wahl = Some(Zuordnung::Parameter(q.id, q.name.to_string()));
                     }
                 }

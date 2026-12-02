@@ -25,6 +25,7 @@
 //! * Spitzenwert (rechts neben dem Faderwert): Klick setzt ihn zurück.
 use crate::geraete;
 use crate::lautheit;
+use crate::malen;
 use crate::theme;
 use crate::widgets::{self, ReglerStil, Schalter};
 use crate::zustand::Auswahl;
@@ -287,19 +288,20 @@ pub fn ausgang_menue(ui: &mut Ui, ausgang: &mut Ausgang, busse: &[Bus], erlaubt:
 
 fn ausgang_menue_liste(ui: &mut Ui, ausgang: &mut Ausgang, busse: &[(&str, &str)], erlaubt: &dyn Fn(&str) -> bool) -> bool {
     let mut geaendert = false;
-    if ui.selectable_label(*ausgang == Ausgang::Master, "Master").clicked() {
+    malen::menue_buendig(ui);
+    if malen::menue_eintrag(ui, "Master", if *ausgang == Ausgang::Master { malen::HAKEN } else { "" }, true).clicked() {
         *ausgang = Ausgang::Master;
         geaendert = true;
         ui.close();
     }
     if !busse.is_empty() {
-        ui.separator();
+        malen::menue_trenner(ui);
     }
     for (id, name) in busse {
         let an = matches!(ausgang, Ausgang::Bus(b) if b == id);
         let ok = erlaubt(id);
-        let r = ui.add_enabled(ok, egui::Button::selectable(an, *name));
-        let r = if ok { r } else { r.on_disabled_hover_text("Würde eine Schleife bilden") };
+        let r = malen::menue_eintrag(ui, name, if an { malen::HAKEN } else { "" }, ok);
+        let r = if ok { r } else { r.on_hover_text("Würde eine Schleife bilden") };
         if r.clicked() {
             *ausgang = Ausgang::Bus(id.to_string());
             geaendert = true;
@@ -331,6 +333,8 @@ pub fn kopf_rechts(ui: &mut Ui, projekt: &mut Projekt) -> Option<String> {
     }
     egui::Popup::from_response(&resp)
         .kind(egui::PopupKind::Menu)
+        .frame(malen::menue_rahmen())
+        .gap(theme::abstand::XS)
         .layout(egui::Layout::top_down_justified(egui::Align::Min))
         .open_memory(None)
         .align(egui::RectAlign::BOTTOM_END)
@@ -346,10 +350,11 @@ pub fn kopf_rechts(ui: &mut Ui, projekt: &mut Projekt) -> Option<String> {
 /// Menüeinträge „Return-Bus“ / „Gruppen-Bus“.
 fn bus_art_menue(ui: &mut Ui) -> Option<BusArt> {
     let mut art = None;
-    if ui.button("Return-Bus").on_hover_text("Für Hall, Delay …: jeder Kanal bekommt einen Send-Regler").clicked() {
+    malen::menue_buendig(ui);
+    if malen::menue_eintrag(ui, "Return-Bus", "", true).on_hover_text("Für Hall, Delay …: jeder Kanal bekommt einen Send-Regler").clicked() {
         art = Some(BusArt::Return);
     }
-    if ui.button("Gruppen-Bus").on_hover_text("Kanäle zusammenfassen: über den Ausgang eines Kanals wählen").clicked() {
+    if malen::menue_eintrag(ui, "Gruppen-Bus", "", true).on_hover_text("Kanäle zusammenfassen: über den Ausgang eines Kanals wählen").clicked() {
         art = Some(BusArt::Gruppe);
     }
     art
@@ -573,7 +578,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                         ui.painter().rect_filled(
                             Rect::from_min_size(r.min, vec2(r.width() - 1.0, 2.0)),
                             0.0,
-                            egui::Color32::from_rgb(0x52, 0xB8, 0xEC),
+                            theme::EIS,
                         );
                     }
                 }
@@ -771,7 +776,7 @@ fn kanalzug(
     let bg = match art {
         _ if ausgewaehlt && art != ZugArt::Master => widgets::ZUG_AKTIV,
         ZugArt::Spur => theme::PANEL,
-        ZugArt::KitZeile | ZugArt::NebenAusgang => egui::Color32::from_rgb(0x16, 0x17, 0x1C),
+        ZugArt::KitZeile | ZugArt::NebenAusgang => theme::ZUG_UNTERKANAL,
         ZugArt::Bus => widgets::ZUG_BUS,
         ZugArt::Master => widgets::ZUG_MASTER,
     };
@@ -809,12 +814,14 @@ fn kanalzug(
 
     if ist_ordner_stapel {
         // OSY-31: reiner Ordner-Stapel (kein eigener Audio-Bus) zeigt eine ruhige Kennzeichnung
-        let badge_r = zeile(y, 20.0);
-        p.rect_filled(badge_r, 3.0, theme::CTL);
-        p.text(badge_r.center(), Align2::CENTER_CENTER, "Ordner-Stapel", theme::schrift_medium(10.5), theme::T_2);
-        let mitte_y = (badge_r.bottom() + (rect.bottom() - name_h - ms_h - 10.0)) * 0.5;
-        p.text(pos2(rect.center().x, mitte_y - 7.0), Align2::CENTER_CENTER, "Stumm & Solo", theme::schrift(10.5), theme::T_3);
-        p.text(pos2(rect.center().x, mitte_y + 7.0), Align2::CENTER_CENTER, "gemeinsam", theme::schrift(10.5), theme::T_3);
+        let badge_r = zeile(y, theme::H_S);
+        p.rect_filled(badge_r, theme::ecke_m(), theme::CTL);
+        p.text(badge_r.center(), Align2::CENTER_CENTER, "Ordner-Stapel", theme::schrift_medium(theme::FS_KLEIN), theme::T_2);
+        let unten_grenze = rect.bottom() - name_h - ms_h - theme::abstand::L;
+        malen::hlinie(&p, l, rr, badge_r.bottom() + theme::abstand::M, theme::HAIR);
+        let mitte_y = (badge_r.bottom() + theme::abstand::M + unten_grenze) * 0.5;
+        p.text(pos2(rect.center().x, mitte_y - 7.0), Align2::CENTER_CENTER, "Stumm & Solo", theme::schrift(theme::FS_KLEIN), theme::T_3);
+        p.text(pos2(rect.center().x, mitte_y + 7.0), Align2::CENTER_CENTER, "gemeinsam", theme::schrift(theme::FS_KLEIN), theme::T_3);
     } else {
         // --- EQ-Vorschau (wie in Logic): Kurve des ersten Kanal-EQ, sonst leeres Feld „EQ“
         if crate::eigen::eq_feld_sichtbar(kanal) {
@@ -849,20 +856,24 @@ fn kanalzug(
                     // letzter Platz: die übrigen Returns im Menü
                     let rest = &u.returns[sichtbar - 1..];
                     let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
-                    let farbe = if resp.hovered() { theme::T_HI } else { theme::T_2 };
-                    p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), 3.0, theme::CTL);
-                    p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(11.0), farbe);
-                    p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(10.0), theme::T_3);
-                    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.set_max_width(4.0 * 44.0);
-                            for (n, r) in rest.iter().enumerate() {
-                                let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
-                                let m = pos2(zelle.center().x, zelle.top() + 15.0);
-                                send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
-                            }
+                    let (mbg, mfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
+                    p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), theme::ecke_m(), mbg.unwrap_or(theme::CTL));
+                    p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(theme::FS_NEBEN), mfg);
+                    p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(theme::FS_KLEIN), theme::T_3);
+                    egui::Popup::menu(&resp)
+                        .frame(malen::menue_rahmen())
+                        .gap(theme::abstand::XS)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.set_max_width(4.0 * 44.0);
+                                for (n, r) in rest.iter().enumerate() {
+                                    let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
+                                    let m = pos2(zelle.center().x, zelle.top() + 15.0);
+                                    send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
+                                }
+                            });
                         });
-                    });
                 } else {
                     let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
                     send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
@@ -879,10 +890,10 @@ fn kanalzug(
             _ => None,
         };
         if art == ZugArt::Master {
-            p.rect_filled(aus_rect, 3.0, theme::CTL);
-            p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(11.0), theme::T_2);
+            p.rect_filled(aus_rect, theme::ecke_m(), theme::CTL);
+            p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(theme::FS_NEBEN), theme::T_2);
         } else if let Some((eltern_name, art_text)) = summen_ziel {
-            p.rect_filled(aus_rect, 3.0, theme::CTL);
+            p.rect_filled(aus_rect, theme::ecke_m(), theme::CTL);
             let pfeil_r = Rect::from_center_size(pos2(aus_rect.left() + 11.0, aus_rect.center().y), vec2(11.0, 11.0));
             widgets::icon(&p, pfeil_r, widgets::Icon::NachRechts, theme::T_3);
             widgets::text_gekuerzt(
@@ -890,7 +901,7 @@ fn kanalzug(
                 Rect::from_x_y_ranges(aus_rect.left() + 19.0..=aus_rect.right() - 5.0, aus_rect.y_range()),
                 Align2::LEFT_CENTER,
                 eltern_name,
-                theme::schrift(11.0),
+                theme::schrift(theme::FS_NEBEN),
                 theme::T_2,
             );
             ui.interact(aus_rect, id.with("kit-ausgang"), Sense::hover())
@@ -901,24 +912,28 @@ fn kanalzug(
                 Ausgang::Bus(b) => u.busse.iter().find(|(i, _)| i == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
             };
             let resp = widgets::auswahlfeld(ui, aus_rect, id.with("ausgang"), &text);
-            egui::Popup::menu(&resp).show(|ui| {
-                let liste: Vec<(&str, &str)> = u.busse.iter().map(|(i, n)| (i.as_str(), n.as_str())).collect();
-                ausgang_menue_liste(ui, &mut kanal.ausgang, &liste, &|z| ziel_erlaubt(u.kanten, &k, z));
-                ui.separator();
-                if ui.button("Neuer Bus").clicked() {
-                    aktionen.push(Aktion::NeuerBusAlsAusgang(k.clone()));
-                    ui.close();
-                }
-            });
+            egui::Popup::menu(&resp)
+                .frame(malen::menue_rahmen())
+                .gap(theme::abstand::XS)
+                .show(|ui| {
+                    let liste: Vec<(&str, &str)> = u.busse.iter().map(|(i, n)| (i.as_str(), n.as_str())).collect();
+                    ausgang_menue_liste(ui, &mut kanal.ausgang, &liste, &|z| ziel_erlaubt(u.kanten, &k, z));
+                    malen::menue_trenner(ui);
+                    if malen::menue_eintrag(ui, "Neuer Bus", "", true).clicked() {
+                        aktionen.push(Aktion::NeuerBusAlsAusgang(k.clone()));
+                        ui.close();
+                    }
+                });
         }
         y += 19.0 + 5.0;
 
         // --- Automationsmodus (OSY-21): Busse und Master haben ihn nur hier
-        let auto_rect = zeile(y, 18.0);
+        let auto_rect = zeile(y, theme::H_XS);
         crate::automation::modusfeld_kanal(ui, auto_rect, id.with("automation"), &mut kanal.automation);
-        y += 18.0 + 5.0;
+        y += theme::H_XS + 5.0;
 
         // --- Pan (zeigt bei Read den Wert der Kurve, meldet Bewegungen der Automation)
+        // Feste Textbreite („L100“), damit der Drehregler beim Ziehen von C → L100 nicht wackelt
         use crate::automation::regler;
         use osynth_modell::AutomationsZiel;
         let kid = k.pegel_id().to_string();
@@ -926,8 +941,8 @@ fn kanalzug(
         let mut pan = pan_gezeigt;
         let mut v = widgets::pan_zu_regler(pan);
         let pt = widgets::pan_text(pan);
-        let tb = widgets::textbreite(ui, &pt, theme::schrift(11.0));
-        let gruppe_b = 28.0 + 6.0 + tb;
+        let max_tb = widgets::textbreite(ui, "L100", theme::schrift(theme::FS_NEBEN));
+        let gruppe_b = 28.0 + theme::abstand::S + max_tb;
         let gx = (rect.center().x - gruppe_b / 2.0).round();
         let knopf_m = pos2(gx + 14.0, y + 14.0);
         let pan_flaeche = Rect::from_x_y_ranges(l..=rr, y..=y + 28.0);
@@ -936,26 +951,28 @@ fn kanalzug(
             pan = widgets::regler_zu_pan(v);
         }
         regler::bedient(ui.ctx(), &pan_resp, &kid, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
-        p.text(pos2(gx + 34.0, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(11.0), theme::T_2);
+        p.text(pos2(gx + 28.0 + theme::abstand::S, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(theme::FS_NEBEN), if pan_resp.hovered() || pan_resp.dragged() { theme::T } else { theme::T_2 });
         y += 28.0 + 5.0;
 
         // --- Faderwert | Spitzenwert
         let pegel = widgets::pegel_lesen(ui.ctx(), u.status, k.pegel_id());
         let hb = (breite - 3.0) / 2.0;
-        let wert_r = Rect::from_min_size(pos2(l, y), vec2(hb, 18.0));
-        let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, 18.0));
-        p.rect_filled(wert_r, 3.0, theme::WELL);
-        p.rect_filled(spitze_r, 3.0, theme::WELL);
+        let wert_r = Rect::from_min_size(pos2(l, y), vec2(hb, theme::H_XS));
+        let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, theme::H_XS));
+        let spitze_resp = ui.interact(spitze_r, id.with("spitze"), Sense::click());
+        p.rect_filled(wert_r, theme::ecke_m(), theme::WELL);
+        let spitze_bg = if spitze_resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.05) } else { theme::WELL };
+        p.rect_filled(spitze_r, theme::ecke_m(), spitze_bg);
         let db_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
         let mut db = db_gezeigt;
-        p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(11.0), theme::T);
+        p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(theme::FS_NEBEN), theme::T);
         let max = pegel.max_db as f64;
-        let spitze_farbe = if max > 0.0 { theme::RED } else { theme::T_3 };
-        p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(11.0), spitze_farbe);
-        if ui.interact(spitze_r, id.with("spitze"), Sense::click()).clicked() {
+        let spitze_farbe = if max > 0.0 { theme::RED } else if spitze_resp.hovered() { theme::T_2 } else { theme::T_3 };
+        p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(theme::FS_NEBEN), spitze_farbe);
+        if spitze_resp.on_hover_text("Spitzenwert zurücksetzen").clicked() {
             widgets::pegel_max_zuruecksetzen(ui.ctx(), k.pegel_id());
         }
-        y += 18.0 + 5.0;
+        y += theme::H_XS + 5.0;
 
         // --- Fader-Zone bis über M/S und Namen
         let fz_unten = rect.bottom() - name_h - 5.0 - ms_h - 5.0;
@@ -1012,8 +1029,10 @@ fn kanalzug(
             };
             let kr = ui.interact(klapp_rect, id.with("kit-klapp"), Sense::click());
             kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
-            if kr.hovered() {
-                p.rect_filled(klapp_rect, 0.0, egui::Color32::from_white_alpha(24));
+            if kr.is_pointer_button_down_on() {
+                p.rect_filled(klapp_rect, 0.0, theme::deckend(theme::SCHWARZ, 0.16));
+            } else if kr.hovered() {
+                p.rect_filled(klapp_rect, 0.0, theme::deckend(theme::WEISS, 0.10));
             }
             klapp_dreieck(&p, klapp_rect.center(), **aufgeklappt, widgets::NAME_TEXT);
             if kr.on_hover_text(tipp).clicked() {
@@ -1030,8 +1049,10 @@ fn kanalzug(
             };
             let kr = ui.interact(klapp_rect, id.with("ordner-klapp"), Sense::click());
             kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
-            if kr.hovered() {
-                p.rect_filled(klapp_rect, 0.0, egui::Color32::from_white_alpha(24));
+            if kr.is_pointer_button_down_on() {
+                p.rect_filled(klapp_rect, 0.0, theme::deckend(theme::SCHWARZ, 0.16));
+            } else if kr.hovered() {
+                p.rect_filled(klapp_rect, 0.0, theme::deckend(theme::WEISS, 0.10));
             }
             klapp_dreieck(&p, klapp_rect.center(), !**eingeklappt, widgets::NAME_TEXT);
             if kr.on_hover_text(tipp).clicked() {
@@ -1046,8 +1067,10 @@ fn kanalzug(
             let plus_r = Rect::from_min_size(pos2(name_r.right() - kb - 2.0, name_r.center().y - kb * 0.5), vec2(kb, kb));
             let pr = ui.interact(plus_r, id.with("multiout-plus"), if kann_plus { Sense::click() } else { Sense::hover() });
             pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, kann_plus, "Neben-Ausgang hinzufügen"));
-            if kann_plus && pr.hovered() {
-                p.rect_filled(plus_r, 2.0, egui::Color32::from_white_alpha(30));
+            if kann_plus && pr.is_pointer_button_down_on() {
+                p.rect_filled(plus_r, theme::ecke_s(), theme::deckend(theme::SCHWARZ, 0.18));
+            } else if kann_plus && pr.hovered() {
+                p.rect_filled(plus_r, theme::ecke_s(), theme::deckend(theme::WEISS, 0.12));
             }
             let fg_p = if kann_plus { widgets::NAME_TEXT } else { widgets::NAME_TEXT.gamma_multiply(0.35) };
             let c = plus_r.center();
@@ -1061,8 +1084,10 @@ fn kanalzug(
                 let minus_r = Rect::from_min_size(pos2(plus_r.left() - kb - 1.0, name_r.center().y - kb * 0.5), vec2(kb, kb));
                 let mr = ui.interact(minus_r, id.with("multiout-minus"), Sense::click());
                 mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Neben-Ausgang entfernen"));
-                if mr.hovered() {
-                    p.rect_filled(minus_r, 2.0, egui::Color32::from_white_alpha(30));
+                if mr.is_pointer_button_down_on() {
+                    p.rect_filled(minus_r, theme::ecke_s(), theme::deckend(theme::SCHWARZ, 0.18));
+                } else if mr.hovered() {
+                    p.rect_filled(minus_r, theme::ecke_s(), theme::deckend(theme::WEISS, 0.12));
                 }
                 let cm = minus_r.center();
                 p.line_segment([pos2(cm.x - 3.5, cm.y), pos2(cm.x + 3.5, cm.y)], egui::Stroke::new(1.4, widgets::NAME_TEXT));
@@ -1077,9 +1102,9 @@ fn kanalzug(
     }
     let name_id = id.with("name");
     let text_r = Rect::from_x_y_ranges(text_l..=text_r_ende, name_r.y_range());
-    let bearbeitet = art != ZugArt::Master && widgets::umbenennen_feld(ui, text_r, name_id, name, theme::schrift_semibold(11.5));
+    let bearbeitet = art != ZugArt::Master && widgets::umbenennen_feld(ui, text_r, name_id, name, theme::schrift_semibold(theme::FS_NEBEN));
     if !bearbeitet {
-        widgets::text_gekuerzt(&p, text_r, Align2::CENTER_CENTER, name, theme::schrift_semibold(11.5), widgets::NAME_TEXT);
+        widgets::text_gekuerzt(&p, text_r, Align2::CENTER_CENTER, name, theme::schrift_semibold(theme::FS_NEBEN), widgets::NAME_TEXT);
     }
     if art != ZugArt::Master {
         let klick_r = Rect::from_x_y_ranges(klapp_rect.right().max(name_r.left())..=rechts_ende, name_r.y_range());
@@ -1091,68 +1116,71 @@ fn kanalzug(
             widgets::umbenennen_starten(ui.ctx(), name_id, name);
         }
         nr.context_menu(|ui| {
+            malen::menue_buendig(ui);
             if let ZugZusatz::KitSumme { aufgeklappt, zeilen } = &mut zusatz {
                 let text = if **aufgeklappt {
                     format!("Drum-Kit-Zeilen einklappen ({zeilen})")
                 } else {
                     format!("Drum-Kit-Zeilen aufklappen ({zeilen})")
                 };
-                if ui.button(text).clicked() {
+                if malen::menue_eintrag(ui, &text, "", true).clicked() {
                     **aufgeklappt = !**aufgeklappt;
                     ui.close();
                 }
-                ui.separator();
+                malen::menue_trenner(ui);
             }
             if let ZugZusatz::MultiOutEltern { verfuegbar, aktiv } = &zusatz {
                 let kann_plus = *verfuegbar == 0 || *aktiv < *verfuegbar;
-                if ui.add_enabled(kann_plus, egui::Button::new("Neben-Ausgang hinzufügen")).clicked() {
+                if malen::menue_eintrag(ui, "Neben-Ausgang hinzufügen", "", kann_plus).clicked() {
                     aktionen.push(Aktion::NebenAusgangHinzu(k.pegel_id().to_string()));
                     ui.close();
                 }
-                if *aktiv > 0 && ui.button("Letzten Neben-Ausgang entfernen").clicked() {
+                if *aktiv > 0 && malen::menue_eintrag(ui, "Letzten Neben-Ausgang entfernen", "", true).clicked() {
                     aktionen.push(Aktion::NebenAusgangEntfernen { spur: k.pegel_id().to_string(), ausgang: None });
                     ui.close();
                 }
-                ui.separator();
+                malen::menue_trenner(ui);
             }
             if let KanalId::NebenAusgang { spur, ausgang } = &k {
-                if ui.button("Neben-Ausgang entfernen").clicked() {
+                if malen::menue_eintrag(ui, "Neben-Ausgang entfernen", "", true).clicked() {
                     aktionen.push(Aktion::NebenAusgangEntfernen { spur: spur.clone(), ausgang: Some(ausgang.clone()) });
                     ui.close();
                 }
-                ui.separator();
+                malen::menue_trenner(ui);
             }
-            ui.label(egui::RichText::new("Farbe").font(theme::schrift_semibold(12.0)).color(theme::T_2));
-            if let Some(f) = widgets::farbwahl(ui, *farbe) {
-                *farbe = f;
-                ui.close();
-            }
-            if ui.button("Umbenennen").clicked() {
+            malen::menue_titel(ui, "Farbe");
+            ui.horizontal(|ui| {
+                ui.add_space(theme::abstand::M);
+                if let Some(f) = widgets::farbwahl(ui, *farbe) {
+                    *farbe = f;
+                    ui.close();
+                }
+            });
+            ui.add_space(theme::abstand::XS);
+            if malen::menue_eintrag(ui, "Umbenennen", "", true).clicked() {
                 widgets::umbenennen_starten(ui.ctx(), name_id, name);
                 ui.close();
             }
             if art == ZugArt::Bus {
-                ui.separator();
+                malen::menue_trenner(ui);
                 if let ZugZusatz::ImArrangement(im_arr) = &mut zusatz
-                    && ui
-                        .checkbox(*im_arr, "Im Arrangement anzeigen")
+                    && malen::menue_eintrag(ui, "Im Arrangement anzeigen", if **im_arr { malen::HAKEN } else { "" }, true)
                         .on_hover_text("Zeigt diesen Bus als eigene Spur im Arrangement zum Automatisieren (OSY-64)")
-                        .changed()
+                        .clicked()
                 {
+                    **im_arr = !**im_arr;
                     ui.close();
                 }
-                let mut r = ist_return;
-                if ui
-                    .checkbox(&mut r, "Return-Bus")
+                if malen::menue_eintrag(ui, "Return-Bus", if ist_return { malen::HAKEN } else { "" }, true)
                     .on_hover_text("Jeder Kanal bekommt einen Send-Regler für diesen Bus")
-                    .changed()
+                    .clicked()
                 {
-                    aktionen.push(Aktion::ReturnSetzen(k.pegel_id().to_string(), r));
+                    aktionen.push(Aktion::ReturnSetzen(k.pegel_id().to_string(), !ist_return));
                     ui.close();
                 }
-                ui.separator();
+                malen::menue_trenner(ui);
                 let hinweis = if ENTF_LOESCHT_BUS { "Auch mit Entf, wenn der Bus ausgewählt ist. Strg+Z holt ihn zurück." } else { "Strg+Z holt ihn zurück." };
-                if ui.button("Bus löschen").on_hover_text(hinweis).clicked() {
+                if malen::menue_eintrag(ui, "Bus löschen", "", true).on_hover_text(hinweis).clicked() {
                     aktionen.push(Aktion::BusLoeschen(k.pegel_id().to_string()));
                     ui.close();
                 }
@@ -1164,12 +1192,13 @@ fn kanalzug(
             aktionen.push(Aktion::Auswahl(k.clone()));
         }
         mr.context_menu(|ui| {
+            malen::menue_buendig(ui);
             if let ZugZusatz::ImArrangement(im_arr) = &mut zusatz
-                && ui
-                    .checkbox(*im_arr, "Im Arrangement anzeigen")
+                && malen::menue_eintrag(ui, "Im Arrangement anzeigen", if **im_arr { malen::HAKEN } else { "" }, true)
                     .on_hover_text("Zeigt den Master-Kanal als eigene Spur im Arrangement zum Automatisieren (OSY-64)")
-                    .changed()
+                    .clicked()
             {
+                **im_arr = !**im_arr;
                 ui.close();
             }
         });
@@ -1183,6 +1212,7 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
     let ueberlauf = anzahl > plaetze && i + 1 == plaetze;
     let resp = ui.interact(rect, id, Sense::click());
     let p = ui.painter().clone();
+    let ppp = ui.pixels_per_point();
 
     // Plugin aus der Liste hierher gezogen?
     let ablage = crate::spuren::plugin_hover(&resp).is_some();
@@ -1192,16 +1222,21 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
     }
 
     if ueberlauf {
-        p.rect_filled(rect, 3.0, if resp.hovered() { theme::CTL_HI } else { theme::CTL });
-        p.text(rect.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, format!("+{} weitere", anzahl + 1 - plaetze), theme::schrift(11.0), theme::T_2);
-        egui::Popup::menu(&resp).show(|ui| {
-            for pl in kanal.geraete.iter().skip(plaetze - 1) {
-                if ui.button(&pl.name).clicked() {
-                    geraete::fenster_oeffnen_von(u.engine, ui.ctx(), pl);
-                    ui.close();
+        let (ubg, ufg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
+        p.rect_filled(rect, theme::ecke_m(), ubg.unwrap_or(theme::CTL));
+        p.text(rect.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, format!("+{} weitere", anzahl + 1 - plaetze), theme::schrift(theme::FS_NEBEN), if resp.hovered() { ufg } else { theme::T_2 });
+        egui::Popup::menu(&resp)
+            .frame(malen::menue_rahmen())
+            .gap(theme::abstand::XS)
+            .show(|ui| {
+                malen::menue_buendig(ui);
+                for pl in kanal.geraete.iter().skip(plaetze - 1) {
+                    if malen::menue_eintrag(ui, &pl.name, "", true).clicked() {
+                        geraete::fenster_oeffnen_von(u.engine, ui.ctx(), pl);
+                        ui.close();
+                    }
                 }
-            }
-        });
+            });
         return;
     }
 
@@ -1209,17 +1244,12 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
         let pl = &kanal.geraete[i];
         let zustand = geraete::plugin_zustand(u.status, &pl.id);
         let inst = pl.instrument && i == 0;
-        let hover = resp.hovered();
-        let bg = match (inst, hover) {
-            (true, false) => theme::CTL_HI,
-            (true, true) => widgets::schattieren(theme::CTL_HI, 0.05),
-            (false, false) => theme::CTL,
-            (false, true) => theme::CTL_HI,
-        };
-        p.rect_filled(rect, 3.0, bg);
+        let z = theme::Zustand::von(&resp).an(inst);
+        let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, z);
+        p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
         let text_farbe = if pl.umgangen {
             theme::T_3
-        } else if inst {
+        } else if inst || z.hover {
             theme::T_HI
         } else {
             theme::T
@@ -1227,14 +1257,14 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
         // Umgehen-Knopf links beim Überfahren (wie in Logic)
         let knopf = Rect::from_min_size(rect.min, vec2(17.0, rect.height()));
         let mut text_l = rect.left() + 7.0;
-        if hover || pl.umgangen {
-            let farbe = if pl.umgangen { theme::T_3 } else { theme::AMBER };
+        if z.hover || pl.umgangen {
+            let farbe = if pl.umgangen { theme::T_3 } else { theme::AKZENT };
             widgets::icon(&p, Rect::from_center_size(knopf.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)), widgets::Icon::Power, farbe);
             text_l = rect.left() + 17.0;
         }
         let punkt = geraete::zustand_farbe(zustand);
         let text_r = if punkt.is_some() { rect.right() - 12.0 } else { rect.right() - 5.0 };
-        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(text_l..=text_r, rect.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift(11.0), text_farbe);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(text_l..=text_r, rect.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift(theme::FS_NEBEN), text_farbe);
         if let Some(f) = punkt {
             p.circle_filled(pos2(rect.right() - 7.0, rect.center().y), 2.5, f);
         }
@@ -1256,24 +1286,25 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
         let mut entfernen = false;
         let fehler = matches!(zustand, Some(osynth_engine::PluginZustand::Fehler(_)));
         resp.context_menu(|ui| {
+            malen::menue_buendig(ui);
             if fehler {
-                if ui.button("Neu starten").clicked() {
+                if malen::menue_eintrag(ui, "Neu starten", "", true).clicked() {
                     geraete::neu_starten(u.engine, &kanal.geraete[i].id);
                     ui.close();
                 }
-                ui.separator();
+                malen::menue_trenner(ui);
             }
-            if ui.button("Fenster öffnen").clicked() {
+            if malen::menue_eintrag(ui, "Fenster öffnen", "", true).clicked() {
                 geraete::fenster_oeffnen_von(u.engine, ui.ctx(), &kanal.geraete[i]);
                 ui.close();
             }
-            let mut umg = kanal.geraete[i].umgangen;
-            if ui.checkbox(&mut umg, "Umgehen").changed() {
-                kanal.geraete[i].umgangen = umg;
+            let umg = kanal.geraete[i].umgangen;
+            if malen::menue_eintrag(ui, "Umgehen", if umg { malen::HAKEN } else { "" }, true).clicked() {
+                kanal.geraete[i].umgangen = !umg;
                 ui.close();
             }
-            ui.separator();
-            if ui.button("Entfernen").clicked() {
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Entfernen", "", true).clicked() {
                 entfernen = true;
                 ui.close();
             }
@@ -1282,12 +1313,12 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
             kanal.geraete.remove(i);
         }
     } else {
-        let bg = if resp.hovered() { widgets::schattieren(theme::WELL, 0.03) } else { theme::WELL };
-        p.rect_filled(rect, 3.0, bg);
+        let bg = if resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.04) } else { theme::WELL };
+        p.rect_filled(rect, theme::ecke_m(), bg);
         // Nur der erste leere Slot bietet Plugins an; Instrumente nur auf Spuren sinnvoll
         if i == anzahl {
             if resp.hovered() {
-                widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_3);
+                widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_2);
             }
             if let Some(info) = geraete::plugin_auswahl(&resp, art == ZugArt::Spur) {
                 geraete::plugin_einfuegen(kanal, &info, None);
@@ -1295,7 +1326,7 @@ fn insert_slot(ui: &mut Ui, rect: Rect, id: Id, i: usize, plaetze: usize, kanal:
         }
     }
     if ablage {
-        p.rect_stroke(rect, 3.0, egui::Stroke::new(1.0, theme::AMBER), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
     }
 }
 
@@ -1309,7 +1340,7 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
     let mut stil = ReglerStil::mixer(false);
     let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
     let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
-    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(10.0), theme::T_3);
+    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), theme::T_3);
     if !erlaubt {
         stil.gedimmt = true;
         widgets::regler_zeichnen(&p, mitte, 0.0, &stil);
@@ -1348,11 +1379,18 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
     let resp = resp.on_hover_text(text);
     let mut entfernen = false;
     resp.context_menu(|ui| {
-        ui.label(egui::RichText::new(ret_name).font(theme::schrift_semibold(12.0)).color(theme::T_2));
+        malen::menue_buendig(ui);
+        malen::menue_titel(ui, ret_name);
         // Eintrag erst anlegen, wenn wirklich etwas umgestellt wird
         let (mut vor, mut aus) = idx.map(|i| (kanal.sends[i].vor_fader, kanal.sends[i].aus)).unwrap_or((false, false));
-        let a = ui.checkbox(&mut vor, "Vor dem Fader").changed();
-        let b = ui.checkbox(&mut aus, "Aus").changed();
+        let a = malen::menue_eintrag(ui, "Vor dem Fader", if vor { malen::HAKEN } else { "" }, true).clicked();
+        if a {
+            vor = !vor;
+        }
+        let b = malen::menue_eintrag(ui, "Aus", if aus { malen::HAKEN } else { "" }, true).clicked();
+        if b {
+            aus = !aus;
+        }
         if a || b {
             let i = idx.unwrap_or_else(|| {
                 kanal.sends.push(neuer_send(ret_id.to_string(), widgets::STILLE_DB));
@@ -1360,9 +1398,10 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
             });
             kanal.sends[i].vor_fader = vor;
             kanal.sends[i].aus = aus;
+            ui.close();
         }
-        ui.separator();
-        if ui.button("Zurücksetzen (−∞)").clicked() {
+        malen::menue_trenner(ui);
+        if malen::menue_eintrag(ui, "Zurücksetzen (−∞)", "", true).clicked() {
             entfernen = true;
             ui.close();
         }
