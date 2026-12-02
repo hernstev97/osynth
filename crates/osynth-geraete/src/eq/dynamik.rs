@@ -459,6 +459,18 @@ pub const ATTACK_MAX_MS: [(f64, f64); 8] = [(10.0, 110.6), (30.0, 108.5), (100.0
 pub const ATTACK_FREQ_FAKTOR: [(f64, f64); 6] = [(0.1, 0.1), (0.3, 0.3), (1.0, 1.0), (3.0, 2.3), (10.0, 3.1), (40.0, 3.9)];
 /// Kürzeste Attack-Zeit (0 %) der Glocke in ms über der Güte (Zählung des Vorbilds) (M)
 pub const ATTACK_MIN_MS: [(f64, f64); 5] = [(0.1, 4.45), (0.3, 3.38), (1.0, 1.07), (3.0, 0.12), (10.0, 0.10)];
+/// Nahe der halben Abtastrate reagiert das Vorbild schneller und mit engerem Knie (M bei
+/// 12 kHz und 48 kHz Abtastrate: Attack 0 % bei Q 0,1 / 0,3 / 1 / 3 in 3,11 / 1,96 / 0,81 /
+/// 0,12 ms statt 4,4 / 3,3 / 1,04 / 0,22 ms bei 3 kHz; Knie bei Q 1 wie sonst ab Q 1,41). Bis
+/// [`HOCH_VON_HZ`] gelten die Tabellen oben, ab [`HOCH_BIS_HZ`] diese, dazwischen gleitet es
+/// über den Logarithmus der Frequenz. (A: Zwischen 3 und 12 kHz gibt es keine Messung, und ob
+/// es an der Frequenz oder am Abstand zur halben Abtastrate hängt, auch nicht.)
+pub const HOCH_VON_HZ: f64 = 3000.0;
+pub const HOCH_BIS_HZ: f64 = 12_000.0;
+/// Kürzeste Attack-Zeit (0 %) der Glocke in ms über der Güte bei [`HOCH_BIS_HZ`] (M)
+pub const ATTACK_MIN_HOCH_MS: [(f64, f64); 5] = [(0.1, 3.1), (0.3, 1.96), (1.0, 0.80), (3.0, 0.05), (10.0, 0.10)];
+/// Bei [`HOCH_BIS_HZ`] zählt für das Knie die Güte mal diesem Faktor (M bei Q 1; A sonst)
+pub const KNIE_HOCH_FAKTOR: f64 = 1.41;
 /// Shelf: kürzeste Attack-Zeit in ms und Faktor zur wirksamen Frequenz (M bei 1 kHz, A sonst)
 pub const ATTACK_TIEF: (f64, f64) = (2.73, 0.04);
 pub const ATTACK_HOCH: (f64, f64) = (2.17, 3.0);
@@ -504,13 +516,23 @@ pub fn tabelle(x: f64, punkte: &[(f64, f64)]) -> f64 {
     letzter.1
 }
 
-/// Breite des Knies in dB für ein Band der Art `typ` mit der Güte `q_vorbild` (Zählung des
-/// Vorbilds, [`guete_vorbild`]) und der Dynamik `dynamik_db`. (M)
-pub fn knie_breite(typ: EqTyp, q_vorbild: f64, dynamik_db: f64) -> f64 {
+/// Anteil 0 … 1, mit dem bei der Bandfrequenz `frequenz` die Werte nahe der halben Abtastrate
+/// gelten ([`HOCH_VON_HZ`] … [`HOCH_BIS_HZ`]).
+fn hoch_anteil(frequenz: f64) -> f64 {
+    ((frequenz.max(1.0) / HOCH_VON_HZ).ln() / (HOCH_BIS_HZ / HOCH_VON_HZ).ln()).clamp(0.0, 1.0)
+}
+
+/// Breite des Knies in dB für ein Band der Art `typ` bei `frequenz` mit der Güte `q_vorbild`
+/// (Zählung des Vorbilds, [`guete_vorbild`]) und der Dynamik `dynamik_db`. (M)
+pub fn knie_breite(typ: EqTyp, frequenz: f64, q_vorbild: f64, dynamik_db: f64) -> f64 {
     let grund = match typ {
         EqTyp::TiefenRegal => KNIE_TIEF_DB,
         EqTyp::HoehenRegal => KNIE_HOCH_DB,
-        _ => tabelle(q_vorbild, &KNIE_GLOCKE),
+        _ => {
+            let t = hoch_anteil(frequenz);
+            let unten = tabelle(q_vorbild, &KNIE_GLOCKE);
+            if t > 0.0 { unten + t * (tabelle(q_vorbild * KNIE_HOCH_FAKTOR, &KNIE_GLOCKE) - unten) } else { unten }
+        }
     };
     grund + KNIE_JE_DB2 * dynamik_db * dynamik_db
 }
@@ -542,7 +564,11 @@ pub fn attack_s(typ: EqTyp, frequenz: f64, q_vorbild: f64, anteil: f64) -> f64 {
     let kurz = match typ {
         EqTyp::TiefenRegal => ATTACK_TIEF.0,
         EqTyp::HoehenRegal => ATTACK_HOCH.0,
-        _ => tabelle(q_vorbild, &ATTACK_MIN_MS),
+        _ => {
+            let t = hoch_anteil(frequenz);
+            let unten = tabelle(q_vorbild, &ATTACK_MIN_MS);
+            if t > 0.0 { unten + t * (tabelle(q_vorbild, &ATTACK_MIN_HOCH_MS) - unten) } else { unten }
+        }
     };
     let lang = tabelle(wirksame_frequenz(typ, frequenz, q_vorbild), &ATTACK_MAX_MS).max(kurz);
     let p = anteil.clamp(0.0, 1.0);
@@ -840,7 +866,7 @@ mod tests {
             (12.0, &[(-2.0, 0.517), (0.0, 1.327), (4.0, 4.075), (20.0, 12.0)]),
         ];
         for (dynamik, punkte) in messung {
-            let w = knie_breite(EqTyp::Glocke, q, dynamik);
+            let w = knie_breite(EqTyp::Glocke, 1000.0, q, dynamik);
             for (d, soll) in punkte {
                 let ist = kennlinie2_betrag(*d, dynamik, w);
                 assert!((ist - soll).abs() < 0.06, "Dynamik {dynamik} dB, {d} dB über der Schwelle: {ist:.3} statt {soll:.3}");
@@ -861,7 +887,7 @@ mod tests {
     fn knie_folgt_guete_dynamik_und_art() {
         // (Güte am Vorbild, Dynamik, gemessene Breite), Referenz `k_knie_*`
         for (q_v, r, soll) in [(0.1, -3.0, 18.45), (0.3, -9.0, 17.35), (0.5, -18.0, 24.45), (0.71, -9.0, 10.30), (1.0, -3.0, 4.30), (1.0, -9.0, 7.75), (1.0, -18.0, 19.10), (1.41, -9.0, 6.85), (4.0, -9.0, 6.75), (40.0, -18.0, 18.20), (1.0, -30.0, 45.95)] {
-            let ist = knie_breite(EqTyp::Glocke, q_v, r);
+            let ist = knie_breite(EqTyp::Glocke, 1000.0, q_v, r);
             assert!((ist - soll).abs() < 0.3, "Q {q_v}, Dynamik {r}: {ist:.2} statt {soll:.2}");
         }
         // Güte in der Zählung des Vorbilds. Aktueller Rechenstand: jede Art √2 · q. Shelf aus
@@ -880,8 +906,11 @@ mod tests {
         }
         assert!((detektor_guete(0.71) - 0.762).abs() < 0.005);
         assert_eq!((detektor_guete(1e-9), detektor_guete(1e9)), DETEKTOR_Q_GRENZEN);
-        assert!((knie_breite(EqTyp::TiefenRegal, 0.5, -9.0) - 14.8).abs() < 0.2);
-        assert!((knie_breite(EqTyp::HoehenRegal, 0.5, -9.0) - 12.55).abs() < 0.2);
+        assert!((knie_breite(EqTyp::TiefenRegal, 1000.0, 0.5, -9.0) - 14.8).abs() < 0.2);
+        assert!((knie_breite(EqTyp::HoehenRegal, 1000.0, 0.5, -9.0) - 12.55).abs() < 0.2);
+        // nahe der halben Abtastrate ist das Knie enger (Referenz `k_knie_f_12000`: 6,75 dB)
+        assert!((knie_breite(EqTyp::Glocke, 12_000.0, 1.0, -9.0) - 6.75).abs() < 0.1);
+        assert_eq!(knie_breite(EqTyp::Glocke, 3000.0, 1.0, -9.0), knie_breite(EqTyp::Glocke, 100.0, 1.0, -9.0));
         // Tabelle: außerhalb der letzte Wert, dazwischen linear über log x
         assert_eq!(tabelle(0.01, &KNIE_GLOCKE), 18.0);
         assert_eq!(tabelle(99.0, &KNIE_GLOCKE), 2.95);
@@ -903,6 +932,12 @@ mod tests {
             (3000.0, 0.1, 50.0, 7.96),
             (3000.0, 0.1, 100.0, 60.60),
             (12_000.0, 0.3, 100.0, 26.34),
+            (12_000.0, 0.1, 0.0, 3.11),
+            (12_000.0, 0.3, 0.0, 1.96),
+            (12_000.0, 0.3, 50.0, 3.48),
+            (12_000.0, 1.0, 0.0, 0.81),
+            (12_000.0, 1.0, 50.0, 1.99),
+            (3000.0, 0.3, 0.0, 3.34),
             (300.0, 1.0, 100.0, 59.66),
             (100.0, 1.0, 100.0, 93.37),
             (1000.0, 3.0, 100.0, 29.78),
