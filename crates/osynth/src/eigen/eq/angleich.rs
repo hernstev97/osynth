@@ -83,6 +83,9 @@ struct Stand {
     /// Zahl der Bänder, die der Schieber zuletzt verlangt hat (0 = nichts verlangt). Läuft
     /// gerade eine Rechnung, wird der Wunsch danach erfüllt.
     wunsch: usize,
+    /// neuer Name des gewählten Bezugsspektrums, solange er getippt wird; `true`: Das Feld
+    /// ist gerade aufgegangen (alles markieren)
+    umbenennen: Option<(String, bool)>,
     ergebnis: Option<Angleich>,
     /// laufende Nummer der letzten angestoßenen Rechnung
     auftrag: u64,
@@ -107,6 +110,7 @@ impl Stand {
             bezug_kurve: None,
             anzahl: 0,
             wunsch: 0,
+            umbenennen: None,
             ergebnis: None,
             auftrag: 0,
             rechnet: false,
@@ -245,6 +249,22 @@ fn kurve_aus(b: &EqBezugsspektrum) -> Kurve {
     let mut db = b.db.clone();
     db.resize(rechnung::RASTER_PUNKTE, EqBezugsspektrum::BODEN_DB);
     Kurve { db }
+}
+
+/// Längster Name eines Bezugsspektrums (Zeichen)
+pub const NAME_LAENGE: usize = 40;
+
+/// Bezugsspektrum `alt` dieses Geräts in `neu` umbenennen. Liefert den neuen Namen, wenn es
+/// geklappt hat: Er ist nicht leer, höchstens [`NAME_LAENGE`] Zeichen lang und im Projekt
+/// (`alle`: die Spektren aller Kanal-EQs) noch frei. Derselbe Name noch einmal ändert nichts.
+pub(crate) fn umbenennen(e: &mut EqEinstellung, alle: &[EqBezugsspektrum], alt: &str, neu: &str) -> Option<String> {
+    let neu: String = neu.trim().chars().take(NAME_LAENGE).collect();
+    if neu.is_empty() || neu == alt || alle.iter().any(|b| b.name == neu) {
+        return None;
+    }
+    let ziel = e.bezugsspektren.iter_mut().find(|b| b.name == alt)?;
+    ziel.name = neu.clone();
+    Some(neu)
 }
 
 /// Zwei Wellenlinien: das Zeichen des Angleichs.
@@ -479,12 +499,60 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 Bezug::Gespeichert(n) => n.clone(),
             };
             let bname = format!("Bezug: {name}");
-            let wresp = vorbild::textknopf(ui, &PAL, fid.with("bezug"), wr, vorbild::Vorsatz::Nichts, &name, &bname, true);
-            vorbild::symbol(&pf, Symbol::PfeilUnten, pos2(wr.right() - 12.0, wr.center().y), 8.0, PAL.text_matt);
+            // Umbenennen: An der Stelle des Knopfs steht ein Textfeld (Enter übernimmt, Esc bricht ab)
+            if let Some((mut text, neu)) = s.umbenennen.take() {
+                let te_id = fid.with("name");
+                pf.rect_filled(wr, 5.0, PAL.bahn);
+                pf.rect_stroke(wr, 5.0, Stroke::new(1.0, PAL.akzent), egui::StrokeKind::Inside);
+                let te = egui::TextEdit::singleline(&mut text).id(te_id).char_limit(NAME_LAENGE).font(theme::schrift(theme::FS_TEXT)).frame(egui::Frame::NONE).margin(vec2(6.0, 2.0)).text_color(PAL.text_hell);
+                let tresp = ui.put(wr, te);
+                tresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Name des Bezugsspektrums"));
+                if neu {
+                    tresp.request_focus();
+                    let mut st = egui::TextEdit::load_state(&ctx, te_id).unwrap_or_default();
+                    st.cursor.set_char_range(Some(egui::text::CCursorRange::select_all_str(&text)));
+                    egui::TextEdit::store_state(&ctx, te_id, st);
+                }
+                let (esc, enter) = ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::Escape), i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)));
+                if esc {
+                    // nichts ändern
+                } else if enter || (tresp.lost_focus() && !neu) {
+                    let alle = gespeicherte(e, rahmen, u.plugin_id);
+                    if let Bezug::Gespeichert(alt) = s.wahl.clone()
+                        && let Some(neuer) = umbenennen(e, &alle, &alt, &text)
+                    {
+                        s.wahl = Bezug::Gespeichert(neuer);
+                    }
+                } else {
+                    s.umbenennen = Some((text, false));
+                }
+            }
+            let wresp = if s.umbenennen.is_some() {
+                // der Knopf ruht, solange getippt wird (kein Menü unter dem Textfeld)
+                ui.interact(Rect::NOTHING, fid.with("bezug"), Sense::hover())
+            } else {
+                let r = vorbild::textknopf(ui, &PAL, fid.with("bezug"), wr, vorbild::Vorsatz::Nichts, &name, &bname, true);
+                vorbild::symbol(&pf, Symbol::PfeilUnten, pos2(wr.right() - 12.0, wr.center().y), 8.0, PAL.text_matt);
+                r
+            };
             let gesichert = gespeicherte(e, rahmen, u.plugin_id);
             let mut neue_wahl: Option<Bezug> = ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<Bezug>>(wahl_id(u.plugin_id)).take());
+            // das gewählte Spektrum gibt es nicht mehr (gelöscht, umbenannt und zurückgenommen):
+            // zurück auf den eigenen Eingang
+            if neue_wahl.is_none()
+                && let Bezug::Gespeichert(n) = &s.wahl
+                && !gesichert.iter().any(|b| b.name == *n)
+            {
+                neue_wahl = Some(Bezug::Eingang);
+            }
             let mut sichern = false;
             let kann_sichern = es;
+            // Umbenennen und Löschen gelten dem gewählten Spektrum; es muss bei diesem Gerät liegen
+            let gewaehlt_fest = match &s.wahl {
+                Bezug::Gespeichert(n) => Some((n.clone(), e.bezugsspektren.iter().any(|b| b.name == *n))),
+                _ => None,
+            };
+            let (mut umbenennen_beginnen, mut loeschen) = (false, false);
             egui::Popup::menu(&wresp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(280.0).show(|ui| {
                 malen::menue_buendig(ui);
                 ui.set_min_width(280.0 - theme::abstand::L);
@@ -523,7 +591,31 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                         ui.close();
                     }
                 }
+                if let Some((n, hier)) = &gewaehlt_fest {
+                    malen::menue_trenner(ui);
+                    if malen::menue_eintrag(ui, &format!("„{n}“ umbenennen …"), "", *hier).clicked() {
+                        umbenennen_beginnen = true;
+                        ui.close();
+                    }
+                    if malen::menue_eintrag(ui, &format!("„{n}“ löschen"), "", *hier).clicked() {
+                        loeschen = true;
+                        ui.close();
+                    }
+                    if !*hier {
+                        malen::menue_eintrag(ui, "(liegt bei einer anderen Instanz)", "", false);
+                    }
+                }
             });
+            if let Some((n, true)) = &gewaehlt_fest {
+                if umbenennen_beginnen {
+                    s.umbenennen = Some((n.clone(), true));
+                }
+                if loeschen {
+                    e.bezugsspektren.retain(|b| b.name != *n);
+                    // ohne das Spektrum gilt wieder der eigene Eingang als Bezug
+                    neue_wahl = Some(Bezug::Eingang);
+                }
+            }
             if sichern
                 && let Some(k) = &s.eingang_kurve
             {
@@ -604,6 +696,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                     rechnen(&ctx, &mut s, ziel);
                 }
             }
+            vorbild::schieber_knauf(&pf, &PAL, sr, neu, vorbild::Knauf::Griff, sresp.hovered() || sresp.dragged());
             pf.text(pos2(sr.right() + 14.0, sr.center().y), Align2::LEFT_CENTER, if s.rechnet && s.ergebnis.is_none() { "…".to_string() } else { format!("{}", s.ergebnis.as_ref().map(|a| a.baender.len()).unwrap_or(n)) }, theme::schrift_semibold(theme::FS_BASIS), PAL.akzent);
             malen::text_gesperrt(&pf, pos2(sr.center().x, sr.bottom() + 9.0), Align2::CENTER_CENTER, "ZAHL DER BÄNDER", theme::schrift(theme::FS_MIKRO), PAL.text_schwach, 0.6);
             let fr2 = Rect::from_min_size(pos2(rect.right() - 92.0, reihe_y), vec2(80.0, 22.0));
@@ -632,5 +725,38 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     if schliessen {
         self::schliessen(&ctx, u.plugin_id);
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bezugsspektrum_umbenennen() {
+        let mut e = EqEinstellung::default();
+        e.bezugsspektren.push(EqBezugsspektrum::neu("Stimme 1", &[-40.0; 4]));
+        e.bezugsspektren.push(EqBezugsspektrum::neu("Stimme 2", &[-50.0; 4]));
+        let fremd = EqBezugsspektrum::neu("Bass 1", &[-30.0; 4]);
+        // umbenennen mit der Liste aller Spektren des Projekts, wie sie vor dem Aufruf steht
+        let um = |e: &mut EqEinstellung, alt: &str, neu: &str| {
+            let alle: Vec<EqBezugsspektrum> = e.bezugsspektren.iter().cloned().chain([fremd.clone()]).collect();
+            umbenennen(e, &alle, alt, neu)
+        };
+        // neuer, freier Name: gekürzt um Leerzeichen am Rand
+        assert_eq!(um(&mut e, "Stimme 1", "  Refrain  "), Some("Refrain".into()));
+        assert_eq!(e.bezugsspektren[0].name, "Refrain");
+        assert_eq!(e.bezugsspektren[0].db, [-40.0; 4], "Umbenennen ändert die Pegel");
+        // leer, derselbe Name, ein vergebener Name (auch bei einer anderen Instanz): nichts
+        for name in ["", "   ", "Refrain", "Stimme 2", "Bass 1"] {
+            assert_eq!(um(&mut e, "Refrain", name), None, "{name:?}");
+        }
+        assert_eq!(e.bezugsspektren[0].name, "Refrain");
+        // ein Spektrum, das nicht bei diesem Gerät liegt, lässt sich hier nicht umbenennen
+        assert_eq!(um(&mut e, "Bass 1", "Neu"), None);
+        // lange Namen werden gekappt
+        let lang = "x".repeat(100);
+        let neu = um(&mut e, "Refrain", &lang).unwrap();
+        assert_eq!(neu.chars().count(), NAME_LAENGE);
     }
 }

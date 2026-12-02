@@ -18,8 +18,10 @@ use crate::malen;
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use osynth_geraete::Geteilt;
+use osynth_geraete::eq::anzeige::{SPEKTRAL_PUNKTE, SpektralKurve};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
+use osynth_modell::{DynModus, EqBand, EqEinstellung, EqKanal, EqTyp, eq_param};
 use std::sync::Arc;
 
 /// Aufteilung des Fensters (alle Maße in Punkten, siehe `aussehen-eq.md`, Abschnitt 1).
@@ -80,12 +82,16 @@ struct BandKurve {
     punkte: Vec<Pos2>,
     /// zweite Kurve eines dynamischen Bands: Gain plus Bereich
     bereich: Option<Vec<Pos2>>,
+    /// spektrales Band: seine Kurve im Augenblick (statische Kurve plus Regelung je Frequenz)
+    jetzt: Option<Vec<Pos2>>,
 }
 
 pub(crate) struct Kurven {
     g: EqEinstellung,
     a: Achsen,
     dynamik: Vec<i32>,
+    /// Stand der Regelung je Frequenz der spektralen Bänder, für den diese Kurven gelten
+    spektral: Vec<(u8, u32)>,
     baender: Vec<BandKurve>,
     /// Summenkurve je Kanalgruppe; „Stereo“ (alle Kanäle) steht immer da und zuletzt
     summen: Vec<(EqKanal, Vec<Pos2>)>,
@@ -100,7 +106,44 @@ impl Kurven {
     }
 }
 
-fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Kurven {
+/// Spektrale Bänder, für die der Rechenkern gerade eine Regelung je Frequenz meldet, mit dem
+/// Zähler ihrer Kurve. Ändert sich der Zähler nicht, hat sich die Kurve nicht geändert.
+fn spektral_stand(g: &EqEinstellung, t: Option<&Geteilt>) -> Vec<(u8, u32)> {
+    let Some(t) = t else { return Vec::new() };
+    g.baender
+        .iter()
+        .filter(|b| b.an && b.dynamisch() && !b.dyn_umgehen && b.dyn_modus == DynModus::Spektral)
+        .filter_map(|b| {
+            let k = t.anzeige.eq.spektral(b.platz)?;
+            (k.bereich_hz().0 > 0.0).then(|| (b.platz, k.stand.load(std::sync::atomic::Ordering::Relaxed)))
+        })
+        .collect()
+}
+
+/// Regelung je Frequenz eines spektralen Bands an den Stützstellen `fr`, in dB mit Vorzeichen
+/// (0 außerhalb des Bereichs, den der Rechenkern meldet). Zwischen den Stützstellen des
+/// Rechenkerns wird über den Logarithmus der Frequenz geradlinig verbunden.
+pub(crate) fn spektral_regelung(k: &SpektralKurve, fr: &[f64]) -> Vec<f32> {
+    let (von, bis) = k.bereich_hz();
+    if !(von > 0.0 && bis > von) {
+        return vec![0.0; fr.len()];
+    }
+    let werte: Vec<f32> = k.db.iter().map(|d| d.lesen()).map(|v| if v.is_finite() { v } else { 0.0 }).collect();
+    let spanne = (bis as f64 / von as f64).ln();
+    fr.iter()
+        .map(|f| {
+            let lage = (f / von as f64).ln() / spanne * (SPEKTRAL_PUNKTE - 1) as f64;
+            if !(0.0..=(SPEKTRAL_PUNKTE - 1) as f64).contains(&lage) {
+                return 0.0;
+            }
+            let i = (lage.floor() as usize).min(SPEKTRAL_PUNKTE - 2);
+            let t = (lage - i as f64) as f32;
+            werte[i] + (werte[i + 1] - werte[i]) * t
+        })
+        .collect()
+}
+
+fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)], spektral: &[(u8, u32)], t: Option<&Geteilt>) -> Kurven {
     let zusatz: Vec<f64> = g.baender.iter().map(|b| b.frequenz).collect();
     let fr = kurve::stuetzen(a, 1.0, &zusatz);
     let mut baender = Vec::with_capacity(g.baender.len());
@@ -112,8 +155,15 @@ fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Kur
             let d2: Vec<f32> = fr.iter().map(|f| soll::band_db(b, gain + b.dynamik_db, *f) as f32).collect();
             kurve::punkte(a, &fr, &d2)
         });
+        // spektrales Band mit gemeldeter Regelung: je Frequenz so weit bewegt, wie dort
+        // gerade geregelt wird (die gezackte Kurve); sonst bewegt sich das Band als Ganzes
+        let regelung = spektral.iter().find(|(p, _)| *p == b.platz).and_then(|_| t?.anzeige.eq.spektral(b.platz)).map(|k| spektral_regelung(k, &fr));
+        let jetzt = regelung.as_ref().map(|r| {
+            let bewegt: Vec<f32> = db.iter().zip(r).map(|(d, x)| d + x).collect();
+            kurve::punkte(a, &fr, &bewegt)
+        });
         if b.an {
-            let dj = dyn_jetzt.iter().find(|(p, _)| *p == b.platz).map(|(_, d)| *d).unwrap_or(0.0);
+            let dj = if regelung.is_some() { 0.0 } else { dyn_jetzt.iter().find(|(p, _)| *p == b.platz).map(|(_, d)| *d).unwrap_or(0.0) };
             let i = match summen_db.iter().position(|(k, _)| *k == b.kanal) {
                 Some(i) => i,
                 None => {
@@ -122,7 +172,11 @@ fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Kur
                 }
             };
             let ziel = &mut summen_db[i].1;
-            if dj == 0.0 {
+            if let Some(r) = &regelung {
+                for ((s, d), x) in ziel.iter_mut().zip(&db).zip(r) {
+                    *s += *d + *x;
+                }
+            } else if dj == 0.0 {
                 for (s, d) in ziel.iter_mut().zip(&db) {
                     *s += *d;
                 }
@@ -132,7 +186,7 @@ fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Kur
                 }
             }
         }
-        baender.push(BandKurve { platz: b.platz, punkte: kurve::punkte(a, &fr, &db), bereich });
+        baender.push(BandKurve { platz: b.platz, punkte: kurve::punkte(a, &fr, &db), bereich, jetzt });
     }
     // „alle Kanäle“ gibt es immer (ohne Band: die Nulllinie) und liegt oben
     let stereo = match summen_db.iter().position(|(k, _)| *k == EqKanal::Stereo) {
@@ -141,23 +195,42 @@ fn kurven_rechnen(g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Kur
     };
     let mut summen: Vec<(EqKanal, Vec<Pos2>)> = summen_db.into_iter().map(|(k, db)| (k, kurve::punkte(a, &fr, &db))).collect();
     summen.push((EqKanal::Stereo, kurve::punkte(a, &fr, &stereo)));
-    Kurven { g: g.clone(), a: *a, dynamik: dyn_schluessel(dyn_jetzt), baender, summen }
+    Kurven { g: g.clone(), a: *a, dynamik: dyn_schluessel(dyn_jetzt), spektral: spektral.to_vec(), baender, summen }
 }
 
 fn dyn_schluessel(dyn_jetzt: &[(u8, f64)]) -> Vec<i32> {
     dyn_jetzt.iter().map(|(p, d)| (*p as i32) << 16 | ((d * 20.0).round() as i32 & 0xffff)).collect()
 }
 
+/// Zähler: wie oft die Kurven dieses Fensters neu gerechnet wurden. Für Tests (in Ruhe und
+/// solange der Rechenkern kein neues Spektrum meldet, bleibt er stehen).
+pub fn kurven_gerechnet(ctx: &egui::Context, plugin_id: &str) -> u64 {
+    ctx.data(|d| d.get_temp::<u64>(Id::unique(("osynth-eq-kurven-zahl", plugin_id)))).unwrap_or(0)
+}
+
+/// y der gelben Summenkurve bei `x`, wie sie zuletzt gezeichnet wurde. Für Tests.
+pub fn summe_y_bei(ctx: &egui::Context, plugin_id: &str, x: f32) -> Option<f32> {
+    ctx.data(|d| d.get_temp::<Arc<Kurven>>(Id::unique(("osynth-eq-kurven", plugin_id))))?.summe_y(x)
+}
+
 fn kurven_holen(ctx: &egui::Context, u: &Umfeld, g: &EqEinstellung, a: &Achsen, dyn_jetzt: &[(u8, f64)]) -> Arc<Kurven> {
     let id = Id::unique(("osynth-eq-kurven", u.plugin_id));
+    let spektral = spektral_stand(g, u.geteilt);
+    // die Bänder mit eigener Regelung je Frequenz zählen im Schlüssel der Dynamik nicht mit:
+    // Ihr Zähler sagt, wann neu zu rechnen ist
+    let dyn_jetzt: Vec<(u8, f64)> = dyn_jetzt.iter().filter(|(p, _)| !spektral.iter().any(|(sp, _)| sp == p)).copied().collect();
+    let dyn_jetzt = dyn_jetzt.as_slice();
     if let Some(k) = ctx.data(|d| d.get_temp::<Arc<Kurven>>(id))
         && k.a == *a
         && k.dynamik == dyn_schluessel(dyn_jetzt)
+        && k.spektral == spektral
         && k.g == *g
     {
         return k;
     }
-    let k = Arc::new(kurven_rechnen(g, a, dyn_jetzt));
+    let k = Arc::new(kurven_rechnen(g, a, dyn_jetzt, &spektral, u.geteilt));
+    let zid = Id::unique(("osynth-eq-kurven-zahl", u.plugin_id));
+    ctx.data_mut(|d| *d.get_temp_mut_or_default::<u64>(zid) += 1);
     ctx.data_mut(|d| d.insert_temp(id, k.clone()));
     k
 }
@@ -426,9 +499,16 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
             kurve::flaeche(&p, &bk.punkte, y0, deck(KURVE, dimm * 0.07));
         }
         if let Some(bereich) = &bk.bereich {
-            let f = deck(farbe, dimm * an * if sel { 0.5 } else { 0.26 });
+            // umgangene Dynamik: Der Bereich bleibt zu sehen, aber blass
+            let dyn_an = if b.dyn_umgehen { 0.3 } else { 1.0 };
+            let f = deck(farbe, dimm * an * dyn_an * if sel { 0.5 } else { 0.26 });
             vorbild::flaeche_zwischen(&p, &bk.punkte, bereich, |_| f, |_| f);
-            kurve::linie(&p, bereich, 1.0, deck(farbe, dimm * an * 0.7));
+            kurve::linie(&p, bereich, 1.0, deck(farbe, dimm * an * dyn_an * 0.7));
+        }
+        if let Some(jetzt) = &bk.jetzt {
+            // spektrales Band: was gerade je Frequenz geregelt wird, als kräftigere Fläche
+            let f = deck(farbe, dimm * an * 0.55);
+            vorbild::flaeche_zwischen(&p, &bk.punkte, jetzt, |_| f, |_| f);
         }
         kurve::linie(&p, &bk.punkte, 1.0, deck(farbe, dimm * an * if sel { 1.0 } else { 0.6 }));
         if sel && !b.typ.hat_gain() {

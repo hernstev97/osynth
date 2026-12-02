@@ -23,6 +23,13 @@
 //! * Abhören: Der Wunsch steht nur, solange der Kopfhörer gehalten wird.
 //! * EQ-Angleich: aufnehmen, Differenz, Zahl der Bänder, Fertig; Bezugsspektrum sichern und wählen.
 //! * Formleiste, graue Rückgängig-Knöpfe, A/B folgt Strg+Z, Instanzliste mit großer eigener Kachel.
+//!
+//! Dritter Schritt (Anzeige aus dem Rechenkern): Der echte Kern des Kanal-EQ rechnet offline
+//! (`osynth_geraete::Instanz`, nie hörbar) und füllt die Anzeige, die das Fenster liest.
+//! * Gezackte Kurve des spektralen Bands folgt der Regelung je Frequenz; neu gerechnet nur bei
+//!   neuem Spektrum. Pegel am Auslöser und wirksame Schwelle im Schwellen-Schieber.
+//! * Abhören ist am Ausgang des Kerns zu messen. Dynamik umgehen.
+//! * Bezugsspektren umbenennen und löschen.
 mod pruefhilfe;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
@@ -860,6 +867,37 @@ fn ruhe_ohne_neuzeichnen() {
         }
     }
     assert!(ruhig, "nach dem Ausklingen des Signals kommt das Fenster nicht zur Ruhe");
+
+    // der echte Rechenkern (offline, nie hörbar): Solange Ton läuft, meldet er Pegel am Auslöser
+    // und Regelung je Frequenz; nach der Stille kommt das Fenster wieder zur Ruhe
+    let Some(e) = h.state().pl.eigen.clone() else { unreachable!() };
+    t.abgleichen(&e);
+    t.anzeige.analyzer_an.store(true, Ordering::Relaxed);
+    let mut kern = osynth_geraete::Instanz::neu(t.clone(), SR as f64, 512);
+    let mut lauf = |h: &mut Harness<Allein>, amp: f64, bilder: usize, pos: &mut usize| {
+        for _ in 0..bilder {
+            for _ in 0..10 {
+                let mut l: Vec<f32> = (0..480).map(|i| (amp * (std::f64::consts::TAU * 500.0 * (*pos + i) as f64 / SR as f64).sin()) as f32).collect();
+                *pos += 480;
+                let mut r = l.clone();
+                kern.prozess(&mut l, &mut r, None);
+            }
+            h.step();
+        }
+    };
+    let mut pos = 0;
+    lauf(&mut h, 0.3, 20, &mut pos);
+    assert!(t.anzeige.eq.ausloeser_db(0) > -60.0, "der Kern meldet keinen Pegel am Auslöser: {}", t.anzeige.eq.ausloeser_db(0));
+    assert!(h.try_run().is_err() || eigen::eq::schwellen_anzeige(&h.ctx, &id, 0).is_some_and(|(p, _)| p > -60.0), "mit Ton zeigt der Schwellen-Schieber keinen Pegel");
+    lauf(&mut h, 0.0, 60, &mut pos);
+    let mut ruhig = false;
+    for _ in 0..40 {
+        if h.try_run().is_ok() {
+            ruhig = true;
+            break;
+        }
+    }
+    assert!(ruhig, "nach Ton durch den echten Kern kommt das Fenster in der Stille nicht zur Ruhe");
 }
 
 // ---------------------------------------------------------------------------
@@ -1359,4 +1397,238 @@ fn regler_und_schieber_verlieren_keinen_ziehweg() {
     // ein Klick ohne Weg ändert nichts
     ziehen(&mut h, pos2(100.0, 150.0), vec2(0.0, 0.0));
     assert!((h.state().0 - 0.7).abs() < 1e-6);
+}
+
+// ---------------------------------------------------------------------------
+// Dritter Schritt: Anzeige aus dem Rechenkern (gezackte Kurve, Pegel am Auslöser), Dynamik
+// umgehen, Bezugsspektren umbenennen und löschen
+// ---------------------------------------------------------------------------
+
+/// Den echten Rechenkern des Kanal-EQ offline rechnen lassen (nie hörbar): `sek` Sekunden lang
+/// `signal` (wiederholt), je 0,1 s ein Bild. Vor jedem Bild bekommt der Kern die Einstellungen
+/// aus dem Projekt, wie es sonst die Engine tut. Liefert den Ausgang der letzten 0,1 s.
+fn kern_spielen(a: &mut Pr, kern: &mut osynth_geraete::Instanz, id: &str, signal: &[f32], pos: &mut usize, sek: f64) -> Vec<f32> {
+    let mut aus = Vec::new();
+    for _ in 0..(sek * 10.0).round() as usize {
+        kern.geteilt().abgleichen(&EigenGeraet::KanalEq(eq_von(a, id)));
+        aus.clear();
+        for _ in 0..10 {
+            let mut l: Vec<f32> = (0..480).map(|i| signal[(*pos + i) % signal.len()]).collect();
+            *pos += 480;
+            let mut r = l.clone();
+            kern.prozess(&mut l, &mut r, None);
+            aus.extend_from_slice(&l);
+        }
+        a.h.step();
+    }
+    aus
+}
+
+fn effektivwert(v: &[f32]) -> f64 {
+    (v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt()
+}
+
+#[test]
+fn gezackte_kurve_pegel_im_schieber_und_dynamik_umgehen() {
+    use eigen::eq::anzeige::{kurven_gerechnet, summe_y_bei};
+    use osynth_geraete::eq::anzeige::{SPEKTRAL_PUNKTE, SpektralKurve};
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let id = spuren_mit_eq(&mut a, &["Stimme"]).remove(0);
+    baender(&mut a, &id, &[(2000.0, EqTyp::Glocke, 0.0)]);
+    band_aendern(&mut a, &id, 0, |b| (b.dynamik_db, b.dyn_modus, b.schwelle_auto, b.schwelle_db) = (-12.0, DynModus::Spektral, false, -46.0));
+    let t = geteilt();
+    t.abgleichen(&EigenGeraet::KanalEq(eq_von(&a, &id)));
+    let mut kern = osynth_geraete::Instanz::neu(t.clone(), SR as f64, 512);
+    eigen::anzeige_vorgeben(&a.h.ctx, &id, t.clone());
+    let ax = oeffnen(&mut a, &id);
+    a.klick_auf("Band 1");
+    // (die Schwelle steht von Hand: Der Dynamikteil ist schon offen)
+    assert!(a.gibt_es("Band 1 Schwelle") && !a.gibt_es("Dynamik aufklappen"));
+    maus_weg(&mut a, &ax);
+    let band = |a: &Pr| eq_von(a, &id).band(0).cloned().unwrap();
+    let ctx = a.h.ctx.clone();
+    // ein Ton mitten im Band (2 kHz, Spitze −12 dBFS) über leisem Rauschen; genau 1 s lang, also nahtlos
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let ton: Vec<f32> = (0..SR as usize)
+        .map(|i| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let rauschen = ((x >> 40) as f64 / (1u64 << 24) as f64 - 0.5) * 0.004;
+            (rauschen + 0.25 * (std::f64::consts::TAU * 2000.0 * i as f64 / SR as f64).sin()) as f32
+        })
+        .collect();
+    let stille = vec![0.0f32; 4800];
+    let mut pos = 0;
+    // Regelung des Kerns bei der Frequenz `f` (nächste Stützstelle)
+    let kern_db = |f: f32| {
+        let k = t.anzeige.eq.spektral(0).expect("Platz 1");
+        let (von, bis) = k.bereich_hz();
+        assert!(von > 0.0 && bis > von, "der Kern meldet keine Regelung je Frequenz: {von} … {bis}");
+        let i = (0..SPEKTRAL_PUNKTE).min_by(|a, b| (SpektralKurve::frequenz(von, bis, *a) / f).ln().abs().total_cmp(&(SpektralKurve::frequenz(von, bis, *b) / f).ln().abs())).unwrap();
+        (SpektralKurve::frequenz(von, bis, i), k.db[i].lesen())
+    };
+    // y der gelben Kurve in dB (das Band hat 0 dB Gain: Die Kurve ist die Regelung allein)
+    let kurve_db = |f: f32| {
+        let y = summe_y_bei(&ctx, &id, ax.x_von(f as f64)).expect("Summenkurve");
+        (ax.y_von(0.0) - y) as f64 / (ax.y_von(0.0) - ax.y_von(1.0)) as f64
+    };
+
+    // --- mit Ton: Die Kurve folgt der Regelung je Frequenz
+    kern_spielen(&mut a, &mut kern, &id, &ton, &mut pos, 4.0);
+    let (f_ton, am_ton) = kern_db(2000.0);
+    let (f_neben, daneben) = kern_db(1200.0);
+    assert!(am_ton < -3.0, "der Kern regelt am Ton nicht: {am_ton} dB");
+    assert!(daneben > am_ton + 2.0, "der Kern regelt neben dem Ton genauso stark: {daneben} gegen {am_ton} dB");
+    assert!((kurve_db(f_ton) - am_ton as f64).abs() < 0.6, "gelbe Kurve am Ton: {} dB, der Kern meldet {am_ton}", kurve_db(f_ton));
+    assert!((kurve_db(f_neben) - daneben as f64).abs() < 0.6, "gelbe Kurve neben dem Ton: {} dB, der Kern meldet {daneben}", kurve_db(f_neben));
+    // … und nur neu gerechnet, wenn der Kern ein neues Spektrum meldet
+    let gerechnet = kurven_gerechnet(&ctx, &id);
+    a.schritte(12);
+    assert_eq!(kurven_gerechnet(&ctx, &id), gerechnet, "die Kurven werden ohne neues Spektrum neu gerechnet");
+    kern_spielen(&mut a, &mut kern, &id, &ton, &mut pos, 0.5);
+    assert!(kurven_gerechnet(&ctx, &id) > gerechnet, "ein neues Spektrum rechnet die Kurven nicht neu");
+
+    // --- Schwellen-Schieber: laufender Pegel und wirksame Schwelle
+    let (pegel, schwelle) = eigen::eq::schwellen_anzeige(&ctx, &id, 0).expect("Schwellen-Schieber offen");
+    let kern_pegel = t.anzeige.eq.ausloeser_db(0);
+    assert!(kern_pegel > -40.0 && (pegel - kern_pegel).abs() < 3.0, "Pegel im Schieber {pegel} dB, der Kern meldet {kern_pegel}");
+    assert_eq!(schwelle, t.anzeige.eq.schwelle_db(0));
+    assert!((schwelle + 46.0).abs() < 0.5 && pegel > schwelle, "Schwelle von Hand −46 dB: gezeigt {schwelle}, Pegel {pegel}");
+    // automatisch: Die Marke steht bei der Schwelle, die der Kern gerade wählt
+    a.klick_auf("Schwelle automatisch");
+    assert!(band(&a).schwelle_auto);
+    maus_weg(&mut a, &ax);
+    kern_spielen(&mut a, &mut kern, &id, &ton, &mut pos, 2.0);
+    let (_, auto) = eigen::eq::schwellen_anzeige(&ctx, &id, 0).unwrap();
+    // (die automatische Schwelle des Kerns liegt um den Betrag der Dynamik unter dem Pegel)
+    assert_eq!(auto, t.anzeige.eq.schwelle_db(0));
+    assert!((auto - (t.anzeige.eq.ausloeser_db(0) - 12.0)).abs() < 3.0 && (auto + 46.0).abs() > 1.0, "automatische Schwelle im Schieber: {auto} dB bei Pegel {} dB", t.anzeige.eq.ausloeser_db(0));
+    a.taste(Key::Z, STRG);
+    assert!(!band(&a).schwelle_auto);
+
+    // --- Abhören rechnet: Solange der Kopfhörer gehalten wird, bleibt vom Rauschen nur der Bereich des Bands
+    let breit = rauschen(1.0);
+    let normal = effektivwert(&kern_spielen(&mut a, &mut kern, &id, &breit, &mut pos, 1.0));
+    // (die Parameteranzeige steht, solange die Maus am Punkt des Bands ist)
+    let punkt = flaeche(&mut a, "Band 1").center();
+    a.hin(punkt);
+    a.schritte(3);
+    let knopf = flaeche(&mut a, "Band abhören").center();
+    a.hin(knopf);
+    a.maus(knopf, PointerButton::Primary, true, Modifiers::NONE);
+    let abgehoert = effektivwert(&kern_spielen(&mut a, &mut kern, &id, &breit, &mut pos, 1.0));
+    a.maus(knopf, PointerButton::Primary, false, Modifiers::NONE);
+    maus_weg(&mut a, &ax);
+    let danach = effektivwert(&kern_spielen(&mut a, &mut kern, &id, &breit, &mut pos, 1.0));
+    assert!(normal > 0.5 * effektivwert(&breit), "ohne Abhören fehlt der Ausgang: {normal}");
+    assert!(abgehoert < 0.7 * normal, "beim Abhören klingt es wie sonst: {abgehoert} gegen {normal}");
+    assert!((danach / normal - 1.0).abs() < 0.2, "nach dem Loslassen bleibt das Abhören stehen: {danach} gegen {normal}");
+
+    // --- Stille: Kurve wieder flach, der Pegel im Schieber fällt
+    kern_spielen(&mut a, &mut kern, &id, &ton, &mut pos, 2.0);
+    assert!(kurve_db(2000.0) < -2.0);
+    kern_spielen(&mut a, &mut kern, &id, &stille, &mut pos, 3.0);
+    a.schritte(240);
+    assert!(kurve_db(2000.0).abs() < 0.3, "in der Stille bleibt die Kurve bewegt: {} dB", kurve_db(2000.0));
+    let (pegel_still, _) = eigen::eq::schwellen_anzeige(&ctx, &id, 0).unwrap();
+    assert!(pegel_still < pegel - 30.0, "der Pegel im Schieber fällt in der Stille nicht: {pegel_still} dB");
+
+    // --- Dynamik umgehen: Symbol im Buckel, ein Schritt für Rückgängig, der Kern regelt nicht mehr
+    kern_spielen(&mut a, &mut kern, &id, &ton, &mut pos, 2.0);
+    assert!(kurve_db(2000.0) < -2.0 && !band(&a).dyn_umgehen);
+    a.klick_auf("Dynamik umgehen");
+    assert!(band(&a).dyn_umgehen && band(&a).dynamisch(), "„Dynamik umgehen“ wirkt nicht aufs Band");
+    maus_weg(&mut a, &ax);
+    assert!(a.gibt_es("Dynamik einschalten") && !a.gibt_es("Dynamik umgehen"));
+    kern_spielen(&mut a, &mut kern, &id, &ton, &mut pos, 2.0);
+    assert!(kurve_db(2000.0).abs() < 0.3, "umgangen regelt das Band weiter: {} dB", kurve_db(2000.0));
+    a.taste(Key::Z, STRG);
+    assert!(!band(&a).dyn_umgehen, "Strg+Z nimmt „Dynamik umgehen“ nicht zurück");
+    a.klick_auf("Wiederholen");
+    assert!(band(&a).dyn_umgehen);
+    // wird das Band statisch und wieder dynamisch, regelt es auch wieder
+    a.klick_auf("Dynamik löschen: Das Band wird wieder statisch");
+    assert!(!band(&a).dynamisch());
+    maus_weg(&mut a, &ax);
+    let ring = flaeche(&mut a, "Band 1 Dynamik");
+    let am_ring = pos2(ring.center().x, ring.top() + 3.0);
+    a.ziehen(am_ring, am_ring + vec2(0.0, 30.0));
+    assert!(band(&a).dynamisch() && !band(&a).dyn_umgehen, "ein Band, das wieder dynamisch wird, bleibt umgangen");
+}
+
+#[test]
+fn bezugsspektren_umbenennen_und_loeschen() {
+    use eigen::eq::angleich;
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let ids = spuren_mit_eq(&mut a, &["Stimme", "Bass"]);
+    // je ein gespeichertes Spektrum bei beiden Geräten
+    for (id, name) in [(ids[0].clone(), "Strophe"), (ids[1].clone(), "Bass 1")] {
+        a.h.state_mut().einstellen(move |p, _, _| {
+            let g = p.spuren.iter_mut().flat_map(|s| &mut s.kanal.geraete).find(|g| g.id == id).unwrap();
+            let Some(EigenGeraet::KanalEq(e)) = &mut g.eigen else { unreachable!() };
+            e.bezugsspektren.push(EqBezugsspektrum::neu(name, &vec![-40.0; osynth_geraete::eq::angleich::RASTER_PUNKTE]));
+        });
+    }
+    a.schritte(4);
+    let ax = oeffnen(&mut a, &ids[0]);
+    let namen = |a: &Pr| eq_von(a, &ids[0]).bezugsspektren.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+    a.rechtsklick(pos2(ax.x_von(5000.0), ax.y_von(-9.0)));
+    a.klick_auf("Angleichen …");
+    // ohne gewähltes Spektrum gibt es nichts umzubenennen
+    a.klick_auf("Bezug: Bass");
+    assert!(a.h.query_all_by_label_contains("umbenennen").next().is_none());
+    a.klick_auf("Strophe");
+    assert!(a.gibt_es("Bezug: Strophe"));
+
+    // umbenennen: Textfeld an der Stelle des Knopfs, Enter übernimmt
+    a.klick_auf("Bezug: Strophe");
+    a.klick_auf("„Strophe“ umbenennen …");
+    assert!(a.gibt_es("Name des Bezugsspektrums"), "das Textfeld für den Namen fehlt");
+    a.h.event(Event::Text("Refrain".into()));
+    a.h.step();
+    a.taste(Key::Enter, Modifiers::NONE);
+    assert_eq!(namen(&a), ["Refrain"], "Umbenennen schreibt den Namen nicht ins Projekt");
+    assert!(a.gibt_es("Bezug: Refrain") && !a.gibt_es("Name des Bezugsspektrums"));
+    assert_eq!(eq_von(&a, &ids[0]).bezugsspektren[0].db[0], -40.0, "Umbenennen ändert die Pegel");
+    // ein vergebener Name (das Spektrum der anderen Instanz) wird nicht angenommen
+    a.klick_auf("Bezug: Refrain");
+    a.klick_auf("„Refrain“ umbenennen …");
+    a.h.event(Event::Text("Bass 1".into()));
+    a.h.step();
+    a.taste(Key::Enter, Modifiers::NONE);
+    assert_eq!(namen(&a), ["Refrain"], "ein Name, den es im Projekt schon gibt, wird angenommen");
+    // Esc bricht ab
+    a.klick_auf("Bezug: Refrain");
+    a.klick_auf("„Refrain“ umbenennen …");
+    a.h.event(Event::Text("Verworfen".into()));
+    a.h.step();
+    a.taste(Key::Escape, Modifiers::NONE);
+    assert_eq!(namen(&a), ["Refrain"]);
+    assert!(angleich::offen(&a.h.ctx, &ids[0]), "Esc im Namensfeld schließt den Angleich");
+    // Strg+Z nimmt das Umbenennen zurück; der Bezug mit dem neuen Namen ist dann weg
+    a.taste(Key::Z, STRG);
+    assert_eq!(namen(&a), ["Strophe"], "Strg+Z nimmt das Umbenennen nicht zurück");
+    assert!(a.gibt_es("Bezug: Eingang"), "ein Bezug, den es nicht mehr gibt, bleibt gewählt");
+
+    // das Spektrum einer anderen Instanz lässt sich hier wählen, aber nicht ändern
+    a.klick_auf("Bezug: Eingang");
+    a.klick_auf("Bass 1");
+    a.klick_auf("Bezug: Bass 1");
+    assert!(a.gibt_es("(liegt bei einer anderen Instanz)"));
+    assert!(a.h.query_all_by_label("„Bass 1“ löschen").all(|n| n.accesskit_node().is_disabled()), "ein fremdes Spektrum lässt sich löschen");
+    a.klick_auf("Strophe");
+
+    // löschen: aus dem Projekt, der Bezug fällt auf den eigenen Eingang zurück; ein Schritt zurück
+    a.klick_auf("Bezug: Strophe");
+    a.klick_auf("„Strophe“ löschen");
+    assert!(namen(&a).is_empty(), "Löschen nimmt das Spektrum nicht aus dem Projekt");
+    assert!(a.gibt_es("Bezug: Eingang") && a.gibt_es("Bezug aufnehmen"));
+    assert_eq!(eq_von(&a, &ids[1]).bezugsspektren.len(), 1, "Löschen trifft die andere Instanz");
+    a.taste(Key::Z, STRG);
+    assert_eq!(namen(&a), ["Strophe"], "Strg+Z holt das gelöschte Spektrum nicht zurück");
 }

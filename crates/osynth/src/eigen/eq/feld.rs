@@ -19,8 +19,10 @@
 //! Modus Dichte und Neigung.
 //!
 //! **Weggelassen, weil der Rechenkern es nicht hergibt:** Kopplung von Gain und Q (im Vorbild
-//! der Schalter bei (275, 16)), Dynamik umgehen (Symbol im Buckel bei x 192), laufender Pegel
-//! des Auslösesignals im Schwellen-Schieber ([`vorbild::schieber_senkrecht`] nimmt ihn entgegen).
+//! der Schalter bei (275, 16)).
+//!
+//! **Aus dem Rechenkern gelesen** (`Anzeige::eq`, gefüllt, solange das Fenster offen ist): der
+//! Pegel am Auslöser und die wirksame Schwelle für den Schwellen-Schieber ([`pegel_im_schieber`]).
 use super::anzeige::Plan;
 use super::{
     PAL, Zustand, abhoeren_wuenschen, aendern, art_setzen, band_teilen, bandfarbe, dynamik_setzen, flanke_setzen, flanke_stelle, flanke_text, flanken_stufen, form_zeichen, formen_fuer, gueltig, guete_bereich,
@@ -32,6 +34,7 @@ use crate::eigen::Umfeld;
 use crate::malen;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use osynth_geraete::eq::anzeige::KEIN_PEGEL_DB;
 use osynth_geraete::eq::{Abhoeren, abhoeren_code};
 use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EqBand, EqEinstellung, EqKanal, eq_param};
 
@@ -106,6 +109,11 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
     let mehrere = z.gewaehlt.len() > 1;
     let ziele = z.gewaehlt.clone();
     let offen = !mehrere && dynamik_offen(&z, &b);
+    if offen {
+        // was offen ist, bleibt offen, bis man es zuklappt: Wer bei offenem Dynamikteil die
+        // Schwelle auf Automatik stellt, dem klappt das Feld nicht unter der Maus zu
+        z.dyn_offen |= 1 << platz;
+    }
     let kid = feld_id(u);
     // das Feld fängt Klicks und Ziehen ab, damit darunter nichts ausgewählt, angelegt oder
     // aufgezogen wird (egui reicht Ziehen sonst an das Display unter den Knöpfen durch)
@@ -307,6 +315,15 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
                 z.dyn_offen &= !(1 << *zp);
             }
         }
+        // Dynamik umgehen: Das Band bleibt dynamisch eingestellt, regelt aber nicht
+        let umgangen = jetzt_b.dyn_umgehen;
+        let hilfe = if umgangen { "Dynamik einschalten" } else { "Dynamik umgehen" };
+        let ur = vorbild::symbolknopf(ui, &PAL, kid.with("dyn-umgehen"), Rect::from_center_size(at(BUCKEL_X[1], -10.5), Vec2::splat(17.0)), Symbol::Ein, hilfe, Some(if umgangen { PAL.rot_hell } else { PAL.zeichen }), false);
+        if ur.clicked() {
+            for zp in &ziele {
+                aendern(&ctx, e, u, &ur, band_ext(*zp, DYN_UMGEHEN), if umgangen { 0.0 } else { 1.0 });
+            }
+        }
         if !mehrere {
             // Spektral: Im Band werden nur die Frequenzen geregelt, die über der Schwelle liegen.
             // Ein Band im alten Modus „Klassisch“ zeigt stattdessen die Wahl des Modus.
@@ -372,8 +389,15 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         let sr = Rect::from_min_max(at(280.0, -2.0), at(287.0, 86.0));
         let auto = jetzt_b.schwelle_auto;
         let sname = eq_param::name(band(platz, SCHWELLE)).unwrap_or_default();
-        let wert = if auto { 1.0 } else { sb.normiert(jetzt_b.schwelle_db) };
-        let (resp, neu) = vorbild::schieber_senkrecht(ui, &PAL, kid.with("schwelle"), sr, &sname, jetzt_b.schwelle_db, wert, None, (hex(0x638e06), hex(0xd98a1c)));
+        // laufender Pegel am Auslöser und die wirksame Schwelle aus dem Rechenkern: Bei
+        // automatischer Schwelle steht die Marke dort, wo die Schwelle gerade liegt
+        let (pegel, wirksam) = pegel_im_schieber(&ctx, u, platz, &sb);
+        let wert = match (auto, wirksam) {
+            (true, Some(w)) => w,
+            (true, None) => 1.0,
+            (false, _) => sb.normiert(jetzt_b.schwelle_db),
+        };
+        let (resp, neu) = vorbild::schieber_senkrecht(ui, &PAL, kid.with("schwelle"), sr, &sname, jetzt_b.schwelle_db, wert, pegel, (hex(0x638e06), hex(0xd98a1c)));
         if resp.changed() {
             aendern(&ctx, e, u, &resp, band(platz, SCHWELLE_AUTO), 0.0);
             aendern(&ctx, e, u, &resp, band(platz, SCHWELLE), zehntel(sb.wert(neu)));
@@ -448,6 +472,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
                 crate::eigen::bedient(&ctx, &dresp, u.plugin_id, did, dgezeigt, dneu);
                 setzen(e, did, (db.wert(dneu) * 100.0).round() / 100.0);
             }
+            vorbild::schieber_knauf(&p, &PAL, dr, dneu, vorbild::Knauf::Dreieck, dresp.hovered() || dresp.dragged());
             for (x, n) in [(304.0, 2), (366.0, 4)] {
                 for i in 0..n {
                     let xx = x + (i as f32 - (n - 1) as f32 * 0.5) * 2.0;
@@ -466,6 +491,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         } else {
             regler(ui, e, true, DYN_ATTACK, at(320.0, ry), 31.0, "A", 83.0, true, false);
             regler(ui, e, true, DYN_RELEASE, at(360.0, ry), 31.0, "R", 83.0, true, false);
+            // Bildzeichen auf den Kappen: Anstieg und Abfall
+            vorbild::zeitzeichen(&p, at(320.0, ry), 11.0, true, hex(0x8d8a94));
+            vorbild::zeitzeichen(&p, at(360.0, ry), 11.0, false, hex(0x8d8a94));
         }
     }
 
@@ -570,6 +598,42 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         z.dyn_offen &= !(1 << platz);
     }
     zustand_setzen(&ctx, u, z);
+}
+
+/// So schnell fällt der gezeigte Pegel im Schwellen-Schieber (dB je Sekunde)
+const PEGEL_ABFALL: f32 = 40.0;
+
+/// Laufender Pegel am Auslöser und wirksame Schwelle des Bands für den Schwellen-Schieber,
+/// beide 0…1 auf dem Bereich `sb` der Schwelle (`None`: nichts zu zeigen). Der Pegel steigt
+/// sofort auf die Spitze seit dem letzten Bild und fällt mit [`PEGEL_ABFALL`]. Solange er
+/// fällt, wird neu gezeichnet; ohne Signal ist Ruhe.
+fn pegel_im_schieber(ctx: &egui::Context, u: &Umfeld, platz: u8, sb: &osynth_modell::ParamBereich) -> (Option<f32>, Option<f64>) {
+    let id = pegel_id(u.plugin_id, platz);
+    let Some(t) = u.geteilt else { return (None, None) };
+    let az = &t.anzeige.eq;
+    let jetzt = ctx.input(|i| i.time);
+    let (alt_db, alt_zeit, _): (f32, f64, f32) = ctx.data(|d| d.get_temp(id)).unwrap_or((KEIN_PEGEL_DB, jetzt, KEIN_PEGEL_DB));
+    let neu_db = az.ausloeser_spitze_holen(platz).max(az.ausloeser_db(platz));
+    let gezeigt = neu_db.max(alt_db - PEGEL_ABFALL * (jetzt - alt_zeit).clamp(0.0, 1.0) as f32).max(KEIN_PEGEL_DB);
+    let schwelle = az.schwelle_db(platz);
+    ctx.data_mut(|d| d.insert_temp(id, (gezeigt, jetzt, schwelle)));
+    let pegel = (gezeigt as f64 > sb.min).then(|| sb.normiert(gezeigt as f64) as f32);
+    if pegel.is_some() && gezeigt > neu_db {
+        // der gezeigte Pegel fällt noch nach
+        ctx.request_repaint();
+    }
+    (pegel, (schwelle > KEIN_PEGEL_DB).then(|| sb.normiert(schwelle as f64)))
+}
+
+fn pegel_id(plugin_id: &str, platz: u8) -> Id {
+    Id::unique(("osynth-eq-schwellen-pegel", plugin_id, platz))
+}
+
+/// Was der Schwellen-Schieber des Bands zuletzt gezeigt hat: (Pegel am Auslöser in dBFS,
+/// wirksame Schwelle in dBFS); −200 heißt jeweils „nichts“. `None`: Der Dynamikteil des Bands
+/// war noch nicht offen. Für Tests.
+pub fn schwellen_anzeige(ctx: &egui::Context, plugin_id: &str, platz: u8) -> Option<(f32, f32)> {
+    ctx.data(|d| d.get_temp::<(f32, f64, f32)>(pegel_id(plugin_id, platz))).map(|(pegel, _, schwelle)| (pegel, schwelle))
 }
 
 /// Lage der Linie des freien Auslösers: so weit über der flachen Oberkante des Felds
