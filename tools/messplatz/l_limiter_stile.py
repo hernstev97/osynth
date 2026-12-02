@@ -10,7 +10,7 @@ denen die Pegelminderung nach den Überschreitungen der Referenz am nächsten ko
     python3 tools/messplatz/l_limiter_stile.py --pruefen       # nur die Abweichung der Profile in stil.rs
 
 Schalter: `--hoch` gibt auch die Exponenten frei, `--mehr` bietet ungenutzte Folger an,
-`--laeufe=N` Zahl der Anläufe, `--bild` zeichnet Modell gegen Referenz nach
+`--laeufe=N` Zahl der Anläufe, `--fest=0,1` hält einzelne Folger fest, `--bild` zeichnet Modell gegen Referenz nach
 `target/messplatz/l-limiter/`, `--schreiben` trägt das Ergebnis in `stil.rs` ein.
 
 Ergebnis: je Stil die Zeile für `StilProfil::von` und die Abweichung in dB (RMS) je Fall.
@@ -181,7 +181,11 @@ def profil_lesen(stil):
         folger.append([0.0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0])
     mangel = float(re.search(r"mangel: ([-\d.]+)", block).group(1))
     mangel_ms = float(re.search(r"mangel_ms: ([-\d.]+)", block).group(1))
+    profil_lesen.mittelt[stil] = "mittelt: true" in block
     return folger, mangel, mangel_ms
+
+
+profil_lesen.mittelt = {}
 
 
 def z(v):
@@ -193,7 +197,7 @@ def z(v):
     return s if "." in s else s + ".0"
 
 
-def profil_drucken(p):
+def profil_drucken(p, mittelt=False):
     folger, mangel, mangel_ms = p
     teile = []
     for f in folger:
@@ -201,7 +205,7 @@ def profil_drucken(p):
             teile.append("Folger::AUS")
         else:
             teile.append(f"f({z(f[0])}, [{z(f[1])}, {z(f[2])}, {z(f[3])}], [{z(f[4])}, {z(f[5])}, {z(f[6])}], [{z(f[7])}, {z(f[8])}, {z(f[9])}], {z(f[10])})")
-    return f"huell: HuellProfil {{ folger: [{', '.join(teile)}], mangel: {z(mangel)}, mangel_ms: {z(mangel_ms)} }},"
+    return f"huell: HuellProfil {{ folger: [{', '.join(teile)}], mangel: {z(mangel)}, mangel_ms: {z(mangel_ms)}, mittelt: {'true' if mittelt else 'false'} }},"
 
 
 def main():
@@ -225,8 +229,11 @@ def main():
                 if f[0] <= 1e-3 and angebot:
                     f[:] = angebot.pop(0)
         aktiv = [i for i, f in enumerate(p0[0]) if f[0] > 1e-3]
+        fest = [int(v) for a in sys.argv if a.startswith("--fest=") for v in a.split("=")[1].split(",")]
         frei = []
         for i in aktiv:
+            if i in fest:
+                continue
             frei += [(i, k) for k in (0, 1, 2, 4, 5, 7, 8, 10)]
             if hoch_frei:
                 frei += [(i, 3), (i, 6)]
@@ -240,7 +247,8 @@ def main():
         rms, je = fehler(bestes, faelle, stil, einzeln=True)
         print(f"   ausgeglichen: {rms:.3f} dB RMS")
         print("   " + "  ".join(f"{k} {v:.2f}" for k, v in je.items()))
-        print("   " + profil_drucken(bestes))
+        mittelt = profil_lesen.mittelt.get(stil, False)
+        print("   " + profil_drucken(bestes, mittelt))
         if "--bild" in sys.argv:
             bild(stil, bestes, faelle)
         if "--schreiben" in sys.argv:
@@ -249,7 +257,7 @@ def main():
             a = text.index("huell: HuellProfil", i)
             b = text.index("la_fest_ms", a)
             einzug = "                "
-            text = text[:a] + profil_drucken(bestes) + "\n" + einzug + text[b:]
+            text = text[:a] + profil_drucken(bestes, mittelt) + "\n" + einzug + text[b:]
             STIL_RS.write_text(text)
 
 

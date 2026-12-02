@@ -16,7 +16,7 @@
 //! * den Betrag des Samples selbst,
 //!
 //! und liefert das Maximum. Das ist ein Raster von ⅛ Sample; ein Ton bei 20 kHz und 48 kHz wird
-//! damit höchstens 0,2 dB zu niedrig gelesen (Test).
+//! damit höchstens 0,3 dB zu niedrig gelesen (Test).
 //!
 //! ## Lage
 //! Der Wert, den [`Zwischenspitze::schritt`] nach dem Sample `x[n]` liefert, gilt für das Stück
@@ -103,12 +103,12 @@ fn bessel_i0(x: f64) -> f64 {
 }
 
 /// Zwölf Stützstellen für einen Punkt `lage` Samples hinter `x[n − 6]` (0 < lage < 1):
-/// gefensterter Sinc (Kaiser, β = 5), Summe 1. Mit zwölf Stützstellen ist kein Interpolator bis
-/// 20 kHz genau; dieser liest bis 15 kHz auf 0,06 dB richtig, nie mehr als 0,08 dB zu hoch und
-/// fällt darüber ab (bei 20 kHz und 48 kHz bis −1 dB in der Mitte zwischen zwei Samples). Dort
-/// tragen die Phasen aus Anhang 2 und das Raster von ⅛ Sample. `kern[j]` gehört zu `x[n − j]`.
+/// gefensterter Sinc (Kaiser, β = 7,5), Summe 1. Mit zwölf Stützstellen ist kein Interpolator bis
+/// 20 kHz genau; dieser liest bis 15 kHz auf 0,01 dB richtig, nie zu hoch, und fällt darüber ab
+/// (bei 20 kHz und 48 kHz bis −2 dB in der Mitte zwischen zwei Samples). Dort tragen die Phasen
+/// aus Anhang 2. `kern[j]` gehört zu `x[n − j]`.
 pub fn sinc_kern(lage: f64) -> [f64; KERN] {
-    const BETA: f64 = 5.0;
+    const BETA: f64 = 7.5;
     let mut kern = [0.0; KERN];
     let mut summe = 0.0;
     for (j, k) in kern.iter_mut().enumerate() {
@@ -208,6 +208,95 @@ impl Zwischenspitze {
     }
 }
 
+/// Stützstellen je Phase im Detektor der Hauptstufe
+pub const KERN_HAUPT: usize = 16;
+/// So viele Samples liegt das von [`Hauptspitze`] beurteilte Stück hinter dem jüngsten Sample
+pub const VERZUG_HAUPT: usize = 8;
+
+/// Spitzendetektor der Hauptstufe: sieben Punkte zwischen zwei Samples (Raster ⅛ Sample), jeder
+/// mit 16 Stützstellen (gefensterter Sinc, Kaiser β = 10).
+///
+/// Anders als [`Zwischenspitze`] ist er nicht der Maßstab für den Deckel, sondern soll einen
+/// Ton **unabhängig von der Lage der Samples gleich** lesen: bis 15 kHz (bei 48 kHz) auf
+/// 0,001 dB. Die Phasen aus Anhang 2 weichen untereinander um bis zu 0,2 dB ab; folgte die
+/// Hauptstufe ihnen, schwankte die Minderung bei einem hohen Ton im Takt der Abtastrate
+/// (gemessen: Aliasing −58 dB bei 10 kHz; mit diesem Detektor unter −75 dB). Was Anhang 2 mehr
+/// liest, senkt danach die Wachstufe ab, mit Haltezeit und Release, also ohne solches Muster.
+/// Über 15 kHz liest der Detektor zu tief (bei 20 kHz bis 1,5 dB); auch das fängt die Wachstufe.
+///
+/// Der Wert nach dem Sample `x[n]` gilt für das Stück ab `x[n − 8]` ([`VERZUG_HAUPT`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Hauptspitze {
+    tab: [[f64; 8]; KERN_HAUPT],
+    h: [f64; KERN_HAUPT],
+}
+
+impl Default for Hauptspitze {
+    fn default() -> Self {
+        Hauptspitze::neu()
+    }
+}
+
+impl Hauptspitze {
+    pub fn neu() -> Hauptspitze {
+        const BETA: f64 = 10.0;
+        let i0b = bessel_i0(BETA);
+        let mut tab = [[0.0; 8]; KERN_HAUPT];
+        for p in 0..7 {
+            let lage = (p + 1) as f64 / 8.0;
+            let mut summe = 0.0;
+            for (j, zeile) in tab.iter_mut().enumerate() {
+                // Abstand der Stützstelle x[n − j] vom Punkt (n − 8 + lage)
+                let t = VERZUG_HAUPT as f64 - j as f64 - lage;
+                let sinc = (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t);
+                let r = t / (VERZUG_HAUPT as f64 + 0.5);
+                zeile[p] = sinc * bessel_i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / i0b;
+                summe += zeile[p];
+            }
+            for zeile in tab.iter_mut() {
+                zeile[p] /= summe;
+            }
+        }
+        Hauptspitze { tab, h: [0.0; KERN_HAUPT] }
+    }
+
+    #[inline]
+    fn schieben(&mut self, x: f64) {
+        self.h.copy_within(0..KERN_HAUPT - 1, 1);
+        self.h[0] = x;
+    }
+
+    /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 8]`.
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        self.schieben(x);
+        let mut summe = [0.0f64; 8];
+        for j in 0..KERN_HAUPT {
+            let v = self.h[j];
+            let zeile = &self.tab[j];
+            for p in 0..8 {
+                summe[p] += zeile[p] * v;
+            }
+        }
+        let mut m = self.h[VERZUG_HAUPT].abs();
+        for s in &summe[..7] {
+            m = m.max(s.abs());
+        }
+        m
+    }
+
+    /// Nur der Betrag des Samples `x[n − 8]` (Sample-Deckel), gleiche Lage.
+    #[inline]
+    pub fn schritt_nur_sample(&mut self, x: f64) -> f64 {
+        self.schieben(x);
+        self.h[VERZUG_HAUPT].abs()
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.h = [0.0; KERN_HAUPT];
+    }
+}
+
 /// Wahre Spitze eines ganzen Signals nach BS.1770-4 Anhang 2 (4-fach, die vier Phasen) und
 /// zusätzlich der größte Sample-Betrag. Für Tests und Messberichte, nicht für den Audio-Thread.
 pub fn wahre_spitze_anhang2(x: &[f32]) -> f64 {
@@ -294,17 +383,50 @@ mod tests {
             assert!((k.iter().sum::<f64>() - 1.0).abs() < 1e-12);
             for hz in [100.0, 1000.0, 5000.0, 10_000.0, 15_000.0] {
                 let b = 20.0 * betrag(&k, hz / 48_000.0).log10();
-                assert!(b.abs() < 0.06, "Lage {lage}, {hz} Hz: {b} dB");
+                assert!(b.abs() < 0.01, "Lage {lage}, {hz} Hz: {b} dB");
             }
-            // darüber nie nennenswert zu hoch, bei 20 kHz höchstens 1,1 dB zu tief
+            // darüber nie zu hoch, bei 20 kHz höchstens 2,1 dB zu tief
             let mut hoch = f64::MIN;
             for i in 0..=400 {
                 hoch = hoch.max(20.0 * betrag(&k, i as f64 * 50.0 / 48_000.0).log10());
             }
-            assert!(hoch < 0.08, "Lage {lage}: liest bis {hoch} dB zu hoch");
+            assert!(hoch < 0.01, "Lage {lage}: liest bis {hoch} dB zu hoch");
             let b = 20.0 * betrag(&k, 20_000.0 / 48_000.0).log10();
-            assert!(b > -1.1 && b < 0.08, "Lage {lage}, 20 kHz: {b} dB");
+            assert!(b > -2.1 && b < 0.01, "Lage {lage}, 20 kHz: {b} dB");
         }
+    }
+
+    #[test]
+    fn hauptspitze_liest_ueber_alle_lagen_gleich() {
+        // Der Detektor der Hauptstufe: ein Ton bis 15 kHz wird unabhängig von der Lage der Samples
+        // auf 0,003 dB gleich gelesen (sonst schwankte die Minderung im Takt der Abtastrate)
+        for hz in [997.0f64, 5003.0, 9973.0, 12_007.0, 14_983.0] {
+            let mut z = Hauptspitze::neu();
+            let periode = (48_000.0 / hz).ceil() as usize + 1;
+            let (mut lo, mut hi, mut fenster) = (f64::MAX, 0.0f64, 0.0f64);
+            for n in 0..60_000 {
+                fenster = fenster.max(z.schritt((TAU * hz / 48_000.0 * n as f64).sin()));
+                if n % periode == periode - 1 {
+                    if n > 2000 {
+                        lo = lo.min(fenster);
+                        hi = hi.max(fenster);
+                    }
+                    fenster = 0.0;
+                }
+            }
+            // die Spitze liegt auf einem Raster von 1/8 Sample: höchstens cos(π · f/fs / 8) darunter
+            let raster = 20.0 * (std::f64::consts::PI * hz / 48_000.0 / 8.0).cos().log10();
+            assert!(20.0 * hi.log10() < 0.003 && 20.0 * lo.log10() > raster - 0.003, "{hz} Hz: {} … {} dB (Raster {raster})", 20.0 * lo.log10(), 20.0 * hi.log10());
+        }
+        // Lage: ein einzelnes Sample erscheint VERZUG_HAUPT Samples später
+        let mut z = Hauptspitze::neu();
+        let antwort: Vec<f64> = (0..40).map(|n| z.schritt(if n == 0 { 1.0 } else { 0.0 })).collect();
+        assert_eq!(antwort[VERZUG_HAUPT], 1.0);
+        assert!(antwort[KERN_HAUPT + 1..].iter().all(|v| *v == 0.0));
+        let mut z = Hauptspitze::neu();
+        let e: Vec<f64> = (0..40).map(|n| z.schritt_nur_sample(if n == 2 { -0.5 } else { 0.0 })).collect();
+        assert_eq!(e[2 + VERZUG_HAUPT], 0.5);
+        assert_eq!(e.iter().filter(|v| **v != 0.0).count(), 1);
     }
 
     #[test]
@@ -324,7 +446,7 @@ mod tests {
         assert!((20.0 * s.log10() + 3.0103).abs() < 0.001, "Samples: {} dB", 20.0 * s.log10());
         // Anhang 2 liest hier (12 kHz) bis 0,22 dB zu hoch, nie zu tief
         assert!(20.0 * m.log10() > -0.02 && 20.0 * m.log10() < 0.23, "wahre Spitze {} dB", 20.0 * m.log10());
-        // andere Töne: nie mehr als 0,2 dB zu tief, nie mehr als 0,23 dB zu hoch
+        // andere Töne: nie mehr als 0,3 dB zu tief, nie mehr als 0,23 dB zu hoch
         for hz in [997.0f64, 5003.0, 10_007.0, 15_013.0, 19_001.0, 20_000.0] {
             let mut z = Zwischenspitze::neu();
             let (mut lo, mut hi) = (f64::MAX, 0.0f64);
@@ -340,7 +462,7 @@ mod tests {
                     fenster = 0.0;
                 }
             }
-            assert!(20.0 * lo.log10() > -0.2 && 20.0 * hi.log10() < 0.23, "{hz} Hz: {} … {} dB", 20.0 * lo.log10(), 20.0 * hi.log10());
+            assert!(20.0 * lo.log10() > -0.3 && 20.0 * hi.log10() < 0.23, "{hz} Hz: {} … {} dB", 20.0 * lo.log10(), 20.0 * hi.log10());
         }
     }
 

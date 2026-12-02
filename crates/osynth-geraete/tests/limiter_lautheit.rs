@@ -124,7 +124,14 @@ fn tech3341_fall_15_bis_19_wahre_spitze() {
     // (Fall, Frequenz als Bruchteil der Abtastrate, Phase in Grad, Amplitude, Soll in dBTP)
     let faelle = [(15, 0.25, 0.0, 0.5, -6.0), (16, 0.25, 45.0, 0.5, -6.0), (17, 1.0 / 6.0, 60.0, 0.5, -6.0), (18, 0.125, 67.5, 0.5, -6.0), (19, 0.25, 45.0, 1.41, 3.0)];
     for (fall, f, phase, amplitude, soll) in faelle {
-        let x: Vec<f32> = (0..48_000).map(|n| (amplitude * (TAU * f * n as f64 + phase / 360.0 * TAU).sin()) as f32).collect();
+        // weich eingeblendet (20 ms): ein harter Einsatz mitten in der Schwingung ist ein Sprung
+        // und hätte selbst Spitzen zwischen den Samples
+        let x: Vec<f32> = (0..48_000)
+            .map(|n| {
+                let blende = if n < 960 { 0.5 - 0.5 * (std::f64::consts::PI * n as f64 / 960.0).cos() } else { 1.0 };
+                (blende * amplitude * (TAU * f * n as f64 + phase / 360.0 * TAU).sin()) as f32
+            })
+            .collect();
         // Detektor des Limiters
         let mut z = Zwischenspitze::neu();
         let tp = 20.0 * x.iter().fold(0.0f64, |m, v| m.max(z.schritt(*v as f64))).log10();

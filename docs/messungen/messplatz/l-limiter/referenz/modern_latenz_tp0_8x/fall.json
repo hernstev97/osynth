@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "name": "modern_latenz_tp0_8x_prol2",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 3115,
+  "kandidat": {
+    "name": "Pro-L 2",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-L 2.vst3",
+    "parameter": [
+      {"id": 1, "name": "Style", "normiert": 0.714286, "text": "Modern"},
+      {"id": 2, "name": "Lookahead", "normiert": 0.036, "text": "0.180 ms"},
+      {"id": 3, "name": "Attack", "normiert": 0.407224, "text": "275.0 ms"},
+      {"id": 4, "name": "Release", "normiert": 0.387798, "text": "400.0 ms"},
+      {"id": 5, "name": "Channel Link Transients", "normiert": 0.375, "text": "75%"},
+      {"id": 6, "name": "Channel Link Release", "normiert": 0.5, "text": "100%"},
+      {"id": 9, "name": "Oversampling", "normiert": 0.6, "text": "8x"},
+      {"id": 10, "name": "True Peak Limiting", "normiert": 0.0, "text": "Off"},
+      {"id": 11, "name": "Dithering", "normiert": 0.0, "text": "Off"},
+      {"id": 12, "name": "Noise Shaping", "normiert": 0.666667, "text": "Optimized"},
+      {"id": 13, "name": "Filter DC Offset", "normiert": 0.0, "text": "Off"},
+      {"id": 14, "name": "Side Chain Triggering", "normiert": 0.0, "text": "Off"},
+      {"id": 15, "name": "Unity Gain", "normiert": 0.0, "text": "Off"},
+      {"id": 16, "name": "Audition Limiting", "normiert": 0.0, "text": "Off"},
+      {"id": 0, "name": "Gain", "normiert": 0.0, "text": "0.00 dB"},
+      {"id": 18, "name": "Output Level", "normiert": 1.0, "text": "0.00 dBTP"}
+    ],
+    "zustand_sha256": "b6c084a00ee57816bcad0bd097b795425bd0be11ce6690fb87a190ef49aaec75"
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 12000
+  }
+}

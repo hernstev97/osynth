@@ -65,6 +65,11 @@ pub struct HuellProfil {
     /// längerem Release schrumpft der Fehlbetrag: `mangel / (1 + Release / mangel_ms)`
     pub mangel: f64,
     pub mangel_ms: f64,
+    /// Solange die Anforderung ansteht, folgen die Folger ihr mit der Attack-Zeit auch nach
+    /// unten. Bei einem tiefen Ton steht die Hüllstufe dann beim **Mittel** der Anforderung über
+    /// die Schwingung, und die Transientenstufe regelt jede Halbwelle (lauter, mehr Klirr im
+    /// Bass). Haltezeit und Release gelten erst, wenn die Anforderung ganz weg ist.
+    pub mittelt: bool,
 }
 
 /// Fertig gerechnete Koeffizienten eines Folgers.
@@ -95,6 +100,7 @@ struct Zustand {
 pub struct Huellstufe {
     k: [Koeff; FOLGER],
     z: [[Zustand; FOLGER]; 2],
+    mittelt: bool,
 }
 
 impl Default for Huellstufe {
@@ -110,13 +116,14 @@ fn pol(tau_ms: f64, fs: f64) -> f64 {
 
 impl Huellstufe {
     pub fn neu() -> Huellstufe {
-        Huellstufe { k: [Koeff::default(); FOLGER], z: [[Zustand::default(); FOLGER]; 2] }
+        Huellstufe { k: [Koeff::default(); FOLGER], z: [[Zustand::default(); FOLGER]; 2], mittelt: false }
     }
 
     /// Koeffizienten aus Profil und Reglern rechnen. Darf im Audio-Thread laufen (kein
     /// Speicher), kostet aber `exp` und `powf`: nur rufen, wenn sich etwas geändert hat.
     pub fn einstellen(&mut self, p: &HuellProfil, attack_ms: f64, release_ms: f64, abtastrate: f64) {
         let fs = abtastrate.max(1.0);
+        self.mittelt = p.mittelt;
         let gesamt = 1.0 - p.mangel / (1.0 + release_ms.max(0.0) / p.mangel_ms.max(1e-3));
         for (k, f) in self.k.iter_mut().zip(&p.folger) {
             let halt_max = zeit_ms(&f.halt, release_ms) * 0.001 * fs;
@@ -139,7 +146,9 @@ impl Huellstufe {
                 continue;
             }
             let ziel = k.anteil * v;
-            if ziel > z.s {
+            if ziel > z.s || (self.mittelt && ziel > 0.0) {
+                // laden; mit `mittelt` auch nach unten, solange die Anforderung ansteht (der
+                // Folger steht dann beim Mittel der Anforderung statt bei ihrer Spitze)
                 z.s = ziel + k.an * (z.s - ziel);
                 z.vorrat = (z.vorrat + k.halt_zuwachs).min(k.halt_max);
                 z.rest = z.vorrat;
@@ -179,7 +188,7 @@ mod tests {
 
     fn ein_folger(an_ms: f64, ab_ms: f64, halt_ms: f64) -> HuellProfil {
         let f = Folger { anteil: 1.0, an: [an_ms, 0.0, 1.0], ab: [ab_ms, 0.0, 1.0], halt: [halt_ms, 0.0, 1.0], halt_lade_ms: 0.0 };
-        HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.0, mangel_ms: 100.0 }
+        HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.0, mangel_ms: 100.0, mittelt: false }
     }
 
     /// `dauer_ms` lang 10 dB Anforderung, dann 0; liefert den Verlauf danach
@@ -219,7 +228,7 @@ mod tests {
     #[test]
     fn regler_stellen_die_zeiten_und_der_mangel_haengt_am_release() {
         let f = Folger { anteil: 1.0, an: [0.0, 0.3, 1.0], ab: [17.5, 0.33, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
-        let p = HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.2, mangel_ms: 215.0 };
+        let p = HuellProfil { folger: [f, Folger::AUS, Folger::AUS], mangel: 0.2, mangel_ms: 215.0, mittelt: false };
         // Attack 275 ms → tau 82,5 ms: nach 82,5 ms 63 % des erreichbaren Anteils
         let anteil_400 = 1.0 - 0.2 / (1.0 + 400.0 / 215.0);
         let (ende, _) = nach_burst(&p, 82.5, 275.0, 400.0, 1.0);
@@ -238,7 +247,7 @@ mod tests {
     fn maximum_der_folger_gibt_ein_release_das_vom_programm_abhaengt() {
         let schnell = Folger { anteil: 1.0, an: [1.0, 0.0, 1.0], ab: [10.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
         let langsam = Folger { anteil: 1.0, an: [200.0, 0.0, 1.0], ab: [400.0, 0.0, 1.0], halt: [0.0, 0.0, 1.0], halt_lade_ms: 0.0 };
-        let p = HuellProfil { folger: [schnell, langsam, Folger::AUS], mangel: 0.0, mangel_ms: 100.0 };
+        let p = HuellProfil { folger: [schnell, langsam, Folger::AUS], mangel: 0.0, mangel_ms: 100.0, mittelt: false };
         let zeit_bis_halb = |dauer: f64| {
             let (ende, danach) = nach_burst(&p, dauer, 0.0, 0.0, 3000.0);
             danach.iter().position(|v| *v < ende / 2.0).unwrap() as f64 / 48.0
@@ -263,5 +272,40 @@ mod tests {
         assert!((halt(10.0) - 20.0).abs() < 2.0, "nach 10 ms: {} ms", halt(10.0));
         assert!((halt(50.0) - 100.0).abs() < 3.0, "nach 50 ms: {} ms", halt(50.0));
         assert!((halt(500.0) - 200.0).abs() < 3.0, "nach 500 ms: {} ms", halt(500.0));
+    }
+
+    #[test]
+    fn mittelnd_steht_die_stufe_beim_mittel_der_anforderung() {
+        // Anforderung wechselt alle 5 ms zwischen 4 und 12 dB (wie die Halbwellen eines tiefen Tons)
+        let lauf = |mittelt: bool| {
+            let mut p = ein_folger(50.0, 200.0, 100.0);
+            p.mittelt = mittelt;
+            let mut h = Huellstufe::neu();
+            h.einstellen(&p, 0.0, 0.0, FS);
+            let mut letzte = Vec::new();
+            for n in 0..96_000usize {
+                let v = if (n / 240) % 2 == 0 { 12.0 } else { 4.0 };
+                let s = h.schritt(0, v);
+                if n >= 91_200 {
+                    letzte.push(s);
+                }
+            }
+            (letzte.iter().sum::<f64>() / letzte.len() as f64, h)
+        };
+        let (spitze, _) = lauf(false);
+        let (mittel, mut h) = lauf(true);
+        assert!(spitze > 11.5, "ohne Mitteln hält der Folger die Spitze: {spitze}");
+        assert!((mittel - 8.0).abs() < 0.3, "mit Mitteln das Mittel: {mittel}");
+        // ist die Anforderung ganz weg, gelten Haltezeit und Release wie sonst
+        let start = h.schritt(0, 0.0);
+        let mut nach_halt = start;
+        for _ in 0..(90.0 * 48.0) as usize {
+            nach_halt = h.schritt(0, 0.0);
+        }
+        assert_eq!(nach_halt, start, "Haltezeit");
+        for _ in 0..(210.0 * 48.0) as usize {
+            nach_halt = h.schritt(0, 0.0);
+        }
+        assert!((nach_halt / start - (-1.0f64).exp()).abs() < 0.02, "Release nach der Haltezeit: {nach_halt} von {start}");
     }
 }

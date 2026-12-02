@@ -14,8 +14,17 @@
 //!                                               └─ Hüllstufe ───────┘
 //! ```
 //!
+//! **1:1 Abhören** setzt den Ausgang auf den Kehrwert der Verstärkung statt auf den Deckel
+//! (wie das Vorbild, gemessen): Leises kommt so laut heraus, wie es hineinging. **Differenz
+//! abhören** gibt aus, was fehlt: `Eingang − Ausgang / Verstärkung`. Die Anzeige zeigt in
+//! beiden Fällen weiter den Pegel mit dem eingestellten Deckel.
+//!
+//! ```text
+//! ```
+//!
 //! * **Spitze** (Basisrate): Betrag des Schlüssels, bei True Peak auch die Punkte zwischen den
-//!   Samples ([`spitzen::Zwischenspitze`], Maßstab BS.1770-4 Anhang 2). In den vier klirrarmen
+//!   Samples ([`spitzen::Hauptspitze`]: liest einen Ton unabhängig von der Lage der Samples
+//!   gleich; den Maßstab BS.1770-4 Anhang 2 setzt die Wachstufe durch). In den vier klirrarmen
 //!   Stilen füllt zusätzlich die Hüllkurve des Schlüssels ([`Phasenteiler`]) die Lücken
 //!   zwischen den Halbwellen eines Tons, begrenzt auf die Spitze der letzten 30 ms.
 //! * **Transientenstufe** (hohe Rate): hält die Anforderung über die Vorausschau fest
@@ -36,8 +45,8 @@
 //!
 //! ## Latenz
 //! Fest [`latenz_samples`] bei einer Abtastrate, **unabhängig von jeder Einstellung**:
-//! 5 ms Vorausschau der Transientenstufe + 6 Samples Spitzenerkennung + Laufzeit der
-//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 358 Samples (7,5 ms).
+//! 5 ms Vorausschau der Transientenstufe + 8 Samples Spitzenerkennung + Laufzeit der
+//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 360 Samples (7,5 ms).
 //! Kein Regler und kein Schalter ändert sie, der Graph der Engine muss also nie neu gebaut
 //! werden. Das Vorbild meldet je nach Stil 496 bis 3142 Samples: Die vier klirrarmen Stile
 //! brauchen dort 60 ms; hier liefert der Phasenteiler die Hüllkurve ohne Vorausschau.
@@ -65,7 +74,7 @@ use dither::Dither;
 use huellstufe::Huellstufe;
 use lautheit::Lautheitsmesser;
 use osynth_modell::{LimiterDither, LimiterDitherForm, LimiterEinstellung, LimiterStil, LimiterUeberabtastung, limiter_param};
-use spitzen::{VERZUG, Zwischenspitze};
+use spitzen::{Hauptspitze, VERZUG_HAUPT as VERZUG};
 use std::f64::consts::PI;
 use std::sync::atomic::Ordering;
 use stil::StilProfil;
@@ -193,6 +202,7 @@ pub struct Limiter {
     dither: LimiterDither,
     dither_form: LimiterDitherForm,
     einheit_an: bool,
+    differenz_an: bool,
     sidechain_an: bool,
     gain_db_soll: f64,
     deckel_db_soll: f64,
@@ -205,7 +215,7 @@ pub struct Limiter {
     dc: [DcHp; 2],
     dc_sc: [DcHp; 2],
     // Spitze des Schlüssels bei der Basisrate
-    spitze: [Zwischenspitze; 2],
+    spitze: [Hauptspitze; 2],
     phasen: [Phasenteiler; 2],
     /// Hüllkurve, um VERZUG verzögert (zeitgleich mit der Spitze)
     huell_ring: [Ring; 2],
@@ -302,6 +312,7 @@ impl Limiter {
             dither: d.dither,
             dither_form: d.dither_form,
             einheit_an: d.einheit_abhoeren,
+            differenz_an: d.differenz_abhoeren,
             sidechain_an: d.sidechain_ausloeser,
             gain_db_soll: d.verstaerkung_db,
             deckel_db_soll: d.deckel_db,
@@ -310,7 +321,7 @@ impl Limiter {
             dc_g: g / (1.0 + g),
             dc: [DcHp::default(); 2],
             dc_sc: [DcHp::default(); 2],
-            spitze: [Zwischenspitze::neu(); 2],
+            spitze: [Hauptspitze::neu(); 2],
             phasen: [Phasenteiler::neu(HUELLKURVE_AB_HZ, sr); 2],
             huell_ring: ringe(VERZUG + 1),
             spitze_halten: halten(spitze_fenster),
@@ -383,9 +394,11 @@ impl Limiter {
         self.trans_glatt[0].spanne_laenge()
     }
 
+    /// Faktor hinter dem Deckel für 1:1 Abhören und Differenz abhören: nimmt Verstärkung
+    /// **und** Deckel weg (der Ausgang steht dann beim Kehrwert der Verstärkung).
     #[inline]
     fn einheit_ziel(&self) -> f64 {
-        if self.einheit_an { db_zu_faktor(-self.gain_db_soll) } else { 1.0 }
+        if self.einheit_an || self.differenz_an { db_zu_faktor(-self.gain_db_soll - self.deckel_db_soll) } else { 1.0 }
     }
 
     /// Ziel der Begrenzung bezogen auf den Deckel (knapp unter 1): der größte Fehler des
@@ -429,6 +442,7 @@ impl Geraet for Limiter {
             DECKEL => {
                 self.deckel_db_soll = wert.clamp(-30.0, 0.0);
                 self.deckel.ziel(db_zu_faktor(self.deckel_db_soll));
+                self.einheit_mix.ziel(self.einheit_ziel());
             }
             STIL => {
                 let neu = LimiterStil::aus_index(wert as usize);
@@ -465,7 +479,11 @@ impl Geraet for Limiter {
                 self.einheit_an = wert >= 0.5;
                 self.einheit_mix.ziel(self.einheit_ziel());
             }
-            DIFFERENZ => self.differenz_mix.ziel(if wert >= 0.5 { 1.0 } else { 0.0 }),
+            DIFFERENZ => {
+                self.differenz_an = wert >= 0.5;
+                self.differenz_mix.ziel(if self.differenz_an { 1.0 } else { 0.0 });
+                self.einheit_mix.ziel(self.einheit_ziel());
+            }
             DITHER_FORM => self.dither_form = LimiterDitherForm::aus_index(wert as usize),
             SIDECHAIN => self.sidechain_an = wert >= 0.5,
             _ => {}

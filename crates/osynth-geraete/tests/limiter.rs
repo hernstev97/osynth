@@ -15,8 +15,8 @@ use std::sync::atomic::Ordering;
 static A: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 const SR: f64 = 48_000.0;
-/// Latenz bei 48 kHz: 240 (Vorausschau) + 6 (Spitze) + 54 (Überabtastung) + 58 (Wachstufe)
-const LATENZ: usize = 358;
+/// Latenz bei 48 kHz: 240 (Vorausschau) + 8 (Spitze) + 54 (Überabtastung) + 58 (Wachstufe)
+const LATENZ: usize = 360;
 
 fn rechnen_mit(e: &LimiterEinstellung, mut l: Vec<f32>, mut r: Vec<f32>, sidechain: Option<(&[f32], &[f32])>, block: usize) -> (Vec<f32>, Vec<f32>, Arc<Geteilt>) {
     let g = Geteilt::neu(&EigenGeraet::Limiter(e.clone()));
@@ -92,7 +92,7 @@ fn boshaft() -> Vec<(&'static str, Vec<f32>, Vec<f32>)> {
 fn latenz_haengt_an_keiner_einstellung_und_umgehen_ist_latenzgleich() {
     let d = LimiterEinstellung::default();
     assert_eq!(osynth_geraete::latenz(&EigenGeraet::Limiter(d.clone()), SR), LATENZ);
-    assert_eq!(osynth_geraete::limiter::latenz_samples(44_100.0), 221 + 6 + 89 + 58);
+    assert_eq!(osynth_geraete::limiter::latenz_samples(44_100.0), 221 + 8 + 89 + 58);
     let mut varianten = vec![d.clone()];
     for stil in LimiterStil::ALLE {
         varianten.push(LimiterEinstellung { stil, ..d.clone() });
@@ -256,30 +256,37 @@ fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
 fn einheit_und_differenz_abhoeren() {
     let n = 48_000;
     let leise = messung::sinus(1000.0, SR, linear(-24.0), n);
-    // 1:1 Abhören nimmt die Verstärkung am Ausgang weg: −24 + 12 − 1 − 12 = −25 dBFS
+    // 1:1 Abhören setzt den Ausgang auf den Kehrwert der Verstärkung (statt auf den Deckel):
+    // unter dem Deckel kommt der Eingangspegel heraus (gemessen am Vorbild: −24,01 dBFS)
     let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, einheit_abhoeren: true, ..Default::default() };
     let (ol, _, g) = rechnen(&e, leise.clone(), leise.clone());
-    assert!((spitze_db(&ol[24_000..]) + 25.0).abs() < 0.01, "1:1: {}", spitze_db(&ol[24_000..]));
+    assert!((spitze_db(&ol[24_000..]) + 24.0).abs() < 0.01, "1:1: {}", spitze_db(&ol[24_000..]));
     // die Anzeige zeigt weiter den Pegel mit dem eingestellten Deckel (−13 dBFS)
     assert!((g.anzeige.limiter.spitze_hoechst_db.lesen() + 13.0).abs() < 0.01, "Anzeige bei 1:1: {}", g.anzeige.limiter.spitze_hoechst_db.lesen());
+    // über dem Deckel: begrenzt auf −12 dBFS (Vorbild: −12,01)
+    let laut = messung::sinus(1000.0, SR, linear(-6.0), 96_000);
+    let (ol, _, _) = rechnen(&e, laut.clone(), laut.clone());
+    assert!((spitze_db(&ol[72_000..]) + 12.0).abs() < 0.02, "1:1 über dem Deckel: {}", spitze_db(&ol[72_000..]));
 
     // Differenz abhören: unter dem Deckel bleibt nichts übrig
     let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, differenz_abhoeren: true, ..Default::default() };
     let (ol, _, _) = rechnen(&e, leise.clone(), leise.clone());
     assert!(ol.iter().all(|v| *v == 0.0), "Differenz unter dem Deckel: Spitze {}", spitze_db(&ol));
-    // 6 dB über dem Deckel (Stil Klar, eingeschwungen): die Differenz ist der Ton mit dem, was
-    // fehlt: (10^(6/20) − 1) · Deckel = −1,04 dBFS
-    let laut = messung::sinus(1000.0, SR, linear(-6.0), 96_000);
+    // 6 dB über dem Deckel (Stil Klar, eingeschwungen): Eingang − Ausgang / Verstärkung
+    // = 10^(−6/20) − 10^(−12/20) = −12,0 dBFS (Vorbild: −12,0); bei 0 dBFS Eingang −2,5 dBFS
     let (ol, _, g) = rechnen(&e, laut.clone(), laut.clone());
     let d = spitze_db(&ol[72_000..]);
-    assert!((d - db((linear(6.0) - 1.0) * linear(-1.0))).abs() < 0.05, "Differenz: {d:.3} dBFS");
+    assert!((d - db(linear(-6.0) - linear(-12.0))).abs() < 0.05 && (d + 12.0).abs() < 0.1, "Differenz: {d:.3} dBFS");
     assert!(messung::db(messung::thd_n(&ol[72_000..92_000], 1000.0, SR)) < -80.0, "die Differenz ist hier ein reiner Ton");
+    let voll = messung::sinus(1000.0, SR, 1.0, 96_000);
+    let (ol, _, _) = rechnen(&e, voll.clone(), voll);
+    assert!((spitze_db(&ol[72_000..]) + 2.5).abs() < 0.1, "Differenz bei 0 dBFS: {}", spitze_db(&ol[72_000..]));
     // die Anzeige zeigt den begrenzten Ausgang, nicht die Differenz
     assert!((g.anzeige.limiter.spitze_hoechst_db.lesen() + 1.0).abs() < 0.02);
-    // beides zusammen: Differenz ohne die Verstärkung
-    let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, differenz_abhoeren: true, einheit_abhoeren: true, ..Default::default() };
-    let (o2, _, _) = rechnen(&e, laut.clone(), laut);
-    assert!((spitze_db(&o2[72_000..]) - (d - 12.0)).abs() < 0.05);
+    // 1:1 dazu ändert an der Differenz nichts (sie ist schon auf den Eingang bezogen)
+    let e2 = LimiterEinstellung { einheit_abhoeren: true, ..e };
+    let (o2, _, _) = rechnen(&e2, laut.clone(), laut);
+    assert!((spitze_db(&o2[72_000..]) - d).abs() < 0.01);
 }
 
 #[test]

@@ -2081,4 +2081,111 @@ mod tests {
         // Reglerweg der Ratio: Mitte = 5:1
         assert!((komp_param::bereich(komp_param::RATIO).unwrap().wert(0.5) - 5.0).abs() < 1e-12);
     }
+
+    #[test]
+    fn limiter_alte_projekte_laden_unveraendert() {
+        // So stand ein Limiter in Projekten vor dem Ausbau (Stand r521): fünf Stile, Überabtastung
+        // bis 8×, Dither 16/24 Bit. Alles lädt mit denselben Werten; was neu ist, hat seine Vorgabe.
+        let alt = r#"{"art":"limiter","verstaerkung_db":6.5,"deckel_db":-0.3,"stil":"laut","lookahead_ms":2.0,"attack_ms":120.0,"release_ms":80.0,"kopplung_transienten":0.5,"kopplung_release":0.75,"ueberabtastung":"x8","true_peak":false,"dc_filter":true,"dither":"bit16","einheit_abhoeren":true}"#;
+        let EigenGeraet::Limiter(l) = serde_json::from_str::<EigenGeraet>(alt).unwrap() else { panic!("kein Limiter") };
+        assert_eq!((l.verstaerkung_db, l.deckel_db, l.lookahead_ms, l.attack_ms, l.release_ms), (6.5, -0.3, 2.0, 120.0, 80.0));
+        assert_eq!((l.kopplung_transienten, l.kopplung_release), (0.5, 0.75));
+        assert_eq!((l.stil, l.ueberabtastung, l.dither), (LimiterStil::Laut, LimiterUeberabtastung::X8, LimiterDither::Bit16));
+        assert!(!l.true_peak && l.dc_filter && l.einheit_abhoeren);
+        assert!(!l.differenz_abhoeren && !l.sidechain_ausloeser);
+        assert_eq!(l.dither_form, LimiterDitherForm::Optimiert);
+        assert_eq!(l.lautheit, LimiterLautheit::default());
+        // alle fünf alten Stile und Stufen tragen ihre alten Namen und Nummern
+        for (name, stil, nr) in [("klar", LimiterStil::Klar, 0), ("transparent", LimiterStil::Transparent, 1), ("druckvoll", LimiterStil::Druckvoll, 2), ("laut", LimiterStil::Laut, 3), ("sanft", LimiterStil::Sanft, 4)] {
+            assert_eq!(serde_json::from_str::<LimiterStil>(&format!("\"{name}\"")).unwrap(), stil);
+            assert_eq!(stil as usize, nr);
+            assert_eq!(LimiterStil::aus_index(nr), stil);
+        }
+        for (name, stufe, nr) in [("aus", LimiterUeberabtastung::Aus, 0), ("x2", LimiterUeberabtastung::X2, 1), ("x4", LimiterUeberabtastung::X4, 2), ("x8", LimiterUeberabtastung::X8, 3)] {
+            assert_eq!(serde_json::from_str::<LimiterUeberabtastung>(&format!("\"{name}\"")).unwrap(), stufe);
+            assert_eq!(stufe as usize, nr);
+        }
+        for (name, d, nr) in [("aus", LimiterDither::Aus, 0), ("bit16", LimiterDither::Bit16, 1), ("bit24", LimiterDither::Bit24, 2)] {
+            assert_eq!(serde_json::from_str::<LimiterDither>(&format!("\"{name}\"")).unwrap(), d);
+            assert_eq!(d as usize, nr);
+        }
+        // die Parameter-IDs 0 bis 12 bedeuten dasselbe wie vorher, neue stehen dahinter
+        use limiter_param::*;
+        assert_eq!([VERSTAERKUNG, DECKEL, STIL, LOOKAHEAD, ATTACK, RELEASE, KOPPLUNG_TRANSIENTEN, KOPPLUNG_RELEASE, UEBERABTASTUNG, TRUE_PEAK, DC_FILTER, DITHER, EINHEIT], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!([DIFFERENZ, DITHER_FORM, SIDECHAIN, ANZAHL], [13, 14, 15, 16]);
+        let g = EigenGeraet::Limiter(l);
+        assert_eq!(g.wert(STIL), Some(3.0));
+        assert_eq!(g.wert(UEBERABTASTUNG), Some(3.0));
+        assert_eq!(g.wert(DITHER), Some(1.0));
+        // ein unveränderter Limiter bleibt im Projekt eine Zeile, und ein neuer Rundlauf stimmt
+        assert_eq!(serde_json::to_string(&EigenArt::Limiter.standard()).unwrap(), r#"{"art":"limiter"}"#);
+        let neu = EigenGeraet::Limiter(LimiterEinstellung {
+            stil: LimiterStil::Gruppe,
+            ueberabtastung: LimiterUeberabtastung::X32,
+            dither: LimiterDither::Bit20,
+            dither_form: LimiterDitherForm::Gewichtet,
+            differenz_abhoeren: true,
+            sidechain_ausloeser: true,
+            lautheit: LimiterLautheit { ziel: LimiterLautheitsZiel::Eigen, ziel_eigen_lufs: -11.5, skala: LimiterLautheitsSkala::Plus18, relativ: true, zeit: LimiterLautheitsZeit::Integriert, hoechstwert_kurzzeit: true },
+            ..Default::default()
+        });
+        let j = serde_json::to_string(&neu).unwrap();
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), neu);
+        assert!(j.contains(r#""stil":"gruppe""#) && j.contains(r#""ueberabtastung":"x32""#) && j.contains(r#""dither":"bit20""#) && j.contains(r#""dither_form":"gewichtet""#));
+    }
+
+    #[test]
+    fn limiter_listen_bereiche_und_lautheitsziele() {
+        // acht Stile, jeder mit Namen und Beschreibung; die Anzeige-Reihenfolge nennt jeden einmal
+        assert_eq!(LimiterStil::ALLE.len(), 8);
+        let mut gesehen = [false; 8];
+        for s in LimiterStil::REIHENFOLGE {
+            assert!(!s.name().is_empty() && !s.beschreibung().is_empty());
+            assert!(!std::mem::replace(&mut gesehen[s as usize], true), "{s:?} doppelt");
+        }
+        assert_eq!(LimiterStil::ALLE.iter().filter(|s| s.klirrarm()).count(), 4);
+        assert_eq!(LimiterStil::default(), LimiterStil::Klar);
+        // Überabtastung bis 32×
+        assert_eq!(LimiterUeberabtastung::ALLE.map(|u| u.faktor()), [1, 2, 4, 8, 16, 32]);
+        assert_eq!(LimiterUeberabtastung::NAMEN[5], "32×");
+        // Wortbreiten 16 bis 24 Bit, vier Formen
+        assert_eq!(LimiterDither::REIHENFOLGE.map(|d| d.bits()), [None, Some(24), Some(22), Some(20), Some(18), Some(16)]);
+        assert_eq!(LimiterDither::Bit18.name(), "18 Bit");
+        assert_eq!(LimiterDitherForm::ALLE.map(|f| f.name()), ["Flach", "Einfach", "Optimiert", "Gewichtet"]);
+        // Bereiche wie das Vorbild: Lookahead 0…5 ms, Attack und Release 0…10 s, Deckel −30…0 dB
+        use limiter_param::*;
+        let b = |id| bereich(id).unwrap();
+        assert_eq!((b(LOOKAHEAD).min, b(LOOKAHEAD).max), (0.0, 5.0));
+        assert_eq!((b(ATTACK).min, b(ATTACK).max, b(ATTACK).standard), (0.0, 10_000.0, 250.0));
+        assert_eq!((b(RELEASE).min, b(RELEASE).max, b(RELEASE).standard), (0.0, 10_000.0, 200.0));
+        assert_eq!((b(DECKEL).min, b(DECKEL).max, b(DECKEL).standard), (-30.0, 0.0, -1.0));
+        assert_eq!((b(VERSTAERKUNG).min, b(VERSTAERKUNG).max), (0.0, 30.0));
+        // Reglerweg von Attack: 10 s · n⁴ (Mitte 625 ms, Viertel 39 ms wie am Vorbild abgelesen)
+        assert!((b(ATTACK).wert(0.5) - 625.0).abs() < 1e-9);
+        assert!((b(ATTACK).wert(0.25) - 48.5).abs() < 0.01, "zwischen den Stützstellen gerade: {}", b(ATTACK).wert(0.25));
+        assert!((b(ATTACK).normiert(250.0) - 0.3976).abs() < 0.003);
+        // Reglerweg von Release: (19 · n)³ ms (Mitte 857 ms), Ende 10 s
+        assert!((b(RELEASE).wert(0.5) - 857.375).abs() < 1e-9);
+        assert_eq!(b(RELEASE).wert(1.0), 10_000.0);
+        assert_eq!(b(ATTACK).text(0.0), "0,0 ms");
+        assert_eq!(b(RELEASE).text(10_000.0), "10,00 s");
+        assert_eq!(b(STIL).stufen(), 8);
+        assert_eq!(b(UEBERABTASTUNG).stufen(), 6);
+        assert_eq!(b(DITHER).stufen(), 6);
+        assert_eq!(b(DITHER_FORM).standard, 2.0);
+        // Lautheitsziele: −9, −14, −23, −24 LUFS und ein eigenes
+        assert_eq!(LimiterLautheitsZiel::ALLE.map(|z| z.lufs()), [Some(-9.0), Some(-14.0), Some(-23.0), Some(-24.0), None]);
+        assert_eq!(LimiterLautheitsZiel::Ebu.deckel_dbtp(), Some(-1.0));
+        assert_eq!(LimiterLautheitsZiel::Atsc.deckel_dbtp(), Some(-2.0));
+        let mut l = LimiterLautheit::default();
+        assert_eq!((l.ziel, l.ziel_lufs(), l.zeit), (LimiterLautheitsZiel::Streaming, -14.0, LimiterLautheitsZeit::Kurzzeit));
+        assert_eq!(l.bereich_lufs(), (-32.0, -5.0));
+        l.ziel = LimiterLautheitsZiel::Ebu;
+        l.skala = LimiterLautheitsSkala::Plus18;
+        assert_eq!(l.bereich_lufs(), (-59.0, -5.0));
+        l.ziel = LimiterLautheitsZiel::Eigen;
+        l.ziel_eigen_lufs = -90.0;
+        assert_eq!(l.ziel_lufs(), -60.0, "eigenes Ziel bleibt im Bereich −60…0");
+        assert!(!LimiterLautheitsZiel::NAMEN.iter().chain(&LimiterLautheitsSkala::NAMEN).chain(&LimiterLautheitsZeit::NAMEN).any(|n| n.is_empty()));
+    }
 }
