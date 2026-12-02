@@ -352,6 +352,40 @@ fn steilwand_in_natuerlicher_phase_liegt_auf_der_flanke_des_vorbilds() {
 }
 
 #[test]
+fn shelf_guete_in_der_zaehlung_des_vorbilds_je_rechenstand() {
+    // Befund aus Paket Q2: „Das Vorbild zählt die Güte des Shelfs anders, sein Q = (q/0,7071)².“
+    // Das gilt für den klassischen Shelf (Rechenstand r521), dessen q die Güte des Teilfilters
+    // ist. Im aktuellen Rechenstand steckt dieses Gesetz im Filter (Exponent 0,47 statt 0,5,
+    // am Vorbild bei Q 0,5, 1 und 4 auf 0,0001 dB gemessen); dort ist Q · √2 für jede Art die
+    // Zählung des Vorbilds.
+    use osynth_modell::{EQ_GUETE_SHELF, EQ_STAND, EqGueteZaehlung};
+    assert_eq!(EQ_GUETE_SHELF, osynth_geraete::bausteine::filter::GUETE_SHELF);
+    let z = EqGueteZaehlung::Vorbild;
+    for q_vorbild in [0.4, 0.5, 0.71, 1.0, 1.2, 2.0, 4.0] {
+        for (typ, gain) in [(EqTyp::TiefenRegal, 6.0), (EqTyp::HoehenRegal, -9.0)] {
+            // dasselbe angezeigte Q in beiden Rechenständen
+            let neu = band(typ, 1000.0, gain, z.innen_band(typ, EQ_STAND, q_vorbild), 12);
+            let mut alt = band(typ, 1000.0, gain, z.innen_band(typ, EQ_STAND_R521, q_vorbild), 12);
+            alt.stand = EQ_STAND_R521;
+            assert!((z.anzeige_band(typ, EQ_STAND, neu.q) - q_vorbild).abs() < 1e-9 && (z.anzeige_band(typ, EQ_STAND_R521, alt.q) - q_vorbild).abs() < 1e-9);
+            assert!((neu.q - q_vorbild * Q0).abs() < 1e-12, "aktueller Stand: inneres Q = Q/√2");
+            // … ergibt dieselbe Kurve
+            let mut max = 0.0f64;
+            for i in 0..200 {
+                let f = 20.0 * 1000f64.powf(i as f64 / 199.0);
+                max = max.max((soll::band_antwort(&neu, neu.gain_db, f).db() - soll::band_antwort(&alt, alt.gain_db, f).db()).abs());
+            }
+            assert!(max < 0.02, "{typ:?} Q {q_vorbild}: alter und neuer Rechenstand {max:.4} dB auseinander");
+        }
+    }
+    // Die Regel von Q2 an seinen drei Stützstellen: Vorbild-Q 0,4 / 0,71 / 1,2 ↔ klassisches q 0,46 / 0,60 / 0,77
+    for (q, q_vorbild) in [(0.46, 0.4), (0.603, 0.71), (0.7716, 1.2)] {
+        let ist = z.anzeige_band(EqTyp::TiefenRegal, EQ_STAND_R521, q);
+        assert!((ist / q_vorbild - 1.0).abs() < 0.02, "klassisches q {q}: {ist:.3} statt {q_vorbild}");
+    }
+}
+
+#[test]
 fn allpass_aendert_nur_die_phase() {
     for fs in [44_100.0, 48_000.0, 96_000.0] {
         for (f0, q, flanke) in [(200.0, Q0, 6), (1000.0, Q0, 12), (1000.0, 3.0, 12), (3000.0, 0.3, 12), (500.0, Q0, 18), (2000.0, 2.0, 48), (800.0, Q0, 96)] {
