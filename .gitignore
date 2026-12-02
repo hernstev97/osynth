@@ -15,3 +15,17 @@
 /docs/video/
 # Python-Umgebung der Messplatz-Gegenprobe (tools/messplatz-gegenprobe/einrichten.sh)
 /tools/messplatz-gegenprobe/.venv/
+# Python-Bytecode
+__pycache__/
+*.py[cod]
+# Lokale Umgebung und Schlüssel
+.env
+.env.*
+*.pem
+*.key
+# Fremde Plugin-Binärdateien (gehören nie ins Repo)
+*.clap
+*.vst3
+# Sicherungskopien und gebaute Pakete
+*.kaputt
+*.pkg.tar.zst
