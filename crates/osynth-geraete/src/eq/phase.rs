@@ -19,7 +19,8 @@
 //! 64, zusammen 320 Samples). Zwischen 0,96 und 1,0 · halbe Abtastrate läuft die Korrektur
 //! weich auf 1 aus (ein reelles Filter hat dort die Phase 0), wie beim Vorbild.
 //! (A) Die Korrektur klammert Stellen aus, an denen das Vorbild unter −160 dB liegt, und ist
-//! auf ±18 dB begrenzt.
+//! auf ±18 dB begrenzt. Bei der Steilwand folgt sie dem Verhältnis wie das Vorbild bis zu
+//! einem Haltewert und hält ihn bis zur ersten Sperrnullstelle ([`STEILWAND_HALT_DB`]).
 //!
 //! # Kanalwege
 //! Ein Band wirkt auf beide Kanäle, nur links, nur rechts, auf Mitte oder Seite. Je Frequenz
@@ -44,7 +45,7 @@
 //! Phase“ mit der Dauer eines Kernbaus und der Überblendung.
 use super::band::Band;
 use super::faltung::{Faltung, Fft, FftLauf, KernArt};
-use crate::bausteine::filter::{Analog, Art, MAX_TEILE, Satz, Vorgabe};
+use crate::bausteine::filter::{Analog, Art, MAX_TEILE, STEILWAND, Satz, Vorgabe};
 use osynth_modell::{EQ_BAENDER, EQ_LINEAR_BLOCK, EqAufloesung, EqKanal, eq_raten_faktor};
 use std::f64::consts::PI;
 
@@ -57,6 +58,24 @@ pub const NATUERLICH_BLOCK: usize = 64;
 pub const NATUERLICH_HALB: usize = 256;
 /// Natürliche Phase: bis zu diesem Anteil der halben Abtastrate gilt die volle Korrektur (M)
 pub const NATUERLICH_BIS: f64 = 0.96;
+/// Steilwand in der natürlichen Phase: Bis zu diesem Betrag in dB folgt die Korrektur dem
+/// Verhältnis „analoges Vorbild durch digitales Filter“, als (Bandfrequenz durch halbe
+/// Abtastrate, dB), dazwischen geradlinig. Darüber hält sie ihren Wert bis zur ersten
+/// Sperrnullstelle des digitalen Filters und läuft dann aus ([`STEILWAND_AUSLAUF`]).
+///
+/// Warum: Die Nullstellen des digitalen Filters liegen fest, eine endliche Korrektur verschiebt
+/// sie nicht. Kurz vor der ersten wächst das Verhältnis über alle Grenzen; das Vorbild folgt
+/// ihm deshalb nur ein Stück und hält dann Betrag und Phase fest. Aus dem Vergleich seiner
+/// natürlichen Phase mit seinem Filter ohne Latenz (M): Haltewert 17,1 dB (8 kHz bei 44,1 kHz),
+/// 16,5 dB (10 kHz), 31,4 dB (14 kHz), 32,55 dB (18 kHz), 34,2 dB (20 kHz, je bei 48 kHz).
+/// (A) Der Verlauf zwischen den Stützstellen und unter 0,36; beim Vorbild sitzt der Haltepunkt
+/// auf einem Raster von 1/512 der Abtastrate, sein Haltewert springt deshalb beim Durchfahren
+/// der Eckfrequenz um einige dB. Hier verläuft er stetig.
+pub const STEILWAND_HALT_DB: [(f64, f64); 7] = [(0.0, 17.1), (0.363, 17.1), (0.417, 16.5), (0.583, 31.4), (0.75, 32.55), (0.833, 34.2), (1.0, 34.2)];
+/// Steilwand in der natürlichen Phase: Hinter der ersten Sperrnullstelle läuft die Korrektur
+/// über dieses Vielfache der Strecke „Haltepunkt bis Nullstelle“ auf 1 aus. (A) Das Vorbild
+/// hält weiter und hebt damit seinen Sperrbereich auf −56 … −59 dB; hier bleibt er tiefer.
+pub const STEILWAND_AUSLAUF: f64 = 0.7;
 /// Lineare Phase: Überblendung beim Kernwechsel in Blöcken
 const LINEAR_BLENDE: usize = 1;
 /// Natürliche Phase: Überblendung beim Kernwechsel in Blöcken (256 Samples)
@@ -73,17 +92,113 @@ struct Bild {
     teile: [Analog; MAX_TEILE],
     /// die digitalen Abschnitte, mit denen das Band rechnet (nur Natürliche Phase)
     satz: Satz,
+    /// Steilwand in der natürlichen Phase: wo die Korrektur anhält
+    halt: Option<Halt>,
+}
+
+/// Haltepunkt der Korrektur einer Steilwand ([`STEILWAND_HALT_DB`]).
+#[derive(Clone, Copy)]
+struct Halt {
+    /// Tiefpass (der Sperrbereich liegt über dem Haltepunkt) oder Hochpass (darunter)
+    tief: bool,
+    /// Haltepunkt in Hz und tan(ω/2) dort
+    f: f64,
+    tan: f64,
+    /// erste Sperrnullstelle des digitalen Filters in Hz
+    null: f64,
+}
+
+/// Haltewert der Korrektur einer Steilwand in dB; `anteil` = Bandfrequenz durch halbe Abtastrate.
+pub fn steilwand_halt_db(anteil: f64) -> f64 {
+    let t = &STEILWAND_HALT_DB;
+    let x = if anteil.is_finite() { anteil.clamp(0.0, 1.0) } else { 0.0 };
+    for i in 1..t.len() {
+        if x <= t[i].0 {
+            return t[i - 1].1 + (t[i].1 - t[i - 1].1) * (x - t[i - 1].0) / (t[i].0 - t[i - 1].0);
+        }
+    }
+    t[t.len() - 1].1
 }
 
 const ANALOG_LEER: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false, allpass: false, bilinear: false };
 
 impl Bild {
-    const LEER: Bild = Bild { kanal: EqKanal::Stereo, f0: 1000.0, n: 0, umgekehrt: false, teile: [ANALOG_LEER; MAX_TEILE], satz: Satz::DURCHLASS };
+    const LEER: Bild = Bild { kanal: EqKanal::Stereo, f0: 1000.0, n: 0, umgekehrt: false, teile: [ANALOG_LEER; MAX_TEILE], satz: Satz::DURCHLASS, halt: None };
 
-    fn neu(v: &Vorgabe, kanal: EqKanal, satz: &Satz) -> Bild {
+    /// `natuerlich`: die Abtastrate, wenn der Kern die natürliche Phase korrigiert.
+    fn neu(v: &Vorgabe, kanal: EqKanal, satz: &Satz, natuerlich: Option<f64>) -> Bild {
         let mut teile = [ANALOG_LEER; MAX_TEILE];
         let (n, umgekehrt) = v.analog(false, &mut teile);
-        Bild { kanal, f0: if v.frequenz.is_finite() { v.frequenz.clamp(0.1, 1.0e6) } else { 1000.0 }, n, umgekehrt, teile, satz: *satz }
+        let mut bild = Bild { kanal, f0: if v.frequenz.is_finite() { v.frequenz.clamp(0.1, 1.0e6) } else { 1000.0 }, n, umgekehrt, teile, satz: *satz, halt: None };
+        // Steilwand: Ihre Teilfilter sind bilinear gebaut
+        if let Some(abtastrate) = natuerlich
+            && n > 0
+            && teile[0].bilinear
+            && matches!(v.art, Art::Tiefpass | Art::Hochpass)
+        {
+            bild.halt = bild.halt_suchen(v.art == Art::Tiefpass, abtastrate);
+        }
+        bild
+    }
+
+    /// Analoges Vorbild und digitale Abschnitte bei `f` Hz (`tan` = tan(ω/2)), wie sie sind.
+    #[inline]
+    fn roh(&self, f: f64, tan: f64) -> ((f64, f64), (f64, f64)) {
+        let u = f / self.f0;
+        let (mut ar, mut ai) = (1.0, 0.0);
+        for a in &self.teile[..self.n] {
+            let h = a.antwort(u);
+            (ar, ai) = (ar * h.re - ai * h.im, ar * h.im + ai * h.re);
+        }
+        let (mut dr, mut di) = (1.0, 0.0);
+        for t in self.satz.teile() {
+            let h = t.haupt.antwort_tan(tan);
+            (dr, di) = (dr * h.re - di * h.im, dr * h.im + di * h.re);
+            if let Some(k) = &t.korrektur {
+                let h = k.antwort_tan(tan);
+                (dr, di) = (dr * h.re - di * h.im, dr * h.im + di * h.re);
+            }
+        }
+        ((ar, ai), (dr, di))
+    }
+
+    /// Wo erreicht das Verhältnis „analog durch digital“ auf der Flanke den Haltewert?
+    fn halt_suchen(&self, tief: bool, abtastrate: f64) -> Option<Halt> {
+        let ny = 0.5 * abtastrate;
+        if !(self.f0 > 0.0 && self.f0 < 0.999 * ny) {
+            return None;
+        }
+        let grenze = steilwand_halt_db(self.f0 / ny);
+        // erste Sperrnullstelle des bilinear gebauten Filters
+        let nullstelle = STEILWAND.iter().map(|t| t.2).fold(f64::INFINITY, f64::min);
+        let ecke = (PI * self.f0 / abtastrate).tan();
+        let null = abtastrate / PI * (if tief { ecke * nullstelle } else { ecke / nullstelle }).atan();
+        let unter = |f: f64| {
+            let ((ar, ai), (dr, di)) = self.roh(f, (PI * f / abtastrate).tan());
+            let (a2, d2) = (ar * ar + ai * ai, dr * dr + di * di);
+            d2 > 0.0 && 10.0 * (a2 / d2).log10() < grenze
+        };
+        // von der Bandfrequenz zur Nullstelle hin: dort wächst das Verhältnis über alle Grenzen
+        const SCHRITTE: usize = 64;
+        let (mut innen, mut aussen) = (self.f0, null);
+        for i in 1..SCHRITTE {
+            let f = self.f0 + (null - self.f0) * i as f64 / SCHRITTE as f64;
+            if unter(f) {
+                innen = f;
+            } else {
+                aussen = f;
+                break;
+            }
+        }
+        for _ in 0..40 {
+            let mitte = 0.5 * (innen + aussen);
+            if unter(mitte) {
+                innen = mitte;
+            } else {
+                aussen = mitte;
+            }
+        }
+        Some(Halt { tief, f: innen, tan: (PI * innen / abtastrate).tan(), null })
     }
 
     /// Betrag des analogen Vorbilds bei `f` Hz.
@@ -108,27 +223,34 @@ impl Bild {
     #[inline]
     fn paar(&self, f: f64, tan: f64, gewicht: f64) -> ((f64, f64), (f64, f64)) {
         const EINS: ((f64, f64), (f64, f64)) = ((1.0, 0.0), (1.0, 0.0));
-        let u = f / self.f0;
-        let (mut ar, mut ai) = (1.0, 0.0);
-        for a in &self.teile[..self.n] {
-            let h = a.antwort(u);
-            (ar, ai) = (ar * h.re - ai * h.im, ar * h.im + ai * h.re);
+        let (mut f, mut tan, mut gewicht) = (f, tan, gewicht);
+        // (A) Korrektur auf ±18 dB begrenzt; bei der Steilwand begrenzt der Haltewert
+        let (mut grenze, mut grenze_neper) = (63.0, 2.07);
+        if let Some(h) = &self.halt {
+            (grenze, grenze_neper) = (1.0e4, 4.61);
+            if h.tief && f > h.f {
+                // Tiefpass über dem Haltepunkt: Wert halten, hinter der ersten Nullstelle auslaufen
+                if f > h.null {
+                    let breite = STEILWAND_AUSLAUF * (h.null - h.f);
+                    if !(f - h.null < breite) {
+                        return EINS;
+                    }
+                    gewicht *= 0.5 * (1.0 + (PI * (f - h.null) / breite).cos());
+                }
+                (f, tan) = (h.f, h.tan);
+            } else if !h.tief && f < h.f {
+                // (M) Hochpass unter dem Haltepunkt: Dort korrigiert das Vorbild gar nicht mehr
+                // (seine Flanke fällt ab da wie die des digitalen Filters).
+                return EINS;
+            }
         }
+        let ((mut ar, mut ai), (dr, di)) = self.roh(f, tan);
         if self.umgekehrt {
             let a2 = ar * ar + ai * ai;
             if !(a2 > 1e-300) {
                 return EINS;
             }
             (ar, ai) = (ar / a2, -ai / a2);
-        }
-        let (mut dr, mut di) = (1.0, 0.0);
-        for t in self.satz.teile() {
-            let h = t.haupt.antwort_tan(tan);
-            (dr, di) = (dr * h.re - di * h.im, dr * h.im + di * h.re);
-            if let Some(k) = &t.korrektur {
-                let h = k.antwort_tan(tan);
-                (dr, di) = (dr * h.re - di * h.im, dr * h.im + di * h.re);
-            }
         }
         let a2 = ar * ar + ai * ai;
         let d2 = dr * dr + di * di;
@@ -138,13 +260,12 @@ impl Bild {
             return EINS;
         }
         let g = gewicht * ((a2 * 1e16).log10() / 4.0).clamp(0.0, 1.0);
-        // (A) Korrektur auf ±18 dB begrenzt
         let c2 = a2 / d2;
-        if g >= 1.0 && c2 < 63.0 && c2 > 1.0 / 63.0 {
+        if g >= 1.0 && c2 < grenze && c2 > 1.0 / grenze {
             return ((ar, ai), (dr / d2, -di / d2));
         }
         // als Betrag (in Neper) und Winkel ausblenden und begrenzen
-        let neper = (0.5 * c2.ln()).clamp(-2.07, 2.07) - 0.5 * c2.ln();
+        let neper = (0.5 * c2.ln()).clamp(-grenze_neper, grenze_neper) - 0.5 * c2.ln();
         let hoch = |re: f64, im: f64, vz: f64, dazu: f64| {
             let (n, w) = ((vz * 0.5 * (re * re + im * im).ln() + dazu) * g, vz * im.atan2(re) * g);
             let b = n.exp();
@@ -270,7 +391,7 @@ impl Phase {
             if !self.natuerlich && v.art == Art::Allpass {
                 continue;
             }
-            let bild = Bild::neu(&v, kanal, b.satz());
+            let bild = Bild::neu(&v, kanal, b.satz(), self.natuerlich.then_some(self.abtastrate));
             if bild.n == 0 {
                 continue;
             }

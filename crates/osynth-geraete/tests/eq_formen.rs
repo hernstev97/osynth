@@ -301,6 +301,57 @@ fn steilwand_ohne_latenz_rechnet_wie_das_vorbild() {
 }
 
 #[test]
+fn steilwand_in_natuerlicher_phase_liegt_auf_der_flanke_des_vorbilds() {
+    // (M) In der natürlichen Phase folgt die Korrektur des Vorbilds dem Verhältnis „analog durch
+    // digital“ nur bis kurz vor die erste Sperrnullstelle des digitalen Filters und hält dann
+    // ihren Wert: Die Flanke liegt zwischen der analogen und der bilinearen. Bis zum zweiten
+    // Schritt war die Korrektur hier auf 18 dB begrenzt, und die Flanke lag bei 14 kHz 11,8 dB,
+    // bei 18 kHz 14,5 dB neben dem Vorbild. Gegen die Messung am Original, wo beide über −60 dB
+    // liegen.
+    use osynth_modell::{EqEinstellung, EqPhasenmodus};
+    let natuerlich = |b: EqBand| EqEinstellung { phasenmodus: EqPhasenmodus::Natuerlich, ..eq(&[b]) };
+    for (typ, f0, fall, grenze) in [
+        (EqTyp::Tiefpass, 1000.0, "tiefpass_1000hz_q1_steilwand_np", 0.3),
+        (EqTyp::Tiefpass, 5000.0, "tiefpass_5000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 10_000.0, "tiefpass_10000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 14_000.0, "tiefpass_14000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 18_000.0, "tiefpass_18000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 20_000.0, "tiefpass_20000hz_q1_steilwand_np", 1.5),
+        (EqTyp::Hochpass, 10_000.0, "hochpass_10000hz_q1_steilwand_np", 1.5),
+        (EqTyp::Hochpass, 1000.0, "hochpass_1000hz_q1_steilwand_np", 0.5),
+    ] {
+        let mut b = wie_vorbild(typ, f0, 0.0, 1.0, 12);
+        b.steilwand = true;
+        let (f, db, _) = referenz(fall);
+        let punkte: Vec<usize> = (0..f.len()).filter(|i| f[*i] >= 20.0 && f[*i] <= 23_000.0 && db[*i] > -60.0).collect();
+        let fr: Vec<f64> = punkte.iter().map(|i| f[*i]).collect();
+        let ist = frequenzgang(&natuerlich(b), 48_000.0, 1 << 16, &fr);
+        let (mut max, mut wo) = (0.0f64, 0.0);
+        for (j, i) in punkte.iter().enumerate() {
+            let d = (ist[j].db() - db[*i]).abs();
+            if d > max && ist[j].db() > -60.0 {
+                (max, wo) = (d, f[*i]);
+            }
+        }
+        assert!(max < grenze, "{fall}: {max:.3} dB neben dem Vorbild bei {wo:.0} Hz");
+    }
+    // Keine Sprünge: Fährt die Eckfrequenz in kleinen Schritten, wandert der Pegel auf der
+    // Flanke (hier 2 % über der Eckfrequenz) stetig mit.
+    let pegel: Vec<f64> = (0..=24)
+        .map(|i| {
+            let f0 = 17_760.0 + 20.0 * i as f64;
+            let mut b = wie_vorbild(EqTyp::Tiefpass, f0, 0.0, 1.0, 12);
+            b.steilwand = true;
+            frequenzgang(&natuerlich(b), 48_000.0, 1 << 14, &[1.02 * f0])[0].db()
+        })
+        .collect();
+    for i in 1..pegel.len() - 1 {
+        let knick = (pegel[i] - 0.5 * (pegel[i - 1] + pegel[i + 1])).abs();
+        assert!((pegel[i] - pegel[i - 1]).abs() < 1.5 && knick < 0.4, "Sprung bei Schritt {i}: {:?}", &pegel[i - 1..=i + 1]);
+    }
+}
+
+#[test]
 fn allpass_aendert_nur_die_phase() {
     for fs in [44_100.0, 48_000.0, 96_000.0] {
         for (f0, q, flanke) in [(200.0, Q0, 6), (1000.0, Q0, 12), (1000.0, 3.0, 12), (3000.0, 0.3, 12), (500.0, Q0, 18), (2000.0, 2.0, 48), (800.0, Q0, 96)] {
