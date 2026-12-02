@@ -1,13 +1,14 @@
-//! Dynamische Bänder des Kanal-EQ am echten Gerät: Kennlinie, Zeiten, Sidechain, Sauberkeit.
+//! Dynamische Bänder des Kanal-EQ im Modus „Klassisch“ (Projekte vor OSY-59) am echten Gerät:
+//! Kennlinie, Zeiten, Sidechain, Sauberkeit. Der Modus „Band“ steht in `eq_dynamik_band.rs`.
 mod eq_hilfe;
 use eq_hilfe::*;
 use osynth_geraete::eq::{dynamik, soll};
 use osynth_geraete::{Geteilt, Instanz, messung};
-use osynth_modell::{DynQuelle, EqBand, EqKanal, EqTyp};
+use osynth_modell::{DynModus, DynQuelle, EqBand, EqKanal, EqTyp};
 use std::sync::Arc;
 
 fn dyn_band(typ: EqTyp, f: f64, gain: f64, dynamik_db: f64, schwelle: f64, attack: f64, release: f64) -> EqBand {
-    EqBand { dynamik_db, schwelle_db: schwelle, schwelle_auto: false, attack_ms: attack, release_ms: release, ..band(typ, f, gain, 1.0, 12) }
+    EqBand { dyn_modus: DynModus::Klassisch, dynamik_db, schwelle_db: schwelle, schwelle_auto: false, attack_ms: attack, release_ms: release, ..band(typ, f, gain, 1.0, 12) }
 }
 
 /// Sinus der Spitze `pegel_db` für `sekunden` durch das Gerät; liefert (Eingang, Ausgang links).
