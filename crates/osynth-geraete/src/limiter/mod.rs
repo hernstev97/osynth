@@ -94,6 +94,10 @@ const HUELLKURVE_AB_HZ: f64 = 40.0;
 /// 90°, bei tiefen Tönen am größten) liegt damit über der gehaltenen Spitze, und die Lücke
 /// zwischen zwei Halbwellen wird mit einem **konstanten** Wert gefüllt.
 const HUELLKURVE_RAND: f64 = 1.03;
+/// Ziel der Begrenzung bezogen auf den Deckel: 0,00002 dB darunter. Der Ausgang ist 32 Bit
+/// Gleitkomma; sein Runden und das Rechnen eines Messgeräts (zwölf Produkte je Punkt) streuen
+/// um einige 10⁻⁷. Mit diesem Abstand liest ein Messgerät nach BS.1770-4 nie über dem Deckel.
+const ZIEL_RAND: f64 = 1.0 - 2.0e-6;
 /// Die Punkte zwischen den Samples des Dither-Rauschens liegen höchstens um diesen Faktor über
 /// seinen Samples (Summe der Beträge der stärksten Phase aus BS.1770-4 Anhang 2).
 const DITHER_ZWISCHEN: f64 = 2.2;
@@ -248,7 +252,7 @@ pub struct Limiter {
     wahre_spitze_hoechst: f64,
     spitze_hoechst: f64,
     minderung_hoechst: f64,
-    // Verlauf: neuer Ring (200 Punkte je Sekunde) und alter (60 je Sekunde)
+    // Verlauf: neuer Ring (400 Punkte je Sekunde) und alter (60 je Sekunde)
     eimer_laenge: usize,
     eimer_zaehler: usize,
     eimer: [f32; 3],
@@ -379,7 +383,7 @@ impl Limiter {
             }
         }
         let n = 1usize << stufen;
-        let la_regler = ((self.lookahead_ms * 0.001 * self.sr).round() as usize).min(self.la_max);
+        let la_regler = ((self.lookahead_ms.max(self.profil.halten_min_ms) * 0.001 * self.sr).round() as usize).min(self.la_max);
         let la_trans = ((self.profil.lookahead_ms(self.lookahead_ms) * 0.001 * self.sr * n as f64).round() as usize).min(n * self.la_max);
         for k in 0..2 {
             self.huell_halten[k].fenster(la_regler + 1);
@@ -405,11 +409,11 @@ impl Limiter {
     /// Dithers ist abgezogen, damit der gerundete Ausgang den Deckel hält.
     fn ziel(&self) -> f64 {
         match self.dither.bits() {
-            None => 1.0,
+            None => ZIEL_RAND,
             Some(bits) => {
                 let lsb = 1.0 / (1u64 << (bits - 1)) as f64;
                 let deckel = db_zu_faktor(self.deckel_db_soll).max(1.0e-3);
-                (1.0 - DITHER_ZWISCHEN * dither::spitze_lsb(self.dither_form) * lsb / deckel).max(0.5)
+                (ZIEL_RAND - DITHER_ZWISCHEN * dither::spitze_lsb(self.dither_form) * lsb / deckel).max(0.5)
             }
         }
     }
@@ -702,7 +706,8 @@ impl Geraet for Limiter {
             self.eimer[2] = self.eimer[2].max(m_beide as f32);
             self.eimer_zaehler += 1;
             if self.eimer_zaehler >= self.eimer_laenge {
-                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: self.lautheit.werte().momentan });
+                let w = self.lautheit.werte();
+                az.verlauf.schieben(VerlaufPunkt { ein: self.eimer[0], aus: self.eimer[1], minderung_db: self.eimer[2], lufs: w.momentan, lufs_kurzzeit: w.kurzzeit, lufs_integriert: w.integriert });
                 self.eimer_zaehler = 0;
                 self.eimer = [0.0; 3];
             }

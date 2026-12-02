@@ -164,14 +164,14 @@ fn deckel_haelt_bei_jedem_stil_jeder_ueberabtastung_und_boshaften_signalen() {
                         let was = format!("{stil:?} {}× TP {true_peak} {name} +{verstaerkung_db} dB LA {lookahead_ms}", ueberabtastung.faktor());
                         assert!(ol.iter().chain(&or).all(|v| v.is_finite()), "{was}: nicht endlich");
                         let sp = spitze_db(&ol).max(spitze_db(&or));
-                        assert!(sp <= deckel_db + 1e-5, "{was}: Sample-Spitze {sp:.5} dBFS über dem Deckel");
+                        assert!(sp <= deckel_db, "{was}: Sample-Spitze {sp:.7} dBFS über dem Deckel");
                         if true_peak {
                             let tp = db(wahre_spitze_anhang2(&ol).max(wahre_spitze_anhang2(&or)));
                             schlimmste_tp = schlimmste_tp.max(tp - deckel_db);
-                            assert!(tp <= deckel_db + 0.001, "{was}: wahre Spitze {tp:.4} dBTP über dem Deckel");
+                            assert!(tp <= deckel_db, "{was}: wahre Spitze {tp:.7} dBTP über dem Deckel");
                             // die Anzeige meldet dieselbe Spitze (nie weniger)
                             let gezeigt = g.anzeige.limiter.wahre_spitze_hoechst_db.lesen() as f64;
-                            assert!(gezeigt >= tp - 0.02 && gezeigt <= deckel_db + 0.001, "{was}: Anzeige {gezeigt:.3} dBTP, gemessen {tp:.3}");
+                            assert!(gezeigt >= tp - 0.02 && gezeigt <= deckel_db, "{was}: Anzeige {gezeigt:.3} dBTP, gemessen {tp:.3}");
                             if verstaerkung_db == 18.0 && ueberabtastung.faktor() <= 4 {
                                 let genau = db(wahre_spitze_genau(&ol[..12_000], 8)) - deckel_db;
                                 // weißes Rauschen am Deckel ist der Fall, in dem ein langes Messfilter
@@ -209,7 +209,7 @@ fn transientenstufe_haelt_den_deckel_an_jedem_sample() {
             let sig = messung::sinus(997.0, SR, 0.9, 48_000);
             let (ol, _, _) = rechnen(&e, sig.clone(), sig);
             let sp = spitze_db(&ol[2000..]);
-            assert!(sp <= -3.0 + 1e-6 && sp > -3.02, "{stil:?} LA {lookahead_ms}: {sp:.4} dBFS");
+            assert!(sp <= -3.0 && sp > -3.02, "{stil:?} LA {lookahead_ms}: {sp:.4} dBFS");
         }
     }
 }
@@ -244,7 +244,7 @@ fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
             let thd = messung::db(messung::thd_n(teil, hz, SR));
             let pegel = spitze_db(teil);
             eprintln!("{stil:?} {hz} Hz: Spitze {pegel:.3} dBFS, THD+N {thd:.1} dB");
-            assert!(pegel <= -1.0 + 1e-4 && pegel > -1.6, "{stil:?} {hz} Hz: Pegel {pegel:.3}");
+            assert!(pegel <= -1.0 && pegel > -1.6, "{stil:?} {hz} Hz: Pegel {pegel:.3}");
             if stil.klirrarm() && false {
                 assert!(thd < -90.0, "{stil:?} {hz} Hz: THD+N {thd:.1} dB");
             }
@@ -367,7 +367,7 @@ fn sidechain_loest_aus() {
     assert!((spitze_db(&ol[36_000..]) + 18.0).abs() < 0.01);
     // das Signal ist lauter als die Sidechain: der Deckel hält trotzdem (Wachstufe)
     let (ol, or, _) = rechnen_mit(&LimiterEinstellung { deckel_db: -1.0, ..e }, laut.clone(), laut.clone(), Some((&haupt, &haupt)), 512);
-    assert!(spitze_db(&ol) <= -1.0 + 1e-5 && db(wahre_spitze_anhang2(&or)) <= -1.0 + 0.001);
+    assert!(spitze_db(&ol) <= -1.0 && db(wahre_spitze_anhang2(&or)) <= -1.0);
 }
 
 #[test]
@@ -512,11 +512,12 @@ fn blockgroessen_selbstheilung_und_kein_speicher_im_audio_pfad() {
             inst.prozess(&mut l[i..i + 512], &mut r[i..i + 512], Some([&s[i..i + 512], &s[i..i + 512]]));
         }
         assert!(l[..n - 512].iter().chain(&r[..n - 512]).all(|v| v.is_finite()), "{:?}: NaN oder Inf am Ausgang", e.stil);
-        // danach läuft es weiter wie ohne den Schaden (bis auf das eine genullte Sample ist der
-        // Eingang gleich; nach 100 ms ist nichts mehr zu sehen)
+        // danach läuft es weiter wie ohne den Schaden: Der Eingang ist bis auf die genullten
+        // Samples gleich; nach 100 ms bleibt nur, was die Hüllstufe noch ausgleicht (ihre
+        // Zeitkonstanten reichen bis in die Sekunden), weit unter einem halben dB
         let (ref_l, _, _) = rechnen_mit(e, l0.clone(), r0.clone(), Some((&sc, &sc)), 512);
         let unterschied = l[4800..n - 512].iter().zip(&ref_l[4800..]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
-        let grenze = if e.dither != LimiterDither::Aus { 0.02 } else { 2e-3 };
+        let grenze = 0.03;
         assert!(unterschied < grenze, "{:?}: nach dem Schaden bleibt ein Unterschied von {unterschied}", e.stil);
         // alle Anzeigewerte sind endlich
         let az = &g.anzeige.limiter;
@@ -548,15 +549,16 @@ fn anzeige_liefert_verlauf_spitzen_und_lautheit() {
         // die Oberfläche holt nur das Neue
         stand = az.verlauf.lesen_ab(stand, &mut punkte);
     }
-    // 200 Punkte je Sekunde
-    assert!((punkte.len() as i64 - 1200).abs() <= 2, "{} Punkte", punkte.len());
+    // 400 Punkte je Sekunde
+    assert!((punkte.len() as i64 - 2400).abs() <= 2, "{} Punkte", punkte.len());
     assert_eq!(az.verlauf.laenge(), VERLAUF_PUNKTE);
-    let p = punkte[1000];
+    let p = punkte[2000];
     assert!((db(p.ein as f64) - 6.0).abs() < 0.05, "Eingang im Verlauf: {} dB", db(p.ein as f64));
     assert!((db(p.aus as f64) + 1.0).abs() < 0.02, "Ausgang im Verlauf: {} dB", db(p.aus as f64));
     assert!((p.minderung_db - 6.0).abs() < 0.05, "Minderung im Verlauf: {}", p.minderung_db);
     // Lautheit: Stereo-Ton mit Spitze −1 dBFS hat −1,0 LUFS (bis auf die 0,007 dB unter dem Deckel)
     assert!((p.lufs + 1.0).abs() < 0.1, "Lautheit im Verlauf: {}", p.lufs);
+    assert!((p.lufs_kurzzeit + 1.0).abs() < 0.1 && (p.lufs_integriert + 1.0).abs() < 0.1, "Kurzzeit {} integriert {}", p.lufs_kurzzeit, p.lufs_integriert);
     assert!((az.lufs_momentan.lesen() + 1.0).abs() < 0.1 && (az.lufs_kurzzeit.lesen() + 1.0).abs() < 0.1 && (az.lufs_integriert.lesen() + 1.0).abs() < 0.1);
     assert!((az.kanal_momentan[0].lesen() + 4.01).abs() < 0.1);
     assert!(az.lautheitsbereich_lu.lesen() < 0.5);
@@ -564,7 +566,7 @@ fn anzeige_liefert_verlauf_spitzen_und_lautheit() {
     assert!((az.lufs_kurzzeit_hoechst.lesen() + 1.0).abs() < 0.1 && (az.lufs_momentan_hoechst.lesen() + 1.0).abs() < 0.1);
     // Spitzen: wahre Spitze genau am Deckel, Sample-Spitze knapp darunter, Eingang +6 dBFS
     let tp = az.aus_wahre_spitze_db[0].tauschen(-200.0);
-    assert!(tp <= -1.0 + 1e-4 && tp > -1.02, "wahre Spitze {tp}");
+    assert!(tp <= -1.0 && tp > -1.02, "wahre Spitze {tp}");
     assert_eq!(az.aus_wahre_spitze_db[0].lesen(), -200.0, "tauschen setzt zurück");
     assert!((az.ein_spitze_db[1].lesen() - 6.0).abs() < 0.01);
     assert!(az.aus_spitze_db[0].lesen() <= -1.0 && az.aus_spitze_db[0].lesen() > -1.03);

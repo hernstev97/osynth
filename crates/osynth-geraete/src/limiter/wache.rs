@@ -51,9 +51,12 @@ pub enum Wachart {
 struct Durchgang {
     spitze: Zwischenspitze,
     halten: GleitMaximum,
-    /// gehaltene Minderung mit Release (0 = ohne)
+    /// gehaltene Minderung mit Release (Pol 0 = ohne)
     huelle: f64,
     release: f64,
+    /// kleiner Teil der Minderung (bis [`Wache::KLEIN`]) mit langem Release
+    sockel: f64,
+    release_sockel: f64,
     glatt: Dreieck,
     /// Signal, um `KERN − 1 + spanne` verzögert
     ring: Box<[f64]>,
@@ -64,8 +67,8 @@ struct Durchgang {
 }
 
 impl Durchgang {
-    /// `release`: Pol des Release je Sample (0 = die Minderung endet mit der Haltezeit)
-    fn neu(spanne: usize, release: f64) -> Durchgang {
+    /// `release`, `release_sockel`: Pole je Sample (0 = die Minderung endet mit der Haltezeit)
+    fn neu(spanne: usize, release: f64, release_sockel: f64) -> Durchgang {
         let mut halten = GleitMaximum::neu(KERN + spanne);
         halten.fenster(KERN + spanne);
         let mut glatt = Dreieck::neu(spanne);
@@ -76,6 +79,8 @@ impl Durchgang {
             halten,
             huelle: 0.0,
             release,
+            sockel: 0.0,
+            release_sockel,
             glatt,
             ring: vec![0.0; lang].into_boxed_slice(),
             pos: 0,
@@ -103,7 +108,14 @@ impl Durchgang {
         if self.huelle < 1.0e-12 {
             self.huelle = 0.0;
         }
-        let g = 1.0 - self.glatt.schritt(self.huelle);
+        // Sockel: der kleine Teil der Minderung klingt sehr langsam aus. Eine stehende kleine
+        // Absenkung (ein Ton, den Anhang 2 zu hoch liest) wird so zu einer festen Verstärkung
+        // statt zu einem Muster im Takt der Schwingung.
+        self.sockel = gehalten.min(Wache::KLEIN).max(self.sockel * self.release_sockel);
+        if self.sockel < 1.0e-12 {
+            self.sockel = 0.0;
+        }
+        let g = 1.0 - self.glatt.schritt(self.huelle.max(self.sockel));
         let alt = self.ring[self.pos];
         self.ring[self.pos] = x;
         self.pos += 1;
@@ -123,6 +135,7 @@ impl Durchgang {
         self.spitze.zuruecksetzen();
         self.halten.zuruecksetzen();
         self.huelle = 0.0;
+        self.sockel = 0.0;
         self.glatt.fuellen(0.0);
         self.ring.fill(0.0);
         self.ring_p.fill(0.0);
@@ -147,13 +160,23 @@ impl Wache {
     /// entstünde ein Muster im Takt der Abtastrate (Aliasing). Mit 10 ms bleibt die Absenkung
     /// über die Schwingung fast konstant (A; gemessen im Test `ueberabtastung_senkt_das_aliasing`).
     pub const RELEASE_S: f64 = 0.010;
+    /// Bis zu dieser Minderung (linear; 0,035 sind 0,3 dB) klingt die Absenkung des ersten
+    /// Durchgangs mit [`Wache::RELEASE_SOCKEL_S`] aus statt mit [`Wache::RELEASE_S`].
+    pub const KLEIN: f64 = 0.035;
+    /// Release des Sockels in Sekunden (A). Die Wachstufe gleicht im Dauerbetrieb aus, was
+    /// Anhang 2 mehr liest als der Detektor der Hauptstufe: je nach Frequenz 0 bis 0,22 dB.
+    /// Mit 0,4 s steht diese Absenkung über die Schwingung auch tiefer Töne still (gemessen:
+    /// Klirr eines 100-Hz-Tons in den klirrarmen Stilen unter −100 dB statt −70 dB).
+    pub const RELEASE_SOCKEL_S: f64 = 0.4;
     /// Verzögerung der Wachstufe in Samples
     pub const LATENZ: usize = 2 * (KERN - 1) + Self::SPANNE_A + Self::SPANNE_B;
 
     /// `abtastrate`: für die Release-Zeit des ersten Durchgangs ([`Wache::RELEASE_S`])
     pub fn neu(abtastrate: f64) -> Wache {
-        let release = (-1.0 / (Self::RELEASE_S * abtastrate.max(1000.0))).exp();
-        Wache { a: Durchgang::neu(Self::SPANNE_A, release), b: Durchgang::neu(Self::SPANNE_B, 0.0) }
+        let fs = abtastrate.max(1000.0);
+        let release = (-1.0 / (Self::RELEASE_S * fs)).exp();
+        let sockel = (-1.0 / (Self::RELEASE_SOCKEL_S * fs)).exp();
+        Wache { a: Durchgang::neu(Self::SPANNE_A, release, sockel), b: Durchgang::neu(Self::SPANNE_B, 0.0, 0.0) }
     }
 
     /// Ein Sample. Liefert das Sample, das [`Wache::LATENZ`] zurückliegt, abgesenkt, und die

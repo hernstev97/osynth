@@ -5,9 +5,12 @@
 //!
 //! ## Verlauf
 //! [`Verlauf`] ist ein Ring aus [`VERLAUF_PUNKTE`] Punkten. Jeder Punkt fasst [`Verlauf::PUNKT_S`]
-//! Sekunden zusammen (5 ms, also 200 Punkte je Sekunde, der Ring reicht gut 20 s). Die
-//! Oberfläche merkt sich den Zähler [`Verlauf::stand`] und holt mit [`Verlauf::lesen_ab`] nur,
-//! was neu ist; für eine Anzeige, die länger zurückreicht als der Ring, sammelt sie selbst.
+//! Sekunden zusammen (2,5 ms, also 400 Punkte je Sekunde, der Ring reicht gut 20 s). Das
+//! genügt für jede Anzeigegeschwindigkeit des Vorbilds: Selbst wenn nur 3 s auf 700 Punkt
+//! Breite stehen, kommen bei doppelter Bildschirmdichte noch fast ein Punkt auf jedes Pixel.
+//! Die Oberfläche merkt sich den Zähler [`Verlauf::stand`] und holt mit [`Verlauf::lesen_ab`]
+//! nur, was neu ist; für eine Anzeige, die länger zurückreicht als der Ring („alles seit dem
+//! Öffnen“), sammelt und verdichtet sie selbst.
 //!
 //! Alle Pegel des Verlaufs gelten für den Ausgang **vor** „1:1 Abhören“ und „Differenz
 //! abhören“ (wie das Vorbild: Die Anzeige zeigt, was mit dem eingestellten Deckel herauskäme).
@@ -15,7 +18,7 @@ use crate::AtomF32;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Länge des Verlaufs in Punkten
-pub const VERLAUF_PUNKTE: usize = 4096;
+pub const VERLAUF_PUNKTE: usize = 8192;
 
 /// Ein Punkt des Verlaufs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -28,6 +31,10 @@ pub struct VerlaufPunkt {
     pub minderung_db: f32,
     /// momentane Lautheit (400 ms) in LUFS am Ende des Punkts; unter −100: keine
     pub lufs: f32,
+    /// Kurzzeit-Lautheit (3 s) in LUFS am Ende des Punkts
+    pub lufs_kurzzeit: f32,
+    /// integrierte Lautheit seit dem Zurücksetzen in LUFS am Ende des Punkts
+    pub lufs_integriert: f32,
 }
 
 /// Laufender Verlauf. Siehe die Doku des Moduls.
@@ -36,16 +43,18 @@ pub struct Verlauf {
     aus: Box<[AtomF32]>,
     minderung_db: Box<[AtomF32]>,
     lufs: Box<[AtomF32]>,
+    lufs_kurzzeit: Box<[AtomF32]>,
+    lufs_integriert: Box<[AtomF32]>,
     zeiger: AtomicU64,
 }
 
 impl Verlauf {
     /// Dauer eines Punkts in Sekunden
-    pub const PUNKT_S: f64 = 0.005;
+    pub const PUNKT_S: f64 = 0.0025;
 
     fn neu(punkte: usize) -> Verlauf {
         let feld = |v: f32| -> Box<[AtomF32]> { (0..punkte).map(|_| AtomF32::neu(v)).collect() };
-        Verlauf { ein: feld(0.0), aus: feld(0.0), minderung_db: feld(0.0), lufs: feld(-200.0), zeiger: AtomicU64::new(0) }
+        Verlauf { ein: feld(0.0), aus: feld(0.0), minderung_db: feld(0.0), lufs: feld(-200.0), lufs_kurzzeit: feld(-200.0), lufs_integriert: feld(-200.0), zeiger: AtomicU64::new(0) }
     }
 
     /// Anzahl der Punkte im Ring (0 bei Geräten, die kein Limiter sind)
@@ -66,6 +75,8 @@ impl Verlauf {
         self.aus[platz].setzen(p.aus);
         self.minderung_db[platz].setzen(p.minderung_db);
         self.lufs[platz].setzen(p.lufs);
+        self.lufs_kurzzeit[platz].setzen(p.lufs_kurzzeit);
+        self.lufs_integriert[platz].setzen(p.lufs_integriert);
         self.zeiger.store(n.wrapping_add(1), Ordering::Release);
     }
 
@@ -76,7 +87,14 @@ impl Verlauf {
 
     fn punkt(&self, n: u64) -> VerlaufPunkt {
         let platz = (n % self.ein.len() as u64) as usize;
-        VerlaufPunkt { ein: self.ein[platz].lesen(), aus: self.aus[platz].lesen(), minderung_db: self.minderung_db[platz].lesen(), lufs: self.lufs[platz].lesen() }
+        VerlaufPunkt {
+            ein: self.ein[platz].lesen(),
+            aus: self.aus[platz].lesen(),
+            minderung_db: self.minderung_db[platz].lesen(),
+            lufs: self.lufs[platz].lesen(),
+            lufs_kurzzeit: self.lufs_kurzzeit[platz].lesen(),
+            lufs_integriert: self.lufs_integriert[platz].lesen(),
+        }
     }
 
     /// Oberfläche: alle Punkte ab dem Zähler `ab` (höchstens die letzten [`Verlauf::laenge`])
@@ -102,7 +120,7 @@ impl Verlauf {
             let nr = (ende + i as u64).checked_sub(n);
             *z = match nr {
                 Some(nr) if lang > 0 && ende - nr <= lang => self.punkt(nr),
-                _ => VerlaufPunkt { lufs: -200.0, ..Default::default() },
+                _ => VerlaufPunkt { lufs: -200.0, lufs_kurzzeit: -200.0, lufs_integriert: -200.0, ..Default::default() },
             };
         }
     }
@@ -214,7 +232,7 @@ mod tests {
         assert_eq!(v.lesen_ab(0, &mut ziel), 0);
         assert!(ziel.is_empty());
         for i in 0..5 {
-            v.schieben(VerlaufPunkt { ein: i as f32, aus: 0.0, minderung_db: 0.0, lufs: -23.0 });
+            v.schieben(VerlaufPunkt { ein: i as f32, lufs: -23.0, ..Default::default() });
         }
         let stand = v.lesen_ab(0, &mut ziel);
         assert_eq!(stand, 5);
