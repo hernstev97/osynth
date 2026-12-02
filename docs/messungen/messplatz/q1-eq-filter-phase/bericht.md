@@ -1,18 +1,23 @@
 # Q1: Kanal-EQ gegen Pro-Q 4 – Bandformen, Phasenmodi, Charakter, Auto Gain
 
 Stand 02.12.2026, Auftrag 0291, Paket Q1 (OSY-59, OSY-83, OSY-84). Branch
-`feat/osy-59-eq-filter-phase`.
+`feat/osy-59-eq-filter-phase`. Nachgeführt nach dem zweiten Schritt (Charakter mit 3 Samples
+Latenz, Zwischenflanken, Steilwand ohne Latenz, Vor-Echo mit der neuen Messart, zweiter und
+letzter Messlauf am Original).
 
-Gemessen mit dem Messplatz: FabFilter Pro-Q 4 (Windows-VST3 über yabridge) in **einer**
-Messreihe mit gehaltenem Plugin (234 Fälle, ein Prozessstart, dazu sechs Fälle mit anderer
-Abtastrate), danach der Kanal-EQ beliebig oft gegen die gespeicherten Daten. Abweichung heißt
+Gemessen mit dem Messplatz: FabFilter Pro-Q 4 (Windows-VST3 über yabridge) in **zwei**
+Messreihen mit gehaltenem Plugin (234 Fälle, dazu sechs mit anderer Abtastrate; im zweiten
+Schritt 102 Fälle), danach der Kanal-EQ beliebig oft gegen die gespeicherten Daten. Abweichung heißt
 immer Kanal-EQ minus Pro-Q 4 bis 20 kHz, wo beide Kurven über −60 dB liegen.
 
-- Referenzdaten des Originals: [`referenz/`](referenz/) (je Fall `daten.json`, `fall.json`).
-- Alle Fälle mit Zahlen: [`abgleich.tsv`](abgleich.tsv), Obertöne: [`obertoene.tsv`](obertoene.tsv).
+- Referenzdaten des Originals: [`referenz/`](referenz/) und [`referenz2/`](referenz2/) (je Fall
+  `daten.json`, `fall.json`).
+- Alle Fälle mit Zahlen: [`abgleich.tsv`](abgleich.tsv), [`abgleich2.tsv`](abgleich2.tsv);
+  Obertöne: [`obertoene.tsv`](obertoene.tsv), [`obertoene2.tsv`](obertoene2.tsv); Vor-Echo:
+  [`vorecho.tsv`](vorecho.tsv); Aliasing: [`aliasprofil.tsv`](aliasprofil.tsv).
 - Nachstellen (lädt kein Plugin):
-  `python3 tools/messplatz/reihe_q1_referenz.py eigen`, dann
-  `target/release/osynth-messplatz reihe target/messplatz/q1/eigen/reihe.json`, dann
+  `python3 tools/messplatz/reihe_q1_referenz.py eigen` (und `eigen2`), dann
+  `target/release/osynth-messplatz reihe target/messplatz/q1/eigen/reihe.json` (und `eigen2`), dann
   `python3 tools/messplatz/q1_auswerten.py`. Die vollständigen Vergleiche je Fall liegen danach
   unter `target/messplatz/q1/vergleich/`.
 - Der Kanal-EQ bekommt in allen Fällen das Q des Vorbilds mal 0,7071 (OSY-83).
@@ -22,18 +27,23 @@ immer Kanal-EQ minus Pro-Q 4 bis 20 kHz, wo beide Kurven über −60 dB liegen.
 | Gruppe | Fälle | größte Abweichung Betrag | größte Abweichung Phase |
 |---|---:|---:|---:|
 | Neue Bandformen in Natural Phase (Glocke, Kerbe, Bandpass mit 12 bis 96 dB/Okt in 12er-Schritten; Shelf, Hoch-, Tiefpass, Kipp-Shelf, flache Kippe, Allpass) | 106 | 0,02 dB (im Mittel 0,0006 dB) | 0,09° (ein Fall 18,8°, siehe 1.) |
-| Steilwand (Brickwall) in Natural Phase | 9 | 0,09 dB (Tiefpass 1 kHz) bis 7,6 dB in der Flanke (Tiefpass 10 kHz) | 1,4° |
+| Steilwand (Brickwall) ohne Latenz, Tiefpass 1 / 5 / 10 / 14 / 18 kHz | 5 | 0,0007 dB | 0,005° |
+| Steilwand in Natural Phase | 12 | 0,06 dB (1 kHz), 1,4 dB (10 kHz), 14,5 dB in der Flanke (18 kHz), siehe 1. | 6° |
+| Zwischenflanken: Glocke, Kerbe, Bandpass mit 18 dB/Okt, Bandpass mit 6 dB/Okt | 26 | 0,001 dB | 0,6° (Bandpass 6 dB/Okt, Q 4), sonst 0,004° |
+| Kanalwege (Band auf Mitte, Seite, Links; Balance Mitte/Seite), beide Ausgänge | 12 | 0,008 dB bis 5 kHz (darüber der bekannte Unterschied zu Zero Latency) | |
+| Vor-Echo, Lineare Phase, fünf Auflösungen, fünf Filter (Messart „vorecho“) | 25 | Energie vor der Latenz und Vorschwingen bis −60 / −100 dB gleich | |
+| Vor-Echo, Natürliche Phase, fünf Filter | 5 | Energie vor der Latenz 0,06 bis 0,7 dB neben dem Original (Steilwand: siehe 3.) | |
 | Lineare Phase, alle fünf Auflösungen, 44,1 / 48 / 96 kHz | 32 | 0,008 dB | 0,00° |
 | Natural Phase nahe der halben Abtastrate (Glocke 10 und 18 kHz, Tiefpass 18 kHz, Shelf 16 kHz) | 6 | 0,0001 dB | 0,002° |
 | Ohne Latenz gegen „Zero Latency“ | 14 | wie im Befund vom 01.12.: gleich bis auf die Höhen, wo Zero Latency die Kurve verbiegt (Glocke 10 kHz 0,13 dB, Tiefpass 8 kHz 2,0 dB) | |
 | Auto Gain | 26 | 0,19 dB im Ausgleich (im Mittel 0,09 dB) | |
 | Charakter: 2. Harmonische von „Warm“ ohne Band, 50 Hz … 5 kHz, −36 … 0 dBFS | 24 Töne | 0,6 dB | im Bass 8° |
 | Gain-Skalierung, Ausgang, Balance | 9 | 0,02 dB | |
-| Zwischenflanken 18 und 30 dB/Okt bei Glocke, Kerbe, Bandpass; Bandpass mit 6 dB/Okt | 7 | **nicht nachgebaut**, siehe „Offen“ | |
+| Zwischenflanken außerhalb der Stufen des Modells (15, 21, 27, 30, 42, 54 dB/Okt; Bandpass 3 und 9) | 17 | nicht im Modell, Regel für die Glocke bekannt, siehe 1. | |
 
 Latenz: in allen Fällen dieselbe Zahl wie das Original (0 / 320 / 3072 / 5120 / 9216 / 17 408 /
-66 560 Samples bei 44,1 und 48 kHz, 10 240 bei 96 kHz und „Mittel“). Ausnahme sind die
-Charakter-Modi: Das Original meldet dort 3 Samples, der Kanal-EQ 0.
+66 560 Samples bei 44,1 und 48 kHz, 10 240 bei 96 kHz und „Mittel“; mit „Dezent“ oder „Warm“
+3 Samples dazu).
 
 ## 1. Bandformen
 
@@ -76,25 +86,69 @@ im Test geprüft). Das Original steht in der Werkseinstellung auf 12 dB/Okt, dah
 1,87 dB Unterschied im Befund vom 01.12. Die Kippe bleibt (alter Name im Projekt, klanggleich);
 neu ist „Kipp-Shelf“ mit wählbarer Flanke.
 
+### Zwischenflanken (zweiter Messlauf)
+
+Entschlüsselt und gebaut:
+
+- **Glocke mit 18 dB/Okt:** ein Shelf zweiter Ordnung mit den Radien g^(±1/4), auf die
+  Bandfrequenz transformiert, dessen Dämpfung vom Gain abhängt: d² = 2·√2·cosh(ln(g)/4). An
+  17 Gains von −24 bis +30 dB und drei Q gemessen, Abweichung höchstens 0,0007 dB. (Allgemein
+  zwischen 12 und 24 dB/Okt, mit M = Flanke/12: d² = 2^(3−M)·cosh(ln(g)·√((2−M)/8)); an 13,5
+  bis 22,5 dB/Okt geprüft, 0,002 dB.)
+- **Kerbe und Bandpass mit 18 dB/Okt:** Tiefpass der Ordnung 1,5,
+  (1 + p/√2) / (p² + √3·p + 1), in p = 1/(Q·(s + 1/s)) bzw. p = Q·(s + 1/s). 0,001 dB.
+- **Bandpass mit 6 dB/Okt:** Tiefpass der Ordnung 0,5 als Leiter aus Polen im Abstand von
+  2,5 Oktaven mit Nullstellen beim 2,3714-fachen. Betrag 0,001 dB; Phase bis 0,6° (Q 4, weit
+  neben der Bandfrequenz), weil das Ende der Leiter des Originals nicht genau bekannt ist.
+
+Das Modell bietet damit für Glocke und Kerbe 12, 18, 24, 36, 48, 72, 96 dB/Okt, für den
+Bandpass dazu 6. Zwischen 24 und 36 dB/Okt ist die Regel ebenfalls gemessen (30 dB/Okt: ein
+Polpaar mit dem Butterworth-Winkel der Ordnung 2,5 und dem Gain-Anteil 2/2,5, dazu ein
+reeller Pol mit dem Anteil 0,5/2,5), aber nicht gebaut, weil das Modell diese Stufen nicht hat.
+
+![Glocke 18 dB/Okt, +24 dB](bilder/glocke_1000hz_+24db_q1_18dbokt_np_betrag.svg)
+![Kerbe 18 dB/Okt, Q 4](bilder/kerbe_1000hz_q4_18dbokt_np_betrag.svg)
+![Bandpass 6 dB/Okt, Q 4](bilder/bandpass_1000hz_q4_6dbokt_np_betrag.svg)
+
 ### Steilwand
 
-| Fall | Durchlassbereich | Flanke bis −60 dB |
+Der zweite Messlauf zeigt: Das Original rechnet die Steilwand **ohne Latenz als digitales
+elliptisches Filter** (bilineare Transformation, an der Bandfrequenz vorverzerrt). Die Flanke
+rückt deshalb nahe der halben Abtastrate zusammen; bei 18 kHz liegt −40 dB bei 18,39 kHz, das
+skalierte analoge Filter hätte dort 19,39 kHz. Der Kanal-EQ rechnet ohne Latenz jetzt genauso:
+
+| Tiefpass, ohne Latenz | Abweichung vom Original (Zero Latency) |
+|---|---:|
+| 1 / 5 / 10 kHz | 0,0002 / 0,0003 / 0,0003 dB |
+| 14 / 18 kHz | 0,0006 / 0,0007 dB |
+
+In **Linear Phase** nimmt das Original den Betrag des analogen Filters (Kanal-EQ: 0,0004 dB).
+
+In **Natural Phase** liegt das Original dazwischen: der −3-dB-Punkt wie beim analogen Filter,
+die tiefe Flanke nahe der bilinearen (bei 18 kHz −40 dB bei 18,61 kHz, −80 dB bei 18,68 kHz).
+Der Kanal-EQ korrigiert in diesem Modus von der bilinearen Kurve zur analogen, soweit der
+kurze Kern das hergibt:
+
+| Natural Phase | Durchlassbereich | Flanke bis −60 dB |
 |---|---:|---:|
-| Tiefpass 1 kHz, Natural Phase | 0,02 dB | 0,09 dB |
-| Hochpass 1 kHz, Natural Phase | 0,02 dB | 0,43 dB |
-| Hochpass 60 Hz, Natural Phase | 0,001 dB | 0,001 dB |
-| Tiefpass 1 kHz und 10 kHz, Linear Phase | 0,0004 dB | 0,0004 dB |
-| Tiefpass 10 kHz, Natural Phase, 48 kHz | 0,03 dB | **7,6 dB** bei 10,85 kHz |
-| Tiefpass 8 kHz, Natural Phase, 44,1 / 96 kHz | 0,03 dB | 2,5 / 1,1 dB |
+| Tiefpass 1 kHz | 0,02 dB | 0,06 dB |
+| Hochpass 1 kHz / 60 Hz | 0,02 / 0,003 dB | 0,22 / 0,003 dB |
+| Tiefpass 5 / 10 kHz | 0,03 dB | 0,9 / 1,4 dB |
+| Tiefpass 8 kHz bei 44,1 / 96 kHz | 0,03 dB | 0,09 / 0,38 dB |
+| Hochpass 10 kHz | 0,03 dB | 6,4 dB |
+| Tiefpass 14 / 18 kHz | 0,05 dB | **11,8 / 14,5 dB** |
+| Tiefpass 20 kHz | 0,04 dB | 0,5 dB |
 
 ![Steilwand Tiefpass 1 kHz](bilder/tiefpass_1000hz_q1_steilwand_np_betrag.svg)
-![Steilwand Tiefpass 10 kHz](bilder/tiefpass_10000hz_q1_steilwand_np_betrag.svg)
+![Steilwand Tiefpass 14 kHz, ohne Latenz](bilder/tiefpass_14000hz_q1_steilwand_zl_betrag.svg)
+![Steilwand Tiefpass 14 kHz, Natural Phase](bilder/tiefpass_14000hz_q1_steilwand_np_betrag.svg)
+![Steilwand Tiefpass 18 kHz, Natural Phase](bilder/tiefpass_18000hz_q1_steilwand_np_betrag.svg)
 
-Die Flanke fällt 90 dB innerhalb von 16 % der Frequenz. Nahe der halben Abtastrate sitzt die
-digitale Flanke des Kanal-EQ ein halbes Prozent neben der analogen (einige Nullstellen des
-Vorbilds liegen über der halben Abtastrate); in dB ist das in der Flanke viel, im
-Durchlassbereich und im Sperrbereich nichts. Der Korrekturkern der Natürlichen Phase ist für
-so steile Kurven zu kurz. In Linear Phase deckt sich die Steilwand auf 0,0004 dB.
+Die Flanke fällt 90 dB innerhalb von 16 % der Frequenz; ein Versatz von 1 % sind dort schon
+über 10 dB. Was das Original in Natural Phase mit der Steilwand genau tut, lässt sich aus den
+Messungen nicht als Regel ablesen (es ist weder das analoge noch das bilineare Filter). Der
+erste Bericht nannte 7,6 dB bei 10 kHz als Fehler des Kanal-EQ; das war zum größeren Teil
+die Abweichung des Originals vom analogen Filter.
 
 ## 2. Q-Zählung (OSY-83)
 
@@ -152,6 +206,29 @@ In der Natürlichen Phase schwingt der Kanal-EQ 65 bis 512 Samples vor der Spitz
 vor als das Original (−78 statt −90 dB), davor gleich. In der Linearen Phase ist das Vor-Echo
 dasselbe.
 
+**Mit der Messart „vorecho“ (zweiter Messlauf, alle Fälle in [`vorecho.tsv`](vorecho.tsv)):**
+
+| Fall | Modus | Energie vor der Latenz, Original / Kanal-EQ | Vorschwingen bis −60 dB | bis −100 dB |
+|---|---|---:|---:|---:|
+| Tiefpass 8 kHz, 24 dB/Okt | Lineare Phase, jede Auflösung | −6,07 / −6,07 dB | 0,271 / 0,271 ms | 0,708 / 0,708 ms |
+| | Natürliche Phase | −45,74 / −46,44 dB | 0,188 / 0,167 ms | 1,17 / 1,88 ms |
+| Hochpass 30 Hz, 48 dB/Okt | Lineare Phase Niedrig | −33,19 / −33,19 dB | 4,79 / 4,79 ms | 32,4 / 32,4 ms |
+| | Lineare Phase Mittel | −32,92 / −32,92 dB | 5,02 / 5,02 ms | 50,8 / 50,8 ms |
+| | Lineare Phase Maximal | −32,75 / −32,75 dB | 5,17 / 5,17 ms | 83,4 / 83,4 ms |
+| | Natürliche Phase | −52,59 / −52,75 dB | 0,02 / 0,02 ms | 0,83 / 1,08 ms |
+| Glocke 100 Hz +12 dB, Q 4 | Lineare Phase Niedrig | −25,36 / −25,36 dB | 15,0 / 15,0 ms | 35,8 / 35,8 ms |
+| | Lineare Phase Maximal | −24,60 / −24,60 dB | 16,0 / 16,0 ms | 90,3 / 90,3 ms |
+| | Natürliche Phase | −61,94 / −62,10 dB | 0 / 0 ms | 0,63 / 0,40 ms |
+| Glocke 10 kHz +6 dB | Lineare Phase, jede Auflösung | −17,36 / −17,36 dB | 0,167 / 0,167 ms | 1,23 / 1,23 ms |
+| | Natürliche Phase | −21,70 / −21,76 dB | 0,73 / 0,48 ms | 2,33 / 2,42 ms |
+| Steilwand 10 kHz | Lineare Phase, jede Auflösung | −5,45 / −5,45 dB | 3,02 / 3,02 ms | 7,4 / 7,4 ms |
+| | Natürliche Phase | −68,2 / −99,7 dB | 0,10 / 0,10 ms | 4,5 / 0,15 ms |
+
+Ohne Latenz gibt es bei beiden kein Vor-Echo. In Linearer Phase stimmen alle 25 Fälle in
+Energie und Dauer überein. In Natürlicher Phase liegt die Energie vor der Latenz 0,06 bis
+0,7 dB unter der des Originals; bis −100 dB schwingt der Kanal-EQ beim Tiefpass 0,7 ms länger
+vor (das ist der Rest von −78 statt −90 dB oben). Zur Steilwand in Natürlicher Phase siehe 1.
+
 ### Umschalten, Fahrten, dynamische Bänder
 
 - Der Modus bestimmt die Latenz. Sie steht für ein Gerät fest; wechselt der Modus im Projekt,
@@ -167,50 +244,63 @@ dasselbe.
 
 ## 4. Charakter
 
-Am Original gemessen (Obertöne bei 50, 100, 1000, 5000 Hz, −36 … 0 dBFS, ohne Band und mit
-Bändern). Eigene Namen: **Sauber, Dezent, Warm** (Clean, Subtle, Warm).
+Am Original gemessen: Obertöne bei 50, 100, 1000, 5000 Hz von −36 bis 0 dBFS, ohne Band und
+mit Bändern; im zweiten Lauf eine Pegelreihe in 1-dB-Schritten bei 50 Hz bis 10 kHz, auch mit
++6 dB davor, und das Aliasing über die Frequenz. Eigene Namen: **Sauber, Dezent, Warm**
+(Clean, Subtle, Warm).
+
+**Umbau im zweiten Schritt:** Wie beim Original läuft in „Dezent“ und „Warm“ das ganze Signal
+vierfach überabgetastet durch die Stufe, und sie meldet **3 Samples Latenz** (die Halbbänder
+brauchen 2,9 Samples bei tiefen Frequenzen, 3,0 bei 5 kHz). „Sauber“ bleibt bitgleich und
+ohne Latenz. Ob ein Gerät färbt, steht für das Gerät fest; der Wechsel von und zu „Sauber“
+ändert die Latenz, die Engine baut den Graphen neu und blendet dabei. Zwischen „Dezent“ und
+„Warm“ gleitet die Stufe im Lauf. Umgehen bleibt latenzgleich (Test).
+
+Der Fehler des ersten Baus ist behoben: Dort kam der Zusatz der Sättigung 3 Samples nach dem
+trockenen Signal, und bei 5 kHz mit +6 dBFS wurde der Grundton lauter (+0,65 dB) statt leiser.
+Jetzt −0,7 dB, Original −0,3 dB (Test `saettigung_in_den_hoehen_senkt_den_pegel_wie_beim_vorbild`).
 
 | | Original | Kanal-EQ |
 |---|---|---|
-| Sauber | Klirr unter −170 dB | bitgleich wie ohne die Stufe |
-| Dezent, bis −6 dBFS | nichts über −110 dBc, Pegel +0,011 dB, Rauschen −105 dBFS | bitgleich (kein Zusatz, kein Rauschen) |
-| Dezent, 0 dBFS, 50 / 100 Hz | H2 −46 / −45, H3 −43 / −45, H4 −50 / −48, H5 −49 / −51 dBc | H2 −50, H3 −50, H4 −51, H5 −51 dBc |
-| Dezent, 0 dBFS, 1 kHz / 5 kHz | −92 dBc / nichts | −85 dBc / nichts |
+| Sauber | Klirr unter −170 dB, Latenz 0 | bitgleich wie ohne die Stufe, Latenz 0 |
+| Latenz Dezent / Warm | 3 Samples | 3 Samples |
+| Frequenzgang Dezent ohne Band | flach, Phase dreht zu den Höhen | 0,03 dB neben dem Original |
+| Dezent ohne Band, 100 Hz: H2 / H3 bei −1 und 0 dBFS | −53,5 / −54,1 und −44,7 / −45,4 dBc | −58,1 / −58,3 und −45,3 / −45,9 dBc |
+| Dezent ohne Band, 1 kHz, 0 dBFS | −92 dBc | nichts (Knie bei +0,3 dBFS) |
+| Dezent mit +6 dB davor, 100 Hz, −6 / −4 / −2 / 0 dBFS: H3 | −45,9 / −33,2 / −23,9 / −17,6 dBc | −46,5 / −31,4 / −22,7 / −16,5 dBc |
+| dasselbe: Pegel des Grundtons | 5,90 / 5,71 / 5,19 / 4,21 dB | 5,89 / 5,63 / 4,97 / 3,75 dB |
+| Dezent mit +6 dB, 1 kHz, −4 / −2 / 0 dBFS: H3 | −56,0 / −41,6 / −31,7 dBc | −51,5 / −34,6 / −25,1 dBc |
+| Dezent mit +6 dB, 5 kHz, 0 dBFS: H3, Pegel | −32,8 dBc, 5,69 dB | −26,4 dBc, 5,30 dB |
+| Dezent mit +6 dB, 10 kHz, 0 dBFS: H2 | −44,6 dBc | −33,2 dBc |
 | Warm, H2 bei 1 kHz, 0 / −12 / −36 dBFS | −27,9 / −39,9 / −63,9 dBc | −27,3 / −39,3 / −63,3 dBc |
 | Warm, H2 bei 50 / 100 / 5000 Hz, 0 dBFS | −22,1 / −21,9 / −28,5 dBc | −22,1 / −22,4 / −28,0 dBc |
-| Warm, Phasenlage der H2 im Bass | +91° / +83° | +84° / +75° |
 | Warm, Pegel | +0,55 dB | +0,55 dB |
-| Warm, H3 bei 51 Hz, 0 dBFS | −75,5 dBc | −74,9 dBc |
-| Latenz | 3 Samples | 0 |
-| Rauschen (Rest ohne Obertöne) | −105 dBFS | keines (−149 dB) |
-| Aliasing laut Messplatz, Warm, 1 kHz / 5 kHz bei 0 dBFS | −119 / −107 dBc | −130 / −167 dBc |
-| Warm mit Glocke 100 Hz +12 dB, Ton 100 Hz, Ausgang +0,5 / +6,5 / +12,5 dBFS: H2 | −20 / −24 / −26 dBc | −22 / −14 / −18 dBc |
-| dasselbe: H3 | −41 / −18 / −11 dBc | −75 / −22 / −12 dBc |
-| dasselbe: Pegel des Grundtons gegen +12,5 dB | −0,1 / −1,8 / −5,9 dB | 0,0 / −1,3 / −6,0 dB |
+| Warm mit +6 dB davor, 100 Hz, −4 / −2 / 0 dBFS: H3 | −38,8 / −27,8 / −21,9 dBc | −37,6 / −27,2 / −21,3 dBc |
+| dasselbe: Pegel des Grundtons | 6,38 / 6,05 / 5,47 dB | 6,36 / 6,00 / 5,34 dB |
+| Warm mit +6 dB, 1 kHz und 5 kHz, 0 dBFS: H3 | −47,9 und −53,2 dBc | −45,7 und −55,6 dBc |
+| Warm mit +6 dB, 100 Hz, 0 dBFS: H2 | −22,2 dBc | −14,1 dBc |
+| Rauschen (Rest ohne Obertöne) | −105 dBFS | keines |
+| Aliasing, schlechteste Frequenz: Warm bei −12 / 0 dBFS | −43,6 / −31,6 dBc | −39,7 / −27,7 dBc |
+| Aliasing: Dezent bei −12 / 0 dBFS | −90,7 / −90,8 dBc | −91,8 / −56,1 dBc |
 
-Gebaut ist: ein Sättiger (Knie-Clipper mit versetztem Arbeitspunkt hinter einem Filter, das
-die Höhen schwächer sieht, vierfach überabgetastet mit ADAA) und für „Warm“ das Quadrat des
-Signals mit angehobenem Bass. Gerechnet wird nur der Zusatz und zum Signal addiert.
+Gebaut ist: ein Sättiger (Knie-Clipper mit versetztem Arbeitspunkt; davor ein Filter, das den
+Bass um 3 dB in „Dezent“ bzw. 6 dB in „Warm“ anhebt, dahinter sein Kehrwert), mit ADAA, und
+für „Warm“ das Quadrat des Signals mit angehobenem Bass. Die Kennlinien sind an die
+Pegelreihe des zweiten Laufs angepasst.
 
 Was **nicht** stimmt und warum:
 
-- Das Original rauscht in beiden Modi mit rund −105 dBFS. Nicht nachgebaut (bewusst).
+- **In den Höhen sättigt „Dezent“ zu früh:** Beim Original setzt die Sättigung bei 5 kHz
+  1 dB und bei 10 kHz 2 dB später ein als bei 1 kHz; hier bei allen Frequenzen ab 1 kHz
+  gleich. Folge: bei 10 kHz und +6 dBFS −33 statt −45 dBc. Auch bei 1 kHz ist die Kennlinie
+  über dem Knie 5 bis 7 dB kräftiger als beim Original.
+- **2. Harmonische von „Warm“ weit über der Vollaussteuerung:** 8 dB zu stark (−14 statt
+  −22 dBc bei +6,5 dBFS im Bass).
 - Beim Original sättigen offenbar einzelne Bänder früher als der Ausgang: Mit einer Glocke
-  100 Hz +12 dB hat „Warm“ bei +0,5 dBFS am Ausgang −41 dBc H3, ohne Band bei demselben
-  Pegel unter −150 dBc. Der Kanal-EQ sättigt nur nach dem Pegel hinter den Bändern
-  (dort −75 dBc). Weit über der Vollaussteuerung liegt die 2. Harmonische des Kanal-EQ
-  8 bis 10 dB über der des Originals (Tabelle).
-- **Sättigung in den Höhen über der Vollaussteuerung ist falsch.** „Dezent“, Ton 5 kHz mit
-  +6 dBFS am Ausgang (Höhen-Shelf +12 dB): Original H3 −33 dBc und Pegel −0,3 dB; Kanal-EQ
-  H3 −17 dBc und Pegel **+0,65 dB**. Grund: Der Zusatz läuft durch die Halbbandfilter der
-  Überabtastung und kommt rund 3 Samples später als das trockene Signal; im Bass ist das
-  nichts, bei 5 kHz sind es 130° Phase, und der Anteil, der den Grundton absenken soll,
-  addiert sich schief. Das Original verzögert dafür den trockenen Weg und meldet 3 Samples
-  Latenz. Der Ausweg hier ist derselbe (Latenz 3 in „Dezent“ und „Warm“, der Wechsel von und
-  zu „Sauber“ ändert dann die Latenz); nicht mehr gebaut. Bis zur Vollaussteuerung und im
-  Bass stimmt die Stufe (Tabelle).
-- Die Phasenlage der Obertöne stimmt im Bass; bei 1 und 5 kHz liegt sie beim Kanal-EQ aus
-  demselben Grund später.
+  100 Hz +12 dB hat „Warm“ bei +0,5 dBFS am Ausgang −41 dBc H3, der Kanal-EQ −65 dBc.
+- Das Rauschen des Originals (−105 dBFS) ist bewusst nicht nachgebaut.
+- Aliasing von „Dezent“ bei 0 dBFS: −56 dBc an der schlechtesten Frequenz (Original −91 dBc,
+  weil es dort ohne Band kaum sättigt).
 
 ## 5. Auto Gain und Gain-Skalierung
 
@@ -253,7 +343,7 @@ Acht Bänder, 48 kHz, Blöcke von 512 Samples, Median je Block (Rechner nebenher
 | Natürliche Phase | 78 µs (0,73 %) | 109 µs |
 | Lineare Phase, Mittel | 117 µs (1,1 %) | 366 µs |
 | Lineare Phase, Maximal | 191 µs (1,8 %) | 446 µs |
-| Ohne Latenz, Charakter Warm | 102 µs (0,96 %) | 184 µs |
+| Ohne Latenz, Charakter Warm (nach dem Umbau, ganzes Signal überabgetastet) | 179 µs (1,7 %) | 265 µs (99 %) |
 
 Pro-Q 4 über die Wine-Brücke: 30 µs (Zero Latency), 100 µs (Natural Phase), 50 … 140 µs
 (Linear Phase).
@@ -263,17 +353,14 @@ bei 96 kHz das Doppelte), beim Anlegen reserviert.
 
 ## Offen
 
-1. **Zwischenflanken bei Glocke, Kerbe, Bandpass.** Das Original kann jede Flanke; bei diesen
-   drei Arten folgen die Stufen zwischen den 12er-Schritten einer Regel, die vom Gain abhängt
-   (Glocke 18 dB/Okt: Shelf zweiter Ordnung mit Güte 0,590 bei +6 dB und 0,578 bei +12 dB).
-   Nicht entschlüsselt. Der Kanal-EQ bietet für diese Arten 12, 24, 36, 48, 72, 96 dB/Okt; mit
-   18 dB/Okt rechnet er wie mit 12 (Abweichung dann 0,43 dB bei +6 dB, 0,89 dB bei +12 dB,
-   3,0 dB an Kerbe und Bandpass). Bandpass unter 12 dB/Okt gibt es nicht.
-2. **Beliebige Flanken** (z. B. 30 dB/Okt bei Hoch- und Tiefpass: am Original ein
-   Butterworth-Filter fünfter Ordnung). Die Bausteine können jede ganze Ordnung; das Modell
-   bietet die acht Stufen 6 … 96.
-3. **Steilwand nahe der halben Abtastrate** in Natürlicher Phase und ohne Latenz: Flanke bis
-   7,6 dB neben dem Original (siehe 1.).
-4. **Charakter:** Sättigung in den Höhen über der Vollaussteuerung (falscher Pegel, siehe 4.;
-   Ausweg: 3 Samples Latenz wie das Original), Sättigung einzelner Bänder, Rauschen.
+1. **Steilwand in Natürlicher Phase nahe der halben Abtastrate:** Flanke bis 14,5 dB neben
+   dem Original (18 kHz). Ohne Latenz und in Linearer Phase deckungsgleich. Die Regel des
+   Originals für diesen Modus ist aus den Messungen nicht abzulesen.
+2. **Charakter:** Frequenzgang der Sättigung in den Höhen, 2. Harmonische von „Warm“ über
+   der Vollaussteuerung, Sättigung einzelner Bänder (siehe 4.). Das Rauschen fehlt mit Absicht.
+3. **Flanken außerhalb der Stufen des Modells** (15, 21, 30 dB/Okt …): Das Original kann
+   jede Flanke. Für die Glocke zwischen 12 und 36 dB/Okt ist die Regel gemessen, für Hoch-
+   und Tiefpass ist jede ganze Ordnung ein Butterworth-Filter; das Modell bietet die acht
+   Stufen 6 … 96 dB/Okt.
+4. **Bandpass mit 6 dB/Okt:** Phase bis 0,6° neben dem Original (Ende der Leiter).
 5. **Gain-Q-Kopplung** des Originals (ein Schalter, kein Parameter): nicht gemessen.

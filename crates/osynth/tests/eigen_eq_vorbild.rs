@@ -646,9 +646,10 @@ fn formen_flanken_phase_und_ausgang() {
     assert!(!a.gibt_es("Flanke: 12 dB/Okt"), "die flache Kippe hat keine Flanke");
     a.klick_auf("Art: Flache Kippe");
     a.klick_auf("Glocke");
-    // Glocke: Flanken in Schritten von 12 dB/Okt, ohne Steilwand
+    // Glocke: Flanken 12 bis 96 dB/Okt samt den Zwischenstufen (seit Q1, zweiter Schritt, auch
+    // 18 dB/Okt), ohne 6 dB/Okt und ohne Steilwand
     a.klick_auf("Flanke: 12 dB/Okt");
-    assert!(a.gibt_es("24 dB/Okt") && a.gibt_es("96 dB/Okt") && !a.gibt_es("18 dB/Okt") && !a.gibt_es("Steilwand"), "Flankenmenü der Glocke");
+    assert!(a.gibt_es("18 dB/Okt") && a.gibt_es("24 dB/Okt") && a.gibt_es("96 dB/Okt") && !a.gibt_es("6 dB/Okt") && !a.gibt_es("Steilwand"), "Flankenmenü der Glocke");
     a.klick_auf("24 dB/Okt");
     assert_eq!(eq_von(&a, &id).band(0).unwrap().wirksame_flanke(), 24);
     assert!(a.gibt_es("Flanke: 24 dB/Okt"));

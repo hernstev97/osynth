@@ -75,7 +75,7 @@ struct Bild {
     satz: Satz,
 }
 
-const ANALOG_LEER: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false, allpass: false };
+const ANALOG_LEER: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false, allpass: false, bilinear: false };
 
 impl Bild {
     const LEER: Bild = Bild { kanal: EqKanal::Stereo, f0: 1000.0, n: 0, umgekehrt: false, teile: [ANALOG_LEER; MAX_TEILE], satz: Satz::DURCHLASS };
