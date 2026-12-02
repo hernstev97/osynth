@@ -5,23 +5,19 @@ use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2};
 
-const fn rgb(hex: u32) -> Color32 {
-    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
-
 /// Rasterlinie zwischen den beschrifteten Frequenzen (30, 40, 60 … Hz)
-pub const RASTER_FEIN: Color32 = rgb(0x1c1c1e);
+pub const RASTER_FEIN: Color32 = theme::KURVE_RASTER_FEIN;
 /// beschriftete Frequenzen und dB-Stufen
-pub const RASTER: Color32 = rgb(0x262628);
+pub const RASTER: Color32 = theme::KURVE_RASTER;
 /// 0-dB-Linie
-pub const RASTER_NULL: Color32 = rgb(0x4a4a4f);
+pub const RASTER_NULL: Color32 = theme::KURVE_RASTER_NULL;
 
 /// Frequenzen mit Beschriftung
 pub const BESCHRIFTET: [f64; 10] = [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0];
 
 /// Farbe mit Deckkraft 0…1 (für Flächen und Linien über dem Raster).
 pub fn mit_deckkraft(c: Color32, a: f32) -> Color32 {
-    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0).round() as u8)
+    theme::deckend(c, a)
 }
 
 /// Abbildung Frequenz ↔ x (logarithmisch) und dB ↔ y (linear) in einer Zeichenfläche.
@@ -136,7 +132,7 @@ pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
     if art != RasterArt::Voll {
         return;
     }
-    let schrift = theme::schrift(10.0);
+    let schrift = theme::schrift(theme::FS_KLEIN);
     for f in BESCHRIFTET {
         p.text(pos2(a.x_von(f) + 4.0, r.bottom() - 5.0), Align2::LEFT_BOTTOM, frequenz_kurz(f), schrift.clone(), theme::T_3);
     }

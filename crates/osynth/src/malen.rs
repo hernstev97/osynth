@@ -825,7 +825,8 @@ pub fn menue_trenner(ui: &mut Ui) {
 /// Abschnittstitel in Versalien (Menüs, Dialoge, Listen): halbfett, Stufe KLEIN, gesperrt.
 pub fn menue_titel(ui: &mut Ui, text: &str) {
     menue_buendig(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_S), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_S), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     abschnittstitel(ui.painter(), pos2(rect.min.x + theme::abstand::M, rect.center().y), Align2::LEFT_CENTER, text);
 }
 

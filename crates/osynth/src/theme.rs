@@ -486,8 +486,15 @@ pub const ZIEH_SCHLEIER: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 90)
 // --- Ende Paket M ---
 
 // --- Rollen: Fenster der eigenen Geräte (Paket G) ---
-
-
+/// Kurven-Raster in eigenen Geräten: feine Frequenzlinien, beschriftete Linien, 0-dB-Linie
+pub const KURVE_RASTER_FEIN: Color32 = rgb(0x1c1c1e);
+pub const KURVE_RASTER: Color32 = rgb(0x262628);
+pub const KURVE_RASTER_NULL: Color32 = rgb(0x4a4a4f);
+/// Externe Sidechain-Linie im Analyzer des Kanal-EQ (Blaugrün aus der Spurpalette)
+pub const EQ_SIDECHAIN: Color32 = rgb(0x3ea5b4);
+/// Wellenform im Limiter: Eingang und Ausgang (mit Deckkraft gezeichnet)
+pub const LIMITER_EIN: Color32 = rgb(0x96969e);
+pub const LIMITER_AUS: Color32 = rgb(0xd2d4dc);
 // --- Ende Paket G ---
 
 /// Schriftfamilien: Proportional = Inter Regular; dazu benannte Schnitte.

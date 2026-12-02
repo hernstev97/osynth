@@ -31,6 +31,7 @@
 use super::bedien::{self, ReglerDaten, Zeichen};
 use super::kurve::{self, Achsen, RasterArt};
 use super::Umfeld;
+use crate::malen;
 use crate::theme;
 use crate::widgets::{self, Spitzenhaltung};
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
@@ -65,12 +66,9 @@ pub const DYNAMIK_START_DB: f64 = -6.0;
 /// Analyzer: Pegel am oberen und unteren Rand des Displays (dB mit Neigung, siehe `Spektrum`)
 const ANALYZER_OBEN_DB: f32 = -10.0;
 const ANALYZER_UNTEN_DB: f32 = -100.0;
-/// Umrisslinie der externen Sidechain im Analyzer (Blaugrün aus der Spurpalette, damit sie sich
-/// vom eigenen, grauen Spektrum abhebt)
-const SIDECHAIN_FARBE: Color32 = Color32::from_rgb(0x3e, 0xa5, 0xb4);
 
 const FUSS_H: f32 = 46.0;
-const RAND: f32 = 8.0;
+const RAND: f32 = theme::abstand::M;
 
 /// Farbe eines Bands: die Reihe der Makrofarben aus `theme.rs` (helle, gleich kräftige Töne, die
 /// auf dem dunklen Display gut zu unterscheiden sind), nach Platz.
@@ -303,7 +301,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
 /// Vorschau der Kurve im Kanalzug des Mixers (wie in Logic). Nur zeichnen, keine Bedienung.
 pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool) {
     let rect = kurve::auf_pixel(rect, p.pixels_per_point());
-    p.rect_filled(rect, 3.0, theme::WELL);
+    p.rect_filled(rect, theme::ecke_m(), theme::WELL);
     let a = Achsen::neu(rect, 20.0, 20_000.0, e.bereich_db, 4.0, 4.0);
     let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
     kurve::raster(&p, &a, RasterArt::Null);
@@ -341,7 +339,7 @@ fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bo
     let hinter = ui.interact(rect, did, Sense::click());
     hinter.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, if gross { "Kanal-EQ Display" } else { "Kanal-EQ Kurve" }));
     let p = kurve::beschnitten(ui, rect);
-    p.rect_filled(rect, 4.0, theme::WELL);
+    p.rect_filled(rect, theme::ecke_m(), theme::WELL);
     kurve::raster(&p, &a, if gross { RasterArt::Voll } else { RasterArt::Klein });
     if gross {
         analyzer(ui, &p, rect, e, u);
@@ -389,7 +387,7 @@ fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bo
     kurve::linie(&p, &summe_punkte, if gross { 1.8 } else { 1.4 }, if u.umgangen { theme::T_3 } else { theme::T_HI });
 
     if gross && e.baender.is_empty() {
-        p.text(pos2(rect.center().x, a.y_von(0.0) + 26.0), Align2::CENTER_CENTER, "Doppelklick legt ein Band an", theme::schrift(12.5), theme::T_3);
+        p.text(pos2(rect.center().x, a.y_von(0.0) + 26.0), Align2::CENTER_CENTER, "Doppelklick legt ein Band an", theme::schrift(theme::FS_TEXT), theme::T_3);
     }
 
     // --- Punkte (das gewählte Band zuletzt, damit es oben liegt)
@@ -445,11 +443,11 @@ fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bo
         if sel {
             p.circle_stroke(lage, r + 2.5, Stroke::new(1.5, theme::T_HI));
         }
-        let ziffer = theme::schrift_semibold(if gross { 10.5 } else { 9.0 });
+        let ziffer = theme::schrift_semibold(if gross { theme::FS_KLEIN } else { theme::FS_MIKRO });
         p.text(lage, Align2::CENTER_CENTER, format!("{}", platz + 1), ziffer, if b.an { theme::MAKRO_TEXT } else { kurve::mit_deckkraft(farbe, 0.8) });
         if b.kanal != EqKanal::Stereo && gross {
             let k = &b.kanal.name()[..1];
-            p.text(lage + vec2(r + 4.0, -r), Align2::LEFT_CENTER, k, theme::schrift_semibold(9.5), kurve::mit_deckkraft(farbe, dimm));
+            p.text(lage + vec2(r + theme::abstand::XS, -r), Align2::LEFT_CENTER, k, theme::schrift_semibold(theme::FS_MIKRO), kurve::mit_deckkraft(farbe, dimm));
         }
         if aktiv {
             ctx.set_cursor_icon(if pr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
@@ -599,9 +597,11 @@ enum Tat {
 /// Rechtsklick auf einen Punkt.
 fn band_menue(ui: &mut Ui, b: &EqBand) -> Option<Tat> {
     let mut tat = None;
+    malen::menue_buendig(ui);
     ui.menu_button("Art", |ui| {
+        malen::menue_buendig(ui);
         for t in EqTyp::ALLE {
-            if ui.selectable_label(b.typ == t, t.name()).clicked() {
+            if malen::menue_eintrag(ui, t.name(), if b.typ == t { malen::HAKEN } else { "" }, true).clicked() {
                 tat = Some(Tat::Art(t));
                 ui.close();
             }
@@ -609,8 +609,9 @@ fn band_menue(ui: &mut Ui, b: &EqBand) -> Option<Tat> {
     });
     if b.typ.hat_flanke() {
         ui.menu_button("Flanke", |ui| {
+            malen::menue_buendig(ui);
             for (i, f) in EQ_FLANKEN.iter().enumerate() {
-                if ui.selectable_label(b.flanke == *f, format!("{f} dB/Okt")).clicked() {
+                if malen::menue_eintrag(ui, &format!("{f} dB/Okt"), if b.flanke == *f { malen::HAKEN } else { "" }, true).clicked() {
                     tat = Some(Tat::Param(eq_param::FLANKE, i as f64));
                     ui.close();
                 }
@@ -618,28 +619,28 @@ fn band_menue(ui: &mut Ui, b: &EqBand) -> Option<Tat> {
         });
     }
     ui.menu_button("Kanal", |ui| {
+        malen::menue_buendig(ui);
         for (i, k) in EqKanal::ALLE.iter().enumerate() {
-            if ui.selectable_label(b.kanal == *k, k.name()).clicked() {
+            if malen::menue_eintrag(ui, k.name(), if b.kanal == *k { malen::HAKEN } else { "" }, true).clicked() {
                 tat = Some(Tat::Param(eq_param::KANAL, i as f64));
                 ui.close();
             }
         }
     });
-    ui.separator();
+    malen::menue_trenner(ui);
     if b.typ.kann_dynamik() {
         let text = if b.dynamisch() { "Statisch machen" } else { "Dynamisch machen" };
-        if ui.button(text).clicked() {
+        if malen::menue_eintrag(ui, text, "", true).clicked() {
             tat = Some(Tat::Param(eq_param::DYNAMIK, if b.dynamisch() { 0.0 } else { DYNAMIK_START_DB }));
             ui.close();
         }
     }
-    let mut an = b.an;
-    if ui.checkbox(&mut an, "Eingeschaltet").changed() {
-        tat = Some(Tat::Param(eq_param::AN, an as u8 as f64));
+    if malen::menue_eintrag(ui, "Eingeschaltet", if b.an { malen::HAKEN } else { "" }, true).clicked() {
+        tat = Some(Tat::Param(eq_param::AN, (!b.an) as u8 as f64));
         ui.close();
     }
-    ui.separator();
-    if ui.button("Löschen").clicked() {
+    malen::menue_trenner(ui);
+    if malen::menue_eintrag(ui, "Löschen", "", true).clicked() {
         tat = Some(Tat::Loeschen);
         ui.close();
     }
@@ -703,12 +704,12 @@ fn analyzer(ui: &Ui, p: &egui::Painter, rect: Rect, e: &EqEinstellung, u: &Umfel
         lebt = true;
         let punkte: Vec<Pos2> = db.iter().enumerate().map(|(k, d)| pos2(rect.left() + rect.width() * k as f32 / n as f32, y_von(*d))).collect();
         match orte[i] {
-            AbgriffOrt::Vor => kurve::flaeche(p, &punkte, rect.bottom(), kurve::mit_deckkraft(Color32::WHITE, 0.035 * dimm)),
+            AbgriffOrt::Vor => kurve::flaeche(p, &punkte, rect.bottom(), kurve::mit_deckkraft(theme::WEISS, 0.035 * dimm)),
             AbgriffOrt::Nach => {
-                kurve::flaeche(p, &punkte, rect.bottom(), kurve::mit_deckkraft(Color32::WHITE, 0.04 * dimm));
-                kurve::linie(p, &punkte, 1.0, kurve::mit_deckkraft(Color32::WHITE, 0.26 * dimm));
+                kurve::flaeche(p, &punkte, rect.bottom(), kurve::mit_deckkraft(theme::WEISS, 0.04 * dimm));
+                kurve::linie(p, &punkte, 1.0, kurve::mit_deckkraft(theme::WEISS, 0.26 * dimm));
             }
-            AbgriffOrt::Sidechain => kurve::linie(p, &punkte, 1.2, kurve::mit_deckkraft(SIDECHAIN_FARBE, 0.9 * dimm)),
+            AbgriffOrt::Sidechain => kurve::linie(p, &punkte, 1.2, kurve::mit_deckkraft(theme::EQ_SIDECHAIN, 0.9 * dimm)),
         }
     }
     if lebt {
@@ -760,19 +761,21 @@ fn bandkarte(ui: &mut Ui, display: Rect, a: &Achsen, e: &mut EqEinstellung, u: &
     let ctx = ui.ctx().clone();
     let Some(b) = e.band(platz).cloned() else { return };
     let dynamisch = b.dynamisch();
-    let breite = karte_breite(b.typ, dynamisch).min(display.width() - 16.0);
+    // unten im Display, unter dem Punkt; lässt unten die Frequenz- und rechts die dB-Skala frei
+    let breite = karte_breite(b.typ, dynamisch).min(display.width() - 40.0);
     let hoehe = if dynamisch { 10.0 + ZEILE_H + 8.0 + ZEILE_H + 10.0 } else { 10.0 + ZEILE_H + 10.0 };
-    // unten im Display, unter dem Punkt; liegt der Punkt dort, weicht das Feld nach oben aus
-    let x = (punkt.x - breite / 2.0).clamp(display.left() + 8.0, (display.right() - 8.0 - breite).max(display.left() + 8.0));
-    let unten = a.unten + 8.0;
-    let y = if punkt.y > unten - hoehe - 22.0 { display.top() + 8.0 } else { unten - hoehe };
+    let x_links = display.left() + theme::abstand::M;
+    let x_rechts = (display.right() - 32.0 - breite).max(x_links);
+    let x = (punkt.x - breite / 2.0).clamp(x_links, x_rechts);
+    let unten = (a.unten + theme::abstand::M).min(display.bottom() - 22.0);
+    let y = if punkt.y > unten - hoehe - 22.0 { display.top() + theme::abstand::M } else { unten - hoehe };
     let karte = kurve::auf_pixel(Rect::from_min_size(pos2(x, y), vec2(breite, hoehe)), ui.pixels_per_point());
     let kid = karte_id(u);
     // die Karte fängt Klicks ab, damit darunter nichts ausgewählt oder angelegt wird
     ui.interact(karte, kid, Sense::click());
     let p = ui.painter().clone();
-    p.rect_filled(karte, theme::PANEL_RADIUS, theme::HEAD);
-    p.rect_stroke(karte, theme::PANEL_RADIUS, Stroke::new(widgets::linienbreite(ui.pixels_per_point()), theme::LINE), egui::StrokeKind::Inside);
+    p.rect_filled(karte, theme::ecke_l(), theme::HEAD);
+    malen::rahmen(&p, karte, theme::RADIUS_L, theme::FENSTER_RAND);
     let farbe = bandfarbe(platz);
     let zeile = Rect::from_min_size(pos2(karte.left(), karte.top() + 10.0), vec2(karte.width(), ZEILE_H));
     let cy = zeile.center().y;
@@ -782,14 +785,14 @@ fn bandkarte(ui: &mut Ui, display: Rect, a: &Achsen, e: &mut EqEinstellung, u: &
     // Ein/Aus
     let r = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
     let hilfe = if b.an { "Band ausschalten" } else { "Band einschalten" };
-    let an = bedien::zeichen_knopf(ui, r, kid.with("an"), Zeichen::Power, hilfe, if b.an { theme::AMBER } else { theme::T_3 });
+    let an = bedien::zeichen_knopf(ui, r, kid.with("an"), Zeichen::Power, hilfe, if b.an { theme::AKZENT } else { theme::T_3 });
     if an.clicked() {
         aendern(&ctx, e, u, &an, band(platz, AN), if b.an { 0.0 } else { 1.0 });
     }
     x += 24.0 + 6.0;
     // Nummer in Bandfarbe
     p.circle_filled(pos2(x + 9.0, cy), 9.0, farbe);
-    p.text(pos2(x + 9.0, cy), Align2::CENTER_CENTER, format!("{}", platz + 1), theme::schrift_semibold(10.5), theme::MAKRO_TEXT);
+    p.text(pos2(x + 9.0, cy), Align2::CENTER_CENTER, format!("{}", platz + 1), theme::schrift_semibold(theme::FS_KLEIN), theme::MAKRO_TEXT);
     x += 18.0 + 10.0;
     // Art, Flanke, Kanal
     let ar = ui.interact(feld(x, ART_B), kid.with("art-naht"), Sense::hover());
@@ -873,7 +876,7 @@ fn bandkarte(ui: &mut Ui, display: Rect, a: &Achsen, e: &mut EqEinstellung, u: &
         let cy2 = z2.center().y;
         widgets::linie_h(&p, karte.left() + 10.0, karte.right() - 10.0, zeile.bottom() + 4.0, theme::HAIR);
         let mut x = karte.left() + 10.0;
-        p.text(pos2(x, cy2), Align2::LEFT_CENTER, "Dynamik", theme::schrift(11.5), theme::T_2);
+        p.text(pos2(x, cy2), Align2::LEFT_CENTER, "Dynamik", theme::schrift(theme::FS_NEBEN), theme::T_2);
         x += 58.0;
         regler(ui, e, x, REGLER_B, z2, DYNAMIK, "Bereich", true, false, None);
         x += REGLER_B + 4.0;
@@ -923,8 +926,8 @@ fn fussleiste(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let mut x = rect.left() + 14.0;
 
     // Analyzer: Vor, Nach, Sidechain
-    let b = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Analyzer", theme::schrift(11.5), theme::T_2).width();
-    x += b + 10.0;
+    let b = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Analyzer", theme::schrift(theme::FS_NEBEN), theme::T_2).width();
+    x += b + theme::abstand::M;
     let schalter: [(&str, &str, f32, bool); 3] = [
         ("Vor", "Analyzer: Spektrum vor dem EQ", 40.0, e.analyzer.vor),
         ("Nach", "Analyzer: Spektrum nach dem EQ", 46.0, e.analyzer.nach),
@@ -944,22 +947,22 @@ fn fussleiste(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         } else {
             r.on_hover_text(hilfe);
         }
-        x += breite + 2.0;
+        x += breite + theme::abstand::XS;
     }
-    x += 12.0;
-    bedien::trenner(ui, x, zeile.top() + 4.0, zeile.bottom() - 4.0);
-    x += 14.0;
+    x += theme::abstand::M;
+    bedien::trenner(ui, x, zeile.top() + theme::abstand::XS, zeile.bottom() - theme::abstand::XS);
+    x += theme::abstand::L;
 
     // Anzeigebereich
-    let b = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Bereich", theme::schrift(11.5), theme::T_2).width();
-    x += b + 10.0;
+    let b = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Bereich", theme::schrift(theme::FS_NEBEN), theme::T_2).width();
+    x += b + theme::abstand::M;
     let i = BEREICHE.iter().position(|v| *v == e.bereich_db).unwrap_or(2);
     if let Some(i) = bedien::auswahl(ui, feld(x, 84.0), fid.with("bereich"), "Anzeigebereich", &BEREICH_NAMEN, i) {
         e.bereich_db = BEREICHE[i];
     }
-    x += 84.0 + 14.0;
-    bedien::trenner(ui, x, zeile.top() + 4.0, zeile.bottom() - 4.0);
-    x += 14.0;
+    x += 84.0 + theme::abstand::L;
+    bedien::trenner(ui, x, zeile.top() + theme::abstand::XS, zeile.bottom() - theme::abstand::XS);
+    x += theme::abstand::L;
 
     // Gain-Skalierung
     let regler = |ui: &mut Ui, e: &mut EqEinstellung, x: f32, breite: f32, pid: u32, name: &str, zweipolig: bool| {
@@ -1025,7 +1028,10 @@ fn pegel(ui: &mut Ui, rect: Rect, id: Id, u: &Umfeld) {
     let resp = ui.interact(zr, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Spitzenwert Ausgang"));
     let max = z.max_db as f64;
-    p.text(zr.right_center(), Align2::RIGHT_CENTER, widgets::db_zahl(max), theme::schrift(11.0), if max > 0.0 { theme::RED } else { theme::T_3 });
+    if resp.hovered() {
+        p.rect_filled(zr.expand2(vec2(theme::abstand::XXS, 0.0)), theme::ecke_s(), theme::CTL_HOVER);
+    }
+    p.text(zr.right_center(), Align2::RIGHT_CENTER, widgets::db_zahl(max), theme::schrift(theme::FS_NEBEN), if max > 0.0 { theme::RED } else if resp.hovered() { theme::T } else { theme::T_3 });
     if resp.clicked() {
         z.max_db = -144.0;
     }

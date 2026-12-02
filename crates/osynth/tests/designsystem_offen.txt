@@ -12,9 +12,3 @@
 # Paket M: Mixer, Geräte-Kette, Presets, Lautheit
 
 # Paket G: Fenster der eigenen Geräte (ohne Kompressor)
-eigen/mod.rs
-eigen/bedien.rs
-eigen/eq.rs
-eigen/limiter.rs
-eigen/werkzeug.rs
-eigen/kurve.rs

@@ -27,9 +27,10 @@
 //! (OSY-21) auf main ist, hängt hier (und nur hier) die Aufzeichnung und die Anzeige des
 //! Kurvenwerts.
 use crate::geraete;
+use crate::malen;
 use crate::theme;
 use crate::widgets;
-use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
 use osynth_engine::{Engine, SidechainWahl, Status};
 use osynth_geraete::Geteilt;
 use osynth_modell::{EIGEN_HERSTELLER, EigenArt, EigenGeraet, Kanal, Plugin, PluginFormat, Projekt};
@@ -124,17 +125,9 @@ pub fn plugin_infos() -> Vec<PluginInfo> {
         .collect()
 }
 
-/// Zeile eines eigenen Geräts im Plugin-Suchmenü: sieht aus wie die Einträge der Plugins
-/// darunter (Name links, Fläche beim Überfahren), nur ohne Format rechts.
+/// Zeile eines eigenen Geräts im Plugin-Suchmenü: einheitlich mit [`malen::menue_eintrag`].
 pub fn menue_zeile(ui: &mut Ui, name: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, theme::CTL_RADIUS, theme::CTL_HI);
-    }
-    let x = rect.left() + ui.spacing().button_padding.x;
-    ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(13.0), theme::T);
-    resp
+    malen::menue_eintrag(ui, name, "", true)
 }
 
 /// Ein gerade angelegtes Gerät vervollständigen: Hat es das Format `Eigen`, aber noch keine
@@ -400,7 +393,7 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
 /// Eingebettet (ohne Viewports): flaches Fenster über der Oberfläche, frei in der Größe.
 fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: &str, daten: &mut Inhalt) -> bool {
     let mut zu = false;
-    let rahmen = egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, theme::LINE)).corner_radius(theme::PANEL_RADIUS);
+    let rahmen = egui::Frame::new().fill(theme::PANEL).stroke(theme::strich(ctx.pixels_per_point(), theme::FENSTER_RAND)).corner_radius(theme::ecke_l());
     let schirm = ctx.content_rect();
     let groesse = f.start.min(schirm.size() - vec2(40.0, 40.0));
     let antwort = egui::Window::new(titel)
@@ -553,39 +546,39 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
     p.rect_filled(kopf, 0.0, theme::HEAD);
     widgets::linie_h(&p, kopf.left(), kopf.right(), kopf.bottom() - widgets::linienbreite(ui.pixels_per_point()) / 2.0, theme::LINE);
     let cy = kopf.center().y;
-    let mut x = kopf.left() + 10.0;
-    let pr = Rect::from_center_size(pos2(x + 13.0, cy), vec2(26.0, 26.0));
+    let mut x = kopf.left() + theme::abstand::L;
+    let pr = Rect::from_center_size(pos2(x + theme::H_M / 2.0, cy), vec2(theme::H_M, theme::H_M));
     let umgangen = d.pl.umgangen;
-    let power = bedien::zeichen_knopf(ui, pr, id.with("power"), bedien::Zeichen::Power, if umgangen { "Einschalten" } else { "Umgehen" }, if umgangen { theme::T_3 } else { theme::AMBER });
+    let power = bedien::zeichen_knopf(ui, pr, id.with("power"), bedien::Zeichen::Power, if umgangen { "Einschalten" } else { "Umgehen" }, if umgangen { theme::T_3 } else { theme::AKZENT });
     if power.clicked() {
         d.pl.umgangen = !umgangen;
     }
-    x += 26.0 + 8.0;
-    let mut rechts = kopf.right() - 10.0;
+    x = pr.right() + theme::abstand::M;
+    let mut rechts = kopf.right() - theme::abstand::L;
     let mut zu = false;
     if d.schliessbar {
-        let zr = Rect::from_center_size(pos2(rechts - 13.0, cy), vec2(26.0, 26.0));
-        zu = bedien::zeichen_knopf(ui, zr, id.with("zu"), bedien::Zeichen::Kreuz, "Fenster schließen", theme::T_2).clicked();
-        rechts = zr.left() - 8.0;
+        let zr = Rect::from_center_size(pos2(rechts - theme::H_M / 2.0, cy), vec2(theme::H_M, theme::H_M));
+        zu = malen::kreuz_knopf(ui, zr, id.with("zu"), "Fenster schließen").on_hover_text("Fenster schließen").clicked();
+        rechts = zr.left() - theme::abstand::M;
     }
     let (sc_sichtbar, sc_bedienbar) = geraete::sidechain_feld(d.pl, d.status);
     if sc_sichtbar {
         let b = 236.0f32.min(kopf.width() * 0.34);
-        let r = Rect::from_min_max(pos2(rechts - b, cy - 13.0), pos2(rechts, cy + 13.0));
+        let r = Rect::from_min_max(pos2(rechts - b, cy - theme::H_M / 2.0), pos2(rechts, cy + theme::H_M / 2.0));
         geraete::sidechain_zeile(ui, r, id.with("sidechain"), d.pl, d.sc_wahl, sc_bedienbar);
-        rechts = r.left() - 8.0;
+        rechts = r.left() - theme::abstand::M;
     }
     // OSY-41: Preset-Wahl direkt im Kopf des eigenen Geräts (wie Logic/FabFilter)
     if rechts - x > 220.0 {
         let pb = 190.0f32.min((rechts - x) * 0.45);
-        let pr = Rect::from_min_max(pos2(rechts - pb, cy - 13.0), pos2(rechts, cy + 13.0));
+        let pr = Rect::from_min_max(pos2(rechts - pb, cy - theme::H_M / 2.0), pos2(rechts, cy + theme::H_M / 2.0));
         crate::presets::eigen_preset_knopf(ui, pr, id.with("preset"), d.pl);
-        rechts = pr.left() - 10.0;
+        rechts = pr.left() - theme::abstand::L;
     }
-    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(14.0), if umgangen { theme::T_2 } else { theme::T_HI });
-    x += nb + 10.0;
+    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(theme::FS_TITEL), if umgangen { theme::T_2 } else { theme::T_HI });
+    x += nb + theme::abstand::L;
     if x + 30.0 < rechts {
-        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts, kopf.y_range()), Align2::LEFT_CENTER, d.kanal_name, theme::schrift(13.0), theme::T_2);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts, kopf.y_range()), Align2::LEFT_CENTER, d.kanal_name, theme::schrift(theme::FS_BASIS), theme::T_2);
     }
     zu
 }
@@ -660,6 +653,7 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
     if let Some(info) = crate::spuren::plugin_release(&resp) {
         geraete::plugin_einfuegen(kanal, &info, None);
     }
+    let ppp = ui.pixels_per_point();
     match erster_eq(kanal) {
         Some(i) => {
             let pl = &kanal.geraete[i];
@@ -668,7 +662,7 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
                 eq::vorschau(&p, rect, e, pl.umgangen);
             }
             if resp.hovered() {
-                p.rect_stroke(rect, 3.0, Stroke::new(1.0, theme::CTL_HI), egui::StrokeKind::Inside);
+                p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::FENSTER_RAND), egui::StrokeKind::Inside);
             }
             if resp.double_clicked() {
                 oeffnen(ui.ctx(), &pl.id);
@@ -677,8 +671,9 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
         }
         None => {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kanal-EQ einfügen"));
-            p.rect_filled(rect, 3.0, if resp.hovered() { widgets::schattieren(theme::WELL, 0.03) } else { theme::WELL });
-            p.text(rect.center(), Align2::CENTER_CENTER, "EQ", theme::schrift(10.5), if resp.hovered() { theme::T_2 } else { theme::T_3 });
+            let bg = if resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.04) } else { theme::WELL };
+            p.rect_filled(rect, theme::ecke_m(), bg);
+            p.text(rect.center(), Align2::CENTER_CENTER, "EQ", theme::schrift(theme::FS_KLEIN), if resp.hovered() { theme::T_2 } else { theme::T_3 });
             if resp.clicked() {
                 kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
             }
@@ -686,7 +681,7 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
         }
     }
     if ablage {
-        p.rect_stroke(rect, 3.0, Stroke::new(1.0, theme::AMBER), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
     }
 }
 
