@@ -7,11 +7,11 @@ use osynth_geraete::{Geteilt, Instanz, messung};
 use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EqBand, EqKanal, EqTyp};
 use std::sync::Arc;
 
-/// Glocke mit der Güte `q_vorbild` in der Zählung des Vorbilds, Dynamik im Modus „Band“,
-/// Schwelle von Hand.
+/// Band (aktueller Rechenstand) mit der Güte `q_vorbild` in der Zählung des Vorbilds, Dynamik im
+/// Modus „Band“, Schwelle von Hand.
 fn dyn_band(typ: EqTyp, f: f64, q_vorbild: f64, gain: f64, dynamik_db: f64, schwelle: f64) -> EqBand {
-    // Glocke: q = Q / √2; Shelf: q = Q0 · √Q (`dynamik::guete_vorbild`)
-    let q = if typ == EqTyp::Glocke { q_vorbild / Q_ZAEHLUNG } else { std::f64::consts::FRAC_1_SQRT_2 * q_vorbild.sqrt() };
+    // jede Art: q = Q / √2 (`dynamik::guete_vorbild`)
+    let q = q_vorbild / Q_ZAEHLUNG;
     EqBand { dyn_modus: DynModus::Band, dynamik_db, schwelle_db: schwelle, schwelle_auto: false, ..band(typ, f, gain, q, 12) }
 }
 
@@ -67,6 +67,37 @@ fn kennlinie_wie_am_vorbild_gemessen() {
         let (ein, aus) = ton(&mut inst, &mut s, -40.0 + ueber, 0.8, fs);
         assert!((gain_db(&ein, &aus, 1000.0, fs) - soll).abs() < 0.1, "Gain +6, {ueber} dB über der Schwelle: {} statt {soll}", gain_db(&ein, &aus, 1000.0, fs));
     }
+}
+
+/// Dynamisches Shelf im aktuellen Rechenstand bei Güten ungleich 0,71 (Referenz
+/// `k_knie_tief_q_*`, `k_knie_hoch_q_*`: Shelf 1 kHz, Dynamik −9 dB, Schwelle −40 dBFS, Ton auf
+/// dem Plateau). Die Güte des Detektors hängt an der Güte des Bands in der Zählung des Vorbilds;
+/// im aktuellen Rechenstand ist das für jede Art √2 · q. (Vorher rechnete die Dynamik jedes
+/// Shelf wie eines aus einem alten Projekt um: bis 1,3 dB daneben.)
+#[test]
+fn dynamisches_shelf_im_aktuellen_rechenstand() {
+    let fs = 48_000.0;
+    let pegel = [-45.0, -42.0, -40.0, -38.0, -36.0, -34.0, -32.0, -25.0];
+    let mut groesste = 0.0f64;
+    for (typ, f_ton, q_v, soll) in [
+        (EqTyp::TiefenRegal, 250.0, 0.4, [-0.07, -0.65, -1.37, -2.34, -3.56, -5.00, -6.65, -8.29]),
+        (EqTyp::TiefenRegal, 250.0, 0.71, [-0.19, -0.98, -1.84, -2.97, -4.35, -5.99, -7.83, -8.75]),
+        (EqTyp::TiefenRegal, 250.0, 1.2, [-0.25, -1.12, -2.04, -3.24, -4.71, -6.44, -8.40, -9.05]),
+        (EqTyp::HoehenRegal, 4000.0, 0.4, [-0.01, -0.45, -1.13, -2.11, -3.39, -4.94, -6.70, -8.30]),
+        (EqTyp::HoehenRegal, 4000.0, 1.2, [-0.08, -0.79, -1.67, -2.88, -4.40, -6.24, -8.24, -9.05]),
+    ] {
+        let b = dyn_band(typ, 1000.0, q_v, 0.0, -9.0, -40.0);
+        assert_eq!(b.stand, osynth_modell::EQ_STAND);
+        let (_g, mut inst) = instanz(&eq(&[b]), fs);
+        let mut s = messung::Sinus::neu(f_ton, fs, 0.0);
+        for (p, soll) in pegel.iter().zip(soll) {
+            let (ein, aus) = ton(&mut inst, &mut s, *p, 0.8, fs);
+            let ist = gain_db(&ein, &aus, f_ton, fs);
+            groesste = groesste.max((ist - soll).abs());
+            assert!((ist - soll).abs() < 0.3, "{typ:?} Q {q_v}, {p} dBFS: {ist:.2} statt {soll:.2} dB");
+        }
+    }
+    eprintln!("Dynamisches Shelf, aktueller Rechenstand: größte Abweichung vom Vorbild {groesste:.3} dB");
 }
 
 /// Verstärkung eines leisen Nebentons bei `f_neben`, während ein Ton bei `f_ton` mit

@@ -8,6 +8,9 @@
 //!   ([`crate::bausteine::filter`]), der Blende beim Ein- und Ausschalten und der Überblendung
 //!   beim Umbau.
 //! * [`dynamik`]: Detektor, Kennlinie und Zeiten der dynamischen Bänder.
+//! * [`abhoerer`]: „Band abhören“ und „Auslöser abhören“ auf Wunsch der Oberfläche
+//!   ([`Abhoeren`]); rechnet neben dem EQ und blendet hinter dem Ausgang um, ohne die Latenz
+//!   zu ändern.
 //! * dieses Modul: das Gerät [`KanalEq`] (Parameter, Takt, Kanalwege, Ausgang).
 //!
 //! # Signalweg
@@ -60,7 +63,9 @@ use charakter::Charakter;
 use osynth_modell::{DynQuelle, EQ_BAENDER, EqAufloesung, EqCharakter, EqKanal, EqPhasenmodus, EqTyp, eq_param};
 use phase::Phase;
 
+pub mod abhoerer;
 pub mod angleich;
+pub mod anzeige;
 pub mod band;
 pub mod bandregler;
 pub mod charakter;
@@ -229,6 +234,12 @@ pub struct KanalEq {
     regler: Box<[bandregler::Bandregler]>,
     /// Q2: spektrale Dynamik aller Bänder im Modus „Spektral“ (eine Stufe hinter den Bändern)
     spektral: spektral::Stufe,
+    /// Q2: Abhören eines Bands oder seines Auslösers (rechnet neben dem EQ, blendet am Ende um)
+    abhoerer: abhoerer::Abhoerer,
+    /// Q2: „Dynamik umgehen“ je Band und die eingestellte Dynamik (für die klassische Dynamik,
+    /// die im Band selbst rechnet: umgangen bekommt das Band die Dynamik 0)
+    dyn_umgehen: [bool; EQ_BAENDER],
+    dyn_wert: [f64; EQ_BAENDER],
     skalierung: Rampe,
     ausgang_db: Rampe,
     auto_gain: bool,
@@ -280,6 +291,9 @@ impl KanalEq {
             baender: (0..EQ_BAENDER).map(|_| Band::neu(abtastrate)).collect(),
             regler: (0..EQ_BAENDER).map(|_| bandregler::Bandregler::neu(abtastrate)).collect(),
             spektral: spektral::Stufe::neu(abtastrate),
+            abhoerer: abhoerer::Abhoerer::neu(abtastrate),
+            dyn_umgehen: [false; EQ_BAENDER],
+            dyn_wert: [0.0; EQ_BAENDER],
             skalierung: Rampe::neu(1.0, GLEITZEIT_S, takt_rate),
             ausgang_db: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
             auto_gain: false,
@@ -386,6 +400,7 @@ impl KanalEq {
             && self.baender.iter().all(|b| b.ruht())
             && self.regler.iter().all(|z| z.ruht())
             && self.spektral.ruht()
+            && self.abhoerer.ruht()
     }
 
     fn takt(&mut self, anzeige: &Anzeige) {
@@ -422,6 +437,21 @@ impl KanalEq {
             az.setzen((b.versatz_db() + z.versatz_db() + spektral) as f32);
         }
         self.spektral.takt(skalierung);
+        // Q2: Anzeige der Dynamik (Pegel am Auslöser, wirksame Schwelle, Regelung je Frequenz),
+        // nur solange die Oberfläche das Gerät groß zeigt
+        let zeigen = anzeige.analyzer_an.load(std::sync::atomic::Ordering::Relaxed);
+        self.spektral.anzeigen(zeigen);
+        if zeigen {
+            for (platz, (b, z)) in self.baender.iter().zip(self.regler.iter_mut()).enumerate() {
+                let werte = z.anzeige().or_else(|| b.dyn_anzeige().map(|(p, s)| (p, p, s))).or_else(|| self.spektral.band_anzeige(platz).map(|(p, s)| (p, p, s)));
+                match werte {
+                    Some((pegel, spitze, schwelle)) => anzeige.eq.pegel_schreiben(platz, pegel, spitze, schwelle),
+                    None => anzeige.eq.pegel_leeren(platz),
+                }
+            }
+            self.spektral.kurven_schreiben(&anzeige.eq);
+        }
+        self.abhoerer.takt();
         if self.phase.is_some() {
             let stand = self.stand();
             if let Some(ph) = &mut self.phase {
@@ -499,7 +529,7 @@ impl KanalEq {
         }
         // Quellen der Detektoren
         let (mut mit_eigen, mut mit_sidechain) = (false, false);
-        for quelle in self.baender.iter().map(|b| b.braucht_quelle()).chain(self.regler.iter().map(|z| z.braucht_quelle())).chain(self.spektral.braucht_quellen()) {
+        for quelle in self.baender.iter().map(|b| b.braucht_quelle()).chain(self.regler.iter().map(|z| z.braucht_quelle())).chain(self.spektral.braucht_quellen()).chain(std::iter::once(self.abhoerer.braucht_quelle())) {
             match quelle {
                 Some(DynQuelle::Sidechain) if sidechain.is_some() => mit_sidechain = true,
                 Some(_) => mit_eigen = true,
@@ -529,6 +559,8 @@ impl KanalEq {
                 let (pl, pr) = (&mut self.l[pos..bis], &mut self.r[pos..bis]);
                 let eigen = mit_eigen.then(|| (&self.eigen[0][pos..bis], &self.eigen[1][pos..bis]));
                 let sc = mit_sidechain.then(|| (&self.sidechain[0][pos..bis], &self.sidechain[1][pos..bis]));
+                // Q2: Eingang (und Sidechain) für das Abhören festhalten, bevor die Bänder rechnen
+                self.abhoerer.merken(pl, pr, sc);
                 for (b, z) in self.baender.iter_mut().zip(self.regler.iter_mut()) {
                     if b.ruht() && z.ruht() {
                         continue;
@@ -556,6 +588,8 @@ impl KanalEq {
             }
             let (mut pl, mut pr) = (std::mem::take(&mut self.l), std::mem::take(&mut self.r));
             self.ausgang(&mut pl[pos..bis], &mut pr[pos..bis]);
+            // Q2: Abhören blendet hinter dem Ausgang um
+            self.abhoerer.rechnen(&mut pl[pos..bis], &mut pr[pos..bis]);
             (self.l, self.r) = (pl, pr);
             self.takt_rest -= len;
             pos = bis;
@@ -589,9 +623,16 @@ impl Geraet for KanalEq {
             if let Some(z) = self.regler.get_mut(platz as usize) {
                 z.parameter_ext(k, wert);
                 self.spektral.parameter_ext(platz as usize, k, wert);
+                self.abhoerer.parameter_ext(platz as usize, k, wert);
             }
             let Some(b) = self.baender.get_mut(platz as usize) else { return };
             match k {
+                // Q2: Dynamik umgehen. Bandregler und spektrale Stufe wissen es schon; die
+                // klassische Dynamik im Band bekommt die Dynamik 0 (gleitet)
+                DYN_UMGEHEN => {
+                    self.dyn_umgehen[platz as usize] = wert >= 0.5;
+                    b.dynamik(if wert >= 0.5 { 0.0 } else { self.dyn_wert[platz as usize] });
+                }
                 DYN_MODUS => b.dyn_fremd = wert >= 0.5,
                 FORM => b.typ(EqTyp::aus_index(wert.round().max(0.0) as usize)),
                 STEILWAND => b.steilwand(wert >= 0.5),
@@ -629,6 +670,7 @@ impl Geraet for KanalEq {
         if let Some(z) = self.regler.get_mut(platz as usize) {
             z.parameter(k, wert);
             self.spektral.parameter(platz as usize, k, wert);
+            self.abhoerer.parameter(platz as usize, k, wert);
         }
         let Some(b) = self.baender.get_mut(platz as usize) else { return };
         match k {
@@ -641,7 +683,10 @@ impl Geraet for KanalEq {
             Q => b.q(wert),
             FLANKE => b.flanke(stufe),
             KANAL => b.kanal(EqKanal::ALLE[stufe.min(EqKanal::ALLE.len() - 1)]),
-            DYNAMIK => b.dynamik(wert),
+            DYNAMIK => {
+                self.dyn_wert[platz as usize] = wert;
+                b.dynamik(if self.dyn_umgehen[platz as usize] { 0.0 } else { wert });
+            }
             SCHWELLE => b.dyn_e.schwelle_db = wert,
             SCHWELLE_AUTO => b.dyn_e.schwelle_auto = an,
             ATTACK => b.dyn_e.attack_ms = wert,
@@ -683,6 +728,8 @@ impl Geraet for KanalEq {
         if let Some(ph) = &mut self.phase {
             ph.einrasten(&self.baender, stand);
         }
+        // Q2: Verzug des Abhörens in der Länge der gemeldeten Latenz
+        self.abhoerer.einrasten(self.latenz());
     }
 
     fn prozess(&mut self, l: &mut [f32], r: &mut [f32], sidechain: Option<[&[f32]; 2]>, anzeige: &Anzeige) {
@@ -701,6 +748,11 @@ impl Geraet for KanalEq {
             ph.zuruecksetzen();
         }
         self.charakter.zuruecksetzen();
+        self.abhoerer.zuruecksetzen();
+    }
+
+    fn abhoeren(&mut self, code: u32) {
+        self.abhoerer.wunsch(abhoeren_zerlegen(code));
     }
 
     fn latenz(&self) -> usize {

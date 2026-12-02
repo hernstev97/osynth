@@ -337,7 +337,8 @@ impl ParamBereich {
             }
             ParamEinheit::Prozent => format!("{} %", zahl(w * 100.0, 0)),
             ParamEinheit::Verhaeltnis => format!("{}:1", zahl(w, if w < 10.0 { 1 } else { 0 })),
-            ParamEinheit::DbProOktave => format!("{} dB/Okt", zahl(w, 0)),
+            // stufenlose Flanken (Multiband) mit einer Nachkommastelle, glatte Werte ohne
+            ParamEinheit::DbProOktave => format!("{} dB/Okt", zahl(w, if (w - w.round()).abs() < 0.05 { 0 } else { 1 })),
             ParamEinheit::Auswahl(namen) => namen.get(w as usize).copied().unwrap_or("?").to_string(),
             ParamEinheit::Schalter => if w >= 0.5 { "An" } else { "Aus" }.to_string(),
         }
@@ -659,6 +660,10 @@ pub struct EqBand {
     /// Spektral: das Auslöse-Spektrum um 3 dB je Oktave neigen (Höhen lösen eher aus)
     #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
     pub spektral_neigung: bool,
+    /// Dynamik umgehen: Das Band bleibt mit seinem eingestellten Gain, die Dynamik ruht (wie am
+    /// Vorbild). Ändert weder Modus noch Latenz.
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub dyn_umgehen: bool,
     /// Steilwand (Brickwall) statt der Flanke; nur Hoch- und Tiefpass
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub steilwand: bool,
@@ -767,6 +772,7 @@ impl EqBand {
             ausloeser_hoch: ausloeser_hoch_standard(),
             spektral_dichte: 0.5,
             spektral_neigung: true,
+            dyn_umgehen: false,
             steilwand: false,
             stand: EQ_STAND,
         }
@@ -1281,6 +1287,7 @@ impl EqEinstellung {
                 AUSLOESER_HOCH => b.ausloeser_hoch,
                 SPEKTRAL_DICHTE => b.spektral_dichte,
                 SPEKTRAL_NEIGUNG => b.spektral_neigung as u8 as f64,
+                DYN_UMGEHEN => b.dyn_umgehen as u8 as f64,
                 _ => return None,
             });
         }
@@ -1341,6 +1348,7 @@ impl EqEinstellung {
                 AUSLOESER_HOCH => b.ausloeser_hoch = w,
                 SPEKTRAL_DICHTE => b.spektral_dichte = w,
                 SPEKTRAL_NEIGUNG => b.spektral_neigung = w >= 0.5,
+                DYN_UMGEHEN => b.dyn_umgehen = w >= 0.5,
                 _ => {}
             }
             return;
@@ -1428,6 +1436,9 @@ pub mod eq_param {
     pub const STEILWAND: u32 = 1;
     /// Rechenstand des Bands ([`EqBand::stand`]); kein Regler, steht nicht in der Parameterliste
     pub const STAND: u32 = 2;
+    /// Dynamik des Bands umgehen (Q2). Liegt auf dem freien Platz unter dem Block k 8 … 15,
+    /// der voll ist.
+    pub const DYN_UMGEHEN: u32 = 7;
     // zweiter Block, Q2 (k 8 … 15): Dynamik
     /// Wie die Dynamik rechnet ([`DynModus`])
     pub const DYN_MODUS: u32 = 8;
@@ -1510,6 +1521,7 @@ pub mod eq_param {
                 AUSLOESER_TIEF => ParamBereich::log(AUSLOESER_MIN, AUSLOESER_MAX, AUSLOESER_MIN, Hz),
                 AUSLOESER_HOCH => ParamBereich::log(AUSLOESER_MIN, AUSLOESER_MAX, AUSLOESER_MAX, Hz),
                 SPEKTRAL_NEIGUNG => ParamBereich::schalter(true),
+                DYN_UMGEHEN => ParamBereich::schalter(false),
                 _ => return None,
             });
         }
@@ -1573,6 +1585,7 @@ pub mod eq_param {
                 AUSLOESER_HOCH => "Auslöser bis",
                 SPEKTRAL_DICHTE => "Spektral Dichte",
                 SPEKTRAL_NEIGUNG => "Spektral Neigung",
+                DYN_UMGEHEN => "Dynamik umgehen",
                 _ => return None,
             };
             return Some(format!("Band {} {n}", platz + 1));
@@ -2931,6 +2944,43 @@ impl MbBand {
     }
 }
 
+/// Anzeigebereiche der gelben Skala im Fenster der Multiband-Dynamik in dB
+pub const MB_ANZEIGEBEREICHE: [f64; 4] = [3.0, 6.0, 12.0, 30.0];
+
+/// Ansicht des großen Fensters der Multiband-Dynamik (Ansicht, kein Klang; wird mit dem Projekt
+/// gespeichert, hat keine Parameter-ID und wechselt nicht mit dem Preset).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MbAnsicht {
+    /// Anzeigebereich der gelben Skala in dB (±3, ±6, ±12, ±30)
+    pub bereich_db: f64,
+    /// der Anzeigebereich wächst nicht von selbst, wenn eine Kurve hinausreicht
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub bereich_fest: bool,
+    /// Expertenteil des Band-Bedienfelds offen (für alle Bänder gemeinsam)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub experte: bool,
+    /// gezoomter Ausschnitt der Frequenzachse in Hz (von, bis); `None` = ganz
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<(f64, f64)>,
+}
+
+impl Default for MbAnsicht {
+    fn default() -> Self {
+        MbAnsicht { bereich_db: 12.0, bereich_fest: false, experte: false, zoom: None }
+    }
+}
+
+impl MbAnsicht {
+    /// Dieselbe Ansicht mit gültigen Werten: Anzeigebereich eine der vier Stufen, Zoom endlich,
+    /// aufsteigend und mindestens eine Oktave breit (sonst ganz). Für Werte aus einer Datei.
+    pub fn gueltig(self) -> MbAnsicht {
+        let bereich_db = MB_ANZEIGEBEREICHE.iter().copied().find(|b| self.bereich_db.is_finite() && *b >= self.bereich_db - 1.0e-9).unwrap_or(if self.bereich_db.is_finite() { 30.0 } else { 12.0 });
+        let zoom = self.zoom.filter(|(a, b)| a.is_finite() && b.is_finite() && *a > 0.0 && *b >= *a * 2.0);
+        MbAnsicht { bereich_db, zoom, ..self }
+    }
+}
+
 /// Einstellungen der Multiband-Dynamik.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2956,6 +3006,9 @@ pub struct MbEinstellung {
     /// was der Analyzer zeigt (Ansicht, kein Klang)
     #[serde(skip_serializing_if = "ist_standard")]
     pub analyzer: EqAnalyzer,
+    /// Ansicht des großen Fensters (Anzeigebereich, Expertenteil, Zoom); kein Klang
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ansicht: MbAnsicht,
 }
 
 impl Default for MbEinstellung {
@@ -2969,6 +3022,7 @@ impl Default for MbEinstellung {
             eingang_db: 0.0,
             ausgang_db: 0.0,
             analyzer: EqAnalyzer::default(),
+            ansicht: MbAnsicht::default(),
         }
     }
 }
@@ -3346,7 +3400,7 @@ mod tests {
         let liste = g.parameter();
         // global 9, je Band 14 im ersten Block und Form und Steilwand im zweiten (ohne Rechenstand)
         // je Band 14 im ersten Block, 2 von Q1 und 8 von Q2 im zweiten
-        assert_eq!(liste.len(), 9 + 3 * (eq_param::BELEGT as usize + 2 + 8));
+        assert_eq!(liste.len(), 9 + 3 * (eq_param::BELEGT as usize + 2 + 9));
         assert_eq!(liste.last().unwrap().name, "Band 3 Spektral Neigung");
         assert!(!liste.iter().any(|p| p.name.contains("Rechenstand")));
         assert_eq!((liste[2].name.as_str(), liste[9].name.as_str()), ("Phasenmodus", "Band 1 angelegt"));
@@ -3387,6 +3441,26 @@ mod tests {
         let EigenGeraet::Multiband(m) = &k else { unreachable!() };
         assert_eq!(m.baender[0], MbBand { platz: 1, bereich_db: -6.0, ..MbBand::neu(1, 200.0, 2000.0) });
         assert!(m.lookahead_an && m.modus == MbModus::Dynamisch);
+        // stufenlose Flanken: eine Nachkommastelle, wo nötig
+        assert_eq!(mp::bereich(mp::band(0, mp::FLANKE_UNTEN)).unwrap().text(19.5), "19,5 dB/Okt");
+        // Ansicht des Fensters: steht im Projekt, fehlt in alten Projekten (Vorgabe), hat keine Parameter-ID
+        assert_eq!(m.ansicht, MbAnsicht::default());
+        assert!(!j.contains("ansicht"), "die Vorgabe wird nicht geschrieben: {j}");
+        let mut mit = m.clone();
+        mit.ansicht = MbAnsicht { bereich_db: 30.0, bereich_fest: true, experte: true, zoom: Some((200.0, 2000.0)) };
+        let j = serde_json::to_string(&EigenGeraet::Multiband(mit.clone())).unwrap();
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), EigenGeraet::Multiband(mit.clone()));
+        let nur: EigenGeraet = serde_json::from_str(r#"{"art":"multiband","ansicht":{"experte":true}}"#).unwrap();
+        let EigenGeraet::Multiband(n) = &nur else { unreachable!() };
+        assert_eq!(n.ansicht, MbAnsicht { experte: true, ..MbAnsicht::default() });
+        for id in 0..mp::ANZAHL {
+            assert_eq!(EigenGeraet::Multiband(mit.clone()).wert(id), EigenGeraet::Multiband(MbEinstellung { ansicht: MbAnsicht::default(), ..mit.clone() }).wert(id), "die Ansicht darf keinen Parameter ändern");
+        }
+        // unbrauchbare Werte aus einer Datei: nächste Stufe, kein Zoom
+        let krumm = MbAnsicht { bereich_db: 7.0, zoom: Some((500.0, 600.0)), ..MbAnsicht::default() }.gueltig();
+        assert_eq!((krumm.bereich_db, krumm.zoom), (12.0, None));
+        assert_eq!(MbAnsicht { bereich_db: f64::NAN, zoom: Some((f64::NAN, 9.0)), ..MbAnsicht::default() }.gueltig(), MbAnsicht::default());
+        assert_eq!(MbAnsicht { bereich_db: 30.0, zoom: Some((100.0, 1000.0)), ..MbAnsicht::default() }.gueltig().zoom, Some((100.0, 1000.0)));
         // BENUTZT = 0 löscht, voll = kein Platz
         assert!(g.setzen(mp::band(2, mp::BENUTZT), 0.0));
         let EigenGeraet::Multiband(m) = &mut g else { unreachable!() };
@@ -3447,6 +3521,35 @@ mod tests {
         assert_eq!(e.latenz(48_000.0), 320 + 2048);
         e.baender[0].dyn_modus = DynModus::Band;
         assert_eq!(e.latenz(48_000.0), 320);
+    }
+
+    /// „Dynamik umgehen“ (Q2): eigener Parameter je Band, steht nur gesetzt im Projekt, fehlt in
+    /// alten Projekten (= aus), ändert die Latenz eines spektralen Bands nicht.
+    #[test]
+    fn eq_dynamik_umgehen_als_parameter_und_im_projekt() {
+        let mut b = EqBand::neu(0, 1000.0);
+        b.dynamik_db = -6.0;
+        b.dyn_modus = DynModus::Spektral;
+        let mut g = EigenGeraet::KanalEq(EqEinstellung { baender: vec![b], ..EqEinstellung::default() });
+        let id = eq_param::band_ext(0, eq_param::DYN_UMGEHEN);
+        assert_eq!(eq_param::name(id).unwrap(), "Band 1 Dynamik umgehen");
+        assert!(eq_param::automatisierbar(id));
+        assert_eq!(g.wert(id), Some(0.0));
+        assert!(!serde_json::to_string(&g).unwrap().contains("dyn_umgehen"));
+        let latenz = |g: &EigenGeraet| match g {
+            EigenGeraet::KanalEq(e) => e.latenz(48_000.0),
+            _ => 0,
+        };
+        let vorher = latenz(&g);
+        assert!(vorher > 0);
+        assert!(g.setzen(id, 1.0));
+        let json = serde_json::to_string(&g).unwrap();
+        assert!(json.contains("\"dyn_umgehen\":true"), "{json}");
+        assert_eq!(latenz(&g), vorher, "umgangen bleibt die Latenz");
+        let zurueck: EigenGeraet = serde_json::from_str(&json).unwrap();
+        assert_eq!(zurueck.wert(id), Some(1.0));
+        let alt: EigenGeraet = serde_json::from_str(&json.replace(",\"dyn_umgehen\":true", "")).unwrap();
+        assert_eq!(alt.wert(id), Some(0.0));
     }
 
     #[test]

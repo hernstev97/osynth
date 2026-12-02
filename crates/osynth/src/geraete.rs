@@ -404,9 +404,10 @@ pub fn neben_eingaenge<'a>(status: &'a Status, plugin_id: &str) -> Option<&'a [u
 /// Ein Plugin mit eingetragenen Quellen zeigt es immer (auch beim Laden oder nach einem
 /// Ladefehler), damit man die Quellen sieht und entfernen kann.
 pub fn sidechain_feld(pl: &Plugin, status: &Status) -> (bool, bool) {
-    // eigene Geräte mit Sidechain-Eingang (Kanal-EQ, Kompressor, Multiband) haben ihn immer
+    // eigene Geräte mit Sidechain-Eingang (Kanal-EQ, Kompressor, Multiband, Limiter) haben ihn
+    // immer; beim Limiter löst die Sidechain aus, wenn sein Schalter „Sidechain löst aus“ an ist
     if let Some(e) = &pl.eigen {
-        let hat_sc = matches!(e, osynth_modell::EigenGeraet::KanalEq(_) | osynth_modell::EigenGeraet::Kompressor(_) | osynth_modell::EigenGeraet::Multiband(_));
+        let hat_sc = matches!(e, osynth_modell::EigenGeraet::KanalEq(_) | osynth_modell::EigenGeraet::Kompressor(_) | osynth_modell::EigenGeraet::Multiband(_) | osynth_modell::EigenGeraet::Limiter(_));
         return (hat_sc, hat_sc);
     }
     let hat = neben_eingaenge(status, &pl.id).map(|v| !v.is_empty());
@@ -1415,5 +1416,12 @@ mod tests {
         // mit Quellen bleibt das Feld sichtbar, auch wenn das Plugin (noch) nicht geladen ist
         let st = Status::default();
         assert_eq!(sidechain_feld(pl, &st), (true, true));
+        // eigene Geräte mit Sidechain-Eingang haben das Feld immer: auch der Limiter (seine
+        // Sidechain löst aus, OSY-60), das Kanal-Werkzeug nicht
+        let mut k = Kanal::default();
+        for (art, hat) in [(osynth_modell::EigenArt::Limiter, true), (osynth_modell::EigenArt::Multiband, true), (osynth_modell::EigenArt::Werkzeug, false)] {
+            let pl = k.eigenes_geraet_hinzufuegen(art);
+            assert_eq!(sidechain_feld(pl, &st), (hat, hat), "{art:?}");
+        }
     }
 }

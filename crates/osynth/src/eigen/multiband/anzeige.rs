@@ -141,7 +141,8 @@ fn kurven_rechnen(g: &MbEinstellung, a: &Achsen, dyn_db: &[f64; MB_BAENDER]) -> 
     let (lo, hi) = (a.rect.top() - 40.0, a.rect.bottom() + 40.0);
     let y = |db: f64| a.y_von(db).clamp(lo, hi);
     let lin = |db: f64| 10f64.powf(db / 20.0) - 1.0;
-    let ordnung = geordnet(g);
+    // Formen mit den Flanken, die der Modus wirklich rechnet („Minimal“: Stufen von 12 dB/Okt)
+    let ordnung = geordnet(&super::fuer_kurve(g));
     let mut baender = Vec::new();
     let mut produkt = vec![1.0f64; n + 1];
     let mut summe = vec![1.0f64; n + 1];
@@ -392,8 +393,10 @@ pub(crate) fn zieh_schritt(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfel
             aendern(ctx, m, u, resp, mp::band(zi.platz, mp::BEREICH), runden(zi.start.0 + zi.d_db));
         }
         ZiehArt::Flanke { obere } => {
-            // 12 Punkte je Stufe von 6 dB/Okt (der Rechenkern rechnet in diesen Stufen)
-            let w = ((zi.start.0 - zi.weg.y as f64 * 0.5) / 6.0).round() * 6.0;
+            // stufenlos: 2 Punkte je dB/Okt, auf ganze dB/Okt gerundet; mit Umschalt zehnmal
+            // langsamer und auf Zehntel
+            let roh = zi.start.0 - zi.weg.y as f64 * 0.5;
+            let w = if mods.shift { zehntel(roh) } else { roh.round() };
             flanke_setzen(ctx, m, u, resp, zi.platz, obere, w);
         }
         ZiehArt::ScVon | ZiehArt::ScBis | ZiehArt::ScBeide => {
@@ -416,15 +419,15 @@ pub(crate) fn zieh_schritt(ctx: &egui::Context, m: &mut MbEinstellung, u: &Umfel
 }
 
 /// Anzeigebereich vergrößern, wenn Pegel oder Bereich eines Bands darüber hinausreichen.
-fn bereich_anpassen(z: &mut Zustand, m: &MbEinstellung) {
-    if z.ohne_bereich_auto {
+fn bereich_anpassen(m: &mut MbEinstellung) {
+    if m.ansicht.bereich_fest {
         return;
     }
     let gross = m.baender.iter().map(|b| b.pegel_db.abs().max((b.pegel_db + b.bereich_db).abs())).fold(0.0f64, f64::max);
-    if gross > z.bereich_db + 1.0e-9
+    if gross > m.ansicht.bereich_db + 1.0e-9
         && let Some(n) = super::BEREICHE.iter().find(|x| **x >= gross - 1.0e-9)
     {
-        z.bereich_db = *n;
+        m.ansicht.bereich_db = *n;
     }
 }
 
@@ -679,8 +682,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
             }
         }
 
-        // Flankenknöpfe an beiden Grenzen (nicht am offenen Rand)
-        if hier || z.zieh.as_ref().is_some_and(|zi| zi.platz == b.platz && matches!(zi.art, ZiehArt::Flanke { .. })) {
+        // Flankenknöpfe an beiden Grenzen (nicht am offenen Rand); sie bleiben stehen, solange
+        // einer gezogen wird oder sein Menü offen ist
+        let fid = did.with(("flanke", b.platz));
+        let flanken_menue = [false, true].iter().any(|o| egui::Popup::is_id_open(&ctx, fid.with(*o).with("popup")));
+        if hier || flanken_menue || z.zieh.as_ref().is_some_and(|zi| zi.platz == b.platz && matches!(zi.art, ZiehArt::Flanke { .. })) {
             for obere in [false, true] {
                 let okt = if obere { b.bis } else { b.von };
                 let offen = if obere { okt >= logik::oben() - logik::GLEICH_OKT } else { okt <= logik::unten() + logik::GLEICH_OKT };
@@ -688,19 +694,44 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
                     continue;
                 }
                 let x = if obere { x1 } else { x0 };
+                // eingestellt und gerechnet: Im Modus „Minimal“ gilt die nächste Stufe von 12 dB/Okt
                 let wert = flanke_wirksam(&g, &l, b.platz, obere);
+                let gerechnet = super::flanke_gerechnet(g.modus, wert);
                 let r = Rect::from_center_size(pos2(x, y_pegel), Vec2::splat(16.0));
                 let name = format!("Band {n} Flanke {}", if obere { "oben" } else { "unten" });
-                let resp = ui.interact(r.expand(1.0), did.with(("flanke", b.platz, obere)), Sense::click_and_drag());
-                resp.widget_info(|| egui::WidgetInfo::slider(true, wert, &name));
+                let resp = ui.interact(r.expand(1.0), fid.with(obere), Sense::click_and_drag());
+                resp.widget_info(|| egui::WidgetInfo::slider(true, gerechnet, &name));
                 let gezogen = z.zieh.as_ref().is_some_and(|zi| zi.platz == b.platz && zi.art == ZiehArt::Flanke { obere });
-                let aktiv = resp.hovered() || gezogen;
+                let menue_offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
+                let aktiv = resp.hovered() || gezogen || menue_offen;
                 ueber_knopf |= aktiv;
-                teile::streifenknopf(&p, r, knopf_grund, knopf_zeichen, Inhalt::Zug(&flanken_zug(obere, wert)), aktiv);
-                if aktiv {
+                teile::streifenknopf(&p, r, knopf_grund, knopf_zeichen, Inhalt::Zug(&flanken_zug(obere, gerechnet)), aktiv);
+                if aktiv && !menue_offen {
                     ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
-                    let fb = mp::bereich(mp::band(b.platz, mp::FLANKE_OBEN)).expect("Flanke");
-                    teile::schild_zeilen(&p, &PAL, pos2(x, y_pegel + 14.0), &[if obere { "Flanke oben" } else { "Flanke unten" }, &fb.text(wert)], display);
+                    let titel = if obere { "Flanke oben" } else { "Flanke unten" };
+                    let text = super::flanke_text(gerechnet);
+                    if (gerechnet - wert).abs() > 0.05 {
+                        let gestellt = format!("gestellt {}", super::flanke_text(wert));
+                        teile::schild_zeilen(&p, &PAL, pos2(x, y_pegel + 14.0), &[titel, &text, &gestellt], display);
+                    } else {
+                        teile::schild_zeilen(&p, &PAL, pos2(x, y_pegel + 14.0), &[titel, &text], display);
+                    }
+                }
+                // Klick: die üblichen Stufen
+                let mut stufe = None;
+                egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(150.0).show(|ui| {
+                    malen::menue_buendig(ui);
+                    ui.set_min_width(150.0 - theme::abstand::L);
+                    malen::menue_titel(ui, if obere { "Flanke oben" } else { "Flanke unten" });
+                    for f in super::FLANKEN_STUFEN {
+                        if bedien::eintrag(ui, &super::flanke_text(f), (wert - f).abs() < 0.05).clicked() {
+                            stufe = Some(f);
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(f) = stufe {
+                    flanke_setzen(&ctx, m, u, &resp, b.platz, obere, f);
                 }
                 if resp.drag_started() {
                     zieh_beginnen(&mut z, &g, &l, b.platz, ZiehArt::Flanke { obere }, false, (wert, 0.0));
@@ -714,9 +745,17 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
                 if resp.drag_stopped() {
                     z.zieh = None;
                 }
+                // Mausrad: zur nächsten üblichen Stufe; mit Umschalt um 1 dB/Okt
                 let rad = widgets::mausrad(ui, &resp);
                 if rad != 0.0 {
-                    flanke_setzen(&ctx, m, u, &resp, b.platz, obere, ((wert / 6.0).round() + rad.signum() as f64) * 6.0);
+                    let ziel = if mods.shift {
+                        wert + rad.signum() as f64
+                    } else if rad > 0.0 {
+                        ((wert + 0.05) / 6.0).floor() * 6.0 + 6.0
+                    } else {
+                        ((wert - 0.05) / 6.0).ceil() * 6.0 - 6.0
+                    };
+                    flanke_setzen(&ctx, m, u, &resp, b.platz, obere, ziel);
                 }
                 let tid = tipp_id(u, b.platz, if obere { Tipp::FlankeOben } else { Tipp::FlankeUnten });
                 let fb = mp::bereich(mp::band(b.platz, mp::FLANKE_OBEN)).expect("Flanke");
@@ -737,8 +776,10 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
         let gehalten = z.gehalten.is_some_and(|h| h.param == mp::band(b.platz, mp::SOLO) || h.param == mp::band(b.platz, mp::STUMM));
         if hier || band.solo || band.stumm || gehalten {
             let (sx0, _) = plan.streifen(b);
+            // stehen an der unteren Grenze gerade Teilen und Lösen, rücken S und M daneben
+            let sm_versatz = if i > 0 && logik::geteilt(&l, i - 1) && z.zieh.is_none() && maus.is_some_and(|q| (q.x - x0).abs() < 16.0) { 12.0 } else { 0.0 };
             for (k, (param, text, an, an_farbe, hilfe)) in [(mp::SOLO, "S", band.solo, PAL.akzent, "Solo"), (mp::STUMM, "M", band.stumm, PAL.rot_hell, "Stumm")].into_iter().enumerate() {
-                let r = Rect::from_min_size(pos2(sx0.max(display.left()) + 10.0, oben_y + 9.0 + 13.0 * k as f32), Vec2::splat(11.0));
+                let r = Rect::from_min_size(pos2(sx0.max(display.left()) + 10.0 + sm_versatz, oben_y + 9.0 + 13.0 * k as f32), Vec2::splat(11.0));
                 if r.right() > x1 - 2.0 && x1 - x0 > 16.0 {
                     continue;
                 }
@@ -852,7 +893,8 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
             let teilbar = m.freier_platz().is_some() && logik::teilen_zwischen(&l, i).is_some();
             let rt = Rect::from_center_size(pos2(x1, oben_y + 14.0), Vec2::splat(16.0));
             let rl = Rect::from_center_size(pos2(x1, oben_y + 33.0), Vec2::splat(16.0));
-            let grau = hex(0x4c4c4c);
+            // leicht durchscheinend: Die Linie bleibt dahinter zu sehen
+            let grau = deck(hex(0x5c5c5c), 0.82);
             if teilbar {
                 let name = format!("Teilen zwischen Band {n} und Band {oben_n}");
                 let resp = ui.interact(rt, did.with(("teilen", b.platz)), Sense::click());
@@ -870,11 +912,80 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
             let resp = ui.interact(rl, did.with(("loesen", b.platz)), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
             ueber_knopf |= resp.hovered();
-            teile::streifenknopf(&p, rl, grau, hex(0xd8d8d8), Inhalt::Zug(&[(0.2, 0.2), (0.5, 0.85), (0.8, 0.2)]), resp.hovered());
+            // Zeichen wie im Vorbild: eine Linie, die sich nach oben in zwei teilt
+            teile::streifenknopf(&p, rl, grau, hex(0xd8d8d8), Inhalt::Zug(&[(0.22, 0.14), (0.5, 0.56), (0.78, 0.14), (0.5, 0.56), (0.5, 0.9)]), resp.hovered());
             if resp.clicked() {
                 grenze_loesen(&ctx, m, u, &resp, b.platz);
             }
             resp.on_hover_text("Lösen: trennt die beiden Bänder, dazwischen bleibt eine kleine Lücke");
+        }
+    }
+
+    // --- Bänder ohne Platz (sie liegen im Modell über einem Band, das bis oben reicht; das
+    // entsteht über Automation oder in alten Projekten): als hohler Punkt mit Ausrufezeichen an
+    // ihrer Stelle. Klick wählt (Bedienfeld, Entf), Ziehen oder Doppelklick schafft Platz.
+    for o in logik::ohne_platz(&g) {
+        let Some(band) = g.band(o.platz).cloned() else { continue };
+        let n = o.platz + 1;
+        let farbe = bandfarbe(o.platz);
+        let gewaehlt = z.gewaehlt.contains(&o.platz);
+        let lage = pos2(plan.x_mitte(&o).clamp(display.left() + 14.0, display.right() - 14.0), a.y_von(band.pegel_db).clamp(oben_y + 12.0, unten_y - 12.0));
+        let name = format!("Band {n} ohne Platz");
+        // dieselbe ID wie der Punkt des Bands: Ein hier begonnenes Ziehen läuft dort weiter
+        let resp = ui.interact(Rect::from_center_size(lage, Vec2::splat(20.0)), did.with(("punkt", o.platz)), Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, gewaehlt, &name));
+        let f = if resp.hovered() { heller(farbe, 26) } else { farbe };
+        if gewaehlt {
+            p.circle_filled(lage, 10.0, hex(0x1c1c1c));
+            p.circle_filled(lage, 9.2, hex(0xfafafa));
+        }
+        p.circle_filled(lage, 7.5, hex(0x1c1c1c));
+        p.circle_stroke(lage, 6.2, Stroke::new(1.5, deck(f, dimm_alle)));
+        p.text(lage + vec2(0.0, -0.5), Align2::CENTER_CENTER, "!", theme::schrift_bold(theme::FS_KLEIN), deck(f, dimm_alle));
+        let moeglich = logik::einfuegen(&l, o).is_some();
+        if resp.hovered() && z.zieh.is_none() {
+            ueber_knopf = true;
+            let hinweis = if moeglich { "Ziehen oder Doppelklick schafft Platz" } else { "kein Platz: erst andere Bänder verschieben oder löschen" };
+            teile::schild_zeilen(&p, &PAL, lage + vec2(0.0, 14.0), &[&format!("Band {n}"), "ohne Platz: Das Band darunter reicht bis oben", hinweis], display);
+        }
+        if resp.clicked() {
+            waehlen(&mut z, &l, o.platz, mods);
+        }
+        let mut schaffen = resp.double_clicked() || resp.drag_started();
+        let mut entfernen = false;
+        resp.context_menu(|ui| {
+            malen::menue_buendig(ui);
+            ui.set_max_width(230.0);
+            malen::menue_titel(ui, &name);
+            if malen::menue_eintrag(ui, "Platz schaffen", "", moeglich).clicked() {
+                schaffen = true;
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Löschen", "", true).clicked() {
+                entfernen = true;
+                ui.close();
+            }
+        });
+        if entfernen {
+            loeschen = Some(o.platz);
+        }
+        if schaffen && super::platz_schaffen(&ctx, m, u, &resp, o.platz) {
+            z.gewaehlt = vec![o.platz];
+            if resp.drag_started() {
+                let g2 = gezeigt(&ctx, u, m);
+                let l2 = logik::lagen(&g2);
+                zieh_beginnen(&mut z, &g2, &l2, o.platz, ZiehArt::Punkt, false, (0.0, 0.0));
+            }
+        }
+        if resp.dragged()
+            && let Some(mut zi) = z.zieh.take()
+        {
+            zieh_schritt(&ctx, m, u, &resp, plan, &z, &mut zi, zieh_delta(&resp), mods);
+            z.zieh = Some(zi);
+            geaendert_resp = Some(resp.clone());
+        }
+        if resp.drag_stopped() {
+            z.zieh = None;
         }
     }
 
@@ -1045,10 +1156,10 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
         if v1 > hi {
             (v0, v1) = (hi - spanne, hi);
         }
-        z.zoom = if spanne >= hi - lo - 1.0e-6 { None } else { Some((2f64.powf(v0), 2f64.powf(v1))) };
+        m.ansicht.zoom = if spanne >= hi - lo - 1.0e-6 { None } else { Some((2f64.powf(v0), 2f64.powf(v1))) };
     }
     if achse.double_clicked() {
-        z.zoom = None;
+        m.ansicht.zoom = None;
     }
     achse.on_hover_text("Frequenzachse: senkrecht ziehen zoomt, waagerecht verschiebt, Doppelklick zeigt wieder alles");
 
@@ -1061,7 +1172,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfe
         z.gewaehlt = vec![pl];
     }
     if z.zieh.as_ref().is_some_and(|zi| matches!(zi.art, ZiehArt::Punkt | ZiehArt::Bereich)) || geaendert_resp.is_some() {
-        bereich_anpassen(&mut z, m);
+        bereich_anpassen(m);
     }
     if z.zieh.is_some() && !maus_unten {
         // die Maustaste ist außerhalb losgelassen worden
@@ -1170,16 +1281,15 @@ mod tests {
 
     #[test]
     fn anzeigebereich_waechst() {
-        let mut z = Zustand::default();
         let mut m = MbEinstellung::default();
         m.band_anlegen(200.0, 2000.0);
         m.baender[0].pegel_db = 3.0;
         m.baender[0].bereich_db = -20.0;
-        bereich_anpassen(&mut z, &m);
-        assert_eq!(z.bereich_db, 30.0);
-        z.bereich_db = 6.0;
-        z.ohne_bereich_auto = true;
-        bereich_anpassen(&mut z, &m);
-        assert_eq!(z.bereich_db, 6.0);
+        bereich_anpassen(&mut m);
+        assert_eq!(m.ansicht.bereich_db, 30.0);
+        m.ansicht.bereich_db = 6.0;
+        m.ansicht.bereich_fest = true;
+        bereich_anpassen(&mut m);
+        assert_eq!(m.ansicht.bereich_db, 6.0);
     }
 }

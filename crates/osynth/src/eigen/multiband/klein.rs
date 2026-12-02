@@ -61,7 +61,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     widgets::linie_h(&pc, feld.left(), feld.right(), null, theme::HAIR);
 
     let dyn_db = regelung(m, u);
-    let ordnung = geordnet(m);
+    // mit den Flanken, die der Modus wirklich rechnet
+    let mk = super::fuer_kurve(m);
+    let ordnung = geordnet(&mk);
     for b in &m.baender {
         let i = b.platz as usize % MB_BAENDER;
         let Some(o) = ordnung[i] else { continue };
@@ -91,7 +93,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
         let punkte: Vec<Pos2> = (0..=n)
             .map(|i| {
                 let x = feld.left() + feld.width() * i as f32 / n as f32;
-                pos2(x, a.y_von(kurve_db(m, &g, a.f_von(x))).clamp(feld.top() - 2.0, feld.bottom() + 2.0))
+                pos2(x, a.y_von(kurve_db(&mk, &g, a.f_von(x))).clamp(feld.top() - 2.0, feld.bottom() + 2.0))
             })
             .collect();
         kurve::linie(&pc, &punkte, theme::linie_stark(ppp), if u.umgangen { theme::T_3 } else { theme::T_HI });

@@ -338,6 +338,12 @@ impl Band {
         self.versatz_db
     }
 
+    /// Q2: Pegel am Detektor und wirksame Schwelle der klassischen Dynamik in dBFS (für die
+    /// Anzeige); `None`, solange sie nicht läuft.
+    pub fn dyn_anzeige(&self) -> Option<(f64, f64)> {
+        self.dynamik_aktiv.then(|| (self.dynamik.pegel_db(), if self.dyn_e.schwelle_auto { self.dynamik.auto_schwelle_db().unwrap_or(f64::NEG_INFINITY) } else { self.dyn_e.schwelle_db }))
+    }
+
     /// Zahl der Abschnitte zweiter Ordnung, die gerade rechnen (während eines Umbaus beide
     /// Filter).
     pub fn abschnitte(&self) -> usize {

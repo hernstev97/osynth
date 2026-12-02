@@ -28,21 +28,44 @@
 //!
 //! # Detektor (M)
 //! * Glocke: Bandpass zweiter Ordnung bei der Bandfrequenz, Güte 1,073 · Q (Zählung des
-//!   Vorbilds, siehe `dynamik::guete_vorbild`). Hüllkurve aus Bandpass und seinen beiden um 90° gedrehten Ausgängen
-//!   (`b² − t·h`): für einen Ton ohne Welligkeit.
+//!   Vorbilds, siehe `dynamik::guete_vorbild`).
 //! * Shelf: Tief- bzw. Hochpass zweiter Ordnung bei der Shelf-Frequenz, gleiche Güte, bei
 //!   jeder Flanke des Shelfs.
 //! * Auslöser „Frei“: Hochpass an der unteren und Tiefpass an der oberen Grenze, beide zweiter
-//!   Ordnung mit Güte 0,81; das Bandfilter entfällt.
+//!   Ordnung mit Güte 0,81; das Bandfilter entfällt. Zwischen den Grenzen heben die beiden
+//!   Filter zusammen leicht an (0,45 dB bei 400 … 2500 Hz), das Vorbild bleibt dort flach und
+//!   stimmt an Ecken und Flanken trotzdem mit ihnen überein (M: 13 Frequenzen). Ein flacher
+//!   Ausgleich in der Mitte des Bereichs ([`Detektor::frei_ausgleich`]) nimmt die Anhebung
+//!   heraus: größte Abweichung danach 0,15 dB statt 0,5 dB.
 //!
-//! Die Hüllkurve von Tief- und Hochpass (A, eigenes Verfahren): Das Filter liefert neben
-//! seinem Ausgang den um 90° gedrehten Bandpass `v` und den Gegenausgang. `v² − tp·hp` ist
-//! die Hüllkurve des Bandpasses ohne Welligkeit; sie unterscheidet sich von der gesuchten um
-//! das Frequenzverhältnis, und das steckt im Verhältnis der geglätteten Leistungen von Tief-
-//! und Hochpass. Für einen Ton ist auch das ohne Welligkeit.
+//! # Hüllkurve (A, eigenes Verfahren)
+//! Gesucht ist das Quadrat der Spitze des Detektorsignals `y`, ohne Welligkeit für einen Ton
+//! (das Band soll nicht mit der doppelten Signalfrequenz modulieren) und richtig für gemischtes
+//! Material. Dazu braucht es zu `y` den um 90° gedrehten Anteil `ŷ`: Hüllkurve² = `y² + ŷ²`.
+//!
+//! Das Filter (Zustandsvariablenfilter) liefert Bandpass `b`, Tiefpass `t` und Hochpass `h`.
+//! Für einen Ton sind `t` und `h` gegenphasig und gegen `b` um 90° gedreht; ihre Spitzen `T`,
+//! `B`, `H` erfüllen `B² = T·H`. Geglättet schwanken `⟨t²⟩`, `⟨h²⟩` und `⟨−t·h⟩` im Gleichtakt,
+//! ihre Quotienten sind also frei von Welligkeit und liefern die Verhältnisse `T/H` usw.:
+//!
+//! * Glocke (`y = b`): `ŷ² = ½ · (t² · ⟨−t·h⟩/⟨t²⟩ + h² · ⟨−t·h⟩/⟨h²⟩)`; beide Summanden sind für
+//!   einen Ton genau `B² sin²`.
+//! * Tiefpass (`y = t`): `ŷ² = b² · ⟨t²⟩/⟨−t·h⟩`, Hochpass (`y = h`): `ŷ² = b² · ⟨h²⟩/⟨−t·h⟩`,
+//!   begrenzt auf das Vierfache der eigenen mittleren Leistung.
+//!
+//! Für einen Ton ist das genau die Spitze, ohne Welligkeit. Bei gemischtem Material stimmt der
+//! Mittelwert mit der wahren Hüllkurve (Hilbert) auf 0,2 dB, die Spitzen meist auf 1 dB (rosa
+//! Rauschen, Bass mit Becken ohne Mitten, zwei Töne weit auseinander, Rauschen mit Ton,
+//! Schläge; Glocke mit Güte 0,3 … 4, Shelfs bei 200 Hz … 5 kHz).
+//!
+//! Bis zum zweiten Schritt stand hier für die Glocke `b² − t·h` (für einen Ton dasselbe) und
+//! für die Shelfs `(b² − t·h) · √(⟨t²⟩/⟨h²⟩)`. Im Produkt `t·h` multipliziert sich aber alles
+//! unter dem Band mit allem darüber: Bei breitbandigem Material las die Glocke zu hoch (rosa
+//! Rauschen +0,8 dB im Mittel, mit Güte 0,3 +3,2 dB; Bass und Becken ohne Mitten +10 dB) und
+//! das Shelf 5 bis 7 dB zu tief. Mit einzelnen Tönen, wie am Messplatz, fällt das nicht auf.
 //!
 //! Der Pegel ist der Spitzenwert: Ein Sinus mit der Spitze −20 dBFS im Durchlass ergibt −20 dBFS.
-use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeitglied, attack_s, detektor_guete, kennlinie2_betrag, knie_breite, release_s};
+use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeiten, Zeitglied, detektor_guete, guete_vorbild, kennlinie2_betrag, knie_breite};
 use super::{BLENDE_S, GLEITZEIT_S, TAKT};
 use crate::bausteine::filter::{Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{Einpol, LogRampe, Rampe};
@@ -119,9 +142,14 @@ pub struct Detektor {
     haupt: Svf,
     /// freier Auslöser: Hochpass an der unteren Grenze
     vor: Svf,
-    /// geglättete Leistung von Tief- und Hochpass je Kanal (für das Frequenzverhältnis)
+    /// freier Auslöser: Ausgleich in der Mitte des Bereichs (Bandpass, dessen Ausgang mit
+    /// `mitte_anteil` dazukommt; 0 = kein Ausgleich)
+    mitte: Svf,
+    mitte_anteil: f64,
+    /// geglättete Leistung von Tief- und Hochpass und ihr geglättetes Produkt (mal −1) je Kanal
     e_tief: [f64; 2],
     e_hoch: [f64; 2],
+    e_kreuz: [f64; 2],
     glatt: f64,
     entworfen: (DetektorArt, f64, f64, f64),
 }
@@ -132,8 +160,11 @@ impl Detektor {
             art: DetektorArt::Bandpass,
             haupt: Svf::default(),
             vor: Svf::default(),
+            mitte: Svf::default(),
+            mitte_anteil: 0.0,
             e_tief: [0.0; 2],
             e_hoch: [0.0; 2],
+            e_kreuz: [0.0; 2],
             glatt: Einpol::koeffizient(VERHAELTNIS_ZEIT_S, abtastrate),
             entworfen: (DetektorArt::Bandpass, 0.0, 0.0, 0.0),
         }
@@ -149,12 +180,8 @@ impl Detektor {
         }
     }
 
-    /// Güte des Detektorfilters der Art `art` für die Güte `q` des Bands (Modell).
-    pub fn guete(art: DetektorArt, q: f64) -> f64 {
-        detektor_guete(if art == DetektorArt::Bandpass { EqTyp::Glocke } else { EqTyp::TiefenRegal }, q)
-    }
-
-    /// Filter einstellen. Band: `frequenz` und `q` des Bands. Frei: `tief` und `hoch` in Hz.
+    /// Filter einstellen. Band: `frequenz` und Güte des Bands in der Zählung des Vorbilds
+    /// ([`guete_vorbild`]). Frei: `tief` und `hoch` in Hz.
     /// Billig, wenn sich nichts geändert hat. Wechselt die Filterart, beginnt der Zustand leer.
     pub fn einstellen(&mut self, art: DetektorArt, frequenz: f64, q: f64, tief: f64, hoch: f64, abtastrate: f64) {
         let (a, b) = if art == DetektorArt::Frei { (tief.min(hoch), hoch.max(tief)) } else { (frequenz, 0.0) };
@@ -170,23 +197,53 @@ impl Detektor {
         if art == DetektorArt::Frei {
             self.vor.setzen(a, FREI_Q, abtastrate);
             self.haupt.setzen(b, FREI_Q, abtastrate);
+            let (mitte, guete, anteil) = Detektor::frei_ausgleich(a, b, abtastrate);
+            self.mitte.setzen(mitte, guete, abtastrate);
+            self.mitte_anteil = anteil;
         } else {
-            self.haupt.setzen(frequenz, Detektor::guete(art, q), abtastrate);
+            self.haupt.setzen(frequenz, detektor_guete(q), abtastrate);
         }
+    }
+
+    /// Ausgleich des freien Auslösers für die Grenzen `tief` < `hoch`: (Frequenz, Güte, Anteil).
+    /// Hoch- und Tiefpass heben in der Mitte zwischen den Grenzen zusammen um `G` an (wenn die
+    /// Grenzen einige Oktaven auseinanderliegen und nicht zu weit); ein Bandpass in der
+    /// geometrischen Mitte, mit dem Anteil `1/G − 1` dazugemischt, nimmt genau das heraus. Seine
+    /// Güte ist so gewählt, dass er an den Grenzen selbst kaum noch wirkt (15 % seiner Tiefe).
+    pub fn frei_ausgleich(tief: f64, hoch: f64, abtastrate: f64) -> (f64, f64, f64) {
+        let grenze = |f: f64| (std::f64::consts::PI * f.clamp(1.0, 0.45 * abtastrate) / abtastrate).tan();
+        let (gt, gh) = (grenze(tief), grenze(hoch));
+        let mitte = (tief.max(1.0) * hoch.max(1.0)).sqrt();
+        if !(gh > gt) {
+            return (mitte, 1.0, 0.0);
+        }
+        let gm = grenze(mitte);
+        // Betrag von Hochpass (bei gm/gt) und Tiefpass (bei gm/gh), beide mit der Güte FREI_Q
+        let nenner = |w: f64| ((1.0 - w * w).powi(2) + (w / FREI_Q).powi(2)).sqrt();
+        let (wt, wh) = (gm / gt, gm / gh);
+        let anhebung = wt * wt / nenner(wt) / nenner(wh);
+        if anhebung <= 1.0 {
+            return (mitte, 1.0, 0.0);
+        }
+        let weite = (gh / gt).sqrt();
+        (mitte, (2.25 / (weite - 1.0 / weite)).clamp(0.3, 8.0), 1.0 / anhebung - 1.0)
     }
 
     pub fn zuruecksetzen(&mut self) {
         self.haupt.zuruecksetzen();
         self.vor.zuruecksetzen();
+        self.mitte.zuruecksetzen();
         self.e_tief = [0.0; 2];
         self.e_hoch = [0.0; 2];
+        self.e_kreuz = [0.0; 2];
     }
 
     pub fn ohne_winzig(&mut self) {
         self.haupt.ohne_winzig();
         self.vor.ohne_winzig();
-        for v in self.e_tief.iter_mut().chain(&mut self.e_hoch) {
-            if *v < 1e-60 {
+        self.mitte.ohne_winzig();
+        for v in self.e_tief.iter_mut().chain(&mut self.e_hoch).chain(&mut self.e_kreuz) {
+            if v.abs() < 1e-60 {
                 *v = 0.0;
             }
         }
@@ -197,28 +254,41 @@ impl Detektor {
     pub fn schritt(&mut self, c: usize, x: f64) -> f64 {
         let (v, tp, hp) = match self.art {
             DetektorArt::Frei => {
-                let (_, _, h) = self.vor.schritt(c, x);
+                let (_, _, mut h) = self.vor.schritt(c, x);
+                if self.mitte_anteil != 0.0 {
+                    let (b, _, _) = self.mitte.schritt(c, h);
+                    h += self.mitte_anteil * self.mitte.k * b;
+                }
                 self.haupt.schritt(c, h)
             }
             _ => self.haupt.schritt(c, x),
         };
-        // Quadrat der Spitze des Bandpasses ohne Normierung
-        let p = (v * v - tp * hp).max(0.0);
-        if self.art == DetektorArt::Bandpass {
-            // Spitze 0 dB in der Mitte: mal 1/Q
-            return self.haupt.k * self.haupt.k * p;
-        }
+        // geglättete Leistungen und ihr Produkt: daraus die Verhältnisse der Spitzen
         self.e_tief[c] += (tp * tp - self.e_tief[c]) * self.glatt;
         self.e_hoch[c] += (hp * hp - self.e_hoch[c]) * self.glatt;
-        let (et, eh) = (self.e_tief[c], self.e_hoch[c]);
-        let hochpass = self.art == DetektorArt::Hochpass;
-        if et > 1e-60 && eh > 1e-60 {
-            // Verhältnis der Spitzen von Tief- und Hochpass zum Bandpass: √(et/eh) bzw. √(eh/et)
-            p * if hochpass { (eh / et).sqrt() } else { (et / eh).sqrt() }
-        } else if hochpass {
-            hp * hp
-        } else {
-            tp * tp
+        self.e_kreuz[c] += (-tp * hp - self.e_kreuz[c]) * self.glatt;
+        let (et, eh, ex) = (self.e_tief[c], self.e_hoch[c], self.e_kreuz[c]);
+        let gueltig = ex > 1e-60;
+        match self.art {
+            DetektorArt::Bandpass => {
+                // gedrehter Anteil des Bandpasses aus Tief- und Hochpass je für sich
+                let mut quer = 0.0;
+                if gueltig {
+                    if et > 1e-60 {
+                        quer += tp * tp * (ex / et);
+                    }
+                    if eh > 1e-60 {
+                        quer += hp * hp * (ex / eh);
+                    }
+                }
+                // Spitze 0 dB in der Mitte: mal 1/Q
+                self.haupt.k * self.haupt.k * (v * v + 0.5 * quer)
+            }
+            art => {
+                let (y, eigen) = if art == DetektorArt::Hochpass { (hp, eh) } else { (tp, et) };
+                let quer = if gueltig { (v * v * (eigen / ex)).min(4.0 * eigen) } else { (v * v).min(4.0 * eigen) };
+                y * y + quer
+            }
         }
     }
 }
@@ -255,6 +325,8 @@ pub struct Bandregler {
     tief: f64,
     hoch: f64,
     quelle: DynQuelle,
+    /// Dynamik umgehen: Der Regler ruht (blendet aus), das Band bleibt statisch
+    umgehen: bool,
     /// Der EQ rechnet in linearer Phase: Die Bänder filtern nicht selbst (ihre Kurve steckt im
     /// Kern der Faltung), der Regler mischt deshalb gegen den Durchlass (siehe [`Bandregler::linear`])
     linear: bool,
@@ -288,6 +360,8 @@ pub struct Bandregler {
     /// Betrag des Versatzes im Augenblick, dB (ohne Skalierung), und der Pegel am Detektor
     betrag_db: f64,
     pegel_db: f64,
+    /// größter Pegel am Detektor seit dem letzten [`Bandregler::anzeige`]
+    pegel_max_db: f64,
     /// Eingang des Bands im laufenden Stück
     vor_l: [f64; TAKT],
     vor_r: [f64; TAKT],
@@ -317,6 +391,7 @@ impl Bandregler {
             tief: eq_param::AUSLOESER_MIN,
             hoch: eq_param::AUSLOESER_MAX,
             quelle: DynQuelle::Eigen,
+            umgehen: false,
             linear: false,
             lauf: None,
             blende: Rampe::neu(0.0, BLENDE_S, abtastrate),
@@ -327,7 +402,7 @@ impl Bandregler {
             detektor: Detektor::neu(abtastrate),
             zeit: Zeitglied::default(),
             auto: AutoBezug::default(),
-            koeff: ZeitKoeffizienten::neu(0.003, 0.236, 0.065, abtastrate / UNTERTAKT as f64),
+            koeff: ZeitKoeffizienten::neu(&Zeiten::neu(EqTyp::Glocke, 1000.0, 1.0, 0.5, 0.5), abtastrate / UNTERTAKT as f64),
             anstieg: Einpol::koeffizient(AUTO_ANSTIEG_S, abtastrate / UNTERTAKT as f64),
             knie_db: 4.0,
             a0: 1.0,
@@ -340,6 +415,7 @@ impl Bandregler {
             spitze2: 0.0,
             betrag_db: 0.0,
             pegel_db: -200.0,
+            pegel_max_db: -200.0,
             vor_l: [0.0; TAKT],
             vor_r: [0.0; TAKT],
             abtastrate,
@@ -383,6 +459,7 @@ impl Bandregler {
             DYN_AUSLOESER => self.ausloeser = if wert >= 0.5 { DynAusloeser::Frei } else { DynAusloeser::Band },
             AUSLOESER_TIEF => self.tief = wert,
             AUSLOESER_HOCH => self.hoch = wert,
+            DYN_UMGEHEN => self.umgehen = wert >= 0.5,
             _ => {}
         }
     }
@@ -398,7 +475,7 @@ impl Bandregler {
 
     /// Soll der Regler wirken?
     fn soll(&self) -> bool {
-        self.benutzt && self.an && self.modus == DynModus::Band && self.typ.kann_dynamik() && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0)
+        self.benutzt && self.an && !self.umgehen && self.modus == DynModus::Band && self.typ.kann_dynamik() && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0)
     }
 
     fn aufbau(&self) -> Aufbau {
@@ -429,6 +506,15 @@ impl Bandregler {
     /// Pegel am Detektor im Augenblick in dBFS (für Tests und Anzeige).
     pub fn pegel_db(&self) -> f64 {
         self.pegel_db
+    }
+
+    /// Für die Anzeige: Pegel am Detektor im Augenblick, der größte seit dem letzten Aufruf und
+    /// die wirksame Schwelle, alles in dBFS; `None`, solange der Regler nicht läuft.
+    pub fn anzeige(&mut self) -> Option<(f64, f64, f64)> {
+        self.lauf?;
+        let spitze = self.pegel_max_db.max(self.pegel_db);
+        self.pegel_max_db = -200.0;
+        Some((self.pegel_db, spitze, self.schwelle_db()))
     }
 
     /// Schwelle im Augenblick in dBFS (die eingestellte oder die automatische).
@@ -469,12 +555,12 @@ impl Bandregler {
 
     /// Detektor und Zeiten an die Einstellungen anpassen.
     fn regelung_einstellen(&mut self, a: Aufbau) {
-        let (f, q) = (self.frequenz.wert(), self.q.wert());
+        // Güte in der Zählung des Vorbilds; sie hängt beim Shelf vom Rechenstand des Bands ab
+        let (f, q) = (self.frequenz.wert(), guete_vorbild(a.typ, self.stand, self.q.wert()));
         self.detektor.einstellen(Detektor::art_fuer(a.typ, self.ausloeser), f, q, self.tief, self.hoch, self.abtastrate);
         let rate = self.abtastrate / UNTERTAKT as f64;
-        let (lang, kurz) = release_s(a.typ, f, q, self.release);
-        self.koeff = ZeitKoeffizienten::neu(attack_s(a.typ, f, q, self.attack), lang, kurz, rate);
-        self.knie_db = knie_breite(a.typ, q, self.dynamik_db.wert());
+        self.koeff = ZeitKoeffizienten::neu(&Zeiten::neu(a.typ, f, q, self.attack, self.release), rate);
+        self.knie_db = knie_breite(a.typ, f, q, self.dynamik_db.wert());
     }
 
     /// Mit dem Ziel-Aufbau neu aufsetzen: Filter leer, Blende von 0. `behalten`: Die Regelung
@@ -582,6 +668,9 @@ impl Bandregler {
         let spitze2 = if self.spitze2.is_finite() { self.spitze2 } else { 0.0 };
         self.spitze2 = 0.0;
         self.pegel_db = 10.0 * spitze2.max(1e-30).log10();
+        if self.pegel_db > self.pegel_max_db {
+            self.pegel_max_db = self.pegel_db;
+        }
         let schwelle = if self.schwelle_auto {
             self.auto.schritt(self.pegel_db, UNTERTAKT as f64 / self.abtastrate, self.anstieg);
             self.auto.schwelle_db(dynamik)
@@ -685,7 +774,6 @@ impl Bandregler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::eq::dynamik::Q_ZAEHLUNG;
     use std::f64::consts::TAU;
 
     /// Spitze, die der Detektor für einen Ton der Frequenz `f` mit der Spitze `a` meldet, in dB.
@@ -707,7 +795,7 @@ mod tests {
         // Glocke 1 kHz, Q 1 am Vorbild: Dämpfung des Detektors (Referenz `d_q1_*`)
         for (f, soll) in [(50.0, -26.63), (100.0, -20.54), (200.0, -14.45), (500.0, -5.55), (800.0, -0.96), (1000.0, 0.0), (1500.0, -2.57), (2000.0, -5.54), (4000.0, -12.69), (12_000.0, -24.12)] {
             let mut d = Detektor::neu(fs);
-            d.einstellen(DetektorArt::Bandpass, 1000.0, 1.0 / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            d.einstellen(DetektorArt::Bandpass, 1000.0, 1.0, 0.0, 0.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.25, "{f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 1e-6, "{f} Hz: Welligkeit {welligkeit} dB");
@@ -715,7 +803,7 @@ mod tests {
         // Q 4 und Q 0,3 (Referenz `d_q4_*`, `d_q0p3_*`)
         for (q_v, f, soll) in [(4.0, 750.0, -8.62), (4.0, 1500.0, -11.42), (0.3, 200.0, -5.27), (0.3, 4000.0, -4.04)] {
             let mut d = Detektor::neu(fs);
-            d.einstellen(DetektorArt::Bandpass, 1000.0, q_v / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            d.einstellen(DetektorArt::Bandpass, 1000.0, q_v, 0.0, 0.0, fs);
             let (db, _) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.3, "Q {q_v}, {f} Hz: {:.2} statt {soll}", db + 20.0);
         }
@@ -736,25 +824,62 @@ mod tests {
             (DetektorArt::Hochpass, 200.0, -28.0),
         ] {
             let mut d = Detektor::neu(fs);
-            // Q 0,71 am Vorbild ist beim Shelf q 0,5958 im Modell
-            d.einstellen(art, 1000.0, 0.5958, 0.0, 0.0, fs);
+            d.einstellen(art, 1000.0, 0.71, 0.0, 0.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.6, "{art:?} {f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 0.01, "{art:?} {f} Hz: Welligkeit {welligkeit} dB");
         }
-        // frei 400 … 2500 Hz (Referenz `f_400_2500_*`)
-        for (f, soll) in [(100.0, -23.9), (200.0, -11.7), (400.0, -1.79), (1000.0, 0.0), (2400.0, -1.46), (4000.0, -8.12), (6000.0, -15.85)] {
+        // frei 400 … 2500 Hz (Referenz `f_400_2500_*`: Pegel, bei dem die halbe Dynamik
+        // erreicht ist, gegen den bei Auslöser „Band“ in der Bandmitte)
+        for (f, soll) in [(100.0, -23.93), (200.0, -11.67), (300.0, -5.06), (400.0, -1.79), (500.0, -0.55), (800.0, -0.07), (1000.0, 0.03), (1500.0, -0.08), (2400.0, -1.46), (3000.0, -3.74), (4000.0, -8.12), (6000.0, -15.85), (12_000.0, -31.49)] {
             let mut d = Detektor::neu(fs);
             d.einstellen(DetektorArt::Frei, 0.0, 0.0, 400.0, 2500.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
-            assert!((db + 20.0 - soll).abs() < 0.5, "frei {f} Hz: {:.2} statt {soll}", db + 20.0);
+            assert!((db + 20.0 - soll).abs() < 0.3, "frei {f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 0.01, "frei {f} Hz: Welligkeit {welligkeit} dB");
+        }
+        // frei 2000 … 8000 Hz: in der Mitte flach (Referenz `f_2000_8000_p12`); ganz offen
+        // (10 Hz … 20 kHz) überall (Referenz `f_voll_*` bis 4 kHz)
+        for (tief, hoch, f) in [(2000.0, 8000.0, 4000.0), (10.0, 20_000.0, 50.0), (10.0, 20_000.0, 1000.0), (10.0, 20_000.0, 4000.0)] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(DetektorArt::Frei, 0.0, 0.0, tief, hoch, fs);
+            let (db, _) = pegel(&mut d, f, 0.1, fs);
+            assert!((db + 20.0).abs() < 0.15, "frei {tief} … {hoch}, {f} Hz: {:.2}", db + 20.0);
+        }
+        // liegen die Grenzen eng beieinander, gibt es nichts auszugleichen
+        assert_eq!(Detektor::frei_ausgleich(900.0, 1100.0, fs).2, 0.0);
+        assert_eq!(Detektor::frei_ausgleich(1100.0, 900.0, fs).2, 0.0);
+        // gemischtes Material: zwei gleich laute Töne (Spitze 0,1) bei 100 Hz und 5 kHz. Der
+        // Tiefpass bei 1 kHz lässt nur den tiefen durch, der Hochpass nur den hohen, der offene
+        // freie Auslöser beide, der Bandpass bei 1 kHz von beiden wenig: Der Pegel ist im Mittel
+        // die Summe der Spitzenquadrate hinter dem Filter. (Vorher: Tiefpass und Hochpass −6,4 dB,
+        // frei −2 dB, Bandpass +6,8 dB daneben.)
+        for (art, tief, hoch, soll) in [
+            (DetektorArt::Tiefpass, 0.0, 0.0, -20.0),
+            (DetektorArt::Hochpass, 0.0, 0.0, -20.0),
+            (DetektorArt::Frei, 10.0, 20_000.0, -16.99),
+            (DetektorArt::Frei, 30.0, 400.0, -20.0),
+            // Bandpass mit Güte 1,073 · 0,71: Spitzen 0,0131 und 0,0255 → −30,86 dBFS
+            (DetektorArt::Bandpass, 0.0, 0.0, -30.86),
+        ] {
+            let mut d = Detektor::neu(fs);
+            d.einstellen(art, 1000.0, 0.71, tief, hoch, fs);
+            let (mut summe, mut n) = (0.0, 0);
+            for i in 0..96_000usize {
+                let t = i as f64 / fs;
+                let p = d.schritt(0, 0.1 * (TAU * 100.0 * t).sin() + 0.1 * (TAU * 5000.0 * t).sin());
+                if i >= 48_000 {
+                    summe += p;
+                    n += 1;
+                }
+            }
+            let db = 10.0 * (summe / n as f64).log10();
+            assert!((db - soll).abs() < 0.5, "{art:?} {tief} … {hoch}: gemischt {db:.2} statt {soll} dBFS");
         }
         // vertauschte Grenzen schaden nicht, Stille bleibt Stille
         let mut d = Detektor::neu(fs);
         d.einstellen(DetektorArt::Frei, 0.0, 0.0, 2500.0, 400.0, fs);
-        // (mitten im Durchlass heben die beiden Filter mit Güte 0,81 zusammen um 0,45 dB an)
-        assert!((pegel(&mut d, 1000.0, 0.1, fs).0 + 20.0 - 0.45).abs() < 0.1);
+        assert!((pegel(&mut d, 1000.0, 0.1, fs).0 + 20.0).abs() < 0.1);
         let mut d = Detektor::neu(fs);
         d.einstellen(DetektorArt::Tiefpass, 1000.0, 0.5, 0.0, 0.0, fs);
         assert_eq!(d.schritt(0, 0.0), 0.0);
