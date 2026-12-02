@@ -248,6 +248,19 @@ mod tests {
     /// OSY-90: Das Leistungsprofil ist an, auch bei einer Datei aus einer älteren Fassung
     /// (ohne den Eintrag), und lässt sich abschalten.
     #[test]
+    fn eq_guete_zaehlt_wie_das_vorbild_bis_anders_gewaehlt() {
+        use osynth_modell::EqGueteZaehlung;
+        assert_eq!(Einstellungen::default().eq_guete, EqGueteZaehlung::Vorbild);
+        // eine Datei von früher ohne den Eintrag
+        let alt: Einstellungen = serde_json::from_str(r#"{"kopfhoerer":true}"#).unwrap();
+        assert_eq!(alt.eq_guete, EqGueteZaehlung::Vorbild);
+        let eigen: Einstellungen = serde_json::from_str(r#"{"eq_guete":"eigen"}"#).unwrap();
+        assert_eq!(eigen.eq_guete, EqGueteZaehlung::Eigen);
+        let wieder: Einstellungen = serde_json::from_str(&serde_json::to_string(&eigen).unwrap()).unwrap();
+        assert_eq!(wieder.eq_guete, EqGueteZaehlung::Eigen);
+    }
+
+    #[test]
     fn leistungsprofil_ist_standard_an() {
         assert!(Einstellungen::default().audio.leistungsprofil);
         let alt: Einstellungen = serde_json::from_str(r#"{"audio":{"puffer":256}}"#).unwrap();

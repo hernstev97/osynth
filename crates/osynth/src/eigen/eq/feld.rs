@@ -70,7 +70,7 @@ pub(crate) fn lage(plan: &Plan, e: &EqEinstellung, z: &Zustand) -> Option<Buckel
     let links = (mitte - breite * 0.5).clamp(plan.display.left() + 8.0, (plan.kurven_rechts - 8.0 - breite).max(plan.display.left() + 8.0));
     let oben = plan.display.bottom() - UEBER_FUSS - HOEHE;
     let rect = crate::eigen::kurve::auf_pixel(Rect::from_min_size(pos2(links, oben), vec2(breite, HOEHE)), 1.0);
-    let (buckel_x, halb) = if offen { (rect.left() + 221.0 + DYN_BREITE * 0.5, 285.0) } else { (rect.left() + 221.0, 222.0) };
+    let (buckel_x, halb) = if offen { (rect.left() + 221.0 + DYN_BREITE * 0.5, 270.0) } else { (rect.left() + 221.0, 196.0) };
     Some(Buckelfeld { rect, buckel_x, halb, oben: 25.0, unten: 7.0, radius: 12.0 })
 }
 
@@ -326,9 +326,8 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Um
         if sc && !u.sidechain_gewaehlt {
             qr.on_hover_text("Am Gerät ist keine Sidechain-Quelle gewählt (oben „Sidechain“): Das Band hört auf das eigene Signal.");
         }
-        let r1 = regler(ui, e, ATTACK, at(320.0, 50.0), 33.0, "A", 80.0, false, false);
-        let r2 = regler(ui, e, RELEASE, at(366.0, 50.0), 33.0, "R", 80.0, false, false);
-        let _ = (r1, r2);
+        regler(ui, e, ATTACK, at(320.0, 50.0), 33.0, "A", 80.0, false, false);
+        regler(ui, e, RELEASE, at(366.0, 50.0), 33.0, "R", 80.0, false, false);
     }
 
     // --- Q mit Mittenmarke (der Wert in der Mitte des Reglerwegs, in der gewählten Zählung).
