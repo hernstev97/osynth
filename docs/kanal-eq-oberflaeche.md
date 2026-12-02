@@ -77,7 +77,8 @@ Limiter und Multiband-Dynamik bauen mit denselben Teilen. Jedes Gerät legt sein
 | Helles Wertfeld beim Überfahren | `wertfeld(ui, &pal, anker, &[name, wert])` |
 | Knöpfe | `symbolknopf`, `textknopf` (mit `Vorsatz`), `textlink` |
 | Schalter | `leuchtschalter` (Leuchtstreifen links), `schaltfeld` (eines von mehreren nebeneinander) |
-| Schieber | `schieber` (waagerecht, die gefüllte Länge ist der Wert), `schieber_senkrecht` (mit Verlauf und Pegel) |
+| Schieber | `schieber` (waagerecht, die gefüllte Länge ist der Wert; Farbe aus der Palette über `schieber_bahn`), `schieber_senkrecht` (mit Verlauf und Pegel) |
+| Ziehweg ab dem Drücken | `zieh_weg(ui, &resp)` statt `resp.drag_delta()` |
 | Fußleiste, Lasche, Zustandsstrich | `fussleiste`, `lasche(p, &pal, rect, LaschenArt::Haengend oder Stehend, auslauf)`, `strich_ueber` |
 | Schwebendes Feld mit Buckel | `buckelfeld(p, &pal, &Buckelfeld { rect, buckel_x, halb, oben, unten, radius }, kante)` |
 | Aufklappfeld über der Fußleiste | `aufklappen(ui, id, &knopf, feld)` liefert „offen“, `aufklappfeld(ui, &pal, id, rect, radius)` zeichnet es |
@@ -89,8 +90,9 @@ Das Musterblatt zeigt alle auf einem Bild:
 
 ![Bausteine](bilder/fabfilter-nachbau/eq/eq-bausteine-1149x690@1.png)
 
-Drei Dinge, die beim Bauen Zeit gekostet haben:
+Vier Dinge, die beim Bauen Zeit gekostet haben:
 
+- egui erkennt ein Ziehen erst nach rund 6 Punkten Weg. `Response::drag_delta` liefert im ersten Bild nur den letzten Schritt; der Regler bliebe um diese 6 Punkte hinter der Maus. `regler_bedienen` und `schieber` rechnen deshalb mit `zieh_weg`, das im ersten Bild den ganzen Weg seit dem Drücken liefert. Wer ein eigenes Element relativ zieht, nimmt dieselbe Funktion.
 - Eine Fläche, die Klicks abfangen soll (Feld, Leiste, Aufklappfeld), braucht `Sense::click_and_drag()`. Mit `Sense::click()` reicht egui das Ziehen an eine ziehbare Fläche darunter durch.
 - Ein Aufklappfeld öffnet sich, sobald die Maus über seinem Knopf steht. Das passiert auch, wenn sie nach einer Menüwahl zufällig dort liegt. Tests fahren die Maus danach weg und warten 30 Bilder.
 - Die Hilfeblase eines Symbolknopfs trägt denselben Text wie seine Beschriftung. In Tests die Maus nicht auf dem Knopf stehen lassen, bevor man ihn per Namen sucht.
@@ -101,7 +103,7 @@ Drei Dinge, die beim Bauen Zeit gekostet haben:
 
 - Form über `band_ext(p, FORM)`: elf Arten. Das Menü zeigt Kipp-Shelf und Flache Kippe statt der alten Kippe; ein altes Band mit Kippe zeigt weiter seinen Namen.
 - Flanke je Art aus `EqTyp::flanken()`. Hoch- und Tiefpass haben als letzte Stufe die Steilwand, auch per Mausrad.
-- Q-Zählung als Programmeinstellung (Einstellungen › Allgemein › Kanal-EQ), Vorgabe wie das Vorbild. Sie gilt für Parameteranzeige, Wertfeld und Eingabe. Im Projekt steht immer die eigene Zählung.
+- Q-Zählung als Programmeinstellung (Einstellungen › Allgemein › Kanal-EQ), Vorgabe wie das Vorbild. Sie gilt für Parameteranzeige, Wertfeld und Eingabe. Im Projekt steht immer die eigene Zählung. Umgerechnet wird je Band über `EqGueteZaehlung::anzeige_band` und `innen_band` (in `eq::guete_zeigen`, `guete_innen`, `guete_bereich`): Ein Shelf aus einem alten Projekt (Rechenstand r521) hat in der Zählung des Vorbilds andere Zahlen als alle anderen Bänder.
 - Fußleiste: Phasenmodus, bei linearer Phase die Auflösung, dahinter die Latenz in Millisekunden. Charakter mit orangem Strich.
 - Ausgangsfeld: Balance als Ring um den Ausgangsregler mit Knopf für die Art, Phase drehen, Auto Gain (das Wertfeld zeigt den Ausgleich), Gain-Skalierung.
 
@@ -180,6 +182,8 @@ Gespeicherte Bezugsspektren liegen im Projekt beim Gerät: `EqEinstellung::bezug
 | Bezugsspektrum aus einer Audiodatei | nicht gebaut; der Bezug kommt aus Sidechain, anderer Instanz, Eingang oder einem gespeicherten Spektrum |
 | Gespeicherte Bezugsspektren benennen und löschen | der Name ist Spurname und Nummer; Löschen fehlt in der Oberfläche |
 | Q-Regler wie im Vorbild | bleibt, wie er ist (OSY-83) |
+| Angleich-Feld an der Kachel der Instanzliste | im Vorbild bleibt die Liste über dem Display stehen und das Feld hängt an der Kachel; hier steht es oben in der Mitte des Displays, die Liste ist zu |
+| Bildzeichen in den Kappen von Attack und Release, Knauf am Schieber für Dichte und Zahl der Bänder | Feinschliff, nicht gebaut |
 | Zeichnen (EQ Sketch) | nicht Teil dieses Pakets |
 | Zoom an der Frequenzachse | nicht Teil dieses Pakets |
 | MIDI Learn | OSYNTH automatisiert über die Spur |
