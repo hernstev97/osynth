@@ -406,7 +406,13 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
         let pts = kurve::punkte(&a, &fr, &summe);
         kurve::flaeche(&pk, &pts, a.y_von(0.0), deck(KURVE, 0.08));
         kurve::linie(&pk, &pts, 2.5, KURVE);
-        let mut frei = (0..EQ_BAENDER as u8).filter(|pl| e.band(*pl).is_none());
+        // jedes Band dünn in seiner Farbe, darauf sein Punkt
+        let plaetze: Vec<u8> = (0..EQ_BAENDER as u8).filter(|pl| e.band(*pl).is_none()).collect();
+        for (b, platz) in erg.baender.iter().zip(&plaetze) {
+            let einzeln: Vec<f32> = fr.iter().map(|f| soll::band_db(b, b.gain_db, *f) as f32).collect();
+            kurve::linie(&pk, &kurve::punkte(&a, &fr, &einzeln), 1.0, deck(bandfarbe(*platz), 0.6));
+        }
+        let mut frei = plaetze.into_iter();
         for b in &erg.baender {
             let Some(platz) = frei.next() else { break };
             let lage = pos2(a.x_von(b.frequenz), a.y_von(b.gain_db * super::punkt_anteil(b.typ)).clamp(a.oben - 20.0, plan.feld_unten));

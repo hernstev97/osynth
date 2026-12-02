@@ -19,10 +19,11 @@ Kurzfassung in der Geräte-Kette und Vorschau im Mixer sehen aus wie vorher (`ei
 | `eigen/eq/leisten.rs` | Kopfzone, Fußleiste, Analyzer-Feld, Ausgangsfeld, Pegelanzeige |
 | `eigen/eq/analyzer.rs` | Spektren, Spitzen greifen, Kollisionen |
 | `eigen/eq/instanzen.rs` | Liste aller Kanal-EQs des Projekts |
+| `eigen/eq/angleich.rs` | EQ-Angleich: aufnehmen, Differenz, Bänder vorschlagen |
 | `eigen/eq/klavier.rs` | Klaviatur, Notennamen |
 | `eigen/eq/klein.rs` | Kurzfassung und Mixer-Vorschau |
 
-`eigen/mod.rs` hält die Fenster. Neu dort: Der Kanal-EQ zeichnet seine Kopfzone selbst, `eigen::instanzen` sammelt alle Kanal-EQs des Projekts, und ein Fenster kann über `eigen::Auftrag` etwas anstoßen, das über sein Gerät hinausgeht (auf eine andere Instanz wechseln, eine andere Instanz umgehen, Rückgängig im Hauptfenster).
+`eigen/mod.rs` hält die Fenster. Neu dort: Der Kanal-EQ zeichnet seine Kopfzone selbst, `eigen::instanzen` sammelt alle Kanal-EQs des Projekts, und ein Fenster kann über `eigen::Auftrag` etwas anstoßen, das über sein Gerät hinausgeht (auf eine andere Instanz wechseln, eine andere Instanz umgehen, Rückgängig im Hauptfenster). Die App meldet je Bild über `eigen::verlauf_melden`, ob es etwas zurückzunehmen oder zu wiederholen gibt.
 
 ## Bedienung
 
@@ -43,6 +44,12 @@ Kurzfassung in der Geräte-Kette und Vorschau im Mixer sehen aus wie vorher (`ei
 | Rechtsklick ins Leere | einfügen, alle kopieren (auch in eine andere Instanz) |
 | Regler im Bedienfeld | senkrecht ziehen, Mausrad, Strg-Klick = Standardwert, Doppelklick = tippen |
 | Ring um GAIN ziehen | Dynamik-Bereich; die Dreiecke im Display tun dasselbe |
+| Balken-Symbol im Buckel | Band regelt spektral (nur die Frequenzen über der Schwelle) |
+| Doppelpfeil im Buckel | klappt den Dynamikteil auf; Zuklappen stellt Schwelle, Attack und Release wieder auf Automatik |
+| Knopf „Band/Frei“ im Dynamikteil | Auslöser folgt dem Band oder einem eigenen Bereich; die Linie über dem Feld hat zwei Griffe, das Stück dazwischen verschiebt beide |
+| Kopfhörer halten (Parameteranzeige, Dynamikteil) | hört das Band oder seinen Auslöser ab, solange die Maustaste gedrückt ist |
+| Formknopf in der Parameteranzeige | klappt die Leiste mit den Formsymbolen aus |
+| Menü an einer Kachel der Instanzliste, Rechtsklick ins Leere › „Angleichen …“ | öffnet den EQ-Angleich |
 | Maus ruht 1,5 s über dem Spektrum | Spektrum friert ein, Spitzen bekommen Schilder; Ziehen an einer Spitze legt dort eine Glocke an |
 | Maustaste im eingefrorenen Spektrum 0,7 s halten | bleibt eingefroren, bis man auf den Hintergrund klickt |
 | „Analyzer“ oder Ausgangswerte in der Fußleiste überfahren | Feld klappt auf, ein Klick hält es offen |
@@ -98,33 +105,86 @@ Drei Dinge, die beim Bauen Zeit gekostet haben:
 - Fußleiste: Phasenmodus, bei linearer Phase die Auflösung, dahinter die Latenz in Millisekunden. Charakter mit orangem Strich.
 - Ausgangsfeld: Balance als Ring um den Ausgangsregler mit Knopf für die Art, Phase drehen, Auto Gain (das Wertfeld zeigt den Ausgleich), Gain-Skalierung.
 
-## Vorbereitete Stellen für Q2
+## Was von Q2 eingehängt ist
 
-Lage in Punkten ab der linken oberen Ecke des Bedienfelds, Konstanten in `eigen/eq/feld.rs`.
+### Dynamik-Modi
 
-| Funktion | Stelle |
+![Dynamisches Band](bilder/fabfilter-nachbau/eq/eq-dynamik-1149x690@1.png)
+
+Jedes Band hat einen Modus (`band_ext(p, DYN_MODUS)`): „Klassisch“, „Band“ oder „Spektral“.
+
+- Wird ein statisches Band dynamisch (Dynamik von 0 auf einen Wert), bekommt es „Band“. Das gilt auch, wenn es aus einem alten Projekt als „Klassisch“ geladen ist. Stelle: `eq::dynamik_setzen`.
+- Ein Band, das schon dynamisch und „Klassisch“ ist, bleibt es. Im Buckel steht dann statt des Spektral-Schalters die Wahl des Modus, mit dem Eintrag „Klassisch (alt)“. Andere Bänder zeigen „Klassisch“ nirgends.
+- In „Band“ und „Spektral“ stehen Attack und Release in Prozent (`DYN_ATTACK`, `DYN_RELEASE`), 50 % heißt: Das Gerät wählt die Zeiten selbst. Die Regler in Millisekunden gibt es nur für „Klassisch“.
+- Zugeklappt gilt die Automatik: Schwelle automatisch, Attack und Release 50 %. Zuklappen stellt das wieder her, dazu Quelle, Auslöser, Dichte und Neigung.
+
+![Band im alten Modus](bilder/fabfilter-nachbau/eq/eq-klassisch-1149x690@1.png)
+
+Der Modus lässt sich nicht automatisieren. `eq::aendern` setzt solche Parameter direkt ins Modell.
+
+### Spektrales Band
+
+![Spektrales Band](bilder/fabfilter-nachbau/eq/eq-spektral-1149x690@1.png)
+
+Der Schalter sitzt im Buckel (`BUCKEL_X[2]`). Aufgeklappt kommen der Schieber für die Dichte (`SPEKTRAL_DICHTE`) und der Schalter für die Neigung (`SPEKTRAL_NEIGUNG`) dazu. Der Hinweis am Schalter nennt die Latenz: vor dem Einschalten, auf wie viele Samples sie wächst, danach, wie viele es sind. Die Fußleiste zeigt sie in Millisekunden.
+
+Die bewegte Kurve verschiebt das ganze Band um den Wert aus `Anzeige::band_dyn_db`. Das Vorbild zeigt beim spektralen Band eine gezackte Kurve, je Frequenz so weit geregelt, wie dort gerade geregelt wird. Dafür fehlt ein Wert aus dem Rechenkern (siehe „Was fehlt“).
+
+### Auslöser
+
+![Freier Auslöser](bilder/fabfilter-nachbau/eq/eq-ausloeser-1149x690@1.png)
+
+Der Knopf „Band/Frei“ (`DYN_AUSLOESER`) steht im Dynamikteil. Bei „Frei“ liegt über dem Feld eine Linie mit zwei halbrunden Griffen (`AUSLOESER_TIEF`, `AUSLOESER_HOCH`). Die Griffe ziehen die Grenzen und kreuzen sich nicht (mindestens eine Sechstel-Oktave Abstand). Das Stück dazwischen verschiebt beide Grenzen und hält ihr Verhältnis. Die Quelle (eigenes Signal oder Sidechain) ist der Knopf daneben, wie bisher.
+
+### Abhören
+
+Zwei Kopfhörer-Knöpfe: „Band abhören“ in der Parameteranzeige und „Auslöser abhören“ im Dynamikteil. Solange die Maustaste auf dem Knopf gedrückt ist, steht in `Geteilt::abhoeren` der Code aus `osynth_geraete::eq::abhoeren_code(platz, Abhoeren::Band | Abhoeren::Ausloeser)`. Beim Loslassen steht dort 0, ebenso wenn das Programmfenster die Eingabe verliert oder das Geräte-Fenster schließt. Abhören ändert das Projekt nicht und ist kein Schritt für Rückgängig.
+
+Ablauf im Code: Der Knopf meldet den Wunsch je Bild (`eq::abhoeren_wuenschen`), `eq::fenster` reicht ihn am Ende des Bilds an die Engine. Bleibt die Meldung aus, steht 0.
+
+### EQ-Angleich
+
+Start über das Menü an einer Kachel der Instanzliste (wie im Vorbild) oder über Rechtsklick ins Leere › „Angleichen …“. Solange der Angleich offen ist, zeigt das Display statt der Bandpunkte die beiden Langzeitspektren.
+
+| Schritt | Bild |
 |---|---|
-| Spektrale Dynamik | Symbol im Buckel bei x 220 (`BUCKEL_X[2]`), `Symbol::Balken` ist schon gezeichnet |
-| Dynamik umgehen | Symbol im Buckel bei x 192 (`BUCKEL_X[1]`) |
-| Auslösebereich „Band/Frei“ | Knopf im Dynamikteil bei (309 … 366, 10 … 27), darüber die Linie mit zwei Griffen |
-| Abhören des Auslösesignals | Kopfhörer im Dynamikteil bei (342, −12) |
-| Pegel des Auslösesignals | `schieber_senkrecht` nimmt ihn schon entgegen (heute `None`) |
-| Dichte und Neigung der spektralen Dynamik | Dynamikteil, unter dem Knopf „Band/Frei“ |
-| EQ-Match | Instanzliste: Menü an der Kachel (`eigen/eq/instanzen.rs`) |
-| Kopplung von Gain und Q | Schalter bei (275, 16), `KOPPLUNG` |
+| 1. Aufnehmen: Eingang und Bezug, je mit Knopf zum Anhalten und einem Fortschrittsstrich (voll nach 30 s). Bezug: Sidechain, Ausgang einer anderen Instanz, der eigene Eingang an anderer Stelle oder ein gespeichertes Spektrum. | ![Angleich 1](bilder/fabfilter-nachbau/eq/eq-angleich-1-1149x690@1.png) |
+| 2. Sobald beide mindestens 1 s haben, steht die Differenz als dicke weiße Linie. „Angleichen ›“ rechnet die Bänder. | ![Angleich 2](bilder/fabfilter-nachbau/eq/eq-angleich-2-1149x690@1.png) |
+| 3. Der Schieber wählt die Zahl der Bänder, Startwert ist `anzahl_vorschlagen()` mit 0,5 dB Toleranz. Die Vorschau zeigt Summe und Punkte. „Fertig“ legt die Bänder an: ein Schritt für Rückgängig. | ![Angleich 3](bilder/fabfilter-nachbau/eq/eq-angleich-3-1149x690@1.png) |
+
+Die Rechnung (`osynth_geraete::eq::angleich`) läuft in einem eigenen Thread. Das Fenster fragt das Ergebnis je Bild ab und bleibt bedienbar. Verlangt der Schieber während einer Rechnung eine andere Zahl, wird sie danach gerechnet.
+
+Solange aufgenommen wird, holt das Fenster alle 50 ms neue Samples aus den Abgriffen. Ist beides angehalten oder die Rechnung fertig, fordert es kein neues Bild an.
+
+Gespeicherte Bezugsspektren liegen im Projekt beim Gerät: `EqEinstellung::bezugsspektren` (`serde(default)`, fehlt im JSON, wenn leer; Pegel begrenzt und gerundet, nie `NaN` oder `Inf`). „Eingang als Bezugsspektrum sichern“ im Bezug-Menü legt eines an, der Name ist der Spurname mit laufender Nummer. Jeder Kanal-EQ des Projekts bietet die Spektren aller Instanzen zur Wahl. Grund für diese Stelle: Das Spektrum gehört zum Stück, wandert mit dem Projekt und mit Rückgängig, und es braucht keinen zweiten Speicherort.
+
+### Kleineres
+
+- **Formleiste:** Der Formknopf in der Parameteranzeige klappt eine Leiste mit den Symbolen der Formen aus, die das Band haben kann. Vorher öffnete er ein Menü.
+- **Rückgängig und Wiederholen** sind grau und nicht bedienbar, wenn es nichts gibt.
+- **A/B:** Nimmt Strg+Z einen Wechsel zurück, steht wieder der andere Zustand im Gerät. Der Buchstabe folgt.
+- **Instanzliste:** Spurname links neben der Kachel, die gewählte Instanz groß (236 Punkte hoch), die anderen 92.
+
+![Instanzliste](bilder/fabfilter-nachbau/eq/eq-instanzen-1149x690@1.png)
+
+![Formleiste](bilder/fabfilter-nachbau/eq/eq-formleiste-1149x690@1.png)
 
 ## Was fehlt
 
 | Was | Grund |
 |---|---|
-| Band abhören (Solo) | der Rechenkern hat keinen Abhörweg für ein einzelnes Band |
+| Gezackte Kurve des spektralen Bands | der Rechenkern meldet je Band nur die größte Regelung (`Anzeige::band_dyn_db`), nicht die Regelung je Frequenz |
+| Laufender Pegel im Schwellen-Schieber | der Rechenkern meldet den Pegel des Auslösers je Band nicht; `schieber_senkrecht` nimmt ihn schon entgegen (heute `None`) |
+| Kopplung von Gain und Q | der Rechenkern hat sie nicht; der Schalter ist deshalb weggelassen |
+| Dynamik eines Bands umgehen | der Rechenkern hat keinen Schalter dafür; die Stelle im Buckel (`BUCKEL_X[1]`) ist frei |
+| Bezugsspektrum aus einer Audiodatei | nicht gebaut; der Bezug kommt aus Sidechain, anderer Instanz, Eingang oder einem gespeicherten Spektrum |
+| Gespeicherte Bezugsspektren benennen und löschen | der Name ist Spurname und Nummer; Löschen fehlt in der Oberfläche |
+| Q-Regler wie im Vorbild | bleibt, wie er ist (OSY-83) |
 | Zeichnen (EQ Sketch) | nicht Teil dieses Pakets |
 | Zoom an der Frequenzachse | nicht Teil dieses Pakets |
 | MIDI Learn | OSYNTH automatisiert über die Spur |
 | Fenstergrößen als Menü | das Fenster ist frei ziehbar; feste Stufen fehlen |
 | Vollbild | der Knopf schickt den Befehl an das echte Fenster; ohne Bildschirm ist das nicht geprüft |
-| Formleiste mit zehn Symbolen unter der Parameteranzeige | dort öffnet der Formknopf das Menü |
-| Rückgängig und Wiederholen grau, wenn nichts da ist | das Fenster kennt den Verlauf des Hauptfensters nicht |
 | Externes Spektrum im Projekt gespeichert | die Wahl der anderen Instanz gilt für die Sitzung |
 | Presets in einem eigenen Browser | es öffnet sich das Preset-Menü von OSYNTH |
 
@@ -138,7 +198,7 @@ nice -n 19 env CARGO_BUILD_JOBS=3 OSYNTH_THIRD_PARTY=/home/stevenh/projects/daw/
   cargo run -p osynth --example ansicht -- <ordner> 1149 690 1 eq-band
 ```
 
-Szenen mit dem Fenster allein (Breite × Höhe ist die Fenstergröße): `eq-leer`, `eq-vier`, `eq-band`, `eq-dynamik`, `eq-mehrere`, `eq-punkt`, `eq-analyzer`, `eq-ausgang`, `eq-greifen`, `eq-kollision`, `eq-instanzen`, `eq-klaviatur`, `eq-kanal`, `eq-kontext`, `eq-umgangen`, `eq-vorbild`, `eq-vorbild-band`, `eq-bausteine`. Mit der ganzen App: `eq-app`, `eq-app-kette`, `eq-app-mixer` (2259 × 1271 bei 1,7 und 1920 × 1080 bei 1,0).
+Szenen mit dem Fenster allein (Breite × Höhe ist die Fenstergröße): `eq-leer`, `eq-vier`, `eq-band`, `eq-dynamik`, `eq-mehrere`, `eq-punkt`, `eq-analyzer`, `eq-ausgang`, `eq-greifen`, `eq-kollision`, `eq-instanzen`, `eq-klaviatur`, `eq-kanal`, `eq-kontext`, `eq-umgangen`, `eq-vorbild`, `eq-vorbild-band`, `eq-bausteine`, `eq-spektral`, `eq-ausloeser`, `eq-klassisch`, `eq-formleiste`, `eq-angleich-1`, `eq-angleich-2`, `eq-angleich-3`. Mit der ganzen App: `eq-app`, `eq-app-kette`, `eq-app-mixer` (2259 × 1271 bei 1,7 und 1920 × 1080 bei 1,0).
 
 Die Vergleichsbilder Vorbild neben Nachbau liegen außerhalb des Repos unter `~/.cache/osynth-vorlagen/vergleich/eq/`.
 
@@ -146,7 +206,9 @@ Die Abbildungen im Handbuch des Vorbilds haben verschiedene Maßstäbe. Gemessen
 
 ## Tests
 
-- `crates/osynth/tests/eigen_eq_vorbild.rs`: elf Tests durch das echte Programm im Sandkasten.
-- `crates/osynth/tests/eigen_eq.rs`: die fünf bisherigen, zwei davon angepasst (Begründung steht im Test).
+- `crates/osynth/tests/eigen_eq_vorbild.rs`: 17 Tests durch das echte Programm im Sandkasten. Sechs davon gehören zum zweiten Schritt: Dynamik-Modi, spektrales Band, freier Auslöser, Abhören, EQ-Angleich, und einer für Formleiste, Rückgängig-Knöpfe, A/B und Instanzliste.
+- `crates/osynth/tests/eigen_eq.rs`: die fünf bisherigen, an das neue Fenster und an die Dynamik-Modi angepasst (Begründung steht im Test).
+- `crates/osynth/tests/antworten_geraete.rs`: `ge16` stellt sein Band ausdrücklich auf „Klassisch“. Die Antwort galt dem alten Detektor; ein neues Band regelt im Modus „Band“ bei gleichmäßigem Ton mit der vollen Dynamik, wie am Vorbild gemessen.
+- `crates/osynth-modell`: `bezugsspektren_ohne_nan_und_alte_projekte_laden`.
 - Unit-Tests in `eigen/vorbild.rs`, `eigen/eq/mod.rs`, `analyzer.rs`, `klavier.rs`, `instanzen.rs`, `bedien.rs`, `einstellungen.rs`.
 - `tests/designsystem.rs` prüft zusätzlich, dass die Ausnahmen eng bleiben.
