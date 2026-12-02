@@ -50,8 +50,10 @@ pub const FLUSS_HZ: f64 = 3900.0;
 pub const FLUSS_STUFE: f64 = 4.0;
 /// Warm: Pegel in dB (M)
 pub const WARM_PEGEL_DB: f64 = 0.55;
-/// Warm: Anteil des Quadrats; bei Vollaussteuerung liegt die 2. Harmonische bei −27,9 dBc (M)
-pub const WARM_QUADRAT: f64 = 0.0749;
+/// Warm: Anteil des Quadrats; bei Vollaussteuerung liegt die 2. Harmonische bei −27,9 dBc (M).
+/// Das Vorzeichen ist aus der gemessenen Phasenlage der 2. Harmonischen bestimmt (im Bass +83°
+/// zum Grundton; mit positivem Anteil läge sie bei −105°).
+pub const WARM_QUADRAT: f64 = -0.0749;
 /// Warm: Tiefen-Shelf vor dem Quadrat, Pol und Nullstelle in Hz (+3 dB im Bass) (M/A)
 pub const WARM_BASS_HZ: (f64, f64) = (300.0, 424.264_068_711_928_5);
 /// Warm: Hochpass hinter dem Quadrat in Hz (M)
