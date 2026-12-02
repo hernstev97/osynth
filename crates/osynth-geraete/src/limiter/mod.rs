@@ -251,6 +251,11 @@ pub struct Limiter {
     neu_rechnen: bool,
     /// Faktor der Überabtastung, mit dem die Zustände gerade laufen
     stufen_aktiv: usize,
+    /// So viel höher als sie sind liest BS.1770-4 Anhang 2 tiefe Töne ([`spitzen::anhang2_tief`]).
+    /// Die Hauptstufe rechnet das bei True Peak mit ein: Sonst müsste die Wachstufe jeden
+    /// tiefen Ton um 0,014 dB nachregeln, und was davon im Takt der Halbwellen schwankt, ist
+    /// Klirr (gemessen: −99 dB bei 50 Hz in den klirrarmen Stilen).
+    anhang2_tief: f64,
     // DC-Filter (Signal und Sidechain)
     dc_g: f64,
     dc: [DcHp; 2],
@@ -364,6 +369,7 @@ impl Limiter {
             deckel_db_soll: d.deckel_db,
             neu_rechnen: true,
             stufen_aktiv: 0,
+            anhang2_tief: spitzen::anhang2_tief(),
             dc_g: g / (1.0 + g),
             dc: [DcHp::default(); 2],
             dc_sc: [DcHp::default(); 2],
@@ -583,7 +589,8 @@ impl Geraet for Limiter {
         let tp = self.true_peak;
         let huellkurve = self.profil.huellkurve;
         let ziel = self.ziel();
-        let ziel_kehrwert = 1.0 / ziel;
+        // (bezogen auf das Ziel und, bei True Peak, auf das, was Anhang 2 bei tiefen Tönen mehr liest)
+        let ziel_kehrwert = if tp { self.anhang2_tief / ziel } else { 1.0 / ziel };
         let wachart = if tp { Wachart::WahreSpitze } else { Wachart::Sample };
         let dither_skala = self.dither.bits().map(|b| (1u64 << (b - 1)) as f64);
         // Abgriffe

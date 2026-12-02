@@ -132,6 +132,12 @@ pub fn sinc_kern(lage: f64) -> [f64; KERN] {
 /// (die achte Spalte ist 0), damit der Compiler acht Phasen auf einmal rechnen kann.
 pub type Tabelle = [[f64; 8]; KERN];
 
+/// Größte Verstärkung der vier Phasen aus Anhang 2 bei Gleichspannung (Summe der Koeffizienten
+/// einer Phase): 1,0016. Um so viel (0,014 dB) liest der Maßstab tiefe Töne höher, als sie sind.
+pub fn anhang2_tief() -> f64 {
+    ANHANG2.iter().map(|phase| phase.iter().sum::<f64>()).fold(0.0, f64::max)
+}
+
 /// Spalten 0…3: Anhang 2. Spalten 4…6: eigene Phasen bei ¼, ½, ¾.
 pub fn tabelle() -> Tabelle {
     let eigen = [sinc_kern(0.25), sinc_kern(0.5), sinc_kern(0.75)];

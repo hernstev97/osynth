@@ -169,6 +169,10 @@ fn fall_fehler(p: &StilProfil, f: &Fall, drucken: bool) -> (f64, usize) {
         }
     };
     while i < n {
+        if punkt.peek().is_none() {
+            // hinter dem letzten Punkt braucht es nichts mehr
+            break;
+        }
         if f.v[i] <= 0.0 && h.wert(0) == 0.0 && ruhe > nb_ruhe {
             // still: bis zur nächsten Anforderung springen; Punkte dazwischen stehen bei 0
             let ziel = f.naechster[i] as usize;

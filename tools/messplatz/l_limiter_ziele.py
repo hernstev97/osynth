@@ -6,7 +6,7 @@ des Limiters abzulesen ist, mit der Pegelminderung des Vorbilds dort:
 
 * `N`: nach dem Ende einer Überschreitung (Träger 6 kHz), 0,5 ms bis 3 s danach. Die schnelle
   Stufe hat dann losgelassen, was bleibt, trägt die langsame.
-* `T`: an den Nulldurchgängen eines 100-Hz-Tons über dem Deckel. Dort verlangt das Signal
+* `T`: an den Nulldurchgängen eines tiefen Tons (50 bis 200 Hz) über dem Deckel. Dort verlangt das Signal
   nichts; was an Minderung steht, ist der Stand der langsamen Stufe **während** der Begrenzung.
 
 Die Datei ist die Eingabe für `cargo run --release -p osynth-geraete --example limiter_ausgleich`.
@@ -41,14 +41,17 @@ NACH = {
     "lookahead_l1_6k": (275.0, 400.0, 1.0),
     "lookahead_l5_6k": (275.0, 400.0, 5.0),
 }
-# 100-Hz-Fälle: Ordner (mit {s} für den Stil) → (Name, Attack, Release, Lookahead, nur diese Stile)
+# Fälle mit tiefen Tönen: Ordner (mit {s} für den Stil) → (Name, Attack, Release, Lookahead,
+# nur diese Stile, Frequenzen der Töne in Hz)
 TIEF = [
-    ("{s}_burst_100", "burst_100", 275.0, 400.0, 0.18, KLASSISCH),
-    ("{s}_lookahead_l0_harm", "tief_l0", 275.0, 400.0, 0.0, KLASSISCH),
-    ("klirr_{s}_a0", "tief_a0", 0.0, 400.0, 0.18, ["transparent"]),
-    ("klirr_{s}_a2000", "tief_a2000", 2000.0, 400.0, 0.18, ["transparent"]),
-    ("klirr_{s}_r000", "tief_r000", 275.0, 0.0, 0.18, ["transparent"]),
-    ("klirr_{s}_r100", "tief_r100", 275.0, 10000.0, 0.18, ["transparent"]),
+    ("{s}_burst_100", "burst_100", 275.0, 400.0, 0.18, KLASSISCH, (100,)),
+    # Dauertöne bei 50, 100 und 200 Hz, je 3, 6 und 12 dB über dem Deckel
+    ("{s}_harm", "tief_harm", 275.0, 400.0, 0.18, KLASSISCH, (50, 100, 200)),
+    ("{s}_lookahead_l0_harm", "tief_l0", 275.0, 400.0, 0.0, KLASSISCH, (100,)),
+    ("klirr_{s}_a0", "tief_a0", 0.0, 400.0, 0.18, ["transparent"], (100,)),
+    ("klirr_{s}_a2000", "tief_a2000", 2000.0, 400.0, 0.18, ["transparent"], (100,)),
+    ("klirr_{s}_r000", "tief_r000", 275.0, 0.0, 0.18, ["transparent"], (100,)),
+    ("klirr_{s}_r100", "tief_r100", 275.0, 10000.0, 0.18, ["transparent"], (100,)),
 ]
 ZEITEN_MS = [0.5, 1, 2, 3, 5, 7, 10, 14, 20, 30, 50, 70, 100, 140, 200, 300, 500, 700, 1000, 1400, 2000, 3000]
 G0_DB = 11.0  # +12 dB Verstärkung, −1 dB Deckel
@@ -98,7 +101,7 @@ def nach_punkte(o, fs=48000):
     return aus
 
 
-def tief_punkte(o, fs=48000):
+def tief_punkte(o, frequenzen, fs=48000):
     f = json.loads((o / "fall.json").read_text())
     x, y, lat = wav(o / "stimulus.wav"), wav(o / "antwort.wav"), f["latenz_gemeldet"]
     plan = f["plan"]
@@ -110,7 +113,7 @@ def tief_punkte(o, fs=48000):
         seg = plan["segmente"]
         for k, s in enumerate(seg):
             hz = s["bin"] * fs / plan["fenster"]
-            if abs(hz - 100) < 5:
+            if any(abs(hz - f) < 0.05 * f for f in frequenzen):
                 ende = seg[k + 1]["start"] if k + 1 < len(seg) else len(x)
                 # die Blende am Anfang und am Ende gehört nicht dazu
                 stuecke.append((s["start"] + s["blende"], ende - 2 * s["blende"], s["amplitude"]))
@@ -122,8 +125,8 @@ def tief_punkte(o, fs=48000):
         ueber = 20 * np.log10(amp) + VERSTAERKUNG_DB
         for i, n in enumerate(wechsel):
             t_ms = (n - start) * 1000 / fs
-            # dicht am Anfang, danach jeder vierte Nulldurchgang
-            if t_ms > 300 and i % 4:
+            # dicht am Anfang, danach jeder vierte Nulldurchgang (bei Dauertönen jeder achte)
+            if t_ms > 300 and i % (4 if plan["art"] == "sprung" else 8):
                 continue
             idx = np.arange(max(n - 24, start), min(n + 24, ende))
             idx = idx[(np.abs(x[idx]) < 0.22 * amp) & (np.abs(x[idx]) > 0.03 * amp)]
@@ -147,11 +150,11 @@ def main():
             print(f"F {s} {fall} {a:g} {r:g} {la:g} {s}_{fall} {VERSTAERKUNG_DB:g}")
             for art, n, gr, ms, ueber in punkte:
                 print(f"P {art} {n} {gr:.3f} {ms:g} {ueber:.2f}")
-        for muster, name, a, r, la, nur in TIEF:
+        for muster, name, a, r, la, nur, frequenzen in TIEF:
             o = wurzel / muster.format(s=s)
             if s not in nur or not o.exists():
                 continue
-            punkte = tief_punkte(kandidat(o))
+            punkte = tief_punkte(kandidat(o), frequenzen)
             print(f"F {s} {name} {a:g} {r:g} {la:g} {muster.format(s=s)} {VERSTAERKUNG_DB:g}")
             for art, n, gr, ms, ueber in punkte:
                 print(f"P {art} {n} {gr:.3f} {ms:.1f} {ueber:.2f}")
