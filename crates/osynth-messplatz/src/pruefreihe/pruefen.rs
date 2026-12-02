@@ -796,8 +796,15 @@ fn tafeln_gegen_python(l: &mut Liste, fall: &str, a: &crate::ergebnis::Tafel, b:
         l.genau(G, fall, "Python: gleiche Kennzahlen und Kurven", 1.0, "");
         return;
     }
-    let (mut d_pegel, mut d_zeit, mut d_zahl) = (0f64, 0f64, 0f64);
+    let (mut d_pegel, mut d_zeit, mut d_zahl, mut d_genau) = (0f64, 0f64, 0f64, 0f64);
+    let mut hat_genau = false;
     for (x, y) in a.kennzahlen.iter().zip(&b.kennzahlen) {
+        // Der genaue True Peak entsteht auf beiden Seiten aus einer eigenen Suche
+        if x.name.contains("genau") {
+            hat_genau = true;
+            d_genau = d_genau.max(db_abw(x.wert, y.wert));
+            continue;
+        }
         match x.einheit.as_str() {
             "Samples" | "Stellen" | "Blöcke" => d_zahl = d_zahl.max((x.wert - y.wert).abs()),
             "ms" => d_zeit = d_zeit.max(if (x.wert - y.wert).abs() <= 1e-9 { 0.0 } else { rel(x.wert, y.wert) }),
@@ -808,10 +815,16 @@ fn tafeln_gegen_python(l: &mut Liste, fall: &str, a: &crate::ergebnis::Tafel, b:
     for (x, y) in a.bilder.iter().zip(&b.bilder).flat_map(|(x, y)| x.kurven.iter().zip(&y.kurven)) {
         for i in 0..x.x.len() {
             d_x = d_x.max(if (x.x[i] - y.x[i]).abs() <= 1e-9 { 0.0 } else { rel(x.x[i], y.x[i]) });
-            d_y = d_y.max(db_abw(x.y[i], y.y[i]));
+            // Kurvenwerte unter −160 dB (relativ zur Spitze der Kurve) sind Rundung der FFT
+            if x.y[i].max(y.y[i]) >= -160.0 {
+                d_y = d_y.max((x.y[i] - y.y[i]).abs());
+            }
         }
     }
     l.grenze(G, fall, "Python: Kennzahlen (Pegel, Lautheit, Verhältnisse)", d_pegel, 1e-6, "dB");
+    if hat_genau {
+        l.grenze(G, fall, "Python: genauer True Peak (eigene Suche auf beiden Seiten)", d_genau, 1e-3, "dB");
+    }
     l.grenze(G, fall, "Python: Kennzahlen (Zeiten), relativ", d_zeit, 1e-6, "");
     l.genau(G, fall, "Python: Kennzahlen (Zählwerte, Lagen in Samples)", d_zahl, "");
     l.grenze(G, fall, "Python: Kurven, Stützstellen relativ", d_x, 1e-6, "");

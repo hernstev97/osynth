@@ -13,6 +13,10 @@ pub const SCHWELLEN_DB: [f64; 3] = [-60.0, -80.0, -100.0];
 pub const BAND_MITTEN_HZ: [f64; 10] = [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 /// Breite des Bandfilters: Standardabweichung der Gauß-Glocke über log2(f), in Oktaven.
 pub const BAND_SIGMA_OKTAVEN: f64 = 1.0 / 3.0;
+/// Ein Band wird nur ausgewertet, wenn die Spitze seiner Hüllkurve mindestens diesen Anteil der
+/// Hauptspitze erreicht (−120 dB). Darunter steht dort nur Rundung, und die Lage der Spitze
+/// wäre Zufall.
+pub const BAND_AB: f64 = 1e-6;
 /// Höchstens so viele Punkte hat die Hüllkurve in `daten.json`.
 const KURVEN_PUNKTE: usize = 2048;
 
@@ -105,6 +109,9 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, vorlauf: usize, hoehe: f64, laenge:
         rueck.process(&mut puffer);
         let e = geordnet(&puffer);
         let nb = spitze_von(&e); // Index in der geordneten Folge; τ = nb − vorn
+        if e[nb] < BAND_AB * betrag[np] {
+            continue;
+        }
         let gesamt_b = quadrat(&e);
         let (vor_s, nach_s) = dauern(&e, nb, fs);
         let vor_bis = nb.saturating_sub(eigen_60);
