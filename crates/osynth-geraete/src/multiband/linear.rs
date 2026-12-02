@@ -304,7 +304,7 @@ mod tests {
         let fs = 48_000.0;
         let mut f = Faltung::neu(fs, teillaenge(fs));
         assert_eq!(f.latenz(), 3072);
-        for (m_u, m_o) in [(4u8, 4u8), (1, 1), (2, 8), (8, 8)] {
+        for (m_u, m_o) in [(4.0, 4.0), (1.0, 1.0), (2.0, 8.0), (8.0, 8.0), (2.5, 4.5)] {
             let form = Bandform { unten: Some((Kante { m: m_u }, 200.0)), oben: Some((Kante { m: m_o }, 2000.0)) };
             f.band_entwerfen(0, Some(&form));
             let h = impulsantwort(&mut f, 0, 8192);
@@ -347,7 +347,7 @@ mod tests {
         // geteilte Kante mit derselben Flanke: Summe der Gewichte 1 zwischen den Außenkanten
         let fs = 48_000.0;
         let mut f = Faltung::neu(fs, teillaenge(fs));
-        let k = Kante { m: 4 };
+        let k = Kante { m: 4.0 };
         f.band_entwerfen(0, Some(&Bandform { unten: None, oben: Some((k, 1000.0)) }));
         f.band_entwerfen(1, Some(&Bandform { unten: Some((k, 1000.0)), oben: None }));
         let a = impulsantwort(&mut f, 0, 8192);

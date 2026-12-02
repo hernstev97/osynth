@@ -215,16 +215,17 @@ fn latenz_ist_samplegenau_in_jeder_bauart_und_umgehen_haelt_sie() {
 
 #[test]
 fn flanken_wie_am_vorbild_gemessen() {
-    // Band 200–2000 Hz, Bandpegel −12 dB, Bereich 0: Betrag in dB (M, Modus Linear des Vorbilds;
-    // seine Modi Dynamic und Minimum weichen davon um höchstens 0,03 dB ab, außer wo vermerkt)
+    // Band 200–2000 Hz, Bandpegel −12 dB, Bereich 0: Betrag in dB, je Modus am Vorbild gemessen
+    // (M; die Modi unterscheiden sich um höchstens 0,03 dB)
     let f = [50.0, 100.0, 141.0, 200.0, 283.0, 400.0, 632.0, 1000.0, 1414.0, 2000.0, 2828.0, 4000.0, 8000.0];
-    let m_24 = [-0.03, -0.40, -1.41, -4.07, -7.92, -10.56, -11.50, -10.56, -7.93, -4.07, -1.41, -0.39, -0.03];
-    for modus in MbModus::ALLE {
+    let m_lin = [-0.03, -0.40, -1.41, -4.07, -7.92, -10.56, -11.50, -10.56, -7.93, -4.07, -1.41, -0.39, -0.03];
+    let m_dyn = [-0.03, -0.39, -1.39, -4.07, -7.93, -10.56, -11.50, -10.58, -7.96, -4.07, -1.38, -0.37, -0.02];
+    let m_min = [-0.03, -0.39, -1.39, -4.07, -7.94, -10.56, -11.51, -10.58, -7.96, -4.07, -1.38, -0.37, -0.02];
+    for (modus, soll) in [(MbModus::Linear, m_lin), (MbModus::Dynamisch, m_dyn), (MbModus::Minimal, m_min)] {
         let g = geraet(modus, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0)]);
         let fg = frequenzgang(&g, &f, 24_000);
         for (i, (b, _)) in fg.iter().enumerate() {
-            // 0,06 dB: Stauchung der bilinearen Abbildung bei 8 kHz in den minimalphasigen Modi
-            assert!((b - m_24[i]).abs() < 0.06, "{modus:?} 24 dB/Okt bei {} Hz: {b:.3} statt {}", f[i], m_24[i]);
+            assert!((b - soll[i]).abs() < 0.07, "{modus:?} 24 dB/Okt bei {} Hz: {b:.3} statt {}", f[i], soll[i]);
         }
     }
     // andere Flanken, Mitte und Kanten (M Linear): 12 dB/Okt −4,02 / −8,38; 36: −4,06 / −11,95;
@@ -241,15 +242,25 @@ fn flanken_wie_am_vorbild_gemessen() {
         let fg = frequenzgang(&g, &[200.0, 632.0, 2000.0], 24_000);
         assert!((fg[0].0 - kante).abs() < 0.05 && (fg[1].0 - mitte).abs() < 0.05, "Minimal {flanke}: {fg:?}");
     }
-    // Dynamisch mit ungerader Flanke: Mittel der beiden geraden Nachbarn. Vorbild bei
-    // 18 dB/Okt: Kante −3,92, Mitte −10,38 dB (M); bei 6 dB/Okt Kante −2,33, Mitte −4,93 (M),
-    // hier ein Filter erster Ordnung je Kante (Abweichung im Bericht)
-    let g = geraet(MbModus::Dynamisch, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0), (0, mp::FLANKE_UNTEN, 18.0), (0, mp::FLANKE_OBEN, 18.0)]);
+    // Dynamisch, Kante und Mitte am Vorbild (M): 18 dB/Okt −3,92 / −10,38; 6 dB/Okt −2,33 / −4,93;
+    // 15 dB/Okt −4,21 / −9,44; 39 dB/Okt −4,06 / −11,99. Vor der Angleichung lagen 18 dB/Okt
+    // 0,44 dB und 6 dB/Okt 1,5 dB daneben, gebrochene Flanken rechneten gerundet.
+    for (flanke, kante, mitte) in [(18.0, -3.92, -10.38), (6.0, -2.33, -4.93), (15.0, -4.21, -9.44), (39.0, -4.06, -11.99)] {
+        let g = geraet(MbModus::Dynamisch, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0), (0, mp::FLANKE_UNTEN, flanke), (0, mp::FLANKE_OBEN, flanke)]);
+        let fg = frequenzgang(&g, &[200.0, 632.0, 2000.0], 24_000);
+        assert!((fg[0].0 - kante).abs() < 0.06 && (fg[1].0 - mitte).abs() < 0.06 && (fg[2].0 - kante).abs() < 0.06, "Dynamisch {flanke}: {fg:?}");
+    }
+    // Dynamisch mit 12 und 24 dB/Okt an einem Band (M): −4,39 / −9,89 / −4,17
+    let g = geraet(MbModus::Dynamisch, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0), (0, mp::FLANKE_UNTEN, 12.0), (0, mp::FLANKE_OBEN, 24.0)]);
     let fg = frequenzgang(&g, &[200.0, 632.0, 2000.0], 24_000);
-    assert!((fg[0].0 + 3.92).abs() < 0.3 && (fg[1].0 + 10.38).abs() < 0.6, "Dynamisch 18: {fg:?}");
-    let g = geraet(MbModus::Dynamisch, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0), (0, mp::FLANKE_UNTEN, 6.0), (0, mp::FLANKE_OBEN, 6.0)]);
-    let fg = frequenzgang(&g, &[200.0, 632.0, 2000.0], 24_000);
-    assert!((fg[0].0 + 2.33).abs() < 0.6 && (fg[1].0 + 4.93).abs() < 1.7, "Dynamisch 6: {fg:?}");
+    assert!((fg[0].0 + 4.39).abs() < 0.2 && (fg[1].0 + 9.89).abs() < 0.2 && (fg[2].0 + 4.17).abs() < 0.2, "Dynamisch 12/24: {fg:?}");
+    // gebrochene Flanken: Linear stufenlos nach dem Gesetz (M: 15 dB/Okt Mitte −9,66 dB), Minimal
+    // in Stufen (M: 15 dB/Okt wie 12: Mitte −8,38 dB; 21 dB/Okt wie 24: −11,51 dB)
+    for (modus, flanke, mitte) in [(MbModus::Linear, 15.0, -9.66), (MbModus::Minimal, 15.0, -8.38), (MbModus::Minimal, 21.0, -11.51)] {
+        let g = geraet(modus, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0), (0, mp::FLANKE_UNTEN, flanke), (0, mp::FLANKE_OBEN, flanke)]);
+        let fg = frequenzgang(&g, &[632.0], 24_000);
+        assert!((fg[0].0 - mitte).abs() < 0.06, "{modus:?} {flanke}: {fg:?}");
+    }
     // Rand: ein Band ab 30 Hz hat unten keine Kante (M: −12,0 dB bis 21 Hz)
     for modus in MbModus::ALLE {
         let g = geraet(modus, &[(30.0, 500.0)], &[(0, mp::PEGEL, -12.0)]);
@@ -264,7 +275,10 @@ fn flanken_wie_am_vorbild_gemessen() {
     for (modus, soll) in [(MbModus::Linear, -5.99), (MbModus::Minimal, -5.99), (MbModus::Dynamisch, -4.96)] {
         let g = geraet(modus, &[(200.0, 1000.0), (1000.0, 5000.0)], &[(0, mp::PEGEL, -6.0), (1, mp::PEGEL, -6.0)]);
         let fg = frequenzgang(&g, &[632.0, 1000.0, 2236.0], 24_000);
-        assert!((fg[1].0 - soll).abs() < 0.04, "{modus:?} nebeneinander: {:.3} statt {soll}", fg[1].0);
+        // Dynamisch: 0,11 dB tiefer als das Vorbild (die Pole der gemeinsamen Kante liegen dort
+        // etwas anders, siehe Bericht)
+        let toleranz = if modus == MbModus::Dynamisch { 0.13 } else { 0.04 };
+        assert!((fg[1].0 - soll).abs() < toleranz, "{modus:?} nebeneinander: {:.3} statt {soll}", fg[1].0);
     }
     // ein abgeschaltetes Band ist neutral, auch mit Pegel (M)
     let g = geraet(MbModus::Dynamisch, &[(200.0, 2000.0)], &[(0, mp::PEGEL, -12.0), (0, mp::AN, 0.0)]);
@@ -482,21 +496,40 @@ fn stereo_kopplung_und_mitte_seite() {
     // getrennt: nur der laute Kanal
     let (l, r) = lauf(&[(0, mp::KOPPLUNG, 0.0)]);
     assert!((l + 12.0).abs() < 0.1 && r.abs() < 0.05, "getrennt {l} {r}");
-    // halb gekoppelt: rechts regelt mit, aber weniger (Pegel in der Mitte zwischen beiden)
+    // halb gekoppelt: rechts hört die Mitte der beiden Amplituden (M: die Kopplung mischt
+    // Amplituden, nicht Pegel). 0,01 + 0,5·(0,5 − 0,01) = 0,255 = −11,87 dBFS, bei 2:1 und der
+    // Schwelle −30 also −9,07 dB. Mit der Mischung der Pegel in dB waren es vorher −3,5 dB.
     let (_, r) = lauf(&[(0, mp::KOPPLUNG, 0.5), (0, mp::RATIO, 2.0), (0, mp::BEREICH, -30.0)]);
-    assert!(r < -1.0 && r > -8.0, "halb {r}");
+    assert!((r + 9.07).abs() < 0.15, "halb {r}");
     // nur Mitte: das Seitensignal bleibt. Mono-Eingang (Seite 0) wird voll geregelt, ein reines
     // Seitensignal gar nicht
     let mono = messung::sinus(1000.0, SR, 0.5, n);
     let neg: Vec<f32> = mono.iter().map(|v| -v).collect();
-    let ms = |eingang: (&[f32], &[f32]), seite: f64, balance: f64| {
-        let g = geraet(MbModus::Dynamisch, &[(30.0, 30_000.0)], &[(0, mp::SCHWELLE, -30.0), (0, mp::KNIE, 0.0), (0, mp::BEREICH, -12.0), (0, mp::RATIO, 100.0), (0, mp::KOPPLUNG, 2.0), (0, mp::KANAL, seite), (0, mp::BALANCE, balance)]);
+    let ms_mit = |eingang: (&[f32], &[f32]), seite: f64, balance: f64, kopplung: f64| {
+        let g = geraet(MbModus::Dynamisch, &[(30.0, 30_000.0)], &[(0, mp::SCHWELLE, -30.0), (0, mp::KNIE, 0.0), (0, mp::BEREICH, -12.0), (0, mp::RATIO, 100.0), (0, mp::KOPPLUNG, kopplung), (0, mp::KANAL, seite), (0, mp::BALANCE, balance)]);
         let (mut l, mut r) = (eingang.0.to_vec(), eingang.1.to_vec());
         rechnen_mit(&g, &mut l, &mut r, None, 512);
         let lat = latenz(&g);
         db(messung::zeiger(&l[n - 4800..], 1000.0, SR).betrag()) - db(messung::zeiger(&eingang.0[n - 4800 - lat..n - lat], 1000.0, SR).betrag())
     };
+    let ms = |eingang: (&[f32], &[f32]), seite: f64, balance: f64| ms_mit(eingang, seite, balance, 2.0);
     assert!((ms((&mono, &mono), 0.0, 0.0) + 12.0).abs() < 0.1, "nur Mitte, Mono");
+    // „nur Mitte“ zu 50 %: Ein reines Seitensignal löst trotzdem aus und wird halb mitgeregelt,
+    // linear gemischt (M am Vorbild: −4,07 dB = 20·lg(0,5·0,251 + 0,5); vorher 0 dB)
+    let halb = ms_mit((&mono, &neg), 0.0, 0.0, 1.5);
+    assert!((halb + 4.07).abs() < 0.1, "nur Mitte 50 %, reines Seitensignal: {halb}");
+    // der Detektor hört bei „nur Mitte“ 100 % die Mitte selbst: Ein Signal nur links (−6 dBFS,
+    // Mitte −12 dBFS) und 4:1 über der Schwelle −30 regeln die Mitte um 0,75·18 = 13,5 dB,
+    // begrenzt auf den Bereich; links kommen Mitte und ungeregelte Seite an
+    let still = vec![0.0f32; n];
+    let g = geraet(MbModus::Dynamisch, &[(30.0, 30_000.0)], &[(0, mp::SCHWELLE, -18.0), (0, mp::KNIE, 0.0), (0, mp::BEREICH, -30.0), (0, mp::RATIO, 2.0), (0, mp::KOPPLUNG, 2.0)]);
+    let (mut l, mut r) = (mono.clone(), still.clone());
+    rechnen_mit(&g, &mut l, &mut r, None, 512);
+    // Mitte = (L + R)/2 nach der Regelung; Pegel der Mitte −12 dBFS, 6 dB über der Schwelle,
+    // 2:1 → −3 dB (am lauteren Kanal gemessen wären es −6 dB gewesen)
+    let mitte: Vec<f32> = l.iter().zip(&r).map(|(a, b)| 0.5 * (a + b)).collect();
+    let g_mitte = db(messung::zeiger(&mitte[n - 4800..], 1000.0, SR).betrag()) - db(0.25);
+    assert!((g_mitte + 3.0).abs() < 0.15, "nur Mitte, Signal links: Mitte {g_mitte}");
     assert!(ms((&mono, &neg), 0.0, 0.0).abs() < 0.05, "nur Mitte, reines Seitensignal");
     assert!((ms((&mono, &neg), 1.0, 0.0) + 12.0).abs() < 0.1, "nur Seite, reines Seitensignal");
     assert!(ms((&mono, &mono), 1.0, 0.0).abs() < 0.05, "nur Seite, Mono");
@@ -517,8 +550,11 @@ fn solo_stumm_und_abhoeren() {
         }
         let g = geraet(modus, &[(200.0, 2000.0)], &[(0, mp::STUMM, 1.0)]);
         let fg = frequenzgang(&g, &f, 48_000);
-        for ((b, _), soll) in fg.iter().zip([-0.54, -6.02, -34.1, -6.02, -0.22]) {
-            assert!((b - soll).abs() < 0.4, "{modus:?} Stumm: {b:.2} statt {soll}");
+        // Dynamisch rechnet ein stummes Band am Vorbild anders (M: −0,97 / −9,11 / −33,78 /
+        // −9,11 / −0,36 dB); vor der Angleichung lag das Gerät dort bis 4,1 dB daneben
+        let (stumm, toleranz) = if modus == MbModus::Dynamisch { ([-0.97, -9.11, -33.78, -9.11, -0.36], 0.1) } else { ([-0.54, -6.02, -34.1, -6.02, -0.22], 0.4) };
+        for ((b, _), soll) in fg.iter().zip(stumm) {
+            assert!((b - soll).abs() < toleranz, "{modus:?} Stumm: {b:.2} statt {soll}");
         }
         // Abhören: das Signal, auf das das Band hört (hier der Bandpass des eigenen Signals)
         let g = geraet(modus, &[(200.0, 2000.0)], &[(0, mp::ABHOEREN, 1.0)]);

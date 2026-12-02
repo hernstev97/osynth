@@ -43,7 +43,7 @@ struct Lauf {
 impl Lauf {
     fn neu() -> Lauf {
         let s = [[Svf::neu(); 2]; MAX_JE_KANTE];
-        Lauf { kante: Kante { m: 4 }, n_pass: 0, n_ap: 0, tp: s, hp: s, ap: s, vz: 1.0 }
+        Lauf { kante: Kante { m: 4.0 }, n_pass: 0, n_ap: 0, tp: s, hp: s, ap: s, vz: 1.0 }
     }
 }
 
@@ -81,7 +81,7 @@ impl Weiche {
     /// Hat die Weiche dieselben Kanten (Zahl und Flanken) wie `plan`? Dann genügt es, die
     /// Frequenzen gleiten zu lassen.
     pub fn gleich_gebaut(&self, plan: &[KantenPlan]) -> bool {
-        self.n == plan.len() && self.kanten.iter().zip(plan).all(|(l, p)| l.kante == p.kante)
+        self.n == plan.len() && self.kanten.iter().zip(plan).all(|(l, p)| l.kante.gleiche_weiche(p.kante))
     }
 
     /// Kanten setzen. Bei gleichem Bau gleiten die Koeffizienten in `schritte` Samples
@@ -181,7 +181,7 @@ mod tests {
     fn summe_ist_ein_allpass_bei_jeder_flanke() {
         let fs = 48_000.0;
         for m in 1..=8u8 {
-            let plan = [KantenPlan { kante: Kante { m }, hz: 200.0 }, KantenPlan { kante: Kante { m }, hz: 2000.0 }];
+            let plan = [KantenPlan { kante: Kante { m: m as f64 }, hz: 200.0 }, KantenPlan { kante: Kante { m: m as f64 }, hz: 2000.0 }];
             let mut w = Weiche::neu();
             w.setzen(&plan, fs, 0);
             for f in [50.0, 150.0, 200.0, 300.0, 640.0, 1500.0, 2000.0, 3000.0, 12_000.0] {
@@ -190,7 +190,7 @@ mod tests {
             }
         }
         // gemischte Flanken und viele Kanten
-        let plan: Vec<KantenPlan> = [(1u8, 80.0), (4, 250.0), (3, 500.0), (8, 1000.0), (2, 3000.0), (5, 5000.0), (6, 9000.0), (7, 12_000.0)].iter().map(|&(m, hz)| KantenPlan { kante: Kante { m }, hz }).collect();
+        let plan: Vec<KantenPlan> = [(1.0, 80.0), (4.0, 250.0), (3.0, 500.0), (8.0, 1000.0), (2.0, 3000.0), (5.5, 5000.0), (6.0, 9000.0), (7.0, 12_000.0)].iter().map(|&(m, hz)| KantenPlan { kante: Kante { m }, hz }).collect();
         let mut w = Weiche::neu();
         w.setzen(&plan, fs, 0);
         let gains = [1.0; 9];
@@ -204,7 +204,7 @@ mod tests {
     fn bandgain_wirkt_wie_gemessen() {
         // 24 dB/Okt, Band 200–2000 Hz um 12 dB gesenkt: 1 + (g − 1)·H·T (M am Vorbild)
         let fs = 192_000.0;
-        let plan = [KantenPlan { kante: Kante { m: 4 }, hz: 200.0 }, KantenPlan { kante: Kante { m: 4 }, hz: 2000.0 }];
+        let plan = [KantenPlan { kante: Kante { m: 4.0 }, hz: 200.0 }, KantenPlan { kante: Kante { m: 4.0 }, hz: 2000.0 }];
         let mut w = Weiche::neu();
         w.setzen(&plan, fs, 0);
         let g = 10f64.powf(-12.0 / 20.0);
@@ -213,7 +213,7 @@ mod tests {
             assert!((20.0 * b.log10() - soll_db).abs() < 0.03, "bei {f} Hz: {} statt {soll_db}", 20.0 * b.log10());
         }
         // 6 dB/Okt: Mitte des Bands −9,93 dB (M)
-        let plan = [KantenPlan { kante: Kante { m: 1 }, hz: 200.0 }, KantenPlan { kante: Kante { m: 1 }, hz: 2000.0 }];
+        let plan = [KantenPlan { kante: Kante { m: 1.0 }, hz: 200.0 }, KantenPlan { kante: Kante { m: 1.0 }, hz: 2000.0 }];
         w.setzen(&plan, fs, 0);
         let (b, _) = messen(&mut w, 632.0, fs, &[1.0, g, 1.0]);
         assert!((20.0 * b.log10() + 9.93).abs() < 0.03, "{}", 20.0 * b.log10());
@@ -226,15 +226,15 @@ mod tests {
     fn frequenz_gleitet_ohne_neubau() {
         let fs = 48_000.0;
         let mut w = Weiche::neu();
-        let plan = [KantenPlan { kante: Kante { m: 4 }, hz: 500.0 }];
+        let plan = [KantenPlan { kante: Kante { m: 4.0 }, hz: 500.0 }];
         w.setzen(&plan, fs, 0);
-        assert!(w.gleich_gebaut(&[KantenPlan { kante: Kante { m: 4 }, hz: 900.0 }]));
-        assert!(!w.gleich_gebaut(&[KantenPlan { kante: Kante { m: 2 }, hz: 500.0 }]));
+        assert!(w.gleich_gebaut(&[KantenPlan { kante: Kante { m: 4.0 }, hz: 900.0 }]));
+        assert!(!w.gleich_gebaut(&[KantenPlan { kante: Kante { m: 2.0 }, hz: 500.0 }]));
         // während des Gleitens bleibt die Summe frei von Sprüngen
         let mut vor = 0.0;
         for i in 0..4000 {
             if i == 1000 {
-                w.setzen(&[KantenPlan { kante: Kante { m: 4 }, hz: 900.0 }], fs, 480);
+                w.setzen(&[KantenPlan { kante: Kante { m: 4.0 }, hz: 900.0 }], fs, 480);
             }
             let x = (2.0 * PI * 700.0 * i as f64 / fs).sin();
             let y = w.schritt([x, x], |_, s| s)[0];

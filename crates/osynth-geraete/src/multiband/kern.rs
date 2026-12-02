@@ -263,11 +263,13 @@ pub fn ordnen(w: &[BandWerte; MB_BAENDER], nyquist: f64) -> ([Option<Geordnet>; 
 struct Ballistik {
     y1: f64,
     y2: f64,
+    /// Nachlauf beim Schließen unter der Schwelle
+    y3: f64,
 }
 
 impl Ballistik {
     #[inline]
-    fn schritt(&mut self, ziel: f64, a_att: f64, a_rel1: f64, a_rel2: f64, a_lade: f64) -> f64 {
+    fn schritt(&mut self, ziel: f64, a_att: f64, a_rel1: f64, a_rel2: f64, a_lade: f64, a_zu: f64) -> f64 {
         let a = if ziel > self.y1 { a_att } else { a_rel1 };
         self.y1 = ziel + a * (self.y1 - ziel);
         if self.y1.abs() < 1.0e-9 {
@@ -278,9 +280,30 @@ impl Ballistik {
         if self.y2.abs() < 1.0e-9 {
             self.y2 = 0.0;
         }
-        self.y1.max(self.y2)
+        let aus = self.y1.max(self.y2);
+        // `a_zu = 0`: kein Nachlauf
+        self.y3 = if aus >= self.y3 { aus } else { aus + a_zu * (self.y3 - aus) };
+        if self.y3.abs() < 1.0e-9 {
+            self.y3 = 0.0;
+        }
+        self.y3
     }
 }
+
+/// Unter der Schwelle (Gate, Kompression aufwärts) schließt das Vorbild später, als sein
+/// Release allein erklärt: bis 63 % bei Release 0 % 152 statt 108 ms, bei 20 % 199 statt 164 ms,
+/// bei 50 % 367 statt 342 ms (M). Hier ein weiteres Glied von 40 ms in der Schließrichtung
+/// ((A) die Form; die Schwelle und der Attack ändern am Vorbild daran nichts Wesentliches).
+const SCHLIESSEN_S: f64 = 0.040;
+
+/// Die Hüllkurve des Detektors braucht Zeit. Ist der Lookahead eingeschaltet, gleicht das
+/// Vorbild das aus: Bei Lookahead 0 ms am Band setzt die Regelung dort 0,4 … 0,6 ms früher ein
+/// als ohne (M: 0,83 statt 1,42 ms bis 63 % im Band 200 Hz – 2 kHz, 0,44 statt 0,80 ms im
+/// ganzen Bereich, je Attack 20 %). Hier: Vorhalt um die Laufzeit der Hüllkurve an der
+/// Bandmitte ((A); die Laufzeit des Bandfilters bleibt, sonst käme ein schmales Band zu früh:
+/// M 1,93 ms im Band 800 – 1250 Hz), höchstens 5 ms.
+const DETEKTOR_AUSGLEICH_MAX_S: f64 = 0.005;
+
 
 /// Anteil des Lookahead, über den die Pegeländerung gemittelt wird; der Rest ist Vorhalt, damit
 /// sie fertig ist, bevor das Signal ankommt, auch wenn Bandfilter und Hüllkurve des Detektors
@@ -328,11 +351,12 @@ impl Vorlauf {
         self.summe = s;
     }
 
-    /// Lookahead des Bands in Samples (höchstens `gesamt`).
-    fn lookahead_setzen(&mut self, lookahead: usize) {
+    /// Lookahead des Bands in Samples (höchstens `gesamt`) und der Vorhalt, den es mindestens
+    /// gibt (Ausgleich der Laufzeit des Detektors).
+    fn lookahead_setzen(&mut self, lookahead: usize, vorhalt_min: usize) {
         let la = lookahead.min(self.gesamt);
         let fenster = (VORLAUF_FENSTER * la as f64).round() as usize;
-        let vorhalt = la - fenster;
+        let vorhalt = (la - fenster).max(vorhalt_min.min(self.gesamt - fenster));
         if fenster != self.fenster || vorhalt != self.vorhalt {
             self.fenster = fenster;
             self.vorhalt = vorhalt;
@@ -420,6 +444,8 @@ struct Band {
     /// Grenzen, wie die Filter sie gerade haben (gleiten)
     von: LogRampe,
     bis: LogRampe,
+    /// Flanken (`m`) der unteren und oberen Kante, wie das dynamische Filter sie gerade hat
+    flanke: [Rampe; 2],
     /// Grenzen, für die das FIR des Modus „Linear“ entworfen ist
     form: Option<Bandform>,
     pegel: Rampe,
@@ -436,6 +462,9 @@ struct Band {
     a_rel1: f64,
     a_rel2: f64,
     a_lade: f64,
+    a_zu: f64,
+    /// Lookahead des Bands in Samples (0, wenn der Lookahead aus ist)
+    la_soll: usize,
     /// 1 = normal; fährt für einen Umbau auf 0 (Band neutral) und wieder auf 1
     blende: Rampe,
     /// Modus „Linear“: so viele Samples bleibt das Band nach einem Umbau noch neutral (bis die
@@ -443,16 +472,22 @@ struct Band {
     sperre: usize,
     // Detektor
     det_bauart: Bauart,
+    /// Detektorfilter mit einem Durchgang je Kante (externe Sidechain, eigener Bereich)
+    det_einfach: bool,
     det: [[Svf; 2]; MAX_ABSCHNITTE],
     det_n: usize,
     huell: [Huellkurve; 2],
+    /// Hüllkurve des gewählten Anteils (Mitte oder Seite) für „nur Mitte“ / „nur Seite“
+    huell_ms: Huellkurve,
     ballistik: [Ballistik; 2],
     vorlauf: [Vorlauf; 2],
     /// Signal, auf das das Band hört (L/R), für „Abhören“
     det_aus: [f64; 2],
     // Modus „Dynamisch“
     faktor: [[Svf; MAX_ABSCHNITTE]; 2],
-    faktor_n: usize,
+    /// Abschnitte der unteren Kante (ab Platz 0) und der oberen (ab `MAX_JE_KANTE`)
+    faktor_n: (usize, usize),
+    entwurf: Bandfaktor,
     entworfen: [f64; 2],
     // Ergebnis je Sample
     /// dynamische Pegeländerung in dB je Kanal (ohne Bandpegel)
@@ -494,6 +529,7 @@ impl Band {
             ms: false,
             von: LogRampe::neu(w.von, FREQ_RAMPE_S, takt_rate),
             bis: LogRampe::neu(w.bis, FREQ_RAMPE_S, takt_rate),
+            flanke: [Rampe::neu(4.0, FREQ_RAMPE_S, takt_rate); 2],
             form: None,
             pegel: rs(0.0),
             an: rs(1.0),
@@ -509,17 +545,22 @@ impl Band {
             a_rel1: 0.0,
             a_rel2: 0.0,
             a_lade: 0.0,
+            a_zu: 0.0,
+            la_soll: 0,
             blende: Rampe::neu(1.0, UMBAU_S, fs),
             sperre: 0,
             det_bauart: offen,
+            det_einfach: false,
             det: [[Svf::neu(); 2]; MAX_ABSCHNITTE],
             det_n: 0,
             huell: [Huellkurve::default(); 2],
+            huell_ms: Huellkurve::default(),
             ballistik: [Ballistik::default(); 2],
             vorlauf: [Vorlauf::neu(vorlauf), Vorlauf::neu(vorlauf)],
             det_aus: [0.0; 2],
             faktor: [[Svf::neu(); MAX_ABSCHNITTE]; 2],
-            faktor_n: 0,
+            faktor_n: (0, 0),
+            entwurf: Bandfaktor::neu(offen, w.von, w.bis, fs),
             entworfen: [f64::NAN; 2],
             dyn_db: [0.0; 2],
             gain: [1.0; 2],
@@ -541,10 +582,11 @@ impl Band {
             }
         }
         self.huell = [Huellkurve::default(); 2];
+        self.huell_ms = Huellkurve::default();
         // Stille am Eingang ist der Ausgangspunkt: Ein Band, das unter der Schwelle arbeitet
         // (Gate, Kompression aufwärts), beginnt mit seiner vollen Pegeländerung (M)
         let ruhe = if self.kennlinie.ueber_schwelle() { 0.0 } else { -self.kennlinie.gain_db(-200.0).abs() };
-        self.ballistik = [Ballistik { y1: ruhe, y2: ruhe }; 2];
+        self.ballistik = [Ballistik { y1: ruhe, y2: ruhe, y3: ruhe }; 2];
         self.vorlauf[0].fuellen(ruhe);
         self.vorlauf[1].fuellen(ruhe);
         self.det_aus = [0.0; 2];
@@ -565,16 +607,23 @@ impl Band {
 }
 
 /// Bandpass eines Bands (Hochpass der unteren, Tiefpass der oberen Kante) als Abschnitte.
-fn bandpass(bauart: &Bauart, von: f64, bis: f64, fs: f64, aus: &mut [Koeff; MAX_ABSCHNITTE]) -> usize {
+///
+/// Hört das Band sich selbst, ist das der Bandzweig der Weiche (M: an der Bandgrenze −6 dB).
+/// Mit `einfach` (externe Sidechain oder eigener Erkennungsbereich) ist jede Kante ein
+/// Butterworth-Filter derselben Steilheit, an der Grenze −3 dB und im Bereich flacher (M am
+/// Vorbild, Band 200 Hz – 2 kHz, 24 dB/Okt, externer Auslöser mit −10 dBFS: auf der Grenze
+/// −9,6 dB gegenüber −10,3 dB in der Mitte, eine Oktave darüber nichts mehr; mit dem
+/// Bandzweig der Weiche wären es auf der Grenze −8,7 dB).
+fn bandpass(bauart: &Bauart, von: f64, bis: f64, fs: f64, einfach: bool, aus: &mut [Koeff; MAX_ABSCHNITTE]) -> usize {
     let mut k = [Koeff::DURCHLASS; MAX_JE_KANTE];
     let mut n = 0;
     if let Some(u) = bauart.unten {
-        let m = u.pass(true, von, fs, &mut k);
+        let m = if einfach { u.butterworth(true, von, fs, &mut k) } else { u.pass(true, von, fs, &mut k) };
         aus[n..n + m].copy_from_slice(&k[..m]);
         n += m;
     }
     if let Some(o) = bauart.oben {
-        let m = o.pass(false, bis, fs, &mut k);
+        let m = if einfach { o.butterworth(false, bis, fs, &mut k) } else { o.pass(false, bis, fs, &mut k) };
         aus[n..n + m].copy_from_slice(&k[..m]);
         n += m;
     }
@@ -729,9 +778,7 @@ impl Kern {
             b.ratio.ziel(w.ratio);
             b.kopplung.ziel(w.kopplung);
             b.kennlinie.art = if w.expansion { MbArt::Expansion } else { MbArt::Kompression };
-            let fenster = if self.la == 0 { 0 } else { (w.lookahead_ms.clamp(0.0, mp::LOOKAHEAD_MAX_MS) * 0.001 * self.fs).round() as usize };
-            b.vorlauf[0].lookahead_setzen(fenster);
-            b.vorlauf[1].lookahead_setzen(fenster);
+            b.la_soll = if self.la == 0 { 0 } else { (w.lookahead_ms.clamp(0.0, mp::LOOKAHEAD_MAX_MS) * 0.001 * self.fs).round() as usize };
         }
         self.solo.ziel(if solo { 1.0 } else { 0.0 });
         self.abhoeren.ziel(if hoeren { 1.0 } else { 0.0 });
@@ -757,6 +804,7 @@ impl Kern {
             return;
         };
         let w = self.werte.baender[i];
+        let fs = self.fs;
         let b = &mut self.baender[i];
         let neu = !b.benutzt;
         b.benutzt = true;
@@ -766,13 +814,17 @@ impl Kern {
         b.von.einrasten();
         b.bis.ziel(g.bis);
         b.bis.einrasten();
+        for (r, k) in b.flanke.iter_mut().zip([g.bauart.unten, g.bauart.oben]) {
+            r.setzen(k.map_or(4.0, |k| k.m));
+        }
         for kanal in b.faktor.iter_mut() {
             for s in kanal.iter_mut() {
                 *s = Svf::neu();
             }
         }
         b.entworfen = [f64::NAN; 2];
-        b.faktor_n = b.bauart.dynamisch().abschnitte();
+        b.entwurf = Bandfaktor::neu(b.bauart, g.von, g.bis, fs);
+        b.faktor_n = b.entwurf.abschnitte();
         if neu {
             b.zuruecksetzen();
         }
@@ -827,6 +879,7 @@ impl Kern {
             b.blende.setzen(1.0);
             b.kennlinie = Kennlinie { art: b.kennlinie.art, schwelle: b.schwelle.wert(), bereich: b.bereich.wert(), ratio: b.ratio.wert(), knie: b.knie.wert() };
             b.det_bauart = Bauart { unten: None, oben: None };
+            b.det_einfach = false;
             b.det_n = 0;
             // Gain in Ruhe (ohne Regelung), damit die Filter nicht erst hingleiten müssen
             let w = &self.werte.baender[i];
@@ -841,7 +894,7 @@ impl Kern {
             }
         }
         // Weiche des Modus „Minimal“
-        let mut plan = [KantenPlan { kante: Kante { m: 4 }, hz: 1000.0 }; MAX_KANTEN];
+        let mut plan = [KantenPlan { kante: Kante { m: 4.0 }, hz: 1000.0 }; MAX_KANTEN];
         let mut bereiche = [usize::MAX; MAX_KANTEN + 1];
         let n = self.weichen_plan(|i| self.geordnet[i].map_or((0.0, 0.0), |g| (g.von, g.bis)), &mut plan, &mut bereiche);
         self.weiche_aktiv = 0;
@@ -888,7 +941,7 @@ impl Kern {
                 None => b.benutzt,
                 Some(g) => {
                     let form = Bandform { unten: g.bauart.unten.map(|k| (k, g.von)), oben: g.bauart.oben.map(|k| (k, g.bis)) };
-                    !b.benutzt || g.bauart != b.bauart || Kern::ms_soll(&w) != b.ms || (self.modus == MbModus::Linear && b.form != Some(form))
+                    !b.benutzt || !g.bauart.gleich_gebaut(&b.bauart) || Kern::ms_soll(&w) != b.ms || (self.modus == MbModus::Linear && b.form != Some(form))
                 }
             };
             if anders {
@@ -922,6 +975,18 @@ impl Kern {
             if !b.benutzt {
                 continue;
             }
+            if let Some(g) = &soll
+                && !anders
+            {
+                // nur die Flanken sind anders: sie gleiten ohne Umbau
+                b.bauart = g.bauart;
+            }
+            for (r, k) in b.flanke.iter_mut().zip([b.bauart.unten, b.bauart.oben]) {
+                if let Some(k) = k {
+                    r.ziel(k.m);
+                }
+                r.weiter();
+            }
             let (von, bis) = (b.von.weiter(), b.bis.weiter());
             b.kopplung.weiter();
             b.kennlinie.schwelle = b.schwelle.weiter();
@@ -936,15 +1001,18 @@ impl Kern {
             } else {
                 (von, bis, b.bauart)
             };
-            let n = bandpass(&d_bau, d_von, d_bis, fs, &mut ab);
-            let sofort = d_bau != b.det_bauart || schritte == 0;
-            if d_bau != b.det_bauart {
-                b.det_bauart = d_bau;
+            let einfach = w.sc_frei || w.sidechain;
+            let n = bandpass(&d_bau, d_von, d_bis, fs, einfach, &mut ab);
+            let umbau = !d_bau.gleiche_weiche(&b.det_bauart) || einfach != b.det_einfach;
+            let sofort = umbau || schritte == 0;
+            if umbau {
                 b.det_n = n;
                 for s in b.det.iter_mut() {
                     *s = [Svf::neu(); 2];
                 }
             }
+            b.det_bauart = d_bau;
+            b.det_einfach = einfach;
             for (s, c) in b.det.iter_mut().zip(&ab[..n]) {
                 s[0].ziel(c, if sofort { 0 } else { schritte });
                 s[1].ziel(c, if sofort { 0 } else { schritte });
@@ -956,6 +1024,15 @@ impl Kern {
             b.a_rel2 = koeff(r2, fs);
             // doppelt so langsam laden wie entladen, höchstens 250 ms (M: nach 1 s voll geladen)
             b.a_lade = koeff((2.0 * r2).min(0.25), fs);
+            b.a_zu = if b.kennlinie.ueber_schwelle() { 0.0 } else { koeff(SCHLIESSEN_S, fs) };
+            // Lookahead des Bands, mit dem Ausgleich der Laufzeit des Detektors
+            let vorhalt = if self.la == 0 {
+                0
+            } else {
+                Huellkurve::laufzeit(mitte, fs).clamp(0.0, DETEKTOR_AUSGLEICH_MAX_S * fs).round() as usize
+            };
+            b.vorlauf[0].lookahead_setzen(b.la_soll, vorhalt);
+            b.vorlauf[1].lookahead_setzen(b.la_soll, vorhalt);
         }
         match self.modus {
             MbModus::Dynamisch => {
@@ -973,17 +1050,37 @@ impl Kern {
         let mut ab = [Koeff::DURCHLASS; MAX_ABSCHNITTE];
         let fs = self.fs;
         for b in self.baender.iter_mut().filter(|b| b.benutzt) {
-            let e = Bandfaktor { bauart: b.bauart, von: b.von.wert(), bis: b.bis.wert(), abtastrate: fs };
-            let gleitet = b.von.laeuft() || b.bis.laeuft();
+            let (von, bis) = (b.von.wert(), b.bis.wert());
+            let bauart = Bauart { unten: b.bauart.unten.map(|_| Kante { m: b.flanke[0].wert() }), oben: b.bauart.oben.map(|_| Kante { m: b.flanke[1].wert() }) };
+            let neu = b.entwurf.bauart != bauart || b.entwurf.von != von || b.entwurf.bis != bis.max(von * 1.000_001);
+            if neu {
+                b.entwurf = Bandfaktor::neu(bauart, von, bis, fs);
+                let n = b.entwurf.abschnitte();
+                if n != b.faktor_n {
+                    // Abschnitte, die mit der Flanke dazukommen oder wegfallen, sind an dieser
+                    // Stelle neutral: leer beginnen
+                    let alt = b.faktor_n;
+                    for kanal in b.faktor.iter_mut() {
+                        for (j, s) in kanal.iter_mut().enumerate() {
+                            let (war, ist) = if j < MAX_JE_KANTE { (j < alt.0, j < n.0) } else { (j - MAX_JE_KANTE < alt.1, j - MAX_JE_KANTE < n.1) };
+                            if war != ist {
+                                *s = Svf::neu();
+                            }
+                        }
+                    }
+                    b.faktor_n = n;
+                }
+            }
+            let (nu, no) = b.faktor_n;
             for c in 0..2 {
                 let g = b.gain[c];
-                if g == b.entworfen[c] && !gleitet && schritte != 0 {
+                if g == b.entworfen[c] && !neu && schritte != 0 {
                     continue;
                 }
                 b.entworfen[c] = g;
-                let n = e.entwerfen(g, &mut ab);
-                for (s, k) in b.faktor[c].iter_mut().zip(&ab[..n]) {
-                    s.ziel(k, schritte);
+                b.entwurf.entwerfen(g, &mut ab);
+                for j in (0..nu).chain(MAX_JE_KANTE..MAX_JE_KANTE + no) {
+                    b.faktor[c][j].ziel(&ab[j], schritte);
                 }
             }
         }
@@ -992,7 +1089,7 @@ impl Kern {
     /// Weiche: Frequenzen gleiten lassen; ändert sich der Bau, die zweite Weiche neu bauen
     /// und überblenden.
     fn takt_minimal(&mut self, schritte: u32) {
-        let mut plan = [KantenPlan { kante: Kante { m: 4 }, hz: 1000.0 }; MAX_KANTEN];
+        let mut plan = [KantenPlan { kante: Kante { m: 4.0 }, hz: 1000.0 }; MAX_KANTEN];
         let mut bereiche = [usize::MAX; MAX_KANTEN + 1];
         let blendet = self.weichen_blende.laeuft();
         let a = self.weiche_aktiv;
@@ -1071,28 +1168,34 @@ impl Kern {
                 Some(s) if w.sidechain => s,
                 _ => x,
             };
-            let mut d = if b.ms { zu_ms(quelle) } else { quelle };
+            // der Detektor hört immer Links und Rechts
+            let mut d = quelle;
             for s in b.det[..b.det_n].iter_mut() {
                 d = [s[0].schritt(d[0]), s[1].schritt(d[1])];
             }
-            b.det_aus = if b.ms { zu_lr(d) } else { d };
+            b.det_aus = d;
             if w.abhoeren {
                 gehoert = [gehoert[0] + b.det_aus[0], gehoert[1] + b.det_aus[1]];
             }
             let h = [b.huell[0].schritt(d[0]), b.huell[1].schritt(d[1])];
             let kopplung = b.kopplung.wert();
-            // Pegel je Kanal in dBFS, nach Kopplung
+            // Pegel je Kanal in dBFS, nach Kopplung. (M) Die Kopplung mischt die Amplituden:
+            // Bei 50 % und einem Auslöser nur rechts regelt links am Vorbild schon −9,7 von
+            // −11,6 dB (mit einer Mischung der Pegel in dB wären es −3,9 dB).
+            let lauter = h[0].max(h[1]);
             let pegel = if b.ms {
-                // gekoppelt: beide Anteile zusammen; darüber hinaus zählt der gewählte Anteil
-                let gemeinsam = db(h[0] + h[1]);
-                let eigen = db(h[if w.seite { 1 } else { 0 }]);
-                let p = gemeinsam + (kopplung - 1.0).clamp(0.0, 1.0) * (eigen - gemeinsam);
+                // Mitte/Seite: ganz gekoppelt. Bei „nur Mitte“ / „nur Seite“ wandert der Detektor
+                // mit dem Anteil vom lauteren Kanal zur Hüllkurve des gewählten Anteils, wieder
+                // als Mischung der Amplituden (M: Signal nur links mit −30 dBFS, Schwelle −40,
+                // 100:1 → bei 100 % regelt die Mitte −4,0 dB, wie für ihren eigenen Pegel von
+                // −36 dBFS; bei 50 % −7,4 dB, wie für −32,5 dBFS)
+                let anteil = (kopplung - 1.0).clamp(0.0, 1.0);
+                let eigen = if anteil > 0.0 { b.huell_ms.schritt(0.5 * if w.seite { d[0] - d[1] } else { d[0] + d[1] }) } else { lauter };
+                let p = db(lauter + anteil * (eigen - lauter));
                 [p, p]
             } else {
-                let (l, r) = (db(h[0]), db(h[1]));
-                let m = l.max(r);
                 let k = kopplung.clamp(0.0, 1.0);
-                [l + k * (m - l), r + k * (m - r)]
+                [db(h[0] + k * (lauter - h[0])), db(h[1] + k * (lauter - h[1]))]
             };
             b.pegel_det = pegel[0].max(pegel[1]);
             b.pegel_max = b.pegel_max.max(b.pegel_det);
@@ -1105,13 +1208,16 @@ impl Kern {
             let richtung = if b.kennlinie.ueber_schwelle() { 1.0 } else { -1.0 };
             for c in 0..2 {
                 let ziel = richtung * b.kennlinie.gain_db(pegel[c]).abs();
-                let u = b.ballistik[c].schritt(ziel, b.a_att, b.a_rel1, b.a_rel2, b.a_lade);
+                let u = b.ballistik[c].schritt(ziel, b.a_att, b.a_rel1, b.a_rel2, b.a_lade, b.a_zu);
                 let mut dyn_db = b.vorlauf[c].schritt(u).abs().copysign(b.kennlinie.bereich);
                 if b.ms && kopplung > 1.0 {
-                    // nur Mitte bzw. nur Seite: der andere Anteil wird entsprechend weniger geregelt
+                    // nur Mitte bzw. nur Seite: Der andere Anteil bekommt die Pegeländerung
+                    // anteilig, linear gemischt (M: bei 50 % und −12 dB am gewählten Anteil
+                    // −4,07 dB am anderen = 20·lg(0,5·0,251 + 0,5))
                     let gewaehlt = (c == 1) == w.seite;
                     if !gewaehlt {
-                        dyn_db *= (2.0 - kopplung).clamp(0.0, 1.0);
+                        let p = (kopplung - 1.0).clamp(0.0, 1.0);
+                        dyn_db = db((1.0 - p) * linear(dyn_db) + p);
                     }
                 }
                 b.dyn_db[c] = dyn_db * an;
@@ -1135,11 +1241,13 @@ impl Kern {
                 let mut y = xd;
                 for b in self.baender.iter_mut().filter(|b| b.benutzt) {
                     let mut v = if b.ms { zu_ms(y) } else { y };
-                    if b.faktor_n == 0 {
+                    let (nu, no) = b.faktor_n;
+                    if nu + no == 0 {
                         v = [v[0] * b.gain[0], v[1] * b.gain[1]];
                     } else {
                         for c in 0..2 {
-                            for s in b.faktor[c][..b.faktor_n].iter_mut() {
+                            let (unten, oben) = b.faktor[c].split_at_mut(MAX_JE_KANTE);
+                            for s in unten[..nu].iter_mut().chain(oben[..no].iter_mut()) {
                                 v[c] = s.schritt(v[c]);
                             }
                         }
