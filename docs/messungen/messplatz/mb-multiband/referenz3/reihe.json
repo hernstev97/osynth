@@ -1,0 +1,7812 @@
+{
+ "abtastrate": 48000,
+ "blockgroesse": 512,
+ "rohdaten": false,
+ "aus": "docs/messungen/messplatz/mb-multiband/referenz3",
+ "titel": "Pro-MB: dritte Referenzreihe (OSY-61)",
+ "kandidaten": {
+  "promb": {
+   "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+   "halten": true
+  }
+ },
+ "faelle": [
+  {
+   "name": "d_m1p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0625
+     },
+     {
+      "p": 4,
+      "normiert": 0.0625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.1875
+     },
+     {
+      "p": 4,
+      "normiert": 0.1875
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.28125
+     },
+     {
+      "p": 4,
+      "normiert": 0.28125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.3125
+     },
+     {
+      "p": 4,
+      "normiert": 0.3125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.34375
+     },
+     {
+      "p": 4,
+      "normiert": 0.34375
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.40625
+     },
+     {
+      "p": 4,
+      "normiert": 0.40625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.4375
+     },
+     {
+      "p": 4,
+      "normiert": 0.4375
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.46875
+     },
+     {
+      "p": 4,
+      "normiert": 0.46875
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m4p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5625
+     },
+     {
+      "p": 4,
+      "normiert": 0.5625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m5p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.6875
+     },
+     {
+      "p": 4,
+      "normiert": 0.6875
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m6p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.8125
+     },
+     {
+      "p": 4,
+      "normiert": 0.8125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m7p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.9375
+     },
+     {
+      "p": 4,
+      "normiert": 0.9375
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.0
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.0
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.375
+     },
+     {
+      "p": 4,
+      "normiert": 0.375
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.375
+     },
+     {
+      "p": 4,
+      "normiert": 0.375
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.625
+     },
+     {
+      "p": 4,
+      "normiert": 0.625
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.625
+     },
+     {
+      "p": 4,
+      "normiert": 0.625
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m7_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.875
+     },
+     {
+      "p": 4,
+      "normiert": 0.875
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m7_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.875
+     },
+     {
+      "p": 4,
+      "normiert": 0.875
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1p5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.125
+     },
+     {
+      "p": 4,
+      "normiert": 0.125
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1p5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.125
+     },
+     {
+      "p": 4,
+      "normiert": 0.125
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.3125
+     },
+     {
+      "p": 4,
+      "normiert": 0.3125
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.3125
+     },
+     {
+      "p": 4,
+      "normiert": 0.3125
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.4375
+     },
+     {
+      "p": 4,
+      "normiert": 0.4375
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.4375
+     },
+     {
+      "p": 4,
+      "normiert": 0.4375
+     },
+     {
+      "p": 13,
+      "text": "12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.0
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.375
+     },
+     {
+      "p": 4,
+      "normiert": 0.375
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m6_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.75
+     },
+     {
+      "p": 4,
+      "normiert": 0.75
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m8_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 1.0
+     },
+     {
+      "p": 4,
+      "normiert": 1.0
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.0
+     },
+     {
+      "p": 13,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 13,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.375
+     },
+     {
+      "p": 4,
+      "normiert": 0.375
+     },
+     {
+      "p": 13,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_4_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_2_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_8_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5
+     },
+     {
+      "p": 4,
+      "normiert": 1.0
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_8_4_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 1.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_1_4_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_1_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5
+     },
+     {
+      "p": 4,
+      "normiert": 0.0
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_8_2_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 1.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_3_6_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.375
+     },
+     {
+      "p": 4,
+      "normiert": 0.75
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_8_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 1.0
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_8_2_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 1.0
+     },
+     {
+      "p": 4,
+      "normiert": 0.25
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_1_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5
+     },
+     {
+      "p": 4,
+      "normiert": 0.0
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_8_schmal_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.5076262484267792
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 1.0
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_8_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.25
+     },
+     {
+      "p": 4,
+      "normiert": 1.0
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_8_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5
+     },
+     {
+      "p": 4,
+      "normiert": 1.0
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_pegel-18",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "text": "-18 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_schmal_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.5076262484267792
+     },
+     {
+      "p": 3,
+      "normiert": 0.5878925054658897
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "text": "-24 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_schmal_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.5076262484267792
+     },
+     {
+      "p": 3,
+      "normiert": 0.5878925054658897
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_breit_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.07394958320545213
+     },
+     {
+      "p": 3,
+      "normiert": 0.8409595817601127
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_breit_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.07394958320545213
+     },
+     {
+      "p": 3,
+      "normiert": 0.8409595817601127
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_rand_unten_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 0.40728291653878546
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 13,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_rand_unten_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 0.40728291653878546
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_rand_oben_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.40728291653878546
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 21,
+      "normiert": 0.6666666666666666
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.0625
+     },
+     {
+      "p": 4,
+      "normiert": 0.0625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.125
+     },
+     {
+      "p": 4,
+      "normiert": 0.125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.1875
+     },
+     {
+      "p": 4,
+      "normiert": 0.1875
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m2p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.3125
+     },
+     {
+      "p": 4,
+      "normiert": 0.3125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m3p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.4375
+     },
+     {
+      "p": 4,
+      "normiert": 0.4375
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m4p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5625
+     },
+     {
+      "p": 4,
+      "normiert": 0.5625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.625
+     },
+     {
+      "p": 4,
+      "normiert": 0.625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m5p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.6875
+     },
+     {
+      "p": 4,
+      "normiert": 0.6875
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m6p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.8125
+     },
+     {
+      "p": 4,
+      "normiert": 0.8125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m7_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.875
+     },
+     {
+      "p": 4,
+      "normiert": 0.875
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m7p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.9375
+     },
+     {
+      "p": 4,
+      "normiert": 0.9375
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p5_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.125
+     },
+     {
+      "p": 4,
+      "normiert": 0.125
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m2p5_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.3125
+     },
+     {
+      "p": 4,
+      "normiert": 0.3125
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m5_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.625
+     },
+     {
+      "p": 4,
+      "normiert": 0.625
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m7_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 1.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.875
+     },
+     {
+      "p": 4,
+      "normiert": 0.875
+     }
+    ]
+   }
+  },
+  {
+   "name": "lin_m1p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.125
+     },
+     {
+      "p": 4,
+      "normiert": 0.125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "lin_m2p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.3125
+     },
+     {
+      "p": 4,
+      "normiert": 0.3125
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "lin_m4p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.0
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 2,
+      "normiert": 0.5625
+     },
+     {
+      "p": 4,
+      "normiert": 0.5625
+     },
+     {
+      "p": 13,
+      "text": "-12 dB"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_attack015",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.15
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_attack025",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.25
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_attack030",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.3
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.0
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack010",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.1
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack020",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack035",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.35
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.5
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.5
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.0
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_attack020",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_attack050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.5
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.5
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_breit_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.0
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_breit_attack020",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 0.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_stufe_-6_-17",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -17.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.0
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 5,
+      "normiert": 1.0
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 5,
+      "normiert": 1.0
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.5
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 5,
+      "normiert": 1.0
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.0
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_attack050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 5,
+      "normiert": 1.0
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.5
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_schwelle-8",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 5,
+      "normiert": 1.0
+     },
+     {
+      "p": 6,
+      "normiert": 0.8666666666666667
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_breit",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 5,
+      "normiert": 1.0
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_auf_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.7
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_auf_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.7
+     },
+     {
+      "p": 7,
+      "normiert": 0.7
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.5
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung100_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.5
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung075_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.375
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung050_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.25
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung025_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.125
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung000_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung100_ausloeser_rechts_-20",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -20.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.5
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung050_ausloeser_rechts_-20",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -20.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.25
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung000_ausloeser_links",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "links",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_nur_mitte100_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 1.0
+     },
+     {
+      "p": 20,
+      "normiert": 0.0
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte100_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 1.0
+     },
+     {
+      "p": 20,
+      "normiert": 0.0
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte100_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 1.0
+     },
+     {
+      "p": 20,
+      "normiert": 0.0
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte050_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.75
+     },
+     {
+      "p": 20,
+      "normiert": 0.0
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte050_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.75
+     },
+     {
+      "p": 20,
+      "normiert": 0.0
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte050_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.75
+     },
+     {
+      "p": 20,
+      "normiert": 0.0
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite100_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 1.0
+     },
+     {
+      "p": 20,
+      "normiert": 1.0
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite100_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 1.0
+     },
+     {
+      "p": 20,
+      "normiert": 1.0
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite100_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 1.0
+     },
+     {
+      "p": 20,
+      "normiert": 1.0
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite050_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.75
+     },
+     {
+      "p": 20,
+      "normiert": 1.0
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite050_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.75
+     },
+     {
+      "p": 20,
+      "normiert": 1.0
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite050_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.0
+     },
+     {
+      "p": 3,
+      "normiert": 1.0
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.3333333333333333
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "normiert": 1.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 19,
+      "normiert": 0.75
+     },
+     {
+      "p": 20,
+      "normiert": 1.0
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_frei_intern_ausloeser5000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 5000.0,
+    "ziel": "haupt",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 15,
+      "normiert": 1.0
+     },
+     {
+      "p": 16,
+      "normiert": 0.6666666666666667
+     },
+     {
+      "p": 17,
+      "normiert": 0.8086562440907604
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_frei_intern_ausloeser3000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 3000.0,
+    "ziel": "haupt",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 15,
+      "normiert": 1.0
+     },
+     {
+      "p": 16,
+      "normiert": 0.6666666666666667
+     },
+     {
+      "p": 17,
+      "normiert": 0.8086562440907604
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_frei_intern_ausloeser700",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 700.0,
+    "ziel": "haupt",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 15,
+      "normiert": 1.0
+     },
+     {
+      "p": 16,
+      "normiert": 0.6666666666666667
+     },
+     {
+      "p": 17,
+      "normiert": 0.8086562440907604
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_a020_r020",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 1000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_a000_r000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 1000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.0
+     },
+     {
+      "p": 10,
+      "normiert": 0.0
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_a050_r050",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 1000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.5
+     },
+     {
+      "p": 10,
+      "normiert": 0.5
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_ausloeser2000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 2000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_ausloeser4000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 4000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_frei_ausloeser5000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 5000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     },
+     {
+      "p": 15,
+      "normiert": 1.0
+     },
+     {
+      "p": 16,
+      "normiert": 0.6666666666666667
+     },
+     {
+      "p": 17,
+      "normiert": 0.8086562440907604
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_frei_ausloeser700",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 700.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "promb": [
+     {
+      "p": 139,
+      "normiert": 0.5
+     },
+     {
+      "p": 140,
+      "normiert": 0.0
+     },
+     {
+      "p": 141,
+      "normiert": 1.0
+     },
+     {
+      "p": 1,
+      "normiert": 0.27463624698143957
+     },
+     {
+      "p": 3,
+      "normiert": 0.607969580314773
+     },
+     {
+      "p": 0,
+      "normiert": 0.5
+     },
+     {
+      "p": 6,
+      "normiert": 0.5
+     },
+     {
+      "p": 7,
+      "normiert": 0.3
+     },
+     {
+      "p": 8,
+      "text": "4:1"
+     },
+     {
+      "p": 9,
+      "normiert": 0.2
+     },
+     {
+      "p": 10,
+      "normiert": 0.2
+     },
+     {
+      "p": 11,
+      "text": "0.0 dB"
+     },
+     {
+      "p": 12,
+      "normiert": 0.0
+     },
+     {
+      "p": 142,
+      "normiert": 1.0
+     },
+     {
+      "p": 18,
+      "normiert": 1.0
+     },
+     {
+      "p": 15,
+      "normiert": 1.0
+     },
+     {
+      "p": 16,
+      "normiert": 0.6666666666666667
+     },
+     {
+      "p": 17,
+      "normiert": 0.8086562440907604
+     }
+    ]
+   }
+  }
+ ]
+}

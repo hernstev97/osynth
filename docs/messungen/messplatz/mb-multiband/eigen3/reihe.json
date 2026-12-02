@@ -1,0 +1,7691 @@
+{
+ "abtastrate": 48000,
+ "blockgroesse": 512,
+ "rohdaten": false,
+ "aus": "target/messplatz/mb-eigen3",
+ "titel": "Multiband-Dynamik: dritte Reihe",
+ "kandidaten": {
+  "multiband": {
+   "spec": "eigen:multiband"
+  }
+ },
+ "faelle": [
+  {
+   "name": "d_m1p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "7.5"
+     },
+     {
+      "p": 21,
+      "text": "7.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "10.5"
+     },
+     {
+      "p": 21,
+      "text": "10.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "13.5"
+     },
+     {
+      "p": 21,
+      "text": "13.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "15.0"
+     },
+     {
+      "p": 21,
+      "text": "15.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "16.5"
+     },
+     {
+      "p": 21,
+      "text": "16.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "19.5"
+     },
+     {
+      "p": 21,
+      "text": "19.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "21.0"
+     },
+     {
+      "p": 21,
+      "text": "21.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "22.5"
+     },
+     {
+      "p": 21,
+      "text": "22.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m4p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "27.0"
+     },
+     {
+      "p": 21,
+      "text": "27.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m5p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "33.0"
+     },
+     {
+      "p": 21,
+      "text": "33.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m6p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "39.0"
+     },
+     {
+      "p": 21,
+      "text": "39.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m7p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "45.0"
+     },
+     {
+      "p": 21,
+      "text": "45.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 21,
+      "text": "6"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 21,
+      "text": "6"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "18"
+     },
+     {
+      "p": 21,
+      "text": "18"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "18"
+     },
+     {
+      "p": 21,
+      "text": "18"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "30"
+     },
+     {
+      "p": 21,
+      "text": "30"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "30"
+     },
+     {
+      "p": 21,
+      "text": "30"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m7_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "42"
+     },
+     {
+      "p": 21,
+      "text": "42"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m7_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "42"
+     },
+     {
+      "p": 21,
+      "text": "42"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1p5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "9.0"
+     },
+     {
+      "p": 21,
+      "text": "9.0"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1p5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "9.0"
+     },
+     {
+      "p": 21,
+      "text": "9.0"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "15.0"
+     },
+     {
+      "p": 21,
+      "text": "15.0"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2p5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "15.0"
+     },
+     {
+      "p": 21,
+      "text": "15.0"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p5_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "21.0"
+     },
+     {
+      "p": 21,
+      "text": "21.0"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3p5_pegel+12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "21.0"
+     },
+     {
+      "p": 21,
+      "text": "21.0"
+     },
+     {
+      "p": 30,
+      "text": "12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 21,
+      "text": "6"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "18"
+     },
+     {
+      "p": 21,
+      "text": "18"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m6_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "36"
+     },
+     {
+      "p": 21,
+      "text": "36"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m8_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "48"
+     },
+     {
+      "p": 21,
+      "text": "48"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m1_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 21,
+      "text": "6"
+     },
+     {
+      "p": 30,
+      "text": "-30.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m2_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 30,
+      "text": "-30.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_m3_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "18"
+     },
+     {
+      "p": 21,
+      "text": "18"
+     },
+     {
+      "p": 30,
+      "text": "-30.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_4_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "24"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_2_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "24"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_8_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "24"
+     },
+     {
+      "p": 21,
+      "text": "48"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_8_4_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "48"
+     },
+     {
+      "p": 21,
+      "text": "24"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_1_4_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "6"
+     },
+     {
+      "p": 21,
+      "text": "24"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_1_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "24"
+     },
+     {
+      "p": 21,
+      "text": "6"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_8_2_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "48"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_3_6_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "18"
+     },
+     {
+      "p": 21,
+      "text": "36"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_8_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "48"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_8_2_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "48"
+     },
+     {
+      "p": 21,
+      "text": "12"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_1_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "24"
+     },
+     {
+      "p": 21,
+      "text": "6"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_8_schmal_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "1000"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "48"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_2_8_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "12"
+     },
+     {
+      "p": 21,
+      "text": "48"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_kanten_4_8_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "24"
+     },
+     {
+      "p": 21,
+      "text": "48"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_pegel-18",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 30,
+      "text": "-18"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_schmal_pegel-24",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "1000"
+     },
+     {
+      "p": 19,
+      "text": "1741"
+     },
+     {
+      "p": 30,
+      "text": "-24"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_schmal_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "1000"
+     },
+     {
+      "p": 19,
+      "text": "1741"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_breit_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "50"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 30,
+      "text": "-30.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_breit_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "50"
+     },
+     {
+      "p": 19,
+      "text": "10000"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_rand_unten_pegel-30",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "500"
+     },
+     {
+      "p": 30,
+      "text": "-30.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_rand_unten_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "500"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "d_rand_oben_stumm",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "500"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 39,
+      "text": "An"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p25_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "7.5"
+     },
+     {
+      "p": 21,
+      "text": "7.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "9.0"
+     },
+     {
+      "p": 21,
+      "text": "9.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p75_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "10.5"
+     },
+     {
+      "p": 21,
+      "text": "10.5"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m2p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "15.0"
+     },
+     {
+      "p": 21,
+      "text": "15.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m3p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "21.0"
+     },
+     {
+      "p": 21,
+      "text": "21.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m4p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "27.0"
+     },
+     {
+      "p": 21,
+      "text": "27.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "30"
+     },
+     {
+      "p": 21,
+      "text": "30"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m5p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "33.0"
+     },
+     {
+      "p": 21,
+      "text": "33.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m6p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "39.0"
+     },
+     {
+      "p": 21,
+      "text": "39.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m7_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "42"
+     },
+     {
+      "p": 21,
+      "text": "42"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m7p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "45.0"
+     },
+     {
+      "p": 21,
+      "text": "45.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m1p5_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "9.0"
+     },
+     {
+      "p": 21,
+      "text": "9.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m2p5_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "15.0"
+     },
+     {
+      "p": 21,
+      "text": "15.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m5_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "30"
+     },
+     {
+      "p": 21,
+      "text": "30"
+     }
+    ]
+   }
+  },
+  {
+   "name": "min_m7_neutral",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Minimal"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "42"
+     },
+     {
+      "p": 21,
+      "text": "42"
+     }
+    ]
+   }
+  },
+  {
+   "name": "lin_m1p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Linear"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "9.0"
+     },
+     {
+      "p": 21,
+      "text": "9.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "lin_m2p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Linear"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "15.0"
+     },
+     {
+      "p": 21,
+      "text": "15.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "lin_m4p5_pegel-12",
+   "messung": {
+    "art": "frequenzgang",
+    "laenge_s": 1.0
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Linear"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 20,
+      "text": "27.0"
+     },
+     {
+      "p": 21,
+      "text": "27.0"
+     },
+     {
+      "p": 30,
+      "text": "-12"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_attack015",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.15"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_attack025",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.25"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_attack030",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.3"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.0"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack010",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.1"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack020",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack035",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.35"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_attack050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.5"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_breit_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.5"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.0"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_attack020",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_attack050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.5"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.5"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_breit_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.0"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_ohne_la_breit_attack020",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "Aus"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_stufe_-6_-17",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -17.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-30.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 22,
+      "text": "Expansion"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 22,
+      "text": "Expansion"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.5"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_attack000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 22,
+      "text": "Expansion"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.0"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_attack050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 22,
+      "text": "Expansion"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.5"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_schwelle-8",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 22,
+      "text": "Expansion"
+     },
+     {
+      "p": 23,
+      "text": "-8.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_exp_breit",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 22,
+      "text": "Expansion"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_auf_release000",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "t_auf_release050",
+   "messung": {
+    "art": "sprung",
+    "periode": 48,
+    "pegel_dbfs": [
+     -36.0,
+     -6.0,
+     -36.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     3.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-18.0"
+     },
+     {
+      "p": 24,
+      "text": "12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.5"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung100_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung075_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "0.75"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung050_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "0.5"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung025_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "0.25"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung000_ausloeser_rechts",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "0.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung100_ausloeser_rechts_-20",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -20.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung050_ausloeser_rechts_-20",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "rechts",
+    "pegel_dbfs": [
+     -60.0,
+     -20.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "0.5"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_kopplung000_ausloeser_links",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 300.0,
+    "ziel": "haupt",
+    "kanal": "links",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "0"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_nur_mitte100_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "2.0"
+     },
+     {
+      "p": 33,
+      "text": "Mitte"
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte100_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "2.0"
+     },
+     {
+      "p": 33,
+      "text": "Mitte"
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte100_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "2.0"
+     },
+     {
+      "p": 33,
+      "text": "Mitte"
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte050_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.5"
+     },
+     {
+      "p": 33,
+      "text": "Mitte"
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte050_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.5"
+     },
+     {
+      "p": 33,
+      "text": "Mitte"
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_mitte050_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.5"
+     },
+     {
+      "p": 33,
+      "text": "Mitte"
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite100_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "2.0"
+     },
+     {
+      "p": 33,
+      "text": "Seite"
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite100_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "2.0"
+     },
+     {
+      "p": 33,
+      "text": "Seite"
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite100_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "2.0"
+     },
+     {
+      "p": 33,
+      "text": "Seite"
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite050_signal_links",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.5"
+     },
+     {
+      "p": 33,
+      "text": "Seite"
+     }
+    ]
+   },
+   "kanaele": "links",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite050_signal_mitte",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.5"
+     },
+     {
+      "p": 33,
+      "text": "Seite"
+     }
+    ]
+   },
+   "kanaele": "mitte",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_nur_seite050_signal_seite",
+   "messung": {
+    "art": "kennlinie",
+    "periode": 48,
+    "von_dbfs": -40.0,
+    "bis_dbfs": -10.0,
+    "schritt_db": 10.0,
+    "einschwingen_s": 0.6,
+    "fenster_s": 0.1
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "30"
+     },
+     {
+      "p": 19,
+      "text": "30000"
+     },
+     {
+      "p": 23,
+      "text": "-40.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "100.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 32,
+      "text": "1.5"
+     },
+     {
+      "p": 33,
+      "text": "Seite"
+     }
+    ]
+   },
+   "kanaele": "seite",
+   "ausgaenge": "ms"
+  },
+  {
+   "name": "e_frei_intern_ausloeser5000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 5000.0,
+    "ziel": "haupt",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 35,
+      "text": "An"
+     },
+     {
+      "p": 36,
+      "text": "3000"
+     },
+     {
+      "p": 37,
+      "text": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_frei_intern_ausloeser3000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 3000.0,
+    "ziel": "haupt",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 35,
+      "text": "An"
+     },
+     {
+      "p": 36,
+      "text": "3000"
+     },
+     {
+      "p": 37,
+      "text": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_frei_intern_ausloeser700",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 700.0,
+    "ziel": "haupt",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 35,
+      "text": "An"
+     },
+     {
+      "p": 36,
+      "text": "3000"
+     },
+     {
+      "p": 37,
+      "text": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_a020_r020",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 1000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_a000_r000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 1000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.0"
+     },
+     {
+      "p": 28,
+      "text": "0.0"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_a050_r050",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 1000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.5"
+     },
+     {
+      "p": 28,
+      "text": "0.5"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_ausloeser2000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 2000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_ausloeser4000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 4000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_frei_ausloeser5000",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 5000.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     },
+     {
+      "p": 35,
+      "text": "An"
+     },
+     {
+      "p": 36,
+      "text": "3000"
+     },
+     {
+      "p": 37,
+      "text": "8000"
+     }
+    ]
+   }
+  },
+  {
+   "name": "e_sc_extern_frei_ausloeser700",
+   "messung": {
+    "art": "band",
+    "f_mess_hz": 1000.0,
+    "pegel_mess_dbfs": -40.0,
+    "f_ausloeser_hz": 700.0,
+    "ziel": "sidechain",
+    "pegel_dbfs": [
+     -60.0,
+     -10.0,
+     -60.0
+    ],
+    "dauer_s": [
+     0.3,
+     1.0,
+     2.0
+    ]
+   },
+   "einstellung": {
+    "multiband": [
+     {
+      "p": 0,
+      "text": "Dynamisch"
+     },
+     {
+      "p": 1,
+      "text": "Aus"
+     },
+     {
+      "p": 2,
+      "text": "An"
+     },
+     {
+      "p": 16,
+      "text": "An"
+     },
+     {
+      "p": 18,
+      "text": "200"
+     },
+     {
+      "p": 19,
+      "text": "2000"
+     },
+     {
+      "p": 23,
+      "text": "-30.0"
+     },
+     {
+      "p": 24,
+      "text": "-12.0"
+     },
+     {
+      "p": 25,
+      "text": "4"
+     },
+     {
+      "p": 27,
+      "text": "0.2"
+     },
+     {
+      "p": 28,
+      "text": "0.2"
+     },
+     {
+      "p": 26,
+      "text": "0.0"
+     },
+     {
+      "p": 29,
+      "text": "0.0"
+     },
+     {
+      "p": 34,
+      "text": "Sidechain"
+     },
+     {
+      "p": 35,
+      "text": "An"
+     },
+     {
+      "p": 36,
+      "text": "3000"
+     },
+     {
+      "p": 37,
+      "text": "8000"
+     }
+    ]
+   }
+  }
+ ]
+}
