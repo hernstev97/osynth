@@ -33,6 +33,8 @@ pub(crate) const HOEHE: f32 = 160.0;
 const UEBER_FUSS: f32 = 22.0;
 /// Abstand der Linie des freien Erkennungsbereichs über dem Feld
 const LINIE_UEBER: f32 = 21.0;
+/// Breite eines Griffs am freien Erkennungsbereich
+const GRIFF_B: f32 = 18.0;
 /// Mitten der fünf Regler (x im Feld) und ihre gemeinsame Höhe
 const REGLER_X: [f32; 5] = [56.0, 141.0, 230.0, 314.0, 403.0];
 const REGLER_Y: f32 = 45.0;
@@ -432,7 +434,7 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
             rack::flaeche_senkrecht(&p, r, 4.0, heller(PAL.schalter[0], auf), heller(PAL.schalter[1], auf));
             if b.abhoeren {
                 let streifen = Rect::from_min_max(pos2(r.left() + 1.5, r.top() + 2.5), pos2(r.left() + 4.5, r.bottom() - 2.5));
-                vorbild::gluehen(&p, streifen.center(), 2.0, 5.0, deck(PAL.akzent, 0.4));
+                vorbild::schatten(&p, streifen.expand(1.0), 2.0, Vec2::ZERO, 6.0, deck(PAL.akzent, 0.32));
                 p.rect_filled(streifen, 1.5, PAL.akzent);
             }
             p.text(r.center(), Align2::CENTER_CENTER, "Abhören", schrift.clone(), if b.abhoeren { PAL.text_hell } else { PAL.text_matt });
@@ -553,7 +555,7 @@ fn freie_linie(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld, z: &
         p.line_segment([pos2(xs, y), pos2(xs, feld.top() + 12.0)], Stroke::new(1.0, hex(0x525252)));
     }
     // Stück dazwischen
-    let mr = Rect::from_min_max(pos2(xa + 6.0, y - 5.0), pos2((xb - 6.0).max(xa + 7.0), y + 5.0));
+    let mr = Rect::from_min_max(pos2(xa + GRIFF_B, y - 5.0), pos2((xb - GRIFF_B).max(xa + GRIFF_B + 1.0), y + 5.0));
     let mresp = ui.interact(mr, id.with("beide"), Sense::click_and_drag());
     let mname = format!("Band {n} Erkennungsbereich");
     mresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &mname));
@@ -562,8 +564,10 @@ fn freie_linie(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld, z: &
     let platz = b.platz;
     let gezogen = |z: &Zustand, art: ZiehArt| z.zieh.as_ref().is_some_and(|zi| zi.platz == platz && zi.art == art);
     let betont = mresp.hovered() || gezogen(z, ZiehArt::ScBeide);
-    p.line_segment([pos2(xa, y), pos2(xb, y)], Stroke::new(4.0, misch(farbe, hex(0x000000), 0.35)));
-    p.line_segment([pos2(xa, y - 1.0), pos2(xb, y - 1.0)], Stroke::new(1.5, if betont { heller(farbe, 40) } else { farbe }));
+    // 4 Punkte dick in der kräftigen Farbe des Bands, oben eine hellere Kante
+    let kraeftig = super::kurvenfarbe(b.platz);
+    p.line_segment([pos2(xa, y), pos2(xb, y)], Stroke::new(4.0, if betont { heller(kraeftig, 30) } else { kraeftig }));
+    p.line_segment([pos2(xa, y - 1.5), pos2(xb, y - 1.5)], Stroke::new(1.0, misch(kraeftig, farbe, 0.7)));
     let mut bedienen = |ui: &mut Ui, resp: &Response, art: ZiehArt, z: &mut Zustand| {
         if resp.hovered() || resp.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -583,21 +587,31 @@ fn freie_linie(ui: &mut Ui, plan: &Plan, m: &mut MbEinstellung, u: &Umfeld, z: &
         let _ = ui;
     };
     bedienen(ui, &mresp, ZiehArt::ScBeide, z);
-    // Griffe: Dreiecke, die Spitze zeigt nach unten auf die Linie
+    // Griffe: rechtwinklige Dreiecke mit runden Ecken, mittig auf der Linie; die senkrechte Kante
+    // liegt außen auf der Grenze des Bereichs (unten links bzw. oben rechts der rechte Winkel)
     for (obere, x) in [(false, xa), (true, xb)] {
         let art = if obere { ZiehArt::ScBis } else { ZiehArt::ScVon };
-        let r = Rect::from_center_size(pos2(x, y - 2.0), vec2(14.0, 16.0));
+        let s = if obere { -1.0 } else { 1.0 };
+        let r = Rect::from_two_pos(pos2(x, y - 9.0), pos2(x + s * GRIFF_B, y + 9.0));
         let resp = ui.interact(r, id.with(obere), Sense::click_and_drag());
         let name = format!("Band {n} Erkennung {}", if obere { "bis" } else { "von" });
         let wert = if obere { bis } else { von };
         resp.widget_info(|| egui::WidgetInfo::slider(true, wert, &name));
         let aktiv = resp.hovered() || gezogen(z, art);
-        let f = if aktiv { hex(0xe6e6e6) } else { hex(0xb8b8b8) };
-        // rechtwinkliges Dreieck: die senkrechte Kante am Bereich
-        let s = if obere { -1.0 } else { 1.0 };
-        let dreieck = vec![pos2(x, y - 9.0), pos2(x, y + 5.0), pos2(x - s * 12.0, y - 9.0)];
-        vorbild::schatten(&p, Rect::from_center_size(pos2(x - s * 4.0, y - 3.0), vec2(10.0, 10.0)), 3.0, vec2(0.0, 1.0), 4.0, Color32::from_black_alpha(120));
-        p.add(egui::Shape::convex_polygon(dreieck, f, Stroke::new(1.0, hex(0x2a2a2a))));
+        let (hell, dunkel) = if aktiv { (hex(0xececec), hex(0xc4c4c4)) } else { (hex(0xcdcdcd), hex(0xa2a2a2)) };
+        // Ecken: außen oben, außen unten, innen (unten beim linken Griff, oben beim rechten)
+        let ecken = [pos2(x + s * 2.0, y - 6.5), pos2(x + s * 2.0, y + 6.5), pos2(x + s * (GRIFF_B - 3.0), if obere { y - 6.5 } else { y + 6.5 })];
+        let mut wolke = Vec::with_capacity(36);
+        for e in ecken {
+            for k in 0..12 {
+                let w = (30.0 * k as f32).to_radians();
+                wolke.push(e + vec2(w.cos(), w.sin()) * 2.0);
+            }
+        }
+        let umriss = teile::huelle(wolke);
+        p.add(egui::Shape::convex_polygon(umriss.iter().map(|q| *q + vec2(0.0, 1.5)).collect(), Color32::from_black_alpha(110), Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(umriss.clone(), hex(0x1c1c1c), Stroke::new(2.0, hex(0x1c1c1c))));
+        rack::verlauf_flaeche(&p, &umriss, 1, |q| misch(hell, dunkel, ((q.y - (y - 8.5)) / 17.0).clamp(0.0, 1.0)));
         if aktiv {
             let text = mp::bereich(mp::band(b.platz, mp::SC_VON)).map(|bb| bb.text(wert)).unwrap_or_default();
             teile::schild_zeilen(&p, &PAL, pos2(x, y - 34.0), &[&text], plan.display);

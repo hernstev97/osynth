@@ -125,11 +125,19 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
     let aktiv = crate::presets::aktives_preset(&ctx, &d.pl.id);
     let label = aktiv.clone().unwrap_or_else(|| "Grundeinstellung".to_string());
     let mut schritt = 0i32;
-    if vorbild::symbolknopf(ui, &PAL, id.with("preset-vor"), knopf(x_preset_vor), Symbol::PfeilLinks, "Voriges Preset", Some(PAL.text), false).clicked() {
-        schritt = -1;
-    }
-    if vorbild::symbolknopf(ui, &PAL, id.with("preset-nach"), knopf(plan.x(K_PRESET_NACH)), Symbol::PfeilRechts, "Nächstes Preset", Some(PAL.text), false).clicked() {
-        schritt = 1;
+    // gefüllte Dreiecke wie im Vorbild
+    for (r, richtung, name, salz) in [(knopf(x_preset_vor), -1i32, "Voriges Preset", "preset-vor"), (knopf(plan.x(K_PRESET_NACH)), 1, "Nächstes Preset", "preset-nach")] {
+        let resp = ui.interact(r, id.with(salz), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if resp.hovered() {
+            p.rect_filled(r, 4.0, heller(hex(0x3a3a3a), 14));
+        }
+        let (c, s) = (r.center(), richtung as f32);
+        p.add(egui::Shape::convex_polygon(vec![c + vec2(-3.5 * s, -5.5), c + vec2(-3.5 * s, 5.5), c + vec2(3.5 * s, 0.0)], if resp.hovered() { PAL.text_hell } else { PAL.text }, Stroke::NONE));
+        if resp.clicked() {
+            schritt = richtung;
+        }
+        resp.on_hover_text(name);
     }
     if schritt != 0 {
         let liste = crate::presets::geraet_listen(d.pl);

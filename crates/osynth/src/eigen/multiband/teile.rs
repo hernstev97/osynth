@@ -86,7 +86,8 @@ pub fn zweiteiler(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, texte: [&str; 
         p.line_segment([pos2(h.left() + 3.0, h.top() + 0.5), pos2(h.right() - 3.0, h.top() + 0.5)], Stroke::new(1.0, heller(o, 14)));
         let streifen = if i == 0 { Rect::from_min_max(pos2(h.left() + 1.5, h.top() + 2.5), pos2(h.left() + 4.5, h.bottom() - 2.5)) } else { Rect::from_min_max(pos2(h.right() - 4.5, h.top() + 2.5), pos2(h.right() - 1.5, h.bottom() - 2.5)) };
         if an {
-            vorbild::gluehen(&p, streifen.center(), 2.0, 5.0, deck(pal.akzent, 0.4));
+            // Schein in der Form des Streifens (ein runder Schein zeichnet bei krummer Skalierung ein Kreuz)
+            vorbild::schatten(&p, streifen.expand(1.0), 2.0, egui::Vec2::ZERO, 6.0, deck(pal.akzent, 0.32));
             p.rect_filled(streifen, 1.5, pal.akzent);
         }
         let farbe = if an { pal.text_hell } else if resp.hovered() { pal.text } else { pal.text_matt };
