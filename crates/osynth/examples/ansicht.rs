@@ -87,6 +87,12 @@
 //! `eq-umgangen`, `eq-vorbild`, `eq-vorbild-band`, `eq-bausteine` (Breite × Höhe ist die
 //! Fenstergröße, Vorgabe 1149 × 690); mit der ganzen App `eq-app`, `eq-app-kette`, `eq-app-mixer`.
 //!
+//! Multiband-Dynamik im Aussehen ihres Vorbilds (OSY-61, `ansicht_teile/multiband.rs`): `mb-leer`,
+//! `mb-drei`, `mb-band`, `mb-experte`, `mb-luecke`, `mb-regelung`, `mb-ueber`, `mb-teilen`,
+//! `mb-mehrere`, `mb-analyzer`, `mb-ausgang`, `mb-kontext`, `mb-umgangen`, `mb-sechs`,
+//! `mb-vorbild`, `mb-vorbild-band` (Breite × Höhe ist die Fenstergröße, Vorgabe 900 × 584); mit
+//! der ganzen App `mb-app`, `mb-app-kette`.
+//!
 //! `demo-<ansicht>` zeigt die Demo wie `osynth --demo <ansicht>` (z. B. `demo-projekt`: Projektmenü
 //! offen, `demo-export`: Export-Dialog).
 //! Mit `OSYNTH_BILD_DEMO=1` laufen die Szenen `einstellungen-*` und `bibliothek*` über dem
@@ -111,6 +117,8 @@ mod mixer_zustaende;
 mod dialoge;
 #[path = "ansicht_teile/kanal_eq.rs"]
 mod kanal_eq;
+#[path = "ansicht_teile/multiband.rs"]
+mod multiband;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -127,16 +135,21 @@ fn main() {
     if kanal_eq::dabei(&szene) && !kanal_eq::app_szene(&szene) {
         return kanal_eq::bild(&aus, b, h, ppp, &szene);
     }
+    // Multiband-Dynamik im Aussehen des Vorbilds (OSY-61): das Fenster allein
+    if multiband::dabei(&szene) && !multiband::app_szene(&szene) {
+        return multiband::bild(&aus, b, h, ppp, &szene);
+    }
     // Paket M (UI-Feinschliff): Zustände von Mixer und Geräte-Kette mit ausgedachtem Status
     if szene.starts_with("m-") {
         return mixer_zustaende::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
-    let demo = bild_demo || kanal_eq::app_szene(&szene) || dialoge::dabei(&szene) || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
+    let demo = bild_demo || kanal_eq::app_szene(&szene) || multiband::app_szene(&szene) || dialoge::dabei(&szene) || antworten_projekt::demo(&szene) || szene.starts_with("demo-") || matches!(szene.as_str(), "arrangement" | "pianoroll-demo" | "mixer-demo" | "regler-demo" | "raster-demo" | "bildlauf-arrangement" | "bildlauf-arrangement-aus" | "kuerzel-overlay" | "clip-farben" | "presets-ketten" | "export-stems" | "kanal-werkzeug" | "limiter" | "limiter-erweitert" | "spur-einfrieren" | "multi-out-mixer") || ["sidechain", "automation", "tempo", "varispeed"].iter().any(|v| szene.starts_with(v));
     let start = match szene.as_str() {
         _ if bild_demo => Start::Demo(None),
         s if kanal_eq::app_szene(s) => Start::Demo(Some(if s == "eq-app-mixer" { "mixer".into() } else { "arrangement".into() })),
+        s if multiband::app_szene(s) => Start::Demo(Some("arrangement".into())),
         s if dialoge::dabei(s) => dialoge::start(s, &projekt, &aus),
         s if antworten_projekt::demo(s) => Start::Demo(None),
         s if s.starts_with("demo-") => Start::Demo(Some(s["demo-".len()..].into())),
@@ -201,6 +214,7 @@ fn main() {
     match szene.as_str() {
         "werkzeugmenue" | "werkzeugmenue-t" | "werkzeugmenue-strg-t" | "marquee" | "blende" | "werkzeuge-gemerkt" | "ueberblendung" => werkzeug_szene(&mut hh, &szene, &klick),
         s if kanal_eq::app_szene(s) => kanal_eq::app(&mut hh, s, &klick),
+        s if multiband::app_szene(s) => multiband::app(&mut hh, s, &klick),
         "kuerzel-overlay" => {
             taste(&mut hh, Key::F1, Modifiers::NONE);
             for _ in 0..3 {
