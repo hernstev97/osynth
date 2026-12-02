@@ -10,9 +10,11 @@
 //!   besser als 1e-9 (Test).
 //! * **Leistung** je Kanal als Mittel der Quadrate, beide Kanäle mit Gewicht 1 addiert,
 //!   Lautheit `−0,691 + 10·log10(Leistung)` LUFS.
-//! * **Zeitraster:** Teilblöcke von 25 ms. Momentan ist das Mittel über die letzten 16
-//!   Teilblöcke, Kurzzeit über die letzten 120; beide sind damit 40-mal je Sekunde neu. Ein
-//!   Torblock ist 400 ms lang (16 Teilblöcke) und beginnt alle 100 ms (75 % Überlappung).
+//! * **Zeitraster:** Teilblöcke von 10 ms. Momentan ist das Mittel über die letzten 40
+//!   Teilblöcke, Kurzzeit über die letzten 300; beide sind damit 100-mal je Sekunde neu. Ein
+//!   Torblock ist 400 ms lang und beginnt alle 100 ms (75 % Überlappung). Das feine Raster
+//!   braucht es für die Höchstwerte: Ein Ton von 400 ms Dauer fällt so bis auf 5 ms in ein
+//!   Fenster (Fehler höchstens 0,06 LU; EBU Tech 3341 verlangt ±0,1).
 //! * **Integriert:** absolutes Tor bei −70 LUFS, dann relatives Tor 10 LU unter dem Mittel der
 //!   Blöcke über dem absoluten Tor; das Ergebnis ist das Leistungsmittel der Blöcke über beiden.
 //! * **Lautheitsbereich:** Kurzzeitwerte alle 100 ms, absolutes Tor −70 LUFS, relatives Tor
@@ -28,17 +30,18 @@
 //!
 //! ## Echtzeit
 //! Reserviert beim Anlegen (zwei Histogramme, zusammen etwa 40 kB), danach nicht mehr. Je
-//! Sample vier Biquads; die Tore rechnen zehnmal je Sekunde über 1600 Fächer.
+//! Sample vier Biquads; je Teilblock 680 Additionen; die Tore rechnen zehnmal je Sekunde über
+//! 1600 Fächer.
 use std::f64::consts::PI;
 
 /// Unter diesem Wert gilt eine Lautheit als „keine“ (Stille, noch nichts gemessen).
 pub const KEINE: f32 = -200.0;
 
-const TEILBLOCK_S: f64 = 0.025;
-const TEILE_MOMENTAN: usize = 16;
-const TEILE_KURZZEIT: usize = 120;
+const TEILBLOCK_S: f64 = 0.010;
+const TEILE_MOMENTAN: usize = 40;
+const TEILE_KURZZEIT: usize = 300;
 /// alle so viele Teilblöcke beginnt ein Torblock (100 ms)
-const TEILE_TORSCHRITT: usize = 4;
+const TEILE_TORSCHRITT: usize = 10;
 const TOR_ABSOLUT: f64 = -70.0;
 const FACH_LU: f64 = 0.05;
 const FACH_UNTEN: f64 = -70.0;

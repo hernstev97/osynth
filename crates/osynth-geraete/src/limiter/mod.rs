@@ -325,7 +325,7 @@ impl Limiter {
             oben_sc: ringe(oben_lang),
             trans_halten: halten(KASKADE_FAKTOR * la_max + 1),
             trans_glatt: [Dreieck::neu(KASKADE_FAKTOR * la_max), Dreieck::neu(KASKADE_FAKTOR * la_max)],
-            wache: [Wache::neu(), Wache::neu()],
+            wache: [Wache::neu(sr), Wache::neu(sr)],
             ein_ring: ringe(latenz + 1),
             dither_z: [Dither::neu(0), Dither::neu(1)],
             lautheit: Lautheitsmesser::neu(sr),
@@ -548,15 +548,23 @@ impl Geraet for Limiter {
             let mut v_db = [0.0f64; 2];
             for k in 0..2 {
                 let mut p = if tp { self.spitze[k].schritt(key[k]) } else { self.spitze[k].schritt_nur_sample(key[k]) };
+                // Lücken zwischen den Halbwellen: Hüllkurve zeitgleich zur Spitze, begrenzt auf
+                // die Spitze der letzten 30 ms
+                let mut luecke = 0.0;
                 if huellkurve {
-                    // Hüllkurve zeitgleich zur Spitze, begrenzt auf die Spitze der letzten 30 ms
                     let e_alt = self.huell_ring[k].alt(VERZUG - 1);
                     self.huell_ring[k].schreiben(self.phasen[k].huellkurve(key[k]));
                     let gehalten = self.spitze_halten[k].schritt(p);
-                    p = p.max((e_alt * HUELLKURVE_RAND).min(gehalten));
+                    luecke = (e_alt * HUELLKURVE_RAND).min(gehalten);
+                    p = p.max(luecke);
                 }
                 let p = p * ziel_kehrwert;
-                self.anf_ring[k].schreiben(if p > 1.0 { 1.0 - 1.0 / p } else { 0.0 });
+                // Für die Transientenstufe: ohne Überabtastung die ganze Spitze (sie ist dann der
+                // Detektor). Mit Überabtastung sieht die Stufe die Samples der hohen Rate selbst;
+                // von hier kommt nur der Lückenfüller, der sich langsam ändert. Eine Treppe im
+                // Takt der Basisrate würde sonst zurückfalten, was die Überabtastung gewinnt.
+                let fuer_trans = if stufen > 0 { luecke * ziel_kehrwert } else { p };
+                self.anf_ring[k].schreiben(if fuer_trans > 1.0 { 1.0 - 1.0 / fuer_trans } else { 0.0 });
                 let u = if p > 1.0 { db(p) } else { 0.0 };
                 v_db[k] = self.huell_halten[k].schritt(u);
             }

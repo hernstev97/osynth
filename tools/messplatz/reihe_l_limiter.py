@@ -30,15 +30,17 @@ ORIGINAL = f"vst3:{HOME}/.vst3/yabridge/FabFilter Pro-L 2.vst3"
 STILE = ["transparent", "punchy", "dynamic", "allround", "aggressive", "modern", "bus", "safe"]
 # eigener Stil je Stil des Originals (Index in `LimiterStil::ALLE`); siehe `osynth_modell::LimiterStil`
 EIGEN_STIL = {
-    "transparent": 1, "punchy": 5, "dynamic": 6, "allround": 7,
-    "aggressive": 8, "modern": 0, "bus": 9, "safe": 4,
+    "transparent": 1, "punchy": 5, "dynamic": 2, "allround": 6,
+    "aggressive": 3, "modern": 0, "bus": 7, "safe": 4,
 }
+# Wortbreite: Stufe des Originals (0 Aus, 1 … 5 = 16, 18, 20, 22, 24 Bit) → Stufe von `LimiterDither`
+EIGEN_DITHER = {0: 0, 1: 1, 2: 3, 3: 4, 4: 5, 5: 2}
 OS_NAMEN = ["aus", "2x", "4x", "8x", "16x", "32x"]
 
-# Release des Originals: normierter Wert → Anzeige (aus der Referenzreihe, Fälle `bereich_*`
-# und die Release-Fälle). Vor dem ersten Lauf nur der bekannte Punkt 400 ms.
+# Release des Originals: normierter Wert → Anzeige (in der Referenzreihe gelesen: der Reglerweg
+# ist (19 · n)³ ms bis etwa 5 s, das Ende liegt bei 10 s)
 RELEASE_NORMIERT = {"r000": 0.0, "r020": 0.2, "r039": 0.387798, "r060": 0.6, "r100": 1.0}
-RELEASE_MS = {"r000": 0.0, "r020": 51.0, "r039": 400.0, "r060": 2000.0, "r100": 10000.0}
+RELEASE_MS = {"r000": 0.0, "r020": 54.87, "r039": 400.0, "r060": 1481.0, "r100": 10000.0}
 
 GRUND = dict(stil="modern", lookahead_ms=0.18, attack_ms=275.0, release="r039", link_t=0.75, link_r=1.0,
              os=0, tp=True, dither=0, shaping=2, dc=False, unity=False, audition=False,
@@ -91,8 +93,7 @@ def eigen_schritte(e, alt):
         t(4, e["attack_ms"]), t(5, RELEASE_MS[e["release"]]),
         t(6, min(e["link_t"], 1.0)), t(7, min(e["link_r"], 1.0)),
         t(8, e["os"]), t(9, int(e["tp"])), t(10, int(e["dc"])),
-        # Dither des Originals: 0 Aus, 1 … 5 = 24, 22, 20, 18, 16 Bit (so in der Referenz gelesen)
-        t(11, e["dither"]), t(14, e["shaping"]),
+        t(11, EIGEN_DITHER[e["dither"]]), t(14, e["shaping"]),
         t(12, int(e["unity"])), t(13, int(e["audition"])),
         t(0, e["gain_db"]), t(1, e["out_db"]),
     ]

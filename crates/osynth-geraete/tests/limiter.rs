@@ -251,3 +251,346 @@ fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
         }
     }
 }
+
+#[test]
+fn einheit_und_differenz_abhoeren() {
+    let n = 48_000;
+    let leise = messung::sinus(1000.0, SR, linear(-24.0), n);
+    // 1:1 Abhören nimmt die Verstärkung am Ausgang weg: −24 + 12 − 1 − 12 = −25 dBFS
+    let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, einheit_abhoeren: true, ..Default::default() };
+    let (ol, _, g) = rechnen(&e, leise.clone(), leise.clone());
+    assert!((spitze_db(&ol[24_000..]) + 25.0).abs() < 0.01, "1:1: {}", spitze_db(&ol[24_000..]));
+    // die Anzeige zeigt weiter den Pegel mit dem eingestellten Deckel (−13 dBFS)
+    assert!((g.anzeige.limiter.spitze_hoechst_db.lesen() + 13.0).abs() < 0.01, "Anzeige bei 1:1: {}", g.anzeige.limiter.spitze_hoechst_db.lesen());
+
+    // Differenz abhören: unter dem Deckel bleibt nichts übrig
+    let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, differenz_abhoeren: true, ..Default::default() };
+    let (ol, _, _) = rechnen(&e, leise.clone(), leise.clone());
+    assert!(ol.iter().all(|v| *v == 0.0), "Differenz unter dem Deckel: Spitze {}", spitze_db(&ol));
+    // 6 dB über dem Deckel (Stil Klar, eingeschwungen): die Differenz ist der Ton mit dem, was
+    // fehlt: (10^(6/20) − 1) · Deckel = −1,04 dBFS
+    let laut = messung::sinus(1000.0, SR, linear(-6.0), 96_000);
+    let (ol, _, g) = rechnen(&e, laut.clone(), laut.clone());
+    let d = spitze_db(&ol[72_000..]);
+    assert!((d - db((linear(6.0) - 1.0) * linear(-1.0))).abs() < 0.05, "Differenz: {d:.3} dBFS");
+    assert!(messung::db(messung::thd_n(&ol[72_000..92_000], 1000.0, SR)) < -80.0, "die Differenz ist hier ein reiner Ton");
+    // die Anzeige zeigt den begrenzten Ausgang, nicht die Differenz
+    assert!((g.anzeige.limiter.spitze_hoechst_db.lesen() + 1.0).abs() < 0.02);
+    // beides zusammen: Differenz ohne die Verstärkung
+    let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, differenz_abhoeren: true, einheit_abhoeren: true, ..Default::default() };
+    let (o2, _, _) = rechnen(&e, laut.clone(), laut);
+    assert!((spitze_db(&o2[72_000..]) - (d - 12.0)).abs() < 0.05);
+}
+
+#[test]
+fn dc_filter_wie_gemessen() {
+    // Gleichanteil verschwindet
+    let dc = vec![0.25f32; 144_000];
+    let e = LimiterEinstellung { dc_filter: true, deckel_db: 0.0, ..Default::default() };
+    let (o, _, _) = rechnen(&e, dc.clone(), dc);
+    assert!(o[143_999].abs() < 1e-4, "Rest {}", o[143_999]);
+    // 1. Ordnung bei 1,46 Hz: −0,092 dB bei 10 Hz, −0,023 dB bei 20 Hz (OSY-87), nichts bei 1 kHz
+    for (hz, soll) in [(10.0, -0.092), (20.0, -0.023), (1000.0, 0.0)] {
+        let sig = messung::sinus(hz, SR, 0.25, 192_000);
+        let (o, _, _) = rechnen(&e, sig.clone(), sig.clone());
+        let v = messung::uebertragung(&sig[96_000 - LATENZ..192_000 - LATENZ], &o[96_000..], hz, SR);
+        let betrag_db = messung::db((v.re * v.re + v.im * v.im).sqrt());
+        assert!((betrag_db - soll).abs() < 0.004, "{hz} Hz: {betrag_db:.4} dB statt {soll}");
+    }
+    // ausgeschaltet: der Gleichanteil bleibt
+    let dc = vec![0.25f32; 48_000];
+    let (o, _, _) = rechnen(&LimiterEinstellung { deckel_db: 0.0, ..Default::default() }, dc.clone(), dc);
+    assert_eq!(o[47_999], 0.25);
+}
+
+#[test]
+fn kopplung_wirkt_getrennt_auf_transienten_und_release() {
+    // links: 200 ms lang 10 dB über dem Deckel (6 kHz), rechts: leiser Dauerton weit unter dem Deckel
+    let n = 48_000;
+    let ein = 9600;
+    let aus = ein + 9600;
+    let l: Vec<f32> = (0..n).map(|i| if (ein..aus).contains(&i) { (TAU * 6000.0 / SR * i as f64).sin() as f32 * linear(-2.0) as f32 } else { 0.0 }).collect();
+    let r = messung::sinus(1000.0, SR, linear(-40.0), n);
+    // Pegel des rechten Kanals über 2 ms ab der Stelle `ab` (am Ausgang), in dB gegenüber unbegrenzt
+    let rechts = |kt: f64, kr: f64, ab: usize| {
+        let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: 0.0, stil: LimiterStil::Transparent, lookahead_ms: 0.18, attack_ms: 275.0, release_ms: 400.0, kopplung_transienten: kt, kopplung_release: kr, ..Default::default() };
+        let (_, or, _) = rechnen(&e, l.clone(), r.clone());
+        let stueck = &or[ab + LATENZ..ab + LATENZ + 96];
+        messung::db(messung::effektivwert(stueck)) - (-40.0 + 12.0 - 3.01)
+    };
+    let im_burst = aus - 480; // 10 ms vor dem Ende der Überschreitung
+    let danach = aus + 240; // 5 ms danach: nur noch die Hüllstufe
+    // nichts gekoppelt: rechts bleibt unberührt
+    assert!(rechts(0.0, 0.0, im_burst).abs() < 0.05 && rechts(0.0, 0.0, danach).abs() < 0.05);
+    // alles gekoppelt: rechts geht ganz mit (10 dB im Burst, danach der Stand der Hüllstufe)
+    let (voll_im, voll_danach) = (rechts(1.0, 1.0, im_burst), rechts(1.0, 1.0, danach));
+    assert!((voll_im + 10.0).abs() < 0.3, "voll gekoppelt im Burst: {voll_im:.2} dB");
+    assert!(voll_danach < -4.0 && voll_danach > -9.9, "voll gekoppelt danach: {voll_danach:.2} dB");
+    // nur Transienten gekoppelt: im Burst ganz, danach nichts
+    let (t_im, t_danach) = (rechts(1.0, 0.0, im_burst), rechts(1.0, 0.0, danach));
+    assert!((t_im + 10.0).abs() < 0.3 && t_danach.abs() < 0.1, "nur Transienten: {t_im:.2} / {t_danach:.2} dB");
+    // nur Release gekoppelt: rechts bekommt nur den Teil der Hüllstufe, im Burst und danach gleich
+    let (r_im, r_danach) = (rechts(0.0, 1.0, im_burst), rechts(0.0, 1.0, danach));
+    assert!(r_im > -9.9 && r_im < -4.0, "nur Release im Burst: {r_im:.2} dB");
+    assert!((r_danach - voll_danach).abs() < 0.2, "nur Release danach: {r_danach:.2} statt {voll_danach:.2} dB");
+    // halbe Kopplung liegt dazwischen
+    let halb = rechts(0.5, 0.5, im_burst);
+    assert!(halb < -2.0 && halb > voll_im + 1.0, "halb gekoppelt: {halb:.2} dB");
+}
+
+#[test]
+fn sidechain_loest_aus() {
+    let n = 48_000;
+    let haupt = messung::sinus(1000.0, SR, linear(-30.0), n);
+    let laut = messung::sinus(300.0, SR, linear(-6.0), n);
+    let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: 0.0, sidechain_ausloeser: true, ..Default::default() };
+    // mit Quelle: der leise Ton wird um das gedrückt, was die Sidechain über dem Deckel liegt (6 dB)
+    let (ol, _, g) = rechnen_mit(&e, haupt.clone(), haupt.clone(), Some((&laut, &laut)), 512);
+    let pegel = spitze_db(&ol[36_000..]);
+    assert!((pegel - (-30.0 + 12.0 - 6.0)).abs() < 0.1, "mit Sidechain: {pegel:.2} dBFS");
+    assert!(g.anzeige.limiter.sidechain_aktiv.load(Ordering::Relaxed));
+    assert!(messung::db(messung::thd_n(&ol[36_000..46_000], 1000.0, SR)) < -80.0, "das Signal selbst bleibt sauber");
+    // Schalter an, aber keine Quelle: das eigene Signal löst aus (hier: nichts)
+    let (ol, _, g) = rechnen(&e, haupt.clone(), haupt.clone());
+    assert!((spitze_db(&ol[36_000..]) + 18.0).abs() < 0.01);
+    assert!(!g.anzeige.limiter.sidechain_aktiv.load(Ordering::Relaxed));
+    // Schalter aus: die Sidechain wird nicht gehört
+    let aus = LimiterEinstellung { sidechain_ausloeser: false, ..e.clone() };
+    let (ol, _, _) = rechnen_mit(&aus, haupt.clone(), haupt.clone(), Some((&laut, &laut)), 512);
+    assert!((spitze_db(&ol[36_000..]) + 18.0).abs() < 0.01);
+    // das Signal ist lauter als die Sidechain: der Deckel hält trotzdem (Wachstufe)
+    let (ol, or, _) = rechnen_mit(&LimiterEinstellung { deckel_db: -1.0, ..e }, laut.clone(), laut.clone(), Some((&haupt, &haupt)), 512);
+    assert!(spitze_db(&ol) <= -1.0 + 1e-5 && db(wahre_spitze_anhang2(&or)) <= -1.0 + 0.001);
+}
+
+#[test]
+fn dither_rundet_auf_das_raster_und_bleibt_unter_dem_deckel() {
+    let stille = vec![0.0f32; 48_000];
+    // aus: Stille bleibt Stille
+    let (o, _, _) = rechnen(&LimiterEinstellung::default(), stille.clone(), stille.clone());
+    assert!(o.iter().all(|v| *v == 0.0));
+    let laut = messung::sinus(997.0, SR, 0.9, 48_000);
+    let fast_fs4: Vec<f32> = (0..48_000).map(|i| (TAU * 0.24998 * i as f64).sin() as f32 * 0.9).collect();
+    for dither in [LimiterDither::Bit16, LimiterDither::Bit18, LimiterDither::Bit20, LimiterDither::Bit22, LimiterDither::Bit24] {
+        let bits = dither.bits().unwrap();
+        let skala = (1u64 << (bits - 1)) as f64;
+        for dither_form in LimiterDitherForm::ALLE {
+            let e = LimiterEinstellung { dither, dither_form, verstaerkung_db: 12.0, deckel_db: -1.0, ..Default::default() };
+            // Stille: Rauschen auf dem Raster, links und rechts verschieden
+            let (ol, or, _) = rechnen(&e, stille.clone(), stille.clone());
+            assert!(ol.iter().chain(&or).all(|v| (*v as f64 * skala).fract() == 0.0), "{dither:?} {dither_form:?}: nicht auf dem Raster");
+            let rms = (ol[1000..].iter().map(|v| (*v as f64 * skala).powi(2)).sum::<f64>() / 47_000.0).sqrt();
+            let soll = [0.5, 0.75, 1.7, 4.16][dither_form as usize];
+            assert!((rms / soll - 1.0).abs() < 0.08, "{dither:?} {dither_form:?}: Rauschen {rms:.3} LSB statt {soll}");
+            assert!(ol != or, "links und rechts gleich");
+            // am Deckel: Samples und wahre Spitze bleiben unter dem Deckel
+            for sig in [&laut, &fast_fs4] {
+                let (ol, or, _) = rechnen(&e, sig.clone(), sig.clone());
+                assert!(ol.iter().all(|v| (*v as f64 * skala).fract() == 0.0));
+                let sp = spitze_db(&ol).max(spitze_db(&or));
+                let tp = db(wahre_spitze_anhang2(&ol).max(wahre_spitze_anhang2(&or)));
+                assert!(sp <= -1.0 && tp <= -1.0, "{dither:?} {dither_form:?}: Spitze {sp:.4}, wahre Spitze {tp:.4} dB");
+                // und nicht unnötig weit darunter (16 Bit „Gewichtet“ kostet am meisten: 0,03 dB)
+                assert!(tp > -1.05, "{dither:?} {dither_form:?}: wahre Spitze nur {tp:.4} dBTP");
+            }
+        }
+    }
+}
+
+/// Leistung der Alias-Töne eines begrenzten 5-kHz-Tons im Hörbereich: Anteile bei Vielfachen
+/// von 1 kHz bis 20 kHz, die keine Obertöne von 5 kHz sind, in dB gegenüber dem Grundton.
+/// (Zwischen 20 kHz und fs/2 liegt das Übergangsband der ersten Halbband-Stufe: Was die
+/// Kennlinie zwischen 24 und 28 kHz erzeugt, faltet dorthin, nur teilweise gedämpft.)
+fn alias_db(x: &[f32]) -> f64 {
+    let grund = messung::zeiger(x, 5000.0, SR);
+    let mut summe = 0.0;
+    for k in 1..=20 {
+        if k % 5 != 0 {
+            let z = messung::zeiger(x, k as f64 * 1000.0, SR);
+            summe += z.re * z.re + z.im * z.im;
+        }
+    }
+    10.0 * (summe / (grund.re * grund.re + grund.im * grund.im)).max(1e-30).log10()
+}
+
+#[test]
+fn ueberabtastung_senkt_das_aliasing() {
+    // Härtester Fall: Vorausschau 0 (hartes Abschneiden), die Hüllstufe mit langem Attack aus dem
+    // Spiel, Sample-Deckel. Ein 5-kHz-Ton 12 dB über dem Deckel.
+    let sig = messung::sinus(5000.0, SR, 1.0, 96_000);
+    let mut werte = Vec::new();
+    for ueberabtastung in LimiterUeberabtastung::ALLE {
+        let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, stil: LimiterStil::Transparent, lookahead_ms: 0.0, attack_ms: 10_000.0, true_peak: false, ueberabtastung, ..Default::default() };
+        let (ol, _, g) = rechnen(&e, sig.clone(), sig.clone());
+        assert_eq!(g.anzeige.limiter.faktor.load(Ordering::Relaxed) as usize, ueberabtastung.faktor());
+        let a = alias_db(&ol[48_000..96_000]);
+        eprintln!("{}×: Aliasing {a:.1} dB", ueberabtastung.faktor());
+        werte.push(a);
+    }
+    // ohne Überabtastung faltet alles zurück; mit jeder Stufe weniger
+    assert!(werte[0] > -30.0, "ohne Überabtastung: {:.1} dB", werte[0]);
+    assert!(werte[1] < werte[0] - 10.0, "2×: {:.1} dB", werte[1]);
+    assert!(werte[2] < werte[0] - 20.0, "4×: {:.1} dB", werte[2]);
+    assert!(werte[3] < werte[0] - 30.0, "8×: {:.1} dB", werte[3]);
+    assert!(werte[4] < werte[0] - 40.0 && werte[5] < werte[0] - 40.0, "16× und 32×: {werte:?}");
+}
+
+#[test]
+fn blockgroessen_selbstheilung_und_kein_speicher_im_audio_pfad() {
+    let n = 6000;
+    let l0 = messung::sinus(500.0, SR, 0.7, n);
+    let r0 = messung::sinus(750.0, SR, 0.6, n);
+    let sc = messung::sinus(90.0, SR, 0.9, n);
+    let einstellungen = [
+        LimiterEinstellung { verstaerkung_db: 9.0, stil: LimiterStil::Transparent, ueberabtastung: LimiterUeberabtastung::X4, dc_filter: true, ..Default::default() },
+        LimiterEinstellung { verstaerkung_db: 14.0, stil: LimiterStil::Klar, dither: LimiterDither::Bit16, dither_form: LimiterDitherForm::Gewichtet, kopplung_transienten: 0.3, ..Default::default() },
+        LimiterEinstellung { verstaerkung_db: 20.0, stil: LimiterStil::Sanft, true_peak: false, sidechain_ausloeser: true, differenz_abhoeren: true, ueberabtastung: LimiterUeberabtastung::X2, ..Default::default() },
+        LimiterEinstellung { verstaerkung_db: 6.0, stil: LimiterStil::Wuchtig, lookahead_ms: 0.0, einheit_abhoeren: true, ..Default::default() },
+    ];
+    for e in &einstellungen {
+        let (ref_l, ref_r, _) = rechnen_mit(e, l0.clone(), r0.clone(), Some((&sc, &sc)), 512);
+        // jede Blockgröße von 1 bis max_block ergibt dasselbe, Bit für Bit
+        for block in [1usize, 2, 7, 64, 333, 511] {
+            let (l, r, _) = rechnen_mit(e, l0.clone(), r0.clone(), Some((&sc, &sc)), block);
+            assert!(l == ref_l && r == ref_r, "{:?} {}×: Blockgröße {block} weicht ab", e.stil, e.ueberabtastung.faktor());
+        }
+    }
+    // kein Speicher: Blockgröße 1, mit Parameterwechseln aus Automation und Modell
+    for e in &einstellungen {
+        let g = Geteilt::neu(&EigenGeraet::Limiter(e.clone()));
+        let mut inst = Instanz::neu(g.clone(), SR, 512);
+        let mut modell = EigenGeraet::Limiter(e.clone());
+        let (mut l, mut r) = (l0.clone(), r0.clone());
+        assert_no_alloc(|| {
+            for i in 0..2000 {
+                inst.prozess(&mut l[i..i + 1], &mut r[i..i + 1], Some([&sc[i..i + 1], &sc[i..i + 1]]));
+            }
+            // Automation: Stil, Überabtastung bis 32×, Lookahead, Attack, Release, Wortbreite
+            inst.parameter_normiert(limiter_param::STIL, 1.0);
+            inst.parameter_normiert(limiter_param::UEBERABTASTUNG, 1.0);
+            inst.parameter_normiert(limiter_param::LOOKAHEAD, 1.0);
+            inst.parameter_normiert(limiter_param::ATTACK, 0.0);
+            inst.parameter_normiert(limiter_param::RELEASE, 1.0);
+            inst.parameter_normiert(limiter_param::DITHER, 0.4);
+            inst.parameter_normiert(limiter_param::TRUE_PEAK, 1.0);
+            inst.prozess(&mut l[2000..2512], &mut r[2000..2512], None);
+            inst.parameter_normiert(limiter_param::UEBERABTASTUNG, 0.0);
+            inst.parameter_normiert(limiter_param::STIL, 0.0);
+            inst.prozess(&mut l[2512..3024], &mut r[2512..3024], None);
+        });
+        modell.setzen(limiter_param::EINHEIT, 1.0);
+        modell.setzen(limiter_param::DIFFERENZ, 1.0);
+        modell.setzen(limiter_param::DITHER_FORM, 3.0);
+        g.abgleichen(&modell);
+        g.anzeige.limiter.zuruecksetzen();
+        assert_no_alloc(|| {
+            inst.prozess(&mut l[3024..3536], &mut r[3024..3536], None);
+            inst.zuruecksetzen();
+            inst.prozess(&mut l[3536..4048], &mut r[3536..4048], None);
+        });
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()));
+    }
+    // Selbstheilung: NaN und Inf auf einer und auf beiden Seiten, auch in der Sidechain
+    for e in &einstellungen {
+        let g = Geteilt::neu(&EigenGeraet::Limiter(e.clone()));
+        let mut inst = Instanz::neu(g.clone(), SR, 512);
+        let (mut l, mut r, mut s) = (l0.clone(), r0.clone(), sc.clone());
+        l[12] = f32::NAN;
+        r[24] = f32::INFINITY;
+        l[36] = f32::NEG_INFINITY;
+        r[36] = f32::NAN;
+        s[40] = f32::NAN;
+        s[41] = f32::INFINITY;
+        for i in (0..n - 512).step_by(512) {
+            inst.prozess(&mut l[i..i + 512], &mut r[i..i + 512], Some([&s[i..i + 512], &s[i..i + 512]]));
+        }
+        assert!(l[..n - 512].iter().chain(&r[..n - 512]).all(|v| v.is_finite()), "{:?}: NaN oder Inf am Ausgang", e.stil);
+        // danach läuft es weiter wie ohne den Schaden (bis auf das eine genullte Sample ist der
+        // Eingang gleich; nach 100 ms ist nichts mehr zu sehen)
+        let (ref_l, _, _) = rechnen_mit(e, l0.clone(), r0.clone(), Some((&sc, &sc)), 512);
+        let unterschied = l[4800..n - 512].iter().zip(&ref_l[4800..]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        let grenze = if e.dither != LimiterDither::Aus { 0.02 } else { 2e-3 };
+        assert!(unterschied < grenze, "{:?}: nach dem Schaden bleibt ein Unterschied von {unterschied}", e.stil);
+        // alle Anzeigewerte sind endlich
+        let az = &g.anzeige.limiter;
+        for v in [az.lufs_momentan.lesen(), az.lufs_integriert.lesen(), az.wahre_spitze_hoechst_db.lesen(), az.minderung_hoechst_db.lesen(), az.lautheitsbereich_lu.lesen()] {
+            assert!(v.is_finite());
+        }
+    }
+    // nach Vollpegel und dann Stille kommt wieder genau Stille heraus (keine Reste, keine Denormalen)
+    let mut l: Vec<f32> = vec![1.0; 4800];
+    l.extend(vec![0.0; 144_000]);
+    let (o, _, _) = rechnen(&LimiterEinstellung { verstaerkung_db: 30.0, stil: LimiterStil::Klar, ueberabtastung: LimiterUeberabtastung::X2, ..Default::default() }, l.clone(), l);
+    assert!(o[120_000..].iter().all(|v| v.abs() < 1e-12), "Rest nach Stille: {}", o[120_000..].iter().fold(0.0f32, |m, v| m.max(v.abs())));
+}
+
+#[test]
+fn anzeige_liefert_verlauf_spitzen_und_lautheit() {
+    // 6 s Ton bei 1 kHz, 6 dB über dem Deckel
+    let n = 6 * 48_000;
+    let sig = messung::sinus(1000.0, SR, linear(-6.0), n);
+    let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, ..Default::default() };
+    let g = Geteilt::neu(&EigenGeraet::Limiter(e));
+    let mut inst = Instanz::neu(g.clone(), SR, 512);
+    let az = &g.anzeige.limiter;
+    let (mut l, mut r) = (sig.clone(), sig.clone());
+    let mut stand = 0u64;
+    let mut punkte: Vec<VerlaufPunkt> = Vec::new();
+    for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+        inst.prozess(a, b, None);
+        // die Oberfläche holt nur das Neue
+        stand = az.verlauf.lesen_ab(stand, &mut punkte);
+    }
+    // 200 Punkte je Sekunde
+    assert!((punkte.len() as i64 - 1200).abs() <= 2, "{} Punkte", punkte.len());
+    assert_eq!(az.verlauf.laenge(), VERLAUF_PUNKTE);
+    let p = punkte[1000];
+    assert!((db(p.ein as f64) - 6.0).abs() < 0.05, "Eingang im Verlauf: {} dB", db(p.ein as f64));
+    assert!((db(p.aus as f64) + 1.0).abs() < 0.02, "Ausgang im Verlauf: {} dB", db(p.aus as f64));
+    assert!((p.minderung_db - 6.0).abs() < 0.05, "Minderung im Verlauf: {}", p.minderung_db);
+    // Lautheit: Stereo-Ton mit Spitze −1 dBFS hat −1,0 LUFS (bis auf die 0,007 dB unter dem Deckel)
+    assert!((p.lufs + 1.0).abs() < 0.1, "Lautheit im Verlauf: {}", p.lufs);
+    assert!((az.lufs_momentan.lesen() + 1.0).abs() < 0.1 && (az.lufs_kurzzeit.lesen() + 1.0).abs() < 0.1 && (az.lufs_integriert.lesen() + 1.0).abs() < 0.1);
+    assert!((az.kanal_momentan[0].lesen() + 4.01).abs() < 0.1);
+    assert!(az.lautheitsbereich_lu.lesen() < 0.5);
+    assert!((az.mess_sekunden.lesen() - 6.0).abs() < 0.05);
+    assert!((az.lufs_kurzzeit_hoechst.lesen() + 1.0).abs() < 0.1 && (az.lufs_momentan_hoechst.lesen() + 1.0).abs() < 0.1);
+    // Spitzen: wahre Spitze genau am Deckel, Sample-Spitze knapp darunter, Eingang +6 dBFS
+    let tp = az.aus_wahre_spitze_db[0].tauschen(-200.0);
+    assert!(tp <= -1.0 + 1e-4 && tp > -1.02, "wahre Spitze {tp}");
+    assert_eq!(az.aus_wahre_spitze_db[0].lesen(), -200.0, "tauschen setzt zurück");
+    assert!((az.ein_spitze_db[1].lesen() - 6.0).abs() < 0.01);
+    assert!(az.aus_spitze_db[0].lesen() <= -1.0 && az.aus_spitze_db[0].lesen() > -1.03);
+    assert!((az.minderung_db[0].lesen() - 6.0).abs() < 0.05 && (az.minderung_hoechst_db.lesen() - 6.0).abs() < 0.2);
+    assert!((az.wahre_spitze_hoechst_db.lesen() + 1.0).abs() < 0.02);
+    // die früheren Felder leben weiter
+    let mut ring = [(0.0f32, 0.0f32, 0.0f32); LIMITER_VERLAUF_N];
+    g.anzeige.limiter_verlauf.lesen(&mut ring);
+    assert!(ring.iter().all(|(ein, aus, gr)| *ein > 1.9 && *aus > 0.88 && *gr > 5.9));
+    assert!((g.anzeige.limiter_lufs_kurz.lesen() + 1.0).abs() < 0.1 && (g.anzeige.limiter_tp_db.lesen() + 1.0).abs() < 0.02);
+    assert!((g.anzeige.minderung_max_db.lesen() - 6.0).abs() < 0.2 && g.anzeige.limiter_aktiv.load(Ordering::Relaxed));
+
+    // Pause: die Messung bleibt stehen
+    az.lautheit_pause.store(true, Ordering::Relaxed);
+    let (mut l, mut r) = (vec![0.0f32; 48_000], vec![0.0f32; 48_000]);
+    for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+        inst.prozess(a, b, None);
+    }
+    assert!((az.lufs_momentan.lesen() + 1.0).abs() < 0.1 && (az.mess_sekunden.lesen() - 6.0).abs() < 0.05);
+    az.lautheit_pause.store(false, Ordering::Relaxed);
+    // Zurücksetzen: integrierte Lautheit und Höchstwerte beginnen neu
+    az.zuruecksetzen();
+    let leise = messung::sinus(1000.0, SR, linear(-40.0), 96_000);
+    let (mut l, mut r) = (leise.clone(), leise);
+    for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+        inst.prozess(a, b, None);
+    }
+    assert!((az.lufs_integriert.lesen() + 29.0).abs() < 0.3, "integriert nach dem Zurücksetzen: {}", az.lufs_integriert.lesen());
+    // (die Hüllstufe klingt nach dem lauten Ton noch aus: ein Rest unter 0,5 dB)
+    assert!(az.wahre_spitze_hoechst_db.lesen() < -28.0 && az.minderung_hoechst_db.lesen() < 0.5, "nach dem Zurücksetzen: {} dBTP, {} dB", az.wahre_spitze_hoechst_db.lesen(), az.minderung_hoechst_db.lesen());
+    assert!(az.mess_sekunden.lesen() < 2.1);
+
+    // andere Geräte tragen die Anzeige leer mit
+    let eq = Geteilt::neu(&EigenArt::KanalEq.standard());
+    assert_eq!(eq.anzeige.limiter.verlauf.laenge(), 0);
+}

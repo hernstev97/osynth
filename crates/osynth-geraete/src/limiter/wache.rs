@@ -10,8 +10,8 @@
 //! 1. Spitze `p[n]` des Stücks ab `x[n − 6]` (True Peak: Sample und sieben Punkte dahinter;
 //!    Sample-Deckel: nur das Sample).
 //! 2. Nötige Minderung `m[n] = 1 − min(1, ziel / p[n])`.
-//! 3. Gleitendes Maximum von `m` über `12 + spanne` Werte, dahinter das Dreieckfenster über
-//!    `spanne + 1` Werte ([`Dreieck`]).
+//! 3. Gleitendes Maximum von `m` über `12 + spanne` Werte, im ersten Durchgang danach ein
+//!    Release von 10 ms, dahinter das Dreieckfenster über `spanne + 1` Werte ([`Dreieck`]).
 //! 4. Das Ergebnis wirkt auf das Sample, das `11 + spanne` Samples zurückliegt.
 //!
 //! Damit ist die Verstärkung über alle zwölf Samples, von denen ein zu hoher Punkt abhängt,
@@ -51,6 +51,9 @@ pub enum Wachart {
 struct Durchgang {
     spitze: Zwischenspitze,
     halten: GleitMaximum,
+    /// gehaltene Minderung mit Release (0 = ohne)
+    huelle: f64,
+    release: f64,
     glatt: Dreieck,
     /// Signal, um `KERN − 1 + spanne` verzögert
     ring: Box<[f64]>,
@@ -61,7 +64,8 @@ struct Durchgang {
 }
 
 impl Durchgang {
-    fn neu(spanne: usize) -> Durchgang {
+    /// `release`: Pol des Release je Sample (0 = die Minderung endet mit der Haltezeit)
+    fn neu(spanne: usize, release: f64) -> Durchgang {
         let mut halten = GleitMaximum::neu(KERN + spanne);
         halten.fenster(KERN + spanne);
         let mut glatt = Dreieck::neu(spanne);
@@ -70,6 +74,8 @@ impl Durchgang {
         Durchgang {
             spitze: Zwischenspitze::neu(),
             halten,
+            huelle: 0.0,
+            release,
             glatt,
             ring: vec![0.0; lang].into_boxed_slice(),
             pos: 0,
@@ -91,7 +97,13 @@ impl Durchgang {
             (s, s)
         };
         let m = if art != Wachart::Aus && p > ziel { 1.0 - ziel / p } else { 0.0 };
-        let g = 1.0 - self.glatt.schritt(self.halten.schritt(m));
+        // nach der Haltezeit klingt die Minderung aus, statt abzureißen (nie unter das Gehaltene)
+        let gehalten = self.halten.schritt(m);
+        self.huelle = gehalten.max(self.huelle * self.release);
+        if self.huelle < 1.0e-12 {
+            self.huelle = 0.0;
+        }
+        let g = 1.0 - self.glatt.schritt(self.huelle);
         let alt = self.ring[self.pos];
         self.ring[self.pos] = x;
         self.pos += 1;
@@ -110,6 +122,7 @@ impl Durchgang {
     fn zuruecksetzen(&mut self) {
         self.spitze.zuruecksetzen();
         self.halten.zuruecksetzen();
+        self.huelle = 0.0;
         self.glatt.fuellen(0.0);
         self.ring.fill(0.0);
         self.ring_p.fill(0.0);
@@ -125,21 +138,22 @@ pub struct Wache {
     b: Durchgang,
 }
 
-impl Default for Wache {
-    fn default() -> Self {
-        Wache::neu()
-    }
-}
-
 impl Wache {
     /// Dauer der Absenkung vor einer Spitze im ersten und im zweiten Durchgang, Samples
     const SPANNE_A: usize = 24;
     const SPANNE_B: usize = 12;
+    /// Release des ersten Durchgangs in Sekunden. Ohne Release folgte die Absenkung bei einem
+    /// Ton jedem einzelnen Überschwinger; weil deren Höhe von der Lage der Samples abhängt,
+    /// entstünde ein Muster im Takt der Abtastrate (Aliasing). Mit 10 ms bleibt die Absenkung
+    /// über die Schwingung fast konstant (A; gemessen im Test `ueberabtastung_senkt_das_aliasing`).
+    pub const RELEASE_S: f64 = 0.010;
     /// Verzögerung der Wachstufe in Samples
     pub const LATENZ: usize = 2 * (KERN - 1) + Self::SPANNE_A + Self::SPANNE_B;
 
-    pub fn neu() -> Wache {
-        Wache { a: Durchgang::neu(Self::SPANNE_A), b: Durchgang::neu(Self::SPANNE_B) }
+    /// `abtastrate`: für die Release-Zeit des ersten Durchgangs ([`Wache::RELEASE_S`])
+    pub fn neu(abtastrate: f64) -> Wache {
+        let release = (-1.0 / (Self::RELEASE_S * abtastrate.max(1000.0))).exp();
+        Wache { a: Durchgang::neu(Self::SPANNE_A, release), b: Durchgang::neu(Self::SPANNE_B, 0.0) }
     }
 
     /// Ein Sample. Liefert das Sample, das [`Wache::LATENZ`] zurückliegt, abgesenkt, und die
@@ -164,7 +178,7 @@ mod tests {
     use std::f64::consts::TAU;
 
     fn laufen(x: &[f64], art: Wachart, ziel: f64) -> Vec<f32> {
-        let mut w = Wache::neu();
+        let mut w = Wache::neu(48_000.0);
         x.iter().map(|v| w.schritt(*v, art, ziel).0 as f32).collect()
     }
 
@@ -271,7 +285,7 @@ mod tests {
     #[test]
     fn meldet_die_spitze_am_ausgang() {
         let x: Vec<f64> = (0..4000).map(|n| (TAU * 0.25 * n as f64 + TAU / 8.0).sin()).collect();
-        let mut w = Wache::neu();
+        let mut w = Wache::neu(48_000.0);
         let mut gemeldet = 0.0f64;
         let mut y = Vec::new();
         for v in &x {
