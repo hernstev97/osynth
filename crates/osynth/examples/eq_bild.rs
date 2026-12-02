@@ -3,10 +3,14 @@
 //!
 //! `cargo run -p osynth --example eq_bild -- <ordner> <breite> <hoehe> <ppp> <szene>`
 //!
+//! Seit OSY-59 sieht das Fenster des Kanal-EQ aus wie sein Vorbild; die Bilder dazu (alle
+//! Zustände, Vergleich, Musterblatt der Bausteine) macht das Beispiel `ansicht` mit den Szenen
+//! `eq-…` (`ansicht_teile/kanal_eq.rs`). Die Szenen hier bleiben für die Verankerung in Kette,
+//! Mixer und Menü und für die anderen eigenen Geräte.
+//!
 //! Szenen mit dem Fenster allein (Breite × Höhe ist die Fenstergröße):
 //! `fenster` (mehrere Bänder, Spektrum, nichts gewählt), `fenster-band` (Glocke gewählt,
-//! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt, zweite Zeile des
-//! Bedienfelds), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
+//! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
 //! `fenster-auto` (dynamisches Band mit automatischer Schwelle auf gleichmäßigem Material: Das
 //! Band arbeitet mit der halben Dynamik, ge-16).
 //! `fenster-preset` (Preset-Menü im Fensterkopf offen), `fenster-kontext` (Rechtsklick-Menü eines

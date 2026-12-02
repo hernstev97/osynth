@@ -20,7 +20,7 @@
 use super::anzeige::Plan;
 use super::{BEREICH_NAMEN, BEREICHE, KOPF_ZONE_H, PAL, Rahmen, aendern, analyzer, lesen, setzen, zehntel, zustand, zustand_setzen};
 use crate::eigen::bedien;
-use crate::eigen::vorbild::{self, LaschenArt, Symbol, deck, heller, hex};
+use crate::eigen::vorbild::{self, LaschenArt, Symbol, heller, hex};
 use crate::eigen::{Auftrag, Inhalt, Umfeld};
 use crate::malen;
 use crate::theme;
@@ -84,6 +84,10 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
 
     // --- A/B: zwei Zustände vergleichen; Kopieren legt den hörbaren in den anderen
     let mut z = zustand(&ctx, u);
+    // in schmalen Fenstern rücken „Kopieren“ und der Preset-Pfeil hinter A/B statt darauf
+    let kopie_b = malen::textbreite(&p, "Kopieren", theme::schrift(theme::FS_TEXT));
+    let kopie_x = plan.x(K_KOPIE).max(plan.x(K_AB) + 17.0 + 10.0 + kopie_b * 0.5);
+    let preset_vor_x = plan.x(K_PRESET_VOR).max(kopie_x + kopie_b * 0.5 + 20.0);
     if let Some(EigenGeraet::KanalEq(e)) = &mut d.pl.eigen {
         let ar = Rect::from_center_size(pos2(plan.x(K_AB), cy), vec2(34.0, 22.0));
         let resp = ui.interact(ar, id.with("ab"), Sense::click());
@@ -106,7 +110,7 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
         }
         resp.on_hover_text("Zwei Einstellungen vergleichen: Klick wechselt zwischen A und B");
         let gleich = z.ab.as_ref().is_none_or(|x| x == e);
-        let kr = vorbild::textlink(ui, &PAL, id.with("kopie"), pos2(plan.x(K_KOPIE), cy), Align2::CENTER_CENTER, "Kopieren", "A/B kopieren", PAL.text, !gleich || z.ab.is_none());
+        let kr = vorbild::textlink(ui, &PAL, id.with("kopie"), pos2(kopie_x, cy), Align2::CENTER_CENTER, "Kopieren", "A/B kopieren", PAL.text, !gleich || z.ab.is_none());
         if kr.clicked() {
             z.ab = Some(e.clone());
         }
@@ -118,7 +122,7 @@ pub(crate) fn kopf(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) -> bool
     let aktiv = crate::presets::aktives_preset(&ctx, &d.pl.id);
     let label = aktiv.clone().unwrap_or_else(|| "Standard".to_string());
     let mut schritt = 0i32;
-    if vorbild::symbolknopf(ui, &PAL, id.with("preset-vor"), knopf(plan.x(K_PRESET_VOR)), Symbol::PfeilLinks, "Voriges Preset", Some(PAL.text), false).clicked() {
+    if vorbild::symbolknopf(ui, &PAL, id.with("preset-vor"), knopf(preset_vor_x), Symbol::PfeilLinks, "Voriges Preset", Some(PAL.text), false).clicked() {
         schritt = -1;
     }
     if vorbild::symbolknopf(ui, &PAL, id.with("preset-nach"), knopf(plan.x(K_PRESET_NACH)), Symbol::PfeilRechts, "Nächstes Preset", Some(PAL.text), false).clicked() {
@@ -296,7 +300,9 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     ir.on_hover_text("Alle Kanal-EQs des Projekts zeigen");
 
     // --- Analyzer: Vorsatz grau, Wert hell; überfahren klappt das Feld auf
-    let vorsatz_b = malen::textbreite(&p, "Analyzer:", font.clone());
+    // in schmalen Fenstern ohne den Vorsatz, damit rechts Platz für Charakter, Umgehen und Ausgang bleibt
+    let vorsatz = if plan.gesamt.width() >= 900.0 { "Analyzer:" } else { "" };
+    let vorsatz_b = if vorsatz.is_empty() { -8.0 } else { malen::textbreite(&p, vorsatz, font.clone()) };
     let wert = analyzer_text(e);
     let wert_b = malen::textbreite(&p, &wert, font.clone());
     let ax = plan.x(F_ANALYZER);
@@ -309,14 +315,16 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     if aresp.hovered() || a_offen {
         p.rect_filled(Rect::from_min_max(pos2(ax + vorsatz_b + 3.0, ar.top()), ar.max), 4.0, heller(PAL.feld, 8));
     }
-    p.text(pos2(ax, cy), Align2::LEFT_CENTER, "Analyzer:", font.clone(), PAL.text_schwach);
+    p.text(pos2(ax, cy), Align2::LEFT_CENTER, vorsatz, font.clone(), PAL.text_schwach);
     p.text(pos2(ax + vorsatz_b + 8.0, cy), Align2::LEFT_CENTER, &wert, font.clone(), PAL.text);
     if zustand(&ctx, u).eingefroren {
         vorbild::strich_ueber(&p, ax + vorsatz_b + 6.0, ar.right() - 4.0, fuss.top() - 2.0, hex(0x049dfb));
     }
 
     // --- Charakter: Klangfärbung; oranger Strich, wenn nicht „Sauber“
-    let cr = Rect::from_center_size(pos2(plan.x(F_CHARAKTER), cy), vec2(22.0, 19.0));
+    // die Lagen rechts folgen dem Vorbild; wird das Fenster schmal, rücken sie hinter den Analyzer
+    let cx = plan.x(F_CHARAKTER).max(ar.right() + 16.0);
+    let cr = Rect::from_center_size(pos2(cx, cy), vec2(22.0, 19.0));
     let cname = format!("Charakter: {}", e.charakter.name());
     let cresp = vorbild::symbolknopf(ui, &PAL, id.with("charakter"), cr, Symbol::Welle, &cname, Some(if e.charakter == EqCharakter::Sauber { PAL.text } else { PAL.orange }), false);
     let mut wahl = None;
@@ -339,22 +347,23 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     }
 
     // --- Umgehen
-    let ur = Rect::from_center_size(pos2(plan.x(F_UMGEHEN), cy), vec2(22.0, 19.0));
+    let ux = plan.x(F_UMGEHEN).max(cx + 28.0);
+    let ur = Rect::from_center_size(pos2(ux, cy), vec2(22.0, 19.0));
     let umgehen = vorbild::symbolknopf(ui, &PAL, id.with("umgehen"), ur, Symbol::Umgehen, if u.umgangen { "Einschalten" } else { "Umgehen" }, Some(if u.umgangen { PAL.rot_hell } else { PAL.text }), false).clicked();
     if u.umgangen {
         vorbild::strich_ueber(&p, ur.left(), ur.right(), fuss.top() - 2.0, PAL.rot_hell);
     }
 
     // --- Gain-Skalierung und Ausgang: Werte in der Leiste, darüber das Ausgangsfeld
-    let sx = plan.x(F_SKALIERUNG);
-    let ox = plan.x(F_AUSGANG);
+    let sx = plan.x(F_SKALIERUNG).max(ux + 44.0);
+    let ox = plan.x(F_AUSGANG).max(sx + 50.0);
     let skal_text = format!("{} %", theme::zahl(e.skalierung * 100.0, 0));
     let aus_text = format!("{} dB", theme::zahl(e.ausgang_db, 1));
     let or = Rect::from_min_max(pos2(sx - 24.0, fuss.top() + 2.0), pos2(ox + 30.0, fuss.bottom() - 1.0));
     let oresp = ui.interact(or, id.with("ausgang"), Sense::click_and_drag());
     let oname = format!("Ausgang: {aus_text}");
     oresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &oname));
-    let ofeld = Rect::from_min_max(pos2(or.center().x - 38.0, fuss.top() - 150.0), pos2(or.center().x + 38.0, fuss.top()));
+    let ofeld = Rect::from_min_max(pos2(or.center().x - 38.0, fuss.top() - 126.0), pos2(or.center().x + 38.0, fuss.top()));
     let o_offen = !liste && vorbild::aufklappen(ui, super::ausgang_feld_id(u.plugin_id), &oresp, ofeld);
     if oresp.hovered() || o_offen {
         p.rect_filled(or, 4.0, heller(PAL.feld, 8));
@@ -528,7 +537,6 @@ fn analyzerfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, rahm
     }
     er.on_hover_text("Das Spektrum fällt nicht mehr und baut ein Maximum auf");
     zustand_setzen(&ctx, u, z);
-    let _ = analyzer::GREIF_VERZUG_S;
 }
 
 /// Ausgangsfeld: Ausgangspegel, darum der Ring für die Balance (der Punkt zeigt die Stellung)
@@ -539,7 +547,7 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     let id = Id::unique(("osynth-eq-ausgangsfeld", u.plugin_id));
     vorbild::aufklappfeld(ui, &PAL, id, rect, 38.0);
     let p = ui.painter().clone();
-    let mitte = pos2(rect.center().x, rect.top() + 42.0);
+    let mitte = pos2(rect.center().x, rect.top() + 43.0);
 
     // Ausgangspegel: Bahn, dunkle Kappe, ein gelber Punkt zeigt die Stellung
     let pid = eq_param::AUSGANG;
@@ -552,18 +560,18 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     let bb = eq_param::bereich(bid).expect("Balance");
     let bmodell = lesen(e, bid);
     let bgezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, bid, bb.normiert(bmodell));
-    let (bresp, bneu) = vorbild::regler_bedienen(ui, id.with("balance"), Rect::from_center_size(mitte, Vec2::splat(62.0)), "Balance", bmodell, bgezeigt, 0.5);
+    let (bresp, bneu) = vorbild::regler_bedienen(ui, id.with("balance"), Rect::from_center_size(mitte, Vec2::splat(66.0)), "Balance", bmodell, bgezeigt, 0.5);
     if bresp.changed() {
         crate::eigen::bedient(&ctx, &bresp, u.plugin_id, bid, bgezeigt, bneu);
         setzen(e, bid, (bb.wert(bneu) * 100.0).round() / 100.0);
     }
     let (resp, neu) = vorbild::regler_bedienen(ui, rid, Rect::from_center_size(mitte, Vec2::splat(40.0)), "Ausgang", modell, gezeigt, bereich.normiert(bereich.standard));
     let betont = resp.hovered() || resp.dragged();
-    vorbild::bereichsring(&p, &PAL, mitte, 54.0, 6.0, None, None);
+    vorbild::bereichsring(&p, &PAL, mitte, 61.0, 5.0, None, None);
     let balance = lesen(e, bid);
     let bw = (balance as f32 * 135.0 - 90.0).to_radians();
     let ring_betont = bresp.hovered() || bresp.dragged();
-    p.circle_filled(mitte + vec2(bw.cos(), bw.sin()) * 24.0, if ring_betont { 2.6 } else { 2.0 }, if balance.abs() > 0.004 || ring_betont { hex(0xebae04) } else { heller(PAL.kappe_rand, 30) });
+    p.circle_filled(mitte + vec2(bw.cos(), bw.sin()) * 28.0, if ring_betont { 2.6 } else { 2.0 }, if balance.abs() > 0.004 || ring_betont { hex(0xebae04) } else { heller(PAL.kappe_rand, 30) });
     if ring_betont && !betont {
         let ms = e.balance_art == EqBalanceArt::MitteSeite;
         let text = if balance.abs() < 0.005 {
@@ -601,7 +609,7 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     let sgezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, sid, sb.normiert(smodell));
     // Art der Balance: kleiner Knopf rechts unten am Regler
     let ms = e.balance_art == EqBalanceArt::MitteSeite;
-    let ar = Rect::from_center_size(mitte + vec2(22.0, 27.0), vec2(26.0, 13.0));
+    let ar = Rect::from_center_size(mitte + vec2(23.0, 29.0), vec2(26.0, 13.0));
     let aresp = ui.interact(ar, id.with("balance-art"), Sense::click());
     let aname = format!("Balance-Art: {}", EqBalanceArt::NAMEN[ms as usize]);
     aresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &aname));
@@ -612,7 +620,7 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     }
     aresp.on_hover_text("Worauf die Balance wirkt: Links/Rechts oder Mitte/Seite");
 
-    let sr = Rect::from_center_size(pos2(rect.center().x, rect.top() + 94.0), vec2(58.0, 8.0));
+    let sr = Rect::from_center_size(pos2(rect.center().x, rect.top() + 90.0), vec2(58.0, 8.0));
     let (sresp, sneu) = vorbild::schieber(ui, &PAL, id.with("skalierung"), sr, "Gain-Skalierung", smodell, sgezeigt, sb.normiert(sb.standard));
     if sresp.changed() {
         crate::eigen::bedient(&ctx, &sresp, u.plugin_id, sid, sgezeigt, sneu);
@@ -623,7 +631,7 @@ pub(crate) fn ausgangsfeld(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &U
     }
 
     // Schaltfelder: Phase drehen, Auto Gain, Pegelanzeige
-    let feld = |k: usize| Rect::from_min_size(pos2(rect.center().x - 29.5 + 20.0 * k as f32, rect.top() + 110.0), vec2(19.0, 14.0));
+    let feld = |k: usize| Rect::from_min_size(pos2(rect.center().x - 36.5 + 24.5 * k as f32, rect.top() + 102.0), vec2(24.0, 17.0));
     let phr = vorbild::schaltfeld(ui, &PAL, id.with("phase"), feld(0), Some(Symbol::Phase), "", "Phase drehen", e.phase_drehen, PAL.blau, (true, false));
     if phr.clicked() {
         aendern(&ctx, e, u, &phr, eq_param::PHASE_DREHEN, if e.phase_drehen { 0.0 } else { 1.0 });
@@ -684,5 +692,4 @@ fn pegel(ui: &mut Ui, plan: &Plan, e: &EqEinstellung, u: &Umfeld, id: Id) {
         ctx.request_repaint();
     }
     zustand_setzen(&ctx, u, z);
-    let _ = deck;
 }

@@ -73,8 +73,8 @@ pub fn wie_vorbild() -> EqEinstellung {
     b.dynamik_db = -4.0;
     let b = band(&mut e, 5, 2080.0, EqTyp::Glocke, 0.0, 0.85);
     b.dynamik_db = -6.2;
-    let b = band(&mut e, 6, 7700.0, EqTyp::HoehenRegal, 2.0, 0.707);
-    b.dynamik_db = 8.0;
+    let b = band(&mut e, 6, 7700.0, EqTyp::HoehenRegal, 1.6, 0.707);
+    b.dynamik_db = 5.0;
     b.flanke = 6;
     e
 }
@@ -303,6 +303,18 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         }
         "eq-klaviatur" => e.analyzer.klaviatur = true,
         "eq-kollision" => e.analyzer.kollision = true,
+        "eq-vorbild" => {
+            // wie in der Herstelleransicht: natürliche Phase
+            e.phasenmodus = EqPhasenmodus::Natuerlich;
+        }
+        "eq-ausgang" => {
+            e.phasenmodus = EqPhasenmodus::Linear;
+            e.aufloesung = EqAufloesung::Hoch;
+            e.charakter = EqCharakter::Warm;
+            e.auto_gain = true;
+            e.balance = -0.3;
+            e.ausgang_db = -2.5;
+        }
         "eq-vorbild-band" => {
             // Handbuchabbildung: ein Band, blau (Platz 2), Glocke
             e = EqEinstellung::default();
@@ -469,7 +481,7 @@ fn bausteine(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
         // Zeile 3: Knöpfe und Schalter
         titel(24.0, 268.0, "symbolknopf, textknopf, textlink, leuchtschalter, schaltfeld, schieber");
         let mut x = 24.0;
-        for (k, s) in [Symbol::Ein, Symbol::Kreuz, Symbol::Kopfhoerer, Symbol::Schere, Symbol::Zahnraeder, Symbol::Balken, Symbol::DoppelRechts, Symbol::Klaviatur, Symbol::Stift, Symbol::Vollbild, Symbol::Rueckgaengig, Symbol::Wiederholen, Symbol::Schneeflocke, Symbol::Phase, Symbol::Punkte, Symbol::Umgehen, Symbol::Greifen, Symbol::Kollision, Symbol::Extern, Symbol::Bereich, Symbol::Groesse, Symbol::Liste].into_iter().enumerate() {
+        for (k, s) in [Symbol::Ein, Symbol::Kreuz, Symbol::Kopfhoerer, Symbol::Schere, Symbol::Zahnraeder, Symbol::Balken, Symbol::DoppelRechts, Symbol::Klaviatur, Symbol::Stift, Symbol::Vollbild, Symbol::Rueckgaengig, Symbol::Wiederholen, Symbol::Schneeflocke, Symbol::Phase, Symbol::Punkte, Symbol::Umgehen, Symbol::Greifen, Symbol::Kollision, Symbol::Extern, Symbol::Bereich, Symbol::Groesse, Symbol::Liste, Symbol::Welle].into_iter().enumerate() {
             vorbild::symbolknopf(ui, &pal, id.with(("s", k)), egui::Rect::from_min_size(pos2(x, 284.0), vec2(20.0, 20.0)), s, "Symbol", None, true);
             x += 26.0;
         }
@@ -477,7 +489,7 @@ fn bausteine(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
         vorbild::textknopf(ui, &pal, id.with("t2"), egui::Rect::from_min_size(pos2(116.0, 318.0), vec2(92.0, 23.0)), Vorsatz::SymbolPunkt(Symbol::Kreise(0), vorbild::hex(0xecc631)), "Stereo", "Beispiel", false);
         vorbild::textknopf(ui, &pal, id.with("t3"), egui::Rect::from_min_size(pos2(216.0, 318.0), vec2(84.0, 23.0)), Vorsatz::Punkt(vorbild::hex(0x62e24c)), "Gitarre", "Beispiel", true);
         vorbild::textlink(ui, &pal, id.with("l1"), pos2(330.0, 329.0), egui::Align2::LEFT_CENTER, "Kopieren", "Beispiel", pal.text, true);
-        vorbild::textlink(ui, &pal, id.with("l2"), pos2(400.0, 329.0), egui::Align2::LEFT_CENTER, "Wiederholen", "Beispiel", pal.text, false);
+        vorbild::textlink(ui, &pal, id.with("l2"), pos2(410.0, 329.0), egui::Align2::LEFT_CENTER, "Wiederholen", "Beispiel", pal.text, false);
         vorbild::leuchtschalter(ui, &pal, id.with("ls1"), egui::Rect::from_min_size(pos2(24.0, 352.0), vec2(46.0, 22.0)), None, "Vor", "Beispiel", true, vorbild::hex(0xedb809));
         vorbild::leuchtschalter(ui, &pal, id.with("ls2"), egui::Rect::from_min_size(pos2(76.0, 352.0), vec2(50.0, 22.0)), None, "Nach", "Beispiel", false, vorbild::hex(0xedb809));
         vorbild::leuchtschalter(ui, &pal, id.with("ls3"), egui::Rect::from_min_size(pos2(132.0, 352.0), vec2(96.0, 22.0)), Some(Symbol::Schneeflocke), "Einfrieren", "Beispiel", true, pal.blau);
@@ -485,9 +497,9 @@ fn bausteine(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
             vorbild::schaltfeld(ui, &pal, id.with(("sf", k)), egui::Rect::from_min_size(pos2(250.0 + 19.0 * k as f32, 356.0), vec2(19.0, 14.0)), Some(s), "", "Beispiel", an, farbe, (k == 0, k == 2));
         }
         vorbild::schieber(ui, &pal, id.with("sch"), egui::Rect::from_min_size(pos2(330.0, 359.0), vec2(58.0, 8.0)), "Beispiel", 0.5, 0.62, 0.5);
-        vorbild::schieber_senkrecht(ui, &pal, id.with("schs"), egui::Rect::from_min_size(pos2(420.0, 290.0), vec2(7.0, 88.0)), "Beispiel", 0.0, 0.6, Some(0.45), (vorbild::hex(0x638e06), vorbild::hex(0xd98a1c)));
-        vorbild::schild(&p, &pal, pos2(480.0, 330.0), "281 Hz", false);
-        vorbild::schild(&p, &pal, pos2(540.0, 330.0), "A4", true);
+        vorbild::schieber_senkrecht(ui, &pal, id.with("schs"), egui::Rect::from_min_size(pos2(640.0, 290.0), vec2(7.0, 88.0)), "Beispiel", 0.0, 0.6, Some(0.45), (vorbild::hex(0x638e06), vorbild::hex(0xd98a1c)));
+        vorbild::schild(&p, &pal, pos2(700.0, 350.0), "281 Hz", false);
+        vorbild::schild(&p, &pal, pos2(760.0, 350.0), "A4", true);
         // Zeile 4: Buckelfeld, Lasche, Fußleiste, Aufklappfeld
         titel(24.0, 398.0, "buckelfeld, lasche (hängend, stehend), fussleiste, aufklappfeld");
         let feld = Buckelfeld { rect: egui::Rect::from_min_size(pos2(24.0, 440.0), vec2(300.0, 70.0)), buckel_x: 174.0, halb: 150.0, oben: 22.0, unten: 6.0, radius: 12.0 };

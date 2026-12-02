@@ -163,8 +163,8 @@ impl Palette {
         lasche: hex(0x1a191e),
         lasche_rand: hex(0x2c262d),
         feld: hex(0x1a181d),
-        tafel: [hex(0x1b1823), hex(0x1a181d)],
-        tafel_kante: hex(0x29262f),
+        tafel: [hex(0x211e2c), hex(0x1c1a22)],
+        tafel_kante: hex(0x34313f),
         tafel_deck: 0.94,
         klappe: hex(0x1b1a20),
         knopf: hex(0x24212b),
@@ -910,7 +910,7 @@ pub fn leuchtschalter(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, s: Option<
         gluehen(p, streifen.center(), 2.0, 5.0, deck(leuchtfarbe, 0.35));
     }
     p.rect_filled(streifen, 1.5, if an { leuchtfarbe } else { heller(pal.schalter[1], -22) });
-    let farbe = if an || aktiv { pal.text_hell } else { pal.text_matt };
+    let farbe = if an || aktiv { pal.text_hell } else { misch(pal.text, pal.text_matt, 0.45) };
     let innen = Rect::from_min_max(pos2(rect.left() + 6.0, rect.top()), rect.max);
     match (s, text.is_empty()) {
         (Some(s), true) => symbol(p, s, innen.center(), 12.0, farbe),
@@ -938,7 +938,7 @@ pub fn schaltfeld(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, s: Option<Symb
     p.rect_filled(rect, egui::CornerRadius { nw: r(rund.0), sw: r(rund.0), ne: r(rund.1), se: r(rund.1) }, grund);
     let farbe = if an { hex(0xffffff) } else { hex(0x1c1a1f) };
     match s {
-        Some(s) => symbol(p, s, rect.center(), 9.0, farbe),
+        Some(s) => symbol(p, s, rect.center(), (rect.height() * 0.62).clamp(8.0, 12.0), farbe),
         None => {
             p.text(rect.center(), Align2::CENTER_CENTER, text, theme::schrift_semibold(theme::FS_KLEIN), farbe);
         }
@@ -1095,7 +1095,7 @@ pub struct Buckelfeld {
 impl Buckelfeld {
     fn glocke(&self, x: f32) -> f32 {
         let t = ((x - self.buckel_x) / self.halb.max(1.0)).clamp(-1.0, 1.0);
-        (0.5 + 0.5 * (std::f32::consts::PI * t).cos()).powf(1.35)
+        0.5 + 0.5 * (std::f32::consts::PI * t).cos()
     }
 
     fn ecke(&self, x: f32) -> f32 {
@@ -1139,7 +1139,8 @@ pub fn buckelfeld(p: &Painter, pal: &Palette, f: &Buckelfeld, kante: Color32) {
     let oben: Vec<Pos2> = xs.iter().map(|x| pos2(*x, f.y_oben(*x))).collect();
     let unten: Vec<Pos2> = xs.iter().map(|x| pos2(*x, f.y_unten(*x))).collect();
     let (fo, fu) = (deck(pal.tafel[0], pal.tafel_deck), deck(pal.tafel[1], pal.tafel_deck));
-    flaeche_zwischen(p, &oben, &unten, |_| fo, |_| fu);
+    // im Buckel schimmert die Farbe der Auswahl durch
+    flaeche_zwischen(p, &oben, &unten, |i| misch(fo, kante, 0.10 * f.glocke(xs[i])), |_| fu);
     // Ränder glätten: ein halbes Pixel nach außen durchsichtig
     let px = 1.0 / p.pixels_per_point();
     let aussen_o: Vec<Pos2> = oben.iter().map(|q| pos2(q.x, q.y - px)).collect();

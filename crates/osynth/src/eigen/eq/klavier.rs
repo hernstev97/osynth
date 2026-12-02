@@ -13,7 +13,7 @@ use eframe::egui::{self, Align2, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osynth_modell::{EqEinstellung, eq_param};
 
 /// Höhe der Klaviatur in Punkten
-pub const HOEHE: f32 = 18.0;
+pub const HOEHE: f32 = 22.0;
 /// tiefste und höchste hervorgehobene Taste (MIDI): A0 und C8
 pub const TON_MIN: i32 = 21;
 pub const TON_MAX: i32 = 108;
@@ -167,8 +167,8 @@ pub(crate) fn leiste(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld
         if sel || pr.hovered() || pr.dragged() {
             vorbild::gluehen(&pf, c, 5.0, 4.0, deck(bandfarbe(platz), 0.4));
         }
-        pf.circle_filled(c, 5.0, farbe);
-        pf.circle_stroke(c, 5.0, Stroke::new(1.0, if sel { hex(0xffffff) } else { hex(0x0d0d0f) }));
+        pf.circle_filled(c, 5.5, farbe);
+        pf.circle_stroke(c, 5.5, Stroke::new(1.0, if sel { hex(0xffffff) } else { hex(0x0d0d0f) }));
         let pid = eq_param::band(platz, eq_param::FREQUENZ);
         if pr.clicked() {
             aendern(&ctx, e, u, &pr, pid, rasten(f));

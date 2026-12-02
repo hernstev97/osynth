@@ -624,6 +624,150 @@ fn felder_der_fussleiste_und_kopfzone() {
     assert!(a.gibt_es("Preset: Standard") && a.gibt_es("Sidechain") && a.gibt_es("Hilfe"));
 }
 
+#[test]
+fn formen_flanken_phase_und_ausgang() {
+    sandkasten();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = starten(tmp.path());
+    let id = spuren_mit_eq(&mut a, &["Bass"]).remove(0);
+    baender(&mut a, &id, &[(1000.0, EqTyp::Glocke, 3.0), (40.0, EqTyp::Hochpass, 0.0)]);
+    let ax = oeffnen(&mut a, &id);
+    let weg = pos2(ax.x_von(6000.0), ax.y_von(9.0));
+
+    // Formmenü: die neuen Arten, ohne die alte Kippe
+    a.klick_auf("Band 1");
+    a.klick_auf("Art: Glocke");
+    for n in ["Kipp-Shelf", "Flache Kippe", "Allpass", "Bandpass"] {
+        assert!(a.gibt_es(n), "„{n}“ fehlt im Formmenü");
+    }
+    assert!(!a.gibt_es("Kippe"), "die alte Kippe steht im Formmenü");
+    a.klick_auf("Flache Kippe");
+    assert_eq!(eq_von(&a, &id).band(0).unwrap().typ, EqTyp::FlachKippe);
+    assert!(!a.gibt_es("Flanke: 12 dB/Okt"), "die flache Kippe hat keine Flanke");
+    a.klick_auf("Art: Flache Kippe");
+    a.klick_auf("Glocke");
+    // Glocke: Flanken in Schritten von 12 dB/Okt, ohne Steilwand
+    a.klick_auf("Flanke: 12 dB/Okt");
+    assert!(a.gibt_es("24 dB/Okt") && a.gibt_es("96 dB/Okt") && !a.gibt_es("18 dB/Okt") && !a.gibt_es("Steilwand"), "Flankenmenü der Glocke");
+    a.klick_auf("24 dB/Okt");
+    assert_eq!(eq_von(&a, &id).band(0).unwrap().wirksame_flanke(), 24);
+    assert!(a.gibt_es("Flanke: 24 dB/Okt"));
+
+    // Hochpass: Steilwand als letzte Stufe, auch mit dem Mausrad
+    a.klick(weg);
+    a.klick_auf("Band 2");
+    a.klick_auf("Flanke: 12 dB/Okt");
+    assert!(a.gibt_es("18 dB/Okt"));
+    a.klick_auf("Steilwand");
+    assert!(eq_von(&a, &id).band(1).unwrap().ist_steilwand(), "„Steilwand“ im Flankenmenü wirkt nicht");
+    assert!(a.gibt_es("Flanke: Steilwand"));
+    let punkt = flaeche(&mut a, "Band 2").center();
+    a.mausrad(punkt, -1.0, Modifiers::NONE);
+    let b = eq_von(&a, &id).band(1).cloned().unwrap();
+    assert!(!b.ist_steilwand() && b.wirksame_flanke() == 96, "Mausrad zurück: {} dB/Okt, Steilwand {}", b.wirksame_flanke(), b.ist_steilwand());
+    a.mausrad(punkt, 1.0, Modifiers::NONE);
+    assert!(eq_von(&a, &id).band(1).unwrap().ist_steilwand(), "Mausrad vor: Steilwand nach 96 dB/Okt");
+    a.schritte(30);
+    a.taste(Key::Z, STRG);
+    assert!(!eq_von(&a, &id).band(1).unwrap().ist_steilwand(), "Strg+Z nimmt die Steilwand nicht zurück");
+
+    // Fußleiste: Phasenmodus, Auflösung (nur bei linearer Phase), Charakter
+    a.klick(weg);
+    assert!(!a.gibt_es("Auflösung: Mittel"));
+    a.klick_auf("Phasenmodus: Ohne Latenz");
+    a.klick_auf("Lineare Phase");
+    assert_eq!(eq_von(&a, &id).phasenmodus, EqPhasenmodus::Linear);
+    a.klick_auf("Auflösung: Mittel");
+    a.klick_auf("Hoch");
+    let e = eq_von(&a, &id);
+    assert_eq!((e.aufloesung, e.latenz(48_000.0)), (EqAufloesung::Hoch, 9216));
+    a.klick_auf("Phasenmodus: Lineare Phase");
+    a.klick_auf("Natürliche Phase");
+    assert_eq!(eq_von(&a, &id).phasenmodus, EqPhasenmodus::Natuerlich);
+    assert!(!a.gibt_es("Auflösung: Hoch"), "die Auflösung gehört nur zur linearen Phase");
+    a.klick_auf("Charakter: Sauber");
+    a.klick_auf("Warm");
+    assert_eq!(eq_von(&a, &id).charakter, EqCharakter::Warm);
+    assert!(a.gibt_es("Charakter: Warm"));
+
+    // Ausgangsfeld: Phase drehen, Auto Gain, Balance mit Art
+    a.hin(weg);
+    a.schritte(30);
+    a.klick_auf("Ausgang: 0,0 dB");
+    a.klick_auf("Phase drehen");
+    a.klick_auf("Auto Gain");
+    a.klick_auf("Balance-Art: Links/Rechts");
+    let e = eq_von(&a, &id);
+    assert!(e.phase_drehen && e.auto_gain && e.balance_art == EqBalanceArt::MitteSeite, "Schaltfelder im Ausgangsfeld: {} {} {:?}", e.phase_drehen, e.auto_gain, e.balance_art);
+    assert!(a.gibt_es("Balance-Art: Mitte/Seite"));
+    // der Ring um den Ausgangsregler stellt die Balance, der Regler darin den Pegel
+    let ring = flaeche(&mut a, "Balance");
+    let am_ring = pos2(ring.left() + 4.0, ring.center().y);
+    a.ziehen(am_ring, am_ring - vec2(0.0, 40.0));
+    let e = eq_von(&a, &id);
+    assert!(e.balance > 0.2 && e.balance < 0.45, "Balance nach dem Ziehen am Ring: {}", e.balance);
+    assert_eq!(e.ausgang_db, 0.0, "Ziehen am Ring hat den Pegel verstellt");
+    a.taste(Key::Z, STRG);
+    assert_eq!(eq_von(&a, &id).balance, 0.0);
+}
+
+/// Q-Zählung (Programmeinstellung, OSY-83): Regler, Parameteranzeige und Eingabe zählen wie
+/// eingestellt, im Projekt steht immer die eigene Zählung.
+#[test]
+fn guete_zaehlung() {
+    let mut kanal = Kanal::default();
+    let pl = kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+    if let Some(EigenGeraet::KanalEq(e)) = &mut pl.eigen {
+        e.band_anlegen(500.0);
+        e.band_mut(0).unwrap().gain_db = 4.0;
+    }
+    let id = pl.id.clone();
+    let mut h = Harness::builder().with_size(vec2(1149.0, 690.0)).with_step_dt(1.0 / 60.0).with_context_setup(osynth::theme::einrichten).build_ui_state(
+        |ui, z: &mut Allein| {
+            let r = ui.ctx().content_rect();
+            let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            kind.set_clip_rect(r);
+            let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", kanal_farbe: osynth::theme::spurfarbe(3), sc_wahl: &[], status: &z.status, geteilt: None, schliessbar: false, instanzen: &[] };
+            eigen::inhalt(&mut kind, &mut d);
+        },
+        Allein { pl: pl.clone(), status: osynth_engine::Status::default(), geteilt: None },
+    );
+    assert_eq!(eigen::eq::guete_zaehlung(&h.ctx), EqGueteZaehlung::Vorbild, "Vorgabe: wie das Vorbild");
+    eigen::eq::waehlen(&h.ctx, &id, Some(0));
+    let q = |h: &Harness<Allein>| match &h.state().pl.eigen {
+        Some(EigenGeraet::KanalEq(e)) => e.baender[0].q,
+        _ => unreachable!(),
+    };
+    let tippen = |h: &mut Harness<Allein>, text: &str| {
+        for _ in 0..30 {
+            h.step();
+        }
+        let p = h.query_all_by_label("Band 1 Q").last().map(|n| n.rect().center()).expect("Regler Q");
+        h.event(Event::PointerMoved(p));
+        for _ in 0..2 {
+            for an in [true, false] {
+                h.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: an, modifiers: Modifiers::NONE });
+                h.step();
+            }
+        }
+        h.step();
+        h.event(Event::Text(text.to_string()));
+        h.step();
+        for an in [true, false] {
+            h.event(Event::Key { key: Key::Enter, physical_key: None, pressed: an, repeat: false, modifiers: Modifiers::NONE });
+            h.step();
+        }
+        h.step();
+    };
+    // wie das Vorbild: getippt 1 ist innen 1/√2 (der Butterworth-Verlauf)
+    tippen(&mut h, "1");
+    assert!((q(&h) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9, "Zählung wie das Vorbild: Q innen {}", q(&h));
+    // eigene Zählung: getippt 2,5 ist innen 2,5
+    eigen::eq::guete_zaehlung_setzen(&h.ctx, EqGueteZaehlung::Eigen);
+    tippen(&mut h, "2,5");
+    assert_eq!(q(&h), 2.5, "eigene Zählung");
+}
+
 /// Fenster allein (ohne App), wie im Beispiel `ansicht`.
 struct Allein {
     pl: Plugin,

@@ -417,6 +417,10 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
         if b.an && (sel || nah) {
             kurve::flaeche(&p, &bk.punkte, y0, deck(farbe, dimm * if sel { 0.14 } else { 0.07 }));
         }
+        if b.an && matches!(b.typ, EqTyp::Hochpass | EqTyp::Tiefpass) {
+            // was ein Schnitt wegnimmt, ist immer gelblich getönt (wie im Vorbild)
+            kurve::flaeche(&p, &bk.punkte, y0, deck(KURVE, dimm * 0.07));
+        }
         if let Some(bereich) = &bk.bereich {
             let f = deck(farbe, dimm * an * if sel { 0.5 } else { 0.26 });
             vorbild::flaeche_zwischen(&p, &bk.punkte, bereich, |_| f, |_| f);
@@ -830,8 +834,8 @@ fn frequenz_schild(f: f64) -> String {
     if f >= 1000.0 { format!("{} kHz", theme::zahl(f / 1000.0, 1)) } else { format!("{} Hz", theme::zahl(f, 0)) }
 }
 
-const ANZEIGE_B: f32 = 112.0;
-const ANZEIGE_H: f32 = 42.0;
+const ANZEIGE_B: f32 = 120.0;
+const ANZEIGE_H: f32 = 46.0;
 
 /// Fläche der Parameteranzeige zum Punkt bei `lage`: darüber, wenn Platz ist, sonst darunter.
 fn anzeige_rect(plan: &Plan, lage: Pos2) -> Rect {
@@ -857,9 +861,9 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     let mut tat = None;
 
     // links: Ein/Aus, Form; rechts: Löschen, Menü
-    let knopf = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), Vec2::splat(15.0));
-    let (xl, xr) = (rect.left() + 11.0, rect.right() - 11.0);
-    let (yo, yu) = (rect.top() + 11.0, rect.bottom() - 11.0);
+    let knopf = |x: f32, y: f32| Rect::from_center_size(pos2(x, y), Vec2::splat(16.0));
+    let (xl, xr) = (rect.left() + 12.0, rect.right() - 12.0);
+    let (yo, yu) = (rect.top() + 12.0, rect.bottom() - 12.0);
     let hilfe = if b.an { "Band ausschalten" } else { "Band einschalten" };
     if vorbild::symbolknopf(ui, &PAL, id.with("an"), knopf(xl, yo), Symbol::Ein, hilfe, Some(if b.an { PAL.akzent } else { PAL.rot_hell }), false).clicked() {
         tat = Some(Tat::Param(AN, if b.an { 0.0 } else { 1.0 }));
@@ -890,7 +894,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     });
 
     // Mitte: drei Zeilen
-    let mitte = Rect::from_min_max(pos2(rect.left() + 21.0, rect.top() + 3.0), pos2(rect.right() - 21.0, rect.bottom() - 3.0));
+    let mitte = Rect::from_min_max(pos2(rect.left() + 22.0, rect.top() + 3.0), pos2(rect.right() - 22.0, rect.bottom() - 3.0));
     let zh = mitte.height() / 3.0;
     let mut zeilen: Vec<(u32, String, bool)> = vec![(FREQUENZ, if klaviatur { super::klavier::notenname(b.frequenz) } else { eq_param::bereich(band(platz, FREQUENZ)).map(|x| x.text(b.frequenz)).unwrap_or_default() }, true)];
     let gain_text = if b.typ.hat_gain() { format!("{}{} dB", if b.gain_db > 0.0 { "+" } else { "" }, theme::zahl(b.gain_db, 1)) } else { "—".to_string() };
@@ -920,7 +924,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
             continue;
         }
         if !bedienbar {
-            p.text(zr.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_KLEIN), PAL.text_aus);
+            p.text(zr.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_NEBEN), PAL.text_aus);
             continue;
         }
         let name = format!("{} am Punkt", eq_param::name(pid).unwrap_or_default());
@@ -940,7 +944,7 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
         if resp.hovered() || resp.dragged() {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
-        p.text(zr.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_KLEIN), if resp.hovered() || resp.dragged() { hex(0xffffff) } else { hex(0xd2cfd8) });
+        p.text(zr.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_NEBEN), if resp.hovered() || resp.dragged() { hex(0xffffff) } else { hex(0xd2cfd8) });
     }
     tat
 }
