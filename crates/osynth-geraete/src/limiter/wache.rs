@@ -1,0 +1,285 @@
+//! Wachstufe: die letzte Stufe des Limiters, die den Deckel am fertigen Signal durchsetzt.
+//!
+//! Die Hauptstufe begrenzt bei der hohen Rate der Überabtastung. Beim Heruntertasten schwingt
+//! das Filter über, und zwischen den Samples kann das Ergebnis höher liegen als an den Samples
+//! (das Vorbild beschreibt dasselbe: Was die schnelle Begrenzung an wahren Spitzen erzeugt,
+//! wird danach sanft abgesenkt). Die Wachstufe misst deshalb das fertige Signal bei der
+//! Basisrate mit [`Zwischenspitze`] und senkt kurz ab, wo es über dem Ziel liegt.
+//!
+//! ## Rechenweg je Durchgang (B: Vorausschau-Limiter mit gehaltenem Minimum und FIR-Glättung)
+//! 1. Spitze `p[n]` des Stücks ab `x[n − 6]` (True Peak: Sample und sieben Punkte dahinter;
+//!    Sample-Deckel: nur das Sample).
+//! 2. Nötige Minderung `m[n] = 1 − min(1, ziel / p[n])`.
+//! 3. Gleitendes Maximum von `m` über `12 + spanne` Werte, dahinter das Dreieckfenster über
+//!    `spanne + 1` Werte ([`Dreieck`]).
+//! 4. Das Ergebnis wirkt auf das Sample, das `11 + spanne` Samples zurückliegt.
+//!
+//! Damit ist die Verstärkung über alle zwölf Samples, von denen ein zu hoher Punkt abhängt,
+//! mindestens so weit abgesenkt, wie dieser Punkt es braucht; bei einer einzelnen Spitze ist
+//! sie über diese zwölf Samples sogar **gleich**, der Punkt landet dann genau auf dem Ziel.
+//! Wo sich die Verstärkung über die zwölf Samples ändert, bleibt ein Fehler zweiter Ordnung.
+//! Den fängt ein zweiter, kürzerer Durchgang ([`Wache`] rechnet zwei hintereinander).
+//!
+//! ## Was „wahre Spitze“ hier heißt
+//! Gemessen nach BS.1770-4 Anhang 2 hält die Wachstufe das Ziel in allen Prüfsignalen auf
+//! besser als 0,0005 dB (Test). Ein Messgerät mit längerem Filter liest bei Signalen, die bis
+//! zur halben Abtastrate gefüllt sind, mehr: gegen einen 64-Punkte-Sinc beim Rechteck 0,2 dB,
+//! bei hart begrenztem weißem Rauschen 2 dB (Zahlen aus dem Test). Das liegt am Maßstab, nicht
+//! an der Stufe, und gilt für das Vorbild genauso (es hält −1,000 dBTP nach Anhang 2, gemessen).
+//! Solche Signale verlassen die Hauptstufe nur bei Vorausschau 0 (hartes Abschneiden).
+//!
+//! ## Latenz
+//! Fest [`Wache::LATENZ`] Samples, in jeder Betriebsart (auch ausgeschaltet: dann nur Verzögerung),
+//! damit das Umschalten von True Peak die gemeldete Latenz nicht ändert.
+use super::spitzen::{KERN, VERZUG, Zwischenspitze};
+use crate::bausteine::fenster::Dreieck;
+use crate::bausteine::huellkurve::GleitMaximum;
+
+/// Was die Wachstufe durchsetzt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wachart {
+    /// nur verzögern
+    Aus,
+    /// Samples bleiben unter dem Ziel
+    Sample,
+    /// auch die Punkte zwischen den Samples bleiben unter dem Ziel
+    WahreSpitze,
+}
+
+/// Ein Durchgang für einen Kanal.
+#[derive(Clone, Debug)]
+struct Durchgang {
+    spitze: Zwischenspitze,
+    halten: GleitMaximum,
+    glatt: Dreieck,
+    /// Signal, um `KERN − 1 + spanne` verzögert
+    ring: Box<[f64]>,
+    pos: usize,
+    /// Spitzen, um `KERN − 1 + spanne − VERZUG` verzögert (passend zum Sample am Ausgang)
+    ring_p: Box<[f64]>,
+    pos_p: usize,
+}
+
+impl Durchgang {
+    fn neu(spanne: usize) -> Durchgang {
+        let mut halten = GleitMaximum::neu(KERN + spanne);
+        halten.fenster(KERN + spanne);
+        let mut glatt = Dreieck::neu(spanne);
+        glatt.spanne(spanne);
+        let lang = KERN - 1 + spanne;
+        Durchgang {
+            spitze: Zwischenspitze::neu(),
+            halten,
+            glatt,
+            ring: vec![0.0; lang].into_boxed_slice(),
+            pos: 0,
+            ring_p: vec![0.0; lang - VERZUG].into_boxed_slice(),
+            pos_p: 0,
+        }
+    }
+
+    /// Liefert das verzögerte, abgesenkte Sample und die Spitze des Stücks ab diesem Sample
+    /// nach der Absenkung. `messen`: die wahre Spitze auch dann rechnen, wenn sie nicht
+    /// begrenzt wird (für die Anzeige).
+    #[inline]
+    fn schritt(&mut self, x: f64, art: Wachart, ziel: f64, messen: bool) -> (f64, f64) {
+        let (p_anzeige, p) = if art == Wachart::WahreSpitze || messen {
+            let voll = self.spitze.schritt(x);
+            (voll, if art == Wachart::WahreSpitze { voll } else { self.spitze.sample().abs() })
+        } else {
+            let s = self.spitze.schritt_nur_sample(x);
+            (s, s)
+        };
+        let m = if art != Wachart::Aus && p > ziel { 1.0 - ziel / p } else { 0.0 };
+        let g = 1.0 - self.glatt.schritt(self.halten.schritt(m));
+        let alt = self.ring[self.pos];
+        self.ring[self.pos] = x;
+        self.pos += 1;
+        if self.pos == self.ring.len() {
+            self.pos = 0;
+        }
+        let p_alt = self.ring_p[self.pos_p];
+        self.ring_p[self.pos_p] = p_anzeige;
+        self.pos_p += 1;
+        if self.pos_p == self.ring_p.len() {
+            self.pos_p = 0;
+        }
+        (alt * g, p_alt * g)
+    }
+
+    fn zuruecksetzen(&mut self) {
+        self.spitze.zuruecksetzen();
+        self.halten.zuruecksetzen();
+        self.glatt.fuellen(0.0);
+        self.ring.fill(0.0);
+        self.ring_p.fill(0.0);
+        self.pos = 0;
+        self.pos_p = 0;
+    }
+}
+
+/// Wachstufe für einen Kanal: zwei Durchgänge hintereinander.
+#[derive(Clone, Debug)]
+pub struct Wache {
+    a: Durchgang,
+    b: Durchgang,
+}
+
+impl Default for Wache {
+    fn default() -> Self {
+        Wache::neu()
+    }
+}
+
+impl Wache {
+    /// Dauer der Absenkung vor einer Spitze im ersten und im zweiten Durchgang, Samples
+    const SPANNE_A: usize = 24;
+    const SPANNE_B: usize = 12;
+    /// Verzögerung der Wachstufe in Samples
+    pub const LATENZ: usize = 2 * (KERN - 1) + Self::SPANNE_A + Self::SPANNE_B;
+
+    pub fn neu() -> Wache {
+        Wache { a: Durchgang::neu(Self::SPANNE_A), b: Durchgang::neu(Self::SPANNE_B) }
+    }
+
+    /// Ein Sample. Liefert das Sample, das [`Wache::LATENZ`] zurückliegt, abgesenkt, und die
+    /// **wahre** Spitze des Stücks ab diesem Sample am Ausgang (für die Anzeige; sie wird in
+    /// jeder Betriebsart gemessen, begrenzt nur bei [`Wachart::WahreSpitze`]).
+    #[inline]
+    pub fn schritt(&mut self, x: f64, art: Wachart, ziel: f64) -> (f64, f64) {
+        let (y, _) = self.a.schritt(x, art, ziel, false);
+        self.b.schritt(y, art, ziel, true)
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.a.zuruecksetzen();
+        self.b.zuruecksetzen();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::spitzen::{wahre_spitze_anhang2, wahre_spitze_genau};
+    use super::*;
+    use std::f64::consts::TAU;
+
+    fn laufen(x: &[f64], art: Wachart, ziel: f64) -> Vec<f32> {
+        let mut w = Wache::neu();
+        x.iter().map(|v| w.schritt(*v, art, ziel).0 as f32).collect()
+    }
+
+    #[test]
+    fn verzoegert_genau_um_die_latenz_und_laesst_leises_unberuehrt() {
+        let x: Vec<f64> = (0..2000).map(|n| 0.5 * (TAU * 0.013 * n as f64).sin()).collect();
+        for art in [Wachart::Aus, Wachart::Sample, Wachart::WahreSpitze] {
+            let y = laufen(&x, art, 1.0);
+            for n in Wache::LATENZ..x.len() {
+                assert_eq!(y[n], x[n - Wache::LATENZ] as f32, "{art:?}, Sample {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn haelt_den_sample_deckel() {
+        let mut zustand = 1u64;
+        let x: Vec<f64> = (0..20_000)
+            .map(|_| {
+                zustand = zustand.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                ((zustand >> 40) as f64 / (1u64 << 23) as f64 - 1.0) * 1.6
+            })
+            .collect();
+        let y = laufen(&x, Wachart::Sample, 0.8);
+        let spitze = y.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!(spitze <= 0.8 + 1e-6, "Sample-Spitze {spitze}");
+        // und nimmt nicht mehr als nötig: irgendwo wird der Deckel erreicht
+        assert!(spitze > 0.79);
+    }
+
+    #[test]
+    fn haelt_die_wahre_spitze_bei_boshaften_signalen() {
+        let ziel = 0.8912509381337456; // −1 dBFS
+        let mut signale: Vec<(&str, Vec<f64>)> = Vec::new();
+        // fs/4 bei 45°, Amplitude 1: Samples bei 0,707, wahre Spitze 1,0
+        signale.push(("fs/4 45°", (0..6000).map(|n| (TAU * 0.25 * n as f64 + TAU / 8.0).sin()).collect()));
+        // fast fs/4: die Lage der Samples wandert durch alle Phasen
+        signale.push(("fast fs/4", (0..30_000).map(|n| 1.2 * (TAU * 0.24998 * n as f64).sin()).collect()));
+        // Rechteck (ungefiltert): starke Überschwinger zwischen den Samples
+        signale.push(("Rechteck", (0..6000).map(|n| if (n / 7) % 2 == 0 { 0.89 } else { -0.89 }).collect()));
+        // Impulsfolge mit wechselndem Vorzeichen und Abstand
+        signale.push((
+            "Impulse",
+            (0..6000)
+                .map(|n| match n % 37 {
+                    0 => 0.89,
+                    1 => -0.89,
+                    5 => 0.89,
+                    6 => 0.89,
+                    _ => 0.0,
+                })
+                .collect(),
+        ));
+        // Rauschen am Deckel (hart begrenzt): das dichteste Feld von Zwischenspitzen
+        let mut zustand = 99u64;
+        signale.push((
+            "geclipptes Rauschen",
+            (0..40_000)
+                .map(|_| {
+                    zustand = zustand.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    (((zustand >> 40) as f64 / (1u64 << 23) as f64 - 1.0) * 4.0).clamp(-0.8912, 0.8912)
+                })
+                .collect(),
+        ));
+        for (name, x) in &signale {
+            let y = laufen(x, Wachart::WahreSpitze, ziel);
+            let a = wahre_spitze_anhang2(&y);
+            let g = wahre_spitze_genau(&y, 8);
+            let ueber_a = 20.0 * (a / ziel).log10();
+            let ueber_g = 20.0 * (g / ziel).log10();
+            eprintln!("{name}: Anhang 2 {ueber_a:+.4} dB, genau (8×) {ueber_g:+.4} dB über dem Ziel");
+            assert!(ueber_a <= 0.0005, "{name}: wahre Spitze nach Anhang 2 {ueber_a:+.4} dB über dem Ziel");
+            // Gegen einen 64-Punkte-Sinc liegt ein Signal umso höher, je mehr es bis zur halben
+            // Abtastrate gefüllt ist: Sinus kaum, Rechteck 0,2 dB, hart begrenztes weißes Rauschen
+            // 2 dB. Zwölf Stützstellen können das nicht sehen, und je länger das Messfilter, desto
+            // mehr liest es (für solche Folgen gibt es keine obere Schranke). Der Maßstab ist
+            // deshalb das Filter der Empfehlung; an ihm hält auch das Vorbild seinen Deckel.
+            let grenze = match *name {
+                "geclipptes Rauschen" => 2.5,
+                "Rechteck" => 0.25,
+                _ => 0.1,
+            };
+            assert!(ueber_g <= grenze, "{name}: wahre Spitze (genau, 8×) {ueber_g:+.4} dB über dem Ziel");
+        }
+        // Gegenprobe: ohne Wachstufe liegen die Signale deutlich darüber
+        let roh: Vec<f32> = signale[2].1.iter().map(|v| *v as f32).collect();
+        assert!(wahre_spitze_anhang2(&roh) > ziel * 1.1);
+    }
+
+    #[test]
+    fn eine_einzelne_spitze_landet_genau_auf_dem_ziel() {
+        // ein Sinus-Burst bei fs/4 mit 45°, weich ein- und ausgeblendet, sonst Stille
+        let x: Vec<f64> = (0..3000)
+            .map(|n| {
+                let h = (-((n as f64 - 1500.0) / 60.0).powi(2)).exp();
+                h * (TAU * 0.25 * n as f64 + TAU / 8.0).sin()
+            })
+            .collect();
+        let y = laufen(&x, Wachart::WahreSpitze, 0.5);
+        let a = wahre_spitze_anhang2(&y);
+        assert!(a <= 0.5 * 1.00005 && a > 0.5 * 0.97, "wahre Spitze {a}");
+    }
+
+    #[test]
+    fn meldet_die_spitze_am_ausgang() {
+        let x: Vec<f64> = (0..4000).map(|n| (TAU * 0.25 * n as f64 + TAU / 8.0).sin()).collect();
+        let mut w = Wache::neu();
+        let mut gemeldet = 0.0f64;
+        let mut y = Vec::new();
+        for v in &x {
+            let (s, p) = w.schritt(*v, Wachart::WahreSpitze, 0.7);
+            y.push(s as f32);
+            gemeldet = gemeldet.max(p);
+        }
+        let a = wahre_spitze_anhang2(&y[500..]);
+        assert!(gemeldet >= a * 0.9999 && gemeldet <= a * 1.03, "gemeldet {gemeldet}, gemessen {a}");
+    }
+}

@@ -157,6 +157,9 @@ pub struct Anzeige {
     pub limiter_lufs_kurz: AtomF32,
     /// Limiter: Echtzeit-Wellenform- und GR-Verlauf
     pub limiter_verlauf: LimiterVerlauf,
+    /// Limiter: alles, was seine Oberfläche zeigt (Verlauf in hoher Auflösung, Spitzen, wahre
+    /// Spitzen, Lautheit). Bei anderen Geräten leer.
+    pub limiter: limiter::LimiterAnzeige,
     /// EQ: Versatz des Gains je Band durch die Dynamik im Augenblick, dB (0 = statisch)
     pub band_dyn_db: [AtomF32; EQ_BAENDER],
     /// Kanal-Werkzeug: Phasenkorrelation im Augenblick (−1 = gegenphasig, 0 = unkorreliert, +1 = mono)
@@ -170,7 +173,7 @@ pub struct Anzeige {
 }
 
 impl Anzeige {
-    fn neu() -> Anzeige {
+    fn neu(art: EigenArt) -> Anzeige {
         Anzeige {
             abtastrate: AtomicU32::new(0),
             bloecke: AtomicU64::new(0),
@@ -183,6 +186,7 @@ impl Anzeige {
             limiter_tp_db: AtomF32::neu(-200.0),
             limiter_lufs_kurz: AtomF32::neu(-200.0),
             limiter_verlauf: LimiterVerlauf::neu(),
+            limiter: limiter::LimiterAnzeige::neu(art == EigenArt::Limiter),
             band_dyn_db: std::array::from_fn(|_| AtomF32::neu(0.0)),
             korrelation: AtomF32::neu(0.0),
             analyzer_an: AtomicBool::new(false),
@@ -216,7 +220,7 @@ impl Geteilt {
             soll: (0..art.param_anzahl()).map(|_| AtomicU64::new(f64::NAN.to_bits())).collect(),
             version: AtomicU64::new(0),
             umgangen: AtomicBool::new(false),
-            anzeige: Anzeige::neu(),
+            anzeige: Anzeige::neu(art),
         };
         geteilt.abgleichen(g);
         Arc::new(geteilt)
@@ -290,6 +294,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
 /// Engine baut den Graphen neu, wenn sich der Wert ändert (Latenzausgleich).
 pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
     match g {
+        // hängt beim Limiter nur an der Abtastrate, an keiner Einstellung
         EigenGeraet::Limiter(_) => limiter::latenz_samples(abtastrate),
         _ => 0,
     }
