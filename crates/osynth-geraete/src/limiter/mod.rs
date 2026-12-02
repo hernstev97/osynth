@@ -58,6 +58,7 @@ pub mod anzeige;
 pub mod dither;
 pub mod huellstufe;
 pub mod lautheit;
+pub mod spaltensumme;
 pub mod spitzen;
 pub mod stil;
 pub mod wache;

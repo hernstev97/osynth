@@ -24,7 +24,10 @@
 //! zwölf Samples `x[n − 11] … x[n]` ab ([`KERN`]).
 //!
 //! ## Echtzeit
-//! Keine Speicherreservierung, kein Zustand außer den letzten zwölf Samples.
+//! Keine Speicherreservierung, kein Zustand außer den letzten zwölf Samples. Die Summen je
+//! Lage rechnet [`super::spaltensumme`] (auf jedem Rechner bitgleich).
+
+use super::spaltensumme::{self, Befehlssatz, Letzte};
 
 /// Stützstellen je Phase
 pub const KERN: usize = 12;
@@ -149,7 +152,9 @@ pub fn tabelle() -> Tabelle {
 pub struct Zwischenspitze {
     tab: Tabelle,
     /// `h[j] = x[n − j]`
-    h: [f64; KERN],
+    h: Letzte<f64, KERN>,
+    /// welche Fassung der Summe dieser Rechner rechnet (gefragt beim Anlegen)
+    satz: Befehlssatz,
 }
 
 impl Default for Zwischenspitze {
@@ -160,13 +165,12 @@ impl Default for Zwischenspitze {
 
 impl Zwischenspitze {
     pub fn neu() -> Zwischenspitze {
-        Zwischenspitze { tab: tabelle(), h: [0.0; KERN] }
+        Zwischenspitze { tab: tabelle(), h: Letzte::neu(), satz: Befehlssatz::erkennen() }
     }
 
     #[inline]
     fn schieben(&mut self, x: f64) {
-        self.h.copy_within(0..KERN - 1, 1);
-        self.h[0] = x;
+        self.h.schieben(x);
     }
 
     /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 6]`: das Sample
@@ -174,19 +178,7 @@ impl Zwischenspitze {
     #[inline]
     pub fn schritt(&mut self, x: f64) -> f64 {
         self.schieben(x);
-        let mut summe = [0.0f64; 8];
-        for j in 0..KERN {
-            let v = self.h[j];
-            let zeile = &self.tab[j];
-            for p in 0..8 {
-                summe[p] += zeile[p] * v;
-            }
-        }
-        let mut m = self.h[VERZUG].abs();
-        for s in &summe[..7] {
-            m = m.max(s.abs());
-        }
-        m
+        spaltensumme::groesste_f64(&self.tab, self.h.werte(), self.satz).max(self.h.alt(VERZUG).abs())
     }
 
     /// Wie [`Zwischenspitze::schritt`], aber nur der Betrag des Samples `x[n − 6]` (Sample-Deckel
@@ -194,17 +186,17 @@ impl Zwischenspitze {
     #[inline]
     pub fn schritt_nur_sample(&mut self, x: f64) -> f64 {
         self.schieben(x);
-        self.h[VERZUG].abs()
+        self.h.alt(VERZUG).abs()
     }
 
     /// das Sample `x[n − 6]`, zu dem der zuletzt gelieferte Wert gehört
     #[inline]
     pub fn sample(&self) -> f64 {
-        self.h[VERZUG]
+        self.h.alt(VERZUG)
     }
 
     pub fn zuruecksetzen(&mut self) {
-        self.h = [0.0; KERN];
+        self.h.leeren();
     }
 }
 
@@ -228,7 +220,9 @@ pub const VERZUG_HAUPT: usize = 8;
 #[derive(Clone, Copy, Debug)]
 pub struct Hauptspitze {
     tab: [[f64; 8]; KERN_HAUPT],
-    h: [f64; KERN_HAUPT],
+    h: Letzte<f64, KERN_HAUPT>,
+    /// welche Fassung der Summe dieser Rechner rechnet (gefragt beim Anlegen)
+    satz: Befehlssatz,
 }
 
 impl Default for Hauptspitze {
@@ -257,43 +251,30 @@ impl Hauptspitze {
                 zeile[p] /= summe;
             }
         }
-        Hauptspitze { tab, h: [0.0; KERN_HAUPT] }
+        Hauptspitze { tab, h: Letzte::neu(), satz: Befehlssatz::erkennen() }
     }
 
     #[inline]
     fn schieben(&mut self, x: f64) {
-        self.h.copy_within(0..KERN_HAUPT - 1, 1);
-        self.h[0] = x;
+        self.h.schieben(x);
     }
 
     /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 8]`.
     #[inline]
     pub fn schritt(&mut self, x: f64) -> f64 {
         self.schieben(x);
-        let mut summe = [0.0f64; 8];
-        for j in 0..KERN_HAUPT {
-            let v = self.h[j];
-            let zeile = &self.tab[j];
-            for p in 0..8 {
-                summe[p] += zeile[p] * v;
-            }
-        }
-        let mut m = self.h[VERZUG_HAUPT].abs();
-        for s in &summe[..7] {
-            m = m.max(s.abs());
-        }
-        m
+        spaltensumme::groesste_f64(&self.tab, self.h.werte(), self.satz).max(self.h.alt(VERZUG_HAUPT).abs())
     }
 
     /// Nur der Betrag des Samples `x[n − 8]` (Sample-Deckel), gleiche Lage.
     #[inline]
     pub fn schritt_nur_sample(&mut self, x: f64) -> f64 {
         self.schieben(x);
-        self.h[VERZUG_HAUPT].abs()
+        self.h.alt(VERZUG_HAUPT).abs()
     }
 
     pub fn zuruecksetzen(&mut self) {
-        self.h = [0.0; KERN_HAUPT];
+        self.h.leeren();
     }
 }
 
@@ -318,7 +299,9 @@ pub const VERZUG_LANG: usize = 16;
 #[derive(Clone, Copy, Debug)]
 pub struct Langspitze {
     tab: [[f32; 8]; KERN_LANG],
-    h: [f32; KERN_LANG],
+    h: Letzte<f32, KERN_LANG>,
+    /// welche Fassung der Summe dieser Rechner rechnet (gefragt beim Anlegen)
+    satz: Befehlssatz,
 }
 
 impl Default for Langspitze {
@@ -347,27 +330,15 @@ impl Langspitze {
                 tab[j][p] = (k / summe) as f32;
             }
         }
-        Langspitze { tab, h: [0.0; KERN_LANG] }
+        Langspitze { tab, h: Letzte::neu(), satz: Befehlssatz::erkennen() }
     }
 
     /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 16]`: das Sample
     /// selbst und die sieben Punkte bis zum nächsten.
     #[inline]
     pub fn schritt(&mut self, x: f64) -> f64 {
-        self.h.copy_within(0..KERN_LANG - 1, 1);
-        self.h[0] = x as f32;
-        let mut summe = [0.0f32; 8];
-        for j in 0..KERN_LANG {
-            let v = self.h[j];
-            let zeile = &self.tab[j];
-            for p in 0..8 {
-                summe[p] += zeile[p] * v;
-            }
-        }
-        let mut m = self.h[VERZUG_LANG].abs();
-        for s in &summe[..7] {
-            m = m.max(s.abs());
-        }
+        self.h.schieben(x as f32);
+        let m = spaltensumme::groesste_f32(&self.tab, self.h.werte(), self.satz).max(self.h.alt(VERZUG_LANG).abs());
         // ein Hauch darüber gleicht das Runden in 32 Bit aus
         m as f64 * (1.0 + 1.0e-6)
     }
@@ -375,12 +346,11 @@ impl Langspitze {
     /// Nur das Sample merken, nichts rechnen (wenn die wahre Spitze gerade nicht gefragt ist).
     #[inline]
     pub fn schritt_leer(&mut self, x: f64) {
-        self.h.copy_within(0..KERN_LANG - 1, 1);
-        self.h[0] = x as f32;
+        self.h.schieben(x as f32);
     }
 
     pub fn zuruecksetzen(&mut self) {
-        self.h = [0.0; KERN_LANG];
+        self.h.leeren();
     }
 }
 
