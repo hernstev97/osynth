@@ -45,6 +45,8 @@ pub mod eq;
 pub mod kompressor;
 pub mod kurve;
 pub mod limiter;
+// Multiband-Dynamik (OSY-61): einfache Bedienfläche
+pub mod multiband;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
 pub mod werkzeug;
@@ -218,6 +220,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Kompressor => kompressor::GRUNDGROESSE,
         EigenArt::Werkzeug => werkzeug::GRUNDGROESSE,
         EigenArt::Limiter => limiter::GRUNDGROESSE,
+        EigenArt::Multiband => multiband::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -228,6 +231,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Kompressor => kompressor::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Werkzeug => werkzeug::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Limiter => limiter::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Multiband => multiband::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -533,6 +537,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::fenster(&mut kind, w, &u),
         Some(EigenGeraet::Limiter(l)) => limiter::fenster(&mut kind, l, &u),
+        Some(EigenGeraet::Multiband(m)) => multiband::fenster(&mut kind, m, &u),
         None => {}
     }
     zu
@@ -594,6 +599,7 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Kompressor => kompressor::KURZ_BREITE,
         EigenArt::Werkzeug => werkzeug::KURZ_BREITE,
         EigenArt::Limiter => limiter::KURZ_BREITE,
+        EigenArt::Multiband => multiband::KURZ_BREITE,
     })
 }
 
@@ -610,6 +616,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Kompressor(k)) => kompressor::kurz(ui, rect, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::kurz(ui, rect, w, &u),
         Some(EigenGeraet::Limiter(l)) => limiter::kurz(ui, rect, l, &u),
+        Some(EigenGeraet::Multiband(m)) => multiband::kurz(ui, rect, m, &u),
         None => {}
     }
 }
