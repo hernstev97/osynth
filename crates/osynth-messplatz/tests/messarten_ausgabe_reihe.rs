@@ -219,3 +219,42 @@ fn angaben_werden_geprueft() {
     assert_eq!(messreihe::frequenz_bruch(12_000.0, FS), (1, 4));
     assert_eq!(messreihe::frequenz_bruch(1000.0, 44_100), (10, 441));
 }
+
+/// `"summe"` in der Messreihe: je Kandidat das Ganze, jedes Teil mit seinen zusätzlichen
+/// Schritten, die Summe der Teile und ihr Vergleich mit dem Ganzen. Hier mit dem Kanal-EQ: zwei
+/// Teile mit je einer Glocke; ihre Summe ist das Doppelte des Ganzen plus die Glocken.
+#[test]
+fn messreihe_summe_mehrerer_einstellungen() {
+    let o = ordner("reihe-summe");
+    let json = serde_json::json!({
+        "aus": o,
+        "abtastrate": FS,
+        "kandidaten": { "eq": { "spec": "eigen:kanal-eq" } },
+        "faelle": [
+            { "name": "teile", "messung": { "art": "frequenzgang", "laenge_s": 0.5 }, "einstellung": { "eq": [] },
+              "summe": { "teile": {
+                  "a": { "eq": [ { "p": 19, "text": "200" }, { "p": 20, "text": "6" } ] },
+                  "b": { "eq": [ { "p": 19, "text": "5000" }, { "p": 20, "text": "-6" } ] } } } }
+        ]
+    });
+    let reihe: Messreihe = serde_json::from_value(json).unwrap();
+    let zeilen = messreihe::laufen(&reihe, None).unwrap();
+    assert!(zeilen[0].fehler.is_none(), "{:?}", zeilen[0].fehler);
+    let basis = o.join("teile/eq");
+    for pfad in ["daten.json", "teil_a/daten.json", "teil_b/daten.json", "summe/daten.json", "summe/bericht.md", "summe_gegen_ganz/vergleich.md"] {
+        assert!(basis.join(pfad).is_file(), "{pfad} fehlt");
+    }
+    // die Teile tragen ihre eigenen Schritte, das Ganze nicht
+    let ganz = ausgabe::messdatei_lesen(&basis).unwrap();
+    let teil_a = ausgabe::messdatei_lesen(&basis.join("teil_a")).unwrap();
+    assert!(ganz.fall.kandidat.parameter.is_empty());
+    assert_eq!(teil_a.fall.kandidat.parameter.len(), 2);
+    let summe = ausgabe::messdatei_lesen(&basis.join("summe")).unwrap();
+    assert_eq!(summe.fall.teile, ["teile_eq_teil_a", "teile_eq_teil_b"]);
+    // fern beider Glocken ist jedes Teil 0 dB, die Summe also +6,02 dB gegen das Ganze
+    let osynth_messplatz::ergebnis::Ergebnis::Frequenzgang(f) = &summe.ergebnis else { panic!() };
+    let i = f.frequenz_hz.iter().position(|hz| *hz > 1000.0).unwrap();
+    assert!((f.betrag_db[i] - 20.0 * 2f64.log10()).abs() < 0.05, "{}", f.betrag_db[i]);
+    assert!(zeilen[0].kennzahlen.iter().any(|k| k.name == "Betrag: größte Abweichung" && k.wert > 6.0));
+    std::fs::remove_dir_all(&o).unwrap();
+}
