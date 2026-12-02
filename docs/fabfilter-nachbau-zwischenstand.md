@@ -25,7 +25,7 @@ Alle Unterpakete sind abgeschlossen und zusammengeführt, der UI-Branch mit dem 
 Ein Test der Liste der eigenen Geräte war nach dem Hereinholen des Samplers rot (er erwartete
 fünf Geräte) und ist angepasst. Ein Test ist wackelig und gehört nicht zu diesem Auftrag:
 `pruefung_wiedergabe_export::app_wiedergabe_gleicht_dem_export_als_bandmaschine` scheiterte in
-einem von sechs Läufen um ein Sample Versatz (OSY-Issue angelegt).
+einem von sechs Läufen um ein Sample Versatz (OSY-105).
 
 **Nicht gelaufen:** ein Leistungs-Messlauf über die echte Engine (`osynth --leistung`). Er hängt
 einen stummen Client an Stevens Audiogerät und startet fünf Serum-2-Prozesse; Rechenplan,
@@ -51,7 +51,7 @@ Höchstwert):
 
 Zum Vergleich aus OSY-87: Pro-L 2 1,44 %, Pro-MB mit einem Band 0,44 %, Pro-Q 4 mit einem
 Band 0,24 %. **Die Multiband-Dynamik ist mit sechs Bändern teuer** (rund 0,7 % je Band); das
-ist als eigenes Issue notiert.
+steht als OSY-100.
 
 ## Startbefehl
 
@@ -62,8 +62,9 @@ cd /home/stevenh/.t3/worktrees/daw/feat-osy-59-fabfilter-n-852ad9191c9d212d
 OSYNTH_THIRD_PARTY=/home/stevenh/projects/daw/third_party cargo run --release -p osynth
 ```
 
-Das Paket baut am Ende `tools/paket-arch.sh` (liegt dann unter `target/paket/`); installieren
-macht Aleister.
+Das Paket baut `tools/paket-arch.sh` (im Worktree mit `OSYNTH_THIRD_PARTY`); es liegt unter
+`target/paket/osynth-0.1.0.r<Commits>.g<Commit>-1-x86_64.pkg.tar.zst`. Installieren macht
+Aleister.
 
 > **Leise anfangen.** Kopfhörer oder Interface vor dem ersten Abspielen leise drehen. Der
 > Kopfhörer-Deckel (−12 dB) und der Ausgangsschutz (+18 dBFS) laufen wie immer als letzte
@@ -361,6 +362,17 @@ Bis du antwortest, gilt die genannte Vorgabe; jede ist an einer Stelle änderbar
   Aufräumschritt ohne Wirkung nach außen.
 - **Im Limiter** steckt erstmals handgeschriebener SSE2/AVX-Code
   (`limiter/spaltensumme.rs`), laut Test bitgleich zur einfachen Schleife.
+
+## Neue Issues aus diesem Auftrag
+
+| Issue | Inhalt |
+|---|---|
+| OSY-100 | Multiband: Rechenzeit senken (sechs Bänder kosten 4,3 % eines Kerns) |
+| OSY-101 | Limiter: Reste gegen Pro-L 2 (Aliasing mit Überabtastung, Bass-Klirr bei 50 Hz, Enden von Release und Lookahead) |
+| OSY-102 | Kanal-EQ: Reste gegen Pro-Q 4 (spektrale Dynamik in Linearer Phase, Sidechain messen, Kopplung Gain–Q) |
+| OSY-103 | Multiband: Modus „Dynamisch“ bei tiefen Absenkungen und Zwischenflanken |
+| OSY-104 | Gemeinsame Bausteine der drei Fenster zusammenlegen |
+| OSY-105 | Wackeliger Test: Wiedergabe gegen Export als Bandmaschine |
 
 ## Stand der Unterpakete
 
