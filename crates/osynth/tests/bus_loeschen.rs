@@ -189,7 +189,7 @@ fn entf_und_rueckgaengig_in_der_app() {
     // Send-Bereich über Ausgang und Pan (dort liegt kein Regler).
     h.step();
     let zug = h.query_all_by_label("Fader Drums").last().map(|n| n.rect()).expect("Kanalzug Drums");
-    let leer = pos2(zug.center().x, zug.top() - 100.0);
+    let leer = pos2(zug.center().x, zug.top() - 115.0);
     h.event(Event::PointerMoved(leer));
     h.event(Event::PointerButton { pos: leer, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
     h.step();

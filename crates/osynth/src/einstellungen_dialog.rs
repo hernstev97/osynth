@@ -15,7 +15,7 @@ use crate::malen;
 use crate::tasten::Taste;
 use crate::theme;
 use crate::widgets;
-use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, CornerRadius, CursorIcon, Id, Rect, Sense, StrokeKind, Ui, pos2, vec2};
 use osynth_engine::{Befehl, Engine, Geraete, SCHUTZ_GRENZE_MAX_DB, SCHUTZ_GRENZE_MIN_DB, SCHUTZ_GRENZE_STANDARD_DB, Status};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,14 +29,12 @@ pub enum Reiter {
 
 const REITER: [(Reiter, &str); 4] = [(Reiter::Allgemein, "Allgemein"), (Reiter::Audio, "Audio"), (Reiter::Midi, "MIDI"), (Reiter::Kuerzel, "Kürzel")];
 
-// Maße nach dem Entwurf (CSS-Pixel = Punkte)
-const BREITE: f32 = 660.0;
-const TITEL_H: f32 = 38.0;
-const NAV_B: f32 = 150.0;
-const INHALT_H: f32 = 470.0;
-const LABEL_B: f32 = 120.0;
+// Maße im Designsystem
+const BREITE: f32 = 696.0;
+const NAV_B: f32 = 152.0;
+const INHALT_H: f32 = 472.0;
+const LABEL_B: f32 = 124.0;
 const ZEILE_H: f32 = 36.0;
-const RAND: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3e);
 
 #[derive(Default)]
 pub struct Dialog {
@@ -95,55 +93,44 @@ impl Dialog {
             }
         }
         egui::Modal::new(Id::unique("osynth-e-einstellungen"))
-            .frame(egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, RAND)).corner_radius(CornerRadius::same(8)))
-            .backdrop_color(Color32::from_black_alpha(115))
+            .frame(malen::dialog_rahmen())
+            .backdrop_color(theme::SCHLEIER)
             .show(ctx, |ui| {
                 ui.set_width(BREITE);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                // Titelzeile
-                let (titel, _) = ui.allocate_exact_size(vec2(BREITE, TITEL_H), Sense::hover());
-                let p = ui.painter().clone();
-                p.rect_filled(titel, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::HEAD);
-                malen::hstrich(&p, titel.min.x, titel.max.x, titel.max.y - 1.0, theme::LINE);
-                p.text(pos2(titel.min.x + 14.0, titel.center().y), Align2::LEFT_CENTER, "Einstellungen", theme::schrift_semibold(13.0), theme::T_HI);
-                let x = Rect::from_center_size(pos2(titel.max.x - 19.0, titel.center().y), vec2(26.0, 26.0));
-                let xr = ui.interact(x, Id::unique("osynth-e-einst-zu"), Sense::click());
-                xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Einstellungen schließen"));
-                if xr.hovered() {
-                    p.rect_filled(x, CornerRadius::same(4), theme::CTL);
-                }
-                // ✕ als zwei Striche (fehlt in den Inter-Schnitten)
-                let (m, r, f) = (x.center(), 5.0, if xr.hovered() { theme::T_HI } else { theme::T_2 });
-                p.line_segment([m + vec2(-r, -r), m + vec2(r, r)], Stroke::new(1.6, f));
-                p.line_segment([m + vec2(-r, r), m + vec2(r, -r)], Stroke::new(1.6, f));
-                if xr.clicked() {
+                // Einheitliche Titelzeile
+                if malen::dialog_kopf(ui, "Einstellungen", Some("Einstellungen schließen")) {
                     zu = true;
                 }
                 // Liste links, Inhalt rechts
                 let (unten, _) = ui.allocate_exact_size(vec2(BREITE, INHALT_H), Sense::hover());
+                let p = ui.painter().clone();
+                let ppp = p.pixels_per_point();
                 let nav = Rect::from_min_size(unten.min, vec2(NAV_B, INHALT_H));
-                p.rect_filled(nav, CornerRadius { nw: 0, ne: 0, sw: 8, se: 0 }, theme::HEAD);
-                p.vline(nav.max.x - 0.5, nav.y_range(), Stroke::new(1.0, theme::LINE));
-                let mut y = nav.min.y + 10.0;
+                let r_l = theme::RADIUS_L as u8;
+                p.rect_filled(nav, CornerRadius { nw: 0, ne: 0, sw: r_l, se: 0 }, theme::HEAD);
+                malen::vstrich(&p, nav.max.x - theme::linie(ppp), nav.min.y, nav.max.y, theme::LINE);
+                let mut y = nav.min.y + theme::abstand::M;
                 for (r, name) in REITER {
-                    let zr = Rect::from_min_size(pos2(nav.min.x + 8.0, y), vec2(NAV_B - 16.0, 30.0));
+                    let zr = malen::px_rect(Rect::from_min_size(pos2(nav.min.x + theme::abstand::M, y), vec2(NAV_B - 2.0 * theme::abstand::M, theme::H_M + theme::abstand::XS)), ppp);
                     let resp = ui.interact(zr, Id::unique(("osynth-e-reiter", name)), Sense::click());
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, self.reiter == r, name));
                     let an = self.reiter == r;
-                    if an || resp.hovered() {
-                        p.rect_filled(zr, CornerRadius::same(5), if an { theme::CTL_HI } else { theme::CTL });
+                    let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&resp).an(an));
+                    if let Some(bg) = bg {
+                        p.rect_filled(zr, theme::ecke_m(), bg);
                     }
-                    p.text(pos2(zr.min.x + 10.0, zr.center().y), Align2::LEFT_CENTER, name, theme::schrift(13.0), if an { theme::T_HI } else { theme::T_2 });
+                    p.text(pos2(zr.min.x + theme::abstand::M, zr.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_BASIS), fg);
                     if resp.clicked() && !an {
                         self.reiter = r;
                         self.aufnehmen = None;
                         self.frage = None;
                     }
-                    y += 32.0;
+                    y += theme::H_M + theme::abstand::S;
                 }
-                let inhalt = Rect::from_min_max(pos2(nav.max.x, unten.min.y), unten.max).shrink2(vec2(22.0, 18.0));
+                let inhalt = Rect::from_min_max(pos2(nav.max.x, unten.min.y), unten.max).shrink2(vec2(theme::abstand::XXL, theme::abstand::XL));
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).layout(egui::Layout::top_down(egui::Align::Min)));
-                kind.set_clip_rect(inhalt.expand(4.0));
+                kind.set_clip_rect(inhalt.expand(theme::abstand::XS));
                 kind.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 geaendert |= match self.reiter {
                     Reiter::Allgemein => allgemein(&mut kind, &mut d),
@@ -200,18 +187,18 @@ impl Dialog {
         let mut geaendert = false;
         let breite = ui.available_width();
         // Kopf: Hinweis und „Alle zurücksetzen“
-        let (kopf, _) = ui.allocate_exact_size(vec2(breite, 30.0), Sense::hover());
+        let (kopf, _) = ui.allocate_exact_size(vec2(breite, theme::H_L), Sense::hover());
         let p = ui.painter().clone();
-        p.text(kopf.left_center(), Align2::LEFT_CENTER, "Klick auf ein Kürzel, dann die neue Taste drücken.", theme::schrift(12.0), theme::T_3);
+        p.text(kopf.left_center(), Align2::LEFT_CENTER, "Klick auf ein Kürzel, dann die neue Taste drücken.", theme::schrift(theme::FS_TEXT), theme::T_3);
         let eigene = !einst.kuerzel.is_empty();
-        let kr = Rect::from_min_size(pos2(kopf.max.x - 128.0, kopf.center().y - 13.0), vec2(128.0, 26.0));
+        let kr = Rect::from_min_size(pos2(kopf.max.x - 132.0, kopf.center().y - theme::H_M / 2.0), vec2(132.0, theme::H_M));
         if knopf(ui, kr, "Alle zurücksetzen", eigene, Id::unique("osynth-e-kuerzel-alle")).clicked() {
             einst.kuerzel.clear();
             kuerzel::anwenden(&einst.kuerzel);
             self.frage = None;
             geaendert = true;
         }
-        ui.add_space(6.0);
+        ui.add_space(theme::abstand::S);
         let b = kuerzel::berechnen(&einst.kuerzel);
         let doppelt: Vec<Taste> = kuerzel::konflikte(&b).into_iter().flat_map(|(_, v)| v).collect();
         egui::ScrollArea::vertical().id_salt("osynth-e-kuerzel-liste").auto_shrink([false, false]).show(ui, |ui| {
@@ -226,9 +213,11 @@ impl Dialog {
                     abschnitt(ui, g);
                     gruppe = g;
                 }
-                let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+                let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_L), Sense::hover());
                 let p = ui.painter().clone();
-                p.text(pos2(z.min.x, z.center().y), Align2::LEFT_CENTER, kuerzel::name(a), theme::schrift(13.0), theme::T_2);
+                let ppp = p.pixels_per_point();
+                let name_r = Rect::from_min_max(z.min, pos2(z.min.x + 196.0, z.max.y));
+                widgets::text_gekuerzt(&p, name_r, Align2::LEFT_CENTER, &kuerzel::name(a), theme::schrift(theme::FS_BASIS), theme::T_2);
                 let kombis = kuerzel::von_aktion(&b, a);
                 let text = if self.aufnehmen == Some(a) {
                     "Taste drücken …".to_string()
@@ -237,26 +226,36 @@ impl Dialog {
                 } else {
                     kombis.iter().map(|k| kuerzel::text_von(*k)).collect::<Vec<_>>().join(" · ")
                 };
-                let feld = Rect::from_min_size(pos2(z.min.x + 200.0, z.center().y - 13.0), vec2(150.0, 26.0));
+                let feld = malen::px_rect(Rect::from_min_size(pos2(z.min.x + 204.0, z.center().y - theme::H_M / 2.0), vec2(156.0, theme::H_M)), ppp);
                 let resp = ui.interact(feld, Id::unique(("osynth-e-kuerzel", kuerzel::aktion_id(a))), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Kürzel {}: {text}", kuerzel::name(a))));
                 let wartet = self.aufnehmen == Some(a);
-                p.rect_filled(feld, CornerRadius::same(5), if resp.hovered() || wartet { theme::CTL_HI } else { theme::CTL });
+                let ist_eigen = kuerzel::geaendert(&einst.kuerzel, a);
+                let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(wartet));
+                p.rect_filled(feld, theme::ecke_m(), bg.unwrap_or(theme::CTL));
                 if wartet {
-                    p.rect_stroke(feld, CornerRadius::same(5), Stroke::new(1.5, theme::AMBER), StrokeKind::Inside);
+                    p.rect_stroke(feld, theme::ecke_m(), theme::strich_stark(ppp, theme::AKZENT), StrokeKind::Inside);
+                } else if ist_eigen {
+                    malen::rahmen(&p, feld, theme::RADIUS_M, theme::AKZENT);
                 }
-                p.text(pos2(feld.min.x + 10.0, feld.center().y), Align2::LEFT_CENTER, &text, theme::schrift_medium(12.0), if wartet { theme::AMBER } else { theme::T });
+                p.text(
+                    pos2(feld.min.x + theme::abstand::M, feld.center().y),
+                    Align2::LEFT_CENTER,
+                    &text,
+                    theme::schrift_medium(theme::FS_TEXT),
+                    if wartet || ist_eigen { theme::AKZENT } else { fg },
+                );
                 if resp.clicked() {
                     self.aufnehmen = if wartet { None } else { Some(a) };
                     self.frage = None;
                 }
-                let mut hx = feld.max.x + 10.0;
+                let mut hx = feld.max.x + theme::abstand::M;
                 if doppelt.contains(&a) {
-                    let r = p.text(pos2(hx, z.center().y), Align2::LEFT_CENTER, "doppelt belegt", theme::schrift(11.5), theme::RED);
-                    hx = r.max.x + 10.0;
+                    let r = p.text(pos2(hx, z.center().y), Align2::LEFT_CENTER, "doppelt", theme::schrift(theme::FS_NEBEN), theme::RED);
+                    hx = r.max.x + theme::abstand::S;
                 }
-                if kuerzel::geaendert(&einst.kuerzel, a) {
-                    let rr = Rect::from_min_size(pos2(hx, z.center().y - 11.0), vec2(64.0, 22.0));
+                if ist_eigen {
+                    let rr = Rect::from_min_size(pos2(hx, z.center().y - theme::H_S / 2.0), vec2(64.0, theme::H_S));
                     if textknopf(ui, rr, "Vorgabe", Id::unique(("osynth-e-kuerzel-vorgabe", kuerzel::aktion_id(a)))).on_hover_text("Auf den Logic-Standard zurücksetzen").clicked() {
                         kuerzel::zuruecksetzen(&mut einst.kuerzel, a);
                         kuerzel::anwenden(&einst.kuerzel);
@@ -267,15 +266,18 @@ impl Dialog {
                 if let Some((fa, k, andere)) = self.frage
                     && fa == a
                 {
-                    let (f, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+                    let (f, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_L + theme::abstand::XS), Sense::hover());
                     let p = ui.painter().clone();
-                    p.rect_filled(f.shrink2(vec2(0.0, 2.0)), CornerRadius::same(5), theme::HEAD);
+                    let box_r = malen::px_rect(f.shrink2(vec2(0.0, theme::abstand::XXS)), ppp);
+                    p.rect_filled(box_r, theme::ecke_m(), theme::HEAD);
+                    malen::rahmen(&p, box_r, theme::RADIUS_M, theme::AKZENT);
                     let frage = format!("„{}“ gehört schon zu „{}“.", kuerzel::text_von(k), kuerzel::name(andere));
                     ui.interact(f, Id::unique("osynth-e-kuerzel-frage"), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &frage));
-                    p.text(pos2(f.min.x + 10.0, f.center().y), Align2::LEFT_CENTER, &frage, theme::schrift(12.0), theme::AMBER);
-                    let ab = Rect::from_min_size(pos2(f.max.x - 92.0, f.center().y - 12.0), vec2(84.0, 24.0));
-                    let er = Rect::from_min_size(pos2(ab.min.x - 92.0, ab.min.y), vec2(84.0, 24.0));
-                    if knopf(ui, er, "Ersetzen", true, Id::unique("osynth-e-kuerzel-ersetzen")).clicked() {
+                    let ab = Rect::from_min_size(pos2(box_r.max.x - theme::abstand::M - 84.0, box_r.center().y - theme::H_S / 2.0), vec2(84.0, theme::H_S));
+                    let er = Rect::from_min_size(pos2(ab.min.x - theme::abstand::S - 78.0, ab.min.y), vec2(78.0, theme::H_S));
+                    let frage_r = Rect::from_min_max(pos2(box_r.min.x + theme::abstand::M, box_r.min.y), pos2(er.min.x - theme::abstand::M, box_r.max.y));
+                    widgets::text_gekuerzt(&p, frage_r, Align2::LEFT_CENTER, &frage, theme::schrift(theme::FS_TEXT), theme::AKZENT);
+                    if knopf_akzent(ui, er, "Ersetzen", Id::unique("osynth-e-kuerzel-ersetzen")).clicked() {
                         kuerzel::belegen(&mut einst.kuerzel, a, k);
                         kuerzel::anwenden(&einst.kuerzel);
                         self.frage = None;
@@ -286,7 +288,7 @@ impl Dialog {
                     }
                 }
             }
-            ui.add_space(8.0);
+            ui.add_space(theme::abstand::M);
         });
         geaendert
     }
@@ -503,11 +505,11 @@ fn midi(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, g: &Ger
         let an = &!einst.midi.aus.contains(&p.name);
         let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
         let name = if p.kanal.is_empty() { p.geraet.clone() } else { format!("{} · {}", p.geraet, p.kanal) };
-        let sw = Rect::from_min_size(pos2(z.min.x, z.center().y - 8.5), vec2(30.0, 17.0));
-        let resp = ui.interact(sw.expand(4.0), Id::unique(("osynth-e-midi", p.name.as_str())), Sense::click());
+        let sw = Rect::from_min_size(pos2(z.min.x, z.center().y - 8.0), vec2(30.0, 16.0));
+        let resp = ui.interact(sw.expand(theme::abstand::XS), Id::unique(("osynth-e-midi", p.name.as_str())), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *an, &name));
-        schalter(ui.painter(), sw, *an, resp.hovered());
-        ui.painter().text(pos2(sw.max.x + 12.0, z.center().y), Align2::LEFT_CENTER, &name, theme::schrift(13.0), if *an { theme::T } else { theme::T_3 });
+        widgets::kippschalter_zeichnen(ui.painter(), sw, theme::Zustand::von(&resp).an(*an));
+        ui.painter().text(pos2(sw.max.x + theme::abstand::L, z.center().y), Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_BASIS), if *an { theme::T } else { theme::T_3 });
         if resp.clicked() {
             if *an {
                 einst.midi.aus.push(p.name.clone());
@@ -520,12 +522,12 @@ fn midi(ui: &mut Ui, einst: &mut Einstellungen, engine: Option<&Engine>, g: &Ger
     trenner(ui);
     let r = ui.painter().layout(
         "Neue Geräte sind an. Welche Spur welchen Eingang hört, stellst du im Reiter „Geräte“ unter „Eingang“ ein.".into(),
-        theme::schrift(12.0),
+        theme::schrift(theme::FS_TEXT),
         theme::T_3,
         ui.available_width(),
     );
-    let (z, _) = ui.allocate_exact_size(r.size() + vec2(0.0, 8.0), Sense::hover());
-    ui.painter().galley(z.min + vec2(0.0, 4.0), r, theme::T_3);
+    let (z, _) = ui.allocate_exact_size(r.size() + vec2(0.0, theme::abstand::M), Sense::hover());
+    ui.painter().galley(z.min + vec2(0.0, theme::abstand::XS), r, theme::T_3);
     if geaendert && let Some(e) = engine {
         e.verkabelung_setzen(einst.verkabelung());
     }
@@ -550,33 +552,33 @@ pub fn ausgang_paare(g: &Geraete) -> Vec<(String, [String; 2])> {
 }
 
 // ---------------------------------------------------------------------------
-// Bausteine (F-Stil: flach, Maße aus dem Entwurf)
+// Bausteine (Designsystem: flach, einheitliche Zustände und Abstände)
 // ---------------------------------------------------------------------------
 
 fn abschnitt(ui: &mut Ui, titel: &str) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-    malen::text_gesperrt(ui.painter(), pos2(r.min.x, r.center().y + 2.0), Align2::LEFT_CENTER, &titel.to_uppercase(), theme::schrift_semibold(11.0), theme::T_3, 0.7);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_M), Sense::hover());
+    malen::abschnittstitel(ui.painter(), pos2(r.min.x, r.center().y + theme::abstand::XXS), Align2::LEFT_CENTER, titel);
 }
 
 fn trenner(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::abstand::XL), Sense::hover());
     malen::hstrich(ui.painter(), r.min.x, r.max.x, r.center().y, theme::HAIR);
 }
 
 fn label(ui: &Ui, z: Rect, text: &str) {
-    ui.painter().text(pos2(z.min.x, z.center().y), Align2::LEFT_CENTER, text, theme::schrift(13.0), theme::T_2);
+    ui.painter().text(pos2(z.min.x, z.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), theme::T_2);
 }
 
-fn hinweis(ui: &Ui, x: f32, y: f32, text: &str) {
-    if !text.is_empty() {
-        ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, text, theme::schrift(11.5), theme::T_3);
+fn hinweis(ui: &Ui, x: f32, max_x: f32, y: f32, text: &str) {
+    if !text.is_empty() && max_x > x + 16.0 {
+        widgets::text_gekuerzt(ui.painter(), Rect::from_min_max(pos2(x, y - 10.0), pos2(max_x, y + 10.0)), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_NEBEN), theme::T_3);
     }
 }
 
 fn zeile_text(ui: &mut Ui, name: &str, wert: &str, h: &str) {
     let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
     label(ui, z, name);
-    let font = theme::schrift(13.0);
+    let font = theme::schrift(theme::FS_BASIS);
     let max_b = z.max.x - z.min.x - LABEL_B;
     let galley = ui.painter().layout_no_wrap(wert.to_string(), font.clone(), theme::T);
     let r = if galley.size().x > max_b {
@@ -585,42 +587,56 @@ fn zeile_text(ui: &mut Ui, name: &str, wert: &str, h: &str) {
     } else {
         ui.painter().text(pos2(z.min.x + LABEL_B, z.center().y), Align2::LEFT_CENTER, wert, font, theme::T)
     };
-    hinweis(ui, r.max.x + 10.0, z.center().y, h);
+    hinweis(ui, r.max.x + theme::abstand::M, z.max.x, z.center().y, h);
 }
 
 /// Zeile mit Auswahlfeld (Text + Pfeil); das Menü hängt der Aufrufer an die Antwort.
 fn zeile_auswahl(ui: &mut Ui, name: &str, wert: &str, min_b: f32, h: &str) -> egui::Response {
     let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
     label(ui, z, name);
-    let font = theme::schrift_medium(12.0);
+    let font = theme::schrift_medium(theme::FS_TEXT);
     let tb = widgets::textbreite(ui, wert, font.clone());
-    let b = (tb + 20.0 + 18.0).max(min_b).min(z.max.x - z.min.x - LABEL_B);
-    let feld = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 13.0), vec2(b, 26.0));
+    let b = (tb + 2.0 * theme::abstand::L + theme::ICON_S + theme::abstand::S).max(min_b).min(z.max.x - z.min.x - LABEL_B);
+    let ppp = ui.ctx().pixels_per_point();
+    let feld = malen::px_rect(Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - theme::H_M / 2.0), vec2(b, theme::H_M)), ppp);
     let resp = ui.interact(feld, Id::unique(("osynth-e-auswahl", name)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{name}: {wert}")));
+    let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(offen));
     let p = ui.painter();
-    p.rect_filled(feld, CornerRadius::same(5), if resp.hovered() { theme::CTL_HI } else { theme::CTL });
-    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(feld.min.x + 10.0..=feld.max.x - 24.0, feld.y_range()), Align2::LEFT_CENTER, wert, font, theme::T);
-    malen::icon(p, malen::Icon::Chevron, pos2(feld.max.x - 13.0, feld.center().y), 12.0, theme::T_2);
-    hinweis(ui, feld.max.x + 10.0, z.center().y, h);
+    p.rect_filled(feld, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    widgets::text_gekuerzt(p, Rect::from_x_y_ranges(feld.min.x + theme::abstand::M..=feld.max.x - theme::abstand::XXL, feld.y_range()), Align2::LEFT_CENTER, wert, font, fg);
+    malen::icon(p, malen::Icon::Chevron, pos2(feld.max.x - theme::abstand::L, feld.center().y), theme::ICON_S, if offen || resp.hovered() { theme::T } else { theme::T_2 });
+    hinweis(ui, feld.max.x + theme::abstand::M, z.max.x, z.center().y, h);
     resp
 }
 
 fn zeile_knopf(ui: &mut Ui, name: &str, wert: &str, knopf_text: &str) -> egui::Response {
     let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
     label(ui, z, name);
-    let r = ui.painter().text(pos2(z.min.x + LABEL_B, z.center().y), Align2::LEFT_CENTER, wert, theme::schrift(13.0), theme::T);
-    let b = widgets::textbreite(ui, knopf_text, theme::schrift_medium(12.0)) + 22.0;
-    let kr = Rect::from_min_size(pos2(r.max.x + 12.0, z.center().y - 13.0), vec2(b, 26.0));
+    let r = ui.painter().text(pos2(z.min.x + LABEL_B, z.center().y), Align2::LEFT_CENTER, wert, theme::schrift(theme::FS_BASIS), theme::T);
+    let b = widgets::textbreite(ui, knopf_text, theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::L;
+    let kr = Rect::from_min_size(pos2(r.max.x + theme::abstand::L, z.center().y - theme::H_M / 2.0), vec2(b, theme::H_M));
     knopf(ui, kr, knopf_text, true, Id::unique(("osynth-e-knopf", name)))
 }
 
 fn knopf(ui: &mut Ui, r: Rect, text: &str, aktiv: bool, id: Id) -> egui::Response {
     let resp = ui.interact(r, id, if aktiv { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, aktiv, text));
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).aus(!aktiv));
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(5), if resp.hovered() && aktiv { theme::CTL_HI } else { theme::CTL });
-    p.text(r.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(12.0), if aktiv { theme::T } else { theme::T_3 });
+    p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.text(r.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_TEXT), fg);
+    resp
+}
+
+fn knopf_akzent(ui: &mut Ui, r: Rect, text: &str, id: Id) -> egui::Response {
+    let resp = ui.interact(r, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Akzent, theme::Zustand::von(&resp));
+    let p = ui.painter();
+    p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::AKZENT));
+    p.text(r.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_TEXT), fg);
     resp
 }
 
@@ -628,30 +644,23 @@ fn knopf(ui: &mut Ui, r: Rect, text: &str, aktiv: bool, id: Id) -> egui::Respons
 fn textknopf(ui: &mut Ui, r: Rect, text: &str, id: Id) -> egui::Response {
     let resp = ui.interact(r, id, Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
-    if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(4), theme::CTL);
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&resp));
+    if let Some(bg) = bg {
+        ui.painter().rect_filled(r, theme::ecke_m(), bg);
     }
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, text, theme::schrift(11.5), if resp.hovered() { theme::T } else { theme::T_2 });
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_NEBEN), fg);
     resp
-}
-
-/// Schalter wie im Entwurf (`.sw`): 30 × 17, an = Bernstein mit dunklem Knopf rechts.
-fn schalter(p: &egui::Painter, r: Rect, an: bool, hover: bool) {
-    let bg = if an { theme::AMBER } else if hover { theme::CTL_HI } else { theme::CTL };
-    p.rect_filled(r, CornerRadius::same(9), bg);
-    let x = if an { r.max.x - 2.0 - 6.5 } else { r.min.x + 2.0 + 6.5 };
-    p.circle_filled(pos2(x, r.center().y), 6.5, if an { theme::AMBER_TEXT } else { theme::T_2 });
 }
 
 /// Zeile mit einem Schalter und einem Hinweis dahinter. `Some(neu)`, wenn umgeschaltet wurde.
 fn zeile_schalter(ui: &mut Ui, name: &str, an: bool, tipp: &str, h: &str) -> Option<bool> {
     let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
     label(ui, z, name);
-    let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.5), vec2(30.0, 17.0));
-    let r = ui.interact(sw.expand(4.0), Id::unique(("osynth-e-schalter", name)), Sense::click()).on_hover_text(tipp);
+    let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.0), vec2(30.0, 16.0));
+    let r = ui.interact(sw.expand(theme::abstand::XS), Id::unique(("osynth-e-schalter", name)), Sense::click()).on_hover_text(tipp);
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, an, name));
-    schalter(ui.painter(), sw, an, r.hovered());
-    hinweis(ui, sw.max.x + 12.0, z.center().y, h);
+    widgets::kippschalter_zeichnen(ui.painter(), sw, theme::Zustand::von(&r).an(an));
+    hinweis(ui, sw.max.x + theme::abstand::L, z.max.x, z.center().y, h);
     r.clicked().then_some(!an)
 }
 
@@ -660,24 +669,26 @@ fn zeile_kopfhoerer(ui: &mut Ui, k: lautheit::Kopfhoerer) -> Option<lautheit::Ko
     let (z, _) = ui.allocate_exact_size(vec2(ui.available_width(), ZEILE_H), Sense::hover());
     label(ui, z, "Kopfhörer");
     let mut neu = k;
-    let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.5), vec2(30.0, 17.0));
-    let r = ui.interact(sw.expand(4.0), Id::unique("osynth-e-kopfhoerer"), Sense::click()).on_hover_text("Fester Lautstärkedeckel am Ausgang; unabhängig von der Schutzgrenze darunter");
+    let sw = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 8.0), vec2(30.0, 16.0));
+    let r = ui.interact(sw.expand(theme::abstand::XS), Id::unique("osynth-e-kopfhoerer"), Sense::click()).on_hover_text("Fester Lautstärkedeckel am Ausgang; unabhängig von der Schutzgrenze darunter");
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, k.an, "Kopfhörer-Modus"));
-    schalter(ui.painter(), sw, k.an, r.hovered());
+    widgets::kippschalter_zeichnen(ui.painter(), sw, theme::Zustand::von(&r).an(k.an));
     if r.clicked() {
         neu.an = !k.an;
     }
     let text = format!("{} dB", widgets::db_zahl(k.deckel_db));
-    let b = widgets::textbreite(ui, &text, theme::schrift_medium(12.0)) + 24.0;
-    let feld = Rect::from_min_size(pos2(sw.max.x + 12.0, z.center().y - 13.0), vec2(b.max(76.0), 26.0));
+    // feste Breite für den breitesten Wert („−36,0 dB“), damit das Feld beim Ziehen nicht wackelt
+    let b = (widgets::textbreite(ui, "−36,0 dB", theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::L).round().max(80.0);
+    let feld = Rect::from_min_size(pos2(sw.max.x + theme::abstand::L, z.center().y - theme::H_M / 2.0), vec2(b, theme::H_M));
     let r = ui.interact(feld, Id::unique("osynth-e-deckel"), Sense::click_and_drag()).on_hover_text("Lautstärkedeckel: ziehen oder Mausrad, Doppelklick: −12 dB");
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, format!("Lautstärkedeckel {text}")));
     if r.hovered() || r.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
     }
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&r).an(r.dragged()).aus(!k.an));
     let p = ui.painter();
-    p.rect_filled(feld, CornerRadius::same(5), if r.hovered() || r.dragged() { theme::CTL_HI } else { theme::CTL });
-    p.text(feld.center(), Align2::CENTER_CENTER, &text, theme::schrift_medium(12.0), if k.an { theme::T } else { theme::T_3 });
+    p.rect_filled(feld, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.text(feld.center(), Align2::CENTER_CENTER, &text, theme::schrift_medium(theme::FS_TEXT), fg);
     if r.dragged() {
         let rid = Id::unique("osynth-e-deckel-roh");
         let mut roh: f64 = ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(k.deckel_db);
@@ -707,8 +718,8 @@ fn zeile_schutzgrenze(ui: &mut Ui, grenze_db: f64) -> Option<f64> {
     label(ui, z, "Ausgangsschutz");
     let mut neu = grenze_db;
     let text = format!("{} dBFS", widgets::db_zahl(grenze_db));
-    let b = widgets::textbreite(ui, &text, theme::schrift_medium(12.0)) + 24.0;
-    let feld = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - 13.0), vec2(b.max(92.0), 26.0));
+    let b = (widgets::textbreite(ui, "+36,0 dBFS", theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::L).round().max(96.0);
+    let feld = Rect::from_min_size(pos2(z.min.x + LABEL_B, z.center().y - theme::H_M / 2.0), vec2(b, theme::H_M));
     let r = ui
         .interact(feld, Id::unique("osynth-e-schutzgrenze"), Sense::click_and_drag())
         .on_hover_text("Grenze des Ausgangsschutzes im Mix (0…+36 dBFS): ziehen oder Mausrad, Doppelklick: +18 dBFS.\nNaN/Inf-Schutz, Einblendung und Kopfhörer-Deckel bleiben immer aktiv.");
@@ -716,10 +727,11 @@ fn zeile_schutzgrenze(ui: &mut Ui, grenze_db: f64) -> Option<f64> {
     if r.hovered() || r.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
     }
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&r).an(r.dragged()));
     let p = ui.painter();
-    p.rect_filled(feld, CornerRadius::same(5), if r.hovered() || r.dragged() { theme::CTL_HI } else { theme::CTL });
-    p.text(feld.center(), Align2::CENTER_CENTER, &text, theme::schrift_medium(12.0), theme::T);
-    hinweis(ui, feld.max.x + 10.0, z.center().y, "Standard +18 dBFS · NaN/Inf immer geschützt");
+    p.rect_filled(feld, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.text(feld.center(), Align2::CENTER_CENTER, &text, theme::schrift_medium(theme::FS_TEXT), fg);
+    hinweis(ui, feld.max.x + theme::abstand::M, z.max.x, z.center().y, "Standard +18 dBFS · NaN/Inf immer geschützt");
     if r.dragged() {
         let rid = Id::unique("osynth-e-schutzgrenze-roh");
         let mut roh: f64 = ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(grenze_db);

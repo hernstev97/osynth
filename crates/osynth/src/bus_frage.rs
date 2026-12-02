@@ -159,27 +159,28 @@ pub fn zeigen(ctx: &egui::Context, p: &mut Projekt, auswahl: &mut Auswahl) {
     let z = zufluss(p, &id);
     let mut antwort = None;
     egui::Modal::new(Id::unique("bus-loeschen-frage"))
-        .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18)))
-        .backdrop_color(egui::Color32::from_black_alpha(110))
+        .frame(malen::dialog_rahmen())
+        .backdrop_color(theme::SCHLEIER)
         .show(ctx, |ui| {
-            ui.set_width(400.0);
-            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
-            ui.label(egui::RichText::new(titel(&name)).font(theme::schrift_semibold(15.0)).color(theme::T_HI));
-            ui.label(egui::RichText::new(text(&z)).font(theme::schrift(12.5)).color(theme::T_2));
-            let zurueck = tasten::text(Taste::Rueckgaengig);
-            if !zurueck.is_empty() {
-                ui.label(egui::RichText::new(format!("{zurueck} holt ihn zurück.")).font(theme::schrift(12.5)).color(theme::T_3));
+            ui.set_width(420.0);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            if malen::dialog_kopf(ui, &titel(&name), Some("Rückfrage schließen")) {
+                antwort = Some(false);
             }
-            ui.horizontal(|ui| {
-                let font = theme::schrift_medium(13.0);
-                let breite = |t: &str| malen::textbreite(ui.painter(), t, font.clone()) + 24.0;
-                let knoepfe = breite("Abbrechen") + ui.spacing().item_spacing.x + breite("Löschen");
-                ui.add_space((ui.available_width() - knoepfe).max(0.0));
-                if malen::knopf(ui, "Abbrechen", false).clicked() {
-                    antwort = Some(false);
+            egui::Frame::NONE.inner_margin(egui::Margin::same(theme::abstand::XL as i8)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(theme::abstand::M, theme::abstand::M);
+                ui.label(egui::RichText::new(text(&z)).font(theme::schrift(theme::FS_BASIS)).color(theme::T));
+                let zurueck = tasten::text(Taste::Rueckgaengig);
+                if !zurueck.is_empty() {
+                    ui.label(egui::RichText::new(format!("{zurueck} holt ihn zurück.")).font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
                 }
+            });
+            malen::dialog_fuss(ui, None, |ui| {
                 if malen::knopf(ui, "Löschen", true).clicked() {
                     antwort = Some(true);
+                }
+                if malen::knopf(ui, "Abbrechen", false).clicked() {
+                    antwort = Some(false);
                 }
             });
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {

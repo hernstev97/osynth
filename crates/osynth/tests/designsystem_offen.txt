@@ -4,11 +4,6 @@
 # Paket K1: Kopfzeile, Projekt- und Versionsmenü, linke Leiste, Bibliothek
 
 # Paket K2: Dialoge und Meldungen
-einstellungen_dialog.rs
-kuerzel_overlay.rs
-export.rs
-bus_frage.rs
-app.rs
 
 # Paket A: Arrangement, Spurköpfe, Automation, Tempo
 arrangement.rs

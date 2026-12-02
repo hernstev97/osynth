@@ -4,7 +4,8 @@
 //! Gerechnet wird mit `Engine::exportieren_erweitert` in einem Hintergrund-Thread.
 use crate::malen;
 use crate::theme;
-use eframe::egui::{self, Align2, CornerRadius, Id, Rect, Sense, pos2, vec2};
+use crate::widgets;
+use eframe::egui::{self, Align2, Id, Rect, Sense, pos2, vec2};
 use osynth_engine::{Engine, ExportFormat, ExportOptionen, ExportQuelle, ExportStand, Normalisieren, SampleQuelle, StemZiel};
 use osynth_modell::Projekt;
 use std::collections::BTreeSet;
@@ -209,302 +210,335 @@ impl ExportDialog {
             self.datei_rx = None;
         }
         let modal = egui::Modal::new(Id::unique("export-dialog"))
-            .frame(malen::menue_rahmen().inner_margin(egui::Margin::same(18)))
-            .backdrop_color(egui::Color32::from_black_alpha(110));
+            .frame(malen::dialog_rahmen())
+            .backdrop_color(theme::SCHLEIER);
         let antwort = modal.show(ctx, |ui| {
-            ui.set_width(500.0);
-            ui.spacing_mut().item_spacing = vec2(8.0, 9.0);
-            ui.label(egui::RichText::new("Exportieren").font(theme::schrift_semibold(15.0)).color(theme::T_HI));
+            ui.set_width(536.0);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             let gesperrt = self.laeuft();
-            let zeile = |ui: &mut egui::Ui, name: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(114.0, 26.0), Sense::hover());
-                    ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(13.0), theme::T_2);
-                    inhalt(ui);
+            let mut schliessen = malen::dialog_kopf(ui, "Exportieren", (!gesperrt).then_some("Exportieren schließen"));
+            let stand = self.stand.as_ref().map(|s| s.lock().unwrap().clone());
+            egui::Frame::NONE.inner_margin(egui::Margin::same(theme::abstand::XL as i8)).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(theme::abstand::M, theme::abstand::M);
+                let zeile = |ui: &mut egui::Ui, name: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(116.0, theme::H_M), Sense::hover());
+                        ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_BASIS), theme::T_2);
+                        inhalt(ui);
+                    });
+                };
+                let auswahl = |ui: &mut egui::Ui, id: &str, optionen: &[String], gewaehlt: usize| -> Option<usize> {
+                    let segs: Vec<malen::Segment> = optionen
+                        .iter()
+                        .enumerate()
+                        .map(|(i, o)| malen::Segment { text: Some(o.clone()), an: i == gewaehlt, aus: gesperrt, ..Default::default() })
+                        .collect();
+                    let (r, _) = ui.allocate_exact_size(vec2(malen::grp_breite(ui.painter(), malen::GrpArt::Klein, &segs), theme::H_M), Sense::hover());
+                    let (rs, _) = malen::grp(ui, Id::unique(("export", id)), pos2(r.min.x, r.center().y), malen::GrpArt::Klein, &segs);
+                    if gesperrt {
+                        return None;
+                    }
+                    rs.iter().position(|x| x.clicked())
+                };
+
+                // Quelle: Master vs Stems (OSY-35)
+                zeile(ui, "Quelle", &mut |ui| {
+                    let opt = [QuelleWahl::Master, QuelleWahl::Spuren, QuelleWahl::Busse, QuelleWahl::Alle];
+                    let g = opt.iter().position(|&q| q == self.quelle).unwrap_or(0);
+                    if let Some(i) = auswahl(ui, "quelle", &["Master".into(), "Spuren".into(), "Busse".into(), "Spuren & Busse".into()], g) {
+                        self.quelle = opt[i];
+                    }
                 });
-            };
-            let auswahl = |ui: &mut egui::Ui, id: &str, optionen: &[String], gewaehlt: usize| -> Option<usize> {
-                let segs: Vec<malen::Segment> = optionen.iter().enumerate().map(|(i, o)| malen::Segment::text(o.clone()).an(i == gewaehlt)).collect();
-                let (r, _) = ui.allocate_exact_size(vec2(malen::grp_breite(ui.painter(), malen::GrpArt::Klein, &segs), 26.0), Sense::hover());
-                let (rs, _) = malen::grp(ui, Id::unique(("export", id)), pos2(r.min.x, r.center().y), malen::GrpArt::Klein, &segs);
-                if gesperrt {
-                    return None;
-                }
-                rs.iter().position(|x| x.clicked())
-            };
 
-            // Quelle: Master vs Stems (OSY-35)
-            zeile(ui, "Quelle", &mut |ui| {
-                let opt = [QuelleWahl::Master, QuelleWahl::Spuren, QuelleWahl::Busse, QuelleWahl::Alle];
-                let g = opt.iter().position(|&q| q == self.quelle).unwrap_or(0);
-                if let Some(i) = auswahl(ui, "quelle", &["Master".into(), "Spuren".into(), "Busse".into(), "Spuren & Busse".into()], g) {
-                    self.quelle = opt[i];
-                }
-            });
-
-            // Stem-Auswahl (wenn Stems aktiv)
-            if self.quelle != QuelleWahl::Master {
-                let mut eintr: Vec<(String, String, bool)> = Vec::new();
-                if matches!(self.quelle, QuelleWahl::Spuren | QuelleWahl::Alle) {
-                    for s in &projekt.spuren {
-                        eintr.push((s.id.clone(), s.name.clone(), false));
+                // Stem-Auswahl (wenn Stems aktiv)
+                if self.quelle != QuelleWahl::Master {
+                    let mut eintr: Vec<(String, String, bool)> = Vec::new();
+                    if matches!(self.quelle, QuelleWahl::Spuren | QuelleWahl::Alle) {
+                        for s in &projekt.spuren {
+                            eintr.push((s.id.clone(), s.name.clone(), false));
+                        }
                     }
-                }
-                if matches!(self.quelle, QuelleWahl::Busse | QuelleWahl::Alle) {
-                    for b in &projekt.busse {
-                        eintr.push((b.id.clone(), format!("Bus: {}", b.name), true));
+                    if matches!(self.quelle, QuelleWahl::Busse | QuelleWahl::Alle) {
+                        for b in &projekt.busse {
+                            eintr.push((b.id.clone(), format!("Bus: {}", b.name), true));
+                        }
                     }
-                }
-                ui.horizontal_top(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(114.0, 24.0), Sense::hover());
-                    ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, "Kanäle", theme::schrift(13.0), theme::T_2);
-                    ui.vertical(|ui| {
-                        ui.set_width(376.0);
-                        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                        if eintr.is_empty() {
-                            ui.label(egui::RichText::new("Keine Kanäle vorhanden").font(theme::schrift(12.0)).color(theme::T_3));
-                        } else {
-                            let mut zeilen_inhalt = |ui: &mut egui::Ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                                    for (id, name, _bus) in &eintr {
-                                        let an = !self.abgewaehlt.contains(id);
-                                        let tb = malen::textbreite(ui.painter(), name, theme::schrift_medium(11.5));
-                                        let (r, resp) = ui.allocate_exact_size(vec2((tb + 16.0).min(160.0), 22.0), Sense::click());
-                                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !gesperrt, an, format!("Stem {name}")));
-                                        ui.painter().rect_filled(r, CornerRadius::same(4), if an { theme::CTL_HI } else { theme::WELL });
-                                        malen::text_in(ui.painter(), r.shrink2(vec2(6.0, 0.0)), name, theme::schrift_medium(11.5), if an { theme::T_HI } else { theme::T_3 });
-                                        if resp.clicked() && !gesperrt {
-                                            if an {
-                                                self.abgewaehlt.insert(id.clone());
+                    ui.horizontal_top(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(116.0, theme::H_S), Sense::hover());
+                        ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, "Kanäle", theme::schrift(theme::FS_BASIS), theme::T_2);
+                        ui.vertical(|ui| {
+                            ui.set_width(380.0);
+                            ui.spacing_mut().item_spacing = vec2(theme::abstand::XS, theme::abstand::XS);
+                            if eintr.is_empty() {
+                                ui.label(egui::RichText::new("Keine Kanäle vorhanden").font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                            } else {
+                                let mut zeilen_inhalt = |ui: &mut egui::Ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(theme::abstand::XS, theme::abstand::XS);
+                                        for (id, name, _bus) in &eintr {
+                                            let an = !self.abgewaehlt.contains(id);
+                                            let tb = malen::textbreite(ui.painter(), name, theme::schrift_medium(theme::FS_NEBEN));
+                                            let (r, resp) = ui.allocate_exact_size(vec2((tb + theme::abstand::XL).min(168.0), theme::H_S), if gesperrt { Sense::hover() } else { Sense::click() });
+                                            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !gesperrt, an, format!("Stem {name}")));
+                                            let z = theme::Zustand::von(&resp).an(an).aus(gesperrt);
+                                            let p = ui.painter();
+                                            let ppp = p.pixels_per_point();
+                                            let rr = malen::px_rect(r, ppp);
+                                            let bg = if an {
+                                                theme::knopf_farben(theme::Knopf::Normal, z).0.unwrap_or(theme::CTL_HI)
+                                            } else if z.hover && !gesperrt {
+                                                theme::CTL
                                             } else {
-                                                self.abgewaehlt.remove(id);
+                                                theme::WELL
+                                            };
+                                            p.rect_filled(rr, theme::ecke_m(), bg);
+                                            malen::rahmen(p, rr, theme::RADIUS_M, if an { theme::FENSTER_RAND } else { theme::HAIR });
+                                            widgets::text_gekuerzt(
+                                                p,
+                                                rr.shrink2(vec2(theme::abstand::S, 0.0)),
+                                                Align2::CENTER_CENTER,
+                                                name,
+                                                theme::schrift_medium(theme::FS_NEBEN),
+                                                if an { theme::T_HI } else { theme::T_3 },
+                                            );
+                                            if resp.clicked() && !gesperrt {
+                                                if an {
+                                                    self.abgewaehlt.insert(id.clone());
+                                                } else {
+                                                    self.abgewaehlt.remove(id);
+                                                }
                                             }
                                         }
+                                    });
+                                };
+                                if eintr.len() > 16 {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("export-stems-liste")
+                                        .min_scrolled_height(104.0)
+                                        .max_height(112.0)
+                                        .show(ui, zeilen_inhalt);
+                                } else {
+                                    zeilen_inhalt(ui);
+                                }
+                            }
+                        });
+                    });
+                    zeile(ui, "Master-Effekte", &mut |ui| {
+                        let g = usize::from(self.stems_mit_master_fx);
+                        if let Some(i) = auswahl(ui, "master-fx", &["Aus (trocken)".into(), "Mitrechnen".into()], g) {
+                            self.stems_mit_master_fx = i == 1;
+                        }
+                    });
+                }
+
+                let zk = projekt.zeitkarte();
+                let cycle_text = format!(
+                    "Cycle (Takt {}–{})",
+                    crate::raster::takte_bis(projekt.loop_bereich.start, &zk).floor() as i64 + 1,
+                    crate::raster::takte_bis(projekt.loop_bereich.ende, &zk).ceil() as i64 + 1
+                );
+                zeile(ui, "Bereich", &mut |ui| {
+                    let g = if self.bereich == Bereich::Projekt { 0 } else { 1 };
+                    if let Some(i) = auswahl(ui, "bereich", &["Ganzes Projekt".into(), cycle_text.clone()], g) {
+                        self.bereich = if i == 0 { Bereich::Projekt } else { Bereich::Cycle };
+                    }
+                });
+
+                // Format: WAV / FLAC / MP3 (OSY-35)
+                zeile(ui, "Format", &mut |ui| {
+                    let opt = [FormatWahl::Wav, FormatWahl::Flac, FormatWahl::Mp3];
+                    let g = opt.iter().position(|&f| f == self.format).unwrap_or(0);
+                    if let Some(i) = auswahl(ui, "format", &["WAV".into(), "FLAC".into(), "MP3".into()], g) {
+                        self.format = opt[i];
+                        if self.format == FormatWahl::Flac && self.bits == 32 {
+                            self.bits = 24;
+                        }
+                        if self.format == FormatWahl::Mp3 && self.abtastrate > 48_000 {
+                            self.abtastrate = 48_000;
+                        }
+                        self.endung_anpassen();
+                    }
+                });
+
+                match self.format {
+                    FormatWahl::Wav => {
+                        zeile(ui, "Bittiefe", &mut |ui| {
+                            let opt = [16u16, 24, 32];
+                            let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
+                            if let Some(i) = auswahl(ui, "bits", &["16 Bit".into(), "24 Bit".into(), "32 Bit Float".into()], g) {
+                                self.bits = opt[i];
+                            }
+                        });
+                    }
+                    FormatWahl::Flac => {
+                        zeile(ui, "Bittiefe", &mut |ui| {
+                            let opt = [16u16, 24];
+                            let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
+                            if let Some(i) = auswahl(ui, "flac-bits", &["16 Bit".into(), "24 Bit".into()], g) {
+                                self.bits = opt[i];
+                            }
+                        });
+                    }
+                    FormatWahl::Mp3 => {
+                        zeile(ui, "Bitrate", &mut |ui| {
+                            let opt = [128u16, 192, 256, 320];
+                            let g = opt.iter().position(|&b| b == self.mp3_kbps).unwrap_or(3);
+                            if let Some(i) = auswahl(ui, "mp3-kbps", &["128".into(), "192".into(), "256".into(), "320 kbit/s".into()], g) {
+                                self.mp3_kbps = opt[i];
+                            }
+                        });
+                    }
+                }
+
+                zeile(ui, "Abtastrate", &mut |ui| {
+                    if self.format == FormatWahl::Mp3 {
+                        let opt = [44100u32, 48000];
+                        let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
+                        if let Some(i) = auswahl(ui, "rate-mp3", &["44,1 kHz".into(), "48 kHz".into()], g) {
+                            self.abtastrate = opt[i];
+                        }
+                    } else {
+                        let opt = [44100u32, 48000, 96000];
+                        let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
+                        if let Some(i) = auswahl(ui, "rate", &["44,1 kHz".into(), "48 kHz".into(), "96 kHz".into()], g) {
+                            self.abtastrate = opt[i];
+                        }
+                    }
+                });
+
+                // Normalisieren (OSY-35)
+                zeile(ui, "Normalisieren", &mut |ui| {
+                    let opt = [NormWahl::Aus, NormWahl::Uebersteuerung, NormWahl::Spitze];
+                    let g = opt.iter().position(|&n| n == self.norm).unwrap_or(0);
+                    if let Some(i) = auswahl(ui, "norm", &["Aus".into(), "Übersteuerung".into(), "Spitze".into()], g) {
+                        self.norm = opt[i];
+                    }
+                });
+                if self.norm != NormWahl::Aus {
+                    zeile(ui, "Zielpegel", &mut |ui| {
+                        let opt = [-0.1f64, -1.0, -3.0];
+                        let g = opt.iter().position(|&d| (d - self.norm_db).abs() < 0.05).unwrap_or(1);
+                        if let Some(i) = auswahl(ui, "norm-db", &["−0,1 dB".into(), "−1,0 dB".into(), "−3,0 dB".into()], g) {
+                            self.norm_db = opt[i];
+                        }
+                    });
+                }
+
+                zeile(ui, "Ausklang", &mut |ui| {
+                    let opt = [0.0, 2.0, 5.0];
+                    let g = opt.iter().position(|&b| b == self.ausklang_s).unwrap_or(1);
+                    if let Some(i) = auswahl(ui, "ausklang", &["aus".into(), "2 s".into(), "5 s".into()], g) {
+                        self.ausklang_s = opt[i];
+                    }
+                });
+
+                let akt_ziel = self.ziel().cloned();
+                let ziel_text = akt_ziel.as_ref().map(|z| z.display().to_string()).unwrap_or_default();
+                let ziel_label = if self.quelle == QuelleWahl::Master { "Ziel" } else { "Zielordner" };
+                zeile(ui, ziel_label, &mut |ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(284.0, theme::H_M), Sense::hover());
+                    let p = ui.painter();
+                    let rr = malen::px_rect(r, p.pixels_per_point());
+                    p.rect_filled(rr, theme::ecke_m(), theme::WELL);
+                    malen::rahmen(p, rr, theme::RADIUS_M, theme::HAIR);
+                    let name = akt_ziel.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    widgets::text_gekuerzt(p, rr.shrink2(vec2(theme::abstand::M, 0.0)), Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_TEXT), theme::T);
+                    ui.interact(rr, Id::unique("export-ziel"), Sense::hover()).on_hover_text(&ziel_text);
+                    if malen::knopf_art(ui, "Ändern …", theme::Knopf::Normal, !gesperrt && self.datei_rx.is_none()).clicked() {
+                        let (tx, rx) = channel();
+                        let start = akt_ziel.clone();
+                        let ist_stems = self.quelle != QuelleWahl::Master;
+                        let fmt = self.export_format();
+                        std::thread::spawn(move || {
+                            let res = if ist_stems {
+                                let mut d = rfd::FileDialog::new().set_title("Zielordner für Stems");
+                                if let Some(s) = &start {
+                                    let dir = if s.exists() { Some(s.as_path()) } else { s.parent().filter(|p| p.exists()) };
+                                    if let Some(dir) = dir {
+                                        d = d.set_directory(dir);
                                     }
-                                });
-                            };
-                            if eintr.len() > 16 {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("export-stems-liste")
-                                    .min_scrolled_height(104.0)
-                                    .max_height(112.0)
-                                    .show(ui, zeilen_inhalt);
+                                }
+                                d.pick_folder()
                             } else {
-                                zeilen_inhalt(ui);
-                            }
-                        }
-                    });
-                });
-                zeile(ui, "Master-Effekte", &mut |ui| {
-                    let g = usize::from(self.stems_mit_master_fx);
-                    if let Some(i) = auswahl(ui, "master-fx", &["Aus (trocken)".into(), "Mitrechnen".into()], g) {
-                        self.stems_mit_master_fx = i == 1;
-                    }
-                });
-            }
-
-            let zk = projekt.zeitkarte();
-            let cycle_text = format!(
-                "Cycle (Takt {}–{})",
-                crate::raster::takte_bis(projekt.loop_bereich.start, &zk).floor() as i64 + 1,
-                crate::raster::takte_bis(projekt.loop_bereich.ende, &zk).ceil() as i64 + 1
-            );
-            zeile(ui, "Bereich", &mut |ui| {
-                let g = if self.bereich == Bereich::Projekt { 0 } else { 1 };
-                if let Some(i) = auswahl(ui, "bereich", &["Ganzes Projekt".into(), cycle_text.clone()], g) {
-                    self.bereich = if i == 0 { Bereich::Projekt } else { Bereich::Cycle };
-                }
-            });
-
-            // Format: WAV / FLAC / MP3 (OSY-35)
-            zeile(ui, "Format", &mut |ui| {
-                let opt = [FormatWahl::Wav, FormatWahl::Flac, FormatWahl::Mp3];
-                let g = opt.iter().position(|&f| f == self.format).unwrap_or(0);
-                if let Some(i) = auswahl(ui, "format", &["WAV".into(), "FLAC".into(), "MP3".into()], g) {
-                    self.format = opt[i];
-                    if self.format == FormatWahl::Flac && self.bits == 32 {
-                        self.bits = 24;
-                    }
-                    if self.format == FormatWahl::Mp3 && self.abtastrate > 48_000 {
-                        self.abtastrate = 48_000;
-                    }
-                    self.endung_anpassen();
-                }
-            });
-
-            match self.format {
-                FormatWahl::Wav => {
-                    zeile(ui, "Bittiefe", &mut |ui| {
-                        let opt = [16u16, 24, 32];
-                        let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
-                        if let Some(i) = auswahl(ui, "bits", &["16 Bit".into(), "24 Bit".into(), "32 Bit Float".into()], g) {
-                            self.bits = opt[i];
-                        }
-                    });
-                }
-                FormatWahl::Flac => {
-                    zeile(ui, "Bittiefe", &mut |ui| {
-                        let opt = [16u16, 24];
-                        let g = opt.iter().position(|&b| b == self.bits).unwrap_or(1);
-                        if let Some(i) = auswahl(ui, "flac-bits", &["16 Bit".into(), "24 Bit".into()], g) {
-                            self.bits = opt[i];
-                        }
-                    });
-                }
-                FormatWahl::Mp3 => {
-                    zeile(ui, "Bitrate", &mut |ui| {
-                        let opt = [128u16, 192, 256, 320];
-                        let g = opt.iter().position(|&b| b == self.mp3_kbps).unwrap_or(3);
-                        if let Some(i) = auswahl(ui, "mp3-kbps", &["128".into(), "192".into(), "256".into(), "320 kbit/s".into()], g) {
-                            self.mp3_kbps = opt[i];
-                        }
-                    });
-                }
-            }
-
-            zeile(ui, "Abtastrate", &mut |ui| {
-                if self.format == FormatWahl::Mp3 {
-                    let opt = [44100u32, 48000];
-                    let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
-                    if let Some(i) = auswahl(ui, "rate-mp3", &["44,1 kHz".into(), "48 kHz".into()], g) {
-                        self.abtastrate = opt[i];
-                    }
-                } else {
-                    let opt = [44100u32, 48000, 96000];
-                    let g = opt.iter().position(|&b| b == self.abtastrate).unwrap_or(1);
-                    if let Some(i) = auswahl(ui, "rate", &["44,1 kHz".into(), "48 kHz".into(), "96 kHz".into()], g) {
-                        self.abtastrate = opt[i];
-                    }
-                }
-            });
-
-            // Normalisieren (OSY-35)
-            zeile(ui, "Normalisieren", &mut |ui| {
-                let opt = [NormWahl::Aus, NormWahl::Uebersteuerung, NormWahl::Spitze];
-                let g = opt.iter().position(|&n| n == self.norm).unwrap_or(0);
-                if let Some(i) = auswahl(ui, "norm", &["Aus".into(), "Übersteuerung".into(), "Spitze".into()], g) {
-                    self.norm = opt[i];
-                }
-            });
-            if self.norm != NormWahl::Aus {
-                zeile(ui, "Zielpegel", &mut |ui| {
-                    let opt = [-0.1f64, -1.0, -3.0];
-                    let g = opt.iter().position(|&d| (d - self.norm_db).abs() < 0.05).unwrap_or(1);
-                    if let Some(i) = auswahl(ui, "norm-db", &["−0,1 dB".into(), "−1,0 dB".into(), "−3,0 dB".into()], g) {
-                        self.norm_db = opt[i];
-                    }
-                });
-            }
-
-            zeile(ui, "Ausklang", &mut |ui| {
-                let opt = [0.0, 2.0, 5.0];
-                let g = opt.iter().position(|&b| b == self.ausklang_s).unwrap_or(1);
-                if let Some(i) = auswahl(ui, "ausklang", &["aus".into(), "2 s".into(), "5 s".into()], g) {
-                    self.ausklang_s = opt[i];
-                }
-            });
-
-            let akt_ziel = self.ziel().cloned();
-            let ziel_text = akt_ziel.as_ref().map(|z| z.display().to_string()).unwrap_or_default();
-            let ziel_label = if self.quelle == QuelleWahl::Master { "Ziel" } else { "Zielordner" };
-            zeile(ui, ziel_label, &mut |ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(280.0, 26.0), Sense::hover());
-                ui.painter().rect_filled(r, CornerRadius::same(4), theme::WELL);
-                let name = akt_ziel.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                malen::text_in(ui.painter(), r.shrink2(vec2(8.0, 0.0)), &name, theme::schrift(12.5), theme::T);
-                ui.interact(r, Id::unique("export-ziel"), Sense::hover()).on_hover_text(&ziel_text);
-                if malen::knopf(ui, "Ändern …", false).clicked() && !gesperrt && self.datei_rx.is_none() {
-                    let (tx, rx) = channel();
-                    let start = akt_ziel.clone();
-                    let ist_stems = self.quelle != QuelleWahl::Master;
-                    let fmt = self.export_format();
-                    std::thread::spawn(move || {
-                        let res = if ist_stems {
-                            let mut d = rfd::FileDialog::new().set_title("Zielordner für Stems");
-                            if let Some(s) = &start {
-                                let dir = if s.exists() { Some(s.as_path()) } else { s.parent().filter(|p| p.exists()) };
-                                if let Some(dir) = dir {
-                                    d = d.set_directory(dir);
+                                let (fname, ext) = match fmt {
+                                    ExportFormat::Wav { .. } => ("WAV", "wav"),
+                                    ExportFormat::Flac { .. } => ("FLAC", "flac"),
+                                    ExportFormat::Mp3 { .. } => ("MP3", "mp3"),
+                                };
+                                let mut d = rfd::FileDialog::new().set_title(format!("{fname} exportieren")).add_filter(fname, &[ext]);
+                                if let Some(s) = &start {
+                                    if let Some(dir) = s.parent().filter(|d| d.exists()) {
+                                        d = d.set_directory(dir);
+                                    }
+                                    if let Some(n) = s.file_name() {
+                                        d = d.set_file_name(n.to_string_lossy());
+                                    }
                                 }
-                            }
-                            d.pick_folder()
-                        } else {
-                            let (fname, ext) = match fmt {
-                                ExportFormat::Wav { .. } => ("WAV", "wav"),
-                                ExportFormat::Flac { .. } => ("FLAC", "flac"),
-                                ExportFormat::Mp3 { .. } => ("MP3", "mp3"),
+                                d.save_file()
                             };
-                            let mut d = rfd::FileDialog::new().set_title(format!("{fname} exportieren")).add_filter(fname, &[ext]);
-                            if let Some(s) = &start {
-                                if let Some(dir) = s.parent().filter(|d| d.exists()) {
-                                    d = d.set_directory(dir);
-                                }
-                                if let Some(n) = s.file_name() {
-                                    d = d.set_file_name(n.to_string_lossy());
-                                }
-                            }
-                            d.save_file()
-                        };
-                        let _ = tx.send(res);
+                            let _ = tx.send(res);
+                        });
+                        self.datei_rx = Some(rx);
+                    }
+                });
+
+                // zt-o-06: Varispeed steckt in der Datei, der Dialog sagt es (kein Schalter)
+                if let Some(wert) = varispeed_hinweis(projekt) {
+                    zeile(ui, "Varispeed", &mut |ui| {
+                        let mut job = egui::text::LayoutJob::default();
+                        let format = |farbe| egui::TextFormat { font_id: theme::schrift(theme::FS_BASIS), color: farbe, ..Default::default() };
+                        job.append(&wert, 0.0, format(theme::T));
+                        job.append(VARISPEED_NACHSATZ, theme::abstand::S, format(theme::T_2));
+                        let galley = ui.painter().layout_job(job);
+                        let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x, theme::H_M), Sense::hover());
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Varispeed {wert} {VARISPEED_NACHSATZ}")));
+                        ui.painter().galley(pos2(r.min.x, r.center().y - galley.size().y / 2.0), galley, theme::T);
+                        resp.on_hover_text(format!("Modus: {}. Ändern im Varispeed-Feld der Kopfzeile.", projekt.varispeed.modus.text()));
                     });
-                    self.datei_rx = Some(rx);
+                }
+
+                // Fortschritt / Ergebnis
+                match &stand {
+                    Some(ExportStand::Laeuft(f)) => {
+                        ui.add_space(theme::abstand::XS);
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::abstand::S), Sense::hover());
+                        ui.painter().rect_filled(r, theme::ecke_s(), theme::WELL);
+                        ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * f.clamp(0.0, 1.0), theme::abstand::S)), theme::ecke_s(), theme::AKZENT);
+                        ui.label(egui::RichText::new(format!("Exportiere … {} %", (f * 100.0).round() as i32)).font(theme::schrift(theme::FS_TEXT)).color(theme::T_2));
+                        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    }
+                    Some(ExportStand::Fertig { datei, spitze_db }) => {
+                        ui.add_space(theme::abstand::XS);
+                        ui.label(egui::RichText::new(format!("Fertig: {} (Spitze {})", datei.display(), theme::db(*spitze_db as f64))).font(theme::schrift(theme::FS_TEXT)).color(theme::GREEN));
+                    }
+                    Some(ExportStand::FertigMehrere { ordner, dateien }) => {
+                        ui.add_space(theme::abstand::XS);
+                        ui.label(egui::RichText::new(format!("Fertig: {} Stems in {}", dateien.len(), ordner.display())).font(theme::schrift(theme::FS_TEXT)).color(theme::GREEN));
+                    }
+                    Some(ExportStand::Fehler(e)) => {
+                        ui.add_space(theme::abstand::XS);
+                        ui.label(egui::RichText::new(format!("Export fehlgeschlagen: {e}")).font(theme::schrift(theme::FS_TEXT)).color(theme::RED));
+                    }
+                    None => {}
                 }
             });
 
-            // zt-o-06: Varispeed steckt in der Datei, der Dialog sagt es (kein Schalter)
-            if let Some(wert) = varispeed_hinweis(projekt) {
-                zeile(ui, "Varispeed", &mut |ui| {
-                    let mut job = egui::text::LayoutJob::default();
-                    let format = |farbe| egui::TextFormat { font_id: theme::schrift(13.0), color: farbe, ..Default::default() };
-                    job.append(&wert, 0.0, format(theme::T));
-                    job.append(VARISPEED_NACHSATZ, 6.0, format(theme::T_2));
-                    let galley = ui.painter().layout_job(job);
-                    let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x, 26.0), Sense::hover());
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Varispeed {wert} {VARISPEED_NACHSATZ}")));
-                    ui.painter().galley(pos2(r.min.x, r.center().y - galley.size().y / 2.0), galley, theme::T);
-                    resp.on_hover_text(format!("Modus: {}. Ändern im Varispeed-Feld der Kopfzeile.", projekt.varispeed.modus.text()));
-                });
-            }
-
-            // Fortschritt / Ergebnis
-            let stand = self.stand.as_ref().map(|s| s.lock().unwrap().clone());
-            match &stand {
-                Some(ExportStand::Laeuft(f)) => {
-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    ui.painter().rect_filled(r, CornerRadius::same(3), theme::WELL);
-                    ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * f.clamp(0.0, 1.0), 6.0)), CornerRadius::same(3), theme::AMBER);
-                    ui.label(egui::RichText::new(format!("Exportiere … {} %", (f * 100.0).round() as i32)).font(theme::schrift(12.0)).color(theme::T_2));
-                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
-                }
-                Some(ExportStand::Fertig { datei, spitze_db }) => {
-                    ui.label(egui::RichText::new(format!("Fertig: {} (Spitze {})", datei.display(), theme::db(*spitze_db as f64))).font(theme::schrift(12.0)).color(theme::GREEN));
-                }
-                Some(ExportStand::FertigMehrere { ordner, dateien }) => {
-                    ui.label(egui::RichText::new(format!("Fertig: {} Stems in {}", dateien.len(), ordner.display())).font(theme::schrift(12.0)).color(theme::GREEN));
-                }
-                Some(ExportStand::Fehler(e)) => {
-                    ui.label(egui::RichText::new(format!("Export fehlgeschlagen: {e}")).font(theme::schrift(12.0)).color(theme::RED));
-                }
-                None => {}
-            }
-            ui.add_space(4.0);
-            let mut schliessen = false;
             let fertig = matches!(stand, Some(ExportStand::Fertig { .. } | ExportStand::FertigMehrere { .. }));
             let kann_starten = !gesperrt && (self.quelle == QuelleWahl::Master || !self.gewaehlte_stems(projekt).is_empty());
-            ui.horizontal(|ui| {
-                let breite = ui.available_width();
-                ui.add_space((breite - 208.0).max(0.0));
-                if malen::knopf(ui, if fertig { "Schließen" } else { "Abbrechen" }, false).clicked() && !gesperrt {
-                    schliessen = true;
-                }
-                if malen::knopf(ui, "Exportieren", kann_starten).clicked() && kann_starten && let Some(ziel) = self.ziel().cloned() {
+            malen::dialog_fuss(ui, None, |ui| {
+                // right_to_left: Hauptknopf ganz rechts
+                if malen::knopf_art(ui, "Exportieren", theme::Knopf::Akzent, kann_starten).clicked()
+                    && let Some(ziel) = self.ziel().cloned()
+                {
                     if zustaende_bereit {
                         self.starten(projekt, (samples.take().unwrap())(), ziel, ctx.clone());
                     } else {
                         self.start_wartet = true;
                         ctx.request_repaint_after(std::time::Duration::from_millis(20));
                     }
+                }
+                if malen::knopf_art(ui, if fertig { "Schließen" } else { "Abbrechen" }, theme::Knopf::Normal, !gesperrt).clicked() {
+                    schliessen = true;
                 }
             });
             schliessen

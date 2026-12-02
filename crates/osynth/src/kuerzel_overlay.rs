@@ -18,14 +18,12 @@ use crate::kuerzel;
 use crate::malen;
 use crate::tasten::{Kuerzel, Taste};
 use crate::theme;
-use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Key, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use crate::widgets;
+use eframe::egui::{self, Align2, Id, Key, Rect, Sense, Ui, pos2, vec2};
 use std::collections::BTreeMap;
 
 const BREITE_3: f32 = 1080.0;
 const BREITE_2: f32 = 740.0;
-const TITEL_H: f32 = 40.0;
-const FUSS_H: f32 = 38.0;
-const RAND: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3e);
 
 /// Eine einzelne Zeile im Overlay.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,84 +181,42 @@ impl KuerzelOverlay {
         let eig_kuerzel_text = crate::tasten::text(Taste::KuerzelUebersicht);
 
         let antwort = egui::Modal::new(Id::unique("osynth-kuerzel-overlay"))
-            .frame(egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, RAND)).corner_radius(CornerRadius::same(8)))
-            .backdrop_color(Color32::from_black_alpha(120))
+            .frame(malen::dialog_rahmen())
+            .backdrop_color(theme::SCHLEIER)
             .show(ctx, |ui| {
                 ui.set_width(breite);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
 
-                // ---------------- Kopfzeile ----------------
-                let (titel, _) = ui.allocate_exact_size(vec2(breite, TITEL_H), Sense::hover());
-                let p = ui.painter().clone();
-                p.rect_filled(titel, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::HEAD);
-                malen::hstrich(&p, titel.min.x, titel.max.x, titel.max.y - 1.0, theme::LINE);
-                p.text(
-                    pos2(titel.min.x + 16.0, titel.center().y),
-                    Align2::LEFT_CENTER,
-                    "Tastenkürzel",
-                    theme::schrift_semibold(13.5),
-                    theme::T_HI,
-                );
-
-                // Suchfeld rechts in der Kopfzeile
-                let x_rect = Rect::from_center_size(pos2(titel.max.x - 20.0, titel.center().y), vec2(26.0, 26.0));
-                let suche_b = 220.0;
-                let suche_rect = Rect::from_min_size(pos2(x_rect.min.x - 12.0 - suche_b, titel.center().y - 12.0), vec2(suche_b, 24.0));
-                let mut suche_ui = ui.new_child(egui::UiBuilder::new().max_rect(suche_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-                let suche_leer = self.suche.is_empty();
-                let edit = egui::TextEdit::singleline(&mut self.suche)
-                    .hint_text("Suchen …")
-                    .font(theme::schrift(12.0))
-                    .desired_width(suche_b - if suche_leer { 0.0 } else { 22.0 })
-                    .margin(egui::Margin::symmetric(8, 4));
-                let sr = suche_ui.add(edit);
+                // ---------------- Einheitliche Kopfzeile mit Suchfeld ----------------
+                let (platz, geklickt_zu) = malen::dialog_kopf_mit_platz(ui, "Tastenkürzel", Some("Tastenkürzel schließen"));
+                if geklickt_zu {
+                    zu = true;
+                }
+                let suche_b = 224.0f32.min(platz.width()).max(120.0);
+                let suche_rect = Rect::from_min_size(pos2(platz.max.x - suche_b, platz.center().y - theme::H_M / 2.0), vec2(suche_b, theme::H_M));
+                let sr = malen::eingabefeld(ui, suche_rect, Id::unique("osynth-ko-suche"), &mut self.suche, "Suchen …", theme::schrift(theme::FS_TEXT), true);
                 sr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tastenkürzel suchen"));
                 if self.fokus_setzen {
                     sr.request_focus();
                     self.fokus_setzen = false;
                 }
-                if !self.suche.is_empty() {
-                    let lr = Rect::from_center_size(pos2(suche_rect.max.x - 11.0, suche_rect.center().y), vec2(18.0, 18.0));
-                    let lresp = ui.interact(lr, Id::unique("osynth-ko-suche-leeren"), Sense::click());
-                    lresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Suche leeren"));
-                    let f = if lresp.hovered() { theme::T_HI } else { theme::T_3 };
-                    let (m, r) = (lr.center(), 3.5);
-                    p.line_segment([m + vec2(-r, -r), m + vec2(r, r)], Stroke::new(1.4, f));
-                    p.line_segment([m + vec2(-r, r), m + vec2(r, -r)], Stroke::new(1.4, f));
-                    if lresp.clicked() {
-                        self.suche.clear();
-                    }
-                }
 
-                // Schließen-Knopf ✕
-                let xr = ui.interact(x_rect, Id::unique("osynth-ko-zu"), Sense::click());
-                xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tastenkürzel schließen"));
-                if xr.hovered() {
-                    p.rect_filled(x_rect, CornerRadius::same(4), theme::CTL);
-                }
-                let (m, r, f) = (x_rect.center(), 5.0, if xr.hovered() { theme::T_HI } else { theme::T_2 });
-                p.line_segment([m + vec2(-r, -r), m + vec2(r, r)], Stroke::new(1.6, f));
-                p.line_segment([m + vec2(-r, r), m + vec2(r, -r)], Stroke::new(1.6, f));
-                if xr.clicked() {
-                    zu = true;
-                }
-
-                // ---------------- Inhalt (zweispaltig) ----------------
+                // ---------------- Inhalt (zwei- oder dreispaltig) ----------------
                 let (mitte, _) = ui.allocate_exact_size(vec2(breite, inhalt_h), Sense::hover());
-                let innen = mitte.shrink2(vec2(18.0, 14.0));
+                let innen = mitte.shrink2(vec2(theme::abstand::XL, theme::abstand::L));
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(innen).layout(egui::Layout::top_down(egui::Align::Min)));
-                kind.set_clip_rect(innen.expand(2.0));
+                kind.set_clip_rect(innen.expand(theme::abstand::XXS));
                 egui::ScrollArea::vertical().id_salt("osynth-ko-scroll").auto_shrink([false, false]).show(&mut kind, |ui| {
                     if gruppen.is_empty() {
-                        ui.add_space(32.0);
+                        ui.add_space(theme::abstand::XXXL);
                         ui.vertical_centered(|ui| {
-                            ui.label(egui::RichText::new("Keine passenden Kürzel gefunden.").font(theme::schrift(13.0)).color(theme::T_3));
+                            ui.label(egui::RichText::new("Keine passenden Kürzel gefunden.").font(theme::schrift(theme::FS_BASIS)).color(theme::T_3));
                         });
                         return;
                     }
                     let spalten_n = if drei_spalten && gruppen.len() >= 3 { 3 } else if gruppen.len() >= 2 { 2 } else { 1 };
                     let spalten = spalten_aufteilen(&gruppen, spalten_n);
-                    let luecke = 22.0;
+                    let luecke = theme::abstand::XXL;
                     let spalte_b = ((ui.available_width() - luecke * (spalten_n.saturating_sub(1)) as f32) / spalten_n as f32).floor().max(180.0);
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = luecke;
@@ -274,27 +230,18 @@ impl KuerzelOverlay {
                     });
                 });
 
-                // ---------------- Fußzeile ----------------
-                let (fuss, _) = ui.allocate_exact_size(vec2(breite, FUSS_H), Sense::hover());
-                p.rect_filled(fuss, CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 }, theme::HEAD);
-                malen::hstrich(&p, fuss.min.x, fuss.max.x, fuss.min.y, theme::LINE);
+                // ---------------- Einheitliche Fußzeile ----------------
                 let hinweis = if eig_kuerzel_text.is_empty() {
                     "Esc schließt · Eigene Belegungen in Bernstein".to_string()
                 } else {
                     format!("Esc oder {eig_kuerzel_text} schließt · Eigene Belegungen in Bernstein")
                 };
-                p.text(pos2(fuss.min.x + 16.0, fuss.center().y), Align2::LEFT_CENTER, hinweis, theme::schrift(11.5), theme::T_3);
-
-                let btn_b = 132.0;
-                let btn_r = Rect::from_min_size(pos2(fuss.max.x - 14.0 - btn_b, fuss.center().y - 12.0), vec2(btn_b, 24.0));
-                let bresp = ui.interact(btn_r, Id::unique("osynth-ko-aendern"), Sense::click());
-                bresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kürzel ändern …"));
-                p.rect_filled(btn_r, CornerRadius::same(theme::CTL_RADIUS as u8), if bresp.hovered() { theme::CTL_HI } else { theme::CTL });
-                p.text(btn_r.center(), Align2::CENTER_CENTER, "Kürzel ändern …", theme::schrift_medium(12.0), theme::T_HI);
-                if bresp.clicked() {
-                    zu = true;
-                    aktionen.push(Aktion::Einstellungen(Some(Reiter::Kuerzel)));
-                }
+                malen::dialog_fuss(ui, Some(&hinweis), |ui| {
+                    if malen::knopf(ui, "Kürzel ändern …", false).clicked() {
+                        zu = true;
+                        aktionen.push(Aktion::Einstellungen(Some(Reiter::Kuerzel)));
+                    }
+                });
             });
 
         if zu || antwort.should_close() {
@@ -304,14 +251,15 @@ impl KuerzelOverlay {
 }
 
 fn gruppe_zeichnen(ui: &mut Ui, g: &Gruppe, breite: f32) {
-    let (kopf, _) = ui.allocate_exact_size(vec2(breite, 24.0), Sense::hover());
+    let (kopf, _) = ui.allocate_exact_size(vec2(breite, theme::H_S), Sense::hover());
     let p = ui.painter();
-    p.text(pos2(kopf.min.x, kopf.center().y), Align2::LEFT_CENTER, &g.name, theme::schrift_semibold(11.5), theme::T_3);
-    malen::hstrich(p, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::HAIR);
-    ui.add_space(3.0);
+    let ppp = p.pixels_per_point();
+    malen::abschnittstitel(p, pos2(kopf.min.x, kopf.center().y), Align2::LEFT_CENTER, &g.name);
+    malen::hstrich(p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::HAIR);
+    ui.add_space(theme::abstand::XS);
 
     for e in &g.eintraege {
-        let (r, resp) = ui.allocate_exact_size(vec2(breite, 25.0), Sense::hover());
+        let (r, resp) = ui.allocate_exact_size(vec2(breite, theme::H_M), Sense::hover());
         let tasten_label = if e.tasten.is_empty() { "–".to_string() } else { e.tasten.join(" · ") };
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}: {tasten_label}", e.name)));
         let p = ui.painter();
@@ -319,29 +267,23 @@ fn gruppe_zeichnen(ui: &mut Ui, g: &Gruppe, breite: f32) {
         // Tastenkappen rechtsbündig
         let mut rx = r.max.x;
         if e.tasten.is_empty() {
-            p.text(pos2(rx - 4.0, r.center().y), Align2::RIGHT_CENTER, "–", theme::schrift(12.0), theme::T_3);
-            rx -= 18.0;
+            p.text(pos2(rx - theme::abstand::XS, r.center().y), Align2::RIGHT_CENTER, "–", theme::schrift(theme::FS_TEXT), theme::T_3);
+            rx -= theme::H_XS;
         } else {
             for (idx, t) in e.tasten.iter().rev().enumerate() {
                 if idx > 0 {
-                    rx -= 4.0;
+                    rx -= theme::abstand::XS;
                 }
-                let tb = malen::textbreite(p, t, theme::schrift_medium(11.5));
-                let kb = (tb + 14.0).max(24.0);
-                let kr = Rect::from_min_size(pos2(rx - kb, r.center().y - 10.0), vec2(kb, 20.0));
-                p.rect_filled(kr, CornerRadius::same(4), theme::CTL);
-                let rand = if e.geaendert { theme::AMBER } else { theme::HAIR };
-                p.rect_stroke(kr, CornerRadius::same(4), Stroke::new(1.0, rand), StrokeKind::Inside);
-                p.text(kr.center(), Align2::CENTER_CENTER, t, theme::schrift_medium(11.5), if e.geaendert { theme::AMBER } else { theme::T_HI });
+                let kr = malen::taste_chip(p, pos2(rx, r.center().y), t, e.geaendert);
                 rx = kr.min.x;
             }
         }
 
-        // Aktionsname links (sauber gekürzt falls sehr schmal)
-        let name_rect = Rect::from_min_max(r.min, pos2((rx - 10.0).max(r.min.x + 60.0), r.max.y));
-        malen::text_in(p, name_rect, &e.name, theme::schrift(12.5), theme::T);
+        // Aktionsname links (sauber mit Auslassungspunkten gekürzt)
+        let name_rect = Rect::from_min_max(r.min, pos2((rx - theme::abstand::M).max(r.min.x + 60.0), r.max.y));
+        widgets::text_gekuerzt(p, name_rect, Align2::LEFT_CENTER, &e.name, theme::schrift(theme::FS_TEXT), theme::T);
     }
-    ui.add_space(12.0);
+    ui.add_space(theme::abstand::L);
 }
 
 /// Hilfsfunktion für Tests: alle Werkzeug-Kurztexte (Ziffer + Buchstabe).

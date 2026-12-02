@@ -194,6 +194,9 @@ impl Kopf {
         if let Some(bg) = mbg {
             p.rect_filled(mr, theme::ecke_m(), bg);
         }
+        if mresp.clicked() {
+            d.aktionen.push(Aktion::Einstellungen(Some(crate::einstellungen_dialog::Reiter::Audio)));
+        }
         p.text(pos2(mr.min.x + theme::abstand::M, cy), Align2::LEFT_CENTER, &meta, theme::schrift(theme::FS_TEXT), if mz.hover || mz.gedrueckt { theme::T_2 } else { theme::T_3 });
         x = mr.max.x + theme::abstand::M;
 

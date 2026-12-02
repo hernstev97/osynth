@@ -660,7 +660,8 @@ pub fn dialog_kopf(ui: &mut Ui, titel: &str, schliessen: Option<&str>) -> bool {
 /// Wie [`dialog_kopf`], liefert zusätzlich den freien Bereich zwischen Titel und Schließen-Kreuz
 /// (z. B. für ein Suchfeld rechts in der Titelzeile).
 pub fn dialog_kopf_mit_platz(ui: &mut Ui, titel: &str, schliessen: Option<&str>) -> (Rect, bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITEL_H), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), TITEL_H), Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, titel));
     let p = ui.painter().clone();
     let ppp = p.pixels_per_point();
     let r = theme::RADIUS_L as u8;
