@@ -141,6 +141,17 @@ impl Koeffizienten {
         self.antwort_w(2.0 * PI * f / abtastrate)
     }
 
+    /// Komplexe Antwort bei der Kreisfrequenz `ω`, gegeben als `tan(ω/2)` (für viele Abschnitte
+    /// an derselben Frequenz: der Tangens wird nur einmal gerechnet).
+    #[inline]
+    pub fn antwort_tan(&self, tan_halb: f64) -> Komplex {
+        let x = tan_halb / self.g;
+        if !(x < 1e100) {
+            return Komplex::neu(self.ch, 0.0);
+        }
+        Komplex::neu(self.cl - self.ch * x * x, self.cb * x).durch(Komplex::neu(1.0 - x * x, self.k * x))
+    }
+
     /// Kehrwert des Abschnitts (Pole und Nullstellen tauschen). `None`, wenn eine Nullstelle
     /// auf oder zu nah am Einheitskreis liegt (der Kehrwert wäre nicht stabil).
     pub fn umkehren(&self) -> Option<Koeffizienten> {
@@ -155,8 +166,19 @@ impl Koeffizienten {
 
     /// Stabil, minimalphasig und endlich?
     pub fn gueltig(&self) -> bool {
+        let Koeffizienten { cl, cb, ch, .. } = *self;
+        self.stabil() && cl >= 0.0 && cb >= 0.0 && ch >= 0.0
+    }
+
+    /// Stabil und endlich (ein Allpass ist nicht minimalphasig: sein `cb` ist negativ)?
+    pub fn stabil(&self) -> bool {
         let Koeffizienten { g, k, cl, cb, ch } = *self;
-        g.is_finite() && k.is_finite() && cl.is_finite() && cb.is_finite() && ch.is_finite() && g > 0.0 && k > 0.0 && cl >= 0.0 && cb >= 0.0 && ch >= 0.0
+        g.is_finite() && k.is_finite() && cl.is_finite() && cb.is_finite() && ch.is_finite() && g > 0.0 && k > 0.0
+    }
+
+    /// Allpass zu den Polen `g`, `k` (zweite Ordnung).
+    pub fn allpass(g: f64, k: f64) -> Koeffizienten {
+        Koeffizienten { g, k, cl: 1.0, cb: -k, ch: 1.0 }
     }
 }
 
@@ -175,12 +197,16 @@ pub struct Analog {
     pub nenner: [f64; 2],
     /// Zahl der Nullstellen bei 0 Hz (Hochpass 2 bzw. 1, Bandpass 1); sie werden exakt gesetzt
     pub nullen_dc: u8,
-    /// Nullstellen auf der Frequenzachse bei `f0` (Kerbe); sie werden exakt gesetzt
+    /// Nullstellen auf der Frequenzachse bei `f0 · √(b0/b2)` (Kerbe, Steilwand); sie werden
+    /// exakt gesetzt
     pub kerbe: bool,
+    /// Allpass: Der Zähler ist das Spiegelbild des Nenners (`b1 < 0`); der digitale Abschnitt
+    /// bekommt die Pole der Impulsinvarianz und hat den Betrag 1.
+    pub allpass: bool,
 }
 
 impl Analog {
-    const EINS: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false };
+    const EINS: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false, allpass: false };
 
     /// Komplexe Antwort bei `u = f/f0`.
     pub fn antwort(&self, u: f64) -> Komplex {
@@ -227,18 +253,78 @@ pub enum Art {
     Bandpass,
     /// Kippe: `(A·s + 1) / (s + A)`, `A = 10^(G/20)`
     Kippe,
+    /// Kipp-Shelf der Ordnung N: Höhen-Shelf mit `2·G`, um `−G` verschoben (M)
+    KippShelf,
+    /// Flache Kippe: sechs Pol-Nullstellen-Paare bei festen Frequenzen, `G/5` dB je Oktave (M)
+    FlachKippe,
+    /// Allpass der Ordnung N mit den Polen nach Butterworth (M)
+    Allpass,
 }
 
 impl Art {
     /// Hat die Art einen Gain?
     pub fn hat_gain(self) -> bool {
-        matches!(self, Art::Glocke | Art::TiefenShelf | Art::HoehenShelf | Art::Kippe)
+        matches!(self, Art::Glocke | Art::TiefenShelf | Art::HoehenShelf | Art::Kippe | Art::KippShelf | Art::FlachKippe)
     }
 
-    /// Hat die Art eine wählbare Ordnung (sonst fest: Kippe 1, Glocke, Kerbe, Bandpass 2)?
+    /// Hat die Art eine wählbare Ordnung (sonst fest: Kippe 1, flache Kippe 6)? Glocke, Kerbe
+    /// und Bandpass haben sie nur im aktuellen Rechenstand ([`Vorgabe::alt`]).
     pub fn hat_ordnung(self) -> bool {
-        matches!(self, Art::TiefenShelf | Art::HoehenShelf | Art::Hochpass | Art::Tiefpass)
+        !matches!(self, Art::Kippe | Art::FlachKippe)
     }
+}
+
+/// Exponent, mit dem das angezeigte Q des Vorbilds (inneres Q · √2) auf die Güte des schärfsten
+/// Teilfilters eines Shelfs wirkt: `Q_teil = Q_Butterworth · (Q·√2)^GUETE_SHELF`. (M) Am Vorbild
+/// gemessen: Faktor 1,91787 bei Q 4 und 0,72209 bei Q 0,5, also `ln(4·√2) / ln(40)`: der ganze
+/// Reglerweg 0,025 … 40 ändert die Güte um den Faktor 4·√2 in jede Richtung.
+pub const GUETE_SHELF: f64 = 0.469_757_151_453_728_4;
+
+/// Steilwand (Brickwall): elliptischer Tiefpass 12. Ordnung, 0,025 dB Welligkeit im
+/// Durchlassbereich, 90 dB Sperrdämpfung, Durchlasskante bei der Bandfrequenz. (M) Ordnung und
+/// Kennwerte am Vorbild bestimmt (Abweichung der Kurve 0,02 dB im Durchlassbereich); die
+/// Zahlen sind der Entwurf nach Cauer für diese Kennwerte: je Teilfilter Polfrequenz, Polgüte
+/// und Nullfrequenz, auf die Bandfrequenz bezogen.
+pub const STEILWAND: [(f64, f64, f64); 6] = [
+    (0.437983262722, 0.566972965413, 6.258082790767),
+    (0.634608178840, 1.060531282676, 2.247502680695),
+    (0.814527351796, 2.136431835619, 1.534518852531),
+    (0.927628438796, 4.371984111480, 1.283698654451),
+    (0.987750770059, 9.658806398318, 1.180175193700),
+    (1.013006118821, 33.751892975193, 1.141179688357),
+];
+
+/// Flache Kippe: Mittenfrequenz des ersten der sechs Pol-Nullstellen-Paare in Hz; die weiteren
+/// liegen je 2,5 Oktaven höher (8,4 Hz … 48,7 kHz). (M) Am Vorbild abgelesen: fest in Hz,
+/// unabhängig von der Bandfrequenz, die nur den Pegel verschiebt.
+pub const FLACH_ERSTE_HZ: f64 = 8.408_964_152_537_145;
+/// Flache Kippe: Abstand der Paare in Oktaven
+pub const FLACH_ABSTAND_OKT: f64 = 2.5;
+/// Flache Kippe: Mitte der sechs Paare in Hz; dort liegt die Kurve bei `−1,5·G` unter dem
+/// oberen Ende
+pub const FLACH_MITTE_HZ: f64 = 640.0;
+
+/// Wurzel einer komplexen Zahl (Hauptwert).
+fn wurzel(re: f64, im: f64) -> (f64, f64) {
+    let r = re.hypot(im);
+    let a = ((r + re) * 0.5).max(0.0).sqrt();
+    let b = ((r - re) * 0.5).max(0.0).sqrt();
+    (a, if im < 0.0 { -b } else { b })
+}
+
+/// Die beiden Teilfilter zweiter Ordnung, in die ein komplexes Polpaar des Prototyps bei der
+/// Transformation auf die Bandfrequenz zerfällt: Lösungen von `s² − c·s + 1 = 0` für komplexes
+/// `c` (und sein konjugiertes). Liefert je Teilfilter `[a0, a1]` von `s² + a1·s + a0`, das mit
+/// der tieferen Frequenz zuerst; ihr Produkt der `a0` ist 1.
+fn bandpaar(c: (f64, f64)) -> [[f64; 2]; 2] {
+    // s = c/2 ± √(c²/4 − 1)
+    let (hr, hi) = (0.5 * c.0, 0.5 * c.1);
+    let (wr, wi) = wurzel(hr * hr - hi * hi - 1.0, 2.0 * hr * hi);
+    let (ar, ai) = (hr + wr, hi + wi);
+    let (br, bi) = (hr - wr, hi - wi);
+    let (ma, mb) = (ar * ar + ai * ai, br * br + bi * bi);
+    let (x, y) = ([ma, -2.0 * ar], [mb, -2.0 * br]);
+    if ma <= mb { [x, y] } else { [y, x] }
 }
 
 /// Was ein Filter tun soll.
@@ -252,13 +338,31 @@ pub struct Vorgabe {
     /// Güte. Glocke, Kerbe, Bandpass: Bandbreite. Shelf, Hoch- und Tiefpass: Überhöhung an der
     /// Eckfrequenz, 0,707 = ohne.
     pub q: f64,
-    /// Ordnung 1 … 16 (6 dB/Okt je Ordnung); nur Shelf, Hoch- und Tiefpass
+    /// Ordnung 1 … 16 (6 dB/Okt je Ordnung). Glocke, Kerbe und Bandpass rechnen mit geraden
+    /// Ordnungen (12 dB/Okt je Stufe).
     pub ordnung: usize,
+    /// Steilwand statt der Flanke (nur Hoch- und Tiefpass, nur im aktuellen Rechenstand)
+    pub steilwand: bool,
+    /// Rechnen wie bis r521: Glocke, Kerbe und Bandpass immer zweiter Ordnung; Q verteilt sich
+    /// bei Shelf, Hoch- und Tiefpass gleichmäßig auf alle Teilfilter. Sonst (M, wie das
+    /// Vorbild): Q wirkt nur auf das schärfste Teilfilter, bei Hoch-, Tiefpass und Allpass mit
+    /// `Q/Q0`, bei Shelf und Kipp-Shelf mit `(Q/Q0)^GUETE_SHELF`.
+    pub alt: bool,
 }
 
 impl Vorgabe {
+    /// Filter im Rechenstand bis r521 (so rechnen Hilfsfilter und alte Projekte weiter).
     pub fn neu(art: Art, frequenz: f64, gain_db: f64, q: f64, ordnung: usize) -> Vorgabe {
-        Vorgabe { art, frequenz, gain_db, q, ordnung }
+        Vorgabe { art, frequenz, gain_db, q, ordnung, steilwand: false, alt: true }
+    }
+
+    /// Filter im aktuellen Rechenstand (OSY-59).
+    pub fn form(art: Art, frequenz: f64, gain_db: f64, q: f64, ordnung: usize, steilwand: bool) -> Vorgabe {
+        Vorgabe { art, frequenz, gain_db, q, ordnung, steilwand, alt: false }
+    }
+
+    fn ist_steilwand(&self) -> bool {
+        self.steilwand && !self.alt && matches!(self.art, Art::Hochpass | Art::Tiefpass)
     }
 
     /// Glocke
@@ -285,7 +389,10 @@ impl Vorgabe {
     pub fn ordnung(&self) -> usize {
         match self.art {
             Art::Kippe => 1,
-            Art::Glocke | Art::Kerbe | Art::Bandpass => 2,
+            Art::FlachKippe => 6,
+            Art::Glocke | Art::Kerbe | Art::Bandpass if self.alt => 2,
+            Art::Glocke | Art::Kerbe | Art::Bandpass => 2 * (self.ordnung / 2).clamp(1, MAX_ORDNUNG / 2),
+            Art::Hochpass | Art::Tiefpass if self.ist_steilwand() => 12,
             _ => self.ordnung.clamp(1, MAX_ORDNUNG),
         }
     }
@@ -297,8 +404,22 @@ impl Vorgabe {
         let q = self.q.max(1e-3);
         let n = self.ordnung();
         let m = n / 2;
+        let alt = self.alt;
         let faktor = if m > 0 { (Q0 / q).powf(1.0 / m as f64) } else { 1.0 };
-        let d = |k: usize| 2.0 * ((2 * k + 1) as f64 * PI / (2 * n) as f64).sin() * faktor;
+        // Dämpfung des Teilfilters k (das erste ist das schärfste) nach Butterworth, mit Q:
+        // alt gleichmäßig auf alle verteilt, sonst nur auf das erste (M).
+        let exponent = if matches!(self.art, Art::TiefenShelf | Art::HoehenShelf | Art::KippShelf) { GUETE_SHELF } else { 1.0 };
+        let schaerfe = (Q0 / q).powf(exponent);
+        let d = |k: usize| {
+            let bw = 2.0 * ((2 * k + 1) as f64 * PI / (2 * n) as f64).sin();
+            if alt {
+                bw * faktor
+            } else if k == 0 {
+                bw * schaerfe
+            } else {
+                bw
+            }
+        };
         let mut umgekehrt = false;
         let mut gain = self.gain_db;
         if self.art.hat_gain() {
@@ -315,18 +436,115 @@ impl Vorgabe {
             aus[z] = a;
             z += 1;
         };
-        let zwei = |zaehler: [f64; 3], nenner: [f64; 2], nullen_dc: u8| Analog { ordnung: 2, zaehler, nenner, nullen_dc, kerbe: false };
-        let eins = |zaehler: [f64; 2], a0: f64, nullen_dc: u8| Analog { ordnung: 1, zaehler: [zaehler[0], zaehler[1], 0.0], nenner: [a0, 0.0], nullen_dc, kerbe: false };
+        let zwei = |zaehler: [f64; 3], nenner: [f64; 2], nullen_dc: u8| Analog { ordnung: 2, zaehler, nenner, nullen_dc, kerbe: false, allpass: false };
+        let eins = |zaehler: [f64; 2], a0: f64, nullen_dc: u8| Analog { ordnung: 1, zaehler: [zaehler[0], zaehler[1], 0.0], nenner: [a0, 0.0], nullen_dc, kerbe: false, allpass: false };
+        let kerbe = |zaehler: [f64; 3], nenner: [f64; 2]| Analog { ordnung: 2, zaehler, nenner, nullen_dc: 0, kerbe: true, allpass: false };
+        // Winkel des Polpaars k eines Butterworth-Prototyps der Ordnung `mp` als (Re, Im) auf
+        // dem Einheitskreis, linke Halbebene
+        let proto = |mp: usize, k: usize| {
+            let dk = 2.0 * ((2 * k + 1) as f64 * PI / (2 * mp) as f64).sin();
+            (-0.5 * dk, (1.0 - 0.25 * dk * dk).max(0.0).sqrt())
+        };
         match self.art {
+            // (M) Glocke der Ordnung 2·M: Butterworth-Shelf der Ordnung M in p = Q·(s + 1/s).
+            // M = 1 ist die gewohnte Glocke.
             Art::Glocke => {
-                let a = 10f64.powf(gain / 40.0);
-                dazu(zwei([1.0, a / q, 1.0], [1.0, 1.0 / (a * q)], 0));
+                let mp = n / 2;
+                let a = 10f64.powf(gain / 20.0).powf(1.0 / (2 * mp) as f64);
+                for k in 0..mp / 2 {
+                    let (re, im) = proto(mp, k);
+                    let zn = bandpaar((a * re / q, a * im / q));
+                    let nn = bandpaar((re / (a * q), im / (a * q)));
+                    for i in 0..2 {
+                        dazu(zwei([zn[i][0], zn[i][1], 1.0], nn[i], 0));
+                    }
+                }
+                if mp % 2 == 1 {
+                    dazu(zwei([1.0, a / q, 1.0], [1.0, 1.0 / (a * q)], 0));
+                }
             }
-            Art::Kerbe => dazu(Analog { ordnung: 2, zaehler: [1.0, 0.0, 1.0], nenner: [1.0, 1.0 / q], nullen_dc: 0, kerbe: true }),
-            Art::Bandpass => dazu(zwei([0.0, 1.0 / q, 0.0], [1.0, 1.0 / q], 1)),
+            // (M) Kerbe der Ordnung 2·M: Butterworth-Tiefpass der Ordnung M in p = 1/(Q·(s + 1/s)).
+            Art::Kerbe => {
+                let mp = n / 2;
+                for k in 0..mp / 2 {
+                    let (re, im) = proto(mp, k);
+                    // 1/p1 = konj(p1) auf dem Einheitskreis
+                    for nn in bandpaar((re / q, -im / q)) {
+                        dazu(kerbe([nn[0], 0.0, nn[0]], nn));
+                    }
+                }
+                if mp % 2 == 1 {
+                    dazu(kerbe([1.0, 0.0, 1.0], [1.0, 1.0 / q]));
+                }
+            }
+            // (M) Bandpass der Ordnung 2·M: Butterworth-Tiefpass der Ordnung M in p = Q·(s + 1/s).
+            Art::Bandpass => {
+                let mp = n / 2;
+                for k in 0..mp / 2 {
+                    let (re, im) = proto(mp, k);
+                    for nn in bandpaar((re / q, im / q)) {
+                        dazu(zwei([0.0, 1.0 / q, 0.0], nn, 1));
+                    }
+                }
+                if mp % 2 == 1 {
+                    dazu(zwei([0.0, 1.0 / q, 0.0], [1.0, 1.0 / q], 1));
+                }
+            }
             Art::Kippe => {
                 let a = 10f64.powf(gain / 20.0);
                 dazu(eins([1.0, a], a, 0));
+            }
+            // (M) Kipp-Shelf: Höhen-Shelf mit dem doppelten Gain, um −G verschoben.
+            Art::KippShelf => {
+                let g = 10f64.powf(gain / 20.0);
+                let a = g.powf(1.0 / n as f64);
+                let a2 = a * a;
+                // die Verschiebung um −G steckt im Zähler des ersten Teilfilters
+                let mut skala = 1.0 / g;
+                for k in 0..m {
+                    let s = std::mem::replace(&mut skala, 1.0);
+                    dazu(zwei([s * a2, s * d(k) * a * a2, s * a2 * a2], [a2, d(k) * a], 0));
+                }
+                if n % 2 == 1 {
+                    dazu(eins([skala * a, skala * a2], a, 0));
+                }
+            }
+            // (M) Flache Kippe: sechs Paare aus Nullstelle und Pol bei festen Frequenzen im
+            // Abstand von 2,5 Oktaven, je zwei in einem Teilfilter; die Bandfrequenz verschiebt
+            // nur den Pegel, sodass die Kurve dort die 0-dB-Linie einer Geraden mit G/5 dB je
+            // Oktave trifft.
+            Art::FlachKippe => {
+                let f0 = if self.frequenz.is_finite() { self.frequenz.clamp(0.1, 1.0e6) } else { 1000.0 };
+                let r = 10f64.powf(gain / 80.0);
+                let paar = |i: usize| {
+                    let c = FLACH_ERSTE_HZ * 2f64.powf(FLACH_ABSTAND_OKT * i as f64) / f0;
+                    (c / r, c * r)
+                };
+                let pegel = 10f64.powf(gain * (1.5 - 0.2 * (f0 / FLACH_MITTE_HZ).log2()) / 20.0);
+                for i in 0..3 {
+                    let ((z0, p0), (z1, p1)) = (paar(2 * i), paar(2 * i + 1));
+                    let k = if i == 0 { pegel } else { 1.0 };
+                    dazu(zwei([k * z0 * z1, k * (z0 + z1), k], [p0 * p1, p0 + p1], 0));
+                }
+            }
+            // (M) Allpass der Ordnung N: Pole nach Butterworth, Q auf dem schärfsten Teilfilter.
+            Art::Allpass => {
+                for k in 0..m {
+                    dazu(Analog { ordnung: 2, zaehler: [1.0, -d(k), 1.0], nenner: [1.0, d(k)], nullen_dc: 0, kerbe: false, allpass: true });
+                }
+                if n % 2 == 1 {
+                    dazu(Analog { ordnung: 1, zaehler: [-1.0, 1.0, 0.0], nenner: [1.0, 0.0], nullen_dc: 0, kerbe: false, allpass: true });
+                }
+            }
+            Art::Tiefpass if self.ist_steilwand() => {
+                for (wp, qp, wz) in STEILWAND {
+                    dazu(kerbe([wp * wp, 0.0, wp * wp / (wz * wz)], [wp * wp, wp / qp]));
+                }
+            }
+            Art::Hochpass if self.ist_steilwand() => {
+                for (wp, qp, wz) in STEILWAND {
+                    dazu(kerbe([1.0 / (wz * wz), 0.0, 1.0], [1.0 / (wp * wp), 1.0 / (qp * wp)]));
+                }
             }
             Art::Tiefpass => {
                 for k in 0..m {
@@ -437,7 +655,7 @@ impl Satz {
     }
 
     pub fn gueltig(&self) -> bool {
-        self.teile().iter().all(|t| t.haupt.gueltig() && t.korrektur.is_none_or(|k| k.gueltig()))
+        self.teile().iter().all(|t| t.haupt.stabil() && t.korrektur.is_none_or(|k| k.gueltig()))
     }
 }
 
@@ -534,6 +752,7 @@ impl Entwerfer {
         // Sperrbereich: Stützstellen, an denen die ganze Kaskade unter −100 dB liegt, zählen
         // nicht (sonst bekäme ein Tiefpass bei 30 Hz Korrekturabschnitte für −150 dB).
         let boden = match v.art {
+            Art::Tiefpass | Art::Hochpass if v.ist_steilwand() => 1e-12,
             Art::Tiefpass | Art::Hochpass => 10f64.powf(-10.0 / n as f64),
             Art::Bandpass => 1e-10,
             _ => 0.0,
@@ -549,6 +768,21 @@ impl Entwerfer {
     pub fn teil(&self, a: &Analog, w0: f64, boden: f64) -> Teil {
         let [b0, b1, b2] = a.zaehler;
         let m = a.ordnung.clamp(1, 2) as usize;
+        if a.allpass {
+            // Pole per Impulsinvarianz, Zähler gespiegelt: Betrag genau 1, die Phase folgt den
+            // Polen. Erste Ordnung: Pol bei z = e^(−p), dazu ein Paar aus Pol und Nullstelle bei
+            // z = 0, das sich aufhebt; H = (w − th)/(w + th) in w = j·tan(ω/2).
+            let kf = if m == 2 {
+                let a0 = a.nenner[0].max(1e-300);
+                let (g, k) = pole_zweiter_ordnung(w0 * a0.sqrt(), a.nenner[1] / a0.sqrt());
+                Koeffizienten::allpass(g, k)
+            } else {
+                let th = (0.5 * a.nenner[0] * w0).tanh().max(1e-300);
+                let g = th.sqrt();
+                Koeffizienten { g, k: (1.0 + th) / g, cl: -1.0, cb: (1.0 - th) / g, ch: 1.0 }
+            };
+            return if kf.stabil() { Teil { haupt: kf, korrektur: None } } else { Teil::DURCHLASS };
+        }
         // --- Pole: Impulsinvarianz ---
         let (g, k, sx, wp, wz);
         if m == 2 {
@@ -580,6 +814,8 @@ impl Entwerfer {
         let mut ziel = [0.0; PUNKTE]; // Betragsquadrat des Vorbilds mal Hauptnenner
         let mut np = 0;
         let wc = (wp * wz).sqrt();
+        // Kerbe: Nullstelle auf dem Einheitskreis bei f0·√(b0/b2), Gleichanteil wie das Vorbild
+        let w_null = if b0 > 0.0 && b2 > 0.0 { w0 * (b0 / b2).sqrt() } else { w0 };
         let nenner = |x: f64| if m == 2 { (1.0 - x) * (1.0 - x) + k * k * x } else { 1.0 + x };
         for durchgang in 0..2 {
             np = 0;
@@ -594,7 +830,7 @@ impl Entwerfer {
             };
             for f in [0.5, 0.8, 1.0, 1.25, 2.0] {
                 let w = f * wc;
-                if w <= self.wm && w > 0.0 && !(a.kerbe && f == 1.0) {
+                if w <= self.wm && w > 0.0 && !(a.kerbe && (w - w_null).abs() < 1e-9 * w_null) {
                     dazu(w, (0.5 * w).tan().powi(2));
                 }
             }
@@ -612,9 +848,9 @@ impl Entwerfer {
         let j0 = zdc.max(1);
         // --- Stufe A: nur der Hauptabschnitt ---
         let mut xa = [t0, 0.0, 0.0];
-        let kerbe_xz = if a.kerbe && w0 < 0.98 * PI { Some((0.5 * w0).tan().powi(2) / sx) } else { None };
+        let kerbe_xz = if a.kerbe && w_null < 0.98 * PI { Some((0.5 * w_null).tan().powi(2) / sx) } else { None };
         if let Some(xz) = kerbe_xz {
-            xa = [1.0, -2.0 / xz, 1.0 / (xz * xz)];
+            xa = [t0, -2.0 * t0 / xz, t0 / (xz * xz)];
         } else {
             let nu = m + 1 - j0;
             let mut mm = [[0.0; 4]; 4];
@@ -1555,16 +1791,30 @@ mod tests {
             zustand ^= zustand << 17;
             (zustand >> 11) as f64 / (1u64 << 53) as f64
         };
-        let arten = [Art::Glocke, Art::TiefenShelf, Art::HoehenShelf, Art::Hochpass, Art::Tiefpass, Art::Kerbe, Art::Bandpass, Art::Kippe];
+        let arten = [
+            Art::Glocke,
+            Art::TiefenShelf,
+            Art::HoehenShelf,
+            Art::Hochpass,
+            Art::Tiefpass,
+            Art::Kerbe,
+            Art::Bandpass,
+            Art::Kippe,
+            Art::KippShelf,
+            Art::FlachKippe,
+            Art::Allpass,
+        ];
         for fs in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0] {
             let e = Entwerfer::neu(fs);
-            for _ in 0..6000 {
+            for _ in 0..9000 {
                 let v = Vorgabe {
-                    art: arten[(zufall() * 8.0) as usize % 8],
+                    art: arten[(zufall() * 11.0) as usize % 11],
                     frequenz: 10.0 * 3000f64.powf(zufall()),
                     gain_db: 120.0 * zufall() - 60.0,
                     q: 0.025 * 1600f64.powf(zufall()),
                     ordnung: [1, 2, 3, 4, 6, 8, 12, 16][(zufall() * 8.0) as usize % 8],
+                    steilwand: zufall() < 0.2,
+                    alt: zufall() < 0.3,
                 };
                 let s = e.satz(&v);
                 assert!(s.gueltig(), "{fs} {v:?}: {s:?}");
@@ -1576,6 +1826,75 @@ mod tests {
                 assert!(db(s.antwort(1000.0, fs)).is_finite());
             }
         }
+    }
+
+    #[test]
+    fn neue_formen_im_aktuellen_rechenstand() {
+        let fs = 48_000.0;
+        let e = Entwerfer::neu(fs);
+        // alter Stand: Glocke bleibt zweiter Ordnung, was auch immer als Ordnung dasteht
+        assert_eq!(e.satz(&Vorgabe::neu(Art::Glocke, 300.0, 6.0, 1.0, 8)).n, 1);
+        assert_eq!(Vorgabe::neu(Art::Glocke, 300.0, 6.0, 1.0, 8).soll(250.0), Vorgabe::glocke(300.0, 6.0, 1.0).soll(250.0));
+        // aktueller Stand: Ordnung 8 = 48 dB/Okt = vier Teilfilter; Spitze genau der Gain
+        let v = Vorgabe::form(Art::Glocke, 300.0, 6.0, 1.0, 8, false);
+        assert_eq!((v.ordnung(), e.satz(&v).n), (8, 4));
+        assert!((db(v.soll(300.0)) - 6.0).abs() < 1e-9);
+        // ungerade Ordnung rundet bei Glocke, Kerbe und Bandpass auf die gerade darunter
+        assert_eq!(Vorgabe::form(Art::Kerbe, 300.0, 0.0, 1.0, 3, false).ordnung(), 2);
+        // Kerbe höherer Ordnung: Nullstelle genau bei f0, in jedem Teilfilter
+        let s = e.satz(&Vorgabe::form(Art::Kerbe, 1000.0, 0.0, 1.0, 8, false));
+        assert_eq!(s.n, 4);
+        assert!(db(s.antwort(1000.0, fs)) < -400.0);
+        // Bandpass höherer Ordnung: Spitze 0 dB
+        let v = Vorgabe::form(Art::Bandpass, 2000.0, 0.0, 2.0, 12, false);
+        assert!(db(v.soll(2000.0)).abs() < 1e-9 && abweichung(&e, &v, 20_000.0, -100.0) < 0.05);
+        // Kipp-Shelf mit 6 dB/Okt ist die alte Kippe
+        for f in [30.0, 700.0, 5000.0] {
+            let (a, b) = (Vorgabe::form(Art::KippShelf, 700.0, 5.0, 1.0, 1, false).soll(f), Vorgabe::neu(Art::Kippe, 700.0, 5.0, 1.0, 1).soll(f));
+            assert!((a.re - b.re).abs() < 1e-12 && (a.im - b.im).abs() < 1e-12);
+        }
+        // Kipp-Shelf: unten −G, oben +G, bei f0 0 dB; Absenkung ist der Kehrwert
+        for ordnung in [1, 2, 3, 4, 8, 16] {
+            let v = Vorgabe::form(Art::KippShelf, 1000.0, 6.0, Q0, ordnung, false);
+            assert!((db(v.soll(1.0)) + 6.0).abs() < 0.01 && (db(v.soll(1.0e6)) - 6.0).abs() < 0.01 && db(v.soll(1000.0)).abs() < 1e-9, "{ordnung}");
+            let p = e.satz(&v).antwort(700.0, fs).mal(e.satz(&Vorgabe::form(Art::KippShelf, 1000.0, -6.0, Q0, ordnung, false)).antwort(700.0, fs));
+            assert!((p.re - 1.0).abs() < 1e-9 && p.im.abs() < 1e-9);
+        }
+        // flache Kippe: G/5 dB je Oktave, über fünf Oktaven also G; die Frequenz verschiebt nur den Pegel
+        let v = Vorgabe::form(Art::FlachKippe, 1000.0, 6.0, 1.0, 2, false);
+        assert!((db(v.soll(5657.0)) - db(v.soll(176.8)) - 6.0).abs() < 0.1);
+        assert!(db(v.soll(1000.0)).abs() < 0.05);
+        let w = Vorgabe::form(Art::FlachKippe, 250.0, 6.0, 1.0, 2, false);
+        for f in [40.0, 900.0, 12_000.0] {
+            assert!((db(w.soll(f)) - db(v.soll(f)) - 2.4).abs() < 1e-9, "zwei Oktaven tiefer: 2,4 dB mehr");
+        }
+        assert!(abweichung(&e, &v, 20_000.0, -100.0) < 0.01 && abweichung(&e, &Vorgabe::form(Art::FlachKippe, 8000.0, -18.0, 1.0, 2, false), 20_000.0, -100.0) < 0.02);
+        // Allpass: Betrag genau 1 bei jeder Ordnung, nicht minimalphasig, stabil
+        for ordnung in [1, 2, 3, 4, 8, 16] {
+            let s = e.satz(&Vorgabe::form(Art::Allpass, 1500.0, 0.0, 1.3, ordnung, false));
+            assert!(s.gueltig() && s.n == ordnung.div_ceil(2));
+            for f in [10.0, 1400.0, 1500.0, 9000.0, 23_000.0] {
+                assert!((s.antwort(f, fs).betrag() - 1.0).abs() < 1e-12, "{ordnung} bei {f}");
+            }
+            // Gleichanteil: (−1)^Ordnung wie beim Vorbild
+            assert!((s.antwort(0.0, fs).re - if ordnung % 2 == 1 { -1.0 } else { 1.0 }).abs() < 1e-9);
+        }
+        // Q wirkt im aktuellen Stand nur auf das schärfste Teilfilter: an der Eckfrequenz derselbe
+        // Pegel wie im alten, daneben eine andere Kurve
+        let (alt, neu) = (Vorgabe::neu(Art::Tiefpass, 1000.0, 0.0, 2.0, 8), Vorgabe::form(Art::Tiefpass, 1000.0, 0.0, 2.0, 8, false));
+        assert!((db(alt.soll(1000.0)) - db(neu.soll(1000.0))).abs() < 1e-9);
+        assert!((db(alt.soll(800.0)) - db(neu.soll(800.0))).abs() > 0.5);
+        // Steilwand: sechs Teilfilter, Sperrbereich −90 dB, Hochpass ist das Spiegelbild
+        let tp = Vorgabe::form(Art::Tiefpass, 1000.0, 0.0, Q0, 2, true);
+        let hp = Vorgabe::form(Art::Hochpass, 1000.0, 0.0, Q0, 2, true);
+        assert_eq!(e.satz(&tp).n, 6);
+        assert!(db(tp.soll(10.0)).abs() < 1e-3 && db(tp.soll(950.0)).abs() < 0.03, "{} {}", db(tp.soll(10.0)), db(tp.soll(950.0)));
+        for f in [1160.0, 1500.0, 4000.0, 15_000.0] {
+            assert!(db(tp.soll(f)) < -89.9, "{f}: {}", db(tp.soll(f)));
+            assert!((db(hp.soll(1.0e6 / f)) - db(tp.soll(f))).abs() < 1e-6);
+        }
+        // im alten Stand gibt es keine Steilwand
+        assert_eq!(Vorgabe { alt: true, ..tp }.ordnung(), 2);
     }
 
     #[test]

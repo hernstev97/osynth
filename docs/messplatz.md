@@ -1,7 +1,9 @@
 # Messplatz: Bedienung
 
 `osynth-messplatz` misst Plugins und die eigenen Geräte offline: Frequenzgang und Phase, Latenz,
-Obertöne und Aliasing, Kennlinie und Zeitverhalten von Kompressoren, CPU-Last. Er legt zwei
+Obertöne und Aliasing, Kennlinie und Zeitverhalten von Kompressoren, CPU-Last; dazu (seit
+Auftrag 0291) das Zeitverhalten dynamischer Bänder auch mit externer Sidechain, Vor-Echo,
+True Peak, Lautheit, die Summe von Frequenzweichen und beide Kanäle einzeln. Er legt zwei
 Kandidaten übereinander und nennt die Abweichung. Er ersetzt Plugin Doctor, das es für Linux
 nicht gibt (OSY-63). Abgespielt wird dabei nichts.
 
@@ -24,7 +26,8 @@ Das Programm liegt danach unter `target/release/osynth-messplatz`. `--hilfe` zei
 |---|---|
 | `vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3` | VST3, auch Windows-Plugins über yabridge |
 | `clap:~/.clap/DragonflyHallReverb.clap` | CLAP |
-| `eigen:kanal-eq`, `eigen:kompressor`, `eigen:limiter`, `eigen:multiband` | die eigenen Geräte |
+| `eigen:kanal-eq`, `eigen:kompressor`, `eigen:limiter`, `eigen:werkzeug`, `eigen:multiband` | die eigenen Geräte |
+| `referenz:{"geraet":"glocke","f0":1000,"q":1,"gain_db":6}` | Prüfgerät mit bekannter Antwort, im selben Programm |
 | `echo`, `echo:500` | Plugin-Prozess ohne Plugin, mit künstlicher Last in µs |
 
 ## Parameter ansehen und setzen
@@ -87,10 +90,80 @@ Worauf man achten muss:
   zeigt die Drift je Messpunkt.
 - Kennlinie und Sprung messen mit einem Sinus von rund 1 kHz (`--periode` in Samples ändert das).
 
+## Weitere Messarten (Auftrag 0291)
+
+Die Verfahren stehen in [messplatz-verfahren.md](messplatz-verfahren.md), Abschnitte 8 bis 14.
+
+```
+# Zeitverhalten eines dynamischen Bands: Messton 1 kHz mit −20 dBFS, Auslöser 250 Hz springt.
+# Ergebnis: Verstärkung des Messtons über der Zeit, t63, t10–90, Endwert, Überschwingen.
+… messen band --kandidat eigen:kanal-eq --setze … --f-mess 1000 --pegel-mess -20 \
+    --f-ausloeser 250 --pegel -60,-10,-60 --dauer 0.5,1,2 --aus …
+#   Auslöser an der externen Sidechain (der Kandidat braucht einen Neben-Eingang):
+…   --ziel sidechain          nur auf einem Kanal: --ausloeser-kanal links
+#   ein Ton, der selbst springt, z. B. bei 50 Hz (wie „sprung“, bei freier Frequenz):
+… messen band --kandidat … --f-mess 50 --pegel -40,-6,-40 --dauer 0.5,2,4 --aus …
+
+# Vor- und Nachschwingen (Linear Phase): Energie vor der Spitze, Dauer bis −60/−80/−100 dB,
+# Hüllkurve, alles auch je Oktavband
+… messen vorecho --kandidat … --laenge 2 --aus …
+
+# Sample-Spitze, True Peak nach BS.1770 und genau, Stellen über einem Deckel
+… messen spitzen --kandidat eigen:limiter --quelle programm --dauer 30 --deckel -1 --aus …
+… messen spitzen --kandidat … --quelle sinus --frequenz 12000 --phase 45 --pegel -6 --dauer 1 --aus …
+
+# Lautheit (M, S, I, LRA, True Peak) von Testsignal und Antwort, mit Urteil zum Ziel
+… messen lautheit --kandidat eigen:limiter --quelle programm --dauer 60 --ziel -14 --toleranz 1 --deckel -1 --aus …
+#   eigenes Material statt des Programmsignals (Mono oder Stereo, Abtastrate wie --rate):
+…   --stimulus ~/musik/ausschnitt.wav
+
+# Aliasing über Frequenz und Pegel; zwei Töne mit Differenz- und Faltprodukten
+… messen aliasprofil --kandidat … --pegel -12,-6,0 --aus …
+… messen zweiton --kandidat … --f-a 18000 --f-b 19000 --pegel -6 --aus …
+```
+
+**Kanäle.** `--kanaele links|rechts|mitte|seite` legt das Testsignal nur auf einen Kanal, gleich
+auf beide oder gegenphasig. Dann werden beide Ausgänge einzeln ausgewertet: links und rechts,
+bei `mitte` und `seite` Mitte und Seite (`--ausgaenge lr|ms` wählt ausdrücklich). Der erste
+steht im Ordner der Messung, der zweite im Unterordner `rechts` bzw. `seite`. Ohne die Angabe
+bleibt es wie bisher: beide Kanäle gleich, ausgewertet wird links.
+
+```
+# Kopplung der Kanäle: Auslöser nur links, Verstärkung des Messtons links und rechts
+… messen band --kandidat … --f-mess 1000 --pegel-mess -20 --ausloeser-kanal links \
+    --pegel -60,-6,-60 --dauer 0.5,1,2 --kanaele mitte --ausgaenge lr --aus …
+# Frequenzgang der Seite
+… messen frequenzgang --kandidat … --kanaele seite --aus …
+```
+
+**Summe der Frequenzweichen.** `--neutral` meldet beim Frequenzgang, wie weit Betrag und Phase
+von 0 dB und von der reinen Verzögerung (gemeldete Latenz) entfernt sind. `summe` addiert die
+Antworten mehrerer Messungen (jede mit `--rohdaten`), zum Beispiel jedes Band solo, wertet die
+Summe wie eine Messung aus und vergleicht sie mit dem ganzen Gerät:
+
+```
+… summe target/messplatz/mb-band1 target/messplatz/mb-band2 target/messplatz/mb-band3 \
+    --aus target/messplatz/mb-summe --ganz target/messplatz/mb-alle
+```
+
+Worauf man achten muss:
+
+- Band-Messung: Das Fenster der Demodulation steht im Bericht. Kürzere Zeiten löst es nicht
+  auf. Liegt der Auslöser mit anderer Frequenz im Hauptsignal, den Messton so laut wie möglich
+  wählen; an der Sidechain gibt es diese Grenze nicht.
+- Vor-Echo: Bei einem Tiefpass ohne Vor-Echo liegt der Anstieg „vor der Spitze“. Was zählt,
+  ist die Energie vor der gemeldeten Latenz und der Vergleich mit dem Vorbild.
+- True Peak: „genau“ ist der Wert der bandbegrenzten Interpolation. BS.1770 liest bei hohen
+  Frequenzen bis etwa 0,5 dB weniger.
+- Lautheit: Die integrierte Lautheit braucht mindestens 0,4 s, der Lautheitsbereich einige
+  Sekunden mit wechselndem Pegel. Für andere Abtastraten als 48 kHz ist die K-Bewertung
+  umgerechnet (Verfahren, Abschnitt 11).
+
 ## Viele Fälle auf einmal
 
 Eine Messreihe ist eine JSON-Datei mit Kandidaten, Fällen und Einstellungen je Fall. Das Format
-steht oben in `crates/osynth-messplatz/src/messreihe.rs`, ein Beispiel ist
+steht oben in `crates/osynth-messplatz/src/messreihe.rs` (auch die neuen Arten, `"kanaele"`,
+`"neutral"` und `"summe"` für mehrere Einstellungen eines Kandidaten), ein Beispiel ist
 `docs/messungen/messplatz/proq4-kanal-eq/reihe.json` (erzeugt von
 `tools/messplatz/reihe_proq4_kanal_eq.py`).
 

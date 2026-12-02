@@ -8,7 +8,7 @@
 //! * [`kennlinie`], [`sollminderung`]: Formel der statischen Kennlinie
 //! * [`minderung_nach_sprung`], [`zeitkonstanten`]: exponentieller Verlauf nach einem Pegelsprung
 use crate::referenz::Referenz;
-use crate::referenz::filter::{Biquad, kette};
+use crate::referenz::filter::{Biquad, kette, linfir, weiche};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use std::f64::consts::PI;
@@ -91,8 +91,106 @@ pub fn frequenzgang(geraet: &Referenz, abtastrate: u32, frequenz_hz: &[f64]) -> 
             let k = kette(geraet, abtastrate).ok()??;
             Some(frequenz_hz.iter().map(|f| k.abschnitte().iter().fold((1.0, 0.0), |h, b| mal(h, abschnitt(b, f / fs)))).collect())
         }
-        Referenz::Kubik | Referenz::Clip { .. } | Referenz::Tanh { .. } | Referenz::Kompressor { .. } => None,
+        Referenz::LinFir { f0, samples } => {
+            let mut h = vec![0.0; 2 * samples as usize + 1];
+            linfir(f0, samples as usize, fs, &mut h);
+            Some(
+                frequenz_hz
+                    .iter()
+                    .map(|f| {
+                        // Σ h[i] · e^(−jωi), der Winkel aus dem ganzzahligen Rest gebildet
+                        let x = f / fs;
+                        h.iter().enumerate().fold((0.0, 0.0), |(re, im), (i, c)| {
+                            let u = x * i as f64;
+                            let w = -2.0 * PI * (u - u.floor());
+                            (re + c * w.cos(), im + c * w.sin())
+                        })
+                    })
+                    .collect(),
+            )
+        }
+        Referenz::Weiche { f0, typ, zweig } => {
+            let (t, h) = (weiche(false, typ, f0, fs), weiche(true, typ, f0, fs));
+            let (g_tief, g_hoch) = crate::referenz::weichen_anteile(zweig);
+            let kette_h = |k: &crate::referenz::filter::Kette, x: f64| k.abschnitte().iter().fold((1.0, 0.0), |h, b| mal(h, abschnitt(b, x)));
+            Some(
+                frequenz_hz
+                    .iter()
+                    .map(|f| {
+                        let (ht, hh) = (kette_h(&t, f / fs), kette_h(&h, f / fs));
+                        (g_tief * ht.0 + g_hoch * hh.0, g_tief * ht.1 + g_hoch * hh.1)
+                    })
+                    .collect(),
+            )
+        }
+        Referenz::Kubik | Referenz::Clip { .. } | Referenz::Tanh { .. } | Referenz::Kompressor { .. } | Referenz::Bandkompressor { .. } => None,
     }
+}
+
+/// Verstärkung der K-Bewertung (beide Stufen) bei der Frequenz `frequenz_hz`, in dB.
+pub fn k_bewertung_db(abtastrate: u32, frequenz_hz: f64) -> f64 {
+    let x = frequenz_hz / abtastrate as f64;
+    let h = crate::analyse::lautheit::k_bewertung(abtastrate).iter().fold((1.0, 0.0), |h, b| mal(h, abschnitt(b, x)));
+    crate::db((h.0 * h.0 + h.1 * h.1).sqrt())
+}
+
+/// Lautheit eines eingeschwungenen Sinus mit den Spitzen-Amplituden `amplitude_l` und
+/// `amplitude_r` in LUFS: −0,691 + 10·log10((a_l² + a_r²)/2) + Verstärkung der K-Bewertung.
+pub fn lautheit_sinus(abtastrate: u32, frequenz_hz: f64, amplitude_l: f64, amplitude_r: f64) -> f64 {
+    crate::analyse::lautheit::VERSATZ + crate::db_leistung((amplitude_l * amplitude_l + amplitude_r * amplitude_r) / 2.0) + k_bewertung_db(abtastrate, frequenz_hz)
+}
+
+/// Sollwerte des Vor- und Nachschwingens eines linearphasigen FIR aus seinen Koeffizienten:
+/// (Energie vor der Spitze in dB, Dauern vor der Spitze in Samples je Schwelle). Die Antwort ist
+/// um die Mitte symmetrisch, die Energie davor also (E − h_mitte²)/2; nach der Spitze dasselbe.
+pub fn vorecho_linfir(geraet: &Referenz, abtastrate: u32, schwellen_db: &[f64]) -> Option<(f64, Vec<usize>)> {
+    let Referenz::LinFir { f0, samples } = *geraet else { return None };
+    geraet.pruefen(abtastrate).ok()?;
+    let halb = samples as usize;
+    let mut h = vec![0.0; 2 * halb + 1];
+    linfir(f0, halb, abtastrate as f64, &mut h);
+    let gesamt: f64 = h.iter().map(|v| v * v).sum();
+    let mitte = h[halb];
+    let vor = crate::db_leistung((gesamt - mitte * mitte) / 2.0 / gesamt);
+    let dauern = schwellen_db.iter().map(|s| halb - h.iter().position(|v| v.abs() >= mitte.abs() * 10f64.powf(s / 20.0)).unwrap_or(halb).min(halb)).collect();
+    Some((vor, dauern))
+}
+
+/// Höchster Wert zwischen den Samples der Folge „Wechsel“ (+a, −a … mit Phasensprung nach
+/// `halb` Samples): in der Mitte zwischen den beiden gleichen Samples addieren sich alle
+/// Glieder der Interpolation, (4a/π) · Σ_{k<halb} 1/(2k + 1).
+pub fn wechsel_spitze(halb: usize, amplitude: f64) -> f64 {
+    4.0 * amplitude / PI * (0..halb).map(|k| 1.0 / (2 * k + 1) as f64).sum::<f64>()
+}
+
+/// Sollspektrum des Verzerrers `kubik` (y = x − x³/3) für zwei Töne
+/// `amplitude_a · sin(2π·bin_a·n/M) + amplitude_b · sin(2π·bin_b·n/M)`: Sinus-Amplitude mit
+/// Vorzeichen je Frequenzpunkt 0 … M/2, gefaltete Anteile eingerechnet.
+///
+/// Mit A und B als Phasen der Töne: y enthält (a − a³/4 − ab²/2)·sin A, (b − b³/4 − a²b/2)·sin B,
+/// a³/12·sin 3A, b³/12·sin 3B, a²b/4·[sin(2A + B) − sin(2A − B)], ab²/4·[sin(2B + A) − sin(2B − A)].
+pub fn spektrum_zweiton_kubik(amplitude_a: f64, amplitude_b: f64, bin_a: usize, bin_b: usize, fenster: usize) -> Vec<f64> {
+    let (a, b) = (amplitude_a, amplitude_b);
+    let mut soll = vec![0.0; fenster / 2 + 1];
+    let mut lege = |p: i64, q: i64, wert: f64| {
+        let roh = p * bin_a as i64 + q * bin_b as i64;
+        // sin(−x) = −sin(x)
+        let (betrag, vz) = (roh.unsigned_abs() as usize, if roh < 0 { -1.0 } else { 1.0 });
+        let j = betrag % fenster;
+        if j == 0 || 2 * j == fenster {
+            return;
+        }
+        if 2 * j > fenster { soll[fenster - j] -= vz * wert } else { soll[j] += vz * wert }
+    };
+    lege(1, 0, a - a * a * a / 4.0 - a * b * b / 2.0);
+    lege(0, 1, b - b * b * b / 4.0 - a * a * b / 2.0);
+    lege(3, 0, a * a * a / 12.0);
+    lege(0, 3, b * b * b / 12.0);
+    lege(2, 1, a * a * b / 4.0);
+    lege(2, -1, -a * a * b / 4.0);
+    lege(1, 2, a * b * b / 4.0);
+    lege(-1, 2, -a * b * b / 4.0);
+    soll
 }
 
 /// Fourier-Koeffizient b_m (m ungerade) des harten Clips bei ±`schwelle` für einen Sinus der
@@ -210,7 +308,7 @@ pub fn spektrum(geraet: &Referenz, amplitude: f64, bin: usize, fenster: usize) -
 /// Kompressor-Prüfgeräts für den Eingangspegel `ein_dbfs`: c = y(x) − x mit der Kennlinie aus
 /// Abschnitt 4 des Verfahrens. `None` für andere Geräte.
 pub fn sollminderung(geraet: &Referenz, ein_dbfs: f64) -> Option<f64> {
-    let Referenz::Kompressor { schwelle_db: t, ratio, knie_db: w, .. } = *geraet else { return None };
+    let (Referenz::Kompressor { schwelle_db: t, ratio, knie_db: w, .. } | Referenz::Bandkompressor { schwelle_db: t, ratio, knie_db: w, .. }) = *geraet else { return None };
     let s = 1.0 / ratio;
     let x = ein_dbfs;
     let y = if x <= t - w / 2.0 {
@@ -235,7 +333,7 @@ pub fn kennlinie(geraet: &Referenz, ein_dbfs: f64) -> Option<f64> {
 /// Pegelminderung in dB exponentiell auf ihren Sollwert zu: Attack, wenn die Minderung zunimmt,
 /// Release, wenn sie abnimmt. `None` für andere Geräte.
 pub fn zeitkonstanten(geraet: &Referenz) -> Option<(f64, f64)> {
-    let Referenz::Kompressor { attack_s, release_s, .. } = *geraet else { return None };
+    let (Referenz::Kompressor { attack_s, release_s, .. } | Referenz::Bandkompressor { attack_s, release_s, .. }) = *geraet else { return None };
     Some((attack_s, release_s))
 }
 

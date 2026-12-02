@@ -166,9 +166,11 @@ impl EigenGeraet {
         let art = self.art();
         (0..art.param_anzahl())
             .filter(|&id| match self {
-                EigenGeraet::KanalEq(e) => match eq_param::zerlegen(id) {
-                    Some((band, _)) => e.band(band).is_some(),
-                    None => true,
+                EigenGeraet::KanalEq(e) => match (eq_param::zerlegen(id), eq_param::zerlegen_ext(id)) {
+                    (Some((band, _)), _) => e.band(band).is_some(),
+                    // der Rechenstand ist kein Regler (er hält alte Projekte klanggleich)
+                    (_, Some((band, k))) => e.band(band).is_some() && k != eq_param::STAND,
+                    _ => true,
                 },
                 EigenGeraet::Multiband(m) => match multiband_param::zerlegen(id) {
                     Some((band, _)) => m.band(band).is_some(),
@@ -418,14 +420,40 @@ pub enum EqTyp {
     Kerbe,
     /// Bandpass
     Bandpass,
-    /// Kippe (Tilt): unterhalb −Gain, oberhalb +Gain
+    /// Kippe (Tilt) mit fester Flanke von 6 dB/Okt: unterhalb −Gain, oberhalb +Gain. Seit OSY-59
+    /// gibt es dieselbe Form mit wählbarer Flanke als [`EqTyp::KippRegal`]; die Kippe bleibt für
+    /// alte Projekte und ist das Kipp-Shelf mit 6 dB/Okt.
     Kippe,
+    /// Kipp-Shelf (Tilt Shelf): Höhen-Shelf mit doppeltem Gain, um −Gain verschoben; unterhalb
+    /// −Gain, oberhalb +Gain, bei der Bandfrequenz 0 dB. Flanke 6 … 96 dB/Okt.
+    KippRegal,
+    /// Flache Kippe (Flat Tilt): gleichmäßige Neigung über das ganze Spektrum, Gain / 5 dB je
+    /// Oktave, bei der Bandfrequenz 0 dB. Ohne Q und ohne Flanke.
+    FlachKippe,
+    /// Allpass: ändert nur die Phase. Ordnung = Flanke / 6 dB.
+    Allpass,
 }
 
 impl EqTyp {
-    pub const ALLE: [EqTyp; 8] =
-        [EqTyp::Glocke, EqTyp::TiefenRegal, EqTyp::HoehenRegal, EqTyp::Hochpass, EqTyp::Tiefpass, EqTyp::Kerbe, EqTyp::Bandpass, EqTyp::Kippe];
-    pub const NAMEN: [&'static str; 8] = ["Glocke", "Tiefen-Shelf", "Höhen-Shelf", "Hochpass", "Tiefpass", "Kerbe", "Bandpass", "Kippe"];
+    pub const ALLE: [EqTyp; 11] = [
+        EqTyp::Glocke,
+        EqTyp::TiefenRegal,
+        EqTyp::HoehenRegal,
+        EqTyp::Hochpass,
+        EqTyp::Tiefpass,
+        EqTyp::Kerbe,
+        EqTyp::Bandpass,
+        EqTyp::Kippe,
+        EqTyp::KippRegal,
+        EqTyp::FlachKippe,
+        EqTyp::Allpass,
+    ];
+    pub const NAMEN: [&'static str; 11] =
+        ["Glocke", "Tiefen-Shelf", "Höhen-Shelf", "Hochpass", "Tiefpass", "Kerbe", "Bandpass", "Kippe", "Kipp-Shelf", "Flache Kippe", "Allpass"];
+    /// Die Arten, die es bis r521 gab: Stufen des alten Parameters [`eq_param::TYP`] (seine
+    /// Stufenzahl bleibt, damit Automation aus alten Projekten dieselbe Art trifft).
+    pub const NAMEN_ALT: [&'static str; 8] = ["Glocke", "Tiefen-Shelf", "Höhen-Shelf", "Hochpass", "Tiefpass", "Kerbe", "Bandpass", "Kippe"];
+    const FLANKEN_BAND: [u32; 6] = [12, 24, 36, 48, 72, 96];
 
     pub fn name(self) -> &'static str {
         EqTyp::NAMEN[self as usize]
@@ -435,14 +463,38 @@ impl EqTyp {
         EqTyp::ALLE[i.min(EqTyp::ALLE.len() - 1)]
     }
 
-    /// Hat die Art einen Gain (Glocke, Shelf, Kippe)? Sonst wirkt `gain_db` nicht.
+    /// Hat die Art einen Gain (Glocke, Shelf, Kippen)? Sonst wirkt `gain_db` nicht.
     pub fn hat_gain(self) -> bool {
-        matches!(self, EqTyp::Glocke | EqTyp::TiefenRegal | EqTyp::HoehenRegal | EqTyp::Kippe)
+        matches!(self, EqTyp::Glocke | EqTyp::TiefenRegal | EqTyp::HoehenRegal | EqTyp::Kippe | EqTyp::KippRegal | EqTyp::FlachKippe)
     }
 
-    /// Hat die Art eine wählbare Flankensteilheit (Shelf, Hoch- und Tiefpass)?
+    /// Ist Q bei dieser Art die Überhöhung an der Eckfrequenz eines Filters nach Butterworth
+    /// (Shelf, Kipp-Shelf, Hoch- und Tiefpass, Allpass; 0,707 = ohne)? Sonst ist Q die Bandbreite
+    /// (Glocke, Kerbe, Bandpass; 1 = Standard) oder wirkt nicht (Kippe, flache Kippe).
     pub fn hat_flanke(self) -> bool {
-        matches!(self, EqTyp::TiefenRegal | EqTyp::HoehenRegal | EqTyp::Hochpass | EqTyp::Tiefpass)
+        matches!(self, EqTyp::TiefenRegal | EqTyp::HoehenRegal | EqTyp::Hochpass | EqTyp::Tiefpass | EqTyp::KippRegal | EqTyp::Allpass)
+    }
+
+    /// Wirkt Q bei dieser Art überhaupt?
+    pub fn hat_guete(self) -> bool {
+        !matches!(self, EqTyp::Kippe | EqTyp::FlachKippe)
+    }
+
+    /// Die wählbaren Flanken in dB je Oktave (leer: die Art hat keine Wahl). Glocke, Kerbe und
+    /// Bandpass gibt es in Schritten von 12 dB/Okt (ihr Vorbild ist ein Shelf bzw. Tiefpass der
+    /// halben Ordnung, auf die Bandfrequenz transformiert); die übrigen in allen Stufen aus
+    /// [`EQ_FLANKEN`].
+    pub fn flanken(self) -> &'static [u32] {
+        match self {
+            EqTyp::Glocke | EqTyp::Kerbe | EqTyp::Bandpass => &EqTyp::FLANKEN_BAND,
+            EqTyp::Kippe | EqTyp::FlachKippe => &[],
+            _ => &EQ_FLANKEN,
+        }
+    }
+
+    /// Gibt es die Art als Steilwand (Brickwall)? Nur Hoch- und Tiefpass.
+    pub fn hat_steilwand(self) -> bool {
+        matches!(self, EqTyp::Hochpass | EqTyp::Tiefpass)
     }
 
     /// Kann das Band dynamisch sein (Gain folgt dem Pegel)? Glocke und Shelf, wie bei Pro-Q.
@@ -534,6 +586,39 @@ pub struct EqBand {
     pub release_ms: f64,
     #[serde(default, skip_serializing_if = "ist_standard")]
     pub dyn_quelle: DynQuelle,
+    /// Steilwand (Brickwall) statt der Flanke; nur Hoch- und Tiefpass
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub steilwand: bool,
+    /// Rechenstand des Bands: [`EQ_STAND_R521`] (fehlt im Projekt) rechnet wie bis r521,
+    /// [`EQ_STAND`] wie seit OSY-59. Unterschiede: Flanke bei Glocke, Kerbe und Bandpass (alt:
+    /// immer 12 dB/Okt) und wie Q bei Shelf, Hoch- und Tiefpass auf die Teilfilter wirkt. Neue
+    /// Bänder haben den neuen Stand; ein altes Band bekommt ihn, sobald man seine Art oder
+    /// Flanke ändert ([`EqBand::form_setzen`], [`EqBand::flanke_setzen`]).
+    #[serde(default, skip_serializing_if = "ist_stand_alt")]
+    pub stand: u8,
+}
+
+/// Flanke in dB je Oktave, mit der ein Band der Art `typ` mit der eingestellten Flanke `flanke`
+/// im Rechenstand `stand` rechnet (siehe [`EqBand::wirksame_flanke`]).
+pub fn eq_wirksame_flanke(typ: EqTyp, flanke: u32, stand: u8) -> u32 {
+    match typ {
+        EqTyp::Kippe => 6,
+        EqTyp::FlachKippe => 0,
+        EqTyp::Glocke | EqTyp::Kerbe | EqTyp::Bandpass if stand == EQ_STAND_R521 => 12,
+        t => {
+            let stufen = t.flanken();
+            stufen.iter().rev().find(|&&f| f <= flanke).or(stufen.first()).copied().unwrap_or(12)
+        }
+    }
+}
+
+/// Rechenstand der Bänder bis r521 (vor OSY-59)
+pub const EQ_STAND_R521: u8 = 0;
+/// Aktueller Rechenstand neuer Bänder
+pub const EQ_STAND: u8 = 1;
+
+fn ist_stand_alt(x: &u8) -> bool {
+    *x == EQ_STAND_R521
 }
 
 fn q_standard() -> f64 {
@@ -582,17 +667,209 @@ impl EqBand {
             attack_ms: dyn_attack_standard(),
             release_ms: dyn_release_standard(),
             dyn_quelle: DynQuelle::Eigen,
+            steilwand: false,
+            stand: EQ_STAND,
         }
     }
 
-    /// Ordnung des Filters aus der Flankensteilheit (6 dB/Okt je Ordnung), 1…16.
+    /// Flanke in dB je Oktave, mit der das Band wirklich rechnet: die eingestellte, auf die
+    /// nächste wählbare Stufe der Art nach unten gerundet ([`EqTyp::flanken`]). Kippe 6, flache
+    /// Kippe 0. Im alten Rechenstand haben Glocke, Kerbe und Bandpass immer 12 dB/Okt.
+    pub fn wirksame_flanke(&self) -> u32 {
+        eq_wirksame_flanke(self.typ, self.flanke, self.stand)
+    }
+
+    /// Ordnung des Filters aus der wirksamen Flanke (6 dB/Okt je Ordnung), 1…16.
     pub fn ordnung(&self) -> usize {
-        ((self.flanke as usize + 3) / 6).clamp(1, 16)
+        ((self.wirksame_flanke() as usize + 3) / 6).clamp(1, 16)
+    }
+
+    /// Rechnet das Band als Steilwand (Brickwall)?
+    pub fn ist_steilwand(&self) -> bool {
+        self.steilwand && self.typ.hat_steilwand() && self.stand != EQ_STAND_R521
+    }
+
+    /// Art ändern (Bedienung): Das Band rechnet danach im aktuellen Stand.
+    pub fn form_setzen(&mut self, typ: EqTyp) {
+        self.typ = typ;
+        self.stand = EQ_STAND;
+    }
+
+    /// Flanke in dB je Oktave ändern (Bedienung): Das Band rechnet danach im aktuellen Stand.
+    pub fn flanke_setzen(&mut self, db_okt: u32) {
+        self.flanke = db_okt;
+        self.stand = EQ_STAND;
+    }
+
+    /// Steilwand ein- oder ausschalten (Bedienung): Das Band rechnet danach im aktuellen Stand.
+    pub fn steilwand_setzen(&mut self, an: bool) {
+        self.steilwand = an;
+        self.stand = EQ_STAND;
     }
 
     /// Ist das Band dynamisch (Dynamik gesetzt und die Art kann es)?
     pub fn dynamisch(&self) -> bool {
         self.dynamik_db != 0.0 && self.typ.kann_dynamik()
+    }
+}
+
+/// Wie der Kanal-EQ rechnet (OSY-59). Der Modus bestimmt die Latenz ([`eq_latenz`]); die Engine
+/// baut den Graphen neu, wenn er wechselt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqPhasenmodus {
+    /// Minimalphasig, ohne Latenz. Betrag wie das analoge Vorbild bis kurz vor die halbe
+    /// Abtastrate; die Phase weicht dort ab.
+    #[default]
+    OhneLatenz,
+    /// Betrag und Phase wie das analoge Vorbild bis 0,96 · halbe Abtastrate; kurze Latenz.
+    Natuerlich,
+    /// Lineare Phase: ändert nur den Betrag. Latenz nach [`EqAufloesung`].
+    Linear,
+}
+
+impl EqPhasenmodus {
+    pub const ALLE: [EqPhasenmodus; 3] = [EqPhasenmodus::OhneLatenz, EqPhasenmodus::Natuerlich, EqPhasenmodus::Linear];
+    pub const NAMEN: [&'static str; 3] = ["Ohne Latenz", "Natürliche Phase", "Lineare Phase"];
+
+    pub fn name(self) -> &'static str {
+        EqPhasenmodus::NAMEN[self as usize]
+    }
+}
+
+/// Auflösung der linearen Phase: Länge des Filterkerns. Mehr Auflösung trifft tiefe, schmale
+/// Kurven genauer, kostet Latenz und schwingt länger vor (Vor-Echo).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqAufloesung {
+    Niedrig,
+    #[default]
+    Mittel,
+    Hoch,
+    SehrHoch,
+    Maximal,
+}
+
+impl EqAufloesung {
+    pub const ALLE: [EqAufloesung; 5] = [EqAufloesung::Niedrig, EqAufloesung::Mittel, EqAufloesung::Hoch, EqAufloesung::SehrHoch, EqAufloesung::Maximal];
+    pub const NAMEN: [&'static str; 5] = ["Niedrig", "Mittel", "Hoch", "Sehr hoch", "Maximal"];
+
+    pub fn name(self) -> &'static str {
+        EqAufloesung::NAMEN[self as usize]
+    }
+
+    /// Halbe Länge des Filterkerns in Samples bei 44,1 und 48 kHz (M: am Vorbild gemessen).
+    pub fn halbe_laenge(self) -> usize {
+        [2048, 4096, 8192, 16_384, 65_536][self as usize]
+    }
+}
+
+/// Faktor auf Kern- und Blocklänge der Phasenmodi nach Abtastrate: 1 bis 48 kHz, 2 bis 96 kHz,
+/// 4 darüber. So bleiben Auflösung im Bass und Latenz in Millisekunden etwa gleich.
+pub fn eq_raten_faktor(abtastrate: f64) -> usize {
+    if abtastrate > 100_000.0 {
+        4
+    } else if abtastrate > 50_000.0 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Blocklänge der Faltung im Modus „Lineare Phase“ bei 44,1 und 48 kHz
+pub const EQ_LINEAR_BLOCK: usize = 1024;
+/// Latenz im Modus „Natürliche Phase“ in Samples, bei jeder Abtastrate (M: wie das Vorbild)
+pub const EQ_NATUERLICH_LATENZ: usize = 320;
+
+/// Latenz des Kanal-EQ in Samples für Modus, Auflösung und Abtastrate (M: die Zahlen des
+/// Vorbilds, 48 kHz: 0 / 320 / 3072 / 5120 / 9216 / 17 408 / 66 560).
+pub fn eq_latenz(modus: EqPhasenmodus, aufloesung: EqAufloesung, abtastrate: f64) -> usize {
+    match modus {
+        EqPhasenmodus::OhneLatenz => 0,
+        EqPhasenmodus::Natuerlich => EQ_NATUERLICH_LATENZ,
+        EqPhasenmodus::Linear => (aufloesung.halbe_laenge() + EQ_LINEAR_BLOCK) * eq_raten_faktor(abtastrate),
+    }
+}
+
+/// Klangfärbung des Kanal-EQ (OSY-59). Eigene Namen; die Vorbilder heißen Clean, Subtle, Warm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqCharakter {
+    /// keine Färbung: Der EQ rechnet Bit für Bit wie ohne diese Stufe
+    #[default]
+    Sauber,
+    /// kaum merkliche Sättigung, erst nahe der Vollaussteuerung und vor allem im Bass
+    Dezent,
+    /// zweite Harmonische wie bei einer Röhrenstufe, dazu die Sättigung
+    Warm,
+}
+
+impl EqCharakter {
+    pub const ALLE: [EqCharakter; 3] = [EqCharakter::Sauber, EqCharakter::Dezent, EqCharakter::Warm];
+    pub const NAMEN: [&'static str; 3] = ["Sauber", "Dezent", "Warm"];
+
+    pub fn name(self) -> &'static str {
+        EqCharakter::NAMEN[self as usize]
+    }
+}
+
+/// Worauf die Balance am Ausgang wirkt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqBalanceArt {
+    #[default]
+    LinksRechts,
+    MitteSeite,
+}
+
+impl EqBalanceArt {
+    pub const NAMEN: [&'static str; 2] = ["Links/Rechts", "Mitte/Seite"];
+}
+
+/// Wie Q gezählt wird (OSY-83). Innen (Projekt, Parameter, DSP) gilt immer die eigene Zählung;
+/// die Wahl ändert nur Anzeige und Eingabe.
+///
+/// * `Eigen`: Glocke, Kerbe, Bandpass: Q = Mittenfrequenz / Bandbreite; Shelf, Hoch- und
+///   Tiefpass: 0,707 = Butterworth.
+/// * `Vorbild`: wie Pro-Q 4, angezeigtes Q = inneres Q · √2 (M: am Vorbild gemessen, gilt für
+///   alle Arten gleich). Q 1 ist dort die Standardbreite und der Butterworth-Verlauf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EqGueteZaehlung {
+    #[default]
+    Eigen,
+    Vorbild,
+}
+
+impl EqGueteZaehlung {
+    pub const NAMEN: [&'static str; 2] = ["Eigene Zählung", "Wie das Vorbild (Q · √2)"];
+
+    /// Angezeigtes Q je innerem Q.
+    pub fn faktor(self) -> f64 {
+        match self {
+            EqGueteZaehlung::Eigen => 1.0,
+            EqGueteZaehlung::Vorbild => std::f64::consts::SQRT_2,
+        }
+    }
+
+    /// Inneres Q → angezeigtes Q.
+    pub fn anzeige(self, q_innen: f64) -> f64 {
+        q_innen * self.faktor()
+    }
+
+    /// Angezeigtes Q → inneres Q, auf den Bereich des Parameters begrenzt.
+    pub fn innen(self, q_anzeige: f64) -> f64 {
+        (q_anzeige / self.faktor()).clamp(eq_param::Q_MIN, eq_param::Q_MAX)
+    }
+
+    /// Kleinstes und größtes angezeigtes Q.
+    pub fn bereich(self) -> (f64, f64) {
+        (self.anzeige(eq_param::Q_MIN), self.anzeige(eq_param::Q_MAX))
+    }
+
+    /// Angezeigtes Q als Text („0,71“, „1,00“) für das innere Q.
+    pub fn text(self, q_innen: f64) -> String {
+        format!("{:.2}", self.anzeige(q_innen)).replace('.', ",")
     }
 }
 
@@ -630,6 +907,26 @@ pub struct EqEinstellung {
     /// Anzeigebereich der Kurve in dB (±3, ±6, ±12, ±30); nur Ansicht
     #[serde(default = "eq_bereich_standard", skip_serializing_if = "ist_eq_bereich_standard")]
     pub bereich_db: f64,
+    /// Phasenmodus (bestimmt die Latenz)
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub phasenmodus: EqPhasenmodus,
+    /// Auflösung im Modus „Lineare Phase“
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub aufloesung: EqAufloesung,
+    /// Klangfärbung
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub charakter: EqCharakter,
+    /// Pegel nach dem EQ aus den Einstellungen schätzen und ausgleichen
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub auto_gain: bool,
+    /// Balance am Ausgang, −1 (nur links bzw. Mitte) … +1 (nur rechts bzw. Seite), 0 = beide voll
+    #[serde(default, skip_serializing_if = "ist_null")]
+    pub balance: f64,
+    #[serde(default, skip_serializing_if = "ist_standard")]
+    pub balance_art: EqBalanceArt,
+    /// Polarität am Ausgang drehen
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub phase_drehen: bool,
 }
 
 fn eins() -> f64 {
@@ -644,7 +941,20 @@ fn ist_eq_bereich_standard(x: &f64) -> bool {
 
 impl Default for EqEinstellung {
     fn default() -> Self {
-        EqEinstellung { baender: Vec::new(), ausgang_db: 0.0, skalierung: 1.0, analyzer: EqAnalyzer::default(), bereich_db: eq_bereich_standard() }
+        EqEinstellung {
+            baender: Vec::new(),
+            ausgang_db: 0.0,
+            skalierung: 1.0,
+            analyzer: EqAnalyzer::default(),
+            bereich_db: eq_bereich_standard(),
+            phasenmodus: EqPhasenmodus::OhneLatenz,
+            aufloesung: EqAufloesung::Mittel,
+            charakter: EqCharakter::Sauber,
+            auto_gain: false,
+            balance: 0.0,
+            balance_art: EqBalanceArt::LinksRechts,
+            phase_drehen: false,
+        }
     }
 }
 
@@ -683,8 +993,24 @@ impl EqEinstellung {
         self.band_mut(platz).expect("gerade angelegt")
     }
 
+    /// Latenz in Samples bei dieser Abtastrate ([`eq_latenz`]).
+    pub fn latenz(&self, abtastrate: f64) -> usize {
+        eq_latenz(self.phasenmodus, self.aufloesung, abtastrate)
+    }
+
     fn wert(&self, id: u32) -> Option<f64> {
         use eq_param::*;
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            bereich(id)?;
+            let standard = EqBand::neu(platz, 1000.0);
+            let b = self.band(platz).unwrap_or(&standard);
+            return Some(match k {
+                FORM => b.typ as u8 as f64,
+                STEILWAND => b.steilwand as u8 as f64,
+                STAND => b.stand as f64,
+                _ => return None,
+            });
+        }
         if let Some((platz, k)) = zerlegen(id) {
             bereich(id)?;
             let standard = EqBand::neu(platz, 1000.0);
@@ -695,7 +1021,8 @@ impl EqEinstellung {
             let b = b.unwrap_or(&standard);
             return Some(match k {
                 AN => b.an as u8 as f64,
-                TYP => b.typ as u8 as f64,
+                // der alte Parameter kennt nur die alten Arten; die Art selbst steht in FORM
+                TYP => (b.typ as u8 as f64).min((EqTyp::NAMEN_ALT.len() - 1) as f64),
                 FREQUENZ => b.frequenz,
                 GAIN => b.gain_db,
                 Q => b.q,
@@ -713,6 +1040,13 @@ impl EqEinstellung {
         match id {
             AUSGANG => Some(self.ausgang_db),
             SKALIERUNG => Some(self.skalierung),
+            PHASENMODUS => Some(self.phasenmodus as u8 as f64),
+            AUFLOESUNG => Some(self.aufloesung as u8 as f64),
+            CHARAKTER => Some(self.charakter as u8 as f64),
+            AUTO_GAIN => Some(self.auto_gain as u8 as f64),
+            BALANCE => Some(self.balance),
+            BALANCE_ART => Some(self.balance_art as u8 as f64),
+            PHASE_DREHEN => Some(self.phase_drehen as u8 as f64),
             _ => None,
         }
     }
@@ -720,6 +1054,16 @@ impl EqEinstellung {
     /// `w` ist schon begrenzt und gerundet.
     fn setzen(&mut self, id: u32, w: f64) {
         use eq_param::*;
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            let b = self.band_oder_anlegen(platz);
+            match k {
+                FORM => b.form_setzen(EqTyp::aus_index(w as usize)),
+                STEILWAND => b.steilwand_setzen(w >= 0.5),
+                STAND => b.stand = w as u8,
+                _ => {}
+            }
+            return;
+        }
         if let Some((platz, k)) = zerlegen(id) {
             if k == BENUTZT {
                 if w >= 0.5 {
@@ -732,11 +1076,11 @@ impl EqEinstellung {
             let b = self.band_oder_anlegen(platz);
             match k {
                 AN => b.an = w >= 0.5,
-                TYP => b.typ = EqTyp::aus_index(w as usize),
+                TYP => b.form_setzen(EqTyp::aus_index(w as usize)),
                 FREQUENZ => b.frequenz = w,
                 GAIN => b.gain_db = w,
                 Q => b.q = w,
-                FLANKE => b.flanke = EQ_FLANKEN[(w as usize).min(EQ_FLANKEN.len() - 1)],
+                FLANKE => b.flanke_setzen(EQ_FLANKEN[(w as usize).min(EQ_FLANKEN.len() - 1)]),
                 KANAL => b.kanal = EqKanal::ALLE[(w as usize).min(EqKanal::ALLE.len() - 1)],
                 DYNAMIK => b.dynamik_db = w,
                 SCHWELLE => b.schwelle_db = w,
@@ -751,23 +1095,57 @@ impl EqEinstellung {
         match id {
             AUSGANG => self.ausgang_db = w,
             SKALIERUNG => self.skalierung = w,
+            PHASENMODUS => self.phasenmodus = EqPhasenmodus::ALLE[(w as usize).min(2)],
+            AUFLOESUNG => self.aufloesung = EqAufloesung::ALLE[(w as usize).min(4)],
+            CHARAKTER => self.charakter = EqCharakter::ALLE[(w as usize).min(2)],
+            AUTO_GAIN => self.auto_gain = w >= 0.5,
+            BALANCE => self.balance = w,
+            BALANCE_ART => self.balance_art = if w >= 0.5 { EqBalanceArt::MitteSeite } else { EqBalanceArt::LinksRechts },
+            PHASE_DREHEN => self.phase_drehen = w >= 0.5,
             _ => {}
         }
     }
 }
 
 /// Parameter-IDs des Kanal-EQ. Global: `0..16`. Band auf Platz `p`: `16 + p·16 + k` mit den
-/// Konstanten `k` unten ([`eq_param::band`]).
+/// Konstanten `k` unten ([`eq_param::band`]). Seit OSY-59 dazu je Band ein zweiter Block ab
+/// [`eq_param::EXT_BASIS`]: `400 + p·16 + k` ([`eq_param::band_ext`]).
+///
+/// Aufteilung (Auftrag 0291): global 2 … 9 Filter und Phase, 10 … 15 Dynamik und Spektral; im
+/// zweiten Block k 0 … 7 Filter und Phase, k 8 … 15 Dynamik und Spektral.
 pub mod eq_param {
     use super::*;
 
     pub const AUSGANG: u32 = 0;
     pub const SKALIERUNG: u32 = 1;
+    /// Phasenmodus ([`EqPhasenmodus`]). Ändert die Latenz: Die Engine baut den Graphen neu;
+    /// ein laufendes Gerät behält seinen Modus (nicht automatisierbar).
+    pub const PHASENMODUS: u32 = 2;
+    /// Auflösung der linearen Phase ([`EqAufloesung`]); wie der Phasenmodus nicht automatisierbar
+    pub const AUFLOESUNG: u32 = 3;
+    /// Klangfärbung ([`EqCharakter`])
+    pub const CHARAKTER: u32 = 4;
+    pub const AUTO_GAIN: u32 = 5;
+    /// Balance am Ausgang, −1 … +1
+    pub const BALANCE: u32 = 6;
+    pub const BALANCE_ART: u32 = 7;
+    pub const PHASE_DREHEN: u32 = 8;
     /// erste Band-ID
     pub const BAND_BASIS: u32 = 16;
     /// IDs je Band (nicht alle belegt)
     pub const JE_BAND: u32 = 16;
-    pub const ANZAHL: u32 = BAND_BASIS + JE_BAND * EQ_BAENDER as u32;
+    /// erste ID des zweiten Blocks je Band
+    pub const EXT_BASIS: u32 = 400;
+    pub const ANZAHL: u32 = EXT_BASIS + JE_BAND * EQ_BAENDER as u32;
+
+    // --- zweiter Block je Band ---
+    /// Art des Bands mit allen Formen ([`EqTyp::ALLE`]). Der alte Parameter [`TYP`] behält
+    /// seine acht Stufen, damit Automation aus alten Projekten dieselbe Art trifft.
+    pub const FORM: u32 = 0;
+    /// Steilwand (Brickwall) statt der Flanke; nur Hoch- und Tiefpass
+    pub const STEILWAND: u32 = 1;
+    /// Rechenstand des Bands ([`EqBand::stand`]); kein Regler, steht nicht in der Parameterliste
+    pub const STAND: u32 = 2;
 
     /// 1 = Band angelegt
     pub const BENUTZT: u32 = 0;
@@ -798,9 +1176,24 @@ pub mod eq_param {
         BAND_BASIS + platz as u32 * JE_BAND + k
     }
 
-    /// ID → (Platz, Parameter im Band); `None` für globale IDs und außerhalb.
+    /// Parameter-ID des Parameters `k` im zweiten Block von Band `platz`.
+    pub const fn band_ext(platz: u8, k: u32) -> u32 {
+        EXT_BASIS + platz as u32 * JE_BAND + k
+    }
+
+    /// ID → (Platz, Parameter im zweiten Block); `None` für alle anderen IDs.
+    pub fn zerlegen_ext(id: u32) -> Option<(u8, u32)> {
+        if (EXT_BASIS..ANZAHL).contains(&id) {
+            let r = id - EXT_BASIS;
+            Some(((r / JE_BAND) as u8, r % JE_BAND))
+        } else {
+            None
+        }
+    }
+
+    /// ID → (Platz, Parameter im Band); `None` für globale IDs, den zweiten Block und außerhalb.
     pub fn zerlegen(id: u32) -> Option<(u8, u32)> {
-        if (BAND_BASIS..ANZAHL).contains(&id) {
+        if (BAND_BASIS..EXT_BASIS).contains(&id) {
             let r = id - BAND_BASIS;
             Some(((r / JE_BAND) as u8, r % JE_BAND))
         } else {
@@ -810,11 +1203,19 @@ pub mod eq_param {
 
     pub fn bereich(id: u32) -> Option<ParamBereich> {
         use ParamEinheit::*;
+        if let Some((_, k)) = zerlegen_ext(id) {
+            return Some(match k {
+                FORM => ParamBereich::auswahl(&EqTyp::NAMEN, 0),
+                STEILWAND => ParamBereich::schalter(false),
+                STAND => ParamBereich { min: 0.0, max: EQ_STAND as f64, standard: EQ_STAND as f64, skala: ParamSkala::Stufen, einheit: Keine },
+                _ => return None,
+            });
+        }
         if let Some((_, k)) = zerlegen(id) {
             return Some(match k {
                 BENUTZT => ParamBereich::schalter(false),
                 AN => ParamBereich::schalter(true),
-                TYP => ParamBereich::auswahl(&EqTyp::NAMEN, 0),
+                TYP => ParamBereich::auswahl(&EqTyp::NAMEN_ALT, 0),
                 FREQUENZ => ParamBereich::log(FREQ_MIN, FREQ_MAX, 1000.0, Hz),
                 GAIN => ParamBereich::linear(-GAIN_MAX, GAIN_MAX, 0.0, Db),
                 Q => ParamBereich::log(Q_MIN, Q_MAX, 1.0, Keine),
@@ -832,11 +1233,32 @@ pub mod eq_param {
         match id {
             AUSGANG => Some(ParamBereich::linear(-36.0, 36.0, 0.0, Db)),
             SKALIERUNG => Some(ParamBereich::linear(0.0, 2.0, 1.0, Prozent)),
+            PHASENMODUS => Some(ParamBereich::auswahl(&EqPhasenmodus::NAMEN, 0)),
+            AUFLOESUNG => Some(ParamBereich::auswahl(&EqAufloesung::NAMEN, 1)),
+            CHARAKTER => Some(ParamBereich::auswahl(&EqCharakter::NAMEN, 0)),
+            AUTO_GAIN => Some(ParamBereich::schalter(false)),
+            BALANCE => Some(ParamBereich::linear(-1.0, 1.0, 0.0, Keine)),
+            BALANCE_ART => Some(ParamBereich::auswahl(&EqBalanceArt::NAMEN, 0)),
+            PHASE_DREHEN => Some(ParamBereich::schalter(false)),
             _ => None,
         }
     }
 
+    /// Text des Parameters Q in der gewählten Zählung (OSY-83): `wert` ist das innere Q.
+    pub fn q_text(zaehlung: EqGueteZaehlung, wert: f64) -> String {
+        zaehlung.text(wert.clamp(Q_MIN, Q_MAX))
+    }
+
     pub fn name(id: u32) -> Option<String> {
+        if let Some((platz, k)) = zerlegen_ext(id) {
+            let n = match k {
+                FORM => "Form",
+                STEILWAND => "Steilwand",
+                STAND => "Rechenstand",
+                _ => return None,
+            };
+            return Some(format!("Band {} {n}", platz + 1));
+        }
         if let Some((platz, k)) = zerlegen(id) {
             let n = match k {
                 BENUTZT => "angelegt",
@@ -860,6 +1282,13 @@ pub mod eq_param {
         match id {
             AUSGANG => Some("Ausgang".into()),
             SKALIERUNG => Some("Gain-Skalierung".into()),
+            PHASENMODUS => Some("Phasenmodus".into()),
+            AUFLOESUNG => Some("Auflösung".into()),
+            CHARAKTER => Some("Charakter".into()),
+            AUTO_GAIN => Some("Auto Gain".into()),
+            BALANCE => Some("Balance".into()),
+            BALANCE_ART => Some("Balance-Art".into()),
+            PHASE_DREHEN => Some("Phase drehen".into()),
             _ => None,
         }
     }
@@ -2307,8 +2736,10 @@ mod tests {
         assert!(e.band(7).is_none());
         // Parameterliste: nur globale und angelegte Bänder
         let liste = g.parameter();
-        assert_eq!(liste.len(), 2 + 3 * eq_param::BELEGT as usize);
-        assert_eq!(liste[2].name, "Band 1 angelegt");
+        // global 9, je Band 14 im ersten Block und Form und Steilwand im zweiten (ohne Rechenstand)
+        assert_eq!(liste.len(), 9 + 3 * (eq_param::BELEGT as usize + 2));
+        assert!(!liste.iter().any(|p| p.name.contains("Rechenstand")));
+        assert_eq!((liste[2].name.as_str(), liste[9].name.as_str()), ("Phasenmodus", "Band 1 angelegt"));
         // voll: kein Platz mehr
         let mut voll = EqEinstellung::default();
         for _ in 0..EQ_BAENDER {
@@ -2362,7 +2793,7 @@ mod tests {
         e.band_anlegen(120.0);
         let g = EigenGeraet::KanalEq(e);
         let j = serde_json::to_string(&g).unwrap();
-        assert_eq!(j, r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":1.0}]}"#);
+        assert_eq!(j, r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":1.0,"stand":1}]}"#);
         assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
         let k = EigenGeraet::Kompressor(KompEinstellung { typ: KompTyp::Opto, ratio: 4.0, ..Default::default() });
         let j = serde_json::to_string(&k).unwrap();
@@ -2382,5 +2813,112 @@ mod tests {
         assert_eq!(eq_param::bereich(eq_param::band(0, eq_param::TYP)).unwrap().text(3.0), "Hochpass");
         // Reglerweg der Ratio: Mitte = 5:1
         assert!((komp_param::bereich(komp_param::RATIO).unwrap().wert(0.5) - 5.0).abs() < 1e-12);
+    }
+    #[test]
+    fn alte_projekte_behalten_ihren_rechenstand() {
+        // Ein Band aus r521 hat kein Feld „stand“: Es rechnet wie bisher, bis man Art oder Flanke ändert.
+        let j = r#"{"art":"kanal_eq","baender":[{"platz":0,"frequenz":120.0,"q":2.0,"flanke":24},{"platz":1,"typ":"kippe","frequenz":900.0,"gain_db":3.0,"q":1.0}]}"#;
+        let mut g: EigenGeraet = serde_json::from_str(j).unwrap();
+        let EigenGeraet::KanalEq(e) = &g else { unreachable!() };
+        assert_eq!((e.baender[0].stand, e.baender[1].stand), (EQ_STAND_R521, EQ_STAND_R521));
+        // Glocke mit gespeicherter Flanke 24: im alten Stand bleibt sie bei 12 dB/Okt
+        assert_eq!((e.baender[0].wirksame_flanke(), e.baender[0].ordnung()), (12, 2));
+        assert_eq!((e.phasenmodus, e.charakter, e.auto_gain, e.balance, e.phase_drehen), (EqPhasenmodus::OhneLatenz, EqCharakter::Sauber, false, 0.0, false));
+        assert_eq!(g.wert(eq_param::band_ext(0, eq_param::STAND)), Some(0.0));
+        // unverändert gespeichert: wieder ohne die neuen Felder
+        assert_eq!(serde_json::to_string(&g).unwrap(), j);
+        // Q, Gain, Frequenz ändern den Stand nicht
+        g.setzen(eq_param::band(0, eq_param::Q), 3.0);
+        assert_eq!(g.wert(eq_param::band_ext(0, eq_param::STAND)), Some(0.0));
+        // Flanke oder Art ändern: aktueller Stand, die Flanke wirkt
+        g.setzen(eq_param::band(0, eq_param::FLANKE), 3.0);
+        let EigenGeraet::KanalEq(e) = &g else { unreachable!() };
+        assert_eq!((e.baender[0].stand, e.baender[0].wirksame_flanke(), e.baender[0].ordnung()), (EQ_STAND, 24, 4));
+        g.setzen(eq_param::band_ext(1, eq_param::FORM), EqTyp::KippRegal as u8 as f64);
+        assert_eq!(g.wert(eq_param::band_ext(1, eq_param::STAND)), Some(1.0));
+    }
+
+    #[test]
+    fn neue_formen_flanken_und_alte_parameter() {
+        let mut g = EigenGeraet::KanalEq(EqEinstellung::default());
+        // die neue Form: alle elf Arten; der alte Parameter zeigt höchstens „Kippe“
+        assert!(g.setzen(eq_param::band_ext(0, eq_param::FORM), EqTyp::Allpass as u8 as f64));
+        assert_eq!(g.wert(eq_param::band_ext(0, eq_param::FORM)), Some(10.0));
+        assert_eq!(g.wert(eq_param::band(0, eq_param::TYP)), Some(7.0));
+        assert_eq!(eq_param::bereich(eq_param::band(0, eq_param::TYP)).unwrap().stufen(), 8, "alte Automation trifft dieselbe Art");
+        assert_eq!(eq_param::bereich(eq_param::band(0, eq_param::FLANKE)).unwrap().stufen(), 8);
+        assert_eq!(eq_param::bereich(eq_param::band_ext(0, eq_param::FORM)).unwrap().stufen(), 11);
+        assert_eq!(eq_param::name(eq_param::band_ext(2, eq_param::STEILWAND)).unwrap(), "Band 3 Steilwand");
+        assert_eq!(eq_param::band_ext(3, 9), 400 + 16 * 3 + 9);
+        assert_eq!(eq_param::zerlegen_ext(eq_param::band_ext(23, 15)), Some((23, 15)));
+        assert_eq!(eq_param::zerlegen(eq_param::band_ext(0, 0)), None);
+        assert_eq!(eq_param::zerlegen(eq_param::band(23, 15)), Some((23, 15)));
+        assert_eq!(eq_param::ANZAHL, 784);
+        // wirksame Flanke je Art
+        let mut b = EqBand::neu(0, 1000.0);
+        b.flanke = 18;
+        assert_eq!(b.wirksame_flanke(), 12, "Glocke: 12er-Schritte");
+        b.flanke = 96;
+        assert_eq!((b.wirksame_flanke(), b.ordnung()), (96, 16));
+        b.typ = EqTyp::KippRegal;
+        b.flanke = 18;
+        assert_eq!(b.wirksame_flanke(), 18);
+        b.typ = EqTyp::Kippe;
+        assert_eq!((b.wirksame_flanke(), b.ordnung()), (6, 1));
+        b.typ = EqTyp::FlachKippe;
+        assert_eq!(b.wirksame_flanke(), 0);
+        // Steilwand nur bei Hoch- und Tiefpass
+        b.steilwand = true;
+        assert!(!b.ist_steilwand());
+        b.typ = EqTyp::Tiefpass;
+        assert!(b.ist_steilwand());
+        assert!(EqTyp::FlachKippe.hat_gain() && EqTyp::KippRegal.hat_gain() && !EqTyp::Allpass.hat_gain() && !EqTyp::FlachKippe.hat_guete());
+        assert_eq!(EqTyp::Glocke.flanken(), &[12, 24, 36, 48, 72, 96]);
+        assert_eq!(serde_json::to_string(&EqTyp::KippRegal).unwrap(), r#""kipp_regal""#);
+        assert_eq!(serde_json::to_string(&EqTyp::Kippe).unwrap(), r#""kippe""#);
+    }
+
+    #[test]
+    fn phasenmodus_latenz_und_globale_parameter() {
+        use EqAufloesung::*;
+        // M: die am Vorbild gemessenen Latenzen
+        let lat = |m, a, fs| eq_latenz(m, a, fs);
+        assert_eq!(lat(EqPhasenmodus::OhneLatenz, Maximal, 48_000.0), 0);
+        assert_eq!(lat(EqPhasenmodus::Natuerlich, Mittel, 44_100.0), 320);
+        assert_eq!(lat(EqPhasenmodus::Natuerlich, Mittel, 96_000.0), 320);
+        assert_eq!([Niedrig, Mittel, Hoch, SehrHoch, Maximal].map(|a| lat(EqPhasenmodus::Linear, a, 48_000.0)), [3072, 5120, 9216, 17_408, 66_560]);
+        assert_eq!([Niedrig, Mittel, Maximal].map(|a| lat(EqPhasenmodus::Linear, a, 44_100.0)), [3072, 5120, 66_560]);
+        assert_eq!([Niedrig, Mittel, Maximal].map(|a| lat(EqPhasenmodus::Linear, a, 96_000.0)), [6144, 10_240, 133_120]);
+        assert_eq!(lat(EqPhasenmodus::Linear, Mittel, 192_000.0), 20_480);
+        let mut g = EigenGeraet::KanalEq(EqEinstellung::default());
+        for (id, w) in [(eq_param::PHASENMODUS, 2.0), (eq_param::AUFLOESUNG, 4.0), (eq_param::CHARAKTER, 1.0), (eq_param::AUTO_GAIN, 1.0), (eq_param::BALANCE, -0.5), (eq_param::BALANCE_ART, 1.0), (eq_param::PHASE_DREHEN, 1.0)] {
+            assert!(g.setzen(id, w));
+            assert_eq!(g.wert(id), Some(w), "{id}");
+        }
+        let EigenGeraet::KanalEq(e) = &g else { unreachable!() };
+        assert_eq!((e.phasenmodus, e.aufloesung, e.charakter, e.balance_art), (EqPhasenmodus::Linear, EqAufloesung::Maximal, EqCharakter::Dezent, EqBalanceArt::MitteSeite));
+        assert_eq!(e.latenz(48_000.0), 66_560);
+        let j = serde_json::to_string(&g).unwrap();
+        assert!(j.contains(r#""phasenmodus":"linear""#) && j.contains(r#""aufloesung":"maximal""#) && j.contains(r#""charakter":"dezent""#), "{j}");
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
+        assert_eq!(eq_param::bereich(eq_param::PHASENMODUS).unwrap().text(1.0), "Natürliche Phase");
+        assert_eq!(eq_param::bereich(9), None);
+    }
+
+    #[test]
+    fn guete_zaehlung_rechnet_hin_und_zurueck() {
+        let (e, v) = (EqGueteZaehlung::Eigen, EqGueteZaehlung::Vorbild);
+        assert_eq!(e.anzeige(0.7), 0.7);
+        // inneres Q 0,7071 (Butterworth) heißt beim Vorbild Q 1; inneres Q 1 heißt 1,414
+        assert!((v.anzeige(std::f64::consts::FRAC_1_SQRT_2) - 1.0).abs() < 1e-12);
+        assert!((v.innen(1.0) - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        for q in [0.025, 0.3, 1.0, 7.5, 28.0] {
+            assert!((v.innen(v.anzeige(q)) - q).abs() < 1e-12 && (e.innen(e.anzeige(q)) - q).abs() < 1e-12);
+        }
+        // Eingabe außerhalb: auf den inneren Bereich begrenzt
+        assert_eq!(v.innen(1000.0), eq_param::Q_MAX);
+        assert_eq!(v.innen(0.0), eq_param::Q_MIN);
+        assert_eq!(v.bereich(), (eq_param::Q_MIN * std::f64::consts::SQRT_2, eq_param::Q_MAX * std::f64::consts::SQRT_2));
+        assert_eq!((eq_param::q_text(e, 1.0), eq_param::q_text(v, 1.0), eq_param::q_text(v, std::f64::consts::FRAC_1_SQRT_2)), ("1,00".to_string(), "1,41".to_string(), "1,00".to_string()));
     }
 }

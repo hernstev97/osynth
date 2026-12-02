@@ -263,6 +263,9 @@ pub trait Geraet: Send {
     fn parameter(&mut self, id: u32, wert: f64);
 
     /// Alle Gleitwerte sofort auf ihr Ziel setzen (nach dem Anlegen, vor dem ersten Block).
+    /// Der erste Aufruf kommt aus [`Instanz::neu`], außerhalb des Audio-Threads: Ein Gerät darf
+    /// dabei noch Speicher reservieren und festlegen, was für seine Lebensdauer feststeht
+    /// (der Kanal-EQ seinen Phasenmodus und damit die Latenz).
     fn einrasten(&mut self);
 
     /// Einen Block an Ort und Stelle rechnen. `l.len() == r.len()`, höchstens `max_block` aus
@@ -296,6 +299,8 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
 pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
     match g {
         EigenGeraet::Limiter(_) => limiter::latenz_samples(abtastrate),
+        // Kanal-EQ: je nach Phasenmodus und Auflösung (OSY-59)
+        EigenGeraet::KanalEq(e) => e.latenz(abtastrate),
         EigenGeraet::Multiband(e) => multiband::latenz_samples(e, abtastrate),
         _ => 0,
     }

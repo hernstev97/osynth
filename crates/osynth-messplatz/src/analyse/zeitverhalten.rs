@@ -13,9 +13,9 @@ const MIN_AENDERUNG_DB: f64 = 0.1;
 
 /// Eine Stützstelle der Verstärkung: Lage in Samples ab Anfang der Aufnahme, Verstärkung in dB.
 #[derive(Clone, Copy)]
-struct Stelle {
-    lage: f64,
-    g_db: f64,
+pub(super) struct Stelle {
+    pub lage: f64,
+    pub g_db: f64,
 }
 
 pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, abschnitte: &[Abschnitt]) -> Result<Zeitverhalten, String> {
@@ -61,7 +61,7 @@ pub(super) fn auswerten(aufnahme: &Aufnahme, periode: usize, abschnitte: &[Absch
     let stellen = if nimmt_punktweise { &punktweise } else { &getragen };
     let mut spruenge = Vec::new();
     for i in 1..abschnitte.len() {
-        spruenge.push(sprung(&abschnitte[i - 1], &abschnitte[i], &stellen[i - 1], &stellen[i], periode, fs)?);
+        spruenge.push(sprung(&abschnitte[i - 1], &abschnitte[i], &stellen[i - 1], &stellen[i], 2.0 * periode as f64, "in den letzten zwei Perioden", fs)?);
     }
 
     let verlauf = Verlauf {
@@ -105,12 +105,15 @@ fn durchgang(fortschritt: &[(f64, f64)], lage_sprung: f64, schwelle: f64) -> Opt
     None
 }
 
-fn sprung(alt: &Abschnitt, neu: &Abschnitt, stellen_alt: &[Stelle], stellen_neu: &[Stelle], periode: usize, fs: f64) -> Result<Sprung, String> {
+/// Kennzahlen eines Sprungs aus den Stützstellen des alten und des neuen Abschnitts. `spanne`
+/// ist die Länge in Samples, über die Anfangs- und Endwert gemittelt werden (`spanne_text` für
+/// die Fehlermeldung).
+pub(super) fn sprung(alt: &Abschnitt, neu: &Abschnitt, stellen_alt: &[Stelle], stellen_neu: &[Stelle], spanne: f64, spanne_text: &str, fs: f64) -> Result<Sprung, String> {
     let lage_sprung = neu.start as f64;
     let ende = (neu.start + neu.laenge) as f64;
-    let fehlt = |wo: &str| format!("Sprung bei Sample {}: keine Stützstelle in den letzten zwei Perioden {wo}", neu.start);
-    let g_start_db = mittel_ab(stellen_alt, lage_sprung - 2.0 * periode as f64).ok_or_else(|| fehlt("vor dem Sprung"))?;
-    let g_ende_db = mittel_ab(stellen_neu, ende - 2.0 * periode as f64).ok_or_else(|| fehlt("des neuen Abschnitts"))?;
+    let fehlt = |wo: &str| format!("Sprung bei Sample {}: keine Stützstelle {spanne_text} {wo}", neu.start);
+    let g_start_db = mittel_ab(stellen_alt, lage_sprung - spanne).ok_or_else(|| fehlt("vor dem Sprung"))?;
+    let g_ende_db = mittel_ab(stellen_neu, ende - spanne).ok_or_else(|| fehlt("des neuen Abschnitts"))?;
     let aenderung = g_ende_db - g_start_db;
 
     let richtung = if aenderung > 0.0 {
