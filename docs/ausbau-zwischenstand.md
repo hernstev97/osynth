@@ -94,10 +94,11 @@ Alle nicht explizit vorgegebenen UI-Stellen sind sauber getrennt und schnell än
 
 ---
 
-## Messplatz-Berichte & Annahmen
+## Messplatz-Berichte, Leistungslauf & Annahmen
 
 - **OSY-87 Fremd-Plugins (yabridge):** [docs/messungen/messplatz/osy87-bericht.md](messungen/messplatz/osy87-bericht.md) — Vermessung von FabFilter Pro-L 2 (8 Stile, Oversampling/True-Peak-Latenzmatrix, DC-Filter, Kennlinien, THD/Aliasing, Sprungantwort, CPU), Pro-MB (Minimum/Dynamic/Linear Phase) und Pro-Q 4 (dynamische Bänder im Vergleich zu `eigen:kanal-eq`). Alle nicht direkt messbaren Innendetails sind dort als **Annahme** gekennzeichnet.
 - **OSY-60 OSYNTH Limiter:** [docs/messungen/messplatz/osy60-limiter/bericht.md](messungen/messplatz/osy60-limiter/bericht.md) — Direktabgleich gegen Pro-L 2 über alle 5 Stile, True-Peak-Compliance, Blockgrößen-Invarianz (inkl. Blockgröße 1), NaN/Inf-Selbstheilung und Echtzeit-CPU.
+- **OSY-90 Leistungs-Kontrolllauf nach Ausbau (`AGENTS.md` §8):** [docs/messungen/leistung/ausbau-kontrolle-klein-256.json](messungen/leistung/ausbau-kontrolle-klein-256.json) — stiller 20-s-Lauf (`osynth --leistung firstsong_osynth --puffer 256 --sekunden 20 --leistungsprofil`, 6 Spuren, 5 parallele Serum-2-Prozesse mit 32-Kanal-Multi-Out-SHM, 2 eigene Geräte): **0 xruns**, **0 Blöcke über 100 %**, **0 verpasste Plugin-Blöcke** (über 3 751 Blöcke), **0 Seitenfehler** in Engine und Plugin-Prozessen, Block-Höchstwert **70,1 % (3,74 ms)** bei einzelnem längstem Plugin von 3,66 ms (alle 5 Plugin-Prozesse laufen parallel).
 
 ---
 
