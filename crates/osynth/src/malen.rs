@@ -9,14 +9,7 @@ use crate::raster::{Raster, RasterWahl, Stufe, Zeitachse, rasterlinien};
 use crate::tasten::{self, Taste};
 use std::f32::consts::PI;
 
-/// Farbe aufhellen (f > 0) oder abdunkeln (f < 0), wie `shade()` in F.
-pub fn schattieren(c: Color32, f: f32) -> Color32 {
-    let k = |v: u8| -> u8 {
-        let v = v as f32;
-        (if f < 0.0 { v * (1.0 + f) } else { v + (255.0 - v) * f }).round().clamp(0.0, 255.0) as u8
-    };
-    Color32::from_rgb(k(c.r()), k(c.g()), k(c.b()))
-}
+pub use crate::theme::schattieren;
 
 /// Auf ganze physische Pixel runden (für Flächenkanten).
 pub fn px(v: f32, ppp: f32) -> f32 {
@@ -31,21 +24,21 @@ pub fn px_rect(r: Rect, ppp: f32) -> Rect {
 pub fn vlinie(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let x = theme::snap(x, ppp);
-    p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new(1.0 / ppp, c));
+    p.line_segment([pos2(x, y0), pos2(x, y1)], Stroke::new(1.0 / ppp, c)); // ds:ok Rasterlinie, immer 1 Gerätepixel
 }
 
 /// Waagrechte 1-px-Linie (physisch) bei y, scharf.
 pub fn hlinie(p: &Painter, x0: f32, x1: f32, y: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let y = theme::snap(y, ppp);
-    p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(1.0 / ppp, c));
+    p.line_segment([pos2(x0, y), pos2(x1, y)], Stroke::new(1.0 / ppp, c)); // ds:ok Rasterlinie, immer 1 Gerätepixel
 }
 
 /// Senkrechte Linie von 1 logischem Punkt Breite (wie CSS `width:1px`), pixelgenau.
 pub fn vstrich(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let x0 = px(x, ppp);
-    let b = ppp.floor().max(1.0) / ppp; // wie Chrome: 1 CSS-px = floor(Skalierung) Pixel
+    let b = theme::linie(ppp);
     p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x0 + b, y1)), 0.0, c);
 }
 
@@ -53,7 +46,7 @@ pub fn vstrich(p: &Painter, x: f32, y0: f32, y1: f32, c: Color32) {
 pub fn hstrich(p: &Painter, x0: f32, x1: f32, y: f32, c: Color32) {
     let ppp = p.pixels_per_point();
     let y0 = px(y, ppp);
-    let b = ppp.floor().max(1.0) / ppp; // wie Chrome: 1 CSS-px = floor(Skalierung) Pixel
+    let b = theme::linie(ppp);
     p.rect_filled(Rect::from_min_max(pos2(x0, y0), pos2(x1, y0 + b)), 0.0, c);
 }
 
@@ -70,7 +63,7 @@ pub fn text_gesperrt(p: &Painter, pos: Pos2, anker: Align2, text: &str, font: Fo
 }
 
 pub fn textbreite(p: &Painter, text: &str, font: FontId) -> f32 {
-    p.layout_no_wrap(text.to_string(), font, Color32::WHITE).size().x
+    p.layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER).size().x
 }
 
 /// Text links in `rect`, senkrecht mittig, am Rand abgeschnitten.
@@ -501,11 +494,11 @@ impl Segment {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GrpArt {
-    /// 32 hoch, Schrift 13 (Kopfzeile)
+    /// `H_L` (32) hoch, Schrift 13 (Kopfzeile, Arrangement-Leiste)
     Normal,
-    /// 36 hoch, Segmente 42 breit ohne Innenabstand (Transport)
+    /// `H_L` (32) hoch, Segmente 40 breit ohne Innenabstand (Transport)
     Transport,
-    /// 26 hoch, Schrift 12 (Werkzeugleisten)
+    /// `H_M` (26) hoch, Schrift 12 (Werkzeugleisten der Editoren, Dialoge)
     Klein,
 }
 
@@ -514,13 +507,21 @@ pub fn grp_breite(p: &Painter, art: GrpArt, segmente: &[Segment]) -> f32 {
     segmente.iter().map(|s| seg_breite(p, art, s)).sum::<f32>()
 }
 
+/// Abstand zwischen Symbol, Text und Pfeil innerhalb eines Segments.
+const GRP_LUECKE: f32 = theme::abstand::S;
+
 fn grp_mass(art: GrpArt) -> (f32, f32, f32, f32, f32) {
     // Höhe, min. Breite, Innenabstand, Schrift, Icon
     match art {
-        GrpArt::Normal => (theme::GRP_H, 36.0, 10.0, 13.0, 15.0),
-        GrpArt::Transport => (36.0, 42.0, 0.0, 13.0, 15.0),
-        GrpArt::Klein => (theme::GRP_SM_H, 30.0, 9.0, 12.0, 14.0),
+        GrpArt::Normal => (theme::H_L, 36.0, 10.0, theme::FS_BASIS, theme::ICON_L),
+        GrpArt::Transport => (theme::H_L, 40.0, 0.0, theme::FS_BASIS, theme::ICON_L),
+        GrpArt::Klein => (theme::H_M, 30.0, theme::abstand::M, theme::FS_TEXT, theme::ICON_M),
     }
+}
+
+/// Größe des kleinen Zusatztexts („Drop überarbeitet“ neben „v14“): eine Stufe unter der Schrift.
+fn grp_klein(schrift: f32) -> f32 {
+    if schrift >= theme::FS_BASIS { theme::FS_NEBEN } else { theme::FS_KLEIN }
 }
 
 fn seg_breite(p: &Painter, art: GrpArt, s: &Segment) -> f32 {
@@ -533,12 +534,12 @@ fn seg_breite(p: &Painter, art: GrpArt, s: &Segment) -> f32 {
         teile.push(textbreite(p, t, theme::schrift_medium(schrift)));
     }
     if let Some(k) = &s.klein {
-        teile.push(textbreite(p, k, theme::schrift(schrift * 0.833)));
+        teile.push(textbreite(p, k, theme::schrift(grp_klein(schrift))));
     }
     if s.chevron {
         teile.push(ic);
     }
-    let inhalt = teile.iter().sum::<f32>() + 7.0 * (teile.len().saturating_sub(1)) as f32;
+    let inhalt = teile.iter().sum::<f32>() + GRP_LUECKE * (teile.len().saturating_sub(1)) as f32;
     (inhalt + 2.0 * pad).max(s.min_b.unwrap_or(min_b))
 }
 
@@ -568,19 +569,18 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
             ne: if i + 1 == segmente.len() { r } else { 0 },
             se: if i + 1 == segmente.len() { r } else { 0 },
         };
-        let (flaeche, vorder) = if s.an {
-            s.an_flaeche.unwrap_or((theme::CTL_HI, theme::T_HI))
-        } else {
-            (Color32::TRANSPARENT, s.farbe.unwrap_or(theme::T))
+        // Zustände nach `theme::knopf_farben`; ein Segment mit eigener Fläche (Cycle: Bernstein)
+        // hellt die Maus auf und dunkelt die gedrückte Taste ab
+        let z = theme::Zustand::von(&resp).an(s.an).aus(s.aus);
+        let (flaeche, vorder) = match (s.an, s.an_flaeche) {
+            (true, Some((f, v))) => (Some(theme::farbe_im_zustand(f, z)), v),
+            _ => {
+                let (f, v) = theme::knopf_farben(theme::Knopf::Normal, z);
+                (f.filter(|&f| f != theme::CTL), s.farbe.filter(|_| !s.aus).unwrap_or(v))
+            }
         };
-        let vorder = if s.an && s.an_flaeche.is_none() { s.farbe.unwrap_or(theme::T_HI) } else { vorder };
-        if flaeche != Color32::TRANSPARENT {
-            p.rect_filled(sr, ecken, flaeche);
-        } else if resp.hovered() && !s.aus {
-            p.rect_filled(sr, ecken, schattieren(theme::CTL, 0.06));
-        }
-        if resp.is_pointer_button_down_on() && !s.aus {
-            p.rect_filled(sr, ecken, Color32::from_white_alpha(10));
+        if let Some(f) = flaeche {
+            p.rect_filled(sr, ecken, f);
         }
         if i > 0 {
             vstrich(&p, sr.min.x, sr.min.y, sr.max.y, theme::DIV);
@@ -592,7 +592,7 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
             teile.push((ig, 0));
         }
         let tf = theme::schrift_medium(schrift);
-        let kf = theme::schrift(schrift * 0.833);
+        let kf = theme::schrift(grp_klein(schrift));
         if let Some(t) = &s.text {
             teile.push((textbreite(&p, t, tf.clone()), 1));
         }
@@ -602,10 +602,9 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
         if s.chevron {
             teile.push((ic, 3));
         }
-        let inhalt = teile.iter().map(|t| t.0).sum::<f32>() + 7.0 * teile.len().saturating_sub(1) as f32;
+        let inhalt = teile.iter().map(|t| t.0).sum::<f32>() + GRP_LUECKE * teile.len().saturating_sub(1) as f32;
         let mut cx = sr.center().x - inhalt / 2.0;
         let cy = sr.center().y;
-        let vorder = if s.aus { theme::T_3 } else { vorder };
         for (b, art) in teile {
             match art {
                 0 => icon(&p, s.icon.unwrap(), pos2(cx + b / 2.0, cy), b, vorder),
@@ -613,11 +612,11 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
                     p.text(pos2(cx, cy), Align2::LEFT_CENTER, s.text.as_deref().unwrap(), tf.clone(), vorder);
                 }
                 2 => {
-                    p.text(pos2(cx, cy + 0.5), Align2::LEFT_CENTER, s.klein.as_deref().unwrap(), kf.clone(), if s.an { vorder } else { theme::T_2 });
+                    p.text(pos2(cx, cy), Align2::LEFT_CENTER, s.klein.as_deref().unwrap(), kf.clone(), if s.an || s.aus { vorder } else { theme::T_2 });
                 }
                 _ => icon(&p, Icon::Chevron, pos2(cx + b / 2.0, cy), b, vorder),
             }
-            cx += b + 7.0;
+            cx += b + GRP_LUECKE;
         }
         if let Some(t) = &s.tipp {
             resp = resp.on_hover_text(t.as_str());
@@ -628,13 +627,58 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
     (antworten, rect)
 }
 
-/// Flaches Menü-Fenster (Popup-Rahmen) im Stil von F.
+/// Flaches Menü-Fenster (Popup-Rahmen) im Stil von F. Der egui-Stil (`theme::einrichten`)
+/// gibt Menüs ohne eigenen Rahmen dasselbe Aussehen.
 pub fn menue_rahmen() -> egui::Frame {
     egui::Frame::new()
         .fill(theme::HEAD)
-        .stroke(Stroke::new(1.0, theme::LINE))
-        .corner_radius(CornerRadius::same(theme::PANEL_RADIUS as u8))
-        .inner_margin(egui::Margin::same(6))
+        .stroke(Stroke::new(1.0, theme::LINE)) // ds:ok Rahmen ohne Zugriff auf die Skalierung; egui rundet ihn auf ganze Pixel
+        .corner_radius(theme::ecke_l())
+        .inner_margin(egui::Margin::same(theme::abstand::S as i8))
+}
+
+/// Rahmen eines Dialogs: Fläche PANEL, heller Rand, Radius L. Mit [`dialog_kopf`] bekommt
+/// jeder Dialog dieselbe Titelzeile.
+pub fn dialog_rahmen() -> egui::Frame {
+    egui::Frame::new()
+        .fill(theme::PANEL)
+        .stroke(Stroke::new(1.0, theme::FENSTER_RAND)) // ds:ok wie `menue_rahmen`
+        .corner_radius(theme::ecke_l())
+}
+
+/// Höhe der Titelzeile von Dialogen und Fenstern eigener Geräte.
+pub const TITEL_H: f32 = 40.0;
+
+/// Titelzeile eines Dialogs über die ganze Breite des `ui`: Fläche HEAD, Titel links,
+/// rechts das Schließen-Kreuz. Gibt `true` zurück, wenn das Kreuz geklickt wurde.
+/// `schliessen` ist der Name des Kreuzes für Bedienhilfen und Tests („Einstellungen schließen“);
+/// ohne Namen gibt es kein Kreuz.
+pub fn dialog_kopf(ui: &mut Ui, titel: &str, schliessen: Option<&str>) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITEL_H), Sense::hover());
+    let p = ui.painter().clone();
+    let r = theme::RADIUS_L as u8;
+    p.rect_filled(rect, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::HEAD);
+    hstrich(&p, rect.min.x, rect.max.x, rect.max.y - theme::linie(p.pixels_per_point()), theme::LINE);
+    p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TITEL), theme::T_HI);
+    let Some(name) = schliessen else { return false };
+    let x = Rect::from_center_size(pos2(rect.max.x - theme::abstand::M - theme::H_M / 2.0, rect.center().y), vec2(theme::H_M, theme::H_M));
+    kreuz_knopf(ui, x, egui::Id::unique(("dialog-zu", name.to_string())), name).clicked()
+}
+
+/// Schließen-Kreuz als stiller Knopf (H_M × H_M). ✕ fehlt in den Inter-Schnitten, deshalb
+/// zwei Striche.
+pub fn kreuz_knopf(ui: &mut Ui, rect: Rect, id: egui::Id, name: &str) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&resp));
+    let p = ui.painter();
+    if let Some(bg) = bg {
+        p.rect_filled(rect, theme::ecke_m(), bg);
+    }
+    let (m, r) = (rect.center(), 4.5);
+    p.line_segment([m + vec2(-r, -r), m + vec2(r, r)], Stroke::new(1.5, fg));
+    p.line_segment([m + vec2(-r, r), m + vec2(r, -r)], Stroke::new(1.5, fg));
+    resp
 }
 
 /// „gewählt“ in [`menue_eintrag`].
@@ -642,44 +686,75 @@ pub const HAKEN: &str = "\u{2713}";
 
 /// Eintrag in einem Menü: ganze Zeile klickbar, links Text, rechts optional Kürzel.
 pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Response {
+    menue_buendig(ui);
     let b = ui.available_width().max(220.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(b, 26.0), if aktiv { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(b, theme::H_M), if aktiv { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, aktiv, text));
     let p = ui.painter();
-    if resp.hovered() && aktiv {
-        p.rect_filled(rect, CornerRadius::same(4), theme::CTL_HI);
+    let (bg, _) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::von(&resp).aus(!aktiv));
+    if let Some(bg) = bg {
+        p.rect_filled(rect, theme::ecke_m(), if resp.is_pointer_button_down_on() { bg } else { theme::CTL_HOVER });
     }
-    let farbe = if aktiv { theme::T } else { theme::T_3 };
-    p.text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(13.0), farbe);
+    let farbe = if !aktiv { theme::T_AUS } else if resp.hovered() { theme::T_HI } else { theme::T };
+    let rand = theme::abstand::M;
+    p.text(pos2(rect.min.x + rand, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), farbe);
     if kuerzel == HAKEN {
-        p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, HAKEN, theme::schrift_semibold(13.0), theme::T_HI);
+        p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, HAKEN, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
     } else if !kuerzel.is_empty() {
-        p.text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift(12.0), theme::T_3);
+        p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift(theme::FS_TEXT), theme::T_3);
     }
     resp
+}
+
+/// Zeilen eines Menüs liegen ohne Zwischenraum aneinander (dichte Liste, die Zeile selbst
+/// ist `H_M` hoch). Gilt ab dem Aufruf für alles Weitere in diesem `ui`.
+pub fn menue_buendig(ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 0.0;
 }
 
 pub fn menue_trenner(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    hlinie(ui.painter(), rect.min.x + 4.0, rect.max.x - 4.0, rect.center().y, theme::HAIR);
+    menue_buendig(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::abstand::M), Sense::hover());
+    hlinie(ui.painter(), rect.min.x + theme::abstand::XS, rect.max.x - theme::abstand::XS, rect.center().y, theme::HAIR);
 }
 
+/// Abschnittstitel in Versalien (Menüs, Dialoge, Listen): halbfett, Stufe KLEIN, gesperrt.
 pub fn menue_titel(ui: &mut Ui, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-    text_gesperrt(ui.painter(), pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, &text.to_uppercase(), theme::schrift_semibold(9.5), theme::T_3, 0.8);
+    menue_buendig(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::H_S), Sense::hover());
+    abschnittstitel(ui.painter(), pos2(rect.min.x + theme::abstand::M, rect.center().y), Align2::LEFT_CENTER, text);
 }
 
-/// Kleiner flacher Knopf (Text), z. B. in Dialogen.
+/// Abschnittstitel in Versalien an einer Stelle zeichnen; gibt das Rechteck zurück.
+pub fn abschnittstitel(p: &Painter, pos: Pos2, anker: Align2, text: &str) -> Rect {
+    text_gesperrt(p, pos, anker, &text.to_uppercase(), theme::schrift_semibold(theme::FS_KLEIN), theme::T_3, 0.8)
+}
+
+/// Flacher Knopf mit Text im Fluss des `ui` (Höhe `H_M`), z. B. in Dialogen. `hervorgehoben`
+/// ist der Hauptknopf (Bernstein).
 pub fn knopf(ui: &mut Ui, text: &str, hervorgehoben: bool) -> Response {
-    let font = theme::schrift_medium(13.0);
-    let b = textbreite(ui.painter(), text, font.clone()) + 24.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(b, 28.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
-    let (bg, fg) = if hervorgehoben { (theme::AMBER, theme::AMBER_TEXT) } else { (theme::CTL, theme::T) };
-    let bg = if resp.hovered() { schattieren(bg, 0.08) } else { bg };
-    ui.painter().rect_filled(rect, CornerRadius::same(theme::CTL_RADIUS as u8), bg);
+    knopf_art(ui, text, if hervorgehoben { theme::Knopf::Akzent } else { theme::Knopf::Normal }, true)
+}
+
+/// Wie [`knopf`], mit Art und „bedienbar“. Ein nicht bedienbarer Knopf nimmt keine Klicks an.
+pub fn knopf_art(ui: &mut Ui, text: &str, art: theme::Knopf, bedienbar: bool) -> Response {
+    let font = theme::schrift_medium(theme::FS_BASIS);
+    let b = (textbreite(ui.painter(), text, font.clone()) + 2.0 * theme::abstand::L).round();
+    let (rect, resp) = ui.allocate_exact_size(vec2(b, theme::H_M), if bedienbar { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, bedienbar, text));
+    let (bg, fg) = theme::knopf_farben(art, theme::Zustand::von(&resp).aus(!bedienbar));
+    if let Some(bg) = bg {
+        ui.painter().rect_filled(rect, theme::ecke_m(), bg);
+    }
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, font, fg);
     resp
+}
+
+/// Rahmen von einem Gerätepixel innen an `rect`, aufs Pixelraster gelegt (scharf auf DP-2
+/// und HDMI-A-1).
+pub fn rahmen(p: &Painter, rect: Rect, radius: f32, farbe: Color32) {
+    let ppp = p.pixels_per_point();
+    p.rect_stroke(px_rect(rect, ppp), CornerRadius::same(radius as u8), theme::strich(ppp, farbe), StrokeKind::Inside);
 }
 
 
@@ -706,7 +781,7 @@ pub fn ecken_runden(p: &Painter, rect: Rect, radius: f32, farbe: Color32) {
 /// abgerundete Ecken und 1-px-Rand.
 pub fn panel_rand(p: &Painter, rect: Rect) {
     ecken_runden(p, rect, theme::PANEL_RADIUS, theme::APP);
-    p.rect_stroke(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+    rahmen(p, rect, theme::RADIUS_L, theme::LINE);
 }
 
 // ---------------------------------------------------------------------------------

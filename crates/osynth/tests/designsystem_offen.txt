@@ -1,0 +1,51 @@
+# Dateien, die noch nicht auf das Designsystem umgestellt sind (siehe tests/designsystem.rs).
+# Jedes Paket streicht seine Zeilen; am Ende ist die Liste leer.
+
+# Paket K1: Kopfzeile, Projekt- und Versionsmenü, linke Leiste, Bibliothek
+kopf.rs
+leiste.rs
+
+# Paket K2: Dialoge und Meldungen
+einstellungen_dialog.rs
+kuerzel_overlay.rs
+export.rs
+bus_frage.rs
+app.rs
+
+# Paket A: Arrangement, Spurköpfe, Automation, Tempo
+arrangement.rs
+arrangement/werkzeuge.rs
+arrangement/marquee.rs
+spurkopf.rs
+spuren.rs
+clipgriffe.rs
+tempospur.rs
+automation/mod.rs
+automation/unterspuren.rs
+automation/kurvenpunkte.rs
+
+# Paket E: Pianoroll, Reglerspuren, Step-Sequencer, Drummer, Audio-Editor
+pianoroll.rs
+reglerspur.rs
+steps.rs
+steps_leiste.rs
+drummer.rs
+drummer_leiste.rs
+audioeditor.rs
+flex.rs
+werkskit.rs
+
+# Paket M: Mixer, Geräte-Kette, Presets, Lautheit
+mixer.rs
+geraete.rs
+presets.rs
+lautheit.rs
+eingangswahl.rs
+
+# Paket G: Fenster der eigenen Geräte (ohne Kompressor)
+eigen/mod.rs
+eigen/bedien.rs
+eigen/eq.rs
+eigen/limiter.rs
+eigen/werkzeug.rs
+eigen/kurve.rs

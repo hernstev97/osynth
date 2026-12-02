@@ -12,46 +12,8 @@ use eframe::egui::{
 };
 use std::collections::HashMap;
 
-const fn rgb(hex: u32) -> Color32 {
-    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-}
-
-// ---------------------------------------------------------------------------
-// Flächen, die nur Mixer, Spurkopf und Geräte-Kette brauchen (aus F)
-// ---------------------------------------------------------------------------
-
-/// `.th.act`: ausgewählter Spurkopf
-pub const KOPF_AKTIV: Color32 = rgb(0x2d2d30);
-/// `.strip.selc`: ausgewählter Kanalzug
-pub const ZUG_AKTIV: Color32 = rgb(0x2b2b2e);
-/// `.strip.bus`
-pub const ZUG_BUS: Color32 = rgb(0x1f1f21);
-/// `.strip.mst`
-pub const ZUG_MASTER: Color32 = rgb(0x2a2a2c);
-/// Namensfeld des Masters
-pub const NAME_MASTER: Color32 = rgb(0x55555a);
-/// `.dev .dh`: Kopf eines Geräts
-pub const GERAET_KOPF: Color32 = rgb(0x2f2f32);
-/// Spitzenmarke in den Pegeln
-pub const PEGEL_SPITZE: Color32 = rgb(0xffffff);
-/// „I“ (Mithören) aktiv: Blau aus der Spurpalette. Bernstein ist schon M, Gelb S, Rot R.
-pub const MITHOEREN_AN: Color32 = rgb(0x4a87d3);
-/// Namen in Spurfarbe (`.sname`)
-pub const NAME_TEXT: Color32 = rgb(0xffffff);
-
-/// Farbe heller (f > 0) oder dunkler (f < 0) machen, wie `shade()` in F.
-pub fn schattieren(c: Color32, f: f32) -> Color32 {
-    let k = |v: u8| -> u8 {
-        let v = v as f32;
-        let r = if f < 0.0 { v * (1.0 + f) } else { v + (255.0 - v) * f };
-        r.round().clamp(0.0, 255.0) as u8
-    };
-    Color32::from_rgb(k(c.r()), k(c.g()), k(c.b()))
-}
-
-// ---------------------------------------------------------------------------
-// Umrechnungen
-// ---------------------------------------------------------------------------
+// Flächen, die Mixer, Spurkopf und Geräte-Kette teilen, und das Aufhellen stehen im Thema.
+pub use crate::theme::{GERAET_KOPF, KOPF_AKTIV, MITHOEREN_AN, NAME_MASTER, NAME_TEXT, PEGEL_SPITZE, ZUG_AKTIV, ZUG_BUS, ZUG_MASTER, schattieren};
 
 /// Wert für „−∞“ im Modell (`osynth_modell::db_zu_faktor` macht daraus 0).
 pub const STILLE_DB: f64 = -144.0;
@@ -271,15 +233,15 @@ pub fn pegel_max_zuruecksetzen(ctx: &egui::Context, kanal_id: &str) {
 // Pixelgenaue Linien und Text
 // ---------------------------------------------------------------------------
 
-/// Breite einer 1-px-Linie aus F in Punkten: ganze physische Pixel (1,0 → 1 px, 1,7 → 2 px).
+/// Breite einer 1-px-Linie aus F in Punkten, siehe [`theme::linie`] (1,0 → 1 px, 1,7 → 1 px).
 pub fn linienbreite(ppp: f32) -> f32 {
-    ppp.round().max(1.0) / ppp
+    theme::linie(ppp)
 }
 
 /// Lage einer Linie aufs Pixelraster legen: bei ungerader Pixelbreite auf die Pixelmitte
 /// (`theme::snap`), bei gerader auf die Pixelkante.
 pub fn linie_lage(v: f32, ppp: f32) -> f32 {
-    let px = ppp.round().max(1.0) as i32;
+    let px = ppp.floor().max(1.0) as i32;
     if px % 2 == 1 { theme::snap(v, ppp) } else { (v * ppp).round() / ppp }
 }
 
@@ -330,12 +292,9 @@ fn align_pos(rect: Rect, align: Align2) -> Pos2 {
 
 /// Breite eines Textes.
 pub fn textbreite(ui: &Ui, s: &str, font: FontId) -> f32 {
-    ui.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, Color32::WHITE).size().x)
+    ui.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, Color32::PLACEHOLDER).size().x)
 }
 
-fn r(v: f32) -> CornerRadius {
-    CornerRadius::same(v.round() as u8)
-}
 
 // ---------------------------------------------------------------------------
 // Mausrad: Werte ändern, ohne dass der Mixer dabei scrollt
@@ -589,7 +548,7 @@ pub fn fader_bedienen(ui: &Ui, resp: &mut Response, weglaenge: f32, db: &mut f64
 /// Fader-Kappe zeichnen; `y` = Mitte der Kappe.
 pub fn fader_kappe(p: &Painter, x: f32, y: f32, stil: &FaderStil, strichfarbe: Color32) {
     let k = Rect::from_center_size(pos2(x, y), stil.kappe);
-    p.rect_filled(k, r(3.0), theme::FADER_CAP);
+    p.rect_filled(k, theme::ecke_m(), theme::FADER_CAP);
     let ppp = p.pixels_per_point();
     let ym = (y * ppp).round() / ppp;
     let s = Rect::from_x_y_ranges(
@@ -616,13 +575,13 @@ pub fn fader_zone(ui: &mut Ui, zone: Rect, id: Id, db: &mut f64, ausgewaehlt: bo
     fader_bedienen(ui, &mut resp, h, db);
 
     let p = ui.painter();
-    let schrift = theme::schrift(9.0);
+    let schrift = theme::schrift(theme::FS_MIKRO);
     for m in SKALA {
         let y = innen.bottom() - h * db_zu_weg(m);
         let t = if m > 0.0 { format!("+{}", m as i32) } else if m < 0.0 { format!("−{}", (-m) as i32) } else { "0".into() };
         p.text(pos2(skala.right(), y), Align2::RIGHT_CENTER, t, schrift.clone(), theme::T_3);
     }
-    p.rect_filled(bahn, r(2.0), theme::WELL);
+    p.rect_filled(bahn, theme::ecke_s(), theme::WELL);
     pegel_stereo(p, pegel_r, pegel, 5.0, 2.0);
     let y = innen.bottom() - h * db_zu_weg(*db);
     let strich = if ausgewaehlt { theme::AMBER } else { theme::KNOB_POINTER };
@@ -667,10 +626,10 @@ pub fn fader_waagerecht(ui: &mut Ui, rect: Rect, id: Id, db: &mut f64, pegel: f3
     let w = rect.width();
     let x = |weg: f32| rect.left() + w * weg;
     let spur = Rect::from_x_y_ranges(rect.x_range(), (rect.top() + 3.0)..=(rect.top() + 6.0));
-    p.rect_filled(spur, r(2.0), theme::CTL);
+    p.rect_filled(spur, theme::ecke_s(), theme::CTL);
     let pos = db_zu_weg(*db);
     if pos > 0.0 {
-        p.rect_filled(Rect::from_x_y_ranges(rect.left()..=x(pos), spur.y_range()), r(2.0), theme::T_2);
+        p.rect_filled(Rect::from_x_y_ranges(rect.left()..=x(pos), spur.y_range()), theme::ecke_s(), theme::T_2);
     }
     let null = x(db_zu_weg(0.0));
     let ppp = p.pixels_per_point();
@@ -695,22 +654,28 @@ pub enum Schalter {
 }
 
 /// M/S/R/I-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
+/// Zustände nach `theme::knopf_farben`; an trägt der Knopf seine Farbe (M Bernstein, S Gelb,
+/// R Rot, I Blau), die Maus hellt sie auf, die gedrückte Taste dunkelt sie ab.
 pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
-    let (text, bg, fg) = match (art, an) {
-        (Schalter::Stumm, true) => ("M", theme::AMBER, theme::AMBER_TEXT),
-        (Schalter::Solo, true) => ("S", theme::YELLOW, theme::YELLOW_TEXT),
-        (Schalter::Aufnahme, true) => ("R", theme::RED, theme::T_HI),
-        (Schalter::Stumm, false) => ("M", theme::CTL, theme::T_2),
-        (Schalter::Solo, false) => ("S", theme::CTL, theme::T_2),
-        (Schalter::Aufnahme, false) => ("R", theme::CTL, theme::RED),
-        (Schalter::Mithoeren, true) => ("I", MITHOEREN_AN, theme::T_HI),
-        (Schalter::Mithoeren, false) => ("I", theme::CTL, theme::T_2),
+    let z = theme::Zustand::von(&resp);
+    let (text, an_farben) = match art {
+        Schalter::Stumm => ("M", (theme::AMBER, theme::AMBER_TEXT)),
+        Schalter::Solo => ("S", (theme::YELLOW, theme::YELLOW_TEXT)),
+        Schalter::Aufnahme => ("R", (theme::RED, theme::T_HI)),
+        Schalter::Mithoeren => ("I", (MITHOEREN_AN, theme::T_HI)),
     };
-    let bg = if !an && resp.hovered() { theme::CTL_HI } else { bg };
+    let (bg, fg) = if an {
+        (theme::farbe_im_zustand(an_farben.0, z), an_farben.1)
+    } else {
+        let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
+        // ruhend: Buchstabe zurückgenommen, „R“ immer rot
+        let fg = if art == Schalter::Aufnahme { theme::RED } else if z.hover || z.gedrueckt { fg } else { theme::T_2 };
+        (bg.unwrap_or(theme::CTL), fg)
+    };
     let p = ui.painter();
-    p.rect_filled(rect, r(3.0), bg);
-    p.text(rect.center(), Align2::CENTER_CENTER, text, theme::schrift_semibold(10.5), fg);
+    p.rect_filled(rect, theme::ecke_m(), bg);
+    p.text(rect.center(), Align2::CENTER_CENTER, text, theme::schrift_semibold(theme::FS_KLEIN), fg);
     resp
 }
 
@@ -718,14 +683,12 @@ pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Res
 /// der Aufrufer hängt ein Menü an (`egui::Popup::menu(&resp)`).
 pub fn auswahlfeld(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
-    let bg = if resp.hovered() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
-        theme::CTL_HI
-    } else {
-        theme::CTL
-    };
+    let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(offen));
     let p = ui.painter();
-    p.rect_filled(rect, r(3.0), bg);
-    text_gekuerzt(p, rect.shrink2(vec2(5.0, 0.0)), Align2::CENTER_CENTER, text, theme::schrift(11.0), theme::T_2);
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    let fg = if offen || resp.hovered() { theme::T } else { theme::T_2 };
+    text_gekuerzt(p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_NEBEN), fg);
     resp
 }
 
@@ -753,23 +716,23 @@ impl<'a> GrpTeil<'a> {
 /// Knopfgruppe im Fluss des `ui` (Höhe 32 bzw. 26 klein). Gibt den geklickten Teil zurück.
 pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<usize>, Response) {
     let (h, pad, minb, font, icon_g) = if klein {
-        (theme::GRP_SM_H, 9.0, 30.0, theme::schrift_medium(12.0), 14.0)
+        (theme::H_M, theme::abstand::M, 30.0, theme::schrift_medium(theme::FS_TEXT), theme::ICON_M)
     } else {
-        (theme::GRP_H, 10.0, 36.0, theme::schrift_medium(13.0), 15.0)
+        (theme::H_L, theme::abstand::L, 36.0, theme::schrift_medium(theme::FS_BASIS), theme::ICON_L)
     };
     let breiten: Vec<f32> = teile
         .iter()
         .map(|t| {
             let tb = if t.text.is_empty() { 0.0 } else { textbreite(ui, t.text, font.clone()) };
             let ib = if t.icon.is_some() { icon_g } else { 0.0 };
-            let gap = if t.icon.is_some() && !t.text.is_empty() { 7.0 } else { 0.0 };
+            let gap = if t.icon.is_some() && !t.text.is_empty() { theme::abstand::S } else { 0.0 };
             (tb + ib + gap + 2.0 * pad).max(minb).round()
         })
         .collect();
     let gesamt: f32 = breiten.iter().sum();
     let (rect, resp) = ui.allocate_exact_size(vec2(gesamt, h), Sense::hover());
     let p = ui.painter().clone();
-    p.rect_filled(rect, r(theme::CTL_RADIUS), theme::CTL);
+    p.rect_filled(rect, theme::ecke_m(), theme::CTL);
     let mut x = rect.left();
     let mut geklickt = None;
     for (i, (t, b)) in teile.iter().zip(&breiten).enumerate() {
@@ -778,14 +741,8 @@ pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<us
         if tresp.clicked() {
             geklickt = Some(i);
         }
-        let bg = if t.an {
-            Some(theme::CTL_HI)
-        } else if tresp.hovered() {
-            Some(schattieren(theme::CTL, 0.04))
-        } else {
-            None
-        };
-        if let Some(bg) = bg {
+        let (bg, farbe) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&tresp).an(t.an));
+        if let Some(bg) = bg.filter(|&bg| bg != theme::CTL) {
             let cr = CornerRadius {
                 nw: if i == 0 { theme::CTL_RADIUS as u8 } else { 0 },
                 sw: if i == 0 { theme::CTL_RADIUS as u8 } else { 0 },
@@ -797,10 +754,9 @@ pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<us
         if i > 0 {
             linie_v(&p, x, rect.top(), rect.bottom(), theme::DIV);
         }
-        let farbe = if t.an { theme::T_HI } else { theme::T };
         let tb = if t.text.is_empty() { 0.0 } else { textbreite(ui, t.text, font.clone()) };
         let ib = if t.icon.is_some() { icon_g } else { 0.0 };
-        let gap = if t.icon.is_some() && !t.text.is_empty() { 7.0 } else { 0.0 };
+        let gap = if t.icon.is_some() && !t.text.is_empty() { theme::abstand::S } else { 0.0 };
         let mut cx = tr.center().x - (tb + ib + gap) / 2.0;
         if let Some(ic) = t.icon {
             icon(&p, Rect::from_min_size(pos2(cx, tr.center().y - icon_g / 2.0), Vec2::splat(icon_g)), ic, farbe);
@@ -943,18 +899,20 @@ pub const FARBNAMEN: [&str; 11] = [
 
 pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
     let mut wahl = None;
-    let g = 18.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(6.0 * (g + 4.0), 2.0 * (g + 4.0)), Sense::hover());
+    let (g, l) = (theme::H_XS, theme::abstand::XS);
+    let (rect, _) = ui.allocate_exact_size(vec2(6.0 * (g + l), 2.0 * (g + l)), Sense::hover());
     for i in 0..theme::SPURFARBEN.len() {
-        let x = rect.left() + (i % 6) as f32 * (g + 4.0);
-        let y = rect.top() + (i / 6) as f32 * (g + 4.0);
+        let x = rect.left() + (i % 6) as f32 * (g + l);
+        let y = rect.top() + (i / 6) as f32 * (g + l);
         let fr = Rect::from_min_size(pos2(x, y), Vec2::splat(g));
         let name = FARBNAMEN.get(i).copied().unwrap_or("Farbe");
         let resp = ui.interact(fr, Id::unique(("farbwahl", i)), Sense::click()).on_hover_text(name);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i as u8 == aktuell, format!("Farbe {name}")));
-        ui.painter().rect_filled(fr, r(3.0), theme::SPURFARBEN[i]);
+        ui.painter().rect_filled(fr, theme::ecke_m(), theme::SPURFARBEN[i]);
         if i as u8 == aktuell || resp.hovered() {
-            ui.painter().rect_stroke(fr.expand(1.0), r(4.0), Stroke::new(1.5, theme::T_HI), egui::StrokeKind::Middle);
+            let ppp = ui.ctx().pixels_per_point();
+            let rahmen = crate::malen::px_rect(fr, ppp).expand(theme::linie_stark(ppp));
+            ui.painter().rect_stroke(rahmen, theme::ecke_m(), theme::strich_stark(ppp, theme::T_HI), egui::StrokeKind::Inside);
         }
         if resp.clicked() {
             wahl = Some(i as u8);
@@ -969,7 +927,7 @@ pub fn clip_farbwahl(ui: &mut Ui, aktuell: Option<u8>, spur_farbe: u8) -> Option
     if let Some(f) = farbwahl(ui, aktuell.unwrap_or(spur_farbe)) {
         return Some(Some(f));
     }
-    ui.add_space(4.0);
+    ui.add_space(theme::abstand::XS);
     let aktiv = aktuell.is_some();
     let label = if aktiv { "Wie Spur" } else { "Wie Spur (aktiv)" };
     if crate::malen::menue_eintrag(ui, label, "", aktiv).clicked() {
@@ -1007,13 +965,9 @@ const BAHN_RAND: f32 = 2.0;
 /// Am Ende des Streifens bleibt die Ecke frei, in der sich waagerechte und senkrechte Leiste
 /// treffen (macOS): Der Griff läuft nie hinein, die Bahn-Fläche reicht bis zum Rand.
 const BAHN_ECKE: f32 = BILDLAUF_B;
-/// Griff ruhend und beim Überfahren/Ziehen: hell und durchscheinend, damit er auf dunkler
-/// Fläche und auf farbigen Clips gleich lesbar ist; dazu eine dunkle 1-px-Kontur.
-pub const GRIFF: Color32 = Color32::from_rgba_premultiplied(0x74, 0x74, 0x78, 0xb8);
-pub const GRIFF_AKTIV: Color32 = Color32::from_rgba_premultiplied(0xa4, 0xa4, 0xaa, 0xe6);
-const GRIFF_KONTUR: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0x60);
-/// Bahn hinter dem Griff, nur beim Überfahren und Ziehen (macOS): fast deckendes Panel.
-const BAHN: Color32 = Color32::from_rgba_premultiplied(0x1f, 0x1f, 0x21, 0xe0);
+/// Farben der Bildlaufleiste stehen im Thema (`theme::BILDLAUF_*`).
+pub use crate::theme::{BILDLAUF_GRIFF as GRIFF, BILDLAUF_GRIFF_AKTIV as GRIFF_AKTIV};
+use crate::theme::{BILDLAUF_BAHN as BAHN, BILDLAUF_KONTUR as GRIFF_KONTUR};
 
 /// So lange bleibt die Leiste nach dem letzten Anlass voll sichtbar (macOS: etwa 1 s) …
 pub const BILDLAUF_STEHZEIT: f64 = 1.0;
@@ -1351,12 +1305,16 @@ mod tests {
     #[test]
     fn linien_aufs_raster() {
         assert_eq!(linienbreite(1.0), 1.0);
-        assert!((linienbreite(1.7) - 2.0 / 1.7).abs() < 1e-6);
-        // 1,0: Pixelmitte
+        // 1,7 (DP-2): genau ein Gerätepixel, keine unscharfe 1,7-Pixel-Linie
+        assert!((linienbreite(1.7) - 1.0 / 1.7).abs() < 1e-6);
+        assert!((linienbreite(2.0) - 1.0).abs() < 1e-6);
+        // 1 px breit → Pixelmitte, auf beiden Monitoren
         assert_eq!(linie_lage(10.2, 1.0), 10.5);
-        // 1,7: 2 px breit → Pixelkante
         let y = linie_lage(10.2, 1.7);
-        assert!(((y * 1.7) - (y * 1.7).round()).abs() < 1e-4);
+        assert!((((y * 1.7) - 0.5) - ((y * 1.7) - 0.5).round()).abs() < 1e-4);
+        // 2,0: 2 px breit → Pixelkante
+        let y = linie_lage(10.2, 2.0);
+        assert!(((y * 2.0) - (y * 2.0).round()).abs() < 1e-4);
     }
 
     #[test]
