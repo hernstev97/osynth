@@ -325,6 +325,8 @@ pub struct Bandregler {
     tief: f64,
     hoch: f64,
     quelle: DynQuelle,
+    /// Dynamik umgehen: Der Regler ruht (blendet aus), das Band bleibt statisch
+    umgehen: bool,
     /// Der EQ rechnet in linearer Phase: Die Bänder filtern nicht selbst (ihre Kurve steckt im
     /// Kern der Faltung), der Regler mischt deshalb gegen den Durchlass (siehe [`Bandregler::linear`])
     linear: bool,
@@ -358,6 +360,8 @@ pub struct Bandregler {
     /// Betrag des Versatzes im Augenblick, dB (ohne Skalierung), und der Pegel am Detektor
     betrag_db: f64,
     pegel_db: f64,
+    /// größter Pegel am Detektor seit dem letzten [`Bandregler::anzeige`]
+    pegel_max_db: f64,
     /// Eingang des Bands im laufenden Stück
     vor_l: [f64; TAKT],
     vor_r: [f64; TAKT],
@@ -387,6 +391,7 @@ impl Bandregler {
             tief: eq_param::AUSLOESER_MIN,
             hoch: eq_param::AUSLOESER_MAX,
             quelle: DynQuelle::Eigen,
+            umgehen: false,
             linear: false,
             lauf: None,
             blende: Rampe::neu(0.0, BLENDE_S, abtastrate),
@@ -410,6 +415,7 @@ impl Bandregler {
             spitze2: 0.0,
             betrag_db: 0.0,
             pegel_db: -200.0,
+            pegel_max_db: -200.0,
             vor_l: [0.0; TAKT],
             vor_r: [0.0; TAKT],
             abtastrate,
@@ -453,6 +459,7 @@ impl Bandregler {
             DYN_AUSLOESER => self.ausloeser = if wert >= 0.5 { DynAusloeser::Frei } else { DynAusloeser::Band },
             AUSLOESER_TIEF => self.tief = wert,
             AUSLOESER_HOCH => self.hoch = wert,
+            DYN_UMGEHEN => self.umgehen = wert >= 0.5,
             _ => {}
         }
     }
@@ -468,7 +475,7 @@ impl Bandregler {
 
     /// Soll der Regler wirken?
     fn soll(&self) -> bool {
-        self.benutzt && self.an && self.modus == DynModus::Band && self.typ.kann_dynamik() && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0)
+        self.benutzt && self.an && !self.umgehen && self.modus == DynModus::Band && self.typ.kann_dynamik() && (self.dynamik_db.wert() != 0.0 || self.dynamik_db.ziel_wert() != 0.0)
     }
 
     fn aufbau(&self) -> Aufbau {
@@ -499,6 +506,15 @@ impl Bandregler {
     /// Pegel am Detektor im Augenblick in dBFS (für Tests und Anzeige).
     pub fn pegel_db(&self) -> f64 {
         self.pegel_db
+    }
+
+    /// Für die Anzeige: Pegel am Detektor im Augenblick, der größte seit dem letzten Aufruf und
+    /// die wirksame Schwelle, alles in dBFS; `None`, solange der Regler nicht läuft.
+    pub fn anzeige(&mut self) -> Option<(f64, f64, f64)> {
+        self.lauf?;
+        let spitze = self.pegel_max_db.max(self.pegel_db);
+        self.pegel_max_db = -200.0;
+        Some((self.pegel_db, spitze, self.schwelle_db()))
     }
 
     /// Schwelle im Augenblick in dBFS (die eingestellte oder die automatische).
@@ -652,6 +668,9 @@ impl Bandregler {
         let spitze2 = if self.spitze2.is_finite() { self.spitze2 } else { 0.0 };
         self.spitze2 = 0.0;
         self.pegel_db = 10.0 * spitze2.max(1e-30).log10();
+        if self.pegel_db > self.pegel_max_db {
+            self.pegel_max_db = self.pegel_db;
+        }
         let schwelle = if self.schwelle_auto {
             self.auto.schritt(self.pegel_db, UNTERTAKT as f64 / self.abtastrate, self.anstieg);
             self.auto.schwelle_db(dynamik)

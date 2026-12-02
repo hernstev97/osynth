@@ -69,6 +69,7 @@
 //! Alle Puffer entstehen beim Anlegen. Je Spektrum zwei bis sechs FFTs der Fensterlänge; die
 //! Arbeit fällt alle `Fenster / 8` Samples in einem Stück an.
 use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, detektor_guete, guete_vorbild};
+use super::anzeige::{EqAnzeige, SPEKTRAL_PUNKTE};
 use super::soll;
 use crate::bausteine::glaettung::Einpol;
 use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_FLANKEN, EqAufloesung, EqBand, EqKanal, EqTyp, eq_param, eq_spektral_fenster};
@@ -207,6 +208,8 @@ struct Einstellung {
     quelle: DynQuelle,
     dichte: f64,
     neigung: bool,
+    /// Dynamik umgehen: Das Band regelt nicht
+    umgehen: bool,
 }
 
 impl Default for Einstellung {
@@ -232,6 +235,7 @@ impl Default for Einstellung {
             quelle: DynQuelle::Eigen,
             dichte: 0.5,
             neigung: true,
+            umgehen: false,
         }
     }
 }
@@ -239,7 +243,7 @@ impl Default for Einstellung {
 impl Einstellung {
     /// Regelt das Band spektral?
     fn aktiv(&self) -> bool {
-        self.benutzt && self.an && self.modus == DynModus::Spektral && self.typ.kann_dynamik() && self.dynamik_db != 0.0
+        self.benutzt && self.an && !self.umgehen && self.modus == DynModus::Spektral && self.typ.kann_dynamik() && self.dynamik_db != 0.0
     }
 
     /// Was die Kurven je Frequenz bestimmt (ändert sich das, werden sie neu gerechnet).
@@ -266,6 +270,16 @@ struct BandZustand {
     anzeige_db: f64,
     /// regelt gerade irgendeine Linie?
     regelt: bool,
+    /// für die Anzeige: Pegel der lautesten Frequenz nach dem Gewicht des Auslösers und die
+    /// wirksame Schwelle, dBFS
+    pegel_db: f64,
+    schwelle_db: f64,
+    /// für die Anzeige: Regelung je Stützstelle in dB mit Vorzeichen, die Grenzen der
+    /// Stützstellen in Linien (Stützstelle i deckt die Linien `grenze[i]` … `grenze[i + 1] − 1`)
+    /// und ob seit dem letzten Abholen ein neues Spektrum da ist
+    kurve: [f32; SPEKTRAL_PUNKTE],
+    grenze: [u32; SPEKTRAL_PUNKTE + 1],
+    kurve_neu: bool,
 }
 
 /// Der rechnende Teil der Stufe (alle Puffer).
@@ -309,6 +323,8 @@ struct Kern {
     seite_da: bool,
     /// Faktor auf die Breite der Umgebung (Auflösung)
     breite_mal: f64,
+    /// Die Oberfläche zeigt das Gerät groß: Pegel und Kurven für die Anzeige mitrechnen
+    anzeigen: bool,
 }
 
 impl Kern {
@@ -362,10 +378,16 @@ impl Kern {
                     auto: AutoBezug::default(),
                     anzeige_db: 0.0,
                     regelt: false,
+                    pegel_db: -200.0,
+                    schwelle_db: -200.0,
+                    kurve: [0.0; SPEKTRAL_PUNKTE],
+                    grenze: [0; SPEKTRAL_PUNKTE + 1],
+                    kurve_neu: false,
                 })
                 .collect(),
             seite_da: false,
             breite_mal: 1.0,
+            anzeigen: false,
         }
     }
 
@@ -415,6 +437,18 @@ impl Kern {
         }
         b.von = von;
         b.bis = bis;
+        // Stützstellen der Anzeige: gleichmäßig über den Logarithmus von der ersten bis zur
+        // letzten Linie des Bands; jede deckt die Linien bis zur Mitte zur nächsten
+        if von <= bis {
+            let (lo, hi) = ((von.max(1)) as f64, (bis.max(von.max(1)) as f64).max(von.max(1) as f64 + 1e-9));
+            let verhaeltnis = hi / lo;
+            b.grenze[0] = von as u32;
+            for i in 1..SPEKTRAL_PUNKTE {
+                let mitte = lo * verhaeltnis.powf((i as f64 - 0.5) / (SPEKTRAL_PUNKTE - 1) as f64);
+                b.grenze[i] = (mitte.ceil() as usize).clamp(von, bis + 1) as u32;
+            }
+            b.grenze[SPEKTRAL_PUNKTE] = bis as u32 + 1;
+        }
         // was außerhalb des neuen Bereichs noch regelte, ist weg
         for k in 0..linien {
             if k < von || k > bis {
@@ -544,17 +578,21 @@ impl Kern {
             }
             // --- Schwelle ---
             let betrag_max = e.dynamik_db.abs();
-            let schwelle = if e.schwelle_auto {
-                let mut lautester = -200.0f64;
+            let mut lautester = -200.0f64;
+            if e.schwelle_auto || self.anzeigen {
                 for k in b.von..=b.bis {
                     let p = 10.0 * self.umgebung[k].max(1e-30).log10() + b.ausloeser_db[k] as f64;
                     lautester = lautester.max(p);
                 }
+            }
+            let schwelle = if e.schwelle_auto {
                 b.auto.schritt(lautester, dt, anstieg);
                 b.auto.schwelle_mit_boden_db(e.dynamik_db, AUTO_BODEN_DB)
             } else {
                 e.schwelle_db
             };
+            b.pegel_db = lautester;
+            b.schwelle_db = schwelle;
             // --- Kennlinie und Zeiten je Linie ---
             let p = e.attack.clamp(0.0, 1.0);
             let attack = Einpol::koeffizient(ATTACK_S.0 + ATTACK_S.1 * p.powi(4), rate);
@@ -591,6 +629,23 @@ impl Kern {
             }
             b.regelt = regelt;
             b.anzeige_db = vorzeichen * groesster;
+            if self.anzeigen {
+                // je Stützstelle die stärkste Regelung ihrer Linien; ohne Linie die der nächsten
+                for i in 0..SPEKTRAL_PUNKTE {
+                    let (von, bis) = (b.grenze[i] as usize, b.grenze[i + 1] as usize);
+                    let mut staerkste = 0.0f64;
+                    if von < bis {
+                        for k in von..bis.min(b.bis + 1) {
+                            staerkste = staerkste.max(b.betrag[k] as f64 * b.gewicht[k] as f64);
+                        }
+                    } else {
+                        let k = von.clamp(b.von, b.bis);
+                        staerkste = b.betrag[k] as f64 * b.gewicht[k] as f64;
+                    }
+                    b.kurve[i] = (vorzeichen * staerkste * skalierung) as f32;
+                }
+                b.kurve_neu = true;
+            }
             if regelt {
                 self.weg_aktiv[weg] = true;
             }
@@ -700,6 +755,7 @@ impl Stufe {
             AUSLOESER_HOCH => e.hoch = wert,
             SPEKTRAL_DICHTE => e.dichte = wert,
             SPEKTRAL_NEIGUNG => e.neigung = wert >= 0.5,
+            DYN_UMGEHEN => e.umgehen = wert >= 0.5,
             _ => {}
         }
     }
@@ -758,6 +814,39 @@ impl Stufe {
     #[inline]
     pub fn takt(&mut self, skalierung: f64) {
         self.skalierung = skalierung;
+    }
+
+    /// Im Takt des EQ: Soll die Stufe für die Anzeige mitrechnen (Pegel und Kurven)?
+    #[inline]
+    pub fn anzeigen(&mut self, an: bool) {
+        if let Some(k) = &mut self.kern {
+            k.anzeigen = an;
+        }
+    }
+
+    /// Für die Anzeige: Pegel am Auslöser (lauteste Frequenz im Band nach dem Gewicht des
+    /// Auslösers) und wirksame Schwelle des spektralen Bands `platz` in dBFS; `None`, wenn das
+    /// Band nicht spektral regelt.
+    pub fn band_anzeige(&self, platz: usize) -> Option<(f64, f64)> {
+        let k = self.kern.as_ref()?;
+        self.einstellungen[platz].aktiv().then(|| (k.baender[platz].pegel_db, k.baender[platz].schwelle_db))
+    }
+
+    /// Für die Anzeige: die Regelung je Frequenz aller spektralen Bänder schreiben (nur was
+    /// sich seit dem letzten Aufruf geändert hat).
+    pub fn kurven_schreiben(&mut self, az: &EqAnzeige) {
+        let Some(k) = &mut self.kern else { return };
+        let je_linie = self.abtastrate / k.n as f64;
+        for (platz, (b, e)) in k.baender.iter_mut().zip(&self.einstellungen).enumerate() {
+            let Some(kurve) = az.spektral(platz as u8) else { return };
+            if !e.aktiv() || b.von > b.bis {
+                kurve.leeren();
+                b.kurve_neu = false;
+            } else if b.kurve_neu {
+                b.kurve_neu = false;
+                kurve.schreiben((b.von.max(1) as f64 * je_linie) as f32, (b.bis as f64 * je_linie) as f32, &b.kurve);
+            }
+        }
     }
 
     pub fn zuruecksetzen(&mut self) {

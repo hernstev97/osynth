@@ -65,6 +65,7 @@ use phase::Phase;
 
 pub mod abhoerer;
 pub mod angleich;
+pub mod anzeige;
 pub mod band;
 pub mod bandregler;
 pub mod charakter;
@@ -235,6 +236,10 @@ pub struct KanalEq {
     spektral: spektral::Stufe,
     /// Q2: Abhören eines Bands oder seines Auslösers (rechnet neben dem EQ, blendet am Ende um)
     abhoerer: abhoerer::Abhoerer,
+    /// Q2: „Dynamik umgehen“ je Band und die eingestellte Dynamik (für die klassische Dynamik,
+    /// die im Band selbst rechnet: umgangen bekommt das Band die Dynamik 0)
+    dyn_umgehen: [bool; EQ_BAENDER],
+    dyn_wert: [f64; EQ_BAENDER],
     skalierung: Rampe,
     ausgang_db: Rampe,
     auto_gain: bool,
@@ -287,6 +292,8 @@ impl KanalEq {
             regler: (0..EQ_BAENDER).map(|_| bandregler::Bandregler::neu(abtastrate)).collect(),
             spektral: spektral::Stufe::neu(abtastrate),
             abhoerer: abhoerer::Abhoerer::neu(abtastrate),
+            dyn_umgehen: [false; EQ_BAENDER],
+            dyn_wert: [0.0; EQ_BAENDER],
             skalierung: Rampe::neu(1.0, GLEITZEIT_S, takt_rate),
             ausgang_db: Rampe::neu(0.0, GLEITZEIT_S, takt_rate),
             auto_gain: false,
@@ -430,6 +437,20 @@ impl KanalEq {
             az.setzen((b.versatz_db() + z.versatz_db() + spektral) as f32);
         }
         self.spektral.takt(skalierung);
+        // Q2: Anzeige der Dynamik (Pegel am Auslöser, wirksame Schwelle, Regelung je Frequenz),
+        // nur solange die Oberfläche das Gerät groß zeigt
+        let zeigen = anzeige.analyzer_an.load(std::sync::atomic::Ordering::Relaxed);
+        self.spektral.anzeigen(zeigen);
+        if zeigen {
+            for (platz, (b, z)) in self.baender.iter().zip(self.regler.iter_mut()).enumerate() {
+                let werte = z.anzeige().or_else(|| b.dyn_anzeige().map(|(p, s)| (p, p, s))).or_else(|| self.spektral.band_anzeige(platz).map(|(p, s)| (p, p, s)));
+                match werte {
+                    Some((pegel, spitze, schwelle)) => anzeige.eq.pegel_schreiben(platz, pegel, spitze, schwelle),
+                    None => anzeige.eq.pegel_leeren(platz),
+                }
+            }
+            self.spektral.kurven_schreiben(&anzeige.eq);
+        }
         self.abhoerer.takt();
         if self.phase.is_some() {
             let stand = self.stand();
@@ -606,6 +627,12 @@ impl Geraet for KanalEq {
             }
             let Some(b) = self.baender.get_mut(platz as usize) else { return };
             match k {
+                // Q2: Dynamik umgehen. Bandregler und spektrale Stufe wissen es schon; die
+                // klassische Dynamik im Band bekommt die Dynamik 0 (gleitet)
+                DYN_UMGEHEN => {
+                    self.dyn_umgehen[platz as usize] = wert >= 0.5;
+                    b.dynamik(if wert >= 0.5 { 0.0 } else { self.dyn_wert[platz as usize] });
+                }
                 DYN_MODUS => b.dyn_fremd = wert >= 0.5,
                 FORM => b.typ(EqTyp::aus_index(wert.round().max(0.0) as usize)),
                 STEILWAND => b.steilwand(wert >= 0.5),
@@ -656,7 +683,10 @@ impl Geraet for KanalEq {
             Q => b.q(wert),
             FLANKE => b.flanke(stufe),
             KANAL => b.kanal(EqKanal::ALLE[stufe.min(EqKanal::ALLE.len() - 1)]),
-            DYNAMIK => b.dynamik(wert),
+            DYNAMIK => {
+                self.dyn_wert[platz as usize] = wert;
+                b.dynamik(if self.dyn_umgehen[platz as usize] { 0.0 } else { wert });
+            }
             SCHWELLE => b.dyn_e.schwelle_db = wert,
             SCHWELLE_AUTO => b.dyn_e.schwelle_auto = an,
             ATTACK => b.dyn_e.attack_ms = wert,

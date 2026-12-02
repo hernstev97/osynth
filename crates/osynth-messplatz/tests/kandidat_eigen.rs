@@ -56,7 +56,7 @@ fn kanal_eq_parameter_und_info() {
     let liste = k.parameter().unwrap();
     // je Band die 14 Parameter des ersten Blocks, dazu Form und Steilwand im zweiten (ab ID 400)
     // neun globale, 14 im ersten Block des Bands, im zweiten 2 von Q1 und 8 von Q2 (Dynamik)
-    assert_eq!(liste.len(), 9 + eq_param::BELEGT as usize + 2 + 8);
+    assert_eq!(liste.len(), 9 + eq_param::BELEGT as usize + 2 + 9);
     let p = |id: u32| liste.iter().find(|p| p.id == id).unwrap();
     assert_eq!((p(eq_param::band(0, eq_param::BENUTZT)).text.as_str(), p(eq_param::band(0, eq_param::AN)).text.as_str()), ("An", "An"));
     assert_eq!((p(frequenz).name.as_str(), p(frequenz).text.as_str(), p(frequenz).stufen), ("Band 1 Frequenz", "1,00 kHz", 0));
