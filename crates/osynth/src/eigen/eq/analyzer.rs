@@ -76,6 +76,8 @@ struct Speicher {
     lage: (f32, f32, f64, usize),
     /// Breite des ganzen Displays (über sie läuft die Frequenzachse)
     achse_b: f32,
+    /// je Quelle: Ohne neue Samples hat sich zuletzt nichts mehr bewegt (ausgeklungen)
+    ruht: [bool; 3],
     kollision: Vec<f32>,
     ruhe: Option<(Pos2, f64)>,
     gefroren: Option<Gefroren>,
@@ -95,6 +97,7 @@ fn speicher(ctx: &egui::Context, plugin_id: &str, punkte: usize) -> Arc<Mutex<Sp
                 spalten: Default::default(),
                 lage: (0.0, 0.0, 0.0, 0),
                 achse_b: 1.0,
+                ruht: [false; 3],
                 kollision: Vec::new(),
                 ruhe: None,
                 gefroren: None,
@@ -285,6 +288,7 @@ pub(crate) fn zeichnen(ui: &Ui, p: &egui::Painter, plan: &Plan, e: &EqEinstellun
         for i in 0..3 {
             if !an[i] {
                 s.spalten[i].clear();
+                s.ruht[i] = false;
                 continue;
             }
             let (abgriff, rate) = match (i, fremd) {
@@ -295,10 +299,9 @@ pub(crate) fn zeichnen(ui: &Ui, p: &egui::Painter, plan: &Plan, e: &EqEinstellun
             };
             let neu = s.spektren[i].aktualisieren(abgriff, rate, dt);
             lebt |= neu;
-            // Spalten nur neu rechnen, wenn sich etwas geändert hat: neue Samples, Abfall einer
-            // sichtbaren Kurve, anderes Fenster
-            let sichtbar = s.spalten[i].iter().any(|d| *d > spektrum::BODEN_DB + 0.5);
-            if neu || neu_lage || s.spalten[i].len() != n + 1 || (sichtbar && dt > 0.0) {
+            // Spalten nur neu rechnen, wenn sich etwas geändert haben kann: neue Samples, eine
+            // Kurve, die noch abfällt, anderes Fenster. Ist sie ausgeklungen, ruht die Quelle.
+            if neu || neu_lage || s.spalten[i].len() != n + 1 || (!s.ruht[i] && dt > 0.0) {
                 let sp = &s.spektren[i];
                 let zusatz = (az.neigung as f32) - spektrum::NEIGUNG_DB_OKT;
                 let roh: Vec<f32> = (0..=n)
@@ -308,8 +311,11 @@ pub(crate) fn zeichnen(ui: &Ui, p: &egui::Painter, plan: &Plan, e: &EqEinstellun
                         sp.db_bereich(f0, f1) + zusatz * (((f0 + f1) * 0.5).max(1.0) / 1000.0).log2()
                     })
                     .collect();
-                s.spalten[i] = kurve::glaetten(&roh, 3);
-                lebt |= s.spalten[i].iter().any(|d| *d > -az.bereich_db as f32 - 20.0) && dt > 0.0;
+                let neue_spalten = kurve::glaetten(&roh, 3);
+                let bewegt = neue_spalten != s.spalten[i];
+                s.ruht[i] = !neu && !bewegt;
+                lebt |= bewegt && !neu_lage;
+                s.spalten[i] = neue_spalten;
             }
         }
         // Kollisionen: eigenes Spektrum (nach dem EQ, sonst davor) gegen das externe

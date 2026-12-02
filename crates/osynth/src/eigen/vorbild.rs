@@ -976,16 +976,21 @@ pub fn schieber(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, name: &str, info
 
 /// Senkrechter Schieber mit Verlauf (Schwelle): Bahn von `unten` nach `oben` gefärbt, eine helle
 /// Marke bei `wert` (0 unten … 1 oben), dahinter optional ein Pegel `pegel` (0…1), der die
-/// Bahn bis dorthin aufhellt. Ziehen, Mausrad. Liefert Antwort und neuen Wert.
+/// Bahn bis dorthin aufhellt. Klicken und Ziehen setzen die Marke an die Maus (Umschalt: fein,
+/// relativ), dazu das Mausrad. Liefert Antwort und neuen Wert.
 #[allow(clippy::too_many_arguments)]
 pub fn schieber_senkrecht(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, name: &str, info_wert: f64, wert: f64, pegel: Option<f32>, farben: (Color32, Color32)) -> (Response, f64) {
     let flaeche = rect.expand2(vec2(7.0, 2.0));
     let mut resp = ui.interact(flaeche, id, Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::slider(true, info_wert, name));
     let mut neu = wert;
-    if resp.dragged() {
-        let teiler = rect.height().max(1.0) as f64 * if fein(ui) { 10.0 } else { 1.0 };
-        neu = (neu - resp.drag_delta().y as f64 / teiler).clamp(0.0, 1.0);
+    if fein(ui) && resp.dragged() {
+        neu = (neu - resp.drag_delta().y as f64 / (rect.height().max(1.0) as f64 * 10.0)).clamp(0.0, 1.0);
+    } else if (resp.dragged() || resp.clicked())
+        && let Some(m) = resp.interact_pointer_pos()
+    {
+        // die Marke folgt der Maus
+        neu = ((rect.bottom() - m.y) / rect.height().max(1.0)).clamp(0.0, 1.0) as f64;
     }
     let rad = widgets::mausrad(ui, &resp) as f64;
     if rad != 0.0 {

@@ -545,7 +545,10 @@ fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, tite
     let mut zu = false;
     let rahmen = egui::Frame::new().fill(theme::PANEL).stroke(theme::strich(ctx.pixels_per_point(), theme::FENSTER_RAND)).corner_radius(theme::ecke_l());
     let schirm = ctx.content_rect();
-    let groesse = f.start.min(schirm.size() - vec2(40.0, 40.0));
+    // der Rahmen liegt innen: Beim Kanal-EQ kommt er obendrauf, damit sein Inhalt die Größe des
+    // Vorbilds hat (die anderen Geräte behalten ihre Maße)
+    let rand = if art == EigenArt::KanalEq { egui::Vec2::splat(2.0 * theme::linie(ctx.pixels_per_point())) } else { egui::Vec2::ZERO };
+    let groesse = (f.start + rand).min(schirm.size() - vec2(40.0, 40.0));
     let antwort = egui::Window::new(titel)
         .id(Id::unique(("osynth-eigen-fenster", f.schluessel)))
         .title_bar(false)
@@ -568,7 +571,7 @@ fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, tite
         ctx.move_to_top(antwort.response.layer_id);
     }
     offen(ctx, |o| {
-        o.groessen.insert(art, rect.size());
+        o.groessen.insert(art, rect.size() - rand);
     });
     // Tastatur: Das Fenster, in das zuletzt geklickt wurde, bekommt Entf und Esc
     if let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
