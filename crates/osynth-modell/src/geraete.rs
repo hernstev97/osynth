@@ -31,6 +31,8 @@ pub const KOMP_KENNUNG: &str = "osynth.kompressor";
 pub const WERKZEUG_KENNUNG: &str = "osynth.werkzeug";
 /// `Plugin::plugin_id` des Limiters (OSY-60)
 pub const LIMITER_KENNUNG: &str = "osynth.limiter";
+/// `Plugin::plugin_id` der Multiband-Dynamik (OSY-61)
+pub const MULTIBAND_KENNUNG: &str = "osynth.multiband";
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -42,6 +44,7 @@ pub enum EigenGeraet {
     Kompressor(KompEinstellung),
     Werkzeug(WerkzeugEinstellung),
     Limiter(LimiterEinstellung),
+    Multiband(MbEinstellung),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -51,10 +54,11 @@ pub enum EigenArt {
     Kompressor,
     Werkzeug,
     Limiter,
+    Multiband,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 4] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter];
+    pub const ALLE: [EigenArt; 5] = [EigenArt::KanalEq, EigenArt::Kompressor, EigenArt::Werkzeug, EigenArt::Limiter, EigenArt::Multiband];
 
     pub fn kennung(self) -> &'static str {
         match self {
@@ -62,6 +66,7 @@ impl EigenArt {
             EigenArt::Kompressor => KOMP_KENNUNG,
             EigenArt::Werkzeug => WERKZEUG_KENNUNG,
             EigenArt::Limiter => LIMITER_KENNUNG,
+            EigenArt::Multiband => MULTIBAND_KENNUNG,
         }
     }
 
@@ -76,6 +81,7 @@ impl EigenArt {
             EigenArt::Kompressor => "Kompressor",
             EigenArt::Werkzeug => "Kanal-Werkzeug",
             EigenArt::Limiter => "Limiter",
+            EigenArt::Multiband => MB_NAME,
         }
     }
 
@@ -86,6 +92,7 @@ impl EigenArt {
             EigenArt::Kompressor => EigenGeraet::Kompressor(KompEinstellung::default()),
             EigenArt::Werkzeug => EigenGeraet::Werkzeug(WerkzeugEinstellung::default()),
             EigenArt::Limiter => EigenGeraet::Limiter(LimiterEinstellung::default()),
+            EigenArt::Multiband => EigenGeraet::Multiband(MbEinstellung::default()),
         }
     }
 
@@ -96,6 +103,7 @@ impl EigenArt {
             EigenArt::Kompressor => komp_param::ANZAHL,
             EigenArt::Werkzeug => werkzeug_param::ANZAHL,
             EigenArt::Limiter => limiter_param::ANZAHL,
+            EigenArt::Multiband => multiband_param::ANZAHL,
         }
     }
 }
@@ -107,6 +115,7 @@ impl EigenGeraet {
             EigenGeraet::Kompressor(_) => EigenArt::Kompressor,
             EigenGeraet::Werkzeug(_) => EigenArt::Werkzeug,
             EigenGeraet::Limiter(_) => EigenArt::Limiter,
+            EigenGeraet::Multiband(_) => EigenArt::Multiband,
         }
     }
 
@@ -118,6 +127,7 @@ impl EigenGeraet {
             EigenGeraet::Kompressor(k) => k.wert(id),
             EigenGeraet::Werkzeug(w) => w.wert(id),
             EigenGeraet::Limiter(l) => l.wert(id),
+            EigenGeraet::Multiband(m) => m.wert(id),
         }
     }
 
@@ -132,6 +142,7 @@ impl EigenGeraet {
             EigenGeraet::Kompressor(k) => k.setzen(id, w),
             EigenGeraet::Werkzeug(g) => g.setzen(id, w),
             EigenGeraet::Limiter(l) => l.setzen(id, w),
+            EigenGeraet::Multiband(m) => m.setzen(id, w),
         }
         true
     }
@@ -160,6 +171,10 @@ impl EigenGeraet {
                     // der Rechenstand ist kein Regler (er hält alte Projekte klanggleich)
                     (_, Some((band, k))) => e.band(band).is_some() && k != eq_param::STAND,
                     _ => true,
+                },
+                EigenGeraet::Multiband(m) => match multiband_param::zerlegen(id) {
+                    Some((band, _)) => m.band(band).is_some(),
+                    None => true,
                 },
                 EigenGeraet::Kompressor(_) | EigenGeraet::Werkzeug(_) | EigenGeraet::Limiter(_) => true,
             })
@@ -344,6 +359,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Kompressor => komp_param::bereich(id),
         EigenArt::Werkzeug => werkzeug_param::bereich(id),
         EigenArt::Limiter => limiter_param::bereich(id),
+        EigenArt::Multiband => multiband_param::bereich(id),
     }
 }
 
@@ -354,6 +370,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Kompressor => komp_param::name(id).map(str::to_string),
         EigenArt::Werkzeug => werkzeug_param::name(id).map(str::to_string),
         EigenArt::Limiter => limiter_param::name(id).map(str::to_string),
+        EigenArt::Multiband => multiband_param::name(id),
     }
 }
 
@@ -2116,6 +2133,541 @@ pub mod limiter_param {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Multiband-Dynamik (OSY-61): bis zu sechs frei gesetzte Bänder
+// ---------------------------------------------------------------------------
+
+/// Anzeigename der Multiband-Dynamik. **Die eine Stelle für den Namen** (Frage an Steven).
+pub const MB_NAME: &str = "Multiband";
+
+/// Höchstzahl der Bänder (Plätze 0…5). Fest, weil jede Parameter-ID einen Platz nennt.
+pub const MB_BAENDER: usize = 6;
+
+/// Wie die Bänder getrennt werden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MbModus {
+    /// ohne Aufteilung: Jedes Band ist ein minimalphasiges Filter, dessen Gain dem Pegel folgt.
+    /// Ohne Pegeländerung ist das Gerät in Betrag und Phase neutral; Latenz nur der Lookahead.
+    #[default]
+    Dynamisch,
+    /// linearphasige Bandfilter (FIR): keine Phasenänderung, dafür zusätzliche Latenz
+    Linear,
+    /// klassische Frequenzweiche: Die Summe der Bänder ist ein Allpass
+    Minimal,
+}
+
+impl MbModus {
+    pub const ALLE: [MbModus; 3] = [MbModus::Dynamisch, MbModus::Linear, MbModus::Minimal];
+    pub const NAMEN: [&'static str; 3] = ["Dynamisch", "Linear", "Minimal"];
+
+    pub fn name(self) -> &'static str {
+        MbModus::NAMEN[self as usize]
+    }
+
+    pub fn aus_index(i: usize) -> MbModus {
+        MbModus::ALLE[i.min(2)]
+    }
+}
+
+/// Überabtastung der Multiband-Dynamik (linearphasig).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MbUeberabtastung {
+    #[default]
+    Aus,
+    X2,
+    X4,
+}
+
+impl MbUeberabtastung {
+    pub const ALLE: [MbUeberabtastung; 3] = [MbUeberabtastung::Aus, MbUeberabtastung::X2, MbUeberabtastung::X4];
+    pub const NAMEN: [&'static str; 3] = ["Aus", "2×", "4×"];
+
+    pub fn faktor(self) -> usize {
+        1 << (self as usize)
+    }
+
+    pub fn aus_index(i: usize) -> MbUeberabtastung {
+        MbUeberabtastung::ALLE[i.min(2)]
+    }
+}
+
+/// Kompression oder Expansion. Zusammen mit dem Vorzeichen des Bereichs ergeben sich vier
+/// Arbeitsweisen: Kompression mit negativem Bereich senkt ab, was über der Schwelle liegt
+/// (abwärts); mit positivem hebt sie an, was darunter liegt (aufwärts). Expansion mit negativem
+/// Bereich senkt ab, was unter der Schwelle liegt (abwärts, Gate); mit positivem hebt sie an,
+/// was darüber liegt (aufwärts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MbArt {
+    #[default]
+    Kompression,
+    Expansion,
+}
+
+impl MbArt {
+    pub const NAMEN: [&'static str; 2] = ["Kompression", "Expansion"];
+}
+
+/// Welchen Teil des Stereosignals ein Band bearbeitet, wenn die Kopplung über 100 % steht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MbKanal {
+    #[default]
+    Mitte,
+    Seite,
+}
+
+impl MbKanal {
+    pub const NAMEN: [&'static str; 2] = ["Mitte", "Seite"];
+}
+
+/// Ein Band der Multiband-Dynamik. Wertebereiche: [`multiband_param::bereich`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MbBand {
+    /// Platz 0…5, eindeutig im Gerät; bestimmt die Parameter-IDs des Bands
+    pub platz: u8,
+    /// Band arbeitet (aus = neutral, bleibt aber angelegt)
+    #[serde(skip_serializing_if = "ist_wahr")]
+    pub an: bool,
+    /// untere Bandgrenze in Hz; an der unteren Bereichsgrenze (30 Hz) reicht das Band bis 0 Hz
+    pub von_hz: f64,
+    /// obere Bandgrenze in Hz; an der oberen Bereichsgrenze (30 kHz) reicht es bis ganz oben
+    pub bis_hz: f64,
+    /// Flankensteilheit der unteren Grenze in dB je Oktave (6 … 48; gerechnet in Schritten von 6)
+    pub flanke_unten: f64,
+    /// Flankensteilheit der oberen Grenze in dB je Oktave
+    pub flanke_oben: f64,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub art: MbArt,
+    /// dBFS
+    pub schwelle_db: f64,
+    /// größte Pegeländerung in dB; das Vorzeichen wählt abwärts (−) oder aufwärts (+), 0 = aus
+    pub bereich_db: f64,
+    /// 1 … 100 (:1)
+    pub ratio: f64,
+    /// Kniebreite in dB
+    pub knie_db: f64,
+    /// 0 … 1 (Anzeige in Prozent): die Zeiten hängen vom Programm ab
+    pub attack: f64,
+    /// 0 … 1
+    pub release: f64,
+    /// ms, wirkt nur mit [`MbEinstellung::lookahead_an`]
+    pub lookahead_ms: f64,
+    /// Pegel des Bands in dB
+    pub pegel_db: f64,
+    /// Balance des Bandpegels zwischen Mitte und Seite: −1 = nur Mitte … 0 … +1 = nur Seite
+    #[serde(skip_serializing_if = "ist_null")]
+    pub balance: f64,
+    /// Stereo-Kopplung: 0 = Kanäle getrennt … 1 = voll gekoppelt … 2 = nur Mitte bzw. Seite
+    /// ([`MbBand::kanal`]) wird bearbeitet
+    #[serde(skip_serializing_if = "ist_eins")]
+    pub kopplung: f64,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub kanal: MbKanal,
+    /// worauf das Band hört
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub quelle: DynQuelle,
+    /// eigener Frequenzbereich für die Erkennung (sonst der des Bands)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub sc_frei: bool,
+    pub sc_von_hz: f64,
+    pub sc_bis_hz: f64,
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub solo: bool,
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub stumm: bool,
+    /// Abhören: Am Ausgang liegt das Signal, auf das das Band hört
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub abhoeren: bool,
+}
+
+impl Default for MbBand {
+    fn default() -> Self {
+        MbBand::neu(0, 200.0, 2000.0)
+    }
+}
+
+impl MbBand {
+    /// Neues Band mit Werkseinstellungen (Bereich 0 dB: neutral) auf `platz`.
+    pub fn neu(platz: u8, von_hz: f64, bis_hz: f64) -> MbBand {
+        MbBand {
+            platz,
+            an: true,
+            von_hz,
+            bis_hz,
+            flanke_unten: 24.0,
+            flanke_oben: 24.0,
+            art: MbArt::Kompression,
+            schwelle_db: -18.0,
+            bereich_db: 0.0,
+            ratio: 4.0,
+            knie_db: 24.0,
+            attack: 0.2,
+            release: 0.2,
+            lookahead_ms: 1.0,
+            pegel_db: 0.0,
+            balance: 0.0,
+            kopplung: 1.0,
+            kanal: MbKanal::Mitte,
+            quelle: DynQuelle::Eigen,
+            sc_frei: false,
+            sc_von_hz: multiband_param::FREQ_MIN,
+            sc_bis_hz: multiband_param::FREQ_MAX,
+            solo: false,
+            stumm: false,
+            abhoeren: false,
+        }
+    }
+}
+
+/// Einstellungen der Multiband-Dynamik.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MbEinstellung {
+    /// Angelegte Bänder, nach `platz` aufsteigend, jeder Platz höchstens einmal
+    pub baender: Vec<MbBand>,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub modus: MbModus,
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ueberabtastung: MbUeberabtastung,
+    /// Lookahead für alle Bänder (20 ms Latenz); aus = keine Latenz, die Werte der Bänder ruhen
+    #[serde(skip_serializing_if = "ist_wahr")]
+    pub lookahead_an: bool,
+    /// skaliert die Pegeländerung aller Bänder (0 … 2, 1 = wie eingestellt)
+    #[serde(skip_serializing_if = "ist_eins")]
+    pub mix: f64,
+    /// Pegel vor der Bearbeitung, dB
+    #[serde(skip_serializing_if = "ist_null")]
+    pub eingang_db: f64,
+    /// Pegel am Ausgang, dB
+    #[serde(skip_serializing_if = "ist_null")]
+    pub ausgang_db: f64,
+    /// was der Analyzer zeigt (Ansicht, kein Klang)
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub analyzer: EqAnalyzer,
+}
+
+impl Default for MbEinstellung {
+    fn default() -> Self {
+        MbEinstellung {
+            baender: Vec::new(),
+            modus: MbModus::Dynamisch,
+            ueberabtastung: MbUeberabtastung::Aus,
+            lookahead_an: true,
+            mix: 1.0,
+            eingang_db: 0.0,
+            ausgang_db: 0.0,
+            analyzer: EqAnalyzer::default(),
+        }
+    }
+}
+
+impl MbEinstellung {
+    pub fn band(&self, platz: u8) -> Option<&MbBand> {
+        self.baender.iter().find(|b| b.platz == platz)
+    }
+
+    pub fn band_mut(&mut self, platz: u8) -> Option<&mut MbBand> {
+        self.baender.iter_mut().find(|b| b.platz == platz)
+    }
+
+    /// Kleinster freier Platz, `None` wenn alle sechs belegt sind.
+    pub fn freier_platz(&self) -> Option<u8> {
+        (0..MB_BAENDER as u8).find(|p| self.band(*p).is_none())
+    }
+
+    /// Band auf dem kleinsten freien Platz anlegen. Liefert den Platz.
+    pub fn band_anlegen(&mut self, von_hz: f64, bis_hz: f64) -> Option<u8> {
+        let platz = self.freier_platz()?;
+        self.baender.push(MbBand::neu(platz, von_hz, bis_hz));
+        self.baender.sort_by_key(|b| b.platz);
+        Some(platz)
+    }
+
+    pub fn band_entfernen(&mut self, platz: u8) -> Option<MbBand> {
+        let i = self.baender.iter().position(|b| b.platz == platz)?;
+        Some(self.baender.remove(i))
+    }
+
+    fn band_oder_anlegen(&mut self, platz: u8) -> &mut MbBand {
+        if self.band(platz).is_none() {
+            self.baender.push(MbBand::neu(platz, 200.0, 2000.0));
+            self.baender.sort_by_key(|b| b.platz);
+        }
+        self.band_mut(platz).expect("gerade angelegt")
+    }
+
+    fn wert(&self, id: u32) -> Option<f64> {
+        use multiband_param::*;
+        if let Some((platz, k)) = zerlegen(id) {
+            bereich(id)?;
+            let standard = MbBand::neu(platz, 200.0, 2000.0);
+            let b = self.band(platz);
+            if k == BENUTZT {
+                return Some(if b.is_some() { 1.0 } else { 0.0 });
+            }
+            let b = b.unwrap_or(&standard);
+            return Some(match k {
+                AN => b.an as u8 as f64,
+                VON => b.von_hz,
+                BIS => b.bis_hz,
+                FLANKE_UNTEN => b.flanke_unten,
+                FLANKE_OBEN => b.flanke_oben,
+                ART => b.art as u8 as f64,
+                SCHWELLE => b.schwelle_db,
+                BEREICH => b.bereich_db,
+                RATIO => b.ratio,
+                KNIE => b.knie_db,
+                ATTACK => b.attack,
+                RELEASE => b.release,
+                LOOKAHEAD => b.lookahead_ms,
+                PEGEL => b.pegel_db,
+                BALANCE => b.balance,
+                KOPPLUNG => b.kopplung,
+                KANAL => b.kanal as u8 as f64,
+                QUELLE => b.quelle as u8 as f64,
+                SC_FREI => b.sc_frei as u8 as f64,
+                SC_VON => b.sc_von_hz,
+                SC_BIS => b.sc_bis_hz,
+                SOLO => b.solo as u8 as f64,
+                STUMM => b.stumm as u8 as f64,
+                ABHOEREN => b.abhoeren as u8 as f64,
+                _ => return None,
+            });
+        }
+        Some(match id {
+            MODUS => self.modus as u8 as f64,
+            UEBERABTASTUNG => self.ueberabtastung as u8 as f64,
+            LOOKAHEAD_AN => self.lookahead_an as u8 as f64,
+            MIX => self.mix,
+            EINGANG => self.eingang_db,
+            AUSGANG => self.ausgang_db,
+            _ => return None,
+        })
+    }
+
+    /// `w` ist schon begrenzt und gerundet.
+    fn setzen(&mut self, id: u32, w: f64) {
+        use multiband_param::*;
+        let an = w >= 0.5;
+        if let Some((platz, k)) = zerlegen(id) {
+            if k == BENUTZT {
+                if an {
+                    self.band_oder_anlegen(platz);
+                } else {
+                    self.band_entfernen(platz);
+                }
+                return;
+            }
+            let b = self.band_oder_anlegen(platz);
+            match k {
+                AN => b.an = an,
+                VON => b.von_hz = w,
+                BIS => b.bis_hz = w,
+                FLANKE_UNTEN => b.flanke_unten = w,
+                FLANKE_OBEN => b.flanke_oben = w,
+                ART => b.art = if an { MbArt::Expansion } else { MbArt::Kompression },
+                SCHWELLE => b.schwelle_db = w,
+                BEREICH => b.bereich_db = w,
+                RATIO => b.ratio = w,
+                KNIE => b.knie_db = w,
+                ATTACK => b.attack = w,
+                RELEASE => b.release = w,
+                LOOKAHEAD => b.lookahead_ms = w,
+                PEGEL => b.pegel_db = w,
+                BALANCE => b.balance = w,
+                KOPPLUNG => b.kopplung = w,
+                KANAL => b.kanal = if an { MbKanal::Seite } else { MbKanal::Mitte },
+                QUELLE => b.quelle = if an { DynQuelle::Sidechain } else { DynQuelle::Eigen },
+                SC_FREI => b.sc_frei = an,
+                SC_VON => b.sc_von_hz = w,
+                SC_BIS => b.sc_bis_hz = w,
+                SOLO => b.solo = an,
+                STUMM => b.stumm = an,
+                ABHOEREN => b.abhoeren = an,
+                _ => {}
+            }
+            return;
+        }
+        match id {
+            MODUS => self.modus = MbModus::aus_index(w as usize),
+            UEBERABTASTUNG => self.ueberabtastung = MbUeberabtastung::aus_index(w as usize),
+            LOOKAHEAD_AN => self.lookahead_an = an,
+            MIX => self.mix = w,
+            EINGANG => self.eingang_db = w,
+            AUSGANG => self.ausgang_db = w,
+            _ => {}
+        }
+    }
+}
+
+/// Parameter-IDs der Multiband-Dynamik. Global: `0..16`. Band auf Platz `p`:
+/// `16 + p·32 + k` mit den Konstanten `k` unten ([`multiband_param::band`]).
+pub mod multiband_param {
+    use super::*;
+
+    /// Auswahl [`MbModus`]. Ändert die Latenz: Die Engine baut neu, ein laufendes Gerät übernimmt
+    /// den Wert nicht (auch nicht aus der Automation).
+    pub const MODUS: u32 = 0;
+    /// Auswahl [`MbUeberabtastung`]; ändert die Latenz wie [`MODUS`]
+    pub const UEBERABTASTUNG: u32 = 1;
+    /// Schalter; ändert die Latenz wie [`MODUS`]
+    pub const LOOKAHEAD_AN: u32 = 2;
+    pub const MIX: u32 = 3;
+    pub const EINGANG: u32 = 4;
+    pub const AUSGANG: u32 = 5;
+    /// erste Band-ID
+    pub const BAND_BASIS: u32 = 16;
+    /// IDs je Band (nicht alle belegt)
+    pub const JE_BAND: u32 = 32;
+    pub const ANZAHL: u32 = BAND_BASIS + JE_BAND * MB_BAENDER as u32;
+
+    /// 1 = Band angelegt
+    pub const BENUTZT: u32 = 0;
+    pub const AN: u32 = 1;
+    pub const VON: u32 = 2;
+    pub const BIS: u32 = 3;
+    pub const FLANKE_UNTEN: u32 = 4;
+    pub const FLANKE_OBEN: u32 = 5;
+    pub const ART: u32 = 6;
+    pub const SCHWELLE: u32 = 7;
+    pub const BEREICH: u32 = 8;
+    pub const RATIO: u32 = 9;
+    pub const KNIE: u32 = 10;
+    pub const ATTACK: u32 = 11;
+    pub const RELEASE: u32 = 12;
+    pub const LOOKAHEAD: u32 = 13;
+    pub const PEGEL: u32 = 14;
+    pub const BALANCE: u32 = 15;
+    pub const KOPPLUNG: u32 = 16;
+    pub const KANAL: u32 = 17;
+    pub const QUELLE: u32 = 18;
+    pub const SC_FREI: u32 = 19;
+    pub const SC_VON: u32 = 20;
+    pub const SC_BIS: u32 = 21;
+    pub const SOLO: u32 = 22;
+    pub const STUMM: u32 = 23;
+    pub const ABHOEREN: u32 = 24;
+    /// belegte IDs je Band
+    pub const BELEGT: u32 = 25;
+
+    pub const FREQ_MIN: f64 = 30.0;
+    pub const FREQ_MAX: f64 = 30_000.0;
+    pub const FLANKE_MIN: f64 = 6.0;
+    pub const FLANKE_MAX: f64 = 48.0;
+    pub const BEREICH_MAX: f64 = 30.0;
+    pub const KNIE_MAX: f64 = 48.0;
+    pub const LOOKAHEAD_MAX_MS: f64 = 20.0;
+
+    /// Reglerweg der Schwelle: unten grob (−90 … −45 dB im ersten Viertel), darüber 6 dB je Zehntel
+    pub const SCHWELLE_WEG: [(f64, f64); 3] = [(0.0, -90.0), (0.25, -45.0), (1.0, 0.0)];
+    /// Reglerweg der Ratio: 1 · 1,1 · 1,38 · 2 · 2,75 · 4 · 7 · 10 · 100
+    pub const RATIO_WEG: [(f64, f64); 9] =
+        [(0.0, 1.0), (0.1, 1.1), (0.25, 1.38), (0.4, 2.0), (0.5, 2.75), (0.6, 4.0), (0.75, 7.0), (0.9, 10.0), (1.0, 100.0)];
+
+    /// Parameter-ID des Parameters `k` von Band `platz`.
+    pub const fn band(platz: u8, k: u32) -> u32 {
+        BAND_BASIS + platz as u32 * JE_BAND + k
+    }
+
+    /// ID → (Platz, Parameter im Band); `None` für globale IDs und außerhalb.
+    pub fn zerlegen(id: u32) -> Option<(u8, u32)> {
+        if (BAND_BASIS..ANZAHL).contains(&id) {
+            let r = id - BAND_BASIS;
+            Some(((r / JE_BAND) as u8, r % JE_BAND))
+        } else {
+            None
+        }
+    }
+
+    pub fn bereich(id: u32) -> Option<ParamBereich> {
+        use ParamEinheit::*;
+        if let Some((_, k)) = zerlegen(id) {
+            return Some(match k {
+                BENUTZT => ParamBereich::schalter(false),
+                AN => ParamBereich::schalter(true),
+                VON => ParamBereich::log(FREQ_MIN, FREQ_MAX, 200.0, Hz),
+                BIS => ParamBereich::log(FREQ_MIN, FREQ_MAX, 2000.0, Hz),
+                FLANKE_UNTEN | FLANKE_OBEN => ParamBereich::linear(FLANKE_MIN, FLANKE_MAX, 24.0, DbProOktave),
+                ART => ParamBereich::auswahl(&MbArt::NAMEN, 0),
+                SCHWELLE => ParamBereich::stuetzen(&SCHWELLE_WEG, -18.0, Db),
+                BEREICH => ParamBereich::linear(-BEREICH_MAX, BEREICH_MAX, 0.0, Db),
+                RATIO => ParamBereich::stuetzen(&RATIO_WEG, 4.0, Verhaeltnis),
+                KNIE => ParamBereich::linear(0.0, KNIE_MAX, 24.0, Db),
+                ATTACK | RELEASE => ParamBereich::linear(0.0, 1.0, 0.2, Prozent),
+                LOOKAHEAD => ParamBereich::linear(0.0, LOOKAHEAD_MAX_MS, 1.0, Ms),
+                PEGEL => ParamBereich::linear(-30.0, 30.0, 0.0, Db),
+                BALANCE => ParamBereich::linear(-1.0, 1.0, 0.0, Prozent),
+                KOPPLUNG => ParamBereich::linear(0.0, 2.0, 1.0, Prozent),
+                KANAL => ParamBereich::auswahl(&MbKanal::NAMEN, 0),
+                QUELLE => ParamBereich::auswahl(&DynQuelle::NAMEN, 0),
+                SC_FREI => ParamBereich::schalter(false),
+                SC_VON => ParamBereich::log(FREQ_MIN, FREQ_MAX, FREQ_MIN, Hz),
+                SC_BIS => ParamBereich::log(FREQ_MIN, FREQ_MAX, FREQ_MAX, Hz),
+                SOLO | STUMM | ABHOEREN => ParamBereich::schalter(false),
+                _ => return None,
+            });
+        }
+        Some(match id {
+            MODUS => ParamBereich::auswahl(&MbModus::NAMEN, 0),
+            UEBERABTASTUNG => ParamBereich::auswahl(&MbUeberabtastung::NAMEN, 0),
+            LOOKAHEAD_AN => ParamBereich::schalter(true),
+            MIX => ParamBereich::linear(0.0, 2.0, 1.0, Prozent),
+            EINGANG | AUSGANG => ParamBereich::linear(-36.0, 36.0, 0.0, Db),
+            _ => return None,
+        })
+    }
+
+    pub fn name(id: u32) -> Option<String> {
+        if let Some((platz, k)) = zerlegen(id) {
+            let n = match k {
+                BENUTZT => "angelegt",
+                AN => "an",
+                VON => "von",
+                BIS => "bis",
+                FLANKE_UNTEN => "Flanke unten",
+                FLANKE_OBEN => "Flanke oben",
+                ART => "Art",
+                SCHWELLE => "Schwelle",
+                BEREICH => "Bereich",
+                RATIO => "Ratio",
+                KNIE => "Knie",
+                ATTACK => "Attack",
+                RELEASE => "Release",
+                LOOKAHEAD => "Lookahead",
+                PEGEL => "Pegel",
+                BALANCE => "Balance Mitte/Seite",
+                KOPPLUNG => "Kopplung",
+                KANAL => "Kanal",
+                QUELLE => "Quelle",
+                SC_FREI => "Erkennung frei",
+                SC_VON => "Erkennung von",
+                SC_BIS => "Erkennung bis",
+                SOLO => "Solo",
+                STUMM => "Stumm",
+                ABHOEREN => "Abhören",
+                _ => return None,
+            };
+            return Some(format!("Band {} {n}", platz + 1));
+        }
+        Some(
+            match id {
+                MODUS => "Modus",
+                UEBERABTASTUNG => "Überabtastung",
+                LOOKAHEAD_AN => "Lookahead",
+                MIX => "Mix",
+                EINGANG => "Eingang",
+                AUSGANG => "Ausgang",
+                _ => return None,
+            }
+            .to_string(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2194,6 +2746,45 @@ mod tests {
             assert!(voll.band_anlegen(1000.0).is_some());
         }
         assert_eq!(voll.band_anlegen(1000.0), None);
+    }
+
+    #[test]
+    fn multiband_baender_parameter_und_json() {
+        use multiband_param as mp;
+        let mut g = EigenArt::Multiband.standard();
+        assert_eq!(EigenArt::aus_kennung("osynth.multiband"), Some(EigenArt::Multiband));
+        // Werkseinstellung: kein Band, schlankes JSON
+        assert_eq!(serde_json::to_string(&g).unwrap(), r#"{"art":"multiband","baender":[]}"#);
+        assert_eq!(g.parameter().len(), 6);
+        // ein Band-Parameter legt das Band an (neutral: Bereich 0 dB)
+        assert!(g.setzen(mp::band(2, mp::BEREICH), -12.0));
+        assert_eq!(g.wert(mp::band(2, mp::BENUTZT)), Some(1.0));
+        assert_eq!(g.wert(mp::band(2, mp::SCHWELLE)), Some(-18.0));
+        assert_eq!(g.wert(mp::band(0, mp::BENUTZT)), Some(0.0));
+        assert_eq!(g.parameter().len(), 6 + mp::BELEGT as usize);
+        assert_eq!(param_name(EigenArt::Multiband, mp::band(2, mp::FLANKE_OBEN)).as_deref(), Some("Band 3 Flanke oben"));
+        // Reglerwege wie am Vorbild gemessen: Ratio 0,6 = 4:1, Schwelle 0,7 = −18 dB
+        let r = mp::bereich(mp::band(0, mp::RATIO)).unwrap();
+        assert!((r.wert(0.6) - 4.0).abs() < 1e-12 && (r.wert(1.0) - 100.0).abs() < 1e-12);
+        assert!((mp::bereich(mp::band(0, mp::SCHWELLE)).unwrap().wert(0.7) + 18.0).abs() < 1e-9);
+        assert_eq!(mp::bereich(mp::band(0, mp::FLANKE_UNTEN)).unwrap().text(24.0), "24 dB/Okt");
+        // Rundlauf, fehlende Felder = Werkseinstellung, altes JSON ohne das Gerät bleibt lesbar
+        g.setzen(mp::MODUS, 1.0);
+        g.setzen(mp::band(2, mp::STUMM), 1.0);
+        let j = serde_json::to_string(&g).unwrap();
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
+        let k: EigenGeraet = serde_json::from_str(r#"{"art":"multiband","baender":[{"platz":1,"bereich_db":-6.0}]}"#).unwrap();
+        let EigenGeraet::Multiband(m) = &k else { unreachable!() };
+        assert_eq!(m.baender[0], MbBand { platz: 1, bereich_db: -6.0, ..MbBand::neu(1, 200.0, 2000.0) });
+        assert!(m.lookahead_an && m.modus == MbModus::Dynamisch);
+        // BENUTZT = 0 löscht, voll = kein Platz
+        assert!(g.setzen(mp::band(2, mp::BENUTZT), 0.0));
+        let EigenGeraet::Multiband(m) = &mut g else { unreachable!() };
+        assert!(m.baender.is_empty());
+        for _ in 0..MB_BAENDER {
+            assert!(m.band_anlegen(100.0, 200.0).is_some());
+        }
+        assert_eq!(m.band_anlegen(100.0, 200.0), None);
     }
 
     #[test]

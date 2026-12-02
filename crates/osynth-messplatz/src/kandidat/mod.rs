@@ -12,7 +12,7 @@
 //! | `clap:<pfad>[#<plugin-id>]` | CLAP-Plugin im Plugin-Prozess |
 //! | `vst3:<pfad>[#<klassen-id>]` | VST3-Plugin im Plugin-Prozess (auch yabridge) |
 //! | `echo[:<µs>]` | Plugin-Prozess ohne Plugin, optional mit künstlicher Last je Block |
-//! | `eigen:kanal-eq`, `eigen:kompressor` | eigenes Gerät, Werkseinstellung |
+//! | `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`, `eigen:multiband` | eigenes Gerät, Werkseinstellung |
 //! | `referenz:<json>` | Prüfgerät, `<json>` ist ein [`crate::referenz::Referenz`] |
 use crate::aufnahme::{KandidatInfo, Stereo};
 
@@ -102,7 +102,7 @@ pub fn oeffnen(spec: &str, abtastrate: u32, blockgroesse: usize) -> Result<Box<d
         return Ok(Box::new(plugin::PluginKandidat::oeffnen(spec, abtastrate, blockgroesse)?));
     }
     Err(format!(
-        "unbekannter Kandidat „{spec}“. Erlaubt sind: clap:<pfad>[#<plugin-id>], vst3:<pfad>[#<klassen-id>], echo[:<µs>], eigen:kanal-eq, eigen:kompressor, referenz:<json>"
+        "unbekannter Kandidat „{spec}“. Erlaubt sind: clap:<pfad>[#<plugin-id>], vst3:<pfad>[#<klassen-id>], echo[:<µs>], eigen:kanal-eq, eigen:kompressor, eigen:werkzeug, eigen:limiter, eigen:multiband, referenz:<json>"
     ))
 }
 

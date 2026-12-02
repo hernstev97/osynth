@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "h_a000_r000_os2_promb",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 994,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 139, "name": "Processing Mode", "normiert": 0.5, "text": "Dynamic Phase"},
+      {"id": 140, "name": "Oversampling", "normiert": 0.5, "text": "2x"},
+      {"id": 141, "name": "Lookahead Enabled", "normiert": 1.0, "text": "On"},
+      {"id": 1, "name": "Band 1 Low Crossover", "normiert": 0.07394958320545213, "text": "50.000 Hz"},
+      {"id": 3, "name": "Band 1 High Crossover", "normiert": 0.8409595817601127, "text": "10000 Hz"},
+      {"id": 0, "name": "Band 1 State", "normiert": 0.5, "text": "Enabled"},
+      {"id": 6, "name": "Band 1 Threshold", "normiert": 0.7, "text": "-18.00 dB"},
+      {"id": 7, "name": "Band 1 Range", "normiert": 0.3, "text": "-12.00 dB"},
+      {"id": 8, "name": "Band 1 Ratio", "normiert": 0.6000000238418579, "text": "4.00:1"},
+      {"id": 9, "name": "Band 1 Attack", "normiert": 0.0, "text": "0.0%"},
+      {"id": 10, "name": "Band 1 Release", "normiert": 0.0, "text": "0.0%"},
+      {"id": 11, "name": "Band 1 Knee", "normiert": 0.0, "text": "0.00 dB"}
+    ],
+    "zustand_sha256": "d9bde85e8b0a30cd075fb267dfd696daa1a18ccffd62dd88901a3a28c7ecfa65"
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 137, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 1365, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 6827, "amplitude": 0.5011872336272722, "blende": 480}
+    ]
+  }
+}

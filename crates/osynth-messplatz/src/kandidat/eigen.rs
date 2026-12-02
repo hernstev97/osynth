@@ -103,6 +103,18 @@
 //! Phasenmodus und Auflösung bestimmen die Latenz (0 / 320 / 3072 … 66 560 Samples bei 48 kHz)
 //! und gelten für ein laufendes Gerät nicht mehr: erst setzen, dann `neu_starten` (das legt
 //! das Gerät mit dem neuen Modus an; `latenz()` stimmt danach).
+//!
+//! ## Ein Band in der Multiband-Dynamik anlegen (`eigen:multiband`)
+//! Sechs Plätze (0…5), in der Werkseinstellung ist keiner belegt. Die ID eines Band-Parameters
+//! ist `16 + 32 · platz + k` ([`osynth_modell::multiband_param::band`]): k = 0 angelegt, 1 an,
+//! 2 von (Hz), 3 bis (Hz), 4 Flanke unten, 5 Flanke oben (dB/Okt), 6 Art (Kompression,
+//! Expansion), 7 Schwelle, 8 Bereich, 9 Ratio, 10 Knie, 11 Attack, 12 Release (0…1),
+//! 13 Lookahead (ms), 14 Pegel, 15 Balance Mitte/Seite, 16 Kopplung (0…2), 17 Kanal, 18 Quelle,
+//! 19 Erkennung frei, 20 und 21 ihr Bereich, 22 Solo, 23 Stumm, 24 Abhören. Global: 0 Modus
+//! (Dynamisch, Linear, Minimal), 1 Überabtastung (Aus, 2×, 4×), 2 Lookahead, 3 Mix (0…2),
+//! 4 Eingang, 5 Ausgang. Wie beim Kanal-EQ legt das Setzen eines Band-Parameters das Band an;
+//! ein neues Band ist neutral (Bereich 0 dB). Modus, Überabtastung und Lookahead-Schalter
+//! bestimmen die Latenz und gelten ab dem nächsten [`Kandidat::neu_starten`].
 use super::anzeige::{Einheit, gleich_machen, zahl_lesen};
 use super::{Kandidat, Parameter};
 use crate::aufnahme::{KandidatInfo, ParamStand, Stereo};
@@ -127,14 +139,16 @@ pub struct EigenKandidat {
     zustand_sha: Option<String>,
 }
 
-/// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`.
+/// Art aus der Beschreibung: `eigen:kanal-eq`, `eigen:kompressor`, `eigen:werkzeug`, `eigen:limiter`,
+/// `eigen:multiband`.
 pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
     match spec.strip_prefix("eigen:") {
         Some("kanal-eq") => Ok(EigenArt::KanalEq),
         Some("kompressor") => Ok(EigenArt::Kompressor),
         Some("werkzeug") => Ok(EigenArt::Werkzeug),
         Some("limiter") => Ok(EigenArt::Limiter),
-        _ => Err(format!("„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“ und „eigen:limiter“")),
+        Some("multiband") => Ok(EigenArt::Multiband),
+        _ => Err(format!("„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“ und „eigen:multiband“")),
     }
 }
 

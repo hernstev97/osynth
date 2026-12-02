@@ -813,8 +813,9 @@ pub use geraete::{
     EigenGeraet, EqAnalyzer, EqAufloesung, EqBalanceArt, EqBand, EqCharakter, EqEinstellung, EqGueteZaehlung, EqKanal, EqPhasenmodus, EqTyp, eq_latenz,
     eq_raten_faktor, eq_wirksame_flanke,
     Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterEinstellung, LimiterStil,
-    LimiterUeberabtastung, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG,
-    WerkzeugEinstellung, eq_param, komp_param, limiter_param, param_bereich, param_name, werkzeug_param,
+    LimiterUeberabtastung, MB_BAENDER, MB_NAME, MULTIBAND_KENNUNG, MbArt, MbBand, MbEinstellung, MbKanal, MbModus, MbUeberabtastung, Messart, ParamBereich,
+    ParamBeschreibung, ParamEinheit, ParamSkala, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, limiter_param,
+    multiband_param, param_bereich, param_name, werkzeug_param,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "name": "k_komp_bereich-6_promb",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 960,
+  "kandidat": {
+    "name": "Pro-MB",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-MB.vst3",
+    "parameter": [
+      {"id": 139, "name": "Processing Mode", "normiert": 0.5, "text": "Dynamic Phase"},
+      {"id": 140, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+      {"id": 141, "name": "Lookahead Enabled", "normiert": 1.0, "text": "On"},
+      {"id": 1, "name": "Band 1 Low Crossover", "normiert": 0.27463624698143957, "text": "200.00 Hz"},
+      {"id": 3, "name": "Band 1 High Crossover", "normiert": 0.607969580314773, "text": "2000.0 Hz"},
+      {"id": 0, "name": "Band 1 State", "normiert": 0.5, "text": "Enabled"},
+      {"id": 6, "name": "Band 1 Threshold", "normiert": 0.5, "text": "-30.00 dB"},
+      {"id": 7, "name": "Band 1 Range", "normiert": 0.4, "text": "-6.00 dB"},
+      {"id": 8, "name": "Band 1 Ratio", "normiert": 0.6000000238418579, "text": "4.00:1"},
+      {"id": 11, "name": "Band 1 Knee", "normiert": 0.0, "text": "0.00 dB"}
+    ],
+    "zustand_sha256": "d9bde85e8b0a30cd075fb267dfd696daa1a18ccffd62dd88901a3a28c7ecfa65"
+  },
+  "plan": {
+    "art": "kennlinie",
+    "periode": 48,
+    "segmente": [
+      {"start": 0, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.001},
+      {"start": 43200, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.0012589254117941675},
+      {"start": 86400, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.001584893192461114},
+      {"start": 129600, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.001995262314968879},
+      {"start": 172800, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.0025118864315095794},
+      {"start": 216000, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.0031622776601683794},
+      {"start": 259200, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.003981071705534973},
+      {"start": 302400, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.005011872336272725},
+      {"start": 345600, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.00630957344480193},
+      {"start": 388800, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.007943282347242814},
+      {"start": 432000, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.01},
+      {"start": 475200, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.012589254117941675},
+      {"start": 518400, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.015848931924611134},
+      {"start": 561600, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.0199526231496888},
+      {"start": 604800, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.025118864315095794},
+      {"start": 648000, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.03162277660168379},
+      {"start": 691200, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.039810717055349734},
+      {"start": 734400, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.05011872336272722},
+      {"start": 777600, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.06309573444801933},
+      {"start": 820800, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.07943282347242814},
+      {"start": 864000, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.1},
+      {"start": 907200, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.12589254117941673},
+      {"start": 950400, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.15848931924611134},
+      {"start": 993600, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.19952623149688797},
+      {"start": 1036800, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.251188643150958},
+      {"start": 1080000, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.31622776601683794},
+      {"start": 1123200, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.3981071705534972},
+      {"start": 1166400, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.5011872336272722},
+      {"start": 1209600, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.6309573444801932},
+      {"start": 1252800, "einschwingen": 38400, "fenster": 4800, "amplitude": 0.7943282347242815},
+      {"start": 1296000, "einschwingen": 38400, "fenster": 4800, "amplitude": 1.0}
+    ]
+  }
+}

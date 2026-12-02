@@ -26,7 +26,7 @@ Das Programm liegt danach unter `target/release/osynth-messplatz`. `--hilfe` zei
 |---|---|
 | `vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3` | VST3, auch Windows-Plugins über yabridge |
 | `clap:~/.clap/DragonflyHallReverb.clap` | CLAP |
-| `eigen:kanal-eq`, `eigen:kompressor`, `eigen:limiter`, `eigen:werkzeug` | die eigenen Geräte |
+| `eigen:kanal-eq`, `eigen:kompressor`, `eigen:limiter`, `eigen:werkzeug`, `eigen:multiband` | die eigenen Geräte |
 | `referenz:{"geraet":"glocke","f0":1000,"q":1,"gain_db":6}` | Prüfgerät mit bekannter Antwort, im selben Programm |
 | `echo`, `echo:500` | Plugin-Prozess ohne Plugin, mit künstlicher Last in µs |
 

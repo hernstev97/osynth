@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "summe_lin_promb_summe",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 4032,
+  "kandidat": {
+    "name": "Summe von 3 Messungen: Pro-MB",
+    "spec": "summe",
+    "parameter": []
+  },
+  "plan": {
+    "art": "impuls",
+    "vorlauf": 4800,
+    "hoehe": 0.25,
+    "laenge": 48000
+  },
+  "neutral": true,
+  "teile": ["summe_lin_promb_teil_hoch", "summe_lin_promb_teil_mitte", "summe_lin_promb_teil_tief"]
+}

@@ -37,6 +37,7 @@ pub mod eq;
 pub mod kompressor;
 pub mod limiter;
 pub mod messung;
+pub mod multiband;
 pub mod werkzeug;
 
 pub use bausteine::abgriff::Abgriff;
@@ -166,6 +167,8 @@ pub struct Anzeige {
     pub analyzer_an: AtomicBool,
     /// An der Sidechain liegt in diesem Block eine externe Quelle an
     pub sidechain_da: AtomicBool,
+    /// Multiband-Dynamik: Pegeländerung und Detektorpegel je Band
+    pub multiband: multiband::MbAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -187,6 +190,7 @@ impl Anzeige {
             korrelation: AtomF32::neu(0.0),
             analyzer_an: AtomicBool::new(false),
             sidechain_da: AtomicBool::new(false),
+            multiband: multiband::MbAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -286,6 +290,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Kompressor => Box::new(kompressor::Kompressor::neu(abtastrate, max_block)),
         EigenArt::Werkzeug => Box::new(werkzeug::KanalWerkzeug::neu(abtastrate, max_block)),
         EigenArt::Limiter => Box::new(limiter::Limiter::neu(abtastrate, max_block)),
+        EigenArt::Multiband => Box::new(multiband::Multiband::neu(abtastrate, max_block)),
     }
 }
 
@@ -296,6 +301,7 @@ pub fn latenz(g: &EigenGeraet, abtastrate: f64) -> usize {
         EigenGeraet::Limiter(_) => limiter::latenz_samples(abtastrate),
         // Kanal-EQ: je nach Phasenmodus und Auflösung (OSY-59)
         EigenGeraet::KanalEq(e) => e.latenz(abtastrate),
+        EigenGeraet::Multiband(e) => multiband::latenz_samples(e, abtastrate),
         _ => 0,
     }
 }

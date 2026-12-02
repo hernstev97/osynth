@@ -195,6 +195,12 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             osynth_modell::limiter_param::VERSTAERKUNG => 0.0,
             _ => n,
         },
+        // Pegel und Bereich nur absenkend, damit die Summe nicht übersteuert
+        EigenArt::Multiband => match osynth_modell::multiband_param::zerlegen(id) {
+            Some((_, osynth_modell::multiband_param::PEGEL | osynth_modell::multiband_param::BEREICH)) => n * 0.5,
+            None if id == osynth_modell::multiband_param::EINGANG || id == osynth_modell::multiband_param::AUSGANG => n * 0.5,
+            _ => n,
+        },
     }
 }
 

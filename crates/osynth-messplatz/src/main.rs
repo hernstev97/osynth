@@ -59,7 +59,8 @@ Aufruf:
 
 Kandidaten:
   clap:<pfad>[#<plugin-id>]    vst3:<pfad>[#<klassen-id>]    echo[:<µs>]
-  eigen:kanal-eq    eigen:kompressor    eigen:limiter    eigen:werkzeug    referenz:<json>
+  eigen:kanal-eq    eigen:kompressor    eigen:limiter    eigen:werkzeug    eigen:multiband
+  referenz:<json>
 ";
 
 struct Args {
