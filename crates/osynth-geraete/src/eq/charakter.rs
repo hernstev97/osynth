@@ -26,26 +26,44 @@
 //! * **Überabtastung:** elliptische Polyphasen-Halbbänder ([`crate::bausteine::ueberabtastung`]),
 //!   so entworfen, dass der Rundweg bei tiefen Frequenzen 2,9 Samples braucht (3,0 bei 5 kHz,
 //!   3,4 bei 10 kHz; [`halbbaender`]) bei über 100 dB Sperrdämpfung.
-//! * **Sättiger** (beide Modi): Fluss-Filter (Bass um 3 bzw. 6 dB angehoben), Knie-Clipper mit versetztem
-//!   Arbeitspunkt (trifft eine Polarität früher: gerade und ungerade Harmonische), das
-//!   umgekehrte Filter. ADAA erster Ordnung ([`crate::bausteine::saettigung::Adaa1`]) auf der
-//!   Differenz „Kennlinie minus Gerade“: Unter dem Knie ist sie genau 0, die Stufe ist dort
-//!   linear.
-//! * **Warm** zusätzlich: Quadrat des Signals (2. Harmonische), davor ein Tiefen-Shelf von
-//!   +3 dB, dahinter ein Hochpass bei 5 Hz gegen den Gleichanteil; durch dieselben Halbbänder,
-//!   also zeitgleich. Dazu +0,55 dB.
+//! * **Sättiger** (beide Modi), bei vierfacher Rate neben dem geraden Weg: Vorfilter, Knie-Clipper
+//!   mit versetztem Arbeitspunkt (trifft eine Polarität früher: gerade und ungerade
+//!   Harmonische), Nachfilter. Gerechnet wird nur die Differenz „Kennlinie minus Gerade“ mit
+//!   ADAA erster Ordnung ([`crate::bausteine::saettigung::Adaa1`]); unter dem Knie ist sie
+//!   genau 0, die Stufe ist dort linear.
+//!   * Das **Vorfilter** bestimmt, ab welchem Pegel eine Frequenz sättigt: Bass angehoben
+//!     ([`FLUSS`]; Einsatz bei 50 und 100 Hz 3 bzw. 4,6 dB früher als bei 1 kHz), Höhen leicht
+//!     gesenkt ([`HOEHEN_VOR_HZ`]; Einsatz bei 5 kHz 1 dB, bei 10 kHz 1,7 dB später) und eine
+//!     Kerbe an der Nyquist-Frequenz ([`KERBE_GUETE`]).
+//!   * Das **Nachfilter** nimmt die Bassanhebung genau zurück, aber nicht die Höhensenkung:
+//!     Die Obertöne des Vorbilds fallen zu den Höhen hin ([`HOEHEN_NACH_HZ`]). Dazu dieselbe
+//!     Kerbe.
+//!   * **Wozu die Kerbe:** Ein Halbband ist bei der Nyquist-Frequenz erst 3 dB unten. Ein Ton
+//!     knapp darunter schwebt deshalb hinter dem Hochtasten mit seinem Spiegelbild und hätte
+//!     den Sättiger schon bei Vollaussteuerung getroffen (gemessen: −56 dBc Aliasing bei
+//!     23,5 kHz; mit Kerbe am Messboden). Hinter dem Sättiger nimmt sie die Obertöne zwischen
+//!     20 und 28 kHz weg, die das letzte Halbband sonst zurückspiegelt.
+//! * **Warm** zusätzlich: Quadrat des Signals (2. Harmonische), davor ein Tiefen-Shelf
+//!   ([`WARM_BASS`]), dahinter ein Hochpass bei 5 Hz gegen den Gleichanteil. Dazu +0,55 dB.
+//!   Das Quadrat verdoppelt die Bandbreite und nicht mehr. Davor steht deshalb ein steiler
+//!   Tiefpass bei gut einem Fünftel der Abtastrate ([`WARM_QUADRAT_BAND`]): Was er durchlässt,
+//!   bleibt quadriert unter der halben Abtastrate, das Quadrat ist ohne Überabtastung frei von
+//!   Aliasing. Töne über 10 kHz bekommen damit keine 2. Harmonische; sie läge über 20 kHz.
 //!
 //! „Sauber“ hat keine Stufe und keine Latenz. Ob ein Gerät färbt, steht deshalb für seine
 //! Lebensdauer fest ([`Charakter::einrichten`]); der Wechsel von und zu „Sauber“ ändert die
 //! Latenz, und die Engine baut den Graphen neu. Zwischen „Dezent“ und „Warm“ gleitet die Stufe
 //! im Lauf.
 //!
-//! (A) Angenommen, nicht gemessen: die Eckfrequenzen der beiden Filter. Die Kennlinien sind an
-//! eine Pegelreihe des Vorbilds in 1-dB-Schritten angepasst (zweiter Messlauf); in den Höhen
-//! setzt die Sättigung des Vorbilds 1 dB (5 kHz) bis 2 dB (10 kHz) später ein als hier.
-//! Bewusst **nicht** nachgebaut: das Rauschen und dass beim Vorbild einzelne Bänder früher
-//! sättigen als der Ausgang.
+//! Alle Zahlen sind an zwei Pegelreihen des Vorbilds angepasst (51 Hz bis 10 kHz, in
+//! 1-dB-Schritten bis +6,5 dBFS am Ausgang, ohne Band und mit +6 dB davor): Verstärkung auf
+//! 0,1 dB, 2. und 3. Harmonische meist auf 1 bis 3 dB. (A) Angenommen: dass die Eckfrequenzen
+//! in Hz feststehen (gemessen ist nur bei 48 kHz) und die Bauform der Filter (je erster Ordnung).
+//! Bewusst **nicht** nachgebaut: das Rauschen des Vorbilds (rund −105 dBFS), sein Hochpass bei
+//! 5 Hz auf dem ganzen Signal in „Warm“ (hier nur auf dem Quadrat) und dass in „Warm“ ein Band
+//! mit viel Gain die Sättigung früher auslöst (Bericht).
 use crate::bausteine::glaettung::Rampe;
+use crate::bausteine::filter::{Art, Entwerfer, Kaskade, Q0, Vorgabe};
 use crate::bausteine::saettigung::{Adaa1, Kennlinie, KnieClip};
 use crate::bausteine::ueberabtastung::{Halbband, Hoch2, Runter2};
 use osynth_modell::EqCharakter;
@@ -53,24 +71,33 @@ use std::f64::consts::PI;
 
 /// Zeit, in der die Stufe zwischen „Dezent“ und „Warm“ gleitet
 pub const BLENDE_S: f64 = 0.010;
-/// Fluss-Filter: Unter dieser Frequenz in Hz sieht der Sättiger den Bass stärker (A; am Vorbild
-/// liegt die Ecke zwischen 100 Hz und 1 kHz)
-pub const FLUSS_HZ: f64 = 250.0;
-/// Fluss-Filter: Anhebung des Basses vor dem Sättiger in dB, „Dezent“ und „Warm“. (M) Um so
-/// viel früher setzt die Sättigung des Vorbilds bei 50 und 100 Hz ein als bei 1 kHz.
-pub const FLUSS_DB: [f64; 2] = [3.0, 6.0];
+/// Vorfilter, Bass: Tiefen-Shelf als (Eckfrequenz in Hz, Anhebung in dB) für „Dezent“ und „Warm“,
+/// auf 1 bei 1 kHz normiert. (M) Um so viel früher setzt die Sättigung des Vorbilds im Bass ein;
+/// das Nachfilter nimmt die Anhebung genau zurück.
+pub const FLUSS: [(f64, f64); 2] = [(320.3, 3.617), (206.2, 5.163)];
+/// Vorfilter, Höhen: Pol und Nullstelle in Hz (eine Senke von 1,9 dB). (M) Mit der Kerbe
+/// zusammen setzt die Sättigung bei 5 kHz 1 dB, bei 10 kHz 1,7 dB später ein als bei 1 kHz.
+pub const HOEHEN_VOR_HZ: (f64, f64) = (12_662.0, 15_835.0);
+/// Nachfilter, Höhen: Pol und Nullstelle in Hz (eine Senke von 3,4 dB). (M) Die Obertöne des
+/// Vorbilds sind über 2 kHz um so viel schwächer, als es die Kennlinie allein ergäbe.
+pub const HOEHEN_NACH_HZ: (f64, f64) = (1_498.0, 2_213.0);
+/// Güte der Kerbe an der Nyquist-Frequenz vor und hinter dem Sättiger: −3 dB bei 0,86 und
+/// 1,16 · Nyquist, −8 dB bei 0,94 · Nyquist; bei 10 kHz dreht sie die Phase um 9°. (A)
+pub const KERBE_GUETE: f64 = 3.0;
 /// Warm: Pegel in dB (M)
 pub const WARM_PEGEL_DB: f64 = 0.55;
-/// Warm: Anteil des Quadrats; bei Vollaussteuerung liegt die 2. Harmonische bei −27,9 dBc (M).
-/// Das Vorzeichen ist aus der gemessenen Phasenlage der 2. Harmonischen bestimmt (im Bass +83°
-/// zum Grundton; mit positivem Anteil läge sie bei −105°).
-pub const WARM_QUADRAT: f64 = -0.0749;
-/// Warm: Das Signal vor dem Quadrat ist auf diesen Betrag begrenzt (Knie ab dem 0,8-fachen),
-/// bis zur Vollaussteuerung also unberührt (A)
-pub const WARM_QUADRAT_DECKE: f64 = 2.0;
-const WARM_QUADRAT_KNIE: KnieClip = KnieClip { knie: 0.2 };
-/// Warm: Tiefen-Shelf vor dem Quadrat, Pol und Nullstelle in Hz (+3 dB im Bass) (M/A)
-pub const WARM_BASS_HZ: (f64, f64) = (300.0, 424.264_068_711_928_5);
+/// Warm: Anteil des Quadrats; bei Vollaussteuerung liegt die 2. Harmonische in den Höhen bei
+/// −28,5 dBc (M). Das Vorzeichen ist aus der gemessenen Phasenlage der 2. Harmonischen bestimmt
+/// (im Bass +83° zum Grundton; mit positivem Anteil läge sie bei −105°).
+pub const WARM_QUADRAT: f64 = -0.0706;
+/// Warm: Durchlasskante des Tiefpasses vor dem Quadrat als Anteil der Abtastrate (10,3 kHz bei
+/// 48 kHz). Das elliptische Filter der Steilwand ([`crate::bausteine::filter::STEILWAND`]) sperrt
+/// ab dem 1,15-fachen mit 90 dB, also unter einem Viertel der Abtastrate. (M) Am Vorbild ist die
+/// 2. Harmonische bis zu einem Grundton von 10 kHz gemessen; (A) darüber nicht messbar.
+pub const WARM_QUADRAT_BAND: f64 = 0.215;
+/// Warm: Tiefen-Shelf vor dem Quadrat als (Eckfrequenz in Hz, Anhebung in dB). (M) Die
+/// 2. Harmonische ist bei 50 und 100 Hz 6,6 dB, bei 1 kHz 0,6 dB stärker als in den Höhen.
+pub const WARM_BASS: (f64, f64) = (250.0, 3.6);
 /// Warm: Hochpass hinter dem Quadrat in Hz (M)
 pub const WARM_HOCHPASS_HZ: f64 = 5.0;
 
@@ -96,12 +123,15 @@ pub struct Saettiger {
 }
 
 impl Saettiger {
-    /// (M) An „Subtle“ angepasst (Pegelreihe −9 … 0 dBFS in 1-dB-Schritten bei 50 Hz bis 10 kHz,
-    /// mit und ohne +6 dB davor): weites Knie, positive Halbwelle ab 1,06, negative ab 1,31.
-    /// Pegel des Grundtons auf 0,3 dB, 2. und 3. Harmonische auf rund 3 dB wie das Vorbild.
-    pub const DEZENT: Saettiger = Saettiger { decke: 1.8254, knie: 0.3501, versatz: 0.1226 };
-    /// (M) An „Warm“ angepasst (dieselbe Pegelreihe): Knie ab 1,86 bzw. 3,57.
-    pub const WARM: Saettiger = Saettiger { decke: 3.4332, knie: 0.2093, versatz: 0.8529 };
+    /// (M) An „Subtle“ angepasst (Pegelreihe −9 … 0 dBFS in 1-dB-Schritten bei 51 Hz bis 10 kHz,
+    /// mit und ohne +6 dB davor, zusammen mit den Filtern der Stufe): weites Knie, positive
+    /// Halbwelle ab 1,015, negative ab 1,40.
+    pub const DEZENT: Saettiger = Saettiger { decke: 2.0532, knie: 0.4110, versatz: 0.1946 };
+    /// (M) An „Warm“ angepasst (dieselbe Pegelreihe): engeres Knie, negative Halbwelle ab 1,71,
+    /// positive ab 3,21. Mit dieser Polarität hebt die 2. Harmonische des Sättigers die des
+    /// Quadrats teilweise auf, und sie bleibt wie beim Vorbild über der Vollaussteuerung bei
+    /// −20 … −23 dBc stehen.
+    pub const WARM: Saettiger = Saettiger { decke: 2.9968, knie: 0.1790, versatz: -0.7473 };
 
     /// Bis zu diesem Betrag ist die Kennlinie auf beiden Seiten sicher linear.
     pub fn linear_bis(&self) -> f64 {
@@ -148,8 +178,20 @@ impl Glied {
         Glied { b0: pegel * (1.0 + cz) / (1.0 + cp), b1: pegel * (1.0 - cz) / (1.0 + cp), a1: (1.0 - cp) / (1.0 + cp) }
     }
 
+    /// Tiefen-Shelf: unter `eck_hz` um `db` angehoben, bei 1 kHz genau 1.
+    fn tiefen_shelf(eck_hz: f64, db: f64, abtastrate: f64) -> Glied {
+        let g = 10f64.powf(db / 20.0);
+        let roh = Glied::neu(eck_hz, eck_hz * g, g, abtastrate);
+        Glied::neu(eck_hz, eck_hz * g, g / roh.betrag(1000.0, abtastrate), abtastrate)
+    }
+
+    fn betrag(&self, hz: f64, abtastrate: f64) -> f64 {
+        let (sin, cos) = (2.0 * PI * hz / abtastrate).sin_cos();
+        (((self.b0 + self.b1 * cos).powi(2) + (self.b1 * sin).powi(2)) / ((1.0 + self.a1 * cos).powi(2) + (self.a1 * sin).powi(2))).sqrt()
+    }
+
     /// Zustand: (letzter Eingang, letzter Ausgang)
-    #[inline]
+    #[inline(always)]
     fn vor(&self, z: &mut (f64, f64), x: f64) -> f64 {
         let y = self.b0 * x + self.b1 * z.0 - self.a1 * z.1;
         *z = (x, y);
@@ -157,10 +199,37 @@ impl Glied {
     }
 
     /// der genaue Kehrwert von [`Glied::vor`]
-    #[inline]
+    #[inline(always)]
     fn zurueck(&self, z: &mut (f64, f64), x: f64) -> f64 {
         let y = (x + self.a1 * z.0 - self.b1 * z.1) / self.b0;
         *z = (x, y);
+        y
+    }
+}
+
+/// Kerbe zweiter Ordnung bei einem Achtel der Rate, in der sie läuft: bei vierfacher
+/// Überabtastung die Nyquist-Frequenz der Basisrate, bei jeder Abtastrate.
+#[derive(Clone, Copy, Debug)]
+struct Kerbe {
+    b0: f64,
+    b1: f64,
+    a2: f64,
+}
+
+impl Kerbe {
+    fn neu(guete: f64) -> Kerbe {
+        // bilinear aus (s² + 1) / (s² + s/Q + 1), k = tan(π/8)
+        let k = (PI / 8.0).tan();
+        let norm = 1.0 / (1.0 + k / guete + k * k);
+        Kerbe { b0: (1.0 + k * k) * norm, b1: 2.0 * (k * k - 1.0) * norm, a2: (1.0 - k / guete + k * k) * norm }
+    }
+
+    /// transponierte Direktform II; `b2 = b0`, `a1 = b1`
+    #[inline(always)]
+    fn schritt(&self, z: &mut (f64, f64), x: f64) -> f64 {
+        let y = self.b0 * x + z.0;
+        z.0 = self.b1 * (x - y) + z.1;
+        z.1 = self.b0 * x - self.a2 * y;
         y
     }
 }
@@ -203,15 +272,20 @@ impl Vierfach {
     }
 }
 
+/// Zustände eines Kanals; die Filter um den Sättiger laufen bei vierfacher Rate.
 #[derive(Clone, Copy, Debug)]
 struct Kanal {
+    vier: Vierfach,
+    kerbe_vor: (f64, f64),
     fluss: (f64, f64),
-    rueck: (f64, f64),
-    haupt: Vierfach,
+    hoehen_vor: (f64, f64),
     adaa_dezent: Adaa1,
     adaa_warm: Adaa1,
+    hoehen_nach: (f64, f64),
+    rueck: (f64, f64),
+    kerbe_nach: (f64, f64),
+    /// Tiefen-Shelf vor dem Quadrat (Basisrate)
     bass: (f64, f64),
-    quadrat: Vierfach,
     /// Hochpass hinter dem Quadrat: (letzter Eingang, letzter Ausgang)
     dc: (f64, f64),
 }
@@ -219,13 +293,16 @@ struct Kanal {
 impl Kanal {
     fn neu() -> Kanal {
         Kanal {
+            vier: Vierfach::neu(),
+            kerbe_vor: (0.0, 0.0),
             fluss: (0.0, 0.0),
-            rueck: (0.0, 0.0),
-            haupt: Vierfach::neu(),
+            hoehen_vor: (0.0, 0.0),
             adaa_dezent: Adaa1::default(),
             adaa_warm: Adaa1::default(),
+            hoehen_nach: (0.0, 0.0),
+            rueck: (0.0, 0.0),
+            kerbe_nach: (0.0, 0.0),
             bass: (0.0, 0.0),
-            quadrat: Vierfach::neu(),
             dc: (0.0, 0.0),
         }
     }
@@ -237,24 +314,43 @@ pub struct Charakter {
     aktiv: bool,
     /// 0 = „Dezent“, 1 = „Warm“; gleitet beim Umschalten, je Sample
     warm: Rampe,
-    /// Fluss-Filter für „Dezent“ und „Warm“; beim Gleiten zwischen beiden gemischt
+    /// Bass des Vorfilters für „Dezent“ und „Warm“; beim Gleiten zwischen beiden gemischt
     fluss: [Glied; 2],
+    hoehen_vor: Glied,
+    hoehen_nach: Glied,
+    kerbe: Kerbe,
+    /// Quadrat („Warm“), bei der Basisrate: Tiefen-Shelf, Tiefpass, Hochpass dahinter
     bass: Glied,
+    quadrat_tiefpass: Kaskade,
     dc_r: f64,
+    /// Das Quadrat lief im letzten Stück mit (sonst beginnen seine Filter beim nächsten Mal neu)
+    quadrat_lief: bool,
     kanaele: [Kanal; 2],
 }
 
+/// So viele Samples rechnet [`Charakter::rechnen`] am Stück (Puffer auf dem Stapel).
+const STUECK: usize = 64;
+
 impl Charakter {
     pub fn neu(abtastrate: f64) -> Charakter {
+        // alle Filter der Stufe laufen bei vierfacher Rate
+        let rate = 4.0 * abtastrate;
+        let bass = 10f64.powf(WARM_BASS.1 / 20.0);
         Charakter {
             aktiv: false,
             warm: Rampe::neu(0.0, BLENDE_S, abtastrate),
-            fluss: FLUSS_DB.map(|db| {
-                let pegel = 10f64.powf(db / 20.0);
-                Glied::neu(FLUSS_HZ, FLUSS_HZ * pegel, pegel, abtastrate)
-            }),
-            bass: Glied::neu(WARM_BASS_HZ.0, WARM_BASS_HZ.1, WARM_BASS_HZ.1 / WARM_BASS_HZ.0, abtastrate),
+            fluss: FLUSS.map(|(hz, db)| Glied::tiefen_shelf(hz, db, rate)),
+            hoehen_vor: Glied::neu(HOEHEN_VOR_HZ.0, HOEHEN_VOR_HZ.1, 1.0, rate),
+            hoehen_nach: Glied::neu(HOEHEN_NACH_HZ.0, HOEHEN_NACH_HZ.1, 1.0, rate),
+            kerbe: Kerbe::neu(KERBE_GUETE),
+            bass: Glied::neu(WARM_BASS.0, WARM_BASS.0 * bass, bass, abtastrate),
+            quadrat_tiefpass: {
+                let mut tiefpass = Kaskade::neu();
+                tiefpass.setzen(&Entwerfer::ohne_korrektur(abtastrate).satz(&Vorgabe::form(Art::Tiefpass, WARM_QUADRAT_BAND * abtastrate, 0.0, Q0, 12, true)));
+                tiefpass
+            },
             dc_r: 1.0 - 2.0 * PI * WARM_HOCHPASS_HZ / abtastrate,
+            quadrat_lief: false,
             kanaele: [Kanal::neu(); 2],
         }
     }
@@ -281,6 +377,8 @@ impl Charakter {
 
     pub fn zuruecksetzen(&mut self) {
         self.kanaele = [Kanal::neu(); 2];
+        self.quadrat_tiefpass.zuruecksetzen();
+        self.quadrat_lief = false;
     }
 
     /// Latenz der Stufe in Samples.
@@ -301,52 +399,83 @@ impl Charakter {
         }
         let n = l.len().min(r.len());
         let warm_pegel = 10f64.powf(WARM_PEGEL_DB / 20.0);
-        for i in 0..n {
-            let w = self.warm.weiter();
-            let pegel = 1.0 + (warm_pegel - 1.0) * w;
-            // Fluss-Filter des Modus; beim Gleiten die Koeffizienten gemischt (hin und zurück
-            // dieselben, also weiter genau Kehrwerte)
-            let [d, wm] = self.fluss;
-            let fluss = if w == 0.0 {
-                d
-            } else if w == 1.0 {
-                wm
-            } else {
-                Glied { b0: d.b0 + (wm.b0 - d.b0) * w, b1: d.b1 + (wm.b1 - d.b1) * w, a1: d.a1 + (wm.a1 - d.a1) * w }
-            };
-            for (kanal, x) in self.kanaele.iter_mut().zip([&mut l[i], &mut r[i]]) {
-                let xg = *x * pegel;
-                // Sättiger: das ganze Signal vierfach überabgetastet; ADAA nur auf der
-                // Differenz zur Geraden (unter dem Knie genau 0)
-                let v = fluss.vor(&mut kanal.fluss, xg);
-                let mut z = kanal.haupt.hoch(v);
-                for s in &mut z {
-                    let dezent = if w < 1.0 { kanal.adaa_dezent.schritt(&Saettiger::DEZENT, *s) } else { 0.0 };
-                    let warm = if w > 0.0 { kanal.adaa_warm.schritt(&Saettiger::WARM, *s) } else { 0.0 };
-                    *s += dezent + (warm - dezent) * w;
-                }
-                let mut y = fluss.zurueck(&mut kanal.rueck, kanal.haupt.runter(z));
-                if w > 0.0 {
-                    // zweite Harmonische: Quadrat des Signals mit angehobenem Bass
-                    let mut q = kanal.quadrat.hoch(self.bass.vor(&mut kanal.bass, xg));
-                    for s in &mut q {
-                        // (A) über der Vollaussteuerung begrenzt, damit die 2. Harmonische dort
-                        // nicht weiter mit dem Pegel wächst (am Vorbild bleibt sie bei −20 … −26 dBc)
-                        let b = WARM_QUADRAT_DECKE * WARM_QUADRAT_KNIE.f(*s / WARM_QUADRAT_DECKE);
-                        *s = WARM_QUADRAT * b * b;
+        let (kerbe, hoehen_vor, hoehen_nach, bass, dc_r) = (self.kerbe, self.hoehen_vor, self.hoehen_nach, self.bass, self.dc_r);
+        let mut start = 0;
+        while start < n {
+            let ende = (start + STUECK).min(n);
+            // Anteil von „Warm“ je Sample und der Eingang des Quadrats (Bass angehoben)
+            let (mut anteil, mut ql, mut qr) = ([0.0; STUECK], [0.0; STUECK], [0.0; STUECK]);
+            let mut warm_dabei = false;
+            for i in start..ende {
+                let w = self.warm.weiter();
+                anteil[i - start] = w;
+                if w > 0.0 && !warm_dabei {
+                    warm_dabei = true;
+                    if !self.quadrat_lief {
+                        // „Warm“ beginnt (wieder): Die Filter des Quadrats fangen neu an
+                        self.quadrat_tiefpass.zuruecksetzen();
+                        for kanal in &mut self.kanaele {
+                            (kanal.bass, kanal.dc) = ((0.0, 0.0), (0.0, 0.0));
+                        }
+                        self.quadrat_lief = true;
                     }
-                    let q = kanal.quadrat.runter(q);
-                    let aus = q - kanal.dc.0 + self.dc_r * kanal.dc.1;
-                    kanal.dc = (q, aus);
-                    y += aus * w;
                 }
-                *x = y;
+                let pegel = 1.0 + (warm_pegel - 1.0) * w;
+                // Bass des Vorfilters je Modus; beim Gleiten die Koeffizienten gemischt (hin und
+                // zurück dieselben, also weiter genau Kehrwerte)
+                let [d, wm] = self.fluss;
+                let fluss = if w == 0.0 {
+                    d
+                } else if w == 1.0 {
+                    wm
+                } else {
+                    Glied { b0: d.b0 + (wm.b0 - d.b0) * w, b1: d.b1 + (wm.b1 - d.b1) * w, a1: d.a1 + (wm.a1 - d.a1) * w }
+                };
+                for (k, (kanal, x)) in self.kanaele.iter_mut().zip([&mut l[i], &mut r[i]]).enumerate() {
+                    let xg = *x * pegel;
+                    if warm_dabei {
+                        let b = bass.vor(&mut kanal.bass, xg);
+                        if k == 0 {
+                            ql[i - start] = b;
+                        } else {
+                            qr[i - start] = b;
+                        }
+                    }
+                    // das ganze Signal vierfach überabgetastet; daneben, was der Sättiger
+                    // hinzufügt (unter dem Knie genau 0)
+                    let mut z = kanal.vier.hoch(xg);
+                    for s in &mut z {
+                        let v = kerbe.schritt(&mut kanal.kerbe_vor, *s);
+                        let v = hoehen_vor.vor(&mut kanal.hoehen_vor, fluss.vor(&mut kanal.fluss, v));
+                        let dezent = if w < 1.0 { kanal.adaa_dezent.schritt(&Saettiger::DEZENT, v) } else { 0.0 };
+                        let warm = if w > 0.0 { kanal.adaa_warm.schritt(&Saettiger::WARM, v) } else { 0.0 };
+                        let differenz = dezent + (warm - dezent) * w;
+                        let zusatz = fluss.zurueck(&mut kanal.rueck, hoehen_nach.vor(&mut kanal.hoehen_nach, differenz));
+                        *s += kerbe.schritt(&mut kanal.kerbe_nach, zusatz);
+                    }
+                    *x = kanal.vier.runter(z);
+                }
             }
+            if warm_dabei {
+                // zweite Harmonische: Quadrat des bandbegrenzten Signals, ohne Gleichanteil
+                let m = ende - start;
+                self.quadrat_tiefpass.prozess_stereo(&mut ql[..m], &mut qr[..m]);
+                for (kanal, (q, aus)) in self.kanaele.iter_mut().zip([(&ql, &mut l[start..ende]), (&qr, &mut r[start..ende])]) {
+                    for j in 0..m {
+                        let quadrat = WARM_QUADRAT * q[j] * q[j];
+                        let y = quadrat - kanal.dc.0 + dc_r * kanal.dc.1;
+                        kanal.dc = (quadrat, y);
+                        aus[j] += y * anteil[j];
+                    }
+                }
+            } else {
+                self.quadrat_lief = false;
+            }
+            start = ende;
         }
         // winzige Zustände der Halbbänder nicht ewig ausklingen lassen
         for kanal in &mut self.kanaele {
-            kanal.haupt.beruhigen();
-            kanal.quadrat.beruhigen();
+            kanal.vier.beruhigen();
         }
     }
 }
@@ -360,7 +489,7 @@ mod tests {
     fn saettiger_ist_im_linearen_teil_genau_null_und_stetig() {
         for s in [Saettiger::DEZENT, Saettiger::WARM] {
             let g = s.linear_bis();
-            assert!(g > 0.9 && g < 2.0, "{g}");
+            assert!(g > 1.0 && g < 2.0, "{g}");
             for i in -1000..=1000 {
                 let v = g * i as f64 / 1000.0;
                 assert_eq!((s.f(v), s.f0(v)), (0.0, 0.0), "{v}");
@@ -376,15 +505,16 @@ mod tests {
                 vor = jetzt;
             }
             // weit über der Decke: Ausgang = Decke − Versatz, also h = Decke − Arbeitspunkt − v
-            let oben = s.f(50.0) + 50.0;
-            assert!(oben > 0.9 && oben < s.decke, "{oben}");
-            assert!(s.f(-50.0) - 50.0 < -oben, "die andere Polarität reicht weiter");
+            // weit über der Decke steht der Ausgang; die eine Polarität reicht weiter als die andere
+            let (oben, unten) = (s.f(50.0) + 50.0, -(s.f(-50.0) - 50.0));
+            assert!(oben.min(unten) > 0.9 && oben.max(unten) < 2.0 * s.decke, "{oben} {unten}");
+            assert!((oben - unten).abs() > 0.2 && (oben + unten - 2.0 * s.decke).abs() < 1e-9, "{oben} {unten}");
         }
     }
 
     #[test]
     fn glied_und_kehrwert_heben_sich_auf() {
-        let g = Glied::neu(FLUSS_HZ, FLUSS_HZ * 2.0, 2.0, 48_000.0);
+        let g = Glied::neu(250.0, 500.0, 2.0, 48_000.0);
         let (mut a, mut b) = ((0.0, 0.0), (0.0, 0.0));
         let mut zustand = 1u64;
         for _ in 0..5000 {
@@ -397,6 +527,54 @@ mod tests {
         assert!(((g.b0 + g.b1) / (1.0 + g.a1) - 2.0).abs() < 1e-12);
         let hoehen = ((g.b0 - g.b1) / (1.0 - g.a1)).abs();
         assert!((hoehen - 1.0).abs() < 0.01, "{hoehen}");
+    }
+
+    #[test]
+    fn vorfilter_sind_bei_1_khz_eins_und_die_kerbe_sitzt_auf_der_nyquist_frequenz() {
+        for fs in [44_100.0, 48_000.0, 96_000.0] {
+            let rate = 4.0 * fs;
+            for (hz, db) in FLUSS {
+                let g = Glied::tiefen_shelf(hz, db, rate);
+                assert!((g.betrag(1000.0, rate) - 1.0).abs() < 1e-12);
+                let bass = 20.0 * (g.betrag(20.0, rate) / g.betrag(20_000.0, rate)).log10();
+                assert!((bass - db).abs() < 0.05, "{bass}");
+            }
+            // Kerbe: Gleichanteil 1, bei der Nyquist-Frequenz der Basisrate nichts, daneben schmal
+            let k = Kerbe::neu(KERBE_GUETE);
+            let antwort = |hz: f64| {
+                let (mut z, w, n) = ((0.0, 0.0), 2.0 * PI * hz / rate, 40_000);
+                let (mut re, mut im) = (0.0, 0.0);
+                for i in 0..n {
+                    let y = k.schritt(&mut z, (w * i as f64).sin());
+                    if i >= n / 2 {
+                        re += y * (w * i as f64).sin();
+                        im += y * (w * i as f64).cos();
+                    }
+                }
+                (20.0 * ((re * re + im * im).sqrt() / (n as f64 / 4.0)).log10(), im.atan2(re).to_degrees())
+            };
+            let ny = fs / 2.0;
+            assert!(antwort(0.02 * ny).0.abs() < 0.001);
+            assert!(antwort(ny).0 < -100.0, "{}", antwort(ny).0);
+            assert!(antwort(0.98 * ny).0 < -17.0 && antwort(0.94 * ny).0 < -8.0);
+            let (betrag, phase) = antwort(10_000.0 / 24_000.0 * ny);
+            assert!(betrag > -0.15 && phase.abs() < 10.0, "{betrag} dB, {phase}°");
+        }
+    }
+
+    #[test]
+    fn tiefpass_vor_dem_quadrat_sperrt_ab_einem_viertel_der_abtastrate() {
+        for fs in [44_100.0, 48_000.0, 96_000.0] {
+            let c = Charakter::neu(fs);
+            let db = |anteil: f64| -> f64 { 20.0 * c.quadrat_tiefpass.antwort(anteil * fs, fs).betrag().log10() };
+            assert_eq!(c.quadrat_tiefpass.abschnitte(), 6);
+            for anteil in [0.001, 0.05, 0.1, 0.2, 0.21] {
+                assert!(db(anteil).abs() < 0.03, "{fs}: Durchlass bei {anteil}: {} dB", db(anteil));
+            }
+            for anteil in [0.25, 0.26, 0.3, 0.4, 0.49] {
+                assert!(db(anteil) < -89.0, "{fs}: Sperrbereich bei {anteil}: {} dB", db(anteil));
+            }
+        }
     }
 
     #[test]

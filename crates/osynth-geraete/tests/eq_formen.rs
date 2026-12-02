@@ -301,6 +301,91 @@ fn steilwand_ohne_latenz_rechnet_wie_das_vorbild() {
 }
 
 #[test]
+fn steilwand_in_natuerlicher_phase_liegt_auf_der_flanke_des_vorbilds() {
+    // (M) In der natürlichen Phase folgt die Korrektur des Vorbilds dem Verhältnis „analog durch
+    // digital“ nur bis kurz vor die erste Sperrnullstelle des digitalen Filters und hält dann
+    // ihren Wert: Die Flanke liegt zwischen der analogen und der bilinearen. Bis zum zweiten
+    // Schritt war die Korrektur hier auf 18 dB begrenzt, und die Flanke lag bei 14 kHz 11,8 dB,
+    // bei 18 kHz 14,5 dB neben dem Vorbild. Gegen die Messung am Original, wo beide über −60 dB
+    // liegen.
+    use osynth_modell::{EqEinstellung, EqPhasenmodus};
+    let natuerlich = |b: EqBand| EqEinstellung { phasenmodus: EqPhasenmodus::Natuerlich, ..eq(&[b]) };
+    for (typ, f0, fall, grenze) in [
+        (EqTyp::Tiefpass, 1000.0, "tiefpass_1000hz_q1_steilwand_np", 0.3),
+        (EqTyp::Tiefpass, 5000.0, "tiefpass_5000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 10_000.0, "tiefpass_10000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 14_000.0, "tiefpass_14000hz_q1_steilwand_np", 1.3),
+        (EqTyp::Tiefpass, 18_000.0, "tiefpass_18000hz_q1_steilwand_np", 1.0),
+        (EqTyp::Tiefpass, 20_000.0, "tiefpass_20000hz_q1_steilwand_np", 1.5),
+        (EqTyp::Hochpass, 10_000.0, "hochpass_10000hz_q1_steilwand_np", 2.5),
+        (EqTyp::Hochpass, 1000.0, "hochpass_1000hz_q1_steilwand_np", 0.5),
+    ] {
+        let mut b = wie_vorbild(typ, f0, 0.0, 1.0, 12);
+        b.steilwand = true;
+        let (f, db, _) = referenz(fall);
+        let punkte: Vec<usize> = (0..f.len()).filter(|i| f[*i] >= 20.0 && f[*i] <= 23_000.0 && db[*i] > -60.0).collect();
+        let fr: Vec<f64> = punkte.iter().map(|i| f[*i]).collect();
+        let ist = frequenzgang(&natuerlich(b), 48_000.0, 1 << 16, &fr);
+        let (mut max, mut wo) = (0.0f64, 0.0);
+        for (j, i) in punkte.iter().enumerate() {
+            let d = (ist[j].db() - db[*i]).abs();
+            if d > max && ist[j].db() > -60.0 {
+                (max, wo) = (d, f[*i]);
+            }
+        }
+        assert!(max < grenze, "{fall}: {max:.3} dB neben dem Vorbild bei {wo:.0} Hz");
+    }
+    // Keine Sprünge: Fährt die Eckfrequenz in kleinen Schritten, wandert der Pegel auf der
+    // Flanke (hier 2 % über der Eckfrequenz) stetig mit.
+    let pegel: Vec<f64> = (0..=24)
+        .map(|i| {
+            let f0 = 17_760.0 + 20.0 * i as f64;
+            let mut b = wie_vorbild(EqTyp::Tiefpass, f0, 0.0, 1.0, 12);
+            b.steilwand = true;
+            frequenzgang(&natuerlich(b), 48_000.0, 1 << 14, &[1.02 * f0])[0].db()
+        })
+        .collect();
+    for i in 1..pegel.len() - 1 {
+        let knick = (pegel[i] - 0.5 * (pegel[i - 1] + pegel[i + 1])).abs();
+        assert!((pegel[i] - pegel[i - 1]).abs() < 1.5 && knick < 0.4, "Sprung bei Schritt {i}: {:?}", &pegel[i - 1..=i + 1]);
+    }
+}
+
+#[test]
+fn shelf_guete_in_der_zaehlung_des_vorbilds_je_rechenstand() {
+    // Befund aus Paket Q2: „Das Vorbild zählt die Güte des Shelfs anders, sein Q = (q/0,7071)².“
+    // Das gilt für den klassischen Shelf (Rechenstand r521), dessen q die Güte des Teilfilters
+    // ist. Im aktuellen Rechenstand steckt dieses Gesetz im Filter (Exponent 0,47 statt 0,5,
+    // am Vorbild bei Q 0,5, 1 und 4 auf 0,0001 dB gemessen); dort ist Q · √2 für jede Art die
+    // Zählung des Vorbilds.
+    use osynth_modell::{EQ_GUETE_SHELF, EQ_STAND, EqGueteZaehlung};
+    assert_eq!(EQ_GUETE_SHELF, osynth_geraete::bausteine::filter::GUETE_SHELF);
+    let z = EqGueteZaehlung::Vorbild;
+    for q_vorbild in [0.4, 0.5, 0.71, 1.0, 1.2, 2.0, 4.0] {
+        for (typ, gain) in [(EqTyp::TiefenRegal, 6.0), (EqTyp::HoehenRegal, -9.0)] {
+            // dasselbe angezeigte Q in beiden Rechenständen
+            let neu = band(typ, 1000.0, gain, z.innen_band(typ, EQ_STAND, q_vorbild), 12);
+            let mut alt = band(typ, 1000.0, gain, z.innen_band(typ, EQ_STAND_R521, q_vorbild), 12);
+            alt.stand = EQ_STAND_R521;
+            assert!((z.anzeige_band(typ, EQ_STAND, neu.q) - q_vorbild).abs() < 1e-9 && (z.anzeige_band(typ, EQ_STAND_R521, alt.q) - q_vorbild).abs() < 1e-9);
+            assert!((neu.q - q_vorbild * Q0).abs() < 1e-12, "aktueller Stand: inneres Q = Q/√2");
+            // … ergibt dieselbe Kurve
+            let mut max = 0.0f64;
+            for i in 0..200 {
+                let f = 20.0 * 1000f64.powf(i as f64 / 199.0);
+                max = max.max((soll::band_antwort(&neu, neu.gain_db, f).db() - soll::band_antwort(&alt, alt.gain_db, f).db()).abs());
+            }
+            assert!(max < 0.02, "{typ:?} Q {q_vorbild}: alter und neuer Rechenstand {max:.4} dB auseinander");
+        }
+    }
+    // Die Regel von Q2 an seinen drei Stützstellen: Vorbild-Q 0,4 / 0,71 / 1,2 ↔ klassisches q 0,46 / 0,60 / 0,77
+    for (q, q_vorbild) in [(0.46, 0.4), (0.603, 0.71), (0.7716, 1.2)] {
+        let ist = z.anzeige_band(EqTyp::TiefenRegal, EQ_STAND_R521, q);
+        assert!((ist / q_vorbild - 1.0).abs() < 0.02, "klassisches q {q}: {ist:.3} statt {q_vorbild}");
+    }
+}
+
+#[test]
 fn allpass_aendert_nur_die_phase() {
     for fs in [44_100.0, 48_000.0, 96_000.0] {
         for (f0, q, flanke) in [(200.0, Q0, 6), (1000.0, Q0, 12), (1000.0, 3.0, 12), (3000.0, 0.3, 12), (500.0, Q0, 18), (2000.0, 2.0, 48), (800.0, Q0, 96)] {

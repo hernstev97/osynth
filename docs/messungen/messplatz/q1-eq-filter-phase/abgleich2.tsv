@@ -3,7 +3,7 @@ bandpass_1000hz_q0p25_6dbokt_np	erster	320	320	0.0004	20,51 Hz	0.040
 bandpass_1000hz_q0p5_18dbokt_np	erster	320	320	0.0005	20,14 Hz	0.001
 bandpass_1000hz_q1_15dbokt_np	erster	320	320	0.9186	20,14 Hz	3.957
 bandpass_1000hz_q1_21dbokt_np	erster	320	320	3.5056	20,14 Hz	14.352
-bandpass_1000hz_q1_30dbokt_np	erster	320	320	4.1646	28,56 Hz	18.404
+bandpass_1000hz_q1_30dbokt_np	erster	320	320	4.1645	28,56 Hz	18.404
 bandpass_1000hz_q1_3dbokt_np	erster	320	320	8.1364	20,14 Hz	22.146
 bandpass_1000hz_q1_9dbokt_np	erster	320	320	7.2563	20,14 Hz	21.758
 bandpass_1000hz_q4_18dbokt_np	erster	320	320	0.0006	1123,9 Hz	0.004
@@ -47,20 +47,20 @@ glocke_1000hz_-12db_q1_18dbokt_np	erster	320	320	0.0001	621,8 Hz	0.001
 glocke_1000hz_-24db_q1_18dbokt_np	erster	320	320	0.0003	708,3 Hz	0.003
 glocke_1000hz_-3db_q1_18dbokt_np	erster	320	320	0.0000	595,5 Hz	0.000
 glocke_1000hz_-6db_q1_18dbokt_np	erster	320	320	0.0001	604,2 Hz	0.000
-hochpass_10000hz_q1_steilwand_np	erster	320	320	6.4286	9255,6 Hz	0.508
+hochpass_10000hz_q1_steilwand_np	erster	320	320	0.3389	9390,0 Hz	3.016
 kerbe_1000hz_q0p5_18dbokt_np	erster	320	320	0.0001	986,9 Hz	0.000
 kerbe_1000hz_q1_15dbokt_np	erster	320	320	0.9198	1001,2 Hz	3.956
 kerbe_1000hz_q1_21dbokt_np	erster	320	320	3.5115	986,9 Hz	14.351
-kerbe_1000hz_q1_30dbokt_np	erster	320	320	4.1617	1030,9 Hz	18.401
+kerbe_1000hz_q1_30dbokt_np	erster	320	320	4.1618	1030,9 Hz	18.401
 kerbe_1000hz_q4_18dbokt_np	erster	320	320	0.0009	1001,2 Hz	0.003
 ohne_band_zl_pan0p25_ms_ein_mitte	erster	0	0	0.0000		0.000
 ohne_band_zl_pan0p25_ms_ein_mitte	seite	0	0	0.0000		0.000
 ohne_band_zl_pan0p25_ms_ein_seite	erster	0	0	0.0000		0.000
 ohne_band_zl_pan0p25_ms_ein_seite	seite	0	0	0.0000		0.000
-tiefpass_14000hz_q1_steilwand_np	erster	320	320	11.7840	14692 Hz	0.382
+tiefpass_14000hz_q1_steilwand_np	erster	320	320	0.7963	14906 Hz	0.718
 tiefpass_14000hz_q1_steilwand_zl	erster	0	0	0.0006	14274 Hz	0.005
-tiefpass_18000hz_q1_steilwand_np	erster	320	320	14.5084	18511 Hz	6.157
+tiefpass_18000hz_q1_steilwand_np	erster	320	320	0.1835	18246 Hz	0.571
 tiefpass_18000hz_q1_steilwand_zl	erster	0	0	0.0007	18511 Hz	0.004
-tiefpass_20000hz_q1_steilwand_np	erster	320	320	0.4731	19897 Hz	0.408
-tiefpass_5000hz_q1_steilwand_np	erster	320	320	0.9072	5503,4 Hz	0.093
+tiefpass_20000hz_q1_steilwand_np	erster	320	320	0.2285	19897 Hz	0.250
+tiefpass_5000hz_q1_steilwand_np	erster	320	320	0.8134	5503,4 Hz	0.088
 tiefpass_5000hz_q1_steilwand_zl	erster	0	0	0.0003	5424,3 Hz	0.001
