@@ -8,7 +8,7 @@ use super::analyzer::{self, Stand};
 use super::klavier;
 use super::{
     FUSS_H, KURVE, PAL, RAND_UNTEN, Rahmen, Tat, Zieh, ZiehArt, Zustand, achsen_gross, aendern, art_setzen, band_anlegen, band_fuer_stelle, band_menue, band_teilen, bandfarbe, display_flaeche, flanke_schritt,
-    flanke_setzen, form_zeichen, formen_fuer, gezeigt, gueltig, guete_bereich, guete_zaehlung, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
+    flanke_setzen, form_zeichen, formen_fuer, gezeigt, gueltig, guete_bereich, guete_innen, guete_zaehlung, guete_zeigen, kanalfarbe, lesen, punkt_anteil, setzen, zehntel, zustand, zustand_setzen,
 };
 use crate::eigen::bedien;
 use crate::eigen::kurve::{self, Achsen};
@@ -171,7 +171,7 @@ fn raster_frequenzen() -> impl Iterator<Item = f64> {
     std::iter::once(15.0).chain((1..=4).flat_map(|d| (1..10).map(move |k| k as f64 * 10f64.powi(d)))).filter(|f| *f >= 15.0 && *f <= 20_000.0 && (*f <= 10_000.0 || *f == 20_000.0))
 }
 
-fn raster(p: &egui::Painter, plan: &Plan) {
+pub(crate) fn raster(p: &egui::Painter, plan: &Plan) {
     let a = &plan.a;
     for f in raster_frequenzen() {
         widgets::linie_v(p, a.x_von(f), plan.display.top(), plan.display.bottom(), PAL.raster);
@@ -192,7 +192,7 @@ fn raster(p: &egui::Painter, plan: &Plan) {
     }
 }
 
-fn skalen(p: &egui::Painter, plan: &Plan, e: &EqEinstellung, maus_x: Option<f32>, klaviatur: bool) {
+pub(crate) fn skalen(p: &egui::Painter, plan: &Plan, e: &EqEinstellung, maus_x: Option<f32>, klaviatur: bool) {
     let a = &plan.a;
     // gelbe Skala: Vorzeichen, die Null ohne
     let schritt = kurve::db_schritt(a.bereich_db);
@@ -272,7 +272,7 @@ fn zieh_schritt(ctx: &egui::Context, e: &mut EqEinstellung, u: &Umfeld, resp: &R
     }
     let y = zi.roh.y.clamp(a.oben - 24.0, plan.feld_unten);
     if zi.art == ZiehArt::Dynamik {
-        aendern(ctx, e, u, resp, band(zi.platz, DYNAMIK), zehntel(a.db_von(y) / punkt_anteil(b.typ) - soll::band_gain(g, &b)));
+        super::dynamik_setzen(ctx, e, u, resp, zi.platz, zehntel(a.db_von(y) / punkt_anteil(b.typ) - soll::band_gain(g, &b)));
         return;
     }
     let (f0, g0, q0) = zi.anfang.iter().find(|w| w.0 == zi.platz).map(|w| (w.1, w.2, w.3)).unwrap_or((b.frequenz, b.gain_db, b.q));
@@ -408,8 +408,12 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     let erster = z.gewaehlt.last().copied();
     let mut reihenfolge: Vec<u8> = g.baender.iter().map(|b| b.platz).filter(|p| !z.gewaehlt.contains(p)).collect();
     reihenfolge.extend(z.gewaehlt.iter().copied());
+    // wird ein Band abgehört, treten die anderen und die Summenkurve zurück
+    let solo = osynth_geraete::eq::abhoeren_zerlegen(z.abhoert).map(|(platz, _)| platz);
+    let dimm_alle = dimm;
     for platz in &reihenfolge {
         let (Some(b), Some(bk)) = (g.band(*platz), kurven.baender.iter().find(|k| k.platz == *platz)) else { continue };
+        let dimm = if solo.is_some_and(|s| s != *platz) { dimm_alle * 0.25 } else { dimm_alle };
         let farbe = bandfarbe(*platz);
         let sel = z.gewaehlt.contains(platz);
         let nah = z.anzeige == Some(*platz);
@@ -437,7 +441,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     for (kanal, punkte) in &kurven.summen {
         let stereo = *kanal == EqKanal::Stereo;
         let farbe = if u.umgangen { PAL.text_schwach } else if stereo { KURVE } else { kanalfarbe(*kanal) };
-        kurve::linie(&p, punkte, if stereo { 2.5 } else { 2.0 }, deck(farbe, if stand.gefroren { 0.3 } else { 1.0 }));
+        kurve::linie(&p, punkte, if stereo { 2.5 } else { 2.0 }, deck(farbe, if stand.gefroren || solo.is_some() { 0.3 } else { 1.0 }));
     }
     if stand.gefroren {
         analyzer::nulllinie_gefroren(&p, plan);
@@ -582,7 +586,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 if mods.command && zb.typ.hat_gain() {
                     aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::GAIN), zehntel(zb.gain_db + rasten * if fein { 0.1 } else { 0.5 }));
                 } else if mods.alt && zb.typ.kann_dynamik() {
-                    aendern(&ctx, e, u, &pr, eq_param::band(ziel, eq_param::DYNAMIK), zehntel(zb.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
+                    super::dynamik_setzen(&ctx, e, u, &pr, ziel, zehntel(zb.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
                 } else if matches!(zb.typ, EqTyp::Hochpass | EqTyp::Tiefpass) && !mods.command && !mods.alt {
                     // Hoch- und Tiefpass: Flanke in Stufen, zuletzt die Steilwand
                     flanke_schritt(&ctx, e, u, &pr, zb, rasten.signum() as i32);
@@ -714,6 +718,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 hinter_tat = Some(Tat::Kopieren);
                 ui.close();
             }
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Angleichen …", "", true).on_hover_text("EQ-Angleich: den Klang eines Bezugs lernen und passende Bänder vorschlagen").clicked() {
+                super::angleich::oeffnen(ui.ctx(), u.plugin_id);
+                ui.close();
+            }
         });
         match hinter_tat {
             Some(Tat::Einfuegen) => {
@@ -749,6 +758,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
             Tat::Flanke(f, steil) => {
                 for zp in ziele {
                     flanke_setzen(&ctx, e, u, &hinter, zp, f, steil);
+                }
+            }
+            Tat::Dynamik(db) => {
+                for zp in ziele {
+                    super::dynamik_setzen(&ctx, e, u, &hinter, zp, db);
                 }
             }
             Tat::Teilen => {
@@ -789,16 +803,24 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
         z.anzeige.filter(|platz| {
             tippt || g.band(*platz).is_some_and(|b| {
                 let lage = punkt_lage(&a, &g, b);
-                maus.is_some_and(|m| anzeige_rect(plan, lage).union(Rect::from_center_size(lage, Vec2::splat(22.0))).expand(3.0).contains(m))
+                let mut flaeche = anzeige_rect(plan, lage).union(Rect::from_center_size(lage, Vec2::splat(22.0)));
+                if z.formleiste {
+                    flaeche = flaeche.union(formleiste_rect(plan, lage, formen_fuer(b).len()));
+                }
+                maus.is_some_and(|m| flaeche.expand(3.0).contains(m))
             })
         })
     });
+    let vorher = z.anzeige;
     z.anzeige = kandidat.filter(|_| !stand.gefroren && (!z.ohne_parameteranzeige || tippt) && (!multi || ziehend.is_none()));
+    if z.anzeige != vorher {
+        z.formleiste = false;
+    }
     if let Some(platz) = z.anzeige
         && let Some(b) = e.band(platz).cloned()
     {
         let lage = punkt_lage(&a, &gezeigt(&ctx, u, e), &b);
-        if let Some(t) = parameteranzeige(ui, plan, e, u, &b, lage, klaviatur) {
+        if let Some(t) = parameteranzeige(ui, plan, e, u, &b, lage, klaviatur, &mut z.formleiste) {
             match t {
                 Tat::Loeschen => {
                     e.band_entfernen(platz);
@@ -808,6 +830,7 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
                 Tat::Art(typ) => art_setzen(&ctx, e, u, &hinter, platz, typ),
                 Tat::Param(k, w) => aendern(&ctx, e, u, &hinter, eq_param::band(platz, k), w),
                 Tat::Flanke(f, steil) => flanke_setzen(&ctx, e, u, &hinter, platz, f, steil),
+                Tat::Dynamik(db) => super::dynamik_setzen(&ctx, e, u, &hinter, platz, db),
                 _ => {}
             }
         }
@@ -820,9 +843,11 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
 fn eingabe_beginnen(ctx: &egui::Context, u: &Umfeld, e: &EqEinstellung, platz: u8, k: u32) {
     let pid = eq_param::band(platz, k);
     let wert = lesen(e, pid);
-    let text = if k == eq_param::Q {
+    let text = if k == eq_param::Q
+        && let Some(b) = e.band(platz)
+    {
         let z = guete_zaehlung(ctx);
-        bedien::eingabe_text(z.anzeige(wert), &guete_bereich(z))
+        bedien::eingabe_text(guete_zeigen(z, b, wert), &guete_bereich(z, b))
     } else {
         bedien::eingabe_text(wert, &eq_param::bereich(pid).expect("Band-Parameter"))
     };
@@ -834,7 +859,18 @@ fn frequenz_schild(f: f64) -> String {
     if f >= 1000.0 { format!("{} kHz", theme::zahl(f / 1000.0, 1)) } else { format!("{} Hz", theme::zahl(f, 0)) }
 }
 
-const ANZEIGE_B: f32 = 120.0;
+const ANZEIGE_B: f32 = 140.0;
+/// Breite und Höhe eines Felds der Formleiste
+const FORM_B: f32 = 17.0;
+const FORM_H: f32 = 17.0;
+
+/// Fläche der Leiste mit den Formsymbolen: direkt unter der Parameteranzeige, wie im Vorbild.
+fn formleiste_rect(plan: &Plan, lage: Pos2, anzahl: usize) -> Rect {
+    let karte = anzeige_rect(plan, lage);
+    let b = FORM_B * anzahl as f32;
+    let x = (karte.left() + 4.0).min(plan.kurven_rechts - b - 6.0).max(plan.display.left() + 6.0);
+    Rect::from_min_size(pos2(x, karte.bottom() + 2.0), vec2(b, FORM_H))
+}
 const ANZEIGE_H: f32 = 46.0;
 
 /// Fläche der Parameteranzeige zum Punkt bei `lage`: darüber, wenn Platz ist, sonst darunter.
@@ -847,7 +883,8 @@ fn anzeige_rect(plan: &Plan, lage: Pos2) -> Rect {
 
 /// Kleines dunkles Feld am Punkt: Frequenz, Gain und Güte (ziehen, Mausrad, Doppelklick zum
 /// Tippen), links Ein/Aus und Form, rechts Löschen und das Bandmenü.
-fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, b: &EqBand, lage: Pos2, klaviatur: bool) -> Option<Tat> {
+#[allow(clippy::too_many_arguments)]
+fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, b: &EqBand, lage: Pos2, klaviatur: bool, formleiste: &mut bool) -> Option<Tat> {
     use eq_param::*;
     let ctx = ui.ctx().clone();
     let rect = anzeige_rect(plan, lage);
@@ -868,20 +905,46 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     if vorbild::symbolknopf(ui, &PAL, id.with("an"), knopf(xl, yo), Symbol::Ein, hilfe, Some(if b.an { PAL.akzent } else { PAL.rot_hell }), false).clicked() {
         tat = Some(Tat::Param(AN, if b.an { 0.0 } else { 1.0 }));
     }
+    // Formknopf: klappt die Leiste mit den Formsymbolen aus
     let fr = ui.interact(knopf(xl, yu), id.with("form"), Sense::click());
-    fr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Form wählen"));
-    p.rect_filled(fr.rect, 3.0, if fr.hovered() { heller(hex(0x332d35), 16) } else { hex(0x332d35) });
+    fr.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, *formleiste, "Form wählen"));
+    p.rect_filled(fr.rect, 3.0, if fr.hovered() || *formleiste { heller(hex(0x332d35), 16) } else { hex(0x332d35) });
     vorbild::linienzug(&p, fr.rect.center(), 10.0, form_zeichen(b.typ), 1.3, PAL.akzent);
-    egui::Popup::menu(&fr).frame(malen::menue_rahmen()).gap(theme::abstand::XS).show(|ui| {
-        malen::menue_buendig(ui);
-        malen::menue_titel(ui, "Art");
-        for t in formen_fuer(b) {
-            if bedien::eintrag(ui, t.name(), t == b.typ).clicked() {
-                tat = Some(Tat::Art(t));
-                ui.close();
+    if fr.clicked() {
+        *formleiste = !*formleiste;
+    }
+    if *formleiste {
+        let formen = formen_fuer(b);
+        let leiste = formleiste_rect(plan, lage, formen.len());
+        ui.interact(leiste, id.with("formleiste"), Sense::click_and_drag());
+        vorbild::schatten(&p, leiste, 3.0, vec2(0.0, 2.0), 8.0, Color32::from_black_alpha(110));
+        p.rect_filled(leiste, 3.0, hex(0x332d35));
+        for (i, t) in formen.into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(leiste.left() + FORM_B * i as f32, leiste.top()), vec2(FORM_B, FORM_H));
+            let resp = ui.interact(r, id.with(("form", i)), Sense::click());
+            let name = format!("Form {}", t.name());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t == b.typ, &name));
+            if resp.hovered() {
+                p.rect_filled(r, 3.0, heller(hex(0x332d35), 22));
             }
+            if i > 0 {
+                p.line_segment([r.left_top() + vec2(0.0, 3.0), r.left_bottom() - vec2(0.0, 3.0)], Stroke::new(1.0, hex(0x28242b)));
+            }
+            vorbild::linienzug(&p, r.center(), 11.0, form_zeichen(t), 1.3, if t == b.typ { PAL.akzent } else if resp.hovered() { hex(0xffffff) } else { PAL.zeichen });
+            if resp.clicked() {
+                tat = Some(Tat::Art(t));
+            }
+            resp.on_hover_text(t.name());
         }
-    });
+    }
+    // Abhören: solange der Kopfhörer gehalten wird, hört man den Bereich, auf den das Band wirkt
+    let hr = knopf(xr - 19.0, yo);
+    let hresp = vorbild::symbolknopf(ui, &PAL, id.with("abhoeren"), hr, Symbol::Kopfhoerer, "Band abhören", Some(hex(0xe8e6ec)), false);
+    if hresp.is_pointer_button_down_on() {
+        super::abhoeren_wuenschen(&ctx, u.plugin_id, osynth_geraete::eq::abhoeren_code(platz, osynth_geraete::eq::Abhoeren::Band));
+        p.rect_filled(hr, 4.0, PAL.rot_hell);
+        vorbild::symbol(&p, Symbol::Kopfhoerer, hr.center(), 9.0, hex(0xffffff));
+    }
     if vorbild::symbolknopf(ui, &PAL, id.with("loeschen"), knopf(xr, yo), Symbol::Kreuz, "Band löschen", None, false).clicked() {
         tat = Some(Tat::Loeschen);
     }
@@ -894,13 +957,13 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
     });
 
     // Mitte: drei Zeilen
-    let mitte = Rect::from_min_max(pos2(rect.left() + 22.0, rect.top() + 3.0), pos2(rect.right() - 22.0, rect.bottom() - 3.0));
+    let mitte = Rect::from_min_max(pos2(rect.left() + 22.0, rect.top() + 3.0), pos2(rect.right() - 42.0, rect.bottom() - 3.0));
     let zh = mitte.height() / 3.0;
     let mut zeilen: Vec<(u32, String, bool)> = vec![(FREQUENZ, if klaviatur { super::klavier::notenname(b.frequenz) } else { eq_param::bereich(band(platz, FREQUENZ)).map(|x| x.text(b.frequenz)).unwrap_or_default() }, true)];
     let gain_text = if b.typ.hat_gain() { format!("{}{} dB", if b.gain_db > 0.0 { "+" } else { "" }, theme::zahl(b.gain_db, 1)) } else { "—".to_string() };
     zeilen.push((GAIN, gain_text, b.typ.hat_gain()));
     let zaehlung = guete_zaehlung(&ctx);
-    zeilen.push((Q, if b.typ.hat_guete() { format!("Q: {}", zaehlung.text(b.q)) } else { "Q: —".to_string() }, b.typ.hat_guete()));
+    zeilen.push((Q, if b.typ.hat_guete() { format!("Q: {}", guete_bereich(zaehlung, b).text(guete_zeigen(zaehlung, b, b.q))) } else { "Q: —".to_string() }, b.typ.hat_guete()));
     let kette: Vec<u32> = zeilen.iter().filter(|z| z.2).map(|z| z.0).collect();
     for (i, (k, text, bedienbar)) in zeilen.into_iter().enumerate() {
         let zr = Rect::from_min_size(pos2(mitte.left(), mitte.top() + zh * i as f32), vec2(mitte.width(), zh));
@@ -911,10 +974,10 @@ fn parameteranzeige(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld,
         if bedien::eingabe_bei(&ctx, fid) {
             let name = eq_param::name(pid).unwrap_or_default();
             // Q wird in der gewählten Zählung getippt und innen in der eigenen gespeichert
-            let (anzeige_wert, anzeige_bereich) = if k == Q { (zaehlung.anzeige(wert), guete_bereich(zaehlung)) } else { (wert, bereich) };
+            let (anzeige_wert, anzeige_bereich) = if k == Q { (guete_zeigen(zaehlung, b, wert), guete_bereich(zaehlung, b)) } else { (wert, bereich) };
             let fa = bedien::zahlenfeld(ui, zr.shrink2(vec2(2.0, 0.0)), fid, &name, &text, anzeige_wert, &anzeige_bereich, PAL.text_hell);
             if let Some(w) = fa.wert {
-                let innen = if k == Q { zaehlung.innen(w) } else { w };
+                let innen = if k == Q { guete_innen(zaehlung, b, w) } else { w };
                 aendern(&ctx, e, u, &ui.interact(zr, fid.with("naht"), Sense::hover()), pid, innen);
             }
             if fa.tab {

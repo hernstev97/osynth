@@ -11,7 +11,10 @@
 //! über einem Band: S, M, Flankenknöpfe, Bereichslinie, `+`), `mb-teilen` (Maus an einer
 //! gemeinsamen Grenze: Teilen und Lösen), `mb-mehrere` (zwei Bänder gewählt), `mb-analyzer`
 //! (Analyzer-Feld offen), `mb-ausgang` (Ausgangsfeld offen), `mb-kontext` (Rechtsklick-Menü
-//! eines Bands), `mb-umgangen`, `mb-sechs` (alle sechs Bänder aneinander), `mb-vorbild`
+//! eines Bands), `mb-umgangen`, `mb-sechs` (alle sechs Bänder aneinander), `mb-ohne-platz` (ein
+//! Band ohne Platz als Punkt mit Hinweis), `mb-minimal` (Modus „Minimal“: der Flankenknopf zeigt
+//! die Stufe, die gerechnet wird), `mb-vorlage` (Menü der Bandeinstellungen mit benannten
+//! Vorlagen), `mb-vorbild`
 //! (derselbe Zustand wie die große Herstelleransicht des Vorbilds, für den Vergleich
 //! nebeneinander), `mb-vorbild-band` (wie die Handbuchabbildung des Bedienfelds).
 //!
@@ -175,6 +178,14 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         "mb-leer" => MbEinstellung::default(),
         "mb-luecke" | "mb-teilen" => mit_luecke(),
         "mb-sechs" => sechs(),
+        "mb-ohne-platz" => {
+            // Band 1 reicht bis ganz oben, Band 2 liegt darin und bekommt keinen Platz
+            let mut m = MbEinstellung::default();
+            band(&mut m, 0, 800.0, 30_000.0, 0.0, -8.0, (24.0, 24.0));
+            band(&mut m, 1, 4000.0, 9000.0, 3.0, -6.0, (24.0, 24.0));
+            band(&mut m, 2, 60.0, 250.0, 0.0, -6.0, (24.0, 24.0));
+            m
+        }
         "mb-vorbild" | "mb-experte" => wie_vorbild(),
         "mb-vorbild-band" => {
             // Handbuchabbildung: ein Band, blau (Platz 2), Regler wie dort
@@ -185,8 +196,26 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         }
         _ => drei(),
     };
-    if szene == "mb-vorbild" || szene == "mb-experte" {
-        m.band_mut(1).unwrap().quelle = DynQuelle::Eigen;
+    match szene {
+        // der Expertenteil ist Ansicht und steht im Modell
+        "mb-vorbild" | "mb-experte" => {
+            m.band_mut(1).unwrap().quelle = DynQuelle::Eigen;
+            m.ansicht.experte = true;
+        }
+        // Modus „Minimal“ rechnet in Stufen von 12 dB/Okt: gestellt 21, es gelten 24
+        "mb-minimal" => {
+            m.modus = MbModus::Minimal;
+            m.band_mut(2).unwrap().flanke_unten = 21.0;
+            m.band_mut(2).unwrap().flanke_oben = 15.0;
+        }
+        _ => {}
+    }
+    if szene == "mb-vorlage" {
+        // zwei gespeicherte Band-Vorlagen im (vorgegebenen) Preset-Ordner
+        let mut v = MbBand::neu(0, 200.0, 2000.0);
+        v.schwelle_db = -30.0;
+        let _ = osynth::presets::band_sichern("Bass zähmen", &v);
+        let _ = osynth::presets::band_sichern("Standard", &v);
     }
     pl.eigen = Some(EigenGeraet::Multiband(m.clone()));
     if !leer {
@@ -216,10 +245,7 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         );
     match szene {
         "mb-band" | "mb-regelung" | "mb-vorbild-band" | "mb-analyzer" | "mb-ausgang" => multiband::band_waehlen(&hh.ctx, &id, 1),
-        "mb-experte" | "mb-vorbild" => {
-            multiband::band_waehlen(&hh.ctx, &id, 1);
-            multiband::experte_setzen(&hh.ctx, &id, true);
-        }
+        "mb-experte" | "mb-vorbild" | "mb-vorlage" => multiband::band_waehlen(&hh.ctx, &id, 1),
         "mb-mehrere" => multiband::auswahl_setzen(&hh.ctx, &id, &[1, 2]),
         _ => {}
     }
@@ -230,7 +256,7 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
     }
     // Anteil der Regelung: in den ruhigen Szenen keine, sonst wie in der Herstelleransicht
     let anteil = match szene {
-        "mb-drei" | "mb-band" | "mb-luecke" | "mb-teilen" | "mb-ueber" | "mb-kontext" | "mb-mehrere" | "mb-vorbild-band" => 0.0,
+        "mb-drei" | "mb-band" | "mb-luecke" | "mb-teilen" | "mb-ueber" | "mb-kontext" | "mb-mehrere" | "mb-vorbild-band" | "mb-ohne-platz" | "mb-minimal" | "mb-vorlage" => 0.0,
         _ => 1.0,
     };
     let mut z = Zufall(0x9E37_79B9_7F4A_7C15);
@@ -263,9 +289,26 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
             maus(&mut hh, p, Some(PointerButton::Secondary));
             schritt(&mut hh, 4);
         }
+        "mb-ohne-platz" => {
+            let p = wo(&mut hh, "Band 2 ohne Platz").center();
+            maus(&mut hh, p, None);
+            schritt(&mut hh, 4);
+        }
+        "mb-minimal" => {
+            maus(&mut hh, pos2(a.x_von(3200.0), a.y_von(7.0)), None);
+            schritt(&mut hh, 2);
+            let p = wo(&mut hh, "Band 3 Flanke unten").center();
+            maus(&mut hh, p, None);
+            schritt(&mut hh, 4);
+        }
+        "mb-vorlage" => {
+            let p = wo(&mut hh, "Band-Vorlage").center();
+            maus(&mut hh, p, Some(PointerButton::Primary));
+            schritt(&mut hh, 4);
+        }
         _ => {}
     }
-    if !matches!(szene, "mb-ueber" | "mb-teilen" | "mb-kontext") {
+    if !matches!(szene, "mb-ueber" | "mb-teilen" | "mb-kontext" | "mb-ohne-platz" | "mb-minimal" | "mb-vorlage") {
         hh.event(Event::PointerMoved(pos2(-10.0, -10.0)));
         schritt(&mut hh, 3);
     }

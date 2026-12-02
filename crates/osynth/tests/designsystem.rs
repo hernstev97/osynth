@@ -10,9 +10,8 @@
 //! - `eigen/vorbild.rs` und das große Fenster des Kanal-EQ (`eigen/eq/`, außer `klein.rs`):
 //!   im Aussehen der Vorbilder (Stevens Entscheidung vom 02.12.2026, `AGENTS.md`). Kurzfassung
 //!   und Mixer-Vorschau des Kanal-EQ (`eigen/eq/klein.rs`) bleiben im Designsystem und werden
-//!   geprüft. Dasselbe gilt für das große Fenster der Multiband-Dynamik (`eigen/multiband/`,
-//!   außer ihrer Kurzfassung `klein.rs`). Das Fenster des Limiters kommt hier dazu, sobald es im
-//!   Aussehen seines Vorbilds gebaut ist.
+//!   geprüft. Dasselbe gilt für die großen Fenster der Multiband-Dynamik (`eigen/multiband/`)
+//!   und des Limiters (`eigen/limiter/`), jeweils außer ihrer Kurzfassung `klein.rs`.
 //! - eine Zeile mit `// ds:ok <Grund>`: begründete Einzelfälle.
 //! - Dateien in `tests/designsystem_offen.txt` (noch nicht umgestellt; am Ende leer).
 //!
@@ -24,8 +23,8 @@ const AUSNAHMEN: [&str; 4] = ["theme.rs", "eigen/kompressor.rs", "eigen/rack.rs"
 
 /// Ganze Ordner im Aussehen eines Vorbilds; `AUSSER` nennt die Dateien darin, die trotzdem
 /// zum Designsystem gehören.
-const AUSNAHME_ORDNER: [&str; 2] = ["eigen/eq/", "eigen/multiband/"];
-const AUSSER: [&str; 2] = ["eigen/eq/klein.rs", "eigen/multiband/klein.rs"];
+const AUSNAHME_ORDNER: [&str; 3] = ["eigen/eq/", "eigen/multiband/", "eigen/limiter/"];
+const AUSSER: [&str; 3] = ["eigen/eq/klein.rs", "eigen/multiband/klein.rs", "eigen/limiter/klein.rs"];
 
 fn ausgenommen(rel: &str) -> bool {
     AUSNAHMEN.contains(&rel) || (AUSNAHME_ORDNER.iter().any(|o| rel.starts_with(o)) && !AUSSER.contains(&rel))

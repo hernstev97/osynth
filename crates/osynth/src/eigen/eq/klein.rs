@@ -203,7 +203,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
             if mods.command && b.typ.hat_gain() {
                 aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::GAIN), zehntel(b.gain_db + rasten * if fein { 0.1 } else { 0.5 }));
             } else if mods.alt && b.typ.kann_dynamik() {
-                aendern(&ctx, e, u, &pr, eq_param::band(platz, eq_param::DYNAMIK), zehntel(b.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
+                super::dynamik_setzen(&ctx, e, u, &pr, platz, zehntel(b.dynamik_db + rasten * if fein { 0.1 } else { 0.5 }));
             } else if matches!(b.typ, EqTyp::Hochpass | EqTyp::Tiefpass) && !mods.command && !mods.alt {
                 super::flanke_schritt(&ctx, e, u, &pr, &b, rasten.signum() as i32);
             } else if !mods.command && !mods.alt {
@@ -223,6 +223,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
                 Tat::Art(typ) => art_setzen(&ctx, e, u, &pr, platz, typ),
                 Tat::Param(k, w) => aendern(&ctx, e, u, &pr, eq_param::band(platz, k), w),
                 Tat::Flanke(f, steil) => flanke_setzen(&ctx, e, u, &pr, platz, f, steil),
+                Tat::Dynamik(db) => super::dynamik_setzen(&ctx, e, u, &pr, platz, db),
                 Tat::Loeschen => {
                     e.band_entfernen(platz);
                     z.gewaehlt.retain(|p| *p != platz);

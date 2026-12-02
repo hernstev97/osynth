@@ -2407,6 +2407,7 @@ impl App {
         // Fenster der eigenen Geräte (OSY-29), vor den Kürzeln: Entf und Esc gehören dort dem Gerät
         // Q-Zählung des Kanal-EQ ist eine Programmeinstellung (OSY-83)
         crate::eigen::eq::guete_zaehlung_setzen(&ctx, self.einst.eq_guete);
+        crate::eigen::verlauf_melden(&ctx, self.verlauf.kann_zurueck(), self.verlauf.kann_vor());
         crate::eigen::fenster_zeigen(&ctx, &mut self.sitzung.projekt, &self.status, self.engine.as_ref());
         self.tasten(&ctx, &mut aktionen);
 
