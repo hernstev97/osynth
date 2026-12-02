@@ -485,12 +485,13 @@ impl Geraet for Limiter {
                 self.gain.ziel(db_zu_faktor(self.gain_db_soll));
                 self.einheit_mix.ziel(self.einheit_ziel());
             }
-            DECKEL => {
+            DECKEL | DECKEL_VOLL => {
                 self.deckel_db_soll = wert.clamp(-30.0, 0.0);
                 self.deckel.ziel(db_zu_faktor(self.deckel_db_soll));
                 self.einheit_mix.ziel(self.einheit_ziel());
             }
-            STIL => {
+            // (die alten IDs liefern nur ihre alten Stufen und Bereiche, siehe `limiter_param`)
+            STIL | STIL_VOLL => {
                 let neu = LimiterStil::aus_index(wert as usize);
                 if neu != self.stil {
                     self.stil = neu;
@@ -501,17 +502,17 @@ impl Geraet for Limiter {
                 self.lookahead_ms = wert.clamp(0.0, LOOKAHEAD_MAX_MS);
                 self.neu_rechnen = true;
             }
-            ATTACK => {
+            ATTACK | ATTACK_VOLL => {
                 self.attack_ms = wert.clamp(0.0, 10_000.0);
                 self.neu_rechnen = true;
             }
-            RELEASE => {
+            RELEASE | RELEASE_VOLL => {
                 self.release_ms = wert.clamp(0.0, 10_000.0);
                 self.neu_rechnen = true;
             }
             KOPPLUNG_TRANSIENTEN => self.link_trans.ziel(wert.clamp(0.0, 1.0)),
             KOPPLUNG_RELEASE => self.link_rel.ziel(wert.clamp(0.0, 1.0)),
-            UEBERABTASTUNG => {
+            UEBERABTASTUNG | UEBERABTASTUNG_VOLL => {
                 let neu = LimiterUeberabtastung::aus_index(wert as usize);
                 if neu != self.ueber {
                     self.ueber = neu;
@@ -520,7 +521,7 @@ impl Geraet for Limiter {
             }
             TRUE_PEAK => self.true_peak = wert >= 0.5,
             DC_FILTER => self.dc_mix.ziel(if wert >= 0.5 { 1.0 } else { 0.0 }),
-            DITHER => self.dither = LimiterDither::aus_index(wert as usize),
+            DITHER | DITHER_VOLL => self.dither = LimiterDither::aus_index(wert as usize),
             EINHEIT => {
                 self.einheit_an = wert >= 0.5;
                 self.einheit_mix.ziel(self.einheit_ziel());

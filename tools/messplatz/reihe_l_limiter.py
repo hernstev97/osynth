@@ -88,14 +88,16 @@ def eigen_schritte(e, alt):
             t(11, 1 if e["dither"] == 5 else (2 if e["dither"] == 1 else 0)),
             t(12, int(e["unity"])), t(0, e["gain_db"]), t(1, e["out_db"]),
         ]
+    # Stil, Überabtastung, Dither, Deckel, Attack und Release über die Parameter mit den vollen
+    # Listen und Bereichen (16 … 21); die alten IDs 2, 8, 11, 1, 4, 5 kennen nur den Stand vor OSY-60
     return [
-        t(2, EIGEN_STIL[e["stil"]]), t(3, e["lookahead_ms"]),
-        t(4, e["attack_ms"]), t(5, RELEASE_MS[e["release"]]),
+        t(16, EIGEN_STIL[e["stil"]]), t(3, e["lookahead_ms"]),
+        t(20, e["attack_ms"]), t(21, RELEASE_MS[e["release"]]),
         t(6, min(e["link_t"], 1.0)), t(7, min(e["link_r"], 1.0)),
-        t(8, e["os"]), t(9, int(e["tp"])), t(10, int(e["dc"])),
-        t(11, EIGEN_DITHER[e["dither"]]), t(14, e["shaping"]),
+        t(17, e["os"]), t(9, int(e["tp"])), t(10, int(e["dc"])),
+        t(18, EIGEN_DITHER[e["dither"]]), t(14, e["shaping"]),
         t(12, int(e["unity"])), t(13, int(e["audition"])),
-        t(0, e["gain_db"]), t(1, e["out_db"]),
+        t(0, e["gain_db"]), t(19, e["out_db"]),
     ]
 
 

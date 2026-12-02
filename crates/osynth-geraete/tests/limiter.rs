@@ -263,6 +263,40 @@ fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
 }
 
 #[test]
+fn alte_automation_trifft_am_geraet_die_alten_stufen() {
+    // Eine Spur aus einem Projekt vor OSY-60 setzt die alten Parameter normiert. Überabtastung
+    // hatte vier Stufen: 1,0 heißt 8× (nicht 32×), ⅓ heißt 2×. Der Deckel reichte bis −12 dB:
+    // 0,5 heißt −6 dB (nicht −15 dB).
+    let g = Geteilt::neu(&EigenGeraet::Limiter(LimiterEinstellung { verstaerkung_db: 12.0, ..Default::default() }));
+    let mut inst = Instanz::neu(g.clone(), SR, 512);
+    let laufen = |inst: &mut Instanz| -> f64 {
+        let mut l = messung::sinus(1000.0, SR, 1.0, 24_000);
+        let mut r = l.clone();
+        for (a, b) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+            inst.prozess(a, b, None);
+        }
+        spitze_db(&l[12_000..])
+    };
+    for (n, faktor) in [(1.0, 8), (1.0 / 3.0, 2), (2.0 / 3.0, 4), (0.0, 1)] {
+        inst.parameter_normiert(limiter_param::UEBERABTASTUNG, n);
+        laufen(&mut inst);
+        assert_eq!(g.anzeige.limiter.faktor.load(Ordering::Relaxed), faktor, "Überabtastung bei {n}");
+    }
+    for (n, deckel_db) in [(0.5, -6.0), (0.0, -12.0), (1.0, 0.0)] {
+        inst.parameter_normiert(limiter_param::DECKEL, n);
+        let sp = laufen(&mut inst);
+        assert!(sp <= deckel_db && sp > deckel_db - 0.3, "Deckel bei {n}: Ausgang {sp:.3} dBFS statt {deckel_db}");
+    }
+    // der neue Parameter reicht weiter
+    inst.parameter_normiert(limiter_param::DECKEL_VOLL, 0.5);
+    let sp = laufen(&mut inst);
+    assert!(sp <= -15.0 && sp > -15.3, "Deckel (voll) bei 0,5: {sp:.3} dBFS");
+    inst.parameter_normiert(limiter_param::UEBERABTASTUNG_VOLL, 1.0);
+    laufen(&mut inst);
+    assert_eq!(g.anzeige.limiter.faktor.load(Ordering::Relaxed), 32);
+}
+
+#[test]
 fn einheit_und_differenz_abhoeren() {
     let n = 48_000;
     let leise = messung::sinus(1000.0, SR, linear(-24.0), n);
@@ -503,16 +537,20 @@ fn blockgroessen_selbstheilung_und_kein_speicher_im_audio_pfad() {
                 inst.prozess(&mut l[i..i + 1], &mut r[i..i + 1], Some([&sc[i..i + 1], &sc[i..i + 1]]));
             }
             // Automation: Stil, Überabtastung bis 32×, Lookahead, Attack, Release, Wortbreite
-            inst.parameter_normiert(limiter_param::STIL, 1.0);
-            inst.parameter_normiert(limiter_param::UEBERABTASTUNG, 1.0);
+            inst.parameter_normiert(limiter_param::STIL_VOLL, 1.0);
+            inst.parameter_normiert(limiter_param::UEBERABTASTUNG_VOLL, 1.0);
             inst.parameter_normiert(limiter_param::LOOKAHEAD, 1.0);
-            inst.parameter_normiert(limiter_param::ATTACK, 0.0);
-            inst.parameter_normiert(limiter_param::RELEASE, 1.0);
-            inst.parameter_normiert(limiter_param::DITHER, 0.4);
+            inst.parameter_normiert(limiter_param::ATTACK_VOLL, 0.0);
+            inst.parameter_normiert(limiter_param::RELEASE_VOLL, 1.0);
+            inst.parameter_normiert(limiter_param::DITHER_VOLL, 0.4);
             inst.parameter_normiert(limiter_param::TRUE_PEAK, 1.0);
             inst.prozess(&mut l[2000..2512], &mut r[2000..2512], None);
+            // und über die alten Parameter (Spuren aus alten Projekten)
             inst.parameter_normiert(limiter_param::UEBERABTASTUNG, 0.0);
             inst.parameter_normiert(limiter_param::STIL, 0.0);
+            inst.parameter_normiert(limiter_param::DECKEL, 0.5);
+            inst.parameter_normiert(limiter_param::ATTACK, 0.5);
+            inst.parameter_normiert(limiter_param::DITHER, 1.0);
             inst.prozess(&mut l[2512..3024], &mut r[2512..3024], None);
         });
         modell.setzen(limiter_param::EINHEIT, 1.0);
