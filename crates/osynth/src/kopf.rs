@@ -179,8 +179,11 @@ impl Kopf {
         self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen);
         x = pr.max.x + theme::abstand::S;
 
+        let kopf_kompakt = theme::vorschlag("kopf-kompakt");
         let meta = if d.engine_fehler.is_some() {
             "ohne Audio".to_string()
+        } else if kopf_kompakt {
+            format!("{}k/{}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate.is_multiple_of(1000) { 0 } else { 1 }), d.status.puffer)
         } else {
             format!("{} kHz · Puffer {}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate.is_multiple_of(1000) { 0 } else { 1 }), d.status.puffer)
         };
@@ -270,6 +273,33 @@ impl Kopf {
         self.aussetzer = Some(gesamt_aussetzer);
         let frisch = self.aussetzer_um.is_some_and(|t| t.elapsed() < AUSSETZER_ROT);
         let (f_cpu, f_spitze) = if frisch { (theme::RED, theme::RED) } else { (theme::T_2, theme::T_3) };
+        let mut rx = rechts_ende - cpu_b;
+        // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1) oder ausgelöster Schutz: erst das Wort
+        // „Ausgangsschutz“ weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den
+        // Master-Pegel schmal zeichnen (Stevens Entscheidung 30.11.: nie ganz weglassen).
+        let frei = rx - (links_ende + gesamt + theme::abstand::L);
+        let wort_b = malen::textbreite(&p, "Ausgangsschutz", theme::schrift(theme::FS_BASIS)) + theme::abstand::M;
+        let schutz_kompakt_b = theme::ICON_L + theme::abstand::S + malen::textbreite(&p, "+36 dBFS", theme::schrift(theme::FS_TEXT));
+        let ausgel = matches!(st.schutz, Schutz::Ausgeloest { .. });
+        let (kompakt, pegel_b) = if ausgel {
+            // Ausgelöstes rotes Banner braucht Platz: Pegel schmal, wenn der Raum eng ist
+            let voll_pegel = theme::abstand::XL + PEGEL_BREIT + theme::abstand::XL + 300.0;
+            (true, if frei >= voll_pegel { PEGEL_BREIT } else { PEGEL_SCHMAL })
+        } else if kopf_kompakt {
+            // Vorschlag `kopf-kompakt`: kompakter Schild-Eintrag + geraffte rechte Status-Kapsel
+            let (_, pb) = kopf_rechts_aufteilung(frei, schutz_kompakt_b, 0.0);
+            (true, pb)
+        } else {
+            kopf_rechts_aufteilung(frei, schutz_kompakt_b, wort_b)
+        };
+        let r_gap = if schmal || kopf_kompakt { theme::abstand::L } else { theme::abstand::XL };
+        if kopf_kompakt && !ausgel {
+            // Gemeinsame abgesetzte Status-Kapsel um Schild, Pegel und CPU (PANEL, damit WELL-Pegel lesbar bleiben)
+            let kapsel_links = rx - r_gap - pegel_b - r_gap - schutz_kompakt_b - theme::abstand::M;
+            let kapsel = malen::px_rect(Rect::from_min_max(pos2(kapsel_links, cy - theme::H_L / 2.0), pos2(rechts_ende + theme::abstand::M, cy + theme::H_L / 2.0)), ppp);
+            p.rect_filled(kapsel, theme::ecke_m(), theme::PANEL);
+            malen::rahmen(&p, kapsel, theme::RADIUS_M, theme::HAIR);
+        }
         // die Spitze linksbündig in ihrem festen Platz: Sie steht so immer gleich nah an der Zahl
         p.text(pos2(rechts_ende - spitze_b, cy), Align2::LEFT_CENTER, &spitze, theme::schrift(theme::FS_NEBEN), f_spitze);
         p.text(pos2(rechts_ende - spitze_b - theme::abstand::M, cy), Align2::RIGHT_CENTER, &cpu, theme::schrift(theme::FS_TEXT), f_cpu);
@@ -283,22 +313,6 @@ impl Kopf {
             ));
             ui.label(aussetzer_text(st));
         });
-        let mut rx = rechts_ende - cpu_b;
-        // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1) oder ausgelöster Schutz: erst das Wort
-        // „Ausgangsschutz“ weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den
-        // Master-Pegel schmal zeichnen (Stevens Entscheidung 30.11.: nie ganz weglassen).
-        let frei = rx - (links_ende + gesamt + theme::abstand::L);
-        let wort_b = malen::textbreite(&p, "Ausgangsschutz", theme::schrift(theme::FS_BASIS)) + theme::abstand::M;
-        let schutz_kompakt_b = theme::ICON_L + theme::abstand::S + malen::textbreite(&p, "+36 dBFS", theme::schrift(theme::FS_TEXT));
-        let ausgel = matches!(st.schutz, Schutz::Ausgeloest { .. });
-        let (kompakt, pegel_b) = if ausgel {
-            // Ausgelöstes rotes Banner braucht Platz: Pegel schmal, wenn der Raum eng ist
-            let voll_pegel = theme::abstand::XL + PEGEL_BREIT + theme::abstand::XL + 300.0;
-            (true, if frei >= voll_pegel { PEGEL_BREIT } else { PEGEL_SCHMAL })
-        } else {
-            kopf_rechts_aufteilung(frei, schutz_kompakt_b, wort_b)
-        };
-        let r_gap = if schmal { theme::abstand::L } else { theme::abstand::XL };
         rx -= r_gap + pegel_b;
         self.master_pegel(&p, pos2(rx, cy), d.status, ppp, pegel_b);
         rx -= r_gap;

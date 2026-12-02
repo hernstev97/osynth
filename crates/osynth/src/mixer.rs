@@ -509,8 +509,14 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
     let busse: Vec<(String, String)> = projekt.busse.iter().map(|b| (b.id.clone(), b.name.clone())).collect();
     let kanten = bus_kanten(projekt);
     let rets = returns(projekt);
-    let (_, reihen, _) = send_raster(rets.len());
-    let sends_h = reihen as f32 * 42.0 + (reihen - 1) as f32 * 5.0;
+    let sends_balken = theme::vorschlag("mixer-sends-balken");
+    let sends_h = if sends_balken {
+        let zeilen = rets.len().min(3).max(1);
+        zeilen as f32 * theme::H_XS + (zeilen - 1) as f32 * theme::abstand::XS
+    } else {
+        let (_, reihen, _) = send_raster(rets.len());
+        reihen as f32 * 42.0 + (reihen - 1) as f32 * 5.0
+    };
     let umfeld = Umfeld { busse: &busse, kanten: &kanten, returns: &rets, sends_h, status, engine };
     let mut aktionen: Vec<Aktion> = Vec::new();
 
@@ -839,44 +845,73 @@ fn kanalzug(
         }
 
         // --- Sends: je Return ein Regler (Master und Returns selbst ohne, wie in F)
+        // Vorschlag `mixer-sends-balken`: waagerechte Send-Balken wie in Logic (Busname + Pegel)
         if art != ZugArt::Master && !ist_return && !u.returns.is_empty() {
-            let (spalten, _, sichtbar) = send_raster(u.returns.len());
-            let mehr = u.returns.len() > sichtbar;
-            for j in 0..sichtbar {
-                let cx = match (spalten, j % spalten) {
-                    (2, 0) => l + 3.0 + 14.0,
-                    (2, _) => rr - 3.0 - 14.0,
-                    (_, 0) => l + 14.0,
-                    (_, 1) => (l + rr) / 2.0,
-                    _ => rr - 14.0,
-                };
-                let cy = y + 1.0 + 14.0 + (j / spalten) as f32 * 47.0;
-                let mitte = pos2(cx, cy);
-                if mehr && j + 1 == sichtbar {
-                    // letzter Platz: die übrigen Returns im Menü
-                    let rest = &u.returns[sichtbar - 1..];
-                    let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
-                    let (mbg, mfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
-                    p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), theme::ecke_m(), mbg.unwrap_or(theme::CTL));
-                    p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(theme::FS_NEBEN), mfg);
-                    p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(theme::FS_KLEIN), theme::T_3);
-                    egui::Popup::menu(&resp)
-                        .frame(malen::menue_rahmen())
-                        .gap(theme::abstand::XS)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.set_max_width(4.0 * 44.0);
+            if theme::vorschlag("mixer-sends-balken") {
+                let sichtbar = u.returns.len().min(3);
+                let mehr = u.returns.len() > sichtbar;
+                for j in 0..sichtbar {
+                    let sr = zeile(y + j as f32 * (theme::H_XS + theme::abstand::XS), theme::H_XS);
+                    if mehr && j + 1 == sichtbar {
+                        let rest = &u.returns[sichtbar - 1..];
+                        let resp = ui.interact(sr, id.with("sends-mehr"), Sense::click());
+                        let (mbg, mfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
+                        p.rect_filled(sr, theme::ecke_s(), mbg.unwrap_or(theme::CTL));
+                        p.text(sr.center(), Align2::CENTER_CENTER, format!("+{} Sends", rest.len()), theme::schrift_medium(theme::FS_KLEIN), mfg);
+                        egui::Popup::menu(&resp)
+                            .frame(malen::menue_rahmen())
+                            .gap(theme::abstand::XS)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                ui.set_min_width(140.0);
                                 for (n, r) in rest.iter().enumerate() {
-                                    let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
-                                    let m = pos2(zelle.center().x, zelle.top() + 15.0);
-                                    send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
+                                    let (zr, _) = ui.allocate_exact_size(vec2(132.0, theme::H_S), Sense::hover());
+                                    send_balken(ui, zr, id.with(("send-mehr", n)), r, &k, kanal, u);
                                 }
                             });
-                        });
-                } else {
-                    let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
-                    send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+                    } else {
+                        send_balken(ui, sr, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+                    }
+                }
+            } else {
+                let (spalten, _, sichtbar) = send_raster(u.returns.len());
+                let mehr = u.returns.len() > sichtbar;
+                for j in 0..sichtbar {
+                    let cx = match (spalten, j % spalten) {
+                        (2, 0) => l + 3.0 + 14.0,
+                        (2, _) => rr - 3.0 - 14.0,
+                        (_, 0) => l + 14.0,
+                        (_, 1) => (l + rr) / 2.0,
+                        _ => rr - 14.0,
+                    };
+                    let cy = y + 1.0 + 14.0 + (j / spalten) as f32 * 47.0;
+                    let mitte = pos2(cx, cy);
+                    if mehr && j + 1 == sichtbar {
+                        // letzter Platz: die übrigen Returns im Menü
+                        let rest = &u.returns[sichtbar - 1..];
+                        let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
+                        let (mbg, mfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
+                        p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), theme::ecke_m(), mbg.unwrap_or(theme::CTL));
+                        p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(theme::FS_NEBEN), mfg);
+                        p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(theme::FS_KLEIN), theme::T_3);
+                        egui::Popup::menu(&resp)
+                            .frame(malen::menue_rahmen())
+                            .gap(theme::abstand::XS)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.set_max_width(4.0 * 44.0);
+                                    for (n, r) in rest.iter().enumerate() {
+                                        let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
+                                        let m = pos2(zelle.center().x, zelle.top() + 15.0);
+                                        send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
+                                    }
+                                });
+                            });
+                    } else {
+                        let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
+                        send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+                    }
                 }
             }
         }
@@ -1406,6 +1441,113 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
             ui.close();
         }
     });
+    if entfernen {
+        kanal.sends.retain(|s| s.ziel != ret_id);
+    }
+}
+
+/// Vorschlag `mixer-sends-balken`: waagerechter Send-Balken (Busname links, dB rechts, Füllung
+/// zeigt Pegel und Vor-Fader-Farbe). Ziehen regelt den Pegel, Doppelklick setzt auf −∞.
+#[allow(clippy::too_many_arguments)]
+fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &KanalId, kanal: &mut Kanal, u: &Umfeld) {
+    let p = ui.painter().clone();
+    let (ret_id, ret_name) = (ret.0.as_str(), ret.1.as_str());
+    let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
+    let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
+    p.rect_filled(rect, theme::ecke_s(), theme::WELL);
+    if !erlaubt {
+        widgets::text_gekuerzt(&p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::LEFT_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), theme::T_AUS);
+        ui.interact(rect, id, Sense::hover()).on_hover_text(format!("{ret_name}: würde eine Schleife bilden"));
+        return;
+    }
+    let (vor_fader, aus) = idx.map(|i| (kanal.sends[i].vor_fader, kanal.sends[i].aus)).unwrap_or((false, false));
+    let alt_db = idx.map(|i| kanal.sends[i].pegel_db).unwrap_or(widgets::STILLE_DB);
+    let send_ziel = idx.map(|i| osynth_modell::AutomationsZiel::Send { send: kanal.sends[i].id.clone() });
+    let gezeigt_db = send_ziel.as_ref().map(|z| crate::automation::regler::zeigen(ui.ctx(), k.pegel_id(), z, alt_db)).unwrap_or(alt_db);
+    let mut v = widgets::db_zu_weg(gezeigt_db) as f64;
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    let mut geaendert = false;
+    if resp.dragged() {
+        let d = resp.drag_delta();
+        let fein = ui.input(|i| i.modifiers.shift);
+        let schritt = if fein { 0.0015 } else { 0.006 };
+        v = (v + ((d.x - d.y) as f64) * schritt).clamp(0.0, 1.0);
+        geaendert = true;
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    let rad = widgets::mausrad(ui, &resp) as f64;
+    if rad != 0.0 {
+        v = (v + rad * 0.04).clamp(0.0, 1.0);
+        geaendert = true;
+    }
+    if resp.double_clicked() {
+        v = 0.0;
+        geaendert = true;
+    }
+    let mut neu_db = gezeigt_db;
+    if geaendert {
+        neu_db = widgets::db_runden(widgets::weg_zu_db(v as f32));
+        if idx.is_none() {
+            kanal.sends.push(neuer_send(ret_id.to_string(), neu_db));
+        } else if send_ziel.is_none() {
+            kanal.sends[idx.unwrap()].pegel_db = neu_db;
+        }
+    }
+    if let (Some(i), Some(z)) = (idx, send_ziel.as_ref()) {
+        crate::automation::regler::bedient(ui.ctx(), &resp, k.pegel_id(), z, gezeigt_db, neu_db, &mut kanal.sends[i].pegel_db);
+    }
+    let anteil = (v as f32).clamp(0.0, 1.0);
+    if anteil > 0.005 {
+        let fill_farbe = if aus {
+            theme::CTL
+        } else if vor_fader {
+            theme::deckend(theme::AKZENT, 0.36)
+        } else {
+            theme::CTL_HI
+        };
+        let fill = Rect::from_min_size(rect.min, vec2((rect.width() * anteil).max(2.0), rect.height()));
+        p.rect_filled(fill, theme::ecke_s(), fill_farbe);
+    }
+    if resp.hovered() || resp.dragged() {
+        malen::rahmen(&p, rect, theme::RADIUS_S, theme::HAIR);
+    }
+    let db_txt = if neu_db <= widgets::STILLE_DB + 0.5 { "−∞".to_string() } else { widgets::db_zahl(neu_db) };
+    let db_b = widgets::textbreite(ui, &db_txt, theme::schrift(theme::FS_KLEIN));
+    let name_fg = if aus || anteil <= 0.005 { theme::T_3 } else if resp.hovered() { theme::T_HI } else { theme::T };
+    let db_fg = if aus || anteil <= 0.005 { theme::T_3 } else if vor_fader { theme::AKZENT } else { theme::T_2 };
+    widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(rect.left() + theme::abstand::XS..=(rect.right() - db_b - theme::abstand::S).max(rect.left() + 16.0), rect.y_range()), Align2::LEFT_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), name_fg);
+    p.text(pos2(rect.right() - theme::abstand::XS, rect.center().y), Align2::RIGHT_CENTER, &db_txt, theme::schrift(theme::FS_KLEIN), db_fg);
+
+    let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
+    let mut entfernen = false;
+    resp.on_hover_text(format!("{ret_name}: {}", if neu_db <= widgets::STILLE_DB + 0.5 { "−∞ dB".into() } else { widgets::db_text(neu_db) }))
+        .context_menu(|ui| {
+            malen::menue_buendig(ui);
+            malen::menue_titel(ui, ret_name);
+            let (mut vor, mut aus_k) = idx.map(|i| (kanal.sends[i].vor_fader, kanal.sends[i].aus)).unwrap_or((false, false));
+            let a = malen::menue_eintrag(ui, "Vor dem Fader", if vor { malen::HAKEN } else { "" }, true).clicked();
+            if a {
+                vor = !vor;
+            }
+            let b = malen::menue_eintrag(ui, "Aus", if aus_k { malen::HAKEN } else { "" }, true).clicked();
+            if b {
+                aus_k = !aus_k;
+            }
+            if a || b {
+                let i = idx.unwrap_or_else(|| {
+                    kanal.sends.push(neuer_send(ret_id.to_string(), widgets::STILLE_DB));
+                    kanal.sends.len() - 1
+                });
+                kanal.sends[i].vor_fader = vor;
+                kanal.sends[i].aus = aus_k;
+                ui.close();
+            }
+            malen::menue_trenner(ui);
+            if malen::menue_eintrag(ui, "Zurücksetzen (−∞)", "", true).clicked() {
+                entfernen = true;
+                ui.close();
+            }
+        });
     if entfernen {
         kanal.sends.retain(|s| s.ziel != ret_id);
     }

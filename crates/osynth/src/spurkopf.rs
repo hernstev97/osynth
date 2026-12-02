@@ -132,11 +132,13 @@ pub fn spurkopf_mit_ordner(
     let z2 = oben + theme::H_XS + theme::abstand::M + theme::H_XS / 2.0;
 
     // --- Zeile 1: M S R rechts (Ordner- und eingefrorene Spuren haben M/S, aber kein R/I)
-    let knopf = vec2(theme::H_S, theme::H_XS);
+    let kompakt = theme::vorschlag("spurkopf-kompakt");
+    let knopf = vec2(if kompakt { 20.0 } else { theme::H_S }, theme::H_XS);
+    let knopf_gap = if kompakt { theme::abstand::XS } else { theme::abstand::M };
     let i_x = innen_r - knopf.x;
-    let r_x = i_x - theme::abstand::M - knopf.x;
-    let s_x = r_x - theme::abstand::M - knopf.x;
-    let m_x = s_x - theme::abstand::M - knopf.x;
+    let r_x = i_x - knopf_gap - knopf.x;
+    let s_x = r_x - knopf_gap - knopf.x;
+    let m_x = s_x - knopf_gap - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     bedien.extend([kr(m_x), kr(s_x)]);
     if !ist_ordner && !ist_eingefroren {
@@ -414,11 +416,13 @@ pub fn kanalkopf(
     let z2 = oben + theme::H_XS + theme::abstand::M + theme::H_XS / 2.0;
 
     // --- Zeile 1: M / S rechts (Master nur M)
-    let knopf = vec2(theme::H_S, theme::H_XS);
+    let kompakt = theme::vorschlag("spurkopf-kompakt");
+    let knopf = vec2(if kompakt { 20.0 } else { theme::H_S }, theme::H_XS);
+    let knopf_gap = if kompakt { theme::abstand::XS } else { theme::abstand::M };
     let i_x = innen_r - knopf.x;
-    let r_x = i_x - theme::abstand::M - knopf.x;
-    let s_x = r_x - theme::abstand::M - knopf.x;
-    let m_x = s_x - theme::abstand::M - knopf.x;
+    let r_x = i_x - knopf_gap - knopf.x;
+    let s_x = r_x - knopf_gap - knopf.x;
+    let m_x = s_x - knopf_gap - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), kanal_id, kanal.stumm);
     if widgets::schalter(ui, kr(m_x), id.with("m"), Schalter::Stumm, stumm).clicked() {

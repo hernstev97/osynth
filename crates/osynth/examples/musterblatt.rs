@@ -180,12 +180,24 @@ fn blatt(ui: &mut egui::Ui) {
         malen::menue_eintrag(ui, "Auftauen", "", false);
     });
     // Knöpfe eines Dialogs
-    let kr = Rect::from_min_size(pos2(x1, y + theme::H_XS + abstand::XL), vec2(300.0, theme::H_M));
+    let kr = Rect::from_min_size(pos2(x1, y + theme::H_XS + abstand::XL), vec2(320.0, theme::H_M));
     let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(kr).layout(egui::Layout::left_to_right(egui::Align::Center)));
     kind.spacing_mut().item_spacing.x = abstand::M;
     malen::knopf(&mut kind, "Abbrechen", false);
     malen::knopf(&mut kind, "Exportieren", true);
     malen::knopf_art(&mut kind, "Ändern …", Knopf::Normal, false);
+    // Neue Bausteine: Eingabefeld, Kippschalter, Abzeichen, Tastenkappen
+    let y_neu = kr.max.y + abstand::L;
+    let mut probe_suche = String::from("Serum");
+    malen::eingabefeld(ui, Rect::from_min_size(pos2(x1, y_neu), vec2(150.0, theme::H_M)), Id::unique("mb-suche"), &mut probe_suche, "Suchen …", theme::schrift(theme::FS_TEXT), true);
+    let ky = y_neu + (theme::H_M - 16.0) / 2.0;
+    widgets::kippschalter_zeichnen(&p, Rect::from_min_size(pos2(x1 + 162.0, ky), vec2(30.0, 16.0)), Zustand::default());
+    widgets::kippschalter_zeichnen(&p, Rect::from_min_size(pos2(x1 + 200.0, ky), vec2(30.0, 16.0)), Zustand::default().an(true));
+    let br = malen::abzeichen(&p, pos2(x1 + 242.0, y_neu + theme::H_M / 2.0), Align2::LEFT_CENTER, "Summen · 3", theme::deckend(theme::AKZENT, 0.18), theme::AKZENT);
+    malen::abzeichen(&p, pos2(br.max.x + abstand::S, y_neu + theme::H_M / 2.0), Align2::LEFT_CENTER, "Eingefroren", theme::EIS_MARKE_BG, theme::EIS);
+    let y_chips = y_neu + theme::H_M + abstand::M;
+    let tc1 = malen::taste_chip(&p, pos2(x1 + 120.0, y_chips + theme::H_XS / 2.0), "Strg+Z", false);
+    malen::taste_chip(&p, pos2(tc1.min.x - abstand::S, y_chips + theme::H_XS / 2.0), "Leertaste", true);
     let _ = ui.allocate_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(B, H)), Sense::hover());
 }
 

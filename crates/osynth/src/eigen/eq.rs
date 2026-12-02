@@ -287,7 +287,22 @@ pub fn fenster(ui: &mut Ui, e: &mut EqEinstellung, u: &Umfeld) {
         }
     }
 
-    display(ui, display_flaeche(gesamt), e, u, true);
+    let dock_modus = theme::vorschlag("eq-band-leiste");
+    let z_vor = zustand(&ctx, u);
+    let dock_h = if dock_modus
+        && let Some(platz) = z_vor.gewaehlt
+        && let Some(b) = e.band(platz)
+    {
+        if b.dynamisch() { 10.0 + ZEILE_H + 8.0 + ZEILE_H + 10.0 } else { 10.0 + ZEILE_H + 10.0 }
+    } else {
+        0.0
+    };
+    let mut disp_r = display_flaeche(gesamt);
+    if dock_h > 0.0 {
+        disp_r.max.y = (disp_r.max.y - dock_h - theme::abstand::XS).max(disp_r.min.y + 80.0);
+    }
+    let dock_r = (dock_h > 0.0).then(|| Rect::from_min_max(pos2(gesamt.left(), disp_r.max.y + theme::abstand::M), pos2(gesamt.right(), gesamt.bottom() - FUSS_H)));
+    display(ui, disp_r, e, u, true, dock_r);
     let fuss = Rect::from_min_max(pos2(gesamt.left(), gesamt.bottom() - FUSS_H), gesamt.max);
     fussleiste(ui, fuss, e, u);
 }
@@ -295,7 +310,7 @@ pub fn fenster(ui: &mut Ui, e: &mut EqEinstellung, u: &Umfeld) {
 /// Kurzfassung in der Geräte-Kette (unter dem Gerätekopf): die Kurve mit ziehbaren Punkten.
 /// Doppelklick öffnet das Fenster.
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
-    display(ui, rect, e, u, false);
+    display(ui, rect, e, u, false, None);
 }
 
 /// Vorschau der Kurve im Kanalzug des Mixers (wie in Logic). Nur zeichnen, keine Bedienung.
@@ -324,7 +339,7 @@ fn punkt_lage(a: &Achsen, g: &EqEinstellung, b: &EqBand) -> Pos2 {
     pos2(a.x_von(b.frequenz), a.y_von(db).clamp(a.oben, a.unten))
 }
 
-fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bool) {
+fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bool, dock_r: Option<Rect>) {
     let ctx = ui.ctx().clone();
     let ppp = ui.pixels_per_point();
     let rect = kurve::auf_pixel(rect, ppp);
@@ -577,13 +592,13 @@ fn display(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld, gross: bo
     }
     zustand_setzen(&ctx, u, z.clone());
 
-    // --- Band-Bedienfeld schwebt über dem Display
+    // --- Band-Bedienfeld: schwebt über dem Display (Standard) oder fest angedockt (`eq-band-leiste`)
     if gross
         && let Some(platz) = z.gewaehlt
         && let Some(lage) = karte_punkt
         && e.band(platz).is_some()
     {
-        bandkarte(ui, rect, &a, e, u, platz, lage);
+        bandkarte(ui, rect, &a, e, u, platz, lage, dock_r);
     }
 }
 
@@ -756,26 +771,38 @@ fn karte_breite(typ: EqTyp, dynamisch: bool) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn bandkarte(ui: &mut Ui, display: Rect, a: &Achsen, e: &mut EqEinstellung, u: &Umfeld, platz: u8, punkt: Pos2) {
+fn bandkarte(ui: &mut Ui, display: Rect, a: &Achsen, e: &mut EqEinstellung, u: &Umfeld, platz: u8, punkt: Pos2, dock_r: Option<Rect>) {
     use eq_param::*;
     let ctx = ui.ctx().clone();
     let Some(b) = e.band(platz).cloned() else { return };
     let dynamisch = b.dynamisch();
-    // unten im Display, unter dem Punkt; lässt unten die Frequenz- und rechts die dB-Skala frei
-    let breite = karte_breite(b.typ, dynamisch).min(display.width() - 40.0);
     let hoehe = if dynamisch { 10.0 + ZEILE_H + 8.0 + ZEILE_H + 10.0 } else { 10.0 + ZEILE_H + 10.0 };
-    let x_links = display.left() + theme::abstand::M;
-    let x_rechts = (display.right() - 32.0 - breite).max(x_links);
-    let x = (punkt.x - breite / 2.0).clamp(x_links, x_rechts);
-    let unten = (a.unten + theme::abstand::M).min(display.bottom() - 22.0);
-    let y = if punkt.y > unten - hoehe - 22.0 { display.top() + theme::abstand::M } else { unten - hoehe };
-    let karte = kurve::auf_pixel(Rect::from_min_size(pos2(x, y), vec2(breite, hoehe)), ui.pixels_per_point());
+    let (karte, angedockt) = if let Some(dr) = dock_r {
+        let breite = karte_breite(b.typ, dynamisch).min(dr.width() - 2.0 * theme::abstand::M);
+        let x = dr.center().x - breite / 2.0;
+        (kurve::auf_pixel(Rect::from_min_size(pos2(x, dr.top()), vec2(breite, dr.height().min(hoehe))), ui.pixels_per_point()), true)
+    } else {
+        // unten im Display, unter dem Punkt; lässt unten die Frequenz- und rechts die dB-Skala frei
+        let breite = karte_breite(b.typ, dynamisch).min(display.width() - 40.0);
+        let x_links = display.left() + theme::abstand::M;
+        let x_rechts = (display.right() - 32.0 - breite).max(x_links);
+        let x = (punkt.x - breite / 2.0).clamp(x_links, x_rechts);
+        let unten = (a.unten + theme::abstand::M).min(display.bottom() - 22.0);
+        let y = if punkt.y > unten - hoehe - 22.0 { display.top() + theme::abstand::M } else { unten - hoehe };
+        (kurve::auf_pixel(Rect::from_min_size(pos2(x, y), vec2(breite, hoehe)), ui.pixels_per_point()), false)
+    };
     let kid = karte_id(u);
     // die Karte fängt Klicks ab, damit darunter nichts ausgewählt oder angelegt wird
     ui.interact(karte, kid, Sense::click());
     let p = ui.painter().clone();
-    p.rect_filled(karte, theme::ecke_l(), theme::HEAD);
-    malen::rahmen(&p, karte, theme::RADIUS_L, theme::FENSTER_RAND);
+    if let Some(dr) = dock_r {
+        p.rect_filled(dr, 0.0, theme::HEAD);
+        widgets::linie_h(&p, dr.left(), dr.right(), dr.top() + widgets::linienbreite(ui.pixels_per_point()) / 2.0, theme::LINE);
+    } else {
+        p.rect_filled(karte, theme::ecke_l(), theme::HEAD);
+        malen::rahmen(&p, karte, theme::RADIUS_L, theme::FENSTER_RAND);
+    }
+    let _ = angedockt;
     let farbe = bandfarbe(platz);
     let zeile = Rect::from_min_size(pos2(karte.left(), karte.top() + 10.0), vec2(karte.width(), ZEILE_H));
     let cy = zeile.center().y;

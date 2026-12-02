@@ -307,7 +307,8 @@ impl Arrangement {
         p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
         let innen = rect.shrink(1.0);
         let werkzeug_r = Rect::from_min_size(innen.min, vec2(innen.width(), theme::WERKZEUG_H));
-        let koepfe_r = Rect::from_min_max(pos2(innen.min.x, werkzeug_r.max.y), pos2(innen.min.x + theme::SPURKOPF_B, innen.max.y));
+        let spurkopf_b = if theme::vorschlag("spurkopf-kompakt") { 316.0 } else { theme::SPURKOPF_B };
+        let koepfe_r = Rect::from_min_max(pos2(innen.min.x, werkzeug_r.max.y), pos2(innen.min.x + spurkopf_b, innen.max.y));
         let flaeche_r = Rect::from_min_max(pos2(koepfe_r.max.x, werkzeug_r.max.y), innen.max);
         let lineal_r = Rect::from_min_size(flaeche_r.min, vec2(flaeche_r.width(), theme::LINEAL_H));
         // Bildlaufleisten (OSY-3) liegen über der Spurfläche und nehmen keinen Platz weg (af-09)
