@@ -61,14 +61,15 @@ fn sauber_ist_bitgleich_und_ohne_latenz_die_faerbung_meldet_drei_samples() {
 
 #[test]
 fn unter_dem_knie_ist_die_faerbung_linear_und_um_drei_samples_verzoegert() {
-    // Dezent bis kurz unter die Vollaussteuerung: kein Oberton, Betrag flach, und das Signal
+    // Dezent unter dem Knie: kein Oberton, Betrag flach, und das Signal
     // liegt um die gemeldeten 3 Samples später (die Halbbänder brauchen 2,9 bis 3,0 Samples
     // bis 5 kHz); in den Höhen dreht die Phase weiter wie beim Vorbild.
     let fs = 48_000.0;
     let e = mit(EqCharakter::Dezent, &[]);
     for (f, grenze_grad) in [(50.0, 0.1), (1000.0, 1.0), (5000.0, 3.0), (10_000.0, 35.0)] {
-        let y = ton(&e, fs, f, 0.9);
-        assert!((20.0 * (pegel(&y, fs, f) / 0.9).log10()).abs() < 0.001, "{f} Hz: Pegel");
+        // 0,7 der Vollaussteuerung: auch im Bass (den der Sättiger 3 dB stärker sieht) unter dem Knie
+        let y = ton(&e, fs, f, 0.7);
+        assert!((20.0 * (pegel(&y, fs, f) / 0.7).log10()).abs() < 0.001, "{f} Hz: Pegel");
         assert!(dbc(&y, fs, f, 2.0) < -140.0 && dbc(&y, fs, f, 3.0) < -140.0, "{f} Hz: Obertöne");
         // Phase gegen den um 3 Samples verzögerten Eingang
         let w = 2.0 * PI * f / fs;

@@ -265,13 +265,38 @@ fn das_geraet_trifft_das_soll_der_neuen_formen() {
                 assert!(d < grenze, "{typ:?} {f0} Hz {gain} dB Q {q} {flanke} dB/Okt bei {fs}: {d:.4} dB bei {wo:.0} Hz");
             }
         }
-        // Steilwand: Durchlassbereich und Flanke bis −80 dB
-        for (typ, f0) in [(Tiefpass, 1000.0), (Tiefpass, 8000.0), (Hochpass, 100.0), (Hochpass, 2000.0)] {
+        // Steilwand bei tiefen Frequenzen: Dort liegt die bilineare Transformation (so rechnet
+        // das Gerät ohne Latenz, wie das Vorbild) noch auf dem analogen Soll.
+        for (typ, f0) in [(Tiefpass, 300.0), (Hochpass, 100.0)] {
             let mut b = band(typ, f0, 0.0, Q0, 12);
             b.steilwand = true;
             let (d, wo) = abweichung(&eq(&[b.clone()]), fs, 1 << 17, 20_000.0, -80.0);
             assert!(d < 0.25, "Steilwand {typ:?} {f0} Hz bei {fs}: {d:.4} dB bei {wo:.0} Hz");
         }
+    }
+}
+
+#[test]
+fn steilwand_ohne_latenz_rechnet_wie_das_vorbild() {
+    // (M) Das Vorbild rechnet die Steilwand ohne Latenz als digitales elliptisches Filter
+    // (bilineare Transformation, an der Bandfrequenz vorverzerrt): Die Flanke rückt nahe der
+    // halben Abtastrate zusammen, bei 18 kHz liegt −40 dB bei 18,39 statt 19,39 kHz. Gegen die
+    // Messung am Original, wo sie über −80 dB liegt.
+    for (f0, fall, grenze) in [(1000.0, "tiefpass_1000hz_q1_steilwand_zl", 0.1), (5000.0, "tiefpass_5000hz_q1_steilwand_zl", 0.1), (10_000.0, "tiefpass_10000hz_q1_steilwand_zl", 0.1), (14_000.0, "tiefpass_14000hz_q1_steilwand_zl", 0.15), (18_000.0, "tiefpass_18000hz_q1_steilwand_zl", 0.3)] {
+        let mut b = wie_vorbild(EqTyp::Tiefpass, f0, 0.0, 1.0, 12);
+        b.steilwand = true;
+        let (f, db, _) = referenz(fall);
+        let punkte: Vec<usize> = (0..f.len()).filter(|i| f[*i] >= 20.0 && f[*i] <= 20_000.0 && db[*i] > -80.0).collect();
+        let fr: Vec<f64> = punkte.iter().map(|i| f[*i]).collect();
+        let ist = frequenzgang(&eq(&[b]), 48_000.0, 1 << 17, &fr);
+        let (mut max, mut wo) = (0.0f64, 0.0);
+        for (j, i) in punkte.iter().enumerate() {
+            let d = (ist[j].db() - db[*i]).abs();
+            if d > max {
+                (max, wo) = (d, f[*i]);
+            }
+        }
+        assert!(max < grenze, "{fall}: {max:.4} dB neben dem Vorbild bei {wo:.0} Hz");
     }
 }
 

@@ -26,7 +26,7 @@
 //! * **Überabtastung:** elliptische Polyphasen-Halbbänder ([`crate::bausteine::ueberabtastung`]),
 //!   so entworfen, dass der Rundweg bei tiefen Frequenzen 2,9 Samples braucht (3,0 bei 5 kHz,
 //!   3,4 bei 10 kHz; [`halbbaender`]) bei über 100 dB Sperrdämpfung.
-//! * **Sättiger** (beide Modi): Fluss-Filter (Höhen abgesenkt), Knie-Clipper mit versetztem
+//! * **Sättiger** (beide Modi): Fluss-Filter (Bass um 3 bzw. 6 dB angehoben), Knie-Clipper mit versetztem
 //!   Arbeitspunkt (trifft eine Polarität früher: gerade und ungerade Harmonische), das
 //!   umgekehrte Filter. ADAA erster Ordnung ([`crate::bausteine::saettigung::Adaa1`]) auf der
 //!   Differenz „Kennlinie minus Gerade“: Unter dem Knie ist sie genau 0, die Stufe ist dort
@@ -40,8 +40,9 @@
 //! Latenz, und die Engine baut den Graphen neu. Zwischen „Dezent“ und „Warm“ gleitet die Stufe
 //! im Lauf.
 //!
-//! (A) Angenommen, nicht gemessen: die Eckfrequenzen der beiden Filter, das Knie. Die Zahlen
-//! der Kennlinien sind an die Messpunkte oben angepasst (Abweichung einige dB).
+//! (A) Angenommen, nicht gemessen: die Eckfrequenzen der beiden Filter. Die Kennlinien sind an
+//! eine Pegelreihe des Vorbilds in 1-dB-Schritten angepasst (zweiter Messlauf); in den Höhen
+//! setzt die Sättigung des Vorbilds 1 dB (5 kHz) bis 2 dB (10 kHz) später ein als hier.
 //! Bewusst **nicht** nachgebaut: das Rauschen und dass beim Vorbild einzelne Bänder früher
 //! sättigen als der Ausgang.
 use crate::bausteine::glaettung::Rampe;
@@ -52,10 +53,12 @@ use std::f64::consts::PI;
 
 /// Zeit, in der die Stufe zwischen „Dezent“ und „Warm“ gleitet
 pub const BLENDE_S: f64 = 0.010;
-/// Fluss-Filter: Eckfrequenz in Hz, ab der der Sättiger die Höhen schwächer sieht (A)
-pub const FLUSS_HZ: f64 = 3900.0;
-/// Fluss-Filter: Die Absenkung endet bei `FLUSS_HZ · FLUSS_STUFE` (dort −12 dB) (A)
-pub const FLUSS_STUFE: f64 = 4.0;
+/// Fluss-Filter: Unter dieser Frequenz in Hz sieht der Sättiger den Bass stärker (A; am Vorbild
+/// liegt die Ecke zwischen 100 Hz und 1 kHz)
+pub const FLUSS_HZ: f64 = 250.0;
+/// Fluss-Filter: Anhebung des Basses vor dem Sättiger in dB, „Dezent“ und „Warm“. (M) Um so
+/// viel früher setzt die Sättigung des Vorbilds bei 50 und 100 Hz ein als bei 1 kHz.
+pub const FLUSS_DB: [f64; 2] = [3.0, 6.0];
 /// Warm: Pegel in dB (M)
 pub const WARM_PEGEL_DB: f64 = 0.55;
 /// Warm: Anteil des Quadrats; bei Vollaussteuerung liegt die 2. Harmonische bei −27,9 dBc (M).
@@ -93,11 +96,12 @@ pub struct Saettiger {
 }
 
 impl Saettiger {
-    /// (M) An „Subtle“ angepasst: Die positive Halbwelle wird ab 0,967 fast hart begrenzt, die
-    /// negative ab 1,10.
-    pub const DEZENT: Saettiger = Saettiger { decke: 1.0346, knie: 0.002, versatz: 0.0657 };
-    /// (M) An „Warm“ angepasst: Knie ab 1,02 bzw. 1,82.
-    pub const WARM: Saettiger = Saettiger { decke: 1.7131, knie: 0.1715, versatz: 0.4023 };
+    /// (M) An „Subtle“ angepasst (Pegelreihe −9 … 0 dBFS in 1-dB-Schritten bei 50 Hz bis 10 kHz,
+    /// mit und ohne +6 dB davor): weites Knie, positive Halbwelle ab 1,06, negative ab 1,31.
+    /// Pegel des Grundtons auf 0,3 dB, 2. und 3. Harmonische auf rund 3 dB wie das Vorbild.
+    pub const DEZENT: Saettiger = Saettiger { decke: 1.8254, knie: 0.3501, versatz: 0.1226 };
+    /// (M) An „Warm“ angepasst (dieselbe Pegelreihe): Knie ab 1,86 bzw. 3,57.
+    pub const WARM: Saettiger = Saettiger { decke: 3.4332, knie: 0.2093, versatz: 0.8529 };
 
     /// Bis zu diesem Betrag ist die Kennlinie auf beiden Seiten sicher linear.
     pub fn linear_bis(&self) -> f64 {
@@ -233,7 +237,8 @@ pub struct Charakter {
     aktiv: bool,
     /// 0 = „Dezent“, 1 = „Warm“; gleitet beim Umschalten, je Sample
     warm: Rampe,
-    fluss: Glied,
+    /// Fluss-Filter für „Dezent“ und „Warm“; beim Gleiten zwischen beiden gemischt
+    fluss: [Glied; 2],
     bass: Glied,
     dc_r: f64,
     kanaele: [Kanal; 2],
@@ -244,7 +249,10 @@ impl Charakter {
         Charakter {
             aktiv: false,
             warm: Rampe::neu(0.0, BLENDE_S, abtastrate),
-            fluss: Glied::neu(FLUSS_HZ, FLUSS_HZ * FLUSS_STUFE, 1.0, abtastrate),
+            fluss: FLUSS_DB.map(|db| {
+                let pegel = 10f64.powf(db / 20.0);
+                Glied::neu(FLUSS_HZ, FLUSS_HZ * pegel, pegel, abtastrate)
+            }),
             bass: Glied::neu(WARM_BASS_HZ.0, WARM_BASS_HZ.1, WARM_BASS_HZ.1 / WARM_BASS_HZ.0, abtastrate),
             dc_r: 1.0 - 2.0 * PI * WARM_HOCHPASS_HZ / abtastrate,
             kanaele: [Kanal::neu(); 2],
@@ -296,18 +304,28 @@ impl Charakter {
         for i in 0..n {
             let w = self.warm.weiter();
             let pegel = 1.0 + (warm_pegel - 1.0) * w;
+            // Fluss-Filter des Modus; beim Gleiten die Koeffizienten gemischt (hin und zurück
+            // dieselben, also weiter genau Kehrwerte)
+            let [d, wm] = self.fluss;
+            let fluss = if w == 0.0 {
+                d
+            } else if w == 1.0 {
+                wm
+            } else {
+                Glied { b0: d.b0 + (wm.b0 - d.b0) * w, b1: d.b1 + (wm.b1 - d.b1) * w, a1: d.a1 + (wm.a1 - d.a1) * w }
+            };
             for (kanal, x) in self.kanaele.iter_mut().zip([&mut l[i], &mut r[i]]) {
                 let xg = *x * pegel;
                 // Sättiger: das ganze Signal vierfach überabgetastet; ADAA nur auf der
                 // Differenz zur Geraden (unter dem Knie genau 0)
-                let v = self.fluss.vor(&mut kanal.fluss, xg);
+                let v = fluss.vor(&mut kanal.fluss, xg);
                 let mut z = kanal.haupt.hoch(v);
                 for s in &mut z {
                     let dezent = if w < 1.0 { kanal.adaa_dezent.schritt(&Saettiger::DEZENT, *s) } else { 0.0 };
                     let warm = if w > 0.0 { kanal.adaa_warm.schritt(&Saettiger::WARM, *s) } else { 0.0 };
                     *s += dezent + (warm - dezent) * w;
                 }
-                let mut y = self.fluss.zurueck(&mut kanal.rueck, kanal.haupt.runter(z));
+                let mut y = fluss.zurueck(&mut kanal.rueck, kanal.haupt.runter(z));
                 if w > 0.0 {
                     // zweite Harmonische: Quadrat des Signals mit angehobenem Bass
                     let mut q = kanal.quadrat.hoch(self.bass.vor(&mut kanal.bass, xg));
@@ -342,7 +360,7 @@ mod tests {
     fn saettiger_ist_im_linearen_teil_genau_null_und_stetig() {
         for s in [Saettiger::DEZENT, Saettiger::WARM] {
             let g = s.linear_bis();
-            assert!(g > 0.9 && g < 1.1, "{g}");
+            assert!(g > 0.9 && g < 2.0, "{g}");
             for i in -1000..=1000 {
                 let v = g * i as f64 / 1000.0;
                 assert_eq!((s.f(v), s.f0(v)), (0.0, 0.0), "{v}");
@@ -366,7 +384,7 @@ mod tests {
 
     #[test]
     fn glied_und_kehrwert_heben_sich_auf() {
-        let g = Glied::neu(FLUSS_HZ, FLUSS_HZ * FLUSS_STUFE, 1.0, 48_000.0);
+        let g = Glied::neu(FLUSS_HZ, FLUSS_HZ * 2.0, 2.0, 48_000.0);
         let (mut a, mut b) = ((0.0, 0.0), (0.0, 0.0));
         let mut zustand = 1u64;
         for _ in 0..5000 {
@@ -375,10 +393,10 @@ mod tests {
             let y = g.zurueck(&mut b, g.vor(&mut a, x));
             assert!((y - x).abs() < 1e-12);
         }
-        // Gleichanteil 1, Höhen abgesenkt
-        assert!(((g.b0 + g.b1) / (1.0 + g.a1) - 1.0).abs() < 1e-12);
+        // Bass um den Faktor 2 angehoben, Höhen unberührt
+        assert!(((g.b0 + g.b1) / (1.0 + g.a1) - 2.0).abs() < 1e-12);
         let hoehen = ((g.b0 - g.b1) / (1.0 - g.a1)).abs();
-        assert!(hoehen > 0.1 && hoehen < 0.3, "{hoehen}");
+        assert!((hoehen - 1.0).abs() < 0.01, "{hoehen}");
     }
 
     #[test]

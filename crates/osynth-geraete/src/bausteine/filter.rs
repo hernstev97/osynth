@@ -203,10 +203,14 @@ pub struct Analog {
     /// Allpass: Der Zähler ist das Spiegelbild des Nenners (`b1 < 0`); der digitale Abschnitt
     /// bekommt die Pole der Impulsinvarianz und hat den Betrag 1.
     pub allpass: bool,
+    /// Der digitale Abschnitt entsteht durch die bilineare Transformation, an der Bandfrequenz
+    /// vorverzerrt, statt durch den Abgleich an das analoge Vorbild (Steilwand: so rechnet das
+    /// Vorbild ohne Latenz, die Flanke rückt nahe der halben Abtastrate zusammen).
+    pub bilinear: bool,
 }
 
 impl Analog {
-    const EINS: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false, allpass: false };
+    const EINS: Analog = Analog { ordnung: 2, zaehler: [1.0, 1.0, 1.0], nenner: [1.0, 1.0], nullen_dc: 0, kerbe: false, allpass: false, bilinear: false };
 
     /// Komplexe Antwort bei `u = f/f0`.
     pub fn antwort(&self, u: f64) -> Komplex {
@@ -281,7 +285,10 @@ impl Art {
 pub const GUETE_SHELF: f64 = 0.469_757_151_453_728_4;
 
 /// Steilwand (Brickwall): elliptischer Tiefpass 12. Ordnung, 0,025 dB Welligkeit im
-/// Durchlassbereich, 90 dB Sperrdämpfung, Durchlasskante bei der Bandfrequenz. (M) Ordnung und
+/// Durchlassbereich, 90 dB Sperrdämpfung, Durchlasskante bei der Bandfrequenz. Ohne Latenz
+/// entsteht das digitale Filter wie beim Vorbild durch die bilineare Transformation
+/// ([`Analog::bilinear`]); das analoge Vorbild gilt für die Soll-Kurve, die lineare Phase und
+/// als Ziel der Korrektur in der natürlichen Phase. (M) Ordnung und
 /// Kennwerte am Vorbild bestimmt (Abweichung der Kurve 0,02 dB im Durchlassbereich); die
 /// Zahlen sind der Entwurf nach Cauer für diese Kennwerte: je Teilfilter Polfrequenz, Polgüte
 /// und Nullfrequenz, auf die Bandfrequenz bezogen.
@@ -445,9 +452,9 @@ impl Vorgabe {
             aus[z] = a;
             z += 1;
         };
-        let zwei = |zaehler: [f64; 3], nenner: [f64; 2], nullen_dc: u8| Analog { ordnung: 2, zaehler, nenner, nullen_dc, kerbe: false, allpass: false };
-        let eins = |zaehler: [f64; 2], a0: f64, nullen_dc: u8| Analog { ordnung: 1, zaehler: [zaehler[0], zaehler[1], 0.0], nenner: [a0, 0.0], nullen_dc, kerbe: false, allpass: false };
-        let kerbe = |zaehler: [f64; 3], nenner: [f64; 2]| Analog { ordnung: 2, zaehler, nenner, nullen_dc: 0, kerbe: true, allpass: false };
+        let zwei = |zaehler: [f64; 3], nenner: [f64; 2], nullen_dc: u8| Analog { ordnung: 2, zaehler, nenner, nullen_dc, kerbe: false, allpass: false, bilinear: false };
+        let eins = |zaehler: [f64; 2], a0: f64, nullen_dc: u8| Analog { ordnung: 1, zaehler: [zaehler[0], zaehler[1], 0.0], nenner: [a0, 0.0], nullen_dc, kerbe: false, allpass: false, bilinear: false };
+        let kerbe = |zaehler: [f64; 3], nenner: [f64; 2]| Analog { ordnung: 2, zaehler, nenner, nullen_dc: 0, kerbe: true, allpass: false, bilinear: false };
         // Winkel des Polpaars k eines Butterworth-Prototyps der Ordnung `mp` als (Re, Im) auf
         // dem Einheitskreis, linke Halbebene
         let proto = |mp: usize, k: usize| {
@@ -590,20 +597,20 @@ impl Vorgabe {
             // (M) Allpass der Ordnung N: Pole nach Butterworth, Q auf dem schärfsten Teilfilter.
             Art::Allpass => {
                 for k in 0..m {
-                    dazu(Analog { ordnung: 2, zaehler: [1.0, -d(k), 1.0], nenner: [1.0, d(k)], nullen_dc: 0, kerbe: false, allpass: true });
+                    dazu(Analog { ordnung: 2, zaehler: [1.0, -d(k), 1.0], nenner: [1.0, d(k)], nullen_dc: 0, kerbe: false, allpass: true, bilinear: false });
                 }
                 if n % 2 == 1 {
-                    dazu(Analog { ordnung: 1, zaehler: [-1.0, 1.0, 0.0], nenner: [1.0, 0.0], nullen_dc: 0, kerbe: false, allpass: true });
+                    dazu(Analog { ordnung: 1, zaehler: [-1.0, 1.0, 0.0], nenner: [1.0, 0.0], nullen_dc: 0, kerbe: false, allpass: true, bilinear: false });
                 }
             }
             Art::Tiefpass if self.ist_steilwand() => {
                 for (wp, qp, wz) in STEILWAND {
-                    dazu(kerbe([wp * wp, 0.0, wp * wp / (wz * wz)], [wp * wp, wp / qp]));
+                    dazu(Analog { bilinear: true, ..kerbe([wp * wp, 0.0, wp * wp / (wz * wz)], [wp * wp, wp / qp]) });
                 }
             }
             Art::Hochpass if self.ist_steilwand() => {
                 for (wp, qp, wz) in STEILWAND {
-                    dazu(kerbe([1.0 / (wz * wz), 0.0, 1.0], [1.0 / (wp * wp), 1.0 / (qp * wp)]));
+                    dazu(Analog { bilinear: true, ..kerbe([1.0 / (wz * wz), 0.0, 1.0], [1.0 / (wp * wp), 1.0 / (qp * wp)]) });
                 }
             }
             Art::Tiefpass => {
@@ -828,6 +835,16 @@ impl Entwerfer {
     pub fn teil(&self, a: &Analog, w0: f64, boden: f64) -> Teil {
         let [b0, b1, b2] = a.zaehler;
         let m = a.ordnung.clamp(1, 2) as usize;
+        if a.bilinear && m == 2 {
+            // (M) Steilwand ohne Latenz wie das Vorbild: bilineare Transformation, an der
+            // Bandfrequenz vorverzerrt (am Vorbild gemessen: die Flanke liegt bei 5 bis 18 kHz
+            // genau dort, wo die bilineare Transformation bei 48 kHz sie hinlegt). In der Form
+            // dieser Abschnitte ist das ohne Rechnung dasselbe Filter mit g = tan(ω0/2)·√a0.
+            let a0 = a.nenner[0].max(1e-300);
+            let t = (0.5 * w0.min(0.999 * PI)).tan();
+            let kf = Koeffizienten { g: t * a0.sqrt(), k: a.nenner[1] / a0.sqrt(), cl: b0 / a0, cb: b1 / a0.sqrt(), ch: b2 };
+            return if kf.gueltig() { Teil { haupt: kf, korrektur: None } } else { Teil::DURCHLASS };
+        }
         if a.allpass {
             // Pole per Impulsinvarianz, Zähler gespiegelt: Betrag genau 1, die Phase folgt den
             // Polen. Erste Ordnung: Pol bei z = e^(−p), dazu ein Paar aus Pol und Nullstelle bei

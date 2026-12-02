@@ -88,5 +88,68 @@ def main():
     print(f"{len(zeilen) - 1} Fälle verglichen, {len(toene) - 1} Töne; ohne Messung am Kanal-EQ: {fehlt}")
 
 
+def zweiter_lauf():
+    """Zweite Referenzreihe (`referenz2/`): Zwischenflanken, Steilwand, Vor-Echo, Charakter fein, Kanalwege."""
+    ref, eigen, vergl = ZIEL / "referenz2", Path("target/messplatz/q1/eigen2"), Path("target/messplatz/q1/vergleich2")
+    vergl.mkdir(parents=True, exist_ok=True)
+    gang = ["fall\tausgang\tlatenz_original\tlatenz_eigen\tbetrag_max_db\tbei\tphase_max_grad"]
+    echo = ["fall\tlatenz\tvor_latenz_energie_original_db\tvor_latenz_energie_eigen_db\tvorschwingen_60_original_ms\tvorschwingen_60_eigen_ms\tvorschwingen_100_original_ms\tvorschwingen_100_eigen_ms"]
+    toene = ["fall\tfrequenz_hz\tpegel_dbfs\tgeraet\tverstaerkung_db\th2_dbc\th3_dbc\th4_dbc\th5_dbc\trest_db\talias_db"]
+    alias = ["fall\tgeraet\tpegel_dbfs\tfrequenz_hz\talias_dbc"]
+    for r in sorted(p for p in ref.iterdir() if p.is_dir()):
+        fall = r.name
+        for unter in ("", "seite", "rechts"):
+            a, b = r / "proq4" / unter, eigen / fall / "kanal_eq" / unter
+            if not (a / "daten.json").exists() or not (b / "daten.json").exists():
+                continue
+            da, db = json.loads((a / "daten.json").read_text()), json.loads((b / "daten.json").read_text())
+            art = da["ergebnis"]["art"]
+            if art == "frequenzgang":
+                aus = vergl / fall / (unter or "haupt")
+                if subprocess.run([PROGRAMM, "vergleichen", str(a), str(b), "--aus", str(aus)], capture_output=True, text=True).returncode != 0:
+                    continue
+                v = json.loads((aus / "vergleich.json").read_text())
+                bmax, bei = kennzahl(v, "Betrag, wo beide über −60 dB liegen: größte Abweichung")
+                if bmax is None:
+                    bmax, bei = kennzahl(v, "Betrag: größte Abweichung")
+                pmax, _ = kennzahl(v, "Phase: größte Abweichung")
+                gang.append(f"{fall}\t{unter or 'erster'}\t{da['fall']['latenz_gemeldet']}\t{db['fall']['latenz_gemeldet']}\t{bmax:.4f}\t{bei}\t{pmax:.3f}")
+                if unter == "" and fall in BILDER2:
+                    shutil.copy(aus / "betrag.svg", ZIEL / "bilder" / f"{fall}_betrag.svg")
+            elif art == "vorecho" and unter == "":
+                ea, eb = da["ergebnis"], db["ergebnis"]
+
+                def dauer(e, schwelle):
+                    return 1000.0 * e["breit"]["vor_s"][e["schwellen_db"].index(schwelle)]
+
+                echo.append(
+                    f"{fall}\t{da['fall']['latenz_gemeldet']}\t{ea['vor_latenz_energie_db']:.2f}\t{eb['vor_latenz_energie_db']:.2f}\t"
+                    f"{dauer(ea, ea['schwellen_db'][0]):.3f}\t{dauer(eb, eb['schwellen_db'][0]):.3f}\t{dauer(ea, ea['schwellen_db'][-1]):.3f}\t{dauer(eb, eb['schwellen_db'][-1]):.3f}"
+                )
+            elif art == "harmonische" and unter == "":
+                for name, d in (("original", da), ("eigen", db)):
+                    for t in d["ergebnis"]["toene"]:
+                        h = {x["ordnung"]: x["pegel_dbc"] for x in t["harmonische"]}
+                        toene.append(
+                            f"{fall}\t{t['frequenz_hz']:.0f}\t{t['pegel_ein_dbfs']:.0f}\t{name}\t{t['verstaerkung_db']:.3f}\t"
+                            + "\t".join(f"{h.get(n, -400.0):.1f}" for n in (2, 3, 4, 5)) + f"\t{t['rest_db']:.1f}\t{t['alias_db']:.1f}"
+                        )
+            elif art == "aliasprofil" and unter == "":
+                for name, d in (("original", da), ("eigen", db)):
+                    for stufe in d["ergebnis"]["pegel"]:
+                        for hz, al in zip(stufe["frequenz_hz"], stufe["alias_db"]):
+                            alias.append(f"{fall}\t{name}\t{stufe['pegel_ein_dbfs']:.0f}\t{hz:.0f}\t{al:.1f}")
+    for name, zeilen in (("abgleich2.tsv", gang), ("vorecho.tsv", echo), ("obertoene2.tsv", toene), ("aliasprofil.tsv", alias)):
+        (ZIEL / name).write_text("\n".join(zeilen) + "\n", encoding="utf-8")
+    print(f"zweiter Lauf: {len(gang) - 1} Frequenzgänge, {len(echo) - 1} Vor-Echo-Fälle, {len(toene) - 1} Töne, {len(alias) - 1} Alias-Punkte")
+
+
+# Fälle des zweiten Laufs, deren Bilder in den Bericht kommen
+BILDER2 = [
+    "glocke_1000hz_+6db_q1_18dbokt_np", "glocke_1000hz_+24db_q1_18dbokt_np", "kerbe_1000hz_q4_18dbokt_np", "bandpass_1000hz_q4_18dbokt_np",
+    "bandpass_1000hz_q4_6dbokt_np", "tiefpass_14000hz_q1_steilwand_np", "tiefpass_18000hz_q1_steilwand_np", "tiefpass_14000hz_q1_steilwand_zl",
+]
+
 if __name__ == "__main__":
     main()
+    zweiter_lauf()
