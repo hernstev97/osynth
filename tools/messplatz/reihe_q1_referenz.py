@@ -68,7 +68,7 @@ def bandname(b):
     return n
 
 
-def fall(baender, modus="np", charakter="clean", auto=False, skala=None, ausgang=None, pan=None, rate=None, messung=None, laenge=2.0, zusatz=""):
+def fall(baender, modus="np", charakter="clean", auto=False, skala=None, ausgang=None, pan=None, rate=None, messung=None, laenge=2.0, zusatz="", kanaele=None, pan_ms=False):
     if isinstance(baender, dict):
         baender = [baender]
     name = "+".join(bandname(b) for b in baender) if baender else "ohne_band"
@@ -86,7 +86,12 @@ def fall(baender, modus="np", charakter="clean", auto=False, skala=None, ausgang
     if rate:
         name += f"_{rate}"
     name += zusatz
+    if pan_ms:
+        name += "_ms"
+    if kanaele:
+        name += "_ein_" + kanaele
     return {
+        "kanaele": kanaele, "pan_ms": pan_ms,
         "name": name, "baender": baender, "modus": modus, "charakter": charakter, "auto": auto, "skala": skala, "ausgang": ausgang, "pan": pan,
         "rate": rate, "messung": messung or {"art": "frequenzgang", "laenge_s": laenge},
     }
@@ -223,6 +228,68 @@ def faelle():
     return f
 
 
+def faelle2():
+    """Zweiter und letzter Lauf am Original: Zwischenflanken, Steilwand nahe Nyquist, Vor-Echo,
+    Charakter fein, Kanalwege."""
+    f = []
+    k1 = 1000
+    # --- Glocke mit 18 dB/Okt: Wie hängt die Güte des Prototyps vom Gain ab? ---
+    for g in (1, 2, 3, 4.5, 7.5, 9, 10.5, 15, 18, 24, 30, -3, -6, -12, -24):
+        f.append(fall(band("glocke", k1, g, 1, 18)))
+    for q in (0.5, 4):
+        f.append(fall(band("glocke", k1, 12, q, 18)))
+    for fl in (15, 21):
+        for g in (6, 12):
+            f.append(fall(band("glocke", k1, g, 1, fl)))
+    for fl in (13.5, 16.5, 20, 22.5, 27, 42, 54):
+        f.append(fall(band("glocke", k1, 6, 1, fl)))
+    f.append(fall(band("glocke", k1, 12, 1, 30)))
+    # --- Kerbe und Bandpass zwischen den 12er-Schritten ---
+    for art in ("kerbe", "bandpass"):
+        for q in (0.5, 4):
+            f.append(fall(band(art, k1, 0, q, 18)))
+        for fl in (15, 21, 30):
+            f.append(fall(band(art, k1, 0, 1, fl)))
+    for q in (0.25, 4):
+        f.append(fall(band("bandpass", k1, 0, q, 6)))
+    for fl in (3, 9):
+        f.append(fall(band("bandpass", k1, 0, 1, fl)))
+    # --- Steilwand nahe der halben Abtastrate ---
+    for fr in (5000, 14000, 18000, 20000):
+        f.append(fall(band("tiefpass", fr, 0, 1, "brickwall"), "np"))
+    for fr in (5000, 14000, 18000):
+        f.append(fall(band("tiefpass", fr, 0, 1, "brickwall"), "zl"))
+    f.append(fall(band("hochpass", 10000, 0, 1, "brickwall"), "np"))
+    # --- Vor-Echo je Phasenmodus und Auflösung ---
+    alle = ("zl", "np", "lp_low", "lp_medium", "lp_high", "lp_veryhigh", "lp_maximum")
+    for b in (band("tiefpass", 8000, 0, 1, 24), band("hochpass", 30, 0, 1, 48), band("glocke", 100, 12, 4), band("glocke", 10000, 6, 1), band("tiefpass", 10000, 0, 1, "brickwall")):
+        for m in alle:
+            f.append(fall(b, m, messung={"art": "vorecho", "laenge_s": 4 if b["f"] < 200 else 2}, zusatz="_vorecho"))
+    # --- Charakter: Knie und Frequenzgang der Sättigung, Aliasing ---
+    fein = {"art": "harmonische", "frequenzen_hz": [50, 100, 1000, 5000, 10000], "pegel_dbfs": [-9, -8, -7, -6, -5, -4, -3, -2, -1, 0]}
+    anhebung = band("hoehenshelf", 10, 6, 1, 6)
+    for ch in ("subtle", "warm"):
+        f.append(fall([], "zl", charakter=ch, messung=fein, zusatz="_fein"))
+        f.append(fall(anhebung, "zl", charakter=ch, messung=fein, zusatz="_fein"))
+        f.append(fall([], "zl", charakter=ch, messung={"art": "aliasprofil", "pegel_dbfs": [-12, 0]}, zusatz="_alias"))
+        f.append(fall(anhebung, "zl", charakter=ch, messung={"art": "aliasprofil", "pegel_dbfs": [-12, 0]}, zusatz="_alias"))
+    f.append(fall([], "zl", messung={"art": "aliasprofil", "pegel_dbfs": [-12, 0]}, zusatz="_alias"))
+    # --- Kanalwege und Balance ---
+    for platz, ein in (("mitte", "mitte"), ("mitte", "seite"), ("links", "links"), ("links", "rechts"), ("seite", "links")):
+        b = band("glocke", k1, 6, 1)
+        b["platz"] = platz
+        f.append(fall(b, "zl", kanaele=ein, zusatz="_auf_" + platz))
+    for ein in ("mitte", "seite"):
+        f.append(fall([], "zl", pan=0.25, pan_ms=True, kanaele=ein))
+    namen = [x["name"] for x in f]
+    assert len(namen) == len(set(namen)), [n for n in namen if namen.count(n) > 1]
+    return f
+
+
+PLATZ_ORIGINAL = {"links": "Left", "rechts": "Right", "mitte": "Mid", "seite": "Side"}
+PLATZ_EIGEN = {"links": "Links", "rechts": "Rechts", "mitte": "Mitte", "seite": "Seite"}
+
+
 def schritte_original(x):
     """Einstellung für Pro-Q 4."""
     s = []
@@ -232,6 +299,10 @@ def schritte_original(x):
         if ARTEN[b["art"]][2]:
             s.append({"p": o + 3, "text": f"{b['gain']:g} dB"})
         s.append({"p": o + 6, "text": "Brickwall" if b["flanke"] == "brickwall" else f"{b['flanke']:g}"})
+        if b.get("platz"):
+            s.append({"p": o + 7, "text": PLATZ_ORIGINAL[b["platz"]]})
+    if x.get("pan_ms"):
+        s.append({"p": 558, "normiert": 1.0})
     m = MODI[x["modus"]]
     if m[0] != 0.0:
         s.append({"p": 552, "normiert": m[0]})
@@ -262,7 +333,13 @@ def schritte_eigen(x):
         if b["flanke"] == "brickwall":
             s.append({"p": e + 1, "text": "An"})
         else:
-            s.append({"p": o + 6, "text": f"{b['flanke']:g} dB/Okt"})
+            # Zwischenflanken, die der Kanal-EQ nicht hat: die nächste Stufe darunter
+            stufe = max([st for st in (6, 12, 18, 24, 36, 48, 72, 96) if st <= b["flanke"]] or [6])
+            s.append({"p": o + 6, "text": f"{stufe:g} dB/Okt"})
+        if b.get("platz"):
+            s.append({"p": o + 7, "text": PLATZ_EIGEN[b["platz"]]})
+    if x.get("pan_ms"):
+        s.append({"p": 7, "text": "Mitte/Seite"})
     m = MODI[x["modus"]]
     if x["modus"] != "zl":
         s.append({"p": 2, "text": m[2]})
@@ -300,6 +377,8 @@ def schritte_trocken(x):
 
 
 GERAETE = {
+    "original2": ("proq4", {"spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3", "halten": True}, None),
+    "eigen2": ("kanal_eq", {"spec": "eigen:kanal-eq"}, None),
     "trocken": ("kanal_eq", {"spec": "eigen:kanal-eq", "halten": True}, schritte_trocken),
     "original": ("proq4", {"spec": "vst3:~/.vst3/yabridge/FabFilter Pro-Q 4.vst3", "halten": True}, schritte_original),
     "eigen": ("kanal_eq", {"spec": "eigen:kanal-eq"}, schritte_eigen),
@@ -310,14 +389,19 @@ def main():
     geraet = sys.argv[1] if len(sys.argv) > 1 else "eigen"
     nur = sys.argv[2:] if len(sys.argv) > 2 else None
     kandidat, angabe, schritte = GERAETE[geraet]
+    zweiter = geraet.endswith("2")
+    if zweiter:
+        schritte = schritte_original if geraet == "original2" else schritte_eigen
     ziel = Path("target/messplatz/q1") / geraet
     liste = []
-    for x in faelle():
+    for x in faelle2() if zweiter else faelle():
         if nur and not any(t in x["name"] for t in nur):
             continue
         d = {"name": x["name"], "messung": x["messung"], "einstellung": {kandidat: schritte(x)}}
         if x["rate"]:
             d["abtastrate"] = x["rate"]
+        if x.get("kanaele"):
+            d["kanaele"] = x["kanaele"]
         liste.append(d)
     reihe = {
         "aus": str(ziel), "titel": f"Q1: Bandformen und Phasenmodi ({geraet})",

@@ -1,0 +1,66 @@
+fall	ausgang	latenz_original	latenz_eigen	betrag_max_db	bei	phase_max_grad
+bandpass_1000hz_q0p25_6dbokt_np	erster	320	320	0.0004	20,51 Hz	0.040
+bandpass_1000hz_q0p5_18dbokt_np	erster	320	320	0.0005	20,14 Hz	0.001
+bandpass_1000hz_q1_15dbokt_np	erster	320	320	0.9186	20,14 Hz	3.957
+bandpass_1000hz_q1_21dbokt_np	erster	320	320	3.5056	20,14 Hz	14.352
+bandpass_1000hz_q1_30dbokt_np	erster	320	320	4.1646	28,56 Hz	18.404
+bandpass_1000hz_q1_3dbokt_np	erster	320	320	8.1364	20,14 Hz	22.146
+bandpass_1000hz_q1_9dbokt_np	erster	320	320	7.2563	20,14 Hz	21.758
+bandpass_1000hz_q4_18dbokt_np	erster	320	320	0.0006	1123,9 Hz	0.004
+bandpass_1000hz_q4_6dbokt_np	erster	320	320	0.0010	20,14 Hz	0.588
+glocke_1000hz_+10p5db_q1_18dbokt_np	erster	320	320	0.0001	621,8 Hz	0.001
+glocke_1000hz_+12db_q0p5_18dbokt_np	erster	320	320	0.0000	2152,6 Hz	0.000
+glocke_1000hz_+12db_q1_15dbokt_np	erster	320	320	0.4312	3179,1 Hz	3.615
+glocke_1000hz_+12db_q1_21dbokt_np	erster	320	320	0.4828	343,9 Hz	4.198
+glocke_1000hz_+12db_q1_30dbokt_np	erster	320	320	0.6572	397,3 Hz	5.840
+glocke_1000hz_+12db_q4_18dbokt_np	erster	320	320	0.0007	892,1 Hz	0.004
+glocke_1000hz_+15db_q1_18dbokt_np	erster	320	320	0.0002	640,1 Hz	0.001
+glocke_1000hz_+18db_q1_18dbokt_np	erster	320	320	0.0002	658,8 Hz	0.002
+glocke_1000hz_+1db_q1_18dbokt_np	erster	320	320	0.0000	595,5 Hz	0.000
+glocke_1000hz_+24db_q1_18dbokt_np	erster	320	320	0.0003	708,3 Hz	0.003
+glocke_1000hz_+2db_q1_18dbokt_np	erster	320	320	0.0000	595,5 Hz	0.000
+glocke_1000hz_+30db_q1_18dbokt_np	erster	320	320	0.0005	1030,9 Hz	0.004
+glocke_1000hz_+3db_q1_18dbokt_np	erster	320	320	0.0000	595,5 Hz	0.000
+glocke_1000hz_+4p5db_q1_18dbokt_np	erster	320	320	0.0001	595,5 Hz	0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_links_ein_links	erster	0	0	0.0080	6544,6 Hz	0.034
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_links_ein_links	rechts	0	0	0.0000		0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_links_ein_rechts	erster	0	0	0.0000		0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_links_ein_rechts	rechts	0	0	0.0000		0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_mitte_ein_mitte	erster	0	0	0.0080	6544,6 Hz	0.034
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_mitte_ein_mitte	seite	0	0	0.0000		0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_mitte_ein_seite	erster	0	0	0.0000		0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_mitte_ein_seite	seite	0	0	0.0000		0.000
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_seite_ein_links	erster	0	0	0.0041	5424,3 Hz	0.020
+glocke_1000hz_+6db_q1_12dbokt_zl_auf_seite_ein_links	rechts	0	0	0.2674	19897 Hz	0.643
+glocke_1000hz_+6db_q1_13p5dbokt_np	erster	320	320	0.1028	698,0 Hz	0.879
+glocke_1000hz_+6db_q1_15dbokt_np	erster	320	320	0.2085	698,0 Hz	1.795
+glocke_1000hz_+6db_q1_16p5dbokt_np	erster	320	320	0.3173	334,4 Hz	2.751
+glocke_1000hz_+6db_q1_20dbokt_np	erster	320	320	0.1557	668,3 Hz	1.395
+glocke_1000hz_+6db_q1_21dbokt_np	erster	320	320	0.2360	668,3 Hz	2.122
+glocke_1000hz_+6db_q1_22p5dbokt_np	erster	320	320	0.3597	364,4 Hz	3.250
+glocke_1000hz_+6db_q1_27dbokt_np	erster	320	320	0.1726	631,0 Hz	1.582
+glocke_1000hz_+6db_q1_42dbokt_np	erster	320	320	0.2079	2248,2 Hz	1.897
+glocke_1000hz_+6db_q1_54dbokt_np	erster	320	320	0.1614	459,2 Hz	1.503
+glocke_1000hz_+7p5db_q1_18dbokt_np	erster	320	320	0.0001	604,2 Hz	0.001
+glocke_1000hz_+9db_q1_18dbokt_np	erster	320	320	0.0001	613,0 Hz	0.001
+glocke_1000hz_-12db_q1_18dbokt_np	erster	320	320	0.0001	621,8 Hz	0.001
+glocke_1000hz_-24db_q1_18dbokt_np	erster	320	320	0.0003	708,3 Hz	0.003
+glocke_1000hz_-3db_q1_18dbokt_np	erster	320	320	0.0000	595,5 Hz	0.000
+glocke_1000hz_-6db_q1_18dbokt_np	erster	320	320	0.0001	604,2 Hz	0.000
+hochpass_10000hz_q1_steilwand_np	erster	320	320	6.4286	9255,6 Hz	0.508
+kerbe_1000hz_q0p5_18dbokt_np	erster	320	320	0.0001	986,9 Hz	0.000
+kerbe_1000hz_q1_15dbokt_np	erster	320	320	0.9198	1001,2 Hz	3.956
+kerbe_1000hz_q1_21dbokt_np	erster	320	320	3.5115	986,9 Hz	14.351
+kerbe_1000hz_q1_30dbokt_np	erster	320	320	4.1617	1030,9 Hz	18.401
+kerbe_1000hz_q4_18dbokt_np	erster	320	320	0.0009	1001,2 Hz	0.003
+ohne_band_zl_pan0p25_ms_ein_mitte	erster	0	0	0.0000		0.000
+ohne_band_zl_pan0p25_ms_ein_mitte	seite	0	0	0.0000		0.000
+ohne_band_zl_pan0p25_ms_ein_seite	erster	0	0	0.0000		0.000
+ohne_band_zl_pan0p25_ms_ein_seite	seite	0	0	0.0000		0.000
+tiefpass_14000hz_q1_steilwand_np	erster	320	320	11.7840	14692 Hz	0.382
+tiefpass_14000hz_q1_steilwand_zl	erster	0	0	0.0006	14274 Hz	0.005
+tiefpass_18000hz_q1_steilwand_np	erster	320	320	14.5084	18511 Hz	6.157
+tiefpass_18000hz_q1_steilwand_zl	erster	0	0	0.0007	18511 Hz	0.004
+tiefpass_20000hz_q1_steilwand_np	erster	320	320	0.4731	19897 Hz	0.408
+tiefpass_5000hz_q1_steilwand_np	erster	320	320	0.9072	5503,4 Hz	0.093
+tiefpass_5000hz_q1_steilwand_zl	erster	0	0	0.0003	5424,3 Hz	0.001

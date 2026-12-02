@@ -18,9 +18,12 @@ fn liste(json: &str, name: &str) -> Vec<f64> {
     rest[a + 1..b].split(',').map(|z| z.trim().parse::<f64>().unwrap()).collect()
 }
 
-/// Frequenz, Betrag in dB und Phase in Grad eines Referenzfalls (Messung am Original).
+/// Frequenz, Betrag in dB und Phase in Grad eines Referenzfalls (Messung am Original). Fälle
+/// des zweiten Laufs (`referenz2/`) werden gefunden, wenn es sie im ersten nicht gibt.
 fn referenz(fall: &str) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let pfad = format!("{}/../../docs/messungen/messplatz/q1-eq-filter-phase/referenz/{fall}/proq4/daten.json", env!("CARGO_MANIFEST_DIR"));
+    let wurzel = format!("{}/../../docs/messungen/messplatz/q1-eq-filter-phase", env!("CARGO_MANIFEST_DIR"));
+    let erster = format!("{wurzel}/referenz/{fall}/proq4/daten.json");
+    let pfad = if std::path::Path::new(&erster).exists() { erster } else { format!("{wurzel}/referenz2/{fall}/proq4/daten.json") };
     let json = std::fs::read_to_string(&pfad).unwrap_or_else(|e| panic!("{pfad}: {e}"));
     (liste(&json, "frequenz_hz"), liste(&json, "betrag_db"), liste(&json, "phase_grad"))
 }
@@ -129,6 +132,58 @@ fn soll_kurven_decken_sich_mit_dem_vorbild() {
 }
 
 #[test]
+fn zwischenflanken_18_und_6_db_decken_sich_mit_dem_vorbild() {
+    use EqTyp::*;
+    // (M) zweiter Lauf am Original: Glocke mit 18 dB/Okt über den ganzen Gain-Bereich (die Güte
+    // des Vorbilds hängt dort vom Gain ab), Kerbe und Bandpass mit 18 dB/Okt, Bandpass mit 6.
+    let faelle: &[(EqTyp, f64, f64, u32, &str, f64, f64)] = &[
+        (Glocke, 1.0, 1.0, 18, "glocke_1000hz_+1db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 3.0, 1.0, 18, "glocke_1000hz_+3db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 6.0, 1.0, 18, "glocke_1000hz_+6db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 6.0, 4.0, 18, "glocke_1000hz_+6db_q4_18dbokt_np", 0.001, 0.01),
+        (Glocke, 9.0, 1.0, 18, "glocke_1000hz_+9db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 12.0, 1.0, 18, "glocke_1000hz_+12db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 12.0, 0.5, 18, "glocke_1000hz_+12db_q0p5_18dbokt_np", 0.001, 0.01),
+        (Glocke, 12.0, 4.0, 18, "glocke_1000hz_+12db_q4_18dbokt_np", 0.002, 0.01),
+        (Glocke, 18.0, 1.0, 18, "glocke_1000hz_+18db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 24.0, 1.0, 18, "glocke_1000hz_+24db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, 30.0, 1.0, 18, "glocke_1000hz_+30db_q1_18dbokt_np", 0.002, 0.01),
+        (Glocke, -6.0, 1.0, 18, "glocke_1000hz_-6db_q1_18dbokt_np", 0.001, 0.01),
+        (Glocke, -24.0, 1.0, 18, "glocke_1000hz_-24db_q1_18dbokt_np", 0.001, 0.01),
+        (Kerbe, 0.0, 1.0, 18, "kerbe_1000hz_q1_18dbokt_np", 0.002, 0.01),
+        (Kerbe, 0.0, 0.5, 18, "kerbe_1000hz_q0p5_18dbokt_np", 0.002, 0.01),
+        (Kerbe, 0.0, 4.0, 18, "kerbe_1000hz_q4_18dbokt_np", 0.002, 0.01),
+        (Bandpass, 0.0, 1.0, 18, "bandpass_1000hz_q1_18dbokt_np", 0.002, 0.01),
+        (Bandpass, 0.0, 0.5, 18, "bandpass_1000hz_q0p5_18dbokt_np", 0.002, 0.01),
+        (Bandpass, 0.0, 4.0, 18, "bandpass_1000hz_q4_18dbokt_np", 0.002, 0.01),
+        // Bandpass mit 6 dB/Okt: Leiter aus sechs Polen. Betrag auf 0,002 dB; die Phase liegt bei
+        // hohem Q weit neben der Bandfrequenz gut 1° daneben (das Ende der Leiter des Vorbilds
+        // ist nicht genau bekannt).
+        (Bandpass, 0.0, 1.0, 6, "bandpass_1000hz_q1_6dbokt_np", 0.01, 0.5),
+        (Bandpass, 0.0, 4.0, 6, "bandpass_1000hz_q4_6dbokt_np", 0.01, 1.5),
+        (Bandpass, 0.0, 0.25, 6, "bandpass_1000hz_q0p25_6dbokt_np", 0.01, 0.5),
+    ];
+    let mut daneben = Vec::new();
+    for &(typ, gain, q, flanke, fall, grenze_db, grenze_grad) in faelle {
+        let b = wie_vorbild(typ, 1000.0, gain, q, flanke);
+        assert_eq!(b.wirksame_flanke(), flanke);
+        let (d, grad) = gegen_referenz(&b, fall, -70.0);
+        if !(d < grenze_db && grad < grenze_grad) {
+            daneben.push(format!("{fall}: {d:.5} dB, {grad:.4}° neben dem Vorbild"));
+        }
+    }
+    assert!(daneben.is_empty(), "{daneben:#?}");
+    // Das Gerät trifft diese Soll-Kurven
+    for fs in [44_100.0, 48_000.0, 96_000.0] {
+        for (typ, f0, gain, q, flanke) in [(Glocke, 1000.0, 6.0, 1.0, 18), (Glocke, 8000.0, -12.0, 2.0, 18), (Glocke, 200.0, 30.0, 0.71, 18), (Kerbe, 3000.0, 0.0, 1.0, 18), (Bandpass, 500.0, 0.0, 2.0, 18), (Bandpass, 2000.0, 0.0, 1.0, 6)] {
+            let b = band(typ, f0, gain, q, flanke);
+            let (d, wo) = abweichung(&eq(&[b.clone()]), fs, laenge(&b, fs).max(1 << 15), 20_000.0, -70.0);
+            assert!(d < 0.05, "{typ:?} {f0} Hz {gain} dB Q {q} {flanke} dB/Okt bei {fs}: {d:.4} dB bei {wo:.0} Hz");
+        }
+    }
+}
+
+#[test]
 fn steilwand_ist_das_elliptische_filter_des_vorbilds() {
     // Durchlassbereich auf 0,03 dB, Übergang (steile Flanke, Raster der Messung) auf 0,6 dB
     for (typ, fall) in [(EqTyp::Tiefpass, "tiefpass_1000hz_q1_steilwand_np"), (EqTyp::Hochpass, "hochpass_1000hz_q1_steilwand_np"), (EqTyp::Hochpass, "hochpass_1000hz_q4_steilwand_np")] {
@@ -210,13 +265,38 @@ fn das_geraet_trifft_das_soll_der_neuen_formen() {
                 assert!(d < grenze, "{typ:?} {f0} Hz {gain} dB Q {q} {flanke} dB/Okt bei {fs}: {d:.4} dB bei {wo:.0} Hz");
             }
         }
-        // Steilwand: Durchlassbereich und Flanke bis −80 dB
-        for (typ, f0) in [(Tiefpass, 1000.0), (Tiefpass, 8000.0), (Hochpass, 100.0), (Hochpass, 2000.0)] {
+        // Steilwand bei tiefen Frequenzen: Dort liegt die bilineare Transformation (so rechnet
+        // das Gerät ohne Latenz, wie das Vorbild) noch auf dem analogen Soll.
+        for (typ, f0) in [(Tiefpass, 300.0), (Hochpass, 100.0)] {
             let mut b = band(typ, f0, 0.0, Q0, 12);
             b.steilwand = true;
             let (d, wo) = abweichung(&eq(&[b.clone()]), fs, 1 << 17, 20_000.0, -80.0);
             assert!(d < 0.25, "Steilwand {typ:?} {f0} Hz bei {fs}: {d:.4} dB bei {wo:.0} Hz");
         }
+    }
+}
+
+#[test]
+fn steilwand_ohne_latenz_rechnet_wie_das_vorbild() {
+    // (M) Das Vorbild rechnet die Steilwand ohne Latenz als digitales elliptisches Filter
+    // (bilineare Transformation, an der Bandfrequenz vorverzerrt): Die Flanke rückt nahe der
+    // halben Abtastrate zusammen, bei 18 kHz liegt −40 dB bei 18,39 statt 19,39 kHz. Gegen die
+    // Messung am Original, wo sie über −80 dB liegt.
+    for (f0, fall, grenze) in [(1000.0, "tiefpass_1000hz_q1_steilwand_zl", 0.1), (5000.0, "tiefpass_5000hz_q1_steilwand_zl", 0.1), (10_000.0, "tiefpass_10000hz_q1_steilwand_zl", 0.1), (14_000.0, "tiefpass_14000hz_q1_steilwand_zl", 0.15), (18_000.0, "tiefpass_18000hz_q1_steilwand_zl", 0.3)] {
+        let mut b = wie_vorbild(EqTyp::Tiefpass, f0, 0.0, 1.0, 12);
+        b.steilwand = true;
+        let (f, db, _) = referenz(fall);
+        let punkte: Vec<usize> = (0..f.len()).filter(|i| f[*i] >= 20.0 && f[*i] <= 20_000.0 && db[*i] > -80.0).collect();
+        let fr: Vec<f64> = punkte.iter().map(|i| f[*i]).collect();
+        let ist = frequenzgang(&eq(&[b]), 48_000.0, 1 << 17, &fr);
+        let (mut max, mut wo) = (0.0f64, 0.0);
+        for (j, i) in punkte.iter().enumerate() {
+            let d = (ist[j].db() - db[*i]).abs();
+            if d > max {
+                (max, wo) = (d, f[*i]);
+            }
+        }
+        assert!(max < grenze, "{fall}: {max:.4} dB neben dem Vorbild bei {wo:.0} Hz");
     }
 }
 

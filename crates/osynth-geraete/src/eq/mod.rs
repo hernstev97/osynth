@@ -45,7 +45,9 @@
 //!
 //! # Charakter
 //! Hinter den Bändern (und dem Kern) die Klangfärbung ([`charakter`]): „Sauber“ rechnet
-//! nichts, „Dezent“ und „Warm“ addieren den Zusatz einer überabgetasteten Sättigung.
+//! nichts; in „Dezent“ und „Warm“ läuft das Signal durch eine überabgetastete Sättigung, die
+//! wie beim Vorbild 3 Samples Latenz meldet. Ob ein Gerät färbt, steht wie der Phasenmodus ab
+//! dem ersten Einrasten fest.
 //!
 //! # Ausgang
 //! Danach: Ausgangspegel, Auto Gain ([`AutoGain`]), Balance
@@ -188,8 +190,9 @@ pub fn auto_gain_db(e: &osynth_modell::EqEinstellung) -> f64 {
 pub struct KanalEq {
     abtastrate: f64,
     modus: Rechenmodus,
-    /// Modus und Auflösung aus den Parametern; gelten ab dem ersten Einrasten
-    wunsch: (EqPhasenmodus, EqAufloesung),
+    /// Modus, Auflösung und Charakter aus den Parametern; gelten ab dem ersten Einrasten (sie
+    /// bestimmen die Latenz)
+    wunsch: (EqPhasenmodus, EqAufloesung, EqCharakter),
     eingerichtet: bool,
     /// Kernbau und Faltung der Phasenmodi mit Latenz
     phase: Option<Box<Phase>>,
@@ -240,7 +243,7 @@ impl KanalEq {
         KanalEq {
             abtastrate,
             modus: Rechenmodus::MinimalPhase,
-            wunsch: (EqPhasenmodus::OhneLatenz, EqAufloesung::Mittel),
+            wunsch: (EqPhasenmodus::OhneLatenz, EqAufloesung::Mittel, EqCharakter::Sauber),
             eingerichtet: false,
             phase: None,
             entwerfer: Entwerfer::neu(abtastrate),
@@ -294,7 +297,8 @@ impl KanalEq {
     /// Den Modus aus den Parametern einrichten (einmal, außerhalb des Audio-Threads).
     fn einrichten(&mut self) {
         self.eingerichtet = true;
-        let (modus, aufloesung) = self.wunsch;
+        let (modus, aufloesung, charakter) = self.wunsch;
+        self.charakter.einrichten(charakter);
         match modus {
             EqPhasenmodus::OhneLatenz => {}
             EqPhasenmodus::Natuerlich => {
@@ -548,6 +552,9 @@ impl Geraet for KanalEq {
                 // und bleiben dann für dieses Gerät stehen.
                 PHASENMODUS if !self.eingerichtet => self.wunsch.0 = EqPhasenmodus::ALLE[stufe.min(2)],
                 AUFLOESUNG if !self.eingerichtet => self.wunsch.1 = EqAufloesung::ALLE[stufe.min(4)],
+                // Ob das Gerät färbt (3 Samples Latenz), steht ab dem ersten Einrasten fest;
+                // zwischen „Dezent“ und „Warm“ gleitet es im Lauf.
+                CHARAKTER if !self.eingerichtet => self.wunsch.2 = EqCharakter::ALLE[stufe.min(2)],
                 CHARAKTER => self.charakter.ziel(EqCharakter::ALLE[stufe.min(2)]),
                 AUTO_GAIN => self.auto_gain = an,
                 BALANCE => self.balance.ziel(wert.clamp(-1.0, 1.0)),
@@ -623,6 +630,6 @@ impl Geraet for KanalEq {
     }
 
     fn latenz(&self) -> usize {
-        self.phase.as_ref().map_or(0, |p| p.latenz())
+        self.phase.as_ref().map_or(0, |p| p.latenz()) + self.charakter.latenz()
     }
 }
