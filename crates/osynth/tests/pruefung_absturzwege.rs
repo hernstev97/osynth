@@ -114,7 +114,7 @@ fn bus_mit_sends_automation_und_sidechain_loeschen() {
             a.h.step();
             a.h.query_all_by_label(&format!("Fader {name}")).last().map(|n| n.rect()).unwrap_or_else(|| panic!("Kanalzug {name}"))
         };
-        a.klick(eframe::egui::pos2(zug.center().x, zug.top() - 100.0));
+        a.klick(eframe::egui::pos2(zug.center().x, zug.top() - 115.0));
         assert_eq!(a.app().auswahl().bus.as_deref(), Some(id.as_str()), "Bus {name} gewählt");
         a.taste(Key::Delete, Modifiers::NONE);
         assert!(a.gibt_es(&format!("Bus „{name}“ löschen?")), "Rückfrage vor dem Löschen von {name}");
