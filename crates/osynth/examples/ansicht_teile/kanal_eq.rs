@@ -5,6 +5,11 @@
 //! Vorbilds ist 1149 × 690):
 //! `eq-leer` (neu eingefügt), `eq-vier` (vier Bänder, Spektrum, nichts gewählt), `eq-band`
 //! (Glocke gewählt, Bedienfeld), `eq-dynamik` (dynamisches Band, Dynamikteil aufgeklappt),
+//! `eq-spektral` (spektrales Band mit Dichte und Neigung), `eq-ausloeser` (Auslöser „Frei“ mit
+//! der Linie über dem Feld), `eq-klassisch` (Band im alten Dynamik-Modus), `eq-formleiste`
+//! (Leiste mit den Formsymbolen an der Parameteranzeige), `eq-angleich-1` (Angleich nimmt auf),
+//! `eq-angleich-2` (beide Spektren stehen, Differenz als weiße Linie), `eq-angleich-3` (Bänder
+//! vorgeschlagen),
 //! `eq-mehrere` (drei Bänder gewählt), `eq-punkt` (Maus über einem Punkt: Parameteranzeige),
 //! `eq-analyzer` (Analyzer-Feld offen), `eq-ausgang` (Ausgangsfeld offen), `eq-greifen`
 //! (Spektrum eingefroren, Schilder an den Spitzen), `eq-kollision` (Spektrum einer anderen
@@ -189,6 +194,13 @@ pub fn form_saite(f: f32) -> f32 {
     db
 }
 
+/// Bezug für den Angleich: die Mischung mit mehr Bauch bei 200 Hz, weniger Präsenz bei 3 kHz
+/// und mehr Luft über 8 kHz.
+pub fn form_bezug(f: f32) -> f32 {
+    let glocke = |mitte: f32, db: f32, breite: f32| db * (-((f / mitte).log2()).powi(2) / breite).exp();
+    form_mischung(f) + glocke(200.0, 6.0, 0.6) + glocke(3000.0, -5.0, 0.5) + 4.0 / (1.0 + (9000.0 / f).powi(2))
+}
+
 /// Zweite Stimme für die Kollisionsanzeige: kräftig zwischen 150 und 700 Hz.
 pub fn form_zweite(f: f32) -> f32 {
     let mut db = -66.0 - 4.0 * (f / 1000.0).log2().abs();
@@ -296,6 +308,26 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
             band.schwelle_auto = false;
             band.schwelle_db = -32.0;
         }
+        "eq-spektral" => {
+            let band = e.band_mut(2).unwrap();
+            band.dynamik_db = -10.0;
+            band.q = 0.6;
+            band.dyn_modus = DynModus::Spektral;
+            band.spektral_dichte = 0.7;
+        }
+        "eq-ausloeser" => {
+            let band = e.band_mut(2).unwrap();
+            band.dynamik_db = -6.0;
+            band.dyn_ausloeser = DynAusloeser::Frei;
+            band.ausloeser_tief = 600.0;
+            band.ausloeser_hoch = 3200.0;
+        }
+        "eq-klassisch" => {
+            let band = e.band_mut(2).unwrap();
+            band.dynamik_db = -6.0;
+            band.dyn_modus = DynModus::Klassisch;
+            band.attack_ms = 8.0;
+        }
         "eq-kanal" => {
             e.band_mut(1).unwrap().kanal = EqKanal::Links;
             let band = band(&mut e, 4, 420.0, EqTyp::Glocke, 3.0, 1.4);
@@ -363,9 +395,13 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         );
     match szene {
         "eq-band" | "eq-kontext" | "eq-kanal" => eigen::eq::waehlen(&hh.ctx, &id, Some(1)),
-        "eq-dynamik" => {
+        "eq-dynamik" | "eq-spektral" | "eq-ausloeser" | "eq-klassisch" => {
             eigen::eq::waehlen(&hh.ctx, &id, Some(2));
             eigen::eq::dynamik_aufklappen(&hh.ctx, &id, 2, true);
+        }
+        s if s.starts_with("eq-angleich") => {
+            eigen::eq::angleich::oeffnen(&hh.ctx, &id);
+            eigen::eq::angleich::bezug_setzen(&hh.ctx, &id, eigen::eq::angleich::Bezug::Instanz(fremd_id.clone()));
         }
         "eq-mehrere" => eigen::eq::auswahl_setzen(&hh.ctx, &id, &[1, 2, 3]),
         "eq-vorbild" => eigen::eq::auswahl_setzen(&hh.ctx, &id, &[1, 2, 5]),
@@ -395,6 +431,12 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 let s = signal(&mut zf, 5.0, form_zweite);
                 fremd.anzeige.abgriff(AbgriffOrt::Nach).schreiben(&s, &s);
             }
+            if szene.starts_with("eq-angleich") {
+                // der Bezug: dieselbe Mischung mit mehr Bauch, weniger Präsenz und mehr Luft
+                fremd.anzeige.abtastrate.store(48_000, Ordering::Relaxed);
+                let s = signal(&mut zf, 14.0, form_bezug);
+                fremd.anzeige.abgriff(AbgriffOrt::Nach).schreiben(&s, &s);
+            }
             hh.step();
         }
     };
@@ -415,6 +457,29 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
             maus(&mut hh, p, Some(PointerButton::Primary));
             schritt(&mut hh, 4);
         }
+        "eq-formleiste" => {
+            let p = wo(&mut hh, "Band 3");
+            maus(&mut hh, p, None);
+            schritt(&mut hh, 4);
+            let p = wo(&mut hh, "Form wählen");
+            maus(&mut hh, p, Some(PointerButton::Primary));
+            schritt(&mut hh, 4);
+        }
+        "eq-angleich-2" | "eq-angleich-3" => {
+            // genug Material für beide Spektren
+            schritt(&mut hh, 40);
+            if szene == "eq-angleich-3" {
+                let p = wo(&mut hh, "Angleichen ›");
+                maus(&mut hh, p, Some(PointerButton::Primary));
+                let t = std::time::Instant::now();
+                while eigen::eq::angleich::vorschlag(&hh.ctx, &id).is_none() {
+                    assert!(t.elapsed() < std::time::Duration::from_secs(60), "der Angleich rechnet nicht fertig");
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    hh.step();
+                }
+                schritt(&mut hh, 3);
+            }
+        }
         "eq-greifen" => {
             // die Maus ruht über dem Spektrum: Nach der Wartezeit friert es ein
             let display = hh.query_all_by_label("Kanal-EQ Display").next().map(|n| n.rect()).expect("Display");
@@ -425,7 +490,7 @@ pub fn bild(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
         }
         _ => {}
     }
-    if !matches!(szene, "eq-punkt" | "eq-klaviatur" | "eq-kontext" | "eq-kanal" | "eq-greifen") {
+    if !matches!(szene, "eq-punkt" | "eq-klaviatur" | "eq-kontext" | "eq-kanal" | "eq-greifen" | "eq-formleiste") {
         hh.event(Event::PointerMoved(pos2(-10.0, -10.0)));
         schritt(&mut hh, 3);
     }

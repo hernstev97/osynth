@@ -4,7 +4,7 @@ Stand: 02.12.2026, für OSY-61. Quellen sind das öffentliche Handbuch (alle 28 
 `https://www.fabfilter.com/help/pro-mb/`), die Produktseite
 (`https://www.fabfilter.com/products/pro-mb-multiband-compressor-plug-in`), die Parameterliste,
 die das Plugin dem Host meldet (`docs/messungen/messplatz/osy87/promb-parameter.txt`) und
-Messungen am Messplatz (`docs/messungen/messplatz/mb-multiband/`, zwei Läufe). Keine Plugin-Datei wurde
+Messungen am Messplatz (`docs/messungen/messplatz/mb-multiband/`, drei Läufe). Keine Plugin-Datei wurde
 gelesen oder zerlegt.
 
 Kennzeichnung: **(B)** belegt durch Handbuch oder Parameterliste, **(M)** am Messplatz
@@ -19,7 +19,7 @@ gemessen, **(A)** angenommen.
 | Bereich der Grenzen | 30 Hz bis 30 kHz, logarithmisch | (B) Parameterliste, (M) |
 | Grenze am Rand | Ein Band ab 30 Hz hat unten keine Kante, eines bis 30 kHz oben keine | (M) |
 | Mindestbreite | 0,8 Oktaven: 1000–1500 Hz eingestellt rechnet 1000–1741 Hz, die obere Grenze weicht | (M) |
-| Flanken | je Grenze 6 bis 48 dB/Okt, stufenlos (Reglerweg: erstes Viertel 6–12, Rest 12–48) | (B) `using/display`, (M) |
+| Flanken | je Grenze 6 bis 48 dB/Okt, stufenlos (Reglerweg: erstes Viertel 6–12, Rest 12–48); stufenlos gerechnet in Linear und Dynamic Phase, in Minimum Phase in Stufen von 12 dB/Okt | (B) `using/display`, (M) |
 | Aneinanderstoßen | Bänder rasten aneinander ein und teilen sich die Kante; „Split“ und „Unsnap“ | (B) `using/display` |
 | Zustand | je Band Enabled, Disabled (umgangen), Unused | (B) Parameterliste |
 | Solo, Stumm | je Band, im Bild beim Überfahren | (B) `using/display` |
@@ -37,8 +37,8 @@ gemessen, **(A)** angenommen.
 | Lookahead | 0 … 20 ms je Band, dazu ein Schalter für alle | (B), (M) |
 | Pegel | −30 … +30 dB | (M) |
 | Balance | Pegel des Bands zwischen Mitte und Seite (nicht Links/Rechts) | (B) `using/basicbandcontrols`, (M) Reglerweg |
-| Stereo-Kopplung | 0 … 100 %, darüber „nur Mitte“ bzw. „nur Seite“ 0 … 100 % | (B) `using/expertbandcontrols`, (M) Reglerweg |
-| Erkennung | Band oder frei (eigener Bereich 30 Hz … 30 kHz) | (B) `using/expertbandcontrols` |
+| Stereo-Kopplung | 0 … 100 %, darüber „nur Mitte“ bzw. „nur Seite“ 0 … 100 %; mischt die Amplituden der Kanäle am Detektor | (B) `using/expertbandcontrols`, (M) |
+| Erkennung | Band oder frei (eigener Bereich 30 Hz … 30 kHz); frei und an der Sidechain mit −3 dB an der Grenze, sonst der Bandzweig der Weiche mit −6 dB | (B) `using/expertbandcontrols`, (M) |
 | Quelle | eigenes Signal oder externe Sidechain | (B) `using/expertbandcontrols` |
 | Abhören | das gefilterte, gekoppelte Signal, auf das das Band hört | (B) `using/expertbandcontrols` |
 
@@ -68,21 +68,27 @@ Die Zahlen und Kurven stehen im Abgleichsbericht
 (`docs/messungen/messplatz/mb-multiband/bericht.md`). Die Befunde, die den Entwurf bestimmt
 haben:
 
-1. **Alle drei Modi haben denselben Betrag.** Für ein Band mit dem Gain `g` gilt
+1. **Das Gesetz des Betrags.** Für ein Band mit dem Gain `g` gilt im linearphasigen Modus
    `|H| = 1 + (g − 1) · H(untere Kante) · T(obere Kante)` mit `T = 1 / (1 + (f/fc)^(Flanke/6))`
-   und `H = 1 − T`. Im linearphasigen Modus stimmt das für jede Flanke auf 0,07 dB, in den
-   anderen bei 24, 36 und 48 dB/Okt auf 0,03 dB. Die Modi unterscheiden sich nur in der Phase.
+   und `H = 1 − T`, für jede Flanke, auch eine gebrochene, auf 0,02 dB. Minimum Phase folgt
+   dem bei 12, 24, 36 und 48 dB/Okt auf 0,03 dB und rechnet jede andere Flanke wie die nächste
+   davon (unter 9 dB/Okt wie 6). Dynamic Phase folgt dem Gesetz nur in der Bandmitte.
 2. **Minimum Phase ist eine Linkwitz-Riley-Weiche** mit Phasenausgleich: Die Summe ist ein
    Allpass, je Kante 180° je 12 dB/Okt. 18 dB/Okt rechnet dort wie 24. 6 dB/Okt ist die Weiche
    erster Ordnung (Summe 1).
 3. **Dynamic Phase arbeitet die Bänder nacheinander ab:** Zwei aneinanderstoßende Bänder mit
-   je −6 dB ergeben an der gemeinsamen Kante −4,96 dB statt −5,99 dB (genau das Produkt
-   zweier Bandfilter).
+   je −6 dB ergeben an der gemeinsamen Kante −4,96 dB statt −5,99 dB. Jedes Band ist ein
+   minimalphasiges Filter aus zwei Stufen, dessen Pole mit dem Gain nach außen wandern, bis
+   die Bandmitte den Wert des Gesetzes hat; das Plateau ist nie tiefer als ein Viertel dieses
+   Werts, stumm heißt −60 dB. Ein stummes Band von 200 Hz bis 2 kHz hat darum in der Mitte
+   −33,8 dB und an den Grenzen −9,1 statt −6,0 dB (Bericht, Abschnitt 9.1).
 4. **Der Detektor hört das Bandsignal** und misst die Spitze (ein Sinus mit 0 dBFS Spitze
    liest 0 dBFS). Das Knie ist quadratisch; der Bereich wird über der Schwelle weich
    erreicht (Knie von 12 dB), unter der Schwelle hart. Unter der Schwelle (Gate, Kompression
    aufwärts) ist der volle Bereich nach `36 / (Ratio − 1)` dB erreicht.
 5. **Attack hat einen Pol, Release zwei**; nach einer kurzen Spitze fällt der zweite weg.
+   Unter der Schwelle (Gate, Kompression aufwärts) schließt es rund 40 ms später. Mit
+   eingeschaltetem Lookahead setzt die Regelung 0,4 bis 0,6 ms früher ein als ohne.
 6. **Latenz bei 48 kHz:** Lookahead 960 Samples (20 ms), Linear Phase zusätzlich 3072 (64 ms),
    Überabtastung 34 (2×) bzw. 40 (4×).
 
@@ -93,10 +99,10 @@ Gebaut ist alles aus Abschnitt 1 bis 3 außer: Panorama an Ein- und Ausgang, „
 Einfrieren) und der Anzeigebereich. Das gehört in die Oberfläche im Aussehen des Vorbilds
 (eigenes Paket); die Abgriffe für den Analyzer liefert das Gerät schon.
 
-Abweichungen im Verhalten, jeweils mit Zahl, stehen im Abgleichsbericht, Abschnitt „Was nicht
-angleichbar ist“. Die wichtigsten: Flanken rechnen in Schritten von 6 dB/Okt statt stufenlos,
-und im Modus „Dynamisch“ rechnet ein Band mit zwei verschieden steilen Kanten mit dem Mittel
-beider.
+Abweichungen im Verhalten, jeweils mit Zahl, stehen im Abgleichsbericht, Abschnitt „Was
+abweicht“. Die wichtigsten: Im Modus „Dynamisch“ treffen gebrochene und ungerade Flanken das
+Vorbild bei −12 dB Bandpegel, bei anderen Pegeln auf 0,2 bis 1,3 dB; ein Band mit zwei
+verschieden steilen Kanten weicht ab, wenn es tiefer als rund 20 dB abgesenkt wird.
 
 ## 6. Name
 

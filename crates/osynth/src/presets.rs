@@ -6,6 +6,8 @@
 //! * `geraete/<schluessel>/<name>.json`: Einzel-Presets (eigene Geräte als JSON, fremde Plugins
 //!   mit Base64-kodiertem Rohzustand, sodass Presets projektübergreifend funktionieren).
 //! * `ketten/<name>.json`: komplette Geräte-Kette einer Spur, eines Busses oder des Masters.
+//! * `baender/multiband/<name>.json`: Band-Vorlagen der Multiband-Dynamik (OSY-61): die
+//!   Einstellungen eines einzelnen Bands. Die Vorlage „Standard“ gilt für neue Bänder.
 //!
 //! Geschrieben wird atomar (`tmp -> fsync -> rename -> dir-fsync`), Namen werden gegen
 //! Pfad-Ausbruch bereinigt, defekte Dateien werden beim Auflisten übersprungen.
@@ -15,7 +17,7 @@ use crate::theme;
 use crate::widgets;
 use crate::zustand::Auswahl;
 use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
-use osynth_modell::{EigenGeraet, Inhalt, Kanal, Makro, Parameter, Plugin, PluginFormat, Projekt, neue_id};
+use osynth_modell::{EigenGeraet, Inhalt, Kanal, Makro, MbBand, Parameter, Plugin, PluginFormat, Projekt, neue_id};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::io::Write;
@@ -437,6 +439,126 @@ fn json_namen_im_ordner(ordner: &Path) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Band-Vorlagen der Multiband-Dynamik (OSY-61)
+// ---------------------------------------------------------------------------
+
+/// Gespeicherte Einstellungen eines einzelnen Bands der Multiband-Dynamik. Platz und Grenzen
+/// stehen mit darin, gelten beim Anwenden aber nicht (das Band behält seine Lage).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BandVorlage {
+    pub format: u32,
+    pub name: String,
+    pub band: MbBand,
+}
+
+/// Name der Vorlage, die für neue Bänder gilt (wie „Default“ im Vorbild).
+pub const BAND_STANDARD: &str = "Standard";
+
+fn band_ordner() -> PathBuf {
+    basis_ordner().join("baender").join("multiband")
+}
+
+pub fn band_sichern(name: &str, band: &MbBand) -> Result<PathBuf, String> {
+    let datei = sicherer_dateiname(name).ok_or_else(|| "Bitte einen gültigen Namen eingeben".to_string())?;
+    let vorlage = BandVorlage { format: PRESET_FORMAT, name: name.trim().to_string(), band: band.clone() };
+    let json = serde_json::to_vec_pretty(&vorlage).map_err(|e| format!("Vorlage serialisieren: {e}"))?;
+    let ziel = band_ordner().join(format!("{datei}.json"));
+    schreiben_atomar(&ziel, &json)?;
+    Ok(ziel)
+}
+
+pub fn band_listen() -> Vec<String> {
+    json_namen_im_ordner(&band_ordner())
+}
+
+pub fn band_laden(name: &str) -> Result<MbBand, String> {
+    let datei = sicherer_dateiname(name).ok_or_else(|| "ungültiger Name".to_string())?;
+    let text = std::fs::read_to_string(band_ordner().join(format!("{datei}.json"))).map_err(|e| format!("Vorlage lesen: {e}"))?;
+    let vorlage: BandVorlage = serde_json::from_str(&text).map_err(|e| format!("Vorlage beschädigt: {e}"))?;
+    Ok(vorlage.band)
+}
+
+pub fn band_loeschen(name: &str) -> Result<(), String> {
+    let datei = sicherer_dateiname(name).ok_or_else(|| "ungültiger Name".to_string())?;
+    let pfad = band_ordner().join(format!("{datei}.json"));
+    if pfad.exists() {
+        std::fs::remove_file(&pfad).map_err(|e| format!("Vorlage löschen: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Teil des Menüs „Bandeinstellungen“ im Fenster der Multiband-Dynamik: gespeicherte Vorlagen
+/// laden und löschen, das Band `aktuell` unter einem Namen sichern. Liefert das Band einer
+/// angeklickten Vorlage; der Aufrufer überträgt es auf die gewählten Bänder.
+pub fn band_vorlagen_popup(ui: &mut Ui, aktuell: &MbBand, eingabe_id: Id) -> Option<MbBand> {
+    malen::menue_buendig(ui);
+    let mut geladen = None;
+    let liste = band_listen();
+    if !liste.is_empty() {
+        malen::menue_titel(ui, "Vorlagen");
+        for name in &liste {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::abstand::XS;
+                let w = (ui.available_width() - theme::H_M - theme::abstand::XS).max(120.0);
+                let (zr, r) = ui.allocate_exact_size(vec2(w, theme::H_M), Sense::click());
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Vorlage laden: {name}")));
+                let z = theme::Zustand::von(&r);
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
+                    ui.painter().rect_filled(zr, theme::ecke_m(), bg);
+                }
+                let fg = if z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
+                malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), fg);
+                if r.clicked() {
+                    geladen = band_laden(name).ok();
+                    ui.close();
+                }
+                let (dr, dr_resp) = ui.allocate_exact_size(vec2(theme::H_M, theme::H_M), Sense::click());
+                dr_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Vorlage löschen: {name}")));
+                let dz = theme::Zustand::von(&dr_resp);
+                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, dz) {
+                    ui.painter().rect_filled(dr, theme::ecke_m(), bg);
+                }
+                let (m, s) = (dr.center(), 3.5);
+                let f = if dz.hover || dz.gedrueckt { theme::RED } else { theme::T_3 };
+                ui.painter().line_segment([m + vec2(-s, -s), m + vec2(s, s)], theme::strich_stark(ui.pixels_per_point(), f));
+                ui.painter().line_segment([m + vec2(-s, s), m + vec2(s, -s)], theme::strich_stark(ui.pixels_per_point(), f));
+                if dr_resp.clicked() {
+                    let _ = band_loeschen(name);
+                }
+            });
+        }
+        malen::menue_trenner(ui);
+    }
+    malen::menue_titel(ui, "Als Vorlage sichern");
+    let mut name: String = ui.data(|d| d.get_temp(eingabe_id)).unwrap_or_default();
+    let mut sichern = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::abstand::S;
+        ui.add_space(theme::abstand::XS);
+        let (feld_r, _) = ui.allocate_exact_size(vec2(150.0, theme::H_M), Sense::hover());
+        let te = malen::eingabefeld(ui, feld_r, eingabe_id.with("feld"), &mut name, "Name …", theme::schrift(theme::FS_TEXT), false);
+        te.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Vorlagen-Name"));
+        let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let gueltig = sicherer_dateiname(&name).is_some();
+        let art = if gueltig { theme::Knopf::Akzent } else { theme::Knopf::Normal };
+        if (malen::knopf_art(ui, "Sichern", art, gueltig).clicked() || enter) && gueltig {
+            sichern = true;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(theme::abstand::M);
+        ui.label(egui::RichText::new(format!("„{BAND_STANDARD}“ gilt für neue Bänder")).font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+    });
+    if sichern {
+        let _ = band_sichern(name.trim(), aktuell);
+        name.clear();
+        ui.close();
+    }
+    ui.data_mut(|d| d.insert_temp(eingabe_id, name));
+    geladen
+}
+
+// ---------------------------------------------------------------------------
 // Oberfläche: Einzel-Preset (Fensterkopf & Kette) und Ketten-Menü
 // ---------------------------------------------------------------------------
 
@@ -709,6 +831,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn band_vorlagen_sichern_laden_loeschen() {
+        ordner_vorgeben(Some(temp_ordner("band")));
+        assert!(band_listen().is_empty());
+        assert!(band_laden(BAND_STANDARD).is_err(), "ohne Vorlage gilt die Werkseinstellung");
+        let mut b = MbBand::neu(3, 200.0, 2000.0);
+        b.schwelle_db = -31.5;
+        b.ratio = 8.0;
+        band_sichern("Weich & breit", &b).unwrap();
+        band_sichern(BAND_STANDARD, &b).unwrap();
+        assert_eq!(band_listen(), vec!["Standard".to_string(), "Weich _ breit".to_string()]);
+        assert_eq!(band_laden("Weich & breit").unwrap(), b);
+        // kein Ausbruch aus dem Ordner, kaputte Datei wird gemeldet statt übernommen
+        assert!(band_sichern("../oben", &b).is_err() && band_laden("../oben").is_err());
+        std::fs::write(band_ordner().join("Kaputt.json"), b"{nicht json").unwrap();
+        assert!(band_laden("Kaputt").is_err());
+        band_loeschen(BAND_STANDARD).unwrap();
+        assert!(band_laden(BAND_STANDARD).is_err());
+        ordner_vorgeben(None);
     }
 
     #[test]

@@ -337,7 +337,8 @@ impl ParamBereich {
             }
             ParamEinheit::Prozent => format!("{} %", zahl(w * 100.0, 0)),
             ParamEinheit::Verhaeltnis => format!("{}:1", zahl(w, if w < 10.0 { 1 } else { 0 })),
-            ParamEinheit::DbProOktave => format!("{} dB/Okt", zahl(w, 0)),
+            // stufenlose Flanken (Multiband) mit einer Nachkommastelle, glatte Werte ohne
+            ParamEinheit::DbProOktave => format!("{} dB/Okt", zahl(w, if (w - w.round()).abs() < 0.05 { 0 } else { 1 })),
             ParamEinheit::Auswahl(namen) => namen.get(w as usize).copied().unwrap_or("?").to_string(),
             ParamEinheit::Schalter => if w >= 0.5 { "An" } else { "Aus" }.to_string(),
         }
@@ -954,6 +955,14 @@ impl EqBalanceArt {
 ///   Tiefpass: 0,707 = Butterworth.
 /// * `Vorbild`: wie Pro-Q 4, angezeigtes Q = inneres Q · √2 (M: am Vorbild gemessen, gilt für
 ///   alle Arten gleich). Q 1 ist dort die Standardbreite und der Butterworth-Verlauf.
+///
+/// „Für alle Arten gleich“ gilt im aktuellen Rechenstand ([`EQ_STAND`]): Dort steckt die
+/// Eigenheit des Shelfs im Filter selbst (seine Güte wirkt mit dem Exponenten
+/// [`EQ_GUETE_SHELF`]; Kurve bei Q 0,5, 1 und 4 auf 0,0001 dB am Vorbild). Ein Shelf aus einem
+/// alten Projekt ([`EQ_STAND_R521`]) ist dagegen der klassische Shelf, dessen Q unmittelbar die
+/// Güte des Teilfilters ist; dieselbe Kurve heißt beim Vorbild `(Q / 0,7071)^(1/0,47)`, also
+/// rund `(Q / 0,7071)²`. Wer die Zählung des Vorbilds für ein bestimmtes Band braucht, nimmt
+/// deshalb [`EqGueteZaehlung::anzeige_band`] und [`EqGueteZaehlung::innen_band`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EqGueteZaehlung {
@@ -961,6 +970,10 @@ pub enum EqGueteZaehlung {
     Eigen,
     Vorbild,
 }
+
+/// Exponent, mit dem die Güte auf dem schärfsten Teilfilter eines Shelfs wirkt (aktueller
+/// Rechenstand): `Q_teil = Q_Butterworth · (Q · √2)^EQ_GUETE_SHELF`. (M) Am Vorbild bestimmt.
+pub const EQ_GUETE_SHELF: f64 = 0.469_757_151_453_728_4;
 
 impl EqGueteZaehlung {
     pub const NAMEN: [&'static str; 2] = ["Eigene Zählung", "Wie das Vorbild (Q · √2)"];
@@ -981,6 +994,27 @@ impl EqGueteZaehlung {
     /// Angezeigtes Q → inneres Q, auf den Bereich des Parameters begrenzt.
     pub fn innen(self, q_anzeige: f64) -> f64 {
         (q_anzeige / self.faktor()).clamp(eq_param::Q_MIN, eq_param::Q_MAX)
+    }
+
+    /// Inneres Q → angezeigtes Q für ein Band der Art `typ` im Rechenstand `stand`
+    /// ([`EqBand::stand`]). Unterscheidet sich von [`EqGueteZaehlung::anzeige`] nur beim Shelf
+    /// aus einem alten Projekt.
+    pub fn anzeige_band(self, typ: EqTyp, stand: u8, q_innen: f64) -> f64 {
+        if self == EqGueteZaehlung::Vorbild && stand == EQ_STAND_R521 && matches!(typ, EqTyp::TiefenRegal | EqTyp::HoehenRegal) {
+            (q_innen.max(0.0) / std::f64::consts::FRAC_1_SQRT_2).powf(1.0 / EQ_GUETE_SHELF)
+        } else {
+            self.anzeige(q_innen)
+        }
+    }
+
+    /// Angezeigtes Q → inneres Q für ein Band der Art `typ` im Rechenstand `stand`, auf den
+    /// Bereich des Parameters begrenzt. Kehrwert von [`EqGueteZaehlung::anzeige_band`].
+    pub fn innen_band(self, typ: EqTyp, stand: u8, q_anzeige: f64) -> f64 {
+        if self == EqGueteZaehlung::Vorbild && stand == EQ_STAND_R521 && matches!(typ, EqTyp::TiefenRegal | EqTyp::HoehenRegal) {
+            (std::f64::consts::FRAC_1_SQRT_2 * q_anzeige.max(0.0).powf(EQ_GUETE_SHELF)).clamp(eq_param::Q_MIN, eq_param::Q_MAX)
+        } else {
+            self.innen(q_anzeige)
+        }
     }
 
     /// Kleinstes und größtes angezeigtes Q.
@@ -1119,6 +1153,31 @@ pub struct EqEinstellung {
     /// Polarität am Ausgang drehen
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub phase_drehen: bool,
+    /// Gespeicherte Bezugsspektren für den EQ-Angleich (kein Klang; die Oberfläche legt sie an
+    /// und liest sie, auch aus den anderen Kanal-EQs des Projekts)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bezugsspektren: Vec<EqBezugsspektrum>,
+}
+
+/// Ein gespeichertes Langzeitspektrum als Bezug für den EQ-Angleich: Pegel in dB je Punkt des
+/// Rasters aus `osynth_geraete::eq::angleich` (24 Punkte je Oktave ab 20 Hz).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EqBezugsspektrum {
+    pub name: String,
+    pub db: Vec<f64>,
+}
+
+impl EqBezugsspektrum {
+    /// Tiefster und höchster Pegel, der gespeichert wird
+    pub const BODEN_DB: f64 = -200.0;
+    pub const DECKEL_DB: f64 = 60.0;
+
+    /// Aus Pegeln in dB: nicht endliche Werte werden zum Boden, alles auf Hundertstel gerundet
+    /// und begrenzt (im Projekt steht nie `NaN` oder `Inf`).
+    pub fn neu(name: &str, db: &[f64]) -> EqBezugsspektrum {
+        let sauber = |v: f64| if v.is_finite() { (v.clamp(Self::BODEN_DB, Self::DECKEL_DB) * 100.0).round() / 100.0 } else { Self::BODEN_DB };
+        EqBezugsspektrum { name: name.to_string(), db: db.iter().copied().map(sauber).collect() }
+    }
 }
 
 fn eins() -> f64 {
@@ -1146,6 +1205,7 @@ impl Default for EqEinstellung {
             balance: 0.0,
             balance_art: EqBalanceArt::LinksRechts,
             phase_drehen: false,
+            bezugsspektren: Vec::new(),
         }
     }
 }
@@ -2842,7 +2902,8 @@ pub struct MbBand {
     pub von_hz: f64,
     /// obere Bandgrenze in Hz; an der oberen Bereichsgrenze (30 kHz) reicht es bis ganz oben
     pub bis_hz: f64,
-    /// Flankensteilheit der unteren Grenze in dB je Oktave (6 … 48; gerechnet in Schritten von 6)
+    /// Flankensteilheit der unteren Grenze in dB je Oktave (6 … 48, stufenlos; der Modus
+    /// „Minimal“ rechnet wie das Vorbild in Stufen von 12 dB/Okt)
     pub flanke_unten: f64,
     /// Flankensteilheit der oberen Grenze in dB je Oktave
     pub flanke_oben: f64,
@@ -2929,6 +2990,43 @@ impl MbBand {
     }
 }
 
+/// Anzeigebereiche der gelben Skala im Fenster der Multiband-Dynamik in dB
+pub const MB_ANZEIGEBEREICHE: [f64; 4] = [3.0, 6.0, 12.0, 30.0];
+
+/// Ansicht des großen Fensters der Multiband-Dynamik (Ansicht, kein Klang; wird mit dem Projekt
+/// gespeichert, hat keine Parameter-ID und wechselt nicht mit dem Preset).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MbAnsicht {
+    /// Anzeigebereich der gelben Skala in dB (±3, ±6, ±12, ±30)
+    pub bereich_db: f64,
+    /// der Anzeigebereich wächst nicht von selbst, wenn eine Kurve hinausreicht
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub bereich_fest: bool,
+    /// Expertenteil des Band-Bedienfelds offen (für alle Bänder gemeinsam)
+    #[serde(skip_serializing_if = "ist_falsch")]
+    pub experte: bool,
+    /// gezoomter Ausschnitt der Frequenzachse in Hz (von, bis); `None` = ganz
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<(f64, f64)>,
+}
+
+impl Default for MbAnsicht {
+    fn default() -> Self {
+        MbAnsicht { bereich_db: 12.0, bereich_fest: false, experte: false, zoom: None }
+    }
+}
+
+impl MbAnsicht {
+    /// Dieselbe Ansicht mit gültigen Werten: Anzeigebereich eine der vier Stufen, Zoom endlich,
+    /// aufsteigend und mindestens eine Oktave breit (sonst ganz). Für Werte aus einer Datei.
+    pub fn gueltig(self) -> MbAnsicht {
+        let bereich_db = MB_ANZEIGEBEREICHE.iter().copied().find(|b| self.bereich_db.is_finite() && *b >= self.bereich_db - 1.0e-9).unwrap_or(if self.bereich_db.is_finite() { 30.0 } else { 12.0 });
+        let zoom = self.zoom.filter(|(a, b)| a.is_finite() && b.is_finite() && *a > 0.0 && *b >= *a * 2.0);
+        MbAnsicht { bereich_db, zoom, ..self }
+    }
+}
+
 /// Einstellungen der Multiband-Dynamik.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2954,6 +3052,9 @@ pub struct MbEinstellung {
     /// was der Analyzer zeigt (Ansicht, kein Klang)
     #[serde(skip_serializing_if = "ist_standard")]
     pub analyzer: EqAnalyzer,
+    /// Ansicht des großen Fensters (Anzeigebereich, Expertenteil, Zoom); kein Klang
+    #[serde(skip_serializing_if = "ist_standard")]
+    pub ansicht: MbAnsicht,
 }
 
 impl Default for MbEinstellung {
@@ -2967,6 +3068,7 @@ impl Default for MbEinstellung {
             eingang_db: 0.0,
             ausgang_db: 0.0,
             analyzer: EqAnalyzer::default(),
+            ansicht: MbAnsicht::default(),
         }
     }
 }
@@ -3385,6 +3487,26 @@ mod tests {
         let EigenGeraet::Multiband(m) = &k else { unreachable!() };
         assert_eq!(m.baender[0], MbBand { platz: 1, bereich_db: -6.0, ..MbBand::neu(1, 200.0, 2000.0) });
         assert!(m.lookahead_an && m.modus == MbModus::Dynamisch);
+        // stufenlose Flanken: eine Nachkommastelle, wo nötig
+        assert_eq!(mp::bereich(mp::band(0, mp::FLANKE_UNTEN)).unwrap().text(19.5), "19,5 dB/Okt");
+        // Ansicht des Fensters: steht im Projekt, fehlt in alten Projekten (Vorgabe), hat keine Parameter-ID
+        assert_eq!(m.ansicht, MbAnsicht::default());
+        assert!(!j.contains("ansicht"), "die Vorgabe wird nicht geschrieben: {j}");
+        let mut mit = m.clone();
+        mit.ansicht = MbAnsicht { bereich_db: 30.0, bereich_fest: true, experte: true, zoom: Some((200.0, 2000.0)) };
+        let j = serde_json::to_string(&EigenGeraet::Multiband(mit.clone())).unwrap();
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), EigenGeraet::Multiband(mit.clone()));
+        let nur: EigenGeraet = serde_json::from_str(r#"{"art":"multiband","ansicht":{"experte":true}}"#).unwrap();
+        let EigenGeraet::Multiband(n) = &nur else { unreachable!() };
+        assert_eq!(n.ansicht, MbAnsicht { experte: true, ..MbAnsicht::default() });
+        for id in 0..mp::ANZAHL {
+            assert_eq!(EigenGeraet::Multiband(mit.clone()).wert(id), EigenGeraet::Multiband(MbEinstellung { ansicht: MbAnsicht::default(), ..mit.clone() }).wert(id), "die Ansicht darf keinen Parameter ändern");
+        }
+        // unbrauchbare Werte aus einer Datei: nächste Stufe, kein Zoom
+        let krumm = MbAnsicht { bereich_db: 7.0, zoom: Some((500.0, 600.0)), ..MbAnsicht::default() }.gueltig();
+        assert_eq!((krumm.bereich_db, krumm.zoom), (12.0, None));
+        assert_eq!(MbAnsicht { bereich_db: f64::NAN, zoom: Some((f64::NAN, 9.0)), ..MbAnsicht::default() }.gueltig(), MbAnsicht::default());
+        assert_eq!(MbAnsicht { bereich_db: 30.0, zoom: Some((100.0, 1000.0)), ..MbAnsicht::default() }.gueltig().zoom, Some((100.0, 1000.0)));
         // BENUTZT = 0 löscht, voll = kein Platz
         assert!(g.setzen(mp::band(2, mp::BENUTZT), 0.0));
         let EigenGeraet::Multiband(m) = &mut g else { unreachable!() };
@@ -3474,6 +3596,25 @@ mod tests {
         // Reglerweg der Ratio: Mitte = 5:1
         assert!((komp_param::bereich(komp_param::RATIO).unwrap().wert(0.5) - 5.0).abs() < 1e-12);
     }
+    #[test]
+    fn bezugsspektren_ohne_nan_und_alte_projekte_laden() {
+        // nicht endliche Pegel werden zum Boden, alles andere begrenzt und auf Hundertstel gerundet
+        let b = EqBezugsspektrum::neu("Stimme 1", &[f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -300.0, 99.0, -12.3456]);
+        assert_eq!(b.db, [-200.0, -200.0, -200.0, -200.0, 60.0, -12.35]);
+        // im Projekt: beim Gerät, ohne NaN/Inf, und es kommt gleich wieder heraus
+        let mut e = EqEinstellung::default();
+        e.bezugsspektren.push(b);
+        let g = EigenGeraet::KanalEq(e);
+        let j = serde_json::to_string(&g).unwrap();
+        assert!(j.contains("bezugsspektren") && !j.contains("null"), "{j}");
+        assert_eq!(serde_json::from_str::<EigenGeraet>(&j).unwrap(), g);
+        // ohne gespeichertes Spektrum steht das Feld nicht im Projekt; alte Projekte laden leer
+        let j = serde_json::to_string(&EigenGeraet::KanalEq(EqEinstellung::default())).unwrap();
+        assert!(!j.contains("bezugsspektren"), "{j}");
+        let EigenGeraet::KanalEq(alt) = serde_json::from_str::<EigenGeraet>(r#"{"art":"kanal_eq","baender":[]}"#).unwrap() else { panic!("Kanal-EQ") };
+        assert!(alt.bezugsspektren.is_empty());
+    }
+
     #[test]
     fn alte_projekte_behalten_ihren_rechenstand() {
         // Ein Band aus r521 hat kein Feld „stand“: Es rechnet wie bisher, bis man Art oder Flanke ändert.

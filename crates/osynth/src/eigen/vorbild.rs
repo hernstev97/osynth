@@ -434,12 +434,35 @@ pub fn regler_plastisch_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, rin
     }
 }
 
+/// Farbe der gefüllten Länge eines waagerechten Schiebers: das ausgeschaltete Schaltfeld der
+/// Palette, 32 Stufen dunkler (beim Kanal-EQ `0x463e49`, wie am Vorbild gemessen). Die leere
+/// Bahn ist weitere 28 Stufen dunkler, überfahren ist die Füllung 26 Stufen heller.
+pub fn schieber_bahn(pal: &Palette) -> Color32 {
+    heller(pal.schaltfeld_aus, -32)
+}
+
 fn fein(ui: &Ui) -> bool {
     ui.input(|i| i.modifiers.shift)
 }
 
+/// Weg der Maus in diesem Bild für ein gezogenes Element. Im ersten Bild des Ziehens zählt der
+/// ganze Weg seit dem Drücken: egui erkennt das Ziehen erst nach rund 6 Punkten, und mit
+/// `Response::drag_delta` allein gingen sie dem Regler verloren (der Regler bliebe hinter der
+/// Maus zurück).
+pub fn zieh_weg(ui: &Ui, resp: &Response) -> Vec2 {
+    if resp.drag_started() {
+        ui.input(|i| match (i.pointer.press_origin(), i.pointer.latest_pos()) {
+            (Some(von), Some(jetzt)) => jetzt - von,
+            _ => i.pointer.delta(),
+        })
+    } else {
+        resp.drag_delta()
+    }
+}
+
 /// Bedienung eines Drehreglers (ohne Zeichnen): senkrecht ziehen (Umschalt = fein), Mausrad,
-/// Strg-Klick = `standard`. `wert` und `standard` 0…1. Liefert Antwort und neuen Wert.
+/// Strg-Klick = `standard`. `wert` und `standard` 0…1. Liefert Antwort und neuen Wert. Der Weg
+/// zählt ab dem Drücken ([`zieh_weg`]): [`REGLER_WEG`] Punkte sind der ganze Reglerweg.
 pub fn regler_bedienen(ui: &mut Ui, id: Id, flaeche: Rect, name: &str, info_wert: f64, wert: f64, standard: f64) -> (Response, f64) {
     let mut resp = ui.interact(flaeche, id, Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::slider(true, info_wert, name));
@@ -448,7 +471,7 @@ pub fn regler_bedienen(ui: &mut Ui, id: Id, flaeche: Rect, name: &str, info_wert
         let rid = id.with("roh");
         let mut roh: f64 = if resp.drag_started() { wert } else { ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(wert) };
         let teiler = if fein(ui) { REGLER_WEG * 10.0 } else { REGLER_WEG };
-        roh = (roh - resp.drag_delta().y as f64 / teiler).clamp(0.0, 1.0);
+        roh = (roh - zieh_weg(ui, &resp).y as f64 / teiler).clamp(0.0, 1.0);
         ui.ctx().data_mut(|d| d.insert_temp(rid, roh));
         neu = roh;
     }
@@ -610,6 +633,8 @@ pub enum Symbol {
     Liste,
     /// Welle mit abgeflachter Kuppe (Klangfärbung)
     Welle,
+    /// geneigte Linie über einer Grundlinie (Neigung des Spektrums)
+    Neigung,
 }
 
 /// Linienzug aus Punkten im Einheitsquadrat (0…1) in ein Feld der Kantenlänge `g` um `c`.
@@ -787,6 +812,11 @@ pub fn symbol(p: &Painter, s: Symbol, c: Pos2, g: f32, farbe: Color32) {
                 l(&[(0.1, y), (0.9, y)]);
             }
         }
+        Symbol::Neigung => {
+            l(&[(0.05, 0.85), (0.95, 0.85)]);
+            l(&[(0.1, 0.7), (0.9, 0.15)]);
+            l(&[(0.62, 0.15), (0.9, 0.15), (0.9, 0.42)]);
+        }
         Symbol::Welle => {
             // eine Periode: oben abgeflacht (gesättigt), unten rund
             l(&[(0.0, 0.5), (0.1, 0.24), (0.2, 0.16), (0.36, 0.16), (0.46, 0.34), (0.56, 0.62), (0.66, 0.82), (0.76, 0.86), (0.88, 0.74), (1.0, 0.5)]);
@@ -948,6 +978,7 @@ pub fn schaltfeld(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, s: Option<Symb
 
 /// Waagerechter Schieber ohne Knopf: Die gefüllte Länge ist der Wert (0…1), in der Mitte eine
 /// feine Marke. Ziehen, Mausrad, Strg-Klick = `standard`. Liefert Antwort und neuen Wert.
+/// Die Farben kommen aus der Palette ([`schieber_bahn`]).
 #[allow(clippy::too_many_arguments)]
 pub fn schieber(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, name: &str, info_wert: f64, wert: f64, standard: f64) -> (Response, f64) {
     let flaeche = rect.expand2(vec2(2.0, 5.0));
@@ -956,7 +987,7 @@ pub fn schieber(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, name: &str, info
     let mut neu = wert;
     if resp.dragged() {
         let teiler = rect.width().max(1.0) as f64 * if fein(ui) { 10.0 } else { 1.0 };
-        neu = (neu + resp.drag_delta().x as f64 / teiler).clamp(0.0, 1.0);
+        neu = (neu + zieh_weg(ui, &resp).x as f64 / teiler).clamp(0.0, 1.0);
     }
     let rad = widgets::mausrad(ui, &resp) as f64;
     if rad != 0.0 {
@@ -969,7 +1000,7 @@ pub fn schieber(ui: &mut Ui, pal: &Palette, id: Id, rect: Rect, name: &str, info
         resp.mark_changed();
     }
     let p = ui.painter();
-    let bahn = hex(0x463e49);
+    let bahn = schieber_bahn(pal);
     p.rect_filled(rect, rect.height() * 0.5, heller(bahn, -28));
     let voll = Rect::from_min_max(rect.min, pos2(rect.left() + rect.width() * neu as f32, rect.bottom()));
     if voll.width() > 1.0 {
@@ -1302,6 +1333,15 @@ mod tests {
         assert_eq!(regler_winkel(0.0), -135.0);
         assert_eq!(regler_winkel(0.5), 0.0);
         assert_eq!(regler_winkel(1.0), 135.0);
+    }
+
+    #[test]
+    fn schieber_nimmt_seine_farbe_aus_der_palette() {
+        // Kanal-EQ: unverändert der am Vorbild gemessene Ton
+        assert_eq!(schieber_bahn(&Palette::EQ), hex(0x463e49));
+        // eine andere Palette gibt eine andere Bahn
+        let grau = Palette { schaltfeld_aus: hex(0x5e5e5e), ..Palette::EQ };
+        assert_eq!(schieber_bahn(&grau), hex(0x3e3e3e));
     }
 
     #[test]

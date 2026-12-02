@@ -306,9 +306,12 @@ fn eq_uebersteht_sichern_und_neu_oeffnen() {
         p.klick_auf("Dynamisch machen");
         assert!(p.eq().band(0).unwrap().dynamisch(), "„Dynamisch machen“ macht das Band nicht dynamisch");
         assert!(p.gibt_es("Band 1 Dynamik"), "Ring für den Dynamik-Bereich fehlt");
-        assert!(!p.gibt_es("Band 1 Attack"), "der Dynamikteil ist zugeklappt, solange alles automatisch ist");
+        assert!(!p.gibt_es("Band 1 Dynamik Attack"), "der Dynamikteil ist zugeklappt, solange alles automatisch ist");
         p.klick_auf("Dynamik aufklappen");
-        assert!(p.gibt_es("Band 1 Attack") && p.gibt_es("Band 1 Release") && p.gibt_es("Band 1 Schwelle"), "Dynamik-Regler fehlen");
+        // (seit Paket Q2 bekommt ein Band, das dynamisch wird, den Modus „Band“: Attack und
+        // Release stehen dort in Prozent und heißen „Dynamik Attack“ und „Dynamik Release“)
+        assert!(p.gibt_es("Band 1 Dynamik Attack") && p.gibt_es("Band 1 Dynamik Release") && p.gibt_es("Band 1 Schwelle"), "Dynamik-Regler fehlen");
+        assert_eq!(p.eq().band(0).unwrap().dyn_modus, DynModus::Band);
         p.klick_auf("Anzeigebereich: ±12 dB");
         p.klick_auf("±30 dB");
         assert_eq!(p.eq().bereich_db, 30.0);
