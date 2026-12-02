@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "name": "punchy_harm_prol2",
+  "abtastrate": 48000,
+  "blockgroesse": 512,
+  "latenz_gemeldet": 731,
+  "kandidat": {
+    "name": "Pro-L 2",
+    "spec": "vst3:/home/stevenh/.vst3/yabridge/FabFilter Pro-L 2.vst3",
+    "parameter": [
+      {"id": 1, "name": "Style", "normiert": 0.142857, "text": "Punchy"},
+      {"id": 2, "name": "Lookahead", "normiert": 0.036, "text": "0.180 ms"},
+      {"id": 3, "name": "Attack", "normiert": 0.407224, "text": "275.0 ms"},
+      {"id": 4, "name": "Release", "normiert": 0.387798, "text": "400.0 ms"},
+      {"id": 5, "name": "Channel Link Transients", "normiert": 0.375, "text": "75%"},
+      {"id": 6, "name": "Channel Link Release", "normiert": 0.5, "text": "100%"},
+      {"id": 9, "name": "Oversampling", "normiert": 0.0, "text": "Off"},
+      {"id": 10, "name": "True Peak Limiting", "normiert": 1.0, "text": "On"},
+      {"id": 11, "name": "Dithering", "normiert": 0.0, "text": "Off"},
+      {"id": 12, "name": "Noise Shaping", "normiert": 0.666667, "text": "Optimized"},
+      {"id": 13, "name": "Filter DC Offset", "normiert": 0.0, "text": "Off"},
+      {"id": 14, "name": "Side Chain Triggering", "normiert": 0.0, "text": "Off"},
+      {"id": 15, "name": "Unity Gain", "normiert": 0.0, "text": "Off"},
+      {"id": 16, "name": "Audition Limiting", "normiert": 0.0, "text": "Off"},
+      {"id": 0, "name": "Gain", "normiert": 0.4, "text": "+12.00 dB"},
+      {"id": 18, "name": "Output Level", "normiert": 0.966667, "text": "-1.00 dBTP"}
+    ],
+    "zustand_sha256": "b6c084a00ee57816bcad0bd097b795425bd0be11ce6690fb87a190ef49aaec75"
+  },
+  "plan": {
+    "art": "ton",
+    "fenster": 65536,
+    "segmente": [
+      {"start": 0, "einschwingen": 65536, "bin": 69, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 163840, "einschwingen": 65536, "bin": 69, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 327680, "einschwingen": 65536, "bin": 69, "amplitude": 1.0, "blende": 480},
+      {"start": 491520, "einschwingen": 65536, "bin": 137, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 655360, "einschwingen": 65536, "bin": 137, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 819200, "einschwingen": 65536, "bin": 137, "amplitude": 1.0, "blende": 480},
+      {"start": 983040, "einschwingen": 65536, "bin": 273, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 1146880, "einschwingen": 65536, "bin": 273, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 1310720, "einschwingen": 65536, "bin": 273, "amplitude": 1.0, "blende": 480},
+      {"start": 1474560, "einschwingen": 65536, "bin": 683, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 1638400, "einschwingen": 65536, "bin": 683, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 1802240, "einschwingen": 65536, "bin": 683, "amplitude": 1.0, "blende": 480},
+      {"start": 1966080, "einschwingen": 65536, "bin": 1365, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 2129920, "einschwingen": 65536, "bin": 1365, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 2293760, "einschwingen": 65536, "bin": 1365, "amplitude": 1.0, "blende": 480},
+      {"start": 2457600, "einschwingen": 65536, "bin": 2731, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 2621440, "einschwingen": 65536, "bin": 2731, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 2785280, "einschwingen": 65536, "bin": 2731, "amplitude": 1.0, "blende": 480},
+      {"start": 2949120, "einschwingen": 65536, "bin": 6827, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 3112960, "einschwingen": 65536, "bin": 6827, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 3276800, "einschwingen": 65536, "bin": 6827, "amplitude": 1.0, "blende": 480},
+      {"start": 3440640, "einschwingen": 65536, "bin": 13653, "amplitude": 0.35481338923357547, "blende": 480},
+      {"start": 3604480, "einschwingen": 65536, "bin": 13653, "amplitude": 0.5011872336272722, "blende": 480},
+      {"start": 3768320, "einschwingen": 65536, "bin": 13653, "amplitude": 1.0, "blende": 480}
+    ]
+  }
+}

@@ -1,0 +1,134 @@
+{
+ "transparent_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.224975,
+  "momentan_max_lufs": -9.9014435,
+  "kurzzeit_max_lufs": -10.642126,
+  "lra_lu": 9.4,
+  "true_peak_dbtp": -1.0030868,
+  "sample_dbfs": -1.0174164,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "punchy_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.451979,
+  "momentan_max_lufs": -10.0359955,
+  "kurzzeit_max_lufs": -10.832275,
+  "lra_lu": 9.2,
+  "true_peak_dbtp": -1.0029383,
+  "sample_dbfs": -1.0172732,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "dynamic_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.307981,
+  "momentan_max_lufs": -10.022402,
+  "kurzzeit_max_lufs": -10.709338,
+  "lra_lu": 9.35,
+  "true_peak_dbtp": -1.0015448,
+  "sample_dbfs": -1.017434,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "allround_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.44959,
+  "momentan_max_lufs": -10.057136,
+  "kurzzeit_max_lufs": -10.821698,
+  "lra_lu": 9.2,
+  "true_peak_dbtp": -1.0015448,
+  "sample_dbfs": -1.0174634,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "aggressive_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.654818,
+  "momentan_max_lufs": -10.315667,
+  "kurzzeit_max_lufs": -11.115711,
+  "lra_lu": 8.95,
+  "true_peak_dbtp": -1.0000174,
+  "sample_dbfs": -1.0168586,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "modern_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.638142,
+  "momentan_max_lufs": -10.303705,
+  "kurzzeit_max_lufs": -11.081918,
+  "lra_lu": 8.95,
+  "true_peak_dbtp": -1.0000174,
+  "sample_dbfs": -1.0173948,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "bus_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.68811,
+  "momentan_max_lufs": -10.360837,
+  "kurzzeit_max_lufs": -11.124435,
+  "lra_lu": 8.9,
+  "true_peak_dbtp": -1.0000174,
+  "sample_dbfs": -1.0164887,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "safe_lautheit": {
+  "latenz": 380,
+  "integriert_lufs": -13.916652,
+  "momentan_max_lufs": -10.58409,
+  "kurzzeit_max_lufs": -11.388996,
+  "lra_lu": 8.65,
+  "true_peak_dbtp": -1.0000174,
+  "sample_dbfs": -1.0028542,
+  "minderung_max_db": 7.4038963,
+  "sekunden": 30.01
+ },
+ "modern_lautheit_gain0": {
+  "latenz": 380,
+  "integriert_lufs": -21.539633,
+  "momentan_max_lufs": -17.62788,
+  "kurzzeit_max_lufs": -18.906038,
+  "lra_lu": 10.1,
+  "true_peak_dbtp": -2.6288395,
+  "sample_dbfs": -2.9465027,
+  "minderung_max_db": 0,
+  "sekunden": 30.01
+ },
+ "modern_lautheit_ebu": {
+  "latenz": 380,
+  "integriert_lufs": -23.039633,
+  "momentan_max_lufs": -19.12788,
+  "kurzzeit_max_lufs": -20.406038,
+  "lra_lu": 10.1,
+  "true_peak_dbtp": -4.1288395,
+  "sample_dbfs": -4.4465027,
+  "minderung_max_db": 0,
+  "sekunden": 30.01
+ },
+ "modern_lautheit_atsc": {
+  "latenz": 380,
+  "integriert_lufs": -24.039633,
+  "momentan_max_lufs": -20.12788,
+  "kurzzeit_max_lufs": -21.406038,
+  "lra_lu": 10.1,
+  "true_peak_dbtp": -5.1288395,
+  "sample_dbfs": -5.4465027,
+  "minderung_max_db": 0,
+  "sekunden": 30.01
+ },
+ "modern_lautheit_gain20": {
+  "latenz": 380,
+  "integriert_lufs": -9.609684,
+  "momentan_max_lufs": -7.451704,
+  "kurzzeit_max_lufs": -8.262165,
+  "lra_lu": 4.15,
+  "true_peak_dbtp": -1.0000174,
+  "sample_dbfs": -1.012769,
+  "minderung_max_db": 17.403896,
+  "sekunden": 30.01
+ }
+}

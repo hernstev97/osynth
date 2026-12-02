@@ -7,10 +7,15 @@
 //!   hell, Gain-Reduction als präzise Amber-/Rot-Kurve von 0 dB nach unten, Deckel-Linie).
 //! - Oben rechts: Ausgangs-True-Peak-Meter (L/R), digitale Anzeigen für True Peak (dBTP),
 //!   Kurzzeit-Lautheit (LUFS) und maximale Pegelminderung (GR dB).
-//! - Hauptleiste: Verstärkung (Gain), Deckel (Ceiling), 5 Stil-Knöpfe (Klar / Transparent /
-//!   Druckvoll / Laut / Sanft), 1:1-Abhören und „Erweitert“-Schalter.
+//! - Hauptleiste: Verstärkung (Gain), Deckel (Ceiling), Stil-Knöpfe (alle Stile aus
+//!   `LimiterStil::NAMEN`), 1:1-Abhören und „Erweitert“-Schalter.
 //! - Ausklappbare Experten-Leiste: Lookahead, Attack, Release, Stereo-Kopplung (Transienten &
-//!   Release), Überabtastung (Aus/2×/4×/8×), True Peak, DC-Filter, Dithering (Aus/16/24 Bit).
+//!   Release), Überabtastung (Aus bis 32×), True Peak, DC-Filter, Dithering (Aus, 16 bis 24 Bit).
+//!
+//! Stand Paket L (Rechenkern, OSY-60): Diese Oberfläche ist die bisherige und zeigt nur, was sie
+//! schon zeigte; die neuen Stile und Stufen stehen in ihren Auswahllisten. Differenz abhören,
+//! Rauschformung, Sidechain-Auslöser, Lautheit und der Verlauf in hoher Auflösung
+//! (`Anzeige::limiter`) kommen mit der neuen Oberfläche.
 use super::bedien::{self, FELD_H, REGLER_H, ReglerDaten};
 use super::kurve;
 use super::{Umfeld, bedient, zeigen};
@@ -275,7 +280,8 @@ pub fn fenster(ui: &mut Ui, l: &mut LimiterEinstellung, u: &Umfeld) {
         // Zweite Zeile im Expertenbereich: Dithering-Auswahl
         let y_d = y_r + REGLER_H + theme::abstand::M;
         p.text(pos2(x0, y_d + theme::H_S / 2.0), Align2::LEFT_CENTER, "Dithering", theme::schrift(theme::FS_NEBEN), theme::T_3);
-        let r_dith = Rect::from_min_size(pos2(x0 + spalte_label, y_d), vec2(170.0, theme::H_S));
+        // sechs Wortbreiten (Aus, 16 … 24 Bit): so breit, wie Platz ist
+        let r_dith = Rect::from_min_size(pos2(x0 + spalte_label, y_d), vec2((x1 - x0 - spalte_label).min(330.0), theme::H_S));
         if let Some(w) = bedien::umschalter(ui, r_dith, id.with("dither"), "Dithering", &LimiterDither::NAMEN, l.dither as usize) {
             l.dither = LimiterDither::aus_index(w);
         }
@@ -286,7 +292,8 @@ pub fn fenster(ui: &mut Ui, l: &mut LimiterEinstellung, u: &Umfeld) {
     widgets::linie_h(&p, x0, x1, y_fuss - theme::abstand::XS, theme::HAIR);
     let yf = y_fuss + theme::abstand::XXS;
     p.text(pos2(x0, yf + theme::H_S / 2.0), Align2::LEFT_CENTER, "Überabtastung", theme::schrift(theme::FS_NEBEN), theme::T_3);
-    let r_os = Rect::from_min_size(pos2(x0 + spalte_label, yf), vec2(156.0, theme::H_S));
+    // sechs Stufen (Aus, 2× … 32×)
+    let r_os = Rect::from_min_size(pos2(x0 + spalte_label, yf), vec2(216.0, theme::H_S));
     if let Some(w) = bedien::umschalter(ui, r_os, id.with("os"), "Überabtastung", &LimiterUeberabtastung::NAMEN, l.ueberabtastung as usize) {
         l.ueberabtastung = LimiterUeberabtastung::aus_index(w);
     }
@@ -297,7 +304,14 @@ pub fn fenster(ui: &mut Ui, l: &mut LimiterEinstellung, u: &Umfeld) {
     let r_dc = Rect::from_min_size(pos2(r_tp.right() + theme::abstand::S, yf), vec2(42.0, theme::H_S));
     auto_schalter(ui, r_dc, id.with("dc"), "DC", "DC-Filter (1,5 Hz)", u, limiter_param::DC_FILTER, &mut l.dc_filter, false);
 
-    p.text(pos2(x1, yf + theme::H_S / 2.0), Align2::RIGHT_CENTER, "Latenz 5,0 ms", theme::schrift(theme::FS_NEBEN), theme::T_3);
+    // Latenz: fest je Abtastrate (unabhängig von jeder Einstellung); gezeigt, sobald das Gerät rechnet
+    let latenz_text = u
+        .geteilt
+        .map(|g| (g.anzeige.limiter.latenz_samples.load(std::sync::atomic::Ordering::Relaxed), g.anzeige.abtastrate.load(std::sync::atomic::Ordering::Relaxed)))
+        .filter(|(_, rate)| *rate > 0)
+        .map(|(samples, rate)| format!("Latenz {} ms", theme::zahl(samples as f64 * 1000.0 / rate as f64, 1)))
+        .unwrap_or_else(|| "Latenz 7,9 ms".to_string());
+    p.text(pos2(x1, yf + theme::H_S / 2.0), Align2::RIGHT_CENTER, &latenz_text, theme::schrift(theme::FS_NEBEN), theme::T_3);
 }
 
 fn verlauf_zeichnen(p: &egui::Painter, rect: Rect, l: &LimiterEinstellung, u: &Umfeld, akt_gr: f32) {

@@ -190,7 +190,7 @@ fn pdc_nach_verschieben_zwischen_kanaelen_und_drum_zeilen() {
     let [l, _] = ps.rendern(30000, 256);
     assert_eq!(impulse(&l), vec![(27000, 0.5)], "beide Verzögerer auf A → 2000 Samples Latenz, B exakt ausgeglichen");
 
-    // Und auf Drum-Kit-Zeilen: Limiter (5 ms = 240 Samples) von Kick-Zeile auf Snare-Zeile verschieben
+    // Und auf Drum-Kit-Zeilen: Limiter (mit Latenz) von Kick-Zeile auf Snare-Zeile verschieben
     let kick_s = impuls(&d, "kick.wav", 0, 0.4);
     let snare_s = impuls(&d, "snare.wav", 0, 0.3);
     let mut pd = Projekt::neu("Kit-PDC", 120.0);
@@ -221,9 +221,11 @@ fn pdc_nach_verschieben_zwischen_kanaelen_und_drum_zeilen() {
     psd.warten(std::time::Duration::from_secs(10)).unwrap();
     psd.befehl(Befehl::Abspielen);
     let [ld, _] = psd.rendern(2048, 256);
-    // Limiter hat 240 Samples Latenz: Kick (240 Ausgleich) + Snare (240 Limiter) addieren sich bei Sample 240
+    // Der Limiter meldet seine Latenz selbst (OSY-60: 380 Samples bei 48 kHz): Kick (Ausgleich) und
+    // Snare (Limiter) addieren sich genau dort
+    let latenz = osynth_geraete::latenz(&EigenGeraet::Limiter(LimiterEinstellung::default()), SR as f64) as isize;
     let (spitze_i, spitze_w) = ld.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap();
-    assert!((spitze_i as isize - 240).abs() <= 2, "Kick+Snare nach Verschieben auf Snare bei Sample 240 erwartet, war {spitze_i}");
+    assert!((spitze_i as isize - latenz).abs() <= 2, "Kick+Snare nach Verschieben auf Snare bei Sample {latenz} erwartet, war {spitze_i}");
     assert!(*spitze_w > 0.65, "Kick (0,4) + Snare (0,3) phasengleich: {spitze_w}");
 }
 

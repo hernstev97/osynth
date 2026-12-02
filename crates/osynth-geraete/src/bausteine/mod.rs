@@ -6,7 +6,9 @@
 //! Phase.
 pub mod abgriff;
 pub mod denormal;
+pub mod fenster;
 pub mod huellkurve;
+pub mod phasenteiler;
 pub mod saettigung;
 pub mod spektrum;
 pub mod ueberabtastung;
