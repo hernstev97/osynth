@@ -18,7 +18,7 @@
 //! meldet Bewegungen über [`super::bedient`] (Naht für die Automation).
 use super::Umfeld;
 use crate::{theme, widgets};
-use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
 use osynth_geraete::kompressor::{KNIE_MAX_DB, kennlinie_db};
 use osynth_modell::{
     AutoGain, EigenArt, EigenGeraet, Erkennung, KompAnzeige, KompEinstellung, KompSeite, KompTyp, Messart, ParamBereich, ParamEinheit, ParamSkala,
@@ -30,8 +30,8 @@ use std::sync::atomic::Ordering;
 use super::rack;
 use rack::{Marke, Mass, Palette};
 
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 294.0;
+/// Breite der Kurzfassung in der Geräte-Kette (OSY-118: Schaltung, Pegelminderung, 6 Hauptregler, Schalter)
+pub const KURZ_BREITE: f32 = 384.0;
 /// Größe des großen Fensters beim ersten Öffnen (Punkte). Der Inhalt skaliert mit dem Fenster
 /// im festen Seitenverhältnis (Frontplatte eines Rack-Geräts).
 pub const GRUNDGROESSE: egui::Vec2 = egui::vec2(960.0, 628.0);
@@ -1077,14 +1077,14 @@ pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
 // Kurzfassung für die Geräte-Kette (flach, Version F)
 // ---------------------------------------------------------------------------
 
-/// Höhe, die die Kurzfassung braucht (Punkte)
-pub const KURZ_HOEHE: f32 = 26.0 + 8.0 + 44.0 + 10.0 + 78.0;
+/// Höhe, die die Kurzfassung braucht (Punkte): Kopfzeile + zwei Reihen Regler
+pub const KURZ_HOEHE: f32 = 26.0 + 8.0 + 68.0 + 8.0 + 68.0;
 /// Obergrenze des Balkens der Pegelminderung in der Kurzfassung, dB
 const KURZ_MINDERUNG_DB: f32 = 20.0;
 
-/// Kurzfassung in der Geräte-Kette (unter dem Gerätekopf): Pegelminderung und die wichtigsten Regler.
-/// `rect` ist der Körper des Geräts; bekommt die Kurzfassung die volle Breite des Geräts, rückt
-/// sie selbst um 10 Punkte ein (wie die Makrofelder fremder Plugins).
+/// Kurzfassung in der Geräte-Kette (OSY-118): oben Schaltung und Pegelminderung nebeneinander,
+/// darunter sechs Hauptregler (Schwelle, Ratio, Make-up; Attack, Release, Mix) und eine
+/// Schalterzeile (Auto Gain, Verzerrung, Limiter, Auto Release).
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     use komp_param::*;
     let rect = if rect.width() > KURZ_BREITE - 4.0 { rect.shrink2(vec2(10.0, 0.0)) } else { rect };
@@ -1094,23 +1094,29 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     let ppp = ui.pixels_per_point();
     let kante = |v: f32| (v * ppp).round() / ppp;
     let mut y = rect.top();
+    let gap = theme::abstand::S;
 
-    // wenig Höhe (kleiner Monitor, Zeile mit Sidechain darüber): die Wahl der Schaltung entfällt,
-    // Pegelminderung und Regler bleiben
-    if rect.height() >= KURZ_HOEHE - 0.5 {
-        // Schaltung: Auswahlfeld wie die Preset-Zeile in F
+    // Kopfzeile (26 pt): links Schaltung, rechts kompakte Pegelminderung mit Zahl
+    {
         let gezeigt = super::zeigen(&ctx, u.plugin_id, TYP, param(TYP).normiert(wert(e, TYP)));
         let typ_jetzt = param(TYP).wert(gezeigt).round() as usize;
-        let zeile = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), 26.0));
+        let typ_b = ((rect.width() - gap) * 0.50).max(140.0);
+        let zeile = Rect::from_min_size(pos2(rect.left(), y), vec2(typ_b, theme::H_M));
         let resp = ui.interact(zeile, id.with("typ"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Kette Schaltung: {}", KompTyp::aus_index(typ_jetzt).name())));
         let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
         {
             let p = ui.painter();
-            p.rect_filled(zeile, 3.0, if resp.hovered() || offen { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
-            p.text(zeile.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, texte::KURZ_TYP, theme::schrift(12.0), theme::T_3);
-            let pfeil = Rect::from_center_size(pos2(zeile.right() - 14.0, zeile.center().y), vec2(14.0, 14.0));
-            widgets::text_gekuerzt(p, Rect::from_x_y_ranges(zeile.left() + 78.0..=pfeil.left() - 4.0, zeile.y_range()), Align2::LEFT_CENTER, KompTyp::aus_index(typ_jetzt).name(), theme::schrift(12.0), theme::T);
+            p.rect_filled(zeile, theme::ecke_m(), if resp.hovered() || offen { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
+            let pfeil = Rect::from_center_size(pos2(zeile.right() - 12.0, zeile.center().y), vec2(theme::ICON_S, theme::ICON_S));
+            widgets::text_gekuerzt(
+                p,
+                Rect::from_x_y_ranges(zeile.left() + theme::abstand::M..=pfeil.left() - theme::abstand::XS, zeile.y_range()),
+                Align2::LEFT_CENTER,
+                KompTyp::aus_index(typ_jetzt).name(),
+                theme::schrift(theme::FS_TEXT),
+                theme::T,
+            );
             widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
         }
         let mut gewaehlt = None;
@@ -1126,65 +1132,117 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
             setzen(e, TYP, i as f64);
             super::bedient(&ctx, &resp, u.plugin_id, TYP, gezeigt, param(TYP).normiert(i as f64));
         }
-        y += 26.0 + 8.0;
-    }
 
-    // Pegelminderung: Balken von rechts (0 dB) nach links, dazu die Zahl
-    {
-        let feld = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), 44.0));
+        // Pegelminderung rechts daneben
+        let feld = Rect::from_min_max(pos2(zeile.right() + gap, y), pos2(rect.right(), y + theme::H_M));
         let p = ui.painter();
-        p.rect_filled(feld, 3.0, theme::WELL);
+        p.rect_filled(feld, theme::ecke_m(), theme::WELL);
         let g = if u.umgangen { 0.0 } else { lauf.minderung };
-        p.text(feld.left_top() + vec2(10.0, 11.0), Align2::LEFT_CENTER, texte::PEGELMINDERUNG, theme::schrift(11.0), theme::T_3);
+        p.text(pos2(feld.left() + theme::abstand::M, feld.top() + 7.5), Align2::LEFT_CENTER, "GR", theme::schrift(theme::FS_MIKRO), theme::T_3);
         let t = if g >= 0.05 { format!("−{} dB", theme::zahl(g as f64, 1)) } else { "0,0 dB".to_string() };
-        p.text(feld.right_top() + vec2(-10.0, 11.0), Align2::RIGHT_CENTER, t, theme::schrift_medium(11.5), if g >= 0.05 { theme::T_HI } else { theme::T_2 });
-        let bahn = Rect::from_min_max(pos2(feld.left() + 10.0, kante(feld.top() + 21.0)), pos2(feld.right() - 10.0, kante(feld.top() + 27.0)));
+        p.text(pos2(feld.right() - theme::abstand::M, feld.top() + 7.5), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_KLEIN), if g >= 0.05 { theme::T_HI } else { theme::T_2 });
+        let bahn = Rect::from_min_max(pos2(feld.left() + theme::abstand::M, kante(feld.bottom() - 8.0)), pos2(feld.right() - theme::abstand::M, kante(feld.bottom() - 4.0)));
         p.rect_filled(bahn, 0.0, theme::CTL);
-        // der Zeiger des großen Fensters gibt die Trägheit vor; hier folgt der Balken dem Wert direkt
         let anteil = (g / KURZ_MINDERUNG_DB).clamp(0.0, 1.0);
         if anteil > 0.0 {
             let links = kante(bahn.right() - bahn.width() * anteil);
             p.rect_filled(Rect::from_min_max(pos2(links, bahn.top()), bahn.max), 0.0, theme::AMBER);
         }
-        for db in [0.0f32, 5.0, 10.0, 15.0, 20.0] {
-            let x = bahn.right() - bahn.width() * db / KURZ_MINDERUNG_DB;
-            let anker = if db == 0.0 { Align2::RIGHT_CENTER } else if db == KURZ_MINDERUNG_DB { Align2::LEFT_CENTER } else { Align2::CENTER_CENTER };
-            p.text(pos2(x, feld.top() + 35.5), anker, format!("{}", db as i32), theme::schrift(9.0), theme::T_3);
-        }
     }
-    y += 44.0 + 10.0;
+    y += theme::H_M + theme::abstand::S;
 
-    // Schwelle, Ratio, Make-up: Regler wie die Makrofelder (Beschriftung, Regler, Wert)
-    let spalten = [SCHWELLE, RATIO, MAKEUP];
-    let fb = 84.0f32.min(rect.width() / 3.0);
-    let abstand = (rect.width() - 3.0 * fb) / 2.0;
-    for (i, pid) in spalten.into_iter().enumerate() {
-        let b = param(pid);
-        let feld = Rect::from_min_size(pos2(rect.left() + i as f32 * (fb + abstand), y), vec2(fb, 78.0));
-        let gezeigt = super::zeigen(&ctx, u.plugin_id, pid, b.normiert(wert(e, pid)));
-        // beim Ziehen mit dem genauen Zwischenwert weiterrechnen, sonst sammelt sich die
-        // Rundung auf 0,1 dB je Bild und feines Ziehen bleibt hängen
-        let roh_id = id.with(pid).with("roh");
-        let mut v = ctx.data(|d| d.get_temp::<f64>(roh_id)).unwrap_or(gezeigt);
-        let mitte = pos2(feld.center().x, feld.top() + 14.0 + 4.0 + 21.0);
-        let name = komp_param::name(pid).unwrap_or_default();
-        let resp = widgets::regler(ui, Rect::from_center_size(mitte, Vec2::splat(46.0)), mitte, id.with(pid), &mut v, b.normiert(b.standard), &widgets::ReglerStil::makro(theme::KNOB_VALUE));
-        let natuerlich = b.wert(v);
-        resp.widget_info(|| egui::WidgetInfo::slider(true, natuerlich, format!("Kette {name}")));
-        if resp.dragged() {
-            ctx.data_mut(|d| d.insert_temp(roh_id, v));
-        } else {
-            ctx.data_mut(|d| d.remove::<f64>(roh_id));
+    // Hilfsfunktion für eine 3er-Reihe Drehregler im kompakten Kette-Stil (OSY-118: passt inkl.
+    // Attack/Release/Mix und unterer Schalterreihe auch bei kleiner Geräte-Höhe)
+    let komp_h = super::bedien::REGLER_H;
+    let zeilen_gap = if rect.bottom() - y >= 2.0 * komp_h + theme::H_S + 3.0 * theme::abstand::M { theme::abstand::M } else { theme::abstand::XS };
+    let regler_reihe = |ui: &mut Ui, e: &mut KompEinstellung, ry: f32, spalten: [u32; 3]| {
+        let fb = ((rect.width() - 2.0 * gap) / 3.0).max(88.0);
+        for (i, pid) in spalten.into_iter().enumerate() {
+            let b = param(pid);
+            let frei = verfuegbar(e, pid);
+            let aktiv = frei.is_ok();
+            let feld = Rect::from_min_size(pos2(rect.left() + i as f32 * (fb + gap), ry), vec2(fb, komp_h));
+            let name = komp_param::name(pid).unwrap_or_default();
+            let hilfe = format!("Kette {name}");
+            let mut daten = super::bedien::ReglerDaten {
+                plugin_id: u.plugin_id,
+                param_id: pid,
+                name,
+                hilfe: &hilfe,
+                bereich: b.clone(),
+                modell: wert(e, pid),
+                farbe: if pid == SCHWELLE { theme::AKZENT } else { theme::KNOB_VALUE },
+                zweipolig: false,
+                gedimmt: !aktiv || u.umgangen,
+                ersatz: None,
+            };
+            if !aktiv {
+                daten.ersatz = Some("—".into());
+            }
+            let a = super::bedien::regler(ui, feld, id.with(pid), &daten);
+            if aktiv {
+                if let Some(w) = a.neu {
+                    setzen(e, pid, runden(&b, w));
+                }
+            } else if let Err(grund) = frei {
+                a.resp.on_hover_text(grund);
+            }
         }
-        if v != gezeigt {
-            setzen(e, pid, runden(&b, natuerlich));
-            super::bedient(&ctx, &resp, u.plugin_id, pid, gezeigt, v);
-        } else if resp.dragged() || resp.drag_stopped() {
-            super::bedient(&ctx, &resp, u.plugin_id, pid, gezeigt, gezeigt);
+    };
+
+    // Reihe 1: Schwelle, Ratio, Make-up
+    regler_reihe(ui, e, y, [SCHWELLE, RATIO, MAKEUP]);
+    y += komp_h + zeilen_gap;
+
+    // Reihe 2: Attack, Release, Mix
+    if y + komp_h <= rect.bottom() + 2.0 {
+        regler_reihe(ui, e, y, [ATTACK, RELEASE, MIX]);
+        y += komp_h + zeilen_gap;
+    }
+
+    // Reihe 3: Auto Gain, Verzerrung, Limiter, Auto Release
+    if y + theme::H_S <= rect.bottom() + 2.0 {
+        let sh = theme::H_S;
+        let mut x = rect.left();
+        let ag_b = 104.0;
+        let ag_r = Rect::from_min_size(pos2(x, y), vec2(ag_b, sh));
+        let ag_gezeigt = super::zeigen(&ctx, u.plugin_id, AUTO_GAIN, param(AUTO_GAIN).normiert(wert(e, AUTO_GAIN)));
+        let ag_idx = param(AUTO_GAIN).wert(ag_gezeigt).round() as usize;
+        if let Some(i) = super::bedien::auswahl(ui, ag_r, id.with("auto-gain"), "Kette Auto Gain", &AutoGain::NAMEN, ag_idx) {
+            setzen(e, AUTO_GAIN, i as f64);
+            super::bedient(&ctx, &ui.interact(ag_r, id.with("auto-gain-r"), Sense::hover()), u.plugin_id, AUTO_GAIN, ag_gezeigt, param(AUTO_GAIN).normiert(i as f64));
         }
-        let p = ui.painter();
-        p.text(pos2(feld.center().x, feld.top() + 7.0), Align2::CENTER_CENTER, name, theme::schrift(11.0), theme::T_2);
-        p.text(pos2(feld.center().x, feld.bottom() - 7.0), Align2::CENTER_CENTER, b.text(runden(&b, b.wert(v))), theme::schrift(11.0), theme::T);
+        x += ag_b + gap;
+        let vz_b = 98.0;
+        let vz_r = Rect::from_min_size(pos2(x, y), vec2(vz_b, sh));
+        let vz_gezeigt = super::zeigen(&ctx, u.plugin_id, VERZERRUNG, param(VERZERRUNG).normiert(wert(e, VERZERRUNG)));
+        let vz_idx = param(VERZERRUNG).wert(vz_gezeigt).round() as usize;
+        if let Some(i) = super::bedien::auswahl(ui, vz_r, id.with("verz"), "Kette Verzerrung", &texte::VERZERRUNG_STUFEN, vz_idx) {
+            setzen(e, VERZERRUNG, i as f64);
+            super::bedient(&ctx, &ui.interact(vz_r, id.with("verz-r"), Sense::hover()), u.plugin_id, VERZERRUNG, vz_gezeigt, param(VERZERRUNG).normiert(i as f64));
+        }
+        x += vz_b + gap;
+        let lim_b = 64.0;
+        let lim_r = Rect::from_min_size(pos2(x, y), vec2(lim_b, sh));
+        let lim_g = super::zeigen(&ctx, u.plugin_id, LIMITER, if e.limiter { 1.0 } else { 0.0 });
+        let lim_an = lim_g >= 0.5;
+        let lim_resp = super::bedien::schalter(ui, lim_r, id.with("lim"), "Limiter", "Kette Limiter", lim_an);
+        if lim_resp.clicked() {
+            let neu = !lim_an;
+            setzen(e, LIMITER, if neu { 1.0 } else { 0.0 });
+            super::bedient(&ctx, &lim_resp, u.plugin_id, LIMITER, lim_g, if neu { 1.0 } else { 0.0 });
+        }
+        x += lim_b + gap;
+        let ar_r = Rect::from_min_size(pos2(x, y), vec2((rect.right() - x).max(40.0), sh));
+        let ar_frei = verfuegbar(e, AUTO_RELEASE).is_ok();
+        let ar_g = super::zeigen(&ctx, u.plugin_id, AUTO_RELEASE, if e.auto_release { 1.0 } else { 0.0 });
+        let ar_an = ar_frei && ar_g >= 0.5;
+        let ar_resp = super::bedien::schalter(ui, ar_r, id.with("ar"), "Auto Rel.", "Kette Auto Release", ar_an);
+        if ar_frei && ar_resp.clicked() {
+            let neu = !ar_an;
+            setzen(e, AUTO_RELEASE, if neu { 1.0 } else { 0.0 });
+            super::bedient(&ctx, &ar_resp, u.plugin_id, AUTO_RELEASE, ar_g, if neu { 1.0 } else { 0.0 });
+        }
     }
 }
 

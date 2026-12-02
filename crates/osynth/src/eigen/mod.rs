@@ -823,6 +823,14 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
 // Geräte-Kette und Mixer
 // ---------------------------------------------------------------------------
 
+/// Hat diese Geräteart ein ausführliches Fenster (Popout-Knopf in der Geräte-Kette, OSY-118)?
+/// EQ, Kompressor, Limiter, Multiband und Sampler bieten zusätzlich zur direkten Bedienung in der
+/// Geräte-Kette ein großes Fenster; Werkzeug, Clipper, Transient-Shaper und Überdreht sind direkt
+/// in der Geräte-Kette vollständig bedienbar.
+pub fn hat_detailfenster(art: EigenArt) -> bool {
+    matches!(art, EigenArt::KanalEq | EigenArt::Kompressor | EigenArt::Limiter | EigenArt::Multiband | EigenArt::Sampler)
+}
+
 /// Breite eines eigenen Geräts in der Geräte-Kette; `None` bei fremden Plugins.
 pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
     pl.eigen_art().map(|a| match a {
@@ -892,22 +900,23 @@ fn erster_eq(kanal: &Kanal) -> Option<usize> {
     kanal.geraete.iter().position(|g| matches!(g.eigen, Some(EigenGeraet::KanalEq(_))))
 }
 
-/// EQ-Feld oben im Kanalzug des Mixers (wie in Logic): die Kurve des ersten Kanal-EQ der Kette.
-/// Ohne Kanal-EQ leer und dezent beschriftet; Klick fügt einen Kanal-EQ ans Ende der Kette ein,
-/// Doppelklick öffnet das Fenster.
-pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
+/// EQ-Feld oben im Kanalzug (Mixer & Inspektor, wie in Logic): die Kurve des ersten Kanal-EQ der
+/// Kette. Ohne Kanal-EQ leer und dezent beschriftet; Klick fügt einen Kanal-EQ ein und zeigt ihn
+/// im Geräte-Bereich (OSY-118), Doppelklick öffnet das ausführliche Fenster.
+pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, k: &crate::mixer::KanalId, kanal: &mut Kanal, praefix: &str) {
     let resp = ui.interact(rect, id, Sense::click());
     let p = ui.painter().clone();
     // ein Plugin aus der Leiste, hier abgelegt, kommt in die Kette (wie auf einem Insert)
     let ablage = crate::spuren::plugin_hover(&resp).is_some();
     if let Some(info) = crate::spuren::plugin_release(&resp) {
-        geraete::plugin_einfuegen(kanal, &info, None);
+        geraete::plugin_einfuegen_fuer(ui.ctx(), k, kanal, &info, None);
     }
     let ppp = ui.pixels_per_point();
     match erster_eq(kanal) {
         Some(i) => {
             let pl = &kanal.geraete[i];
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kanal-EQ öffnen"));
+            let label = format!("{praefix}Kanal-EQ öffnen");
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             if let Some(EigenGeraet::KanalEq(e)) = &pl.eigen {
                 eq::vorschau(&p, rect, e, pl.umgangen);
             }
@@ -920,12 +929,14 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, kanal: &mut Kanal) {
             resp.on_hover_text("Kanal-EQ. Doppelklick öffnet das Fenster.");
         }
         None => {
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kanal-EQ einfügen"));
+            let label = format!("{praefix}Kanal-EQ einfügen");
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
             let bg = if resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.04) } else { theme::WELL };
             p.rect_filled(rect, theme::ecke_m(), bg);
             p.text(rect.center(), Align2::CENTER_CENTER, "EQ", theme::schrift(theme::FS_KLEIN), if resp.hovered() { theme::T_2 } else { theme::T_3 });
             if resp.clicked() {
-                kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+                let pid = kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).id.clone();
+                geraete::eigen_zeigen_anfordern(ui.ctx(), k.clone(), pid);
             }
             resp.on_hover_text("Klick fügt einen Kanal-EQ ein");
         }

@@ -240,13 +240,13 @@ impl App {
             }
             SamplerAktion::NeueSpurLeer => {
                 let plugin_id = self.sampler_spur_anlegen("OSYNTH Sampler");
-                crate::eigen::oeffnen(ctx, &plugin_id);
+                self.eigen_in_geraeten_zeigen(ctx, &plugin_id);
             }
             SamplerAktion::NeueSpurMitSample { sample, art } => {
                 let name = stamm(&sample.datei);
                 let plugin_id = self.sampler_spur_anlegen(&name);
                 self.sampler_sample_laden(&plugin_id, sample, art, ctx);
-                crate::eigen::oeffnen(ctx, &plugin_id);
+                self.eigen_in_geraeten_zeigen(ctx, &plugin_id);
             }
             SamplerAktion::NeueSpurMitDatei { pfad, art } => {
                 let name = pfad
@@ -256,7 +256,7 @@ impl App {
                     .unwrap_or_else(|| "OSYNTH Sampler".into());
                 let plugin_id = self.sampler_spur_anlegen(&name);
                 self.sampler_datei_laden(&plugin_id, &pfad, art, ctx);
-                crate::eigen::oeffnen(ctx, &plugin_id);
+                self.eigen_in_geraeten_zeigen(ctx, &plugin_id);
             }
         }
     }

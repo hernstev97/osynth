@@ -17,8 +17,17 @@ pub enum Taste {
     Wiederholen,
     Export,
     Mixer,
+    /// E: Editor (Pianoroll bei MIDI, Audio-Editor bei Audio, OSY-121)
+    Editor,
+    /// D: Geräte-Reiter ein/aus (OSY-121)
+    Geraete,
+    /// P: Editor/Pianoroll ein/aus (bleibt neben E, OSY-121)
     Pianoroll,
+    /// B: Inspektor-Spalte links ein/aus (OSY-119; I ist Mithören)
+    Inspektor,
     Loeschen,
+    /// L: Loop für alle gewählten Clips umschalten (OSY-122)
+    LoopUmschalten,
     TeilenAmPlayhead,
     AllesAuswaehlen,
     Kopieren,
@@ -32,11 +41,6 @@ pub enum Taste {
     AudioImportieren,
     Oeffnen,
     Neu,
-    ZoomRein,
-    ZoomRaus,
-    /// Strg+↑/↓: senkrecht zoomen (OSY-3, Logic)
-    ZoomSenkrechtRein,
-    ZoomSenkrechtRaus,
     /// Z: auf die Auswahl zoomen, ohne Auswahl auf das ganze Projekt; noch einmal Z kehrt
     /// zur vorigen Ansicht zurück (OSY-3, Logic)
     ZoomAuswahl,
@@ -51,8 +55,12 @@ pub enum Taste {
     Runter,
     Links,
     Rechts,
+    /// Strg+↑/↓: gewählte Clips bzw. Noten eine Oktave hoch/runter (OSY-123)
     OktaveHoch,
     OktaveRunter,
+    /// Umschalt+↑/↓: gewählte Clips bzw. Noten einen Halbton hoch/runter (OSY-123)
+    HalbtonHoch,
+    HalbtonRunter,
     Abbrechen,
     Beenden,
     Einstellungen,
@@ -86,8 +94,8 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::D, true, true, Taste::SpurStapel),
     k(Key::I, true, true, Taste::AudioImportieren),
     k(Key::T, false, true, Taste::StrgWerkzeugmenue),
-    k(Key::ArrowUp, false, true, Taste::OktaveHoch),
-    k(Key::ArrowDown, false, true, Taste::OktaveRunter),
+    k(Key::ArrowUp, false, true, Taste::HalbtonHoch),
+    k(Key::ArrowDown, false, true, Taste::HalbtonRunter),
     k(Key::Space, false, false, Taste::PlayStop),
     k(Key::R, false, false, Taste::Aufnahme),
     k(Key::C, false, false, Taste::Cycle),
@@ -98,8 +106,12 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::S, true, false, Taste::Sichern),
     k(Key::Z, true, false, Taste::Rueckgaengig),
     k(Key::B, true, false, Taste::Export),
+    k(Key::B, false, false, Taste::Inspektor),
     k(Key::X, false, false, Taste::Mixer),
+    k(Key::E, false, false, Taste::Editor),
+    k(Key::D, false, false, Taste::Geraete),
     k(Key::P, false, false, Taste::Pianoroll),
+    k(Key::L, false, false, Taste::LoopUmschalten),
     k(Key::Delete, false, false, Taste::Loeschen),
     k(Key::Backspace, false, false, Taste::Loeschen),
     k(Key::T, true, false, Taste::TeilenAmPlayhead),
@@ -111,17 +123,15 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::D, true, false, Taste::SpurDuplizieren),
     k(Key::Backspace, true, false, Taste::SpurLoeschen),
     k(Key::Z, false, false, Taste::ZoomAuswahl),
-    // Logic: Cmd+↓ zoomt senkrecht hinein, Cmd+↑ heraus
-    k(Key::ArrowDown, true, false, Taste::ZoomSenkrechtRein),
-    k(Key::ArrowUp, true, false, Taste::ZoomSenkrechtRaus),
+    // OSY-123: Strg+↑/↓ transponiert um eine Oktave (Pfeil-Zoom abgeschafft)
+    k(Key::ArrowUp, true, false, Taste::OktaveHoch),
+    k(Key::ArrowDown, true, false, Taste::OktaveRunter),
     k(Key::Q, false, false, Taste::Quantisieren),
     k(Key::N, false, false, Taste::Einrasten),
     k(Key::O, true, false, Taste::Oeffnen),
     k(Key::N, true, false, Taste::Neu),
     k(Key::Q, true, false, Taste::Beenden),
     k(Key::Comma, true, false, Taste::Einstellungen),
-    k(Key::ArrowRight, true, false, Taste::ZoomRein),
-    k(Key::ArrowLeft, true, false, Taste::ZoomRaus),
     k(Key::ArrowUp, false, false, Taste::Hoch),
     k(Key::ArrowDown, false, false, Taste::Runter),
     k(Key::ArrowLeft, false, false, Taste::Links),
@@ -208,7 +218,14 @@ mod tests {
         assert_eq!(text(Taste::Export), "Strg+B");
         assert_eq!(text(Taste::Wiederholen), "Strg+Umschalt+Z");
         assert_eq!(text(Taste::PlayStop), "Leertaste");
-        assert_eq!(text(Taste::ZoomSenkrechtRein), "Strg+↓");
+        assert_eq!(text(Taste::OktaveHoch), "Strg+↑");
+        assert_eq!(text(Taste::OktaveRunter), "Strg+↓");
+        assert_eq!(text(Taste::HalbtonHoch), "Umschalt+↑");
+        assert_eq!(text(Taste::HalbtonRunter), "Umschalt+↓");
+        assert_eq!(text(Taste::Editor), "E");
+        assert_eq!(text(Taste::Geraete), "D");
+        assert_eq!(text(Taste::Inspektor), "B");
+        assert_eq!(text(Taste::LoopUmschalten), "L");
         assert_eq!(text(Taste::Ausschneiden), "Strg+X");
         assert_eq!(text(Taste::SpurDuplizieren), "Strg+D");
         assert_eq!(text(Taste::SpurLoeschen), "Strg+Rücktaste");

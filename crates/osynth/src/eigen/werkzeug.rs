@@ -15,8 +15,8 @@ use osynth_modell::{WerkzeugEinstellung, werkzeug_param};
 pub const GRUNDGROESSE: egui::Vec2 = vec2(456.0, 214.0);
 /// Mindestgröße (ohne Fensterkopf)
 pub const MINDESTGROESSE: egui::Vec2 = vec2(400.0, 206.0);
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 224.0;
+/// Breite im Geräte-Bereich (OSY-118: vollständig direkt bedienbar, kein eigenes Fenster nötig)
+pub const KURZ_BREITE: f32 = 432.0;
 
 #[derive(Clone, Copy, Default)]
 struct PegelStand {
@@ -78,15 +78,22 @@ fn auto_schalter(ui: &mut Ui, rect: Rect, id: Id, text: &str, hilfe: &str, u: &U
 
 /// Großes Fenster des Kanal-Werkzeugs.
 pub fn fenster(ui: &mut Ui, w: &mut WerkzeugEinstellung, u: &Umfeld) {
-    let gesamt = ui.max_rect();
+    inhalt(ui, ui.max_rect(), w, u, theme::abstand::XL, "osynth-werkzeug");
+}
+
+fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pad: f32, salz: &str) {
     let p = ui.painter().clone();
-    let id = Id::unique(("osynth-werkzeug", u.plugin_id));
+    let id = Id::unique((salz, u.plugin_id));
     let stand = pegel_lesen(ui.ctx(), u);
 
-    let pad = theme::abstand::XL;
     let meter_b = 32.0;
     let inhalt = Rect::from_min_max(pos2(gesamt.left() + pad, gesamt.top() + pad), pos2(gesamt.right() - pad - meter_b - theme::abstand::L, gesamt.bottom() - pad));
     let meter_r = Rect::from_min_max(pos2(inhalt.right() + theme::abstand::L, inhalt.top()), pos2(gesamt.right() - pad, inhalt.bottom()));
+    if inhalt.width() < 120.0 || inhalt.height() < 120.0 {
+        return;
+    }
+    let eng = inhalt.height() < 176.0;
+    let luecke = if eng { theme::abstand::S } else { theme::abstand::L };
 
     // 1. Hauptregler: Gain, Breite, Balance
     let spalte = (inhalt.width() - 2.0 * theme::abstand::M) / 3.0;
@@ -117,7 +124,7 @@ pub fn fenster(ui: &mut Ui, w: &mut WerkzeugEinstellung, u: &Umfeld) {
     }
 
     let breite_b = werkzeug_param::bereich(werkzeug_param::BREITE).unwrap();
-    let r_breite = Rect::from_min_size(pos2(inhalt.left() + spalte + 8.0, y0), vec2(spalte, REGLER_H));
+    let r_breite = Rect::from_min_size(pos2(inhalt.left() + spalte + theme::abstand::M, y0), vec2(spalte, REGLER_H));
     let a_breite = bedien::regler(
         ui,
         r_breite,
@@ -141,7 +148,7 @@ pub fn fenster(ui: &mut Ui, w: &mut WerkzeugEinstellung, u: &Umfeld) {
 
     let bal_b = werkzeug_param::bereich(werkzeug_param::BALANCE).unwrap();
     let bal_txt = balance_ersatz(w.balance);
-    let r_bal = Rect::from_min_size(pos2(inhalt.left() + 2.0 * (spalte + 8.0), y0), vec2(spalte, REGLER_H));
+    let r_bal = Rect::from_min_size(pos2(inhalt.left() + 2.0 * (spalte + theme::abstand::M), y0), vec2(spalte, REGLER_H));
     let a_bal = bedien::regler(
         ui,
         r_bal,
@@ -164,11 +171,11 @@ pub fn fenster(ui: &mut Ui, w: &mut WerkzeugEinstellung, u: &Umfeld) {
     }
 
     // Trennlinie
-    let y_linie1 = y0 + REGLER_H + theme::abstand::L;
+    let y_linie1 = y0 + REGLER_H + luecke;
     widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie1, theme::HAIR);
 
     // 2. Schalter-Zeile: Mono, Ø L, Ø R, L ↔ R, DC
-    let y1 = y_linie1 + theme::abstand::L;
+    let y1 = y_linie1 + luecke;
     let gap = theme::abstand::S;
     let knopf_b = (inhalt.width() - 4.0 * gap) / 5.0;
     let k = |i: usize| Rect::from_min_size(pos2(inhalt.left() + i as f32 * (knopf_b + gap), y1), vec2(knopf_b, FELD_H));
@@ -179,7 +186,7 @@ pub fn fenster(ui: &mut Ui, w: &mut WerkzeugEinstellung, u: &Umfeld) {
     auto_schalter(ui, k(4), id.with("dc"), "DC", "DC-Filter (5 Hz)", u, werkzeug_param::DC_FILTER, &mut w.dc_filter);
 
     // 3. Bass-Mono Zeile
-    let y2 = y1 + FELD_H + theme::abstand::L;
+    let y2 = y1 + FELD_H + luecke;
     let r_bm = Rect::from_min_size(pos2(inhalt.left(), y2 + (REGLER_H - FELD_H) * 0.5), vec2(96.0, FELD_H));
     auto_schalter(ui, r_bm, id.with("bass_mono"), "Bass-Mono", "Bass-Mono", u, werkzeug_param::BASS_MONO, &mut w.bass_mono);
     let hz_b = werkzeug_param::bereich(werkzeug_param::BASS_MONO_HZ).unwrap();
@@ -206,19 +213,22 @@ pub fn fenster(ui: &mut Ui, w: &mut WerkzeugEinstellung, u: &Umfeld) {
     }
 
     // 4. Phasenkorrelations-Anzeige unten
-    let y_linie2 = (inhalt.bottom() - 32.0).max(y2 + REGLER_H + theme::abstand::M);
-    widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie2, theme::HAIR);
-    let korr_y = y_linie2 + theme::abstand::M;
-    p.text(pos2(inhalt.left(), korr_y + 6.0), Align2::LEFT_CENTER, "Korrelation", theme::schrift(theme::FS_NEBEN), theme::T_3);
-    let korr_val = if u.umgangen { 0.0 } else { stand.korr };
-    let korr_text = if korr_val > 0.005 {
-        format!("+{}", theme::zahl(korr_val as f64, 2))
-    } else {
-        theme::zahl(korr_val as f64, 2)
-    };
-    p.text(pos2(inhalt.right(), korr_y + 6.0), Align2::RIGHT_CENTER, &korr_text, theme::schrift_medium(theme::FS_NEBEN), korr_farbe(korr_val));
-    let balken = Rect::from_min_max(pos2(inhalt.left(), korr_y + theme::abstand::XL), pos2(inhalt.right(), inhalt.bottom()));
-    korrelation_zeichnen(&p, balken, korr_val, u.umgangen);
+    let korr_h = if eng { 24.0 } else { 32.0 };
+    let y_linie2 = (inhalt.bottom() - korr_h).max(y2 + REGLER_H + theme::abstand::S);
+    if y_linie2 + theme::abstand::XL <= inhalt.bottom() + 2.0 {
+        widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie2, theme::HAIR);
+        let korr_y = y_linie2 + theme::abstand::S;
+        p.text(pos2(inhalt.left(), korr_y + 5.0), Align2::LEFT_CENTER, "Korrelation", theme::schrift(theme::FS_NEBEN), theme::T_3);
+        let korr_val = if u.umgangen { 0.0 } else { stand.korr };
+        let korr_text = if korr_val > 0.005 {
+            format!("+{}", theme::zahl(korr_val as f64, 2))
+        } else {
+            theme::zahl(korr_val as f64, 2)
+        };
+        p.text(pos2(inhalt.right(), korr_y + 5.0), Align2::RIGHT_CENTER, &korr_text, theme::schrift_medium(theme::FS_NEBEN), korr_farbe(korr_val));
+        let balken = Rect::from_min_max(pos2(inhalt.left(), (korr_y + theme::abstand::L).min(inhalt.bottom() - theme::abstand::S)), pos2(inhalt.right(), inhalt.bottom()));
+        korrelation_zeichnen(&p, balken, korr_val, u.umgangen);
+    }
 
     // 5. Ausgangspegel L/R rechts (einheitliche grün/gelb/rot-Stufen wie im Mixer)
     pegel_zeichnen(&p, meter_r, stand.l, stand.r, u.umgangen);
@@ -261,46 +271,7 @@ fn pegel_zeichnen(p: &egui::Painter, rect: Rect, l: f32, r: f32, umgangen: bool)
     }
 }
 
-/// Kurzfassung in der Geräte-Kette.
+/// Vollständig bedienbare Form im Geräte-Bereich (OSY-118).
 pub fn kurz(ui: &mut Ui, rect: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld) {
-    let p = ui.painter().clone();
-    let stand = pegel_lesen(ui.ctx(), u);
-    let r = rect.shrink2(vec2(theme::abstand::M, theme::abstand::S));
-    if r.height() < 36.0 {
-        return;
-    }
-
-    let gain_txt = gain_ersatz(w.gain_db).unwrap_or_else(|| format!("{} dB", theme::zahl(w.gain_db, 1)));
-    let breite_txt = if w.mono { "Mono".into() } else { format!("{} %", theme::zahl(w.breite * 100.0, 0)) };
-    let farbe = if u.umgangen { theme::T_3 } else { theme::T_HI };
-
-    p.text(pos2(r.left(), r.top() + 7.0), Align2::LEFT_CENTER, "Gain", theme::schrift(theme::FS_KLEIN), theme::T_3);
-    p.text(pos2(r.right(), r.top() + 7.0), Align2::RIGHT_CENTER, &gain_txt, theme::schrift_semibold(theme::FS_TEXT), farbe);
-
-    p.text(pos2(r.left(), r.top() + 25.0), Align2::LEFT_CENTER, "Breite", theme::schrift(theme::FS_KLEIN), theme::T_3);
-    p.text(pos2(r.right(), r.top() + 25.0), Align2::RIGHT_CENTER, &breite_txt, theme::schrift_medium(theme::FS_NEBEN), if u.umgangen { theme::T_3 } else { theme::T });
-
-    // Aktive Schalter-Abzeichen
-    let mut badges: Vec<&'static str> = Vec::new();
-    if w.phase_l {
-        badges.push("ØL");
-    }
-    if w.phase_r {
-        badges.push("ØR");
-    }
-    if w.tausch {
-        badges.push("L↔R");
-    }
-    if w.bass_mono {
-        badges.push("BM");
-    }
-    if w.dc_filter {
-        badges.push("DC");
-    }
-    let badge_text = if badges.is_empty() { "Neutral".to_string() } else { badges.join(" · ") };
-    p.text(pos2(r.left(), r.top() + 44.0), Align2::LEFT_CENTER, &badge_text, theme::schrift(theme::FS_KLEIN), if badges.is_empty() || u.umgangen { theme::T_3 } else { theme::AKZENT });
-
-    // Mini-Korrelation unten
-    let balken = Rect::from_min_max(pos2(r.left(), r.bottom() - theme::abstand::M), pos2(r.right(), r.bottom()));
-    korrelation_zeichnen(&p, balken, stand.korr, u.umgangen);
+    inhalt(ui, rect, w, u, 0.0, "osynth-werkzeug-kurz");
 }

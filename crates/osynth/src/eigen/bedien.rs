@@ -195,11 +195,17 @@ pub fn regler(ui: &mut Ui, rect: Rect, id: Id, d: &ReglerDaten) -> ReglerAntwort
     let ctx = ui.ctx().clone();
     let b = d.bereich;
     let gezeigt = super::zeigen(&ctx, d.plugin_id, d.param_id, b.normiert(d.modell));
-    let mut v = gezeigt;
+    let roh_id = id.with("roh");
+    let mut v = ctx.data(|d| d.get_temp::<f64>(roh_id)).unwrap_or(gezeigt);
     let mitte = pos2(rect.left() + 15.0, rect.center().y);
     let flaeche = Rect::from_center_size(mitte, vec2(30.0, rect.height()));
     let stil = ReglerStil { groesse: 30.0, breite: 2.6, wert_farbe: d.farbe, kappe: true, zweipolig: d.zweipolig, gedimmt: d.gedimmt };
     let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, b.normiert(b.standard), &stil);
+    if resp.dragged() {
+        ctx.data_mut(|d| d.insert_temp(roh_id, v));
+    } else {
+        ctx.data_mut(|d| d.remove::<f64>(roh_id));
+    }
     let mut neu = None;
     if resp.changed() {
         super::bedient(&ctx, &resp, d.plugin_id, d.param_id, gezeigt, v);

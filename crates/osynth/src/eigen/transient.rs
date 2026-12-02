@@ -16,8 +16,8 @@ use osynth_modell::{TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, transient_pa
 pub const GRUNDGROESSE: egui::Vec2 = vec2(540.0, 270.0);
 /// Mindestgröße (ohne Fensterkopf)
 pub const MINDESTGROESSE: egui::Vec2 = vec2(460.0, 220.0);
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 224.0;
+/// Breite im Geräte-Bereich (OSY-118: vollständig direkt bedienbar, kein eigenes Fenster nötig)
+pub const KURZ_BREITE: f32 = 440.0;
 
 /// So viele Sekunden zeigt der Verlauf
 const DAUER_S: f32 = 4.0;
@@ -85,20 +85,27 @@ fn verlauf_zeichnen(ui: &mut Ui, feld: Rect, id: Id, punkte: &[Punkt], u: &Umfel
 
 /// Großes Fenster des Transient-Shapers.
 pub fn fenster(ui: &mut Ui, e: &mut TransientEinstellung, u: &Umfeld) {
-    let gesamt = ui.max_rect();
-    let id = Id::unique(("osynth-transient", u.plugin_id));
+    inhalt(ui, ui.max_rect(), e, u, theme::abstand::XL, "osynth-transient");
+}
+
+fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut TransientEinstellung, u: &Umfeld, pad: f32, salz: &str) {
+    let id = Id::unique((salz, u.plugin_id));
     let ctx = ui.ctx().clone();
     let stand = stand_lesen(&ctx, u);
     let punkte = klein::verlauf_lesen(u.geteilt.map(|g| &g.anzeige.transient.verlauf), DAUER_S);
 
-    let pad = theme::abstand::XL;
     let inhalt = gesamt.shrink(pad);
-    let unten_h = REGLER_H + theme::abstand::L + theme::H_S;
-    let verlauf = Rect::from_min_max(inhalt.min, pos2(inhalt.right(), (inhalt.bottom() - unten_h - theme::abstand::L).max(inhalt.top() + 40.0)));
-    verlauf_zeichnen(ui, verlauf, id.with("verlauf"), &punkte, u, true);
+    if inhalt.width() < 160.0 || inhalt.height() < 110.0 {
+        return;
+    }
+    let eng = inhalt.height() < 190.0;
+    let luecke = if eng { theme::abstand::S } else { theme::abstand::L };
+    let unten_h = REGLER_H + luecke + theme::H_S;
+    let verlauf = Rect::from_min_max(inhalt.min, pos2(inhalt.right(), (inhalt.bottom() - unten_h - luecke).max(inhalt.top() + 36.0)));
+    verlauf_zeichnen(ui, verlauf, id.with("verlauf"), &punkte, u, verlauf.height() >= 64.0);
 
     // Regler: Anschlag, Ausklang, Ausgang, Mix
-    let y0 = verlauf.bottom() + theme::abstand::L;
+    let y0 = verlauf.bottom() + luecke;
     let spalte = (inhalt.width() - 3.0 * theme::abstand::M) / 4.0;
     let platz = |i: usize| Rect::from_min_size(pos2(inhalt.left() + i as f32 * (spalte + theme::abstand::M), y0), vec2(spalte, REGLER_H));
     let attack_text = klein::prozent_mit_vorzeichen(e.attack);
@@ -128,17 +135,18 @@ pub fn fenster(ui: &mut Ui, e: &mut TransientEinstellung, u: &Umfeld) {
     }
 
     // Messwerte: stärkste Anhebung und Absenkung, Latenz
-    let y1 = y0 + REGLER_H + theme::abstand::L;
+    let y1 = y0 + REGLER_H + luecke;
     let zeile = Rect::from_min_max(pos2(inhalt.left(), y1), pos2(inhalt.right(), y1 + theme::H_S));
     let auf = if stand.auf_db > 0.05 && !u.umgangen { klein::db_mit_vorzeichen(stand.auf_db as f64) } else { "0,0 dB".to_string() };
     let ab = if stand.ab_db < -0.05 && !u.umgangen { klein::db_mit_vorzeichen(stand.ab_db as f64) } else { "0,0 dB".to_string() };
     let cy = zeile.center().y;
     let sr = klein::abtastrate(u);
     let latenz = klein::latenz_text(osynth_geraete::transient::latenz_samples(sr), sr);
+    let wert_luecke = if inhalt.width() < 460.0 { theme::abstand::L } else { theme::abstand::XL };
     let x_lat = klein::wert_rechts(ui, pos2(zeile.right(), cy), "", &latenz, theme::T_3);
-    let x_ab = klein::wert_rechts(ui, pos2(x_lat - theme::abstand::XL, cy), "Absenkung", &ab, if stand.ab_db < -0.05 && !u.umgangen { theme::EIS } else { theme::T_2 });
-    let x_auf = klein::wert_rechts(ui, pos2(x_ab - theme::abstand::XL, cy), "Anhebung", &auf, if stand.auf_db > 0.05 && !u.umgangen { theme::AKZENT } else { theme::T_2 });
-    for (name, wert, von, bis) in [("Anhebung", &auf, x_auf, x_ab - theme::abstand::XL), ("Absenkung", &ab, x_ab, x_lat - theme::abstand::XL)] {
+    let x_ab = klein::wert_rechts(ui, pos2(x_lat - wert_luecke, cy), "Absenkung", &ab, if stand.ab_db < -0.05 && !u.umgangen { theme::EIS } else { theme::T_2 });
+    let x_auf = klein::wert_rechts(ui, pos2(x_ab - wert_luecke, cy), "Anhebung", &auf, if stand.auf_db > 0.05 && !u.umgangen { theme::AKZENT } else { theme::T_2 });
+    for (name, wert, von, bis) in [("Anhebung", &auf, x_auf, x_ab - wert_luecke), ("Absenkung", &ab, x_ab, x_lat - wert_luecke)] {
         let beschriftung = format!("{name}: {wert}");
         ui.interact(Rect::from_min_max(pos2(von.max(zeile.left()), zeile.top()), pos2(bis.max(von + 1.0), zeile.bottom())), id.with(("wert", name)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &beschriftung));
     }
@@ -147,23 +155,7 @@ pub fn fenster(ui: &mut Ui, e: &mut TransientEinstellung, u: &Umfeld) {
     }
 }
 
-/// Kurzfassung in der Geräte-Kette.
+/// Vollständig bedienbare Form im Geräte-Bereich (OSY-118).
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut TransientEinstellung, u: &Umfeld) {
-    let p = ui.painter().clone();
-    let r = rect.shrink2(vec2(theme::abstand::M, theme::abstand::S));
-    if r.height() < 36.0 {
-        return;
-    }
-    let farbe = if u.umgangen { theme::T_3 } else { theme::T_HI };
-    let zeile = |i: usize| Rect::from_min_size(pos2(r.left(), r.top() + i as f32 * 18.0), vec2(r.width(), 14.0));
-    klein::wertzeile(&p, zeile(0), "Anschlag", &klein::prozent_mit_vorzeichen(e.attack), farbe);
-    klein::wertzeile(&p, zeile(1), "Ausklang", &klein::prozent_mit_vorzeichen(e.sustain), farbe);
-    let feld = Rect::from_min_max(pos2(r.left(), zeile(1).bottom() + theme::abstand::M), r.max);
-    if feld.height() >= 16.0 {
-        let punkte = klein::verlauf_lesen(u.geteilt.map(|g| &g.anzeige.transient.verlauf), DAUER_S);
-        verlauf_zeichnen(ui, feld, Id::unique(("osynth-transient-kurz", u.plugin_id)), &punkte, u, false);
-        if klein::verlauf_bewegt(&punkte) {
-            ui.ctx().request_repaint();
-        }
-    }
+    inhalt(ui, rect, e, u, 0.0, "osynth-transient-kurz");
 }

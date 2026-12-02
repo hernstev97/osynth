@@ -408,7 +408,7 @@ const HINWEIS_UNTEN_H: f32 = theme::abstand::S;
 /// Abstand beim Auto-Scrollen während des Ziehens am oberen/unteren Rand (Sekunden).
 const AUTO_SCROLL_S: f64 = 0.22;
 /// Mindestweg in Punkten, bevor ein Druck auf einen Insert als Ziehen gilt (sonst normaler Klick).
-const ZIEH_SCHWELLE: f32 = 4.0;
+pub const ZIEH_SCHWELLE: f32 = 4.0;
 
 /// OSY-95: Beim Einfügen in den untersten sichtbaren leeren Platz automatisch einen Platz weiter
 /// scrollen, damit der neue leere Platz darunter sofort sichtbar bleibt (wie in Logic).
@@ -443,16 +443,35 @@ pub struct InsertKopieAuftrag {
     pub sichtbar: usize,
 }
 
+/// Auftrag zum Entfernen oder Ersetzen eines Plugins (OSY-120): Läuft ein fremdes Plugin,
+/// holt `App` zuerst seinen aktuellen Zustand und übernimmt ihn in den vorherigen Undo-Stand,
+/// damit Strg+Z den Zustand mit wiederherstellt.
+#[derive(Clone, Debug)]
+pub struct InsertEntfernenAuftrag {
+    pub kanal: KanalId,
+    pub plugin_id: String,
+    /// `None` = entfernen, `Some(info)` = an dieser Stelle durch `info` ersetzen
+    pub ersetzen: Option<osynth_plugin_host::PluginInfo>,
+}
+
 fn insert_kopien_id() -> Id {
     Id::unique("osynth-mixer-insert-kopien")
+}
+
+fn insert_entfernen_id() -> Id {
+    Id::unique("osynth-mixer-insert-entfernen")
 }
 
 fn insert_ziehen_id() -> Id {
     Id::unique("osynth-mixer-insert-ziehen")
 }
 
-fn insert_scroll_id(pegel_id: &str) -> Id {
-    Id::unique(("osynth-mixer-insert-scroll", pegel_id))
+fn insert_zug_sammler_id() -> Id {
+    Id::unique("osynth-mixer-insert-sammler")
+}
+
+fn insert_scroll_id(salz: &str, pegel_id: &str) -> Id {
+    Id::unique(("osynth-mixer-insert-scroll", salz, pegel_id))
 }
 
 /// Kopier-Auftrag für ein laufendes fremdes Plugin vormerken (`App` holt ihn nach dem Zeichnen ab).
@@ -467,11 +486,42 @@ pub fn insert_kopien_abholen(ctx: &egui::Context) -> Vec<InsertKopieAuftrag> {
     ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<InsertKopieAuftrag>>(insert_kopien_id())))
 }
 
-/// Laufenden Insert-Zug und vorgemerkte Kopien verwerfen (Projektwechsel, OSY-96).
+/// Entfernen/Ersetzen eines Plugins vormerken (OSY-120; `App` holt es ab und sichert ggf. erst
+/// den laufenden Plugin-Zustand fürs Rückgängig).
+pub fn insert_entfernen_anfordern(ctx: &egui::Context, a: InsertEntfernenAuftrag) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<InsertEntfernenAuftrag>>(insert_entfernen_id()).push(a);
+    });
+    ctx.request_repaint();
+}
+
+/// Vorgemerkte Entfernen/Ersetzen-Aufträge abholen.
+pub fn insert_entfernen_abholen(ctx: &egui::Context) -> Vec<InsertEntfernenAuftrag> {
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<InsertEntfernenAuftrag>>(insert_entfernen_id())))
+}
+
+/// Entfernen oder Ersetzen eines Plugins im Modell ausführen (OSY-120). Liefert bei Ersetzen die
+/// neue Instanz-ID.
+pub fn insert_entfernen_oder_ersetzen(p: &mut Projekt, a: &InsertEntfernenAuftrag) -> Option<String> {
+    let k = kanal_mut(p, &a.kanal)?;
+    let idx = k.geraete.iter().position(|g| g.id == a.plugin_id)?;
+    k.geraete.remove(idx);
+    if let Some(info) = &a.ersetzen {
+        let an = if info.instrument { 0 } else { idx.min(k.geraete.len()) };
+        let id = geraete::plugin_einfuegen(k, info, Some(an));
+        Some(id)
+    } else {
+        None
+    }
+}
+
+/// Laufenden Insert-Zug und vorgemerkte Aufträge verwerfen (Projektwechsel, OSY-96/OSY-120).
 pub fn insert_zustand_zuruecksetzen(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.remove::<InsertZiehen>(insert_ziehen_id());
         d.remove::<Vec<InsertKopieAuftrag>>(insert_kopien_id());
+        d.remove::<Vec<InsertEntfernenAuftrag>>(insert_entfernen_id());
+        d.remove::<InsertZugSammler>(insert_zug_sammler_id());
     });
 }
 
@@ -497,30 +547,30 @@ struct InsertScroll {
     auto_zeit: f64,
 }
 
-fn insert_scroll_lesen(ctx: &egui::Context, pegel_id: &str) -> InsertScroll {
-    ctx.data(|d| d.get_temp(insert_scroll_id(pegel_id))).unwrap_or_default()
+fn insert_scroll_lesen(ctx: &egui::Context, salz: &str, pegel_id: &str) -> InsertScroll {
+    ctx.data(|d| d.get_temp(insert_scroll_id(salz, pegel_id))).unwrap_or_default()
 }
 
-fn insert_scroll_setzen(ctx: &egui::Context, pegel_id: &str, z: InsertScroll) {
-    ctx.data_mut(|d| d.insert_temp(insert_scroll_id(pegel_id), z));
+fn insert_scroll_setzen(ctx: &egui::Context, salz: &str, pegel_id: &str, z: InsertScroll) {
+    ctx.data_mut(|d| d.insert_temp(insert_scroll_id(salz, pegel_id), z));
 }
 
-/// Aktueller Scroll-Versatz (Index des obersten sichtbaren Insert-Platzes) eines Kanals.
+/// Aktueller Scroll-Versatz (Index des obersten sichtbaren Insert-Platzes) eines Kanals im Mixer.
 pub fn insert_scroll_versatz(ctx: &egui::Context, pegel_id: &str) -> usize {
-    insert_scroll_lesen(ctx, pegel_id).erster
+    insert_scroll_lesen(ctx, "", pegel_id).erster
 }
 
-/// Scroll-Versatz eines Kanals vorgeben (Tests, Bildvorschau).
+/// Scroll-Versatz eines Kanals im Mixer vorgeben (Tests, Bildvorschau).
 pub fn insert_scroll_setzen_fuer(ctx: &egui::Context, pegel_id: &str, erster: usize) {
-    insert_scroll_setzen(ctx, pegel_id, InsertScroll { erster, rest: 0.0, auto_zeit: 0.0 });
+    insert_scroll_setzen(ctx, "", pegel_id, InsertScroll { erster, rest: 0.0, auto_zeit: 0.0 });
 }
 
-/// Scroll-Versatz eines Kanals so anpassen, dass der Platz `index` sichtbar liegt.
+/// Scroll-Versatz eines Kanals im Mixer so anpassen, dass der Platz `index` sichtbar liegt.
 pub fn insert_scroll_zeigen(ctx: &egui::Context, pegel_id: &str, index: usize, sichtbar: usize) {
     if sichtbar == 0 {
         return;
     }
-    let mut z = insert_scroll_lesen(ctx, pegel_id);
+    let mut z = insert_scroll_lesen(ctx, "", pegel_id);
     if index < z.erster {
         z.erster = index;
         z.rest = 0.0;
@@ -528,7 +578,7 @@ pub fn insert_scroll_zeigen(ctx: &egui::Context, pegel_id: &str, index: usize, s
         z.erster = (index + 1).saturating_sub(sichtbar);
         z.rest = 0.0;
     }
-    insert_scroll_setzen(ctx, pegel_id, z);
+    insert_scroll_setzen(ctx, "", pegel_id, z);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -549,6 +599,129 @@ struct InsertAblage {
     linie_x0: f32,
     linie_x1: f32,
     linie_y: f32,
+    sichtbar: usize,
+}
+
+/// Gemeinsamer Bild-Sammler für Insert-Ziehen über Inspektor und Mixer hinweg (OSY-119/OSY-120).
+#[derive(Clone, Default)]
+struct InsertZugSammler {
+    aktiv: bool,
+    neuer_zug: Option<InsertZiehen>,
+    ziel: Option<InsertAblage>,
+    verboten: bool,
+}
+
+/// Zu Beginn eines Bildes in `App::zeichnen` aufrufen, damit Inspektor und Mixer einen gemeinsamen
+/// Insert-Zug teilen (man kann Plugins zwischen Inspektor und Mixer ziehen).
+pub fn insert_zug_rahmen_start(ctx: &egui::Context, projekt: &Projekt) {
+    let (gedrueckt, losgelassen, esc) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.primary_released() || i.pointer.any_released(), i.key_pressed(egui::Key::Escape)));
+    let mut ziehen_roh: Option<InsertZiehen> = ctx.data(|d| d.get_temp(insert_ziehen_id()));
+    if let Some(ref mut z) = ziehen_roh {
+        let quelle_da = kanal(projekt, &z.quelle).and_then(|k| k.geraete.get(z.von)).is_some_and(|g| g.id == z.plugin_id);
+        if !quelle_da || (!gedrueckt && !losgelassen) {
+            ctx.data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
+        } else if esc {
+            z.abgebrochen = true;
+            ctx.data_mut(|d| d.insert_temp(insert_ziehen_id(), z.clone()));
+        } else if z.abgebrochen && losgelassen {
+            ctx.data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
+        }
+    }
+    ctx.data_mut(|d| {
+        d.insert_temp(insert_zug_sammler_id(), InsertZugSammler { aktiv: true, ..Default::default() });
+    });
+}
+
+fn insert_zug_melden(ctx: &egui::Context, neuer_zug: Option<InsertZiehen>, ziel: Option<InsertAblage>, verboten: bool) {
+    ctx.data_mut(|d| {
+        let s = d.get_temp_mut_or_default::<InsertZugSammler>(insert_zug_sammler_id());
+        if let Some(z) = neuer_zug {
+            s.neuer_zug = Some(z);
+        }
+        if let Some(a) = ziel {
+            s.ziel = Some(a);
+        }
+        s.verboten |= verboten;
+    });
+}
+
+pub fn insert_zug_rahmen_aktiv(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<InsertZugSammler>(insert_zug_sammler_id())).is_some_and(|s| s.aktiv)
+}
+
+/// Am Ende des Bildes nach Inspektor und Mixer aufrufen: zeichnet Einfügelinie und schwebenden
+/// Zug-Chip und führt Verschieben/Kopieren beim Loslassen aus.
+pub fn insert_zug_rahmen_ende(ctx: &egui::Context, projekt: &mut Projekt, status: &Status) {
+    let sammler = ctx.data_mut(|d| d.remove_temp::<InsertZugSammler>(insert_zug_sammler_id())).unwrap_or_default();
+    let (zeiger, losgelassen, kopieren) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_released() || i.pointer.any_released(), i.modifiers.alt));
+    let ziehen_roh: Option<InsertZiehen> = ctx.data(|d| d.get_temp(insert_ziehen_id()));
+    let ziehen_aktiv = ziehen_roh.as_ref().filter(|z| !z.abgebrochen);
+
+    if let Some(z) = ziehen_aktiv {
+        if losgelassen {
+            ctx.data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
+            if let Some(abl) = sammler.ziel {
+                if kopieren {
+                    let fremd_laeuft = kanal(projekt, &z.quelle)
+                        .and_then(|k| k.geraete.get(z.von))
+                        .is_some_and(|g| g.eigen.is_none() && status.plugins.iter().any(|(pid, st)| pid == &g.id && *st == PluginZustand::Laeuft));
+                    if fremd_laeuft {
+                        insert_kopie_anfordern(
+                            ctx,
+                            InsertKopieAuftrag {
+                                quelle: z.quelle.clone(),
+                                plugin_id: z.plugin_id.clone(),
+                                ziel: abl.ziel.clone(),
+                                vor: abl.vor,
+                                sichtbar: abl.sichtbar,
+                            },
+                        );
+                    } else if let Some((_, idx)) = insert_kopieren(projekt, &z.quelle, &z.plugin_id, &abl.ziel, abl.vor) {
+                        insert_scroll_zeigen(ctx, abl.ziel.pegel_id(), idx, abl.sichtbar);
+                    }
+                } else if let Some(idx) = insert_verschieben(projekt, &z.quelle, z.von, &abl.ziel, abl.vor) {
+                    insert_scroll_zeigen(ctx, abl.ziel.pegel_id(), idx, abl.sichtbar);
+                }
+            }
+        } else {
+            let cursor = if sammler.verboten && sammler.ziel.is_none() {
+                egui::CursorIcon::NotAllowed
+            } else if kopieren {
+                egui::CursorIcon::Copy
+            } else {
+                egui::CursorIcon::Grabbing
+            };
+            ctx.set_cursor_icon(cursor);
+            let fg = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("osynth-mixer-insert-drag")));
+            if let Some(abl) = &sammler.ziel {
+                crate::spuren::einfuegelinie(&fg, abl.linie_x0, abl.linie_x1, abl.linie_y);
+            }
+            if let Some(pos) = zeiger {
+                let ppp = fg.pixels_per_point();
+                let font = theme::schrift_medium(theme::FS_NEBEN);
+                let plus_b = if kopieren { crate::malen::textbreite(&fg, "+ ", font.clone()) } else { 0.0 };
+                let name_b = crate::malen::textbreite(&fg, &z.name, font.clone());
+                let chip_b = (plus_b + name_b + theme::abstand::M * 2.0).clamp(56.0, 148.0);
+                let cr = ctx.content_rect();
+                let cx = (pos.x + 12.0).clamp(cr.left() + 4.0, (cr.right() - chip_b - 4.0).max(cr.left() + 4.0));
+                let cy = (pos.y - SLOT_H * 0.5).clamp(cr.top() + 4.0, (cr.bottom() - SLOT_H - 4.0).max(cr.top() + 4.0));
+                let chip = Rect::from_min_size(pos2(cx, cy), vec2(chip_b, SLOT_H));
+                fg.rect_filled(chip, theme::ecke_m(), theme::HEAD);
+                let rand = if kopieren { theme::AKZENT } else { theme::FENSTER_RAND };
+                fg.rect_stroke(chip, theme::ecke_m(), theme::strich(ppp, rand), egui::StrokeKind::Inside);
+                let mut tx = chip.left() + theme::abstand::M;
+                if kopieren {
+                    fg.text(pos2(tx, chip.center().y), Align2::LEFT_CENTER, "+", font.clone(), theme::AKZENT);
+                    tx += plus_b;
+                }
+                widgets::text_gekuerzt(&fg, Rect::from_x_y_ranges(tx..=(chip.right() - theme::abstand::M).max(tx), chip.y_range()), Align2::LEFT_CENTER, &z.name, font, theme::T_HI);
+            }
+        }
+    } else if ziehen_roh.is_none()
+        && let Some(nz) = sammler.neuer_zug
+    {
+        ctx.data_mut(|d| d.insert_temp(insert_ziehen_id(), nz));
+    }
 }
 
 /// Ist das Gerät `von` in `quelle` wegen Einfrieren (OSY-32) gesperrt?
@@ -688,6 +861,10 @@ enum Aktion {
     InsertZiel(InsertAblage),
     /// OSY-96: Mauszeiger liegt über einem gesperrten Ziel (z. B. Instrument auf Bus/Master)
     InsertVerboten,
+    /// OSY-119: Klick auf einen Send im Inspektor (zeigt diesen Bus im rechten Kanalzug)
+    SendGeklickt(String),
+    /// OSY-119: Klick auf das Ausgangsfeld im Inspektor (zeigt wieder das Ausgangsziel)
+    AusgangGeklickt,
 }
 
 /// Was alle Kanalzüge eines Bildes teilen.
@@ -708,6 +885,14 @@ struct Umfeld<'a> {
     zeiger: Option<egui::Pos2>,
     status: &'a Status,
     engine: &'a Engine,
+    /// Salz für egui-IDs (`""` im Mixer, `"inspektor-l"`/`"inspektor-r"` im Inspektor)
+    id_salz: &'static str,
+    /// Präfix für Bedienhilfen/Tests (`""` im Mixer, `"Inspektor "` im Inspektor)
+    label_praefix: &'static str,
+    /// Im Inspektor: gerade im rechten Kanalzug gezeigter Send-Bus (im linken hervorgehoben)
+    send_hervorgehoben: Option<&'a str>,
+    /// Darf ein Klick auf den Kanalzug die Auswahl wechseln? (`false` im rechten Inspektor-Zug)
+    auswahl_bei_klick: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -943,6 +1128,10 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
         zeiger,
         status,
         engine,
+        id_salz: "",
+        label_praefix: "",
+        send_hervorgehoben: None,
+        auswahl_bei_klick: true,
     };
     let mut aktionen: Vec<Aktion> = Vec::new();
 
@@ -1127,6 +1316,32 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
     let mut insert_ziel: Option<InsertAblage> = None;
     let mut insert_verboten = false;
     let mut neuer_zug: Option<InsertZiehen> = None;
+    aktionen_ausfuehren(ui.ctx(), projekt, auswahl, aktionen, &mut neuer_zug, &mut insert_ziel, &mut insert_verboten);
+
+    let rahmen_aktiv = insert_zug_rahmen_aktiv(ui.ctx());
+    insert_zug_melden(ui.ctx(), neuer_zug, insert_ziel, insert_verboten);
+    if !rahmen_aktiv {
+        // Allein-Aufruf in Tests (ohne App::zeichnen): Zug und Entfernen direkt hier abschließen
+        insert_zug_rahmen_ende(ui.ctx(), projekt, status);
+        for a in insert_entfernen_abholen(ui.ctx()) {
+            insert_entfernen_oder_ersetzen(projekt, &a);
+        }
+    }
+
+    crate::bus_frage::zeigen(ui.ctx(), projekt, auswahl);
+}
+
+fn aktionen_ausfuehren(
+    ctx: &egui::Context,
+    projekt: &mut Projekt,
+    auswahl: &mut Auswahl,
+    aktionen: Vec<Aktion>,
+    neuer_zug: &mut Option<InsertZiehen>,
+    insert_ziel: &mut Option<InsertAblage>,
+    insert_verboten: &mut bool,
+) -> (Option<String>, bool) {
+    let mut send_geklickt = None;
+    let mut ausgang_geklickt = false;
     for a in aktionen {
         match a {
             Aktion::Auswahl(k) => k.auswaehlen(auswahl),
@@ -1139,7 +1354,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
             Aktion::ReturnSetzen(id, an) => return_setzen(projekt, &id, an),
             // af-41: mit Rückfrage, solange noch etwas auf den Bus geleitet ist
             Aktion::BusLoeschen(id) => {
-                crate::bus_frage::anfragen(ui.ctx(), projekt, auswahl, &id);
+                crate::bus_frage::anfragen(ctx, projekt, auswahl, &id);
             }
             Aktion::NebenAusgangHinzu(spur_id) => {
                 if let Some(s) = projekt.spur_mut(&spur_id) {
@@ -1160,7 +1375,6 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     }
                 }
                 if let Some(weg) = entfernt_id {
-                    // Sidechain-Verweise auf den entfernten Neben-Ausgang bereinigen
                     let reinigen = |k: &mut Kanal| {
                         for g in &mut k.geraete {
                             g.sidechain.retain(|q| q.kanal != weg);
@@ -1186,90 +1400,180 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                     }
                 }
             }
-            Aktion::InsertZiehenStart(z) => neuer_zug = Some(z),
-            Aktion::InsertZiel(abl) => insert_ziel = Some(abl),
-            Aktion::InsertVerboten => insert_verboten = true,
+            Aktion::InsertZiehenStart(z) => *neuer_zug = Some(z),
+            Aktion::InsertZiel(abl) => *insert_ziel = Some(abl),
+            Aktion::InsertVerboten => *insert_verboten = true,
+            Aktion::SendGeklickt(bus) => send_geklickt = Some(bus),
+            Aktion::AusgangGeklickt => ausgang_geklickt = true,
         }
     }
+    (send_geklickt, ausgang_geklickt)
+}
 
-    // OSY-96: laufenden Insert-Zug zeichnen oder beim Loslassen ausführen
-    if let Some(z) = ziehen_aktiv {
-        if losgelassen {
-            ui.ctx().data_mut(|d| d.remove::<InsertZiehen>(insert_ziehen_id()));
-            if let Some(abl) = insert_ziel {
-                if kopieren {
-                    let fremd_laeuft = kanal(projekt, &z.quelle)
-                        .and_then(|k| k.geraete.get(z.von))
-                        .is_some_and(|g| {
-                            g.eigen.is_none()
-                                && status.plugins.iter().any(|(pid, st)| pid == &g.id && *st == PluginZustand::Laeuft)
-                        });
-                    if fremd_laeuft {
-                        insert_kopie_anfordern(
-                            ui.ctx(),
-                            InsertKopieAuftrag {
-                                quelle: z.quelle.clone(),
-                                plugin_id: z.plugin_id.clone(),
-                                ziel: abl.ziel.clone(),
-                                vor: abl.vor,
-                                sichtbar: sichtbar_plaetze,
-                            },
-                        );
-                    } else if let Some((_, idx)) = insert_kopieren(projekt, &z.quelle, &z.plugin_id, &abl.ziel, abl.vor) {
-                        insert_scroll_zeigen(ui.ctx(), abl.ziel.pegel_id(), idx, sichtbar_plaetze);
-                    }
-                } else if let Some(idx) = insert_verschieben(projekt, &z.quelle, z.von, &abl.ziel, abl.vor) {
-                    insert_scroll_zeigen(ui.ctx(), abl.ziel.pegel_id(), idx, sichtbar_plaetze);
+/// Ergebnis eines einzelnen Kanalzugs im Inspektor (OSY-119).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InspektorZugAntwort {
+    pub send_geklickt: Option<String>,
+    pub ausgang_geklickt: bool,
+}
+
+/// Einen einzelnen Kanalzug (Spur, Drum-Kit-Zeile, Neben-Ausgang, Bus oder Master) für den
+/// Inspektor (OSY-119) zeichnen — nutzt denselben Code wie der Mixer inklusive EQ-Feld,
+/// Inserts (Ziehen, Alt+Kopieren, Alt+Klick, Strg+Klick, Rechtsklick Ersetzen), Sends,
+/// Ausgang, Automation, Pan, Fader und M/S/I.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn einzel_kanalzug(
+    ui: &mut Ui,
+    rect: Rect,
+    k: &KanalId,
+    projekt: &mut Projekt,
+    status: &Status,
+    engine: &Engine,
+    auswahl: &mut Auswahl,
+    ausgewaehlt: bool,
+    id_salz: &'static str,
+    send_hervorgehoben: Option<&str>,
+    ist_ziel_zug: bool,
+) -> InspektorZugAntwort {
+    let busse: Vec<(String, String)> = projekt.busse.iter().map(|b| (b.id.clone(), b.name.clone())).collect();
+    let kanten = bus_kanten(projekt);
+    let rets = returns(projekt);
+    let sends_balken = theme::vorschlag("mixer-sends-balken");
+    let sends_h = if sends_balken {
+        let zeilen = rets.len().min(3).max(1);
+        zeilen as f32 * theme::H_XS + (zeilen - 1) as f32 * theme::abstand::XS
+    } else {
+        let (_, reihen, _) = send_raster(rets.len());
+        reihen as f32 * 42.0 + (reihen - 1) as f32 * 5.0
+    };
+    let sichtbar_plaetze = crate::eigen::insert_plaetze(rect.height()).min(8);
+    let (zeiger, kopieren) = ui.ctx().input(|i| (i.pointer.latest_pos(), i.modifiers.alt));
+    let ziehen_roh: Option<InsertZiehen> = ui.ctx().data(|d| d.get_temp(insert_ziehen_id()));
+    let ziehen_aktiv = ziehen_roh.as_ref().filter(|z| !z.abgebrochen);
+    let umfeld = Umfeld {
+        busse: &busse,
+        kanten: &kanten,
+        returns: &rets,
+        sends_h,
+        sichtbar_plaetze,
+        ziehen: ziehen_aktiv,
+        kopieren,
+        zeiger,
+        status,
+        engine,
+        id_salz,
+        label_praefix: "Inspektor ",
+        send_hervorgehoben,
+        auswahl_bei_klick: !ist_ziel_zug,
+    };
+    let mut aktionen: Vec<Aktion> = Vec::new();
+    match k {
+        KanalId::Spur(id) => {
+            let kinder_n = projekt.spur(id).filter(|s| s.ist_ordner()).map(|_| projekt.ordner_kinder(id).len()).unwrap_or(0);
+            let eltern_info = projekt.spur(id).and_then(|s| projekt.ordner_eltern(s)).map(|e| (e.name.clone(), e.farbe, e.ist_summen_stapel()));
+            if let Some(spur) = projekt.spur_mut(id) {
+                let kit_aktiv = spur.art == osynth_modell::SpurArt::Midi && !spur.kanal.geraete.iter().any(|g| g.instrument);
+                let inst_neben = spur
+                    .kanal
+                    .geraete
+                    .iter()
+                    .find(|g| g.instrument)
+                    .and_then(|g| status.neben_ausgaenge.iter().find(|(pid, _)| pid == &g.id).map(|(_, v)| v.len()))
+                    .unwrap_or(0);
+                let osynth_modell::Spur { name, farbe, art, kanal, mithoeren, drumkit, ordner, eingefroren, neben_ausgaenge, .. } = spur;
+                let spur_ef_voll = eingefroren.as_ref().is_some_and(|e| e.mit_effekten);
+                let spur_ef_inst = eingefroren.is_some();
+                let rechte = ZugRechte {
+                    kann_instrument: *art == osynth_modell::SpurArt::Midi && ordner.is_none() && !spur_ef_inst && !(kit_aktiv && drumkit.is_some()),
+                    eingefroren_voll: spur_ef_voll,
+                    inst_eingefroren: spur_ef_inst,
+                };
+                let mith = (*art == osynth_modell::SpurArt::Audio && ordner.is_none() && !spur_ef_inst).then_some(mithoeren);
+                let zusatz = if let Some(info) = ordner.as_mut() {
+                    let summen = info.art == osynth_modell::OrdnerArt::SummenStapel;
+                    ZugZusatz::Ordner { eingeklappt: &mut info.eingeklappt, kinder: kinder_n, summen }
+                } else if let Some((ref en, ef, summen)) = eltern_info {
+                    ZugZusatz::StapelKind { eltern_name: en.as_str(), eltern_farbe: ef, ist_summen: summen, erstes_kind: false }
+                } else if let Some(kit) = drumkit.as_mut().filter(|k| kit_aktiv && !k.klaenge.is_empty()) {
+                    let zeilen = kit.klaenge.len();
+                    ZugZusatz::KitSumme { aufgeklappt: &mut kit.aufgeklappt, zeilen }
+                } else if inst_neben > 0 || !neben_ausgaenge.is_empty() {
+                    ZugZusatz::MultiOutEltern { verfuegbar: inst_neben, aktiv: neben_ausgaenge.len() }
+                } else {
+                    ZugZusatz::Keine
+                };
+                kanalzug(ui, rect, ZugArt::Spur, k.clone(), kanal, name, farbe, mith, zusatz, rechte, ausgewaehlt, &umfeld, &mut aktionen);
+            }
+        }
+        KanalId::KitZeile { spur, klang } => {
+            if let Some(sp) = projekt.spur_mut(spur) {
+                let ef = sp.ist_eingefroren();
+                let eltern_name = sp.name.clone();
+                let eltern_farbe = sp.farbe;
+                if let Some(kl) = sp.drumkit.as_mut().and_then(|k| k.klaenge.iter_mut().find(|x| &x.id == klang)) {
+                    let mut farbe = eltern_farbe;
+                    let rechte = ZugRechte { kann_instrument: false, eingefroren_voll: ef, inst_eingefroren: ef };
+                    let zusatz = ZugZusatz::KitZeile { eltern_name: &eltern_name, eltern_farbe, erste_zeile: false };
+                    kanalzug(ui, rect, ZugArt::KitZeile, k.clone(), &mut kl.kanal, &mut kl.name, &mut farbe, None, zusatz, rechte, ausgewaehlt, &umfeld, &mut aktionen);
                 }
             }
-        } else {
-            let cursor = if insert_verboten && insert_ziel.is_none() {
-                egui::CursorIcon::NotAllowed
-            } else if kopieren {
-                egui::CursorIcon::Copy
-            } else {
-                egui::CursorIcon::Grabbing
-            };
-            ui.ctx().set_cursor_icon(cursor);
-            let fg = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("osynth-mixer-insert-drag")));
-            if let Some(abl) = &insert_ziel {
-                crate::spuren::einfuegelinie(&fg, abl.linie_x0, abl.linie_x1, abl.linie_y);
-            }
-            if let Some(pos) = zeiger {
-                let ppp = ui.pixels_per_point();
-                let font = theme::schrift_medium(theme::FS_NEBEN);
-                let plus_b = if kopieren { widgets::textbreite(ui, "+ ", font.clone()) } else { 0.0 };
-                let name_b = widgets::textbreite(ui, &z.name, font.clone());
-                let chip_b = (plus_b + name_b + theme::abstand::M * 2.0).clamp(56.0, 148.0);
-                let cr = ui.ctx().content_rect();
-                let cx = (pos.x + 12.0).clamp(cr.left() + 4.0, (cr.right() - chip_b - 4.0).max(cr.left() + 4.0));
-                let cy = (pos.y - SLOT_H * 0.5).clamp(cr.top() + 4.0, (cr.bottom() - SLOT_H - 4.0).max(cr.top() + 4.0));
-                let chip = Rect::from_min_size(pos2(cx, cy), vec2(chip_b, SLOT_H));
-                fg.rect_filled(chip, theme::ecke_m(), theme::HEAD);
-                let rand = if kopieren { theme::AKZENT } else { theme::FENSTER_RAND };
-                fg.rect_stroke(chip, theme::ecke_m(), theme::strich(ppp, rand), egui::StrokeKind::Inside);
-                let mut tx = chip.left() + theme::abstand::M;
-                if kopieren {
-                    fg.text(pos2(tx, chip.center().y), Align2::LEFT_CENTER, "+", font.clone(), theme::AKZENT);
-                    tx += plus_b;
+        }
+        KanalId::NebenAusgang { spur, ausgang } => {
+            if let Some(sp) = projekt.spur_mut(spur) {
+                let ef = sp.ist_eingefroren();
+                let eltern_farbe = sp.farbe;
+                if let Some(na) = sp.neben_ausgaenge.iter_mut().find(|a| &a.id == ausgang) {
+                    let rechte = ZugRechte { kann_instrument: false, eingefroren_voll: ef, inst_eingefroren: ef };
+                    let zusatz = ZugZusatz::NebenAusgang { eltern_farbe, erster: false };
+                    kanalzug(ui, rect, ZugArt::NebenAusgang, k.clone(), &mut na.kanal, &mut na.name, &mut na.farbe, None, zusatz, rechte, ausgewaehlt, &umfeld, &mut aktionen);
                 }
-                widgets::text_gekuerzt(
-                    &fg,
-                    Rect::from_x_y_ranges(tx..=(chip.right() - theme::abstand::M).max(tx), chip.y_range()),
-                    Align2::LEFT_CENTER,
-                    &z.name,
-                    font,
-                    theme::T_HI,
+            }
+        }
+        KanalId::Bus(id) => {
+            if let Some(bus) = projekt.busse.iter_mut().find(|b| &b.id == id) {
+                kanalzug(
+                    ui,
+                    rect,
+                    ZugArt::Bus,
+                    k.clone(),
+                    &mut bus.kanal,
+                    &mut bus.name,
+                    &mut bus.farbe,
+                    None,
+                    ZugZusatz::ImArrangement(&mut bus.im_arrangement),
+                    ZugRechte::default(),
+                    ausgewaehlt,
+                    &umfeld,
+                    &mut aktionen,
                 );
             }
         }
-    } else if ziehen_roh.is_none()
-        && let Some(nz) = neuer_zug
-    {
-        ui.ctx().data_mut(|d| d.insert_temp(insert_ziehen_id(), nz));
+        KanalId::Master => {
+            let mut master_name = "Master".to_string();
+            let mut master_farbe = 0u8;
+            kanalzug(
+                ui,
+                rect,
+                ZugArt::Master,
+                KanalId::Master,
+                &mut projekt.master,
+                &mut master_name,
+                &mut master_farbe,
+                None,
+                ZugZusatz::ImArrangement(&mut projekt.master_im_arrangement),
+                ZugRechte::default(),
+                ausgewaehlt,
+                &umfeld,
+                &mut aktionen,
+            );
+        }
     }
-
-    crate::bus_frage::zeigen(ui.ctx(), projekt, auswahl);
+    let mut neuer_zug = None;
+    let mut insert_ziel = None;
+    let mut insert_verboten = false;
+    let (send_geklickt, ausgang_geklickt) = aktionen_ausfuehren(ui.ctx(), projekt, auswahl, aktionen, &mut neuer_zug, &mut insert_ziel, &mut insert_verboten);
+    insert_zug_melden(ui.ctx(), neuer_zug, insert_ziel, insert_verboten);
+    InspektorZugAntwort { send_geklickt, ausgang_geklickt }
 }
 
 fn neuer_send(ziel: String, pegel_db: f64) -> Send {
@@ -1297,10 +1601,10 @@ fn kanalzug(
     u: &Umfeld,
     aktionen: &mut Vec<Aktion>,
 ) {
-    let id = Id::unique(("kanalzug", k.pegel_id()));
+    let id = Id::unique(("kanalzug", u.id_salz, k.pegel_id()));
     let ppp = ui.pixels_per_point();
     let flaeche = ui.interact(rect, id, Sense::click());
-    if flaeche.clicked() {
+    if flaeche.clicked() && u.auswahl_bei_klick {
         aktionen.push(Aktion::Auswahl(k.clone()));
     }
     let p = ui.painter().clone();
@@ -1357,7 +1661,7 @@ fn kanalzug(
         // --- EQ-Vorschau (wie in Logic): Kurve des ersten Kanal-EQ, sonst leeres Feld „EQ“
         if crate::eigen::eq_feld_sichtbar(kanal) {
             let h = crate::eigen::eq_feld_hoehe(rect.height());
-            crate::eigen::eq_feld(ui, zeile(y, h), id.with("eq"), kanal);
+            crate::eigen::eq_feld(ui, zeile(y, h), id.with("eq"), &k, kanal, u.label_praefix);
             y += h;
         }
 
@@ -1366,7 +1670,7 @@ fn kanalzug(
         let sichtbar = u.sichtbar_plaetze;
         let gesamt_plaetze = insert_gesamt(kanal, rechte.eingefroren_voll, sichtbar);
         let max_erster = gesamt_plaetze.saturating_sub(sichtbar);
-        let mut sc = insert_scroll_lesen(ui.ctx(), k.pegel_id());
+        let mut sc = insert_scroll_lesen(ui.ctx(), u.id_salz, k.pegel_id());
         let sc_alt = sc;
         sc.erster = sc.erster.min(max_erster);
 
@@ -1475,6 +1779,7 @@ fn kanalzug(
                         linie_x0: l,
                         linie_x1: rr,
                         linie_y,
+                        sichtbar,
                     }));
                 }
             } else {
@@ -1489,7 +1794,7 @@ fn kanalzug(
         let unten_mehr = gesamt_plaetze.saturating_sub(sc.erster + sichtbar);
         if oben_mehr > 0 {
             let resp = ui.interact(oben_r, id.with("inserts-oben"), Sense::click());
-            let label = format!("Weitere Inserts oben ({name})");
+            let label = format!("{}Weitere Inserts oben ({name})", u.label_praefix);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
             let aktiv = resp.hovered() && u.ziehen.is_none();
             if aktiv {
@@ -1509,23 +1814,13 @@ fn kanalzug(
         }
 
         let insert_art = if matches!(zusatz, ZugZusatz::Ordner { .. }) { ZugArt::Bus } else { art };
-        let mut entfernen_idx: Option<usize> = None;
         let mut eingefuegt: Option<bool> = None;
         for rel in 0..sichtbar {
             let idx = sc.erster + rel;
             let sr = zeile(slots_y + rel as f32 * SLOT_SCHRITT, SLOT_H);
-            match insert_slot(ui, sr, id, &k, name.as_str(), idx, kanal, rechte, u, insert_art, aktionen) {
-                Some(SlotAktion::Entfernen(e)) => entfernen_idx = Some(e),
-                Some(SlotAktion::Eingefuegt { instrument }) => eingefuegt = Some(instrument),
-                None => {}
+            if let Some(SlotAktion::Eingefuegt { instrument }) = insert_slot(ui, sr, id, &k, name.as_str(), idx, kanal, rechte, u, insert_art, aktionen) {
+                eingefuegt = Some(instrument);
             }
-        }
-        if let Some(e) = entfernen_idx
-            && e < kanal.geraete.len()
-        {
-            kanal.geraete.remove(e);
-            let neu_max = insert_gesamt(kanal, rechte.eingefroren_voll, sichtbar).saturating_sub(sichtbar);
-            sc.erster = sc.erster.min(neu_max);
         }
         if let Some(inst) = eingefuegt {
             let neu_gesamt = insert_gesamt(kanal, rechte.eingefroren_voll, sichtbar);
@@ -1544,7 +1839,7 @@ fn kanalzug(
 
         if unten_mehr > 0 {
             let resp = ui.interact(unten_r, id.with("inserts-unten"), Sense::click());
-            let label = format!("Weitere Inserts unten ({name})");
+            let label = format!("{}Weitere Inserts unten ({name})", u.label_praefix);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
             let aktiv = resp.hovered() && u.ziehen.is_none();
             if aktiv {
@@ -1576,7 +1871,7 @@ fn kanalzug(
         }
 
         if sc.erster != sc_alt.erster || (sc.rest - sc_alt.rest).abs() > f32::EPSILON || sc.auto_zeit != sc_alt.auto_zeit {
-            insert_scroll_setzen(ui.ctx(), k.pegel_id(), sc);
+            insert_scroll_setzen(ui.ctx(), u.id_salz, k.pegel_id(), sc);
         }
         y = unten_r.bottom() + theme::abstand::XXS;
 
@@ -1602,11 +1897,11 @@ fn kanalzug(
                                 ui.set_min_width(140.0);
                                 for (n, r) in rest.iter().enumerate() {
                                     let (zr, _) = ui.allocate_exact_size(vec2(132.0, theme::H_S), Sense::hover());
-                                    send_balken(ui, zr, id.with(("send-mehr", n)), r, &k, kanal, u);
+                                    send_balken(ui, zr, id.with(("send-mehr", n)), r, &k, name.as_str(), kanal, u, aktionen);
                                 }
                             });
                     } else {
-                        send_balken(ui, sr, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+                        send_balken(ui, sr, id.with(("send", j)), &u.returns[j], &k, name.as_str(), kanal, u, aktionen);
                     }
                 }
             } else {
@@ -1640,13 +1935,13 @@ fn kanalzug(
                                     for (n, r) in rest.iter().enumerate() {
                                         let (zelle, _) = ui.allocate_exact_size(vec2(40.0, 46.0), Sense::hover());
                                         let m = pos2(zelle.center().x, zelle.top() + 15.0);
-                                        send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, kanal, u);
+                                        send_regler(ui, Rect::from_center_size(m + vec2(0.0, 6.0), vec2(40.0, 42.0)), m, id.with(("send-mehr", n)), r, &k, name.as_str(), kanal, u, aktionen);
                                     }
                                 });
                             });
                     } else {
                         let flaeche = Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0));
-                        send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, kanal, u);
+                        send_regler(ui, flaeche, mitte, id.with(("send", j)), &u.returns[j], &k, name.as_str(), kanal, u, aktionen);
                     }
                 }
             }
@@ -1683,6 +1978,9 @@ fn kanalzug(
                 Ausgang::Bus(b) => u.busse.iter().find(|(i, _)| i == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
             };
             let resp = widgets::auswahlfeld(ui, aus_rect, id.with("ausgang"), &text);
+            if resp.clicked() {
+                aktionen.push(Aktion::AusgangGeklickt);
+            }
             egui::Popup::menu(&resp)
                 .frame(malen::menue_rahmen())
                 .gap(theme::abstand::XS)
@@ -1751,7 +2049,7 @@ fn kanalzug(
             let fz = Rect::from_x_y_ranges(l..=rr, y..=fz_unten);
             let fr = widgets::fader_zone(ui, fz, id.with("fader"), &mut db, ausgewaehlt, &pegel);
             regler::bedient(ui.ctx(), &fr, &kid, &AutomationsZiel::Lautstaerke, db_gezeigt, db, &mut kanal.lautstaerke_db);
-            let titel = format!("Fader {name}");
+            let titel = format!("{}Fader {name}", u.label_praefix);
             fr.widget_info(|| egui::WidgetInfo::slider(true, db, titel.clone()));
         }
     }
@@ -1799,7 +2097,8 @@ fn kanalzug(
                 format!("Drum-Kit-Zeilen aufklappen ({zeilen})")
             };
             let kr = ui.interact(klapp_rect, id.with("kit-klapp"), Sense::click());
-            kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
+            let klabel = format!("{}{tipp}", u.label_praefix);
+            kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, klabel.clone()));
             if kr.is_pointer_button_down_on() {
                 p.rect_filled(klapp_rect, 0.0, theme::deckend(theme::SCHWARZ, 0.16));
             } else if kr.hovered() {
@@ -1819,7 +2118,8 @@ fn kanalzug(
                 format!("Stapel einklappen ({kinder})")
             };
             let kr = ui.interact(klapp_rect, id.with("ordner-klapp"), Sense::click());
-            kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tipp.clone()));
+            let klabel = format!("{}{tipp}", u.label_praefix);
+            kr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, klabel.clone()));
             if kr.is_pointer_button_down_on() {
                 p.rect_filled(klapp_rect, 0.0, theme::deckend(theme::SCHWARZ, 0.16));
             } else if kr.hovered() {
@@ -1837,7 +2137,8 @@ fn kanalzug(
             let kb = 16.0;
             let plus_r = Rect::from_min_size(pos2(name_r.right() - kb - 2.0, name_r.center().y - kb * 0.5), vec2(kb, kb));
             let pr = ui.interact(plus_r, id.with("multiout-plus"), if kann_plus { Sense::click() } else { Sense::hover() });
-            pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, kann_plus, "Neben-Ausgang hinzufügen"));
+            let plabel = format!("{}Neben-Ausgang hinzufügen", u.label_praefix);
+            pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, kann_plus, plabel.clone()));
             if kann_plus && pr.is_pointer_button_down_on() {
                 p.rect_filled(plus_r, theme::ecke_s(), theme::deckend(theme::SCHWARZ, 0.18));
             } else if kann_plus && pr.hovered() {
@@ -1854,7 +2155,8 @@ fn kanalzug(
             if *aktiv > 0 {
                 let minus_r = Rect::from_min_size(pos2(plus_r.left() - kb - 1.0, name_r.center().y - kb * 0.5), vec2(kb, kb));
                 let mr = ui.interact(minus_r, id.with("multiout-minus"), Sense::click());
-                mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Neben-Ausgang entfernen"));
+                let mlabel = format!("{}Neben-Ausgang entfernen", u.label_praefix);
+                mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, mlabel.clone()));
                 if mr.is_pointer_button_down_on() {
                     p.rect_filled(minus_r, theme::ecke_s(), theme::deckend(theme::SCHWARZ, 0.18));
                 } else if mr.hovered() {
@@ -1880,7 +2182,7 @@ fn kanalzug(
     if art != ZugArt::Master {
         let klick_r = Rect::from_x_y_ranges(klapp_rect.right().max(name_r.left())..=rechts_ende, name_r.y_range());
         let nr = ui.interact(klick_r, name_id.with("klick"), Sense::click());
-        if nr.clicked() {
+        if nr.clicked() && u.auswahl_bei_klick {
             aktionen.push(Aktion::Auswahl(k.clone()));
         }
         if nr.double_clicked() {
@@ -1985,7 +2287,6 @@ fn scroll_pfeil(p: &egui::Painter, rect: Rect, nach_oben: bool, farbe: egui::Col
 }
 
 enum SlotAktion {
-    Entfernen(usize),
     Eingefuegt { instrument: bool },
 }
 
@@ -2016,10 +2317,11 @@ fn insert_slot(
         let pl_umgangen = kanal.geraete[i].umgangen;
         let pl_eigen = kanal.geraete[i].eigen.is_some();
         let geraet_eingefroren = rechte.eingefroren_voll || (rechte.inst_eingefroren && pl_inst);
+        let kann_popout = geraete::hat_fenster(&kanal.geraete[i]);
         let slot_id = kanal_ui_id.with(("slot-pl", pl_id.as_str()));
         let sense = if geraet_eingefroren { Sense::click() } else { Sense::click_and_drag() };
         let resp = ui.interact(rect, slot_id, sense);
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !geraet_eingefroren, format!("Insert {kanal_name}: {pl_name}")));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !geraet_eingefroren, format!("{}Insert {kanal_name}: {pl_name}", u.label_praefix)));
 
         // Plugin aus der Leiste hierher gezogen?
         let ablage = !zieht_insert && !rechte.eingefroren_voll && crate::spuren::plugin_hover(&resp).is_some();
@@ -2027,7 +2329,7 @@ fn insert_slot(
             && !rechte.eingefroren_voll
             && let Some(info) = crate::spuren::plugin_release(&resp)
         {
-            geraete::plugin_einfuegen(kanal, &info, Some(i.min(anzahl)));
+            geraete::plugin_einfuegen_fuer(ui.ctx(), k, kanal, &info, Some(i.min(anzahl)));
             return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
         }
 
@@ -2098,17 +2400,32 @@ fn insert_slot(
         } else {
             resp
         };
-        // ein Klick öffnet das Fenster, bei eigenen Geräten wie bei fremden Plugins (Steven,
-        // 1.12.; Schalter: `eigen::INSERT_EINFACHKLICK_OEFFNET`)
-        if !zieht_insert && resp.clicked() {
+        // OSY-120 & OSY-118: Alt+Klick entfernt (mit Undo + Zustand), Strg+Klick umgeht,
+        // Klick öffnet Fenster bzw. zeigt Geräte-Reiter; Ziehschwelle trennt Klick von Ziehen.
+        let unter_schwelle = ui.input(|inp| match (inp.pointer.press_origin(), inp.pointer.interact_pos()) {
+            (Some(a), Some(b)) => a.distance(b) < ZIEH_SCHWELLE,
+            _ => true,
+        });
+        let mods = ui.input(|inp| inp.modifiers);
+        if !zieht_insert && unter_schwelle && resp.clicked() {
             let ueber_knopf = resp.interact_pointer_pos().is_some_and(|q| knopf.contains(q));
             if ueber_knopf {
-                kanal.geraete[i].umgangen = !kanal.geraete[i].umgangen;
+                if !geraet_eingefroren {
+                    kanal.geraete[i].umgangen = !kanal.geraete[i].umgangen;
+                }
+            } else if mods.alt && !mods.command {
+                if !geraet_eingefroren {
+                    insert_entfernen_anfordern(ui.ctx(), InsertEntfernenAuftrag { kanal: k.clone(), plugin_id: pl_id.clone(), ersetzen: None });
+                }
+            } else if (mods.command || mods.ctrl) && !mods.alt {
+                if !geraet_eingefroren {
+                    kanal.geraete[i].umgangen = !kanal.geraete[i].umgangen;
+                }
             } else if !pl_eigen || crate::eigen::INSERT_EINFACHKLICK_OEFFNET || resp.double_clicked() {
-                geraete::fenster_oeffnen_von(u.engine, ui.ctx(), &kanal.geraete[i]);
+                geraete::insert_oeffnen(u.engine, ui.ctx(), k, &kanal.geraete[i]);
             }
         }
-        let mut entfernen = false;
+        let mut ersetzen_oeffnen = false;
         let fehler = matches!(zustand, Some(osynth_engine::PluginZustand::Fehler(_)));
         resp.context_menu(|ui| {
             malen::menue_buendig(ui);
@@ -2119,22 +2436,32 @@ fn insert_slot(
                 }
                 malen::menue_trenner(ui);
             }
-            if malen::menue_eintrag(ui, "Fenster öffnen", "", true).clicked() {
+            if kann_popout && malen::menue_eintrag(ui, "Fenster öffnen", "", true).clicked() {
                 geraete::fenster_oeffnen_von(u.engine, ui.ctx(), &kanal.geraete[i]);
                 ui.close();
             }
+            if malen::menue_eintrag(ui, "Ersetzen …", "", !geraet_eingefroren).clicked() {
+                ersetzen_oeffnen = true;
+                ui.close();
+            }
             let umg = kanal.geraete[i].umgangen;
-            if malen::menue_eintrag(ui, "Umgehen", if umg { malen::HAKEN } else { "" }, !geraet_eingefroren).clicked() {
+            if malen::menue_eintrag(ui, "Umgehen", if umg { malen::HAKEN } else { "Strg+Klick" }, !geraet_eingefroren).clicked() {
                 kanal.geraete[i].umgangen = !umg;
                 ui.close();
             }
             malen::menue_trenner(ui);
-            if malen::menue_eintrag(ui, "Entfernen", "", !geraet_eingefroren).clicked() {
-                entfernen = true;
+            if malen::menue_eintrag(ui, "Entfernen", "Alt+Klick", !geraet_eingefroren).clicked() {
+                insert_entfernen_anfordern(ui.ctx(), InsertEntfernenAuftrag { kanal: k.clone(), plugin_id: pl_id.clone(), ersetzen: None });
                 ui.close();
             }
         });
-        return entfernen.then_some(SlotAktion::Entfernen(i));
+        if ersetzen_oeffnen {
+            geraete::plugin_ersetzen_oeffnen(ui.ctx(), resp.id);
+        }
+        if let Some(info) = geraete::plugin_ersetzen_auswahl(&resp, art == ZugArt::Spur) {
+            insert_entfernen_anfordern(ui.ctx(), InsertEntfernenAuftrag { kanal: k.clone(), plugin_id: pl_id.clone(), ersetzen: Some(info) });
+        }
+        return None;
     }
 
     // Leerer Platz (bei `i == anzahl` und nicht voll eingefroren der aktive „+“-Platz)
@@ -2142,14 +2469,14 @@ fn insert_slot(
     let aktiv_leer = i == anzahl && !rechte.eingefroren_voll;
     let resp = ui.interact(rect, slot_id, if aktiv_leer { Sense::click() } else { Sense::hover() });
     if aktiv_leer {
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Insert hinzufügen ({kanal_name})")));
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{}Insert hinzufügen ({kanal_name})", u.label_praefix)));
     }
     let ablage = !zieht_insert && !rechte.eingefroren_voll && crate::spuren::plugin_hover(&resp).is_some();
     if !zieht_insert
         && !rechte.eingefroren_voll
         && let Some(info) = crate::spuren::plugin_release(&resp)
     {
-        geraete::plugin_einfuegen(kanal, &info, None);
+        geraete::plugin_einfuegen_fuer(ui.ctx(), k, kanal, &info, None);
         return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
     }
     let bg = if !zieht_insert && aktiv_leer && resp.hovered() {
@@ -2163,7 +2490,7 @@ fn insert_slot(
             widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_2);
         }
         if let Some(info) = geraete::plugin_auswahl(&resp, art == ZugArt::Spur) {
-            geraete::plugin_einfuegen(kanal, &info, None);
+            geraete::plugin_einfuegen_fuer(ui.ctx(), k, kanal, &info, None);
             return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
         }
     }
@@ -2176,14 +2503,15 @@ fn insert_slot(
 /// Send-Regler für einen Return-Bus. Ohne `Send` im Modell steht er auf −∞; beim ersten
 /// Bewegen entsteht der Eintrag.
 #[allow(clippy::too_many_arguments)]
-fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(String, String), k: &KanalId, kanal: &mut Kanal, u: &Umfeld) {
+fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(String, String), k: &KanalId, kanal_name: &str, kanal: &mut Kanal, u: &Umfeld, aktionen: &mut Vec<Aktion>) {
     let p = ui.painter().clone();
     let (ret_id, ret_name) = (ret.0.as_str(), ret.1.as_str());
+    let hervorgehoben = u.send_hervorgehoben == Some(ret_id);
     let label_pos = pos2(mitte.x, mitte.y + 14.0 + 7.0);
     let mut stil = ReglerStil::mixer(false);
     let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
     let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
-    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), theme::T_3);
+    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), if hervorgehoben { theme::AKZENT } else { theme::T_3 });
     if !erlaubt {
         stil.gedimmt = true;
         widgets::regler_zeichnen(&p, mitte, 0.0, &stil);
@@ -2196,6 +2524,9 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
             stil.wert_farbe = theme::AMBER;
         }
     }
+    if hervorgehoben {
+        stil.wert_farbe = theme::AKZENT;
+    }
     let alt_db = idx.map(|i| kanal.sends[i].pegel_db).unwrap_or(widgets::STILLE_DB);
     // Automation (OSY-21): bei Read den Kurvenwert zeigen, Bewegungen melden
     let send_ziel = idx.map(|i| osynth_modell::AutomationsZiel::Send { send: kanal.sends[i].id.clone() });
@@ -2203,6 +2534,13 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
     let mut v = widgets::db_zu_weg(gezeigt_db) as f64;
     // Doppelklick/Strg-Klick: zurück auf −∞ (wie Ableton)
     let resp = widgets::regler(ui, flaeche, mitte, id, &mut v, 0.0, &stil);
+    if !u.label_praefix.is_empty() {
+        let label = format!("{}Send {kanal_name}: {ret_name}", u.label_praefix);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    }
+    if resp.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt) {
+        aktionen.push(Aktion::SendGeklickt(ret_id.to_string()));
+    }
     let mut neu_db = gezeigt_db;
     if resp.changed() {
         neu_db = widgets::db_runden(widgets::weg_zu_db(v as f32));
@@ -2257,9 +2595,10 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
 /// Vorschlag `mixer-sends-balken`: waagerechter Send-Balken (Busname links, dB rechts, Füllung
 /// zeigt Pegel und Vor-Fader-Farbe). Ziehen regelt den Pegel, Doppelklick setzt auf −∞.
 #[allow(clippy::too_many_arguments)]
-fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &KanalId, kanal: &mut Kanal, u: &Umfeld) {
+fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &KanalId, kanal_name: &str, kanal: &mut Kanal, u: &Umfeld, aktionen: &mut Vec<Aktion>) {
     let p = ui.painter().clone();
     let (ret_id, ret_name) = (ret.0.as_str(), ret.1.as_str());
+    let hervorgehoben = u.send_hervorgehoben == Some(ret_id);
     let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
     let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
     p.rect_filled(rect, theme::ecke_s(), theme::WELL);
@@ -2274,6 +2613,16 @@ fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &Kana
     let gezeigt_db = send_ziel.as_ref().map(|z| crate::automation::regler::zeigen(ui.ctx(), k.pegel_id(), z, alt_db)).unwrap_or(alt_db);
     let mut v = widgets::db_zu_weg(gezeigt_db) as f64;
     let resp = ui.interact(rect, id, Sense::click_and_drag());
+    if !u.label_praefix.is_empty() {
+        let label = format!("{}Send {kanal_name}: {ret_name}", u.label_praefix);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    }
+    if resp.clicked() && !ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt) {
+        aktionen.push(Aktion::SendGeklickt(ret_id.to_string()));
+    }
+    if hervorgehoben {
+        malen::rahmen(&p, rect, theme::RADIUS_S, theme::AKZENT);
+    }
     let mut geaendert = false;
     if resp.dragged() {
         let d = resp.drag_delta();

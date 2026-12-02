@@ -70,10 +70,10 @@ fn pianoroll_strg_rad_zoomt_waagrecht_mit_alt_senkrecht() {
 fn arrangement_rad_scrollt() {
     let mut a = app();
     a.spur("MIDI-Spur");
-    for _ in 0..6 {
-        a.taste(Key::ArrowRight, STRG);
-    }
     let p = a.in_spur(0, 2.0);
+    for _ in 0..8 {
+        rad(&mut a, p, STRG);
+    }
     let l0 = a.app().arrangement().achse.links;
     rad_um(&mut a, p, Modifiers::SHIFT, -3.0);
     let l1 = a.app().arrangement().achse.links;

@@ -358,6 +358,10 @@ fn mixer_eq_feld_und_insert() {
     assert_eq!(p.projekt().spuren[0].kanal.geraete.len(), 1);
     assert!(p.projekt().master.geraete.is_empty());
     let id = p.geraet().id.clone();
+    // OSY-118: Beim Einfügen kommt der Geräte-Reiter nach vorn, es öffnet sich kein Fenster
+    assert!(p.gibt_es("Kanal-EQ Kurve"), "Geräte-Reiter sollte nach dem Einfügen sichtbar sein");
+    assert!(!eigen::ist_offen(&p.h.ctx, &id), "Beim Einfügen darf kein schwebendes Fenster aufgehen");
+    p.klick_auf("Mixer");
     // Das Feld zeigt jetzt die Kurve; ein einzelner Klick fügt nichts mehr ein und öffnet nichts
     let feld = p.rect("Kanal-EQ öffnen");
     p.klick(feld.center());

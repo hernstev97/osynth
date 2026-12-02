@@ -31,22 +31,49 @@ fn naechstes_bild(a: &hilfe::Probe) -> std::time::Duration {
     a.h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
 }
 
+const STRG_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+fn zoom_rad(a: &mut hilfe::Probe, rasten: f32, mods: Modifiers) {
+    let r = a.app().arrangement().spur_lage(0).expect("Spur");
+    // exakt bei Takt 1 (x_von(0.0)) zoomen, damit `achse.links == 0.0` bleibt
+    let p = pos2(r.min.x, r.center().y);
+    a.hin(p);
+    a.h.event(Event::ModifiersChanged(mods));
+    for _ in 0..3 {
+        a.h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, rasten),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: mods,
+        });
+        a.h.step();
+    }
+    a.schritte(16);
+    a.h.event(Event::ModifiersChanged(Modifiers::NONE));
+    a.schritte(2);
+}
+
 #[test]
-fn senkrecht_zoomen_mit_strg_pfeil() {
+fn senkrecht_zoomen_mit_strg_alt_rad_und_pfeile_zoomen_nicht() {
     let mut a = app();
     a.spur("MIDI-Spur");
     let v0 = a.app().arrangement().v_zoom;
     let h0 = a.app().arrangement().spur_lage(0).unwrap().height();
+    // OSY-123: Strg+↑/↓ zoomt nicht mehr (ist jetzt Transponieren)
     a.taste(Key::ArrowDown, STRG);
+    a.taste(Key::ArrowUp, STRG);
+    assert_eq!(a.app().arrangement().v_zoom, v0, "Strg+↑/↓ darf nicht mehr zoomen");
+    // Strg+Alt+Rad zoomt senkrecht hinein und heraus
+    zoom_rad(&mut a, 2.0, STRG_ALT);
     let v1 = a.app().arrangement().v_zoom;
-    assert!(v1 > v0 * 1.2, "Strg+↓ zoomt nicht hinein: {v0} → {v1}");
+    assert!(v1 > v0 * 1.1, "Strg+Alt+Rad zoomt nicht hinein: {v0} → {v1}");
     assert!(a.app().arrangement().spur_lage(0).unwrap().height() > h0);
-    a.taste(Key::ArrowUp, STRG);
-    a.taste(Key::ArrowUp, STRG);
-    assert!(a.app().arrangement().v_zoom < v0, "Strg+↑ zoomt nicht heraus");
+    zoom_rad(&mut a, -4.0, STRG_ALT);
+    assert!(a.app().arrangement().v_zoom < v0, "Strg+Alt+Rad zoomt nicht heraus");
     // Grenzen
-    for _ in 0..20 {
-        a.taste(Key::ArrowDown, STRG);
+    for _ in 0..25 {
+        zoom_rad(&mut a, 2.0, STRG_ALT);
     }
     assert_eq!(a.app().arrangement().v_zoom, osynth::arrangement::V_ZOOM_MAX);
     // ↓ ohne Strg wählt weiter die Spur (kein Zoom)
@@ -128,11 +155,11 @@ fn bildlaufleisten() {
     for _ in 0..6 {
         a.spur("Audiospur");
     }
-    for _ in 0..3 {
-        a.taste(Key::ArrowDown, STRG);
-    }
     for _ in 0..6 {
-        a.taste(Key::ArrowRight, STRG);
+        zoom_rad(&mut a, 1.0, STRG_ALT);
+    }
+    for _ in 0..10 {
+        zoom_rad(&mut a, 1.0, STRG);
     }
     let (w, s) = a.app().arrangement().bildlauf_lage();
     assert_eq!(a.app().arrangement().achse.links, 0.0);
@@ -164,8 +191,8 @@ fn mitlaufen_an_und_aus() {
     let mut a = app();
     a.spur("MIDI-Spur");
     // stark hineinzoomen: nur gut zwei Schläge sichtbar
-    for _ in 0..14 {
-        a.taste(Key::ArrowRight, STRG);
+    for _ in 0..24 {
+        zoom_rad(&mut a, 1.0, STRG);
     }
     assert!(a.app().arrangement().mitlaufen, "Mitlaufen ist anfangs an (Logic)");
     a.taste(Key::Space, Modifiers::NONE);
@@ -201,11 +228,11 @@ fn gezoomt() -> hilfe::Probe {
     for _ in 0..6 {
         a.spur("Audiospur");
     }
-    for _ in 0..3 {
-        a.taste(Key::ArrowDown, STRG);
-    }
     for _ in 0..6 {
-        a.taste(Key::ArrowRight, STRG);
+        zoom_rad(&mut a, 1.0, STRG_ALT);
+    }
+    for _ in 0..10 {
+        zoom_rad(&mut a, 1.0, STRG);
     }
     a.hin(pos2(700.0, 30.0));
     a.schritte(bilder(BILDLAUF_STEHZEIT + BILDLAUF_BLENDE) + 10);
@@ -293,15 +320,15 @@ fn clips_unter_der_ausgeblendeten_bildlaufleiste_bleiben_bedienbar() {
     }
     a.midi_clip(0, 1.0);
     // hineinzoomen, bis der Clip (Takt 1) rechts aus dem Bild läuft und die Spuren unten
-    for _ in 0..3 {
-        a.taste(Key::ArrowDown, STRG);
+    for _ in 0..6 {
+        zoom_rad(&mut a, 1.0, STRG_ALT);
     }
     for _ in 0..30 {
         let (_, s) = a.app().arrangement().bildlauf_lage();
         if a.app().arrangement().x_von(4.0) > s.max.x + 20.0 {
             break;
         }
-        a.taste(Key::ArrowRight, STRG);
+        zoom_rad(&mut a, 1.0, STRG);
     }
     a.taste(Key::Escape, Modifiers::NONE);
     a.hin(pos2(700.0, 30.0));

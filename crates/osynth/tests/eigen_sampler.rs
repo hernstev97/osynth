@@ -65,7 +65,13 @@ fn osy99_sampler_ui_optimiert_slice_midi_undo_und_neustart() {
     assert_eq!(a.app().projekt().spuren[0].art, SpurArt::Midi);
     let pid = a.app().projekt().spuren[0].kanal.geraete[0].id.clone();
     assert!(a.app().projekt().spuren[0].kanal.geraete[0].instrument);
-    assert!(osynth::eigen::ist_offen(&a.h.ctx, &pid), "Sampler-Fenster öffnet direkt");
+    // OSY-118: Beim Einfügen kommt der Geräte-Reiter nach vorn, kein schwebendes Fenster
+    assert!(!osynth::eigen::ist_offen(&a.h.ctx, &pid), "Beim Einfügen öffnet noch kein schwebendes Sampler-Fenster");
+    assert!(a.wo("Fenster öffnen: OSYNTH Sampler").x > 0.0, "Popout-Knopf im Geräte-Bereich fehlt");
+    // Popout-Knopf öffnet das ausführliche Sampler-Fenster
+    a.klick_auf("Fenster öffnen: OSYNTH Sampler");
+    a.schritte(4);
+    assert!(osynth::eigen::ist_offen(&a.h.ctx, &pid), "Popout öffnet das Sampler-Fenster");
 
     // 2. Sample im Modus „Optimiert“ laden -> projektspeicher + Analyse (A4 = 69, Stille weg, Pegel hoch, Loop gefunden)
     osynth::eigen::sampler::aktion_melden(&a.h.ctx, SamplerAktion::DateiLaden { plugin_id: pid.clone(), pfad: pad_wav.clone(), art: ImportArt::Optimiert });

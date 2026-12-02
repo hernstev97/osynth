@@ -1,14 +1,16 @@
 //! Die zwei kleinen Orte des Kanal-EQ im Designsystem von OSYNTH (`theme.rs`): die Kurzfassung
 //! in der Geräte-Kette ([`kurz`]) und die Vorschau im Kanalzug des Mixers ([`vorschau`]). Das
 //! große Fenster im Aussehen des Vorbilds zeichnen die Nachbarmodule; hier bleibt alles flach.
-use super::{Tat, Zieh, ZiehArt, aendern, art_setzen, band_menue, flanke_setzen, gezeigt, gueltig, zehntel, zustand, zustand_setzen};
-use crate::eigen::Umfeld;
+use super::{
+    BEREICH_NAMEN, BEREICHE, Tat, Zieh, ZiehArt, aendern, art_setzen, band_menue, flanke_setzen, gezeigt, gueltig, zehntel, zustand, zustand_setzen,
+};
+use crate::eigen::{Umfeld, bedien};
 use crate::eigen::kurve::{self, Achsen, RasterArt};
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use osynth_geraete::eq::soll;
-use osynth_modell::{EqBand, EqEinstellung, EqTyp, eq_param};
+use osynth_modell::{EQ_FLANKEN, EqBand, EqEinstellung, EqPhasenmodus, EqTyp, eq_param};
 
 /// Farbe eines Bands in der Kurzfassung: die Reihe der Makrofarben aus `theme.rs`, nach Platz.
 pub fn bandfarbe(platz: u8) -> Color32 {
@@ -41,12 +43,19 @@ pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool
     kurve::linie(&p, &punkte, 1.2, farbe);
 }
 
-/// Kurzfassung in der Geräte-Kette (unter dem Gerätekopf): die Kurve mit ziehbaren Punkten.
-/// Doppelklick öffnet das Fenster.
+/// Kurzfassung in der Geräte-Kette (OSY-118): oben die interaktive Kurve mit ziehbaren
+/// Punkten, darunter eine direkte Bedienzeile für das gewählte Band bzw. die globale Einstellung.
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let ppp = ui.pixels_per_point();
-    let rect = kurve::auf_pixel(rect, ppp);
+    let mit_leiste = rect.height() >= 96.0;
+    let kurve_r = if mit_leiste {
+        kurve::auf_pixel(Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - bedien::REGLER_H - theme::abstand::S)), ppp)
+    } else {
+        kurve::auf_pixel(rect, ppp)
+    };
+    let leiste_r = mit_leiste.then(|| Rect::from_min_max(pos2(rect.left(), rect.bottom() - bedien::REGLER_H), rect.max));
+    let rect = kurve_r;
     let a = achsen_klein(rect, e.bereich_db);
     let did = Id::unique(("osynth-eq-display", u.plugin_id, false));
     let mut z = zustand(&ctx, u);
@@ -238,6 +247,190 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         crate::eigen::oeffnen(&ctx, u.plugin_id);
     } else if hinter.clicked() {
         z.gewaehlt.clear();
+    }
+    if let Some(lr) = leiste_r {
+        let lid = Id::unique(("osynth-eq-kurz-leiste", u.plugin_id));
+        let gap = theme::abstand::S;
+        let feld_y = lr.center().y - bedien::FELD_H * 0.5;
+        let erster = z.gewaehlt.last().copied().filter(|p| e.band(*p).is_some());
+        if let Some(platz) = erster {
+            let b = e.band(platz).cloned().expect("geprüft");
+            let farbe = bandfarbe(platz);
+            let mut x = lr.left();
+            let typ_b = 92.0f32.min((lr.width() * 0.21).max(76.0));
+            let typ_r = Rect::from_min_size(pos2(x, feld_y), vec2(typ_b, bedien::FELD_H));
+            let typ_namen: Vec<&str> = EqTyp::ALLE.iter().map(|t| t.name()).collect();
+            let typ_idx = EqTyp::ALLE.iter().position(|t| *t == b.typ).unwrap_or(0);
+            if let Some(i) = bedien::auswahl(ui, typ_r, lid.with(("typ", platz)), "Kette Band Typ", &typ_namen, typ_idx) {
+                art_setzen(&ctx, e, u, &hinter, platz, EqTyp::ALLE[i]);
+            }
+            x += typ_b + gap;
+            let knopf_b = theme::H_S;
+            let rechts_platz = 2.0 * knopf_b + theme::abstand::XS + gap;
+            let rest = (lr.right() - x - rechts_platz).max(180.0);
+            let sp = ((rest - 2.0 * gap) / 3.0).max(58.0);
+            if let Some(bereich) = eq_param::bereich(eq_param::band(platz, eq_param::FREQUENZ)) {
+                let rr = Rect::from_min_size(pos2(x, lr.top()), vec2(sp, bedien::REGLER_H));
+                let a = bedien::regler(
+                    ui,
+                    rr,
+                    lid.with(("freq", platz)),
+                    &bedien::ReglerDaten {
+                        plugin_id: u.plugin_id,
+                        param_id: eq_param::band(platz, eq_param::FREQUENZ),
+                        name: "Frequenz",
+                        hilfe: "Kette Band Frequenz",
+                        bereich,
+                        modell: b.frequenz,
+                        farbe,
+                        zweipolig: false,
+                        gedimmt: !b.an || u.umgangen,
+                        ersatz: None,
+                    },
+                );
+                if let Some(w) = a.neu {
+                    super::setzen(e, eq_param::band(platz, eq_param::FREQUENZ), gueltig(w, 4));
+                }
+            }
+            x += sp + gap;
+            if b.typ.hat_gain() {
+                if let Some(bereich) = eq_param::bereich(eq_param::band(platz, eq_param::GAIN)) {
+                    let rr = Rect::from_min_size(pos2(x, lr.top()), vec2(sp, bedien::REGLER_H));
+                    let a = bedien::regler(
+                        ui,
+                        rr,
+                        lid.with(("gain", platz)),
+                        &bedien::ReglerDaten {
+                            plugin_id: u.plugin_id,
+                            param_id: eq_param::band(platz, eq_param::GAIN),
+                            name: "Gain",
+                            hilfe: "Kette Band Gain",
+                            bereich,
+                            modell: b.gain_db,
+                            farbe,
+                            zweipolig: true,
+                            gedimmt: !b.an || u.umgangen,
+                            ersatz: None,
+                        },
+                    );
+                    if let Some(w) = a.neu {
+                        super::setzen(e, eq_param::band(platz, eq_param::GAIN), zehntel(w));
+                    }
+                }
+            } else if b.typ.hat_flanke() {
+                let flanken: Vec<String> = EQ_FLANKEN.iter().map(|f| format!("{f} dB/Okt")).collect();
+                let f_refs: Vec<&str> = flanken.iter().map(String::as_str).collect();
+                let f_idx = EQ_FLANKEN.iter().position(|f| *f == b.flanke).unwrap_or(1);
+                let fr = Rect::from_min_size(pos2(x, feld_y), vec2(sp, bedien::FELD_H));
+                if let Some(i) = bedien::auswahl(ui, fr, lid.with(("flanke", platz)), "Kette Band Flanke", &f_refs, f_idx) {
+                    flanke_setzen(&ctx, e, u, &hinter, platz, EQ_FLANKEN[i], false);
+                }
+            }
+            x += sp + gap;
+            if let Some(bereich) = eq_param::bereich(eq_param::band(platz, eq_param::Q)) {
+                let rr = Rect::from_min_size(pos2(x, lr.top()), vec2(sp, bedien::REGLER_H));
+                let a = bedien::regler(
+                    ui,
+                    rr,
+                    lid.with(("q", platz)),
+                    &bedien::ReglerDaten {
+                        plugin_id: u.plugin_id,
+                        param_id: eq_param::band(platz, eq_param::Q),
+                        name: "Q",
+                        hilfe: "Kette Band Q",
+                        bereich,
+                        modell: b.q,
+                        farbe,
+                        zweipolig: false,
+                        gedimmt: !b.an || u.umgangen,
+                        ersatz: None,
+                    },
+                );
+                if let Some(w) = a.neu {
+                    super::setzen(e, eq_param::band(platz, eq_param::Q), gueltig(w, 3));
+                }
+            }
+            let del_r = Rect::from_center_size(pos2(lr.right() - knopf_b * 0.5, lr.center().y), vec2(knopf_b, knopf_b));
+            let pw_r = Rect::from_center_size(pos2(del_r.left() - theme::abstand::XS - knopf_b * 0.5, lr.center().y), vec2(knopf_b, knopf_b));
+            if bedien::zeichen_knopf(
+                ui,
+                pw_r,
+                lid.with(("an", platz)),
+                bedien::Zeichen::Power,
+                if b.an { "Kette Band umgehen" } else { "Kette Band einschalten" },
+                if b.an { farbe } else { theme::T_3 },
+            )
+            .clicked()
+            {
+                aendern(&ctx, e, u, &hinter, eq_param::band(platz, eq_param::AN), if b.an { 0.0 } else { 1.0 });
+            }
+            if bedien::zeichen_knopf(ui, del_r, lid.with(("del", platz)), bedien::Zeichen::Kreuz, "Kette Band löschen", theme::T_2).clicked() {
+                e.band_entfernen(platz);
+                z.gewaehlt.retain(|p| *p != platz);
+            }
+        } else {
+            let mut x = lr.left();
+            let add_b = 64.0;
+            let add_r = Rect::from_min_size(pos2(x, feld_y), vec2(add_b, bedien::FELD_H));
+            if bedien::schalter(ui, add_r, lid.with("add"), "+ Band", "Kette Band hinzufügen", false).clicked() {
+                let wahl = [1000.0, 250.0, 4000.0, 80.0, 8000.0, 500.0, 2000.0, 125.0]
+                    .into_iter()
+                    .find(|f| e.baender.iter().all(|b| (b.frequenz / *f).log2().abs() > 0.35))
+                    .unwrap_or(1000.0);
+                if let Some(platz) = e.band_anlegen(wahl) {
+                    z.gewaehlt = vec![platz];
+                }
+            }
+            x += add_b + gap;
+            let ph_b = 112.0;
+            let ph_r = Rect::from_min_size(pos2(x, feld_y), vec2(ph_b, bedien::FELD_H));
+            if let Some(i) = bedien::auswahl(ui, ph_r, lid.with("phase"), "Kette Phasenmodus", &EqPhasenmodus::NAMEN, e.phasenmodus as usize) {
+                aendern(&ctx, e, u, &hinter, eq_param::PHASENMODUS, i as f64);
+            }
+            x += ph_b + gap;
+            let auto_b = 72.0;
+            let ber_b = 66.0;
+            let aus_b = (lr.right() - x - auto_b - ber_b - 2.0 * gap).max(84.0);
+            if let Some(bereich) = eq_param::bereich(eq_param::AUSGANG) {
+                let rr = Rect::from_min_size(pos2(x, lr.top()), vec2(aus_b, bedien::REGLER_H));
+                let a = bedien::regler(
+                    ui,
+                    rr,
+                    lid.with("ausgang"),
+                    &bedien::ReglerDaten {
+                        plugin_id: u.plugin_id,
+                        param_id: eq_param::AUSGANG,
+                        name: "Ausgang",
+                        hilfe: "Kette Ausgang",
+                        bereich,
+                        modell: e.ausgang_db,
+                        farbe: theme::KNOB_VALUE,
+                        zweipolig: true,
+                        gedimmt: u.umgangen,
+                        ersatz: None,
+                    },
+                );
+                if let Some(w) = a.neu {
+                    super::setzen(e, eq_param::AUSGANG, zehntel(w));
+                }
+            }
+            x += aus_b + gap;
+            let auto_r = Rect::from_min_size(pos2(x, feld_y), vec2(auto_b, bedien::FELD_H));
+            let auto_gezeigt = crate::eigen::zeigen(&ctx, u.plugin_id, eq_param::AUTO_GAIN, if e.auto_gain { 1.0 } else { 0.0 });
+            let auto_an = auto_gezeigt >= 0.5;
+            let auto_resp = bedien::schalter(ui, auto_r, lid.with("auto"), "Auto Gain", "Kette Auto Gain", auto_an);
+            if auto_resp.clicked() {
+                let neu = !auto_an;
+                e.auto_gain = neu;
+                crate::eigen::bedient(&ctx, &auto_resp, u.plugin_id, eq_param::AUTO_GAIN, auto_gezeigt, if neu { 1.0 } else { 0.0 });
+            }
+            x += auto_b + gap;
+            let ber_r = Rect::from_min_size(pos2(x, feld_y), vec2((lr.right() - x).max(52.0), bedien::FELD_H));
+            let ber_idx = BEREICHE.iter().position(|d| (*d - e.bereich_db).abs() < 0.1).unwrap_or(2);
+            if let Some(i) = bedien::auswahl(ui, ber_r, lid.with("bereich"), "Kette Anzeigebereich", &BEREICH_NAMEN, ber_idx) {
+                e.bereich_db = BEREICHE[i];
+            }
+        }
     }
     if bewegt {
         ctx.request_repaint();

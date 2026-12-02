@@ -296,6 +296,7 @@ pub fn spur_mit_plugin(p: &mut Projekt, info: &PluginInfo) -> usize {
     let g = s.kanal.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
     g.instrument = info.instrument;
     g.hersteller = info.hersteller.clone();
+    crate::eigen::einrichten(g);
     p.spuren.len() - 1
 }
 
@@ -357,8 +358,14 @@ pub fn mixer_ablage(ui: &egui::Ui, leer: Rect, linie_x: f32, spuren: Rect, p: &m
     if losgelassen(ctx) {
         egui::DragAndDrop::clear_payload(ctx);
         let i = spur_mit_plugin(p, &info);
-        auswahl.spur = Some(p.spuren[i].id.clone());
+        let sid = p.spuren[i].id.clone();
+        auswahl.spur = Some(sid.clone());
         auswahl.bus = None;
+        if info.format == osynth_modell::PluginFormat::Eigen
+            && let Some(pl) = p.spuren[i].kanal.geraete.last()
+        {
+            crate::geraete::eigen_zeigen_anfordern(ctx, crate::mixer::KanalId::Spur(sid), pl.id.clone());
+        }
         return true;
     }
     false

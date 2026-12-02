@@ -41,6 +41,10 @@ impl<T> Warten<T> {
         self.offen.retain(|id| id != plugin_id);
     }
 
+    pub fn wartet_auf(&self, plugin_id: &str) -> bool {
+        self.offen.iter().any(|id| id == plugin_id)
+    }
+
     pub fn fertig(&self) -> bool {
         self.offen.is_empty() || self.seit.elapsed() > FRIST
     }

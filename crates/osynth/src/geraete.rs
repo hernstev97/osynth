@@ -70,6 +70,40 @@ pub fn plugin_liste_setzen(ctx: &egui::Context, liste: Vec<PluginInfo>) {
     ctx.data_mut(|d| d.insert_temp(liste_id(), PluginListe { liste: Some(Arc::new(liste)), sucht: false }));
 }
 
+/// Auftrag (OSY-118): ein eigenes Gerät in der Geräte-Kette zeigen (Reiter nach vorn, Kanal
+/// wählen, hinscrollen — ohne ein schwebendes Fenster zu öffnen).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EigenZeigenAuftrag {
+    pub kanal: KanalId,
+    pub plugin_id: String,
+}
+
+fn eigen_zeigen_id() -> Id {
+    Id::unique("osynth-eigen-zeigen")
+}
+
+fn scroll_zu_id() -> Id {
+    Id::unique("osynth-geraete-scroll-zu")
+}
+
+pub fn eigen_zeigen_anfordern(ctx: &egui::Context, kanal: KanalId, plugin_id: String) {
+    ctx.data_mut(|d| d.insert_temp(eigen_zeigen_id(), EigenZeigenAuftrag { kanal, plugin_id }));
+    ctx.request_repaint();
+}
+
+pub fn eigen_zeigen_abholen(ctx: &egui::Context) -> Option<EigenZeigenAuftrag> {
+    ctx.data_mut(|d| {
+        let v = d.get_temp::<EigenZeigenAuftrag>(eigen_zeigen_id());
+        d.remove::<EigenZeigenAuftrag>(eigen_zeigen_id());
+        v
+    })
+}
+
+pub fn scroll_zu_setzen(ctx: &egui::Context, plugin_id: &str) {
+    ctx.data_mut(|d| d.insert_temp(scroll_zu_id(), plugin_id.to_string()));
+    ctx.request_repaint();
+}
+
 /// Plugin aus der Suche in eine Kette einsetzen. `an` = Position; `None` setzt Instrumente
 /// an den Anfang und Effekte ans Ende. Gibt die Instanz-ID zurück.
 pub fn plugin_einfuegen(kanal: &mut Kanal, info: &PluginInfo, an: Option<usize>) -> String {
@@ -86,6 +120,16 @@ pub fn plugin_einfuegen(kanal: &mut Kanal, info: &PluginInfo, an: Option<usize>)
         None => kanal.geraete.len(),
     };
     kanal.geraete.insert(ziel, neu);
+    id
+}
+
+/// Wie [`plugin_einfuegen`], bringt bei eigenen Geräten zusätzlich den Geräte-Reiter nach vorn
+/// und scrollt zum neuen Gerät (OSY-118: kein schwebendes Fenster beim Einfügen).
+pub fn plugin_einfuegen_fuer(ctx: &egui::Context, k: &KanalId, kanal: &mut Kanal, info: &PluginInfo, an: Option<usize>) -> String {
+    let id = plugin_einfuegen(kanal, info, an);
+    if info.format == PluginFormat::Eigen {
+        eigen_zeigen_anfordern(ctx, k.clone(), id.clone());
+    }
     id
 }
 
@@ -143,6 +187,22 @@ pub fn fenster_oeffnen_von(engine: &Engine, ctx: &egui::Context, pl: &Plugin) {
     }
 }
 
+/// Klick auf einen belegten Insert im Mixer oder Inspektor: Eigene Geräte ohne eigenes
+/// Detailfenster (Werkzeug, Clipper, Transient-Shaper, Überdreht) holen den Geräte-Reiter nach
+/// vorn; alle anderen öffnen ihr Fenster.
+pub fn insert_oeffnen(engine: &Engine, ctx: &egui::Context, k: &KanalId, pl: &Plugin) {
+    if pl.eigen.is_some() && !pl.eigen_art().is_some_and(crate::eigen::hat_detailfenster) {
+        eigen_zeigen_anfordern(ctx, k.clone(), pl.id.clone());
+    } else {
+        fenster_oeffnen_von(engine, ctx, pl);
+    }
+}
+
+/// Hat dieses Gerät ein eigenes Fenster (fremdes Plugin oder eigenes Gerät mit Detailfenster)?
+pub fn hat_fenster(pl: &Plugin) -> bool {
+    pl.eigen.is_none() || pl.eigen_art().is_some_and(crate::eigen::hat_detailfenster)
+}
+
 fn format_text(f: PluginFormat) -> &'static str {
     match f {
         PluginFormat::Clap => "CLAP",
@@ -166,11 +226,6 @@ struct SuchZustand {
 /// Plugin-Suchmenü an `anker` (öffnet bei Klick). Gibt das gewählte Plugin zurück.
 /// `mit_instrumenten` = false blendet Instrumente aus (Busse, Master).
 pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<PluginInfo> {
-    let mut wahl = None;
-    let sid = anker.id.with("plugin-suche");
-    // Hohe Anker (das „+“ am Ende der Geräte-Kette) öffnen rechts daneben, unten bündig, und
-    // wachsen nach oben. Unter bzw. über einem so hohen Feld bliebe sonst kaum Platz, und die
-    // Liste wäre auf eine Zeile abgeschnitten (gefunden beim Vorführvideo).
     const HOCH: [egui::RectAlign; 4] = [egui::RectAlign::RIGHT_END, egui::RectAlign::LEFT_END, egui::RectAlign::TOP_START, egui::RectAlign::BOTTOM_START];
     let mut popup = egui::Popup::menu(anker)
         .frame(malen::menue_rahmen())
@@ -180,6 +235,44 @@ pub fn plugin_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<
     if anker.rect.height() > 60.0 {
         popup = popup.align(HOCH[0]).align_alternatives(&HOCH[1..]);
     }
+    plugin_auswahl_in_popup(anker, anker.id.with("plugin-suche"), popup, mit_instrumenten)
+}
+
+/// Öffnet das Ersetzen-Suchmenü an `anker_id` ab dem nächsten Bild (damit der Klick im
+/// Kontextmenü das neue Popup nicht im selben Bild wieder schließt).
+pub fn plugin_ersetzen_oeffnen(ctx: &egui::Context, anker_id: Id) {
+    let bild = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(anker_id.with("ersetzen-start"), bild));
+    ctx.request_repaint();
+}
+
+/// Plugin-Suchmenü für „Ersetzen …“ (OSY-120): öffnet nur nach [`plugin_ersetzen_oeffnen`],
+/// nicht bei normalem Klick auf den Insert.
+pub fn plugin_ersetzen_auswahl(anker: &egui::Response, mit_instrumenten: bool) -> Option<PluginInfo> {
+    let popup_id = anker.id.with("ersetzen-popup");
+    let start_id = anker.id.with("ersetzen-start");
+    let jetzt = anker.ctx.cumulative_frame_nr();
+    if let Some(bild) = anker.ctx.data(|d| d.get_temp::<u64>(start_id)) {
+        if jetzt > bild {
+            anker.ctx.data_mut(|d| d.remove_temp::<u64>(start_id));
+            egui::Popup::open_id(&anker.ctx, popup_id);
+        } else {
+            anker.ctx.request_repaint();
+        }
+    }
+    let popup = egui::Popup::from_response(anker)
+        .id(popup_id)
+        .kind(egui::PopupKind::Menu)
+        .open_memory(None)
+        .frame(malen::menue_rahmen())
+        .gap(theme::abstand::XS)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(304.0);
+    plugin_auswahl_in_popup(anker, anker.id.with("ersetzen-suche"), popup, mit_instrumenten)
+}
+
+fn plugin_auswahl_in_popup(anker: &egui::Response, sid: Id, popup: egui::Popup<'_>, mit_instrumenten: bool) -> Option<PluginInfo> {
+    let mut wahl = None;
     let listen_h = (anker.ctx.content_rect().height() - 180.0).clamp(160.0, 420.0);
     let offen = popup
         .show(|ui| {
@@ -713,13 +806,17 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         let ziehen: Option<Ziehen> = ui.data(|d| d.get_temp(zid));
         let mut rects = Vec::with_capacity(kanal.geraete.len());
         let mut aktion: Option<GeraetAktion> = None;
+        let scroll_ziel: Option<String> = ui.ctx().data_mut(|d| d.remove_temp(scroll_zu_id()));
         for i in 0..kanal.geraete.len() {
             let b = geraet_breite(&kanal.geraete[i], inhalt.height(), sidechain_feld(&kanal.geraete[i], status).0);
             let r = Rect::from_min_size(pos2(x, inhalt.top()), vec2(b, inhalt.height()));
             rects.push(r);
+            if scroll_ziel.as_deref() == Some(kanal.geraete[i].id.as_str()) {
+                ui.scroll_to_rect(r, Some(egui::Align::Center));
+            }
             let wahl = sc_wahl.get(&kanal.geraete[i].id).map(Vec::as_slice).unwrap_or(&[]);
             let eingefroren = spur_eingefroren.is_some_and(|mit_fx| mit_fx || kanal.geraete[i].instrument);
-            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, ziehen.map(|z| z.von) == Some(i))
+            if let Some(a) = geraet(ui, r, i, &mut kanal.geraete[i], status, engine, wahl, ziehen.map(|z| z.von) == Some(i), mit_instrumenten, eingefroren)
                 && !eingefroren
             {
                 aktion = Some(a);
@@ -747,7 +844,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         p.rect_filled(plus, theme::ecke_l(), plus_bg);
         widgets::icon(p, Rect::from_center_size(plus.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Plus, if pz.hover || pz.gedrueckt { theme::T_HI } else { theme::T_2 });
         if let Some(info) = plugin_auswahl(&plus_resp, mit_instrumenten) {
-            plugin_einfuegen(kanal, &info, None);
+            plugin_einfuegen_fuer(ui.ctx(), &k, kanal, &info, None);
         }
 
         // Lücke unter dem Mauszeiger (für Ziehen, Alt+Kopieren und Ablegen)
@@ -805,7 +902,7 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
             markierung = Some(luecke(pos.x));
         }
         if let (Some(info), Some(pos)) = (crate::spuren::plugin_release(&rack_resp), zeiger) {
-            plugin_einfuegen(kanal, &info, Some(luecke(pos.x)));
+            plugin_einfuegen_fuer(ui.ctx(), &k, kanal, &info, Some(luecke(pos.x)));
         }
         if let Some(l) = markierung {
             let mx = if l == 0 { rects.first().map(|r| r.left() - 3.0).unwrap_or(plus.left() - 3.0) } else { rects[l - 1].right() + 3.0 };
@@ -817,7 +914,14 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
                 ui.data_mut(|d| d.insert_temp(zid, Ziehen { von: i }));
             }
             Some(GeraetAktion::Entfernen(i)) => {
-                kanal.geraete.remove(i);
+                if let Some(pl) = kanal.geraete.get(i) {
+                    mixer::insert_entfernen_anfordern(ui.ctx(), mixer::InsertEntfernenAuftrag { kanal: k.clone(), plugin_id: pl.id.clone(), ersetzen: None });
+                }
+            }
+            Some(GeraetAktion::Ersetzen(i, info)) => {
+                if let Some(pl) = kanal.geraete.get(i) {
+                    mixer::insert_entfernen_anfordern(ui.ctx(), mixer::InsertEntfernenAuftrag { kanal: k.clone(), plugin_id: pl.id.clone(), ersetzen: Some(info) });
+                }
             }
             None => {}
         }
@@ -826,6 +930,11 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         && let Some(s) = projekt.spur_mut(id)
     {
         s.eingang = n;
+    }
+    if !mixer::insert_zug_rahmen_aktiv(ui.ctx()) {
+        for a in mixer::insert_entfernen_abholen(ui.ctx()) {
+            mixer::insert_entfernen_oder_ersetzen(projekt, &a);
+        }
     }
 }
 
@@ -956,32 +1065,59 @@ fn kanal_kurz(
 enum GeraetAktion {
     ZiehenStart(usize),
     Entfernen(usize),
+    Ersetzen(usize, PluginInfo),
 }
 
 #[allow(clippy::too_many_arguments)]
-fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, engine: &Engine, sc_wahl: &[SidechainWahl], wird_gezogen: bool) -> Option<GeraetAktion> {
+fn geraet(
+    ui: &mut Ui,
+    rect: Rect,
+    i: usize,
+    pl: &mut Plugin,
+    status: &Status,
+    engine: &Engine,
+    sc_wahl: &[SidechainWahl],
+    wird_gezogen: bool,
+    mit_instrumenten: bool,
+    eingefroren: bool,
+) -> Option<GeraetAktion> {
     let id = Id::unique(("geraet", pl.id.as_str()));
     let mut aktion = None;
     let p = ui.painter_at(rect);
     p.rect_filled(rect, theme::ecke_l(), theme::HEAD);
+    let kann_popout = hat_fenster(pl);
 
     // --- Kopf
     let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
     let kopf_resp = ui.interact(kopf, id.with("kopf"), Sense::click_and_drag());
+    let kopf_label = format!("Gerätekopf: {}", pl.name);
+    kopf_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !eingefroren, &kopf_label));
     let kr = theme::RADIUS_L as u8;
     p.rect_filled(kopf, egui::CornerRadius { nw: kr, ne: kr, sw: 0, se: 0 }, widgets::GERAET_KOPF);
     malen::hlinie(&p, kopf.left(), kopf.right(), kopf.bottom(), theme::LINE);
-    if kopf_resp.drag_started() {
+    let mut x = kopf.left() + theme::abstand::M;
+    let cy = kopf.center().y;
+    let power_r = Rect::from_center_size(pos2(x + theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
+    let fenster_r = Rect::from_center_size(pos2(kopf.right() - theme::abstand::M - theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
+
+    // OSY-120: Ziehschwelle trennt Alt+Klick (Entfernen) und Alt+Ziehen (Kopieren) sauber
+    let mods = ui.input(|inp| inp.modifiers);
+    if !eingefroren
+        && !wird_gezogen
+        && kopf_resp.dragged_by(egui::PointerButton::Primary)
+        && ui.input(|inp| match (inp.pointer.press_origin(), inp.pointer.interact_pos()) {
+            (Some(a), Some(b)) => !power_r.contains(a) && !(kann_popout && fenster_r.contains(a)) && a.distance(b) >= mixer::ZIEH_SCHWELLE,
+            _ => false,
+        })
+    {
         aktion = Some(GeraetAktion::ZiehenStart(i));
     }
     if kopf_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
-    let mut x = kopf.left() + theme::abstand::M;
-    let cy = kopf.center().y;
-    let power_r = Rect::from_center_size(pos2(x + theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
+
     let power = ui.interact(power_r, id.with("power"), Sense::click());
-    if power.clicked() {
+    if power.clicked() && !eingefroren {
         pl.umgangen = !pl.umgangen;
     }
     let pw_z = theme::Zustand::von(&power);
@@ -989,23 +1125,48 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
         p.rect_filled(power_r, theme::ecke_s(), bg);
     }
     widgets::icon(&p, Rect::from_center_size(power_r.center(), vec2(theme::ICON_M, theme::ICON_M)), widgets::Icon::Power, if pl.umgangen { theme::T_3 } else { theme::AKZENT });
-    let _ = power.on_hover_text(if pl.umgangen { "Einschalten" } else { "Umgehen" });
+    let _ = power.on_hover_text(if pl.umgangen { "Einschalten (Strg+Klick)" } else { "Umgehen (Strg+Klick)" });
     x = power_r.right() + theme::abstand::S;
 
-    let fenster_r = Rect::from_center_size(pos2(kopf.right() - theme::abstand::M - theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
-    let fenster = ui.interact(fenster_r, id.with("fenster"), Sense::click());
-    let fz = theme::Zustand::von(&fenster);
-    let (fbg, ffg) = theme::knopf_farben(theme::Knopf::Still, fz);
-    if let Some(bg) = fbg {
-        p.rect_filled(fenster_r, theme::ecke_s(), bg);
+    let mut rechts = if kann_popout {
+        let fenster = ui.interact(fenster_r, id.with("fenster"), Sense::click());
+        let f_label = format!("Fenster öffnen: {}", pl.name);
+        fenster.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &f_label));
+        let fz = theme::Zustand::von(&fenster);
+        let (fbg, ffg) = theme::knopf_farben(theme::Knopf::Still, fz);
+        if let Some(bg) = fbg {
+            p.rect_filled(fenster_r, theme::ecke_s(), bg);
+        }
+        widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Fenster, ffg);
+        let tipp = if pl.eigen.is_some() { "Ausführliches Fenster öffnen" } else { "Plugin-Fenster öffnen" };
+        if fenster.on_hover_text(tipp).clicked() {
+            fenster_oeffnen_von(engine, ui.ctx(), pl);
+        }
+        fenster_r.left() - theme::abstand::S
+    } else {
+        kopf.right() - theme::abstand::M
+    };
+
+    // Klick-Gesten am Gerätekopf (nicht über Power/Popout): Alt+Klick entfernt, Strg+Klick
+    // schaltet um, Doppelklick öffnet (falls Detailfenster vorhanden).
+    if !wird_gezogen && kopf_resp.clicked() {
+        let auf_knopf = kopf_resp.interact_pointer_pos().is_some_and(|q| power_r.contains(q) || (kann_popout && fenster_r.contains(q)));
+        if !auf_knopf {
+            if mods.alt && !mods.command && !eingefroren {
+                aktion = Some(GeraetAktion::Entfernen(i));
+            } else if (mods.command || mods.ctrl) && !mods.alt && !eingefroren {
+                pl.umgangen = !pl.umgangen;
+            }
+        }
     }
-    widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Fenster, ffg);
-    if fenster.on_hover_text(if pl.eigen.is_some() { "Fenster öffnen" } else { "Plugin-Fenster öffnen" }).clicked() || kopf_resp.double_clicked() {
-        fenster_oeffnen_von(engine, ui.ctx(), pl);
+    if kann_popout && !wird_gezogen && !mods.alt && !mods.command && kopf_resp.double_clicked() {
+        let auf_knopf = kopf_resp.interact_pointer_pos().is_some_and(|q| power_r.contains(q) || fenster_r.contains(q));
+        if !auf_knopf {
+            fenster_oeffnen_von(engine, ui.ctx(), pl);
+        }
     }
 
     let zustand = plugin_zustand(status, &pl.id);
-    let mut rechts = fenster_r.left() - theme::abstand::S;
     if let Some(c) = plugin_cpu(status, &pl.id) {
         let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, cpu_text(c), theme::schrift(theme::FS_NEBEN), theme::T_3);
         rechts = r.left() - theme::abstand::M;
@@ -1032,6 +1193,7 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
     if zeige_fmt && x + fmt_b <= rechts {
         p.text(pos2(x, cy), Align2::LEFT_CENTER, fmt, theme::schrift(theme::FS_NEBEN), theme::T_3);
     }
+    let mut ersetzen_oeffnen = false;
     kopf_resp.context_menu(|ui| {
         malen::menue_buendig(ui);
         if matches!(zustand, Some(PluginZustand::Fehler(_))) {
@@ -1041,11 +1203,15 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             }
             malen::menue_trenner(ui);
         }
-        if malen::menue_eintrag(ui, "Fenster öffnen", "", true).clicked() {
+        if kann_popout && malen::menue_eintrag(ui, "Fenster öffnen", "", true).clicked() {
             fenster_oeffnen_von(engine, ui.ctx(), pl);
             ui.close();
         }
-        if malen::menue_eintrag(ui, "Umgehen", if pl.umgangen { malen::HAKEN } else { "" }, true).clicked() {
+        if malen::menue_eintrag(ui, "Ersetzen …", "", !eingefroren).clicked() {
+            ersetzen_oeffnen = true;
+            ui.close();
+        }
+        if malen::menue_eintrag(ui, "Umgehen", if pl.umgangen { malen::HAKEN } else { "Strg+Klick" }, !eingefroren).clicked() {
             pl.umgangen = !pl.umgangen;
             ui.close();
         }
@@ -1055,11 +1221,17 @@ fn geraet(ui: &mut Ui, rect: Rect, i: usize, pl: &mut Plugin, status: &Status, e
             crate::presets::geraet_preset_popup(ui, pl, id.with("kontext-preset"));
         });
         malen::menue_trenner(ui);
-        if malen::menue_eintrag(ui, "Entfernen", "", true).clicked() {
+        if malen::menue_eintrag(ui, "Entfernen", "Alt+Klick", !eingefroren).clicked() {
             aktion = Some(GeraetAktion::Entfernen(i));
             ui.close();
         }
     });
+    if ersetzen_oeffnen {
+        plugin_ersetzen_oeffnen(ui.ctx(), kopf_resp.id);
+    }
+    if let Some(info) = plugin_ersetzen_auswahl(&kopf_resp, mit_instrumenten) {
+        aktion = Some(GeraetAktion::Ersetzen(i, info));
+    }
 
     // --- Körper
     let koerper = Rect::from_x_y_ranges(rect.left() + 10.0..=rect.right() - 10.0, kopf.bottom() + 10.0..=rect.bottom() - 10.0);

@@ -137,6 +137,12 @@ fn osy95_unbegrenzte_inserts_scrollen_und_faderweg_dp2_und_hdmi() {
         pr.klick_auf("Limiter");
         pr.schritte(6);
         assert_eq!(pr.projekt().spur(&a1_id).unwrap().kanal.geraete.len(), 7, "{name}: 7. Gerät nicht eingefügt");
+        // OSY-118: Eigenes Gerät bringt den Geräte-Reiter nach vorn, ohne schwebendes Fenster;
+        // zurück in den Mixer, um Auto-Scroll und oberen Pfeil zu prüfen
+        let neu_lim_id = pr.projekt().spur(&a1_id).unwrap().kanal.geraete[6].id.clone();
+        assert!(!osynth::eigen::ist_offen(&pr.h.ctx, &neu_lim_id), "{name}: beim Einfügen kein schwebendes Fenster");
+        pr.klick_auf("Mixer");
+        pr.schritte(4);
         // INSERT_AUTO_SCROLL: der neue leere Platz darunter ist sofort sichtbar
         if mixer::INSERT_AUTO_SCROLL {
             assert_eq!(mixer::insert_scroll_versatz(&pr.h.ctx, &a1_id), ziel_max + 1);
@@ -450,12 +456,13 @@ fn osy95_mausrad_trennt_inserts_und_mixer_und_geraetekette_alt_kopie() {
 
     // Mausrad über einem Kanalzug ohne Insert-Überlauf (Spur 2, 0 Geräte) scrollt den Mixer waagerecht
     let spur2_pos = rect_von(&mut pr, "Insert hinzufügen (Spur 2)").center();
-    for _ in 0..4 {
-        pr.mausrad(spur2_pos, -3.0, Modifiers::NONE);
+    let spur4_x_vor = rect_von(&mut pr, "Fader Spur 4").left();
+    for _ in 0..2 {
+        pr.mausrad(spur2_pos, -2.0, Modifiers::NONE);
     }
     pr.schritte(6);
-    let spur3_x_nach = rect_von(&mut pr, "Fader Spur 3").left();
-    assert!(spur3_x_nach < spur1_x_vor + 2.0 * osynth::theme::KANAL_B - 5.0, "Mixer sollte waagerecht scrollen");
+    let spur4_x_nach = rect_von(&mut pr, "Fader Spur 4").left();
+    assert!(spur4_x_nach < spur4_x_vor - 10.0, "Mixer sollte waagerecht scrollen ({spur4_x_vor} -> {spur4_x_nach})");
 
     // In der Geräte-Kette: Alt+Ziehen am Gerätekopf kopiert mit Undo
     pr.h.state_mut().einstellen(|p, auswahl, reiter| {

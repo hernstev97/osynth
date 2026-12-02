@@ -42,8 +42,8 @@ pub mod verlauf;
 
 pub use klein::kurz;
 
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 224.0;
+/// Breite der Kurzfassung in der Geräte-Kette (OSY-118: Verlauf + direkte Bedienung)
+pub const KURZ_BREITE: f32 = 384.0;
 /// Größe des großen Fensters beim ersten Öffnen: die mittlere Größe des Vorbilds (5 : 3)
 pub const GRUNDGROESSE: egui::Vec2 = vec2(950.0, 570.0);
 /// Kleinste Größe: Erweitert-Feld und Lautheitsfeld passen noch nebeneinander.

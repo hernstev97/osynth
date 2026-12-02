@@ -111,6 +111,30 @@ impl Pr {
 
 /// App mit einer MIDI-Spur, einem Clip über 2 Takte (Schlag 0–8), Editor offen und den
 /// Noten `(ton, anfang, ende)`, mit dem Stift gezeichnet.
+fn strg_alt() -> Modifiers {
+    Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true }
+}
+
+fn roll_rad(pr: &mut Pr, rasten: f32, mods: Modifiers) {
+    let mitte = pr.app().pianoroll().gitter().center();
+    pr.h.event(Event::PointerMoved(mitte));
+    pr.h.step();
+    pr.h.event(Event::ModifiersChanged(mods));
+    for _ in 0..3 {
+        pr.h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, rasten),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: mods,
+        });
+        pr.h.step();
+    }
+    pr.schritte(16);
+    pr.h.event(Event::ModifiersChanged(Modifiers::NONE));
+    pr.schritte(2);
+}
+
 fn mit_noten(noten: &[(u8, f64, f64)]) -> Pr {
     mit_noten_raster(noten, false)
 }
@@ -142,9 +166,8 @@ fn mit_noten_raster(noten: &[(u8, f64, f64)], frei: bool) -> Pr {
     let x = pr.app().arrangement().x_von(3.0);
     pr.doppelklick(pos2(x, r.center().y));
     assert!(pr.app().pianoroll().clip.is_some(), "Editor nicht offen");
-    // senkrecht etwas herauszoomen (Strg+↑), damit alle Töne der Tests ins Bild passen
-    pr.taste(Key::ArrowUp, strg());
-    pr.taste(Key::ArrowUp, strg());
+    // senkrecht etwas herauszoomen (Strg+Alt+Rad), damit alle Töne der Tests ins Bild passen
+    roll_rad(&mut pr, -1.0, strg_alt());
     for &(t, _, _) in noten {
         let y = pr.punkt(t, 0.0).y;
         let g = pr.app().pianoroll().gitter();
@@ -384,13 +407,17 @@ fn strg_x_schneidet_aus_und_strg_v_fuegt_ein() {
 fn zoom_senkrecht_und_auf_auswahl() {
     let mut pr = mit_noten(&[(60, 1.0, 5.0), (67, 5.0, 7.0)]);
     let h0 = pr.app().pianoroll().zeile_h;
+    // OSY-123: Strg+↓/↑ zoomt nicht mehr, sondern transponiert gewählte Noten um eine Oktave
     pr.taste(Key::ArrowDown, strg());
-    assert!((pr.app().pianoroll().zeile_h - h0 * 1.25).abs() < 1e-3, "Strg+↓ zoomt senkrecht rein");
+    assert_eq!(pr.app().pianoroll().zeile_h, h0, "Strg+↓ darf nicht mehr zoomen");
+    assert_eq!(pr.noten().iter().map(|n| n.tonhoehe).collect::<Vec<_>>(), vec![60, 55]);
     pr.taste(Key::ArrowUp, strg());
-    pr.taste(Key::ArrowUp, strg());
-    assert!(pr.app().pianoroll().zeile_h < h0, "Strg+↑ zoomt senkrecht raus");
-    // Strg+↑ verschiebt keine Note (kein Transponieren)
     assert_eq!(pr.noten().iter().map(|n| n.tonhoehe).collect::<Vec<_>>(), vec![60, 67]);
+    // Senkrechter Zoom läuft über Strg+Alt+Rad
+    roll_rad(&mut pr, 2.0, strg_alt());
+    assert!(pr.app().pianoroll().zeile_h > h0 * 1.1, "Strg+Alt+Rad zoomt senkrecht rein");
+    roll_rad(&mut pr, -4.0, strg_alt());
+    assert!(pr.app().pianoroll().zeile_h < h0, "Strg+Alt+Rad zoomt senkrecht raus");
 
     // Z mit Auswahl: die Note C3 (1,0–5,0) füllt fast die ganze Breite
     let p = pr.punkt(60, 1.25);
@@ -619,9 +646,9 @@ fn noten_unter_der_ausgeblendeten_bildlaufleiste_bleiben_bedienbar() {
     let p = pr.punkt(64, 0.25);
     pr.klick(p);
     pr.taste(Key::Z, Modifiers::NONE);
-    // Strg+↑: Zeilen flacher, beide Töne im Bild
-    for _ in 0..3 {
-        pr.taste(Key::ArrowUp, strg());
+    // Strg+Alt+Rad: Zeilen flacher, beide Töne im Bild
+    for _ in 0..2 {
+        roll_rad(&mut pr, -1.0, strg_alt());
     }
     pr.taste(Key::Escape, Modifiers::NONE);
     pr.h.event(Event::PointerMoved(pos2(5.0, 300.0)));

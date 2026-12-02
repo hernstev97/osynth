@@ -37,8 +37,8 @@ use std::sync::{Arc, Mutex};
 pub const GRUNDGROESSE: egui::Vec2 = vec2(960.0, 628.0);
 /// Mindestgröße (ohne Fensterkopf)
 pub const MINDESTGROESSE: egui::Vec2 = vec2(780.0, 520.0);
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 220.0;
+/// Breite der Kurzfassung in der Geräte-Kette (OSY-118: Modus, Wellenform + Marker, Tonhöhe/Filter/ADSR)
+pub const KURZ_BREITE: f32 = 468.0;
 
 /// Konfigurierbare Zusatztaste beim Ziehen eines Samples unter die letzte Spur im Arrangement:
 /// Ist Alt gedrückt, entsteht eine MIDI-Spur mit OSYNTH Sampler statt einer Audiospur.
@@ -2623,68 +2623,304 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
-    let r = rect.shrink2(vec2(theme::abstand::M, theme::abstand::S));
+    let r = if rect.width() > KURZ_BREITE - 4.0 { rect.shrink2(vec2(theme::abstand::M, theme::abstand::XS)) } else { rect };
     if r.height() < 36.0 {
         return;
     }
-
+    let id = Id::unique(("osynth-sampler-kurz", u.plugin_id));
+    let gap = theme::abstand::S;
+    let stimmen = u.geteilt.map(|g| g.anzeige.sampler.stimmen_aktiv.load(Ordering::Relaxed)).unwrap_or(0);
     let name = e
         .sample
         .as_ref()
         .map(|s| Path::new(&s.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| s.datei.clone()))
-        .unwrap_or_else(|| "Kein Sample".into());
-    let modus = SamplerModus::NAMEN[e.modus.index()];
-    let stimmen = u.geteilt.map(|g| g.anzeige.sampler.stimmen_aktiv.load(Ordering::Relaxed)).unwrap_or(0);
+        .unwrap_or_else(|| "Sample laden …".into());
 
-    // Kopfzeile: Modus-Marke + Sample-Name
-    let badge_r = Rect::from_min_size(r.min, vec2(52.0, 16.0));
-    p.rect_filled(badge_r, theme::ecke_s(), if u.umgangen { theme::CTL } else { theme::AKZENT });
-    p.text(badge_r.center(), Align2::CENTER_CENTER, modus, theme::schrift_semibold(theme::FS_MIKRO), if u.umgangen { theme::T_3 } else { theme::AKZENT_TEXT });
-
+    // --- Kopfzeile: Modus-Umschalter + Sample-Name (klickbar) + aktive Stimmen
+    let kopf_h = bedien::FELD_H;
+    let mod_b = 222.0f32.min(r.width() * 0.54);
+    let mod_r = Rect::from_min_size(r.min, vec2(mod_b, kopf_h));
+    if let Some(i) = bedien::umschalter(ui, mod_r, id.with("modus"), "Kette Modus", &SamplerModus::NAMEN, e.modus.index()) {
+        e.modus = SamplerModus::aus_index(i);
+    }
+    let stim_b = if stimmen > 0 { 42.0 } else { 0.0 };
+    let sample_r = Rect::from_min_max(pos2(mod_r.right() + gap, r.top()), pos2(r.right() - stim_b, r.top() + kopf_h));
+    let sample_resp = ui.interact(sample_r, id.with("sample"), Sense::click());
+    sample_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kette Sample laden"));
+    let sz = theme::Zustand::von(&sample_resp);
+    let (sbg, sfg) = theme::knopf_farben(theme::Knopf::Normal, sz);
+    p.rect_filled(sample_r, theme::ecke_m(), if e.sample.is_some() { sbg.unwrap_or(theme::WELL) } else { sbg.unwrap_or(theme::CTL) });
     widgets::text_gekuerzt(
         &p,
-        Rect::from_min_max(pos2(badge_r.right() + theme::abstand::S, r.top()), pos2(r.right(), r.top() + 16.0)),
+        sample_r.shrink2(vec2(theme::abstand::M, 0.0)),
         Align2::LEFT_CENTER,
         &name,
-        theme::schrift_medium(theme::FS_NEBEN),
-        if e.sample.is_some() && !u.umgangen { theme::T_HI } else { theme::T_3 },
+        theme::schrift(theme::FS_NEBEN),
+        if e.sample.is_some() && !u.umgangen { sfg } else { theme::T_3 },
     );
-
-    // Mini-Wellenform
-    let wf_r = Rect::from_min_max(pos2(r.left(), r.top() + 22.0), pos2(r.right(), (r.bottom() - 18.0).max(r.top() + 44.0)));
-    p.rect_filled(wf_r, theme::ecke_s(), theme::WELL);
-    let kontext = kontext_lesen(&ctx);
-    let uebersicht = e
-        .sample
-        .as_ref()
-        .and_then(|s| wellenform_laden(&ctx, &s.inhalt, || (kontext.sample_pfad)(s)));
-    if let Some(u_wf) = uebersicht {
-        let spalten = (wf_r.width() as usize).clamp(1, 300);
-        let cy = wf_r.center().y;
-        let amp = wf_r.height() * 0.44;
-        for px in 0..spalten {
-            let ta = px as f64 / spalten as f64;
-            let tb = (px + 1) as f64 / spalten as f64;
-            let (lo, hi) = u_wf.min_max_bereich(0, ta, tb);
-            let aktiv = tb >= e.start && ta <= e.ende && !u.umgangen;
-            let x = wf_r.left() + px as f32 + 0.5;
-            let y0 = (cy - hi * amp).clamp(wf_r.top(), wf_r.bottom());
-            let y1 = (cy - lo * amp).clamp(wf_r.top(), wf_r.bottom()).max(y0 + 1.0);
-            p.line_segment([pos2(x, y0), pos2(x, y1)], theme::strich(ppp, if aktiv { theme::SAMPLER_WELLE } else { theme::SAMPLER_WELLE_AUS }));
-        }
-    } else {
-        p.text(wf_r.center(), Align2::CENTER_CENTER, "Sample ablegen", theme::schrift(theme::FS_KLEIN), theme::T_3);
+    if sample_resp.clicked() {
+        aktion_melden(&ctx, SamplerAktion::Dateidialog { plugin_id: u.plugin_id.to_string(), art: ImportArt::Original });
+    }
+    if stimmen > 0 {
+        p.text(pos2(r.right(), r.top() + kopf_h * 0.5), Align2::RIGHT_CENTER, format!("{stimmen} St."), theme::schrift_medium(theme::FS_KLEIN), theme::AKZENT);
     }
 
-    // Fußzeile: Grundton / Filter / Stimmen
-    let fy = r.bottom() - 7.0;
-    let info_l = if e.filter_an {
-        format!("{} · {}", notenname(e.root_key), freq_kurz(e.filter_cutoff_hz))
+    // --- Wie viele Reglerreihen passen?
+    let reihe2 = r.height() >= 134.0;
+    let reihe1 = r.height() >= 104.0;
+    let vgap = if reihe2 && r.height() < 164.0 { theme::abstand::XS } else { gap };
+    let unten_h = if reihe2 {
+        2.0 * bedien::REGLER_H + 2.0 * vgap
+    } else if reihe1 {
+        bedien::REGLER_H + vgap
     } else {
-        format!("Grundton {}", notenname(e.root_key))
+        0.0
     };
-    p.text(pos2(r.left(), fy), Align2::LEFT_CENTER, info_l, theme::schrift(theme::FS_KLEIN), theme::T_2);
-    if stimmen > 0 {
-        p.text(pos2(r.right(), fy), Align2::RIGHT_CENTER, format!("{stimmen} St."), theme::schrift_medium(theme::FS_KLEIN), theme::AKZENT);
+
+    // --- Interaktive Wellenform (Start/Ende ziehen, Sample ablegen)
+    let wf_r = Rect::from_min_max(pos2(r.left(), mod_r.bottom() + vgap), pos2(r.right(), (r.bottom() - unten_h).max(mod_r.bottom() + vgap + 24.0)));
+    let wf_resp = ui.interact(wf_r, id.with("welle"), Sense::click_and_drag());
+    wf_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kette Sampler Wellenform"));
+    p.rect_filled(wf_r, theme::ecke_m(), theme::WELL);
+
+    // Ablage von Sample/Datei direkt auf die Kurzfassung
+    let zieh_leiste = egui::DragAndDrop::payload::<Ziehgut>(&ctx).filter(|g| matches!(&**g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
+    let maus = ctx.pointer_latest_pos();
+    let dnd_ueber = zieh_leiste.is_some() && maus.is_some_and(|m| wf_r.contains(m));
+    if dnd_ueber {
+        p.rect_stroke(wf_r, theme::ecke_m(), theme::strich_stark(ppp, theme::AKZENT), StrokeKind::Inside);
+        if crate::spuren::losgelassen(&ctx) && let Some(gut) = zieh_leiste.as_deref() {
+            match gut {
+                Ziehgut::Sample(s) => {
+                    egui::DragAndDrop::clear_payload(&ctx);
+                    aktion_melden(&ctx, SamplerAktion::SampleLaden { plugin_id: u.plugin_id.to_string(), sample: s.clone(), art: ImportArt::Original });
+                }
+                Ziehgut::Datei(pfad) => {
+                    egui::DragAndDrop::clear_payload(&ctx);
+                    aktion_melden(&ctx, SamplerAktion::DateiLaden { plugin_id: u.plugin_id.to_string(), pfad: pfad.clone(), art: ImportArt::Original });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let kontext = kontext_lesen(&ctx);
+    let uebersicht = e.sample.as_ref().and_then(|s| wellenform_laden(&ctx, &s.inhalt, || (kontext.sample_pfad)(s)));
+    if e.sample.is_some() {
+        let x_von = |t: f64| wf_r.left() + (t.clamp(0.0, 1.0) as f32) * wf_r.width();
+        let t_von = |x: f32| ((x - wf_r.left()) / wf_r.width().max(1.0)).clamp(0.0, 1.0) as f64;
+        if let Some(u_wf) = uebersicht {
+            let spalten = (wf_r.width() as usize).clamp(1, 500);
+            let cy = wf_r.center().y;
+            let amp = wf_r.height() * 0.44;
+            for px in 0..spalten {
+                let ta = px as f64 / spalten as f64;
+                let tb = (px + 1) as f64 / spalten as f64;
+                let (lo, hi) = u_wf.min_max_bereich(0, ta, tb);
+                let aktiv = tb >= e.start && ta <= e.ende && !u.umgangen;
+                let x = wf_r.left() + px as f32 + 0.5;
+                let y0 = (cy - hi * amp).clamp(wf_r.top(), wf_r.bottom());
+                let y1 = (cy - lo * amp).clamp(wf_r.top(), wf_r.bottom()).max(y0 + 1.0);
+                p.line_segment([pos2(x, y0), pos2(x, y1)], theme::strich(ppp, if aktiv { theme::SAMPLER_WELLE } else { theme::SAMPLER_WELLE_AUS }));
+            }
+        }
+        let sx = theme::snap(x_von(e.start), ppp);
+        let ex = theme::snap(x_von(e.ende), ppp);
+        if sx > wf_r.left() {
+            p.rect_filled(Rect::from_min_max(wf_r.min, pos2(sx, wf_r.bottom())), 0.0, theme::SAMPLER_FADE_BG);
+        }
+        if ex < wf_r.right() {
+            p.rect_filled(Rect::from_min_max(pos2(ex, wf_r.top()), wf_r.max), 0.0, theme::SAMPLER_FADE_BG);
+        }
+        p.line_segment([pos2(sx, wf_r.top()), pos2(sx, wf_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
+        p.line_segment([pos2(ex, wf_r.top()), pos2(ex, wf_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
+        // Live-Abspielköpfe
+        if let Some(g) = u.geteilt {
+            for kopf in &g.anzeige.sampler.abspielkoepfe {
+                let pos = kopf.lesen() as f64;
+                if (0.0..=1.0).contains(&pos) {
+                    let x = theme::snap(x_von(pos), ppp);
+                    p.line_segment([pos2(x, wf_r.top()), pos2(x, wf_r.bottom())], theme::strich_stark(ppp, theme::T_HI));
+                }
+            }
+        }
+        // Start / Ende direkt ziehen
+        let z_id = id.with("marker");
+        if wf_resp.hovered() && let Some(pos) = maus && ((pos.x - sx).abs() <= 8.0 || (pos.x - ex).abs() <= 8.0) {
+            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        if wf_resp.drag_started() && let Some(pos) = wf_resp.interact_pointer_pos() {
+            let ds = (pos.x - sx).abs();
+            let de = (pos.x - ex).abs();
+            if ds.min(de) <= 10.0 {
+                ctx.data_mut(|d| d.insert_temp(z_id, ds <= de));
+            }
+        }
+        if wf_resp.dragged() && let (Some(ist_start), Some(pos)) = (ctx.data(|d| d.get_temp::<bool>(z_id)), maus) {
+            ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
+            let t = t_von(pos.x);
+            if ist_start {
+                let alt = e.start;
+                e.start = t.min((e.ende - 0.002).max(0.0));
+                bedient(&ctx, &wf_resp, u.plugin_id, sampler_param::START, alt, e.start);
+            } else {
+                let alt = e.ende;
+                e.ende = t.max((e.start + 0.002).min(1.0));
+                bedient(&ctx, &wf_resp, u.plugin_id, sampler_param::ENDE, alt, e.ende);
+            }
+        }
+        if wf_resp.drag_stopped() {
+            ctx.data_mut(|d| d.remove::<bool>(z_id));
+        }
+    } else {
+        p.text(wf_r.center(), Align2::CENTER_CENTER, if dnd_ueber { "Loslassen zum Laden" } else { "Sample ablegen oder klicken" }, theme::schrift(theme::FS_KLEIN), if dnd_ueber { theme::AKZENT } else { theme::T_3 });
+        if wf_resp.clicked() {
+            aktion_melden(&ctx, SamplerAktion::Dateidialog { plugin_id: u.plugin_id.to_string(), art: ImportArt::Original });
+        }
+    }
+
+    // --- Reihe 1: Tonhöhe, Filter (An + Cutoff), Resonanz, Pegel
+    let mut y = wf_r.bottom() + vgap;
+    if reihe1 {
+        let f_kn = 26.0;
+        let sp = ((r.width() - f_kn - 4.0 - 3.0 * gap) / 4.0).max(80.0);
+        let mut x = r.left();
+        if let Some(b) = sampler_param::bereich(sampler_param::PITCH_GROB) {
+            let a = bedien::regler(
+                ui,
+                Rect::from_min_size(pos2(x, y), vec2(sp, bedien::REGLER_H)),
+                id.with("pitch"),
+                &bedien::ReglerDaten {
+                    plugin_id: u.plugin_id,
+                    param_id: sampler_param::PITCH_GROB,
+                    name: "Tonhöhe",
+                    hilfe: "Kette Tonhöhe",
+                    bereich: b,
+                    modell: e.pitch_grob,
+                    farbe: theme::KNOB_VALUE,
+                    zweipolig: true,
+                    gedimmt: u.umgangen,
+                    ersatz: None,
+                },
+            );
+            if let Some(w) = a.neu {
+                e.pitch_grob = w.round();
+            }
+        }
+        x += sp + gap;
+        let f_r = Rect::from_min_size(pos2(x, y + (bedien::REGLER_H - bedien::FELD_H) * 0.5), vec2(f_kn, bedien::FELD_H));
+        auto_schalter(ui, f_r, id.with("filter-an"), "F", "Kette Filter an", u, sampler_param::FILTER_AN, &mut e.filter_an);
+        x += f_kn + 4.0;
+        if let Some(b) = sampler_param::bereich(sampler_param::FILTER_CUTOFF) {
+            let a = bedien::regler(
+                ui,
+                Rect::from_min_size(pos2(x, y), vec2(sp, bedien::REGLER_H)),
+                id.with("cutoff"),
+                &bedien::ReglerDaten {
+                    plugin_id: u.plugin_id,
+                    param_id: sampler_param::FILTER_CUTOFF,
+                    name: "Filter",
+                    hilfe: "Kette Filter",
+                    bereich: b,
+                    modell: e.filter_cutoff_hz,
+                    farbe: theme::AKZENT,
+                    zweipolig: false,
+                    gedimmt: !e.filter_an || u.umgangen,
+                    ersatz: None,
+                },
+            );
+            if let Some(w) = a.neu {
+                e.filter_cutoff_hz = w;
+            }
+        }
+        x += sp + gap;
+        if let Some(b) = sampler_param::bereich(sampler_param::FILTER_RESO) {
+            let a = bedien::regler(
+                ui,
+                Rect::from_min_size(pos2(x, y), vec2(sp, bedien::REGLER_H)),
+                id.with("reso"),
+                &bedien::ReglerDaten {
+                    plugin_id: u.plugin_id,
+                    param_id: sampler_param::FILTER_RESO,
+                    name: "Resonanz",
+                    hilfe: "Kette Resonanz",
+                    bereich: b,
+                    modell: e.filter_reso,
+                    farbe: theme::AKZENT,
+                    zweipolig: false,
+                    gedimmt: !e.filter_an || u.umgangen,
+                    ersatz: None,
+                },
+            );
+            if let Some(w) = a.neu {
+                e.filter_reso = w;
+            }
+        }
+        x += sp + gap;
+        if let Some(b) = sampler_param::bereich(sampler_param::AMP_PEGEL) {
+            let a = bedien::regler(
+                ui,
+                Rect::from_min_size(pos2(x, y), vec2((r.right() - x).max(70.0), bedien::REGLER_H)),
+                id.with("pegel"),
+                &bedien::ReglerDaten {
+                    plugin_id: u.plugin_id,
+                    param_id: sampler_param::AMP_PEGEL,
+                    name: "Pegel",
+                    hilfe: "Kette Pegel",
+                    bereich: b,
+                    modell: e.amp_pegel_db,
+                    farbe: theme::KNOB_VALUE,
+                    zweipolig: true,
+                    gedimmt: u.umgangen,
+                    ersatz: None,
+                },
+            );
+            if let Some(w) = a.neu {
+                e.amp_pegel_db = (w * 10.0).round() / 10.0;
+            }
+        }
+        y += bedien::REGLER_H + vgap;
+    }
+
+    // --- Reihe 2: Amp-Hüllkurve (Attack, Decay, Sustain, Release)
+    if reihe2 {
+        let sp = ((r.width() - 3.0 * gap) / 4.0).max(80.0);
+        let mut x = r.left();
+        let felder: [(&str, &str, &str, u32, f64); 4] = [
+            ("att", "Attack", "Kette Attack", sampler_param::env(2, sampler_param::ENV_ATTACK), e.amp_env.attack_ms),
+            ("dec", "Decay", "Kette Decay", sampler_param::env(2, sampler_param::ENV_DECAY), e.amp_env.decay_ms),
+            ("sus", "Sustain", "Kette Sustain", sampler_param::env(2, sampler_param::ENV_SUSTAIN), e.amp_env.sustain),
+            ("rel", "Release", "Kette Release", sampler_param::env(2, sampler_param::ENV_RELEASE), e.amp_env.release_ms),
+        ];
+        for (i, (salt, lbl, hilfe, pid, val)) in felder.into_iter().enumerate() {
+            if let Some(b) = sampler_param::bereich(pid) {
+                let a = bedien::regler(
+                    ui,
+                    Rect::from_min_size(pos2(x, y), vec2(sp, bedien::REGLER_H)),
+                    id.with(salt),
+                    &bedien::ReglerDaten {
+                        plugin_id: u.plugin_id,
+                        param_id: pid,
+                        name: lbl,
+                        hilfe,
+                        bereich: b,
+                        modell: val,
+                        farbe: theme::KNOB_VALUE,
+                        zweipolig: false,
+                        gedimmt: u.umgangen,
+                        ersatz: None,
+                    },
+                );
+                if let Some(w) = a.neu {
+                    match i {
+                        0 => e.amp_env.attack_ms = w,
+                        1 => e.amp_env.decay_ms = w,
+                        2 => e.amp_env.sustain = w,
+                        _ => e.amp_env.release_ms = w,
+                    }
+                }
+            }
+            x += sp + gap;
+        }
     }
 }

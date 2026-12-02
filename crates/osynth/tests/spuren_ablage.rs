@@ -77,10 +77,12 @@ fn eigene_geraete_benennen_die_spur() {
     assert_eq!(a.spurnamen(), ["Audio 1", "Kanal-EQ"]);
     assert_eq!(a.app().projekt().spuren[1].art, SpurArt::Audio);
     assert_eq!(a.plugins(1), ["Kanal-EQ"]);
-    // im Mixer neben den Kanälen
+    // im Mixer neben den Kanälen (OSY-118: eigenes Gerät holt Geräte-Reiter nach vorn, also zurück in den Mixer)
+    a.klick_auf("Mixer");
     let tab = a.wo("Mixer");
     a.ziehgut_ablegen(Ziehgut::Plugin(komp), pos2(1500.0, tab.y + 200.0));
     assert_eq!(a.spurnamen(), ["Audio 1", "Kanal-EQ", "Kompressor"]);
+    a.klick_auf("Mixer");
     a.ziehgut_ablegen(Ziehgut::Plugin(eq), pos2(1500.0, tab.y + 200.0));
     assert_eq!(a.spurnamen(), ["Audio 1", "Kanal-EQ", "Kompressor", "Kanal-EQ 2"]);
 }

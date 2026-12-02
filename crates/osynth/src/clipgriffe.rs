@@ -390,6 +390,8 @@ pub struct GriffZiehen {
     pub start: Pos2,
     /// Pegel aller betroffenen Clips beim Start (Mehrfachauswahl)
     pub pegel: Vec<(String, f64)>,
+    /// Alle gewählten Clips beim Start eines Loop-Zugs (OSY-122: Mehrfachauswahl)
+    pub schleifen: Vec<Clip>,
     /// Blendengriff an einer Überblendung (af-58): der andere Clip und das Material
     pub ueber: Option<UeberZiehen>,
 }
@@ -443,8 +445,17 @@ pub fn ziehen_beginnen(p: &Projekt, auswahl: &[String], id: &str, g: Griff, m: P
     } else {
         Vec::new()
     };
+    let schleifen = if g == Griff::Schleife {
+        let mut ids: Vec<String> = auswahl.to_vec();
+        if !ids.iter().any(|x| x == id) {
+            ids.push(id.to_string());
+        }
+        ids.into_iter().filter_map(|cid| b::clip(p, &cid).cloned()).collect()
+    } else {
+        Vec::new()
+    };
     let ueber = ueber_beginnen(p, id, g, dauer);
-    Some(GriffZiehen { griff: g, id: id.to_string(), ursprung: c, start: m, pegel, ueber })
+    Some(GriffZiehen { griff: g, id: id.to_string(), ursprung: c, start: m, pegel, schleifen, ueber })
 }
 
 /// Ein Bild des Ziehens. `schlag` = Schlag unter der Maus, schon eingerastet (Loop, Durchgang);
@@ -456,6 +467,22 @@ pub fn ziehen(z: &GriffZiehen, p: &mut Projekt, m: Pos2, schlag: f64, px: f64, f
         Griff::Pegel => {
             let d = -(m.y - z.start.y) as f64 * DB_PRO_PUNKT * if fein { 0.1 } else { 1.0 };
             b::pegel_relativ(p, &z.pegel, d);
+        }
+        Griff::Schleife => {
+            // OSY-122: Sind mehrere Clips markiert, werden alle um denselben Zuwachs geloopt
+            let delta = schlag - (z.ursprung.position + z.ursprung.laenge);
+            if z.schleifen.is_empty() {
+                if let Some(c) = b::clip_mut(p, &z.id) {
+                    b::schleife_ziehen(c, &z.ursprung, schlag, tempo);
+                }
+            } else {
+                for orig in &z.schleifen {
+                    let t = b::tempo_bei(p, orig.position);
+                    if let Some(c) = b::clip_mut(p, &orig.id) {
+                        b::schleife_ziehen(c, orig, orig.position + orig.laenge + delta, t);
+                    }
+                }
+            }
         }
         g => {
             let (ein, aus) = match &z.ursprung.inhalt {
@@ -473,9 +500,8 @@ pub fn ziehen(z: &GriffZiehen, p: &mut Projekt, m: Pos2, schlag: f64, px: f64, f
             match g {
                 Griff::Einblenden => b::einblenden_setzen(c, ein + dx),
                 Griff::Ausblenden => b::ausblenden_setzen(c, aus - dx),
-                Griff::Schleife => b::schleife_ziehen(c, &z.ursprung, schlag, tempo),
                 Griff::Durchgang => b::durchgang_setzen(c, &z.ursprung, schlag, tempo),
-                Griff::Pegel => {}
+                Griff::Pegel | Griff::Schleife => {}
             }
         }
     }

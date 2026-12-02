@@ -176,8 +176,20 @@ fn mit_noten(noten: &[(u8, f64, f64)]) -> Pr {
     let x = pr.app().arrangement().x_von(3.0);
     pr.doppelklick(pos2(x, r.center().y));
     assert!(pr.app().pianoroll().clip.is_some(), "Editor nicht offen");
-    pr.taste(Key::ArrowUp, strg());
-    pr.taste(Key::ArrowUp, strg());
+    let strg_alt = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
+    let mitte = pr.app().pianoroll().gitter().center();
+    pr.h.event(Event::PointerMoved(mitte));
+    pr.h.step();
+    for _ in 0..4 {
+        pr.h.event(Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: strg_alt,
+        });
+        pr.h.step();
+    }
     let t = pr.knopf("Trenner Anschlag");
     pr.ziehen(t, t - vec2(0.0, 70.0));
     pr.klick_auf(STIFT);

@@ -20,8 +20,8 @@ use osynth_modell::{ClipEinstellung, ClipUeberabtastung, clip_param};
 pub const GRUNDGROESSE: egui::Vec2 = vec2(600.0, 304.0);
 /// Mindestgröße (ohne Fensterkopf)
 pub const MINDESTGROESSE: egui::Vec2 = vec2(520.0, 250.0);
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 224.0;
+/// Breite im Geräte-Bereich (OSY-118: vollständig direkt bedienbar, kein eigenes Fenster nötig)
+pub const KURZ_BREITE: f32 = 500.0;
 
 /// So viele Sekunden zeigt der Verlauf
 const DAUER_S: f32 = 4.0;
@@ -138,30 +138,37 @@ fn kennlinie_zeichnen(ui: &mut Ui, feld: Rect, id: Id, e: &ClipEinstellung, letz
 
 /// Großes Fenster des Clippers.
 pub fn fenster(ui: &mut Ui, e: &mut ClipEinstellung, u: &Umfeld) {
-    let gesamt = ui.max_rect();
-    let id = Id::unique(("osynth-clipper", u.plugin_id));
+    inhalt(ui, ui.max_rect(), e, u, theme::abstand::XL, "osynth-clipper");
+}
+
+fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, pad: f32, salz: &str) {
+    let id = Id::unique((salz, u.plugin_id));
     let ctx = ui.ctx().clone();
     let stand = stand_lesen(&ctx, u);
     let punkte = klein::verlauf_lesen(u.geteilt.map(|g| &g.anzeige.clipper.verlauf), DAUER_S);
 
-    let pad = theme::abstand::XL;
     let inhalt = gesamt.shrink(pad);
+    if inhalt.width() < 160.0 || inhalt.height() < 120.0 {
+        return;
+    }
+    let eng = inhalt.height() < 200.0;
+    let luecke = if eng { theme::abstand::S } else { theme::abstand::L };
     // unten: Regler und Schalter; darüber, was an Höhe bleibt, die beiden Anzeigen
-    let unten_h = REGLER_H + theme::abstand::L + FELD_H;
-    let anzeige = Rect::from_min_max(inhalt.min, pos2(inhalt.right(), (inhalt.bottom() - unten_h - theme::abstand::L).max(inhalt.top() + 40.0)));
+    let unten_h = REGLER_H + luecke + FELD_H;
+    let anzeige = Rect::from_min_max(inhalt.min, pos2(inhalt.right(), (inhalt.bottom() - unten_h - luecke).max(inhalt.top() + 36.0)));
     let kenn_b = anzeige.height().min(anzeige.width() * 0.3);
     let kenn = Rect::from_min_max(pos2(anzeige.right() - kenn_b, anzeige.top()), anzeige.max);
     let verlauf = Rect::from_min_max(anzeige.min, pos2(kenn.left() - theme::abstand::M, anzeige.bottom()));
     let decke_gezeigt = super::zeigen(&ctx, u.plugin_id, clip_param::DECKE, clip_param::bereich(clip_param::DECKE).unwrap().normiert(e.decke_db));
     let decke_db = clip_param::bereich(clip_param::DECKE).unwrap().wert(decke_gezeigt) as f32;
-    verlauf_zeichnen(ui, verlauf, id.with("verlauf"), &punkte, decke_db, u, true);
+    verlauf_zeichnen(ui, verlauf, id.with("verlauf"), &punkte, decke_db, u, verlauf.height() >= 64.0);
     let letzte = punkte.last().map(|q| klein::db_von(q.0) - decke_db);
     let sr = klein::abtastrate(u);
     let latenz = klein::latenz_text(osynth_geraete::clipper::latenz_samples(e, sr), sr);
     kennlinie_zeichnen(ui, kenn, id.with("kennlinie"), e, letzte, u, &latenz);
 
     // Regler: Eingang, Decke, Weichheit, Ausgang
-    let y0 = anzeige.bottom() + theme::abstand::L;
+    let y0 = anzeige.bottom() + luecke;
     let spalte = (inhalt.width() - 3.0 * theme::abstand::M) / 4.0;
     let platz = |i: usize| Rect::from_min_size(pos2(inhalt.left() + i as f32 * (spalte + theme::abstand::M), y0), vec2(spalte, REGLER_H));
     let eingang_text = klein::db_mit_vorzeichen(e.eingang_db);
@@ -202,14 +209,15 @@ pub fn fenster(ui: &mut Ui, e: &mut ClipEinstellung, u: &Umfeld) {
     }
 
     // unterste Zeile: Überabtastung, Pegel angleichen, Messwerte
-    let y1 = y0 + REGLER_H + theme::abstand::L;
-    let ue_r = Rect::from_min_size(pos2(inhalt.left(), y1), vec2(spalte.min(136.0), FELD_H));
+    let y1 = y0 + REGLER_H + luecke;
+    let ue_r = Rect::from_min_size(pos2(inhalt.left(), y1), vec2(spalte.clamp(104.0, 132.0), FELD_H));
     let namen: Vec<String> = ClipUeberabtastung::NAMEN.iter().map(|n| if *n == "Aus" { "Überabt. aus".to_string() } else { format!("Überabt. {n}") }).collect();
     let namen_ref: Vec<&str> = namen.iter().map(String::as_str).collect();
     if let Some(i) = bedien::auswahl(ui, ue_r, id.with("ueberabtastung"), "Überabtastung", &namen_ref, e.ueberabtastung as usize) {
         e.ueberabtastung = ClipUeberabtastung::aus_index(i);
     }
-    let an_r = Rect::from_min_size(pos2(ue_r.right() + theme::abstand::M, y1), vec2(128.0, FELD_H));
+    let an_b = if inhalt.width() < 520.0 { 112.0 } else { 128.0 };
+    let an_r = Rect::from_min_size(pos2(ue_r.right() + theme::abstand::S, y1), vec2(an_b, FELD_H));
     klein::auto_schalter(
         ui,
         an_r,
@@ -227,10 +235,12 @@ pub fn fenster(ui: &mut Ui, e: &mut ClipEinstellung, u: &Umfeld) {
         None => "–".to_string(),
     };
     let cy = y1 + FELD_H / 2.0;
-    let links_grenze = an_r.right() + theme::abstand::L;
+    let links_grenze = an_r.right() + theme::abstand::M;
+    let wert_luecke = if inhalt.width() < 520.0 { theme::abstand::M } else { theme::abstand::XL };
     let x_tp = klein::wert_rechts(ui, pos2(inhalt.right(), cy), "Spitze", &tp, if stand.tp_db.is_some_and(|v| v > 0.0) && !u.umgangen { theme::AMBER } else { theme::T_2 });
-    let x_ab = klein::wert_rechts(ui, pos2(x_tp - theme::abstand::XL, cy), "Abgeschnitten", &ab, if stand.abgeschnitten_db > 0.05 && !u.umgangen { theme::RED } else { theme::T_2 });
-    for (name, wert, von, bis) in [("Spitze", &tp, x_tp, inhalt.right()), ("Abgeschnitten", &ab, x_ab.max(links_grenze), x_tp - theme::abstand::XL)] {
+    let ab_name = if x_tp - links_grenze < 165.0 { "Clip" } else { "Abgeschnitten" };
+    let x_ab = klein::wert_rechts(ui, pos2(x_tp - wert_luecke, cy), ab_name, &ab, if stand.abgeschnitten_db > 0.05 && !u.umgangen { theme::RED } else { theme::T_2 });
+    for (name, wert, von, bis) in [("Spitze", &tp, x_tp, inhalt.right()), ("Abgeschnitten", &ab, x_ab.max(links_grenze), x_tp - wert_luecke)] {
         let beschriftung = format!("{name}: {wert}");
         ui.interact(Rect::from_min_max(pos2(von, y1), pos2(bis.max(von + 1.0), y1 + FELD_H)), id.with(("wert", name)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &beschriftung));
     }
@@ -239,31 +249,9 @@ pub fn fenster(ui: &mut Ui, e: &mut ClipEinstellung, u: &Umfeld) {
     }
 }
 
-/// Kurzfassung in der Geräte-Kette.
+/// Vollständig bedienbare Form im Geräte-Bereich (OSY-118).
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut ClipEinstellung, u: &Umfeld) {
-    let p = ui.painter().clone();
-    let r = rect.shrink2(vec2(theme::abstand::M, theme::abstand::S));
-    if r.height() < 36.0 {
-        return;
-    }
-    let farbe = if u.umgangen { theme::T_3 } else { theme::T_HI };
-    let zeile = |i: usize| Rect::from_min_size(pos2(r.left(), r.top() + i as f32 * 18.0), vec2(r.width(), 14.0));
-    klein::wertzeile(&p, zeile(0), "Decke", &theme::db(e.decke_db), farbe);
-    klein::wertzeile(&p, zeile(1), "Eingang", &klein::db_mit_vorzeichen(e.eingang_db), if u.umgangen { theme::T_3 } else { theme::T });
-    let mut zusatz = form_text(e.weichheit);
-    if e.ueberabtastung != ClipUeberabtastung::Aus {
-        zusatz.push_str(" · ");
-        zusatz.push_str(ClipUeberabtastung::NAMEN[e.ueberabtastung as usize]);
-    }
-    p.text(pos2(r.left(), zeile(2).center().y), Align2::LEFT_CENTER, &zusatz, theme::schrift(theme::FS_KLEIN), if u.umgangen { theme::T_3 } else { theme::T_2 });
-    let feld = Rect::from_min_max(pos2(r.left(), zeile(2).bottom() + theme::abstand::M), r.max);
-    if feld.height() >= 16.0 {
-        let punkte = klein::verlauf_lesen(u.geteilt.map(|g| &g.anzeige.clipper.verlauf), DAUER_S);
-        verlauf_zeichnen(ui, feld, Id::unique(("osynth-clipper-kurz", u.plugin_id)), &punkte, e.decke_db as f32, u, false);
-        if klein::verlauf_bewegt(&punkte) {
-            ui.ctx().request_repaint();
-        }
-    }
+    inhalt(ui, rect, e, u, 0.0, "osynth-clipper-kurz");
 }
 
 #[cfg(test)]

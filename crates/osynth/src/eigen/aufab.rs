@@ -19,8 +19,8 @@ use osynth_modell::{AUFAB_BAENDER, AUFAB_BAND_NAMEN, AufAbEinstellung, aufab_par
 pub const GRUNDGROESSE: egui::Vec2 = vec2(800.0, 222.0);
 /// Mindestgröße (ohne Fensterkopf)
 pub const MINDESTGROESSE: egui::Vec2 = vec2(720.0, 210.0);
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 224.0;
+/// Breite im Geräte-Bereich (OSY-118: vollständig direkt bedienbar, kein eigenes Fenster nötig)
+pub const KURZ_BREITE: f32 = 660.0;
 
 /// Die Skala der Bandzeile reicht von −72 bis 0 dBFS
 const SKALA_VON_DB: f32 = -72.0;
@@ -82,11 +82,16 @@ fn balken_zeichnen(ui: &mut Ui, feld: Rect, id: Id, b: usize, stand: BandStand) 
 
 /// Großes Fenster des Dreiband-Kompressors.
 pub fn fenster(ui: &mut Ui, e: &mut AufAbEinstellung, u: &Umfeld) {
-    let gesamt = ui.max_rect();
+    inhalt(ui, ui.max_rect(), e, u, theme::abstand::XL, "osynth-aufab");
+}
+
+fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut AufAbEinstellung, u: &Umfeld, pad: f32, salz: &str) {
     let p = ui.painter().clone();
-    let id = Id::unique(("osynth-aufab", u.plugin_id));
-    let pad = theme::abstand::XL;
+    let id = Id::unique((salz, u.plugin_id));
     let inhalt = gesamt.shrink(pad);
+    if inhalt.width() < 240.0 || inhalt.height() < 130.0 {
+        return;
+    }
 
     // links: Tiefe, Zeit, Eingang, Ausgang untereinander
     let zeit_text = format!("{} %", theme::zahl(e.zeit * 100.0, 0));
@@ -98,9 +103,10 @@ pub fn fenster(ui: &mut Ui, e: &mut AufAbEinstellung, u: &Umfeld) {
         (aufab_param::EINGANG, "Eingang", "Eingang", e.eingang_db, Some(&eingang_text), true, theme::KNOB_VALUE),
         (aufab_param::AUSGANG, "Ausgang", "Ausgang", e.ausgang_db, Some(&ausgang_text), true, theme::KNOB_VALUE),
     ];
-    let schritt = ((inhalt.height() - REGLER_H) / 3.0).max(REGLER_H + theme::abstand::XS);
+    let global_b = if inhalt.width() < 680.0 { 104.0 } else { GLOBAL_B };
+    let schritt = ((inhalt.height() - REGLER_H) / 3.0).max(REGLER_H + theme::abstand::XXS);
     for (i, (param_id, name, hilfe, modell, ersatz, zweipolig, farbe)) in global.into_iter().enumerate() {
-        let r = Rect::from_min_size(pos2(inhalt.left(), inhalt.top() + i as f32 * schritt), vec2(GLOBAL_B, REGLER_H));
+        let r = Rect::from_min_size(pos2(inhalt.left(), inhalt.top() + i as f32 * schritt), vec2(global_b, REGLER_H));
         let a = bedien::regler(
             ui,
             r,
@@ -116,15 +122,17 @@ pub fn fenster(ui: &mut Ui, e: &mut AufAbEinstellung, u: &Umfeld) {
             }
         }
     }
-    let x_trenner = inhalt.left() + GLOBAL_B + theme::abstand::L;
+    let trenner_ab = if inhalt.width() < 680.0 { theme::abstand::M } else { theme::abstand::L };
+    let x_trenner = inhalt.left() + global_b + trenner_ab;
     bedien::trenner(ui, x_trenner, inhalt.top(), inhalt.bottom());
 
     // rechts: je Band eine Zeile, Höhen oben
-    let baender = Rect::from_min_max(pos2(x_trenner + theme::abstand::L, inhalt.top()), inhalt.max);
+    let baender = Rect::from_min_max(pos2(x_trenner + trenner_ab, inhalt.top()), inhalt.max);
     let zeile_h = baender.height() / AUFAB_BAENDER as f32;
-    let regler_b = 3.0 * BAND_REGLER_B + 2.0 * theme::abstand::S;
-    let name_b = 52.0;
-    let zahl_b = 64.0;
+    let band_regler_b = if inhalt.width() < 680.0 { 96.0 } else { BAND_REGLER_B };
+    let regler_b = 3.0 * band_regler_b + 2.0 * theme::abstand::S;
+    let name_b = if inhalt.width() < 680.0 { 46.0 } else { 52.0 };
+    let zahl_b = if inhalt.width() < 680.0 { 54.0 } else { 64.0 };
     for (reihe, b) in (0..AUFAB_BAENDER).rev().enumerate() {
         let zeile = Rect::from_min_size(pos2(baender.left(), baender.top() + reihe as f32 * zeile_h), vec2(baender.width(), zeile_h));
         if reihe > 0 {
@@ -133,7 +141,7 @@ pub fn fenster(ui: &mut Ui, e: &mut AufAbEinstellung, u: &Umfeld) {
         let cy = zeile.center().y;
         p.text(pos2(zeile.left(), cy), Align2::LEFT_CENTER, AUFAB_BAND_NAMEN[b], theme::schrift_semibold(theme::FS_TEXT), if u.umgangen { theme::T_3 } else { theme::T });
         // rechts neben dem Balken die Pegeländerung als Zahl
-        let balken = Rect::from_min_max(pos2(zeile.left() + name_b, cy - theme::H_S / 2.0), pos2((zeile.right() - regler_b - theme::abstand::L - zahl_b).max(zeile.left() + name_b + 40.0), cy + theme::H_S / 2.0));
+        let balken = Rect::from_min_max(pos2(zeile.left() + name_b, cy - theme::H_S / 2.0), pos2((zeile.right() - regler_b - theme::abstand::M - zahl_b).max(zeile.left() + name_b + 36.0), cy + theme::H_S / 2.0));
         let stand = band_lesen(u, b);
         balken_zeichnen(ui, balken, id.with(("balken", b)), b, stand);
         if stand.laeuft && stand.gain_db.abs() > 0.05 {
@@ -150,7 +158,7 @@ pub fn fenster(ui: &mut Ui, e: &mut AufAbEinstellung, u: &Umfeld) {
         for (i, (k, name, modell, ersatz, zweipolig, farbe)) in regler.into_iter().enumerate() {
             let param_id = aufab_param::band(b, k);
             let hilfe = aufab_param::name(param_id).unwrap_or_default();
-            let r = Rect::from_min_size(pos2(zeile.right() - regler_b + i as f32 * (BAND_REGLER_B + theme::abstand::S), cy - REGLER_H / 2.0), vec2(BAND_REGLER_B, REGLER_H));
+            let r = Rect::from_min_size(pos2(zeile.right() - regler_b + i as f32 * (band_regler_b + theme::abstand::S), cy - REGLER_H / 2.0), vec2(band_regler_b, REGLER_H));
             let a = bedien::regler(
                 ui,
                 r,
@@ -172,30 +180,7 @@ pub fn fenster(ui: &mut Ui, e: &mut AufAbEinstellung, u: &Umfeld) {
     }
 }
 
-/// Kurzfassung in der Geräte-Kette.
+/// Vollständig bedienbare Form im Geräte-Bereich (OSY-118).
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut AufAbEinstellung, u: &Umfeld) {
-    let p = ui.painter().clone();
-    let r = rect.shrink2(vec2(theme::abstand::M, theme::abstand::S));
-    if r.height() < 36.0 {
-        return;
-    }
-    let farbe = if u.umgangen { theme::T_3 } else { theme::T_HI };
-    let zeile = |i: usize| Rect::from_min_size(pos2(r.left(), r.top() + i as f32 * 18.0), vec2(r.width(), 14.0));
-    klein::wertzeile(&p, zeile(0), "Tiefe", &format!("{} %", theme::zahl(e.tiefe * 100.0, 0)), farbe);
-    klein::wertzeile(&p, zeile(1), "Zeit", &format!("{} %", theme::zahl(e.zeit * 100.0, 0)), if u.umgangen { theme::T_3 } else { theme::T });
-    let oben = zeile(1).bottom() + theme::abstand::M;
-    let h = ((r.bottom() - oben - 2.0 * theme::abstand::XS) / AUFAB_BAENDER as f32).min(theme::H_XS);
-    if h < 6.0 {
-        return;
-    }
-    let mut bewegt = false;
-    for (reihe, b) in (0..AUFAB_BAENDER).rev().enumerate() {
-        let stand = band_lesen(u, b);
-        bewegt |= stand.pegel_db > SKALA_VON_DB;
-        let balken = Rect::from_min_size(pos2(r.left(), oben + reihe as f32 * (h + theme::abstand::XS)), vec2(r.width(), h));
-        balken_zeichnen(ui, balken, Id::unique(("osynth-aufab-kurz", u.plugin_id, b)), b, stand);
-    }
-    if bewegt {
-        ui.ctx().request_repaint();
-    }
+    inhalt(ui, rect, e, u, 0.0, "osynth-aufab-kurz");
 }

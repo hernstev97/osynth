@@ -138,6 +138,10 @@ pub struct App {
     preset_wartet: Option<crate::plugin_zustaende::Warten<crate::presets::PresetAktion>>,
     /// OSY-96: Alt+Ziehen eines laufenden Fremd-Plugins wartet auf dessen aktuellen Zustand
     insert_kopie_wartet: Vec<crate::plugin_zustaende::Warten<crate::mixer::InsertKopieAuftrag>>,
+    /// OSY-120: Entfernen/Ersetzen eines laufenden Fremd-Plugins holt erst seinen Zustand fürs Undo
+    insert_entfernen_wartet: Vec<crate::plugin_zustaende::Warten<crate::mixer::InsertEntfernenAuftrag>>,
+    /// OSY-119: Inspektor-Spalte links (zwei Kanalzüge: gewählte Spur + Ziel/Send)
+    inspektor: crate::inspektor::Inspektor,
     /// Wiederherstellen einer Version wartet auf die aktuellen Plugin-Zustände, damit der
     /// Stand davor vollständig als Version bleibt (OSY-51)
     wiederherstellen_wartet: Option<crate::plugin_zustaende::Warten<u32>>,
@@ -298,6 +302,12 @@ impl App {
     }
     pub fn auswahl(&self) -> &Auswahl {
         &self.auswahl
+    }
+    pub fn unten_reiter(&self) -> UntenReiter {
+        self.reiter
+    }
+    pub fn unten_offen(&self) -> bool {
+        !self.unten_zu
     }
     /// Für Tests und Bilder: Projekt, Auswahl und unteren Reiter direkt einstellen
     /// (wie eine Folge von Bedienschritten; geht durch den normalen Abgleich mit der Engine).
@@ -482,6 +492,8 @@ impl App {
             export_wartet: None,
             preset_wartet: None,
             insert_kopie_wartet: Vec::new(),
+            insert_entfernen_wartet: Vec::new(),
+            inspektor: crate::inspektor::Inspektor::default(),
             wiederherstellen_wartet: None,
             beenden_stoppt: None,
             wechsel_stoppt: None,
@@ -726,6 +738,13 @@ impl App {
                     for w in &mut self.insert_kopie_wartet {
                         w.da(&plugin_id);
                     }
+                    if self.insert_entfernen_wartet.iter_mut().any(|w| {
+                        let treffer = w.wartet_auf(&plugin_id);
+                        w.da(&plugin_id);
+                        treffer
+                    }) {
+                        self.verlauf.plugin_zustand_uebernehmen(&self.sitzung.projekt, &plugin_id);
+                    }
                     if let Some(w) = &mut self.wiederherstellen_wartet {
                         w.da(&plugin_id);
                     }
@@ -762,6 +781,9 @@ impl App {
                 Ereignis::Fehler(e) => {
                     if let Some((pid, _)) = e.strip_prefix("Zustand von ").and_then(|r| r.split_once(": ")) {
                         for w in &mut self.insert_kopie_wartet {
+                            w.da(pid);
+                        }
+                        for w in &mut self.insert_entfernen_wartet {
                             w.da(pid);
                         }
                     }
@@ -952,6 +974,8 @@ impl App {
         self.export_wartet = None;
         self.preset_wartet = None;
         self.insert_kopie_wartet.clear();
+        self.insert_entfernen_wartet.clear();
+        self.inspektor.projekt_zuruecksetzen();
         crate::mixer::insert_zustand_zuruecksetzen(ctx);
         self.demo = false;
         // Engine behält ihre Verbindung, nur die Sample-Quelle wechselt
@@ -1425,7 +1449,15 @@ impl App {
         }
     }
 
-    fn plugin_einfuegen(&mut self, spur: usize, info: osynth_plugin_host::PluginInfo) {
+    /// OSY-118: Eigenes Gerät im Geräte-Bereich zeigen (Reiter nach vorn, hinscrollen, kein Fenster).
+    pub(super) fn eigen_in_geraeten_zeigen(&mut self, ctx: &egui::Context, plugin_id: &str) {
+        self.reiter = UntenReiter::Geraete;
+        self.unten_zu = false;
+        crate::geraete::scroll_zu_setzen(ctx, plugin_id);
+        ctx.request_repaint();
+    }
+
+    fn plugin_einfuegen(&mut self, spur: usize, info: osynth_plugin_host::PluginInfo, ctx: &egui::Context) {
         let Some(s) = self.sitzung.projekt.spuren.get_mut(spur) else { return };
         if info.instrument && s.art == SpurArt::Audio {
             return self.melden(format!("{} ist ein Instrument und passt nur auf eine MIDI-Spur", info.name), true);
@@ -1435,8 +1467,10 @@ impl App {
             let g = k.plugin_hinzufuegen(info.format, &info.pfad, &info.plugin_id, &info.name);
             g.instrument = info.instrument;
             g.hersteller = info.hersteller.clone();
+            crate::eigen::einrichten(g);
             g.clone()
         };
+        let gid = g.id.clone();
         k.geraete.pop();
         if info.instrument {
             // ein Instrument pro Spur, vorne in der Kette (wie Logic)
@@ -1448,6 +1482,9 @@ impl App {
         }
         let name = s.name.clone();
         self.auswahl.spur = Some(s.id.clone());
+        if info.format == osynth_modell::PluginFormat::Eigen {
+            self.eigen_in_geraeten_zeigen(ctx, &gid);
+        }
         self.melden(format!("{} auf „{name}“", info.name), false);
     }
 
@@ -1584,7 +1621,7 @@ impl App {
             }
             Aktion::DateienEinfuegen { pfade, spur, position } => self.dateien_einfuegen(pfade, spur, position, true),
             Aktion::SampleEinfuegen { sample, spur, position } => self.sample_einfuegen(sample, spur, position),
-            Aktion::PluginEinfuegen { spur, plugin } => self.plugin_einfuegen(spur, plugin),
+            Aktion::PluginEinfuegen { spur, plugin } => self.plugin_einfuegen(spur, plugin, ctx),
             Aktion::EditorOeffnen(id) => {
                 if let Some((si, _)) = b::clip_finden(&self.sitzung.projekt, &id) {
                     self.auswahl.spur = Some(self.sitzung.projekt.spuren[si].id.clone());
@@ -1783,6 +1820,56 @@ impl App {
             if let Some((_, idx)) = crate::mixer::insert_kopieren(&mut self.sitzung.projekt, &a.quelle, &a.plugin_id, &a.ziel, a.vor) {
                 crate::mixer::insert_scroll_zeigen(ctx, a.ziel.pegel_id(), idx, a.sichtbar);
             }
+        }
+    }
+
+    /// OSY-120: Plugin entfernen oder ersetzen (Alt+Klick / Rechtsklick). Läuft ein fremdes
+    /// Plugin, holt OSYNTH erst seinen aktuellen Zustand und übernimmt ihn in den vorherigen
+    /// Undo-Stand, damit Strg+Z den Zustand mit wiederherstellt.
+    fn insert_entfernen_anstossen(&mut self, a: crate::mixer::InsertEntfernenAuftrag, ctx: &egui::Context) {
+        let fremd_laeuft = !self.demo
+            && self.engine.is_some()
+            && crate::mixer::kanal(&self.sitzung.projekt, &a.kanal)
+                .and_then(|k| k.geraete.iter().find(|g| g.id == a.plugin_id))
+                .is_some_and(|g| g.eigen.is_none() && self.status.plugins.iter().any(|(pid, z)| pid == &g.id && *z == PluginZustand::Laeuft));
+        if fremd_laeuft {
+            let pid = a.plugin_id.clone();
+            self.befehl(Befehl::PluginZustaendeHolen);
+            self.insert_entfernen_wartet.push(crate::plugin_zustaende::Warten::neu(a, vec![pid]));
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else {
+            self.insert_entfernen_ausfuehren(&a, ctx);
+        }
+    }
+
+    fn insert_entfernen_pruefen(&mut self, ctx: &egui::Context) {
+        if self.insert_entfernen_wartet.is_empty() {
+            return;
+        }
+        let mut fertig = Vec::new();
+        let mut rest = Vec::new();
+        for w in self.insert_entfernen_wartet.drain(..) {
+            if w.fertig() {
+                fertig.push(w.danach);
+            } else {
+                rest.push(w);
+            }
+        }
+        self.insert_entfernen_wartet = rest;
+        if !self.insert_entfernen_wartet.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        for a in fertig {
+            self.insert_entfernen_ausfuehren(&a, ctx);
+        }
+    }
+
+    fn insert_entfernen_ausfuehren(&mut self, a: &crate::mixer::InsertEntfernenAuftrag, ctx: &egui::Context) {
+        if let Some(neu_id) = crate::mixer::insert_entfernen_oder_ersetzen(&mut self.sitzung.projekt, a)
+            && a.ersetzen.as_ref().is_some_and(|info| info.format == osynth_modell::PluginFormat::Eigen)
+        {
+            a.kanal.auswaehlen(&mut self.auswahl);
+            self.eigen_in_geraeten_zeigen(ctx, &neu_id);
         }
     }
 
@@ -2012,17 +2099,37 @@ impl App {
                 Taste::Beenden => self.beenden_anstossen(),
                 Taste::Einstellungen => aktionen.push(Aktion::Einstellungen(None)),
                 Taste::KuerzelUebersicht => self.kuerzel_overlay.umschalten(),
-                Taste::Mixer | Taste::Pianoroll => {
-                    let r = if t == Taste::Mixer { UntenReiter::Mixer } else { UntenReiter::Editor };
-                    // wie Logic: X bzw. P blendet ein und aus
-                    if self.reiter == r && !self.unten_zu {
+                Taste::Inspektor => self.inspektor.offen = !self.inspektor.offen,
+                Taste::Mixer | Taste::Geraete | Taste::Editor | Taste::Pianoroll => {
+                    let r = match t {
+                        Taste::Mixer => UntenReiter::Mixer,
+                        Taste::Geraete => UntenReiter::Geraete,
+                        Taste::Editor | Taste::Pianoroll => UntenReiter::Editor,
+                        _ => unreachable!(),
+                    };
+                    // OSY-121: X (Mixer), D (Geräte), E (Editor), P (Pianoroll) blenden ein und aus.
+                    // Ist der Editor schon offen, aber ein anderer Clip gewählt, wechselt E/P zu ihm.
+                    let ziel_clip = if r == UntenReiter::Editor {
+                        self.auswahl.clips.first().cloned().or_else(|| {
+                            self.auswahl
+                                .spur
+                                .as_deref()
+                                .and_then(|sid| self.sitzung.projekt.spur(sid))
+                                .and_then(|s| s.clips.first())
+                                .map(|c| c.id.clone())
+                        })
+                    } else {
+                        None
+                    };
+                    let clip_wechseln = r == UntenReiter::Editor
+                        && ziel_clip.as_deref().is_some()
+                        && ziel_clip.as_deref() != self.roll.clip.as_deref();
+                    if self.reiter == r && !self.unten_zu && !clip_wechseln {
                         self.unten_zu = true;
                     } else {
                         self.reiter = r;
                         self.unten_zu = false;
-                        if r == UntenReiter::Editor && self.roll.clip.is_none()
-                            && let Some(id) = self.auswahl.clips.first().cloned()
-                        {
+                        if let Some(id) = ziel_clip {
                             self.roll.oeffnen(&id);
                         }
                     }
@@ -2072,6 +2179,21 @@ impl App {
                     } else if andere == Taste::Abbrechen {
                         self.auswahl.clips.clear();
                         self.arr.marquee_aufheben();
+                    } else if editor
+                        && !midi
+                        && self.auswahl.clips.is_empty()
+                        && matches!(andere, Taste::OktaveHoch | Taste::OktaveRunter | Taste::HalbtonHoch | Taste::HalbtonRunter)
+                        && let Some(id) = self.roll.clip.clone()
+                    {
+                        // OSY-123: im Audio-Editor ohne Clip-Auswahl den offenen Audioclip transponieren
+                        let d = match andere {
+                            Taste::OktaveHoch => 12,
+                            Taste::OktaveRunter => -12,
+                            Taste::HalbtonHoch => 1,
+                            Taste::HalbtonRunter => -1,
+                            _ => 0,
+                        };
+                        b::clips_transponieren(&mut self.sitzung.projekt, &[id], d);
                     } else {
                         let pos = st.position;
                         crate::spuren::zwischenablage_melden(ctx, andere, &self.auswahl);
@@ -2106,8 +2228,8 @@ impl App {
             .map(|(n, r)| {
                 let k = match r {
                     UntenReiter::Mixer => format!("Mixer ({})", tasten::text(Taste::Mixer)),
-                    UntenReiter::Editor => format!("Editor ({})", tasten::text(Taste::Pianoroll)),
-                    UntenReiter::Geraete => "Geräte-Kette der gewählten Spur".into(),
+                    UntenReiter::Geraete => format!("Geräte ({})", tasten::text(Taste::Geraete)),
+                    UntenReiter::Editor => format!("Editor ({} / {})", tasten::text(Taste::Editor), tasten::text(Taste::Pianoroll)),
                 };
                 Segment::text(*n).an(self.reiter == r && !self.unten_zu).tipp(k)
             })
@@ -2120,10 +2242,20 @@ impl App {
                 } else {
                     self.reiter = r;
                     self.unten_zu = false;
-                    if r == UntenReiter::Editor && self.roll.clip.is_none()
-                        && let Some(id) = self.auswahl.clips.first().cloned()
-                    {
-                        self.roll.oeffnen(&id);
+                    if r == UntenReiter::Editor {
+                        if let Some(id) = self.auswahl.clips.first().cloned() {
+                            self.roll.oeffnen(&id);
+                        } else if self.roll.clip.is_none()
+                            && let Some(id) = self
+                                .auswahl
+                                .spur
+                                .as_deref()
+                                .and_then(|sid| self.sitzung.projekt.spur(sid))
+                                .and_then(|s| s.clips.first())
+                                .map(|c| c.id.clone())
+                        {
+                            self.roll.oeffnen(&id);
+                        }
                     }
                 }
             }
@@ -2456,13 +2588,20 @@ impl App {
         self.sitzung.zeit_tick(Instant::now(), taetig);
         self.tasten(&ctx, &mut aktionen);
 
-        // Aufbau nach F: Kopf 56, Leiste 60, rechts/unten 6 Rand, 6 Abstand
+        // Aufbau nach F + OSY-119: Kopf 56, Leiste 60, Inspektor fest links (204), dann ggf.
+        // ausgeklappte Seitenleiste (Samples/Plugins/Steps/Drummer) rechts daneben, dann Hauptbereich.
+        crate::mixer::insert_zug_rahmen_start(&ctx, &self.sitzung.projekt);
         let voll = ui.max_rect();
         let p = ui.painter().clone();
         p.rect_filled(voll, 0.0, theme::APP);
         let kopf_r = Rect::from_min_size(voll.min, vec2(voll.width(), theme::KOPF_H));
         let leiste_r = Rect::from_min_max(pos2(voll.min.x, kopf_r.max.y), pos2(voll.min.x + theme::LEISTE_B, voll.max.y));
         let mut links = leiste_r.max.x;
+        let inspektor_r = (self.inspektor.offen && voll.width() >= 700.0).then(|| {
+            let r = Rect::from_min_max(pos2(links, kopf_r.max.y), pos2(links + crate::inspektor::BREITE, voll.max.y - 6.0));
+            links = r.max.x + 6.0;
+            r
+        });
         let liste_r = self.leiste.offen.map(|_| {
             let r = Rect::from_min_max(pos2(links, kopf_r.max.y), pos2(links + LISTE_B, voll.max.y - 6.0));
             links = r.max.x + 6.0;
@@ -2499,7 +2638,12 @@ impl App {
         );
         // OSY-27: die Liste „Drummer“ markiert den Stil des Clips, der im Editor offen ist
         self.leiste.drummer.offen = self.roll.clip.clone().filter(|_| self.reiter == UntenReiter::Editor && !self.unten_zu);
-        self.leiste.zeichnen(ui, leiste_r);
+        if self.leiste.zeichnen(ui, leiste_r, self.inspektor.offen) {
+            self.inspektor.offen = !self.inspektor.offen;
+        }
+        if let Some(r) = inspektor_r {
+            self.inspektor.zeichnen(ui, r, &mut self.sitzung.projekt, &self.status, self.engine.as_ref(), &mut self.auswahl);
+        }
         if let Some(r) = liste_r {
             self.leiste.liste(ui, r, &self.sitzung, &self.status, self.dnd_pos, &mut aktionen);
         }
@@ -2539,6 +2683,8 @@ impl App {
             self.unten_anteil[i] = neu / haupt.height().max(1.0);
         }
         self.unten(ui, unten_r, &mut aktionen);
+        // Gemeinsamen Insert-Zug von Inspektor und Mixer abschließen (Linie, Chip, Verschieben/Kopieren)
+        crate::mixer::insert_zug_rahmen_ende(&ctx, &mut self.sitzung.projekt, &self.status);
 
         // Dialoge und Meldungen
         if self.export_wartet.as_ref().is_some_and(|w| w.fertig()) {
@@ -2567,6 +2713,13 @@ impl App {
         for ka in crate::mixer::insert_kopien_abholen(&ctx) {
             self.insert_kopie_anstossen(ka, &ctx);
         }
+        for ea in crate::mixer::insert_entfernen_abholen(&ctx) {
+            self.insert_entfernen_anstossen(ea, &ctx);
+        }
+        if let Some(ez) = crate::geraete::eigen_zeigen_abholen(&ctx) {
+            ez.kanal.auswaehlen(&mut self.auswahl);
+            self.eigen_in_geraeten_zeigen(&ctx, &ez.plugin_id);
+        }
         for a in aktionen {
             self.aktion(a, &ctx);
         }
@@ -2578,6 +2731,7 @@ impl App {
         self.wiederherstellen_pruefen();
         self.preset_pruefen(&ctx);
         self.insert_kopie_pruefen(&ctx);
+        self.insert_entfernen_pruefen(&ctx);
         self.einstellungen_abgleichen(&ctx);
         if !self.demo {
             self.autosichern_schritt();
@@ -2681,6 +2835,14 @@ impl App {
 
     pub fn leiste_mut(&mut self) -> &mut Leiste {
         &mut self.leiste
+    }
+
+    pub fn inspektor(&self) -> &crate::inspektor::Inspektor {
+        &self.inspektor
+    }
+
+    pub fn inspektor_mut(&mut self) -> &mut crate::inspektor::Inspektor {
+        &mut self.inspektor
     }
 
     /// Wie ein Wayland-Drop von außen (Tests): Dateien an `pos` ablegen.

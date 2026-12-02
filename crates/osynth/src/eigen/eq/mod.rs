@@ -70,8 +70,8 @@ mod leisten;
 
 pub use klein::{kurz, vorschau};
 
-/// Breite des Geräts in der Geräte-Kette (wie ein Gerät mit vier Makrospalten in F)
-pub const KURZ_BREITE: f32 = 410.0;
+/// Breite des Geräts in der Geräte-Kette (OSY-118: Kurve + direkte Bedienzeile)
+pub const KURZ_BREITE: f32 = 472.0;
 /// Größe des großen Fensters beim ersten Öffnen: die mittlere Größe des Vorbilds (5 : 3)
 pub const GRUNDGROESSE: egui::Vec2 = egui::vec2(1149.0, 690.0);
 /// Kleinste Größe des Fensters: Das aufgeklappte Band-Bedienfeld passt noch ganz hinein.

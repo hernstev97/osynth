@@ -147,10 +147,6 @@ impl QuantWerte {
 pub enum RollKuerzel {
     /// Strg+X: gewählte Noten ausschneiden
     Ausschneiden,
-    /// Strg+↓: Zeilen höher (Logic: Zoom senkrecht rein)
-    ZoomSenkrechtRein,
-    /// Strg+↑: Zeilen flacher
-    ZoomSenkrechtRaus,
     /// Z: auf die gewählten Noten zoomen, ohne Auswahl auf den Clip
     ZoomAufAuswahl,
 }
@@ -654,8 +650,6 @@ impl Pianoroll {
         // Kürzel mit derselben Bedeutung wie im Arrangement (Weiche in `tasten.rs`)
         let roll = match t {
             Taste::Ausschneiden => Some(RollKuerzel::Ausschneiden),
-            Taste::ZoomSenkrechtRein => Some(RollKuerzel::ZoomSenkrechtRein),
-            Taste::ZoomSenkrechtRaus => Some(RollKuerzel::ZoomSenkrechtRaus),
             Taste::ZoomAuswahl => Some(RollKuerzel::ZoomAufAuswahl),
             _ => None,
         };
@@ -702,8 +696,8 @@ impl Pianoroll {
                 self.auswahl.clear();
             }
             Taste::AllesAuswaehlen => self.auswahl = (0..m.noten.len()).collect(),
-            Taste::Hoch => transponieren(m, &self.auswahl, 1),
-            Taste::Runter => transponieren(m, &self.auswahl, -1),
+            Taste::Hoch | Taste::HalbtonHoch => transponieren(m, &self.auswahl, 1),
+            Taste::Runter | Taste::HalbtonRunter => transponieren(m, &self.auswahl, -1),
             Taste::OktaveHoch => transponieren(m, &self.auswahl, 12),
             Taste::OktaveRunter => transponieren(m, &self.auswahl, -12),
             Taste::Links | Taste::Rechts => {
@@ -740,8 +734,6 @@ impl Pianoroll {
                     self.regler.duplizieren(m, d);
                 }
             }
-            Taste::ZoomRein => self.achse.zoomen(1.25, 0.0),
-            Taste::ZoomRaus => self.achse.zoomen(0.8, 0.0),
             Taste::Abbrechen => self.auswahl.clear(),
             _ => {}
         }
@@ -772,8 +764,6 @@ impl Pianoroll {
                 b::noten_loeschen(&mut m.noten, &self.auswahl);
                 self.auswahl.clear();
             }
-            RollKuerzel::ZoomSenkrechtRein => self.zoom_senkrecht(1.25),
-            RollKuerzel::ZoomSenkrechtRaus => self.zoom_senkrecht(0.8),
             RollKuerzel::ZoomAufAuswahl => self.zoom_auf_auswahl(p),
         }
     }

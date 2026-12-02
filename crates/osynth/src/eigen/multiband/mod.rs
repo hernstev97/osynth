@@ -64,8 +64,8 @@ pub mod teile;
 
 pub use klein::kurz;
 
-/// Breite der Kurzfassung in der Geräte-Kette
-pub const KURZ_BREITE: f32 = 224.0;
+/// Breite der Kurzfassung in der Geräte-Kette (OSY-118: Bänder + direkte Bedienung)
+pub const KURZ_BREITE: f32 = 468.0;
 /// Größe des großen Fensters beim ersten Öffnen: die mittlere Größe des Vorbilds (1,54 : 1)
 pub const GRUNDGROESSE: egui::Vec2 = vec2(900.0, 584.0);
 /// Kleinste Größe: Das Bedienfeld mit Expertenteil passt noch hinein.

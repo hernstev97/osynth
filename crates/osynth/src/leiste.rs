@@ -186,8 +186,8 @@ impl Default for Leiste {
 }
 
 impl Leiste {
-    /// Die schmale Leiste (60 breit).
-    pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    /// Die schmale Leiste (60 breit). Gibt `true` zurück, wenn der Inspektor-Knopf geklickt wurde.
+    pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, inspektor_offen: bool) -> bool {
         let p = ui.painter().with_clip_rect(rect);
         let ppp = p.pixels_per_point();
         let mut y = rect.min.y + theme::abstand::XS;
@@ -241,6 +241,32 @@ impl Leiste {
                 }
             }
         }
+        // OSY-119: Inspektor-Umschalter unten in der schmalen Symbolleiste
+        let mut insp_klick = false;
+        let insp_y = (rect.max.y - 58.0).max(y + theme::abstand::M);
+        if insp_y + 46.0 <= rect.max.y {
+            malen::hstrich(&p, cx - theme::abstand::L, cx + theme::abstand::L, insp_y - theme::abstand::M, theme::HAIR);
+            let r = malen::px_rect(Rect::from_center_size(pos2(cx, insp_y + 18.0), vec2(40.0, 36.0)), ppp);
+            let resp = ui.interact(r, Id::unique("leiste-inspektor"), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, inspektor_offen, "Inspektor"));
+            let z = theme::Zustand::von(&resp).an(inspektor_offen);
+            let (bg, fg) = if inspektor_offen {
+                (Some(if z.gedrueckt { theme::CTL_DRUCK } else if z.hover { theme::CTL_HOVER } else { theme::CTL }), theme::T_HI)
+            } else {
+                theme::knopf_farben(theme::Knopf::Still, z)
+            };
+            if let Some(bg) = bg {
+                p.rect_filled(r, theme::ecke_m(), bg);
+            }
+            malen::icon(&p, Icon::Inspektor, r.center(), theme::ICON_L, fg);
+            let lb = if inspektor_offen { theme::T } else if z.hover { theme::T_2 } else { theme::T_3 };
+            p.text(pos2(cx, r.max.y + theme::abstand::XXS + theme::abstand::S), Align2::CENTER_CENTER, "Inspektor", theme::schrift(theme::FS_KLEIN), lb);
+            let tipp = format!("Inspektor ein/aus ({})", crate::tasten::text(crate::tasten::Taste::Inspektor));
+            if resp.on_hover_text(tipp).clicked() {
+                insp_klick = true;
+            }
+        }
+        insp_klick
     }
 
     // ------------------------------------------------------------ Bibliothek

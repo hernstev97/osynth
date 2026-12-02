@@ -220,7 +220,7 @@ fn stil_ziehen_feld_schalter_wuerfeln_von_hand() {
     }
 
     // 3. „House“ auf die Spur ziehen, vor den ersten Clip: zweiter Drummer-Clip, das Kit bleibt
-    let (von, ziel) = (pr.stil(Stil::House), pr.in_spur(0, 0.0) + vec2(3.0, 0.0));
+    let (von, ziel) = (pr.stil(Stil::House), pr.in_spur(0, 0.0) + vec2(1.0, 0.0));
     pr.ziehen(von, ziel);
     let clip2 = {
         let p = pr.app().projekt();

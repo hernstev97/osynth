@@ -455,15 +455,20 @@ impl Arrangement {
                 }
                 auswahl.clips = neu;
             }
-            Taste::ZoomRein | Taste::ZoomRaus => {
-                self.angepasst = true;
-                let x = self.achse.x(position).clamp(0.0, self.spuren_rect.width().max(0.0));
-                self.achse.zoomen(if t == Taste::ZoomRein { 1.25 } else { 0.8 }, x);
+            Taste::LoopUmschalten => {
+                b::schleife_umschalten(p, &auswahl.clips);
             }
-            Taste::ZoomSenkrechtRein | Taste::ZoomSenkrechtRaus => {
-                self.angepasst = true;
-                let f = if t == Taste::ZoomSenkrechtRein { 1.25 } else { 0.8 };
-                self.v_zoom_setzen(self.v_zoom * f, 0.0);
+            Taste::OktaveHoch => {
+                b::clips_transponieren(p, &auswahl.clips, 12);
+            }
+            Taste::OktaveRunter => {
+                b::clips_transponieren(p, &auswahl.clips, -12);
+            }
+            Taste::HalbtonHoch => {
+                b::clips_transponieren(p, &auswahl.clips, 1);
+            }
+            Taste::HalbtonRunter => {
+                b::clips_transponieren(p, &auswahl.clips, -1);
             }
             Taste::ZoomAuswahl => self.zoom_auf_auswahl(p, auswahl),
             Taste::Hoch | Taste::Runter => {
@@ -1802,6 +1807,13 @@ impl Arrangement {
                         c.stumm = an;
                     }
                 }
+                ui.close();
+            }
+            let loop_ziele: Vec<String> = if auswahl.clips.contains(&id) { auswahl.clips.clone() } else { vec![id.clone()] };
+            let alle_loop = !loop_ziele.is_empty() && loop_ziele.iter().all(|cid| b::clip(p, cid).is_some_and(b::clip_geloopt));
+            let loop_rechts = if alle_loop { malen::HAKEN.to_string() } else { crate::tasten::text(Taste::LoopUmschalten) };
+            if malen::menue_eintrag(ui, "Loop", &loop_rechts, true).clicked() {
+                b::schleife_umschalten(p, &loop_ziele);
                 ui.close();
             }
             if malen::menue_eintrag(ui, "Am Playhead teilen", &crate::tasten::text(Taste::TeilenAmPlayhead), true).clicked() {

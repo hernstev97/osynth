@@ -280,6 +280,108 @@ pub fn schleife_ziehen(c: &mut Clip, ursprung: &Clip, ende: f64, tempo: f64) {
     schleife_pruefen(c, tempo);
 }
 
+/// Ist der Clip geloopt (wiederholt er sich hinter dem ersten Durchgang)?
+pub fn clip_geloopt(c: &Clip) -> bool {
+    match c.inhalt {
+        ClipInhalt::Muster(_) => c.loop_werte().is_some_and(|s| c.laenge > s.laenge - s.versatz + 1e-9),
+        _ => c.schleife.is_some(),
+    }
+}
+
+/// Loop für alle gewählten Clips umschalten (OSY-122, wie Logic `L`):
+/// Ist mindestens ein Clip nicht geloopt, werden alle gewählten Clips geloopt (jeder bis zum
+/// nächsten Clip derselben Spur oder mindestens zwei Durchgänge / Projektende).
+/// Sind alle gewählten Clips schon geloopt, wird der Loop für alle aufgehoben (Länge zurück auf
+/// einen Durchgang). Gibt den neuen Loop-Zustand zurück.
+pub fn schleife_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
+    if ids.is_empty() {
+        return false;
+    }
+    let mut gefunden = false;
+    let mut alle_an = true;
+    for s in &p.spuren {
+        for c in &s.clips {
+            if ids.contains(&c.id) {
+                gefunden = true;
+                alle_an &= clip_geloopt(c);
+            }
+        }
+    }
+    if !gefunden {
+        return false;
+    }
+    let ziel_an = !alle_an;
+    let projekt_ende = p.ende();
+    for si in 0..p.spuren.len() {
+        let pos_liste: Vec<(String, f64)> = p.spuren[si].clips.iter().map(|c| (c.id.clone(), c.position)).collect();
+        for ci in 0..p.spuren[si].clips.len() {
+            let cid = p.spuren[si].clips[ci].id.clone();
+            if !ids.contains(&cid) {
+                continue;
+            }
+            let pos = p.spuren[si].clips[ci].position;
+            let tempo = tempo_bei(p, pos);
+            let c = &mut p.spuren[si].clips[ci];
+            if ziel_an {
+                if clip_geloopt(c) {
+                    continue;
+                }
+                let s = c.loop_werte().unwrap_or(Schleife { laenge: c.laenge.max(MIN_CLIP), versatz: 0.0 });
+                let durchgang = (s.laenge - s.versatz).max(MIN_CLIP);
+                let naechster = pos_liste
+                    .iter()
+                    .filter(|(oid, opos)| oid != &cid && *opos > pos + durchgang + 1e-6)
+                    .map(|(_, opos)| *opos)
+                    .fold(f64::INFINITY, f64::min);
+                let ziel_ende = if naechster.is_finite() {
+                    naechster
+                } else {
+                    projekt_ende.max(pos + 2.0 * durchgang)
+                };
+                c.schleife = Some(s);
+                c.laenge = (ziel_ende - pos).max(durchgang + MIN_CLIP);
+                schleife_pruefen(c, tempo);
+            } else {
+                let Some(s) = c.loop_werte() else { continue };
+                c.laenge = (s.laenge - s.versatz).max(MIN_CLIP);
+                schleife_pruefen(c, tempo);
+            }
+        }
+    }
+    ziel_an
+}
+
+/// Gewählte Clips um `halbtoene` transponieren (OSY-123):
+/// bei MIDI-Clips wandern alle Noten (0…127), bei Audio-Clips ändert sich `halbtoene` (−24…+24).
+/// Muster-Clips (Drum-Kit) bleiben unverändert. Gibt die Anzahl geänderter Clips zurück.
+pub fn clips_transponieren(p: &mut Projekt, ids: &[String], halbtoene: i32) -> usize {
+    if halbtoene == 0 || ids.is_empty() {
+        return 0;
+    }
+    let mut n = 0;
+    for s in &mut p.spuren {
+        for c in &mut s.clips {
+            if !ids.contains(&c.id) {
+                continue;
+            }
+            match &mut c.inhalt {
+                ClipInhalt::Midi(m) => {
+                    for note in &mut m.noten {
+                        note.tonhoehe = (note.tonhoehe as i32 + halbtoene).clamp(0, 127) as u8;
+                    }
+                    n += 1;
+                }
+                ClipInhalt::Audio(a) => {
+                    a.halbtoene = (a.halbtoene + halbtoene as f64).clamp(-24.0, 24.0);
+                    n += 1;
+                }
+                ClipInhalt::Muster(_) => {}
+            }
+        }
+    }
+    n
+}
+
 /// Länge eines Durchgangs ändern (Griff unten an der ersten Loop-Grenze, Logic: Ende der
 /// Region): `grenze` ist der neue Schlag (absolut) dieser Grenze. Das Clipende bleibt.
 pub fn durchgang_setzen(c: &mut Clip, ursprung: &Clip, grenze: f64, tempo: f64) {

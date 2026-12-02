@@ -116,6 +116,7 @@ pub enum Icon {
     AutomationKurve,
     Marquee,
     Flex,
+    Inspektor,
 }
 
 struct Ic<'a> {
@@ -385,6 +386,13 @@ pub fn icon(p: &Painter, icon: Icon, mitte: Pos2, groesse: f32, farbe: Color32) 
             c.linie(&[(12.0, 4.0), (12.0, 20.0)], 2.0, true);
             c.flaeche(&[(9.0, 8.0), (3.5, 12.0), (9.0, 16.0)]);
             c.flaeche(&[(15.0, 8.0), (20.5, 12.0), (15.0, 16.0)]);
+        }
+        // Inspektor: zwei Kanalzüge (Fader-Spuren mit Griffen)
+        Icon::Inspektor => {
+            c.linie(&[(8.0, 4.5), (8.0, 19.5)], 1.8, true);
+            c.linie(&[(16.0, 4.5), (16.0, 19.5)], 1.8, true);
+            c.rechteck(5.0, 8.0, 6.0, 3.2, 1.0, c.c);
+            c.rechteck(13.0, 13.0, 6.0, 3.2, 1.0, c.c);
         }
     }
 }
