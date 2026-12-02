@@ -7,8 +7,9 @@
 //! Die Oberfläche benutzt feste Stufen statt loser Zahlen. Der Test
 //! `crates/osynth/tests/designsystem.rs` liest den Quelltext und scheitert, wenn außerhalb
 //! dieser Datei eine Schriftgröße, ein Eckenradius, eine Farbe oder eine 1-Punkt-Linie als
-//! lose Zahl steht. Ausnahme ist der Kompressor im Rack-Stil (`eigen/kompressor.rs`,
-//! `eigen/rack.rs`).
+//! lose Zahl steht. Ausnahmen sind der Kompressor im Rack-Stil (`eigen/kompressor.rs`,
+//! `eigen/rack.rs`) und die Fenster im Aussehen ihrer Vorbilder (`eigen/vorbild.rs`, das große
+//! Fenster des Kanal-EQ in `eigen/eq/`; Stevens Entscheidung vom 02.12.2026).
 //!
 //! | Was | Stufen | Wo |
 //! |---|---|---|

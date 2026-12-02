@@ -491,7 +491,7 @@ pub(crate) fn sidechain_zeile(ui: &mut Ui, r: Rect, id: Id, pl: &mut Plugin, wah
 
 /// Inhalt des Sidechain-Menüs: Spuren und Busse; Klick schaltet eine Quelle an/aus,
 /// rechts der Abgriff der gewählten Quellen.
-fn sidechain_menue(ui: &mut Ui, pl: &mut Plugin, wahl: &[SidechainWahl]) {
+pub(crate) fn sidechain_menue(ui: &mut Ui, pl: &mut Plugin, wahl: &[SidechainWahl]) {
     malen::menue_buendig(ui);
     malen::menue_titel(ui, "Sidechain");
     for (titel, bus) in [("Spuren", false), ("Busse", true)] {

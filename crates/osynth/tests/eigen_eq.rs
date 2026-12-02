@@ -80,6 +80,15 @@ impl Probe {
         self.schritte(30);
     }
 
+    fn rechtsklick(&mut self, p: Pos2) {
+        self.h.event(Event::PointerMoved(p));
+        for an in [true, false] {
+            self.h.event(Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: an, modifiers: Modifiers::NONE });
+            self.h.step();
+        }
+        self.schritte(12);
+    }
+
     fn mausrad(&mut self, p: Pos2, rasten: f32) {
         self.h.event(Event::PointerMoved(p));
         self.h.step();
@@ -228,8 +237,10 @@ fn kanal_eq_im_fenster_bedienen() {
     p.schritte(4);
     let b = p.eq().baender[0].clone();
     assert_eq!((b.frequenz, b.gain_db), (250.0, -4.5), "Werteingabe nach Doppelklick auf den Punkt");
-    // Doppelklick auf das Zahlenfeld im Bedienfeld: Q eintippen
-    let feld = p.rect("Band 1 Q: 1,00").center();
+    // Doppelklick auf den Regler im Bedienfeld: Q eintippen. (Bis OSY-59 stand neben dem Regler
+    // ein Zahlenfeld „Band 1 Q: 1,00“; im Aussehen des Vorbilds trägt der Regler keine Zahl, der
+    // Doppelklick auf ihn öffnet die Eingabe, zurückgesetzt wird mit Strg-Klick.)
+    let feld = p.rect("Band 1 Q").center();
     p.doppelklick(feld);
     p.text("2,5");
     p.taste_roh(Key::Enter);
@@ -282,11 +293,19 @@ fn eq_uebersteht_sichern_und_neu_oeffnen() {
         p.doppelklick(pos2(a.x_von(14_000.0), a.y_von(3.0)));
         p.doppelklick(pos2(a.x_von(14.0), a.y_von(0.0)));
         assert_eq!(p.eq().baender.iter().map(|b| b.typ).collect::<Vec<_>>(), [EqTyp::Glocke, EqTyp::HoehenRegal, EqTyp::Hochpass]);
-        // die Glocke dynamisch machen (Schalter im Bedienfeld) und den Anzeigebereich umstellen
+        // die Glocke dynamisch machen und den Anzeigebereich umstellen. (Bis OSY-59 gab es im
+        // Bedienfeld einen Schalter „Dynamik“; im Aussehen des Vorbilds macht das Rechtsklick-Menü
+        // am Punkt oder das Ziehen am Ring um GAIN das Band dynamisch, und Attack und Release
+        // stehen im aufgeklappten Dynamikteil.)
         p.klick_auf("Band 1");
-        p.klick_auf("Band dynamisch");
-        assert!(p.eq().band(0).unwrap().dynamisch(), "Schalter „Dynamik“ macht das Band nicht dynamisch");
-        assert!(p.gibt_es("Band 1 Dynamik") && p.gibt_es("Band 1 Attack"), "Dynamik-Regler fehlen");
+        let punkt = p.rect("Band 1").center();
+        p.rechtsklick(punkt);
+        p.klick_auf("Dynamisch machen");
+        assert!(p.eq().band(0).unwrap().dynamisch(), "„Dynamisch machen“ macht das Band nicht dynamisch");
+        assert!(p.gibt_es("Band 1 Dynamik"), "Ring für den Dynamik-Bereich fehlt");
+        assert!(!p.gibt_es("Band 1 Attack"), "der Dynamikteil ist zugeklappt, solange alles automatisch ist");
+        p.klick_auf("Dynamik aufklappen");
+        assert!(p.gibt_es("Band 1 Attack") && p.gibt_es("Band 1 Release") && p.gibt_es("Band 1 Schwelle"), "Dynamik-Regler fehlen");
         p.klick_auf("Anzeigebereich: ±12 dB");
         p.klick_auf("±30 dB");
         assert_eq!(p.eq().bereich_db, 30.0);

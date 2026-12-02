@@ -7,6 +7,12 @@
 //! * **Kurzfassung** unten in der Geräte-Kette ([`kurz`]): EQ-Kurve bzw. Pegelminderung.
 //! * **EQ-Vorschau** im Kanalzug des Mixers ([`eq_feld`], [`eq::vorschau`]).
 //!
+//! Der Kanal-EQ zeichnet sein großes Fenster im Aussehen seines Vorbilds samt eigener Kopfzone
+//! ([`eq::fenster`], Bausteine in [`vorbild`]); die anderen Geräte bekommen den gemeinsamen
+//! Fensterkopf. Aus dem Fenster heraus lassen sich Dinge anstoßen, die über das Gerät
+//! hinausgehen ([`Auftrag`]): zu einer anderen Instanz wechseln, eine andere Instanz umgehen,
+//! eine Aktion des Hauptfensters auslösen.
+//!
 //! Aufteilung: Dieses Modul hält die Fenster, den Fensterkopf und die Verbindung zu
 //! Geräte-Kette, Mixer und App. Was im Fenster eines Geräts steht, zeichnet dessen Modul
 //! ([`eq`], [`kompressor`]) aus den Einstellungen im Modell; es ändert sie direkt
@@ -30,10 +36,10 @@ use crate::geraete;
 use crate::malen;
 use crate::theme;
 use crate::widgets;
-use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Rect, Sense, Ui, pos2, vec2};
 use osynth_engine::{Engine, SidechainWahl, Status};
 use osynth_geraete::Geteilt;
-use osynth_modell::{EIGEN_HERSTELLER, EigenArt, EigenGeraet, Kanal, Plugin, PluginFormat, Projekt};
+use osynth_modell::{EIGEN_HERSTELLER, EigenArt, EigenGeraet, EqEinstellung, Kanal, Plugin, PluginFormat, Projekt};
 use osynth_plugin_host::PluginInfo;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -47,7 +53,44 @@ pub mod kurve;
 pub mod limiter;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
+// Bausteine im Aussehen der Vorbilder (Kanal-EQ, Limiter, Multiband-Dynamik)
+pub mod vorbild;
 pub mod werkzeug;
+
+/// Ein Kanal-EQ des Projekts, wie ihn die Instanzliste und die Kollisionsanzeige eines anderen
+/// Kanal-EQ sehen.
+#[derive(Clone)]
+pub struct Instanz {
+    /// `Plugin::id`
+    pub plugin_id: String,
+    /// Name der Spur bzw. des Busses, auf dem er sitzt
+    pub kanal_name: String,
+    /// Farbe der Spur
+    pub farbe: Color32,
+    pub umgangen: bool,
+    pub einstellung: EqEinstellung,
+    /// Anzeige aus der Engine (für das Spektrum dieser Instanz in einer anderen)
+    pub geteilt: Option<Arc<Geteilt>>,
+}
+
+/// Was ein Geräte-Fenster über sein Gerät hinaus anstößt. [`fenster_zeigen`] führt es nach dem
+/// Zeichnen aus.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Auftrag {
+    /// Das Fenster von `von` zeigt ab jetzt das Gerät `nach` (beides `Plugin::id`).
+    Wechseln { von: String, nach: String },
+    /// Gerät umgehen bzw. wieder einschalten
+    Umgehen(String),
+    /// Aktion des Hauptfensters auslösen (Rückgängig, Wiederholen), wie ihr Tastenkürzel
+    Aktion(crate::tasten::Taste),
+    /// Fenster dieses Geräts auf Vollbild und zurück (nur echte Fenster)
+    Vollbild(String),
+}
+
+/// Auftrag vormerken ([`Auftrag`]).
+pub fn auftrag(ctx: &egui::Context, a: Auftrag) {
+    offen(ctx, |o| o.auftraege.push(a));
+}
 
 /// Was ein Geräte-Bild neben seinen Einstellungen braucht.
 pub struct Umfeld<'a> {
@@ -181,6 +224,11 @@ pub fn pflegen(projekt: &mut Projekt) {
 #[derive(Clone)]
 struct Fenster {
     plugin_id: String,
+    /// bleibt gleich, auch wenn das Fenster auf eine andere Instanz wechselt (egui-ID, Viewport)
+    schluessel: u64,
+    vollbild: bool,
+    /// Instanz, deren Spektrum dieses Fenster als externes zeigt: Ihr Analyzer läuft so lange mit
+    fremd: Option<Arc<Geteilt>>,
     /// Größe beim Öffnen (der Viewport bekommt sie nur einmal)
     start: egui::Vec2,
     /// zuletzt benutzte Anzeige: beim Schließen wird ihr Analyzer abgeschaltet
@@ -202,6 +250,8 @@ struct Offen {
     /// Test-Naht: Anzeige je Gerät vorgeben ([`anzeige_vorgeben`])
     vorgabe: HashMap<String, Arc<Geteilt>>,
     ebene_eingerichtet: bool,
+    auftraege: Vec<Auftrag>,
+    zaehler: u64,
 }
 
 fn offen_id() -> Id {
@@ -214,7 +264,8 @@ fn offen<R>(ctx: &egui::Context, f: impl FnOnce(&mut Offen) -> R) -> R {
 
 fn grundgroesse(art: EigenArt) -> egui::Vec2 {
     let g = match art {
-        EigenArt::KanalEq => eq::GRUNDGROESSE,
+        // der Kanal-EQ zeichnet seine Kopfzone selbst
+        EigenArt::KanalEq => return eq::GRUNDGROESSE,
         EigenArt::Kompressor => kompressor::GRUNDGROESSE,
         EigenArt::Werkzeug => werkzeug::GRUNDGROESSE,
         EigenArt::Limiter => limiter::GRUNDGROESSE,
@@ -224,7 +275,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
 
 fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
     match art {
-        EigenArt::KanalEq => eq::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::KanalEq => eq::MINDESTGROESSE,
         EigenArt::Kompressor => kompressor::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Werkzeug => werkzeug::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Limiter => limiter::MINDESTGROESSE + vec2(0.0, KOPF_H),
@@ -240,7 +291,9 @@ pub fn oeffnen(ctx: &egui::Context, plugin_id: &str) {
             for f in o.fenster.iter_mut() {
                 f.aktiv = false;
             }
-            o.fenster.push(Fenster { plugin_id: plugin_id.to_string(), start: egui::Vec2::ZERO, geteilt: None, aktiv: true, nach_vorn: true });
+            o.zaehler += 1;
+            let schluessel = o.zaehler;
+            o.fenster.push(Fenster { plugin_id: plugin_id.to_string(), schluessel, vollbild: false, fremd: None, start: egui::Vec2::ZERO, geteilt: None, aktiv: true, nach_vorn: true });
         }
     });
     ctx.request_repaint();
@@ -259,7 +312,7 @@ pub fn schliessen(ctx: &egui::Context, plugin_id: &str) {
 }
 
 fn abmelden(f: &Fenster) {
-    if let Some(g) = &f.geteilt {
+    for g in [&f.geteilt, &f.fremd].into_iter().flatten() {
         g.anzeige.analyzer_an.store(false, Ordering::Relaxed);
     }
 }
@@ -291,32 +344,71 @@ fn anzeige(ctx: &egui::Context, engine: Option<&Engine>, plugin_id: &str) -> Opt
 
 /// Name des Kanals, auf dem das Gerät sitzt, und das Gerät selbst.
 fn finden<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, &'a mut Plugin)> {
+    finden_mit_farbe(projekt, plugin_id).map(|(name, _, p)| (name, p))
+}
+
+/// Farbe des Masters in den Listen der Geräte-Fenster (er hat keine Spurfarbe)
+const MASTER_FARBE: Color32 = theme::T_2;
+
+/// Wie [`finden`], dazu die Farbe der Spur.
+fn finden_mit_farbe<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, Color32, &'a mut Plugin)> {
     for s in &mut projekt.spuren {
+        let farbe = theme::spurfarbe(s.farbe);
         if let Some(p) = s.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-            return Some((s.name.clone(), p));
+            return Some((s.name.clone(), farbe, p));
         }
         if let Some(kit) = &mut s.drumkit {
             for kl in &mut kit.klaenge {
                 if let Some(p) = kl.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-                    return Some((format!("{} · {}", s.name, kl.name), p));
+                    return Some((format!("{} · {}", s.name, kl.name), farbe, p));
                 }
             }
         }
         for na in &mut s.neben_ausgaenge {
             if let Some(p) = na.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-                return Some((format!("{} · {}", s.name, na.name), p));
+                return Some((format!("{} · {}", s.name, na.name), theme::spurfarbe(na.farbe), p));
             }
         }
     }
     for b in &mut projekt.busse {
         if let Some(p) = b.kanal.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-            return Some((b.name.clone(), p));
+            return Some((b.name.clone(), theme::spurfarbe(b.farbe), p));
         }
     }
     if let Some(p) = projekt.master.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-        return Some(("Master".to_string(), p));
+        return Some(("Master".to_string(), MASTER_FARBE, p));
     }
     None
+}
+
+/// Alle Kanal-EQs des Projekts in der Reihenfolge der Kanäle (Spuren mit ihren Klängen und
+/// Neben-Ausgängen, Busse, Master), für Instanzliste und Kollisionsanzeige.
+pub fn instanzen(ctx: &egui::Context, projekt: &Projekt, engine: Option<&Engine>) -> Vec<Instanz> {
+    let mut aus = Vec::new();
+    let mut sammeln = |kanal: &Kanal, name: String, farbe: Color32| {
+        for g in &kanal.geraete {
+            if let Some(EigenGeraet::KanalEq(e)) = &g.eigen {
+                aus.push(Instanz { plugin_id: g.id.clone(), kanal_name: name.clone(), farbe, umgangen: g.umgangen, einstellung: e.clone(), geteilt: anzeige(ctx, engine, &g.id) });
+            }
+        }
+    };
+    for s in &projekt.spuren {
+        let farbe = theme::spurfarbe(s.farbe);
+        sammeln(&s.kanal, s.name.clone(), farbe);
+        if let Some(kit) = &s.drumkit {
+            for kl in &kit.klaenge {
+                sammeln(&kl.kanal, format!("{} · {}", s.name, kl.name), farbe);
+            }
+        }
+        for na in &s.neben_ausgaenge {
+            sammeln(&na.kanal, format!("{} · {}", s.name, na.name), theme::spurfarbe(na.farbe));
+        }
+    }
+    for b in &projekt.busse {
+        sammeln(&b.kanal, b.name.clone(), theme::spurfarbe(b.farbe));
+    }
+    sammeln(&projekt.master, "Master".to_string(), MASTER_FARBE);
+    aus
 }
 
 /// Fenstertitel: „Kanal-EQ – Bass“
@@ -341,9 +433,12 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
     let eingebettet = ctx.embed_viewports();
     let mut bleiben = Vec::with_capacity(liste.len());
     let mut weiter: Vec<egui::Event> = Vec::new();
+    // Instanzliste und Kollisionsanzeige: nur sammeln, wenn ein Kanal-EQ offen ist
+    let eq_offen = liste.iter().any(|f| finden(projekt, &f.plugin_id).is_some_and(|(_, p)| p.eigen_art() == Some(EigenArt::KanalEq)));
+    let alle_eqs = if eq_offen { instanzen(ctx, projekt, engine) } else { Vec::new() };
     for mut f in liste {
         let sc_wahl = osynth_engine::sidechain_quellen(projekt, &f.plugin_id);
-        let Some((kanal_name, pl)) = finden(projekt, &f.plugin_id) else {
+        let Some((kanal_name, kanal_farbe, pl)) = finden_mit_farbe(projekt, &f.plugin_id) else {
             abmelden(&f);
             continue;
         };
@@ -370,21 +465,76 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
             });
         }
         let titel = titel(pl, &kanal_name);
-        let mut daten = Inhalt { pl, kanal_name: &kanal_name, sc_wahl: &sc_wahl, status, geteilt: geteilt.as_deref(), schliessbar: eingebettet };
+        let mut daten = Inhalt { pl, kanal_name: &kanal_name, kanal_farbe, sc_wahl: &sc_wahl, status, geteilt: geteilt.as_deref(), schliessbar: eingebettet, instanzen: &alle_eqs };
         let zu = if eingebettet { fenster_eingebettet(ctx, &mut f, art, &titel, &mut daten) } else { fenster_viewport(ctx, &mut f, art, &titel, &mut daten, &mut weiter) };
         f.nach_vorn = false;
+        // externes Spektrum: Der Analyzer der gewählten Instanz läuft mit, solange dieses Fenster
+        // sie zeigt; danach schaltet er ab, wenn sie kein eigenes Fenster offen hat
+        let fremd = if art == EigenArt::KanalEq { eq::fremd(ctx, &f.plugin_id).and_then(|id| alle_eqs.iter().find(|i| i.plugin_id == id).and_then(|i| i.geteilt.clone())) } else { None };
+        if let Some(alt) = &f.fremd
+            && fremd.as_ref().is_none_or(|n| !Arc::ptr_eq(alt, n))
+            && !offen(ctx, |o| o.fenster.iter().any(|x| x.geteilt.as_ref().is_some_and(|g| Arc::ptr_eq(g, alt))))
+        {
+            alt.anzeige.analyzer_an.store(false, Ordering::Relaxed);
+        }
+        f.fremd = fremd;
         if zu {
             abmelden(&f);
         } else {
             bleiben.push(f);
         }
     }
-    offen(ctx, |o| {
+    let auftraege = offen(ctx, |o| {
         // was während des Zeichnens neu geöffnet wurde, bleibt erhalten
         let neu: Vec<Fenster> = o.fenster.iter().filter(|f| f.start == egui::Vec2::ZERO && !bleiben.iter().any(|b| b.plugin_id == f.plugin_id)).cloned().collect();
         o.fenster = bleiben;
         o.fenster.extend(neu);
+        std::mem::take(&mut o.auftraege)
     });
+    if !auftraege.is_empty() {
+        ctx.request_repaint();
+    }
+    for a in auftraege {
+        match a {
+            Auftrag::Wechseln { von, nach } => offen(ctx, |o| {
+                if let Some(i) = o.fenster.iter().position(|f| f.plugin_id == nach) {
+                    // die Instanz hat schon ein Fenster: das kommt nach vorn
+                    o.fenster[i].nach_vorn = true;
+                } else if let Some(f) = o.fenster.iter_mut().find(|f| f.plugin_id == von) {
+                    abmelden(f);
+                    f.plugin_id = nach;
+                    f.geteilt = None;
+                    f.fremd = None;
+                }
+            }),
+            Auftrag::Umgehen(id) => {
+                if let Some((_, pl)) = finden(projekt, &id) {
+                    pl.umgangen = !pl.umgangen;
+                }
+            }
+            Auftrag::Aktion(aktion) => {
+                // wie das Tastenkürzel der Aktion: Das Hauptfenster wertet es in diesem Bild aus
+                if let Some(k) = crate::kuerzel::belegung().iter().find(|k| k.aktion == aktion) {
+                    let modifiers = egui::Modifiers { ctrl: k.strg, command: k.strg, shift: k.umschalt, ..Default::default() };
+                    for pressed in [true, false] {
+                        weiter.push(egui::Event::Key { key: k.taste, physical_key: None, pressed, repeat: false, modifiers });
+                    }
+                }
+            }
+            Auftrag::Vollbild(id) => {
+                let ziel = offen(ctx, |o| {
+                    o.fenster.iter_mut().find(|f| f.plugin_id == id).map(|f| {
+                        f.vollbild = !f.vollbild;
+                        (f.schluessel, f.vollbild)
+                    })
+                });
+                if let (Some((schluessel, an)), false) = (ziel, eingebettet) {
+                    ctx.send_viewport_cmd_to(viewport_id(schluessel), egui::ViewportCommand::Fullscreen(an));
+                }
+            }
+        }
+    }
+
     if !weiter.is_empty() {
         ctx.input_mut(|i| i.events.extend(weiter));
     }
@@ -397,7 +547,7 @@ fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, tite
     let schirm = ctx.content_rect();
     let groesse = f.start.min(schirm.size() - vec2(40.0, 40.0));
     let antwort = egui::Window::new(titel)
-        .id(Id::unique(("osynth-eigen-fenster", f.plugin_id.as_str())))
+        .id(Id::unique(("osynth-eigen-fenster", f.schluessel)))
         .title_bar(false)
         .collapsible(false)
         .resizable(true)
@@ -442,12 +592,16 @@ fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, tite
     zu
 }
 
+fn viewport_id(schluessel: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("osynth-eigen-fenster", schluessel))
+}
+
 /// Echtes eigenes Fenster (Viewport). Unter Wayland setzt der Fenstermanager die Lage selbst.
 fn fenster_viewport(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: &str, daten: &mut Inhalt, weiter: &mut Vec<egui::Event>) -> bool {
     if !offen(ctx, |o| std::mem::replace(&mut o.ebene_eingerichtet, true)) {
         ebene::einrichten();
     }
-    let vid = egui::ViewportId::from_hash_of(("osynth-eigen-fenster", f.plugin_id.as_str()));
+    let vid = viewport_id(f.schluessel);
     let bauplan = egui::ViewportBuilder::default().with_title(titel).with_app_id(FENSTER_APP_ID).with_inner_size(f.start).with_min_inner_size(mindestgroesse(art));
     if f.nach_vorn {
         ctx.send_viewport_cmd_to(vid, egui::ViewportCommand::Focus);
@@ -504,18 +658,31 @@ pub struct Inhalt<'a> {
     pub pl: &'a mut Plugin,
     /// Name der Spur bzw. des Busses, auf dem das Gerät sitzt
     pub kanal_name: &'a str,
+    /// Farbe der Spur
+    pub kanal_farbe: Color32,
     /// mögliche Sidechain-Quellen (`osynth_engine::sidechain_quellen`)
     pub sc_wahl: &'a [SidechainWahl],
     pub status: &'a Status,
     pub geteilt: Option<&'a Geteilt>,
     /// Schließen-Knopf im Kopf (eingebettet; ein echtes Fenster hat ihn im Rahmen)
     pub schliessbar: bool,
+    /// alle Kanal-EQs des Projekts ([`instanzen`]); leer bei anderen Geräten
+    pub instanzen: &'a [Instanz],
 }
 
 /// Fensterkopf und Gerät in `ui` (füllt die ganze Fläche). Liefert `true`, wenn der
 /// Schließen-Knopf geklickt wurde. Öffentlich, damit Bilder den Inhalt ohne App zeigen können.
 pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
     let gesamt = ui.max_rect();
+    if matches!(d.pl.eigen, Some(EigenGeraet::KanalEq(_))) {
+        // der Kanal-EQ füllt das ganze Fenster und zeichnet seine Kopfzone selbst
+        let salz = d.pl.id.clone();
+        let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(gesamt).id_salt(("eigen-geraet", salz.as_str())));
+        kind.set_clip_rect(gesamt.intersect(ui.clip_rect()));
+        let zu = eq::fenster(&mut kind, d);
+        ui.allocate_rect(gesamt, Sense::hover());
+        return zu;
+    }
     ui.allocate_rect(gesamt, Sense::hover());
     ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
     let kopf = Rect::from_min_size(gesamt.min, vec2(gesamt.width(), KOPF_H));
@@ -529,7 +696,8 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
     let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(koerper).id_salt(("eigen-geraet", id.as_str())));
     kind.set_clip_rect(koerper.intersect(ui.clip_rect()));
     match eigen {
-        Some(EigenGeraet::KanalEq(e)) => eq::fenster(&mut kind, e, &u),
+        // oben abgezweigt
+        Some(EigenGeraet::KanalEq(_)) => {}
         Some(EigenGeraet::Kompressor(k)) => kompressor::fenster(&mut kind, k, &u),
         Some(EigenGeraet::Werkzeug(w)) => werkzeug::fenster(&mut kind, w, &u),
         Some(EigenGeraet::Limiter(l)) => limiter::fenster(&mut kind, l, &u),
