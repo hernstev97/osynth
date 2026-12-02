@@ -44,10 +44,10 @@
 //!
 //! Kein Speicher im Audio-Weg: Der Verzug entsteht in [`Abhoerer::einrasten`].
 use super::bandregler::{Detektor, DetektorArt};
-use super::dynamik::{DETEKTOR_Q_MAX, DETEKTOR_Q_MIN, FREI_Q, guete_vorbild};
+use super::dynamik::{DETEKTOR_Q_MAX, DETEKTOR_Q_MIN, FREI_Q, detektor_guete, guete_vorbild};
 use super::{Abhoeren, BLENDE_S, GLEITZEIT_S, TAKT};
 use crate::bausteine::glaettung::{LogRampe, Rampe};
-use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EqKanal, EqTyp, eq_param};
+use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_STAND, EqKanal, EqTyp, eq_param};
 
 /// Güte des Abhör-Bandpasses in der Zählung des Vorbilds: Grenzen (A)
 pub const SOLO_Q_GRENZEN: (f64, f64) = (0.3, 40.0);
@@ -84,6 +84,8 @@ pub struct Plan {
 pub struct Bild {
     pub benutzt: bool,
     pub typ: EqTyp,
+    /// Rechenstand des Bands (bestimmt, wie die Güte des Shelfs zählt)
+    pub stand: u8,
     pub frequenz: f64,
     pub q: f64,
     pub kanal: EqKanal,
@@ -99,6 +101,7 @@ impl Default for Bild {
         Bild {
             benutzt: false,
             typ: EqTyp::Glocke,
+            stand: EQ_STAND,
             frequenz: 1000.0,
             q: 1.0,
             kanal: EqKanal::Stereo,
@@ -118,7 +121,7 @@ pub fn band_stufen(b: &Bild) -> (usize, [StufenPlan; 2]) {
     let f = b.frequenz;
     match b.typ {
         EqTyp::Glocke | EqTyp::Kerbe | EqTyp::Bandpass => {
-            let q = guete_vorbild(EqTyp::Glocke, b.q).clamp(SOLO_Q_GRENZEN.0, SOLO_Q_GRENZEN.1) * STUFEN_Q;
+            let q = guete_vorbild(b.typ, b.stand, b.q).clamp(SOLO_Q_GRENZEN.0, SOLO_Q_GRENZEN.1) * STUFEN_Q;
             (2, [(Abgriff::Bandpass, f, q); 2])
         }
         EqTyp::TiefenRegal | EqTyp::Hochpass => (2, [(Abgriff::Tiefpass, f, BUTTERWORTH4[0]), (Abgriff::Tiefpass, f, BUTTERWORTH4[1])]),
@@ -141,7 +144,7 @@ pub fn ausloeser_stufen(b: &Bild) -> (usize, [StufenPlan; 2]) {
         };
     }
     let art = Detektor::art_fuer(b.typ, b.ausloeser);
-    let q = Detektor::guete(art, b.q);
+    let q = detektor_guete(guete_vorbild(b.typ, b.stand, b.q));
     match art {
         DetektorArt::Bandpass => (1, [(Abgriff::Bandpass, f, q), LEER]),
         DetektorArt::Tiefpass => (1, [(Abgriff::Tiefpass, f, q), LEER]),
@@ -373,6 +376,7 @@ impl Abhoerer {
         let stufe = wert.round().max(0.0) as usize;
         match k {
             FORM => b.typ = EqTyp::aus_index(stufe),
+            STAND => b.stand = stufe as u8,
             DYN_MODUS => b.modus = DynModus::ALLE[stufe.min(DynModus::ALLE.len() - 1)],
             DYN_AUSLOESER => b.ausloeser = if wert >= 0.5 { DynAusloeser::Frei } else { DynAusloeser::Band },
             AUSLOESER_TIEF => b.tief = wert,
@@ -592,7 +596,7 @@ mod tests {
         // Glocke: Bandpass um die Bandfrequenz, −3 dB bei der Güte des Bands (Zählung des Vorbilds)
         let p = plan(&bild(EqTyp::Glocke), Abhoeren::Band).unwrap();
         assert!((plan_betrag(&p, 1000.0) - 1.0).abs() < 1e-12);
-        let q = guete_vorbild(EqTyp::Glocke, 1.0);
+        let q = guete_vorbild(EqTyp::Glocke, EQ_STAND, 1.0);
         let oben = 1000.0 * (1.0 / (2.0 * q) + (1.0 + 1.0 / (4.0 * q * q)).sqrt());
         assert!((20.0 * plan_betrag(&p, oben).log10() + 3.01).abs() < 0.01);
         assert!(20.0 * plan_betrag(&p, 100.0).log10() < -30.0);
@@ -619,7 +623,7 @@ mod tests {
         b.modus = DynModus::Band;
         let p = plan(&b, Abhoeren::Ausloeser).unwrap();
         assert_eq!((p.anzahl, p.stufen[0].0), (1, Abgriff::Bandpass));
-        assert_eq!(p.stufen[0].2, Detektor::guete(DetektorArt::Bandpass, 1.0));
+        assert_eq!(p.stufen[0].2, detektor_guete(std::f64::consts::SQRT_2));
         b.ausloeser = DynAusloeser::Frei;
         (b.tief, b.hoch) = (2500.0, 400.0);
         let p = plan(&b, Abhoeren::Ausloeser).unwrap();

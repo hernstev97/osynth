@@ -59,7 +59,7 @@
 //! # Echtzeit
 //! Alle Puffer entstehen beim Anlegen. Je Spektrum zwei bis sechs FFTs der Fensterlänge; die
 //! Arbeit fällt alle `Fenster / 8` Samples in einem Stück an.
-use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, detektor_guete};
+use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, detektor_guete, guete_vorbild};
 use super::soll;
 use crate::bausteine::glaettung::Einpol;
 use osynth_modell::{DynAusloeser, DynModus, DynQuelle, EQ_BAENDER, EQ_FLANKEN, EqAufloesung, EqBand, EqKanal, EqTyp, eq_param, eq_spektral_fenster};
@@ -344,7 +344,7 @@ impl Kern {
         b.schluessel = Some(e.kurven_schluessel());
         let band = EqBand { typ: e.typ, q: e.q, flanke: e.flanke, stand: e.stand, ..EqBand::neu(0, e.frequenz) };
         let voll = e.dynamik_db;
-        let q_detektor = detektor_guete(e.typ, e.q);
+        let q_detektor = detektor_guete(guete_vorbild(e.typ, e.stand, e.q));
         let (mut von, mut bis) = (linien, 0);
         for k in 0..linien {
             let f = k as f64 * abtastrate / self.n as f64;

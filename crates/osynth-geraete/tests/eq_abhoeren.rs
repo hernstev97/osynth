@@ -45,7 +45,7 @@ fn abhoeren(g: &Arc<Geteilt>, platz: u8, art: Abhoeren) {
 }
 
 fn bild(b: &EqBand) -> Bild {
-    Bild { benutzt: true, typ: b.typ, frequenz: b.frequenz, q: b.q, kanal: b.kanal, modus: b.dyn_modus, ausloeser: b.dyn_ausloeser, tief: b.ausloeser_tief, hoch: b.ausloeser_hoch, quelle: b.dyn_quelle }
+    Bild { benutzt: true, typ: b.typ, stand: b.stand, frequenz: b.frequenz, q: b.q, kanal: b.kanal, modus: b.dyn_modus, ausloeser: b.dyn_ausloeser, tief: b.ausloeser_tief, hoch: b.ausloeser_hoch, quelle: b.dyn_quelle }
 }
 
 /// Zwei Sekunden dreier Töne durch den EQ, Band 0 abgehört: gemessener Gain je Ton in dB.
@@ -163,10 +163,10 @@ fn ausloeser_abhoeren_ist_das_signal_des_detektors() {
     for (ist, soll) in ist.iter().zip([-11.7, 0.0, -8.12]) {
         assert!((ist - soll).abs() < 0.6, "frei: {ist:.2} statt {soll}");
     }
-    // Shelf: Tiefpass zweiter Ordnung (Referenz `d_tief_*`, Q 0,71 am Vorbild ist q 0,5958)
+    // Shelf: Tiefpass zweiter Ordnung (Referenz `d_tief_*`, Q 0,71 am Vorbild ist q 0,502)
     let mut t = b.clone();
     t.typ = EqTyp::TiefenRegal;
-    t.q = 0.5958;
+    t.q = 0.71 * std::f64::consts::FRAC_1_SQRT_2;
     let ist = gains(&eq(&[t]), Abhoeren::Ausloeser, &[100.0, 1000.0, 2000.0, 4000.0]);
     for (ist, soll) in ist.iter().zip([0.0, -2.43, -12.1, -24.5]) {
         assert!((ist - soll).abs() < 0.6, "Shelf: {ist:.2} statt {soll}");

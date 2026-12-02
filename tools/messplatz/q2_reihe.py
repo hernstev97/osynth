@@ -394,9 +394,10 @@ def proq4(fl):
 def eigen(fl):
     """Kanal-EQ, Band 1 (Platz 0): IDs 16 + k und 400 + k."""
     b = fl["band"]
-    # Güte: Bei der Glocke zählt das Vorbild √2-mal so hoch wie das Modell (Q 1 dort = 0,7071
-    # hier); beim Shelf ist sein Q das Quadrat unseres q / 0,7071 (`eq::dynamik::guete_vorbild`)
-    q = b["q"] / math.sqrt(2.0) if b["typ"] == "glocke" else math.sqrt(b["q"] / 2.0)
+    # Güte: Das Vorbild zählt √2-mal so hoch wie das Modell (Q 1 dort = 0,7071 hier). Das gilt
+    # im aktuellen Rechenstand, in dem der Messplatz Bänder anlegt, für jede Art
+    # (`eq::dynamik::guete_vorbild`); nur ein Shelf aus einem alten Projekt zählt anders.
+    q = b["q"] / math.sqrt(2.0)
     s = [t(18, {"glocke": 0, "tief": 1, "hoch": 2}[b["typ"]]), t(19, b["f"]), t(20, b["gain"]), t(21, round(q, 9)),
          t(24, b["dyn"] if b["dyn_an"] else 0.0)]
     if b["flanke"] != 12:

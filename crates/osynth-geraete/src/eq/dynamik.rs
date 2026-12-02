@@ -430,19 +430,19 @@ pub const DETEKTOR_Q_FAKTOR: f64 = 1.073;
 /// Grenzen der Detektorgüte
 pub const DETEKTOR_Q_GRENZEN: (f64, f64) = (0.05, 80.0);
 
-/// Güte eines Bands in der Zählung des Vorbilds. Glocke: √2 · q. Shelf: (q / Q0)², denn die
-/// Kurve seines Shelfs mit Q 0,4 / 0,71 / 1,2 ist die unseres Shelfs mit q 0,46 / 0,60 / 0,77
-/// (M: Plateau neben der Eckfrequenz, `k_knie_tief_*`; sein Q 1 ist unser Butterworth).
-pub fn guete_vorbild(typ: EqTyp, q: f64) -> f64 {
-    match typ {
-        EqTyp::TiefenRegal | EqTyp::HoehenRegal => (q / crate::bausteine::filter::Q0).powi(2),
-        _ => q * Q_ZAEHLUNG,
-    }
+/// Güte eines Bands in der Zählung des Vorbilds: Art, Rechenstand ([`osynth_modell::EqBand::stand`])
+/// und Güte des Modells. Im aktuellen Rechenstand ist das für jede Art √2 · q (das Gesetz des
+/// Shelfs steckt dort im Filter). Ein Shelf aus einem alten Projekt (Rechenstand r521) ist der
+/// klassische Shelf; dieselbe Kurve heißt am Vorbild rund `(q / Q0)²` (M: Plateau neben der
+/// Eckfrequenz, `k_knie_tief_*`: sein Q 0,4 / 0,71 / 1,2 ist dort q 0,46 / 0,60 / 0,77).
+/// Alle Gesetze dieses Abschnitts rechnen mit der Güte in der Zählung des Vorbilds.
+pub fn guete_vorbild(typ: EqTyp, stand: u8, q: f64) -> f64 {
+    osynth_modell::EqGueteZaehlung::Vorbild.anzeige_band(typ, stand, q)
 }
 
-/// Güte des Detektorfilters für ein Band der Art `typ` mit der Güte `q` (Modell). (M)
-pub fn detektor_guete(typ: EqTyp, q: f64) -> f64 {
-    (DETEKTOR_Q_FAKTOR * guete_vorbild(typ, q)).clamp(DETEKTOR_Q_GRENZEN.0, DETEKTOR_Q_GRENZEN.1)
+/// Güte des Detektorfilters für ein Band mit der Güte `q_vorbild` (Zählung des Vorbilds). (M)
+pub fn detektor_guete(q_vorbild: f64) -> f64 {
+    (DETEKTOR_Q_FAKTOR * q_vorbild).clamp(DETEKTOR_Q_GRENZEN.0, DETEKTOR_Q_GRENZEN.1)
 }
 /// Güte der beiden Filter des freien Auslösers, Hoch- und Tiefpass zweiter Ordnung (M)
 pub const FREI_Q: f64 = 0.81;
@@ -504,13 +504,13 @@ pub fn tabelle(x: f64, punkte: &[(f64, f64)]) -> f64 {
     letzter.1
 }
 
-/// Breite des Knies in dB für ein Band der Art `typ` mit der Güte `q` (Modell) und der
-/// Dynamik `dynamik_db`. (M)
-pub fn knie_breite(typ: EqTyp, q: f64, dynamik_db: f64) -> f64 {
+/// Breite des Knies in dB für ein Band der Art `typ` mit der Güte `q_vorbild` (Zählung des
+/// Vorbilds, [`guete_vorbild`]) und der Dynamik `dynamik_db`. (M)
+pub fn knie_breite(typ: EqTyp, q_vorbild: f64, dynamik_db: f64) -> f64 {
     let grund = match typ {
         EqTyp::TiefenRegal => KNIE_TIEF_DB,
         EqTyp::HoehenRegal => KNIE_HOCH_DB,
-        _ => tabelle(guete_vorbild(typ, q), &KNIE_GLOCKE),
+        _ => tabelle(q_vorbild, &KNIE_GLOCKE),
     };
     grund + KNIE_JE_DB2 * dynamik_db * dynamik_db
 }
@@ -528,30 +528,30 @@ pub fn kennlinie2_db(pegel_db: f64, schwelle_db: f64, dynamik_db: f64, knie_db: 
 }
 
 /// Wirksame Frequenz eines Bands für die Zeiten (Glocke: Frequenz mal Faktor der Güte). (M)
-fn wirksame_frequenz(typ: EqTyp, frequenz: f64, q: f64) -> f64 {
+fn wirksame_frequenz(typ: EqTyp, frequenz: f64, q_vorbild: f64) -> f64 {
     match typ {
         EqTyp::TiefenRegal => frequenz * ATTACK_TIEF.1,
         EqTyp::HoehenRegal => frequenz * ATTACK_HOCH.1,
-        _ => frequenz * tabelle(guete_vorbild(typ, q), &ATTACK_FREQ_FAKTOR),
+        _ => frequenz * tabelle(q_vorbild, &ATTACK_FREQ_FAKTOR),
     }
 }
 
 /// Zeitkonstante des Attack in Sekunden beim Reglerstand `anteil` (0 … 1):
 /// `kurz + anteil⁴ · (lang − kurz)`. (M: 1 kHz, Q 1 in 5-%-Schritten auf 2 %)
-pub fn attack_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> f64 {
+pub fn attack_s(typ: EqTyp, frequenz: f64, q_vorbild: f64, anteil: f64) -> f64 {
     let kurz = match typ {
         EqTyp::TiefenRegal => ATTACK_TIEF.0,
         EqTyp::HoehenRegal => ATTACK_HOCH.0,
-        _ => tabelle(guete_vorbild(typ, q), &ATTACK_MIN_MS),
+        _ => tabelle(q_vorbild, &ATTACK_MIN_MS),
     };
-    let lang = tabelle(wirksame_frequenz(typ, frequenz, q), &ATTACK_MAX_MS).max(kurz);
+    let lang = tabelle(wirksame_frequenz(typ, frequenz, q_vorbild), &ATTACK_MAX_MS).max(kurz);
     let p = anteil.clamp(0.0, 1.0);
     (kurz + p * p * p * p * (lang - kurz)) * 1e-3
 }
 
 /// Die beiden Zeitkonstanten des Release in Sekunden (langsam, schnell) beim Reglerstand
 /// `anteil` (0 … 1), siehe [`RELEASE_STUETZEN`]. (M)
-pub fn release_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> (f64, f64) {
+pub fn release_s(typ: EqTyp, frequenz: f64, anteil: f64) -> (f64, f64) {
     let p = anteil.clamp(0.0, 1.0);
     let (mut lang, mut kurz) = (RELEASE_STUETZEN[4].1, RELEASE_STUETZEN[4].2);
     for w in RELEASE_STUETZEN.windows(2) {
@@ -561,7 +561,6 @@ pub fn release_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> (f64, f64) {
             break;
         }
     }
-    let _ = q;
     kurz *= tabelle(frequenz, &RELEASE_KURZ_FAKTOR);
     if typ == EqTyp::TiefenRegal {
         lang *= RELEASE_TIEF_FAKTOR.0;
@@ -574,10 +573,10 @@ pub fn release_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> (f64, f64) {
 /// 1 am Vorbild) halten wie ein Band entsprechend tieferer Frequenz (M: Q 0,3 bei 1 kHz wie
 /// 300 Hz; darunter nicht weiter). Schmale Bänder halten wie Q 1: Was am Vorbild dazukommt
 /// (rund 2 ms bei Q 10 und 40), bringt hier das Ausklingen des Detektorfilters selbst mit.
-pub fn halten_s(typ: EqTyp, frequenz: f64, q: f64) -> f64 {
+pub fn halten_s(typ: EqTyp, frequenz: f64, q_vorbild: f64) -> f64 {
     let f = match typ {
         EqTyp::TiefenRegal | EqTyp::HoehenRegal => frequenz,
-        _ => frequenz * guete_vorbild(typ, q).clamp(0.3, 1.0),
+        _ => frequenz * q_vorbild.clamp(0.3, 1.0),
     };
     tabelle(f, &HALTEN_MS) * 1e-3
 }
@@ -634,10 +633,11 @@ pub struct Zeiten {
 }
 
 impl Zeiten {
-    /// Zeiten eines Bands der Art `typ` bei den Reglerständen `attack` und `release` (0 … 1).
-    pub fn neu(typ: EqTyp, frequenz: f64, q: f64, attack: f64, release: f64) -> Zeiten {
-        let (lang_s, kurz_s) = release_s(typ, frequenz, q, release);
-        Zeiten { attack_s: attack_s(typ, frequenz, q, attack), halten_s: halten_s(typ, frequenz, q), laden_s: laden_s(attack), lang_s, kurz_s }
+    /// Zeiten eines Bands der Art `typ` mit der Güte `q_vorbild` (Zählung des Vorbilds) bei den
+    /// Reglerständen `attack` und `release` (0 … 1).
+    pub fn neu(typ: EqTyp, frequenz: f64, q_vorbild: f64, attack: f64, release: f64) -> Zeiten {
+        let (lang_s, kurz_s) = release_s(typ, frequenz, release);
+        Zeiten { attack_s: attack_s(typ, frequenz, q_vorbild, attack), halten_s: halten_s(typ, frequenz, q_vorbild), laden_s: laden_s(attack), lang_s, kurz_s }
     }
 }
 
@@ -831,7 +831,7 @@ mod tests {
     fn kennlinie2_trifft_die_messung_am_vorbild() {
         // Glocke 1 kHz, Q 1 am Vorbild (= 0,7071 im Modell), Schwelle −40 dBFS: Betrag des
         // Versatzes bei d dB über der Schwelle (Referenz `k1_dyn_*`)
-        let q = 1.0 / Q_ZAEHLUNG;
+        let q = 1.0;
         let messung: [(f64, &[(f64, f64)]); 5] = [
             (-3.0, &[(-2.0, 0.003), (-1.0, 0.157), (0.0, 0.541), (1.0, 1.155), (2.0, 1.998), (4.0, 2.998)]),
             (-9.0, &[(-3.0, 0.047), (-2.0, 0.222), (0.0, 0.960), (2.0, 2.218), (4.0, 3.993), (8.0, 7.990), (12.0, 8.999)]),
@@ -861,16 +861,25 @@ mod tests {
     fn knie_folgt_guete_dynamik_und_art() {
         // (Güte am Vorbild, Dynamik, gemessene Breite), Referenz `k_knie_*`
         for (q_v, r, soll) in [(0.1, -3.0, 18.45), (0.3, -9.0, 17.35), (0.5, -18.0, 24.45), (0.71, -9.0, 10.30), (1.0, -3.0, 4.30), (1.0, -9.0, 7.75), (1.0, -18.0, 19.10), (1.41, -9.0, 6.85), (4.0, -9.0, 6.75), (40.0, -18.0, 18.20), (1.0, -30.0, 45.95)] {
-            let ist = knie_breite(EqTyp::Glocke, q_v / Q_ZAEHLUNG, r);
+            let ist = knie_breite(EqTyp::Glocke, q_v, r);
             assert!((ist - soll).abs() < 0.3, "Q {q_v}, Dynamik {r}: {ist:.2} statt {soll:.2}");
         }
-        // Güte in der Zählung des Vorbilds: Glocke √2 · q, Shelf (q / Q0)²
-        assert!((guete_vorbild(EqTyp::Glocke, 0.7071) - 1.0).abs() < 1e-4);
-        for (q, soll) in [(0.46, 0.4), (0.603, 0.71), (0.7071, 1.0), (0.7716, 1.2)] {
-            assert!((guete_vorbild(EqTyp::TiefenRegal, q) / soll - 1.0).abs() < 0.07, "Shelf q {q}: {}", guete_vorbild(EqTyp::TiefenRegal, q));
+        // Güte in der Zählung des Vorbilds. Aktueller Rechenstand: jede Art √2 · q. Shelf aus
+        // einem alten Projekt (r521): rund (q / Q0)²
+        use osynth_modell::{EQ_STAND, EQ_STAND_R521};
+        for typ in [EqTyp::Glocke, EqTyp::TiefenRegal, EqTyp::HoehenRegal] {
+            assert!((guete_vorbild(typ, EQ_STAND, 0.7071) - 1.0).abs() < 1e-4);
+            assert!((guete_vorbild(typ, EQ_STAND, 0.2828) - 0.4).abs() < 1e-4, "{typ:?}: Q 0,4 am Vorbild ist q 0,283");
         }
-        assert!((detektor_guete(EqTyp::HoehenRegal, 0.5958) - 0.762).abs() < 0.005);
-        assert_eq!((detektor_guete(EqTyp::Glocke, 1e-9), detektor_guete(EqTyp::Glocke, 1e9)), DETEKTOR_Q_GRENZEN);
+        assert!((guete_vorbild(EqTyp::Glocke, EQ_STAND_R521, 0.7071) - 1.0).abs() < 1e-4);
+        for (q, soll) in [(0.46, 0.4), (0.603, 0.71), (0.7071, 1.0), (0.7716, 1.2)] {
+            for typ in [EqTyp::TiefenRegal, EqTyp::HoehenRegal] {
+                let ist = guete_vorbild(typ, EQ_STAND_R521, q);
+                assert!((ist / soll - 1.0).abs() < 0.02, "Shelf r521 q {q}: {ist}");
+            }
+        }
+        assert!((detektor_guete(0.71) - 0.762).abs() < 0.005);
+        assert_eq!((detektor_guete(1e-9), detektor_guete(1e9)), DETEKTOR_Q_GRENZEN);
         assert!((knie_breite(EqTyp::TiefenRegal, 0.5, -9.0) - 14.8).abs() < 0.2);
         assert!((knie_breite(EqTyp::HoehenRegal, 0.5, -9.0) - 12.55).abs() < 0.2);
         // Tabelle: außerhalb der letzte Wert, dazwischen linear über log x
@@ -900,7 +909,7 @@ mod tests {
             (3000.0, 10.0, 75.0, 6.62),
             (12_000.0, 40.0, 100.0, 16.94),
         ] {
-            let ist = attack_s(EqTyp::Glocke, f, q_v / Q_ZAEHLUNG, p / 100.0) * 1e3;
+            let ist = attack_s(EqTyp::Glocke, f, q_v, p / 100.0) * 1e3;
             assert!((ist / soll - 1.0).abs() < 0.08, "Attack {f} Hz, Q {q_v}, {p} %: {ist:.2} ms statt {soll:.2} ms");
         }
         for (typ, p, soll) in [(EqTyp::TiefenRegal, 0.0, 2.73), (EqTyp::TiefenRegal, 50.0, 9.21), (EqTyp::TiefenRegal, 100.0, 106.4), (EqTyp::HoehenRegal, 50.0, 3.74), (EqTyp::HoehenRegal, 100.0, 27.46)] {
@@ -910,14 +919,14 @@ mod tests {
         // Release: (Prozent, langsamer Pol, schneller Pol in ms) aus der Anpassung mit dem
         // Haltezustand davor, Referenz `z2_release_*`, `z_rel_fein_*`
         for (p, lang, kurz) in [(5.0, 111.2, 1.0), (20.0, 131.6, 7.8), (30.0, 163.5, 18.9), (40.0, 200.2, 32.1), (50.0, 243.9, 47.1), (60.0, 286.6, 63.5), (70.0, 329.8, 79.2), (80.0, 420.3, 112.2), (90.0, 518.3, 148.2), (100.0, 616.2, 183.3)] {
-            let (l, k) = release_s(EqTyp::Glocke, 1000.0, 1.0 / Q_ZAEHLUNG, p / 100.0);
+            let (l, k) = release_s(EqTyp::Glocke, 1000.0, p / 100.0);
             assert!((l * 1e3 / lang - 1.0).abs() < 0.01 && (k * 1e3 - kurz).abs() < 1.0, "Release {p} %: {:.1}/{:.1} ms statt {lang}/{kurz}", l * 1e3, k * 1e3);
         }
         // unter 1 kHz ist der schnelle Pol länger (Referenz `z_rel_f_100_100`: 260 ms), und das
         // Ziel hält länger (27,7 ms statt 11,5 ms)
-        assert!((release_s(EqTyp::Glocke, 100.0, 1.0 / Q_ZAEHLUNG, 1.0).1 * 1e3 - 260.0).abs() < 8.0);
+        assert!((release_s(EqTyp::Glocke, 100.0, 1.0).1 * 1e3 - 260.0).abs() < 8.0);
         for (f, q_v, soll) in [(1000.0, 1.0, 11.5), (100.0, 1.0, 27.7), (300.0, 1.0, 16.7), (12_000.0, 1.0, 9.75), (1000.0, 0.3, 16.4), (1000.0, 10.0, 11.5)] {
-            let ist = halten_s(EqTyp::Glocke, f, q_v / Q_ZAEHLUNG) * 1e3;
+            let ist = halten_s(EqTyp::Glocke, f, q_v) * 1e3;
             assert!((ist - soll).abs() < 0.5, "Halten {f} Hz, Q {q_v}: {ist:.1} ms statt {soll}");
         }
         // Ladezeit des langsamen Zustands bei Attack 0 / 50 / 100 %
@@ -933,7 +942,7 @@ mod tests {
     /// zu den Zeiten `wann` (Sekunden ab Anfang).
     fn verlauf(abschnitte: &[(f64, f64)], attack: f64, release: f64, wann: &[f64]) -> Vec<f64> {
         let rate = 12_000.0;
-        let q = 1.0 / Q_ZAEHLUNG;
+        let q = 1.0;
         let k = ZeitKoeffizienten::neu(&Zeiten::neu(EqTyp::Glocke, 1000.0, q, attack, release), rate);
         let mut z = Zeitglied::default();
         let mut aus = vec![f64::NAN; wann.len()];

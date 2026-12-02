@@ -46,7 +46,7 @@
 //! und Hochpass. Für einen Ton ist auch das ohne Welligkeit.
 //!
 //! Der Pegel ist der Spitzenwert: Ein Sinus mit der Spitze −20 dBFS im Durchlass ergibt −20 dBFS.
-use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeiten, Zeitglied, detektor_guete, kennlinie2_betrag, knie_breite};
+use super::dynamik::{AUTO_ANSTIEG_S, AutoBezug, FREI_Q, ZeitKoeffizienten, Zeiten, Zeitglied, detektor_guete, guete_vorbild, kennlinie2_betrag, knie_breite};
 use super::{BLENDE_S, GLEITZEIT_S, TAKT};
 use crate::bausteine::filter::{Entwerfer, Kaskade, Satz, Vorgabe};
 use crate::bausteine::glaettung::{Einpol, LogRampe, Rampe};
@@ -159,12 +159,8 @@ impl Detektor {
         }
     }
 
-    /// Güte des Detektorfilters der Art `art` für die Güte `q` des Bands (Modell).
-    pub fn guete(art: DetektorArt, q: f64) -> f64 {
-        detektor_guete(if art == DetektorArt::Bandpass { EqTyp::Glocke } else { EqTyp::TiefenRegal }, q)
-    }
-
-    /// Filter einstellen. Band: `frequenz` und `q` des Bands. Frei: `tief` und `hoch` in Hz.
+    /// Filter einstellen. Band: `frequenz` und Güte des Bands in der Zählung des Vorbilds
+    /// ([`guete_vorbild`]). Frei: `tief` und `hoch` in Hz.
     /// Billig, wenn sich nichts geändert hat. Wechselt die Filterart, beginnt der Zustand leer.
     pub fn einstellen(&mut self, art: DetektorArt, frequenz: f64, q: f64, tief: f64, hoch: f64, abtastrate: f64) {
         let (a, b) = if art == DetektorArt::Frei { (tief.min(hoch), hoch.max(tief)) } else { (frequenz, 0.0) };
@@ -184,7 +180,7 @@ impl Detektor {
             self.mitte.setzen(mitte, guete, abtastrate);
             self.mitte_anteil = anteil;
         } else {
-            self.haupt.setzen(frequenz, Detektor::guete(art, q), abtastrate);
+            self.haupt.setzen(frequenz, detektor_guete(q), abtastrate);
         }
     }
 
@@ -512,7 +508,8 @@ impl Bandregler {
 
     /// Detektor und Zeiten an die Einstellungen anpassen.
     fn regelung_einstellen(&mut self, a: Aufbau) {
-        let (f, q) = (self.frequenz.wert(), self.q.wert());
+        // Güte in der Zählung des Vorbilds; sie hängt beim Shelf vom Rechenstand des Bands ab
+        let (f, q) = (self.frequenz.wert(), guete_vorbild(a.typ, self.stand, self.q.wert()));
         self.detektor.einstellen(Detektor::art_fuer(a.typ, self.ausloeser), f, q, self.tief, self.hoch, self.abtastrate);
         let rate = self.abtastrate / UNTERTAKT as f64;
         self.koeff = ZeitKoeffizienten::neu(&Zeiten::neu(a.typ, f, q, self.attack, self.release), rate);
@@ -727,7 +724,6 @@ impl Bandregler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::eq::dynamik::Q_ZAEHLUNG;
     use std::f64::consts::TAU;
 
     /// Spitze, die der Detektor für einen Ton der Frequenz `f` mit der Spitze `a` meldet, in dB.
@@ -749,7 +745,7 @@ mod tests {
         // Glocke 1 kHz, Q 1 am Vorbild: Dämpfung des Detektors (Referenz `d_q1_*`)
         for (f, soll) in [(50.0, -26.63), (100.0, -20.54), (200.0, -14.45), (500.0, -5.55), (800.0, -0.96), (1000.0, 0.0), (1500.0, -2.57), (2000.0, -5.54), (4000.0, -12.69), (12_000.0, -24.12)] {
             let mut d = Detektor::neu(fs);
-            d.einstellen(DetektorArt::Bandpass, 1000.0, 1.0 / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            d.einstellen(DetektorArt::Bandpass, 1000.0, 1.0, 0.0, 0.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.25, "{f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 1e-6, "{f} Hz: Welligkeit {welligkeit} dB");
@@ -757,7 +753,7 @@ mod tests {
         // Q 4 und Q 0,3 (Referenz `d_q4_*`, `d_q0p3_*`)
         for (q_v, f, soll) in [(4.0, 750.0, -8.62), (4.0, 1500.0, -11.42), (0.3, 200.0, -5.27), (0.3, 4000.0, -4.04)] {
             let mut d = Detektor::neu(fs);
-            d.einstellen(DetektorArt::Bandpass, 1000.0, q_v / Q_ZAEHLUNG, 0.0, 0.0, fs);
+            d.einstellen(DetektorArt::Bandpass, 1000.0, q_v, 0.0, 0.0, fs);
             let (db, _) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.3, "Q {q_v}, {f} Hz: {:.2} statt {soll}", db + 20.0);
         }
@@ -778,8 +774,7 @@ mod tests {
             (DetektorArt::Hochpass, 200.0, -28.0),
         ] {
             let mut d = Detektor::neu(fs);
-            // Q 0,71 am Vorbild ist beim Shelf q 0,5958 im Modell
-            d.einstellen(art, 1000.0, 0.5958, 0.0, 0.0, fs);
+            d.einstellen(art, 1000.0, 0.71, 0.0, 0.0, fs);
             let (db, welligkeit) = pegel(&mut d, f, 0.1, fs);
             assert!((db + 20.0 - soll).abs() < 0.6, "{art:?} {f} Hz: {:.2} statt {soll}", db + 20.0);
             assert!(welligkeit < 0.01, "{art:?} {f} Hz: Welligkeit {welligkeit} dB");
