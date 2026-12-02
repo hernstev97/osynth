@@ -811,8 +811,9 @@ pub mod geraete;
 pub use geraete::{
     AutoGain, DynQuelle, EIGEN_HERSTELLER, EQ_BAENDER, EQ_FLANKEN, EQ_KENNUNG, EigenArt, EigenGeraet, EqAnalyzer, EqBand, EqEinstellung, EqKanal, EqTyp,
     Erkennung, KOMP_KENNUNG, KompAnzeige, KompEinstellung, KompSeite, KompTyp, LIMITER_KENNUNG, LimiterDither, LimiterEinstellung, LimiterStil,
-    LimiterUeberabtastung, Messart, ParamBereich, ParamBeschreibung, ParamEinheit, ParamSkala, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG,
-    WerkzeugEinstellung, eq_param, komp_param, limiter_param, param_bereich, param_name, werkzeug_param,
+    LimiterUeberabtastung, MB_BAENDER, MB_NAME, MULTIBAND_KENNUNG, MbArt, MbBand, MbEinstellung, MbKanal, MbModus, MbUeberabtastung, Messart, ParamBereich,
+    ParamBeschreibung, ParamEinheit, ParamSkala, ScFilterTyp, Verzerrung, WERKZEUG_KENNUNG, WerkzeugEinstellung, eq_param, komp_param, limiter_param,
+    multiband_param, param_bereich, param_name, werkzeug_param,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
