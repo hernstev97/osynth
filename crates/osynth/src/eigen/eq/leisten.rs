@@ -382,7 +382,7 @@ pub(crate) fn fuss(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfeld, 
     // senkrecht ziehen ändert den Ausgangspegel
     if oresp.dragged() {
         let fein = ui.input(|i| i.modifiers.shift);
-        let neu = e.ausgang_db - oresp.drag_delta().y as f64 * if fein { 0.01 } else { 0.1 };
+        let neu = e.ausgang_db - vorbild::zieh_weg(ui, &oresp).y as f64 * if fein { 0.01 } else { 0.1 };
         aendern(&ctx, e, u, &oresp, eq_param::AUSGANG, (neu * 100.0).round() / 100.0);
     }
     p.text(pos2(sx, cy), Align2::CENTER_CENTER, &skal_text, font.clone(), PAL.text);
