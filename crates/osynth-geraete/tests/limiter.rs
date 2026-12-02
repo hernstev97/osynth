@@ -15,8 +15,8 @@ use std::sync::atomic::Ordering;
 static A: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 const SR: f64 = 48_000.0;
-/// Latenz bei 48 kHz: 240 (Vorausschau) + 8 (Spitze) + 54 (Überabtastung) + 58 (Wachstufe)
-const LATENZ: usize = 360;
+/// Latenz bei 48 kHz: 240 (Vorausschau) + 8 (Spitze) + 54 (Überabtastung) + 78 (Wachstufe)
+const LATENZ: usize = 380;
 
 fn rechnen_mit(e: &LimiterEinstellung, mut l: Vec<f32>, mut r: Vec<f32>, sidechain: Option<(&[f32], &[f32])>, block: usize) -> (Vec<f32>, Vec<f32>, Arc<Geteilt>) {
     let g = Geteilt::neu(&EigenGeraet::Limiter(e.clone()));
@@ -92,7 +92,13 @@ fn boshaft() -> Vec<(&'static str, Vec<f32>, Vec<f32>)> {
 fn latenz_haengt_an_keiner_einstellung_und_umgehen_ist_latenzgleich() {
     let d = LimiterEinstellung::default();
     assert_eq!(osynth_geraete::latenz(&EigenGeraet::Limiter(d.clone()), SR), LATENZ);
-    assert_eq!(osynth_geraete::limiter::latenz_samples(44_100.0), 221 + 8 + 89 + 58);
+    assert_eq!(osynth_geraete::limiter::latenz_samples(44_100.0), 221 + 8 + 89 + 78);
+    for fs in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0] {
+        let n = osynth_geraete::limiter::latenz_samples(fs);
+        eprintln!("Latenz bei {fs} Hz: {n} Samples = {:.2} ms", n as f64 / fs * 1000.0);
+        // nie mehr als 10 ms: 5 ms Vorausschau, der Rest sind die Filter
+        assert!(n as f64 / fs < 0.010);
+    }
     let mut varianten = vec![d.clone()];
     for stil in LimiterStil::ALLE {
         varianten.push(LimiterEinstellung { stil, ..d.clone() });
@@ -234,10 +240,14 @@ fn vorausschau_null_schneidet_hart_ab_und_mehr_vorausschau_ist_sauberer() {
 #[test]
 fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
     // 6 dB Begrenzung, True Peak an: die vier klirrarmen Stile bleiben weit unter −90 dB, auch im Bass
-    for hz in [50.0, 100.0, 1000.0, 5000.0] {
+    for hz in [30.0, 50.0, 100.0, 200.0, 300.0, 400.0, 450.0, 500.0, 600.0, 700.0, 850.0, 1000.0, 2000.0, 5000.0, 10000.0] {
         let n = 144_000;
         let sig = messung::sinus(hz, SR, linear(-6.0), n);
         for stil in LimiterStil::ALLE {
+            // die klassischen Stile (sie dürfen klirren) nur an vier Frequenzen: Pegel am Deckel
+            if !stil.klirrarm() && ![50.0, 100.0, 1000.0, 5000.0].contains(&hz) {
+                continue;
+            }
             let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: -1.0, stil, lookahead_ms: 0.18, attack_ms: 275.0, release_ms: 400.0, ..Default::default() };
             let (ol, _, _) = rechnen(&e, sig.clone(), sig.clone());
             let teil = &ol[96_000..96_000 + 43_200];
@@ -245,7 +255,7 @@ fn klirrarme_stile_halten_einen_ton_ohne_ihn_zu_modulieren() {
             let pegel = spitze_db(teil);
             eprintln!("{stil:?} {hz} Hz: Spitze {pegel:.3} dBFS, THD+N {thd:.1} dB");
             assert!(pegel <= -1.0 && pegel > -1.6, "{stil:?} {hz} Hz: Pegel {pegel:.3}");
-            if stil.klirrarm() && false {
+            if stil.klirrarm() {
                 assert!(thd < -90.0, "{stil:?} {hz} Hz: THD+N {thd:.1} dB");
             }
         }
@@ -325,24 +335,44 @@ fn kopplung_wirkt_getrennt_auf_transienten_und_release() {
         let stueck = &or[ab + LATENZ..ab + LATENZ + 96];
         messung::db(messung::effektivwert(stueck)) - (-40.0 + 12.0 - 3.01)
     };
-    let im_burst = aus - 480; // 10 ms vor dem Ende der Überschreitung
+    let am_einsatz = ein + 48; // 1 ms nach dem Einsatz: die Hüllstufe hat noch nichts übernommen
+    let im_burst = aus - 480; // 10 ms vor dem Ende: die Hüllstufe trägt fast alles
     let danach = aus + 240; // 5 ms danach: nur noch die Hüllstufe
     // nichts gekoppelt: rechts bleibt unberührt
-    assert!(rechts(0.0, 0.0, im_burst).abs() < 0.05 && rechts(0.0, 0.0, danach).abs() < 0.05);
+    assert!(rechts(0.0, 0.0, am_einsatz).abs() < 0.05 && rechts(0.0, 0.0, im_burst).abs() < 0.05 && rechts(0.0, 0.0, danach).abs() < 0.05);
     // alles gekoppelt: rechts geht ganz mit (10 dB im Burst, danach der Stand der Hüllstufe)
-    let (voll_im, voll_danach) = (rechts(1.0, 1.0, im_burst), rechts(1.0, 1.0, danach));
-    assert!((voll_im + 10.0).abs() < 0.3, "voll gekoppelt im Burst: {voll_im:.2} dB");
+    let (voll_ein, voll_im, voll_danach) = (rechts(1.0, 1.0, am_einsatz), rechts(1.0, 1.0, im_burst), rechts(1.0, 1.0, danach));
+    assert!((voll_ein + 10.0).abs() < 0.3 && (voll_im + 10.0).abs() < 0.3, "voll gekoppelt: {voll_ein:.2} / {voll_im:.2} dB");
     assert!(voll_danach < -4.0 && voll_danach > -9.9, "voll gekoppelt danach: {voll_danach:.2} dB");
-    // nur Transienten gekoppelt: im Burst ganz, danach nichts
-    let (t_im, t_danach) = (rechts(1.0, 0.0, im_burst), rechts(1.0, 0.0, danach));
-    assert!((t_im + 10.0).abs() < 0.3 && t_danach.abs() < 0.1, "nur Transienten: {t_im:.2} / {t_danach:.2} dB");
-    // nur Release gekoppelt: rechts bekommt nur den Teil der Hüllstufe, im Burst und danach gleich
-    let (r_im, r_danach) = (rechts(0.0, 1.0, im_burst), rechts(0.0, 1.0, danach));
+    // nur Transienten gekoppelt (klassischer Stil): rechts geht in der ganzen Überschreitung mit,
+    // danach sofort nicht mehr (wie am Vorbild gemessen)
+    let (t_ein, t_im, t_danach) = (rechts(1.0, 0.0, am_einsatz), rechts(1.0, 0.0, im_burst), rechts(1.0, 0.0, danach));
+    assert!((t_ein + 10.0).abs() < 0.5 && (t_im + 10.0).abs() < 0.3, "nur Transienten: {t_ein:.2} / {t_im:.2} dB");
+    assert!(t_danach.abs() < 0.1, "nur Transienten danach: {t_danach:.2} dB");
+    // klirrarmer Stil: rechts bekommt nur, was die Hüllstufe links noch nicht trägt, und geht in
+    // einer langen Überschreitung zurück auf 0 dB
+    let rechts_klar = |ab: usize| {
+        let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: 0.0, stil: LimiterStil::Klar, lookahead_ms: 0.18, attack_ms: 275.0, release_ms: 400.0, kopplung_transienten: 1.0, kopplung_release: 0.0, ..Default::default() };
+        let (_, or, _) = rechnen(&e, l.clone(), r.clone());
+        messung::db(messung::effektivwert(&or[ab + LATENZ..ab + LATENZ + 96])) - (-40.0 + 12.0 - 3.01)
+    };
+    assert!(rechts_klar(am_einsatz) < -8.0, "Klar, nur Transienten am Einsatz: {:.2} dB", rechts_klar(am_einsatz));
+    assert!(rechts_klar(im_burst) > -0.5, "Klar, nur Transienten nach 190 ms: {:.2} dB", rechts_klar(im_burst));
+    assert!(rechts_klar(danach).abs() < 0.1);
+    // nur Release gekoppelt: am Einsatz fast nichts, dann der Teil der Hüllstufe, danach wie voll
+    let (r_ein, r_im, r_danach) = (rechts(0.0, 1.0, am_einsatz), rechts(0.0, 1.0, im_burst), rechts(0.0, 1.0, danach));
+    assert!(r_ein > -1.5, "nur Release am Einsatz: {r_ein:.2} dB");
     assert!(r_im > -9.9 && r_im < -4.0, "nur Release im Burst: {r_im:.2} dB");
     assert!((r_danach - voll_danach).abs() < 0.2, "nur Release danach: {r_danach:.2} statt {voll_danach:.2} dB");
     // halbe Kopplung liegt dazwischen
     let halb = rechts(0.5, 0.5, im_burst);
     assert!(halb < -2.0 && halb > voll_im + 1.0, "halb gekoppelt: {halb:.2} dB");
+    // der auslösende Kanal selbst hängt nicht an der Kopplung: links ist in allen Fällen gleich
+    let links = |kt: f64, kr: f64| {
+        let e = LimiterEinstellung { verstaerkung_db: 12.0, deckel_db: 0.0, stil: LimiterStil::Transparent, lookahead_ms: 0.18, kopplung_transienten: kt, kopplung_release: kr, ..Default::default() };
+        rechnen(&e, l.clone(), r.clone()).0
+    };
+    assert!(links(0.0, 0.0) == links(1.0, 1.0) && links(1.0, 0.0) == links(0.0, 1.0));
 }
 
 #[test]

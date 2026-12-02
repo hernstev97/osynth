@@ -310,7 +310,7 @@ pub fn fenster(ui: &mut Ui, l: &mut LimiterEinstellung, u: &Umfeld) {
         .map(|g| (g.anzeige.limiter.latenz_samples.load(std::sync::atomic::Ordering::Relaxed), g.anzeige.abtastrate.load(std::sync::atomic::Ordering::Relaxed)))
         .filter(|(_, rate)| *rate > 0)
         .map(|(samples, rate)| format!("Latenz {} ms", theme::zahl(samples as f64 * 1000.0 / rate as f64, 1)))
-        .unwrap_or_else(|| "Latenz 7,5 ms".to_string());
+        .unwrap_or_else(|| "Latenz 7,9 ms".to_string());
     p.text(pos2(x1, yf + theme::H_S / 2.0), Align2::RIGHT_CENTER, &latenz_text, theme::schrift(theme::FS_NEBEN), theme::T_3);
 }
 

@@ -297,6 +297,93 @@ impl Hauptspitze {
     }
 }
 
+/// Stützstellen je Phase im langen Detektor
+pub const KERN_LANG: usize = 32;
+/// So viele Samples liegt das von [`Langspitze`] beurteilte Stück hinter dem jüngsten Sample
+pub const VERZUG_LANG: usize = 16;
+
+/// Langer Spitzendetektor für die Wachstufe: sieben Punkte zwischen zwei Samples (Raster
+/// ⅛ Sample), jeder mit 32 Stützstellen (gefensterter Sinc, Kaiser β = 8; bis 20 kHz bei
+/// 48 kHz auf 0,002 dB genau).
+///
+/// Wozu neben Anhang 2: Dessen zwölf Stützstellen sehen bei Signalen, die bis zur halben
+/// Abtastrate gefüllt sind (Rauschen, Becken, hart begrenztes Material, Folgen mit
+/// Phasensprung), deutlich weniger als ein längeres Filter, wie es ein guter Wandler oder ein
+/// genaues Messgerät hat. Gemessen am Messplatz (Paket L, Wechselfolge): Ein Limiter, der nur
+/// Anhang 2 hält, liegt dort am genauen Maß 2 dB über dem Deckel; das Vorbild liegt 0,6 dB
+/// darüber, es liest also ebenfalls länger mit.
+///
+/// Rechnet in 32 Bit (die Tabelle hat 224 Produkte je Sample; ein Detektor braucht nicht mehr
+/// als sieben Stellen). Der Wert nach dem Sample `x[n]` gilt für das Stück ab `x[n − 16]`.
+#[derive(Clone, Copy, Debug)]
+pub struct Langspitze {
+    tab: [[f32; 8]; KERN_LANG],
+    h: [f32; KERN_LANG],
+}
+
+impl Default for Langspitze {
+    fn default() -> Self {
+        Langspitze::neu()
+    }
+}
+
+impl Langspitze {
+    pub fn neu() -> Langspitze {
+        const BETA: f64 = 8.0;
+        let i0b = bessel_i0(BETA);
+        let mut tab = [[0.0f32; 8]; KERN_LANG];
+        for p in 0..7 {
+            let lage = (p + 1) as f64 / 8.0;
+            let mut kern = [0.0f64; KERN_LANG];
+            let mut summe = 0.0;
+            for (j, k) in kern.iter_mut().enumerate() {
+                let t = VERZUG_LANG as f64 - j as f64 - lage;
+                let sinc = (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t);
+                let r = t / (VERZUG_LANG as f64 + 0.5);
+                *k = sinc * bessel_i0(BETA * (1.0 - r * r).max(0.0).sqrt()) / i0b;
+                summe += *k;
+            }
+            for (j, k) in kern.iter().enumerate() {
+                tab[j][p] = (k / summe) as f32;
+            }
+        }
+        Langspitze { tab, h: [0.0; KERN_LANG] }
+    }
+
+    /// Ein Sample; liefert die größte Spitze (linear, ≥ 0) im Stück ab `x[n − 16]`: das Sample
+    /// selbst und die sieben Punkte bis zum nächsten.
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        self.h.copy_within(0..KERN_LANG - 1, 1);
+        self.h[0] = x as f32;
+        let mut summe = [0.0f32; 8];
+        for j in 0..KERN_LANG {
+            let v = self.h[j];
+            let zeile = &self.tab[j];
+            for p in 0..8 {
+                summe[p] += zeile[p] * v;
+            }
+        }
+        let mut m = self.h[VERZUG_LANG].abs();
+        for s in &summe[..7] {
+            m = m.max(s.abs());
+        }
+        // ein Hauch darüber gleicht das Runden in 32 Bit aus
+        m as f64 * (1.0 + 1.0e-6)
+    }
+
+    /// Nur das Sample merken, nichts rechnen (wenn die wahre Spitze gerade nicht gefragt ist).
+    #[inline]
+    pub fn schritt_leer(&mut self, x: f64) {
+        self.h.copy_within(0..KERN_LANG - 1, 1);
+        self.h[0] = x as f32;
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.h = [0.0; KERN_LANG];
+    }
+}
+
 /// Wahre Spitze eines ganzen Signals nach BS.1770-4 Anhang 2 (4-fach, die vier Phasen) und
 /// zusätzlich der größte Sample-Betrag. Für Tests und Messberichte, nicht für den Audio-Thread.
 pub fn wahre_spitze_anhang2(x: &[f32]) -> f64 {
@@ -394,6 +481,42 @@ mod tests {
             let b = 20.0 * betrag(&k, 20_000.0 / 48_000.0).log10();
             assert!(b > -2.1 && b < 0.01, "Lage {lage}, 20 kHz: {b} dB");
         }
+    }
+
+    #[test]
+    fn langspitze_ist_bis_20_khz_genau_und_sieht_was_anhang2_nicht_sieht() {
+        // Töne bis 20 kHz: nie zu hoch, höchstens um das Raster von 1/8 Sample zu tief
+        for hz in [997.0f64, 9973.0, 14_983.0, 19_001.0, 20_000.0] {
+            let mut z = Langspitze::neu();
+            let periode = (48_000.0 / hz).ceil() as usize + 1;
+            let (mut lo, mut hi, mut fenster) = (f64::MAX, 0.0f64, 0.0f64);
+            for n in 0..60_000 {
+                fenster = fenster.max(z.schritt((TAU * hz / 48_000.0 * n as f64).sin()));
+                if n % periode == periode - 1 {
+                    if n > 2000 {
+                        lo = lo.min(fenster);
+                        hi = hi.max(fenster);
+                    }
+                    fenster = 0.0;
+                }
+            }
+            let raster = 20.0 * (std::f64::consts::PI * hz / 48_000.0 / 8.0).cos().log10();
+            assert!(20.0 * hi.log10() < 0.004 && 20.0 * lo.log10() > raster - 0.004, "{hz} Hz: {} … {} dB (Raster {raster})", 20.0 * lo.log10(), 20.0 * hi.log10());
+        }
+        // Wechselfolge mit Phasensprung alle 8 Samples: die wahre Spitze liegt weit über den
+        // Samples; der lange Detektor sieht davon deutlich mehr als Anhang 2
+        let x: Vec<f32> = (0..4000).map(|n| if (n + n / 8) % 2 == 0 { 0.5 } else { -0.5 }).collect();
+        let mut z = Langspitze::neu();
+        let lang = x.iter().fold(0.0f64, |m, v| m.max(z.schritt(*v as f64)));
+        let kurz = wahre_spitze_anhang2(&x);
+        let genau = wahre_spitze_genau(&x, 8);
+        assert!(lang > kurz * 1.1, "lang {lang}, Anhang 2 {kurz}");
+        assert!(lang > genau * 0.93 && lang < genau * 1.02, "lang {lang}, 64-Punkte-Sinc {genau}");
+        // Lage: ein einzelnes Sample erscheint VERZUG_LANG Samples später
+        let mut z = Langspitze::neu();
+        let antwort: Vec<f64> = (0..70).map(|n| z.schritt(if n == 0 { 1.0 } else { 0.0 })).collect();
+        assert!((antwort[VERZUG_LANG] - 1.0).abs() < 1e-5);
+        assert!(antwort[KERN_LANG + 1..].iter().all(|v| *v == 0.0));
     }
 
     #[test]

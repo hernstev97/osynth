@@ -25,8 +25,9 @@
 //! * **Spitze** (Basisrate): Betrag des Schlüssels, bei True Peak auch die Punkte zwischen den
 //!   Samples ([`spitzen::Hauptspitze`]: liest einen Ton unabhängig von der Lage der Samples
 //!   gleich; den Maßstab BS.1770-4 Anhang 2 setzt die Wachstufe durch). In den vier klirrarmen
-//!   Stilen füllt zusätzlich die Hüllkurve des Schlüssels ([`Phasenteiler`]) die Lücken
-//!   zwischen den Halbwellen eines Tons, begrenzt auf die Spitze der letzten 30 ms.
+//!   Stilen füllt zusätzlich die Hüllkurve des Tieftonanteils ([`Phasenteiler`] hinter einem
+//!   Tiefpass bei 700 Hz), begrenzt auf die Spitze der letzten 30 ms, die Lücken zwischen den
+//!   Halbwellen eines tiefen Tons; Töne darüber hält die Transientenstufe selbst.
 //! * **Transientenstufe** (hohe Rate): hält die Anforderung über die Vorausschau fest
 //!   (gleitendes Maximum) und fährt die Verstärkung mit einem Dreieckfenster dorthin. Bei
 //!   jedem Sample der hohen Rate gilt danach `|Signal · g| ≤ Deckel` (Test
@@ -46,7 +47,7 @@
 //! ## Latenz
 //! Fest [`latenz_samples`] bei einer Abtastrate, **unabhängig von jeder Einstellung**:
 //! 5 ms Vorausschau der Transientenstufe + 8 Samples Spitzenerkennung + Laufzeit der
-//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 360 Samples (7,5 ms).
+//! Überabtastung (bei 32×, aufgefüllt) + Wachstufe. Bei 48 kHz sind das 380 Samples (7,9 ms).
 //! Kein Regler und kein Schalter ändert sie, der Graph der Engine muss also nie neu gebaut
 //! werden. Das Vorbild meldet je nach Stil 496 bis 3142 Samples: Die vier klirrarmen Stile
 //! brauchen dort 60 ms; hier liefert der Phasenteiler die Hüllkurve ohne Vorausschau.
@@ -90,6 +91,12 @@ const RAMPE_S: f64 = 0.010;
 const SPITZE_HALTEN_S: f64 = 0.030;
 /// Untere Grenze des Hüllkurven-Detektors in Hz
 const HUELLKURVE_AB_HZ: f64 = 40.0;
+/// Obere Grenze: Der Detektor sieht nur den Anteil des Schlüssels darunter (Tiefpass 4.
+/// Ordnung). Bis etwa 450 Hz bleibt er damit auf 3 % genau (so viel gleicht
+/// [`HUELLKURVE_RAND`] aus); darüber ist die Halbwelle kürzer als 1,2 ms, und die
+/// Transientenstufe hält selbst. Die Hüllkurve des ganzen Signals hielte bei dichter Musik
+/// die Minderung fast dauernd fest (gemessen: 0,4 LU leiser).
+const HUELLKURVE_BIS_HZ: f64 = 700.0;
 /// Die Hüllkurve zählt um diesen Faktor höher (0,26 dB). Ihre kleine Welligkeit (Fehler der
 /// 90°, bei tiefen Tönen am größten) liegt damit über der gehaltenen Spitze, und die Lücke
 /// zwischen zwei Halbwellen wird mit einem **konstanten** Wert gefüllt.
@@ -129,6 +136,33 @@ impl DcHp {
             return 0.0;
         }
         x - lp
+    }
+}
+
+/// Biquad in transponierter Direktform II (für den Tiefpass vor dem Hüllkurven-Detektor).
+#[derive(Clone, Copy, Default)]
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    z: [f64; 2],
+}
+
+impl Biquad {
+    /// Tiefpass 2. Ordnung (B: Bristow-Johnson, „Audio EQ Cookbook“)
+    fn tiefpass(hz: f64, q: f64, fs: f64) -> Biquad {
+        let w = 2.0 * PI * (hz / fs).min(0.45);
+        let alpha = w.sin() / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let c = w.cos();
+        Biquad { b: [(1.0 - c) / 2.0 / a0, (1.0 - c) / a0, (1.0 - c) / 2.0 / a0], a: [-2.0 * c / a0, (1.0 - alpha) / a0], z: [0.0; 2] }
+    }
+
+    #[inline]
+    fn schritt(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
     }
 }
 
@@ -220,6 +254,8 @@ pub struct Limiter {
     dc_sc: [DcHp; 2],
     // Spitze des Schlüssels bei der Basisrate
     spitze: [Hauptspitze; 2],
+    /// Tiefpass 4. Ordnung bei [`HUELLKURVE_BIS_HZ`] vor dem Hüllkurven-Detektor
+    tief: [[Biquad; 2]; 2],
     phasen: [Phasenteiler; 2],
     /// Hüllkurve, um VERZUG verzögert (zeitgleich mit der Spitze)
     huell_ring: [Ring; 2],
@@ -326,6 +362,8 @@ impl Limiter {
             dc: [DcHp::default(); 2],
             dc_sc: [DcHp::default(); 2],
             spitze: [Hauptspitze::neu(); 2],
+            // Butterworth 4. Ordnung: zwei Abschnitte mit Q 0,5412 und 1,3066
+            tief: [[Biquad::tiefpass(HUELLKURVE_BIS_HZ, 0.541_196_1, sr), Biquad::tiefpass(HUELLKURVE_BIS_HZ, 1.306_563, sr)]; 2],
             phasen: [Phasenteiler::neu(HUELLKURVE_AB_HZ, sr); 2],
             huell_ring: ringe(VERZUG + 1),
             spitze_halten: halten(spitze_fenster),
@@ -385,9 +423,12 @@ impl Limiter {
         let n = 1usize << stufen;
         let la_regler = ((self.lookahead_ms.max(self.profil.halten_min_ms) * 0.001 * self.sr).round() as usize).min(self.la_max);
         let la_trans = ((self.profil.lookahead_ms(self.lookahead_ms) * 0.001 * self.sr * n as f64).round() as usize).min(n * self.la_max);
+        // Haltezeit der Transientenstufe: mindestens ihre Vorausschau (sonst hielte der Deckel
+        // nicht), je Stil auch länger
+        let halten = la_trans.max(((self.profil.trans_halten_ms * 0.001 * self.sr * n as f64).round() as usize).min(n * self.la_max));
         for k in 0..2 {
             self.huell_halten[k].fenster(la_regler + 1);
-            self.trans_halten[k].fenster(la_trans + 1);
+            self.trans_halten[k].fenster(halten + 1);
             self.trans_glatt[k].spanne(la_trans);
         }
     }
@@ -537,6 +578,11 @@ impl Geraet for Limiter {
         // Vorausschau in ganzen Samples der Basisrate, abgerundet: die Anforderung der Basisrate
         // wird nie zu spät gelesen
         let anf_verzug = lage.anf_verzug - la_trans / n;
+        // Mit Überabtastung sieht die Transientenstufe die Samples der hohen Rate selbst. Die
+        // Spitze der Basisrate zählt dann zusätzlich nur bei True Peak und wenn die Vorausschau
+        // mindestens zwei Samples der Basisrate glättet (sonst wäre sie eine Treppe im Signal).
+        let ohne_basis = stufen > 0 && (!tp || la_trans < 2 * n);
+        let kopplung_nur_rest = self.profil.kopplung_nur_rest();
 
         let mut block_minderung = 0.0f64;
         let mut letzte_minderung = [0.0f64; 2];
@@ -570,23 +616,26 @@ impl Geraet for Limiter {
             let mut v_db = [0.0f64; 2];
             for k in 0..2 {
                 let mut p = if tp { self.spitze[k].schritt(key[k]) } else { self.spitze[k].schritt_nur_sample(key[k]) };
-                // Lücken zwischen den Halbwellen: Hüllkurve zeitgleich zur Spitze, begrenzt auf
-                // die Spitze der letzten 30 ms
-                let mut luecke = 0.0;
+                // Klirrarme Stile: Die Hüllkurve des Tieftonanteils (unter 700 Hz), zeitgleich
+                // zur Spitze und begrenzt auf die Spitze der letzten 30 ms, füllt die Lücken
+                // zwischen den Halbwellen eines tiefen Tons. Für ihn ist die Anforderung damit
+                // vom ersten Zyklus an konstant. Töne darüber hält die Transientenstufe selbst
+                // (`trans_halten_ms`); dichte Musik gibt sie zwischen den Spitzen wieder frei.
                 if huellkurve {
+                    let tief = self.tief[k][0].schritt(key[k]);
+                    let tief = self.tief[k][1].schritt(tief);
                     let e_alt = self.huell_ring[k].alt(VERZUG - 1);
-                    self.huell_ring[k].schreiben(self.phasen[k].huellkurve(key[k]));
+                    self.huell_ring[k].schreiben(self.phasen[k].huellkurve(tief));
                     let gehalten = self.spitze_halten[k].schritt(p);
-                    luecke = (e_alt * HUELLKURVE_RAND).min(gehalten);
-                    p = p.max(luecke);
+                    p = p.max((e_alt * HUELLKURVE_RAND).min(gehalten));
                 }
                 let p = p * ziel_kehrwert;
-                // Für die Transientenstufe: ohne Überabtastung die ganze Spitze (sie ist dann der
-                // Detektor). Mit Überabtastung sieht die Stufe die Samples der hohen Rate selbst;
-                // von hier kommt nur der Lückenfüller, der sich langsam ändert. Eine Treppe im
-                // Takt der Basisrate würde sonst zurückfalten, was die Überabtastung gewinnt.
-                let fuer_trans = if stufen > 0 { luecke * ziel_kehrwert } else { p };
-                self.anf_ring[k].schreiben(if fuer_trans > 1.0 { 1.0 - 1.0 / fuer_trans } else { 0.0 });
+                // Für die Transientenstufe: ohne Überabtastung ist das ihr Detektor; mit
+                // Überabtastung liest er einen Ton unabhängig von der Lage der Samples gleich,
+                // was die Samples der hohen Rate bei 2× und 4× nicht tun. Beim harten Abschneiden
+                // mit Überabtastung kommt von hier nichts: Eine Treppe im Takt der Basisrate
+                // würde zurückfalten, was die Überabtastung gewinnt.
+                self.anf_ring[k].schreiben(if p > 1.0 && !ohne_basis { 1.0 - 1.0 / p } else { 0.0 });
                 let u = if p > 1.0 { db(p) } else { 0.0 };
                 v_db[k] = self.huell_halten[k].schritt(u);
             }
@@ -640,14 +689,31 @@ impl Geraet for Limiter {
                     let p = schluessel.abs() * ziel_kehrwert;
                     m[k] = if p > 1.0 { 1.0 - 1.0 / p } else { 0.0 }.max(anf_basis[k]);
                 }
-                let m_max = m[0].max(m[1]);
-                // Lage zwischen zwei Samples der Basisrate für die Hüllstufe
+                // Hüllstufe an dieser Stelle zwischen zwei Samples der Basisrate
                 let lage_bruch = j as f64 / n as f64 - lage.huell_bruch;
+                let mut g_huell = [1.0f64; 2];
                 for k in 0..2 {
-                    let mk = m[k] + (m_max - m[k]) * link_t;
-                    let g_t = 1.0 - self.trans_glatt[k].schritt(self.trans_halten[k].schritt(mk));
                     let h = &huell[k];
-                    let g_h = if lage_bruch >= 0.0 { h[1] + (h[2] - h[1]) * lage_bruch } else { h[1] + (h[0] - h[1]) * (-lage_bruch) };
+                    g_huell[k] = if lage_bruch >= 0.0 { h[1] + (h[2] - h[1]) * lage_bruch } else { h[1] + (h[0] - h[1]) * (-lage_bruch) };
+                }
+                // Kopplung der Transientenstufe. Klassische Stile: die ganze Anforderung des
+                // anderen Kanals. Klirrarme Stile: nur der Teil, den dessen Hüllstufe noch nicht
+                // trägt (siehe `StilProfil::kopplung_nur_rest`)
+                let rest = [(1.0 - (1.0 - m[0]) / g_huell[0]).max(0.0), (1.0 - (1.0 - m[1]) / g_huell[1]).max(0.0)];
+                for k in 0..2 {
+                    // … zusätzlich zu dem, was die eigene Hüllstufe schon wegnimmt (die beiden
+                    // Stufen wirken über das Minimum; für den gekoppelten Kanal muss der Rest
+                    // deshalb auf seine Hüllstufe aufsetzen)
+                    let gekoppelt = if !kopplung_nur_rest {
+                        m[1 - k]
+                    } else if rest[1 - k] > 0.0 {
+                        1.0 - g_huell[k] * (1.0 - rest[1 - k])
+                    } else {
+                        0.0
+                    };
+                    let mk = m[k] + (m[k].max(gekoppelt) - m[k]) * link_t;
+                    let g_t = 1.0 - self.trans_glatt[k].schritt(self.trans_halten[k].schritt(mk));
+                    let g_h = g_huell[k];
                     let g = g_t.min(g_h);
                     g_min[k] = g_min[k].min(g);
                     oben[k][j] = self.oben[k].alt(lage.abgriff) * g;
@@ -764,6 +830,8 @@ impl Geraet for Limiter {
         self.dc_sc = [DcHp::default(); 2];
         for k in 0..2 {
             self.spitze[k].zuruecksetzen();
+            self.tief[k][0].z = [0.0; 2];
+            self.tief[k][1].z = [0.0; 2];
             self.phasen[k].zuruecksetzen();
             self.huell_ring[k].fuellen(0.0);
             self.spitze_halten[k].zuruecksetzen();

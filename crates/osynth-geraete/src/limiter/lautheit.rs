@@ -92,6 +92,7 @@ pub fn lufs(leistung: f64) -> f64 {
     if leistung > 1.0e-20 { -0.691 + 10.0 * leistung.log10() } else { KEINE as f64 }
 }
 
+#[cfg(test)]
 fn leistung_aus_lufs(l: f64) -> f64 {
     10f64.powf((l + 0.691) / 10.0)
 }

@@ -8,7 +8,8 @@
 //!
 //! ## Rechenweg je Durchgang (B: Vorausschau-Limiter mit gehaltenem Minimum und FIR-Glättung)
 //! 1. Spitze `p[n]` des Stücks ab `x[n − 6]` (True Peak: Sample und sieben Punkte dahinter;
-//!    Sample-Deckel: nur das Sample).
+//!    Sample-Deckel: nur das Sample). Der erste Durchgang nimmt dazu den langen Detektor
+//!    ([`Langspitze`], 32 Stützstellen) und setzt statt 12 überall 32.
 //! 2. Nötige Minderung `m[n] = 1 − min(1, ziel / p[n])`.
 //! 3. Gleitendes Maximum von `m` über `12 + spanne` Werte, im ersten Durchgang danach ein
 //!    Release von 10 ms, dahinter das Dreieckfenster über `spanne + 1` Werte ([`Dreieck`]).
@@ -21,17 +22,18 @@
 //! Den fängt ein zweiter, kürzerer Durchgang ([`Wache`] rechnet zwei hintereinander).
 //!
 //! ## Was „wahre Spitze“ hier heißt
-//! Gemessen nach BS.1770-4 Anhang 2 hält die Wachstufe das Ziel in allen Prüfsignalen auf
-//! besser als 0,0005 dB (Test). Ein Messgerät mit längerem Filter liest bei Signalen, die bis
-//! zur halben Abtastrate gefüllt sind, mehr: gegen einen 64-Punkte-Sinc beim Rechteck 0,2 dB,
-//! bei hart begrenztem weißem Rauschen 2 dB (Zahlen aus dem Test). Das liegt am Maßstab, nicht
-//! an der Stufe, und gilt für das Vorbild genauso (es hält −1,000 dBTP nach Anhang 2, gemessen).
-//! Solche Signale verlassen die Hauptstufe nur bei Vorausschau 0 (hartes Abschneiden).
+//! Der Maßstab ist BS.1770-4 Anhang 2: Daran hält die Wachstufe das Ziel in allen Prüfsignalen
+//! genau (Test), wie das Vorbild (−1,000 dBTP, gemessen). Ein Messgerät mit längerem Filter
+//! liest bei Signalen, die bis zur halben Abtastrate gefüllt sind, mehr als Anhang 2: Zwölf
+//! Stützstellen können das nicht sehen. Der erste Durchgang liest deshalb zusätzlich mit 32
+//! Stützstellen. Gegen einen 64-Punkte-Sinc bleibt danach ein Rest (Zahlen im Test und im
+//! Bericht des Pakets); eine obere Schranke gibt es für solche Folgen bei keinem endlichen
+//! Filter.
 //!
 //! ## Latenz
 //! Fest [`Wache::LATENZ`] Samples, in jeder Betriebsart (auch ausgeschaltet: dann nur Verzögerung),
 //! damit das Umschalten von True Peak die gemeldete Latenz nicht ändert.
-use super::spitzen::{KERN, VERZUG, Zwischenspitze};
+use super::spitzen::{KERN, KERN_LANG, Langspitze, VERZUG, VERZUG_LANG, Zwischenspitze};
 use crate::bausteine::fenster::Dreieck;
 use crate::bausteine::huellkurve::GleitMaximum;
 
@@ -50,6 +52,11 @@ pub enum Wachart {
 #[derive(Clone, Debug)]
 struct Durchgang {
     spitze: Zwischenspitze,
+    /// langer Detektor (nur im ersten Durchgang) und die Werte des kurzen, um den Unterschied
+    /// der Lage verzögert
+    lang: Option<Langspitze>,
+    kurz_ring: [f64; VERZUG_LANG - VERZUG],
+    kurz_pos: usize,
     halten: GleitMaximum,
     /// gehaltene Minderung mit Release (Pol 0 = ohne)
     huelle: f64,
@@ -67,24 +74,29 @@ struct Durchgang {
 }
 
 impl Durchgang {
-    /// `release`, `release_sockel`: Pole je Sample (0 = die Minderung endet mit der Haltezeit)
-    fn neu(spanne: usize, release: f64, release_sockel: f64) -> Durchgang {
-        let mut halten = GleitMaximum::neu(KERN + spanne);
-        halten.fenster(KERN + spanne);
+    /// `release`, `release_sockel`: Pole je Sample (0 = die Minderung endet mit der Haltezeit).
+    /// `lang`: zusätzlich den langen Detektor rechnen.
+    fn neu(spanne: usize, release: f64, release_sockel: f64, lang: bool) -> Durchgang {
+        let (kern, verzug) = if lang { (KERN_LANG, VERZUG_LANG) } else { (KERN, VERZUG) };
+        let mut halten = GleitMaximum::neu(kern + spanne);
+        halten.fenster(kern + spanne);
         let mut glatt = Dreieck::neu(spanne);
         glatt.spanne(spanne);
-        let lang = KERN - 1 + spanne;
+        let lang_ring = kern - 1 + spanne;
         Durchgang {
             spitze: Zwischenspitze::neu(),
+            lang: lang.then(Langspitze::neu),
+            kurz_ring: [0.0; VERZUG_LANG - VERZUG],
+            kurz_pos: 0,
             halten,
             huelle: 0.0,
             release,
             sockel: 0.0,
             release_sockel,
             glatt,
-            ring: vec![0.0; lang].into_boxed_slice(),
+            ring: vec![0.0; lang_ring].into_boxed_slice(),
             pos: 0,
-            ring_p: vec![0.0; lang - VERZUG].into_boxed_slice(),
+            ring_p: vec![0.0; lang_ring - verzug].into_boxed_slice(),
             pos_p: 0,
         }
     }
@@ -94,13 +106,29 @@ impl Durchgang {
     /// begrenzt wird (für die Anzeige).
     #[inline]
     fn schritt(&mut self, x: f64, art: Wachart, ziel: f64, messen: bool) -> (f64, f64) {
-        let (p_anzeige, p) = if art == Wachart::WahreSpitze || messen {
+        // (gemeldet wird die Spitze nur aus dem zweiten Durchgang; hier dient sie der Absenkung)
+        let (mut p_anzeige, mut p) = if art == Wachart::WahreSpitze || messen {
             let voll = self.spitze.schritt(x);
             (voll, if art == Wachart::WahreSpitze { voll } else { self.spitze.sample().abs() })
         } else {
             let s = self.spitze.schritt_nur_sample(x);
             (s, s)
         };
+        if let Some(lang) = self.lang.as_mut() {
+            // Der kurze Detektor ist 10 Samples früher dran als der lange: seine Werte warten,
+            // bis beide dasselbe Stück beurteilen. Es zählt der größere.
+            let alt = self.kurz_ring[self.kurz_pos];
+            self.kurz_ring[self.kurz_pos] = p;
+            self.kurz_pos = (self.kurz_pos + 1) % self.kurz_ring.len();
+            p = alt;
+            if art == Wachart::WahreSpitze {
+                p = p.max(lang.schritt(x));
+                p_anzeige = p;
+            } else {
+                // Sample-Deckel: der lange Detektor rechnet nicht, bleibt aber im Takt
+                lang.schritt_leer(x);
+            }
+        }
         let m = if art != Wachart::Aus && p > ziel { 1.0 - ziel / p } else { 0.0 };
         // nach der Haltezeit klingt die Minderung aus, statt abzureißen (nie unter das Gehaltene)
         let gehalten = self.halten.schritt(m);
@@ -133,6 +161,11 @@ impl Durchgang {
 
     fn zuruecksetzen(&mut self) {
         self.spitze.zuruecksetzen();
+        if let Some(l) = self.lang.as_mut() {
+            l.zuruecksetzen();
+        }
+        self.kurz_ring = [0.0; VERZUG_LANG - VERZUG];
+        self.kurz_pos = 0;
         self.halten.zuruecksetzen();
         self.huelle = 0.0;
         self.sockel = 0.0;
@@ -169,14 +202,14 @@ impl Wache {
     /// Klirr eines 100-Hz-Tons in den klirrarmen Stilen unter −100 dB statt −70 dB).
     pub const RELEASE_SOCKEL_S: f64 = 0.4;
     /// Verzögerung der Wachstufe in Samples
-    pub const LATENZ: usize = 2 * (KERN - 1) + Self::SPANNE_A + Self::SPANNE_B;
+    pub const LATENZ: usize = (KERN_LANG - 1) + (KERN - 1) + Self::SPANNE_A + Self::SPANNE_B;
 
     /// `abtastrate`: für die Release-Zeit des ersten Durchgangs ([`Wache::RELEASE_S`])
     pub fn neu(abtastrate: f64) -> Wache {
         let fs = abtastrate.max(1000.0);
         let release = (-1.0 / (Self::RELEASE_S * fs)).exp();
         let sockel = (-1.0 / (Self::RELEASE_SOCKEL_S * fs)).exp();
-        Wache { a: Durchgang::neu(Self::SPANNE_A, release, sockel), b: Durchgang::neu(Self::SPANNE_B, 0.0, 0.0) }
+        Wache { a: Durchgang::neu(Self::SPANNE_A, release, sockel, true), b: Durchgang::neu(Self::SPANNE_B, 0.0, 0.0, false) }
     }
 
     /// Ein Sample. Liefert das Sample, das [`Wache::LATENZ`] zurückliegt, abgesenkt, und die
@@ -274,15 +307,14 @@ mod tests {
             let ueber_g = 20.0 * (g / ziel).log10();
             eprintln!("{name}: Anhang 2 {ueber_a:+.4} dB, genau (8×) {ueber_g:+.4} dB über dem Ziel");
             assert!(ueber_a <= 0.0005, "{name}: wahre Spitze nach Anhang 2 {ueber_a:+.4} dB über dem Ziel");
-            // Gegen einen 64-Punkte-Sinc liegt ein Signal umso höher, je mehr es bis zur halben
-            // Abtastrate gefüllt ist: Sinus kaum, Rechteck 0,2 dB, hart begrenztes weißes Rauschen
-            // 2 dB. Zwölf Stützstellen können das nicht sehen, und je länger das Messfilter, desto
-            // mehr liest es (für solche Folgen gibt es keine obere Schranke). Der Maßstab ist
-            // deshalb das Filter der Empfehlung; an ihm hält auch das Vorbild seinen Deckel.
+            // Gegen einen 64-Punkte-Sinc bleibt ein Rest, umso größer, je mehr das Signal bis zur
+            // halben Abtastrate gefüllt ist: Sinus fast nichts, Rechteck 0,1 dB, hart begrenztes
+            // weißes Rauschen 0,7 dB (nur mit Anhang 2, ohne den langen Detektor, wären es 0,2
+            // und 2 dB). Für solche Folgen hat kein endliches Filter eine obere Schranke.
             let grenze = match *name {
-                "geclipptes Rauschen" => 2.5,
-                "Rechteck" => 0.25,
-                _ => 0.1,
+                "geclipptes Rauschen" => 1.0,
+                "Rechteck" => 0.15,
+                _ => 0.05,
             };
             assert!(ueber_g <= grenze, "{name}: wahre Spitze (genau, 8×) {ueber_g:+.4} dB über dem Ziel");
         }

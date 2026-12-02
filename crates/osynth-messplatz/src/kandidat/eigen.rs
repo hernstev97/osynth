@@ -107,7 +107,7 @@
 //!
 //! ## Limiter (`eigen:limiter`)
 //! IDs und Bereiche aus [`osynth_modell::limiter_param`]. Die gemeldete Latenz hängt nur an der
-//! Abtastrate (48 kHz: 360 Samples), an keiner Einstellung.
+//! Abtastrate (48 kHz: 380 Samples), an keiner Einstellung.
 //!
 //! | ID | Parameter | Bereich | Werkseinstellung |
 //! |---|---|---|---|

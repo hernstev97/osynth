@@ -33,6 +33,11 @@ pub struct StilProfil {
     /// Darüber regelt die Transientenstufe nicht mehr jede Halbwelle (M: am Vorbild fällt der
     /// Klirr von Allround ab 1 kHz, von Punchy ab 500 Hz steil ab, bei Transparent erst ab 2 kHz).
     pub halten_min_ms: f64,
+    /// Die Transientenstufe hält die Anforderung mindestens so lange (ms), auch wenn ihre
+    /// Vorausschau kürzer ist: Sie gibt dann nach einer Spitze erst danach frei und regelt
+    /// Schwebungen und Halbwellen, die kürzer sind, nicht einzeln (M: Modern hält nach einer
+    /// kurzen Spitze etwa 1 ms und lässt zwei Töne bei 18 und 19 kHz unmoduliert).
+    pub trans_halten_ms: f64,
 }
 
 const fn f(anteil: f64, an: [f64; 3], ab: [f64; 3], halt: [f64; 3], halt_lade_ms: f64) -> Folger {
@@ -48,6 +53,7 @@ impl StilProfil {
                 la_faktor: 1.0,
                 huellkurve: false,
                 halten_min_ms: 0.0,
+                trans_halten_ms: 0.0,
             },
             LimiterStil::Wuchtig => StilProfil {
                 huell: HuellProfil { folger: [f(1.0, [0.0, 0.032, 1.0], [4.4, 0.0185, 0.87], [0.0, 0.0, 1.0], 0.0), f(1.0, [0.2704, 0.5477, 0.825], [30.77, 4.447, 0.4763], [0.0008902, 0.01205, 1.0], 0.01271), f(0.9942, [63.18, 0.03679, 1.264], [0.002085, 1.292, 0.9245], [4.818, 0.0, 1.0], 0.0)], mangel: 0.2792, mangel_ms: 0.0001926, mittelt: true },
@@ -55,6 +61,7 @@ impl StilProfil {
                 la_faktor: 1.0,
                 huellkurve: false,
                 halten_min_ms: 0.35,
+                trans_halten_ms: 0.0,
             },
             LimiterStil::Druckvoll => StilProfil {
                 huell: HuellProfil { folger: [f(0.9184, [0.0, 0.01483, 1.5], [20.4, 0.2383, 0.9106], [0.0, 0.00834, 1.0], 0.001204), f(0.05126, [5.18, 0.000216, 1.394], [15.11, 0.00272, 0.4195], [0.0, 0.002966, 1.0], 0.000738), f(0.4068, [0.0, 0.03306, 0.972], [50.0, 0.01049, 1.33], [0.0001694, 0.03502, 1.0], 0.002208)], mangel: 0.461, mangel_ms: 244.8, mittelt: false },
@@ -62,6 +69,7 @@ impl StilProfil {
                 la_faktor: 1.0,
                 huellkurve: false,
                 halten_min_ms: 0.0,
+                trans_halten_ms: 0.0,
             },
             LimiterStil::Ausgewogen => StilProfil {
                 huell: HuellProfil { folger: [f(0.9854, [2.461, 0.3544, 1.079], [0.002433, 9.838, 0.531], [1.817, 0.4202, 1.0], 39.22), f(0.6095, [0.0, 0.004077, 1.5], [3.008, 18.05, 0.3287], [0.2016, 0.0, 1.0], 0.0005648), f(0.08582, [0.889, 0.4218, 0.7586], [0.4067, 0.933, 1.087], [0.0, 0.0009236, 1.0], 0.002482)], mangel: 0.0, mangel_ms: 10.46, mittelt: true },
@@ -69,6 +77,7 @@ impl StilProfil {
                 la_faktor: 1.0,
                 huellkurve: false,
                 halten_min_ms: 0.6,
+                trans_halten_ms: 0.0,
             },
             LimiterStil::Laut => StilProfil {
                 huell: HuellProfil { folger: [f(1.0, [6.507, 0.3107, 0.9407], [0.8483, 5.363, 0.5911], [29.35, 0.2413, 1.0], 16.2), f(0.1986, [2.826, 0.01039, 1.217], [33.15, 0.0, 0.805], [0.0, 0.0, 1.0], 0.0002649), f(0.08754, [22.34, 0.007729, 0.3651], [0.04183, 13.96, 0.6244], [0.0002152, 0.03746, 1.0], 0.0004718)], mangel: 0.04267, mangel_ms: 0.003458, mittelt: false },
@@ -76,6 +85,7 @@ impl StilProfil {
                 la_faktor: 1.0,
                 huellkurve: true,
                 halten_min_ms: 0.0,
+                trans_halten_ms: 1.2,
             },
             LimiterStil::Klar => StilProfil {
                 huell: HuellProfil { folger: [f(0.961, [0.9185, 0.1263, 1.0], [12.07, 0.1974, 0.9966], [17.11, 0.0, 1.0], 0.0), f(1.0, [105.4, 0.003692, 1.369], [217.0, 0.369, 1.017], [21.15, 0.0, 1.0], 0.0), f(0.07676, [6.016, 0.001742, 1.022], [8.0, 0.01, 1.0], [0.0, 0.0, 1.0], 0.0)], mangel: 0.0, mangel_ms: 14.66, mittelt: false },
@@ -83,6 +93,7 @@ impl StilProfil {
                 la_faktor: 0.0,
                 huellkurve: true,
                 halten_min_ms: 0.0,
+                trans_halten_ms: 1.2,
             },
             LimiterStil::Gruppe => StilProfil {
                 huell: HuellProfil { folger: [f(0.9959, [49.83, 0.04931, 1.202], [3.463, 0.5026, 1.014], [0.0, 0.06436, 1.0], 0.001324), f(1.0, [0.0, 0.123, 0.8822], [7.207, 0.0532, 1.237], [0.0, 0.01701, 1.0], 0.0001115), f(0.2055, [0.0826, 0.0, 1.141], [77.66, 0.004088, 1.47], [0.0, 0.0, 1.0], 0.001405)], mangel: 0.5698, mangel_ms: 39.05, mittelt: false },
@@ -90,6 +101,7 @@ impl StilProfil {
                 la_faktor: 1.0,
                 huellkurve: true,
                 halten_min_ms: 0.0,
+                trans_halten_ms: 1.2,
             },
             LimiterStil::Sanft => StilProfil {
                 huell: HuellProfil { folger: [f(0.9177, [0.0002223, 0.0265, 0.3], [0.0, 0.00139, 1.5], [0.0, 0.0, 1.0], 0.0006843), f(0.211, [0.8788, 0.0, 0.363], [138.3, 6.378, 0.6767], [0.0, 0.0, 1.0], 0.003451), f(1.0, [108.0, 1.188, 0.5568], [102.8, 1.624, 0.887], [6.697, 0.002291, 1.0], 0.001002)], mangel: 0.05781, mangel_ms: 2672.0, mittelt: false },
@@ -97,8 +109,17 @@ impl StilProfil {
                 la_faktor: 0.0,
                 huellkurve: true,
                 halten_min_ms: 0.0,
+                trans_halten_ms: 0.0,
             },
         }
+    }
+
+    /// Die Kopplung der Transienten wirkt in den klirrarmen Stilen nur auf den Teil, den die
+    /// Hüllstufe des auslösenden Kanals noch nicht trägt (M: bei Modern geht der gekoppelte
+    /// Kanal in einer langen Überschreitung auf 0 dB zurück); in den klassischen Stilen auf die
+    /// ganze Anforderung (M: bei Transparent bleibt er die ganze Zeit um 10 dB gedrückt).
+    pub fn kopplung_nur_rest(&self) -> bool {
+        self.huellkurve
     }
 
     /// Vorausschau der Transientenstufe in ms beim Stand `regler_ms` des Lookahead-Reglers
