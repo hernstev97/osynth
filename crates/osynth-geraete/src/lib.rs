@@ -163,6 +163,9 @@ pub struct Anzeige {
     pub limiter: limiter::LimiterAnzeige,
     /// EQ: Versatz des Gains je Band durch die Dynamik im Augenblick, dB (0 = statisch)
     pub band_dyn_db: [AtomF32; EQ_BAENDER],
+    /// EQ: Pegel am Auslöser, wirksame Schwelle und Regelung je Frequenz der spektralen Bänder
+    /// (gefüllt, solange `analyzer_an`). Bei anderen Geräten leer.
+    pub eq: eq::anzeige::EqAnzeige,
     /// Kanal-Werkzeug: Phasenkorrelation im Augenblick (−1 = gegenphasig, 0 = unkorreliert, +1 = mono)
     pub korrelation: AtomF32,
     /// Die Oberfläche zeigt das Gerät groß: Analyzer-Abgriffe füllen. Sonst spart der
@@ -191,6 +194,7 @@ impl Anzeige {
             limiter_verlauf: LimiterVerlauf::neu(),
             limiter: limiter::LimiterAnzeige::neu(art == EigenArt::Limiter),
             band_dyn_db: std::array::from_fn(|_| AtomF32::neu(0.0)),
+            eq: eq::anzeige::EqAnzeige::neu(art == EigenArt::KanalEq),
             korrelation: AtomF32::neu(0.0),
             analyzer_an: AtomicBool::new(false),
             sidechain_da: AtomicBool::new(false),

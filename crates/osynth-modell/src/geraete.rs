@@ -660,6 +660,10 @@ pub struct EqBand {
     /// Spektral: das Auslöse-Spektrum um 3 dB je Oktave neigen (Höhen lösen eher aus)
     #[serde(default = "wahr", skip_serializing_if = "ist_wahr")]
     pub spektral_neigung: bool,
+    /// Dynamik umgehen: Das Band bleibt mit seinem eingestellten Gain, die Dynamik ruht (wie am
+    /// Vorbild). Ändert weder Modus noch Latenz.
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub dyn_umgehen: bool,
     /// Steilwand (Brickwall) statt der Flanke; nur Hoch- und Tiefpass
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub steilwand: bool,
@@ -768,6 +772,7 @@ impl EqBand {
             ausloeser_hoch: ausloeser_hoch_standard(),
             spektral_dichte: 0.5,
             spektral_neigung: true,
+            dyn_umgehen: false,
             steilwand: false,
             stand: EQ_STAND,
         }
@@ -1282,6 +1287,7 @@ impl EqEinstellung {
                 AUSLOESER_HOCH => b.ausloeser_hoch,
                 SPEKTRAL_DICHTE => b.spektral_dichte,
                 SPEKTRAL_NEIGUNG => b.spektral_neigung as u8 as f64,
+                DYN_UMGEHEN => b.dyn_umgehen as u8 as f64,
                 _ => return None,
             });
         }
@@ -1342,6 +1348,7 @@ impl EqEinstellung {
                 AUSLOESER_HOCH => b.ausloeser_hoch = w,
                 SPEKTRAL_DICHTE => b.spektral_dichte = w,
                 SPEKTRAL_NEIGUNG => b.spektral_neigung = w >= 0.5,
+                DYN_UMGEHEN => b.dyn_umgehen = w >= 0.5,
                 _ => {}
             }
             return;
@@ -1429,6 +1436,9 @@ pub mod eq_param {
     pub const STEILWAND: u32 = 1;
     /// Rechenstand des Bands ([`EqBand::stand`]); kein Regler, steht nicht in der Parameterliste
     pub const STAND: u32 = 2;
+    /// Dynamik des Bands umgehen (Q2). Liegt auf dem freien Platz unter dem Block k 8 … 15,
+    /// der voll ist.
+    pub const DYN_UMGEHEN: u32 = 7;
     // zweiter Block, Q2 (k 8 … 15): Dynamik
     /// Wie die Dynamik rechnet ([`DynModus`])
     pub const DYN_MODUS: u32 = 8;
@@ -1511,6 +1521,7 @@ pub mod eq_param {
                 AUSLOESER_TIEF => ParamBereich::log(AUSLOESER_MIN, AUSLOESER_MAX, AUSLOESER_MIN, Hz),
                 AUSLOESER_HOCH => ParamBereich::log(AUSLOESER_MIN, AUSLOESER_MAX, AUSLOESER_MAX, Hz),
                 SPEKTRAL_NEIGUNG => ParamBereich::schalter(true),
+                DYN_UMGEHEN => ParamBereich::schalter(false),
                 _ => return None,
             });
         }
@@ -1574,6 +1585,7 @@ pub mod eq_param {
                 AUSLOESER_HOCH => "Auslöser bis",
                 SPEKTRAL_DICHTE => "Spektral Dichte",
                 SPEKTRAL_NEIGUNG => "Spektral Neigung",
+                DYN_UMGEHEN => "Dynamik umgehen",
                 _ => return None,
             };
             return Some(format!("Band {} {n}", platz + 1));
@@ -3388,7 +3400,7 @@ mod tests {
         let liste = g.parameter();
         // global 9, je Band 14 im ersten Block und Form und Steilwand im zweiten (ohne Rechenstand)
         // je Band 14 im ersten Block, 2 von Q1 und 8 von Q2 im zweiten
-        assert_eq!(liste.len(), 9 + 3 * (eq_param::BELEGT as usize + 2 + 8));
+        assert_eq!(liste.len(), 9 + 3 * (eq_param::BELEGT as usize + 2 + 9));
         assert_eq!(liste.last().unwrap().name, "Band 3 Spektral Neigung");
         assert!(!liste.iter().any(|p| p.name.contains("Rechenstand")));
         assert_eq!((liste[2].name.as_str(), liste[9].name.as_str()), ("Phasenmodus", "Band 1 angelegt"));
@@ -3509,6 +3521,35 @@ mod tests {
         assert_eq!(e.latenz(48_000.0), 320 + 2048);
         e.baender[0].dyn_modus = DynModus::Band;
         assert_eq!(e.latenz(48_000.0), 320);
+    }
+
+    /// „Dynamik umgehen“ (Q2): eigener Parameter je Band, steht nur gesetzt im Projekt, fehlt in
+    /// alten Projekten (= aus), ändert die Latenz eines spektralen Bands nicht.
+    #[test]
+    fn eq_dynamik_umgehen_als_parameter_und_im_projekt() {
+        let mut b = EqBand::neu(0, 1000.0);
+        b.dynamik_db = -6.0;
+        b.dyn_modus = DynModus::Spektral;
+        let mut g = EigenGeraet::KanalEq(EqEinstellung { baender: vec![b], ..EqEinstellung::default() });
+        let id = eq_param::band_ext(0, eq_param::DYN_UMGEHEN);
+        assert_eq!(eq_param::name(id).unwrap(), "Band 1 Dynamik umgehen");
+        assert!(eq_param::automatisierbar(id));
+        assert_eq!(g.wert(id), Some(0.0));
+        assert!(!serde_json::to_string(&g).unwrap().contains("dyn_umgehen"));
+        let latenz = |g: &EigenGeraet| match g {
+            EigenGeraet::KanalEq(e) => e.latenz(48_000.0),
+            _ => 0,
+        };
+        let vorher = latenz(&g);
+        assert!(vorher > 0);
+        assert!(g.setzen(id, 1.0));
+        let json = serde_json::to_string(&g).unwrap();
+        assert!(json.contains("\"dyn_umgehen\":true"), "{json}");
+        assert_eq!(latenz(&g), vorher, "umgangen bleibt die Latenz");
+        let zurueck: EigenGeraet = serde_json::from_str(&json).unwrap();
+        assert_eq!(zurueck.wert(id), Some(1.0));
+        let alt: EigenGeraet = serde_json::from_str(&json.replace(",\"dyn_umgehen\":true", "")).unwrap();
+        assert_eq!(alt.wert(id), Some(0.0));
     }
 
     #[test]
