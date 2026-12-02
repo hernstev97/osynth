@@ -13,7 +13,7 @@ Eine native Digital Audio Workstation (DAW) für **Linux (Wayland, PipeWire)**, 
 ### Arrangement, Werkzeuge & Time-Stretch
 - Lineares Arrangement mit Audio- und MIDI-Spuren, einblendbaren Bus- und Master-Spuren sowie **Ordner- und Summen-Stapeln** (`Strg+Umschalt+D`).
 - **Spur einfrieren** (komplett oder nur Instrument): rendert Pre-Fader-WAV ins Objektlager, beendet eingefrorene Plugin-Prozesse (0 % Plugin-CPU) und lässt Fader, Pan, Sends, M/S und Automation weiter live arbeiten.
-- Clips mit 11 Farben, Clip-Lautstärke, Ein-/Ausblenden, mittigen Überblendungen mit biegbarer Kurve sowie nahtlosen Audio- und MIDI-Loops.
+- Clips mit 11 Farben, Clip-Lautstärke, Ein-/Ausblenden, mittigen Überblendungen mit biegbarer Kurve, nahtlosen Audio- und MIDI-Loops (bei Mehrfachauswahl per `L` oder Loop-Griff für alle markierten Clips) sowie schnellem Transponieren per `Umschalt+↑/↓` (±1 Halbton) und `Strg+↑/↓` (±1 Oktave).
 - **12 Werkzeuge im Logic-Stil** (Linksklick- und `Strg+Klick`-Werkzeug, Schnellwahl mit `T` / `Umschalt+T` und Ziffern `1`–`9`): Zeiger, Stift, Schere, Kleben, Solo, Stumm, Zoom, Blende, Automation-Auswahl, Automation-Kurve, Marquee und Flex.
 - **Time-Stretch & Pitch** pro Audioclip mit *Signalsmith Stretch* („Rhythmisch“) und *Rubber Band R3* („Tonal“), latenzkompensiert; **Flex Time** mit Transientenerkennung und verschiebbaren Markern im Arrangement und Audio-Editor *(Flex Pitch ist noch nicht gebaut)*.
 - Audio- und MIDI-Aufnahme inkl. Cycle-Aufnahme *(legt je Durchgang einen eigenen Clip an; Take-Ordner gibt es noch nicht)*.
@@ -24,11 +24,15 @@ Eine native Digital Audio Workstation (DAW) für **Linux (Wayland, PipeWire)**, 
 - **Drummer** für elektronische Musik: 8 Stile (*House*, *Tech House*, *Techno*, *Trap*, *Drum & Bass*, *UK Garage*, *Hip-Hop*, *Electro*), 2D-Feld (*laut/leise × einfach/komplex*), Regler je Instrumentengruppe, Fills, Swing, Ghosts, Übergabe per „Von Hand weiter“ sowie 3 per Drum-Synthese erzeugte Werks-Kits (*Rund*, *Druck*, *Hart*, CC0).
 
 ### Eigene Geräte (`osynth-geraete`)
-Alle eigenen Geräte rechnen ohne Speicherreservierung direkt im Audio-Thread, sind vollständig automatisierbar und speichern ihre Einstellungen lesbar im Projekt:
+Alle 9 eigenen Geräte rechnen ohne Speicherreservierung direkt im Audio-Thread, sind vollständig automatisierbar, speichern ihre Einstellungen lesbar im Projekt und sind direkt im **Geräte-Bereich (`D`)** bedienbar (wo nötig mit Popout-Knopf für das ausführliche Fenster):
 - **OSYNTH Sampler:** 4 Modi (*Classic*, *One Shot*, *Slice* mit Transienten/Raster/Gleich groß/Manuell und MIDI-Muster-Erzeugung, *Recorder* mit Sofort- oder Schwellwert-Start), Import *Original* und *Optimiert* (Stille kürzen, Pegelangleich, YIN-Tonhöhenerkennung, Auto-Loop), 4 Loop-Modi + Crossfade, Flex / Tempo folgen, 12 Filtermodelle, 2 LFOs, 8-fach-Mod-Matrix sowie Pitch-, Filter- und Amp-Hüllkurven. *(Teilweise: Nulldurchgang-Snap läuft beim „Optimiert“-Import, noch nicht live beim Marker-Ziehen; eigene Sampler-Werks-Presets stehen noch aus.)*
-- **Kanal-EQ:** bis zu 24 Bänder (Glocke, Tiefen-/Höhen-Shelf, Hoch-/Tiefpass, Kerbe, Bandpass, Kippe; 6–96 dB/Okt; Stereo/L/R/M/S), dynamische Bänder (Glocke und Shelf, eigenes Signal oder Sidechain, automatische Schwelle), 3-fach-Analyzer (*Vor*, *Nach*, *Sidechain*), 0 Samples Latenz und Mini-Kurve im Mixer. *(Hinweis: Lineare Phase, Natürliche Phase, Zwischenflanken, Brickwall und Allpass sind auf `main` noch nicht enthalten.)*
+- **Kanal-EQ:** bis zu 24 Bänder (Glocke, Tiefen-/Höhen-Shelf, Hoch-/Tiefpass, Kerbe, Bandpass, Kippe, Kipp-Shelf, Flache Kippe, Allpass; 6–96 dB/Okt inkl. Zwischenflanken und Steilwand; Stereo/L/R/M/S), 3 Phasenmodi (*Ohne Latenz*, *Natürliche Phase*, *Lineare Phase* in 5 Auflösungen), Charakter (*Klar*, *Dezent*, *Warm*), dynamische und spektrale Bänder (freier Auslöser, Sidechain, Abhören), EQ-Angleich, Auto Gain, 3-fach-Analyzer (*Vor*, *Nach*, *Sidechain*) mit Einfrieren, Spitzen greifen, Kollisions- und Instanzliste, Klaviatur und Mini-Kurve im Mixer/Inspektor.
+- **Multiband-Dynamik:** bis zu 6 frei platzierbare Bänder (Kompression und Expansion, 6–48 dB/Okt), *Dynamische Phase* und *Lineare Phase*, Lookahead, interner/externer Sidechain je Band, Stereo-Kopplung, M/S-Verarbeitung, Solo/Umgehen je Band und Live-Spektrum.
 - **Kompressor:** 7 Schaltungstypen (*Klar Digital*, *VCA Studio*, *FET Studio*, *VCA Klassik*, *VCA Bus*, *FET Vintage*, *Opto Röhre*), Rack-Oberfläche mit Zeiger- und Kurvenansicht, Sidechain-Filter (5 Typen) mit Abhören, Auto Gain, Verzerrung (*Aus*, *Weich*, *Hart*, *Clip*), Ausgangs-Limiter und Parallel-Mix. *(Teilweise: Schaltungsfärbung nach Recherche modelliert, noch nicht an einer Hardware-/Original-Referenz kalibriert; interner Limiter arbeitet ohne True-Peak-Vorausschau.)*
-- **Limiter:** 5 Stile (*Klar*, *Transparent*, *Druckvoll*, *Laut*, *Sanft*), True-Peak-Lookahead, Überabtastung (*Aus*, 2×, 4×, 8×), ADAA1, Kanal-Kopplung, 1:1-Hörvergleich, Dither (16/24 Bit), Echtzeit-Verlauf mit LUFS/True Peak/GR sowie Kompakt- und Erweitert-Ansicht.
+- **Limiter:** 8 Stile (*Transparent*, *Wuchtig*, *Druckvoll*, *Ausgewogen*, *Alle*, *Dynamisch*, *Klar*, *Gruppe*), True-Peak-Begrenzung und -Messung, linearphasige Überabtastung (*Aus*, 2× bis 32×), Kanal-Kopplung (Transienten & Release), Differenz- und 1:1-Hörvergleich, Sidechain-Auslöser, Dither (16/20/24 Bit mit Rauschformung), Lautheitsziele (EBU R128 / Streaming / K-System) und Echtzeit-Verlauf mit 5 Anzeigearten.
+- **Clipper:** harter bis stufenlos weicher Clipper mit linearphasiger Überabtastung (*Aus*, 2× bis 32×), Pegelangleich, Echtzeit-Kennlinie und Verlaufsanzeige des abgeschnittenen Anteils.
+- **Transient-Shaper:** Anschlag und Ausklang direkt regelbar, phasenrichtiger Parallel-Mix und Live-Hüllkurvenverlauf.
+- **Überdreht:** Dreiband-Aufwärts-/Abwärts-Kompressor (Tiefen, Mitten, Höhen getrennt regelbar) mit Tiefe, Zeit, Ein-/Ausgangspegel und Dreiband-Anzeige.
 - **Kanal-Werkzeug:** Gain, Balance, Stereo-Breite (0–200 %), Mono, Bass-Mono (Linkwitz-Riley), Phase L/R, Kanaltausch, DC-Filter und Korrelationsmeter.
 
 ### Fremde Plugins (CLAP & VST3)
@@ -36,14 +40,15 @@ Alle eigenen Geräte rechnen ohne Speicherreservierung direkt im Audio-Thread, s
 - Windows-VST3-Plugins laufen über `yabridge` (Plugin-Fenster über XWayland, das Hauptprogramm bleibt frei von X11).
 - Unterstützung für **Multi-Out-Instrumente** (bis 16 Stereo-Ausgänge im Mixer aufklappbar), **Sidechain** (vor Effekten, vor Fader oder nach Fader), Geräte-Kette mit Makros sowie speicherbare Presets und Geräte-Ketten.
 
-### Mixer, Automation, Tempo & Varispeed
-- **Mixer** mit EQ-Mini-Vorschau, unbegrenzt scrollbaren Insert-Plätzen inkl. knackfreiem Drag-&-Drop-Umsortieren, Sends auf Return-Busse, Gruppen-Bussen, automatischem Latenzausgleich (PDC), integrierter LUFS-/True-Peak-/LRA-Messung und Ausgangsschutz-Feld.
+### Mixer, Inspektor, Automation, Tempo & Varispeed
+- **Inspektor (`B`):** feste Zweikanal-Spalte ganz links (gewählte Spur + Ziel-Bus/Master, bei Klick auf einen Send dessen Return-Bus) samt kompaktem Clip-Abschnitt und durchsuchbarem Insert-Menü direkt am Platz; Seitenleisten (*Samples*, *Plugins*, *Steps*, *Drummer*) öffnen sich rechts daneben.
+- **Mixer** mit EQ-Mini-Vorschau, unbegrenzt scrollbaren Insert-Plätzen inkl. knackfreiem Drag-&-Drop-Umsortieren, einheitlicher Insert-Bedienung in Mixer, Inspektor und Geräte-Bereich (`Alt+Klick` Entfernen mit Undo inkl. Plugin-Zustand, `Strg+Klick` Umgehen, Rechtsklick „Ersetzen …“, `Alt+Ziehen` Kopieren), Sends auf Return-Busse, Gruppen-Bussen, automatischem Latenzausgleich (PDC), integrierter LUFS-/True-Peak-/LRA-Messung und Ausgangsschutz-Feld.
 - **Automation** in Unterspuren (`A`) für Lautstärke, Pan, Stumm, Sends, eigene Geräte und Plugin-Parameter (*Aus*, *Read*, *Touch*, *Latch*, *Write*), latenzkompensiert.
 - Globale Spur (`G`) für Tempo-Sprünge, analytische Tempo-Rampen und Taktartwechsel sowie **Varispeed** in 3 Modi (*Nur Geschwindigkeit*, *Geschwindigkeit und Tonhöhe*, *Varispeed und MIDI*).
 
 ### Bibliothek, Versionierung, Export & Diagnose
 - **Sample- und Plugin-Bibliothek** als Ordnerbaum (`~/Musik/OSYNTH/Bibliothek/`) mit Drag-&-Drop, BPM-/Tonart-Erkennung (WAV, FLAC, MP3, OGG, AIFF) und **Wellenform-Vorschau** samt Loop und Projekttempo-Synchronisation.
-- Absturzsicheres Speichern (`tmp → fsync → rename`), `flock`-Sitzungssperre *(schreibgeschütztes Mehrfach-Öffnen noch nicht vorhanden)*, Autosicherung und eingebaute **Projekt-Versionierung** (`projektstand`, schreibgeschütztes BLAKE3-Objektlager, Klartext-Änderungen und Varianten).
+- Absturzsicheres Speichern (`tmp → fsync → rename`), `flock`-Sitzungssperre *(schreibgeschütztes Mehrfach-Öffnen noch nicht vorhanden)*, Autosicherung, eingebaute **Projekt-Versionierung** (`projektstand`, schreibgeschütztes BLAKE3-Objektlager, Klartext-Änderungen und Varianten) sowie **Projektzeit**-Erfassung (geöffnet und aktiv bearbeitet) im Projektmenü.
 - **Offline-Export (`Strg+B`)** über denselben Audio-Kern: Master oder Stems je Spur/Bus, WAV (16/24/32-Bit Float), reines Rust-FLAC (16/24-Bit), MP3 (128–320 kbit/s, benötigt `lame` oder `ffmpeg` im `PATH`), Normalisieren (*Aus*, *Übersteuerung*, *Spitze*). *(Abtastraten 44,1 und 96 kHz sind offline und im Export geprüft; der Live-Betrieb über JACK ist bisher vor allem bei 48 kHz getestet.)*
 - Logic-orientierte Standardkürzel mit `Strg` (frei anpassbar unter `Strg+,`), durchsuchbare Tastenkürzel-Übersicht (`F1`), CPU-Anzeige (Mittelwert + 2-s-Spitze + Aussetzer-Zähler), automatisches System-Leistungsprofil via `power-profiles-daemon` (abschaltbar), Offline-Messplatz (`osynth-messplatz`) und stiller Benchmark (`osynth --leistung`).
 
@@ -65,10 +70,10 @@ Alle eigenen Geräte rechnen ohne Speicherreservierung direkt im Audio-Thread, s
 
 ### Eigene Geräte
 
-| OSYNTH Sampler | Kanal-EQ (dynamisch & Sidechain-Analyzer) |
+| OSYNTH Sampler | Kanal-EQ (Phasenmodi, Dynamik & Spektral-EQ) |
 | :---: | :---: |
 | [![OSYNTH Sampler](docs/bilder/readme/sampler.webp)](docs/bilder/readme/sampler.webp) | [![Kanal-EQ](docs/bilder/readme/kanal-eq.webp)](docs/bilder/readme/kanal-eq.webp) |
-| **Kompressor (7 Schaltungstypen, Rack-Stil)** | **Limiter (5 Stile, True Peak & Oversampling)** |
+| **Kompressor (7 Schaltungstypen, Rack-Stil)** | **Limiter (8 Stile, True Peak, LUFS & Oversampling)** |
 | [![Kompressor](docs/bilder/readme/kompressor.webp)](docs/bilder/readme/kompressor.webp) | [![Limiter](docs/bilder/readme/limiter.webp)](docs/bilder/readme/limiter.webp) |
 
 ---
@@ -147,9 +152,9 @@ sudo usermod -aG realtime "$USER"
 
 | Crate | Aufgabe |
 |---|---|
-| `crates/osynth` | Hauptprogramm: Oberfläche (`egui`/`wgpu`, strikt Wayland-only), Arrangement, Mixer, Editoren, Bibliothek |
+| `crates/osynth` | Hauptprogramm: Oberfläche (`egui`/`wgpu`, strikt Wayland-only), Arrangement, Inspektor, Mixer, Editoren, Bibliothek |
 | `crates/osynth-engine` | Echtzeit-Audio-Engine (Zero-Alloc): Transport, Signalgraph, PDC, MIDI, Mixer, Busse/Sends, Ausgangsschutz, Aufnahme, Offline-Export |
-| `crates/osynth-geraete` | Eigene DSP-Geräte ohne I/O und ohne Heap-Allokation: Kanal-EQ, Kompressor, Limiter, Kanal-Werkzeug, OSYNTH Sampler |
+| `crates/osynth-geraete` | Eigene DSP-Geräte ohne I/O und ohne Heap-Allokation: Kanal-EQ, Multiband-Dynamik, Kompressor, Limiter, Clipper, Transient-Shaper, Überdreht, Kanal-Werkzeug, OSYNTH Sampler |
 | `crates/osynth-drummer` | Drummer für elektronische Musik: 8 Stile, Mustererzeuger und 3 Werks-Kits aus Drum-Synthese (reine Daten/DSP) |
 | `crates/osynth-modell` | Projektmodell (Spuren, Clips, Noten, Muster, Automation, Mixer, Geräte, Tempo/Varispeed) – reine Daten, kein I/O |
 | `crates/osynth-plugin-host` | Host-Seite der Plugin-Isolation: Suche, Start, Aufsicht, Absturz-Neustart, Parameter, Fenster, Echtzeit-Slot |
