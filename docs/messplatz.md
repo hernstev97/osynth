@@ -29,6 +29,7 @@ Das Programm liegt danach unter `target/release/osynth-messplatz`. `--hilfe` zei
 | `eigen:kanal-eq`, `eigen:kompressor`, `eigen:limiter`, `eigen:werkzeug`, `eigen:multiband` | die eigenen Geräte |
 | `referenz:{"geraet":"glocke","f0":1000,"q":1,"gain_db":6}` | Prüfgerät mit bekannter Antwort, im selben Programm |
 | `echo`, `echo:500` | Plugin-Prozess ohne Plugin, mit künstlicher Last in µs |
+| `zusatz+<beschreibung>` | jeder Kandidat oben mit Zusatztönen auf dem Eingang (ein Kamm, bis zu vier einzelne Töne), einstellbar wie Parameter mit den IDs ab 2 000 000 000; für dynamische und spektrale Bänder. Tabelle der Parameter in `crates/osynth-messplatz/src/kandidat/zusatz.rs`, Beispiel `tools/messplatz/q2_reihe.py` |
 
 ## Parameter ansehen und setzen
 

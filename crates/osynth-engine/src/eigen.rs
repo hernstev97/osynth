@@ -255,6 +255,14 @@ mod tests {
             assert!(!liste.iter().find(|q| q.id == id).unwrap().automatisierbar, "{id}");
         }
         assert!(liste.iter().find(|q| q.id == eq_param::AUTO_GAIN).unwrap().automatisierbar);
+        // der Dynamik-Modus eines Bands schaltet die spektrale Stufe (Latenz): nicht automatisierbar
+        let mut mit_band = EigenArt::KanalEq.standard();
+        mit_band.setzen(eq_param::band(0, eq_param::GAIN), 3.0);
+        let liste_band = parameter_infos(&mit_band);
+        if let Some(q) = liste_band.iter().find(|q| q.id == eq_param::band_ext(0, eq_param::DYN_MODUS)) {
+            assert!(!q.automatisierbar);
+        }
+        assert!(!eq_param::automatisierbar(eq_param::band_ext(5, eq_param::DYN_MODUS)) && eq_param::automatisierbar(eq_param::band_ext(5, eq_param::DYN_ATTACK)));
         assert!(parameter_infos(&EigenArt::Kompressor.standard()).iter().all(|q| q.automatisierbar));
         // Multiband: Modus, Überabtastung und Lookahead-Schalter ändern die Latenz
         let mb = parameter_infos(&EigenArt::Multiband.standard());

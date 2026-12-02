@@ -3,10 +3,14 @@
 //!
 //! `cargo run -p osynth --example eq_bild -- <ordner> <breite> <hoehe> <ppp> <szene>`
 //!
+//! Seit OSY-59 sieht das Fenster des Kanal-EQ aus wie sein Vorbild; die Bilder dazu (alle
+//! Zustände, Vergleich, Musterblatt der Bausteine) macht das Beispiel `ansicht` mit den Szenen
+//! `eq-…` (`ansicht_teile/kanal_eq.rs`). Die Szenen hier bleiben für die Verankerung in Kette,
+//! Mixer und Menü und für die anderen eigenen Geräte.
+//!
 //! Szenen mit dem Fenster allein (Breite × Höhe ist die Fenstergröße):
 //! `fenster` (mehrere Bänder, Spektrum, nichts gewählt), `fenster-band` (Glocke gewählt,
-//! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt, zweite Zeile des
-//! Bedienfelds), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
+//! Bedienfeld offen), `fenster-dynamik` (dynamisches Band gewählt), `fenster-leer` (neu eingefügt, ohne Daten aus der Engine), `fenster-umgangen`,
 //! `fenster-auto` (dynamisches Band mit automatischer Schwelle auf gleichmäßigem Material: Das
 //! Band arbeitet mit der halben Dynamik, ge-16).
 //! `fenster-preset` (Preset-Menü im Fensterkopf offen), `fenster-kontext` (Rechtsklick-Menü eines
@@ -277,7 +281,7 @@ fn fenster_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) 
                 let r = ui.ctx().content_rect();
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 kind.set_clip_rect(r);
-                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Bass", kanal_farbe: theme::spurfarbe(3), sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false, instanzen: &[] };
                 eigen::inhalt(&mut kind, &mut d);
             },
             zustand,
@@ -408,7 +412,7 @@ fn geraet_allein(aus: &std::path::Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 let r = ui.ctx().content_rect();
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(r));
                 kind.set_clip_rect(r);
-                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false };
+                let mut d = eigen::Inhalt { pl: &mut z.pl, kanal_name: "Master", kanal_farbe: theme::T_2, sc_wahl: &z.wahl, status: &z.status, geteilt: z.geteilt.as_deref(), schliessbar: false, instanzen: &[] };
                 eigen::inhalt(&mut kind, &mut d);
             },
             zustand,

@@ -343,7 +343,10 @@ impl Dynamik {
                 }
             }
         }
-        let mut s = 0.0;
+        // Summe im Takt fortführen (nicht je Stück neu beginnen): So hängt die Reihenfolge der
+        // Additionen nicht davon ab, wie die Blockgrenzen den Takt teilen. Für ein ganzes Stück
+        // von 16 Samples ist das dieselbe Rechnung wie zuvor.
+        let mut s = self.summe;
         if self.entworfen.0 == Art::Bandpass {
             for i in 0..n {
                 s += if stereo { 0.5 * (self.huellkurve(0, a[i]) + self.huellkurve(1, b[i])) } else { self.huellkurve(0, a[i]) };
@@ -359,7 +362,7 @@ impl Dynamik {
                 s += v * v;
             }
         }
-        self.summe += s;
+        self.summe = s;
         self.anzahl += n as u32;
     }
 
@@ -400,6 +403,255 @@ impl Dynamik {
             }
         }
         e.dynamik_db * self.anteil
+    }
+}
+
+// ===========================================================================
+// Modus „Band“ (OSY-59, Paket Q2): Kennlinie, Zeiten und automatische Schwelle nach Messung
+// ===========================================================================
+//
+// Alles ab hier beschreibt das Verhalten, das am Vorbild (Pro-Q 4) gemessen wurde
+// (`docs/messungen/messplatz/q2-eq-dynamik/bericht.md`, Referenzdaten daneben). (M) = gemessen,
+// (B) = belegt (Handbuch), (A) = angenommen. Der klassische Modus oben bleibt, wie er war.
+//
+// ```text
+// Quelle → Detektorfilter → Hüllkurve (Spitze) → Pegel in dBFS
+//   → Kennlinie: Betrag = min(Knie(Pegel − Schwelle), |Dynamik|)        [dB]
+//   → Zeitglied (Attack ein Pol, Release zwei Zustände)                 [dB]
+//   → Mischung zwischen dem Filter mit Gain und dem Filter mit Gain + Dynamik
+// ```
+
+/// Güte in der Zählung des Vorbilds je Güte des Modells: Eine Glocke mit Q 1 am Vorbild hat
+/// die Form unserer Glocke mit Q 0,7071 (M, Fall `n_form_voll`: größte Abweichung 0,02 dB).
+pub const Q_ZAEHLUNG: f64 = std::f64::consts::SQRT_2;
+/// Güte des Detektorfilters je Güte des Bands in der Zählung des Vorbilds (M: Bandpass,
+/// Tief- und Hochpass zweiter Ordnung; 50 Hz … 6 kHz auf 0,1 dB).
+pub const DETEKTOR_Q_FAKTOR: f64 = 1.073;
+/// Grenzen der Detektorgüte
+pub const DETEKTOR_Q_GRENZEN: (f64, f64) = (0.05, 80.0);
+
+/// Güte eines Bands in der Zählung des Vorbilds. Glocke: √2 · q. Shelf: (q / Q0)², denn die
+/// Kurve seines Shelfs mit Q 0,4 / 0,71 / 1,2 ist die unseres Shelfs mit q 0,46 / 0,60 / 0,77
+/// (M: Plateau neben der Eckfrequenz, `k_knie_tief_*`; sein Q 1 ist unser Butterworth).
+pub fn guete_vorbild(typ: EqTyp, q: f64) -> f64 {
+    match typ {
+        EqTyp::TiefenRegal | EqTyp::HoehenRegal => (q / crate::bausteine::filter::Q0).powi(2),
+        _ => q * Q_ZAEHLUNG,
+    }
+}
+
+/// Güte des Detektorfilters für ein Band der Art `typ` mit der Güte `q` (Modell). (M)
+pub fn detektor_guete(typ: EqTyp, q: f64) -> f64 {
+    (DETEKTOR_Q_FAKTOR * guete_vorbild(typ, q)).clamp(DETEKTOR_Q_GRENZEN.0, DETEKTOR_Q_GRENZEN.1)
+}
+/// Güte der beiden Filter des freien Auslösers, Hoch- und Tiefpass zweiter Ordnung (M)
+pub const FREI_Q: f64 = 0.81;
+/// Knie: Anteil, der mit der Dynamik wächst, in dB je dB² (M: 1 … 30 dB auf 0,25 dB)
+pub const KNIE_JE_DB2: f64 = 0.047;
+/// Knie der Glocke ohne diesen Anteil über der Güte in der Zählung des Vorbilds (M)
+pub const KNIE_GLOCKE: [(f64, f64); 8] = [(0.1, 18.0), (0.2, 17.0), (0.3, 13.5), (0.5, 9.25), (0.71, 6.45), (1.0, 3.9), (1.41, 2.97), (2.0, 2.95)];
+/// Knie der Shelfs ohne diesen Anteil (M bei 1 kHz, jede Flanke und Güte; A für andere Frequenzen)
+pub const KNIE_TIEF_DB: f64 = 11.0;
+pub const KNIE_HOCH_DB: f64 = 8.75;
+/// Längste Attack-Zeit (100 %) in ms über der wirksamen Frequenz (M)
+pub const ATTACK_MAX_MS: [(f64, f64); 8] = [(10.0, 110.6), (30.0, 108.5), (100.0, 93.4), (300.0, 59.7), (1000.0, 38.3), (3000.0, 27.4), (12_000.0, 19.9), (40_000.0, 17.0)];
+/// Faktor von der Bandfrequenz zur wirksamen Frequenz über der Güte (Zählung des Vorbilds) (M)
+pub const ATTACK_FREQ_FAKTOR: [(f64, f64); 6] = [(0.1, 0.1), (0.3, 0.3), (1.0, 1.0), (3.0, 2.3), (10.0, 3.1), (40.0, 3.9)];
+/// Kürzeste Attack-Zeit (0 %) der Glocke in ms über der Güte (Zählung des Vorbilds) (M)
+pub const ATTACK_MIN_MS: [(f64, f64); 5] = [(0.1, 4.45), (0.3, 3.38), (1.0, 1.07), (3.0, 0.12), (10.0, 0.10)];
+/// Shelf: kürzeste Attack-Zeit in ms und Faktor zur wirksamen Frequenz (M bei 1 kHz, A sonst)
+pub const ATTACK_TIEF: (f64, f64) = (2.73, 0.04);
+pub const ATTACK_HOCH: (f64, f64) = (2.17, 3.0);
+/// Release: langsamer Pol in ms bei 0 % und der Zuwachs bis 100 % (wächst mit dem Quadrat) (M)
+pub const RELEASE_LANG_MS: (f64, f64) = (110.0, 478.0);
+/// Release: schneller Pol in ms bei 0 % und der Zuwachs bis 100 % (M)
+pub const RELEASE_KURZ_MS: (f64, f64) = (11.0, 202.0);
+/// Faktor auf den schnellen Pol über der wirksamen Frequenz (M: grob, unter 1 kHz länger)
+pub const RELEASE_KURZ_FAKTOR: [(f64, f64); 4] = [(30.0, 2.0), (100.0, 1.6), (300.0, 1.2), (1000.0, 1.0)];
+/// Zeit, in der sich der langsame Zustand des Zeitglieds lädt (M aus Stößen von 2 bis 250 ms:
+/// 50 ms trifft den Rücklauf bei Attack ab 50 % auf 0,5 dB; bei Attack 0 % bis 2,4 dB daneben)
+pub const LADEZEIT_S: f64 = 0.050;
+/// Automatische Schwelle: Der Bezugspegel zählt nie tiefer als dieser Pegel in dBFS (M)
+pub const AUTO_BODEN_DB: f64 = -40.0;
+/// Automatische Schwelle: Zeit, in der der Bezugspegel einem lauteren Pegel folgt (A: am
+/// Vorbild nicht messbar gewesen, es war nach 10 s angekommen)
+pub const AUTO_ANSTIEG_S: f64 = 0.100;
+/// Automatische Schwelle: So schnell fällt der Bezugspegel zum leiseren Pegel, dB je Sekunde:
+/// `a + b · (1 − exp(−Abstand / c))` (M: 0,8 dB/s bei 1 dB Abstand, 1,85 dB/s bei 18 dB)
+pub const AUTO_ABFALL: (f64, f64, f64) = (0.72, 1.3, 9.0);
+
+/// Wert einer Tabelle `(x, y)` bei `x`, zwischen den Punkten linear über log x, außerhalb der
+/// letzte Wert.
+pub fn tabelle(x: f64, punkte: &[(f64, f64)]) -> f64 {
+    let Some(letzter) = punkte.last() else { return 0.0 };
+    if !(x > punkte[0].0) {
+        return punkte[0].1;
+    }
+    for p in punkte.windows(2) {
+        if x <= p[1].0 {
+            let t = (x / p[0].0).ln() / (p[1].0 / p[0].0).ln();
+            return p[0].1 + (p[1].1 - p[0].1) * t;
+        }
+    }
+    letzter.1
+}
+
+/// Breite des Knies in dB für ein Band der Art `typ` mit der Güte `q` (Modell) und der
+/// Dynamik `dynamik_db`. (M)
+pub fn knie_breite(typ: EqTyp, q: f64, dynamik_db: f64) -> f64 {
+    let grund = match typ {
+        EqTyp::TiefenRegal => KNIE_TIEF_DB,
+        EqTyp::HoehenRegal => KNIE_HOCH_DB,
+        _ => tabelle(guete_vorbild(typ, q), &KNIE_GLOCKE),
+    };
+    grund + KNIE_JE_DB2 * dynamik_db * dynamik_db
+}
+
+/// Statische Kennlinie im Modus „Band“: Betrag des Versatzes in dB (0 … |Dynamik|) bei
+/// `ueber` dB über der Schwelle. Über dem Knie 1 dB je dB (wie ein Begrenzer), hart
+/// abgeschnitten bei der vollen Dynamik. (M)
+pub fn kennlinie2_betrag(ueber: f64, dynamik_db: f64, knie_db: f64) -> f64 {
+    knie(ueber, knie_db.max(1e-6)).min(dynamik_db.abs())
+}
+
+/// Versatz des Gains in dB (mit Vorzeichen der Dynamik) beim Pegel `pegel_db`.
+pub fn kennlinie2_db(pegel_db: f64, schwelle_db: f64, dynamik_db: f64, knie_db: f64) -> f64 {
+    kennlinie2_betrag(pegel_db - schwelle_db, dynamik_db, knie_db).copysign(dynamik_db)
+}
+
+/// Wirksame Frequenz eines Bands für die Zeiten (Glocke: Frequenz mal Faktor der Güte). (M)
+fn wirksame_frequenz(typ: EqTyp, frequenz: f64, q: f64) -> f64 {
+    match typ {
+        EqTyp::TiefenRegal => frequenz * ATTACK_TIEF.1,
+        EqTyp::HoehenRegal => frequenz * ATTACK_HOCH.1,
+        _ => frequenz * tabelle(guete_vorbild(typ, q), &ATTACK_FREQ_FAKTOR),
+    }
+}
+
+/// Zeitkonstante des Attack in Sekunden beim Reglerstand `anteil` (0 … 1):
+/// `kurz + anteil⁴ · (lang − kurz)`. (M: 1 kHz, Q 1 in 5-%-Schritten auf 2 %)
+pub fn attack_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> f64 {
+    let kurz = match typ {
+        EqTyp::TiefenRegal => ATTACK_TIEF.0,
+        EqTyp::HoehenRegal => ATTACK_HOCH.0,
+        _ => tabelle(guete_vorbild(typ, q), &ATTACK_MIN_MS),
+    };
+    let lang = tabelle(wirksame_frequenz(typ, frequenz, q), &ATTACK_MAX_MS).max(kurz);
+    let p = anteil.clamp(0.0, 1.0);
+    (kurz + p * p * p * p * (lang - kurz)) * 1e-3
+}
+
+/// Die beiden Zeitkonstanten des Release in Sekunden (langsam, schnell) beim Reglerstand
+/// `anteil` (0 … 1); beide wachsen mit dem Quadrat. (M)
+pub fn release_s(typ: EqTyp, frequenz: f64, q: f64, anteil: f64) -> (f64, f64) {
+    let p2 = anteil.clamp(0.0, 1.0).powi(2);
+    // Shelf: gemessen bei 1 kHz wie eine Glocke um 100 Hz
+    let f = if typ == EqTyp::TiefenRegal { 0.1 * frequenz } else { wirksame_frequenz(typ, frequenz, q) };
+    let faktor = tabelle(f, &RELEASE_KURZ_FAKTOR);
+    ((RELEASE_LANG_MS.0 + p2 * RELEASE_LANG_MS.1) * 1e-3, (RELEASE_KURZ_MS.0 + p2 * RELEASE_KURZ_MS.1) * faktor * 1e-3)
+}
+
+/// Zeitverhalten des Versatzes (Beträge in dB). Zwei Zustände:
+///
+/// * `schnell` ist der Ausgang. Steigt das Ziel, läuft er mit dem Attack dorthin (ein Pol;
+///   M: unabhängig von der Sprunghöhe). Fällt es, läuft er mit dem schnellen Release-Pol zum
+///   größeren aus Ziel und `langsam`.
+/// * `langsam` lädt sich mit [`LADEZEIT_S`] zum Ziel und fällt mit dem langsamen Pol.
+///
+/// Nach langem Halten sind beide gleich, und der Rücklauf ist die Antwort zweier Pole
+/// hintereinander (M: Restfehler unter 0,6 % des Wegs). Nach einem kurzen Stoß ist `langsam`
+/// kaum geladen, der Rücklauf beginnt schnell und läuft langsam aus (M).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Zeitglied {
+    pub schnell: f64,
+    pub langsam: f64,
+}
+
+/// Koeffizienten des Zeitglieds für eine feste Schrittweite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZeitKoeffizienten {
+    pub attack: f64,
+    pub lang: f64,
+    pub kurz: f64,
+    pub laden: f64,
+}
+
+impl ZeitKoeffizienten {
+    /// `rate`: Schritte je Sekunde.
+    pub fn neu(attack_s: f64, release_lang_s: f64, release_kurz_s: f64, rate: f64) -> ZeitKoeffizienten {
+        ZeitKoeffizienten {
+            attack: Einpol::koeffizient(attack_s, rate),
+            lang: Einpol::koeffizient(release_lang_s, rate),
+            kurz: Einpol::koeffizient(release_kurz_s, rate),
+            laden: Einpol::koeffizient(LADEZEIT_S, rate),
+        }
+    }
+}
+
+impl Zeitglied {
+    /// Ein Schritt zum Ziel `ziel` (Betrag in dB, ≥ 0); liefert den Ausgang.
+    #[inline]
+    pub fn schritt(&mut self, ziel: f64, k: &ZeitKoeffizienten) -> f64 {
+        self.langsam += (ziel - self.langsam) * if ziel > self.langsam { k.laden } else { k.lang };
+        if ziel > self.schnell {
+            self.schnell += (ziel - self.schnell) * k.attack;
+        } else {
+            self.schnell += (self.langsam.max(ziel) - self.schnell) * k.kurz;
+        }
+        // in der Ruhe genau 0 (keine denormalen Zahlen, das Band kann abschalten)
+        if self.schnell < 1e-7 && ziel == 0.0 {
+            self.schnell = 0.0;
+            if self.langsam < 1e-7 {
+                self.langsam = 0.0;
+            }
+        }
+        self.schnell
+    }
+}
+
+/// Bezugspegel der automatischen Schwelle im Modus „Band“.
+///
+/// Die Schwelle liegt die volle Dynamik unter dem Bezugspegel: Ein gleichbleibender Pegel
+/// bekommt die ganze Dynamik, und wird es leiser, lässt das Band nach, bis der Bezugspegel
+/// nachgekommen ist (M: Ton nach 15 s um 2 … 22 dB leiser). Unter [`AUTO_BODEN_DB`] zählt der
+/// Bezugspegel nicht: Leises Material bleibt unbearbeitet (M: aus der Stille bei −50 dBFS nur
+/// der Anfang des Knies, bei −60 dBFS nichts).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AutoBezug {
+    /// Bezugspegel in dBFS
+    pub pegel_db: f64,
+}
+
+impl Default for AutoBezug {
+    fn default() -> Self {
+        AutoBezug { pegel_db: -200.0 }
+    }
+}
+
+impl AutoBezug {
+    /// Ein Schritt der Dauer `dt` Sekunden mit dem Pegel `pegel_db` am Detektor.
+    #[inline]
+    pub fn schritt(&mut self, pegel_db: f64, dt: f64, anstieg: f64) {
+        let abstand = self.pegel_db - pegel_db;
+        if abstand < 0.0 {
+            self.pegel_db -= abstand * anstieg;
+        } else if abstand > 0.0 {
+            // unter dem Boden gibt es nichts zu verfolgen: dort wartet der Bezug auf Signal
+            let rate = AUTO_ABFALL.0 + AUTO_ABFALL.1 * (1.0 - (-abstand / AUTO_ABFALL.2).exp());
+            self.pegel_db = (self.pegel_db - rate * dt).max(pegel_db).max(AUTO_BODEN_DB - 60.0);
+        }
+    }
+
+    /// Schwelle in dBFS für die Dynamik `dynamik_db`.
+    #[inline]
+    pub fn schwelle_db(&self, dynamik_db: f64) -> f64 {
+        self.pegel_db.max(AUTO_BODEN_DB) - dynamik_db.abs()
+    }
+
+    /// Wie [`AutoBezug::schwelle_db`] mit einem anderen Boden (spektrale Dynamik).
+    #[inline]
+    pub fn schwelle_mit_boden_db(&self, dynamik_db: f64, boden_db: f64) -> f64 {
+        self.pegel_db.max(boden_db) - dynamik_db.abs()
     }
 }
 
@@ -488,5 +740,192 @@ mod tests {
         let s = d.auto_schwelle_db().unwrap();
         ton(&mut d, 2000.0, 0.0, fs, 3000, &e, &mut ph);
         assert!((d.auto_schwelle_db().unwrap() - s).abs() < 0.3);
+    }
+
+    // --- Modus „Band“: Zahlen aus der Referenzmessung am Vorbild ---
+
+    #[test]
+    fn kennlinie2_trifft_die_messung_am_vorbild() {
+        // Glocke 1 kHz, Q 1 am Vorbild (= 0,7071 im Modell), Schwelle −40 dBFS: Betrag des
+        // Versatzes bei d dB über der Schwelle (Referenz `k1_dyn_*`)
+        let q = 1.0 / Q_ZAEHLUNG;
+        let messung: [(f64, &[(f64, f64)]); 5] = [
+            (-3.0, &[(-2.0, 0.003), (-1.0, 0.157), (0.0, 0.541), (1.0, 1.155), (2.0, 1.998), (4.0, 2.998)]),
+            (-9.0, &[(-3.0, 0.047), (-2.0, 0.222), (0.0, 0.960), (2.0, 2.218), (4.0, 3.993), (8.0, 7.990), (12.0, 8.999)]),
+            (-12.0, &[(-4.0, 0.082), (-2.0, 0.517), (0.0, 1.327), (2.0, 2.513), (4.0, 4.075), (10.0, 9.989), (15.0, 11.999)]),
+            (-30.0, &[(-12.0, 1.306), (-6.0, 3.129), (0.0, 5.735), (6.0, 9.125), (12.0, 13.299), (20.0, 20.084), (40.0, 30.0)]),
+            (12.0, &[(-2.0, 0.517), (0.0, 1.327), (4.0, 4.075), (20.0, 12.0)]),
+        ];
+        for (dynamik, punkte) in messung {
+            let w = knie_breite(EqTyp::Glocke, q, dynamik);
+            for (d, soll) in punkte {
+                let ist = kennlinie2_betrag(*d, dynamik, w);
+                assert!((ist - soll).abs() < 0.06, "Dynamik {dynamik} dB, {d} dB über der Schwelle: {ist:.3} statt {soll:.3}");
+                assert_eq!(kennlinie2_db(-40.0 + d, -40.0, dynamik, w), ist.copysign(dynamik));
+            }
+        }
+        // weit unter der Schwelle genau 0, nie über die Dynamik, monoton
+        assert_eq!(kennlinie2_betrag(-30.0, -9.0, 7.7), 0.0);
+        let mut vor = 0.0;
+        for i in 0..800 {
+            let v = kennlinie2_betrag(-20.0 + i as f64 * 0.05, -9.0, 7.7);
+            assert!(v >= vor && v <= 9.0 && v - vor <= 0.0501);
+            vor = v;
+        }
+    }
+
+    #[test]
+    fn knie_folgt_guete_dynamik_und_art() {
+        // (Güte am Vorbild, Dynamik, gemessene Breite), Referenz `k_knie_*`
+        for (q_v, r, soll) in [(0.1, -3.0, 18.45), (0.3, -9.0, 17.35), (0.5, -18.0, 24.45), (0.71, -9.0, 10.30), (1.0, -3.0, 4.30), (1.0, -9.0, 7.75), (1.0, -18.0, 19.10), (1.41, -9.0, 6.85), (4.0, -9.0, 6.75), (40.0, -18.0, 18.20), (1.0, -30.0, 45.95)] {
+            let ist = knie_breite(EqTyp::Glocke, q_v / Q_ZAEHLUNG, r);
+            assert!((ist - soll).abs() < 0.3, "Q {q_v}, Dynamik {r}: {ist:.2} statt {soll:.2}");
+        }
+        // Güte in der Zählung des Vorbilds: Glocke √2 · q, Shelf (q / Q0)²
+        assert!((guete_vorbild(EqTyp::Glocke, 0.7071) - 1.0).abs() < 1e-4);
+        for (q, soll) in [(0.46, 0.4), (0.603, 0.71), (0.7071, 1.0), (0.7716, 1.2)] {
+            assert!((guete_vorbild(EqTyp::TiefenRegal, q) / soll - 1.0).abs() < 0.07, "Shelf q {q}: {}", guete_vorbild(EqTyp::TiefenRegal, q));
+        }
+        assert!((detektor_guete(EqTyp::HoehenRegal, 0.5958) - 0.762).abs() < 0.005);
+        assert_eq!((detektor_guete(EqTyp::Glocke, 1e-9), detektor_guete(EqTyp::Glocke, 1e9)), DETEKTOR_Q_GRENZEN);
+        assert!((knie_breite(EqTyp::TiefenRegal, 0.5, -9.0) - 14.8).abs() < 0.2);
+        assert!((knie_breite(EqTyp::HoehenRegal, 0.5, -9.0) - 12.55).abs() < 0.2);
+        // Tabelle: außerhalb der letzte Wert, dazwischen linear über log x
+        assert_eq!(tabelle(0.01, &KNIE_GLOCKE), 18.0);
+        assert_eq!(tabelle(99.0, &KNIE_GLOCKE), 2.95);
+        assert!((tabelle((0.1f64 * 0.2).sqrt(), &KNIE_GLOCKE) - 17.5).abs() < 1e-9);
+        assert_eq!(tabelle(f64::NAN, &KNIE_GLOCKE), 18.0);
+    }
+
+    #[test]
+    fn zeiten_treffen_die_messung_am_vorbild() {
+        // Attack: (Frequenz, Güte am Vorbild, Prozent, gemessen in ms), Referenz `z_att_*`
+        for (f, q_v, p, soll) in [
+            (1000.0, 1.0, 0.0, 1.08),
+            (1000.0, 1.0, 50.0, 3.38),
+            (1000.0, 1.0, 75.0, 12.84),
+            (1000.0, 1.0, 100.0, 38.31),
+            (1000.0, 1.0, 60.0, 5.89),
+            (1000.0, 1.0, 80.0, 16.32),
+            (1000.0, 1.0, 95.0, 31.40),
+            (3000.0, 0.1, 50.0, 7.96),
+            (3000.0, 0.1, 100.0, 60.60),
+            (12_000.0, 0.3, 100.0, 26.34),
+            (300.0, 1.0, 100.0, 59.66),
+            (100.0, 1.0, 100.0, 93.37),
+            (1000.0, 3.0, 100.0, 29.78),
+            (3000.0, 10.0, 75.0, 6.62),
+            (12_000.0, 40.0, 100.0, 16.94),
+        ] {
+            let ist = attack_s(EqTyp::Glocke, f, q_v / Q_ZAEHLUNG, p / 100.0) * 1e3;
+            assert!((ist / soll - 1.0).abs() < 0.08, "Attack {f} Hz, Q {q_v}, {p} %: {ist:.2} ms statt {soll:.2} ms");
+        }
+        for (typ, p, soll) in [(EqTyp::TiefenRegal, 0.0, 2.73), (EqTyp::TiefenRegal, 50.0, 9.21), (EqTyp::TiefenRegal, 100.0, 106.4), (EqTyp::HoehenRegal, 50.0, 3.74), (EqTyp::HoehenRegal, 100.0, 27.46)] {
+            let ist = attack_s(typ, 1000.0, 0.5, p / 100.0) * 1e3;
+            assert!((ist / soll - 1.0).abs() < 0.05, "{typ:?} {p} %: {ist:.2} ms statt {soll:.2} ms");
+        }
+        // Release: (Prozent, langsamer Pol, schneller Pol in ms), Referenz `z2_release_*`, `z_rel_fein_*`
+        for (p, lang, kurz) in [(0.0, 110.0, 11.0), (50.0, 236.5, 65.0), (100.0, 588.0, 213.0), (30.0, 161.0, 32.0), (70.0, 315.0, 102.0), (90.0, 509.0, 166.0)] {
+            let (l, k) = release_s(EqTyp::Glocke, 1000.0, 1.0 / Q_ZAEHLUNG, p / 100.0);
+            assert!((l * 1e3 / lang - 1.0).abs() < 0.12 && (k * 1e3 / kurz - 1.0).abs() < 0.15, "Release {p} %: {:.0}/{:.0} ms statt {lang}/{kurz}", l * 1e3, k * 1e3);
+        }
+        // unter 1 kHz ist der schnelle Pol länger
+        assert!(release_s(EqTyp::Glocke, 100.0, 1.0 / Q_ZAEHLUNG, 1.0).1 > 0.300);
+        // Reglerstand außerhalb von 0 … 1 wird begrenzt
+        assert_eq!(attack_s(EqTyp::Glocke, 1000.0, 0.7, 5.0), attack_s(EqTyp::Glocke, 1000.0, 0.7, 1.0));
+        assert_eq!(attack_s(EqTyp::Glocke, 1000.0, 0.7, -5.0), attack_s(EqTyp::Glocke, 1000.0, 0.7, 0.0));
+    }
+
+    /// Zeitglied mit Zielwerten je Abschnitt (dB, Sekunden) laufen lassen; liefert den Ausgang
+    /// zu den Zeiten `wann` (Sekunden ab Anfang).
+    fn verlauf(abschnitte: &[(f64, f64)], attack: f64, release: f64, wann: &[f64]) -> Vec<f64> {
+        let rate = 12_000.0;
+        let q = 1.0 / Q_ZAEHLUNG;
+        let (lang, kurz) = release_s(EqTyp::Glocke, 1000.0, q, release);
+        let k = ZeitKoeffizienten::neu(attack_s(EqTyp::Glocke, 1000.0, q, attack), lang, kurz, rate);
+        let mut z = Zeitglied::default();
+        let mut aus = vec![f64::NAN; wann.len()];
+        let mut schritt = 0u64;
+        for (ziel, dauer) in abschnitte {
+            for _ in 0..(dauer * rate) as u64 {
+                let v = z.schritt(*ziel, &k);
+                schritt += 1;
+                for (a, w) in aus.iter_mut().zip(wann) {
+                    if schritt == (w * rate).round() as u64 {
+                        *a = v;
+                    }
+                }
+            }
+        }
+        aus
+    }
+
+    #[test]
+    fn zeitglied_attack_ein_pol_release_zwei_pole_und_stoesse() {
+        // Attack 50 %: 63 % nach 3,4 ms, unabhängig von der Höhe (Referenz `z1_attack_50`, `z3_hoehe_*`)
+        for hoehe in [3.25, 6.0, 12.0] {
+            let v = verlauf(&[(hoehe, 0.1)], 0.5, 0.5, &[0.00338, 0.0078]);
+            assert!((v[0] / hoehe - 0.632).abs() < 0.02 && (v[1] / hoehe - 0.9).abs() < 0.02, "Höhe {hoehe}: {v:?}");
+        }
+        // Release 50 % nach langem Halten von 12 dB: gemessen −11,38 / −9,91 / −6,76 / −4,54 / −1,99 / −0,27 dB
+        let v = verlauf(&[(12.0, 3.0), (0.0, 2.0)], 0.5, 0.5, &[3.05, 3.1, 3.2, 3.3, 3.5, 4.0]);
+        for (ist, soll) in v.iter().zip([11.38, 9.91, 6.76, 4.54, 1.99, 0.27]) {
+            assert!((ist - soll).abs() < 0.25, "Release 50 %: {v:?}");
+        }
+        // Release 0 % und 100 % (Referenz `z2_release_0`, `z2_release_100`)
+        let v = verlauf(&[(12.0, 3.0), (0.0, 2.0)], 0.5, 0.0, &[3.05, 3.1, 3.2, 3.5]);
+        for (ist, soll) in v.iter().zip([8.44, 5.43, 2.16, 0.15]) {
+            assert!((ist - soll).abs() < 0.3, "Release 0 %: {v:?}");
+        }
+        let v = verlauf(&[(12.0, 4.0), (0.0, 4.5)], 0.5, 1.0, &[4.2, 4.5, 5.0, 6.0]);
+        for (ist, soll) in v.iter().zip([10.73, 7.36, 3.46, 0.66]) {
+            assert!((ist - soll).abs() < 0.4, "Release 100 %: {v:?}");
+        }
+        // kurzer Stoß (10 ms, Attack und Release 50 %): schneller Rücklauf, dann langsames
+        // Auslaufen; gemessen 6,37 / 3,82 / 1,91 / 0,52 dB nach 50 / 100 / 200 / 500 ms
+        let v = verlauf(&[(12.0, 0.0115), (0.0, 1.0)], 0.5, 0.5, &[0.0615, 0.1115, 0.2115, 0.5115]);
+        for (ist, soll) in v.iter().zip([6.37, 3.82, 1.91, 0.52]) {
+            assert!((ist - soll).abs() < 0.5, "Stoß 10 ms: {v:?}");
+        }
+        // und kommt in der Ruhe genau bei 0 an
+        let mut z = Zeitglied { schnell: 12.0, langsam: 12.0 };
+        let k = ZeitKoeffizienten::neu(0.003, 0.236, 0.065, 12_000.0);
+        for _ in 0..200_000 {
+            z.schritt(0.0, &k);
+        }
+        assert_eq!(z, Zeitglied::default());
+    }
+
+    #[test]
+    fn auto_bezug_haelt_gleichmaessiges_voll_und_laesst_bei_leiserem_nach() {
+        let dt = 1.0 / 12_000.0;
+        let anstieg = Einpol::koeffizient(AUTO_ANSTIEG_S, 12_000.0);
+        let laufen = |b: &mut AutoBezug, pegel: f64, sekunden: f64| {
+            for _ in 0..(sekunden / dt) as usize {
+                b.schritt(pegel, dt, anstieg);
+            }
+        };
+        let mut b = AutoBezug::default();
+        // aus der Stille: unter dem Boden zählt −40 dBFS
+        assert_eq!(b.schwelle_db(-12.0), -52.0);
+        laufen(&mut b, -50.0, 5.0);
+        assert_eq!(b.schwelle_db(-12.0), -52.0, "leises Material hebt die Schwelle nicht");
+        // gleichbleibend −30 dBFS: Schwelle die volle Dynamik darunter
+        laufen(&mut b, -30.0, 2.0);
+        assert!((b.schwelle_db(-12.0) + 42.0).abs() < 0.01 && (b.schwelle_db(6.0) + 36.0).abs() < 0.01);
+        // 10 dB leiser: der Bezug fällt mit 1,2 … 1,5 dB/s und ist nach gut 8 s da (gemessen:
+        // Abstand 7,7 / 5,7 / 3,2 / 0,7 dB nach 1,5 / 3 / 5 / 7,5 s)
+        b.pegel_db = -20.0;
+        let mut zeit = 0.0;
+        for (bis, soll) in [(1.5, 7.71), (3.0, 5.69), (5.0, 3.21), (7.5, 0.72)] {
+            laufen(&mut b, -30.0, bis - zeit);
+            zeit = bis;
+            assert!((b.pegel_db + 30.0 - soll).abs() < 0.8, "nach {bis} s: Abstand {:.2} statt {soll}", b.pegel_db + 30.0);
+        }
+        laufen(&mut b, -30.0, 2.0);
+        assert_eq!(b.pegel_db, -30.0, "kommt genau an und schwingt nicht über");
+        // lauter: folgt schnell
+        laufen(&mut b, -10.0, 0.5);
+        assert!((b.pegel_db + 10.0).abs() < 0.2);
     }
 }

@@ -14,12 +14,12 @@ Original gemessen.
 |---|---|---|---|
 | M | `feat/osy-63-messarten` | Messplatz: Vor-Echo, Zeitverhalten dynamischer Bänder (auch über die Sidechain), Summe der Crossover, True Peak, Aliasing über die Frequenz, Lautheit, kanalgetrennte Auswertung | fertig, zusammengeführt; Prüfreihe bestanden (462 Fälle, 6030 Prüfungen), `docs/messplatz-pruefung.md` |
 | Q1 | `feat/osy-59-eq-filter-phase` | Kanal-EQ: Bandformen (Tilt, Brickwall, Allpass), Phasenmodi, Charakter, Auto Gain, Q-Zählung | erster Schritt zusammengeführt, Bericht `docs/messungen/messplatz/q1-eq-filter-phase/bericht.md`; Nacharbeit läuft (Charakter in den Höhen, Zwischenflanken, Steilwand nahe Nyquist) |
-| Q2 | `feat/osy-59-eq-dynamik` | Kanal-EQ: dynamische Bänder nach Messung, spektrale Dynamik, EQ-Match | läuft |
+| Q2 | `feat/osy-59-eq-dynamik` | Kanal-EQ: dynamische Bänder nach Messung, spektrale Dynamik, EQ-Match | erster Schritt zusammengeführt (`e956161`), Bericht `docs/messungen/messplatz/q2-eq-dynamik/bericht.md`; zweiter Schritt läuft (Band und Auslöser abhören, Rücklauf bei Attack 0 %, Kanten der spektralen Regelung) |
 | L | `feat/osy-60-limiter-dsp` | Limiter: acht Stile nach Messung, Oversampling bis 32×, True Peak, Lautheit mit Zielen, Dither mit Noise Shaping, Audition | läuft |
 | MB | `feat/osy-61-multiband-dsp` | Multiband-Dynamik: neues Gerät, Rechenkern, Modell, Engine, Messplatz-Kandidat | erster Schritt zusammengeführt, Bericht `docs/messungen/messplatz/mb-multiband/bericht.md`; Nacharbeit läuft (Sidechain und Kopplung am Original messen, schneller Attack, Sonderfälle im Modus „Dynamisch“, stufenlose Flanken) |
 | D | `docs/osy-59-aussehen` | Aussehen der drei Vorbilder als Beschreibung (Maße, Farben, Verhalten) für die Oberflächen | fertig, zusammengeführt (`2c9475b`): `docs/geraete-recherche/aussehen-{eq,limiter,multiband,aufnahmeweg}.md` |
-| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ im Aussehen des Vorbilds, gemeinsame Bausteine, Analyzer mit Kollisionsanzeige und Spectrum Grab, Instanzliste, Klaviatur | läuft |
-| UI-MB | `feat/osy-61-multiband-oberflaeche` | Fenster der Multiband-Dynamik im Aussehen des Vorbilds, Bänder im Spektrum ziehen | läuft |
+| UI-Q | `feat/osy-59-eq-oberflaeche` | Fenster des Kanal-EQ im Aussehen des Vorbilds, gemeinsame Bausteine, Analyzer mit Kollisionsanzeige und Spectrum Grab, Instanzliste, Klaviatur | erster Schritt zusammengeführt (`8ecc996`): Bilder `docs/bilder/fabfilter-nachbau/eq/`, Beschreibung `docs/kanal-eq-oberflaeche.md`; zweiter Schritt (spektrale Dynamik, EQ-Match, Band abhören) wartet auf Q2 |
+| UI-MB | `feat/osy-61-multiband-oberflaeche` | Fenster der Multiband-Dynamik im Aussehen des Vorbilds, Bänder im Spektrum ziehen | erster Schritt zusammengeführt (`16ad2f2`): Bilder `docs/bilder/fabfilter-nachbau/multiband/`, Beschreibung `docs/multiband-oberflaeche.md`; zweiter Schritt folgt nach der Nacharbeit von MB |
 | UI-L | folgt | Oberfläche des Limiters | wartet auf L |
 
 ## Startbefehl, Testliste, Abgleichsberichte, Bilder
