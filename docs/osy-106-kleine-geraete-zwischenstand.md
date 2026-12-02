@@ -118,8 +118,8 @@ Die acht ausgelassenen Tests waren schon vorher `#[ignore]`. Zu den drei geschei
   `werkzeuge::marquee_einfuegen_leert_nur_die_zielspuren` waren im Gesamtlauf rot und in zwei
   Wiederholungen des ganzen Testprogramms grün (mit einem und mit zwei Threads). Beide fügen aus
   der Zwischenablage ein; vermutlich kommen sich parallele Tests dabei in die Quere. Mit meinen
-  Änderungen haben sie nichts zu tun, ich habe dort nichts angefasst. Das gehört in ein eigenes
-  Issue neben OSY-105.
+  Änderungen haben sie nichts zu tun, ich habe dort nichts angefasst. Dafür gibt es jetzt
+  OSY-117, neben OSY-105.
 
 **Still übersprungen** haben sich im Sandkasten die Engine-Tests, die ein fremdes Plugin
 brauchen und es nicht fanden: die Fälle mit Dragonfly, Serum 2, Spectral Shift, Kontakt und
