@@ -141,6 +141,17 @@ impl Koeffizienten {
         self.antwort_w(2.0 * PI * f / abtastrate)
     }
 
+    /// Komplexe Antwort bei der Kreisfrequenz `ω`, gegeben als `tan(ω/2)` (für viele Abschnitte
+    /// an derselben Frequenz: der Tangens wird nur einmal gerechnet).
+    #[inline]
+    pub fn antwort_tan(&self, tan_halb: f64) -> Komplex {
+        let x = tan_halb / self.g;
+        if !(x < 1e100) {
+            return Komplex::neu(self.ch, 0.0);
+        }
+        Komplex::neu(self.cl - self.ch * x * x, self.cb * x).durch(Komplex::neu(1.0 - x * x, self.k * x))
+    }
+
     /// Kehrwert des Abschnitts (Pole und Nullstellen tauschen). `None`, wenn eine Nullstelle
     /// auf oder zu nah am Einheitskreis liegt (der Kehrwert wäre nicht stabil).
     pub fn umkehren(&self) -> Option<Koeffizienten> {

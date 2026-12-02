@@ -95,3 +95,68 @@ fn eq_reserviert_im_audio_weg_nichts() {
     // Zustand löschen gehört auch zum Audio-Weg (Sprung im Transport)
     assert_no_alloc(|| inst.zuruecksetzen());
 }
+
+#[test]
+fn phasenmodi_und_neue_formen_reservieren_im_audio_weg_nichts() {
+    use osynth_modell::{EqAufloesung, EqEinstellung, EqPhasenmodus};
+    let fs = 48_000.0;
+    for (modus, aufloesung) in [
+        (EqPhasenmodus::OhneLatenz, EqAufloesung::Mittel),
+        (EqPhasenmodus::Natuerlich, EqAufloesung::Mittel),
+        (EqPhasenmodus::Linear, EqAufloesung::Niedrig),
+        (EqPhasenmodus::Linear, EqAufloesung::Hoch),
+    ] {
+        // 24 Bänder: alle elf Arten, alle Flanken, Steilwand, alle Kanalwege, einige dynamisch
+        let mut baender = Vec::new();
+        for i in 0..EQ_BAENDER {
+            let mut b = band(EqTyp::ALLE[i % 11], 40.0 * 1.3f64.powi(i as i32), if i % 2 == 0 { 5.0 } else { -3.0 }, 0.5 + 0.2 * i as f64, EQ_FLANKEN[i % 8]);
+            b.kanal = EqKanal::ALLE[i % 5];
+            b.steilwand = i % 7 == 3;
+            if i % 5 == 0 {
+                b.dynamik_db = -6.0;
+                b.schwelle_auto = false;
+                b.schwelle_db = -40.0;
+            }
+            baender.push(b);
+        }
+        let mut e = EqEinstellung { phasenmodus: modus, aufloesung, auto_gain: true, balance: 0.3, ..eq(&baender) };
+        let (g, mut inst) = instanz(&e, fs);
+        let (ein_l, ein_r) = (rauschen(BLOCK, 0.3, 21), rauschen(BLOCK, 0.3, 22));
+        let (mut l, mut r) = (vec![0.0f32; BLOCK], vec![0.0f32; BLOCK]);
+        let gain_bereich = param_bereich(EigenArt::KanalEq, eq_param::band(0, eq_param::GAIN)).unwrap();
+        for nr in 0..1500usize {
+            // außerhalb des Audio-Threads: Einstellungen ändern (Fahrt, Umbau, An/Aus, Ausgang)
+            if nr % 9 == 0 {
+                let t = nr as f64;
+                for (i, b) in e.baender.iter_mut().enumerate() {
+                    b.gain_db = 6.0 * (0.01 * t + i as f64).sin();
+                    b.frequenz = 40.0 * 1.3f64.powi(i as i32) * 1.5f64.powf((0.007 * t + i as f64).cos());
+                }
+                e.baender[3].an = (nr / 90) % 2 == 0;
+                e.baender[4].typ = EqTyp::ALLE[(nr / 45) % 11];
+                e.baender[5].flanke = EQ_FLANKEN[(nr / 63) % 8];
+                e.baender[6].steilwand = (nr / 81) % 2 == 0;
+                e.auto_gain = (nr / 200) % 2 == 0;
+                e.balance = 0.5 * (0.004 * t).sin();
+                e.balance_art = if (nr / 300) % 2 == 0 { osynth_modell::EqBalanceArt::LinksRechts } else { osynth_modell::EqBalanceArt::MitteSeite };
+                e.phase_drehen = (nr / 400) % 2 == 1;
+                g.abgleichen(&EigenGeraet::KanalEq(e.clone()));
+            }
+            let n = [BLOCK, 1, 64, 17, 300][nr % 5];
+            l[..n].copy_from_slice(&ein_l[..n]);
+            r[..n].copy_from_slice(&ein_r[..n]);
+            assert_no_alloc(|| {
+                let _schutz = Schutz::an();
+                // zeitgenaue Automation, auch auf die Parameter, die ein laufendes Gerät nicht mehr annimmt
+                inst.parameter_normiert(eq_param::band(1, eq_param::GAIN), gain_bereich.normiert(4.0 * (nr as f64 * 0.02).sin()));
+                inst.parameter_normiert(eq_param::PHASENMODUS, (nr % 3) as f64 / 2.0);
+                inst.parameter_normiert(eq_param::AUFLOESUNG, (nr % 5) as f64 / 4.0);
+                inst.parameter_normiert(eq_param::band_ext(2, eq_param::FORM), (nr % 11) as f64 / 10.0);
+                inst.prozess(&mut l[..n], &mut r[..n], None);
+            });
+            assert!(l[..n].iter().chain(&r[..n]).all(|v| v.is_finite()), "{modus:?} Block {nr}");
+        }
+        assert_no_alloc(|| inst.zuruecksetzen());
+        assert_eq!(inst.latenz(), osynth_geraete::latenz(&EigenGeraet::KanalEq(EqEinstellung { phasenmodus: modus, aufloesung, ..Default::default() }), fs));
+    }
+}
