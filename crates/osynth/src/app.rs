@@ -48,6 +48,7 @@ pub enum Start {
 enum Bereich {
     Arrangement,
     Unten,
+    Leiste,
 }
 
 enum Dialog {
@@ -883,6 +884,8 @@ impl App {
             }
         }
         self.befehl(Befehl::Stop);
+        self.befehl(Befehl::VorhoerenStopp);
+        self.leiste.vorhoeren_gestoppt();
         self.befehl(Befehl::Springen(0.0));
         self.startmarker = 0.0;
         self.sitzung = neu;
@@ -2005,6 +2008,12 @@ impl App {
                         && self.reiter == UntenReiter::Mixer
                         && !self.unten_zu
                         && crate::bus_frage::entf(ctx, &mut self.sitzung.projekt, &mut self.auswahl) => {}
+                Taste::Abbrechen if st.vorhoeren.is_some() => {
+                    aktionen.push(Aktion::Engine(Befehl::VorhoerenStopp));
+                    self.leiste.vorhoeren_gestoppt();
+                }
+                Taste::Hoch if self.fokus == Bereich::Leiste && self.leiste.navigieren(-1, &self.sitzung, aktionen) => {}
+                Taste::Runter if self.fokus == Bereich::Leiste && self.leiste.navigieren(1, &self.sitzung, aktionen) => {}
                 andere => {
                     let editor = self.fokus == Bereich::Unten && self.reiter == UntenReiter::Editor && !self.unten_zu;
                     let midi = self.roll.clip.as_deref().and_then(|id| b::clip(&self.sitzung.projekt, id)).is_some_and(|c| matches!(c.inhalt, ClipInhalt::Midi(_)));
@@ -2418,7 +2427,9 @@ impl App {
 
         // Fokus: wohin zuletzt geklickt wurde
         if let Some(m) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
-            if arr_r.contains(m) {
+            if liste_r.is_some_and(|r| r.contains(m)) {
+                self.fokus = Bereich::Leiste;
+            } else if arr_r.contains(m) {
                 self.fokus = Bereich::Arrangement;
             } else if unten_r.contains(m) {
                 self.fokus = Bereich::Unten;

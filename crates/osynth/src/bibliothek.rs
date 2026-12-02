@@ -155,6 +155,21 @@ impl Bibliothek {
         p.starts_with(w)
     }
 
+    /// Relativer Pfad einer Datei unter `Samples/`, falls sie in der Bibliothek liegt.
+    pub fn rel_pfad(&self, pfad: &Path) -> Option<PathBuf> {
+        let w = self.samples();
+        if let Ok(r) = pfad.strip_prefix(&w) {
+            return Some(r.to_path_buf());
+        }
+        let (Ok(wc), Ok(pc)) = (fs::canonicalize(&w), fs::canonicalize(pfad)) else { return None };
+        pc.strip_prefix(wc).ok().map(Path::to_path_buf)
+    }
+
+    /// Lädt den Schlagwort-Index (`Schlagworte.json`), falls vorhanden.
+    pub fn schlagworte(&self) -> crate::schlagworte::SchlagwortIndex {
+        crate::schlagworte::SchlagwortIndex::laden(&self.wurzel)
+    }
+
     // ------------------------------------------------------------ Lesen
 
     /// Alle Sample-Ordner: vorgefertigte in fester Reihenfolge, dann eigene alphabetisch.
@@ -192,8 +207,12 @@ impl Bibliothek {
     pub fn dateien(&self, rel: &Path) -> Vec<PathBuf> {
         let Ok(p) = self.ordner_pfad(rel) else { return Vec::new() };
         let Ok(eintraege) = fs::read_dir(p) else { return Vec::new() };
-        let mut v: Vec<PathBuf> =
-            eintraege.flatten().map(|e| e.path()).filter(|p| p.is_file() && ist_audio(p) && !versteckt(p)).collect();
+        let mut v: Vec<PathBuf> = eintraege
+            .flatten()
+            .filter(|e| e.file_type().map(|t| t.is_file() || (t.is_symlink() && e.path().is_file())).unwrap_or(false))
+            .map(|e| e.path())
+            .filter(|p| ist_audio(p) && !versteckt(p))
+            .collect();
         v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
         v
     }
@@ -293,7 +312,11 @@ impl Bibliothek {
                 Ok(Abgelegt { pfad: p, neu: false })
             }
             Platz::Frei(ziel) => {
+                let alt_rel = self.rel_pfad(datei);
                 fs::rename(datei, &ziel).map_err(|e| format!("Verschieben nach ‚{}‘: {e}", ziel.display()))?;
+                if let (Some(a), Some(n)) = (alt_rel, self.rel_pfad(&ziel)) {
+                    crate::schlagworte::eintrag_verschieben(&self.wurzel, &a, &n);
+                }
                 Ok(Abgelegt { pfad: ziel, neu: true })
             }
         }
@@ -348,6 +371,7 @@ impl Bibliothek {
             return Err(format!("Einen Ordner ‚{name}‘ gibt es schon"));
         }
         fs::rename(&alt, &neu).map_err(|e| format!("Umbenennen: {e}"))?;
+        crate::schlagworte::ordner_umbenennen(&self.wurzel, rel, &neu_rel);
         Ok(neu_rel)
     }
 

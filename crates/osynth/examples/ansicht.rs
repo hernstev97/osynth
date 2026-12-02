@@ -429,29 +429,38 @@ fn main() {
                 hh.step();
             }
         }
-        "bibliothek" | "bibliothek-ziehen" => {
+        "bibliothek" | "bibliothek-ziehen" | "bibliothek-loop" => {
             klick(&mut hh, "Samples");
-            hh.state_mut().leiste_mut().aufklappen("s:Kicks", true);
-            warten(&mut hh, 400);
-            klick(&mut hh, "Kick_808_Long.wav");
-            warten(&mut hh, 150);
-            if szene == "bibliothek-ziehen" {
-                // Kick_Tight drücken und auf „Bass“ ziehen, ohne loszulassen
-                hh.step();
-                let von = hh.query_all_by_label("Kick_Tight.wav").last().map(|n| n.rect().center()).expect("Kick_Tight");
-                let nach = hh.query_all_by_label("Bass").last().map(|n| n.rect().center()).expect("Bass");
-                hh.event(Event::PointerMoved(von));
-                hh.event(Event::PointerButton { pos: von, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-                hh.step();
-                for i in 1..=12 {
-                    let t = i as f32 / 12.0;
-                    hh.event(Event::PointerMoved(von + (nach - von) * t + vec2(40.0 * t, 0.0)));
-                    hh.step();
-                }
-                warten(&mut hh, 100);
-            } else {
+            if szene == "bibliothek-loop" {
+                hh.state_mut().leiste_mut().aufklappen("s:Loops", true);
+                warten(&mut hh, 400);
+                klick(&mut hh, "Drums_120bpm_Am.wav");
+                warten(&mut hh, 450);
                 hh.event(Event::PointerMoved(egui::pos2(b - 20.0, h - 20.0)));
                 hh.step();
+            } else {
+                hh.state_mut().leiste_mut().aufklappen("s:Kicks", true);
+                warten(&mut hh, 400);
+                klick(&mut hh, "Kick_808_Long.wav");
+                warten(&mut hh, 300);
+                if szene == "bibliothek-ziehen" {
+                    // Kick_Tight drücken und auf „Bass“ ziehen, ohne loszulassen
+                    hh.step();
+                    let von = hh.query_all_by_label("Kick_Tight.wav").last().map(|n| n.rect().center()).expect("Kick_Tight");
+                    let nach = hh.query_all_by_label("Bass").last().map(|n| n.rect().center()).expect("Bass");
+                    hh.event(Event::PointerMoved(von));
+                    hh.event(Event::PointerButton { pos: von, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                    hh.step();
+                    for i in 1..=12 {
+                        let t = i as f32 / 12.0;
+                        hh.event(Event::PointerMoved(von + (nach - von) * t + vec2(40.0 * t, 0.0)));
+                        hh.step();
+                    }
+                    warten(&mut hh, 100);
+                } else {
+                    hh.event(Event::PointerMoved(egui::pos2(b - 20.0, h - 20.0)));
+                    hh.step();
+                }
             }
         }
         "bibliothek-plugins" => {
@@ -1894,6 +1903,27 @@ fn bibliothek_anlegen(wurzel: &std::path::Path) -> PathBuf {
             testaudio::wav(&ziel, rate, n, ton(hz, 3.0));
         }
     }
+    // Realistische rhythmische 2-Takt-Drum-Loop-Welle (120 BPM, 4 s, 8 Schläge) für die Vorschau
+    let loop_pfad = b.samples().join("Loops/Drums_120bpm_Am.wav");
+    testaudio::wav(&loop_pfad, rate, rate as usize * 4, move |i| {
+        let t = i as f32 / rate as f32;
+        let schlag_t = t % 0.5;
+        let beat = (t / 0.5) as usize % 4;
+        let env = (-schlag_t * if beat % 2 == 0 { 11.0 } else { 18.0 }).exp();
+        let hz = if beat % 2 == 0 { 65.0 + 120.0 * (-schlag_t * 30.0).exp() } else { 220.0 };
+        let hat_t = t % 0.25;
+        let hat = ((t * 7300.0 * std::f32::consts::TAU).sin() * (-hat_t * 45.0).exp()) * 0.28;
+        let x = ((t * hz * std::f32::consts::TAU).sin() * env * if beat == 0 { 0.85 } else { 0.65 } + hat).clamp(-0.95, 0.95);
+        (x, x)
+    });
+    let synth_loop = b.samples().join("Loops/Synth_124bpm_Dm.wav");
+    let synth_n = (8.0 * 60.0 / 124.0 * rate as f64).round() as usize;
+    testaudio::wav(&synth_loop, rate, synth_n, move |i| {
+        let t = i as f32 / rate as f32;
+        let env = 0.45 + 0.35 * (t * 4.0 * std::f32::consts::TAU).sin().abs();
+        let x = ((t * 293.66 * std::f32::consts::TAU).sin() * 0.5 + (t * 440.0 * std::f32::consts::TAU).sin() * 0.3) * env;
+        (x, x)
+    });
     b.ordner_anlegen(std::path::Path::new(""), Some("Eigene Loops")).unwrap();
     // Plugin-Ordner mit den ersten gefundenen Plugins (nur Einträge)
     let plugins = osynth_plugin_host::suchen();

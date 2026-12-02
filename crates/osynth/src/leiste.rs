@@ -2,24 +2,31 @@
 //! Plugins) und die Listen, die „Samples“ und „Plugins“ öffnen.
 //!
 //! Die Listen folgen Stevens Entscheidung vom 30.11. (Variante „B Baum“, Ableton,
-//! Entwurf `design/arbeitsfluss/bibliothek.html`): Suche oben, darunter die Abschnitte
-//! „Projekt“ (Samples des offenen Projekts) und „Bibliothek“ (Ordner unter
-//! `~/Musik/OSYNTH/Bibliothek`, siehe [`crate::bibliothek`]). Ordner klappen an Ort und Stelle
-//! auf, alle Ordner bleiben als Ziel zum Hineinziehen sichtbar; das Ziel ist beim Ziehen
-//! bernsteinfarben umrandet und sagt, was passiert („kopieren“, „verschieben“). „+ Ordner“
-//! oben rechts, Rechtsklick auf einen Ordner: „Neuer Ordner“, „Umbenennen“. Unten die
-//! Fußzeile fürs Vorhören (OSY-20): im Projekttempo an/aus und die Lautstärke.
+//! Entwurf `design/arbeitsfluss/bibliothek.html`): Suche oben (mit Schlagworten aus
+//! `Schlagworte.json`, falls vorhanden), darunter die Abschnitte „Projekt“ (Samples des
+//! offenen Projekts) und „Bibliothek“ (Ordner unter `~/Musik/OSYNTH/Bibliothek`, siehe
+//! [`crate::bibliothek`]). Ordner klappen an Ort und Stelle auf, alle Ordner bleiben als
+//! Ziel zum Hineinziehen sichtbar; das Ziel ist beim Ziehen bernsteinfarben umrandet und
+//! sagt, was passiert („kopieren“, „verschieben“). „+ Ordner“ oben rechts, Rechtsklick auf
+//! einen Ordner: „Neuer Ordner“, „Umbenennen“.
 //!
-//! Ein Klick auf ein Sample spielt es an, ein zweiter Klick hält es an, ein anderes Sample
-//! ersetzt das laufende. Aus den Listen zieht man Samples bzw. Plugins auf Spuren.
+//! Unten in „Samples“ (Auftrag 0289): Wellenform-Vorschau des gewählten Samples mit Länge,
+//! BPM und Tonart, Abspielzeiger, Klick-Sprung in die Welle, sowie die Fußzeile fürs
+//! Vorhören (Play/Stop, Loop nur für erkannte Loops, Takt-Sync im Projekttempo und Raster,
+//! Lautstärke). Sichtbereichs-Culling (`show_rows`) und Hintergrund-Einlesen halten die
+//! Liste auch bei Tausenden Dateien flüssig.
 use crate::aktion::{Aktion, Ziehgut};
+use crate::bib_vorschau::BibVorschau;
 use crate::bibliothek::{self, Bibliothek, Ordner, PluginOrdner};
-use crate::malen::{self, Icon};
+use crate::malen::{self, GrpArt, Icon, Segment};
+use crate::sample_info::{self, SampleInfo};
+use crate::schlagworte::{SampleEintrag, SchlagwortIndex};
 use crate::sitzung::Sitzung;
 use crate::theme;
+use crate::wellenform::Uebersicht;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use osynth_engine::{Befehl, Status};
+use osynth_engine::{Befehl, Status, VorhoerModus};
 use osynth_modell::{ClipInhalt, SampleVerweis};
 use osynth_plugin_host::PluginInfo;
 use std::collections::{HashMap, HashSet};
@@ -35,8 +42,12 @@ pub const ZEILE_H: f32 = theme::H_M;
 const EINZUG: f32 = theme::abstand::XXL;
 /// Fußzeile fürs Vorhören.
 const FUSS_H: f32 = theme::WERKZEUG_H;
-/// So oft wird die Bibliothek neu gelesen, solange die Liste offen ist (Änderungen in Dolphin).
-const NEU_LESEN: Duration = Duration::from_millis(1500);
+/// Höhe der Wellenform-Vorschau über der Fußzeile, wenn ein Sample gewählt ist.
+const VORSCHAU_H: f32 = 104.0;
+/// Höhe der Wellenform-Fläche in der Vorschau.
+const WELLE_H: f32 = 52.0;
+/// So oft wird die Bibliothek im Hintergrund neu gelesen (Änderungen in Dolphin).
+const NEU_LESEN: Duration = Duration::from_secs(3);
 /// Vorhör-Lautstärke: Bereich und Standard (Entwurf: −12 dB).
 pub const VORHOER_DB_MIN: f64 = -48.0;
 pub const VORHOER_DB_MAX: f64 = 0.0;
@@ -84,13 +95,15 @@ struct ZSpec {
 enum Tat {
     Umschalten(String),
     Waehlen(String),
-    Vorhoeren(Quelle, PathBuf),
+    Vorhoeren(Quelle, PathBuf, String, f64),
     Ablegen(Ziel, Ziehgut),
     OrdnerNeu(Option<Ziel>),
     Umbenennen(Ziel, String),
     UmbenennenFertig(Ziel, String),
     PluginRaus(String, String),
 }
+
+type ScanErgebnis = (Vec<Ordner>, Vec<PluginOrdner>, SchlagwortIndex);
 
 pub struct Leiste {
     pub offen: Option<Liste>,
@@ -101,16 +114,26 @@ pub struct Leiste {
     bib_fehler: Option<String>,
     baum: Vec<Ordner>,
     plugin_ordner: Vec<PluginOrdner>,
+    schlagworte: SchlagwortIndex,
     gelesen: Option<Instant>,
+    scan_rx: Option<Receiver<ScanErgebnis>>,
     /// aufgeklappte Ordner (Schlüssel)
     auf: HashSet<String>,
     gewaehlt: Option<String>,
-    /// Länge je Datei (Hintergrund-Thread)
+    /// gewähltes Sample für Wellenform-Vorschau und Play/Loop-Knöpfe
+    gewaehltes_sample: Option<(PathBuf, Quelle, String)>,
+    /// sichtbare Sample-Zeilen des letzten Bilds (für Pfeiltasten ↑/↓)
+    sichtbare_samples: Vec<(PathBuf, Quelle, String)>,
+    /// Hintergrund-Wellenformen und Sample-Analyse (Zwischenspeicher)
+    vorschau: BibVorschau,
+    /// Länge je Datei (Hintergrund-Thread, nur sichtbare Zeilen)
     dauern: HashMap<PathBuf, Option<f64>>,
     dauer_tx: Option<Sender<PathBuf>>,
     dauer_rx: Option<Receiver<(PathBuf, Option<f64>)>>,
-    /// Vorhören im Projekttempo (Ableton), Standard aus
+    /// Loops im Projekttempo und Raster vorhören (Standard an; One-Shots unverändert)
     pub vorhoer_tempo: bool,
+    /// Schleife fürs Vorhören (Standard an, aber NUR für erkannte Loops aktiv)
+    pub vorhoer_loop: bool,
     /// Vorhör-Lautstärke in dB
     pub vorhoer_db: f64,
     /// Ziele dieses Bilds (für das Ablegen von außen)
@@ -119,8 +142,8 @@ pub struct Leiste {
     plugin_aus: Option<String>,
     /// Ordner wird umbenannt: Ziel, Text, Fokus anfordern
     umbenennen: Option<(Ziel, String, bool)>,
-    /// zuletzt gestartetes Vorhören: Datei und Quelle (für den Tempo-Schalter)
-    zuletzt_vorgehoert: Option<(PathBuf, Quelle)>,
+    /// zuletzt gestartetes Vorhören: Datei, Quelle und Name (für Tempo-/Loop-Umschalter)
+    zuletzt_vorgehoert: Option<(PathBuf, Quelle, String)>,
     /// Liste „Steps“ (OSY-26)
     pub steps: crate::steps_leiste::StepsListe,
     /// Liste „Drummer“ (OSY-27)
@@ -138,13 +161,19 @@ impl Default for Leiste {
             bib_fehler: None,
             baum: Vec::new(),
             plugin_ordner: Vec::new(),
+            schlagworte: SchlagwortIndex::default(),
             gelesen: None,
+            scan_rx: None,
             auf: ["alle:instrumente", "alle:effekte"].into_iter().map(String::from).collect(),
             gewaehlt: None,
+            gewaehltes_sample: None,
+            sichtbare_samples: Vec::new(),
+            vorschau: BibVorschau::default(),
             dauern: HashMap::new(),
             dauer_tx: None,
             dauer_rx: None,
-            vorhoer_tempo: false,
+            vorhoer_tempo: true,
+            vorhoer_loop: true,
             vorhoer_db: osynth_engine::VORHOER_PEGEL_DB,
             ziele: Vec::new(),
             plugin_aus: None,
@@ -233,7 +262,10 @@ impl Leiste {
                 self.bib_fehler = Some(e);
             }
         }
+        self.vorschau.leeren();
+        self.dauern.clear();
         self.gelesen = None;
+        self.neu_lesen(true);
     }
 
     pub fn bibliothek(&self) -> Option<&Bibliothek> {
@@ -260,7 +292,7 @@ impl Leiste {
             v.push(kopie_melden(b.kopieren(p, ordner), p, ordner));
         }
         self.auf.insert(format!("s:{}", ordner.display()));
-        self.gelesen = None;
+        self.neu_lesen(true);
         v
     }
 
@@ -274,24 +306,96 @@ impl Leiste {
                 fehler.push(format!("Ablage: {e}"));
             }
         }
-        self.gelesen = None;
+        self.neu_lesen(true);
         fehler
     }
 
-    fn neu_lesen(&mut self, jetzt: bool) {
-        if !jetzt && self.gelesen.is_some_and(|t| t.elapsed() < NEU_LESEN) {
-            return;
+    /// Meldet der Leiste, dass das Vorhören von außen (z. B. Esc oder Projektwechsel) gestoppt wurde.
+    pub fn vorhoeren_gestoppt(&mut self) {
+        self.zuletzt_vorgehoert = None;
+    }
+
+    /// Pfeiltasten ↑/↓ in der offenen Sample-Liste (Ableton/Logic): nächstes/voriges Sample
+    /// wählen und direkt vorhören. Gibt `true` zurück, wenn die Taste verarbeitet wurde.
+    pub fn navigieren(&mut self, schritt: i32, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) -> bool {
+        if self.offen != Some(Liste::Samples) || self.sichtbare_samples.is_empty() {
+            return false;
         }
-        if let Some(b) = &self.bib {
+        let aktuell = self
+            .gewaehltes_sample
+            .as_ref()
+            .and_then(|(p, _, _)| self.sichtbare_samples.iter().position(|(x, _, _)| x == p));
+        let neu_idx = match aktuell {
+            Some(i) => (i as isize + schritt as isize).clamp(0, (self.sichtbare_samples.len() - 1) as isize) as usize,
+            None => 0,
+        };
+        let (pfad, quelle, name) = self.sichtbare_samples[neu_idx].clone();
+        self.gewaehlt = Some(format!("d:{}", pfad.display()));
+        self.gewaehltes_sample = Some((pfad.clone(), quelle.clone(), name.clone()));
+        self.vorhoeren_starten(&quelle, &pfad, &name, 0.0, sitzung, aktionen);
+        true
+    }
+
+    /// Metadaten des gerade gewählten Samples (für Tests und Diagnose).
+    pub fn gewaehltes_info(&mut self, sitzung: &Sitzung) -> Option<SampleInfo> {
+        let (pfad, quelle, name) = self.gewaehltes_sample.clone()?;
+        Some(self.sample_info_holen(&quelle, &pfad, &name, sitzung))
+    }
+
+    /// Aktualisiert den Bibliotheksbaum. `sofort = true` liest synchron (nach Nutzeraktion),
+    /// `sofort = false` liest im Hintergrund, damit Tausende Dateien das Bild nicht anhalten.
+    fn neu_lesen(&mut self, sofort: bool) {
+        if let Some(rx) = &self.scan_rx
+            && let Ok((baum, plugins, schlagworte)) = rx.try_recv()
+        {
+            self.baum = baum;
+            self.plugin_ordner = plugins;
+            self.schlagworte = schlagworte;
+            self.scan_rx = None;
+            self.gelesen = Some(Instant::now());
+        }
+        let Some(b) = self.bib.clone() else { return };
+        if sofort {
             self.baum = b.ordner();
             self.plugin_ordner = b.plugin_ordner();
+            self.schlagworte = b.schlagworte();
+            self.scan_rx = None;
+            self.gelesen = Some(Instant::now());
+            return;
         }
-        self.gelesen = Some(Instant::now());
+        if self.gelesen.is_none() {
+            // Erstes Einlesen sofort, damit der erste Rahmen die Ordner zeigt
+            self.baum = b.ordner();
+            self.plugin_ordner = b.plugin_ordner();
+            self.schlagworte = b.schlagworte();
+            self.gelesen = Some(Instant::now());
+            return;
+        }
+        if self.scan_rx.is_some() || self.gelesen.is_some_and(|t| t.elapsed() < NEU_LESEN) {
+            return;
+        }
+        let (tx, rx) = channel();
+        let _ = std::thread::Builder::new().name("osynth-bib-scan".into()).spawn(move || {
+            let baum = b.ordner();
+            let plugins = b.plugin_ordner();
+            let schlagworte = b.schlagworte();
+            let _ = tx.send((baum, plugins, schlagworte));
+        });
+        self.scan_rx = Some(rx);
+    }
+
+    fn eintrag_fuer(&self, pfad: &Path) -> Option<&SampleEintrag> {
+        let rel = self.bib.as_ref()?.rel_pfad(pfad)?;
+        self.schlagworte.eintrag(&rel)
     }
 
     fn dauer(&mut self, pfad: &Path, ctx: &egui::Context) -> Option<f64> {
         if let Some(d) = self.dauern.get(pfad) {
             return *d;
+        }
+        if let Some(d) = self.eintrag_fuer(pfad).and_then(|e| e.dauer_s) {
+            self.dauern.insert(pfad.to_path_buf(), Some(d));
+            return Some(d);
         }
         if self.dauer_tx.is_none() {
             let (tx, rx) = channel::<PathBuf>();
@@ -299,7 +403,7 @@ impl Leiste {
             let c = ctx.clone();
             let _ = std::thread::Builder::new().name("osynth-dauern".into()).spawn(move || {
                 while let Ok(p) = rx.recv() {
-                    let d = crate::sitzung::audio_dauer(&p).ok();
+                    let d = sample_info::schnelle_dauer(&p);
                     if etx.send((p, d)).is_err() {
                         break;
                     }
@@ -330,6 +434,7 @@ impl Leiste {
             return self.drummer.zeichnen(ui, rect, &sitzung.projekt, aktionen);
         }
         let ctx = ui.ctx().clone();
+        self.vorschau.abholen();
         if let Some(rx) = &self.dauer_rx {
             for (p, d) in rx.try_iter() {
                 self.dauern.insert(p, d);
@@ -352,19 +457,26 @@ impl Leiste {
         p.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
         let mut taten = Vec::new();
         if self.bib.is_some() {
-            let seg = malen::Segment { icon: Some(Icon::Plus), text: Some("Ordner".into()), tipp: Some("Neuer Ordner".into()), ..Default::default() };
-            let b = malen::grp_breite(&p, malen::GrpArt::Klein, std::slice::from_ref(&seg));
-            let (rs, _) = malen::grp(ui, Id::unique(("leiste-ordner-neu", titel)), pos2(rect.max.x - theme::abstand::L - b, kopf.center().y), malen::GrpArt::Klein, &[seg]);
+            let seg = Segment { icon: Some(Icon::Plus), text: Some("Ordner".into()), tipp: Some("Neuer Ordner".into()), ..Default::default() };
+            let b = malen::grp_breite(&p, GrpArt::Klein, std::slice::from_ref(&seg));
+            let (rs, _) = malen::grp(ui, Id::unique(("leiste-ordner-neu", titel)), pos2(rect.max.x - theme::abstand::L - b, kopf.center().y), GrpArt::Klein, &[seg]);
             if rs[0].clicked() {
                 taten.push(Tat::OrdnerNeu(None));
             }
         }
         // Suche (einheitliches Eingabefeld mit Löschen-Kreuz)
         let sr = Rect::from_min_size(pos2(rect.min.x + theme::abstand::L, kopf.max.y + theme::abstand::M), vec2(rect.width() - 2.0 * theme::abstand::L, theme::H_M));
-        malen::eingabefeld(ui, sr, Id::unique(("leiste-suche", titel)), &mut self.suche, "Suchen …", theme::schrift(theme::FS_TEXT), true);
+        let such_hinweis = if l == Liste::Samples && !self.schlagworte.ist_leer() { "Suchen (Name, BPM, Tonart, Pack) …" } else { "Suchen …" };
+        malen::eingabefeld(ui, sr, Id::unique(("leiste-suche", titel)), &mut self.suche, such_hinweis, theme::schrift(theme::FS_TEXT), true);
         let suche = self.suche.trim().to_lowercase();
+
         let fuss = (l == Liste::Samples).then(|| Rect::from_min_max(pos2(rect.min.x, rect.max.y - FUSS_H), rect.max));
-        let unten = fuss.map(|f| f.min.y).unwrap_or(rect.max.y - theme::abstand::S);
+        let vorschau_r = if l == Liste::Samples && self.gewaehltes_sample.is_some() {
+            fuss.map(|f| Rect::from_min_max(pos2(rect.min.x, f.min.y - VORSCHAU_H), pos2(rect.max.x, f.min.y)))
+        } else {
+            None
+        };
+        let unten = vorschau_r.map(|v| v.min.y).or_else(|| fuss.map(|f| f.min.y)).unwrap_or(rect.max.y - theme::abstand::S);
         let inhalt = Rect::from_min_max(pos2(rect.min.x + theme::linie(ppp), sr.max.y + theme::abstand::S), pos2(rect.max.x - theme::linie(ppp), unten));
 
         // Plugins im Hintergrund suchen
@@ -387,20 +499,48 @@ impl Leiste {
         }
 
         let zeilen = match l {
-            Liste::Samples => self.zeilen_samples(sitzung, &suche, &ctx),
+            Liste::Samples => self.zeilen_samples(sitzung, &suche),
             Liste::Plugins => self.zeilen_plugins(&suche),
             Liste::Steps | Liste::Drummer => Vec::new(),
         };
+        if l == Liste::Samples {
+            self.sichtbare_samples = zeilen
+                .iter()
+                .filter_map(|z| match &z.art {
+                    ZArt::Datei { pfad, quelle, name } => Some((pfad.clone(), quelle.clone(), name.clone())),
+                    _ => None,
+                })
+                .collect();
+        }
         let gezogen = egui::DragAndDrop::payload::<Ziehgut>(&ctx);
         let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(inhalt).layout(egui::Layout::top_down(egui::Align::Min)));
         kind.set_clip_rect(inhalt);
-        egui::ScrollArea::vertical().id_salt(("leiste-liste", titel)).auto_shrink([false, false]).show(&mut kind, |ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            for z in &zeilen {
-                self.zeile(ui, z, status, gezogen.as_deref(), extern_pos, inhalt, &mut taten);
-            }
-            ui.add_space(theme::abstand::M);
-        });
+        let hat_hinweis = zeilen.iter().any(|z| matches!(z.art, ZArt::Hinweis(_)));
+        let scroll = egui::ScrollArea::vertical().id_salt(("leiste-liste", titel)).auto_shrink([false, false]);
+        if hat_hinweis {
+            scroll.show(&mut kind, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                for z in &zeilen {
+                    if let ZArt::Datei { pfad, .. } = &z.art {
+                        self.dauer(pfad, &ctx);
+                    }
+                    self.zeile(ui, z, status, gezogen.as_deref(), extern_pos, inhalt, &mut taten);
+                }
+                ui.add_space(theme::abstand::M);
+            });
+        } else {
+            // Sichtbereichs-Culling: auch bei Tausenden Dateien nur sichtbare Zeilen zeichnen und
+            // nur für diese Längen nachladen.
+            scroll.show_rows(&mut kind, ZEILE_H, zeilen.len(), |ui, bereich| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                for z in &zeilen[bereich] {
+                    if let ZArt::Datei { pfad, .. } = &z.art {
+                        self.dauer(pfad, &ctx);
+                    }
+                    self.zeile(ui, z, status, gezogen.as_deref(), extern_pos, inhalt, &mut taten);
+                }
+            });
+        }
         // Ziehen aus der Liste: Name am Zeiger (wie im Entwurf)
         if let Some(g) = &gezogen
             && let Some(m) = ctx.pointer_hover_pos()
@@ -421,6 +561,10 @@ impl Leiste {
         if gezogen.is_none() && !ctx.input(|i| i.pointer.any_down()) {
             self.plugin_aus = None;
         }
+        // Wellenform-Vorschau des gewählten Samples (Ableton/Logic)
+        if let Some(vr) = vorschau_r {
+            self.vorschau_kasten(ui, vr, status, sitzung, aktionen);
+        }
         if let Some(f) = fuss {
             self.fuss(ui, f, status, sitzung, aktionen);
         }
@@ -430,8 +574,15 @@ impl Leiste {
         }
     }
 
-    fn zeilen_samples(&mut self, sitzung: &Sitzung, suche: &str, ctx: &egui::Context) -> Vec<ZSpec> {
-        let passt = |name: &str| suche.is_empty() || name.to_lowercase().contains(suche);
+    fn zeilen_samples(&self, sitzung: &Sitzung, suche: &str) -> Vec<ZSpec> {
+        let suchwoerter: Vec<&str> = suche.split_whitespace().collect();
+        let passt_name = |name: &str| {
+            if suchwoerter.is_empty() {
+                return true;
+            }
+            let klein = name.to_lowercase();
+            suchwoerter.iter().all(|w| klein.contains(w))
+        };
         let mut v = Vec::new();
         // Projekt
         let mut gesehen: Vec<&SampleVerweis> = Vec::new();
@@ -442,8 +593,8 @@ impl Leiste {
         }
         gesehen.sort_by_key(|s| s.datei.to_lowercase());
         v.push(ZSpec { tiefe: 0, art: ZArt::Abschnitt("Projekt") });
-        let treffer: Vec<&SampleVerweis> = gesehen.iter().copied().filter(|s| passt(&s.datei)).collect();
-        let offen = self.auf.contains("projekt") || (!suche.is_empty() && !treffer.is_empty());
+        let treffer: Vec<&SampleVerweis> = gesehen.iter().copied().filter(|s| passt_name(&s.datei)).collect();
+        let offen = self.auf.contains("projekt") || (!suchwoerter.is_empty() && !treffer.is_empty());
         let titel = if sitzung.projekt.titel.trim().is_empty() { "Projekt".to_string() } else { sitzung.projekt.titel.clone() };
         v.push(ZSpec {
             tiefe: 0,
@@ -468,27 +619,37 @@ impl Leiste {
             v.push(ZSpec { tiefe: 0, art: ZArt::Hinweis(t) });
             return v;
         }
-        let baum = std::mem::take(&mut self.baum);
-        for o in &baum {
-            self.ordner_zeilen(o, 0, suche, &mut v);
-        }
-        self.baum = baum;
-        // Längen für sichtbare Dateien anfordern
-        let pfade: Vec<PathBuf> = v.iter().filter_map(|z| if let ZArt::Datei { pfad, .. } = &z.art { Some(pfad.clone()) } else { None }).collect();
-        for p in pfade {
-            self.dauer(&p, ctx);
+        for o in &self.baum {
+            self.ordner_zeilen(o, 0, &suchwoerter, &mut v);
         }
         v
     }
 
-    fn ordner_zeilen(&self, o: &Ordner, tiefe: u8, suche: &str, v: &mut Vec<ZSpec>) {
-        let passt = |p: &Path| suche.is_empty() || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(suche));
-        let treffer = anzahl_treffer(o, suche);
-        if !suche.is_empty() && treffer == 0 {
+    fn datei_passt(&self, ordner_rel: &Path, pfad: &Path, suchwoerter: &[&str]) -> bool {
+        if suchwoerter.is_empty() {
+            return true;
+        }
+        let name = pfad.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        let rel = ordner_rel.join(name.as_ref());
+        self.schlagworte.passt(&rel, suchwoerter)
+    }
+
+    fn ordner_treffer(&self, o: &Ordner, suchwoerter: &[&str]) -> usize {
+        let hier = if suchwoerter.is_empty() {
+            o.dateien.len()
+        } else {
+            o.dateien.iter().filter(|d| self.datei_passt(&o.rel, d, suchwoerter)).count()
+        };
+        hier + o.unterordner.iter().map(|u| self.ordner_treffer(u, suchwoerter)).sum::<usize>()
+    }
+
+    fn ordner_zeilen(&self, o: &Ordner, tiefe: u8, suchwoerter: &[&str], v: &mut Vec<ZSpec>) {
+        let treffer = self.ordner_treffer(o, suchwoerter);
+        if !suchwoerter.is_empty() && treffer == 0 {
             return;
         }
         let schluessel = format!("s:{}", o.rel.display());
-        let offen = self.auf.contains(&schluessel) || !suche.is_empty();
+        let offen = self.auf.contains(&schluessel) || !suchwoerter.is_empty();
         v.push(ZSpec {
             tiefe,
             art: ZArt::Ordner {
@@ -496,15 +657,15 @@ impl Leiste {
                 ziel: Some(Ziel::Samples(o.rel.clone())),
                 offen,
                 name: o.name.clone(),
-                anzahl: anzahl_treffer(o, ""),
+                anzahl: if suchwoerter.is_empty() { self.ordner_treffer(o, &[]) } else { treffer },
                 vorgefertigt: o.vorgefertigt,
             },
         });
         if offen {
             for u in &o.unterordner {
-                self.ordner_zeilen(u, tiefe + 1, suche, v);
+                self.ordner_zeilen(u, tiefe + 1, suchwoerter, v);
             }
-            for d in o.dateien.iter().filter(|d| passt(d)) {
+            for d in o.dateien.iter().filter(|d| self.datei_passt(&o.rel, d, suchwoerter)) {
                 let name = d.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 v.push(ZSpec { tiefe: tiefe + 1, art: ZArt::Datei { pfad: d.clone(), quelle: Quelle::Bibliothek(d.clone()), name } });
             }
@@ -591,7 +752,7 @@ impl Leiste {
         let ppp = ui.ctx().pixels_per_point();
         match &z.art {
             ZArt::Abschnitt(t) => {
-                let (r, resp) = ui.allocate_exact_size(vec2(breite, theme::H_M), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(vec2(breite, ZEILE_H), Sense::click());
                 malen::abschnittstitel(ui.painter(), pos2(r.min.x + theme::abstand::L, r.max.y - theme::abstand::M), Align2::LEFT_CENTER, t);
                 if *t == "Bibliothek" && self.bib.is_some() {
                     resp.context_menu(|ui| {
@@ -707,7 +868,7 @@ impl Leiste {
                 }
                 if resp.clicked() {
                     taten.push(Tat::Waehlen(schluessel));
-                    taten.push(Tat::Vorhoeren(quelle.clone(), pfad.clone()));
+                    taten.push(Tat::Vorhoeren(quelle.clone(), pfad.clone(), name.clone(), 0.0));
                 }
             }
             ZArt::Plugin { info, id, ordner } => {
@@ -777,6 +938,304 @@ impl Leiste {
         }
     }
 
+    // ------------------------------------------------------------ Wellenform-Vorschau
+
+    /// Wellenform-Kasten über der Fußzeile (Ableton / Logic): Name, Loop/One-Shot-Marke,
+    /// interaktive Wellenform mit Abspielzeiger, Länge, BPM und Tonart.
+    fn vorschau_kasten(&mut self, ui: &mut egui::Ui, v: Rect, status: &Status, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) {
+        let Some((pfad, quelle, name)) = self.gewaehltes_sample.clone() else { return };
+        let eintrag = self.eintrag_fuer(&pfad).cloned();
+        let anzeigename = match &quelle {
+            Quelle::Projekt(s) => Some(s.datei.as_str()),
+            Quelle::Bibliothek(_) => None,
+        };
+        let ctx = ui.ctx().clone();
+        let (welle_opt, info, fehler) = match self.vorschau.holen(&pfad, anzeigename, eintrag.as_ref(), &ctx) {
+            Some(d) => (d.welle.clone(), d.info.clone(), d.fehler.clone()),
+            None => {
+                let info = self.vorschau.info_sofort(&pfad, anzeigename, eintrag.as_ref());
+                (None, info, None)
+            }
+        };
+        // Projekt-Clip-Tempo berücksichtigen (falls Projekt-Sample)
+        let info = self.projekt_tempo_ergaenzen(&quelle, info, sitzung);
+
+        let spielt = status.vorhoeren.as_deref() == Some(pfad.as_path());
+        if spielt {
+            ctx.request_repaint_after(Duration::from_millis(25));
+        }
+
+        let p = ui.painter().with_clip_rect(v);
+        let ppp = p.pixels_per_point();
+        p.rect_filled(v, 0.0, theme::HEAD);
+        malen::hstrich(&p, v.min.x, v.max.x, v.min.y, theme::LINE);
+
+        let links = v.min.x + theme::abstand::L;
+        let rechts = v.max.x - theme::abstand::L;
+
+        // 1. Kopfzeile: Dateiname links, Loop/One-Shot-Marke rechts
+        let art_text = if info.ist_loop { "Loop" } else { "One-Shot" };
+        let art_f = theme::schrift_medium(theme::FS_KLEIN);
+        let art_b = malen::textbreite(&p, art_text, art_f.clone()) + 2.0 * theme::abstand::S;
+        let kopf_y = v.min.y + theme::abstand::XS + 9.0;
+        let art_r = malen::px_rect(Rect::from_min_size(pos2(rechts - art_b, kopf_y - 8.0), vec2(art_b, 16.0)), ppp);
+        if info.ist_loop {
+            p.rect_filled(art_r, theme::ecke_s(), theme::deckend(theme::AKZENT, 0.16));
+            p.text(art_r.center(), Align2::CENTER_CENTER, art_text, art_f, theme::AKZENT);
+        } else {
+            p.text(pos2(rechts, kopf_y), Align2::RIGHT_CENTER, art_text, theme::schrift(theme::FS_KLEIN), theme::T_3);
+        }
+        let name_r = Rect::from_min_max(pos2(links, v.min.y + theme::abstand::XS), pos2(art_r.min.x - theme::abstand::S, v.min.y + theme::abstand::XS + 18.0));
+        widgets::text_gekuerzt(&p, name_r, Align2::LEFT_CENTER, &name, theme::schrift_medium(theme::FS_NEBEN), if spielt { theme::T_HI } else { theme::T });
+
+        // 2. Wellenform-Fläche (klickbar zum Anspringen)
+        let wr = malen::px_rect(Rect::from_min_size(pos2(links, v.min.y + 24.0), vec2(rechts - links, WELLE_H)), ppp);
+        let resp = ui.interact(wr, Id::unique("leiste-vorschau-welle"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Wellenform {name}")));
+        let resp = resp.on_hover_text("Klick in die Wellenform: ab dieser Stelle vorhören").on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        let wp = ui.painter().with_clip_rect(wr);
+        wp.rect_filled(wr, theme::ecke_m(), theme::WELL);
+        malen::hstrich(&wp, wr.min.x, wr.max.x, wr.center().y, theme::HAIR);
+
+        // Dezentes Schlag-/Taktraster in der Welle bei erkannten Loops
+        if info.ist_loop
+            && let Some(schlaege) = info.schlaege
+            && schlaege >= 2.0
+        {
+            let ganz = schlaege.round() as usize;
+            if ganz > 1 && ganz <= 64 {
+                for s in 1..ganz {
+                    let x = wr.min.x + wr.width() * (s as f32 / ganz as f32);
+                    let farbe = if s % 4 == 0 { theme::RASTER_TAKT } else { theme::RASTER_SCHLAG };
+                    malen::vstrich(&wp, x, wr.min.y + theme::abstand::XXS, wr.max.y - theme::abstand::XXS, farbe);
+                }
+            }
+        }
+
+        let fortschritt = if spielt { status.vorhoer_pos } else { None };
+        let wartet = spielt && status.vorhoer_wartet;
+
+        if let Some(u) = &welle_opt {
+            wellenform_vorschau(&wp, wr, u, fortschritt, spielt);
+        } else if fehler.is_some() {
+            wp.text(wr.center(), Align2::CENTER_CENTER, "Vorschau nicht lesbar", theme::schrift(theme::FS_KLEIN), theme::RED);
+        } else {
+            wp.text(wr.center(), Align2::CENTER_CENTER, "Wellenform lädt …", theme::schrift(theme::FS_KLEIN), theme::T_3);
+        }
+
+        // Abspielzeiger oder Warte-Hinweis fürs Taktraster
+        if let Some(pos) = fortschritt {
+            let x = wr.min.x + wr.width() * pos.clamp(0.0, 1.0);
+            wp.line_segment([pos2(x, wr.min.y + 1.0), pos2(x, wr.max.y - 1.0)], theme::strich_stark(ppp, theme::T_HI));
+        } else if wartet {
+            let hinweis = "Wartet auf Takt";
+            let hb = malen::textbreite(&wp, hinweis, theme::schrift_medium(theme::FS_KLEIN)) + 2.0 * theme::abstand::S;
+            let hr = malen::px_rect(Rect::from_center_size(wr.center(), vec2(hb, theme::H_XS)), ppp);
+            wp.rect_filled(hr, theme::ecke_s(), theme::deckend(theme::WELL, 0.88));
+            wp.rect_stroke(hr, theme::ecke_s(), theme::strich(ppp, theme::AKZENT), StrokeKind::Inside);
+            wp.text(hr.center(), Align2::CENTER_CENTER, hinweis, theme::schrift_medium(theme::FS_KLEIN), theme::AKZENT);
+        }
+
+        wp.rect_stroke(wr, theme::ecke_m(), theme::strich(ppp, if spielt { theme::GREEN } else { theme::LINE }), StrokeKind::Inside);
+
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let anteil = ((pos.x - wr.min.x) / wr.width().max(1.0)).clamp(0.0, 0.98) as f64;
+            self.vorhoeren_starten(&quelle, &pfad, &name, anteil, sitzung, aktionen);
+        }
+
+        // 3. Metadaten-Zeile unter der Wellenform: Länge · Takte · BPM · Tonart (und Ziel-Tempo)
+        let meta_y = wr.max.y + theme::abstand::S + 6.0;
+        let mut teile = Vec::new();
+        if info.dauer_s > 0.0 {
+            teile.push(dauer_text(info.dauer_s));
+        }
+        if info.ist_loop
+            && let Some(t) = info.takte
+        {
+            if (t - 0.5).abs() < 0.01 {
+                teile.push("½ Takt".into());
+            } else {
+                let g = t.round() as u32;
+                teile.push(if g == 1 { "1 Takt".into() } else { format!("{g} Takte") });
+            }
+        }
+        if let Some(bpm) = info.bpm {
+            let text = if (bpm - bpm.round()).abs() < 0.05 { format!("{} BPM", bpm.round() as u32) } else { format!("{} BPM", theme::zahl(bpm, 1)) };
+            teile.push(text);
+        }
+        if let Some(tonart) = &info.tonart {
+            teile.push(tonart.clone());
+        }
+        let meta = teile.join(" · ");
+        let ziel_text = if info.ist_loop && self.vorhoer_tempo {
+            let proj_bpm = sitzung.projekt.zeitkarte().tempo_bei(status.position.max(0.0));
+            if info.bpm.is_some_and(|b| (b - proj_bpm).abs() >= 0.5) {
+                Some(format!("→ {}", proj_bpm.round() as u32))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let ziel_b = ziel_text.as_deref().map(|z| malen::textbreite(&p, z, theme::schrift_medium(theme::FS_KLEIN)) + theme::abstand::S).unwrap_or(0.0);
+        let meta_r = Rect::from_min_max(pos2(links, wr.max.y + theme::abstand::XS), pos2(rechts - ziel_b, v.max.y - theme::abstand::XXS));
+        widgets::text_gekuerzt(&p, meta_r, Align2::LEFT_CENTER, &meta, theme::schrift(theme::FS_KLEIN), theme::T_2);
+        if let Some(zt) = ziel_text {
+            p.text(pos2(rechts, meta_y), Align2::RIGHT_CENTER, zt, theme::schrift_medium(theme::FS_KLEIN), if spielt { theme::GREEN } else { theme::AKZENT });
+        }
+    }
+
+    /// Fußzeile: Play/Stop, Loop (nur für erkannte Loops), Takt-Sync und Vorhör-Lautstärke.
+    fn fuss(&mut self, ui: &mut egui::Ui, f: Rect, status: &Status, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) {
+        let p = ui.painter().with_clip_rect(f);
+        let ppp = p.pixels_per_point();
+        p.rect_filled(f, 0.0, theme::HEAD);
+        malen::hstrich(&p, f.min.x, f.max.x, f.min.y, theme::LINE);
+        let cy = f.center().y;
+
+        let gewaehlt = self.gewaehltes_sample.clone();
+        let spielt = status.vorhoeren.is_some();
+        let info = gewaehlt.as_ref().map(|(pfad, q, name)| self.sample_info_holen(q, pfad, name, sitzung));
+        let ist_loop = info.as_ref().is_some_and(|i| i.ist_loop);
+
+        let amber = Some((theme::AKZENT, theme::AKZENT_TEXT));
+        let play_seg = Segment {
+            icon: Some(if spielt { Icon::Stop } else { Icon::Play }),
+            an: spielt,
+            farbe: Some(if spielt { theme::GREEN } else { theme::T }),
+            an_flaeche: Some((theme::CTL_HI, theme::GREEN)),
+            aus: !spielt && gewaehlt.is_none(),
+            tipp: Some(if spielt { "Vorhören stoppen (Esc)".into() } else { "Gewähltes Sample vorhören".into() }),
+            ..Default::default()
+        };
+        let loop_seg = Segment {
+            icon: Some(Icon::Loop),
+            text: Some("Loop".into()),
+            an: ist_loop && self.vorhoer_loop,
+            an_flaeche: amber,
+            aus: !ist_loop,
+            tipp: Some(if ist_loop {
+                "Loop-Wiedergabe beim Vorhören an/aus".into()
+            } else {
+                "Loopen ist nur für erkannte Loops aktiv".into()
+            }),
+            ..Default::default()
+        };
+        let takt_seg = Segment {
+            icon: Some(Icon::Grid),
+            text: Some("Takt".into()),
+            an: self.vorhoer_tempo,
+            an_flaeche: amber,
+            tipp: Some("Loops im Projekttempo und Raster mitspielen (One-Shots unverändert)".into()),
+            ..Default::default()
+        };
+        let (rs, _) = malen::grp(ui, Id::unique("leiste-vorhoeren-grp"), pos2(f.min.x + theme::abstand::L, cy), GrpArt::Klein, &[play_seg, loop_seg, takt_seg]);
+        if rs[0].clicked() {
+            if spielt {
+                aktionen.push(Aktion::Engine(Befehl::VorhoerenStopp));
+                self.zuletzt_vorgehoert = None;
+            } else if let Some((pfad, q, name)) = gewaehlt.clone() {
+                self.vorhoeren_starten(&q, &pfad, &name, 0.0, sitzung, aktionen);
+            }
+        }
+        if rs[1].clicked() && ist_loop {
+            self.vorhoer_loop = !self.vorhoer_loop;
+            if spielt {
+                aktionen.push(Aktion::Engine(Befehl::VorhoerLoop(self.vorhoer_loop)));
+            }
+        }
+        if rs[2].clicked() {
+            self.vorhoer_tempo = !self.vorhoer_tempo;
+            // läuft gerade etwas, mit der neuen Einstellung neu anspielen
+            if let Some((pfad, q, name)) = self.zuletzt_vorgehoert.clone()
+                && status.vorhoeren.as_deref() == Some(pfad.as_path())
+            {
+                self.vorhoeren_starten(&q, &pfad, &name, 0.0, sitzung, aktionen);
+            }
+        }
+
+        // Lautstärke: feste Breite für „−48 dB“, gleiche Höhe (H_M) wie die Knopfgruppe
+        let wert = format!("{} dB", theme::zahl(self.vorhoer_db.round(), 0));
+        let wb = (malen::textbreite(&p, "−48 dB", theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::M).round().max(56.0);
+        let wr = malen::px_rect(Rect::from_min_size(pos2(f.max.x - theme::abstand::L - wb, cy - theme::H_M / 2.0), vec2(wb, theme::H_M)), ppp);
+        let resp = ui.interact(wr, Id::unique("leiste-vorhoeren-pegel"), Sense::click_and_drag());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("Vorhör-Lautstärke {wert}")));
+        let resp = resp.on_hover_text("Vorhör-Lautstärke: ziehen oder Mausrad, Doppelklick = −12 dB").on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        let wz = theme::Zustand::von(&resp).an(resp.dragged());
+        let (wbg, wfg) = theme::knopf_farben(theme::Knopf::Normal, wz);
+        p.rect_filled(wr, theme::ecke_m(), wbg.unwrap_or(theme::CTL));
+        p.text(wr.center(), Align2::CENTER_CENTER, &wert, theme::schrift_medium(theme::FS_TEXT), wfg);
+        let vorher = self.vorhoer_db;
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            self.vorhoer_db += ((d.x - d.y) * 0.25) as f64;
+        }
+        if resp.hovered() {
+            let rad = ui.input(|i| i.smooth_scroll_delta.y);
+            if rad != 0.0 {
+                self.vorhoer_db += (rad / 20.0).clamp(-3.0, 3.0) as f64;
+            }
+        }
+        if resp.double_clicked() {
+            self.vorhoer_db = osynth_engine::VORHOER_PEGEL_DB;
+        }
+        self.vorhoer_db = self.vorhoer_db.clamp(VORHOER_DB_MIN, VORHOER_DB_MAX);
+        if self.vorhoer_db.round() != vorher.round() {
+            aktionen.push(Aktion::Engine(Befehl::VorhoerPegel(self.vorhoer_db.round())));
+        }
+    }
+
+    fn projekt_tempo_ergaenzen(&self, q: &Quelle, mut info: SampleInfo, sitzung: &Sitzung) -> SampleInfo {
+        if let Quelle::Projekt(s) = q {
+            let vorbild = sitzung.projekt.spuren.iter().flat_map(|sp| sp.clips.iter()).find_map(|c| match &c.inhalt {
+                ClipInhalt::Audio(a) if a.sample.inhalt == s.inhalt => a.quell_tempo,
+                _ => None,
+            });
+            if let Some(qt) = vorbild {
+                info.bpm = Some(qt);
+                if let Some((t, sch)) = sample_info::passt_takte(qt, info.dauer_s, 0.14) {
+                    info.ist_loop = true;
+                    info.takte = Some(t);
+                    info.schlaege = Some(sch);
+                }
+            }
+        }
+        info
+    }
+
+    fn sample_info_holen(&mut self, q: &Quelle, pfad: &Path, name: &str, sitzung: &Sitzung) -> SampleInfo {
+        let eintrag = self.eintrag_fuer(pfad).cloned();
+        let anzeigename = match q {
+            Quelle::Projekt(_) => Some(name),
+            Quelle::Bibliothek(_) => None,
+        };
+        let info = self.vorschau.info_sofort(pfad, anzeigename, eintrag.as_ref());
+        self.projekt_tempo_ergaenzen(q, info, sitzung)
+    }
+
+    /// Startet das Vorhören eines Samples mit den passenden Loop-, Tempo- und Modus-Werten.
+    /// One-Shots spielen immer unverändert (kein Stretch, kein Loop, kein Warten aufs Raster).
+    fn vorhoeren_starten(&mut self, q: &Quelle, pfad: &Path, name: &str, start_anteil: f64, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) {
+        let info = self.sample_info_holen(q, pfad, name, sitzung);
+        let ist_loop = info.ist_loop;
+        let quell_tempo = if ist_loop && self.vorhoer_tempo { info.bpm } else { None };
+        let loop_an = ist_loop && self.vorhoer_loop;
+        let im_takt = ist_loop && self.vorhoer_tempo;
+        let modus = if ist_loop && info.ist_drums { VorhoerModus::Rhythmisch } else { VorhoerModus::Auto };
+        aktionen.push(Aktion::Engine(Befehl::SampleVorhoeren {
+            pfad: pfad.to_path_buf(),
+            quell_tempo,
+            loop_an,
+            im_takt,
+            modus,
+            start_anteil,
+        }));
+        self.zuletzt_vorgehoert = Some((pfad.to_path_buf(), q.clone(), name.to_string()));
+    }
+
     /// Was beim Ablegen von `g` auf `ziel` passiert („kopieren“, „verschieben“ …), `None` = geht nicht.
     fn ablage_hinweis(&self, ziel: &Ziel, g: &Ziehgut) -> Option<&'static str> {
         match (ziel, g) {
@@ -819,91 +1278,6 @@ impl Leiste {
         }
     }
 
-    /// Fußzeile: „im Projekttempo vorhören“ und die Vorhör-Lautstärke (Entwurf B).
-    fn fuss(&mut self, ui: &mut egui::Ui, f: Rect, status: &Status, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) {
-        let p = ui.painter().with_clip_rect(f);
-        let ppp = p.pixels_per_point();
-        p.rect_filled(f, 0.0, theme::HEAD);
-        malen::hstrich(&p, f.min.x, f.max.x, f.min.y, theme::LINE);
-        let cy = f.center().y;
-        // Einheitlicher Kippschalter (30 × 16) mit Beschriftung, beides klickbar
-        let sw = Rect::from_min_size(pos2(f.min.x + theme::abstand::L, cy - 8.0), vec2(30.0, 16.0));
-        let text = "im Projekttempo vorhören";
-        let tb = malen::textbreite(&p, text, theme::schrift(theme::FS_NEBEN));
-        let klick_r = Rect::from_min_max(sw.min - vec2(theme::abstand::XS, theme::abstand::S), pos2(sw.max.x + theme::abstand::M + tb + theme::abstand::XS, sw.max.y + theme::abstand::S));
-        let resp = ui.interact(klick_r, Id::unique("leiste-vorhoeren-tempo"), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, self.vorhoer_tempo, text));
-        let resp = resp.on_hover_text("Loops mit erkanntem Tempo im Projekttempo vorhören (Ableton); kurze Samples spielen wie sie sind");
-        let z = theme::Zustand::von(&resp).an(self.vorhoer_tempo);
-        widgets::kippschalter_zeichnen(&p, sw, z);
-        p.text(pos2(sw.max.x + theme::abstand::M, cy), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_NEBEN), if z.hover || z.an { theme::T } else { theme::T_2 });
-        if resp.clicked() {
-            self.vorhoer_tempo = !self.vorhoer_tempo;
-            // läuft gerade etwas, mit der neuen Einstellung neu anspielen
-            if let Some((pfad, q)) = self.zuletzt_vorgehoert.clone()
-                && status.vorhoeren.as_deref() == Some(pfad.as_path())
-            {
-                let quell_tempo = self.quell_tempo(&q, &pfad, sitzung);
-                aktionen.push(Aktion::Engine(Befehl::SampleVorhoeren { pfad, quell_tempo }));
-            }
-        }
-        // Lautstärke: feste Breite für „−48 dB“, damit das Feld beim Ziehen nicht wackelt
-        let wert = format!("{} dB", theme::zahl(self.vorhoer_db.round(), 0));
-        let wb = (malen::textbreite(&p, "−48 dB", theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::M).round().max(56.0);
-        let wr = malen::px_rect(Rect::from_min_size(pos2(f.max.x - theme::abstand::L - wb, cy - theme::H_S / 2.0), vec2(wb, theme::H_S)), ppp);
-        let resp = ui.interact(wr, Id::unique("leiste-vorhoeren-pegel"), Sense::click_and_drag());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, format!("Vorhör-Lautstärke {wert}")));
-        let resp = resp.on_hover_text("Vorhör-Lautstärke: ziehen oder Mausrad, Doppelklick = −12 dB").on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        let wz = theme::Zustand::von(&resp).an(resp.dragged());
-        let (wbg, wfg) = theme::knopf_farben(theme::Knopf::Normal, wz);
-        p.rect_filled(wr, theme::ecke_m(), wbg.unwrap_or(theme::CTL));
-        p.text(wr.center(), Align2::CENTER_CENTER, &wert, theme::schrift_medium(theme::FS_TEXT), wfg);
-        let vorher = self.vorhoer_db;
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            self.vorhoer_db += ((d.x - d.y) * 0.25) as f64;
-        }
-        if resp.hovered() {
-            let rad = ui.input(|i| i.smooth_scroll_delta.y);
-            if rad != 0.0 {
-                self.vorhoer_db += (rad / 20.0).clamp(-3.0, 3.0) as f64;
-            }
-        }
-        if resp.double_clicked() {
-            self.vorhoer_db = osynth_engine::VORHOER_PEGEL_DB;
-        }
-        self.vorhoer_db = self.vorhoer_db.clamp(VORHOER_DB_MIN, VORHOER_DB_MAX);
-        if self.vorhoer_db.round() != vorher.round() {
-            aktionen.push(Aktion::Engine(Befehl::VorhoerPegel(self.vorhoer_db.round())));
-        }
-    }
-
-    /// Quelltempo fürs Vorhören im Projekttempo: Clip-Einstellung des Projekts, sonst der
-    /// Tempo-Vorschlag des Imports (Name, Länge). Aus oder ohne Tempo: `None` (Originaltempo).
-    fn quell_tempo(&mut self, q: &Quelle, pfad: &Path, sitzung: &Sitzung) -> Option<f64> {
-        if !self.vorhoer_tempo {
-            return None;
-        }
-        let name = match q {
-            Quelle::Projekt(s) => {
-                let vorbild = sitzung.projekt.spuren.iter().flat_map(|s| s.clips.iter()).find_map(|c| match &c.inhalt {
-                    ClipInhalt::Audio(a) if a.sample.inhalt == s.inhalt => a.quell_tempo,
-                    _ => None,
-                });
-                if vorbild.is_some() {
-                    return vorbild;
-                }
-                Path::new(&s.datei).file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
-            }
-            Quelle::Bibliothek(p) => p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-        };
-        let dauer = match self.dauern.get(pfad).copied().flatten() {
-            Some(d) => d,
-            None => crate::sitzung::audio_dauer(pfad).ok()?,
-        };
-        crate::sitzung::tempo::vorschlag(&name, dauer)
-    }
-
     fn ausfuehren(&mut self, t: Tat, sitzung: &Sitzung, status: &Status, aktionen: &mut Vec<Aktion>) {
         match t {
             Tat::Umschalten(s) => {
@@ -912,15 +1286,14 @@ impl Leiste {
                 }
             }
             Tat::Waehlen(s) => self.gewaehlt = Some(s),
-            Tat::Vorhoeren(q, pfad) => {
+            Tat::Vorhoeren(q, pfad, name, start_anteil) => {
+                self.gewaehltes_sample = Some((pfad.clone(), q.clone(), name.clone()));
                 // zweiter Klick auf dasselbe Sample: Stopp; ein anderes ersetzt das laufende
-                if status.vorhoeren.as_deref() == Some(pfad.as_path()) {
+                if status.vorhoeren.as_deref() == Some(pfad.as_path()) && start_anteil == 0.0 {
                     aktionen.push(Aktion::Engine(Befehl::VorhoerenStopp));
                     self.zuletzt_vorgehoert = None;
                 } else {
-                    let quell_tempo = self.quell_tempo(&q, &pfad, sitzung);
-                    aktionen.push(Aktion::Engine(Befehl::SampleVorhoeren { pfad: pfad.clone(), quell_tempo }));
-                    self.zuletzt_vorgehoert = Some((pfad, q));
+                    self.vorhoeren_starten(&q, &pfad, &name, start_anteil, sitzung, aktionen);
                 }
             }
             Tat::Ablegen(ziel, g) => self.ablegen(ziel, g, sitzung, aktionen),
@@ -1034,6 +1407,36 @@ impl Leiste {
     }
 }
 
+/// Zeichnet die Wellenform einer [`Uebersicht`] in `wr` (Min/Max-Balken pro 1,5 Punkt).
+fn wellenform_vorschau(p: &egui::Painter, wr: Rect, u: &Uebersicht, fortschritt: Option<f32>, spielt: bool) {
+    if u.frames == 0 || wr.width() <= 4.0 {
+        return;
+    }
+    let innen = wr.shrink2(vec2(theme::abstand::XS, theme::abstand::XS));
+    let schritt = 1.5f32;
+    let spalten = ((innen.width() / schritt).floor() as usize).max(1);
+    let cy = innen.center().y;
+    let halb = innen.height() * 0.46;
+    let frames_je_spalte = u.frames as f64 / spalten as f64;
+    let zeiger_x = fortschritt.map(|f| wr.min.x + wr.width() * f.clamp(0.0, 1.0));
+
+    for i in 0..spalten {
+        let a = i as f64 * frames_je_spalte;
+        let b = a + frames_je_spalte;
+        let Some((lo, hi)) = u.min_max(a, b) else { continue };
+        let x = innen.min.x + i as f32 * schritt;
+        let y0 = (cy - hi.clamp(-1.0, 1.0) * halb).clamp(innen.min.y, innen.max.y);
+        let y1 = (cy - lo.clamp(-1.0, 1.0) * halb).clamp(innen.min.y, innen.max.y);
+        let h = (y1 - y0).max(1.0);
+        let farbe = match zeiger_x {
+            Some(zx) if x <= zx => theme::GREEN,
+            _ if spielt => theme::T_2,
+            _ => theme::T_2,
+        };
+        p.rect_filled(Rect::from_min_size(pos2(x, y0), vec2(1.0, h)), CornerRadius::ZERO, farbe);
+    }
+}
+
 fn kopie_melden(r: Result<bibliothek::Abgelegt, String>, quelle: &Path, ordner: &Path) -> Result<String, String> {
     let name = quelle.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     r.map(|a| {
@@ -1046,15 +1449,6 @@ fn kopie_melden(r: Result<bibliothek::Abgelegt, String>, quelle: &Path, ordner: 
             format!("„{name}“ nach „{}“ kopiert", ordner.display())
         }
     })
-}
-
-fn anzahl_treffer(o: &Ordner, suche: &str) -> usize {
-    let hier = o
-        .dateien
-        .iter()
-        .filter(|d| suche.is_empty() || d.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(suche)))
-        .count();
-    hier + o.unterordner.iter().map(|u| anzahl_treffer(u, suche)).sum::<usize>()
 }
 
 /// „0,4 s“, „12,0 s“, „1:05 min“.

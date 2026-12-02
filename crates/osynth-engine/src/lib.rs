@@ -104,7 +104,7 @@ pub use last::LAST_STUFEN;
 pub use graph::{SidechainWahl, routing_pruefen, sidechain_quellen};
 pub use steuerung::{FEHLENDER_MIDI_PORT_HOERT_ALLE, clip_solo_projekt};
 pub use pruefstand::{PruefOptionen, Pruefstand};
-pub use vorhoeren::STANDARD_PEGEL_DB as VORHOER_PEGEL_DB;
+pub use vorhoeren::{STANDARD_PEGEL_DB as VORHOER_PEGEL_DB, VorhoerModus};
 
 /// Löst einen Sample-Verweis zu einer lesbaren Datei auf (im Projektordner).
 pub trait SampleQuelle: Send + Sync {
@@ -295,10 +295,23 @@ pub enum Befehl {
     AutoMithoeren(bool),
     /// Plugin nach wiederholten Abstürzen (Zustand `Fehler`) erneut starten, mit letztem Zustand
     PluginNeuStarten { plugin_id: String },
-    /// Sample vorhören (OSY-20). Dekodieren und Dehnen laufen im Hintergrund, dann spielt es
-    /// hinter dem Master durch den Ausgangsschutz. Ersetzt ein laufendes Vorhören.
+    /// Sample vorhören (OSY-20 / 0289). Dekodieren und Dehnen laufen im Hintergrund, dann spielt
+    /// es hinter dem Master durch den Ausgangsschutz. Ersetzt ein laufendes Vorhören.
     /// `quell_tempo`: Originaltempo des Samples; gesetzt = im Projekttempo vorhören.
-    SampleVorhoeren { pfad: PathBuf, quell_tempo: Option<f64> },
+    /// `loop_an`: Schleife (nur bei echten Loops).
+    /// `im_takt`: bei laufendem Transport auf dem nächsten Takt/Schlag einsetzen und im Raster bleiben.
+    /// `modus`: Stretch-Modus-Vorgabe (z. B. `Rhythmisch` für Drums, sonst `Auto`).
+    /// `start_anteil`: Startposition 0,0…1,0 (0,0 = Anfang).
+    SampleVorhoeren {
+        pfad: PathBuf,
+        quell_tempo: Option<f64>,
+        loop_an: bool,
+        im_takt: bool,
+        modus: VorhoerModus,
+        start_anteil: f64,
+    },
+    /// Schleife des laufenden Vorhörens umschalten (ohne Neustart)
+    VorhoerLoop(bool),
     /// Vorhören beenden (kurz ausgeblendet)
     VorhoerenStopp,
     /// Vorhör-Lautstärke in dB (Standard [`VORHOER_PEGEL_DB`]), höchstens +6
@@ -454,6 +467,10 @@ pub struct Status {
     pub lra: f32,
     /// Datei, die gerade vorgehört wird (lädt oder klingt), OSY-20
     pub vorhoeren: Option<PathBuf>,
+    /// Abspielfortschritt des laufenden Vorhörens (0,0…1,0), `None` beim Laden oder Stillstand
+    pub vorhoer_pos: Option<f32>,
+    /// Vorhören wartet bei laufendem Transport auf den nächsten Raster-Einsatz
+    pub vorhoer_wartet: bool,
     /// Neben-Eingänge (Sidechain) je geladenem Plugin (`Plugin.id`): Kanalzahl je Bus, wie das
     /// Plugin sie meldet. Fehlt ein Plugin hier, ist es (noch) nicht geladen. Eigene Geräte
     /// haben immer `[2]`.

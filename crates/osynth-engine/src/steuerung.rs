@@ -973,12 +973,23 @@ impl Steuerung {
                 }
             }
             Befehl::PluginNeuStarten { plugin_id } => self.plugin_neu_starten(&plugin_id),
-            Befehl::SampleVorhoeren { pfad, quell_tempo } => {
-                // im Projekttempo: Länge = Quelltempo / Tempo an der Abspielposition
+            Befehl::SampleVorhoeren { pfad, quell_tempo, loop_an, im_takt, modus, start_anteil } => {
+                // Laufendes Vorhören sofort ausblenden, während das neue vorbereitet wird
+                self.senden(ZuKern::Vorhoeren(None));
                 let hier = self.anzeige.position.lesen();
-                let tempo = self.bezug.as_ref().map(|b| b.karte.tempo_bei(hier)).unwrap_or(120.0);
-                let zf = quell_tempo.filter(|q| q.is_finite() && *q > 0.0 && tempo > 0.0).map(|q| q / tempo).unwrap_or(1.0);
-                self.vorhoerer.starten(&pfad, zf);
+                let projekt_tempo = self.bezug.as_ref().map(|b| b.karte.tempo_bei(hier)).unwrap_or(120.0);
+                self.vorhoerer.starten(crate::vorhoeren::VorhoerAuftrag {
+                    pfad,
+                    quell_tempo,
+                    projekt_tempo,
+                    loop_an,
+                    im_takt,
+                    modus,
+                    start_anteil,
+                });
+            }
+            Befehl::VorhoerLoop(an) => {
+                self.senden(ZuKern::VorhoerLoop(an));
             }
             Befehl::VorhoerenStopp => {
                 self.vorhoerer.stoppen();
@@ -1567,6 +1578,8 @@ impl Steuerung {
             schutz_ausloesungen: a.ausloesungen.load(Ordering::Relaxed),
             lra: self.lufs.3,
             vorhoeren: self.vorhoerer.aktuell(&self.anzeige),
+            vorhoer_pos: self.vorhoerer.zustand(&self.anzeige).0,
+            vorhoer_wartet: self.vorhoerer.zustand(&self.anzeige).1,
             neben_eingaenge,
             neben_ausgaenge,
             aufnahme_offen: a.nimmt_auf.load(Ordering::Relaxed) || self.takes_offen > 0 || self.midi_take.is_some(),

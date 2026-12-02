@@ -23,6 +23,41 @@ fn main() -> eframe::Result {
             }
         }
     }
+    if let Some(i) = args.iter().position(|a| a == "--splice-probelauf") {
+        let rest = &args[i + 1..];
+        let wert = |flag: &str| rest.iter().position(|a| a == flag).and_then(|j| rest.get(j + 1)).map(std::path::PathBuf::from);
+        let quelle = wert("--quelle").unwrap_or_else(osynth::splice::standard_quelle);
+        let bericht = wert("--bericht").unwrap_or_else(|| std::path::PathBuf::from("docs/splice-import-probelauf.md"));
+        match osynth::splice::probelauf_bericht(&quelle, &bericht) {
+            Ok(m) => {
+                println!("{m}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("osynth --splice-probelauf: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--splice-import") {
+        let rest = &args[i + 1..];
+        let wert = |flag: &str| rest.iter().position(|a| a == flag).and_then(|j| rest.get(j + 1)).map(std::path::PathBuf::from);
+        let quelle = wert("--quelle").unwrap_or_else(osynth::splice::standard_quelle);
+        let bib = wert("--bibliothek").unwrap_or_else(osynth::bibliothek::standard_pfad);
+        match osynth::splice::import_ausfuehren(&quelle, &bib) {
+            Ok(r) => {
+                println!(
+                    "Splice-Import fertig: {} neu per Reflink kopiert, {} bereits importiert (übersprungen), {} inhaltsgleiche Duplikate (Quelle: {} Dateien).",
+                    r.neu_kopiert, r.uebersprungen_manifest, r.duplikat_inhalt, r.gesamt_quelle
+                );
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("osynth --splice-import: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     let start = if let Some(i) = args.iter().position(|a| a == "--demo") {
         Start::Demo(args.get(i + 1).filter(|a| !a.starts_with("--")).cloned())
     } else if let Some(i) = args.iter().position(|a| a == "--gross") {

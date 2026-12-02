@@ -208,6 +208,12 @@ pub(crate) struct Anzeige {
     pub latenz: AtomicU32,
     /// zuletzt zu Ende gespielter Vorhör-Auftrag (OSY-20)
     pub vorhoer_fertig: AtomicU64,
+    /// ID des aktuell im Kern liegenden Vorhör-Puffers (0 = keiner)
+    pub vorhoer_aktiv_id: AtomicU64,
+    /// Abspielfortschritt des laufenden Vorhörens (0,0…1,0; negativ = aus/wartet)
+    pub vorhoer_pos: AtomicF32,
+    /// Wartet bei laufendem Transport auf den nächsten Raster-Einsatz
+    pub vorhoer_wartet: AtomicBool,
 }
 
 /// Transport-Werte aus dem Modell, die sich ohne Neuaufbau ändern.
@@ -284,6 +290,8 @@ pub(crate) enum ZuKern {
     AutoMithoeren(bool),
     /// Vorhören (OSY-20): fertiger Puffer, `None` = Stopp
     Vorhoeren(Option<Box<crate::vorhoeren::VorhoerPuffer>>),
+    /// Loop-Schalter fürs laufende Vorhören umschalten
+    VorhoerLoop(bool),
     /// Vorhör-Lautstärke (linear)
     VorhoerPegel(f32),
     /// Drum-Kit einer Spur (OSY-26): neue Definition (Klänge, Samples, Lautstärke, Pan, Tonhöhe)

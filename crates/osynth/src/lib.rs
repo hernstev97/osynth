@@ -54,7 +54,11 @@ pub mod spuren;
 // OSY-52: C setzt den Cycle auf die Auswahl
 pub mod cycle;
 // Paket B (Arbeitsfluss): Bibliothek
+pub mod bib_vorschau;
 pub mod bibliothek;
+pub mod sample_info;
+pub mod schlagworte;
+pub mod splice;
 #[doc(hidden)]
 pub mod testaudio;
 // OSY-51: auf Plugin-Zustände warten (Autosicherung, Wiederherstellen)

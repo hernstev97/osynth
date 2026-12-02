@@ -175,14 +175,169 @@ fn vorhoeren_an_und_aus() {
     let pluck = mitte(&mut h, "Pluck.wav");
     klick(&mut h, pluck);
     warten_auf(&mut h, None);
-    // Lautstärke per Doppelklick zurück auf −12 dB, Ziehen ändert sie
+    // Lautstärke per Ziehen ändern
     let pegel = mitte(&mut h, "Vorhör-Lautstärke −12 dB");
     ziehen(&mut h, pegel, pegel + vec2(0.0, 40.0));
     assert!(h.state().leiste().vorhoer_db < -12.0, "{}", h.state().leiste().vorhoer_db);
-    // Projekttempo-Schalter
-    let sw = mitte(&mut h, "im Projekttempo vorhören");
+    // Takt-Schalter (Projekttempo & Raster, Standard an) umschalten
+    assert!(h.state().leiste().vorhoer_tempo, "Takt-Sync startet an");
+    let sw = mitte(&mut h, "Takt");
+    klick(&mut h, sw);
+    assert!(!h.state().leiste().vorhoer_tempo);
     klick(&mut h, sw);
     assert!(h.state().leiste().vorhoer_tempo);
+}
+
+/// Teil A (Auftrag 0289): Wellenform-Vorschau, Loop-Schalter nur für echte Loops,
+/// Esc beendet das Vorhören, Klick in die Wellenform startet ab dieser Stelle,
+/// und Suche findet über Schlagworte (BPM, Tonart, Pack).
+#[test]
+fn vorschau_welle_loop_esc_und_schlagworte() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, bib) = aufbauen(tmp.path());
+    // 1. Kurzer One-Shot Kick (0,3 s)
+    let kick = sinus(&bib.samples().join("Kicks/Kick_Tight.wav"), 0.3);
+    // 2. Echter 2-Takt-Drum-Loop (4,0 s bei 120 BPM, Tonart Dm)
+    let loop_datei = sinus(&bib.samples().join("Loops/Break_120bpm_Dm.wav"), 4.0);
+    // 3. Schlagwort-Eintrag für eine Datei mit neutralem Namen
+    let _tagged = sinus(&bib.samples().join("Bass/Sub_01.wav"), 0.8);
+    let mut sw = osynth::schlagworte::SchlagwortDatei { version: 1, eintraege: Default::default() };
+    sw.eintraege.insert(
+        "Bass/Sub_01.wav".into(),
+        osynth::schlagworte::SampleEintrag {
+            bpm: Some(140.0),
+            tonart: Some("F#m".into()),
+            pack: Some("Eliminate Cyber Trap".into()),
+            art: Some("one-shot".into()),
+            schlagworte: vec!["808".into(), "drill".into()],
+            dauer_s: Some(0.8),
+        },
+    );
+    osynth::schlagworte::schreiben(bib.wurzel(), &sw).unwrap();
+    h.state_mut().leiste_mut().bibliothek_oeffnen(Some(bib.wurzel()));
+
+    let warten_auf = |h: &mut Harness<App>, soll: Option<&Path>| {
+        let ende = Instant::now() + Duration::from_secs(5);
+        while h.state().status().vorhoeren.as_deref() != soll && Instant::now() < ende {
+            schritte(h, 0.05);
+        }
+        assert_eq!(h.state().status().vorhoeren.as_deref(), soll);
+    };
+
+    let s = mitte(&mut h, "Samples");
+    klick(&mut h, s);
+
+    // One-Shot wählen: Wellenform erscheint, aber Loop-Schalter bleibt gesperrt!
+    let kicks_o = mitte(&mut h, "Kicks");
+    klick(&mut h, kicks_o);
+    let k_pos = mitte(&mut h, "Kick_Tight.wav");
+    klick(&mut h, k_pos);
+    schritte(&mut h, 0.15);
+    assert!(h.query_all_by_label("Wellenform Kick_Tight.wav").next().is_some(), "Wellenform fehlt");
+    let info_k = {
+        let app = h.state_mut();
+        let p = app.leiste().bibliothek().unwrap().samples().join("Kicks/Kick_Tight.wav");
+        osynth::sample_info::analysieren(&p, None, true)
+    };
+    assert!(!info_k.ist_loop, "One-Shot darf kein Loop sein");
+    // Klick auf gesperrten Loop-Knopf darf `vorhoer_loop` nicht ändern
+    let loop_vorher = h.state().leiste().vorhoer_loop;
+    let loop_btn = mitte(&mut h, "Loop");
+    klick(&mut h, loop_btn);
+    assert_eq!(h.state().leiste().vorhoer_loop, loop_vorher, "Gesperrter Loop-Knopf darf nicht schalten");
+
+    // Echten Loop wählen: Loop-Schalter ist aktiv, BPM/Tonart erkannt, läuft im Loop weiter
+    let loops_o = mitte(&mut h, "Loops");
+    klick(&mut h, loops_o);
+    let l_pos = mitte(&mut h, "Break_120bpm_Dm.wav");
+    klick(&mut h, l_pos);
+    warten_auf(&mut h, Some(&loop_datei));
+    schritte(&mut h, 0.2);
+    assert!(h.query_all_by_label("Wellenform Break_120bpm_Dm.wav").next().is_some(), "Loop-Wellenform fehlt");
+    // Loop-Schalter umschalten (aktiv → aus → an)
+    let loop_btn = mitte(&mut h, "Loop");
+    klick(&mut h, loop_btn);
+    assert!(!h.state().leiste().vorhoer_loop, "Loop-Knopf ließ sich beim echten Loop nicht ausschalten");
+    klick(&mut h, loop_btn);
+    assert!(h.state().leiste().vorhoer_loop, "Loop-Knopf ließ sich nicht wieder einschalten");
+
+    // Esc beendet das Vorhören zuverlässig
+    h.event(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.step();
+    warten_auf(&mut h, None);
+
+    // Klick in die Wellenform startet Vorhören ab dieser Stelle neu
+    let wf = mitte(&mut h, "Wellenform Break_120bpm_Dm.wav");
+    klick(&mut h, wf);
+    warten_auf(&mut h, Some(&loop_datei));
+
+    // Klick auf ein anderes Sample ersetzt / beendet das alte
+    let k_pos = mitte(&mut h, "Kick_Tight.wav");
+    klick(&mut h, k_pos);
+    // Kurzer Kick ist sofort oder kurz aktiv, jedenfalls nicht mehr der Loop
+    schritte(&mut h, 0.1);
+    assert_ne!(h.state().status().vorhoeren.as_deref(), Some(loop_datei.as_path()));
+
+    // Suche über Schlagworte: „eliminate drill“ findet „Sub_01.wav“, obwohl weder „eliminate“
+    // noch „drill“ im Dateinamen steht!
+    let suche_rect = h.query_all_by_label("Suchen (Name, BPM, Tonart, Pack) …").next().map(|n| n.rect().center());
+    if let Some(sp) = suche_rect {
+        klick(&mut h, sp);
+        h.event(Event::Text("eliminate drill".into()));
+        h.run_steps(4);
+        assert!(h.query_all_by_label("Sub_01.wav").next().is_some(), "Schlagwort-Suche hat Sub_01.wav nicht gefunden");
+        assert!(h.query_all_by_label("Kick_Tight.wav").next().is_none(), "Nicht passendes Sample blieb in Suche sichtbar");
+    }
+    let _ = kick;
+}
+
+/// Teil A: Pfeiltasten ↑/↓ schalten im fokussierten Sample-Baum durch und hören vor;
+/// bei laufendem Transport spielt ein Loop im Raster mit und Esc stoppt nur das Vorhören.
+#[test]
+fn bibliothek_pfeiltasten_und_transport_raster() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, bib) = aufbauen(tmp.path());
+    let l1 = sinus(&bib.samples().join("Loops/A_Drum_120bpm_Cm.wav"), 4.0);
+    let l2 = sinus(&bib.samples().join("Loops/B_Synth_120bpm_Fm.wav"), 4.0);
+
+    let s = mitte(&mut h, "Samples");
+    klick(&mut h, s);
+    let o = mitte(&mut h, "Loops");
+    klick(&mut h, o);
+
+    // Transport starten (Space)
+    h.event(Event::Key { key: egui::Key::Space, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.run_steps(4);
+    schritte(&mut h, 0.15);
+    assert!(h.state().status().spielt, "Transport läuft nicht");
+
+    // Ersten Loop anklicken (fokussiert die Leiste und startet im Raster)
+    let p1 = mitte(&mut h, "A_Drum_120bpm_Cm.wav");
+    klick(&mut h, p1);
+    let ende = Instant::now() + Duration::from_secs(5);
+    while h.state().status().vorhoeren.as_deref() != Some(l1.as_path()) && Instant::now() < ende {
+        schritte(&mut h, 0.05);
+    }
+    assert_eq!(h.state().status().vorhoeren.as_deref(), Some(l1.as_path()));
+
+    // Pfeil runter: wählt den zweiten Loop und startet ihn direkt
+    h.event(Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.step();
+    let ende = Instant::now() + Duration::from_secs(5);
+    while h.state().status().vorhoeren.as_deref() != Some(l2.as_path()) && Instant::now() < ende {
+        schritte(&mut h, 0.05);
+    }
+    assert_eq!(h.state().status().vorhoeren.as_deref(), Some(l2.as_path()));
+
+    // Esc beendet das Vorhören, der Transport läuft weiter
+    h.event(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.step();
+    let ende = Instant::now() + Duration::from_secs(5);
+    while h.state().status().vorhoeren.is_some() && Instant::now() < ende {
+        schritte(&mut h, 0.05);
+    }
+    assert_eq!(h.state().status().vorhoeren, None);
+    assert!(h.state().status().spielt, "Esc beim Vorhören darf den Transport nicht stoppen");
 }
 
 /// OSY-19 in der App: ein FLAC-Sample aus der Liste „Samples“ auf eine Spur gezogen bekommt

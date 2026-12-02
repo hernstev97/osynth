@@ -531,6 +531,7 @@ impl Kern {
                     let aus = &mut self.aus;
                     self.sample_vorhoeren.setzen(v, &self.anzeige, &mut |m| melden(aus, m));
                 }
+                ZuKern::VorhoerLoop(an) => self.sample_vorhoeren.loop_setzen(an),
                 ZuKern::VorhoerPegel(f) => self.sample_vorhoeren.pegel_setzen(f),
                 ZuKern::Kit { generation, kanal, kit } => {
                     let ziel = self.graph.as_deref_mut().filter(|g| g.generation == generation).and_then(|g| g.kanaele.get_mut(kanal)).and_then(|k| k.kit.as_deref_mut());
@@ -1253,9 +1254,16 @@ impl Kern {
         if klick_aussen && self.opt.klick {
             self.metronom.rendern(&mut aus_l[..n], &mut aus_r[..n], self.tw.klick_faktor);
         }
-        // Vorhören (OSY-20): nach dem Master, vor dem Schutz – Schutz und Deckel gelten mit
+        // Vorhören (OSY-20 / 0289): nach dem Master, vor dem Schutz – Schutz und Deckel gelten mit
+        let raster = crate::vorhoeren::VorhoerRaster {
+            spielt: self.spielt,
+            zeit: &self.zeit,
+            stuecke: &self.stuecke[..self.n_stuecke],
+            latenz: self.latenz as i64,
+            spiel_start: self.spiel_start,
+        };
         let aus = &mut self.aus;
-        self.sample_vorhoeren.mischen(n, aus_l, aus_r, &self.anzeige, &mut |m| melden(aus, m));
+        self.sample_vorhoeren.mischen(n, aus_l, aus_r, Some(raster), &self.anzeige, &mut |m| melden(aus, m));
         // Ausgangsschutz im Mix (Standard +18 dBFS, einstellbar in den Einstellungen;
         // Entscheidung 1.12.2026). NaN/Inf, Einblendung und Kopfhörer-Deckel bleiben unverändert.
         let grenze = self.schutz_grenze;
