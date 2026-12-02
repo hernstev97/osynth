@@ -269,7 +269,9 @@ pub(crate) fn bedienfeld(ui: &mut Ui, plan: &Plan, d: &mut Inhalt, u: &Umfeld) {
                 }
             }
         }
-        if (bresp.hovered() || bresp.dragged()) && !resp.hovered() && !resp.dragged() {
+        // der Ring ist rund: In den Ecken seiner Klickfläche (dort sitzt die Band-Vorlage) zeigt er nichts
+        let am_ring = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|q| (q - mitte).length() <= 34.0) && !egui::Popup::is_any_open(&ctx);
+        if ((bresp.hovered() && am_ring) || bresp.dragged()) && !resp.hovered() && !resp.dragged() {
             let wert = lesen(m, bid);
             let text = if wert.abs() < 0.005 { "Mitte und Seite gleich".to_string() } else { format!("{} {} %", if wert < 0.0 { "Mitte" } else { "Seite" }, theme::zahl(wert.abs() * 100.0, 0)) };
             vorbild::wertfeld(ui, &PAL, wertfeld_anker, &[&bname, &text]);
