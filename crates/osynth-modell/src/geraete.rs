@@ -46,6 +46,11 @@ pub use crate::lfo::{
     LfoWerksPresetInfo, lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert, lfo_kurve_wert_geklemmt, lfo_param, lfo_preset_kanonisch,
     lfo_segment_faktor, lfo_swing_phase, lfo_werks_preset,
 };
+/// OSYNTH Raumhall (OSY-124): Flaggschiff-Reverb mit 5 Topologien und 3 Ären
+pub use crate::reverb::{
+    REVERB_KENNUNG, REVERB_NAME, REVERB_WERKS_GRUPPEN, REVERB_WERKS_PRESETS, ReverbAera, ReverbEinstellung, ReverbModus, ReverbPreDelayNote,
+    ReverbShimmerIntervall, ReverbWerksPresetInfo, reverb_param, reverb_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -64,6 +69,9 @@ pub enum EigenGeraet {
     AufAb(AufAbEinstellung),
     #[serde(alias = "l_faux")]
     LfoTool(Box<LfoEinstellung>),
+    /// OSYNTH Raumhall (OSY-124)
+    #[serde(alias = "raumhall")]
+    Reverb(Box<ReverbEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -83,10 +91,12 @@ pub enum EigenArt {
     AufAb,
     /// L-Faux: Kurvenformer, Trance-Gate, Sidechain, Filter & Auto-Pan (OSY-112)
     LfoTool,
+    /// Raumhall: Flaggschiff-Reverb mit 5 Hall-Topologien (OSY-124)
+    Reverb,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 10] = [
+    pub const ALLE: [EigenArt; 11] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -97,6 +107,7 @@ impl EigenArt {
         EigenArt::Transient,
         EigenArt::AufAb,
         EigenArt::LfoTool,
+        EigenArt::Reverb,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
@@ -121,6 +132,7 @@ impl EigenArt {
             EigenArt::Transient => TRANSIENT_KENNUNG,
             EigenArt::AufAb => AUFAB_KENNUNG,
             EigenArt::LfoTool => LFO_KENNUNG,
+            EigenArt::Reverb => REVERB_KENNUNG,
         }
     }
 
@@ -144,6 +156,7 @@ impl EigenArt {
             EigenArt::Transient => "Transient-Shaper",
             EigenArt::AufAb => AUFAB_NAME,
             EigenArt::LfoTool => LFO_NAME,
+            EigenArt::Reverb => REVERB_NAME,
         }
     }
 
@@ -160,6 +173,7 @@ impl EigenArt {
             EigenArt::Transient => EigenGeraet::Transient(TransientEinstellung::default()),
             EigenArt::AufAb => EigenGeraet::AufAb(AufAbEinstellung::default()),
             EigenArt::LfoTool => EigenGeraet::LfoTool(Box::new(LfoEinstellung::default())),
+            EigenArt::Reverb => EigenGeraet::Reverb(Box::new(ReverbEinstellung::default())),
         }
     }
 
@@ -176,6 +190,7 @@ impl EigenArt {
             EigenArt::Transient => transient_param::ANZAHL,
             EigenArt::AufAb => aufab_param::ANZAHL,
             EigenArt::LfoTool => lfo_param::ANZAHL,
+            EigenArt::Reverb => reverb_param::ANZAHL,
         }
     }
 }
@@ -193,6 +208,7 @@ impl EigenGeraet {
             EigenGeraet::Transient(_) => EigenArt::Transient,
             EigenGeraet::AufAb(_) => EigenArt::AufAb,
             EigenGeraet::LfoTool(_) => EigenArt::LfoTool,
+            EigenGeraet::Reverb(_) => EigenArt::Reverb,
         }
     }
 
@@ -210,6 +226,7 @@ impl EigenGeraet {
             EigenGeraet::Transient(t) => t.wert(id),
             EigenGeraet::AufAb(a) => a.wert(id),
             EigenGeraet::LfoTool(l) => l.wert(id),
+            EigenGeraet::Reverb(r) => r.wert(id),
         }
     }
 
@@ -230,6 +247,7 @@ impl EigenGeraet {
             EigenGeraet::Transient(t) => t.setzen(id, w),
             EigenGeraet::AufAb(a) => a.setzen(id, w),
             EigenGeraet::LfoTool(l) => l.setzen(id, w),
+            EigenGeraet::Reverb(r) => r.setzen(id, w),
         }
         true
     }
@@ -270,7 +288,8 @@ impl EigenGeraet {
                 | EigenGeraet::Clipper(_)
                 | EigenGeraet::Transient(_)
                 | EigenGeraet::AufAb(_)
-                | EigenGeraet::LfoTool(_) => true,
+                | EigenGeraet::LfoTool(_)
+                | EigenGeraet::Reverb(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -410,20 +429,22 @@ impl ParamBereich {
             ParamEinheit::Keine => zahl(w, 2),
             ParamEinheit::Db => format!("{} dB", zahl(w, 1)),
             ParamEinheit::Hz => {
-                if w >= 10_000.0 {
+                let aw = w.abs();
+                if aw >= 10_000.0 {
                     format!("{} kHz", zahl(w / 1000.0, 1))
-                } else if w >= 1000.0 {
+                } else if aw >= 1000.0 {
                     format!("{} kHz", zahl(w / 1000.0, 2))
-                } else if w >= 100.0 {
+                } else if aw >= 100.0 {
                     format!("{} Hz", zahl(w, 0))
                 } else {
                     format!("{} Hz", zahl(w, 1))
                 }
             }
             ParamEinheit::Ms => {
-                if w >= 1000.0 {
+                let aw = w.abs();
+                if aw >= 1000.0 {
                     format!("{} s", zahl(w / 1000.0, 2))
-                } else if w >= 100.0 {
+                } else if aw >= 100.0 {
                     format!("{} ms", zahl(w, 0))
                 } else {
                     format!("{} ms", zahl(w, 1))
@@ -460,6 +481,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Transient => transient_param::bereich(id),
         EigenArt::AufAb => aufab_param::bereich(id),
         EigenArt::LfoTool => lfo_param::bereich(id),
+        EigenArt::Reverb => reverb_param::bereich(id),
     }
 }
 
@@ -490,6 +512,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Transient => transient_param::name(id).map(str::to_string),
         EigenArt::AufAb => aufab_param::name(id),
         EigenArt::LfoTool => lfo_param::name(id).map(str::to_string),
+        EigenArt::Reverb => reverb_param::name(id).map(str::to_string),
     }
 }
 

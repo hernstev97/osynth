@@ -46,6 +46,8 @@ pub mod lfo;
 pub mod limiter;
 pub mod messung;
 pub mod multiband;
+// OSY-124: OSYNTH Raumhall (Flaggschiff-Reverb)
+pub mod reverb;
 pub mod sampler;
 // OSY-109: Transient-Shaper
 pub mod transient;
@@ -200,6 +202,8 @@ pub struct Anzeige {
     pub aufab: aufab::AufAbAnzeige,
     /// L-Faux: Playhead-Phase, geglätteter Kurvenwert und Laufzustand (OSY-112)
     pub lfo: lfo::LfoAnzeige,
+    /// Raumhall: Wet-Pegelspitzen, Ducking-Minderung und Aktivität (OSY-124)
+    pub reverb: reverb::ReverbAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -229,6 +233,7 @@ impl Anzeige {
             transient: transient::TransientAnzeige::neu(),
             aufab: aufab::AufAbAnzeige::neu(),
             lfo: lfo::LfoAnzeige::neu(),
+            reverb: reverb::ReverbAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -368,6 +373,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Transient => Box::new(transient::TransientShaper::neu(abtastrate, max_block)),
         EigenArt::AufAb => Box::new(aufab::AufAb::neu(abtastrate, max_block)),
         EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, None)),
+        EigenArt::Reverb => Box::new(reverb::Reverb::neu(abtastrate, max_block)),
     }
 }
 

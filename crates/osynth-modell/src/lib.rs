@@ -826,6 +826,8 @@ pub mod sampler;
 pub mod klein;
 // OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter- & Pan-Modulator)
 pub mod lfo;
+// OSY-124: OSYNTH Raumhall (Flaggschiff-Reverb)
+pub mod reverb;
 pub use klein::{
     AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
     TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
@@ -834,6 +836,10 @@ pub use lfo::{
     LFO_KENNUNG, LFO_MAX_PUNKTE, LFO_NAME, LFO_WERKS_GRUPPEN, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus,
     LfoWerksPresetInfo, lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert, lfo_kurve_wert_geklemmt, lfo_param, lfo_preset_kanonisch,
     lfo_segment_faktor, lfo_swing_phase, lfo_werks_preset,
+};
+pub use reverb::{
+    REVERB_KENNUNG, REVERB_NAME, REVERB_WERKS_GRUPPEN, REVERB_WERKS_PRESETS, ReverbAera, ReverbEinstellung, ReverbModus, ReverbPreDelayNote,
+    ReverbShimmerIntervall, ReverbWerksPresetInfo, reverb_param, reverb_werks_preset,
 };
 pub use geraete::{
     AutoGain, DynAusloeser, DynModus, DynQuelle, EIGEN_HERSTELLER, EQ_ANALYZER_ABFALL, EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EQ_ANALYZER_PUNKTE, EQ_BAENDER,
