@@ -398,6 +398,7 @@ impl Muster {
                         laenge,
                         anschlag: anschlag_mit_pegel(s.anschlag, z.lautstaerke_db),
                         kanal: 0,
+                        stumm: false,
                     },
                     pan: s.pan.clamp(-100, 100),
                     halbtoene: if ton_versetzen { 0 } else { s.halbtoene.clamp(-STEP_HALBTOENE_MAX, STEP_HALBTOENE_MAX) },
@@ -1124,7 +1125,7 @@ mod tests {
         roh.schleife = None;
         assert_eq!(clip_schleife(&roh, p.muster(&mid).unwrap()), Schleife { laenge: 4.0, versatz: 0.0 });
         // MIDI-Clips liefern ihre eigenen Noten
-        let mc = p.spuren[0].clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 90, kanal: 0 }], ..Default::default() })).clone();
+        let mc = p.spuren[0].clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 90, kanal: 0, stumm: false }], ..Default::default() })).clone();
         assert_eq!(p.clip_noten(&mc).unwrap()[0].tonhoehe, 60);
     }
 

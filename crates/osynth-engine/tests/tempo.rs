@@ -112,7 +112,7 @@ fn noten_projekt(noten: &[(f64, f64, u8)]) -> Projekt {
     let t = p.spur_hinzufuegen("M", SpurArt::Midi);
     let g = t.kanal.plugin_hinzufuegen(PluginFormat::Clap, &testplugin(), TON, "Ton");
     g.instrument = true;
-    let noten = noten.iter().map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 127, kanal: 0 }).collect();
+    let noten = noten.iter().map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 127, kanal: 0, stumm: false }).collect();
     t.clip_hinzufuegen("M", 0.0, 64.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     p
 }

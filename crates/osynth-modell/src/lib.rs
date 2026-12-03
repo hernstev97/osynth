@@ -810,6 +810,9 @@ pub struct Note {
     pub anschlag: u8,
     #[serde(default)]
     pub kanal: u8,
+    /// Einzelnote im MIDI-Editor stummgeschaltet (OSY-133): ausgegraut, wird nicht abgespielt
+    #[serde(default, skip_serializing_if = "nein")]
+    pub stumm: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1588,7 +1591,7 @@ mod tests {
             "Hook",
             0.0,
             4.0,
-            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }], ..Default::default() }),
+            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }], ..Default::default() }),
         );
         let j = p.als_json();
         let q = Projekt::aus_json(&j).unwrap();

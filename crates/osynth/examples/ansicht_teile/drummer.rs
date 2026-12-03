@@ -69,7 +69,7 @@ pub fn szene(hh: &mut Harness<App>, szene: &str) {
         // Bass als MIDI-Clip daneben (wie im Entwurf)
         let noten = [(0.0, 1.5, 38u8), (2.0, 1.5, 38), (3.5, 1.0, 41), (5.0, 1.5, 38), (7.0, 1.5, 38), (8.5, 0.75, 43), (10.0, 1.5, 38), (12.0, 1.5, 38), (13.5, 1.0, 41), (15.0, 1.75, 36)]
             .iter()
-            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0, stumm: false })
             .collect();
         let bass = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         bass.farbe = 3;

@@ -660,6 +660,116 @@ pub fn noten_kopieren(noten: &mut Vec<Note>, auswahl: &[usize]) -> Vec<usize> {
     neu
 }
 
+/// Noten an `schlag` (relativ zum Clipanfang) teilen (OSY-133, Schere / Strg+T).
+/// Jede betroffene Note aus `ziele`, über deren Innenbereich `schlag` liegt, wird geteilt;
+/// Tonhöhe, Anschlag, Kanal und Stumm-Zustand bleiben in beiden Hälften erhalten.
+/// Liefert die Indizes der neu entstandenen rechten Hälften.
+pub fn noten_teilen(noten: &mut Vec<Note>, ziele: &[usize], schlag: f64) -> Vec<usize> {
+    if !schlag.is_finite() {
+        return Vec::new();
+    }
+    let mut gesehene = Vec::with_capacity(ziele.len());
+    let mut neu = Vec::new();
+    for &i in ziele {
+        if gesehene.contains(&i) {
+            continue;
+        }
+        gesehene.push(i);
+        let Some(orig) = noten.get(i).copied() else { continue };
+        let ende = orig.start + orig.laenge;
+        if schlag >= orig.start + MIN_NOTE_FEIN && schlag <= ende - MIN_NOTE_FEIN {
+            noten[i].laenge = schlag - orig.start;
+            noten.push(Note { start: schlag, laenge: ende - schlag, ..orig });
+            neu.push(noten.len() - 1);
+        }
+    }
+    neu
+}
+
+/// Einzelnoten-Mute (OSY-133): Ist mindestens eine gewählte Note aktiv, werden alle gewählten
+/// stummgeschaltet; sind alle gewählten schon stumm, werden sie wieder aktiviert.
+/// Liefert `true`, wenn sich mindestens eine Note geändert hat.
+pub fn noten_stumm_umschalten(noten: &mut [Note], auswahl: &[usize]) -> bool {
+    let mut gueltig = false;
+    let mut hat_aktiv = false;
+    for &i in auswahl {
+        if let Some(n) = noten.get(i) {
+            gueltig = true;
+            if !n.stumm {
+                hat_aktiv = true;
+            }
+        }
+    }
+    if !gueltig {
+        return false;
+    }
+    let ziel = hat_aktiv;
+    let mut geaendert = false;
+    for &i in auswahl {
+        if let Some(n) = noten.get_mut(i)
+            && n.stumm != ziel
+        {
+            n.stumm = ziel;
+            geaendert = true;
+        }
+    }
+    geaendert
+}
+
+/// Ausgewählte Noten derselben Tonhöhe zu jeweils einer durchgehenden Note kleben (OSY-133).
+/// Beginn = frühester Anfang, Ende = spätestes Ende der Gruppe; Anschlag und Kanal kommen von
+/// der frühesten Note. Ist mindestens eine Note der Gruppe aktiv, ist das Ergebnis aktiv.
+/// Noten mit nur einer Auswahl ihrer Tonhöhe bleiben unverändert. Liefert die neuen Indizes
+/// der Auswahl nach dem Kleben.
+pub fn noten_kleben(noten: &mut Vec<Note>, auswahl: &[usize]) -> Vec<usize> {
+    let mut gruppen: std::collections::BTreeMap<u8, Vec<usize>> = std::collections::BTreeMap::new();
+    let mut auswahl_eindeutig = Vec::with_capacity(auswahl.len());
+    for &i in auswahl {
+        if i < noten.len() && !auswahl_eindeutig.contains(&i) {
+            auswahl_eindeutig.push(i);
+            gruppen.entry(noten[i].tonhoehe).or_default().push(i);
+        }
+    }
+    if auswahl_eindeutig.is_empty() {
+        return Vec::new();
+    }
+    let mut entfernen = vec![false; noten.len()];
+    let mut behalten = vec![false; noten.len()];
+    for (_, mut idxs) in gruppen {
+        idxs.sort_by(|&a, &b| noten[a].start.total_cmp(&noten[b].start).then(a.cmp(&b)));
+        let kopf = idxs[0];
+        behalten[kopf] = true;
+        if idxs.len() < 2 {
+            continue;
+        }
+        let start = noten[kopf].start;
+        let ende = idxs.iter().map(|&i| noten[i].start + noten[i].laenge).fold(start, f64::max);
+        let alle_stumm = idxs.iter().all(|&i| noten[i].stumm);
+        noten[kopf].start = start;
+        noten[kopf].laenge = (ende - start).max(MIN_NOTE_FEIN);
+        noten[kopf].stumm = alle_stumm;
+        for &weg in &idxs[1..] {
+            entfernen[weg] = true;
+        }
+    }
+    let mut neue_auswahl = Vec::new();
+    let mut alt_idx = 0usize;
+    let mut neu_idx = 0usize;
+    noten.retain(|_| {
+        let i = alt_idx;
+        alt_idx += 1;
+        if entfernen[i] {
+            return false;
+        }
+        if behalten[i] {
+            neue_auswahl.push(neu_idx);
+        }
+        neu_idx += 1;
+        true
+    });
+    neue_auswahl
+}
+
 /// Anschlag in 1…127 begrenzen.
 pub fn anschlag(v: f64) -> u8 {
     v.round().clamp(1.0, 127.0) as u8
@@ -709,9 +819,9 @@ mod tests {
         let mut p = Projekt::neu("T", 120.0);
         let s = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         let noten = vec![
-            Note { tonhoehe: 40, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 43, start: 1.5, laenge: 1.0, anschlag: 90, kanal: 0 },
-            Note { tonhoehe: 45, start: 3.0, laenge: 0.5, anschlag: 80, kanal: 0 },
+            Note { tonhoehe: 40, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 43, start: 1.5, laenge: 1.0, anschlag: 90, kanal: 0, stumm: false },
+            Note { tonhoehe: 45, start: 3.0, laenge: 0.5, anschlag: 80, kanal: 0, stumm: false },
         ];
         let m = s.clip_hinzufuegen("A", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
         let a = p.spur_hinzufuegen("Loop", SpurArt::Audio);
@@ -815,7 +925,7 @@ mod tests {
     }
 
     fn note(start: f64, laenge: f64) -> Note {
-        Note { tonhoehe: 60, start, laenge, anschlag: 100, kanal: 0 }
+        Note { tonhoehe: 60, start, laenge, anschlag: 100, kanal: 0, stumm: false }
     }
 
     fn nah(a: f64, b: f64) -> bool {
@@ -891,9 +1001,9 @@ mod tests {
     #[test]
     fn linke_kante() {
         let n0 = vec![
-            Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 64, start: 1.5, laenge: 0.5, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 67, start: 0.25, laenge: 0.5, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 64, start: 1.5, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 67, start: 0.25, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false },
         ];
         let urspruenge: Vec<(usize, Note)> = n0.iter().copied().enumerate().collect();
         // nach rechts: Ende bleibt, relativ für alle; zweite Note stößt an die Mindestlänge
@@ -916,8 +1026,8 @@ mod tests {
     #[test]
     fn noten() {
         let mut n = vec![
-            Note { tonhoehe: 60, start: 0.13, laenge: 0.2, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 62, start: 0.9, laenge: 0.2, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 60, start: 0.13, laenge: 0.2, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 62, start: 0.9, laenge: 0.2, anschlag: 100, kanal: 0, stumm: false },
         ];
         noten_quantisieren(&mut n, &[0, 1], 0.25);
         assert_eq!((n[0].start, n[1].start), (0.25, 1.0));

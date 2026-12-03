@@ -133,7 +133,7 @@ fn projekt_ohne_muster_bleibt_wie_es_war() {
     let tmp = tempfile::tempdir().unwrap();
     let ordner = tmp.path().join("Alt");
     let mut s = Sitzung::neu(&ordner, "Alt").unwrap();
-    let noten = vec![Note { tonhoehe: 48, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+    let noten = vec![Note { tonhoehe: 48, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
     s.projekt.spur_hinzufuegen("Bass", SpurArt::Midi).clip_hinzufuegen("Bass", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     s.projekt.spur_hinzufuegen("Audio", SpurArt::Audio);
     s.speichern(None).unwrap();

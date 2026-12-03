@@ -1350,7 +1350,7 @@ impl Steuerung {
         let offen: Vec<_> = t.offen.drain().collect();
         for ((q, k, ton), (s, v)) in offen {
             let e = if schlag > s { schlag } else { s + 0.25 };
-            t.noten.push((k, q, Note { tonhoehe: ton, start: s, laenge: e - s, anschlag: v, kanal: k }));
+            t.noten.push((k, q, Note { tonhoehe: ton, start: s, laenge: e - s, anschlag: v, kanal: k, stumm: false }));
         }
         if t.noten.is_empty() && t.regler.leer() {
             return;
@@ -1384,7 +1384,7 @@ impl Steuerung {
         let art = d[0] & 0xF0;
         let schliessen = |t: &mut MidiTake, s: f64, v: u8, ende: f64| {
             let e = if ende > s { ende } else { loop_ende.filter(|&le| le > s).unwrap_or(s + 0.25) };
-            t.noten.push((k, q, Note { tonhoehe: d[1], start: s, laenge: e - s, anschlag: v.max(1), kanal: k }));
+            t.noten.push((k, q, Note { tonhoehe: d[1], start: s, laenge: e - s, anschlag: v.max(1), kanal: k, stumm: false }));
         };
         if art == 0x90 && d[2] > 0 {
             if let Some((s, v)) = t.offen.remove(&(q, k, d[1])) {

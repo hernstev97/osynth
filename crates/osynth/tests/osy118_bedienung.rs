@@ -86,7 +86,7 @@ fn fake_midi_clip(name: &str, position: f64, laenge: f64, noten: &[(u8, f64, f64
         farbe: None,
         stumm: false,
         inhalt: ClipInhalt::Midi(MidiClip {
-            noten: noten.iter().map(|&(t, s, l)| Note { tonhoehe: t, start: s, laenge: l, anschlag: 100, kanal: 0 }).collect(),
+            noten: noten.iter().map(|&(t, s, l)| Note { tonhoehe: t, start: s, laenge: l, anschlag: 100, kanal: 0, stumm: false }).collect(),
             regler: Vec::new(),
             skala: None,
         }),

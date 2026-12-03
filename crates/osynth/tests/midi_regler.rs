@@ -441,7 +441,7 @@ fn bahn(art: ReglerArt, punkte: &[(f64, u16)]) -> ReglerSpur {
 }
 
 fn note(ton: u8, start: f64, laenge: f64) -> Note {
-    Note { tonhoehe: ton, start, laenge, anschlag: 127, kanal: 0 }
+    Note { tonhoehe: ton, start, laenge, anschlag: 127, kanal: 0, stumm: false }
 }
 
 fn regler_von(p: &Projekt, clip: &str, art: ReglerArt) -> Vec<(f64, u16)> {

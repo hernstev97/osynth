@@ -1170,7 +1170,7 @@ mod tests {
     fn midi_kleben_mit_loop() {
         let mut p = Projekt::neu("T", 120.0);
         let s = p.spur_hinzufuegen("M", SpurArt::Midi);
-        let n = |t: u8, start: f64, laenge: f64| Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 };
+        let n = |t: u8, start: f64, laenge: f64| Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0, stumm: false };
         let a = s.clip_hinzufuegen("A", 0.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 2.0)], ..Default::default() })).id.clone();
         // Loop über 4 Schläge, ein Durchgang 1 Schlag
         let c = s.clip_hinzufuegen("B", 4.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![n(64, 0.25, 0.25)], ..Default::default() }));
@@ -1199,7 +1199,7 @@ mod tests {
     fn midi_kleben_alle_stumm() {
         let mut p = Projekt::neu("T", 120.0);
         let s = p.spur_hinzufuegen("M", SpurArt::Midi);
-        let n = |t: u8| Note { tonhoehe: t, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0 };
+        let n = |t: u8| Note { tonhoehe: t, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false };
         let mut ids = Vec::new();
         for (i, t) in [60u8, 62].into_iter().enumerate() {
             let c = s.clip_hinzufuegen("A", i as f64 * 2.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(t)], ..Default::default() }));

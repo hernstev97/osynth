@@ -37,7 +37,7 @@ fn harness(rolle: bool) -> (Harness<'static, Bild>, String) {
     let audio_id = sa.clip_hinzufuegen("Kick", 4.0, 2.0, ClipInhalt::Audio(ac)).id.clone();
 
     let sm = p.spur_hinzufuegen("Synth", SpurArt::Midi);
-    let noten = vec![Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+    let noten = vec![Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
     let midi_id = sm.clip_hinzufuegen("Lead", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
 
     let mut arr = Arrangement::default();

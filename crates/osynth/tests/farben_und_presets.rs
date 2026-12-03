@@ -20,7 +20,7 @@ fn osy48_clip_farben_kontext_mehrfach_editor_undo_neustart() {
     {
         let s = &mut a.h.state_mut().sitzung_mut().projekt.spuren[0];
         s.farbe = 0; // Rot
-        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
         s.clip_hinzufuegen("Clip A", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten: noten.clone(), ..Default::default() }));
         s.clip_hinzufuegen("Clip B", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     }

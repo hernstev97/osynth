@@ -79,9 +79,9 @@ fn multi_out_getrennte_kanaele_solo_inserts_sidechain_und_zero_alloc() {
             1.5,
             ClipInhalt::Midi(MidiClip {
                 noten: vec![
-                    Note { tonhoehe: 36, start: 0.0, laenge: 0.25, anschlag: 127, kanal: 0 },
-                    Note { tonhoehe: 38, start: 0.5, laenge: 0.25, anschlag: 127, kanal: 0 },
-                    Note { tonhoehe: 42, start: 1.0, laenge: 0.25, anschlag: 127, kanal: 0 },
+                    Note { tonhoehe: 36, start: 0.0, laenge: 0.25, anschlag: 127, kanal: 0, stumm: false },
+                    Note { tonhoehe: 38, start: 0.5, laenge: 0.25, anschlag: 127, kanal: 0, stumm: false },
+                    Note { tonhoehe: 42, start: 1.0, laenge: 0.25, anschlag: 127, kanal: 0, stumm: false },
                 ],
                 skala: None,
                 regler: Vec::new(),

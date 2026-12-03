@@ -53,7 +53,7 @@ fn etappe1_von_ende_zu_ende() {
     let serum_id = pl.id.clone();
     let noten = [57u8, 60, 64]
         .iter()
-        .map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 3.0, anschlag: 96, kanal: 0 })
+        .map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 3.0, anschlag: 96, kanal: 0, stumm: false })
         .collect();
     lead.clip_hinzufuegen("Akkord", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     lead.kanal.lautstaerke_db = -6.0;

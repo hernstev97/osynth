@@ -60,7 +60,7 @@ fn hook() -> Vec<Note> {
     [57u8, 60, 64, 69, 64, 60, 57, 52]
         .iter()
         .enumerate()
-        .map(|(i, &t)| Note { tonhoehe: t, start: i as f64 * 0.5, laenge: 0.5, anschlag: 100, kanal: 0 })
+        .map(|(i, &t)| Note { tonhoehe: t, start: i as f64 * 0.5, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false })
         .collect()
 }
 

@@ -1073,7 +1073,7 @@ mod tests {
     #[test]
     fn kopieren_mit_den_noten_und_einfuegen() {
         let mut m = MidiClip {
-            noten: vec![Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 }],
+            noten: vec![Note { tonhoehe: 60, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }],
             regler: vec![spur(ReglerArt::MODULATION, &[(0.5, 10), (1.5, 80), (3.0, 5), (6.5, 77)])],
             ..Default::default()
         };

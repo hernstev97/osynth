@@ -33,7 +33,7 @@ fn projekt() -> (Projekt, String, String, String) {
     let a = p.spur_hinzufuegen("Audio", SpurArt::Audio);
     let a1 = a.clip_hinzufuegen("Loop", 4.0, 8.0, ClipInhalt::Audio(AudioClip::neu(s.clone()))).id.clone();
     let a2 = a.clip_hinzufuegen("Loop", 16.0, 8.0, ClipInhalt::Audio(AudioClip::neu(s))).id.clone();
-    let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+    let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
     let m = p.spur_hinzufuegen("Synth", SpurArt::Midi).clip_hinzufuegen("Hook", 16.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
     (p, a1, a2, m)
 }

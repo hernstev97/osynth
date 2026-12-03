@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn altes_projekt_bytegleich() {
         let mut p = Projekt::neu("Alt", 120.0);
-        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
         p.spur_hinzufuegen("Lead", SpurArt::Midi).clip_hinzufuegen("Hook", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
         let j = p.als_json();
         assert!(!j.contains("regler"), "ohne Regler kein neues Feld: {j}");
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn spur_finden_und_anlegen() {
-        let mut m = MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 2 }], ..Default::default() };
+        let mut m = MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 2, stumm: false }], ..Default::default() };
         assert!(m.regler_spur(ReglerArt::MODULATION).is_none());
         let r = m.regler_spur_mut(ReglerArt::MODULATION);
         assert_eq!(r.kanal, 2, "neue Spur auf dem Kanal der Noten");

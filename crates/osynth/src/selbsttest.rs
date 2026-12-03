@@ -94,7 +94,7 @@ fn ablauf(ordner: &Path, wunsch: Option<&str>) -> Result<(), String> {
         let g = spur.kanal.plugin_hinzufuegen(instrument.format, &instrument.pfad, &instrument.plugin_id, &instrument.name);
         g.instrument = instrument.instrument;
         let plugin_id = g.id.clone();
-        let noten = [57u8, 60, 64].iter().map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 3.0, anschlag: 96, kanal: 0 }).collect();
+        let noten = [57u8, 60, 64].iter().map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 3.0, anschlag: 96, kanal: 0, stumm: false }).collect();
         spur.clip_hinzufuegen("Akkord", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
         println!("  ok      {}{} auf MIDI-Spur, Akkord A-Moll", instrument.name, if instrument.yabridge { " (über yabridge/Wine)" } else { "" });
 

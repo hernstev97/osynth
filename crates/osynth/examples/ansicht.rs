@@ -1288,7 +1288,7 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
         ks.clip_hinzufuegen("Keys", 4.0, kl, ClipInhalt::Audio(k));
         let noten = [(0.0, 0.75, 36u8), (1.0, 0.5, 36), (1.5, 0.5, 43), (2.5, 0.5, 41), (3.0, 1.0, 39)]
             .iter()
-            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0, stumm: false })
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;
@@ -1879,7 +1879,7 @@ fn clips_szene(hh: &mut Harness<App>) {
         ks.clip_hinzufuegen("Keys", 12.0, kl, ClipInhalt::Audio(k));
         let noten = [(0.0, 0.75, 36u8), (1.0, 0.5, 36), (1.5, 0.5, 43), (2.5, 0.5, 41), (3.0, 1.0, 39)]
             .iter()
-            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0, stumm: false })
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;

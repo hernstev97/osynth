@@ -2370,7 +2370,8 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
                 let w = (((n.laenge * px_pro_schlag) as f32 - 1.0).max(2.0)).min(xe - x - 1.0).max(1.0);
                 let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
                 let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
-                pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), farbe);
+                let nf = if n.stumm { farbe.gamma_multiply(0.32) } else { farbe };
+                pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), nf);
             }
         }
         return;
@@ -2389,7 +2390,8 @@ pub fn noten_vorschau(pa: &Painter, koerper: Rect, sichtbar: Rect, c: &Clip, not
         }
         let rel = if umfang > 0.0 { (n.tonhoehe - lo) as f32 / umfang } else { 0.5 };
         let y = koerper.min.y + pad + (1.0 - rel) * (h - 2.0 * pad - nh);
-        pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), farbe);
+        let nf = if n.stumm { farbe.gamma_multiply(0.32) } else { farbe };
+        pa.rect_filled(Rect::from_min_size(pos2(x, y), vec2(w, nh)), CornerRadius::same(0), nf);
     }
 }
 

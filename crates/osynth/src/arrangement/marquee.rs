@@ -320,7 +320,7 @@ mod tests {
         a.ausblenden = 1.0;
         let ca = s.clip_hinzufuegen("A", 0.0, 8.0, ClipInhalt::Audio(a)).id.clone();
         let m = p.spur_hinzufuegen("M", SpurArt::Midi);
-        let n = |start: f64| Note { tonhoehe: 60, start, laenge: 0.5, anschlag: 100, kanal: 0 };
+        let n = |start: f64| Note { tonhoehe: 60, start, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false };
         let c = m.clip_hinzufuegen("M", 2.0, 8.0, ClipInhalt::Midi(MidiClip { noten: vec![n(0.0), n(1.0)], ..Default::default() }));
         c.schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
         let cm = c.id.clone();

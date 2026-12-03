@@ -51,7 +51,7 @@ fn bahn(art: ReglerArt, punkte: &[(f64, u16)]) -> ReglerSpur {
 }
 
 fn note(ton: u8, start: f64, laenge: f64) -> Note {
-    Note { tonhoehe: ton, start, laenge, anschlag: 127, kanal: 0 }
+    Note { tonhoehe: ton, start, laenge, anschlag: 127, kanal: 0, stumm: false }
 }
 
 /// Projekt mit einer MIDI-Spur, einem Test-Instrument und einem Clip.
@@ -551,7 +551,7 @@ fn serum_vst3_pitchbend_verschiebt_die_tonhoehe() {
         (0..v.len() / 2).map(|i| 0.5 * (v[2 * i] + v[2 * i + 1])).collect()
     };
     // a (220 Hz) über 8 Schläge; bei Schlag 4 springt der Pitchbend ganz nach oben
-    let lang = vec![Note { tonhoehe: 57, start: 0.0, laenge: 8.0, anschlag: 100, kanal: 0 }];
+    let lang = vec![Note { tonhoehe: 57, start: 0.0, laenge: 8.0, anschlag: 100, kanal: 0, stumm: false }];
     let p = bauen(vec![bahn(ReglerArt::Pitchbend, &[(0.0, 8192), (4.0, 8192), (4.0, 16383)])], lang.clone());
     let x = export(&p, "bend.wav", (0.0, 8.0));
     let f0 = grundfrequenz(&x[SPB..3 * SPB]);
@@ -562,7 +562,7 @@ fn serum_vst3_pitchbend_verschiebt_die_tonhoehe() {
     assert!(halbtoene > 0.9, "Pitchbend kommt nicht an: {halbtoene:+.2} Halbtöne");
     // Chase: Start bei Schlag 5, hinter dem Pitchbend-Punkt. Die Note bei Schlag 6 klingt hoch,
     // obwohl der Punkt selbst nie abgespielt wurde.
-    let zwei = vec![Note { tonhoehe: 57, start: 0.0, laenge: 3.0, anschlag: 100, kanal: 0 }, Note { tonhoehe: 57, start: 6.0, laenge: 2.0, anschlag: 100, kanal: 0 }];
+    let zwei = vec![Note { tonhoehe: 57, start: 0.0, laenge: 3.0, anschlag: 100, kanal: 0, stumm: false }, Note { tonhoehe: 57, start: 6.0, laenge: 2.0, anschlag: 100, kanal: 0, stumm: false }];
     let q = bauen(vec![bahn(ReglerArt::Pitchbend, &[(0.0, 8192), (4.0, 8192), (4.0, 16383)])], zwei);
     let y = export(&q, "bend-ab-5.wav", (5.0, 8.0));
     assert!(rms(&y[..SPB - 2000]) < 1e-3, "vor der zweiten Note still");
@@ -575,7 +575,7 @@ fn serum_vst3_pitchbend_verschiebt_die_tonhoehe() {
     assert!((12.0 * (f3 / f0).log2()).abs() < 0.1, "ohne Bend: {f3} Hz");
     // Sustain: Note bis Schlag 1, Pedal bis Schlag 5: Zwischen Schlag 2 und 4 klingt es noch,
     // ohne Pedal nicht
-    let kurz = vec![Note { tonhoehe: 57, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+    let kurz = vec![Note { tonhoehe: 57, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
     let mit = export(&bauen(vec![bahn(ReglerArt::SUSTAIN, &[(0.5, 127), (5.0, 0)])], kurz.clone()), "pedal.wav", (0.0, 8.0));
     let ohne = export(&bauen(Vec::new(), kurz), "pedal-ohne.wav", (0.0, 8.0));
     let (a, b) = (rms(&mit[2 * SPB..4 * SPB]), rms(&ohne[2 * SPB..4 * SPB]));

@@ -79,7 +79,7 @@ fn etappe1_serum_audio_loop_fader_export() {
     let m = p.spur_hinzufuegen("Lead", SpurArt::Midi);
     let pl = m.kanal.plugin_hinzufuegen(PluginFormat::Vst3, &pfad, "", "Serum 2");
     pl.instrument = true;
-    let noten = [60u8, 64, 67].iter().map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 2.0, anschlag: 100, kanal: 0 }).collect();
+    let noten = [60u8, 64, 67].iter().map(|&t| Note { tonhoehe: t, start: 0.0, laenge: 2.0, anschlag: 100, kanal: 0, stumm: false }).collect();
     m.clip_hinzufuegen("Akkord", 1.0, 2.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     let serum_id = m.id.clone();
     let ziel = d.join("serum.wav");

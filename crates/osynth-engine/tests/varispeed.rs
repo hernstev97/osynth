@@ -49,7 +49,7 @@ fn projekt(d: &Path, v: Varispeed) -> Projekt {
     let t = p.spur_hinzufuegen("M", SpurArt::Midi);
     let g = t.kanal.plugin_hinzufuegen(PluginFormat::Clap, &testplugin(), TON, "Ton");
     g.instrument = true;
-    let noten = vec![Note { tonhoehe: 69, start: 0.0, laenge: 2.0, anschlag: 127, kanal: 0 }];
+    let noten = vec![Note { tonhoehe: 69, start: 0.0, laenge: 2.0, anschlag: 127, kanal: 0, stumm: false }];
     t.clip_hinzufuegen("M", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     let t = p.spur_hinzufuegen("Folgt", SpurArt::Audio);
     let mut a = AudioClip::neu(ton);
