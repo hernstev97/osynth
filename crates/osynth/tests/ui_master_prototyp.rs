@@ -12,11 +12,11 @@ use egui_kittest::kittest::Queryable;
 use osynth::analog_rack;
 use osynth::app::{App, Start};
 use osynth::dotmatrix::{self, LedFarbe};
-use osynth::eigen::{Umfeld, aufab, clipper, eq, kompressor, limiter, transient, werkzeug};
+use osynth::eigen::{Umfeld, aufab, clipper, eq, kompressor, lfo, limiter, transient, werkzeug};
 use osynth::theme::{self, OberflaechenThema};
 use osynth::zustand::UntenReiter;
 use osynth_modell::{
-    AufAbEinstellung, ClipEinstellung, EigenGeraet, EqEinstellung, KompEinstellung, KompTyp, LimiterEinstellung, TransientEinstellung,
+    AufAbEinstellung, ClipEinstellung, EigenGeraet, EqEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, TransientEinstellung,
     WerkzeugEinstellung,
 };
 use std::time::Instant;
@@ -57,6 +57,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         ott: AufAbEinstellung,
         wz: WerkzeugEinstellung,
         lim: LimiterEinstellung,
+        lfo: LfoEinstellung,
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
@@ -66,6 +67,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         ott: AufAbEinstellung::default(),
         wz: WerkzeugEinstellung::default(),
         lim: LimiterEinstellung::default(),
+        lfo: LfoEinstellung::default(),
     };
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
@@ -95,6 +97,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     limiter::kurz(ui, Rect::from_min_size(pos2(490.0, 310.0), vec2(limiter::KURZ_BREITE, 220.0)), &mut st.lim, &u("l1"));
                     aufab::kurz(ui, Rect::from_min_size(pos2(890.0, 310.0), vec2(aufab::KURZ_BREITE, 220.0)), &mut st.ott, &u("o1"));
                     werkzeug::kurz(ui, Rect::from_min_size(pos2(10.0, 540.0), vec2(werkzeug::KURZ_BREITE, 220.0)), &mut st.wz, &u("w1"));
+                    lfo::kurz(ui, Rect::from_min_size(pos2(420.0, 540.0), vec2(lfo::KURZ_BREITE, 220.0)), &mut st.lfo, &u("lf1"));
                 },
                 AlleModule {
                     eq: z.eq.clone(),
@@ -104,6 +107,7 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     ott: z.ott.clone(),
                     wz: z.wz.clone(),
                     lim: z.lim.clone(),
+                    lfo: z.lfo.clone(),
                 },
             );
         h.run_steps(6);

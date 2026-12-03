@@ -40,6 +40,11 @@ pub use crate::klein::{
     AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
     TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
 };
+/// OSYNTH LFO-Tool (OSY-112): Kurvenformer, Trance-Gate, Filter- und Pan-Modulator
+pub use crate::lfo::{
+    LFO_KENNUNG, LFO_MAX_PUNKTE, LFO_NAME, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus, LfoWerksPresetInfo,
+    lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert, lfo_kurve_wert_geklemmt, lfo_param, lfo_segment_faktor, lfo_swing_phase, lfo_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -56,6 +61,7 @@ pub enum EigenGeraet {
     Clipper(ClipEinstellung),
     Transient(TransientEinstellung),
     AufAb(AufAbEinstellung),
+    LfoTool(Box<LfoEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -73,10 +79,12 @@ pub enum EigenArt {
     Transient,
     /// Dreiband-Kompressor auf- und abwärts (OSY-110)
     AufAb,
+    /// LFO-Tool / Kurvenformer & Trance-Gate (OSY-112)
+    LfoTool,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 9] = [
+    pub const ALLE: [EigenArt; 10] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -86,11 +94,17 @@ impl EigenArt {
         EigenArt::Clipper,
         EigenArt::Transient,
         EigenArt::AufAb,
+        EigenArt::LfoTool,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
     pub const fn ist_instrument(self) -> bool {
         matches!(self, EigenArt::Sampler)
+    }
+
+    /// Bekommt dieses eigene Gerät MIDI-Ereignisse seiner Spur (Instrumente sowie MIDI-retriggerbare Effekte wie LFO-Tool)?
+    pub const fn empfaengt_midi(self) -> bool {
+        matches!(self, EigenArt::Sampler | EigenArt::LfoTool)
     }
 
     pub fn kennung(self) -> &'static str {
@@ -104,6 +118,7 @@ impl EigenArt {
             EigenArt::Clipper => CLIPPER_KENNUNG,
             EigenArt::Transient => TRANSIENT_KENNUNG,
             EigenArt::AufAb => AUFAB_KENNUNG,
+            EigenArt::LfoTool => LFO_KENNUNG,
         }
     }
 
@@ -123,6 +138,7 @@ impl EigenArt {
             EigenArt::Clipper => "Clipper",
             EigenArt::Transient => "Transient-Shaper",
             EigenArt::AufAb => AUFAB_NAME,
+            EigenArt::LfoTool => LFO_NAME,
         }
     }
 
@@ -138,6 +154,7 @@ impl EigenArt {
             EigenArt::Clipper => EigenGeraet::Clipper(ClipEinstellung::default()),
             EigenArt::Transient => EigenGeraet::Transient(TransientEinstellung::default()),
             EigenArt::AufAb => EigenGeraet::AufAb(AufAbEinstellung::default()),
+            EigenArt::LfoTool => EigenGeraet::LfoTool(Box::new(LfoEinstellung::default())),
         }
     }
 
@@ -153,6 +170,7 @@ impl EigenArt {
             EigenArt::Clipper => clip_param::ANZAHL,
             EigenArt::Transient => transient_param::ANZAHL,
             EigenArt::AufAb => aufab_param::ANZAHL,
+            EigenArt::LfoTool => lfo_param::ANZAHL,
         }
     }
 }
@@ -169,6 +187,7 @@ impl EigenGeraet {
             EigenGeraet::Clipper(_) => EigenArt::Clipper,
             EigenGeraet::Transient(_) => EigenArt::Transient,
             EigenGeraet::AufAb(_) => EigenArt::AufAb,
+            EigenGeraet::LfoTool(_) => EigenArt::LfoTool,
         }
     }
 
@@ -185,6 +204,7 @@ impl EigenGeraet {
             EigenGeraet::Clipper(c) => c.wert(id),
             EigenGeraet::Transient(t) => t.wert(id),
             EigenGeraet::AufAb(a) => a.wert(id),
+            EigenGeraet::LfoTool(l) => l.wert(id),
         }
     }
 
@@ -204,6 +224,7 @@ impl EigenGeraet {
             EigenGeraet::Clipper(c) => c.setzen(id, w),
             EigenGeraet::Transient(t) => t.setzen(id, w),
             EigenGeraet::AufAb(a) => a.setzen(id, w),
+            EigenGeraet::LfoTool(l) => l.setzen(id, w),
         }
         true
     }
@@ -243,7 +264,8 @@ impl EigenGeraet {
                 | EigenGeraet::Sampler(_)
                 | EigenGeraet::Clipper(_)
                 | EigenGeraet::Transient(_)
-                | EigenGeraet::AufAb(_) => true,
+                | EigenGeraet::AufAb(_)
+                | EigenGeraet::LfoTool(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -432,6 +454,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Clipper => clip_param::bereich(id),
         EigenArt::Transient => transient_param::bereich(id),
         EigenArt::AufAb => aufab_param::bereich(id),
+        EigenArt::LfoTool => lfo_param::bereich(id),
     }
 }
 
@@ -461,6 +484,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Clipper => clip_param::name(id).map(str::to_string),
         EigenArt::Transient => transient_param::name(id).map(str::to_string),
         EigenArt::AufAb => aufab_param::name(id),
+        EigenArt::LfoTool => lfo_param::name(id).map(str::to_string),
     }
 }
 

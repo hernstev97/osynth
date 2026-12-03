@@ -1179,6 +1179,20 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                 fuss_anteil: None,
                 fuss_rechts: "EIGEN".into(),
             },
+            Eg::LfoTool(l) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen {
+                    "UMGANGEN".into()
+                } else if l.sync {
+                    format!("A-LINIE · {}", l.rate_sync.name().to_uppercase())
+                } else {
+                    format!("A-LINIE · {:.1} HZ", l.rate_hz)
+                },
+                fuss_anteil: Some(l.tiefe.clamp(0.0, 1.0) as f32),
+                fuss_rechts: format!("TIEFE {:.0}%", l.tiefe * 100.0),
+            },
         }
     } else {
         RackKlammerInfo {

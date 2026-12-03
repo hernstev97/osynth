@@ -1132,7 +1132,7 @@ impl Kern {
                 let _ = schieben(ev, *e);
             }
             d.parameter.clear();
-            if d.instrument {
+            if d.instrument || instanz.geteilt().art.empfaengt_midi() {
                 for e in &k.midi.ev {
                     let _ = schieben(ev, *e);
                 }

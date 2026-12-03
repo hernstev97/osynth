@@ -57,6 +57,8 @@ mod ebene;
 pub mod eq;
 pub mod kompressor;
 pub mod kurve;
+// OSY-112: LFO-Tool (Kurvenformer, Trance-Gate, Filter & Pan)
+pub mod lfo;
 pub mod limiter;
 // Limiter (OSY-60) und Multiband-Dynamik (OSY-61) im Aussehen ihrer Vorbilder
 pub mod multiband;
@@ -292,6 +294,7 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Clipper => clipper::GRUNDGROESSE,
         EigenArt::Transient => transient::GRUNDGROESSE,
         EigenArt::AufAb => aufab::GRUNDGROESSE,
+        EigenArt::LfoTool => lfo::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -307,6 +310,7 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Clipper => clipper::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::Transient => transient::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::AufAb => aufab::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::LfoTool => lfo::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -775,6 +779,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Clipper(c)) => clipper::fenster(&mut kind, c, &u),
         Some(EigenGeraet::Transient(t)) => transient::fenster(&mut kind, t, &u),
         Some(EigenGeraet::AufAb(a)) => aufab::fenster(&mut kind, a, &u),
+        Some(EigenGeraet::LfoTool(l)) => lfo::fenster(&mut kind, l, &u),
         None => {}
     }
     zu
@@ -834,7 +839,7 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
 /// Geräte-Kette ein großes Fenster; Werkzeug, Clipper, Transient-Shaper und Überdreht sind direkt
 /// in der Geräte-Kette vollständig bedienbar.
 pub fn hat_detailfenster(art: EigenArt) -> bool {
-    matches!(art, EigenArt::KanalEq | EigenArt::Kompressor | EigenArt::Limiter | EigenArt::Multiband | EigenArt::Sampler)
+    matches!(art, EigenArt::KanalEq | EigenArt::Kompressor | EigenArt::Limiter | EigenArt::Multiband | EigenArt::Sampler | EigenArt::LfoTool)
 }
 
 /// Breite eines eigenen Geräts in der Geräte-Kette; `None` bei fremden Plugins.
@@ -849,6 +854,7 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Clipper => clipper::KURZ_BREITE,
         EigenArt::Transient => transient::KURZ_BREITE,
         EigenArt::AufAb => aufab::KURZ_BREITE,
+        EigenArt::LfoTool => lfo::KURZ_BREITE,
     })
 }
 
@@ -870,6 +876,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Clipper(c)) => clipper::kurz(ui, rect, c, &u),
         Some(EigenGeraet::Transient(t)) => transient::kurz(ui, rect, t, &u),
         Some(EigenGeraet::AufAb(a)) => aufab::kurz(ui, rect, a, &u),
+        Some(EigenGeraet::LfoTool(l)) => lfo::kurz(ui, rect, l, &u),
         None => {}
     }
 }
