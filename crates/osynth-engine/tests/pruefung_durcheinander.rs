@@ -218,6 +218,10 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             (_, Some((_, osynth_modell::aufab_param::PEGEL))) => n * 0.5,
             _ => n,
         },
+        EigenArt::LfoTool => match id {
+            osynth_modell::lfo_param::FILTER_RESO => n * 0.45,
+            _ => n,
+        },
     }
 }
 
