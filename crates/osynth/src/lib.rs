@@ -8,6 +8,7 @@
 //! * `sitzung`: Paket D
 pub mod theme;
 pub mod dotmatrix;
+pub mod analog_rack;
 pub mod zustand;
 // Paket C2
 pub mod widgets;

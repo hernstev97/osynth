@@ -1434,10 +1434,18 @@ fn geraet(
     // Sidechain oben im Gerät (Logic: Menü im Kopf des Plugins)
     let (sc_sichtbar, sc_bedienbar) = sidechain_feld(pl, status);
     if sc_sichtbar {
-        let sc_pad = if klammer.ist_analog { 6.0 } else { 0.0 };
-        let r = Rect::from_min_size(pos2(koerper.left() + sc_pad, y + if klammer.ist_analog { 4.0 } else { 0.0 }), vec2(koerper.width() - 2.0 * sc_pad, theme::H_M));
-        sidechain_zeile(ui, r, id.with("sidechain"), pl, sc_wahl, sc_bedienbar);
-        y = r.bottom() + 6.0;
+        if klammer.ist_analog {
+            let sc_band = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), theme::H_M + 8.0));
+            p.rect_filled(sc_band, 0.0, theme::rack_rail_bg());
+            malen::hlinie(&p, sc_band.left(), sc_band.right(), sc_band.bottom() - lb, theme::hair());
+            let r = Rect::from_min_size(pos2(koerper.left() + 6.0, y + 4.0), vec2(koerper.width() - 12.0, theme::H_M));
+            sidechain_zeile(ui, r, id.with("sidechain"), pl, sc_wahl, sc_bedienbar);
+            y = sc_band.bottom();
+        } else {
+            let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), theme::H_M));
+            sidechain_zeile(ui, r, id.with("sidechain"), pl, sc_wahl, sc_bedienbar);
+            y = r.bottom() + 6.0;
+        }
     }
     match zustand {
         Some(z @ (PluginZustand::Neustart | PluginZustand::Fehler(_))) => {

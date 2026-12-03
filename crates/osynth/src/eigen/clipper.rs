@@ -1,16 +1,14 @@
-//! Oberfläche des Clippers (OSY-108), flach im Designsystem von OSYNTH.
+//! Oberfläche des Clippers (OSY-108) als farbiges 1:1-Analog-Hardware-Modul (Rostrot / Kupfer-Oxid).
 //!
-//! Großes Fenster: oben der laufende Verlauf (Spitzen am Eingang, Decke als Linie, das
-//! Abgeschnittene rot darüber) und rechts die Kennlinie; darunter die vier Regler Eingang,
-//! Decke, Weichheit, Ausgang; unten Überabtastung, „Pegel angleichen“ und die Messwerte
-//! (abgeschnittener Pegel, wahre Spitze am Ausgang, Latenz).
-//! Kurzfassung in der Geräte-Kette: Decke, Eingang, Form und ein kleiner Verlauf.
-//!
-//! Den Aufbau hat das Vorbild (Verlauf, Kennlinie, wenige Regler), das Aussehen ist das von
-//! OSYNTH (Stevens Entscheidung vom 2.12.).
-use super::bedien::{self, FELD_H, REGLER_H, ReglerDaten};
+//! Sowohl im großen Fenster als auch in der Geräte-Kette läuft dieselbe prozedurale
+//! Rostrot-Frontplatte aus [`crate::analog_rack`] (0 Live-Blur, 0 Hz Idle-Repaints):
+//! 4 schwarze Rack-Langlöcher, eingelassene 12-Segment-Clip-LED-Leiste, OLED-Verlauf &
+//! -Kennlinie, vier massive schwarze Bakelit-Potis (Eingang, Decke, Weichheit, Ausgang),
+//! Chickenhead-Überabtastungsschalter, verchromter Kippschalter („Pegel angleichen“) und
+//! glühendes Opal-Weiß-Pilot-Lämpchen.
 use super::klein::{self, Punkt};
 use super::{Umfeld, kurve};
+use crate::analog_rack::{self, LampeArt, PlattenStil, PotiArt, PotiOpt};
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Ui, pos2, vec2};
@@ -21,7 +19,7 @@ pub const GRUNDGROESSE: egui::Vec2 = vec2(600.0, 304.0);
 /// Mindestgröße (ohne Fensterkopf)
 pub const MINDESTGROESSE: egui::Vec2 = vec2(520.0, 250.0);
 /// Breite im Geräte-Bereich (OSY-118: vollständig direkt bedienbar, kein eigenes Fenster nötig)
-pub const KURZ_BREITE: f32 = 500.0;
+pub const KURZ_BREITE: f32 = 468.0;
 
 /// So viele Sekunden zeigt der Verlauf
 const DAUER_S: f32 = 4.0;
@@ -45,7 +43,6 @@ fn stand_lesen(ctx: &egui::Context, u: &Umfeld) -> Stand {
     let id = Id::unique(("osynth-clipper-stand", u.plugin_id));
     let mut s: Stand = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let dt = ctx.input(|i| i.stable_dt).min(0.1);
-    // 12 dB je Sekunde zurück: Man sieht, wie viel zuletzt abgeschnitten wurde
     s.abgeschnitten_db = (s.abgeschnitten_db - 12.0 * dt).max(0.0);
     if let Some(tp) = &mut s.tp_db {
         *tp -= 12.0 * dt;
@@ -69,55 +66,53 @@ fn form_text(weichheit: f64) -> String {
     if weichheit < 0.005 { "Hart".to_string() } else { format!("Weich {} %", theme::zahl(weichheit * 100.0, 0)) }
 }
 
-/// Verlauf: Spitzen am Eingang (rot, wo sie über dem liegen, was die Kennlinie daraus macht),
-/// davor die Spitzen nach der Kennlinie, die Decke als Linie.
+/// Verlauf im eingelassenen dunklen Oszilloskop-Glas: Spitzen am Eingang (rot, was abgeschnitten
+/// wird), Ausgang warmweiß davor, Decke in Signal-Orange.
 fn verlauf_zeichnen(ui: &mut Ui, feld: Rect, id: Id, punkte: &[Punkt], decke_db: f32, u: &Umfeld, beschriften: bool) {
     let ppp = ui.pixels_per_point();
     let feld = kurve::auf_pixel(feld, ppp);
     let resp = ui.interact(feld, id, Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Clipper Verlauf"));
     let p = ui.painter().clone();
-    p.rect_filled(feld, theme::ecke_m(), theme::well());
-    let pc = kurve::beschnitten(ui, feld);
+    analog_rack::glas_feld(&p, feld);
+    let pc = kurve::beschnitten(ui, feld.shrink(theme::linie(ppp)));
     let y_von = |db: f32| feld.top() + ((OBEN_DB - db) / (OBEN_DB - UNTEN_DB)).clamp(0.0, 1.0) * feld.height();
     for db in [0.0f32, -12.0, -24.0] {
-        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::grid());
+        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::DM_OFF);
     }
     if punkte.len() > 1 {
         let ein = klein::kurve_aus(feld, punkte, |q| y_von(klein::db_von(q.0)));
         let aus = klein::kurve_aus(feld, punkte, |q| y_von(klein::db_von(q.1)));
-        // erst der Eingang in Rot, dann der Ausgang deckend davor: Rot bleibt nur, was fehlt
         if !u.umgangen {
-            kurve::flaeche(&pc, &ein, feld.bottom(), theme::deckend(theme::red(), 0.85));
+            kurve::flaeche(&pc, &ein, feld.bottom(), theme::deckend(theme::DM_RED, 0.85));
         }
-        kurve::flaeche(&pc, &aus, feld.bottom(), if u.umgangen { theme::t_aus() } else { theme::section() });
-        kurve::linie(&pc, &aus, theme::linie(ppp), if u.umgangen { theme::t_3() } else { theme::limiter_ein() });
+        kurve::flaeche(&pc, &aus, feld.bottom(), theme::deckend(if u.umgangen { theme::t_aus() } else { theme::DM_WHITE }, 0.20));
+        kurve::linie(&pc, &aus, theme::linie(ppp), if u.umgangen { theme::t_3() } else { theme::DM_WHITE });
     }
     if beschriften {
         for db in [0.0f32, -12.0, -24.0] {
-            pc.text(pos2(feld.left() + theme::abstand::XS, y_von(db) - theme::abstand::XXS), Align2::LEFT_BOTTOM, theme::zahl(db as f64, 0), theme::schrift(theme::FS_MIKRO), theme::t_2());
+            pc.text(pos2(feld.left() + theme::abstand::XS, y_von(db) - theme::abstand::XXS), Align2::LEFT_BOTTOM, theme::zahl(db as f64, 0), theme::schrift(theme::FS_MIKRO), theme::DM_WHITE.gamma_multiply(0.55));
         }
     }
     let y_decke = theme::snap(y_von(decke_db), ppp);
-    pc.line_segment([pos2(feld.left(), y_decke), pos2(feld.right(), y_decke)], theme::strich(ppp, if u.umgangen { theme::t_3() } else { theme::akzent() }));
+    pc.line_segment([pos2(feld.left(), y_decke), pos2(feld.right(), y_decke)], theme::strich(ppp, if u.umgangen { theme::t_3() } else { theme::SIGNAL_ORANGE }));
 }
 
-/// Kennlinie: Ausgang über Eingang in dB bezogen auf die Decke, dazu ein Punkt für die letzte Spitze.
+/// Kennlinie im eingelassenen dunklen Glas: Ausgang über Eingang bezogen auf die Decke.
 fn kennlinie_zeichnen(ui: &mut Ui, feld: Rect, id: Id, e: &ClipEinstellung, letzte: Option<f32>, u: &Umfeld, latenz: &str) {
     let ppp = ui.pixels_per_point();
     let feld = kurve::auf_pixel(feld, ppp);
     let resp = ui.interact(feld, id, Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, format!("Clipper Kennlinie: {}", form_text(e.weichheit))));
     let p = ui.painter().clone();
-    p.rect_filled(feld, theme::ecke_m(), theme::well());
-    let pc = kurve::beschnitten(ui, feld);
+    analog_rack::glas_feld(&p, feld);
+    let pc = kurve::beschnitten(ui, feld.shrink(theme::linie(ppp)));
     let spanne = KENN_BIS_DB - KENN_VON_DB;
     let x_von = |db: f32| feld.left() + ((db - KENN_VON_DB) / spanne).clamp(0.0, 1.0) * feld.width();
     let y_von = |db: f32| feld.bottom() - ((db - KENN_VON_DB) / spanne).clamp(0.0, 1.0) * feld.height();
-    // Decke (0 dB) in beiden Richtungen und die Gerade „unverändert“
-    widgets::linie_h(&pc, feld.left(), feld.right(), y_von(0.0), theme::grid());
-    widgets::linie_v(&pc, x_von(0.0), feld.top(), feld.bottom(), theme::grid());
-    pc.line_segment([pos2(x_von(KENN_VON_DB), y_von(KENN_VON_DB)), pos2(x_von(KENN_BIS_DB), y_von(KENN_BIS_DB))], theme::strich(ppp, theme::hair()));
+    widgets::linie_h(&pc, feld.left(), feld.right(), y_von(0.0), theme::DM_OFF);
+    widgets::linie_v(&pc, x_von(0.0), feld.top(), feld.bottom(), theme::DM_OFF);
+    pc.line_segment([pos2(x_von(KENN_VON_DB), y_von(KENN_VON_DB)), pos2(x_von(KENN_BIS_DB), y_von(KENN_BIS_DB))], theme::strich(ppp, theme::DM_WHITE.gamma_multiply(0.22)));
     let kurve_db = |ein_db: f32| 20.0 * (osynth_modell::clip_kennlinie(10f64.powf(ein_db as f64 / 20.0), e.weichheit).max(1.0e-6)).log10() as f32;
     let schritte = (feld.width() / 2.0).max(8.0) as usize;
     let linie: Vec<Pos2> = (0..=schritte)
@@ -126,39 +121,59 @@ fn kennlinie_zeichnen(ui: &mut Ui, feld: Rect, id: Id, e: &ClipEinstellung, letz
             pos2(x_von(ein), y_von(kurve_db(ein)))
         })
         .collect();
-    kurve::linie(&pc, &linie, theme::linie_stark(ppp), if u.umgangen { theme::t_3() } else { theme::akzent() });
-    // letzte Spitze am Eingang als Punkt auf der Kurve
+    kurve::linie(&pc, &linie, theme::linie_stark(ppp), if u.umgangen { theme::t_3() } else { theme::SIGNAL_ORANGE });
     if let Some(ein) = letzte.filter(|v| *v > KENN_VON_DB && !u.umgangen) {
         let ein = ein.min(KENN_BIS_DB);
-        pc.circle_filled(pos2(x_von(ein), y_von(kurve_db(ein))), theme::RADIUS_M, theme::t_hi());
+        pc.circle_filled(pos2(x_von(ein), y_von(kurve_db(ein))), theme::RADIUS_M, theme::DM_WHITE);
     }
-    pc.text(pos2(feld.left() + theme::abstand::S, feld.top() + theme::abstand::S), Align2::LEFT_TOP, form_text(e.weichheit), theme::schrift(theme::FS_KLEIN), theme::t_2());
-    pc.text(pos2(feld.right() - theme::abstand::S, feld.bottom() - theme::abstand::S), Align2::RIGHT_BOTTOM, latenz, theme::schrift(theme::FS_KLEIN), theme::t_3());
+    pc.text(pos2(feld.left() + theme::abstand::S, feld.top() + theme::abstand::XS), Align2::LEFT_TOP, form_text(e.weichheit), theme::schrift_medium(theme::FS_MIKRO), theme::DM_WHITE.gamma_multiply(0.85));
+    if feld.height() >= 60.0 {
+        pc.text(pos2(feld.right() - theme::abstand::S, feld.bottom() - theme::abstand::XS), Align2::RIGHT_BOTTOM, latenz, theme::schrift(theme::FS_MIKRO), theme::DM_WHITE.gamma_multiply(0.52));
+    }
 }
 
 /// Großes Fenster des Clippers.
 pub fn fenster(ui: &mut Ui, e: &mut ClipEinstellung, u: &Umfeld) {
-    inhalt(ui, ui.max_rect(), e, u, theme::abstand::XL, "osynth-clipper");
+    inhalt(ui, ui.max_rect(), e, u, "osynth-clipper");
 }
 
-fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, pad: f32, salz: &str) {
+fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, salz: &str) {
     let id = Id::unique((salz, u.plugin_id));
     let ctx = ui.ctx().clone();
     let stand = stand_lesen(&ctx, u);
     let punkte = klein::verlauf_lesen(u.geteilt.map(|g| &g.anzeige.clipper.verlauf), DAUER_S);
+    let stil = PlattenStil::ROSTROT;
 
-    let inhalt = gesamt.shrink(pad);
-    if inhalt.width() < 160.0 || inhalt.height() < 120.0 {
+    // 1. Farbige 1:1-Rostrot-Frontplatte (Kupfer-Oxid) + 4 Rack-Langlöcher
+    let p_bg = ui.painter().clone();
+    analog_rack::frontplatte(&p_bg, &ctx, gesamt, &stil);
+    analog_rack::langloecher_ecken(&p_bg, gesamt, theme::abstand::L, theme::abstand::M);
+
+    let innen = gesamt.shrink2(vec2(theme::abstand::XL, theme::abstand::M));
+    if innen.width() < 160.0 || innen.height() < 120.0 {
         return;
     }
-    let eng = inhalt.height() < 200.0;
-    let luecke = if eng { theme::abstand::S } else { theme::abstand::L };
-    // unten: Regler und Schalter; darüber, was an Höhe bleibt, die beiden Anzeigen
-    let unten_h = REGLER_H + luecke + FELD_H;
-    let anzeige = Rect::from_min_max(inhalt.min, pos2(inhalt.right(), (inhalt.bottom() - unten_h - luecke).max(inhalt.top() + 36.0)));
-    let kenn_b = anzeige.height().min(anzeige.width() * 0.3);
+    let eng = innen.height() < 230.0;
+    let gap = if eng { theme::abstand::XS } else { theme::abstand::S };
+
+    // 2. Obere 12-Segment-Clip-LED-Leiste
+    let led_h = if eng { 13.0 } else { 15.0 };
+    let led_y = innen.top() + theme::abstand::XXS;
+    analog_rack::siebdruck(&p_bg, pos2(innen.left() + theme::abstand::M, led_y + led_h * 0.5), Align2::LEFT_CENTER, "CLIP", false, &stil, u.umgangen);
+    let led_r = Rect::from_min_max(pos2(innen.left() + 42.0, led_y), pos2(innen.right() - theme::abstand::M, led_y + led_h));
+    analog_rack::clip_led_zeile(&p_bg, led_r, (stand.abgeschnitten_db / 12.0).clamp(0.0, 1.0), u.umgangen);
+
+    // Höhenaufteilung: unterste Hardware-Zeile + mittlere 4 Bakelit-Potis + verbleibende Glas-Anzeige
+    let unten_h = if eng { 46.0 } else { 54.0 };
+    let poti_h = if eng { 74.0 } else { 86.0 };
+    let anzeige_top = led_r.bottom() + gap;
+    let anzeige_bot = (innen.bottom() - unten_h - gap - poti_h - gap).max(anzeige_top + 42.0);
+    let anzeige = Rect::from_min_max(pos2(innen.left(), anzeige_top), pos2(innen.right(), anzeige_bot));
+
+    let kenn_b = (anzeige.height() * 1.15).clamp(64.0, anzeige.width() * 0.30);
     let kenn = Rect::from_min_max(pos2(anzeige.right() - kenn_b, anzeige.top()), anzeige.max);
-    let verlauf = Rect::from_min_max(anzeige.min, pos2(kenn.left() - theme::abstand::M, anzeige.bottom()));
+    let verlauf = Rect::from_min_max(anzeige.min, pos2(kenn.left() - theme::abstand::S, anzeige.bottom()));
+
     let decke_gezeigt = super::zeigen(&ctx, u.plugin_id, clip_param::DECKE, clip_param::bereich(clip_param::DECKE).unwrap().normiert(e.decke_db));
     let decke_db = clip_param::bereich(clip_param::DECKE).unwrap().wert(decke_gezeigt) as f32;
     verlauf_zeichnen(ui, verlauf, id.with("verlauf"), &punkte, decke_db, u, verlauf.height() >= 64.0);
@@ -167,83 +182,149 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, pad: f
     let latenz = klein::latenz_text(osynth_geraete::clipper::latenz_samples(e, sr), sr);
     kennlinie_zeichnen(ui, kenn, id.with("kennlinie"), e, letzte, u, &latenz);
 
-    // Regler: Eingang, Decke, Weichheit, Ausgang
-    let y0 = anzeige.bottom() + luecke;
-    let spalte = (inhalt.width() - 3.0 * theme::abstand::M) / 4.0;
-    let platz = |i: usize| Rect::from_min_size(pos2(inhalt.left() + i as f32 * (spalte + theme::abstand::M), y0), vec2(spalte, REGLER_H));
-    let eingang_text = klein::db_mit_vorzeichen(e.eingang_db);
-    let ausgang_text = klein::db_mit_vorzeichen(e.ausgang_db);
-    let form = form_text(e.weichheit);
-    let regler: [(u32, &str, &str, f64, Option<&str>, bool); 4] = [
-        (clip_param::EINGANG, "Eingang", "Eingang", e.eingang_db, Some(&eingang_text), true),
-        (clip_param::DECKE, "Decke", "Decke", e.decke_db, None, false),
-        (clip_param::WEICHHEIT, "Weichheit", "Weichheit", e.weichheit, Some(&form), false),
-        (clip_param::AUSGANG, "Ausgang", "Ausgang", e.ausgang_db, Some(&ausgang_text), true),
+    // 3. Vier massive schwarze Bakelit-Potis (EINGANG, DECKE, WEICHHEIT, AUSGANG)
+    let y_poti = anzeige.bottom() + gap;
+    let spalte = (innen.width() - 3.0 * theme::abstand::S) / 4.0;
+    let poti_r = if eng { 16.5 } else { 20.5 };
+    let regler: [(u32, &str, &str, f64, bool); 4] = [
+        (clip_param::EINGANG, "Eingang", "EINGANG", e.eingang_db, true),
+        (clip_param::DECKE, "Decke", "DECKE", e.decke_db, false),
+        (clip_param::WEICHHEIT, "Weichheit", "WEICH", e.weichheit, false),
+        (clip_param::AUSGANG, "Ausgang", "AUSGANG", e.ausgang_db, true),
     ];
-    for (i, (param_id, name, hilfe, modell, ersatz, zweipolig)) in regler.into_iter().enumerate() {
-        let a = bedien::regler(
+    for (i, (param_id, name, aufdruck, modell, zweipolig)) in regler.into_iter().enumerate() {
+        let zelle = Rect::from_min_size(pos2(innen.left() + i as f32 * (spalte + theme::abstand::S), y_poti), vec2(spalte, poti_h));
+        let bereich = clip_param::bereich(param_id).unwrap();
+        let gezeigt = super::zeigen(&ctx, u.plugin_id, param_id, bereich.normiert(modell));
+        let mut wert_norm = gezeigt;
+        let info_wert = bereich.wert(gezeigt);
+        let mitte = pos2(zelle.center().x, zelle.top() + poti_r + theme::abstand::M);
+        let hit = Rect::from_center_size(mitte, vec2(poti_r * 2.4, poti_r * 2.4));
+        let mut opt = PotiOpt::neu(&stil);
+        opt.zweipolig = zweipolig;
+        opt.gedimmt = u.umgangen;
+        opt.striche = 11;
+        let resp = analog_rack::hardware_poti(
             ui,
-            platz(i),
+            hit,
+            mitte,
+            poti_r,
             id.with(("regler", param_id)),
-            &ReglerDaten {
-                plugin_id: u.plugin_id,
-                param_id,
-                name,
-                hilfe,
-                bereich: clip_param::bereich(param_id).unwrap(),
-                modell,
-                farbe: if param_id == clip_param::DECKE { theme::akzent() } else { theme::knob_value() },
-                zweipolig,
-                gedimmt: u.umgangen,
-                ersatz,
-            },
+            name,
+            info_wert,
+            &mut wert_norm,
+            bereich.normiert(bereich.standard),
+            PotiArt::BakelitMassiv,
+            &opt,
         );
-        if let Some(v) = a.neu {
+        if (wert_norm - gezeigt).abs() > 1e-12 {
+            let v = bereich.wert(wert_norm);
             match param_id {
                 clip_param::EINGANG => e.eingang_db = v,
                 clip_param::DECKE => e.decke_db = v,
                 clip_param::WEICHHEIT => e.weichheit = v,
                 _ => e.ausgang_db = v,
             }
+            super::bedient(&ctx, &resp, u.plugin_id, param_id, gezeigt, wert_norm);
+        } else if resp.dragged() || resp.drag_stopped() {
+            super::bedient(&ctx, &resp, u.plugin_id, param_id, gezeigt, gezeigt);
         }
+        let angezeigter_wert = bereich.wert(wert_norm);
+        let wert_txt = match param_id {
+            clip_param::EINGANG | clip_param::AUSGANG => klein::db_mit_vorzeichen(angezeigter_wert),
+            clip_param::WEICHHEIT => form_text(angezeigter_wert),
+            _ => bereich.text(angezeigter_wert),
+        };
+        let p = ui.painter();
+        let lbl_y = mitte.y + poti_r + theme::abstand::S + 1.0;
+        analog_rack::siebdruck(p, pos2(zelle.center().x, lbl_y), Align2::CENTER_CENTER, aufdruck, true, &stil, u.umgangen);
+        let kapsel = Rect::from_center_size(pos2(zelle.center().x, lbl_y + theme::abstand::L + 1.0), vec2((spalte - theme::abstand::S).min(78.0), 14.0));
+        analog_rack::wert_kapsel(p, kapsel, &wert_txt, if param_id == clip_param::DECKE && !u.umgangen { Some(theme::SIGNAL_ORANGE) } else { None }, &stil);
     }
 
-    // unterste Zeile: Überabtastung, Pegel angleichen, Messwerte
-    let y1 = y0 + REGLER_H + luecke;
-    let ue_r = Rect::from_min_size(pos2(inhalt.left(), y1), vec2(spalte.clamp(104.0, 132.0), FELD_H));
+    // 4. Untere Hardware-Leiste: Chickenhead (Überabt.), Chrom-Kippschalter (Angleichen), Messwerte & Opal-Pilot-Licht
+    let y_unten = y_poti + poti_h + gap;
+    let unten = Rect::from_min_max(pos2(innen.left(), y_unten), pos2(innen.right(), (y_unten + unten_h).min(innen.bottom())));
+    let cy = unten.center().y;
+
+    // 4a. Chickenhead-Drehschalter für Überabtastung
     let namen: Vec<String> = ClipUeberabtastung::NAMEN.iter().map(|n| if *n == "Aus" { "Überabt. aus".to_string() } else { format!("Überabt. {n}") }).collect();
     let namen_ref: Vec<&str> = namen.iter().map(String::as_str).collect();
-    if let Some(i) = bedien::auswahl(ui, ue_r, id.with("ueberabtastung"), "Überabtastung", &namen_ref, e.ueberabtastung as usize) {
+    let kurz_stufen: [&str; 3] = ["AUS", "4×", "16×"];
+    let ch_r = if eng { 10.5 } else { 12.5 };
+    let ch_c = pos2(unten.left() + 34.0, cy + 4.0);
+    if let Some(i) = analog_rack::chickenhead_auswahl(
+        ui,
+        ch_c,
+        ch_r,
+        id.with("ueberabtastung"),
+        "Überabtastung",
+        &kurz_stufen,
+        &namen_ref,
+        e.ueberabtastung as usize,
+        &stil,
+        false,
+    ) {
         e.ueberabtastung = ClipUeberabtastung::aus_index(i);
     }
-    let an_b = if inhalt.width() < 520.0 { 112.0 } else { 128.0 };
-    let an_r = Rect::from_min_size(pos2(ue_r.right() + theme::abstand::S, y1), vec2(an_b, FELD_H));
-    klein::auto_schalter(
+    analog_rack::siebdruck(ui.painter(), pos2(ch_c.x, unten.bottom() - 1.0), Align2::CENTER_BOTTOM, "ÜBERABT.", false, &stil, u.umgangen);
+
+    // 4b. Verchromter Kippschalter „Pegel angleichen“ mit Automation-Naht
+    let kipp_c = pos2(ch_c.x + 56.0, cy);
+    let ang_gezeigt = super::zeigen(&ctx, u.plugin_id, clip_param::ANGLEICHEN, if e.angleichen { 1.0 } else { 0.0 });
+    let ang_an = ang_gezeigt >= 0.5;
+    let kipp_resp = analog_rack::kippschalter(
         ui,
-        an_r,
+        kipp_c,
         id.with("angleichen"),
-        "Pegel angleichen",
+        ang_an,
+        "ANGL.",
+        "AUS",
+        stil.tinte_sub,
         "Pegel angleichen: nimmt die Eingangsverstärkung am Ausgang wieder weg",
-        u,
-        clip_param::ANGLEICHEN,
-        &mut e.angleichen,
     );
-    // Messwerte rechtsbündig: abgeschnittener Pegel und wahre Spitze am Ausgang
+    if kipp_resp.clicked() {
+        let neu = !ang_an;
+        e.angleichen = neu;
+        super::bedient(&ctx, &kipp_resp, u.plugin_id, clip_param::ANGLEICHEN, ang_gezeigt, if neu { 1.0 } else { 0.0 });
+    }
+
+    // 4c. Glühendes Opal-Weiß-Pilot-Lämpchen unten rechts
+    let lampe_c = pos2(unten.right() - 16.0, cy);
+    analog_rack::pilot_lampe(ui.painter(), &ctx, lampe_c, if eng { 6.5 } else { 7.5 }, LampeArt::OpalWeiss, !u.umgangen);
+
+    // 4d. Messwerte + Typenaufdruck zwischen Kippschalter und Pilot-Lämpchen
     let ab = if stand.abgeschnitten_db > 0.05 && !u.umgangen { format!("−{} dB", theme::zahl(stand.abgeschnitten_db as f64, 1)) } else { "0,0 dB".to_string() };
     let tp = match stand.tp_db.filter(|_| !u.umgangen) {
         Some(v) => format!("{} dBTP", theme::zahl(v as f64, 1)),
         None => "–".to_string(),
     };
-    let cy = y1 + FELD_H / 2.0;
-    let links_grenze = an_r.right() + theme::abstand::M;
-    let wert_luecke = if inhalt.width() < 520.0 { theme::abstand::M } else { theme::abstand::XL };
-    let x_tp = klein::wert_rechts(ui, pos2(inhalt.right(), cy), "Spitze", &tp, if stand.tp_db.is_some_and(|v| v > 0.0) && !u.umgangen { theme::amber() } else { theme::t_2() });
-    let ab_name = if x_tp - links_grenze < 165.0 { "Clip" } else { "Abgeschnitten" };
-    let x_ab = klein::wert_rechts(ui, pos2(x_tp - wert_luecke, cy), ab_name, &ab, if stand.abgeschnitten_db > 0.05 && !u.umgangen { theme::red() } else { theme::t_2() });
-    for (name, wert, von, bis) in [("Spitze", &tp, x_tp, inhalt.right()), ("Abgeschnitten", &ab, x_ab.max(links_grenze), x_tp - wert_luecke)] {
-        let beschriftung = format!("{name}: {wert}");
-        ui.interact(Rect::from_min_max(pos2(von, y1), pos2(bis.max(von + 1.0), y1 + FELD_H)), id.with(("wert", name)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &beschriftung));
+    let rechts_limit = lampe_c.x - 18.0;
+    let kapsel_h = 16.0;
+    let tp_b = 74.0;
+    let ab_b = 72.0;
+    let tp_r = Rect::from_min_size(pos2(rechts_limit - tp_b, cy - 1.0), vec2(tp_b, kapsel_h));
+    let ab_r = Rect::from_min_size(pos2(tp_r.left() - theme::abstand::S - ab_b, cy - 1.0), vec2(ab_b, kapsel_h));
+    {
+        let p = ui.painter();
+        analog_rack::siebdruck(p, pos2(ab_r.center().x, ab_r.top() - 7.0), Align2::CENTER_CENTER, "ABGESCHN.", false, &stil, u.umgangen);
+        analog_rack::siebdruck(p, pos2(tp_r.center().x, tp_r.top() - 7.0), Align2::CENTER_CENTER, "SPITZE", false, &stil, u.umgangen);
+        analog_rack::wert_kapsel(p, ab_r, &ab, if stand.abgeschnitten_db > 0.05 && !u.umgangen { Some(theme::DM_RED) } else { None }, &stil);
+        analog_rack::wert_kapsel(p, tp_r, &tp, if stand.tp_db.is_some_and(|v| v > 0.0) && !u.umgangen { Some(theme::SIGNAL_OCHRE) } else { None }, &stil);
+
+        // Eigenständiger OSYNTH Hardware-Typenaufdruck links neben den Messwerten, wenn Platz ist
+        let schild_l = kipp_c.x + 28.0;
+        let schild_r = ab_r.left() - theme::abstand::M;
+        if schild_r - schild_l >= 88.0 {
+            analog_rack::siebdruck(p, pos2(schild_l, cy - 5.0), Align2::LEFT_CENTER, "OSY-108 · CLIPPER", true, &stil, false);
+            analog_rack::siebdruck(p, pos2(schild_l, cy + 7.0), Align2::LEFT_CENTER, "KUPFER-OXID · ADAA1", false, &stil, false);
+        }
     }
+    for (name, wert, r) in [("Spitze", &tp, tp_r), ("Abgeschnitten", &ab, ab_r)] {
+        let beschriftung = format!("{name}: {wert}");
+        ui.interact(r, id.with(("wert", name)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &beschriftung));
+    }
+
     if klein::verlauf_bewegt(&punkte) {
         ctx.request_repaint();
     }
@@ -251,7 +332,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, pad: f
 
 /// Vollständig bedienbare Form im Geräte-Bereich (OSY-118).
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut ClipEinstellung, u: &Umfeld) {
-    inhalt(ui, rect, e, u, 0.0, "osynth-clipper-kurz");
+    inhalt(ui, rect, e, u, "osynth-clipper-kurz");
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@
 //! Jeder Regler und Schalter mit Parameter-ID zeigt seinen Wert über [`super::zeigen`] und
 //! meldet Bewegungen über [`super::bedient`] (Naht für die Automation).
 use super::Umfeld;
+use crate::analog_rack::{self, LampeArt, PlattenStil, PotiArt, PotiOpt, VuModus};
 use crate::{theme, widgets};
 use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
 use osynth_geraete::kompressor::{KNIE_MAX_DB, kennlinie_db};
@@ -30,8 +31,8 @@ use std::sync::atomic::Ordering;
 use super::rack;
 use rack::{Marke, Mass, Palette};
 
-/// Breite der Kurzfassung in der Geräte-Kette (OSY-118: Schaltung, Pegelminderung, 6 Hauptregler, Schalter)
-pub const KURZ_BREITE: f32 = 384.0;
+/// Breite der Kurzfassung in der Geräte-Kette (OSY-118: farbige 1:1-Frontplatte, Glas-VU, 6 Bakelit-Potis, Schalter)
+pub const KURZ_BREITE: f32 = 412.0;
 /// Größe des großen Fensters beim ersten Öffnen (Punkte). Der Inhalt skaliert mit dem Fenster
 /// im festen Seitenverhältnis (Frontplatte eines Rack-Geräts).
 pub const GRUNDGROESSE: egui::Vec2 = egui::vec2(960.0, 628.0);
@@ -499,11 +500,19 @@ struct Eingabe {
     neu: bool,
 }
 
+fn poti_art_fuer_typ(typ: KompTyp) -> PotiArt {
+    match typ {
+        KompTyp::StudioVca | KompTyp::KlassikVca | KompTyp::BusVca => PotiArt::BakelitMassiv,
+        KompTyp::Opto | KompTyp::StudioFet | KompTyp::VintageFet | KompTyp::Digital => PotiArt::BakelitGeriffelt,
+    }
+}
+
 struct Bild<'a, 'b> {
     e: &'a mut KompEinstellung,
     u: &'a Umfeld<'b>,
     m: Mass,
     pal: Palette,
+    stil: PlattenStil,
     lauf: Lauf,
 }
 
@@ -600,7 +609,8 @@ impl Bild<'_, '_> {
         if zeigt_wert {
             let w = b.wert(self.gezeigt(&ctx, id));
             let t = b.text(runden(&b, w));
-            rack::text(p, m.p(x, y), Align2::CENTER_CENTER, &t, m.schrift_semibold(12.0), rack::mischen(self.pal.leuchte, Color32::WHITE, 0.25), 0.0);
+            let wert_col = if self.stil.ist_hell { self.stil.akzent } else { rack::mischen(self.pal.leuchte, Color32::WHITE, 0.25) };
+            rack::text(p, m.p(x, y), Align2::CENTER_CENTER, &t, m.schrift_semibold(12.0), wert_col, 0.0);
         } else {
             self.aufdruck(p, x, y, texte::regler(id), !aktiv);
         }
@@ -616,7 +626,8 @@ impl Bild<'_, '_> {
         let aktiv = frei.is_ok();
         let bild = rack::ReglerBild { mitte: self.m.p(x, y), radius: self.m.l(radius), s: self.m.s, halbwinkel, marken, einheit, zahl, aktiv, betont: false };
         let name = komp_param::name(id).unwrap_or_default();
-        let (resp, neu) = rack::regler(ui, &self.pal, self.id("regler").with(id), &bild, name, b.wert(gezeigt), gezeigt, b.normiert(b.standard), b.stufen());
+        let art = if id == komp_param::VERZERRUNG { PotiArt::Chickenhead } else { poti_art_fuer_typ(self.e.typ) };
+        let (resp, neu) = rack::regler_mit_art(ui, &self.pal, self.id("regler").with(id), &bild, name, b.wert(gezeigt), gezeigt, b.normiert(b.standard), b.stufen(), art);
         if aktiv {
             if neu != gezeigt {
                 setzen(self.e, id, runden(&b, b.wert(neu)));
@@ -665,8 +676,9 @@ impl Bild<'_, '_> {
     fn kopfzeile(&mut self, ui: &mut Ui) {
         let m = self.m;
         let p = ui.painter().clone();
-        rack::text(&p, m.p(lage::EINGANG_X, 35.0), Align2::CENTER_CENTER, texte::MARKE, m.schrift_bold(12.5), self.pal.druck, 2.4 * m.s);
-        rack::text(&p, m.p(lage::EINGANG_X, 51.5), Align2::CENTER_CENTER, &texte::GERAET.to_uppercase(), m.schrift_medium(7.5), self.pal.druck_2, 1.5 * m.s);
+        rack::text(&p, m.p(lage::EINGANG_X - 8.0, 35.0), Align2::CENTER_CENTER, texte::MARKE, m.schrift_bold(12.5), self.pal.druck, 2.4 * m.s);
+        rack::text(&p, m.p(lage::EINGANG_X - 8.0, 51.5), Align2::CENTER_CENTER, &texte::GERAET.to_uppercase(), m.schrift_medium(7.5), self.pal.druck_2, 1.5 * m.s);
+        analog_rack::pilot_lampe(&p, ui.ctx(), m.p(116.0, 42.5), m.l(6.8), LampeArt::JuwelRot, !self.u.umgangen);
 
         let (x, y, b, h) = lage::TYPEN;
         let luecke = 3.0;
@@ -991,7 +1003,7 @@ impl Bild<'_, '_> {
             let name = format!("Filterart {}", ScFilterTyp::NAMEN[i]);
             let resp = self.taste(ui, SC_FILTER_TYP, Some(i), r, &[], 11.0, &name);
             let rect = m.r(r.0, r.1, r.2, r.3);
-            let farbe = if i == jetzt { rack::mischen(self.pal.leuchte, Color32::WHITE, 0.22) } else { rack::mischen(self.pal.druck, self.pal.taste_unten, 0.18) };
+            let farbe = if i == jetzt { rack::mischen(self.pal.leuchte, Color32::WHITE, 0.24) } else { Color32::from_rgb(0xe8, 0xe4, 0xd8) };
             filter_zeichen(ui.painter(), rect.shrink2(vec2(m.l(3.6), m.l(6.5))).translate(vec2(0.0, if i == jetzt { m.l(0.6) } else { 0.0 })), typ, Stroke::new(m.l(1.5).max(1.2 / m.ppp), farbe));
             resp.on_hover_text(ScFilterTyp::NAMEN[i]);
         }
@@ -1045,10 +1057,12 @@ fn glatt(t: f32) -> f32 {
 }
 
 /// Inhalt des großen Fensters: füllt `ui.available_rect_before_wrap()`.
+/// Die farbige 1:1-Frontplatte wechselt live mit dem gewählten Schaltungstyp (`e.typ`).
 pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, Sense::hover());
-    let pal = rack::palette(ui.ctx());
+    let stil = PlattenStil::fuer_komp_typ(e.typ);
+    let pal = Palette::fuer_komp_typ(e.typ);
     let m = Mass::einpassen(rect, GRUNDGROESSE, ui.pixels_per_point());
     let lauf = lauf(ui.ctx(), u);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1056,12 +1070,12 @@ pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
     let ui = &mut ui;
     let p = ui.painter().clone();
     p.rect_filled(rect, 0.0, pal.hinter);
-    rack::frontplatte(&p, &pal, m.platte(GRUNDGROESSE), m.s);
+    rack::frontplatte_mit_stil(&p, &stil, m.platte(GRUNDGROESSE), m.s);
     let (y0, y1) = lage::RILLE_Y;
     for x in lage::RILLEN {
         rack::rille_v(&p, m.p(x, 0.0).x, m.p(0.0, y0).y, m.p(0.0, y1).y);
     }
-    let mut b = Bild { e, u, m, pal, lauf };
+    let mut b = Bild { e, u, m, pal, stil, lauf };
     b.kopfzeile(ui);
     b.pegelzug(ui, true);
     b.anzeige(ui);
@@ -1074,170 +1088,187 @@ pub fn fenster(ui: &mut Ui, e: &mut KompEinstellung, u: &Umfeld) {
 }
 
 // ---------------------------------------------------------------------------
-// Kurzfassung für die Geräte-Kette (flach, Version F)
+// Kurzfassung für die Geräte-Kette: Farbige 1:1-Analog-Frontplatte (live je KompTyp)
 // ---------------------------------------------------------------------------
 
-/// Höhe, die die Kurzfassung braucht (Punkte): Kopfzeile + zwei Reihen Regler
-pub const KURZ_HOEHE: f32 = 26.0 + 8.0 + 68.0 + 8.0 + 68.0;
-/// Obergrenze des Balkens der Pegelminderung in der Kurzfassung, dB
-const KURZ_MINDERUNG_DB: f32 = 20.0;
+/// Höhe, die die Kurzfassung im Standard-Bedientest braucht (Punkte)
+pub const KURZ_HOEHE: f32 = 236.0;
 
-/// Kurzfassung in der Geräte-Kette (OSY-118): oben Schaltung und Pegelminderung nebeneinander,
-/// darunter sechs Hauptregler (Schwelle, Ratio, Make-up; Attack, Release, Mix) und eine
-/// Schalterzeile (Auto Gain, Verzerrung, Limiter, Auto Release).
+/// Kurzfassung in der Geräte-Kette (OSY-118 + Master-Studie): farbige 1:1-Frontplatte
+/// (wechselt live mit `e.typ` über alle 7 Schaltungen), warm glühbirnen-hinterleuchtetes
+/// Glas-Analog-VU, rotes Glas-Juwel-Pilot-Licht, 6 Bakelit-Potis, VCA/OPTO/FET-Schnellwahl
+/// und Hardware-Schalterzeile.
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     use komp_param::*;
-    let rect = if rect.width() > KURZ_BREITE - 4.0 { rect.shrink2(vec2(10.0, 0.0)) } else { rect };
     let ctx = ui.ctx().clone();
     let lauf = lauf(&ctx, u);
     let id = Id::unique(("osynth-komp-kurz", u.plugin_id));
-    let ppp = ui.pixels_per_point();
-    let kante = |v: f32| (v * ppp).round() / ppp;
-    let mut y = rect.top();
-    let gap = theme::abstand::S;
+    let stil = PlattenStil::fuer_komp_typ(e.typ);
+    let poti_art = poti_art_fuer_typ(e.typ);
 
-    // Kopfzeile (26 pt): links Schaltung, rechts kompakte Pegelminderung mit Zahl
+    // 1. Randlose farbige 1:1-Frontplatte + 4 verchromte Eckschrauben
+    let p_bg = ui.painter().clone();
+    analog_rack::frontplatte(&p_bg, &ctx, rect, &stil);
+    analog_rack::schrauben_ecken(&p_bg, &ctx, rect, 9.0, 3.6);
+
+    let innen = rect.shrink2(vec2(12.0, 6.0));
+    if innen.width() < 160.0 || innen.height() < 120.0 {
+        return;
+    }
+    let eng = innen.height() < 208.0;
+    let gap = if eng { 4.0 } else { 6.0 };
+    let mut y = innen.top();
+
+    // 2. Kopfzeile: links Schaltungs-Auswahl + VCA/OPTO/FET + rotes Juwel, rechts beleuchtetes Glas-VU
+    let oben_h = if eng { 46.0 } else { 58.0 };
     {
+        let links_b = ((innen.width() - gap) * 0.45).clamp(146.0, 178.0);
         let gezeigt = super::zeigen(&ctx, u.plugin_id, TYP, param(TYP).normiert(wert(e, TYP)));
         let typ_jetzt = param(TYP).wert(gezeigt).round() as usize;
-        let typ_b = ((rect.width() - gap) * 0.50).max(140.0);
-        let zeile = Rect::from_min_size(pos2(rect.left(), y), vec2(typ_b, theme::H_M));
-        let resp = ui.interact(zeile, id.with("typ"), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("Kette Schaltung: {}", KompTyp::aus_index(typ_jetzt).name())));
-        let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
-        {
-            let p = ui.painter();
-            p.rect_filled(zeile, theme::ecke_m(), if resp.hovered() || offen { widgets::schattieren(theme::well(), 0.05) } else { theme::well() });
-            let pfeil = Rect::from_center_size(pos2(zeile.right() - 12.0, zeile.center().y), vec2(theme::ICON_S, theme::ICON_S));
-            widgets::text_gekuerzt(
-                p,
-                Rect::from_x_y_ranges(zeile.left() + theme::abstand::M..=pfeil.left() - theme::abstand::XS, zeile.y_range()),
-                Align2::LEFT_CENTER,
-                KompTyp::aus_index(typ_jetzt).name(),
-                theme::schrift(theme::FS_TEXT),
-                theme::t(),
-            );
-            widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::t_hi() } else { theme::t_2() });
-        }
-        let mut gewaehlt = None;
-        egui::Popup::menu(&resp).width(zeile.width().max(180.0)).show(|ui| {
-            for (i, t) in KompTyp::ALLE.into_iter().enumerate() {
-                if ui.selectable_label(i == typ_jetzt, t.name()).clicked() {
-                    gewaehlt = Some(i);
-                    ui.close();
-                }
-            }
-        });
-        if let Some(i) = gewaehlt.filter(|i| *i != typ_jetzt) {
+        let alle_namen: Vec<&str> = KompTyp::ALLE.iter().map(|t| t.name()).collect();
+        let wahl_h = if eng { 21.0 } else { 24.0 };
+        let wahl_r = Rect::from_min_size(pos2(innen.left(), y), vec2(links_b, wahl_h));
+        if let Some(i) = analog_rack::schaltung_auswahl(ui, wahl_r, id.with("typ"), "Kette Schaltung", &alle_namen, typ_jetzt, &stil) {
             setzen(e, TYP, i as f64);
-            super::bedient(&ctx, &resp, u.plugin_id, TYP, gezeigt, param(TYP).normiert(i as f64));
+            super::bedient(&ctx, &ui.interact(wahl_r, id.with("typ-auto"), Sense::hover()), u.plugin_id, TYP, gezeigt, param(TYP).normiert(i as f64));
         }
 
-        // Pegelminderung rechts daneben
-        let feld = Rect::from_min_max(pos2(zeile.right() + gap, y), pos2(rect.right(), y + theme::H_M));
-        let p = ui.painter();
-        p.rect_filled(feld, theme::ecke_m(), theme::well());
+        // Darunter: rotes Glas-Juwel-Pilot-Licht + 1-Klick-Hardware-Tabs VCA | OPTO | FET
+        let sub_y = wahl_r.bottom() + if eng { 4.0 } else { 6.0 };
+        let sub_h = (y + oben_h - sub_y).max(18.0);
+        let lampe_c = pos2(innen.left() + 10.0, sub_y + sub_h * 0.5);
+        analog_rack::pilot_lampe(ui.painter(), &ctx, lampe_c, if eng { 5.2 } else { 6.0 }, LampeArt::JuwelRot, !u.umgangen);
+        let tabs_l = innen.left() + 24.0;
+        let tabs_b = (links_b - 24.0).max(96.0);
+        let tab_w = (tabs_b - 4.0) / 3.0;
+        for (ti, (kurz_lbl, ziel_typ, aktiv_match)) in [
+            ("VCA", KompTyp::StudioVca, matches!(e.typ, KompTyp::StudioVca | KompTyp::KlassikVca | KompTyp::BusVca)),
+            ("OPTO", KompTyp::Opto, e.typ == KompTyp::Opto),
+            ("FET", KompTyp::StudioFet, matches!(e.typ, KompTyp::StudioFet | KompTyp::VintageFet)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tr = Rect::from_min_size(pos2(tabs_l + ti as f32 * (tab_w + 2.0), sub_y), vec2(tab_w, sub_h));
+            let hilfe = format!("Schnellwahl {kurz_lbl}");
+            let r = analog_rack::metall_knopf(ui, tr, id.with(("schnell", ti)), kurz_lbl, &hilfe, aktiv_match, &stil);
+            if r.clicked() {
+                let idx = KompTyp::ALLE.iter().position(|t| *t == ziel_typ).unwrap_or(0);
+                setzen(e, TYP, idx as f64);
+                super::bedient(&ctx, &r, u.plugin_id, TYP, gezeigt, param(TYP).normiert(idx as f64));
+            }
+        }
+
+        // Rechts: warm glühbirnen-hinterleuchtetes Glas-Analog-VU-Meter (GR live!)
+        let vu_r = Rect::from_min_max(pos2(wahl_r.right() + gap, y), pos2(innen.right(), y + oben_h));
         let g = if u.umgangen { 0.0 } else { lauf.minderung };
-        p.text(pos2(feld.left() + theme::abstand::M, feld.top() + 7.5), Align2::LEFT_CENTER, "GR", theme::schrift(theme::FS_MIKRO), theme::t_3());
-        let t = if g >= 0.05 { format!("−{} dB", theme::zahl(g as f64, 1)) } else { "0,0 dB".to_string() };
-        p.text(pos2(feld.right() - theme::abstand::M, feld.top() + 7.5), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_KLEIN), if g >= 0.05 { theme::t_hi() } else { theme::t_2() });
-        let bahn = Rect::from_min_max(pos2(feld.left() + theme::abstand::M, kante(feld.bottom() - 8.0)), pos2(feld.right() - theme::abstand::M, kante(feld.bottom() - 4.0)));
-        p.rect_filled(bahn, 0.0, theme::ctl());
-        let anteil = (g / KURZ_MINDERUNG_DB).clamp(0.0, 1.0);
-        if anteil > 0.0 {
-            let links = kante(bahn.right() - bahn.width() * anteil);
-            p.rect_filled(Rect::from_min_max(pos2(links, bahn.top()), bahn.max), 0.0, theme::amber());
-        }
+        let badge = if g >= 0.05 { format!("GR −{} dB", theme::zahl(g as f64, 1)) } else { "GR 0,0 dB".to_string() };
+        let nadel = if u.umgangen { 0.88 } else { (lauf.zeiger.lage * 0.88).clamp(0.04, 0.92) };
+        analog_rack::analog_vu(ui.painter(), &ctx, vu_r, VuModus::Gr, nadel, &badge, stil.vu_metall_rahmen);
     }
-    y += theme::H_M + theme::abstand::S;
+    y += oben_h + gap;
 
-    // Hilfsfunktion für eine 3er-Reihe Drehregler im kompakten Kette-Stil (OSY-118: passt inkl.
-    // Attack/Release/Mix und unterer Schalterreihe auch bei kleiner Geräte-Höhe)
-    let komp_h = super::bedien::REGLER_H;
-    let zeilen_gap = if rect.bottom() - y >= 2.0 * komp_h + theme::H_S + 3.0 * theme::abstand::M { theme::abstand::M } else { theme::abstand::XS };
+    // 3. Zwei Reihen à 3 echte Bakelit-Potis (Schwelle, Ratio, Make-up / Attack, Release, Mix)
+    let schalter_h = if eng { 19.0 } else { 21.0 };
+    let frei_h = (innen.bottom() - y - schalter_h - gap).max(90.0);
+    let reihe_h = ((frei_h - gap) * 0.5).clamp(44.0, 68.0);
+    let poti_r = if reihe_h < 54.0 { 11.5 } else if reihe_h < 62.0 { 14.0 } else { 16.0 };
+
     let regler_reihe = |ui: &mut Ui, e: &mut KompEinstellung, ry: f32, spalten: [u32; 3]| {
-        let fb = ((rect.width() - 2.0 * gap) / 3.0).max(88.0);
+        let fb = ((innen.width() - 2.0 * gap) / 3.0).max(80.0);
         for (i, pid) in spalten.into_iter().enumerate() {
             let b = param(pid);
             let frei = verfuegbar(e, pid);
             let aktiv = frei.is_ok();
-            let feld = Rect::from_min_size(pos2(rect.left() + i as f32 * (fb + gap), ry), vec2(fb, komp_h));
+            let feld = Rect::from_min_size(pos2(innen.left() + i as f32 * (fb + gap), ry), vec2(fb, reihe_h));
             let name = komp_param::name(pid).unwrap_or_default();
             let hilfe = format!("Kette {name}");
-            let mut daten = super::bedien::ReglerDaten {
-                plugin_id: u.plugin_id,
-                param_id: pid,
-                name,
-                hilfe: &hilfe,
-                bereich: b.clone(),
-                modell: wert(e, pid),
-                farbe: if pid == SCHWELLE { theme::akzent() } else { theme::knob_value() },
-                zweipolig: false,
-                gedimmt: !aktiv || u.umgangen,
-                ersatz: None,
-            };
-            if !aktiv {
-                daten.ersatz = Some("—".into());
-            }
-            let a = super::bedien::regler(ui, feld, id.with(pid), &daten);
+            let gezeigt = super::zeigen(&ctx, u.plugin_id, pid, b.normiert(wert(e, pid)));
+            let mut wert_norm = gezeigt;
+            let info_wert = b.wert(gezeigt);
+            let mitte = pos2(feld.center().x, feld.top() + poti_r + if eng { 3.5 } else { 5.0 });
+            let hit = Rect::from_center_size(mitte, vec2(poti_r * 2.5, poti_r * 2.5));
+            let mut opt = PotiOpt::neu(&stil);
+            opt.gedimmt = !aktiv || u.umgangen;
+            opt.striche = 9;
+            let resp = analog_rack::hardware_poti(
+                ui,
+                hit,
+                mitte,
+                poti_r,
+                id.with(pid),
+                &hilfe,
+                info_wert,
+                &mut wert_norm,
+                b.normiert(b.standard),
+                poti_art,
+                &opt,
+            );
             if aktiv {
-                if let Some(w) = a.neu {
-                    setzen(e, pid, runden(&b, w));
+                if (wert_norm - gezeigt).abs() > 1e-12 {
+                    setzen(e, pid, runden(&b, b.wert(wert_norm)));
+                    super::bedient(&ctx, &resp, u.plugin_id, pid, gezeigt, wert_norm);
+                } else if resp.dragged() || resp.drag_stopped() {
+                    super::bedient(&ctx, &resp, u.plugin_id, pid, gezeigt, gezeigt);
                 }
             } else if let Err(grund) = frei {
-                a.resp.on_hover_text(grund);
+                resp.on_hover_text(grund);
             }
+            let lbl_txt = texte::regler(pid).to_uppercase();
+            let val_txt = if !aktiv { "—".to_string() } else { b.text(runden(&b, b.wert(wert_norm))) };
+            let p = ui.painter();
+            let lbl_y = mitte.y + poti_r + if eng { 4.5 } else { 6.0 };
+            analog_rack::siebdruck(p, pos2(feld.center().x, lbl_y), Align2::CENTER_CENTER, &lbl_txt, false, &stil, !aktiv || u.umgangen);
+            let k_h = if eng { 12.0 } else { 13.5 };
+            let kapsel = Rect::from_center_size(pos2(feld.center().x, (lbl_y + if eng { 10.0 } else { 11.5 }).min(feld.bottom() - k_h * 0.5)), vec2((fb - 6.0).min(74.0), k_h));
+            analog_rack::wert_kapsel(p, kapsel, &val_txt, if pid == SCHWELLE && aktiv && !u.umgangen { Some(theme::SIGNAL_ORANGE) } else { None }, &stil);
         }
     };
 
-    // Reihe 1: Schwelle, Ratio, Make-up
     regler_reihe(ui, e, y, [SCHWELLE, RATIO, MAKEUP]);
-    y += komp_h + zeilen_gap;
-
-    // Reihe 2: Attack, Release, Mix
-    if y + komp_h <= rect.bottom() + 2.0 {
+    y += reihe_h + gap;
+    if y + reihe_h <= innen.bottom() + 2.0 {
         regler_reihe(ui, e, y, [ATTACK, RELEASE, MIX]);
-        y += komp_h + zeilen_gap;
+        y += reihe_h + gap;
     }
 
-    // Reihe 3: Auto Gain, Verzerrung, Limiter, Auto Release
-    if y + theme::H_S <= rect.bottom() + 2.0 {
-        let sh = theme::H_S;
-        let mut x = rect.left();
-        let ag_b = 104.0;
-        let ag_r = Rect::from_min_size(pos2(x, y), vec2(ag_b, sh));
+    // 4. Untere Hardware-Schalterzeile: Auto Gain, Verzerrung, Limiter, Auto Release
+    if y + schalter_h <= innen.bottom() + 4.0 {
+        let mut x = innen.left();
+        let ag_b = 102.0;
+        let ag_r = Rect::from_min_size(pos2(x, y), vec2(ag_b, schalter_h));
         let ag_gezeigt = super::zeigen(&ctx, u.plugin_id, AUTO_GAIN, param(AUTO_GAIN).normiert(wert(e, AUTO_GAIN)));
         let ag_idx = param(AUTO_GAIN).wert(ag_gezeigt).round() as usize;
-        if let Some(i) = super::bedien::auswahl(ui, ag_r, id.with("auto-gain"), "Kette Auto Gain", &AutoGain::NAMEN, ag_idx) {
+        if let Some(i) = analog_rack::schaltung_auswahl(ui, ag_r, id.with("auto-gain"), "Kette Auto Gain", &AutoGain::NAMEN, ag_idx, &stil) {
             setzen(e, AUTO_GAIN, i as f64);
             super::bedient(&ctx, &ui.interact(ag_r, id.with("auto-gain-r"), Sense::hover()), u.plugin_id, AUTO_GAIN, ag_gezeigt, param(AUTO_GAIN).normiert(i as f64));
         }
         x += ag_b + gap;
-        let vz_b = 98.0;
-        let vz_r = Rect::from_min_size(pos2(x, y), vec2(vz_b, sh));
+        let vz_b = 96.0;
+        let vz_r = Rect::from_min_size(pos2(x, y), vec2(vz_b, schalter_h));
         let vz_gezeigt = super::zeigen(&ctx, u.plugin_id, VERZERRUNG, param(VERZERRUNG).normiert(wert(e, VERZERRUNG)));
         let vz_idx = param(VERZERRUNG).wert(vz_gezeigt).round() as usize;
-        if let Some(i) = super::bedien::auswahl(ui, vz_r, id.with("verz"), "Kette Verzerrung", &texte::VERZERRUNG_STUFEN, vz_idx) {
+        if let Some(i) = analog_rack::schaltung_auswahl(ui, vz_r, id.with("verz"), "Kette Verzerrung", &texte::VERZERRUNG_STUFEN, vz_idx, &stil) {
             setzen(e, VERZERRUNG, i as f64);
             super::bedient(&ctx, &ui.interact(vz_r, id.with("verz-r"), Sense::hover()), u.plugin_id, VERZERRUNG, vz_gezeigt, param(VERZERRUNG).normiert(i as f64));
         }
         x += vz_b + gap;
         let lim_b = 64.0;
-        let lim_r = Rect::from_min_size(pos2(x, y), vec2(lim_b, sh));
+        let lim_r = Rect::from_min_size(pos2(x, y), vec2(lim_b, schalter_h));
         let lim_g = super::zeigen(&ctx, u.plugin_id, LIMITER, if e.limiter { 1.0 } else { 0.0 });
         let lim_an = lim_g >= 0.5;
-        let lim_resp = super::bedien::schalter(ui, lim_r, id.with("lim"), "Limiter", "Kette Limiter", lim_an);
+        let lim_resp = analog_rack::metall_knopf(ui, lim_r, id.with("lim"), "LIMITER", "Kette Limiter", lim_an, &stil);
         if lim_resp.clicked() {
             let neu = !lim_an;
             setzen(e, LIMITER, if neu { 1.0 } else { 0.0 });
             super::bedient(&ctx, &lim_resp, u.plugin_id, LIMITER, lim_g, if neu { 1.0 } else { 0.0 });
         }
         x += lim_b + gap;
-        let ar_r = Rect::from_min_size(pos2(x, y), vec2((rect.right() - x).max(40.0), sh));
+        let ar_r = Rect::from_min_size(pos2(x, y), vec2((innen.right() - x).max(44.0), schalter_h));
         let ar_frei = verfuegbar(e, AUTO_RELEASE).is_ok();
         let ar_g = super::zeigen(&ctx, u.plugin_id, AUTO_RELEASE, if e.auto_release { 1.0 } else { 0.0 });
         let ar_an = ar_frei && ar_g >= 0.5;
-        let ar_resp = super::bedien::schalter(ui, ar_r, id.with("ar"), "Auto Rel.", "Kette Auto Release", ar_an);
+        let ar_resp = analog_rack::metall_knopf(ui, ar_r, id.with("ar"), "AUTO REL", "Kette Auto Release", ar_an, &stil);
         if ar_frei && ar_resp.clicked() {
             let neu = !ar_an;
             setzen(e, AUTO_RELEASE, if neu { 1.0 } else { 0.0 });

@@ -12,10 +12,12 @@
 //! * **Maße:** [`Mass`] rechnet Grundmaße (Punkte bei Grundgröße) auf das Fenster um.
 //! * Bedienung der Regler wie im Bestand (`widgets::regler`): senkrecht ziehen, Umschalt fein,
 //!   Mausrad, Doppelklick oder Strg-Klick = Standardwert.
+use crate::analog_rack::{self, PlattenStil, PotiArt};
 use crate::{theme, widgets};
 use eframe::egui::{
     self, Align2, Color32, FontId, Id, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
+use osynth_modell::KompTyp;
 use std::sync::Arc;
 
 const fn rgb(hex: u32) -> Color32 {
@@ -116,6 +118,166 @@ impl Palette {
         tinte: rgb(0x1c2025),
         schacht: rgb(0x0b0d10),
     };
+
+    /// Farbige 1:1-Hardware-Palette für jeden der 7 Schaltungstypen des OSY-58 Kompressors.
+    pub fn fuer_komp_typ(typ: KompTyp) -> Palette {
+        match typ {
+            KompTyp::StudioVca => Palette {
+                name: "Karmesinrot · VCA",
+                hinter: rgb(0x120a0b),
+                platte_oben: rgb(0xc2272f),
+                platte_unten: rgb(0x761015),
+                buerste: 0.0,
+                druck: rgb(0xf6f2e8),
+                druck_2: rgb(0xebd8d0),
+                druck_matt: rgb(0x9a6568),
+                kappe_hell: rgb(0x3a3d45),
+                kappe_dunkel: rgb(0x121418),
+                sockel: rgb(0x141519),
+                strich: rgb(0xf8f6ef),
+                taste_oben: rgb(0x3b171b),
+                taste_unten: rgb(0x220c0e),
+                leuchte: rgb(0xf6c96c),
+                rot: rgb(0xff4238),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x241e16),
+                schacht: rgb(0x120b0c),
+            },
+            KompTyp::KlassikVca => Palette {
+                name: "Weinrot · Klassik VCA",
+                hinter: rgb(0x10080a),
+                platte_oben: rgb(0x75222c),
+                platte_unten: rgb(0x3c0e14),
+                buerste: 0.0,
+                druck: rgb(0xf2e7cf),
+                druck_2: rgb(0xd5c4aa),
+                druck_matt: rgb(0x82666c),
+                kappe_hell: rgb(0x3a3d45),
+                kappe_dunkel: rgb(0x121418),
+                sockel: rgb(0x141519),
+                strich: rgb(0xf8f6ef),
+                taste_oben: rgb(0x34151a),
+                taste_unten: rgb(0x1f0b0e),
+                leuchte: rgb(0xebb955),
+                rot: rgb(0xff4238),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x241e16),
+                schacht: rgb(0x110a0c),
+            },
+            KompTyp::BusVca => Palette {
+                name: "Brit-Anthrazit · Bus VCA",
+                hinter: rgb(0x0c0e12),
+                platte_oben: rgb(0x323842),
+                platte_unten: rgb(0x181c23),
+                buerste: 1.0,
+                druck: rgb(0xedeff3),
+                druck_2: rgb(0xb8c0cc),
+                druck_matt: rgb(0x646b78),
+                kappe_hell: rgb(0x3a3d45),
+                kappe_dunkel: rgb(0x121418),
+                sockel: rgb(0x121418),
+                strich: rgb(0xf8f6ef),
+                taste_oben: rgb(0x3d4450),
+                taste_unten: rgb(0x252a33),
+                leuchte: rgb(0x659cff),
+                rot: rgb(0xff453a),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x241e16),
+                schacht: rgb(0x0c0e12),
+            },
+            KompTyp::Opto => Palette {
+                name: "Vintage-Silber · Opto",
+                hinter: rgb(0x14161a),
+                platte_oben: rgb(0xd7d9d4),
+                platte_unten: rgb(0xa5a8a2),
+                buerste: 1.0,
+                druck: rgb(0x191c21),
+                druck_2: rgb(0x363a42),
+                druck_matt: rgb(0x7c8088),
+                kappe_hell: rgb(0x3c4048),
+                kappe_dunkel: rgb(0x14161b),
+                sockel: rgb(0x181a1f),
+                strich: rgb(0xfaf7ef),
+                taste_oben: rgb(0x353942),
+                taste_unten: rgb(0x1f2228),
+                leuchte: rgb(0xff6b52),
+                rot: rgb(0xd62828),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x231e18),
+                schacht: rgb(0x16181d),
+            },
+            KompTyp::StudioFet => Palette {
+                name: "Anthrazit-Stahl · FET",
+                hinter: rgb(0x0d0f13),
+                platte_oben: rgb(0x383d48),
+                platte_unten: rgb(0x1b1e25),
+                buerste: 1.0,
+                druck: rgb(0xf0f2f6),
+                druck_2: rgb(0xbac0cc),
+                druck_matt: rgb(0x686e7a),
+                kappe_hell: rgb(0x3e424c),
+                kappe_dunkel: rgb(0x14161b),
+                sockel: rgb(0x121418),
+                strich: rgb(0xfaf7ef),
+                taste_oben: rgb(0x454b58),
+                taste_unten: rgb(0x2a2e38),
+                leuchte: theme::SIGNAL_ORANGE,
+                rot: rgb(0xff4238),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x231e18),
+                schacht: rgb(0x0c0e12),
+            },
+            KompTyp::VintageFet => Palette {
+                name: "Schwarz-Stahl · Vintage FET",
+                hinter: rgb(0x090a0d),
+                platte_oben: rgb(0x272a31),
+                platte_unten: rgb(0x121418),
+                buerste: 1.0,
+                druck: rgb(0xebe2cc),
+                druck_2: rgb(0xb7ae9a),
+                druck_matt: rgb(0x666258),
+                kappe_hell: rgb(0x3b3e47),
+                kappe_dunkel: rgb(0x121418),
+                sockel: rgb(0x0f1114),
+                strich: rgb(0xfaf7ef),
+                taste_oben: rgb(0x373a42),
+                taste_unten: rgb(0x212329),
+                leuchte: rgb(0xe6a832),
+                rot: rgb(0xff453a),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x231e18),
+                schacht: rgb(0x0a0b0e),
+            },
+            KompTyp::Digital => Palette {
+                name: "Titan-Alu · Digital",
+                hinter: rgb(0x0e1116),
+                platte_oben: rgb(0x434a57),
+                platte_unten: rgb(0x252a33),
+                buerste: 1.0,
+                druck: rgb(0xf0f2f6),
+                druck_2: rgb(0xbac2cf),
+                druck_matt: rgb(0x6b7280),
+                kappe_hell: rgb(0x424752),
+                kappe_dunkel: rgb(0x181b21),
+                sockel: rgb(0x14171d),
+                strich: rgb(0xfaf7ef),
+                taste_oben: rgb(0x4f5766),
+                taste_unten: rgb(0x323844),
+                leuchte: rgb(0x5ac0f0),
+                rot: rgb(0xff453a),
+                anzeige_hell: rgb(0xfff4c4),
+                anzeige_dunkel: rgb(0xd8b468),
+                tinte: rgb(0x231e18),
+                schacht: rgb(0x0e1116),
+            },
+        }
+    }
 }
 
 fn palette_id() -> Id {
@@ -333,10 +495,12 @@ pub fn verlauf_kreis(p: &Painter, c: Pos2, r: f32, ringe: usize, farbe: impl Fn(
     verlauf_flaeche(p, &kreis_umriss(c, r, p.pixels_per_point()), ringe, |q| farbe((q - c) / r));
 }
 
-/// Weicher Schatten eines Rechtecks mit runden Ecken (ein Kreis ist ein Quadrat mit vollem Radius).
+/// Knapper 2-Stufen-Sockelschatten ohne Live-Blur (0 GPU-Blur-Passes).
 pub fn schatten(p: &Painter, rect: Rect, radius: f32, versatz: Vec2, weich: f32, farbe: Color32) {
     let r = radius.round().clamp(0.0, 255.0) as u8;
-    p.add(egui::epaint::RectShape::filled(rect.translate(versatz), egui::CornerRadius::same(r), farbe).with_blur_width(weich));
+    let d = (weich * 0.22).clamp(0.5, 2.5);
+    p.rect_filled(rect.translate(versatz).expand(d), egui::CornerRadius::same(r), farbe.gamma_multiply(0.45));
+    p.rect_filled(rect.translate(versatz * 0.6), egui::CornerRadius::same(r), farbe);
 }
 
 fn schatten_kreis(p: &Painter, c: Pos2, r: f32, versatz: Vec2, weich: f32, farbe: Color32) {
@@ -433,6 +597,13 @@ struct BuerstenSpeicher {
     ppp: f32,
     staerke: f32,
     netz: Arc<Mesh>,
+}
+
+/// Farbige 1:1-Hardware-Frontplatte über den statischen GPU-Texturatlas (`analog_rack`),
+/// komplett ohne CPU-Bürstennetz und mit 4 verchromten Eckschrauben.
+pub fn frontplatte_mit_stil(p: &Painter, stil: &PlattenStil, rect: Rect, s: f32) {
+    analog_rack::frontplatte(p, p.ctx(), rect, stil);
+    analog_rack::schrauben_ecken(p, p.ctx(), rect, 13.0 * s, 4.6 * s);
 }
 
 /// Frontplatte: Metallfläche mit Verlauf, gebürstetem Schimmer, Fase und vier Schrauben.
@@ -598,13 +769,13 @@ fn beschriftung_ort(c: Pos2, richtung: Vec2, abstand: f32, halb: Vec2) -> Pos2 {
     c + richtung * e
 }
 
-/// Regler zeichnen: Skala, Schatten, Sockel, Fase, Metallkappe, Zeigerstrich. `wert` 0…1.
-pub fn regler_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, wert: f32) {
+/// Regler zeichnen mit frei wählbarer Hardware-Poti-Bauart (Bakelit massiv, geriffelt, Chickenhead).
+pub fn regler_zeichnen_art(p: &Painter, pal: &Palette, b: &ReglerBild, wert: f32, art: PotiArt) {
     let (c, r, s) = (b.mitte, b.radius, b.s);
     let ppp = p.pixels_per_point();
     let druck = if b.aktiv { pal.druck_2 } else { pal.druck_matt };
 
-    // Skala
+    // Skala (exakte Stützpunkte und Zahlen)
     let r0 = r + 3.5 * s;
     for m in b.marken {
         let w = regler_winkel(m.stelle, b.halbwinkel);
@@ -614,11 +785,9 @@ pub fn regler_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, wert: f32) {
         if !m.text.is_empty() {
             let schrift = theme::schrift_medium(((b.zahl * s) * 4.0).round().max(20.0) / 4.0);
             let g = textgroesse(p, &m.text, schrift.clone());
-            // Höhe der Ziffern statt der Zeile, sonst stehen Zahlen oben und unten zu weit weg
             let halb = vec2(g.x / 2.0, b.zahl * s * 0.37);
             let richtung = polar(Pos2::ZERO, 1.0, w).to_vec2();
             let mut ort = beschriftung_ort(c, richtung, zahlen_abstand(b), halb);
-            // Wörter an den beiden Enden unten (Mix) nicht in die Mitte laufen lassen
             let innen = 5.0 * s;
             if richtung.y > 0.5 && richtung.x.abs() > 0.1 && (ort.x - c.x).abs() - halb.x < innen {
                 ort.x = c.x + richtung.x.signum() * (innen + halb.x);
@@ -633,64 +802,62 @@ pub fn regler_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, wert: f32) {
         text(p, pos2(c.x, y), Align2::CENTER_CENTER, b.einheit, schrift, deckkraft(druck, 0.85), 0.0);
     }
 
-    // Schatten auf der Frontplatte: weich nach unten, dazu ein enger Kontaktschatten
-    schatten_kreis(p, c, r * 1.02, vec2(r * 0.05, r * 0.20), r * 0.62, schwarz(if b.aktiv { 0.50 } else { 0.30 }));
-    schatten_kreis(p, c, r * 1.04, Vec2::ZERO, 2.5 * s, schwarz(0.55));
-
-    // Sockel: dunkler Ring, oben vom Licht gestreift
-    let sockel_hell = mischen(pal.sockel, Color32::WHITE, 0.26);
-    let sockel_dunkel = mischen(pal.sockel, Color32::BLACK, 0.35);
-    verlauf_kreis(p, c, r, 2, |d| {
-        let l = d.length();
-        let licht = if l > 0.001 { (d / l).dot(LICHT) } else { 0.0 };
-        mischen(sockel_dunkel, sockel_hell, (0.5 + 0.5 * licht).powf(1.6) * l)
-    });
-
-    // Fase der Kappe: heller Rand zum Licht hin
-    let (hell, dunkel) = if b.aktiv {
-        (pal.kappe_hell, pal.kappe_dunkel)
+    // Statische GPU-Bakelit-/Chickenhead-Textur + gedrehter Zeiger exakt auf `regler_winkel`
+    let a = analog_rack::atlas(p.ctx());
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let quad = Rect::from_center_size(c, Vec2::splat(r / 0.365));
+    let tint = if !b.aktiv {
+        Color32::from_white_alpha(140)
+    } else if b.betont {
+        Color32::from_rgb(255, 255, 255)
     } else {
-        (mischen(pal.kappe_hell, pal.platte_unten, 0.62), mischen(pal.kappe_dunkel, pal.platte_unten, 0.62))
+        Color32::from_rgb(242, 242, 242)
     };
-    let r_fase = r * 0.86;
-    let fase_dunkel = mischen(dunkel, Color32::BLACK, 0.55);
-    verlauf_kreis(p, c, r_fase, 1, |d| {
-        let l = d.length();
-        let licht = if l > 0.001 { (d / l).dot(LICHT) } else { 0.0 };
-        mischen(fase_dunkel, mischen(hell, Color32::WHITE, 0.5), (0.5 + 0.5 * licht).powf(1.3))
-    });
-
-    // Kappe: gedrehtes Metall, zwei Glanzlichter (zum Licht und gegenüber)
-    let r_kappe = r * 0.80;
-    let licht_winkel = LICHT.y.atan2(LICHT.x);
-    let mittel = mischen(dunkel, hell, 0.52);
-    verlauf_kreis(p, c, r_kappe, 3, |d| {
-        let l = d.length();
-        if l < 0.01 {
-            return mittel;
-        }
-        let a = d.y.atan2(d.x) - licht_winkel;
-        let glanz = 0.5 + 0.5 * (2.0 * a).cos();
-        let fein = 0.5 + 0.5 * (4.0 * a + 0.9).cos();
-        let h = (0.70 * glanz.powf(1.35) + 0.20 * fein + 0.08).clamp(0.0, 1.0);
-        // zur Mitte hin laufen die Glanzlichter zusammen
-        mischen(mittel, mischen(dunkel, hell, h), l.powf(0.7))
-    });
-    // feiner dunkler Rand zwischen Fase und Kappe
-    p.circle_stroke(c, r_kappe, Stroke::new((0.7 * s).max(1.0 / ppp), schwarz(0.28)));
-
-    // Zeigerstrich: eingelassen (dunkel, mit hellem Rand zum Licht abgewandt)
     let w = regler_winkel(wert, b.halbwinkel);
-    let (a, e) = (polar(c, r_kappe * 0.34, w), polar(c, r_kappe * 0.93, w));
-    let breite = (r * 0.095).max(1.6 * s).max(1.5 / ppp);
-    let strich = if b.aktiv { pal.strich } else { mischen(pal.strich, dunkel, 0.45) };
-    let versatz = vec2(0.6, 0.8) * (breite * 0.42);
-    p.line_segment([a + versatz, e + versatz], Stroke::new(breite, weiss(if b.aktiv { 0.42 } else { 0.12 })));
-    p.line_segment([a, e], Stroke::new(breite, strich));
-    p.circle_filled(a, breite / 2.0, strich);
-    if b.betont && b.aktiv {
-        p.circle_stroke(c, r + 1.2 * s, Stroke::new((1.0 * s).max(1.0 / ppp), deckkraft(pal.leuchte, 0.55)));
+    match art {
+        PotiArt::BakelitMassiv => {
+            p.image(a.poti_massiv.id(), quad, uv, tint);
+            let (p0, p1) = (polar(c, r * 0.26, w), polar(c, r * 0.82, w));
+            let zc = if b.aktiv { rgb(0xf8f6ef) } else { rgb(0x7c808a) };
+            let wb = (r * 0.11).clamp(1.8, 3.4);
+            p.line_segment([p0, p1], Stroke::new(wb, zc));
+            p.circle_filled(p1, wb * 0.55, zc);
+        }
+        PotiArt::BakelitGeriffelt => {
+            p.image(a.poti_geriffelt.id(), quad, uv, tint);
+            let (p0, p1) = (polar(c, r * 0.44, w), polar(c, r * 0.86, w));
+            let zc = if b.aktiv { rgb(0xfaf7ef) } else { rgb(0x7c808a) };
+            p.line_segment([p0, p1], Stroke::new((r * 0.105).clamp(1.6, 3.0), zc));
+        }
+        PotiArt::Chickenhead => {
+            p.image(a.poti_chickenhead_sockel.id(), quad, uv, tint);
+            let tip = polar(c, r * 1.12, w);
+            let tail = polar(c, -r * 0.68, w);
+            let perp = w.to_radians();
+            let n = vec2(perp.cos(), perp.sin());
+            let body = vec![
+                tip,
+                polar(c, r * 0.48, w) + n * (r * 0.30),
+                tail + n * (r * 0.38),
+                tail - n * (r * 0.38),
+                polar(c, r * 0.48, w) - n * (r * 0.30),
+            ];
+            let shadow: Vec<Pos2> = body.iter().map(|q| *q + vec2(1.8 * s, 2.4 * s)).collect();
+            p.add(Shape::convex_polygon(shadow, schwarz(0.45), Stroke::NONE));
+            let fill = if b.aktiv { rgb(0xf0ece0) } else { rgb(0x88857d) };
+            p.add(Shape::convex_polygon(body, fill, Stroke::new((0.9 * s).max(1.0 / ppp), rgb(0x1b1d22))));
+            p.line_segment([polar(c, r * 0.35, w), polar(c, r * 1.0, w)], Stroke::new((1.8 * s).max(1.2 / ppp), rgb(0x15171b)));
+            p.circle_filled(c, r * 0.16, rgb(0x24272e));
+        }
     }
+    if b.betont && b.aktiv {
+        p.circle_stroke(c, r + 1.2 * s, Stroke::new((1.0 * s).max(1.0 / ppp), deckkraft(pal.leuchte, 0.72)));
+    }
+}
+
+/// Regler zeichnen: Skala, statische Bakelit-Kappe, Zeigerstrich. `wert` 0…1.
+pub fn regler_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, wert: f32) {
+    regler_zeichnen_art(p, pal, b, wert, PotiArt::BakelitGeriffelt);
 }
 
 fn fein(ui: &Ui) -> bool {
@@ -700,12 +867,9 @@ fn fein(ui: &Ui) -> bool {
 /// Reglerweg in Punkten für den ganzen Wertebereich (wie `widgets::regler`), fein das Zehnfache.
 pub const REGLER_WEG: f64 = 200.0;
 
-/// Drehregler bedienen und zeichnen. `wert` und `standard` 0…1; `stufen` > 1 = Rastregler mit so
-/// vielen Stellungen. Senkrecht ziehen (Umschalt = fein), Mausrad, Doppelklick oder Strg-Klick
-/// = `standard`. `name` und `info_wert` (natürlicher Wert) beschriften den Regler für Bedientests.
-/// Liefert die Antwort und den neuen Wert; nicht bedienbare Regler (`!bild.aktiv`) ändern nichts.
+/// Drehregler mit gewählter Hardware-Poti-Bauart bedienen und zeichnen.
 #[allow(clippy::too_many_arguments)]
-pub fn regler(ui: &mut Ui, pal: &Palette, id: Id, bild: &ReglerBild, name: &str, info_wert: f64, wert: f64, standard: f64, stufen: u32) -> (Response, f64) {
+pub fn regler_mit_art(ui: &mut Ui, pal: &Palette, id: Id, bild: &ReglerBild, name: &str, info_wert: f64, wert: f64, standard: f64, stufen: u32, art: PotiArt) -> (Response, f64) {
     let flaeche = Rect::from_center_size(bild.mitte, Vec2::splat(2.0 * bild.radius + 6.0 * bild.s));
     let mut resp = ui.interact(flaeche, id, if bild.aktiv { Sense::click_and_drag() } else { Sense::hover() });
     let aktiv = bild.aktiv;
@@ -714,7 +878,6 @@ pub fn regler(ui: &mut Ui, pal: &Palette, id: Id, bild: &ReglerBild, name: &str,
     let mut neu = wert;
     if aktiv {
         if resp.dragged() {
-            // mit genauem Zwischenwert ziehen, sonst bleibt der Regler an Rastungen und Rundung hängen
             let rid = id.with("roh");
             let mut roh: f64 = if resp.drag_started() { wert } else { ui.ctx().data(|d| d.get_temp(rid)).unwrap_or(wert) };
             let teiler = if fein(ui) { REGLER_WEG * 10.0 } else { REGLER_WEG };
@@ -735,8 +898,17 @@ pub fn regler(ui: &mut Ui, pal: &Palette, id: Id, bild: &ReglerBild, name: &str,
     }
     let mut b = bild.clone();
     b.betont = aktiv && (resp.hovered() || resp.dragged());
-    regler_zeichnen(ui.painter(), pal, &b, neu as f32);
+    regler_zeichnen_art(ui.painter(), pal, &b, neu as f32, art);
     (resp, neu)
+}
+
+/// Drehregler bedienen und zeichnen. `wert` und `standard` 0…1; `stufen` > 1 = Rastregler mit so
+/// vielen Stellungen. Senkrecht ziehen (Umschalt = fein), Mausrad, Doppelklick oder Strg-Klick
+/// = `standard`. `name` und `info_wert` (natürlicher Wert) beschriften den Regler für Bedientests.
+/// Liefert die Antwort und den neuen Wert; nicht bedienbare Regler (`!bild.aktiv`) ändern nichts.
+#[allow(clippy::too_many_arguments)]
+pub fn regler(ui: &mut Ui, pal: &Palette, id: Id, bild: &ReglerBild, name: &str, info_wert: f64, wert: f64, standard: f64, stufen: u32) -> (Response, f64) {
+    regler_mit_art(ui, pal, id, bild, name, info_wert, wert, standard, stufen, PotiArt::BakelitGeriffelt)
 }
 
 // ---------------------------------------------------------------------------
@@ -791,14 +963,18 @@ pub fn taste_zeichnen(p: &Painter, pal: &Palette, rect: Rect, s: f32, zeilen: &[
         let schein = Rect::from_center_size(rect.center(), rect.size() * vec2(0.62, 0.46));
         schatten(p, schein, schein.height() / 2.0, Vec2::ZERO, rect.height() * 0.55, deckkraft(pal.leuchte, 0.30));
     }
+    // Kontrastsichere Beschriftungsfarbe auf dunklen Tasten auch bei heller Silber-Frontplatte (Opto)
+    let taste_hell = (pal.taste_unten.r() as u16 + pal.taste_unten.g() as u16 + pal.taste_unten.b() as u16) > 360;
+    let taste_fg = if taste_hell { rgb(0x1a1d22) } else { rgb(0xf0ece2) };
+    let taste_matt = if taste_hell { rgb(0x787c84) } else { rgb(0x727680) };
     let farbe = if !aktiv {
-        pal.druck_matt
+        taste_matt
     } else if leuchtet {
-        mischen(pal.leuchte, Color32::WHITE, 0.22)
+        mischen(pal.leuchte, Color32::WHITE, 0.24)
     } else if schwebt {
-        pal.druck
+        taste_fg
     } else {
-        mischen(pal.druck, pal.taste_unten, 0.18)
+        mischen(taste_fg, pal.taste_unten, 0.22)
     };
     let schrift = theme::schrift_medium(((schriftgroesse * s) * 4.0).round().max(20.0) / 4.0);
     let zeile_h = schriftgroesse * s * 1.22;
@@ -1034,17 +1210,13 @@ pub fn anzeigefeld(p: &Painter, pal: &Palette, aussen: Rect, s: f32, licht: f32)
     );
     // Fase des Rahmens zum Feld
     p.rect_filled(feld.expand(2.0 * s), 2.5 * s, schwarz(0.85));
-    // hinterleuchtet: in der Mitte am hellsten
+    // hinterleuchtet: gebackene Glühbirnen-Glas-Textur aus dem statischen Atlas (1 Quad, 0 Blur!)
     let l = licht.clamp(0.0, 1.0);
-    let aus = mischen(pal.anzeige_dunkel, pal.schacht, 0.52);
-    let hell = mischen(aus, pal.anzeige_hell, l);
-    let dunkel = mischen(mischen(aus, Color32::BLACK, 0.12), pal.anzeige_dunkel, l);
-    let (c, halb) = (feld.center(), feld.size() / 2.0);
-    verlauf_flaeche(p, &rechteck_umriss(feld, 1.5 * s, ppp), 5, |q| {
-        let d = vec2((q.x - c.x) / halb.x, (q.y - c.y) / halb.y);
-        mischen(hell, dunkel, (d.length() / 1.25).powf(1.9))
-    });
-    innenschatten(p, feld, 9.0 * s, 0.32);
+    let a = analog_rack::atlas(p.ctx());
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let hell = (128.0 + 127.0 * l).round() as u8;
+    p.image(a.vu_hintergrund.id(), feld, uv, Color32::from_rgb(hell, hell, hell));
+    innenschatten(p, feld, 7.0 * s, 0.22);
     feld
 }
 
