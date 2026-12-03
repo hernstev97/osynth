@@ -277,6 +277,22 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
                 }
                 dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
             }
+            EigenArt::Reverb => {
+                if let Some(EigenGeraet::Reverb(r)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::reverb_werks_preset("Platte · Studio Vocal Gold")
+                {
+                    **r = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
+            EigenArt::Delay => {
+                if let Some(EigenGeraet::Delay(d)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::delay_werks_preset("Tape · Warmes Band-Echo")
+                {
+                    **d = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
         };
         let pid = pl.id.clone();
         let sid = s.id.clone();

@@ -53,6 +53,8 @@ pub mod aufab;
 pub mod bedien;
 // OSY-108: Clipper
 pub mod clipper;
+// OSY-125: Flaggschiff-Delay (Echo)
+pub mod delay;
 mod ebene;
 pub mod eq;
 pub mod kompressor;
@@ -64,6 +66,8 @@ pub mod limiter;
 pub mod multiband;
 // plastische Bausteine im Rack-Stil (Kompressor)
 pub mod rack;
+// OSY-124: Flaggschiff-Reverb (Raumhall)
+pub mod reverb;
 // Bausteine im Aussehen der Vorbilder (Kanal-EQ, Limiter, Multiband-Dynamik)
 pub mod vorbild;
 pub mod sampler;
@@ -306,6 +310,8 @@ fn grundgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Transient => transient::GRUNDGROESSE,
         EigenArt::AufAb => aufab::GRUNDGROESSE,
         EigenArt::LfoTool => lfo::GRUNDGROESSE,
+        EigenArt::Reverb => reverb::GRUNDGROESSE,
+        EigenArt::Delay => delay::GRUNDGROESSE,
     };
     g + vec2(0.0, KOPF_H)
 }
@@ -322,6 +328,8 @@ fn mindestgroesse(art: EigenArt) -> egui::Vec2 {
         EigenArt::Transient => transient::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::AufAb => aufab::MINDESTGROESSE + vec2(0.0, KOPF_H),
         EigenArt::LfoTool => lfo::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Reverb => reverb::MINDESTGROESSE + vec2(0.0, KOPF_H),
+        EigenArt::Delay => delay::MINDESTGROESSE + vec2(0.0, KOPF_H),
     }
 }
 
@@ -791,6 +799,8 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         Some(EigenGeraet::Transient(t)) => transient::fenster(&mut kind, t, &u),
         Some(EigenGeraet::AufAb(a)) => aufab::fenster(&mut kind, a, &u),
         Some(EigenGeraet::LfoTool(l)) => lfo::fenster(&mut kind, l, &u),
+        Some(EigenGeraet::Reverb(r)) => reverb::fenster(&mut kind, r, &u),
+        Some(EigenGeraet::Delay(del)) => delay::fenster(&mut kind, del, &u),
         None => {}
     }
     zu
@@ -850,7 +860,17 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
 /// Geräte-Kette ein großes Fenster; Werkzeug, Clipper, Transient-Shaper und Überdreht sind direkt
 /// in der Geräte-Kette vollständig bedienbar.
 pub fn hat_detailfenster(art: EigenArt) -> bool {
-    matches!(art, EigenArt::KanalEq | EigenArt::Kompressor | EigenArt::Limiter | EigenArt::Multiband | EigenArt::Sampler | EigenArt::LfoTool)
+    matches!(
+        art,
+        EigenArt::KanalEq
+            | EigenArt::Kompressor
+            | EigenArt::Limiter
+            | EigenArt::Multiband
+            | EigenArt::Sampler
+            | EigenArt::LfoTool
+            | EigenArt::Reverb
+            | EigenArt::Delay
+    )
 }
 
 /// Breite eines eigenen Geräts in der Geräte-Kette; `None` bei fremden Plugins.
@@ -866,6 +886,8 @@ pub fn kurz_breite(pl: &Plugin) -> Option<f32> {
         EigenArt::Transient => transient::KURZ_BREITE,
         EigenArt::AufAb => aufab::KURZ_BREITE,
         EigenArt::LfoTool => lfo::KURZ_BREITE,
+        EigenArt::Reverb => reverb::KURZ_BREITE,
+        EigenArt::Delay => delay::KURZ_BREITE,
     })
 }
 
@@ -888,6 +910,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, pl: &mut Plugin, engine: &Engine) {
         Some(EigenGeraet::Transient(t)) => transient::kurz(ui, rect, t, &u),
         Some(EigenGeraet::AufAb(a)) => aufab::kurz(ui, rect, a, &u),
         Some(EigenGeraet::LfoTool(l)) => lfo::kurz(ui, rect, l, &u),
+        Some(EigenGeraet::Reverb(r)) => reverb::kurz(ui, rect, r, &u),
+        Some(EigenGeraet::Delay(d)) => delay::kurz(ui, rect, d, &u),
         None => {}
     }
 }
@@ -978,7 +1002,10 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht", "L-Faux"]);
+        assert_eq!(
+            l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
+            ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht", "L-Faux", "Raumhall", "Echo"]
+        );
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
         assert!(l[..5].iter().chain(&l[6..]).all(|i| !i.instrument));
         assert!(l[5].instrument);
@@ -986,6 +1013,8 @@ mod tests {
         assert_eq!(l[7].plugin_id, osynth_modell::TRANSIENT_KENNUNG);
         assert_eq!(l[8].plugin_id, osynth_modell::AUFAB_KENNUNG);
         assert_eq!(l[9].plugin_id, osynth_modell::LFO_KENNUNG);
+        assert_eq!(l[10].plugin_id, osynth_modell::REVERB_KENNUNG);
+        assert_eq!(l[11].plugin_id, osynth_modell::DELAY_KENNUNG);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
         assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
         assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);

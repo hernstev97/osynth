@@ -492,7 +492,7 @@ pub const REVERB_WERKS_GRUPPEN: [&str; 6] = [
 
 pub const REVERB_WERKS_PRESETS: [ReverbWerksPresetInfo; 30] = [
     // 1. Plattenhall & Vocals (6)
-    ReverbWerksPresetInfo { name: "Platte · EMT Vocal Gold", gruppe: "Plattenhall & Vocals", kurz: "EMT Vocal Gold" },
+    ReverbWerksPresetInfo { name: "Platte · Studio Vocal Gold", gruppe: "Plattenhall & Vocals", kurz: "Studio Vocal Gold" },
     ReverbWerksPresetInfo { name: "Platte · Snare Punch 140", gruppe: "Plattenhall & Vocals", kurz: "Snare Punch 140" },
     ReverbWerksPresetInfo { name: "Platte · Seiden-Lead", gruppe: "Plattenhall & Vocals", kurz: "Seiden-Lead" },
     ReverbWerksPresetInfo { name: "Platte · Balladen-Glanz", gruppe: "Plattenhall & Vocals", kurz: "Balladen-Glanz" },
@@ -539,7 +539,7 @@ pub fn reverb_werks_preset(name: &str) -> Option<ReverbEinstellung> {
     let mut e = ReverbEinstellung { preset_name: name.to_string(), ..Default::default() };
     match name {
         // 1. Plattenhall & Vocals
-        "Platte · EMT Vocal Gold" => {
+        "Platte · Studio Vocal Gold" => {
             e.modus = Plattenhall; e.aera = Era1970s; e.decay_s = 1.85; e.predelay_ms = 24.0;
             e.groesse = 1.0; e.diffusion = 0.88; e.daempfung_hz = 5800.0; e.bass_mult = 1.05;
             e.uebergang_hz = 280.0; e.mod_tiefe = 0.28; e.mod_rate_hz = 0.55; e.breite = 1.15;

@@ -12,12 +12,12 @@ use egui_kittest::kittest::Queryable;
 use osynth::analog_rack;
 use osynth::app::{App, Start};
 use osynth::dotmatrix::{self, LedFarbe};
-use osynth::eigen::{Umfeld, aufab, clipper, eq, kompressor, lfo, limiter, transient, werkzeug};
+use osynth::eigen::{Umfeld, aufab, clipper, delay, eq, kompressor, lfo, limiter, reverb, transient, werkzeug};
 use osynth::theme::{self, OberflaechenThema};
 use osynth::zustand::UntenReiter;
 use osynth_modell::{
-    AufAbEinstellung, ClipEinstellung, EigenGeraet, EqEinstellung, KompEinstellung, KompTyp, LfoEinstellung, LimiterEinstellung, TransientEinstellung,
-    WerkzeugEinstellung,
+    AufAbEinstellung, ClipEinstellung, DelayEinstellung, EigenGeraet, EqEinstellung, KompEinstellung, KompTyp,
+    LfoEinstellung, LimiterEinstellung, ReverbEinstellung, ReverbModus, TransientEinstellung, WerkzeugEinstellung,
 };
 use std::time::Instant;
 
@@ -58,6 +58,9 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         wz: WerkzeugEinstellung,
         lim: LimiterEinstellung,
         lfo: LfoEinstellung,
+        rev_hall: ReverbEinstellung,
+        rev_platte: ReverbEinstellung,
+        del: DelayEinstellung,
     }
     let mut z = AlleModule {
         eq: EqEinstellung::default(),
@@ -68,11 +71,14 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
         wz: WerkzeugEinstellung::default(),
         lim: LimiterEinstellung::default(),
         lfo: LfoEinstellung::default(),
+        rev_hall: ReverbEinstellung::default(),
+        rev_platte: ReverbEinstellung { modus: ReverbModus::Plattenhall, ..Default::default() },
+        del: DelayEinstellung::default(),
     };
 
     for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
         let mut h = Harness::builder()
-            .with_size(vec2(1920.0, 900.0))
+            .with_size(vec2(2100.0, 1080.0))
             .with_step_dt(1.0 / 60.0)
             .with_context_setup(move |ctx| {
                 theme::einrichten(ctx);
@@ -98,6 +104,9 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     aufab::kurz(ui, Rect::from_min_size(pos2(890.0, 310.0), vec2(aufab::KURZ_BREITE, 220.0)), &mut st.ott, &u("o1"));
                     werkzeug::kurz(ui, Rect::from_min_size(pos2(10.0, 540.0), vec2(werkzeug::KURZ_BREITE, 220.0)), &mut st.wz, &u("w1"));
                     lfo::kurz(ui, Rect::from_min_size(pos2(420.0, 540.0), vec2(lfo::KURZ_BREITE, 220.0)), &mut st.lfo, &u("lf1"));
+                    reverb::kurz(ui, Rect::from_min_size(pos2(10.0, 770.0), vec2(reverb::KURZ_BREITE, 236.0)), &mut st.rev_hall, &u("rh1"));
+                    reverb::kurz(ui, Rect::from_min_size(pos2(670.0, 770.0), vec2(reverb::KURZ_BREITE, 236.0)), &mut st.rev_platte, &u("rp1"));
+                    delay::kurz(ui, Rect::from_min_size(pos2(1330.0, 770.0), vec2(delay::KURZ_BREITE, 236.0)), &mut st.del, &u("d1"));
                 },
                 AlleModule {
                     eq: z.eq.clone(),
@@ -108,6 +117,9 @@ fn null_hz_idle_repaints_fuer_alle_neuen_module_in_beiden_themes() {
                     wz: z.wz.clone(),
                     lim: z.lim.clone(),
                     lfo: z.lfo.clone(),
+                    rev_hall: z.rev_hall.clone(),
+                    rev_platte: z.rev_platte.clone(),
+                    del: z.del.clone(),
                 },
             );
         h.run_steps(6);

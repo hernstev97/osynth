@@ -500,7 +500,15 @@ pub fn sidechain_feld(pl: &Plugin, status: &Status) -> (bool, bool) {
     // eigene Geräte mit Sidechain-Eingang (Kanal-EQ, Kompressor, Multiband, Limiter) haben ihn
     // immer; beim Limiter löst die Sidechain aus, wenn sein Schalter „Sidechain löst aus“ an ist
     if let Some(e) = &pl.eigen {
-        let hat_sc = matches!(e, osynth_modell::EigenGeraet::KanalEq(_) | osynth_modell::EigenGeraet::Kompressor(_) | osynth_modell::EigenGeraet::Multiband(_) | osynth_modell::EigenGeraet::Limiter(_));
+        let hat_sc = matches!(
+            e,
+            osynth_modell::EigenGeraet::KanalEq(_)
+                | osynth_modell::EigenGeraet::Kompressor(_)
+                | osynth_modell::EigenGeraet::Multiband(_)
+                | osynth_modell::EigenGeraet::Limiter(_)
+                | osynth_modell::EigenGeraet::Reverb(_)
+                | osynth_modell::EigenGeraet::Delay(_)
+        );
         return (hat_sc, hat_sc);
     }
     let hat = neben_eingaenge(status, &pl.id).map(|v| !v.is_empty());
@@ -1192,6 +1200,35 @@ fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
                 },
                 fuss_anteil: Some(l.tiefe.clamp(0.0, 1.0) as f32),
                 fuss_rechts: format!("TIEFE {:.0}%", l.tiefe * 100.0),
+            },
+            Eg::Reverb(r) => {
+                let ist_platte = r.modus == osynth_modell::ReverbModus::Plattenhall;
+                RackKlammerInfo {
+                    linie: if ist_platte { "B" } else { "A" },
+                    badge_zusatz: if ist_platte { "PLATTE" } else { "" },
+                    ist_analog: ist_platte,
+                    fuss_links: if pl.umgangen {
+                        "UMGANGEN".into()
+                    } else if ist_platte {
+                        format!("ANALOG · PLATTE · {}", r.aera.name().to_uppercase())
+                    } else {
+                        format!("A-LINIE · {}", r.modus.name().to_uppercase())
+                    },
+                    fuss_anteil: Some(r.mix.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: if r.nur_wet { "NUR WET".into() } else { format!("MIX {:.0}%", r.mix * 100.0) },
+                }
+            }
+            Eg::Delay(d) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen {
+                    "UMGANGEN".into()
+                } else {
+                    format!("A-LINIE · {}", d.charakter.kurz().to_uppercase())
+                },
+                fuss_anteil: Some((d.feedback / 1.15).clamp(0.0, 1.0) as f32),
+                fuss_rechts: if d.freeze { "FREEZE".into() } else { format!("FB {:.0}%", d.feedback * 100.0) },
             },
         }
     } else {

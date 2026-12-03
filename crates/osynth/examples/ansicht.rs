@@ -136,6 +136,8 @@ mod bedienung;
 mod prototyp;
 #[path = "ansicht_teile/lfo_workflow.rs"]
 mod lfo_workflow;
+#[path = "ansicht_teile/reverb_delay.rs"]
+mod reverb_delay;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -175,6 +177,10 @@ fn main() {
     // Auftrag 0302: L-Faux (Inline + Popout, Dual-Theme), Hide + Reverse, Pianoroll Split/Mute
     if lfo_workflow::dabei(&szene) {
         return lfo_workflow::bild(&aus, b, h, ppp, &szene);
+    }
+    // Auftrag 0303: Raumhall (OSY-124, Warm-Creme Platte + A-Linie) & Echo (OSY-125)
+    if reverb_delay::dabei(&szene) {
+        return reverb_delay::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));

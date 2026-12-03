@@ -278,6 +278,24 @@ impl PlattenStil {
         ist_hell: false,
     };
 
+    /// OSY-124 Raumhall (Plattenhall): Warm-Creme 1:1-Analog-Frontplatte mit dunkler Siebdrucktinte,
+    /// mechanischer roter Nachhallzeit-Skala und gebürstetem VU-Rahmen (Vorbild klassische Hallplatte,
+    /// Studie `docs/ui-master-studie-2026-12-03`). Nutzt die statische Lackkörnung ohne extra VRAM.
+    pub const CREME_PLATTE: PlattenStil = PlattenStil {
+        oben: rgb(0xe5dec9),
+        mitte: rgb(0xdad2bc),
+        unten: rgb(0xc9c0a8),
+        textur: TexturArt::Lack,
+        tinte: rgb(0x24221e),
+        tinte_sub: rgba(0x24221e, 195),
+        akzent: rgb(0xc9251e),
+        gravur_linie: None,
+        schild_bg: rgb(0x1b1c20),
+        schild_fg: rgb(0xeae3cf),
+        vu_metall_rahmen: true,
+        ist_hell: true,
+    };
+
     /// Passende farbige 1:1-Frontplatte für jeden der 7 Schaltungstypen des Kompressors.
     pub fn fuer_komp_typ(typ: KompTyp) -> PlattenStil {
         match typ {
@@ -1063,6 +1081,212 @@ pub fn metall_knopf(
     p.rect_stroke(rect, cr, Stroke::new(1.0, rand), StrokeKind::Inside);
     widgets::text_gekuerzt(p, rect.shrink2(vec2(3.0, 0.0)), Align2::CENTER_CENTER, text, theme::schrift_semibold(theme::FS_KLEIN), fg);
     resp
+}
+
+/// Feiner dunkler Instrumenten-Rahmen direkt auf der Warm-Creme-Plattenfront (klassisches
+/// europäisches Studio-Layout).
+pub fn platte_innenrahmen(p: &Painter, rect: Rect) {
+    let innen = rect.shrink(7.0);
+    if innen.width() > 20.0 && innen.height() > 20.0 {
+        p.rect_stroke(innen, CornerRadius::same(4), Stroke::new(1.0, rgba(0x24221e, 140)), StrokeKind::Inside);
+    }
+}
+
+/// Kontrastsicherer Hardware-Knopf für helle Frontplatten wie Warm-Creme (aktiv: Studio-Rot
+/// mit hellem Siebdruck; inaktiv: tiefes Anthrazit mit warmem Creme-Siebdruck).
+pub fn platte_knopf(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    text: &str,
+    hilfe: &str,
+    an: bool,
+    stil: &PlattenStil,
+) -> Response {
+    let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, hilfe));
+    let p = ui.painter();
+    let hover = resp.hovered();
+    let (bg, fg, rand) = if an {
+        (stil.akzent, rgb(0xfbf7ee), rgb(0x7c1511))
+    } else if hover {
+        (rgb(0x28292e), rgb(0xf5efe0), rgba(0x24221e, 220))
+    } else {
+        (rgb(0x1b1c20), rgb(0xe6dec9), rgba(0x24221e, 180))
+    };
+    let cr = CornerRadius::same(3);
+    p.rect_filled(rect, cr, bg);
+    p.rect_stroke(rect, cr, Stroke::new(1.0, rand), StrokeKind::Inside);
+    widgets::text_gekuerzt(p, rect.shrink2(vec2(3.0, 0.0)), Align2::CENTER_CENTER, text, theme::schrift_semibold(theme::FS_KLEIN), fg);
+    resp
+}
+
+/// Kontrastsicherer verchromter Metall-Kippschalter für helle und dunkle Frontplatten:
+/// auf hellen Platten leuchtet der aktive Text in Studio-Rot/Dunkel-Tinte statt Weiß.
+#[allow(clippy::too_many_arguments)]
+pub fn kippschalter_platte(
+    ui: &mut Ui,
+    mitte: Pos2,
+    id: Id,
+    an: bool,
+    label_oben: &str,
+    label_unten: &str,
+    stil: &PlattenStil,
+    hilfe: &str,
+) -> Response {
+    let hit = Rect::from_center_size(mitte, vec2(36.0, 44.0));
+    let resp = ui.interact(hit, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, hilfe));
+    let a = atlas(ui.ctx());
+    let tex = if an { &a.kipp_an } else { &a.kipp_aus };
+    let quad = Rect::from_center_size(mitte, vec2(18.0, 36.0));
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let p = ui.painter();
+    p.image(tex.id(), quad, uv, Color32::WHITE);
+    let font = theme::schrift_bold(8.0);
+    let aktiv_col = if stil.ist_hell { stil.akzent } else { Color32::WHITE };
+    let inaktiv_col = stil.tinte_sub;
+    if !label_oben.is_empty() {
+        p.text(pos2(mitte.x, mitte.y - 19.0), Align2::CENTER_CENTER, label_oben, font.clone(), if an { aktiv_col } else { inaktiv_col });
+    }
+    if !label_unten.is_empty() {
+        p.text(pos2(mitte.x, mitte.y + 19.0), Align2::CENTER_CENTER, label_unten, font, if !an { stil.tinte } else { inaktiv_col });
+    }
+    resp
+}
+
+/// Mechanisches vertikales Nachhallzeit-Anzeigefenster der Warm-Creme-Platte (Vorbild klassische
+/// Dämpfungsplatten-Skala): dunkle Metallfassung, warmes Skalenpapier mit logarithmischen
+/// Zeitmarken (`0,5 s … 30 s`) und direkt ziehbarer roter Zeigerbalken.
+/// `wert` und `standard` sind normiert `0..=1` (0 = kurz unten, 1 = lang oben).
+#[allow(clippy::too_many_arguments)]
+pub fn platte_zeit_skala(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    name: &str,
+    info_wert: f64,
+    wert: &mut f64,
+    standard: f64,
+    gedimmt: bool,
+) -> Response {
+    let mut resp = ui.interact(rect, id, if gedimmt { Sense::hover() } else { Sense::click_and_drag() });
+    resp.widget_info(|| egui::WidgetInfo::slider(!gedimmt, info_wert, name));
+    let innen = rect.shrink(4.0);
+    let skala_top = innen.top() + 8.0;
+    let skala_bot = innen.bottom() - 8.0;
+    let skala_h = (skala_bot - skala_top).max(16.0);
+
+    if !gedimmt {
+        let alt = *wert;
+        let fein = ui.input(|i| i.modifiers.shift);
+        if resp.dragged() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if fein {
+                    let dy = resp.drag_delta().y as f64;
+                    *wert = (*wert - dy / (skala_h as f64 * 4.0)).clamp(0.0, 1.0);
+                } else {
+                    *wert = ((skala_bot - pos.y) / skala_h).clamp(0.0, 1.0) as f64;
+                }
+            }
+        } else if resp.clicked()
+            && !resp.double_clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            if ui.input(|i| i.modifiers.command) {
+                *wert = standard;
+            } else {
+                *wert = ((skala_bot - pos.y) / skala_h).clamp(0.0, 1.0) as f64;
+            }
+        }
+        let rad = widgets::mausrad(ui, &resp) as f64;
+        if rad != 0.0 {
+            *wert = (*wert + rad * if fein { 0.008 } else { 0.03 }).clamp(0.0, 1.0);
+        }
+        if resp.double_clicked() {
+            *wert = standard;
+        }
+        if *wert != alt {
+            resp.mark_changed();
+        }
+    }
+
+    let p = ui.painter();
+    let cr = CornerRadius::same(3);
+    // 1. Sockelschatten + tiefschwarzer Metallrahmen
+    p.rect_filled(rect.translate(vec2(1.0, 2.0)), cr, Color32::from_black_alpha(95));
+    p.rect_filled(rect, cr, rgb(0x1b1c20));
+    p.rect_stroke(rect, cr, Stroke::new(1.0, rgb(0x3a3c42)), StrokeKind::Inside);
+
+    // 2. Warmes creme-farbenes Skalenpapier (leicht vertikaler Papierverlauf)
+    if innen.width() > 12.0 && innen.height() > 20.0 {
+        let mut mesh = Mesh::default();
+        let top_c = rgb(0xe9e2ce);
+        let bot_c = rgb(0xcfc6af);
+        mesh.colored_vertex(innen.left_top(), top_c);
+        mesh.colored_vertex(innen.right_top(), top_c);
+        mesh.colored_vertex(innen.left_bottom(), bot_c);
+        mesh.colored_vertex(innen.right_bottom(), bot_c);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        p.add(Shape::mesh(mesh));
+        p.rect_stroke(innen, CornerRadius::same(2), Stroke::new(0.9, Color32::from_black_alpha(120)), StrokeKind::Inside);
+
+        // 3. Feine Teilstriche + logarithmische Sekunden-Marken (0,2 … 30 s)
+        let log_min = 200.0f64.ln();
+        let log_max = 30_000.0f64.ln();
+        let tinte = rgb(0x2a2721);
+        let tinte_fein = rgba(0x2a2721, 130);
+        let font = theme::schrift_bold(8.0);
+        for i in 0..=16 {
+            let y = skala_bot - (i as f32 / 16.0) * skala_h;
+            let lang = i % 4 == 0;
+            let len = if lang { 7.0 } else { 4.0 };
+            p.line_segment([pos2(innen.left() + 2.0, y), pos2(innen.left() + 2.0 + len, y)], Stroke::new(if lang { 1.0 } else { 0.7 }, tinte_fein));
+            p.line_segment([pos2(innen.right() - 2.0 - len, y), pos2(innen.right() - 2.0, y)], Stroke::new(if lang { 1.0 } else { 0.7 }, tinte_fein));
+        }
+        let marken: &[(f64, &str)] = if innen.height() >= 120.0 {
+            &[(500.0, "0,5"), (1000.0, "1"), (2000.0, "2"), (4500.0, "4,5"), (10_000.0, "10"), (25_000.0, "25")]
+        } else {
+            &[(500.0, "0,5"), (2000.0, "2"), (8000.0, "8"), (25_000.0, "25")]
+        };
+        for &(ms, lbl) in marken {
+            let norm = ((ms.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0) as f32;
+            let y = skala_bot - norm * skala_h;
+            p.text(pos2(innen.center().x, y), Align2::CENTER_CENTER, lbl, font.clone(), tinte);
+        }
+
+        // 4. Mechanischer roter Dämpfer-Zeigerbalken mit Glanzkante & Schatten
+        let y_ind = skala_bot - (*wert as f32).clamp(0.0, 1.0) * skala_h;
+        let bar = Rect::from_min_max(pos2(innen.left() + 3.0, y_ind - 2.8), pos2(innen.right() - 3.0, y_ind + 2.8));
+        p.rect_filled(bar.translate(vec2(0.0, 1.8)), CornerRadius::same(1), Color32::from_black_alpha(90));
+        let rot = if gedimmt { rgb(0x88524e) } else { rgb(0xc9251e) };
+        p.rect_filled(bar, CornerRadius::same(1), rot);
+        p.line_segment([pos2(bar.left() + 1.0, bar.top() + 0.8), pos2(bar.right() - 1.0, bar.top() + 0.8)], Stroke::new(1.0, rgb(0xff8e7b)));
+        if resp.hovered() || resp.dragged() {
+            p.rect_stroke(innen, CornerRadius::same(2), Stroke::new(1.0, rgba(0xc9251e, 180)), StrokeKind::Inside);
+        }
+    }
+    resp
+}
+
+/// Dunkle Hardware-Kapsel für das kategorisierte Preset-Menü auf der Warm-Creme-Frontplatte.
+pub fn platte_kapsel_zeichnen(p: &Painter, rect: Rect, text: &str, offen: bool, hover: bool, stil: &PlattenStil) {
+    let cr = CornerRadius::same(3);
+    let bg = if offen || hover { rgb(0x25272d) } else { rgb(0x191b20) };
+    let rand = if offen { stil.akzent } else if hover { rgba(0x24221e, 230) } else { rgba(0x24221e, 180) };
+    p.rect_filled(rect, cr, bg);
+    p.rect_stroke(rect, cr, Stroke::new(1.0, rand), StrokeKind::Inside);
+    let pfeil = Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(theme::ICON_S, theme::ICON_S));
+    widgets::text_gekuerzt(
+        p,
+        Rect::from_x_y_ranges(rect.left() + 6.0..=pfeil.left() - 3.0, rect.y_range()),
+        Align2::LEFT_CENTER,
+        text,
+        theme::schrift_semibold(theme::FS_KLEIN),
+        rgb(0xf2ebd8),
+    );
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if offen || hover { Color32::WHITE } else { rgb(0xb8b2a2) });
 }
 
 // ---------------------------------------------------------------------------

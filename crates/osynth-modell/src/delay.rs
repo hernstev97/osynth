@@ -543,16 +543,16 @@ pub const DELAY_WERKS_PRESETS: [DelayWerksPresetInfo; 30] = [
     DelayWerksPresetInfo { name: "Tempo · Dual 1/8 vs 1/4.", gruppe: "Ping-Pong & Tempo", kurz: "Dual 1/8 vs 1/4." },
     DelayWerksPresetInfo { name: "Tempo · Mid-Side Breite", gruppe: "Ping-Pong & Tempo", kurz: "Mid-Side Breite" },
     // 3. Tape & Dub (5)
-    DelayWerksPresetInfo { name: "Tape · Space Echo 201", gruppe: "Tape & Dub", kurz: "Space Echo 201" },
+    DelayWerksPresetInfo { name: "Tape · Band-Echo 201", gruppe: "Tape & Dub", kurz: "Band-Echo 201" },
     DelayWerksPresetInfo { name: "Tape · Dub Sirene 105 %", gruppe: "Tape & Dub", kurz: "Dub Sirene 105 %" },
     DelayWerksPresetInfo { name: "Tape · Warmes Band-Echo", gruppe: "Tape & Dub", kurz: "Warmes Band-Echo" },
     DelayWerksPresetInfo { name: "Tape · Laid-Back Groove", gruppe: "Tape & Dub", kurz: "Laid-Back Groove" },
     DelayWerksPresetInfo { name: "Tape · Band-Nebel", gruppe: "Tape & Dub", kurz: "Band-Nebel" },
     // 4. Analog/BBD & Lo-Fi (5)
     DelayWerksPresetInfo { name: "Analog · BBD Warm 1/4", gruppe: "Analog/BBD & Lo-Fi", kurz: "BBD Warm 1/4" },
-    DelayWerksPresetInfo { name: "Analog · Memory Chorus-Echo", gruppe: "Analog/BBD & Lo-Fi", kurz: "Memory Chorus-Echo" },
+    DelayWerksPresetInfo { name: "Analog · Chorus-Eimerkette", gruppe: "Analog/BBD & Lo-Fi", kurz: "Chorus-Eimerkette" },
     DelayWerksPresetInfo { name: "Analog · Dunkler Bass-Bounce", gruppe: "Analog/BBD & Lo-Fi", kurz: "Dunkler Bass-Bounce" },
-    DelayWerksPresetInfo { name: "Lo-Fi · H-Delay Schmutz", gruppe: "Analog/BBD & Lo-Fi", kurz: "H-Delay Schmutz" },
+    DelayWerksPresetInfo { name: "Lo-Fi · 12-Bit Studio Schmutz", gruppe: "Analog/BBD & Lo-Fi", kurz: "12-Bit Schmutz" },
     DelayWerksPresetInfo { name: "Lo-Fi · Radio-Kassette", gruppe: "Analog/BBD & Lo-Fi", kurz: "Radio-Kassette" },
     // 5. Freq-Shift & Kreativ (5)
     DelayWerksPresetInfo { name: "Freq-Shift · Aufwärts-Spirale +35 Hz", gruppe: "Freq-Shift & Kreativ", kurz: "Aufwärts-Spirale +35 Hz" },
@@ -630,7 +630,7 @@ pub fn delay_werks_preset(name: &str) -> Option<DelayEinstellung> {
         }
 
         // 3. Tape & Dub
-        "Tape · Space Echo 201" => {
+        "Tape · Band-Echo 201" => {
             e.charakter = Tape; e.stereo_modus = Gelinkt; e.sync = true; e.note_l = AchtelPunkt;
             e.feedback = 0.58; e.hp_hz = 140.0; e.lp_hz = 4800.0; e.filter_reso = 0.22;
             e.mod_tiefe = 0.28; e.mod_rate_hz = 0.55; e.diffusion = 0.18; e.mix = 0.34;
@@ -662,7 +662,7 @@ pub fn delay_werks_preset(name: &str) -> Option<DelayEinstellung> {
             e.feedback = 0.48; e.hp_hz = 110.0; e.lp_hz = 3800.0; e.filter_reso = 0.18;
             e.mod_tiefe = 0.35; e.mod_rate_hz = 0.72; e.mix = 0.32;
         }
-        "Analog · Memory Chorus-Echo" => {
+        "Analog · Chorus-Eimerkette" => {
             e.charakter = Analog; e.stereo_modus = Dual; e.sync = false; e.zeit_l_ms = 185.0; e.zeit_r_ms = 245.0;
             e.feedback = 0.42; e.hp_hz = 130.0; e.lp_hz = 4400.0; e.mod_tiefe = 0.62; e.mod_rate_hz = 0.55;
             e.mix = 0.34;
@@ -672,7 +672,7 @@ pub fn delay_werks_preset(name: &str) -> Option<DelayEinstellung> {
             e.feedback = 0.52; e.hp_hz = 90.0; e.lp_hz = 2400.0; e.filter_reso = 0.35;
             e.mod_tiefe = 0.18; e.mix = 0.28;
         }
-        "Lo-Fi · H-Delay Schmutz" => {
+        "Lo-Fi · 12-Bit Studio Schmutz" => {
             e.charakter = VintageLoFi; e.stereo_modus = Gelinkt; e.sync = true; e.note_l = AchtelPunkt;
             e.feedback = 0.54; e.hp_hz = 240.0; e.lp_hz = 4000.0; e.filter_reso = 0.28;
             e.mod_tiefe = 0.24; e.mix = 0.34;
