@@ -166,6 +166,61 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
             let mut hh = demo_app(b, h, ppp, OberflaechenThema::AluHell, UntenReiter::Geraete, Some(KompTyp::Opto));
             hh.render().unwrap().save(&datei).unwrap();
         }
+        "proto-feinschliff-hell-dp2" => {
+            let mut hh = demo_app(b, h, ppp, OberflaechenThema::AluHell, UntenReiter::Geraete, Some(KompTyp::Opto));
+            // Exakte Live-Konstellation aus Stevens Feinschliff-Prüfung (DP-2 1,7×, Fis-Moll, Varispeed an,
+            // selektiertes Sample in der Bibliothek, Alu-Hell Clips & Alu-Hell Rack-Wanne, 6-Stufen-Clipper)
+            let tmp = tempfile::tempdir().unwrap();
+            let bib = osynth::bibliothek::Bibliothek::oeffnen(&tmp.path().join("Bib")).unwrap();
+            let s1 = bib.samples().join("Drums/DS_VPH_synth_cowbell_C.wav");
+            let s2 = bib.samples().join("Drums/Kick_Tight_808.wav");
+            std::fs::create_dir_all(s1.parent().unwrap()).unwrap();
+            osynth::testaudio::wav(&s1, 48_000, 14_400, osynth::testaudio::sinus(48_000, 520.0, 0.35));
+            osynth::testaudio::wav(&s2, 48_000, 12_000, osynth::testaudio::sinus(48_000, 95.0, 0.45));
+            {
+                let p = &mut hh.state_mut().sitzung_mut().projekt;
+                p.tonart = Some("Fis-Moll".into());
+                p.varispeed.an = true;
+                p.varispeed.prozent = 0.0;
+                p.varispeed.anzeige = osynth_modell::VarispeedAnzeige::Verstimmung;
+            }
+            hh.state_mut().leiste_mut().bibliothek_oeffnen(Some(bib.wurzel()));
+            for _ in 0..3 {
+                hh.step();
+            }
+            if let Some(pos) = hh.query_all_by_label("Samples").last().map(|n| n.rect().center()) {
+                hh.event(Event::PointerMoved(pos));
+                hh.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                hh.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            }
+            for _ in 0..4 {
+                hh.step();
+            }
+            if hh.query_all_by_label("DS_VPH_synth_cowbell_C.wav").next().is_none()
+                && let Some(pos) = hh.query_all_by_label("Drums").last().map(|n| n.rect().center())
+            {
+                hh.event(Event::PointerMoved(pos));
+                hh.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                hh.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+                for _ in 0..4 {
+                    hh.step();
+                }
+            }
+            if let Some(pos) = hh.query_all_by_label("DS_VPH_synth_cowbell_C.wav").last().map(|n| n.rect().center()) {
+                hh.event(Event::PointerMoved(pos));
+                hh.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+                hh.step();
+                hh.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            }
+            // Maus wegbewegen, damit der echte Ruhezustand der selektierten Zeile sichtbar ist
+            hh.event(Event::PointerMoved(pos2(b - 10.0, h - 10.0)));
+            for _ in 0..6 {
+                hh.step();
+            }
+            hh.render().unwrap().save(&datei).unwrap();
+        }
         "proto-analog-nahaufnahme" => {
             struct NahStand {
                 clip: ClipEinstellung,
