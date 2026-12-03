@@ -50,6 +50,8 @@ pub mod sampler;
 // OSY-109: Transient-Shaper
 pub mod transient;
 pub mod werkzeug;
+// Gemeinsamer Zeit- & Modulations-DSP-Kern (OSY-124 Reverb, OSY-125 Delay, OSY-139 Modulation)
+pub mod zeit_kern;
 
 pub use bausteine::abgriff::Abgriff;
 pub use lfo::{LfoAnzeige, LfoKurveBruecke, LfoKurveDaten};

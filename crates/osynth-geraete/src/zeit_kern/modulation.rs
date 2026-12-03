@@ -1,0 +1,414 @@
+//! Modulation, Filter, DC-Blocker, frequenzabhängige T60-Dämpfung und Ducking-Folger.
+//!
+//! Alle Bausteine sind 64-Bit-genau, allokationsfrei und direkt wiederverwendbar für Reverb,
+//! Delay und den Folgeauftrag 0304 (Flanger, Phaser & Chorus).
+use super::verzoegerung::bereinigen;
+use std::f64::consts::{PI, TAU};
+
+/// Wellenform für [`MehrphasenLfo`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LfoWelle {
+    #[default]
+    Sinus,
+    Dreieck,
+    /// Organisches, quasi-aperiodisches Analog-Driften aus drei inkommensurablen Sinustönen.
+    Drift,
+}
+
+/// Quadratur- und Mehrphasen-LFO (0…1 Phasenakkumulator).
+///
+/// Erlaubt beliebige Phasenversätze (z. B. 16 phasenversetzte Hall-Modulatoren oder 4-Stimmen-Chorus)
+/// aus einem einzigen Oszillator.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MehrphasenLfo {
+    phase: f64,
+    drift_b: f64,
+    drift_c: f64,
+}
+
+impl MehrphasenLfo {
+    pub fn neu(start_phase: f64) -> Self {
+        let p = start_phase.rem_euclid(1.0);
+        MehrphasenLfo {
+            phase: p,
+            drift_b: (p * 1.618_033_988_7).rem_euclid(1.0),
+            drift_c: (p * 2.414_213_562_3).rem_euclid(1.0),
+        }
+    }
+
+    /// Rückt die Phase für `rate_hz` bei `abtastrate` um ein Sample weiter.
+    #[inline]
+    pub fn weiter(&mut self, rate_hz: f64, abtastrate: f64) {
+        let inc = (rate_hz.clamp(0.0, abtastrate * 0.25)) / abtastrate.max(1000.0);
+        self.phase += inc;
+        if self.phase >= 1.0 {
+            self.phase -= self.phase.floor();
+        }
+        // Inkommensurable Verhältnisse (Goldener Schnitt & √2) für organisches Drift-Verhalten
+        self.drift_b += inc * 1.618_033_988_7;
+        if self.drift_b >= 1.0 {
+            self.drift_b -= self.drift_b.floor();
+        }
+        self.drift_c += inc * 0.707_106_781_2;
+        if self.drift_c >= 1.0 {
+            self.drift_c -= self.drift_c.floor();
+        }
+    }
+
+    /// Aktuelle Phase in `[0, 1)`.
+    #[inline]
+    pub fn phase(&self) -> f64 {
+        self.phase
+    }
+
+    /// Quadratur-Ausgang `(sin, cos)` in `[-1, 1]`.
+    #[inline]
+    pub fn quadratur(&self) -> (f64, f64) {
+        let w = TAU * self.phase;
+        w.sin_cos()
+    }
+
+    /// Wert in `[-1, 1]` mit Phasenversatz `versatz` in `[0, 1)`.
+    #[inline]
+    pub fn wert(&self, welle: LfoWelle, versatz: f64) -> f64 {
+        let p = (self.phase + versatz).rem_euclid(1.0);
+        match welle {
+            LfoWelle::Sinus => (TAU * p).sin(),
+            LfoWelle::Dreieck => 1.0 - 4.0 * (p - 0.5).abs(),
+            LfoWelle::Drift => {
+                let pb = (self.drift_b + versatz * 1.37).rem_euclid(1.0);
+                let pc = (self.drift_c + versatz * 2.19).rem_euclid(1.0);
+                0.55 * (TAU * p).sin() + 0.30 * (TAU * pb).sin() + 0.15 * (TAU * pc).sin()
+            }
+        }
+    }
+
+    pub fn zuruecksetzen(&mut self, start_phase: f64) {
+        *self = Self::neu(start_phase);
+    }
+}
+
+/// Einpoliger Tiefpass (64-Bit, sprunginvariant).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EinpolTiefpass {
+    z: f64,
+    a: f64,
+}
+
+impl EinpolTiefpass {
+    pub fn neu(hz: f64, abtastrate: f64) -> Self {
+        let mut f = EinpolTiefpass { z: 0.0, a: 1.0 };
+        f.setzen(hz, abtastrate);
+        f
+    }
+
+    #[inline]
+    pub fn setzen(&mut self, hz: f64, abtastrate: f64) {
+        let sr = abtastrate.max(1000.0);
+        let f = hz.clamp(1.0, sr * 0.49);
+        self.a = 1.0 - (-TAU * f / sr).exp();
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        let x = bereinigen(x);
+        self.z = bereinigen(self.z + self.a * (x - self.z));
+        self.z
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.z = 0.0;
+    }
+}
+
+/// Einpoliger Hochpass (Komplement zu [`EinpolTiefpass`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EinpolHochpass {
+    lp: EinpolTiefpass,
+}
+
+impl EinpolHochpass {
+    pub fn neu(hz: f64, abtastrate: f64) -> Self {
+        EinpolHochpass { lp: EinpolTiefpass::neu(hz, abtastrate) }
+    }
+
+    #[inline]
+    pub fn setzen(&mut self, hz: f64, abtastrate: f64) {
+        self.lp.setzen(hz, abtastrate);
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        let x = bereinigen(x);
+        bereinigen(x - self.lp.schritt(x))
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.lp.zuruecksetzen();
+    }
+}
+
+/// 64-Bit-DC-Blocker (~8 Hz Eckfrequenz) gegen Gleichanteil aus Sättigung und Rückkopplung.
+#[derive(Clone, Copy, Debug)]
+pub struct DcBlocker {
+    r: f64,
+    x1: f64,
+    y1: f64,
+}
+
+impl Default for DcBlocker {
+    fn default() -> Self {
+        Self::neu(48_000.0)
+    }
+}
+
+impl DcBlocker {
+    pub fn neu(abtastrate: f64) -> Self {
+        let sr = abtastrate.max(1000.0);
+        let r = (-TAU * 8.0 / sr).exp().clamp(0.95, 0.9999);
+        DcBlocker { r, x1: 0.0, y1: 0.0 }
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        let x = bereinigen(x);
+        let y = bereinigen(x - self.x1 + self.r * self.y1);
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.x1 = 0.0;
+        self.y1 = 0.0;
+    }
+}
+
+/// 64-Bit-TPT-SVF (Zero-Delay Feedback) für resonante Feedback-Filter (LP/HP/BP/Shelf).
+///
+/// `(B)` Andrew Simper / Vadim Zavalishin: bleibt auch bei schneller Modulation stabil und
+/// verzerrungsfrei.
+#[derive(Clone, Copy, Debug)]
+pub struct TptSvf {
+    g: f64,
+    k: f64,
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    ic1: f64,
+    ic2: f64,
+}
+
+impl Default for TptSvf {
+    fn default() -> Self {
+        Self::neu(1000.0, std::f64::consts::FRAC_1_SQRT_2, 48_000.0)
+    }
+}
+
+impl TptSvf {
+    pub fn neu(hz: f64, q: f64, abtastrate: f64) -> Self {
+        let mut s = TptSvf { g: 0.0, k: 1.0, a1: 0.0, a2: 0.0, a3: 0.0, ic1: 0.0, ic2: 0.0 };
+        s.setzen(hz, q, abtastrate);
+        s
+    }
+
+    #[inline]
+    pub fn setzen(&mut self, hz: f64, q: f64, abtastrate: f64) {
+        let sr = abtastrate.max(1000.0);
+        let f = hz.clamp(15.0, sr * 0.46);
+        let q = q.clamp(0.3, 12.0);
+        let g = (PI * f / sr).tan();
+        let k = 1.0 / q;
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        let a2 = g * a1;
+        let a3 = g * a2;
+        self.g = g;
+        self.k = k;
+        self.a1 = a1;
+        self.a2 = a2;
+        self.a3 = a3;
+    }
+
+    /// Rechnet den Kernzustand und liefert `(lp, bp, hp)`.
+    #[inline]
+    pub fn schritt_alle(&mut self, x: f64) -> (f64, f64, f64) {
+        let x = bereinigen(x);
+        let v3 = x - self.ic2;
+        let v1 = self.a1 * self.ic1 + self.a2 * v3;
+        let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
+        self.ic1 = bereinigen(2.0 * v1 - self.ic1);
+        self.ic2 = bereinigen(2.0 * v2 - self.ic2);
+        let lp = v2;
+        let bp = v1;
+        let hp = x - self.k * v1 - v2;
+        (bereinigen(lp), bereinigen(bp), bereinigen(hp))
+    }
+
+    #[inline]
+    pub fn tiefpass(&mut self, x: f64) -> f64 {
+        self.schritt_alle(x).0
+    }
+
+    #[inline]
+    pub fn hochpass(&mut self, x: f64) -> f64 {
+        self.schritt_alle(x).2
+    }
+
+    #[inline]
+    pub fn bandpass(&mut self, x: f64) -> f64 {
+        self.schritt_alle(x).1
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.ic1 = 0.0;
+        self.ic2 = 0.0;
+    }
+}
+
+/// Frequenzabhängiges T60-Dämpfungsfilter für Feedback-Delay-Netzwerke und Plattenhall.
+///
+/// `(B)` Proportionale Absorption nach Jot (1991): Für jede Leitung der Dauer `tau_s` werden
+/// Bass-, Mitten- und Höhen-Dämpfung so gewählt, dass der Betragsgang für alle Frequenzen
+/// strikt `< 1` (unbedingt passiv) bleibt und die Abklingzeiten über alle Kanäle eines FDN
+/// exakt gleichmäßig verlaufen:
+/// * Bässe unter `uebergang_hz`: `T60_low = decay_s · bass_mult`
+/// * Mitten: `T60_mid = decay_s`
+/// * Höhen oberhalb `daempfung_hz`: rascheres Abklingen über einpolige Höhen-Absorption.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DaempfungsFilter {
+    /// Einpoliger Crossover für Bass/Mitte
+    z_xover: f64,
+    a_xover: f64,
+    /// Einpoliger Tiefpass für Höhen-Dämpfung
+    z_damp: f64,
+    a_damp: f64,
+    g_low: f64,
+    g_mid: f64,
+    /// Anteil der Höhen-Absenkung je Durchgang (`0` = keine Extra-HF-Dämpfung, `< 1` = starke HF-Dämpfung)
+    hf_misch: f64,
+}
+
+impl DaempfungsFilter {
+    pub fn neu() -> Self {
+        Self::default()
+    }
+
+    /// Koeffizienten für eine Leitung der Dauer `tau_s` (Sekunden) bei `abtastrate` berechnen.
+    #[inline]
+    pub fn konfigurieren(
+        &mut self,
+        tau_s: f64,
+        decay_s: f64,
+        bass_mult: f64,
+        uebergang_hz: f64,
+        daempfung_hz: f64,
+        freeze: bool,
+        abtastrate: f64,
+    ) {
+        let sr = abtastrate.max(1000.0);
+        let tau = tau_s.clamp(1.0 / sr, 2.0);
+        let fx = uebergang_hz.clamp(60.0, sr * 0.25);
+        self.a_xover = 1.0 - (-TAU * fx / sr).exp();
+
+        let fd = daempfung_hz.clamp(400.0, sr * 0.48);
+        self.a_damp = 1.0 - (-TAU * fd / sr).exp();
+
+        if freeze {
+            self.g_mid = 1.0;
+            self.g_low = 1.0;
+            self.hf_misch = 0.0;
+            return;
+        }
+
+        let t_mid = decay_s.clamp(0.15, 60.0);
+        let t_low = (t_mid * bass_mult.clamp(0.2, 3.0)).clamp(0.12, 80.0);
+        // g = 10^(-3 * tau / T60) -> genau −60 dB nach T60 Sekunden
+        self.g_mid = 10.0f64.powf(-3.0 * tau / t_mid).clamp(0.0, 0.9999);
+        self.g_low = 10.0f64.powf(-3.0 * tau / t_low).clamp(0.0, 0.9999);
+
+        // Höhen-Dämpfung: je tiefer `daempfung_hz`, desto stärker wird der Höhenanteil gegenüber
+        // dem Mitten-T60 gedämpft. Bei 20 kHz praktisch aus (0), bei 1 kHz starke natürliche Luftabsorption.
+        let hell_norm = ((fd.ln() - 500.0f64.ln()) / (20_000.0f64.ln() - 500.0f64.ln())).clamp(0.0, 1.0);
+        // Ziel-Verhältnis T60_high / T60_mid: von ~0.12 (dunkel) bis ~0.95 (sehr hell)
+        let hf_verhaeltnis = 0.12 + 0.86 * hell_norm * hell_norm;
+        let t_hi = (t_mid * hf_verhaeltnis).clamp(0.06, t_mid);
+        let g_hi = 10.0f64.powf(-3.0 * tau / t_hi).clamp(0.0, self.g_mid);
+        // Ausgang der HF-Stufe: y = (1 - m) * y1 + m * lp(y1)
+        // Bei Nyquist ist lp ≈ 0, also Verstärkung ≈ (1 - m); gewählt zu g_hi / g_mid!
+        let faktor = if self.g_mid > 1e-9 { (g_hi / self.g_mid).clamp(0.0, 1.0) } else { 1.0 };
+        self.hf_misch = (1.0 - faktor).clamp(0.0, 0.96);
+    }
+
+    #[inline]
+    pub fn schritt(&mut self, x: f64) -> f64 {
+        let x = bereinigen(x);
+        // 1. Komplementäre Bass-/Mitten-Weiche (unbedingt passiv, da max(g_low, g_mid) <= 1)
+        self.z_xover = bereinigen(self.z_xover + self.a_xover * (x - self.z_xover));
+        let lo = self.z_xover;
+        let hi = x - lo;
+        let y1 = self.g_low * lo + self.g_mid * hi;
+        // 2. Proportionale Höhen-Dämpfung (konvexe Mischung aus y1 und LP(y1) -> stets passiv)
+        self.z_damp = bereinigen(self.z_damp + self.a_damp * (y1 - self.z_damp));
+        bereinigen(y1 + self.hf_misch * (self.z_damp - y1))
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.z_xover = 0.0;
+        self.z_damp = 0.0;
+    }
+}
+
+/// Stereo-verknüpfter Ducking-Hüllkurvenfolger (für Hall & Delay).
+///
+/// Senkt das Effektsignal musikalisch ab, solange das Trockensignal (oder die externe Sidechain)
+/// aktiv ist, und lässt den Hall/Echo in Pausen sauber aufblühen.
+#[derive(Clone, Copy, Debug)]
+pub struct DuckingFolger {
+    huell: f64,
+    a_att: f64,
+    a_rel: f64,
+    akt_gr_db: f64,
+}
+
+impl DuckingFolger {
+    pub fn neu(abtastrate: f64) -> Self {
+        let sr = abtastrate.max(1000.0);
+        DuckingFolger {
+            huell: 0.0,
+            a_att: 1.0 - (-1.0 / (0.005 * sr)).exp(),
+            a_rel: 1.0 - (-1.0 / (0.200 * sr)).exp(),
+            akt_gr_db: 0.0,
+        }
+    }
+
+    /// Rechnet ein Stereo-Detektorsample und liefert den linearen Gain-Faktor für das Wet-Signal
+    /// in `(0.03..=1.0]`. `staerke`: `0.0..=1.0`.
+    #[inline]
+    pub fn schritt(&mut self, l: f64, r: f64, staerke: f64) -> f64 {
+        let pegel = bereinigen(l).abs().max(bereinigen(r).abs());
+        let a = if pegel > self.huell { self.a_att } else { self.a_rel };
+        self.huell = bereinigen(self.huell + a * (pegel - self.huell));
+        let s = staerke.clamp(0.0, 1.0);
+        if s <= 1e-6 || self.huell <= 1e-6 {
+            self.akt_gr_db = 0.0;
+            return 1.0;
+        }
+        // Weiche Ducking-Kurve: ab ca. −34 dBFS spürbar, bei 0 dBFS bis zu −24 dB Absenkung bei 100 %
+        let det_db = 20.0 * self.huell.max(1e-6).log10();
+        let ueber = (det_db + 34.0).max(0.0);
+        let gr_db = (ueber * 0.72 * s).min(24.0 * s);
+        self.akt_gr_db = gr_db;
+        10.0f64.powf(-gr_db / 20.0)
+    }
+
+    /// Aktuelle Ducking-Pegelminderung in dB (≥ 0, für die Anzeige).
+    #[inline]
+    pub fn minderung_db(&self) -> f64 {
+        self.akt_gr_db
+    }
+
+    pub fn zuruecksetzen(&mut self) {
+        self.huell = 0.0;
+        self.akt_gr_db = 0.0;
+    }
+}
