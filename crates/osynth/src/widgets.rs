@@ -385,6 +385,18 @@ pub fn bogen(p: &Painter, c: Pos2, radius: f32, von: f32, bis: f32, breite: f32,
     p.circle_filled(polar(c, radius, a1), breite * 0.5, farbe);
 }
 
+/// Kappenton für digitale A-Encoder (Typ 1 „Zylinder // Gefräst“).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KappenTon {
+    /// Dunkles mattes eloxiertes Aluminium (Standard)
+    #[default]
+    Neutral,
+    /// Signal-Orange Kappe mit weißem Zeiger (z. B. Limiter-Gain)
+    Akzent,
+    /// Helles gebürstetes Aluminium mit dunklem Zeiger
+    Hell,
+}
+
 /// Drehregler zeichnen, `v` 0…1, `mitte` = Mittelpunkt.
 pub fn regler_zeichnen(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil) {
     regler_zeichnen_zustand(p, mitte, v, stil, false);
@@ -392,31 +404,130 @@ pub fn regler_zeichnen(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil) {
 
 /// Drehregler mit optionaler Hervorhebung (Maus darüber oder Ziehen).
 pub fn regler_zeichnen_zustand(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil, aktiv: bool) {
-    let s = stil.groesse;
-    let w = stil.breite;
-    let radius = s / 2.0 - w - 1.0;
-    let av = regler_winkel(v);
-    let von = if stil.zweipolig { 0.0 } else { -135.0 };
-    bogen(p, mitte, radius, -135.0, 135.0, w, if aktiv { theme::ctl_hi() } else { theme::knob_track() });
-    if (av - von).abs() >= 0.5 {
-        let farbe = if stil.gedimmt { theme::t_3() } else if aktiv { theme::schattieren(stil.wert_farbe, 0.12) } else { stil.wert_farbe };
-        bogen(p, mitte, radius, von, av, w, farbe);
-    }
-    if stil.kappe {
-        p.circle_filled(mitte, radius * 0.7, if aktiv { theme::knob_cap_hover() } else { theme::knob_cap() });
-    }
-    let a = polar(mitte, radius * 0.12, av);
-    let b = polar(mitte, radius * 0.62, av);
-    let zw = (w * 0.6).max(1.5);
-    let zeiger = if stil.gedimmt { theme::t_3() } else if aktiv { theme::t_hi() } else { theme::knob_pointer() };
-    p.line_segment([a, b], Stroke::new(zw, zeiger));
-    p.circle_filled(a, zw * 0.5, zeiger);
-    p.circle_filled(b, zw * 0.5, zeiger);
+    encoder_zeichnen(p, mitte, v, stil, KappenTon::Neutral, aktiv);
 }
 
-/// Drehregler bedienen: senkrecht ziehen (Umschalt = fein), Mausrad, Doppelklick oder
-/// Strg-Klick auf `standard`. `wert` 0…1. `flaeche` ist die Klickfläche, gezeichnet wird um `mitte`.
-pub fn regler(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, standard: f64, stil: &ReglerStil) -> Response {
+/// Digitaler OSYNTH A-Encoder (Typ 1 „Zylinder // Gefräst“):
+/// * Komplett matte flach-zylindrische Kappe (null Kugel-Glanz),
+/// * scharfe 1-px-Oberkante (Chamfer), kurzer physikalischer Sockel-Schatten,
+/// * eingelassener Zeiger-Balken, 11-Strich-Skala + Wertbogen (bipolar ab 12 Uhr).
+pub fn encoder_zeichnen(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerStil, ton: KappenTon, aktiv: bool) {
+    let ppp = p.pixels_per_point();
+    let s = stil.groesse;
+    let v = v.clamp(0.0, 1.0);
+    let av = regler_winkel(v);
+    let von = if stil.zweipolig { 0.0 } else { -135.0 };
+    let wert_col = if stil.gedimmt {
+        theme::t_3()
+    } else if aktiv {
+        theme::schattieren(stil.wert_farbe, 0.10)
+    } else {
+        stil.wert_farbe
+    };
+
+    if !stil.kappe {
+        // Kompakter 18-px Spurkopf-Regler: klare Bogen-Skala + matte Kernkappe + Zeiger
+        let w = stil.breite;
+        let radius = (s * 0.5 - w - 0.8).max(4.0);
+        bogen(p, mitte, radius, -135.0, 135.0, w, if aktiv { theme::ctl_hi() } else { theme::knob_track() });
+        if (av - von).abs() >= 0.5 {
+            bogen(p, mitte, radius, von, av, w, wert_col);
+        }
+        p.circle_filled(mitte, radius * 0.56, if aktiv { theme::knob_cap_hover() } else { theme::knob_cap() });
+        let a = polar(mitte, radius * 0.14, av);
+        let b = polar(mitte, radius * 0.64, av);
+        let zw = (w * 0.62).max(1.4);
+        let zeiger = if stil.gedimmt { theme::t_3() } else if aktiv { theme::WEISS } else { theme::knob_pointer() };
+        p.line_segment([a, b], Stroke::new(zw, zeiger));
+        return;
+    }
+
+    // Typ 1 „Zylinder // Gefräst“: alle Radien sauber innerhalb `s * 0.5`
+    let r = (s * 0.315).max(6.5);
+    let r_arc = r + (s * 0.072).clamp(2.2, 4.2);
+    let r_tick0 = (r_arc + (s * 0.032).clamp(1.2, 2.2)).min(s * 0.455);
+    let r_tick1 = (r_tick0 + (s * 0.044).clamp(1.5, 2.8)).min(s * 0.495);
+
+    // 1. 11 präzise geätzte Skalenstriche (bipolar ab 12 Uhr beleuchtet)
+    for i in 0..11 {
+        let t = i as f32 / 10.0;
+        let deg = -135.0 + t * 270.0;
+        let ist_haupt = i == 0 || i == 10 || (stil.zweipolig && i == 5);
+        let ist_an = !stil.gedimmt
+            && if stil.zweipolig {
+                if v >= 0.5 {
+                    t >= 0.5 - 0.001 && t <= v + 0.03
+                } else {
+                    t <= 0.5 + 0.001 && t >= v - 0.03
+                }
+            } else {
+                t <= v + 0.03
+            };
+        let r_ende = if ist_haupt { (r_tick1 + 0.7).min(s * 0.5) } else { r_tick1 };
+        let col = if ist_an {
+            wert_col
+        } else if ist_haupt {
+            theme::t_3()
+        } else {
+            theme::hair()
+        };
+        let lw = if ist_haupt { 1.3 } else { theme::linie(ppp) };
+        p.line_segment([polar(mitte, r_tick0, deg), polar(mitte, r_ende, deg)], Stroke::new(lw, col));
+    }
+
+    // 2. Hintergrund- und Wertbogen
+    let arc_w = (stil.breite * 0.78).clamp(1.6, 2.6);
+    bogen(p, mitte, r_arc, -135.0, 135.0, arc_w * 0.85, if aktiv { theme::ctl_hi() } else { theme::knob_track() });
+    if (av - von).abs() >= 0.5 {
+        bogen(p, mitte, r_arc, von, av, arc_w, wert_col);
+    }
+
+    // 3. Kurzer physikalischer Sockel-Schatten (Zylinderhöhe, null weicher Nebel)
+    let schatten_dy = (s * 0.042).clamp(1.2, 2.4);
+    let sockel_dy = (s * 0.022).clamp(0.7, 1.3);
+    p.circle_filled(mitte + vec2(0.0, schatten_dy), r + 0.3, theme::SCHLEIER);
+    p.circle_filled(mitte + vec2(0.0, sockel_dy), r, theme::oled());
+
+    // 4. Matte zylindrische Kappe + scharfe 1-px-Oberkante (Chamfer, null Kugel-Glanz)
+    let (body_fill, top_fill, ptr_fill) = match ton {
+        KappenTon::Neutral => {
+            let body = if aktiv { theme::knob_cap_hover() } else { theme::knob_cap() };
+            let top = theme::schattieren(body, 0.06);
+            let ptr = if stil.gedimmt { theme::t_3() } else { wert_col };
+            (body, top, ptr)
+        }
+        KappenTon::Akzent => {
+            let body = if stil.gedimmt { theme::ctl_aus() } else { wert_col };
+            let top = theme::schattieren(body, 0.05);
+            let ptr = if stil.gedimmt { theme::t_aus() } else { theme::WEISS };
+            (body, top, ptr)
+        }
+        KappenTon::Hell => {
+            let body = if aktiv { theme::ctl_hover() } else { theme::ctl() };
+            let top = theme::schattieren(body, 0.06);
+            let ptr = if stil.gedimmt { theme::t_3() } else { theme::t_hi() };
+            (body, top, ptr)
+        }
+    };
+    p.circle_filled(mitte, r, body_fill);
+    p.circle_stroke(mitte, r, theme::strich(ppp, theme::oled_bezel()));
+    let r_top = (r - 1.3).max(2.0);
+    p.circle_filled(mitte, r_top, top_fill);
+    // Scharfe 1-px-Chamfer-Lichtkante nur oben am Zylinder (kein kugeliger Verlauf)
+    bogen(p, mitte, r_top, -62.0, 62.0, theme::linie(ppp), theme::spec_hi());
+
+    // 5. Eingelassener Zeiger-Balken
+    let zw = (s * 0.048).clamp(1.8, 2.8);
+    let a = polar(mitte, r * 0.24, av);
+    let b = polar(mitte, r * 0.84, av);
+    p.line_segment([a, b], Stroke::new(zw, ptr_fill));
+    p.circle_filled(a, zw * 0.45, ptr_fill);
+    p.circle_filled(b, zw * 0.45, ptr_fill);
+}
+
+/// Drehregler mit wählbarem Kappenton (Typ 1 A-Encoder) bedienen.
+#[allow(clippy::too_many_arguments)]
+pub fn encoder(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, standard: f64, stil: &ReglerStil, ton: KappenTon) -> Response {
     let mut resp = ui.interact(flaeche, id, Sense::click_and_drag());
     let alt = *wert;
     if resp.dragged() {
@@ -435,8 +546,14 @@ pub fn regler(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, s
     if *wert != alt {
         resp.mark_changed();
     }
-    regler_zeichnen_zustand(ui.painter(), mitte, *wert as f32, stil, resp.hovered() || resp.dragged());
+    encoder_zeichnen(ui.painter(), mitte, *wert as f32, stil, ton, resp.hovered() || resp.dragged());
     resp
+}
+
+/// Drehregler bedienen: senkrecht ziehen (Umschalt = fein), Mausrad, Doppelklick oder
+/// Strg-Klick auf `standard`. `wert` 0…1. `flaeche` ist die Klickfläche, gezeichnet wird um `mitte`.
+pub fn regler(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, standard: f64, stil: &ReglerStil) -> Response {
+    encoder(ui, flaeche, mitte, id, wert, standard, stil, KappenTon::Neutral)
 }
 
 // ---------------------------------------------------------------------------
@@ -562,10 +679,22 @@ pub fn fader_kappe(p: &Painter, x: f32, y: f32, stil: &FaderStil, strichfarbe: C
 /// Fader-Kappe mit Hover- und Zieh-Zustand, aufs Pixelraster gelegt.
 pub fn fader_kappe_zustand(p: &Painter, x: f32, y: f32, stil: &FaderStil, strichfarbe: Color32, hover: bool, gedrueckt: bool) {
     let ppp = p.pixels_per_point();
+    let lb = theme::linie(ppp);
     let k = crate::malen::px_rect(Rect::from_center_size(pos2(x, y), stil.kappe), ppp);
+    // Kurzer physikalischer Sockel-Schatten
+    p.rect_filled(k.translate(vec2(0.0, 1.5)), theme::ecke_s(), theme::SCHLEIER);
+    // Flache gefräste Präzisions-Faderkappe
     let flaeche = if gedrueckt { theme::fader_cap_druck() } else if hover { theme::fader_cap_hover() } else { theme::fader_cap() };
-    p.rect_filled(k, theme::ecke_m(), flaeche);
+    p.rect_filled(k, theme::ecke_s(), flaeche);
+    crate::malen::hlinie(p, k.left() + 1.0, k.right() - 1.0, k.top() + lb, theme::spec_hi());
+    crate::malen::rahmen(p, k, theme::RADIUS_S, theme::key_edge());
     let ym = (k.center().y * ppp).round() / ppp;
+    // Feine Griffrillen oben/unten bei großen Faderkappen
+    if k.height() >= 18.0 {
+        crate::malen::hlinie(p, k.left() + stil.strich_rand + 1.0, k.right() - stil.strich_rand - 1.0, ym - 4.5, theme::hair());
+        crate::malen::hlinie(p, k.left() + stil.strich_rand + 1.0, k.right() - stil.strich_rand - 1.0, ym + 4.5, theme::hair());
+    }
+    // Präzise waagrechte Index-Linie
     let s = Rect::from_x_y_ranges(
         (k.left() + stil.strich_rand)..=(k.right() - stil.strich_rand),
         (ym - stil.strich / 2.0)..=(ym + stil.strich / 2.0),

@@ -685,7 +685,7 @@ fn lernen_id() -> Id {
 pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: &Engine, auswahl: &mut Auswahl) {
     let gesamt = ui.available_rect_before_wrap();
     ui.allocate_rect(gesamt, Sense::hover());
-    ui.painter().rect_filled(gesamt, 0.0, theme::panel());
+    ui.painter().rect_filled(gesamt, 0.0, theme::rack_well());
 
     let Some(k) = KanalId::aus_auswahl(auswahl).filter(|k| mixer::kanal(projekt, k).is_some()) else {
         ui.painter().text(gesamt.center(), Align2::CENTER_CENTER, "Keine Spur ausgewählt", theme::schrift(theme::FS_BASIS), theme::t_3());
@@ -841,7 +841,8 @@ pub fn geraete(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine
         } else {
             theme::head()
         };
-        p.rect_filled(plus, theme::ecke_l(), plus_bg);
+        p.rect_filled(plus, theme::ecke_m(), plus_bg);
+        malen::rahmen(p, plus, theme::RADIUS_M, theme::key_edge());
         widgets::icon(p, Rect::from_center_size(plus.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Plus, if pz.hover || pz.gedrueckt { theme::t_hi() } else { theme::t_2() });
         if let Some(info) = plugin_auswahl(&plus_resp, mit_instrumenten) {
             plugin_einfuegen_fuer(ui.ctx(), &k, kanal, &info, None);
@@ -985,7 +986,8 @@ fn kanal_kurz(
     let id = Id::unique(("kanal-kurz", k.pegel_id()));
     let mut eingang_resp = None;
     let p = ui.painter().clone();
-    p.rect_filled(rect, theme::ecke_l(), theme::head());
+    p.rect_filled(rect, theme::ecke_m(), theme::panel());
+    malen::rahmen(&p, rect, theme::RADIUS_M, theme::key_edge());
     let innen = rect.shrink(theme::abstand::L);
     let mut y = innen.top();
     widgets::text_gekuerzt(&p, Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), theme::H_XS)), Align2::LEFT_CENTER, name, theme::schrift_bold(theme::FS_BASIS), theme::t_hi());
@@ -1068,6 +1070,128 @@ enum GeraetAktion {
     Ersetzen(usize, PluginInfo),
 }
 
+/// Einheitliche OSYNTH Rack-Slot-Klammer: Linien-Kennzeichnung, Status und Fuß-Anzeige.
+struct RackKlammerInfo {
+    /// "A" (Digital A-Linie), "B" (farbiges Analog-Hardware-Modul) oder "EXT" (CLAP/VST3)
+    linie: &'static str,
+    /// Kurz-Modus im Kopf-Badge (z. B. "VCA", "OPTO", "FET", "CLIP", "TRAN")
+    badge_zusatz: &'static str,
+    /// Farbiges Analog-Hardware-Modul (randlose Frontplatte zwischen den OSYNTH-Schienen)
+    ist_analog: bool,
+    /// Linker Text in der Fußzeile
+    fuss_links: String,
+    /// Optionaler Balken-Anteil 0…1 (Mix/Tiefe) in der Fußzeile
+    fuss_anteil: Option<f32>,
+    /// Rechter Wert in der Fußzeile
+    fuss_rechts: String,
+}
+
+fn rack_klammer_info(pl: &Plugin) -> RackKlammerInfo {
+    use osynth_modell::{EigenGeraet as Eg, KompTyp};
+    if let Some(eigen) = &pl.eigen {
+        match eigen {
+            Eg::KanalEq(e) => {
+                let aktiv = e.baender.iter().filter(|b| b.an).count();
+                RackKlammerInfo {
+                    linie: "A",
+                    badge_zusatz: "",
+                    ist_analog: false,
+                    fuss_links: if pl.umgangen { "UMGANGEN".into() } else { format!("A-LINIE · {aktiv} BÄNDER") },
+                    fuss_anteil: Some(((e.ausgang_db + 18.0) / 36.0).clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("OUT {}", widgets::db_text(e.ausgang_db)),
+                }
+            }
+            Eg::Kompressor(k) => {
+                let modus = match k.typ {
+                    KompTyp::StudioVca => "VCA",
+                    KompTyp::KlassikVca => "KLASSIK",
+                    KompTyp::BusVca => "BUS",
+                    KompTyp::Opto => "OPTO",
+                    KompTyp::StudioFet => "FET",
+                    KompTyp::VintageFet => "V-FET",
+                    KompTyp::Digital => "DIG",
+                };
+                RackKlammerInfo {
+                    linie: "B",
+                    badge_zusatz: modus,
+                    ist_analog: true,
+                    fuss_links: if pl.umgangen { "UMGANGEN".into() } else { format!("ANALOG · {modus}") },
+                    fuss_anteil: Some(k.mix.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("MIX {:.0}%", k.mix * 100.0),
+                }
+            }
+            Eg::Clipper(c) => {
+                let os = osynth_modell::ClipUeberabtastung::NAMEN[c.ueberabtastung as usize];
+                RackKlammerInfo {
+                    linie: "B",
+                    badge_zusatz: "CLIP",
+                    ist_analog: true,
+                    fuss_links: if pl.umgangen { "UMGANGEN".into() } else { format!("ANALOG · OS {os}") },
+                    fuss_anteil: Some(c.weichheit.clamp(0.0, 1.0) as f32),
+                    fuss_rechts: format!("DECKE {}", widgets::db_text(c.decke_db)),
+                }
+            }
+            Eg::Transient(t) => RackKlammerInfo {
+                linie: "B",
+                badge_zusatz: "TRAN",
+                ist_analog: true,
+                fuss_links: if pl.umgangen { "UMGANGEN".into() } else { "ANALOG · IMPULS".into() },
+                fuss_anteil: Some(t.mix.clamp(0.0, 1.0) as f32),
+                fuss_rechts: format!("MIX {:.0}%", t.mix * 100.0),
+            },
+            Eg::Limiter(l) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen { "UMGANGEN".into() } else { if l.true_peak { "A-LINIE · TRUE PEAK".into() } else { "A-LINIE · PEAK".into() } },
+                fuss_anteil: Some((l.verstaerkung_db / 30.0).clamp(0.0, 1.0) as f32),
+                fuss_rechts: format!("CEIL {}", widgets::db_text(l.deckel_db)),
+            },
+            Eg::AufAb(a) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen { "UMGANGEN".into() } else { "A-LINIE · 3-BAND".into() },
+                fuss_anteil: Some(a.tiefe.clamp(0.0, 1.0) as f32),
+                fuss_rechts: format!("TIEFE {:.0}%", a.tiefe * 100.0),
+            },
+            Eg::Werkzeug(w) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen { "UMGANGEN".into() } else if w.mono { "A-LINIE · MONO".into() } else { "A-LINIE · STEREO".into() },
+                fuss_anteil: Some((w.breite / 2.0).clamp(0.0, 1.0) as f32),
+                fuss_rechts: format!("BREITE {:.0}%", w.breite * 100.0),
+            },
+            Eg::Multiband(m) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen { "UMGANGEN".into() } else { format!("A-LINIE · {} BÄNDER", m.baender.len()) },
+                fuss_anteil: Some(m.mix.clamp(0.0, 1.0) as f32),
+                fuss_rechts: format!("MIX {:.0}%", m.mix * 100.0),
+            },
+            Eg::Sampler(_) => RackKlammerInfo {
+                linie: "A",
+                badge_zusatz: "",
+                ist_analog: false,
+                fuss_links: if pl.umgangen { "UMGANGEN".into() } else { "A-LINIE · SAMPLER".into() },
+                fuss_anteil: None,
+                fuss_rechts: "EIGEN".into(),
+            },
+        }
+    } else {
+        RackKlammerInfo {
+            linie: "EXT",
+            badge_zusatz: "",
+            ist_analog: false,
+            fuss_links: if pl.umgangen { "UMGANGEN".into() } else { "ISOLIERT · WORKER".into() },
+            fuss_anteil: None,
+            fuss_rechts: format_text(pl.format).into(),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn geraet(
     ui: &mut Ui,
@@ -1084,21 +1208,25 @@ fn geraet(
     let id = Id::unique(("geraet", pl.id.as_str()));
     let mut aktion = None;
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, theme::ecke_l(), theme::head());
+    let ppp = p.pixels_per_point();
+    let lb = theme::linie(ppp);
+    let klammer = rack_klammer_info(pl);
+    p.rect_filled(rect, theme::ecke_m(), theme::panel());
     let kann_popout = hat_fenster(pl);
 
-    // --- Kopf
-    let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
+    // --- Einheitliche OSYNTH Rack-Kopfzeile (28 px)
+    let kopf_h = 28.0;
+    let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), kopf_h));
     let kopf_resp = ui.interact(kopf, id.with("kopf"), Sense::click_and_drag());
     let kopf_label = format!("Gerätekopf: {}", pl.name);
     kopf_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !eingefroren, &kopf_label));
-    let kr = theme::RADIUS_L as u8;
-    p.rect_filled(kopf, egui::CornerRadius { nw: kr, ne: kr, sw: 0, se: 0 }, widgets::geraet_kopf());
-    malen::hlinie(&p, kopf.left(), kopf.right(), kopf.bottom(), theme::line());
-    let mut x = kopf.left() + theme::abstand::M;
+    let kr = theme::RADIUS_M as u8;
+    p.rect_filled(kopf, egui::CornerRadius { nw: kr, ne: kr, sw: 0, se: 0 }, theme::rack_rail_bg());
+    malen::hlinie(&p, kopf.left(), kopf.right(), kopf.bottom() - lb, theme::hair());
+    let mut x = kopf.left() + theme::abstand::S;
     let cy = kopf.center().y;
-    let power_r = Rect::from_center_size(pos2(x + theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
-    let fenster_r = Rect::from_center_size(pos2(kopf.right() - theme::abstand::M - theme::H_S / 2.0, cy), vec2(theme::H_S, theme::H_S));
+    let power_r = Rect::from_center_size(pos2(x + theme::H_XS / 2.0, cy), vec2(theme::H_XS, theme::H_XS));
+    let fenster_r = Rect::from_center_size(pos2(kopf.right() - theme::abstand::S - theme::H_XS / 2.0, cy), vec2(theme::H_XS, theme::H_XS));
 
     // OSY-120: Ziehschwelle trennt Alt+Klick (Entfernen) und Alt+Ziehen (Kopieren) sauber
     let mods = ui.input(|inp| inp.modifiers);
@@ -1124,9 +1252,9 @@ fn geraet(
     if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, pw_z) {
         p.rect_filled(power_r, theme::ecke_s(), bg);
     }
-    widgets::icon(&p, Rect::from_center_size(power_r.center(), vec2(theme::ICON_M, theme::ICON_M)), widgets::Icon::Power, if pl.umgangen { theme::t_3() } else { theme::akzent() });
+    widgets::icon(&p, Rect::from_center_size(power_r.center(), vec2(theme::ICON_S + 1.0, theme::ICON_S + 1.0)), widgets::Icon::Power, if pl.umgangen { theme::rack_rail_sub() } else { theme::akzent() });
     let _ = power.on_hover_text(if pl.umgangen { "Einschalten (Strg+Klick)" } else { "Umgehen (Strg+Klick)" });
-    x = power_r.right() + theme::abstand::S;
+    x = power_r.right() + theme::abstand::XS;
 
     let mut rechts = if kann_popout {
         let fenster = ui.interact(fenster_r, id.with("fenster"), Sense::click());
@@ -1137,14 +1265,15 @@ fn geraet(
         if let Some(bg) = fbg {
             p.rect_filled(fenster_r, theme::ecke_s(), bg);
         }
-        widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(theme::ICON_L, theme::ICON_L)), widgets::Icon::Fenster, ffg);
+        let icon_f = if fz.hover || fz.gedrueckt { ffg } else { theme::rack_rail_sub() };
+        widgets::icon(&p, Rect::from_center_size(fenster_r.center(), vec2(theme::ICON_M, theme::ICON_M)), widgets::Icon::Fenster, icon_f);
         let tipp = if pl.eigen.is_some() { "Ausführliches Fenster öffnen" } else { "Plugin-Fenster öffnen" };
         if fenster.on_hover_text(tipp).clicked() {
             fenster_oeffnen_von(engine, ui.ctx(), pl);
         }
-        fenster_r.left() - theme::abstand::S
+        fenster_r.left() - theme::abstand::XS
     } else {
-        kopf.right() - theme::abstand::M
+        kopf.right() - theme::abstand::S
     };
 
     // Klick-Gesten am Gerätekopf (nicht über Power/Popout): Alt+Klick entfernt, Strg+Klick
@@ -1168,31 +1297,53 @@ fn geraet(
 
     let zustand = plugin_zustand(status, &pl.id);
     if let Some(c) = plugin_cpu(status, &pl.id) {
-        let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, cpu_text(c), theme::schrift(theme::FS_NEBEN), theme::t_3());
-        rechts = r.left() - theme::abstand::M;
+        let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, cpu_text(c), theme::schrift(theme::FS_KLEIN), theme::rack_rail_sub());
+        rechts = r.left() - theme::abstand::S;
     }
     if let Some(z) = zustand {
         let (t, f) = match z {
-            PluginZustand::Laeuft => ("", theme::t_3()),
-            PluginZustand::Laedt => ("lädt …", theme::t_3()),
+            PluginZustand::Laeuft => ("", theme::rack_rail_sub()),
+            PluginZustand::Laedt => ("lädt …", theme::rack_rail_sub()),
             PluginZustand::Neustart => ("Neustart", theme::akzent()),
             PluginZustand::Fehler(_) => ("Fehler", theme::red()),
         };
         if !t.is_empty() {
-            let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_NEBEN), f);
-            rechts = r.left() - theme::abstand::M;
+            let r = p.text(pos2(rechts, cy), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_KLEIN), f);
+            rechts = r.left() - theme::abstand::S;
         }
     }
-    // Format-Kürzel nur zeigen, wenn Name + Abstand + Format sauber vor CPU/Status passen
-    let fmt = format_text(pl.format);
-    let fmt_b = widgets::textbreite(ui, fmt, theme::schrift(theme::FS_NEBEN));
-    let zeige_fmt = rechts - x >= fmt_b + theme::abstand::M + 64.0;
-    let name_rechts = if zeige_fmt { rechts - fmt_b - theme::abstand::M } else { rechts };
-    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=name_rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &pl.name, theme::schrift_semibold(theme::FS_TEXT), if pl.umgangen { theme::t_2() } else { theme::t_hi() });
-    x += nb + theme::abstand::M;
-    if zeige_fmt && x + fmt_b <= rechts {
-        p.text(pos2(x, cy), Align2::LEFT_CENTER, fmt, theme::schrift(theme::FS_NEBEN), theme::t_3());
+    // Linien-Badge (`A` / `B · VCA` / `EXT`) rechts vor CPU/Popout
+    let badge_txt = if klammer.badge_zusatz.is_empty() {
+        klammer.linie.to_string()
+    } else {
+        format!("{} · {}", klammer.linie, klammer.badge_zusatz)
+    };
+    let badge_font = theme::schrift_semibold(theme::FS_MIKRO);
+    let badge_b = (widgets::textbreite(ui, &badge_txt, badge_font.clone()) + 10.0).round();
+    if rechts - x >= badge_b + 54.0 {
+        let br = Rect::from_min_size(pos2(rechts - badge_b, cy - 8.0), vec2(badge_b, 16.0));
+        let (bbg, bfg) = if klammer.ist_analog {
+            (theme::akzent().gamma_multiply(0.16), theme::akzent())
+        } else {
+            (theme::ctl(), theme::rack_rail_sub())
+        };
+        p.rect_filled(br, theme::ecke_s(), bbg);
+        malen::rahmen(&p, br, theme::RADIUS_S, if klammer.ist_analog { theme::akzent() } else { theme::key_edge() });
+        p.text(br.center(), Align2::CENTER_CENTER, &badge_txt, badge_font, bfg);
+        rechts = br.left() - theme::abstand::S;
     }
+    // Slot-Index (`01`) + Name
+    let idx_txt = format!("{:02}", i + 1);
+    let idx_r = p.text(pos2(x, cy), Align2::LEFT_CENTER, &idx_txt, theme::schrift_semibold(theme::FS_KLEIN), theme::rack_rail_sub());
+    x = idx_r.max.x + theme::abstand::XS;
+    let _ = widgets::text_gekuerzt(
+        &p,
+        Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()),
+        Align2::LEFT_CENTER,
+        &pl.name,
+        theme::schrift_semibold(theme::FS_TEXT),
+        if pl.umgangen { theme::rack_rail_sub() } else { theme::rack_rail_fg() },
+    );
     let mut ersetzen_oeffnen = false;
     kopf_resp.context_menu(|ui| {
         malen::menue_buendig(ui);
@@ -1233,15 +1384,60 @@ fn geraet(
         aktion = Some(GeraetAktion::Ersetzen(i, info));
     }
 
-    // --- Körper
-    let koerper = Rect::from_x_y_ranges(rect.left() + 10.0..=rect.right() - 10.0, kopf.bottom() + 10.0..=rect.bottom() - 10.0);
+    // --- Einheitliche OSYNTH Rack-Fußzeile (22 px, ab 180 px Höhe)
+    let fuss_h = if rect.height() >= 180.0 { 22.0 } else { 0.0 };
+    let fuss_top = rect.bottom() - fuss_h;
+    if fuss_h > 0.0 {
+        let fuss = Rect::from_min_max(pos2(rect.left(), fuss_top), rect.max);
+        p.rect_filled(fuss, egui::CornerRadius { nw: 0, ne: 0, sw: kr, se: kr }, theme::rack_rail_bg());
+        malen::hlinie(&p, fuss.left(), fuss.right(), fuss.top(), theme::hair());
+        let fy = fuss.center().y;
+        let links_r = p.text(
+            pos2(fuss.left() + theme::abstand::S, fy),
+            Align2::LEFT_CENTER,
+            &klammer.fuss_links,
+            theme::schrift_semibold(theme::FS_MIKRO),
+            if pl.umgangen { theme::akzent() } else { theme::rack_rail_sub() },
+        );
+        let rechts_r = p.text(
+            pos2(fuss.right() - theme::abstand::S, fy),
+            Align2::RIGHT_CENTER,
+            &klammer.fuss_rechts,
+            theme::schrift_medium(theme::FS_MIKRO),
+            theme::rack_rail_fg(),
+        );
+        if let Some(anteil) = klammer.fuss_anteil {
+            let frei_l = links_r.max.x + theme::abstand::M;
+            let frei_r = rechts_r.min.x - theme::abstand::M;
+            if frei_r - frei_l >= 24.0 {
+                let mb = (frei_r - frei_l).min(42.0);
+                let mx = (frei_l + frei_r - mb) * 0.5;
+                let bar = Rect::from_min_size(pos2(mx, fy - 2.0), vec2(mb, 4.0));
+                p.rect_filled(bar, theme::ecke_s(), theme::oled());
+                let fw = (mb * anteil.clamp(0.0, 1.0)).max(2.0);
+                p.rect_filled(
+                    Rect::from_min_size(bar.min, vec2(fw, bar.height())),
+                    theme::ecke_s(),
+                    if pl.umgangen { theme::rack_rail_sub() } else { theme::akzent() },
+                );
+            }
+        }
+    }
+
+    // --- Körper (Analog-Module randlos in der Klammer, Digital-Module mit sauberem Abstand)
+    let koerper = if pl.eigen.is_some() && klammer.ist_analog {
+        Rect::from_x_y_ranges(rect.left() + lb..=rect.right() - lb, kopf.bottom()..=fuss_top)
+    } else {
+        Rect::from_x_y_ranges(rect.left() + 8.0..=rect.right() - 8.0, kopf.bottom() + 6.0..=fuss_top - 6.0)
+    };
     let mut y = koerper.top();
     // Sidechain oben im Gerät (Logic: Menü im Kopf des Plugins)
     let (sc_sichtbar, sc_bedienbar) = sidechain_feld(pl, status);
     if sc_sichtbar {
-        let r = Rect::from_min_size(pos2(koerper.left(), y), vec2(koerper.width(), theme::H_M));
+        let sc_pad = if klammer.ist_analog { 6.0 } else { 0.0 };
+        let r = Rect::from_min_size(pos2(koerper.left() + sc_pad, y + if klammer.ist_analog { 4.0 } else { 0.0 }), vec2(koerper.width() - 2.0 * sc_pad, theme::H_M));
         sidechain_zeile(ui, r, id.with("sidechain"), pl, sc_wahl, sc_bedienbar);
-        y += theme::H_M + 10.0;
+        y = r.bottom() + 6.0;
     }
     match zustand {
         Some(z @ (PluginZustand::Neustart | PluginZustand::Fehler(_))) => {
@@ -1284,8 +1480,9 @@ fn geraet(
     // --- eigene Geräte: Kurzfassung statt der Makroregler (EQ-Kurve, Pegelminderung)
     if pl.eigen.is_some() {
         crate::eigen::kurz(ui, Rect::from_min_max(pos2(koerper.left(), y), koerper.max), pl, engine);
+        malen::rahmen(&p, rect, theme::RADIUS_M, theme::key_edge());
         if wird_gezogen {
-            p.rect_filled(rect, theme::ecke_l(), theme::ZIEH_SCHLEIER);
+            p.rect_filled(rect, theme::ecke_m(), theme::ZIEH_SCHLEIER);
         }
         return aktion;
     }
@@ -1407,8 +1604,9 @@ fn geraet(
     if let Some(f) = entfernen {
         pl.makros.remove(f);
     }
+    malen::rahmen(&p, rect, theme::RADIUS_M, theme::key_edge());
     if wird_gezogen {
-        p.rect_filled(rect, theme::ecke_l(), theme::ZIEH_SCHLEIER);
+        p.rect_filled(rect, theme::ecke_m(), theme::ZIEH_SCHLEIER);
     }
     aktion
 }
