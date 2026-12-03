@@ -55,11 +55,11 @@ impl StepsListe {
     pub fn zeichnen(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Projekt, aktionen: &mut Vec<Aktion>) {
         let ctx = ui.ctx().clone();
         let pa = ui.painter().with_clip_rect(rect);
-        pa.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
+        pa.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::panel());
         let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), theme::WERKZEUG_H));
-        pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::HEAD);
-        malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::LINE);
-        pa.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, "Steps", theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::head());
+        malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::line());
+        pa.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, "Steps", theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
         let inhalt = Rect::from_min_max(pos2(rect.min.x + 1.0, kopf.max.y), pos2(rect.max.x - 1.0, rect.max.y - theme::abstand::S));
         self.zeilen.clear();
         if self.gewaehlt.as_deref().is_some_and(|id| p.muster(id).is_none()) {
@@ -89,7 +89,7 @@ impl StepsListe {
             let z = theme::Zustand::von(&resp);
             let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, z);
             if let Some(bg) = bg {
-                ui.painter().rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if z.gedrueckt { bg } else { theme::CTL_HOVER });
+                ui.painter().rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if z.gedrueckt { bg } else { theme::ctl_hover() });
             }
             ui.painter().text(pos2(r.min.x + theme::abstand::L, r.center().y), Align2::LEFT_CENTER, "+ Leeres Muster", theme::schrift(theme::FS_TEXT), fg);
             resp.dnd_set_drag_payload(Ziehgut::Muster(None));
@@ -108,9 +108,9 @@ impl StepsListe {
             let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("leiste-steps-ziehen")));
             let b = malen::textbreite(&lp, &name, theme::schrift(theme::FS_TEXT)) + 2.0 * theme::abstand::M;
             let r = Rect::from_min_size(maus + vec2(theme::abstand::L, theme::abstand::M), vec2(b, theme::H_M));
-            lp.rect_filled(r, theme::ecke_m(), theme::HEAD);
-            malen::rahmen(&lp, r, theme::RADIUS_M, theme::FENSTER_RAND);
-            lp.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::T_HI);
+            lp.rect_filled(r, theme::ecke_m(), theme::head());
+            malen::rahmen(&lp, r, theme::RADIUS_M, theme::fenster_rand());
+            lp.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::t_hi());
         }
         malen::panel_rand(&pa, rect);
     }
@@ -127,18 +127,18 @@ impl StepsListe {
         let pa = ui.painter().clone();
         let z = theme::Zustand::von(&resp).an(gewaehlt);
         if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
-            pa.rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if gewaehlt || z.gedrueckt { bg } else { theme::CTL_HOVER });
+            pa.rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if gewaehlt || z.gedrueckt { bg } else { theme::ctl_hover() });
         }
         let (neben, farbe) = spur_text(p, m);
-        let farbe = farbe.map(theme::spurfarbe).map(|c| malen::schattieren(c, -0.1)).unwrap_or(theme::STEP_REGLER);
+        let farbe = farbe.map(theme::spurfarbe).map(|c| malen::schattieren(c, -0.1)).unwrap_or(theme::step_regler());
         pa.rect_filled(Rect::from_min_size(pos2(r.min.x + theme::abstand::L, r.center().y - theme::abstand::S), vec2(22.0, theme::ICON_S)), theme::ecke_s(), farbe);
         let nb = malen::textbreite(&pa, &neben, theme::schrift(theme::FS_NEBEN)).min(110.0);
         let name_r = Rect::from_min_max(pos2(r.min.x + 42.0, r.min.y), pos2(r.max.x - nb - 20.0, r.max.y));
         if self.umbenennen.as_ref().is_some_and(|(id, _, _)| id == &m.id) {
             self.umbenennen_feld(ui, name_r.expand2(vec2(theme::abstand::S, -3.0)), aktionen);
         } else {
-            crate::widgets::text_gekuerzt(&pa, name_r, Align2::LEFT_CENTER, &m.name, theme::schrift(theme::FS_TEXT), if gewaehlt || z.hover { theme::T_HI } else { theme::T });
-            crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::T_3);
+            crate::widgets::text_gekuerzt(&pa, name_r, Align2::LEFT_CENTER, &m.name, theme::schrift(theme::FS_TEXT), if gewaehlt || z.hover { theme::t_hi() } else { theme::t() });
+            crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::t_3());
         }
         resp.dnd_set_drag_payload(Ziehgut::Muster(Some(m.id.clone())));
         if resp.double_clicked() {
@@ -179,15 +179,15 @@ impl StepsListe {
 
     fn umbenennen_feld(&mut self, ui: &mut egui::Ui, r: Rect, aktionen: &mut Vec<Aktion>) {
         let Some((id, text, fokus)) = &mut self.umbenennen else { return };
-        ui.painter().rect_filled(r, theme::ecke_m(), theme::WELL);
-        malen::rahmen(ui.painter(), r, theme::RADIUS_M, theme::AKZENT);
+        ui.painter().rect_filled(r, theme::ecke_m(), theme::well());
+        malen::rahmen(ui.painter(), r, theme::RADIUS_M, theme::akzent());
         let te = egui::TextEdit::singleline(text)
             .id(Id::unique("leiste-steps-umbenennen"))
             .font(theme::schrift(theme::FS_TEXT))
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::symmetric(6, 0))
             .align(egui::Align2::LEFT_CENTER)
-            .text_color(theme::T_HI)
+            .text_color(theme::t_hi())
             .min_size(r.size())
             .desired_width(r.width());
         let resp = ui.put(r, te);
@@ -213,7 +213,7 @@ fn abschnitt(ui: &mut egui::Ui, text: &str) {
 fn hinweis(ui: &mut egui::Ui, text: &str) {
     // mit dem Maler gesetzt, damit der Text mit den Zeilen fluchtet (12 Punkte Einzug)
     let breite = ui.available_width();
-    let g = ui.painter().layout(text.to_string(), theme::schrift(theme::FS_TEXT), theme::T_3, (breite - 2.0 * theme::abstand::L).max(40.0));
+    let g = ui.painter().layout(text.to_string(), theme::schrift(theme::FS_TEXT), theme::t_3(), (breite - 2.0 * theme::abstand::L).max(40.0));
     let (r, _) = ui.allocate_exact_size(vec2(breite, g.size().y + theme::abstand::M), Sense::hover());
-    ui.painter().galley(pos2(r.min.x + theme::abstand::L, r.min.y + theme::abstand::XS), g, theme::T_3);
+    ui.painter().galley(pos2(r.min.x + theme::abstand::L, r.min.y + theme::abstand::XS), g, theme::t_3());
 }

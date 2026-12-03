@@ -393,6 +393,7 @@ impl App {
             meldungen.push(Meldung { text: f, fehler: true, seit: Instant::now() });
         }
         crate::kuerzel::anwenden(&einst.kuerzel);
+        theme::thema_setzen(ctx, einst.thema);
         let basis = Konfig {
             kopfhoerer: einst.kopfhoerer,
             kopfhoerer_deckel_db: einst.kopfhoerer().deckel_db,
@@ -1249,6 +1250,9 @@ impl App {
         if self.einst.werkzeuge_merken(self.arr.werkzeug, self.arr.werkzeug_strg) {
             self.einst_offen.get_or_insert_with(Instant::now);
         }
+        if theme::thema() != self.einst.thema {
+            theme::thema_setzen(ctx, self.einst.thema);
+        }
         self.leistungsprofil_abgleichen();
         let Some(e) = &self.engine else { return };
         if !self.einst_angewandt {
@@ -1292,6 +1296,12 @@ impl App {
     /// Für Tests: die Programmeinstellungen.
     pub fn einstellungen(&self) -> &crate::einstellungen::Einstellungen {
         &self.einst
+    }
+
+    /// Oberfläche live umschalten (für Tests und Bildvorschau).
+    pub fn thema_setzen(&mut self, ctx: &egui::Context, t: crate::theme::OberflaechenThema) {
+        self.einst.thema = t;
+        theme::thema_setzen(ctx, t);
     }
 
     /// Für Tests und Bilder: Ist der Einstellungen-Dialog offen, auf welchem Reiter?
@@ -1649,6 +1659,13 @@ impl App {
             Aktion::SpurDuplizieren { spur, mit_clips } => self.spur_duplizieren_anstossen(spur, mit_clips),
             Aktion::SpurLoeschen { spur } => self.spur_loeschen_anstossen(spur),
             Aktion::Einstellungen(r) => self.einst_dialog.oeffnen(r),
+            Aktion::ThemaWechseln(t) => {
+                if self.einst.thema != t {
+                    self.einst.thema = t;
+                    theme::thema_setzen(ctx, t);
+                    self.einst_offen.get_or_insert_with(Instant::now);
+                }
+            }
             Aktion::KuerzelUebersicht => self.kuerzel_overlay.oeffnen(),
             Aktion::Beenden => self.beenden_anstossen(),
             Aktion::ClipSolo { clip, schlag } => self.clip_solo(clip, schlag),
@@ -2215,11 +2232,11 @@ impl App {
         let p = ui.painter().with_clip_rect(rect);
         let ppp = p.pixels_per_point();
         let rl = theme::RADIUS_L as u8;
-        p.rect_filled(rect, theme::ecke_l(), theme::PANEL);
+        p.rect_filled(rect, theme::ecke_l(), theme::panel());
         let innen = rect.shrink(theme::linie(ppp));
         let kopf = Rect::from_min_size(innen.min, vec2(innen.width(), theme::WERKZEUG_H));
-        p.rect_filled(kopf, CornerRadius { nw: rl, ne: rl, sw: 0, se: 0 }, theme::HEAD);
-        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::LINE);
+        p.rect_filled(kopf, CornerRadius { nw: rl, ne: rl, sw: 0, se: 0 }, theme::head());
+        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::line());
         let cy = kopf.center().y;
         let reiter = [UntenReiter::Mixer, UntenReiter::Geraete, UntenReiter::Editor];
         let segs: Vec<Segment> = ["Mixer", "Geräte", "Editor"]
@@ -2266,7 +2283,7 @@ impl App {
         match self.reiter {
             UntenReiter::Mixer => {
                 // Inhalt der Kopfzeile kommt von C2
-                p.text(pos2(info_x, cy), Align2::LEFT_CENTER, crate::mixer::kopf_info(projekt), theme::schrift(theme::FS_BASIS), theme::T_2);
+                p.text(pos2(info_x, cy), Align2::LEFT_CENTER, crate::mixer::kopf_info(projekt), theme::schrift(theme::FS_BASIS), theme::t_2());
                 let rechts = Rect::from_min_max(pos2(info_x, kopf.min.y), pos2(kopf.max.x - theme::abstand::L, kopf.max.y));
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(rechts).layout(egui::Layout::right_to_left(egui::Align::Center)));
                 if let Some(bus) = crate::mixer::kopf_rechts(&mut kind, projekt) {
@@ -2276,8 +2293,8 @@ impl App {
             UntenReiter::Geraete => {
                 if let Some((name, rest)) = crate::geraete::kopf_info(projekt, &self.auswahl) {
                     let nb = malen::textbreite(&p, &name, theme::schrift_semibold(theme::FS_BASIS));
-                    p.text(pos2(info_x, cy), Align2::LEFT_CENTER, &name, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
-                    p.text(pos2(info_x + nb, cy), Align2::LEFT_CENTER, format!(" · {rest}"), theme::schrift(theme::FS_BASIS), theme::T_2);
+                    p.text(pos2(info_x, cy), Align2::LEFT_CENTER, &name, theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
+                    p.text(pos2(info_x + nb, cy), Align2::LEFT_CENTER, format!(" · {rest}"), theme::schrift(theme::FS_BASIS), theme::t_2());
                 }
                 let rechts = Rect::from_min_max(pos2(info_x, kopf.min.y), pos2(kopf.max.x - theme::abstand::L, kopf.max.y));
                 let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(rechts).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -2335,7 +2352,7 @@ impl App {
                 (UntenReiter::Mixer, Some(e)) => crate::mixer::mixer(&mut kind, projekt, &self.status, e, &mut self.auswahl),
                 (UntenReiter::Geraete, Some(e)) => crate::geraete::geraete(&mut kind, projekt, &self.status, e, &mut self.auswahl),
                 (_, None) => {
-                    p.text(inhalt.center(), Align2::CENTER_CENTER, "Ohne Audio-Engine nicht verfügbar", theme::schrift(theme::FS_BASIS), theme::T_3);
+                    p.text(inhalt.center(), Align2::CENTER_CENTER, "Ohne Audio-Engine nicht verfügbar", theme::schrift(theme::FS_BASIS), theme::t_3());
                 }
             }
         }
@@ -2355,18 +2372,18 @@ impl App {
         for (i, m) in self.meldungen.iter().enumerate().rev().take(4) {
             let font = theme::schrift(theme::FS_TEXT);
             let max_text_b = feste_b - theme::abstand::XL - theme::abstand::L;
-            let g = p.layout(m.text.clone(), font, theme::T, max_text_b);
+            let g = p.layout(m.text.clone(), font, theme::t(), max_text_b);
             let b = if gestapelt { feste_b } else { (g.size().x + theme::abstand::XL + theme::abstand::L).clamp(180.0, feste_b) };
             let h = (g.size().y + 2.0 * theme::abstand::M).max(theme::H_L);
             let r = malen::px_rect(Rect::from_min_size(pos2(unten_rechts.x - b, y - h), vec2(b, h)), ppp);
-            p.rect_filled(r, theme::ecke_l(), theme::HEAD);
+            p.rect_filled(r, theme::ecke_l(), theme::head());
             p.rect_filled(
                 Rect::from_min_size(r.min + vec2(theme::linie(ppp), theme::linie(ppp)), vec2(3.0, r.height() - 2.0 * theme::linie(ppp))),
                 CornerRadius { nw: rl, sw: rl, ne: 0, se: 0 },
-                if m.fehler { theme::RED } else { theme::GREEN },
+                if m.fehler { theme::red() } else { theme::green() },
             );
-            malen::rahmen(&p, r, theme::RADIUS_L, theme::FENSTER_RAND);
-            p.galley(pos2(r.min.x + theme::abstand::XL, r.center().y - g.size().y / 2.0), g, theme::T);
+            malen::rahmen(&p, r, theme::RADIUS_L, theme::fenster_rand());
+            p.galley(pos2(r.min.x + theme::abstand::XL, r.center().y - g.size().y / 2.0), g, theme::t());
             if ui.ctx().input(|inp| inp.pointer.primary_clicked() && inp.pointer.interact_pos().is_some_and(|q| r.contains(q))) {
                 weg = Some(i);
             }
@@ -2398,7 +2415,7 @@ impl App {
                     ui.label(
                         egui::RichText::new(format!("„{name}“ ist in {tt} BPM. Das Projekt steht auf {} BPM; der Clip folgt dem Projekttempo so oder so.", theme::zahl(self.sitzung.projekt.tempo, 0)))
                             .font(theme::schrift(theme::FS_BASIS))
-                            .color(theme::T_2),
+                            .color(theme::t_2()),
                     );
                 });
                 malen::dialog_fuss(ui, None, |ui| {
@@ -2436,13 +2453,13 @@ impl App {
                 let _ = malen::dialog_kopf(ui, &format!("Änderungen von {} wiederherstellen?", w.zeit), None);
                 egui::Frame::NONE.inner_margin(egui::Margin::same(theme::abstand::XL as i8)).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(theme::abstand::M, theme::abstand::S);
-                    ui.label(egui::RichText::new("OSYNTH wurde beendet, ohne diese Änderungen als Version zu sichern.").font(theme::schrift(theme::FS_BASIS)).color(theme::T_2));
+                    ui.label(egui::RichText::new("OSYNTH wurde beendet, ohne diese Änderungen als Version zu sichern.").font(theme::schrift(theme::FS_BASIS)).color(theme::t_2()));
                     ui.add_space(theme::abstand::XS);
                     for a in w.aenderungen.iter().take(6) {
-                        ui.label(egui::RichText::new(format!("· {a}")).font(theme::schrift(theme::FS_TEXT)).color(theme::T));
+                        ui.label(egui::RichText::new(format!("· {a}")).font(theme::schrift(theme::FS_TEXT)).color(theme::t()));
                     }
                     if w.aenderungen.len() > 6 {
-                        ui.label(egui::RichText::new(format!("… und {} weitere", w.aenderungen.len() - 6)).font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                        ui.label(egui::RichText::new(format!("… und {} weitere", w.aenderungen.len() - 6)).font(theme::schrift(theme::FS_TEXT)).color(theme::t_3()));
                     }
                 });
                 malen::dialog_fuss(ui, None, |ui| {
@@ -2487,8 +2504,8 @@ impl App {
                 }
                 egui::Frame::NONE.inner_margin(egui::Margin::same(theme::abstand::XL as i8)).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(theme::abstand::M, theme::abstand::M);
-                    ui.label(egui::RichText::new(&grund).font(theme::schrift(theme::FS_BASIS)).color(theme::T));
-                    ui.label(egui::RichText::new(ordner.display().to_string()).font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+                    ui.label(egui::RichText::new(&grund).font(theme::schrift(theme::FS_BASIS)).color(theme::t()));
+                    ui.label(egui::RichText::new(ordner.display().to_string()).font(theme::schrift(theme::FS_NEBEN)).color(theme::t_3()));
                 });
                 malen::dialog_fuss(ui, None, |ui| {
                     if malen::knopf(ui, "OK", true).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Enter)) {
@@ -2593,7 +2610,7 @@ impl App {
         crate::mixer::insert_zug_rahmen_start(&ctx, &self.sitzung.projekt);
         let voll = ui.max_rect();
         let p = ui.painter().clone();
-        p.rect_filled(voll, 0.0, theme::APP);
+        p.rect_filled(voll, 0.0, theme::app());
         let kopf_r = Rect::from_min_size(voll.min, vec2(voll.width(), theme::KOPF_H));
         let leiste_r = Rect::from_min_max(pos2(voll.min.x, kopf_r.max.y), pos2(voll.min.x + theme::LEISTE_B, voll.max.y));
         let mut links = leiste_r.max.x;
@@ -2701,7 +2718,7 @@ impl App {
         self.meldungen_zeichnen(ui, pos2(arr_r.max.x - 16.0, arr_r.max.y - 16.0));
         if schutz_aus {
             // zusätzlich ein roter Rahmen ums Fenster: unübersehbar
-            p.rect_stroke(voll, 0.0, Stroke::new(3.0, theme::RED), StrokeKind::Inside);
+            p.rect_stroke(voll, 0.0, Stroke::new(3.0, theme::red()), StrokeKind::Inside);
         }
 
         for pa in crate::presets::abholen(&ctx) {

@@ -1516,9 +1516,9 @@ fn magnet(aus: &std::path::Path, b: f32, h: f32, ppp: f32) {
         .wgpu()
         .build_ui(|ui| {
             let pa = ui.painter().clone();
-            pa.rect_filled(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(4000.0, 4000.0)), 0.0, theme::HEAD);
+            pa.rect_filled(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(4000.0, 4000.0)), 0.0, theme::head());
             let zeile = |ui: &mut egui::Ui, y: f32, titel: &str, mut wahl: RasterWahl| {
-                pa.text(egui::pos2(16.0, y), egui::Align2::LEFT_CENTER, titel, theme::schrift(12.0), theme::T_2);
+                pa.text(egui::pos2(16.0, y), egui::Align2::LEFT_CENTER, titel, theme::schrift(12.0), theme::t_2());
                 malen::raster_knopf(ui, titel, egui::pos2(190.0, y), false, &mut wahl);
             };
             zeile(ui, 22.0, "Einrasten an", RasterWahl::default());

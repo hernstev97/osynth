@@ -5,7 +5,7 @@
 //! sodass die Übersicht auch nach Umbelegungen in den Einstellungen immer stimmt.
 //!
 //! Gestaltung nach Version F (`theme.rs`): flach, keine Verläufe oder Schatten, 1-px-Linien
-//! mit `theme::snap`, Tastenkappen in `theme::CTL` mit `theme::HAIR`-Rand; geänderte Kürzel
+//! mit `theme::snap`, Tastenkappen in `theme::ctl()` mit `theme::hair()`-Rand; geänderte Kürzel
 //! tragen einen dezenten Bernstein-Rahmen.
 //!
 //! Bedien-Entscheidung (klar getrennt, leicht änderbar): Standardtaste ist `F1`
@@ -210,7 +210,7 @@ impl KuerzelOverlay {
                     if gruppen.is_empty() {
                         ui.add_space(theme::abstand::XXXL);
                         ui.vertical_centered(|ui| {
-                            ui.label(egui::RichText::new("Keine passenden Kürzel gefunden.").font(theme::schrift(theme::FS_BASIS)).color(theme::T_3));
+                            ui.label(egui::RichText::new("Keine passenden Kürzel gefunden.").font(theme::schrift(theme::FS_BASIS)).color(theme::t_3()));
                         });
                         return;
                     }
@@ -255,7 +255,7 @@ fn gruppe_zeichnen(ui: &mut Ui, g: &Gruppe, breite: f32) {
     let p = ui.painter();
     let ppp = p.pixels_per_point();
     malen::abschnittstitel(p, pos2(kopf.min.x, kopf.center().y), Align2::LEFT_CENTER, &g.name);
-    malen::hstrich(p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::HAIR);
+    malen::hstrich(p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::hair());
     ui.add_space(theme::abstand::XS);
 
     for e in &g.eintraege {
@@ -267,7 +267,7 @@ fn gruppe_zeichnen(ui: &mut Ui, g: &Gruppe, breite: f32) {
         // Tastenkappen rechtsbündig
         let mut rx = r.max.x;
         if e.tasten.is_empty() {
-            p.text(pos2(rx - theme::abstand::XS, r.center().y), Align2::RIGHT_CENTER, "–", theme::schrift(theme::FS_TEXT), theme::T_3);
+            p.text(pos2(rx - theme::abstand::XS, r.center().y), Align2::RIGHT_CENTER, "–", theme::schrift(theme::FS_TEXT), theme::t_3());
             rx -= theme::H_XS;
         } else {
             for (idx, t) in e.tasten.iter().rev().enumerate() {
@@ -281,7 +281,7 @@ fn gruppe_zeichnen(ui: &mut Ui, g: &Gruppe, breite: f32) {
 
         // Aktionsname links (sauber mit Auslassungspunkten gekürzt)
         let name_rect = Rect::from_min_max(r.min, pos2((rx - theme::abstand::M).max(r.min.x + 60.0), r.max.y));
-        widgets::text_gekuerzt(p, name_rect, Align2::LEFT_CENTER, &e.name, theme::schrift(theme::FS_TEXT), theme::T);
+        widgets::text_gekuerzt(p, name_rect, Align2::LEFT_CENTER, &e.name, theme::schrift(theme::FS_TEXT), theme::t());
     }
     ui.add_space(theme::abstand::L);
 }

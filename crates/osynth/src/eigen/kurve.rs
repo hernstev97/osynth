@@ -6,11 +6,11 @@ use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, pos2};
 
 /// Rasterlinie zwischen den beschrifteten Frequenzen (30, 40, 60 … Hz)
-pub const RASTER_FEIN: Color32 = theme::KURVE_RASTER_FEIN;
+pub fn raster_fein() -> Color32 { theme::kurve_raster_fein() }
 /// beschriftete Frequenzen und dB-Stufen
-pub const RASTER: Color32 = theme::KURVE_RASTER;
+pub fn raster_farbe() -> Color32 { theme::kurve_raster() }
 /// 0-dB-Linie
-pub const RASTER_NULL: Color32 = theme::KURVE_RASTER_NULL;
+pub fn raster_null() -> Color32 { theme::kurve_raster_null() }
 
 /// Frequenzen mit Beschriftung
 pub const BESCHRIFTET: [f64; 10] = [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0];
@@ -103,7 +103,7 @@ pub enum RasterArt {
 pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
     let r = a.rect;
     if art == RasterArt::Null {
-        widgets::linie_h(p, r.left(), r.right(), a.y_von(0.0), RASTER);
+        widgets::linie_h(p, r.left(), r.right(), a.y_von(0.0), raster_farbe());
         return;
     }
     // Frequenzen: 1, 2, 3 … 9 je Dekade
@@ -118,7 +118,7 @@ pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
             if art == RasterArt::Klein && !beschriftet {
                 continue;
             }
-            widgets::linie_v(p, a.x_von(f), r.top(), r.bottom(), if beschriftet { RASTER } else { RASTER_FEIN });
+            widgets::linie_v(p, a.x_von(f), r.top(), r.bottom(), if beschriftet { raster_farbe() } else { raster_fein() });
         }
         dekade *= 10.0;
     }
@@ -127,18 +127,18 @@ pub fn raster(p: &Painter, a: &Achsen, art: RasterArt) {
     let n = (a.bereich_db / schritt).floor() as i32;
     for i in -n..=n {
         let db = i as f64 * schritt;
-        widgets::linie_h(p, r.left(), r.right(), a.y_von(db), if i == 0 { RASTER_NULL } else { RASTER });
+        widgets::linie_h(p, r.left(), r.right(), a.y_von(db), if i == 0 { raster_null() } else { raster_farbe() });
     }
     if art != RasterArt::Voll {
         return;
     }
     let schrift = theme::schrift(theme::FS_KLEIN);
     for f in BESCHRIFTET {
-        p.text(pos2(a.x_von(f) + 4.0, r.bottom() - 5.0), Align2::LEFT_BOTTOM, frequenz_kurz(f), schrift.clone(), theme::T_3);
+        p.text(pos2(a.x_von(f) + 4.0, r.bottom() - 5.0), Align2::LEFT_BOTTOM, frequenz_kurz(f), schrift.clone(), theme::t_3());
     }
     for i in -n..=n {
         let db = i as f64 * schritt;
-        p.text(pos2(r.right() - 6.0, a.y_von(db) - 2.0), Align2::RIGHT_BOTTOM, db_kurz(db), schrift.clone(), if i == 0 { theme::T_2 } else { theme::T_3 });
+        p.text(pos2(r.right() - 6.0, a.y_von(db) - 2.0), Align2::RIGHT_BOTTOM, db_kurz(db), schrift.clone(), if i == 0 { theme::t_2() } else { theme::t_3() });
     }
 }
 

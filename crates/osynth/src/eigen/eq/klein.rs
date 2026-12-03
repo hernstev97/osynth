@@ -30,7 +30,7 @@ fn punkt_lage(a: &Achsen, g: &EqEinstellung, b: &EqBand) -> Pos2 {
 /// Vorschau der Kurve im Kanalzug des Mixers (wie in Logic). Nur zeichnen, keine Bedienung.
 pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool) {
     let rect = kurve::auf_pixel(rect, p.pixels_per_point());
-    p.rect_filled(rect, theme::ecke_m(), theme::WELL);
+    p.rect_filled(rect, theme::ecke_m(), theme::well());
     let a = Achsen::neu(rect, 20.0, 20_000.0, e.bereich_db, 4.0, 4.0);
     let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
     kurve::raster(&p, &a, RasterArt::Null);
@@ -38,7 +38,7 @@ pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool
     let f = kurve::stuetzen(&a, 1.0, &zusatz);
     let db: Vec<f32> = f.iter().map(|f| soll::gesamt_db(e, *f) as f32).collect();
     let punkte = kurve::punkte(&a, &f, &db);
-    let farbe = if umgangen { theme::T_3 } else { theme::T };
+    let farbe = if umgangen { theme::t_3() } else { theme::t() };
     kurve::flaeche(&p, &punkte, a.y_von(0.0), kurve::mit_deckkraft(farbe, if umgangen { 0.08 } else { 0.14 }));
     kurve::linie(&p, &punkte, 1.2, farbe);
 }
@@ -65,7 +65,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let hinter = ui.interact(rect, did, Sense::click());
     hinter.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kanal-EQ Kurve"));
     let p = kurve::beschnitten(ui, rect);
-    p.rect_filled(rect, theme::ecke_m(), theme::WELL);
+    p.rect_filled(rect, theme::ecke_m(), theme::well());
     kurve::raster(&p, &a, RasterArt::Klein);
 
     // --- Kurven aus den gezeigten Werten
@@ -108,7 +108,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         }
     }
     let summe_punkte = kurve::punkte(&a, &fr, &summe);
-    kurve::linie(&p, &summe_punkte, 1.4, if u.umgangen { theme::T_3 } else { theme::T_HI });
+    kurve::linie(&p, &summe_punkte, 1.4, if u.umgangen { theme::t_3() } else { theme::t_hi() });
 
     // --- Punkte (das gewählte Band zuletzt, damit es oben liegt)
     let radius = 6.5;
@@ -133,7 +133,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
             p.line_segment([pos2(lage.x - 6.0, ziel_y), pos2(lage.x + 6.0, ziel_y)], Stroke::new(2.0, mf));
             let jetzt_y = a.y_von(soll::band_gain(&g, &b) + dyn_jetzt(&b)).clamp(a.oben, a.unten);
             if (jetzt_y - lage.y).abs() > 0.5 {
-                p.circle_filled(pos2(lage.x, jetzt_y), 3.0, theme::T_HI);
+                p.circle_filled(pos2(lage.x, jetzt_y), 3.0, theme::t_hi());
             }
         }
 
@@ -145,11 +145,11 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         if b.an {
             p.circle_filled(lage, r, kurve::mit_deckkraft(farbe, dimm));
         } else {
-            p.circle_filled(lage, r, theme::WELL);
+            p.circle_filled(lage, r, theme::well());
             p.circle_stroke(lage, r - 0.75, Stroke::new(1.5, kurve::mit_deckkraft(farbe, 0.6)));
         }
         if sel {
-            p.circle_stroke(lage, r + 2.5, Stroke::new(1.5, theme::T_HI));
+            p.circle_stroke(lage, r + 2.5, Stroke::new(1.5, theme::t_hi()));
         }
         p.text(lage, Align2::CENTER_CENTER, format!("{}", platz + 1), theme::schrift_semibold(theme::FS_MIKRO), if b.an { theme::MAKRO_TEXT } else { kurve::mit_deckkraft(farbe, 0.8) });
         if aktiv {
@@ -358,13 +358,13 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
                 lid.with(("an", platz)),
                 bedien::Zeichen::Power,
                 if b.an { "Kette Band umgehen" } else { "Kette Band einschalten" },
-                if b.an { farbe } else { theme::T_3 },
+                if b.an { farbe } else { theme::t_3() },
             )
             .clicked()
             {
                 aendern(&ctx, e, u, &hinter, eq_param::band(platz, eq_param::AN), if b.an { 0.0 } else { 1.0 });
             }
-            if bedien::zeichen_knopf(ui, del_r, lid.with(("del", platz)), bedien::Zeichen::Kreuz, "Kette Band löschen", theme::T_2).clicked() {
+            if bedien::zeichen_knopf(ui, del_r, lid.with(("del", platz)), bedien::Zeichen::Kreuz, "Kette Band löschen", theme::t_2()).clicked() {
                 e.band_entfernen(platz);
                 z.gewaehlt.retain(|p| *p != platz);
             }
@@ -404,7 +404,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
                         hilfe: "Kette Ausgang",
                         bereich,
                         modell: e.ausgang_db,
-                        farbe: theme::KNOB_VALUE,
+                        farbe: theme::knob_value(),
                         zweipolig: true,
                         gedimmt: u.umgangen,
                         ersatz: None,

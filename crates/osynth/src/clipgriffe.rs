@@ -305,7 +305,7 @@ pub fn griffe_zeichnen(pa: &Painter, cr: Rect, c: &Clip, px: f64, aktiv: Option<
     if let Some(pk) = punkte(cr, c, px) {
         for (g, p) in pk {
             let an = aktiv == Some(g);
-            let farbe = if an { theme::T_HI } else { theme::T };
+            let farbe = if an { theme::t_hi() } else { theme::t() };
             match g {
                 Griff::Pegel => {
                     let r = Rect::from_center_size(p, vec2(if an { 18.0 } else { 14.0 }, 4.0));
@@ -356,9 +356,9 @@ fn wert_zeigen(pa: &Painter, cr: Rect, unter: Pos2, text: &str) {
         r = r.translate(vec2(cr.min.x + theme::abstand::XXS - r.min.x, 0.0));
     }
     let r = malen::px_rect(r, pa.pixels_per_point());
-    pa.rect_filled(r, theme::ecke_s(), theme::HEAD);
-    malen::rahmen(pa, r, theme::RADIUS_S, theme::FENSTER_RAND);
-    pa.text(r.center(), Align2::CENTER_CENTER, text, font, theme::T_HI);
+    pa.rect_filled(r, theme::ecke_s(), theme::head());
+    malen::rahmen(pa, r, theme::RADIUS_S, theme::fenster_rand());
+    pa.text(r.center(), Align2::CENTER_CENTER, text, font, theme::t_hi());
 }
 
 /// Kreispfeil (Loop) als kleines Zeichen, Mitte `m`.

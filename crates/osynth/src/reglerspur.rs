@@ -396,14 +396,14 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
     // Skala
     let [oben, mitte, unten] = skala_texte(art);
     let x = b.skala.max.x - theme::abstand::S;
-    pa.text(pos2(x, fl.rect.min.y - theme::abstand::XXS), Align2::RIGHT_TOP, oben, theme::schrift(theme::FS_KLEIN), theme::T_3);
-    pa.text(pos2(x, fl.rect.center().y), Align2::RIGHT_CENTER, mitte, theme::schrift(theme::FS_KLEIN), theme::T_3);
-    pa.text(pos2(x, fl.rect.max.y + theme::abstand::XXS), Align2::RIGHT_BOTTOM, unten, theme::schrift(theme::FS_KLEIN), theme::T_3);
+    pa.text(pos2(x, fl.rect.min.y - theme::abstand::XXS), Align2::RIGHT_TOP, oben, theme::schrift(theme::FS_KLEIN), theme::t_3());
+    pa.text(pos2(x, fl.rect.center().y), Align2::RIGHT_CENTER, mitte, theme::schrift(theme::FS_KLEIN), theme::t_3());
+    pa.text(pos2(x, fl.rect.max.y + theme::abstand::XXS), Align2::RIGHT_BOTTOM, unten, theme::schrift(theme::FS_KLEIN), theme::t_3());
 
     let sp = pa.with_clip_rect(b.bereich);
     // Mittellinie beim Pitchbend
     if art == ReglerArt::Pitchbend {
-        ml::hstrich(&sp, b.bereich.min.x, b.bereich.max.x, fl.y(osynth_modell::PITCHBEND_MITTE), theme::CTL);
+        ml::hstrich(&sp, b.bereich.min.x, b.bereich.max.x, fl.y(osynth_modell::PITCHBEND_MITTE), theme::ctl());
     }
     let leer: &[ReglerPunkt] = &[];
     let punkte = spur.map(|s| s.punkte.as_slice()).unwrap_or(leer);
@@ -492,7 +492,7 @@ pub fn malen(b: &Bild, spur: Option<&ReglerSpur>, z: &Zustand) {
             _ => (3.0, schattieren(b.farbe, 0.35)),
         };
         let fl_farbe = if ausserhalb { fl_farbe.gamma_multiply(0.4) } else { fl_farbe };
-        sp.circle(q, radius, fl_farbe, theme::strich(b.ppp, theme::WELL));
+        sp.circle(q, radius, fl_farbe, theme::strich(b.ppp, theme::well()));
     }
     // außerhalb des Clips abdunkeln wie im Notengitter
     let dunkel = theme::deckend(theme::SCHWARZ, 0.27);

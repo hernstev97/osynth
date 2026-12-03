@@ -286,7 +286,7 @@ impl Pianoroll {
 
 /// Lineal mit Taktzahlen für die Editoren (Pianoroll, Audio).
 pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::Takte, clip: Option<(f64, f64, Color32)>) {
-    pa.rect_filled(r, 0.0, theme::HEAD);
+    pa.rect_filled(r, 0.0, theme::head());
     if let Some((a, e, farbe)) = clip {
         let cr = Rect::from_min_max(pos2(r.min.x + achse.x(a), r.min.y + 18.0), pos2(r.min.x + achse.x(e), r.max.y - 1.0));
         pa.rect_filled(cr.intersect(r), 0.0, schattieren(farbe, -0.18));
@@ -308,18 +308,18 @@ pub fn editor_lineal(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_mo
     if achse.px_pro_schlag >= 10.0 {
         for tk in &takte {
             for q in 1..tk.taktart.zaehler {
-                malen::vstrich(pa, r.min.x + achse.x(tk.anfang + q as f64 * tk.zaehlzeit()), r.max.y - 7.0, r.max.y - 1.0, theme::HAIR);
+                malen::vstrich(pa, r.min.x + achse.x(tk.anfang + q as f64 * tk.zaehlzeit()), r.max.y - 7.0, r.max.y - 1.0, theme::hair());
             }
         }
     }
     for tk in &takte {
         let x = r.min.x + achse.x(tk.anfang);
         if (tk.nummer - 1) % schritt == 0 {
-            malen::vstrich(pa, x, r.min.y + theme::abstand::XS, r.max.y - 1.0, theme::CTL_HI);
-            pa.text(pos2(x + theme::abstand::S, r.min.y + 10.0), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(theme::FS_NEBEN), theme::T_2);
+            malen::vstrich(pa, x, r.min.y + theme::abstand::XS, r.max.y - 1.0, theme::ctl_hi());
+            pa.text(pos2(x + theme::abstand::S, r.min.y + 10.0), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(theme::FS_NEBEN), theme::t_2());
         }
     }
-    malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
+    malen::hstrich(pa, r.min.x, r.max.x, r.max.y - 1.0, theme::line());
 }
 
 /// Senkrechte Rasterlinien (Takt, Schlag, feiner) für Editoren (Audio-Editor: Sechzehntel).
@@ -460,7 +460,7 @@ impl Pianoroll {
                 text: Some("Skala".into()),
                 klein: Some(skala_kurz.clone()),
                 an: skala_an,
-                farbe: (!skala_an).then_some(theme::T_3),
+                farbe: (!skala_an).then_some(theme::t_3()),
                 tipp: Some(if aktive_skala.is_some() {
                     format!("Skalen-Einrasten an/aus: neu bewegte und gezeichnete Noten folgen {skala_kurz}{quelle_hinweis}")
                 } else {
@@ -526,7 +526,7 @@ impl Pianoroll {
         fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
         pa.rect_filled(fp, theme::ecke_s(), theme::spurfarbe(clip_farbe.unwrap_or(spur_farbe)));
         if fresp.hovered() {
-            pa.rect_stroke(fp.expand(1.0), theme::ecke_m(), theme::strich(ppp, theme::T_HI), egui::StrokeKind::Middle);
+            pa.rect_stroke(fp.expand(1.0), theme::ecke_m(), theme::strich(ppp, theme::t_hi()), egui::StrokeKind::Middle);
         }
         egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             malen::menue_titel(ui, "Clip-Farbe");
@@ -540,9 +540,9 @@ impl Pianoroll {
         let tx = fp.max.x + theme::abstand::M;
         let text_ende = (x - theme::abstand::L).max(tx);
         if text_ende > tx + 16.0 {
-            let info_b = crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &clip_name, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+            let info_b = crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &clip_name, theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
             if tx + info_b + 16.0 < text_ende {
-                crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx + info_b..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &neben, theme::schrift(theme::FS_BASIS), theme::T_2);
+                crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx + info_b..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &neben, theme::schrift(theme::FS_BASIS), theme::t_2());
             }
         }
     }
@@ -829,7 +829,7 @@ impl Pianoroll {
         let ppp = ui.ctx().pixels_per_point();
         let pa = ui.painter().with_clip_rect(rect);
         let Some((si, ci)) = self.clip.as_deref().and_then(|id| b::clip_finden(d.projekt, id)) else {
-            pa.text(rect.center(), Align2::CENTER_CENTER, "Doppelklick auf einen Clip öffnet ihn hier", theme::schrift(theme::FS_BASIS), theme::T_3);
+            pa.text(rect.center(), Align2::CENTER_CENTER, "Doppelklick auf einen Clip öffnet ihn hier", theme::schrift(theme::FS_BASIS), theme::t_3());
             return;
         };
         // Takte über die Zeitkarte (OSY-23); feste Schrittweiten in der Taktart am Clipanfang
@@ -919,7 +919,7 @@ impl Pianoroll {
         let skala_fang = self.skala_einrasten.then_some(aktive_skala).flatten();
         // Gitter: Zeilen
         let gp = pa.with_clip_rect(gitter_r);
-        gp.rect_filled(gitter_r, 0.0, theme::PANEL);
+        gp.rect_filled(gitter_r, 0.0, theme::panel());
         let unten_ton = ton_bei(gitter_r.max.y).max(0);
         let oben_ton = (oben.ceil() as i32).min(127);
         for ton in unten_ton..=oben_ton {
@@ -931,7 +931,7 @@ impl Pianoroll {
                 if !sk.enthaelt(ton as u8) {
                     gp.rect_filled(zr, 0.0, theme::deckend(theme::SCHWARZ, 0.14));
                 } else if (ton as u8) % 12 == sk.grundton {
-                    gp.rect_filled(zr, 0.0, theme::AMBER.gamma_multiply(0.06));
+                    gp.rect_filled(zr, 0.0, theme::amber().gamma_multiply(0.06));
                 }
             }
         }
@@ -983,35 +983,35 @@ impl Pianoroll {
 
         // Klaviatur
         let kp = pa.with_clip_rect(tasten_r);
-        kp.rect_filled(tasten_r, 0.0, theme::KLAVIATUR_WEISS);
+        kp.rect_filled(tasten_r, 0.0, theme::klaviatur_weiss());
         let gedrueckt = self.klingt.as_ref().map(|k| k.1);
         for ton in unten_ton..=oben_ton {
             let y = y_von(ton as f32);
             let zr = Rect::from_min_size(pos2(tasten_r.min.x, y), vec2(KLAVIATUR_B, zh));
             let schwarz = b::ist_schwarz(ton as u8);
             if Some(ton as u8) == gedrueckt {
-                kp.rect_filled(malen::px_rect(zr, ppp), 0.0, theme::AMBER);
+                kp.rect_filled(malen::px_rect(zr, ppp), 0.0, theme::amber());
             } else if schwarz {
                 let rad_s = theme::RADIUS_S as u8;
-                kp.rect_filled(malen::px_rect(Rect::from_min_size(zr.min, vec2(KLAVIATUR_B * 0.62, zh)), ppp), CornerRadius { nw: 0, sw: 0, ne: rad_s, se: rad_s }, theme::KLAVIATUR_SCHWARZ);
-                malen::hstrich(&kp, zr.min.x + KLAVIATUR_B * 0.62, zr.max.x, zr.center().y, theme::KLAVIATUR_LINIE);
+                kp.rect_filled(malen::px_rect(Rect::from_min_size(zr.min, vec2(KLAVIATUR_B * 0.62, zh)), ppp), CornerRadius { nw: 0, sw: 0, ne: rad_s, se: rad_s }, theme::klaviatur_schwarz());
+                malen::hstrich(&kp, zr.min.x + KLAVIATUR_B * 0.62, zr.max.x, zr.center().y, theme::klaviatur_linie());
             } else if matches!(ton % 12, 4 | 11) {
-                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.min.y, theme::KLAVIATUR_LINIE);
+                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.min.y, theme::klaviatur_linie());
             }
             if ton % 12 == 0 {
                 let ts = theme::FS_MIKRO.min(zh - 1.0).max(7.0);
-                kp.text(pos2(zr.max.x - theme::abstand::XS, zr.center().y), Align2::RIGHT_CENTER, b::notenname(ton as u8), theme::schrift_medium(ts), theme::KLAVIATUR_TEXT);
-                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.max.y - 1.0, theme::KLAVIATUR_OKTAVE);
+                kp.text(pos2(zr.max.x - theme::abstand::XS, zr.center().y), Align2::RIGHT_CENTER, b::notenname(ton as u8), theme::schrift_medium(ts), theme::klaviatur_text());
+                malen::hstrich(&kp, zr.min.x, zr.max.x, zr.max.y - 1.0, theme::klaviatur_oktave());
             }
             if let Some(sk) = skala_fang
                 && sk.enthaelt(ton as u8)
                 && zh >= 8.0
             {
-                let punkt_farbe = if (ton as u8) % 12 == sk.grundton { theme::AMBER } else { theme::T_3 };
+                let punkt_farbe = if (ton as u8) % 12 == sk.grundton { theme::amber() } else { theme::t_3() };
                 kp.circle_filled(pos2(zr.min.x + 5.0, zr.center().y), 2.0, punkt_farbe);
             }
         }
-        malen::vstrich(&pa, tasten_r.max.x - 1.0, tasten_r.min.y, tasten_r.max.y, theme::LINE);
+        malen::vstrich(&pa, tasten_r.max.x - 1.0, tasten_r.min.y, tasten_r.max.y, theme::line());
         let kresp = ui.interact(tasten_r, Id::unique("roll-klaviatur"), Sense::click_and_drag());
         if kresp.is_pointer_button_down_on()
             && let Some(m) = kresp.interact_pointer_pos()
@@ -1027,9 +1027,9 @@ impl Pianoroll {
         // Lineal
         editor_lineal(&pa, lineal_r, &self.achse, t, Some((clip_pos, clip_pos + clip_len, farbe)));
         let ecke = Rect::from_min_max(rect.min, pos2(lineal_r.min.x, lineal_r.max.y));
-        pa.rect_filled(ecke, 0.0, theme::HEAD);
-        malen::hstrich(&pa, ecke.min.x, ecke.max.x, ecke.max.y - 1.0, theme::LINE);
-        malen::vstrich(&pa, ecke.max.x - 1.0, ecke.min.y, ecke.max.y, theme::LINE);
+        pa.rect_filled(ecke, 0.0, theme::head());
+        malen::hstrich(&pa, ecke.min.x, ecke.max.x, ecke.max.y - 1.0, theme::line());
+        malen::vstrich(&pa, ecke.max.x - 1.0, ecke.min.y, ecke.max.y, theme::line());
         let lresp = ui.interact(lineal_r, Id::unique("roll-lineal"), Sense::click_and_drag());
         if (lresp.clicked() || lresp.dragged())
             && let Some(m) = lresp.interact_pointer_pos()
@@ -1049,25 +1049,25 @@ impl Pianoroll {
             if tresp.dragged() {
                 self.anschlag_h -= tresp.drag_delta().y;
             }
-            pa.rect_filled(trenner_r, 0.0, theme::PANEL);
-            malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.min.y, theme::LINE);
-            malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.max.y - 1.0, theme::LINE);
+            pa.rect_filled(trenner_r, 0.0, theme::panel());
+            malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.min.y, theme::line());
+            malen::hstrich(&pa, trenner_r.min.x, trenner_r.max.x, trenner_r.max.y - 1.0, theme::line());
             let griff = Rect::from_center_size(pos2(gitter_r.center().x, trenner_r.center().y), vec2(28.0, 2.0));
-            pa.rect_filled(malen::px_rect(griff, ppp), theme::ecke_s(), if tresp.hovered() || tresp.dragged() { theme::T_2 } else { theme::TRENNER_GRIFF });
+            pa.rect_filled(malen::px_rect(griff, ppp), theme::ecke_s(), if tresp.hovered() || tresp.dragged() { theme::t_2() } else { theme::trenner_griff() });
             // Skala links (statt Klaviatur)
-            pa.rect_filled(skala_r, 0.0, theme::WELL);
-            malen::vstrich(&pa, skala_r.max.x - 1.0, skala_r.min.y, skala_r.max.y, theme::LINE);
+            pa.rect_filled(skala_r, 0.0, theme::well());
+            malen::vstrich(&pa, skala_r.max.x - 1.0, skala_r.min.y, skala_r.max.y, theme::line());
             for (v, a) in [(127u8, Align2::RIGHT_TOP), (64, Align2::RIGHT_CENTER), (1, Align2::RIGHT_BOTTOM)].into_iter().filter(|_| regler_art.is_none()) {
                 let y = match v {
                     127 => sp.rect.min.y - theme::abstand::XXS,
                     1 => sp.rect.max.y + theme::abstand::XXS,
                     _ => sp.y(v),
                 };
-                pa.text(pos2(skala_r.max.x - theme::abstand::S, y), a, v.to_string(), theme::schrift(theme::FS_KLEIN), theme::T_3);
+                pa.text(pos2(skala_r.max.x - theme::abstand::S, y), a, v.to_string(), theme::schrift(theme::FS_KLEIN), theme::t_3());
             }
             // Fläche und Balken
             let sp_pa = pa.with_clip_rect(spur_r);
-            sp_pa.rect_filled(spur_r, 0.0, theme::WELL);
+            sp_pa.rect_filled(spur_r, 0.0, theme::well());
             editor_raster(&sp_pa, spur_r, &self.achse, t);
             // Regler statt Anschlag (OSY-24): Punkte und Linien bzw. Blöcke
             if let Some(fl) = self.regler_flaeche {
@@ -1094,14 +1094,14 @@ impl Pianoroll {
             {
                 let von = pos2(*lx0, sp.y(b::anschlag(start.1)));
                 let bis = pos2(m.x, sp.y(sp.anschlag(m.y)));
-                sp_pa.line_segment([von, bis], Stroke::new(2.0, theme::AMBER));
+                sp_pa.line_segment([von, bis], Stroke::new(2.0, theme::amber()));
             }
         }
 
         // Playhead
         let px_ph = x0 + self.achse.x(d.status.position);
         if px_ph >= x0 && px_ph <= rect.max.x {
-            malen::vstrich(&pa.with_clip_rect(Rect::from_min_max(pos2(x0, rect.min.y), rect.max)), px_ph, rect.min.y, rect.max.y, theme::T_HI);
+            malen::vstrich(&pa.with_clip_rect(Rect::from_min_max(pos2(x0, rect.min.y), rect.max)), px_ph, rect.min.y, rect.max.y, theme::t_hi());
         }
         if self.folgen && d.status.spielt && (px_ph > gitter_r.max.x - 10.0 || px_ph < x0) && self.ziehen.is_none() {
             self.achse.links = (d.status.position - 0.05 * gitter_r.width() as f64 / self.achse.px_pro_schlag).max(0.0);
@@ -1558,15 +1558,15 @@ fn wertleiste(ui: &mut egui::Ui, id: Id, breite: f32, name: &str, wert: &mut f64
     let pa = ui.painter();
     let rad = theme::ecke_m();
     let z = theme::Zustand::von(&resp).aus(!aktiv);
-    let bg = theme::knopf_farben(theme::Knopf::Normal, z).0.unwrap_or(theme::CTL);
+    let bg = theme::knopf_farben(theme::Knopf::Normal, z).0.unwrap_or(theme::ctl());
     pa.rect_filled(r, rad, bg);
     let anteil = ((*wert - min) / (max - min)).clamp(0.0, 1.0) as f32;
     if anteil > 0.0 {
         let fr = malen::px_rect(Rect::from_min_size(r.min, vec2(r.width() * anteil, r.height())), ppp);
-        let fuell = if !aktiv { theme::CTL } else if z.hover || resp.dragged() { theme::CTL_HI_HOVER } else { theme::CTL_HI };
+        let fuell = if !aktiv { theme::ctl() } else if z.hover || resp.dragged() { theme::ctl_hi_hover() } else { theme::ctl_hi() };
         pa.rect_filled(fr, CornerRadius { nw: rad.nw, sw: rad.sw, ne: if anteil >= 1.0 { rad.ne } else { 0 }, se: if anteil >= 1.0 { rad.se } else { 0 } }, fuell);
     }
-    let (f1, f2) = if aktiv { (theme::T_2, theme::T_HI) } else { (theme::T_AUS, theme::T_AUS) };
+    let (f1, f2) = if aktiv { (theme::t_2(), theme::t_hi()) } else { (theme::t_aus(), theme::t_aus()) };
     pa.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(theme::FS_TEXT), f1);
     let w = if aktiv { format!("{} %", (*wert * 100.0).round()) } else { "–".into() };
     pa.text(pos2(r.max.x - theme::abstand::M, r.center().y), Align2::RIGHT_CENTER, w, theme::schrift_medium(theme::FS_TEXT), f2);

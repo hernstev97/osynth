@@ -13,7 +13,10 @@ use eframe::egui::{
 use std::collections::HashMap;
 
 // Flächen, die Mixer, Spurkopf und Geräte-Kette teilen, und das Aufhellen stehen im Thema.
-pub use crate::theme::{GERAET_KOPF, KOPF_AKTIV, MITHOEREN_AN, NAME_MASTER, NAME_TEXT, PEGEL_SPITZE, ZUG_AKTIV, ZUG_BUS, ZUG_MASTER, schattieren};
+pub use crate::theme::{
+    NAME_TEXT, PEGEL_SPITZE, geraet_kopf, kopf_aktiv, mithoeren_an, name_master, schattieren,
+    zug_aktiv, zug_bus, zug_master,
+};
 
 /// Wert für „−∞“ im Modell (`osynth_modell::db_zu_faktor` macht daraus 0).
 pub const STILLE_DB: f64 = -144.0;
@@ -355,11 +358,11 @@ pub struct ReglerStil {
 impl ReglerStil {
     /// Pan-Regler im Spurkopf (18 px, ohne Kappe)
     pub fn spurkopf() -> Self {
-        ReglerStil { groesse: 18.0, breite: 2.2, wert_farbe: theme::KNOB_VALUE, kappe: false, zweipolig: true, gedimmt: false }
+        ReglerStil { groesse: 18.0, breite: 2.2, wert_farbe: theme::knob_value(), kappe: false, zweipolig: true, gedimmt: false }
     }
     /// Sends und Pan im Mixer (28 px mit Kappe)
     pub fn mixer(zweipolig: bool) -> Self {
-        ReglerStil { groesse: 28.0, breite: 2.5, wert_farbe: theme::KNOB_VALUE, kappe: true, zweipolig, gedimmt: false }
+        ReglerStil { groesse: 28.0, breite: 2.5, wert_farbe: theme::knob_value(), kappe: true, zweipolig, gedimmt: false }
     }
     /// Makroregler (42 px, Farbe des Makros)
     pub fn makro(farbe: Color32) -> Self {
@@ -394,18 +397,18 @@ pub fn regler_zeichnen_zustand(p: &Painter, mitte: Pos2, v: f32, stil: &ReglerSt
     let radius = s / 2.0 - w - 1.0;
     let av = regler_winkel(v);
     let von = if stil.zweipolig { 0.0 } else { -135.0 };
-    bogen(p, mitte, radius, -135.0, 135.0, w, if aktiv { theme::CTL_HI } else { theme::KNOB_TRACK });
+    bogen(p, mitte, radius, -135.0, 135.0, w, if aktiv { theme::ctl_hi() } else { theme::knob_track() });
     if (av - von).abs() >= 0.5 {
-        let farbe = if stil.gedimmt { theme::T_3 } else if aktiv { theme::schattieren(stil.wert_farbe, 0.12) } else { stil.wert_farbe };
+        let farbe = if stil.gedimmt { theme::t_3() } else if aktiv { theme::schattieren(stil.wert_farbe, 0.12) } else { stil.wert_farbe };
         bogen(p, mitte, radius, von, av, w, farbe);
     }
     if stil.kappe {
-        p.circle_filled(mitte, radius * 0.7, if aktiv { theme::KNOB_CAP_HOVER } else { theme::KNOB_CAP });
+        p.circle_filled(mitte, radius * 0.7, if aktiv { theme::knob_cap_hover() } else { theme::knob_cap() });
     }
     let a = polar(mitte, radius * 0.12, av);
     let b = polar(mitte, radius * 0.62, av);
     let zw = (w * 0.6).max(1.5);
-    let zeiger = if stil.gedimmt { theme::T_3 } else if aktiv { theme::WEISS } else { theme::KNOB_POINTER };
+    let zeiger = if stil.gedimmt { theme::t_3() } else if aktiv { theme::t_hi() } else { theme::knob_pointer() };
     p.line_segment([a, b], Stroke::new(zw, zeiger));
     p.circle_filled(a, zw * 0.5, zeiger);
     p.circle_filled(b, zw * 0.5, zeiger);
@@ -444,10 +447,10 @@ pub fn regler(ui: &mut Ui, flaeche: Rect, mitte: Pos2, id: Id, wert: &mut f64, s
 pub fn pegel_senkrecht(p: &Painter, rect: Rect, anteil: f32, halt: f32) {
     let ppp = p.pixels_per_point();
     let rect = crate::malen::px_rect(rect, ppp);
-    p.rect_filled(rect, 0.0, theme::WELL);
+    p.rect_filled(rect, 0.0, theme::oled());
     let h = rect.height();
     let a = anteil.clamp(0.0, 1.0);
-    let stufen = [(0.0, 0.74, theme::GREEN), (0.74, 0.90, theme::YELLOW), (0.90, 1.0, theme::RED)];
+    let stufen = [(0.0, 0.74, theme::green()), (0.74, 0.90, theme::yellow()), (0.90, 1.0, theme::red())];
     for (von, bis, farbe) in stufen {
         if a > von {
             let oben = rect.bottom() - h * a.min(bis);
@@ -465,10 +468,10 @@ pub fn pegel_senkrecht(p: &Painter, rect: Rect, anteil: f32, halt: f32) {
 
 /// Waagerechte Pegelanzeige (Spurkopf, `.hf .met`).
 pub fn pegel_waagerecht(p: &Painter, rect: Rect, anteil: f32) {
-    p.rect_filled(rect, 0.0, theme::WELL);
+    p.rect_filled(rect, 0.0, theme::oled());
     let w = rect.width();
     let a = anteil.clamp(0.0, 1.0);
-    let stufen = [(0.0, 0.74, theme::GREEN), (0.74, 0.90, theme::YELLOW), (0.90, 1.0, theme::RED)];
+    let stufen = [(0.0, 0.74, theme::green()), (0.74, 0.90, theme::yellow()), (0.90, 1.0, theme::red())];
     for (von, bis, farbe) in stufen {
         if a > von {
             let links = rect.left() + w * von;
@@ -560,7 +563,7 @@ pub fn fader_kappe(p: &Painter, x: f32, y: f32, stil: &FaderStil, strichfarbe: C
 pub fn fader_kappe_zustand(p: &Painter, x: f32, y: f32, stil: &FaderStil, strichfarbe: Color32, hover: bool, gedrueckt: bool) {
     let ppp = p.pixels_per_point();
     let k = crate::malen::px_rect(Rect::from_center_size(pos2(x, y), stil.kappe), ppp);
-    let flaeche = if gedrueckt { theme::FADER_CAP_DRUCK } else if hover { theme::FADER_CAP_HOVER } else { theme::FADER_CAP };
+    let flaeche = if gedrueckt { theme::fader_cap_druck() } else if hover { theme::fader_cap_hover() } else { theme::fader_cap() };
     p.rect_filled(k, theme::ecke_m(), flaeche);
     let ym = (k.center().y * ppp).round() / ppp;
     let s = Rect::from_x_y_ranges(
@@ -595,12 +598,12 @@ pub fn fader_zone(ui: &mut Ui, zone: Rect, id: Id, db: &mut f64, ausgewaehlt: bo
     for m in SKALA {
         let y = innen.bottom() - h * db_zu_weg(m);
         let t = if m > 0.0 { format!("+{}", m as i32) } else if m < 0.0 { format!("−{}", (-m) as i32) } else { "0".into() };
-        p.text(pos2(skala.right(), y), Align2::RIGHT_CENTER, t, schrift.clone(), theme::T_3);
+        p.text(pos2(skala.right(), y), Align2::RIGHT_CENTER, t, schrift.clone(), theme::t_3());
     }
-    p.rect_filled(crate::malen::px_rect(bahn, p.pixels_per_point()), theme::ecke_s(), theme::WELL);
+    p.rect_filled(crate::malen::px_rect(bahn, p.pixels_per_point()), theme::ecke_s(), theme::well());
     pegel_stereo(p, pegel_r, pegel, 5.0, 2.0);
     let y = innen.bottom() - h * db_zu_weg(*db);
-    let strich = if ausgewaehlt { theme::AMBER } else { theme::KNOB_POINTER };
+    let strich = if ausgewaehlt { theme::amber() } else { theme::knob_pointer() };
     fader_kappe_zustand(p, bahn.center().x, y, &stil, strich, resp.hovered(), resp.dragged() || resp.is_pointer_button_down_on());
     resp
 }
@@ -643,22 +646,22 @@ pub fn fader_waagerecht(ui: &mut Ui, rect: Rect, id: Id, db: &mut f64, pegel: f3
     let w = rect.width();
     let x = |weg: f32| rect.left() + w * weg;
     let spur = crate::malen::px_rect(Rect::from_x_y_ranges(rect.x_range(), (rect.top() + 3.0)..=(rect.top() + 6.0)), ppp);
-    p.rect_filled(spur, theme::ecke_s(), theme::CTL);
+    p.rect_filled(spur, theme::ecke_s(), theme::ctl());
     let pos = db_zu_weg(*db);
     if pos > 0.0 {
-        p.rect_filled(crate::malen::px_rect(Rect::from_x_y_ranges(rect.left()..=x(pos), spur.y_range()), ppp), theme::ecke_s(), theme::T_2);
+        p.rect_filled(crate::malen::px_rect(Rect::from_x_y_ranges(rect.left()..=x(pos), spur.y_range()), ppp), theme::ecke_s(), theme::t_2());
     }
     let null = x(db_zu_weg(0.0));
     let nx = (null * ppp).round() / ppp;
-    p.rect_filled(Rect::from_x_y_ranges(nx..=nx + linienbreite(ppp), rect.top()..=(rect.top() + 9.0)), 0.0, theme::CTL_HI);
-    let knopf_f = if resp.dragged() || resp.is_pointer_button_down_on() { theme::WEISS } else if resp.hovered() { theme::WEISS } else { theme::T_HI };
+    p.rect_filled(Rect::from_x_y_ranges(nx..=nx + linienbreite(ppp), rect.top()..=(rect.top() + 9.0)), 0.0, theme::ctl_hi());
+    let knopf_f = if resp.dragged() || resp.is_pointer_button_down_on() { theme::t_hi() } else if resp.hovered() { theme::t_hi() } else { theme::t() };
     let r = if resp.hovered() || resp.dragged() { 6.0 } else { 5.5 };
     p.circle_filled(pos2(x(pos), rect.top() + 4.5), r, knopf_f);
     pegel_waagerecht(p, crate::malen::px_rect(Rect::from_x_y_ranges(rect.x_range(), (rect.top() + 10.0)..=(rect.top() + 12.0)), ppp), pegel);
     resp
 }
 
-/// Einheitlicher Kippschalter (Pille, Standardmaß 30 × 16): an = Bernstein mit dunklem Knopf
+/// Einheitlicher Kippschalter (Pille, Standardmaß 30 × 16): an = Signal-Orange mit hellem Knopf
 /// rechts, aus = grau mit hellem Knopf links; Maus darüber und gedrückt über das Zustandsmodell.
 pub fn kippschalter(ui: &mut Ui, rect: Rect, id: Id, an: bool, aus: bool) -> Response {
     let resp = ui.interact(rect.expand(theme::abstand::XS), id, if aus { Sense::hover() } else { Sense::click() });
@@ -675,12 +678,12 @@ pub fn kippschalter_zeichnen(p: &Painter, rect: Rect, z: theme::Zustand) {
     let h = r.height();
     let radius = (h / 2.0).round() as u8;
     let (bg, knopf) = if z.aus {
-        (theme::CTL_AUS, theme::T_AUS)
+        (theme::ctl_aus(), theme::t_aus())
     } else if z.an {
-        (theme::farbe_im_zustand(theme::AKZENT, z), theme::AKZENT_TEXT)
+        (theme::farbe_im_zustand(theme::akzent(), z), theme::akzent_text())
     } else {
         let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, z);
-        (bg.unwrap_or(theme::CTL), if z.hover || z.gedrueckt { theme::T_HI } else { theme::T_2 })
+        (bg.unwrap_or(theme::ctl()), if z.hover || z.gedrueckt { theme::t_hi() } else { theme::t_2() })
     };
     p.rect_filled(r, CornerRadius::same(radius), bg);
     let kr = (h / 2.0 - theme::abstand::XXS).max(2.0);
@@ -702,24 +705,24 @@ pub enum Schalter {
 }
 
 /// M/S/R/I-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
-/// Zustände nach `theme::knopf_farben`; an trägt der Knopf seine Farbe (M Bernstein, S Gelb,
+/// Zustände nach `theme::knopf_farben`; an trägt der Knopf seine Farbe (M Signal-Orange, S Gelb,
 /// R Rot, I Blau), die Maus hellt sie auf, die gedrückte Taste dunkelt sie ab.
 pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     let z = theme::Zustand::von(&resp);
     let (text, an_farben) = match art {
-        Schalter::Stumm => ("M", (theme::AMBER, theme::AMBER_TEXT)),
-        Schalter::Solo => ("S", (theme::YELLOW, theme::YELLOW_TEXT)),
-        Schalter::Aufnahme => ("R", (theme::RED, theme::T_HI)),
-        Schalter::Mithoeren => ("I", (MITHOEREN_AN, theme::T_HI)),
+        Schalter::Stumm => ("M", (theme::amber(), theme::amber_text())),
+        Schalter::Solo => ("S", (theme::yellow(), theme::yellow_text())),
+        Schalter::Aufnahme => ("R", (theme::red(), theme::WEISS)),
+        Schalter::Mithoeren => ("I", (mithoeren_an(), theme::WEISS)),
     };
     let (bg, fg) = if an {
         (theme::farbe_im_zustand(an_farben.0, z), an_farben.1)
     } else {
         let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
         // ruhend: Buchstabe zurückgenommen, „R“ immer rot
-        let fg = if art == Schalter::Aufnahme { theme::RED } else if z.hover || z.gedrueckt { fg } else { theme::T_2 };
-        (bg.unwrap_or(theme::CTL), fg)
+        let fg = if art == Schalter::Aufnahme { theme::red() } else if z.hover || z.gedrueckt { fg } else { theme::t_2() };
+        (bg.unwrap_or(theme::ctl()), fg)
     };
     let p = ui.painter();
     p.rect_filled(rect, theme::ecke_m(), bg);
@@ -734,8 +737,8 @@ pub fn auswahlfeld(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> Response {
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(offen));
     let p = ui.painter();
-    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
-    let fg = if offen || resp.hovered() { theme::T } else { theme::T_2 };
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
+    let fg = if offen || resp.hovered() { theme::t() } else { theme::t_2() };
     text_gekuerzt(p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_NEBEN), fg);
     resp
 }
@@ -782,7 +785,7 @@ pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<us
     let p = ui.painter().clone();
     let ppp = p.pixels_per_point();
     let rect = crate::malen::px_rect(rect, ppp);
-    p.rect_filled(rect, theme::ecke_m(), theme::CTL);
+    p.rect_filled(rect, theme::ecke_m(), theme::ctl());
     let mut x = rect.left();
     let mut geklickt = None;
     for (i, (t, b)) in teile.iter().zip(&breiten).enumerate() {
@@ -792,7 +795,7 @@ pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<us
             geklickt = Some(i);
         }
         let (bg, farbe) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&tresp).an(t.an));
-        if let Some(bg) = bg.filter(|&bg| bg != theme::CTL) {
+        if let Some(bg) = bg.filter(|&bg| bg != theme::ctl()) {
             let cr = CornerRadius {
                 nw: if i == 0 { theme::CTL_RADIUS as u8 } else { 0 },
                 sw: if i == 0 { theme::CTL_RADIUS as u8 } else { 0 },
@@ -802,7 +805,7 @@ pub fn gruppe(ui: &mut Ui, id: Id, teile: &[GrpTeil], klein: bool) -> (Option<us
             p.rect_filled(tr, cr, bg);
         }
         if i > 0 {
-            crate::malen::vstrich(&p, tr.left(), rect.top(), rect.bottom(), theme::DIV);
+            crate::malen::vstrich(&p, tr.left(), rect.top(), rect.bottom(), theme::div());
         }
         let tb = if t.text.is_empty() { 0.0 } else { textbreite(ui, t.text, font.clone()) };
         let ib = if t.icon.is_some() { icon_g } else { 0.0 };
@@ -918,8 +921,8 @@ pub fn umbenennen_feld(ui: &mut Ui, rect: Rect, feld: Id, name: &mut String, fon
         .font(font)
         .align(Align2::CENTER_CENTER)
         .margin(vec2(4.0, 2.0))
-        .background_color(theme::WELL)
-        .text_color(theme::T_HI);
+        .background_color(theme::well())
+        .text_color(theme::t_hi());
     let resp = ui.put(rect, te);
     if z.neu {
         resp.request_focus();
@@ -962,7 +965,7 @@ pub fn farbwahl(ui: &mut Ui, aktuell: u8) -> Option<u8> {
         if i as u8 == aktuell || resp.hovered() {
             let ppp = ui.ctx().pixels_per_point();
             let rahmen = crate::malen::px_rect(fr, ppp).expand(theme::linie_stark(ppp));
-            ui.painter().rect_stroke(rahmen, theme::ecke_m(), theme::strich_stark(ppp, theme::T_HI), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rahmen, theme::ecke_m(), theme::strich_stark(ppp, theme::t_hi()), egui::StrokeKind::Inside);
         }
         if resp.clicked() {
             wahl = Some(i as u8);
@@ -1015,9 +1018,9 @@ const BAHN_RAND: f32 = 2.0;
 /// Am Ende des Streifens bleibt die Ecke frei, in der sich waagerechte und senkrechte Leiste
 /// treffen (macOS): Der Griff läuft nie hinein, die Bahn-Fläche reicht bis zum Rand.
 const BAHN_ECKE: f32 = BILDLAUF_B;
-/// Farben der Bildlaufleiste stehen im Thema (`theme::BILDLAUF_*`).
-pub use crate::theme::{BILDLAUF_GRIFF as GRIFF, BILDLAUF_GRIFF_AKTIV as GRIFF_AKTIV};
-use crate::theme::{BILDLAUF_BAHN as BAHN, BILDLAUF_KONTUR as GRIFF_KONTUR};
+/// Farben der Bildlaufleiste stehen im Thema (`theme::bildlauf_*`).
+pub use crate::theme::{bildlauf_griff as griff, bildlauf_griff_aktiv as griff_aktiv};
+use crate::theme::{bildlauf_bahn as bahn, bildlauf_kontur as griff_kontur};
 
 /// So lange bleibt die Leiste nach dem letzten Anlass voll sichtbar (macOS: etwa 1 s) …
 pub const BILDLAUF_STEHZEIT: f64 = 1.0;
@@ -1191,25 +1194,25 @@ pub fn bildlaufleiste(ui: &mut Ui, rect: Rect, id: Id, richtung: Richtung, inhal
         let p = ui.painter_at(rect);
         let mal = |c: Color32| c.gamma_multiply(deck);
         if aktiv {
-            p.rect_filled(rect, 0.0, mal(BAHN));
+            p.rect_filled(rect, 0.0, mal(bahn()));
             // 1-px-Trennlinie zur Fläche
             if waag {
-                linie_h(&p, rect.min.x, rect.max.x, rect.min.y + linienbreite(ppp) / 2.0, mal(theme::LINE));
+                linie_h(&p, rect.min.x, rect.max.x, rect.min.y + linienbreite(ppp) / 2.0, mal(theme::line()));
             } else {
-                linie_v(&p, rect.min.x + linienbreite(ppp) / 2.0, rect.min.y, rect.max.y, mal(theme::LINE));
+                linie_v(&p, rect.min.x + linienbreite(ppp) / 2.0, rect.min.y, rect.max.y, mal(theme::line()));
             }
         }
         let d = if aktiv { GRIFF_D_AKTIV } else { GRIFF_D };
         let mitte = if waag { rect.center().y } else { rect.center().x };
         let quer = (kante(mitte - d / 2.0), kante(mitte + d / 2.0));
-        let griff = if waag {
+        let griff_rect = if waag {
             Rect::from_min_max(pos2(kante(anf + g0), quer.0), pos2(kante(anf + g0 + gl), quer.1))
         } else {
             Rect::from_min_max(pos2(quer.0, kante(anf + g0)), pos2(quer.1, kante(anf + g0 + gl)))
         };
         let rund = CornerRadius::same((d / 2.0).round() as u8);
-        p.rect_filled(griff, rund, mal(if aktiv { GRIFF_AKTIV } else { GRIFF }));
-        p.rect_stroke(griff, rund, Stroke::new(linienbreite(ppp), mal(GRIFF_KONTUR)), egui::StrokeKind::Outside);
+        p.rect_filled(griff_rect, rund, mal(if aktiv { griff_aktiv() } else { griff() }));
+        p.rect_stroke(griff_rect, rund, Stroke::new(linienbreite(ppp), mal(griff_kontur())), egui::StrokeKind::Outside);
     }
     // neu zeichnen nur, solange sich etwas ändert: zum Beginn der Blende, während der Blende,
     // und wenn die Maus im Randstreifen wartet
@@ -1302,10 +1305,10 @@ mod tests {
 
     #[test]
     fn pegel_farbgrenzen() {
-        assert_eq!(theme::pegelfarbe(pegel_anteil(-6.1)), theme::GREEN);
-        assert_eq!(theme::pegelfarbe(pegel_anteil(-5.9)), theme::YELLOW);
-        assert_eq!(theme::pegelfarbe(pegel_anteil(-0.1)), theme::YELLOW);
-        assert_eq!(theme::pegelfarbe(pegel_anteil(0.1)), theme::RED);
+        assert_eq!(theme::pegelfarbe(pegel_anteil(-6.1)), theme::green());
+        assert_eq!(theme::pegelfarbe(pegel_anteil(-5.9)), theme::yellow());
+        assert_eq!(theme::pegelfarbe(pegel_anteil(-0.1)), theme::yellow());
+        assert_eq!(theme::pegelfarbe(pegel_anteil(0.1)), theme::red());
         assert_eq!(pegel_anteil(-60.0), 0.0);
         assert_eq!(pegel_anteil(-144.0), 0.0);
         assert_eq!(pegel_anteil(20.0), 1.0);

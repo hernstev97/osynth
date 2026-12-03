@@ -37,11 +37,11 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
     let feld = kurve::auf_pixel(Rect::from_min_max(r.min, pos2(r.right(), (r.bottom() - bedien_h).max(r.top() + 24.0))), ppp);
     let resp = ui.interact(feld, id.with("verlauf"), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Limiter Verlauf klein"));
-    p.rect_filled(feld, theme::ecke_m(), theme::WELL);
+    p.rect_filled(feld, theme::ecke_m(), theme::well());
     let pc = p.with_clip_rect(feld.intersect(p.clip_rect()));
     let y_von = |db: f32| feld.top() + ((-db) / -BODEN_DB).clamp(0.0, 1.0) * feld.height();
     for db in [-12.0f32, -24.0] {
-        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::GRID);
+        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::grid());
     }
 
     // die letzten Sekunden: je zwei Gerätepixel eine Spalte, an der Zeit ausgerichtet
@@ -61,17 +61,17 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
     if spalten.len() > 1 {
         let ein: Vec<Pos2> = spalten.iter().map(|(k_idx, q)| pos2(x_von(*k_idx), y_von(q.ein_db.min(0.0)))).collect();
         let aus: Vec<Pos2> = spalten.iter().map(|(k_idx, q)| pos2(x_von(*k_idx), y_von(q.aus_db.min(0.0)))).collect();
-        kurve::flaeche(&pc, &aus, feld.bottom(), theme::deckend(theme::LIMITER_AUS, if u.umgangen { 0.24 } else { 0.46 }));
-        kurve::flaeche(&pc, &ein, feld.bottom(), theme::deckend(theme::LIMITER_EIN, 0.30));
+        kurve::flaeche(&pc, &aus, feld.bottom(), theme::deckend(theme::limiter_aus(), if u.umgangen { 0.24 } else { 0.46 }));
+        kurve::flaeche(&pc, &ein, feld.bottom(), theme::deckend(theme::limiter_ein(), 0.30));
         if !u.umgangen && spalten.iter().any(|(_, q)| q.minderung_db > 0.02) {
             let gr: Vec<Pos2> = spalten.iter().map(|(k_idx, q)| pos2(x_von(*k_idx), y_von(-q.minderung_db))).collect();
-            kurve::flaeche(&pc, &gr, feld.top(), theme::deckend(theme::AKZENT, 0.22));
-            kurve::linie(&pc, &gr, theme::linie_stark(ppp), theme::AKZENT);
+            kurve::flaeche(&pc, &gr, feld.top(), theme::deckend(theme::akzent(), 0.22));
+            kurve::linie(&pc, &gr, theme::linie_stark(ppp), theme::akzent());
         }
     }
     // Deckel-Linie
     let y_deckel = theme::snap(y_von(gezeigt(&ctx, u, l, lp::DECKEL_VOLL) as f32), ppp);
-    pc.line_segment([pos2(feld.left(), y_deckel), pos2(feld.right(), y_deckel)], theme::strich(ppp, theme::deckend(theme::AKZENT, 0.55)));
+    pc.line_segment([pos2(feld.left(), y_deckel), pos2(feld.right(), y_deckel)], theme::strich(ppp, theme::deckend(theme::akzent(), 0.55)));
     // Pegelminderung im Augenblick als Zahl
     let gr_jetzt = z.messung.minderung();
     if gr_jetzt > 0.05 && !u.umgangen {
@@ -79,8 +79,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
         let font = theme::schrift_medium(theme::FS_KLEIN);
         let tb = widgets::textbreite(ui, &text, font.clone());
         let pille = Rect::from_min_size(pos2(feld.right() - tb - theme::abstand::M - theme::abstand::XS, feld.bottom() - theme::H_XS - theme::abstand::XXS), vec2(tb + theme::abstand::M, theme::H_XS));
-        pc.rect_filled(pille, theme::ecke_s(), theme::deckend(theme::WELL, 0.8));
-        pc.text(pille.center(), Align2::CENTER_CENTER, text, font, theme::AKZENT);
+        pc.rect_filled(pille, theme::ecke_s(), theme::deckend(theme::well(), 0.8));
+        pc.text(pille.center(), Align2::CENTER_CENTER, text, font, theme::akzent());
     }
 
     if mit_bedienung {
@@ -101,7 +101,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
                     hilfe: "Kette Verstärkung",
                     bereich,
                     modell: l.verstaerkung_db,
-                    farbe: theme::AKZENT,
+                    farbe: theme::akzent(),
                     zweipolig: false,
                     gedimmt: u.umgangen,
                     ersatz: None,
@@ -125,7 +125,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
                     hilfe: "Kette Deckel",
                     bereich,
                     modell: l.deckel_db,
-                    farbe: theme::KNOB_VALUE,
+                    farbe: theme::knob_value(),
                     zweipolig: false,
                     gedimmt: u.umgangen,
                     ersatz: None,
@@ -143,8 +143,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
             let lufs = z.messung.lufs[1];
             let lufs_t = if lufs <= -99.0 || !lufs.is_finite() { "—".to_string() } else { format!("{} LUFS", theme::zahl(lufs as f64, 1)) };
             let h2 = info_r.height() * 0.5;
-            k::wertzeile(ui.painter(), Rect::from_min_size(info_r.min, vec2(info_r.width(), h2)), "Aus", &format!("{} dB", pegel_text(aus_db)), if aus_db > 0.0 { theme::RED } else { theme::T_2 });
-            k::wertzeile(ui.painter(), Rect::from_min_size(pos2(info_r.left(), info_r.top() + h2), vec2(info_r.width(), h2)), "Laut", &lufs_t, theme::T_2);
+            k::wertzeile(ui.painter(), Rect::from_min_size(info_r.min, vec2(info_r.width(), h2)), "Aus", &format!("{} dB", pegel_text(aus_db)), if aus_db > 0.0 { theme::red() } else { theme::t_2() });
+            k::wertzeile(ui.painter(), Rect::from_min_size(pos2(info_r.left(), info_r.top() + h2), vec2(info_r.width(), h2)), "Laut", &lufs_t, theme::t_2());
         }
 
         // Reihe 2: Stil, Überabtastung, TP, 1:1

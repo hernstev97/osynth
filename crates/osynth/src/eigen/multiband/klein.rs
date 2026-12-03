@@ -14,13 +14,12 @@ use osynth_geraete::multiband::{geordnet, kurve_db};
 use osynth_modell::{MB_BAENDER, MbArt, MbEinstellung, MbModus, multiband_param as mp};
 
 /// Farbe eines Bands in der Kurzfassung (Platz 0…5), aus dem Designsystem
-const BAND_FARBEN: [Color32; MB_BAENDER] = [theme::AMBER, theme::GREEN, theme::EIS, theme::RED, theme::YELLOW, theme::BLAU];
+pub fn bandfarbe(platz: u8) -> Color32 {
+    let farben = [theme::amber(), theme::green(), theme::eis(), theme::red(), theme::yellow(), theme::blau()];
+    farben[platz as usize % MB_BAENDER]
+}
 /// Anzeigebereich der Kurzfassung in dB
 const BEREICH_DB: f64 = 18.0;
-
-pub fn bandfarbe(platz: u8) -> Color32 {
-    BAND_FARBEN[platz as usize % MB_BAENDER]
-}
 
 /// Gain je Platz für die Kurve: Bandpegel plus Regelung im Augenblick, mit Mix.
 fn gains(m: &MbEinstellung, dyn_db: &[f64; MB_BAENDER]) -> [f64; MB_BAENDER] {
@@ -79,9 +78,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
             1 => "1 Band".to_string(),
             n => format!("{n} Bänder"),
         };
-        p.text(pos2(kopf_r.right(), kopf_r.center().y), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), if u.umgangen { theme::T_3 } else { theme::T_2 });
+        p.text(pos2(kopf_r.right(), kopf_r.center().y), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), if u.umgangen { theme::t_3() } else { theme::t_2() });
     } else {
-        let farbe = if u.umgangen { theme::T_3 } else { theme::T_HI };
+        let farbe = if u.umgangen { theme::t_3() } else { theme::t_hi() };
         let zeile = kopf_r.center().y;
         p.text(pos2(kopf_r.left(), zeile), Align2::LEFT_CENTER, m.modus.name(), theme::schrift_medium(theme::FS_NEBEN), farbe);
         let text = match m.baender.len() {
@@ -89,7 +88,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
             1 => "1 Band".to_string(),
             n => format!("{n} Bänder"),
         };
-        p.text(pos2(kopf_r.right(), zeile), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), if u.umgangen { theme::T_3 } else { theme::T_2 });
+        p.text(pos2(kopf_r.right(), zeile), Align2::RIGHT_CENTER, text, theme::schrift(theme::FS_KLEIN), if u.umgangen { theme::t_3() } else { theme::t_2() });
     }
 
     // --- Band-Feld
@@ -101,11 +100,11 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     }
     let resp = ui.interact(feld, id.with("feld"), Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Multiband Bänder"));
-    p.rect_filled(feld, theme::ecke_m(), theme::WELL);
+    p.rect_filled(feld, theme::ecke_m(), theme::well());
     let a = Achsen::neu(feld, mp::FREQ_MIN, 22_000.0, BEREICH_DB, theme::abstand::XS, theme::abstand::XS);
     let pc = p.with_clip_rect(feld.intersect(p.clip_rect()));
     let null = a.y_von(0.0);
-    widgets::linie_h(&pc, feld.left(), feld.right(), null, theme::HAIR);
+    widgets::linie_h(&pc, feld.left(), feld.right(), null, theme::hair());
 
     let dyn_db = regelung(m, u);
     let g_anzeige = gezeigt(&ctx, u, m);
@@ -143,7 +142,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
         // Band-Punkt auf der Pegelhöhe
         let xm = 0.5 * (x0 + x1);
         let yp = a.y_von(b.pegel_db).clamp(feld.top() + 5.0, feld.bottom() - 5.0);
-        pc.circle_filled(pos2(xm, yp), if sel { 4.5 } else { 3.5 }, if aktiv { farbe } else { theme::T_3 });
+        pc.circle_filled(pos2(xm, yp), if sel { 4.5 } else { 3.5 }, if aktiv { farbe } else { theme::t_3() });
     }
     // Kurve der Pegeländerung
     if !g_anzeige.baender.is_empty() {
@@ -155,7 +154,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
                 pos2(x, a.y_von(kurve_db(&mk, &g, a.f_von(x))).clamp(feld.top() - 2.0, feld.bottom() + 2.0))
             })
             .collect();
-        kurve::linie(&pc, &punkte, theme::linie_stark(ppp), if u.umgangen { theme::T_3 } else { theme::T_HI });
+        kurve::linie(&pc, &punkte, theme::linie_stark(ppp), if u.umgangen { theme::t_3() } else { theme::t_hi() });
     }
 
     // Interaktion im Band-Feld: Klick wählt, Doppelklick ins Leere legt Band an, Ziehen stellt Pegel
@@ -290,7 +289,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
                 aendern(&ctx, m, u, &resp, mp::band(pl, mp::ART), neu as u8 as f64);
             }
             let del_r = Rect::from_center_size(pos2(lr.right() - del_b * 0.5, lr.center().y), vec2(del_b, del_b));
-            if bedien::zeichen_knopf(ui, del_r, id.with(("del", pl)), bedien::Zeichen::Kreuz, "Kette Band löschen", theme::T_2).clicked() {
+            if bedien::zeichen_knopf(ui, del_r, id.with(("del", pl)), bedien::Zeichen::Kreuz, "Kette Band löschen", theme::t_2()).clicked() {
                 m.band_entfernen(pl);
                 z.gewaehlt.retain(|x| *x != pl);
             }
@@ -315,7 +314,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
                             hilfe,
                             bereich,
                             modell: wert_now,
-                            farbe: theme::KNOB_VALUE,
+                            farbe: theme::knob_value(),
                             zweipolig: zwei,
                             gedimmt: u.umgangen,
                             ersatz: None,

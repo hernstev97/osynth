@@ -210,14 +210,14 @@ fn projekt(szene: &str) -> (Projekt, Status) {
 
 fn zeichnen(ui: &mut egui::Ui, z: &mut Z) {
     let voll = ui.max_rect();
-    ui.painter().rect_filled(voll, 0.0, theme::APP);
+    ui.painter().rect_filled(voll, 0.0, theme::app());
     // Platz des unteren Bereichs wie im Programm: Leiste 60 links, rechts und unten 6 Rand,
     // Kopfzeile des Bereichs 40
     let reiter = if z.kette { 1 } else { 0 };
     let unten_h = theme::unten_hoehe(theme::UNTEN_ANTEIL[reiter], voll.height() - theme::KOPF_H - 6.0);
     let unten = Rect::from_x_y_ranges(voll.left() + theme::LEISTE_B..=voll.right() - 6.0, voll.bottom() - 6.0 - unten_h..=voll.bottom() - 6.0);
     let inhalt = Rect::from_min_max(pos2(unten.min.x, unten.min.y + 40.0), unten.max);
-    ui.painter().rect_filled(unten, 0.0, theme::HEAD);
+    ui.painter().rect_filled(unten, 0.0, theme::head());
     z.flaeche = inhalt;
     // Verlauf der Lautheit: ruhige, erfundene Bewegung
     z.bild += 1;

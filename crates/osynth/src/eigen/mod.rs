@@ -398,7 +398,9 @@ fn finden<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, &'a 
 }
 
 /// Farbe des Masters in den Listen der Geräte-Fenster (er hat keine Spurfarbe)
-const MASTER_FARBE: Color32 = theme::T_2;
+fn master_farbe() -> Color32 {
+    theme::t_2()
+}
 
 /// Wie [`finden`], dazu die Farbe der Spur.
 fn finden_mit_farbe<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(String, Color32, &'a mut Plugin)> {
@@ -426,7 +428,7 @@ fn finden_mit_farbe<'a>(projekt: &'a mut Projekt, plugin_id: &str) -> Option<(St
         }
     }
     if let Some(p) = projekt.master.geraete.iter_mut().find(|g| g.id == plugin_id && g.eigen.is_some()) {
-        return Some(("Master".to_string(), MASTER_FARBE, p));
+        return Some(("Master".to_string(), master_farbe(), p));
     }
     None
 }
@@ -457,7 +459,7 @@ pub fn instanzen(ctx: &egui::Context, projekt: &Projekt, engine: Option<&Engine>
     for b in &projekt.busse {
         sammeln(&b.kanal, b.name.clone(), theme::spurfarbe(b.farbe));
     }
-    sammeln(&projekt.master, "Master".to_string(), MASTER_FARBE);
+    sammeln(&projekt.master, "Master".to_string(), master_farbe());
     aus
 }
 
@@ -599,7 +601,7 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
 /// Eingebettet (ohne Viewports): flaches Fenster über der Oberfläche, frei in der Größe.
 fn fenster_eingebettet(ctx: &egui::Context, f: &mut Fenster, art: EigenArt, titel: &str, daten: &mut Inhalt) -> bool {
     let mut zu = false;
-    let rahmen = egui::Frame::new().fill(theme::PANEL).stroke(theme::strich(ctx.pixels_per_point(), theme::FENSTER_RAND)).corner_radius(theme::ecke_l());
+    let rahmen = egui::Frame::new().fill(theme::panel()).stroke(theme::strich(ctx.pixels_per_point(), theme::fenster_rand())).corner_radius(theme::ecke_l());
     let schirm = ctx.content_rect();
     // der Rahmen liegt innen: Bei Kanal-EQ, Limiter und Multiband-Dynamik kommt er obendrauf,
     // damit ihr Inhalt die Größe des Vorbilds hat (die anderen Geräte behalten ihre Maße)
@@ -749,7 +751,7 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
         return zu;
     }
     ui.allocate_rect(gesamt, Sense::hover());
-    ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
+    ui.painter().rect_filled(gesamt, 0.0, theme::panel());
     let kopf = Rect::from_min_size(gesamt.min, vec2(gesamt.width(), KOPF_H));
     let zu = fensterkopf(ui, kopf, d);
     let koerper = Rect::from_min_max(pos2(gesamt.left(), kopf.bottom()), gesamt.max);
@@ -779,13 +781,13 @@ pub fn inhalt(ui: &mut Ui, d: &mut Inhalt) -> bool {
 fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
     let id = Id::unique(("osynth-eigen-kopf", d.pl.id.as_str()));
     let p = ui.painter().clone();
-    p.rect_filled(kopf, 0.0, theme::HEAD);
-    widgets::linie_h(&p, kopf.left(), kopf.right(), kopf.bottom() - widgets::linienbreite(ui.pixels_per_point()) / 2.0, theme::LINE);
+    p.rect_filled(kopf, 0.0, theme::head());
+    widgets::linie_h(&p, kopf.left(), kopf.right(), kopf.bottom() - widgets::linienbreite(ui.pixels_per_point()) / 2.0, theme::line());
     let cy = kopf.center().y;
     let mut x = kopf.left() + theme::abstand::L;
     let pr = Rect::from_center_size(pos2(x + theme::H_M / 2.0, cy), vec2(theme::H_M, theme::H_M));
     let umgangen = d.pl.umgangen;
-    let power = bedien::zeichen_knopf(ui, pr, id.with("power"), bedien::Zeichen::Power, if umgangen { "Einschalten" } else { "Umgehen" }, if umgangen { theme::T_3 } else { theme::AKZENT });
+    let power = bedien::zeichen_knopf(ui, pr, id.with("power"), bedien::Zeichen::Power, if umgangen { "Einschalten" } else { "Umgehen" }, if umgangen { theme::t_3() } else { theme::akzent() });
     if power.clicked() {
         d.pl.umgangen = !umgangen;
     }
@@ -811,10 +813,10 @@ fn fensterkopf(ui: &mut Ui, kopf: Rect, d: &mut Inhalt) -> bool {
         crate::presets::eigen_preset_knopf(ui, pr, id.with("preset"), d.pl);
         rechts = pr.left() - theme::abstand::L;
     }
-    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(theme::FS_TITEL), if umgangen { theme::T_2 } else { theme::T_HI });
+    let nb = widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts.max(x + 20.0), kopf.y_range()), Align2::LEFT_CENTER, &d.pl.name, theme::schrift_semibold(theme::FS_TITEL), if umgangen { theme::t_2() } else { theme::t_hi() });
     x += nb + theme::abstand::L;
     if x + 30.0 < rechts {
-        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts, kopf.y_range()), Align2::LEFT_CENTER, d.kanal_name, theme::schrift(theme::FS_BASIS), theme::T_2);
+        widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(x..=rechts, kopf.y_range()), Align2::LEFT_CENTER, d.kanal_name, theme::schrift(theme::FS_BASIS), theme::t_2());
     }
     zu
 }
@@ -921,7 +923,7 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, k: &crate::mixer::KanalId, kanal
                 eq::vorschau(&p, rect, e, pl.umgangen);
             }
             if resp.hovered() {
-                p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::FENSTER_RAND), egui::StrokeKind::Inside);
+                p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::fenster_rand()), egui::StrokeKind::Inside);
             }
             if resp.double_clicked() {
                 oeffnen(ui.ctx(), &pl.id);
@@ -931,9 +933,9 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, k: &crate::mixer::KanalId, kanal
         None => {
             let label = format!("{praefix}Kanal-EQ einfügen");
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-            let bg = if resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.04) } else { theme::WELL };
+            let bg = if resp.hovered() { theme::mischen(theme::well(), theme::WEISS, 0.04) } else { theme::well() };
             p.rect_filled(rect, theme::ecke_m(), bg);
-            p.text(rect.center(), Align2::CENTER_CENTER, "EQ", theme::schrift(theme::FS_KLEIN), if resp.hovered() { theme::T_2 } else { theme::T_3 });
+            p.text(rect.center(), Align2::CENTER_CENTER, "EQ", theme::schrift(theme::FS_KLEIN), if resp.hovered() { theme::t_2() } else { theme::t_3() });
             if resp.clicked() {
                 let pid = kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).id.clone();
                 geraete::eigen_zeigen_anfordern(ui.ctx(), k.clone(), pid);
@@ -942,7 +944,7 @@ pub fn eq_feld(ui: &mut Ui, rect: Rect, id: Id, k: &crate::mixer::KanalId, kanal
         }
     }
     if ablage {
-        p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::akzent()), egui::StrokeKind::Inside);
     }
 }
 

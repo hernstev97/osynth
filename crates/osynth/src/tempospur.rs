@@ -36,7 +36,7 @@ pub const BPM_MAX: f64 = 400.0;
 /// Kleinster Abstand eines Punkts zum Songanfang in Schlägen.
 const MIN_SCHLAG: f64 = 1.0 / 64.0;
 /// Farbe der Tempo-Kurve (ruhiges Blau, wie die Kurven im Entwurf der Automation).
-const KURVE: Color32 = theme::TEMPO_KURVE;
+fn kurve_farbe() -> Color32 { theme::tempo_kurve() }
 
 /// Ein Punkt der Tempo-Spur: der Songanfang (`Projekt.tempo`) oder ein Punkt der Liste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,39 +246,39 @@ impl Tempospur {
         crate::zeitfeld::clips_nachfuehren(p, &karte_vorher);
         // Trennlinien: unter der Taktart-Zeile fein, unter der Tempo-Spur zur Spurfläche hin
         let pa = ui.painter().with_clip_rect(flaeche.union(kopf));
-        malen::hstrich(&pa, kopf.min.x, flaeche.max.x, taktart_r.max.y - 1.0, theme::DIV);
-        malen::hstrich(&pa, kopf.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::LINE);
+        malen::hstrich(&pa, kopf.min.x, flaeche.max.x, taktart_r.max.y - 1.0, theme::div());
+        malen::hstrich(&pa, kopf.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::line());
     }
 
     /// Links: Namen der beiden Zeilen, Werte an der Abspielposition, Skala der Tempo-Spur.
     fn koepfe(&self, ui: &mut egui::Ui, r: Rect, p: &Projekt, position: f64) {
         let pa = ui.painter().with_clip_rect(r);
-        pa.rect_filled(r, 0.0, theme::PANEL);
+        pa.rect_filled(r, 0.0, theme::panel());
         let zk = p.zeitkarte();
         let hier = position.max(0.0);
         let ta = zk.taktart_bei(hier);
         let zeile_t = Rect::from_min_size(r.min, vec2(r.width() - 1.0, TAKTART_H));
         let zeile_b = Rect::from_min_max(pos2(r.min.x, zeile_t.max.y), pos2(r.max.x - 1.0, r.max.y));
         let x = r.min.x + theme::abstand::L;
-        pa.text(pos2(x, zeile_t.center().y), Align2::LEFT_CENTER, "Taktart", theme::schrift_medium(theme::FS_TEXT), theme::T_2);
-        pa.text(pos2(zeile_t.max.x - 40.0, zeile_t.center().y), Align2::RIGHT_CENTER, format!("{}/{}", ta.zaehler, ta.nenner), theme::schrift_medium(theme::FS_TEXT), theme::T);
-        pa.text(pos2(x, zeile_b.min.y + theme::abstand::XL), Align2::LEFT_CENTER, "Tempo", theme::schrift_medium(theme::FS_TEXT), theme::T_2);
+        pa.text(pos2(x, zeile_t.center().y), Align2::LEFT_CENTER, "Taktart", theme::schrift_medium(theme::FS_TEXT), theme::t_2());
+        pa.text(pos2(zeile_t.max.x - 40.0, zeile_t.center().y), Align2::RIGHT_CENTER, format!("{}/{}", ta.zaehler, ta.nenner), theme::schrift_medium(theme::FS_TEXT), theme::t());
+        pa.text(pos2(x, zeile_b.min.y + theme::abstand::XL), Align2::LEFT_CENTER, "Tempo", theme::schrift_medium(theme::FS_TEXT), theme::t_2());
         let wert = format!("{} BPM", theme::zahl(zk.tempo_bei(hier), 1));
-        pa.text(pos2(zeile_b.max.x - 40.0, zeile_b.min.y + theme::abstand::XL), Align2::RIGHT_CENTER, wert, theme::schrift_medium(theme::FS_TEXT), theme::T);
+        pa.text(pos2(zeile_b.max.x - 40.0, zeile_b.min.y + theme::abstand::XL), Align2::RIGHT_CENTER, wert, theme::schrift_medium(theme::FS_TEXT), theme::t());
         // Skala rechts außen: oberer und unterer Wert des Bereichs
         let (lo, hi) = self.zug.as_ref().map(|z| z.bereich).unwrap_or_else(|| bereich(p));
         let rahmen = Rect::from_min_max(pos2(zeile_b.min.x, zeile_b.min.y), pos2(zeile_b.max.x, zeile_b.max.y));
         for (bpm, anker) in [(hi, Align2::RIGHT_TOP), (lo, Align2::RIGHT_BOTTOM)] {
             let y = y_von(rahmen, (lo, hi), bpm);
             let ty = if anker == Align2::RIGHT_TOP { y - theme::abstand::XS } else { y + theme::abstand::XS };
-            pa.text(pos2(zeile_b.max.x - theme::abstand::M, ty), anker, bpm_text(bpm), theme::schrift(theme::FS_KLEIN), theme::T_3);
+            pa.text(pos2(zeile_b.max.x - theme::abstand::M, ty), anker, bpm_text(bpm), theme::schrift(theme::FS_KLEIN), theme::t_3());
         }
     }
 
     /// Taktart-Zeile: Marken an den Wechseln, Klick öffnet das Feld für den Takt unter der Maus.
     fn taktarten(&mut self, ui: &mut egui::Ui, r: Rect, achse: &Zeitachse, p: &mut Projekt) {
         let pa = ui.painter().with_clip_rect(r);
-        pa.rect_filled(r, 0.0, theme::HEAD);
+        pa.rect_filled(r, 0.0, theme::head());
         let zk = p.zeitkarte();
         let resp = ui.interact(r, Id::unique("tempospur-taktart"), Sense::click()).on_hover_text("Klick: Taktart ab diesem Takt");
         let maus = resp.hover_pos();
@@ -286,7 +286,7 @@ impl Tempospur {
         // Takt unter der Maus leicht hinterlegen: dorthin käme ein Wechsel
         if let Some(t) = unter_maus {
             let hr = Rect::from_min_max(pos2(r.min.x + achse.x(t.anfang), r.min.y), pos2(r.min.x + achse.x(t.ende()), r.max.y - 1.0));
-            pa.rect_filled(hr.intersect(r), 0.0, theme::CTL_HOVER);
+            pa.rect_filled(hr.intersect(r), 0.0, theme::ctl_hover());
         }
         let offen = self.taktart_feld.map(|f| f.0 as i64);
         for (i, a) in zk.taktarten().enumerate() {
@@ -295,8 +295,8 @@ impl Tempospur {
                 break;
             }
             let aktiv = offen == Some(a.nummer);
-            let farbe = if aktiv { theme::AMBER } else if i == 0 { theme::T_2 } else { theme::T };
-            malen::vstrich(&pa, x, r.min.y + theme::abstand::XS, r.max.y - 1.0, if aktiv { theme::AMBER } else { theme::CTL_HI });
+            let farbe = if aktiv { theme::amber() } else if i == 0 { theme::t_2() } else { theme::t() };
+            malen::vstrich(&pa, x, r.min.y + theme::abstand::XS, r.max.y - 1.0, if aktiv { theme::amber() } else { theme::ctl_hi() });
             pa.text(pos2(x + theme::abstand::S, r.center().y), Align2::LEFT_CENTER, format!("{}/{}", a.taktart.zaehler, a.taktart.nenner), theme::schrift_medium(theme::FS_NEBEN), farbe);
         }
         if resp.clicked()
@@ -310,12 +310,12 @@ impl Tempospur {
     fn tempo(&mut self, ui: &mut egui::Ui, r: Rect, achse: &Zeitachse, raster: RasterWahl, p: &mut Projekt) {
         let pa = ui.painter().with_clip_rect(r);
         let ppp = pa.pixels_per_point();
-        pa.rect_filled(r, 0.0, theme::WELL);
+        pa.rect_filled(r, 0.0, theme::well());
         let zk = p.zeitkarte();
         // Taktlinien zur Orientierung (wie im Spurbereich, nur die Takte)
         for l in crate::raster::rasterlinien(achse, r.width(), &zk, crate::raster::Raster::Takt) {
             if l.stufe == crate::raster::Stufe::Takt {
-                malen::vstrich(&pa, r.min.x + achse.x(l.schlag), r.min.y, r.max.y, theme::HAIR);
+                malen::vstrich(&pa, r.min.x + achse.x(l.schlag), r.min.y, r.max.y, theme::hair());
             }
         }
         let b = self.zug.as_ref().map(|z| z.bereich).unwrap_or_else(|| bereich(p));
@@ -323,7 +323,7 @@ impl Tempospur {
         let bx = |s: f64| r.min.x + achse.x(s);
         let by = |bpm: f64| y_von(r, b, bpm);
         // waagrechte Hilfslinie in der Mitte des Bereichs
-        malen::hstrich(&pa, r.min.x, r.max.x, by((b.0 + b.1) / 2.0), theme::DIV);
+        malen::hstrich(&pa, r.min.x, r.max.x, by((b.0 + b.1) / 2.0), theme::div());
 
         // Kurve: je Stück eine Strecke (Rampen sind über die Schläge gerade), Sprünge senkrecht
         let rechts = achse.schlag(r.width());
@@ -339,9 +339,9 @@ impl Tempospur {
             if w[1].x <= w[0].x || w[1].x < r.min.x || w[0].x > r.max.x {
                 continue;
             }
-            malen::flaeche_fuellen(&pa, &[w[0], w[1], pos2(w[1].x, unten), pos2(w[0].x, unten)], KURVE.gamma_multiply(0.13));
+            malen::flaeche_fuellen(&pa, &[w[0], w[1], pos2(w[1].x, unten), pos2(w[0].x, unten)], kurve_farbe().gamma_multiply(0.13));
         }
-        pa.add(egui::Shape::line(linie, Stroke::new(1.5, KURVE)));
+        pa.add(egui::Shape::line(linie, Stroke::new(1.5, kurve_farbe())));
 
         // Punkte
         let mut punkte: Vec<(Punkt, Pos2)> = vec![(Punkt::Anfang, pos2(bx(0.0), by(zk.tempo_anfang())))];
@@ -425,8 +425,8 @@ impl Tempospur {
             }
             let gewaehlt = self.gewaehlt == Some(*k);
             let q = pos2(malen::px(q.x, ppp), malen::px(q.y, ppp));
-            let (radius, kern) = if gewaehlt || aktiv == Some(*k) { (4.5, if gewaehlt { theme::AMBER } else { theme::T_HI }) } else { (3.5, theme::T_HI) };
-            pa.circle_filled(q, radius + 1.5, theme::WELL);
+            let (radius, kern) = if gewaehlt || aktiv == Some(*k) { (4.5, if gewaehlt { theme::amber() } else { theme::t_hi() }) } else { (3.5, theme::t_hi()) };
+            pa.circle_filled(q, radius + 1.5, theme::well());
             pa.circle_filled(q, radius, kern);
         }
         // Wert am gezogenen oder überfahrenen Punkt
@@ -442,9 +442,9 @@ impl Tempospur {
             let links = (q.x + theme::abstand::M).min(r.max.x - b - theme::abstand::XS).max(r.min.x + theme::abstand::XS);
             let oben = if q.y - theme::H_XS - theme::abstand::S < r.min.y + theme::abstand::XXS { q.y + theme::abstand::M } else { q.y - theme::H_XS - theme::abstand::S };
             let tr = malen::px_rect(Rect::from_min_size(pos2(links, oben), vec2(b, theme::H_XS)), ppp);
-            pa.rect_filled(tr, theme::ecke_s(), theme::HEAD);
-            malen::rahmen(&pa, tr, theme::RADIUS_S, theme::FENSTER_RAND);
-            pa.text(tr.center(), Align2::CENTER_CENTER, text, font, theme::T_HI);
+            pa.rect_filled(tr, theme::ecke_s(), theme::head());
+            malen::rahmen(&pa, tr, theme::RADIUS_S, theme::fenster_rand());
+            pa.text(tr.center(), Align2::CENTER_CENTER, text, font, theme::t_hi());
         }
     }
 
@@ -520,13 +520,13 @@ impl Tempospur {
                 for (name, nenner) in [("Zähler", false), ("Nenner", true)] {
                     ui.horizontal(|ui| {
                         let (lr, _) = ui.allocate_exact_size(vec2(84.0, theme::H_M), Sense::hover());
-                        ui.painter().text(pos2(lr.min.x + theme::abstand::M, lr.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::T_2);
+                        ui.painter().text(pos2(lr.min.x + theme::abstand::M, lr.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::t_2());
                         if knopf(ui, "−", &format!("{name} −"), false, 34.0) {
                             neu = Some(crate::zeitfeld::taktart_schritt(jetzt, nenner, -1));
                         }
                         let (wr, _) = ui.allocate_exact_size(vec2(44.0, theme::H_M), Sense::hover());
                         let wert = if nenner { jetzt.nenner } else { jetzt.zaehler };
-                        ui.painter().text(wr.center(), Align2::CENTER_CENTER, wert.to_string(), theme::schrift_medium(theme::FS_BASIS), theme::T_HI);
+                        ui.painter().text(wr.center(), Align2::CENTER_CENTER, wert.to_string(), theme::schrift_medium(theme::FS_BASIS), theme::t_hi());
                         if knopf(ui, "+", &format!("{name} +"), false, 34.0) {
                             neu = Some(crate::zeitfeld::taktart_schritt(jetzt, nenner, 1));
                         }

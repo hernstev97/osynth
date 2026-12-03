@@ -561,7 +561,8 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
     let gesamt: f32 = breiten.iter().sum();
     let rect = px_rect(Rect::from_min_size(pos2(links.x, links.y - h / 2.0), vec2(gesamt, h)), ppp);
     let r = theme::CTL_RADIUS as u8;
-    p.rect_filled(rect, CornerRadius::same(r), theme::CTL);
+    p.rect_filled(rect, CornerRadius::same(r), theme::ctl());
+    hlinie(&p, rect.min.x + 1.0, rect.max.x - 1.0, rect.min.y + theme::linie(ppp), theme::spec_hi());
     let mut x = rect.min.x;
     let mut antworten = Vec::new();
     for (i, (s, b)) in segmente.iter().zip(&breiten).enumerate() {
@@ -584,14 +585,14 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
             (true, Some((f, v))) => (Some(theme::farbe_im_zustand(f, z)), v),
             _ => {
                 let (f, v) = theme::knopf_farben(theme::Knopf::Normal, z);
-                (f.filter(|&f| f != theme::CTL), s.farbe.filter(|_| !s.aus).unwrap_or(v))
+                (f.filter(|&f| f != theme::ctl()), s.farbe.filter(|_| !s.aus).unwrap_or(v))
             }
         };
         if let Some(f) = flaeche {
             p.rect_filled(sr, ecken, f);
         }
         if i > 0 {
-            vstrich(&p, sr.min.x, sr.min.y, sr.max.y, theme::DIV);
+            vstrich(&p, sr.min.x, sr.min.y, sr.max.y, theme::div());
         }
         // Inhalt mittig
         let ig = s.icon_groesse.unwrap_or(ic);
@@ -620,7 +621,7 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
                     p.text(pos2(cx, cy), Align2::LEFT_CENTER, s.text.as_deref().unwrap(), tf.clone(), vorder);
                 }
                 2 => {
-                    p.text(pos2(cx, cy), Align2::LEFT_CENTER, s.klein.as_deref().unwrap(), kf.clone(), if s.an || s.aus { vorder } else { theme::T_2 });
+                    p.text(pos2(cx, cy), Align2::LEFT_CENTER, s.klein.as_deref().unwrap(), kf.clone(), if s.an || s.aus { vorder } else { theme::t_2() });
                 }
                 _ => icon(&p, Icon::Chevron, pos2(cx + b / 2.0, cy), b, vorder),
             }
@@ -632,16 +633,17 @@ pub fn grp(ui: &mut Ui, id: egui::Id, links: Pos2, art: GrpArt, segmente: &[Segm
         antworten.push(resp);
         x += b;
     }
+    rahmen(&p, rect, theme::CTL_RADIUS, theme::key_edge());
     (antworten, rect)
 }
 
-/// Flaches Menü-Fenster (Popup-Rahmen) im Stil von F. Der egui-Stil (`theme::einrichten`)
+/// Flaches Menü-Fenster (Popup-Rahmen) im A-Linien-Design. Der egui-Stil (`theme::einrichten`)
 /// gibt Menüs ohne eigenen Rahmen dasselbe Aussehen.
 pub fn menue_rahmen() -> egui::Frame {
     egui::Frame::new()
-        .fill(theme::HEAD)
-        .stroke(Stroke::new(1.0, theme::LINE)) // ds:ok Rahmen ohne Zugriff auf die Skalierung; egui rundet ihn auf ganze Pixel
-        .corner_radius(theme::ecke_l())
+        .fill(theme::menu_bg())
+        .stroke(Stroke::new(1.0, theme::menu_border())) // ds:ok Rahmen ohne Zugriff auf die Skalierung; egui rundet ihn auf ganze Pixel
+        .corner_radius(theme::ecke_m())
         .inner_margin(egui::Margin::same(theme::abstand::S as i8))
 }
 
@@ -649,8 +651,8 @@ pub fn menue_rahmen() -> egui::Frame {
 /// jeder Dialog dieselbe Titelzeile.
 pub fn dialog_rahmen() -> egui::Frame {
     egui::Frame::new()
-        .fill(theme::PANEL)
-        .stroke(Stroke::new(1.0, theme::FENSTER_RAND)) // ds:ok wie `menue_rahmen`
+        .fill(theme::panel())
+        .stroke(Stroke::new(1.0, theme::fenster_rand())) // ds:ok wie `menue_rahmen`
         .corner_radius(theme::ecke_l())
 }
 
@@ -673,9 +675,9 @@ pub fn dialog_kopf_mit_platz(ui: &mut Ui, titel: &str, schliessen: Option<&str>)
     let p = ui.painter().clone();
     let ppp = p.pixels_per_point();
     let r = theme::RADIUS_L as u8;
-    p.rect_filled(rect, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::HEAD);
-    hstrich(&p, rect.min.x, rect.max.x, rect.max.y - theme::linie(ppp), theme::LINE);
-    let tr = p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TITEL), theme::T_HI);
+    p.rect_filled(rect, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, theme::head());
+    hstrich(&p, rect.min.x, rect.max.x, rect.max.y - theme::linie(ppp), theme::line());
+    let tr = p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TITEL), theme::t_hi());
     let (platz_rechts, zu) = if let Some(name) = schliessen {
         let x = Rect::from_center_size(pos2(rect.max.x - theme::abstand::M - theme::H_M / 2.0, rect.center().y), vec2(theme::H_M, theme::H_M));
         let geklickt = kreuz_knopf(ui, x, egui::Id::unique(("dialog-zu", name.to_string())), name).clicked();
@@ -693,10 +695,10 @@ pub fn dialog_fuss(ui: &mut Ui, hinweis: Option<&str>, inhalt: impl FnOnce(&mut 
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TITEL_H), Sense::hover());
     let p = ui.painter().clone();
     let r = theme::RADIUS_L as u8;
-    p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: r, se: r }, theme::HEAD);
-    hstrich(&p, rect.min.x, rect.max.x, rect.min.y, theme::LINE);
+    p.rect_filled(rect, CornerRadius { nw: 0, ne: 0, sw: r, se: r }, theme::head());
+    hstrich(&p, rect.min.x, rect.max.x, rect.min.y, theme::line());
     if let Some(t) = hinweis {
-        p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, t, theme::schrift(theme::FS_NEBEN), theme::T_3);
+        p.text(pos2(rect.min.x + theme::abstand::XL, rect.center().y), Align2::LEFT_CENTER, t, theme::schrift(theme::FS_NEBEN), theme::t_3());
     }
     let innen = Rect::from_min_max(pos2(rect.min.x + theme::abstand::XL, rect.min.y), pos2(rect.max.x - theme::abstand::XL, rect.max.y));
     let mut kind = ui.new_child(egui::UiBuilder::new().max_rect(innen).layout(egui::Layout::right_to_left(egui::Align::Center)));
@@ -711,8 +713,8 @@ pub fn eingabefeld(ui: &mut Ui, rect: Rect, id: egui::Id, text: &mut String, hin
     let r = px_rect(rect, ppp);
     let fokus = ui.ctx().memory(|m| m.has_focus(id));
     let p = ui.painter().clone();
-    p.rect_filled(r, theme::ecke_m(), theme::WELL);
-    rahmen(&p, r, theme::RADIUS_M, if fokus { theme::AKZENT } else { theme::HAIR });
+    p.rect_filled(r, theme::ecke_m(), theme::well());
+    rahmen(&p, r, theme::RADIUS_M, if fokus { theme::akzent() } else { theme::hair() });
     let zeigen_x = loeschbar && !text.is_empty();
     let rechts = if zeigen_x { r.max.x - theme::H_S } else { r.max.x - theme::abstand::M };
     let innen = Rect::from_min_max(pos2(r.min.x + theme::abstand::M, r.min.y), pos2(rechts.max(r.min.x + theme::abstand::M), r.max.y));
@@ -722,7 +724,7 @@ pub fn eingabefeld(ui: &mut Ui, rect: Rect, id: egui::Id, text: &mut String, hin
         .font(font)
         .frame(egui::Frame::NONE)
         .align(Align2::LEFT_CENTER)
-        .text_color(theme::T_HI)
+        .text_color(theme::t_hi())
         .min_size(innen.size())
         .desired_width(innen.width());
     let mut resp = ui.put(innen, te);
@@ -762,9 +764,9 @@ pub fn taste_chip(p: &Painter, rechts_mitte: Pos2, text: &str, hervorgehoben: bo
     let font = theme::schrift_medium(theme::FS_NEBEN);
     let b = (textbreite(p, text, font.clone()) + 2.0 * theme::abstand::S).max(theme::H_S).round();
     let r = px_rect(Rect::from_min_size(pos2(rechts_mitte.x - b, rechts_mitte.y - theme::H_XS / 2.0), vec2(b, theme::H_XS)), p.pixels_per_point());
-    p.rect_filled(r, theme::ecke_m(), theme::CTL);
-    rahmen(p, r, theme::RADIUS_M, if hervorgehoben { theme::AKZENT } else { theme::HAIR });
-    p.text(r.center(), Align2::CENTER_CENTER, text, font, if hervorgehoben { theme::AKZENT } else { theme::T_HI });
+    p.rect_filled(r, theme::ecke_m(), theme::ctl());
+    rahmen(p, r, theme::RADIUS_M, if hervorgehoben { theme::akzent() } else { theme::hair() });
+    p.text(r.center(), Align2::CENTER_CENTER, text, font, if hervorgehoben { theme::akzent() } else { theme::t_hi() });
     r
 }
 
@@ -795,11 +797,12 @@ pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Res
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, aktiv, text));
     let p = ui.painter();
     let z = theme::Zustand::von(&resp).aus(!aktiv);
-    let (bg, _) = theme::knopf_farben(theme::Knopf::Still, z);
-    if let Some(bg) = bg {
-        p.rect_filled(rect, theme::ecke_m(), if z.gedrueckt { bg } else { theme::CTL_HOVER });
+    let hervorgehoben = aktiv && (z.hover || z.gedrueckt);
+    if hervorgehoben {
+        let bg = if z.gedrueckt { theme::schattieren(theme::akzent(), -0.10) } else { theme::akzent() };
+        p.rect_filled(rect, theme::ecke_s(), bg);
     }
-    let farbe = if !aktiv { theme::T_AUS } else if z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
+    let farbe = if !aktiv { theme::t_aus() } else if hervorgehoben { theme::WEISS } else { theme::t() };
     let rand = theme::abstand::M;
     let rechts_b = if kuerzel == HAKEN {
         textbreite(p, HAKEN, theme::schrift_semibold(theme::FS_BASIS)) + theme::abstand::M
@@ -811,9 +814,9 @@ pub fn menue_eintrag(ui: &mut Ui, text: &str, kuerzel: &str, aktiv: bool) -> Res
     let text_r = Rect::from_min_max(pos2(rect.min.x + rand, rect.min.y), pos2((rect.max.x - rand - rechts_b).max(rect.min.x + rand + 16.0), rect.max.y));
     crate::widgets::text_gekuerzt(p, text_r, Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), farbe);
     if kuerzel == HAKEN {
-        p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, HAKEN, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, HAKEN, theme::schrift_semibold(theme::FS_BASIS), if hervorgehoben { theme::WEISS } else { theme::akzent() });
     } else if !kuerzel.is_empty() {
-        p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift(theme::FS_TEXT), theme::T_3);
+        p.text(pos2(rect.max.x - rand, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift(theme::FS_TEXT), if hervorgehoben { theme::WEISS.gamma_multiply(0.84) } else { theme::t_3() });
     }
     resp
 }
@@ -827,7 +830,7 @@ pub fn menue_buendig(ui: &mut Ui) {
 pub fn menue_trenner(ui: &mut Ui) {
     menue_buendig(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::abstand::M), Sense::hover());
-    hlinie(ui.painter(), rect.min.x + theme::abstand::XS, rect.max.x - theme::abstand::XS, rect.center().y, theme::HAIR);
+    hlinie(ui.painter(), rect.min.x + theme::abstand::XS, rect.max.x - theme::abstand::XS, rect.center().y, theme::hair());
 }
 
 /// Abschnittstitel in Versalien (Menüs, Dialoge, Listen): halbfett, Stufe KLEIN, gesperrt.
@@ -840,7 +843,7 @@ pub fn menue_titel(ui: &mut Ui, text: &str) {
 
 /// Abschnittstitel in Versalien an einer Stelle zeichnen; gibt das Rechteck zurück.
 pub fn abschnittstitel(p: &Painter, pos: Pos2, anker: Align2, text: &str) -> Rect {
-    text_gesperrt(p, pos, anker, &text.to_uppercase(), theme::schrift_semibold(theme::FS_KLEIN), theme::T_3, 0.8)
+    text_gesperrt(p, pos, anker, &text.to_uppercase(), theme::schrift_semibold(theme::FS_KLEIN), theme::t_3(), 0.8)
 }
 
 /// Flacher Knopf mit Text im Fluss des `ui` (Höhe `H_M`), z. B. in Dialogen. `hervorgehoben`
@@ -893,8 +896,8 @@ pub fn ecken_runden(p: &Painter, rect: Rect, radius: f32, farbe: Color32) {
 /// Panel nach F zeichnen: Fläche, Inhalt (Closure, auf das Innere beschnitten), dann
 /// abgerundete Ecken und 1-px-Rand.
 pub fn panel_rand(p: &Painter, rect: Rect) {
-    ecken_runden(p, rect, theme::PANEL_RADIUS, theme::APP);
-    rahmen(p, rect, theme::RADIUS_L, theme::LINE);
+    ecken_runden(p, rect, theme::PANEL_RADIUS, theme::app());
+    rahmen(p, rect, theme::RADIUS_L, theme::line());
 }
 
 // ---------------------------------------------------------------------------------
@@ -939,10 +942,10 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::T
             if streifen >= 2.0 {
                 for tk in &takte {
                     let x = bx(tk.anfang);
-                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::TAKTSTREIFEN);
+                    pa.rect_filled(px_rect(Rect::from_min_max(pos2(x, r.min.y), pos2(x + streifen, r.max.y)), ppp), 0.0, theme::taktstreifen());
                 }
             }
-            (theme::RASTER_TAKT, theme::RASTER_SCHLAG, theme::RASTER_FEIN)
+            (theme::raster_takt(), theme::raster_schlag(), theme::raster_fein())
         }
         // jeder zweite Takt leicht abgesetzt (FL)
         RasterFlaeche::Editor => {
@@ -950,11 +953,11 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::T
                 for tk in &takte {
                     if tk.nummer % 2 == 0 {
                         let a = Rect::from_min_max(pos2(bx(tk.anfang), r.min.y), pos2(bx(tk.ende()), r.max.y));
-                        pa.rect_filled(px_rect(a, ppp), 0.0, theme::ROLL_TAKTBAND);
+                        pa.rect_filled(px_rect(a, ppp), 0.0, theme::roll_taktband());
                     }
                 }
             }
-            (theme::ROLL_TAKT, theme::ROLL_SCHLAG, theme::ROLL_FEIN)
+            (theme::roll_takt(), theme::roll_schlag(), theme::roll_fein())
         }
     };
     for l in rasterlinien(achse, r.width(), t, raster) {
@@ -970,10 +973,10 @@ pub fn raster(pa: &Painter, r: Rect, achse: &Zeitachse, t: &dyn osynth_modell::T
 /// Hintergrund einer Pianoroll-Zeile (Taste `ton`, Rechteck `zr`) mit Trennlinie unten.
 pub fn roll_zeile(pa: &Painter, zr: Rect, schwarz: bool, ton: i32) {
     let ppp = pa.pixels_per_point();
-    let flaeche = if schwarz { theme::ROLL_ZEILE_SCHWARZ } else { theme::ROLL_ZEILE_WEISS };
+    let flaeche = if schwarz { theme::roll_zeile_schwarz() } else { theme::roll_zeile_weiss() };
     pa.rect_filled(px_rect(zr, ppp), 0.0, flaeche);
     // C liegt unten in seiner Zeile: Oktavlinie unter jedem C
-    let linie = if ton % 12 == 0 { theme::ROLL_OKTAVLINIE } else { theme::ROLL_ZEILENLINIE };
+    let linie = if ton % 12 == 0 { theme::roll_oktavlinie() } else { theme::roll_zeilenlinie() };
     hstrich(pa, zr.min.x, zr.max.x, zr.max.y - 1.0, linie);
 }
 
@@ -992,7 +995,7 @@ pub fn raster_knopf(ui: &mut Ui, id: &str, anker: Pos2, rechts: bool, wahl: &mut
         Segment {
             icon: Some(Icon::Magnet),
             an: wahl.an,
-            farbe: (!wahl.an).then_some(theme::T_3),
+            farbe: (!wahl.an).then_some(theme::t_3()),
             min_b: Some(30.0),
             tipp: Some(format!("Einrasten ({})", tasten::text(Taste::Einrasten))),
             ..Default::default()

@@ -223,7 +223,7 @@ impl ExportDialog {
                 let zeile = |ui: &mut egui::Ui, name: &str, inhalt: &mut dyn FnMut(&mut egui::Ui)| {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(116.0, theme::H_M), Sense::hover());
-                        ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_BASIS), theme::T_2);
+                        ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_BASIS), theme::t_2());
                         inhalt(ui);
                     });
                 };
@@ -265,12 +265,12 @@ impl ExportDialog {
                     }
                     ui.horizontal_top(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(116.0, theme::H_S), Sense::hover());
-                        ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, "Kanäle", theme::schrift(theme::FS_BASIS), theme::T_2);
+                        ui.painter().text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, "Kanäle", theme::schrift(theme::FS_BASIS), theme::t_2());
                         ui.vertical(|ui| {
                             ui.set_width(380.0);
                             ui.spacing_mut().item_spacing = vec2(theme::abstand::XS, theme::abstand::XS);
                             if eintr.is_empty() {
-                                ui.label(egui::RichText::new("Keine Kanäle vorhanden").font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                                ui.label(egui::RichText::new("Keine Kanäle vorhanden").font(theme::schrift(theme::FS_TEXT)).color(theme::t_3()));
                             } else {
                                 let mut zeilen_inhalt = |ui: &mut egui::Ui| {
                                     ui.horizontal_wrapped(|ui| {
@@ -285,21 +285,21 @@ impl ExportDialog {
                                             let ppp = p.pixels_per_point();
                                             let rr = malen::px_rect(r, ppp);
                                             let bg = if an {
-                                                theme::knopf_farben(theme::Knopf::Normal, z).0.unwrap_or(theme::CTL_HI)
+                                                theme::knopf_farben(theme::Knopf::Normal, z).0.unwrap_or(theme::ctl_hi())
                                             } else if z.hover && !gesperrt {
-                                                theme::CTL
+                                                theme::ctl()
                                             } else {
-                                                theme::WELL
+                                                theme::well()
                                             };
                                             p.rect_filled(rr, theme::ecke_m(), bg);
-                                            malen::rahmen(p, rr, theme::RADIUS_M, if an { theme::FENSTER_RAND } else { theme::HAIR });
+                                            malen::rahmen(p, rr, theme::RADIUS_M, if an { theme::fenster_rand() } else { theme::hair() });
                                             widgets::text_gekuerzt(
                                                 p,
                                                 rr.shrink2(vec2(theme::abstand::S, 0.0)),
                                                 Align2::CENTER_CENTER,
                                                 name,
                                                 theme::schrift_medium(theme::FS_NEBEN),
-                                                if an { theme::T_HI } else { theme::T_3 },
+                                                if an { theme::t_hi() } else { theme::t_3() },
                                             );
                                             if resp.clicked() && !gesperrt {
                                                 if an {
@@ -439,10 +439,10 @@ impl ExportDialog {
                     let (r, _) = ui.allocate_exact_size(vec2(284.0, theme::H_M), Sense::hover());
                     let p = ui.painter();
                     let rr = malen::px_rect(r, p.pixels_per_point());
-                    p.rect_filled(rr, theme::ecke_m(), theme::WELL);
-                    malen::rahmen(p, rr, theme::RADIUS_M, theme::HAIR);
+                    p.rect_filled(rr, theme::ecke_m(), theme::well());
+                    malen::rahmen(p, rr, theme::RADIUS_M, theme::hair());
                     let name = akt_ziel.as_ref().and_then(|z| z.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    widgets::text_gekuerzt(p, rr.shrink2(vec2(theme::abstand::M, 0.0)), Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_TEXT), theme::T);
+                    widgets::text_gekuerzt(p, rr.shrink2(vec2(theme::abstand::M, 0.0)), Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_TEXT), theme::t());
                     ui.interact(rr, Id::unique("export-ziel"), Sense::hover()).on_hover_text(&ziel_text);
                     if malen::knopf_art(ui, "Ändern …", theme::Knopf::Normal, !gesperrt && self.datei_rx.is_none()).clicked() {
                         let (tx, rx) = channel();
@@ -487,12 +487,12 @@ impl ExportDialog {
                     zeile(ui, "Varispeed", &mut |ui| {
                         let mut job = egui::text::LayoutJob::default();
                         let format = |farbe| egui::TextFormat { font_id: theme::schrift(theme::FS_BASIS), color: farbe, ..Default::default() };
-                        job.append(&wert, 0.0, format(theme::T));
-                        job.append(VARISPEED_NACHSATZ, theme::abstand::S, format(theme::T_2));
+                        job.append(&wert, 0.0, format(theme::t()));
+                        job.append(VARISPEED_NACHSATZ, theme::abstand::S, format(theme::t_2()));
                         let galley = ui.painter().layout_job(job);
                         let (r, resp) = ui.allocate_exact_size(vec2(galley.size().x, theme::H_M), Sense::hover());
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Varispeed {wert} {VARISPEED_NACHSATZ}")));
-                        ui.painter().galley(pos2(r.min.x, r.center().y - galley.size().y / 2.0), galley, theme::T);
+                        ui.painter().galley(pos2(r.min.x, r.center().y - galley.size().y / 2.0), galley, theme::t());
                         resp.on_hover_text(format!("Modus: {}. Ändern im Varispeed-Feld der Kopfzeile.", projekt.varispeed.modus.text()));
                     });
                 }
@@ -502,22 +502,22 @@ impl ExportDialog {
                     Some(ExportStand::Laeuft(f)) => {
                         ui.add_space(theme::abstand::XS);
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::abstand::S), Sense::hover());
-                        ui.painter().rect_filled(r, theme::ecke_s(), theme::WELL);
-                        ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * f.clamp(0.0, 1.0), theme::abstand::S)), theme::ecke_s(), theme::AKZENT);
-                        ui.label(egui::RichText::new(format!("Exportiere … {} %", (f * 100.0).round() as i32)).font(theme::schrift(theme::FS_TEXT)).color(theme::T_2));
+                        ui.painter().rect_filled(r, theme::ecke_s(), theme::well());
+                        ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * f.clamp(0.0, 1.0), theme::abstand::S)), theme::ecke_s(), theme::akzent());
+                        ui.label(egui::RichText::new(format!("Exportiere … {} %", (f * 100.0).round() as i32)).font(theme::schrift(theme::FS_TEXT)).color(theme::t_2()));
                         ctx.request_repaint_after(std::time::Duration::from_millis(50));
                     }
                     Some(ExportStand::Fertig { datei, spitze_db }) => {
                         ui.add_space(theme::abstand::XS);
-                        ui.label(egui::RichText::new(format!("Fertig: {} (Spitze {})", datei.display(), theme::db(*spitze_db as f64))).font(theme::schrift(theme::FS_TEXT)).color(theme::GREEN));
+                        ui.label(egui::RichText::new(format!("Fertig: {} (Spitze {})", datei.display(), theme::db(*spitze_db as f64))).font(theme::schrift(theme::FS_TEXT)).color(theme::green()));
                     }
                     Some(ExportStand::FertigMehrere { ordner, dateien }) => {
                         ui.add_space(theme::abstand::XS);
-                        ui.label(egui::RichText::new(format!("Fertig: {} Stems in {}", dateien.len(), ordner.display())).font(theme::schrift(theme::FS_TEXT)).color(theme::GREEN));
+                        ui.label(egui::RichText::new(format!("Fertig: {} Stems in {}", dateien.len(), ordner.display())).font(theme::schrift(theme::FS_TEXT)).color(theme::green()));
                     }
                     Some(ExportStand::Fehler(e)) => {
                         ui.add_space(theme::abstand::XS);
-                        ui.label(egui::RichText::new(format!("Export fehlgeschlagen: {e}")).font(theme::schrift(theme::FS_TEXT)).color(theme::RED));
+                        ui.label(egui::RichText::new(format!("Export fehlgeschlagen: {e}")).font(theme::schrift(theme::FS_TEXT)).color(theme::red()));
                     }
                     None => {}
                 }

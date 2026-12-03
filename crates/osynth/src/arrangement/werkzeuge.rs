@@ -212,19 +212,19 @@ pub fn liste(ui: &mut Ui, aktuell: Werkzeug) -> Option<Werkzeug> {
         if let Some(bg) = bg {
             p.rect_filled(rect, theme::ecke_m(), bg);
         }
-        let farbe = if gesperrt.is_some() { theme::T_AUS } else if an || z.hover || z.gedrueckt { theme::T_HI } else { farbe };
+        let farbe = if gesperrt.is_some() { theme::t_aus() } else if an || z.hover || z.gedrueckt { theme::t_hi() } else { farbe };
         malen::icon(p, w.icon(), pos2(rect.min.x + 16.0, rect.center().y), theme::ICON_M, farbe);
         p.text(pos2(rect.min.x + 34.0, rect.center().y), Align2::LEFT_CENTER, w.name(), theme::schrift(theme::FS_BASIS), farbe);
         match gesperrt {
             Some(h) => {
-                p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, h, theme::schrift(theme::FS_NEBEN), theme::T_AUS);
+                p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, h, theme::schrift(theme::FS_NEBEN), theme::t_aus());
             }
             None => {
                 let kuerzel = match w.ziffer() {
                     Some(z) => format!("{z} · {}", w.buchstabe().name()),
                     None => w.buchstabe().name().to_string(),
                 };
-                p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift_medium(theme::FS_TEXT), theme::T_3);
+                p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, kuerzel, theme::schrift_medium(theme::FS_TEXT), theme::t_3());
             }
         }
         if resp.clicked() {

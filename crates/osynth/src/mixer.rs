@@ -706,15 +706,15 @@ pub fn insert_zug_rahmen_ende(ctx: &egui::Context, projekt: &mut Projekt, status
                 let cx = (pos.x + 12.0).clamp(cr.left() + 4.0, (cr.right() - chip_b - 4.0).max(cr.left() + 4.0));
                 let cy = (pos.y - SLOT_H * 0.5).clamp(cr.top() + 4.0, (cr.bottom() - SLOT_H - 4.0).max(cr.top() + 4.0));
                 let chip = Rect::from_min_size(pos2(cx, cy), vec2(chip_b, SLOT_H));
-                fg.rect_filled(chip, theme::ecke_m(), theme::HEAD);
-                let rand = if kopieren { theme::AKZENT } else { theme::FENSTER_RAND };
+                fg.rect_filled(chip, theme::ecke_m(), theme::head());
+                let rand = if kopieren { theme::akzent() } else { theme::fenster_rand() };
                 fg.rect_stroke(chip, theme::ecke_m(), theme::strich(ppp, rand), egui::StrokeKind::Inside);
                 let mut tx = chip.left() + theme::abstand::M;
                 if kopieren {
-                    fg.text(pos2(tx, chip.center().y), Align2::LEFT_CENTER, "+", font.clone(), theme::AKZENT);
+                    fg.text(pos2(tx, chip.center().y), Align2::LEFT_CENTER, "+", font.clone(), theme::akzent());
                     tx += plus_b;
                 }
-                widgets::text_gekuerzt(&fg, Rect::from_x_y_ranges(tx..=(chip.right() - theme::abstand::M).max(tx), chip.y_range()), Align2::LEFT_CENTER, &z.name, font, theme::T_HI);
+                widgets::text_gekuerzt(&fg, Rect::from_x_y_ranges(tx..=(chip.right() - theme::abstand::M).max(tx), chip.y_range()), Align2::LEFT_CENTER, &z.name, font, theme::t_hi());
             }
         }
     } else if ziehen_roh.is_none()
@@ -946,7 +946,7 @@ fn klapp_dreieck(p: &egui::Painter, mitte: egui::Pos2, offen: bool, farbe: egui:
 pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: &Engine, auswahl: &mut Auswahl) {
     let gesamt = ui.available_rect_before_wrap();
     let hinter = ui.allocate_rect(gesamt, Sense::click());
-    ui.painter().rect_filled(gesamt, 0.0, theme::PANEL);
+    ui.painter().rect_filled(gesamt, 0.0, theme::panel());
     let mut neue_art = None;
     hinter.context_menu(|ui| {
         if let Some(art) = bus_art_menue(ui) {
@@ -1210,7 +1210,7 @@ pub fn mixer(ui: &mut egui::Ui, projekt: &mut Projekt, status: &Status, engine: 
                         ui.painter().rect_filled(
                             Rect::from_min_size(r.min, vec2(r.width() - 1.0, 2.0)),
                             0.0,
-                            theme::EIS,
+                            theme::eis(),
                         );
                     }
                 }
@@ -1609,11 +1609,11 @@ fn kanalzug(
     }
     let p = ui.painter().clone();
     let bg = match art {
-        _ if ausgewaehlt && art != ZugArt::Master => widgets::ZUG_AKTIV,
-        ZugArt::Spur => theme::PANEL,
-        ZugArt::KitZeile | ZugArt::NebenAusgang => theme::ZUG_UNTERKANAL,
-        ZugArt::Bus => widgets::ZUG_BUS,
-        ZugArt::Master => widgets::ZUG_MASTER,
+        _ if ausgewaehlt && art != ZugArt::Master => widgets::zug_aktiv(),
+        ZugArt::Spur => theme::panel(),
+        ZugArt::KitZeile | ZugArt::NebenAusgang => theme::zug_unterkanal(),
+        ZugArt::Bus => widgets::zug_bus(),
+        ZugArt::Master => widgets::zug_master(),
     };
     p.rect_filled(rect, 0.0, bg);
     let lb = widgets::linienbreite(ppp);
@@ -1635,7 +1635,7 @@ fn kanalzug(
         }
         _ => {}
     }
-    widgets::linie_v(&p, rect.right() - lb / 2.0, rect.top(), rect.bottom(), theme::LINE);
+    widgets::linie_v(&p, rect.right() - lb / 2.0, rect.top(), rect.bottom(), theme::line());
 
     let ist_ordner_stapel = matches!(zusatz, ZugZusatz::Ordner { summen: false, .. });
     let ist_return = art == ZugArt::Bus && u.returns.iter().any(|(r, _)| r == k.pegel_id());
@@ -1650,13 +1650,13 @@ fn kanalzug(
     if ist_ordner_stapel {
         // OSY-31: reiner Ordner-Stapel (kein eigener Audio-Bus) zeigt eine ruhige Kennzeichnung
         let badge_r = zeile(y, theme::H_S);
-        p.rect_filled(badge_r, theme::ecke_m(), theme::CTL);
-        p.text(badge_r.center(), Align2::CENTER_CENTER, "Ordner-Stapel", theme::schrift_medium(theme::FS_KLEIN), theme::T_2);
+        p.rect_filled(badge_r, theme::ecke_m(), theme::ctl());
+        p.text(badge_r.center(), Align2::CENTER_CENTER, "Ordner-Stapel", theme::schrift_medium(theme::FS_KLEIN), theme::t_2());
         let unten_grenze = rect.bottom() - name_h - ms_h - theme::abstand::L;
-        malen::hlinie(&p, l, rr, badge_r.bottom() + theme::abstand::M, theme::HAIR);
+        malen::hlinie(&p, l, rr, badge_r.bottom() + theme::abstand::M, theme::hair());
         let mitte_y = (badge_r.bottom() + theme::abstand::M + unten_grenze) * 0.5;
-        p.text(pos2(rect.center().x, mitte_y - 7.0), Align2::CENTER_CENTER, "Stumm & Solo", theme::schrift(theme::FS_KLEIN), theme::T_3);
-        p.text(pos2(rect.center().x, mitte_y + 7.0), Align2::CENTER_CENTER, "gemeinsam", theme::schrift(theme::FS_KLEIN), theme::T_3);
+        p.text(pos2(rect.center().x, mitte_y - 7.0), Align2::CENTER_CENTER, "Stumm & Solo", theme::schrift(theme::FS_KLEIN), theme::t_3());
+        p.text(pos2(rect.center().x, mitte_y + 7.0), Align2::CENTER_CENTER, "gemeinsam", theme::schrift(theme::FS_KLEIN), theme::t_3());
     } else {
         // --- EQ-Vorschau (wie in Logic): Kurve des ersten Kanal-EQ, sonst leeres Feld „EQ“
         if crate::eigen::eq_feld_sichtbar(kanal) {
@@ -1798,9 +1798,9 @@ fn kanalzug(
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
             let aktiv = resp.hovered() && u.ziehen.is_none();
             if aktiv {
-                p.rect_filled(oben_r, theme::ecke_s(), theme::CTL);
+                p.rect_filled(oben_r, theme::ecke_s(), theme::ctl());
             }
-            scroll_pfeil(&p, oben_r, true, if aktiv { theme::T_HI } else { theme::T_3 });
+            scroll_pfeil(&p, oben_r, true, if aktiv { theme::t_hi() } else { theme::t_3() });
             let tipp = if oben_mehr == 1 {
                 "1 weiteres Gerät oben (Mausrad oder Klick)".to_string()
             } else {
@@ -1843,9 +1843,9 @@ fn kanalzug(
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
             let aktiv = resp.hovered() && u.ziehen.is_none();
             if aktiv {
-                p.rect_filled(unten_r, theme::ecke_s(), theme::CTL);
+                p.rect_filled(unten_r, theme::ecke_s(), theme::ctl());
             }
-            scroll_pfeil(&p, unten_r, false, if aktiv { theme::T_HI } else { theme::T_3 });
+            scroll_pfeil(&p, unten_r, false, if aktiv { theme::t_hi() } else { theme::t_3() });
             let geraete_unten = kanal.geraete.len().saturating_sub(sc.erster + sichtbar);
             let tipp = match geraete_unten {
                 0 => "Leerer Insert-Platz unten (Mausrad oder Klick)".to_string(),
@@ -1866,7 +1866,7 @@ fn kanalzug(
             let anteil = sc.erster as f32 / max_erster as f32;
             let griff_y = slots_rect.top() + (h - griff_h) * anteil;
             let griff_r = Rect::from_x_y_ranges((rr + 2.5)..=(rr + 4.5), griff_y..=(griff_y + griff_h));
-            let griff_farbe = if ueber_inserts { theme::BILDLAUF_GRIFF } else { theme::T_3 };
+            let griff_farbe = if ueber_inserts { theme::bildlauf_griff() } else { theme::t_3() };
             p.rect_filled(griff_r, theme::ecke_s(), griff_farbe);
         }
 
@@ -1887,7 +1887,7 @@ fn kanalzug(
                         let rest = &u.returns[sichtbar - 1..];
                         let resp = ui.interact(sr, id.with("sends-mehr"), Sense::click());
                         let (mbg, mfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
-                        p.rect_filled(sr, theme::ecke_s(), mbg.unwrap_or(theme::CTL));
+                        p.rect_filled(sr, theme::ecke_s(), mbg.unwrap_or(theme::ctl()));
                         p.text(sr.center(), Align2::CENTER_CENTER, format!("+{} Sends", rest.len()), theme::schrift_medium(theme::FS_KLEIN), mfg);
                         egui::Popup::menu(&resp)
                             .frame(malen::menue_rahmen())
@@ -1922,9 +1922,9 @@ fn kanalzug(
                         let rest = &u.returns[sichtbar - 1..];
                         let resp = ui.interact(Rect::from_center_size(mitte + vec2(0.0, 6.0), vec2(30.0, 42.0)), id.with("sends-mehr"), Sense::click());
                         let (mbg, mfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
-                        p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), theme::ecke_m(), mbg.unwrap_or(theme::CTL));
+                        p.rect_filled(Rect::from_center_size(mitte, vec2(28.0, 19.0)), theme::ecke_m(), mbg.unwrap_or(theme::ctl()));
                         p.text(mitte, Align2::CENTER_CENTER, format!("+{}", rest.len()), theme::schrift_medium(theme::FS_NEBEN), mfg);
-                        p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(theme::FS_KLEIN), theme::T_3);
+                        p.text(pos2(cx, cy + 21.0), Align2::CENTER_CENTER, "Sends", theme::schrift(theme::FS_KLEIN), theme::t_3());
                         egui::Popup::menu(&resp)
                             .frame(malen::menue_rahmen())
                             .gap(theme::abstand::XS)
@@ -1956,19 +1956,19 @@ fn kanalzug(
             _ => None,
         };
         if art == ZugArt::Master {
-            p.rect_filled(aus_rect, theme::ecke_m(), theme::CTL);
-            p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(theme::FS_NEBEN), theme::T_2);
+            p.rect_filled(aus_rect, theme::ecke_m(), theme::ctl());
+            p.text(aus_rect.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(theme::FS_NEBEN), theme::t_2());
         } else if let Some((eltern_name, art_text)) = summen_ziel {
-            p.rect_filled(aus_rect, theme::ecke_m(), theme::CTL);
+            p.rect_filled(aus_rect, theme::ecke_m(), theme::ctl());
             let pfeil_r = Rect::from_center_size(pos2(aus_rect.left() + 11.0, aus_rect.center().y), vec2(11.0, 11.0));
-            widgets::icon(&p, pfeil_r, widgets::Icon::NachRechts, theme::T_3);
+            widgets::icon(&p, pfeil_r, widgets::Icon::NachRechts, theme::t_3());
             widgets::text_gekuerzt(
                 &p,
                 Rect::from_x_y_ranges(aus_rect.left() + 19.0..=aus_rect.right() - 5.0, aus_rect.y_range()),
                 Align2::LEFT_CENTER,
                 eltern_name,
                 theme::schrift(theme::FS_NEBEN),
-                theme::T_2,
+                theme::t_2(),
             );
             ui.interact(aus_rect, id.with("kit-ausgang"), Sense::hover())
                 .on_hover_text(format!("Summiert in {art_text} „{eltern_name}“"));
@@ -2020,7 +2020,7 @@ fn kanalzug(
             pan = widgets::regler_zu_pan(v);
         }
         regler::bedient(ui.ctx(), &pan_resp, &kid, &AutomationsZiel::Pan, pan_gezeigt, pan, &mut kanal.pan);
-        p.text(pos2(gx + 28.0 + theme::abstand::S, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(theme::FS_NEBEN), if pan_resp.hovered() || pan_resp.dragged() { theme::T } else { theme::T_2 });
+        p.text(pos2(gx + 28.0 + theme::abstand::S, y + 14.0), Align2::LEFT_CENTER, pt, theme::schrift(theme::FS_NEBEN), if pan_resp.hovered() || pan_resp.dragged() { theme::t() } else { theme::t_2() });
         y += 28.0 + 5.0;
 
         // --- Faderwert | Spitzenwert
@@ -2029,14 +2029,14 @@ fn kanalzug(
         let wert_r = Rect::from_min_size(pos2(l, y), vec2(hb, theme::H_XS));
         let spitze_r = Rect::from_min_size(pos2(l + hb + 3.0, y), vec2(hb, theme::H_XS));
         let spitze_resp = ui.interact(spitze_r, id.with("spitze"), Sense::click());
-        p.rect_filled(wert_r, theme::ecke_m(), theme::WELL);
-        let spitze_bg = if spitze_resp.hovered() { theme::mischen(theme::WELL, theme::WEISS, 0.05) } else { theme::WELL };
+        p.rect_filled(wert_r, theme::ecke_m(), theme::well());
+        let spitze_bg = if spitze_resp.hovered() { theme::mischen(theme::well(), theme::WEISS, 0.05) } else { theme::well() };
         p.rect_filled(spitze_r, theme::ecke_m(), spitze_bg);
         let db_gezeigt = regler::zeigen(ui.ctx(), &kid, &AutomationsZiel::Lautstaerke, kanal.lautstaerke_db);
         let mut db = db_gezeigt;
-        p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(theme::FS_NEBEN), theme::T);
+        p.text(wert_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(db), theme::schrift(theme::FS_NEBEN), theme::t());
         let max = pegel.max_db as f64;
-        let spitze_farbe = if max > 0.0 { theme::RED } else if spitze_resp.hovered() { theme::T_2 } else { theme::T_3 };
+        let spitze_farbe = if max > 0.0 { theme::red() } else if spitze_resp.hovered() { theme::t_2() } else { theme::t_3() };
         p.text(spitze_r.center(), Align2::CENTER_CENTER, widgets::db_zahl(max), theme::schrift(theme::FS_NEBEN), spitze_farbe);
         if spitze_resp.on_hover_text("Spitzenwert zurücksetzen").clicked() {
             widgets::pegel_max_zuruecksetzen(ui.ctx(), k.pegel_id());
@@ -2080,7 +2080,7 @@ fn kanalzug(
         ZugArt::Spur => widgets::schattieren(theme::spurfarbe(*farbe), -0.3),
         ZugArt::KitZeile | ZugArt::NebenAusgang => widgets::schattieren(theme::spurfarbe(*farbe), -0.4),
         ZugArt::Bus => widgets::schattieren(theme::spurfarbe(*farbe), -0.35),
-        ZugArt::Master => widgets::NAME_MASTER,
+        ZugArt::Master => widgets::name_master(),
     };
     p.rect_filled(name_r, 0.0, name_bg);
     // OSY-91 / OSY-31 / OSY-34: Aufklapp-Knopf links bzw. +/− für Multi-Out rechts in der Namensleiste
@@ -2361,18 +2361,18 @@ fn insert_slot(
             theme::Zustand::von(&resp).an(inst)
         };
         let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, z);
-        p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+        p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
         let text_farbe = if pl_umgangen {
-            theme::T_3
+            theme::t_3()
         } else if inst || z.hover {
-            theme::T_HI
+            theme::t_hi()
         } else {
-            theme::T
+            theme::t()
         };
         // Umgehen-Knopf links beim Überfahren (wie in Logic)
         let mut text_l = rect.left() + 7.0;
         if z.hover || pl_umgangen {
-            let farbe = if pl_umgangen { theme::T_3 } else { theme::AKZENT };
+            let farbe = if pl_umgangen { theme::t_3() } else { theme::akzent() };
             widgets::icon(&p, Rect::from_center_size(knopf.center() + vec2(1.0, 0.0), vec2(11.0, 11.0)), widgets::Icon::Power, farbe);
             text_l = rect.left() + 17.0;
         }
@@ -2384,13 +2384,13 @@ fn insert_slot(
         }
         if ist_quelle {
             if u.kopieren {
-                p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
+                p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::akzent()), egui::StrokeKind::Inside);
             } else {
                 p.rect_filled(rect, theme::ecke_m(), theme::ZIEH_SCHLEIER);
             }
         }
         if ablage {
-            p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
+            p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::akzent()), egui::StrokeKind::Inside);
         }
 
         let resp = if zieht_insert {
@@ -2480,14 +2480,14 @@ fn insert_slot(
         return Some(SlotAktion::Eingefuegt { instrument: info.instrument });
     }
     let bg = if !zieht_insert && aktiv_leer && resp.hovered() {
-        theme::mischen(theme::WELL, theme::WEISS, 0.04)
+        theme::mischen(theme::well(), theme::WEISS, 0.04)
     } else {
-        theme::WELL
+        theme::well()
     };
     p.rect_filled(rect, theme::ecke_m(), bg);
     if aktiv_leer {
         if !zieht_insert && resp.hovered() {
-            widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::T_2);
+            widgets::icon(&p, Rect::from_center_size(rect.center(), vec2(11.0, 11.0)), widgets::Icon::Plus, theme::t_2());
         }
         if let Some(info) = geraete::plugin_auswahl(&resp, art == ZugArt::Spur) {
             geraete::plugin_einfuegen_fuer(ui.ctx(), k, kanal, &info, None);
@@ -2495,7 +2495,7 @@ fn insert_slot(
         }
     }
     if ablage {
-        p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::AKZENT), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::akzent()), egui::StrokeKind::Inside);
     }
     None
 }
@@ -2511,7 +2511,7 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
     let mut stil = ReglerStil::mixer(false);
     let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
     let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
-    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), if hervorgehoben { theme::AKZENT } else { theme::T_3 });
+    p.text(label_pos, Align2::CENTER_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), if hervorgehoben { theme::akzent() } else { theme::t_3() });
     if !erlaubt {
         stil.gedimmt = true;
         widgets::regler_zeichnen(&p, mitte, 0.0, &stil);
@@ -2521,11 +2521,11 @@ fn send_regler(ui: &mut Ui, flaeche: Rect, mitte: egui::Pos2, id: Id, ret: &(Str
     if let Some(s) = idx.map(|i| &kanal.sends[i]) {
         stil.gedimmt = s.aus;
         if s.vor_fader {
-            stil.wert_farbe = theme::AMBER;
+            stil.wert_farbe = theme::amber();
         }
     }
     if hervorgehoben {
-        stil.wert_farbe = theme::AKZENT;
+        stil.wert_farbe = theme::akzent();
     }
     let alt_db = idx.map(|i| kanal.sends[i].pegel_db).unwrap_or(widgets::STILLE_DB);
     // Automation (OSY-21): bei Read den Kurvenwert zeigen, Bewegungen melden
@@ -2601,9 +2601,9 @@ fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &Kana
     let hervorgehoben = u.send_hervorgehoben == Some(ret_id);
     let erlaubt = ziel_erlaubt(u.kanten, k, ret_id);
     let idx = kanal.sends.iter().position(|s| s.ziel == ret_id);
-    p.rect_filled(rect, theme::ecke_s(), theme::WELL);
+    p.rect_filled(rect, theme::ecke_s(), theme::well());
     if !erlaubt {
-        widgets::text_gekuerzt(&p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::LEFT_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), theme::T_AUS);
+        widgets::text_gekuerzt(&p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::LEFT_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), theme::t_aus());
         ui.interact(rect, id, Sense::hover()).on_hover_text(format!("{ret_name}: würde eine Schleife bilden"));
         return;
     }
@@ -2621,7 +2621,7 @@ fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &Kana
         aktionen.push(Aktion::SendGeklickt(ret_id.to_string()));
     }
     if hervorgehoben {
-        malen::rahmen(&p, rect, theme::RADIUS_S, theme::AKZENT);
+        malen::rahmen(&p, rect, theme::RADIUS_S, theme::akzent());
     }
     let mut geaendert = false;
     if resp.dragged() {
@@ -2656,22 +2656,22 @@ fn send_balken(ui: &mut Ui, rect: Rect, id: Id, ret: &(String, String), k: &Kana
     let anteil = (v as f32).clamp(0.0, 1.0);
     if anteil > 0.005 {
         let fill_farbe = if aus {
-            theme::CTL
+            theme::ctl()
         } else if vor_fader {
-            theme::deckend(theme::AKZENT, 0.36)
+            theme::deckend(theme::akzent(), 0.36)
         } else {
-            theme::CTL_HI
+            theme::ctl_hi()
         };
         let fill = Rect::from_min_size(rect.min, vec2((rect.width() * anteil).max(2.0), rect.height()));
         p.rect_filled(fill, theme::ecke_s(), fill_farbe);
     }
     if resp.hovered() || resp.dragged() {
-        malen::rahmen(&p, rect, theme::RADIUS_S, theme::HAIR);
+        malen::rahmen(&p, rect, theme::RADIUS_S, theme::hair());
     }
     let db_txt = if neu_db <= widgets::STILLE_DB + 0.5 { "−∞".to_string() } else { widgets::db_zahl(neu_db) };
     let db_b = widgets::textbreite(ui, &db_txt, theme::schrift(theme::FS_KLEIN));
-    let name_fg = if aus || anteil <= 0.005 { theme::T_3 } else if resp.hovered() { theme::T_HI } else { theme::T };
-    let db_fg = if aus || anteil <= 0.005 { theme::T_3 } else if vor_fader { theme::AKZENT } else { theme::T_2 };
+    let name_fg = if aus || anteil <= 0.005 { theme::t_3() } else if resp.hovered() { theme::t_hi() } else { theme::t() };
+    let db_fg = if aus || anteil <= 0.005 { theme::t_3() } else if vor_fader { theme::akzent() } else { theme::t_2() };
     widgets::text_gekuerzt(&p, Rect::from_x_y_ranges(rect.left() + theme::abstand::XS..=(rect.right() - db_b - theme::abstand::S).max(rect.left() + 16.0), rect.y_range()), Align2::LEFT_CENTER, send_name(ret_name), theme::schrift(theme::FS_KLEIN), name_fg);
     p.text(pos2(rect.right() - theme::abstand::XS, rect.center().y), Align2::RIGHT_CENTER, &db_txt, theme::schrift(theme::FS_KLEIN), db_fg);
 

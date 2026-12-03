@@ -77,29 +77,29 @@ fn verlauf_zeichnen(ui: &mut Ui, feld: Rect, id: Id, punkte: &[Punkt], decke_db:
     let resp = ui.interact(feld, id, Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Clipper Verlauf"));
     let p = ui.painter().clone();
-    p.rect_filled(feld, theme::ecke_m(), theme::WELL);
+    p.rect_filled(feld, theme::ecke_m(), theme::well());
     let pc = kurve::beschnitten(ui, feld);
     let y_von = |db: f32| feld.top() + ((OBEN_DB - db) / (OBEN_DB - UNTEN_DB)).clamp(0.0, 1.0) * feld.height();
     for db in [0.0f32, -12.0, -24.0] {
-        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::GRID);
+        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::grid());
     }
     if punkte.len() > 1 {
         let ein = klein::kurve_aus(feld, punkte, |q| y_von(klein::db_von(q.0)));
         let aus = klein::kurve_aus(feld, punkte, |q| y_von(klein::db_von(q.1)));
         // erst der Eingang in Rot, dann der Ausgang deckend davor: Rot bleibt nur, was fehlt
         if !u.umgangen {
-            kurve::flaeche(&pc, &ein, feld.bottom(), theme::deckend(theme::RED, 0.85));
+            kurve::flaeche(&pc, &ein, feld.bottom(), theme::deckend(theme::red(), 0.85));
         }
-        kurve::flaeche(&pc, &aus, feld.bottom(), if u.umgangen { theme::T_AUS } else { theme::SECTION });
-        kurve::linie(&pc, &aus, theme::linie(ppp), if u.umgangen { theme::T_3 } else { theme::LIMITER_EIN });
+        kurve::flaeche(&pc, &aus, feld.bottom(), if u.umgangen { theme::t_aus() } else { theme::section() });
+        kurve::linie(&pc, &aus, theme::linie(ppp), if u.umgangen { theme::t_3() } else { theme::limiter_ein() });
     }
     if beschriften {
         for db in [0.0f32, -12.0, -24.0] {
-            pc.text(pos2(feld.left() + theme::abstand::XS, y_von(db) - theme::abstand::XXS), Align2::LEFT_BOTTOM, theme::zahl(db as f64, 0), theme::schrift(theme::FS_MIKRO), theme::T_2);
+            pc.text(pos2(feld.left() + theme::abstand::XS, y_von(db) - theme::abstand::XXS), Align2::LEFT_BOTTOM, theme::zahl(db as f64, 0), theme::schrift(theme::FS_MIKRO), theme::t_2());
         }
     }
     let y_decke = theme::snap(y_von(decke_db), ppp);
-    pc.line_segment([pos2(feld.left(), y_decke), pos2(feld.right(), y_decke)], theme::strich(ppp, if u.umgangen { theme::T_3 } else { theme::AKZENT }));
+    pc.line_segment([pos2(feld.left(), y_decke), pos2(feld.right(), y_decke)], theme::strich(ppp, if u.umgangen { theme::t_3() } else { theme::akzent() }));
 }
 
 /// Kennlinie: Ausgang über Eingang in dB bezogen auf die Decke, dazu ein Punkt für die letzte Spitze.
@@ -109,15 +109,15 @@ fn kennlinie_zeichnen(ui: &mut Ui, feld: Rect, id: Id, e: &ClipEinstellung, letz
     let resp = ui.interact(feld, id, Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, format!("Clipper Kennlinie: {}", form_text(e.weichheit))));
     let p = ui.painter().clone();
-    p.rect_filled(feld, theme::ecke_m(), theme::WELL);
+    p.rect_filled(feld, theme::ecke_m(), theme::well());
     let pc = kurve::beschnitten(ui, feld);
     let spanne = KENN_BIS_DB - KENN_VON_DB;
     let x_von = |db: f32| feld.left() + ((db - KENN_VON_DB) / spanne).clamp(0.0, 1.0) * feld.width();
     let y_von = |db: f32| feld.bottom() - ((db - KENN_VON_DB) / spanne).clamp(0.0, 1.0) * feld.height();
     // Decke (0 dB) in beiden Richtungen und die Gerade „unverändert“
-    widgets::linie_h(&pc, feld.left(), feld.right(), y_von(0.0), theme::GRID);
-    widgets::linie_v(&pc, x_von(0.0), feld.top(), feld.bottom(), theme::GRID);
-    pc.line_segment([pos2(x_von(KENN_VON_DB), y_von(KENN_VON_DB)), pos2(x_von(KENN_BIS_DB), y_von(KENN_BIS_DB))], theme::strich(ppp, theme::HAIR));
+    widgets::linie_h(&pc, feld.left(), feld.right(), y_von(0.0), theme::grid());
+    widgets::linie_v(&pc, x_von(0.0), feld.top(), feld.bottom(), theme::grid());
+    pc.line_segment([pos2(x_von(KENN_VON_DB), y_von(KENN_VON_DB)), pos2(x_von(KENN_BIS_DB), y_von(KENN_BIS_DB))], theme::strich(ppp, theme::hair()));
     let kurve_db = |ein_db: f32| 20.0 * (osynth_modell::clip_kennlinie(10f64.powf(ein_db as f64 / 20.0), e.weichheit).max(1.0e-6)).log10() as f32;
     let schritte = (feld.width() / 2.0).max(8.0) as usize;
     let linie: Vec<Pos2> = (0..=schritte)
@@ -126,14 +126,14 @@ fn kennlinie_zeichnen(ui: &mut Ui, feld: Rect, id: Id, e: &ClipEinstellung, letz
             pos2(x_von(ein), y_von(kurve_db(ein)))
         })
         .collect();
-    kurve::linie(&pc, &linie, theme::linie_stark(ppp), if u.umgangen { theme::T_3 } else { theme::AKZENT });
+    kurve::linie(&pc, &linie, theme::linie_stark(ppp), if u.umgangen { theme::t_3() } else { theme::akzent() });
     // letzte Spitze am Eingang als Punkt auf der Kurve
     if let Some(ein) = letzte.filter(|v| *v > KENN_VON_DB && !u.umgangen) {
         let ein = ein.min(KENN_BIS_DB);
-        pc.circle_filled(pos2(x_von(ein), y_von(kurve_db(ein))), theme::RADIUS_M, theme::T_HI);
+        pc.circle_filled(pos2(x_von(ein), y_von(kurve_db(ein))), theme::RADIUS_M, theme::t_hi());
     }
-    pc.text(pos2(feld.left() + theme::abstand::S, feld.top() + theme::abstand::S), Align2::LEFT_TOP, form_text(e.weichheit), theme::schrift(theme::FS_KLEIN), theme::T_2);
-    pc.text(pos2(feld.right() - theme::abstand::S, feld.bottom() - theme::abstand::S), Align2::RIGHT_BOTTOM, latenz, theme::schrift(theme::FS_KLEIN), theme::T_3);
+    pc.text(pos2(feld.left() + theme::abstand::S, feld.top() + theme::abstand::S), Align2::LEFT_TOP, form_text(e.weichheit), theme::schrift(theme::FS_KLEIN), theme::t_2());
+    pc.text(pos2(feld.right() - theme::abstand::S, feld.bottom() - theme::abstand::S), Align2::RIGHT_BOTTOM, latenz, theme::schrift(theme::FS_KLEIN), theme::t_3());
 }
 
 /// Großes Fenster des Clippers.
@@ -192,7 +192,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, pad: f
                 hilfe,
                 bereich: clip_param::bereich(param_id).unwrap(),
                 modell,
-                farbe: if param_id == clip_param::DECKE { theme::AKZENT } else { theme::KNOB_VALUE },
+                farbe: if param_id == clip_param::DECKE { theme::akzent() } else { theme::knob_value() },
                 zweipolig,
                 gedimmt: u.umgangen,
                 ersatz,
@@ -237,9 +237,9 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, pad: f
     let cy = y1 + FELD_H / 2.0;
     let links_grenze = an_r.right() + theme::abstand::M;
     let wert_luecke = if inhalt.width() < 520.0 { theme::abstand::M } else { theme::abstand::XL };
-    let x_tp = klein::wert_rechts(ui, pos2(inhalt.right(), cy), "Spitze", &tp, if stand.tp_db.is_some_and(|v| v > 0.0) && !u.umgangen { theme::AMBER } else { theme::T_2 });
+    let x_tp = klein::wert_rechts(ui, pos2(inhalt.right(), cy), "Spitze", &tp, if stand.tp_db.is_some_and(|v| v > 0.0) && !u.umgangen { theme::amber() } else { theme::t_2() });
     let ab_name = if x_tp - links_grenze < 165.0 { "Clip" } else { "Abgeschnitten" };
-    let x_ab = klein::wert_rechts(ui, pos2(x_tp - wert_luecke, cy), ab_name, &ab, if stand.abgeschnitten_db > 0.05 && !u.umgangen { theme::RED } else { theme::T_2 });
+    let x_ab = klein::wert_rechts(ui, pos2(x_tp - wert_luecke, cy), ab_name, &ab, if stand.abgeschnitten_db > 0.05 && !u.umgangen { theme::red() } else { theme::t_2() });
     for (name, wert, von, bis) in [("Spitze", &tp, x_tp, inhalt.right()), ("Abgeschnitten", &ab, x_ab.max(links_grenze), x_tp - wert_luecke)] {
         let beschriftung = format!("{name}: {wert}");
         ui.interact(Rect::from_min_max(pos2(von, y1), pos2(bis.max(von + 1.0), y1 + FELD_H)), id.with(("wert", name)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &beschriftung));

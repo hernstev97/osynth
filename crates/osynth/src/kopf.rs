@@ -102,11 +102,11 @@ fn projektmenue_zeit(ui: &mut egui::Ui, zeit: projektstand::Arbeitszeit, arbeite
     malen::menue_titel(ui, "Projektzeit");
     let schwelle = crate::projektzeit::LEERLAUF_SCHWELLE.as_secs();
     let zeilen = [
-        ("Geöffnet", zeit.geoeffnet_s, theme::T_2, "So lange war dieses Projekt insgesamt in OSYNTH geöffnet.".to_string()),
+        ("Geöffnet", zeit.geoeffnet_s, theme::t_2(), "So lange war dieses Projekt insgesamt in OSYNTH geöffnet.".to_string()),
         (
             "Gearbeitet",
             zeit.aktiv_s,
-            if arbeitet { theme::T_HI } else { theme::T_2 },
+            if arbeitet { theme::t_hi() } else { theme::t_2() },
             format!("So lange wurde an diesem Projekt gearbeitet: Wiedergabe, Aufnahme und alles, was klingt, zählt; dazu jede Eingabe und die {schwelle} Sekunden danach. Leerlauf zählt nicht."),
         ),
     ];
@@ -115,7 +115,7 @@ fn projektmenue_zeit(ui: &mut egui::Ui, zeit: projektstand::Arbeitszeit, arbeite
         let wert = crate::projektzeit::text(sekunden);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name}: {wert}")));
         let p = ui.painter();
-        p.text(pos2(rect.min.x + theme::abstand::M, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::T_2);
+        p.text(pos2(rect.min.x + theme::abstand::M, rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), theme::t_2());
         p.text(pos2(rect.max.x - theme::abstand::M, rect.center().y), Align2::RIGHT_CENTER, &wert, theme::schrift(theme::FS_TEXT), farbe);
         resp.on_hover_text(hilfe);
     }
@@ -184,7 +184,7 @@ impl Kopf {
         // ---------- links ----------
         let schmal = rect.width() < 2050.0;
         let mut x = rect.min.x + theme::abstand::XL;
-        let r = malen::text_gesperrt(&p, pos2(x, cy), Align2::LEFT_CENTER, "OSYNTH", theme::schrift_bold(theme::FS_ANZEIGE), theme::T_HI, 2.5);
+        let r = malen::text_gesperrt(&p, pos2(x, cy), Align2::LEFT_CENTER, "OSYNTH", theme::schrift_bold(theme::FS_ANZEIGE), theme::t_hi(), 2.5);
         x = r.max.x + theme::abstand::L;
 
         // Projekt (Projektmenü) – stiller Knopf mit Hover/Druck
@@ -203,8 +203,8 @@ impl Kopf {
             p.rect_filled(pr, theme::ecke_m(), bg);
         }
         let tx = pr.min.x + theme::abstand::M;
-        p.text(pos2(tx, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(theme::FS_BASIS), if pz.hover || pz.an { theme::WEISS } else { theme::T_HI });
-        malen::icon(&p, Icon::Chevron, pos2(tx + tb + theme::abstand::XS + theme::ICON_S / 2.0, cy), theme::ICON_S, if pz.hover || pz.an { theme::T_2 } else { theme::T_3 });
+        p.text(pos2(tx, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
+        malen::icon(&p, Icon::Chevron, pos2(tx + tb + theme::abstand::XS + theme::ICON_S / 2.0, cy), theme::ICON_S, if pz.hover || pz.an { theme::t_2() } else { theme::t_3() });
         let (zeit, arbeitet) = (d.sitzung.projektzeit(), d.sitzung.zeit_arbeitet(std::time::Instant::now()));
         self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen, zeit, arbeitet);
         x = pr.max.x + theme::abstand::S;
@@ -212,7 +212,7 @@ impl Kopf {
         let kopf_kompakt = theme::vorschlag("kopf-kompakt");
         let meta = if d.engine_fehler.is_some() {
             "ohne Audio".to_string()
-        } else if kopf_kompakt {
+        } else if kopf_kompakt || schmal {
             format!("{}k/{}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate.is_multiple_of(1000) { 0 } else { 1 }), d.status.puffer)
         } else {
             format!("{} kHz · Puffer {}", theme::zahl(d.status.abtastrate as f64 / 1000.0, if d.status.abtastrate.is_multiple_of(1000) { 0 } else { 1 }), d.status.puffer)
@@ -230,7 +230,7 @@ impl Kopf {
         if mresp.clicked() {
             d.aktionen.push(Aktion::Einstellungen(Some(crate::einstellungen_dialog::Reiter::Audio)));
         }
-        p.text(pos2(mr.min.x + theme::abstand::M, cy), Align2::LEFT_CENTER, &meta, theme::schrift(theme::FS_TEXT), if mz.hover || mz.gedrueckt { theme::T_2 } else { theme::T_3 });
+        p.text(pos2(mr.min.x + theme::abstand::M, cy), Align2::LEFT_CENTER, &meta, theme::schrift(theme::FS_TEXT), if mz.hover || mz.gedrueckt { theme::t_2() } else { theme::t_3() });
         x = mr.max.x + theme::abstand::M;
 
         // Versionen und Sichern (schmaler Untertitel bei < 2050 px, damit rechts nichts kollidiert)
@@ -249,7 +249,7 @@ impl Kopf {
         let (rs, grect) = malen::grp(ui, id.with("version"), pos2(x, cy), GrpArt::Normal, &segs);
         if ungesichert {
             // kleiner Punkt: es gibt Änderungen seit der letzten Version
-            p.circle_filled(pos2(rs[1].rect.max.x - theme::abstand::S, rs[1].rect.min.y + theme::abstand::S), 3.0, theme::AKZENT);
+            p.circle_filled(pos2(rs[1].rect.max.x - theme::abstand::S, rs[1].rect.min.y + theme::abstand::S), 3.0, theme::akzent());
         }
         if rs[1].clicked() {
             d.aktionen.push(Aktion::Sichern(None));
@@ -265,13 +265,13 @@ impl Kopf {
             Segment::icon(Icon::Rew).tipp(format!("Einen Takt zurück ({})", tasten::text(Taste::TaktZurueck))),
             Segment::icon(Icon::Fwd).tipp(format!("Einen Takt vor ({})", tasten::text(Taste::TaktVor))),
         ];
-        let mut play = Segment::icon(Icon::Play).farbe(theme::GREEN).min_b(50.0).an(st.spielt && !st.nimmt_auf).tipp(format!("Abspielen ({})", tasten::text(Taste::PlayStop)));
+        let mut play = Segment::icon(Icon::Play).farbe(theme::green()).min_b(50.0).an(st.spielt && !st.nimmt_auf).tipp(format!("Abspielen ({})", tasten::text(Taste::PlayStop)));
         play.icon_groesse = Some(theme::ICON_L);
-        play.an_flaeche = Some((theme::CTL_HI, theme::GREEN));
-        let mut rec = Segment::icon(Icon::Rec).farbe(theme::RED).an(st.nimmt_auf).tipp(format!("Aufnahme ({})", tasten::text(Taste::Aufnahme)));
-        rec.an_flaeche = Some((theme::RED, theme::T_HI));
+        play.an_flaeche = Some((theme::ctl_hi(), theme::green()));
+        let mut rec = Segment::icon(Icon::Rec).farbe(theme::red()).an(st.nimmt_auf).tipp(format!("Aufnahme ({})", tasten::text(Taste::Aufnahme)));
+        rec.an_flaeche = Some((theme::red(), theme::WEISS));
         let tp2 = [Segment::icon(Icon::Stop).tipp("Stop".to_string()), play, rec];
-        let amber = Some((theme::AKZENT, theme::AKZENT_TEXT));
+        let amber = Some((theme::akzent(), theme::akzent_text()));
         let tp3 = [
             Segment { icon: Some(Icon::Loop), an: projekt.loop_bereich.an, an_flaeche: amber, tipp: Some(format!("Cycle ({})", tasten::text(Taste::Cycle))), ..Default::default() },
             Segment { icon: Some(Icon::Metro), an: projekt.metronom.an, an_flaeche: amber, tipp: Some(format!("Metronom ({}), Rechtsklick: Einzähler und Lautstärke", tasten::text(Taste::Metronom))), ..Default::default() },
@@ -285,7 +285,42 @@ impl Kopf {
         let lcd = Lcd::messen(&p, projekt, st, schmal);
         let gesamt = b1 + b2 + lcd.breite + b3 + 3.0 * luecke;
         // ---------- rechts ----------
-        let rechts_ende = rect.max.x - theme::abstand::XL;
+        // Schneller Live-Umschalter Nacht-Alu / Alu-Hell ganz rechts (feste Breite 28 px, 0 Jitter)
+        let thema_b = 28.0;
+        let thema_r = malen::px_rect(
+            Rect::from_min_size(pos2(rect.max.x - theme::abstand::XL - thema_b, cy - theme::H_M / 2.0), vec2(thema_b, theme::H_M)),
+            ppp,
+        );
+        let thema_akt = theme::thema();
+        let tresp = ui
+            .interact(thema_r, id.with("thema"), Sense::click())
+            .on_hover_text(format!("Oberfläche: {} (Klick wechselt zu {})", thema_akt.name(), thema_akt.umschalten().name()));
+        tresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Oberfläche: {}", thema_akt.name())));
+        let (tbg, tfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&tresp));
+        p.rect_filled(thema_r, theme::ecke_m(), tbg.unwrap_or(theme::ctl()));
+        malen::rahmen(&p, thema_r, theme::CTL_RADIUS, theme::key_edge());
+        // Geometrisches Kontrast-Symbol (halbierter Kreis: Nacht-Alu dunkel, Alu-Hell hell/orange)
+        let mc = thema_r.center();
+        let mr = 5.5;
+        p.circle_stroke(mc, mr, egui::Stroke::new(1.3, tfg));
+        let halb_rechts = thema_akt == theme::OberflaechenThema::AluHell;
+        let mut pts = Vec::with_capacity(11);
+        for i in 0..=10 {
+            let a = (-90.0 + 180.0 * i as f32 / 10.0).to_radians();
+            let dx = a.cos() * (mr - 0.6);
+            let dy = a.sin() * (mr - 0.6);
+            pts.push(pos2(mc.x + if halb_rechts { dx } else { -dx }, mc.y + dy));
+        }
+        p.add(egui::Shape::convex_polygon(
+            pts,
+            if halb_rechts { theme::akzent() } else { tfg },
+            egui::Stroke::NONE,
+        ));
+        if tresp.clicked() {
+            d.aktionen.push(Aktion::ThemaWechseln(thema_akt.umschalten()));
+        }
+
+        let rechts_ende = thema_r.min.x - theme::abstand::S;
         // CPU-Anzeige mit festem Platz, rechtsbündig: Die Zahlen wechseln ihre Breite und dürfen
         // die Kopfzeile nicht verschieben. Links der Mittelwert (Engine: etwa dreimal je Sekunde
         // ein neuer Wert), rechts kleiner die Spitze, die 2 s stehen bleibt (OSY-90). Hier wird
@@ -302,7 +337,7 @@ impl Kopf {
         }
         self.aussetzer = Some(gesamt_aussetzer);
         let frisch = self.aussetzer_um.is_some_and(|t| t.elapsed() < AUSSETZER_ROT);
-        let (f_cpu, f_spitze) = if frisch { (theme::RED, theme::RED) } else { (theme::T_2, theme::T_3) };
+        let (f_cpu, f_spitze) = if frisch { (theme::red(), theme::red()) } else { (theme::t_2(), theme::t_3()) };
         let mut rx = rechts_ende - cpu_b;
         // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1) oder ausgelöster Schutz: erst das Wort
         // „Ausgangsschutz“ weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den
@@ -327,8 +362,8 @@ impl Kopf {
             // Gemeinsame abgesetzte Status-Kapsel um Schild, Pegel und CPU (PANEL, damit WELL-Pegel lesbar bleiben)
             let kapsel_links = rx - r_gap - pegel_b - r_gap - schutz_kompakt_b - theme::abstand::M;
             let kapsel = malen::px_rect(Rect::from_min_max(pos2(kapsel_links, cy - theme::H_L / 2.0), pos2(rechts_ende + theme::abstand::M, cy + theme::H_L / 2.0)), ppp);
-            p.rect_filled(kapsel, theme::ecke_m(), theme::PANEL);
-            malen::rahmen(&p, kapsel, theme::RADIUS_M, theme::HAIR);
+            p.rect_filled(kapsel, theme::ecke_m(), theme::panel());
+            malen::rahmen(&p, kapsel, theme::RADIUS_M, theme::hair());
         }
         // die Spitze linksbündig in ihrem festen Platz: Sie steht so immer gleich nah an der Zahl
         p.text(pos2(rechts_ende - spitze_b, cy), Align2::LEFT_CENTER, &spitze, theme::schrift(theme::FS_NEBEN), f_spitze);
@@ -448,6 +483,11 @@ impl Kopf {
                     ui.close();
                 }
                 malen::menue_trenner(ui);
+                let naechstes = theme::thema().umschalten();
+                if malen::menue_eintrag(ui, &format!("Oberfläche: {}", naechstes.name()), "", true).clicked() {
+                    aktionen.push(Aktion::ThemaWechseln(naechstes));
+                    ui.close();
+                }
                 if malen::menue_eintrag(ui, "Einstellungen …", &tasten::text(Taste::Einstellungen), true).clicked() {
                     aktionen.push(Aktion::Einstellungen(None));
                     ui.close();
@@ -495,7 +535,7 @@ impl Kopf {
                         ui.add_space(theme::abstand::XXS);
                         ui.horizontal(|ui| {
                             ui.add_space(theme::abstand::M);
-                            ui.label(egui::RichText::new(a).font(theme::schrift(theme::FS_TEXT)).color(theme::T_2));
+                            ui.label(egui::RichText::new(a).font(theme::schrift(theme::FS_TEXT)).color(theme::t_2()));
                         });
                     }
                     ui.add_space(theme::abstand::S);
@@ -519,7 +559,7 @@ impl Kopf {
                 if versionen.is_empty() {
                     ui.horizontal(|ui| {
                         ui.add_space(theme::abstand::M);
-                        ui.label(egui::RichText::new("Noch keine Version. „Sichern“ legt die erste an.").font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                        ui.label(egui::RichText::new("Noch keine Version. „Sichern“ legt die erste an.").font(theme::schrift(theme::FS_TEXT)).color(theme::t_3()));
                     });
                     ui.add_space(theme::abstand::S);
                 }
@@ -532,10 +572,10 @@ impl Kopf {
                         let z = theme::Zustand::von(&r).aus(ist_aktuell);
                         let (bg, _) = theme::knopf_farben(theme::Knopf::Still, z);
                         if let Some(bg) = bg {
-                            p.rect_filled(rect, theme::ecke_m(), if z.gedrueckt { bg } else { theme::CTL_HOVER });
+                            p.rect_filled(rect, theme::ecke_m(), if z.gedrueckt { bg } else { theme::ctl_hover() });
                         }
                         let titel = v.name.clone().unwrap_or_else(|| v.zusammenfassung.clone());
-                        p.text(pos2(rect.min.x + theme::abstand::M, rect.min.y + 14.0), Align2::LEFT_CENTER, format!("v{}", v.nummer), theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+                        p.text(pos2(rect.min.x + theme::abstand::M, rect.min.y + 14.0), Align2::LEFT_CENTER, format!("v{}", v.nummer), theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
                         let rechts_platz = if ist_aktuell { 58.0 } else if r.hovered() { 124.0 } else { theme::abstand::M };
                         widgets::text_gekuerzt(
                             p,
@@ -543,7 +583,7 @@ impl Kopf {
                             Align2::LEFT_CENTER,
                             &titel,
                             theme::schrift_medium(theme::FS_BASIS),
-                            if z.hover { theme::T_HI } else { theme::T },
+                            if z.hover { theme::t_hi() } else { theme::t() },
                         );
                         let unter = if v.name.is_some() { format!("{} · {}", v.zeit, v.zusammenfassung) } else { v.zeit.clone() };
                         widgets::text_gekuerzt(
@@ -552,14 +592,14 @@ impl Kopf {
                             Align2::LEFT_CENTER,
                             &unter,
                             theme::schrift(theme::FS_NEBEN),
-                            theme::T_3,
+                            theme::t_3(),
                         );
                         if ist_aktuell {
-                            p.text(pos2(rect.max.x - theme::abstand::M, rect.min.y + 14.0), Align2::RIGHT_CENTER, "aktuell", theme::schrift(theme::FS_NEBEN), theme::T_3);
+                            p.text(pos2(rect.max.x - theme::abstand::M, rect.min.y + 14.0), Align2::RIGHT_CENTER, "aktuell", theme::schrift(theme::FS_NEBEN), theme::t_3());
                         } else if r.hovered() {
                             let br = Rect::from_min_size(pos2(rect.max.x - 116.0 - theme::abstand::M, rect.min.y + theme::abstand::XS), vec2(116.0, theme::H_S));
-                            p.rect_filled(br, theme::ecke_m(), if z.gedrueckt { theme::CTL_DRUCK } else { theme::CTL_HI });
-                            p.text(br.center(), Align2::CENTER_CENTER, "Wiederherstellen", theme::schrift_medium(theme::FS_TEXT), theme::T_HI);
+                            p.rect_filled(br, theme::ecke_m(), if z.gedrueckt { theme::ctl_druck() } else { theme::ctl_hi() });
+                            p.text(br.center(), Align2::CENTER_CENTER, "Wiederherstellen", theme::schrift_medium(theme::FS_TEXT), theme::t_hi());
                         }
                         if r.clicked() && !ist_aktuell {
                             aktionen.push(Aktion::VersionWiederherstellen(v.nummer));
@@ -576,10 +616,10 @@ impl Kopf {
         let y0 = links.y - theme::abstand::L;
         for (k, s) in spitze.iter().enumerate() {
             let r = malen::px_rect(Rect::from_min_size(pos2(links.x, y0 + k as f32 * (theme::abstand::XS + theme::abstand::XXS)), vec2(breite, theme::abstand::XS)), ppp);
-            p.rect_filled(r, theme::ecke_s(), theme::WELL);
+            p.rect_filled(r, theme::ecke_s(), theme::well());
             let db = if *s > 0.0 { 20.0 * s.log10() } else { -100.0 };
             let anteil = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-            let teile = [(0.0, 0.74, theme::GREEN), (0.74, 0.90, theme::YELLOW), (0.90, 1.0, theme::RED)];
+            let teile = [(0.0, 0.74, theme::green()), (0.74, 0.90, theme::yellow()), (0.90, 1.0, theme::red())];
             for (a, b, c) in teile {
                 if anteil > a {
                     let e = anteil.min(b);
@@ -592,9 +632,9 @@ impl Kopf {
         let lufs = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
         // schmal: nur der LUFS-Wert, „Master“ entfällt
         if breite >= PEGEL_BREIT {
-            p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(theme::FS_NEBEN), theme::T_3);
+            p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(theme::FS_NEBEN), theme::t_3());
         }
-        p.text(pos2(links.x + breite, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(theme::FS_NEBEN), theme::T_2);
+        p.text(pos2(links.x + breite, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(theme::FS_NEBEN), theme::t_2());
     }
 
     /// Ausgangsschutz rechts oben. Liefert die linke Kante. Ausgelöst: rote Fläche mit Grund
@@ -621,7 +661,7 @@ impl Kopf {
             let mit_grund = gb >= 36.0;
             let b = (fest + if mit_grund { theme::abstand::M + gb } else { 0.0 }).min(max_b);
             let r = malen::px_rect(Rect::from_min_size(pos2(rechts - b, cy - theme::H_L / 2.0), vec2(b, theme::H_L)), ppp);
-            p.rect_filled(r, theme::ecke_m(), theme::RED);
+            p.rect_filled(r, theme::ecke_m(), theme::red());
             let mut x = r.min.x + theme::abstand::M;
             malen::icon(p, Icon::Warnung, pos2(x + theme::ICON_L / 2.0, cy), theme::ICON_L, theme::WEISS);
             x += theme::ICON_L + theme::abstand::S;
@@ -655,8 +695,8 @@ impl Kopf {
             if let Some(bg) = bg {
                 p.rect_filled(r, theme::ecke_m(), bg);
             }
-            malen::icon(p, Icon::Warnung, pos2(x + theme::ICON_L / 2.0, cy), theme::ICON_L, theme::AKZENT);
-            p.text(pos2(x + theme::ICON_L + theme::abstand::M, cy), Align2::LEFT_CENTER, t, theme::schrift(theme::FS_BASIS), theme::T);
+            malen::icon(p, Icon::Warnung, pos2(x + theme::ICON_L / 2.0, cy), theme::ICON_L, theme::akzent());
+            p.text(pos2(x + theme::ICON_L + theme::abstand::M, cy), Align2::LEFT_CENTER, t, theme::schrift(theme::FS_BASIS), theme::t());
             if resp.clicked() {
                 aktionen.push(Aktion::EngineNeuStarten);
             }
@@ -669,13 +709,13 @@ impl Kopf {
         let kb = malen::textbreite(p, klein, theme::schrift(theme::FS_TEXT));
         let tb = malen::textbreite(p, "Ausgangsschutz", theme::schrift(theme::FS_BASIS));
         let mut x = rechts - kb;
-        p.text(pos2(x, cy), Align2::LEFT_CENTER, klein, theme::schrift(theme::FS_TEXT), theme::T_3);
+        p.text(pos2(x, cy), Align2::LEFT_CENTER, klein, theme::schrift(theme::FS_TEXT), theme::t_3());
         if !kompakt {
             x -= theme::abstand::M + tb;
-            p.text(pos2(x, cy), Align2::LEFT_CENTER, "Ausgangsschutz", theme::schrift(theme::FS_BASIS), theme::T);
+            p.text(pos2(x, cy), Align2::LEFT_CENTER, "Ausgangsschutz", theme::schrift(theme::FS_BASIS), theme::t());
         }
         x -= theme::abstand::S + theme::ICON_L;
-        malen::icon(p, Icon::Shield, pos2(x + theme::ICON_L / 2.0, cy), theme::ICON_L, theme::GREEN);
+        malen::icon(p, Icon::Shield, pos2(x + theme::ICON_L / 2.0, cy), theme::ICON_L, theme::green());
         let r = Rect::from_min_max(pos2(x, cy - theme::H_M / 2.0), pos2(rechts, cy + theme::H_M / 2.0));
         ui.interact(r, id.with("bereit"), Sense::hover())
             .on_hover_text(format!("Ausgangsschutz bereit: schaltet bei Pegeln über {klein}, NaN oder Inf sofort stumm.\nSeit Programmstart ausgelöst: {} ×", zaehler.max(st.schutz_ausloesungen)));
@@ -687,11 +727,11 @@ impl Kopf {
         let ppp = p.pixels_per_point();
         let karte_vorher = projekt.zeitkarte();
         let r = malen::px_rect(Rect::from_min_size(pos2(links.x, links.y - 22.0), vec2(l.breite, 44.0)), ppp);
-        p.rect_filled(r, theme::ecke_m(), theme::WELL);
+        p.rect_filled(r, theme::ecke_m(), theme::well());
         let mut x = r.min.x;
         for (bi, block) in l.bloecke.iter().enumerate() {
             if bi > 0 {
-                malen::vstrich(p, x, r.min.y, r.max.y, theme::HAIR);
+                malen::vstrich(p, x, r.min.y, r.max.y, theme::hair());
             }
             let mut cx = x + l.rand / 2.0;
             for (zi, z) in block.zellen.iter().enumerate() {
@@ -710,7 +750,7 @@ impl Kopf {
                 let interaktiv = bi != 1;
                 if interaktiv && ui.rect_contains_pointer(zr) && self.bearbeiten.is_none() {
                     let hr = malen::px_rect(zr.shrink2(vec2(0.0, theme::abstand::XS)), ppp);
-                    p.rect_filled(hr, theme::ecke_s(), theme::HEAD);
+                    p.rect_filled(hr, theme::ecke_s(), theme::head());
                 }
                 let bearbeitet = matches!(&self.bearbeiten, Some((f, _, _)) if Some(*f) == feld && (feld != Some(Feld::Position) || zi == 0));
                 if bearbeitet {
@@ -718,13 +758,13 @@ impl Kopf {
                     let f = *f;
                     let breite = if f == Feld::Position { block.breite - theme::abstand::XXL } else { z.breite + theme::abstand::XXL };
                     let er = Rect::from_min_size(pos2(if f == Feld::Position { x + theme::abstand::L } else { mitte - breite / 2.0 }, top - theme::abstand::XXS), vec2(breite, nh + theme::abstand::S));
-                    p.rect_filled(er, theme::ecke_m(), theme::CTL);
-                    malen::rahmen(p, er, theme::RADIUS_M, theme::AKZENT);
+                    p.rect_filled(er, theme::ecke_m(), theme::ctl());
+                    malen::rahmen(p, er, theme::RADIUS_M, theme::akzent());
                     let te = egui::TextEdit::singleline(puffer)
                         .font(theme::schrift_medium(gr))
                         .align(egui::Align2::CENTER_CENTER)
                         .frame(egui::Frame::NONE)
-                        .text_color(theme::T_HI)
+                        .text_color(theme::t_hi())
                         .desired_width(breite);
                     let resp = ui.put(er, te);
                     if *neu {
@@ -763,7 +803,7 @@ impl Kopf {
                 } else if !(feld == Some(Feld::Position) && self.bearbeiten.as_ref().is_some_and(|b| b.0 == Feld::Position)) {
                     p.text(pos2(mitte, top + nh / 2.0), Align2::CENTER_CENTER, &z.wert, theme::schrift_medium(gr), z.farbe);
                 }
-                malen::text_gesperrt(p, pos2(mitte, top + nh + theme::abstand::XS + 5.0), Align2::CENTER_CENTER, &z.etikett, theme::schrift_semibold(theme::FS_MIKRO), theme::T_3, 0.8);
+                malen::text_gesperrt(p, pos2(mitte, top + nh + theme::abstand::XS + 5.0), Align2::CENTER_CENTER, &z.etikett, theme::schrift_semibold(theme::FS_MIKRO), theme::t_3(), 0.8);
                 // Bedienung
                 let zid = Id::unique(("lcd", bi, zi));
                 match (bi, zi) {
@@ -891,21 +931,21 @@ impl Lcd {
         // feste Mindestbreiten, damit die Anzeige beim Abspielen und Ändern von Tempo, Taktart,
         // Tonart oder Varispeed nicht springt
         let pos = vec![
-            zelle(tp.takt.to_string(), "Takt", theme::FS_ZAHL, 28.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(theme::FS_ZAHL))), theme::T_HI),
-            zelle(tp.schlag.to_string(), "Schlag", theme::FS_ZAHL, 28.0, theme::T_HI),
-            zelle(tp.teil.to_string(), "Teil", theme::FS_ZAHL, 28.0, theme::T_HI),
-            zelle(tp.tick.to_string(), "Tick", theme::FS_ZAHL, 42.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(theme::FS_ZAHL))), theme::T_HI),
+            zelle(tp.takt.to_string(), "Takt", theme::FS_ZAHL, 28.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(theme::FS_ZAHL))), theme::t_hi()),
+            zelle(tp.schlag.to_string(), "Schlag", theme::FS_ZAHL, 28.0, theme::t_hi()),
+            zelle(tp.teil.to_string(), "Teil", theme::FS_ZAHL, 28.0, theme::t_hi()),
+            zelle(tp.tick.to_string(), "Tick", theme::FS_ZAHL, 42.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(theme::FS_ZAHL))), theme::t_hi()),
         ];
-        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", theme::FS_TITEL, malen::textbreite(p, "0:00:00,000", theme::schrift_medium(theme::FS_TITEL)), theme::T)];
+        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", theme::FS_TITEL, malen::textbreite(p, "0:00:00,000", theme::schrift_medium(theme::FS_TITEL)), theme::t())];
         let ton = vec![
-            zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "Tempo", theme::FS_ANZEIGE, malen::textbreite(p, "000,0", theme::schrift_medium(theme::FS_ANZEIGE)), theme::T_HI),
-            zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", theme::FS_ANZEIGE, malen::textbreite(p, "12/8", theme::schrift_medium(theme::FS_ANZEIGE)), theme::T_HI),
-            zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", theme::FS_ANZEIGE, malen::textbreite(p, "F-Moll", theme::schrift_medium(theme::FS_ANZEIGE)), theme::T_HI),
+            zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "Tempo", theme::FS_ANZEIGE, malen::textbreite(p, "000,0", theme::schrift_medium(theme::FS_ANZEIGE)), theme::t_hi()),
+            zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", theme::FS_ANZEIGE, malen::textbreite(p, "12/8", theme::schrift_medium(theme::FS_ANZEIGE)), theme::t_hi()),
+            zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", theme::FS_ANZEIGE, malen::textbreite(p, "F-Moll", theme::schrift_medium(theme::FS_ANZEIGE)), theme::t_hi()),
             // Varispeed (OSY-22): aus = gedimmt, an = Bernstein wie in Logics Anzeige; feste
             // Breite, damit die Zeile beim Ein-/Ausschalten und Ziehen nicht springt
             {
                 let v = &projekt.varispeed;
-                let (wert, farbe) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), theme::AKZENT) } else { ("Aus".to_string(), theme::T_3) };
+                let (wert, farbe) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), theme::akzent()) } else { ("Aus".to_string(), theme::t_3()) };
                 let min = malen::textbreite(p, "−50,00 %", theme::schrift_medium(theme::FS_TITEL));
                 zelle(wert, "Varispeed", theme::FS_TITEL, min, farbe)
             },

@@ -167,9 +167,9 @@ pub fn wert_text(ziel: &AutomationsZiel, wert: f64) -> String {
 /// (Fläche, Text)
 pub fn modus_farben(m: AutomationsModus) -> (Color32, Color32) {
     match m {
-        AutomationsModus::Aus => (crate::theme::CTL, crate::theme::T_3),
-        AutomationsModus::Read => (crate::theme::AUTO_READ_BG, crate::theme::AUTO_READ_FG),
-        _ => (crate::theme::AUTO_SCHREIB_BG, crate::theme::AUTO_SCHREIB_FG),
+        AutomationsModus::Aus => (crate::theme::ctl(), crate::theme::t_3()),
+        AutomationsModus::Read => (crate::theme::auto_read_bg(), crate::theme::auto_read_fg()),
+        _ => (crate::theme::auto_schreib_bg(), crate::theme::auto_schreib_fg()),
     }
 }
 
@@ -202,7 +202,7 @@ fn modusfeld_mit(ui: &mut Ui, rect: Rect, id: Id, modus: &mut AutomationsModus, 
     } else {
         crate::theme::farbe_im_zustand(flaeche, z)
     };
-    let text = if m == AutomationsModus::Aus && (z.hover || z.an) { crate::theme::T } else { text };
+    let text = if m == AutomationsModus::Aus && (z.hover || z.an) { crate::theme::t() } else { text };
     let p = ui.painter();
     p.rect_filled(rect, crate::theme::ecke_m(), flaeche);
     // Text und Pfeil zusammen mittig

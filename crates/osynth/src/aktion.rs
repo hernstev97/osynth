@@ -36,6 +36,8 @@ pub enum Aktion {
     Beenden,
     /// Einstellungen öffnen, optional auf einem Reiter (Paket E, OSY-16)
     Einstellungen(Option<crate::einstellungen_dialog::Reiter>),
+    /// Oberfläche zwischen `Nacht-Alu` und `Alu-Hell` live umschalten
+    ThemaWechseln(crate::theme::OberflaechenThema),
     /// Übersicht aller Tastenkürzel als Overlay öffnen (OSY-93)
     KuerzelUebersicht,
     /// Solo-Werkzeug (OSY-54): `Some` = nur diesen Clip ab `schlag` abspielen, solange die Maus

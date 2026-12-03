@@ -84,7 +84,7 @@ impl Palette {
         strich: rgb(0x121213),
         taste_oben: rgb(0x55575d),
         taste_unten: rgb(0x393b40),
-        leuchte: theme::AMBER,
+        leuchte: theme::SIGNAL_OCHRE,
         rot: rgb(0xe4554a),
         anzeige_hell: rgb(0xf7edd2),
         anzeige_dunkel: rgb(0xd9c69a),

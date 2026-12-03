@@ -305,17 +305,17 @@ pub fn spur_mit_plugin(p: &mut Projekt, info: &PluginInfo) -> usize {
 pub fn ablageflaeche(pa: &Painter, r: Rect, text: &str) {
     let ppp = pa.pixels_per_point();
     let r = crate::malen::px_rect(r, ppp);
-    pa.rect_filled(r, 0.0, ABLAGE_TOENUNG);
+    pa.rect_filled(r, 0.0, ablage_toenung());
     einfuegelinie(pa, r.min.x, r.max.x, r.min.y);
     ablage_text(pa, r, text);
 }
 
-/// Getönte Fläche der Ablage (Bernstein, sehr zurückhaltend)
-pub use theme::ABLAGE_TOENUNG;
+/// Getönte Fläche der Ablage (Signal-Orange, sehr zurückhaltend)
+pub use theme::ablage_toenung;
 
 fn ablage_text(pa: &Painter, r: Rect, text: &str) {
     if r.height() > 14.0 {
-        pa.with_clip_rect(r.intersect(pa.clip_rect())).text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_TEXT), theme::AMBER);
+        pa.with_clip_rect(r.intersect(pa.clip_rect())).text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_TEXT), theme::amber());
     }
 }
 
@@ -325,7 +325,7 @@ pub fn einfuegelinie(pa: &Painter, x0: f32, x1: f32, y: f32) {
     let px = 2.0f32.max((2.0 * ppp).round()) / ppp;
     let oben = (y * ppp).round() / ppp - px / 2.0;
     let oben = (oben * ppp).round() / ppp;
-    pa.rect_filled(Rect::from_x_y_ranges(x0..=x1, oben..=oben + px), 0.0, theme::AMBER);
+    pa.rect_filled(Rect::from_x_y_ranges(x0..=x1, oben..=oben + px), 0.0, theme::amber());
 }
 
 /// Senkrechte Einfügelinie (Mixer: wo der neue Kanal erscheint).
@@ -333,7 +333,7 @@ pub fn einfuegelinie_senkrecht(pa: &Painter, x: f32, y0: f32, y1: f32) {
     let ppp = pa.pixels_per_point();
     let px = 2.0f32.max((2.0 * ppp).round()) / ppp;
     let links = ((x - px / 2.0) * ppp).round() / ppp;
-    pa.rect_filled(Rect::from_x_y_ranges(links..=links + px, y0..=y1), 0.0, theme::AMBER);
+    pa.rect_filled(Rect::from_x_y_ranges(links..=links + px, y0..=y1), 0.0, theme::amber());
 }
 
 /// Mixer (OSY-2): Plugin im leeren Bereich neben den Kanälen ablegen legt eine Spur an.
@@ -350,9 +350,9 @@ pub fn mixer_ablage(ui: &egui::Ui, leer: Rect, linie_x: f32, spuren: Rect, p: &m
     // deckend über den Feldern daneben (Lautheit, Ausgangsschutz), Rahmen statt Linie oben:
     // wo der Kanal erscheint, zeigt die senkrechte Linie
     let r = crate::malen::px_rect(leer.shrink(6.0), pa.pixels_per_point());
-    pa.rect_filled(leer, 0.0, theme::PANEL);
-    pa.rect_filled(r, 0.0, ABLAGE_TOENUNG);
-    pa.rect_stroke(r, 0.0, theme::strich_stark(pa.pixels_per_point(), theme::AMBER), egui::StrokeKind::Inside);
+    pa.rect_filled(leer, 0.0, theme::panel());
+    pa.rect_filled(r, 0.0, ablage_toenung());
+    pa.rect_stroke(r, 0.0, theme::strich_stark(pa.pixels_per_point(), theme::amber()), egui::StrokeKind::Inside);
     ablage_text(&pa, r, &neue_spur_text(&info));
     einfuegelinie_senkrecht(&pa, linie_x, spuren.min.y, spuren.max.y);
     if losgelassen(ctx) {

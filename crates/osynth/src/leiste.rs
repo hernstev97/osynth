@@ -202,7 +202,7 @@ impl Leiste {
         ];
         for (i, (ic, name, ziel, bald)) in eintraege.into_iter().enumerate() {
             if i == 4 {
-                malen::hstrich(&p, cx - theme::abstand::L, cx + theme::abstand::L, y + theme::abstand::XXS, theme::HAIR);
+                malen::hstrich(&p, cx - theme::abstand::L, cx + theme::abstand::L, y + theme::abstand::XXS, theme::hair());
                 y += theme::abstand::L;
             }
             let r = malen::px_rect(Rect::from_center_size(pos2(cx, y + 18.0), vec2(40.0, 36.0)), ppp);
@@ -215,9 +215,9 @@ impl Leiste {
             };
             let z = theme::Zustand::von(&resp).an(an).aus(bald);
             let (bg, fg) = if an {
-                (Some(if z.gedrueckt { theme::CTL_DRUCK } else if z.hover { theme::CTL_HOVER } else { theme::CTL }), theme::T_HI)
+                (Some(if z.gedrueckt { theme::ctl_druck() } else if z.hover { theme::ctl_hover() } else { theme::ctl() }), theme::t_hi())
             } else if bald {
-                (None, theme::T_AUS)
+                (None, theme::t_aus())
             } else {
                 theme::knopf_farben(theme::Knopf::Still, z)
             };
@@ -226,7 +226,7 @@ impl Leiste {
             }
             malen::icon(&p, ic, r.center(), theme::ICON_L, fg);
             y += 36.0 + theme::abstand::XXS;
-            let lb = if an { theme::T } else if bald { theme::T_AUS } else if z.hover { theme::T_2 } else { theme::T_3 };
+            let lb = if an { theme::t() } else if bald { theme::t_aus() } else if z.hover { theme::t_2() } else { theme::t_3() };
             p.text(pos2(cx, y + theme::abstand::S), Align2::CENTER_CENTER, name, theme::schrift(theme::FS_KLEIN), lb);
             y += theme::abstand::L + theme::abstand::M;
             if bald {
@@ -245,13 +245,13 @@ impl Leiste {
         let mut insp_klick = false;
         let insp_y = (rect.max.y - 58.0).max(y + theme::abstand::M);
         if insp_y + 46.0 <= rect.max.y {
-            malen::hstrich(&p, cx - theme::abstand::L, cx + theme::abstand::L, insp_y - theme::abstand::M, theme::HAIR);
+            malen::hstrich(&p, cx - theme::abstand::L, cx + theme::abstand::L, insp_y - theme::abstand::M, theme::hair());
             let r = malen::px_rect(Rect::from_center_size(pos2(cx, insp_y + 18.0), vec2(40.0, 36.0)), ppp);
             let resp = ui.interact(r, Id::unique("leiste-inspektor"), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, inspektor_offen, "Inspektor"));
             let z = theme::Zustand::von(&resp).an(inspektor_offen);
             let (bg, fg) = if inspektor_offen {
-                (Some(if z.gedrueckt { theme::CTL_DRUCK } else if z.hover { theme::CTL_HOVER } else { theme::CTL }), theme::T_HI)
+                (Some(if z.gedrueckt { theme::ctl_druck() } else if z.hover { theme::ctl_hover() } else { theme::ctl() }), theme::t_hi())
             } else {
                 theme::knopf_farben(theme::Knopf::Still, z)
             };
@@ -259,7 +259,7 @@ impl Leiste {
                 p.rect_filled(r, theme::ecke_m(), bg);
             }
             malen::icon(&p, Icon::Inspektor, r.center(), theme::ICON_L, fg);
-            let lb = if inspektor_offen { theme::T } else if z.hover { theme::T_2 } else { theme::T_3 };
+            let lb = if inspektor_offen { theme::t() } else if z.hover { theme::t_2() } else { theme::t_3() };
             p.text(pos2(cx, r.max.y + theme::abstand::XXS + theme::abstand::S), Align2::CENTER_CENTER, "Inspektor", theme::schrift(theme::FS_KLEIN), lb);
             let tipp = format!("Inspektor ein/aus ({})", crate::tasten::text(crate::tasten::Taste::Inspektor));
             if resp.on_hover_text(tipp).clicked() {
@@ -470,17 +470,17 @@ impl Leiste {
         self.ziele.clear();
         let p = ui.painter().with_clip_rect(rect);
         let ppp = p.pixels_per_point();
-        p.rect_filled(rect, theme::ecke_l(), theme::PANEL);
+        p.rect_filled(rect, theme::ecke_l(), theme::panel());
         let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), theme::WERKZEUG_H));
-        p.rect_filled(kopf, 0.0, theme::HEAD);
-        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::LINE);
+        p.rect_filled(kopf, 0.0, theme::head());
+        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - theme::linie(ppp), theme::line());
         let titel = match l {
             Liste::Samples => "Samples",
             Liste::Plugins => "Plugins",
             Liste::Steps => "Steps",
             Liste::Drummer => "Drummer",
         };
-        p.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        p.text(pos2(rect.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
         let mut taten = Vec::new();
         if self.bib.is_some() {
             let seg = Segment { icon: Some(Icon::Plus), text: Some("Ordner".into()), tipp: Some("Neuer Ordner".into()), ..Default::default() };
@@ -580,9 +580,9 @@ impl Leiste {
             let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("leiste-ziehen")));
             let b = malen::textbreite(&lp, &name, theme::schrift_medium(theme::FS_TEXT)) + 2.0 * theme::abstand::M;
             let r = malen::px_rect(Rect::from_min_size(m + vec2(theme::abstand::L, theme::abstand::M), vec2(b, theme::H_M)), ppp);
-            lp.rect_filled(r, theme::ecke_m(), theme::HEAD);
-            malen::rahmen(&lp, r, theme::RADIUS_M, theme::FENSTER_RAND);
-            lp.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(theme::FS_TEXT), theme::T_HI);
+            lp.rect_filled(r, theme::ecke_m(), theme::head());
+            malen::rahmen(&lp, r, theme::RADIUS_M, theme::fenster_rand());
+            lp.text(pos2(r.min.x + theme::abstand::M, r.center().y), Align2::LEFT_CENTER, name, theme::schrift_medium(theme::FS_TEXT), theme::t_hi());
         }
         if gezogen.is_none() && !ctx.input(|i| i.pointer.any_down()) {
             self.plugin_aus = None;
@@ -794,7 +794,7 @@ impl Leiste {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(x_einzug);
                     ui.set_max_width(breite - x_einzug - theme::abstand::L);
-                    ui.label(egui::RichText::new(t).font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                    ui.label(egui::RichText::new(t).font(theme::schrift(theme::FS_TEXT)).color(theme::t_3()));
                 });
                 ui.add_space(theme::abstand::S);
             }
@@ -827,13 +827,13 @@ impl Leiste {
                 let pill = r.shrink2(vec2(theme::abstand::XS, 0.0));
                 if hinweis.is_some() {
                     let rr = malen::px_rect(pill, ppp);
-                    p.rect_filled(rr, theme::ecke_m(), theme::deckend(theme::AKZENT, 0.14));
-                    p.rect_stroke(rr, theme::ecke_m(), theme::strich_stark(ppp, theme::AKZENT), StrokeKind::Inside);
+                    p.rect_filled(rr, theme::ecke_m(), theme::deckend(theme::akzent(), 0.14));
+                    p.rect_stroke(rr, theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
                 } else if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
                     p.rect_filled(pill, theme::ecke_m(), bg);
                 }
-                dreieck(p, pos2(r.min.x + x_einzug + theme::abstand::XS, r.center().y), *offen, theme::T_2);
-                ordner_icon(p, pos2(r.min.x + x_einzug + 16.0, r.center().y), if hinweis.is_some() { theme::AKZENT } else { theme::T_3 });
+                dreieck(p, pos2(r.min.x + x_einzug + theme::abstand::XS, r.center().y), *offen, theme::t_2());
+                ordner_icon(p, pos2(r.min.x + x_einzug + 16.0, r.center().y), if hinweis.is_some() { theme::akzent() } else { theme::t_3() });
                 let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + 38.0, r.min.y), pos2(r.max.x - 44.0, r.max.y));
                 let umbenennen = match (&self.umbenennen, ziel) {
                     (Some((zu, _, _)), Some(zl)) => zu == zl,
@@ -843,9 +843,9 @@ impl Leiste {
                     self.umbenennen_feld(ui, name_r.expand2(vec2(theme::abstand::S, -theme::abstand::XXS)), taten);
                 } else {
                     let p = ui.painter();
-                    widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if zst.hover { theme::T_HI } else { theme::T });
+                    widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if zst.hover { theme::t_hi() } else { theme::t() });
                     let neben = hinweis.map(String::from).unwrap_or_else(|| if *anzahl > 0 { anzahl.to_string() } else { String::new() });
-                    p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), if hinweis.is_some() { theme::AKZENT } else { theme::T_3 });
+                    p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), if hinweis.is_some() { theme::akzent() } else { theme::t_3() });
                 }
                 if resp.clicked() && !umbenennen {
                     taten.push(Tat::Umschalten(schluessel.clone()));
@@ -879,15 +879,15 @@ impl Leiste {
                 if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
                     p.rect_filled(pill, theme::ecke_m(), bg);
                 }
-                welle(p, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), if spielt { theme::GREEN } else { theme::T_2 });
+                welle(p, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), if spielt { theme::green() } else { theme::t_2() });
                 let neben = match self.dauern.get(pfad).copied().flatten() {
                     Some(d) => dauer_text(d),
                     None => String::new(),
                 };
                 let nb = malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN));
                 let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + theme::abstand::XXL, r.min.y), pos2(r.max.x - nb - theme::abstand::L - theme::abstand::M, r.max.y));
-                widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if gewaehlt || zst.hover { theme::T_HI } else { theme::T });
-                p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), theme::T_3);
+                widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if gewaehlt || zst.hover { theme::t_hi() } else { theme::t() });
+                p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), theme::t_3());
                 match quelle {
                     Quelle::Projekt(s) => resp.dnd_set_drag_payload(Ziehgut::Sample(s.clone())),
                     Quelle::Bibliothek(p) => resp.dnd_set_drag_payload(Ziehgut::Datei(p.clone())),
@@ -928,7 +928,7 @@ impl Leiste {
                     }
                     None => (Icon::Dots, "nicht gefunden".into()),
                 };
-                malen::icon(p, ic, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), theme::ICON_M, if info.is_some() { theme::T_2 } else { theme::T_3 });
+                malen::icon(p, ic, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), theme::ICON_M, if info.is_some() { theme::t_2() } else { theme::t_3() });
                 // zu lang („Native Instruments · VST3“): nur das Format
                 let neben = match info {
                     Some(i) if malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN)) > 110.0 => {
@@ -939,9 +939,9 @@ impl Leiste {
                 };
                 let nb = malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN)).min(110.0);
                 let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + theme::abstand::XXL, r.min.y), pos2(r.max.x - nb - theme::abstand::L - theme::abstand::M, r.max.y));
-                let text_f = if info.is_none() { theme::T_3 } else if gewaehlt || zst.hover { theme::T_HI } else { theme::T };
+                let text_f = if info.is_none() { theme::t_3() } else if gewaehlt || zst.hover { theme::t_hi() } else { theme::t() };
                 widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_TEXT), text_f);
-                widgets::text_gekuerzt(p, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::T_3);
+                widgets::text_gekuerzt(p, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::t_3());
                 if let Some(i) = info {
                     resp.dnd_set_drag_payload(Ziehgut::Plugin(i.clone()));
                     if resp.drag_started() {
@@ -993,8 +993,8 @@ impl Leiste {
 
         let p = ui.painter().with_clip_rect(v);
         let ppp = p.pixels_per_point();
-        p.rect_filled(v, 0.0, theme::HEAD);
-        malen::hstrich(&p, v.min.x, v.max.x, v.min.y, theme::LINE);
+        p.rect_filled(v, 0.0, theme::head());
+        malen::hstrich(&p, v.min.x, v.max.x, v.min.y, theme::line());
 
         let links = v.min.x + theme::abstand::L;
         let rechts = v.max.x - theme::abstand::L;
@@ -1006,13 +1006,13 @@ impl Leiste {
         let kopf_y = v.min.y + theme::abstand::XS + 9.0;
         let art_r = malen::px_rect(Rect::from_min_size(pos2(rechts - art_b, kopf_y - 8.0), vec2(art_b, 16.0)), ppp);
         if info.ist_loop {
-            p.rect_filled(art_r, theme::ecke_s(), theme::deckend(theme::AKZENT, 0.16));
-            p.text(art_r.center(), Align2::CENTER_CENTER, art_text, art_f, theme::AKZENT);
+            p.rect_filled(art_r, theme::ecke_s(), theme::deckend(theme::akzent(), 0.16));
+            p.text(art_r.center(), Align2::CENTER_CENTER, art_text, art_f, theme::akzent());
         } else {
-            p.text(pos2(rechts, kopf_y), Align2::RIGHT_CENTER, art_text, theme::schrift(theme::FS_KLEIN), theme::T_3);
+            p.text(pos2(rechts, kopf_y), Align2::RIGHT_CENTER, art_text, theme::schrift(theme::FS_KLEIN), theme::t_3());
         }
         let name_r = Rect::from_min_max(pos2(links, v.min.y + theme::abstand::XS), pos2(art_r.min.x - theme::abstand::S, v.min.y + theme::abstand::XS + 18.0));
-        widgets::text_gekuerzt(&p, name_r, Align2::LEFT_CENTER, &name, theme::schrift_medium(theme::FS_NEBEN), if spielt { theme::T_HI } else { theme::T });
+        widgets::text_gekuerzt(&p, name_r, Align2::LEFT_CENTER, &name, theme::schrift_medium(theme::FS_NEBEN), if spielt { theme::t_hi() } else { theme::t() });
 
         // 2. Wellenform-Fläche (klickbar zum Anspringen)
         let wr = malen::px_rect(Rect::from_min_size(pos2(links, v.min.y + 24.0), vec2(rechts - links, WELLE_H)), ppp);
@@ -1021,8 +1021,8 @@ impl Leiste {
         let resp = resp.on_hover_text("Klick in die Wellenform: ab dieser Stelle vorhören").on_hover_cursor(egui::CursorIcon::PointingHand);
 
         let wp = ui.painter().with_clip_rect(wr);
-        wp.rect_filled(wr, theme::ecke_m(), theme::WELL);
-        malen::hstrich(&wp, wr.min.x, wr.max.x, wr.center().y, theme::HAIR);
+        wp.rect_filled(wr, theme::ecke_m(), theme::well());
+        malen::hstrich(&wp, wr.min.x, wr.max.x, wr.center().y, theme::hair());
 
         // Dezentes Schlag-/Taktraster in der Welle bei erkannten Loops
         if info.ist_loop
@@ -1033,7 +1033,7 @@ impl Leiste {
             if ganz > 1 && ganz <= 64 {
                 for s in 1..ganz {
                     let x = wr.min.x + wr.width() * (s as f32 / ganz as f32);
-                    let farbe = if s % 4 == 0 { theme::RASTER_TAKT } else { theme::RASTER_SCHLAG };
+                    let farbe = if s % 4 == 0 { theme::raster_takt() } else { theme::raster_schlag() };
                     malen::vstrich(&wp, x, wr.min.y + theme::abstand::XXS, wr.max.y - theme::abstand::XXS, farbe);
                 }
             }
@@ -1045,25 +1045,25 @@ impl Leiste {
         if let Some(u) = &welle_opt {
             wellenform_vorschau(&wp, wr, u, fortschritt, spielt);
         } else if fehler.is_some() {
-            wp.text(wr.center(), Align2::CENTER_CENTER, "Vorschau nicht lesbar", theme::schrift(theme::FS_KLEIN), theme::RED);
+            wp.text(wr.center(), Align2::CENTER_CENTER, "Vorschau nicht lesbar", theme::schrift(theme::FS_KLEIN), theme::red());
         } else {
-            wp.text(wr.center(), Align2::CENTER_CENTER, "Wellenform lädt …", theme::schrift(theme::FS_KLEIN), theme::T_3);
+            wp.text(wr.center(), Align2::CENTER_CENTER, "Wellenform lädt …", theme::schrift(theme::FS_KLEIN), theme::t_3());
         }
 
         // Abspielzeiger oder Warte-Hinweis fürs Taktraster
         if let Some(pos) = fortschritt {
             let x = wr.min.x + wr.width() * pos.clamp(0.0, 1.0);
-            wp.line_segment([pos2(x, wr.min.y + 1.0), pos2(x, wr.max.y - 1.0)], theme::strich_stark(ppp, theme::T_HI));
+            wp.line_segment([pos2(x, wr.min.y + 1.0), pos2(x, wr.max.y - 1.0)], theme::strich_stark(ppp, theme::t_hi()));
         } else if wartet {
             let hinweis = "Wartet auf Takt";
             let hb = malen::textbreite(&wp, hinweis, theme::schrift_medium(theme::FS_KLEIN)) + 2.0 * theme::abstand::S;
             let hr = malen::px_rect(Rect::from_center_size(wr.center(), vec2(hb, theme::H_XS)), ppp);
-            wp.rect_filled(hr, theme::ecke_s(), theme::deckend(theme::WELL, 0.88));
-            wp.rect_stroke(hr, theme::ecke_s(), theme::strich(ppp, theme::AKZENT), StrokeKind::Inside);
-            wp.text(hr.center(), Align2::CENTER_CENTER, hinweis, theme::schrift_medium(theme::FS_KLEIN), theme::AKZENT);
+            wp.rect_filled(hr, theme::ecke_s(), theme::deckend(theme::well(), 0.88));
+            wp.rect_stroke(hr, theme::ecke_s(), theme::strich(ppp, theme::akzent()), StrokeKind::Inside);
+            wp.text(hr.center(), Align2::CENTER_CENTER, hinweis, theme::schrift_medium(theme::FS_KLEIN), theme::akzent());
         }
 
-        wp.rect_stroke(wr, theme::ecke_m(), theme::strich(ppp, if spielt { theme::GREEN } else { theme::LINE }), StrokeKind::Inside);
+        wp.rect_stroke(wr, theme::ecke_m(), theme::strich(ppp, if spielt { theme::green() } else { theme::line() }), StrokeKind::Inside);
 
         if resp.clicked()
             && let Some(pos) = resp.interact_pointer_pos()
@@ -1108,9 +1108,9 @@ impl Leiste {
         };
         let ziel_b = ziel_text.as_deref().map(|z| malen::textbreite(&p, z, theme::schrift_medium(theme::FS_KLEIN)) + theme::abstand::S).unwrap_or(0.0);
         let meta_r = Rect::from_min_max(pos2(links, wr.max.y + theme::abstand::XS), pos2(rechts - ziel_b, v.max.y - theme::abstand::XXS));
-        widgets::text_gekuerzt(&p, meta_r, Align2::LEFT_CENTER, &meta, theme::schrift(theme::FS_KLEIN), theme::T_2);
+        widgets::text_gekuerzt(&p, meta_r, Align2::LEFT_CENTER, &meta, theme::schrift(theme::FS_KLEIN), theme::t_2());
         if let Some(zt) = ziel_text {
-            p.text(pos2(rechts, meta_y), Align2::RIGHT_CENTER, zt, theme::schrift_medium(theme::FS_KLEIN), if spielt { theme::GREEN } else { theme::AKZENT });
+            p.text(pos2(rechts, meta_y), Align2::RIGHT_CENTER, zt, theme::schrift_medium(theme::FS_KLEIN), if spielt { theme::green() } else { theme::akzent() });
         }
     }
 
@@ -1118,8 +1118,8 @@ impl Leiste {
     fn fuss(&mut self, ui: &mut egui::Ui, f: Rect, status: &Status, sitzung: &Sitzung, aktionen: &mut Vec<Aktion>) {
         let p = ui.painter().with_clip_rect(f);
         let ppp = p.pixels_per_point();
-        p.rect_filled(f, 0.0, theme::HEAD);
-        malen::hstrich(&p, f.min.x, f.max.x, f.min.y, theme::LINE);
+        p.rect_filled(f, 0.0, theme::head());
+        malen::hstrich(&p, f.min.x, f.max.x, f.min.y, theme::line());
         let cy = f.center().y;
 
         let gewaehlt = self.gewaehltes_sample.clone();
@@ -1127,12 +1127,12 @@ impl Leiste {
         let info = gewaehlt.as_ref().map(|(pfad, q, name)| self.sample_info_holen(q, pfad, name, sitzung));
         let ist_loop = info.as_ref().is_some_and(|i| i.ist_loop);
 
-        let amber = Some((theme::AKZENT, theme::AKZENT_TEXT));
+        let amber = Some((theme::akzent(), theme::akzent_text()));
         let play_seg = Segment {
             icon: Some(if spielt { Icon::Stop } else { Icon::Play }),
             an: spielt,
-            farbe: Some(if spielt { theme::GREEN } else { theme::T }),
-            an_flaeche: Some((theme::CTL_HI, theme::GREEN)),
+            farbe: Some(if spielt { theme::green() } else { theme::t() }),
+            an_flaeche: Some((theme::ctl_hi(), theme::green())),
             aus: !spielt && gewaehlt.is_none(),
             tipp: Some(if spielt { "Vorhören stoppen (Esc)".into() } else { "Gewähltes Sample vorhören".into() }),
             ..Default::default()
@@ -1192,7 +1192,7 @@ impl Leiste {
         let resp = resp.on_hover_text("Vorhör-Lautstärke: ziehen oder Mausrad, Doppelklick = −12 dB").on_hover_cursor(egui::CursorIcon::ResizeVertical);
         let wz = theme::Zustand::von(&resp).an(resp.dragged());
         let (wbg, wfg) = theme::knopf_farben(theme::Knopf::Normal, wz);
-        p.rect_filled(wr, theme::ecke_m(), wbg.unwrap_or(theme::CTL));
+        p.rect_filled(wr, theme::ecke_m(), wbg.unwrap_or(theme::ctl()));
         p.text(wr.center(), Align2::CENTER_CENTER, &wert, theme::schrift_medium(theme::FS_TEXT), wfg);
         let vorher = self.vorhoer_db;
         if resp.dragged() {
@@ -1455,9 +1455,9 @@ fn wellenform_vorschau(p: &egui::Painter, wr: Rect, u: &Uebersicht, fortschritt:
         let y1 = (cy - lo.clamp(-1.0, 1.0) * halb).clamp(innen.min.y, innen.max.y);
         let h = (y1 - y0).max(1.0);
         let farbe = match zeiger_x {
-            Some(zx) if x <= zx => theme::GREEN,
-            _ if spielt => theme::T_2,
-            _ => theme::T_2,
+            Some(zx) if x <= zx => theme::green(),
+            _ if spielt => theme::t_2(),
+            _ => theme::t_2(),
         };
         p.rect_filled(Rect::from_min_size(pos2(x, y0), vec2(1.0, h)), CornerRadius::ZERO, farbe);
     }

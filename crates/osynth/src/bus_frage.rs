@@ -169,10 +169,10 @@ pub fn zeigen(ctx: &egui::Context, p: &mut Projekt, auswahl: &mut Auswahl) {
             }
             egui::Frame::NONE.inner_margin(egui::Margin::same(theme::abstand::XL as i8)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(theme::abstand::M, theme::abstand::M);
-                ui.label(egui::RichText::new(text(&z)).font(theme::schrift(theme::FS_BASIS)).color(theme::T));
+                ui.label(egui::RichText::new(text(&z)).font(theme::schrift(theme::FS_BASIS)).color(theme::t()));
                 let zurueck = tasten::text(Taste::Rueckgaengig);
                 if !zurueck.is_empty() {
-                    ui.label(egui::RichText::new(format!("{zurueck} holt ihn zurück.")).font(theme::schrift(theme::FS_TEXT)).color(theme::T_3));
+                    ui.label(egui::RichText::new(format!("{zurueck} holt ihn zurück.")).font(theme::schrift(theme::FS_TEXT)).color(theme::t_3()));
                 }
             });
             malen::dialog_fuss(ui, None, |ui| {

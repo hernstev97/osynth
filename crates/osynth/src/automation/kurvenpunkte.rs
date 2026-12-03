@@ -537,7 +537,7 @@ impl Editor {
             p.add(Shape::line(zug, Stroke::new(1.6, farbe)));
         }
         if let Some((a, b)) = linie {
-            p.line_segment([a, b], Stroke::new(1.6, theme::T_HI));
+            p.line_segment([a, b], Stroke::new(1.6, theme::t_hi()));
         }
         // Punkte
         let sichtbar = f.rect.expand(PUNKT_R + 2.0);
@@ -549,8 +549,8 @@ impl Editor {
             let gewaehlt = f.aktiv && self.auswahl.contains(&i);
             let hover = unter_maus == Some(Treffer::Punkt(i));
             let r = if gewaehlt || hover { PUNKT_R + 1.0 } else { PUNKT_R };
-            let fuell = if gewaehlt { theme::AMBER } else if f.gedimmt { theme::T_2 } else { theme::T_HI };
-            p.circle(l, r, fuell, Stroke::new(1.5, theme::APP));
+            let fuell = if gewaehlt { theme::amber() } else if f.gedimmt { theme::t_2() } else { theme::t_hi() };
+            p.circle(l, r, fuell, Stroke::new(1.5, theme::app()));
         }
         if let Some(g) = band {
             p.rect_filled(g, 0.0, theme::deckend(theme::WEISS, 0.06));
@@ -573,9 +573,9 @@ impl Editor {
             let x = (l.x - b / 2.0).clamp(f.rect.min.x + theme::abstand::XXS, (f.rect.max.x - b - theme::abstand::XXS).max(f.rect.min.x + theme::abstand::XXS));
             let r = crate::malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b, theme::H_XS)), ppp);
             let pp = ui.painter();
-            pp.rect_filled(r, theme::ecke_s(), theme::HEAD);
-            crate::malen::rahmen(pp, r, theme::RADIUS_S, theme::FENSTER_RAND);
-            pp.text(r.center(), Align2::CENTER_CENTER, text, font, theme::T_HI);
+            pp.rect_filled(r, theme::ecke_s(), theme::head());
+            crate::malen::rahmen(pp, r, theme::RADIUS_S, theme::fenster_rand());
+            pp.text(r.center(), Align2::CENTER_CENTER, text, font, theme::t_hi());
         }
     }
 }

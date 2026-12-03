@@ -648,8 +648,8 @@ fn kopf_leiste(
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
-    p.rect_filled(rect, 0.0, theme::HEAD);
-    widgets::linie_h(&p, rect.left(), rect.right(), rect.bottom() - widgets::linienbreite(ppp) * 0.5, theme::LINE);
+    p.rect_filled(rect, 0.0, theme::head());
+    widgets::linie_h(&p, rect.left(), rect.right(), rect.bottom() - widgets::linienbreite(ppp) * 0.5, theme::line());
 
     let cy = rect.center().y;
     let h = theme::H_S;
@@ -686,15 +686,15 @@ fn kopf_leiste(
     rec_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, rec_an, "Modus: Recorder"));
     let z = theme::Zustand::von(&rec_resp).an(rec_an);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
-    p.rect_filled(rec_r, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.rect_filled(rec_r, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     let punkt_c = pos2(rec_r.left() + theme::abstand::M + 2.0, cy);
-    p.circle_filled(punkt_c, 3.5, if rec_laeuft || rec_an { theme::RED } else { theme::T_3 });
+    p.circle_filled(punkt_c, 3.5, if rec_laeuft || rec_an { theme::red() } else { theme::t_3() });
     p.text(
         pos2(punkt_c.x + theme::abstand::S + 2.0, cy),
         Align2::LEFT_CENTER,
         "Recorder",
         theme::schrift_medium(theme::FS_NEBEN),
-        if rec_an || z.hover { fg } else { theme::T_2 },
+        if rec_an || z.hover { fg } else { theme::t_2() },
     );
     if rec_resp.clicked() {
         e.modus = SamplerModus::Recorder;
@@ -724,7 +724,7 @@ fn kopf_leiste(
         e.snap = SnapModus::aus_index(neu);
     }
     let snap_lbl_x = snap_r.left() - theme::abstand::XS;
-    p.text(pos2(snap_lbl_x, cy), Align2::RIGHT_CENTER, "Snap", theme::schrift(theme::FS_KLEIN), theme::T_3);
+    p.text(pos2(snap_lbl_x, cy), Align2::RIGHT_CENTER, "Snap", theme::schrift(theme::FS_KLEIN), theme::t_3());
     rechts = snap_lbl_x - 32.0 - theme::abstand::M;
 
     // Mitte: Sample-Auswahlfeld
@@ -748,9 +748,9 @@ fn sample_auswahl(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u
     let z = theme::Zustand::von(&resp).an(offen);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
     let p = ui.painter();
-    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     let pfeil = Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(theme::ICON_S, theme::ICON_S));
-    let farbe = if e.sample.is_some() { fg } else { theme::T_3 };
+    let farbe = if e.sample.is_some() { fg } else { theme::t_3() };
     widgets::text_gekuerzt(
         p,
         Rect::from_x_y_ranges(rect.left() + theme::abstand::M..=pfeil.left() - theme::abstand::XS, rect.y_range()),
@@ -759,7 +759,7 @@ fn sample_auswahl(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u
         theme::schrift_medium(theme::FS_TEXT),
         farbe,
     );
-    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::T_HI } else { theme::T_2 });
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
     let beschriftung = format!("Sample: {name}");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &beschriftung));
 
@@ -798,7 +798,7 @@ fn sample_auswahl(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u
 
 fn zoom_leiste(ui: &mut Ui, rect: Rect, id: Id, stand: &mut FensterStand) {
     let p = ui.painter().clone();
-    p.rect_filled(rect, theme::ecke_m(), theme::CTL);
+    p.rect_filled(rect, theme::ecke_m(), theme::ctl());
     let b = rect.width() / 3.0;
     let labels = [("−", "Herauszoomen"), ("1:1", "Gesamte Wellenform"), ("+", "Hineinzoomen")];
     for (i, (txt, tipp)) in labels.into_iter().enumerate() {
@@ -808,9 +808,9 @@ fn zoom_leiste(ui: &mut Ui, rect: Rect, id: Id, stand: &mut FensterStand) {
         let z = theme::Zustand::von(&resp);
         let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
         if z.hover || z.gedrueckt {
-            p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::CTL_HOVER));
+            p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::ctl_hover()));
         }
-        p.text(r.center(), Align2::CENTER_CENTER, txt, theme::schrift_medium(theme::FS_NEBEN), if z.hover { fg } else { theme::T_2 });
+        p.text(r.center(), Align2::CENTER_CENTER, txt, theme::schrift_medium(theme::FS_NEBEN), if z.hover { fg } else { theme::t_2() });
         if resp.clicked() {
             match i {
                 0 => {
@@ -841,11 +841,11 @@ fn zahnrad_menue(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u:
     let z = theme::Zustand::von(&resp).an(offen);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
     let p = ui.painter();
-    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     // Geometrisches Zahnrad-Symbol (klar auf 1,0× und 1,7×, keine Glyph-Abhängigkeit)
     let c = rect.center();
     let ppp = ui.pixels_per_point();
-    let farbe = if offen || z.hover { fg } else { theme::T_2 };
+    let farbe = if offen || z.hover { fg } else { theme::t_2() };
     p.circle_stroke(c, 4.2, Stroke::new(1.5, farbe));
     for k in 0..6 {
         let w = (k as f32) * std::f32::consts::PI / 3.0;
@@ -947,8 +947,8 @@ fn haupt_anzeige(
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
 
-    p.rect_filled(rect, theme::ecke_m(), theme::WELL);
-    p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::LINE), StrokeKind::Inside);
+    p.rect_filled(rect, theme::ecke_m(), theme::well());
+    p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::line()), StrokeKind::Inside);
 
     // Ablagezonen für Original / Optimiert berechnen (immer registriert, damit auch gefüllter Sampler DnD annimmt)
     let innen = rect.shrink(theme::abstand::M);
@@ -1027,12 +1027,12 @@ fn ablage_zonen(
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &format!("Sample laden ({titel})")));
         let ueber = maus.is_some_and(|m| r.contains(m)) || resp.hovered();
         let bg = if ueber {
-            theme::mischen(theme::PANEL, theme::AKZENT, 0.09)
+            theme::mischen(theme::panel(), theme::akzent(), 0.09)
         } else {
-            theme::PANEL
+            theme::panel()
         };
         p.rect_filled(r, theme::ecke_m(), bg);
-        let rand = if ueber { theme::strich_stark(ppp, theme::AKZENT) } else { theme::strich(ppp, theme::FENSTER_RAND) };
+        let rand = if ueber { theme::strich_stark(ppp, theme::akzent()) } else { theme::strich(ppp, theme::fenster_rand()) };
         p.rect_stroke(r, theme::ecke_m(), rand, StrokeKind::Inside);
 
         let cy = r.center().y;
@@ -1041,7 +1041,7 @@ fn ablage_zonen(
             Align2::CENTER_CENTER,
             titel,
             theme::schrift_semibold(theme::FS_TITEL),
-            if ueber { theme::AKZENT } else { theme::T_HI },
+            if ueber { theme::akzent() } else { theme::t_hi() },
         );
         widgets::text_gekuerzt(
             &p,
@@ -1049,14 +1049,14 @@ fn ablage_zonen(
             Align2::CENTER_CENTER,
             unter,
             theme::schrift(theme::FS_NEBEN),
-            theme::T_2,
+            theme::t_2(),
         );
         p.text(
             pos2(r.center().x, cy + 24.0),
             Align2::CENTER_CENTER,
             if zieh_leiste.is_some() { "Loslassen zum Laden" } else { "Audiodatei ablegen oder klicken" },
             theme::schrift(theme::FS_KLEIN),
-            if ueber { theme::T } else { theme::T_3 },
+            if ueber { theme::t() } else { theme::t_3() },
         );
 
         if klickbar && resp.clicked() {
@@ -1302,8 +1302,8 @@ fn wellenform_zeichnen(
 
     // --- Zeichnen ---
     let p_lin = ui.painter().with_clip_rect(lineal_r);
-    p_lin.rect_filled(lineal_r, 0.0, theme::HEAD);
-    widgets::linie_h(&p_lin, lineal_r.left(), lineal_r.right(), lineal_r.bottom() - widgets::linienbreite(ppp) * 0.5, theme::LINE);
+    p_lin.rect_filled(lineal_r, 0.0, theme::head());
+    widgets::linie_h(&p_lin, lineal_r.left(), lineal_r.right(), lineal_r.bottom() - widgets::linienbreite(ppp) * 0.5, theme::line());
     if dauer_s > 0.0 {
         let sicht_s = dauer_s * (v1 - v0);
         let schritt = if sicht_s > 16.0 {
@@ -1322,9 +1322,9 @@ fn wellenform_zeichnen(
         let mut s = (t0_s / schritt).ceil() * schritt;
         while s < t1_s {
             let x = theme::snap(x_von(s / dauer_s), ppp);
-            p_lin.line_segment([pos2(x, lineal_r.bottom() - 5.0), pos2(x, lineal_r.bottom())], theme::strich(ppp, theme::T_3));
+            p_lin.line_segment([pos2(x, lineal_r.bottom() - 5.0), pos2(x, lineal_r.bottom())], theme::strich(ppp, theme::t_3()));
             let label = if schritt < 0.5 { format!("{} ms", (s * 1000.0).round() as i64) } else { format!("{} s", theme::zahl(s, 1)) };
-            p_lin.text(pos2(x + 3.0, lineal_r.center().y), Align2::LEFT_CENTER, label, theme::schrift(theme::FS_MIKRO), theme::T_3);
+            p_lin.text(pos2(x + 3.0, lineal_r.center().y), Align2::LEFT_CENTER, label, theme::schrift(theme::FS_MIKRO), theme::t_3());
             s += schritt;
         }
     }
@@ -1334,7 +1334,7 @@ fn wellenform_zeichnen(
     // Loop-Bereich im Hintergrund
     if loop_aktiv {
         let lr = Rect::from_min_max(pos2(x_von(e.loop_start), welle_r.top()), pos2(x_von(e.loop_ende), welle_r.bottom()));
-        p.rect_filled(lr, 0.0, theme::SAMPLER_LOOP_BG);
+        p.rect_filled(lr, 0.0, theme::sampler_loop_bg());
     }
 
     // Stereo- oder Mono-Wellenform
@@ -1346,18 +1346,18 @@ fn wellenform_zeichnen(
         for k in 0..kanaele {
             let cy = welle_r.top() + (k as f32 + 0.5) * kh;
             let amp = (kh * 0.44 * stand.v_zoom).min(kh * 0.48);
-            widgets::linie_h(&p, welle_r.left(), welle_r.right(), cy, theme::HAIR);
+            widgets::linie_h(&p, welle_r.left(), welle_r.right(), cy, theme::hair());
             for px in 0..spalten {
                 let ta = v0 + (px as f64 / spalten as f64) * (v1 - v0);
                 let tb = v0 + ((px + 1) as f64 / spalten as f64) * (v1 - v0);
                 let (lo, hi) = u_wf.min_max_bereich(k, ta, tb);
                 let aktiv_b = tb >= e.start && ta <= e.ende;
                 let farbe = if u.umgangen {
-                    theme::SAMPLER_WELLE_AUS
+                    theme::sampler_welle_aus()
                 } else if aktiv_b {
-                    theme::SAMPLER_WELLE
+                    theme::sampler_welle()
                 } else {
-                    theme::SAMPLER_WELLE_AUS
+                    theme::sampler_welle_aus()
                 };
                 let x = welle_r.left() + px as f32 + 0.5;
                 let y0 = (cy - hi * amp).clamp(welle_r.top(), welle_r.bottom());
@@ -1366,10 +1366,10 @@ fn wellenform_zeichnen(
             }
         }
         if stereo {
-            widgets::linie_h(&p, welle_r.left(), welle_r.right(), welle_r.center().y, theme::LINE);
+            widgets::linie_h(&p, welle_r.left(), welle_r.right(), welle_r.center().y, theme::line());
         }
     } else {
-        p.text(welle_r.center(), Align2::CENTER_CENTER, "Wellenform wird geladen …", theme::schrift(theme::FS_NEBEN), theme::T_3);
+        p.text(welle_r.center(), Align2::CENTER_CENTER, "Wellenform wird geladen …", theme::schrift(theme::FS_NEBEN), theme::t_3());
     }
 
     // Abgedunkelte Bereiche außerhalb Start–Ende
@@ -1385,13 +1385,13 @@ fn wellenform_zeichnen(
     // Fade-In / Fade-Out Linien
     if e.fade_in > 0.001 {
         let fx = x_von((e.start + e.fade_in).min(e.ende));
-        p.line_segment([pos2(sx, welle_r.bottom()), pos2(fx, welle_r.top())], theme::strich(ppp, theme::T_2));
-        p.circle_filled(pos2(fx, welle_r.top() + 5.0), 3.5, theme::T_HI);
+        p.line_segment([pos2(sx, welle_r.bottom()), pos2(fx, welle_r.top())], theme::strich(ppp, theme::t_2()));
+        p.circle_filled(pos2(fx, welle_r.top() + 5.0), 3.5, theme::t_hi());
     }
     if e.fade_out > 0.001 {
         let fx = x_von((e.ende - e.fade_out).max(e.start));
-        p.line_segment([pos2(fx, welle_r.top()), pos2(ex, welle_r.bottom())], theme::strich(ppp, theme::T_2));
-        p.circle_filled(pos2(fx, welle_r.top() + 5.0), 3.5, theme::T_HI);
+        p.line_segment([pos2(fx, welle_r.top()), pos2(ex, welle_r.bottom())], theme::strich(ppp, theme::t_2()));
+        p.circle_filled(pos2(fx, welle_r.top() + 5.0), 3.5, theme::t_hi());
     }
 
     // Slice-Marker & klickbare Noten-Marken zum Vorhören (unterhalb der S/E-Flaggen, ohne Überlappung)
@@ -1401,18 +1401,18 @@ fn wellenform_zeichnen(
             if x < welle_r.left() - 2.0 || x > welle_r.right() + 2.0 {
                 continue;
             }
-            p.line_segment([pos2(x, welle_r.top()), pos2(x, welle_r.bottom())], theme::strich(ppp, theme::SAMPLER_SLICE));
+            p.line_segment([pos2(x, welle_r.top()), pos2(x, welle_r.bottom())], theme::strich(ppp, theme::sampler_slice()));
             let note = e.slice_start_taste.saturating_add(i as u8).min(127);
             let badge = Rect::from_min_size(pos2(x + 2.0, welle_r.top() + 18.0), vec2(28.0, 14.0));
             if badge.right() < welle_r.right() {
                 let br = ui.interact(badge, id.with(("slice-note", i)), Sense::click());
-                p.rect_filled(badge, theme::ecke_s(), if br.hovered() { theme::AKZENT } else { theme::CTL_HI });
+                p.rect_filled(badge, theme::ecke_s(), if br.hovered() { theme::akzent() } else { theme::ctl_hi() });
                 p.text(
                     badge.center(),
                     Align2::CENTER_CENTER,
                     notenname(note),
                     theme::schrift_medium(theme::FS_MIKRO),
-                    if br.hovered() { theme::AKZENT_TEXT } else { theme::T_HI },
+                    if br.hovered() { theme::akzent_text() } else { theme::t_hi() },
                 );
                 if br.clicked() {
                     aktion_melden(&ctx, SamplerAktion::Vorhoeren { plugin_id: u.plugin_id.to_string(), note });
@@ -1425,32 +1425,32 @@ fn wellenform_zeichnen(
     if loop_aktiv {
         let ls = theme::snap(x_von(e.loop_start), ppp);
         let le = theme::snap(x_von(e.loop_ende), ppp);
-        p.line_segment([pos2(ls, welle_r.top()), pos2(ls, welle_r.bottom())], theme::strich_stark(ppp, theme::GREEN));
-        p.line_segment([pos2(le, welle_r.top()), pos2(le, welle_r.bottom())], theme::strich_stark(ppp, theme::GREEN));
+        p.line_segment([pos2(ls, welle_r.top()), pos2(ls, welle_r.bottom())], theme::strich_stark(ppp, theme::green()));
+        p.line_segment([pos2(le, welle_r.top()), pos2(le, welle_r.bottom())], theme::strich_stark(ppp, theme::green()));
         // Crossfade-Markierung
         if e.loop_xfade > 0.002 {
             let xw = ((le - ls) * e.loop_xfade as f32).min(48.0);
-            p.line_segment([pos2(le - xw, welle_r.top() + 2.0), pos2(le, welle_r.bottom() - 2.0)], theme::strich(ppp, theme::deckend(theme::GREEN, 0.7)));
+            p.line_segment([pos2(le - xw, welle_r.top() + 2.0), pos2(le, welle_r.bottom() - 2.0)], theme::strich(ppp, theme::deckend(theme::green(), 0.7)));
         }
         let flag_ls = Rect::from_min_size(pos2(ls, welle_r.bottom() - 16.0), vec2(18.0, 14.0));
         let flag_le = Rect::from_min_size(pos2(le - 18.0, welle_r.bottom() - 16.0), vec2(18.0, 14.0));
-        p.rect_filled(flag_ls, theme::ecke_s(), theme::GREEN);
-        p.rect_filled(flag_le, theme::ecke_s(), theme::GREEN);
-        p.text(flag_ls.center(), Align2::CENTER_CENTER, "LS", theme::schrift_bold(theme::FS_MIKRO), theme::AKZENT_TEXT);
-        p.text(flag_le.center(), Align2::CENTER_CENTER, "LE", theme::schrift_bold(theme::FS_MIKRO), theme::AKZENT_TEXT);
+        p.rect_filled(flag_ls, theme::ecke_s(), theme::green());
+        p.rect_filled(flag_le, theme::ecke_s(), theme::green());
+        p.text(flag_ls.center(), Align2::CENTER_CENTER, "LS", theme::schrift_bold(theme::FS_MIKRO), theme::akzent_text());
+        p.text(flag_le.center(), Align2::CENTER_CENTER, "LE", theme::schrift_bold(theme::FS_MIKRO), theme::akzent_text());
     }
 
     // Start- & Ende-Marker (oben, Bernstein)
     let sx_s = theme::snap(sx, ppp);
     let ex_s = theme::snap(ex, ppp);
-    p.line_segment([pos2(sx_s, welle_r.top()), pos2(sx_s, welle_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
-    p.line_segment([pos2(ex_s, welle_r.top()), pos2(ex_s, welle_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
+    p.line_segment([pos2(sx_s, welle_r.top()), pos2(sx_s, welle_r.bottom())], theme::strich_stark(ppp, theme::akzent()));
+    p.line_segment([pos2(ex_s, welle_r.top()), pos2(ex_s, welle_r.bottom())], theme::strich_stark(ppp, theme::akzent()));
     let flag_s = Rect::from_min_size(pos2(sx_s, welle_r.top() + theme::abstand::XXS), vec2(14.0, 14.0));
     let flag_e = Rect::from_min_size(pos2(ex_s - 14.0, welle_r.top() + theme::abstand::XXS), vec2(14.0, 14.0));
-    p.rect_filled(flag_s, theme::ecke_s(), theme::AKZENT);
-    p.rect_filled(flag_e, theme::ecke_s(), theme::AKZENT);
-    p.text(flag_s.center(), Align2::CENTER_CENTER, "S", theme::schrift_bold(theme::FS_MIKRO), theme::AKZENT_TEXT);
-    p.text(flag_e.center(), Align2::CENTER_CENTER, "E", theme::schrift_bold(theme::FS_MIKRO), theme::AKZENT_TEXT);
+    p.rect_filled(flag_s, theme::ecke_s(), theme::akzent());
+    p.rect_filled(flag_e, theme::ecke_s(), theme::akzent());
+    p.text(flag_s.center(), Align2::CENTER_CENTER, "S", theme::schrift_bold(theme::FS_MIKRO), theme::akzent_text());
+    p.text(flag_e.center(), Align2::CENTER_CENTER, "E", theme::schrift_bold(theme::FS_MIKRO), theme::akzent_text());
 
     // Live-Abspielköpfe aktiver Stimmen
     let mut stimmen_aktiv = 0u32;
@@ -1461,7 +1461,7 @@ fn wellenform_zeichnen(
             let pos = kopf.lesen() as f64;
             if (0.0..=1.0).contains(&pos) && pos >= v0 && pos <= v1 {
                 let x = theme::snap(x_von(pos), ppp);
-                p.line_segment([pos2(x, welle_r.top()), pos2(x, welle_r.bottom())], theme::strich_stark(ppp, theme::T_HI));
+                p.line_segment([pos2(x, welle_r.top()), pos2(x, welle_r.bottom())], theme::strich_stark(ppp, theme::t_hi()));
             }
         }
     }
@@ -1484,8 +1484,8 @@ fn wellenform_zeichnen(
         let info = teile.join(" · ");
         let tw = widgets::textbreite(ui, &info, theme::schrift(theme::FS_MIKRO)) + theme::abstand::M;
         let ir = Rect::from_min_size(pos2(welle_r.right() - tw - theme::abstand::XS, welle_r.bottom() - 18.0), vec2(tw, 15.0));
-        p.rect_filled(ir, theme::ecke_s(), theme::deckend(theme::HEAD, 0.88));
-        p.text(ir.center(), Align2::CENTER_CENTER, info, theme::schrift(theme::FS_MIKRO), theme::T_2);
+        p.rect_filled(ir, theme::ecke_s(), theme::deckend(theme::head(), 0.88));
+        p.text(ir.center(), Align2::CENTER_CENTER, info, theme::schrift(theme::FS_MIKRO), theme::t_2());
     }
 
     // Zoom-Bildlaufleiste ganz unten, falls hineingezoomt
@@ -1493,7 +1493,7 @@ fn wellenform_zeichnen(
         let bahn = Rect::from_min_max(pos2(welle_r.left() + theme::abstand::XS, welle_r.bottom() - 5.0), pos2(welle_r.right() - theme::abstand::XS, welle_r.bottom() - 1.0));
         let gx0 = bahn.left() + (v0 as f32) * bahn.width();
         let gx1 = bahn.left() + (v1 as f32) * bahn.width();
-        p.rect_filled(Rect::from_x_y_ranges(gx0..=gx1.max(gx0 + 18.0), bahn.y_range()), theme::ecke_s(), theme::BILDLAUF_GRIFF);
+        p.rect_filled(Rect::from_x_y_ranges(gx0..=gx1.max(gx0 + 18.0), bahn.y_range()), theme::ecke_s(), theme::bildlauf_griff());
     }
 }
 
@@ -1514,8 +1514,8 @@ fn recorder_bereich(
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
-    p.rect_filled(rect, theme::ecke_m(), theme::WELL);
-    p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::LINE), StrokeKind::Inside);
+    p.rect_filled(rect, theme::ecke_m(), theme::well());
+    p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::line()), StrokeKind::Inside);
 
     let (rec_zustand, rec_frames) = u
         .geteilt
@@ -1547,18 +1547,18 @@ fn recorder_bereich(
     rec_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, laeuft, "Recorder Aufnahme"));
     let rz = theme::Zustand::von(&rec_resp).an(laeuft);
     let rec_bg = if laeuft {
-        theme::farbe_im_zustand(theme::RED, rz)
+        theme::farbe_im_zustand(theme::red(), rz)
     } else {
-        theme::knopf_farben(theme::Knopf::Normal, rz).0.unwrap_or(theme::CTL)
+        theme::knopf_farben(theme::Knopf::Normal, rz).0.unwrap_or(theme::ctl())
     };
     p.rect_filled(rec_r, theme::ecke_m(), rec_bg);
-    p.circle_filled(pos2(rec_r.left() + theme::abstand::L, rec_r.center().y), 4.5, if laeuft { theme::WEISS } else { theme::RED });
+    p.circle_filled(pos2(rec_r.left() + theme::abstand::L, rec_r.center().y), 4.5, if laeuft { theme::WEISS } else { theme::red() });
     p.text(
         pos2(rec_r.left() + theme::abstand::XXL, rec_r.center().y),
         Align2::LEFT_CENTER,
         rec_label,
         theme::schrift_semibold(theme::FS_TEXT),
-        if laeuft { theme::WEISS } else { theme::T_HI },
+        if laeuft { theme::WEISS } else { theme::t_hi() },
     );
     if rec_resp.clicked() {
         if laeuft {
@@ -1575,9 +1575,9 @@ fn recorder_bereich(
     mit_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, mithoeren, "Eingang mithören"));
     let mz = theme::Zustand::von(&mit_resp).an(mithoeren);
     let mit_bg = if mithoeren {
-        theme::farbe_im_zustand(theme::MITHOEREN_AN, mz)
+        theme::farbe_im_zustand(theme::mithoeren_an(), mz)
     } else {
-        theme::knopf_farben(theme::Knopf::Normal, mz).0.unwrap_or(theme::CTL)
+        theme::knopf_farben(theme::Knopf::Normal, mz).0.unwrap_or(theme::ctl())
     };
     p.rect_filled(mit_r, theme::ecke_m(), mit_bg);
     p.text(
@@ -1585,7 +1585,7 @@ fn recorder_bereich(
         Align2::CENTER_CENTER,
         "Mithören",
         theme::schrift_medium(theme::FS_NEBEN),
-        if mithoeren { theme::WEISS } else if mz.hover { theme::T_HI } else { theme::T_2 },
+        if mithoeren { theme::WEISS } else if mz.hover { theme::t_hi() } else { theme::t_2() },
     );
     if mit_resp.clicked() {
         let neu = !mithoeren;
@@ -1624,9 +1624,9 @@ fn recorder_bereich(
         _ => format!("Aufnahme läuft · {} s", theme::zahl(rec_frames as f64 / e.sample_rate.max(1) as f64, 2)),
     };
     let status_farbe = match rec_zustand {
-        0 => theme::T_3,
-        1 => theme::AMBER,
-        _ => theme::RED,
+        0 => theme::t_3(),
+        1 => theme::amber(),
+        _ => theme::red(),
     };
     if start_r.right() + 90.0 < innen.right() {
         p.text(pos2(innen.right(), y + zeile1_h * 0.5), Align2::RIGHT_CENTER, status_txt, theme::schrift_medium(theme::FS_TEXT), status_farbe);
@@ -1637,8 +1637,8 @@ fn recorder_bereich(
     let skala_r = Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 16.0));
     let meter_h = 44.0;
     let meter_r = Rect::from_min_size(pos2(innen.left(), skala_r.bottom() + theme::abstand::XXS), vec2(innen.width(), meter_h));
-    p.rect_filled(meter_r, theme::ecke_m(), theme::PANEL);
-    p.rect_stroke(meter_r, theme::ecke_m(), theme::strich(ppp, theme::HAIR), StrokeKind::Inside);
+    p.rect_filled(meter_r, theme::ecke_m(), theme::panel());
+    p.rect_stroke(meter_r, theme::ecke_m(), theme::strich(ppp, theme::hair()), StrokeKind::Inside);
 
     let db_zu_x = |db: f64| -> f32 {
         let t = ((db + 60.0) / 60.0).clamp(0.0, 1.0) as f32;
@@ -1651,14 +1651,14 @@ fn recorder_bereich(
 
     for db in [-60.0, -48.0, -36.0, -24.0, -12.0, -6.0, 0.0] {
         let tx = db_zu_x(db);
-        p.text(pos2(tx, skala_r.center().y), Align2::CENTER_CENTER, format!("{} dB", db as i32), theme::schrift(theme::FS_MIKRO), theme::T_3);
+        p.text(pos2(tx, skala_r.center().y), Align2::CENTER_CENTER, format!("{} dB", db as i32), theme::schrift(theme::FS_MIKRO), theme::t_3());
     }
 
     let kanal_h = (meter_h - 3.0 * theme::abstand::S) * 0.5;
     for (k, val) in stand.rec_pegel.iter().enumerate() {
         let by = meter_r.top() + theme::abstand::S + k as f32 * (kanal_h + theme::abstand::S);
         let br = Rect::from_min_max(pos2(meter_r.left() + theme::abstand::M, by), pos2(meter_r.right() - theme::abstand::M, by + kanal_h));
-        p.rect_filled(br, theme::ecke_s(), theme::WELL);
+        p.rect_filled(br, theme::ecke_s(), theme::well());
         let db = widgets::lin_zu_db(*val);
         let anteil = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
         if anteil > 0.005 {
@@ -1672,13 +1672,13 @@ fn recorder_bereich(
     let schwelle_resp = ui.interact(inter_r, id.with("schwelle"), Sense::click_and_drag());
     if e.rec_start == AufnahmeStart::Schwellwert {
         let sx = theme::snap(db_zu_x(e.rec_schwelle_db), ppp);
-        p.line_segment([pos2(sx, meter_r.top()), pos2(sx, meter_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
+        p.line_segment([pos2(sx, meter_r.top()), pos2(sx, meter_r.bottom())], theme::strich_stark(ppp, theme::akzent()));
         let lbl = format!("Schwelle {} dB", theme::zahl(e.rec_schwelle_db, 0));
         let lb = widgets::textbreite(ui, &lbl, theme::schrift_semibold(theme::FS_KLEIN)) + theme::abstand::M;
         let lx = (sx - lb * 0.5).clamp(skala_r.left(), skala_r.right() - lb);
         let lr = Rect::from_min_size(pos2(lx, skala_r.top()), vec2(lb, skala_r.height()));
-        p.rect_filled(lr, theme::ecke_s(), theme::AKZENT);
-        p.text(lr.center(), Align2::CENTER_CENTER, lbl, theme::schrift_semibold(theme::FS_KLEIN), theme::AKZENT_TEXT);
+        p.rect_filled(lr, theme::ecke_s(), theme::akzent());
+        p.text(lr.center(), Align2::CENTER_CENTER, lbl, theme::schrift_semibold(theme::FS_KLEIN), theme::akzent_text());
         if (schwelle_resp.dragged() || schwelle_resp.clicked()) && let Some(pos) = ctx.pointer_latest_pos() {
             let alt = e.rec_schwelle_db;
             e.rec_schwelle_db = x_zu_db(pos.x).clamp(-60.0, 0.0);
@@ -1694,7 +1694,7 @@ fn recorder_bereich(
         Align2::LEFT_CENTER,
         "Die Aufnahme landet nach Stopp als 32-Bit-WAV im Projektspeicher und öffnet direkt im Classic-Modus. Audio-Eingänge bleiben im Leerlauf geschlossen.",
         theme::schrift(theme::FS_KLEIN),
-        theme::T_3,
+        theme::t_3(),
     );
 }
 
@@ -1706,9 +1706,9 @@ fn modus_leiste(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: 
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
-    p.rect_filled(rect, 0.0, theme::HEAD);
-    widgets::linie_h(&p, rect.left(), rect.right(), rect.top() + widgets::linienbreite(ppp) * 0.5, theme::HAIR);
-    widgets::linie_h(&p, rect.left(), rect.right(), rect.bottom() - widgets::linienbreite(ppp) * 0.5, theme::LINE);
+    p.rect_filled(rect, 0.0, theme::head());
+    widgets::linie_h(&p, rect.left(), rect.right(), rect.top() + widgets::linienbreite(ppp) * 0.5, theme::hair());
+    widgets::linie_h(&p, rect.left(), rect.right(), rect.bottom() - widgets::linienbreite(ppp) * 0.5, theme::line());
 
     let cy = rect.center().y;
     let h = theme::H_S;
@@ -1846,7 +1846,7 @@ fn modus_leiste(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: 
                     }
                 }
                 SliceArt::Manuell => {
-                    p.text(pos2(x, cy), Align2::LEFT_CENTER, "Doppelklick: Slice · Rechtsklick: löschen", theme::schrift(theme::FS_KLEIN), theme::T_3);
+                    p.text(pos2(x, cy), Align2::LEFT_CENTER, "Doppelklick: Slice · Rechtsklick: löschen", theme::schrift(theme::FS_KLEIN), theme::t_3());
                     x += 204.0;
                 }
             }
@@ -1871,7 +1871,7 @@ fn modus_leiste(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: 
                 mr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "MIDI-Muster erzeugen"));
                 let z = theme::Zustand::von(&mr).aus(e.sample.is_none());
                 let (bg, fg) = theme::knopf_farben(theme::Knopf::Akzent, z);
-                p.rect_filled(midi_r, theme::ecke_m(), bg.unwrap_or(theme::AKZENT));
+                p.rect_filled(midi_r, theme::ecke_m(), bg.unwrap_or(theme::akzent()));
                 p.text(midi_r.center(), Align2::CENTER_CENTER, "MIDI-Muster", theme::schrift_semibold(theme::FS_NEBEN), fg);
                 if mr.clicked() && e.sample.is_some() {
                     aktion_melden(&ctx, SamplerAktion::MidiMusterErzeugen { plugin_id: u.plugin_id.to_string() });
@@ -1884,7 +1884,7 @@ fn modus_leiste(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: 
                 Align2::LEFT_CENTER,
                 "Recorder-Modus · Aufnahme direkt in das Sample dieses Samplers",
                 theme::schrift(theme::FS_NEBEN),
-                theme::T_2,
+                theme::t_2(),
             );
         }
     }
@@ -1908,11 +1908,11 @@ fn synthese_deck(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u:
 fn spalten_rahmen(ui: &Ui, rect: Rect) -> (Rect, Rect) {
     let p = ui.painter();
     let ppp = ui.pixels_per_point();
-    p.rect_filled(rect, theme::ecke_m(), theme::PANEL);
-    p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::HAIR), StrokeKind::Inside);
+    p.rect_filled(rect, theme::ecke_m(), theme::panel());
+    p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::hair()), StrokeKind::Inside);
     let kopf = Rect::from_min_size(rect.min, vec2(rect.width(), SPALTEN_KOPF_H));
-    p.rect_filled(kopf, theme::ecke_m(), theme::HEAD);
-    widgets::linie_h(p, kopf.left(), kopf.right(), kopf.bottom(), theme::LINE);
+    p.rect_filled(kopf, theme::ecke_m(), theme::head());
+    widgets::linie_h(p, kopf.left(), kopf.right(), kopf.bottom(), theme::line());
     let koerper = Rect::from_min_max(pos2(rect.left() + theme::abstand::S, kopf.bottom() + theme::abstand::S), pos2(rect.right() - theme::abstand::S, rect.bottom() - theme::abstand::S));
     (kopf, koerper)
 }
@@ -1946,7 +1946,7 @@ fn mod_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: &U
                 id.with(("lfo-an", idx)),
                 Zeichen::Power,
                 if an { "LFO ausschalten" } else { "LFO einschalten" },
-                if an { theme::AKZENT } else { theme::T_3 },
+                if an { theme::akzent() } else { theme::t_3() },
             );
             if p_resp.clicked() {
                 e.lfo[idx].an = !an;
@@ -1991,9 +1991,9 @@ fn lfo_inhalt(ui: &mut Ui, rect: Rect, id: Id, idx: usize, lfo: &mut SamplerLfo,
     // Mini-LFO-Wellenform-Vorschau + Live-Wert
     let wf_h = 34.0;
     let wf_r = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), wf_h));
-    p.rect_filled(wf_r, theme::ecke_s(), theme::WELL);
-    widgets::linie_h(&p, wf_r.left(), wf_r.right(), wf_r.center().y, theme::KURVE_RASTER_FEIN);
-    let farbe = if gedimmt { theme::T_3 } else { theme::AKZENT };
+    p.rect_filled(wf_r, theme::ecke_s(), theme::well());
+    widgets::linie_h(&p, wf_r.left(), wf_r.right(), wf_r.center().y, theme::kurve_raster_fein());
+    let farbe = if gedimmt { theme::t_3() } else { theme::akzent() };
     let punkte: Vec<Pos2> = (0..=48)
         .map(|k| {
             let ph = (k as f32 / 48.0 + lfo.phase_grad as f32 / 360.0).fract();
@@ -2006,7 +2006,7 @@ fn lfo_inhalt(ui: &mut Ui, rect: Rect, id: Id, idx: usize, lfo: &mut SamplerLfo,
     if let Some(g) = u.geteilt && lfo.an {
         let lv = g.anzeige.sampler.lfo_wert[idx].lesen().clamp(-1.0, 1.0);
         let ly = wf_r.center().y - lv * (wf_r.height() * 0.38);
-        p.circle_filled(pos2(wf_r.right() - 8.0, ly), 3.0, theme::T_HI);
+        p.circle_filled(pos2(wf_r.right() - 8.0, ly), 3.0, theme::t_hi());
     }
     y += wf_h + theme::abstand::S;
 
@@ -2017,7 +2017,7 @@ fn lfo_inhalt(ui: &mut Ui, rect: Rect, id: Id, idx: usize, lfo: &mut SamplerLfo,
 
     if lfo.sync {
         let r0 = kr(0);
-        p.text(pos2(r0.center().x, r0.top() + 5.0), Align2::CENTER_CENTER, "Rate", theme::schrift(theme::FS_MIKRO), theme::T_3);
+        p.text(pos2(r0.center().x, r0.top() + 5.0), Align2::CENTER_CENTER, "Rate", theme::schrift(theme::FS_MIKRO), theme::t_3());
         let sr = Rect::from_min_size(pos2(r0.left(), r0.top() + 14.0), vec2(r0.width(), theme::H_S));
         if let Some(w) = bedien::auswahl(ui, sr, id.with("srate"), "LFO Sync-Rate", &LfoSyncRate::NAMEN, lfo.sync_rate as usize) {
             lfo.sync_rate = LfoSyncRate::aus_index(w);
@@ -2031,7 +2031,7 @@ fn lfo_inhalt(ui: &mut Ui, rect: Rect, id: Id, idx: usize, lfo: &mut SamplerLfo,
             sampler_param::lfo(idx, sampler_param::LFO_RATE_HZ),
             "Rate",
             &mut lfo.rate_hz,
-            theme::AKZENT,
+            theme::akzent(),
             false,
             gedimmt,
             |v| if v < 10.0 { format!("{} Hz", theme::zahl(v, 2)) } else { format!("{} Hz", theme::zahl(v, 1)) },
@@ -2045,7 +2045,7 @@ fn lfo_inhalt(ui: &mut Ui, rect: Rect, id: Id, idx: usize, lfo: &mut SamplerLfo,
         sampler_param::lfo(idx, sampler_param::LFO_FADE),
         "Fade",
         &mut lfo.fade_ms,
-        theme::KNOB_VALUE,
+        theme::knob_value(),
         true,
         gedimmt,
         |v| if v.abs() < 1.0 { "0 ms".into() } else if v.abs() >= 1000.0 { format!("{} s", theme::zahl(v / 1000.0, 1)) } else { format!("{} ms", v.round() as i32) },
@@ -2058,7 +2058,7 @@ fn lfo_inhalt(ui: &mut Ui, rect: Rect, id: Id, idx: usize, lfo: &mut SamplerLfo,
         sampler_param::lfo(idx, sampler_param::LFO_PHASE),
         "Phase",
         &mut lfo.phase_grad,
-        theme::KNOB_VALUE,
+        theme::knob_value(),
         false,
         gedimmt,
         |v| format!("{}°", v.round() as i32),
@@ -2144,7 +2144,7 @@ fn mod_matrix_inhalt(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung
 fn pitch_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: &Umfeld, stand: &mut FensterStand) {
     let (kopf, koerper) = spalten_rahmen(ui, rect);
     let p = ui.painter();
-    p.text(pos2(kopf.left() + theme::abstand::M, kopf.center().y), Align2::LEFT_CENTER, "PITCH", theme::schrift_semibold(theme::FS_KLEIN), theme::T_2);
+    p.text(pos2(kopf.left() + theme::abstand::M, kopf.center().y), Align2::LEFT_CENTER, "PITCH", theme::schrift_semibold(theme::FS_KLEIN), theme::t_2());
     let kt_r = Rect::from_min_size(pos2(kopf.right() - 48.0, kopf.center().y - theme::H_XS * 0.5), vec2(44.0, theme::H_XS));
     auto_schalter(ui, kt_r, id.with("kt"), "Key", "Pitch Key-Tracking", u, sampler_param::PITCH_KEY_TRACK, &mut e.pitch_key_tracking);
 
@@ -2157,19 +2157,19 @@ fn pitch_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: 
     let kh = 54.0;
     let kr = |col: usize, row: usize| Rect::from_min_size(pos2(koerper.left() + col as f32 * (kb + theme::abstand::XS), y_k + row as f32 * (kh + theme::abstand::XS)), vec2(kb, kh));
 
-    kleiner_regler(ui, kr(0, 0), id.with("grob"), u, sampler_param::PITCH_GROB, "Halbtöne", &mut e.pitch_grob, theme::AKZENT, true, u.umgangen, |v| {
+    kleiner_regler(ui, kr(0, 0), id.with("grob"), u, sampler_param::PITCH_GROB, "Halbtöne", &mut e.pitch_grob, theme::akzent(), true, u.umgangen, |v| {
         format!("{:+} st", v.round() as i32)
     });
-    kleiner_regler(ui, kr(1, 0), id.with("fein"), u, sampler_param::PITCH_FEIN, "Fein", &mut e.pitch_fein, theme::KNOB_VALUE, true, u.umgangen, |v| {
+    kleiner_regler(ui, kr(1, 0), id.with("fein"), u, sampler_param::PITCH_FEIN, "Fein", &mut e.pitch_fein, theme::knob_value(), true, u.umgangen, |v| {
         format!("{:+} ct", v.round() as i32)
     });
-    kleiner_regler(ui, kr(2, 0), id.with("glide"), u, sampler_param::PITCH_GLIDE, "Glide", &mut e.pitch_glide_ms, theme::KNOB_VALUE, false, u.umgangen, zeit_kurz);
+    kleiner_regler(ui, kr(2, 0), id.with("glide"), u, sampler_param::PITCH_GLIDE, "Glide", &mut e.pitch_glide_ms, theme::knob_value(), false, u.umgangen, zeit_kurz);
 
-    kleiner_regler(ui, kr(0, 1), id.with("penvt"), u, sampler_param::PITCH_ENV_TIEFE, "Hüllk.", &mut e.pitch_env_tiefe, theme::AKZENT, true, u.umgangen, |v| {
+    kleiner_regler(ui, kr(0, 1), id.with("penvt"), u, sampler_param::PITCH_ENV_TIEFE, "Hüllk.", &mut e.pitch_env_tiefe, theme::akzent(), true, u.umgangen, |v| {
         format!("{:+} st", v.round() as i32)
     });
     let mut bend = e.pitch_bend_bereich as f64;
-    kleiner_regler(ui, kr(1, 1), id.with("bend"), u, sampler_param::PITCH_BEND_BEREICH, "Bend", &mut bend, theme::KNOB_VALUE, false, u.umgangen, |v| {
+    kleiner_regler(ui, kr(1, 1), id.with("bend"), u, sampler_param::PITCH_BEND_BEREICH, "Bend", &mut bend, theme::knob_value(), false, u.umgangen, |v| {
         format!("±{}", v.round() as u8)
     });
     e.pitch_bend_bereich = bend.round().clamp(0.0, 24.0) as u8;
@@ -2184,7 +2184,7 @@ fn pitch_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: 
         sampler_param::env(0, sampler_param::ENV_VEL),
         "Anschlag",
         &mut e.pitch_env.vel,
-        theme::KNOB_VALUE,
+        theme::knob_value(),
         false,
         u.umgangen,
         |v| format!("{}%", (v * 100.0).round() as i32),
@@ -2203,13 +2203,13 @@ fn filter_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u:
         id.with("fan"),
         Zeichen::Power,
         if an { "Filter ausschalten" } else { "Filter einschalten" },
-        if an { theme::AKZENT } else { theme::T_3 },
+        if an { theme::akzent() } else { theme::t_3() },
     );
     if p_resp.clicked() {
         e.filter_an = !an;
         bedient(ui.ctx(), &p_resp, u.plugin_id, sampler_param::FILTER_AN, if an { 1.0 } else { 0.0 }, if !an { 1.0 } else { 0.0 });
     }
-    ui.painter().text(pos2(pr.right() + theme::abstand::XXS, kopf.center().y), Align2::LEFT_CENTER, "FILTER", theme::schrift_semibold(theme::FS_KLEIN), theme::T_2);
+    ui.painter().text(pos2(pr.right() + theme::abstand::XXS, kopf.center().y), Align2::LEFT_CENTER, "FILTER", theme::schrift_semibold(theme::FS_KLEIN), theme::t_2());
 
     let typ_r = Rect::from_min_max(pos2(pr.right() + 46.0, kopf.top() + 2.0), pos2(kopf.right() - theme::abstand::XS, kopf.bottom() - 2.0));
     if let Some(w) = bedien::auswahl(ui, typ_r, id.with("ftyp"), "Filtertyp", &SamplerFilterTyp::NAMEN, e.filter_typ as usize) {
@@ -2226,18 +2226,18 @@ fn filter_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u:
     let kh = 54.0;
     let kr = |col: usize, row: usize| Rect::from_min_size(pos2(koerper.left() + col as f32 * (kb + theme::abstand::XS), y_k + row as f32 * (kh + theme::abstand::XS)), vec2(kb, kh));
 
-    kleiner_regler(ui, kr(0, 0), id.with("cutoff"), u, sampler_param::FILTER_CUTOFF, "Cutoff", &mut e.filter_cutoff_hz, theme::AKZENT, false, gedimmt, freq_kurz);
-    kleiner_regler(ui, kr(1, 0), id.with("reso"), u, sampler_param::FILTER_RESO, "Reso", &mut e.filter_reso, theme::KNOB_VALUE, false, gedimmt, |v| {
+    kleiner_regler(ui, kr(0, 0), id.with("cutoff"), u, sampler_param::FILTER_CUTOFF, "Cutoff", &mut e.filter_cutoff_hz, theme::akzent(), false, gedimmt, freq_kurz);
+    kleiner_regler(ui, kr(1, 0), id.with("reso"), u, sampler_param::FILTER_RESO, "Reso", &mut e.filter_reso, theme::knob_value(), false, gedimmt, |v| {
         format!("{}%", (v * 100.0).round() as i32)
     });
-    kleiner_regler(ui, kr(2, 0), id.with("drive"), u, sampler_param::FILTER_DRIVE, "Drive", &mut e.filter_drive, theme::KNOB_VALUE, false, gedimmt, |v| {
+    kleiner_regler(ui, kr(2, 0), id.with("drive"), u, sampler_param::FILTER_DRIVE, "Drive", &mut e.filter_drive, theme::knob_value(), false, gedimmt, |v| {
         format!("{}%", (v * 100.0).round() as i32)
     });
 
-    kleiner_regler(ui, kr(0, 1), id.with("fenvt"), u, sampler_param::FILTER_ENV_TIEFE, "Hüllk.", &mut e.filter_env_tiefe, theme::AKZENT, true, gedimmt, |v| {
+    kleiner_regler(ui, kr(0, 1), id.with("fenvt"), u, sampler_param::FILTER_ENV_TIEFE, "Hüllk.", &mut e.filter_env_tiefe, theme::akzent(), true, gedimmt, |v| {
         format!("{:+}%", (v * 100.0).round() as i32)
     });
-    kleiner_regler(ui, kr(1, 1), id.with("fkey"), u, sampler_param::FILTER_KEYSCALE, "Key", &mut e.filter_keyscale, theme::KNOB_VALUE, false, gedimmt, |v| {
+    kleiner_regler(ui, kr(1, 1), id.with("fkey"), u, sampler_param::FILTER_KEYSCALE, "Key", &mut e.filter_keyscale, theme::knob_value(), false, gedimmt, |v| {
         format!("{}%", (v * 100.0).round() as i32)
     });
     kleiner_regler(
@@ -2248,7 +2248,7 @@ fn filter_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u:
         sampler_param::env(1, sampler_param::ENV_VEL),
         "Anschlag",
         &mut e.filter_env.vel,
-        theme::KNOB_VALUE,
+        theme::knob_value(),
         false,
         gedimmt,
         |v| format!("{}%", (v * 100.0).round() as i32),
@@ -2259,7 +2259,7 @@ fn filter_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u:
 
 fn amp_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: &Umfeld, stand: &mut FensterStand) {
     let (kopf, koerper) = spalten_rahmen(ui, rect);
-    ui.painter().text(pos2(kopf.left() + theme::abstand::M, kopf.center().y), Align2::LEFT_CENTER, "AMP", theme::schrift_semibold(theme::FS_KLEIN), theme::T_2);
+    ui.painter().text(pos2(kopf.left() + theme::abstand::M, kopf.center().y), Align2::LEFT_CENTER, "AMP", theme::schrift_semibold(theme::FS_KLEIN), theme::t_2());
 
     let poly_r = Rect::from_min_max(pos2(kopf.right() - 84.0, kopf.top() + 2.0), pos2(kopf.right() - theme::abstand::XS, kopf.bottom() - 2.0));
     if let Some(w) = bedien::auswahl(ui, poly_r, id.with("poly"), "Polyphonie", &PolyphonieWahl::NAMEN, e.amp_polyphonie as usize) {
@@ -2275,14 +2275,14 @@ fn amp_spalte(ui: &mut Ui, rect: Rect, id: Id, e: &mut SamplerEinstellung, u: &U
     let kh = 54.0;
     let kr = |col: usize, row: usize| Rect::from_min_size(pos2(koerper.left() + col as f32 * (kb + theme::abstand::XS), y_k + row as f32 * (kh + theme::abstand::XS)), vec2(kb, kh));
 
-    kleiner_regler(ui, kr(0, 0), id.with("pan"), u, sampler_param::AMP_PAN, "Pan", &mut e.amp_pan, theme::KNOB_VALUE, true, u.umgangen, |v| {
+    kleiner_regler(ui, kr(0, 0), id.with("pan"), u, sampler_param::AMP_PAN, "Pan", &mut e.amp_pan, theme::knob_value(), true, u.umgangen, |v| {
         let p = (v * 100.0).round() as i32;
         if p == 0 { "Mitte".into() } else if p < 0 { format!("L {}", -p) } else { format!("R {p}") }
     });
-    kleiner_regler(ui, kr(1, 0), id.with("avel"), u, sampler_param::env(2, sampler_param::ENV_VEL), "Anschlag", &mut e.amp_env.vel, theme::KNOB_VALUE, false, u.umgangen, |v| {
+    kleiner_regler(ui, kr(1, 0), id.with("avel"), u, sampler_param::env(2, sampler_param::ENV_VEL), "Anschlag", &mut e.amp_env.vel, theme::knob_value(), false, u.umgangen, |v| {
         format!("{} dB", theme::zahl(v, 0))
     });
-    kleiner_regler(ui, kr(2, 0), id.with("pegel"), u, sampler_param::AMP_PEGEL, "Pegel", &mut e.amp_pegel_db, theme::AKZENT, true, u.umgangen, |v| {
+    kleiner_regler(ui, kr(2, 0), id.with("pegel"), u, sampler_param::AMP_PEGEL, "Pegel", &mut e.amp_pegel_db, theme::akzent(), true, u.umgangen, |v| {
         if v <= -59.9 { "−∞ dB".into() } else { format!("{} dB", theme::zahl(v, 1)) }
     });
 
@@ -2315,16 +2315,16 @@ fn huellkurve_feld(
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
     let ppp = ui.pixels_per_point();
-    p.rect_filled(rect, theme::ecke_s(), theme::WELL);
-    p.rect_stroke(rect, theme::ecke_s(), theme::strich(ppp, theme::LINE), StrokeKind::Inside);
+    p.rect_filled(rect, theme::ecke_s(), theme::well());
+    p.rect_stroke(rect, theme::ecke_s(), theme::strich(ppp, theme::line()), StrokeKind::Inside);
 
     // Modus-Pille oben rechts (AD / AR / AHD / ADSR / AHDSR)
     let m_r = Rect::from_min_size(pos2(rect.right() - 42.0, rect.top() + theme::abstand::XXS), vec2(40.0, 14.0));
     let m_resp = ui.interact(m_r, id.with("emodus"), Sense::click());
     m_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Hüllkurven-Modus"));
     let mz = theme::Zustand::von(&m_resp);
-    p.rect_filled(m_r, theme::ecke_s(), if mz.hover { theme::CTL_HOVER } else { theme::CTL });
-    p.text(m_r.center(), Align2::CENTER_CENTER, HuellkurvenModus::NAMEN[env.modus as usize], theme::schrift_medium(theme::FS_MIKRO), if mz.hover { theme::T_HI } else { theme::T_2 });
+    p.rect_filled(m_r, theme::ecke_s(), if mz.hover { theme::ctl_hover() } else { theme::ctl() });
+    p.text(m_r.center(), Align2::CENTER_CENTER, HuellkurvenModus::NAMEN[env.modus as usize], theme::schrift_medium(theme::FS_MIKRO), if mz.hover { theme::t_hi() } else { theme::t_2() });
     if m_resp.clicked() {
         let neu = (env.modus as usize + 1) % HuellkurvenModus::ALLE.len();
         env.modus = HuellkurvenModus::aus_index(neu);
@@ -2382,9 +2382,9 @@ fn huellkurve_feld(
     let mut fuell = pfad.clone();
     fuell.push(pos2(pfad.last().unwrap().x, gy1));
     if !gedimmt {
-        p.add(egui::Shape::convex_polygon(fuell, theme::SAMPLER_KURVE_BG, Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(fuell, theme::sampler_kurve_bg(), Stroke::NONE));
     }
-    let farbe = if gedimmt { theme::T_3 } else { theme::AKZENT };
+    let farbe = if gedimmt { theme::t_3() } else { theme::akzent() };
     p.add(egui::Shape::line(pfad, theme::strich_stark(ppp, farbe)));
 
     // Ziehpunkte
@@ -2485,7 +2485,7 @@ fn kleiner_regler(
     let hilfe = sampler_param::name(param_id).unwrap_or_else(|| name.to_string());
     resp.widget_info(|| egui::WidgetInfo::slider(true, wert, &hilfe));
     let p = ui.painter();
-    p.text(pos2(rect.center().x, rect.top() + 5.0), Align2::CENTER_CENTER, name, theme::schrift(theme::FS_MIKRO), theme::T_3);
+    p.text(pos2(rect.center().x, rect.top() + 5.0), Align2::CENTER_CENTER, name, theme::schrift(theme::FS_MIKRO), theme::t_3());
     let txt = format(wert);
     widgets::text_gekuerzt(
         p,
@@ -2493,7 +2493,7 @@ fn kleiner_regler(
         Align2::CENTER_CENTER,
         &txt,
         theme::schrift(theme::FS_KLEIN),
-        if gedimmt { theme::T_3 } else if resp.hovered() || resp.dragged() { theme::T_HI } else { theme::T },
+        if gedimmt { theme::t_3() } else if resp.hovered() || resp.dragged() { theme::t_hi() } else { theme::t() },
     );
 }
 
@@ -2532,7 +2532,7 @@ fn zieh_wert_feld(
     let z = theme::Zustand::von(&resp);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
     let p = ui.painter();
-    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     let txt = format(wert);
     widgets::text_gekuerzt(p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::CENTER_CENTER, &txt, theme::schrift_medium(theme::FS_KLEIN), fg);
     resp.widget_info(|| egui::WidgetInfo::slider(true, wert, name));
@@ -2568,20 +2568,20 @@ fn bipolar_balken(ui: &mut Ui, rect: Rect, id: Id, u: &Umfeld, param_id: u32, la
     }
     let p = ui.painter();
     let ppp = ui.pixels_per_point();
-    p.rect_filled(rect, theme::ecke_s(), theme::WELL);
+    p.rect_filled(rect, theme::ecke_s(), theme::well());
     let cx = theme::snap(rect.center().x, ppp);
-    p.line_segment([pos2(cx, rect.top()), pos2(cx, rect.bottom())], theme::strich(ppp, theme::HAIR));
+    p.line_segment([pos2(cx, rect.top()), pos2(cx, rect.bottom())], theme::strich(ppp, theme::hair()));
     if v.abs() > 0.01 {
         let fx = cx + (v as f32) * (rect.width() * 0.5);
         let (x0, x1) = if fx >= cx { (cx, fx) } else { (fx, cx) };
-        p.rect_filled(Rect::from_x_y_ranges(x0..=x1, (rect.top() + 1.0)..=(rect.bottom() - 1.0)), theme::ecke_s(), if gedimmt { theme::T_3 } else { theme::AKZENT });
+        p.rect_filled(Rect::from_x_y_ranges(x0..=x1, (rect.top() + 1.0)..=(rect.bottom() - 1.0)), theme::ecke_s(), if gedimmt { theme::t_3() } else { theme::akzent() });
     }
     let txt = if label.is_empty() {
         format!("{:+}%", (v * 100.0).round() as i32)
     } else {
         format!("{label} {:+}%", (v * 100.0).round() as i32)
     };
-    p.text(rect.center(), Align2::CENTER_CENTER, txt, theme::schrift(theme::FS_MIKRO), if gedimmt { theme::T_3 } else { theme::T_HI });
+    p.text(rect.center(), Align2::CENTER_CENTER, txt, theme::schrift(theme::FS_MIKRO), if gedimmt { theme::t_3() } else { theme::t_hi() });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2649,20 +2649,20 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
     sample_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Kette Sample laden"));
     let sz = theme::Zustand::von(&sample_resp);
     let (sbg, sfg) = theme::knopf_farben(theme::Knopf::Normal, sz);
-    p.rect_filled(sample_r, theme::ecke_m(), if e.sample.is_some() { sbg.unwrap_or(theme::WELL) } else { sbg.unwrap_or(theme::CTL) });
+    p.rect_filled(sample_r, theme::ecke_m(), if e.sample.is_some() { sbg.unwrap_or(theme::well()) } else { sbg.unwrap_or(theme::ctl()) });
     widgets::text_gekuerzt(
         &p,
         sample_r.shrink2(vec2(theme::abstand::M, 0.0)),
         Align2::LEFT_CENTER,
         &name,
         theme::schrift(theme::FS_NEBEN),
-        if e.sample.is_some() && !u.umgangen { sfg } else { theme::T_3 },
+        if e.sample.is_some() && !u.umgangen { sfg } else { theme::t_3() },
     );
     if sample_resp.clicked() {
         aktion_melden(&ctx, SamplerAktion::Dateidialog { plugin_id: u.plugin_id.to_string(), art: ImportArt::Original });
     }
     if stimmen > 0 {
-        p.text(pos2(r.right(), r.top() + kopf_h * 0.5), Align2::RIGHT_CENTER, format!("{stimmen} St."), theme::schrift_medium(theme::FS_KLEIN), theme::AKZENT);
+        p.text(pos2(r.right(), r.top() + kopf_h * 0.5), Align2::RIGHT_CENTER, format!("{stimmen} St."), theme::schrift_medium(theme::FS_KLEIN), theme::akzent());
     }
 
     // --- Wie viele Reglerreihen passen?
@@ -2681,14 +2681,14 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
     let wf_r = Rect::from_min_max(pos2(r.left(), mod_r.bottom() + vgap), pos2(r.right(), (r.bottom() - unten_h).max(mod_r.bottom() + vgap + 24.0)));
     let wf_resp = ui.interact(wf_r, id.with("welle"), Sense::click_and_drag());
     wf_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kette Sampler Wellenform"));
-    p.rect_filled(wf_r, theme::ecke_m(), theme::WELL);
+    p.rect_filled(wf_r, theme::ecke_m(), theme::well());
 
     // Ablage von Sample/Datei direkt auf die Kurzfassung
     let zieh_leiste = egui::DragAndDrop::payload::<Ziehgut>(&ctx).filter(|g| matches!(&**g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
     let maus = ctx.pointer_latest_pos();
     let dnd_ueber = zieh_leiste.is_some() && maus.is_some_and(|m| wf_r.contains(m));
     if dnd_ueber {
-        p.rect_stroke(wf_r, theme::ecke_m(), theme::strich_stark(ppp, theme::AKZENT), StrokeKind::Inside);
+        p.rect_stroke(wf_r, theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
         if crate::spuren::losgelassen(&ctx) && let Some(gut) = zieh_leiste.as_deref() {
             match gut {
                 Ziehgut::Sample(s) => {
@@ -2721,7 +2721,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
                 let x = wf_r.left() + px as f32 + 0.5;
                 let y0 = (cy - hi * amp).clamp(wf_r.top(), wf_r.bottom());
                 let y1 = (cy - lo * amp).clamp(wf_r.top(), wf_r.bottom()).max(y0 + 1.0);
-                p.line_segment([pos2(x, y0), pos2(x, y1)], theme::strich(ppp, if aktiv { theme::SAMPLER_WELLE } else { theme::SAMPLER_WELLE_AUS }));
+                p.line_segment([pos2(x, y0), pos2(x, y1)], theme::strich(ppp, if aktiv { theme::sampler_welle() } else { theme::sampler_welle_aus() }));
             }
         }
         let sx = theme::snap(x_von(e.start), ppp);
@@ -2732,15 +2732,15 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
         if ex < wf_r.right() {
             p.rect_filled(Rect::from_min_max(pos2(ex, wf_r.top()), wf_r.max), 0.0, theme::SAMPLER_FADE_BG);
         }
-        p.line_segment([pos2(sx, wf_r.top()), pos2(sx, wf_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
-        p.line_segment([pos2(ex, wf_r.top()), pos2(ex, wf_r.bottom())], theme::strich_stark(ppp, theme::AKZENT));
+        p.line_segment([pos2(sx, wf_r.top()), pos2(sx, wf_r.bottom())], theme::strich_stark(ppp, theme::akzent()));
+        p.line_segment([pos2(ex, wf_r.top()), pos2(ex, wf_r.bottom())], theme::strich_stark(ppp, theme::akzent()));
         // Live-Abspielköpfe
         if let Some(g) = u.geteilt {
             for kopf in &g.anzeige.sampler.abspielkoepfe {
                 let pos = kopf.lesen() as f64;
                 if (0.0..=1.0).contains(&pos) {
                     let x = theme::snap(x_von(pos), ppp);
-                    p.line_segment([pos2(x, wf_r.top()), pos2(x, wf_r.bottom())], theme::strich_stark(ppp, theme::T_HI));
+                    p.line_segment([pos2(x, wf_r.top()), pos2(x, wf_r.bottom())], theme::strich_stark(ppp, theme::t_hi()));
                 }
             }
         }
@@ -2773,7 +2773,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
             ctx.data_mut(|d| d.remove::<bool>(z_id));
         }
     } else {
-        p.text(wf_r.center(), Align2::CENTER_CENTER, if dnd_ueber { "Loslassen zum Laden" } else { "Sample ablegen oder klicken" }, theme::schrift(theme::FS_KLEIN), if dnd_ueber { theme::AKZENT } else { theme::T_3 });
+        p.text(wf_r.center(), Align2::CENTER_CENTER, if dnd_ueber { "Loslassen zum Laden" } else { "Sample ablegen oder klicken" }, theme::schrift(theme::FS_KLEIN), if dnd_ueber { theme::akzent() } else { theme::t_3() });
         if wf_resp.clicked() {
             aktion_melden(&ctx, SamplerAktion::Dateidialog { plugin_id: u.plugin_id.to_string(), art: ImportArt::Original });
         }
@@ -2797,7 +2797,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
                     hilfe: "Kette Tonhöhe",
                     bereich: b,
                     modell: e.pitch_grob,
-                    farbe: theme::KNOB_VALUE,
+                    farbe: theme::knob_value(),
                     zweipolig: true,
                     gedimmt: u.umgangen,
                     ersatz: None,
@@ -2823,7 +2823,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
                     hilfe: "Kette Filter",
                     bereich: b,
                     modell: e.filter_cutoff_hz,
-                    farbe: theme::AKZENT,
+                    farbe: theme::akzent(),
                     zweipolig: false,
                     gedimmt: !e.filter_an || u.umgangen,
                     ersatz: None,
@@ -2846,7 +2846,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
                     hilfe: "Kette Resonanz",
                     bereich: b,
                     modell: e.filter_reso,
-                    farbe: theme::AKZENT,
+                    farbe: theme::akzent(),
                     zweipolig: false,
                     gedimmt: !e.filter_an || u.umgangen,
                     ersatz: None,
@@ -2869,7 +2869,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
                     hilfe: "Kette Pegel",
                     bereich: b,
                     modell: e.amp_pegel_db,
-                    farbe: theme::KNOB_VALUE,
+                    farbe: theme::knob_value(),
                     zweipolig: true,
                     gedimmt: u.umgangen,
                     ersatz: None,
@@ -2905,7 +2905,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
                         hilfe,
                         bereich: b,
                         modell: val,
-                        farbe: theme::KNOB_VALUE,
+                        farbe: theme::knob_value(),
                         zweipolig: false,
                         gedimmt: u.umgangen,
                         ersatz: None,

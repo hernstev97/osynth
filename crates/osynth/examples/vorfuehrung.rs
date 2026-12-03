@@ -300,20 +300,20 @@ fn untertitel(ui: &mut egui::Ui, kapitel: &str, text: &str) {
     let r = ctx.content_rect();
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("untertitel")));
     let font = theme::schrift_medium(19.0);
-    let g = p.layout(text.to_string(), font, theme::T_HI, r.width() - 200.0);
-    let kg = (!kapitel.is_empty()).then(|| p.layout_no_wrap(kapitel.to_string(), theme::schrift_semibold(13.0), theme::AMBER));
+    let g = p.layout(text.to_string(), font, theme::t_hi(), r.width() - 200.0);
+    let kg = (!kapitel.is_empty()).then(|| p.layout_no_wrap(kapitel.to_string(), theme::schrift_semibold(13.0), theme::amber()));
     let kh = kg.as_ref().map(|k| k.size().y + 6.0).unwrap_or(0.0);
     let b = g.size().x.max(kg.as_ref().map(|k| k.size().x).unwrap_or(0.0)) + 40.0;
     let h = g.size().y + kh + 26.0;
     let rect = egui::Rect::from_center_size(pos2(r.center().x, r.max.y - 60.0 - h / 2.0), vec2(b, h));
     p.rect_filled(rect, 8.0, egui::Color32::from_rgba_unmultiplied(12, 12, 13, 235));
-    p.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, theme::CTL_HI), egui::StrokeKind::Inside);
+    p.rect_stroke(rect, 8.0, egui::Stroke::new(1.0, theme::ctl_hi()), egui::StrokeKind::Inside);
     let mut y = rect.min.y + 13.0;
     if let Some(k) = kg {
-        p.galley(pos2(rect.center().x - k.size().x / 2.0, y), k, theme::AMBER);
+        p.galley(pos2(rect.center().x - k.size().x / 2.0, y), k, theme::amber());
         y += kh;
     }
-    p.galley(pos2(rect.center().x - g.size().x / 2.0, y), g, theme::T_HI);
+    p.galley(pos2(rect.center().x - g.size().x / 2.0, y), g, theme::t_hi());
 }
 
 fn drehbuch(f: &mut Film, material: &Path) {

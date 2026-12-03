@@ -150,7 +150,7 @@ pub fn beschriftung(text: &str, ersatz: Option<&str>) -> String {
 /// Dezenter Hinweis im Feld, dass gerade ein Ersatz gilt: ein kleiner Bernstein-Punkt links
 /// vom Wert, dessen linke Kante bei `x` liegt.
 pub fn ersatz_punkt(p: &egui::Painter, x: f32, y: f32) {
-    p.circle_filled(egui::pos2(x - 7.0, y), 2.5, theme::AMBER);
+    p.circle_filled(egui::pos2(x - 7.0, y), 2.5, theme::amber());
 }
 
 /// Text im Feld. Ohne Audio-Server: „Kein Audio“.
@@ -195,7 +195,7 @@ pub fn menue(ui: &mut Ui, art: SpurArt, e: &Eingang, g: &Geraete) -> Option<Eing
     ui.spacing_mut().item_spacing.y = 0.0;
     if !g.verbunden {
         malen::menue_titel(ui, "Kein Audio");
-        ui.add(egui::Label::new(egui::RichText::new("OSYNTH ist nicht mit dem Audio-Server (PipeWire) verbunden. Die Eingänge erscheinen hier, sobald die Verbindung steht.").font(theme::schrift(theme::FS_TEXT)).color(theme::T_2)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new("OSYNTH ist nicht mit dem Audio-Server (PipeWire) verbunden. Die Eingänge erscheinen hier, sobald die Verbindung steht.").font(theme::schrift(theme::FS_TEXT)).color(theme::t_2())).wrap());
         return None;
     }
     match art {
@@ -306,7 +306,7 @@ fn menue_hinweis(ui: &mut Ui, text: &str) {
     egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 5 }).show(ui, |ui| {
         // linksbündig: im Menü (Blocksatz-Layout) zöge egui die Wörter sonst auseinander
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(theme::FS_NEBEN)).color(theme::T_2)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(text).font(theme::schrift(theme::FS_NEBEN)).color(theme::t_2())).wrap());
         });
     });
 }
@@ -316,10 +316,10 @@ fn kanal_knopf(ui: &mut Ui, text: &str, an: bool, groesse: egui::Vec2) -> egui::
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, text));
     let z = theme::Zustand::von(&resp).an(an);
     let (bg, fg) = if an {
-        (theme::farbe_im_zustand(theme::AKZENT, z), theme::AKZENT_TEXT)
+        (theme::farbe_im_zustand(theme::akzent(), z), theme::akzent_text())
     } else {
         let (b, f) = theme::knopf_farben(theme::Knopf::Normal, z);
-        (b.unwrap_or(theme::CTL), f)
+        (b.unwrap_or(theme::ctl()), f)
     };
     ui.painter().rect_filled(r, theme::ecke_m(), bg);
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, theme::schrift(theme::FS_TEXT), fg);

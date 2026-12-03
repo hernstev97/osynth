@@ -107,15 +107,15 @@ pub fn lra(kurz: &[f32]) -> Option<f32> {
 }
 
 fn kv(p: &egui::Painter, r: Rect, links: &str, rechts: &str) {
-    p.text(r.left_center(), Align2::LEFT_CENTER, links, theme::schrift(theme::FS_TEXT), theme::T_2);
-    p.text(r.right_center(), Align2::RIGHT_CENTER, rechts, theme::schrift_medium(theme::FS_TEXT), theme::T);
+    p.text(r.left_center(), Align2::LEFT_CENTER, links, theme::schrift(theme::FS_TEXT), theme::t_2());
+    p.text(r.right_center(), Align2::RIGHT_CENTER, rechts, theme::schrift_medium(theme::FS_TEXT), theme::t());
 }
 
 fn feld(ui: &Ui, rect: Rect, titel: &str) -> (egui::Painter, Rect) {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, theme::ecke_l(), theme::HEAD);
+    p.rect_filled(rect, theme::ecke_l(), theme::head());
     let innen = Rect::from_x_y_ranges(rect.left() + theme::abstand::L..=rect.right() - theme::abstand::L, rect.top() + theme::abstand::L..=rect.bottom() - theme::abstand::L);
-    p.text(innen.left_top() + vec2(0.0, theme::abstand::M), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TEXT), theme::T_HI);
+    p.text(innen.left_top() + vec2(0.0, theme::abstand::M), Align2::LEFT_CENTER, titel, theme::schrift_semibold(theme::FS_TEXT), theme::t_hi());
     (p, innen)
 }
 
@@ -159,11 +159,11 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     let wert_schrift = if hat_wert { theme::schrift_medium(theme::FS_LOGO) } else { theme::schrift_medium(theme::FS_ZAHL) };
-    let wert_farbe = if hat_wert { theme::T_HI } else if kz.hover { theme::T } else { theme::T_2 };
+    let wert_farbe = if hat_wert { theme::t_hi() } else if kz.hover { theme::t() } else { theme::t_2() };
     let gross = p.text(pos2(innen.left(), wert_r.center().y), Align2::LEFT_CENTER, lufs_text(status.lufs_integriert), wert_schrift, wert_farbe);
     let einheit_y = if hat_wert { gross.bottom() - theme::abstand::S } else { wert_r.center().y + theme::abstand::XXS };
     let einheit_anker = if hat_wert { Align2::LEFT_BOTTOM } else { Align2::LEFT_CENTER };
-    p.text(pos2(gross.right() + theme::abstand::S, einheit_y), einheit_anker, "LUFS integriert", theme::schrift(theme::FS_TEXT), theme::T_3);
+    p.text(pos2(gross.right() + theme::abstand::S, einheit_y), einheit_anker, "LUFS integriert", theme::schrift(theme::FS_TEXT), theme::t_3());
     if klick.clicked() {
         engine.befehl(Befehl::LautheitZuruecksetzen);
         ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Verlauf>(vid).alle.clear());
@@ -172,7 +172,7 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
 
     // Verlauf
     let kurve = Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width(), 64.0));
-    p.rect_filled(kurve, theme::ecke_m(), theme::WELL);
+    p.rect_filled(kurve, theme::ecke_m(), theme::well());
     let y_von = |l: f32| {
         let t = ((l - KURVE_OBEN) / (KURVE_UNTEN - KURVE_OBEN)).clamp(0.0, 1.0);
         kurve.top() + t * kurve.height()
@@ -182,7 +182,7 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
         let ly = widgets::linie_lage(y_von(status.lufs_integriert), ppp);
         let mut x = kurve.left();
         while x < kurve.right() {
-            p.line_segment([pos2(x, ly), pos2((x + 2.0).min(kurve.right()), ly)], theme::strich(ppp, theme::T_3));
+            p.line_segment([pos2(x, ly), pos2((x + 2.0).min(kurve.right()), ly)], theme::strich(ppp, theme::t_3()));
             x += 5.0;
         }
     }
@@ -195,7 +195,7 @@ pub fn lautheit(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine) {
             .enumerate()
             .map(|(i, l)| pos2(start + i as f32 * schritt, if l.is_finite() { y_von(*l) } else { kurve.bottom() }))
             .collect();
-        p.add(egui::Shape::line(punkte, Stroke::new(1.4, theme::KNOB_VALUE)));
+        p.add(egui::Shape::line(punkte, Stroke::new(1.4, theme::knob_value())));
     }
     y += 64.0 + theme::abstand::L;
 
@@ -224,20 +224,20 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
 
     let (p, innen) = feld(ui, rect, "Ausgangsschutz");
     let mut y = innen.top() + theme::H_XS + theme::abstand::M;
-    let (farbe, text) = if ausgeloest { (theme::RED, "Ausgelöst") } else { (theme::GREEN, "Bereit") };
+    let (farbe, text) = if ausgeloest { (theme::red(), "Ausgelöst") } else { (theme::green(), "Bereit") };
     p.circle_filled(pos2(innen.left() + theme::abstand::XS, y + theme::H_S / 2.0), theme::abstand::XS, farbe);
-    p.text(pos2(innen.left() + theme::abstand::XL, y + theme::H_S / 2.0), Align2::LEFT_CENTER, text, theme::schrift_semibold(theme::FS_TITEL), theme::T_HI);
+    p.text(pos2(innen.left() + theme::abstand::XL, y + theme::H_S / 2.0), Align2::LEFT_CENTER, text, theme::schrift_semibold(theme::FS_TITEL), theme::t_hi());
     y += theme::H_S + theme::abstand::L;
 
     if let Schutz::Ausgeloest { grund } = &status.schutz {
-        let galley = p.layout(grund.clone(), theme::schrift(theme::FS_TEXT), theme::T, innen.width());
+        let galley = p.layout(grund.clone(), theme::schrift(theme::FS_TEXT), theme::t(), innen.width());
         let h = galley.size().y;
-        p.galley(pos2(innen.left(), y), galley, theme::T);
+        p.galley(pos2(innen.left(), y), galley, theme::t());
         y += h + theme::abstand::M;
         let knopf = Rect::from_min_size(pos2(innen.left(), y), vec2(innen.width().min(148.0), theme::H_M));
         let resp = ui.interact(knopf, zid.with("frei"), Sense::click());
         let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp));
-        p.rect_filled(knopf, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+        p.rect_filled(knopf, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
         p.text(knopf.center(), Align2::CENTER_CENTER, "Ausgang freigeben", theme::schrift_medium(theme::FS_TEXT), fg);
         if resp.clicked() {
             engine.befehl(Befehl::SchutzZuruecksetzen);
@@ -256,7 +256,7 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
 
     // Kopfhörer-Modus: einheitlicher Kippschalter wie in Einstellungen, Bibliothek und Drummer
     let z = zeile(y);
-    p.text(z.left_center(), Align2::LEFT_CENTER, "Kopfhörer-Modus", theme::schrift(theme::FS_TEXT), theme::T_2);
+    p.text(z.left_center(), Align2::LEFT_CENTER, "Kopfhörer-Modus", theme::schrift(theme::FS_TEXT), theme::t_2());
     let schalter = Rect::from_min_size(pos2(z.right() - 30.0, z.center().y - 8.0), vec2(30.0, 16.0));
     let r = ui
         .interact(schalter.expand2(vec2(theme::abstand::XS, theme::abstand::XXS)), zid.with("kh"), Sense::click())
@@ -272,7 +272,7 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
     // Deckel: ziehen (Umschalt fein), Mausrad, Doppelklick = −12 dB (feste Pillenbreite gegen Wackeln)
     let z = zeile(y);
     let gedimmt = !kh.an;
-    p.text(z.left_center(), Align2::LEFT_CENTER, "Lautstärkedeckel", theme::schrift(theme::FS_TEXT), if gedimmt { theme::T_3 } else { theme::T_2 });
+    p.text(z.left_center(), Align2::LEFT_CENTER, "Lautstärkedeckel", theme::schrift(theme::FS_TEXT), if gedimmt { theme::t_3() } else { theme::t_2() });
     let dtext = format!("{} dB", widgets::db_zahl(kh.deckel_db));
     let max_b = widgets::textbreite(ui, "−40,0 dB", theme::schrift_medium(theme::FS_TEXT));
     let feld_r = Rect::from_min_size(pos2(z.right() - max_b - theme::abstand::L, z.center().y - theme::H_S / 2.0), vec2(max_b + theme::abstand::L, theme::H_S));
@@ -288,7 +288,7 @@ pub fn ausgangsschutz(ui: &mut Ui, rect: Rect, status: &Status, engine: &Engine)
         }
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
     }
-    p.text(pos2(z.right() - theme::abstand::XS, z.center().y), Align2::RIGHT_CENTER, dtext, theme::schrift_medium(theme::FS_TEXT), if gedimmt { theme::T_3 } else if dz.hover || dz.gedrueckt { theme::T_HI } else { theme::T });
+    p.text(pos2(z.right() - theme::abstand::XS, z.center().y), Align2::RIGHT_CENTER, dtext, theme::schrift_medium(theme::FS_TEXT), if gedimmt { theme::t_3() } else if dz.hover || dz.gedrueckt { theme::t_hi() } else { theme::t() });
     let fein = ui.input(|i| i.modifiers.shift);
     if r.dragged() {
         // 0,5 dB je 4 px, fein je 20 px; Zwischenwert merken, damit kleine Bewegungen zählen

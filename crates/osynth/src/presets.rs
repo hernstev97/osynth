@@ -506,7 +506,7 @@ pub fn band_vorlagen_popup(ui: &mut Ui, aktuell: &MbBand, eingabe_id: Id) -> Opt
                 if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
                     ui.painter().rect_filled(zr, theme::ecke_m(), bg);
                 }
-                let fg = if z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
+                let fg = if z.hover || z.gedrueckt { theme::t_hi() } else { theme::t() };
                 malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), fg);
                 if r.clicked() {
                     geladen = band_laden(name).ok();
@@ -519,7 +519,7 @@ pub fn band_vorlagen_popup(ui: &mut Ui, aktuell: &MbBand, eingabe_id: Id) -> Opt
                     ui.painter().rect_filled(dr, theme::ecke_m(), bg);
                 }
                 let (m, s) = (dr.center(), 3.5);
-                let f = if dz.hover || dz.gedrueckt { theme::RED } else { theme::T_3 };
+                let f = if dz.hover || dz.gedrueckt { theme::red() } else { theme::t_3() };
                 ui.painter().line_segment([m + vec2(-s, -s), m + vec2(s, s)], theme::strich_stark(ui.pixels_per_point(), f));
                 ui.painter().line_segment([m + vec2(-s, s), m + vec2(s, -s)], theme::strich_stark(ui.pixels_per_point(), f));
                 if dr_resp.clicked() {
@@ -547,7 +547,7 @@ pub fn band_vorlagen_popup(ui: &mut Ui, aktuell: &MbBand, eingabe_id: Id) -> Opt
     });
     ui.horizontal(|ui| {
         ui.add_space(theme::abstand::M);
-        ui.label(egui::RichText::new(format!("„{BAND_STANDARD}“ gilt für neue Bänder")).font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+        ui.label(egui::RichText::new(format!("„{BAND_STANDARD}“ gilt für neue Bänder")).font(theme::schrift(theme::FS_NEBEN)).color(theme::t_3()));
     });
     if sichern {
         let _ = band_sichern(name.trim(), aktuell);
@@ -572,17 +572,17 @@ pub fn eigen_preset_knopf(ui: &mut Ui, rect: Rect, id: Id, pl: &mut Plugin) {
     let p = ui.painter();
     let z = theme::Zustand::von(&resp).an(offen);
     let bg = if z.gedrueckt {
-        theme::WELL
+        theme::well()
     } else if z.hover || offen {
-        theme::mischen(theme::WELL, theme::WEISS, 0.05)
+        theme::mischen(theme::well(), theme::WEISS, 0.05)
     } else {
-        theme::WELL
+        theme::well()
     };
     p.rect_filled(rect, theme::ecke_m(), bg);
     if offen || z.hover {
-        malen::rahmen(p, rect, theme::RADIUS_M, if offen { theme::AKZENT } else { theme::HAIR });
+        malen::rahmen(p, rect, theme::RADIUS_M, if offen { theme::akzent() } else { theme::hair() });
     }
-    p.text(rect.left_center() + vec2(theme::abstand::M, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(theme::FS_TEXT), theme::T_3);
+    p.text(rect.left_center() + vec2(theme::abstand::M, 0.0), Align2::LEFT_CENTER, "Preset", theme::schrift(theme::FS_TEXT), theme::t_3());
     let pfeil = Rect::from_center_size(pos2(rect.right() - theme::abstand::L, rect.center().y), vec2(theme::ICON_M, theme::ICON_M));
     widgets::text_gekuerzt(
         p,
@@ -590,9 +590,9 @@ pub fn eigen_preset_knopf(ui: &mut Ui, rect: Rect, id: Id, pl: &mut Plugin) {
         Align2::LEFT_CENTER,
         label,
         theme::schrift(theme::FS_TEXT),
-        if aktiv.is_some() { theme::T } else { theme::T_2 },
+        if aktiv.is_some() { theme::t() } else { theme::t_2() },
     );
-    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::T_HI } else { theme::T_2 });
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
 
     egui::Popup::menu(&resp)
         .frame(malen::menue_rahmen())
@@ -636,7 +636,7 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
                 if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
                     ui.painter().rect_filled(zr, theme::ecke_m(), bg);
                 }
-                let fg = if ist_aktiv { theme::AKZENT } else if z.hover || z.gedrueckt { theme::T_HI } else { theme::T };
+                let fg = if ist_aktiv { theme::akzent() } else if z.hover || z.gedrueckt { theme::t_hi() } else { theme::t() };
                 malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), fg);
                 if r.clicked() {
                     if pl.eigen.is_some() {
@@ -656,7 +656,7 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
                     ui.painter().rect_filled(dr, theme::ecke_m(), bg);
                 }
                 let (m, s) = (dr.center(), 3.5);
-                let f = if dz.hover || dz.gedrueckt { theme::RED } else { theme::T_3 };
+                let f = if dz.hover || dz.gedrueckt { theme::red() } else { theme::t_3() };
                 ui.painter().line_segment([m + vec2(-s, -s), m + vec2(s, s)], egui::Stroke::new(1.4, f));
                 ui.painter().line_segment([m + vec2(-s, s), m + vec2(s, -s)], egui::Stroke::new(1.4, f));
                 if dr_resp.clicked() {
@@ -668,7 +668,7 @@ pub fn geraet_preset_popup(ui: &mut Ui, pl: &mut Plugin, eingabe_id: Id) {
         ui.add_space(theme::abstand::XS);
         ui.horizontal(|ui| {
             ui.add_space(theme::abstand::M);
-            ui.label(egui::RichText::new("Noch keine eigenen Presets").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+            ui.label(egui::RichText::new("Noch keine eigenen Presets").font(theme::schrift(theme::FS_NEBEN)).color(theme::t_3()));
         });
         ui.add_space(theme::abstand::XS);
     }
@@ -733,7 +733,7 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
                 ui.add_space(theme::abstand::XS);
                 ui.horizontal(|ui| {
                     ui.add_space(theme::abstand::M);
-                    ui.label(egui::RichText::new("Noch keine Ketten gesichert").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+                    ui.label(egui::RichText::new("Noch keine Ketten gesichert").font(theme::schrift(theme::FS_NEBEN)).color(theme::t_3()));
                 });
                 ui.add_space(theme::abstand::XS);
             } else {
@@ -747,7 +747,7 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
                         if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
                             ui.painter().rect_filled(zr, theme::ecke_m(), bg);
                         }
-                        malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), if z.hover || z.gedrueckt { theme::T_HI } else { theme::T });
+                        malen::text_in(ui.painter(), zr.shrink2(vec2(theme::abstand::M, 0.0)), name, theme::schrift(theme::FS_BASIS), if z.hover || z.gedrueckt { theme::t_hi() } else { theme::t() });
                         if resp.on_hover_text("Klick ersetzt die Geräte-Kette dieses Kanals").clicked() {
                             melden(ui.ctx(), PresetAktion::KetteLaden { kanal: kanal_id.clone(), name: name.clone(), anhaengen: false });
                             ui.close();
@@ -773,7 +773,7 @@ pub fn ketten_knopf(ui: &mut Ui, projekt: &Projekt, auswahl: &Auswahl) {
                             ui.painter().rect_filled(dr, theme::ecke_m(), bg);
                         }
                         let (m, s) = (dr.center(), 3.5);
-                        let f = if dz.hover || dz.gedrueckt { theme::RED } else { theme::T_3 };
+                        let f = if dz.hover || dz.gedrueckt { theme::red() } else { theme::t_3() };
                         ui.painter().line_segment([m + vec2(-s, -s), m + vec2(s, s)], egui::Stroke::new(1.4, f));
                         ui.painter().line_segment([m + vec2(-s, s), m + vec2(s, -s)], egui::Stroke::new(1.4, f));
                         if dr_resp.on_hover_text("Gespeicherte Kette löschen").clicked() {

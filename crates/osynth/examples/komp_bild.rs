@@ -135,13 +135,13 @@ fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 let u = Umfeld { plugin_id: "bild", geteilt: z.geteilt.as_deref(), sidechain_gewaehlt: z.sidechain, umgangen: z.umgangen };
                 if z.kurz {
                     // wie in der Geräte-Kette: Gerät 294 breit, Kopf 30, Körper darunter
-                    ui.painter().rect_filled(ganz, 0.0, theme::PANEL);
+                    ui.painter().rect_filled(ganz, 0.0, theme::panel());
                     let geraet = egui::Rect::from_min_size(ganz.min + vec2(8.0, 8.0), vec2(kompressor::KURZ_BREITE, ganz.height() - 16.0));
-                    ui.painter().rect_filled(geraet, 4.0, theme::HEAD);
+                    ui.painter().rect_filled(geraet, 4.0, theme::head());
                     let kopf = egui::Rect::from_min_size(geraet.min, vec2(geraet.width(), 30.0));
-                    ui.painter().rect_filled(kopf, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, osynth::widgets::GERAET_KOPF);
-                    osynth::widgets::icon(ui.painter(), egui::Rect::from_center_size(kopf.left_center() + vec2(17.0, 0.0), vec2(14.0, 14.0)), osynth::widgets::Icon::Power, theme::AMBER);
-                    ui.painter().text(kopf.left_center() + vec2(32.0, 0.0), egui::Align2::LEFT_CENTER, "Kompressor", theme::schrift_semibold(12.5), theme::T_HI);
+                    ui.painter().rect_filled(kopf, egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 }, osynth::widgets::geraet_kopf());
+                    osynth::widgets::icon(ui.painter(), egui::Rect::from_center_size(kopf.left_center() + vec2(17.0, 0.0), vec2(14.0, 14.0)), osynth::widgets::Icon::Power, theme::amber());
+                    ui.painter().text(kopf.left_center() + vec2(32.0, 0.0), egui::Align2::LEFT_CENTER, "Kompressor", theme::schrift_semibold(12.5), theme::t_hi());
                     let koerper = egui::Rect::from_min_max(geraet.min + vec2(10.0, 40.0), geraet.max - vec2(10.0, 10.0));
                     kompressor::kurz(&mut ui, koerper, &mut z.e, &u);
                 } else {

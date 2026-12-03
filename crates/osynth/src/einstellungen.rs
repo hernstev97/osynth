@@ -64,6 +64,9 @@ pub struct Einstellungen {
     /// Zählung. Vorgabe bis zu Stevens Entscheidung: wie das Vorbild.
     #[serde(default = "eq_guete_vorgabe")]
     pub eq_guete: osynth_modell::EqGueteZaehlung,
+    /// Farbthema der Oberfläche: `NachtAlu` (Standard) oder `AluHell` (live umschaltbar).
+    #[serde(default, deserialize_with = "thema_nachsichtig")]
+    pub thema: crate::theme::OberflaechenThema,
 }
 
 fn eq_guete_vorgabe() -> osynth_modell::EqGueteZaehlung {
@@ -76,6 +79,11 @@ fn eq_guete_vorgabe() -> osynth_modell::EqGueteZaehlung {
 fn werkzeug_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::arrangement::Werkzeug>, D::Error> {
     let wert = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(wert).ok())
+}
+
+fn thema_nachsichtig<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::theme::OberflaechenThema, D::Error> {
+    let wert = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(wert).unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,6 +128,7 @@ impl Default for Einstellungen {
             werkzeug_links: None,
             werkzeug_strg: None,
             eq_guete: eq_guete_vorgabe(),
+            thema: crate::theme::OberflaechenThema::default(),
         }
     }
 }
@@ -258,6 +267,20 @@ mod tests {
         assert_eq!(eigen.eq_guete, EqGueteZaehlung::Eigen);
         let wieder: Einstellungen = serde_json::from_str(&serde_json::to_string(&eigen).unwrap()).unwrap();
         assert_eq!(wieder.eq_guete, EqGueteZaehlung::Eigen);
+    }
+
+    #[test]
+    fn thema_standard_und_nachsichtig() {
+        use crate::theme::OberflaechenThema;
+        assert_eq!(Einstellungen::default().thema, OberflaechenThema::NachtAlu);
+        let alt: Einstellungen = serde_json::from_str(r#"{"kopfhoerer":true}"#).unwrap();
+        assert_eq!(alt.thema, OberflaechenThema::NachtAlu);
+        let hell: Einstellungen = serde_json::from_str(r#"{"thema":"alu-hell"}"#).unwrap();
+        assert_eq!(hell.thema, OberflaechenThema::AluHell);
+        let wieder: Einstellungen = serde_json::from_str(&serde_json::to_string(&hell).unwrap()).unwrap();
+        assert_eq!(wieder.thema, OberflaechenThema::AluHell);
+        let fremd: Einstellungen = serde_json::from_str(r#"{"thema":"unbekannt"}"#).unwrap();
+        assert_eq!(fremd.thema, OberflaechenThema::NachtAlu);
     }
 
     #[test]

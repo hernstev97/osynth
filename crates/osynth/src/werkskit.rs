@@ -233,9 +233,9 @@ pub fn zeilen_menue(ui: &mut egui::Ui, wahl: &mut KitArt, clip_id: &str, aktione
             let z = crate::theme::Zustand::von(&resp);
             let (bg, fg) = crate::theme::knopf_farben(crate::theme::Knopf::Still, z);
             if let Some(bg) = bg {
-                ui.painter().rect_filled(r, crate::theme::ecke_m(), if z.gedrueckt { bg } else { crate::theme::CTL_HOVER });
+                ui.painter().rect_filled(r, crate::theme::ecke_m(), if z.gedrueckt { bg } else { crate::theme::ctl_hover() });
             }
-            ui.painter().text(egui::pos2(r.min.x + crate::theme::abstand::M, r.center().y), egui::Align2::LEFT_CENTER, rolle.name(), crate::theme::schrift(crate::theme::FS_BASIS), if z.hover || z.gedrueckt { fg } else { crate::theme::T });
+            ui.painter().text(egui::pos2(r.min.x + crate::theme::abstand::M, r.center().y), egui::Align2::LEFT_CENTER, rolle.name(), crate::theme::schrift(crate::theme::FS_BASIS), if z.hover || z.gedrueckt { fg } else { crate::theme::t() });
             if resp.on_hover_text(format!("{} aus dem Kit „{}“ als neue Zeile ({})", rolle.name(), name(*wahl), crate::bearbeiten::notenname(ton(*rolle)))).clicked() {
                 aktionen.push(Aktion::Kit(KitAktion::Zeile { clip: clip_id.to_string(), art: *wahl, rolle: *rolle }));
                 ui.close();

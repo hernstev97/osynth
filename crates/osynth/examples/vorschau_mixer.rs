@@ -189,7 +189,7 @@ impl eframe::App for Vorschau {
         let status = self.status();
         self.engine.projekt(&self.projekt);
 
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::APP)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::app())).show(ui, |ui| {
             let voll = ui.max_rect();
             let kette = self.reiter == UntenReiter::Geraete;
             let unten_h = if kette { theme::UNTEN_KETTE_H } else { theme::UNTEN_H };
@@ -203,22 +203,22 @@ impl eframe::App for Vorschau {
                 Align2::LEFT_CENTER,
                 "OSYNTH  Vorschau Paket C2",
                 theme::schrift_bold(17.0),
-                theme::T_HI,
+                theme::t_hi(),
             );
 
             // --- Arrangement-Panel: nur die Spurköpfe (Rest ist Paket C1)
             panel(ui, arr);
             let p = ui.painter().clone();
             let bar = Rect::from_min_size(arr.min, vec2(arr.width(), theme::WERKZEUG_H));
-            p.rect_filled(bar, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, theme::HEAD);
-            widgets::linie_h(&p, arr.left(), arr.right(), bar.bottom() - 0.5, theme::LINE);
-            p.text(bar.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(13.0), theme::T_HI);
+            p.rect_filled(bar, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, theme::head());
+            widgets::linie_h(&p, arr.left(), arr.right(), bar.bottom() - 0.5, theme::line());
+            p.text(bar.left_center() + vec2(10.0, 0.0), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(13.0), theme::t_hi());
             let koepfe = Rect::from_x_y_ranges(arr.left() + 1.0..=arr.left() + theme::SPURKOPF_B, bar.bottom()..=arr.bottom() - 1.0);
-            widgets::linie_v(&p, koepfe.right() - 0.5, koepfe.top(), koepfe.bottom(), theme::LINE);
+            widgets::linie_v(&p, koepfe.right() - 0.5, koepfe.top(), koepfe.bottom(), theme::line());
             let hh = Rect::from_min_size(koepfe.min, vec2(koepfe.width() - 1.0, 40.0));
-            p.rect_filled(hh, 0.0, theme::HEAD);
-            widgets::linie_h(&p, hh.left(), hh.right(), hh.bottom() - 0.5, theme::LINE);
-            p.text(hh.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, format!("{} Spuren", self.projekt.spuren.len()), theme::schrift(12.0), theme::T_3);
+            p.rect_filled(hh, 0.0, theme::head());
+            widgets::linie_h(&p, hh.left(), hh.right(), hh.bottom() - 0.5, theme::line());
+            p.text(hh.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, format!("{} Spuren", self.projekt.spuren.len()), theme::schrift(12.0), theme::t_3());
             let mut kopf_ui = ui.new_child(egui::UiBuilder::new().max_rect(koepfe));
             kopf_ui.set_clip_rect(koepfe);
             let osynth_modell::Projekt { spuren, busse, .. } = &mut self.projekt;
@@ -240,15 +240,15 @@ impl eframe::App for Vorschau {
                 Align2::CENTER_CENTER,
                 "Arrangement: Paket C1",
                 theme::schrift(13.0),
-                theme::T_3,
+                theme::t_3(),
             );
             panel_rand(ui, arr);
 
             // --- unteres Panel
             panel(ui, unten);
             let bh = Rect::from_min_size(unten.min, vec2(unten.width(), 40.0));
-            p.rect_filled(bh, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, theme::HEAD);
-            widgets::linie_h(&p, unten.left(), unten.right(), bh.bottom() - 0.5, theme::LINE);
+            p.rect_filled(bh, egui::CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, theme::head());
+            widgets::linie_h(&p, unten.left(), unten.right(), bh.bottom() - 0.5, theme::line());
             let mut kopf = ui.new_child(egui::UiBuilder::new().max_rect(bh.shrink2(vec2(10.0, 7.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
             kopf.spacing_mut().item_spacing.x = 12.0;
             let teile = [
@@ -265,7 +265,7 @@ impl eframe::App for Vorschau {
             }
             match self.reiter {
                 UntenReiter::Mixer => {
-                    kopf.label(egui::RichText::new(mixer::kopf_info(&self.projekt)).color(theme::T_2));
+                    kopf.label(egui::RichText::new(mixer::kopf_info(&self.projekt)).color(theme::t_2()));
                     kopf.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         mixer::kopf_rechts(ui, &mut self.projekt);
                     });
@@ -273,8 +273,8 @@ impl eframe::App for Vorschau {
                 UntenReiter::Geraete => {
                     if let Some((name, rest)) = geraete::kopf_info_mit_cpu(&self.projekt, &self.auswahl, &status) {
                         let mut job = egui::text::LayoutJob::default();
-                        job.append(&name, 0.0, egui::TextFormat::simple(theme::schrift_semibold(13.0), theme::T_HI));
-                        job.append(&format!(" · {rest}"), 0.0, egui::TextFormat::simple(theme::schrift(13.0), theme::T_2));
+                        job.append(&name, 0.0, egui::TextFormat::simple(theme::schrift_semibold(13.0), theme::t_hi()));
+                        job.append(&format!(" · {rest}"), 0.0, egui::TextFormat::simple(theme::schrift(13.0), theme::t_2()));
                         kopf.label(job);
                     }
                 }
@@ -287,7 +287,7 @@ impl eframe::App for Vorschau {
                 UntenReiter::Mixer => mixer::mixer(&mut inhalt_ui, &mut self.projekt, &status, &self.engine, &mut self.auswahl),
                 UntenReiter::Geraete => geraete::geraete(&mut inhalt_ui, &mut self.projekt, &status, &self.engine, &mut self.auswahl),
                 UntenReiter::Editor => {
-                    inhalt_ui.painter().text(inhalt.center(), Align2::CENTER_CENTER, "Editor: Paket C1", theme::schrift(13.0), theme::T_3);
+                    inhalt_ui.painter().text(inhalt.center(), Align2::CENTER_CENTER, "Editor: Paket C1", theme::schrift(13.0), theme::t_3());
                 }
             }
             panel_rand(ui, unten);
@@ -296,7 +296,7 @@ impl eframe::App for Vorschau {
 }
 
 fn panel(ui: &egui::Ui, r: Rect) {
-    ui.painter().rect_filled(r, theme::PANEL_RADIUS, theme::PANEL);
+    ui.painter().rect_filled(r, theme::PANEL_RADIUS, theme::panel());
 }
 
 /// Rand und runde Ecken über den Inhalt legen (F: `overflow: hidden` mit Radius 6).
@@ -316,10 +316,10 @@ fn panel_rand(ui: &egui::Ui, r: Rect) {
             let a = start - std::f32::consts::FRAC_PI_4 + std::f32::consts::FRAC_PI_2 * i as f32 / 8.0;
             pts.push(mitte + vec2(a.cos(), a.sin()) * rad);
         }
-        p.add(egui::Shape::convex_polygon(pts, theme::APP, egui::Stroke::NONE));
+        p.add(egui::Shape::convex_polygon(pts, theme::app(), egui::Stroke::NONE));
     }
     let lb = widgets::linienbreite(ui.pixels_per_point());
-    p.rect_stroke(r.shrink(lb / 2.0), rad, egui::Stroke::new(lb, theme::LINE), egui::StrokeKind::Middle);
+    p.rect_stroke(r.shrink(lb / 2.0), rad, egui::Stroke::new(lb, theme::line()), egui::StrokeKind::Middle);
     let _ = Sense::hover();
 }
 

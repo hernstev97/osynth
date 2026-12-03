@@ -113,7 +113,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
             hilfe: "Gain",
             bereich: gain_b,
             modell: w.gain_db,
-            farbe: theme::AMBER,
+            farbe: theme::amber(),
             zweipolig: true,
             gedimmt: u.umgangen,
             ersatz: gain_txt.as_deref(),
@@ -136,7 +136,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
             hilfe: "Stereo-Breite",
             bereich: breite_b,
             modell: w.breite,
-            farbe: theme::KNOB_VALUE,
+            farbe: theme::knob_value(),
             zweipolig: true,
             gedimmt: u.umgangen || w.mono,
             ersatz: if w.mono { Some("Mono") } else { None },
@@ -160,7 +160,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
             hilfe: "Balance",
             bereich: bal_b,
             modell: w.balance,
-            farbe: theme::KNOB_VALUE,
+            farbe: theme::knob_value(),
             zweipolig: true,
             gedimmt: u.umgangen,
             ersatz: Some(&bal_txt),
@@ -172,7 +172,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
 
     // Trennlinie
     let y_linie1 = y0 + REGLER_H + luecke;
-    widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie1, theme::HAIR);
+    widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie1, theme::hair());
 
     // 2. Schalter-Zeile: Mono, Ø L, Ø R, L ↔ R, DC
     let y1 = y_linie1 + luecke;
@@ -202,7 +202,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
             hilfe: "Bass-Mono Frequenz",
             bereich: hz_b,
             modell: w.bass_mono_hz,
-            farbe: theme::AKZENT,
+            farbe: theme::akzent(),
             zweipolig: false,
             gedimmt: u.umgangen || !w.bass_mono,
             ersatz: None,
@@ -216,9 +216,9 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
     let korr_h = if eng { 24.0 } else { 32.0 };
     let y_linie2 = (inhalt.bottom() - korr_h).max(y2 + REGLER_H + theme::abstand::S);
     if y_linie2 + theme::abstand::XL <= inhalt.bottom() + 2.0 {
-        widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie2, theme::HAIR);
+        widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie2, theme::hair());
         let korr_y = y_linie2 + theme::abstand::S;
-        p.text(pos2(inhalt.left(), korr_y + 5.0), Align2::LEFT_CENTER, "Korrelation", theme::schrift(theme::FS_NEBEN), theme::T_3);
+        p.text(pos2(inhalt.left(), korr_y + 5.0), Align2::LEFT_CENTER, "Korrelation", theme::schrift(theme::FS_NEBEN), theme::t_3());
         let korr_val = if u.umgangen { 0.0 } else { stand.korr };
         let korr_text = if korr_val > 0.005 {
             format!("+{}", theme::zahl(korr_val as f64, 2))
@@ -236,19 +236,19 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
 
 fn korr_farbe(k: f32) -> Color32 {
     if k < -0.05 {
-        theme::RED
+        theme::red()
     } else if k < 0.2 {
-        theme::AMBER
+        theme::amber()
     } else {
-        theme::GREEN
+        theme::green()
     }
 }
 
 fn korrelation_zeichnen(p: &egui::Painter, rect: Rect, korr: f32, umgangen: bool) {
     let ppp = p.pixels_per_point();
-    p.rect_filled(rect, theme::ecke_s(), theme::WELL);
+    p.rect_filled(rect, theme::ecke_s(), theme::well());
     let cx = theme::snap(rect.center().x, ppp);
-    p.line_segment([pos2(cx, rect.top()), pos2(cx, rect.bottom())], theme::strich(ppp, theme::HAIR));
+    p.line_segment([pos2(cx, rect.top()), pos2(cx, rect.bottom())], theme::strich(ppp, theme::hair()));
     if !umgangen {
         let k = korr.clamp(-1.0, 1.0);
         let x = cx + k * (rect.width() * 0.5);
@@ -265,7 +265,7 @@ fn pegel_zeichnen(p: &egui::Painter, rect: Rect, l: f32, r: f32, umgangen: bool)
     let b = ((bereich.width() - theme::abstand::XS) * 0.5).max(6.0);
     for (i, (label, val)) in [("L", l), ("R", r)].into_iter().enumerate() {
         let col = Rect::from_min_size(pos2(bereich.left() + i as f32 * (b + theme::abstand::XS), bereich.top()), vec2(b, bereich.height()));
-        p.text(pos2(col.center().x, rect.top() + 6.0), Align2::CENTER_CENTER, label, theme::schrift(theme::FS_KLEIN), theme::T_3);
+        p.text(pos2(col.center().x, rect.top() + 6.0), Align2::CENTER_CENTER, label, theme::schrift(theme::FS_KLEIN), theme::t_3());
         let anteil = if umgangen { 0.0 } else { widgets::pegel_anteil(widgets::lin_zu_db(val)) };
         widgets::pegel_senkrecht(p, col, anteil, 0.0);
     }

@@ -35,8 +35,8 @@ pub const FANG_TRANSIENTE: f32 = 10.0;
 /// Griff oben am Marker (Breite, Höhe in Punkten)
 pub const GRIFF: (f32, f32) = (7.0, 5.0);
 /// Gestauchte Bereiche grün, gestreckte orange (Logic)
-pub const FARBE_GESTAUCHT: Color32 = theme::GREEN;
-pub const FARBE_GESTRECKT: Color32 = theme::AMBER;
+pub fn farbe_gestaucht() -> Color32 { theme::green() }
+pub fn farbe_gestreckt() -> Color32 { theme::amber() }
 
 // ------------------------------------------------------------------ Transienten
 
@@ -452,7 +452,7 @@ fn zeichnen_mit(pa: &Painter, lage: &Lage, tr: Option<&SampleTransienten>, hell:
         if (f - 1.0).abs() < 1e-3 {
             continue;
         }
-        let farbe = if f < 1.0 { FARBE_GESTAUCHT } else { FARBE_GESTRECKT };
+        let farbe = if f < 1.0 { farbe_gestaucht() } else { farbe_gestreckt() };
         lage.bereiche(z0, z1, |x0, x1| {
             pa.rect_filled(Rect::from_min_max(pos2(x0, r.max.y - streifen), pos2(x1, r.max.y)), 0.0, farbe.gamma_multiply(0.85));
         });
@@ -467,7 +467,7 @@ fn zeichnen_mit(pa: &Painter, lage: &Lage, tr: Option<&SampleTransienten>, hell:
     // Marker: helle Linie mit Griff oben
     for m in &lage.flex.punkte {
         let aktiv = hell.is_some_and(|h| (h - m.quelle_s).abs() < 1e-9);
-        let farbe = if aktiv { theme::AMBER } else { theme::T_HI };
+        let farbe = if aktiv { theme::amber() } else { theme::t_hi() };
         lage.xs(m.ziel_s, |x| {
             let b = (2.0 * ppp).round() / ppp;
             let x0 = crate::malen::px(x - b / 2.0, ppp);

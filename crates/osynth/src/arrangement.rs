@@ -220,7 +220,7 @@ pub struct ArrDaten<'a> {
 
 /// Farben eines Clips wie in F (Kopf, Körper, Inhalt).
 pub fn clip_farben(c: Color32, stumm: bool) -> (Color32, Color32, Color32) {
-    let c = if stumm { theme::T_3 } else { c };
+    let c = if stumm { theme::t_3() } else { c };
     (schattieren(c, -0.18), schattieren(c, -0.45), schattieren(c, 0.6))
 }
 
@@ -304,7 +304,7 @@ impl Arrangement {
         self.zeilen = Zeilen::mit_unterspuren(hoehen);
         let ppp = ui.ctx().pixels_per_point();
         let p = ui.painter().with_clip_rect(rect);
-        p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::PANEL);
+        p.rect_filled(rect, CornerRadius::same(theme::PANEL_RADIUS as u8), theme::panel());
         let innen = rect.shrink(1.0);
         let werkzeug_r = Rect::from_min_size(innen.min, vec2(innen.width(), theme::WERKZEUG_H));
         let spurkopf_b = if theme::vorschlag("spurkopf-kompakt") { 316.0 } else { theme::SPURKOPF_B };
@@ -347,8 +347,8 @@ impl Arrangement {
         self.t_menue_zeigen(ui.ctx());
 
         // Trennlinien und Rand
-        malen::hstrich(&p, innen.min.x, innen.max.x, werkzeug_r.max.y - 1.0, theme::LINE);
-        malen::vstrich(&p, koepfe_r.max.x - 1.0, koepfe_r.min.y, koepfe_r.max.y, theme::LINE);
+        malen::hstrich(&p, innen.min.x, innen.max.x, werkzeug_r.max.y - 1.0, theme::line());
+        malen::vstrich(&p, koepfe_r.max.x - 1.0, koepfe_r.min.y, koepfe_r.max.y, theme::line());
         malen::panel_rand(&p, rect);
     }
 
@@ -585,10 +585,10 @@ impl Arrangement {
 
     fn werkzeugleiste(&mut self, ui: &mut egui::Ui, r: Rect, ppp: f32) {
         let p = ui.painter().with_clip_rect(r);
-        p.rect_filled(r, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::HEAD);
+        p.rect_filled(r, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::head());
         let cy = r.center().y;
         let mut x = r.min.x + theme::abstand::L;
-        let t = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        let t = p.text(pos2(x, cy), Align2::LEFT_CENTER, "Arrangement", theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
         x = t.max.x + theme::abstand::XL;
         // zwei Werkzeugmenüs wie Logic (OSY-54): Linksklick und Strg+Klick
         x = self.werkzeug_knoepfe(ui, x, cy) + theme::abstand::M;
@@ -606,7 +606,7 @@ impl Arrangement {
         let tipp = format!("Tempo-Spur und Taktart über den Spuren ein- und ausblenden ({})", crate::tasten::text(Taste::GlobaleSpuren));
         // wie der Knopf „A Automation“ (Entscheidung 36): Kürzel und Name, an = Bernstein
         let mut seg = Segment::text(format!("{}  Tempo", crate::tasten::text(Taste::GlobaleSpuren))).an(self.tempospur.sichtbar).tipp(tipp);
-        seg.an_flaeche = Some((theme::AMBER, theme::AMBER_TEXT));
+        seg.an_flaeche = Some((theme::amber(), theme::amber_text()));
         let (rs, _) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + theme::abstand::M, cy), GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
             self.tempospur.umschalten();
@@ -627,15 +627,15 @@ impl Arrangement {
         if resp.drag_stopped() {
             self.ziehen = None;
         }
-        p.rect_filled(tr, theme::ecke_s(), theme::CTL_HI);
-        p.text(pos2(tr.min.x - theme::abstand::M, cy), Align2::RIGHT_CENTER, "Zoom", theme::schrift(theme::FS_TEXT), theme::T_3);
+        p.rect_filled(tr, theme::ecke_s(), theme::ctl_hi());
+        p.text(pos2(tr.min.x - theme::abstand::M, cy), Align2::RIGHT_CENTER, "Zoom", theme::schrift(theme::FS_TEXT), theme::t_3());
         let kx = tr.min.x + 110.0 * self.achse.regler();
         let knopf_farbe = if resp.dragged() || resp.is_pointer_button_down_on() {
-            theme::AKZENT
+            theme::akzent()
         } else if resp.hovered() {
-            theme::T_HI
+            theme::t_hi()
         } else {
-            theme::T
+            theme::t()
         };
         p.circle_filled(pos2(kx, cy), 5.5, knopf_farbe);
     }
@@ -685,7 +685,7 @@ impl Arrangement {
 
     fn lineal(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, aktionen: &mut Vec<Aktion>) {
         let pa = ui.painter().with_clip_rect(r);
-        pa.rect_filled(r, 0.0, theme::HEAD);
+        pa.rect_filled(r, 0.0, theme::head());
         let zk = p.zeitkarte();
         let t = &zk;
         let x0 = r.min.x;
@@ -705,12 +705,12 @@ impl Arrangement {
                 continue;
             }
             let sr = Rect::from_min_max(pos2(bx(m.position), r.min.y), pos2(bx(e), r.min.y + 18.0));
-            pa.rect_filled(sr, 0.0, theme::SECTION);
-            malen::vstrich(&pa, sr.max.x - 1.0, sr.min.y, sr.max.y, theme::HEAD);
+            pa.rect_filled(sr, 0.0, theme::section());
+            malen::vstrich(&pa, sr.max.x - 1.0, sr.min.y, sr.max.y, theme::head());
             if self.abschnitt_umbenennen.as_ref().is_some_and(|(id, _)| id == &m.id) {
                 continue;
             }
-            malen::text_in(&pa, Rect::from_min_max(pos2(sr.min.x + theme::abstand::S, sr.min.y), pos2(sr.max.x - theme::abstand::S, sr.max.y)), &m.name, theme::schrift_semibold(theme::FS_NEBEN), theme::T);
+            malen::text_in(&pa, Rect::from_min_max(pos2(sr.min.x + theme::abstand::S, sr.min.y), pos2(sr.max.x - theme::abstand::S, sr.max.y)), &m.name, theme::schrift_semibold(theme::FS_NEBEN), theme::t());
         }
 
         // Taktzahlen und Schlagstriche
@@ -727,7 +727,7 @@ impl Arrangement {
         if zeige_schlaege {
             for tk in &sichtbare {
                 for q in 1..tk.taktart.zaehler {
-                    malen::vstrich(&pa, bx(tk.anfang + q as f64 * tk.zaehlzeit()), r.min.y + 28.0, r.min.y + 33.0, theme::HAIR);
+                    malen::vstrich(&pa, bx(tk.anfang + q as f64 * tk.zaehlzeit()), r.min.y + 28.0, r.min.y + 33.0, theme::hair());
                 }
             }
         }
@@ -735,17 +735,17 @@ impl Arrangement {
             let x = bx(tk.anfang);
             // ein Takt mit Taktartwechsel bekommt immer seine Zahl
             if (tk.nummer - 1) % takt_schritt == 0 {
-                malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::CTL_HI);
-                pa.text(pos2(x + theme::abstand::S, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(theme::FS_NEBEN), theme::T_2);
+                malen::vstrich(&pa, x, r.min.y + 20.0, r.min.y + 33.0, theme::ctl_hi());
+                pa.text(pos2(x + theme::abstand::S, r.min.y + 20.0 + 5.5), Align2::LEFT_CENTER, tk.nummer.to_string(), theme::schrift(theme::FS_NEBEN), theme::t_2());
             }
         }
         // Loop-Bereich (nur wenn Cycle an, wie Logic)
         let l = p.loop_bereich;
         if l.an {
             let lr = Rect::from_min_max(pos2(bx(l.start), r.min.y + 33.0), pos2(bx(l.ende), r.max.y));
-            pa.rect_filled(malen::px_rect(lr, pa.pixels_per_point()), 0.0, theme::AMBER);
+            pa.rect_filled(malen::px_rect(lr, pa.pixels_per_point()), 0.0, theme::amber());
         }
-        malen::hstrich(&pa, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
+        malen::hstrich(&pa, r.min.x, r.max.x, r.max.y - 1.0, theme::line());
 
         // Bedienung
         let resp = ui.interact(r, Id::unique("arr-lineal"), Sense::click_and_drag());
@@ -861,8 +861,8 @@ impl Arrangement {
                 return;
             };
             let er = Rect::from_min_size(pos2(bx(m.position) + 2.0, r.min.y + 1.0), vec2(160.0, 16.0));
-            let te = egui::TextEdit::singleline(puffer).font(theme::schrift_semibold(theme::FS_NEBEN)).frame(egui::Frame::NONE).margin(egui::Margin::symmetric(5, 1)).text_color(theme::T_HI);
-            pa.rect_filled(er, theme::ecke_s(), theme::CTL_HI);
+            let te = egui::TextEdit::singleline(puffer).font(theme::schrift_semibold(theme::FS_NEBEN)).frame(egui::Frame::NONE).margin(egui::Margin::symmetric(5, 1)).text_color(theme::t_hi());
+            pa.rect_filled(er, theme::ecke_s(), theme::ctl_hi());
             let r2 = ui.put(er, te);
             r2.request_focus();
             if r2.lost_focus() {
@@ -881,7 +881,7 @@ impl Arrangement {
 
     fn koepfe(&mut self, ui: &mut egui::Ui, r: Rect, p: &mut Projekt, st: &Status, auswahl: &mut Auswahl, aktionen: &mut Vec<Aktion>) {
         let pa = ui.painter().with_clip_rect(r);
-        pa.rect_filled(r, 0.0, theme::PANEL);
+        pa.rect_filled(r, 0.0, theme::panel());
         let kopf = Rect::from_min_size(r.min, vec2(r.width() - 1.0, 40.0));
         // unter dem Kopf „n Spuren“ liegt links die globale Spur (OSY-23), dann die Spurköpfe
         let zeilen = Rect::from_min_max(pos2(r.min.x, kopf.max.y + self.tempospur.hoehe()), pos2(r.max.x - 1.0, r.max.y));
@@ -927,7 +927,7 @@ impl Arrangement {
                 }
                 self.kopf_geklickt = Some(spur.id.clone());
             }
-            malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+            malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::line());
             // Höhe der Spur: am unteren Rand ziehen (Logic); Doppelklick setzt zurück
             let rand = Rect::from_min_max(pos2(zr.min.x, zr.max.y - 3.0), pos2(zr.max.x, zr.max.y + 3.0));
             let rr = kind.interact(rand, Id::unique(("arr-spurhoehe", spur.id.as_str())), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
@@ -1075,7 +1075,7 @@ impl Arrangement {
                 let gewaehlt = crate::mixer::KanalId::Bus(bus.id.clone()).ist_ausgewaehlt(auswahl);
                 let badge = if bus.ist_return { "Return" } else { "Bus" };
                 let resp = crate::spurkopf::kanalkopf(&mut kind, zr, &bus.id, &bus.name, badge, Some(bus.farbe), &mut bus.kanal, st, gewaehlt, false);
-                malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+                malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::line());
                 if resp.clicked() || resp.secondary_clicked() {
                     crate::mixer::KanalId::Bus(bus.id.clone()).auswaehlen(auswahl);
                     auswahl.clips.clear();
@@ -1098,7 +1098,7 @@ impl Arrangement {
                 let zr = Rect::from_min_size(pos2(zeilen.min.x, y), vec2(zeilen.width(), h - 1.0));
                 let gewaehlt = crate::mixer::KanalId::Master.ist_ausgewaehlt(auswahl);
                 let resp = crate::spurkopf::kanalkopf(&mut kind, zr, crate::automation::MASTER, "Master", "Master", None, &mut p.master, st, gewaehlt, true);
-                malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::LINE);
+                malen::hstrich(&pa, zr.min.x, zr.max.x, zr.max.y, theme::line());
                 if resp.clicked() || resp.secondary_clicked() {
                     crate::mixer::KanalId::Master.auswaehlen(auswahl);
                     auswahl.clips.clear();
@@ -1114,10 +1114,10 @@ impl Arrangement {
             }
         }
         // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
-        pa.rect_filled(kopf, 0.0, theme::HEAD);
-        malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::LINE);
+        pa.rect_filled(kopf, 0.0, theme::head());
+        malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::line());
         let text = if anzahl == 1 { "1 Spur".to_string() } else { format!("{anzahl} Spuren") };
-        pa.text(pos2(kopf.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), theme::T_3);
+        pa.text(pos2(kopf.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), theme::t_3());
         let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - theme::abstand::L - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
         egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
             ui.set_min_width(220.0);
@@ -1196,19 +1196,26 @@ impl Arrangement {
         let sichtbar_a = self.achse.links;
         let sichtbar_e = self.achse.schlag(r.width());
 
-        // gewählte Spur hinterlegen (inkl. Bus- und Master-Spuren am Ende, OSY-64)
+        // Spur-Streifen (wechselnde Zeilenhelligkeit im A-Design, gewählte Spur hervorgehoben)
         for (i, s) in p.spuren.iter().enumerate() {
             let h = zl.h(i);
             if h <= 0.0 {
                 continue;
             }
-            if auswahl.ist_spur_gewaehlt(&s.id) {
-                let y = r.min.y + zl.y(i) - self.scroll_y;
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, theme::SPUR_AKTIV);
-            } else if s.ist_ordner() {
-                let y = r.min.y + zl.y(i) - self.scroll_y;
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, theme::ORDNER_SPUR);
+            let y = r.min.y + zl.y(i) - self.scroll_y;
+            if y > r.max.y || y + h < r.min.y {
+                continue;
             }
+            let bg = if auswahl.ist_spur_gewaehlt(&s.id) {
+                theme::spur_aktiv()
+            } else if s.ist_ordner() {
+                theme::ordner_spur()
+            } else if i % 2 == 1 {
+                theme::lane_alt()
+            } else {
+                theme::lane()
+            };
+            pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, bg);
         }
         {
             let mut zi = p.spuren.len();
@@ -1223,9 +1230,9 @@ impl Arrangement {
                     continue;
                 }
                 let bg = if crate::mixer::KanalId::Bus(b.id.clone()).ist_ausgewaehlt(auswahl) {
-                    theme::SPUR_AKTIV
+                    theme::spur_aktiv()
                 } else {
-                    crate::widgets::ZUG_BUS
+                    crate::widgets::zug_bus()
                 };
                 pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, bg);
             }
@@ -1234,9 +1241,9 @@ impl Arrangement {
                 let h = zl.h(zi);
                 if h > 0.0 && y <= r.max.y && y + h >= r.min.y {
                     let bg = if crate::mixer::KanalId::Master.ist_ausgewaehlt(auswahl) {
-                        theme::SPUR_AKTIV
+                        theme::spur_aktiv()
                     } else {
-                        crate::widgets::ZUG_MASTER
+                        crate::widgets::zug_master()
                     };
                     pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), h - 1.0)), 0.0, bg);
                 }
@@ -1251,7 +1258,7 @@ impl Arrangement {
             }
             let y = r.min.y + zl.y(i + 1) - self.scroll_y - 1.0;
             if y >= r.min.y - 1.0 && y <= r.max.y {
-                malen::hstrich(&pa, r.min.x, r.max.x, y, theme::LINE);
+                malen::hstrich(&pa, r.min.x, r.max.x, y, theme::line());
             }
         }
         // Ruhiger Hinweis auf Bus-/Master-Zeilen, solange Unterspuren (Taste A) zu sind
@@ -1265,7 +1272,7 @@ impl Arrangement {
                         Align2::LEFT_CENTER,
                         "Automation mit A einblenden",
                         theme::schrift(theme::FS_NEBEN),
-                        theme::T_3.gamma_multiply(0.75),
+                        theme::t_3().gamma_multiply(0.75),
                     );
                 }
             }
@@ -1310,7 +1317,7 @@ impl Arrangement {
             let spur_farbe = spur.farbe;
             let ist_eingefroren = spur.ist_eingefroren();
             if ist_eingefroren {
-                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, theme::EIS.gamma_multiply(0.05));
+                pa.rect_filled(Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zh - 1.0)), 0.0, theme::eis().gamma_multiply(0.05));
             }
             for c in &spur.clips {
                 if c.position + c.laenge < sichtbar_a || c.position > sichtbar_e {
@@ -1336,7 +1343,7 @@ impl Arrangement {
                     pa.rect_filled(
                         Rect::from_min_size(cr.min, vec2(cr.width(), 2.0)),
                         CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 },
-                        theme::EIS,
+                        theme::eis(),
                     );
                 }
             }
@@ -1353,9 +1360,9 @@ impl Arrangement {
                     continue;
                 }
                 let cr = malen::px_rect(cr, ppp);
-                pa.rect_filled(cr, theme::ecke_s(), schattieren(theme::RED, -0.45));
+                pa.rect_filled(cr, theme::ecke_s(), schattieren(theme::red(), -0.45));
                 let kopf = Rect::from_min_size(cr.min, vec2(cr.width(), 17.0f32.min(cr.height())));
-                pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 }, theme::RED);
+                pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 }, theme::red());
                 malen::text_in(&pa.with_clip_rect(cr.intersect(pa.clip_rect())), Rect::from_min_max(pos2(kopf.min.x + theme::abstand::S, kopf.min.y), kopf.max), &format!("{} (Aufnahme)", spur.name), theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
             }
         }
@@ -1896,15 +1903,15 @@ impl Arrangement {
                     Ziehgut::Muster(_) | Ziehgut::Stil(_) => p.spuren[i].art == SpurArt::Midi,
                 };
                 if !passt {
-                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::T_3), StrokeKind::Inside);
+                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::t_3()), StrokeKind::Inside);
                     ctx.set_cursor_icon(CursorIcon::NotAllowed);
                 } else {
-                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+                    pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::amber()), StrokeKind::Inside);
                 }
                 if passt && matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_) | Ziehgut::Muster(_) | Ziehgut::Stil(_)) {
                     let x = self.x_von(schlag);
                     if x >= self.spuren_rect.min.x {
-                        malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::AMBER);
+                        malen::vlinie(&pa, x, zr.min.y, zr.max.y, theme::amber());
                     }
                 }
             }
@@ -2031,10 +2038,10 @@ impl Arrangement {
         let y = r.min.y + zl.y(i) - self.scroll_y;
         let zr = Rect::from_min_size(pos2(r.min.x, y), vec2(r.width(), zl.h(i) - 1.0));
         if i < p.spuren.len() {
-            pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::AMBER), StrokeKind::Inside);
+            pa.rect_stroke(zr, 0.0, Stroke::new(2.0, theme::amber()), StrokeKind::Inside);
             if !nur_spur {
                 let x = r.min.x + self.achse.x(self.raster.einrasten(self.achse.schlag(m.x - r.min.x).max(0.0), &p.zeitkarte()));
-                malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::AMBER);
+                malen::vlinie(pa, x, zr.min.y, zr.max.y, theme::amber());
             }
         } else if !nur_spur {
             let text = if sampler_alt { "Neue MIDI-Spur mit OSYNTH Sampler" } else { "Neue Audiospur (Alt: OSYNTH Sampler)" };
@@ -2050,11 +2057,11 @@ impl Arrangement {
             return;
         }
         let pa = pa.with_clip_rect(lineal.union(spuren));
-        malen::vstrich(&pa, x, lineal.max.y, spuren.max.y, theme::T_3);
+        malen::vstrich(&pa, x, lineal.max.y, spuren.max.y, theme::t_3());
         let ppp = pa.pixels_per_point();
         let mitte = malen::px(x, ppp) + 0.5 / ppp * ppp.floor().max(1.0);
         let unten = lineal.max.y - 1.0;
-        malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.0, unten - 7.0), pos2(mitte + 5.0, unten - 7.0), pos2(mitte, unten)], theme::T_2);
+        malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.0, unten - 7.0), pos2(mitte + 5.0, unten - 7.0), pos2(mitte, unten)], theme::t_2());
     }
 
     fn playhead(&mut self, pa: &Painter, lineal: Rect, spuren: Rect, position: f64, spielt: bool) {
@@ -2070,10 +2077,10 @@ impl Arrangement {
         }
         let clip = lineal.union(spuren);
         let pa = pa.with_clip_rect(clip);
-        malen::vstrich(&pa, x, lineal.min.y, spuren.max.y, theme::T_HI);
+        malen::vstrich(&pa, x, lineal.min.y, spuren.max.y, theme::t_hi());
         let ppp = pa.pixels_per_point();
         let mitte = malen::px(x, ppp) + 0.5 / ppp * ppp.floor().max(1.0);
-        malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.5, lineal.min.y + 20.0), pos2(mitte + 5.5, lineal.min.y + 20.0), pos2(mitte, lineal.min.y + 27.0)], theme::T_HI);
+        malen::flaeche_fuellen(&pa, &[pos2(mitte - 5.5, lineal.min.y + 20.0), pos2(mitte + 5.5, lineal.min.y + 20.0), pos2(mitte, lineal.min.y + 27.0)], theme::t_hi());
     }
 }
 

@@ -56,7 +56,7 @@ pub fn kurve_aus(feld: Rect, punkte: &[Punkt], y: impl Fn(&Punkt) -> f32) -> Vec
 
 /// Zeile aus Name (links, gedämpft) und Wert (rechts), für Messwerte neben den Reglern.
 pub fn wertzeile(p: &egui::Painter, rect: Rect, name: &str, wert: &str, farbe: Color32) {
-    p.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_KLEIN), theme::T_3);
+    p.text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, name, theme::schrift(theme::FS_KLEIN), theme::t_3());
     p.text(pos2(rect.right(), rect.center().y), Align2::RIGHT_CENTER, wert, theme::schrift_medium(theme::FS_NEBEN), farbe);
 }
 
@@ -69,7 +69,7 @@ pub fn wert_rechts(ui: &Ui, rechts: Pos2, name: &str, wert: &str, farbe: Color32
         return rechts.x - wb;
     }
     let x = rechts.x - wb - theme::abstand::S;
-    p.text(pos2(x, rechts.y), Align2::RIGHT_CENTER, name, theme::schrift(theme::FS_NEBEN), theme::T_3);
+    p.text(pos2(x, rechts.y), Align2::RIGHT_CENTER, name, theme::schrift(theme::FS_NEBEN), theme::t_3());
     x - widgets::textbreite(ui, name, theme::schrift(theme::FS_NEBEN))
 }
 

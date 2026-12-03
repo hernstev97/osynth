@@ -124,7 +124,7 @@ impl AudioEditor {
             a.modus = StretchModus::Tonal;
         }
         x -= theme::abstand::S;
-        let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(theme::FS_TEXT), theme::T_3);
+        let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(theme::FS_TEXT), theme::t_3());
         x = st.min.x - theme::abstand::L;
         let x = self.pegel_feld(ui, &pa, x, cy, p, clip_id, auswahl);
         let rechts_kante = flex_schalter(ui, &pa, x - theme::abstand::M, cy, p, clip_id);
@@ -135,7 +135,7 @@ impl AudioEditor {
         fresp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Clip-Farbe"));
         pa.rect_filled(fp, theme::ecke_s(), theme::spurfarbe(clip_farbe.unwrap_or(spur_farbe)));
         if fresp.hovered() {
-            pa.rect_stroke(fp.expand(1.0), theme::ecke_m(), theme::strich(ppp, theme::T_HI), egui::StrokeKind::Middle);
+            pa.rect_stroke(fp.expand(1.0), theme::ecke_m(), theme::strich(ppp, theme::t_hi()), egui::StrokeKind::Middle);
         }
         egui::Popup::menu(&fresp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             malen::menue_titel(ui, "Clip-Farbe");
@@ -149,7 +149,7 @@ impl AudioEditor {
         let tx = fp.max.x + theme::abstand::M;
         let text_ende = (rechts_kante - theme::abstand::L).max(tx);
         if text_ende > tx + 16.0 {
-            let nb = crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &clip_name, theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+            let nb = crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &clip_name, theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
             if tx + nb + 16.0 < text_ende {
                 crate::widgets::text_gekuerzt(
                     &pa,
@@ -157,7 +157,7 @@ impl AudioEditor {
                     Align2::LEFT_CENTER,
                     &format!(" · {spur_name} · {datei}"),
                     theme::schrift(theme::FS_BASIS),
-                    theme::T_2,
+                    theme::t_2(),
                 );
             }
         }
@@ -244,7 +244,7 @@ impl AudioEditor {
                 self.achse.links = (self.achse.links - dx as f64 / self.achse.px_pro_schlag).max(0.0);
             }
         }
-        pa.rect_filled(flaeche, 0.0, theme::PANEL);
+        pa.rect_filled(flaeche, 0.0, theme::panel());
         editor_raster(&pa.with_clip_rect(flaeche), flaeche, &self.achse, t);
         let cr = self.clip_rect(rect, c.position, c.laenge);
         let (kopf_f, koerper_f, inhalt_f) = clip_farben(farbe, c.stumm);
@@ -266,11 +266,11 @@ impl AudioEditor {
                         theme::zahl(u.abtastrate as f64 / 1000.0, 1),
                         theme::zahl(faktor * 100.0, 1)
                     );
-                    cp.text(pos2(flaeche.max.x - theme::abstand::L, flaeche.max.y - theme::abstand::XS), Align2::RIGHT_BOTTOM, info, theme::schrift(theme::FS_NEBEN), theme::T_3);
+                    cp.text(pos2(flaeche.max.x - theme::abstand::L, flaeche.max.y - theme::abstand::XS), Align2::RIGHT_BOTTOM, info, theme::schrift(theme::FS_NEBEN), theme::t_3());
                 }
                 None => {
                     let text = wellen.fehler(&a.sample.inhalt).map(|e| format!("Wellenform fehlt: {e}")).unwrap_or_else(|| "Wellenform wird berechnet …".into());
-                    cp.text(cr.center(), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_TEXT), theme::T_2);
+                    cp.text(cr.center(), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_TEXT), theme::t_2());
                 }
             }
         }
@@ -298,7 +298,7 @@ impl AudioEditor {
         }
         let px_ph = flaeche.min.x + self.achse.x(st.position);
         if px_ph >= rect.min.x && px_ph <= rect.max.x {
-            malen::vstrich(&pa, px_ph, rect.min.y, rect.max.y, theme::T_HI);
+            malen::vstrich(&pa, px_ph, rect.min.y, rect.max.y, theme::t_hi());
         }
     }
 }

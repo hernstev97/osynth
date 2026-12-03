@@ -98,14 +98,14 @@ impl Inspektor {
         let ppp = p.pixels_per_point();
         let lb = theme::linie(ppp);
         let rl = theme::RADIUS_L as u8;
-        p.rect_filled(rect, theme::ecke_l(), theme::PANEL);
+        p.rect_filled(rect, theme::ecke_l(), theme::panel());
         let innen = rect.shrink(lb);
 
         // Kopfzeile (gleiche Höhe wie Arrangement-Werkzeugleiste & Seitenleiste)
         let kopf = Rect::from_min_size(innen.min, vec2(innen.width(), theme::WERKZEUG_H));
-        p.rect_filled(kopf, egui::CornerRadius { nw: rl, ne: rl, sw: 0, se: 0 }, theme::HEAD);
-        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - lb, theme::LINE);
-        p.text(pos2(kopf.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, "Inspektor", theme::schrift_semibold(theme::FS_BASIS), theme::T_HI);
+        p.rect_filled(kopf, egui::CornerRadius { nw: rl, ne: rl, sw: 0, se: 0 }, theme::head());
+        malen::hstrich(&p, kopf.min.x, kopf.max.x, kopf.max.y - lb, theme::line());
+        p.text(pos2(kopf.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, "Inspektor", theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
 
         let links = links_kanal(projekt, auswahl);
         if self.letzter_links.as_ref() != Some(&links) {
@@ -128,8 +128,8 @@ impl Inspektor {
             let resp = ui.interact(br, Id::unique("inspektor-send-zurueck"), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Inspektor Ausgang zeigen"));
             let z = theme::Zustand::von(&resp).an(true);
-            p.rect_filled(br, theme::ecke_s(), if z.hover { theme::CTL_HOVER } else { theme::CTL });
-            widgets::text_gekuerzt(&p, br.shrink2(vec2(theme::abstand::S, 0.0)), Align2::CENTER_CENTER, &txt, theme::schrift_medium(theme::FS_KLEIN), theme::AKZENT);
+            p.rect_filled(br, theme::ecke_s(), if z.hover { theme::ctl_hover() } else { theme::ctl() });
+            widgets::text_gekuerzt(&p, br.shrink2(vec2(theme::abstand::S, 0.0)), Align2::CENTER_CENTER, &txt, theme::schrift_medium(theme::FS_KLEIN), theme::akzent());
             if resp.on_hover_text("Klick zeigt wieder den Ausgangskanal").clicked() {
                 self.send_bus = None;
             }
@@ -149,7 +149,7 @@ impl Inspektor {
             return;
         }
         let Some(engine) = engine else {
-            p.text(zuege_r.center(), Align2::CENTER_CENTER, "Ohne Audio-Engine", theme::schrift(theme::FS_NEBEN), theme::T_3);
+            p.text(zuege_r.center(), Align2::CENTER_CENTER, "Ohne Audio-Engine", theme::schrift(theme::FS_NEBEN), theme::t_3());
             malen::panel_rand(&p, rect);
             return;
         };
@@ -188,8 +188,8 @@ impl Inspektor {
             let _ = mixer::einzel_kanalzug(&mut rechts_ui, rechts_r, &rk, projekt, status, engine, auswahl, false, "inspektor-r", None, true);
         } else {
             let rp = ui.painter().with_clip_rect(rechts_r);
-            rp.rect_filled(rechts_r, 0.0, theme::PANEL);
-            rp.text(rechts_r.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(theme::FS_KLEIN), theme::T_3);
+            rp.rect_filled(rechts_r, 0.0, theme::panel());
+            rp.text(rechts_r.center(), Align2::CENTER_CENTER, "Ausgang 1–2", theme::schrift(theme::FS_KLEIN), theme::t_3());
         }
 
         malen::panel_rand(&p, rect);
@@ -204,7 +204,7 @@ impl Inspektor {
         let kopf_h = theme::H_S;
         let kopf_r = Rect::from_min_size(bereich.min, vec2(bereich.width(), kopf_h));
         let kopf_resp = ui.interact(kopf_r, Id::unique("inspektor-clip-kopf"), Sense::click());
-        p.rect_filled(kopf_r, 0.0, theme::HEAD);
+        p.rect_filled(kopf_r, 0.0, theme::head());
         let n = auswahl.clips.len();
         let titel = if n == 1 {
             b::clip(projekt, &auswahl.clips[0]).map(|c| format!("Clip: {}", c.name)).unwrap_or_else(|| "Clip".into())
@@ -217,19 +217,19 @@ impl Inspektor {
         } else {
             vec![pos2(m.x - 1.5, m.y - 3.0), pos2(m.x + 2.0, m.y), pos2(m.x - 1.5, m.y + 3.0)]
         };
-        p.add(egui::Shape::line(pts, egui::Stroke::new(1.3, theme::T_3)));
+        p.add(egui::Shape::line(pts, egui::Stroke::new(1.3, theme::t_3())));
         widgets::text_gekuerzt(
             &p,
             Rect::from_x_y_ranges(kopf_r.left() + 18.0..=kopf_r.right() - theme::abstand::M, kopf_r.y_range()),
             Align2::LEFT_CENTER,
             &titel,
             theme::schrift_medium(theme::FS_KLEIN),
-            theme::T_2,
+            theme::t_2(),
         );
         if kopf_resp.clicked() {
             self.clip_offen = !self.clip_offen;
         }
-        malen::hstrich(&p, kopf_r.left(), kopf_r.right(), kopf_r.bottom() - lb, theme::HAIR);
+        malen::hstrich(&p, kopf_r.left(), kopf_r.right(), kopf_r.bottom() - lb, theme::hair());
         if !self.clip_offen {
             return kopf_r.bottom();
         }
@@ -264,7 +264,7 @@ impl Inspektor {
         let gap = theme::abstand::XS;
         let inhalt_h = pad + zeile_h + gap + zeile_h + pad;
         let box_r = Rect::from_min_size(pos2(bereich.left(), kopf_r.bottom()), vec2(bereich.width(), inhalt_h));
-        p.rect_filled(box_r, 0.0, theme::PANEL);
+        p.rect_filled(box_r, 0.0, theme::panel());
 
         // Zeile 1: Stumm | Loop
         let y1 = box_r.top() + pad;
@@ -297,7 +297,7 @@ impl Inspektor {
             Some(_) if hat_audio => "± HT".into(),
             _ => "Transp.".into(),
         };
-        p.text(label_r.left_center(), Align2::LEFT_CENTER, transp_txt, theme::schrift(theme::FS_KLEIN), theme::T_3);
+        p.text(label_r.left_center(), Align2::LEFT_CENTER, transp_txt, theme::schrift(theme::FS_KLEIN), theme::t_3());
         x = label_r.right() + gap;
         let kn_b = ((transp_r.right() - x - 3.0 * gap) / 4.0).max(kn_b);
         for (lbl, hilfe, delta) in [
@@ -313,7 +313,7 @@ impl Inspektor {
             x += kn_b + gap;
         }
 
-        malen::hstrich(&p, box_r.left(), box_r.right(), box_r.bottom() - lb, theme::LINE);
+        malen::hstrich(&p, box_r.left(), box_r.right(), box_r.bottom() - lb, theme::line());
         box_r.bottom()
     }
 }

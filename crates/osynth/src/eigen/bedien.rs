@@ -113,9 +113,9 @@ pub fn zahlenfeld(ui: &mut Ui, rect: Rect, id: Id, name: &str, text: &str, wert:
     if z.feld == Some(id) {
         let feld = Rect::from_min_max(pos2(rect.left() - theme::abstand::XS, rect.top() - 1.0), pos2(rect.right(), rect.bottom() + 1.0));
         let te_id = id.with("eingabe");
-        ui.painter().rect_filled(feld, theme::ecke_m(), theme::WELL);
-        malen::rahmen(ui.painter(), feld, theme::RADIUS_M, theme::AKZENT);
-        let te = egui::TextEdit::singleline(&mut z.text).id(te_id).font(theme::schrift(theme::FS_TEXT)).frame(egui::Frame::NONE).margin(vec2(theme::abstand::XS, 1.0)).text_color(theme::T_HI);
+        ui.painter().rect_filled(feld, theme::ecke_m(), theme::well());
+        malen::rahmen(ui.painter(), feld, theme::RADIUS_M, theme::akzent());
+        let te = egui::TextEdit::singleline(&mut z.text).id(te_id).font(theme::schrift(theme::FS_TEXT)).frame(egui::Frame::NONE).margin(vec2(theme::abstand::XS, 1.0)).text_color(theme::t_hi());
         let resp = ui.put(feld, te);
         if z.neu {
             // alles markiert: Tippen ersetzt den alten Wert
@@ -143,7 +143,7 @@ pub fn zahlenfeld(ui: &mut Ui, rect: Rect, id: Id, name: &str, text: &str, wert:
     let resp = ui.interact(rect, id, Sense::click());
     let beschriftung = format!("{name}: {text}");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &beschriftung));
-    widgets::text_gekuerzt(ui.painter(), rect, Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), if resp.hovered() { theme::T_HI } else { farbe });
+    widgets::text_gekuerzt(ui.painter(), rect, Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), if resp.hovered() { theme::t_hi() } else { farbe });
     if resp.double_clicked() {
         eingabe_starten(ui.ctx(), id, &eingabe_text(wert, b));
     }
@@ -216,11 +216,11 @@ pub fn regler(ui: &mut Ui, rect: Rect, id: Id, d: &ReglerDaten) -> ReglerAntwort
     resp.widget_info(|| egui::WidgetInfo::slider(true, wert, &hilfe));
     let tx = rect.left() + 38.0;
     let p = ui.painter();
-    p.text(pos2(tx, rect.top() + 9.0), Align2::LEFT_CENTER, d.name, theme::schrift(theme::FS_KLEIN), theme::T_3);
+    p.text(pos2(tx, rect.top() + 9.0), Align2::LEFT_CENTER, d.name, theme::schrift(theme::FS_KLEIN), theme::t_3());
     let feld_r = Rect::from_min_max(pos2(tx, rect.top() + 17.0), pos2(rect.right(), rect.bottom()));
     let feld = id.with("zahl");
     let anzeige = d.ersatz.map(str::to_string).unwrap_or(text);
-    let fa = zahlenfeld(ui, feld_r, feld, d.hilfe, &anzeige, wert, &b, if d.gedimmt { theme::T_3 } else { theme::T });
+    let fa = zahlenfeld(ui, feld_r, feld, d.hilfe, &anzeige, wert, &b, if d.gedimmt { theme::t_3() } else { theme::t() });
     if let Some(w) = fa.wert {
         super::bedient(&ctx, &resp, d.plugin_id, d.param_id, gezeigt, b.normiert(w));
         neu = Some(w);
@@ -242,10 +242,10 @@ pub fn auswahl(ui: &mut Ui, rect: Rect, id: Id, name: &str, namen: &[&str], aktu
     let p = ui.painter();
     let z = theme::Zustand::von(&resp).an(offen);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
-    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     let pfeil = Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(theme::ICON_S, theme::ICON_S));
     widgets::text_gekuerzt(p, Rect::from_x_y_ranges(rect.left() + theme::abstand::M..=pfeil.left() - theme::abstand::XXS, rect.y_range()), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), fg);
-    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::T_HI } else { theme::T_2 });
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
     let mut wahl = None;
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(rect.width().max(156.0)).show(|ui| {
         malen::menue_buendig(ui);
@@ -271,9 +271,9 @@ pub fn eintrag(ui: &mut Ui, text: &str, gewaehlt: bool) -> Response {
         p.rect_filled(rect, theme::ecke_m(), bg);
     }
     if gewaehlt {
-        haken(p, pos2(rect.left() + theme::abstand::L, rect.center().y), theme::AKZENT);
+        haken(p, pos2(rect.left() + theme::abstand::L, rect.center().y), theme::akzent());
     }
-    p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), if gewaehlt || z.hover || z.gedrueckt { theme::T_HI } else { theme::T });
+    p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), if gewaehlt || z.hover || z.gedrueckt { theme::t_hi() } else { theme::t() });
     resp
 }
 
@@ -288,8 +288,8 @@ pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, text: &str, hilfe: &str, an: bo
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, an, hilfe));
     let z = theme::Zustand::von(&resp).an(an);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
-    ui.painter().rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
-    let fg = if an || z.hover || z.gedrueckt { fg } else { theme::T_2 };
+    ui.painter().rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
+    let fg = if an || z.hover || z.gedrueckt { fg } else { theme::t_2() };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::schrift_medium(theme::FS_NEBEN), fg);
     resp
 }
@@ -297,7 +297,7 @@ pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, text: &str, hilfe: &str, an: bo
 /// Zwei- oder mehrteiliger Umschalter („Eigenes Signal | Sidechain“). Gibt den geklickten Teil zurück.
 pub fn umschalter(ui: &mut Ui, rect: Rect, id: Id, name: &str, namen: &[&str], aktuell: usize) -> Option<usize> {
     let p = ui.painter().clone();
-    p.rect_filled(rect, theme::ecke_m(), theme::CTL);
+    p.rect_filled(rect, theme::ecke_m(), theme::ctl());
     let font = theme::schrift_medium(theme::FS_NEBEN);
     let breiten: Vec<f32> = namen.iter().map(|n| widgets::textbreite(ui, n, font.clone()) + 14.0).collect();
     let summe: f32 = breiten.iter().sum();
@@ -313,9 +313,9 @@ pub fn umschalter(ui: &mut Ui, rect: Rect, id: Id, name: &str, namen: &[&str], a
         let z = theme::Zustand::von(&resp).an(an);
         let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
         if an || z.hover || z.gedrueckt {
-            p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::CTL_HI));
+            p.rect_filled(r, theme::ecke_m(), bg.unwrap_or(theme::ctl_hi()));
         }
-        let fg = if an || z.hover || z.gedrueckt { fg } else { theme::T_2 };
+        let fg = if an || z.hover || z.gedrueckt { fg } else { theme::t_2() };
         widgets::text_gekuerzt(&p, r.shrink2(vec2(theme::abstand::XXS, 0.0)), Align2::CENTER_CENTER, n, font.clone(), fg);
         if resp.clicked() && !an {
             wahl = Some(i);
@@ -342,7 +342,7 @@ pub fn zeichen_knopf(ui: &mut Ui, rect: Rect, id: Id, zeichen: Zeichen, hilfe: &
     if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, z) {
         p.rect_filled(rect, theme::ecke_m(), bg);
     }
-    let f = if (z.hover || z.gedrueckt) && zeichen == Zeichen::Kreuz { theme::T_HI } else { farbe };
+    let f = if (z.hover || z.gedrueckt) && zeichen == Zeichen::Kreuz { theme::t_hi() } else { farbe };
     match zeichen {
         Zeichen::Power => widgets::icon(p, Rect::from_center_size(rect.center(), vec2(theme::ICON_M, theme::ICON_M)), widgets::Icon::Power, f),
         Zeichen::Kreuz => {
@@ -357,7 +357,7 @@ pub fn zeichen_knopf(ui: &mut Ui, rect: Rect, id: Id, zeichen: Zeichen, hilfe: &
 
 /// Senkrechte Trennlinie in einer Leiste.
 pub fn trenner(ui: &Ui, x: f32, y0: f32, y1: f32) {
-    widgets::linie_v(ui.painter(), x, y0, y1, theme::HAIR);
+    widgets::linie_v(ui.painter(), x, y0, y1, theme::hair());
 }
 
 #[cfg(test)]

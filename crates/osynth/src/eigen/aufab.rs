@@ -57,26 +57,26 @@ fn balken_zeichnen(ui: &mut Ui, feld: Rect, id: Id, b: usize, stand: BandStand) 
     let beschriftung = format!("Band {}: {aenderung}", AUFAB_BAND_NAMEN[b]);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Meter, true, &beschriftung));
     let p = ui.painter().clone();
-    p.rect_filled(feld, theme::ecke_s(), theme::WELL);
+    p.rect_filled(feld, theme::ecke_s(), theme::well());
     let pc = kurve::beschnitten(ui, feld);
     let x_von = |db: f32| feld.left() + ((db - SKALA_VON_DB) / -SKALA_VON_DB).clamp(0.0, 1.0) * feld.width();
     let fest = &BAENDER[b];
     // zwischen den Schwellen wird nichts geregelt: dieser Bereich ist etwas heller
     let (x_auf, x_ab) = (x_von(fest.schwelle_auf_db as f32), x_von(fest.schwelle_ab_db as f32));
-    pc.rect_filled(Rect::from_x_y_ranges(x_auf..=x_ab, feld.y_range()), 0.0, theme::CTL_AUS);
+    pc.rect_filled(Rect::from_x_y_ranges(x_auf..=x_ab, feld.y_range()), 0.0, theme::ctl_aus());
     for x in [x_auf, x_ab] {
-        widgets::linie_v(&pc, x, feld.top(), feld.bottom(), theme::T_3);
+        widgets::linie_v(&pc, x, feld.top(), feld.bottom(), theme::t_3());
     }
     if stand.laeuft && stand.pegel_db > SKALA_VON_DB {
         let x_pegel = x_von(stand.pegel_db);
         let x_ziel = x_von(stand.pegel_db + stand.gain_db);
         let (links, rechts) = if x_ziel >= x_pegel { (x_pegel, x_ziel) } else { (x_ziel, x_pegel) };
         if rechts - links >= 1.0 {
-            let farbe = if stand.gain_db >= 0.0 { theme::AKZENT } else { theme::EIS };
+            let farbe = if stand.gain_db >= 0.0 { theme::akzent() } else { theme::eis() };
             let streifen = feld.shrink2(vec2(0.0, (feld.height() * 0.28).floor()));
             pc.rect_filled(Rect::from_x_y_ranges(links..=rechts, streifen.y_range()), 0.0, theme::deckend(farbe, 0.85));
         }
-        pc.line_segment([pos2(theme::snap(x_pegel, ppp), feld.top()), pos2(theme::snap(x_pegel, ppp), feld.bottom())], theme::strich_stark(ppp, theme::T_HI));
+        pc.line_segment([pos2(theme::snap(x_pegel, ppp), feld.top()), pos2(theme::snap(x_pegel, ppp), feld.bottom())], theme::strich_stark(ppp, theme::t_hi()));
     }
 }
 
@@ -98,10 +98,10 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut AufAbEinstellung, u: &Umfeld, pad: 
     let eingang_text = klein::db_mit_vorzeichen(e.eingang_db);
     let ausgang_text = klein::db_mit_vorzeichen(e.ausgang_db);
     let global: [(u32, &str, &str, f64, Option<&str>, bool, egui::Color32); 4] = [
-        (aufab_param::TIEFE, "Tiefe", "Tiefe", e.tiefe, None, false, theme::AKZENT),
-        (aufab_param::ZEIT, "Zeit", "Zeit", e.zeit, Some(&zeit_text), true, theme::KNOB_VALUE),
-        (aufab_param::EINGANG, "Eingang", "Eingang", e.eingang_db, Some(&eingang_text), true, theme::KNOB_VALUE),
-        (aufab_param::AUSGANG, "Ausgang", "Ausgang", e.ausgang_db, Some(&ausgang_text), true, theme::KNOB_VALUE),
+        (aufab_param::TIEFE, "Tiefe", "Tiefe", e.tiefe, None, false, theme::akzent()),
+        (aufab_param::ZEIT, "Zeit", "Zeit", e.zeit, Some(&zeit_text), true, theme::knob_value()),
+        (aufab_param::EINGANG, "Eingang", "Eingang", e.eingang_db, Some(&eingang_text), true, theme::knob_value()),
+        (aufab_param::AUSGANG, "Ausgang", "Ausgang", e.ausgang_db, Some(&ausgang_text), true, theme::knob_value()),
     ];
     let global_b = if inhalt.width() < 680.0 { 104.0 } else { GLOBAL_B };
     let schritt = ((inhalt.height() - REGLER_H) / 3.0).max(REGLER_H + theme::abstand::XXS);
@@ -136,24 +136,24 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut AufAbEinstellung, u: &Umfeld, pad: 
     for (reihe, b) in (0..AUFAB_BAENDER).rev().enumerate() {
         let zeile = Rect::from_min_size(pos2(baender.left(), baender.top() + reihe as f32 * zeile_h), vec2(baender.width(), zeile_h));
         if reihe > 0 {
-            widgets::linie_h(&p, zeile.left(), zeile.right(), zeile.top(), theme::HAIR);
+            widgets::linie_h(&p, zeile.left(), zeile.right(), zeile.top(), theme::hair());
         }
         let cy = zeile.center().y;
-        p.text(pos2(zeile.left(), cy), Align2::LEFT_CENTER, AUFAB_BAND_NAMEN[b], theme::schrift_semibold(theme::FS_TEXT), if u.umgangen { theme::T_3 } else { theme::T });
+        p.text(pos2(zeile.left(), cy), Align2::LEFT_CENTER, AUFAB_BAND_NAMEN[b], theme::schrift_semibold(theme::FS_TEXT), if u.umgangen { theme::t_3() } else { theme::t() });
         // rechts neben dem Balken die Pegeländerung als Zahl
         let balken = Rect::from_min_max(pos2(zeile.left() + name_b, cy - theme::H_S / 2.0), pos2((zeile.right() - regler_b - theme::abstand::M - zahl_b).max(zeile.left() + name_b + 36.0), cy + theme::H_S / 2.0));
         let stand = band_lesen(u, b);
         balken_zeichnen(ui, balken, id.with(("balken", b)), b, stand);
         if stand.laeuft && stand.gain_db.abs() > 0.05 {
-            let farbe = if stand.gain_db >= 0.0 { theme::AKZENT } else { theme::EIS };
+            let farbe = if stand.gain_db >= 0.0 { theme::akzent() } else { theme::eis() };
             p.text(pos2(balken.right() + zahl_b - theme::abstand::S, cy), Align2::RIGHT_CENTER, klein::db_mit_vorzeichen(stand.gain_db as f64), theme::schrift_medium(theme::FS_NEBEN), farbe);
         }
         let band = *e.band(b);
         let pegel_text = klein::db_mit_vorzeichen(band.pegel_db);
         let regler: [(u32, &str, f64, Option<&str>, bool, egui::Color32); 3] = [
-            (aufab_param::AUF, "Aufwärts", band.auf, None, false, theme::AKZENT),
-            (aufab_param::AB, "Abwärts", band.ab, None, false, theme::EIS),
-            (aufab_param::PEGEL, "Pegel", band.pegel_db, Some(&pegel_text), true, theme::KNOB_VALUE),
+            (aufab_param::AUF, "Aufwärts", band.auf, None, false, theme::akzent()),
+            (aufab_param::AB, "Abwärts", band.ab, None, false, theme::eis()),
+            (aufab_param::PEGEL, "Pegel", band.pegel_db, Some(&pegel_text), true, theme::knob_value()),
         ];
         for (i, (k, name, modell, ersatz, zweipolig, farbe)) in regler.into_iter().enumerate() {
             let param_id = aufab_param::band(b, k);

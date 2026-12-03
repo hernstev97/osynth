@@ -1107,7 +1107,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
         let offen = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&resp));
         {
             let p = ui.painter();
-            p.rect_filled(zeile, theme::ecke_m(), if resp.hovered() || offen { widgets::schattieren(theme::WELL, 0.05) } else { theme::WELL });
+            p.rect_filled(zeile, theme::ecke_m(), if resp.hovered() || offen { widgets::schattieren(theme::well(), 0.05) } else { theme::well() });
             let pfeil = Rect::from_center_size(pos2(zeile.right() - 12.0, zeile.center().y), vec2(theme::ICON_S, theme::ICON_S));
             widgets::text_gekuerzt(
                 p,
@@ -1115,9 +1115,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
                 Align2::LEFT_CENTER,
                 KompTyp::aus_index(typ_jetzt).name(),
                 theme::schrift(theme::FS_TEXT),
-                theme::T,
+                theme::t(),
             );
-            widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::T_HI } else { theme::T_2 });
+            widgets::icon(p, pfeil, widgets::Icon::Pfeil, if resp.hovered() || offen { theme::t_hi() } else { theme::t_2() });
         }
         let mut gewaehlt = None;
         egui::Popup::menu(&resp).width(zeile.width().max(180.0)).show(|ui| {
@@ -1136,17 +1136,17 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
         // Pegelminderung rechts daneben
         let feld = Rect::from_min_max(pos2(zeile.right() + gap, y), pos2(rect.right(), y + theme::H_M));
         let p = ui.painter();
-        p.rect_filled(feld, theme::ecke_m(), theme::WELL);
+        p.rect_filled(feld, theme::ecke_m(), theme::well());
         let g = if u.umgangen { 0.0 } else { lauf.minderung };
-        p.text(pos2(feld.left() + theme::abstand::M, feld.top() + 7.5), Align2::LEFT_CENTER, "GR", theme::schrift(theme::FS_MIKRO), theme::T_3);
+        p.text(pos2(feld.left() + theme::abstand::M, feld.top() + 7.5), Align2::LEFT_CENTER, "GR", theme::schrift(theme::FS_MIKRO), theme::t_3());
         let t = if g >= 0.05 { format!("−{} dB", theme::zahl(g as f64, 1)) } else { "0,0 dB".to_string() };
-        p.text(pos2(feld.right() - theme::abstand::M, feld.top() + 7.5), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_KLEIN), if g >= 0.05 { theme::T_HI } else { theme::T_2 });
+        p.text(pos2(feld.right() - theme::abstand::M, feld.top() + 7.5), Align2::RIGHT_CENTER, t, theme::schrift_medium(theme::FS_KLEIN), if g >= 0.05 { theme::t_hi() } else { theme::t_2() });
         let bahn = Rect::from_min_max(pos2(feld.left() + theme::abstand::M, kante(feld.bottom() - 8.0)), pos2(feld.right() - theme::abstand::M, kante(feld.bottom() - 4.0)));
-        p.rect_filled(bahn, 0.0, theme::CTL);
+        p.rect_filled(bahn, 0.0, theme::ctl());
         let anteil = (g / KURZ_MINDERUNG_DB).clamp(0.0, 1.0);
         if anteil > 0.0 {
             let links = kante(bahn.right() - bahn.width() * anteil);
-            p.rect_filled(Rect::from_min_max(pos2(links, bahn.top()), bahn.max), 0.0, theme::AMBER);
+            p.rect_filled(Rect::from_min_max(pos2(links, bahn.top()), bahn.max), 0.0, theme::amber());
         }
     }
     y += theme::H_M + theme::abstand::S;
@@ -1171,7 +1171,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
                 hilfe: &hilfe,
                 bereich: b.clone(),
                 modell: wert(e, pid),
-                farbe: if pid == SCHWELLE { theme::AKZENT } else { theme::KNOB_VALUE },
+                farbe: if pid == SCHWELLE { theme::akzent() } else { theme::knob_value() },
                 zweipolig: false,
                 gedimmt: !aktiv || u.umgangen,
                 ersatz: None,

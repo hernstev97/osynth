@@ -45,8 +45,8 @@ pub const PLUS_ZEILE: PlusZeile = PlusZeile::MitUnterspurOderGewaehlt;
 /// Beschriftung des Knopfs in der Arrangement-Leiste (Entwurf: „A  Automation“)
 pub const KNOPF_NAME: &str = "A  Automation";
 
-const KOPF_FLAECHE: Color32 = theme::AUTO_KOPF;
-const SPUR_FLAECHE: Color32 = theme::AUTO_FLAECHE;
+fn kopf_flaeche() -> Color32 { theme::auto_kopf() }
+fn spur_flaeche() -> Color32 { theme::auto_flaeche() }
 
 /// Lage einer Unterspur im letzten Bild (für Tests und Bilder).
 #[derive(Clone, Debug, PartialEq)]
@@ -142,7 +142,7 @@ impl Unterspuren {
     /// Knopf „A Automation“ in der Arrangement-Leiste (an = Bernstein). Liefert sein Rechteck.
     pub fn knopf(&mut self, ui: &mut Ui, links: Pos2) -> Rect {
         let mut seg = Segment::text(KNOPF_NAME).an(self.sichtbar).tipp(format!("Unterspuren der Automation ein- und ausblenden ({})", crate::tasten::text(Taste::Automation)));
-        seg.an_flaeche = Some((theme::AMBER, theme::AMBER_TEXT));
+        seg.an_flaeche = Some((theme::amber(), theme::amber_text()));
         let (rs, rect) = malen::grp(ui, Id::unique("arr-automation"), links, GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
             self.umschalten();
@@ -198,7 +198,7 @@ impl Unterspuren {
             eintraege.push((si, p.spuren[si].id.clone(), theme::spurfarbe(p.spuren[si].farbe), y0));
         }
         for (ei, (kid, farbe_opt, y0)) in u.extra.iter().enumerate() {
-            let farbe = farbe_opt.map(theme::spurfarbe).unwrap_or(theme::T_3);
+            let farbe = farbe_opt.map(theme::spurfarbe).unwrap_or(theme::t_3());
             eintraege.push((p.spuren.len() + ei, kid.clone(), farbe, *y0));
         }
         for (zeile_idx, kid, farbe, y0) in eintraege {
@@ -228,7 +228,7 @@ impl Unterspuren {
                 let eigen_b = super::eigen_bereich_gezeigt(ui.ctx(), k, &ziel);
                 let wt = wert.map(|w| super::wert_text_mit(&ziel, w, eigen_b)).unwrap_or_else(|| "—".into());
                 let wb = malen::textbreite(&pa_k, &wt, theme::schrift(theme::FS_NEBEN));
-                pa_k.text(pos2(kopf.max.x - theme::abstand::L, kopf.center().y), Align2::RIGHT_CENTER, &wt, theme::schrift(theme::FS_NEBEN), theme::T_2);
+                pa_k.text(pos2(kopf.max.x - theme::abstand::L, kopf.center().y), Align2::RIGHT_CENTER, &wt, theme::schrift(theme::FS_NEBEN), theme::t_2());
                 let feld_l = kopf.min.x + theme::abstand::XS + EINZUG - theme::abstand::XS;
                 let max_b = (kopf.max.x - theme::abstand::L - wb - theme::abstand::M - feld_l).max(60.0);
                 let feld = wahlfeld(ui, u.koepfe_r, pos2(feld_l, kopf.center().y), max_b, Id::unique(("unterspur-ziel", kid.as_str(), ki)), &name, &format!("Unterspur: {name}"));
@@ -236,14 +236,14 @@ impl Unterspuren {
                     aenderung = Some((kid.clone(), ki, w));
                 }
                 // ---- Fläche
-                pa_s.rect_filled(flaeche, 0.0, SPUR_FLAECHE);
+                pa_s.rect_filled(flaeche, 0.0, spur_flaeche());
                 for l in &linien {
                     // nur Taktlinien (Entwurf): die Kurve soll lesbar bleiben
                     if l.stufe == Stufe::Takt {
-                        malen::vstrich(&pa_s, flaeche.min.x + u.achse.x(l.schlag), flaeche.min.y, flaeche.max.y - 1.0, theme::RASTER_TAKT.gamma_multiply(l.deckung * 0.6));
+                        malen::vstrich(&pa_s, flaeche.min.x + u.achse.x(l.schlag), flaeche.min.y, flaeche.max.y - 1.0, theme::raster_takt().gamma_multiply(l.deckung * 0.6));
                     }
                 }
-                malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::LINE);
+                malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::line());
                 let ruhe = kanal(p, &kid).and_then(|k| modellwert(k, &ziel));
                 let schluessel = (kid.clone(), ziel.clone());
                 let ist_aktiv = self.aktiv.as_ref() == Some(&schluessel);
@@ -293,7 +293,7 @@ impl Unterspuren {
                 if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
                     pa_k.rect_filled(Rect::from_min_max(pos2(kopf.min.x + theme::abstand::XS, kopf.min.y), pos2(kopf.max.x, kopf.max.y - 1.0)), 0.0, bg);
                 }
-                let tf = if z.hover || z.gedrueckt { theme::T_HI } else { theme::T_3 };
+                let tf = if z.hover || z.gedrueckt { theme::t_hi() } else { theme::t_3() };
                 pa_k.text(pos2(kopf.min.x + theme::abstand::XS + EINZUG, kopf.center().y), Align2::LEFT_CENTER, "+ Parameter", theme::schrift(theme::FS_NEBEN), tf);
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -301,8 +301,8 @@ impl Unterspuren {
                 if let Some(Wahl::Ziel(z, name)) = ziel_menue(&resp, p, &kid, None, &listen) {
                     neu = Some((kid.clone(), z, name));
                 }
-                pa_s.rect_filled(flaeche, 0.0, SPUR_FLAECHE);
-                malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::LINE);
+                pa_s.rect_filled(flaeche, 0.0, spur_flaeche());
+                malen::hstrich(&pa_s, flaeche.min.x, flaeche.max.x, flaeche.max.y - 1.0, theme::line());
                 // Klicks hier gehen nicht an die Spurfläche darunter
                 ui.interact(flaeche.intersect(u.spuren_r), Id::unique(("unterspur-plus-flaeche", kid.as_str())), Sense::click());
             }
@@ -367,9 +367,9 @@ fn parameter_merken(k: &mut Kanal, ziel: &AutomationsZiel, name: Option<String>)
 }
 
 fn kopf_grund(p: &egui::Painter, r: Rect, farbe: Color32) {
-    p.rect_filled(r, 0.0, KOPF_FLAECHE);
+    p.rect_filled(r, 0.0, kopf_flaeche());
     p.rect_filled(Rect::from_min_max(r.min, pos2(r.min.x + 4.0, r.max.y)), 0.0, farbe.gamma_multiply(0.5));
-    malen::hstrich(p, r.min.x, r.max.x, r.max.y - 1.0, theme::LINE);
+    malen::hstrich(p, r.min.x, r.max.x, r.max.y - 1.0, theme::line());
 }
 
 /// Auswahlfeld im Kopf einer Unterspur: „Lautstärke ⌄“, links bei `links`, höchstens `max_b` breit.
@@ -384,9 +384,9 @@ fn wahlfeld(ui: &mut Ui, clip: Rect, links: Pos2, max_b: f32, id: Id, text: &str
     let z = theme::Zustand::von(&resp).an(offen);
     let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
     let p = ui.painter().with_clip_rect(clip);
-    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::CTL));
+    p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     crate::widgets::text_gekuerzt(&p, Rect::from_min_max(pos2(rect.min.x + theme::abstand::M, rect.min.y), pos2(rect.max.x - theme::abstand::M - theme::abstand::S - theme::abstand::XS, rect.max.y)), Align2::LEFT_CENTER, text, font, fg);
-    super::chevron(&p, pos2(rect.max.x - theme::abstand::M - 3.0, rect.center().y + 0.5), if z.hover || offen { theme::T } else { theme::T_2 });
+    super::chevron(&p, pos2(rect.max.x - theme::abstand::M - 3.0, rect.center().y + 0.5), if z.hover || offen { theme::t() } else { theme::t_2() });
     resp
 }
 
@@ -456,12 +456,12 @@ fn ziel_menue(anker: &egui::Response, p: &Projekt, kid: &str, aktuell: Option<&A
                     }
                     ui.horizontal(|ui| {
                         ui.add_space(theme::abstand::M);
-                        ui.label(egui::RichText::new(&g.name).font(theme::schrift_semibold(theme::FS_NEBEN)).color(theme::T_2));
+                        ui.label(egui::RichText::new(&g.name).font(theme::schrift_semibold(theme::FS_NEBEN)).color(theme::t_2()));
                     });
                     if liste.is_empty() {
                         ui.horizontal(|ui| {
                             ui.add_space(theme::abstand::M);
-                            ui.label(egui::RichText::new("Parameter werden geladen …").font(theme::schrift(theme::FS_NEBEN)).color(theme::T_3));
+                            ui.label(egui::RichText::new("Parameter werden geladen …").font(theme::schrift(theme::FS_NEBEN)).color(theme::t_3()));
                         });
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
                     }
