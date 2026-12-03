@@ -967,13 +967,14 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht"]);
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht", "LFO-Tool"]);
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
         assert!(l[..5].iter().chain(&l[6..]).all(|i| !i.instrument));
         assert!(l[5].instrument);
         assert_eq!(l[6].plugin_id, osynth_modell::CLIPPER_KENNUNG);
         assert_eq!(l[7].plugin_id, osynth_modell::TRANSIENT_KENNUNG);
         assert_eq!(l[8].plugin_id, osynth_modell::AUFAB_KENNUNG);
+        assert_eq!(l[9].plugin_id, osynth_modell::LFO_KENNUNG);
         assert_eq!(l[0].plugin_id, osynth_modell::EQ_KENNUNG);
         assert_eq!(l[4].plugin_id, osynth_modell::MULTIBAND_KENNUNG);
         assert_eq!(l[5].plugin_id, osynth_modell::SAMPLER_KENNUNG);
