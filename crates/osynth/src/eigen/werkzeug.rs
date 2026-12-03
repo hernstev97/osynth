@@ -212,26 +212,74 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, w: &mut WerkzeugEinstellung, u: &Umfeld, pa
         w.bass_mono_hz = v;
     }
 
-    // 4. Phasenkorrelations-Anzeige unten
-    let korr_h = if eng { 24.0 } else { 32.0 };
-    let y_linie2 = (inhalt.bottom() - korr_h).max(y2 + REGLER_H + theme::abstand::S);
+    // 4. Eingelassener OLED-Block unten: Lissajous-Vektorskop + Korrelations-Balken + 5×7 Dot-Matrix
+    let korr_h = if eng { 28.0 } else { 38.0 };
+    let y_linie2 = (inhalt.bottom() - korr_h).max(y2 + REGLER_H + theme::abstand::XS);
     if y_linie2 + theme::abstand::XL <= inhalt.bottom() + 2.0 {
-        widgets::linie_h(&p, inhalt.left(), inhalt.right(), y_linie2, theme::hair());
-        let korr_y = y_linie2 + theme::abstand::S;
-        p.text(pos2(inhalt.left(), korr_y + 5.0), Align2::LEFT_CENTER, "Korrelation", theme::schrift(theme::FS_NEBEN), theme::t_3());
         let korr_val = if u.umgangen { 0.0 } else { stand.korr };
         let korr_text = if korr_val > 0.005 {
             format!("+{}", theme::zahl(korr_val as f64, 2))
         } else {
             theme::zahl(korr_val as f64, 2)
         };
-        p.text(pos2(inhalt.right(), korr_y + 5.0), Align2::RIGHT_CENTER, &korr_text, theme::schrift_medium(theme::FS_NEBEN), korr_farbe(korr_val));
-        let balken = Rect::from_min_max(pos2(inhalt.left(), (korr_y + theme::abstand::L).min(inhalt.bottom() - theme::abstand::S)), pos2(inhalt.right(), inhalt.bottom()));
+        let scope_b = if !eng && inhalt.width() >= 260.0 { 44.0 } else { 0.0 };
+        let bereich = Rect::from_min_max(pos2(inhalt.left(), y_linie2 + theme::abstand::XXS), inhalt.max);
+        let rechts_x = if scope_b > 0.0 {
+            let sr = Rect::from_min_size(bereich.min, vec2(scope_b, bereich.height()));
+            vektorskop_zeichnen(&p, sr, stand.l, stand.r, korr_val, w.mono, w.breite as f32, u.umgangen);
+            sr.right() + theme::abstand::S
+        } else {
+            bereich.left()
+        };
+        let rechts_r = Rect::from_min_max(pos2(rechts_x, bereich.top()), bereich.max);
+        let dm_h = (rechts_r.height() - 10.0).clamp(14.0, 22.0);
+        let dm_r = Rect::from_min_size(rechts_r.min, vec2(rechts_r.width(), dm_h));
+        let breite_txt = if w.mono { "MONO".to_string() } else { format!("{:.0}%", w.breite * 100.0) };
+        let k_led = if korr_val < -0.05 {
+            crate::dotmatrix::LedFarbe::Rot
+        } else if korr_val < 0.2 {
+            crate::dotmatrix::LedFarbe::Orange
+        } else {
+            crate::dotmatrix::LedFarbe::Gruen
+        };
+        crate::dotmatrix::leiste(
+            &p,
+            ui.ctx(),
+            dm_r,
+            1.5,
+            &[("KORR", crate::dotmatrix::LedFarbe::Gedimmt), (&korr_text, k_led)],
+            &[(&breite_txt, crate::dotmatrix::LedFarbe::Orange)],
+        );
+        let balken = Rect::from_min_max(pos2(rechts_r.left(), (dm_r.bottom() + theme::abstand::XXS).min(rechts_r.bottom() - 5.0)), rechts_r.max);
         korrelation_zeichnen(&p, balken, korr_val, u.umgangen);
     }
 
-    // 5. Ausgangspegel L/R rechts (einheitliche grün/gelb/rot-Stufen wie im Mixer)
+    // 5. Ausgangspegel L/R rechts (einheitliche grün/gelb/rot-Stufen im OLED-Schacht)
     pegel_zeichnen(&p, meter_r, stand.l, stand.r, u.umgangen);
+}
+
+fn vektorskop_zeichnen(p: &egui::Painter, rect: Rect, l: f32, r: f32, korr: f32, mono: bool, breite: f32, umgangen: bool) {
+    let ppp = p.pixels_per_point();
+    p.rect_filled(rect, theme::ecke_s(), theme::oled());
+    let c = rect.center();
+    let rad = (rect.width().min(rect.height()) * 0.42).max(4.0);
+    // M/S-Achsenkreuz
+    p.line_segment([pos2(c.x - rad, c.y), pos2(c.x + rad, c.y)], theme::strich(ppp, theme::OLED_GRID));
+    p.line_segment([pos2(c.x, c.y - rad), pos2(c.x, c.y + rad)], theme::strich(ppp, theme::OLED_GRID));
+    p.circle_stroke(c, rad, theme::strich(ppp, theme::oled_bezel()));
+    if !umgangen {
+        let amp = ((l.max(r) * 1.4).clamp(0.18, 1.0)) * rad;
+        let seit = if mono { 0.05 } else { ((1.0 - korr.clamp(-1.0, 1.0)) * 0.5 * breite.clamp(0.0, 2.0)).clamp(0.08, 1.0) } * amp;
+        let mut pts = Vec::with_capacity(25);
+        for i in 0..=24 {
+            let t = i as f32 / 24.0 * std::f32::consts::TAU;
+            let x = c.x + (t.sin() * seit).clamp(-rad, rad);
+            let y = c.y - (t.cos() * amp * 0.85).clamp(-rad, rad);
+            pts.push(pos2(x, y));
+        }
+        p.add(egui::Shape::closed_line(pts, egui::Stroke::new(1.2, theme::akzent())));
+    }
+    crate::malen::rahmen(p, rect, theme::RADIUS_S, theme::oled_bezel());
 }
 
 fn korr_farbe(k: f32) -> Color32 {
@@ -246,9 +294,9 @@ fn korr_farbe(k: f32) -> Color32 {
 
 fn korrelation_zeichnen(p: &egui::Painter, rect: Rect, korr: f32, umgangen: bool) {
     let ppp = p.pixels_per_point();
-    p.rect_filled(rect, theme::ecke_s(), theme::well());
+    p.rect_filled(rect, theme::ecke_s(), theme::oled());
     let cx = theme::snap(rect.center().x, ppp);
-    p.line_segment([pos2(cx, rect.top()), pos2(cx, rect.bottom())], theme::strich(ppp, theme::hair()));
+    p.line_segment([pos2(cx, rect.top()), pos2(cx, rect.bottom())], theme::strich(ppp, theme::oled_bezel()));
     if !umgangen {
         let k = korr.clamp(-1.0, 1.0);
         let x = cx + k * (rect.width() * 0.5);
@@ -258,6 +306,7 @@ fn korrelation_zeichnen(p: &egui::Painter, rect: Rect, korr: f32, umgangen: bool
             p.rect_filled(f, theme::ecke_s(), korr_farbe(k));
         }
     }
+    crate::malen::rahmen(p, rect, theme::RADIUS_S, theme::oled_bezel());
 }
 
 fn pegel_zeichnen(p: &egui::Painter, rect: Rect, l: f32, r: f32, umgangen: bool) {

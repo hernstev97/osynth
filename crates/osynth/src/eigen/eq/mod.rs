@@ -102,12 +102,12 @@ pub const ACHSE_F_MAX: f64 = 41_265.0;
 const RAND_OBEN: f32 = 54.5;
 pub(crate) const RAND_UNTEN: f32 = 22.0;
 
-/// Farbwelt des Fensters
+/// Farbwelt des Fensters (OSYNTH A-Linie)
 pub const PAL: Palette = Palette::EQ;
-/// Summenkurve
-pub const KURVE: Color32 = hex(0xffc81a);
-/// Bandfarben nach Platz: Grün, Blau, Magenta, Gelbgrün, Rot, Violett, Mint; danach von vorn.
-const BANDFARBEN: [Color32; 7] = [hex(0x62e24c), hex(0x3f9be3), hex(0xcc42e8), hex(0xd0fb30), hex(0xf23a3a), hex(0x6a3ff0), hex(0x1cf5b0)];
+/// Summenkurve in Warmweiß (#F3F0E6)
+pub const KURVE: Color32 = hex(0xf3f0e6);
+/// Bandfarben nach Platz (OSYNTH A-Linie): Kobalt, Signal-Orange, Ocker, Smaragd, Violett, Signalrot, Eis.
+const BANDFARBEN: [Color32; 7] = [hex(0x4c82f7), hex(0xff5a1f), hex(0xd99b26), hex(0x1bb37d), hex(0xa66bff), hex(0xff3b30), hex(0x4aa8d8)];
 
 /// Farbe eines Bands im großen Fenster.
 pub fn bandfarbe(platz: u8) -> Color32 {

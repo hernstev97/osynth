@@ -27,10 +27,11 @@ fn punkt_lage(a: &Achsen, g: &EqEinstellung, b: &EqBand) -> Pos2 {
     pos2(a.x_von(b.frequenz), a.y_von(db).clamp(a.oben, a.unten))
 }
 
-/// Vorschau der Kurve im Kanalzug des Mixers (wie in Logic). Nur zeichnen, keine Bedienung.
+/// Vorschau der Kurve im Kanalzug des Mixers (OSYNTH A-Linie OLED-Schacht). Nur zeichnen, keine Bedienung.
 pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool) {
     let rect = kurve::auf_pixel(rect, p.pixels_per_point());
-    p.rect_filled(rect, theme::ecke_m(), theme::well());
+    p.rect_filled(rect, theme::ecke_m(), theme::oled());
+    crate::malen::rahmen(p, rect, theme::RADIUS_M, theme::oled_bezel());
     let a = Achsen::neu(rect, 20.0, 20_000.0, e.bereich_db, 4.0, 4.0);
     let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
     kurve::raster(&p, &a, RasterArt::Null);
@@ -38,22 +39,25 @@ pub fn vorschau(p: &egui::Painter, rect: Rect, e: &EqEinstellung, umgangen: bool
     let f = kurve::stuetzen(&a, 1.0, &zusatz);
     let db: Vec<f32> = f.iter().map(|f| soll::gesamt_db(e, *f) as f32).collect();
     let punkte = kurve::punkte(&a, &f, &db);
-    let farbe = if umgangen { theme::t_3() } else { theme::t() };
-    kurve::flaeche(&p, &punkte, a.y_von(0.0), kurve::mit_deckkraft(farbe, if umgangen { 0.08 } else { 0.14 }));
-    kurve::linie(&p, &punkte, 1.2, farbe);
+    let farbe = if umgangen { theme::OLED_DIM } else { theme::OLED_TEXT };
+    kurve::flaeche(&p, &punkte, a.y_von(0.0), kurve::mit_deckkraft(theme::akzent(), if umgangen { 0.06 } else { 0.16 }));
+    kurve::linie(&p, &punkte, 1.3, farbe);
 }
 
-/// Kurzfassung in der Geräte-Kette (OSY-118): oben die interaktive Kurve mit ziehbaren
-/// Punkten, darunter eine direkte Bedienzeile für das gewählte Band bzw. die globale Einstellung.
+/// Kurzfassung in der Geräte-Kette (OSY-118): oben das tiefschwarze OLED-Kurvenfeld mit
+/// quadratischen Industrie-Bandpunkten, darunter 5×7-Dot-Matrix-Bandwertzeile und A-Encoder.
 pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let ctx = ui.ctx().clone();
     let ppp = ui.pixels_per_point();
     let mit_leiste = rect.height() >= 96.0;
+    let dm_h = if rect.height() >= 152.0 { 22.0 } else { 0.0 };
+    let dm_gap = if dm_h > 0.0 { theme::abstand::XS } else { 0.0 };
     let kurve_r = if mit_leiste {
-        kurve::auf_pixel(Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - bedien::REGLER_H - theme::abstand::S)), ppp)
+        kurve::auf_pixel(Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - bedien::REGLER_H - theme::abstand::S - dm_h - dm_gap)), ppp)
     } else {
         kurve::auf_pixel(rect, ppp)
     };
+    let dm_r = (dm_h > 0.0).then(|| Rect::from_min_size(pos2(rect.left(), kurve_r.bottom() + dm_gap), vec2(rect.width(), dm_h)));
     let leiste_r = mit_leiste.then(|| Rect::from_min_max(pos2(rect.left(), rect.bottom() - bedien::REGLER_H), rect.max));
     let rect = kurve_r;
     let a = achsen_klein(rect, e.bereich_db);
@@ -65,7 +69,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
     let hinter = ui.interact(rect, did, Sense::click());
     hinter.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kanal-EQ Kurve"));
     let p = kurve::beschnitten(ui, rect);
-    p.rect_filled(rect, theme::ecke_m(), theme::well());
+    p.rect_filled(rect, theme::ecke_m(), theme::oled());
     kurve::raster(&p, &a, RasterArt::Klein);
 
     // --- Kurven aus den gezeigten Werten
@@ -108,7 +112,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         }
     }
     let summe_punkte = kurve::punkte(&a, &fr, &summe);
-    kurve::linie(&p, &summe_punkte, 1.4, if u.umgangen { theme::t_3() } else { theme::t_hi() });
+    kurve::linie(&p, &summe_punkte, 1.5, if u.umgangen { theme::OLED_DIM } else { theme::OLED_TEXT });
 
     // --- Punkte (das gewählte Band zuletzt, damit es oben liegt)
     let radius = 6.5;
@@ -141,17 +145,18 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         let name = format!("Band {}", platz + 1);
         pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, &name));
         let aktiv = pr.hovered() || pr.dragged();
-        let r = if aktiv { radius + 1.0 } else { radius };
+        let seite = if aktiv { 15.0 } else { 13.0 };
+        let nr = Rect::from_center_size(lage, vec2(seite, seite));
         if b.an {
-            p.circle_filled(lage, r, kurve::mit_deckkraft(farbe, dimm));
+            p.rect_filled(nr, theme::ecke_s(), kurve::mit_deckkraft(farbe, dimm));
         } else {
-            p.circle_filled(lage, r, theme::well());
-            p.circle_stroke(lage, r - 0.75, Stroke::new(1.5, kurve::mit_deckkraft(farbe, 0.6)));
+            p.rect_filled(nr, theme::ecke_s(), theme::oled());
+            p.rect_stroke(nr, theme::ecke_s(), Stroke::new(1.5, kurve::mit_deckkraft(farbe, 0.65)), egui::StrokeKind::Inside);
         }
         if sel {
-            p.circle_stroke(lage, r + 2.5, Stroke::new(1.5, theme::t_hi()));
+            p.rect_stroke(nr.expand(2.0), theme::ecke_s(), Stroke::new(1.5, theme::OLED_TEXT), egui::StrokeKind::Inside);
         }
-        p.text(lage, Align2::CENTER_CENTER, format!("{}", platz + 1), theme::schrift_semibold(theme::FS_MIKRO), if b.an { theme::MAKRO_TEXT } else { kurve::mit_deckkraft(farbe, 0.8) });
+        p.text(lage, Align2::CENTER_CENTER, format!("{}", platz + 1), theme::schrift_semibold(theme::FS_MIKRO), if b.an { theme::MAKRO_TEXT } else { kurve::mit_deckkraft(farbe, 0.85) });
         if aktiv {
             ctx.set_cursor_icon(if pr.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
         }
@@ -243,10 +248,49 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut EqEinstellung, u: &Umfeld) {
         }
     }
 
+    crate::malen::rahmen(&p, rect, theme::RADIUS_M, theme::oled_bezel());
     if hinter.double_clicked() {
         crate::eigen::oeffnen(&ctx, u.plugin_id);
     } else if hinter.clicked() {
         z.gewaehlt.clear();
+    }
+    // 5×7 LED Dot-Matrix-Parameterzeile zwischen Kurve und A-Encodern
+    if let Some(dm) = dm_r {
+        if let Some(platz) = z.gewaehlt.last().copied().and_then(|p| e.band(p).map(|b| (p, b))) {
+            let (pl, b) = platz;
+            let b_tag = format!("B{}", pl + 1);
+            let f_txt = if b.frequenz >= 1000.0 {
+                format!("{:.2}kHz", b.frequenz / 1000.0)
+            } else {
+                format!("{:.0}Hz", b.frequenz)
+            };
+            let g_txt = if b.typ.hat_gain() {
+                format!("{:+.1}dB", b.gain_db)
+            } else {
+                format!("{}dB/O", b.flanke)
+            };
+            let q_txt = format!("Q{:.2}", b.q);
+            crate::dotmatrix::leiste(
+                ui.painter(),
+                &ctx,
+                dm,
+                1.7,
+                &[(&b_tag, crate::dotmatrix::LedFarbe::Orange), (&f_txt, crate::dotmatrix::LedFarbe::Weiss)],
+                &[(&g_txt, crate::dotmatrix::LedFarbe::Orange), (&q_txt, crate::dotmatrix::LedFarbe::Gedimmt)],
+            );
+        } else {
+            let aktiv = e.baender.iter().filter(|b| b.an).count();
+            let b_txt = format!("{aktiv} BAENDER");
+            let out_txt = format!("OUT {:+.1}dB", e.ausgang_db);
+            crate::dotmatrix::leiste(
+                ui.painter(),
+                &ctx,
+                dm,
+                1.7,
+                &[("KANAL-EQ", crate::dotmatrix::LedFarbe::Orange), (&b_txt, crate::dotmatrix::LedFarbe::Weiss)],
+                &[(&out_txt, crate::dotmatrix::LedFarbe::Gedimmt)],
+            );
+        }
     }
     if let Some(lr) = leiste_r {
         let lid = Id::unique(("osynth-eq-kurz-leiste", u.plugin_id));

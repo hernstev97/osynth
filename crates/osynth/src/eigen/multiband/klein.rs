@@ -100,11 +100,12 @@ pub fn kurz(ui: &mut Ui, rect: Rect, m: &mut MbEinstellung, u: &Umfeld) {
     }
     let resp = ui.interact(feld, id.with("feld"), Sense::click_and_drag());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Multiband Bänder"));
-    p.rect_filled(feld, theme::ecke_m(), theme::well());
+    p.rect_filled(feld, theme::ecke_m(), theme::oled());
+    malen::rahmen(&p, feld, theme::RADIUS_M, theme::oled_bezel());
     let a = Achsen::neu(feld, mp::FREQ_MIN, 22_000.0, BEREICH_DB, theme::abstand::XS, theme::abstand::XS);
     let pc = p.with_clip_rect(feld.intersect(p.clip_rect()));
     let null = a.y_von(0.0);
-    widgets::linie_h(&pc, feld.left(), feld.right(), null, theme::hair());
+    widgets::linie_h(&pc, feld.left(), feld.right(), null, theme::OLED_GRID);
 
     let dyn_db = regelung(m, u);
     let g_anzeige = gezeigt(&ctx, u, m);

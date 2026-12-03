@@ -47,8 +47,8 @@ fn band_lesen(u: &Umfeld, b: usize) -> BandStand {
     }
 }
 
-/// Balken eines Bands: Skala mit den beiden Schwellen, Pegel als Marke, Pegeländerung als
-/// Balken vom Pegel weg.
+/// Balken eines Bands im tiefschwarzen OLED-Korridor (H Signal-Orange, M Ocker, T Kobalt):
+/// Skala mit den beiden Schwellen, Pegel als Marke, Pegeländerung als Balken vom Pegel weg.
 fn balken_zeichnen(ui: &mut Ui, feld: Rect, id: Id, b: usize, stand: BandStand) {
     let ppp = ui.pixels_per_point();
     let feld = kurve::auf_pixel(feld, ppp);
@@ -57,27 +57,33 @@ fn balken_zeichnen(ui: &mut Ui, feld: Rect, id: Id, b: usize, stand: BandStand) 
     let beschriftung = format!("Band {}: {aenderung}", AUFAB_BAND_NAMEN[b]);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Meter, true, &beschriftung));
     let p = ui.painter().clone();
-    p.rect_filled(feld, theme::ecke_s(), theme::well());
+    p.rect_filled(feld, theme::ecke_s(), theme::oled());
     let pc = kurve::beschnitten(ui, feld);
     let x_von = |db: f32| feld.left() + ((db - SKALA_VON_DB) / -SKALA_VON_DB).clamp(0.0, 1.0) * feld.width();
     let fest = &BAENDER[b];
-    // zwischen den Schwellen wird nichts geregelt: dieser Bereich ist etwas heller
+    // Korridor zwischen Aufwärts- und Abwärtsschwelle (OSYNTH A-Linie)
+    let band_col = match b {
+        2 => theme::akzent(),
+        1 => theme::yellow(),
+        _ => theme::blau(),
+    };
     let (x_auf, x_ab) = (x_von(fest.schwelle_auf_db as f32), x_von(fest.schwelle_ab_db as f32));
-    pc.rect_filled(Rect::from_x_y_ranges(x_auf..=x_ab, feld.y_range()), 0.0, theme::ctl_aus());
+    pc.rect_filled(Rect::from_x_y_ranges(x_auf..=x_ab, feld.y_range()), 0.0, theme::deckend(band_col, 0.12));
     for x in [x_auf, x_ab] {
-        widgets::linie_v(&pc, x, feld.top(), feld.bottom(), theme::t_3());
+        widgets::linie_v(&pc, x, feld.top(), feld.bottom(), theme::deckend(band_col, 0.55));
     }
     if stand.laeuft && stand.pegel_db > SKALA_VON_DB {
         let x_pegel = x_von(stand.pegel_db);
         let x_ziel = x_von(stand.pegel_db + stand.gain_db);
         let (links, rechts) = if x_ziel >= x_pegel { (x_pegel, x_ziel) } else { (x_ziel, x_pegel) };
         if rechts - links >= 1.0 {
-            let farbe = if stand.gain_db >= 0.0 { theme::akzent() } else { theme::eis() };
-            let streifen = feld.shrink2(vec2(0.0, (feld.height() * 0.28).floor()));
-            pc.rect_filled(Rect::from_x_y_ranges(links..=rechts, streifen.y_range()), 0.0, theme::deckend(farbe, 0.85));
+            let farbe = if stand.gain_db >= 0.0 { band_col } else { theme::eis() };
+            let streifen = feld.shrink2(vec2(0.0, (feld.height() * 0.24).floor()));
+            pc.rect_filled(Rect::from_x_y_ranges(links..=rechts, streifen.y_range()), 0.0, theme::deckend(farbe, 0.88));
         }
-        pc.line_segment([pos2(theme::snap(x_pegel, ppp), feld.top()), pos2(theme::snap(x_pegel, ppp), feld.bottom())], theme::strich_stark(ppp, theme::t_hi()));
+        pc.line_segment([pos2(theme::snap(x_pegel, ppp), feld.top()), pos2(theme::snap(x_pegel, ppp), feld.bottom())], theme::strich_stark(ppp, theme::OLED_TEXT));
     }
+    crate::malen::rahmen(&p, feld, theme::RADIUS_S, theme::oled_bezel());
 }
 
 /// Großes Fenster des Dreiband-Kompressors.
@@ -126,8 +132,24 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut AufAbEinstellung, u: &Umfeld, pad: 
     let x_trenner = inhalt.left() + global_b + trenner_ab;
     bedien::trenner(ui, x_trenner, inhalt.top(), inhalt.bottom());
 
-    // rechts: je Band eine Zeile, Höhen oben
-    let baender = Rect::from_min_max(pos2(x_trenner + trenner_ab, inhalt.top()), inhalt.max);
+    // rechts: optional 5×7-Dot-Matrix-Statuszeile (Tiefe/Zeit) + 3 Bandzeilen (Höhen oben)
+    let dm_h = if inhalt.height() >= 196.0 { 22.0 } else { 0.0 };
+    let dm_gap = if dm_h > 0.0 { theme::abstand::S } else { 0.0 };
+    if dm_h > 0.0 {
+        let dm_r = Rect::from_min_size(pos2(x_trenner + trenner_ab, inhalt.top()), vec2((inhalt.right() - (x_trenner + trenner_ab)).max(80.0), dm_h));
+        let t_txt = format!("TIEFE {:.0}%", e.tiefe * 100.0);
+        let z_txt = format!("ZEIT {:.0}%", e.zeit * 100.0);
+        let out_txt = format!("OUT {:+.1}dB", e.ausgang_db);
+        crate::dotmatrix::leiste(
+            &p,
+            ui.ctx(),
+            dm_r,
+            1.7,
+            &[("OTT", crate::dotmatrix::LedFarbe::Orange), (&t_txt, crate::dotmatrix::LedFarbe::Weiss)],
+            &[(&z_txt, crate::dotmatrix::LedFarbe::Gedimmt), (&out_txt, crate::dotmatrix::LedFarbe::Weiss)],
+        );
+    }
+    let baender = Rect::from_min_max(pos2(x_trenner + trenner_ab, inhalt.top() + dm_h + dm_gap), inhalt.max);
     let zeile_h = baender.height() / AUFAB_BAENDER as f32;
     let band_regler_b = if inhalt.width() < 680.0 { 96.0 } else { BAND_REGLER_B };
     let regler_b = 3.0 * band_regler_b + 2.0 * theme::abstand::S;

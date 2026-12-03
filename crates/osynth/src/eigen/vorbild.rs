@@ -152,58 +152,58 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Kanal-EQ (Vorbild Pro-Q 4): fast schwarz mit leichtem Violettstich, Akzent Gelb.
-    /// Werte aus `docs/geraete-recherche/aussehen-eq.md`, Abschnitt 2 bis 4.
+    /// Kanal-EQ (OSYNTH A-Linie): tiefschwarzes OLED-Plotfeld (#090A0D), gefrästes
+    /// Aluminium-Chassis (#191B1F), Signal-Orange (#FF5A1F) und Warmweiß (#F3F0E6).
     pub const EQ: Palette = Palette {
-        grund: [hex(0x0e0c0f), hex(0x1a171d), hex(0x121013)],
-        grund_mitte: weiss(5),
-        raster: weiss(15),
-        leiste: hex(0x101012),
-        leiste_kante: hex(0x2c262d),
-        lasche: hex(0x1a191e),
-        lasche_rand: hex(0x2c262d),
-        feld: hex(0x1a181d),
-        tafel: [hex(0x211e2c), hex(0x1c1a22)],
-        tafel_kante: hex(0x34313f),
-        tafel_deck: 0.94,
-        klappe: hex(0x1b1a20),
-        knopf: hex(0x24212b),
-        knopf_hell: hex(0x2d2a35),
-        knopf_klein: hex(0x25222c),
-        schalter: [hex(0x38363f), hex(0x322c36)],
-        schaltfeld_aus: hex(0x665e69),
-        kappe: [hex(0x1d1d1e), hex(0x252127)],
-        kappe_rand: hex(0x555263),
-        bahn: hex(0x151219),
-        bahn_rand: hex(0x322f36),
-        kuppe: [hex(0x4a4852), hex(0x1f1d24)],
-        keil: hex(0xdfdfea),
-        keil_strich: hex(0x2c2c31),
-        ring: hex(0x26242b),
-        ring_strich: hex(0x4a4852),
-        text: hex(0xcccbcd),
-        text_hell: hex(0xd6d5d9),
-        text_matt: hex(0x7e7c83),
-        text_schwach: hex(0x868587),
-        text_aus: hex(0x4e4d50),
-        skala: hex(0x4e4c51),
-        mikro: hex(0x58585a),
-        zeichen: hex(0x9c99a0),
-        akzent: hex(0xfdc616),
-        rot: hex(0xa90d27),
-        rot_hell: hex(0xee3038),
-        blau: hex(0x3a9ee9),
-        orange: hex(0xee5807),
-        kennfarbe: hex(0xf5af2b),
-        meter: [hex(0x195307), hex(0x81ac04), hex(0xc1be19)],
-        meter_spitze: hex(0xd5c220),
-        schacht: hex(0x1a181d),
-        schacht_kante: hex(0x030301),
-        segment_aus: hex(0x1e1c21),
-        wertfeld: hex(0xe0e0e0),
-        wertfeld_text: hex(0x1c1c1c),
-        schild: [hex(0xf6c11e), hex(0xf0b417)],
-        schild_text: hex(0x1d0e00),
+        grund: [hex(0x090a0d), hex(0x0c0e13), hex(0x090a0d)],
+        grund_mitte: Color32::TRANSPARENT,
+        raster: weiss(16),
+        leiste: hex(0x16181d),
+        leiste_kante: hex(0x2a2e38),
+        lasche: hex(0x1d2027),
+        lasche_rand: hex(0x2e333f),
+        feld: hex(0x181b21),
+        tafel: [hex(0x1f222a), hex(0x181a20)],
+        tafel_kante: hex(0x323744),
+        tafel_deck: 0.96,
+        klappe: hex(0x1a1d23),
+        knopf: hex(0x242832),
+        knopf_hell: hex(0x2f3441),
+        knopf_klein: hex(0x232730),
+        schalter: [hex(0x333846), hex(0x282c36)],
+        schaltfeld_aus: hex(0x5b6170),
+        kappe: [hex(0x2c303a), hex(0x23262e)],
+        kappe_rand: hex(0x454b5a),
+        bahn: hex(0x121419),
+        bahn_rand: hex(0x2c303a),
+        kuppe: [hex(0x343946), hex(0x23262e)],
+        keil: hex(0xf3f0e6),
+        keil_strich: hex(0x181a1f),
+        ring: hex(0x22262f),
+        ring_strich: hex(0x454b5a),
+        text: hex(0xe2e5ec),
+        text_hell: hex(0xf3f0e6),
+        text_matt: hex(0x989eab),
+        text_schwach: hex(0x7c8290),
+        text_aus: hex(0x4c515e),
+        skala: hex(0x636978),
+        mikro: hex(0x6e7484),
+        zeichen: hex(0xa8aebc),
+        akzent: hex(0xff5a1f),
+        rot: hex(0xc62d26),
+        rot_hell: hex(0xff3b30),
+        blau: hex(0x4c82f7),
+        orange: hex(0xff5a1f),
+        kennfarbe: hex(0xff5a1f),
+        meter: [hex(0x178f63), hex(0x1bb37d), hex(0xd99b26)],
+        meter_spitze: hex(0xf3f0e6),
+        schacht: hex(0x0b0c0e),
+        schacht_kante: hex(0x22252b),
+        segment_aus: hex(0x1b1d21),
+        wertfeld: hex(0xf3f0e6),
+        wertfeld_text: hex(0x121418),
+        schild: [hex(0xff5a1f), hex(0xd94b16)],
+        schild_text: hex(0xffffff),
     };
 }
 
@@ -294,17 +294,16 @@ pub fn gestrichelt(p: &Painter, punkte: &[Pos2], breite: f32, farbe: Color32, st
     }
 }
 
-/// Weicher Schatten eines Rechtecks mit runden Ecken.
-pub fn schatten(p: &Painter, rect: Rect, radius: f32, versatz: Vec2, weich: f32, farbe: Color32) {
+/// Kurzer physikalischer Sockel-Schatten ohne Live-Blur (0 Live-Blur-Regel).
+pub fn schatten(p: &Painter, rect: Rect, radius: f32, versatz: Vec2, _weich: f32, farbe: Color32) {
     let r = radius.round().clamp(0.0, 255.0) as u8;
-    p.add(egui::epaint::RectShape::filled(rect.translate(versatz), egui::CornerRadius::same(r), farbe).with_blur_width(weich));
+    let kompakt = vec2(versatz.x.clamp(-2.0, 2.0), versatz.y.clamp(-2.0, 2.5));
+    p.add(egui::epaint::RectShape::filled(rect.translate(kompakt), egui::CornerRadius::same(r), deck(farbe, 0.55)));
 }
 
-/// Glühen um einen Kreis: außen am Radius `r` beginnend, `weite` Punkte weit, Deckkraft von
-/// `farbe` nach außen auf 0.
-pub fn gluehen(p: &Painter, c: Pos2, r: f32, weite: f32, farbe: Color32) {
-    let ra = r + weite * 0.5;
-    schatten(p, Rect::from_center_size(c, Vec2::splat(2.0 * ra)), ra, Vec2::ZERO, weite * 1.6, farbe);
+/// Dezenter Auswahlring um einen Punkt ohne Live-Blur.
+pub fn gluehen(p: &Painter, c: Pos2, r: f32, _weite: f32, farbe: Color32) {
+    p.circle_stroke(c, r + 1.5, Stroke::new(1.5, deck(farbe, 0.5)));
 }
 
 /// Fläche abdunkeln (Solo, MIDI Learn, Greifen im Spektrum).
@@ -317,7 +316,7 @@ fn polar(c: Pos2, r: f32, grad: f32) -> Pos2 {
     pos2(c.x + r * a.cos(), c.y + r * a.sin())
 }
 
-/// Kreis mit senkrechtem Verlauf und geglättetem Rand.
+#[allow(dead_code)]
 fn kreis_verlauf(p: &Painter, c: Pos2, r: f32, oben: Color32, unten: Color32) {
     super::rack::verlauf_kreis(p, c, r, 1, |q| misch(oben, unten, (q.y + 1.0) * 0.5));
 }
@@ -366,72 +365,35 @@ impl ReglerBild {
     }
 }
 
-/// Flachen Drehregler zeichnen (Vorbild Pro-Q 4): Kappe ohne Zeiger, 1 Punkt Rand, der Wert als
-/// 3 Punkte breiter Bogen innen am Rand, an beiden Enden des Wegs ein kurzer Strich.
-pub fn regler_flach_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, wert: f32) {
-    let r = b.d * 0.5;
-    schatten(p, Rect::from_center_size(b.mitte, Vec2::splat(b.d)), r, vec2(0.0, 1.5), 8.0, schwarz(90));
-    let auf = if b.betont { 8 } else { 0 };
-    kreis_verlauf(p, b.mitte, r, heller(pal.kappe[0], auf), heller(pal.kappe[1], auf));
-    let rand = if b.betont { heller(pal.kappe_rand, 30) } else { pal.kappe_rand };
-    p.circle_stroke(b.mitte, r - 0.5, Stroke::new(1.0, rand));
-    // Enden des Wegs
-    for grad in [-135.0, 135.0] {
-        p.line_segment([polar(b.mitte, r - 1.0, grad), polar(b.mitte, r + 4.0, grad)], Stroke::new(1.0, pal.kappe_rand));
-    }
-    let av = regler_winkel(wert);
-    let von = if b.ab_mitte { 0.0 } else { -135.0 };
-    let farbe = if b.gedimmt { pal.text_aus } else { b.farbe };
-    let rb = r - 4.0;
-    if (av - von).abs() >= 1.0 {
-        widgets::bogen(p, b.mitte, rb, von, av, 3.0, farbe);
-    } else {
-        // Wert auf dem Anfang: eine kurze Marke, damit die Stellung zu sehen ist
-        p.line_segment([polar(b.mitte, rb - 1.5, av), polar(b.mitte, rb + 1.5, av)], Stroke::new(2.0, farbe));
-    }
+/// Flachen Drehregler im OSYNTH A-Encoder-Stil (Typ 1 „Zylinder // Gefräst“) zeichnen:
+/// komplett matte flach-zylindrische Kappe, 1-px-Chamfer, 11-Strich-Skala + Wertbogen.
+pub fn regler_flach_zeichnen(p: &Painter, _pal: &Palette, b: &ReglerBild, wert: f32) {
+    let stil = widgets::ReglerStil {
+        groesse: (b.d + 10.0).max(26.0),
+        breite: 2.3,
+        wert_farbe: b.farbe,
+        kappe: true,
+        zweipolig: b.ab_mitte,
+        gedimmt: b.gedimmt,
+    };
+    widgets::encoder_zeichnen(p, b.mitte, wert, &stil, widgets::KappenTon::Neutral, b.betont);
 }
 
-/// Plastischen Drehregler zeichnen (Vorbilder Pro-L 2, Pro-MB): gewölbte Kappe mit Verlauf, ein
-/// heller Keil in Tropfenform als Zeiger mit dunklem Strich, darum ein Ring mit sechs
-/// Teilstrichen (Außendurchmesser `ring_d`; 0 = ohne Ring).
-pub fn regler_plastisch_zeichnen(p: &Painter, pal: &Palette, b: &ReglerBild, ring_d: f32, wert: f32) {
-    let r = b.d * 0.5;
-    if ring_d > b.d {
-        let rr = ring_d * 0.5;
-        let breite = (rr - r).max(2.0);
-        widgets::bogen(p, b.mitte, rr - breite * 0.5, -135.0, 135.0, breite, pal.ring);
-        for k in 0..=6 {
-            let grad = -135.0 + 45.0 * k as f32;
-            p.line_segment([polar(b.mitte, r + 1.0, grad), polar(b.mitte, rr, grad)], Stroke::new(1.0, pal.ring_strich));
-        }
-    }
-    schatten(p, Rect::from_center_size(b.mitte, Vec2::splat(b.d)), r, vec2(0.0, 3.0), 10.0, schwarz(140));
-    let auf = if b.betont { 10 } else { 0 };
-    let (hell, dunkel) = (heller(pal.kuppe[0], auf), heller(pal.kuppe[1], auf));
-    // Licht von oben links: hellste Stelle der Kuppe dort
-    super::rack::verlauf_kreis(p, b.mitte, r, 4, |q| {
-        let licht = vec2(-0.35, -0.55);
-        let d = ((q - licht).length() / 1.5).clamp(0.0, 1.0);
-        misch(hell, dunkel, d * d * (3.0 - 2.0 * d))
-    });
-    p.circle_stroke(b.mitte, r - 0.5, Stroke::new(1.0, schwarz(110)));
-    // Keil: Kreisausschnitt von 60° vom Rand nach innen, Spitze zur Mitte
-    let av = regler_winkel(wert);
-    let lang = (r * 1.04).min(28.0 * b.d / 54.0);
-    let spitze = polar(b.mitte, r * 1.03 - lang, av);
-    let mut umriss = vec![spitze];
-    let n = 10;
-    for i in 0..=n {
-        let w = av - 30.0 + 60.0 * i as f32 / n as f32;
-        // Bogen um die Spitze, damit der Keil am Kappenrand rund abschließt
-        umriss.push(polar(spitze, lang, w));
-    }
-    let keil = if b.gedimmt { misch(pal.keil, pal.kuppe[1], 0.5) } else { pal.keil };
-    super::rack::verlauf_flaeche(p, &umriss, 1, |q| misch(keil, heller(keil, -18), ((q - spitze).length() / lang).clamp(0.0, 1.0)));
-    p.line_segment([polar(spitze, lang * 0.45, av), polar(spitze, lang * 0.8, av)], Stroke::new(1.5, pal.keil_strich));
-    if b.betont {
-        p.circle_stroke(b.mitte, r + 0.5, Stroke::new(1.0, deck(b.farbe, 0.5)));
-    }
+/// Haupt-Drehregler im OSYNTH A-Encoder-Stil (Typ 1 „Zylinder // Gefräst“):
+/// große Hauptregler (`d >= 50`, z. B. Limiter-Gain) tragen die matte Signal-Orange-Kappe
+/// mit weißem Zeiger; Nebenregler tragen die matte eloxierte Standard-Kappe. Null Kugel-Glanz.
+pub fn regler_plastisch_zeichnen(p: &Painter, _pal: &Palette, b: &ReglerBild, ring_d: f32, wert: f32) {
+    let groesse = b.d.max(ring_d).max(32.0);
+    let ton = if b.d >= 50.0 { widgets::KappenTon::Akzent } else { widgets::KappenTon::Neutral };
+    let stil = widgets::ReglerStil {
+        groesse,
+        breite: if b.d >= 50.0 { 2.8 } else { 2.3 },
+        wert_farbe: if b.d >= 50.0 { theme::akzent() } else { b.farbe },
+        kappe: true,
+        zweipolig: b.ab_mitte,
+        gedimmt: b.gedimmt,
+    };
+    widgets::encoder_zeichnen(p, b.mitte, wert, &stil, ton, b.betont);
 }
 
 /// Farbe der gefüllten Länge eines waagerechten Schiebers: das ausgeschaltete Schaltfeld der
@@ -1398,8 +1360,8 @@ mod tests {
 
     #[test]
     fn schieber_nimmt_seine_farbe_aus_der_palette() {
-        // Kanal-EQ: unverändert der am Vorbild gemessene Ton
-        assert_eq!(schieber_bahn(&Palette::EQ), hex(0x463e49));
+        // Kanal-EQ (OSYNTH A-Linie): 32 Stufen dunkler als `schaltfeld_aus`
+        assert_eq!(schieber_bahn(&Palette::EQ), heller(Palette::EQ.schaltfeld_aus, -32));
         // eine andere Palette gibt eine andere Bahn
         let grau = Palette { schaltfeld_aus: hex(0x5e5e5e), ..Palette::EQ };
         assert_eq!(schieber_bahn(&grau), hex(0x3e3e3e));

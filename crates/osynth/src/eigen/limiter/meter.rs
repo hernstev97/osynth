@@ -234,8 +234,8 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
     let (lu_unten, lu_oben) = laut.skala.bereich_lu();
     let (unten_lufs, oben_lufs) = (ziel + lu_unten as f32, ziel + lu_oben as f32);
     let r = feld.right();
-    // Lautheitsmeter: oben auf der 0-dB-Linie, unten 82 Punkte über der Fußleiste
-    let (y0, y1) = (sk.oben, (plan.fuss.top() - 82.0).max(sk.oben + 60.0));
+    // Lautheitsmeter: oben auf der 0-dB-Linie, unten Platz für den großformatigen Dot-Matrix-Messblock
+    let (y0, y1) = (sk.oben, (plan.fuss.top() - 134.0).max(sk.oben + 60.0));
     let y_lu = |lufs: f32| y0 + ((oben_lufs - lufs) / (oben_lufs - unten_lufs)).clamp(0.0, 1.0) * (y1 - y0);
     let wahl = zeit_index(laut.zeit);
     let andere: [usize; 2] = match wahl {
@@ -410,16 +410,64 @@ fn lautheit(ui: &mut Ui, p: &Painter, plan: &Plan, feld: Rect, l: &mut LimiterEi
         resp.on_hover_text("Lautheitsziel: der Wert, an dem die integrierte Lautheit ankommen soll. Darüber wird das Meter rot.");
     }
 
-    // --- große Lautheitszahl, Einheit
-    let y_gross = plan.fuss.top() - 48.5;
-    let f = if hat_wert(w) { laut_farbe((w - ziel).max(-6.0)) } else { farbe::ZAHL_GRAU };
+    // --- Großformatiger 5×7-Dot-Matrix-Messblock (INT LUFS / PEAK dBTP / GR dB + LED-Balken)
+    let dm_r = Rect::from_min_max(pos2(feld.left() + 8.0, y1 + 18.0), pos2(r - 6.0, plan.fuss.top() - 32.0));
     let gross = wert_text(w);
-    let gr_rect = Rect::from_center_size(pos2(balken[0].center().x - 1.0, y_gross), vec2(86.0, 24.0));
-    let resp = ui.interact(gr_rect, id.with("laut-zahl"), Sense::hover());
+    let resp = ui.interact(dm_r, id.with("laut-zahl"), Sense::hover());
     let gname = format!("Lautheit {}: {gross}", LimiterLautheitsZeit::NAMEN[wahl]);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &gname));
-    p.text(gr_rect.center(), Align2::CENTER_CENTER, &gross, theme::schrift(theme::FS_ANZEIGE), f);
-    p.text(pos2(r - 43.0, y_gross + 2.5), Align2::CENTER_CENTER, if laut.relativ { "LU" } else { "LUFS" }, theme::schrift(theme::FS_KLEIN), farbe::EINHEIT);
+    let int_led = if !hat_wert(w) {
+        crate::dotmatrix::LedFarbe::Gedimmt
+    } else if w > ziel + 0.2 {
+        crate::dotmatrix::LedFarbe::Rot
+    } else {
+        crate::dotmatrix::LedFarbe::Weiss
+    };
+    let art = z.tp_messen as usize;
+    let peak_val = ms.aus_hoechst[art];
+    let peak_txt = pegel_text(peak_val);
+    let peak_led = if peak_val > 0.005 {
+        crate::dotmatrix::LedFarbe::Rot
+    } else if peak_val > l.deckel_db as f32 + 0.05 {
+        crate::dotmatrix::LedFarbe::Orange
+    } else {
+        crate::dotmatrix::LedFarbe::Weiss
+    };
+    let gr_now = ms.minderung_db[0].max(ms.minderung_db[1]);
+    let gr_txt = if gr_now < 0.05 { "0,0".to_string() } else { format!("-{}", theme::zahl(gr_now as f64, 1)) };
+    let gr_led = if gr_now > 0.2 { crate::dotmatrix::LedFarbe::Orange } else { crate::dotmatrix::LedFarbe::Gedimmt };
+    let zeilen = [
+        crate::dotmatrix::MessZeile {
+            label: match laut.zeit {
+                LimiterLautheitsZeit::Momentan => "MOM",
+                LimiterLautheitsZeit::Kurzzeit => "KURZ",
+                LimiterLautheitsZeit::Integriert => "INT",
+            },
+            wert: &gross,
+            einheit: if laut.relativ { "LU" } else { "LUFS" },
+            farbe: int_led,
+        },
+        crate::dotmatrix::MessZeile {
+            label: "PEAK",
+            wert: &peak_txt,
+            einheit: if z.tp_messen { "dBTP" } else { "dBFS" },
+            farbe: peak_led,
+        },
+        crate::dotmatrix::MessZeile {
+            label: "GR",
+            wert: &gr_txt,
+            einheit: "dB",
+            farbe: gr_led,
+        },
+    ];
+    crate::dotmatrix::messblock(
+        p,
+        &ctx,
+        dm_r,
+        &zeilen,
+        (gr_now / 12.0).clamp(0.0, 1.0),
+        if gr_now > 6.0 { crate::dotmatrix::LedFarbe::Rot } else { crate::dotmatrix::LedFarbe::Orange },
+    );
 
     // --- Anhalten, Zeitskala, Zurücksetzen
     let y_k = plan.fuss.top() - 19.0;
@@ -524,16 +572,15 @@ mod tests {
 
     #[test]
     fn farbe_des_lautheitsmeters() {
-        // am Ziel gelb, weit darunter blaugrau, darüber rot
-        assert_eq!(laut_farbe(0.0), hex(0xfcc94d));
-        assert_eq!(laut_farbe(-8.0), hex(0xf0e8e0));
-        assert_eq!(laut_farbe(-30.0), hex(0x727aa0));
+        // OSYNTH A-Linie: am Ziel Signal-Orange, darunter Ocker→Warmweiß→Kobalt, darüber Signalrot
+        assert_eq!(laut_farbe(0.0), farbe::LAUT_VERLAUF[0].1);
+        assert_eq!(laut_farbe(-8.0), farbe::LAUT_VERLAUF[3].1);
+        assert_eq!(laut_farbe(-30.0), farbe::LAUT_VERLAUF[7].1);
         assert_eq!(laut_farbe(1.5), farbe::LAUT_ROT);
-        let orange = laut_farbe(0.5);
-        assert!(orange.g() < 0xc9 && orange.g() > 0x5c, "knapp über dem Ziel ist das Meter orange");
-        // dazwischen gemischt
+        let ueber = laut_farbe(0.5);
+        assert!(ueber.g() < farbe::LAUT_VERLAUF[0].1.g() && ueber.g() > farbe::LAUT_ROT.g(), "knapp über dem Ziel mischt es Richtung Signalrot");
         let m = laut_farbe(-1.35);
-        assert!(m.r() >= 0xfc && m.g() > 0xc9 && m.g() < 0xdf);
+        assert!(m.g() > farbe::LAUT_VERLAUF[0].1.g() && m.g() < farbe::LAUT_VERLAUF[1].1.g());
     }
 
     #[test]

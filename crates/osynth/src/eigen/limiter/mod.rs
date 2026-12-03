@@ -77,88 +77,89 @@ pub const RUECKSPRUNG_S: f32 = 0.3;
 /// Mindestabstand zweier Spitzenschilder in Punkten
 pub const SCHILD_ABSTAND: f32 = 150.0;
 
-/// Farbwelt des Fensters (Vorbild Pro-L 2): dunkles Violettgrau, Flächen in Blaugrau, Akzente
-/// Rot, Gelb, Grün. Werte aus `aussehen-limiter.md`, Abschnitt 2.
+/// Farbwelt des Fensters (OSYNTH A-Linie): tiefschwarzes OLED-Feld (#090A0D), gefrästes
+/// Aluminium-Chassis (#16181D), Signal-Orange (#FF5A1F), Warmweiß (#F3F0E6) und Ocker (#D99B26).
 pub const PAL: Palette = Palette {
-    grund: [hex(0x262127), hex(0x1c1a1f), hex(0x171518)],
+    grund: [hex(0x090a0d), hex(0x0b0d12), hex(0x090a0d)],
     grund_mitte: Color32::TRANSPARENT,
-    raster: Color32::from_rgba_premultiplied(28, 28, 28, 28),
-    leiste: hex(0x2b262c),
-    leiste_kante: hex(0x39343b),
-    lasche: hex(0x34313a),
-    lasche_rand: hex(0x4a4750),
-    feld: hex(0x27252a),
-    tafel: [hex(0x46444e), hex(0x35323c)],
-    tafel_kante: hex(0x6a6874),
-    tafel_deck: 0.96,
-    klappe: hex(0x2f2c35),
-    knopf: hex(0x444351),
-    knopf_hell: hex(0x636686),
-    knopf_klein: hex(0x3e3d4a),
-    schalter: [hex(0x8f98b5), hex(0x4b5471)],
-    schaltfeld_aus: hex(0x4a4958),
-    kappe: [hex(0x929bba), hex(0x535d80)],
-    kappe_rand: hex(0x5c5f72),
-    bahn: hex(0x3a3840),
-    bahn_rand: hex(0x191919),
-    kuppe: [hex(0xa3acc9), hex(0x58618a)],
-    keil: hex(0xdfdfea),
-    keil_strich: hex(0x2c2c31),
-    ring: hex(0x3a3840),
-    ring_strich: hex(0x5c5f72),
-    text: hex(0xd7d7d8),
-    text_hell: hex(0xececed),
-    text_matt: hex(0xb4b3b8),
-    text_schwach: hex(0x98969a),
-    text_aus: hex(0x656368),
-    skala: hex(0xd2d1d5),
-    mikro: hex(0x9c9c9d),
-    zeichen: hex(0xc7c6c9),
-    akzent: hex(0xfdd423),
-    rot: hex(0xae222b),
-    rot_hell: hex(0xd4283b),
-    blau: hex(0x398edd),
-    orange: hex(0xe36b67),
-    kennfarbe: hex(0xd4283b),
-    meter: [hex(0x6c749a), hex(0x8a94ba), hex(0xa7b4d7)],
-    meter_spitze: hex(0xc6d1f0),
-    schacht: hex(0x232126),
-    schacht_kante: hex(0x19171b),
-    segment_aus: hex(0x1e1c21),
-    wertfeld: hex(0xe0e0e0),
-    wertfeld_text: hex(0x1c1c1c),
-    schild: [hex(0xd3b342), hex(0xc59a27)],
-    schild_text: hex(0x11100e),
+    raster: Color32::from_rgba_premultiplied(24, 26, 32, 24),
+    leiste: hex(0x16181d),
+    leiste_kante: hex(0x2a2e38),
+    lasche: hex(0x1d2027),
+    lasche_rand: hex(0x2f3440),
+    feld: hex(0x121419),
+    tafel: [hex(0x1f222a), hex(0x171920)],
+    tafel_kante: hex(0x323744),
+    tafel_deck: 0.97,
+    klappe: hex(0x1a1d24),
+    knopf: hex(0x242832),
+    knopf_hell: hex(0x313644),
+    knopf_klein: hex(0x222630),
+    schalter: [hex(0x373c4a), hex(0x282c36)],
+    schaltfeld_aus: hex(0x4c5262),
+    kappe: [hex(0x2e333e), hex(0x22262e)],
+    kappe_rand: hex(0x484f5f),
+    bahn: hex(0x121419),
+    bahn_rand: hex(0x2a2e38),
+    kuppe: [hex(0x353b47), hex(0x232730)],
+    keil: hex(0xf3f0e6),
+    keil_strich: hex(0x16181d),
+    ring: hex(0x20242d),
+    ring_strich: hex(0x464d5c),
+    text: hex(0xe2e5ec),
+    text_hell: hex(0xf3f0e6),
+    text_matt: hex(0x9ca2b0),
+    text_schwach: hex(0x7d8392),
+    text_aus: hex(0x4d5260),
+    skala: hex(0x9aa0ae),
+    mikro: hex(0x737988),
+    zeichen: hex(0xc7ccd6),
+    akzent: hex(0xff5a1f),
+    rot: hex(0xc62d26),
+    rot_hell: hex(0xff3b30),
+    blau: hex(0x4c82f7),
+    orange: hex(0xff5a1f),
+    kennfarbe: hex(0xff5a1f),
+    meter: [hex(0x178f63), hex(0x1bb37d), hex(0xf3f0e6)],
+    meter_spitze: hex(0xf3f0e6),
+    schacht: hex(0x0b0c0e),
+    schacht_kante: hex(0x22252b),
+    segment_aus: hex(0x1b1d21),
+    wertfeld: hex(0xf3f0e6),
+    wertfeld_text: hex(0x121418),
+    schild: [hex(0xff5a1f), hex(0xd94b16)],
+    schild_text: hex(0xffffff),
 };
 
-/// Weitere Farben des Vorbilds, die keine Rolle der gemeinsamen [`Palette`] sind.
+/// Weitere Farben der OSYNTH A-Linie für den Limiter-Verlauf und die Meter.
 pub(crate) mod farbe {
     use super::*;
-    /// 0-dB-Linie
-    pub const NULL: Color32 = hex(0xbf4250);
-    /// Ausgang (hinten): oben, unten
-    pub const AUS: [Color32; 2] = [hex(0x818fbf), hex(0x393746)];
-    /// Eingang (vorn): oben, bei 45 % der Höhe, unten
-    pub const EIN: [Color32; 3] = [hex(0xb4c0e4), hex(0x9ea6c2), hex(0x4c506d)];
-    /// Pegelminderung: Rand, Fläche an der Linie, Fläche an der Spitze
-    pub const MINDERUNG: [Color32; 3] = [hex(0xc23a4a), hex(0x9a2d3b), hex(0x802c39)];
-    /// Lautheit: unter dem Ziel, am und über dem Ziel
-    pub const LAUT_UNTER: Color32 = hex(0xe7bd6f);
-    pub const LAUT_UEBER: Color32 = hex(0xe36b67);
-    /// True Peak an
-    pub const GRUEN: Color32 = hex(0x63d901);
+    /// 0-dB- / Deckel-Bezugslinie (Ocker)
+    pub const NULL: Color32 = hex(0xd99b26);
+    /// Ausgang (hinten): Warmweiß-Silber
+    pub const AUS: [Color32; 2] = [hex(0xd4d1c7), hex(0x3a3e48)];
+    /// Eingang (vorn): kühles Schiefer-Silber
+    pub const EIN: [Color32; 3] = [hex(0xf3f0e6), hex(0x9aa0ae), hex(0x313642)];
+    /// Pegelminderung (Signal-Orange / Signalrot von oben)
+    pub const MINDERUNG: [Color32; 3] = [hex(0xff5a1f), hex(0xe04814), hex(0x9c2c0e)];
+    /// Lautheit: unter dem Ziel (Ocker), am und über dem Ziel (Signalrot)
+    pub const LAUT_UNTER: Color32 = hex(0xd99b26);
+    pub const LAUT_UEBER: Color32 = hex(0xff3b30);
+    /// True Peak an (Studio-Grün)
+    pub const GRUEN: Color32 = hex(0x1bb37d);
     /// Zahl über dem Ausgangsmeter bei True-Peak-Messung
-    pub const TP_ZAHL: Color32 = hex(0x6dca01);
+    pub const TP_ZAHL: Color32 = hex(0x1bb37d);
     /// Zahlen über den Metern, „LUFS“
-    pub const ZAHL_GRAU: Color32 = hex(0x8f8b91);
-    pub const EINHEIT: Color32 = hex(0xa09ca1);
-    /// 1:1 Abhören an: Ausgangsmeter in Gelb (unten, oben)
-    pub const EINHEIT_GELB: [Color32; 2] = [hex(0x9a8640), hex(0xe9cf6c)];
+    pub const ZAHL_GRAU: Color32 = hex(0x8e93a0);
+    #[allow(dead_code)]
+    pub const EINHEIT: Color32 = hex(0x8e93a0);
+    /// 1:1 Abhören an: Ausgangsmeter in Ocker
+    pub const EINHEIT_GELB: [Color32; 2] = [hex(0xa3741c), hex(0xe6af3c)];
     /// Lautheitsmeter vom Ziel abwärts: (LU unter dem Ziel, Farbe)
-    pub const LAUT_VERLAUF: [(f32, Color32); 8] = [(0.0, hex(0xfcc94d)), (2.7, hex(0xfddf90)), (5.3, hex(0xfff1ce)), (8.0, hex(0xf0e8e0)), (10.6, hex(0xd7daed)), (13.3, hex(0xb3bfe1)), (16.0, hex(0x8892b6)), (17.3, hex(0x727aa0))];
-    pub const LAUT_ROT: Color32 = hex(0xdf5c6c);
-    pub const LAUT_AUS: Color32 = hex(0x1a181b);
-    pub const LAUT_AUS_ROT: Color32 = hex(0x2e1e23);
+    pub const LAUT_VERLAUF: [(f32, Color32); 8] = [(0.0, hex(0xff5a1f)), (2.7, hex(0xd99b26)), (5.3, hex(0xebd28a)), (8.0, hex(0xe8e4d8)), (10.6, hex(0xb8c0d4)), (13.3, hex(0x7d8ba8)), (16.0, hex(0x4c82f7)), (17.3, hex(0x3258a8))];
+    pub const LAUT_ROT: Color32 = hex(0xff3b30);
+    pub const LAUT_AUS: Color32 = hex(0x181a1f);
+    pub const LAUT_AUS_ROT: Color32 = hex(0x2d1a1c);
 }
 
 // ---------------------------------------------------------------------------

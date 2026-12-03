@@ -410,21 +410,23 @@ fn feld_id(u: &Umfeld, k: u32) -> Id {
     Id::unique(("osynth-eq-karte", u.plugin_id)).with(("regler", k)).with("zahl")
 }
 
+/// Quadratischer Industrie-Bandpunkt (OSYNTH A-Linie, null runde Neon-Kugeln).
 fn bandpunkt(p: &egui::Painter, lage: Pos2, farbe: Color32, gewaehlt: bool, betont: bool, an: bool, dimm: f32) {
     let f = deck(farbe, dimm * if an { 1.0 } else { 0.35 });
+    let seite = if gewaehlt { 14.0 } else if betont { 13.0 } else { 11.0 };
+    let r = Rect::from_center_size(lage, vec2(seite, seite));
     if gewaehlt {
-        vorbild::gluehen(p, lage, 9.5, 5.5, deck(farbe, 0.45 * dimm));
-        p.circle_filled(lage, 10.25, hex(0x0d0d0f));
-        p.circle_filled(lage, 9.25, deck(hex(0xffffff), dimm.max(0.5)));
-        p.circle_filled(lage, 7.0, hex(0x7b7b7b));
-        p.circle_filled(lage, 6.0, misch(hex(0x0d0d0f), f, 1.0));
-        p.circle_filled(lage, 6.0, f);
-        p.circle_filled(lage, 3.2, deck(heller(farbe, 46), dimm * if an { 0.85 } else { 0.3 }));
+        let aussen = r.expand(2.5);
+        p.rect_filled(aussen, 2.0, hex(0x090a0d));
+        p.rect_stroke(aussen, 2.0, Stroke::new(1.5, deck(hex(0xf3f0e6), dimm.max(0.55))), egui::StrokeKind::Inside);
+        p.rect_filled(r, 1.5, f);
+        p.rect_filled(Rect::from_center_size(lage, vec2(4.0, 4.0)), 0.5, deck(hex(0xf3f0e6), dimm * if an { 0.9 } else { 0.35 }));
     } else {
-        let r = if betont { 6.5 } else { 5.5 };
-        p.circle_filled(lage, r + 1.0, hex(0x0d0d0f));
-        p.circle_filled(lage, r, f);
-        p.circle_filled(lage, r * 0.55, deck(heller(farbe, 40), dimm * if an { 0.8 } else { 0.25 }));
+        p.rect_filled(r.expand(1.0), 2.0, hex(0x090a0d));
+        p.rect_filled(r, 1.5, f);
+        if !an {
+            p.rect_filled(r.shrink(2.0), 1.0, hex(0x090a0d));
+        }
     }
 }
 
@@ -456,6 +458,45 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     let hinter = ui.interact(display, did, Sense::click_and_drag());
     hinter.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kanal-EQ Display"));
     raster(&p_alle, plan);
+    // Eingelassenes 5×7-Dot-Matrix-Band-Readout oben links im Display (OSYNTH A-Linie)
+    if display.width() >= 520.0 {
+        let dm_r = Rect::from_min_size(pos2(display.left() + 12.0, display.top() + 8.0), vec2(276.0, 22.0));
+        if let Some(platz) = z.gewaehlt.last().copied().or(z.anzeige)
+            && let Some(b) = e.band(platz)
+        {
+            let b_tag = format!("B{}", platz + 1);
+            let f_txt = if b.frequenz >= 1000.0 {
+                format!("{:.2}kHz", b.frequenz / 1000.0)
+            } else {
+                format!("{:.0}Hz", b.frequenz)
+            };
+            let g_txt = if b.typ.hat_gain() {
+                format!("{:+.1}dB", b.gain_db)
+            } else {
+                format!("{}dB/O", b.flanke)
+            };
+            let q_txt = format!("Q{:.2}", b.q);
+            crate::dotmatrix::leiste(
+                &p_alle,
+                &ctx,
+                dm_r,
+                1.8,
+                &[(&b_tag, crate::dotmatrix::LedFarbe::Orange), (&f_txt, crate::dotmatrix::LedFarbe::Weiss)],
+                &[(&g_txt, crate::dotmatrix::LedFarbe::Orange), (&q_txt, crate::dotmatrix::LedFarbe::Gedimmt)],
+            );
+        } else {
+            let n_txt = format!("{} BAENDER", e.baender.iter().filter(|b| b.an).count());
+            let out_txt = format!("OUT {:+.1}dB", e.ausgang_db);
+            crate::dotmatrix::leiste(
+                &p_alle,
+                &ctx,
+                dm_r,
+                1.8,
+                &[("OSYNTH EQ", crate::dotmatrix::LedFarbe::Orange), (&n_txt, crate::dotmatrix::LedFarbe::Weiss)],
+                &[(&out_txt, crate::dotmatrix::LedFarbe::Gedimmt)],
+            );
+        }
+    }
     let p = ui.painter().with_clip_rect(Rect::from_min_max(display.min, pos2(plan.kurven_rechts, display.bottom())).intersect(ui.clip_rect()));
     let mods = ui.input(|i| i.modifiers);
     let jetzt = ui.input(|i| i.time);

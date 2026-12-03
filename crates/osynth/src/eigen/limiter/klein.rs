@@ -9,7 +9,7 @@ use crate::eigen::{Umfeld, bedien, klein as k};
 use crate::eigen::kurve;
 use crate::theme;
 use crate::widgets;
-use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{self, Id, Pos2, Rect, Sense, Ui, pos2, vec2};
 use osynth_modell::{LimiterEinstellung, LimiterStil, LimiterUeberabtastung, limiter_param as lp};
 
 /// So viele Sekunden zeigt die kleine Wellenform
@@ -37,11 +37,11 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
     let feld = kurve::auf_pixel(Rect::from_min_max(r.min, pos2(r.right(), (r.bottom() - bedien_h).max(r.top() + 24.0))), ppp);
     let resp = ui.interact(feld, id.with("verlauf"), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Limiter Verlauf klein"));
-    p.rect_filled(feld, theme::ecke_m(), theme::well());
+    p.rect_filled(feld, theme::ecke_m(), theme::oled());
     let pc = p.with_clip_rect(feld.intersect(p.clip_rect()));
     let y_von = |db: f32| feld.top() + ((-db) / -BODEN_DB).clamp(0.0, 1.0) * feld.height();
     for db in [-12.0f32, -24.0] {
-        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::grid());
+        widgets::linie_h(&pc, feld.left(), feld.right(), y_von(db), theme::OLED_GRID);
     }
 
     // die letzten Sekunden: je zwei Gerätepixel eine Spalte, an der Zeit ausgerichtet
@@ -69,18 +69,16 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
             kurve::linie(&pc, &gr, theme::linie_stark(ppp), theme::akzent());
         }
     }
-    // Deckel-Linie
+    // Deckel-Linie (Ocker auf tiefschwarzem OLED) + Rahmen
     let y_deckel = theme::snap(y_von(gezeigt(&ctx, u, l, lp::DECKEL_VOLL) as f32), ppp);
-    pc.line_segment([pos2(feld.left(), y_deckel), pos2(feld.right(), y_deckel)], theme::strich(ppp, theme::deckend(theme::akzent(), 0.55)));
-    // Pegelminderung im Augenblick als Zahl
+    pc.line_segment([pos2(feld.left(), y_deckel), pos2(feld.right(), y_deckel)], theme::strich(ppp, theme::deckend(theme::yellow(), 0.72)));
+    crate::malen::rahmen(&p, feld, theme::RADIUS_M, theme::oled_bezel());
+    // Pegelminderung im Augenblick als Dot-Matrix-Kapsel oben rechts
     let gr_jetzt = z.messung.minderung();
     if gr_jetzt > 0.05 && !u.umgangen {
-        let text = format!("−{} dB", theme::zahl(gr_jetzt as f64, 1));
-        let font = theme::schrift_medium(theme::FS_KLEIN);
-        let tb = widgets::textbreite(ui, &text, font.clone());
-        let pille = Rect::from_min_size(pos2(feld.right() - tb - theme::abstand::M - theme::abstand::XS, feld.bottom() - theme::H_XS - theme::abstand::XXS), vec2(tb + theme::abstand::M, theme::H_XS));
-        pc.rect_filled(pille, theme::ecke_s(), theme::deckend(theme::well(), 0.8));
-        pc.text(pille.center(), Align2::CENTER_CENTER, text, font, theme::akzent());
+        let text = format!("-{}dB", theme::zahl(gr_jetzt as f64, 1));
+        let pille = Rect::from_min_size(pos2(feld.right() - 78.0, feld.top() + theme::abstand::XS), vec2(74.0, 18.0));
+        crate::dotmatrix::leiste(&pc, &ctx, pille, 1.5, &[("GR", crate::dotmatrix::LedFarbe::Gedimmt)], &[(&text, crate::dotmatrix::LedFarbe::Orange)]);
     }
 
     if mit_bedienung {
@@ -137,14 +135,31 @@ pub fn kurz(ui: &mut Ui, rect: Rect, l: &mut LimiterEinstellung, u: &Umfeld) {
         }
         x += reg_b + gap;
         let info_r = Rect::from_min_max(pos2(x, y1), pos2(r.right(), y1 + bedien::REGLER_H));
-        if info_r.width() >= 60.0 {
+        if info_r.width() >= 68.0 {
             let art = usize::from(z.tp_messen);
             let aus_db = z.messung.aus_db[art][0].max(z.messung.aus_db[art][1]);
             let lufs = z.messung.lufs[1];
-            let lufs_t = if lufs <= -99.0 || !lufs.is_finite() { "—".to_string() } else { format!("{} LUFS", theme::zahl(lufs as f64, 1)) };
-            let h2 = info_r.height() * 0.5;
-            k::wertzeile(ui.painter(), Rect::from_min_size(info_r.min, vec2(info_r.width(), h2)), "Aus", &format!("{} dB", pegel_text(aus_db)), if aus_db > 0.0 { theme::red() } else { theme::t_2() });
-            k::wertzeile(ui.painter(), Rect::from_min_size(pos2(info_r.left(), info_r.top() + h2), vec2(info_r.width(), h2)), "Laut", &lufs_t, theme::t_2());
+            let lufs_t = if lufs <= -99.0 || !lufs.is_finite() { "--,-".to_string() } else { theme::zahl(lufs as f64, 1) };
+            let aus_t = pegel_text(aus_db);
+            let h2 = (info_r.height() - theme::abstand::XXS) * 0.5;
+            let oben_r = Rect::from_min_size(info_r.min, vec2(info_r.width(), h2));
+            let unten_r = Rect::from_min_size(pos2(info_r.left(), info_r.bottom() - h2), vec2(info_r.width(), h2));
+            crate::dotmatrix::leiste(
+                ui.painter(),
+                &ctx,
+                oben_r,
+                1.5,
+                &[("TP", crate::dotmatrix::LedFarbe::Gedimmt)],
+                &[(&aus_t, if aus_db > 0.0 { crate::dotmatrix::LedFarbe::Rot } else { crate::dotmatrix::LedFarbe::Weiss })],
+            );
+            crate::dotmatrix::leiste(
+                ui.painter(),
+                &ctx,
+                unten_r,
+                1.5,
+                &[("LU", crate::dotmatrix::LedFarbe::Gedimmt)],
+                &[(&lufs_t, crate::dotmatrix::LedFarbe::Orange)],
+            );
         }
 
         // Reihe 2: Stil, Überabtastung, TP, 1:1
