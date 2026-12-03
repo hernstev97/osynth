@@ -527,6 +527,50 @@ pub fn marker_ziel(marker: &[osynth_modell::Marker], pos: f64, vor: bool) -> Opt
     }
 }
 
+/// Slip-Editing (OSY-149): Verschiebt den Inhalt eines Clips um `delta_schlaege`
+/// (positiv = Inhalt wandert nach rechts), während Clip-Position und Clip-Länge
+/// unverändert bleiben.
+///
+/// * Geloopter Clip: rotiert `Schleife::versatz` modulo Durchgangslänge.
+/// * Audio-Clip: passt `versatz_s` an (`>= 0.0`, bei bekannter Sample-Dauer nach oben begrenzt,
+///   damit der Clip nicht ins Leere rutscht).
+/// * MIDI-Clip: verschiebt alle Noten (`start += delta`) und Regler/CC-Kurven mit.
+pub fn clip_inhalt_verschieben(c: &mut Clip, ursprung: &Clip, delta_schlaege: f64, tempo: f64, dauer_s: Option<f64>) {
+    *c = ursprung.clone();
+    if !delta_schlaege.is_finite() || delta_schlaege == 0.0 {
+        return;
+    }
+    if let Some(s) = ursprung.loop_werte() {
+        c.schleife = Some(Schleife {
+            laenge: s.laenge,
+            versatz: (s.versatz - delta_schlaege).rem_euclid(s.laenge),
+        });
+        return;
+    }
+    match (&mut c.inhalt, &ursprung.inhalt) {
+        (ClipInhalt::Audio(a), ClipInhalt::Audio(ua)) => {
+            let sps = sample_sekunden_pro_schlag(ua, tempo);
+            let neu = ua.versatz_s - delta_schlaege * sps;
+            let max_v = match dauer_s {
+                Some(d) if d.is_finite() && d > 0.0 && !ua.wiederholen => {
+                    let clip_s = ursprung.laenge * sps;
+                    (d - clip_s.min(d * 0.95)).max(ua.versatz_s).max(0.0)
+                }
+                _ => f64::INFINITY,
+            };
+            a.versatz_s = neu.clamp(0.0, max_v);
+        }
+        (ClipInhalt::Midi(m), ClipInhalt::Midi(um)) => {
+            for (n, orig) in m.noten.iter_mut().zip(&um.noten) {
+                n.start = orig.start + delta_schlaege;
+            }
+            // reglerspur::verschieben subtrahiert d; -delta verschiebt Regler-Punkte mit den Noten nach rechts
+            crate::reglerspur::verschieben(m, -delta_schlaege);
+        }
+        _ => {}
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Aufnahme
 // ---------------------------------------------------------------------------

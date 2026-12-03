@@ -116,6 +116,7 @@ pub enum Icon {
     AutomationKurve,
     Marquee,
     Flex,
+    Slip,
     Inspektor,
 }
 
@@ -386,6 +387,14 @@ pub fn icon(p: &Painter, icon: Icon, mitte: Pos2, groesse: f32, farbe: Color32) 
             c.linie(&[(12.0, 4.0), (12.0, 20.0)], 2.0, true);
             c.flaeche(&[(9.0, 8.0), (3.5, 12.0), (9.0, 16.0)]);
             c.flaeche(&[(15.0, 8.0), (20.5, 12.0), (15.0, 16.0)]);
+        }
+        // Slip-Editing (OSY-149): feste Clip-Grenzen links/rechts mit waagrechtem Doppelpfeil innen
+        Icon::Slip => {
+            c.linie(&[(3.5, 5.0), (3.5, 19.0)], 2.0, true);
+            c.linie(&[(20.5, 5.0), (20.5, 19.0)], 2.0, true);
+            c.linie(&[(8.0, 12.0), (16.0, 12.0)], 2.0, true);
+            c.flaeche(&[(10.0, 8.5), (6.0, 12.0), (10.0, 15.5)]);
+            c.flaeche(&[(14.0, 8.5), (18.0, 12.0), (14.0, 15.5)]);
         }
         // Inspektor: zwei Kanalzüge (Fader-Spuren mit Griffen)
         Icon::Inspektor => {

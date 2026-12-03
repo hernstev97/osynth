@@ -28,6 +28,8 @@ pub use werkzeuge::Werkzeug;
 #[derive(Clone, Debug)]
 enum Ziehen {
     Clips { start_schlag: f64, start_spur: i32, urspruenge: Vec<(String, usize, f64)>, bewegt: bool },
+    /// Slip-Editing (OSY-149): Clip-Inhalt (Audio-Versatz / MIDI-Noten & CCs / Loop-Versatz) bei festen Grenzen verschieben
+    Slip { start_schlag: f64, frei_start: bool, urspruenge: Vec<(String, Clip, Option<f64>)> },
     Rand { id: String, rechts: bool, ursprung: Clip },
     Gummiband { start: Pos2, vorher: Vec<String> },
     Neu { id: String, anfang: f64 },
@@ -1483,11 +1485,18 @@ impl Arrangement {
         if maus.is_some() {
             self.wz.maus = maus;
         }
-        // Werkzeug des Drucks (OSY-54): links, Strg+links oder rechts laut Einstellung
+        // Werkzeug des Drucks (OSY-54): links, Strg+links oder rechts laut Einstellung;
+        // Strg+Alt auf einem Clip im Zeiger-Werkzeug schaltet direkt auf Slip-Editing (OSY-149).
+        let links_wz = self.werkzeug;
+        let strg_alt_slip = |rechts: bool, ueber: bool| !rechts && links_wz == Werkzeug::Zeiger && (mods.ctrl || mods.command) && mods.alt && ueber;
         let (druck_l, druck_r, los, unten) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), i.pointer.any_released(), i.pointer.any_down()));
         if (druck_l || druck_r) && resp.hovered() && self.wz.druck.is_none() {
             let rechts = druck_r && !druck_l;
-            self.wz.druck = werkzeuge::werkzeug_fuer(self.werkzeug, self.werkzeug_strg, self.werkzeug_rechts, rechts, &mods).map(|w| (w, rechts));
+            self.wz.druck = if strg_alt_slip(rechts, ueber_clip.is_some()) {
+                Some((Werkzeug::Slip, false))
+            } else {
+                werkzeuge::werkzeug_fuer(self.werkzeug, self.werkzeug_strg, self.werkzeug_rechts, rechts, &mods).map(|w| (w, rechts))
+            };
             if let (Some((w, _)), Some(m)) = (self.wz.druck, maus) {
                 // ein Druck neben dem Bereich hebt ihn auf (Zeiger und Schere darin teilen ihn)
                 if w != Werkzeug::Marquee && !(matches!(w, Werkzeug::Zeiger | Werkzeug::Schere) && self.ueber_marquee(p, m)) {
@@ -1502,6 +1511,7 @@ impl Arrangement {
         }
         let wz = match self.wz.druck {
             Some((w, _)) => w,
+            None if strg_alt_slip(false, ueber_clip.is_some()) => Werkzeug::Slip,
             None => werkzeuge::werkzeug_fuer(self.werkzeug, self.werkzeug_strg, None, false, &mods).unwrap_or_default(),
         };
         let sekundaer = self.wz.druck.is_some_and(|d| d.1);
@@ -1597,7 +1607,21 @@ impl Arrangement {
                         // OSY-226: Mit Alt an der rechten Kante immer fein trimmen statt Loop-Griff greifen
                         .filter(|g| !(crate::raster::fein_trim(&mods) && *g == crate::clipgriffe::Griff::Schleife));
                     let mut dauer = |a: &osynth_modell::AudioClip| wellen.holen(&a.sample.inhalt, || sample_pfad(&a.sample), ui.ctx()).map(|u| u.dauer_s());
-                    if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m, &mut dauer)) {
+                    if wz == Werkzeug::Slip {
+                        let urspruenge = auswahl
+                            .clips
+                            .iter()
+                            .filter_map(|cid| {
+                                let c = b::clip(p, cid)?.clone();
+                                let d = match &c.inhalt {
+                                    ClipInhalt::Audio(a) => dauer(a),
+                                    _ => None,
+                                };
+                                Some((cid.clone(), c, d))
+                            })
+                            .collect();
+                        self.ziehen = Some(Ziehen::Slip { start_schlag: s, frei_start: mods.alt, urspruenge });
+                    } else if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m, &mut dauer)) {
                         self.ziehen = Some(Ziehen::Griff(z));
                     } else if let Some(re) = rand(m, *cr) {
                         if let Some(c) = b::clip(p, id) {
@@ -1687,6 +1711,27 @@ impl Arrangement {
                             *bewegt = true;
                         }
                     }
+                }
+                Some(Ziehen::Slip { start_schlag, frei_start, urspruenge }) => {
+                    let raw_d = s - start_schlag;
+                    let frei = frei_start || crate::raster::fein_trim(&mods) || crate::raster::einrasten_aus(&mods);
+                    let delta = if frei {
+                        raw_d
+                    } else if let Some(q) = self.raster.schritt_bei(start_schlag, t) {
+                        (raw_d / q).round() * q
+                    } else {
+                        raw_d
+                    };
+                    for (id, ursprung, dauer_s) in &urspruenge {
+                        if let Some(c) = b::clip_mut(p, id) {
+                            let tempo = zk.tempo_bei(ursprung.position.max(0.0));
+                            b::clip_inhalt_verschieben(c, ursprung, delta, tempo, *dauer_s);
+                        }
+                    }
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                    egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), Id::unique("arr-slip-tipp"), egui::PopupAnchor::Pointer).show(|ui| {
+                        ui.label(format!("Slip {:+.2} Schl.", delta));
+                    });
                 }
                 Some(Ziehen::Rand { id, rechts, ursprung }) => {
                     let fein = crate::raster::fein_trim(&mods);
@@ -2253,7 +2298,7 @@ pub fn clip_zeichnen(
                     malen::hlinie(&pa, sichtbar.min.x, sichtbar.max.x, koerper.center().y, inhalt_f.gamma_multiply(0.5));
                 }
             }
-            ClipInhalt::Midi(m) => noten_vorschau(&pa, koerper, sichtbar, c, &m.noten, px_pro_schlag, inhalt_f),
+            ClipInhalt::Midi(m) => noten_vorschau(&pa.with_clip_rect(sichtbar), koerper, sichtbar, c, &m.noten, px_pro_schlag, inhalt_f),
             // OSY-26: die Steps zeichnet der Aufrufer (`steps::clip_vorschau`), er kennt das Muster
             ClipInhalt::Muster(_) => {}
         }
