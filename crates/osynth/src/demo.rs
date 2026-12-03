@@ -166,12 +166,12 @@ fn noten_bass(schlaege: f64, z: &mut Zufall) -> Vec<Note> {
     while b < schlaege {
         let takt = (b / 4.0).floor() as usize;
         let g = prog[(takt / 2) % 4];
-        v.push(Note { tonhoehe: g, start: b + 0.5, laenge: 0.46, anschlag: 100, kanal: 0 });
+        v.push(Note { tonhoehe: g, start: b + 0.5, laenge: 0.46, anschlag: 100, kanal: 0, stumm: false });
         if z.next() < 0.35 {
-            v.push(Note { tonhoehe: g - 1, start: b, laenge: 0.22, anschlag: 80, kanal: 0 });
+            v.push(Note { tonhoehe: g - 1, start: b, laenge: 0.22, anschlag: 80, kanal: 0, stumm: false });
         }
         if (b as i64) % 4 == 3 && z.next() < 0.6 {
-            v.push(Note { tonhoehe: g + 7, start: b + 0.75, laenge: 0.2, anschlag: 90, kanal: 0 });
+            v.push(Note { tonhoehe: g + 7, start: b + 0.75, laenge: 0.2, anschlag: 90, kanal: 0, stumm: false });
         }
         b += 1.0;
     }
@@ -185,7 +185,7 @@ fn noten_pad(schlaege: f64) -> Vec<Note> {
     let mut k = 0;
     while b < schlaege {
         for t in akkorde[k % 4] {
-            v.push(Note { tonhoehe: t, start: b, laenge: 7.8, anschlag: 80, kanal: 0 });
+            v.push(Note { tonhoehe: t, start: b, laenge: 7.8, anschlag: 80, kanal: 0, stumm: false });
         }
         b += 8.0;
         k += 1;
@@ -203,7 +203,7 @@ fn noten_lead(schlaege: f64, z: &mut Zufall) -> Vec<Note> {
         for (s, an, l, d) in &motiv {
             stufe = (stufe + d).clamp(0, skala.len() as i32 - 1);
             if *an {
-                v.push(Note { tonhoehe: skala[stufe as usize], start: b + s, laenge: *l, anschlag: 96, kanal: 0 });
+                v.push(Note { tonhoehe: skala[stufe as usize], start: b + s, laenge: *l, anschlag: 96, kanal: 0, stumm: false });
             }
         }
         b += 8.0;

@@ -160,15 +160,11 @@ impl Dialog {
             });
         });
         let Some((key, m)) = gedrueckt else { return false };
-        if key == egui::Key::Escape && !m.ctrl && !m.shift {
+        if key == egui::Key::Escape && !m.ctrl && !m.alt && !m.shift {
             self.aufnehmen = None;
             return false;
         }
-        if m.alt {
-            // Alt nimmt die Tastenabfrage nicht an
-            return false;
-        }
-        let k = Kombination { taste: key, strg: m.ctrl || m.command, umschalt: m.shift };
+        let k = Kombination { taste: key, strg: m.ctrl || m.command, alt: m.alt, umschalt: m.shift };
         self.aufnehmen = None;
         let b = kuerzel::berechnen(&einst.kuerzel);
         if kuerzel::von_aktion(&b, a) == [k] {

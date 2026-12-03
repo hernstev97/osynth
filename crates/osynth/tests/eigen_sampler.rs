@@ -193,9 +193,9 @@ fn osy99_sampler_instrument_filter_auf_bus_und_export() {
         laenge: 2.0,
         inhalt: ClipInhalt::Midi(MidiClip {
             noten: vec![
-                Note { tonhoehe: 60, start: 0.0, laenge: 1.5, anschlag: 110, kanal: 0 },
-                Note { tonhoehe: 64, start: 0.0, laenge: 1.5, anschlag: 100, kanal: 0 },
-                Note { tonhoehe: 67, start: 0.0, laenge: 1.5, anschlag: 100, kanal: 0 },
+                Note { tonhoehe: 60, start: 0.0, laenge: 1.5, anschlag: 110, kanal: 0, stumm: false },
+                Note { tonhoehe: 64, start: 0.0, laenge: 1.5, anschlag: 100, kanal: 0, stumm: false },
+                Note { tonhoehe: 67, start: 0.0, laenge: 1.5, anschlag: 100, kanal: 0, stumm: false },
             ],
             regler: Vec::new(),
             skala: None,
@@ -275,7 +275,7 @@ fn bench_projekt_erzeugen() {
         }
         // 16 gleichzeitige Stimmen über den ganzen 8-Schläge-Cycle
         let noten: Vec<Note> = (0..16)
-            .map(|v| Note { tonhoehe: 42 + (v as u8) * 2, start: (v as f64) * 0.02, laenge: 7.5, anschlag: 96, kanal: 0 })
+            .map(|v| Note { tonhoehe: 42 + (v as u8) * 2, start: (v as f64) * 0.02, laenge: 7.5, anschlag: 96, kanal: 0, stumm: false })
             .collect();
         sp.clips.push(Clip {
             id: neue_id("clip"),

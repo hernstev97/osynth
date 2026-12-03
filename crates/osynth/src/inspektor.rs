@@ -249,6 +249,7 @@ impl Inspektor {
         let mut alle_stumm = true;
         let mut alle_loop = true;
         let mut hat_audio = false;
+        let mut alle_rev = true;
         let mut audio_ht: Option<f64> = None;
         let mut anzahl = 0usize;
         for id in &auswahl.clips {
@@ -258,6 +259,7 @@ impl Inspektor {
                 alle_loop &= b::clip_geloopt(c);
                 if let ClipInhalt::Audio(a) = &c.inhalt {
                     hat_audio = true;
+                    alle_rev &= a.rueckwaerts;
                     audio_ht = match audio_ht {
                         None => Some(a.halbtoene),
                         Some(v) if (v - a.halbtoene).abs() < 0.01 => Some(v),
@@ -277,9 +279,10 @@ impl Inspektor {
         let box_r = Rect::from_min_size(pos2(bereich.left(), kopf_r.bottom()), vec2(bereich.width(), inhalt_h));
         p.rect_filled(box_r, 0.0, theme::panel());
 
-        // Zeile 1: Stumm | Loop
+        // Zeile 1: Stumm | Loop | Rückwärts (bei Audioclips, OSY-130)
         let y1 = box_r.top() + pad;
-        let hb = (box_r.width() - 2.0 * pad - gap) * 0.5;
+        let teile = if hat_audio { 3.0 } else { 2.0 };
+        let hb = (box_r.width() - 2.0 * pad - (teile - 1.0) * gap) / teile;
         let stumm_r = Rect::from_min_size(pos2(box_r.left() + pad, y1), vec2(hb, zeile_h));
         let loop_r = Rect::from_min_size(pos2(stumm_r.right() + gap, y1), vec2(hb, zeile_h));
         if crate::eigen::bedien::schalter(ui, stumm_r, Id::unique("inspektor-clip-stumm"), "Stumm", "Inspektor Clip Stumm", alle_stumm).clicked() {
@@ -292,6 +295,12 @@ impl Inspektor {
         }
         if crate::eigen::bedien::schalter(ui, loop_r, Id::unique("inspektor-clip-loop"), "Loop", "Inspektor Clip Loop", alle_loop).clicked() {
             b::schleife_umschalten(projekt, &auswahl.clips);
+        }
+        if hat_audio {
+            let rev_r = Rect::from_min_size(pos2(loop_r.right() + gap, y1), vec2(hb, zeile_h));
+            if crate::eigen::bedien::schalter(ui, rev_r, Id::unique("inspektor-clip-rev"), "Rev", "Inspektor Clip Rückwärts", alle_rev).clicked() {
+                b::clips_rueckwaerts_umschalten(projekt, &auswahl.clips);
+            }
         }
 
         // Zeile 2: Transponieren (−12, −1, Anzeige, +1, +12)
@@ -356,11 +365,14 @@ fn inspektor_matrix_rechts(projekt: &Projekt, links: &KanalId, send_bus: Option<
         if b::clip_geloopt(c) {
             teile.push("LOOP".to_string());
         }
-        if let ClipInhalt::Audio(a) = &c.inhalt
-            && a.halbtoene.abs() >= 0.05
-        {
-            let vz = if a.halbtoene > 0.0 { "+" } else { "" };
-            teile.push(format!("{vz}{:.0}ST", a.halbtoene));
+        if let ClipInhalt::Audio(a) = &c.inhalt {
+            if a.rueckwaerts {
+                teile.push("REV".to_string());
+            }
+            if a.halbtoene.abs() >= 0.05 {
+                let vz = if a.halbtoene > 0.0 { "+" } else { "" };
+                teile.push(format!("{vz}{:.0}ST", a.halbtoene));
+            }
         }
         if !teile.is_empty() {
             return teile.join(" · ");

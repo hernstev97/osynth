@@ -21,7 +21,7 @@ fn sample(datei: &str) -> SampleVerweis {
 }
 
 fn note(t: u8, start: f64) -> Note {
-    Note { tonhoehe: t, start, laenge: 0.5, anschlag: 100, kanal: 0 }
+    Note { tonhoehe: t, start, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false }
 }
 
 /// Ein Projekt mit allem, was M1 kennt.

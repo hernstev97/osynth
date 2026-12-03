@@ -49,6 +49,7 @@ fn osy35_export_dialog_format_normalisieren_und_stems() {
                 ausblenden_biegung: 0.0,
                 flex: false,
                 flex_marker: Vec::new(),
+                rueckwaerts: false,
             })
         };
         p.spuren[0].clip_hinzufuegen("K", 0.0, 1.0, mk_clip());

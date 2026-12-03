@@ -22,7 +22,7 @@ fn aufbauen() -> Probe {
         let g = bass.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/nicht/vorhanden/comp.clap", "test.comp", "Comp");
         g.zustand = Some(Inhalt::von_bytes(b"Preset Pumpen"));
         g.sidechain.push(SidechainQuelle { kanal: kick.clone(), abgriff: Abgriff::NachFader });
-        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }, Note { tonhoehe: 64, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }, Note { tonhoehe: 64, start: 1.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
         p.spur_hinzufuegen("Pad", SpurArt::Midi).clip_hinzufuegen("Pad", 4.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
         let bus = p.bus_hinzufuegen("Drums");
         bus.kanal.plugin_hinzufuegen(PluginFormat::Clap, "/nicht/vorhanden/comp.clap", "test.comp", "Comp").sidechain.push(SidechainQuelle { kanal: kick, abgriff: Abgriff::VorFader });

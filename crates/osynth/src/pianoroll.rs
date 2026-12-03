@@ -35,6 +35,12 @@ pub enum RollWerkzeug {
     #[default]
     Zeiger,
     Stift,
+    /// Schere (OSY-133): teilt Noten am Raster (Alt ohne Raster)
+    Schere,
+    /// Stumm (OSY-133): schaltet einzelne Noten stumm/aktiv (auch beim Ziehen)
+    Stumm,
+    /// Kleben (OSY-133): klebt ausgewählte Noten derselben Tonhöhe zusammen
+    Kleben,
     Anschlag,
 }
 
@@ -45,6 +51,8 @@ enum Ziehen {
     /// linke Kante (OSY-15): Anfang verschieben, Ende bleibt
     Anfang { start_schlag: f64, urspruenge: Vec<(usize, Note)>, gegriffen: usize },
     Anschlag { start_y: f32, urspruenge: Vec<(usize, u8)> },
+    /// Stumm-Werkzeug über mehrere Noten ziehen (OSY-133)
+    Stumm { ziel: bool, beruehrt: Vec<usize> },
     Neu { index: usize, anfang: f64 },
     Gummiband { start: Pos2, vorher: Vec<usize> },
     /// Balken in der Anschlag-Spur ziehen (Auswahl relativ)
@@ -510,11 +518,14 @@ impl Pianoroll {
         let segs = [
             Segment::icon(Icon::Pointer).an(self.werkzeug == RollWerkzeug::Zeiger).tipp("Zeiger: auswählen, verschieben, Länge am rechten Rand, Alt kopiert, Doppelklick legt Note an"),
             Segment::icon(Icon::Pencil).an(self.werkzeug == RollWerkzeug::Stift).tipp("Stift: Noten zeichnen"),
+            Segment::icon(Icon::Scissors).an(self.werkzeug == RollWerkzeug::Schere).tipp("Schere: Noten teilen (Alt ohne Raster)"),
+            Segment::icon(Icon::Stumm).an(self.werkzeug == RollWerkzeug::Stumm).tipp("Noten-Mute: einzelne Noten stummschalten, Ziehen über mehrere Noten"),
+            Segment::icon(Icon::Kleben).an(self.werkzeug == RollWerkzeug::Kleben).tipp("Noten kleben: ausgewählte Noten derselben Tonhöhe verbinden"),
             Segment::icon(Icon::Anschlag).an(self.werkzeug == RollWerkzeug::Anschlag).tipp("Anschlag: senkrecht ziehen"),
         ];
         x -= malen::grp_breite(&pa, GrpArt::Klein, &segs);
         let (rs, _) = malen::grp(ui, Id::unique("roll-werkzeug"), pos2(x, cy), GrpArt::Klein, &segs);
-        for (i, w) in [RollWerkzeug::Zeiger, RollWerkzeug::Stift, RollWerkzeug::Anschlag].into_iter().enumerate() {
+        for (i, w) in [RollWerkzeug::Zeiger, RollWerkzeug::Stift, RollWerkzeug::Schere, RollWerkzeug::Stumm, RollWerkzeug::Kleben, RollWerkzeug::Anschlag].into_iter().enumerate() {
             if rs[i].clicked() {
                 self.werkzeug = w;
             }
@@ -544,6 +555,43 @@ impl Pianoroll {
             if tx + info_b + 16.0 < text_ende {
                 crate::widgets::text_gekuerzt(&pa, Rect::from_x_y_ranges(tx + info_b..=text_ende, r.min.y..=r.max.y), Align2::LEFT_CENTER, &neben, theme::schrift(theme::FS_BASIS), theme::t_2());
             }
+        }
+    }
+
+    /// Ausgewählte Noten (ohne Auswahl: alle Noten unter dem Playhead) am Playhead teilen (OSY-133).
+    pub fn noten_teilen_am_playhead(&mut self, p: &mut Projekt, position: f64) {
+        let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id)) else { return };
+        let clip_pos = crate::clipgriffe::inhalt_bereich(c).0;
+        let schnitt = position - clip_pos;
+        let ClipInhalt::Midi(m) = &mut c.inhalt else { return };
+        let ziele: Vec<usize> = if self.auswahl.is_empty() { (0..m.noten.len()).collect() } else { self.auswahl.clone() };
+        let neu = b::noten_teilen(&mut m.noten, &ziele, schnitt);
+        if !neu.is_empty() {
+            self.auswahl = neu;
+        }
+    }
+
+    /// Ausgewählte Noten stummschalten bzw. Stummschaltung aufheben (OSY-133).
+    pub fn noten_stumm_umschalten(&mut self, p: &mut Projekt) {
+        if self.auswahl.is_empty() {
+            return;
+        }
+        if let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id))
+            && let ClipInhalt::Midi(m) = &mut c.inhalt
+        {
+            b::noten_stumm_umschalten(&mut m.noten, &self.auswahl);
+        }
+    }
+
+    /// Ausgewählte Noten derselben Tonhöhe kleben (OSY-133).
+    pub fn noten_kleben(&mut self, p: &mut Projekt) {
+        if self.auswahl.len() < 2 {
+            return;
+        }
+        if let Some(c) = self.clip.as_deref().and_then(|id| b::clip_mut(p, id))
+            && let ClipInhalt::Midi(m) = &mut c.inhalt
+        {
+            self.auswahl = b::noten_kleben(&mut m.noten, &self.auswahl);
         }
     }
 
@@ -661,6 +709,18 @@ impl Pianoroll {
         let schritt = self.raster.schritt(tk).unwrap_or(0.25);
         if t == Taste::Quantisieren {
             self.quantisieren(p);
+            return;
+        }
+        if t == Taste::TeilenAmPlayhead {
+            self.noten_teilen_am_playhead(p, position);
+            return;
+        }
+        if t == Taste::ClipStumm {
+            self.noten_stumm_umschalten(p);
+            return;
+        }
+        if t == Taste::ClipKleben {
+            self.noten_kleben(p);
             return;
         }
         if t == Taste::Einrasten {
@@ -967,17 +1027,29 @@ impl Pianoroll {
             treffer.push((i, nr));
             let gewaehlt = self.auswahl.contains(&i);
             let anteil = n.anschlag as f32 / 127.0;
-            let f = if gewaehlt { schattieren(farbe, 0.45) } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
             let ausserhalb = n.start >= clip_len || n.start + n.laenge <= 0.0;
-            let f = if ausserhalb { f.gamma_multiply(0.4) } else { f };
-            gp.rect_filled(nr, theme::ecke_s(), f);
-            // Anschlag als Strich in der Note (Logic zeigt ihn als Helligkeit)
-            if nr.width() > 10.0 && zh >= 9.0 {
-                let ar = Rect::from_min_size(pos2(nr.min.x + 3.0, nr.center().y - 0.75), vec2((nr.width() - 6.0) * anteil, 1.5));
-                gp.rect_filled(ar, 0.0, theme::deckend(theme::SCHWARZ, if gewaehlt { 0.47 } else { 0.31 }));
-            }
-            if gewaehlt {
-                gp.rect_stroke(nr, theme::ecke_s(), theme::strich(ppp, theme::WEISS), StrokeKind::Inside);
+            if n.stumm {
+                let basis = if gewaehlt { theme::t_3() } else { theme::t_aus() };
+                let f = if ausserhalb { basis.gamma_multiply(0.45) } else { basis.gamma_multiply(0.75) };
+                gp.rect_filled(nr, theme::ecke_s(), f);
+                if nr.width() > 8.0 && zh >= 8.0 {
+                    // Durchgestrichene Linie kennzeichnet stumme Noten in beiden Themes klar
+                    malen::hlinie(&gp, nr.min.x + 2.0, nr.max.x - 2.0, nr.center().y, theme::t_2().gamma_multiply(0.55));
+                }
+                let rand = if gewaehlt { theme::t_hi() } else { theme::hair() };
+                gp.rect_stroke(nr, theme::ecke_s(), theme::strich(ppp, rand), StrokeKind::Inside);
+            } else {
+                let f = if gewaehlt { schattieren(farbe, 0.45) } else { schattieren(farbe, -0.35 * (1.0 - anteil)) };
+                let f = if ausserhalb { f.gamma_multiply(0.4) } else { f };
+                gp.rect_filled(nr, theme::ecke_s(), f);
+                // Anschlag als Strich in der Note (Logic zeigt ihn als Helligkeit)
+                if nr.width() > 10.0 && zh >= 9.0 {
+                    let ar = Rect::from_min_size(pos2(nr.min.x + 3.0, nr.center().y - 0.75), vec2((nr.width() - 6.0) * anteil, 1.5));
+                    gp.rect_filled(ar, 0.0, theme::deckend(theme::SCHWARZ, if gewaehlt { 0.47 } else { 0.31 }));
+                }
+                if gewaehlt {
+                    gp.rect_stroke(nr, theme::ecke_s(), theme::strich(ppp, theme::WEISS), StrokeKind::Inside);
+                }
             }
         }
 
@@ -1085,7 +1157,13 @@ impl Pianoroll {
                 }
                 let gewaehlt = self.auswahl.contains(&i);
                 let br = malen::px_rect(Rect::from_min_max(pos2(x, sp.y(n.anschlag)), pos2(x + w, sp.rect.max.y)), ppp);
-                let (fl, kante) = if gewaehlt { (schattieren(farbe, 0.35).gamma_multiply(0.75), schattieren(farbe, 0.65)) } else { (farbe.gamma_multiply(0.55), farbe) };
+                let (fl, kante) = if n.stumm {
+                    (theme::t_aus().gamma_multiply(0.45), theme::t_3().gamma_multiply(0.75))
+                } else if gewaehlt {
+                    (schattieren(farbe, 0.35).gamma_multiply(0.75), schattieren(farbe, 0.65))
+                } else {
+                    (farbe.gamma_multiply(0.55), farbe)
+                };
                 sp_pa.rect_filled(br, 0.0, fl);
                 sp_pa.rect_filled(Rect::from_min_size(br.min, vec2(br.width(), 2.0)), 0.0, kante);
             }
@@ -1116,16 +1194,6 @@ impl Pianoroll {
         let schlag_bei = |x: f32| achse.schlag(x - x0) - clip_pos;
         let rechter_rand = |m: Pos2, nr: Rect| m.x >= nr.max.x - (nr.width() / 3.0).min(6.0);
         let linker_rand = |m: Pos2, nr: Rect| m.x <= nr.min.x + (nr.width() / 3.0).min(6.0);
-        if let (Some(m), Some((_, nr))) = (maus, ueber)
-            && self.ziehen.is_none()
-        {
-            let cursor = match self.werkzeug {
-                RollWerkzeug::Anschlag => CursorIcon::ResizeVertical,
-                _ if rechter_rand(m, nr) || linker_rand(m, nr) => CursorIcon::ResizeHorizontal,
-                _ => CursorIcon::Grab,
-            };
-            ui.ctx().set_cursor_icon(cursor);
-        }
         let schritt = self.raster.fang(taktart);
         let rast = |s: f64| match schritt {
             Some(q) => (s / q).round() * q,
@@ -1135,6 +1203,35 @@ impl Pianoroll {
             Some(q) => ((s / q) + 1e-9).floor() * q,
             None => s,
         };
+        if let (Some(m), Some((hi, nr))) = (maus, ueber)
+            && self.ziehen.is_none()
+        {
+            let cursor = match self.werkzeug {
+                RollWerkzeug::Anschlag => CursorIcon::ResizeVertical,
+                RollWerkzeug::Schere => CursorIcon::Crosshair,
+                RollWerkzeug::Stumm | RollWerkzeug::Kleben => CursorIcon::PointingHand,
+                _ if rechter_rand(m, nr) || linker_rand(m, nr) => CursorIcon::ResizeHorizontal,
+                _ => CursorIcon::Grab,
+            };
+            ui.ctx().set_cursor_icon(cursor);
+            // Schere (OSY-133): Schnittlinie live auf den betroffenen Noten anzeigen
+            if self.werkzeug == RollWerkzeug::Schere {
+                let s = schlag_bei(m.x);
+                let frei = crate::raster::fein_trim(&mods) || crate::raster::einrasten_aus(&mods);
+                let schnitt = if frei { s } else { rast(s) };
+                let sx = x0 + achse.x(clip_pos + schnitt);
+                let ziele: Vec<usize> = if self.auswahl.contains(&hi) { self.auswahl.clone() } else { vec![hi] };
+                for zi in ziele {
+                    if let Some(n) = noten.get(zi)
+                        && schnitt >= n.start + b::MIN_NOTE_FEIN
+                        && schnitt <= n.start + n.laenge - b::MIN_NOTE_FEIN
+                    {
+                        let zr = malen::px_rect(note_rect(n), ppp);
+                        malen::vstrich(&gp, sx, zr.min.y, zr.max.y, theme::amber());
+                    }
+                }
+            }
+        }
 
         let ton_einrasten = |ton: i32| -> u8 {
             let t = ton.clamp(0, 127) as u8;
@@ -1146,7 +1243,7 @@ impl Pianoroll {
         let Some(clip) = d.projekt.spuren.get_mut(si).and_then(|s| s.clips.get_mut(ci)) else { return };
         let ClipInhalt::Midi(midi) = &mut clip.inhalt else { return };
         let neue_note = |midi: &mut osynth_modell::MidiClip, s: f64, ton: i32, laenge: f64, anschlag: u8| -> usize {
-            midi.noten.push(Note { tonhoehe: ton_einrasten(ton), start: s.max(0.0), laenge, anschlag, kanal: 0 });
+            midi.noten.push(Note { tonhoehe: ton_einrasten(ton), start: s.max(0.0), laenge, anschlag, kanal: 0, stumm: false });
             midi.noten.len() - 1
         };
 
@@ -1234,6 +1331,14 @@ impl Pianoroll {
             let s = schlag_bei(m.x);
             let ton = ton_bei(m.y);
             match (note_bei(m), self.werkzeug) {
+                (Some((i, _)), RollWerkzeug::Stumm) => {
+                    if let Some(n) = midi.noten.get_mut(i) {
+                        let ziel = !n.stumm;
+                        n.stumm = ziel;
+                        self.ziehen = Some(Ziehen::Stumm { ziel, beruehrt: vec![i] });
+                    }
+                }
+                (Some(_), RollWerkzeug::Schere | RollWerkzeug::Kleben) => {}
                 (Some((i, nr)), w) => {
                     if !self.auswahl.contains(&i) {
                         if !mods.shift {
@@ -1300,20 +1405,37 @@ impl Pianoroll {
                     }
                 }
                 Some(Ziehen::Laenge { start_schlag, urspruenge, gegriffen }) => {
+                    let fein = crate::raster::fein_trim(&mods);
+                    let frei = fein || crate::raster::einrasten_aus(&mods);
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ende = if crate::raster::einrasten_aus(&mods) { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
+                    let ende = if frei { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
                     let dl = ende - (g.start + g.laenge);
+                    let untergrenze = if fein { b::MIN_NOTE_FEIN } else { b::MIN_NOTE };
+                    let schritt_min = if fein {
+                        b::MIN_NOTE_FEIN
+                    } else if !self.raster.an || frei {
+                        b::MIN_NOTE
+                    } else {
+                        schritt.unwrap_or(b::MIN_NOTE)
+                    };
                     for (j, n) in &urspruenge {
                         if let Some(x) = midi.noten.get_mut(*j) {
-                            x.laenge = (n.laenge + dl).max(schritt.unwrap_or(b::MIN_NOTE).min(n.laenge).max(b::MIN_NOTE));
+                            x.laenge = (n.laenge + dl).max(schritt_min.min(n.laenge).max(untergrenze));
                         }
                     }
-                    self.letzte_laenge = (g.laenge + dl).max(b::MIN_NOTE);
+                    self.letzte_laenge = (g.laenge + dl).max(untergrenze);
                 }
                 Some(Ziehen::Anfang { start_schlag, urspruenge, gegriffen }) => {
+                    let fein = crate::raster::fein_trim(&mods);
+                    let frei = fein || crate::raster::einrasten_aus(&mods);
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ziel = if crate::raster::einrasten_aus(&mods) { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
-                    b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, schritt.unwrap_or(b::MIN_NOTE));
+                    let ziel = if frei { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    if fein {
+                        b::noten_anfang_ziehen_fein(&mut midi.noten, &urspruenge, ziel - g.start);
+                    } else {
+                        let min_l = if !self.raster.an || frei { b::MIN_NOTE } else { schritt.unwrap_or(b::MIN_NOTE) };
+                        b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, min_l);
+                    }
                     if let Some(x) = midi.noten.get(gegriffen) {
                         self.letzte_laenge = x.laenge;
                     }
@@ -1329,6 +1451,17 @@ impl Pianoroll {
                     egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), Id::unique("roll-anschlag-tipp"), egui::PopupAnchor::Pointer).show(|ui| {
                         ui.label(format!("Anschlag {}", self.letzter_anschlag));
                     });
+                }
+                Some(Ziehen::Stumm { ziel, mut beruehrt }) => {
+                    if let Some((j, _)) = note_bei(m)
+                        && !beruehrt.contains(&j)
+                    {
+                        if let Some(x) = midi.noten.get_mut(j) {
+                            x.stumm = ziel;
+                        }
+                        beruehrt.push(j);
+                        self.ziehen = Some(Ziehen::Stumm { ziel, beruehrt });
+                    }
                 }
                 Some(Ziehen::Neu { index, anfang }) => {
                     let e = rast(s);
@@ -1369,6 +1502,38 @@ impl Pianoroll {
         {
             let s = schlag_bei(m.x);
             match (ueber, self.werkzeug) {
+                (Some((i, _)), RollWerkzeug::Schere) => {
+                    let frei = crate::raster::fein_trim(&mods) || crate::raster::einrasten_aus(&mods);
+                    let schnitt = if frei { s } else { rast(s) };
+                    let ziele: Vec<usize> = if self.auswahl.contains(&i) { self.auswahl.clone() } else { vec![i] };
+                    let neu = b::noten_teilen(&mut midi.noten, &ziele, schnitt);
+                    if !neu.is_empty() {
+                        self.auswahl = neu;
+                    }
+                }
+                (Some((i, _)), RollWerkzeug::Stumm) => {
+                    if let Some(n) = midi.noten.get_mut(i) {
+                        n.stumm = !n.stumm;
+                    }
+                }
+                (Some((i, _)), RollWerkzeug::Kleben) => {
+                    if self.auswahl.contains(&i) && self.auswahl.len() >= 2 {
+                        self.auswahl = b::noten_kleben(&mut midi.noten, &self.auswahl);
+                    } else if let Some(orig) = midi.noten.get(i).copied() {
+                        let naechste = midi
+                            .noten
+                            .iter()
+                            .enumerate()
+                            .filter(|&(j, n)| j != i && n.tonhoehe == orig.tonhoehe && n.start >= orig.start)
+                            .min_by(|(_, a), (_, b)| a.start.total_cmp(&b.start))
+                            .map(|(j, _)| j);
+                        if let Some(j) = naechste {
+                            self.auswahl = b::noten_kleben(&mut midi.noten, &[i, j]);
+                        } else {
+                            self.auswahl = vec![i];
+                        }
+                    }
+                }
                 (Some((i, _)), _) => {
                     if mods.shift {
                         if let Some(k) = self.auswahl.iter().position(|&x| x == i) {
@@ -1423,8 +1588,40 @@ impl Pianoroll {
         }
         let mut taste = None;
         let mut skala_jetzt = false;
+        let mut stumm_jetzt = false;
+        let mut kleben_jetzt = false;
+        let hat_auswahl = !self.auswahl.is_empty();
+        let alle_gewaehlt_stumm = hat_auswahl && self.auswahl.iter().filter_map(|&i| midi.noten.get(i)).all(|n| n.stumm);
+        let kann_kleben = {
+            let mut toene = Vec::new();
+            let mut doppelt = false;
+            for &i in &self.auswahl {
+                if let Some(n) = midi.noten.get(i) {
+                    if toene.contains(&n.tonhoehe) {
+                        doppelt = true;
+                        break;
+                    }
+                    toene.push(n.tonhoehe);
+                }
+            }
+            doppelt
+        };
         egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
-            ui.set_min_width(200.0);
+            ui.set_min_width(220.0);
+            let stumm_name = if alle_gewaehlt_stumm { "Stummschaltung aufheben" } else { "Noten stummschalten" };
+            if malen::menue_eintrag(ui, stumm_name, &crate::tasten::text(Taste::ClipStumm), hat_auswahl).clicked() {
+                stumm_jetzt = true;
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Am Playhead teilen", &crate::tasten::text(Taste::TeilenAmPlayhead), true).clicked() {
+                taste = Some(Taste::TeilenAmPlayhead);
+                ui.close();
+            }
+            if malen::menue_eintrag(ui, "Noten kleben", &crate::tasten::text(Taste::ClipKleben), kann_kleben).clicked() {
+                kleben_jetzt = true;
+                ui.close();
+            }
+            malen::menue_trenner(ui);
             for (name, t_) in [("Quantisieren", Taste::Quantisieren), ("Duplizieren", Taste::Duplizieren), ("Alles auswählen", Taste::AllesAuswaehlen), ("Löschen", Taste::Loeschen)] {
                 if malen::menue_eintrag(ui, name, &crate::tasten::text(t_), true).clicked() {
                     taste = Some(t_);
@@ -1445,6 +1642,12 @@ impl Pianoroll {
             clip.laenge = (ende / takt).ceil() * takt;
         }
         self.auswahl.retain(|&i| i < midi.noten.len());
+        if stumm_jetzt {
+            self.noten_stumm_umschalten(d.projekt);
+        }
+        if kleben_jetzt {
+            self.noten_kleben(d.projekt);
+        }
         if skala_jetzt {
             self.skala_anwenden(d.projekt);
         }

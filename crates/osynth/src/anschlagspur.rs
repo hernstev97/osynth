@@ -122,7 +122,7 @@ mod tests {
     use eframe::egui::vec2;
 
     fn note(ton: u8, start: f64, anschlag: u8) -> Note {
-        Note { tonhoehe: ton, start, laenge: 0.5, anschlag, kanal: 0 }
+        Note { tonhoehe: ton, start, laenge: 0.5, anschlag, kanal: 0, stumm: false }
     }
 
     /// Spur 800 × 127 Punkte (1 Punkt je Anschlagstufe), 100 Punkte je Schlag, Clip bei 4.

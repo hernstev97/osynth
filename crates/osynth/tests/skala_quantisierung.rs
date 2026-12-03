@@ -27,10 +27,10 @@ fn notenskalaquantisierung_im_midi_editor() {
         s.projekt.tonart = Some("C-Dur".into());
         let spur = s.projekt.spur_hinzufuegen("Synth", SpurArt::Midi);
         let noten = vec![
-            Note { tonhoehe: 60, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 61, start: 1.0, laenge: 0.5, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 63, start: 2.0, laenge: 0.5, anschlag: 100, kanal: 0 },
-            Note { tonhoehe: 66, start: 3.0, laenge: 0.5, anschlag: 100, kanal: 0 },
+            Note { tonhoehe: 60, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 61, start: 1.0, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 63, start: 2.0, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false },
+            Note { tonhoehe: 66, start: 3.0, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false },
         ];
         let id = spur.clip_hinzufuegen("Melodie", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).id.clone();
         s.speichern(Some("Start")).unwrap();

@@ -506,6 +506,7 @@ impl App {
                 laenge,
                 anschlag: 100,
                 kanal: 0,
+                stumm: false,
             });
         }
         let clip_laenge = noten

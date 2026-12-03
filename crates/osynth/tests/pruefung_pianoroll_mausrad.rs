@@ -15,7 +15,7 @@ fn pianoroll_mit_allen_tonhoehen_und_mausrad() {
     let mut a = starten_mit(tmp.path(), vec2(2259.0, 1271.0));
     a.spur("MIDI-Spur");
     a.h.state_mut().einstellen(|p, _, _| {
-        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
         p.spuren[0].clip_hinzufuegen("Clip", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     });
     a.schritte(2);

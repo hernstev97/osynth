@@ -28,13 +28,15 @@ pub fn instrument_name(spur: &Spur) -> Option<&str> {
     spur.kanal.geraete.iter().find(|p| p.instrument).map(|p| p.name.as_str()).or(spur.drumkit_aktiv().map(|_| "Drum-Kit"))
 }
 
-/// Zusatzkontext für Ordner-Spuren und deren Kinder (OSY-31).
+/// Zusatzkontext für Ordner-Spuren, deren Kinder und den Hide-Modus (OSY-31, OSY-225).
 #[derive(Clone, Copy, Default)]
 pub struct OrdnerKontext<'a> {
     /// Anzahl direkter Kinder, wenn diese Spur eine Ordner-Spur ist
     pub kinder: usize,
     /// Übergeordneter Ordner: `(Name, Farbe, ist_summen_stapel)`
     pub eltern: Option<(&'a str, u8, bool)>,
+    /// `H`-Schalter im Spurkopf einblenden (sobald Hide-Modus sichtbar/aktiv ist, OSY-225)
+    pub zeige_verstecken: bool,
 }
 
 /// Kleines Vektor-Aufklappdreieck (Inter enthält keine Dreiecks-Glyphen).
@@ -139,10 +141,23 @@ pub fn spurkopf_mit_ordner(
     let r_x = i_x - knopf_gap - knopf.x;
     let s_x = r_x - knopf_gap - knopf.x;
     let m_x = s_x - knopf_gap - knopf.x;
+    let h_x = m_x - knopf_gap - knopf.x;
     let kr = |x: f32| Rect::from_min_size(pos2(x, z1 - knopf.y / 2.0), knopf);
     bedien.extend([kr(m_x), kr(s_x)]);
+    if ordner_ctx.zeige_verstecken {
+        bedien.push(kr(h_x));
+    }
     if !ist_ordner && !ist_eingefroren {
         bedien.extend([kr(r_x), kr(i_x)]);
+    }
+    // OSY-225: H-Knopf zum Verstecken im Arrangement (erscheint im Hide-Modus wie in Logic)
+    if ordner_ctx.zeige_verstecken {
+        let h_label = format!("Spur verstecken: {}", spur.name);
+        let hr = widgets::schalter(ui, kr(h_x), id.with("h"), Schalter::Verstecken, spur.versteckt);
+        hr.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, spur.versteckt, &h_label));
+        if hr.on_hover_text("Spur im Arrangement verstecken (H)").clicked() {
+            spur.versteckt = !spur.versteckt;
+        }
     }
     // Automation (OSY-21): Regler zeigen bei Read den Kurvenwert und melden, wenn sie bewegt werden
     let stumm = crate::automation::regler::zeigen_stumm(ui.ctx(), &spur.id, spur.kanal.stumm);
@@ -167,7 +182,7 @@ pub fn spurkopf_mit_ordner(
     }
 
     // --- Zeile 1: Aufklapp-Knopf (bei Ordnern), Name, Badge / Instrument, Ausgang
-    let text_ende = m_x - theme::abstand::M;
+    let text_ende = (if ordner_ctx.zeige_verstecken { h_x } else { m_x }) - theme::abstand::M;
     let mut x = innen_l;
     if let Some(info) = spur.ordner.as_mut() {
         let kl_r = Rect::from_center_size(pos2(x + 7.0, z1), vec2(theme::H_XS, theme::H_XS));

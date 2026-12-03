@@ -57,7 +57,7 @@ fn osy92_strg_t_bleibt_teilen() {
     a.spur("MIDI-Spur");
     {
         let s = &mut a.h.state_mut().sitzung_mut().projekt.spuren[0];
-        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }];
+        let noten = vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }];
         s.clip_hinzufuegen("Clip", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     }
     a.schritte(3);

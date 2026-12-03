@@ -15,17 +15,18 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-/// Eine Tastenkombination (ohne Alt: die nimmt `tasten::abholen` nicht an).
+/// Eine Tastenkombination (Strg, Alt und/oder Umschalt + Taste, OSY-169).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kombination {
     pub taste: Key,
     pub strg: bool,
+    pub alt: bool,
     pub umschalt: bool,
 }
 
 impl Kombination {
     pub fn von(k: &Kuerzel) -> Kombination {
-        Kombination { taste: k.taste, strg: k.strg, umschalt: k.umschalt }
+        Kombination { taste: k.taste, strg: k.strg, alt: k.alt, umschalt: k.umschalt }
     }
 }
 
@@ -38,6 +39,8 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::ZumAnfang, "Zum Anfang", "Transport"),
     (Taste::TaktZurueck, "Einen Takt zurück", "Transport"),
     (Taste::TaktVor, "Einen Takt vor", "Transport"),
+    (Taste::MarkerZurueck, "Vorheriger Marker", "Transport"),
+    (Taste::MarkerVor, "Nächster Marker", "Transport"),
     (Taste::Rueckgaengig, "Rückgängig", "Bearbeiten"),
     (Taste::Wiederholen, "Wiederholen", "Bearbeiten"),
     (Taste::AllesAuswaehlen, "Alles auswählen", "Bearbeiten"),
@@ -47,9 +50,14 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Ausschneiden, "Ausschneiden", "Bearbeiten"),
     (Taste::Loeschen, "Löschen", "Bearbeiten"),
     (Taste::LoopUmschalten, "Loop umschalten", "Bearbeiten"),
+    (Taste::ClipStumm, "Clip / Note stummschalten", "Bearbeiten"),
+    (Taste::ClipKleben, "Clips / Noten kleben", "Bearbeiten"),
     (Taste::TeilenAmPlayhead, "Teilen am Playhead", "Bearbeiten"),
     (Taste::Quantisieren, "Quantisieren", "Bearbeiten"),
     (Taste::Einrasten, "Einrasten an/aus", "Bearbeiten"),
+    (Taste::SpurStumm, "Spur stummschalten", "Bearbeiten"),
+    (Taste::SpurSolo, "Spur Solo", "Bearbeiten"),
+    (Taste::SpurAufnahme, "Spur aufnahmebereit", "Bearbeiten"),
     (Taste::SpurDuplizieren, "Spur duplizieren", "Bearbeiten"),
     (Taste::SpurStapel, "Summen-Stapel anlegen", "Bearbeiten"),
     (Taste::SpurLoeschen, "Spur löschen", "Bearbeiten"),
@@ -67,6 +75,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Pianoroll, "Pianoroll ein/aus", "Ansicht"),
     (Taste::GlobaleSpuren, "Tempo-Spur ein/aus", "Ansicht"),
     (Taste::Automation, "Automation ein/aus", "Ansicht"),
+    (Taste::SpurenVerstecken, "Versteckte Spuren ein/aus", "Ansicht"),
     (Taste::ZoomAuswahl, "Auf Auswahl zoomen", "Ansicht"),
     (Taste::Hoch, "Auswahl hoch", "Navigation"),
     (Taste::Runter, "Auswahl runter", "Navigation"),
@@ -138,11 +147,14 @@ pub fn tasten_name(k: Key) -> String {
     NAMEN.iter().find(|(x, _)| *x == k).map(|(_, n)| n.to_string()).unwrap_or_else(|| k.name().to_string())
 }
 
-/// „Strg+Umschalt+Z“, „Leertaste“, „Strg+,“.
+/// „Strg+Alt+Umschalt+Z“, „Leertaste“, „Alt+,“.
 pub fn text_von(k: Kombination) -> String {
     let mut s = String::new();
     if k.strg {
         s.push_str("Strg+");
+    }
+    if k.alt {
+        s.push_str("Alt+");
     }
     if k.umschalt {
         s.push_str("Umschalt+");
@@ -154,10 +166,13 @@ pub fn text_von(k: Kombination) -> String {
 /// Umkehrung von [`text_von`] (auch englische Tastennamen von egui).
 pub fn lesen(text: &str) -> Option<Kombination> {
     let mut rest = text.trim();
-    let mut k = Kombination { taste: Key::Space, strg: false, umschalt: false };
+    let mut k = Kombination { taste: Key::Space, strg: false, alt: false, umschalt: false };
     loop {
         if let Some(r) = rest.strip_prefix("Strg+") {
             k.strg = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("Alt+") {
+            k.alt = true;
             rest = r;
         } else if let Some(r) = rest.strip_prefix("Umschalt+") {
             k.umschalt = true;
@@ -183,7 +198,7 @@ pub fn berechnen(eigene: &BTreeMap<String, Vec<String>>) -> Vec<Kuerzel> {
         v.retain(|k| k.aktion != a);
         for t in tasten {
             if let Some(k) = lesen(t) {
-                v.push(Kuerzel { taste: k.taste, strg: k.strg, umschalt: k.umschalt, aktion: a });
+                v.push(Kuerzel { taste: k.taste, strg: k.strg, alt: k.alt, umschalt: k.umschalt, aktion: a });
             }
         }
     }
@@ -285,9 +300,11 @@ mod tests {
             let c = Kombination::von(k);
             assert_eq!(lesen(&text_von(c)), Some(c), "{}", text_von(c));
         }
-        assert_eq!(lesen("Strg+Umschalt+Z"), Some(Kombination { taste: Key::Z, strg: true, umschalt: true }));
-        assert_eq!(lesen("Strg+,"), Some(Kombination { taste: Key::Comma, strg: true, umschalt: false }));
-        assert_eq!(lesen("ArrowUp"), Some(Kombination { taste: Key::ArrowUp, strg: false, umschalt: false }));
+        assert_eq!(lesen("Strg+Umschalt+Z"), Some(Kombination { taste: Key::Z, strg: true, alt: false, umschalt: true }));
+        assert_eq!(lesen("Strg+Alt+Umschalt+M"), Some(Kombination { taste: Key::M, strg: true, alt: true, umschalt: true }));
+        assert_eq!(lesen("Alt+,"), Some(Kombination { taste: Key::Comma, strg: false, alt: true, umschalt: false }));
+        assert_eq!(lesen("Strg+,"), Some(Kombination { taste: Key::Comma, strg: true, alt: false, umschalt: false }));
+        assert_eq!(lesen("ArrowUp"), Some(Kombination { taste: Key::ArrowUp, strg: false, alt: false, umschalt: false }));
         assert_eq!(lesen("Strg+Quatsch"), None);
     }
 
@@ -318,14 +335,14 @@ mod tests {
     #[test]
     fn umbelegen_konflikt_zuruecksetzen() {
         let mut e = BTreeMap::new();
-        let strg_k = Kombination { taste: Key::K, strg: true, umschalt: false };
+        let strg_k = Kombination { taste: Key::K, strg: true, alt: false, umschalt: false };
         // frei: einfach belegen
         belegen(&mut e, Taste::Metronom, strg_k);
         let b = berechnen(&e);
         assert_eq!(von_aktion(&b, Taste::Metronom), [strg_k]);
-        assert_eq!(belegt_von(&b, Kombination { taste: Key::K, strg: false, umschalt: false }, Taste::PlayStop), None, "K ist jetzt frei");
+        assert_eq!(belegt_von(&b, Kombination { taste: Key::K, strg: false, alt: false, umschalt: false }, Taste::PlayStop), None, "K ist jetzt frei");
         // belegt: „C“ gehört Cycle
-        let c = Kombination { taste: Key::C, strg: false, umschalt: false };
+        let c = Kombination { taste: Key::C, strg: false, alt: false, umschalt: false };
         assert_eq!(belegt_von(&b, c, Taste::Metronom), Some(Taste::Cycle));
         belegen(&mut e, Taste::Metronom, c);
         let b = berechnen(&e);
@@ -343,7 +360,7 @@ mod tests {
         assert_eq!(k[0].1, [Taste::Cycle, Taste::Metronom]);
         // zurück auf genau die Vorgabe: Eintrag verschwindet aus der Datei
         let mut e = BTreeMap::new();
-        belegen(&mut e, Taste::Metronom, Kombination { taste: Key::K, strg: false, umschalt: false });
+        belegen(&mut e, Taste::Metronom, Kombination { taste: Key::K, strg: false, alt: false, umschalt: false });
         assert!(e.is_empty());
         // unbekannte Aktion in der Datei schadet nicht
         e.insert("GibtEsNicht".into(), vec!["Strg+J".into()]);
@@ -353,7 +370,7 @@ mod tests {
     #[test]
     fn tasten_lesen_die_belegung() {
         let mut e = BTreeMap::new();
-        belegen(&mut e, Taste::Export, Kombination { taste: Key::E, strg: true, umschalt: true });
+        belegen(&mut e, Taste::Export, Kombination { taste: Key::E, strg: true, alt: false, umschalt: true });
         anwenden(&e);
         assert_eq!(tasten::text(Taste::Export), "Strg+Umschalt+E");
         anwenden(&BTreeMap::new());

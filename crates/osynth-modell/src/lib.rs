@@ -140,6 +140,9 @@ pub struct Projekt {
     /// Master als eigene Spur im Arrangement einblenden (zum Automatisieren, OSY-64)
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub master_im_arrangement: bool,
+    /// Versteckte Spuren im Arrangement ausblenden (Logic Hide-Modus, Taste H, OSY-225)
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub versteckte_spuren_ausblenden: bool,
     /// Muster des Step-Sequencers (OSY-26, siehe [`muster`]). Muster-Clips verweisen per ID
     /// hierher. Ohne Muster wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -385,6 +388,10 @@ pub struct Spur {
     /// Zusätzliche Ausgangskanäle eines Multi-Out-Instruments (OSY-34).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub neben_ausgaenge: Vec<NebenAusgang>,
+    /// Spur im Arrangement verstecken (Logic Hide-Modus, OSY-225). Spielt klanglich,
+    /// im Routing, in Bussen/Sends und beim Export vollständig weiter.
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub versteckt: bool,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -611,6 +618,9 @@ pub struct AudioClip {
     /// Flex-Marker, siehe [`FlexAbbildung`]. Ohne Marker wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flex_marker: Vec<FlexMarker>,
+    /// Nicht-destruktiv rückwärts abspielen (OSY-130).
+    #[serde(default, skip_serializing_if = "nein")]
+    pub rueckwaerts: bool,
 }
 
 fn nein(b: &bool) -> bool {
@@ -800,6 +810,9 @@ pub struct Note {
     pub anschlag: u8,
     #[serde(default)]
     pub kanal: u8,
+    /// Einzelnote im MIDI-Editor stummgeschaltet (OSY-133): ausgegraut, wird nicht abgespielt
+    #[serde(default, skip_serializing_if = "nein")]
+    pub stumm: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -811,9 +824,16 @@ pub mod geraete;
 pub mod sampler;
 // OSY-106: Clipper, Transient-Shaper, Dreiband-Kompressor auf- und abwärts
 pub mod klein;
+// OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter- & Pan-Modulator)
+pub mod lfo;
 pub use klein::{
     AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
     TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
+};
+pub use lfo::{
+    LFO_KENNUNG, LFO_MAX_PUNKTE, LFO_NAME, LFO_WERKS_GRUPPEN, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus,
+    LfoWerksPresetInfo, lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert, lfo_kurve_wert_geklemmt, lfo_param, lfo_preset_kanonisch,
+    lfo_segment_faktor, lfo_swing_phase, lfo_werks_preset,
 };
 pub use geraete::{
     AutoGain, DynAusloeser, DynModus, DynQuelle, EIGEN_HERSTELLER, EQ_ANALYZER_ABFALL, EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EQ_ANALYZER_PUNKTE, EQ_BAENDER,
@@ -952,6 +972,7 @@ impl Projekt {
             busse: Vec::new(),
             master: Kanal::master(),
             master_im_arrangement: false,
+            versteckte_spuren_ausblenden: false,
             muster: Vec::new(),
             tempo_punkte: Vec::new(),
             taktwechsel: Vec::new(),
@@ -978,6 +999,7 @@ impl Projekt {
             eltern_id: None,
             eingefroren: None,
             neben_ausgaenge: Vec::new(),
+            versteckt: false,
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -1253,6 +1275,37 @@ impl Projekt {
         true
     }
 
+    /// Ist die Spur im Arrangement sichtbar (OSY-225)? Berücksichtigt sowohl eingeklappte
+    /// Ordner (`spur_sichtbar`) als auch den globalen Hide-Modus (`versteckte_spuren_ausblenden`).
+    /// Versteckt man einen Ordner/Summen-Stapel, werden dessen Kinder im Arrangement mit ausgeblendet.
+    /// Im Mixer, Routing, Audio-Kern und Export bleiben versteckte Spuren vollständig aktiv.
+    pub fn spur_im_arrangement_sichtbar(&self, spur_id: &str) -> bool {
+        if !self.spur_sichtbar(spur_id) {
+            return false;
+        }
+        if !self.versteckte_spuren_ausblenden {
+            return true;
+        }
+        let mut akt = self.spur(spur_id);
+        let mut schritte = 0usize;
+        while let Some(s) = akt {
+            if s.versteckt {
+                return false;
+            }
+            if schritte > self.spuren.len() {
+                break;
+            }
+            schritte += 1;
+            akt = self.ordner_eltern(s);
+        }
+        true
+    }
+
+    /// Anzahl der zum Verstecken markierten Spuren (`Spur::versteckt`, OSY-225).
+    pub fn anzahl_versteckter_spuren(&self) -> usize {
+        self.spuren.iter().filter(|s| s.versteckt).count()
+    }
+
     /// Ordner- oder Summen-Stapel aus den gewählten Spuren anlegen (OSY-31, Standard:
     /// `OrdnerArt::SummenStapel`). Der Stapel landet direkt über der ersten gewählten Spur;
     /// alle gewählten Nicht-Ordner-Spuren werden zusammenhängend darunter eingehängt.
@@ -1296,6 +1349,7 @@ impl Projekt {
             eltern_id: None,
             eingefroren: None,
             neben_ausgaenge: Vec::new(),
+            versteckt: false,
         };
         // Gewählte Spuren in ursprünglicher Reihenfolge herausziehen
         indizes.sort_unstable();
@@ -1483,6 +1537,7 @@ impl AudioClip {
             ausblenden_biegung: 0.0,
             flex: false,
             flex_marker: Vec::new(),
+            rueckwaerts: false,
         }
     }
 
@@ -1537,7 +1592,7 @@ mod tests {
             "Hook",
             0.0,
             4.0,
-            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0 }], ..Default::default() }),
+            ClipInhalt::Midi(MidiClip { noten: vec![Note { tonhoehe: 60, start: 0.0, laenge: 1.0, anschlag: 100, kanal: 0, stumm: false }], ..Default::default() }),
         );
         let j = p.als_json();
         let q = Projekt::aus_json(&j).unwrap();

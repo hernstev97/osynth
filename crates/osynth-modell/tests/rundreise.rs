@@ -25,7 +25,7 @@ fn rundreise_ohne_rundung() {
         s.kanal.lautstaerke_db = -60.0 * z.f();
         s.kanal.pan = z.f() * 2.0 - 1.0;
         s.kanal.sends.push(Send { id: format!("send-{i}"), ziel: bus.clone(), pegel_db: -40.0 * z.f(), vor_fader: false, aus: false });
-        let noten: Vec<Note> = (0..200).map(|k| Note { tonhoehe: 60, start: k as f64 + z.f(), laenge: z.f(), anschlag: 100, kanal: 0 }).collect();
+        let noten: Vec<Note> = (0..200).map(|k| Note { tonhoehe: 60, start: k as f64 + z.f(), laenge: z.f(), anschlag: 100, kanal: 0, stumm: false }).collect();
         let mut clip = MidiClip { noten, ..Default::default() };
         clip.regler_spur_mut(ReglerArt::Pitchbend).punkte = (0..200).map(|k| ReglerPunkt { zeit: k as f64 * z.f(), wert: 8192 }).collect();
         s.clip_hinzufuegen("Clip", 16.0 * z.f(), 200.0 + z.f(), ClipInhalt::Midi(clip));

@@ -127,7 +127,8 @@ impl AudioEditor {
         let st = pa.text(pos2(x, cy), Align2::RIGHT_CENTER, "Stretch", theme::schrift(theme::FS_TEXT), theme::t_3());
         x = st.min.x - theme::abstand::L;
         let x = self.pegel_feld(ui, &pa, x, cy, p, clip_id, auswahl);
-        let rechts_kante = flex_schalter(ui, &pa, x - theme::abstand::M, cy, p, clip_id);
+        let x = flex_schalter(ui, &pa, x - theme::abstand::M, cy, p, clip_id);
+        let rechts_kante = rueckwaerts_schalter(ui, &pa, x - theme::abstand::M, cy, p, clip_id);
 
         // Links: Farbpunkt, Clipname, Spur und Dateiname (sauber gekürzt vor den Werkzeugen)
         let fp = Rect::from_center_size(pos2(r.min.x + theme::abstand::S, cy), vec2(theme::ICON_S, theme::ICON_S));
@@ -260,8 +261,9 @@ impl AudioEditor {
                     crate::clipgriffe::ueberlagerung_mit_kopf(&cp.with_clip_rect(cr.intersect(flaeche)), cr, &c, self.achse.px_pro_schlag, 2.0);
                     // Sample-Länge und Dehnung als Text
                     let faktor = a.zeitfaktor(tempo);
+                    let rev_zusatz = if a.rueckwaerts { " · Rückwärts" } else { "" };
                     let info = format!(
-                        "{} s · {} kHz · Dehnung {} %",
+                        "{} s · {} kHz · Dehnung {} %{rev_zusatz}",
                         theme::zahl(u.dauer_s(), 2),
                         theme::zahl(u.abtastrate as f64 / 1000.0, 1),
                         theme::zahl(faktor * 100.0, 1)
@@ -312,6 +314,18 @@ fn flex_schalter(ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p:
     let (rs, _) = malen::grp(ui, Id::unique("ae-flex"), pos2(x, cy), GrpArt::Klein, &[seg]);
     if rs[0].clicked() {
         a.flex = !a.flex;
+    }
+    x
+}
+
+/// Schalter „Rückwärts“ in der Leiste (OSY-130), links neben „Flex“.
+fn rueckwaerts_schalter(ui: &mut egui::Ui, pa: &egui::Painter, rechts: f32, cy: f32, p: &mut Projekt, clip_id: &str) -> f32 {
+    let Some(ClipInhalt::Audio(a)) = b::clip_mut(p, clip_id).map(|c| &mut c.inhalt) else { return rechts };
+    let seg = Segment::text("Rückwärts").an(a.rueckwaerts).tipp("Audio-Clip nicht-destruktiv rückwärts abspielen");
+    let x = rechts - malen::grp_breite(pa, GrpArt::Klein, std::slice::from_ref(&seg));
+    let (rs, _) = malen::grp(ui, Id::unique("ae-rueckwaerts"), pos2(x, cy), GrpArt::Klein, &[seg]);
+    if rs[0].clicked() {
+        a.rueckwaerts = !a.rueckwaerts;
     }
     x
 }

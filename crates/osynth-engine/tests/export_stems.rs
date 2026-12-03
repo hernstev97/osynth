@@ -103,6 +103,7 @@ fn stems_spuren_und_busse_sowie_flac_mp3_normalisieren() {
             ausblenden_biegung: 0.0,
             flex: false,
             flex_marker: Vec::new(),
+            rueckwaerts: false,
         })
     };
 

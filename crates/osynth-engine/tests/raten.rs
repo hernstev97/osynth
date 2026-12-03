@@ -19,7 +19,7 @@ fn szene(d: &std::path::Path, sr_sample: u32) -> Projekt {
     c.quell_tempo = Some(120.0);
     t.clip_hinzufuegen("Ton", 1.0, 2.0, ClipInhalt::Audio(c));
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
-    let noten = (0..8).map(|i| Note { tonhoehe: 60 + i, start: i as f64 * 0.5, laenge: 0.3, anschlag: 90, kanal: 0 }).collect();
+    let noten = (0..8).map(|i| Note { tonhoehe: 60 + i, start: i as f64 * 0.5, laenge: 0.3, anschlag: 90, kanal: 0, stumm: false }).collect();
     m.clip_hinzufuegen("N", 0.0, 4.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     p
 }

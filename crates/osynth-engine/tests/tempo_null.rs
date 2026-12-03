@@ -129,7 +129,7 @@ fn projekt(d: &Path, tempo: f64, taktart: Taktart) -> Projekt {
     g.instrument = true;
     let noten = [(0.0, 0.4, 57u8), (1.0 / 3.0, 0.2, 64), (0.77, 0.6, 60), (1.5, 1.0, 67), (2.31, 0.11, 72)]
         .iter()
-        .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 96, kanal: 0 })
+        .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 96, kanal: 0, stumm: false })
         .collect();
     t.clip_hinzufuegen("M", 0.25, 7.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 2.5, versatz: 0.0 });
     t.kanal.pan = 0.5;

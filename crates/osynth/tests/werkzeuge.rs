@@ -37,7 +37,7 @@ fn klick_mit(a: &mut Probe, p: Pos2, mods: Modifiers, taste: PointerButton) {
 }
 
 fn note(start: f64) -> Note {
-    Note { tonhoehe: 60, start, laenge: 0.5, anschlag: 100, kanal: 0 }
+    Note { tonhoehe: 60, start, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false }
 }
 
 /// Drei MIDI-Spuren mit je einem Clip über 0..8 (Noten auf jedem Schlag).

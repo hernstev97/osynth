@@ -43,7 +43,7 @@ fn instrument_spur(p: &mut Projekt, name: &str, tonhoehe: u8) -> String {
     let t = p.spur_hinzufuegen(name, SpurArt::Midi);
     let g = t.kanal.plugin_hinzufuegen(PluginFormat::Clap, &testplugin(), LAST, "Last");
     g.instrument = true;
-    let noten = vec![Note { tonhoehe, start: 0.0, laenge: 60.0, anschlag: 100, kanal: 0 }];
+    let noten = vec![Note { tonhoehe, start: 0.0, laenge: 60.0, anschlag: 100, kanal: 0, stumm: false }];
     t.clip_hinzufuegen(name, 0.0, 64.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     t.id.clone()
 }

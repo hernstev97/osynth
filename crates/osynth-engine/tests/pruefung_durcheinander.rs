@@ -146,7 +146,7 @@ fn basis(t: &Teile) -> Projekt {
     let s = p.spur_hinzufuegen("Keys", SpurArt::Midi);
     s.id = "spur-keys".into();
     s.drumkit_mut().unwrap().klang_setzen(Klang::neu("Ton", 60, t.ton.clone()));
-    let noten: Vec<Note> = (0..16).map(|i| Note { tonhoehe: 60, start: i as f64, laenge: 0.5, anschlag: 80 + i as u8, kanal: 0 }).collect();
+    let noten: Vec<Note> = (0..16).map(|i| Note { tonhoehe: 60, start: i as f64, laenge: 0.5, anschlag: 80 + i as u8, kanal: 0, stumm: false }).collect();
     let mut clip = MidiClip { noten, ..Default::default() };
     clip.regler_spur_mut(ReglerArt::Pitchbend).punkte = vec![ReglerPunkt { zeit: 0.0, wert: 8192 }, ReglerPunkt { zeit: 2.0, wert: 16383 }, ReglerPunkt { zeit: 4.0, wert: 0 }];
     clip.regler_spur_mut(ReglerArt::SUSTAIN).punkte = vec![ReglerPunkt { zeit: 1.0, wert: 127 }, ReglerPunkt { zeit: 3.0, wert: 0 }];
@@ -216,6 +216,10 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             (osynth_modell::aufab_param::TIEFE, _) => 0.0,
             (osynth_modell::aufab_param::EINGANG | osynth_modell::aufab_param::AUSGANG, _) => n * 0.5,
             (_, Some((_, osynth_modell::aufab_param::PEGEL))) => n * 0.5,
+            _ => n,
+        },
+        EigenArt::LfoTool => match id {
+            osynth_modell::lfo_param::FILTER_RESO => n * 0.45,
             _ => n,
         },
     }

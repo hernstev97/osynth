@@ -42,10 +42,12 @@ pub enum Werkzeug {
     AutomationKurve,
     Marquee,
     Flex,
+    /// Slip-Editing (OSY-149): Clip-Inhalt bei festen Clip-Grenzen verschieben
+    Slip,
 }
 
 /// Reihenfolge im Menü (wie Logic, ohne Radiergummi und Text).
-pub const MENUE: [Werkzeug; 12] = [
+pub const MENUE: [Werkzeug; 13] = [
     Werkzeug::Zeiger,
     Werkzeug::Stift,
     Werkzeug::Schere,
@@ -58,6 +60,7 @@ pub const MENUE: [Werkzeug; 12] = [
     Werkzeug::AutomationKurve,
     Werkzeug::Marquee,
     Werkzeug::Flex,
+    Werkzeug::Slip,
 ];
 
 /// Standard des Strg+Klick-Werkzeugs (Logic: Marquee).
@@ -90,6 +93,7 @@ impl Werkzeug {
             Werkzeug::AutomationKurve => "Automation-Kurve",
             Werkzeug::Marquee => "Marquee",
             Werkzeug::Flex => "Flex",
+            Werkzeug::Slip => "Slip",
         }
     }
 
@@ -108,6 +112,7 @@ impl Werkzeug {
             Werkzeug::AutomationKurve => Key::W,
             Werkzeug::Marquee => Key::R,
             Werkzeug::Flex => Key::F,
+            Werkzeug::Slip => Key::V,
         }
     }
 
@@ -130,6 +135,7 @@ impl Werkzeug {
             Werkzeug::AutomationKurve => Icon::AutomationKurve,
             Werkzeug::Marquee => Icon::Marquee,
             Werkzeug::Flex => Icon::Flex,
+            Werkzeug::Slip => Icon::Slip,
         }
     }
 
@@ -150,7 +156,7 @@ impl Werkzeug {
 
     pub fn tipp(self) -> &'static str {
         match self {
-            Werkzeug::Zeiger => "auswählen, verschieben, Länge ändern; Alt kopiert, Alt+Umschalt ohne Raster",
+            Werkzeug::Zeiger => "auswählen, verschieben, Länge ändern (Alt fein); Alt kopiert, Alt+Umschalt ohne Raster, Strg+Alt schiebt Clip-Inhalt (Slip)",
             Werkzeug::Stift => "neuen MIDI-Clip zeichnen",
             Werkzeug::Schere => "Clip teilen, Alt+Klick teilt in gleiche Stücke",
             Werkzeug::Kleben => "Klick auf gewählte Clips fügt sie je Spur zusammen",
@@ -162,6 +168,7 @@ impl Werkzeug {
             Werkzeug::AutomationKurve => "in den Unterspuren der Automation (Taste A): eine Strecke ziehen biegt sie, Doppelklick macht sie gerade",
             Werkzeug::Marquee => "Zeitbereich über Spuren wählen, Klick setzt den Playhead",
             Werkzeug::Flex => "Flex Time: Marker an Transienten ziehen",
+            Werkzeug::Slip => "Slip-Editing: Audio- oder MIDI-Inhalt im Clip bei festen Grenzen verschieben (Alt ohne Raster)",
         }
     }
 
@@ -169,7 +176,7 @@ impl Werkzeug {
     /// die Gesten hier.
     pub(super) fn ueber_geste(self) -> bool {
         // die Automation-Werkzeuge wirken in den Unterspuren, auf Clips wie der Zeiger
-        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben | Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve)
+        !matches!(self, Werkzeug::Zeiger | Werkzeug::Stift | Werkzeug::Schere | Werkzeug::Kleben | Werkzeug::Slip | Werkzeug::AutomationAuswahl | Werkzeug::AutomationKurve)
     }
 }
 
@@ -613,7 +620,7 @@ impl Arrangement {
         let z = match w {
             Werkzeug::Marquee => Some(CursorIcon::Crosshair),
             Werkzeug::Zoom => Some(CursorIcon::ZoomIn),
-            Werkzeug::Blende if ueber_clip => Some(CursorIcon::ResizeHorizontal),
+            Werkzeug::Blende | Werkzeug::Slip if ueber_clip => Some(CursorIcon::ResizeHorizontal),
             Werkzeug::Stumm | Werkzeug::Solo | Werkzeug::Kleben if ueber_clip => Some(CursorIcon::PointingHand),
             _ => None,
         };
@@ -1007,6 +1014,7 @@ fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
             && x.pegel_db == erste.pegel_db
             && x.wiederholen == erste.wiederholen
             && x.ohne_kantenblende == erste.ohne_kantenblende
+            && x.rueckwaerts == erste.rueckwaerts
     };
     let sps = b::sample_sekunden_pro_schlag(&erste, tempo);
     for (i, c) in gruppe.iter().enumerate() {
@@ -1169,7 +1177,7 @@ mod tests {
     fn midi_kleben_mit_loop() {
         let mut p = Projekt::neu("T", 120.0);
         let s = p.spur_hinzufuegen("M", SpurArt::Midi);
-        let n = |t: u8, start: f64, laenge: f64| Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 };
+        let n = |t: u8, start: f64, laenge: f64| Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0, stumm: false };
         let a = s.clip_hinzufuegen("A", 0.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(60, 0.0, 0.5), n(62, 1.5, 2.0)], ..Default::default() })).id.clone();
         // Loop über 4 Schläge, ein Durchgang 1 Schlag
         let c = s.clip_hinzufuegen("B", 4.0, 3.0, ClipInhalt::Midi(MidiClip { noten: vec![n(64, 0.25, 0.25)], ..Default::default() }));
@@ -1198,7 +1206,7 @@ mod tests {
     fn midi_kleben_alle_stumm() {
         let mut p = Projekt::neu("T", 120.0);
         let s = p.spur_hinzufuegen("M", SpurArt::Midi);
-        let n = |t: u8| Note { tonhoehe: t, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0 };
+        let n = |t: u8| Note { tonhoehe: t, start: 0.0, laenge: 0.5, anschlag: 100, kanal: 0, stumm: false };
         let mut ids = Vec::new();
         for (i, t) in [60u8, 62].into_iter().enumerate() {
             let c = s.clip_hinzufuegen("A", i as f64 * 2.0, 2.0, ClipInhalt::Midi(MidiClip { noten: vec![n(t)], ..Default::default() }));

@@ -68,8 +68,8 @@ fn sampler_spielt_midi_automation_follow_tempo_und_export_paritaet() {
         4.0,
         ClipInhalt::Midi(MidiClip {
             noten: vec![
-                Note { tonhoehe: 60, start: 0.0, laenge: 1.5, anschlag: 110, kanal: 0 },
-                Note { tonhoehe: 67, start: 1.5, laenge: 1.5, anschlag: 110, kanal: 0 },
+                Note { tonhoehe: 60, start: 0.0, laenge: 1.5, anschlag: 110, kanal: 0, stumm: false },
+                Note { tonhoehe: 67, start: 1.5, laenge: 1.5, anschlag: 110, kanal: 0, stumm: false },
             ],
             ..Default::default()
         }),
@@ -139,9 +139,9 @@ fn sampler_slice_nutzt_flex_transienten() {
         2.0,
         ClipInhalt::Midi(MidiClip {
             noten: vec![
-                Note { tonhoehe: 36, start: 0.0, laenge: 0.25, anschlag: 120, kanal: 0 },
-                Note { tonhoehe: 37, start: 0.5, laenge: 0.25, anschlag: 120, kanal: 0 },
-                Note { tonhoehe: 38, start: 1.0, laenge: 0.25, anschlag: 120, kanal: 0 },
+                Note { tonhoehe: 36, start: 0.0, laenge: 0.25, anschlag: 120, kanal: 0, stumm: false },
+                Note { tonhoehe: 37, start: 0.5, laenge: 0.25, anschlag: 120, kanal: 0, stumm: false },
+                Note { tonhoehe: 38, start: 1.0, laenge: 0.25, anschlag: 120, kanal: 0, stumm: false },
             ],
             ..Default::default()
         }),
@@ -266,7 +266,7 @@ fn vier_instanzen_je_16_stimmen_unter_echtzeitbudget() {
             sm.lfo[0].ziel = ModZiel::FilterCutoff;
             sm.lfo[0].tiefe = 0.2;
         }
-        let noten: Vec<Note> = (0..16u8).map(|k| Note { tonhoehe: 48 + k, start: 0.0, laenge: 8.0, anschlag: 90, kanal: 0 }).collect();
+        let noten: Vec<Note> = (0..16u8).map(|k| Note { tonhoehe: 48 + k, start: 0.0, laenge: 8.0, anschlag: 90, kanal: 0, stumm: false }).collect();
         s.clip_hinzufuegen("Akkord", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     }
     let mut ps = Pruefstand::mit(sr, Box::new(Quelle(d)), PruefOptionen { metronom: false, ..Default::default() });

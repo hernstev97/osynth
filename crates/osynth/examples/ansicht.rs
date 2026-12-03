@@ -134,6 +134,8 @@ mod limiter;
 mod bedienung;
 #[path = "ansicht_teile/prototyp.rs"]
 mod prototyp;
+#[path = "ansicht_teile/lfo_workflow.rs"]
+mod lfo_workflow;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -169,6 +171,10 @@ fn main() {
     // UI Master-Prototyp (Phase 2): Dual-Theme, Dot-Matrix, A-Linie, farbige 1:1-Analog-Module
     if prototyp::dabei(&szene) {
         return prototyp::bild(&aus, b, h, ppp, &szene);
+    }
+    // Auftrag 0302: L-Faux (Inline + Popout, Dual-Theme), Hide + Reverse, Pianoroll Split/Mute
+    if lfo_workflow::dabei(&szene) {
+        return lfo_workflow::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));
@@ -1288,7 +1294,7 @@ fn werkzeug_szene(hh: &mut Harness<App>, szene: &str, klick: &dyn Fn(&mut Harnes
         ks.clip_hinzufuegen("Keys", 4.0, kl, ClipInhalt::Audio(k));
         let noten = [(0.0, 0.75, 36u8), (1.0, 0.5, 36), (1.5, 0.5, 43), (2.5, 0.5, 41), (3.0, 1.0, 39)]
             .iter()
-            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0, stumm: false })
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;
@@ -1879,7 +1885,7 @@ fn clips_szene(hh: &mut Harness<App>) {
         ks.clip_hinzufuegen("Keys", 12.0, kl, ClipInhalt::Audio(k));
         let noten = [(0.0, 0.75, 36u8), (1.0, 0.5, 36), (1.5, 0.5, 43), (2.5, 0.5, 41), (3.0, 1.0, 39)]
             .iter()
-            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0 })
+            .map(|&(start, laenge, tonhoehe)| Note { tonhoehe, start, laenge, anschlag: 100, kanal: 0, stumm: false })
             .collect();
         let b = p.spur_hinzufuegen("Bass", SpurArt::Midi);
         b.farbe = 4;

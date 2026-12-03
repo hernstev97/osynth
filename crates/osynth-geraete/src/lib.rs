@@ -41,6 +41,8 @@ pub mod bausteine;
 pub mod clipper;
 pub mod eq;
 pub mod kompressor;
+// OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter & Pan)
+pub mod lfo;
 pub mod limiter;
 pub mod messung;
 pub mod multiband;
@@ -50,6 +52,7 @@ pub mod transient;
 pub mod werkzeug;
 
 pub use bausteine::abgriff::Abgriff;
+pub use lfo::{LfoAnzeige, LfoKurveBruecke, LfoKurveDaten};
 pub use sampler::{SamplerAnzeige, SamplerAudio, SamplerBruecke, SamplerDaten};
 
 /// f32 als Atomic.
@@ -193,6 +196,8 @@ pub struct Anzeige {
     pub transient: transient::TransientAnzeige,
     /// Dreiband-Kompressor: Pegel und Pegeländerung je Band (OSY-110)
     pub aufab: aufab::AufAbAnzeige,
+    /// L-Faux: Playhead-Phase, geglätteter Kurvenwert und Laufzustand (OSY-112)
+    pub lfo: lfo::LfoAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -221,6 +226,7 @@ impl Anzeige {
             clipper: clipper::ClipAnzeige::neu(),
             transient: transient::TransientAnzeige::neu(),
             aufab: aufab::AufAbAnzeige::neu(),
+            lfo: lfo::LfoAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -246,6 +252,8 @@ pub struct Geteilt {
     pub abhoeren: AtomicU32,
     /// Nur beim Sampler: lockfreie Übergabe vorbereiteter Sample-/Slice-Daten an den Audio-Thread
     pub sampler_bruecke: Option<Arc<SamplerBruecke>>,
+    /// Nur bei L-Faux: lockfreie Übergabe der Kurvenpunkte an den Audio-Thread (OSY-112)
+    pub lfo_bruecke: Option<Arc<LfoKurveBruecke>>,
     pub anzeige: Anzeige,
 }
 
@@ -259,6 +267,7 @@ impl Geteilt {
             umgangen: AtomicBool::new(false),
             abhoeren: AtomicU32::new(0),
             sampler_bruecke: (art == EigenArt::Sampler).then(|| Arc::new(SamplerBruecke::neu())),
+            lfo_bruecke: (art == EigenArt::LfoTool).then(|| Arc::new(LfoKurveBruecke::neu())),
             anzeige: Anzeige::neu(art),
         };
         geteilt.abgleichen(g);
@@ -270,6 +279,11 @@ impl Geteilt {
     pub fn abgleichen(&self, g: &EigenGeraet) {
         if g.art() != self.art {
             return;
+        }
+        if let EigenGeraet::LfoTool(lfo) = g
+            && let Some(b) = &self.lfo_bruecke
+        {
+            b.abgleichen(&lfo.punkte);
         }
         let mut geaendert = false;
         for (id, platz) in self.soll.iter().enumerate() {
@@ -351,6 +365,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Clipper => Box::new(clipper::Clipper::neu(abtastrate, max_block)),
         EigenArt::Transient => Box::new(transient::TransientShaper::neu(abtastrate, max_block)),
         EigenArt::AufAb => Box::new(aufab::AufAb::neu(abtastrate, max_block)),
+        EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, None)),
     }
 }
 
@@ -397,10 +412,10 @@ pub struct Instanz {
 impl Instanz {
     /// Anlegen und alle Werte aus `geteilt` übernehmen. Außerhalb des Audio-Threads aufrufen.
     pub fn neu(geteilt: Arc<Geteilt>, abtastrate: f64, max_block: usize) -> Instanz {
-        let mut geraet: Box<dyn Geraet> = if geteilt.art == EigenArt::Sampler {
-            Box::new(sampler::Sampler::neu(abtastrate, geteilt.sampler_bruecke.clone()))
-        } else {
-            geraet_bauen(geteilt.art, abtastrate, max_block)
+        let mut geraet: Box<dyn Geraet> = match geteilt.art {
+            EigenArt::Sampler => Box::new(sampler::Sampler::neu(abtastrate, geteilt.sampler_bruecke.clone())),
+            EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, geteilt.lfo_bruecke.clone())),
+            art => geraet_bauen(art, abtastrate, max_block),
         };
         let gesehen = geteilt.version();
         let werte: Box<[f64]> = (0..geteilt.art.param_anzahl()).map(|id| geteilt.soll(id).unwrap_or(f64::NAN)).collect();

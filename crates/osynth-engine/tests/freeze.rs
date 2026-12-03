@@ -97,7 +97,7 @@ fn midi_projekt_mit_plugin_und_werkzeug() -> (Projekt, String, String, String) {
             0.0,
             1.0,
             ClipInhalt::Midi(MidiClip {
-                noten: vec![Note { tonhoehe: 69, start: 0.0, laenge: 0.5, anschlag: 127, kanal: 0 }],
+                noten: vec![Note { tonhoehe: 69, start: 0.0, laenge: 0.5, anschlag: 127, kanal: 0, stumm: false }],
                 skala: None,
                 regler: Vec::new(),
             }),

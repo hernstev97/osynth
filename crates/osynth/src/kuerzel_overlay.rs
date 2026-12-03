@@ -159,7 +159,7 @@ impl KuerzelOverlay {
                 i.events.retain(|e| {
                     let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { return true };
                     let strg = modifiers.ctrl || modifiers.command;
-                    if !modifiers.alt && eigene_tasten.iter().any(|k| k.taste == *key && k.strg == strg && k.umschalt == modifiers.shift) {
+                    if eigene_tasten.iter().any(|k| k.taste == *key && k.strg == strg && k.alt == modifiers.alt && k.umschalt == modifiers.shift) {
                         erneut = true;
                         false
                     } else {
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn overlay_spiegelt_geaenderte_belegung_und_filtert() {
         let mut eigene = BTreeMap::new();
-        kuerzel::belegen(&mut eigene, Taste::Export, kuerzel::Kombination { taste: Key::E, strg: true, umschalt: true });
+        kuerzel::belegen(&mut eigene, Taste::Export, kuerzel::Kombination { taste: Key::E, strg: true, alt: false, umschalt: true });
         let belegung = kuerzel::berechnen(&eigene);
 
         let alle = gruppen_bauen(&belegung, &eigene, "");

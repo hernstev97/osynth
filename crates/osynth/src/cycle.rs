@@ -75,7 +75,7 @@ mod tests {
     use osynth_modell::{AudioClip, Inhalt, MidiClip, Note, SampleVerweis, Schleife, SpurArt};
 
     fn note(start: f64, laenge: f64) -> Note {
-        Note { tonhoehe: 60, start, laenge, anschlag: 100, kanal: 0 }
+        Note { tonhoehe: 60, start, laenge, anschlag: 100, kanal: 0, stumm: false }
     }
 
     /// Spur 0: MIDI 4..12 mit Noten, Spur 1: Audio 16..24, Spur 2: MIDI-Loop 32..48

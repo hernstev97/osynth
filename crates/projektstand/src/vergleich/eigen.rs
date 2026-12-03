@@ -57,6 +57,11 @@ pub(super) fn vergleiche(alt: &EigenGeraet, neu: &EigenGeraet) -> Texte {
             }
         }
     }
+    if let (EigenGeraet::LfoTool(a), EigenGeraet::LfoTool(n)) = (alt, neu) {
+        if a.punkte != n.punkte {
+            t.geaendert.push(format!("Kurve geändert ({} → {} Punkte)", a.punkte.len(), n.punkte.len()));
+        }
+    }
     for id in 0..art.param_anzahl() {
         if matches!(neu, EigenGeraet::KanalEq(_)) {
             // beide Parameterblöcke eines Bands (ab ID 16 und ab `EXT_BASIS`)

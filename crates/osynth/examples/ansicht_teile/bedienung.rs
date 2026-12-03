@@ -269,6 +269,14 @@ fn geraet_bild(aus: &Path, datei: &str, art: EigenArt) {
                 }
                 dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
             }
+            EigenArt::LfoTool => {
+                if let Some(EigenGeraet::LfoTool(l)) = &mut pl.eigen
+                    && let Some(p) = osynth_modell::lfo_werks_preset("Trance Gate · 1/16 Klassik")
+                {
+                    **l = p;
+                }
+                dsp_fuettern(pl.eigen.as_ref().unwrap(), 140)
+            }
         };
         let pid = pl.id.clone();
         let sid = s.id.clone();

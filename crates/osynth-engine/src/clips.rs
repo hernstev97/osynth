@@ -240,7 +240,7 @@ impl ClipListe {
         for ab in abschnitte {
             let bis = ab.inhalt + (ab.ende - ab.anfang);
             for n in noten {
-                if !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) || n.tonhoehe > 127 {
+                if n.stumm || !(n.start >= ab.inhalt) || n.start >= bis || n.start >= durchgang || !(n.laenge > 0.0) || n.tonhoehe > 127 {
                     continue;
                 }
                 let a = ab.anfang + (n.start - ab.inhalt);
@@ -618,7 +618,7 @@ mod tests {
 
     fn midi_spur(position: f64, laenge: f64, schleife: Option<(f64, f64)>, noten: &[(f64, f64, u8)]) -> Spur {
         let mut p = osynth_modell::Projekt::neu("Loop", 120.0);
-        let noten = noten.iter().map(|&(start, laenge, t)| osynth_modell::Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0 }).collect();
+        let noten = noten.iter().map(|&(start, laenge, t)| osynth_modell::Note { tonhoehe: t, start, laenge, anschlag: 100, kanal: 0, stumm: false }).collect();
         let c = p.spur_hinzufuegen("M", osynth_modell::SpurArt::Midi).clip_hinzufuegen("L", position, laenge, ClipInhalt::Midi(osynth_modell::MidiClip { noten, ..Default::default() }));
         c.schleife = schleife.map(|(laenge, versatz)| osynth_modell::Schleife { laenge, versatz });
         p.spuren.remove(0)
@@ -752,5 +752,23 @@ mod tests {
         let an = a.iter().filter(|e| e.1 == 0x90).count();
         let aus = a.iter().filter(|e| e.1 == 0x80).count();
         assert_eq!(an, aus, "keine hängende Note");
+    }
+
+    #[test]
+    fn stumme_einzelnoten_werden_uebersprungen() {
+        let mut s = midi_spur(0.0, 4.0, None, &[(0.0, 1.0, 60), (1.0, 1.0, 64), (2.0, 1.0, 67)]);
+        if let ClipInhalt::Midi(m) = &mut s.clips[0].inhalt {
+            m.noten[1].stumm = true;
+        }
+        let l = ClipListe::aus_spur(&s, &[], 120.0, 48000, &mut |_| None);
+        let toene: Vec<u8> = l.noten.iter().map(|n| n.tonhoehe).collect();
+        assert_eq!(toene, vec![60, 67], "stummgeschaltete Note 64 wird nicht ausgespielt");
+
+        // Auch mit Loop bleibt die stumme Note in allen Durchgängen stumm
+        s.clips[0].schleife = Some(osynth_modell::Schleife { laenge: 4.0, versatz: 0.0 });
+        s.clips[0].laenge = 8.0;
+        let l2 = ClipListe::aus_spur(&s, &[], 120.0, 48000, &mut |_| None);
+        let toene2: Vec<u8> = l2.noten.iter().map(|n| n.tonhoehe).collect();
+        assert_eq!(toene2, vec![60, 67, 60, 67]);
     }
 }

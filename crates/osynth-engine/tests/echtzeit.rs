@@ -28,7 +28,7 @@ fn kern_reserviert_nichts() {
     t.kanal.sends.push(osynth_modell::Send { id: neue_id("send"), ziel: bus.clone(), pegel_db: -6.0, vor_fader: false, aus: false });
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
     m.aufnahme = true;
-    let noten: Vec<Note> = (0..32).map(|i| Note { tonhoehe: 48 + (i % 12) as u8, start: i as f64 * 0.25, laenge: 0.3, anschlag: 90, kanal: 0 }).collect();
+    let noten: Vec<Note> = (0..32).map(|i| Note { tonhoehe: 48 + (i % 12) as u8, start: i as f64 * 0.25, laenge: 0.3, anschlag: 90, kanal: 0, stumm: false }).collect();
     m.clip_hinzufuegen("Noten", 0.0, 8.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     let mut ps = pruefstand(&d);
     ps.projekt(&p);
@@ -50,7 +50,7 @@ fn kern_reserviert_nichts() {
         }
         if b % 300 == 0 {
             p.spuren[1].clips[0].inhalt = ClipInhalt::Midi(MidiClip {
-                noten: (0..(b / 300 + 1)).map(|i| Note { tonhoehe: 60 + i as u8 % 12, start: i as f64 * 0.5, laenge: 0.4, anschlag: 100, kanal: 0 }).collect(),
+                noten: (0..(b / 300 + 1)).map(|i| Note { tonhoehe: 60 + i as u8 % 12, start: i as f64 * 0.5, laenge: 0.4, anschlag: 100, kanal: 0, stumm: false }).collect(),
                 ..Default::default()
             });
         }
@@ -229,8 +229,8 @@ fn loops_und_blenden_reservieren_nichts() {
     a.clip_hinzufuegen("A", 0.5, 12.0, ClipInhalt::Audio(c)).schleife = Some(Schleife { laenge: 1.5, versatz: 0.25 });
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
     // dichte Noten, die über die Grenze ragen, und dieselbe Note an der Grenze
-    let mut noten: Vec<Note> = (0..24).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 6.0, laenge: 0.9, anschlag: 90, kanal: (i % 3) as u8 }).collect();
-    noten.push(Note { tonhoehe: 60, start: 0.0, laenge: 4.0, anschlag: 100, kanal: 0 });
+    let mut noten: Vec<Note> = (0..24).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 6.0, laenge: 0.9, anschlag: 90, kanal: (i % 3) as u8, stumm: false }).collect();
+    noten.push(Note { tonhoehe: 60, start: 0.0, laenge: 4.0, anschlag: 100, kanal: 0, stumm: false });
     m.clip_hinzufuegen("Noten", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() })).schleife = Some(Schleife { laenge: 2.0, versatz: 0.0 });
     let mut ps = pruefstand(&d);
     ps.projekt(&p);
@@ -337,7 +337,7 @@ fn tempo_karte_reserviert_nichts() {
     c.wiederholen = true;
     a.clip_hinzufuegen("B", 10.5, 4.0, ClipInhalt::Audio(c));
     let m = p.spur_hinzufuegen("Keys", SpurArt::Midi);
-    let noten: Vec<Note> = (0..40).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 4.0, laenge: 0.3, anschlag: 90, kanal: 0 }).collect();
+    let noten: Vec<Note> = (0..40).map(|i| Note { tonhoehe: 48 + (i % 7) as u8, start: i as f64 / 4.0, laenge: 0.3, anschlag: 90, kanal: 0, stumm: false }).collect();
     m.clip_hinzufuegen("Noten", 0.0, 16.0, ClipInhalt::Midi(MidiClip { noten, ..Default::default() }));
     let mut ps = hilfe::pruefstand_mit_klick(&d);
     ps.projekt(&p);
