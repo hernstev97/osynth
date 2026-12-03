@@ -502,6 +502,9 @@ impl Arrangement {
             Taste::LoopUmschalten => {
                 b::schleife_umschalten(p, &auswahl.clips);
             }
+            Taste::ClipStumm => {
+                b::clips_stumm_umschalten(p, &auswahl.clips);
+            }
             Taste::OktaveHoch => {
                 b::clips_transponieren(p, &auswahl.clips, 12);
             }
@@ -1921,7 +1924,7 @@ impl Arrangement {
                     ui.close();
                 }
             }
-            if malen::menue_eintrag(ui, if clip_stumm { "Stummschaltung aufheben" } else { "Stummschalten" }, "", true).clicked() {
+            if malen::menue_eintrag(ui, if clip_stumm { "Stummschaltung aufheben" } else { "Stummschalten" }, &crate::tasten::text(Taste::ClipStumm), true).clicked() {
                 let an = !clip_stumm;
                 for cid in auswahl.clips.clone() {
                     if let Some(c) = b::clip_mut(p, &cid) {

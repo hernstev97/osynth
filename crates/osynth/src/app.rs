@@ -2106,6 +2106,63 @@ impl App {
                 Taste::ZumAnfang => aktionen.push(Aktion::Engine(Befehl::Springen(0.0))),
                 Taste::TaktZurueck => aktionen.push(Aktion::Engine(Befehl::Springen(raster::takt_zurueck(st.position, &zk)))),
                 Taste::TaktVor => aktionen.push(Aktion::Engine(Befehl::Springen(raster::takt_vor(st.position, &zk)))),
+                Taste::MarkerZurueck => {
+                    if let Some(ziel) = b::marker_ziel(&self.sitzung.projekt.marker, st.position, false) {
+                        aktionen.push(Aktion::Engine(Befehl::Springen(ziel)));
+                    }
+                }
+                Taste::MarkerVor => {
+                    if let Some(ziel) = b::marker_ziel(&self.sitzung.projekt.marker, st.position, true) {
+                        aktionen.push(Aktion::Engine(Befehl::Springen(ziel)));
+                    }
+                }
+                Taste::SpurStumm => {
+                    let ids = self.auswahl.gewaehlte_spuren();
+                    if !ids.is_empty() {
+                        let ziel = ids.iter().filter_map(|id| self.sitzung.projekt.spur(id)).any(|s| !s.kanal.stumm);
+                        for id in &ids {
+                            if let Some(s) = self.sitzung.projekt.spur_mut(id) {
+                                s.kanal.stumm = ziel;
+                                crate::automation::regler::stumm_geklickt(ctx, id, ziel);
+                            }
+                        }
+                    } else if let Some(bid) = self.auswahl.bus.clone()
+                        && let Some(bus) = self.sitzung.projekt.busse.iter_mut().find(|b| b.id == bid)
+                    {
+                        bus.kanal.stumm = !bus.kanal.stumm;
+                    }
+                }
+                Taste::SpurSolo => {
+                    let ids = self.auswahl.gewaehlte_spuren();
+                    if !ids.is_empty() {
+                        let ziel = ids.iter().filter_map(|id| self.sitzung.projekt.spur(id)).any(|s| !s.kanal.solo);
+                        for id in &ids {
+                            if let Some(s) = self.sitzung.projekt.spur_mut(id) {
+                                s.kanal.solo = ziel;
+                            }
+                        }
+                    } else if let Some(bid) = self.auswahl.bus.clone()
+                        && let Some(bus) = self.sitzung.projekt.busse.iter_mut().find(|b| b.id == bid)
+                    {
+                        bus.kanal.solo = !bus.kanal.solo;
+                    }
+                }
+                Taste::SpurAufnahme => {
+                    let ids = self.auswahl.gewaehlte_spuren();
+                    let ziel = ids
+                        .iter()
+                        .filter_map(|id| self.sitzung.projekt.spur(id))
+                        .filter(|s| !s.ist_ordner() && !s.ist_eingefroren())
+                        .any(|s| !s.aufnahme);
+                    for id in &ids {
+                        if let Some(s) = self.sitzung.projekt.spur_mut(id)
+                            && !s.ist_ordner()
+                            && !s.ist_eingefroren()
+                        {
+                            s.aufnahme = ziel;
+                        }
+                    }
+                }
                 Taste::Sichern => aktionen.push(Aktion::Sichern(None)),
                 Taste::Rueckgaengig => aktionen.push(Aktion::Rueckgaengig),
                 Taste::Wiederholen => aktionen.push(Aktion::Wiederholen),
@@ -2212,6 +2269,16 @@ impl App {
                             _ => 0,
                         };
                         b::clips_transponieren(&mut self.sitzung.projekt, &[id], d);
+                    } else if andere == Taste::ClipKleben {
+                        if self.auswahl.clips.len() >= 2 {
+                            let g = crate::arrangement::werkzeuge::kleben(&mut self.sitzung.projekt, &self.auswahl.clips);
+                            if !g.neu.is_empty() {
+                                self.auswahl.clips = g.neu;
+                            }
+                            for ids in g.rendern {
+                                aktionen.push(Aktion::AudioKleben(ids));
+                            }
+                        }
                     } else {
                         let pos = st.position;
                         crate::spuren::zwischenablage_melden(ctx, andere, &self.auswahl);

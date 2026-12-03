@@ -485,6 +485,48 @@ pub fn pegel_ausgang(p: &Projekt, ids: &[String]) -> Vec<(String, f64)> {
         .collect()
 }
 
+/// Stummschaltung für alle angegebenen Clips umschalten (OSY-169): Ist mindestens ein Clip
+/// aktiv, werden alle stummgeschaltet; sind alle schon stumm, werden sie wieder aktiviert.
+pub fn clips_stumm_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
+    let mut gueltig = false;
+    let mut hat_aktiv = false;
+    for id in ids {
+        if let Some(c) = clip(p, id) {
+            gueltig = true;
+            if !c.stumm {
+                hat_aktiv = true;
+            }
+        }
+    }
+    if !gueltig {
+        return false;
+    }
+    let ziel = hat_aktiv;
+    let mut geaendert = false;
+    for id in ids {
+        if let Some(c) = clip_mut(p, id)
+            && c.stumm != ziel
+        {
+            c.stumm = ziel;
+            geaendert = true;
+        }
+    }
+    geaendert
+}
+
+/// Zielposition für Marker-Sprung (OSY-169): `vor = true` liefert den nächsten Marker nach
+/// `pos`, `vor = false` den vorherigen Marker vor `pos` (oder `0.0`, falls keiner davor liegt).
+pub fn marker_ziel(marker: &[osynth_modell::Marker], pos: f64, vor: bool) -> Option<f64> {
+    const EPS: f64 = 1e-4;
+    let mut posen: Vec<f64> = marker.iter().map(|m| m.position).filter(|x| x.is_finite() && *x >= 0.0).collect();
+    posen.sort_by(f64::total_cmp);
+    if vor {
+        posen.into_iter().find(|&x| x > pos + EPS)
+    } else {
+        posen.into_iter().rev().find(|&x| x < pos - EPS).or_else(|| (pos > EPS).then_some(0.0))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Aufnahme
 // ---------------------------------------------------------------------------

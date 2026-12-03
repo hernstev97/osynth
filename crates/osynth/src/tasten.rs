@@ -76,28 +76,51 @@ pub enum Taste {
     GlobaleSpuren,
     /// H: versteckte Spuren im Arrangement ein- und ausblenden (Logic Hide-Modus, OSY-225)
     SpurenVerstecken,
+    /// M: ausgewählte Spur(en) stummschalten (OSY-169)
+    SpurStumm,
+    /// S: ausgewählte Spur(en) Solo (OSY-169)
+    SpurSolo,
+    /// Umschalt+R: ausgewählte Spur(en) aufnahmebereit schalten (OSY-169)
+    SpurAufnahme,
+    /// Alt+M: gewählte Clips (Arrangement) bzw. Noten (Pianoroll) stummschalten (OSY-169)
+    ClipStumm,
+    /// Strg+J: gewählte Clips (Arrangement) bzw. Noten gleicher Tonhöhe (Pianoroll) kleben (OSY-169)
+    ClipKleben,
+    /// Alt+,: Playhead zum vorherigen Marker springen (OSY-169)
+    MarkerZurueck,
+    /// Alt+.: Playhead zum nächsten Marker springen (OSY-169)
+    MarkerVor,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Kuerzel {
     pub taste: Key,
     pub strg: bool,
+    pub alt: bool,
     pub umschalt: bool,
     pub aktion: Taste,
 }
 
 const fn k(taste: Key, strg: bool, umschalt: bool, aktion: Taste) -> Kuerzel {
-    Kuerzel { taste, strg, umschalt, aktion }
+    Kuerzel { taste, strg, alt: false, umschalt, aktion }
 }
 
-/// Die Tabelle. Reihenfolge zählt: längere Kombinationen (mit Umschalt) zuerst.
+const fn k_alt(taste: Key, strg: bool, umschalt: bool, aktion: Taste) -> Kuerzel {
+    Kuerzel { taste, strg, alt: true, umschalt, aktion }
+}
+
+/// Die Tabelle. Reihenfolge zählt: längere Kombinationen (mit Umschalt/Alt) zuerst.
 pub const KUERZEL: &[Kuerzel] = &[
     k(Key::Z, true, true, Taste::Wiederholen),
     k(Key::D, true, true, Taste::SpurStapel),
     k(Key::I, true, true, Taste::AudioImportieren),
     k(Key::T, false, true, Taste::StrgWerkzeugmenue),
+    k(Key::R, false, true, Taste::SpurAufnahme),
     k(Key::ArrowUp, false, true, Taste::HalbtonHoch),
     k(Key::ArrowDown, false, true, Taste::HalbtonRunter),
+    k_alt(Key::M, false, false, Taste::ClipStumm),
+    k_alt(Key::Comma, false, false, Taste::MarkerZurueck),
+    k_alt(Key::Period, false, false, Taste::MarkerVor),
     k(Key::Space, false, false, Taste::PlayStop),
     k(Key::R, false, false, Taste::Aufnahme),
     k(Key::C, false, false, Taste::Cycle),
@@ -106,6 +129,9 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::Comma, false, false, Taste::TaktZurueck),
     k(Key::Period, false, false, Taste::TaktVor),
     k(Key::S, true, false, Taste::Sichern),
+    k(Key::S, false, false, Taste::SpurSolo),
+    k(Key::M, false, false, Taste::SpurStumm),
+    k(Key::J, true, false, Taste::ClipKleben),
     k(Key::Z, true, false, Taste::Rueckgaengig),
     k(Key::B, true, false, Taste::Export),
     k(Key::B, false, false, Taste::Inspektor),
@@ -193,7 +219,7 @@ pub fn abholen(ctx: &Context) -> Vec<Taste> {
             }
             let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { return true };
             let strg = modifiers.ctrl || modifiers.command;
-            match kuerzel.iter().find(|k| k.taste == *key && k.strg == strg && k.umschalt == modifiers.shift && !modifiers.alt) {
+            match kuerzel.iter().find(|k| k.taste == *key && k.strg == strg && k.alt == modifiers.alt && k.umschalt == modifiers.shift) {
                 Some(k) => {
                     out.push(k.aktion);
                     false
@@ -215,7 +241,7 @@ mod tests {
     fn eindeutig_und_lesbar() {
         for (i, a) in KUERZEL.iter().enumerate() {
             for b in &KUERZEL[i + 1..] {
-                assert!(!(a.taste == b.taste && a.strg == b.strg && a.umschalt == b.umschalt), "{a:?} doppelt");
+                assert!(!(a.taste == b.taste && a.strg == b.strg && a.alt == b.alt && a.umschalt == b.umschalt), "{a:?} doppelt");
             }
         }
         assert_eq!(text(Taste::Export), "Strg+B");

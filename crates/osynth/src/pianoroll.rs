@@ -715,6 +715,14 @@ impl Pianoroll {
             self.noten_teilen_am_playhead(p, position);
             return;
         }
+        if t == Taste::ClipStumm {
+            self.noten_stumm_umschalten(p);
+            return;
+        }
+        if t == Taste::ClipKleben {
+            self.noten_kleben(p);
+            return;
+        }
         if t == Taste::Einrasten {
             self.raster.umschalten();
             return;
@@ -1601,7 +1609,7 @@ impl Pianoroll {
         egui::Popup::context_menu(&resp).frame(malen::menue_rahmen()).show(|ui| {
             ui.set_min_width(220.0);
             let stumm_name = if alle_gewaehlt_stumm { "Stummschaltung aufheben" } else { "Noten stummschalten" };
-            if malen::menue_eintrag(ui, stumm_name, "", hat_auswahl).clicked() {
+            if malen::menue_eintrag(ui, stumm_name, &crate::tasten::text(Taste::ClipStumm), hat_auswahl).clicked() {
                 stumm_jetzt = true;
                 ui.close();
             }
@@ -1609,7 +1617,7 @@ impl Pianoroll {
                 taste = Some(Taste::TeilenAmPlayhead);
                 ui.close();
             }
-            if malen::menue_eintrag(ui, "Noten kleben", "", kann_kleben).clicked() {
+            if malen::menue_eintrag(ui, "Noten kleben", &crate::tasten::text(Taste::ClipKleben), kann_kleben).clicked() {
                 kleben_jetzt = true;
                 ui.close();
             }
