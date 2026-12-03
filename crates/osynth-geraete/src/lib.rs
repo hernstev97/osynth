@@ -39,6 +39,8 @@ pub mod aufab;
 pub mod bausteine;
 // OSY-108: Clipper
 pub mod clipper;
+// OSY-125: OSYNTH Echo (Flaggschiff-Delay)
+pub mod delay;
 pub mod eq;
 pub mod kompressor;
 // OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter & Pan)
@@ -204,6 +206,8 @@ pub struct Anzeige {
     pub lfo: lfo::LfoAnzeige,
     /// Raumhall: Wet-Pegelspitzen, Ducking-Minderung und Aktivität (OSY-124)
     pub reverb: reverb::ReverbAnzeige,
+    /// Echo: Wet-Pegelspitzen, effektive Zeiten, Ducking und Aktivität (OSY-125)
+    pub delay: delay::DelayAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -234,6 +238,7 @@ impl Anzeige {
             aufab: aufab::AufAbAnzeige::neu(),
             lfo: lfo::LfoAnzeige::neu(),
             reverb: reverb::ReverbAnzeige::neu(),
+            delay: delay::DelayAnzeige::neu(),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -374,6 +379,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::AufAb => Box::new(aufab::AufAb::neu(abtastrate, max_block)),
         EigenArt::LfoTool => Box::new(lfo::LfoTool::neu(abtastrate, None)),
         EigenArt::Reverb => Box::new(reverb::Reverb::neu(abtastrate, max_block)),
+        EigenArt::Delay => Box::new(delay::Delay::neu(abtastrate, max_block)),
     }
 }
 

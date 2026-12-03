@@ -124,3 +124,42 @@ fn dreiband_kompressor_haengt_nicht_an_der_blockgroesse() {
     let d = abweichung(&EigenGeraet::AufAb(e), 48_000, &[1, 7, 64, 256, 480, 4096], false);
     assert_eq!(d, 0.0, "Dreiband-Kompressor: Abweichung zwischen Blockgrößen {d}");
 }
+
+#[test]
+fn reverb_haengt_nicht_an_der_blockgroesse() {
+    for modus in ReverbModus::ALLE {
+        let g = EigenGeraet::Reverb(Box::new(ReverbEinstellung {
+            modus,
+            decay_s: 1.8,
+            ducking: 0.5,
+            mix: 0.65,
+            ..Default::default()
+        }));
+        for sc in [false, true] {
+            let d = abweichung(&g, 24_000, &[1, 7, 64, 256, 480, 4096], sc);
+            assert!(d < 1e-6, "Reverb {modus:?} (Sidechain {sc}): Abweichung zwischen Blockgrößen {d}");
+        }
+    }
+}
+
+#[test]
+fn delay_haengt_nicht_an_der_blockgroesse() {
+    for charakter in DelayCharakter::ALLE {
+        let g = EigenGeraet::Delay(Box::new(DelayEinstellung {
+            charakter,
+            stereo_modus: DelayStereoModus::PingPong,
+            sync: false,
+            zeit_l_ms: 95.0,
+            feedback: 0.55,
+            diffusion: 0.35,
+            ducking: 0.5,
+            mix: 0.6,
+            freq_shift_hz: 35.0,
+            ..Default::default()
+        }));
+        for sc in [false, true] {
+            let d = abweichung(&g, 24_000, &[1, 7, 64, 256, 480, 4096], sc);
+            assert!(d < 1e-6, "Delay {charakter:?} (Sidechain {sc}): Abweichung zwischen Blockgrößen {d}");
+        }
+    }
+}

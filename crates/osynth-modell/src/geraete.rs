@@ -51,6 +51,11 @@ pub use crate::reverb::{
     REVERB_KENNUNG, REVERB_NAME, REVERB_WERKS_GRUPPEN, REVERB_WERKS_PRESETS, ReverbAera, ReverbEinstellung, ReverbModus, ReverbPreDelayNote,
     ReverbShimmerIntervall, ReverbWerksPresetInfo, reverb_param, reverb_werks_preset,
 };
+/// OSYNTH Echo (OSY-125): Flaggschiff-Delay mit 5 Klang-Charakteren inkl. Tape, BBD, Lo-Fi & Freq-Shift
+pub use crate::delay::{
+    DELAY_KENNUNG, DELAY_NAME, DELAY_WERKS_GRUPPEN, DELAY_WERKS_PRESETS, DelayCharakter, DelayEinstellung, DelayNote, DelayStereoModus,
+    DelayWerksPresetInfo, DelayZeitWechsel, delay_param, delay_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -72,6 +77,9 @@ pub enum EigenGeraet {
     /// OSYNTH Raumhall (OSY-124)
     #[serde(alias = "raumhall")]
     Reverb(Box<ReverbEinstellung>),
+    /// OSYNTH Echo (OSY-125)
+    #[serde(alias = "echo")]
+    Delay(Box<DelayEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -93,10 +101,12 @@ pub enum EigenArt {
     LfoTool,
     /// Raumhall: Flaggschiff-Reverb mit 5 Hall-Topologien (OSY-124)
     Reverb,
+    /// Echo: Flaggschiff-Delay mit 5 Charakteren inkl. Tape, BBD, Lo-Fi & Freq-Shift (OSY-125)
+    Delay,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 11] = [
+    pub const ALLE: [EigenArt; 12] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -108,6 +118,7 @@ impl EigenArt {
         EigenArt::AufAb,
         EigenArt::LfoTool,
         EigenArt::Reverb,
+        EigenArt::Delay,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
@@ -133,6 +144,7 @@ impl EigenArt {
             EigenArt::AufAb => AUFAB_KENNUNG,
             EigenArt::LfoTool => LFO_KENNUNG,
             EigenArt::Reverb => REVERB_KENNUNG,
+            EigenArt::Delay => DELAY_KENNUNG,
         }
     }
 
@@ -157,6 +169,7 @@ impl EigenArt {
             EigenArt::AufAb => AUFAB_NAME,
             EigenArt::LfoTool => LFO_NAME,
             EigenArt::Reverb => REVERB_NAME,
+            EigenArt::Delay => DELAY_NAME,
         }
     }
 
@@ -174,6 +187,7 @@ impl EigenArt {
             EigenArt::AufAb => EigenGeraet::AufAb(AufAbEinstellung::default()),
             EigenArt::LfoTool => EigenGeraet::LfoTool(Box::new(LfoEinstellung::default())),
             EigenArt::Reverb => EigenGeraet::Reverb(Box::new(ReverbEinstellung::default())),
+            EigenArt::Delay => EigenGeraet::Delay(Box::new(DelayEinstellung::default())),
         }
     }
 
@@ -191,6 +205,7 @@ impl EigenArt {
             EigenArt::AufAb => aufab_param::ANZAHL,
             EigenArt::LfoTool => lfo_param::ANZAHL,
             EigenArt::Reverb => reverb_param::ANZAHL,
+            EigenArt::Delay => delay_param::ANZAHL,
         }
     }
 }
@@ -209,6 +224,7 @@ impl EigenGeraet {
             EigenGeraet::AufAb(_) => EigenArt::AufAb,
             EigenGeraet::LfoTool(_) => EigenArt::LfoTool,
             EigenGeraet::Reverb(_) => EigenArt::Reverb,
+            EigenGeraet::Delay(_) => EigenArt::Delay,
         }
     }
 
@@ -227,6 +243,7 @@ impl EigenGeraet {
             EigenGeraet::AufAb(a) => a.wert(id),
             EigenGeraet::LfoTool(l) => l.wert(id),
             EigenGeraet::Reverb(r) => r.wert(id),
+            EigenGeraet::Delay(d) => d.wert(id),
         }
     }
 
@@ -248,6 +265,7 @@ impl EigenGeraet {
             EigenGeraet::AufAb(a) => a.setzen(id, w),
             EigenGeraet::LfoTool(l) => l.setzen(id, w),
             EigenGeraet::Reverb(r) => r.setzen(id, w),
+            EigenGeraet::Delay(d) => d.setzen(id, w),
         }
         true
     }
@@ -289,7 +307,8 @@ impl EigenGeraet {
                 | EigenGeraet::Transient(_)
                 | EigenGeraet::AufAb(_)
                 | EigenGeraet::LfoTool(_)
-                | EigenGeraet::Reverb(_) => true,
+                | EigenGeraet::Reverb(_)
+                | EigenGeraet::Delay(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -482,6 +501,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::AufAb => aufab_param::bereich(id),
         EigenArt::LfoTool => lfo_param::bereich(id),
         EigenArt::Reverb => reverb_param::bereich(id),
+        EigenArt::Delay => delay_param::bereich(id),
     }
 }
 
@@ -513,6 +533,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::AufAb => aufab_param::name(id),
         EigenArt::LfoTool => lfo_param::name(id).map(str::to_string),
         EigenArt::Reverb => reverb_param::name(id).map(str::to_string),
+        EigenArt::Delay => delay_param::name(id).map(str::to_string),
     }
 }
 

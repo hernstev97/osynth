@@ -295,8 +295,6 @@ impl FeedbackLimiter {
 
     #[inline]
     pub fn schritt(&mut self, l: f64, r: f64) -> (f64, f64) {
-        let l = self.dc[0].schritt(l);
-        let r = self.dc[1].schritt(r);
         let p = 0.5 * (l * l + r * r);
         let k = if p > self.rms { self.a_att } else { self.a_rel };
         self.rms = bereinigen(self.rms + k * (p - self.rms));
@@ -309,8 +307,8 @@ impl FeedbackLimiter {
             1.0
         };
         (
-            Self::weiche_decke(l * g, self.decke),
-            Self::weiche_decke(r * g, self.decke),
+            self.dc[0].schritt(Self::weiche_decke(l * g, self.decke)),
+            self.dc[1].schritt(Self::weiche_decke(r * g, self.decke)),
         )
     }
 

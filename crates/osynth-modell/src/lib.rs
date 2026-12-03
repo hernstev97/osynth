@@ -828,6 +828,8 @@ pub mod klein;
 pub mod lfo;
 // OSY-124: OSYNTH Raumhall (Flaggschiff-Reverb)
 pub mod reverb;
+// OSY-125: OSYNTH Echo (Flaggschiff-Delay)
+pub mod delay;
 pub use klein::{
     AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
     TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
@@ -840,6 +842,10 @@ pub use lfo::{
 pub use reverb::{
     REVERB_KENNUNG, REVERB_NAME, REVERB_WERKS_GRUPPEN, REVERB_WERKS_PRESETS, ReverbAera, ReverbEinstellung, ReverbModus, ReverbPreDelayNote,
     ReverbShimmerIntervall, ReverbWerksPresetInfo, reverb_param, reverb_werks_preset,
+};
+pub use delay::{
+    DELAY_KENNUNG, DELAY_NAME, DELAY_WERKS_GRUPPEN, DELAY_WERKS_PRESETS, DelayCharakter, DelayEinstellung, DelayNote, DelayStereoModus,
+    DelayWerksPresetInfo, DelayZeitWechsel, delay_param, delay_werks_preset,
 };
 pub use geraete::{
     AutoGain, DynAusloeser, DynModus, DynQuelle, EIGEN_HERSTELLER, EQ_ANALYZER_ABFALL, EQ_ANALYZER_BEREICHE, EQ_ANALYZER_NEIGUNGEN, EQ_ANALYZER_PUNKTE, EQ_BAENDER,

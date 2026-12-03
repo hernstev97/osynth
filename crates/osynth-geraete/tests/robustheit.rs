@@ -200,3 +200,57 @@ fn kleine_geraete_ueberleben_nan_und_inf() {
         assert!(letzter.iter().any(|x| x.abs() > 0.05), "{name}: nach NaN dauerhaft stumm");
     }
 }
+
+/// OSY-124 / OSY-125: Raumhall und Echo überleben NaN/Inf auf Eingang und externer Sidechain.
+#[test]
+fn reverb_und_delay_ueberleben_nan_und_inf_auf_eingang_und_sidechain() {
+    let mut geraete: Vec<(String, EigenGeraet)> = Vec::new();
+    for m in ReverbModus::ALLE {
+        geraete.push((
+            format!("Reverb {m:?}"),
+            EigenGeraet::Reverb(Box::new(ReverbEinstellung {
+                modus: m,
+                ducking: 0.6,
+                mix: 0.6,
+                ..Default::default()
+            })),
+        ));
+    }
+    for ch in DelayCharakter::ALLE {
+        geraete.push((
+            format!("Delay {ch:?}"),
+            EigenGeraet::Delay(Box::new(DelayEinstellung {
+                charakter: ch,
+                sync: false,
+                zeit_l_ms: 40.0,
+                feedback: 0.7,
+                ducking: 0.6,
+                mix: 0.6,
+                ..Default::default()
+            })),
+        ));
+    }
+    let ton = |n: usize| -> Vec<f32> {
+        (0..n).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR).sin() as f32 * 0.3).collect()
+    };
+    for (name, g) in geraete {
+        let mut inst = Instanz::neu(Geteilt::neu(&g), SR, 256);
+        let (mut l, mut r) = (ton(256), ton(256));
+        l[11] = f32::NAN;
+        r[44] = f32::NEG_INFINITY;
+        let mut sc_l = ton(256);
+        let sc_r = ton(256);
+        sc_l[19] = f32::NAN;
+        inst.prozess(&mut l, &mut r, Some([&sc_l, &sc_r]));
+        assert!(l.iter().chain(&r).all(|x| x.is_finite()), "{name}: NaN/Inf durchgelassen");
+
+        let mut letzter = Vec::new();
+        for _ in 0..24 {
+            let (mut l2, mut r2) = (ton(256), ton(256));
+            inst.prozess(&mut l2, &mut r2, None);
+            assert!(l2.iter().chain(&r2).all(|x| x.is_finite() && x.abs() < 4.0), "{name}: nach NaN vergiftet");
+            letzter = l2;
+        }
+        assert!(letzter.iter().any(|x| x.abs() > 0.05), "{name}: nach NaN dauerhaft stumm");
+    }
+}
