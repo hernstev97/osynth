@@ -2,10 +2,14 @@
 //! Arrangement und Pianoroll rufen nur diese Funktionen auf, damit alles testbar bleibt.
 use osynth_modell::{AudioClip, Clip, ClipInhalt, MidiClip, Note, Projekt, Schleife, Spur, SpurArt, neue_id};
 
-/// Kürzeste Cliplänge in Schlägen.
+/// Kürzeste Cliplänge in Schlägen (Standard mit Raster).
 pub const MIN_CLIP: f64 = 1.0 / 16.0;
-/// Kürzeste Notenlänge in Schlägen.
+/// Kürzeste Cliplänge beim Alt-Fein-Trim (OSY-226): 1 Tick (> 0, stufenlos bei starkem Zoom).
+pub const MIN_CLIP_FEIN: f64 = 1.0 / 960.0;
+/// Kürzeste Notenlänge in Schlägen (Standard).
 pub const MIN_NOTE: f64 = 1.0 / 64.0;
+/// Kürzeste Notenlänge beim Alt-Fein-Trim (OSY-226): 1 Tick (> 0).
+pub const MIN_NOTE_FEIN: f64 = 1.0 / 960.0;
 
 /// (Spurindex, Clipindex) eines Clips.
 pub fn clip_finden(p: &Projekt, id: &str) -> Option<(usize, usize)> {
@@ -80,11 +84,26 @@ pub fn laenge_setzen(c: &mut Clip, laenge: f64) {
     c.laenge = laenge.max(MIN_CLIP);
 }
 
+/// Rechten Rand stufenlos setzen (Alt-Fein-Trim, OSY-226): ohne Mindestschrittweite, nur > 0 ([`MIN_CLIP_FEIN`]).
+pub fn laenge_setzen_fein(c: &mut Clip, laenge: f64) {
+    c.laenge = laenge.max(MIN_CLIP_FEIN);
+}
+
 /// Linken Rand auf `anfang` setzen; der Inhalt bleibt an seiner Stelle im Song
 /// (Audio: Versatz ins Sample, MIDI: Noten wandern relativ zum Clip).
 pub fn anfang_setzen(c: &mut Clip, anfang: f64, tempo: f64) {
+    anfang_setzen_mit_min(c, anfang, tempo, MIN_CLIP);
+}
+
+/// Linken Rand stufenlos setzen (Alt-Fein-Trim, OSY-226): ohne Mindestschrittweite, nur > 0
+/// ([`MIN_CLIP_FEIN`]) und Audio-Sample-Grenze (`versatz_s >= 0`) bleiben gewahrt.
+pub fn anfang_setzen_fein(c: &mut Clip, anfang: f64, tempo: f64) {
+    anfang_setzen_mit_min(c, anfang, tempo, MIN_CLIP_FEIN);
+}
+
+fn anfang_setzen_mit_min(c: &mut Clip, anfang: f64, tempo: f64, min_laenge: f64) {
     let ende = c.position + c.laenge;
-    let anfang = anfang.min(ende - MIN_CLIP).max(0.0);
+    let anfang = anfang.min(ende - min_laenge).max(0.0);
     let d = anfang - c.position;
     // Loop: das Fenster gleitet über den Durchgang, der Inhalt bleibt an seiner Stelle
     // (auch nach links über den Anfang des Durchgangs hinaus)
@@ -568,10 +587,19 @@ pub fn noten_quantisieren_mit(noten: &mut [Note], auswahl: &[usize], q: &Quantis
 /// unter [`MIN_NOTE`]) und rutscht nicht vor den Clipanfang (Noten, die schon davor liegen,
 /// nicht weiter als bis dorthin, wo sie waren).
 pub fn noten_anfang_ziehen(noten: &mut [Note], urspruenge: &[(usize, Note)], ds: f64, min: f64) {
+    noten_anfang_ziehen_grenze(noten, urspruenge, ds, min, MIN_NOTE);
+}
+
+/// Linke Kante stufenlos ziehen (Alt-Fein-Trim, OSY-226): ohne Raster-Mindestschritt, bis [`MIN_NOTE_FEIN`].
+pub fn noten_anfang_ziehen_fein(noten: &mut [Note], urspruenge: &[(usize, Note)], ds: f64) {
+    noten_anfang_ziehen_grenze(noten, urspruenge, ds, MIN_NOTE_FEIN, MIN_NOTE_FEIN);
+}
+
+fn noten_anfang_ziehen_grenze(noten: &mut [Note], urspruenge: &[(usize, Note)], ds: f64, min: f64, untergrenze: f64) {
     for (j, n) in urspruenge {
         let Some(x) = noten.get_mut(*j) else { continue };
         let ende = n.start + n.laenge;
-        let min_n = min.min(n.laenge).max(MIN_NOTE);
+        let min_n = min.min(n.laenge).max(untergrenze);
         let start = (n.start + ds).min(ende - min_n).max(n.start.min(0.0));
         x.start = start;
         x.laenge = ende - start;

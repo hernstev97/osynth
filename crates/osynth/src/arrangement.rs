@@ -1537,9 +1537,10 @@ impl Arrangement {
         }
         // Griffe am Clip (Blenden, Pegel, Loop): beim Überfahren zeigen, beim Ziehen halten
         let griff_hover = match (&self.ziehen, maus, &ueber_clip) {
-            (None, Some(m), Some((id, cr, _))) if wz == Werkzeug::Zeiger => {
-                b::clip(p, id).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px)).map(|g| (id.clone(), *cr, g))
-            }
+            (None, Some(m), Some((id, cr, _))) if wz == Werkzeug::Zeiger => b::clip(p, id)
+                .and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px))
+                .filter(|g| !(crate::raster::fein_trim(&mods) && *g == crate::clipgriffe::Griff::Schleife))
+                .map(|g| (id.clone(), *cr, g)),
             _ => None,
         };
         if let Some((_, _, g)) = &griff_hover {
@@ -1587,7 +1588,11 @@ impl Arrangement {
                         }
                         auswahl.clips.push(id.clone());
                     }
-                    let griff = b::clip(p, id).filter(|_| wz == Werkzeug::Zeiger).and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px));
+                    let griff = b::clip(p, id)
+                        .filter(|_| wz == Werkzeug::Zeiger)
+                        .and_then(|c| crate::clipgriffe::griff_bei(m, *cr, c, px))
+                        // OSY-226: Mit Alt an der rechten Kante immer fein trimmen statt Loop-Griff greifen
+                        .filter(|g| !(crate::raster::fein_trim(&mods) && *g == crate::clipgriffe::Griff::Schleife));
                     let mut dauer = |a: &osynth_modell::AudioClip| wellen.holen(&a.sample.inhalt, || sample_pfad(&a.sample), ui.ctx()).map(|u| u.dauer_s());
                     if let Some(z) = griff.and_then(|g| crate::clipgriffe::ziehen_beginnen(p, &auswahl.clips, id, g, m, &mut dauer)) {
                         self.ziehen = Some(Ziehen::Griff(z));
@@ -1681,20 +1686,27 @@ impl Arrangement {
                     }
                 }
                 Some(Ziehen::Rand { id, rechts, ursprung }) => {
-                    let s = if crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
+                    let fein = crate::raster::fein_trim(&mods);
+                    let s = if fein || crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
                     let tempo = zk.tempo_bei(ursprung.position.max(0.0));
                     if let Some(c) = b::clip_mut(p, &id) {
                         *c = ursprung.clone();
                         if rechts {
-                            b::laenge_setzen(c, s - c.position);
+                            if fein {
+                                b::laenge_setzen_fein(c, s - c.position);
+                            } else {
+                                b::laenge_setzen(c, s - c.position);
+                            }
                             b::schleife_pruefen(c, tempo);
+                        } else if fein {
+                            b::anfang_setzen_fein(c, s, tempo);
                         } else {
                             b::anfang_setzen(c, s, tempo);
                         }
                     }
                 }
                 Some(Ziehen::Griff(z)) => {
-                    let s = if crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
+                    let s = if crate::raster::fein_trim(&mods) || crate::raster::einrasten_aus(&mods) { s } else { self.raster.einrasten(s, t) };
                     crate::clipgriffe::ziehen(&z, p, m, s, px, mods.shift);
                 }
                 Some(Ziehen::Neu { id, anfang }) => {

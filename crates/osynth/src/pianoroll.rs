@@ -1300,20 +1300,37 @@ impl Pianoroll {
                     }
                 }
                 Some(Ziehen::Laenge { start_schlag, urspruenge, gegriffen }) => {
+                    let fein = crate::raster::fein_trim(&mods);
+                    let frei = fein || crate::raster::einrasten_aus(&mods);
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ende = if crate::raster::einrasten_aus(&mods) { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
+                    let ende = if frei { g.start + g.laenge + s - start_schlag } else { rast(g.start + g.laenge + s - start_schlag) };
                     let dl = ende - (g.start + g.laenge);
+                    let untergrenze = if fein { b::MIN_NOTE_FEIN } else { b::MIN_NOTE };
+                    let schritt_min = if fein {
+                        b::MIN_NOTE_FEIN
+                    } else if !self.raster.an || frei {
+                        b::MIN_NOTE
+                    } else {
+                        schritt.unwrap_or(b::MIN_NOTE)
+                    };
                     for (j, n) in &urspruenge {
                         if let Some(x) = midi.noten.get_mut(*j) {
-                            x.laenge = (n.laenge + dl).max(schritt.unwrap_or(b::MIN_NOTE).min(n.laenge).max(b::MIN_NOTE));
+                            x.laenge = (n.laenge + dl).max(schritt_min.min(n.laenge).max(untergrenze));
                         }
                     }
-                    self.letzte_laenge = (g.laenge + dl).max(b::MIN_NOTE);
+                    self.letzte_laenge = (g.laenge + dl).max(untergrenze);
                 }
                 Some(Ziehen::Anfang { start_schlag, urspruenge, gegriffen }) => {
+                    let fein = crate::raster::fein_trim(&mods);
+                    let frei = fein || crate::raster::einrasten_aus(&mods);
                     let g = urspruenge.iter().find(|u| u.0 == gegriffen).map(|u| u.1).unwrap_or(urspruenge[0].1);
-                    let ziel = if crate::raster::einrasten_aus(&mods) { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
-                    b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, schritt.unwrap_or(b::MIN_NOTE));
+                    let ziel = if frei { g.start + s - start_schlag } else { rast(g.start + s - start_schlag) };
+                    if fein {
+                        b::noten_anfang_ziehen_fein(&mut midi.noten, &urspruenge, ziel - g.start);
+                    } else {
+                        let min_l = if !self.raster.an || frei { b::MIN_NOTE } else { schritt.unwrap_or(b::MIN_NOTE) };
+                        b::noten_anfang_ziehen(&mut midi.noten, &urspruenge, ziel - g.start, min_l);
+                    }
                     if let Some(x) = midi.noten.get(gegriffen) {
                         self.letzte_laenge = x.laenge;
                     }

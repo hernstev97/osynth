@@ -223,6 +223,12 @@ pub fn einrasten_aus(m: &eframe::egui::Modifiers) -> bool {
     m.alt && m.shift
 }
 
+/// Einrasten & Mindestschrittweite beim Trimmen von Kanten (Clip-Anfang/-Ende, MIDI-Noten-Anfang/-Ende)
+/// aufheben: **Alt** (OSY-226; auf Kanten wird nicht kopiert, deshalb reicht Alt allein).
+pub fn fein_trim(m: &eframe::egui::Modifiers) -> bool {
+    m.alt
+}
+
 /// Raster eines Editors (OSY-4): Rasterwert und Einrasten an/aus (Magnet-Knopf, Kürzel N).
 /// Arrangement und Pianoroll haben je ein eigenes, wie in Logic. Die Methoden heißen wie die
 /// von [`Raster`]; `einrasten` und `abrunden` lassen die Lage ohne Einrasten unverändert.
