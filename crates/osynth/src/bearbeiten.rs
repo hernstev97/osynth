@@ -370,6 +370,38 @@ pub fn schleife_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
     ziel_an
 }
 
+/// Rückwärts-Wiedergabe für alle gewählten Audioclips umschalten (OSY-130):
+/// sind alle gewählten Audioclips bereits rückwärts, werden alle zurückgestellt, sonst alle aktiviert.
+/// Gibt den neuen Zustand zurück.
+pub fn clips_rueckwaerts_umschalten(p: &mut Projekt, ids: &[String]) -> bool {
+    let mut gefunden = false;
+    let mut alle_an = true;
+    for s in &p.spuren {
+        for c in &s.clips {
+            if ids.contains(&c.id)
+                && let ClipInhalt::Audio(a) = &c.inhalt
+            {
+                gefunden = true;
+                alle_an &= a.rueckwaerts;
+            }
+        }
+    }
+    if !gefunden {
+        return false;
+    }
+    let ziel = !alle_an;
+    for s in &mut p.spuren {
+        for c in &mut s.clips {
+            if ids.contains(&c.id)
+                && let ClipInhalt::Audio(a) = &mut c.inhalt
+            {
+                a.rueckwaerts = ziel;
+            }
+        }
+    }
+    ziel
+}
+
 /// Gewählte Clips um `halbtoene` transponieren (OSY-123):
 /// bei MIDI-Clips wandern alle Noten (0…127), bei Audio-Clips ändert sich `halbtoene` (−24…+24).
 /// Muster-Clips (Drum-Kit) bleiben unverändert. Gibt die Anzahl geänderter Clips zurück.

@@ -737,6 +737,7 @@ fn export_haelt_den_deckel() {
             ausblenden_biegung: 0.0,
             flex: false,
             flex_marker: Vec::new(),
+            rueckwaerts: false,
         }),
     );
     let lim = p.master.eigenes_geraet_hinzufuegen(EigenArt::Limiter);

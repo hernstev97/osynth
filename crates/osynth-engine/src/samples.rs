@@ -239,6 +239,8 @@ pub(crate) struct RenderSchluessel {
     pub karte: Option<KartenSchluessel>,
     /// Danach wie ein Band umgerechnet (OSY-22): Geschwindigkeit × 10⁹, 10⁹ = unverändert
     pub band: i64,
+    /// Nicht-destruktiv rückwärts (OSY-130): spiegelt das Quell-Audio vor Dehnung/Flex/Trim
+    pub rueckwaerts: bool,
 }
 
 /// Ausschnitt der Tempo-Karte, entlang dessen ein Clip gedehnt wird. Alles in Millionsteln,
@@ -314,7 +316,7 @@ impl RenderSchluessel {
             }
         };
         let band = band.filter(|v| v.is_finite() && *v > 0.0).map(|v| (v * 1e9).round() as i64).unwrap_or(EINS);
-        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate, flex, karte: None, band }
+        RenderSchluessel { inhalt: a.sample.inhalt.clone(), zeitfaktor: zf, halbtoene: ht, modus, rate, flex, karte: None, band, rueckwaerts: a.rueckwaerts }
     }
 
     /// Die Flex-Abbildung aus dem Schlüssel (dieselbe, mit der gerendert wird).
@@ -495,10 +497,16 @@ fn rendern(a: &Auftrag, dek: &Dekodiert, original_frames: &mut usize) -> Option<
         }
     };
     *original_frames = basis.l.len().min(basis.r.len());
-    if !k.gedehnt() && k.band().is_none() {
+    if !k.gedehnt() && k.band().is_none() && !k.rueckwaerts {
         return Some(Ok(basis));
     }
-    let eingang = [basis.l.clone(), basis.r.clone()];
+    let mut eingang = [basis.l.clone(), basis.r.clone()];
+    if k.rueckwaerts {
+        // OSY-130: Quell-Audio vor Flex, Stretch, Tempo-Karte und Varispeed spiegeln,
+        // damit Trimmen (`versatz_s`), Loops, Blenden und Flex-Marker exakt zusammenpassen.
+        eingang[0].reverse();
+        eingang[1].reverse();
+    }
     let abbrechen = a.abbrechen.clone();
     let flex = k.flex_abbildung();
     let karte = k.karten_abbildung(eingang[0].len().max(eingang[1].len()));

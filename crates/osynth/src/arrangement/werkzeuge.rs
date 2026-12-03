@@ -1007,6 +1007,7 @@ fn audio_anschluss(gruppe: &[Clip], tempo: f64) -> Option<Clip> {
             && x.pegel_db == erste.pegel_db
             && x.wiederholen == erste.wiederholen
             && x.ohne_kantenblende == erste.ohne_kantenblende
+            && x.rueckwaerts == erste.rueckwaerts
     };
     let sps = b::sample_sekunden_pro_schlag(&erste, tempo);
     for (i, c) in gruppe.iter().enumerate() {

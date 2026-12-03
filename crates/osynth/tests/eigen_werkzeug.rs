@@ -96,6 +96,7 @@ fn osy30_werkzeug_fenster_bedienung_undo_neustart_und_export() {
             ausblenden_biegung: 0.0,
             flex: false,
             flex_marker: Vec::new(),
+            rueckwaerts: false,
         }),
     );
     struct Q(std::path::PathBuf);

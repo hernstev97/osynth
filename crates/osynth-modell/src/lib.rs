@@ -618,6 +618,9 @@ pub struct AudioClip {
     /// Flex-Marker, siehe [`FlexAbbildung`]. Ohne Marker wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flex_marker: Vec<FlexMarker>,
+    /// Nicht-destruktiv rückwärts abspielen (OSY-130).
+    #[serde(default, skip_serializing_if = "nein")]
+    pub rueckwaerts: bool,
 }
 
 fn nein(b: &bool) -> bool {
@@ -1530,6 +1533,7 @@ impl AudioClip {
             ausblenden_biegung: 0.0,
             flex: false,
             flex_marker: Vec::new(),
+            rueckwaerts: false,
         }
     }
 

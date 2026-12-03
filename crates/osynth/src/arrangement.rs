@@ -1900,6 +1900,19 @@ impl Arrangement {
             }
             if let ClipInhalt::Audio(a) = &p.spuren[si].clips[ci].inhalt {
                 let sample = a.sample.clone();
+                let rev_ziele: Vec<String> = if auswahl.clips.contains(&id) { auswahl.clips.clone() } else { vec![id.clone()] };
+                let alle_rev = rev_ziele
+                    .iter()
+                    .filter_map(|cid| b::clip(p, cid))
+                    .filter_map(|c| match &c.inhalt {
+                        ClipInhalt::Audio(au) => Some(au.rueckwaerts),
+                        _ => None,
+                    })
+                    .all(|r| r);
+                if malen::menue_eintrag(ui, "Rückwärts", if alle_rev { malen::HAKEN } else { "" }, true).clicked() {
+                    b::clips_rueckwaerts_umschalten(p, &rev_ziele);
+                    ui.close();
+                }
                 if malen::menue_eintrag(ui, "In OSYNTH Sampler öffnen", "", true).clicked() {
                     aktionen.push(Aktion::Sampler(crate::eigen::sampler::SamplerAktion::NeueSpurMitSample {
                         sample,
@@ -2220,8 +2233,10 @@ pub fn clip_zeichnen(
     let kopf = Rect::from_min_size(cr.min, vec2(cr.width(), 17.0f32.min(cr.height())));
     pa.rect_filled(kopf, CornerRadius { nw: theme::RADIUS_S as u8, ne: theme::RADIUS_S as u8, sw: 0, se: 0 }, kopf_f);
     if cr.width() > 12.0 {
+        let rev = matches!(&c.inhalt, ClipInhalt::Audio(a) if a.rueckwaerts);
+        let titel = if rev { format!("REV · {}", c.name) } else { c.name.clone() };
         let tr = Rect::from_min_max(pos2(cr.min.x.max(pa.clip_rect().min.x) + theme::abstand::S, kopf.min.y), pos2(cr.max.x - theme::abstand::XS, kopf.max.y));
-        malen::text_in(&pa, tr, &c.name, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
+        malen::text_in(&pa, tr, &titel, theme::schrift_semibold(theme::FS_NEBEN), theme::WEISS);
     }
     let koerper = Rect::from_min_max(pos2(cr.min.x, kopf.max.y), cr.max);
     if koerper.height() > 3.0 {
@@ -2296,7 +2311,14 @@ pub fn wellenform_zeichnen(
             f0 -= k;
             f1 -= k;
         }
-        if let Some((lo, hi)) = u.min_max(f0, f1.max(f0 + 1.0)) {
+        let f1_eff = f1.max(f0 + 1.0);
+        // OSY-130: Bei rückwärts abgespielten Audioclips wird die Wellenform exakt gespiegelt
+        let (r0, r1) = if a.rueckwaerts && laenge_frames > 0.0 {
+            ((laenge_frames - f1_eff).max(0.0), (laenge_frames - f0).min(laenge_frames))
+        } else {
+            (f0, f1_eff)
+        };
+        if let Some((lo, hi)) = u.min_max(r0, r1) {
             let y0 = mitte - (hi * gain).clamp(-1.0, 1.0) * halb;
             let y1 = mitte - (lo * gain).clamp(-1.0, 1.0) * halb;
             let y1 = y1.max(y0 + 1.0 / ppp);
