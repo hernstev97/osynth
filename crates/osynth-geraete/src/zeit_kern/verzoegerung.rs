@@ -27,11 +27,22 @@ pub struct Verzoegerung {
 
 impl Verzoegerung {
     /// Legt eine Delay-Line für mindestens `max_samples` Verzögerung an (außerhalb des Audio-Threads).
+    /// Alle Speicherseiten werden vorab physisch berührt (Pre-Faulting), damit der Audio-Thread
+    /// beim ersten Umlauf über große Delay-Puffer (bis 4 s) keine Seitenfehler (Minor Page Faults) auslöst.
     pub fn neu(max_samples: usize) -> Self {
         let benoetigt = max_samples.max(8) + 8;
         let laenge = benoetigt.next_power_of_two();
+        let mut puffer = vec![0.0f64; laenge].into_boxed_slice();
+        // Eine 4-KiB-Seite fasst 512 f64-Werte: jede Seite auf dem Steuer-Thread einmal beschreiben
+        for i in (0..laenge).step_by(512) {
+            // SAFETY: `i < laenge`, gültige ausgerichtete Referenz im eigenen Heap-Puffer.
+            unsafe { std::ptr::write_volatile(&mut puffer[i], 0.0) };
+        }
+        if let Some(letztes) = puffer.last_mut() {
+            unsafe { std::ptr::write_volatile(letztes, 0.0) };
+        }
         Verzoegerung {
-            puffer: vec![0.0; laenge].into_boxed_slice(),
+            puffer,
             maske: laenge - 1,
             schreib: 0,
             max_verz: laenge - 4,
