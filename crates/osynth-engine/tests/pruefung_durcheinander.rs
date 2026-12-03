@@ -222,6 +222,20 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             osynth_modell::lfo_param::FILTER_RESO => n * 0.45,
             _ => n,
         },
+        EigenArt::Reverb => match id {
+            osynth_modell::reverb_param::AUSGANG_DB => n * 0.5,
+            osynth_modell::reverb_param::FREEZE => 0.0,
+            osynth_modell::reverb_param::BASS_MULT => n * 0.4,
+            osynth_modell::reverb_param::SHIMMER_ANTEIL => n * 0.35,
+            _ => n,
+        },
+        EigenArt::Delay => match id {
+            osynth_modell::delay_param::AUSGANG_DB => n * 0.5,
+            osynth_modell::delay_param::FEEDBACK => n * 0.55,
+            osynth_modell::delay_param::FILTER_RESO => n * 0.4,
+            osynth_modell::delay_param::FREEZE => 0.0,
+            _ => n,
+        },
     }
 }
 

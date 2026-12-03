@@ -722,3 +722,84 @@ fn engine_ohne_audio_mit_eigenen_geraeten() {
     assert!(e.geraet(&kp).is_none() && e.geraet(&id).is_some());
     assert!(e.plugin_parameter(&kp).is_empty());
 }
+
+/// OSY-124 Raumhall & OSY-125 Echo in der Engine: Wet-Fahne, Tempo-Sync, externes Sidechain-Ducking,
+/// Zero-Alloc im Audio-Thread, Automation und Offline-Export-Parität.
+#[test]
+fn reverb_und_delay_in_kette_sidechain_und_zero_alloc() {
+    let d = ordner("eigen-reverb-delay");
+    let mut p = Projekt::neu("Raumhall+Echo", 120.0);
+
+    // Kurzer Burst-Clip auf Spur 0 (0,15 s Ton, danach Stille)
+    let n_clip = (SR as f64 * 0.8) as usize;
+    let burst_l: Vec<f32> = (0..n_clip)
+        .map(|i| if i < 4800 { (std::f64::consts::TAU * 440.0 * i as f64 / SR as f64).sin() as f32 * 0.5 } else { 0.0 })
+        .collect();
+    let burst_r = burst_l.clone();
+    let s_burst = wav(&d, "burst.wav", &[burst_l, burst_r], SR);
+    let sp0 = p.spur_hinzufuegen("Synth", SpurArt::Audio);
+    sp0.id = "spur-synth".into();
+    let mut ac = AudioClip::neu(s_burst);
+    ac.ohne_kantenblende = true;
+    sp0.clip_hinzufuegen("Burst", 0.0, 4.0, ClipInhalt::Audio(ac));
+
+    // Sidechain-Quelle (konstanter Kick/Ton auf Spur 1, stumm zum Ausgang, als Sidechain-Trigger)
+    let sc_idx = ton_spur(&mut p, &d, "SC", 1.0);
+    p.spuren[sc_idx].id = "spur-sc".into();
+    p.spuren[sc_idx].kanal.stumm = true;
+
+    // Delay (Echo) + Reverb (Raumhall) auf Spur 0
+    let del_id = p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::Delay).id.clone();
+    let rev_id = p.spuren[0].kanal.eigenes_geraet_hinzufuegen(EigenArt::Reverb).id.clone();
+    setzen(&mut p, &del_id, delay_param::CHARAKTER, DelayCharakter::Tape as u8 as f64);
+    setzen(&mut p, &del_id, delay_param::SYNC, 1.0);
+    setzen(&mut p, &del_id, delay_param::NOTE_L, DelayNote::Achtel as u8 as f64);
+    setzen(&mut p, &del_id, delay_param::FEEDBACK, 0.55);
+    setzen(&mut p, &del_id, delay_param::MIX, 0.5);
+    setzen(&mut p, &rev_id, reverb_param::MODUS, ReverbModus::Plattenhall as u8 as f64);
+    setzen(&mut p, &rev_id, reverb_param::DECAY, 1800.0);
+    setzen(&mut p, &rev_id, reverb_param::MIX, 1.0);
+    setzen(&mut p, &rev_id, reverb_param::NUR_WET, 1.0);
+    setzen(&mut p, &rev_id, reverb_param::DUCKING, 0.85);
+    // Automation auf Reverb-Dämpfung (stetig wirksam auch bei Nur-Wet)
+    p.spuren[0].kanal.automation.kurve_oder_neu(&AutomationsZiel::Parameter { plugin: rev_id.clone(), param: reverb_param::DAEMPFUNG_HZ }).punkte =
+        vec![Punkt::neu(0.0, 0.3), Punkt::neu(2.0, 0.85)];
+
+    // Lauf 1: Ohne Sidechain -> satte Hall- & Delay-Fahne nach dem Burst, Zero-Alloc!
+    let mut ps1 = pruefstand(&d);
+    starten(&mut ps1, &p);
+    let mut l1 = vec![0.0f32; 38_400];
+    let mut r1 = vec![0.0f32; 38_400];
+    let vor = violation_count();
+    for a in (0..38_400).step_by(256) {
+        assert_no_alloc(|| ps1.block(&mut l1[a..a + 256], &mut r1[a..a + 256]));
+    }
+    assert_eq!(violation_count(), vor, "Reverb+Delay im Audio-Thread darf nicht allokieren");
+    assert!(l1.iter().chain(&r1).all(|x| x.is_finite()), "NaN/Inf in Reverb+Delay-Kette");
+    let fahne_ohne_sc: f64 = l1[16_000..32_000].iter().map(|&v| (v as f64) * (v as f64)).sum();
+    assert!(fahne_ohne_sc > 0.2, "Reverb+Delay erzeugt zu wenig Fahne: {fahne_ohne_sc}");
+
+    // Lauf 2: Mit Sidechain von Spur 1 (Vor-Fader, auch wenn Spur stumm) -> Ducking dämpft die Fahne
+    plugin_mut(&mut p, &rev_id).sidechain = vec![SidechainQuelle { kanal: "spur-sc".into(), abgriff: Abgriff::VorFader }];
+    let mut ps2 = pruefstand(&d);
+    starten(&mut ps2, &p);
+    let mut l2 = vec![0.0f32; 38_400];
+    let mut r2 = vec![0.0f32; 38_400];
+    let vor2 = violation_count();
+    for a in (0..38_400).step_by(256) {
+        assert_no_alloc(|| ps2.block(&mut l2[a..a + 256], &mut r2[a..a + 256]));
+    }
+    assert_eq!(violation_count(), vor2, "Reverb+Delay mit Sidechain darf nicht allokieren");
+    let fahne_mit_sc: f64 = l2[16_000..32_000].iter().map(|&v| (v as f64) * (v as f64)).sum();
+    assert!(
+        fahne_mit_sc < fahne_ohne_sc * 0.75,
+        "Sidechain-Ducking wirkt nicht deutlich genug (ohne={fahne_ohne_sc:.4}, mit={fahne_mit_sc:.4})"
+    );
+
+    // Lauf 3: Export-Parität (Blockgröße 1024 vs 256 mit derselben Konfiguration)
+    let mut ps3 = pruefstand(&d);
+    starten(&mut ps3, &p);
+    let [l3, _r3] = ps3.rendern(38_400, 1024);
+    let max_diff = l2.iter().zip(&l3).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    assert!(max_diff < 1e-4, "Export-Parität (256 vs 1024) weicht ab: {max_diff}");
+}

@@ -228,4 +228,33 @@ mod tests {
         assert_eq!(vergleiche(&alt, &neu).geaendert, vec!["Tiefe 50 % → 100 %", "Zeit 100 % → 200 %", "Tiefen Aufwärts 100 % → 50 %", "Höhen Pegel 0,0 dB → −3,0 dB"]);
         assert_eq!(vergleiche(&alt, &alt), Texte::default());
     }
+
+    /// OSY-124 Raumhall und OSY-125 Echo: Änderungen erscheinen lesbar beim Namen.
+    #[test]
+    fn reverb_und_delay_klartext_vergleich() {
+        use osynth_modell::{DelayCharakter, DelayStereoModus, ReverbAera, ReverbModus, delay_param as dp, reverb_param as rp};
+        let alt_r = EigenArt::Reverb.standard();
+        let mut neu_r = alt_r.clone();
+        neu_r.setzen(rp::MODUS, ReverbModus::Plattenhall as u8 as f64);
+        neu_r.setzen(rp::AERA, ReverbAera::Era1970s as u8 as f64);
+        neu_r.setzen(rp::DECAY, 4500.0);
+        neu_r.setzen(rp::NUR_WET, 1.0);
+        let tr = vergleiche(&alt_r, &neu_r);
+        assert!(tr.geaendert.iter().any(|z| z.contains("Plattenhall")), "{:?}", tr.geaendert);
+        assert!(tr.geaendert.iter().any(|z| z.contains("1970s")), "{:?}", tr.geaendert);
+        assert!(tr.geaendert.iter().any(|z| z.contains("Nur Wet")), "{:?}", tr.geaendert);
+        assert_eq!(vergleiche(&alt_r, &alt_r), Texte::default());
+
+        let alt_d = EigenArt::Delay.standard();
+        let mut neu_d = alt_d.clone();
+        neu_d.setzen(dp::CHARAKTER, DelayCharakter::FreqShift as u8 as f64);
+        neu_d.setzen(dp::STEREO_MODUS, DelayStereoModus::PingPong as u8 as f64);
+        neu_d.setzen(dp::FEEDBACK, 0.95);
+        neu_d.setzen(dp::FREQ_SHIFT_HZ, 50.0);
+        let td = vergleiche(&alt_d, &neu_d);
+        assert!(td.geaendert.iter().any(|z| z.contains("Freq-Shift")), "{:?}", td.geaendert);
+        assert!(td.geaendert.iter().any(|z| z.contains("Ping-Pong")), "{:?}", td.geaendert);
+        assert!(td.geaendert.iter().any(|z| z.contains("Frequenz-Shift") && z.contains("50")), "{:?}", td.geaendert);
+        assert_eq!(vergleiche(&alt_d, &alt_d), Texte::default());
+    }
 }

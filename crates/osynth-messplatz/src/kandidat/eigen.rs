@@ -188,8 +188,11 @@ pub fn art_lesen(spec: &str) -> Result<EigenArt, String> {
         Some("clipper") => Ok(EigenArt::Clipper),
         Some("transient") => Ok(EigenArt::Transient),
         Some("auf-ab") => Ok(EigenArt::AufAb),
+        Some("lfo-tool") | Some("l-faux") => Ok(EigenArt::LfoTool),
+        Some("raumhall") | Some("reverb") => Ok(EigenArt::Reverb),
+        Some("echo") | Some("delay") => Ok(EigenArt::Delay),
         _ => Err(format!(
-            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“ und „eigen:auf-ab“"
+            "„{spec}“: eigene Geräte sind „eigen:kanal-eq“, „eigen:kompressor“, „eigen:werkzeug“, „eigen:limiter“, „eigen:multiband“, „eigen:sampler“, „eigen:clipper“, „eigen:transient“, „eigen:auf-ab“, „eigen:l-faux“, „eigen:raumhall“ und „eigen:echo“"
         )),
     }
 }
