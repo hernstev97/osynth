@@ -1,4 +1,4 @@
-//! OSYNTH LFO-Tool (OSY-112): Echtzeit-DSP für Kurvenformer, Trance-Gate, Filter- & Pan-Modulation.
+//! OSYNTH L-Faux (OSY-112): Echtzeit-DSP für Kurvenformer, Trance-Gate, Filter- & Pan-Modulation.
 //!
 //! Eigenschaften:
 //! * Strikt **Zero-Alloc** im Audio-Thread (`prozess`, `parameter`, `midi`, `transport`, `zuruecksetzen`).
@@ -129,7 +129,7 @@ impl Drop for LfoKurveBruecke {
     }
 }
 
-/// Live-Anzeige des LFO-Tools für den Kurveneditor (Audio-Thread schreibt, UI liest).
+/// Live-Anzeige von L-Faux für den Kurveneditor (Audio-Thread schreibt, UI liest).
 pub struct LfoAnzeige {
     /// Aktuelle Position des Playheads auf der Kurve (`0.0..=1.0`)
     pub phase: AtomF32,
@@ -195,7 +195,7 @@ const PARAM_GLATT_S: f64 = 0.010;
 /// Maximale Oktavenmodulation der Filter-Cutoff-Frequenz bei `filter_mod = ±1.0`.
 const FILTER_MOD_OKTAVEN: f64 = 4.0;
 
-/// Echtzeit-LFO-Tool (`osynth-geraete`).
+/// Echtzeit-L-Faux (`osynth-geraete`).
 pub struct LfoTool {
     abtastrate: f64,
     bruecke: Option<Arc<LfoKurveBruecke>>,

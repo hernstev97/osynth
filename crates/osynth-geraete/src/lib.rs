@@ -41,7 +41,7 @@ pub mod bausteine;
 pub mod clipper;
 pub mod eq;
 pub mod kompressor;
-// OSY-112: LFO-Tool (Kurvenformer, Trance-Gate, Filter & Pan)
+// OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter & Pan)
 pub mod lfo;
 pub mod limiter;
 pub mod messung;
@@ -196,7 +196,7 @@ pub struct Anzeige {
     pub transient: transient::TransientAnzeige,
     /// Dreiband-Kompressor: Pegel und Pegeländerung je Band (OSY-110)
     pub aufab: aufab::AufAbAnzeige,
-    /// LFO-Tool: Playhead-Phase, geglätteter Kurvenwert und Laufzustand (OSY-112)
+    /// L-Faux: Playhead-Phase, geglätteter Kurvenwert und Laufzustand (OSY-112)
     pub lfo: lfo::LfoAnzeige,
     abgriffe: [Abgriff; 3],
 }
@@ -252,7 +252,7 @@ pub struct Geteilt {
     pub abhoeren: AtomicU32,
     /// Nur beim Sampler: lockfreie Übergabe vorbereiteter Sample-/Slice-Daten an den Audio-Thread
     pub sampler_bruecke: Option<Arc<SamplerBruecke>>,
-    /// Nur beim LFO-Tool: lockfreie Übergabe der Kurvenpunkte an den Audio-Thread (OSY-112)
+    /// Nur bei L-Faux: lockfreie Übergabe der Kurvenpunkte an den Audio-Thread (OSY-112)
     pub lfo_bruecke: Option<Arc<LfoKurveBruecke>>,
     pub anzeige: Anzeige,
 }

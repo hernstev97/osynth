@@ -1,8 +1,8 @@
-//! DSP- und Echtzeitprüfungen (`assert_no_alloc`) für das OSYNTH LFO-Tool (OSY-112).
+//! DSP- und Echtzeitprüfungen (`assert_no_alloc`) für OSYNTH L-Faux (OSY-112).
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use osynth_geraete::{Geteilt, Instanz};
 use osynth_modell::lfo::{
-    LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus, lfo_param, lfo_werks_preset,
+    LFO_MAX_PUNKTE, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus, lfo_param, lfo_werks_preset,
 };
 use osynth_modell::EigenGeraet;
 use std::sync::atomic::Ordering;
@@ -236,7 +236,8 @@ fn pan_dry_wet_midi_retrigger_und_nan_selbstheilung() {
     inf_inst.prozess(&mut l, &mut r, None);
     assert!(l.iter().all(|v| v.is_finite()) && r.iter().all(|v| v.is_finite()));
 
-    // 5. Alle 14 Werks-Presets rechnen sauber ohne NaN
+    // 5. Alle 36 Werks-Presets rechnen sauber ohne NaN
+    assert_eq!(LFO_WERKS_PRESETS.len(), 36);
     for info in LFO_WERKS_PRESETS {
         let ep = lfo_werks_preset(info.name).unwrap();
         let tp = Geteilt::neu(&EigenGeraet::LfoTool(Box::new(ep)));
@@ -245,5 +246,89 @@ fn pan_dry_wet_midi_retrigger_und_nan_selbstheilung() {
         ip.transport(128.0, true, 0.5);
         ip.prozess(&mut l, &mut r, None);
         assert!(l.iter().all(|v| v.is_finite()) && r.iter().all(|v| v.is_finite()), "{}", info.name);
+    }
+}
+
+#[test]
+fn alle_36_werks_presets_zero_alloc_und_klickfrei() {
+    assert_eq!(LFO_WERKS_PRESETS.len(), 36);
+    let start = EigenGeraet::LfoTool(Box::new(LfoEinstellung::default()));
+    let geteilt = Geteilt::neu(&start);
+    let mut inst = Instanz::neu(geteilt.clone(), SR, 256);
+
+    for info in LFO_WERKS_PRESETS {
+        let ep = lfo_werks_preset(info.name).unwrap_or_else(|| panic!("Preset fehlt: {}", info.name));
+        assert!(ep.punkte.len() >= 2 && ep.punkte.len() <= LFO_MAX_PUNKTE, "{}", info.name);
+        assert!(ep.glaettung_ms >= 2.0, "{} muss Glättung >= 2 ms haben", info.name);
+
+        let neu = EigenGeraet::LfoTool(Box::new(ep.clone()));
+        geteilt.abgleichen(&neu);
+
+        // Live-Wechsel + Verarbeitung mehrerer Blöcke streng allokationsfrei
+        let mut muell = None;
+        let mut l_rt = [0.4f32; 256];
+        let mut r_rt = [-0.4f32; 256];
+        assert_no_alloc(|| {
+            inst.transport(128.0, true, 0.25);
+            inst.prozess(&mut l_rt, &mut r_rt, None);
+            muell = inst.muell_abholen();
+        });
+        drop(muell.take());
+        assert!(l_rt.iter().all(|v| v.is_finite()) && r_rt.iter().all(|v| v.is_finite()), "RT-Block NaN/Inf in {}", info.name);
+
+        // Separater Klick- und Pegeltest über einen halben Takt (ca. 0,94 s bei 128 BPM)
+        let tp = Geteilt::neu(&neu);
+        let mut ip = Instanz::neu(tp, SR, 256);
+        let n_bloecke = 180usize; // 180 * 256 = 46080 Samples ≈ 0,96 s
+        let mut prev_l: Option<f32> = None;
+        let mut prev_r: Option<f32> = None;
+        let mut max_sprung = 0.0f32;
+        let mut max_abs = 0.0f32;
+        let mut l = [0.0f32; 256];
+        let mut r = [0.0f32; 256];
+
+        for b in 0..n_bloecke {
+            for k in 0..256 {
+                let s = if ep.filter_an {
+                    // Sauberer 220-Hz-Sinus für Filter-Presets (max. natürlicher Sample-Sprung ~0.014)
+                    let ph = (b * 256 + k) as f32 / SR as f32;
+                    (std::f32::consts::TAU * 220.0 * ph).sin() * 0.5
+                } else {
+                    // Konstanter Gleichpegel misst jede Hüllkurven-/Pan-Kante direkt
+                    0.5
+                };
+                l[k] = s;
+                r[k] = s;
+            }
+            let schlag = (b * 256) as f64 * 128.0 / (60.0 * SR);
+            ip.transport(128.0, true, schlag);
+            assert_no_alloc(|| {
+                ip.prozess(&mut l, &mut r, None);
+            });
+            // Nach 4 ms Einschwingzeit (Block 0) Klickfreiheit prüfen
+            for k in 0..256 {
+                let a = l[k];
+                let c = r[k];
+                assert!(a.is_finite() && c.is_finite(), "NaN/Inf in {}", info.name);
+                max_abs = max_abs.max(a.abs()).max(c.abs());
+                if b >= 2 {
+                    if let Some(pl) = prev_l {
+                        max_sprung = max_sprung.max((a - pl).abs());
+                    }
+                    if let Some(pr) = prev_r {
+                        max_sprung = max_sprung.max((c - pr).abs());
+                    }
+                }
+                prev_l = Some(a);
+                prev_r = Some(c);
+            }
+        }
+        assert!(max_abs > 0.01 && max_abs < 12.0, "{} unplausibler Pegel: {max_abs}", info.name);
+        let grenze = if ep.filter_an { 0.25 } else { 0.04 };
+        assert!(
+            max_sprung < grenze,
+            "{} knackt: max Sample-Sprung = {max_sprung:.4} (Grenze {grenze})",
+            info.name
+        );
     }
 }

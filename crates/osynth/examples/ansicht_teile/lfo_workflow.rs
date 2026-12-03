@@ -1,6 +1,6 @@
-//! Screenshots für Auftrag 0302 (OSY-112 LFO-Tool + OSY-225 Hide + OSY-130 Reverse + OSY-133 Pianoroll):
-//! * `lfo-inline-nacht` / `lfo-inline-hell`     – LFO-Tool Inline im Geräte-Rack mit aktivem Trance-Gate-Preset
-//! * `lfo-popout-nacht` / `lfo-popout-hell`     – LFO-Tool Popout-Fenster (880×500) mit Filter-Trance-Gate
+//! Screenshots für Auftrag 0302 (OSY-112 L-Faux + OSY-225 Hide + OSY-130 Reverse + OSY-133 Pianoroll):
+//! * `lfo-inline-nacht` / `lfo-inline-hell`     – L-Faux Inline im Geräte-Rack mit aktivem Trance-Gate-Preset
+//! * `lfo-popout-nacht` / `lfo-popout-hell`     – L-Faux Popout-Fenster (880×500) mit Filter-Trance-Gate
 //! * `workflow-hide-reverse`                    – Versteckte Spuren (H-Schalter) + Reverse-Clip (Wellenform, Inspektor, Audio-Editor)
 //! * `workflow-pianoroll-split-mute`            – Pianoroll mit geteilten & stummgeschalteten Noten und Werkzeugleiste
 use eframe::egui::{self, Event, Modifiers, PointerButton, vec2};
@@ -106,7 +106,7 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 let pl = sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::LfoTool);
                 pl.eigen = Some(EigenGeraet::LfoTool(Box::new(preset)));
                 lfo_id = pl.id.clone();
-                // Ganz nach vorn schieben, damit das LFO-Tool im Rack voll im Blick liegt
+                // Ganz nach vorn schieben, damit L-Faux im Rack voll im Blick liegt
                 let letztes = sp.kanal.geraete.pop().unwrap();
                 sp.kanal.geraete.insert(0, letztes);
             }

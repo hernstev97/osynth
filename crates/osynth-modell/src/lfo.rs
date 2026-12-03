@@ -1,16 +1,17 @@
-//! OSYNTH LFO-Tool (OSY-112): tempo-synchroner Kurvenformer, Trance-Gate, Sidechain-Pumper,
+//! OSYNTH L-Faux (OSY-112): tempo-synchroner Kurvenformer, Trance-Gate, Sidechain-Pumper,
 //! Filter- und Pan-Modulator nach dem Vorbild von Xfer LFO Tool.
 //!
-//! Reine Daten, Kurvenauswertung und Werks-Presets – kein I/O, keine Oberfläche.
+//! Reine Daten, Kurvenauswertung und 36 Werks-Presets in 5 Kategorien – kein I/O, keine Oberfläche.
 //! Die Kurvenauswertung [`lfo_kurve_wert`] ist allokationsfrei und wird identisch in
 //! `osynth-geraete` (Audio-Thread) und `osynth` (Kurveneditor) benutzt.
 use crate::geraete::{ParamBereich, ParamEinheit};
 use serde::{Deserialize, Serialize};
 
-/// `Plugin::plugin_id` des LFO-Tools (OSY-112).
+/// `Plugin::plugin_id` von L-Faux (OSY-112; bleibt zur Rückwärtskompatibilität für gespeicherte
+/// Projekte und Benutzer-Presets unverändert).
 pub const LFO_KENNUNG: &str = "osynth.lfo-tool";
-/// Anzeigename des LFO-Tools.
-pub const LFO_NAME: &str = "LFO-Tool";
+/// Anzeigename von L-Faux in Menüs, Geräte-Rack, Mixer, Inspektor und Detailfenster.
+pub const LFO_NAME: &str = "L-Faux";
 /// Höchstzahl der Stützpunkte einer LFO-Kurve (feste Obergrenze für Zero-Alloc im Audio-Thread).
 pub const LFO_MAX_PUNKTE: usize = 64;
 
@@ -59,7 +60,7 @@ impl LfoPunkt {
     }
 }
 
-/// Tempo-Sync-Teilung des LFO-Tools (`4 Takte` bis `1/32`, inkl. punktiert und triolisch).
+/// Tempo-Sync-Teilung von L-Faux (`4 Takte` bis `1/32`, inkl. punktiert und triolisch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LfoRate {
@@ -160,7 +161,7 @@ impl LfoFilterTyp {
     }
 }
 
-/// Trigger-Quelle für den Phasenverlauf des LFO-Tools.
+/// Trigger-Quelle für den Phasenverlauf von L-Faux.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LfoTriggerModus {
@@ -242,7 +243,7 @@ fn ist_raster_std(v: &u8) -> bool {
     *v == 16
 }
 
-const PRESET_STD: &str = "Sidechain · 1/4 Classic Pump";
+const PRESET_STD: &str = "Sidechain · 1/4 Hart";
 
 fn preset_std() -> String {
     PRESET_STD.to_string()
@@ -262,7 +263,7 @@ fn standard_punkte() -> Vec<LfoPunkt> {
     ]
 }
 
-/// Einstellungen des LFO-Tools (OSY-112).
+/// Einstellungen von L-Faux (OSY-112).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LfoEinstellung {
@@ -353,7 +354,7 @@ impl Default for LfoEinstellung {
             pan_an: false,
             pan_tiefe: 0.8,
             trigger: LfoTriggerModus::Transport,
-            preset_name: "Sidechain · 1/4 Classic Pump".to_string(),
+            preset_name: PRESET_STD.to_string(),
         }
     }
 }
@@ -434,7 +435,7 @@ impl LfoEinstellung {
     }
 }
 
-/// Parameter-IDs des LFO-Tools (OSY-112).
+/// Parameter-IDs von L-Faux (OSY-112).
 pub mod lfo_param {
     use super::*;
 
@@ -615,10 +616,10 @@ pub fn lfo_swing_phase(phase: f64, swing: f64) -> f64 {
 }
 
 // ---------------------------------------------------------------------------
-// Werks-Presets (14 musikalische Vorlagen inkl. 7 Trance-Gates)
+// Werks-Presets (36 musikalische Vorlagen in 5 Kategorien)
 // ---------------------------------------------------------------------------
 
-/// Beschreibung eines eingebauten LFO-Tool-Werks-Presets.
+/// Beschreibung eines eingebauten L-Faux-Werks-Presets.
 #[derive(Clone, Copy, Debug)]
 pub struct LfoWerksPresetInfo {
     pub name: &'static str,
@@ -626,23 +627,74 @@ pub struct LfoWerksPresetInfo {
     pub kurz: &'static str,
 }
 
-/// Alle 14 Werks-Presets in sinnvoller Reihenfolge (Trance Gates zuerst!).
+/// Feste Reihenfolge der 5 Preset-Kategorien im Menü.
+pub const LFO_WERKS_GRUPPEN: &[&str] = &[
+    "Trance Gates",
+    "Sidechain & Ducking",
+    "Filter-Bewegung",
+    "Auto-Pan & Stereo",
+    "Rhythmik & Swells",
+];
+
+/// Alle 36 Werks-Presets, nach musikalischen Kategorien geordnet (Trance Gates zuerst).
 pub const LFO_WERKS_PRESETS: &[LfoWerksPresetInfo] = &[
+    // --- 1. Trance Gates (14) ---
     LfoWerksPresetInfo { name: "Trance Gate · 1/16 Klassik", gruppe: "Trance Gates", kurz: "1/16 Klassik" },
+    LfoWerksPresetInfo { name: "Trance Gate · 1/16 Hart", gruppe: "Trance Gates", kurz: "1/16 Hart" },
+    LfoWerksPresetInfo { name: "Trance Gate · 1/16 Synkope", gruppe: "Trance Gates", kurz: "1/16 Synkope" },
     LfoWerksPresetInfo { name: "Trance Gate · 1/16 Uplift", gruppe: "Trance Gates", kurz: "1/16 Uplift" },
-    LfoWerksPresetInfo { name: "Trance Gate · 1/8 Offbeat", gruppe: "Trance Gates", kurz: "1/8 Offbeat" },
+    LfoWerksPresetInfo { name: "Trance Gate · 1/16 Gallop", gruppe: "Trance Gates", kurz: "1/16 Gallop" },
+    LfoWerksPresetInfo { name: "Trance Gate · 1/16 Acid-Accent", gruppe: "Trance Gates", kurz: "1/16 Acid-Accent" },
+    LfoWerksPresetInfo { name: "Trance Gate · 1/8 Offbeat-Chopper", gruppe: "Trance Gates", kurz: "1/8 Offbeat-Chopper" },
+    LfoWerksPresetInfo { name: "Trance Gate · 3/16 Polyrhythmus", gruppe: "Trance Gates", kurz: "3/16 Polyrhythmus" },
     LfoWerksPresetInfo { name: "Trance Gate · 1/8T Triolen", gruppe: "Trance Gates", kurz: "1/8T Triolen" },
-    LfoWerksPresetInfo { name: "Trance Gate · Stutter Build", gruppe: "Trance Gates", kurz: "Stutter Build" },
+    LfoWerksPresetInfo { name: "Trance Gate · Stutter-Gate", gruppe: "Trance Gates", kurz: "Stutter-Gate" },
+    LfoWerksPresetInfo { name: "Trance Gate · Build-Up-Roll", gruppe: "Trance Gates", kurz: "Build-Up-Roll" },
+    LfoWerksPresetInfo { name: "Trance Gate · Breakdown-Gate", gruppe: "Trance Gates", kurz: "Breakdown-Gate" },
     LfoWerksPresetInfo { name: "Trance Gate · Melodic Pad", gruppe: "Trance Gates", kurz: "Melodic Pad" },
     LfoWerksPresetInfo { name: "Trance Gate · Filter-Gate", gruppe: "Trance Gates", kurz: "Filter-Gate" },
-    LfoWerksPresetInfo { name: "Sidechain · 1/4 Classic Pump", gruppe: "Sidechain", kurz: "1/4 Classic" },
-    LfoWerksPresetInfo { name: "Sidechain · 1/8 Tight Pump", gruppe: "Sidechain", kurz: "1/8 Tight" },
-    LfoWerksPresetInfo { name: "Sidechain · Sanfter Sub-Duck", gruppe: "Sidechain", kurz: "Sanfter Sub" },
-    LfoWerksPresetInfo { name: "Filter · 1/2 Acid Sweep", gruppe: "Filter", kurz: "1/2 Acid Sweep" },
-    LfoWerksPresetInfo { name: "Filter · 1/4 Wobble", gruppe: "Filter", kurz: "1/4 Wobble" },
-    LfoWerksPresetInfo { name: "Auto-Pan · 1/2 Weit", gruppe: "Auto-Pan", kurz: "1/2 Weit" },
-    LfoWerksPresetInfo { name: "Auto-Pan · 1/8 Ping-Pong", gruppe: "Auto-Pan", kurz: "1/8 Ping-Pong" },
+    // --- 2. Sidechain & Ducking (7) ---
+    LfoWerksPresetInfo { name: "Sidechain · 1/4 Hart", gruppe: "Sidechain & Ducking", kurz: "1/4 Hart" },
+    LfoWerksPresetInfo { name: "Sidechain · 1/4 Weich", gruppe: "Sidechain & Ducking", kurz: "1/4 Weich" },
+    LfoWerksPresetInfo { name: "Sidechain · 1/4 Sub-Safe", gruppe: "Sidechain & Ducking", kurz: "1/4 Sub-Safe" },
+    LfoWerksPresetInfo { name: "Sidechain · 1/8 Tight Pump", gruppe: "Sidechain & Ducking", kurz: "1/8 Tight Pump" },
+    LfoWerksPresetInfo { name: "Sidechain · Ghost-Kick", gruppe: "Sidechain & Ducking", kurz: "Ghost-Kick" },
+    LfoWerksPresetInfo { name: "Sidechain · Snare-Duck", gruppe: "Sidechain & Ducking", kurz: "Snare-Duck" },
+    LfoWerksPresetInfo { name: "Sidechain · Halftime-Pump", gruppe: "Sidechain & Ducking", kurz: "Halftime-Pump" },
+    // --- 3. Filter-Bewegung (7) ---
+    LfoWerksPresetInfo { name: "Filter · LP-Pluck", gruppe: "Filter-Bewegung", kurz: "LP-Pluck" },
+    LfoWerksPresetInfo { name: "Filter · Acid-Wobble", gruppe: "Filter-Bewegung", kurz: "Acid-Wobble" },
+    LfoWerksPresetInfo { name: "Filter · HP-Sweep", gruppe: "Filter-Bewegung", kurz: "HP-Sweep" },
+    LfoWerksPresetInfo { name: "Filter · BP-Pulse", gruppe: "Filter-Bewegung", kurz: "BP-Pulse" },
+    LfoWerksPresetInfo { name: "Filter · Dub-Chord", gruppe: "Filter-Bewegung", kurz: "Dub-Chord" },
+    LfoWerksPresetInfo { name: "Filter · Resonanz-Steps", gruppe: "Filter-Bewegung", kurz: "Resonanz-Steps" },
+    LfoWerksPresetInfo { name: "Filter · Dark-Breathing", gruppe: "Filter-Bewegung", kurz: "Dark-Breathing" },
+    // --- 4. Auto-Pan & Stereo (4) ---
+    LfoWerksPresetInfo { name: "Auto-Pan · 1/4 Ping-Pong", gruppe: "Auto-Pan & Stereo", kurz: "1/4 Ping-Pong" },
+    LfoWerksPresetInfo { name: "Auto-Pan · 1/8 Bounce", gruppe: "Auto-Pan & Stereo", kurz: "1/8 Bounce" },
+    LfoWerksPresetInfo { name: "Auto-Pan · 1/16 Chopper-Pan", gruppe: "Auto-Pan & Stereo", kurz: "1/16 Chopper-Pan" },
+    LfoWerksPresetInfo { name: "Auto-Pan · Langsamer Drift", gruppe: "Auto-Pan & Stereo", kurz: "Langsamer Drift" },
+    // --- 5. Rhythmik & Swells (4) ---
+    LfoWerksPresetInfo { name: "Rhythmik · Tremolo", gruppe: "Rhythmik & Swells", kurz: "Tremolo" },
+    LfoWerksPresetInfo { name: "Rhythmik · Reverse-Swell", gruppe: "Rhythmik & Swells", kurz: "Reverse-Swell" },
+    LfoWerksPresetInfo { name: "Rhythmik · Tape-Flutter", gruppe: "Rhythmik & Swells", kurz: "Tape-Flutter" },
+    LfoWerksPresetInfo { name: "Rhythmik · Rhythm-Accent", gruppe: "Rhythmik & Swells", kurz: "Rhythm-Accent" },
 ];
+
+/// Bildet ältere Preset-Namen aus früheren Projektständen verlustfrei auf den aktuellen Namen ab.
+pub fn lfo_preset_kanonisch(name: &str) -> &str {
+    match name {
+        "Trance Gate · 1/8 Offbeat" => "Trance Gate · 1/8 Offbeat-Chopper",
+        "Trance Gate · Stutter Build" => "Trance Gate · Build-Up-Roll",
+        "Sidechain · 1/4 Classic Pump" => "Sidechain · 1/4 Hart",
+        "Sidechain · Sanfter Sub-Duck" => "Sidechain · 1/4 Sub-Safe",
+        "Filter · 1/2 Acid Sweep" => "Filter · HP-Sweep",
+        "Filter · 1/4 Wobble" => "Filter · Acid-Wobble",
+        "Auto-Pan · 1/2 Weit" => "Auto-Pan · Langsamer Drift",
+        "Auto-Pan · 1/8 Ping-Pong" => "Auto-Pan · 1/8 Bounce",
+        other => other,
+    }
+}
 
 /// Baut eine knackige Trance-Gate-Kurve aus einem Schrittmuster (`0` = zu, `1` = offen, `2` = halb/Akzent).
 /// `gate_anteil`: wie viel jedes offenen Schritts offen bleibt (z. B. `0.78`), `abfall`: Krümmung des Ausklangs.
@@ -722,10 +774,35 @@ fn pad_gate_punkte(muster: &[u8]) -> Vec<LfoPunkt> {
     pts
 }
 
-/// Erzeugt die vollständigen Einstellungen für das Werks-Preset mit dem Namen `name`.
+/// Baut eine rhythmische Stufen-Sequenz mit sauberen Plateaus und kurzer Flanke (`uebergang` als Anteil eines Schritts).
+fn stufen_punkte(werte: &[f64], uebergang: f64) -> Vec<LfoPunkt> {
+    let n = werte.len().max(1);
+    let step = 1.0 / n as f64;
+    let flanke = step * uebergang.clamp(0.04, 0.35);
+    let mut pts = Vec::with_capacity(n * 2 + 1);
+    for (i, &w) in werte.iter().enumerate() {
+        let y = w.clamp(0.0, 1.0);
+        let x0 = i as f64 * step;
+        let x1 = ((i + 1) as f64 * step).min(1.0);
+        let x_hold = (x1 - flanke).max(x0);
+        pts.push(LfoPunkt::neu(x0, y, 0.0));
+        pts.push(LfoPunkt::neu(x_hold, y, 0.0));
+    }
+    pts.push(LfoPunkt::neu(1.0, werte[0].clamp(0.0, 1.0), 0.0));
+    lfo_kurve_bereinigen(&mut pts);
+    pts
+}
+
+/// Erzeugt die vollständigen Einstellungen für das Werks-Preset mit dem Namen `name`
+/// (akzeptiert auch ältere Preset-Namen via [`lfo_preset_kanonisch`]).
 pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
-    let mut e = LfoEinstellung { preset_name: name.to_string(), ..LfoEinstellung::default() };
-    match name {
+    let kanonisch = lfo_preset_kanonisch(name);
+    let mut e = LfoEinstellung { preset_name: kanonisch.to_string(), ..LfoEinstellung::default() };
+    match kanonisch {
+        // ===================================================================
+        // 1. Trance Gates (14 Presets)
+        // ===================================================================
+
         // 1. Klassisches 16tel-Trance-Gate (1 Takt): sofort erkennbarer 90er/2000er-Trance-Groove
         "Trance Gate · 1/16 Klassik" => {
             e.rate_sync = LfoRate::Takt1;
@@ -733,29 +810,88 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
             e.glaettung_ms = 4.0;
             e.punkte = gate_muster_punkte(&[1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 2, 0], 0.76, -0.25);
         }
-        // 2. Synkopiertes Uplifting-Trance-Gate
+        // 2. Rasiermesserscharfes Staccato-16tel-Gate
+        "Trance Gate · 1/16 Hart" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 16;
+            e.glaettung_ms = 2.0;
+            e.punkte = gate_muster_punkte(&[1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1], 0.56, -0.45);
+        }
+        // 3. Synkopierter Offbeat-16tel-Groove mit leichtem Swing
+        "Trance Gate · 1/16 Synkope" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 16;
+            e.swing = 0.08;
+            e.glaettung_ms = 3.5;
+            e.punkte = gate_muster_punkte(&[1, 0, 0, 1, 0, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 0], 0.80, -0.20);
+        }
+        // 4. Euphorisches Uplifting-Trance-Gate
         "Trance Gate · 1/16 Uplift" => {
             e.rate_sync = LfoRate::Takt1;
             e.raster_schritte = 16;
             e.glaettung_ms = 3.5;
-            e.punkte = gate_muster_punkte(&[1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 2], 0.78, -0.3);
+            e.punkte = gate_muster_punkte(&[1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1, 1, 0, 2], 0.78, -0.30);
         }
-        // 3. Treibender 1/8-Offbeat-Chopper
-        "Trance Gate · 1/8 Offbeat" => {
+        // 5. Treibender 16tel-Gallop (Psy / Uplifting-Drive)
+        "Trance Gate · 1/16 Gallop" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 16;
+            e.glaettung_ms = 2.5;
+            e.punkte = gate_muster_punkte(&[1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 2, 1], 0.72, -0.35);
+        }
+        // 6. Akzentuiertes Acid-Trance-Gate mit bissigem resonantem Tiefpass
+        "Trance Gate · 1/16 Acid-Accent" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 16;
+            e.glaettung_ms = 2.5;
+            e.vol_tiefe = 0.90;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 780.0;
+            e.filter_resonanz = 0.62;
+            e.filter_mod = 0.82;
+            e.punkte = gate_muster_punkte(&[1, 2, 0, 1, 0, 2, 1, 0, 1, 0, 2, 1, 2, 0, 1, 0], 0.70, -0.45);
+        }
+        // 7. Treibender 1/8-Offbeat-Chopper
+        "Trance Gate · 1/8 Offbeat-Chopper" => {
             e.rate_sync = LfoRate::Halbe;
             e.raster_schritte = 8;
-            e.glaettung_ms = 4.0;
-            e.punkte = gate_muster_punkte(&[0, 1, 0, 1, 0, 1, 2, 1], 0.80, -0.2);
+            e.glaettung_ms = 3.5;
+            e.punkte = gate_muster_punkte(&[0, 1, 0, 1, 0, 1, 2, 1], 0.80, -0.20);
         }
-        // 4. Rollendes Triolen-Trance-Gate (1/8T über 1/2 Note = 6 Triolen)
+        // 8. Hypnotisches 3/16-Polyrhythmus-Gate (2×3/16 = 1/4.-Zyklus wandert über den 4/4-Takt)
+        "Trance Gate · 3/16 Polyrhythmus" => {
+            e.rate_sync = LfoRate::ViertelPunkt;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 3.0;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 1.0, 0.0),
+                LfoPunkt::neu(0.24, 1.0, -0.35),
+                LfoPunkt::neu(0.38, 0.0, 0.0),
+                LfoPunkt::neu(0.50, 0.0, 0.0),
+                LfoPunkt::neu(0.50, 0.72, 0.0),
+                LfoPunkt::neu(0.72, 0.72, -0.30),
+                LfoPunkt::neu(0.86, 0.0, 0.0),
+                LfoPunkt::neu(1.0, 0.0, 0.0),
+            ];
+            e.kurve_bereinigen();
+        }
+        // 9. Rollendes Triolen-Trance-Gate (1/8T über 1/2 Note = 12er-Raster)
         "Trance Gate · 1/8T Triolen" => {
             e.rate_sync = LfoRate::Halbe;
             e.raster_schritte = 12;
             e.glaettung_ms = 3.5;
             e.punkte = gate_muster_punkte(&[1, 0, 1, 1, 0, 2, 1, 0, 1, 0, 1, 1], 0.75, -0.25);
         }
-        // 5. Stutter / Build-Up-Gate (beschleunigt von 1/4 über 1/8 zu 1/16)
-        "Trance Gate · Stutter Build" => {
+        // 10. Rhythmisches Stutter-Gate mit knackigen Salven am Taktende
+        "Trance Gate · Stutter-Gate" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 16;
+            e.glaettung_ms = 2.5;
+            e.punkte = gate_muster_punkte(&[1, 0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 2, 1, 1], 0.62, -0.40);
+        }
+        // 11. Build-Up-Roll: beschleunigt von 1/4 über 1/8 zu 1/16 über einen Takt
+        "Trance Gate · Build-Up-Roll" => {
             e.rate_sync = LfoRate::Takt1;
             e.raster_schritte = 16;
             e.glaettung_ms = 3.0;
@@ -802,7 +938,20 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
             ];
             e.kurve_bereinigen();
         }
-        // 6. Melodic Pad Gate: weiche Hüllkurven + leichter Tiefpass-Glanz
+        // 12. Großes, weich atmendes 2-Takt-Breakdown-Gate für Flächen & Leads
+        "Trance Gate · Breakdown-Gate" => {
+            e.rate_sync = LfoRate::Takte2;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 6.0;
+            e.vol_tiefe = 0.78;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 2100.0;
+            e.filter_resonanz = 0.22;
+            e.filter_mod = 0.45;
+            e.punkte = pad_gate_punkte(&[1, 2, 0, 1, 0, 2, 1, 0]);
+        }
+        // 13. Melodic Pad Gate: weiche Hüllkurven + leichter Tiefpass-Glanz
         "Trance Gate · Melodic Pad" => {
             e.rate_sync = LfoRate::Takt1;
             e.raster_schritte = 8;
@@ -815,7 +964,7 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
             e.filter_mod = 0.55;
             e.punkte = pad_gate_punkte(&[1, 0, 1, 2, 1, 0, 2, 1]);
         }
-        // 7. Filter-Trance-Gate: 1/16 Gate mit resonanter Tiefpass-Modulation
+        // 14. Filter-Trance-Gate: 1/16 Gate mit resonanter Tiefpass-Modulation
         "Trance Gate · Filter-Gate" => {
             e.rate_sync = LfoRate::Takt1;
             e.raster_schritte = 16;
@@ -829,14 +978,48 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
             e.filter_mod = 0.85;
             e.punkte = gate_muster_punkte(&[1, 0, 1, 2, 0, 1, 1, 0, 1, 2, 0, 1, 1, 0, 2, 1], 0.80, -0.35);
         }
-        // 8. Klassischer 1/4-Sidechain-Pumper
-        "Sidechain · 1/4 Classic Pump" => {
+
+        // ===================================================================
+        // 2. Sidechain & Ducking (7 Presets)
+        // ===================================================================
+
+        // 15. Klassischer harter 1/4-Sidechain-Pumper (Standardkurve)
+        "Sidechain · 1/4 Hart" => {
             e.rate_sync = LfoRate::Viertel;
             e.raster_schritte = 16;
-            e.glaettung_ms = 3.5;
+            e.glaettung_ms = 4.0;
             e.punkte = standard_punkte();
         }
-        // 9. Knackiger 1/8-Tight-Pump
+        // 16. Weicher, musikalischer 1/4-Duck für Pads, Chords & Vocals
+        "Sidechain · 1/4 Weich" => {
+            e.rate_sync = LfoRate::Viertel;
+            e.raster_schritte = 8;
+            e.tiefe = 0.72;
+            e.vol_tiefe = 0.90;
+            e.glaettung_ms = 6.0;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.20, -0.25),
+                LfoPunkt::neu(0.55, 1.0, 0.0),
+                LfoPunkt::neu(0.90, 1.0, 0.25),
+                LfoPunkt::neu(1.0, 0.20, 0.0),
+            ];
+        }
+        // 17. Sub-Safe 1/4-Sidechain mit weicher Vor-Rampe und sanftem Phasenversatz gegen Sub-Klicks
+        "Sidechain · 1/4 Sub-Safe" => {
+            e.rate_sync = LfoRate::Viertel;
+            e.raster_schritte = 16;
+            e.phase = 0.02;
+            e.tiefe = 0.92;
+            e.glaettung_ms = 8.0;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.04, 0.0),
+                LfoPunkt::neu(0.14, 0.04, -0.30),
+                LfoPunkt::neu(0.62, 1.0, 0.0),
+                LfoPunkt::neu(0.90, 1.0, 0.20),
+                LfoPunkt::neu(1.0, 0.04, 0.0),
+            ];
+        }
+        // 18. Knackiger 1/8-Tight-Pump
         "Sidechain · 1/8 Tight Pump" => {
             e.rate_sync = LfoRate::Achtel;
             e.raster_schritte = 8;
@@ -845,42 +1028,80 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
             e.punkte = vec![
                 LfoPunkt::neu(0.0, 0.0, -0.45),
                 LfoPunkt::neu(0.55, 1.0, 0.0),
-                LfoPunkt::neu(0.95, 1.0, 0.3),
+                LfoPunkt::neu(0.95, 1.0, 0.30),
                 LfoPunkt::neu(1.0, 0.0, 0.0),
             ];
         }
-        // 10. Sanfter Sub-Duck
-        "Sidechain · Sanfter Sub-Duck" => {
-            e.rate_sync = LfoRate::Viertel;
-            e.raster_schritte = 8;
-            e.tiefe = 0.70;
-            e.glaettung_ms = 6.0;
+        // 19. Synkopierter Ghost-Kick-Duck (Hauptkick + vorgezogene Ghost-Note auf 1/16)
+        "Sidechain · Ghost-Kick" => {
+            e.rate_sync = LfoRate::Halbe;
+            e.raster_schritte = 16;
+            e.glaettung_ms = 4.0;
             e.punkte = vec![
-                LfoPunkt::neu(0.0, 0.15, -0.2),
-                LfoPunkt::neu(0.50, 1.0, 0.0),
-                LfoPunkt::neu(0.92, 1.0, 0.25),
-                LfoPunkt::neu(1.0, 0.15, 0.0),
+                LfoPunkt::neu(0.0, 0.0, -0.35),
+                LfoPunkt::neu(0.28, 1.0, 0.0),
+                LfoPunkt::neu(0.35, 1.0, 0.25),
+                LfoPunkt::neu(0.375, 0.32, -0.25),
+                LfoPunkt::neu(0.47, 0.90, 0.25),
+                LfoPunkt::neu(0.50, 0.0, -0.35),
+                LfoPunkt::neu(0.80, 1.0, 0.0),
+                LfoPunkt::neu(0.86, 1.0, 0.20),
+                LfoPunkt::neu(0.875, 0.50, -0.20),
+                LfoPunkt::neu(0.96, 0.92, 0.25),
+                LfoPunkt::neu(1.0, 0.0, 0.0),
             ];
         }
-        // 11. Resonanter 1/2-Acid-Filter-Sweep
-        "Filter · 1/2 Acid Sweep" => {
+        // 20. Snare-Duck: räumt gezielt die Backbeats 2 & 4 frei
+        "Sidechain · Snare-Duck" => {
             e.rate_sync = LfoRate::Halbe;
             e.raster_schritte = 8;
-            e.glaettung_ms = 4.0;
-            e.vol_an = false;
-            e.filter_an = true;
-            e.filter_typ = LfoFilterTyp::Tiefpass;
-            e.filter_cutoff_hz = 850.0;
-            e.filter_resonanz = 0.62;
-            e.filter_mod = 0.90;
+            e.glaettung_ms = 4.5;
             e.punkte = vec![
-                LfoPunkt::neu(0.0, 0.95, -0.45),
-                LfoPunkt::neu(0.85, 0.10, 0.35),
-                LfoPunkt::neu(1.0, 0.95, 0.0),
+                LfoPunkt::neu(0.0, 1.0, 0.0),
+                LfoPunkt::neu(0.47, 1.0, 0.25),
+                LfoPunkt::neu(0.50, 0.05, -0.40),
+                LfoPunkt::neu(0.86, 1.0, 0.0),
+                LfoPunkt::neu(1.0, 1.0, 0.0),
             ];
         }
-        // 12. 1/4-Wobble-Filter
-        "Filter · 1/4 Wobble" => {
+        // 21. Weiter Halftime-Pump über eine halbe Note
+        "Sidechain · Halftime-Pump" => {
+            e.rate_sync = LfoRate::Halbe;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 5.0;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.0, -0.30),
+                LfoPunkt::neu(0.75, 1.0, 0.0),
+                LfoPunkt::neu(0.96, 1.0, 0.25),
+                LfoPunkt::neu(1.0, 0.0, 0.0),
+            ];
+        }
+
+        // ===================================================================
+        // 3. Filter-Bewegung (7 Presets)
+        // ===================================================================
+
+        // 22. Perkussiver 1/8-Tiefpass-Pluck
+        "Filter · LP-Pluck" => {
+            e.rate_sync = LfoRate::Achtel;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 2.0;
+            e.vol_an = true;
+            e.vol_tiefe = 0.45;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 650.0;
+            e.filter_resonanz = 0.38;
+            e.filter_mod = 0.90;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 1.0, -0.55),
+                LfoPunkt::neu(0.72, 0.05, 0.0),
+                LfoPunkt::neu(0.96, 0.05, 0.35),
+                LfoPunkt::neu(1.0, 1.0, 0.0),
+            ];
+        }
+        // 23. Resonanter 1/4-Acid-Wobble
+        "Filter · Acid-Wobble" => {
             e.rate_sync = LfoRate::Viertel;
             e.raster_schritte = 8;
             e.glaettung_ms = 3.0;
@@ -889,32 +1110,121 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
             e.filter_an = true;
             e.filter_typ = LfoFilterTyp::Tiefpass;
             e.filter_cutoff_hz = 900.0;
-            e.filter_resonanz = 0.55;
-            e.filter_mod = 0.85;
+            e.filter_resonanz = 0.58;
+            e.filter_mod = 0.88;
             e.punkte = vec![
                 LfoPunkt::neu(0.0, 0.05, 0.35),
                 LfoPunkt::neu(0.42, 1.0, -0.35),
                 LfoPunkt::neu(1.0, 0.05, 0.0),
             ];
         }
-        // 13. Weiter 1/2-Auto-Pan-Sweep
-        "Auto-Pan · 1/2 Weit" => {
+        // 24. Dramatischer Hochpass-Sweep über 1 Takt
+        "Filter · HP-Sweep" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 5.0;
+            e.vol_an = false;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Hochpass;
+            e.filter_cutoff_hz = 420.0;
+            e.filter_resonanz = 0.45;
+            e.filter_mod = 0.85;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.08, -0.30),
+                LfoPunkt::neu(0.88, 0.96, 0.35),
+                LfoPunkt::neu(1.0, 0.08, 0.0),
+            ];
+        }
+        // 25. Vokaler 1/8-Bandpass-Pulse
+        "Filter · BP-Pulse" => {
+            e.rate_sync = LfoRate::Achtel;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 3.0;
+            e.vol_an = false;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Bandpass;
+            e.filter_cutoff_hz = 1350.0;
+            e.filter_resonanz = 0.65;
+            e.filter_mod = 0.75;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.15, 0.40),
+                LfoPunkt::neu(0.35, 0.95, -0.40),
+                LfoPunkt::neu(0.80, 0.15, 0.0),
+                LfoPunkt::neu(1.0, 0.15, 0.0),
+            ];
+        }
+        // 26. Dub-Techno punktierter 1/8.-Chord-Filter
+        "Filter · Dub-Chord" => {
+            e.rate_sync = LfoRate::AchtelPunkt;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 3.0;
+            e.vol_an = true;
+            e.vol_tiefe = 0.50;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 720.0;
+            e.filter_resonanz = 0.52;
+            e.filter_mod = 0.82;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.96, -0.50),
+                LfoPunkt::neu(0.68, 0.12, -0.15),
+                LfoPunkt::neu(0.95, 0.08, 0.30),
+                LfoPunkt::neu(1.0, 0.96, 0.0),
+            ];
+        }
+        // 27. 8-Step resonanter Filter-Sequenzer über 1 Takt
+        "Filter · Resonanz-Steps" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 4.0;
+            e.vol_an = false;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 820.0;
+            e.filter_resonanz = 0.68;
+            e.filter_mod = 0.88;
+            e.punkte = stufen_punkte(&[0.95, 0.30, 0.75, 0.15, 0.85, 0.45, 1.0, 0.25], 0.12);
+        }
+        // 28. Langsames, dunkles 2-Takt-Atmen für Flächen & Drones
+        "Filter · Dark-Breathing" => {
+            e.rate_sync = LfoRate::Takte2;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 8.0;
+            e.vol_an = false;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 600.0;
+            e.filter_resonanz = 0.30;
+            e.filter_mod = 0.68;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.15, 0.28),
+                LfoPunkt::neu(0.50, 0.92, -0.28),
+                LfoPunkt::neu(1.0, 0.15, 0.0),
+            ];
+        }
+
+        // ===================================================================
+        // 4. Auto-Pan & Stereo (4 Presets)
+        // ===================================================================
+
+        // 29. Harter 1/4-Ping-Pong (abwechselnd 1/4 links / 1/4 rechts)
+        "Auto-Pan · 1/4 Ping-Pong" => {
             e.rate_sync = LfoRate::Halbe;
             e.raster_schritte = 8;
             e.glaettung_ms = 5.0;
             e.vol_an = false;
             e.pan_an = true;
-            e.pan_tiefe = 0.85;
+            e.pan_tiefe = 0.95;
             e.punkte = vec![
-                LfoPunkt::neu(0.0, 0.5, 0.30),
-                LfoPunkt::neu(0.25, 1.0, -0.30),
-                LfoPunkt::neu(0.5, 0.5, 0.30),
-                LfoPunkt::neu(0.75, 0.0, -0.30),
-                LfoPunkt::neu(1.0, 0.5, 0.0),
+                LfoPunkt::neu(0.0, 0.04, 0.0),
+                LfoPunkt::neu(0.47, 0.04, 0.0),
+                LfoPunkt::neu(0.50, 0.96, 0.0),
+                LfoPunkt::neu(0.97, 0.96, 0.0),
+                LfoPunkt::neu(1.0, 0.04, 0.0),
             ];
         }
-        // 14. 1/8-Ping-Pong-Auto-Pan
-        "Auto-Pan · 1/8 Ping-Pong" => {
+        // 30. Knackiger 1/8-Stereo-Bounce (1/8 links ↔ 1/8 rechts)
+        "Auto-Pan · 1/8 Bounce" => {
             e.rate_sync = LfoRate::Viertel;
             e.raster_schritte = 8;
             e.glaettung_ms = 5.0;
@@ -929,6 +1239,104 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
                 LfoPunkt::neu(1.0, 0.05, 0.0),
             ];
         }
+        // 31. Schneller 1/16-Chopper-Pan mit leichtem Lautstärke-Akzent
+        "Auto-Pan · 1/16 Chopper-Pan" => {
+            e.rate_sync = LfoRate::Halbe;
+            e.raster_schritte = 16;
+            e.glaettung_ms = 3.0;
+            e.vol_an = true;
+            e.vol_tiefe = 0.25;
+            e.pan_an = true;
+            e.pan_tiefe = 0.92;
+            e.punkte = stufen_punkte(&[0.06, 0.94, 0.22, 0.78, 0.06, 0.94, 0.50, 0.92], 0.14);
+        }
+        // 32. Seidiger 2-Takt-Stereo-Drift
+        "Auto-Pan · Langsamer Drift" => {
+            e.rate_sync = LfoRate::Takte2;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 8.0;
+            e.vol_an = false;
+            e.pan_an = true;
+            e.pan_tiefe = 0.82;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.5, 0.30),
+                LfoPunkt::neu(0.25, 1.0, -0.30),
+                LfoPunkt::neu(0.5, 0.5, 0.30),
+                LfoPunkt::neu(0.75, 0.0, -0.30),
+                LfoPunkt::neu(1.0, 0.5, 0.0),
+            ];
+        }
+
+        // ===================================================================
+        // 5. Rhythmik & Swells (4 Presets)
+        // ===================================================================
+
+        // 33. Klassisches weiches Vintage-Tremolo (1/8)
+        "Rhythmik · Tremolo" => {
+            e.rate_sync = LfoRate::Achtel;
+            e.raster_schritte = 8;
+            e.tiefe = 0.85;
+            e.vol_tiefe = 0.72;
+            e.glaettung_ms = 5.0;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.25, 0.28),
+                LfoPunkt::neu(0.50, 1.0, -0.28),
+                LfoPunkt::neu(1.0, 0.25, 0.0),
+            ];
+        }
+        // 34. Dramatischer 1-Takt-Reverse-Swell (Lautstärke + Tiefpass-Öffnung)
+        "Rhythmik · Reverse-Swell" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 5.0;
+            e.vol_an = true;
+            e.vol_tiefe = 1.0;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 1400.0;
+            e.filter_resonanz = 0.25;
+            e.filter_mod = 0.65;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.02, -0.45),
+                LfoPunkt::neu(0.95, 1.0, 0.35),
+                LfoPunkt::neu(1.0, 0.02, 0.0),
+            ];
+        }
+        // 35. Organischer Tape-Flutter (freie Hz-Rate, dezente Modulation für Vintage-Charakter)
+        "Rhythmik · Tape-Flutter" => {
+            e.sync = false;
+            e.rate_hz = 6.4;
+            e.raster_schritte = 8;
+            e.glaettung_ms = 10.0;
+            e.vol_an = true;
+            e.vol_tiefe = 0.26;
+            e.filter_an = true;
+            e.filter_typ = LfoFilterTyp::Tiefpass;
+            e.filter_cutoff_hz = 5200.0;
+            e.filter_resonanz = 0.12;
+            e.filter_mod = 0.22;
+            e.punkte = vec![
+                LfoPunkt::neu(0.0, 0.68, 0.22),
+                LfoPunkt::neu(0.22, 0.96, -0.25),
+                LfoPunkt::neu(0.45, 0.52, 0.20),
+                LfoPunkt::neu(0.68, 0.84, -0.22),
+                LfoPunkt::neu(0.86, 0.42, 0.25),
+                LfoPunkt::neu(1.0, 0.68, 0.0),
+            ];
+        }
+        // 36. Subtiler 16tel-Rhythm-Accent mit Swing (lässt Boden stehen, betont Groove)
+        "Rhythmik · Rhythm-Accent" => {
+            e.rate_sync = LfoRate::Takt1;
+            e.raster_schritte = 16;
+            e.swing = 0.12;
+            e.glaettung_ms = 4.0;
+            e.vol_an = true;
+            e.vol_tiefe = 0.55;
+            e.punkte = stufen_punkte(
+                &[1.0, 0.48, 0.72, 0.92, 0.52, 0.85, 0.46, 0.78, 1.0, 0.50, 0.82, 0.48, 0.90, 0.54, 0.76, 0.60],
+                0.22,
+            );
+        }
         _ => return None,
     }
     Some(e)
@@ -937,25 +1345,51 @@ pub fn lfo_werks_preset(name: &str) -> Option<LfoEinstellung> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
-    fn alle_werks_presets_gueltig_und_unterschiedlich() {
-        assert!(LFO_WERKS_PRESETS.len() >= 14);
-        let mut trance_count = 0;
+    fn alle_werks_presets_gueltig_kategorisiert_und_eindeutig() {
+        assert_eq!(LFO_WERKS_PRESETS.len(), 36);
+        assert_eq!(LFO_WERKS_GRUPPEN.len(), 5);
+
+        let mut namen = HashSet::new();
+        let mut kurznamen_je_gruppe: HashSet<(&str, &str)> = HashSet::new();
+        let mut gruppen_zaehler = [0usize; 5];
+
         for info in LFO_WERKS_PRESETS {
+            assert!(namen.insert(info.name), "Doppelter Preset-Name: {}", info.name);
+            assert!(kurznamen_je_gruppe.insert((info.gruppe, info.kurz)), "Doppelter Kurzname in {}: {}", info.gruppe, info.kurz);
+            let gi = LFO_WERKS_GRUPPEN
+                .iter()
+                .position(|&g| g == info.gruppe)
+                .unwrap_or_else(|| panic!("Unbekannte Kategorie: {}", info.gruppe));
+            gruppen_zaehler[gi] += 1;
+
             let p = lfo_werks_preset(info.name).unwrap_or_else(|| panic!("Preset fehlt: {}", info.name));
-            assert!(p.punkte.len() >= 2 && p.punkte.len() <= LFO_MAX_PUNKTE, "{}", info.name);
+            assert_eq!(p.preset_name, info.name);
+            assert!(p.punkte.len() >= 2 && p.punkte.len() <= LFO_MAX_PUNKTE, "{} ({} Punkte)", info.name, p.punkte.len());
             assert_eq!(p.punkte.first().unwrap().x, 0.0, "{}", info.name);
             assert_eq!(p.punkte.last().unwrap().x, 1.0, "{}", info.name);
-            for x in [0.0, 0.125, 0.25, 0.5, 0.75, 0.999] {
+            assert!(p.glaettung_ms >= 2.0, "{} braucht Anti-Klick-Glättung (>= 2 ms)", info.name);
+
+            // Alle Stützpunkte streng im gültigen Wertebereich 0..=1 und monoton in x
+            for w in p.punkte.windows(2) {
+                assert!(w[0].x <= w[1].x, "{} nicht monoton: {} > {}", info.name, w[0].x, w[1].x);
+            }
+            for pt in &p.punkte {
+                assert!(pt.x.is_finite() && (0.0..=1.0).contains(&pt.x), "{} x={}", info.name, pt.x);
+                assert!(pt.y.is_finite() && (0.0..=1.0).contains(&pt.y), "{} y={}", info.name, pt.y);
+                assert!(pt.krumm.is_finite() && (-1.0..=1.0).contains(&pt.krumm), "{} krumm={}", info.name, pt.krumm);
+            }
+            for k in 0..=32 {
+                let x = k as f64 / 32.0;
                 let y = p.wert_bei(x);
                 assert!(y.is_finite() && (0.0..=1.0).contains(&y), "{} bei {x}: {y}", info.name);
             }
-            if info.gruppe == "Trance Gates" {
-                trance_count += 1;
-            }
         }
-        assert!(trance_count >= 7, "mindestens 7 Trance-Gate-Presets");
+
+        // Erwartete Bestückung aller 5 Kategorien: 14 / 7 / 7 / 4 / 4
+        assert_eq!(gruppen_zaehler, [14, 7, 7, 4, 4]);
     }
 
     #[test]
@@ -981,12 +1415,39 @@ mod tests {
 
     #[test]
     fn json_rundreise_und_rueckwaertskompatibel() {
+        assert_eq!(LFO_NAME, "L-Faux");
+        assert_eq!(LFO_KENNUNG, "osynth.lfo-tool");
+
         let p = lfo_werks_preset("Trance Gate · Filter-Gate").unwrap();
         let json = serde_json::to_string(&p).unwrap();
         let p2: LfoEinstellung = serde_json::from_str(&json).unwrap();
         assert_eq!(p, p2);
-        // Leeres JSON fällt auf Default zurück
+
+        // Leeres JSON fällt auf Default zurück, der mit „Sidechain · 1/4 Hart“ übereinstimmt
         let leer: LfoEinstellung = serde_json::from_str("{}").unwrap();
         assert_eq!(leer, LfoEinstellung::default());
+        assert_eq!(leer, lfo_werks_preset("Sidechain · 1/4 Hart").unwrap());
+
+        // Ältere Preset-Namen aus früheren Ständen bleiben ladbar
+        for (alt, neu) in [
+            ("Sidechain · 1/4 Classic Pump", "Sidechain · 1/4 Hart"),
+            ("Sidechain · Sanfter Sub-Duck", "Sidechain · 1/4 Sub-Safe"),
+            ("Trance Gate · 1/8 Offbeat", "Trance Gate · 1/8 Offbeat-Chopper"),
+            ("Trance Gate · Stutter Build", "Trance Gate · Build-Up-Roll"),
+            ("Filter · 1/2 Acid Sweep", "Filter · HP-Sweep"),
+            ("Filter · 1/4 Wobble", "Filter · Acid-Wobble"),
+            ("Auto-Pan · 1/2 Weit", "Auto-Pan · Langsamer Drift"),
+            ("Auto-Pan · 1/8 Ping-Pong", "Auto-Pan · 1/8 Bounce"),
+        ] {
+            let geladen = lfo_werks_preset(alt).unwrap_or_else(|| panic!("Alt-Alias fehlt: {alt}"));
+            assert_eq!(geladen.preset_name, neu);
+        }
+
+        // EigenGeraet-Deserialisierung versteht sowohl das bisherige `"art": "lfo_tool"` als auch `"art": "l_faux"`
+        let eg_alt: crate::EigenGeraet = serde_json::from_str(r#"{"art":"lfo_tool"}"#).unwrap();
+        let eg_neu: crate::EigenGeraet = serde_json::from_str(r#"{"art":"l_faux"}"#).unwrap();
+        assert_eq!(eg_alt, eg_neu);
+        assert_eq!(crate::EigenArt::aus_kennung("osynth.lfo-tool"), Some(crate::EigenArt::LfoTool));
+        assert_eq!(crate::EigenArt::aus_kennung("osynth.l-faux"), Some(crate::EigenArt::LfoTool));
     }
 }

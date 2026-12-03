@@ -1,9 +1,9 @@
-//! Oberfläche des OSYNTH LFO-Tools (OSY-112) in der digitalen OSYNTH-A-Linie
+//! Oberfläche von OSYNTH L-Faux (OSY-112) in der digitalen OSYNTH-A-Linie
 //! (`Nacht-Alu` & `Alu-Hell`, 100 % Designsystem-konform, 0-Hz-Idle).
 //!
-//! * **Kurzfassung (`kurz`)** im Geräte-Rack (`D`): 5×7-Dot-Matrix-Kopf, Werks-Preset-Menü
-//!   (inkl. 7 Trance-Gate-Presets), interaktiver OLED-Kurveneditor mit Live-Playhead,
-//!   Segment-Krümmungsgriffen und matten Typ-1-A-Encodern.
+//! * **Kurzfassung (`kurz`)** im Geräte-Rack (`D`): 5×7-Dot-Matrix-Kopf, kategorisiertes
+//!   Werks-Preset-Menü (36 Presets in 5 Kategorien), interaktiver OLED-Kurveneditor mit
+//!   Live-Playhead, Segment-Krümmungsgriffen und matten Typ-1-A-Encodern.
 //! * **Detail-Popout-Fenster (`fenster`)**: großer Präzisions-Kurveneditor mit Raster- und
 //!   Form-Werkzeugen sowie vollständig getrennten Sektionen für Timing, Lautstärke/Gate,
 //!   64-Bit-TPT-SVF-Filter (LP/HP/BP) und Stereo-Pan.
@@ -15,8 +15,8 @@ use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use osynth_modell::lfo::{
-    LFO_MAX_PUNKTE, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus, lfo_krumm_aus_mitte,
-    lfo_kurve_bereinigen, lfo_kurve_wert_geklemmt, lfo_param, lfo_segment_faktor, lfo_werks_preset,
+    LFO_MAX_PUNKTE, LFO_WERKS_GRUPPEN, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus,
+    lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert_geklemmt, lfo_param, lfo_preset_kanonisch, lfo_segment_faktor, lfo_werks_preset,
 };
 use std::sync::atomic::Ordering;
 
@@ -27,8 +27,8 @@ pub const MINDESTGROESSE: egui::Vec2 = vec2(740.0, 420.0);
 /// Breite im Geräte-Rack (`D`).
 pub const KURZ_BREITE: f32 = 660.0;
 
-const RASTER_STUFEN: [u8; 5] = [0, 4, 8, 16, 32];
-const RASTER_NAMEN: [&str; 5] = ["Aus", "4", "8", "16", "32"];
+const RASTER_STUFEN: [u8; 6] = [0, 4, 8, 12, 16, 32];
+const RASTER_NAMEN: [&str; 6] = ["Aus", "4", "8", "12", "16", "32"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ZiehArt {
@@ -51,7 +51,7 @@ fn zustand_speichern(ctx: &egui::Context, id: Id, z: EditorZustand) {
 }
 
 fn raster_index(schritte: u8) -> usize {
-    RASTER_STUFEN.iter().position(|&v| v == schritte).unwrap_or(3)
+    RASTER_STUFEN.iter().position(|&v| v == schritte).unwrap_or(4)
 }
 
 fn einrasten_x(x: f64, schritte: u8, frei: bool) -> f64 {
@@ -75,19 +75,21 @@ fn einrasten_y(y: f64, schritte: u8, frei: bool) -> f64 {
     }
 }
 
-/// Gruppiertes Werks-Preset-Auswahlmenü (Trance Gates, Sidechain, Filter, Auto-Pan).
+/// Nach 5 Kategorien gegliedertes Werks-Preset-Untermenü (Trance Gates, Sidechain & Ducking,
+/// Filter-Bewegung, Auto-Pan & Stereo, Rhythmik & Swells).
 fn werks_preset_menue(ui: &mut Ui, rect: Rect, id: Id, e: &mut LfoEinstellung) {
     let resp = ui.interact(rect, id, Sense::click());
+    let kanonisch = lfo_preset_kanonisch(&e.preset_name);
     let anzeige = if e.preset_name.is_empty() {
         "Eigene Kurve".to_string()
     } else {
         LFO_WERKS_PRESETS
             .iter()
-            .find(|p| p.name == e.preset_name)
+            .find(|p| p.name == kanonisch)
             .map(|p| p.kurz.to_string())
             .unwrap_or_else(|| e.preset_name.clone())
     };
-    let label = format!("LFO-Preset: {anzeige}");
+    let label = format!("L-Faux Preset: {anzeige}");
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, &label));
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let p = ui.painter();
@@ -106,22 +108,30 @@ fn werks_preset_menue(ui: &mut Ui, rect: Rect, id: Id, e: &mut LfoEinstellung) {
     widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
 
     let mut wahl: Option<&'static str> = None;
+    let aktiv_name = kanonisch.to_string();
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(248.0).show(|ui| {
         malen::menue_buendig(ui);
         ui.set_min_width(236.0);
-        let mut letzte_gruppe = "";
-        for info in LFO_WERKS_PRESETS {
-            if info.gruppe != letzte_gruppe {
-                if !letzte_gruppe.is_empty() {
-                    malen::menue_trenner(ui);
-                }
-                malen::menue_titel(ui, info.gruppe);
-                letzte_gruppe = info.gruppe;
-            }
-            if bedien::eintrag(ui, info.kurz, e.preset_name == info.name).clicked() {
-                wahl = Some(info.name);
-                ui.close();
-            }
+        malen::menue_titel(ui, &format!("L-Faux Presets ({})", LFO_WERKS_PRESETS.len()));
+        for &gruppe in LFO_WERKS_GRUPPEN {
+            let anzahl = LFO_WERKS_PRESETS.iter().filter(|p| p.gruppe == gruppe).count();
+            let aktiv_in_gruppe = LFO_WERKS_PRESETS.iter().any(|p| p.gruppe == gruppe && p.name == aktiv_name);
+            let titel = egui::RichText::new(format!("{gruppe} ({anzahl})"))
+                .font(theme::schrift_medium(theme::FS_TEXT))
+                .color(if aktiv_in_gruppe { theme::akzent() } else { theme::t() });
+            ui.menu_button(titel, |ui| {
+                malen::menue_buendig(ui);
+                ui.set_min_width(220.0);
+                malen::menue_titel(ui, gruppe);
+                egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                    for info in LFO_WERKS_PRESETS.iter().filter(|p| p.gruppe == gruppe) {
+                        if bedien::eintrag(ui, info.kurz, aktiv_name == info.name).clicked() {
+                            wahl = Some(info.name);
+                            ui.close();
+                        }
+                    }
+                });
+            });
         }
     });
     if let Some(name) = wahl
@@ -136,7 +146,8 @@ fn preset_weiterschalten(e: &mut LfoEinstellung, schritt: i32) {
     if n <= 0 {
         return;
     }
-    let idx = LFO_WERKS_PRESETS.iter().position(|p| p.name == e.preset_name).map(|i| i as i32).unwrap_or(0);
+    let kanonisch = lfo_preset_kanonisch(&e.preset_name);
+    let idx = LFO_WERKS_PRESETS.iter().position(|p| p.name == kanonisch).map(|i| i as i32).unwrap_or(0);
     let neu_idx = (idx + schritt).rem_euclid(n) as usize;
     if let Some(neu) = lfo_werks_preset(LFO_WERKS_PRESETS[neu_idx].name) {
         *e = neu;
@@ -162,7 +173,7 @@ fn kurven_editor(ui: &mut Ui, rect: Rect, id: Id, e: &mut LfoEinstellung, u: &Um
     let mods = ui.input(|i| i.modifiers);
     let frei = mods.alt;
     let resp = ui.interact(rect, id, Sense::click_and_drag());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "LFO-Tool Kurveneditor"));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "L-Faux Kurveneditor"));
 
     // --- 1. Hintergrund & Raster im tiefschwarzen OLED-Schacht
     let p_aussen = ui.painter().clone();
@@ -484,13 +495,14 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut LfoEinstellung, u: &Umfeld) {
     let dm_b = (kopf_r.width() - rechts_b - gap).max(120.0);
     let dm_r = Rect::from_min_size(kopf_r.min, vec2(dm_b, kopf_h));
     let titel = if e.preset_name.is_empty() {
-        "LFO-TOOL".to_string()
+        "L-FAUX".to_string()
     } else {
+        let kanonisch = lfo_preset_kanonisch(&e.preset_name);
         LFO_WERKS_PRESETS
             .iter()
-            .find(|pr| pr.name == e.preset_name)
+            .find(|pr| pr.name == kanonisch)
             .map(|pr| pr.kurz.to_uppercase())
-            .unwrap_or_else(|| "LFO-TOOL".to_string())
+            .unwrap_or_else(|| "L-FAUX".to_string())
     };
     let rate_txt = rate_text(e);
     let ziel_txt = ziele_text(e);
@@ -591,7 +603,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut LfoEinstellung, u: &Umfeld) {
     }
 }
 
-/// Großes Detail-Popout-Fenster des OSYNTH LFO-Tools.
+/// Großes Detail-Popout-Fenster von OSYNTH L-Faux.
 pub fn fenster(ui: &mut Ui, e: &mut LfoEinstellung, u: &Umfeld) {
     let id = Id::unique(("osynth-lfo-fenster", u.plugin_id));
     let aussen = ui.max_rect();
@@ -614,7 +626,16 @@ pub fn fenster(ui: &mut Ui, e: &mut LfoEinstellung, u: &Umfeld) {
     let dm_b = (kopf_r.width() - rechts_b - gap).max(160.0);
     let dm_r = Rect::from_min_size(kopf_r.min, vec2(dm_b, kopf_h));
 
-    let preset_lbl = if e.preset_name.is_empty() { "EIGENE KURVE".to_string() } else { e.preset_name.to_uppercase() };
+    let preset_lbl = if e.preset_name.is_empty() {
+        "L-FAUX · EIGENE KURVE".to_string()
+    } else {
+        let kanonisch = lfo_preset_kanonisch(&e.preset_name);
+        LFO_WERKS_PRESETS
+            .iter()
+            .find(|pr| pr.name == kanonisch)
+            .map(|pr| format!("L-FAUX · {}", pr.kurz.to_uppercase()))
+            .unwrap_or_else(|| format!("L-FAUX · {}", e.preset_name.to_uppercase()))
+    };
     let phase_live = u.geteilt.map(|g| g.anzeige.lfo.wert.lesen()).unwrap_or_else(|| lfo_kurve_wert_geklemmt(&e.punkte, e.phase) as f32);
     let status_rechts = format!("{}  {}  {:3.0}%", rate_text(e), ziele_text(e), phase_live * 100.0);
     dotmatrix::leiste(&p, ui.ctx(), dm_r, 1.7, &[(&preset_lbl, LedFarbe::Orange)], &[(&status_rechts, LedFarbe::Weiss)]);

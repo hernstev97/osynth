@@ -40,10 +40,11 @@ pub use crate::klein::{
     AUFAB_BAENDER, AUFAB_BAND_NAMEN, AUFAB_KENNUNG, AUFAB_NAME, AUFAB_TRENNUNG_HZ, AufAbBand, AufAbEinstellung, CLIPPER_KENNUNG, ClipEinstellung, ClipUeberabtastung, TRANSIENT_ATTACK_MAX_DB,
     TRANSIENT_KENNUNG, TRANSIENT_SUSTAIN_MAX_DB, TransientEinstellung, aufab_param, clip_kennlinie, clip_param, transient_param,
 };
-/// OSYNTH LFO-Tool (OSY-112): Kurvenformer, Trance-Gate, Filter- und Pan-Modulator
+/// OSYNTH L-Faux (OSY-112): Kurvenformer, Trance-Gate, Filter- und Pan-Modulator
 pub use crate::lfo::{
-    LFO_KENNUNG, LFO_MAX_PUNKTE, LFO_NAME, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus, LfoWerksPresetInfo,
-    lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert, lfo_kurve_wert_geklemmt, lfo_param, lfo_segment_faktor, lfo_swing_phase, lfo_werks_preset,
+    LFO_KENNUNG, LFO_MAX_PUNKTE, LFO_NAME, LFO_WERKS_GRUPPEN, LFO_WERKS_PRESETS, LfoEinstellung, LfoFilterTyp, LfoPunkt, LfoRate, LfoTriggerModus,
+    LfoWerksPresetInfo, lfo_krumm_aus_mitte, lfo_kurve_bereinigen, lfo_kurve_wert, lfo_kurve_wert_geklemmt, lfo_param, lfo_preset_kanonisch,
+    lfo_segment_faktor, lfo_swing_phase, lfo_werks_preset,
 };
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
@@ -61,6 +62,7 @@ pub enum EigenGeraet {
     Clipper(ClipEinstellung),
     Transient(TransientEinstellung),
     AufAb(AufAbEinstellung),
+    #[serde(alias = "l_faux")]
     LfoTool(Box<LfoEinstellung>),
 }
 
@@ -79,7 +81,7 @@ pub enum EigenArt {
     Transient,
     /// Dreiband-Kompressor auf- und abwärts (OSY-110)
     AufAb,
-    /// LFO-Tool / Kurvenformer & Trance-Gate (OSY-112)
+    /// L-Faux: Kurvenformer, Trance-Gate, Sidechain, Filter & Auto-Pan (OSY-112)
     LfoTool,
 }
 
@@ -102,7 +104,7 @@ impl EigenArt {
         matches!(self, EigenArt::Sampler)
     }
 
-    /// Bekommt dieses eigene Gerät MIDI-Ereignisse seiner Spur (Instrumente sowie MIDI-retriggerbare Effekte wie LFO-Tool)?
+    /// Bekommt dieses eigene Gerät MIDI-Ereignisse seiner Spur (Instrumente sowie MIDI-retriggerbare Effekte wie L-Faux)?
     pub const fn empfaengt_midi(self) -> bool {
         matches!(self, EigenArt::Sampler | EigenArt::LfoTool)
     }
@@ -123,6 +125,9 @@ impl EigenArt {
     }
 
     pub fn aus_kennung(k: &str) -> Option<EigenArt> {
+        if k == "osynth.l-faux" {
+            return Some(EigenArt::LfoTool);
+        }
         EigenArt::ALLE.into_iter().find(|a| a.kennung() == k)
     }
 

@@ -57,7 +57,7 @@ mod ebene;
 pub mod eq;
 pub mod kompressor;
 pub mod kurve;
-// OSY-112: LFO-Tool (Kurvenformer, Trance-Gate, Filter & Pan)
+// OSY-112: L-Faux (Kurvenformer, Trance-Gate, Filter & Pan)
 pub mod lfo;
 pub mod limiter;
 // Limiter (OSY-60) und Multiband-Dynamik (OSY-61) im Aussehen ihrer Vorbilder
@@ -193,12 +193,23 @@ pub fn menue_zeile(ui: &mut Ui, name: &str) -> egui::Response {
 /// Einstellungen, bekommt es die Werkseinstellungen seiner Art.
 pub fn einrichten(p: &mut Plugin) {
     if p.format == PluginFormat::Eigen
-        && p.eigen.is_none()
         && let Some(art) = EigenArt::aus_kennung(&p.plugin_id)
     {
-        p.eigen = Some(art.standard());
-        p.hersteller = EIGEN_HERSTELLER.to_string();
-        p.instrument = art.ist_instrument();
+        if p.eigen.is_none() {
+            p.eigen = Some(art.standard());
+            p.hersteller = EIGEN_HERSTELLER.to_string();
+            p.instrument = art.ist_instrument();
+        }
+        // Rückwärtskompatibilität (OSY-112): ältere Projekte/Presets mit „LFO-Tool“
+        // bekommen im Rack, Mixer, Inspektor und Fensterkopf direkt den neuen Namen „L-Faux“.
+        if art == EigenArt::LfoTool {
+            if p.plugin_id != art.kennung() {
+                p.plugin_id = art.kennung().to_string();
+            }
+            if p.name == "LFO-Tool" {
+                p.name = art.name().to_string();
+            }
+        }
     }
 }
 
@@ -967,7 +978,7 @@ mod tests {
     #[test]
     fn eigene_geraete_in_den_listen() {
         let l = plugin_infos();
-        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht", "LFO-Tool"]);
+        assert_eq!(l.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["Kanal-EQ", "Kompressor", "Kanal-Werkzeug", "Limiter", "Multiband", "OSYNTH Sampler", "Clipper", "Transient-Shaper", "Überdreht", "L-Faux"]);
         assert!(l.iter().all(|i| i.format == PluginFormat::Eigen && i.hersteller == "OSYNTH" && i.pfad.is_empty()));
         assert!(l[..5].iter().chain(&l[6..]).all(|i| !i.instrument));
         assert!(l[5].instrument);

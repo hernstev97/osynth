@@ -172,7 +172,7 @@ fn main() {
     if prototyp::dabei(&szene) {
         return prototyp::bild(&aus, b, h, ppp, &szene);
     }
-    // Auftrag 0302: LFO-Tool (Inline + Popout, Dual-Theme), Hide + Reverse, Pianoroll Split/Mute
+    // Auftrag 0302: L-Faux (Inline + Popout, Dual-Theme), Hide + Reverse, Pianoroll Split/Mute
     if lfo_workflow::dabei(&szene) {
         return lfo_workflow::bild(&aus, b, h, ppp, &szene);
     }
