@@ -209,7 +209,7 @@ pub fn zeilen_hoehe_px(pitch: f32, klein: bool) -> f32 {
 
 #[inline]
 fn dot_groesse(pitch: f32) -> f32 {
-    (pitch * 0.72).max(1.4)
+    (pitch * 0.66).max(1.15)
 }
 
 /// Kachelbare 16×16-Textur einer einzelnen ausgeschalteten LED-Zelle (1× pro Context erzeugt).
@@ -395,7 +395,7 @@ pub fn leiste(
     let innen = fassung(p, ctx, rect, pitch);
     let klein = innen.height() < zeilen_hoehe_px(pitch, false) + 4.0;
     let pad = theme::abstand::S;
-    let gap = (pitch * 2.2).max(theme::abstand::XS);
+    let gap = (pitch * 4.5).max(theme::abstand::M);
     let cy = innen.center().y;
 
     let mut pinsel = MatrixPinsel::neu(innen.shrink2(vec2(theme::abstand::XXS, 0.0)), pitch);

@@ -2360,11 +2360,13 @@ fn insert_slot(
         } else {
             theme::Zustand::von(&resp).an(inst)
         };
-        let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, z);
+        let (bg, fg) = theme::knopf_farben(theme::Knopf::Normal, z);
         p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
         let text_farbe = if pl_umgangen {
             theme::t_3()
-        } else if inst || z.hover {
+        } else if inst {
+            fg
+        } else if z.hover {
             theme::t_hi()
         } else {
             theme::t()

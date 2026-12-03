@@ -132,6 +132,8 @@ mod multiband;
 mod limiter;
 #[path = "ansicht_teile/bedienung.rs"]
 mod bedienung;
+#[path = "ansicht_teile/prototyp.rs"]
+mod prototyp;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -163,6 +165,10 @@ fn main() {
     // OSY-118 bis OSY-123: Geräte-Bereich inline, Inspektor und Insert-Menü
     if bedienung::dabei(&szene) {
         return bedienung::bild(&aus, b, h, ppp, &szene);
+    }
+    // UI Master-Prototyp (Phase 2): Dual-Theme, Dot-Matrix, A-Linie, farbige 1:1-Analog-Module
+    if prototyp::dabei(&szene) {
+        return prototyp::bild(&aus, b, h, ppp, &szene);
     }
     // Arrangement und Pianoroll mit der Demo (Engine ohne Audio-Gerät, nie hörbar)
     let bild_demo = std::env::var_os("OSYNTH_BILD_DEMO").is_some() && (szene.starts_with("einstellungen") || szene.starts_with("bibliothek"));

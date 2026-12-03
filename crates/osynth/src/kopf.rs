@@ -969,7 +969,7 @@ impl Lcd {
             Zelle { wert, etikett: etikett.to_uppercase(), pitch, breite: mb.max(eb).ceil(), led }
         };
         let pos_led = if st.nimmt_auf { LedFarbe::Rot } else { LedFarbe::Weiss };
-        let (p_pos, p_zeit, p_tempo, p_meta) = if eng { (2.1, 1.85, 2.1, 1.9) } else { (2.4, 2.0, 2.4, 2.1) };
+        let (p_pos, p_zeit, p_tempo, p_meta) = if eng { (2.1, 1.92, 2.1, 1.92) } else { (2.4, 2.05, 2.4, 2.1) };
         // Feste Musterbreiten, damit die Anzeige beim Abspielen und Ändern von Tempo, Taktart,
         // Tonart oder Varispeed niemals springt
         let pos = vec![

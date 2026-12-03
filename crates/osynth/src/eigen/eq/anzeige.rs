@@ -458,9 +458,9 @@ pub(crate) fn zeichnen(ui: &mut Ui, plan: &Plan, e: &mut EqEinstellung, u: &Umfe
     let hinter = ui.interact(display, did, Sense::click_and_drag());
     hinter.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kanal-EQ Display"));
     raster(&p_alle, plan);
-    // Eingelassenes 5×7-Dot-Matrix-Band-Readout oben links im Display (OSYNTH A-Linie)
+    // Eingelassenes 5×7-Dot-Matrix-Band-Readout sauber unterhalb der Kopfzeile links (OSYNTH A-Linie)
     if display.width() >= 520.0 {
-        let dm_r = Rect::from_min_size(pos2(display.left() + 12.0, display.top() + 8.0), vec2(276.0, 22.0));
+        let dm_r = Rect::from_min_size(pos2(display.left() + 14.0, display.top() + 48.0), vec2(292.0, 24.0));
         if let Some(platz) = z.gewaehlt.last().copied().or(z.anzeige)
             && let Some(b) = e.band(platz)
         {

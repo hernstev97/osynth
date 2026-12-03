@@ -1120,13 +1120,13 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
     let mut y = innen.top();
 
     // 2. Kopfzeile: links Schaltungs-Auswahl + VCA/OPTO/FET + rotes Juwel, rechts beleuchtetes Glas-VU
-    let oben_h = if eng { 46.0 } else { 58.0 };
+    let oben_h = if eng { 42.0 } else { 58.0 };
     {
         let links_b = ((innen.width() - gap) * 0.45).clamp(146.0, 178.0);
         let gezeigt = super::zeigen(&ctx, u.plugin_id, TYP, param(TYP).normiert(wert(e, TYP)));
         let typ_jetzt = param(TYP).wert(gezeigt).round() as usize;
         let alle_namen: Vec<&str> = KompTyp::ALLE.iter().map(|t| t.name()).collect();
-        let wahl_h = if eng { 21.0 } else { 24.0 };
+        let wahl_h = if eng { 19.0 } else { 24.0 };
         let wahl_r = Rect::from_min_size(pos2(innen.left(), y), vec2(links_b, wahl_h));
         if let Some(i) = analog_rack::schaltung_auswahl(ui, wahl_r, id.with("typ"), "Kette Schaltung", &alle_namen, typ_jetzt, &stil) {
             setzen(e, TYP, i as f64);
@@ -1134,8 +1134,8 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
         }
 
         // Darunter: rotes Glas-Juwel-Pilot-Licht + 1-Klick-Hardware-Tabs VCA | OPTO | FET
-        let sub_y = wahl_r.bottom() + if eng { 4.0 } else { 6.0 };
-        let sub_h = (y + oben_h - sub_y).max(18.0);
+        let sub_y = wahl_r.bottom() + if eng { 3.0 } else { 6.0 };
+        let sub_h = (y + oben_h - sub_y).max(17.0);
         let lampe_c = pos2(innen.left() + 10.0, sub_y + sub_h * 0.5);
         analog_rack::pilot_lampe(ui.painter(), &ctx, lampe_c, if eng { 5.2 } else { 6.0 }, LampeArt::JuwelRot, !u.umgangen);
         let tabs_l = innen.left() + 24.0;
@@ -1170,9 +1170,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
 
     // 3. Zwei Reihen à 3 echte Bakelit-Potis (Schwelle, Ratio, Make-up / Attack, Release, Mix)
     let schalter_h = if eng { 19.0 } else { 21.0 };
-    let frei_h = (innen.bottom() - y - schalter_h - gap).max(90.0);
-    let reihe_h = ((frei_h - gap) * 0.5).clamp(44.0, 68.0);
-    let poti_r = if reihe_h < 54.0 { 11.5 } else if reihe_h < 62.0 { 14.0 } else { 16.0 };
+    let frei_h = (innen.bottom() - y - schalter_h - gap).max(94.0);
+    let reihe_h = ((frei_h - gap) * 0.5).clamp(47.0, 68.0);
+    let poti_r = if reihe_h < 54.0 { 10.5 } else if reihe_h < 62.0 { 13.5 } else { 15.5 };
 
     let regler_reihe = |ui: &mut Ui, e: &mut KompEinstellung, ry: f32, spalten: [u32; 3]| {
         let fb = ((innen.width() - 2.0 * gap) / 3.0).max(80.0);
@@ -1186,7 +1186,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
             let gezeigt = super::zeigen(&ctx, u.plugin_id, pid, b.normiert(wert(e, pid)));
             let mut wert_norm = gezeigt;
             let info_wert = b.wert(gezeigt);
-            let mitte = pos2(feld.center().x, feld.top() + poti_r + if eng { 3.5 } else { 5.0 });
+            let mitte = pos2(feld.center().x, feld.top() + poti_r + if eng { 2.0 } else { 4.5 });
             let hit = Rect::from_center_size(mitte, vec2(poti_r * 2.5, poti_r * 2.5));
             let mut opt = PotiOpt::neu(&stil);
             opt.gedimmt = !aktiv || u.umgangen;
@@ -1217,10 +1217,10 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut KompEinstellung, u: &Umfeld) {
             let lbl_txt = texte::regler(pid).to_uppercase();
             let val_txt = if !aktiv { "—".to_string() } else { b.text(runden(&b, b.wert(wert_norm))) };
             let p = ui.painter();
-            let lbl_y = mitte.y + poti_r + if eng { 4.5 } else { 6.0 };
+            let lbl_y = mitte.y + poti_r + if eng { 6.5 } else { 7.5 };
             analog_rack::siebdruck(p, pos2(feld.center().x, lbl_y), Align2::CENTER_CENTER, &lbl_txt, false, &stil, !aktiv || u.umgangen);
             let k_h = if eng { 12.0 } else { 13.5 };
-            let kapsel = Rect::from_center_size(pos2(feld.center().x, (lbl_y + if eng { 10.0 } else { 11.5 }).min(feld.bottom() - k_h * 0.5)), vec2((fb - 6.0).min(74.0), k_h));
+            let kapsel = Rect::from_center_size(pos2(feld.center().x, (lbl_y + if eng { 10.5 } else { 11.5 }).min(feld.bottom() - k_h * 0.5)), vec2((fb - 6.0).min(74.0), k_h));
             analog_rack::wert_kapsel(p, kapsel, &val_txt, if pid == SCHWELLE && aktiv && !u.umgangen { Some(theme::SIGNAL_ORANGE) } else { None }, &stil);
         }
     };

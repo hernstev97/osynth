@@ -252,7 +252,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, salz: 
     let namen_ref: Vec<&str> = namen.iter().map(String::as_str).collect();
     let kurz_stufen: [&str; 3] = ["AUS", "4×", "16×"];
     let ch_r = if eng { 10.5 } else { 12.5 };
-    let ch_c = pos2(unten.left() + 34.0, cy + 4.0);
+    let ch_c = pos2(unten.left() + 38.0, cy - 1.0);
     if let Some(i) = analog_rack::chickenhead_auswahl(
         ui,
         ch_c,

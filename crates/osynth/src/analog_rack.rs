@@ -450,10 +450,11 @@ pub fn analog_vu(
     p.image(a.vu_hintergrund.id(), glas, uv, Color32::WHITE);
     let pc = p.with_clip_rect(glas.intersect(p.clip_rect()));
 
-    // 4. Gebogene Skala
-    let pivot = pos2(glas.center().x, glas.top() + glas.height() * 1.24);
-    let arc_r = (glas.width() * 0.64).min(glas.height() * 0.94);
-    let (min_deg, max_deg) = (-46.0f32, 46.0f32);
+    // 4. Gebogene Skala (proportional eingepasst, sodass Zahlen bei keinem Seitenverhältnis am Rand anstoßen)
+    let hoch = glas.height() > glas.width() * 0.55;
+    let pivot = pos2(glas.center().x, glas.bottom() + glas.height() * if hoch { 0.16 } else { 0.34 });
+    let arc_r = (glas.width() * 0.49).min(glas.height() * if hoch { 0.80 } else { 0.92 });
+    let (min_deg, max_deg) = (-42.0f32, 42.0f32);
     let rot_ab = match modus {
         VuModus::Bipolar => 20.0,
         VuModus::Gr => 16.0,
@@ -507,10 +508,11 @@ pub fn analog_vu(
         d += 4.0;
     }
 
-    // Eigenständiger OSYNTH Zifferblatt-Aufdruck (sauber über der Nabe)
+    // Eigenständiger OSYNTH Zifferblatt-Aufdruck (sauber unter dem Bogen, nie auf den Zahlen)
     if glas.height() >= 44.0 && !badge.is_empty() {
+        let badge_y = (pivot.y - arc_r * 0.62).clamp(glas.top() + glas.height() * 0.62, glas.bottom() - 14.0);
         pc.text(
-            pos2(glas.center().x, glas.top() + glas.height() * 0.62),
+            pos2(glas.center().x, badge_y),
             Align2::CENTER_CENTER,
             badge,
             theme::schrift_bold(if kompakt { 8.0 } else { 9.0 }),
@@ -587,7 +589,7 @@ pub fn hardware_poti_zeichnen(
 ) {
     let a = atlas(ctx);
     let v = wert.clamp(0.0, 1.0);
-    let (min_deg, max_deg) = if art == PotiArt::Chickenhead { (-110.0f32, 110.0f32) } else { (-135.0f32, 135.0f32) };
+    let (min_deg, max_deg) = if art == PotiArt::Chickenhead { (-82.0f32, 82.0f32) } else { (-135.0f32, 135.0f32) };
     let ang = min_deg + v * (max_deg - min_deg);
     let dimm = if opt.gedimmt { 0.42 } else { 1.0 };
     let tinte = opt.tinte.gamma_multiply(dimm);
