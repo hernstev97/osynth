@@ -7,6 +7,7 @@
 //! * `widgets`, `spurkopf`, `mixer`, `geraete`, `lautheit`: Paket C2
 //! * `sitzung`: Paket D
 pub mod theme;
+pub mod dotmatrix;
 pub mod zustand;
 // Paket C2
 pub mod widgets;

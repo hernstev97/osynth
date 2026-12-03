@@ -2,6 +2,7 @@
 //! Sichern, Transport, LCD-Anzeige (Takt/Schlag/Teil/Tick, Zeit, Tempo, Taktart, Tonart),
 //! Cycle, Metronom, Ausgangsschutz, Master-Pegel mit LUFS, CPU.
 use crate::aktion::Aktion;
+use crate::dotmatrix::{self, LedFarbe, MatrixPinsel};
 use crate::malen::{self, GrpArt, Icon, Segment};
 use crate::raster;
 use crate::sitzung::Sitzung;
@@ -9,7 +10,7 @@ use crate::tasten::{self, Taste};
 use crate::theme;
 use crate::widgets;
 use crate::zeitfeld;
-use eframe::egui::{self, Align2, Color32, Id, PopupCloseBehavior, Pos2, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, Align2, Id, PopupCloseBehavior, Pos2, Rect, Sense, pos2, vec2};
 use osynth_engine::{Befehl, Schutz, Status};
 use osynth_modell::Taktart;
 use std::path::PathBuf;
@@ -323,13 +324,12 @@ impl Kopf {
         let rechts_ende = thema_r.min.x - theme::abstand::S;
         // CPU-Anzeige mit festem Platz, rechtsbündig: Die Zahlen wechseln ihre Breite und dürfen
         // die Kopfzeile nicht verschieben. Links der Mittelwert (Engine: etwa dreimal je Sekunde
-        // ein neuer Wert), rechts kleiner die Spitze, die 2 s stehen bleibt (OSY-90). Hier wird
+        // ein neuer Wert), unten/rechts die Spitze, die 2 s stehen bleibt (OSY-90). Hier wird
         // nur gezeichnet, was die Engine liefert: kein zusätzliches Neuzeichnen.
         let st = d.status;
         let spitze = spitze_text(st.cpu_spitze);
-        let spitze_b = malen::textbreite(&p, &spitze_text(1000.0), theme::schrift(theme::FS_NEBEN));
-        let cpu = cpu_text(st.cpu);
-        let cpu_b = malen::textbreite(&p, &cpu_text(1000.0), theme::schrift(theme::FS_TEXT)) + theme::abstand::M + spitze_b;
+        let cpu_kurz = cpu_matrix_text(st.cpu);
+        let cpu_b = 76.0;
         // Aussetzer: Nach jedem neuen bleibt die Anzeige 3 s rot (man sieht, was man gehört hat)
         let gesamt_aussetzer = st.aussetzer as u64 + st.ueberlast as u64 + st.plugin_verpasst as u64;
         if self.aussetzer.is_some_and(|alt| gesamt_aussetzer > alt) {
@@ -337,52 +337,75 @@ impl Kopf {
         }
         self.aussetzer = Some(gesamt_aussetzer);
         let frisch = self.aussetzer_um.is_some_and(|t| t.elapsed() < AUSSETZER_ROT);
-        let (f_cpu, f_spitze) = if frisch { (theme::red(), theme::red()) } else { (theme::t_2(), theme::t_3()) };
-        let mut rx = rechts_ende - cpu_b;
+        let mut rx = rechts_ende - cpu_b - theme::abstand::S;
         // Schmale Fenster (z. B. 1920 Punkte auf HDMI-A-1) oder ausgelöster Schutz: erst das Wort
         // „Ausgangsschutz“ weglassen (Schild und Grenze bleiben, Rest im Tooltip), dann den
         // Master-Pegel schmal zeichnen (Stevens Entscheidung 30.11.: nie ganz weglassen).
         let frei = rx - (links_ende + gesamt + theme::abstand::L);
-        let wort_b = malen::textbreite(&p, "Ausgangsschutz", theme::schrift(theme::FS_BASIS)) + theme::abstand::M;
-        let schutz_kompakt_b = theme::ICON_L + theme::abstand::S + malen::textbreite(&p, "+36 dBFS", theme::schrift(theme::FS_TEXT));
+        let wort_b = 46.0;
+        let schutz_kompakt_b = 62.0;
         let ausgel = matches!(st.schutz, Schutz::Ausgeloest { .. });
         let (kompakt, pegel_b) = if ausgel {
             // Ausgelöstes rotes Banner braucht Platz: Pegel schmal, wenn der Raum eng ist
             let voll_pegel = theme::abstand::XL + PEGEL_BREIT + theme::abstand::XL + 300.0;
             (true, if frei >= voll_pegel { PEGEL_BREIT } else { PEGEL_SCHMAL })
         } else if kopf_kompakt {
-            // Vorschlag `kopf-kompakt`: kompakter Schild-Eintrag + geraffte rechte Status-Kapsel
             let (_, pb) = kopf_rechts_aufteilung(frei, schutz_kompakt_b, 0.0);
             (true, pb)
         } else {
             kopf_rechts_aufteilung(frei, schutz_kompakt_b, wort_b)
         };
-        let r_gap = if schmal || kopf_kompakt { theme::abstand::L } else { theme::abstand::XL };
-        if kopf_kompakt && !ausgel {
-            // Gemeinsame abgesetzte Status-Kapsel um Schild, Pegel und CPU (PANEL, damit WELL-Pegel lesbar bleiben)
-            let kapsel_links = rx - r_gap - pegel_b - r_gap - schutz_kompakt_b - theme::abstand::M;
-            let kapsel = malen::px_rect(Rect::from_min_max(pos2(kapsel_links, cy - theme::H_L / 2.0), pos2(rechts_ende + theme::abstand::M, cy + theme::H_L / 2.0)), ppp);
-            p.rect_filled(kapsel, theme::ecke_m(), theme::panel());
-            malen::rahmen(&p, kapsel, theme::RADIUS_M, theme::hair());
-        }
-        // die Spitze linksbündig in ihrem festen Platz: Sie steht so immer gleich nah an der Zahl
-        p.text(pos2(rechts_ende - spitze_b, cy), Align2::LEFT_CENTER, &spitze, theme::schrift(theme::FS_NEBEN), f_spitze);
-        p.text(pos2(rechts_ende - spitze_b - theme::abstand::M, cy), Align2::RIGHT_CENTER, &cpu, theme::schrift(theme::FS_TEXT), f_cpu);
-        let cpu_r = Rect::from_min_max(pos2(rechts_ende - cpu_b, cy - theme::H_M / 2.0), pos2(rechts_ende, cy + theme::H_M / 2.0));
-        let resp = ui.interact(cpu_r, id.with("cpu"), Sense::hover());
+        let r_gap = theme::abstand::M;
+        // Rechte Master-/Schutz-/CPU-Anzeige in einheitlicher eingelassener OLED-/Dot-Matrix-Fassung
+        let oled_mit_schutz = !ausgel && d.engine_fehler.is_none();
+        let schutz_teil_b = if kompakt { schutz_kompakt_b } else { schutz_kompakt_b + wort_b };
+        let oled_links = if oled_mit_schutz {
+            rx - r_gap - pegel_b - r_gap - schutz_teil_b - theme::abstand::S
+        } else {
+            rx - r_gap - pegel_b - theme::abstand::S
+        };
+        let oled_r = Rect::from_min_max(pos2(oled_links, cy - 22.0), pos2(rechts_ende, cy + 22.0));
+        let oled_innen = dotmatrix::fassung(&p, ui.ctx(), oled_r, 2.0);
+        // Trennlinie zwischen Pegel und CPU im OLED-Statusdisplay
+        malen::vlinie(&p, rx - r_gap * 0.5, oled_innen.min.y + 4.0, oled_innen.max.y - 4.0, theme::oled_bezel());
+        // CPU als scharfe 5×7 Dot-Matrix oben + saubere Klein-Typo „CPU · max …“ darunter
+        let cpu_bereich = Rect::from_min_max(pos2(rx, oled_innen.min.y), pos2(rechts_ende - theme::abstand::S, oled_innen.max.y));
+        let cpu_led = if frisch {
+            LedFarbe::Rot
+        } else if st.cpu >= 75.0 {
+            LedFarbe::Orange
+        } else {
+            LedFarbe::Weiss
+        };
+        let mut cpu_pinsel = MatrixPinsel::neu(cpu_bereich, 1.9);
+        cpu_pinsel.text(&cpu_kurz, pos2(cpu_bereich.center().x, cpu_bereich.min.y + 12.0), Align2::CENTER_CENTER, cpu_led, false);
+        cpu_pinsel.zeichnen(&p);
+        let cpu_sub = format!("CPU · {}", spitze.to_uppercase());
+        p.text(
+            pos2(cpu_bereich.center().x, cpu_bereich.max.y - 7.0),
+            Align2::CENTER_CENTER,
+            &cpu_sub,
+            theme::schrift_semibold(theme::FS_MIKRO),
+            if frisch { theme::DM_RED } else { theme::OLED_DIM },
+        );
+        let resp = ui.interact(cpu_bereich, id.with("cpu"), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, "CPU-Auslastung"));
         resp.on_hover_ui(|ui| {
             ui.label(format!(
-                "Auslastung des Audio-Threads in Prozent der Blockdauer ({} Samples).\nLinks der Mittelwert, rechts die höchste Auslastung eines Blocks in den letzten 2 Sekunden.",
+                "Auslastung des Audio-Threads in Prozent der Blockdauer ({} Samples).\nOben der Mittelwert, unten die höchste Auslastung eines Blocks in den letzten 2 Sekunden.",
                 st.puffer
             ));
             ui.label(aussetzer_text(st));
         });
         rx -= r_gap + pegel_b;
         self.master_pegel(&p, pos2(rx, cy), d.status, ppp, pegel_b);
+        if oled_mit_schutz {
+            malen::vlinie(&p, rx - r_gap * 0.5, oled_innen.min.y + 4.0, oled_innen.max.y - 4.0, theme::oled_bezel());
+        }
         rx -= r_gap;
         let max_schutz_b = (rx - (links_ende + gesamt + theme::abstand::L)).max(150.0);
-        let rechts_anfang = self.schutz(ui, &p, rx, cy, d.status, d.engine_fehler, d.schutz_zaehler, d.aktionen, kompakt, max_schutz_b) - theme::abstand::L;
+        let schutz_links = self.schutz(ui, &p, rx, cy, d.status, d.engine_fehler, d.schutz_zaehler, d.aktionen, kompakt, max_schutz_b);
+        let rechts_anfang = schutz_links.min(oled_r.min.x) - theme::abstand::L;
 
         let mut mx = ((links_ende + rechts_anfang) / 2.0 - gesamt / 2.0).clamp(links_ende, (rechts_anfang - gesamt).max(links_ende));
         let (r1, _) = malen::grp(ui, id.with("tp1"), pos2(mx, cy), GrpArt::Transport, &tp1);
@@ -611,12 +634,12 @@ impl Kopf {
     }
 
     fn master_pegel(&self, p: &egui::Painter, links: Pos2, st: &Status, ppp: f32, breite: f32) {
-        // zwei 4-px-Balken, harte Farbgrenzen bezogen auf die ganze Breite (wie F)
+        // zwei 4-px-Balken im OLED-Statusdisplay, harte Farbgrenzen bezogen auf die ganze Breite
         let spitze = st.pegel.iter().find(|(i, _)| i == "master").map(|(_, l)| l.spitze).unwrap_or([0.0; 2]);
-        let y0 = links.y - theme::abstand::L;
+        let y0 = links.y - 13.0;
         for (k, s) in spitze.iter().enumerate() {
             let r = malen::px_rect(Rect::from_min_size(pos2(links.x, y0 + k as f32 * (theme::abstand::XS + theme::abstand::XXS)), vec2(breite, theme::abstand::XS)), ppp);
-            p.rect_filled(r, theme::ecke_s(), theme::well());
+            p.rect_filled(r, theme::ecke_s(), theme::DM_OFF);
             let db = if *s > 0.0 { 20.0 * s.log10() } else { -100.0 };
             let anteil = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
             let teile = [(0.0, 0.74, theme::green()), (0.74, 0.90, theme::yellow()), (0.90, 1.0, theme::red())];
@@ -628,13 +651,19 @@ impl Kopf {
                 }
             }
         }
-        let ly = links.y + theme::abstand::M;
-        let lufs = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 { format!("{} LUFS", theme::zahl(st.lufs_integriert as f64, 1)) } else { "– LUFS".into() };
-        // schmal: nur der LUFS-Wert, „Master“ entfällt
+        let ly = links.y + 10.0;
+        let lufs_val = if st.lufs_integriert.is_finite() && st.lufs_integriert > -70.0 {
+            theme::zahl(st.lufs_integriert as f64, 1)
+        } else {
+            "--,-".into()
+        };
         if breite >= PEGEL_BREIT {
-            p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "Master", theme::schrift(theme::FS_NEBEN), theme::t_3());
+            p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "LUFS", theme::schrift_semibold(theme::FS_MIKRO), theme::OLED_DIM);
         }
-        p.text(pos2(links.x + breite, ly), Align2::RIGHT_CENTER, lufs, theme::schrift_medium(theme::FS_NEBEN), theme::t_2());
+        let clip_r = Rect::from_min_max(pos2(links.x, links.y), pos2(links.x + breite, links.y + 20.0));
+        let mut pinsel = MatrixPinsel::neu(clip_r, 1.5);
+        pinsel.text(&lufs_val, pos2(links.x + breite, ly), Align2::RIGHT_CENTER, LedFarbe::Weiss, false);
+        pinsel.zeichnen(p);
     }
 
     /// Ausgangsschutz rechts oben. Liefert die linke Kante. Ausgelöst: rote Fläche mit Grund
@@ -705,20 +734,29 @@ impl Kopf {
         // Grenze kommt von der Engine (Standard +18 dBFS, in den Einstellungen anpassbar)
         let grenze = if st.abtastrate > 0 { st.schutz_grenze_db } else { osynth_engine::SCHUTZ_GRENZE_STANDARD_DB };
         let klein_s = format!("{}{} dBFS", if grenze > 0.0 { "+" } else { "" }, theme::zahl(grenze, 0));
-        let klein = klein_s.as_str();
-        let kb = malen::textbreite(p, klein, theme::schrift(theme::FS_TEXT));
-        let tb = malen::textbreite(p, "Ausgangsschutz", theme::schrift(theme::FS_BASIS));
-        let mut x = rechts - kb;
-        p.text(pos2(x, cy), Align2::LEFT_CENTER, klein, theme::schrift(theme::FS_TEXT), theme::t_3());
-        if !kompakt {
-            x -= theme::abstand::M + tb;
-            p.text(pos2(x, cy), Align2::LEFT_CENTER, "Ausgangsschutz", theme::schrift(theme::FS_BASIS), theme::t());
-        }
-        x -= theme::abstand::S + theme::ICON_L;
-        malen::icon(p, Icon::Shield, pos2(x + theme::ICON_L / 2.0, cy), theme::ICON_L, theme::green());
-        let r = Rect::from_min_max(pos2(x, cy - theme::H_M / 2.0), pos2(rechts, cy + theme::H_M / 2.0));
-        ui.interact(r, id.with("bereit"), Sense::hover())
-            .on_hover_text(format!("Ausgangsschutz bereit: schaltet bei Pegeln über {klein}, NaN oder Inf sofort stumm.\nSeit Programmstart ausgelöst: {} ×", zaehler.max(st.schutz_ausloesungen)));
+        let dm_wert = format!("{}{}", if grenze > 0.0 { "+" } else { "" }, theme::zahl(grenze, 0));
+        let teil_b = if kompakt { 62.0 } else { 108.0 };
+        let x = rechts - teil_b;
+        let bereich = Rect::from_min_max(pos2(x, cy - 20.0), pos2(rechts, cy + 20.0));
+        // Oben: Schild + Grenze in 5×7 Dot-Matrix, darunter klare Klein-Typo „SCHUTZ“
+        let schild_x = bereich.min.x + theme::ICON_M * 0.5 + 2.0;
+        malen::icon(p, Icon::Shield, pos2(schild_x, cy - 6.0), theme::ICON_M, theme::DM_GREEN);
+        let mut sp = MatrixPinsel::neu(bereich, 1.8);
+        let dm_text = if kompakt { dm_wert } else { format!("{dm_wert} dB") };
+        sp.text(&dm_text, pos2(bereich.max.x - 2.0, cy - 6.0), Align2::RIGHT_CENTER, LedFarbe::Gruen, false);
+        sp.zeichnen(p);
+        let etikett = if kompakt { "SCHUTZ" } else { "AUSGANGSSCHUTZ" };
+        malen::text_gesperrt(
+            p,
+            pos2(bereich.center().x, cy + 11.0),
+            Align2::CENTER_CENTER,
+            etikett,
+            theme::schrift_semibold(theme::FS_MIKRO),
+            theme::OLED_DIM,
+            0.6,
+        );
+        ui.interact(bereich, id.with("bereit"), Sense::hover())
+            .on_hover_text(format!("Ausgangsschutz bereit: schaltet bei Pegeln über {klein_s}, NaN oder Inf sofort stumm.\nSeit Programmstart ausgelöst: {} ×", zaehler.max(st.schutz_ausloesungen)));
         x
     }
 
@@ -727,18 +765,17 @@ impl Kopf {
         let ppp = p.pixels_per_point();
         let karte_vorher = projekt.zeitkarte();
         let r = malen::px_rect(Rect::from_min_size(pos2(links.x, links.y - 22.0), vec2(l.breite, 44.0)), ppp);
-        p.rect_filled(r, theme::ecke_m(), theme::well());
+        let innen = dotmatrix::fassung(p, ui.ctx(), r, 2.2);
+        let wert_y = innen.min.y + 13.0;
+        let etikett_y = innen.max.y - 7.0;
         let mut x = r.min.x;
         for (bi, block) in l.bloecke.iter().enumerate() {
             if bi > 0 {
-                malen::vstrich(p, x, r.min.y, r.max.y, theme::hair());
+                malen::vlinie(p, x, innen.min.y + 4.0, innen.max.y - 4.0, theme::oled_bezel());
             }
             let mut cx = x + l.rand / 2.0;
             for (zi, z) in block.zellen.iter().enumerate() {
                 let mitte = cx + z.breite / 2.0;
-                let (nh, gr) = (z.groesse, z.groesse);
-                let hoehe = nh + theme::abstand::XS + 10.0;
-                let top = r.center().y - hoehe / 2.0;
                 let feld = match (bi, zi) {
                     (0, _) => Some(Feld::Position),
                     (2, 0) => Some(Feld::Tempo),
@@ -749,22 +786,22 @@ impl Kopf {
                 let zr = Rect::from_min_max(pos2(cx - theme::abstand::XS, r.min.y), pos2(cx + z.breite + theme::abstand::XS, r.max.y));
                 let interaktiv = bi != 1;
                 if interaktiv && ui.rect_contains_pointer(zr) && self.bearbeiten.is_none() {
-                    let hr = malen::px_rect(zr.shrink2(vec2(0.0, theme::abstand::XS)), ppp);
-                    p.rect_filled(hr, theme::ecke_s(), theme::head());
+                    let hr = malen::px_rect(zr.shrink2(vec2(1.0, theme::abstand::XS)), ppp);
+                    p.rect_filled(hr, theme::ecke_s(), theme::OLED_GLAS);
                 }
                 let bearbeitet = matches!(&self.bearbeiten, Some((f, _, _)) if Some(*f) == feld && (feld != Some(Feld::Position) || zi == 0));
                 if bearbeitet {
                     let (f, puffer, neu) = self.bearbeiten.as_mut().unwrap();
                     let f = *f;
                     let breite = if f == Feld::Position { block.breite - theme::abstand::XXL } else { z.breite + theme::abstand::XXL };
-                    let er = Rect::from_min_size(pos2(if f == Feld::Position { x + theme::abstand::L } else { mitte - breite / 2.0 }, top - theme::abstand::XXS), vec2(breite, nh + theme::abstand::S));
-                    p.rect_filled(er, theme::ecke_m(), theme::ctl());
+                    let er = Rect::from_min_size(pos2(if f == Feld::Position { x + theme::abstand::L } else { mitte - breite / 2.0 }, innen.min.y + 2.0), vec2(breite, 22.0));
+                    p.rect_filled(er, theme::ecke_m(), theme::oled());
                     malen::rahmen(p, er, theme::RADIUS_M, theme::akzent());
                     let te = egui::TextEdit::singleline(puffer)
-                        .font(theme::schrift_medium(gr))
+                        .font(theme::schrift_medium(theme::FS_TITEL))
                         .align(egui::Align2::CENTER_CENTER)
                         .frame(egui::Frame::NONE)
-                        .text_color(theme::t_hi())
+                        .text_color(theme::OLED_TEXT)
                         .desired_width(breite);
                     let resp = ui.put(er, te);
                     if *neu {
@@ -801,9 +838,12 @@ impl Kopf {
                         }
                     }
                 } else if !(feld == Some(Feld::Position) && self.bearbeiten.as_ref().is_some_and(|b| b.0 == Feld::Position)) {
-                    p.text(pos2(mitte, top + nh / 2.0), Align2::CENTER_CENTER, &z.wert, theme::schrift_medium(gr), z.farbe);
+                    let mut pinsel = MatrixPinsel::neu(innen, z.pitch);
+                    pinsel.text(&z.wert, pos2(mitte, wert_y), Align2::CENTER_CENTER, z.led, false);
+                    pinsel.zeichnen(p);
                 }
-                malen::text_gesperrt(p, pos2(mitte, top + nh + theme::abstand::XS + 5.0), Align2::CENTER_CENTER, &z.etikett, theme::schrift_semibold(theme::FS_MIKRO), theme::t_3(), 0.8);
+                // Unter-Beschriftungen als gestochen scharfe Klein-Typo direkt darunter (optimale Lesbarkeit)
+                malen::text_gesperrt(p, pos2(mitte, etikett_y), Align2::CENTER_CENTER, &z.etikett, theme::schrift_semibold(theme::FS_MIKRO), theme::OLED_DIM, 0.7);
                 // Bedienung
                 let zid = Id::unique(("lcd", bi, zi));
                 match (bi, zi) {
@@ -898,9 +938,9 @@ impl Kopf {
 struct Zelle {
     wert: String,
     etikett: String,
-    groesse: f32,
+    pitch: f32,
     breite: f32,
-    farbe: Color32,
+    led: LedFarbe,
 }
 
 struct Block {
@@ -923,35 +963,35 @@ impl Lcd {
         let tp = raster::takt_position(st.position, &zk);
         let hier = st.position.max(0.0);
         let taktart = zk.taktart_bei(hier);
-        let zelle = |wert: String, etikett: &str, groesse: f32, min: f32, farbe: Color32| {
-            let wb = malen::textbreite(p, &wert, theme::schrift_medium(groesse));
-            let eb = malen::textbreite(p, &etikett.to_uppercase(), theme::schrift_semibold(theme::FS_MIKRO)) + 0.8 * etikett.len() as f32;
-            Zelle { wert, etikett: etikett.to_uppercase(), groesse, breite: wb.max(eb).max(min), farbe }
+        let zelle = |wert: String, etikett: &str, pitch: f32, muster: &str, led: LedFarbe| {
+            let mb = dotmatrix::text_breite_px(muster, pitch, false);
+            let eb = malen::textbreite(p, &etikett.to_uppercase(), theme::schrift_semibold(theme::FS_MIKRO)) + 0.7 * etikett.len() as f32;
+            Zelle { wert, etikett: etikett.to_uppercase(), pitch, breite: mb.max(eb).ceil(), led }
         };
-        // feste Mindestbreiten, damit die Anzeige beim Abspielen und Ändern von Tempo, Taktart,
-        // Tonart oder Varispeed nicht springt
+        let pos_led = if st.nimmt_auf { LedFarbe::Rot } else { LedFarbe::Weiss };
+        let (p_pos, p_zeit, p_tempo, p_meta) = if eng { (2.1, 1.85, 2.1, 1.9) } else { (2.4, 2.0, 2.4, 2.1) };
+        // Feste Musterbreiten, damit die Anzeige beim Abspielen und Ändern von Tempo, Taktart,
+        // Tonart oder Varispeed niemals springt
         let pos = vec![
-            zelle(tp.takt.to_string(), "Takt", theme::FS_ZAHL, 28.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(theme::FS_ZAHL))), theme::t_hi()),
-            zelle(tp.schlag.to_string(), "Schlag", theme::FS_ZAHL, 28.0, theme::t_hi()),
-            zelle(tp.teil.to_string(), "Teil", theme::FS_ZAHL, 28.0, theme::t_hi()),
-            zelle(tp.tick.to_string(), "Tick", theme::FS_ZAHL, 42.0f32.max(malen::textbreite(p, "000", theme::schrift_medium(theme::FS_ZAHL))), theme::t_hi()),
+            zelle(tp.takt.to_string(), "Takt", p_pos, "000", pos_led),
+            zelle(tp.schlag.to_string(), "Schlag", p_pos, "00", pos_led),
+            zelle(tp.teil.to_string(), "Teil", p_pos, "00", pos_led),
+            zelle(tp.tick.to_string(), "Tick", p_pos, "000", pos_led),
         ];
-        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", theme::FS_TITEL, malen::textbreite(p, "0:00:00,000", theme::schrift_medium(theme::FS_TITEL)), theme::t())];
+        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", p_zeit, "0:00:00,000", LedFarbe::Weiss)];
         let ton = vec![
-            zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "Tempo", theme::FS_ANZEIGE, malen::textbreite(p, "000,0", theme::schrift_medium(theme::FS_ANZEIGE)), theme::t_hi()),
-            zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", theme::FS_ANZEIGE, malen::textbreite(p, "12/8", theme::schrift_medium(theme::FS_ANZEIGE)), theme::t_hi()),
-            zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", theme::FS_ANZEIGE, malen::textbreite(p, "F-Moll", theme::schrift_medium(theme::FS_ANZEIGE)), theme::t_hi()),
-            // Varispeed (OSY-22): aus = gedimmt, an = Bernstein wie in Logics Anzeige; feste
-            // Breite, damit die Zeile beim Ein-/Ausschalten und Ziehen nicht springt
+            zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "BPM", p_tempo, "000,0", LedFarbe::Orange),
+            zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", p_meta, "12/8", LedFarbe::Weiss),
+            zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", p_meta, "F-Moll", LedFarbe::Weiss),
+            // Varispeed (OSY-22): aus = gedimmt, an = Signal-Orange; feste Breite
             {
                 let v = &projekt.varispeed;
-                let (wert, farbe) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), theme::akzent()) } else { ("Aus".to_string(), theme::t_3()) };
-                let min = malen::textbreite(p, "−50,00 %", theme::schrift_medium(theme::FS_TITEL));
-                zelle(wert, "Varispeed", theme::FS_TITEL, min, farbe)
+                let (wert, led) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), LedFarbe::Orange) } else { ("AUS".to_string(), LedFarbe::Gedimmt) };
+                zelle(wert, "Varispeed", p_zeit, "-50,00 %", led)
             },
         ];
         let mut bloecke = Vec::new();
-        let (rand, abstaende) = if eng { (theme::abstand::XL, [theme::abstand::S, theme::abstand::L, theme::abstand::M]) } else { (theme::abstand::XXL, [theme::abstand::M, theme::abstand::L, theme::abstand::XL]) };
+        let (rand, abstaende) = if eng { (theme::abstand::L, [theme::abstand::S, theme::abstand::M, theme::abstand::M]) } else { (theme::abstand::XL, [theme::abstand::M, theme::abstand::L, theme::abstand::L]) };
         for (zellen, abstand) in [pos, zeit, ton].into_iter().zip(abstaende) {
             let inhalt: f32 = zellen.iter().map(|z| z.breite).sum::<f32>() + abstand * (zellen.len() - 1) as f32;
             bloecke.push(Block { breite: inhalt + rand, zellen, abstand });
@@ -1012,9 +1052,16 @@ mod tests_kopf_rechts {
 
 /// Text der CPU-Anzeige; Werte über 100 % (Überlast) werden als „>100 %“ gezeigt, damit der
 /// feste Platz reicht.
+#[allow(dead_code)]
 fn cpu_text(cpu: f32) -> String {
     let c = cpu.round();
     if !c.is_finite() || c < 0.0 { "CPU – %".into() } else if c > 100.0 { "CPU >100 %".into() } else { format!("CPU {} %", c as i32) }
+}
+
+/// Kompakter Dot-Matrix-Text der CPU-Anzeige im OLED-Statusdisplay.
+fn cpu_matrix_text(cpu: f32) -> String {
+    let c = cpu.round();
+    if !c.is_finite() || c < 0.0 { "--%".into() } else if c > 100.0 { ">100%".into() } else { format!("{}%", c as i32) }
 }
 
 /// Text der Spitzenanzeige neben der CPU-Zahl.

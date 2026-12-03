@@ -3,6 +3,7 @@
 //! Kanalzügen nebeneinander: links die gewählte Spur (bzw. Bus/Master), rechts ihr Ausgangsziel
 //! oder — nach Klick auf einen Send im linken Kanalzug — dieser Send-Bus.
 use crate::bearbeiten as b;
+use crate::dotmatrix::{self, LedFarbe};
 use crate::malen;
 use crate::mixer::{self, KanalId};
 use crate::theme;
@@ -136,6 +137,16 @@ impl Inspektor {
         }
 
         let mut y = kopf.max.y;
+
+        // --- Eingelassener OLED-/Dot-Matrix-Statusstreifen des Inspektors (<SPUR> · LOOP · <ZIEL>)
+        let dm_h = 26.0;
+        let dm_r = Rect::from_min_size(pos2(innen.left() + theme::abstand::S, y + theme::abstand::XS), vec2(innen.width() - 2.0 * theme::abstand::S, dm_h - theme::abstand::S));
+        let links_name = kanal_kurzname(projekt, &links, 9);
+        let rechts_status = inspektor_matrix_rechts(projekt, &links, self.send_bus.as_deref(), auswahl);
+        let rechts_farbe = if self.send_bus.is_some() { LedFarbe::Orange } else { LedFarbe::Weiss };
+        dotmatrix::leiste(&p, ui.ctx(), dm_r, 1.7, &[(&links_name, LedFarbe::Orange)], &[(&rechts_status, rechts_farbe)]);
+        y += dm_h;
+        malen::hstrich(&p, innen.left(), innen.right(), y - lb, theme::hair());
 
         // --- Optionaler kompakter Clip-Bereich (wie Logic „Region“), wenn Clips markiert sind
         if !auswahl.clips.is_empty() && innen.height() >= 520.0 {
@@ -315,6 +326,50 @@ impl Inspektor {
 
         malen::hstrich(&p, box_r.left(), box_r.right(), box_r.bottom() - lb, theme::line());
         box_r.bottom()
+    }
+}
+
+fn kanal_kurzname(projekt: &Projekt, k: &KanalId, max_z: usize) -> String {
+    let raw = match k {
+        KanalId::Spur(id) => projekt.spur(id).map(|s| s.name.as_str()).unwrap_or("SPUR"),
+        KanalId::KitZeile { spur, klang } => projekt.kit_klang(spur, klang).map(|k| k.name.as_str()).unwrap_or("KIT"),
+        KanalId::NebenAusgang { spur, ausgang } => projekt
+            .neben_ausgang(spur, ausgang)
+            .map(|n| n.name.as_str())
+            .unwrap_or("OUT"),
+        KanalId::Bus(id) => projekt.bus(id).map(|b| b.name.as_str()).unwrap_or("BUS"),
+        KanalId::Master => "MASTER",
+    };
+    raw.to_uppercase().chars().take(max_z).collect()
+}
+
+fn inspektor_matrix_rechts(projekt: &Projekt, links: &KanalId, send_bus: Option<&str>, auswahl: &Auswahl) -> String {
+    if let Some(sb) = send_bus
+        && let Some(bus) = projekt.bus(sb)
+    {
+        return format!("SND {}", mixer::send_name(&bus.name).to_uppercase().chars().take(5).collect::<String>());
+    }
+    if let Some(cid) = auswahl.clips.first()
+        && let Some(c) = b::clip(projekt, cid)
+    {
+        let mut teile = Vec::new();
+        if b::clip_geloopt(c) {
+            teile.push("LOOP".to_string());
+        }
+        if let ClipInhalt::Audio(a) = &c.inhalt
+            && a.halbtoene.abs() >= 0.05
+        {
+            let vz = if a.halbtoene > 0.0 { "+" } else { "" };
+            teile.push(format!("{vz}{:.0}ST", a.halbtoene));
+        }
+        if !teile.is_empty() {
+            return teile.join(" · ");
+        }
+    }
+    match ziel_kanal(projekt, links, None) {
+        Some(KanalId::Master) => "→ MST".into(),
+        Some(z) => format!("→ {}", kanal_kurzname(projekt, &z, 6)),
+        None => "OUT 1-2".into(),
     }
 }
 
