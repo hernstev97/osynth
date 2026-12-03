@@ -3,7 +3,9 @@
 //! Material von außen), damit Wellenformen echte Daten zeigen.
 use crate::sitzung::Sitzung;
 use osynth_modell::{
-    AudioClip, Ausgang, ClipInhalt, Marker, MidiClip, Note, PluginFormat, Projekt, Send, SpurArt, StretchModus, neue_id,
+    AufAbEinstellung, AudioClip, Ausgang, ClipEinstellung, ClipInhalt, ClipUeberabtastung, EigenArt, EigenGeraet, EqBand, EqEinstellung, EqTyp,
+    KompEinstellung, KompTyp, LimiterEinstellung, Marker, MidiClip, Note, PluginFormat, Projekt, Send, SpurArt, StretchModus, TransientEinstellung,
+    WerkzeugEinstellung, neue_id,
 };
 use std::f32::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -320,6 +322,112 @@ pub fn sitzung(ordner: &Path) -> Result<Sitzung, String> {
         if let Some(c) = sp.clips.get_mut(1) {
             c.name = "Bass Drop".into();
         }
+        // Gemischtes A+B-Signal-Rack direkt im Demo-Projekt erlebbar
+        let mut eq = EqEinstellung::default();
+        let mut b0 = EqBand::neu(0, 38.0);
+        b0.typ = EqTyp::Hochpass;
+        b0.flanke = 24;
+        let mut b1 = EqBand::neu(1, 110.0);
+        b1.gain_db = 3.2;
+        b1.q = 1.4;
+        let mut b2 = EqBand::neu(2, 420.0);
+        b2.gain_db = -2.4;
+        b2.q = 1.8;
+        let mut b3 = EqBand::neu(3, 3200.0);
+        b3.typ = EqTyp::HoehenRegal;
+        b3.gain_db = 2.8;
+        eq.baender = vec![b0, b1, b2, b3];
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(eq));
+
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen = Some(EigenGeraet::Kompressor(KompEinstellung {
+            typ: KompTyp::StudioVca,
+            schwelle_db: -18.5,
+            ratio: 4.0,
+            attack_ms: 4.2,
+            release_ms: 180.0,
+            makeup_db: 3.5,
+            mix: 0.85,
+            ..Default::default()
+        }));
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Clipper).eigen = Some(EigenGeraet::Clipper(ClipEinstellung {
+            eingang_db: 4.5,
+            decke_db: -0.4,
+            weichheit: 0.22,
+            ueberabtastung: ClipUeberabtastung::X4,
+            ..Default::default()
+        }));
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Transient).eigen = Some(EigenGeraet::Transient(TransientEinstellung {
+            attack: 0.38,
+            sustain: -0.16,
+            mix: 0.90,
+            ..Default::default()
+        }));
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::AufAb).eigen = Some(EigenGeraet::AufAb(AufAbEinstellung {
+            tiefe: 0.44,
+            ..Default::default()
+        }));
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Werkzeug).eigen = Some(EigenGeraet::Werkzeug(WerkzeugEinstellung {
+            breite: 1.18,
+            bass_mono: true,
+            bass_mono_hz: 120.0,
+            dc_filter: true,
+            ..Default::default()
+        }));
+    }
+    if let Some(sp) = s.projekt.spuren.iter_mut().find(|x| x.name == "Kick") {
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Transient).eigen = Some(EigenGeraet::Transient(TransientEinstellung {
+            attack: 0.42,
+            sustain: -0.12,
+            ..Default::default()
+        }));
+        sp.kanal.eigenes_geraet_hinzufuegen(EigenArt::Clipper).eigen = Some(EigenGeraet::Clipper(ClipEinstellung {
+            eingang_db: 3.5,
+            decke_db: -0.6,
+            weichheit: 0.15,
+            ..Default::default()
+        }));
+    }
+    if let Some(b) = s.projekt.busse.iter_mut().find(|x| x.name == "Drums Bus") {
+        b.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen = Some(EigenGeraet::Kompressor(KompEinstellung {
+            typ: KompTyp::BusVca,
+            schwelle_db: -14.0,
+            ratio: 3.0,
+            attack_ms: 10.0,
+            release_ms: 120.0,
+            makeup_db: 2.0,
+            mix: 0.75,
+            ..Default::default()
+        }));
+    }
+    if let Some(b) = s.projekt.busse.iter_mut().find(|x| x.name == "Music Bus") {
+        b.kanal.eigenes_geraet_hinzufuegen(EigenArt::Kompressor).eigen = Some(EigenGeraet::Kompressor(KompEinstellung {
+            typ: KompTyp::Opto,
+            schwelle_db: -16.0,
+            ratio: 3.5,
+            attack_ms: 8.0,
+            release_ms: 220.0,
+            makeup_db: 2.5,
+            mix: 0.85,
+            ..Default::default()
+        }));
+        b.kanal.eigenes_geraet_hinzufuegen(EigenArt::KanalEq);
+    }
+    {
+        let mut meq = EqEinstellung::default();
+        let mut m0 = EqBand::neu(0, 28.0);
+        m0.typ = EqTyp::Hochpass;
+        m0.flanke = 24;
+        let mut m1 = EqBand::neu(1, 12000.0);
+        m1.typ = EqTyp::HoehenRegal;
+        m1.gain_db = 1.4;
+        meq.baender = vec![m0, m1];
+        s.projekt.master.eigenes_geraet_hinzufuegen(EigenArt::KanalEq).eigen = Some(EigenGeraet::KanalEq(meq));
+        s.projekt.master.eigenes_geraet_hinzufuegen(EigenArt::Limiter).eigen = Some(EigenGeraet::Limiter(LimiterEinstellung {
+            verstaerkung_db: 4.5,
+            deckel_db: -0.8,
+            true_peak: true,
+            ..Default::default()
+        }));
     }
     s.projekt.tempo = 127.0;
     s.speichern(Some("Tempo-Versuch")).ok();

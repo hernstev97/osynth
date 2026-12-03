@@ -213,7 +213,7 @@ fn dot_groesse(pitch: f32) -> f32 {
 }
 
 /// Kachelbare 16×16-Textur einer einzelnen ausgeschalteten LED-Zelle (1× pro Context erzeugt).
-fn hintergrund_textur(ctx: &egui::Context) -> TextureHandle {
+pub fn hintergrund_textur(ctx: &egui::Context) -> TextureHandle {
     let id = Id::unique("osynth-dotmatrix-kachel-v1");
     if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
         return t;
