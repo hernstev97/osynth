@@ -192,7 +192,7 @@ impl Unterspuren {
         let mut eintraege: Vec<(usize, String, Color32, f32)> = Vec::with_capacity(p.spuren.len() + u.extra.len());
         for si in 0..p.spuren.len() {
             let Some(&y0) = u.unten.get(si) else { break };
-            if !p.spur_sichtbar(&p.spuren[si].id) || p.spuren[si].ist_ordner_stapel() {
+            if !p.spur_im_arrangement_sichtbar(&p.spuren[si].id) || p.spuren[si].ist_ordner_stapel() {
                 continue;
             }
             eintraege.push((si, p.spuren[si].id.clone(), theme::spurfarbe(p.spuren[si].farbe), y0));

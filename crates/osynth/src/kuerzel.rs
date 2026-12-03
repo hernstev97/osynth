@@ -67,6 +67,7 @@ pub const AKTIONEN: &[(Taste, &str, &str)] = &[
     (Taste::Pianoroll, "Pianoroll ein/aus", "Ansicht"),
     (Taste::GlobaleSpuren, "Tempo-Spur ein/aus", "Ansicht"),
     (Taste::Automation, "Automation ein/aus", "Ansicht"),
+    (Taste::SpurenVerstecken, "Versteckte Spuren ein/aus", "Ansicht"),
     (Taste::ZoomAuswahl, "Auf Auswahl zoomen", "Ansicht"),
     (Taste::Hoch, "Auswahl hoch", "Navigation"),
     (Taste::Runter, "Auswahl runter", "Navigation"),

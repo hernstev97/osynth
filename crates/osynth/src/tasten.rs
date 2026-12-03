@@ -74,6 +74,8 @@ pub enum Taste {
     Automation,
     /// G: globale Spur (Tempo und Taktart) ein- und ausblenden (Logic, OSY-23)
     GlobaleSpuren,
+    /// H: versteckte Spuren im Arrangement ein- und ausblenden (Logic Hide-Modus, OSY-225)
+    SpurenVerstecken,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -141,6 +143,7 @@ pub const KUERZEL: &[Kuerzel] = &[
     k(Key::F1, false, false, Taste::KuerzelUebersicht),
     k(Key::A, false, false, Taste::Automation),
     k(Key::G, false, false, Taste::GlobaleSpuren),
+    k(Key::H, false, false, Taste::SpurenVerstecken),
 ];
 
 /// Kürzel als Text für Menüs („Strg+B“).

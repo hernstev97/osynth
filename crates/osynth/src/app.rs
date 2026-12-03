@@ -2161,6 +2161,7 @@ impl App {
                 // OSY-53: Strg+Rücktaste löscht die ausgewählte Spur, auch mit gewählten Clips
                 Taste::SpurLoeschen => aktionen.push(Aktion::SpurLoeschen { spur: self.auswahl.spur.clone() }),
                 Taste::GlobaleSpuren => self.arr.tempospur.umschalten(),
+                Taste::SpurenVerstecken => self.arr.verstecken_umschalten(&mut self.sitzung.projekt),
                 // Entf löscht einen gewählten Tempopunkt (OSY-23), vor Clips und Spuren
                 Taste::Loeschen if self.arr.tempospur.loeschen(&mut self.sitzung.projekt) => {}
                 Taste::Loeschen if self.entf_loescht_spur() => aktionen.push(Aktion::SpurLoeschen { spur: self.auswahl.spur.clone() }),

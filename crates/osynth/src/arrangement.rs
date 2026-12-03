@@ -146,6 +146,9 @@ pub struct Arrangement {
     pub kopf_geklickt: Option<String>,
     /// Globale Spur über den Spuren: Taktart-Zeile und Tempo-Spur (OSY-23, G)
     pub tempospur: crate::tempospur::Tempospur,
+    /// Zeigt die `H`-Knöpfe in den Spurköpfen (Logic Hide-Modus, OSY-225; öffnet bei `H` oder
+    /// sobald mindestens eine Spur versteckt ist)
+    pub hide_knoepfe_offen: bool,
 }
 
 /// Sichtbarer Ausschnitt des Arrangements (für Z: zurück zur vorigen Ansicht).
@@ -197,7 +200,22 @@ impl Default for Arrangement {
             zoom_vorher: None,
             kopf_geklickt: None,
             tempospur: Default::default(),
+            hide_knoepfe_offen: false,
         }
+    }
+}
+
+impl Arrangement {
+    /// Globaler Hide-Umschalter (Taste `H` oder `H`-Knopf in der Arrangement-Kopfzeile, OSY-225):
+    /// schaltet das Ausblenden versteckter Spuren um und macht die `H`-Schalter je Spurkopf sichtbar.
+    pub fn verstecken_umschalten(&mut self, p: &mut Projekt) {
+        self.hide_knoepfe_offen = true;
+        p.versteckte_spuren_ausblenden = !p.versteckte_spuren_ausblenden;
+    }
+
+    /// Sind die `H`-Schalter in den Spurköpfen sichtbar?
+    pub fn zeige_verstecken_knoepfe(&self, p: &Projekt) -> bool {
+        self.hide_knoepfe_offen || p.versteckte_spuren_ausblenden || p.anzahl_versteckter_spuren() > 0
     }
 }
 
@@ -304,7 +322,7 @@ impl Arrangement {
             .spuren
             .iter()
             .map(|s| {
-                if !d.projekt.spur_sichtbar(&s.id) {
+                if !d.projekt.spur_im_arrangement_sichtbar(&s.id) {
                     (0.0, 0.0)
                 } else {
                     let uh = if s.ist_ordner_stapel() { 0.0 } else { auto.hoehe(&s.kanal, vz, gewaehlt == Some(s.id.as_str())) };
@@ -349,7 +367,7 @@ impl Arrangement {
             self.achse.links = 0.0;
         }
 
-        self.werkzeugleiste(ui, werkzeug_r, ppp);
+        self.werkzeugleiste(ui, werkzeug_r, ppp, d.projekt);
         self.eingabe_scrollen(ui, flaeche_r.union(koepfe_r), spuren_r, d.projekt);
         self.lineal(ui, lineal_r, d.projekt, d.status, d.aktionen);
         self.aufnahme = d.aufnahme;
@@ -423,7 +441,12 @@ impl Arrangement {
                 }
             }
             Taste::AllesAuswaehlen => {
-                auswahl.clips = p.spuren.iter().flat_map(|s| s.clips.iter().map(|c| c.id.clone())).collect();
+                auswahl.clips = p
+                    .spuren
+                    .iter()
+                    .filter(|s| p.spur_im_arrangement_sichtbar(&s.id))
+                    .flat_map(|s| s.clips.iter().map(|c| c.id.clone()))
+                    .collect();
             }
             Taste::Kopieren => {
                 self.ablage_anfang = None;
@@ -493,15 +516,16 @@ impl Arrangement {
             }
             Taste::ZoomAuswahl => self.zoom_auf_auswahl(p, auswahl),
             Taste::Hoch | Taste::Runter => {
-                let i = auswahl.spur.as_deref().and_then(|id| p.spuren.iter().position(|s| s.id == id));
-                let n = p.spuren.len();
+                let sichtbar: Vec<&str> = p.spuren.iter().filter(|s| p.spur_im_arrangement_sichtbar(&s.id)).map(|s| s.id.as_str()).collect();
+                let n = sichtbar.len();
                 if n > 0 {
+                    let i = auswahl.spur.as_deref().and_then(|id| sichtbar.iter().position(|&s| s == id));
                     let j = match (i, t) {
                         (Some(i), Taste::Hoch) => i.saturating_sub(1),
                         (Some(i), _) => (i + 1).min(n - 1),
                         (None, _) => 0,
                     };
-                    auswahl.spur = Some(p.spuren[j].id.clone());
+                    auswahl.spur_setzen(sichtbar[j].to_string());
                 }
             }
             _ => {}
@@ -604,7 +628,7 @@ impl Arrangement {
     // Werkzeugleiste
     // ---------------------------------------------------------------------------------
 
-    fn werkzeugleiste(&mut self, ui: &mut egui::Ui, r: Rect, ppp: f32) {
+    fn werkzeugleiste(&mut self, ui: &mut egui::Ui, r: Rect, ppp: f32, projekt: &mut Projekt) {
         let p = ui.painter().with_clip_rect(r);
         p.rect_filled(r, CornerRadius { nw: theme::RADIUS_L as u8, ne: theme::RADIUS_L as u8, sw: 0, se: 0 }, theme::head());
         let cy = r.center().y;
@@ -628,9 +652,30 @@ impl Arrangement {
         // wie der Knopf „A Automation“ (Entscheidung 36): Kürzel und Name, an = Bernstein
         let mut seg = Segment::text(format!("{}  Tempo", crate::tasten::text(Taste::GlobaleSpuren))).an(self.tempospur.sichtbar).tipp(tipp);
         seg.an_flaeche = Some((theme::amber(), theme::amber_text()));
-        let (rs, _) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + theme::abstand::M, cy), GrpArt::Klein, &[seg]);
+        let (rs, gr_t) = malen::grp(ui, Id::unique("arr-tempospur"), pos2(gr.max.x + theme::abstand::M, cy), GrpArt::Klein, &[seg]);
         if rs[0].clicked() {
             self.tempospur.umschalten();
+        }
+        // OSY-225: Globaler Hide-Schalter (Logic: H) – blendet markierte Spuren im Arrangement aus
+        let versteckt_n = projekt.anzahl_versteckter_spuren();
+        let h_kuerzel = crate::tasten::text(Taste::SpurenVerstecken);
+        let h_text = if versteckt_n > 0 { format!("{h_kuerzel} ({versteckt_n})") } else { h_kuerzel.clone() };
+        let h_tipp = if versteckt_n == 0 {
+            format!("Versteckte Spuren ausblenden ({h_kuerzel})")
+        } else if projekt.versteckte_spuren_ausblenden {
+            format!("Versteckte Spuren ausblenden ({h_kuerzel}) · {versteckt_n} ausgeblendet")
+        } else {
+            format!("Versteckte Spuren ausblenden ({h_kuerzel}) · {versteckt_n} markiert, aktuell sichtbar")
+        };
+        let mut h_seg = Segment::text(h_text).an(projekt.versteckte_spuren_ausblenden || versteckt_n > 0).tipp(h_tipp);
+        if projekt.versteckte_spuren_ausblenden && versteckt_n > 0 {
+            h_seg.an_flaeche = Some((theme::akzent(), theme::akzent_text()));
+        } else if projekt.versteckte_spuren_ausblenden {
+            h_seg.an_flaeche = Some((theme::amber(), theme::amber_text()));
+        }
+        let (rs_h, _) = malen::grp(ui, Id::unique("arr-verstecken"), pos2(gr_t.max.x + theme::abstand::M, cy), GrpArt::Klein, &[h_seg]);
+        if rs_h[0].clicked() {
+            self.verstecken_umschalten(projekt);
         }
 
         // Zoom rechts
@@ -922,7 +967,9 @@ impl Arrangement {
                 (kinder, eltern)
             })
             .collect();
-        let sichtbare_ids: Vec<String> = p.spuren.iter().filter(|s| p.spur_sichtbar(&s.id)).map(|s| s.id.clone()).collect();
+        let sichtbare_ids: Vec<String> = p.spuren.iter().filter(|s| p.spur_im_arrangement_sichtbar(&s.id)).map(|s| s.id.clone()).collect();
+        let zeige_verstecken = self.zeige_verstecken_knoepfe(p);
+        let versteckt_n = p.anzahl_versteckter_spuren();
         let mods = ui.input(|i| i.modifiers);
         {
             let Projekt { spuren, busse, .. } = p;
@@ -938,6 +985,7 @@ impl Arrangement {
                 let octx = crate::spurkopf::OrdnerKontext {
                     kinder,
                     eltern: eltern.as_ref().map(|(n, f, sum)| (n.as_str(), *f, *sum)),
+                    zeige_verstecken,
                 };
                 let (resp, auf_bedienung) = crate::spurkopf::spurkopf_mit_ordner(&mut kind, zr, spur, busse, st, gewaehlt, octx);
             // OSY-8: Ziehen auf freier Fläche des Kopfs verschiebt die Spur
@@ -1057,6 +1105,17 @@ impl Arrangement {
                     spur.hoehe = None;
                     ui.close();
                 }
+                // OSY-225: Spur verstecken (Logic Hide)
+                let h_eintrag = match (spur.ist_ordner(), spur.versteckt) {
+                    (true, true) => "Stapel nicht mehr verstecken",
+                    (true, false) => "Stapel verstecken",
+                    (false, true) => "Spur nicht mehr verstecken",
+                    (false, false) => "Spur verstecken",
+                };
+                if malen::menue_eintrag(ui, h_eintrag, if spur.versteckt { malen::HAKEN } else { "" }, true).clicked() {
+                    spur.versteckt = !spur.versteckt;
+                    ui.close();
+                }
                 // OSY-9: wie Logic „Neue Spur mit gleichen Einstellungen“ (Strg+D), auf Wunsch mit Clips
                 if !spur.ist_ordner() {
                     if malen::menue_eintrag(ui, "Spur duplizieren", &crate::tasten::text(Taste::SpurDuplizieren), true).clicked() {
@@ -1137,7 +1196,12 @@ impl Arrangement {
         // Kopf „8 Spuren +“ zuletzt, liegt über gescrollten Zeilen
         pa.rect_filled(kopf, 0.0, theme::head());
         malen::hstrich(&pa, kopf.min.x, kopf.max.x, kopf.max.y - 1.0, theme::line());
-        let text = if anzahl == 1 { "1 Spur".to_string() } else { format!("{anzahl} Spuren") };
+        let ausgeblendet = if p.versteckte_spuren_ausblenden { versteckt_n } else { 0 };
+        let text = match (anzahl, ausgeblendet) {
+            (1, 0) => "1 Spur".to_string(),
+            (n, 0) => format!("{n} Spuren"),
+            (n, v) => format!("{} Spuren ({v} verst.)", n.saturating_sub(v)),
+        };
         pa.text(pos2(kopf.min.x + theme::abstand::L, kopf.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), theme::t_3());
         let (rs, _) = malen::grp(ui, Id::unique("arr-plus"), pos2(kopf.max.x - theme::abstand::L - 30.0, kopf.center().y), GrpArt::Klein, &[Segment::icon(Icon::Plus).tipp("Spur hinzufügen")]);
         egui::Popup::menu(&rs[0]).frame(malen::menue_rahmen()).gap(4.0).show(|ui| {
@@ -1589,11 +1653,12 @@ impl Arrangement {
                     } else {
                         let d = s - start_schlag;
                         let ds = spur_bei(m).map(|x| x as i32).unwrap_or(start_spur) - start_spur;
-                        // Spurwechsel nur, wenn alle Clips auf eine passende, nicht eingefrorene Spur kommen
+                        // Spurwechsel nur, wenn alle Clips auf eine passende, sichtbare, nicht eingefrorene Spur kommen
                         let ds_ok = urspruenge.iter().all(|(id, sp, _)| {
                             let z = *sp as i32 + ds;
                             z >= 0
                                 && (z as usize) < p.spuren.len()
+                                && p.spur_im_arrangement_sichtbar(&p.spuren[z as usize].id)
                                 && !p.spuren[z as usize].ist_ordner()
                                 && !p.spuren[z as usize].ist_eingefroren()
                                 && b::clip(p, id).is_some_and(|c| b::passt(p.spuren[z as usize].art, &c.inhalt))
@@ -1647,6 +1712,9 @@ impl Arrangement {
                     let e = schlag_bei(g.right_bottom());
                     let mut neu = vorher.clone();
                     for (si, spur) in p.spuren.iter().enumerate() {
+                        if zl.h(si) <= 0.0 {
+                            continue;
+                        }
                         let y = r.min.y + zl.y(si) - self.scroll_y;
                         if y + zl.h(si) - 5.0 < g.min.y || y + 4.0 > g.max.y {
                             continue;

@@ -831,11 +831,13 @@ pub enum Schalter {
     Aufnahme,
     /// „I“: Eingang mithören (nur Audiospuren)
     Mithoeren,
+    /// „H“: Spur im Arrangement verstecken (Logic Hide-Modus, OSY-225)
+    Verstecken,
 }
 
-/// M/S/R/I-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
+/// M/S/R/I/H-Knopf (`.bt` im Spurkopf, `.msr` im Mixer). Gibt `clicked` zurück.
 /// Zustände nach `theme::knopf_farben`; an trägt der Knopf seine Farbe (M Signal-Orange, S Gelb,
-/// R Rot, I Blau), die Maus hellt sie auf, die gedrückte Taste dunkelt sie ab.
+/// R Rot, I Blau, H Grün), die Maus hellt sie auf, die gedrückte Taste dunkelt sie ab.
 pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     let z = theme::Zustand::von(&resp);
@@ -844,6 +846,7 @@ pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Res
         Schalter::Solo => ("S", (theme::yellow(), theme::yellow_text())),
         Schalter::Aufnahme => ("R", (theme::red(), theme::WEISS)),
         Schalter::Mithoeren => ("I", (mithoeren_an(), theme::WEISS)),
+        Schalter::Verstecken => ("H", (theme::green(), theme::WEISS)),
     };
     let (bg, fg) = if an {
         (theme::farbe_im_zustand(an_farben.0, z), an_farben.1)

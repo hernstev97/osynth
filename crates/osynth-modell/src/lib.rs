@@ -140,6 +140,9 @@ pub struct Projekt {
     /// Master als eigene Spur im Arrangement einblenden (zum Automatisieren, OSY-64)
     #[serde(default, skip_serializing_if = "ist_falsch")]
     pub master_im_arrangement: bool,
+    /// Versteckte Spuren im Arrangement ausblenden (Logic Hide-Modus, Taste H, OSY-225)
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub versteckte_spuren_ausblenden: bool,
     /// Muster des Step-Sequencers (OSY-26, siehe [`muster`]). Muster-Clips verweisen per ID
     /// hierher. Ohne Muster wird nichts geschrieben.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -385,6 +388,10 @@ pub struct Spur {
     /// Zusätzliche Ausgangskanäle eines Multi-Out-Instruments (OSY-34).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub neben_ausgaenge: Vec<NebenAusgang>,
+    /// Spur im Arrangement verstecken (Logic Hide-Modus, OSY-225). Spielt klanglich,
+    /// im Routing, in Bussen/Sends und beim Export vollständig weiter.
+    #[serde(default, skip_serializing_if = "ist_falsch")]
+    pub versteckt: bool,
 }
 
 /// Woher eine Spur bei der Aufnahme ihr Signal bekommt.
@@ -958,6 +965,7 @@ impl Projekt {
             busse: Vec::new(),
             master: Kanal::master(),
             master_im_arrangement: false,
+            versteckte_spuren_ausblenden: false,
             muster: Vec::new(),
             tempo_punkte: Vec::new(),
             taktwechsel: Vec::new(),
@@ -984,6 +992,7 @@ impl Projekt {
             eltern_id: None,
             eingefroren: None,
             neben_ausgaenge: Vec::new(),
+            versteckt: false,
         });
         self.spuren.last_mut().expect("gerade angelegt")
     }
@@ -1259,6 +1268,37 @@ impl Projekt {
         true
     }
 
+    /// Ist die Spur im Arrangement sichtbar (OSY-225)? Berücksichtigt sowohl eingeklappte
+    /// Ordner (`spur_sichtbar`) als auch den globalen Hide-Modus (`versteckte_spuren_ausblenden`).
+    /// Versteckt man einen Ordner/Summen-Stapel, werden dessen Kinder im Arrangement mit ausgeblendet.
+    /// Im Mixer, Routing, Audio-Kern und Export bleiben versteckte Spuren vollständig aktiv.
+    pub fn spur_im_arrangement_sichtbar(&self, spur_id: &str) -> bool {
+        if !self.spur_sichtbar(spur_id) {
+            return false;
+        }
+        if !self.versteckte_spuren_ausblenden {
+            return true;
+        }
+        let mut akt = self.spur(spur_id);
+        let mut schritte = 0usize;
+        while let Some(s) = akt {
+            if s.versteckt {
+                return false;
+            }
+            if schritte > self.spuren.len() {
+                break;
+            }
+            schritte += 1;
+            akt = self.ordner_eltern(s);
+        }
+        true
+    }
+
+    /// Anzahl der zum Verstecken markierten Spuren (`Spur::versteckt`, OSY-225).
+    pub fn anzahl_versteckter_spuren(&self) -> usize {
+        self.spuren.iter().filter(|s| s.versteckt).count()
+    }
+
     /// Ordner- oder Summen-Stapel aus den gewählten Spuren anlegen (OSY-31, Standard:
     /// `OrdnerArt::SummenStapel`). Der Stapel landet direkt über der ersten gewählten Spur;
     /// alle gewählten Nicht-Ordner-Spuren werden zusammenhängend darunter eingehängt.
@@ -1302,6 +1342,7 @@ impl Projekt {
             eltern_id: None,
             eingefroren: None,
             neben_ausgaenge: Vec::new(),
+            versteckt: false,
         };
         // Gewählte Spuren in ursprünglicher Reihenfolge herausziehen
         indizes.sort_unstable();
