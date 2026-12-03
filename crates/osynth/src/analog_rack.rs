@@ -9,7 +9,7 @@ use crate::theme;
 use crate::widgets;
 use eframe::egui::epaint::Mesh;
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, CornerRadius, Id, Painter, Pos2, Rect, Response, Sense,
+    self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, Id, Painter, Pos2, Rect, Response, Sense,
     Shape, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
     Vec2, pos2, vec2,
 };
@@ -589,7 +589,15 @@ pub fn hardware_poti_zeichnen(
 ) {
     let a = atlas(ctx);
     let v = wert.clamp(0.0, 1.0);
-    let (min_deg, max_deg) = if art == PotiArt::Chickenhead { (-82.0f32, 82.0f32) } else { (-135.0f32, 135.0f32) };
+    let (min_deg, max_deg) = if art == PotiArt::Chickenhead {
+        if opt.stufen_texte.is_some_and(|s| s.len() >= 5) {
+            (-118.0f32, 118.0f32)
+        } else {
+            (-82.0f32, 82.0f32)
+        }
+    } else {
+        (-135.0f32, 135.0f32)
+    };
     let ang = min_deg + v * (max_deg - min_deg);
     let dimm = if opt.gedimmt { 0.42 } else { 1.0 };
     let tinte = opt.tinte.gamma_multiply(dimm);
@@ -598,18 +606,26 @@ pub fn hardware_poti_zeichnen(
     // 1. Gestochen scharfe radiale Siebdruck-Skala direkt auf der Metallfrontplatte
     if let Some(stufen) = opt.stufen_texte {
         let n = stufen.len().max(1);
-        let font = theme::schrift_bold(8.5);
+        let font = theme::schrift_bold(if n >= 5 { 7.5 } else { 8.5 });
         for (i, lbl) in stufen.iter().enumerate() {
             let t = if n == 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
             let deg = min_deg + t * (max_deg - min_deg);
             let ist_aktiv = i == opt.aktiv_stufe && !opt.gedimmt;
             let col = if ist_aktiv { Color32::WHITE } else { tinte_sub };
             p.line_segment(
-                [poti_pol(mitte, r + 2.5, deg), poti_pol(mitte, r + 7.0, deg)],
-                Stroke::new(if ist_aktiv { 1.7 } else { 1.0 }, col),
+                [poti_pol(mitte, r + 2.2, deg), poti_pol(mitte, r + 5.8, deg)],
+                Stroke::new(if ist_aktiv { 1.6 } else { 1.0 }, col),
             );
-            let tp = poti_pol(mitte, r + 13.5, deg);
-            p.text(tp, Align2::CENTER_CENTER, *lbl, font.clone(), col);
+            // Richtungsabhängiger Anker: Text wächst immer vom Skalenstrich WEG, niemals hinein!
+            let (anker, dist) = if deg < -35.0 {
+                (Align2::RIGHT_CENTER, r + 8.5)
+            } else if deg > 35.0 {
+                (Align2::LEFT_CENTER, r + 8.5)
+            } else {
+                (Align2::CENTER_BOTTOM, r + 7.5)
+            };
+            let tp = poti_pol(mitte, dist, deg);
+            p.text(tp, anker, *lbl, font.clone(), col);
         }
     } else if opt.striche > 1 {
         let lang = art == PotiArt::BakelitMassiv;
@@ -774,8 +790,9 @@ pub fn wert_kapsel(p: &Painter, rect: Rect, text: &str, farbe: Option<Color32>, 
     widgets::text_gekuerzt(p, rect.shrink2(vec2(3.0, 0.0)), Align2::CENTER_CENTER, text, theme::schrift_medium(9.5), fg);
 }
 
-/// Gestufter Chickenhead-Drehschalter mit klickbarem Menü + Mausrad-Steuerung.
-/// `hilfe_prefix` + `menue_texte[jetzt]` bilden die exakte Barrierefreiheits-Beschriftung.
+/// Echter gerasterter Chickenhead-Stufendrehschalter: vertikales Ziehen, Mausrad und
+/// Linksklick drehen direkt durch alle Stufen; Doppelklick / Strg+Klick setzt auf `standard`;
+/// optionaler Rechtsklick öffnet ein Direktwahl-Menü.
 #[allow(clippy::too_many_arguments)]
 pub fn chickenhead_auswahl(
     ui: &mut Ui,
@@ -786,15 +803,22 @@ pub fn chickenhead_auswahl(
     stufen_kurz: &[&str],
     menue_texte: &[&str],
     jetzt: usize,
+    standard: usize,
     stil: &PlattenStil,
     gedimmt: bool,
 ) -> Option<usize> {
     let n = menue_texte.len().max(1);
     let jetzt = jetzt.min(n - 1);
+    let standard = standard.min(n - 1);
     let hit = Rect::from_center_size(mitte, Vec2::splat((r + 14.0) * 2.0));
-    let resp = ui.interact(hit, id, if gedimmt { Sense::hover() } else { Sense::click() });
+    let mut resp = ui.interact(hit, id, if gedimmt { Sense::hover() } else { Sense::click_and_drag() });
     let label = format!("{hilfe_prefix}: {}", menue_texte[jetzt]);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, !gedimmt, &label));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, !gedimmt, &label));
+    if !gedimmt {
+        resp = resp
+            .on_hover_cursor(CursorIcon::ResizeVertical)
+            .on_hover_text(format!("{label} · Ziehen, Mausrad oder Klick dreht · Rechtsklick: Direktwahl"));
+    }
     let wert = if n <= 1 { 0.5 } else { jetzt as f32 / (n - 1) as f32 };
     let opt = PotiOpt {
         tinte: stil.tinte,
@@ -805,35 +829,70 @@ pub fn chickenhead_auswahl(
         stufen_texte: Some(stufen_kurz),
         aktiv_stufe: jetzt,
     };
-    let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    hardware_poti_zeichnen(ui.painter(), ui.ctx(), mitte, r, wert, PotiArt::Chickenhead, &opt, !gedimmt && (resp.hovered() || offen));
+    hardware_poti_zeichnen(
+        ui.painter(),
+        ui.ctx(),
+        mitte,
+        r,
+        wert,
+        PotiArt::Chickenhead,
+        &opt,
+        !gedimmt && (resp.hovered() || resp.dragged()),
+    );
     if gedimmt {
         return None;
     }
     let mut neu = None;
+    let roh_id = id.with("stufen-roh");
+    if resp.drag_started() {
+        ui.ctx().data_mut(|d| d.insert_temp(roh_id, jetzt as f32));
+    }
+    if resp.dragged() {
+        let dy = resp.drag_delta().y;
+        if dy != 0.0 {
+            let teiler = if ui.input(|i| i.modifiers.shift) { 56.0 } else { 22.0 };
+            let mut roh: f32 = ui.ctx().data(|d| d.get_temp(roh_id)).unwrap_or(jetzt as f32);
+            roh = (roh - dy / teiler).clamp(0.0, (n - 1) as f32);
+            ui.ctx().data_mut(|d| d.insert_temp(roh_id, roh));
+            let ziel = roh.round() as usize;
+            if ziel != jetzt {
+                neu = Some(ziel);
+            }
+        }
+    }
+    if resp.drag_stopped() {
+        ui.ctx().data_mut(|d| d.remove::<f32>(roh_id));
+    }
+    if resp.double_clicked() {
+        if jetzt != standard {
+            neu = Some(standard);
+        }
+    } else if resp.clicked() {
+        let reset = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let ziel = if reset { standard } else { (jetzt + 1) % n };
+        if ziel != jetzt {
+            neu = Some(ziel);
+        }
+    }
     let rad = widgets::mausrad(ui, &resp);
     if rad > 0.0 && jetzt + 1 < n {
         neu = Some(jetzt + 1);
     } else if rad < 0.0 && jetzt > 0 {
         neu = Some(jetzt - 1);
     }
-    egui::Popup::menu(&resp)
-        .frame(crate::malen::menue_rahmen())
-        .gap(theme::abstand::XS)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .width(220.0)
-        .show(|ui| {
-            crate::malen::menue_buendig(ui);
-            for (i, t) in menue_texte.iter().enumerate() {
-                let haken = if i == jetzt { crate::malen::HAKEN } else { "" };
-                if crate::malen::menue_eintrag(ui, t, haken, true).clicked() {
-                    if i != jetzt {
-                        neu = Some(i);
-                    }
-                    ui.close();
+    // Optionales Direktwahl-Menü auf Rechtsklick (Linksklick dreht direkt!)
+    resp.context_menu(|ui| {
+        crate::malen::menue_buendig(ui);
+        for (i, t) in menue_texte.iter().enumerate() {
+            let haken = if i == jetzt { crate::malen::HAKEN } else { "" };
+            if crate::malen::menue_eintrag(ui, t, haken, true).clicked() {
+                if i != jetzt {
+                    neu = Some(i);
                 }
+                ui.close();
             }
-        });
+        }
+    });
     neu
 }
 

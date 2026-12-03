@@ -218,8 +218,29 @@ pub struct ArrDaten<'a> {
     pub startmarker: f64,
 }
 
-/// Farben eines Clips wie in F (Kopf, Körper, Inhalt).
+/// Farben eines Clips (Kopf, Körper, Inhalt).
+/// In `Alu-Hell` mit klarem, farbigem Kopfstreifen, hellem luftigem Clip-Körper und kräftiger
+/// Wellenform/MIDI-Darstellung (Master-Studie); in `Nacht-Alu` im dunklen Studio-Ton.
 pub fn clip_farben(c: Color32, stumm: bool) -> (Color32, Color32, Color32) {
+    if theme::ist_hell() {
+        let basis = if stumm { theme::t_3() } else { c };
+        let kopf = if stumm {
+            theme::mischen(theme::well(), theme::t_3(), 0.52)
+        } else {
+            schattieren(basis, -0.08)
+        };
+        let koerper = if stumm {
+            theme::mischen(theme::panel(), theme::well(), 0.45)
+        } else {
+            theme::mischen(theme::ctl(), basis, 0.14)
+        };
+        let inhalt = if stumm {
+            theme::t_3()
+        } else {
+            schattieren(basis, -0.22)
+        };
+        return (kopf, koerper, inhalt);
+    }
     let c = if stumm { theme::t_3() } else { c };
     (schattieren(c, -0.18), schattieren(c, -0.45), schattieren(c, 0.6))
 }
@@ -1880,7 +1901,11 @@ impl Arrangement {
         let Some(gut) = crate::spuren::gezogen(&ctx) else { return };
         let Some(m) = ctx.pointer_latest_pos() else { return };
         let auf_flaeche = self.spuren_rect.contains(m);
-        if !(auf_flaeche || self.koepfe_rect.contains(m)) || ctx.layer_id_at(m).is_some_and(|l| l != ui.layer_id()) {
+        if !(auf_flaeche || self.koepfe_rect.contains(m))
+            || ctx.layer_id_at(m).is_some_and(|l| l != ui.layer_id())
+            || (matches!(gut, Ziehgut::Sample(_) | Ziehgut::Datei(_))
+                && crate::eigen::sampler::ablage_bei(&ctx, m).is_some())
+        {
             return;
         }
         let n = p.spuren.len();
@@ -2137,7 +2162,11 @@ pub fn clip_zeichnen(
     }
     crate::clipgriffe::ueberlagerung(&pa, cr, c, px_pro_schlag);
     if gewaehlt {
-        pa.rect_stroke(cr, theme::ecke_s(), Stroke::new(1.5, theme::WEISS), StrokeKind::Inside);
+        let auswahl_f = if theme::ist_hell() { theme::key_on() } else { theme::WEISS };
+        pa.rect_stroke(cr, theme::ecke_s(), Stroke::new(1.5, auswahl_f), StrokeKind::Inside);
+    } else if theme::ist_hell() {
+        let ppp = pa.pixels_per_point();
+        pa.rect_stroke(cr, theme::ecke_s(), Stroke::new(theme::linie(ppp), kopf_f.gamma_multiply(0.55)), StrokeKind::Inside);
     }
 }
 

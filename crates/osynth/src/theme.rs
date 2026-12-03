@@ -412,7 +412,7 @@ pub const ALU_HELL: FarbPalette = FarbPalette {
     menu_bg: rgb(0xf8f6f1),
     menu_border: rgb(0xb8b4a9),
 
-    rack_well: rgb(0x15171b),
+    rack_well: rgb(0xcac5ba),
     rack_rail_bg: rgb(0xdfdcd4),
     rack_rail_fg: rgb(0x1a1c20),
     rack_rail_sub: rgb(0x5b5d65),

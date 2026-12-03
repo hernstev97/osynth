@@ -128,7 +128,10 @@ impl Default for SamplerKontext {
 
 #[derive(Clone, Default)]
 struct SamplerAblagen {
-    zonen: Vec<(String, Rect, Rect)>,
+    /// Aktuelles Bild: `(plugin_id, original_rect, optimiert_rect, gesamt_rect)`
+    zonen: Vec<(String, Rect, Rect, Rect)>,
+    /// Vorheriges Bild: stellt sicher, dass `ablage_bei` auch vor `geraete.rs` greift
+    vorige_zonen: Vec<(String, Rect, Rect, Rect)>,
     clip_sample: Option<SampleVerweis>,
     mithoeren: HashMap<String, bool>,
 }
@@ -150,7 +153,7 @@ pub fn kontext_setzen(ctx: &egui::Context, k: SamplerKontext) {
     ctx.data_mut(|d| {
         d.insert_temp(kontext_id(), k);
         let a = d.get_temp_mut_or_default::<SamplerAblagen>(ablagen_id());
-        a.zonen.clear();
+        a.vorige_zonen = std::mem::take(&mut a.zonen);
     });
 }
 
@@ -179,26 +182,34 @@ fn clip_ziehen_lesen(ctx: &egui::Context) -> Option<SampleVerweis> {
     ctx.data(|d| d.get_temp::<SamplerAblagen>(ablagen_id())).and_then(|a| a.clip_sample)
 }
 
-fn ablage_eintragen(ctx: &egui::Context, plugin_id: &str, original: Rect, optimiert: Rect) {
+fn ablage_eintragen(ctx: &egui::Context, plugin_id: &str, original: Rect, optimiert: Rect, gesamt: Rect) {
     ctx.data_mut(|d| {
         d.get_temp_mut_or_default::<SamplerAblagen>(ablagen_id())
             .zonen
-            .push((plugin_id.to_string(), original, optimiert));
+            .push((plugin_id.to_string(), original, optimiert, gesamt));
     });
 }
 
-/// Liegt `pos` (Hauptfenster-Koordinaten) über einer offenen Sampler-Ablagezone?
-pub fn ablage_bei(ctx: &egui::Context, pos: Pos2) -> Option<(String, ImportArt)> {
-    let a = ctx.data(|d| d.get_temp::<SamplerAblagen>(ablagen_id()))?;
-    for (pid, orig, opt) in a.zonen.iter().rev() {
-        if orig.contains(pos) {
+fn zone_suchen(zonen: &[(String, Rect, Rect, Rect)], pos: Pos2) -> Option<(String, ImportArt)> {
+    for (pid, orig, opt, gesamt) in zonen.iter().rev() {
+        if opt.is_positive() && opt.contains(pos) {
+            return Some((pid.clone(), ImportArt::Optimiert));
+        }
+        if orig.is_positive() && orig.contains(pos) {
             return Some((pid.clone(), ImportArt::Original));
         }
-        if opt.contains(pos) {
-            return Some((pid.clone(), ImportArt::Optimiert));
+        if gesamt.is_positive() && gesamt.contains(pos) {
+            return Some((pid.clone(), ImportArt::Original));
         }
     }
     None
+}
+
+/// Liegt `pos` (Hauptfenster-Koordinaten) über einer offenen Sampler-Ablagezone
+/// (Popout-Fenster oder Inline-Karte im Geräte-Bereich)?
+pub fn ablage_bei(ctx: &egui::Context, pos: Pos2) -> Option<(String, ImportArt)> {
+    let a = ctx.data(|d| d.get_temp::<SamplerAblagen>(ablagen_id()))?;
+    zone_suchen(&a.zonen, pos).or_else(|| zone_suchen(&a.vorige_zonen, pos))
 }
 
 pub fn mithoeren_aktiv(ctx: &egui::Context, plugin_id: &str) -> bool {
@@ -628,6 +639,9 @@ pub fn fenster(ui: &mut Ui, e: &mut SamplerEinstellung, u: &Umfeld) {
     // Unteres 4-Spalten-Synthese-Deck
     synthese_deck(ui, deck_r, id.with("deck"), e, u, &mut stand);
 
+    // Fensterweite Sample-Ablage (aus OSYNTH-Bibliothek, Arrangement-Clip oder Dateimanager)
+    fenster_ablage_pruefen(ui, gesamt, anzeige_r, id.with("drop"), e, u, &kontext);
+
     stand_speichern(&ctx, u.plugin_id, stand);
 }
 
@@ -950,16 +964,76 @@ fn haupt_anzeige(
     p.rect_filled(rect, theme::ecke_m(), theme::well());
     p.rect_stroke(rect, theme::ecke_m(), theme::strich(ppp, theme::line()), StrokeKind::Inside);
 
-    // Ablagezonen für Original / Optimiert berechnen (immer registriert, damit auch gefüllter Sampler DnD annimmt)
+    if e.sample.is_none() {
+        let (orig_r, opt_r) = ablage_teil_rects(rect);
+        let maus = ctx.pointer_latest_pos().or(kontext.dnd_pos);
+        let zieh_leiste = zieh_audio_payload(&ctx);
+        ablage_zonen(ui, orig_r, opt_r, id.with("leer"), u, maus, zieh_leiste.as_deref(), true, false);
+        return;
+    }
+
+    // Gefüllter Sampler: Wellenform zeichnen (Ablage-Überlagerung läuft fensterweit nach dem Deck)
+    wellenform_zeichnen(ui, rect, id, e, u, stand, uebersicht, kontext);
+}
+
+fn ablage_teil_rects(rect: Rect) -> (Rect, Rect) {
     let innen = rect.shrink(theme::abstand::M);
     let halb_b = ((innen.width() - theme::abstand::M) * 0.5).max(80.0);
     let orig_r = Rect::from_min_size(innen.min, vec2(halb_b, innen.height()));
     let opt_r = Rect::from_min_size(pos2(orig_r.right() + theme::abstand::M, innen.top()), vec2(halb_b, innen.height()));
-    ablage_eintragen(&ctx, u.plugin_id, orig_r, opt_r);
+    (orig_r, opt_r)
+}
 
-    // Prüfen, ob gerade etwas über diesen Sampler gezogen wird (Leiste, Arrangement-Clip, Wayland-DnD, Viewport-DnD)
-    let zieh_leiste = egui::DragAndDrop::payload::<Ziehgut>(&ctx)
-        .filter(|g| matches!(&**g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
+fn zieh_audio_payload(ctx: &egui::Context) -> Option<std::sync::Arc<Ziehgut>> {
+    egui::DragAndDrop::payload::<Ziehgut>(ctx)
+        .filter(|g| matches!(&**g, Ziehgut::Sample(_) | Ziehgut::Datei(_)))
+}
+
+fn zieh_audio_name(gut: Option<&Ziehgut>, clip: Option<&SampleVerweis>) -> Option<String> {
+    if let Some(g) = gut {
+        return match g {
+            Ziehgut::Sample(s) => Some(s.datei.clone()),
+            Ziehgut::Datei(p) => p.file_name().map(|n| n.to_string_lossy().to_string()),
+            _ => None,
+        };
+    }
+    clip.map(|s| s.datei.clone())
+}
+
+fn zieh_audio_ausfuehren(ctx: &egui::Context, plugin_id: &str, gut: &Ziehgut, art: ImportArt) {
+    match gut {
+        Ziehgut::Sample(s) => {
+            egui::DragAndDrop::clear_payload(ctx);
+            aktion_melden(ctx, SamplerAktion::SampleLaden { plugin_id: plugin_id.to_string(), sample: s.clone(), art });
+        }
+        Ziehgut::Datei(pfad) => {
+            egui::DragAndDrop::clear_payload(ctx);
+            aktion_melden(ctx, SamplerAktion::DateiLaden { plugin_id: plugin_id.to_string(), pfad: pfad.clone(), art });
+        }
+        _ => {}
+    }
+}
+
+/// Fensterweite Ablageprüfung für das Sampler-Popout-Fenster: registriert das gesamte Fenster
+/// (samt Original/Optimiert-Hälften), zeichnet bei Überfahren ein klares „Sample ersetzen“-
+/// Overlay und fängt Drops sauber vor dem Arrangement ab.
+#[allow(clippy::too_many_arguments)]
+fn fenster_ablage_pruefen(
+    ui: &mut Ui,
+    gesamt: Rect,
+    anzeige_r: Rect,
+    id: Id,
+    e: &SamplerEinstellung,
+    u: &Umfeld,
+    kontext: &SamplerKontext,
+) {
+    let ctx = ui.ctx().clone();
+    let p = ui.painter().clone();
+    let ppp = ui.pixels_per_point();
+    let (orig_r, opt_r) = ablage_teil_rects(anzeige_r);
+    ablage_eintragen(&ctx, u.plugin_id, orig_r, opt_r, gesamt);
+
+    let zieh_leiste = zieh_audio_payload(&ctx);
     let zieh_clip = clip_ziehen_lesen(&ctx);
     let vp_hover = ctx.input(|i| !i.raw.hovered_files.is_empty());
     let vp_dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
@@ -972,21 +1046,113 @@ fn haupt_anzeige(
         }
     }
 
-    let dnd_ueber = kontext.dnd_pos.is_some_and(|pos| rect.contains(pos));
+    let dnd_ueber = kontext.dnd_pos.is_some_and(|pos| gesamt.contains(pos));
     let zieht_audio = zieh_leiste.is_some() || zieh_clip.is_some() || vp_hover || dnd_ueber;
+    let maus_im_fenster = maus.is_some_and(|m| gesamt.contains(m));
 
-    if e.sample.is_none() {
-        ablage_zonen(ui, orig_r, opt_r, id.with("leer"), u, maus, zieh_leiste.as_deref(), true);
+    if !zieht_audio || !(maus_im_fenster || vp_hover) {
         return;
     }
 
-    // Gefüllter Sampler: Wellenform zeichnen
-    wellenform_zeichnen(ui, rect, id, e, u, stand, uebersicht, kontext);
+    let hat_sample = e.sample.is_some();
+    // Klarer Signal-Orange-Rahmen um das gesamte Sampler-Fenster
+    p.rect_stroke(gesamt.shrink(1.0), theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
 
-    // Wird gerade ein Audio-Objekt über die gefüllte Wellenform gezogen, zeigen wir die beiden Ablagezonen darüber
-    if zieht_audio && (maus.is_some_and(|m| rect.contains(m)) || vp_hover) {
-        p.rect_filled(rect, theme::ecke_m(), theme::SCHLEIER);
-        ablage_zonen(ui, orig_r, opt_r, id.with("ueber"), u, maus, zieh_leiste.as_deref(), false);
+    if hat_sample || e.modus == SamplerModus::Recorder {
+        p.rect_filled(anzeige_r, theme::ecke_m(), theme::SCHLEIER);
+        ablage_zonen(ui, orig_r, opt_r, id.with("ueber"), u, maus, zieh_leiste.as_deref(), false, hat_sample);
+    }
+
+    // Deutlicher Hinweis-Banner, auch wenn der Zeiger über Kopfzeile oder Synthese-Deck schwebt
+    let ziel_titel = if hat_sample { "Sample ersetzen" } else { "Sample laden" };
+    let art = if maus.is_some_and(|m| opt_r.contains(m)) { ImportArt::Optimiert } else { ImportArt::Original };
+    let art_txt = match art {
+        ImportArt::Original => "Original",
+        ImportArt::Optimiert => "Optimiert",
+    };
+    let datei = zieh_audio_name(zieh_leiste.as_deref(), zieh_clip.as_ref());
+    let banner_txt = match datei {
+        Some(n) => format!("{ziel_titel} ({art_txt}) · {n}"),
+        None => format!("{ziel_titel} ({art_txt})"),
+    };
+    let tb = widgets::textbreite(ui, &banner_txt, theme::schrift_semibold(theme::FS_TEXT));
+    let br = Rect::from_center_size(
+        pos2(gesamt.center().x, gesamt.top() + KOPF_LEISTE_H * 0.5),
+        vec2((tb + 28.0).min(gesamt.width() - 24.0), theme::H_S + 2.0),
+    );
+    p.rect_filled(br, theme::ecke_m(), theme::head());
+    p.rect_stroke(br, theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
+    widgets::text_gekuerzt(&p, br.shrink2(vec2(theme::abstand::M, 0.0)), Align2::CENTER_CENTER, &banner_txt, theme::schrift_semibold(theme::FS_TEXT), theme::akzent());
+
+    if maus_im_fenster
+        && crate::spuren::losgelassen(&ctx)
+        && let Some(gut) = zieh_leiste.as_deref()
+    {
+        zieh_audio_ausfuehren(&ctx, u.plugin_id, gut, art);
+    }
+}
+
+/// Vollflächige Sample-Ablage für die Inline-Karte des `OSYNTH Sampler` im Geräte-Bereich
+/// (`geraete.rs`): akzeptiert Drops überall auf der Karte, zeigt ein klares „Sample ersetzen“-
+/// Overlay und konsumiert den Drop, ohne dass eine neue Spur angelegt wird.
+pub fn kurz_ablage_pruefen(ui: &mut Ui, karte_r: Rect, plugin_id: &str, hat_sample: bool) {
+    let ctx = ui.ctx().clone();
+    let sichtbar = karte_r.intersect(ui.clip_rect());
+    if !sichtbar.is_positive() {
+        return;
+    }
+    ablage_eintragen(&ctx, plugin_id, sichtbar, Rect::NOTHING, sichtbar);
+
+    let kontext = kontext_lesen(&ctx);
+    let zieh_leiste = zieh_audio_payload(&ctx);
+    let zieh_clip = clip_ziehen_lesen(&ctx);
+    let maus = ctx.pointer_latest_pos().or(kontext.dnd_pos);
+    let dnd_ueber = kontext.dnd_pos.is_some_and(|pos| sichtbar.contains(pos));
+    let zieht_audio = zieh_leiste.is_some() || zieh_clip.is_some() || dnd_ueber;
+    if !zieht_audio {
+        return;
+    }
+    let Some(m) = maus else { return };
+    if !sichtbar.contains(m) {
+        return;
+    }
+    // Liegt ein schwebendes Sampler-Popout-Fenster darüber, hat das Popout Vorrang
+    if ctx.layer_id_at(m).is_some_and(|l| l != ui.layer_id()) {
+        return;
+    }
+
+    let p = ui.painter();
+    let ppp = p.pixels_per_point();
+    p.rect_filled(karte_r, theme::ecke_m(), theme::SCHLEIER);
+    p.rect_stroke(karte_r, theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
+
+    let titel = if hat_sample { "Sample ersetzen" } else { "Sample laden" };
+    let unter = zieh_audio_name(zieh_leiste.as_deref(), zieh_clip.as_ref()).unwrap_or_else(|| "Hier loslassen".into());
+    let schild_b = (karte_r.width() - 24.0).clamp(140.0, 260.0);
+    let schild_h = 48.0f32.min((karte_r.height() - 16.0).max(32.0));
+    let schild = Rect::from_center_size(karte_r.center(), vec2(schild_b, schild_h));
+    p.rect_filled(schild, theme::ecke_m(), theme::head());
+    p.rect_stroke(schild, theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
+    p.text(
+        pos2(schild.center().x, schild.center().y - 8.0),
+        Align2::CENTER_CENTER,
+        titel,
+        theme::schrift_semibold(theme::FS_BASIS),
+        theme::akzent(),
+    );
+    widgets::text_gekuerzt(
+        p,
+        Rect::from_center_size(pos2(schild.center().x, schild.center().y + 10.0), vec2(schild.width() - 16.0, 16.0)),
+        Align2::CENTER_CENTER,
+        &unter,
+        theme::schrift(theme::FS_NEBEN),
+        theme::t_hi(),
+    );
+
+    if crate::spuren::losgelassen(&ctx)
+        && let Some(gut) = zieh_leiste.as_deref()
+    {
+        zieh_audio_ausfuehren(&ctx, plugin_id, gut, ImportArt::Original);
     }
 }
 
@@ -1000,6 +1166,7 @@ fn ablage_zonen(
     maus: Option<Pos2>,
     zieh_leiste: Option<&Ziehgut>,
     klickbar: bool,
+    hat_sample: bool,
 ) {
     let ctx = ui.ctx().clone();
     let p = ui.painter().clone();
@@ -1027,7 +1194,7 @@ fn ablage_zonen(
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &format!("Sample laden ({titel})")));
         let ueber = maus.is_some_and(|m| r.contains(m)) || resp.hovered();
         let bg = if ueber {
-            theme::mischen(theme::panel(), theme::akzent(), 0.09)
+            theme::mischen(theme::panel(), theme::akzent(), 0.12)
         } else {
             theme::panel()
         };
@@ -1051,29 +1218,21 @@ fn ablage_zonen(
             theme::schrift(theme::FS_NEBEN),
             theme::t_2(),
         );
+        let aktion_txt = if zieh_leiste.is_some() {
+            if hat_sample { "Loslassen zum Ersetzen" } else { "Loslassen zum Laden" }
+        } else {
+            "Audiodatei ablegen oder klicken"
+        };
         p.text(
             pos2(r.center().x, cy + 24.0),
             Align2::CENTER_CENTER,
-            if zieh_leiste.is_some() { "Loslassen zum Laden" } else { "Audiodatei ablegen oder klicken" },
+            aktion_txt,
             theme::schrift(theme::FS_KLEIN),
-            if ueber { theme::t() } else { theme::t_3() },
+            if ueber { theme::akzent() } else { theme::t_3() },
         );
 
         if klickbar && resp.clicked() {
             aktion_melden(&ctx, SamplerAktion::Dateidialog { plugin_id: u.plugin_id.to_string(), art });
-        }
-        if ueber && crate::spuren::losgelassen(&ctx) && let Some(gut) = zieh_leiste {
-            match gut {
-                Ziehgut::Sample(s) => {
-                    egui::DragAndDrop::clear_payload(&ctx);
-                    aktion_melden(&ctx, SamplerAktion::SampleLaden { plugin_id: u.plugin_id.to_string(), sample: s.clone(), art });
-                }
-                Ziehgut::Datei(pfad) => {
-                    egui::DragAndDrop::clear_payload(&ctx);
-                    aktion_melden(&ctx, SamplerAktion::DateiLaden { plugin_id: u.plugin_id.to_string(), pfad: pfad.clone(), art });
-                }
-                _ => {}
-            }
         }
     }
 }
@@ -2677,32 +2836,11 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
         0.0
     };
 
-    // --- Interaktive Wellenform (Start/Ende ziehen, Sample ablegen)
+    // --- Interaktive Wellenform (Start/Ende ziehen; Sample-Ablage übernimmt `kurz_ablage_pruefen` auf der ganzen Karte)
     let wf_r = Rect::from_min_max(pos2(r.left(), mod_r.bottom() + vgap), pos2(r.right(), (r.bottom() - unten_h).max(mod_r.bottom() + vgap + 24.0)));
     let wf_resp = ui.interact(wf_r, id.with("welle"), Sense::click_and_drag());
     wf_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "Kette Sampler Wellenform"));
     p.rect_filled(wf_r, theme::ecke_m(), theme::well());
-
-    // Ablage von Sample/Datei direkt auf die Kurzfassung
-    let zieh_leiste = egui::DragAndDrop::payload::<Ziehgut>(&ctx).filter(|g| matches!(&**g, Ziehgut::Sample(_) | Ziehgut::Datei(_)));
-    let maus = ctx.pointer_latest_pos();
-    let dnd_ueber = zieh_leiste.is_some() && maus.is_some_and(|m| wf_r.contains(m));
-    if dnd_ueber {
-        p.rect_stroke(wf_r, theme::ecke_m(), theme::strich_stark(ppp, theme::akzent()), StrokeKind::Inside);
-        if crate::spuren::losgelassen(&ctx) && let Some(gut) = zieh_leiste.as_deref() {
-            match gut {
-                Ziehgut::Sample(s) => {
-                    egui::DragAndDrop::clear_payload(&ctx);
-                    aktion_melden(&ctx, SamplerAktion::SampleLaden { plugin_id: u.plugin_id.to_string(), sample: s.clone(), art: ImportArt::Original });
-                }
-                Ziehgut::Datei(pfad) => {
-                    egui::DragAndDrop::clear_payload(&ctx);
-                    aktion_melden(&ctx, SamplerAktion::DateiLaden { plugin_id: u.plugin_id.to_string(), pfad: pfad.clone(), art: ImportArt::Original });
-                }
-                _ => {}
-            }
-        }
-    }
 
     let kontext = kontext_lesen(&ctx);
     let uebersicht = e.sample.as_ref().and_then(|s| wellenform_laden(&ctx, &s.inhalt, || (kontext.sample_pfad)(s)));
@@ -2745,6 +2883,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
             }
         }
         // Start / Ende direkt ziehen
+        let maus = ctx.pointer_latest_pos();
         let z_id = id.with("marker");
         if wf_resp.hovered() && let Some(pos) = maus && ((pos.x - sx).abs() <= 8.0 || (pos.x - ex).abs() <= 8.0) {
             ctx.set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -2773,7 +2912,7 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut SamplerEinstellung, u: &Umfeld) {
             ctx.data_mut(|d| d.remove::<bool>(z_id));
         }
     } else {
-        p.text(wf_r.center(), Align2::CENTER_CENTER, if dnd_ueber { "Loslassen zum Laden" } else { "Sample ablegen oder klicken" }, theme::schrift(theme::FS_KLEIN), if dnd_ueber { theme::akzent() } else { theme::t_3() });
+        p.text(wf_r.center(), Align2::CENTER_CENTER, "Sample ablegen oder klicken", theme::schrift(theme::FS_KLEIN), theme::t_3());
         if wf_resp.clicked() {
             aktion_melden(&ctx, SamplerAktion::Dateidialog { plugin_id: u.plugin_id.to_string(), art: ImportArt::Original });
         }

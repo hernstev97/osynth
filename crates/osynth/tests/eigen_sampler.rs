@@ -290,3 +290,109 @@ fn bench_projekt_erzeugen() {
     }
     s.speichern(Some("Benchmark 64 Stimmen")).unwrap();
 }
+
+/// Punkt 6 (Feinschliff 0300): Ziehen eines Samples aus der internen OSYNTH-Sample-Bibliothek
+/// direkt auf den `OSYNTH Sampler` (Inline im Geräte-Bereich UND im Popout-Fenster) ersetzt
+/// das Sample in genau diesem Sampler und legt KEINE neue Spur im Arrangement an.
+/// Bestehendes Ablegen auf freier Fläche im Arrangement legt weiterhin eine neue Spur an.
+#[test]
+fn osy99_bibliothek_drag_drop_auf_sampler_inline_und_popout_ohne_neue_spur() {
+    use eframe::egui::{self, pos2, vec2};
+    use egui_kittest::kittest::Queryable;
+
+    let mut a = app();
+    let dir = tempfile::tempdir().unwrap();
+    let bib_dir = dir.path().join("Bibliothek");
+    let bib = osynth::bibliothek::Bibliothek::oeffnen(&bib_dir).unwrap();
+    let alt_wav = bib.samples().join("Drums/kick_alt.wav");
+    let neu_wav = bib.samples().join("Drums/cowbell_neu.wav");
+    std::fs::create_dir_all(alt_wav.parent().unwrap()).unwrap();
+    test_wav_schreiben(&alt_wav, 48_000, 110.0, 0.35, 0.0, 0.5);
+    test_wav_schreiben(&neu_wav, 48_000, 520.0, 0.35, 0.0, 0.5);
+
+    a.h.state_mut().leiste_mut().bibliothek_oeffnen(Some(bib.wurzel()));
+
+    // 1. Genau eine MIDI-Spur mit OSYNTH Sampler anlegen und Start-Sample laden
+    osynth::eigen::sampler::aktion_melden(&a.h.ctx, SamplerAktion::NeueSpurLeer);
+    a.schritte(4);
+    assert_eq!(a.app().projekt().spuren.len(), 1);
+    let pid = a.app().projekt().spuren[0].kanal.geraete[0].id.clone();
+    osynth::eigen::sampler::aktion_melden(
+        &a.h.ctx,
+        SamplerAktion::DateiLaden { plugin_id: pid.clone(), pfad: alt_wav.clone(), art: ImportArt::Original },
+    );
+    a.schritte(4);
+
+    let sampler_datei = |a: &hilfe::Probe| -> Option<String> {
+        let g = a.app().projekt().spuren[0].kanal.geraete[0].eigen.clone()?;
+        let EigenGeraet::Sampler(s) = g else { return None };
+        s.sample.map(|sv| sv.datei)
+    };
+    assert_eq!(sampler_datei(&a).as_deref(), Some("kick_alt.wav"));
+
+    // 2. Sample-Bibliothek links öffnen und „Drums“-Ordner aufklappen
+    a.klick_auf("Samples");
+    a.schritte(4);
+    if a.h.query_all_by_label("cowbell_neu.wav").next().is_none() {
+        a.klick_auf("Drums");
+        a.schritte(4);
+    }
+
+    // 3. Inline-Drop: Sample aus der Bibliothek auf die Inline-Sampler-Karte (Geräte-Bereich,
+    //    sogar auf die Modus-/Kopfzeile außerhalb der Wellenform!) ziehen
+    let von_neu = a.wo("cowbell_neu.wav");
+    let ziel_inline = a.wo("Kette Sample laden");
+    a.ziehen(von_neu, ziel_inline, 12);
+    a.schritte(4);
+    assert_eq!(
+        a.app().projekt().spuren.len(),
+        1,
+        "Drop aus der Bibliothek auf Inline-Sampler darf KEINE neue Spur im Arrangement anlegen"
+    );
+    assert_eq!(
+        sampler_datei(&a).as_deref(),
+        Some("cowbell_neu.wav"),
+        "Inline-Drop muss das Sample im Sampler ersetzen"
+    );
+
+    // 4. Popout-Drop: Sampler-Popout-Fenster öffnen (schwebt mitten über dem Arrangement!)
+    //    und `kick_alt.wav` aus der Bibliothek direkt ins Popout-Fenster fallen lassen
+    a.klick_auf("Fenster öffnen: OSYNTH Sampler");
+    a.schritte(4);
+    assert!(osynth::eigen::ist_offen(&a.h.ctx, &pid));
+
+    let von_alt = a.wo("kick_alt.wav");
+    // Mitte des Sampler-Popout-Fensters liegt geometrisch über dem Arrangement
+    let popout_ziel = a.wo("Filter einschalten") + vec2(0.0, -140.0);
+    a.ziehen(von_alt, popout_ziel, 12);
+    a.schritte(4);
+    assert_eq!(
+        a.app().projekt().spuren.len(),
+        1,
+        "Drop aus der Bibliothek aufs Sampler-Popout darf KEINE neue Spur im Arrangement anlegen"
+    );
+    assert_eq!(
+        sampler_datei(&a).as_deref(),
+        Some("kick_alt.wav"),
+        "Popout-Drop muss das Sample im Sampler ersetzen"
+    );
+
+    // 5. Gegenprobe: Popout schließen; Drop auf leere Arrangement-Fläche legt weiterhin eine neue Spur an
+    osynth::eigen::schliessen(&a.h.ctx, &pid);
+    a.schritte(3);
+    let arr_leer = pos2(a.app().arrangement().x_von(4.0), a.app().arrangement().lineal_y() + 180.0);
+    let von_neu2 = a.wo("cowbell_neu.wav");
+    a.ziehen(von_neu2, arr_leer, 12);
+    a.schritte(4);
+    // Evtl. Tempo-Frage wegklicken
+    if let Some(nein) = a.h.query_all_by_label("Nein").last().map(|n| n.rect().center()) {
+        a.klick(nein);
+        a.schritte(2);
+    }
+    assert_eq!(
+        a.app().projekt().spuren.len(),
+        2,
+        "Drop auf leere Fläche im Arrangement muss weiterhin eine neue Audiospur anlegen"
+    );
+    let _ = egui::Pos2::ZERO;
+}

@@ -1488,6 +1488,9 @@ fn geraet(
     // --- eigene Geräte: Kurzfassung statt der Makroregler (EQ-Kurve, Pegelminderung)
     if pl.eigen.is_some() {
         crate::eigen::kurz(ui, Rect::from_min_max(pos2(koerper.left(), y), koerper.max), pl, engine);
+        if let Some(osynth_modell::EigenGeraet::Sampler(s)) = &pl.eigen {
+            crate::eigen::sampler::kurz_ablage_pruefen(ui, rect, &pl.id, s.sample.is_some());
+        }
         malen::rahmen(&p, rect, theme::RADIUS_M, theme::key_edge());
         if wird_gezogen {
             p.rect_filled(rect, theme::ecke_m(), theme::ZIEH_SCHLEIER);

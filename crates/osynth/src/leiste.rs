@@ -876,18 +876,34 @@ impl Leiste {
                 let p = ui.painter();
                 let zst = theme::Zustand::von(&resp).an(gewaehlt);
                 let pill = r.shrink2(vec2(theme::abstand::XS, 0.0));
-                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
+                let (bg_opt, fg) = theme::knopf_farben(theme::Knopf::Still, zst);
+                if let Some(bg) = bg_opt {
                     p.rect_filled(pill, theme::ecke_m(), bg);
                 }
-                welle(p, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), if spielt { theme::green() } else { theme::t_2() });
+                let icon_f = if spielt {
+                    theme::green()
+                } else if gewaehlt {
+                    fg.gamma_multiply(0.84)
+                } else {
+                    theme::t_2()
+                };
+                welle(p, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), icon_f);
                 let neben = match self.dauern.get(pfad).copied().flatten() {
                     Some(d) => dauer_text(d),
                     None => String::new(),
                 };
                 let nb = malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN));
                 let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + theme::abstand::XXL, r.min.y), pos2(r.max.x - nb - theme::abstand::L - theme::abstand::M, r.max.y));
-                widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), if gewaehlt || zst.hover { theme::t_hi() } else { theme::t() });
-                p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), theme::t_3());
+                let name_f = if gewaehlt {
+                    fg
+                } else if zst.hover {
+                    theme::t_hi()
+                } else {
+                    theme::t()
+                };
+                let neben_f = if gewaehlt { fg.gamma_multiply(0.75) } else { theme::t_3() };
+                widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, name, theme::schrift(theme::FS_TEXT), name_f);
+                p.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, neben, theme::schrift(theme::FS_NEBEN), neben_f);
                 match quelle {
                     Quelle::Projekt(s) => resp.dnd_set_drag_payload(Ziehgut::Sample(s.clone())),
                     Quelle::Bibliothek(p) => resp.dnd_set_drag_payload(Ziehgut::Datei(p.clone())),
@@ -906,7 +922,8 @@ impl Leiste {
                 let p = ui.painter();
                 let zst = theme::Zustand::von(&resp).an(gewaehlt);
                 let pill = r.shrink2(vec2(theme::abstand::XS, 0.0));
-                if let (Some(bg), _) = theme::knopf_farben(theme::Knopf::Still, zst) {
+                let (bg_opt, fg) = theme::knopf_farben(theme::Knopf::Still, zst);
+                if let Some(bg) = bg_opt {
                     p.rect_filled(pill, theme::ecke_m(), bg);
                 }
                 let (ic, neben) = match info {
@@ -928,7 +945,14 @@ impl Leiste {
                     }
                     None => (Icon::Dots, "nicht gefunden".into()),
                 };
-                malen::icon(p, ic, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), theme::ICON_M, if info.is_some() { theme::t_2() } else { theme::t_3() });
+                let icon_f = if gewaehlt {
+                    if info.is_some() { fg.gamma_multiply(0.84) } else { fg.gamma_multiply(0.6) }
+                } else if info.is_some() {
+                    theme::t_2()
+                } else {
+                    theme::t_3()
+                };
+                malen::icon(p, ic, pos2(r.min.x + x_einzug + theme::abstand::M, r.center().y), theme::ICON_M, icon_f);
                 // zu lang („Native Instruments · VST3“): nur das Format
                 let neben = match info {
                     Some(i) if malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN)) > 110.0 => {
@@ -939,9 +963,18 @@ impl Leiste {
                 };
                 let nb = malen::textbreite(p, &neben, theme::schrift(theme::FS_NEBEN)).min(110.0);
                 let name_r = Rect::from_min_max(pos2(r.min.x + x_einzug + theme::abstand::XXL, r.min.y), pos2(r.max.x - nb - theme::abstand::L - theme::abstand::M, r.max.y));
-                let text_f = if info.is_none() { theme::t_3() } else if gewaehlt || zst.hover { theme::t_hi() } else { theme::t() };
+                let text_f = if gewaehlt {
+                    if info.is_some() { fg } else { fg.gamma_multiply(0.72) }
+                } else if info.is_none() {
+                    theme::t_3()
+                } else if zst.hover {
+                    theme::t_hi()
+                } else {
+                    theme::t()
+                };
+                let neben_f = if gewaehlt { fg.gamma_multiply(0.75) } else { theme::t_3() };
                 widgets::text_gekuerzt(p, name_r, Align2::LEFT_CENTER, &name, theme::schrift(theme::FS_TEXT), text_f);
-                widgets::text_gekuerzt(p, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::t_3());
+                widgets::text_gekuerzt(p, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), neben_f);
                 if let Some(i) = info {
                     resp.dnd_set_drag_payload(Ziehgut::Plugin(i.clone()));
                     if resp.drag_started() {

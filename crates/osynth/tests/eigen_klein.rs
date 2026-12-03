@@ -43,20 +43,23 @@ fn fenster_bedienung_rueckgaengig_und_neustart() {
     drehen(&mut a, "Eingang", 60.0);
     drehen(&mut a, "Weichheit", 40.0);
     a.klick_auf("Pegel angleichen: nimmt die Eingangsverstärkung am Ausgang wieder weg");
+    // Gerasterter Chickenhead-Stufenschalter: Linksklick dreht direkt 4× → 8×, vertikales Ziehen auf 16×
     a.klick_auf("Überabtastung: Überabt. 4×");
-    a.klick_auf("Überabt. 16×");
-    a.schritte(3);
+    a.schritte(2);
+    let EigenGeraet::Clipper(c_step) = geraet(&a, 0) else { panic!("Clipper fehlt") };
+    assert_eq!(c_step.ueberabtastung, ClipUeberabtastung::X8, "Linksklick schaltet direkt auf 8× weiter (kein Dropdown)");
+    drehen(&mut a, "Überabtastung: Überabt. 8×", 24.0);
     let EigenGeraet::Clipper(c) = geraet(&a, 0) else { panic!("Clipper fehlt") };
     assert!(c.eingang_db > 3.0, "Eingang nach dem Ziehen: {}", c.eingang_db);
     assert!(c.weichheit > 0.1, "Weichheit nach dem Ziehen: {}", c.weichheit);
     assert!(c.angleichen);
     assert_eq!(c.ueberabtastung, ClipUeberabtastung::X16);
     assert!(a.h.query_all_by_label_contains("Clipper Kennlinie: Weich").next().is_some(), "die Kennlinie zeigt die Form");
-    // Rückgängig nimmt den letzten Schritt zurück (die Überabtastung)
+    // Rückgängig nimmt den letzten Schritt zurück (16× → 8×)
     a.taste(Key::Z, STRG);
     a.schritte(2);
     let EigenGeraet::Clipper(c2) = geraet(&a, 0) else { panic!() };
-    assert_eq!(c2.ueberabtastung, ClipUeberabtastung::X4);
+    assert_eq!(c2.ueberabtastung, ClipUeberabtastung::X8);
     assert!(c2.angleichen && c2.eingang_db == c.eingang_db);
     osynth::eigen::schliessen(&a.h.ctx, &ids[0]);
     a.schritte(2);

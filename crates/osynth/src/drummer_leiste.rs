@@ -83,13 +83,22 @@ impl DrummerListe {
                 let an = stil == markiert;
                 let pa = ui.painter().clone();
                 let z = theme::Zustand::von(&resp).an(an);
-                if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
+                let (bg_opt, fg) = theme::knopf_farben(theme::Knopf::Still, z);
+                if let Some(bg) = bg_opt {
                     pa.rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if an || z.gedrueckt { bg } else { theme::ctl_hover() });
                 }
                 let tempo = tempo_text(stil);
                 let tb = malen::textbreite(&pa, &tempo, theme::schrift(theme::FS_NEBEN));
-                crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.min.x + theme::abstand::L, r.min.y), pos2(r.max.x - tb - 20.0, r.max.y)), Align2::LEFT_CENTER, stil.name(), theme::schrift(theme::FS_TEXT), if an || z.hover { theme::t_hi() } else { theme::t() });
-                pa.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, tempo, theme::schrift(theme::FS_NEBEN), theme::t_3());
+                let name_f = if an {
+                    fg
+                } else if z.hover {
+                    theme::t_hi()
+                } else {
+                    theme::t()
+                };
+                let tempo_f = if an { fg.gamma_multiply(0.75) } else { theme::t_3() };
+                crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.min.x + theme::abstand::L, r.min.y), pos2(r.max.x - tb - 20.0, r.max.y)), Align2::LEFT_CENTER, stil.name(), theme::schrift(theme::FS_TEXT), name_f);
+                pa.text(pos2(r.max.x - theme::abstand::L, r.center().y), Align2::RIGHT_CENTER, tempo, theme::schrift(theme::FS_NEBEN), tempo_f);
                 resp.dnd_set_drag_payload(Ziehgut::Stil(stil));
                 if resp.clicked() {
                     self.gewaehlt = stil;

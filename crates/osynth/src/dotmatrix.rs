@@ -107,7 +107,8 @@ pub fn glyphe_5x7(ch: char) -> (u8, [u8; 7]) {
         '<' => (4, [0x01, 0x02, 0x04, 0x08, 0x04, 0x02, 0x01]),
         '→' => (5, [0x00, 0x04, 0x02, 0x1f, 0x02, 0x04, 0x00]),
         '∞' => (5, [0x00, 0x00, 0x0a, 0x15, 0x0a, 0x00, 0x00]),
-        '#' => (5, [0x0a, 0x1f, 0x0a, 0x0a, 0x1f, 0x0a, 0x00]),
+        '#' | '♯' => (5, [0x0a, 0x1f, 0x0a, 0x0a, 0x1f, 0x0a, 0x00]),
+        '♭' => (4, [0x08, 0x08, 0x08, 0x0e, 0x09, 0x09, 0x0e]),
         'd' => (5, [0x01, 0x01, 0x0d, 0x13, 0x11, 0x13, 0x0d]),
         'k' => (4, [0x08, 0x08, 0x09, 0x0a, 0x0c, 0x0a, 0x09]),
         'z' => (4, [0x00, 0x00, 0x0f, 0x02, 0x04, 0x08, 0x0f]),
@@ -192,24 +193,57 @@ pub fn text_spalten(text: &str, klein: bool) -> usize {
 
 /// Pixelbreite eines Texts bei gegebenem Zellabstand `pitch`.
 pub fn text_breite_px(text: &str, pitch: f32, klein: bool) -> f32 {
+    text_breite_raster(text, pitch, dot_groesse(pitch), klein)
+}
+
+/// Exakte Breite eines Texts für ein bereits eingerastetes `(pitch, dot)`-Raster.
+#[inline]
+pub fn text_breite_raster(text: &str, pitch: f32, dot: f32, klein: bool) -> f32 {
     let cols = text_spalten(text, klein);
     if cols == 0 {
         0.0
     } else {
-        cols as f32 * pitch - (pitch - dot_groesse(pitch))
+        (cols - 1) as f32 * pitch + dot
     }
 }
 
 /// Pixelhöhe einer Zeile (7 Zeilen für 5×7, 5 Zeilen für 3×5).
 #[inline]
 pub fn zeilen_hoehe_px(pitch: f32, klein: bool) -> f32 {
+    zeilen_hoehe_raster(pitch, dot_groesse(pitch), klein)
+}
+
+#[inline]
+fn zeilen_hoehe_raster(pitch: f32, dot: f32, klein: bool) -> f32 {
     let zeilen = if klein { 5.0 } else { 7.0 };
-    zeilen * pitch - (pitch - dot_groesse(pitch))
+    (zeilen - 1.0) * pitch + dot
 }
 
 #[inline]
 fn dot_groesse(pitch: f32) -> f32 {
     (pitch * 0.66).max(1.15)
+}
+
+/// Quantisiert Zellabstand (`pitch`) und Punktgröße (`dot`) auf exakte ganzzahlige
+/// physische Gerätepixel (`ppp = pixels_per_point`). So bleiben alle LED-Punkte auch bei
+/// krummer Skalierung (z. B. 1,7× auf DP-2) gleich groß, gestochen scharf und ohne Moiré.
+#[inline]
+pub fn raster_einrasten(pitch: f32, ppp: f32) -> (f32, f32) {
+    let (pitch_px, dot_px) = raster_px(pitch, ppp);
+    let ppp = ppp.max(0.5);
+    (pitch_px as f32 / ppp, dot_px as f32 / ppp)
+}
+
+#[inline]
+fn raster_px(pitch: f32, ppp: f32) -> (usize, usize) {
+    let ppp = ppp.max(0.5);
+    let pitch_px = (pitch * ppp).round().clamp(2.0, 24.0) as usize;
+    let dot_px = if pitch_px <= 2 {
+        1
+    } else {
+        ((pitch_px as f32 * 0.66).round() as usize).clamp(1, pitch_px - 1)
+    };
+    (pitch_px, dot_px)
 }
 
 /// Kachelbare 16×16-Textur einer einzelnen ausgeschalteten LED-Zelle (1× pro Context erzeugt).
@@ -245,6 +279,34 @@ pub fn hintergrund_textur(ctx: &egui::Context) -> TextureHandle {
     handle
 }
 
+/// Pixelgenaue Nearest-Repeat-Kachel (`pitch_px × pitch_px`, z. B. 4×4 = 64 Bytes VRAM),
+/// sodass unbeleuchtete Hintergrund-LEDs exakt phasengleich auf demselben physischen
+/// Pixelraster sitzen wie die leuchtenden LED-Quads (0 Moiré bei 1,0×, 1,7×, 2,0×).
+fn hintergrund_textur_raster(ctx: &egui::Context, pitch_px: usize, dot_px: usize) -> TextureHandle {
+    let id = Id::unique(("osynth-dotmatrix-raster-v2", pitch_px, dot_px));
+    if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return t;
+    }
+    let bg = theme::oled();
+    let dot = theme::DM_OFF;
+    let mut pixels = vec![bg; pitch_px * pitch_px];
+    for y in 0..dot_px.min(pitch_px) {
+        for x in 0..dot_px.min(pitch_px) {
+            pixels[y * pitch_px + x] = dot;
+        }
+    }
+    let img = ColorImage::new([pitch_px, pitch_px], pixels);
+    let opts = TextureOptions {
+        magnification: TextureFilter::Nearest,
+        minification: TextureFilter::Nearest,
+        wrap_mode: TextureWrapMode::Repeat,
+        mipmap_mode: None,
+    };
+    let handle = ctx.load_texture(format!("osynth-dm-raster-{pitch_px}x{dot_px}"), img, opts);
+    ctx.data_mut(|d| d.insert_temp(id, handle.clone()));
+    handle
+}
+
 /// Zeichnet ein eingelassenes OLED-/Dot-Matrix-Gehäuse mit gekacheltem unbeleuchtetem LED-Raster
 /// (genau 1 Textur-Quad) und feiner 1-px-Fassung. Gibt das nutzbare Innenrechteck zurück.
 pub fn fassung(p: &Painter, ctx: &egui::Context, rect: Rect, pitch: f32) -> Rect {
@@ -252,11 +314,13 @@ pub fn fassung(p: &Painter, ctx: &egui::Context, rect: Rect, pitch: f32) -> Rect
     let r = malen::px_rect(rect, ppp);
     // Tiefschwarzes OLED-Gehäuse (in Nacht-Alu wie Alu-Hell immer #0B0C0E)
     p.rect_filled(r, theme::ecke_m(), theme::oled());
-    let innen = r.shrink(theme::linie(ppp));
+    let innen = malen::px_rect(r.shrink(theme::linie(ppp)), ppp);
     if innen.width() > 2.0 && innen.height() > 2.0 && pitch > 0.5 {
-        let tex = hintergrund_textur(ctx);
-        let u_max = innen.width() / pitch;
-        let v_max = innen.height() / pitch;
+        let (pitch_px, dot_px) = raster_px(pitch, ppp);
+        let pitch_q = pitch_px as f32 / ppp.max(0.5);
+        let tex = hintergrund_textur_raster(ctx, pitch_px, dot_px);
+        let u_max = innen.width() / pitch_q;
+        let v_max = innen.height() / pitch_q;
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(u_max, v_max));
         p.image(tex.id(), innen, uv, theme::WEISS);
     }
@@ -270,14 +334,44 @@ pub fn fassung(p: &Painter, ctx: &egui::Context, rect: Rect, pitch: f32) -> Rect
 /// Bündelt alle leuchtenden LED-Punkte eines Displays in genau einem `egui::Mesh` (1 Draw-Call).
 pub struct MatrixPinsel {
     clip: Rect,
+    anker: Pos2,
+    ppp: f32,
     pitch: f32,
     dot: f32,
+    dot_px: usize,
     mesh: Mesh,
 }
 
 impl MatrixPinsel {
     pub fn neu(clip: Rect, pitch: f32) -> Self {
-        MatrixPinsel { clip, pitch, dot: dot_groesse(pitch), mesh: Mesh::default() }
+        Self::mit_ppp(clip, pitch, 1.0)
+    }
+
+    /// Erzeugt einen physisch pixelgerasteten Pinsel passend zum `Painter` (inkl. 1,7× DP-2).
+    pub fn fuer_painter(p: &Painter, raster_innen: Rect, pitch: f32) -> Self {
+        Self::mit_ppp(raster_innen, pitch, p.pixels_per_point())
+    }
+
+    /// Erzeugt einen Pinsel mit explizitem `pixels_per_point` (für Tests und benutzerdefinierte Skalierung).
+    pub fn mit_ppp(raster_innen: Rect, pitch: f32, ppp: f32) -> Self {
+        let ppp = ppp.max(0.5);
+        let (pitch_px, dot_px) = raster_px(pitch, ppp);
+        let pitch_q = pitch_px as f32 / ppp;
+        let dot_q = dot_px as f32 / ppp;
+        let anker = pos2(malen::px(raster_innen.min.x, ppp), malen::px(raster_innen.min.y, ppp));
+        MatrixPinsel { clip: raster_innen, anker, ppp, pitch: pitch_q, dot: dot_q, dot_px, mesh: Mesh::default() }
+    }
+
+    /// Schrankt den Zeichenbereich ein, behält aber den gemeinsamen LED-Raster-Anker bei.
+    pub fn mit_clip(mut self, clip: Rect) -> Self {
+        self.clip = clip;
+        self
+    }
+
+    #[inline]
+    fn snap_raster(&self, v: f32, base: f32) -> f32 {
+        let k = ((v - base) / self.pitch).round();
+        malen::px(base + k * self.pitch, self.ppp)
     }
 
     #[inline]
@@ -291,20 +385,31 @@ impl MatrixPinsel {
         self.mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    /// Ein einzelner leuchtender LED-Punkt mit hellem Kern (ohne Live-Blur).
+    /// Ein einzelner leuchtender LED-Punkt mit exakt pixelgerastetem Kern (ohne Live-Blur).
     #[inline]
     pub fn punkt(&mut self, x: f32, y: f32, farbe: LedFarbe) {
-        let r = Rect::from_min_size(pos2(x, y), vec2(self.dot, self.dot));
+        let sx = malen::px(x, self.ppp);
+        let sy = malen::px(y, self.ppp);
+        let r = Rect::from_min_size(pos2(sx, sy), vec2(self.dot, self.dot));
         if !self.clip.intersects(r) {
             return;
         }
         let (fill, core) = farbe.farben();
+        // Bei 1-px-Punkten (100-%-DPI) etwas heller mischen, damit die wahrgenommene Leuchtkraft
+        // dem 2×2-/3×3-HiDPI-Raster (1,7× DP-2) exakt entspricht, bei 100 % Ganzpixel-Schärfe.
+        let punkt_farbe = if self.dot_px == 1 && farbe != LedFarbe::Gedimmt {
+            theme::mischen(fill, core, 0.45)
+        } else {
+            fill
+        };
         let rc = r.intersect(self.clip);
-        self.quad(rc, fill);
-        // Heißer Kern nur, wenn der Punkt groß genug ist, damit feine Displays scharf bleiben
-        if self.dot >= 1.8 {
-            let k = (self.dot * 0.42).max(0.8);
-            let kr = Rect::from_center_size(r.center(), vec2(k, k));
+        self.quad(rc, punkt_farbe);
+        // Heißer Kern nur bei mindestens 3 physischen Pixeln Punktbreite, exakt zentriert auf Ganzpixeln
+        if self.dot_px >= 3 {
+            let kern_px = self.dot_px.saturating_sub(2).max(1);
+            let versatz = ((self.dot_px - kern_px) / 2) as f32 / self.ppp;
+            let k = kern_px as f32 / self.ppp;
+            let kr = Rect::from_min_size(pos2(sx + versatz, sy + versatz), vec2(k, k));
             if self.clip.contains_rect(kr) {
                 self.quad(kr, core);
             }
@@ -312,14 +417,14 @@ impl MatrixPinsel {
     }
 
     /// Zeichnet Text in 5×7 (`klein = false`) oder 3×5 (`klein = true`) ins gemeinsame Mesh.
-    /// Gibt die gezeichnete Pixelbreite zurück.
+    /// Gibt die gezeichnete Breite zurück.
     pub fn text(&mut self, text: &str, pos: Pos2, anker: Align2, farbe: LedFarbe, klein: bool) -> f32 {
-        let b = text_breite_px(text, self.pitch, klein);
-        let h = zeilen_hoehe_px(self.pitch, klein);
+        let b = text_breite_raster(text, self.pitch, self.dot, klein);
+        let h = zeilen_hoehe_raster(self.pitch, self.dot, klein);
         let r = anker.anchor_size(pos, vec2(b, h));
-        // Am Zellraster ausrichten (ganze halbe Pixel), damit nichts schwimmt
-        let mut x = (r.min.x * 2.0).round() * 0.5;
-        let y0 = (r.min.y * 2.0).round() * 0.5;
+        // Exakt auf das physische LED-Zellraster einrasten (phasengleich mit Hintergrund-Kachel!)
+        let mut x = self.snap_raster(r.min.x, self.anker.x);
+        let y0 = self.snap_raster(r.min.y, self.anker.y);
         for ch in text.chars() {
             if klein {
                 let (w, rows) = glyphe_3x5(ch);
@@ -357,19 +462,21 @@ impl MatrixPinsel {
     /// Waagerechter LED-Segmentbalken (z. B. Aktivitäts- oder GR-Balken im Limiter-Messblock).
     pub fn balken(&mut self, rect: Rect, anteil: f32, farbe: LedFarbe) {
         let a = anteil.clamp(0.0, 1.0);
-        let spalten = ((rect.width() / self.pitch).floor() as usize).max(1);
+        let x0 = self.snap_raster(rect.min.x, self.anker.x);
+        let spalten = (((rect.max.x - x0) / self.pitch).floor() as usize).max(1);
         let aktiv = (spalten as f32 * a).round() as usize;
-        let y = rect.center().y - self.dot * 0.5;
+        let y = self.snap_raster(rect.center().y - self.dot * 0.5, self.anker.y);
         for i in 0..aktiv.min(spalten) {
-            self.punkt(rect.min.x + i as f32 * self.pitch, y, farbe);
+            self.punkt(x0 + i as f32 * self.pitch, y, farbe);
         }
     }
 
     /// Gepunktete Trennlinie zwischen Zeilen eines Messblocks.
     pub fn trennpunkte(&mut self, x0: f32, x1: f32, y: f32, farbe: LedFarbe) {
-        let mut x = x0;
+        let mut x = self.snap_raster(x0, self.anker.x);
+        let sy = self.snap_raster(y, self.anker.y);
         while x + self.dot <= x1 {
-            self.punkt(x, y, farbe);
+            self.punkt(x, sy, farbe);
             x += self.pitch * 3.0;
         }
     }
@@ -393,12 +500,13 @@ pub fn leiste(
     rechts: &[(&str, LedFarbe)],
 ) {
     let innen = fassung(p, ctx, rect, pitch);
-    let klein = innen.height() < zeilen_hoehe_px(pitch, false) + 4.0;
+    let (pitch_q, dot_q) = raster_einrasten(pitch, p.pixels_per_point());
+    let klein = innen.height() < zeilen_hoehe_raster(pitch_q, dot_q, false) + 4.0;
     let pad = theme::abstand::S;
-    let gap = (pitch * 4.5).max(theme::abstand::M);
+    let gap = (pitch_q * 4.5).max(theme::abstand::M);
     let cy = innen.center().y;
 
-    let mut pinsel = MatrixPinsel::neu(innen.shrink2(vec2(theme::abstand::XXS, 0.0)), pitch);
+    let mut pinsel = MatrixPinsel::fuer_painter(p, innen, pitch).mit_clip(innen.shrink2(vec2(theme::abstand::XXS, 0.0)));
     let mut lx = innen.min.x + pad;
     for &(txt, farbe) in links {
         if txt.is_empty() {
@@ -414,7 +522,7 @@ pub fn leiste(
         if txt.is_empty() {
             continue;
         }
-        let b = text_breite_px(txt, pitch, klein);
+        let b = text_breite_raster(txt, pitch_q, dot_q, klein);
         if rx - b < lx + theme::abstand::XS {
             break;
         }
@@ -451,7 +559,7 @@ pub fn messblock(
     let bereich = Rect::from_min_max(innen.min, pos2(innen.max.x, (innen.max.y - balken_h).max(innen.min.y + 1.0)));
     let zeilen_h = bereich.height() / zeilen.len() as f32;
     let pad = theme::abstand::M;
-    let mut pinsel = MatrixPinsel::neu(innen, pitch);
+    let mut pinsel = MatrixPinsel::fuer_painter(p, innen, pitch);
 
     for (idx, z) in zeilen.iter().enumerate() {
         let y0 = bereich.min.y + idx as f32 * zeilen_h;

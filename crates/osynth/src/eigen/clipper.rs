@@ -164,7 +164,7 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, salz: 
     analog_rack::clip_led_zeile(&p_bg, led_r, (stand.abgeschnitten_db / 12.0).clamp(0.0, 1.0), u.umgangen);
 
     // Höhenaufteilung: unterste Hardware-Zeile + mittlere 4 Bakelit-Potis + verbleibende Glas-Anzeige
-    let unten_h = if eng { 46.0 } else { 54.0 };
+    let unten_h = if eng { 52.0 } else { 60.0 };
     let poti_h = if eng { 74.0 } else { 86.0 };
     let anzeige_top = led_r.bottom() + gap;
     let anzeige_bot = (innen.bottom() - unten_h - gap - poti_h - gap).max(anzeige_top + 42.0);
@@ -247,12 +247,12 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, salz: 
     let unten = Rect::from_min_max(pos2(innen.left(), y_unten), pos2(innen.right(), (y_unten + unten_h).min(innen.bottom())));
     let cy = unten.center().y;
 
-    // 4a. Chickenhead-Drehschalter für Überabtastung
+    // 4a. Gerasterter 6-Stufen-Chickenhead-Drehschalter für Überabtastung (AUS · 2× · 4× · 8× · 16× · 32×)
     let namen: Vec<String> = ClipUeberabtastung::NAMEN.iter().map(|n| if *n == "Aus" { "Überabt. aus".to_string() } else { format!("Überabt. {n}") }).collect();
     let namen_ref: Vec<&str> = namen.iter().map(String::as_str).collect();
-    let kurz_stufen: [&str; 3] = ["AUS", "4×", "16×"];
-    let ch_r = if eng { 10.5 } else { 12.5 };
-    let ch_c = pos2(unten.left() + 38.0, cy - 1.0);
+    let kurz_stufen: [&str; 6] = ["AUS", "2×", "4×", "8×", "16×", "32×"];
+    let ch_r = if eng { 10.5 } else { 12.0 };
+    let ch_c = pos2(unten.left() + 46.0, cy - 1.5);
     if let Some(i) = analog_rack::chickenhead_auswahl(
         ui,
         ch_c,
@@ -262,15 +262,16 @@ fn inhalt(ui: &mut Ui, gesamt: Rect, e: &mut ClipEinstellung, u: &Umfeld, salz: 
         &kurz_stufen,
         &namen_ref,
         e.ueberabtastung as usize,
+        ClipUeberabtastung::X4 as usize,
         &stil,
         false,
     ) {
         e.ueberabtastung = ClipUeberabtastung::aus_index(i);
     }
-    analog_rack::siebdruck(ui.painter(), pos2(ch_c.x, unten.bottom() - 1.0), Align2::CENTER_BOTTOM, "ÜBERABT.", false, &stil, u.umgangen);
+    analog_rack::siebdruck(ui.painter(), pos2(ch_c.x, unten.bottom()), Align2::CENTER_BOTTOM, "ÜBERABT.", false, &stil, u.umgangen);
 
     // 4b. Verchromter Kippschalter „Pegel angleichen“ mit Automation-Naht
-    let kipp_c = pos2(ch_c.x + 56.0, cy);
+    let kipp_c = pos2(ch_c.x + 66.0, cy);
     let ang_gezeigt = super::zeigen(&ctx, u.plugin_id, clip_param::ANGLEICHEN, if e.angleichen { 1.0 } else { 0.0 });
     let ang_an = ang_gezeigt >= 0.5;
     let kipp_resp = analog_rack::kippschalter(

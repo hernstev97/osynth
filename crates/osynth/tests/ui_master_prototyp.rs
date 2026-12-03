@@ -193,3 +193,65 @@ fn dual_theme_live_umschalten_und_framezeiten_im_gemischten_rack() {
         max(&zeiten_hell)
     );
 }
+
+fn rel_luminanz(c: eframe::egui::Color32) -> f32 {
+    let ch = |u: u8| {
+        let s = u as f32 / 255.0;
+        if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(c.r()) + 0.7152 * ch(c.g()) + 0.0722 * ch(c.b())
+}
+
+fn kontrast(a: eframe::egui::Color32, b: eframe::egui::Color32) -> f32 {
+    let la = rel_luminanz(a);
+    let lb = rel_luminanz(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[test]
+fn feinschliff_kontrast_hellclips_rackwell_und_dp2_dotmatrix() {
+    // 1. Selektierte Zeilen (Knopf::Still + an=true) müssen in BEIDEN Themes hohen Kontrast >= 7:1 liefern
+    for thema in [OberflaechenThema::NachtAlu, OberflaechenThema::AluHell] {
+        theme::thema_setzen_ohne_ctx(thema);
+        let (bg, fg) = theme::knopf_farben(theme::Knopf::Still, theme::Zustand::default().an(true));
+        let bg = bg.expect("Aktive Listen-Zeile muss Hintergrund haben");
+        let k = kontrast(bg, fg);
+        assert!(k >= 7.0, "{thema:?}: Kontrast der selektierten Zeile zu niedrig ({k:.2}, bg={bg:?}, fg={fg:?})");
+    }
+
+    // 2. Arrangement-Clips in Alu-Hell: heller luftiger Körper + klarer Kontrast zur Wellenform
+    theme::thema_setzen_ohne_ctx(OberflaechenThema::AluHell);
+    for farbe_idx in 0..8u8 {
+        let spur_c = theme::spurfarbe(farbe_idx);
+        let (kopf_h, koerper_h, inhalt_h) = osynth::arrangement::clip_farben(spur_c, false);
+        assert!(
+            rel_luminanz(koerper_h) > 0.60,
+            "Alu-Hell Clip-Körper (Farbe {farbe_idx}) muss hell und luftig sein (lum={:.2}, {koerper_h:?})",
+            rel_luminanz(koerper_h)
+        );
+        assert!(
+            kontrast(koerper_h, inhalt_h) >= 2.5,
+            "Wellenform/MIDI im Alu-Hell-Clip (Farbe {farbe_idx}) braucht klaren Kontrast ({:.2})",
+            kontrast(koerper_h, inhalt_h)
+        );
+        assert!(kontrast(kopf_h, theme::WEISS) >= 2.0, "Clip-Kopfstreifen trägt gut lesbaren weißen Titel");
+    }
+
+    // 3. Geräte-Rack-Wanne in Alu-Hell ist helles Alu-Steingrau (kein tiefschwarzer Block)
+    let well_hell = theme::rack_well();
+    assert!(rel_luminanz(well_hell) > 0.50, "Alu-Hell rack_well darf nicht schwarz sein: {well_hell:?}");
+    theme::thema_setzen_ohne_ctx(OberflaechenThema::NachtAlu);
+    assert!(rel_luminanz(theme::rack_well()) < 0.05, "Nacht-Alu rack_well bleibt tiefdunkel");
+
+    // 4. DP-2 1,7× Pixel-Snapping der Dot-Matrix: exakte ganzzahlige physische Pixel ohne Moiré
+    for ppp in [1.0f32, 1.5, 1.7, 2.0] {
+        let (pitch_q, dot_q) = dotmatrix::raster_einrasten(2.12, ppp);
+        let pitch_px = pitch_q * ppp;
+        let dot_px = dot_q * ppp;
+        assert!((pitch_px - pitch_px.round()).abs() < 1e-4, "ppp={ppp}: pitch_px nicht ganzzahlig: {pitch_px}");
+        assert!((dot_px - dot_px.round()).abs() < 1e-4, "ppp={ppp}: dot_px nicht ganzzahlig: {dot_px}");
+        let pitch_i = pitch_px.round() as usize;
+        let dot_i = dot_px.round() as usize;
+        assert!(dot_i >= 1 && dot_i <= pitch_i - 1, "ppp={ppp}: mindestens 1 px Abstand nötig ({dot_i}/{pitch_i})");
+    }
+}

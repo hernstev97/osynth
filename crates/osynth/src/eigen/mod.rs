@@ -510,16 +510,20 @@ pub fn fenster_zeigen(ctx: &egui::Context, projekt: &mut Projekt, status: &Statu
         if f.start == egui::Vec2::ZERO {
             f.start = offen(ctx, |o| o.groessen.get(&art).copied()).unwrap_or_else(|| grundgroesse(art));
         }
-        if f.aktiv || !eingebettet {
+        // OSYNTH Sampler bleibt eingebettet im Hauptfenster, damit internes Drag & Drop aus der
+        // Sample-Bibliothek, Clip-Ziehen aus dem Arrangement und Wayland-Dateiablage ohne
+        // Wayland-Pointer-Grab-Schranke zwischen OS-Fenstern zuverlässig funktionieren.
+        let eingebettet_dies = eingebettet || art == EigenArt::Sampler;
+        if f.aktiv || !eingebettet_dies {
             offen(ctx, |o| {
-                if eingebettet {
+                if eingebettet_dies {
                     o.tastatur = Some(f.plugin_id.clone());
                 }
             });
         }
         let titel = titel(pl, &kanal_name);
-        let mut daten = Inhalt { pl, kanal_name: &kanal_name, kanal_farbe, sc_wahl: &sc_wahl, status, geteilt: geteilt.as_deref(), schliessbar: eingebettet, instanzen: &alle_eqs };
-        let zu = if eingebettet { fenster_eingebettet(ctx, &mut f, art, &titel, &mut daten) } else { fenster_viewport(ctx, &mut f, art, &titel, &mut daten, &mut weiter) };
+        let mut daten = Inhalt { pl, kanal_name: &kanal_name, kanal_farbe, sc_wahl: &sc_wahl, status, geteilt: geteilt.as_deref(), schliessbar: eingebettet_dies, instanzen: &alle_eqs };
+        let zu = if eingebettet_dies { fenster_eingebettet(ctx, &mut f, art, &titel, &mut daten) } else { fenster_viewport(ctx, &mut f, art, &titel, &mut daten, &mut weiter) };
         f.nach_vorn = false;
         // externes Spektrum: Der Analyzer der gewählten Instanz läuft mit, solange dieses Fenster
         // sie zeigt; danach schaltet er ab, wenn sie kein eigenes Fenster offen hat

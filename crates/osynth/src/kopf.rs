@@ -199,13 +199,13 @@ impl Kopf {
         presp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Projektmenü: {titel}")));
         let projekt_offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&presp));
         let pz = theme::Zustand::von(&presp).an(projekt_offen);
-        let (pbg, _) = theme::knopf_farben(theme::Knopf::Still, pz);
+        let (pbg, pfg) = theme::knopf_farben(theme::Knopf::Still, pz);
         if let Some(bg) = pbg {
             p.rect_filled(pr, theme::ecke_m(), bg);
         }
         let tx = pr.min.x + theme::abstand::M;
-        p.text(pos2(tx, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(theme::FS_BASIS), theme::t_hi());
-        malen::icon(&p, Icon::Chevron, pos2(tx + tb + theme::abstand::XS + theme::ICON_S / 2.0, cy), theme::ICON_S, if pz.hover || pz.an { theme::t_2() } else { theme::t_3() });
+        p.text(pos2(tx, cy), Align2::LEFT_CENTER, &titel, theme::schrift_semibold(theme::FS_BASIS), if projekt_offen { pfg } else { theme::t_hi() });
+        malen::icon(&p, Icon::Chevron, pos2(tx + tb + theme::abstand::XS + theme::ICON_S / 2.0, cy), theme::ICON_S, if projekt_offen { pfg.gamma_multiply(0.84) } else if pz.hover { theme::t_2() } else { theme::t_3() });
         let (zeit, arbeitet) = (d.sitzung.projektzeit(), d.sitzung.zeit_arbeitet(std::time::Instant::now()));
         self.projektmenue(&presp, &mut d.sitzung.projekt.titel, d.zuletzt, d.aktionen, zeit, arbeitet);
         x = pr.max.x + theme::abstand::S;
@@ -365,7 +365,7 @@ impl Kopf {
             rx - r_gap - pegel_b - theme::abstand::S
         };
         let oled_r = Rect::from_min_max(pos2(oled_links, cy - 22.0), pos2(rechts_ende, cy + 22.0));
-        let oled_innen = dotmatrix::fassung(&p, ui.ctx(), oled_r, 2.0);
+        let oled_innen = dotmatrix::fassung(&p, ui.ctx(), oled_r, 1.9);
         // Trennlinie zwischen Pegel und CPU im OLED-Statusdisplay
         malen::vlinie(&p, rx - r_gap * 0.5, oled_innen.min.y + 4.0, oled_innen.max.y - 4.0, theme::oled_bezel());
         // CPU als scharfe 5×7 Dot-Matrix oben + saubere Klein-Typo „CPU · max …“ darunter
@@ -377,7 +377,7 @@ impl Kopf {
         } else {
             LedFarbe::Weiss
         };
-        let mut cpu_pinsel = MatrixPinsel::neu(cpu_bereich, 1.9);
+        let mut cpu_pinsel = MatrixPinsel::fuer_painter(&p, oled_innen, 1.9).mit_clip(cpu_bereich);
         cpu_pinsel.text(&cpu_kurz, pos2(cpu_bereich.center().x, cpu_bereich.min.y + 12.0), Align2::CENTER_CENTER, cpu_led, false);
         cpu_pinsel.zeichnen(&p);
         let cpu_sub = format!("CPU · {}", spitze.to_uppercase());
@@ -661,7 +661,7 @@ impl Kopf {
             p.text(pos2(links.x, ly), Align2::LEFT_CENTER, "LUFS", theme::schrift_semibold(theme::FS_MIKRO), theme::OLED_DIM);
         }
         let clip_r = Rect::from_min_max(pos2(links.x, links.y), pos2(links.x + breite, links.y + 20.0));
-        let mut pinsel = MatrixPinsel::neu(clip_r, 1.5);
+        let mut pinsel = MatrixPinsel::fuer_painter(p, clip_r, 1.5);
         pinsel.text(&lufs_val, pos2(links.x + breite, ly), Align2::RIGHT_CENTER, LedFarbe::Weiss, false);
         pinsel.zeichnen(p);
     }
@@ -741,7 +741,7 @@ impl Kopf {
         // Oben: Schild + Grenze in 5×7 Dot-Matrix, darunter klare Klein-Typo „SCHUTZ“
         let schild_x = bereich.min.x + theme::ICON_M * 0.5 + 2.0;
         malen::icon(p, Icon::Shield, pos2(schild_x, cy - 6.0), theme::ICON_M, theme::DM_GREEN);
-        let mut sp = MatrixPinsel::neu(bereich, 1.8);
+        let mut sp = MatrixPinsel::fuer_painter(p, bereich, 1.9);
         let dm_text = if kompakt { dm_wert } else { format!("{dm_wert} dB") };
         sp.text(&dm_text, pos2(bereich.max.x - 2.0, cy - 6.0), Align2::RIGHT_CENTER, LedFarbe::Gruen, false);
         sp.zeichnen(p);
@@ -765,9 +765,11 @@ impl Kopf {
         let ppp = p.pixels_per_point();
         let karte_vorher = projekt.zeitkarte();
         let r = malen::px_rect(Rect::from_min_size(pos2(links.x, links.y - 22.0), vec2(l.breite, 44.0)), ppp);
-        let innen = dotmatrix::fassung(p, ui.ctx(), r, 2.2);
+        let innen = dotmatrix::fassung(p, ui.ctx(), r, l.pitch);
         let wert_y = innen.min.y + 13.0;
         let etikett_y = innen.max.y - 7.0;
+        // Alle leuchtenden LEDs des Haupt-LCDs phasengleich in genau 1 Mesh (1 Draw-Call)
+        let mut pinsel = MatrixPinsel::fuer_painter(p, innen, l.pitch);
         let mut x = r.min.x;
         for (bi, block) in l.bloecke.iter().enumerate() {
             if bi > 0 {
@@ -776,11 +778,11 @@ impl Kopf {
             let mut cx = x + l.rand / 2.0;
             for (zi, z) in block.zellen.iter().enumerate() {
                 let mitte = cx + z.breite / 2.0;
-                let feld = match (bi, zi) {
-                    (0, _) => Some(Feld::Position),
-                    (2, 0) => Some(Feld::Tempo),
-                    (2, 1) => Some(Feld::Taktart),
-                    (2, 3) => Some(Feld::Varispeed),
+                let feld = match bi {
+                    0 => Some(Feld::Position),
+                    2 => Some(Feld::Tempo),
+                    3 => Some(Feld::Taktart),
+                    5 => Some(Feld::Varispeed),
                     _ => None,
                 };
                 let zr = Rect::from_min_max(pos2(cx - theme::abstand::XS, r.min.y), pos2(cx + z.breite + theme::abstand::XS, r.max.y));
@@ -838,43 +840,42 @@ impl Kopf {
                         }
                     }
                 } else if !(feld == Some(Feld::Position) && self.bearbeiten.as_ref().is_some_and(|b| b.0 == Feld::Position)) {
-                    let mut pinsel = MatrixPinsel::neu(innen, z.pitch);
                     pinsel.text(&z.wert, pos2(mitte, wert_y), Align2::CENTER_CENTER, z.led, false);
-                    pinsel.zeichnen(p);
                 }
                 // Unter-Beschriftungen als gestochen scharfe Klein-Typo direkt darunter (optimale Lesbarkeit)
                 malen::text_gesperrt(p, pos2(mitte, etikett_y), Align2::CENTER_CENTER, &z.etikett, theme::schrift_semibold(theme::FS_MIKRO), theme::OLED_DIM, 0.7);
                 // Bedienung
                 let zid = Id::unique(("lcd", bi, zi));
-                match (bi, zi) {
-                    (0, _) => {
+                match bi {
+                    0 => {
                         let resp = ui.interact(zr, zid, Sense::click()).on_hover_text("Doppelklick: Position eingeben");
                         if resp.double_clicked() {
                             let tp = raster::takt_position(st.position, &projekt.zeitkarte());
                             self.bearbeiten = Some((Feld::Position, format!("{} {} {} {}", tp.takt, tp.schlag, tp.teil, tp.tick), true));
                         }
                     }
-                    (2, 0) | (2, 1) => {
-                        let tipp = if zi == 0 {
+                    2 | 3 => {
+                        let ist_tempo = bi == 2;
+                        let tipp = if ist_tempo {
                             "Tempo an der Abspielposition. Ziehen: ändern (Umschalt fein), Doppelklick: eingeben"
                         } else {
                             "Taktart an der Abspielposition. Links ziehen: Zähler, rechts ziehen: Nenner, Doppelklick: eingeben"
                         };
                         let resp = ui.interact(zr, zid, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeVertical).on_hover_text(tipp);
-                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, if zi == 0 { "Tempo" } else { "Taktart" }));
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::SpinButton, true, if ist_tempo { "Tempo" } else { "Taktart" }));
                         if resp.drag_started() {
                             self.zieh_rest = 0.0;
                             // Taktart: links vom Schrägstrich der Zähler, rechts der Nenner (OSY-23)
-                            self.zieh_nenner = zi == 1 && resp.interact_pointer_pos().is_some_and(|m| m.x > mitte);
+                            self.zieh_nenner = !ist_tempo && resp.interact_pointer_pos().is_some_and(|m| m.x > mitte);
                         }
                         if resp.dragged() {
                             let fein = ui.input(|i| i.modifiers.shift);
                             self.zieh_rest -= resp.drag_delta().y;
-                            let schritt = if zi == 0 { if fein { 10.0 } else { 3.0 } } else { 8.0 };
+                            let schritt = if ist_tempo { if fein { 10.0 } else { 3.0 } } else { 8.0 };
                             while self.zieh_rest.abs() >= schritt {
                                 let s = self.zieh_rest.signum();
                                 self.zieh_rest -= s * schritt;
-                                if zi == 0 {
+                                if ist_tempo {
                                     let d = if fein { 0.1 } else { 1.0 };
                                     let alt = zeitfeld::tempo_wert(projekt, st.position);
                                     zeitfeld::tempo_setzen(projekt, st.position, ((alt + s as f64 * d) * 100.0).round().clamp(2000.0, 40000.0) / 100.0);
@@ -887,12 +888,12 @@ impl Kopf {
                         if resp.double_clicked() {
                             let zk = projekt.zeitkarte();
                             let ta = zk.taktart_bei(st.position.max(0.0));
-                            let t = if zi == 0 { tempo_text(zeitfeld::tempo_wert(projekt, st.position)) } else { format!("{}/{}", ta.zaehler, ta.nenner) };
-                            self.bearbeiten = Some((if zi == 0 { Feld::Tempo } else { Feld::Taktart }, t, true));
+                            let t = if ist_tempo { tempo_text(zeitfeld::tempo_wert(projekt, st.position)) } else { format!("{}/{}", ta.zaehler, ta.nenner) };
+                            self.bearbeiten = Some((if ist_tempo { Feld::Tempo } else { Feld::Taktart }, t, true));
                         }
                     }
-                    (2, 3) => self.varispeed(ui, zr, zid, projekt, st),
-                    (2, 2) => {
+                    5 => self.varispeed(ui, zr, zid, projekt, st),
+                    4 => {
                         let resp = ui.interact(zr, zid, Sense::click());
                         egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::S).show(|ui| {
                             ui.spacing_mut().item_spacing = vec2(theme::abstand::XXS, theme::abstand::XXS);
@@ -929,6 +930,7 @@ impl Kopf {
             }
             x += block.breite;
         }
+        pinsel.zeichnen(p);
         // Logic: Clips, die in Echtzeit laufen, behalten bei einer Tempoänderung ihre Dauer
         zeitfeld::clips_nachfuehren(projekt, &karte_vorher);
     }
@@ -938,7 +940,6 @@ impl Kopf {
 struct Zelle {
     wert: String,
     etikett: String,
-    pitch: f32,
     breite: f32,
     led: LedFarbe,
 }
@@ -952,52 +953,62 @@ struct Block {
 struct Lcd {
     bloecke: Vec<Block>,
     breite: f32,
+    /// Einheitlicher LED-Zellabstand des gesamten Haupt-Displays
+    pitch: f32,
     /// Rand eines Blocks links und rechts zusammen
     rand: f32,
 }
 
 impl Lcd {
     fn messen(p: &egui::Painter, projekt: &osynth_modell::Projekt, st: &Status, eng: bool) -> Lcd {
-        // Position, Zeit, Tempo und Taktart an der Abspielposition (OSY-23)
+        // Position, Zeit, Tempo, Taktart, Tonart und Varispeed an der Abspielposition (OSY-23)
+        let ppp = p.pixels_per_point();
         let zk = projekt.zeitkarte();
         let tp = raster::takt_position(st.position, &zk);
         let hier = st.position.max(0.0);
         let taktart = zk.taktart_bei(hier);
-        let zelle = |wert: String, etikett: &str, pitch: f32, muster: &str, led: LedFarbe| {
-            let mb = dotmatrix::text_breite_px(muster, pitch, false);
+        // Einheitliches physisches LED-Raster für alle 6 Blöcke (1,0× wie 1,7× DP-2 ohne Moiré)
+        let pitch_wunsch = if eng { 1.85 } else { 2.12 };
+        let (pitch_q, dot_q) = dotmatrix::raster_einrasten(pitch_wunsch, ppp);
+        let zelle = |wert: String, etikett: &str, muster: &str, led: LedFarbe| {
+            let mb = dotmatrix::text_breite_raster(muster, pitch_q, dot_q, false);
+            let wb = dotmatrix::text_breite_raster(&wert, pitch_q, dot_q, false);
             let eb = malen::textbreite(p, &etikett.to_uppercase(), theme::schrift_semibold(theme::FS_MIKRO)) + 0.7 * etikett.len() as f32;
-            Zelle { wert, etikett: etikett.to_uppercase(), pitch, breite: mb.max(eb).ceil(), led }
+            Zelle { wert, etikett: etikett.to_uppercase(), breite: mb.max(wb).max(eb).ceil() + 2.0, led }
         };
         let pos_led = if st.nimmt_auf { LedFarbe::Rot } else { LedFarbe::Weiss };
-        let (p_pos, p_zeit, p_tempo, p_meta) = if eng { (2.1, 1.92, 2.1, 1.92) } else { (2.4, 2.05, 2.4, 2.1) };
-        // Feste Musterbreiten, damit die Anzeige beim Abspielen und Ändern von Tempo, Taktart,
-        // Tonart oder Varispeed niemals springt
+        // Feste Musterbreiten und reine 5×7-Großbuchstaben (z. B. FIS-MOLL), damit nichts
+        // klebt, überlappt oder beim Abspielen springt
         let pos = vec![
-            zelle(tp.takt.to_string(), "Takt", p_pos, "000", pos_led),
-            zelle(tp.schlag.to_string(), "Schlag", p_pos, "00", pos_led),
-            zelle(tp.teil.to_string(), "Teil", p_pos, "00", pos_led),
-            zelle(tp.tick.to_string(), "Tick", p_pos, "000", pos_led),
+            zelle(tp.takt.to_string(), "Takt", "000", pos_led),
+            zelle(tp.schlag.to_string(), "Schlag", "00", pos_led),
+            zelle(tp.teil.to_string(), "Teil", "00", pos_led),
+            zelle(tp.tick.to_string(), "Tick", "000", pos_led),
         ];
-        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", p_zeit, "0:00:00,000", LedFarbe::Weiss)];
-        let ton = vec![
-            zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "BPM", p_tempo, "000,0", LedFarbe::Orange),
-            zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", p_meta, "12/8", LedFarbe::Weiss),
-            zelle(projekt.tonart.clone().unwrap_or_else(|| "–".into()), "Tonart", p_meta, "F-Moll", LedFarbe::Weiss),
-            // Varispeed (OSY-22): aus = gedimmt, an = Signal-Orange; feste Breite
-            {
-                let v = &projekt.varispeed;
-                let (wert, led) = if v.an { (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)), LedFarbe::Orange) } else { ("AUS".to_string(), LedFarbe::Gedimmt) };
-                zelle(wert, "Varispeed", p_zeit, "-50,00 %", led)
-            },
-        ];
-        let mut bloecke = Vec::new();
-        let (rand, abstaende) = if eng { (theme::abstand::L, [theme::abstand::S, theme::abstand::M, theme::abstand::M]) } else { (theme::abstand::XL, [theme::abstand::M, theme::abstand::L, theme::abstand::L]) };
-        for (zellen, abstand) in [pos, zeit, ton].into_iter().zip(abstaende) {
-            let inhalt: f32 = zellen.iter().map(|z| z.breite).sum::<f32>() + abstand * (zellen.len() - 1) as f32;
+        let zeit = vec![zelle(raster::zeit_text(zk.sekunde(st.position)), "Zeit", "0:00:00,000", LedFarbe::Weiss)];
+        let bpm = vec![zelle(tempo_text((zk.tempo_bei(hier) * 10.0).round() / 10.0), "BPM", "000,0", LedFarbe::Orange)];
+        let takt_art = vec![zelle(format!("{}/{}", taktart.zaehler, taktart.nenner), "Taktart", "12/8", LedFarbe::Weiss)];
+        let tonart_wert = projekt.tonart.as_deref().map(str::to_uppercase).unwrap_or_else(|| "–".into());
+        let tonart = vec![zelle(tonart_wert, "Tonart", "FIS-MOLL", LedFarbe::Weiss)];
+        let varispeed = {
+            let v = &projekt.varispeed;
+            let (wert, led) = if v.an {
+                (zeitfeld::varispeed_text(v, zk.tempo_bei(hier)).to_uppercase(), LedFarbe::Orange)
+            } else {
+                ("AUS".to_string(), LedFarbe::Gedimmt)
+            };
+            vec![zelle(wert, "Varispeed", "+12,00 HT", led)]
+        };
+        let rand = if eng { 14.0 } else { 18.0 };
+        let pos_abstand = if eng { 6.0 } else { 8.0 };
+        let mut bloecke = Vec::with_capacity(6);
+        for (i, zellen) in [pos, zeit, bpm, takt_art, tonart, varispeed].into_iter().enumerate() {
+            let abstand = if i == 0 { pos_abstand } else { 0.0 };
+            let inhalt: f32 = zellen.iter().map(|z| z.breite).sum::<f32>() + abstand * (zellen.len().saturating_sub(1)) as f32;
             bloecke.push(Block { breite: inhalt + rand, zellen, abstand });
         }
         let breite = bloecke.iter().map(|b| b.breite).sum();
-        Lcd { bloecke, breite, rand }
+        Lcd { bloecke, breite, pitch: pitch_wunsch, rand }
     }
 }
 

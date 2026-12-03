@@ -864,10 +864,16 @@ pub fn schalter(ui: &mut Ui, rect: Rect, id: Id, art: Schalter, an: bool) -> Res
 pub fn auswahlfeld(ui: &mut Ui, rect: Rect, id: Id, text: &str) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     let offen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let (bg, _) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(offen));
+    let (bg, kfg) = theme::knopf_farben(theme::Knopf::Normal, theme::Zustand::von(&resp).an(offen));
     let p = ui.painter();
     p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
-    let fg = if offen || resp.hovered() { theme::t() } else { theme::t_2() };
+    let fg = if offen {
+        kfg
+    } else if resp.hovered() {
+        theme::t()
+    } else {
+        theme::t_2()
+    };
     text_gekuerzt(p, rect.shrink2(vec2(theme::abstand::XS, 0.0)), Align2::CENTER_CENTER, text, theme::schrift(theme::FS_NEBEN), fg);
     resp
 }

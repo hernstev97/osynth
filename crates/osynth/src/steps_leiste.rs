@@ -126,7 +126,8 @@ impl StepsListe {
         let gewaehlt = self.gewaehlt.as_deref() == Some(m.id.as_str());
         let pa = ui.painter().clone();
         let z = theme::Zustand::von(&resp).an(gewaehlt);
-        if let Some(bg) = theme::knopf_farben(theme::Knopf::Still, z).0 {
+        let (bg_opt, fg) = theme::knopf_farben(theme::Knopf::Still, z);
+        if let Some(bg) = bg_opt {
             pa.rect_filled(r.shrink2(vec2(theme::abstand::XS, 1.0)), theme::ecke_m(), if gewaehlt || z.gedrueckt { bg } else { theme::ctl_hover() });
         }
         let (neben, farbe) = spur_text(p, m);
@@ -137,8 +138,16 @@ impl StepsListe {
         if self.umbenennen.as_ref().is_some_and(|(id, _, _)| id == &m.id) {
             self.umbenennen_feld(ui, name_r.expand2(vec2(theme::abstand::S, -3.0)), aktionen);
         } else {
-            crate::widgets::text_gekuerzt(&pa, name_r, Align2::LEFT_CENTER, &m.name, theme::schrift(theme::FS_TEXT), if gewaehlt || z.hover { theme::t_hi() } else { theme::t() });
-            crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), theme::t_3());
+            let name_f = if gewaehlt {
+                fg
+            } else if z.hover {
+                theme::t_hi()
+            } else {
+                theme::t()
+            };
+            let neben_f = if gewaehlt { fg.gamma_multiply(0.75) } else { theme::t_3() };
+            crate::widgets::text_gekuerzt(&pa, name_r, Align2::LEFT_CENTER, &m.name, theme::schrift(theme::FS_TEXT), name_f);
+            crate::widgets::text_gekuerzt(&pa, Rect::from_min_max(pos2(r.max.x - nb - theme::abstand::L, r.min.y), pos2(r.max.x - theme::abstand::L, r.max.y)), Align2::RIGHT_CENTER, &neben, theme::schrift(theme::FS_NEBEN), neben_f);
         }
         resp.dnd_set_drag_payload(Ziehgut::Muster(Some(m.id.clone())));
         if resp.double_clicked() {

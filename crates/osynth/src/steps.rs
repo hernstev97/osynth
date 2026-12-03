@@ -535,7 +535,12 @@ pub fn clip_vorschau(pa: &Painter, cr: Rect, c: &Clip, m: &Muster, px_pro_schlag
                 }
                 let deck = if hoerbar { 0.45 + 0.5 * s.anschlag as f32 / 127.0 } else { 0.25 };
                 let r = malen::px_rect(Rect::from_min_size(pos2(x, y), vec2(b.min((xe - x).max(1.0)), h)), ppp);
-                pa.rect_filled(r, 0.0, theme::WEISS.gamma_multiply(deck));
+                let step_f = if theme::ist_hell() {
+                    theme::t_hi().gamma_multiply(deck * 0.78)
+                } else {
+                    theme::WEISS.gamma_multiply(deck)
+                };
+                pa.rect_filled(r, 0.0, step_f);
             }
         }
     }
