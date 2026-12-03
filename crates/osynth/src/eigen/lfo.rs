@@ -594,7 +594,9 @@ pub fn kurz(ui: &mut Ui, rect: Rect, e: &mut LfoEinstellung, u: &Umfeld) {
 /// Großes Detail-Popout-Fenster des OSYNTH LFO-Tools.
 pub fn fenster(ui: &mut Ui, e: &mut LfoEinstellung, u: &Umfeld) {
     let id = Id::unique(("osynth-lfo-fenster", u.plugin_id));
-    let gesamt = ui.max_rect().shrink(theme::abstand::XL);
+    let aussen = ui.max_rect();
+    ui.painter().rect_filled(aussen, 0.0, theme::panel());
+    let gesamt = aussen.shrink(theme::abstand::XL);
     if gesamt.width() < 420.0 || gesamt.height() < 260.0 {
         return;
     }
