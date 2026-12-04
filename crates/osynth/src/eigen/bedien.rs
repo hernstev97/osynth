@@ -245,7 +245,7 @@ pub fn auswahl(ui: &mut Ui, rect: Rect, id: Id, name: &str, namen: &[&str], aktu
     p.rect_filled(rect, theme::ecke_m(), bg.unwrap_or(theme::ctl()));
     let pfeil = Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(theme::ICON_S, theme::ICON_S));
     widgets::text_gekuerzt(p, Rect::from_x_y_ranges(rect.left() + theme::abstand::M..=pfeil.left() - theme::abstand::XXS, rect.y_range()), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_TEXT), fg);
-    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if offen { fg } else if z.hover { theme::t_hi() } else { theme::t_2() });
     let mut wahl = None;
     egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(rect.width().max(156.0)).show(|ui| {
         malen::menue_buendig(ui);
@@ -273,8 +273,223 @@ pub fn eintrag(ui: &mut Ui, text: &str, gewaehlt: bool) -> Response {
     if gewaehlt {
         haken(p, pos2(rect.left() + theme::abstand::L, rect.center().y), theme::akzent());
     }
-    p.text(pos2(rect.left() + 26.0, rect.center().y), Align2::LEFT_CENTER, text, theme::schrift(theme::FS_BASIS), if gewaehlt || z.hover || z.gedrueckt { theme::t_hi() } else { theme::t() });
+    let text_r = Rect::from_x_y_ranges((rect.left() + 26.0)..=(rect.right() - theme::abstand::S).max(rect.left() + 30.0), rect.y_range());
+    widgets::text_gekuerzt(
+        p,
+        text_r,
+        Align2::LEFT_CENTER,
+        text,
+        theme::schrift(theme::FS_BASIS),
+        if gewaehlt || z.hover || z.gedrueckt { theme::t_hi() } else { theme::t() },
+    );
     resp
+}
+
+/// Ein Eintrag im kategorisierten Zwei-Spalten-Preset-Browser ([`kategorie_preset_popup`]).
+#[derive(Clone, Copy, Debug)]
+pub struct PresetEintrag<'a> {
+    /// Eindeutiger kanonischer Preset-Name (wird bei Klick zurückgegeben)
+    pub name: &'a str,
+    /// Kategoriename (entspricht einem Element aus `gruppen`)
+    pub gruppe: &'a str,
+    /// Kurzer Anzeigename in der rechten Spalte
+    pub kurz: &'a str,
+}
+
+/// Gemeinsamer Zwei-Spalten-Preset-Browser für alle eigenen Plugins mit kategorisierten
+/// Werks-Presets (`Raumhall`, `Echo`, `L-Faux` sowie kommende Effekte).
+///
+/// Beide Spalten liegen nebeneinander in einem **einzigen** `egui::Popup`-Container:
+/// * **Linke Spalte:** feste Kategorien-Liste (Hover oder Klick wechselt sofort die rechte Spalte).
+/// * **Rechte Spalte:** zugehörige Presets in einer `ScrollArea` direkt daneben; Klick lädt das
+///   Preset und schließt das Popup. `Esc` und Außenklick schließen sauber.
+///
+/// Dadurch überdeckt die Preset-Spalte die Kategorien-Spalte niemals — weder im Popout-Fenster
+/// noch ganz rechts im Inline-Geräte-Rack, in `Nacht-Alu` wie in `Alu-Hell`.
+pub fn kategorie_preset_popup<'a>(
+    resp: &Response,
+    id: Id,
+    titel: &str,
+    gruppen: &[&'a str],
+    eintraege: &[PresetEintrag<'a>],
+    aktiv_name: &str,
+) -> Option<&'a str> {
+    if gruppen.is_empty() {
+        return None;
+    }
+    let ctx = resp.ctx.clone();
+    let popup_id = egui::Popup::default_response_id(resp);
+    let offen = egui::Popup::is_id_open(&ctx, popup_id);
+    let kat_id = id.with("kat-browser-idx");
+
+    let aktiv_gruppe_idx = eintraege
+        .iter()
+        .find(|e| e.name == aktiv_name)
+        .and_then(|e| gruppen.iter().position(|&g| g == e.gruppe))
+        .unwrap_or(0);
+
+    // Beim Schließen zurücksetzen, damit das Menü beim nächsten Öffnen stets auf der aktiven Kategorie startet
+    if !offen {
+        ctx.data_mut(|d| d.remove::<usize>(kat_id));
+    }
+
+    let vp = ctx.content_rect();
+    let gesamt_b = (vp.width() - theme::abstand::XL).clamp(320.0, 464.0);
+    // Innenbreite abzüglich menue_rahmen()-Ränder (2 * 6 px)
+    let innen_b = (gesamt_b - 2.0 * theme::abstand::M).max(296.0);
+    let trenner_b = theme::abstand::L;
+    let kat_b = (innen_b * 0.46).clamp(150.0, 208.0);
+    let preset_b = (innen_b - kat_b - trenner_b).max(132.0);
+    let max_liste_h = (vp.height() - 96.0).clamp(156.0, 312.0);
+    let titel_h = theme::H_M;
+
+    // Ausrichtung passend zur Lage im Viewport wählen (rechtsbündig, wenn linksbündig rechts anstoßen würde)
+    let passt_rechts = resp.rect.left() + gesamt_b <= vp.right() - theme::abstand::M;
+    let ausrichtungen = if passt_rechts {
+        [egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START, egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_END]
+    } else {
+        [egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_END, egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START]
+    };
+
+    let mut wahl: Option<&'a str> = None;
+    egui::Popup::menu(resp)
+        .frame(malen::menue_rahmen())
+        .gap(theme::abstand::XS)
+        .align(ausrichtungen[0])
+        .align_alternatives(&ausrichtungen[1..])
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(gesamt_b)
+        .show(|ui| {
+            malen::menue_buendig(ui);
+            let mut angezeigt_idx = ctx
+                .data(|d| d.get_temp::<usize>(kat_id))
+                .filter(|&i| i < gruppen.len())
+                .unwrap_or(aktiv_gruppe_idx);
+            let mut neu_idx = angezeigt_idx;
+            let mut trenner_x = 0.0f32;
+            let links_h = titel_h + (gruppen.len() as f32) * theme::H_M;
+
+            let zeile = ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+
+                // --- Linke Spalte: feste Kategorien-Liste
+                ui.allocate_ui_with_layout(
+                    vec2(kat_b, links_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(kat_b);
+                        ui.set_max_width(kat_b);
+                        malen::menue_titel(ui, titel);
+                        for (idx, &gruppe) in gruppen.iter().enumerate() {
+                            let anzahl = eintraege.iter().filter(|e| e.gruppe == gruppe).count();
+                            let hat_aktiv = eintraege.iter().any(|e| e.gruppe == gruppe && e.name == aktiv_name);
+                            let ist_gewaehlt = idx == angezeigt_idx;
+                            let beschriftung = format!("{gruppe} ({anzahl})");
+
+                            let (r, kr) = ui.allocate_exact_size(vec2(kat_b, theme::H_M), Sense::click());
+                            kr.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, ist_gewaehlt, &beschriftung));
+                            if kr.hovered() || kr.clicked() {
+                                neu_idx = idx;
+                            }
+                            let p = ui.painter();
+                            let hover = kr.hovered();
+                            if ist_gewaehlt {
+                                p.rect_filled(r, theme::ecke_m(), theme::ctl_hi());
+                                let akz_r = Rect::from_min_max(
+                                    pos2(r.left() + theme::abstand::XXS, r.top() + theme::abstand::XS),
+                                    pos2(r.left() + theme::abstand::XXS + 2.5, r.bottom() - theme::abstand::XS),
+                                );
+                                p.rect_filled(akz_r, theme::ecke_s(), theme::akzent());
+                            } else if hover {
+                                p.rect_filled(r, theme::ecke_m(), theme::ctl_hover());
+                            }
+
+                            // Rechter Pfeil „›“ deutet auf die Preset-Spalte daneben
+                            let pfeil_x = r.right() - theme::abstand::M;
+                            let cy = r.center().y;
+                            let pfeil_col = if ist_gewaehlt { theme::akzent() } else if hover { theme::t() } else { theme::t_3() };
+                            p.add(egui::Shape::line(
+                                vec![pos2(pfeil_x - 2.5, cy - 3.5), pos2(pfeil_x + 1.5, cy), pos2(pfeil_x - 2.5, cy + 3.5)],
+                                Stroke::new(1.4, pfeil_col),
+                            ));
+
+                            let text_r = Rect::from_x_y_ranges(
+                                (r.left() + theme::abstand::M + theme::abstand::XXS)..=(pfeil_x - theme::abstand::S).max(r.left() + 24.0),
+                                r.y_range(),
+                            );
+                            let fg = if hat_aktiv {
+                                theme::akzent()
+                            } else if ist_gewaehlt || hover {
+                                theme::t_hi()
+                            } else {
+                                theme::t()
+                            };
+                            widgets::text_gekuerzt(
+                                p,
+                                text_r,
+                                Align2::LEFT_CENTER,
+                                &beschriftung,
+                                if ist_gewaehlt { theme::schrift_semibold(theme::FS_TEXT) } else { theme::schrift_medium(theme::FS_TEXT) },
+                                fg,
+                            );
+                        }
+                    },
+                );
+
+                // Abstandhalter für die vertikale Trennlinie
+                let (tr_r, _) = ui.allocate_exact_size(vec2(trenner_b, theme::H_M), Sense::hover());
+                trenner_x = tr_r.center().x;
+
+                // Sofort beim Hovern im selben Frame die richtige Spalte anzeigen
+                angezeigt_idx = neu_idx;
+                let aktive_gruppe = gruppen[angezeigt_idx];
+                let aktive_anzahl = eintraege.iter().filter(|e| e.gruppe == aktive_gruppe).count();
+                let inhalt_h = (aktive_anzahl as f32) * theme::H_M;
+                let braucht_scroll = inhalt_h > max_liste_h;
+                let liste_h = inhalt_h.min(max_liste_h);
+                let rechts_h = (titel_h + liste_h).max(links_h);
+
+                // --- Rechte Spalte: Presets der gewählten Kategorie (volle Höhe, bei Bedarf scrollbar)
+                ui.allocate_ui_with_layout(
+                    vec2(preset_b, rechts_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_width(preset_b);
+                        ui.set_max_width(preset_b);
+                        malen::menue_titel(ui, aktive_gruppe);
+                        if braucht_scroll {
+                            egui::ScrollArea::vertical()
+                                .id_salt(id.with(("preset-scroll", angezeigt_idx)))
+                                .min_scrolled_height(liste_h)
+                                .max_height(max_liste_h)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.set_min_width(preset_b);
+                                    for info in eintraege.iter().filter(|e| e.gruppe == aktive_gruppe) {
+                                        if eintrag(ui, info.kurz, aktiv_name == info.name).clicked() {
+                                            wahl = Some(info.name);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        } else {
+                            for info in eintraege.iter().filter(|e| e.gruppe == aktive_gruppe) {
+                                if eintrag(ui, info.kurz, aktiv_name == info.name).clicked() {
+                                    wahl = Some(info.name);
+                                    ui.close();
+                                }
+                            }
+                        }
+                    },
+                );
+            });
+
+            // Vertikale Trennlinie sauber über die volle Höhe beider Spalten ziehen
+            let yr = zeile.response.rect.y_range();
+            widgets::linie_v(ui.painter(), trenner_x, yr.min + theme::abstand::XXS, yr.max - theme::abstand::XXS, theme::hair());
+            ctx.data_mut(|d| d.insert_temp(kat_id, angezeigt_idx));
+        });
+    wahl
 }
 
 /// Haken (die Inter-Schnitte haben kein „✓“ in passender Stärke).

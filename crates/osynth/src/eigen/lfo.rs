@@ -103,38 +103,17 @@ fn werks_preset_menue(ui: &mut Ui, rect: Rect, id: Id, e: &mut LfoEinstellung) {
         Align2::LEFT_CENTER,
         &anzeige,
         theme::schrift_medium(theme::FS_TEXT),
-        if offen || z.hover { theme::t_hi() } else { fg },
+        fg,
     );
-    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
+    widgets::icon(p, pfeil, widgets::Icon::Pfeil, if offen { fg } else if z.hover { theme::t_hi() } else { theme::t_2() });
 
-    let mut wahl: Option<&'static str> = None;
     let aktiv_name = kanonisch.to_string();
-    egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(248.0).show(|ui| {
-        malen::menue_buendig(ui);
-        ui.set_min_width(236.0);
-        malen::menue_titel(ui, &format!("L-Faux Presets ({})", LFO_WERKS_PRESETS.len()));
-        for &gruppe in LFO_WERKS_GRUPPEN {
-            let anzahl = LFO_WERKS_PRESETS.iter().filter(|p| p.gruppe == gruppe).count();
-            let aktiv_in_gruppe = LFO_WERKS_PRESETS.iter().any(|p| p.gruppe == gruppe && p.name == aktiv_name);
-            let titel = egui::RichText::new(format!("{gruppe} ({anzahl})"))
-                .font(theme::schrift_medium(theme::FS_TEXT))
-                .color(if aktiv_in_gruppe { theme::akzent() } else { theme::t() });
-            ui.menu_button(titel, |ui| {
-                malen::menue_buendig(ui);
-                ui.set_min_width(220.0);
-                malen::menue_titel(ui, gruppe);
-                egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    for info in LFO_WERKS_PRESETS.iter().filter(|p| p.gruppe == gruppe) {
-                        if bedien::eintrag(ui, info.kurz, aktiv_name == info.name).clicked() {
-                            wahl = Some(info.name);
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        }
-    });
-    if let Some(name) = wahl
+    let eintraege: Vec<bedien::PresetEintrag<'static>> = LFO_WERKS_PRESETS
+        .iter()
+        .map(|p| bedien::PresetEintrag { name: p.name, gruppe: p.gruppe, kurz: p.kurz })
+        .collect();
+    let titel = format!("L-Faux Presets ({})", LFO_WERKS_PRESETS.len());
+    if let Some(name) = bedien::kategorie_preset_popup(&resp, id, &titel, LFO_WERKS_GRUPPEN, &eintraege, &aktiv_name)
         && let Some(neu) = lfo_werks_preset(name)
     {
         *e = neu;

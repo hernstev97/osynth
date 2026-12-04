@@ -1218,10 +1218,11 @@ pub fn platte_zeit_skala(
     p.rect_filled(rect, cr, rgb(0x1b1c20));
     p.rect_stroke(rect, cr, Stroke::new(1.0, rgb(0x3a3c42)), StrokeKind::Inside);
 
-    // 2. Warmes creme-farbenes Skalenpapier (leicht vertikaler Papierverlauf)
-    if innen.width() > 12.0 && innen.height() > 20.0 {
+    // 2. Warmes creme-farbenes Skalenpapier (links) + versenkte mechanische Zeigerbahn (rechts),
+    //    damit der rote Dämpfer-Zeiger niemals eine Ziffer verdeckt.
+    if innen.width() > 24.0 && innen.height() > 20.0 {
         let mut mesh = Mesh::default();
-        let top_c = rgb(0xe9e2ce);
+        let top_c = rgb(0xebe4d1);
         let bot_c = rgb(0xcfc6af);
         mesh.colored_vertex(innen.left_top(), top_c);
         mesh.colored_vertex(innen.right_top(), top_c);
@@ -1232,37 +1233,106 @@ pub fn platte_zeit_skala(
         p.add(Shape::mesh(mesh));
         p.rect_stroke(innen, CornerRadius::same(2), Stroke::new(0.9, Color32::from_black_alpha(120)), StrokeKind::Inside);
 
-        // 3. Feine Teilstriche + logarithmische Sekunden-Marken (0,2 … 30 s)
+        let schmal = innen.width() < 60.0;
+        let bahn_rand = if schmal { 2.5 } else { 3.5 };
+        let bahn_b = (innen.width() * 0.28).clamp(14.0, 24.0);
+        let schnabel_spalt = if schmal { 4.0 } else { 5.5 };
+        let tick_lang = if schmal { 4.0 } else { 6.0 };
+        let tick_kurz = if schmal { 2.4 } else { 3.5 };
+
+        let bahn_r = Rect::from_min_max(
+            pos2(innen.right() - bahn_rand - bahn_b, innen.top() + 3.0),
+            pos2(innen.right() - bahn_rand, innen.bottom() - 3.0),
+        );
+        let strich_rechts = bahn_r.left() - schnabel_spalt;
+        let ziffer_rechts = strich_rechts - tick_lang - if schmal { 2.0 } else { 3.0 };
+
+        // 3. Feine Teilstriche + logarithmische Sekunden-Marken strikt links neben der Zeigerbahn
         let log_min = 200.0f64.ln();
         let log_max = 30_000.0f64.ln();
-        let tinte = rgb(0x2a2721);
-        let tinte_fein = rgba(0x2a2721, 130);
-        let font = theme::schrift_bold(8.0);
+        let tinte = rgb(0x26231d);
+        let tinte_fein = rgba(0x26231d, 115);
+        let tinte_haupt = rgba(0x26231d, 200);
+        let font = theme::schrift_bold(if schmal { 7.5 } else { 8.0 });
+
         for i in 0..=16 {
             let y = skala_bot - (i as f32 / 16.0) * skala_h;
-            let lang = i % 4 == 0;
-            let len = if lang { 7.0 } else { 4.0 };
-            p.line_segment([pos2(innen.left() + 2.0, y), pos2(innen.left() + 2.0 + len, y)], Stroke::new(if lang { 1.0 } else { 0.7 }, tinte_fein));
-            p.line_segment([pos2(innen.right() - 2.0 - len, y), pos2(innen.right() - 2.0, y)], Stroke::new(if lang { 1.0 } else { 0.7 }, tinte_fein));
+            let len = if i % 4 == 0 { tick_kurz + 1.0 } else { tick_kurz };
+            p.line_segment(
+                [pos2(strich_rechts - len, y), pos2(strich_rechts, y)],
+                Stroke::new(0.7, tinte_fein),
+            );
         }
-        let marken: &[(f64, &str)] = if innen.height() >= 120.0 {
+
+        let marken: &[(f64, &str)] = if skala_h >= 94.0 {
             &[(500.0, "0,5"), (1000.0, "1"), (2000.0, "2"), (4500.0, "4,5"), (10_000.0, "10"), (25_000.0, "25")]
-        } else {
+        } else if skala_h >= 46.0 {
             &[(500.0, "0,5"), (2000.0, "2"), (8000.0, "8"), (25_000.0, "25")]
+        } else if skala_h >= 34.0 {
+            &[(500.0, "0,5"), (4000.0, "4"), (25_000.0, "25")]
+        } else {
+            &[(500.0, "0,5"), (25_000.0, "25")]
         };
         for &(ms, lbl) in marken {
             let norm = ((ms.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0) as f32;
             let y = skala_bot - norm * skala_h;
-            p.text(pos2(innen.center().x, y), Align2::CENTER_CENTER, lbl, font.clone(), tinte);
+            p.line_segment(
+                [pos2(strich_rechts - tick_lang, y), pos2(strich_rechts, y)],
+                Stroke::new(1.1, tinte_haupt),
+            );
+            p.text(pos2(ziffer_rechts, y), Align2::RIGHT_CENTER, lbl, font.clone(), tinte);
         }
 
-        // 4. Mechanischer roter Dämpfer-Zeigerbalken mit Glanzkante & Schatten
+        // 4. Versenkte mechanische Führungsschiene rechts im Skalenfenster
+        let bahn_cr = CornerRadius::same(2);
+        p.rect_filled(bahn_r, bahn_cr, rgb(0x1c1e23));
+        p.rect_stroke(bahn_r, bahn_cr, Stroke::new(0.8, rgba(0x5a564c, 190)), StrokeKind::Inside);
+        // Innere Führungsschiene (dunkler Schlitz + feine Metallkante)
+        let schiene_x = bahn_r.center().x;
+        p.line_segment(
+            [pos2(schiene_x, bahn_r.top() + 3.0), pos2(schiene_x, bahn_r.bottom() - 3.0)],
+            Stroke::new(2.0, rgb(0x101114)),
+        );
+        p.line_segment(
+            [pos2(schiene_x + 1.0, bahn_r.top() + 3.0), pos2(schiene_x + 1.0, bahn_r.bottom() - 3.0)],
+            Stroke::new(0.7, rgba(0x888c96, 95)),
+        );
+
+        // 5. Mechanischer roter Dämpfer-Schlitten in der Bahn + präziser Zeigerschnabel bis an die Teilstriche
         let y_ind = skala_bot - (*wert as f32).clamp(0.0, 1.0) * skala_h;
-        let bar = Rect::from_min_max(pos2(innen.left() + 3.0, y_ind - 2.8), pos2(innen.right() - 3.0, y_ind + 2.8));
-        p.rect_filled(bar.translate(vec2(0.0, 1.8)), CornerRadius::same(1), Color32::from_black_alpha(90));
+        let schlitten_h = if innen.height() >= 90.0 { 9.0 } else { 6.6 };
+        let bar = Rect::from_min_max(
+            pos2(bahn_r.left() + 1.5, y_ind - schlitten_h * 0.5),
+            pos2(bahn_r.right() - 1.5, y_ind + schlitten_h * 0.5),
+        );
+        p.rect_filled(bar.translate(vec2(0.0, 1.5)), CornerRadius::same(1), Color32::from_black_alpha(120));
         let rot = if gedimmt { rgb(0x88524e) } else { rgb(0xc9251e) };
+        let rot_hell = if gedimmt { rgb(0xaa7c78) } else { rgb(0xff8e7b) };
+        let rot_tief = if gedimmt { rgb(0x5a3431) } else { rgb(0x7c120d) };
         p.rect_filled(bar, CornerRadius::same(1), rot);
-        p.line_segment([pos2(bar.left() + 1.0, bar.top() + 0.8), pos2(bar.right() - 1.0, bar.top() + 0.8)], Stroke::new(1.0, rgb(0xff8e7b)));
+        p.line_segment([pos2(bar.left() + 0.8, bar.top() + 0.8), pos2(bar.right() - 0.8, bar.top() + 0.8)], Stroke::new(0.9, rot_hell));
+        p.line_segment([pos2(bar.left() + 0.8, bar.bottom() - 0.8), pos2(bar.right() - 0.8, bar.bottom() - 0.8)], Stroke::new(0.9, rot_tief));
+        // Feiner heller Ablesestrich exakt in der Mitte des Schlittens
+        p.line_segment(
+            [pos2(bar.left() + 2.0, y_ind), pos2(bar.right() - 2.0, y_ind)],
+            Stroke::new(0.9, rgba(0xf7efe0, 210)),
+        );
+
+        // Roter Zeigerschnabel zeigt von der Bahn nach links exakt bis an die Teilstrich-Spitzen
+        let spitz_x = strich_rechts + 0.5;
+        let basis_x = bahn_r.left() + 2.0;
+        let halbe_h = if schmal { 2.6 } else { 3.2 };
+        p.add(Shape::convex_polygon(
+            vec![pos2(spitz_x, y_ind + 1.0), pos2(basis_x, y_ind - halbe_h + 1.0), pos2(basis_x, y_ind + halbe_h + 1.0)],
+            Color32::from_black_alpha(75),
+            Stroke::NONE,
+        ));
+        p.add(Shape::convex_polygon(
+            vec![pos2(spitz_x, y_ind), pos2(basis_x, y_ind - halbe_h), pos2(basis_x, y_ind + halbe_h)],
+            rot,
+            Stroke::NONE,
+        ));
+
         if resp.hovered() || resp.dragged() {
             p.rect_stroke(innen, CornerRadius::same(2), Stroke::new(1.0, rgba(0xc9251e, 180)), StrokeKind::Inside);
         }

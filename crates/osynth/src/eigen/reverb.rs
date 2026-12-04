@@ -12,7 +12,6 @@ use super::bedien::{self, FELD_H, REGLER_H, ReglerDaten};
 use super::{Umfeld, kurve};
 use crate::analog_rack::{self, LampeArt, PlattenStil, PotiArt, PotiOpt, VuModus};
 use crate::dotmatrix::{self, LedFarbe};
-use crate::malen;
 use crate::theme;
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -160,39 +159,18 @@ fn werks_preset_menue(ui: &mut Ui, rect: Rect, id: Id, e: &mut ReverbEinstellung
             Align2::LEFT_CENTER,
             &anzeige,
             theme::schrift_medium(theme::FS_TEXT),
-            if offen || z.hover { theme::t_hi() } else { fg },
+            fg,
         );
-        widgets::icon(p, pfeil, widgets::Icon::Pfeil, if z.hover || offen { theme::t_hi() } else { theme::t_2() });
+        widgets::icon(p, pfeil, widgets::Icon::Pfeil, if offen { fg } else if z.hover { theme::t_hi() } else { theme::t_2() });
     }
 
-    let mut wahl: Option<&'static str> = None;
     let aktiv_name = e.preset_name.clone();
-    egui::Popup::menu(&resp).frame(malen::menue_rahmen()).gap(theme::abstand::XS).width(248.0).show(|ui| {
-        malen::menue_buendig(ui);
-        ui.set_min_width(236.0);
-        malen::menue_titel(ui, &format!("Raumhall Presets ({})", REVERB_WERKS_PRESETS.len()));
-        for gruppe in REVERB_WERKS_GRUPPEN {
-            let anzahl = REVERB_WERKS_PRESETS.iter().filter(|p| p.gruppe == gruppe).count();
-            let aktiv_in_gruppe = REVERB_WERKS_PRESETS.iter().any(|p| p.gruppe == gruppe && p.name == aktiv_name);
-            let titel = egui::RichText::new(format!("{gruppe} ({anzahl})"))
-                .font(theme::schrift_medium(theme::FS_TEXT))
-                .color(if aktiv_in_gruppe { theme::akzent() } else { theme::t() });
-            ui.menu_button(titel, |ui| {
-                malen::menue_buendig(ui);
-                ui.set_min_width(220.0);
-                malen::menue_titel(ui, gruppe);
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for info in REVERB_WERKS_PRESETS.iter().filter(|p| p.gruppe == gruppe) {
-                        if bedien::eintrag(ui, info.kurz, aktiv_name == info.name).clicked() {
-                            wahl = Some(info.name);
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        }
-    });
-    if let Some(name) = wahl
+    let eintraege: Vec<bedien::PresetEintrag<'static>> = REVERB_WERKS_PRESETS
+        .iter()
+        .map(|p| bedien::PresetEintrag { name: p.name, gruppe: p.gruppe, kurz: p.kurz })
+        .collect();
+    let titel = format!("Raumhall Presets ({})", REVERB_WERKS_PRESETS.len());
+    if let Some(name) = bedien::kategorie_preset_popup(&resp, id, &titel, &REVERB_WERKS_GRUPPEN, &eintraege, &aktiv_name)
         && let Some(neu) = reverb_werks_preset(name)
     {
         *e = neu;
@@ -586,11 +564,11 @@ fn platte_kurz(ui: &mut Ui, rect: Rect, e: &mut ReverbEinstellung, u: &Umfeld) {
         werks_preset_menue(ui, preset_r, id.with("preset-k"), e, Some(&stil));
 
         // Darunter: 4 geriffelte Bakelit-Potis + 2 verchromte Kippschalter
-        let unten = Rect::from_min_max(pos2(rechts.left(), y0 + top_h + 4.0), rechts.max);
+        let unten = Rect::from_min_max(pos2(rechts.left(), y0 + top_h + 6.0), rechts.max);
         let kipp_w = 68.0;
         let poti_bereich = Rect::from_min_max(unten.min, pos2(unten.right() - kipp_w - theme::abstand::S, unten.bottom()));
         let poti_y = poti_bereich.center().y - 1.0;
-        let poti_r = (poti_bereich.height() * 0.22).clamp(12.5, 16.5);
+        let poti_r = (poti_bereich.height() * 0.19).clamp(11.0, 15.0);
         let sp = poti_bereich.width() / 4.0;
         let pre_ersatz = e.predelay_sync.then(|| e.predelay_note.name());
         if let Some(v) = platte_poti(ui, pos2(poti_bereich.left() + sp * 0.5, poti_y), poti_r, id.with("pk-pre"), u, reverb_param::PREDELAY_MS, "PRE-DEL", e.predelay_ms, &stil, e.predelay_sync, pre_ersatz) {

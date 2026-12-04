@@ -5,8 +5,11 @@
 //! * `reverb-hall-popout-nacht`  / `reverb-hall-popout-hell`   – Digital A-Linie Saal/Shimmer Popout (900×520)
 //! * `delay-tape-popout-nacht`   / `delay-tape-popout-hell`    – Echo Tape/Ping-Pong Popout (900×520)
 //! * `delay-freqshift-popout-nacht`                            – Echo Hilbert Freq-Shift Popout (900×520)
-use eframe::egui::{self, vec2};
+//! * `reverb-preset-menue-popout-nacht`                        – Warm-Creme Platte Popout mit offenem 2-Spalten-Preset-Browser
+//! * `delay-preset-menue-popout-hell`                          – Echo Popout (Alu-Hell) mit offenem 2-Spalten-Preset-Browser
+use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use osynth::app::{App, Start};
 use osynth::eigen::{self, Umfeld, delay, reverb};
 use osynth::theme::{self, OberflaechenThema};
@@ -30,7 +33,18 @@ pub fn dabei(szene: &str) -> bool {
             | "delay-tape-popout-nacht"
             | "delay-tape-popout-hell"
             | "delay-freqshift-popout-nacht"
+            | "reverb-preset-menue-popout-nacht"
+            | "delay-preset-menue-popout-hell"
     )
+}
+
+fn klick_pos<T>(h: &mut Harness<'_, T>, pos: Pos2) {
+    h.event(Event::PointerMoved(pos));
+    h.step();
+    h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.event(Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
 }
 
 fn reverb_fuettern(e: &ReverbEinstellung) -> Arc<Geteilt> {
@@ -159,9 +173,13 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
             hh.step();
             hh.render().unwrap().save(&datei).unwrap();
         }
-        "reverb-plate-popout-nacht" | "reverb-hall-popout-nacht" | "reverb-hall-popout-hell" => {
+        "reverb-plate-popout-nacht"
+        | "reverb-hall-popout-nacht"
+        | "reverb-hall-popout-hell"
+        | "reverb-preset-menue-popout-nacht" => {
             let thema = if szene.ends_with("-hell") { OberflaechenThema::AluHell } else { OberflaechenThema::NachtAlu };
-            let preset = if szene.starts_with("reverb-plate") {
+            let ist_menue = szene == "reverb-preset-menue-popout-nacht";
+            let preset = if szene.starts_with("reverb-plate") || ist_menue {
                 reverb_werks_preset("Platte · Studio Vocal Gold").unwrap()
             } else {
                 reverb_werks_preset("Shimmer · Engelschor +12").unwrap()
@@ -194,14 +212,25 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
             for _ in 0..4 {
                 hh.step();
             }
+            if ist_menue {
+                let combo = hh.get_by_label("Raumhall Preset: Studio Vocal Gold").rect().center();
+                klick_pos(&mut hh, combo);
+                let kat = hh.get_by_label("Große Säle (6)").rect().center();
+                hh.event(Event::PointerMoved(kat));
+                hh.run_steps(2);
+            }
             g.anzeige.reverb.wet_spitze[0].setzen(0.62);
             g.anzeige.reverb.wet_spitze[1].setzen(0.58);
             g.anzeige.reverb.ducking_db.setzen(4.8);
             hh.step();
             hh.render().unwrap().save(&datei).unwrap();
         }
-        "delay-tape-popout-nacht" | "delay-tape-popout-hell" | "delay-freqshift-popout-nacht" => {
+        "delay-tape-popout-nacht"
+        | "delay-tape-popout-hell"
+        | "delay-freqshift-popout-nacht"
+        | "delay-preset-menue-popout-hell" => {
             let thema = if szene.ends_with("-hell") { OberflaechenThema::AluHell } else { OberflaechenThema::NachtAlu };
+            let ist_menue = szene == "delay-preset-menue-popout-hell";
             let preset = if szene.starts_with("delay-freqshift") {
                 delay_werks_preset("Freq-Shift · Aufwärts-Spirale +35 Hz").unwrap()
             } else {
@@ -234,6 +263,13 @@ pub fn bild(aus: &Path, b: f32, h: f32, ppp: f32, szene: &str) {
                 );
             for _ in 0..4 {
                 hh.step();
+            }
+            if ist_menue {
+                let combo = hh.get_by_label("Echo Preset: Warmes Band-Echo").rect().center();
+                klick_pos(&mut hh, combo);
+                let kat = hh.get_by_label("Freq-Shift & Kreativ (5)").rect().center();
+                hh.event(Event::PointerMoved(kat));
+                hh.run_steps(2);
             }
             g.anzeige.delay.wet_spitze[0].setzen(0.64);
             g.anzeige.delay.wet_spitze[1].setzen(0.55);

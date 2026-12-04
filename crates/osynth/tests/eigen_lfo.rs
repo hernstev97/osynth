@@ -92,6 +92,24 @@ fn lfo_kurz_und_fenster_presets_und_null_hz_idle_in_beiden_themes() {
         let vor_flt = h.state().filter_an;
         klick(&mut h, flt);
         assert_ne!(h.state().filter_an, vor_flt);
+
+        // Popout-Preset-Menü öffnen: Kategorien- und Preset-Spalte strikt nebeneinander im Viewport
+        let aktiv_kurz = LFO_WERKS_PRESETS
+            .iter()
+            .find(|p| p.name == h.state().preset_name)
+            .map(|p| p.kurz)
+            .unwrap_or("Eigene Kurve");
+        let combo = h.get_by_label(&format!("L-Faux Preset: {aktiv_kurz}")).rect().center();
+        klick(&mut h, combo);
+        let kat_r = h.get_by_label("Auto-Pan & Stereo (4)").rect();
+        h.event(Event::PointerMoved(kat_r.center()));
+        h.run_steps(2);
+        let preset_r = h.get_by_label("1/4 Ping-Pong").rect();
+        assert!(!kat_r.intersects(preset_r), "{thema:?}: L-Faux Popout Kategorie überlappt Preset");
+        assert!(kat_r.right() < preset_r.left(), "{thema:?}: L-Faux Popout Spalten müssen strikt getrennt sein");
+        assert!(preset_r.right() <= 960.5 && preset_r.bottom() <= 560.5, "{thema:?}: L-Faux Popout Popup muss im Viewport bleiben");
+        klick(&mut h, preset_r.center());
+        assert_eq!(h.state().preset_name, "Auto-Pan · 1/4 Ping-Pong");
     }
     theme::thema_setzen_ohne_ctx(OberflaechenThema::NachtAlu);
 }
@@ -131,18 +149,20 @@ fn lfo_kurveneditor_punkt_hinzufuegen_und_kategorisiertes_preset_menue() {
     h.run_steps(2);
     assert_eq!(h.state().punkte.len(), anzahl_vorher + 1, "Doppelklick muss einen neuen Kurvenpunkt anlegen");
 
-    // Inline-Preset-Menü öffnen: alle 5 Kategorien sichtbar, Untermenü „Trance Gates (14)“ öffnen und Preset wählen
+    // Inline-Preset-Menü öffnen: alle 5 Kategorien sichtbar, zwei Spalten ohne Überlappung nebeneinander
     let combo = h.get_by_label("L-Faux Preset: Eigene Kurve").rect().center();
     klick(&mut h, combo);
-    let kat = h.get_by_label("Trance Gates (14)").rect().center();
+    let kat_r = h.get_by_label("Trance Gates (14)").rect();
     let _ = h.get_by_label("Sidechain & Ducking (7)");
     let _ = h.get_by_label("Filter-Bewegung (7)");
     let _ = h.get_by_label("Auto-Pan & Stereo (4)");
     let _ = h.get_by_label("Rhythmik & Swells (4)");
-    h.event(Event::PointerMoved(kat));
+    h.event(Event::PointerMoved(kat_r.center()));
     h.run_steps(3);
-    let eintrag = h.get_by_label("1/16 Klassik").rect().center();
-    klick(&mut h, eintrag);
+    let eintrag_r = h.get_by_label("1/16 Klassik").rect();
+    assert!(!kat_r.intersects(eintrag_r), "L-Faux: Kategorie-Spalte darf Preset-Spalte niemals überlappen");
+    assert!(kat_r.right() < eintrag_r.left(), "L-Faux: Kategorie-Spalte muss links der Preset-Spalte liegen");
+    klick(&mut h, eintrag_r.center());
     assert_eq!(h.state().preset_name, "Trance Gate · 1/16 Klassik");
     assert_eq!(h.state().rate_sync, LfoRate::Takt1);
 }
