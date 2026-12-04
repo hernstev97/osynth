@@ -297,4 +297,24 @@ mod tests {
         assert!(tp.geaendert.iter().any(|z| z.contains("Barberpole ↑")), "{:?}", tp.geaendert);
         assert!(tp.geaendert.iter().any(|z| z.contains("Opto-Warm")), "{:?}", tp.geaendert);
     }
+
+    /// OSY-111 OSYNTH Analyse: Änderungen erscheinen lesbar beim Namen (Abhören, Layout, Neigung, Ziel).
+    #[test]
+    fn analyse_klartext_vergleich() {
+        use osynth_modell::{
+            AnalyseAbhoeren, AnalyseLayout, LautheitZiel, SpektrumNeigung, analyse_param as ap,
+        };
+        let alt = EigenArt::Analyse.standard();
+        let mut neu = alt.clone();
+        neu.setzen(ap::ABHOEREN, AnalyseAbhoeren::Side as u8 as f64);
+        neu.setzen(ap::LAYOUT, AnalyseLayout::Vierer as u8 as f64);
+        neu.setzen(ap::SPEKTRUM_NEIGUNG, SpektrumNeigung::Db3 as u8 as f64);
+        neu.setzen(ap::LAUTHEIT_ZIEL, LautheitZiel::Edm6 as u8 as f64);
+        let t = vergleiche(&alt, &neu);
+        assert!(t.geaendert.iter().any(|z| z.contains("Abhören Stereo → Side")), "{:?}", t.geaendert);
+        assert!(t.geaendert.iter().any(|z| z.contains("Layout 1+2 → 2×2")), "{:?}", t.geaendert);
+        assert!(t.geaendert.iter().any(|z| z.contains("3 dB/Okt")), "{:?}", t.geaendert);
+        assert!(t.geaendert.iter().any(|z| z.contains("−6 LUFS")), "{:?}", t.geaendert);
+        assert_eq!(vergleiche(&alt, &alt), Texte::default());
+    }
 }

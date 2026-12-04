@@ -891,3 +891,61 @@ fn chorus_flanger_phaser_in_engine_mit_through_zero_pdc_und_zero_alloc() {
     let max_diff = l_k.iter().zip(&l_ex).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
     assert!(max_diff < 1e-4, "Export-Parität (256 vs 1024) weicht ab: {max_diff}");
 }
+
+/// OSY-111 OSYNTH Analyse in der Engine: bitgenaues Pass-Through in `Stereo`, Abhör-Modi
+/// (`Mono`/`Mid`/`Side`), Live-Messwerte (LUFS/True Peak/Korrelation/StereoAbgriff) & Zero-Alloc.
+#[test]
+fn analyse_in_engine_bitgenau_stereo_abhoeren_und_zero_alloc() {
+    let d = ordner("eigen-analyse");
+    let mut p_ohne = Projekt::neu("Analyse-Engine", 128.0);
+    // Stereo-Clip mit unterschiedlichem L (440 Hz) und R (660 Hz)
+    let n_clip = SR as usize * 2;
+    let l_wav: Vec<f32> = (0..n_clip)
+        .map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR as f64).sin() as f32 * 0.25)
+        .collect();
+    let r_wav: Vec<f32> = (0..n_clip)
+        .map(|i| (std::f64::consts::TAU * 660.0 * i as f64 / SR as f64).sin() as f32 * 0.15)
+        .collect();
+    let s = wav(&d, "stereo_analyse.wav", &[l_wav, r_wav], SR);
+    let sp = p_ohne.spur_hinzufuegen("Synth", SpurArt::Audio);
+    sp.clip_hinzufuegen("Stereo", 0.0, 4.0, ClipInhalt::Audio(AudioClip::neu(s)));
+
+    let mut p_mit = p_ohne.clone();
+    let an_id = p_mit.master.eigenes_geraet_hinzufuegen(EigenArt::Analyse).id.clone();
+
+    // 1. Referenz ohne Analyse vs. mit Analyse in `Stereo`: bitgenau identisch (0,0 Fehler)
+    let mut ps_ohne = pruefstand(&d);
+    starten(&mut ps_ohne, &p_ohne);
+    let [l_ref, r_ref] = ps_ohne.rendern(32_768, 256);
+
+    let mut ps_mit = pruefstand(&d);
+    starten(&mut ps_mit, &p_mit);
+    let mut l_mit = vec![0.0f32; 32_768];
+    let mut r_mit = vec![0.0f32; 32_768];
+    let vor = violation_count();
+    for a in (0..32_768).step_by(256) {
+        assert_no_alloc(|| ps_mit.block(&mut l_mit[a..a + 256], &mut r_mit[a..a + 256]));
+    }
+    assert_eq!(violation_count(), vor, "OSYNTH Analyse im Audio-Thread darf nicht allokieren");
+    assert_eq!(l_mit, l_ref, "Analyse in Stereo muss linken Kanal bitgenau durchreichen");
+    assert_eq!(r_mit, r_ref, "Analyse in Stereo muss rechten Kanal bitgenau durchreichen");
+
+    // 2. Live-Telemetrie (StereoAbgriff, Loudness, True Peak, Korrelation, Balance, BPM) gefüllt
+    let g = ps_mit.geraet(&an_id).expect("Geteilt für Analyse");
+    let az = &g.anzeige.analyse;
+    assert!(az.abgriff.stand() >= 32_768);
+    assert!(az.lufs_momentan.lesen() > -40.0, "LUFS Momentary: {}", az.lufs_momentan.lesen());
+    assert!(az.tp_hoechst_db.lesen() > -20.0, "True Peak: {}", az.tp_hoechst_db.lesen());
+    assert!((az.bpm.lesen() - 128.0).abs() < 0.1, "BPM: {}", az.bpm.lesen());
+    assert!(az.balance.lesen() < -0.1, "L lauter als R -> Balance negativ: {}", az.balance.lesen());
+
+    // 3. Abhör-Modus Side: L = -R am Ausgang
+    let mut p_side = p_mit.clone();
+    setzen(&mut p_side, &an_id, analyse_param::ABHOEREN, AnalyseAbhoeren::Side as u8 as f64);
+    let mut ps_side = pruefstand(&d);
+    starten(&mut ps_side, &p_side);
+    let [ls, rs] = ps_side.rendern(8192, 256);
+    for i in 2048..8192 {
+        assert!((ls[i] + rs[i]).abs() < 1e-5, "Side-Abhören bei {i}: L={} R={}", ls[i], rs[i]);
+    }
+}

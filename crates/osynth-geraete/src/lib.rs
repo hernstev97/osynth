@@ -34,6 +34,8 @@ use osynth_modell::{EQ_BAENDER, EigenArt, EigenGeraet, param_bereich};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+// OSY-111: OSYNTH Analyse (Modulares Metering- & Visualisierungs-Plugin)
+pub mod analyse;
 // OSY-110: Dreiband-Kompressor auf- und abwärts
 pub mod aufab;
 pub mod bausteine;
@@ -220,6 +222,8 @@ pub struct Anzeige {
     pub flanger: flanger::FlangerAnzeige,
     /// Phaser: Wet-Pegelspitzen, Kerben-Mittenfrequenz und LFO/Barberpole-Phase (OSY-139)
     pub phaser: phaser::PhaserAnzeige,
+    /// Analyse: Stereo-Ringpuffer, BS.1770-4-Lautheit, True Peak, Korrelation, Balance & Verlauf (OSY-111)
+    pub analyse: analyse::AnalyseAnzeige,
     abgriffe: [Abgriff; 3],
 }
 
@@ -254,6 +258,7 @@ impl Anzeige {
             chorus: chorus::ChorusAnzeige::neu(),
             flanger: flanger::FlangerAnzeige::neu(),
             phaser: phaser::PhaserAnzeige::neu(),
+            analyse: analyse::AnalyseAnzeige::neu(art == EigenArt::Analyse),
             abgriffe: [Abgriff::neu(), Abgriff::neu(), Abgriff::neu()],
         }
     }
@@ -398,6 +403,7 @@ pub fn geraet_bauen(art: EigenArt, abtastrate: f64, max_block: usize) -> Box<dyn
         EigenArt::Chorus => Box::new(chorus::Chorus::neu(abtastrate, max_block)),
         EigenArt::Flanger => Box::new(flanger::Flanger::neu(abtastrate, max_block)),
         EigenArt::Phaser => Box::new(phaser::Phaser::neu(abtastrate, max_block)),
+        EigenArt::Analyse => Box::new(analyse::Analyse::neu(abtastrate, max_block)),
     }
 }
 

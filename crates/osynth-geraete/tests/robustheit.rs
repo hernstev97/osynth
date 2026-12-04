@@ -302,3 +302,45 @@ fn chorus_flanger_phaser_ueberleben_nan_und_inf() {
         assert!(letzter.iter().any(|x| x.abs() > 0.03), "{name}: nach NaN dauerhaft stumm");
     }
 }
+
+/// OSY-111: OSYNTH Analyse heilt einseitige wie beidseitige NaN/Inf in allen 4 Abhör-Modi und
+/// hält alle Messwerte (Korrelation, Balance, True Peak, LUFS) endlich.
+#[test]
+fn analyse_ueberlebt_nan_und_inf() {
+    let ton = |n: usize| -> Vec<f32> {
+        (0..n).map(|i| (std::f64::consts::TAU * 440.0 * i as f64 / SR).sin() as f32 * 0.35).collect()
+    };
+    for abhoeren in AnalyseAbhoeren::ALLE {
+        let g = EigenGeraet::Analyse(Box::new(AnalyseEinstellung { abhoeren, ..Default::default() }));
+        let geteilt = Geteilt::neu(&g);
+        let mut inst = Instanz::neu(geteilt.clone(), SR, 256);
+
+        // Einseitig NaN, Gegenseite Inf, dann voller NaN-Block
+        for fall in 0..3 {
+            let mut l = ton(256);
+            let mut r = ton(256).into_iter().map(|x| -x * 0.5).collect::<Vec<_>>();
+            match fall {
+                0 => l[11] = f32::NAN,
+                1 => {
+                    l[5] = f32::INFINITY;
+                    r[99] = f32::NEG_INFINITY;
+                }
+                _ => {
+                    l.fill(f32::NAN);
+                    r.fill(f32::INFINITY);
+                }
+            }
+            inst.prozess(&mut l, &mut r, None);
+            assert!(l.iter().chain(&r).all(|x| x.is_finite()), "Analyse {abhoeren:?}: NaN/Inf durchgelassen");
+        }
+
+        // Nachfolgendes sauberes Signal (mit L != R, damit auch Side Signal trägt) läuft wieder normal
+        let mut l2 = ton(256);
+        let mut r2: Vec<f32> = ton(256).into_iter().map(|x| -x * 0.4).collect();
+        inst.prozess(&mut l2, &mut r2, None);
+        assert!(l2.iter().chain(&r2).all(|x| x.is_finite()), "Analyse {abhoeren:?}: nach NaN vergiftet");
+        assert!(l2.iter().any(|x| x.abs() > 0.05), "Analyse {abhoeren:?}: nach NaN stumm");
+        assert!(geteilt.anzeige.analyse.korrelation.lesen().is_finite());
+        assert!(geteilt.anzeige.analyse.balance.lesen().is_finite());
+    }
+}

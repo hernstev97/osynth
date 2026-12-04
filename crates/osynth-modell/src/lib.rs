@@ -835,6 +835,15 @@ pub mod modulation;
 pub mod chorus;
 pub mod flanger;
 pub mod phaser;
+// OSY-111: OSYNTH Analyse (Modulares Metering- & Visualisierungs-Plugin)
+pub mod analyse;
+pub use analyse::{
+    ANALYSE_KENNUNG, ANALYSE_NAME, ANALYSE_WERKS_GRUPPEN, ANALYSE_WERKS_PRESETS, AnalyseAbhoeren,
+    AnalyseEinstellung, AnalyseLayout, AnalyseModul, AnalyseRackBreite, AnalyseWerksPresetInfo,
+    GoniometerModus, GoniometerTrail, LautheitZiel, OszilloskopKanal, OszilloskopModus,
+    OszilloskopTeilung, SpektrogrammQuelle, SpektrumAbfall, SpektrumFft, SpektrumGlaettung,
+    SpektrumKanal, SpektrumNeigung, analyse_param, analyse_werks_preset,
+};
 pub use modulation::ModNote;
 pub use chorus::{
     CHORUS_KENNUNG, CHORUS_NAME, CHORUS_WERKS_GRUPPEN, CHORUS_WERKS_PRESETS, ChorusCharakter, ChorusEinstellung,

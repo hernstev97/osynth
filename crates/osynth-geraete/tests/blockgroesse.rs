@@ -211,3 +211,12 @@ fn chorus_flanger_phaser_haengen_nicht_an_der_blockgroesse() {
         }
     }
 }
+
+#[test]
+fn analyse_haengt_nicht_an_der_blockgroesse() {
+    for abhoeren in AnalyseAbhoeren::ALLE {
+        let g = EigenGeraet::Analyse(Box::new(AnalyseEinstellung { abhoeren, ..Default::default() }));
+        let d = abweichung(&g, 16_000, &[1, 7, 64, 256, 480, 4096], false);
+        assert_eq!(d, 0.0, "Analyse ({abhoeren:?}): Abweichung zwischen Blockgrößen {d}");
+    }
+}

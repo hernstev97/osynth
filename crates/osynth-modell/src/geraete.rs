@@ -70,6 +70,14 @@ pub use crate::phaser::{
     PHASER_KENNUNG, PHASER_NAME, PHASER_WERKS_GRUPPEN, PHASER_WERKS_PRESETS, PhaserCharakter, PhaserEinstellung,
     PhaserModus, PhaserWerksPresetInfo, phaser_param, phaser_werks_preset,
 };
+/// OSYNTH Analyse (OSY-111): Modulares Metering- & Visualisierungs-Plugin
+pub use crate::analyse::{
+    ANALYSE_KENNUNG, ANALYSE_NAME, ANALYSE_WERKS_GRUPPEN, ANALYSE_WERKS_PRESETS, AnalyseAbhoeren,
+    AnalyseEinstellung, AnalyseLayout, AnalyseModul, AnalyseRackBreite, AnalyseWerksPresetInfo,
+    GoniometerModus, GoniometerTrail, LautheitZiel, OszilloskopKanal, OszilloskopModus,
+    OszilloskopTeilung, SpektrogrammQuelle, SpektrumAbfall, SpektrumFft, SpektrumGlaettung,
+    SpektrumKanal, SpektrumNeigung, analyse_param, analyse_werks_preset,
+};
 /// `Plugin::hersteller` der eigenen Geräte
 pub const EIGEN_HERSTELLER: &str = "OSYNTH";
 
@@ -100,6 +108,9 @@ pub enum EigenGeraet {
     Flanger(Box<FlangerEinstellung>),
     /// OSYNTH Phaser (OSY-139)
     Phaser(Box<PhaserEinstellung>),
+    /// OSYNTH Analyse (OSY-111)
+    #[serde(alias = "osynth_analyse")]
+    Analyse(Box<AnalyseEinstellung>),
 }
 
 /// Art eines eigenen Geräts ohne Einstellungen (für Tabellen und den Audio-Thread).
@@ -129,10 +140,12 @@ pub enum EigenArt {
     Flanger,
     /// Phaser: 2/4/6/8/12 Allpass-Stufen & Endlos-Barberpole (OSY-139)
     Phaser,
+    /// Analyse: Modulares Metering- & Visualisierungs-Plugin (OSY-111)
+    Analyse,
 }
 
 impl EigenArt {
-    pub const ALLE: [EigenArt; 15] = [
+    pub const ALLE: [EigenArt; 16] = [
         EigenArt::KanalEq,
         EigenArt::Kompressor,
         EigenArt::Werkzeug,
@@ -148,6 +161,7 @@ impl EigenArt {
         EigenArt::Chorus,
         EigenArt::Flanger,
         EigenArt::Phaser,
+        EigenArt::Analyse,
     ];
 
     /// Ist dieses eigene Gerät ein Instrument (nimmt MIDI an, sitzt vorn auf einer MIDI-Spur)?
@@ -177,6 +191,7 @@ impl EigenArt {
             EigenArt::Chorus => CHORUS_KENNUNG,
             EigenArt::Flanger => FLANGER_KENNUNG,
             EigenArt::Phaser => PHASER_KENNUNG,
+            EigenArt::Analyse => ANALYSE_KENNUNG,
         }
     }
 
@@ -205,6 +220,7 @@ impl EigenArt {
             EigenArt::Chorus => CHORUS_NAME,
             EigenArt::Flanger => FLANGER_NAME,
             EigenArt::Phaser => PHASER_NAME,
+            EigenArt::Analyse => ANALYSE_NAME,
         }
     }
 
@@ -226,6 +242,7 @@ impl EigenArt {
             EigenArt::Chorus => EigenGeraet::Chorus(Box::new(ChorusEinstellung::default())),
             EigenArt::Flanger => EigenGeraet::Flanger(Box::new(FlangerEinstellung::default())),
             EigenArt::Phaser => EigenGeraet::Phaser(Box::new(PhaserEinstellung::default())),
+            EigenArt::Analyse => EigenGeraet::Analyse(Box::new(AnalyseEinstellung::default())),
         }
     }
 
@@ -247,6 +264,7 @@ impl EigenArt {
             EigenArt::Chorus => chorus_param::ANZAHL,
             EigenArt::Flanger => flanger_param::ANZAHL,
             EigenArt::Phaser => phaser_param::ANZAHL,
+            EigenArt::Analyse => analyse_param::ANZAHL,
         }
     }
 }
@@ -269,6 +287,7 @@ impl EigenGeraet {
             EigenGeraet::Chorus(_) => EigenArt::Chorus,
             EigenGeraet::Flanger(_) => EigenArt::Flanger,
             EigenGeraet::Phaser(_) => EigenArt::Phaser,
+            EigenGeraet::Analyse(_) => EigenArt::Analyse,
         }
     }
 
@@ -291,6 +310,7 @@ impl EigenGeraet {
             EigenGeraet::Chorus(c) => c.wert(id),
             EigenGeraet::Flanger(f) => f.wert(id),
             EigenGeraet::Phaser(p) => p.wert(id),
+            EigenGeraet::Analyse(a) => a.wert(id),
         }
     }
 
@@ -316,6 +336,7 @@ impl EigenGeraet {
             EigenGeraet::Chorus(c) => c.setzen(id, w),
             EigenGeraet::Flanger(f) => f.setzen(id, w),
             EigenGeraet::Phaser(p) => p.setzen(id, w),
+            EigenGeraet::Analyse(a) => a.setzen(id, w),
         }
         true
     }
@@ -361,7 +382,8 @@ impl EigenGeraet {
                 | EigenGeraet::Delay(_)
                 | EigenGeraet::Chorus(_)
                 | EigenGeraet::Flanger(_)
-                | EigenGeraet::Phaser(_) => true,
+                | EigenGeraet::Phaser(_)
+                | EigenGeraet::Analyse(_) => true,
             })
             .filter_map(|id| Some(ParamBeschreibung { id, name: param_name(art, id)?, bereich: param_bereich(art, id)? }))
             .collect()
@@ -561,6 +583,7 @@ pub fn param_bereich(art: EigenArt, id: u32) -> Option<ParamBereich> {
         EigenArt::Chorus => chorus_param::bereich(id),
         EigenArt::Flanger => flanger_param::bereich(id),
         EigenArt::Phaser => phaser_param::bereich(id),
+        EigenArt::Analyse => analyse_param::bereich(id),
     }
 }
 
@@ -598,6 +621,7 @@ pub fn param_name(art: EigenArt, id: u32) -> Option<String> {
         EigenArt::Chorus => chorus_param::name(id).map(str::to_string),
         EigenArt::Flanger => flanger_param::name(id).map(str::to_string),
         EigenArt::Phaser => phaser_param::name(id).map(str::to_string),
+        EigenArt::Analyse => analyse_param::name(id).map(str::to_string),
     }
 }
 

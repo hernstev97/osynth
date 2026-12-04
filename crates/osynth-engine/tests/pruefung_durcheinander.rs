@@ -251,6 +251,7 @@ fn ohne_anhebung(art: EigenArt, id: u32, n: f64) -> f64 {
             osynth_modell::phaser_param::FEEDBACK => 0.25 + n * 0.5,
             _ => n,
         },
+        EigenArt::Analyse => n,
     }
 }
 

@@ -5,6 +5,7 @@
 use assert_no_alloc::assert_no_alloc;
 use osynth_geraete::zeit_kern::*;
 use osynth_geraete::{Geteilt, Instanz};
+use osynth_modell::analyse::{ANALYSE_WERKS_PRESETS, AnalyseAbhoeren, AnalyseEinstellung, analyse_werks_preset};
 use osynth_modell::chorus::{CHORUS_WERKS_PRESETS, ChorusCharakter, ChorusEinstellung, ChorusModus, chorus_werks_preset};
 use osynth_modell::delay::{DELAY_WERKS_PRESETS, DelayCharakter, DelayEinstellung, delay_werks_preset};
 use osynth_modell::flanger::{FLANGER_WERKS_PRESETS, FlangerEinstellung, FlangerModus, flanger_werks_preset};
@@ -197,6 +198,18 @@ fn phaser_alle_modi_charaktere_und_alle_24_presets_reservieren_nichts() {
     }
     for info in PHASER_WERKS_PRESETS {
         modelle.push(EigenGeraet::Phaser(Box::new(phaser_werks_preset(info.name).unwrap())));
+    }
+    echtzeit_durchlauf(modelle);
+}
+
+#[test]
+fn analyse_alle_abhoer_modi_und_alle_16_presets_reservieren_nichts() {
+    let mut modelle: Vec<EigenGeraet> = AnalyseAbhoeren::ALLE
+        .iter()
+        .map(|&abhoeren| EigenGeraet::Analyse(Box::new(AnalyseEinstellung { abhoeren, ..Default::default() })))
+        .collect();
+    for info in ANALYSE_WERKS_PRESETS {
+        modelle.push(EigenGeraet::Analyse(Box::new(analyse_werks_preset(info.name).unwrap())));
     }
     echtzeit_durchlauf(modelle);
 }
